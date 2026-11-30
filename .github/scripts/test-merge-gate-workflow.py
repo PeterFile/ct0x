@@ -247,6 +247,70 @@ class WorkflowTests(unittest.TestCase):
                     self.assertIn("Re-run all jobs", lost_plan.stdout + lost_plan.stderr)
                     env["PLAN_ARTIFACT_RESULT"] = "success"
 
+    def test_single_artifact_flat_unit_evidence_layout_and_mixed_rejection(self):
+        workflow = yaml_file(ROOT / ".github/workflows/merge-gate.yml")
+        with tempfile.TemporaryDirectory(prefix="merge flat unit ") as temporary:
+            workspace = Path(temporary)
+            candidate = workspace / "candidate"
+            candidate.mkdir()
+            scratch = workspace / "runner"
+            scratch.mkdir()
+            def git(*args, input=None):
+                return subprocess.run(["git", "-C", str(candidate), *args], input=input, text=True,
+                                      capture_output=True, check=True).stdout.strip()
+            git("init", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            (candidate / "go.mod").write_text("module fixture\n\ngo 1.26.0\n")
+            (candidate / "code.go").write_text("package fixture\n")
+            git("add", "--all")
+            git("commit", "-qm", "base fixture")
+            base = git("rev-parse", "HEAD")
+            (candidate / "README.md").write_text("Document fixture\n")
+            git("add", "--all")
+            git("commit", "-qm", "head fixture")
+            head = git("rev-parse", "HEAD")
+            tree = git("rev-parse", "HEAD^{tree}")
+            merge = git("commit-tree", tree, "-p", base, "-p", head, input="merge fixture\n")
+            git("reset", "--hard", merge)
+            pr = {"number": 7, "head": {"sha": head, "ref": "docs", "repo": {"id": 17, "full_name": "PeterFile/ct0x"}},
+                  "base": {"sha": base, "ref": "master", "repo": {"full_name": "PeterFile/ct0x"}}}
+            event = workspace / "event.json"
+            event.write_text(json.dumps({"number": 7, "pull_request": pr}))
+            env = {**os.environ, "GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event),
+                   "GITHUB_REPOSITORY": "PeterFile/ct0x", "GITHUB_SHA": merge, "MERGE_WORKFLOW_SHA": merge,
+                   "GITHUB_RUN_ID": "202", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(workspace / "outputs"),
+                   "RUNNER_TEMP": str(scratch), "MERGE_POLICY_ROOT": str(ROOT), "UNIT_INDEX": "0",
+                   "UNIT_NAME": "identity-diff", "UNIT_KIND": "identity", "PLAN_RUN_ATTEMPT": "1",
+                   "PLAN_RESULT": "success", "TESTS_RESULT": "success",
+                   "PLAN_ARTIFACT_RESULT": "success", "UNIT_ARTIFACT_RESULT": "success",
+                   "NEEDS_JSON": json.dumps({"plan": {"result": "success"}, "tests": {"result": "success"}})}
+            def run_step(job, predicate):
+                step = next(step for step in workflow["jobs"][job]["steps"] if predicate(step))
+                return subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], cwd=candidate, env=env,
+                                      capture_output=True, text=True)
+            planned = run_step("plan", lambda step: step.get("id") == "plan")
+            self.assertEqual(planned.returncode, 0, planned.stderr)
+            plan_dir = scratch / "merge-plan"
+            plan_dir.mkdir()
+            shutil.copyfile(scratch / "merge-plan.json", plan_dir / "merge-plan.json")
+            unit = run_step("tests", lambda step: "UNIT_INDEX" in step.get("env", {}))
+            self.assertEqual(unit.returncode, 0, unit.stderr)
+            units_dir = scratch / "merge-units"
+            units_dir.mkdir()
+            shutil.copyfile(scratch / "merge-unit/unit.json", units_dir / "unit.json")
+            final = run_step("evidence", lambda step: "NEEDS_JSON" in step.get("env", {}))
+            self.assertEqual(final.returncode, 0, final.stderr)
+            receipt = json.loads((scratch / "merge-receipt/merge-gate.json").read_text())
+            self.assertEqual((receipt["sha"], receipt["tree"], receipt["base"], receipt["head"]), (merge, tree, base, head))
+            (scratch / "merge-receipt/merge-gate.json").unlink()
+            nested_dir = units_dir / "merge-unit-202-1-0"
+            nested_dir.mkdir()
+            shutil.copyfile(scratch / "merge-unit/unit.json", nested_dir / "unit.json")
+            mixed = run_step("evidence", lambda step: "NEEDS_JSON" in step.get("env", {}))
+            self.assertNotEqual(mixed.returncode, 0)
+            self.assertFalse((scratch / "merge-receipt/merge-gate.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
