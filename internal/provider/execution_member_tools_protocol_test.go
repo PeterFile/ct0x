@@ -61,7 +61,7 @@ func memberToolSizedPayload(t *testing.T, size, pairBytes int, encode func(strin
 	return got
 }
 
-// These are Pi 1.4.0 print-mode shapes, not a reduced adapter-only protocol.
+// These are Pi >= 1.5.2 print-mode shapes, not a reduced adapter-only protocol.
 // Args remain objects; results contain the complete HTTP JSON text (including LF).
 // turn_end duplicates the whole batch; agent_end accumulates this run's messages.
 func memberToolNativeRun(t *testing.T, turns [][]memberToolNativeCall, reason, text string, willRetry bool) []string {

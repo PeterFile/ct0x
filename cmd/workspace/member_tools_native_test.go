@@ -37,16 +37,19 @@ type memberToolsReport struct {
 
 func memberToolsFixture(t *testing.T) executionFixture {
 	t.Helper()
-	f := newExecutionFixture(t, "1.4.0")
+	f := newExecutionFixture(t, "1.5.2")
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	body := "#!/bin/sh\nset -eu\nroot='" + f.root + "'\n" + `case "$*" in
---version) printf 'version\n' >> "$root/probes"; printf '1.4.0'; exit 0;;
+--version) printf 'version\n' >> "$root/probes"; printf '1.5.2'; exit 0;;
 'auth check --provider openai-codex --json --no-refresh')
   printf 'account\n' >> "$root/probes"
   printf '%s' '{"status":"ready","provider":"openai-codex","authType":"oauth"}'; exit 0;;
+'--offline --no-extensions --help')
+  printf 'protocol\n' >> "$root/probes"
+  printf '%s' 'pi --mode -e --extension --no-builtin-tools --tools'; exit 0;;
 esac
 run=''
 next=''

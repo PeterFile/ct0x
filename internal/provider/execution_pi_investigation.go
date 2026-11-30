@@ -9,7 +9,7 @@ import (
 
 const piInvestigationReady = "agent_workspace_investigation_ready_v1"
 
-// The pinned typed investigation bridge owns this customType. Pi 1.4.0
+// The pinned typed investigation bridge owns this customType. Pi >= 1.5.2
 // serializes it outside message/tool payloads, after the in-memory session
 // header and before the first agent_start.
 type piInvestigationStartup struct {

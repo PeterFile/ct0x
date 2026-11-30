@@ -514,7 +514,7 @@ func TestGroupBackgroundDispatchPrepareScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, err := platform.NewPreparer(f.db, platform.PrepareOptions{PrivateWorkspaceRoot: root, Providers: []provider.Provider{
-		{ID: discussionProfile.ProviderID, Name: provider.Pi, Version: "1.4.0", Path: bin, Installation: provider.Installed},
+		{ID: discussionProfile.ProviderID, Name: provider.Pi, Version: "1.5.2", Path: bin, Installation: provider.Installed},
 	}})
 	if err != nil {
 		t.Fatal(err)

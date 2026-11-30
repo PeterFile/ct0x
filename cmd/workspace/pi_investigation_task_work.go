@@ -59,7 +59,7 @@ func (c config) piFreshInvestigationWorkLaunch(db *store.Store, engine *coordina
 	probe := provider.PiFreshInvestigationProfile{Action: domain.ChatActionReadOnlyInvestigation,
 		SourceKind: domain.TaskWorkSourceDelegation, Operations: []string{platform.ReportWorkOperation}}
 	if !slices.ContainsFunc(providers, func(selected provider.Provider) bool { return launch.Supports(selected, probe) }) {
-		return nil, errors.New("调查后续工作需要明确选定的 Pi 1.4.0 和精确扩展文件对")
+		return nil, errors.New("调查后续工作需要明确选定的 Pi >= 1.5.2 和精确扩展文件对")
 	}
 	typed, err := os.Stat(entry)
 	if err != nil {

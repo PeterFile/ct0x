@@ -269,7 +269,6 @@ type memberToolRuntimeRun struct {
 	nativeSession                 *memberToolNativeSessionPlan
 	projectExperienceBuilder      func(provider.NativeMemberToolConfig) (provider.Executor, error)
 	projectExperienceArtifactRead *preparedDeliveryArtifactRead
-	projectExperienceMCP          bool
 	contextFactory                MemberToolContextExecutorFactory
 	// Cloned at trusted wrapping and again when the claimed token is registered.
 	dispatchCapabilities []store.DispatchWorkerCapabilityFact
@@ -308,8 +307,8 @@ func (e *memberToolRuntimeRun) Execute(ctx context.Context, request provider.Exe
 		return unknown
 	}
 	claim := store.TurnClaim{GroupID: turn.GroupID, TurnID: turn.ID, Token: turn.ClaimToken}
-	freshExperience := e.projectExperienceBuilder != nil || e.projectExperienceMCP
-	if freshExperience && (e.nativeSession != nil || e.intakeBuilder != nil || e.projectExperienceMCP && e.contextFactory == nil) {
+	freshExperience := e.projectExperienceBuilder != nil
+	if freshExperience && (e.nativeSession != nil || e.intakeBuilder != nil) {
 		return unknown
 	}
 	grants := MemberToolGrants{Operations: r.operations, MaxGroupMembers: r.maxGroupMembers, ProviderID: e.binding.ProviderID, Model: e.binding.Model}
@@ -320,10 +319,10 @@ func (e *memberToolRuntimeRun) Execute(ctx context.Context, request provider.Exe
 		token, err = e.issueFreshDeliveryArtifactRead(ctx, claim, grants)
 	case e.intake:
 		token, err = r.tools.issueChatIntake(ctx, claim, e.intakeSchema, e.automaticText,
-			memberProjectExperienceTransport{enabled: freshExperience, mcp: e.projectExperienceMCP})
+			memberProjectExperienceTransport{enabled: freshExperience})
 	case freshExperience:
 		token, err = r.tools.issue(ctx, claim, grants, "generic", memberToolIntakeSchema{}, nil, nil,
-			memberProjectExperienceTransport{enabled: true, mcp: e.projectExperienceMCP})
+			memberProjectExperienceTransport{enabled: true})
 	default:
 		if e.explanationBuilder != nil && e.nativeSession == nil && r.tools.runExplanationSupported(ctx) {
 			dir := filepath.Join(request.RuntimeDir, request.RunID)
@@ -632,7 +631,7 @@ func (e *memberToolRuntimeRun) configValid(c *memberToolRuntimeConfigFile) bool 
 	if c == nil || !c.valid() {
 		return false
 	}
-	return (e.nativeSession == nil && e.projectExperienceBuilder == nil && !e.projectExperienceMCP) || c.digestMatches()
+	return (e.nativeSession == nil && e.projectExperienceBuilder == nil) || c.digestMatches()
 }
 
 func (c *memberToolRuntimeConfigFile) digestMatches() bool {

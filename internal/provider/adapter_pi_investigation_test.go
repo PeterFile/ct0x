@@ -43,7 +43,7 @@ func TestPiInvestigationAdapterExactProfileAndDigest(t *testing.T) {
 				t.Fatal("ordinary Pi accepted a strict tool set")
 			}
 			codex := selected
-			codex.Name, codex.Version = Codex, "0.166.0"
+			codex.Name, codex.Version = Codex, "0.172.0"
 			if _, err := adapter.Capabilities(codex); err == nil {
 				t.Fatal("strict Pi advertised a Codex profile")
 			}

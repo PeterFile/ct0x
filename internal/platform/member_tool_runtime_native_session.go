@@ -180,17 +180,6 @@ func (e *memberToolRuntimeRun) constructExecutor(ctx context.Context, request pr
 		native, err := e.projectExperienceBuilder(provider.NativeMemberToolConfig{Path: configPath, SHA256: config.digest})
 		return native, nil, err
 	}
-	if e.projectExperienceMCP {
-		entry, found := e.runtime.nativeRegistration(token)
-		if !found || !entry.projectExperience.mcp || e.contextFactory == nil || e.nativeSession != nil || e.role != nil {
-			return nil, nil, errMemberToolRuntimeBinding
-		}
-		var err error
-		names, err = provider.PiProjectExperienceToolNames(entry.grants.Operations)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
 	if bound := e.intakeSchema.requiresIssuedPiConfig(); bound || e.intakeBuilder != nil {
 		if !bound || e.intakeBuilder == nil || e.nativeSession != nil || e.role != nil || !e.intake {
 			return nil, nil, errMemberToolRuntimeBinding

@@ -146,7 +146,7 @@ func TestThreadStateHandoffPrompt(t *testing.T) {
 	const budget = 15 << 10
 	prepare := func(maxBytes int) (string, error) {
 		p, err := platform.NewPreparer(a.db, platform.PrepareOptions{PrivateWorkspaceRoot: private, MaxContextBytes: maxBytes,
-			Providers: []provider.Provider{{ID: "fixture", Name: provider.Codex, Path: cli, Version: "0.162.1", Installation: provider.Installed}}})
+			Providers: []provider.Provider{{ID: "fixture", Name: provider.Codex, Path: cli, Version: "0.172.0", Installation: provider.Installed}}})
 		if err != nil {
 			t.Fatal(err)
 		}

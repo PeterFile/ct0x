@@ -6,26 +6,22 @@ import { Members } from "./Members";
 import { Discussion } from "./Discussion";
 import { RequestWork } from "./RequestWork";
 import type { RequestWorkHandle } from "./RequestWork";
-import { ReceptionDefaults } from "./ReceptionDefaults";
 import type { GroupInput, MemberInput, MessageInput } from "./api";
 import type { AdmissionReceipt, RequestWorkInput } from "./coordination-api";
-import type { ReceptionConfiguration, ReceptionDefaultsInput } from "./reception-defaults-api";
 import { deferred, group, json, other, page } from "./test/groups";
 import { member, provider } from "./test/members";
 import { message } from "./test/messages";
-import { endpoint, settings } from "./test/reception-defaults";
 
 // Current-task reads are independent of the admission write under test.
 vi.mock("./task-api", () => ({ getTask: () => new Promise(() => {}) }));
 
-type Kind = "Groups" | "Members" | "Discussion" | "RequestWork" | "ReceptionDefaults";
+type Kind = "Groups" | "Members" | "Discussion" | "RequestWork";
 type Attempt = { method: string; url: string; body: string; key: string | null };
 type Reply = "unknown" | "receipt" | { status: number; code: string } | Promise<Response>;
-const kinds: Kind[] = ["Groups", "Members", "Discussion", "RequestWork", "ReceptionDefaults"];
+const kinds: Kind[] = ["Groups", "Members", "Discussion", "RequestWork"];
 const paths: Record<Kind, string> = {
   Groups: "/api/v1/groups", Members: `/api/v1/groups/${group.id}/members`,
   Discussion: `/api/v1/groups/${group.id}/messages`, RequestWork: `/api/v1/groups/${group.id}/coordination/requests`,
-  ReceptionDefaults: endpoint,
 };
 function admission(sent: RequestWorkInput): AdmissionReceipt {
   const created_at = "2026-11-01T08:00:00.123456789Z";
@@ -41,28 +37,22 @@ function admission(sent: RequestWorkInput): AdmissionReceipt {
     task: { id: "task-1", group_id: group.id, revision_at_admission: 1 },
   };
 }
-function configuration(body: string): ReceptionConfiguration {
-  const sent = JSON.parse(body) as ReceptionDefaultsInput;
-  return { id: `defaults-${sent.expected_revision + 1}`, revision: sent.expected_revision + 1,
-    provider_id: sent.provider_id, model: sent.model, role: sent.role, created_at: "2026-11-01T06:00:00Z" };
-}
 function receipt(kind: Kind, body: string): Response {
   switch (kind) {
     case "Groups": return json({ ...group, ...JSON.parse(body) as GroupInput }, 201);
     case "Members": return json({ ...member, ...JSON.parse(body) as MemberInput }, 201);
     case "Discussion": return json({ ...message, ...JSON.parse(body) as MessageInput, deliveries: [] }, 201);
     case "RequestWork": return json(admission(JSON.parse(body) as RequestWorkInput), 201);
-    case "ReceptionDefaults": return json(configuration(body));
   }
 }
 function fixture(kind: Kind) {
   const attempts: Attempt[] = [], reads: string[] = [];
   const effects = new Map<string | null, Attempt>();
-  let reply: Reply = "unknown", saved: ReceptionConfiguration | null = null;
+  let reply: Reply = "unknown";
   vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
     const path = String(url), method = init?.method ?? "GET";
     if (method !== "GET") {
-      if (path !== paths[kind] || method !== (kind === "ReceptionDefaults" ? "PUT" : "POST")) {
+      if (path !== paths[kind] || method !== "POST") {
         throw new Error(`Unexpected fixture write: ${method} ${path}`);
       }
       const attempt = { method, url: path, body: String(init?.body), key: new Headers(init?.headers).get("Idempotency-Key") };
@@ -75,14 +65,13 @@ function fixture(kind: Kind) {
       return receipt(kind, effects.get(attempt.key)!.body);
     }
     reads.push(path);
-    if (path === endpoint) return settings(saved);
     if (path === "/api/v1/providers?limit=50") return page([provider]);
     if (path === "/api/v1/groups?limit=50") return page([group, other]);
     if ([group.id, other.id].some(id => path === `/api/v1/groups/${id}/members?limit=50`
       || path === `/api/v1/groups/${id}/messages?limit=50`)) return page();
     throw new Error(`Unexpected fixture read: ${path}`);
   });
-  return { attempts, reads, effects, reply(value: Reply) { reply = value; }, saved(value: ReceptionConfiguration) { saved = value; } };
+  return { attempts, reads, effects, reply(value: Reply) { reply = value; } };
 }
 const form = (name: string) => screen.getByRole("form", { name });
 const field = (name: string) => screen.getByRole("textbox", { name });
@@ -141,11 +130,6 @@ function fillWork() {
   fireEvent.click(screen.getByRole("button", { name: `选择来源 ${group.id}` }));
   change("任务标题", "保留任务"); change("任务描述（可选）", "原始任务描述");
   change("验收条件", "可验证"); change("授权理由", "明确授权");
-}
-async function fillReception() {
-  await screen.findByText("尚未配置默认接待者。"); await screen.findByRole("option", { name: /pi/ });
-  fireEvent.change(screen.getByRole("combobox", { name: "运行器" }), { target: { value: provider.id } });
-  change("模型", "保留模型"); change("职责", "保留职责");
 }
 afterEach(() => vi.unstubAllGlobals());
 
@@ -290,41 +274,6 @@ it("RequestWork retains its source and unknown phase through rejected retries an
   identical(f.attempts, 4); expect(f.effects.size).toBe(1);
 });
 
-it.each(["conflict", "reception_revision_conflict"])("ReceptionDefaults keeps historical uncertainty after %s and a matching GET", async code => {
-  const f = fixture("ReceptionDefaults");
-  const frame = (active: boolean) => <><button type="button">其他面板焦点</button><div hidden={!active}><ReceptionDefaults /></div></>;
-  const view = render(frame(true)); await fillReception();
-  const original = form("默认接待设置"); submit("默认接待设置"); await unknown("默认接待设置");
-  frozen("默认接待设置", "重试同一次保存");
-  const rejections = code === "conflict" ? [404, 409] : [409, 404];
-  for (const status of rejections) {
-    f.reply({ status, code: status === 409 ? code : "not_found" });
-    fireEvent.click(retry("默认接待设置", "重试同一次保存")); await unknown("默认接待设置", status);
-    frozen("默认接待设置", "重试同一次保存");
-    expect(field("模型")).toHaveValue("保留模型"); expect(field("职责")).toHaveValue("保留职责");
-    expect(screen.getByRole("combobox", { name: "运行器" })).toHaveValue(provider.id);
-    const readCount = f.reads.filter(path => path === endpoint).length;
-    f.saved(configuration(f.attempts[0].body));
-    fireEvent.click(screen.getByRole("button", { name: /刷新已保存设置|载入最新设置并保留草稿/ }));
-    await waitFor(() => expect(f.reads.filter(path => path === endpoint)).toHaveLength(readCount + 1));
-    await waitFor(() => expect(screen.getByRole("button", { name: /刷新已保存设置|载入最新设置并保留草稿/ })).toBeEnabled());
-    expect(screen.getByText("版本 1")).toBeVisible(); frozen("默认接待设置", "重试同一次保存");
-    expect(field("模型")).toHaveValue("保留模型"); expect(field("职责")).toHaveValue("保留职责");
-    view.rerender(frame(false)); view.rerender(frame(true)); expect(form("默认接待设置")).toBe(original);
-  }
-  const pending = deferred<Response>(); f.reply(pending.promise);
-  fireEvent.click(retry("默认接待设置", "重试同一次保存")); view.rerender(frame(false));
-  const focused = screen.getByRole("button", { name: "其他面板焦点" }); focused.focus();
-  await act(async () => pending.resolve(receipt("ReceptionDefaults", f.attempts[0].body)));
-  expect(focused).toHaveFocus(); expect(original).not.toBeVisible(); view.rerender(frame(true)); expect(focused).toHaveFocus();
-  expect(field("模型")).toBeEnabled(); expect(field("职责")).toBeEnabled();
-  expect(screen.getByRole("combobox", { name: "运行器" })).toBeEnabled();
-  expect(screen.getByText(/已保存默认接待设置；不会修改/)).toBeVisible();
-  expect(retry("默认接待设置", "保存默认接待设置")).toBeEnabled();
-  identical(f.attempts, 4); expect(f.effects.size).toBe(1);
-  expect(JSON.parse(f.attempts[3].body).expected_revision).toBe(0);
-});
-
 it.each(kinds)("%s still permits a corrected new-key operation after its first definitive rejection", async kind => {
   const f = fixture(kind); f.reply({ status: 400, code: "invalid" });
   let formName: string, primary: string;
@@ -333,7 +282,6 @@ it.each(kinds)("%s still permits a corrected new-key operation after its first d
     case "Members": render(<Members groupId={group.id} />); await fillMembers(); formName = "创建成员"; primary = "成员名称"; break;
     case "Discussion": render(<Discussion groupId={group.id} members={{ [group.id]: [member] }} />); await fillDiscussion(); formName = "发送消息"; primary = "消息内容"; break;
     case "RequestWork": render(<WorkHarness />); fillWork(); formName = "从消息创建任务"; primary = "任务标题"; break;
-    case "ReceptionDefaults": render(<ReceptionDefaults />); await fillReception(); formName = "默认接待设置"; primary = "模型"; break;
   }
   submit(formName); expect(await within(form(formName)).findByRole("alert")).toHaveTextContent("HTTP 400");
   expect(field(primary)).toBeEnabled(); expect(f.effects.size).toBe(0);
@@ -342,7 +290,7 @@ it.each(kinds)("%s still permits a corrected new-key operation after its first d
     expect(await screen.findByRole("region", { name: "授权回执" })).toHaveTextContent("已修正输入");
   } else {
     await waitFor(() => expect(field(primary)).toBeEnabled());
-    expect(field(primary)).toHaveValue(kind === "ReceptionDefaults" ? "已修正输入" : "");
+    expect(field(primary)).toHaveValue("");
     expect(within(form(formName)).queryByRole("alert")).not.toBeInTheDocument();
   }
   expect(f.attempts).toHaveLength(2); expect(f.attempts[1].url).toBe(f.attempts[0].url);

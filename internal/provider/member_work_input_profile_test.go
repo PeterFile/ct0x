@@ -9,7 +9,7 @@ import (
 func TestMemberWorkInputsRequireCompleteWorkerProfile(t *testing.T) {
 	pi, extension, config := memberToolFiles(t, `: > "$0.invoked"; exit 99`)
 	codex := pi
-	codex.Name, codex.Version = Codex, "0.166.0"
+	codex.Name, codex.Version = Codex, "0.172.0"
 	base := []string{"read_channel", "search_history", "read_history", "submit_result"}
 	extra := []string{"read_work_inputs", "ack_work_input", "hand_back_work_input"}
 	for _, names := range [][]string{append(slices.Clone(base), extra...), append(slices.Clone(base), extra[2])} {

@@ -58,9 +58,11 @@ const runExplanationCLIFixture = `#!/bin/sh
 set -eu
 root="$RUN_EXPLANATION_FIXTURE"
 case "$*" in
---version) printf '1.4.0'; exit 0;;
+--version) printf '1.5.2'; exit 0;;
 'auth check --provider openai-codex --json --no-refresh')
   printf '%s' '{"status":"ready","provider":"openai-codex","authType":"oauth"}'; exit 0;;
+'--offline --no-extensions --help')
+  printf '%s' 'pi --mode -e --extension --no-builtin-tools --tools'; exit 0;;
 esac
 printf '%s\n' "$@" > "$root/argv"
 printf '%s' "$AGENT_WORKSPACE_MEMBER_TOOL_CONFIG" > "$root/config"
@@ -148,7 +150,7 @@ func TestRunExplanationNativeHTTP(t *testing.T) {
 	const schemaAbsent = "schema-absent"
 	for _, mode := range []string{"confirmed", "receipt-lost", "commit-unconfirmed", schemaAbsent, "pre-attempt-loss", "pre-attempt-aborted", "replay-response-lost", "unpaired-replay"} {
 		t.Run(mode, func(t *testing.T) {
-			f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+			f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 			t.Setenv("RUN_EXPLANATION_FIXTURE", f.root)
 			t.Setenv("AGENT_WORKSPACE_MEMBER_TOOL_CONFIG_SHA256", "must-not-be-inherited")
 			must := func(err error) {
@@ -429,15 +431,17 @@ func TestRunExplanationParentCancelAfterSendKeepsExactJournal(t *testing.T) {
 	}))
 	defer sink.Close()
 
-	f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+	f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 	t.Setenv("RUN_EXPLANATION_FIXTURE", f.root)
 	t.Setenv("RUN_EXPLANATION_NODE", node)
 	t.Setenv("RUN_EXPLANATION_BRIDGE", filepath.Join(filepath.Dir(memberToolsEntry(t)), "bridge.mjs"))
 	must(os.WriteFile(f.path, []byte(`#!/bin/sh
 case "$*" in
---version) printf '1.4.0'; exit 0;;
+--version) printf '1.5.2'; exit 0;;
 'auth check --provider openai-codex --json --no-refresh')
   printf '%s' '{"status":"ready","provider":"openai-codex","authType":"oauth"}'; exit 0;;
+'--offline --no-extensions --help')
+  printf '%s' 'pi --mode -e --extension --no-builtin-tools --tools'; exit 0;;
 esac
 exec "$RUN_EXPLANATION_NODE" "$RUN_EXPLANATION_FIXTURE/child.mjs" "$@"
 `), 0700))

@@ -24,7 +24,8 @@ func DiscoverProviders(ctx context.Context, search provider.Search, runner provi
 	// unknown states and supplies sanitized evidence without executing on GET.
 	for i, p := range items {
 		p = runner.Probe(ctx, p, provider.VersionProbe)
-		items[i] = runner.Probe(ctx, p, provider.AccountProbe)
+		p = runner.Probe(ctx, p, provider.AccountProbe)
+		items[i] = runner.Probe(ctx, p, provider.ProtocolProbe)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	return &ProviderCatalog{items: items}

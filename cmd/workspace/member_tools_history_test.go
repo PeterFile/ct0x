@@ -361,7 +361,7 @@ func TestMemberToolsHistoryExecutionHTTP(t *testing.T) {
 }
 
 func TestMemberToolsHistoryStartupCapabilities(t *testing.T) {
-	f := newExecutionFixture(t, "1.4.0")
+	f := newExecutionFixture(t, "1.5.2")
 	failure := errors.New("history startup output fixture")
 	var output bytes.Buffer
 	err := runWithSearch(context.Background(), memberToolsArgs(t, t.TempDir(), f.path), io.MultiWriter(&output, executionFailWriter{failure}), provider.Search{})

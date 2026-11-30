@@ -22,9 +22,9 @@ import (
 func TestInvestigationPreviewOfflineRunner(t *testing.T) {
 	for _, mode := range []string{"default-off", "explicit-on", "unsupported-version"} {
 		t.Run(mode, func(t *testing.T) {
-			version := "1.4.0"
+			version := "1.5.2"
 			if mode == "unsupported-version" {
-				version = "1.4.1"
+				version = "1.5.1"
 			}
 			fake := newExecutionFixture(t, version)
 			dir := filepath.Join(t.TempDir(), "private")
@@ -57,14 +57,14 @@ func TestInvestigationPreviewOfflineRunner(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			other := newExecutionFixture(t, "1.4.0")
+			other := newExecutionFixture(t, "1.5.2")
 			catalog := platform.DiscoverProviders(t.Context(), provider.Search{Explicit: []provider.Location{
 				{Name: provider.Pi, Path: fake.path}, {Name: provider.Pi, Path: other.path},
 			}}, provider.Runner{Timeout: 2 * time.Second})
 			schedule, runtime, preparer, err := executionRunner(cfg, db, coordination.New(db), catalog,
 				"http://127.0.0.1:1/api/v1/member-tools", io.Discard, workspace)
 			if mode == "unsupported-version" {
-				if err == nil || !strings.Contains(err.Error(), "Pi 1.4.0") || runtime != nil || schedule != nil || preparer != nil {
+				if err == nil || !strings.Contains(err.Error(), "Pi >= 1.5.2") || runtime != nil || schedule != nil || preparer != nil {
 					t.Fatal("a supported alternative Pi bypassed the exact selection")
 				}
 				return
@@ -100,7 +100,7 @@ func TestInvestigationPreviewStartupOption(t *testing.T) {
 			t.Fatalf("missing investigation config fence %q: %v", rejected.want, err)
 		}
 	}
-	fake := newExecutionFixture(t, "1.4.0")
+	fake := newExecutionFixture(t, "1.5.2")
 	dir := filepath.Join(t.TempDir(), "private")
 	args := []string{"--listen", "127.0.0.1:0", "--data-dir", dir, "--pi-path", fake.path,
 		"--enable-execution", "--enable-member-tools", "--enable-coordination-roles", "--pi-member-tools-extension", extension}
@@ -129,7 +129,7 @@ func TestInvestigationPreviewStartupOption(t *testing.T) {
 }
 
 func TestInvestigationPreviewStartupOptIn(t *testing.T) {
-	fake := newExecutionFixture(t, "1.4.0")
+	fake := newExecutionFixture(t, "1.5.2")
 	dir := filepath.Join(t.TempDir(), "private")
 	url, _ := startRunWithSearch(t, provider.Search{}, "--listen", "127.0.0.1:0", "--data-dir", dir, "--pi-path", fake.path,
 		"--enable-execution", "--enable-member-tools", "--enable-coordination-roles", "--pi-member-tools-extension", memberToolsEntry(t),

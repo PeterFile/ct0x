@@ -47,7 +47,7 @@ func TestThreadStateTailLossFailsClosed(t *testing.T) {
 				t.Fatal(err)
 			}
 			p, err := platform.NewPreparer(a.db, platform.PrepareOptions{PrivateWorkspaceRoot: private,
-				Providers: []provider.Provider{{ID: "fixture", Name: provider.Codex, Version: "0.162.1", Installation: provider.Installed, Path: cli}}})
+				Providers: []provider.Provider{{ID: "fixture", Name: provider.Codex, Version: "0.172.0", Installation: provider.Installed, Path: cli}}})
 			if err != nil {
 				t.Fatal(err)
 			}

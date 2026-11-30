@@ -41,7 +41,7 @@ printf '%s\n' '{"type":"session","id":"turn-owner","version":3,"cwd":"/fixture",
 printf '{"type":"entry_appended","entry":{"type":"custom","customType":"agent_workspace_investigation_ready_v1","data":{"run_id":"turn-owner","source_kind":"report","config_sha256":"%s"},"id":"abcdef01","parentId":null,"timestamp":"2026-11-18T00:00:00.000Z"}}\n' "$AGENT_WORKSPACE_MEMBER_TOOL_CONFIG_SHA256"
 printf '%s\n' '{"type":"agent_start"}' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[]}}' '{"type":"agent_settled","aborted":false}'
 `, 0700)
-	selected := Provider{ID: "fixture", Name: Pi, Version: "1.4.0", Installation: Installed, Path: cli}
+	selected := Provider{ID: "fixture", Name: Pi, Version: "1.5.2", Installation: Installed, Path: cli}
 	profile := PiFreshInvestigationProfile{Action: domain.ChatActionReadOnlyInvestigation, SourceKind: domain.TaskWorkSourceReport,
 		Operations: []string{"read_investigation_channel", "read_investigation_artifact", "read_work_report", "read_work_inputs", "ack_work_input", "hand_back_work_input", "submit_result"}}
 	adapter := NewPiFreshInvestigationAdapter(entry, 0)
@@ -49,7 +49,7 @@ printf '%s\n' '{"type":"agent_start"}' '{"type":"message_end","message":{"role":
 		t.Fatal("exact Pi and report owner profile not supported")
 	}
 	wrong := selected
-	wrong.Version = "1.4.1"
+	wrong.Version = "1.5.1"
 	if adapter.Supports(wrong, profile) || NewPiFreshInvestigationAdapter(dependency, 0).Supports(selected, profile) {
 		t.Fatal("unsupported Pi version or entry qualified")
 	}

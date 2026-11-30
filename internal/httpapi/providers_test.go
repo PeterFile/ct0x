@@ -31,7 +31,7 @@ func providerFixture(t *testing.T, dir, name, version, account, calls string) st
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, name)
-	body := "#!/bin/sh\nprintf 'call\\n' >> '" + calls + "'\nprintf '%s' '" + catalogSecret + "' >&2\ncase \"$*\" in\n--version) printf '%s' '" + version + "';;\n'auth check --provider openai-codex --json --no-refresh') " + account + ";;\n*) exit 93;;\nesac\n"
+	body := "#!/bin/sh\nprintf 'call\\n' >> '" + calls + "'\nprintf '%s' '" + catalogSecret + "' >&2\ncase \"$*\" in\n--version) printf '%s' '" + version + "';;\n'auth check --provider openai-codex --json --no-refresh') " + account + ";;\n'--offline --no-extensions --help') printf '%s' 'pi --mode -e --extension --no-builtin-tools --tools';;\n'app-server --help') printf '%s' 'codex app-server --listen stdio://';;\n*) exit 93;;\nesac\n"
 	if err := os.WriteFile(path, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -55,10 +55,10 @@ func TestProviderCatalogFixturesAndSnapshotPaging(t *testing.T) {
 	calls := filepath.Join(root, "calls")
 	ready := `printf '%s' '{"status":"ready","provider":"openai-codex","authType":"oauth","secret":"` + catalogSecret + `"}'`
 	absent := `printf '%s' '{"status":"not_ready","provider":"openai-codex","reason":"credentials_not_configured"}'; exit 1`
-	first := providerFixture(t, filepath.Join(root, "one"), provider.Pi, "1.4.0", ready, calls)
-	providerFixture(t, filepath.Join(root, "two"), provider.Pi, "9.9.9", "exit 93", calls)
-	providerFixture(t, filepath.Join(root, "three"), provider.Pi, "1.4.0", absent, calls)
-	providerFixture(t, filepath.Join(root, "four"), provider.Codex, "codex-cli 9.9.9", "exit 93", calls)
+	first := providerFixture(t, filepath.Join(root, "one"), provider.Pi, "1.5.2", ready, calls)
+	providerFixture(t, filepath.Join(root, "two"), provider.Pi, "1.5.1", "exit 93", calls)
+	providerFixture(t, filepath.Join(root, "three"), provider.Pi, "1.5.2", absent, calls)
+	providerFixture(t, filepath.Join(root, "four"), provider.Codex, "codex-cli 0.171.0", "exit 93", calls)
 	alias := filepath.Join(root, "alias")
 	if err := os.Symlink(first, alias); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestProviderCatalogFixturesAndSnapshotPaging(t *testing.T) {
 	}
 	accounts := map[string]provider.Account{alias: provider.Authenticated, filepath.Join(root, "two", "pi"): provider.AccountUnknown, filepath.Join(root, "three", "pi"): provider.Unauthenticated, filepath.Join(root, "four", "codex"): provider.AccountUnknown}
 	for i, p := range all.Items {
-		if p.ID == "" || p.Version == "" || p.Account != accounts[p.Path] || p.Installation != provider.Installed || p.Connectivity != provider.Unchecked || p.Capabilities != (provider.Capabilities{}) || len(p.Evidence) != 3 {
+		if p.ID == "" || p.Version == "" || p.Account != accounts[p.Path] || p.Installation != provider.Installed || p.Connectivity != provider.Unchecked || p.Capabilities != (provider.Capabilities{}) || len(p.Evidence) != 4 {
 			t.Fatalf("independent catalog states changed: %+v", p)
 		}
 		if i > 0 && all.Items[i-1].ID >= p.ID {
@@ -107,7 +107,7 @@ func TestProviderCatalogFixturesAndSnapshotPaging(t *testing.T) {
 		}
 	}
 	body, err := os.ReadFile(calls)
-	if err != nil || strings.Count(string(body), "call\n") != 6 {
+	if err != nil || strings.Count(string(body), "call\n") != 8 {
 		t.Fatalf("discovery aliases, polling or pagination caused extra probes: %v", err)
 	}
 	for _, path := range []string{"/api/v1/groups?before=" + firstPage.NextCursor, "/api/v1/groups/missing/members?before=" + firstPage.NextCursor} {

@@ -218,7 +218,7 @@ printf '{"type":"session","version":3,"id":"%s","cwd":"%s"}\n' "$2" "$PWD"
 printf '%s\n' '{"type":"agent_start"}' '{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}' '{"type":"agent_settled","aborted":false}'
 while [ ! -f "${0%/*}/$2-terminal" ]; do sleep 0.05; done
 `), 0700))
-	selected := provider.Provider{ID: f.worker.ProviderID, Name: provider.Pi, Path: cli, Version: "1.4.0", Installation: provider.Installed}
+	selected := provider.Provider{ID: f.worker.ProviderID, Name: provider.Pi, Path: cli, Version: "1.5.2", Installation: provider.Installed}
 	prep, err := platform.NewPreparer(f.db, platform.PrepareOptions{Providers: []provider.Provider{selected}, PrivateWorkspaceRoot: workspaces,
 		MemberTools: rt, PiMemberToolsExtension: ordinary})
 	roleOK(t, err)

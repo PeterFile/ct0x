@@ -268,8 +268,8 @@ func TestPrepareRolesReadinessAndSystemErrors(t *testing.T) {
 		name string
 		edit func(*provider.Provider)
 	}{
-		{"non Pi", func(p *provider.Provider) { p.Name, p.Version = provider.Codex, "0.162.1" }},
-		{"unsupported version", func(p *provider.Provider) { p.Version = "1.4.1" }},
+		{"non Pi", func(p *provider.Provider) { p.Name, p.Version = provider.Codex, "0.172.0" }},
+		{"unsupported version", func(p *provider.Provider) { p.Version = "1.5.1" }},
 		{"uninstalled", func(p *provider.Provider) { p.Installation = "" }},
 		{"relative path", func(p *provider.Provider) { p.Path = "private-relative" }},
 		{"missing executable", func(p *provider.Provider) { p.Path += ".missing" }},

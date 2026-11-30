@@ -44,7 +44,7 @@ type piMemberToolOptions struct {
 	investigationBearer     piInvestigationBearerFingerprint
 }
 
-// NewPiMemberToolExecutor opts into four native member tools on verified Pi 1.4.0.
+// NewPiMemberToolExecutor opts into four native member tools on verified Pi >= 1.5.2.
 // It reuses NewExecutor's metadata/path/version gate without probing or changing
 // selected. The caller must keep the trusted extension, config and their ancestors
 // immutable for the executor's lifetime. Config must be a private 0600 JSON file

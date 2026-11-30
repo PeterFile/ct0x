@@ -15,7 +15,7 @@ const CodexThreadDecisionAckTool = "ack_thread_decision"
 // observeLifecycle receives only validated acceptance and terminal observations,
 // synchronously before event delivery. It must not wait for persistence.
 func NewCodexAppServerThreadDecisionExecutor(selected Provider, endpoint, token string, bindLifetime func(context.Context) bool, observeLifecycle func(EventKind), timeout time.Duration) (Executor, error) {
-	if selected.Name != Codex || selected.Version != "0.166.0" || bindLifetime == nil || observeLifecycle == nil {
+	if selected.Name != Codex || !SupportsCodexVersion(selected.Version) || bindLifetime == nil || observeLifecycle == nil {
 		return nil, errExecutorConfiguration
 	}
 	if err := ValidateExecutor(selected, timeout); err != nil {

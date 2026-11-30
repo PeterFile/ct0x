@@ -58,8 +58,8 @@ func ValidateExecutor(selected Provider, timeout time.Duration) error {
 		!filepath.IsAbs(selected.Path) || strings.ContainsRune(selected.Path, 0) {
 		return errExecutorConfiguration
 	}
-	if (selected.Name != Pi || selected.Version != "1.4.0") &&
-		(selected.Name != Codex || selected.Version != "0.162.1" && selected.Version != "0.166.0") {
+	if (selected.Name != Pi || !SupportsPiVersion(selected.Version)) &&
+		(selected.Name != Codex || !SupportsCodexVersion(selected.Version)) {
 		return errExecutorConfiguration
 	}
 	info, err := os.Stat(selected.Path)

@@ -122,7 +122,7 @@ func TestDiscussionWorkReturnPreparerNoFallback(t *testing.T) {
 	roleOK(t, os.Chmod(private, 0700))
 	roleOK(t, os.WriteFile(cli, nil, 0700))
 	prep, err := platform.NewPreparer(f.db, platform.PrepareOptions{PrivateWorkspaceRoot: private,
-		Providers: []provider.Provider{{ID: f.worker.ProviderID, Name: provider.Pi, Version: "1.4.0", Installation: provider.Installed, Path: cli}}})
+		Providers: []provider.Provider{{ID: f.worker.ProviderID, Name: provider.Pi, Version: "1.5.2", Installation: provider.Installed, Path: cli}}})
 	roleOK(t, err)
 	// Same text, sender and topic are not routing proof. The generic projector
 	// labels both messages unknown in this fixture.

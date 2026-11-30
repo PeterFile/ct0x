@@ -100,14 +100,14 @@ func TestWorkspaceAdapterSamplingUsesExactVerifiedFileProfile(t *testing.T) {
 	}
 	selected := p.providers[f.worker.ProviderID]
 	selected.Name = provider.Codex
-	selected.Version = "0.162.1"
+	selected.Version = "0.172.0"
 	p.enableCodexAppServer = true
 	if _, _, err := p.sampleMemberToolAdapter(selected, names); !errors.Is(err, errMemberToolAdapterUnsupported) {
 		t.Fatalf("Codex text evidence widened to files: %v", err)
 	}
 	for _, bad := range [][]string{names[:7], append(append([]string{}, names...), "send_message")} {
 		selected.Name = provider.Pi
-		selected.Version = "1.4.0"
+		selected.Version = "1.5.2"
 		if _, _, err := p.sampleMemberToolAdapter(selected, bad); !errors.Is(err, errMemberToolAdapterUnsupported) {
 			t.Fatalf("mixed file profile supported: %v", err)
 		}

@@ -175,7 +175,7 @@ func TestCodexAppServerSessionProcessHelper(t *testing.T) {
 			status = "active"
 		}
 		return map[string]any{"id": threadID, "turns": turns, "ephemeral": false, "status": map[string]any{"type": status},
-			"cliVersion": "0.166.0", "cwd": cwd, "modelProvider": nativeProvider, "source": "vscode", "historyMode": "legacy"}
+			"cliVersion": "0.172.0", "cwd": cwd, "modelProvider": nativeProvider, "source": "vscode", "historyMode": "legacy"}
 	}
 	model, provider, effort, sandbox := "synthetic/model", nativeProvider, nativeEffort, "readOnly"
 	switch mode {
@@ -601,7 +601,7 @@ func appServerSessionFixture(t *testing.T) (Provider, string, ExecuteRequest) {
 	}
 	body := fmt.Sprintf("export AW_SESSION_FIXTURE=1\nexec '%s' -test.run='^TestCodexAppServerSessionProcessHelper$' -- \"$@\"\n", strings.ReplaceAll(self, "'", "'\\''"))
 	selected, _, config := memberToolFiles(t, body)
-	selected.Name, selected.Version = Codex, "0.166.0"
+	selected.Name, selected.Version = Codex, "0.172.0"
 	request := ExecuteRequest{RunID: "session1", CWD: t.TempDir(), RuntimeDir: t.TempDir(), Prompt: "new input one", Model: "synthetic/model"}
 	if os.Chmod(request.RuntimeDir, 0700) != nil {
 		t.Fatal("private runtime unavailable")

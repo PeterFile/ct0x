@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +26,7 @@ func TestPrepareAdapterDispatchCandidates(t *testing.T) {
 			candidate.ID = "opaque-worker-provider"
 			switch mode {
 			case "codex-enabled", "codex-default-off":
-				candidate.Name, candidate.Version = provider.Codex, "0.166.0"
+				candidate.Name, candidate.Version = provider.Codex, "0.172.0"
 				f.opts.EnableCodexAppServer = mode == "codex-enabled"
 			case "unknown-version":
 				candidate.Version = "future"
@@ -94,7 +93,7 @@ func TestPrepareAutomaticTextUsesVerifiedPiRoleFacts(t *testing.T) {
 			case "unverified-pi":
 				selected.Version = "unknown"
 			case "codex":
-				selected.Name, selected.Version = provider.Codex, "0.166.0"
+				selected.Name, selected.Version = provider.Codex, "0.172.0"
 				f.opts.EnableCodexAppServer = true
 			}
 			f.opts.Providers = append(f.opts.Providers, selected)
@@ -124,7 +123,7 @@ func TestPrepareAdapterUnavailableCandidateCannotDispatch(t *testing.T) {
 			f := newRolePrepareFixture(t)
 			f.enableRuntime(t)
 			workerProvider := f.opts.Providers[1]
-			workerProvider.ID, workerProvider.Name, workerProvider.Version = "opaque-codex-worker", provider.Codex, "0.166.0"
+			workerProvider.ID, workerProvider.Name, workerProvider.Version = "opaque-codex-worker", provider.Codex, "0.172.0"
 			if mode == "unknown-version" {
 				workerProvider.Version, f.opts.EnableCodexAppServer = "future", true
 			}
@@ -150,7 +149,7 @@ func TestPrepareAdapterUnavailableCandidateCannotDispatch(t *testing.T) {
 func TestPrepareAdapterCodexOptInAndReports(t *testing.T) {
 	f := newRolePrepareFixture(t)
 	f.enableRuntime(t)
-	f.opts.Providers[1].Name, f.opts.Providers[1].Version = provider.Codex, "0.166.0"
+	f.opts.Providers[1].Name, f.opts.Providers[1].Version = provider.Codex, "0.172.0"
 	f.opts.RoleThinking = "max"
 	p := f.preparer(t)
 	got, err := p.Prepare(context.Background(), f.pending)
@@ -173,7 +172,7 @@ func TestPrepareAdapterCodexOptInAndReports(t *testing.T) {
 			t.Fatalf("native text restriction missing %q", text)
 		}
 	}
-	if strings.Contains(permissions, "已验证 Pi 1.4.0") {
+	if strings.Contains(permissions, "已验证 Pi >= 1.5.2") {
 		t.Fatal("Codex role inherited a Pi-specific capability claim")
 	}
 	report := p.AdapterReports()[f.member.ProviderID]
@@ -206,12 +205,7 @@ func executePreparedAdapterFixture(t *testing.T, f *rolePrepareFixture, prepared
 		if err != nil || actual == nil {
 			t.Fatalf("actual claimed adapter factory failed: %v", err)
 		}
-		var endpoint, token string
-		if run.projectExperienceMCP {
-			endpoint, token = memberToolRuntimeProjectExperienceConfig(t, path, names)
-		} else {
-			endpoint, token = memberToolRuntimeConfigWithDiscussion(t, path, run.intakeSchema.piDiscussionExcerpt)
-		}
+		endpoint, token := memberToolRuntimeConfigWithDiscussion(t, path, run.intakeSchema.piDiscussionExcerpt)
 		if endpoint != f.runtimeOptions.Endpoint {
 			t.Fatal("factory changed the original endpoint/config contract")
 		}
@@ -290,56 +284,20 @@ func executePreparedAdapterFixture(t *testing.T, f *rolePrepareFixture, prepared
 	return claim, receipt
 }
 
-func memberToolRuntimeProjectExperienceConfig(t *testing.T, path string, names []string) (string, string) {
-	t.Helper()
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode() != 0600 || !filepath.IsAbs(path) {
-		t.Fatalf("config must be an absolute regular 0600 file: %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config map[string]json.RawMessage
-	if json.Unmarshal(data, &config) != nil || len(config) != 3 {
-		t.Fatal("project-experience config contains unapproved fields")
-	}
-	var endpoint, token string
-	var tools []string
-	if json.Unmarshal(config["endpoint"], &endpoint) != nil || endpoint == "" ||
-		json.Unmarshal(config["token"], &token) != nil || token == "" ||
-		json.Unmarshal(config["project_experience_tools"], &tools) != nil {
-		t.Fatal("invalid project-experience config")
-	}
-	if !slices.Equal(tools, names) {
-		t.Fatalf("issued project-experience tools changed: got %v, want %v", tools, names)
-	}
-	return endpoint, token
-}
-
 func TestPrepareAdaptersShareOrdinaryRoleSubmissionReviewChain(t *testing.T) {
-	for _, name := range []string{provider.Pi, provider.Codex, provider.Agy} {
+	for _, name := range []string{provider.Pi, provider.Codex} {
 		t.Run(name, func(t *testing.T) {
 			f := newRolePrepareFixture(t)
 			f.enableRuntime(t)
 			f.opts.RoleThinking = "max"
 			if name == provider.Codex {
-				f.opts.Providers[1].Name, f.opts.Providers[1].Version = name, "0.166.0"
+				f.opts.Providers[1].Name, f.opts.Providers[1].Version = name, "0.172.0"
 				f.opts.EnableCodexAppServer, f.opts.PiMemberToolsExtension = true, ""
-			} else if name == provider.Agy {
-				f.opts.Providers[1].Name, f.opts.Providers[1].Version = name, "1.5.16"
-				f.opts.EnableAgyACP, f.opts.PiMemberToolsExtension = true, ""
 			}
 			p := f.preparer(t)
 			ctx := context.Background()
 			ordinary, err := p.Prepare(ctx, f.ordinary)
 			prepareRoleOK(t, err)
-			if name == provider.Agy {
-				run := ordinary.Executor.(*memberToolRuntimeRun)
-				if !run.projectExperienceMCP || run.contextFactory == nil {
-					t.Fatal("ordinary AGY project experience lost its context-aware MCP factory")
-				}
-			}
 			executePreparedAdapterFixture(t, f, ordinary, false, func(token string) {
 				members, err := f.opts.MemberTools.tools.ListMembers(ctx, token, store.ListOptions{})
 				prepareRoleOK(t, err)
@@ -369,7 +327,7 @@ func TestPrepareAdaptersShareOrdinaryRoleSubmissionReviewChain(t *testing.T) {
 			f.selectDelivery(t, materialized.Delivery.MessageID)
 			worker, err := p.Prepare(ctx, f.pending)
 			prepareRoleOK(t, err)
-			if (name == provider.Codex || name == provider.Agy) && (worker.Request.Thinking != "" || coordinator.Request.Thinking != "") || name == provider.Pi && worker.Request.Thinking != "max" {
+			if name == provider.Codex && (worker.Request.Thinking != "" || coordinator.Request.Thinking != "") || name == provider.Pi && worker.Request.Thinking != "max" {
 				t.Fatal("adapter-specific role thinking selection changed")
 			}
 			var submission domain.Submission
@@ -394,16 +352,13 @@ func TestPrepareAdaptersShareOrdinaryRoleSubmissionReviewChain(t *testing.T) {
 }
 
 func TestPrepareAdaptersCancelUnknownKeepsResources(t *testing.T) {
-	for _, name := range []string{provider.Pi, provider.Codex, provider.Agy} {
+	for _, name := range []string{provider.Pi, provider.Codex} {
 		t.Run(name, func(t *testing.T) {
 			f := newRolePrepareFixture(t)
 			f.enableRuntime(t)
 			if name == provider.Codex {
-				f.opts.Providers[1].Name, f.opts.Providers[1].Version = name, "0.166.0"
+				f.opts.Providers[1].Name, f.opts.Providers[1].Version = name, "0.172.0"
 				f.opts.EnableCodexAppServer = true
-			} else if name == provider.Agy {
-				f.opts.Providers[1].Name, f.opts.Providers[1].Version = name, "1.5.16"
-				f.opts.EnableAgyACP = true
 			}
 			prepared, err := f.preparer(t).Prepare(context.Background(), f.pending)
 			prepareRoleOK(t, err)

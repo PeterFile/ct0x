@@ -319,7 +319,7 @@ func appServerMemberFixture(t *testing.T, mode string) (Provider, string, Execut
 	}
 	body := fmt.Sprintf("export AW_MEMBER_APP_FIXTURE=%s\nexec '%s' -test.run='^TestCodexAppServerMemberProcessHelper$' -- \"$@\"\n", mode, strings.ReplaceAll(self, "'", "'\\''"))
 	selected, _, config := memberToolFiles(t, body)
-	selected.Name, selected.Version = Codex, "0.166.0"
+	selected.Name, selected.Version = Codex, "0.172.0"
 	request := ExecuteRequest{RunID: "member1", CWD: t.TempDir(), RuntimeDir: t.TempDir(), Prompt: "synthetic member prompt", Model: "synthetic/model"}
 	if os.Chmod(request.RuntimeDir, 0700) != nil {
 		t.Fatal("private runtime unavailable")

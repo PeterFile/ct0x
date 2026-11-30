@@ -137,7 +137,7 @@ func TestMemberToolsDisabledNoRootOrRoutes(t *testing.T) {
 }
 
 func TestMemberToolsStartupRejectsUnsafeRoot(t *testing.T) {
-	f := newExecutionFixture(t, "1.4.0")
+	f := newExecutionFixture(t, "1.5.2")
 	for _, kind := range []string{"symlink", "file", "permissions"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()

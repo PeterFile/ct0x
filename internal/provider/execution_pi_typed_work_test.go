@@ -45,7 +45,7 @@ func typedWriteTestChild(t *testing.T, stream string) (Provider, ExecuteRequest,
 	if err := os.Chmod(runtimeDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	return Provider{ID: "fixture-pi", Name: Pi, Version: "1.4.0", Installation: Installed, Path: cli},
+	return Provider{ID: "fixture-pi", Name: Pi, Version: "1.5.2", Installation: Installed, Path: cli},
 		ExecuteRequest{RunID: "run1", RuntimeDir: runtimeDir, CWD: root, Prompt: "synthetic"}, extensions
 }
 
@@ -78,7 +78,7 @@ func runTypedWriteTest(t *testing.T, runID, stream string, ordinary bool) (Execu
 	return got, events
 }
 
-// The optional fixture is captured byte-for-byte by the offline Pi 1.4.0
+// The optional fixture is captured byte-for-byte by the offline Pi >= 1.5.2
 // tests in extensions/pi-bridge/tests/fresh-task-work.test.mjs. Only the
 // selected native frame changes; in particular toolResult and agent_end stay.
 func TestPiFreshTaskWorkSDKPrintLifecycle(t *testing.T) {

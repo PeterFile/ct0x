@@ -138,10 +138,10 @@ func TestNativeThreadHandoffRequiresInstalledFAndVerifiedAdapter(t *testing.T) {
 		name, version                string
 		schema, missingLedger, ready bool
 	}{
-		{"v30", "0.166.0", false, false, false},
-		{"unverified", "0.166.1", true, false, false},
-		{"missing-ack-ledger", "0.166.0", true, true, false},
-		{"ready", "0.166.0", true, false, true},
+		{"v30", "0.172.0", false, false, false},
+		{"unverified", "0.171.9", true, false, false},
+		{"missing-ack-ledger", "0.172.0", true, true, false},
+		{"ready", "0.172.0", true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newNativeHandoffFixture(t, tc.schema)
@@ -163,7 +163,7 @@ func TestNativeThreadHandoffFencesFrozenStartupAndRetainsUnknown(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			ctx := t.Context()
 			f := newNativeHandoffFixture(t, true)
-			f.configure(t, "0.166.0", false)
+			f.configure(t, "0.172.0", false)
 			prepare, err := f.preparer.EnableThreadDecisionHandoff(ctx)
 			handoffOK(t, err)
 			a, original := f.seedAnswer(t)
@@ -237,7 +237,7 @@ func TestNativeThreadHandoffFencesFrozenStartupAndRetainsUnknown(t *testing.T) {
 func TestNativeThreadHandoffOwnerIsOneUsePerClaim(t *testing.T) {
 	ctx := t.Context()
 	f := newNativeHandoffFixture(t, true)
-	f.configure(t, "0.166.0", false)
+	f.configure(t, "0.172.0", false)
 	prepare, err := f.preparer.EnableThreadDecisionHandoff(ctx)
 	handoffOK(t, err)
 	a, _ := f.seedAnswer(t)

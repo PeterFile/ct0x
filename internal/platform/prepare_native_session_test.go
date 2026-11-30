@@ -49,7 +49,7 @@ func TestNativeSessionPrepareDefaultOffAndKnownSelectionOnly(t *testing.T) {
 	if f.preparer(t).nativeSessionEligible(f.opts.Providers[1], f.member, "max") {
 		t.Fatal("unknown selected version promoted native resume")
 	}
-	f.opts.Providers[1].Version, f.opts.Providers[1].Path = "1.4.0", "relative"
+	f.opts.Providers[1].Version, f.opts.Providers[1].Path = "1.5.2", "relative"
 	if f.preparer(t).nativeSessionEligible(f.opts.Providers[1], f.member, "max") {
 		t.Fatal("relative selected CLI path promoted native resume")
 	}
@@ -59,7 +59,7 @@ func TestNativeSessionPrepareMixedAdaptersKeepUnscopedCodexFresh(t *testing.T) {
 	f := newRolePrepareFixture(t)
 	f.enableRuntime(t)
 	useReleasePiBridge(t, f)
-	f.opts.Providers[1].Name, f.opts.Providers[1].Version = provider.Codex, "0.166.0"
+	f.opts.Providers[1].Name, f.opts.Providers[1].Version = provider.Codex, "0.172.0"
 	const model = "fixture/model"
 	piID, codexID := f.opts.Providers[0].ID, f.opts.Providers[1].ID
 	f.exec(t, "UPDATE members SET model=? WHERE id=?", model, f.coordinator.ID)

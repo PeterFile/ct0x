@@ -22,7 +22,7 @@ func TestThreadDecisionHandoffOptInAndOldStorage(t *testing.T) {
 	}
 	root := t.TempDir()
 	cli := filepath.Join(root, "codex-fixture")
-	if err := os.WriteFile(cli, []byte("#!/bin/sh\n[ \"$*\" = --version ] && printf 'codex-cli 0.166.0\\n'\n"), 0700); err != nil {
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\n[ \"$*\" = --version ] && printf 'codex-cli 0.172.0\\n'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"--data-dir", root, "--enable-execution", "--enable-member-tools", "--enable-coordination-roles", "--enable-codex-app-server"}

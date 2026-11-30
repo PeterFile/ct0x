@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"slices"
 
-	"agentworkspace/internal/provider"
 	"agentworkspace/internal/store"
 )
 
@@ -81,16 +80,7 @@ func (s *MemberTools) TransportProfile(ctx context.Context, token string) (Membe
 		}
 		// Blocked is startup readiness, not historical replay authorization.
 	}
-	profile := s.textTransportProfile(entry)
-	profile.FreshTaskWorkMCP = entry.taskWork != nil && entry.taskWork.mcp && entry.taskWorkProfileValid()
-	if entry.projectExperience.mcp {
-		names, err := provider.PiProjectExperienceToolNames(entry.grants.Operations)
-		if err != nil {
-			return MemberToolTransportProfile{}, store.ErrMemberToolDenied
-		}
-		profile.Operations, profile.ProjectExperienceMCP = names, true
-	}
-	return profile, nil
+	return s.textTransportProfile(entry), nil
 }
 
 // Derive the MCP schema from the issued entry. This is not an authorization

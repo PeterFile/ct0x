@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Reconstruct the 0.166.0 stdio no-model diagnostic's thread/start frame with
+// Reconstruct the Codex >= 0.172.0 stdio thread/start frame with
 // synthetic IDs, CWD and model. The trace records an empty turns array as a count.
 const codex166StdioThreadStartFrame = `{"id":3,"result":{
   "activePermissionProfile":null,"approvalPolicy":"never","approvalsReviewer":"user",
@@ -16,7 +16,7 @@ const codex166StdioThreadStartFrame = `{"id":3,"result":{
   "runtimeWorkspaceRoots":["/synthetic/workspace"],"sandbox":{"type":"readOnly","networkAccess":false},"serviceTier":null,
   "thread":{"id":"synthetic-thread","sessionId":"synthetic-session","forkedFromId":null,"parentThreadId":null,
     "preview":"","ephemeral":false,"projectId":null,"modelProvider":"openai","createdAt":1,"updatedAt":1,
-    "status":{"type":"idle"},"cwd":"/synthetic/workspace","cliVersion":"0.166.0","source":"vscode","turns":[]}
+    "status":{"type":"idle"},"cwd":"/synthetic/workspace","cliVersion":"0.172.0","source":"vscode","turns":[]}
 }}`
 
 func newCodex166SourceProtocol(t *testing.T) *codexAppServerProtocol {
@@ -55,7 +55,8 @@ func TestCodexSession166ThreadResponseSource(t *testing.T) {
 		{"duplicate", `"source":"vscode",`, `"source":"vscode","source":"appServer",`, ""},
 		{"fork", `"forkedFromId":null`, `"forkedFromId":"other-thread"`, ""},
 		{"parent", `"parentThreadId":null`, `"parentThreadId":"other-thread"`, ""},
-		{"version", `"cliVersion":"0.166.0"`, `"cliVersion":"0.166.1"`, ""},
+		{"version-below-min", `"cliVersion":"0.172.0"`, `"cliVersion":"0.171.9"`, ""},
+		{"version-newer", `"cliVersion":"0.172.0"`, `"cliVersion":"0.172.1"`, "vscode"},
 		{"thread-cwd", `"cwd":"/synthetic/workspace","cliVersion"`, `"cwd":"/synthetic/workspace/.","cliVersion"`, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,7 +76,7 @@ func TestCodexSession166ThreadResponseSource(t *testing.T) {
 func TestCodexSession166ThreadHistorySource(t *testing.T) {
 	// Synthetic thread/read, not part of the installed no-model trace. Test just
 	// the read gates after the other readiness/terminal checks have run.
-	const history = `{"thread":{"id":"synthetic-thread","source":"vscode","cliVersion":"0.166.0",
+	const history = `{"thread":{"id":"synthetic-thread","source":"vscode","cliVersion":"0.172.0",
 	  "ephemeral":false,"cwd":"/synthetic/workspace","modelProvider":"openai","status":{"type":"idle"},
 	  "turns":[{"id":"synthetic-turn","status":"completed","items":[
 	    {"id":"user","type":"userMessage","content":[{"type":"text","text":"synthetic prompt"}]},

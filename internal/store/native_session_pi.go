@@ -7,8 +7,7 @@ import (
 	"agentworkspace/internal/provider"
 )
 
-// These bounds and identity grammars match the frozen Pi 1.4.0 adapter. Store
-// validates metadata only; file ownership, integrity and one-turn append proof
+// Store validates metadata only; file ownership, integrity and one-turn append proof
 // remain the provider's responsibility, not filesystem work in a transaction.
 var nativePiModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 var nativePiSessionID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -17,10 +16,10 @@ var nativePiEntryID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 func validNativeAdapterProfile(p NativeRunProfile) bool {
 	switch p.Adapter {
 	case "codex-app-server-text-member/v1":
-		return p.Protocol == "codex-app-server/v2@0.166.0" && p.CLIVersion == "0.166.0" && p.Thinking == "" && !p.PiSendMessageQuote &&
+		return p.Protocol == "codex-app-server/v2" && provider.SupportsCodexVersion(p.CLIVersion) && p.Thinking == "" && !p.PiSendMessageQuote &&
 			p.NativePolicy == (NativeTextPolicy{Sandbox: "read-only", ApprovalPolicy: "never"})
 	case "pi-json-text-member-session/v1":
-		return p.Protocol == "pi-json-session/v3@1.4.0" && p.CLIVersion == "1.4.0" && nativePiModel.MatchString(p.Model) &&
+		return p.Protocol == "pi-json-session/v3" && provider.SupportsPiVersion(p.CLIVersion) && nativePiModel.MatchString(p.Model) &&
 			validNativePiThinking(p.Thinking) && p.NativePolicy == (NativeTextPolicy{Sandbox: "tools-only", ApprovalPolicy: "never"}) &&
 			(!p.PiSendMessageQuote || slices.Contains(p.Tools, "send_message"))
 	}

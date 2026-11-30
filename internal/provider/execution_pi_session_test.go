@@ -34,7 +34,7 @@ func piSessionFixtureSetup(t *testing.T, binary string) (Provider, string, Execu
 	if err := os.WriteFile(extension, []byte("export default function () {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	selected := Provider{ID: "selected", Name: Pi, Version: "1.4.0", Path: binary, Installation: Installed}
+	selected := Provider{ID: "selected", Name: Pi, Version: "1.5.2", Path: binary, Installation: Installed}
 	request := ExecuteRequest{RunID: "run1", CWD: piSessionPrivateTemp(t), RuntimeDir: piSessionPrivateTemp(t), Prompt: "fixture:fresh", Model: "synthetic/model", Thinking: "max"}
 	return selected, extension, request
 }

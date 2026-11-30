@@ -20,7 +20,7 @@ const backgroundApprovalFixtureJSON = `{
 		"provider_id":"pi-fixture",
 		"model":"fixture-provider/discussion-model",
 		"path":"/fixture/pi",
-		"version":"1.4.0",
+		"version":"1.5.2",
 		"transport":"pi_one_shot",
 		"observed_at":"2029-12-31T23:59:59Z"
 	}
@@ -46,7 +46,7 @@ func TestReadBackgroundDispatchApprovalStrictJSON(t *testing.T) {
 		{"case-folded duplicate", strings.Replace(valid, `"paused":false`, `"PAUSED":true,"paused":false`, 1), false},
 		{"escaped duplicate", strings.Replace(valid, `"paused":false`, `"pa\u0075sed":true,"paused":false`, 1), false},
 		{"duplicate preset field", strings.Replace(valid, `"role":"主持"`, `"role":"其他","role":"主持"`, 1), false},
-		{"case-folded qualification duplicate", strings.Replace(valid, `"version":"1.4.0"`, `"Version":"other","version":"1.4.0"`, 1), false},
+		{"case-folded qualification duplicate", strings.Replace(valid, `"version":"1.5.2"`, `"Version":"other","version":"1.5.2"`, 1), false},
 		{"nested unknown field", strings.Replace(valid, `"role":"主持"`, `"extra":true,"role":"主持"`, 1), false},
 		{"trailing object", valid + ` {}`, false},
 	} {

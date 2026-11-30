@@ -52,7 +52,7 @@ func (c config) piFreshTaskWorkLaunch(db *store.Store, engine *coordination.Engi
 	}
 	launch := platform.NewPiFreshTaskWorkLaunch(entry, 0)
 	if !engine.UsesStore(db) || !slices.ContainsFunc(providers, launch.Supports) {
-		return nil, errors.New("Pi 任务续办需要当前 Store、受支持的 Pi 1.4.0 和精确扩展文件对")
+		return nil, errors.New("Pi 任务续办需要当前 Store、受支持的 Pi >= 1.5.2 和精确扩展文件对")
 	}
 	if c.enablePiTaskDecisionProposals && !slices.ContainsFunc(providers, launch.SupportsTaskDecision) {
 		return nil, errors.New("Pi 任务待决问题需要支持该操作的精确续办扩展文件对")

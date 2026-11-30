@@ -45,7 +45,7 @@ func TestNativeSessionReferencePiPayloadIsSeparateAndValueCloned(t *testing.T) {
 		t.Fatal("Pi reference aliases its clone or qualifies for the Codex adapter")
 	}
 	codex := &NativeSessionReference{Version: 1, Codex: &CodexNativeSessionReference{Adapter: codexSessionAdapter, Protocol: codexSessionProtocol,
-		CLIPath: "/synthetic/codex", CLIVersion: "0.166.0", Provider: "synthetic", Model: "model", CWD: "/synthetic/cwd", NativeHome: "/synthetic/home",
+		CLIPath: "/synthetic/codex", CLIVersion: "0.172.0", Provider: "synthetic", Model: "model", CWD: "/synthetic/cwd", NativeHome: "/synthetic/home",
 		NativeThreadID: "thread", NativeTurnID: "turn", ToolsProfileSHA256: strings.Repeat("b", 64), HistorySHA256: strings.Repeat("c", 64), HistoryTurns: 1, HistoryItems: 2}}
 	if !validCodexNativeReference(codex) {
 		t.Fatal("valid Codex reference rejected")
@@ -99,7 +99,7 @@ func codexSessionHistoryFixture() (*codexAppServerProtocol, map[string]any) {
 		map[string]any{"id": "tool", "type": "mcpToolCall", "server": "run-server", "tool": "read_channel", "status": "completed", "arguments": map[string]any{"limit": 1}, "result": map[string]any{"content": []any{map[string]any{"type": "text", "text": "actual tool text"}}, "_meta": nil, "structuredContent": nil}, "error": nil, "durationMs": 10},
 		map[string]any{"id": "answer", "type": "agentMessage", "text": "actual answer", "phase": "final_answer", "startedAtMs": 10, "completedAtMs": 20},
 	}
-	thread := map[string]any{"id": "thread", "cliVersion": "0.166.0", "source": "appServer", "cwd": "/synthetic/cwd", "ephemeral": false,
+	thread := map[string]any{"id": "thread", "cliVersion": "0.172.0", "source": "appServer", "cwd": "/synthetic/cwd", "ephemeral": false,
 		"status": map[string]any{"type": "idle"}, "modelProvider": "synthetic", "updatedAt": 1,
 		"turns": []any{map[string]any{"id": "turn", "status": "completed", "items": items, "error": nil, "startedAt": 1, "completedAt": 2, "durationMs": 10}}}
 	return p, map[string]any{"thread": thread, "readState": map[string]any{"revision": "not-a-history-revision"}}

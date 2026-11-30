@@ -9,8 +9,10 @@ import (
 	"time"
 )
 
+const protocolProbeConfirmedReason = "协议能力已确认"
+
 // Probe accepts only fixed read-only commands. It never establishes connectivity
-// or model capabilities. Account checks require the verified version of each CLI.
+// or model capabilities. Account and protocol checks require supported versions.
 func (r Runner) Probe(ctx context.Context, p Provider, kind ProbeType) Provider {
 	reason := "不支持此只读探针"
 	switch kind {
@@ -18,32 +20,44 @@ func (r Runner) Probe(ctx context.Context, p Provider, kind ProbeType) Provider 
 		p.Version = ""
 	case AccountProbe:
 		p.Account = AccountUnknown
+	case ProtocolProbe:
 	default:
 		kind = "unsupported"
 	}
-	if kind == AccountProbe && p.Name == Agy {
-		reason = "此提供方暂不支持只读账户探针，账户状态保持未知"
-	} else if (p.Name == Pi || p.Name == Codex || p.Name == Agy) && (kind == VersionProbe || kind == AccountProbe) {
+	if (p.Name == Pi || p.Name == Codex) && (kind == VersionProbe || kind == AccountProbe || kind == ProtocolProbe) {
 		args, env := []string{"--version"}, []string{}
 		if p.Name == Pi {
 			env = []string{"PI_OFFLINE=1"}
 		}
-		if kind == AccountProbe {
+		switch kind {
+		case AccountProbe:
 			args = []string{"login", "status"}
 			if p.Name == Pi {
 				args = []string{"auth", "check", "--provider", "openai-codex", "--json", "--no-refresh"}
 			}
+		case ProtocolProbe:
+			args = []string{"app-server", "--help"}
+			if p.Name == Pi {
+				args = []string{"--offline", "--no-extensions", "--help"}
+			}
 		}
 		_, federation := os.LookupEnv("OPENAI_FEDERATION_RULE_ID")
 		_, identityFile := os.LookupEnv("OPENAI_IDENTITY_TOKEN_FILE")
+		versionOK := (p.Name == Pi && SupportsPiVersion(p.Version)) || (p.Name == Codex && SupportsCodexVersion(p.Version))
 		if kind == AccountProbe && p.Name == Codex && (federation || identityFile) {
-			// Codex login status can exchange credentials in workload identity mode.
 			reason = "工作负载身份可能交换凭据，已跳过账户探测"
-		} else if kind == AccountProbe &&
-			((p.Name == Pi && p.Version != "1.4.0") || (p.Name == Codex && p.Version != "0.162.1")) {
-			reason = "此版本尚未验证只读账户探针"
+		} else if (kind == AccountProbe || kind == ProtocolProbe) && !versionOK {
+			if kind == ProtocolProbe {
+				reason = "此版本尚未满足最低协议版本要求"
+			} else {
+				reason = "此版本尚未验证只读账户探针"
+			}
 		} else {
-			result := r.Run(ctx, p.Path, args, env)
+			probeRunner := r
+			if kind == ProtocolProbe && probeRunner.OutputLimit == 0 {
+				probeRunner.OutputLimit = 32768
+			}
+			result := probeRunner.Run(ctx, p.Path, args, env)
 			reason = map[Failure]string{
 				"": "输出无法识别", StartFailure: "无法启动进程", ExitFailure: "进程退出失败",
 				TimedOut: "探测超时", Cancelled: "探测已取消", IncompleteOutput: "输出管道未关闭",
@@ -57,7 +71,7 @@ func (r Runner) Probe(ctx context.Context, p Provider, kind ProbeType) Provider 
 					prefix = "codex-cli "
 				}
 				match := regexp.MustCompile("^" + prefix + `([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})$`).FindStringSubmatch(strings.TrimSpace(result.Stdout))
-				if len(match) == 2 {
+				if len(match) == 2 && isCanonicalVersionFormat(match[1]) {
 					p.Version, reason = match[1], "版本已确认"
 				}
 			}
@@ -71,10 +85,45 @@ func (r Runner) Probe(ctx context.Context, p Provider, kind ProbeType) Provider 
 					reason = "无法确认账户状态：" + reason
 				}
 			}
+			if kind == ProtocolProbe && result.Failure == "" && result.Exited && result.ExitCode == 0 && !result.Truncated {
+				if protocolHelpSupported(p.Name, result.Stdout+"\n"+result.Stderr) {
+					reason = protocolProbeConfirmedReason
+				} else {
+					reason = "CLI 协议参数检查未通过"
+				}
+			}
 		}
 	}
 	p.Evidence = append(append([]Evidence{}, p.Evidence...), Evidence{time.Now().UTC(), kind, reason})
 	return p
+}
+
+func isCanonicalVersionFormat(raw string) bool {
+	_, ok := parseCanonicalSemver(raw)
+	return ok
+}
+
+func protocolHelpSupported(name, output string) bool {
+	switch name {
+	case Pi:
+		return strings.Contains(output, "--mode") &&
+			(strings.Contains(output, "--extension") || strings.Contains(output, "-e")) &&
+			strings.Contains(output, "--no-builtin-tools") &&
+			strings.Contains(output, "--tools")
+	case Codex:
+		return strings.Contains(output, "--listen") && strings.Contains(output, "stdio://")
+	default:
+		return false
+	}
+}
+
+func ProtocolProbeOK(p Provider) bool {
+	for i := len(p.Evidence) - 1; i >= 0; i-- {
+		if p.Evidence[i].Type == ProtocolProbe {
+			return p.Evidence[i].Reason == protocolProbeConfirmedReason
+		}
+	}
+	return false
 }
 
 var maskedAPIKeyStatus = regexp.MustCompile(`^Logged in using an API key - (?:\*{3}|[!-~]{8}\*{3}[!-~]{5})$`)

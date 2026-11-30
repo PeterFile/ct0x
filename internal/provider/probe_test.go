@@ -28,9 +28,9 @@ func TestReadOnlyProbesKeepStatesIndependentAndSanitizeEvidence(t *testing.T) {
 	t.Setenv("PI_OFFLINE", "0")
 	for _, name := range []string{Pi, Codex} {
 		t.Run(name, func(t *testing.T) {
-			version, command, account := "1.4.0", "auth check --provider openai-codex --json --no-refresh", `[ "$PI_OFFLINE" = 1 ] || exit 91; printf '%s' '{"status":"ready","provider":"openai-codex","authType":"oauth"}'`
+			version, command, account := "1.5.2", "auth check --provider openai-codex --json --no-refresh", `[ "$PI_OFFLINE" = 1 ] || exit 91; printf '%s' '{"status":"ready","provider":"openai-codex","authType":"oauth"}'`
 			if name == Codex {
-				version, command, account = "codex-cli 0.162.1", "login status", "printf 'Logged in using ChatGPT' >&2"
+				version, command, account = "codex-cli 0.172.0", "login status", "printf 'Logged in using ChatGPT' >&2"
 			} else {
 				account += "; printf '%s' '" + secret + "' >&2"
 			}
@@ -68,9 +68,9 @@ func TestProbesRequireRecognizedBoundedOutput(t *testing.T) {
 		account   Account
 	}{
 		{"version_launch_is_not_success", Pi, VersionProbe, "exit 0", AccountUnknown},
-		{"version_failure", Pi, VersionProbe, "printf 1.4.0; exit 7", AccountUnknown},
-		{"version_secret", Pi, VersionProbe, "printf '1.4.0\\n" + secret + "'", AccountUnknown},
-		{"codex_version_wrong_prefix", Codex, VersionProbe, "printf 'codex 0.162.1'", AccountUnknown},
+		{"version_failure", Pi, VersionProbe, "printf 1.5.2; exit 7", AccountUnknown},
+		{"version_secret", Pi, VersionProbe, "printf '1.5.2\\n" + secret + "'", AccountUnknown},
+		{"codex_version_wrong_prefix", Codex, VersionProbe, "printf 'codex 0.172.0'", AccountUnknown},
 		{"pi_missing_reason", Pi, AccountProbe, `printf '%s' '{"status":"not_ready","provider":"openai-codex"}'; exit 1`, AccountUnknown},
 		{"pi_provider_not_found", Pi, AccountProbe, `printf '%s' '{"status":"not_ready","provider":"openai-codex","reason":"provider_not_found"}'; exit 1`, AccountUnknown},
 		{"pi_credential_not_available", Pi, AccountProbe, `printf '%s' '{"status":"not_ready","provider":"openai-codex","reason":"credential_not_available"}'; exit 1`, AccountUnknown},
@@ -92,9 +92,9 @@ func TestProbesRequireRecognizedBoundedOutput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := executable(t, filepath.Join(t.TempDir(), tc.cli), tc.body+"\nprintf '%s' '"+secret+"' >&2")
 			p := Discover(Search{Explicit: []Location{{tc.cli, path}}})[0]
-			version := "0.162.1"
+			version := "0.172.0"
 			if tc.cli == Pi {
-				version = "1.4.0"
+				version = "1.5.2"
 			}
 			p.Version, p.Account = version, Authenticated
 			p = (Runner{OutputLimit: 96}).Probe(context.Background(), p, tc.kind)
@@ -141,7 +141,7 @@ func TestCodexAccountProbeRecognizesOnlyKnownSingleLineStatuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := executable(t, filepath.Join(t.TempDir(), Codex), "printf '%s\\n' '"+tc.status+"' >&2")
 			p := Discover(Search{Explicit: []Location{{Codex, path}}})[0]
-			p.Version = "0.162.1"
+			p.Version = "0.172.0"
 			p = (Runner{}).Probe(context.Background(), p, AccountProbe)
 			if p.Account != tc.account || p.Connectivity != Unchecked || p.Capabilities != (Capabilities{}) {
 				t.Fatalf("unexpected normalized account state: %s", p.Account)
@@ -170,7 +170,7 @@ func TestCodexAccountProbeSkipsWorkloadIdentityMarkersIncludingEmpty(t *testing.
 				marker := filepath.Join(root, "executed")
 				path := executable(t, filepath.Join(root, Codex), ": > '"+marker+"'; printf 'Logged in using ChatGPT' >&2")
 				p := Discover(Search{Explicit: []Location{{Codex, path}}})[0]
-				p.Version, p.Account = "0.162.1", Authenticated
+				p.Version, p.Account = "0.172.0", Authenticated
 				got := (Runner{}).Probe(context.Background(), p, AccountProbe)
 				data, _ := json.Marshal(got)
 				if got.Account != AccountUnknown || got.Evidence[1].Reason != "工作负载身份可能交换凭据，已跳过账户探测" || strings.Contains(string(data), secret) {
@@ -190,8 +190,8 @@ func TestCodexAccountProbeSkipsWorkloadIdentityMarkersIncludingEmpty(t *testing.
 func TestAccountProbesRequireVerifiedVersionsAndRejectArbitraryProbes(t *testing.T) {
 	withoutWorkloadIdentity(t)
 	for _, tc := range []struct{ name, verified, old, newer string }{
-		{Pi, "1.4.0", "1.3.0", "1.4.1"},
-		{Codex, "0.162.1", "0.162.0", "0.162.2"},
+		{Pi, "1.5.2", "1.5.1", "1.5.3"},
+		{Codex, "0.172.0", "0.171.9", "0.172.1"},
 	} {
 		for _, version := range []string{"", tc.old, tc.newer, tc.verified} {
 			t.Run(tc.name+"/version="+version, func(t *testing.T) {
@@ -217,12 +217,12 @@ func TestAccountProbesRequireVerifiedVersionsAndRejectArbitraryProbes(t *testing
 				if got.Version != version {
 					t.Fatal("account probe changed the independent version state")
 				}
-				if version == tc.verified {
+				if version == tc.verified || version == tc.newer {
 					if got.Account != Authenticated {
-						t.Fatal("verified version must permit the known account probe")
+						t.Fatal("supported version must permit the known account probe")
 					}
 					if _, err := os.Stat(marker); err != nil {
-						t.Fatal("verified version fixture never executed")
+						t.Fatal("supported version fixture never executed")
 					}
 				} else {
 					if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -234,15 +234,5 @@ func TestAccountProbesRequireVerifiedVersionsAndRejectArbitraryProbes(t *testing
 				}
 			})
 		}
-	}
-	agyPath := executable(t, filepath.Join(t.TempDir(), Agy), "printf '1.5.16\\n'")
-	agyProvider := Discover(Search{Explicit: []Location{{Agy, agyPath}}})[0]
-	agyProvider = (Runner{}).Probe(context.Background(), agyProvider, VersionProbe)
-	if agyProvider.Version != "1.5.16" || agyProvider.Account != AccountUnknown {
-		t.Fatalf("unexpected agy version probe: %+v", agyProvider)
-	}
-	agyProvider = (Runner{}).Probe(context.Background(), agyProvider, AccountProbe)
-	if agyProvider.Account != AccountUnknown || agyProvider.Version != "1.5.16" {
-		t.Fatalf("agy account probe must remain unknown: %+v", agyProvider)
 	}
 }

@@ -39,7 +39,7 @@ func TestCodexNativeIntakeColdResume(t *testing.T) {
 	cli := filepath.Join(root, "codex-fixture")
 	script := `#!/bin/sh
 set -eu
-if [ "$*" = --version ]; then printf 'codex-cli 0.166.0\n'; exit 0; fi
+if [ "$*" = --version ]; then printf 'codex-cli 0.172.0\n'; exit 0; fi
 case "$*" in
 *' app-server --listen stdio://') ;;
 *) exit 99 ;;
@@ -65,7 +65,7 @@ esac
 		// discovery on restart only queries the fake CLI's exact version.
 		endpoint, stop := startRun(t, args...)
 		selected := executionProvider(t, endpoint)
-		if selected.Version != "0.166.0" || selected.Installation != provider.Installed || n > 1 && selected.ID != member.ProviderID {
+		if selected.Version != "0.172.0" || selected.Installation != provider.Installed || n > 1 && selected.ID != member.ProviderID {
 			t.Fatalf("fixture discovery did not select its exact local CLI on startup %d", n)
 		}
 		if n == 1 {
@@ -259,7 +259,7 @@ func TestCodexIntakeAppServerFixture(t *testing.T) {
 	must(err == nil && string(f.Params["model"]) == `"`+codexIntakeFixtureModel+`"`, "configured model")
 	thread := func(history any) map[string]any {
 		return map[string]any{"id": codexIntakeFixtureThread, "turns": history, "ephemeral": false, "status": map[string]string{"type": "idle"},
-			"cliVersion": "0.166.0", "cwd": cwd, "modelProvider": "synthetic", "source": "vscode", "historyMode": "legacy"}
+			"cliVersion": "0.172.0", "cwd": cwd, "modelProvider": "synthetic", "source": "vscode", "historyMode": "legacy"}
 	}
 	var conf struct {
 		Servers map[string]struct {

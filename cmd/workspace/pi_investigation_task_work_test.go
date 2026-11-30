@@ -19,7 +19,7 @@ import (
 // command is the repository's synthetic executable with fixed probe output.
 func TestPiFreshInvestigationWorkComposition(t *testing.T) {
 	ctx := t.Context()
-	fake := newExecutionFixture(t, "1.4.0")
+	fake := newExecutionFixture(t, "1.5.2")
 	ordinary := memberToolsEntry(t)
 	entry := filepath.Join(filepath.Dir(ordinary), "fresh-investigation-work.ts")
 	textEntry := filepath.Join(filepath.Dir(ordinary), "fresh-task-work.ts")
@@ -28,7 +28,7 @@ func TestPiFreshInvestigationWorkComposition(t *testing.T) {
 	const a7Opt = "--enable-discussion-work-return"
 	catalog := platform.DiscoverProviders(ctx, provider.Search{Explicit: []provider.Location{{Name: provider.Pi, Path: fake.path}}}, provider.Runner{})
 	providers, err := providerSnapshot(catalog)
-	if err != nil || len(providers) != 1 || providers[0].Version != "1.4.0" {
+	if err != nil || len(providers) != 1 || providers[0].Version != "1.5.2" {
 		t.Fatalf("missing synthetic Pi provider: %v", err)
 	}
 	for _, mode := range []string{"first-only", "typed-only", "typed-with-text", "managed-owners", "managed-with-text-and-resume", "discussion-return"} {

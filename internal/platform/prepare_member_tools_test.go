@@ -115,7 +115,7 @@ func TestPrepareMemberToolsFullPolicyDoesNotIssueDuringConstruction(t *testing.T
 }
 
 func selectPrepareMemberToolsPi(f *prepareFixture) {
-	f.opts.Providers[1].Name, f.opts.Providers[1].Version = provider.Pi, "1.4.0"
+	f.opts.Providers[1].Name, f.opts.Providers[1].Version = provider.Pi, "1.5.2"
 }
 
 func TestPrepareMemberToolsAuthoritativeContextWithoutPreclaimAuthority(t *testing.T) {
@@ -186,9 +186,9 @@ func TestPrepareMemberToolsModelAndProviderGates(t *testing.T) {
 			case "old Pi":
 				f.opts.Providers[1].Version = "1.3.0"
 			case "new Pi":
-				f.opts.Providers[1].Version = "1.4.1"
+				f.opts.Providers[1].Version = "1.5.1"
 			case "unnormalized Pi":
-				f.opts.Providers[1].Version = "v1.4.0"
+				f.opts.Providers[1].Version = "v1.5.2"
 			case "uninstalled":
 				f.opts.Providers[1].Installation = ""
 			case "other provider":

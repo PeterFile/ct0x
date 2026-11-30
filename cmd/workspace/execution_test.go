@@ -32,6 +32,9 @@ func newExecutionFixture(t *testing.T, version string) executionFixture {
 'auth check --provider openai-codex --json --no-refresh')
   printf 'account\n' >> "$root/probes"
   printf '%s' '{"status":"ready","provider":"openai-codex","authType":"oauth"}'; exit 0;;
+'--offline --no-extensions --help')
+  printf 'protocol\n' >> "$root/probes"
+  printf '%s' 'pi --mode -e --extension --no-builtin-tools --tools'; exit 0;;
 esac
 printf 'execute\n' >> "$root/calls"
 printf '%s\n' "$@" > "$root/args"
@@ -180,9 +183,9 @@ func TestExecutionMaxActiveConfig(t *testing.T) {
 func TestExecutionProcessBaseline(t *testing.T) {
 	for _, mode := range []string{"disabled", "explicit-disabled", "enabled", "missing-provider", "unsupported", "external-workspace"} {
 		t.Run(mode, func(t *testing.T) {
-			version := "1.4.0"
+			version := "1.5.2"
 			if mode == "unsupported" {
-				version = "1.4.1"
+				version = "1.5.1"
 			}
 			f, dir := newExecutionFixture(t, version), t.TempDir()
 			args := []string{"--listen", "127.0.0.1:0", "--data-dir", dir, "--pi-path", f.path}
@@ -283,7 +286,7 @@ func TestExecutionProcessBaseline(t *testing.T) {
 }
 
 func TestExecutionStartupRejectsUnsafeRoots(t *testing.T) {
-	f := newExecutionFixture(t, "1.4.0")
+	f := newExecutionFixture(t, "1.5.2")
 	for _, name := range []string{"runtime", "workspaces"} {
 		for _, kind := range []string{"symlink", "file", "permissions"} {
 			t.Run(name+"/"+kind, func(t *testing.T) {
@@ -333,7 +336,7 @@ type executionFailWriter struct{ err error }
 func (w executionFailWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestExecutionStartupOutputFailureReleasesOwnership(t *testing.T) {
-	f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+	f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 	url, stop := startRun(t, "--listen", "127.0.0.1:0", "--data-dir", dir, "--pi-path", f.path)
 	_, _, message := enqueueExecution(t, url, executionProvider(t, url).ID, "")
 	if err := stop(); err != nil {
@@ -356,7 +359,7 @@ func TestExecutionStartupOutputFailureReleasesOwnership(t *testing.T) {
 }
 
 func TestExecutionSchedulerFailureStopsHTTP(t *testing.T) {
-	f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+	f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	output := startupWriter{lines: make(chan string, 4)}

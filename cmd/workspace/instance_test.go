@@ -216,7 +216,7 @@ func TestInstanceOwnershipAcrossProcesses(t *testing.T) {
 
 func TestInstanceStartupRecoveryIsFencedByOwnership(t *testing.T) {
 	dir := t.TempDir()
-	fixture := newExecutionFixture(t, "1.4.0")
+	fixture := newExecutionFixture(t, "1.5.2")
 	selected := provider.Discover(provider.Search{Explicit: []provider.Location{{Name: provider.Pi, Path: fixture.path}}})[0]
 	ctx := context.Background()
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
@@ -337,7 +337,7 @@ func TestInstanceRejectsUnsafeFilesBeforeOpeningDatabase(t *testing.T) {
 }
 
 func TestExecutionSignalDrainsReceiptsAndHTTPBeforeOwnershipRelease(t *testing.T) {
-	f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+	f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 	if err := os.WriteFile(filepath.Join(f.root, "hold"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}

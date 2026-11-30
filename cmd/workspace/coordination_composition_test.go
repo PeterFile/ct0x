@@ -140,7 +140,7 @@ func coordinationCompositionReadinessURL(base, group, message, delivery string) 
 func TestCoordinationCompositionRoutesOptIn(t *testing.T) {
 	for _, mode := range []string{"api-only", "ordinary-tools", "roles"} {
 		t.Run(mode, func(t *testing.T) {
-			f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+			f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 			args := []string{"--listen", "127.0.0.1:0", "--data-dir", dir, "--pi-path", f.path}
 			if mode != "api-only" {
 				args = memberToolsArgs(t, dir, f.path)

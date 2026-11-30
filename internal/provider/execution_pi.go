@@ -106,7 +106,7 @@ func (o *executionOutput) damageFrame() {
 	}
 }
 
-// Pi 1.4.0 print-mode.js emits the header before prompt(). The ordinary
+// Pi >= 1.5.2 print-mode emits the header before prompt(). The ordinary
 // adapter treats agent_start as acceptance. Native-session mode also needs the
 // current prompt's user pair. Settlement follows retries/recovery/queued work.
 func (o *executionOutput) recordPi(line []byte) {

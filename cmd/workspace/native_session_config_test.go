@@ -74,7 +74,7 @@ func TestNativeSessionConfigDefaultOffAndPrerequisites(t *testing.T) {
 	if err := runWithSearch(context.Background(), []string{"--help"}, &help, provider.Search{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"--enable-native-session-resume  实验性原生文本会话续接", "--native-pi-thinking", "默认禁用", "Codex 0.166.0 须同时启用 --enable-codex-app-server，限普通 chat_intake/v1", "不启用文件会话、调查续接或运行中追加"} {
+	for _, want := range []string{"--enable-native-session-resume  实验性原生文本会话续接", "--native-pi-thinking", "默认禁用", "Codex >= 0.172.0 须同时启用 --enable-codex-app-server，限普通 chat_intake/v1", "不启用文件会话、调查续接或运行中追加"} {
 		if !strings.Contains(help.String(), want) {
 			t.Fatalf("help omits %q", want)
 		}
@@ -83,7 +83,7 @@ func TestNativeSessionConfigDefaultOffAndPrerequisites(t *testing.T) {
 
 func TestNativeSessionExecutionCompositionAndOldToken403(t *testing.T) {
 	ctx := context.Background()
-	fixture := newExecutionFixture(t, "1.4.0")
+	fixture := newExecutionFixture(t, "1.5.2")
 	catalog := platform.DiscoverProviders(ctx, provider.Search{Explicit: []provider.Location{{Name: provider.Pi, Path: fixture.path}}}, provider.Runner{})
 	items, _, err := catalog.List(10, "")
 	if err != nil || len(items) != 1 {

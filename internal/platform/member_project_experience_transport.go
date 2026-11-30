@@ -14,7 +14,6 @@ import (
 // at issuance. A zero pin on an enabled projection denotes lookup only.
 type memberProjectExperienceTransport struct {
 	enabled    bool
-	mcp        bool // Bound only to an AGY session transport.
 	pin        domain.ArtifactVersionRef
 	deliveryID string // Nonempty only on the production durable-approval path.
 }
@@ -37,7 +36,7 @@ func (e *memberToolRuntimeRun) issueFreshDeliveryArtifactRead(ctx context.Contex
 	grants.Operations = append(slices.Clone(grants.Operations), provider.ReadArtifactTool)
 	grants.Artifacts = approval.owner
 	return e.runtime.tools.issue(ctx, claim, grants, purpose, e.intakeSchema, nil, e.automaticText,
-		memberProjectExperienceTransport{enabled: true, mcp: e.projectExperienceMCP, pin: approval.pin, deliveryID: e.binding.DeliveryID})
+		memberProjectExperienceTransport{enabled: true, pin: approval.pin, deliveryID: e.binding.DeliveryID})
 }
 
 // IssueFreshPiProjectExperience is for trusted fresh Pi composition before

@@ -41,7 +41,7 @@ func newInvestigationOwnerPreparer(t *testing.T, f *boundWorkReportFixture, asse
 	roleOK(t, os.WriteFile(cli, nil, 0700)) // No usable executable, even if invoked erroneously.
 	bridges, err := filepath.Abs("../../extensions/pi-bridge")
 	roleOK(t, err)
-	providers := []provider.Provider{{ID: f.worker.ProviderID, Name: provider.Pi, Version: "1.4.0", Installation: provider.Installed, Path: cli}}
+	providers := []provider.Provider{{ID: f.worker.ProviderID, Name: provider.Pi, Version: "1.5.2", Installation: provider.Installed, Path: cli}}
 	if commit == nil {
 		commit = func(check context.Context, plan store.FreshTaskWorkLaunch, admit func() bool) error {
 			return f.db.CommitInvestigationTaskWorkLaunch(check, store.InvestigationTaskWorkLaunch(plan), admit)
