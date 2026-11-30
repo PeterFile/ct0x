@@ -571,6 +571,19 @@ def read_json(path):
     return verifier.decode(Path(path).read_text(encoding="utf-8"))
 
 
+def load_evidence(directory):
+    directory = Path(directory)
+    nested = sorted(directory.glob("*/unit.json"))
+    flat = directory / "unit.json"
+    if flat.exists() or flat.is_symlink():
+        check(flat.is_file() and not flat.is_symlink() and not nested and list(directory.iterdir()) == [flat],
+              "任务证据缺失、重复或多余" + RERUN_ALL)
+        return [read_json(flat)]
+    check(all(path.is_file() and not path.is_symlink() and not path.parent.is_symlink() for path in nested),
+          "任务证据缺失、重复或多余" + RERUN_ALL)
+    return [read_json(path) for path in nested]
+
+
 def load_manifest(path):
     value = read_json(path)
     check(value.get("schema") == 1 and isinstance(value.get("rules"), list) and value["rules"], "回归登记 schema/rules 非法")
@@ -650,7 +663,7 @@ def main():
         if args.command == "run":
             write_json(args.output, run_task(root, plan, args.index, event, os.environ, args.unit, args.kind))
         else:
-            evidence = [read_json(path) for path in sorted(args.evidence.glob("*/unit.json"))]
+            evidence = load_evidence(args.evidence)
             write_json(args.output, finalize(plan, json.loads(os.environ["NEEDS_JSON"]), evidence))
 
 

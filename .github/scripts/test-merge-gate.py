@@ -655,6 +655,46 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(names(path, "tests") or names(path, "ordinary"))
 
+    def test_load_evidence_handles_flat_single_and_nested_multi_and_rejects_invalid_layouts(self):
+        gate = load("merge-gate")
+        with tempfile.TemporaryDirectory(prefix="merge-evidence-") as temporary:
+            root = Path(temporary)
+            empty = root / "empty"
+            empty.mkdir()
+            self.assertEqual(gate.load_evidence(empty), [])
+
+            flat_dir = root / "flat"
+            flat_dir.mkdir()
+            (flat_dir / "unit.json").write_text('{"unit":"identity-diff","result":"success"}\n', encoding="utf-8")
+            self.assertEqual(gate.load_evidence(flat_dir), [{"unit": "identity-diff", "result": "success"}])
+
+            nested_dir = root / "nested"
+            for idx, name in enumerate(("identity-diff", "ci")):
+                sub = nested_dir / f"merge-unit-1-1-{idx}"
+                sub.mkdir(parents=True)
+                (sub / "unit.json").write_text(json.dumps({"unit": name, "result": "success"}) + "\n", encoding="utf-8")
+            self.assertEqual([row["unit"] for row in gate.load_evidence(nested_dir)], ["identity-diff", "ci"])
+
+            mixed = root / "mixed"
+            (mixed / "merge-unit-1-1-0").mkdir(parents=True)
+            (mixed / "unit.json").write_text('{"unit":"identity-diff"}\n', encoding="utf-8")
+            (mixed / "merge-unit-1-1-0/unit.json").write_text('{"unit":"ci"}\n', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.load_evidence(mixed)
+
+            extra = root / "extra"
+            extra.mkdir()
+            (extra / "unit.json").write_text('{"unit":"identity-diff"}\n', encoding="utf-8")
+            (extra / "stray.txt").write_text("x", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.load_evidence(extra)
+
+            link_dir = root / "symlink"
+            link_dir.mkdir()
+            (link_dir / "unit.json").symlink_to(flat_dir / "unit.json")
+            with self.assertRaises(ValueError):
+                gate.load_evidence(link_dir)
+
 
 if __name__ == "__main__":
     unittest.main()
