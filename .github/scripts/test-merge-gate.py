@@ -288,6 +288,9 @@ class GateTests(unittest.TestCase):
         self.assertFalse((HERE.parents[1] / "internal/store/merge_gate_migration_test.go").exists(),
                          "Merge-only prefix matrix must not enter pre-existing Full race slots")
         self.assertTrue((HERE / "merge-gate-migration_test.go.template").is_file())
+        self.assertTrue((HERE / "merge-gate-migration_target_v1_test.go.template").is_file())
+        self.assertIn(".github/scripts/merge-gate-migration_target_v1_test.go.template", self.gate.POLICY_PATHS)
+        self.assertTrue(manifest.get("target_v1_rules"))
 
     def test_compile_only_package_and_real_test_execution(self):
         self.gate.run_go(self.root, {"package": "fixture/a", "race": False, "names": None,
@@ -903,6 +906,102 @@ class ManifestTests(unittest.TestCase):
             (link_dir / "unit.json").symlink_to(flat_dir / "unit.json")
             with self.assertRaises(ValueError):
                 gate.load_evidence(link_dir)
+
+    def test_dual_mode_schema_detection_and_bridge_removal_boundaries(self):
+        gate = load("merge-gate")
+        with tempfile.TemporaryDirectory(prefix="merge-dual-mode-") as temporary:
+            root = Path(temporary)
+            def git(*args, input=None):
+                return subprocess.run(["git", "-C", str(root), *args], input=input, text=True,
+                                      capture_output=True, check=True).stdout.strip()
+            git("init", "-q")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            (root / "go.mod").write_text("module agentworkspace\n\ngo 1.26.0\n", encoding="utf-8")
+            (root / "internal/provider").mkdir(parents=True)
+            (root / "internal/platform").mkdir(parents=True)
+            (root / "internal/store").mkdir(parents=True)
+            (root / "internal/provider/provider.go").write_text("package provider\n", encoding="utf-8")
+            (root / "internal/platform/platform.go").write_text("package platform\n", encoding="utf-8")
+            (root / "internal/store/migrations.go").write_text("package store\n", encoding="utf-8")
+            (root / "extensions/pi-bridge").mkdir(parents=True)
+            (root / "extensions/pi-bridge/package.json").write_text("{}\n", encoding="utf-8")
+            (root / "extensions/pi-bridge/index.ts").write_text("export {}\n", encoding="utf-8")
+            git("add", "--all")
+            git("commit", "-qm", "legacy base")
+            base = git("rev-parse", "HEAD")
+
+            self.assertEqual(gate.detect_schema_mode(root), "legacy_v48")
+
+            # Missing both schemas in main workspace fails closed.
+            (root / "internal/store/migrations.go").unlink()
+            with self.assertRaises(ValueError):
+                gate.detect_schema_mode(root)
+
+            # Mixed or partial target_v1 states fail closed.
+            (root / "internal/store/target_v1.sql").write_text("-- target\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.detect_schema_mode(root)
+            (root / "internal/store/legacy_v48").mkdir()
+            (root / "internal/store/legacy_v48/1.sql").write_text("-- 1\n", encoding="utf-8")
+            (root / "internal/store/migrations.go").write_text("package store\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                gate.detect_schema_mode(root)
+            (root / "internal/store/target_v1.sql").unlink()
+            with self.assertRaises(ValueError):
+                gate.detect_schema_mode(root)
+
+            # Reset to clean legacy_v48 and attempt deleting extensions/pi-bridge/package.json -> blocked.
+            git("checkout", "--", "internal/store")
+            for extra in ("target_v1.sql", "legacy_v48/1.sql"):
+                p = root / "internal/store" / extra
+                if p.exists():
+                    p.unlink()
+            if (root / "internal/store/legacy_v48").exists():
+                (root / "internal/store/legacy_v48").rmdir()
+            (root / "extensions/pi-bridge/package.json").unlink()
+            git("add", "--all")
+            git("commit", "-qm", "illegal bridge delete")
+            bad_sha = git("rev-parse", "HEAD")
+            manifest = {
+                "schema": 1,
+                "rules": [{"paths": ["internal/provider/"], "tests": {}}],
+                "target_v1_rules": [{
+                    "id": "target-v1-wrapper",
+                    "paths": ["extensions/", "internal/provider/"],
+                    "tests": {"agentworkspace/internal/provider": ["TestThinWrapperOK"]},
+                }],
+            }
+            with self.assertRaises(ValueError):
+                gate.select(root, base, bad_sha, manifest)
+
+            # Switch to clean target_v1 with deleted extensions/pi-bridge and unresolved test check.
+            (root / "extensions/pi-bridge/index.ts").unlink()
+            (root / "extensions/pi-bridge").rmdir()
+            (root / "internal/store/migrations.go").unlink()
+            (root / "internal/store/target_v1.sql").write_text("-- target\n", encoding="utf-8")
+            (root / "internal/store/legacy_v48").mkdir()
+            (root / "internal/store/legacy_v48/1.sql").write_text("-- 1\n", encoding="utf-8")
+            (root / "internal/provider/wrapper_test.go").write_text(
+                'package provider\nimport "testing"\nfunc TestThinWrapperOK(t *testing.T) {}\n', encoding="utf-8"
+            )
+            git("add", "--all")
+            git("commit", "-qm", "target_v1 transition")
+            tv1_sha = git("rev-parse", "HEAD")
+
+            self.assertEqual(gate.detect_schema_mode(root), "target_v1")
+            selected = gate.select(root, base, tv1_sha, manifest)
+            self.assertEqual(selected["schema_mode"], "target_v1")
+            self.assertFalse(selected["bridge"])
+            self.assertIn("agentworkspace/internal/provider", selected["packages"])
+            self.assertIn("agentworkspace/internal/platform", selected["packages"])
+            self.assertEqual(selected["race"], {"agentworkspace/internal/provider": ["TestThinWrapperOK"]})
+            self.assertEqual(selected["unresolved"], [])
+
+            missing = copy.deepcopy(manifest)
+            missing["target_v1_rules"][0]["tests"]["agentworkspace/internal/provider"].append("TestDoesNotExist")
+            bad_selected = gate.select(root, base, tv1_sha, missing)
+            self.assertEqual(bad_selected["unresolved"], ["agentworkspace/internal/provider:TestDoesNotExist"])
 
 
 if __name__ == "__main__":

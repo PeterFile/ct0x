@@ -25,6 +25,11 @@
 
 `merge-gate-migrations.json` 独立固定已发布 18d11a3 的 48 个原始 SQL SHA-256，构建旧数据库前校验。候选登记必须精确覆盖运行时全部迁移的长度、顺序和摘要，同时保留受信主干全部旧前缀；追加 v49 后，下一轮主干的 v49 也被冻结，不能同步改 SQL/摘要/测试来自证。每个前缀创建有 group/member 标记的磁盘 SQLite，升级、比较 ledger/schema、重复 reopen/replay 和跨群组读取。
 
+在架构收敛切换期间，`merge-gate.py` 与 `merge-gate-migration.py` 依据 `internal/store/` 实际目录布局自动判定 `legacy_v48`（存在 `migrations.go` 且无 `target_v1.sql`/`legacy_v48/`）或 `target_v1`（`target_v1.sql` 与 `legacy_v48/` 成对存在且已移除 `migrations.go`），两者并存或残缺时 fail-closed 阻断：
+
+- `legacy_v48` 模式保留既有 `rules` 与 `merge-gate-migration_test.go.template`，且在主仓库 `go.mod` 下禁止删除 `extensions/pi-bridge/package.json`。
+- `target_v1` 模式切换至 `merge-gate-manifest.json` 的 `target_v1_rules`、`target_v1_migration_paths` 与 `merge-gate-migration_target_v1_test.go.template`（校验全量 `v1..v48 -> target_v1` 原子迁移、无静默丢行、`user_version=100`、schema 对象计数及跨频道隔离），并在移除 `extensions/pi-bridge/` 后跳过 bridge client 构建而继续触发 `internal/provider` 与 `internal/platform` Go 门禁。
+
 高风险路径及原执行模式登记见 `merge-gate-manifest.json`。历史缺少现代测试、旧 schema/方法数前置失败或未到业务断言，不算已捕获安全缺陷；纯 docs/Web 的 CLI 时序故障保留给相应 Full，不按时间相关性扩大合并门禁。
 
 `Merge tests / <unit>` 和 `Merge evidence` 均只读。汇总明确要求计划及每个任务为 success，核对 repo/PR/来源 fork/head/base/merge/tree/run/attempt 和精确槽覆盖，cancelled/skipped/missing 不算成功。上传 `merge-gate-<run_id>-<run_attempt>`，只含 `merge-gate.json`。

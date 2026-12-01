@@ -1,6 +1,118 @@
 {
   "schema": 1,
   "migration_paths": ["internal/store/*migration*", "internal/store/*schema*", "internal/store/*.sql", "internal/store/store.go"],
+  "target_v1_migration_paths": [
+    "internal/store/*migration*",
+    "internal/store/*schema*",
+    "internal/store/*.sql",
+    "internal/store/legacy_v48/",
+    "internal/store/extract*",
+    "internal/store/migrate*",
+    "internal/store/store.go"
+  ],
+  "target_v1_rules": [
+    {
+      "id": "target-v1-core-safety",
+      "paths": [
+        "internal/store/",
+        "internal/domain/",
+        "internal/coordination/",
+        "internal/scheduler/",
+        "internal/platform/",
+        "internal/provider/",
+        "internal/httpapi/",
+        "cmd/workspace/",
+        "extensions/"
+      ],
+      "tests": {
+        "agentworkspace/internal/store": [
+          "TestStoreOpenWALPoolAndSyncModes",
+          "TestStoreConcurrentWritersAndReadersZeroSQLiteBusy",
+          "TestDDLContractActiveTurnUniqueness",
+          "TestDDLContractZeroMemberPresetDedup",
+          "TestDDLContractMultiDirGrantsAndDecisionsCheck"
+        ],
+        "agentworkspace/internal/coordination": [
+          "TestResourceClaims16ConcurrentBarrierSingleWinner",
+          "TestTier2ProcessGroupReconcileSIGKILLAndHostReboot"
+        ],
+        "agentworkspace/internal/httpapi": [
+          "TestMemberToolsMCPPreboundSessionRejectsForgedIdentity",
+          "TestMemberToolsMCPRuntimeDisconnectReplayZeroDuplicates"
+        ],
+        "agentworkspace/cmd/workspace": [
+          "TestSingleBinaryStartup8FlagsAndWebSPA"
+        ]
+      }
+    },
+    {
+      "id": "target-v1-migration-lossless",
+      "paths": [
+        "internal/store/*migration*",
+        "internal/store/*schema*",
+        "internal/store/*.sql",
+        "internal/store/legacy_v48/",
+        "internal/store/extract*",
+        "internal/store/migrate*",
+        "internal/store/store.go",
+        ".github/scripts/merge-gate-migrations.json",
+        ".github/scripts/merge-gate-migration.py",
+        ".github/scripts/merge-gate-migration_target_v1_test.go.template",
+        ".github/scripts/merge-gate-manifest.json"
+      ],
+      "ordinary": {
+        "agentworkspace/internal/store": [
+          "TestLegacyV1ToV48RegistrySHA256Match"
+        ]
+      },
+      "tests": {
+        "agentworkspace/internal/store": [
+          "TestTargetV1SchemaObjectCounts",
+          "TestMigrateLegacyPrefixesToTargetV1",
+          "TestMigrateSyntheticGroupBackgroundToTargetV1",
+          "TestMigrateFaultInjectionZeroMutation",
+          "TestMigrateFailsClosedOnUnaccountedTableAndCorruptHistory"
+        ]
+      }
+    },
+    {
+      "id": "target-v1-pi-mcp-wrapper",
+      "paths": [
+        "extensions/",
+        "internal/provider/"
+      ],
+      "tests": {
+        "agentworkspace/internal/provider": [
+          "TestPiThinMCPWrapperSymlinkIsolationPreservesHostAgentDir"
+        ]
+      }
+    },
+    {
+      "id": "target-v1-ci-envelope",
+      "paths": [
+        ".github/workflows/ci*.yml",
+        ".github/workflows/merge-gate.yml",
+        ".github/scripts/ci-*.py",
+        ".github/scripts/verify-store-shard.py",
+        ".github/scripts/merge-gate.py",
+        ".github/scripts/merge-gate-manifest.json"
+      ],
+      "tests": {
+        "agentworkspace/internal/store": [
+          "TestTargetV1SchemaObjectCounts"
+        ],
+        "agentworkspace/internal/coordination": [
+          "TestResourceClaims16ConcurrentBarrierSingleWinner"
+        ],
+        "agentworkspace/internal/httpapi": [
+          "TestMemberToolsMCPPreboundSessionRejectsForgedIdentity"
+        ],
+        "agentworkspace/cmd/workspace": [
+          "TestSingleBinaryStartup8FlagsAndWebSPA"
+        ]
+      }
+    }
+  ],
   "rules": [
     {
       "paths": [
