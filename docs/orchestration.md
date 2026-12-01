@@ -65,7 +65,7 @@ The initial Source is the local IM. **Reply destination** means the authorized C
 
 Runtime is the composition root. It owns the process lock, SQLite writer/reader pools, private `0700` materialization directories, provider adapters, loopback HTTP/MCP server, startup, and ordered `wal_checkpoint(TRUNCATE)` shutdown. It contains no admission rules.
 
-Engine is the single writer of coordination aggregates through small role-scoped interfaces inside single-pass `BEGIN IMMEDIATE` Go transactions (relying on SQL PK/composite-FK/CHECK constraints, 9 partial unique indexes, and 10 single-table immutability triggers, with zero cross-table JOIN triggers):
+Engine is the single writer of coordination aggregates through small role-scoped interfaces inside single-pass `BEGIN IMMEDIATE` Go transactions (relying on SQL PK/composite-FK/CHECK constraints, 11 partial unique indexes, and 10 single-table immutability triggers, with zero cross-table JOIN triggers):
 
 | Caller | Interface responsibilities |
 | --- | --- |
@@ -117,7 +117,7 @@ Preserve drafts, pending/uncertain mutations, and idempotency keys across Channe
 
 ## Convergence acceptance
 
-Implementation proceeds through isolated worktrees along [architecture-convergence-roadmap.md](plans/architecture-convergence-roadmap.md) and merges to `master` only when all four release gates pass: (1) 5 historical samples lossless migration to 39 tables with zero silent drops; (2) zero `SQLITE_BUSY` across normal/`-race` concurrency and 5 DDL structural constraint proofs; (3) significant `-race` speedup calibrated against Phase 0 local per-package baseline with zero 600s timeouts; and (4) the single default startup profile (`127.0.0.1:7310`) passing all 6 real Playwright browser + dual CLI (`Pi >= 1.5.2`, `Codex >= 0.172.0`) end-to-end loops in [PRD.md](../PRD.md).
+Implementation proceeds through isolated worktrees along [architecture-convergence-roadmap.md](plans/architecture-convergence-roadmap.md) and merges to `master` only when all four release gates pass: (1) 5 historical samples lossless migration to 39 tables with zero silent drops; (2) zero `SQLITE_BUSY` across normal/`-race` concurrency and 6 DDL structural constraint proofs; (3) significant `-race` speedup calibrated against Phase 0 local per-package baseline with zero 600s timeouts; and (4) the single default startup profile (`127.0.0.1:7310`) passing all 6 real Playwright browser + dual CLI (`Pi >= 1.5.2`, `Codex >= 0.172.0`) end-to-end loops in [PRD.md](../PRD.md).
 
 ## Pinned design provenance
 
