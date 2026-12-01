@@ -30,7 +30,7 @@ func NewCodexAppServerThreadDecisionExecutor(selected Provider, endpoint, token 
 		return nil, err
 	}
 	return codexAppServerThreadDecisionExecutor{codexAppServerExecutor: codexAppServerExecutor{command},
-		config: memberToolConfig{endpoint: endpoint, origin: origin, token: token},
+		config:       memberToolConfig{endpoint: endpoint, origin: origin, token: token},
 		bindLifetime: bindLifetime, observeLifecycle: observeLifecycle}, nil
 }
 

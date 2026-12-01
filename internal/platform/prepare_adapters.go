@@ -223,4 +223,3 @@ func (p *Preparer) AdapterReports() map[string]ProviderAdapterReport {
 }
 
 const codexNativeTextPermission = "实验性 Codex AppServer 仅启用受限只读原生文本配置：无可写目录、审批设为 never；原生 apply_patch 仍可能注册，但写入须被原生安全边界拒绝，不能据此开展文件任务或发布 Artifact。view_image 已关闭，原生文件读取不承诺隔离；继承 MCP 已禁用，唯一平台 MCP 不提供 resources。"
-

@@ -22,7 +22,7 @@ type config struct {
 	nativePiThinking            string
 	enableRunExplanation        bool
 
-	listen, dataDir, webDir, devOrigin, piPath, codexPath            string
+	listen, dataDir, webDir, devOrigin, piPath, codexPath          string
 	enableExecution, enableMemberTools, enableCoordinationRoles    bool
 	enableCodexAppServer, enableInvestigationExecution             bool
 	piMemberToolsExtension, roleThinking                           string
