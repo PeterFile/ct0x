@@ -55,6 +55,14 @@ def git(root, *args):
     return routing.git(root, *args).decode().strip()
 
 
+def check_diff(root, base, sha):
+    check(isinstance(base, str) and base and not base.startswith("-"), "diff base 提交非法")
+    check(isinstance(sha, str) and re.fullmatch(SHA, sha) is not None, "diff sha 提交非法")
+    base_commit = git(root, "rev-parse", "--verify", base + "^{commit}")
+    check(re.fullmatch(SHA, base_commit) is not None, "diff base 提交无法解析")
+    command(["git", "diff", "--no-ext-diff", "--check", base_commit, sha, "--"], root, stdout=sys.stderr)
+
+
 def native_identity(root, event, context, verify_diff=True):
     check(context["GITHUB_EVENT_NAME"] in ("pull_request", "workflow_dispatch"), "只接受原生 PR 或可信控制器事件")
     dispatched = context["GITHUB_EVENT_NAME"] == "workflow_dispatch"
@@ -80,7 +88,7 @@ def native_identity(root, event, context, verify_diff=True):
     for parent in parents:
         git(root, "cat-file", "-e", parent + "^{commit}")
     if verify_diff:
-        command(["git", "diff", "--no-ext-diff", "--check", parents[0], sha, "--"], root)
+        check_diff(root, parents[0], sha)
     result = dict(zip(IDENTITY, (repo, number, parents[1], parents[0], sha,
                                 git(root, "rev-parse", sha + "^{tree}"),
                                 context["GITHUB_RUN_ID"], context["GITHUB_RUN_ATTEMPT"])))
@@ -122,7 +130,7 @@ def graph(root):
     reverse, files, ignored, modes = {}, {}, set(), {}
     compiled_keys = ("GoFiles", "CgoFiles", "EmbedFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles", "SwigFiles", "SwigCXXFiles", "SysoFiles")
     for race, variant in rows.items():
-        mode = {"reverse": {}, "forward": {}, "files": {}, "inputs": {}, "roots": {}, "owners": {}, "nodes": {}}
+        mode = {"reverse": {}, "forward": {}, "files": {}, "inputs": {}, "roots": {}, "owners": {}, "nodes": {}, "compiled": set()}
         modes[race] = mode
         node_inputs = {}
         for row in variant:
@@ -143,6 +151,7 @@ def graph(root):
             inputs = node_inputs.setdefault(name, set())
             for key in compiled_keys:
                 for filename in row.get(key, []):
+                    mode["compiled"].add(name)
                     path = (directory / filename).relative_to(root).as_posix()
                     files.setdefault(path, set()).add(owner)
                     mode["files"].setdefault(path, set()).add(name)
@@ -165,6 +174,21 @@ def graph(root):
     return packages, reverse, files, ignored, modes
 
 
+def base_graph(root, base):
+    check(isinstance(base, str) and base and not base.startswith("-"), "base SHA 非法")
+    resolved = git(root, "rev-parse", "--verify", base + "^{commit}")
+    check(re.fullmatch(SHA, resolved) is not None, "base SHA 无法解析")
+    with tempfile.TemporaryDirectory(prefix="merge-base-") as temporary:
+        base_dir = Path(temporary) / "tree"
+        base_dir.mkdir()
+        index_file = Path(temporary) / "index"
+        env = {**os.environ, "GIT_INDEX_FILE": str(index_file)}
+        subprocess.run(["git", "-C", str(root), "read-tree", resolved], env=env, check=True, capture_output=True)
+        prefix = str(base_dir.resolve()) + os.sep
+        subprocess.run(["git", "-C", str(root), "checkout-index", "-a", "--prefix=" + prefix], env=env, check=True, capture_output=True)
+        return graph(base_dir)
+
+
 def matches(path, prefix):
     return path.startswith(prefix) if prefix.endswith("/") else fnmatch.fnmatchcase(path, prefix)
 
@@ -175,8 +199,60 @@ def select(root, base, sha, manifest):
     paths = routing.changed_paths(base, sha, root)
     deleted = set(os.fsdecode(path) for path in routing.git(root, "diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", base, sha, "--").split(b"\0") if path)
     packages, reverse, files, ignored, modes = graph(root)
+    base_info = None
+    if deleted:
+        try:
+            base_info = base_graph(root, base)
+        except (ValueError, OSError, subprocess.CalledProcessError):
+            base_info = None
     seeds, conservative, all_go = set(), False, False
+    extra_nodes = {False: set(), True: set()}
+    extra_packages = {False: set(), True: set()}
     web = bridge = ci = False
+
+    def handle_deleted(path):
+        nonlocal conservative, all_go, web, bridge, ci
+        if base_info is None:
+            conservative = all_go = web = bridge = ci = True
+            return
+        _, _, b_files, b_ignored, b_modes = base_info
+        if path in b_ignored:
+            conservative = all_go = True
+            return
+        b_owners = b_files.get(path, set())
+        if b_owners:
+            nodes_false = b_modes[False]["files"].get(path, set())
+            nodes_true = b_modes[True]["files"].get(path, set())
+            if nodes_false != nodes_true or not (b_owners <= packages.keys()):
+                conservative = all_go = True
+                return
+            for race_mode in (False, True):
+                for node in b_modes[race_mode]["files"].get(path, set()):
+                    if node in modes[race_mode]["compiled"]:
+                        extra_nodes[race_mode].add(node)
+                    else:
+                        owner = b_modes[race_mode]["owners"].get(node)
+                        if owner in packages and node != owner and owner in modes[race_mode]["roots"]:
+                            extra_packages[race_mode].add(owner)
+                        else:
+                            conservative = all_go = True
+            return
+        if path.endswith(".md") and (path.startswith("docs/") or "/" not in path):
+            if not any(part in ("testdata", "fixtures") for part in Path(path).parts):
+                return
+        if path.startswith(".github/"):
+            ci = True
+        elif path.startswith("web/"):
+            web = True
+        elif path.startswith("extensions/pi-bridge/"):
+            bridge = True
+            seeds.update(package for package, directory in packages.items()
+                         if directory in ("internal/provider", "internal/platform"))
+        elif path in ("go.mod", "go.sum", "go.work", "go.work.sum"):
+            conservative = all_go = True
+        else:
+            conservative = all_go = web = bridge = ci = True
+
     for path in paths:
         web = web or path.startswith("web/")
         ci = ci or path.startswith(".github/")
@@ -185,8 +261,7 @@ def select(root, base, sha, manifest):
             seeds.update(package for package, directory in packages.items()
                          if directory in ("internal/provider", "internal/platform"))
         if path in deleted:
-            # A candidate graph cannot remember old embed/resource owners, even under web/ or CI.
-            conservative = all_go = web = bridge = ci = True
+            handle_deleted(path)
             continue
         owners = files.get(path, set())
         if owners:
@@ -223,7 +298,7 @@ def select(root, base, sha, manifest):
     def closure(race):
         if all_go:
             return set(packages)
-        mode, selected = modes[race], set()
+        mode, selected = modes[race], set(extra_nodes[race])
         for path in paths:
             selected.update(mode["files"].get(path, set()))
         for package in seeds:
@@ -234,7 +309,7 @@ def select(root, base, sha, manifest):
                 if dependent not in selected:
                     selected.add(dependent)
                     queue.append(dependent)
-        return {package for package, node in mode["roots"].items() if node in selected}
+        return {package for package, node in mode["roots"].items() if node in selected} | extra_packages[race]
 
     impacted, race_impacted = closure(False), closure(True)
     affected = impacted | race_impacted
@@ -293,6 +368,50 @@ def load_weights():
     return budget
 
 
+UNSHARDED_RACE_PRIORITY = {
+    "agentworkspace/internal/provider": 500.0,
+    "agentworkspace/internal/scheduler": 350.0,
+    "agentworkspace/internal/coordination": 340.0,
+}
+ORDINARY_PACKAGE_PRIORITY = {
+    "agentworkspace/internal/provider": 115.0,
+    "agentworkspace/cmd/workspace": 100.0,
+    "agentworkspace/internal/coordination": 95.0,
+    "agentworkspace/internal/scheduler": 55.0,
+}
+
+
+def shard_weight(profile, worker):
+    check(profile in shards.SLOT_WEIGHTS and profile in shards.BATCHES and profile in verifier.PROFILES, "分片权重 profile 缺失")
+    weights = shards.SLOT_WEIGHTS[profile]
+    total = verifier.PROFILES[profile][0]
+    check(len(weights) == total and all(type(value) in (int, float) and math.isfinite(value) and value > 0 for value in weights),
+          "历史槽权重缺失或非法")
+    return float(sum(weights[slot] for slot in shards.BATCHES[profile][worker]))
+
+
+def task_priority(task):
+    if "estimated_seconds" in task:
+        return (3, float(task["estimated_seconds"]))
+    if task["kind"] == "go":
+        profile, worker = task.get("profile"), task.get("worker")
+        if task["race"]:
+            if profile and worker is not None:
+                return (3, shard_weight(profile, worker))
+            if task.get("bucket") is not None:
+                return (2, 250.0)
+            score = UNSHARDED_RACE_PRIORITY.get(task["package"])
+            if score is not None:
+                return (2, score)
+            return (1, 50.0)
+        if profile and worker is not None:
+            return (1, round(shard_weight(profile, worker) * 0.1, 2))
+        if task.get("migration"):
+            return (1, 80.0)
+        return (1, ORDINARY_PACKAGE_PRIORITY.get(task["package"], 30.0))
+    return {"ci": (2, 315.0), "web": (1, 120.0), "bridge": (1, 55.0), "vet": (1, 50.0)}.get(task["kind"], (0, 0.0))
+
+
 def tasks(selected, budget=None):
     check(not selected["unresolved"], "必需回归测试缺失：" + ", ".join(selected["unresolved"]))
     result = [{"unit": "identity-diff", "kind": "identity"}]
@@ -322,9 +441,6 @@ def tasks(selected, budget=None):
                 continue
             buckets = 8 if race and package == "agentworkspace/cmd/workspace" else None
             workers = range(len(shards.BATCHES[profile])) if profile and names is None else range(buckets) if buckets else [None]
-            # Keep the historical slow-slot admission order and the fixed BATCHES unchanged.
-            if profile == "store" and names is None:
-                workers = sorted(workers, key=lambda w: not shards.SLOW_STORE_SLOTS.intersection(shards.BATCHES[profile][w]))
             for worker in workers:
                 unit = ("race-" if race else "ordinary-") + package.replace("/", "-")
                 if worker is not None:
@@ -338,8 +454,8 @@ def tasks(selected, budget=None):
     for client in ("web", "bridge", "ci"):
         if selected[client]:
             result.append({"unit": client, "kind": client})
-    weighted = sorted((task for task in result if "estimated_seconds" in task), key=lambda task: (-task["estimated_seconds"], task["unit"]))
-    result = result[:1] + weighted + [task for task in result[1:] if "estimated_seconds" not in task]
+    ordered = sorted(result[1:], key=lambda task: (-task_priority(task)[0], -task_priority(task)[1], task["unit"]))
+    result = result[:1] + ordered
     check(len({row["unit"] for row in result}) == len(result) <= 256, "任务重复或超过原生矩阵上限")
     return result
 
@@ -634,6 +750,8 @@ def main():
     final.add_argument("output", type=Path)
     args = parser.parse_args()
     if args.command == "inspect":
+        check(re.fullmatch(SHA, args.sha) is not None and git(args.root, "rev-parse", "HEAD") == args.sha, "依赖图必须来自 --sha 的实际 checkout")
+        check_diff(args.root, args.base, args.sha)
         selected = select(args.root, args.base, args.sha, load_manifest(args.manifest))
         selected["tasks"] = tasks(selected) if not selected["unresolved"] else []
         print(json.dumps(selected, sort_keys=True, ensure_ascii=True, indent=2))

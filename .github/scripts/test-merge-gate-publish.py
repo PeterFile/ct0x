@@ -1514,6 +1514,89 @@ with p.merge_lock(root) as lock:
             with self.assertRaises(ValueError):
                 self.p.validate_command(command, 7, self.head)
 
+    def test_github_readonly_retries_transient_errors_and_exhaustion(self):
+        api = self.p.GitHub()
+        transient_stderrs = (
+            b'Get "https://api.github.com/repos/PeterFile/ct0x/pulls/7": EOF',
+            b'read tcp 127.0.0.1:50000->198.18.0.47:443: connection reset by peer',
+            b'net/http: TLS handshake timeout',
+            b'SSL_ERROR_SYSCALL',
+            b'gh: Bad Gateway (HTTP 502)',
+            b'gh: Bad Gateway (http 502)',
+            b'gh: Service Unavailable (HTTP 503)',
+            b'gh: Gateway Timeout (HTTP 504)',
+        )
+        for stderr in transient_stderrs:
+            with self.subTest(stderr=stderr):
+                err = subprocess.CalledProcessError(1, ["gh", "api"], stderr=stderr)
+                ok = subprocess.CompletedProcess([], 0, stdout=b'{"ok":true}', stderr=b"")
+                sleeps = []
+                with mock.patch.object(self.p.subprocess, "run", side_effect=[err, err, ok]) as run_mock, \
+                        mock.patch.object(self.p.time, "sleep", side_effect=sleeps.append):
+                    self.assertEqual(api.get("pulls/7"), {"ok": True})
+                self.assertEqual(run_mock.call_count, 3)
+                self.assertEqual(sleeps, [0.5, 1.0])
+
+        archive_err = subprocess.CalledProcessError(1, ["gh", "api"], stderr=b'Get ".../zip": EOF')
+        archive_ok = subprocess.CompletedProcess([], 0, stdout=b"PK\x03\x04zip", stderr=b"")
+        sleeps = []
+        with mock.patch.object(self.p.subprocess, "run", side_effect=[archive_err, archive_ok]) as run_mock, \
+                mock.patch.object(self.p.time, "sleep", side_effect=sleeps.append):
+            self.assertEqual(api.archive(42), b"PK\x03\x04zip")
+        self.assertEqual(run_mock.call_count, 2)
+        self.assertEqual(sleeps, [0.5])
+
+        sleeps = []
+        with mock.patch.object(self.p.subprocess, "run", side_effect=[archive_err] * 5) as run_mock, \
+                mock.patch.object(self.p.time, "sleep", side_effect=sleeps.append):
+            with self.assertRaises(subprocess.CalledProcessError):
+                api.get("pulls/7")
+        self.assertEqual(run_mock.call_count, 4)
+        self.assertEqual(sleeps, [0.5, 1.0, 2.0])
+
+    def test_github_readonly_fails_fast_on_4xx_auth_and_unknown_errors(self):
+        api = self.p.GitHub()
+        non_retryable = (
+            b'gh: Forbidden (HTTP 403)',
+            b'gh: Forbidden (http 403)',
+            b'gh: Not Found (HTTP 404)',
+            b'gh: Unauthorized (HTTP 401)',
+            b'gh: Unprocessable Entity (HTTP 422)',
+            b'gh: Internal Server Error (HTTP 500)',
+            b'To get started with GitHub CLI, please run: gh auth login',
+            b'Bad credentials',
+            b'unexpected local failure',
+            b'gh: Forbidden (HTTP 403): body mentioned EOF',
+        )
+        for stderr in non_retryable:
+            with self.subTest(stderr=stderr):
+                err = subprocess.CalledProcessError(1, ["gh", "api"], stderr=stderr)
+                with mock.patch.object(self.p.subprocess, "run", side_effect=err) as run_mock, \
+                        mock.patch.object(self.p.time, "sleep") as sleep_mock:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        api.get("pulls/7")
+                self.assertEqual(run_mock.call_count, 1)
+                sleep_mock.assert_not_called()
+
+    def test_github_writes_never_auto_retry_even_on_transient_errors(self):
+        api = self.p.GitHub()
+        for method in ("POST", "PATCH", "PUT", "DELETE"):
+            for stderr in (b'Post "...": EOF', b'connection reset by peer', b'SSL_ERROR_SYSCALL', b'gh: Bad Gateway (HTTP 502)'):
+                with self.subTest(method=method, stderr=stderr):
+                    err = subprocess.CalledProcessError(1, ["gh", "api"], stderr=stderr)
+                    with mock.patch.object(self.p.subprocess, "run", side_effect=err) as run_mock, \
+                            mock.patch.object(self.p.time, "sleep") as sleep_mock:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            api.write(method, "check-runs", {"name": "Merge gate"} if method != "DELETE" else None)
+                    self.assertEqual(run_mock.call_count, 1)
+                    sleep_mock.assert_not_called()
+                    with mock.patch.object(self.p.subprocess, "run", side_effect=err) as run_mock, \
+                            mock.patch.object(self.p.time, "sleep") as sleep_mock:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            api.request(method, "check-runs", None)
+                    self.assertEqual(run_mock.call_count, 1)
+                    sleep_mock.assert_not_called()
+
 
 class ContentsAPI:
     def __init__(self, values):

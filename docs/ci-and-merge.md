@@ -17,8 +17,8 @@
 `Merge plan` checkout 原生 `GITHUB_SHA`，fetch-depth 2，实际读取双亲。第二父提交须为事件 head，真实第一父提交是回执 base，不采用可能过期的 payload `base.sha`。仓库、来源、双亲/tree、run/attempt 和控制器策略身份通过后，先上传不可变 `merge-identity-<run>-<attempt>/merge-identity.json`，再执行 diff 格式、工具链安装和 Go 发现。当前精确树的已知规划失败因此仍能报红；无身份证明保持 pending，旧树身份请求刷新。包括空差异和纯文档在内仍须 `git diff --check`。
 
 - ordinary/race 的 `go list -deps -test -json` 保留原始编译节点及 ImportMap 边，反向遍历到真实 test main。源文件归属按 Dir/包确定，`ForTest` 是重编译目标，不是源包。仅改 `_test.go` 运行拥有者完整 ordinary，跨包必需项只运行登记名称，不扩大为完整消费者。真实 race 编译差异仍运行完整 race，保留 ordinary 的 `!race` 调度/liveness 测试。
-- 完整套件复用现有 `BATCHES`、慢槽隔离和子集边界，最多 7 个并行任务；workspace 完整 race 保留 8 个确定性名称桶。命名子集按 `merge-gate-weights.json` 的固定产品逐项实测权重，大项优先贪心平衡，每包最多 7 组、目标估算 300s；已有该包测量时，未知项保守取其最大观测值并列为 `unmeasured`；整包无测量则不估算。该文件逐项给出公开 run/attempt、timing artifact/digest、job、invocation 和 pass 时间；从 `trial-timing.jsonl` 按包名/测试名/调用筛选 `action=pass`，读取 `elapsed` 即可复算。来源运行 [45873235028/1](https://github.com/PeterFile/ct0x/actions/runs/45873235028/attempts/1) 整体失败，不是完整 Full 成功样本；41 个权重仅代表各自通过的顶层项。不改变任何超时预算，不把估算当端到端或 p95；单项负载过高和完整 race 仍可能超过十分钟。汇总要求每模式精确并集、无重复及全部必需项实际 pass，不能用拆分少测。普通全包允许非必需 opt-in/subprocess skip，但明确记录，不开启真实 provider/凭据。
-- 合并为一个 `go vet <affected packages…>` 任务，包含 copylocks。未知、删除、平台/tagged、embed/fixture 归属不明时扩大检查或失败。删除 Markdown 不能因候选 embed 清单忘记旧文件而降为纯文档。Web 用 Node 22，bridge 用 24.13.0，并覆盖 bridge 的 Go 依赖。
+- 完整套件复用现有 `BATCHES`、慢槽隔离和子集边界，最多 12 个并行任务，且复用 `ci-shards.py` 的 `SLOT_WEIGHTS` 与包级优先级最长优先（LPT）排程：最重的 `store`/`platform`/`httpapi` 完整 `-race` 分片与加权命名 `-race` 任务排在 `identity-diff` 之后最前，高耗时未分片 `-race`（`provider`/`scheduler`/`coordination`）、`cmd/workspace` `-race` 桶与 `ci` 居中，轻量 `ordinary`/小型未分片 `-race`/`vet`/`web`/`bridge` 填缝，不改变任何分片成员或终态证据契约；workspace 完整 race 保留 8 个确定性名称桶。命名子集按 `merge-gate-weights.json` 的固定产品逐项实测权重，大项优先贪心平衡，每包最多 7 组、目标估算 300s；已有该包测量时，未知项保守取其最大观测值并列为 `unmeasured`；整包无测量则不估算。该文件逐项给出公开 run/attempt、timing artifact/digest、job、invocation 和 pass 时间；从 `trial-timing.jsonl` 按包名/测试名/调用筛选 `action=pass`，读取 `elapsed` 即可复算。来源运行 [45873235028/1](https://github.com/PeterFile/ct0x/actions/runs/45873235028/attempts/1) 整体失败，不是完整 Full 成功样本；41 个权重仅代表各自通过的顶层项。不改变任何超时预算，不把估算当端到端或 p95；单项负载过高和完整 race 仍可能超过十分钟。汇总要求每模式精确并集、无重复及全部必需项实际 pass，不能用拆分少测。普通全包允许非必需 opt-in/subprocess skip，但明确记录，不开启真实 provider/凭据。
+- 合并为一个 `go vet <affected packages…>` 任务，包含 copylocks。存在已删文件时，在 `fetch-depth: 2` 本地对象库内无网络导出 `base` 提交到临时目录解析 `base` 依赖图与 `//go:embed` 归属，将仍存在包的已删源码/资源精确映射到候选图反向依赖；已删整包、已删 `//go:build race`/构建标签差异文件、无法归属或 `base` 不可解析、以及根目录/构建/模块/fixture 删除仍严格回退 `conservative`/`all_go`。删除被 `//go:embed` 引用的 Markdown/Web 资源不能降为纯文档或纯 Web。Web 用 Node 22，bridge 用 24.13.0，并覆盖 bridge 的 Go 依赖。
 - CI 路径从仓库根目录用 Python `-B` 执行全部 `.github/scripts/test-*.py`。安装 observer/observer.py 时必须有 `test-ci-observer.py`；安装 release-core.py 时还执行并要求三个 `release-test-{evidence,machine,workflow}.py`。安装 periodic-full.py 时先验证 clients/diagnostics/full/history 四个独立套件齐全，才仅给 `test-ci-scheduling.py` 的私有环境副本设置 `CI_TESTS_DISCOVERED=1`，防止 #267 嵌套重复；其他脚本及未安装 periodic 时均清除此继承标记。独立 #271 不要求未安装的兄弟模块。
 
 迁移 SQL、登记、`store.Open` 或受保护策略变化触发独立 ordinary 迁移任务。模板 `.github/scripts/merge-gate-migration_test.go.template` 不进入普通 Go 自动发现或 Full race；受信驱动以独占临时文件注入，候选同名碰撞失败，完成后只清理自己的文件。原有 Go/race 测试保持覆盖。
@@ -49,7 +49,7 @@
 
 配套部署文档为 `docs/ci-observer.md`、`docs/ci-observer-pi.md`，落地前不宣称实时集成已验证。创建 PR 时用 `observer.py assign` 记录可信 creation/repo+PR+head+session 回执，明确来源和作者，不从 Git 分支名推断。Pi 显式加载 `.github/scripts/observer/pi-receiver.mjs` 并用真实 session ID；发送方 delivered 时间与接收方 begin/ACK 调用时间分开记录。`ci_observer_begin_receipt({receiptId})` 成功会把该 recipient 行标为 acked，但不证明之后已经完成调查或实际工作，须另有工作证据。操作员可用 `observer.py --db "$DB" inbox --recipient …` 和 `ack --recipient … --receipt …` 对账。
 
-默认只读检查外部证明，省略参数失败，不凭本地 JSON 授权绿灯：
+默认只读检查外部证明，省略参数失败，不凭本地 JSON 授权绿灯；只读 `GET`/`archive` 请求在网络瞬断（如 `EOF`、`connection reset`、TLS/超时或 HTTP 502/503/504）时最多做 3 次有界指数退避重试，HTTP 4xx 与认证错误立即失败，所有 `POST`/`PATCH`/`PUT`/`DELETE` 写入严格零自动重试：
 
 ```bash
 python3 -B .github/scripts/merge-gate-publish.py premerge \
@@ -74,7 +74,7 @@ python3 -B .github/scripts/merge-gate-publish.py reconcile \
 
 文件锁仅约束协作客户端。外部网页/工作流可在最后读取与 GitHub head-only CAS 之间推进 master，B 不是原子 head+base CAS。真实反例 [#253](https://github.com/PeterFile/ct0x/pull/253)：[45590602566 attempt 2](https://github.com/PeterFile/ct0x/actions/runs/45590602566/attempts/2) 验证 base `73eff8c`、head `b1165f1`、tree `8e46b61`，实际同 head 合并却使用 base `e9889c4`、tree `1b6633b`。严格 up-to-date 的 A 可作仓库级替代，但属于另需用户批准的设置。
 
-只读计划检查不启动产品测试，`--root` 的 HEAD 必须等于 `--sha`；JSON 分开列路径、包、ordinary/race 名称和任务，缺失名称/不完整图返回非零：
+只读计划检查不启动产品测试，`--root` 的 HEAD 必须等于 `--sha`，并默认先执行与 `plan` 相同的 `git diff --no-ext-diff --check <base> <sha> --` 拦截空白/EOF 格式错误；diff 通过后再解析依赖图并输出 JSON（含路径、包、ordinary/race 名称和任务），缺失必需名称或不完整图仍打印可检查的 `unresolved` 后返回非零：
 
 ```bash
 python3 -B .github/scripts/merge-gate.py inspect \
