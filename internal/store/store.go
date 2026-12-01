@@ -2,19 +2,22 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
-	"agentworkspace/internal/domain"
 	_ "modernc.org/sqlite"
 )
+
+//go:embed target_v1.sql
+var targetSchemaSQL string
 
 var (
 	ErrNotFound = errors.New("未找到记录")
@@ -22,262 +25,369 @@ var (
 	ErrConflict = errors.New("幂等键对应的请求内容冲突")
 )
 
-// Fixed-width UTC timestamps preserve time ordering in SQLite TEXT indexes.
-const timestampLayout = "2006-01-02T15:04:05.000000000Z"
-
 const (
-	groupColumns        = "id, name, description, created_at"
-	memberColumns       = "id, group_id, name, role, provider_id, model, creator_id, owner_id, status, workspace, created_at"
-	conversationColumns = "id, group_id, member_id, topic_id, created_at"
+	TargetUserVersion  = 100
+	TargetSchemaFamily = "target_v1"
+	TargetSchemaRev    = "r2"
+	timestampLayout    = "2006-01-02T15:04:05.000000000Z"
 )
 
+type SQLiteSyncMode string
+
+const (
+	SyncFull   SQLiteSyncMode = "full"
+	SyncNormal SQLiteSyncMode = "normal"
+)
+
+func ParseSQLiteSyncMode(raw string) (SQLiteSyncMode, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", string(SyncFull):
+		return SyncFull, nil
+	case string(SyncNormal):
+		return SyncNormal, nil
+	default:
+		return "", fmt.Errorf("%w：不支持的 --sqlite-sync=%q（仅支持 full|normal）", ErrInvalid, raw)
+	}
+}
+
+func (m SQLiteSyncMode) pragmaValue() (string, error) {
+	switch m {
+	case "", SyncFull:
+		return "FULL", nil
+	case SyncNormal:
+		return "NORMAL", nil
+	default:
+		return "", fmt.Errorf("%w：不支持的同步模式 %q", ErrInvalid, m)
+	}
+}
+
+type OpenOptions struct {
+	SyncMode SQLiteSyncMode
+}
+
+type PragmaSnapshot struct {
+	JournalMode       string
+	Synchronous       int
+	Fullfsync         int
+	ForeignKeys       int
+	BusyTimeout       int
+	WalAutocheckpoint int
+	ReaderQueryOnly   int
+}
+
 type Store struct {
-	db                      *sql.DB
-	schemaVersion           int // Known migration prefix at Open, not a later ledger observation.
-	investigationExecution  atomic.Bool
-	taskWorkExecution       atomic.Bool
-	threadDecisionExecution atomic.Bool
-	background              groupBackgroundDispatch
+	writeDB         *sql.DB
+	readDB          *sql.DB
+	path            string
+	syncMode        SQLiteSyncMode
+	userVersion     int
+	migrationReport *MigrationReport
+	closeOnce       sync.Once
+	closeErr        error
 }
 
-type CreateGroupInput struct {
-	Name, Description string
-	ActorID           string `json:"-"` // Bound by trusted platform/session code.
-	IdempotencyKey    string
-	ImportAuthorizationFromGroupID string
-	ImportAuthorizationFromTopicID string
-}
-
-type CreateMemberInput struct {
-	GroupID, Name, Role, ProviderID, Model, CreatorID, OwnerID, Workspace string
-	ActorID                                                               string `json:"-"` // Bound by trusted platform/session code.
-	IdempotencyKey                                                        string
-}
-
-// Cursor is an exclusive timestamp/ID position; transport encoding is external.
-type Cursor struct {
-	CreatedAt time.Time
-	ID        string
-}
-
-type ListOptions struct {
-	Limit  int // Zero selects 50; valid explicit limits are 1 through 200.
-	Before *Cursor
-}
-
-type Page[T any] struct {
-	Items      []T
-	NextCursor *Cursor // Nil means the end, including an exactly full final page.
-}
-
-// Open accepts a filesystem path, never a caller-supplied SQLite DSN.
-func Open(path string) (*Store, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, fmt.Errorf("%w：数据库路径不能为空", ErrInvalid)
-	}
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return nil, storeError("解析数据库路径失败", err)
-	}
-	dsn := url.URL{Scheme: "file", Path: absolute, RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"}
-	db, err := sql.Open("sqlite", dsn.String())
-	if err != nil {
-		return nil, storeError("打开数据库失败", err)
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	// Reject damaged or orphan A1 schema objects before migrate mutates the database.
-	if _, err := checkGroupBackgroundSchema(db, false); err != nil {
-		return nil, storeError("检查群组后台调度迁移状态失败", errors.Join(err, db.Close()))
-	}
-	if err := migrate(db); err != nil {
-		return nil, storeError("初始化数据库失败", errors.Join(err, db.Close()))
-	}
-	state, err := checkGroupBackgroundSchema(db, true)
-	if err != nil {
-		return nil, storeError("检查群组后台调度迁移状态失败", errors.Join(err, db.Close()))
-	}
-	return &Store{db: db, schemaVersion: len(migrations), background: groupBackgroundDispatch{state: state}}, nil
-}
-
-func (s *Store) Close() error { return storeError("关闭数据库失败", s.db.Close()) }
-
-func (s *Store) CreateGroup(ctx context.Context, input CreateGroupInput) (domain.Group, error) {
-	return s.createGroup(ctx, input, false)
-}
-
-// CreateLocalUserGroup is only exposed through the trusted local-human entry.
-func (s *Store) CreateLocalUserGroup(ctx context.Context, input CreateGroupInput) (domain.Group, error) {
-	if input.ActorID != "user" {
-		return domain.Group{}, ErrMemberToolDenied
-	}
-	return s.createGroup(ctx, input, s.background.enabled.Load())
-}
-
-func (s *Store) createGroup(ctx context.Context, input CreateGroupInput, bindBackground bool) (domain.Group, error) {
-	importing := input.ImportAuthorizationFromGroupID != "" || input.ImportAuthorizationFromTopicID != ""
-	if importing && input.ActorID != "user" {
-		return domain.Group{}, ErrMemberToolDenied
-	}
-	payload := mutationPayload(input.Name, input.Description)
-	if importing {
-		payload = mutationPayload(input.Name, input.Description, input.ImportAuthorizationFromGroupID, input.ImportAuthorizationFromTopicID)
-	}
-	scope := mutationScope{operation: "create_group", actorID: input.ActorID, key: input.IdempotencyKey}
-	tx, id, replay, err := s.beginMutation(ctx, scope, payload)
-	if err != nil {
-		return domain.Group{}, storeError("创建群组失败", err)
-	}
-	defer tx.Rollback()
-	if strings.TrimSpace(input.Name) == "" {
-		return domain.Group{}, fmt.Errorf("%w：群组名称不能为空", ErrInvalid)
-	}
-	if input.ImportAuthorizationFromTopicID != "" && input.ImportAuthorizationFromGroupID == "" {
-		return domain.Group{}, fmt.Errorf("%w：导入授权必须指定来源群组 ID", ErrInvalid)
-	}
-	var g domain.Group
-	if replay {
-		g, err = scanGroup(tx.QueryRowContext(ctx, "SELECT "+groupColumns+" FROM groups WHERE id = ?", id))
-	} else {
-		g, err = insertGroupInTx(ctx, tx, id, input.Name, input.Description, time.Now().UTC().Format(timestampLayout))
-	}
-	if err != nil {
-		return domain.Group{}, storeError("创建群组失败", err)
-	}
-	if !replay && bindBackground {
-		if err := coordinationDispatchWrite(ctx, tx, "INSERT INTO group_background_bindings(group_id) VALUES(?)", g.ID); err != nil {
-			return domain.Group{}, storeError("绑定群组后台调度失败", err)
-		}
-	}
-	if !replay && input.ImportAuthorizationFromGroupID != "" {
-		if err := insertGroupAuthorizationImportInTx(ctx, tx, g.ID, input.ImportAuthorizationFromGroupID, input.ImportAuthorizationFromTopicID); err != nil {
-			return domain.Group{}, storeError("导入群组自动文本授权失败", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Group{}, storeError("保存群组失败", err)
-	}
-	return g, nil
-}
-
-func insertGroupInTx(ctx context.Context, tx *sql.Tx, id, name, description, createdAt string) (domain.Group, error) {
-	return scanGroup(tx.QueryRowContext(ctx,
-		"INSERT INTO groups(id, name, description, created_at) VALUES(?, ?, ?, ?) RETURNING "+groupColumns,
-		id, name, description, createdAt))
-}
-
-func (s *Store) GetGroup(ctx context.Context, id string) (domain.Group, error) {
-	g, err := scanGroup(s.db.QueryRowContext(ctx, "SELECT "+groupColumns+" FROM groups WHERE id = ?", id))
-	return g, storeError("读取群组失败", err)
-}
-
-func (s *Store) CreateMember(ctx context.Context, input CreateMemberInput) (domain.Member, error) {
-	scope := mutationScope{operation: "create_member", actorID: input.ActorID, groupID: input.GroupID, key: input.IdempotencyKey}
-	payload := mutationPayload(input.GroupID, input.Name, input.Role, input.ProviderID, input.Model, input.CreatorID, input.OwnerID, input.Workspace)
-	tx, id, replay, err := s.beginMutation(ctx, scope, payload)
-	if err != nil {
-		return domain.Member{}, storeError("创建成员失败", err)
-	}
-	defer tx.Rollback()
-	if strings.TrimSpace(input.Name) == "" || strings.TrimSpace(input.Role) == "" {
-		return domain.Member{}, fmt.Errorf("%w：成员名称和职责不能为空", ErrInvalid)
-	}
-	var m domain.Member
-	if replay {
-		m, err = scanMember(tx.QueryRowContext(ctx,
-			"SELECT "+memberColumns+" FROM members WHERE group_id = ? AND id = ?", input.GroupID, id))
-	} else {
-		m, err = scanMember(tx.QueryRowContext(ctx,
-			`INSERT INTO members(`+memberColumns+`) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-			 WHERE EXISTS(SELECT 1 FROM groups WHERE id = ?) RETURNING `+memberColumns,
-			id, input.GroupID, input.Name, input.Role, input.ProviderID, input.Model,
-			input.CreatorID, input.OwnerID, domain.MemberStatusActive, input.Workspace,
-			time.Now().UTC().Format(timestampLayout), input.GroupID))
-	}
-	if err != nil {
-		return domain.Member{}, storeError("创建成员失败", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Member{}, storeError("保存成员失败", err)
-	}
-	return m, nil
-}
-
-func (s *Store) GetMember(ctx context.Context, groupID, memberID string) (domain.Member, error) {
-	m, err := scanMember(s.db.QueryRowContext(ctx,
-		"SELECT "+memberColumns+" FROM members WHERE group_id = ? AND id = ?", groupID, memberID))
-	return m, storeError("读取成员失败", err)
-}
-
-func (s *Store) GetOrCreateConversation(ctx context.Context, groupID, memberID, topicID string) (domain.Conversation, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.Conversation{}, storeError("创建会话失败", err)
-	}
-	defer tx.Rollback()
-	c, err := conversationInTx(ctx, tx, groupID, memberID, topicID)
-	if err != nil {
-		return domain.Conversation{}, storeError("读取会话失败", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return domain.Conversation{}, storeError("保存会话失败", err)
-	}
-	return c, nil
-}
-
-func conversationInTx(ctx context.Context, tx *sql.Tx, groupID, memberID, topicID string) (domain.Conversation, error) {
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO conversations(`+conversationColumns+`) SELECT ?, ?, ?, ?, ?
-		 WHERE EXISTS(SELECT 1 FROM members WHERE group_id = ? AND id = ?)
-		 ON CONFLICT(group_id, member_id, topic_id) DO NOTHING`,
-		rand.Text(), groupID, memberID, topicID, time.Now().UTC().Format(timestampLayout), groupID, memberID)
-	if err != nil {
-		return domain.Conversation{}, err
-	}
-	return scanConversation(tx.QueryRowContext(ctx,
-		"SELECT "+conversationColumns+" FROM conversations WHERE group_id = ? AND member_id = ? AND topic_id = ?",
-		groupID, memberID, topicID))
-}
-
-func (s *Store) GetConversation(ctx context.Context, groupID, conversationID string) (domain.Conversation, error) {
-	c, err := scanConversation(s.db.QueryRowContext(ctx,
-		"SELECT "+conversationColumns+" FROM conversations WHERE group_id = ? AND id = ?", groupID, conversationID))
-	return c, storeError("读取会话失败", err)
-}
-
-type scanner interface{ Scan(...any) error }
-
-func scanGroup(row scanner) (g domain.Group, err error) {
-	var stamp string
-	if err = row.Scan(&g.ID, &g.Name, &g.Description, &stamp); err == nil {
-		g.CreatedAt, err = time.Parse(timestampLayout, stamp)
-	}
-	return
-}
-
-func scanMember(row scanner) (m domain.Member, err error) {
-	var stamp string
-	if err = row.Scan(&m.ID, &m.GroupID, &m.Name, &m.Role, &m.ProviderID, &m.Model,
-		&m.CreatorID, &m.OwnerID, &m.Status, &m.Workspace, &stamp); err == nil {
-		m.CreatedAt, err = time.Parse(timestampLayout, stamp)
-	}
-	return
-}
-
-func scanConversation(row scanner) (c domain.Conversation, err error) {
-	var stamp string
-	if err = row.Scan(&c.ID, &c.GroupID, &c.MemberID, &c.TopicID, &stamp); err == nil {
-		c.CreatedAt, err = time.Parse(timestampLayout, stamp)
-	}
-	return
-}
-
-func storeError(action string, err error) error {
+func storeError(prefix string, err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		err = ErrNotFound
+	return fmt.Errorf("%s：%w", prefix, err)
+}
+
+func nowUTC() string {
+	return time.Now().UTC().Format(timestampLayout)
+}
+
+func Open(path string) (*Store, error) {
+	return OpenWithOptions(path, OpenOptions{SyncMode: SyncFull})
+}
+
+func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
+	return openStore(path, opts, nil)
+}
+
+func openStore(path string, opts OpenOptions, faultHook func(stage string) error) (*Store, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, fmt.Errorf("%w：数据库路径不能为空", ErrInvalid)
 	}
-	return fmt.Errorf("%s：%w", action, err)
+	if opts.SyncMode == "" {
+		opts.SyncMode = SyncFull
+	}
+	mode, err := ParseSQLiteSyncMode(string(opts.SyncMode))
+	if err != nil {
+		return nil, err
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, storeError("解析数据库路径失败", err)
+	}
+	info, err := os.Lstat(abs)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, storeError("检查数据库路径失败", err)
+	}
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%w：数据库路径不能是符号链接", ErrInvalid)
+		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("%w：数据库路径不能是目录", ErrInvalid)
+		}
+	}
+	if err := ensureParentNotSymlink(abs); err != nil {
+		return nil, err
+	}
+
+	var report *MigrationReport
+	if err != nil || info.Size() == 0 {
+		existedEmpty := err == nil && info.Size() == 0
+		report, err = initializeFreshTargetDB(abs, mode)
+		if err != nil {
+			if !existedEmpty {
+				removeSQLiteFiles(abs)
+			}
+			return nil, storeError("初始化目标数据库失败", err)
+		}
+	} else {
+		probeDB, err := openReadOnlySQLite(abs)
+		if err != nil {
+			return nil, storeError("只读探测数据库失败", err)
+		}
+		var uv int
+		if err := probeDB.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil {
+			return nil, storeError("读取数据库版本失败", errors.Join(err, probeDB.Close()))
+		}
+		var family string
+		hasMeta := tableExists(probeDB, "schema_meta")
+		if hasMeta {
+			_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
+		}
+		if uv == TargetUserVersion && family == TargetSchemaFamily {
+			ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
+			counts, cntErr := InspectSchemaCounts(probeDB)
+			closeErr := probeDB.Close()
+			if chkErr != nil || cntErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 ||
+				counts.UserTables != 39 || counts.Triggers != 10 || counts.JoinTriggers != 0 || counts.Views != 0 {
+				return nil, fmt.Errorf("%w：既有目标数据库结构校验失败（ic=%s fk=%d tables=%d triggers=%d）",
+					ErrInvalid, ic, fkCount, counts.UserTables, counts.Triggers)
+			}
+			report = &MigrationReport{
+				Action:               MigrationNoop,
+				SourceVersion:        TargetUserVersion,
+				TargetVersion:        TargetUserVersion,
+				AllSHA256Matched:     true,
+				IntegrityCheck:       ic,
+				ForeignKeyViolations: fkCount,
+			}
+		} else {
+			if closeErr := probeDB.Close(); closeErr != nil {
+				return nil, storeError("关闭探测连接失败", closeErr)
+			}
+			if uv != 0 {
+				return nil, fmt.Errorf("%w：不支持的数据库 user_version=%d", ErrInvalid, uv)
+			}
+			report, err = migrateToTargetV1Atomic(abs, mode, faultHook)
+			if err != nil {
+				return nil, storeError("原子迁移数据库失败", err)
+			}
+		}
+	}
+
+	writeDB, readDB, err := openWALPools(abs, mode)
+	if err != nil {
+		return nil, storeError("打开 WAL 连接池失败", err)
+	}
+	return &Store{
+		writeDB:         writeDB,
+		readDB:          readDB,
+		path:            abs,
+		syncMode:        mode,
+		userVersion:     TargetUserVersion,
+		migrationReport: report,
+	}, nil
+}
+
+func ensureParentNotSymlink(absPath string) error {
+	parent := filepath.Dir(absPath)
+	info, err := os.Lstat(parent)
+	if err != nil {
+		return storeError("检查数据库目录失败", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w：数据库父目录不能是符号链接", ErrInvalid)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%w：数据库父路径不是目录", ErrInvalid)
+	}
+	return nil
+}
+
+func openWALPools(absPath string, syncMode SQLiteSyncMode) (*sql.DB, *sql.DB, error) {
+	syncPragma, err := syncMode.pragmaValue()
+	if err != nil {
+		return nil, nil, err
+	}
+	wDSN := url.URL{
+		Scheme: "file",
+		Path:   absPath,
+		RawQuery: fmt.Sprintf(
+			"_pragma=journal_mode(WAL)&_pragma=synchronous(%s)&_pragma=fullfsync(0)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(1000)&_txlock=immediate",
+			syncPragma,
+		),
+	}
+	writeDB, err := sql.Open("sqlite", wDSN.String())
+	if err != nil {
+		return nil, nil, err
+	}
+	writeDB.SetMaxOpenConns(1)
+	writeDB.SetMaxIdleConns(1)
+	if err := writeDB.Ping(); err != nil {
+		return nil, nil, errors.Join(err, writeDB.Close())
+	}
+
+	rDSN := url.URL{
+		Scheme:   "file",
+		Path:     absPath,
+		RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)",
+	}
+	readDB, err := sql.Open("sqlite", rDSN.String())
+	if err != nil {
+		return nil, nil, errors.Join(err, writeDB.Close())
+	}
+	readDB.SetMaxOpenConns(4)
+	readDB.SetMaxIdleConns(4)
+	if err := readDB.Ping(); err != nil {
+		return nil, nil, errors.Join(err, readDB.Close(), writeDB.Close())
+	}
+	return writeDB, readDB, nil
+}
+
+func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (*MigrationReport, error) {
+	t0 := time.Now()
+	syncPragma, err := syncMode.pragmaValue()
+	if err != nil {
+		return nil, err
+	}
+	wDSN := url.URL{
+		Scheme: "file",
+		Path:   absPath,
+		RawQuery: fmt.Sprintf(
+			"_pragma=journal_mode(WAL)&_pragma=synchronous(%s)&_pragma=fullfsync(0)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(1000)&_txlock=immediate",
+			syncPragma,
+		),
+	}
+	db, err := sql.Open("sqlite", wDSN.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	if _, err := db.Exec(targetSchemaSQL); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	for k, v := range map[string]string{
+		"schema_family":       TargetSchemaFamily,
+		"schema_revision":     TargetSchemaRev,
+		"schema_version":      "100",
+		"migrated_from":       "fresh",
+		"migration_timestamp": nowUTC(),
+	} {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_meta(key, value) VALUES(?, ?)`, k, v); err != nil {
+			return nil, errors.Join(err, tx.Rollback(), db.Close())
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	ic, fkCount, chkErr := CheckIntegrityAndFK(db)
+	closeErr := db.Close()
+	if chkErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 {
+		return nil, fmt.Errorf("新库校验失败：integrity=%s fk=%d err=%v close=%v", ic, fkCount, chkErr, closeErr)
+	}
+	return &MigrationReport{
+		Action:               MigrationFresh,
+		SourceVersion:        0,
+		TargetVersion:        TargetUserVersion,
+		AllSHA256Matched:     true,
+		IntegrityCheck:       ic,
+		ForeignKeyViolations: fkCount,
+		ElapsedMs:            float64(time.Since(t0).Microseconds()) / 1000.0,
+	}, nil
+}
+
+func (s *Store) Close() error {
+	s.closeOnce.Do(func() {
+		var errs []error
+		if s.readDB != nil {
+			if err := s.readDB.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if s.writeDB != nil {
+			var busy, logPages, ckpt int
+			if err := s.writeDB.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logPages, &ckpt); err != nil {
+				errs = append(errs, err)
+			} else if busy != 0 {
+				errs = append(errs, fmt.Errorf("关闭检查点仍被占用：busy=%d log=%d ckpt=%d", busy, logPages, ckpt))
+			}
+			if err := s.writeDB.Close(); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		if len(errs) > 0 {
+			s.closeErr = storeError("关闭数据库失败", errors.Join(errs...))
+		}
+	})
+	return s.closeErr
+}
+
+func (s *Store) Writer() *sql.DB { return s.writeDB }
+func (s *Store) Reader() *sql.DB { return s.readDB }
+func (s *Store) SyncMode() SQLiteSyncMode {
+	return s.syncMode
+}
+func (s *Store) UserVersion() int { return s.userVersion }
+func (s *Store) MigrationReport() *MigrationReport {
+	return s.migrationReport
+}
+
+func (s *Store) ExecWriteTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) InspectPragmas(ctx context.Context) (PragmaSnapshot, error) {
+	var p PragmaSnapshot
+	if err := s.writeDB.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&p.JournalMode); err != nil {
+		return p, err
+	}
+	if err := s.writeDB.QueryRowContext(ctx, `PRAGMA synchronous`).Scan(&p.Synchronous); err != nil {
+		return p, err
+	}
+	if err := s.writeDB.QueryRowContext(ctx, `PRAGMA fullfsync`).Scan(&p.Fullfsync); err != nil {
+		return p, err
+	}
+	if err := s.writeDB.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&p.ForeignKeys); err != nil {
+		return p, err
+	}
+	if err := s.writeDB.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&p.BusyTimeout); err != nil {
+		return p, err
+	}
+	if err := s.writeDB.QueryRowContext(ctx, `PRAGMA wal_autocheckpoint`).Scan(&p.WalAutocheckpoint); err != nil {
+		return p, err
+	}
+	if err := s.readDB.QueryRowContext(ctx, `PRAGMA query_only`).Scan(&p.ReaderQueryOnly); err != nil {
+		return p, err
+	}
+	return p, nil
 }

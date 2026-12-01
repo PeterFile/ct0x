@@ -2,10 +2,10 @@
 
 - **状态**：已冻结（Accepted & Frozen）
 - **研究基线提交**：`18d11a3c0176fe98856aeeef6396e9ddfde0cca0`（树 `6df8bf3ccb986f8f4088dc310e0257b3f6285d9a`）
-- **实施基点分支**：`origin/master`（`01883613c5bf8e80a5856ca07e1ad455cb2d6bac`；经核查 `18d11a3..0188361` 仅含 `.github/` 与 `docs/` CI 治理提交，Go 后端、SQLite Schema、`extensions/`、`web/` 与 `PRD.md` 变更文件数为 `0`）
-- **独立证据核验状态**：全部 8 份实验回执与落盘产物通过交叉核验（`59/59` 项通过，退出码 `0`）
+- **实施基点分支**：`origin/master`（初始 clean 基点 `0d0f052eef4bab30fe00ab22913b06c82963c8d4`；Phase 0 已通过 PR #281 合并至 `30147fdb363e1960a9d71d6e38bbd5b16102dbd2`；原始研究归档 `18d11a3..0188361`）
+- **独立证据核验状态**：全部 8 份实验回执与落盘产物通过交叉核验（`59/59` 项通过，退出码 `0`）；进入 Phase 1 前追加实机外接 HDD WAL 延迟实测、39 表零成员预设 DDL 原型与 6 组 DDL 结构约束验证
 
-> **诚实双态声明**：本 ADR 冻结架构收敛的全部产品决策、工程偏好、实验依据与 39 表目标域模型契约。截至基线 `origin/master`（`0188361`），主干当前实际运行代码仍为待替换的旧 `Group/Conversation` 实现与 `v48` Schema，直至 [施工路线](../plans/architecture-convergence-roadmap.md) Phase 5 合入 `master`。
+> **诚实双态声明**：本 ADR 冻结架构收敛的全部产品决策、工程偏好、实验依据与 39 表目标域模型契约。基线 `0d0f052` 起步并合入 Phase 0（`30147fd`）完成双 CLI 解冻与死代码清理后，架构收敛主体在独立集成分支 `arch-convergence` 推进，主干在 [施工路线](../plans/architecture-convergence-roadmap.md) Phase 5 合入 `master` 前仍运行既有 `Group/Conversation` 上层路由。
 
 ---
 
@@ -31,9 +31,9 @@
 | **产品决策 2**（统一策略与影子预览） | **选项 C：项目三档模板 + 频道覆盖 + 越级影子预览放行** | `projects.default_policy_tier` 提供 `chat_only`、`read_only_collab` 与 `authorized_write` 三档模板，默认值强制为 `chat_only`，守住「打开文件夹不等于授权」底线。频道通过 `channel_policies` 继承或覆写策略；触发超出当前档位的只读调查或目录写入时，前端弹出影子预览卡片并支持本次或永久放行。 | Phase 1, Phase 4 |
 | **产品决策 3**（临时成员退出交接） | **选项 C：冻结任务进「待我决定」，附一键转协调员建议** | 临时成员退出（`channel_members.status='left'`）时，原 `assignments` 行转为 `cancelled` 并保留历史，任务进入 `tasks.status='handover_pending'` 冻结调度，同时写入 `decisions(kind='handover')` 推入「待我决定」（若频道已绑定协调员，附一键转给协调员建议选项；用户也可改派他人或取消任务至 `tasks.status='cancelled'` 并不可恢复地撤回 `Mandate`）。 | Phase 1, Phase 2, Phase 4 |
 | **产品决策 4**（旧群组路由退场） | **选项 A：Phase 4 同波次直接移除** | 前端切至 `/api/v1/projects/{project}/channels/{channel}/*` 的同一波次彻底删除全部旧群组路由、兼容 DTO 与对应旧测试，零双轨滞留。 | Phase 4 |
-| **工程偏好 1**（`synchronous` 开关） | **选项 B：默认 `FULL`，保留 `--sqlite-sync=full\|normal`** | 默认启用最强持久性 `synchronous=FULL`；针对外接/机械磁盘卷或 Linux `ext4/xfs` 场景保留单一显式逃生参数 `--sqlite-sync=full\|normal`，并在启动日志与 `/healthz` 元数据中诚实回显当前同步模式。 | Phase 1, Phase 4 |
+| **工程偏好 1**（`synchronous` 开关） | **选项 B：默认 `FULL`，保留 `--sqlite-sync=full\|normal`** | 默认启用最强持久性 `synchronous=FULL`（配 `fullfsync=0`）；针对外接/机械磁盘卷或 Linux `ext4/xfs` 场景提供运维文档引导与单一显式逃生参数 `--sqlite-sync=full\|normal`，并在启动日志与 `/healthz` 元数据中诚实回显当前同步模式。 | Phase 1, Phase 4, Phase 5 |
 | **工程偏好 2**（Pi 宿主机 `mcp.json` 隔离） | **选项 B：临时只读隔离 `PI_CODING_AGENT_DIR`** | 每次 Pi 执行前构造临时 `0700` 目录作为 `PI_CODING_AGENT_DIR`，以只读符号链接挂载宿主机 `auth.json`、`models.json` 与 `settings.json` 并写入空 `mcp.json`（`{"mcpServers":{}}`），彻底阻止后台拉起无关宿主机 MCP。Phase 3 落地前必补单测验证符号链接隔离绝不修改原认证文件。 | Phase 3 |
-| **工程偏好 3**（实施分支基点） | **选项 A：从最新 `origin/master` 切出** | 基于 `origin/master`（`0188361`）直接继承既有合并门禁、观察器与定期全量 CI。 | Phase 0 |
+| **工程偏好 3**（实施分支基点） | **选项 A：从最新 `origin/master` 切出** | 基于最新 `origin/master`（`0d0f052`，Phase 0 经 PR #281 合入 `30147fd` 后切 `arch-convergence`）直接继承既有合并门禁、观察器与定期全量 CI。 | Phase 0 |
 
 ---
 
@@ -59,8 +59,8 @@
 | SQLite Schema 对象 | `v48` 基线（`18d11a3`） | `target_v1 r2`（`user_version=100`） | 净删减量 | 降幅 |
 | --- | ---: | ---: | ---: | ---: |
 | 总表数（含 `sqlite_sequence`） | 101（100 用户表） | 39（39 用户表） | -62 | -61.39% |
-| 外键约束（FK） | 298 | 130 | -168 | -56.38% |
-| 索引总数（自动 + 显式） | 260（188 + 72） | 85（49 + 36，含 9 个部分唯一守卫） | -175 | -67.31% |
+| 外键约束（FK） | 298 | 131 | -167 | -56.04% |
+| 索引总数（自动 + 显式） | 260（188 + 72） | 87（49 + 38，含 11 个部分唯一守卫） | -173 | -66.54% |
 | 触发器总数 | 318（230,374 B，占 DDL 68.09%） | 10（全单表不可变/防反撤权） | -308 | -96.86% |
 | 其中：跨表 JOIN 验证触发器 | 69（173,999 B，最高 77 JOIN） | 0 | -69 | -100.00% |
 | 视图（View） | 5 | 0 | -5 | -100.00% |
@@ -73,8 +73,8 @@
 | | `workspaces` | `STRICT, WITHOUT ROWID` | `PK(id)`, `is_default IN (0,1)` | 顶层工作空间 |
 | | `projects` | `STRICT, WITHOUT ROWID` | `PK(id)`, `root_path` 非唯一, `default_policy_tier` 默认 `chat_only` | 项目边界；合并目录配置，承载决策 2C 三档模板 |
 | | `channels` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(project_id, name)`, `UNIQUE(id, project_id)` | 项目下频道，替代旧群组与兼容影子表 |
-| | `channel_members` | `STRICT, WITHOUT ROWID` | `PK(id)`, `lifecycle IN ('permanent','temporary')`, `status IN ('active','left')` | 频道成员与角色/模型/thinking 配置 |
-| | `channel_policies` | `STRICT, WITHOUT ROWID` | `PK(id)`, 4 个部分唯一索引守卫版本与单一 `is_current=1` | 统一版本化频道/话题策略，收敛协调员与准入策略修订表 |
+| | `channel_members` | `STRICT, WITHOUT ROWID` | `PK(id)`, `lifecycle IN ('permanent','temporary')`, `status IN ('active','left')`, `join_kind`/`preset_template_id`/`origin_message_id` + 2 个防重部分唯一索引 | 频道成员与角色/模型/thinking 配置（含零成员预设/创员来源与幂等防重） |
+| | `channel_policies` | `STRICT, WITHOUT ROWID` | `PK(id)`, 4 个部分唯一索引守卫版本与单一 `is_current=1`, `allow_zero_member_preset`/`allow_zero_member_create`/`preset_catalog_json` | 统一版本化频道/话题策略，收敛协调员、零成员预设目录与准入策略修订表 |
 | **2. 独立资源与成果授权（2）** | `workspace_grants` | `STRICT, WITHOUT ROWID` | `PK(id)`, `scope IN ('read_only','read_write')`, 活跃部分唯一索引 | 独立目录授权与不可恢复撤权 |
 | | `artifact_read_grants` | `STRICT, WITHOUT ROWID` | `PK(id)`, FK 绑定 `artifact_versions` 与 `deliveries`/`messages` | 显式成果版本读取授权，跨话题/跨投递永不隐式泄露 |
 | **3. 话题、消息、技能与执行（10）** | `threads` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(project_id, channel_id, topic_key)`, 延迟 FK `origin_message_id` | 频道内话题实体 |
@@ -109,7 +109,7 @@
 | | `idempotency_keys` | `STRICT, WITHOUT ROWID` | `PK(operation, actor_id, scope_id, idempotency_key)` | 统一 HTTP/MCP 显式幂等键表 |
 | | `audit_events` | `STRICT` | `seq INTEGER PRIMARY KEY`, `UNIQUE(id)`, `json_valid(payload_json)` | 只追加不可变审计日志（含崩溃恢复与分级对账证据） |
 
-### 4.3 9 个部分唯一结构守卫索引与 10 个单表触发器
+### 4.3 11 个部分唯一结构守卫索引与 10 个单表触发器
 
 ```sql
 CREATE UNIQUE INDEX idx_turns_active_session
@@ -132,7 +132,15 @@ CREATE UNIQUE INDEX idx_workspace_grants_active_member_scope
     ON workspace_grants(project_id, channel_id, member_id, scope) WHERE status = 'active';
 CREATE UNIQUE INDEX idx_thread_state_head
     ON thread_state_revisions(project_id, channel_id, thread_id, task_id, task_revision) WHERE is_head = 1;
+CREATE UNIQUE INDEX idx_channel_members_preset_dedup
+    ON channel_members(project_id, channel_id, preset_template_id)
+    WHERE join_kind = 'preset' AND preset_template_id <> '';
+CREATE UNIQUE INDEX idx_channel_members_origin_msg_dedup
+    ON channel_members(project_id, channel_id, origin_message_id)
+    WHERE origin_message_id IS NOT NULL;
 ```
+
+（配合覆盖 6 组结构约束单测：活跃轮次唯一、指派交接部分唯一、任务取消与不可反撤权、任务-话题多对多及人类批准改绑、单一有效约束头/技能钉选/不可变运行说明、零成员频道防重复预设与同 `origin_message_id` 幂等防重。）
 
 唯一保留的 **10 个单表不可变触发器**（0 个跨表 JOIN 触发器）：`audit_events_no_update`、`audit_events_no_delete`、`messages_no_update`、`messages_no_delete`、`reviews_no_update`、`reviews_no_delete`、`run_explanations_no_update`、`run_explanations_no_delete`、`mandates_no_delete`、`mandates_no_unrevoke_or_core_mutate`。
 

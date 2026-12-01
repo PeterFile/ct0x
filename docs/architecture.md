@@ -1,6 +1,6 @@
 # Target architecture: Project and Channel collaboration
 
-> **Status & Dual-State Notice**: This document defines the **sole target engineering contract** for all subsequent development work under the converged 39-table `Workspace -> Project -> Channel` architecture (frozen decisions in [ADR-0001](adr/0001-architecture-convergence.md); phased execution plan in [architecture-convergence-roadmap.md](plans/architecture-convergence-roadmap.md)). On current `origin/master` (`0188361`), running runtime code remains the legacy `Group/Conversation` implementation until architecture convergence merges into `master`.
+> **Status & Dual-State Notice**: This document defines the **sole target engineering contract** for all subsequent development work under the converged 39-table `Workspace -> Project -> Channel` architecture (frozen decisions in [ADR-0001](adr/0001-architecture-convergence.md); phased execution plan in [architecture-convergence-roadmap.md](plans/architecture-convergence-roadmap.md)). Starting from clean baseline `0d0f052` (with Phase 0 merged at `30147fd`), upper layers on `master` continue running the legacy `Group/Conversation` routes while convergence proceeds on `arch-convergence` until Phase 5 merges into `master`.
 
 The product is a local, single-user collaboration workspace for Darwin and Linux. [PRD.md](../PRD.md) is the product authority. The converged domain hierarchy is `Workspace -> Project -> Channel`.
 
@@ -21,9 +21,9 @@ The coordination model adapts the pinned dsh-superagent-prototype architecture. 
 
 ## Storage, schema, and concurrency
 
-SQLite operates in `WAL` mode with `synchronous=FULL` (with `--sqlite-sync=full|normal` escape hatch defaulting to `full`), `foreign_keys=1`, `busy_timeout=5000`, `wal_autocheckpoint=1000`, `_txlock=immediate`, writer pool `MaxOpenConns=1`, separate read-only pool (`mode=ro`, `query_only=1`, `MaxOpenConns=4`), and `PRAGMA wal_checkpoint(TRUNCATE)` on clean shutdown.
+SQLite operates in `WAL` mode with `synchronous=FULL` and `fullfsync=0` (with an explicit `--sqlite-sync=full|normal` operational escape hatch defaulting to `full`), `foreign_keys=1`, `busy_timeout=5000`, `wal_autocheckpoint=1000`, `_txlock=immediate`, writer pool `MaxOpenConns=1`, separate read-only pool (`mode=ro`, `query_only=1`, `MaxOpenConns=4`), and `PRAGMA wal_checkpoint(TRUNCATE)` on clean shutdown. Keeping `--sqlite-sync=full` preserves full power-loss durability of committed transactions; operators running on slow external/mechanical drives or high-`fsync`-latency Linux `ext4/xfs` volumes may explicitly opt into `--sqlite-sync=normal` (verified on Linux `ext4/xfs` in Phase 5, and echoed in startup logs and `GET /healthz`).
 
-The converged `target_v1` (`user_version=100`, revision `r2`) schema contains **39 strict tables**, **9 partial unique structural guard indexes**, **27 targeted covering indexes** (49 auto + 36 explicit = 85 indexes total), **10 single-table immutability/no-unrevoke triggers**, **0 multi-table JOIN triggers**, and **0 views**. It eliminates all dual-track shadow tables and cross-table validation triggers, enforcing multi-entity invariants inside single-pass `BEGIN IMMEDIATE` Go transactions.
+The converged `target_v1` (`user_version=100`, revision `r2`) schema contains **39 strict tables**, **131 foreign keys**, **11 partial unique structural guard indexes**, **27 targeted covering indexes** (49 auto + 38 explicit = 87 indexes total), **10 single-table immutability/no-unrevoke triggers**, **0 multi-table JOIN triggers**, and **0 views**. It eliminates all dual-track shadow tables and cross-table validation triggers, enforcing multi-entity invariants inside single-pass `BEGIN IMMEDIATE` Go transactions.
 
 | Domain Group | Exact Target Tables (39) |
 | --- | --- |
