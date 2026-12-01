@@ -50,6 +50,7 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 	ts := "2026-12-01T10:00:00.000000000Z"
 	tsLater := "2026-12-01T10:05:00.000000000Z"
 	clarPayloadHex := encodeV48MessagePayload("grp_syn", "t3", "Unclear request", "m_c2")
+	clar2PayloadHex := encodeV48MessagePayload("grp_syn", "t4", "Asker will depart", "m_c1")
 	cmds := []string{
 		`INSERT INTO workspaces(id, name, is_default) VALUES('ws_syn', 'SynWS', 0)`,
 		`INSERT INTO projects(id, workspace_id, name, description, created_at) VALUES('prj_syn', 'ws_syn', 'SynProj', '', '` + ts + `')`,
@@ -66,6 +67,7 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 
 		`INSERT INTO conversations(id, group_id, member_id, topic_id, created_at) VALUES('conv_c2_t1', 'grp_syn', 'm_c2', 't1', '` + ts + `')`,
 		`INSERT INTO conversations(id, group_id, member_id, topic_id, created_at) VALUES('conv_c2_t3', 'grp_syn', 'm_c2', 't3', '` + ts + `')`,
+		`INSERT INTO conversations(id, group_id, member_id, topic_id, created_at) VALUES('conv_c1_t4', 'grp_syn', 'm_c1', 't4', '` + ts + `')`,
 		`INSERT INTO conversations(id, group_id, member_id, topic_id, created_at) VALUES('conv_w1_t1', 'grp_syn', 'm_w1', 't1', '` + ts + `')`,
 		`INSERT INTO conversations(id, group_id, member_id, topic_id, created_at) VALUES('conv_sub_t1', 'grp_syn', 'm_sub', 't1', '` + ts + `')`,
 		`INSERT INTO conversations(id, group_id, member_id, topic_id, created_at) VALUES('conv_c2_def', 'grp_syn', 'm_c2', '', '` + ts + `')`,
@@ -85,6 +87,7 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 		`INSERT INTO messages(id, group_id, topic_id, sender_id, content, created_at) VALUES('msg_corr_2', 'grp_syn', '', 'user', 'Back to t2', '` + ts + `')`,
 		`INSERT INTO messages(id, group_id, topic_id, sender_id, content, created_at) VALUES('msg_disc_orig', 'grp_syn', 't1', 'user', 'Discuss and route', '` + ts + `')`,
 		`INSERT INTO messages(id, group_id, topic_id, sender_id, content, created_at) VALUES('msg_clar_orig', 'grp_syn', 't3', 'user', 'Unclear request', '` + ts + `')`,
+		`INSERT INTO messages(id, group_id, topic_id, sender_id, content, created_at) VALUES('msg_clar2_orig', 'grp_syn', 't4', 'user', 'Asker will depart', '` + ts + `')`,
 
 		`INSERT INTO thread_routing_topics(group_id, topic_id, title, title_key, issue_id, origin_message_id) VALUES('grp_syn', 't1', 'Topic One', 'topic one', 'ISS-1', 'msg_t1_start')`,
 		`INSERT INTO thread_routing_topics(group_id, topic_id, title, title_key, issue_id, origin_message_id) VALUES('grp_syn', 't2', 'Topic Two', 'topic two', 'ISS-2', 'msg_t2_anchor')`,
@@ -99,6 +102,7 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 		`INSERT INTO message_command_sources(id, message_id, kind, payload, idempotency_key) VALUES('src_t2_tgt', 'msg_t2_target', 'local_user_chat', X'7B7D', 'ik_t2_tgt')`,
 		`INSERT INTO message_command_sources(id, message_id, kind, payload, idempotency_key) VALUES('src_disc_orig', 'msg_disc_orig', 'local_user_chat', X'7B7D', 'ik_disc_orig')`,
 		`INSERT INTO message_command_sources(id, message_id, kind, payload, idempotency_key) VALUES('src_clar_orig', 'msg_clar_orig', 'local_user_chat', X'` + clarPayloadHex + `', 'ik_clar_orig')`,
+		`INSERT INTO message_command_sources(id, message_id, kind, payload, idempotency_key) VALUES('src_clar2_orig', 'msg_clar2_orig', 'local_user_chat', X'` + clar2PayloadHex + `', 'ik_clar2_orig')`,
 
 		`INSERT INTO group_coordinator_binding_revisions(group_id, revision, member_id) VALUES('grp_syn', 1, 'm_c1'), ('grp_syn', 2, 'm_c2'), ('grp_syn', 3, 'm_c1'), ('grp_syn', 4, 'm_c2')`,
 		`INSERT INTO group_coordinator_bindings(group_id, revision) VALUES('grp_syn', 1)`,
@@ -132,6 +136,8 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 
 		`INSERT INTO chat_policy_revisions(group_id, topic_id, revision, enabled, allow_preparation, preauthorization_message_id, action, max_admissions, authorized_by) VALUES('grp_syn', 't3', 1, 1, 0, NULL, 'text_submission', 2, 'user')`,
 		`INSERT INTO chat_policies(group_id, topic_id, revision) VALUES('grp_syn', 't3', 1)`,
+		`INSERT INTO chat_policy_revisions(group_id, topic_id, revision, enabled, allow_preparation, preauthorization_message_id, action, max_admissions, authorized_by) VALUES('grp_syn', 't4', 1, 1, 0, NULL, 'text_submission', 2, 'user')`,
+		`INSERT INTO chat_policies(group_id, topic_id, revision) VALUES('grp_syn', 't4', 1)`,
 
 		`INSERT INTO thread_corrections(sequence, group_id, command_message_id, target_message_id, original_topic_id, previous_topic_id, effective_topic_id, question) VALUES(1, 'grp_syn', 'msg_corr_1', 'msg_t2_target', 't2', 't2', 't1', '')`,
 		`INSERT INTO thread_corrections(sequence, group_id, command_message_id, target_message_id, original_topic_id, previous_topic_id, effective_topic_id, question) VALUES(2, 'grp_syn', 'msg_corr_2', 'msg_t2_target', 't2', 't1', 't2', '')`,
@@ -140,7 +146,7 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 		t.Fatalf("synthetic setup failed: %v", err)
 	}
 
-	var seqT2Tgt, seqBg1, seqBg2, seqClar int64
+	var seqT2Tgt, seqBg1, seqBg2, seqClar, seqClar2 int64
 	if err := tx.QueryRow(`SELECT sequence FROM message_log WHERE message_id='msg_t2_target'`).Scan(&seqT2Tgt); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +157,9 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 		t.Fatal(err)
 	}
 	if err := tx.QueryRow(`SELECT sequence FROM message_log WHERE message_id='msg_clar_orig'`).Scan(&seqClar); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(`SELECT sequence FROM message_log WHERE message_id='msg_clar2_orig'`).Scan(&seqClar2); err != nil {
 		t.Fatal(err)
 	}
 
@@ -177,6 +186,10 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 		`{"id":"ass_clar","candidate_id":"cand_clar","group_id":"grp_syn","topic_id":"t3","turn_id":"trn_c2_clar","assessed_by":"m_c2","message_id":"msg_clar_orig","source_id":"src_clar_orig","candidate_generation":%d,"policy_revision":1,"notice_message_id":"msg_clar_q","disposition":"clarify","outcome":"clarify","question":"Which CSV column?"}`,
 		seqClar,
 	)
+	clar2Receipt := fmt.Sprintf(
+		`{"id":"ass_clar2","candidate_id":"cand_clar2","group_id":"grp_syn","topic_id":"t4","turn_id":"trn_c1_clar2","assessed_by":"m_c1","message_id":"msg_clar2_orig","source_id":"src_clar2_orig","candidate_generation":%d,"policy_revision":1,"notice_message_id":"msg_clar2_q","disposition":"clarify","outcome":"clarify","question":"Confirm depart branch?"}`,
+		seqClar2,
+	)
 
 	cmds2 := []string{
 		`INSERT INTO deliveries(id, message_id, group_id, topic_id, conversation_id, recipient_id, state, turn_id, error, created_at) VALUES('del_c2_disc', 'msg_disc_orig', 'grp_syn', 't1', 'conv_c2_t1', 'm_c2', 'accepted', 'trn_c2_disc', '', '` + ts + `')`,
@@ -199,6 +212,20 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 		`INSERT INTO messages(id, group_id, topic_id, sender_id, content, created_at) VALUES('thread-decision-answer:msg_1', 'grp_syn', 't3', 'user', 'col_a', '` + ts + `')`,
 		`INSERT INTO deliveries(id, message_id, group_id, topic_id, conversation_id, recipient_id, state, turn_id, error, created_at) VALUES('thread-decision-answer:del_1', 'thread-decision-answer:msg_1', 'grp_syn', 't3', 'conv_c2_t3', 'm_c2', 'queued', '', '', '` + ts + `')`,
 		`INSERT INTO decision_thread_answers(id, request_id, version, option_index, reply_message_id, delivery_id, created_at) VALUES('thread-decision-answer:ans_1', 'dec_clar', 1, 1, 'thread-decision-answer:msg_1', 'thread-decision-answer:del_1', '` + ts + `')`,
+
+		// Answered clarification whose asker subsequently leaves (trigger sets withdrawn_at despite answer row)
+		`INSERT INTO deliveries(id, message_id, group_id, topic_id, conversation_id, recipient_id, state, turn_id, error, created_at) VALUES('del_c1_clar2', 'msg_clar2_orig', 'grp_syn', 't4', 'conv_c1_t4', 'm_c1', 'accepted', 'trn_c1_clar2', '', '` + ts + `')`,
+		`INSERT INTO turns(id, conversation_id, delivery_id, group_id, member_id, claim_token, state, native_session_id, accepted_at, created_at, updated_at) VALUES('trn_c1_clar2', 'conv_c1_t4', 'del_c1_clar2', 'grp_syn', 'm_c1', 'tok_c1cl2', 'succeeded', '', '` + ts + `', '` + ts + `', '` + ts + `')`,
+		`INSERT INTO native_run_bindings(turn_id, conversation_id, group_id, member_id, purpose, binding_version, claim_digest) VALUES('trn_c1_clar2', 'conv_c1_t4', 'grp_syn', 'm_c1', 'chat_intake/v1', 0, randomblob(32))`,
+		`INSERT INTO chat_candidates(id, group_id, topic_id, message_id, member_id, turn_id, generation, policy_revision, binding_revision, dispatch_policy_revision) VALUES('cand_clar2', 'grp_syn', 't4', 'msg_clar2_orig', 'm_c1', 'trn_c1_clar2', ` + fmt.Sprintf("%d", seqClar2) + `, 1, 4, 2)`,
+		`INSERT INTO chat_intake_executions(candidate_id, turn_id, purpose, claim_digest, source_id, source_kind) SELECT 'cand_clar2', 'trn_c1_clar2', 'chat_intake/v1', claim_digest, 'src_clar2_orig', 'local_user_chat' FROM native_run_bindings WHERE turn_id='trn_c1_clar2'`,
+		`INSERT INTO messages(id, group_id, topic_id, sender_id, content, created_at) VALUES('msg_clar2_q', 'grp_syn', 't4', 'm_c1', 'Confirm depart branch?', '` + ts + `')`,
+		`INSERT INTO chat_assessments(id, candidate_id, notice_message_id, payload, receipt_json) VALUES('ass_clar2', 'cand_clar2', 'msg_clar2_q', X'7B7D', '` + clar2Receipt + `')`,
+		`INSERT INTO decision_requests(id, group_id, topic_id, recipient_id, kind, relay, chat_source_id, chat_assessment_id, source_message_id, source_sequence, created_at) VALUES('dec_clar_departed', 'grp_syn', 't4', 'user', 'clarification', 'origin_thread', 'src_clar2_orig', 'ass_clar2', 'msg_clar2_orig', ` + fmt.Sprintf("%d", seqClar2) + `, '` + ts + `')`,
+		`INSERT INTO decision_request_versions(request_id, version, question_json, author_member_id, author_turn_id, created_at) VALUES('dec_clar_departed', 1, '{"question":"Confirm depart branch?","choices":["yes","no"]}', 'm_c1', 'trn_c1_clar2', '` + ts + `')`,
+		`INSERT INTO messages(id, group_id, topic_id, sender_id, content, created_at) VALUES('thread-decision-answer:msg_left', 'grp_syn', 't4', 'user', 'yes', '` + ts + `')`,
+		`INSERT INTO deliveries(id, message_id, group_id, topic_id, conversation_id, recipient_id, state, turn_id, error, created_at) VALUES('thread-decision-answer:del_left', 'thread-decision-answer:msg_left', 'grp_syn', 't4', 'conv_c1_t4', 'm_c1', 'queued', '', '', '` + ts + `')`,
+		`INSERT INTO decision_thread_answers(id, request_id, version, option_index, reply_message_id, delivery_id, created_at) VALUES('thread-decision-answer:ans_left', 'dec_clar_departed', 1, 1, 'thread-decision-answer:msg_left', 'thread-decision-answer:del_left', '` + ts + `')`,
 
 		`INSERT INTO chat_discussions(origin_message_id, group_id, topic_id, root_inviter_id, max_invite_hops, max_targeted_wakes) VALUES('msg_disc_orig', 'grp_syn', 't1', 'm_c2', 2, 4)`,
 		`INSERT INTO messages(id, group_id, topic_id, sender_id, content, created_at) VALUES('msg_disc_inv', 'grp_syn', 't1', 'm_c2', 'm_w1 please take over', '` + ts + `')`,
@@ -266,6 +293,7 @@ func buildSyntheticMisalignedV48(t *testing.T, dbPath string) {
 		`INSERT INTO messages(id, group_id, topic_id, sender_id, content, created_at) VALUES('msg_wr_syn', 'grp_syn', 't1', 'm_w1', 'Work return summary to root inviter', '` + ts + `')`,
 		`INSERT INTO deliveries(id, message_id, group_id, topic_id, conversation_id, recipient_id, state, turn_id, error, created_at) VALUES('del_wr_syn', 'msg_wr_syn', 'grp_syn', 't1', 'conv_c2_t1', 'm_c2', 'queued', '', '', '` + ts + `')`,
 		`INSERT INTO chat_discussion_work_returns(origin_message_id, group_id, topic_id, invitation_message_id, handback_id, message_id, delivery_id) VALUES('msg_disc_orig', 'grp_syn', 't1', 'msg_disc_inv', 'hb_syn', 'msg_wr_syn', 'del_wr_syn')`,
+		`UPDATE members SET status='left' WHERE id='m_c1'`,
 	}
 	if _, err := tx.Exec(strings.Join(cmds2, ";\n")); err != nil {
 		t.Fatalf("synthetic complex setup failed: %v", err)
@@ -632,6 +660,20 @@ func TestIndependentValidatorSyntheticAndFiveTrialDBs(t *testing.T) {
 					var clarAnswer sql.NullString
 					if err := dstSyn.QueryRow(`SELECT status, answer_text FROM decisions WHERE id='dec_clar'`).Scan(&clarStatus, &clarAnswer); err != nil || clarStatus != "answered" || !clarAnswer.Valid || clarAnswer.String != "col_a" {
 						t.Fatalf("dec_clar status=%q answer=%v err=%v, want answered/col_a", clarStatus, clarAnswer, err)
+					}
+					srcSyn, err := openReadOnlySQLite(synDB)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer srcSyn.Close()
+					var srcDepartedWithdrawn sql.NullString
+					if err := srcSyn.QueryRow(`SELECT withdrawn_at FROM decision_requests WHERE id='dec_clar_departed'`).Scan(&srcDepartedWithdrawn); err != nil || !srcDepartedWithdrawn.Valid || srcDepartedWithdrawn.String == "" {
+						t.Fatalf("source dec_clar_departed withdrawn_at=%v err=%v, want non-NULL set by legacy trigger", srcDepartedWithdrawn, err)
+					}
+					var depStatus string
+					var depAnswer, depWithdrawn sql.NullString
+					if err := dstSyn.QueryRow(`SELECT status, answer_text, withdrawn_at FROM decisions WHERE id='dec_clar_departed'`).Scan(&depStatus, &depAnswer, &depWithdrawn); err != nil || depStatus != "answered" || !depAnswer.Valid || depAnswer.String != "yes" || depWithdrawn.Valid {
+						t.Fatalf("dec_clar_departed status=%q answer=%v withdrawn_at=%v err=%v, want answered/yes/NULL", depStatus, depAnswer, depWithdrawn, err)
 					}
 					var chRevCnt int
 					if err := dstSyn.QueryRow(`SELECT COUNT(*) FROM channel_policies WHERE channel_id='chn_syn' AND thread_id IS NULL`).Scan(&chRevCnt); err != nil || chRevCnt != 4 {

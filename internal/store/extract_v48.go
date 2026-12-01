@@ -2000,7 +2000,7 @@ func extractV48Decisions(db *sql.DB) ([]DecisionRow, error) {
 		       dr.kind, dr.relay, dr.recipient_id, dr.source_message_id,
 		       CASE WHEN da.id IS NOT NULL THEN 'answered' WHEN dr.withdrawn_at IS NOT NULL THEN 'withdrawn' ELSE 'open' END,
 		       da.id, da.actor_id, da.text, da.option_index, da.reply_message_id,
-		       dr.created_at, da.created_at, dr.withdrawn_at
+		       dr.created_at, da.created_at, CASE WHEN da.id IS NOT NULL THEN NULL ELSE dr.withdrawn_at END
 		FROM decision_requests dr
 		JOIN channels c ON c.legacy_group_id = dr.group_id
 		LEFT JOIN decision_answers da ON da.request_id = dr.id
@@ -2015,7 +2015,7 @@ func extractV48Decisions(db *sql.DB) ([]DecisionRow, error) {
 		       coalesce(da.text, dm.content),
 		       coalesce(da.option_index, dta.option_index),
 		       coalesce(da.reply_message_id, dta.reply_message_id),
-		       dr.created_at, coalesce(da.created_at, dta.created_at), dr.withdrawn_at
+		       dr.created_at, coalesce(da.created_at, dta.created_at), CASE WHEN da.id IS NOT NULL OR dta.id IS NOT NULL THEN NULL ELSE dr.withdrawn_at END
 		FROM decision_requests dr
 		JOIN channels c ON c.legacy_group_id = dr.group_id
 		LEFT JOIN decision_answers da ON da.request_id = dr.id
@@ -2072,7 +2072,9 @@ func extractV48Decisions(db *sql.DB) ([]DecisionRow, error) {
 		r.AnswerOptionIndex = ptrInt(ansOpt)
 		r.AnswerReplyMessageID = ptrStr(ansReply)
 		r.AnsweredAt = ptrStr(ansAt)
-		r.WithdrawnAt = ptrStr(withAt)
+		if r.Status == "withdrawn" {
+			r.WithdrawnAt = ptrStr(withAt)
+		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {

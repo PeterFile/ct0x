@@ -83,7 +83,7 @@
 | | `messages` | `STRICT` | `PK(id)`, `UNIQUE(sequence)`, 内联 `reply_to_message_id`/`quote_excerpt`/`quoted_source_kind` | 不可变消息存储与选择性引用回复 |
 | | `deliveries` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(message_id, recipient_member_id)` | 投递持久化与 `acked_at` 确认 |
 | | `wakeups` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(delivery_id)` | 模型唤醒调度队列，与消息可见性及投递分离 |
-| | `channel_dispatch_intents` | `STRICT, WITHOUT ROWID` | `PK(sequence)`, `pending` 部分索引 + 落定不可变/禁删触发器 | 零成员后台派发意图全态持久化（Group A：`pending/routed/no_match/rejected`） |
+| | `channel_dispatch_intents` | `STRICT, WITHOUT ROWID` | `PK(sequence)`, `pending` 部分索引 + 落定不可变/禁删触发器 | 零成员后台派发意图全态持久化（Group A：`pending/routed/superseded`） |
 | | `channel_discussions` | `STRICT, WITHOUT ROWID` | `PK(origin_message_id)`, 归还结果句柄 `work_return_*`, 归还后不可变触发器 | 多跳受控频道讨论生命周期（Group D） |
 | | `channel_discussion_events` | `STRICT, WITHOUT ROWID` | `PK(message_id)`, 投递接收者索引 + 不可变触发器 | 频道讨论邀请/转交/回复事件账本（Group D） |
 | | `sessions` | `STRICT, WITHOUT ROWID` | `PK(id)`, `resumed_from_session_id` 自引用链 | 原生 Pi/Codex 会话绑定 |
