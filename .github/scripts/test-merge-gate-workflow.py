@@ -29,7 +29,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("paths", intake["pull_request"])
         self.assertNotIn("branches", intake["pull_request"])
         self.assertEqual(validation["permissions"], {"contents": "read"})
-        self.assertEqual(validation["jobs"]["tests"]["strategy"]["max-parallel"], 7)
+        self.assertEqual(validation["jobs"]["tests"]["strategy"]["max-parallel"], 12)
+        for job_name in ("plan", "tests"):
+            setup_go = [step for step in validation["jobs"][job_name]["steps"] if step.get("uses", "").startswith("actions/setup-go@")]
+            self.assertTrue(setup_go, f"{job_name} must configure setup-go")
+            for step in setup_go:
+                self.assertIs(step["with"].get("cache"), False, f"{job_name} must keep cache: false")
         self.assertEqual(publisher["jobs"]["resolve"]["name"], "Resolve Merge PR identities")
         self.assertNotIn("checks", publisher["jobs"]["resolve"]["permissions"])
         report = publisher["jobs"]["report"]

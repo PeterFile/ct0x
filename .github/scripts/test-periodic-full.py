@@ -2320,7 +2320,7 @@ class WorkflowTests(unittest.TestCase):
         path = WORKFLOWS / "periodic-full.yml"
         self.assertTrue(path.exists(), "periodic-full.yml 尚未实现")
         text = path.read_text()
-        for fragment in ["cron: '17 */6 * * *'", "'main-master-periodic'", "cancel-in-progress: false",
+        for fragment in ["cron: '17 19 * * *'", "'main-master-periodic'", "cancel-in-progress: false",
                          "contents: read", "actions: read", "pull-requests: read", "persist-credentials: false",
                          "uses: ./.github/workflows/ci-full.yml", "go test -count=1 ./cmd/workspace",
                          'ci-plan.py" web', 'ci-plan.py" bridge', "Periodic Full evidence",

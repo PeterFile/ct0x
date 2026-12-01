@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -219,7 +220,8 @@ class GateTests(unittest.TestCase):
         self.assertTrue(selected["web"])
         self.assertIn("fixture", selected["packages"])
         self.assertIn("fixture/z", selected["packages"])
-        self.assertTrue(selected["conservative"])
+        self.assertFalse(selected["all_race"])
+        self.assertNotIn("fixture/a", selected["packages"])
 
     def test_module_root_and_embed_are_not_docs_only(self):
         self.put("root.go", 'package fixture\nimport _ "embed"\n//go:embed docs/*.md\nvar doc string\n')
@@ -354,6 +356,178 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gate.verifier.verify(events, package, {"TestRequired": 1})
 
+    def test_dual_graph_deletion_scoping_and_fail_closed_boundaries(self):
+        self.put("go.sum", "")
+        self.put("a/dead.go", "package a\nfunc deadHelper() {}\n")
+        self.put("a/keep_test.go", 'package a\nimport "testing"\nfunc TestKeep(t *testing.T) {}\n')
+        self.put("a/dead_test.go", 'package a\nimport "testing"\nfunc TestDead(t *testing.T) {}\n')
+        self.put("b/only_test.go", 'package b\nimport "testing"\nfunc TestOnlyB(t *testing.T) {}\n')
+        self.put("solo/code.go", "package solo\n")
+        self.put("u/code.go", "package u\n")
+        self.put("z/code.go", 'package z\nimport "embed"\n//go:embed zdocs/*.md\nvar zdocs embed.FS\n')
+        self.put("z/zdocs/a.md", "za\n")
+        self.put("z/zdocs/b.md", "zb\n")
+        self.put("q/norace_test.go", '//go:build !race\n\npackage q\nimport "testing"\nfunc TestNoRace(t *testing.T) {}\n')
+        self.put("q/race_embed.go", '//go:build race\n\npackage q\nimport "embed"\n//go:embed qdata/*.txt\nvar qdata embed.FS\n')
+        self.put("q/qdata/a.txt", "qa\n")
+        self.put("q/qdata/b.txt", "qb\n")
+        self.put("root.go", 'package fixture\nimport "embed"\n//go:embed docs/embedded/*.md\n//go:embed web/*.js\nvar assets embed.FS\n')
+        self.put("docs/embedded/a.md", "a\n")
+        self.put("docs/embedded/b.md", "b\n")
+        self.put("docs/plain.md", "plain\n")
+        self.put("docs/testdata/fx.md", "fixture\n")
+        self.put("web/app.js", "export const a = 1;\n")
+        self.put("web/keep.js", "export const k = 1;\n")
+        self.put("web/dead.ts", "export const dead = 1;\n")
+        self.put("consumer/code.go", 'package consumer\nimport _ "fixture"\n')
+        self.put("Makefile", "all:\n\techo ok\n")
+        self.base = self.commit()
+
+        def after_delete(paths):
+            self.git("reset", "--hard", self.base)
+            for path in paths:
+                self.git("rm", path)
+            self.sha = self.commit()
+            return self.selection()
+
+        sel = after_delete(["a/dead.go"])
+        self.assertFalse(sel["all_race"])
+        self.assertFalse(sel["conservative"])
+        self.assertEqual(sel["packages"], ["fixture/a", "fixture/b", "fixture/c", "fixture/z"])
+        self.assertIn("fixture/q", sel["race_full"])
+        self.assertNotIn("fixture/u", sel["packages"])
+
+        sel = after_delete(["a/dead_test.go"])
+        self.assertFalse(sel["all_race"])
+        self.assertFalse(sel["conservative"])
+        self.assertEqual(sel["packages"], ["fixture/a"])
+
+        sel = after_delete(["b/only_test.go"])
+        self.assertFalse(sel["all_race"])
+        self.assertFalse(sel["conservative"])
+        self.assertEqual(sel["packages"], ["fixture/b"])
+
+        sel = after_delete(["docs/embedded/a.md"])
+        self.assertFalse(sel["all_race"])
+        self.assertFalse(sel["conservative"])
+        self.assertEqual(sel["packages"], ["fixture", "fixture/consumer"])
+
+        sel = after_delete(["docs/plain.md"])
+        self.assertFalse(sel["all_race"])
+        self.assertFalse(sel["conservative"])
+        self.assertFalse(sel["web"] or sel["bridge"] or sel["ci"])
+        self.assertEqual(sel["packages"], [])
+
+        sel = after_delete(["docs/testdata/fx.md"])
+        self.assertTrue(sel["all_race"] and sel["conservative"] and sel["web"] and sel["bridge"] and sel["ci"])
+
+        sel = after_delete(["web/app.js"])
+        self.assertTrue(sel["web"])
+        self.assertFalse(sel["all_race"])
+        self.assertFalse(sel["conservative"])
+        self.assertEqual(sel["packages"], ["fixture", "fixture/consumer"])
+
+        sel = after_delete(["web/dead.ts"])
+        self.assertTrue(sel["web"])
+        self.assertFalse(sel["all_race"])
+        self.assertFalse(sel["conservative"])
+        self.assertEqual(sel["packages"], [])
+
+        sel = after_delete(["solo/code.go"])
+        self.assertTrue(sel["all_race"])
+        self.assertTrue(sel["conservative"])
+
+        for prod_del in (["z/code.go"], ["z/code.go", "z/zdocs/a.md"]):
+            with self.subTest(prod_del=prod_del):
+                sel = after_delete(prod_del)
+                self.assertTrue(sel["all_race"])
+                self.assertTrue(sel["conservative"])
+                self.assertIn("fixture/z", sel["packages"])
+
+        for tagged in ("q/race_test.go", "q/norace_test.go", "q/qdata/a.txt"):
+            with self.subTest(tagged=tagged):
+                sel = after_delete([tagged])
+                self.assertTrue(sel["all_race"])
+                self.assertTrue(sel["conservative"])
+
+        sel = after_delete(["go.sum"])
+        self.assertTrue(sel["all_race"])
+        self.assertTrue(sel["conservative"])
+
+        sel = after_delete(["Makefile"])
+        self.assertTrue(sel["all_race"] and sel["conservative"] and sel["web"] and sel["bridge"] and sel["ci"])
+
+        self.git("reset", "--hard", self.base)
+        self.git("rm", "a/dead.go")
+        self.sha = self.commit()
+        with mock.patch.object(self.gate, "base_graph", side_effect=subprocess.CalledProcessError(1, ["git"])):
+            sel = self.selection()
+        self.assertTrue(sel["all_race"] and sel["conservative"] and sel["web"] and sel["bridge"] and sel["ci"])
+
+    def test_dual_graph_deletion_works_under_shallow_fetch_depth_2(self):
+        self.put("a/dead.go", "package a\nfunc deadHelper() {}\n")
+        self.put("u/code.go", "package u\n")
+        base = self.commit()
+        self.git("rm", "a/dead.go")
+        head = self.commit()
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        merge = self.git("commit-tree", tree, "-p", base, "-p", head, input="merge\n")
+        self.git("reset", "--hard", merge)
+        with tempfile.TemporaryDirectory(prefix="merge-depth2-") as temporary:
+            shallow = Path(temporary) / "candidate"
+            shallow.mkdir()
+            subprocess.run(["git", "-C", str(shallow), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(shallow), "fetch", "--depth=2", "--no-tags", "file://" + str(self.root), "HEAD"],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(shallow), "checkout", "--quiet", "--detach", "FETCH_HEAD"], check=True)
+            grandparent = subprocess.run(["git", "-C", str(shallow), "rev-parse", "--verify", base + "^"], capture_output=True)
+            self.assertNotEqual(grandparent.returncode, 0)
+            selected = self.gate.select(shallow, base, merge, {"rules": []})
+            self.assertFalse(selected["all_race"])
+            self.assertFalse(selected["conservative"])
+            self.assertEqual(selected["packages"], ["fixture/a", "fixture/b", "fixture/c", "fixture/z"])
+            self.assertNotIn("fixture/u", selected["packages"])
+
+    def test_inspect_cli_enforces_diff_check_and_keeps_clean_unresolved_inspectable(self):
+        manifest_path = self.root / "manifest.json"
+        manifest_data = {
+            "schema": 1,
+            "ci_tests": ["test-ci-scheduling.py", "test-store-shard.py", "test-merge-gate.py",
+                         "test-merge-gate-publish.py", "test-merge-gate-workflow.py", "test-merge-gate-migration.py"],
+            "rules": [{"paths": ["a/"], "tests": {"fixture/z": ["TestMissingSafety"]}}],
+        }
+        manifest_path.write_text(json.dumps(manifest_data), encoding="utf-8")
+        clean = subprocess.run(
+            [sys.executable, "-B", str(HERE / "merge-gate.py"), "inspect",
+             "--root", str(self.root), "--base", self.base, "--sha", self.sha, "--manifest", str(manifest_path)],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(clean.returncode, 0)
+        parsed = json.loads(clean.stdout)
+        self.assertEqual(parsed["unresolved"], ["fixture/z:TestMissingSafety"])
+        self.assertEqual(parsed["tasks"], [])
+
+        for bad_args in (["--base", "--output=/tmp/nope", "--sha", self.sha], ["--base", self.base, "--sha", self.base]):
+            with self.subTest(bad_args=bad_args):
+                rejected = subprocess.run(
+                    [sys.executable, "-B", str(HERE / "merge-gate.py"), "inspect",
+                     "--root", str(self.root), *bad_args, "--manifest", str(manifest_path)],
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertEqual(rejected.stdout, "")
+
+        self.put("a/code.go", "package a\nconst Dirty = true\n\n")
+        dirty_sha = self.commit()
+        dirty = subprocess.run(
+            [sys.executable, "-B", str(HERE / "merge-gate.py"), "inspect",
+             "--root", str(self.root), "--base", self.base, "--sha", dirty_sha, "--manifest", str(manifest_path)],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(dirty.returncode, 0)
+        self.assertIn("a/code.go:3", dirty.stderr)
+        self.assertEqual(dirty.stdout, "")
+
 
 class NamedJobTests(unittest.TestCase):
     def setUp(self):
@@ -410,9 +584,44 @@ class NamedJobTests(unittest.TestCase):
         selected = self.selected()
         selected["race_full"] = ["agentworkspace/internal/platform"]
         units = [unit for unit in self.gate.tasks(selected) if unit["kind"] == "go"]
-        self.assertEqual([unit["worker"] for unit in units], list(range(6)))
+        self.assertEqual([unit["worker"] for unit in units], [3, 1, 4, 2, 5, 0])
+        self.assertEqual(sorted(unit["worker"] for unit in units), list(range(6)))
         self.assertTrue(all(unit["names"] is None for unit in units))
         self.assertTrue(all(unit["required"] == selected["race"][unit["package"]] for unit in units))
+
+    def test_full_suite_lpt_orders_measured_race_shards_before_light_units_preserving_membership(self):
+        packages = [
+            "agentworkspace/cmd/workspace", "agentworkspace/internal/coordination",
+            "agentworkspace/internal/domain", "agentworkspace/internal/httpapi",
+            "agentworkspace/internal/platform", "agentworkspace/internal/provider",
+            "agentworkspace/internal/scheduler", "agentworkspace/internal/store",
+        ]
+        selected = {"packages": packages, "race": {}, "ordinary_required": {}, "race_full": [],
+                    "all_race": True, "unresolved": [], "migrations": True, "web": True, "bridge": True, "ci": True}
+        units = self.gate.tasks(selected)
+        self.assertEqual(units[0], {"unit": "identity-diff", "kind": "identity"})
+        expected_top = [
+            "race-agentworkspace-internal-store-13",
+            "race-agentworkspace-internal-platform-3",
+            "race-agentworkspace-internal-store-10",
+            "race-agentworkspace-internal-store-4",
+            "race-agentworkspace-internal-store-2",
+            "race-agentworkspace-internal-platform-1",
+            "race-agentworkspace-internal-store-12",
+            "race-agentworkspace-internal-store-8",
+            "race-agentworkspace-internal-store-3",
+            "race-agentworkspace-internal-store-5",
+        ]
+        self.assertEqual([unit["unit"] for unit in units[1:11]], expected_top)
+        race_shards = [i for i, u in enumerate(units) if u["kind"] == "go" and u["race"] and u.get("worker") is not None]
+        self.assertEqual(len(race_shards), 24)
+        self.assertEqual(race_shards, list(range(1, 25)))
+        light_indices = [i for i, u in enumerate(units)
+                         if u["kind"] in ("vet", "web", "bridge") or (u["kind"] == "go" and not u["race"])]
+        self.assertGreater(min(light_indices), max(race_shards))
+        for profile, expected_workers in (("store", 16), ("platform", 6), ("httpapi", 2)):
+            workers = [u["worker"] for u in units if u.get("kind") == "go" and u["race"] and u.get("profile") == profile]
+            self.assertEqual(sorted(workers), list(range(expected_workers)))
 
     def test_migration_matrix_is_separate_ordinary_and_preserves_all_full_profile_tasks(self):
         selected = self.selected()
