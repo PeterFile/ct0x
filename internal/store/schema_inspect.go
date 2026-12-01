@@ -13,6 +13,17 @@ func deterministicThreadID(channelID, topicKey string) string {
 	return "thr_" + hex.EncodeToString(sum[:])[:24]
 }
 
+const (
+	TargetUserTablesCount           = 46
+	TargetBusinessTablesCount       = 44
+	TargetForeignKeysCount          = 173
+	TargetIndexesTotalCount         = 115
+	TargetAutoIndexesCount          = 72
+	TargetExplicitIndexesCount      = 43
+	TargetPartialUniqueIndexesCount = 11
+	TargetTriggersCount             = 28
+)
+
 type SchemaCounts struct {
 	Tables               int      `json:"tables"`
 	UserTables           int      `json:"user_tables"`
@@ -27,6 +38,24 @@ type SchemaCounts struct {
 	UserVersion          int      `json:"user_version"`
 	TableNames           []string `json:"table_names,omitempty"`
 	TriggerNames         []string `json:"trigger_names,omitempty"`
+}
+
+func (c SchemaCounts) ValidateTargetV1() error {
+	if c.Tables != TargetUserTablesCount ||
+		c.UserTables != TargetUserTablesCount ||
+		c.ForeignKeys != TargetForeignKeysCount ||
+		c.IndexesTotal != TargetIndexesTotalCount ||
+		c.AutoIndexes != TargetAutoIndexesCount ||
+		c.ExplicitIndexes != TargetExplicitIndexesCount ||
+		c.PartialUniqueIndexes != TargetPartialUniqueIndexesCount ||
+		c.Triggers != TargetTriggersCount ||
+		c.JoinTriggers != 0 ||
+		c.Views != 0 ||
+		c.UserVersion != TargetUserVersion {
+		return fmt.Errorf("target_v1 对象计数不符合 Y-46 r3 契约：tables=%d user_tables=%d fk=%d indexes=%d(auto=%d,explicit=%d,partial_unique=%d) triggers=%d join_triggers=%d views=%d user_version=%d",
+			c.Tables, c.UserTables, c.ForeignKeys, c.IndexesTotal, c.AutoIndexes, c.ExplicitIndexes, c.PartialUniqueIndexes, c.Triggers, c.JoinTriggers, c.Views, c.UserVersion)
+	}
+	return nil
 }
 
 func InspectSchemaCounts(db *sql.DB) (SchemaCounts, error) {
@@ -137,24 +166,24 @@ var v48SourceTableDisposition = map[string]SourceTableRule{
 	"channels":                                {Disposition: "migrated_direct", Targets: []string{"channels"}, Category: "domain_core", Rationale: "Direct 1:1 migration; legacy_group_id removed"},
 	"groups":                                  {Disposition: "migrated_converged", Targets: []string{"channels"}, Category: "dual_track_shadow", Rationale: "1:1 legacy shadow of channels; all identity/name/description preserved in channels"},
 	"members":                                 {Disposition: "migrated_direct", Targets: []string{"channel_members"}, Category: "domain_core", Rationale: "Direct 1:1 migration scoped by (project_id, channel_id)"},
-	"chat_policies":                           {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Current-head pointer preserved via channel_policies.is_current=1"},
-	"chat_policy_revisions":                   {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "All revisions migrated into thread-scoped channel_policies rows"},
+	"chat_policies":                           {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Current-head pointer preserved via channel_policies.is_current=1 (topic_id='' folded into channel-wide thread_id IS NULL)"},
+	"chat_policy_revisions":                   {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "All revisions migrated into channel-wide (topic_id='') or thread-scoped channel_policies rows via independent carry-forward"},
 	"chat_policy_scopes":                      {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "scope_kind and command_source_id merged into channel_policies"},
 	"chat_automatic_text_policy_revisions":    {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Merged into channel_policies.allow_auto_text"},
-	"chat_discussion_policy_revisions":        {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Merged into channel_policies.max_invite_hops"},
+	"chat_discussion_policy_revisions":        {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Merged into channel_policies.max_invite_hops via independent carry-forward"},
 	"chat_investigation_policy_revisions":     {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Merged into channel_policies.investigation_scope_json + tier='read_only_collab'"},
 	"chat_workspace_policy_revisions":         {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Merged into channel_policies.allow_workspace_changes + tier='authorized_write'"},
 	"group_coordinator_bindings":              {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Current coordinator pointer preserved via channel-wide channel_policies.is_current=1"},
 	"group_coordinator_binding_revisions":     {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "All coordinator binding revisions migrated into channel-wide channel_policies.coordinator_member_id"},
 	"group_dispatch_policies":                 {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Current dispatch policy pointer preserved via channel-wide channel_policies.is_current=1"},
 	"group_dispatch_policy_revisions":         {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "All allowed_worker_ids revisions migrated into channel-wide channel_policies.allowed_worker_ids_json"},
-	"workspace_grants":                        {Disposition: "migrated_converged", Targets: []string{"workspace_grants"}, Category: "grants", Rationale: "Migrated 1:1 with scope='read_only'"},
-	"workspace_write_grants":                  {Disposition: "migrated_converged", Targets: []string{"workspace_grants"}, Category: "grants", Rationale: "Migrated 1:1 with scope='read_write'"},
+	"workspace_grants":                        {Disposition: "migrated_converged", Targets: []string{"workspace_grants"}, Category: "grants", Rationale: "Migrated 1:1 with scope='read_only' (multi-dir partial unique per resource_key)"},
+	"workspace_write_grants":                  {Disposition: "migrated_converged", Targets: []string{"workspace_grants"}, Category: "grants", Rationale: "Migrated 1:1 with scope='read_write' (multi-dir partial unique per resource_key)"},
 	"delivery_artifact_read_grants":           {Disposition: "migrated_direct", Targets: []string{"artifact_read_grants"}, Category: "grants", Rationale: "Migrated 1:1 into artifact_read_grants"},
 	"thread_routing_topics":                   {Disposition: "migrated_converged", Targets: []string{"threads"}, Category: "threads", Rationale: "Merged title, issue_id, origin_message_id into threads"},
 	"thread_routing_links":                    {Disposition: "migrated_converged", Targets: []string{"messages", "task_thread_links"}, Category: "threads", Rationale: "reply_to_message_id merged into messages; task_id link merged into task_thread_links"},
 	"thread_state_heads":                      {Disposition: "migrated_converged", Targets: []string{"thread_state_revisions"}, Category: "threads", Rationale: "Head pointer preserved via thread_state_revisions.is_head=1"},
-	"thread_state_revisions":                  {Disposition: "migrated_direct", Targets: []string{"thread_state_revisions"}, Category: "threads", Rationale: "All revisions, invalidations, and coverage positions migrated 1:1"},
+	"thread_state_revisions":                  {Disposition: "migrated_direct", Targets: []string{"thread_state_revisions"}, Category: "threads", Rationale: "All revisions, invalidations, confirmed_at_correction_tip, and coverage positions migrated 1:1"},
 	"messages":                                {Disposition: "migrated_converged", Targets: []string{"messages"}, Category: "messaging", Rationale: "Merged with message_log.sequence, message_command_sources, and message_quotes"},
 	"message_log":                             {Disposition: "migrated_converged", Targets: []string{"messages"}, Category: "dual_track_shadow", Rationale: "1:1 sequence shadow merged into messages.sequence"},
 	"message_command_sources":                 {Disposition: "migrated_converged", Targets: []string{"messages"}, Category: "messaging", Rationale: "Merged into messages.source_kind and messages.command_source_id"},
@@ -188,9 +217,9 @@ var v48SourceTableDisposition = map[string]SourceTableRule{
 	"artifact_versions":                       {Disposition: "migrated_converged", Targets: []string{"artifact_versions"}, Category: "artifacts", Rationale: "Migrated 1:1 into artifact_versions merged with worker_artifact_publications"},
 	"worker_artifact_publications":            {Disposition: "migrated_converged", Targets: []string{"artifact_versions"}, Category: "artifacts", Rationale: "source_operation_id and publication_idempotency_key merged into artifact_versions"},
 	"task_submission_artifacts":               {Disposition: "migrated_direct", Targets: []string{"submission_artifacts"}, Category: "artifacts", Rationale: "Migrated 1:1 into submission_artifacts"},
-	"decision_requests":                       {Disposition: "migrated_converged", Targets: []string{"decisions"}, Category: "decisions", Rationale: "Converged with decision_request_versions and decision_answers into decisions"},
-	"decision_request_versions":               {Disposition: "migrated_converged", Targets: []string{"decisions"}, Category: "decisions", Rationale: "Latest version question/author merged into decisions"},
-	"decision_answers":                        {Disposition: "migrated_converged", Targets: []string{"decisions"}, Category: "decisions", Rationale: "Answer fields merged into decisions"},
+	"decision_requests":                       {Disposition: "migrated_converged", Targets: []string{"decisions"}, Category: "decisions", Rationale: "Converged with decision_request_versions, decision_answers, and decision_thread_answers into decisions"},
+	"decision_request_versions":               {Disposition: "migrated_converged", Targets: []string{"decisions"}, Category: "decisions", Rationale: "All versions 1..N preserved in decisions.version_history_json and latest version projected to top-level columns"},
+	"decision_answers":                        {Disposition: "migrated_converged", Targets: []string{"decisions"}, Category: "decisions", Rationale: "Task-owner answer fields merged into decisions"},
 	"resource_claims":                         {Disposition: "migrated_direct", Targets: []string{"resource_claims"}, Category: "locking", Rationale: "Migrated 1:1 into resource_claims"},
 	"workspace_operations":                    {Disposition: "migrated_converged", Targets: []string{"workspace_operations"}, Category: "workspace_ops", Rationale: "Converged with workspace_operation_receipts into workspace_operations"},
 	"workspace_operation_receipts":            {Disposition: "migrated_converged", Targets: []string{"workspace_operations"}, Category: "workspace_ops", Rationale: "Terminal/unknown outcome and observed hash merged into workspace_operations"},
@@ -218,19 +247,19 @@ var v48SourceTableDisposition = map[string]SourceTableRule{
 	"decision_answer_wake_replacements":       {Disposition: "explicitly_retired", Targets: []string{"decisions", "wakeups", "turns"}, Category: "superseded_trigger_provenance_bridge", Rationale: "v48 74-JOIN trigger bridge for superseded decision answer wakeups; underlying decision answer, turns, deliveries, and wakeups are fully migrated"},
 	"chat_automatic_text_group_imports":       {Disposition: "explicitly_retired", Targets: []string{}, Category: "superseded_chat_intake_pipeline", Rationale: "Legacy auto-text import table superseded by unified channel_policies"},
 	"chat_automatic_text_routes":              {Disposition: "explicitly_retired", Targets: []string{}, Category: "superseded_chat_intake_pipeline", Rationale: "Legacy auto-text routing bridge superseded by unified Go transaction engine"},
-	"chat_discussions":                        {Disposition: "explicitly_retired", Targets: []string{"threads"}, Category: "superseded_chat_intake_pipeline", Rationale: "Legacy discussion wrapper superseded by threads + channel_policies"},
-	"chat_discussion_events":                  {Disposition: "explicitly_retired", Targets: []string{"audit_events"}, Category: "superseded_chat_intake_pipeline", Rationale: "Legacy discussion event log superseded by audit_events"},
-	"chat_discussion_work_returns":            {Disposition: "explicitly_retired", Targets: []string{"task_work_inputs"}, Category: "superseded_chat_intake_pipeline", Rationale: "Legacy work-return bridge superseded by task_work_inputs"},
+	"chat_discussions":                        {Disposition: "migrated_converged", Targets: []string{"channel_discussions"}, Category: "discussions", Rationale: "Migrated 1:1 into Group D channel_discussions with inline work_return closure columns"},
+	"chat_discussion_events":                  {Disposition: "migrated_direct", Targets: []string{"channel_discussion_events"}, Category: "discussions", Rationale: "Migrated 1:1 into Group D channel_discussion_events preserving step sequence, invitation chain, and delivery linkage"},
+	"chat_discussion_work_returns":            {Disposition: "migrated_converged", Targets: []string{"channel_discussions"}, Category: "discussions", Rationale: "Merged into channel_discussions inline work_return_invitation_message_id, work_return_handback_id, work_return_message_id, work_return_delivery_id, and work_returned_at"},
 	"decision_answer_consumptions":            {Disposition: "explicitly_retired", Targets: []string{"decisions", "wakeups"}, Category: "superseded_trigger_provenance_bridge", Rationale: "Legacy 77-JOIN trigger bridge superseded by single-pass Go transaction on decisions + wakeups"},
-	"decision_thread_answers":                 {Disposition: "explicitly_retired", Targets: []string{"decisions"}, Category: "superseded_trigger_provenance_bridge", Rationale: "Legacy thread-answer split table superseded by unified decisions"},
+	"decision_thread_answers":                 {Disposition: "migrated_converged", Targets: []string{"decisions"}, Category: "decisions", Rationale: "Thread clarification answer fields merged into unified decisions"},
 	"decision_thread_answer_consumptions":     {Disposition: "explicitly_retired", Targets: []string{"decisions", "wakeups"}, Category: "superseded_trigger_provenance_bridge", Rationale: "Legacy trigger bridge superseded by single-pass Go transaction"},
-	"group_background_bindings":               {Disposition: "explicitly_retired", Targets: []string{"channel_policies"}, Category: "superseded_dispatch_queue_state", Rationale: "Superseded by unified channel_policies"},
-	"group_background_intents":                {Disposition: "explicitly_retired", Targets: []string{"wakeups"}, Category: "superseded_dispatch_queue_state", Rationale: "Superseded by wakeups + single-pass Go scheduler"},
-	"group_background_joins":                  {Disposition: "explicitly_retired", Targets: []string{"channel_members", "audit_events"}, Category: "superseded_dispatch_queue_state", Rationale: "Superseded by channel_members + audit_events"},
-	"task_work_delegations":                   {Disposition: "explicitly_retired", Targets: []string{"attempts", "audit_events"}, Category: "superseded_trigger_provenance_bridge", Rationale: "Superseded by unified task attempts + audit_events"},
-	"task_work_handbacks":                     {Disposition: "explicitly_retired", Targets: []string{"attempts", "audit_events"}, Category: "superseded_trigger_provenance_bridge", Rationale: "Superseded by unified task attempts + audit_events"},
-	"task_work_reports":                       {Disposition: "explicitly_retired", Targets: []string{"submissions", "audit_events"}, Category: "superseded_trigger_provenance_bridge", Rationale: "Superseded by unified submissions + audit_events"},
-	"thread_corrections":                      {Disposition: "explicitly_retired", Targets: []string{"thread_state_revisions", "audit_events"}, Category: "threads", Rationale: "Superseded by thread_state_revisions + audit_events"},
+	"group_background_bindings":               {Disposition: "migrated_converged", Targets: []string{"channel_policies"}, Category: "policy_unified", Rationale: "Migrated into channel-wide channel_policies.allow_zero_member_preset=1"},
+	"group_background_intents":                {Disposition: "migrated_direct", Targets: []string{"channel_dispatch_intents"}, Category: "messaging", Rationale: "Migrated 1:1 into Group A channel_dispatch_intents preserving sequence, source_id, route_kind, and delivery linkage"},
+	"group_background_joins":                  {Disposition: "migrated_converged", Targets: []string{"channel_members", "channel_dispatch_intents"}, Category: "messaging", Rationale: "join_kind, preset_template_id, and origin_message_id merged into channel_members; join_notice_message_id merged into channel_dispatch_intents"},
+	"task_work_delegations":                   {Disposition: "migrated_direct", Targets: []string{"task_work_delegations"}, Category: "tasks", Rationale: "Migrated 1:1 into Group B task_work_delegations preserving ordinal, allow_thread_messages, and artifact_versions_json"},
+	"task_work_handbacks":                     {Disposition: "migrated_direct", Targets: []string{"task_work_handbacks"}, Category: "tasks", Rationale: "Migrated 1:1 into Group B task_work_handbacks preserving assignment, mandate, coordinator, and notice_message_id"},
+	"task_work_reports":                       {Disposition: "migrated_direct", Targets: []string{"task_work_reports"}, Category: "tasks", Rationale: "Migrated 1:1 into Group B task_work_reports preserving delegation_id, worker_member_id, kind, ordinal, and delivery_id"},
+	"thread_corrections":                      {Disposition: "migrated_direct", Targets: []string{"thread_corrections"}, Category: "threads", Rationale: "Migrated 1:1 into Group C thread_corrections preserving correction sequence, target_message_id, original/previous/effective threads, and question"},
 }
 
 type SourceTableAccounting struct {

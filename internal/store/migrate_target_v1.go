@@ -62,7 +62,7 @@ func migrateToTargetV1Atomic(absPath string, syncMode SQLiteSyncMode, faultHook 
 		_ = srcDB.Close()
 		return nil, fmt.Errorf("%w：检测到未记账的历史表：%v", ErrInvalid, accounting.UnaccountedSourceTables)
 	}
-	snap, snapErr := extractFromV48(srcDB)
+	snap, snapErr := ExtractV48Snapshot(srcDB)
 	closeErr := srcDB.Close()
 	if snapErr != nil {
 		return nil, errors.Join(snapErr, closeErr)
@@ -103,11 +103,6 @@ func migrateToTargetV1Atomic(absPath string, syncMode SQLiteSyncMode, faultHook 
 	dstDB.SetMaxOpenConns(1)
 	dstDB.SetMaxIdleConns(1)
 
-	if _, err := dstDB.Exec(targetSchemaSQL); err != nil {
-		_ = dstDB.Close()
-		return nil, fmt.Errorf("应用 target_v1 架构失败：%w", err)
-	}
-
 	ctx := context.Background()
 	tx, err := dstDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -115,6 +110,12 @@ func migrateToTargetV1Atomic(absPath string, syncMode SQLiteSyncMode, faultHook 
 		return nil, err
 	}
 	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, targetSchemaSQL); err != nil {
+		_ = tx.Rollback()
+		_ = dstDB.Close()
+		return nil, fmt.Errorf("应用 target_v1 架构失败：%w", err)
+	}
 
 	for k, v := range map[string]string{
 		"schema_family":       TargetSchemaFamily,
@@ -203,6 +204,13 @@ func migrateToTargetV1Atomic(absPath string, syncMode SQLiteSyncMode, faultHook 
 			return nil, fmt.Errorf("迁移 thread_state_revisions 失败：%w", err)
 		}
 	}
+	for _, r := range snap.ThreadCorrections {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO thread_corrections(sequence, id, project_id, channel_id, command_message_id, target_message_id, original_thread_id, previous_thread_id, effective_thread_id, question, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.Sequence, r.ID, r.ProjectID, r.ChannelID, r.CommandMessageID, r.TargetMessageID, r.OriginalThreadID, r.PreviousThreadID, r.EffectiveThreadID, r.Question, r.CreatedAt); err != nil {
+			_ = dstDB.Close()
+			return nil, fmt.Errorf("迁移 thread_corrections 失败：%w", err)
+		}
+	}
 	for _, r := range snap.Deliveries {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO deliveries(id, project_id, channel_id, thread_id, message_id, recipient_member_id, state, error, created_at, acked_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			r.ID, r.ProjectID, r.ChannelID, r.ThreadID, r.MessageID, r.RecipientMemberID, r.State, r.Error, r.CreatedAt, r.AckedAt); err != nil {
@@ -215,6 +223,13 @@ func migrateToTargetV1Atomic(absPath string, syncMode SQLiteSyncMode, faultHook 
 			r.ID, r.ProjectID, r.ChannelID, r.ThreadID, r.DeliveryID, r.MemberID, r.Reason, r.State, r.CreatedAt, r.UpdatedAt); err != nil {
 			_ = dstDB.Close()
 			return nil, fmt.Errorf("迁移 wakeups 失败：%w", err)
+		}
+	}
+	for _, r := range snap.ChannelDispatchIntents {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO channel_dispatch_intents(sequence, message_id, source_id, project_id, channel_id, thread_id, state, delivery_id, recipient_member_id, route_kind, join_notice_message_id, completed_at, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.Sequence, r.MessageID, r.SourceID, r.ProjectID, r.ChannelID, r.ThreadID, r.State, r.DeliveryID, r.RecipientMemberID, r.RouteKind, r.JoinNoticeMessageID, r.CompletedAt, r.CreatedAt); err != nil {
+			_ = dstDB.Close()
+			return nil, fmt.Errorf("迁移 channel_dispatch_intents 失败：%w", err)
 		}
 	}
 
@@ -382,8 +397,8 @@ func migrateToTargetV1Atomic(absPath string, syncMode SQLiteSyncMode, faultHook 
 		}
 	}
 	for _, r := range snap.Decisions {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO decisions(id, project_id, channel_id, thread_id, task_id, assignment_id, kind, relay, recipient_id, source_message_id, version, question_json, author_member_id, author_turn_id, status, answer_id, answer_actor_id, answer_text, answer_option_index, answer_reply_message_id, created_at, answered_at, withdrawn_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			r.ID, r.ProjectID, r.ChannelID, r.ThreadID, r.TaskID, r.AssignmentID, r.Kind, r.Relay, r.RecipientID, r.SourceMessageID, r.Version, r.QuestionJSON, r.AuthorMemberID, r.AuthorTurnID, r.Status, r.AnswerID, r.AnswerActorID, r.AnswerText, r.AnswerOptionIndex, r.AnswerReplyMessageID, r.CreatedAt, r.AnsweredAt, r.WithdrawnAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO decisions(id, project_id, channel_id, thread_id, task_id, task_revision, assignment_id, mandate_id, authority_generation, owner_member_id, kind, relay, recipient_id, source_message_id, version, question_json, version_history_json, author_member_id, author_turn_id, expires_at, status, answer_id, answer_actor_id, answer_text, answer_option_index, answer_reply_message_id, created_at, answered_at, withdrawn_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, r.ProjectID, r.ChannelID, r.ThreadID, r.TaskID, r.TaskRevision, r.AssignmentID, r.MandateID, r.AuthorityGeneration, r.OwnerMemberID, r.Kind, r.Relay, r.RecipientID, r.SourceMessageID, r.Version, r.QuestionJSON, r.VersionHistoryJSON, r.AuthorMemberID, r.AuthorTurnID, r.ExpiresAt, r.Status, r.AnswerID, r.AnswerActorID, r.AnswerText, r.AnswerOptionIndex, r.AnswerReplyMessageID, r.CreatedAt, r.AnsweredAt, r.WithdrawnAt); err != nil {
 			_ = dstDB.Close()
 			return nil, fmt.Errorf("迁移 decisions 失败：%w", err)
 		}
@@ -407,6 +422,41 @@ func migrateToTargetV1Atomic(absPath string, syncMode SQLiteSyncMode, faultHook 
 			r.ID, r.SourceID, r.SourceMessageID, r.ProjectID, r.ChannelID, r.ThreadID, r.TaskID, r.TaskRevision, r.MandateID, r.AssignmentID, r.WorkerMemberID, r.BeforeRevision, r.BeforeConstraint, r.AfterRevision, r.AfterConstraint, r.Content, r.Status, r.ConsumedTurnID, r.ConsumedAttemptID, r.ConsumedAt, r.ReturnedTurnID, r.ReturnedAttemptID, r.ReturnedByMemberID, r.ReturnReason, r.ReturnQuestion, r.ReturnNoticeMessageID, r.ReturnDisposition, r.ReturnPolicyRevision, r.ReturnPolicySourceID, r.ReturnedAt, r.CreatedAt); err != nil {
 			_ = dstDB.Close()
 			return nil, fmt.Errorf("迁移 task_work_inputs 失败：%w", err)
+		}
+	}
+	for _, r := range snap.TaskWorkDelegations {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO task_work_delegations(id, project_id, channel_id, thread_id, task_id, task_revision, assignment_id, mandate_id, authority_generation, owner_member_id, author_turn_id, author_attempt_id, member_id, question, allow_thread_messages, artifact_versions_json, max_delegations, ordinal, delivery_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, r.ProjectID, r.ChannelID, r.ThreadID, r.TaskID, r.TaskRevision, r.AssignmentID, r.MandateID, r.AuthorityGeneration, r.OwnerMemberID, r.AuthorTurnID, r.AuthorAttemptID, r.MemberID, r.Question, r.AllowThreadMessages, r.ArtifactVersionsJSON, r.MaxDelegations, r.Ordinal, r.DeliveryID, r.CreatedAt); err != nil {
+			_ = dstDB.Close()
+			return nil, fmt.Errorf("迁移 task_work_delegations 失败：%w", err)
+		}
+	}
+	for _, r := range snap.TaskWorkReports {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO task_work_reports(id, delegation_id, project_id, channel_id, thread_id, task_id, worker_member_id, source_turn_id, kind, summary, ordinal, delivery_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, r.DelegationID, r.ProjectID, r.ChannelID, r.ThreadID, r.TaskID, r.WorkerMemberID, r.SourceTurnID, r.Kind, r.Summary, r.Ordinal, r.DeliveryID, r.CreatedAt); err != nil {
+			_ = dstDB.Close()
+			return nil, fmt.Errorf("迁移 task_work_reports 失败：%w", err)
+		}
+	}
+	for _, r := range snap.TaskWorkHandbacks {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO task_work_handbacks(id, project_id, channel_id, thread_id, task_id, task_revision, assignment_id, mandate_id, authority_generation, owner_member_id, author_turn_id, author_attempt_id, coordinator_member_id, summary, notice_message_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, r.ProjectID, r.ChannelID, r.ThreadID, r.TaskID, r.TaskRevision, r.AssignmentID, r.MandateID, r.AuthorityGeneration, r.OwnerMemberID, r.AuthorTurnID, r.AuthorAttemptID, r.CoordinatorMemberID, r.Summary, r.NoticeMessageID, r.CreatedAt); err != nil {
+			_ = dstDB.Close()
+			return nil, fmt.Errorf("迁移 task_work_handbacks 失败：%w", err)
+		}
+	}
+	for _, r := range snap.ChannelDiscussions {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO channel_discussions(origin_message_id, project_id, channel_id, thread_id, root_inviter_id, max_invite_hops, max_targeted_wakes, work_return_invitation_message_id, work_return_handback_id, work_return_message_id, work_return_delivery_id, work_returned_at, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.OriginMessageID, r.ProjectID, r.ChannelID, r.ThreadID, r.RootInviterID, r.MaxInviteHops, r.MaxTargetedWakes, r.WorkReturnInvitationMessageID, r.WorkReturnHandbackID, r.WorkReturnMessageID, r.WorkReturnDeliveryID, r.WorkReturnedAt, r.CreatedAt); err != nil {
+			_ = dstDB.Close()
+			return nil, fmt.Errorf("迁移 channel_discussions 失败：%w", err)
+		}
+	}
+	for _, r := range snap.ChannelDiscussionEvents {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO channel_discussion_events(message_id, origin_message_id, project_id, channel_id, thread_id, step, source_message_id, kind, actor_id, recipient_id, delivery_id, related_invitation_id, expected_reply, message_json, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			r.MessageID, r.OriginMessageID, r.ProjectID, r.ChannelID, r.ThreadID, r.Step, r.SourceMessageID, r.Kind, r.ActorID, r.RecipientID, r.DeliveryID, r.RelatedInvitationID, r.ExpectedReply, r.MessageJSON, r.CreatedAt); err != nil {
+			_ = dstDB.Close()
+			return nil, fmt.Errorf("迁移 channel_discussion_events 失败：%w", err)
 		}
 	}
 	for _, r := range snap.TaskConstraintImpacts {
@@ -462,10 +512,13 @@ func migrateToTargetV1Atomic(absPath string, syncMode SQLiteSyncMode, faultHook 
 		return nil, fmt.Errorf("迁移完整性校验失败：integrity=%s fk=%d err=%v", ic, fkCount, chkErr)
 	}
 	counts, cntErr := InspectSchemaCounts(dstDB)
-	if cntErr != nil || counts.UserTables != 39 || counts.Triggers != 10 || counts.JoinTriggers != 0 || counts.Views != 0 || counts.UserVersion != TargetUserVersion {
+	if cntErr != nil {
 		_ = dstDB.Close()
-		return nil, fmt.Errorf("迁移对象计数校验失败：tables=%d triggers=%d join=%d views=%d uv=%d err=%v",
-			counts.UserTables, counts.Triggers, counts.JoinTriggers, counts.Views, counts.UserVersion, cntErr)
+		return nil, fmt.Errorf("迁移对象计数检查失败：%w", cntErr)
+	}
+	if valErr := counts.ValidateTargetV1(); valErr != nil {
+		_ = dstDB.Close()
+		return nil, valErr
 	}
 	postSnap, postErr := ExtractTargetSnapshot(dstDB)
 	if postErr != nil {
@@ -476,7 +529,7 @@ func migrateToTargetV1Atomic(absPath string, syncMode SQLiteSyncMode, faultHook 
 	matched, diffs := CompareDigests(preDigests, postDigests)
 	if !matched {
 		_ = dstDB.Close()
-		return nil, fmt.Errorf("迁移前后 37 张业务表 SHA-256 不一致：%s", strings.Join(diffs, "; "))
+		return nil, fmt.Errorf("迁移前后 44 张业务表 SHA-256 不一致：%s", strings.Join(diffs, "; "))
 	}
 
 	var busy, logPages, ckpt int

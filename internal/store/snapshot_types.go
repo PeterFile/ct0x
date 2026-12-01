@@ -15,43 +15,50 @@ type TableDigest struct {
 }
 
 type DomainSnapshot struct {
-	Workspaces            []WorkspaceRow
-	Projects              []ProjectRow
-	Channels              []ChannelRow
-	ChannelMembers        []ChannelMemberRow
-	ChannelPolicies       []ChannelPolicyRow
-	WorkspaceGrants       []WorkspaceGrantRow
-	ArtifactReadGrants    []ArtifactReadGrantRow
-	Threads               []ThreadRow
-	ThreadStateRevisions  []ThreadStateRevisionRow
-	Messages              []MessageRow
-	Deliveries            []DeliveryRow
-	Wakeups               []WakeupRow
-	Sessions              []SessionRow
-	SkillSnapshots        []SkillSnapshotRow
-	Turns                 []TurnRow
-	TurnSkillBindings     []TurnSkillBindingRow
-	RunExplanations       []RunExplanationRow
-	Tasks                 []TaskRow
-	TaskThreadLinks       []TaskThreadLinkRow
-	Mandates              []MandateRow
-	TaskDependencies      []TaskDependencyRow
-	TaskLineage           []TaskLineageRow
-	Assignments           []AssignmentRow
-	Attempts              []AttemptRow
-	TaskWorkInputs        []TaskWorkInputRow
-	TaskConstraintImpacts []TaskConstraintImpactRow
-	Submissions           []SubmissionRow
-	Verifications         []VerificationRow
-	Reviews               []ReviewRow
-	Artifacts             []ArtifactRow
-	ArtifactVersions      []ArtifactVersionRow
-	SubmissionArtifacts   []SubmissionArtifactRow
-	Decisions             []DecisionRow
-	ResourceClaims        []ResourceClaimRow
-	WorkspaceOperations   []WorkspaceOpRow
-	ProjectExperiences    []ProjectExperienceRow
-	IdempotencyKeys       []IdempotencyKeyRow
+	Workspaces              []WorkspaceRow
+	Projects                []ProjectRow
+	Channels                []ChannelRow
+	ChannelMembers          []ChannelMemberRow
+	ChannelPolicies         []ChannelPolicyRow
+	WorkspaceGrants         []WorkspaceGrantRow
+	ArtifactReadGrants      []ArtifactReadGrantRow
+	Threads                 []ThreadRow
+	ThreadStateRevisions    []ThreadStateRevisionRow
+	ThreadCorrections       []ThreadCorrectionRow
+	Messages                []MessageRow
+	Deliveries              []DeliveryRow
+	Wakeups                 []WakeupRow
+	ChannelDispatchIntents  []ChannelDispatchIntentRow
+	ChannelDiscussions      []ChannelDiscussionRow
+	ChannelDiscussionEvents []ChannelDiscussionEventRow
+	Sessions                []SessionRow
+	SkillSnapshots          []SkillSnapshotRow
+	Turns                   []TurnRow
+	TurnSkillBindings       []TurnSkillBindingRow
+	RunExplanations         []RunExplanationRow
+	Tasks                   []TaskRow
+	TaskThreadLinks         []TaskThreadLinkRow
+	Mandates                []MandateRow
+	TaskDependencies        []TaskDependencyRow
+	TaskLineage             []TaskLineageRow
+	Assignments             []AssignmentRow
+	Attempts                []AttemptRow
+	TaskWorkInputs          []TaskWorkInputRow
+	TaskWorkDelegations     []TaskWorkDelegationRow
+	TaskWorkReports         []TaskWorkReportRow
+	TaskWorkHandbacks       []TaskWorkHandbackRow
+	TaskConstraintImpacts   []TaskConstraintImpactRow
+	Submissions             []SubmissionRow
+	Verifications           []VerificationRow
+	Reviews                 []ReviewRow
+	Artifacts               []ArtifactRow
+	ArtifactVersions        []ArtifactVersionRow
+	SubmissionArtifacts     []SubmissionArtifactRow
+	Decisions               []DecisionRow
+	ResourceClaims          []ResourceClaimRow
+	WorkspaceOperations     []WorkspaceOpRow
+	ProjectExperiences      []ProjectExperienceRow
+	IdempotencyKeys         []IdempotencyKeyRow
 }
 
 type WorkspaceRow struct {
@@ -193,6 +200,20 @@ type ThreadStateRevisionRow struct {
 	CoveredThroughSequence   *int64  `json:"covered_through_sequence"`
 }
 
+type ThreadCorrectionRow struct {
+	Sequence          int64   `json:"sequence"`
+	ID                string  `json:"id"`
+	ProjectID         string  `json:"project_id"`
+	ChannelID         string  `json:"channel_id"`
+	CommandMessageID  string  `json:"command_message_id"`
+	TargetMessageID   *string `json:"target_message_id"`
+	OriginalThreadID  *string `json:"original_thread_id"`
+	PreviousThreadID  *string `json:"previous_thread_id"`
+	EffectiveThreadID *string `json:"effective_thread_id"`
+	Question          string  `json:"question"`
+	CreatedAt         string  `json:"created_at"`
+}
+
 type MessageRow struct {
 	Sequence         int64   `json:"sequence"`
 	ID               string  `json:"id"`
@@ -233,6 +254,56 @@ type WakeupRow struct {
 	State      string `json:"state"`
 	CreatedAt  string `json:"created_at"`
 	UpdatedAt  string `json:"updated_at"`
+}
+
+type ChannelDispatchIntentRow struct {
+	Sequence            int64   `json:"sequence"`
+	MessageID           string  `json:"message_id"`
+	SourceID            string  `json:"source_id"`
+	ProjectID           string  `json:"project_id"`
+	ChannelID           string  `json:"channel_id"`
+	ThreadID            string  `json:"thread_id"`
+	State               string  `json:"state"`
+	DeliveryID          *string `json:"delivery_id"`
+	RecipientMemberID   *string `json:"recipient_member_id"`
+	RouteKind           *string `json:"route_kind"`
+	JoinNoticeMessageID *string `json:"join_notice_message_id"`
+	CompletedAt         *string `json:"completed_at"`
+	CreatedAt           string  `json:"created_at"`
+}
+
+type ChannelDiscussionRow struct {
+	OriginMessageID               string  `json:"origin_message_id"`
+	ProjectID                     string  `json:"project_id"`
+	ChannelID                     string  `json:"channel_id"`
+	ThreadID                      string  `json:"thread_id"`
+	RootInviterID                 string  `json:"root_inviter_id"`
+	MaxInviteHops                 int     `json:"max_invite_hops"`
+	MaxTargetedWakes              int     `json:"max_targeted_wakes"`
+	WorkReturnInvitationMessageID *string `json:"work_return_invitation_message_id"`
+	WorkReturnHandbackID          *string `json:"work_return_handback_id"`
+	WorkReturnMessageID           *string `json:"work_return_message_id"`
+	WorkReturnDeliveryID          *string `json:"work_return_delivery_id"`
+	WorkReturnedAt                *string `json:"work_returned_at"`
+	CreatedAt                     string  `json:"created_at"`
+}
+
+type ChannelDiscussionEventRow struct {
+	MessageID           string  `json:"message_id"`
+	OriginMessageID     string  `json:"origin_message_id"`
+	ProjectID           string  `json:"project_id"`
+	ChannelID           string  `json:"channel_id"`
+	ThreadID            string  `json:"thread_id"`
+	Step                int     `json:"step"`
+	SourceMessageID     string  `json:"source_message_id"`
+	Kind                string  `json:"kind"`
+	ActorID             string  `json:"actor_id"`
+	RecipientID         *string `json:"recipient_id"`
+	DeliveryID          *string `json:"delivery_id"`
+	RelatedInvitationID *string `json:"related_invitation_id"`
+	ExpectedReply       string  `json:"expected_reply"`
+	MessageJSON         string  `json:"message_json"`
+	CreatedAt           string  `json:"created_at"`
 }
 
 type SessionRow struct {
@@ -465,6 +536,64 @@ type TaskWorkInputRow struct {
 	CreatedAt             string  `json:"created_at"`
 }
 
+type TaskWorkDelegationRow struct {
+	ID                   string `json:"id"`
+	ProjectID            string `json:"project_id"`
+	ChannelID            string `json:"channel_id"`
+	ThreadID             string `json:"thread_id"`
+	TaskID               string `json:"task_id"`
+	TaskRevision         int    `json:"task_revision"`
+	AssignmentID         string `json:"assignment_id"`
+	MandateID            string `json:"mandate_id"`
+	AuthorityGeneration  int    `json:"authority_generation"`
+	OwnerMemberID        string `json:"owner_member_id"`
+	AuthorTurnID         string `json:"author_turn_id"`
+	AuthorAttemptID      string `json:"author_attempt_id"`
+	MemberID             string `json:"member_id"`
+	Question             string `json:"question"`
+	AllowThreadMessages  int    `json:"allow_thread_messages"`
+	ArtifactVersionsJSON string `json:"artifact_versions_json"`
+	MaxDelegations       int    `json:"max_delegations"`
+	Ordinal              int    `json:"ordinal"`
+	DeliveryID           string `json:"delivery_id"`
+	CreatedAt            string `json:"created_at"`
+}
+
+type TaskWorkReportRow struct {
+	ID             string  `json:"id"`
+	DelegationID   string  `json:"delegation_id"`
+	ProjectID      string  `json:"project_id"`
+	ChannelID      string  `json:"channel_id"`
+	ThreadID       string  `json:"thread_id"`
+	TaskID         string  `json:"task_id"`
+	WorkerMemberID string  `json:"worker_member_id"`
+	SourceTurnID   string  `json:"source_turn_id"`
+	Kind           string  `json:"kind"`
+	Summary        string  `json:"summary"`
+	Ordinal        int     `json:"ordinal"`
+	DeliveryID     *string `json:"delivery_id"`
+	CreatedAt      string  `json:"created_at"`
+}
+
+type TaskWorkHandbackRow struct {
+	ID                  string `json:"id"`
+	ProjectID           string `json:"project_id"`
+	ChannelID           string `json:"channel_id"`
+	ThreadID            string `json:"thread_id"`
+	TaskID              string `json:"task_id"`
+	TaskRevision        int    `json:"task_revision"`
+	AssignmentID        string `json:"assignment_id"`
+	MandateID           string `json:"mandate_id"`
+	AuthorityGeneration int    `json:"authority_generation"`
+	OwnerMemberID       string `json:"owner_member_id"`
+	AuthorTurnID        string `json:"author_turn_id"`
+	AuthorAttemptID     string `json:"author_attempt_id"`
+	CoordinatorMemberID string `json:"coordinator_member_id"`
+	Summary             string `json:"summary"`
+	NoticeMessageID     string `json:"notice_message_id"`
+	CreatedAt           string `json:"created_at"`
+}
+
 type TaskConstraintImpactRow struct {
 	ID                   string  `json:"id"`
 	InputID              string  `json:"input_id"`
@@ -561,15 +690,21 @@ type DecisionRow struct {
 	ChannelID            string  `json:"channel_id"`
 	ThreadID             string  `json:"thread_id"`
 	TaskID               *string `json:"task_id"`
+	TaskRevision         *int    `json:"task_revision"`
 	AssignmentID         *string `json:"assignment_id"`
+	MandateID            *string `json:"mandate_id"`
+	AuthorityGeneration  *int    `json:"authority_generation"`
+	OwnerMemberID        *string `json:"owner_member_id"`
 	Kind                 string  `json:"kind"`
 	Relay                string  `json:"relay"`
 	RecipientID          string  `json:"recipient_id"`
 	SourceMessageID      string  `json:"source_message_id"`
 	Version              int     `json:"version"`
 	QuestionJSON         string  `json:"question_json"`
+	VersionHistoryJSON   string  `json:"version_history_json"`
 	AuthorMemberID       string  `json:"author_member_id"`
 	AuthorTurnID         *string `json:"author_turn_id"`
+	ExpiresAt            *string `json:"expires_at"`
 	Status               string  `json:"status"`
 	AnswerID             *string `json:"answer_id"`
 	AnswerActorID        *string `json:"answer_actor_id"`
@@ -703,43 +838,50 @@ func hashSlice[T any](items []T) TableDigest {
 
 func (s *DomainSnapshot) Digests() map[string]TableDigest {
 	return map[string]TableDigest{
-		"workspaces":              hashSlice(s.Workspaces),
-		"projects":                hashSlice(s.Projects),
-		"channels":                hashSlice(s.Channels),
-		"channel_members":         hashSlice(s.ChannelMembers),
-		"channel_policies":        hashSlice(s.ChannelPolicies),
-		"workspace_grants":        hashSlice(s.WorkspaceGrants),
-		"artifact_read_grants":    hashSlice(s.ArtifactReadGrants),
-		"threads":                 hashSlice(s.Threads),
-		"thread_state_revisions":  hashSlice(s.ThreadStateRevisions),
-		"messages":                hashSlice(s.Messages),
-		"deliveries":              hashSlice(s.Deliveries),
-		"wakeups":                 hashSlice(s.Wakeups),
-		"sessions":                hashSlice(s.Sessions),
-		"skill_snapshots":         hashSlice(s.SkillSnapshots),
-		"turns":                   hashSlice(s.Turns),
-		"turn_skill_bindings":     hashSlice(s.TurnSkillBindings),
-		"run_explanations":        hashSlice(s.RunExplanations),
-		"tasks":                   hashSlice(s.Tasks),
-		"task_thread_links":       hashSlice(s.TaskThreadLinks),
-		"mandates":                hashSlice(s.Mandates),
-		"task_dependencies":       hashSlice(s.TaskDependencies),
-		"task_lineage":            hashSlice(s.TaskLineage),
-		"assignments":             hashSlice(s.Assignments),
-		"attempts":                hashSlice(s.Attempts),
-		"task_work_inputs":        hashSlice(s.TaskWorkInputs),
-		"task_constraint_impacts": hashSlice(s.TaskConstraintImpacts),
-		"submissions":             hashSlice(s.Submissions),
-		"verifications":           hashSlice(s.Verifications),
-		"reviews":                 hashSlice(s.Reviews),
-		"artifacts":               hashSlice(s.Artifacts),
-		"artifact_versions":       hashSlice(s.ArtifactVersions),
-		"submission_artifacts":    hashSlice(s.SubmissionArtifacts),
-		"decisions":               hashSlice(s.Decisions),
-		"resource_claims":         hashSlice(s.ResourceClaims),
-		"workspace_operations":    hashSlice(s.WorkspaceOperations),
-		"project_experiences":     hashSlice(s.ProjectExperiences),
-		"idempotency_keys":        hashSlice(s.IdempotencyKeys),
+		"workspaces":                hashSlice(s.Workspaces),
+		"projects":                  hashSlice(s.Projects),
+		"channels":                  hashSlice(s.Channels),
+		"channel_members":           hashSlice(s.ChannelMembers),
+		"channel_policies":          hashSlice(s.ChannelPolicies),
+		"workspace_grants":          hashSlice(s.WorkspaceGrants),
+		"artifact_read_grants":      hashSlice(s.ArtifactReadGrants),
+		"threads":                   hashSlice(s.Threads),
+		"thread_state_revisions":    hashSlice(s.ThreadStateRevisions),
+		"thread_corrections":        hashSlice(s.ThreadCorrections),
+		"messages":                  hashSlice(s.Messages),
+		"deliveries":                hashSlice(s.Deliveries),
+		"wakeups":                   hashSlice(s.Wakeups),
+		"channel_dispatch_intents":  hashSlice(s.ChannelDispatchIntents),
+		"channel_discussions":       hashSlice(s.ChannelDiscussions),
+		"channel_discussion_events": hashSlice(s.ChannelDiscussionEvents),
+		"sessions":                  hashSlice(s.Sessions),
+		"skill_snapshots":           hashSlice(s.SkillSnapshots),
+		"turns":                     hashSlice(s.Turns),
+		"turn_skill_bindings":       hashSlice(s.TurnSkillBindings),
+		"run_explanations":          hashSlice(s.RunExplanations),
+		"tasks":                     hashSlice(s.Tasks),
+		"task_thread_links":         hashSlice(s.TaskThreadLinks),
+		"mandates":                  hashSlice(s.Mandates),
+		"task_dependencies":         hashSlice(s.TaskDependencies),
+		"task_lineage":              hashSlice(s.TaskLineage),
+		"assignments":               hashSlice(s.Assignments),
+		"attempts":                  hashSlice(s.Attempts),
+		"task_work_inputs":          hashSlice(s.TaskWorkInputs),
+		"task_work_delegations":     hashSlice(s.TaskWorkDelegations),
+		"task_work_reports":         hashSlice(s.TaskWorkReports),
+		"task_work_handbacks":       hashSlice(s.TaskWorkHandbacks),
+		"task_constraint_impacts":   hashSlice(s.TaskConstraintImpacts),
+		"submissions":               hashSlice(s.Submissions),
+		"verifications":             hashSlice(s.Verifications),
+		"reviews":                   hashSlice(s.Reviews),
+		"artifacts":                 hashSlice(s.Artifacts),
+		"artifact_versions":         hashSlice(s.ArtifactVersions),
+		"submission_artifacts":      hashSlice(s.SubmissionArtifacts),
+		"decisions":                 hashSlice(s.Decisions),
+		"resource_claims":           hashSlice(s.ResourceClaims),
+		"workspace_operations":      hashSlice(s.WorkspaceOperations),
+		"project_experiences":       hashSlice(s.ProjectExperiences),
+		"idempotency_keys":          hashSlice(s.IdempotencyKeys),
 	}
 }
 

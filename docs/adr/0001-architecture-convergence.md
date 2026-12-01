@@ -1,11 +1,11 @@
-# ADR-0001：架构收敛决策、实证依据与 39 表目标域模型
+# ADR-0001：架构收敛决策、实证依据与 46 表（`Y-46 r3`）目标域模型
 
-- **状态**：已冻结（Accepted & Frozen）
+- **状态**：已冻结（Accepted & Frozen；`target_v1` 经 Phase 1.5 Y-46 `r3` 收敛锁定）
 - **研究基线提交**：`18d11a3c0176fe98856aeeef6396e9ddfde0cca0`（树 `6df8bf3ccb986f8f4088dc310e0257b3f6285d9a`）
 - **实施基点分支**：`origin/master`（初始 clean 基点 `0d0f052eef4bab30fe00ab22913b06c82963c8d4`；Phase 0 已通过 PR #281 合并至 `30147fdb363e1960a9d71d6e38bbd5b16102dbd2`；原始研究归档 `18d11a3..0188361`）
-- **独立证据核验状态**：全部 8 份实验回执与落盘产物通过交叉核验（`59/59` 项通过，退出码 `0`）；进入 Phase 1 前追加实机外接 HDD WAL 延迟实测、39 表零成员预设 DDL 原型与 6 组 DDL 结构约束验证
+- **独立证据核验状态**：全部 8 份研究实验回执与落盘产物通过交叉核验（`59/59` 项通过，退出码 `0`）；Phase 1 / Phase 1.5 追加实机外接 HDD WAL 延迟实测、46 表（`r3`，含 Group A/B/C/D 与零成员预设）DDL 原型、11 组 DDL 结构约束与覆盖查询计划验证及独立 SQL 校验器全量验证
 
-> **诚实双态声明**：本 ADR 冻结架构收敛的全部产品决策、工程偏好、实验依据与 39 表目标域模型契约。基线 `0d0f052` 起步并合入 Phase 0（`30147fd`）完成双 CLI 解冻与死代码清理后，架构收敛主体在独立集成分支 `arch-convergence` 推进，主干在 [施工路线](../plans/architecture-convergence-roadmap.md) Phase 5 合入 `master` 前仍运行既有 `Group/Conversation` 上层路由。
+> **诚实双态声明**：本 ADR 冻结架构收敛的全部产品决策、工程偏好、实验依据与 46 表（`r3`）目标域模型契约。基线 `0d0f052` 起步并合入 Phase 0（`30147fd`）完成双 CLI 解冻与死代码清理后，架构收敛主体在独立集成分支 `arch-convergence` 推进，主干在 [施工路线](../plans/architecture-convergence-roadmap.md) Phase 5 合入 `master` 前仍运行既有 `Group/Conversation` 上层路由。
 
 ---
 
@@ -19,7 +19,7 @@
 4. **启动入口膨胀**：`cmd/workspace` 积累 `28` 个启动参数（含 `13` 个 `--enable-*` 实验开关与外部预览旁路），缺乏单一默认启动档案。
 5. **崩溃恢复阻塞**：`unknown` 态冻结持有 `resource_claims` 后缺失正式对账 API 与分级确认协议，导致工作区写锁只能等待人工处置或永久滞留。
 
-本次收敛采用**独立集成分支 `arch-convergence` 一步收敛、主干不断链、零双轨长期滞留**路线，直接以 [target_v1 Schema](#四精确-39-表-target_v1user_version100-r2域模型与-100-源表盘点) 替代旧双轨演进。
+本次收敛采用**独立集成分支 `arch-convergence` 一步收敛、主干不断链、零双轨长期滞留**路线，直接以 [target_v1 Schema](#四精确-46-表-target_v1user_version100-r3域模型与-100-源表盘点) 替代旧双轨演进。
 
 ---
 
@@ -48,24 +48,24 @@
 | **实验 2**（触发器 vs 单遍 Go 事务） | `54/54` 非法状态等价拒斥；16 并发 barrier 常规与 `-race` 精确 `1 winner / 15 rejected`，`busy=0`；生命周期写路径 p50 `135.59ms -> 24.23ms`（`-82.13%`, `5.59x`, `p=0.000155`），总耗时 `-80.56%`（`5.14x`, `p=0.000155`）；`-race` 总耗时 `-89.56%`（`9.57x`, `p=0.002165`），workload `-95.07%`（`20.27x`）；消融组 `A_drop2_same_go` 提速为 `0`（`+7.37%, p=0.885714`） | **Caveat**：实测对象仅为 `workspace_operation_lifecycle` 单条写路径，不可直接线性外推全仓所有 Go 包均获得相同降幅；Phase 5 必须以 Phase 0 全包实测基线做逐包校准 | 删除全部 `69` 个跨表 JOIN 触发器并与 Go 侧重复 mega-SQL 同步收敛为单遍 `BEGIN IMMEDIATE` PK 点查事务 |
 | **实验 3 + 三边界**（双 CLI 并发） | Pi `1.5.2` 与 Codex `0.172.0` 双话题并行零串台（`leaked_pids=[]`）；实证抓出 3 个静默丢数据边界：同文件无锁并发写 Pi `3/3` 丢失更新（加锁后 `100%` 保留）、Codex 同进程双 `turn/start` 静默合并同 `turnId`（跨进程 `-32600`）、Pi 并发恢复同 `--session` 以 `rc=0` 静默分叉 `parentId` 树 | 高载未影响语义边界结论 | 实施双层锁：数据库部分唯一索引强制 1 会话/话题成员至多 1 活跃轮次 + 可变写获取排他 `resource_claims` 至终态回执（放行同 `cwd` 只读并发） |
 | **实验 4**（统一 Loopback MCP） | Pi `1.5.2` 与 Codex `0.172.0` 均 `5/5` 工具类全通落库；纯回环开销 p50 `0.506ms`；断 TCP 换 JSON-RPC `id` 重放 `duplicate_rows=0, receipt_identical=true`；Pi 扩展运行时由 `1,894` LOC（含测试共 `5,801` LOC）压至 `24` LOC（`-98.73%`）；抓出 `--no-mcp` 会阻断 `registerMcpServer` | **Caveat**：`live_codex_forgery_attempt` 中模型自身拒绝发送伪造参数（`tool_calls_attempted=0`），防伪造边界由 `18/18` 直连 HTTP 矩阵与 Pi `3` 次实测拦截联合证明 | 统一收敛至 Loopback Streamable HTTP MCP（`2025-06-18`）+ 24-LOC 内嵌 `pi_thin_mcp.mjs`（`-e builtin:mcp` 去 `--no-mcp`）+ 显式 session 级 `idempotency_key` + 偏好 2B 临时只读 `PI_CODING_AGENT_DIR` |
-| **实验 5**（39 表迁移、DDL 实证、隔离与分级对账） | 5/5 样本无损升至 39 表 `user_version=100`（外接存储实测单库 `1.69-1.81s`，37 张业务表 SHA-256 100% 匹配，`unaccounted_source_tables==[]`，原库 SHA-256 零变动）；5/5 DDL 结构约束实证全绿；双项目隔离 `409/404/403` 零泄漏；真实 Pi（`PGID=31431`）与 Codex（`PGID=31437`）进程组 `SIGKILL` 冻结 `unknown` -> 错误 `boot_id` 拒斥 `412` -> Tier 1 一键释锁 `200`；未决写操作 Tier 2 拦截 `428` -> 哈希二次确认 `200` 释锁，`manual_sqlite_edits=0` | `leaked_pids=[]`；全部 59 项独立核验全绿 | 正式采纳 39 表 `target_v1` Schema、全表盘点原子迁移器与决策 1C 分级对账协议 |
+| **实验 5**（目标表迁移、DDL 实证、隔离与分级对账） | 5/5 样本在原型实验阶段完成无损迁移实测（单库 `1.69-1.81s`，`unaccounted_source_tables==[]`，原库 SHA-256 零变动），随后在 Phase 1.5 Y-46 收敛为 `46` 表 `user_version=100` (`r3`)（44 张业务表 SHA-256 100% 匹配，独立 SQL 校验器全绿）；DDL 结构约束实证全绿；双项目隔离 `409/404/403` 零泄漏；真实 Pi（`PGID=31431`）与 Codex（`PGID=31437`）进程组 `SIGKILL` 冻结 `unknown` -> 错误 `boot_id` 拒斥 `412` -> Tier 1 一键释锁 `200`；未决写操作 Tier 2 拦截 `428` -> 哈希二次确认 `200` 释锁，`manual_sqlite_edits=0` | `leaked_pids=[]`；全部 59 项研究核验与 Phase 1.5 独立 SQL 校验全绿 | 正式采纳 46 表 `target_v1` `r3` Schema、全表盘点原子迁移器与决策 1C 分级对账协议 |
 
 ---
 
-## 四、精确 39 表 `target_v1`（`user_version=100, r2`）域模型与 100 源表盘点
+## 四、精确 46 表 `target_v1`（`user_version=100, r3`）域模型与 100 源表盘点
 
 ### 4.1 对象收敛量化对比
 
-| SQLite Schema 对象 | `v48` 基线（`18d11a3`） | `target_v1 r2`（`user_version=100`） | 净删减量 | 降幅 |
+| SQLite Schema 对象 | `v48` 基线（`18d11a3`） | `target_v1 r3`（`user_version=100`） | 净删减量 | 降幅 |
 | --- | ---: | ---: | ---: | ---: |
-| 总表数（含 `sqlite_sequence`） | 101（100 用户表） | 39（39 用户表） | -62 | -61.39% |
-| 外键约束（FK） | 298 | 131 | -167 | -56.04% |
-| 索引总数（自动 + 显式） | 260（188 + 72） | 87（49 + 38，含 11 个部分唯一守卫） | -173 | -66.54% |
-| 触发器总数 | 318（230,374 B，占 DDL 68.09%） | 10（全单表不可变/防反撤权） | -308 | -96.86% |
+| 总表数（含 `sqlite_sequence`） | 101（100 用户表） | 46（46 用户表，0 `sqlite_sequence`） | -55 | -54.46% |
+| 外键约束（FK） | 298 | 173 | -125 | -41.95% |
+| 索引总数（自动 + 显式） | 260（188 + 72） | 115（72 + 43，含 11 个部分唯一守卫） | -145 | -55.77% |
+| 触发器总数 | 318（230,374 B，占 DDL 68.09%） | 28（全单表不可变/防反撤权/防篡改） | -290 | -91.19% |
 | 其中：跨表 JOIN 验证触发器 | 69（173,999 B，最高 77 JOIN） | 0 | -69 | -100.00% |
 | 视图（View） | 5 | 0 | -5 | -100.00% |
 
-### 4.2 39 张目标表完整清单（6 大域分组）
+### 4.2 46 张目标表完整清单（6 大域分组）
 
 | 域分组 | 目标表名 | 存储选项 | 核心主键 / 结构约束 | 核心职责与 `PRD.md` 契约映射 |
 | --- | --- | --- | --- | --- |
@@ -74,42 +74,49 @@
 | | `projects` | `STRICT, WITHOUT ROWID` | `PK(id)`, `root_path` 非唯一, `default_policy_tier` 默认 `chat_only` | 项目边界；合并目录配置，承载决策 2C 三档模板 |
 | | `channels` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(project_id, name)`, `UNIQUE(id, project_id)` | 项目下频道，替代旧群组与兼容影子表 |
 | | `channel_members` | `STRICT, WITHOUT ROWID` | `PK(id)`, `lifecycle IN ('permanent','temporary')`, `status IN ('active','left')`, `join_kind`/`preset_template_id`/`origin_message_id` + 2 个防重部分唯一索引 | 频道成员与角色/模型/thinking 配置（含零成员预设/创员来源与幂等防重） |
-| | `channel_policies` | `STRICT, WITHOUT ROWID` | `PK(id)`, 4 个部分唯一索引守卫版本与单一 `is_current=1`, `allow_zero_member_preset`/`allow_zero_member_create`/`preset_catalog_json` | 统一版本化频道/话题策略，收敛协调员、零成员预设目录与准入策略修订表 |
-| **2. 独立资源与成果授权（2）** | `workspace_grants` | `STRICT, WITHOUT ROWID` | `PK(id)`, `scope IN ('read_only','read_write')`, 活跃部分唯一索引 | 独立目录授权与不可恢复撤权 |
-| | `artifact_read_grants` | `STRICT, WITHOUT ROWID` | `PK(id)`, FK 绑定 `artifact_versions` 与 `deliveries`/`messages` | 显式成果版本读取授权，跨话题/跨投递永不隐式泄露 |
-| **3. 话题、消息、技能与执行（10）** | `threads` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(project_id, channel_id, topic_key)`, 延迟 FK `origin_message_id` | 频道内话题实体 |
-| | `thread_state_revisions` | `STRICT, WITHOUT ROWID` | `PK(project,channel,thread,task,task_rev,rev)`, `is_head=1` 部分唯一索引 | 版本化话题/任务有效约束、覆盖消息位点与废止链 |
+| | `channel_policies` | `STRICT, WITHOUT ROWID` | `PK(id)`, 4 个部分唯一索引守卫版本与单一 `is_current=1`, 面板授权 `allow_preparation=1` 免 `preauthorization_message_id` | 统一版本化频道/话题策略，独立 4 路前向合成收敛协调员、调度白名单、零成员预设目录与讨论跳数约束 |
+| **2. 独立资源与成果授权（2）** | `workspace_grants` | `STRICT, WITHOUT ROWID` | `PK(id)`, `resource_key`, `scope IN ('read_only','read_write')`, 活跃部分唯一索引 + 不可变防反撤权触发器 | 独立多目录授权与不可恢复撤权 |
+| | `artifact_read_grants` | `STRICT, WITHOUT ROWID` | `PK(id)`, FK 绑定 `artifact_versions` 与 `deliveries`/`messages`, 单向撤权防篡改触发器 | 显式成果版本读取授权，跨话题/跨投递永不隐式泄露 |
+| **3. 话题、消息、讨论、调度与执行（14）** | `threads` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(project_id, channel_id, topic_key)`, 延迟 FK `origin_message_id` | 频道内话题实体 |
+| | `thread_state_revisions` | `STRICT, WITHOUT ROWID` | `PK(project,channel,thread,task,task_rev,rev)`, `confirmed_at_correction_tip`, `is_head=1` 部分唯一索引 | 版本化话题/任务有效约束、纠偏提示位点与废止链 |
+| | `thread_corrections` | `STRICT, WITHOUT ROWID` | `PK(sequence)`, 双覆盖非平凡纠偏索引 + 不可变触发器 | 消息所属话题纠偏审计链（Group C） |
 | | `messages` | `STRICT` | `PK(id)`, `UNIQUE(sequence)`, 内联 `reply_to_message_id`/`quote_excerpt`/`quoted_source_kind` | 不可变消息存储与选择性引用回复 |
 | | `deliveries` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(message_id, recipient_member_id)` | 投递持久化与 `acked_at` 确认 |
 | | `wakeups` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(delivery_id)` | 模型唤醒调度队列，与消息可见性及投递分离 |
+| | `channel_dispatch_intents` | `STRICT, WITHOUT ROWID` | `PK(sequence)`, `pending` 部分索引 + 落定不可变/禁删触发器 | 零成员后台派发意图全态持久化（Group A：`pending/routed/no_match/rejected`） |
+| | `channel_discussions` | `STRICT, WITHOUT ROWID` | `PK(origin_message_id)`, 归还结果句柄 `work_return_*`, 归还后不可变触发器 | 多跳受控频道讨论生命周期（Group D） |
+| | `channel_discussion_events` | `STRICT, WITHOUT ROWID` | `PK(message_id)`, 投递接收者索引 + 不可变触发器 | 频道讨论邀请/转交/回复事件账本（Group D） |
 | | `sessions` | `STRICT, WITHOUT ROWID` | `PK(id)`, `resumed_from_session_id` 自引用链 | 原生 Pi/Codex 会话绑定 |
 | | `skill_snapshots` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(source_kind, source_uri, content_sha256)` | 内容寻址 `SKILL.md` 版本快照目录 |
-| | `turns` | `STRICT, WITHOUT ROWID` | `PK(id)`, **2 个活跃轮次部分唯一索引**, `external_pid/pgid/started_at/boot_id` | 轮次生命周期、`unknown` 冻结与进程组防 PID 复用 |
+| | `turns` | `STRICT, WITHOUT ROWID` | `PK(id)`, **2 个活跃轮次部分唯一索引**（按 `session_id` 与 `(project_id,channel_id,thread_id,member_id)`）, `external_pid/pgid/started_at/boot_id` | 轮次生命周期、`unknown` 冻结与进程组防 PID 复用 |
 | | `turn_skill_bindings` | `STRICT, WITHOUT ROWID` | `PK(turn_id, skill_snapshot_id)` | 钉选在途轮次实际加载的技能快照版本 |
 | | `run_explanations` | `STRICT, WITHOUT ROWID` | `PK(turn_id)`, `UNIQUE(project_id, channel_id, member_id, idempotency_key)` | 不可变公开运行说明（承载 MCP `publish_run_explanation`） |
-| **4. 任务、授权、依赖与协作（12）** | `tasks` | `STRICT, WITHOUT ROWID` | `PK(id)`, 5 态 `open/handover_pending/submitted/accepted/cancelled` CHECK | 任务主体，支持决策 3C 交接冻结与撤权取消态 |
+| **4. 任务、授权、依赖与协作（15）** | `tasks` | `STRICT, WITHOUT ROWID` | `PK(id)`, 5 态 `open/handover_pending/submitted/accepted/cancelled` CHECK（`handover_pending`/`cancelled` 保留在途关联指针） | 任务主体，支持决策 3C 交接冻结、撤权取消态与在途溯源保留 |
 | | `task_thread_links` | `STRICT, WITHOUT ROWID` | `PK(task_id, thread_id)`, `link_kind IN ('origin','followup','reference')` | **Thread 与 Task 真实多对多关联** |
-| | `mandates` | `STRICT, WITHOUT ROWID` | `PK(id)`, 单表触发器禁止删除、改写核心条款及反撤权 | 不可变版本化工作授权，吸收路由决策与任务协调记录 |
+| | `mandates` | `STRICT, WITHOUT ROWID` | `PK(id)`, 单表触发器禁止删除、改写核心条款及 `revoked`/`superseded` 反回滚 | 不可变版本化工作授权，吸收路由决策与任务协调记录 |
 | | `task_dependencies` | `STRICT, WITHOUT ROWID` | `PK(task_id, dependency_task_id)`, 钉选 `submission_artifacts` + `rebound_by='user'` CHECK | 任务依赖 DAG、精确 `ArtifactVersion` 钉选与人类批准改绑 |
 | | `task_lineage` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(child_task_id)`, `kind IN ('repair','successor')` | 拒收修复与续办任务谱系 |
 | | `assignments` | `STRICT, WITHOUT ROWID` | `PK(id)`, **部分唯一索引 `WHERE status='active'`** | 任务指派历史，支持临时成员退出取消旧指派并保留历史 |
 | | `attempts` | `STRICT, WITHOUT ROWID` | `PK(id)`, `CHECK(actor_id='user' OR turn_id IS NOT NULL)` | 执行尝试，绑定 `turn_id` |
 | | `task_work_inputs` | `STRICT, WITHOUT ROWID` | `PK(id)`, `status IN ('pending','consumed','returned')` CHECK | 在途补充/约束变更输入及消费/退回回执 |
 | | `task_constraint_impacts` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(input_id, kind, task_id, ref_id)` | 约束变更对下游计划、提交与钉选依赖的影响记录 |
+| | `task_work_delegations` | `STRICT, WITHOUT ROWID` | `PK(id)`, 唯一序号 + 不可变/禁删触发器 | 任务执行期受控子协作者委派账本（Group B） |
+| | `task_work_reports` | `STRICT, WITHOUT ROWID` | `PK(id)`, 委派进度/交付汇报 + 不可变触发器 | 委派执行阶段与完成回传报告（Group B） |
+| | `task_work_handbacks` | `STRICT, WITHOUT ROWID` | `PK(id)`, 交回协调员摘要 + 不可变触发器 | 任务工作完成后向协调员交回账本（Group B） |
 | | `submissions` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(attempt_id)`, `notice_message_id` | 任务交付声明 |
 | | `verifications` | `STRICT, WITHOUT ROWID` | `PK(id)`, `outcome IN ('pending','passed','failed','inconclusive')` | 独立校验一等实体 |
 | | `reviews` | `STRICT, WITHOUT ROWID` | `PK(id)`, `UNIQUE(submission_id)`, `notice_message_id` | 不可变人工终审接纳/拒收 |
 | **5. 成果与待决（4）** | `artifacts` | `STRICT, WITHOUT ROWID` | `PK(id)`, 延迟 FK `current_version_id` | 频道成果索引 |
 | | `artifact_versions` | `STRICT, WITHOUT ROWID` | `PK(id)`, `blob_hash` 64 位 hex, `source_operation_id` | 成果不可变版本链 |
 | | `submission_artifacts` | `STRICT, WITHOUT ROWID` | `PK(submission_id, artifact_id, version_id)` | 提交与成果版本绑定 |
-| | `decisions` | `STRICT, WITHOUT ROWID` | `PK(id)`, `kind` 含 `handover`（支持无 `author_turn_id` 系统交接卡片） | 统一待决与交接决策表 |
+| | `decisions` | `STRICT, WITHOUT ROWID` | `PK(id)`, `kind` 含 `handover`、全版本 `version_history_json` 与 `task_revision`/`mandate_id`/`authority_generation`/`owner_member_id`/`expires_at` 一致性 CHECK | 统一待决与交接决策表（无损承载 `decision_request_versions` 1..N 与澄清/话题两类答案） |
 | **6. 锁、写操作、经验、幂等与审计（5）** | `resource_claims` | `STRICT, WITHOUT ROWID` | `PK(resource_key)`, FK 绑定 `turn_id`/`attempt_id`/`holder_member_id` | 排他资源锁，活跃态与 `unknown` 态持续持有 |
 | | `workspace_operations` | `STRICT` | `PK(id)`, `UNIQUE(sequence)`, 内联 `preimage_*` 与 `outcome`/`observed_*` | 工作区写操作与预像/终态/`unknown` 回执 |
 | | `project_experiences` | `STRICT, WITHOUT ROWID` | `PK(id)`, 内联 `retirement_*` 与 `retirement_witness_json` CHECK | 项目经验检索与停用出处 |
 | | `idempotency_keys` | `STRICT, WITHOUT ROWID` | `PK(operation, actor_id, scope_id, idempotency_key)` | 统一 HTTP/MCP 显式幂等键表 |
 | | `audit_events` | `STRICT` | `seq INTEGER PRIMARY KEY`, `UNIQUE(id)`, `json_valid(payload_json)` | 只追加不可变审计日志（含崩溃恢复与分级对账证据） |
 
-### 4.3 11 个部分唯一结构守卫索引与 10 个单表触发器
+### 4.3 11 个部分唯一结构守卫索引与 28 个单表触发器
 
 ```sql
 CREATE UNIQUE INDEX idx_turns_active_session
@@ -129,7 +136,7 @@ CREATE UNIQUE INDEX idx_channel_policies_channel_current
 CREATE UNIQUE INDEX idx_channel_policies_thread_current
     ON channel_policies(project_id, channel_id, thread_id) WHERE thread_id IS NOT NULL AND is_current = 1;
 CREATE UNIQUE INDEX idx_workspace_grants_active_member_scope
-    ON workspace_grants(project_id, channel_id, member_id, scope) WHERE status = 'active';
+    ON workspace_grants(project_id, channel_id, member_id, resource_key, scope) WHERE status = 'active';
 CREATE UNIQUE INDEX idx_thread_state_head
     ON thread_state_revisions(project_id, channel_id, thread_id, task_id, task_revision) WHERE is_head = 1;
 CREATE UNIQUE INDEX idx_channel_members_preset_dedup
@@ -140,23 +147,28 @@ CREATE UNIQUE INDEX idx_channel_members_origin_msg_dedup
     WHERE origin_message_id IS NOT NULL;
 ```
 
-（配合覆盖 6 组结构约束单测：活跃轮次唯一、指派交接部分唯一、任务取消与不可反撤权、任务-话题多对多及人类批准改绑、单一有效约束头/技能钉选/不可变运行说明、零成员频道防重复预设与同 `origin_message_id` 幂等防重。）
+（配合覆盖 11 组 DDL 结构约束与查询计划单测：Schema 对象计数全等、分裂双活跃轮次部分唯一、指派交接部分唯一、任务取消/`handover_pending` 保留引用与 `mandates` 防反撤权、任务-话题多对多及人类批准改绑、单一有效约束头/技能钉选/不可变运行说明、零成员频道防重复预设与同 `origin_message_id` 幂等防重、Group A 派发意图状态跃迁与面板 `allow_preparation=1`、Group C 话题纠偏链与 `EXPLAIN QUERY PLAN` 索引覆盖验证、Group B/D 委派/汇报/交回与讨论归还不可变、多目录 `workspace_grants` 与 `decisions` 一致性 CHECK 及撤权不可回滚。）
 
-唯一保留的 **10 个单表不可变触发器**（0 个跨表 JOIN 触发器）：`audit_events_no_update`、`audit_events_no_delete`、`messages_no_update`、`messages_no_delete`、`reviews_no_update`、`reviews_no_delete`、`run_explanations_no_update`、`run_explanations_no_delete`、`mandates_no_delete`、`mandates_no_unrevoke_or_core_mutate`。
+唯一保留的 **28 个单表不可变 / 防反撤权 / 防篡改触发器**（0 个跨表 JOIN 触发器）：
+- **核心账本与审计（8）**：`audit_events_no_update`、`audit_events_no_delete`、`messages_no_update`、`messages_no_delete`、`reviews_no_update`、`reviews_no_delete`、`run_explanations_no_update`、`run_explanations_no_delete`
+- **授权与撤权单向保护（6）**：`mandates_no_delete`、`mandates_no_unrevoke_or_core_mutate`（含 `superseded` 防回滚）、`workspace_grants_no_delete`、`workspace_grants_no_unrevoke_or_core_mutate`、`artifact_read_grants_no_delete`、`artifact_read_grants_no_unrevoke_or_core_mutate`
+- **Group A/B/C/D 护栏（14）**：`channel_dispatch_intents_no_delete`、`channel_dispatch_intents_immutable_settled`、`thread_corrections_no_update`、`thread_corrections_no_delete`、`task_work_delegations_no_update`、`task_work_delegations_no_delete`、`task_work_reports_no_update`、`task_work_reports_no_delete`、`task_work_handbacks_no_update`、`task_work_handbacks_no_delete`、`channel_discussions_no_delete`、`channel_discussions_immutable_after_return`、`channel_discussion_events_no_update`、`channel_discussion_events_no_delete`
 
 ### 4.4 100 张 `v48` 源表全量去向盘点与 5 份样本实证（零静默丢行）
 
-实验 5 在 `v48` 规范化后显式登记全部 `100` 张 `v48` 用户表去向（`67` 张迁入目标表 + `33` 张显式退场旧表），并校验 `unaccounted_source_tables == []` 且 `unaccounted_source_rows == 0`：
+在 `v48` 规范化后显式登记全部 `100` 张 `v48` 用户表去向（`78` 张迁入目标表 + `22` 张显式退场旧表），并校验 `unaccounted_source_tables == []` 且 `unaccounted_source_rows == 0`：
 
-| 样本库 | `v48` 非空表 / 总行数 | 迁入源表 / 行数（SHA-256 全匹配） | 显式退场源表 / 行数 | 未登记表 / 行 | 目标迁移行数（非空业务表数） | 单库迁移耗时（外接存储实测） |
+| 样本库 | `v48` 非空表 / 总行数 | 迁入源表 / 行数（SHA-256 全匹配） | 显式退场源表 / 行数 | 未登记表 / 行 | 44 张业务表迁移行数（非空表数） | 单库迁移耗时（`-race` 并行实测） |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `v22`（先升 `v48`） | 55 表 / 263 行 | 41 表 / 180 行 | 14 表 / 83 行 | 0 / 0 | 129 行（25 张） | `1,771.71ms` |
-| `v33`（先升 `v48`） | 55 表 / 263 行 | 41 表 / 180 行 | 14 表 / 83 行 | 0 / 0 | 129 行（25 张） | `1,799.55ms` |
-| `v35`（先升 `v48`） | 57 表 / 297 行 | 43 表 / 214 行 | 14 表 / 83 行 | 0 / 0 | 155 行（25 张） | `1,804.47ms` |
-| `v48_successor` | 50 表 / 174 行 | 36 表 / 106 行 | 14 表 / 68 行 | 0 / 0 | 80 行（23 张） | `1,691.32ms` |
-| `v48_producer` | 24 表 / 388 行 | 22 表 / 339 行 | 2 表 / 49 行 | 0 / 0 | 209 行（17 张） | `1,811.83ms` |
+| `v22`（先升 `v48`） | 55 表 / 263 行 | 41 表 / 180 行 | 14 表 / 83 行 | 0 / 0 | 128 行（25 张） | `18,853.14ms` |
+| `v33`（先升 `v48`） | 55 表 / 263 行 | 41 表 / 180 行 | 14 表 / 83 行 | 0 / 0 | 128 行（25 张） | `17,907.46ms` |
+| `v35`（先升 `v48`） | 57 表 / 297 行 | 43 表 / 214 行 | 14 表 / 83 行 | 0 / 0 | 154 行（25 张） | `17,384.25ms` |
+| `v48_successor` | 50 表 / 174 行 | 36 表 / 106 行 | 14 表 / 68 行 | 0 / 0 | 80 行（23 张） | `9,616.64ms` |
+| `v48_producer` | 24 表 / 388 行 | 22 表 / 339 行 | 2 表 / 49 行 | 0 / 0 | 209 行（17 张） | `9,889.95ms` |
 
-**18 张在样本中非空但显式退场的 `v48` 内部/桥接表全量枚举**（其余 15 张全样本空表为 `chat_automatic_text_group_imports`、`chat_automatic_text_routes`、`chat_discussions`、`chat_discussion_events`、`chat_discussion_work_returns`、`decision_answer_consumptions`、`decision_thread_answers`、`decision_thread_answer_consumptions`、`group_background_bindings`、`group_background_intents`、`group_background_joins`、`task_work_delegations`、`task_work_handbacks`、`task_work_reports`、`thread_corrections`）：
+（注：原实验 5 外接存储非 `-race` 单库初版迁移基准实测为 `1.69-1.81s`；上表为 Y-46 `r3` 44 张业务表在全套 `-race` 并行压测下的单库端到端迁移报告值，且另有合成错位 `v48` 独立验证库覆盖 Group A/B/C/D、`decisions` 多版本与独立 4 路策略合成。）
+
+**18 张在样本中非空但显式退场的 `v48` 内部/桥接表全量枚举**（其余 4 张全样本空表为 `chat_automatic_text_group_imports`、`chat_automatic_text_routes`、`decision_answer_consumptions`、`decision_thread_answer_consumptions`；原原型清单中的 Group A/B/C/D 与 `decision_thread_answers` 共 11 张表已升格为 **migrated**，构成 `78` 迁入 + `22` 退场 = `100`）：
 
 | 退场分类 | 数量 | 显式退场旧表名 | 废弃依据与耐久事实保留去向 |
 | --- | ---: | --- | --- |
@@ -168,8 +180,8 @@ CREATE UNIQUE INDEX idx_channel_members_origin_msg_dedup
 ### 4.5 原子升级与回滚协议
 
 1. **前置规范化**：`user_version == 100` 且 `schema_meta.schema_family == 'target_v1'` 直接幂等放行；`v1..v47` 先在私有临时副本经既有 `v48` 路径升级并核验 `integrity_check == ok` 与 `foreign_key_check == 0`。
-2. **临时文件单事务构建**：在同挂载点创建 `0600` 临时库 `workspace.db.migrating.<nonce>`，应用 39 表 DDL，在单一 `BEGIN IMMEDIATE` 事务内按拓扑序写入全部 37 张业务表、`schema_meta` 与 `audit_events(schema_migrated)`。
-3. **落盘前四重门禁**：`PRAGMA integrity_check == ok`、`PRAGMA foreign_key_check == 0`、全部 37 张业务表规范化内容 SHA-256 100% 匹配、源库非空表全量去向 `unaccounted == 0`。
+2. **临时文件单事务构建**：在同挂载点创建 `0600` 临时库 `workspace.db.migrating.<nonce>`，应用 46 表（`r3`）DDL，在单一 `BEGIN IMMEDIATE` 事务内按拓扑序写入全部 44 张业务表、`schema_meta` 与 `audit_events(schema_migrated)`。
+3. **落盘前四重门禁**：`PRAGMA integrity_check == ok`、`PRAGMA foreign_key_check == 0`、全部 44 张业务表规范化内容 SHA-256 100% 匹配、源库非空表全量去向 `unaccounted == 0`。
 4. **原子切换与零污染回滚**：执行 `PRAGMA wal_checkpoint(TRUNCATE)`、关闭连接、`fsync(tmp)`、清理旧 `-wal`/`-shm`、`os.Rename(tmp, workspace.db)`、`fsync(data_dir)`。任一步失败立即删除临时文件并报错，原库字节零修改。
 
 相关参考：[PRD.md](../../PRD.md)、[目标架构契约](../architecture.md)、[编排契约](../orchestration.md)、[提供方兼容性契约](../provider-compatibility.md)、[施工路线](../plans/architecture-convergence-roadmap.md)。

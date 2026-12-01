@@ -28,7 +28,7 @@ var (
 const (
 	TargetUserVersion  = 100
 	TargetSchemaFamily = "target_v1"
-	TargetSchemaRev    = "r2"
+	TargetSchemaRev    = "r3"
 	timestampLayout    = "2006-01-02T15:04:05.000000000Z"
 )
 
@@ -155,19 +155,22 @@ func openStore(path string, opts OpenOptions, faultHook func(stage string) error
 		if err := probeDB.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil {
 			return nil, storeError("读取数据库版本失败", errors.Join(err, probeDB.Close()))
 		}
-		var family string
+		var family, rev string
 		hasMeta := tableExists(probeDB, "schema_meta")
 		if hasMeta {
 			_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
+			_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
 		}
 		if uv == TargetUserVersion && family == TargetSchemaFamily {
 			ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
 			counts, cntErr := InspectSchemaCounts(probeDB)
 			closeErr := probeDB.Close()
-			if chkErr != nil || cntErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 ||
-				counts.UserTables != 39 || counts.Triggers != 10 || counts.JoinTriggers != 0 || counts.Views != 0 {
-				return nil, fmt.Errorf("%w：既有目标数据库结构校验失败（ic=%s fk=%d tables=%d triggers=%d）",
-					ErrInvalid, ic, fkCount, counts.UserTables, counts.Triggers)
+			if chkErr != nil || cntErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 || rev != TargetSchemaRev {
+				return nil, fmt.Errorf("%w：既有目标数据库结构校验失败（ic=%s fk=%d rev=%s tables=%d triggers=%d）",
+					ErrInvalid, ic, fkCount, rev, counts.UserTables, counts.Triggers)
+			}
+			if valErr := counts.ValidateTargetV1(); valErr != nil {
+				return nil, fmt.Errorf("%w：%v", ErrInvalid, valErr)
 			}
 			report = &MigrationReport{
 				Action:               MigrationNoop,
@@ -280,13 +283,13 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (*Migratio
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if _, err := db.Exec(targetSchemaSQL); err != nil {
-		return nil, errors.Join(err, db.Close())
-	}
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
+	}
+	if _, err := tx.ExecContext(ctx, targetSchemaSQL); err != nil {
+		return nil, errors.Join(err, tx.Rollback(), db.Close())
 	}
 	for k, v := range map[string]string{
 		"schema_family":       TargetSchemaFamily,

@@ -190,6 +190,29 @@ func ExtractTargetSnapshot(db *sql.DB) (*DomainSnapshot, error) {
 	}
 	rows.Close()
 
+	rows, err = db.Query(`SELECT sequence, id, project_id, channel_id, command_message_id, target_message_id, original_thread_id, previous_thread_id, effective_thread_id, question, created_at FROM thread_corrections ORDER BY sequence ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r ThreadCorrectionRow
+		var tgtMsg, origThr, prevThr, effThr sql.NullString
+		if err := rows.Scan(&r.Sequence, &r.ID, &r.ProjectID, &r.ChannelID, &r.CommandMessageID, &tgtMsg, &origThr, &prevThr, &effThr, &r.Question, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.TargetMessageID = ptrStr(tgtMsg)
+		r.OriginalThreadID = ptrStr(origThr)
+		r.PreviousThreadID = ptrStr(prevThr)
+		r.EffectiveThreadID = ptrStr(effThr)
+		snap.ThreadCorrections = append(snap.ThreadCorrections, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
 	rows, err = db.Query(`SELECT sequence, id, project_id, channel_id, thread_id, sender_id, source_kind, command_source_id, content, reply_to_message_id, quote_excerpt, quoted_source_kind, created_at FROM messages ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -241,6 +264,76 @@ func ExtractTargetSnapshot(db *sql.DB) (*DomainSnapshot, error) {
 			return nil, err
 		}
 		snap.Wakeups = append(snap.Wakeups, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`SELECT sequence, message_id, source_id, project_id, channel_id, thread_id, state, delivery_id, recipient_member_id, route_kind, join_notice_message_id, completed_at, created_at FROM channel_dispatch_intents ORDER BY sequence ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r ChannelDispatchIntentRow
+		var delID, recID, routeKind, joinMsg, compAt sql.NullString
+		if err := rows.Scan(&r.Sequence, &r.MessageID, &r.SourceID, &r.ProjectID, &r.ChannelID, &r.ThreadID, &r.State, &delID, &recID, &routeKind, &joinMsg, &compAt, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.DeliveryID = ptrStr(delID)
+		r.RecipientMemberID = ptrStr(recID)
+		r.RouteKind = ptrStr(routeKind)
+		r.JoinNoticeMessageID = ptrStr(joinMsg)
+		r.CompletedAt = ptrStr(compAt)
+		snap.ChannelDispatchIntents = append(snap.ChannelDispatchIntents, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`SELECT origin_message_id, project_id, channel_id, thread_id, root_inviter_id, max_invite_hops, max_targeted_wakes, work_return_invitation_message_id, work_return_handback_id, work_return_message_id, work_return_delivery_id, work_returned_at, created_at FROM channel_discussions ORDER BY origin_message_id`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r ChannelDiscussionRow
+		var wrInv, wrHB, wrMsg, wrDel, wrAt sql.NullString
+		if err := rows.Scan(&r.OriginMessageID, &r.ProjectID, &r.ChannelID, &r.ThreadID, &r.RootInviterID, &r.MaxInviteHops, &r.MaxTargetedWakes, &wrInv, &wrHB, &wrMsg, &wrDel, &wrAt, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.WorkReturnInvitationMessageID = ptrStr(wrInv)
+		r.WorkReturnHandbackID = ptrStr(wrHB)
+		r.WorkReturnMessageID = ptrStr(wrMsg)
+		r.WorkReturnDeliveryID = ptrStr(wrDel)
+		r.WorkReturnedAt = ptrStr(wrAt)
+		snap.ChannelDiscussions = append(snap.ChannelDiscussions, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`SELECT message_id, origin_message_id, project_id, channel_id, thread_id, step, source_message_id, kind, actor_id, recipient_id, delivery_id, related_invitation_id, expected_reply, message_json, created_at FROM channel_discussion_events ORDER BY origin_message_id, step ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r ChannelDiscussionEventRow
+		var recID, delID, relInv sql.NullString
+		if err := rows.Scan(&r.MessageID, &r.OriginMessageID, &r.ProjectID, &r.ChannelID, &r.ThreadID, &r.Step, &r.SourceMessageID, &r.Kind, &r.ActorID, &recID, &delID, &relInv, &r.ExpectedReply, &r.MessageJSON, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.RecipientID = ptrStr(recID)
+		r.DeliveryID = ptrStr(delID)
+		r.RelatedInvitationID = ptrStr(relInv)
+		snap.ChannelDiscussionEvents = append(snap.ChannelDiscussionEvents, r)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -533,6 +626,62 @@ func ExtractTargetSnapshot(db *sql.DB) (*DomainSnapshot, error) {
 	}
 	rows.Close()
 
+	rows, err = db.Query(`SELECT id, project_id, channel_id, thread_id, task_id, task_revision, assignment_id, mandate_id, authority_generation, owner_member_id, author_turn_id, author_attempt_id, member_id, question, allow_thread_messages, artifact_versions_json, max_delegations, ordinal, delivery_id, created_at FROM task_work_delegations ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r TaskWorkDelegationRow
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ChannelID, &r.ThreadID, &r.TaskID, &r.TaskRevision, &r.AssignmentID, &r.MandateID, &r.AuthorityGeneration, &r.OwnerMemberID, &r.AuthorTurnID, &r.AuthorAttemptID, &r.MemberID, &r.Question, &r.AllowThreadMessages, &r.ArtifactVersionsJSON, &r.MaxDelegations, &r.Ordinal, &r.DeliveryID, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		snap.TaskWorkDelegations = append(snap.TaskWorkDelegations, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`SELECT id, delegation_id, project_id, channel_id, thread_id, task_id, worker_member_id, source_turn_id, kind, summary, ordinal, delivery_id, created_at FROM task_work_reports ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r TaskWorkReportRow
+		var delID sql.NullString
+		if err := rows.Scan(&r.ID, &r.DelegationID, &r.ProjectID, &r.ChannelID, &r.ThreadID, &r.TaskID, &r.WorkerMemberID, &r.SourceTurnID, &r.Kind, &r.Summary, &r.Ordinal, &delID, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.DeliveryID = ptrStr(delID)
+		snap.TaskWorkReports = append(snap.TaskWorkReports, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`SELECT id, project_id, channel_id, thread_id, task_id, task_revision, assignment_id, mandate_id, authority_generation, owner_member_id, author_turn_id, author_attempt_id, coordinator_member_id, summary, notice_message_id, created_at FROM task_work_handbacks ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var r TaskWorkHandbackRow
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ChannelID, &r.ThreadID, &r.TaskID, &r.TaskRevision, &r.AssignmentID, &r.MandateID, &r.AuthorityGeneration, &r.OwnerMemberID, &r.AuthorTurnID, &r.AuthorAttemptID, &r.CoordinatorMemberID, &r.Summary, &r.NoticeMessageID, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		snap.TaskWorkHandbacks = append(snap.TaskWorkHandbacks, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
 	rows, err = db.Query(`SELECT id, input_id, project_id, channel_id, source_task_id, task_id, task_revision, kind, ref_id, notice_message_id, pin_review_id, affected_submission_id, created_at FROM task_constraint_impacts ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -672,21 +821,26 @@ func ExtractTargetSnapshot(db *sql.DB) (*DomainSnapshot, error) {
 	}
 	rows.Close()
 
-	rows, err = db.Query(`SELECT id, project_id, channel_id, thread_id, task_id, assignment_id, kind, relay, recipient_id, source_message_id, version, question_json, author_member_id, author_turn_id, status, answer_id, answer_actor_id, answer_text, answer_option_index, answer_reply_message_id, created_at, answered_at, withdrawn_at FROM decisions ORDER BY id`)
+	rows, err = db.Query(`SELECT id, project_id, channel_id, thread_id, task_id, task_revision, assignment_id, mandate_id, authority_generation, owner_member_id, kind, relay, recipient_id, source_message_id, version, question_json, version_history_json, author_member_id, author_turn_id, expires_at, status, answer_id, answer_actor_id, answer_text, answer_option_index, answer_reply_message_id, created_at, answered_at, withdrawn_at FROM decisions ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		var r DecisionRow
-		var tid, aid, authTurn, ansid, ansact, anstxt, ansrep, ansat, withat sql.NullString
-		var ansopt sql.NullInt64
-		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ChannelID, &r.ThreadID, &tid, &aid, &r.Kind, &r.Relay, &r.RecipientID, &r.SourceMessageID, &r.Version, &r.QuestionJSON, &r.AuthorMemberID, &authTurn, &r.Status, &ansid, &ansact, &anstxt, &ansopt, &ansrep, &r.CreatedAt, &ansat, &withat); err != nil {
+		var tid, aid, mid, omid, authTurn, expAt, ansid, ansact, anstxt, ansrep, ansat, withat sql.NullString
+		var trev, ag, ansopt sql.NullInt64
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ChannelID, &r.ThreadID, &tid, &trev, &aid, &mid, &ag, &omid, &r.Kind, &r.Relay, &r.RecipientID, &r.SourceMessageID, &r.Version, &r.QuestionJSON, &r.VersionHistoryJSON, &r.AuthorMemberID, &authTurn, &expAt, &r.Status, &ansid, &ansact, &anstxt, &ansopt, &ansrep, &r.CreatedAt, &ansat, &withat); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		r.TaskID = ptrStr(tid)
+		r.TaskRevision = ptrInt(trev)
 		r.AssignmentID = ptrStr(aid)
+		r.MandateID = ptrStr(mid)
+		r.AuthorityGeneration = ptrInt(ag)
+		r.OwnerMemberID = ptrStr(omid)
 		r.AuthorTurnID = ptrStr(authTurn)
+		r.ExpiresAt = ptrStr(expAt)
 		r.AnswerID = ptrStr(ansid)
 		r.AnswerActorID = ptrStr(ansact)
 		r.AnswerText = ptrStr(anstxt)

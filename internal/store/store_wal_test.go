@@ -24,6 +24,7 @@ func isSQLiteBusyErr(err error) bool {
 }
 
 func TestStoreOpenWALPoolAndSyncModes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "workspace.db")
 
@@ -117,6 +118,7 @@ func TestStoreOpenWALPoolAndSyncModes(t *testing.T) {
 }
 
 func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "concurrent.db")
 

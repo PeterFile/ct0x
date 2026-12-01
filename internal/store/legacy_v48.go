@@ -206,6 +206,11 @@ func normalizeLegacyToV48(srcPath string) (string, int, func(), error) {
 		cleanup()
 		return "", sourceVersion, noop, err
 	}
+	if _, err := preDB.Exec(`PRAGMA synchronous = OFF; PRAGMA journal_mode = MEMORY; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000`); err != nil {
+		_ = preDB.Close()
+		cleanup()
+		return "", sourceVersion, noop, err
+	}
 	ctx := context.Background()
 	tx, err := preDB.BeginTx(ctx, nil)
 	if err != nil {

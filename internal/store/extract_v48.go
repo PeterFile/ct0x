@@ -9,14 +9,19 @@ import (
 	"sort"
 )
 
+type v48ChannelScope struct {
+	ChannelID string
+	ProjectID string
+	CreatedAt string
+}
+
+func ExtractV48Snapshot(db *sql.DB) (*DomainSnapshot, error) {
+	return extractFromV48(db)
+}
+
 func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 	snap := &DomainSnapshot{}
-	type chScope struct {
-		ChannelID string
-		ProjectID string
-		CreatedAt string
-	}
-	groupToChannel := map[string]chScope{}
+	groupToChannel := map[string]v48ChannelScope{}
 
 	rows, err := db.Query(`SELECT id, name, is_default FROM workspaces ORDER BY id`)
 	if err != nil {
@@ -71,7 +76,7 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 			rows.Close()
 			return nil, err
 		}
-		groupToChannel[legacyGID] = chScope{ChannelID: r.ID, ProjectID: r.ProjectID, CreatedAt: r.CreatedAt}
+		groupToChannel[legacyGID] = v48ChannelScope{ChannelID: r.ID, ProjectID: r.ProjectID, CreatedAt: r.CreatedAt}
 		snap.Channels = append(snap.Channels, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -135,6 +140,18 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 			UNION SELECT group_id, topic_id FROM task_work_inputs
 			UNION SELECT group_id, topic_id FROM thread_state_revisions
 			UNION SELECT group_id, topic_id FROM chat_repair_links
+			UNION SELECT group_id, topic_id FROM group_background_intents
+			UNION SELECT group_id, topic_id FROM group_background_joins
+			UNION SELECT group_id, topic_id FROM task_work_delegations
+			UNION SELECT group_id, topic_id FROM task_work_handbacks
+			UNION SELECT group_id, topic_id FROM chat_discussions
+			UNION SELECT group_id, topic_id FROM chat_discussion_events
+			UNION SELECT group_id, topic_id FROM chat_discussion_work_returns
+			UNION SELECT group_id, original_topic_id FROM thread_corrections WHERE original_topic_id IS NOT NULL
+			UNION SELECT group_id, previous_topic_id FROM thread_corrections WHERE previous_topic_id IS NOT NULL
+			UNION SELECT group_id, effective_topic_id FROM thread_corrections WHERE effective_topic_id IS NOT NULL
+			UNION SELECT group_id, topic_id FROM delivery_artifact_read_grants
+			UNION SELECT group_id, topic_id FROM agent_run_explanations
 		),
 		msg_min AS (
 			SELECT group_id, topic_id, MIN(created_at) AS min_created_at
@@ -179,186 +196,11 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 	rows.Close()
 	sort.Slice(snap.Threads, func(i, j int) bool { return snap.Threads[i].ID < snap.Threads[j].ID })
 
-	hasBGBindings := tableExists(db, "group_background_bindings")
-	polChQuery := `
-		WITH ch_revs AS (
-			SELECT group_id, revision FROM group_coordinator_binding_revisions
-			UNION
-			SELECT group_id, revision FROM group_dispatch_policy_revisions
-		),
-		ch_max AS (
-			SELECT group_id, MAX(revision) AS max_rev FROM ch_revs GROUP BY group_id
-		)
-		SELECT c.project_id, c.id, r.revision,
-		       CASE WHEN r.revision = cm.max_rev THEN 1 ELSE 0 END,
-		       gcbr.member_id,
-		       coalesce(gdpr.allowed_worker_ids, '[]'),
-		       0,
-		       c.created_at
-		FROM ch_revs r
-		JOIN ch_max cm ON cm.group_id = r.group_id
-		JOIN channels c ON c.legacy_group_id = r.group_id
-		LEFT JOIN group_coordinator_binding_revisions gcbr ON gcbr.group_id = r.group_id AND gcbr.revision = r.revision
-		LEFT JOIN group_dispatch_policy_revisions gdpr ON gdpr.group_id = r.group_id AND gdpr.revision = r.revision`
-	if hasBGBindings {
-		polChQuery = `
-		WITH ch_revs AS (
-			SELECT group_id, revision FROM group_coordinator_binding_revisions
-			UNION
-			SELECT group_id, revision FROM group_dispatch_policy_revisions
-			UNION
-			SELECT group_id, 1 AS revision FROM group_background_bindings
-		),
-		ch_max AS (
-			SELECT group_id, MAX(revision) AS max_rev FROM ch_revs GROUP BY group_id
-		)
-		SELECT c.project_id, c.id, r.revision,
-		       CASE WHEN r.revision = cm.max_rev THEN 1 ELSE 0 END,
-		       gcbr.member_id,
-		       coalesce(gdpr.allowed_worker_ids, '[]'),
-		       CASE WHEN gbb.group_id IS NOT NULL THEN 1 ELSE 0 END,
-		       c.created_at
-		FROM ch_revs r
-		JOIN ch_max cm ON cm.group_id = r.group_id
-		JOIN channels c ON c.legacy_group_id = r.group_id
-		LEFT JOIN group_coordinator_binding_revisions gcbr ON gcbr.group_id = r.group_id AND gcbr.revision = r.revision
-		LEFT JOIN group_dispatch_policy_revisions gdpr ON gdpr.group_id = r.group_id AND gdpr.revision = r.revision
-		LEFT JOIN group_background_bindings gbb ON gbb.group_id = r.group_id`
-	}
-	rows, err = db.Query(polChQuery)
+	chPolicies, err := extractV48ChannelPolicies(db, groupToChannel)
 	if err != nil {
-		return nil, fmt.Errorf("channel_policies (channel-wide): %w", err)
+		return nil, fmt.Errorf("channel_policies: %w", err)
 	}
-	for rows.Next() {
-		var projID, chanID, workersJSON, createdAt string
-		var rev, isCur, allowPreset int
-		var coordID sql.NullString
-		if err := rows.Scan(&projID, &chanID, &rev, &isCur, &coordID, &workersJSON, &allowPreset, &createdAt); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		snap.ChannelPolicies = append(snap.ChannelPolicies, ChannelPolicyRow{
-			ID:                     fmt.Sprintf("pol_ch_%s_r%d", chanID, rev),
-			ProjectID:              projID,
-			ChannelID:              chanID,
-			ThreadID:               nil,
-			Revision:               rev,
-			IsCurrent:              isCur,
-			Tier:                   "chat_only",
-			Enabled:                0,
-			AllowPreparation:       0,
-			AllowAutoText:          0,
-			AllowWorkspaceChanges:  0,
-			ScopeKind:              "",
-			InvestigationScopeJSON: "{}",
-			MaxAdmissions:          4,
-			MaxInviteHops:          2,
-			MaxMembers:             20,
-			AllowZeroMemberPreset:  allowPreset,
-			AllowZeroMemberCreate:  0,
-			PresetCatalogJSON:      "[]",
-			CoordinatorMemberID:    ptrStr(coordID),
-			AllowedWorkerIDsJSON:   workersJSON,
-			CommandSourceID:        "",
-			AuthorizedBy:           "user",
-			CreatedAt:              createdAt,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-
-	rows, err = db.Query(`
-		WITH th_revs AS (
-			SELECT group_id, topic_id, revision FROM chat_policy_revisions
-			UNION
-			SELECT group_id, topic_id, revision FROM chat_discussion_policy_revisions
-		),
-		th_max AS (
-			SELECT group_id, topic_id, MAX(revision) AS max_rev FROM th_revs GROUP BY group_id, topic_id
-		)
-		SELECT c.project_id, c.id, r.topic_id, r.revision,
-		       CASE
-		         WHEN cp.revision IS NOT NULL THEN CASE WHEN cp.revision = r.revision THEN 1 ELSE 0 END
-		         WHEN r.revision = tm.max_rev THEN 1 ELSE 0
-		       END,
-		       coalesce(cpr.enabled, 0),
-		       coalesce(cpr.allow_preparation, 0),
-		       CASE WHEN catpr.revision IS NOT NULL THEN 1 ELSE 0 END,
-		       coalesce(cwpr.allow_workspace_changes, 0),
-		       CASE
-		         WHEN coalesce(cwpr.allow_workspace_changes, 0) = 1 THEN 'authorized_write'
-		         WHEN cipr.revision IS NOT NULL THEN 'read_only_collab'
-		         ELSE 'chat_only'
-		       END,
-		       coalesce(cps.scope_kind, ''),
-		       coalesce(cipr.scope_json, '{}'),
-		       coalesce(cpr.max_admissions, 4),
-		       coalesce(cdpr.max_invite_hops, 2),
-		       cpr.preauthorization_message_id,
-		       coalesce(cps.command_source_id, ''),
-		       coalesce(cpr.authorized_by, 'user'),
-		       c.created_at
-		FROM th_revs r
-		JOIN th_max tm ON tm.group_id = r.group_id AND tm.topic_id = r.topic_id
-		JOIN channels c ON c.legacy_group_id = r.group_id
-		LEFT JOIN chat_policies cp ON cp.group_id = r.group_id AND cp.topic_id = r.topic_id
-		LEFT JOIN chat_policy_revisions cpr ON cpr.group_id = r.group_id AND cpr.topic_id = r.topic_id AND cpr.revision = r.revision
-		LEFT JOIN chat_policy_scopes cps ON cps.group_id = r.group_id AND cps.topic_id = r.topic_id AND cps.revision = r.revision
-		LEFT JOIN chat_automatic_text_policy_revisions catpr ON catpr.group_id = r.group_id AND catpr.topic_id = r.topic_id AND catpr.revision = r.revision
-		LEFT JOIN chat_workspace_policy_revisions cwpr ON cwpr.group_id = r.group_id AND cwpr.topic_id = r.topic_id AND cwpr.revision = r.revision
-		LEFT JOIN chat_discussion_policy_revisions cdpr ON cdpr.group_id = r.group_id AND cdpr.topic_id = r.topic_id AND cdpr.revision = r.revision
-		LEFT JOIN chat_investigation_policy_revisions cipr ON cipr.group_id = r.group_id AND cipr.topic_id = r.topic_id AND cipr.revision = r.revision`)
-	if err != nil {
-		return nil, fmt.Errorf("channel_policies (thread-scoped): %w", err)
-	}
-	for rows.Next() {
-		var projID, chanID, topicKey, tier, scopeKind, invJSON, cmdSrc, authBy, createdAt string
-		var rev, isCur, enabled, allowPrep, allowAuto, allowWS, maxAdm, maxHops int
-		var preauthMsg sql.NullString
-		if err := rows.Scan(&projID, &chanID, &topicKey, &rev, &isCur,
-			&enabled, &allowPrep, &allowAuto, &allowWS, &tier,
-			&scopeKind, &invJSON, &maxAdm, &maxHops, &preauthMsg, &cmdSrc, &authBy, &createdAt); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		thrID := deterministicThreadID(chanID, topicKey)
-		snap.ChannelPolicies = append(snap.ChannelPolicies, ChannelPolicyRow{
-			ID:                        fmt.Sprintf("pol_th_%s_r%d", thrID, rev),
-			ProjectID:                 projID,
-			ChannelID:                 chanID,
-			ThreadID:                  &thrID,
-			Revision:                  rev,
-			IsCurrent:                 isCur,
-			Tier:                      tier,
-			Enabled:                   enabled,
-			AllowPreparation:          allowPrep,
-			AllowAutoText:             allowAuto,
-			AllowWorkspaceChanges:     allowWS,
-			ScopeKind:                 scopeKind,
-			InvestigationScopeJSON:    invJSON,
-			MaxAdmissions:             maxAdm,
-			MaxInviteHops:             maxHops,
-			MaxMembers:                20,
-			AllowZeroMemberPreset:     0,
-			AllowZeroMemberCreate:     0,
-			PresetCatalogJSON:         "[]",
-			CoordinatorMemberID:       nil,
-			AllowedWorkerIDsJSON:      "[]",
-			PreauthorizationMessageID: ptrStr(preauthMsg),
-			CommandSourceID:           cmdSrc,
-			AuthorizedBy:              authBy,
-			CreatedAt:                 createdAt,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	sort.Slice(snap.ChannelPolicies, func(i, j int) bool { return snap.ChannelPolicies[i].ID < snap.ChannelPolicies[j].ID })
+	snap.ChannelPolicies = chPolicies
 
 	rows, err = db.Query(`
 		SELECT g.id, c.project_id, c.id, g.member_id, g.root, g.resolved_root, g.resource_key, g.scope, g.node_id, g.authorized_by, g.created_at
@@ -486,9 +328,49 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 	})
 
 	rows, err = db.Query(`
+		SELECT tc.sequence, c.project_id, c.id, tc.command_message_id, tc.target_message_id,
+		       tc.original_topic_id, tc.previous_topic_id, tc.effective_topic_id, tc.question, m.created_at
+		FROM thread_corrections tc
+		JOIN channels c ON c.legacy_group_id = tc.group_id
+		JOIN messages m ON m.id = tc.command_message_id
+		ORDER BY tc.sequence ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("thread_corrections: %w", err)
+	}
+	for rows.Next() {
+		var r ThreadCorrectionRow
+		var tgtMsg, origT, prevT, effT sql.NullString
+		if err := rows.Scan(&r.Sequence, &r.ProjectID, &r.ChannelID, &r.CommandMessageID, &tgtMsg,
+			&origT, &prevT, &effT, &r.Question, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.ID = "tcorr_" + r.CommandMessageID
+		r.TargetMessageID = ptrStr(tgtMsg)
+		if origT.Valid {
+			v := deterministicThreadID(r.ChannelID, origT.String)
+			r.OriginalThreadID = &v
+		}
+		if prevT.Valid {
+			v := deterministicThreadID(r.ChannelID, prevT.String)
+			r.PreviousThreadID = &v
+		}
+		if effT.Valid {
+			v := deterministicThreadID(r.ChannelID, effT.String)
+			r.EffectiveThreadID = &v
+		}
+		snap.ThreadCorrections = append(snap.ThreadCorrections, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`
 		SELECT ml.sequence, m.id, c.project_id, c.id, m.topic_id, m.sender_id,
-		       coalesce((SELECT s.kind FROM message_command_sources s WHERE s.message_id = m.id ORDER BY s.id LIMIT 1), 'unknown'),
-		       coalesce((SELECT s.id FROM message_command_sources s WHERE s.message_id = m.id ORDER BY s.id LIMIT 1), ''),
+		       coalesce(mcs.kind, CASE WHEN m.sender_id = 'platformnotice' THEN 'platform' ELSE 'unknown' END),
+		       coalesce(mcs.id, ''),
 		       m.content,
 		       coalesce(mq.quoted_message_id, trl.reply_to_message_id),
 		       coalesce(mq.excerpt, ''),
@@ -497,6 +379,7 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 		FROM messages m
 		JOIN message_log ml ON ml.message_id = m.id
 		JOIN channels c ON c.legacy_group_id = m.group_id
+		LEFT JOIN message_command_sources mcs ON mcs.message_id = m.id
 		LEFT JOIN message_quotes mq ON mq.message_id = m.id
 		LEFT JOIN thread_routing_links trl ON trl.message_id = m.id
 		ORDER BY m.id`)
@@ -585,6 +468,115 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 	}
 	rows.Close()
 	sort.Slice(snap.Wakeups, func(i, j int) bool { return snap.Wakeups[i].ID < snap.Wakeups[j].ID })
+
+	rows, err = db.Query(`
+		SELECT gbi.sequence, gbi.message_id, gbi.source_id, c.project_id, c.id, gbi.topic_id,
+		       gbi.delivery_id, gbi.recipient_id, gbi.route_kind,
+		       CASE WHEN gbi.delivery_id IS NOT NULL THEN gbj.notice_message_id ELSE NULL END,
+		       gbi.completed_at, m.created_at
+		FROM group_background_intents gbi
+		JOIN channels c ON c.legacy_group_id = gbi.group_id
+		JOIN messages m ON m.id = gbi.message_id
+		LEFT JOIN group_background_joins gbj ON gbj.origin_message_id = gbi.message_id
+		ORDER BY gbi.sequence ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("channel_dispatch_intents: %w", err)
+	}
+	for rows.Next() {
+		var r ChannelDispatchIntentRow
+		var topicKey string
+		var delID, recID, rKind, noticeID, compAt sql.NullString
+		if err := rows.Scan(&r.Sequence, &r.MessageID, &r.SourceID, &r.ProjectID, &r.ChannelID, &topicKey,
+			&delID, &recID, &rKind, &noticeID, &compAt, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.ThreadID = deterministicThreadID(r.ChannelID, topicKey)
+		r.State = "pending"
+		if delID.Valid {
+			r.State = "routed"
+		}
+		r.DeliveryID = ptrStr(delID)
+		r.RecipientMemberID = ptrStr(recID)
+		r.RouteKind = ptrStr(rKind)
+		r.JoinNoticeMessageID = ptrStr(noticeID)
+		r.CompletedAt = ptrStr(compAt)
+		snap.ChannelDispatchIntents = append(snap.ChannelDispatchIntents, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`
+		SELECT cd.origin_message_id, c.project_id, c.id, cd.topic_id, cd.root_inviter_id,
+		       cd.max_invite_hops, cd.max_targeted_wakes,
+		       wr.invitation_message_id, wr.handback_id, wr.message_id, wr.delivery_id, mwr.created_at, m.created_at
+		FROM chat_discussions cd
+		JOIN channels c ON c.legacy_group_id = cd.group_id
+		JOIN messages m ON m.id = cd.origin_message_id
+		LEFT JOIN chat_discussion_work_returns wr ON wr.origin_message_id = cd.origin_message_id
+		LEFT JOIN messages mwr ON mwr.id = wr.message_id
+		ORDER BY cd.origin_message_id`)
+	if err != nil {
+		return nil, fmt.Errorf("channel_discussions: %w", err)
+	}
+	for rows.Next() {
+		var r ChannelDiscussionRow
+		var topicKey string
+		var wrInv, wrHB, wrMsg, wrDel, wrAt sql.NullString
+		if err := rows.Scan(&r.OriginMessageID, &r.ProjectID, &r.ChannelID, &topicKey, &r.RootInviterID,
+			&r.MaxInviteHops, &r.MaxTargetedWakes, &wrInv, &wrHB, &wrMsg, &wrDel, &wrAt, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.ThreadID = deterministicThreadID(r.ChannelID, topicKey)
+		r.WorkReturnInvitationMessageID = ptrStr(wrInv)
+		r.WorkReturnHandbackID = ptrStr(wrHB)
+		r.WorkReturnMessageID = ptrStr(wrMsg)
+		r.WorkReturnDeliveryID = ptrStr(wrDel)
+		r.WorkReturnedAt = ptrStr(wrAt)
+		snap.ChannelDiscussions = append(snap.ChannelDiscussions, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`
+		SELECT cde.message_id, cde.origin_message_id, c.project_id, c.id, cde.topic_id, cde.step,
+		       cde.source_message_id, cde.kind, cde.actor_id, cde.recipient_id, cde.delivery_id,
+		       cde.related_invitation_id, cde.expected_reply, cde.message_json, m.created_at
+		FROM chat_discussion_events cde
+		JOIN channels c ON c.legacy_group_id = cde.group_id
+		JOIN messages m ON m.id = cde.message_id
+		ORDER BY cde.origin_message_id, cde.step ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("channel_discussion_events: %w", err)
+	}
+	for rows.Next() {
+		var r ChannelDiscussionEventRow
+		var topicKey string
+		var recID, delID, relInv sql.NullString
+		if err := rows.Scan(&r.MessageID, &r.OriginMessageID, &r.ProjectID, &r.ChannelID, &topicKey, &r.Step,
+			&r.SourceMessageID, &r.Kind, &r.ActorID, &recID, &delID, &relInv,
+			&r.ExpectedReply, &r.MessageJSON, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.ThreadID = deterministicThreadID(r.ChannelID, topicKey)
+		r.RecipientID = ptrStr(recID)
+		r.DeliveryID = ptrStr(delID)
+		r.RelatedInvitationID = ptrStr(relInv)
+		snap.ChannelDiscussionEvents = append(snap.ChannelDiscussionEvents, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
 
 	rows, err = db.Query(`
 		SELECT n.turn_id, c.project_id, c.id, conv.topic_id, n.member_id, m.provider_id,
@@ -1072,6 +1064,93 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 	rows.Close()
 
 	rows, err = db.Query(`
+		SELECT d.id, c.project_id, c.id, d.topic_id, d.task_id, d.task_revision, d.assignment_id, d.mandate_id,
+		       d.authority_generation, d.owner_member_id, d.author_turn_id, d.author_attempt_id, d.member_id,
+		       d.question, d.allow_topic_messages, d.artifact_versions, d.max_delegations, d.ordinal,
+		       d.delivery_id, d.created_at
+		FROM task_work_delegations d
+		JOIN channels c ON c.legacy_group_id = d.group_id
+		ORDER BY d.id`)
+	if err != nil {
+		return nil, fmt.Errorf("task_work_delegations: %w", err)
+	}
+	for rows.Next() {
+		var r TaskWorkDelegationRow
+		var topicKey string
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ChannelID, &topicKey, &r.TaskID, &r.TaskRevision,
+			&r.AssignmentID, &r.MandateID, &r.AuthorityGeneration, &r.OwnerMemberID, &r.AuthorTurnID,
+			&r.AuthorAttemptID, &r.MemberID, &r.Question, &r.AllowThreadMessages, &r.ArtifactVersionsJSON,
+			&r.MaxDelegations, &r.Ordinal, &r.DeliveryID, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.ThreadID = deterministicThreadID(r.ChannelID, topicKey)
+		snap.TaskWorkDelegations = append(snap.TaskWorkDelegations, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`
+		SELECT r.id, r.delegation_id, c.project_id, c.id, d.topic_id, r.task_id, r.worker_member_id,
+		       r.source_turn_id, r.kind, r.summary, r.ordinal, r.delivery_id, r.created_at
+		FROM task_work_reports r
+		JOIN task_work_delegations d ON d.id = r.delegation_id
+		JOIN channels c ON c.legacy_group_id = r.group_id
+		ORDER BY r.id`)
+	if err != nil {
+		return nil, fmt.Errorf("task_work_reports: %w", err)
+	}
+	for rows.Next() {
+		var r TaskWorkReportRow
+		var topicKey string
+		var delID sql.NullString
+		if err := rows.Scan(&r.ID, &r.DelegationID, &r.ProjectID, &r.ChannelID, &topicKey, &r.TaskID,
+			&r.WorkerMemberID, &r.SourceTurnID, &r.Kind, &r.Summary, &r.Ordinal, &delID, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.ThreadID = deterministicThreadID(r.ChannelID, topicKey)
+		r.DeliveryID = ptrStr(delID)
+		snap.TaskWorkReports = append(snap.TaskWorkReports, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`
+		SELECT h.id, c.project_id, c.id, h.topic_id, h.task_id, h.task_revision, h.assignment_id,
+		       h.mandate_id, h.authority_generation, h.owner_member_id, h.author_turn_id, h.author_attempt_id,
+		       h.coordinator_member_id, h.summary, h.notice_message_id, h.created_at
+		FROM task_work_handbacks h
+		JOIN channels c ON c.legacy_group_id = h.group_id
+		ORDER BY h.id`)
+	if err != nil {
+		return nil, fmt.Errorf("task_work_handbacks: %w", err)
+	}
+	for rows.Next() {
+		var r TaskWorkHandbackRow
+		var topicKey string
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ChannelID, &topicKey, &r.TaskID, &r.TaskRevision,
+			&r.AssignmentID, &r.MandateID, &r.AuthorityGeneration, &r.OwnerMemberID, &r.AuthorTurnID,
+			&r.AuthorAttemptID, &r.CoordinatorMemberID, &r.Summary, &r.NoticeMessageID, &r.CreatedAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.ThreadID = deterministicThreadID(r.ChannelID, topicKey)
+		snap.TaskWorkHandbacks = append(snap.TaskWorkHandbacks, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	rows, err = db.Query(`
 		SELECT tci.id, tci.input_id, c.project_id, c.id, tci.source_task_id, tci.task_id, tci.task_revision,
 		       tci.kind, tci.ref_id, tci.notice_message_id, tci.pin_review_id, tci.affected_submission_id, tci.created_at
 		FROM task_constraint_impacts tci
@@ -1225,62 +1304,18 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 	}
 	rows.Close()
 
-	rows, err = db.Query(`
-		SELECT dr.id, c.project_id, c.id, dr.topic_id, dr.task_id, dr.assignment_id,
-		       dr.kind, dr.relay, dr.recipient_id, dr.source_message_id,
-		       drv.version, drv.question_json, drv.author_member_id, drv.author_turn_id,
-		       CASE
-		         WHEN da.id IS NOT NULL THEN 'answered'
-		         WHEN dr.withdrawn_at IS NOT NULL THEN 'withdrawn'
-		         ELSE 'open'
-		       END,
-		       da.id, da.actor_id, da.text, da.option_index, da.reply_message_id,
-		       dr.created_at, da.created_at, dr.withdrawn_at
-		FROM decision_requests dr
-		JOIN channels c ON c.legacy_group_id = dr.group_id
-		JOIN decision_request_versions drv ON drv.request_id = dr.id
-		     AND drv.version = (SELECT MAX(v2.version) FROM decision_request_versions v2 WHERE v2.request_id = dr.id)
-		LEFT JOIN decision_answers da ON da.request_id = dr.id
-		ORDER BY dr.id`)
+	decisions, err := extractV48Decisions(db)
 	if err != nil {
 		return nil, fmt.Errorf("decisions: %w", err)
 	}
-	for rows.Next() {
-		var r DecisionRow
-		var topicKey string
-		var taskID, assignID, authTurn, ansID, ansActor, ansText, ansReply, ansAt, withAt sql.NullString
-		var ansOpt sql.NullInt64
-		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ChannelID, &topicKey, &taskID, &assignID,
-			&r.Kind, &r.Relay, &r.RecipientID, &r.SourceMessageID,
-			&r.Version, &r.QuestionJSON, &r.AuthorMemberID, &authTurn, &r.Status,
-			&ansID, &ansActor, &ansText, &ansOpt, &ansReply,
-			&r.CreatedAt, &ansAt, &withAt); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		r.ThreadID = deterministicThreadID(r.ChannelID, topicKey)
-		r.TaskID = ptrStr(taskID)
-		r.AssignmentID = ptrStr(assignID)
-		r.AuthorTurnID = ptrStr(authTurn)
-		r.AnswerID = ptrStr(ansID)
-		r.AnswerActorID = ptrStr(ansActor)
-		r.AnswerText = ptrStr(ansText)
-		r.AnswerOptionIndex = ptrInt(ansOpt)
-		r.AnswerReplyMessageID = ptrStr(ansReply)
-		r.AnsweredAt = ptrStr(ansAt)
-		r.WithdrawnAt = ptrStr(withAt)
-		snap.Decisions = append(snap.Decisions, r)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
+	snap.Decisions = decisions
 
+	type rcPending struct {
+		rk, pid, cid, tid, hmid, acq string
+	}
+	var rcList []rcPending
 	rows, err = db.Query(`
-		SELECT rc.resource_key, c.project_id, c.id, rc.turn_id,
-		       (SELECT ta.id FROM task_attempts ta WHERE ta.turn_id = rc.turn_id ORDER BY ta.id LIMIT 1),
-		       t.member_id, t.created_at
+		SELECT rc.resource_key, c.project_id, c.id, rc.turn_id, t.member_id, t.created_at
 		FROM resource_claims rc
 		JOIN turns t ON t.id = rc.turn_id
 		JOIN channels c ON c.legacy_group_id = t.group_id
@@ -1289,20 +1324,54 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 		return nil, fmt.Errorf("resource_claims: %w", err)
 	}
 	for rows.Next() {
-		var r ResourceClaimRow
-		var attID sql.NullString
-		if err := rows.Scan(&r.ResourceKey, &r.ProjectID, &r.ChannelID, &r.TurnID, &attID, &r.HolderMemberID, &r.AcquiredAt); err != nil {
+		var item rcPending
+		if err := rows.Scan(&item.rk, &item.pid, &item.cid, &item.tid, &item.hmid, &item.acq); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		r.AttemptID = ptrStr(attID)
-		snap.ResourceClaims = append(snap.ResourceClaims, r)
+		rcList = append(rcList, item)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return nil, err
 	}
 	rows.Close()
+
+	for _, item := range rcList {
+		attRows, err := db.Query(`SELECT id FROM task_attempts WHERE turn_id = ? ORDER BY id`, item.tid)
+		if err != nil {
+			return nil, fmt.Errorf("resource_claims attempts (%s): %w", item.tid, err)
+		}
+		var atts []string
+		for attRows.Next() {
+			var aid string
+			if err := attRows.Scan(&aid); err != nil {
+				attRows.Close()
+				return nil, err
+			}
+			atts = append(atts, aid)
+		}
+		if err := attRows.Err(); err != nil {
+			attRows.Close()
+			return nil, err
+		}
+		attRows.Close()
+		var attPtr *string
+		if len(atts) == 1 {
+			attPtr = &atts[0]
+		} else if len(atts) > 1 {
+			return nil, fmt.Errorf("ambiguous attempts for turn %s: %v", item.tid, atts)
+		}
+		snap.ResourceClaims = append(snap.ResourceClaims, ResourceClaimRow{
+			ResourceKey:    item.rk,
+			ProjectID:      item.pid,
+			ChannelID:      item.cid,
+			TurnID:         item.tid,
+			AttemptID:      attPtr,
+			HolderMemberID: item.hmid,
+			AcquiredAt:     item.acq,
+		})
+	}
 
 	rows, err = db.Query(`
 		SELECT o.sequence, o.id, c.project_id, c.id, o.task_id, o.task_revision, o.assignment_id,
@@ -1439,4 +1508,577 @@ func extractFromV48(db *sql.DB) (*DomainSnapshot, error) {
 	})
 
 	return snap, nil
+}
+
+func extractV48ChannelPolicies(db *sql.DB, groupToChannel map[string]v48ChannelScope) ([]ChannelPolicyRow, error) {
+	type coordRevState struct {
+		Revision int
+		MemberID string
+	}
+	type dispatchRevState struct {
+		Revision  int
+		WorkersJS string
+	}
+	type chatRevState struct {
+		Revision     int
+		Enabled      int
+		AllowPrep    int
+		AllowAuto    int
+		AllowWS      int
+		Tier         string
+		ScopeKind    string
+		InvJSON      string
+		MaxAdm       int
+		PreauthMsgID *string
+		CmdSrcID     string
+		AuthorizedBy string
+	}
+	type discRevState struct {
+		Revision      int
+		MaxInviteHops int
+	}
+	type gtKey struct{ GroupID, TopicID string }
+
+	coordRevs := map[string][]coordRevState{}
+	rows, err := db.Query(`SELECT group_id, revision, member_id FROM group_coordinator_binding_revisions ORDER BY group_id, revision ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var g, m string
+		var r int
+		if err := rows.Scan(&g, &r, &m); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		coordRevs[g] = append(coordRevs[g], coordRevState{Revision: r, MemberID: m})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	coordHead := map[string]int{}
+	rows, err = db.Query(`SELECT group_id, revision FROM group_coordinator_bindings`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var g string
+		var r int
+		if err := rows.Scan(&g, &r); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		coordHead[g] = r
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	dispRevs := map[string][]dispatchRevState{}
+	rows, err = db.Query(`SELECT group_id, revision, allowed_worker_ids FROM group_dispatch_policy_revisions ORDER BY group_id, revision ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var g, w string
+		var r int
+		if err := rows.Scan(&g, &r, &w); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		dispRevs[g] = append(dispRevs[g], dispatchRevState{Revision: r, WorkersJS: w})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	dispHead := map[string]int{}
+	rows, err = db.Query(`SELECT group_id, revision FROM group_dispatch_policies`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var g string
+		var r int
+		if err := rows.Scan(&g, &r); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		dispHead[g] = r
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	bgBound := map[string]bool{}
+	if tableExists(db, "group_background_bindings") {
+		rows, err = db.Query(`SELECT group_id FROM group_background_bindings`)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var g string
+			if err := rows.Scan(&g); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			bgBound[g] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+
+	chatRevs := map[gtKey][]chatRevState{}
+	rows, err = db.Query(`
+		SELECT cpr.group_id, cpr.topic_id, cpr.revision,
+		       cpr.enabled, cpr.allow_preparation,
+		       CASE WHEN catpr.revision IS NOT NULL THEN 1 ELSE 0 END,
+		       coalesce(cwpr.allow_workspace_changes, 0),
+		       CASE
+		         WHEN coalesce(cwpr.allow_workspace_changes, 0) = 1 THEN 'authorized_write'
+		         WHEN cipr.revision IS NOT NULL THEN 'read_only_collab'
+		         ELSE 'chat_only'
+		       END,
+		       coalesce(cps.scope_kind, ''), coalesce(cipr.scope_json, '{}'),
+		       cpr.max_admissions, cpr.preauthorization_message_id,
+		       coalesce(cps.command_source_id, ''), cpr.authorized_by
+		FROM chat_policy_revisions cpr
+		LEFT JOIN chat_policy_scopes cps ON cps.group_id = cpr.group_id AND cps.topic_id = cpr.topic_id AND cps.revision = cpr.revision
+		LEFT JOIN chat_automatic_text_policy_revisions catpr ON catpr.group_id = cpr.group_id AND catpr.topic_id = cpr.topic_id AND catpr.revision = cpr.revision
+		LEFT JOIN chat_workspace_policy_revisions cwpr ON cwpr.group_id = cpr.group_id AND cwpr.topic_id = cpr.topic_id AND cwpr.revision = cpr.revision
+		LEFT JOIN chat_investigation_policy_revisions cipr ON cipr.group_id = cpr.group_id AND cipr.topic_id = cpr.topic_id AND cipr.revision = cpr.revision
+		ORDER BY cpr.group_id, cpr.topic_id, cpr.revision ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var g, t string
+		var st chatRevState
+		var pm sql.NullString
+		if err := rows.Scan(&g, &t, &st.Revision, &st.Enabled, &st.AllowPrep, &st.AllowAuto, &st.AllowWS, &st.Tier, &st.ScopeKind, &st.InvJSON, &st.MaxAdm, &pm, &st.CmdSrcID, &st.AuthorizedBy); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		st.PreauthMsgID = ptrStr(pm)
+		chatRevs[gtKey{g, t}] = append(chatRevs[gtKey{g, t}], st)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	chatHead := map[gtKey]int{}
+	rows, err = db.Query(`SELECT group_id, topic_id, revision FROM chat_policies`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var g, t string
+		var r int
+		if err := rows.Scan(&g, &t, &r); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		chatHead[gtKey{g, t}] = r
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	discRevs := map[gtKey][]discRevState{}
+	rows, err = db.Query(`SELECT group_id, topic_id, revision, max_invite_hops FROM chat_discussion_policy_revisions ORDER BY group_id, topic_id, revision ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var g, t string
+		var st discRevState
+		if err := rows.Scan(&g, &t, &st.Revision, &st.MaxInviteHops); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		discRevs[gtKey{g, t}] = append(discRevs[gtKey{g, t}], st)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	var out []ChannelPolicyRow
+	buildRow := func(id, pid, cid string, thrID *string, rev, isCur int, c *coordRevState, d *dispatchRevState, ch *chatRevState, ds *discRevState, allowPreset int, createdAt string) ChannelPolicyRow {
+		tier := "chat_only"
+		enabled, allowPrep, allowAuto, allowWS := 0, 0, 0, 0
+		scopeKind, invJSON, cmdSrc, authBy := "", "{}", "", "user"
+		maxAdm, maxHops := 4, 2
+		var preauth *string
+		if ch != nil {
+			tier, enabled, allowPrep, allowAuto, allowWS = ch.Tier, ch.Enabled, ch.AllowPrep, ch.AllowAuto, ch.AllowWS
+			scopeKind, invJSON, maxAdm, preauth, cmdSrc, authBy = ch.ScopeKind, ch.InvJSON, ch.MaxAdm, ch.PreauthMsgID, ch.CmdSrcID, ch.AuthorizedBy
+		}
+		if ds != nil {
+			maxHops = ds.MaxInviteHops
+		}
+		var coordPtr *string
+		if c != nil {
+			v := c.MemberID
+			coordPtr = &v
+		}
+		workersJS := "[]"
+		if d != nil {
+			workersJS = d.WorkersJS
+		}
+		return ChannelPolicyRow{
+			ID:                        id,
+			ProjectID:                 pid,
+			ChannelID:                 cid,
+			ThreadID:                  thrID,
+			Revision:                  rev,
+			IsCurrent:                 isCur,
+			Tier:                      tier,
+			Enabled:                   enabled,
+			AllowPreparation:          allowPrep,
+			AllowAutoText:             allowAuto,
+			AllowWorkspaceChanges:     allowWS,
+			ScopeKind:                 scopeKind,
+			InvestigationScopeJSON:    invJSON,
+			MaxAdmissions:             maxAdm,
+			MaxInviteHops:             maxHops,
+			MaxMembers:                20,
+			AllowZeroMemberPreset:     allowPreset,
+			AllowZeroMemberCreate:     0,
+			PresetCatalogJSON:         "[]",
+			CoordinatorMemberID:       coordPtr,
+			AllowedWorkerIDsJSON:      workersJS,
+			PreauthorizationMessageID: preauth,
+			CommandSourceID:           cmdSrc,
+			AuthorizedBy:              authBy,
+			CreatedAt:                 createdAt,
+		}
+	}
+
+	gids := make([]string, 0, len(groupToChannel))
+	for gid := range groupToChannel {
+		gids = append(gids, gid)
+	}
+	sort.Strings(gids)
+
+	for _, gid := range gids {
+		chInfo := groupToChannel[gid]
+		cList := coordRevs[gid]
+		dList := dispRevs[gid]
+		defChatList := chatRevs[gtKey{gid, ""}]
+		defDiscList := discRevs[gtKey{gid, ""}]
+		allowPreset := 0
+		if bgBound[gid] {
+			allowPreset = 1
+		}
+		maxLen := len(cList)
+		for _, n := range []int{len(dList), len(defChatList), len(defDiscList)} {
+			if n > maxLen {
+				maxLen = n
+			}
+		}
+		if maxLen == 0 && allowPreset == 1 {
+			maxLen = 1
+		}
+		if maxLen > 0 {
+			pickC := func(idx int) *coordRevState {
+				if len(cList) == 0 {
+					return nil
+				}
+				if idx >= len(cList) {
+					idx = len(cList) - 1
+				}
+				return &cList[idx]
+			}
+			pickD := func(idx int) *dispatchRevState {
+				if len(dList) == 0 {
+					return nil
+				}
+				if idx >= len(dList) {
+					idx = len(dList) - 1
+				}
+				return &dList[idx]
+			}
+			pickCh := func(idx int) *chatRevState {
+				if len(defChatList) == 0 {
+					return nil
+				}
+				if idx >= len(defChatList) {
+					idx = len(defChatList) - 1
+				}
+				return &defChatList[idx]
+			}
+			pickDs := func(idx int) *discRevState {
+				if len(defDiscList) == 0 {
+					return nil
+				}
+				if idx >= len(defDiscList) {
+					idx = len(defDiscList) - 1
+				}
+				return &defDiscList[idx]
+			}
+			needExtraHead := false
+			headC := pickC(maxLen - 1)
+			if hr, ok := coordHead[gid]; ok && len(cList) > 0 && hr != cList[len(cList)-1].Revision {
+				for i := range cList {
+					if cList[i].Revision == hr {
+						headC = &cList[i]
+						needExtraHead = true
+						break
+					}
+				}
+			}
+			headD := pickD(maxLen - 1)
+			if hr, ok := dispHead[gid]; ok && len(dList) > 0 && hr != dList[len(dList)-1].Revision {
+				for i := range dList {
+					if dList[i].Revision == hr {
+						headD = &dList[i]
+						needExtraHead = true
+						break
+					}
+				}
+			}
+			headCh := pickCh(maxLen - 1)
+			if hr, ok := chatHead[gtKey{gid, ""}]; ok && len(defChatList) > 0 && hr != defChatList[len(defChatList)-1].Revision {
+				for i := range defChatList {
+					if defChatList[i].Revision == hr {
+						headCh = &defChatList[i]
+						needExtraHead = true
+						break
+					}
+				}
+			}
+			totalRevs := maxLen
+			if needExtraHead {
+				totalRevs++
+			}
+			for i := 0; i < maxLen; i++ {
+				rev := i + 1
+				isCur := 0
+				if !needExtraHead && rev == maxLen {
+					isCur = 1
+				}
+				out = append(out, buildRow(fmt.Sprintf("pol_ch_%s_r%d", chInfo.ChannelID, rev), chInfo.ProjectID, chInfo.ChannelID, nil, rev, isCur,
+					pickC(i), pickD(i), pickCh(i), pickDs(i), allowPreset, chInfo.CreatedAt))
+			}
+			if needExtraHead {
+				out = append(out, buildRow(fmt.Sprintf("pol_ch_%s_r%d", chInfo.ChannelID, totalRevs), chInfo.ProjectID, chInfo.ChannelID, nil, totalRevs, 1,
+					headC, headD, headCh, pickDs(maxLen-1), allowPreset, chInfo.CreatedAt))
+			}
+		}
+
+		namedSet := map[string]struct{}{}
+		for k := range chatRevs {
+			if k.GroupID == gid && k.TopicID != "" {
+				namedSet[k.TopicID] = struct{}{}
+			}
+		}
+		for k := range discRevs {
+			if k.GroupID == gid && k.TopicID != "" {
+				namedSet[k.TopicID] = struct{}{}
+			}
+		}
+		namedTopics := make([]string, 0, len(namedSet))
+		for t := range namedSet {
+			namedTopics = append(namedTopics, t)
+		}
+		sort.Strings(namedTopics)
+		for _, topic := range namedTopics {
+			chList := chatRevs[gtKey{gid, topic}]
+			dsList := discRevs[gtKey{gid, topic}]
+			n := len(chList)
+			if len(dsList) > n {
+				n = len(dsList)
+			}
+			thrID := deterministicThreadID(chInfo.ChannelID, topic)
+			pickCh := func(idx int) *chatRevState {
+				if len(chList) == 0 {
+					return nil
+				}
+				if idx >= len(chList) {
+					idx = len(chList) - 1
+				}
+				return &chList[idx]
+			}
+			pickDs := func(idx int) *discRevState {
+				if len(dsList) == 0 {
+					return nil
+				}
+				if idx >= len(dsList) {
+					idx = len(dsList) - 1
+				}
+				return &dsList[idx]
+			}
+			needExtraHead := false
+			headCh := pickCh(n - 1)
+			if hr, ok := chatHead[gtKey{gid, topic}]; ok && len(chList) > 0 && hr != chList[len(chList)-1].Revision {
+				for i := range chList {
+					if chList[i].Revision == hr {
+						headCh = &chList[i]
+						needExtraHead = true
+						break
+					}
+				}
+			}
+			totalRevs := n
+			if needExtraHead {
+				totalRevs++
+			}
+			for i := 0; i < n; i++ {
+				rev := i + 1
+				isCur := 0
+				if !needExtraHead && rev == n {
+					isCur = 1
+				}
+				thrCopy := thrID
+				out = append(out, buildRow(fmt.Sprintf("pol_th_%s_r%d", thrID, rev), chInfo.ProjectID, chInfo.ChannelID, &thrCopy, rev, isCur,
+					nil, nil, pickCh(i), pickDs(i), 0, chInfo.CreatedAt))
+			}
+			if needExtraHead {
+				thrCopy := thrID
+				out = append(out, buildRow(fmt.Sprintf("pol_th_%s_r%d", thrID, totalRevs), chInfo.ProjectID, chInfo.ChannelID, &thrCopy, totalRevs, 1,
+					nil, nil, headCh, pickDs(n-1), 0, chInfo.CreatedAt))
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func extractV48Decisions(db *sql.DB) ([]DecisionRow, error) {
+	type verEntry struct {
+		Version       int     `json:"version"`
+		QuestionJSON  string  `json:"question_json"`
+		AuthorMember  string  `json:"author_member_id"`
+		AuthorTurn    string  `json:"author_turn_id"`
+		AuthorAttempt *string `json:"author_attempt_id,omitempty"`
+		CreatedAt     string  `json:"created_at"`
+		ExpiresAt     *string `json:"expires_at,omitempty"`
+	}
+	versionsByReq := map[string][]verEntry{}
+	vRows, err := db.Query(`SELECT request_id, version, question_json, author_member_id, author_turn_id, author_attempt_id, created_at, expires_at FROM decision_request_versions ORDER BY request_id, version ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for vRows.Next() {
+		var reqID string
+		var ve verEntry
+		var att, exp sql.NullString
+		if err := vRows.Scan(&reqID, &ve.Version, &ve.QuestionJSON, &ve.AuthorMember, &ve.AuthorTurn, &att, &ve.CreatedAt, &exp); err != nil {
+			vRows.Close()
+			return nil, err
+		}
+		ve.AuthorAttempt = ptrStr(att)
+		ve.ExpiresAt = ptrStr(exp)
+		versionsByReq[reqID] = append(versionsByReq[reqID], ve)
+	}
+	if err := vRows.Err(); err != nil {
+		vRows.Close()
+		return nil, err
+	}
+	vRows.Close()
+
+	q := `
+		SELECT dr.id, c.project_id, c.id, dr.topic_id, dr.task_id, dr.task_revision, dr.assignment_id, dr.mandate_id, dr.authority_generation, dr.owner_member_id,
+		       dr.kind, dr.relay, dr.recipient_id, dr.source_message_id,
+		       CASE WHEN da.id IS NOT NULL THEN 'answered' WHEN dr.withdrawn_at IS NOT NULL THEN 'withdrawn' ELSE 'open' END,
+		       da.id, da.actor_id, da.text, da.option_index, da.reply_message_id,
+		       dr.created_at, da.created_at, dr.withdrawn_at
+		FROM decision_requests dr
+		JOIN channels c ON c.legacy_group_id = dr.group_id
+		LEFT JOIN decision_answers da ON da.request_id = dr.id
+		ORDER BY dr.id`
+	if tableExists(db, "decision_thread_answers") {
+		q = `
+		SELECT dr.id, c.project_id, c.id, dr.topic_id, dr.task_id, dr.task_revision, dr.assignment_id, dr.mandate_id, dr.authority_generation, dr.owner_member_id,
+		       dr.kind, dr.relay, dr.recipient_id, dr.source_message_id,
+		       CASE WHEN da.id IS NOT NULL OR dta.id IS NOT NULL THEN 'answered' WHEN dr.withdrawn_at IS NOT NULL THEN 'withdrawn' ELSE 'open' END,
+		       coalesce(da.id, dta.id),
+		       coalesce(da.actor_id, CASE WHEN dta.id IS NOT NULL THEN 'user' ELSE NULL END),
+		       coalesce(da.text, dm.content),
+		       coalesce(da.option_index, dta.option_index),
+		       coalesce(da.reply_message_id, dta.reply_message_id),
+		       dr.created_at, coalesce(da.created_at, dta.created_at), dr.withdrawn_at
+		FROM decision_requests dr
+		JOIN channels c ON c.legacy_group_id = dr.group_id
+		LEFT JOIN decision_answers da ON da.request_id = dr.id
+		LEFT JOIN decision_thread_answers dta ON dta.request_id = dr.id
+		LEFT JOIN messages dm ON dm.id = dta.reply_message_id
+		ORDER BY dr.id`
+	}
+
+	rows, err := db.Query(q)
+	if err != nil {
+		return nil, err
+	}
+	var out []DecisionRow
+	for rows.Next() {
+		var r DecisionRow
+		var topicKey string
+		var taskID, assignID, mandateID, ownerID, ansID, ansActor, ansText, ansReply, ansAt, withAt sql.NullString
+		var taskRev, authGen, ansOpt sql.NullInt64
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.ChannelID, &topicKey, &taskID, &taskRev, &assignID, &mandateID, &authGen, &ownerID,
+			&r.Kind, &r.Relay, &r.RecipientID, &r.SourceMessageID, &r.Status,
+			&ansID, &ansActor, &ansText, &ansOpt, &ansReply,
+			&r.CreatedAt, &ansAt, &withAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		vers := versionsByReq[r.ID]
+		if len(vers) == 0 {
+			rows.Close()
+			return nil, fmt.Errorf("decision %s missing version rows", r.ID)
+		}
+		latest := vers[len(vers)-1]
+		histRaw, err := json.Marshal(vers)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		r.ThreadID = deterministicThreadID(r.ChannelID, topicKey)
+		r.TaskID = ptrStr(taskID)
+		r.TaskRevision = ptrInt(taskRev)
+		r.AssignmentID = ptrStr(assignID)
+		r.MandateID = ptrStr(mandateID)
+		r.AuthorityGeneration = ptrInt(authGen)
+		r.OwnerMemberID = ptrStr(ownerID)
+		r.Version = latest.Version
+		r.QuestionJSON = latest.QuestionJSON
+		r.VersionHistoryJSON = string(histRaw)
+		r.AuthorMemberID = latest.AuthorMember
+		turnCopy := latest.AuthorTurn
+		r.AuthorTurnID = &turnCopy
+		r.ExpiresAt = latest.ExpiresAt
+		r.AnswerID = ptrStr(ansID)
+		r.AnswerActorID = ptrStr(ansActor)
+		r.AnswerText = ptrStr(ansText)
+		r.AnswerOptionIndex = ptrInt(ansOpt)
+		r.AnswerReplyMessageID = ptrStr(ansReply)
+		r.AnsweredAt = ptrStr(ansAt)
+		r.WithdrawnAt = ptrStr(withAt)
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	return out, nil
 }
