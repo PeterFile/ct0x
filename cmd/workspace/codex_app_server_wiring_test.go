@@ -79,7 +79,7 @@ func TestCodexAppServerRoutesAndCatalogOptIn(t *testing.T) {
 			cli := filepath.Join(root, "codex-fixture")
 			// Discovery may invoke only this inert version fixture, never a model
 			// or original CLI/auth command. 0.166 account probing stays unknown.
-			body := "#!/bin/sh\ncase \"$*\" in\n--version) printf 'codex-cli 0.166.0\\n';;\n*) exit 99;;\nesac\n"
+			body := "#!/bin/sh\ncase \"$*\" in\n--version) printf 'codex-cli 0.172.0\\n';;\n*) exit 99;;\nesac\n"
 			if err := os.WriteFile(cli, []byte(body), 0700); err != nil {
 				t.Fatal(err)
 			}

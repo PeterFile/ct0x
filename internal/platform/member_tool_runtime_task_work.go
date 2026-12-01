@@ -27,31 +27,6 @@ func NewPiFreshTaskWorkLaunch(extensionPath string, timeout time.Duration) *Fres
 	return &FreshTaskWorkLaunch{Supports: a.Supports, Construct: a.NewExecutor, taskDecisionAdapter: &a}
 }
 
-// WithAgyFreshTaskWork adds the AGY-only continuation adapter to a trusted launch.
-func WithAgyFreshTaskWork(pi *FreshTaskWorkLaunch, timeout time.Duration) *FreshTaskWorkLaunch {
-	launch := &FreshTaskWorkLaunch{
-		Supports: func(selected provider.Provider) bool {
-			if selected.Name == provider.Agy {
-				return provider.SupportsAgyFreshTaskWork(selected)
-			}
-			return pi != nil && pi.Supports(selected)
-		},
-		Construct: func(ctx context.Context, selected provider.Provider, binding provider.FreshTaskWorkBinding) (provider.Executor, error) {
-			if selected.Name == provider.Agy {
-				return provider.NewAgyFreshTaskWorkExecutor(ctx, selected, binding, timeout)
-			}
-			if pi == nil {
-				return nil, errMemberToolRuntimeBinding
-			}
-			return pi.Construct(ctx, selected, binding)
-		},
-	}
-	if pi != nil {
-		launch.taskDecisionAdapter = pi.taskDecisionAdapter
-	}
-	return launch
-}
-
 func (l *FreshTaskWorkLaunch) SupportsTaskDecision(selected provider.Provider) bool {
 	return l != nil && l.taskDecisionAdapter != nil && l.taskDecisionAdapter.SupportsTaskDecision(selected)
 }
@@ -132,7 +107,7 @@ func (e *taskWorkRun) Execute(ctx context.Context, request provider.ExecuteReque
 	var token string
 	var bound *taskWorkToolBinding
 	if investigation == nil {
-		token, bound, err = s.issueFreshTaskWork(ctx, scope, e.plan.delivery, e.plan.taskDecision, e.plan.selected.Name == provider.Agy)
+		token, bound, err = s.issueFreshTaskWork(ctx, scope, e.plan.delivery, e.plan.taskDecision)
 		if err == nil {
 			launch.AttemptID = bound.attempt.ID
 		}

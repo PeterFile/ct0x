@@ -19,7 +19,7 @@ import (
 const threadDecisionPurpose = "thread_decision_reply/v1"
 
 var (
-	errThreadDecisionAdapter = errors.New("话题待决接线需要已验证的 Codex 0.166.0 AppServer 和受信聊天评估职责")
+	errThreadDecisionAdapter = errors.New("话题待决接线需要已验证的 Codex >= 0.172.0 AppServer 和受信聊天评估职责")
 	errThreadDecisionStorage = errors.New("话题待决接线需要已安装的待决请求、答复和话题答复及其处理回执记录")
 )
 
@@ -78,7 +78,7 @@ func (p *Preparer) prepareThreadDecision(ctx context.Context, pending store.Pend
 		return empty, threadDecisionReadError(ctx, err)
 	}
 	selected, ok := p.providers[member.ProviderID]
-	if !ok || selected.Name != provider.Codex || selected.Version != "0.166.0" || member.Status != domain.MemberStatusActive ||
+	if !ok || selected.Name != provider.Codex || !provider.SupportsCodexVersion(selected.Version) || member.Status != domain.MemberStatusActive ||
 		member.Workspace != "" || !memberToolRuntimeText(member.Model) || len(member.Model) > 256 || provider.ValidateExecutor(selected, p.executionTimeout) != nil {
 		return empty, scheduler.ErrNotReady
 	}

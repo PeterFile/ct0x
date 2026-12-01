@@ -56,8 +56,8 @@ func newPrepareFixture(t *testing.T) *prepareFixture {
 	}
 	f := &prepareFixture{s: s, db: db, opts: PrepareOptions{PrivateWorkspaceRoot: private,
 		Providers: []provider.Provider{
-			{ID: "first-not-selected", Name: provider.Pi, Path: path, Version: "1.4.0", Installation: provider.Installed},
-			{ID: "exact-catalog-id", Name: provider.Codex, Path: path, Version: "0.162.1", Installation: provider.Installed,
+			{ID: "first-not-selected", Name: provider.Pi, Path: path, Version: "1.5.2", Installation: provider.Installed},
+			{ID: "exact-catalog-id", Name: provider.Codex, Path: path, Version: "0.172.0", Installation: provider.Installed,
 				Account: provider.AccountUnknown, Capabilities: provider.Capabilities{Resume: true, Tools: true}},
 		}}}
 	f.group, err = s.CreateGroup(context.Background(), store.CreateGroupInput{Name: "权威群组", Description: "群组背景"})

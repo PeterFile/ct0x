@@ -54,7 +54,7 @@ func TestWorkspaceGrantStaleRootServerSurvivesRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			opts := platform.PrepareOptions{PrivateWorkspaceRoot: private, PrivateDataRoot: dir,
-				Providers: []provider.Provider{{ID: "local-fixture", Name: provider.Codex, Path: sentinel, Version: "0.162.1", Installation: provider.Installed}}}
+				Providers: []provider.Provider{{ID: "local-fixture", Name: provider.Codex, Path: sentinel, Version: "0.172.0", Installation: provider.Installed}}}
 			dbPath := filepath.Join(dir, "workspace.db")
 			db, err := store.Open(dbPath)
 			if err != nil {

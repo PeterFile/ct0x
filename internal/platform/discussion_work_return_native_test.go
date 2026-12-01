@@ -43,7 +43,7 @@ func TestDiscussionWorkReturnNative(t *testing.T) {
 	roleOK(t, os.WriteFile(cli, []byte("#!/bin/sh\nexec \"$A7_TEST_BINARY\" -test.run '^TestA7PiFixture$' -- \"$@\"\n"), 0700))
 	bridges, err := filepath.Abs("../../extensions/pi-bridge")
 	roleOK(t, err)
-	selected := provider.Provider{ID: f.worker.ProviderID, Name: provider.Pi, Version: "1.4.0", Installation: provider.Installed, Path: cli}
+	selected := provider.Provider{ID: f.worker.ProviderID, Name: provider.Pi, Version: "1.5.2", Installation: provider.Installed, Path: cli}
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
 	f.options.Endpoint = "http://" + server.Listener.Addr().String() + "/api/v1/member-tools"
@@ -250,7 +250,7 @@ func testDiscussionWorkReturnStartup(t *testing.T, fault string) {
 	runtime, err := platform.NewMemberToolRuntimeWithTaskWorkReports(f.db, f.options, f.engine, launch)
 	roleOK(t, err)
 	t.Cleanup(func() { roleOK(t, runtime.Close()) })
-	selected := provider.Provider{ID: f.inviter.ProviderID, Name: provider.Pi, Version: "1.4.0", Installation: provider.Installed, Path: cli}
+	selected := provider.Provider{ID: f.inviter.ProviderID, Name: provider.Pi, Version: "1.5.2", Installation: provider.Installed, Path: cli}
 	prep, err := platform.NewPreparer(f.db, platform.PrepareOptions{Providers: []provider.Provider{selected}, PrivateWorkspaceRoot: private,
 		MemberTools: runtime, PiMemberToolsExtension: filepath.Join(bridges, "index.ts"), Investigation: &platform.InvestigationPreparationOptions{PiPath: cli}})
 	roleOK(t, err)

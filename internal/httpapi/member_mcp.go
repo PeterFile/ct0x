@@ -74,9 +74,8 @@ func MemberMCPRoutes(tools *platform.MemberTools, observers ...func(MemberMCPAud
 }
 
 func (a memberToolAPI) memberMCP(w http.ResponseWriter, r *http.Request, token string, entered time.Time, observer func(MemberMCPAuditEvent)) {
-	// The AGY text continuation has the exact fresh MCP schema. Pi and
-	// typed investigation capabilities still use their native codecs.
-	if a.tools.IsFreshTaskWorkCapability(token) && !a.tools.IsAgyFreshTaskWorkCapability(token) {
+	// Fresh continuation and typed investigation capabilities use their native codecs.
+	if a.tools.IsFreshTaskWorkCapability(token) {
 		memberToolError(w, store.ErrMemberToolDenied)
 		return
 	}
@@ -96,7 +95,7 @@ func (a memberToolAPI) memberMCP(w http.ResponseWriter, r *http.Request, token s
 	}
 	id, validID := memberMCPID(frame["id"])
 	method := memberMCPString(frame["method"])
-	// AGY sends a literal null id for this specific notification.
+	// Some MCP clients send a literal null id for roots/list_changed.
 	if method == "notifications/roots/list_changed" && bytes.Equal(bytes.TrimSpace(frame["id"]), []byte("null")) {
 		id, validID = nil, true
 	}

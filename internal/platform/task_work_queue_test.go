@@ -124,7 +124,7 @@ func queuePreparer(t *testing.T, f *roleRuntimeFixture) (*platform.Preparer, str
 	cli := filepath.Join(t.TempDir(), "metadata-only")
 	roleOK(t, os.WriteFile(cli, nil, 0700))
 	p, err := platform.NewPreparer(f.db, platform.PrepareOptions{PrivateWorkspaceRoot: private, Providers: []provider.Provider{{
-		ID: f.lead.ProviderID, Name: provider.Pi, Path: cli, Installation: provider.Installed, Version: "1.4.0",
+		ID: f.lead.ProviderID, Name: provider.Pi, Path: cli, Installation: provider.Installed, Version: "1.5.2",
 	}}})
 	roleOK(t, err)
 	return p, private

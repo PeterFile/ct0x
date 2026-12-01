@@ -39,7 +39,6 @@ type PrepareOptions struct {
 	MemberTools             *MemberToolRuntime
 	PiMemberToolsExtension  string
 	EnableCodexAppServer    bool          // Default false; requires the role-enabled runtime.
-	EnableAgyACP            bool          // Default false; opts into experimental Agy ACP stdio + HTTP MCP.
 	EnablePiDiscussionRelay bool          // Requires the trusted chat intake and the qualified Pi bridge pair.
 	HistoryLimit            int           // Zero defaults to 50; explicit range is 1..200.
 	MaxContextBytes         int           // Zero: 16 KiB ordinary, RoleMaxContextBytes for trusted chat intake; maximum 1 MiB.
@@ -86,7 +85,6 @@ type Preparer struct {
 	enableCodexAppServer       bool
 	piProjectExperience        bool
 	projectExperienceArtifacts *MemberArtifactGrant
-	enableAgyACP               bool
 
 	investigation             *investigationPreparationSettings
 	enableNativeSessionResume bool
@@ -159,10 +157,10 @@ func (p *Preparer) configureMemberTools(opts PrepareOptions) error {
 	if opts.NativePiThinking != "" && (!opts.EnableNativeSessionResume || path == "" || !validNativePiThinking(opts.NativePiThinking)) {
 		return errPrepareConfig
 	}
-	if r == nil && path == "" && !opts.EnableCodexAppServer && !opts.EnableAgyACP && !opts.EnableNativeSessionResume && !opts.EnablePiProjectExperience && opts.ProjectExperienceArtifacts == nil {
+	if r == nil && path == "" && !opts.EnableCodexAppServer && !opts.EnableNativeSessionResume && !opts.EnablePiProjectExperience && opts.ProjectExperienceArtifacts == nil {
 		return nil
 	}
-	if r == nil || path == "" && !opts.EnableCodexAppServer && !opts.EnableAgyACP || r.tools == nil || r.tools.db != p.store || r.tools.capabilities == nil ||
+	if r == nil || path == "" && !opts.EnableCodexAppServer || r.tools == nil || r.tools.db != p.store || r.tools.capabilities == nil ||
 		opts.EnableCodexAppServer && r.roleFence == nil ||
 		r.rootInfo == nil || !filepath.IsAbs(r.configRoot) || !filepath.IsAbs(r.resolvedRoot) ||
 		!memberToolRuntimeEndpoint(r.endpoint) || r.maxGroupMembers < 1 || r.maxGroupMembers > 200 || !r.rootValid() {
@@ -200,7 +198,7 @@ func (p *Preparer) configureMemberTools(opts PrepareOptions) error {
 			return errPrepareConfig
 		}
 	}
-	p.memberTools, p.piMemberToolsExtension, p.enableCodexAppServer, p.enableAgyACP = r, path, opts.EnableCodexAppServer, opts.EnableAgyACP
+	p.memberTools, p.piMemberToolsExtension, p.enableCodexAppServer = r, path, opts.EnableCodexAppServer
 	p.piDiscussionRelay = opts.EnablePiDiscussionRelay && r.tools.chatEngine != nil && provider.PiDiscussionRelayBridgeSupported(path)
 	p.piDiscussionSchema = p.piDiscussionRelay || provider.PiInvestigationBridgeSupported(path)
 	if opts.EnablePiProjectExperience && (!slices.Contains(r.operations, "read_history") || !provider.PiProjectExperienceBridgeSupported(path)) {
@@ -208,7 +206,7 @@ func (p *Preparer) configureMemberTools(opts PrepareOptions) error {
 	}
 	p.piProjectExperience = opts.EnablePiProjectExperience
 	if reader := opts.ProjectExperienceArtifacts; reader != nil {
-		if (!p.piProjectExperience && !p.enableAgyACP) || reader.db != p.store || reader.open == nil || reader.pin != (domain.ArtifactVersionRef{}) {
+		if !p.piProjectExperience || reader.db != p.store || reader.open == nil || reader.pin != (domain.ArtifactVersionRef{}) {
 			return errPrepareConfig
 		}
 		borrowed := *reader
@@ -335,10 +333,8 @@ func (p *Preparer) Prepare(ctx context.Context, pending store.PendingDelivery) (
 			return empty, err
 		}
 	}
-	agyExperience := useMemberTools && p.enableAgyACP && selected.Name == provider.Agy && selection.Protocol == provider.ACPV1Protocol &&
-		slices.Contains(p.memberTools.operations, "read_history")
 	piExperience := useMemberTools && p.piProjectExperience && selected.Name == provider.Pi
-	projectExperience := (piExperience || agyExperience) && !nativeText &&
+	projectExperience := piExperience && !nativeText &&
 		!intakeSchema.investigation && !(intake && p.memberTools.tools.continueWorkEnabled())
 	var artifactRead *preparedDeliveryArtifactRead
 	// Sender and source metadata are part of the proof, not preconditions for
@@ -401,15 +397,8 @@ func (p *Preparer) Prepare(ctx context.Context, pending store.PendingDelivery) (
 		}
 		if projectExperience {
 			run.projectExperienceArtifactRead = artifactRead
-			if agyExperience {
-				run.projectExperienceMCP = true
-				run.contextFactory = func(ctx context.Context, configPath, _ string, names []string) (provider.Executor, error) {
-					return provider.NewAgyACPMemberToolExecutorContext(ctx, configPath, names, selected, p.executionTimeout)
-				}
-			} else {
-				run.projectExperienceBuilder = func(config provider.NativeMemberToolConfig) (provider.Executor, error) {
-					return provider.NewPiProjectExperienceExecutor(selected, p.piMemberToolsExtension, config, p.executionTimeout)
-				}
+			run.projectExperienceBuilder = func(config provider.NativeMemberToolConfig) (provider.Executor, error) {
+				return provider.NewPiProjectExperienceExecutor(selected, p.piMemberToolsExtension, config, p.executionTimeout)
 			}
 		} else if intakeSchema.requiresIssuedPiConfig() {
 			run.intakeBuilder = func(config provider.NativeMemberToolConfig) (provider.Executor, error) {
@@ -420,7 +409,7 @@ func (p *Preparer) Prepare(ctx context.Context, pending store.PendingDelivery) (
 			if err := p.bindNativeSessionPreparation(executor, selected, selection, member, workspace, thinking, names, maxMembers, &request); err != nil {
 				return empty, err
 			}
-		} else if !projectExperience && !intake && p.memberTools.tools.runExplanation != nil && selected.Name == provider.Pi && selected.Version == "1.4.0" &&
+		} else if !projectExperience && !intake && p.memberTools.tools.runExplanation != nil && selected.Name == provider.Pi && provider.SupportsPiVersion(selected.Version) &&
 			provider.PiRunExplanationBridgeSupported(p.piMemberToolsExtension) {
 			// Advertising is solely through the issued native schema/allowlist.
 			// The claimed wrapper checks storage support before issuing that config.
@@ -616,7 +605,7 @@ func (p *Preparer) buildExecutionContext(group domain.Group, member domain.Membe
 			experienceTool = "、" + provider.LookupProjectExperiencesTool
 		}
 		in.Permissions = []string{
-			"仅支持已验证 Pi 1.4.0 的全新单轮执行；不支持恢复或运行中追加输入。",
+			"仅支持已验证 Pi >= 1.5.2 的全新单轮执行；不支持恢复或运行中追加输入。",
 			"基础平台工具仅有 " + toolNames + experienceTool + "；调用者、群组、会话和话题由服务端绑定，模型不能改选身份或授权。",
 			"成员姓名、职责文字和创建成员不授予 Coordinator、Assignment、Mandate、RequestWork、协调或工作准入、任务提交/接纳及评审权限。",
 			"创建成员继承本轮可信提供方和显式模型，不授予外部 CWD。",
@@ -699,11 +688,6 @@ func (p *Preparer) buildExecutionContext(group domain.Group, member domain.Membe
 					in.Permissions[0] = "仅支持所选 Codex AppServer 版本的全新单轮执行；不支持恢复或运行中追加输入。"
 				}
 				in.Permissions = append(in.Permissions, codexNativeTextPermission)
-			} else if enabled && selection.Protocol == provider.ACPV1Protocol {
-				if p.memberTools.tools.chatEngine == nil {
-					in.Permissions[0] = "仅支持所选 ACP 版本的全新单轮执行；不支持恢复或运行中追加输入。"
-				}
-				in.Permissions = append(in.Permissions, agyNativeTextPermission)
 			}
 		}
 		if nativeText {

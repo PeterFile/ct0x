@@ -87,7 +87,7 @@ func TestPiWorkspaceAdapterSamplesExactToolsWithoutLaunch(t *testing.T) {
 	if err != nil || !slices.Equal(executor.(piExecutor).memberTools.toolNames, workspaceWorkerProfile()) {
 		t.Fatal("file adapter constructed a text-only or widened profile")
 	}
-	selected.Name, selected.Version = Codex, "0.166.0"
+	selected.Name, selected.Version = Codex, "0.172.0"
 	if _, err := adapter.Capabilities(selected); err == nil {
 		t.Fatal("Pi file adapter accepted another provider")
 	}
@@ -98,7 +98,7 @@ func TestPiWorkspaceAdapterSamplesExactToolsWithoutLaunch(t *testing.T) {
 
 func TestCodexRejectsWorkspaceWorkerProfile(t *testing.T) {
 	selected, _, config := memberToolFiles(t, `: > "$0.invoked"; exit 99`)
-	selected.Name, selected.Version = Codex, "0.166.0"
+	selected.Name, selected.Version = Codex, "0.172.0"
 	if executor, err := NewCodexAppServerMemberToolExecutor(selected, config, workspaceWorkerProfile(), time.Second); err == nil || executor != nil {
 		t.Fatal("Codex text/readOnly adapter acquired file tools")
 	}

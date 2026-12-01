@@ -14,7 +14,7 @@ import (
 
 func TestExecutionMaxActiveRoleComposition(t *testing.T) {
 	ctx := t.Context()
-	f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+	f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 	hold := filepath.Join(f.root, "hold")
 	if err := os.WriteFile(hold, nil, 0600); err != nil {
 		t.Fatal(err)

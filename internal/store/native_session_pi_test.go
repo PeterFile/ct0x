@@ -16,8 +16,8 @@ const nativePiTestID = "019f0000-0000-7000-8000-000000000001"
 func nativePiBinding(turn domain.Turn) NativeRunBinding {
 	b := nativeBindingFixture(turn)
 	b.Profile.Model, b.Profile.Thinking = "synthetic/model", "max"
-	b.Profile.Adapter, b.Profile.Protocol = "pi-json-text-member-session/v1", "pi-json-session/v3@1.4.0"
-	b.Profile.CLIPath, b.Profile.CLIVersion = "/test/bin/pi", "1.4.0"
+	b.Profile.Adapter, b.Profile.Protocol = "pi-json-text-member-session/v1", "pi-json-session/v3"
+	b.Profile.CLIPath, b.Profile.CLIVersion = "/test/bin/pi", "1.5.2"
 	b.Profile.NativePolicy = NativeTextPolicy{Sandbox: "tools-only", ApprovalPolicy: "never"}
 	return b
 }
@@ -169,7 +169,7 @@ func TestNativeSessionPiProfileAndBoundedMetadata(t *testing.T) {
 		"adapter":     func(r *provider.NativeSessionReference) { r.Pi.Adapter = "other" },
 		"protocol":    func(r *provider.NativeSessionReference) { r.Pi.Protocol = "pi-json-session/v2" },
 		"cli-path":    func(r *provider.NativeSessionReference) { r.Pi.CLIPath = "/other/pi" },
-		"cli-version": func(r *provider.NativeSessionReference) { r.Pi.CLIVersion = "1.4.1" },
+		"cli-version": func(r *provider.NativeSessionReference) { r.Pi.CLIVersion = "1.5.1" },
 		"model":       func(r *provider.NativeSessionReference) { r.Pi.Model = "other/model" },
 		"thinking":    func(r *provider.NativeSessionReference) { r.Pi.Thinking = "high" },
 		"cwd":         func(r *provider.NativeSessionReference) { r.Pi.CWD = "/other" },

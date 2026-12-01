@@ -103,7 +103,7 @@ printf '%s\n' '{"type":"agent_start"}' '{"type":"message_end","message":{"role":
 			roleOK(t, os.WriteFile(cli, script, 0700))
 			bridgeRoot, err := filepath.Abs("../../extensions/pi-bridge")
 			roleOK(t, err)
-			selected := provider.Provider{ID: f.worker.ProviderID, Name: provider.Pi, Path: cli, Installation: provider.Installed, Version: "1.4.0"}
+			selected := provider.Provider{ID: f.worker.ProviderID, Name: provider.Pi, Path: cli, Installation: provider.Installed, Version: "1.5.2"}
 			// Stop when the synthetic executor returns. The watchdog only bounds
 			// this fixture's scheduling, scoped HTTP calls and SQLite work under -race.
 			runCtx, stop := context.WithTimeout(ctx, 90*time.Second)

@@ -235,7 +235,7 @@ function memberAdapter() {
     capabilities: { platform_tools: "supported", native_resume: "unknown", permission_interaction: "unsupported",
       cancel: "unknown", terminal_evidence: "supported", steer: "unsupported",
       evidence: { source: "builtin_contract", provider_id: provider.id, name: provider.name,
-        path: provider.path, version: "1.4.0", protocol: "pi_extension" } } };
+        path: provider.path, version: "1.5.2", protocol: "pi_extension" } } };
 }
 it.each([false, true])("keeps absent adapter capabilities unknown despite authenticated legacy tools/resume (report=%s)", async hasReport => {
   reads.mockResolvedValueOnce(page([{ ...member, provider_id: provider.id }]));
@@ -252,10 +252,10 @@ it.each([false, true])("keeps absent adapter capabilities unknown despite authen
 });
 it("shows version-bound contract support, disabled process and unsupported permissions separately", async () => {
   reads.mockResolvedValueOnce(page([{ ...member, provider_id: provider.id, model: "configured-model" }]));
-  catalogue.mockResolvedValueOnce(page([{ ...provider, version: "1.4.0", adapter: memberAdapter() }]));
-  await open(); await panel().findByRole("option", { name: /pi.*1.4.0/ });
+  catalogue.mockResolvedValueOnce(page([{ ...provider, version: "1.5.2", adapter: memberAdapter() }]));
+  await open(); await panel().findByRole("option", { name: /pi.*1.5.2/ });
   fireEvent.click(await panel().findByRole("button", { name: member.name }));
-  expect(detailValue("CLI 版本")).toHaveTextContent("1.4.0");
+  expect(detailValue("CLI 版本")).toHaveTextContent("1.5.2");
   expect(detailValue("当前接入方式")).toHaveTextContent("pi_extension");
   expect(detailValue("进程启用状态")).toHaveTextContent("未启用");
   expect(detailValue("平台工具")).toHaveTextContent(/^支持（实现合同）$/);
@@ -276,11 +276,11 @@ it("labels refreshed CLI/model selection as current configuration, not historica
   await open(); await panel().findByRole("option", { name: /pi.*账户已登录/ });
   fireEvent.click(await panel().findByRole("button", { name: member.name }));
   expect(detailValue("当前接入方式")).toHaveTextContent("one_shot");
-  const newProvider = { ...provider, id: "codex_current", name: "codex", version: "0.162.1", path: hostilePath,
+  const newProvider = { ...provider, id: "codex_current", name: "codex", version: "0.172.0", path: hostilePath,
     adapter: { id: "codex_native", protocol: "codex_app_server", enabled: false } };
   catalogue.mockResolvedValueOnce(page([newProvider]));
   fireEvent.click(panel().getByRole("button", { name: "加载更多运行器" }));
-  await panel().findByRole("option", { name: /codex.*0.162.1/ });
+  await panel().findByRole("option", { name: /codex.*0.172.0/ });
   reads.mockResolvedValueOnce(page([{ ...selected, provider_id: newProvider.id, model: hostileModel }]));
   fireEvent.click(panel().getByRole("button", { name: "刷新成员" }));
   await panel().findByText(hostileModel);
@@ -329,7 +329,7 @@ it.each([["failed", false], ["first-page", false], ["failed", true]] as const)(
   },
 );
 it("downgrades unconfirmed catalogue reactivation and exposes failure outside collapsed creation while preserving selection and draft", async () => {
-  const current = { ...provider, version: "1.4.0", adapter: { ...memberAdapter(), enabled: true } };
+  const current = { ...provider, version: "1.5.2", adapter: { ...memberAdapter(), enabled: true } };
   reads.mockResolvedValueOnce(page([{ ...member, provider_id: provider.id, model: "configured-model" }]));
   catalogue.mockResolvedValueOnce(page([current]));
   const mounted = render(catalogueScope(true));
@@ -360,7 +360,7 @@ it("downgrades unconfirmed catalogue reactivation and exposes failure outside co
   expect(writes).not.toHaveBeenCalled();
 });
 const pagedProvider = (number: number, enabled = false) => ({ ...provider, id: `pi_${String(number).padStart(2, "0")}`,
-  path: `/fixture/pi${number}`, version: "1.4.0", adapter: { id: "pi_fixture", protocol: "pi_extension", enabled } });
+  path: `/fixture/pi${number}`, version: "1.5.2", adapter: { id: "pi_fixture", protocol: "pi_extension", enabled } });
 it("starts a new catalogue generation from page one after paging and never retains the previous first-page enabled state", async () => {
   reads.mockResolvedValueOnce(page([{ ...member, provider_id: "pi_01" }]));
   catalogue.mockResolvedValueOnce(page(Array.from({ length: 50 }, (_, i) => pagedProvider(i + 1, i === 0)), "old-cursor"));

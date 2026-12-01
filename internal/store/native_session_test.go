@@ -50,7 +50,7 @@ func nativeBindingFixture(turn domain.Turn) NativeRunBinding {
 		Version: 1, GroupID: turn.GroupID, MemberID: turn.MemberID, ConversationID: turn.ConversationID, TurnID: turn.ID,
 		Purpose: "generic", Profile: NativeRunProfile{
 			ProviderID: "pi", Model: "model",
-			Adapter: "codex-app-server-text-member/v1", Protocol: "codex-app-server/v2@0.166.0", CLIPath: "/test/bin/codex", CLIVersion: "0.166.0",
+			Adapter: "codex-app-server-text-member/v1", Protocol: "codex-app-server/v2", CLIPath: "/test/bin/codex", CLIVersion: "0.172.0",
 			CWD: "/test/workspace", ConfiguredWorkspace: "/shared/workspace", WorkspaceIdentity: "private:fixture-node:inode-123",
 			ResourceKeys: []string{"shared"}, Tools: []string{"list_members", "read_channel"}, MaxGroupMembers: 8,
 			NativePolicy: NativeTextPolicy{Sandbox: "read-only", ApprovalPolicy: "never"},

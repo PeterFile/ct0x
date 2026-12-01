@@ -35,7 +35,7 @@ func TestPiFreshTaskWorkExactPairAndBindingWithoutLaunch(t *testing.T) {
 	const body = `{"endpoint":"http://127.0.0.1:1/api/v1/member-tools","token":"synthetic-capability"}` + "\n"
 	write(config, []byte(body), 0600)
 
-	selected := Provider{ID: "metadata-only", Installation: Installed, Path: path, Name: Pi, Version: "1.4.0"}
+	selected := Provider{ID: "metadata-only", Installation: Installed, Path: path, Name: Pi, Version: "1.5.2"}
 	a := NewPiFreshTaskWorkAdapter(entry, 0)
 	if !a.Supports(selected) || NewPiFreshTaskWorkAdapter(filepath.Join(root, "index.ts"), 0).Supports(selected) {
 		t.Fatal("ordinary and typed entry points were not kept separate")

@@ -13,7 +13,7 @@ import (
 )
 
 const piSessionAdapter = "pi-json-text-member-session/v1"
-const piSessionProtocol = "pi-json-session/v3@1.4.0"
+const piSessionProtocol = "pi-json-session/v3"
 
 var piSessionModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 
@@ -46,7 +46,7 @@ type piSessionRun struct {
 	tracker   *piSessionTracker
 }
 
-// NewPiSessionExecutor opts into restricted Pi 1.4.0 JSON text persistence. It
+// NewPiSessionExecutor opts into restricted Pi >= 1.5.2 JSON text persistence. It
 // composes the existing member-tool executor without changing its default flags,
 // tool issuance order, credential home or private config closure. Callers must
 // claim resources and issue a fresh token/config for every Execute. This is not a
@@ -77,7 +77,7 @@ func validPiNativeReference(ref *NativeSessionReference) bool {
 	}
 	p := ref.Pi
 	// Store v23 encodes device and inode as signed int64 in the canonical reference.
-	return p.Adapter == piSessionAdapter && p.Protocol == piSessionProtocol && p.CLIVersion == "1.4.0" &&
+	return p.Adapter == piSessionAdapter && p.Protocol == piSessionProtocol && SupportsPiVersion(p.CLIVersion) &&
 		nativeSessionPath(p.CLIPath) && nativeSessionPath(p.CWD) && nativeSessionPath(p.SessionFile) &&
 		len(p.Model) <= 256 && piSessionModel.MatchString(p.Model) && validPiThinking(p.Thinking) &&
 		nativeSessionSHA256(p.ToolsProfileSHA256) && piSessionUUID.MatchString(p.NativeSessionID) &&

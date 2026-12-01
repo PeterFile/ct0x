@@ -39,7 +39,7 @@ func CodexNativeTextSessionProfileSupported(selected Provider, model, thinking s
 
 func nativeTextSessionProviderSupported(selected Provider) bool {
 	return utf8.ValidString(selected.Path) && strings.TrimSpace(selected.Path) == selected.Path && nativeSessionPath(selected.Path) &&
-		(selected.Name == Pi && selected.Version == "1.4.0" || selected.Name == Codex && selected.Version == "0.166.0")
+		(selected.Name == Pi && SupportsPiVersion(selected.Version) || selected.Name == Codex && SupportsCodexVersion(selected.Version))
 }
 
 // NativeMemberToolConfig carries issuance facts across the trusted builder only.

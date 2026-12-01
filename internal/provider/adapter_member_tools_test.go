@@ -20,7 +20,7 @@ func TestMemberToolAdaptersCapabilityBindingWithoutConfigOrProbe(t *testing.T) {
 			p, protocol, id := selected, PiExtensionProtocol, PiMemberToolAdapterID
 			makeAdapter := func(path string, names []string) Adapter { return NewPiMemberToolAdapter(extension, path, names) }
 			if name == Codex {
-				p.Name, p.Version, protocol, id = Codex, "0.166.0", CodexAppServerProtocol, CodexAppServerAdapterID
+				p.Name, p.Version, protocol, id = Codex, "0.172.0", CodexAppServerProtocol, CodexAppServerAdapterID
 				makeAdapter = NewCodexAppServerMemberToolAdapter
 			}
 			names := []string{"read_history", "list_members", "send_message", "read_channel", "search_history"}
@@ -54,7 +54,7 @@ func TestMemberToolAdaptersCapabilityBindingWithoutConfigOrProbe(t *testing.T) {
 				invalid := p
 				switch field {
 				case "version":
-					invalid.Version = "0.162.1"
+					invalid.Version = "0.171.0"
 				case "name":
 					invalid.Name = "other"
 				case "path":
@@ -92,7 +92,7 @@ func TestMemberToolAdapterProfilesMatchPiAndFreezeSelection(t *testing.T) {
 		for _, a := range []Adapter{NewPiMemberToolAdapter(extension, config, names), NewCodexAppServerMemberToolAdapter(config, names)} {
 			selected := p
 			if a.(memberToolAdapter).name == Codex {
-				selected.Name, selected.Version = Codex, "0.166.0"
+				selected.Name, selected.Version = Codex, "0.172.0"
 			}
 			e, err := a.NewExecutor(selected, 0)
 			if (err == nil) != (legacyErr == nil) || (e != nil) != (legacy != nil) {
@@ -125,7 +125,7 @@ func TestMemberToolConfigRejectsUnsafeTransportAndFiles(t *testing.T) {
 		for _, a := range []Adapter{NewPiMemberToolAdapter(extension, path, []string{"read_channel"}), NewCodexAppServerMemberToolAdapter(path, []string{"read_channel"})} {
 			selected := p
 			if a.(memberToolAdapter).name == Codex {
-				selected.Name, selected.Version = Codex, "0.166.0"
+				selected.Name, selected.Version = Codex, "0.172.0"
 			}
 			if _, err := a.Capabilities(selected); err != nil {
 				t.Fatal("implementation capability sampling read runtime config contents")

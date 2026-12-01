@@ -241,9 +241,9 @@ func TestMemberToolsShutdownJoinsHTTPNativeAndReceiptBeforeOwnershipClose(t *tes
 func TestMemberToolsIPv6PortZeroAndPiReadiness(t *testing.T) {
 	for _, mode := range []string{"ipv6", "missing-model", "unsupported"} {
 		t.Run(mode, func(t *testing.T) {
-			version := "1.4.0"
+			version := "1.5.2"
 			if mode == "unsupported" {
-				version = "1.4.1"
+				version = "1.5.1"
 			}
 			f, dir := newExecutionFixture(t, version), t.TempDir()
 			args := memberToolsArgs(t, dir, f.path)

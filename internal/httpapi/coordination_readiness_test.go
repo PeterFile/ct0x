@@ -78,7 +78,7 @@ func newReadinessHTTPFixture(t *testing.T) *readinessHTTPFixture {
 	readinessHTTPOK(t, err)
 	f.options = platform.PrepareOptions{PrivateWorkspaceRoot: private, MemberTools: f.runtime, PiMemberToolsExtension: extension,
 		RoleHistoryLimit: 7, RoleMaxContextBytes: 64 << 10,
-		Providers: []provider.Provider{{ID: "PRIVATE-catalog-id", Name: provider.Pi, Path: executable, Version: "1.4.0", Installation: provider.Installed}}}
+		Providers: []provider.Provider{{ID: "PRIVATE-catalog-id", Name: provider.Pi, Path: executable, Version: "1.5.2", Installation: provider.Installed}}}
 	ctx := context.Background()
 	f.dispatch, err = f.a.db.RequestDispatch(ctx, f.group.ID, f.admission.Task.ID, 1, 1, "explicit dispatch", "readiness-seed")
 	readinessHTTPOK(t, err)

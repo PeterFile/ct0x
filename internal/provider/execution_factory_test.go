@@ -22,9 +22,10 @@ func TestNewExecutorBindsExactSupportedProviderWithoutProbing(t *testing.T) {
 		name, version string
 		timeout       time.Duration
 	}{
-		{Pi, "1.4.0", 0},
-		{Codex, "0.162.1", 3 * time.Second},
-		{Codex, "0.166.0", 3 * time.Second},
+		{Pi, "1.5.2", 0},
+		{Pi, "1.5.3", 0},
+		{Codex, "0.172.0", 3 * time.Second},
+		{Codex, "0.172.1", 3 * time.Second},
 	} {
 		t.Run(tc.name+"/"+tc.version, func(t *testing.T) {
 			selected := Provider{ID: "exact-id", Name: tc.name, Version: tc.version, Path: path,
@@ -96,7 +97,7 @@ func TestNewExecutorPreservesCapturedStatFailure(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			selected := Provider{ID: "opaque-id", Name: Pi, Version: "1.4.0", Path: path, Installation: Installed}
+			selected := Provider{ID: "opaque-id", Name: Pi, Version: "1.5.2", Path: path, Installation: Installed}
 			executor, captured := NewExecutor(selected, 0)
 			validated := ValidateExecutor(selected, 0)
 			// Restore before inspecting the captured error; later path state must
@@ -150,16 +151,13 @@ func TestNewExecutorRejectsUnverifiedConfiguration(t *testing.T) {
 		{"CLI alias", func(p *Provider) { p.Name = "codex-cli" }},
 		{"blank name", func(p *Provider) { p.Name = "" }},
 		{"missing version", func(p *Provider) { p.Version = "" }},
-		{"unnormalized Pi v1.4.0", func(p *Provider) { p.Version = "v1.4.0" }},
-		{"unsupported Pi 1.4.1", func(p *Provider) { p.Version = "1.4.1" }},
-		{"unsupported Codex 0.162.0", func(p *Provider) { p.Name, p.Version = Codex, "0.162.0" }},
-		{"unsupported Codex 0.165.0", func(p *Provider) { p.Name, p.Version = Codex, "0.165.0" }},
-		{"unsupported Codex 0.166.1", func(p *Provider) { p.Name, p.Version = Codex, "0.166.1" }},
-		{"newer Codex 0.167.0", func(p *Provider) { p.Name, p.Version = Codex, "0.167.0" }},
-		{"prerelease Codex 0.166.0-rc.1", func(p *Provider) { p.Name, p.Version = Codex, "0.166.0-rc.1" }},
-		{"unnormalized Codex v0.166.0", func(p *Provider) { p.Name, p.Version = Codex, "v0.166.0" }},
-		{"version output Codex 0.162.1", func(p *Provider) { p.Name, p.Version = Codex, "codex-cli 0.162.1" }},
-		{"version output Codex 0.166.0", func(p *Provider) { p.Name, p.Version = Codex, "codex-cli 0.166.0" }},
+		{"unnormalized Pi v1.5.2", func(p *Provider) { p.Version = "v1.5.2" }},
+		{"unsupported Pi 1.5.1", func(p *Provider) { p.Version = "1.5.1" }},
+		{"unsupported Codex 0.171.0", func(p *Provider) { p.Name, p.Version = Codex, "0.171.0" }},
+		{"unsupported Codex 0.171.9", func(p *Provider) { p.Name, p.Version = Codex, "0.171.9" }},
+		{"prerelease Codex 0.172.0-rc.1", func(p *Provider) { p.Name, p.Version = Codex, "0.172.0-rc.1" }},
+		{"unnormalized Codex v0.172.0", func(p *Provider) { p.Name, p.Version = Codex, "v0.172.0" }},
+		{"version output Codex 0.172.0", func(p *Provider) { p.Name, p.Version = Codex, "codex-cli 0.172.0" }},
 		{"missing installation", func(p *Provider) { p.Installation = "" }},
 		{"absent installation", func(p *Provider) { p.Installation = "absent" }},
 		{"missing path", func(p *Provider) { p.Path = "" }},
@@ -170,7 +168,7 @@ func TestNewExecutorRejectsUnverifiedConfiguration(t *testing.T) {
 		{"not executable", func(p *Provider) { p.Path = nonExecutable }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			selected := Provider{ID: "selected", Name: Pi, Version: "1.4.0", Path: path, Installation: Installed}
+			selected := Provider{ID: "selected", Name: Pi, Version: "1.5.2", Path: path, Installation: Installed}
 			tc.edit(&selected)
 			e, err := NewExecutor(selected, time.Second)
 			validationErr := ValidateExecutor(selected, time.Second)
@@ -186,7 +184,7 @@ func TestNewExecutorRejectsUnverifiedConfiguration(t *testing.T) {
 			}
 		})
 	}
-	selected := Provider{ID: "selected", Name: Pi, Version: "1.4.0", Path: path, Installation: Installed}
+	selected := Provider{ID: "selected", Name: Pi, Version: "1.5.2", Path: path, Installation: Installed}
 	if err := ValidateExecutor(selected, -time.Second); err != errExecutorConfiguration {
 		t.Fatalf("validator timeout sentinel changed: %v", err)
 	}

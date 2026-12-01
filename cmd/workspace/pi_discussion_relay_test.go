@@ -25,7 +25,7 @@ import (
 // Hold the existing offline Pi fixture after acceptance so the normal startup,
 // scheduler, config issuance and native member-tool routes remain under test.
 func TestPiDiscussionRelayNativeHandoff(t *testing.T) {
-	f := newExecutionFixture(t, "1.4.0")
+	f := newExecutionFixture(t, "1.5.2")
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

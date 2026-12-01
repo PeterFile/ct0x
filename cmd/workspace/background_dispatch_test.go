@@ -93,7 +93,7 @@ func writeBackgroundPreviewFixtureApproval(t *testing.T, path string, grant map[
 
 func backgroundPreviewQualification(grant map[string]any, cli string, at time.Time) map[string]any {
 	return map[string]any{"provider_id": grant["provider_id"], "model": grant["model"], "path": cli,
-		"version": "1.4.0", "transport": provider.PiOneShotAdapterID, "observed_at": at.UTC()}
+		"version": "1.5.2", "transport": provider.PiOneShotAdapterID, "observed_at": at.UTC()}
 }
 
 func postBackgroundPreview(t *testing.T, url string, input, result any) {
@@ -143,7 +143,7 @@ func awaitBackgroundPreviewTurn(t *testing.T, db *store.Store, message domain.Me
 
 func TestBackgroundDispatchPreviewNormalStartup(t *testing.T) {
 	ctx := context.Background()
-	f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+	f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 	dbPath, approvalPath := filepath.Join(dir, "workspace.db"), filepath.Join(dir, "a1.json")
 	installBackgroundPreviewFixture(t, dbPath)
 	grant := backgroundPreviewFixtureApproval(t, f.path)
@@ -198,7 +198,7 @@ func TestBackgroundDispatchPreviewNormalStartup(t *testing.T) {
 		t.Fatalf("public-only message woke a model: %+v, %v", gotPublic, err)
 	}
 	probes, err := os.ReadFile(filepath.Join(f.root, "probes"))
-	if err != nil || string(probes) != "version\naccount\n" {
+	if err != nil || string(probes) != "version\naccount\nprotocol\n" {
 		t.Fatalf("A1 should not probe to discover readiness: %q, %v", probes, err)
 	}
 	if err := stop(); err != nil {
@@ -221,7 +221,7 @@ func TestBackgroundDispatchPreviewNormalStartup(t *testing.T) {
 }
 
 func TestBackgroundDispatchPreviewOldDBAndExplicitGrant(t *testing.T) {
-	f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+	f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 	dbPath, approvalPath := filepath.Join(dir, "workspace.db"), filepath.Join(dir, "a1.json")
 	db := openBackgroundPreviewTestDB(t, dbPath) // Intentionally no fixture migration.
 	unregistered := errors.Is(db.EnableGroupBackgroundDispatch(context.Background()), store.ErrInvalid)

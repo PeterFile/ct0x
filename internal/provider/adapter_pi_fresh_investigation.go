@@ -103,7 +103,7 @@ func PiFreshInvestigationConfig(endpoint, token, runID string, profile PiFreshIn
 
 // PiFreshInvestigationAdapter is an experimental, fresh-only transport. It
 // samples installed Pi metadata and configured bytes without discovery or CLI
-// probes. Use only a qualified Pi 1.4.0 executable, loader and dependencies in
+// probes. Use only a qualified Pi >= 1.5.2 executable, loader and dependencies in
 // trusted, stable paths and environment. This is not a host filesystem sandbox.
 type PiFreshInvestigationAdapter struct {
 	extensionPath string

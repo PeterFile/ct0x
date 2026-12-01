@@ -72,7 +72,7 @@ func TestNativeSessionBindingStrictSchemaAndStableProfile(t *testing.T) {
 
 func TestNativeSessionCodexProfileBytesRemainFrozen(t *testing.T) {
 	binding := nativeBindingFixture(domain.Turn{ID: "turn", GroupID: "group", MemberID: "member", ConversationID: "conversation"})
-	const frozenSHA = "74070b76d7b5938fd993f92780e97ab7ecabf92f2df8d9cc2e9cb847f2874ab1"
+	const frozenSHA = "3fa6b6cb97bea14612d9ba0685dbc554a93646f18a1fade058bcbe3b21e5bb67"
 	got, err := NativeRunProfileSHA256(binding.Profile)
 	if err != nil || got != frozenSHA {
 		t.Fatalf("Codex canonical profile changed: %s, %v", got, err)
@@ -100,9 +100,9 @@ func TestNativeSessionLegacyPiProfileBytesRemainFrozen(t *testing.T) {
 	binding := nativePiBinding(domain.Turn{ID: "turn", GroupID: "group", MemberID: "member", ConversationID: "conversation"})
 	binding.Profile.Tools = append(binding.Profile.Tools, "send_message")
 	// Canonical v1 profile before the ordinary quote schema discriminator.
-	const frozenProfile = `{"adapter":"pi-json-text-member-session/v1","authority":{"assignment_id":"","authority_generation":0,"binding_revision":0,"chat_policy_revision":0,"mandate_id":"","policy_revision":0,"request_id":"","task_id":"","task_revision":0},"cli_path":"/test/bin/pi","cli_version":"1.4.0","configured_workspace":"/shared/workspace","cwd":"/test/workspace","max_group_members":8,"model":"synthetic/model","native_policy":{"approval_policy":"never","native_artifacts":false,"native_file_access":false,"network_access":false,"sandbox":"tools-only"},"protocol":"pi-json-session/v3@1.4.0","provider_id":"pi","resource_keys":["shared"],"thinking":"max","tools":["list_members","read_channel","send_message"],"workspace_grant_id":"","workspace_grant_version":0,"workspace_identity":"private:fixture-node:inode-123","workspace_resolved_root":"","workspace_root":""}`
+	const frozenProfile = `{"adapter":"pi-json-text-member-session/v1","authority":{"assignment_id":"","authority_generation":0,"binding_revision":0,"chat_policy_revision":0,"mandate_id":"","policy_revision":0,"request_id":"","task_id":"","task_revision":0},"cli_path":"/test/bin/pi","cli_version":"1.5.2","configured_workspace":"/shared/workspace","cwd":"/test/workspace","max_group_members":8,"model":"synthetic/model","native_policy":{"approval_policy":"never","native_artifacts":false,"native_file_access":false,"network_access":false,"sandbox":"tools-only"},"protocol":"pi-json-session/v3","provider_id":"pi","resource_keys":["shared"],"thinking":"max","tools":["list_members","read_channel","send_message"],"workspace_grant_id":"","workspace_grant_version":0,"workspace_identity":"private:fixture-node:inode-123","workspace_resolved_root":"","workspace_root":""}`
 	const frozenBinding = `{"candidate_id":"","conversation_id":"conversation","group_id":"group","member_id":"member","profile":` + frozenProfile + `,"purpose":"generic","resumed_from_turn_id":"","topic_id":"","turn_id":"turn","version":1}`
-	const frozenSHA = "32b71a23f519ca3955c5b8469731eab9689f87d94907ef1b9341b296830ce02c"
+	const frozenSHA = "1c6b6801045d7d4527a4739bb8f21449395ffb1e2249618735418888fe1f9a4a"
 	got, err := CanonicalNativeRunBinding(binding)
 	if err != nil || string(got) != frozenBinding {
 		t.Fatalf("legacy Pi canonical binding changed: %s, %v", got, err)

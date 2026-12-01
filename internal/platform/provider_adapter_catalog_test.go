@@ -11,7 +11,7 @@ import (
 )
 
 func adapterCatalogFixture() (*ProviderCatalog, ProviderAdapterReport) {
-	p := provider.Provider{ID: "pi_a", Name: provider.Pi, Path: "/fixture/pi", Version: "1.4.0",
+	p := provider.Provider{ID: "pi_a", Name: provider.Pi, Path: "/fixture/pi", Version: "1.5.2",
 		Installation: provider.Installed, Account: provider.AccountUnknown, Connectivity: provider.Unchecked,
 		Capabilities: provider.Capabilities{Tools: true, Resume: true}, Evidence: []provider.Evidence{{Reason: "fixture"}}}
 	c := &ProviderCatalog{items: []provider.Provider{p, {ID: "pi_b", Name: provider.Pi}}}
@@ -74,7 +74,7 @@ func TestProviderAdapterReportsRejectMismatchedEvidence(t *testing.T) {
 		"provider ID":      func(r *ProviderAdapterReport) { r.Capabilities.Evidence.ProviderID = "pi_b" },
 		"name":             func(r *ProviderAdapterReport) { r.Capabilities.Evidence.Name = provider.Codex },
 		"path":             func(r *ProviderAdapterReport) { r.Capabilities.Evidence.Path += "-other" },
-		"version":          func(r *ProviderAdapterReport) { r.Capabilities.Evidence.Version = "1.4.1" },
+		"version":          func(r *ProviderAdapterReport) { r.Capabilities.Evidence.Version = "1.5.1" },
 		"protocol":         func(r *ProviderAdapterReport) { r.Capabilities.Evidence.Protocol = provider.OneShotProtocol },
 		"invalid support":  func(r *ProviderAdapterReport) { r.Capabilities.Cancel = "ready" },
 	}

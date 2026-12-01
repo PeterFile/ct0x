@@ -21,7 +21,7 @@ import (
 
 func newBackgroundPreviewPassFixture(t *testing.T) (config, *store.Store, *platform.Preparer, []provider.Provider) {
 	t.Helper()
-	f, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+	f, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func newBackgroundPreviewPassFixture(t *testing.T) (config, *store.Store, *platf
 		t.Fatal(err)
 	}
 	providers := provider.Discover(provider.Search{Explicit: []provider.Location{{Name: provider.Pi, Path: f.path}}})
-	providers[0].Version = "1.4.0"
+	providers[0].Version = "1.5.2"
 	p, err := platform.NewPreparer(db, platform.PrepareOptions{Providers: providers, PrivateWorkspaceRoot: dir})
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +242,7 @@ func TestBackgroundDispatchPreviewClearsReadinessOnNextPass(t *testing.T) {
 		{"different model", func(_, q map[string]any) { q["model"] = "fixture-provider/other-model" }, false},
 		{"different provider", func(_, q map[string]any) { q["provider_id"] = "other-installation" }, false},
 		{"different path", func(_, q map[string]any) { q["path"] = piPath + ".other" }, false},
-		{"different version", func(_, q map[string]any) { q["version"] = "1.4.1" }, false},
+		{"different version", func(_, q map[string]any) { q["version"] = "1.5.3" }, false},
 		{"different transport", func(_, q map[string]any) { q["transport"] = provider.CodexOneShotAdapterID }, false},
 		{"withdrawn approval file", nil, false},
 		// Last: replace the selected Pi even though the path/version in the

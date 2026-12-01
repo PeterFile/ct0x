@@ -637,7 +637,7 @@ func TestStartupArtifactReadGrant(t *testing.T) {
 				installArtifactReadGrantFixture(t, f.raw)
 				installed = true
 			}
-			cli := newExecutionFixture(t, "1.4.0")
+			cli := newExecutionFixture(t, "1.5.2")
 			fresh, approved := mode != "legacy with pin", mode != "unregistered lookup only" && mode != "another delivery"
 			intake := mode == "chat intake pin"
 			launcher, err := os.ReadFile(cli.path)

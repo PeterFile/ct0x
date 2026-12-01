@@ -40,8 +40,8 @@ func TestProviderSearchUsesOnlySpecifiedDirectories(t *testing.T) {
 func TestRunProviderCatalogUsesExplicitPathsAndStartupSnapshot(t *testing.T) {
 	root := t.TempDir()
 	calls := filepath.Join(root, "calls")
-	for name, version := range map[string]string{provider.Pi: "1.4.0", provider.Codex: "codex-cli 9.9.9"} {
-		body := "#!/bin/sh\nprintf 'call\\n' >> '" + calls + "'\ncase \"$*\" in\n--version) printf '%s' '" + version + "';;\n'auth check --provider openai-codex --json --no-refresh') printf '%s' '{\"status\":\"ready\",\"provider\":\"openai-codex\",\"authType\":\"oauth\"}';;\n*) exit 93;;\nesac\n"
+	for name, version := range map[string]string{provider.Pi: "1.5.2", provider.Codex: "codex-cli 0.171.0"} {
+		body := "#!/bin/sh\nprintf 'call\\n' >> '" + calls + "'\ncase \"$*\" in\n--version) printf '%s' '" + version + "';;\n'auth check --provider openai-codex --json --no-refresh') printf '%s' '{\"status\":\"ready\",\"provider\":\"openai-codex\",\"authType\":\"oauth\"}';;\n'--offline --no-extensions --help') printf '%s' 'pi --mode -e --extension --no-builtin-tools --tools';;\n*) exit 93;;\nesac\n"
 		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +74,7 @@ func TestRunProviderCatalogUsesExplicitPathsAndStartupSnapshot(t *testing.T) {
 	if err := json.Unmarshal(initial, &page); err != nil || len(page.Items) != 2 || page.NextCursor != "" {
 		t.Fatalf("explicit CLI paths did not discover real fixtures: %v", err)
 	}
-	if page.Items[0].Name != provider.Codex || page.Items[0].Version != "9.9.9" || page.Items[0].Account != provider.AccountUnknown || page.Items[1].Name != provider.Pi || page.Items[1].Version != "1.4.0" || page.Items[1].Path != alias || page.Items[1].Account != provider.Authenticated {
+	if page.Items[0].Name != provider.Codex || page.Items[0].Version != "0.171.0" || page.Items[0].Account != provider.AccountUnknown || page.Items[1].Name != provider.Pi || page.Items[1].Version != "1.5.2" || page.Items[1].Path != alias || page.Items[1].Account != provider.Authenticated {
 		t.Fatal("provider metadata/independent states were not wired through the main process")
 	}
 	for range 3 {
@@ -87,7 +87,7 @@ func TestRunProviderCatalogUsesExplicitPathsAndStartupSnapshot(t *testing.T) {
 	}
 	get("/api/v1/providers?limit=1&before=" + page.NextCursor)
 	body, err := os.ReadFile(calls)
-	if err != nil || strings.Count(string(body), "call\n") != 3 {
+	if err != nil || strings.Count(string(body), "call\n") != 4 {
 		t.Fatalf("polling or alias discovery triggered extra probes: %v", err)
 	}
 }

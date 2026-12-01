@@ -104,7 +104,7 @@ func TestGroupBackgroundDispatchReadyUntilClaimRollback(t *testing.T) {
 		cfg.ReadyUntil = time.Now().UTC().Add(time.Second)
 		f.pass(t, cfg)
 		pending := backgroundDelivery(t, f, m)
-		p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.4.0", false)
+		p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.5.2", false)
 		prepared, err := p.Prepare(ctx, pending)
 		if err != nil || len(prepared.ResourceKeys) == 0 {
 			t.Fatalf("want a real preparation with resource keys: %v, %v", prepared.ResourceKeys, err)

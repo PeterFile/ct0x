@@ -166,19 +166,7 @@ func (e acpExecutor) execute(ctx context.Context, request ExecuteRequest, callba
 		}
 	}()
 	runConfig := e.config
-	if b := runConfig.freshTaskWork; b != nil && request.RunID != b.RunID {
-		return r
-	}
-	if runConfig.Model != "" {
-		if request.Model != "" && request.Model != runConfig.Model {
-			return r
-		}
-	} else if runConfig.VendorProfile == ACPAgy15 {
-		if !acpValidModel(request.Model) {
-			return r
-		}
-		runConfig.Model = request.Model
-	} else {
+	if runConfig.Model == "" || request.Model != "" && request.Model != runConfig.Model {
 		return r
 	}
 	if request.Thinking != "" || !filepath.IsAbs(request.CWD) || !filepath.IsAbs(request.RuntimeDir) || !utf8.ValidString(request.CWD) || !utf8.ValidString(request.RuntimeDir) ||
@@ -400,7 +388,6 @@ func (e acpExecutor) execute(ctx context.Context, request ExecuteRequest, callba
 	ctxDone := ctx.Done()
 	var waited, outDone, errDone, outEOF, errEOF, killed bool
 	var waitErr error
-	var cancelQueued bool
 	var exitDeadline time.Time
 	beginExit := func(grace time.Duration) {
 		closeInput()
@@ -445,7 +432,7 @@ func (e acpExecutor) execute(ctx context.Context, request ExecuteRequest, callba
 			}
 		case <-ctxDone:
 			ctxDone = nil
-			cancelQueued = protocol.interrupt()
+			_ = protocol.interrupt()
 			cancelTimer = time.NewTimer(250 * time.Millisecond)
 			cancelC = cancelTimer.C
 		case <-cancelC:
@@ -491,9 +478,7 @@ func (e acpExecutor) execute(ctx context.Context, request ExecuteRequest, callba
 	}
 	r.OutputComplete = waitErr == nil && !killed && outEOF && errEOF && !protocol.damaged && protocol.awaiting == 0 && profileStable && !outLog.failed && !errLog.failed && outClose == nil && errClose == nil
 	r.Reason = "执行结果未知，需对账后再重试"
-	settledCancellation := runConfig.VendorProfile == ACPAgy15 && cancelQueued &&
-		context.Cause(ctx) == ErrTurnCancelRequested && r.Terminal == OutcomeAborted
-	if r.OutputComplete && (ctx.Err() == nil || settledCancellation) && !r.DeliveryFailed && r.Terminal != "" && protocol.settled() {
+	if r.OutputComplete && ctx.Err() == nil && !r.DeliveryFailed && r.Terminal != "" && protocol.settled() {
 		r.Outcome = r.Terminal
 		r.Reason = map[Outcome]string{OutcomeSucceeded: "原生交互已结束", OutcomeFailed: "原生交互已拒绝", OutcomeAborted: "原生交互已中止", OutcomeTruncated: "原生交互已达到限制"}[r.Outcome]
 	}

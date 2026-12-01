@@ -187,7 +187,7 @@ func newPrepareBenchmarkFixture(b *testing.B) *prepareBenchmarkFixture {
 		b.Fatal(err)
 	}
 	f.preparer, err = NewPreparer(s, PrepareOptions{PrivateWorkspaceRoot: f.privateRoot,
-		Providers: []provider.Provider{{ID: f.member.ProviderID, Name: provider.Pi, Path: executable, Version: "1.4.0",
+		Providers: []provider.Provider{{ID: f.member.ProviderID, Name: provider.Pi, Path: executable, Version: "1.5.2",
 			Installation: provider.Installed, Account: provider.AccountUnknown, Connectivity: provider.Unchecked}},
 		MemberTools: runtime, PiMemberToolsExtension: extension, HistoryLimit: 0, MaxContextBytes: 0, ExecutionTimeout: 0})
 	if err != nil {
@@ -300,7 +300,7 @@ func (f *prepareBenchmarkFixture) assertPrepared(b *testing.B, got scheduler.Pre
 		}
 	}
 	wantPermissions := []string{
-		"仅支持已验证 Pi 1.4.0 的全新单轮执行；不支持恢复或运行中追加输入。",
+		"仅支持已验证 Pi >= 1.5.2 的全新单轮执行；不支持恢复或运行中追加输入。",
 		"基础平台工具仅有 list_members、read_channel、send_message、create_member、search_history、read_history；调用者、群组、会话和话题由服务端绑定，模型不能改选身份或授权。",
 		"成员姓名、职责文字和创建成员不授予 Coordinator、Assignment、Mandate、RequestWork、协调或工作准入、任务提交/接纳及评审权限。",
 		"创建成员继承本轮可信提供方和显式模型，不授予外部 CWD。",

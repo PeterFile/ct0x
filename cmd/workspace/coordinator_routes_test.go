@@ -23,7 +23,7 @@ import (
 func TestRunCoordinatorConfigurationRoutes(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("execution=%t", enabled), func(t *testing.T) {
-			fixture, dir := newExecutionFixture(t, "1.4.0"), t.TempDir()
+			fixture, dir := newExecutionFixture(t, "1.5.2"), t.TempDir()
 			args := []string{"--listen", "127.0.0.1:0", "--data-dir", dir, "--pi-path", fixture.path}
 			if enabled {
 				args = append(args, "--enable-execution")

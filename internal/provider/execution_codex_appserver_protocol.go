@@ -624,7 +624,7 @@ func codexAppServerNoError(raw json.RawMessage) bool {
 	return raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 }
 
-// In rust-v0.166.0 the resume listener can emit a WarningNotification with
+// In Codex AppServer (>= 0.172.0) the resume listener can emit a WarningNotification with
 // the conversation ID before returning the correlated response. This is not a
 // thread announcement. Check the exact shape so aliases cannot erase its scope.
 func (p *codexAppServerProtocol) preBindResumeWarning(message codexRPCMessage) {
@@ -1105,6 +1105,7 @@ func mustCodexAppServerJSON(value any) json.RawMessage {
 // through the final history read and ordinary stdin shutdown.
 type codexAppServerSession struct {
 	cliPath      string
+	cliVersion   string
 	home         string
 	toolsProfile string
 	provider     string
@@ -1133,7 +1134,7 @@ func (s *codexAppServerSession) currentConfig(raw json.RawMessage, first bool) b
 	if err != nil || configErr != nil {
 		return false
 	}
-	// In 0.166.0 native resolution is required provider > runtime override >
+	// In Codex >= 0.172.0 native resolution is required provider > runtime override >
 	// config setting > openai. This is an expectation checked on thread response.
 	provider, valid := "openai", true
 	providerSet := !codexAppServerNoError(config["model_provider"])
@@ -1180,19 +1181,21 @@ func (s *codexAppServerSession) threadResponse(raw json.RawMessage, request Exec
 		valid = valid && effortOK
 	}
 	thread, threadErr := codexRPCObject(fields["thread"], "cliVersion", "source", "cwd", "modelProvider")
-	// rust-v0.166.0's CLI app-server entrypoint passes SessionSource::VSCode
-	// even over stdio. Keep the previously admitted AppServer variant, but
-	// do not treat the labels as interchangeable within a connection.
+	// Codex AppServer CLI entrypoint passes SessionSource::AppServer or SessionSource::VSCode
+	// over stdio. Keep the previously admitted variant and do not treat labels as interchangeable.
 	source, _ := codexAppServerString(thread, "source")
+	cliVersion, cliVersionOK := codexAppServerString(thread, "cliVersion")
 	var cwd string
 	if err != nil || threadErr != nil || !valid || provider != s.provider || effort != s.effort ||
 		string(fields["approvalsReviewer"]) != `"user"` || !codexSessionIdle(fields["thread"], "status") ||
-		string(thread["cliVersion"]) != `"0.166.0"` || (source != "appServer" && source != "vscode") ||
+		!cliVersionOK || !SupportsCodexVersion(cliVersion) || (s.cliVersion != "" && cliVersion != s.cliVersion) ||
+		(source != "appServer" && source != "vscode") ||
 		json.Unmarshal(thread["cwd"], &cwd) != nil || cwd != request.CWD ||
 		string(thread["modelProvider"]) != string(mustCodexAppServerJSON(s.provider)) ||
-		(s.resume != nil && threadID != s.resume.NativeThreadID) {
+		(s.resume != nil && (threadID != s.resume.NativeThreadID || cliVersion != s.resume.CLIVersion)) {
 		return false
 	}
+	s.cliVersion = cliVersion
 	s.source = source
 	return true
 }
@@ -1341,8 +1344,9 @@ func (p *codexAppServerProtocol) sessionHistoryEvidence(raw json.RawMessage, cap
 // Inspect raw execution evidence before any optional anchor projection. Safety
 // budgets fence an uninspectable capture rather than making it binding-only success.
 func (p *codexAppServerProtocol) inspectSessionHistory(thread map[string]any, capture bool) bool {
+	cliVer, _ := thread["cliVersion"].(string)
 	if thread["id"] != p.threadID || thread["ephemeral"] != false || thread["parentThreadId"] != nil || thread["forkedFromId"] != nil ||
-		thread["cliVersion"] != "0.166.0" || p.session.source == "" || thread["source"] != p.session.source ||
+		!SupportsCodexVersion(cliVer) || (p.session.cliVersion != "" && cliVer != p.session.cliVersion) || p.session.source == "" || thread["source"] != p.session.source ||
 		thread["cwd"] != p.request.CWD || thread["modelProvider"] != p.session.provider {
 		return false
 	}
@@ -1635,8 +1639,12 @@ func (p *codexAppServerProtocol) verifySessionHistory(raw json.RawMessage, captu
 		p.resumeUsageTurnIDs, p.resumeUsageBytes = nil, 0
 		return true
 	}
+	cliVer := s.cliVersion
+	if cliVer == "" {
+		cliVer = MinCodexVersion
+	}
 	s.pending = &NativeSessionReference{Version: NativeSessionReferenceVersion, Binding: bytes.Clone(s.binding),
-		Codex: &CodexNativeSessionReference{Adapter: codexSessionAdapter, Protocol: codexSessionProtocol, CLIPath: s.cliPath, CLIVersion: "0.166.0",
+		Codex: &CodexNativeSessionReference{Adapter: codexSessionAdapter, Protocol: codexSessionProtocol, CLIPath: s.cliPath, CLIVersion: cliVer,
 			Provider: s.provider, Model: p.request.Model, ReasoningEffort: s.effort, CWD: p.request.CWD, ToolsProfileSHA256: s.toolsProfile,
 			NativeHome: s.home, NativeThreadID: p.threadID, NativeTurnID: p.turnID, HistorySHA256: history.digest(), HistoryTurns: len(history.turns), HistoryItems: history.items}}
 	return true

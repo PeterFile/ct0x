@@ -152,7 +152,7 @@ func TestGroupBackgroundDispatchReviewReadyAtClaim(t *testing.T) {
 	msg := f.post(t, g.ID, "", platform.MessageInput{Content: "需要回应"})
 	f.pass(t, backgroundOptions())
 	pending := backgroundDelivery(t, f, msg)
-	p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.4.0", false)
+	p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.5.2", false)
 	prepared, err := p.Prepare(ctx, pending)
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestGroupBackgroundDispatchReviewReadyAtClaim(t *testing.T) {
 	}
 	for _, enabled := range []bool{false, true} {
 		restart := newBackgroundFixture(t, f.path, enabled)
-		p, _ := backgroundPreparer(t, restart, discussionProfile.ProviderID, provider.Pi, "1.4.0", false)
+		p, _ := backgroundPreparer(t, restart, discussionProfile.ProviderID, provider.Pi, "1.5.2", false)
 		if _, err := p.Prepare(ctx, pending); !errors.Is(err, scheduler.ErrNotReady) {
 			t.Fatalf("restart (enabled=%v) prepared without a current snapshot: %v", enabled, err)
 		}
@@ -230,7 +230,7 @@ func TestGroupBackgroundDispatchReviewRequiresToolFreeAdapter(t *testing.T) {
 	msg := f.post(t, g.ID, "", platform.MessageInput{Content: "需要回应"})
 	f.pass(t, cfg) // Simulate an old or overly broad routing snapshot.
 	pending := backgroundDelivery(t, f, msg)
-	p, _ := backgroundPreparer(t, f, profile.ProviderID, provider.Codex, "0.166.0", false)
+	p, _ := backgroundPreparer(t, f, profile.ProviderID, provider.Codex, "0.172.0", false)
 	if p.SupportsBackgroundDiscussionAdapter(profile) {
 		t.Fatal("composition could qualify a read-only baseline as tool-free")
 	}
@@ -251,7 +251,7 @@ func TestGroupBackgroundDispatchReviewRouteNotJoinOrigin(t *testing.T) {
 	f.pass(t, backgroundOptions())
 	initial := backgroundDelivery(t, f, msg)
 	manual := backgroundMember(t, f, g.ID, discussionProfile)
-	p, execution := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.4.0", true)
+	p, execution := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.5.2", true)
 	if !p.SupportsBackgroundDiscussionAdapter(discussionProfile) {
 		t.Fatal("the verified Pi one-shot adapter did not qualify")
 	}
@@ -318,7 +318,7 @@ func TestGroupBackgroundDispatchReviewExplicitDoesNotOvertake(t *testing.T) {
 	if first.Delivery.ConversationID != later.Deliveries[0].ConversationID {
 		t.Fatal("fixture did not share the conversation")
 	}
-	p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.4.0", false)
+	p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.5.2", false)
 	prepared, err := p.Prepare(ctx, first)
 	if err != nil {
 		t.Fatal(err)
@@ -352,7 +352,7 @@ func TestGroupBackgroundDispatchReviewRoutingFailureIsTopicLocal(t *testing.T) {
 		t.Fatal("fixture should reject earlier delivery")
 	}
 	f.assertCount(t, 0, `SELECT count(*) FROM deliveries WHERE message_id IN (?,?,?)`, first.ID, later.ID, public.ID)
-	p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.4.0", false)
+	p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.5.2", false)
 	for _, msg := range independent {
 		pending := backgroundDelivery(t, f, msg)
 		prepared, err := p.Prepare(ctx, pending)
@@ -373,7 +373,7 @@ func TestGroupBackgroundDispatchReviewRoutingFailureIsTopicLocal(t *testing.T) {
 func TestGroupBackgroundDispatchReviewUnreadyOrLeftOlderDoesNotDeadlockTopic(t *testing.T) {
 	ctx := context.Background()
 	f := newBackgroundFixture(t, "", true)
-	p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.4.0", false)
+	p, _ := backgroundPreparer(t, f, discussionProfile.ProviderID, provider.Pi, "1.5.2", false)
 	hasPending := func(deliveryID string) bool {
 		t.Helper()
 		page, err := f.db.ListPendingDeliveries(ctx, store.PendingOptions{Lane: "human"})

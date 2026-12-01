@@ -19,7 +19,7 @@ type memberToolAdapter struct {
 	toolNames     []string
 }
 
-// NewPiMemberToolAdapter selects the existing verified Pi 1.4.0 implementation.
+// NewPiMemberToolAdapter selects the verified Pi >= 1.5.2 implementation.
 // A blank configPath permits capability sampling only, never execution. Paths,
 // extension and config ancestors must remain trusted and stable for each run.
 func NewPiMemberToolAdapter(extensionPath, configPath string, toolNames []string) Adapter {
@@ -27,7 +27,7 @@ func NewPiMemberToolAdapter(extensionPath, configPath string, toolNames []string
 }
 
 // NewCodexAppServerMemberToolAdapter is experimental and explicitly opt-in for
-// verified Codex 0.166.0 text member tools in a restricted read-only native
+// verified Codex >= 0.172.0 text member tools in a restricted read-only native
 // profile. It does not alter the default registry, authorize file tasks, or
 // promise directory-read isolation or native resume.
 func NewCodexAppServerMemberToolAdapter(configPath string, toolNames []string) Adapter {
@@ -35,7 +35,7 @@ func NewCodexAppServerMemberToolAdapter(configPath string, toolNames []string) A
 }
 
 func (a memberToolAdapter) Capabilities(selected Provider) (AdapterCapabilities, error) {
-	if selected.Name != a.name || a.name == Codex && selected.Version != "0.166.0" {
+	if selected.Name != a.name || a.name == Codex && !SupportsCodexVersion(selected.Version) {
 		return AdapterCapabilities{}, errExecutorConfiguration
 	}
 	if err := ValidateExecutor(selected, 0); err != nil {

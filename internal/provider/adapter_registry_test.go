@@ -12,7 +12,7 @@ import (
 func adapterProvider(t *testing.T) Provider {
 	t.Helper()
 	path := executable(t, filepath.Join(t.TempDir(), "selected-cli"), "echo invoked > \"$0.invoked\"\n"+executionHeader+executionEmit(executionStart, executionAssistant("stop"), executionSettled))
-	return Provider{ID: "installation-id", Name: Pi, Path: path, Version: "1.4.0", Installation: Installed,
+	return Provider{ID: "installation-id", Name: Pi, Path: path, Version: "1.5.2", Installation: Installed,
 		Account: Authenticated, Connectivity: "connected", Capabilities: Capabilities{OneShot: true, Resume: true, Tools: true}}
 }
 
@@ -32,7 +32,7 @@ func TestAdapterRegistryDefaultContractsAndLegacyFlags(t *testing.T) {
 	p := adapterProvider(t)
 	r := DefaultAdapterRegistry()
 	for _, tc := range []struct{ id, name, version string }{
-		{PiOneShotAdapterID, Pi, "1.4.0"}, {CodexOneShotAdapterID, Codex, "0.162.1"}, {CodexOneShotAdapterID, Codex, "0.166.0"},
+		{PiOneShotAdapterID, Pi, "1.5.2"}, {CodexOneShotAdapterID, Codex, "0.172.0"}, {CodexOneShotAdapterID, Codex, "0.172.1"},
 	} {
 		t.Run(tc.name+tc.version, func(t *testing.T) {
 			p.Name, p.Version = tc.name, tc.version
@@ -104,7 +104,7 @@ func TestAdapterRegistryUnknownSelectionsAndNativeDefaultsStayClosed(t *testing.
 		}
 	}
 	for _, change := range []func(*Provider){
-		func(p *Provider) { p.Version = "1.4.1" }, func(p *Provider) { p.Version = "" },
+		func(p *Provider) { p.Version = "1.5.1" }, func(p *Provider) { p.Version = "" },
 		func(p *Provider) { p.Name = Codex }, func(p *Provider) { p.ID = "" },
 		func(p *Provider) { p.Installation = "" }, func(p *Provider) { p.Path = "relative" },
 	} {
@@ -127,7 +127,7 @@ func TestAdapterRegistryRequiresMatchingCapabilityEvidence(t *testing.T) {
 	for name, change := range map[string]func(*CapabilityEvidence){
 		"missing":                         func(e *CapabilityEvidence) { *e = CapabilityEvidence{} },
 		"path":                            func(e *CapabilityEvidence) { e.Path += ".other" },
-		"version":                         func(e *CapabilityEvidence) { e.Version = "0.166.0" },
+		"version":                         func(e *CapabilityEvidence) { e.Version = "0.172.0" },
 		"protocol":                        func(e *CapabilityEvidence) { e.Protocol = PiExtensionProtocol },
 		"identity":                        func(e *CapabilityEvidence) { e.ProviderID = "other" },
 		"name":                            func(e *CapabilityEvidence) { e.Name = Codex },

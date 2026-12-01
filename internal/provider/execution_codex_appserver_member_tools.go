@@ -179,6 +179,7 @@ func memberToolConfigOrigin(endpoint, token string) string {
 
 type codexAppServerMemberToolExecutor struct {
 	codexAppServerExecutor
+	cliVersion     string
 	configPath     string
 	configFile     os.FileInfo
 	digest         [32]byte
@@ -187,7 +188,7 @@ type codexAppServerMemberToolExecutor struct {
 }
 
 // NewCodexAppServerMemberToolExecutor is experimental and explicitly opt-in on
-// verified Codex 0.166.0. Its restricted read-only native profile accepts only
+// verified Codex >= 0.172.0. Its restricted read-only native profile accepts only
 // server-authorized text member tool evidence. Native patch/resource helpers may
 // remain registered; unexpected native items stay unknown. This is not a
 // directory-read sandbox or authorization for file tasks. Original CLI HOME
@@ -195,7 +196,7 @@ type codexAppServerMemberToolExecutor struct {
 // stable; no provider/model/auth/discovery probe is performed. Each Execute uses
 // a fresh native thread and random MCP name; resume is not supported.
 func NewCodexAppServerMemberToolExecutor(selected Provider, configPath string, toolNames []string, timeout time.Duration) (Executor, error) {
-	if selected.Name != Codex || selected.Version != "0.166.0" {
+	if selected.Name != Codex || !SupportsCodexVersion(selected.Version) {
 		return nil, errExecutorConfiguration
 	}
 	if err := ValidateExecutor(selected, timeout); err != nil {
@@ -214,11 +215,11 @@ func NewCodexAppServerMemberToolExecutor(selected Provider, configPath string, t
 		return nil, err
 	}
 	return codexAppServerMemberToolExecutor{codexAppServerExecutor: baseline.(codexAppServerExecutor),
-		configPath: configPath, configFile: config.file, digest: config.digest, names: names}, nil
+		cliVersion: selected.Version, configPath: configPath, configFile: config.file, digest: config.digest, names: names}, nil
 }
 
 // NewCodexAppServerSessionExecutor experimentally opts into bounded capture and
-// exact-thread cold resume on Codex 0.166.0. The caller must qualify the latest
+// exact-thread cold resume on Codex >= 0.172.0. The caller must qualify the latest
 // platform receipt and freeze current grants before supplying Resume. A reference
 // is not authorization. Nil Resume means fresh-and-capture; errors never fall back.
 // Each Execute retains the original HOME/auth and starts a new process. The
@@ -255,7 +256,7 @@ func (e codexAppServerMemberToolExecutor) Execute(ctx context.Context, request E
 			(options.Resume.Codex.Model != request.Model || options.Resume.Codex.CWD != request.CWD) {
 			return ExecutionReceipt{Outcome: OutcomeNotStarted, ExitCode: -1, Reason: "原生会话模型或目录不匹配，执行未启动"}
 		}
-		native = &codexAppServerSession{cliPath: e.path, toolsProfile: codexSessionToolsProfile(e.names), binding: bytes.Clone(options.Binding)}
+		native = &codexAppServerSession{cliPath: e.path, cliVersion: e.cliVersion, toolsProfile: codexSessionToolsProfile(e.names), binding: bytes.Clone(options.Binding)}
 		if options.Resume != nil {
 			native.resume = cloneNativeSessionReference(options.Resume).Codex
 		}

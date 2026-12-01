@@ -16,8 +16,8 @@ import (
 func TestProviderAdapterRouteProjectsTrustedSnapshotOnly(t *testing.T) {
 	root := t.TempDir()
 	calls := filepath.Join(root, "calls")
-	first := providerFixture(t, filepath.Join(root, "one"), provider.Pi, "1.4.0", "exit 1", calls)
-	second := providerFixture(t, filepath.Join(root, "two"), provider.Codex, "codex-cli 0.162.1", "exit 1", calls)
+	first := providerFixture(t, filepath.Join(root, "one"), provider.Pi, "1.5.2", "exit 1", calls)
+	second := providerFixture(t, filepath.Join(root, "two"), provider.Codex, "codex-cli 0.172.0", "exit 1", calls)
 	catalog := platform.DiscoverProviders(context.Background(), provider.Search{Explicit: []provider.Location{
 		{Name: provider.Pi, Path: first}, {Name: provider.Codex, Path: second},
 	}}, provider.Runner{Timeout: time.Second, OutputLimit: 4096})

@@ -110,7 +110,7 @@ exit 0`)
 			}
 			// A readable replacement may advertise the same supported version.
 			// It does not forward (entry) or verify (dependency) any digest.
-			v1 := `// Pi version 1.4.0; claimed digest support` + "\n"
+			v1 := `// Pi version 1.5.2; claimed digest support` + "\n"
 			if changed == "index.ts" {
 				v1 += `import { createClient } from "./bridge.mjs"; export default () => createClient(process.env.AGENT_WORKSPACE_MEMBER_TOOL_CONFIG);`
 			} else {
@@ -269,14 +269,13 @@ exec "$FIXTURE_CODEX_PROCESS" "$@"`)
 }
 
 func TestCodexNativeTextSessionProfileSupported(t *testing.T) {
-	selected := Provider{Name: Codex, Version: "0.166.0", Path: "/configured/codex"}
+	selected := Provider{Name: Codex, Version: "0.172.0", Path: "/configured/codex"}
 	if !CodexNativeTextSessionProfileSupported(selected, "explicit-model", "") {
 		t.Fatal("exact declared native text profile was rejected")
 	}
 	for _, invalid := range []struct{ name, version, path, model, thinking string }{
-		{Pi, "1.4.0", selected.Path, "explicit-model", ""},
-		{Codex, "0.162.1", selected.Path, "explicit-model", ""},
-		{Codex, "0.166.1", selected.Path, "explicit-model", ""},
+		{Pi, "1.5.2", selected.Path, "explicit-model", ""},
+		{Codex, "0.171.9", selected.Path, "explicit-model", ""},
 		{Codex, selected.Version, "relative", "explicit-model", ""},
 		{Codex, selected.Version, "/configured/../codex", "explicit-model", ""},
 		{Codex, selected.Version, selected.Path, "", ""},
@@ -301,7 +300,7 @@ func TestNativeSessionAdaptersExplicitFreshCaptureAndFrozenInput(t *testing.T) {
 			p := selected
 			selection := AdapterSelection{ID: PiMemberToolAdapterID, Protocol: PiExtensionProtocol}
 			if name == Codex {
-				p.Name, p.Version = Codex, "0.166.0"
+				p.Name, p.Version = Codex, "0.172.0"
 				selection = AdapterSelection{ID: CodexAppServerAdapterID, Protocol: CodexAppServerProtocol}
 			}
 			names := []string{"list_members", "read_channel", "send_message", "create_member", "search_history", "read_history"}
@@ -357,7 +356,7 @@ func TestNativeSessionAdaptersNeverFallbackOrAcceptFileProfile(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			selected := p
 			if name == Codex {
-				selected.Name, selected.Version = Codex, "0.166.0"
+				selected.Name, selected.Version = Codex, "0.172.0"
 			}
 			names := []string{"read_channel"}
 			ref := &NativeSessionReference{Version: NativeSessionReferenceVersion, Binding: []byte(`{"old":1}`)}

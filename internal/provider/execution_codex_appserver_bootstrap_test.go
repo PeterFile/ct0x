@@ -220,7 +220,7 @@ func TestCodexSessionBootstrapFailureSummary(t *testing.T) {
 
 func TestCodexSessionBootstrapWarningWaitsForHistory(t *testing.T) {
 	const config = `{"config":{"model_reasoning_effort":"max"},"origins":{},"layers":[{"name":{"type":"sessionFlags"},"version":"flags-v1","config":{}}]}`
-	const history = `{"thread":{"id":"synthetic-thread","source":"vscode","cliVersion":"0.166.0","ephemeral":false,
+	const history = `{"thread":{"id":"synthetic-thread","source":"vscode","cliVersion":"0.172.0","ephemeral":false,
 		"cwd":"/synthetic/workspace","modelProvider":"openai","status":{"type":"idle"},"turns":[{"id":"previous-turn","status":"completed",
 		"items":[{"id":"answer","type":"agentMessage","text":"synthetic old answer"}]}]}}`
 	anchor := newCodex166SourceProtocol(t)
@@ -234,7 +234,7 @@ func TestCodexSessionBootstrapWarningWaitsForHistory(t *testing.T) {
 			p := newCodex166SourceProtocol(t)
 			p.before, _ = readCodexAppServerConfig(json.RawMessage(config))
 			p.summary = func(codexAppServerConfigSnapshot) {}
-			p.session.resume = &CodexNativeSessionReference{NativeThreadID: "synthetic-thread", NativeTurnID: "previous-turn", HistorySHA256: prefix.digest(), HistoryTurns: 1, HistoryItems: 1, Provider: "openai", ReasoningEffort: "max"}
+			p.session.resume = &CodexNativeSessionReference{CLIVersion: "0.172.0", NativeThreadID: "synthetic-thread", NativeTurnID: "previous-turn", HistorySHA256: prefix.digest(), HistoryTurns: 1, HistoryItems: 1, Provider: "openai", ReasoningEffort: "max"}
 			p.member.server, p.member.origin, p.member.names = "issued-server", "http://127.0.0.1:1", []string{"read_channel"}
 			receive := func(raw string) { receiveCodex166SourceFrame(t, p, raw) }
 			receive(strings.Replace(codexFixtureScopedWarning, "session-native-thread", "synthetic-thread", 1))

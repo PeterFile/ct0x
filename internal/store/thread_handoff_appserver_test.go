@@ -40,7 +40,7 @@ func newAppServerHandoff(t *testing.T, mode string, observe func(*http.Request))
 	handoffOK(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 	f.endpoint = "http://" + listener.Addr().String() + "/api/v1/member-tools"
-	f.configure(t, "0.166.0", true) // The new eligible intake must not borrow the old resume profile.
+	f.configure(t, "0.172.0", true) // The new eligible intake must not borrow the old resume profile.
 	handler := f.handler
 	if observe != nil {
 		handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

@@ -5,7 +5,7 @@ import { provider } from "./test/members";
 
 const transport = vi.fn<typeof fetch>();
 const capabilityKeys = ["platform_tools", "native_resume", "permission_interaction", "cancel", "terminal_evidence", "steer"] as const;
-const currentProvider = { ...provider, version: "1.4.0" };
+const currentProvider = { ...provider, version: "1.5.2" };
 function adapter() {
   return {
     id: "pi_fixture", protocol: "pi_extension", enabled: false,
@@ -75,7 +75,7 @@ it.each(capabilityKeys)("validates the %s tri-state instead of accepting boolean
 });
 it.each([
   ["source", "account"], ["source", "handshake"], ["provider_id", "another-provider"],
-  ["name", "codex"], ["path", "/other/pi"], ["version", "1.4.1"], ["protocol", "one_shot"],
+  ["name", "codex"], ["path", "/other/pi"], ["version", "1.5.1"], ["protocol", "one_shot"],
   ["source", null], ["path", 1],
 ])("rejects unbound capability evidence %s=%s", async (key, invalid) => {
   const value = adapter();

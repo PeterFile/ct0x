@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"os"
@@ -67,8 +65,8 @@ func runWithSearch(ctx context.Context, args []string, output io.Writer, search 
 	if _, err := db.RecoverInFlight(ctx); err != nil {
 		return fmt.Errorf("恢复在途轮次失败：%w", err)
 	}
-	search.Explicit = append([]provider.Location{{Name: provider.Pi, Path: config.piPath}, {Name: provider.Codex, Path: config.codexPath}, {Name: provider.Agy, Path: config.agyPath}}, search.Explicit...)
-	catalog := platform.DiscoverProviders(ctx, search, provider.Runner{Timeout: 2 * time.Second, OutputLimit: 4096})
+	search.Explicit = append([]provider.Location{{Name: provider.Pi, Path: config.piPath}, {Name: provider.Codex, Path: config.codexPath}}, search.Explicit...)
+	catalog := platform.DiscoverProviders(ctx, search, provider.Runner{Timeout: 2 * time.Second, OutputLimit: 32768})
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("启动已取消：%w", err)
 	}
@@ -108,12 +106,9 @@ func runWithSearch(ctx context.Context, args []string, output io.Writer, search 
 		executionStatus = fmt.Sprintf("全新单轮执行已启用，最大并发 %d；目录授权与Task执行权限分开，只有获准目录Task及实际验证的完整文件工具适配器可读写和发布版本", config.executionMaxActive)
 	}
 	if memberTools != nil {
-		adapterStatus := "仅已验证 Pi 1.4.0 且显式指定模型时可用六项成员工具（含只读历史搜索与分段读取）；Codex 仅原生只读工具且无平台令牌"
+		adapterStatus := "仅已验证 Pi >= 1.5.2 且显式指定模型时可用六项成员工具（含只读历史搜索与分段读取）；Codex 仅原生只读工具且无平台令牌"
 		if config.enableCodexAppServer {
 			adapterStatus = "Pi 仍须受支持版本、可信扩展与显式模型；Codex 已显式选择实验性 AppServer 与同一成员工具的会话级 MCP，须版本能力受支持且指定模型；仅受限只读原生文本配置（无可写目录、审批 never），不保证禁用所有原生工具或隔离文件读取，不启用文件任务或 Artifact；能力报告不是账号或网络实测，也不授予工作许可"
-		}
-		if config.enableAgyACP {
-			adapterStatus += "；Agy 已显式选择实验性 ACP v1 与同一成员工具的会话级 MCP，运行于隔离沙箱、独立设置与严格 PreToolUse 工具白名单下，不支持原生恢复或运行中追加输入"
 		}
 		toolStatus = "平台工具已配置：" + adapterStatus + "；不授予 Coordinator、Assignment 或 RequestWork 权限"
 		if config.enableCoordinationRoles {
@@ -148,26 +143,16 @@ func runWithSearch(ctx context.Context, args []string, output io.Writer, search 
 		if config.enableInvestigationExecution {
 			routes = append(routes, httpapi.MemberInvestigationToolRoutes(memberTools.Tools())...)
 			if config.piFreshInvestigationWorkExtension != "" {
-				toolStatus += "；只读调查首轮仍限单收件人的真实本机用户原始消息与首次正式分派；已配置选定 Pi 1.4.0 的补充、委派与报告全新轮，须逐轮确认启动，不新增工作授权、不恢复会话或授予文件写入"
+				toolStatus += "；只读调查首轮仍限单收件人的真实本机用户原始消息与首次正式分派；已配置选定 Pi >= 1.5.2 的补充、委派与报告全新轮，须逐轮确认启动，不新增工作授权、不恢复会话或授予文件写入"
 				if config.enableInvestigationOwnerManagement {
 					toolStatus += "；绑定调查负责人可请求受限委派，调查补充和报告续轮可通知协调员整项交回；当前授权由平台核验"
 				}
 			} else {
-				toolStatus += "；只读调查仅支持选定 Pi 1.4.0、单收件人的真实本机用户原始消息与首次正式分派的角色；仅按策略读取指定资料，不授予续接或文件工具"
+				toolStatus += "；只读调查仅支持选定 Pi >= 1.5.2、单收件人的真实本机用户原始消息与首次正式分派的角色；仅按策略读取指定资料，不授予续接或文件工具"
 			}
 		}
-		if config.enableCodexAppServer || config.enableAgyACP {
-			var observeMCP func(httpapi.MemberMCPAuditEvent)
-			if config.enableAgyACP {
-				audit := log.New(output, "member_mcp_audit ", 0)
-				observeMCP = func(event httpapi.MemberMCPAuditEvent) {
-					wire, err := json.Marshal(event)
-					if err == nil {
-						audit.Print(string(wire))
-					}
-				}
-			}
-			routes = append(routes, httpapi.MemberMCPRoutes(memberTools.Tools(), observeMCP)...)
+		if config.enableCodexAppServer {
+			routes = append(routes, httpapi.MemberMCPRoutes(memberTools.Tools())...)
 		}
 	}
 	if config.enableCoordinationRoles {
@@ -195,10 +180,10 @@ func runWithSearch(ctx context.Context, args []string, output io.Writer, search 
 		executionStatus = strings.TrimPrefix(executionStatus, "全新")
 		sessionStatus = "已显式选择实验性原生文本会话续接；仅当同一作用域最新持久引用合格时续接，每轮重新发证，续接出错不回退重试；不续接目录任务或调查；不支持运行中追加，后续输入仍排队"
 		if config.piMemberToolsExtension != "" {
-			sessionStatus += "；Pi 1.4.0 须通过可信扩展校验并为该用途显式指定 thinking"
+			sessionStatus += "；Pi >= 1.5.2 须通过可信扩展校验并为该用途显式指定 thinking"
 		}
 		if config.enableCodexAppServer {
-			sessionStatus += "；Codex 0.166.0 AppServer 仅普通 chat_intake/v1 可续接，角色和 Task 执行仍为全新单轮"
+			sessionStatus += "；Codex >= 0.172.0 AppServer 仅普通 chat_intake/v1 可续接，角色和 Task 执行仍为全新单轮"
 		}
 	}
 	if config.groupBackgroundDispatchPreview != "" {

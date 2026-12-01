@@ -13,7 +13,7 @@ const NativeSessionReferenceVersion = 1
 const NativeSessionBindingLimit = 16 << 10
 
 const codexSessionAdapter = "codex-app-server-text-member/v1"
-const codexSessionProtocol = "codex-app-server/v2@0.166.0"
+const codexSessionProtocol = "codex-app-server/v2"
 const codexSessionHistoryTurnLimit = 256
 const codexSessionHistoryItemLimit = 4096
 
@@ -115,7 +115,7 @@ func validCodexNativeReference(ref *NativeSessionReference) bool {
 		return false
 	}
 	c := ref.Codex
-	return c.Adapter == codexSessionAdapter && c.Protocol == codexSessionProtocol && c.CLIVersion == "0.166.0" &&
+	return c.Adapter == codexSessionAdapter && c.Protocol == codexSessionProtocol && SupportsCodexVersion(c.CLIVersion) &&
 		nativeSessionPath(c.CLIPath) && nativeSessionPath(c.CWD) && nativeSessionPath(c.NativeHome) &&
 		codexAppServerIdentity(c.Provider) && codexAppServerIdentity(c.Model) &&
 		(c.ReasoningEffort == "" || codexAppServerIdentity(c.ReasoningEffort)) &&

@@ -27,7 +27,7 @@ func memberToolFiles(t *testing.T, body string) (Provider, string, string) {
 			t.Fatal(err)
 		}
 	}
-	return Provider{ID: "selected", Name: Pi, Path: path, Version: "1.4.0", Installation: Installed,
+	return Provider{ID: "selected", Name: Pi, Path: path, Version: "1.5.2", Installation: Installed,
 		Account: AccountUnknown, Connectivity: Unchecked, Capabilities: Capabilities{Tools: true, Resume: true},
 		Evidence: []Evidence{{Reason: "unchanged"}}}, extension, config
 }
@@ -83,7 +83,7 @@ func TestPiMemberToolsRejectsUnverifiedProvider(t *testing.T) {
 			path, timeout := selected.Path, time.Duration(0)
 			switch name {
 			case "codex":
-				selected.Name, selected.Version = Codex, "0.162.1"
+				selected.Name, selected.Version = Codex, "0.172.0"
 			case "unknown":
 				selected.Name = "other"
 			case "blank-id":
@@ -93,11 +93,11 @@ func TestPiMemberToolsRejectsUnverifiedProvider(t *testing.T) {
 			case "version-missing":
 				selected.Version = ""
 			case "version-prefix":
-				selected.Version = "v1.4.0"
+				selected.Version = "v1.5.2"
 			case "version-old":
 				selected.Version = "1.3.0"
 			case "version-new":
-				selected.Version = "1.4.1"
+				selected.Version = "1.5.1"
 			case "path-relative":
 				selected.Path = "pi"
 			case "path-nul":
@@ -302,9 +302,9 @@ func TestPiMemberToolsRoleProfilesValidationWithoutLaunch(t *testing.T) {
 			invalid, timeout := selected, time.Duration(0)
 			switch gate {
 			case "provider":
-				invalid.Name, invalid.Version = Codex, "0.162.1"
+				invalid.Name, invalid.Version = Codex, "0.172.0"
 			case "version":
-				invalid.Version = "1.4.1"
+				invalid.Version = "1.5.1"
 			case "timeout":
 				timeout = -time.Second
 			}

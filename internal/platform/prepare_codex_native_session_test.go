@@ -20,7 +20,7 @@ func codexNativeIntakePreparation(t *testing.T) (*rolePrepareFixture, scheduler.
 	t.Helper()
 	f := newRolePrepareFixture(t)
 	f.enableRuntime(t)
-	f.opts.Providers[1].Name, f.opts.Providers[1].Version = provider.Codex, "0.166.0"
+	f.opts.Providers[1].Name, f.opts.Providers[1].Version = provider.Codex, "0.172.0"
 	f.opts.PiMemberToolsExtension = ""
 	f.opts.EnableCodexAppServer, f.opts.EnableNativeSessionResume, f.opts.RoleThinking = true, true, "max"
 	f.runtimeOptions.ChatIntake = coordination.New(f.s)
@@ -104,7 +104,7 @@ func TestCodexNativeIntakeTypedAndUnknownRemainUnqualified(t *testing.T) {
 		t.Fatal("typed intake lost its fresh prompt or resources")
 	}
 	f.opts.EnableNativeSessionResume = true
-	f.opts.Providers[1].Version = "0.166.1"
+	f.opts.Providers[1].Version = "0.171.9"
 	p = f.preparer(t)
 	if _, err := p.Prepare(t.Context(), f.ordinary); !errors.Is(err, scheduler.ErrNotReady) ||
 		p.AdapterReports()[f.member.ProviderID].Capabilities != nil {

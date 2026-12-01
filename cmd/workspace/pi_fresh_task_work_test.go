@@ -62,7 +62,7 @@ func TestPiFreshTaskWorkFlagRequiresSeparateExplicitProfile(t *testing.T) {
 	if err := os.WriteFile(pi, nil, 0700); err != nil {
 		t.Fatal(err)
 	}
-	providers := []provider.Provider{{ID: "fixture", Name: provider.Pi, Version: "1.4.0", Installation: provider.Installed, Path: pi}}
+	providers := []provider.Provider{{ID: "fixture", Name: provider.Pi, Version: "1.5.2", Installation: provider.Installed, Path: pi}}
 	if launch, err := cfg.piFreshTaskWorkLaunch(db, engine, providers); err != nil || launch == nil || cfg.enablePiTaskDecisionProposals {
 		t.Fatalf("exact fresh pair plus ordinary entry rejected or not separate: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestPiFreshTaskWorkFlagRequiresSeparateExplicitProfile(t *testing.T) {
 		t.Fatal("startup without B Engine did not fail closed")
 	}
 	unsupported := slices.Clone(providers)
-	unsupported[0].Version = "1.4.1"
+	unsupported[0].Version = "1.5.1"
 	if launch, err := cfg.piFreshTaskWorkLaunch(db, engine, unsupported); err == nil || launch != nil {
 		t.Fatal("unsupported Pi version returned the opt-in profile")
 	}
@@ -129,11 +129,11 @@ func TestPiFreshTaskWorkExecutionRunnerIntakeProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fixture := newExecutionFixture(t, "1.4.0")
+	fixture := newExecutionFixture(t, "1.5.2")
 	catalog := platform.DiscoverProviders(ctx, provider.Search{Explicit: []provider.Location{{Name: provider.Pi, Path: fixture.path}}}, provider.Runner{})
 	providers, err := providerSnapshot(catalog)
 	ok(t, err)
-	if len(providers) != 1 || providers[0].Version != "1.4.0" {
+	if len(providers) != 1 || providers[0].Version != "1.5.2" {
 		t.Fatal("missing synthetic Pi metadata")
 	}
 	current := memberToolsEntry(t)

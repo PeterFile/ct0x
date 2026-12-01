@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"agentworkspace/internal/preflight"
 )
@@ -18,11 +19,6 @@ const acpOpenCodeRestrictedReason = "OpenCode 模型目录、私有依赖、配�
 
 func cloneACPConfig(c ACPConfig) ACPConfig {
 	c.ToolNames = append([]string(nil), c.ToolNames...)
-	if c.freshTaskWork != nil {
-		binding := *c.freshTaskWork
-		binding.Operations = slices.Clone(binding.Operations)
-		c.freshTaskWork = &binding
-	}
 	if c.GeminiContext != nil {
 		manifest := *c.GeminiContext
 		manifest.Files = append([]ACPGeminiContextFile(nil), manifest.Files...)
@@ -36,71 +32,33 @@ func cloneACPConfig(c ACPConfig) ACPConfig {
 }
 
 func acpMemberToolProfile(c ACPConfig) ([]string, error) {
-	if binding := c.freshTaskWork; binding != nil {
-		if c.VendorProfile != ACPAgy15 || !slices.Equal(binding.Operations, PiFreshTaskWorkToolNames()) ||
-			!slices.Equal(c.ToolNames, binding.Operations) || c.MemberToolConfigPath != binding.ConfigPath ||
-			!executionID.MatchString(binding.RunID) {
-			return nil, ErrAdapterConfiguration
-		}
-		return slices.Clone(c.ToolNames), nil
-	}
-	if c.VendorProfile == ACPAgy15 && validPiProjectExperienceToolNames(c.ToolNames) {
-		return slices.Clone(c.ToolNames), nil
-	}
 	return memberToolProfile(c.ToolNames)
 }
 
 func readACPMemberToolConfig(ctx context.Context, c ACPConfig) (memberToolConfig, error) {
-	if binding := c.freshTaskWork; binding != nil {
-		config, err := readMemberToolConfigContext(ctx, c.MemberToolConfigPath)
-		if err != nil {
-			return memberToolConfig{}, err
-		}
-		if config.digest != binding.ConfigSHA256 || config.digest != FreshTaskWorkConfigSHA256(config.endpoint, config.token) {
-			return memberToolConfig{}, errPiMemberToolConfiguration
-		}
-		return config, nil
-	}
-	if c.VendorProfile != ACPAgy15 || !slices.Contains(c.ToolNames, LookupProjectExperiencesTool) {
-		return readMemberToolConfigContext(ctx, c.MemberToolConfigPath)
-	}
-	config, err := readMemberToolConfigModeContext(ctx, c.MemberToolConfigPath, false, false, true)
-	if err != nil {
-		return memberToolConfig{}, err
-	}
-	if !slices.Equal(config.projectExperienceTools, c.ToolNames) {
-		return memberToolConfig{}, errPiMemberToolConfiguration
-	}
-	return config, nil
+	return readMemberToolConfigContext(ctx, c.MemberToolConfigPath)
+}
+
+func acpValidModel(model string) bool {
+	return model != "" && len(model) <= 256 && !strings.HasPrefix(model, "-") &&
+		!strings.ContainsAny(model, "\x00\r\n\t ") && utf8.ValidString(model)
 }
 
 func validateACPConfig(c ACPConfig) error {
-	if !filepath.IsAbs(c.AgentPath) || strings.ContainsRune(c.AgentPath, 0) {
+	if !filepath.IsAbs(c.AgentPath) || strings.ContainsRune(c.AgentPath, 0) || !acpValidModel(c.Model) {
 		return ErrAdapterConfiguration
 	}
-	if c.VendorProfile == ACPAgy15 {
-		if !acpAgySupportedVersion(c.Version) || c.OpenCode != nil || c.GeminiContext != nil {
+	switch c.VendorProfile {
+	case ACPGemini068:
+		if c.Version != "0.68.0" || c.OpenCode != nil {
 			return ErrAdapterConfiguration
 		}
-		if c.Model != "" && !acpValidModel(c.Model) {
+	case ACPOpenCode119:
+		if c.Version != "1.19.6" || c.Model != "opencode/big-pickle" || c.GeminiContext != nil {
 			return ErrAdapterConfiguration
 		}
-	} else {
-		if !acpValidModel(c.Model) {
-			return ErrAdapterConfiguration
-		}
-		switch c.VendorProfile {
-		case ACPGemini068:
-			if c.Version != "0.68.0" || c.OpenCode != nil {
-				return ErrAdapterConfiguration
-			}
-		case ACPOpenCode119:
-			if c.Version != "1.19.6" || c.Model != "opencode/big-pickle" || c.GeminiContext != nil {
-				return ErrAdapterConfiguration
-			}
-		default:
-			return ErrAdapterConfiguration
-		}
+	default:
+		return ErrAdapterConfiguration
 	}
 	info, err := os.Stat(c.AgentPath)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
@@ -220,16 +178,6 @@ func (e acpExecutor) prepareProfile(ctx context.Context, request ExecuteRequest,
 			}) && preflight.Check(ctx, "opencode_verify_sources", func() bool {
 				return acpOpenCodeSources(ctx, env)
 			})
-		}
-		prepared.seal = acpSeal(e.config, request.CWD, prepared)
-		if prepared.seal == nil {
-			return acpLaunch{}, "ACP 执行来源无法封存，执行未启动"
-		}
-		return prepared, ""
-	case ACPAgy15:
-		prepared, reason := acpAgyLaunch(e.config, dir, server, member, env)
-		if reason != "" {
-			return acpLaunch{}, reason
 		}
 		prepared.seal = acpSeal(e.config, request.CWD, prepared)
 		if prepared.seal == nil {

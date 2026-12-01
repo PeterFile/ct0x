@@ -73,7 +73,7 @@ func testFreshTaskWorkB29NativeWire(t *testing.T, modes ...string) {
 			roleOK(t, os.Mkdir(private, 0700))
 			roleOK(t, os.WriteFile(cli, nil, 0700))
 			roleOK(t, os.WriteFile(ordinary, nil, 0600))
-			selected := provider.Provider{ID: f.worker.ProviderID, Name: provider.Pi, Path: cli, Installation: provider.Installed, Version: "1.4.0"}
+			selected := provider.Provider{ID: f.worker.ProviderID, Name: provider.Pi, Path: cli, Installation: provider.Installed, Version: "1.5.2"}
 			opts := platform.PrepareOptions{Providers: []provider.Provider{selected}, PrivateWorkspaceRoot: private,
 				MemberTools: f.runtime, PiMemberToolsExtension: ordinary}
 			off, err := platform.NewPreparer(f.db, opts)

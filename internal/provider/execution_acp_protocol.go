@@ -37,7 +37,6 @@ type acpProtocol struct {
 	summary                                                    func(string, map[string]any)
 	awaiting                                                   int
 	promptID                                                   int
-	agyCurrentModel                                            string
 	damaged, external, interrupted, promptSent, promptReturned bool
 	selectionConfirmed                                         bool
 	effort                                                     string
@@ -111,19 +110,14 @@ func (p *acpProtocol) receive(m acpMessage) {
 			p.fail()
 			return
 		}
-		if p.config.VendorProfile != ACPAgy15 && (!mcpOK || string(mcp["http"]) != "true") {
+		if !mcpOK || string(mcp["http"]) != "true" {
 			p.fail()
 			return
 		}
 		info, infoOK := acpObject(fields["agentInfo"])
 		name, nameOK := acpString(info, "name")
 		version, versionOK := acpString(info, "version")
-		if p.config.VendorProfile == ACPAgy15 {
-			if !infoOK || !nameOK || name != "Antigravity ACP Server" || !versionOK || !acpAgySupportedVersion(version) || version != p.config.Version {
-				p.fail()
-				return
-			}
-		} else if !infoOK || !nameOK || !acpReference(name) || !versionOK || version != p.config.Version {
+		if !infoOK || !nameOK || !acpReference(name) || !versionOK || version != p.config.Version {
 			p.fail()
 			return
 		}
@@ -170,24 +164,11 @@ func (p *acpProtocol) receive(m acpMessage) {
 		if p.promptID == 0 {
 			p.promptID = 3
 		}
-		if p.config.VendorProfile == ACPAgy15 && p.agyCurrentModel != p.config.Model {
-			p.promptID = 4
-			p.next(3, "session/set_model", map[string]any{"sessionId": session, "modelId": p.config.Model})
-			return
-		}
 		p.sendPrompt(p.promptID)
-	case 3, 4:
+	case 3:
 		promptID := p.promptID
 		if promptID == 0 {
 			promptID = 3
-		}
-		if p.config.VendorProfile == ACPAgy15 && awaiting == 3 && promptID == 4 {
-			if !p.selectionConfirmed || p.promptSent || p.receipt.NativeSessionID == "" || p.damaged || p.ctx.Err() != nil {
-				p.fail()
-				return
-			}
-			p.sendPrompt(4)
-			return
 		}
 		if awaiting != promptID {
 			p.fail()
@@ -235,9 +216,6 @@ func (p *acpProtocol) sendPrompt(id int) {
 }
 
 func (p *acpProtocol) selection(fields map[string]json.RawMessage, update bool) bool {
-	if p.config.VendorProfile == ACPAgy15 {
-		return p.selectionAgy(fields, update)
-	}
 	// OpenCode can silently fall back to another model/agent. Its profile needs
 	// both actual selections, never a model name guessed from display titles.
 	if p.config.VendorProfile == ACPOpenCode119 {
@@ -330,79 +308,6 @@ func (p *acpProtocol) selection(fields map[string]json.RawMessage, update bool) 
 	return !update
 }
 
-func (p *acpProtocol) selectionAgy(fields map[string]json.RawMessage, update bool) bool {
-	sealed := p.launch.seal != nil
-	if !update {
-		if sealed || fields["modes"] != nil && string(fields["modes"]) != "null" {
-			modes, ok := acpObject(fields["modes"])
-			mode, valid := acpString(modes, "currentModeId")
-			if !ok || !valid || mode != "default" {
-				return false
-			}
-		}
-		models, modelOK := acpObject(fields["models"])
-		selected, selectedOK := acpString(models, "currentModelId")
-		if !modelOK || !selectedOK || !acpReference(selected) {
-			return false
-		}
-		p.agyCurrentModel = selected
-		if rawAvail := models["availableModels"]; len(rawAvail) != 0 && string(rawAvail) != "null" {
-			var available []map[string]json.RawMessage
-			if json.Unmarshal(rawAvail, &available) != nil {
-				return false
-			}
-			listed := false
-			for _, item := range available {
-				if id, ok := acpString(item, "modelId"); ok && id == p.config.Model {
-					listed = true
-					break
-				}
-			}
-			if !listed {
-				return false
-			}
-		}
-	}
-	if raw := fields["configOptions"]; len(raw) != 0 && string(raw) != "null" {
-		var options []map[string]json.RawMessage
-		if json.Unmarshal(raw, &options) != nil || len(options) > 64 {
-			return false
-		}
-		for _, option := range options {
-			id, idOK := acpString(option, "id")
-			value, valOK := acpString(option, "currentValue")
-			if !idOK || !valOK {
-				return false
-			}
-			switch id {
-			case "model":
-				if !acpReference(value) {
-					return false
-				}
-				if update && value != p.config.Model && !strings.HasPrefix(p.config.Model, value+"-") {
-					return false
-				}
-			case "thought_level":
-				if !acpReference(value) {
-					return false
-				}
-			case "mode":
-				if value != "default" {
-					return false
-				}
-			default:
-				if sealed {
-					return false
-				}
-			}
-		}
-		if update {
-			return len(options) > 0
-		}
-	}
-	return !update
-}
-
 func (p *acpProtocol) update(raw json.RawMessage) {
 	fields, ok := acpObject(raw)
 	session, valid := acpString(fields, "sessionId")
@@ -424,11 +329,6 @@ func (p *acpProtocol) update(raw json.RawMessage) {
 		if !ok || typ != "text" || !valid || len(text) > acpAnswerLimit-p.answer.Len() {
 			p.fail()
 			return
-		}
-		// AGY uses one fresh session with one active prompt. Its first matching
-		// response chunk proves receipt before the terminal, without publishing text.
-		if p.config.VendorProfile == ACPAgy15 && p.launch.seal != nil && p.ctx.Err() == nil && strings.TrimSpace(text) != "" {
-			p.acceptPrompt()
 		}
 		p.answer.WriteString(text)
 	case "tool_call", "tool_call_update":
@@ -460,21 +360,6 @@ func (p *acpProtocol) update(raw json.RawMessage) {
 }
 
 func (p *acpProtocol) exactTool(fields map[string]json.RawMessage) (string, bool) {
-	if p.config.VendorProfile == ACPAgy15 {
-		if p.launch.seal == nil || !p.launch.seal.valid(p.config, p.request.CWD, p.launch) || acpToolNativeFields(fields) {
-			return "", false
-		}
-		for _, key := range []string{"name", "title"} {
-			if value, ok := acpString(fields, key); ok {
-				for _, tool := range p.config.ToolNames {
-					if value == "mcp_"+p.launch.server+"_"+tool {
-						return tool, true
-					}
-				}
-			}
-		}
-		return "", false
-	}
 	if p.config.VendorProfile != ACPGemini068 {
 		return "", false
 	}
@@ -502,7 +387,7 @@ func (p *acpProtocol) tool(fields map[string]json.RawMessage, initial bool) {
 	if raw := fields["status"]; raw != nil && string(raw) != "null" {
 		status, valid := acpString(fields, "status")
 		if !valid || !slices.Contains([]string{"pending", "in_progress", "completed", "failed"}, status) ||
-			p.config.VendorProfile != ACPAgy15 && previous.status == "in_progress" && status == "pending" {
+			previous.status == "in_progress" && status == "pending" {
 			p.fail()
 			return
 		}
