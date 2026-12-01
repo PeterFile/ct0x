@@ -3,7 +3,7 @@ name: Periodic Full
 on:
   schedule:
     # UTC; edit this line to change the interval.
-    - cron: '17 */6 * * *'
+    - cron: '17 19 * * *'
   workflow_dispatch:
 
 permissions:

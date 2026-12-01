@@ -1,6 +1,6 @@
 # 周期 Full CI
 
-合并后的完整检查由 `.github/workflows/periodic-full.yml` 执行，默认每六小时一次（UTC `17 */6 * * *`）。本切片仅关闭 `ci.yml` 的 master push 触发，保留基线普通 PR 的 targeted Go/cmd/Web/bridge、仅文档输出及 `ci:full` 完整预检（含 draft、有效 refresh/base-edit）；`ci-full.yml` 不变。普通 PR 的后续默认策略由 #271 独立处理，本实现不依赖 Merge gate，也不修改仓库设置。
+合并后的完整检查由 `.github/workflows/periodic-full.yml` 执行，默认每日 UTC 低峰一次（UTC `17 19 * * *`，北京时间 03:17）。本切片仅关闭 `ci.yml` 的 master push 触发，保留基线普通 PR 的 targeted Go/cmd/Web/bridge、仅文档输出及 `ci:full` 完整预检（含 draft、有效 refresh/base-edit）；`ci-full.yml` 不变。普通 PR 的后续默认策略由 #271 独立处理，本实现不依赖 Merge gate，也不修改仓库设置。
 
 ## 调整周期、跳过和回滚
 

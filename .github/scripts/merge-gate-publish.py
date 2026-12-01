@@ -32,6 +32,36 @@ MAX_ARTIFACT = 16 * 1024 * 1024
 MAX_COMMAND_OUTPUT = 65536
 MAX_POLICY_CACHE_ENTRIES = 256
 MAX_POLICY_CACHE_BYTES = 4 * 1024 * 1024
+READ_RETRY_DELAYS = (0.5, 1.0, 2.0)
+TRANSIENT_HTTP_STATUSES = {502, 503, 504}
+TRANSIENT_NETWORK_RE = re.compile(
+    r"(?i)(?:\beof\b|unexpected eof|connection reset|broken pipe|connection refused|"
+    r"tls handshake timeout|remote error: tls|\btls:|ssl_error_syscall|\bssl:|"
+    r"i/o timeout|timeout awaiting response headers|client\.timeout|context deadline exceeded|"
+    r"use of closed network connection|http2: client connection lost|http2: server sent goaway|"
+    r"stream error:|net/http:)"
+)
+AUTH_OR_CLIENT_RE = re.compile(
+    r"(?i)(?:bad credentials|authentication|gh auth login|unauthorized|forbidden|permission denied|not found|resource not accessible)"
+)
+HTTP_STATUS_RE = re.compile(r"(?i)\bHTTP\s+(\d{3})\b")
+
+
+def is_transient_read_error(error):
+    if not isinstance(error, subprocess.CalledProcessError):
+        return False
+    stderr = error.stderr.decode("utf-8", errors="replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+    stdout = error.stdout.decode("utf-8", errors="replace") if isinstance(error.stdout, bytes) else (error.stdout or "")
+    text = stderr + "\n" + stdout
+    status_matches = HTTP_STATUS_RE.findall(text)
+    if status_matches:
+        codes = {int(code) for code in status_matches}
+        if any(400 <= code < 500 for code in codes):
+            return False
+        return bool(codes & TRANSIENT_HTTP_STATUSES)
+    if AUTH_OR_CLIENT_RE.search(text):
+        return False
+    return bool(TRANSIENT_NETWORK_RE.search(text))
 
 
 class PolicyChange(ValueError):
@@ -76,14 +106,25 @@ def sha(value):
 
 class GitHub:
     def request(self, method, endpoint, data=None, binary=False):
+        check(method in ("GET", "POST", "PATCH", "PUT", "DELETE"), "API 方法非法")
         check(isinstance(endpoint, str) and not endpoint.startswith(("/", "http")) and ".." not in endpoint.split("?", 1)[0].split("/"), "API 路径非法")
         argv = ["gh", "api", "--hostname", "github.com", "--method", method,
                 "-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28",
                 "repos/" + REPO + "/" + endpoint]
         if data is not None:
             argv += ["--input", "-"]
-        result = subprocess.run(argv, input=json.dumps(data).encode() if data is not None else None,
-                                capture_output=True, check=True)
+        payload = json.dumps(data).encode() if data is not None else None
+        retryable = method == "GET" and data is None
+        delays = READ_RETRY_DELAYS if retryable else ()
+        for attempt in range(len(delays) + 1):
+            try:
+                result = subprocess.run(argv, input=payload, capture_output=True, check=True)
+                break
+            except subprocess.CalledProcessError as error:
+                if retryable and attempt < len(delays) and is_transient_read_error(error):
+                    time.sleep(delays[attempt])
+                    continue
+                raise
         if method == "POST" and endpoint == "actions/workflows/merge-gate.yml/dispatches" and result.stdout == b"":
             return None  # This endpoint returns HTTP 204, unlike GET/Checks mutations.
         return result.stdout if binary else gate.verifier.decode(result.stdout.decode())
