@@ -118,6 +118,14 @@ func requiresExplicitToolGrant(tool domain.ToolName) bool {
 }
 
 func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName, write bool) (access, error) {
+	a, err := boundMemberAccess(r, id, tool)
+	if err != nil {
+		return a, err
+	}
+	return currentMemberAccess(r, a, tool, write)
+}
+
+func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName) (access, error) {
 	a, err := boundAccess(r, id)
 	if err != nil {
 		return a, err
@@ -135,7 +143,13 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 		((len(a.member.Tools) > 0 || requiresExplicitToolGrant(tool)) && !slices.Contains(a.member.Tools, tool)) {
 		return a, domain.Forbidden
 	}
+	return a, nil
+}
+
+func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write bool) (access, error) {
+	t := a.turn
 	if a.wakeup.TaskID != "" {
+		var err error
 		a.task, err = r.Task(t.Scope, a.wakeup.TaskID)
 		if err != nil {
 			return a, err
@@ -164,7 +178,7 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 			if err != nil {
 				return a, err
 			}
-			if a.attempt.ID != id.AttemptID || a.attempt.TaskRevision != a.task.Revision || a.attempt.AssignmentID != a.task.Assignment.ID {
+			if a.attempt.ID != a.wakeup.AttemptID || a.attempt.TaskRevision != a.task.Revision || a.attempt.AssignmentID != a.task.Assignment.ID {
 				return a, domain.PreconditionFailed
 			}
 		}

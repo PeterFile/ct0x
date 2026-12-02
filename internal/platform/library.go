@@ -164,10 +164,15 @@ func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionI
 	release := s.guardFiles("idempotency:" + request.Operation + "\x00" + string(request.ActorID) + "\x00" + string(request.ScopeID) + "\x00" + request.Key)
 	defer release()
 	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
-		if _, err := memberAccess(r, id, call.Name, true); err != nil {
+		a, err := boundMemberAccess(r, id, call.Name)
+		if err != nil {
 			return nil, err
 		}
-		return r.Idempotency(request)
+		if prior, err := r.Idempotency(request); err != nil || prior != nil {
+			return prior, err
+		}
+		_, err = currentMemberAccess(r, a, call.Name, true)
+		return nil, err
 	})
 	if err != nil {
 		return record, err
