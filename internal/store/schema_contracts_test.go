@@ -564,6 +564,7 @@ func TestRepositoryHotLookupsUseScopedIndexes(t *testing.T) {
 		{`SELECT id FROM messages WHERE project_id='p' AND channel_id='c' AND sequence<100 ORDER BY sequence DESC LIMIT 50`, "idx_messages_channel_seq"},
 		{`SELECT id FROM tasks WHERE project_id='p' AND channel_id='c' ORDER BY created_at DESC,id DESC LIMIT 50`, "idx_tasks_scope_created"},
 		{`SELECT task_id FROM attempts WHERE turn_id='turn'`, "idx_attempts_turn"},
+		{wakeupSelect + ` WHERE project_id='p' AND channel_id='c' AND attempt_id='a' AND state='pending'`, "idx_wakeups_pending_attempt"},
 		{`SELECT message_id FROM channel_dispatch_intents WHERE state='pending' ORDER BY sequence LIMIT 50`, "idx_channel_dispatch_sequence_pending"},
 	} {
 		var detail string

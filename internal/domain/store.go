@@ -176,6 +176,7 @@ type Reader interface {
 	InvestigationSourceBlocked(Scope, ID, Message) (bool, error)
 	WakeupQueue(n int, after Wakeup, providerIDs ...string) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
+	PendingAttemptWakeup(Attempt) (Wakeup, error)
 	Sessions(Scope, PageQuery) (Page[Session], error)
 	Session(Scope, ID) (Session, error)
 	MemberSession(Scope, ID) (Session, error)

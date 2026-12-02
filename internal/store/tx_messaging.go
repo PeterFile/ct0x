@@ -192,6 +192,9 @@ func (r repository) AcceptDelivery(id domain.ID, at time.Time) error {
 const wakeupSelect = `SELECT id,project_id,channel_id,thread_id,delivery_id,member_id,COALESCE(task_id,''),
 	COALESCE(assignment_id,''),COALESCE(attempt_id,''),use_worktree,worktree_base_commit,reason,state,created_at,updated_at FROM wakeups`
 
+const pendingAttemptWakeupIndex = `CREATE INDEX IF NOT EXISTS idx_wakeups_pending_attempt
+	ON wakeups(project_id,channel_id,attempt_id) WHERE state='pending' AND attempt_id IS NOT NULL`
+
 func scanWakeup(s scanner) (w domain.Wakeup, err error) {
 	err = s.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.ThreadID, &w.DeliveryID, &w.MemberID, &w.TaskID, &w.AssignmentID, &w.AttemptID,
 		&w.UseWorktree, &w.BaseCommit, &w.Reason, &w.State, when(&w.CreatedAt), when(&w.UpdatedAt))
@@ -200,6 +203,11 @@ func scanWakeup(s scanner) (w domain.Wakeup, err error) {
 
 func (r repository) Wakeup(id domain.ID) (domain.Wakeup, error) {
 	return readOne(r, scanWakeup, wakeupSelect+` WHERE id=?`, id)
+}
+
+func (r repository) PendingAttemptWakeup(a domain.Attempt) (domain.Wakeup, error) {
+	return readOne(r, scanWakeup, wakeupSelect+` WHERE project_id=? AND channel_id=? AND attempt_id=? AND state='pending'`,
+		a.ProjectID, a.ChannelID, a.ID)
 }
 
 func (r repository) SaveWakeup(w domain.Wakeup) error {

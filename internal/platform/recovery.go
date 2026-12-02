@@ -159,17 +159,35 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		if err != nil {
 			return a, err
 		}
-		if a.State == domain.RunCancelRequested {
+		if a.State == domain.RunCancelRequested && t.ID != "" {
 			return a, nil
 		}
 		if !scheduler.Active(a.State) || a.State == domain.RunUnknown {
 			return a, domain.PreconditionFailed
 		}
 		at := now()
-		a.State, a.CancelRequestedAt, a.UpdatedAt = domain.RunCancelRequested, &at, at
 		if t.ID == "" {
-			return a, tx.SaveAttempt(a)
+			if a.State != domain.RunStarting && a.State != domain.RunCancelRequested {
+				return a, domain.PreconditionFailed
+			}
+			w, err := tx.PendingAttemptWakeup(a)
+			if err != nil {
+				return a, err
+			}
+			if a.CancelRequestedAt == nil {
+				a.CancelRequestedAt = &at
+			}
+			a.State, a.UpdatedAt = domain.RunAborted, at
+			if err := tx.SaveAttempt(a); err != nil {
+				return a, err
+			}
+			if err := suppressWake(tx, w); err != nil {
+				return a, err
+			}
+			emit(events, domain.EventTask, w.Scope, a.TaskID)
+			return a, nil
 		}
+		a.State, a.CancelRequestedAt, a.UpdatedAt = domain.RunCancelRequested, &at, at
 		t.State, t.CancelRequestedAt, t.UpdatedAt = a.State, &at, at
 		if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
 			return a, err
