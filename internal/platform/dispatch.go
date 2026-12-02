@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
@@ -40,6 +41,10 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 		if err != nil {
 			return err
 		}
+		owner, err := dispatchOwner(tx, intent.Scope)
+		if err != nil {
+			return err
+		}
 
 		memberID := domain.ID("")
 		count := 0
@@ -55,7 +60,7 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 					!readyProvider(s.providerStatus(member.ProviderID)) {
 					continue
 				}
-				if memberID == "" || member.ID == p.CoordinatorMemberID {
+				if memberID == "" || member.ID == owner || (memberID != owner && member.ID == p.CoordinatorMemberID) {
 					memberID = member.ID
 				}
 			}
@@ -70,7 +75,7 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 			var in domain.MemberInput
 			kind := domain.PresetJoin
 			if p.ID == "" || (p.Enabled && p.AllowZeroMemberPreset) {
-				profile, err := s.dispatchProfile(tx, p.PreferredProfileID)
+				profile, err := s.dispatchProfile(tx, p.PreferredProfileID, m.Content)
 				if err != nil {
 					return err
 				}
@@ -107,7 +112,37 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 	})
 }
 
-func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID) (domain.AgentProfile, error) {
+func dispatchOwner(tx domain.Reader, scope domain.Scope) (domain.ID, error) {
+	thread, err := tx.Thread(scope, scope.ThreadID)
+	if err != nil || thread.TopicKey == "channel" {
+		return "", err
+	}
+	tasks, err := tx.ThreadTasks(scope)
+	if err != nil {
+		return "", err
+	}
+	var owner domain.ID
+	for _, task := range tasks {
+		if task.ThreadID != scope.ThreadID || task.AssigneeMemberID == "" ||
+			(task.Status != domain.TaskOpen && task.Status != domain.TaskSubmitted) {
+			continue
+		}
+		detail, err := tx.Task(scope, task.ID)
+		if err != nil {
+			return "", err
+		}
+		if detail.Mandate == nil || detail.Assignment == nil || detail.Assignment.MandateID != detail.Mandate.ID {
+			continue
+		}
+		if owner != "" && owner != detail.Assignment.MemberID {
+			return "", nil
+		}
+		owner = detail.Assignment.MemberID
+	}
+	return owner, nil
+}
+
+func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID, content string) (domain.AgentProfile, error) {
 	usable := func(p domain.AgentProfile) bool {
 		return p.ArchivedAt == nil && len(p.PermissionRequirements) == 0 && readyProvider(s.providerStatus(p.ProviderID))
 	}
@@ -120,18 +155,26 @@ func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID) (domain
 			return profile, err
 		}
 	}
+	text := coordination.TopicText(content)
+	var fallback domain.AgentProfile
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := tx.Profiles(q)
 		if err != nil {
 			return domain.AgentProfile{}, err
 		}
 		for _, profile := range page.Items {
-			if usable(profile) {
+			if !usable(profile) {
+				continue
+			}
+			if coordination.MatchesTopic(text, profile.Role) || coordination.MatchesTopic(text, profile.Name) {
 				return profile, nil
+			}
+			if fallback.ID == "" {
+				fallback = profile
 			}
 		}
 		if page.NextCursor == "" {
-			return domain.AgentProfile{}, nil
+			return fallback, nil
 		}
 		q.Before = page.NextCursor
 	}

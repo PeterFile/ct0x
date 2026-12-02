@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type Intent int
@@ -18,8 +19,52 @@ const (
 
 var issuePattern = regexp.MustCompile(`(?i)\b[A-Z][A-Z0-9]{1,20}-[0-9]+\b|#[0-9]+`)
 
-func Issue(text string) string {
-	return strings.ToUpper(issuePattern.FindString(text))
+func Issue(text string) (string, bool) {
+	var issue string
+	for _, match := range issuePattern.FindAllString(unquoted(text), -1) {
+		match = strings.ToUpper(match)
+		if issue != "" && match != issue {
+			return "", true
+		}
+		issue = match
+	}
+	return issue, false
+}
+
+func TopicText(text string) string {
+	return topicTokens(unquoted(text))
+}
+
+func MatchesTopic(text, label string) bool {
+	label = topicTokens(label)
+	return utf8.RuneCountInString(strings.ReplaceAll(label, " ", "")) >= 3 && strings.Contains(text, label)
+}
+
+func topicTokens(text string) string {
+	var result strings.Builder
+	word := false
+	for _, r := range text {
+		if r >= '！' && r <= '～' {
+			r -= 0xfee0
+		}
+		r = unicode.ToLower(r)
+		switch {
+		case unicode.Is(unicode.Han, r):
+			result.WriteByte(' ')
+			result.WriteRune(r)
+			word = false
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			if !word {
+				result.WriteByte(' ')
+			}
+			result.WriteRune(r)
+			word = true
+		default:
+			word = false
+		}
+	}
+	result.WriteByte(' ')
+	return result.String()
 }
 
 func ExplicitTopic(text string) string {

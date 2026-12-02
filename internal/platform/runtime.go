@@ -80,7 +80,6 @@ func (s *Service) schedule(ctx context.Context) {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	var routeAfter int64
-	var wakeAfter domain.Wakeup
 	for {
 		select {
 		case <-ctx.Done():
@@ -100,16 +99,23 @@ func (s *Service) schedule(ctx context.Context) {
 				routeAfter = 0
 			}
 		}
-		queue, err := view(ctx, s, func(tx domain.Reader) ([]domain.Wakeup, error) { return tx.WakeupQueue(batch, wakeAfter) })
+		s.scheduleWakeups(ctx, batch)
+	}
+}
+
+func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
+	var after domain.Wakeup
+	for ctx.Err() == nil {
+		queue, err := view(ctx, s, func(tx domain.Reader) ([]domain.Wakeup, error) { return tx.WakeupQueue(batch, after) })
 		if err != nil {
-			continue
+			return
 		}
 		for _, w := range queue {
+			after = w
 			job, err := s.claim(ctx, w.ID)
 			if errors.Is(err, domain.Unavailable) {
-				break
+				return
 			}
-			wakeAfter = w
 			if err != nil {
 				if !errors.Is(err, domain.Conflict) && ctx.Err() == nil {
 					slog.Warn("执行认领失败", "wakeup_id", w.ID, "error", err)
@@ -120,8 +126,8 @@ func (s *Service) schedule(ctx context.Context) {
 				s.wg.Go(func() { s.execute(ctx, job) })
 			}
 		}
-		if len(queue) == 0 || (len(queue) < batch && queue[len(queue)-1].ID == wakeAfter.ID) {
-			wakeAfter = domain.Wakeup{}
+		if len(queue) < batch {
+			return
 		}
 	}
 }

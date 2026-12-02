@@ -4,64 +4,10 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
-
-func topicForMessage(tx domain.Transaction, scope domain.Scope, in domain.MessageInput, previous domain.Message) (domain.Scope, error) {
-	if scope.ThreadID != "" || in.ThreadID != "" {
-		return threadScope(tx, scope, in.ThreadID)
-	}
-	title := coordination.ExplicitTopic(strings.TrimSpace(in.Content))
-	issue := coordination.Issue(in.Content)
-	if title != "" || issue != "" {
-		key := title
-		if issue != "" {
-			key = issue
-		}
-		t, err := tx.ThreadByKey(scope, key)
-		if errors.Is(err, domain.NotFound) {
-			if title == "" {
-				title = issue
-			}
-			t = domain.Thread{ID: newID(), Scope: scope, TopicKey: key, Title: title, IssueID: issue, Status: domain.ThreadOpen, CreatedAt: now()}
-			err = tx.SaveThread(t)
-		}
-		scope.ThreadID = t.ID
-		return scope, err
-	}
-	if previous.ID != "" {
-		return threadScope(tx, scope, previous.EffectiveThreadID)
-	}
-	content := strings.ToLower(in.Content)
-	var found domain.ID
-	for q := (domain.PageQuery{Limit: 100}); ; {
-		page, err := tx.Threads(scope, q)
-		if err != nil {
-			return scope, err
-		}
-		for _, t := range page.Items {
-			title := strings.ToLower(t.Title)
-			if t.IssueID != "" {
-				title = strings.Join(strings.Fields(strings.ReplaceAll(title, strings.ToLower(t.IssueID), "")), " ")
-			}
-			if t.Status != domain.ThreadOpen || t.TopicKey == "channel" || utf8.RuneCountInString(title) < 3 || !strings.Contains(content, title) {
-				continue
-			}
-			if found != "" {
-				return threadScope(tx, scope, "")
-			}
-			found = t.ID
-		}
-		if page.NextCursor == "" {
-			break
-		}
-		q.Before = page.NextCursor
-	}
-	return threadScope(tx, scope, found)
-}
 
 func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, explicit bool) (*domain.Decision, *domain.Task, error) {
 	p, err := policy(tx, source.Scope)

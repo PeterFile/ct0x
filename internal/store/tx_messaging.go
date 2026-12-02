@@ -178,11 +178,6 @@ func scanWakeup(s scanner) (w domain.Wakeup, err error) {
 	return
 }
 
-func (r repository) WakeupQueue(n int, after domain.Wakeup) ([]domain.Wakeup, error) {
-	return readList(r, scanWakeup, wakeupSelect+` WHERE state='pending' AND (created_at,id)>(?,?) ORDER BY created_at,id LIMIT ?`,
-		stamp(after.CreatedAt), after.ID, limit(n))
-}
-
 func (r repository) Wakeup(id domain.ID) (domain.Wakeup, error) {
 	return readOne(r, scanWakeup, wakeupSelect+` WHERE id=?`, id)
 }

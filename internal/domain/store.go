@@ -45,6 +45,14 @@ type DispatchIntent struct {
 	CreatedAt    time.Time
 }
 
+type TopicCandidate struct {
+	ThreadID ID
+	TopicKey string
+	Title    string
+	IssueID  string
+	Goal     string
+}
+
 type Discussion struct {
 	Scope
 	OriginMessageID    ID
@@ -140,6 +148,7 @@ type Reader interface {
 	ArtifactGrant(Scope, ID, ArtifactRef) (ArtifactReadGrant, error)
 	ArtifactReadReferences(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	Threads(Scope, PageQuery) (Page[Thread], error)
+	TopicCandidates(Scope, PageQuery) (Page[TopicCandidate], error)
 	Thread(Scope, ID) (Thread, error)
 	ThreadByKey(Scope, string) (Thread, error)
 	ThreadState(Scope, ID) ([]ThreadFact, error)

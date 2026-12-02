@@ -121,11 +121,14 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 		return out, err
 	}
 	emit(events, domain.EventMessage, scope, out.Message.ID)
+	action := coordination.Discuss
 	if kind == domain.SourceUser && in.Routing != domain.RoutePublic {
-		action := coordination.Classify(in.Content)
+		action = coordination.Classify(in.Content)
 		switch action {
 		case coordination.HoldWork:
-			return out, nil
+			if len(in.RecipientMemberIDs) == 0 {
+				return out, nil
+			}
 		case coordination.RequestWork, coordination.BeginWork:
 			decision, task, err := admitChat(tx, events, out.Message, recipients, action == coordination.BeginWork)
 			out.Decision, out.Task = decision, task
@@ -150,7 +153,7 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 			}
 		}
 	}
-	if kind == domain.SourceUser && scope.ThreadID != "" {
+	if kind == domain.SourceUser && scope.ThreadID != "" && action != coordination.HoldWork {
 		if err := recordThreadStatement(tx, events, out.Message); err != nil {
 			return out, err
 		}
