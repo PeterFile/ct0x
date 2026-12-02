@@ -25,6 +25,18 @@ func (p compactionProvider) Compact(ctx context.Context, _ domain.RunRequest) (d
 	return p.compact(ctx), nil
 }
 
+type crashableCompactionStore struct {
+	domain.Store
+	stopped atomic.Bool
+}
+
+func (s *crashableCompactionStore) Update(ctx context.Context, fn func(domain.Transaction) error) error {
+	if s.stopped.Load() {
+		return domain.Unavailable
+	}
+	return s.Store.Update(ctx, fn)
+}
+
 func productPost(t *testing.T, service *platform.Service, path, key string) *httptest.ResponseRecorder {
 	t.Helper()
 	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress}, service, nil)
@@ -56,8 +68,9 @@ func TestUnknownCompactionCanResumeOriginalThread(t *testing.T) {
 				}
 				return domain.CompactionReceipt{State: domain.CompactionRequested, NativeSessionID: "native"}
 			}}
+			disk := &crashableCompactionStore{Store: f.db}
 			boot := func() *platform.Service {
-				service, err := platform.New(platform.Config{DataDir: data}, f.db, provider)
+				service, err := platform.New(platform.Config{DataDir: data}, disk, provider)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -102,9 +115,14 @@ func TestUnknownCompactionCanResumeOriginalThread(t *testing.T) {
 				if response := productPost(t, f.s, path, "still-in-progress"); response.Code != http.StatusPreconditionFailed {
 					t.Errorf("in-progress recovery: %d %s", response.Code, response.Body.String())
 				}
+				disk.stopped.Store(true)
 				if err := f.s.Close(); err != nil {
 					t.Fatal(err)
 				}
+				if saved := current(); saved.CompactionState != domain.CompactionRequested || saved.CompactionError != "" {
+					t.Fatalf("runtime persisted a result after crash boundary: %+v", saved)
+				}
+				disk.stopped.Store(false)
 				f.s = boot()
 			}
 			waitFor(t, func() bool { return current().CompactionError != "" })
