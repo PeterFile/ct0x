@@ -138,6 +138,102 @@ func TestInvestigationWriteIntentRequiresCurrentDirective(t *testing.T) {
 	}
 }
 
+func TestOrdinaryChatDistinguishesWriteDirectiveFromIncident(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, tc := range []struct {
+		name, content string
+		write         bool
+	}{
+		{"incident", "请只读调查目录中的异常。修改文件失败了。", false},
+		{"read then write", "请只读调查目录中的异常，修改文件恢复默认值。", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			api := libraryAPI(t, f)
+			worker := f.member(t, "事故调查负责人", domain.Permanent)
+			grant := writeGrant(t, f, worker.ID, "incident directory")
+			p, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+				AllowPreparation: true, AllowWorkspaceChanges: true}, key("incident policy"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			const path, original = "settings.txt", "当前配置"
+			file := filepath.Join(grant.Root, path)
+			if err := os.WriteFile(file, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			channel := channelAPI(f.scope)
+			post := libraryRequest(t, api, http.MethodPost, channel+"/messages", "incident-chat", "", domain.MessageInput{Content: tc.content})
+			sent := libraryResponse[domain.MessageResult](t, post, http.StatusCreated)
+			if sent.Task == nil || sent.Decision != nil || sent.Message.Content != tc.content {
+				t.Fatalf("ordinary chat did not admit the requested work: %s", post.Body.String())
+			}
+			work := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, channel+"/tasks/"+string(sent.Task.ID), "", "", nil), http.StatusOK)
+			if work.Mandate == nil || work.Mandate.AuthorityKind != domain.PolicyAuthority || work.Mandate.PolicyRevision != p.Revision ||
+				work.Mandate.OriginMessageID != sent.Message.ID || !slices.Equal(work.Mandate.GrantIDs, []domain.ID{grant.ID}) ||
+				work.Assignment == nil || work.Assignment.MemberID != worker.ID {
+				t.Fatal("task did not bind the chat source, policy, member, and directory")
+			}
+			t.Logf("POST /messages HTTP %d, response workspace_write=%t, persisted workspace_write=%t, mandate grants=%d",
+				post.Code, sent.Task.WorkspaceWrite, work.WorkspaceWrite, len(work.Mandate.GrantIDs))
+			if sent.Task.WorkspaceWrite != tc.write || work.WorkspaceWrite != tc.write {
+				t.Errorf("workspace_write = %t in chat and %t in task detail, want %t", sent.Task.WorkspaceWrite, work.WorkspaceWrite, tc.write)
+			}
+
+			finish := make(chan struct{})
+			f.p.run = func(ctx context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				at := time.Now().UTC()
+				if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+				select {
+				case <-finish:
+				case <-ctx.Done():
+					return domain.ExecutionReceipt{}, ctx.Err()
+				}
+				finished := time.Now().UTC()
+				return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &finished}, nil
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			req := nextRun(t, f.p)
+			var identity domain.ExecutionIdentity
+			waitFor(t, func() bool {
+				var err error
+				identity, err = f.s.AuthenticateMember(f.ctx, req.MCPToken)
+				return err == nil && identity.TaskID == work.ID
+			})
+			read, err := policyMCP[domain.ToolReadArtifactResult](t, api, req.MCPToken, domain.ToolReadArtifact,
+				domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: path})
+			if err != nil || read.Text == nil || *read.Text != original {
+				t.Fatalf("workspace read did not return the fixture contents: %v", err)
+			}
+			updated := "默认配置"
+			publication, writeErr := policyMCP[domain.ArtifactVersion](t, api, req.MCPToken, domain.ToolPublishArtifact,
+				domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "fixture-write"},
+					PublishInput: domain.PublishInput{Name: path, Content: &updated, WriteGrantID: grant.ID, WritePath: path,
+						ExpectedHash: key(original).PayloadSHA256}})
+			close(finish)
+			waitProviderRun(t, f, worker.ID, domain.RunSucceeded)
+			run := libraryResponse[domain.AgentRun](t, libraryRequest(t, api, http.MethodGet, "/api/v1/me/agent-runs/"+string(identity.TurnID), "", "", nil), http.StatusOK)
+			disk, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("publish_artifact error=%v, workspace operations=%d, file=%q", writeErr, len(run.Operations), disk)
+			if tc.write {
+				if writeErr != nil || len(run.Operations) != 1 || run.Operations[0].Outcome != domain.OperationDone ||
+					publication.SourceOperationID != run.Operations[0].ID || string(disk) != updated {
+					t.Fatal("explicit write directive did not complete an authorized write")
+				}
+			} else if !errors.Is(writeErr, domain.Forbidden) || len(run.Operations) != 0 || string(disk) != original {
+				t.Fatal("incident report received workspace write access")
+			}
+		})
+	}
+}
+
 func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 	const constraint = "约束：不要修改文件，只提交方案"
 	const replacement = "约束：保留原版配置作为对照"
