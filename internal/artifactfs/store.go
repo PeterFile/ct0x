@@ -91,7 +91,7 @@ func (s *Store) MaxBytes() int64 {
 // Published files are 0400. No source hardlink or overwrite rename is used.
 // File data and directory changes are synced, but a crash can leave staging files;
 // an error after linking may leave a valid blob. Retrying is safe, not a transaction.
-func (s *Store) Publish(source *os.Root, name string) (blob Blob, err error) {
+func (s *Store) Publish(source *os.Root, name string) (Blob, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
@@ -125,6 +125,19 @@ func (s *Store) Publish(source *os.Root, name string) (blob Blob, err error) {
 	if !info.Mode().IsRegular() {
 		return Blob{}, ErrNotRegular
 	}
+	return s.put(in)
+}
+
+func (s *Store) Put(in io.Reader) (Blob, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return Blob{}, ErrClosed
+	}
+	return s.put(in)
+}
+
+func (s *Store) put(in io.Reader) (blob Blob, err error) {
 	stage := ".tmp-" + rand.Text()
 	out, err := s.root.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {

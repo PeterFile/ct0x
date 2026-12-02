@@ -174,7 +174,7 @@ func readText(ctx context.Context, parent *os.Root, name string) (Snapshot, os.F
 	// Nonblocking open prevents a raced-in FIFO from hanging before fstat.
 	file, err := parent.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return Snapshot{}, nil, err
+		return Snapshot{}, nil, errors.Join(ErrConflict, err)
 	}
 	defer file.Close()
 	info, err := file.Stat()
@@ -217,7 +217,15 @@ func readText(ctx context.Context, parent *os.Root, name string) (Snapshot, os.F
 
 // Read observes at most MaxTextBytes of valid UTF-8 in a regular file.
 // Paths are canonical slash-separated relative paths with no symlink components.
-func (r *Root) Read(ctx context.Context, name string) (snapshot Snapshot, err error) {
+func (r *Root) Read(ctx context.Context, name string) (Snapshot, error) {
+	snapshot, exists, err := r.Observe(ctx, name)
+	if err == nil && !exists {
+		err = os.ErrNotExist
+	}
+	return snapshot, err
+}
+
+func (r *Root) Observe(ctx context.Context, name string) (snapshot Snapshot, exists bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer func() {
@@ -226,31 +234,36 @@ func (r *Root) Read(ctx context.Context, name string) (snapshot Snapshot, err er
 		}
 	}()
 	if err := ctx.Err(); err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, false, err
 	}
 	if !validPath(name, false) {
-		return Snapshot{}, ErrPath
+		return Snapshot{}, false, ErrPath
 	}
 	if err := r.checkRoot(); err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, false, err
 	}
 	dirName := path.Dir(name)
 	parent, err := r.openDir(dirName)
 	if err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, false, err
 	}
 	defer parent.Close()
 	if err := checkReservedTarget(parent, path.Base(name)); err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, false, err
 	}
 	observed, _, err := readText(ctx, parent, path.Base(name))
-	if err != nil {
-		return Snapshot{}, err
+	if err != nil && (!errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrConflict)) {
+		return Snapshot{}, false, err
 	}
 	if err := r.verifyDir(dirName, parent); err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, false, err
 	}
-	return observed, nil
+	if errors.Is(err, os.ErrNotExist) {
+		if _, err := parent.Lstat(path.Base(name)); !errors.Is(err, os.ErrNotExist) {
+			return Snapshot{}, false, errors.Join(ErrConflict, err)
+		}
+	}
+	return observed, err == nil, ctx.Err()
 }
 
 // List returns at most MaxEntries sorted public entries, or ErrTooManyEntries
