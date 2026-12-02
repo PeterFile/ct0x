@@ -1152,7 +1152,7 @@ class PublisherTests(unittest.TestCase):
             api.pr["merge_commit_sha"] = "e" * 40
             api.current_merge = {**self.merge, "sha": "e" * 40,
                                  "parents": [{"sha": api.master}, {"sha": self.head}]}
-            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--merge", "--match-head-commit", self.head]
+            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--squash", "--match-head-commit", self.head]
             for consume in (False, True):
                 with self.subTest(consume=consume), self.assertRaises(ValueError):
                     self.p.premerge(api, root, 7, self.head, 101, 2, consume, command if consume else [])
@@ -1172,20 +1172,22 @@ class PublisherTests(unittest.TestCase):
             review.write_text(json.dumps({"result": "approved", "independent": True, "reviewer": "independent-fixture",
                                           "head": self.head, "evidence_path": str(evidence),
                                           "evidence_sha256": hashlib.sha256(evidence.read_bytes()).hexdigest()}))
-            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--merge", "--match-head-commit", self.head]
+            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--squash", "--match-head-commit", self.head]
             outcome = root / "outcome.json"
             calls = []
             def operation(argv, cwd):
                 self.assertTrue((root / ".local/merge.lock").is_dir())
                 calls.append(argv)
                 api.pr.update(state="closed", merged=True, merge_commit_sha="f" * 40)
-                api.current_merge = {**self.merge, "sha": "f" * 40}
+                api.current_merge = {**self.merge, "sha": "f" * 40, "parents": [{"sha": self.base}]}
                 api.master = "f" * 40
                 return 1
             self.p.premerge(api, root, 7, self.head, 101, 2, True, command, review, outcome, operation)
             self.assertEqual(len(calls), 1)
-            self.assertEqual(json.loads(outcome.read_text())["result"], "merged")
-            self.assertEqual(json.loads(outcome.read_text())["command_returncode"], 1)
+            recorded = json.loads(outcome.read_text())
+            self.assertEqual(recorded["result"], "merged")
+            self.assertEqual(recorded["merge_method"], "squash")
+            self.assertEqual(recorded["command_returncode"], 1)
             self.assertFalse((root / ".local/merge.lock").exists())
 
     def test_blocked_premerge_never_prepares_or_sends_a_merge_at_any_locked_read(self):
@@ -1210,7 +1212,7 @@ class PublisherTests(unittest.TestCase):
                             api.pr["mergeable_state"] = "blocked"
                     return original_get(endpoint)
                 api.get = get
-                command = ["gh", "pr", "merge", "7", "--repo", REPO, "--merge", "--match-head-commit", self.head]
+                command = ["gh", "pr", "merge", "7", "--repo", REPO, "--squash", "--match-head-commit", self.head]
                 with self.assertRaisesRegex(ValueError, "blocked"):
                     self.p.premerge(api, root, 7, self.head, 101, 2, consuming, command if consuming else [], review, outcome,
                                     execute=lambda argv, cwd: sent.append(argv) or 1)
@@ -1242,7 +1244,7 @@ class PublisherTests(unittest.TestCase):
                                   "output": {"title": "pending generation", "summary": json.dumps({"result": "pending"})}})
                 return original_get(endpoint)
             api.get = get
-            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--merge", "--match-head-commit", self.head]
+            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--squash", "--match-head-commit", self.head]
             with self.assertRaisesRegex(ValueError, "当前代次"):
                 self.p.premerge(api, root, 7, self.head, 101, 2, True, command, review, outcome,
                                 execute=lambda argv, cwd: sent.append(argv) or 1)
@@ -1269,7 +1271,7 @@ class PublisherTests(unittest.TestCase):
                              "sys.exit(1)\n")
             child.chmod(0o700)
             validation = {"identity": {key: self.receipt[key] for key in self.p.gate.IDENTITY}, "source": self.receipt["source"]}
-            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--merge", "--match-head-commit", self.head]
+            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--squash", "--match-head-commit", self.head]
             original_get, observed = api.get, []
             def get(endpoint):
                 if endpoint == "pulls/7" and outcome.exists():
@@ -1308,7 +1310,7 @@ class PublisherTests(unittest.TestCase):
             review.write_text(json.dumps({"result": "approved", "independent": True, "reviewer": "independent-fixture", "head": self.head,
                                           "evidence_path": str(evidence), "evidence_sha256": hashlib.sha256(evidence.read_bytes()).hexdigest()}))
             validation = {"identity": {key: self.receipt[key] for key in self.p.gate.IDENTITY}, "source": self.receipt["source"]}
-            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--merge", "--match-head-commit", self.head]
+            command = ["gh", "pr", "merge", "7", "--repo", REPO, "--squash", "--match-head-commit", self.head]
             with self.assertRaises(self.p.UnknownMerge):
                 with self.p.merge_lock(root):
                     self.p.consume_operation(api, root, 7, self.head, validation, command, review, outcome, execute=lambda argv, cwd: 1)
@@ -1453,7 +1455,7 @@ with p.merge_lock(root) as lock:
                 evidence.write_text("Actual independent review fixture\n")
                 review.write_text(json.dumps({"result": "approved", "independent": True, "reviewer": "independent-fixture", "head": self.head,
                                               "evidence_path": str(evidence), "evidence_sha256": hashlib.sha256(evidence.read_bytes()).hexdigest()}))
-                command = ["gh", "pr", "merge", "7", "--repo", REPO, "--merge", "--match-head-commit", self.head]
+                command = ["gh", "pr", "merge", "7", "--repo", REPO, "--squash", "--match-head-commit", self.head]
                 sent = []
                 with self.assertRaises(ValueError):
                     self.p.premerge(api, root, 7, self.head, 101, 2, True, command, review, outcome,
@@ -1508,11 +1510,41 @@ with p.merge_lock(root) as lock:
     def test_no_options_and_unauthorized_command_fail_without_external_calls(self):
         result = subprocess.run(["python3", str(HERE / "merge-gate-publish.py"), "premerge"], capture_output=True)
         self.assertNotEqual(result.returncode, 0)
-        expected = ["gh", "pr", "merge", "7", "--repo", REPO, "--merge", "--match-head-commit", self.head]
+        expected = ["gh", "pr", "merge", "7", "--repo", REPO, "--squash", "--match-head-commit", self.head]
         self.p.validate_command(expected, 7, self.head)
-        for command in ([], ["sh", "-c", "true"], expected + ["--admin"]):
+        for command in (
+            [],
+            ["sh", "-c", "true"],
+            ["gh", "pr", "merge", "7", "--repo", REPO, "--merge", "--match-head-commit", self.head],
+            ["gh", "pr", "merge", "7", "--repo", REPO, "--rebase", "--match-head-commit", self.head],
+            expected + ["--admin"],
+        ):
             with self.assertRaises(ValueError):
                 self.p.validate_command(command, 7, self.head)
+
+    def test_squash_and_legacy_merge_remote_outcome_parent_checks(self):
+        identity = {key: self.receipt[key] for key in self.p.gate.IDENTITY}
+        base_record = {"schema": 1, "identity": identity, "source": self.receipt["source"]}
+
+        api = self.api_fixture()
+        api.pr.update(state="closed", merged=True, merge_commit_sha="f" * 40)
+        api.current_merge = {**self.merge, "sha": "f" * 40, "parents": [{"sha": self.base}]}
+        api.master = "f" * 40
+        out = self.p.remote_outcome(api, {**base_record, "merge_method": "squash"})
+        self.assertEqual(out["result"], "merged")
+        self.assertEqual(out["merged_sha"], "f" * 40)
+
+        api.current_merge = {**self.merge, "sha": "f" * 40}
+        with self.assertRaisesRegex(ValueError, "parents/tree"):
+            self.p.remote_outcome(api, {**base_record, "merge_method": "squash"})
+
+        api.current_merge = {**self.merge, "sha": "f" * 40, "parents": [{"sha": self.base}], "tree": {"sha": "0" * 40}}
+        with self.assertRaisesRegex(ValueError, "parents/tree"):
+            self.p.remote_outcome(api, {**base_record, "merge_method": "squash"})
+
+        api.current_merge = {**self.merge, "sha": "f" * 40}
+        legacy_out = self.p.remote_outcome(api, base_record)
+        self.assertEqual(legacy_out["result"], "merged")
 
     def test_github_readonly_retries_transient_errors_and_exhaustion(self):
         api = self.p.GitHub()

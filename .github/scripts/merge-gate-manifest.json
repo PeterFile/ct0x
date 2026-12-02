@@ -5,7 +5,7 @@
     "internal/store/*migration*",
     "internal/store/*schema*",
     "internal/store/*.sql",
-    "internal/store/legacy_v48/",
+    "internal/store/legacy_v48*",
     "internal/store/extract*",
     "internal/store/migrate*",
     "internal/store/store.go"
@@ -51,7 +51,7 @@
         "internal/store/*migration*",
         "internal/store/*schema*",
         "internal/store/*.sql",
-        "internal/store/legacy_v48/",
+        "internal/store/legacy_v48*",
         "internal/store/extract*",
         "internal/store/migrate*",
         "internal/store/store.go",
