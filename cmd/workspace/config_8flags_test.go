@@ -1,0 +1,100 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"flag"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"agentworkspace/internal/store"
+)
+
+func TestParseConfigDefaults(t *testing.T) {
+	var out bytes.Buffer
+	cfg, err := parseConfig(nil, &out)
+	if err != nil {
+		t.Fatalf("parseConfig(nil) failed: %v", err)
+	}
+	if cfg.listen != defaultListenAddress {
+		t.Fatalf("listen = %q, want %q", cfg.listen, defaultListenAddress)
+	}
+	if cfg.maxActive != defaultMaxActive {
+		t.Fatalf("maxActive = %d, want %d", cfg.maxActive, defaultMaxActive)
+	}
+	if cfg.sqliteSync != store.SyncFull {
+		t.Fatalf("sqliteSync = %q, want %q", cfg.sqliteSync, store.SyncFull)
+	}
+	if !filepath.IsAbs(cfg.dataDir) || filepath.Base(cfg.dataDir) != "agent-workspace" {
+		t.Fatalf("unexpected default dataDir %q", cfg.dataDir)
+	}
+	if cfg.webDir != "" || cfg.devOrigin != "" || cfg.piPath != "" || cfg.codexPath != "" {
+		t.Fatalf("unexpected non-empty optional defaults: %+v", cfg)
+	}
+}
+
+func TestParseConfigValidOverridesAndHelp(t *testing.T) {
+	var helpOut bytes.Buffer
+	if _, err := parseConfig([]string{"--help"}, &helpOut); !errors.Is(err, flag.ErrHelp) {
+		t.Fatalf("expected ErrHelp, got %v", err)
+	}
+	help := helpOut.String()
+	for _, required := range []string{"--listen", "--data-dir", "--web-dir", "--dev-origin", "--max-active", "--sqlite-sync", "--pi-path", "--codex-path"} {
+		if !strings.Contains(help, required) {
+			t.Fatalf("help missing %s: %s", required, help)
+		}
+	}
+
+	tmp := t.TempDir()
+	cfg, err := parseConfig([]string{
+		"--listen", "127.0.0.1:0",
+		"--data-dir", filepath.Join(tmp, "data"),
+		"--web-dir", filepath.Join(tmp, "dist"),
+		"--dev-origin", "http://localhost:5173",
+		"--max-active", "8",
+		"--sqlite-sync", "normal",
+		"--pi-path", filepath.Join(tmp, "pi"),
+		"--codex-path", filepath.Join(tmp, "codex"),
+	}, &bytes.Buffer{})
+	if err != nil {
+		t.Fatalf("valid overrides failed: %v", err)
+	}
+	if cfg.listen != "127.0.0.1:0" || cfg.maxActive != 8 || cfg.sqliteSync != store.SyncNormal {
+		t.Fatalf("unexpected parsed config: %+v", cfg)
+	}
+}
+
+func TestParseConfigRejectsRemovedFlagsAndInvalidInputs(t *testing.T) {
+	abs := t.TempDir()
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"legacy enable-execution", []string{"--enable-execution"}},
+		{"legacy enable-member-tools", []string{"--enable-member-tools"}},
+		{"legacy extension", []string{"--pi-member-tools-extension", filepath.Join(abs, "ext.ts")}},
+		{"legacy preview dispatch", []string{"--group-background-dispatch-preview", filepath.Join(abs, "p.json")}},
+		{"positional arg", []string{"extra"}},
+		{"non-loopback listen", []string{"--listen", "0.0.0.0:7310"}},
+		{"implicit port zero rejected unless listen explicit", []string{"--listen", "bad-addr"}},
+		{"max-active low", []string{"--max-active", "0"}},
+		{"max-active high", []string{"--max-active", "9"}},
+		{"invalid sqlite-sync", []string{"--sqlite-sync", "off"}},
+		{"dev-origin https", []string{"--dev-origin", "https://127.0.0.1:5173"}},
+		{"dev-origin path", []string{"--dev-origin", "http://127.0.0.1:5173/path"}},
+		{"dev-origin non-loopback", []string{"--dev-origin", "http://10.0.0.1:5173"}},
+		{"dev-origin zero port", []string{"--dev-origin", "http://localhost:0"}},
+		{"relative pi-path", []string{"--pi-path", "pi"}},
+		{"duplicate codex-path", []string{"--codex-path", filepath.Join(abs, "a"), "--codex-path", filepath.Join(abs, "b")}},
+		{"blank data-dir", []string{"--data-dir", "   "}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parseConfig(tc.args, &bytes.Buffer{}); err == nil {
+				t.Fatalf("expected error for %s (%v)", tc.name, tc.args)
+			}
+		})
+	}
+}
