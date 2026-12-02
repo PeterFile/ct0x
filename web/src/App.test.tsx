@@ -79,7 +79,8 @@ function setup() {
         const answer = { ...message, id: item.id + "-answer", project_id: item.project_id, sequence: 3,
           sender_id: "user", source_kind: "local_user_policy" as const, content: body.text ?? item.question.options?.[body.option_index]?.label ?? "" };
         feed.push(answer);
-        Object.assign(item, { status: "answered", answer_text: answer.content, answered_at: now, answer_message_id: answer.id, answer_id: "receipt-" + item.id });
+        Object.assign(item, { status: "answered", answer_text: answer.content, answer_option_index: body.option_index,
+          answered_at: now, answer_message_id: answer.id, answer_id: "receipt-" + item.id });
         return response(item);
       }
       if (path === `${base}/projects`) {
@@ -384,6 +385,42 @@ it("待决作答后从已答回执回到频道中的同一条答复", async () =
   expect(reads.some(path => path.includes("status=answered"))).toBe(true);
   fireEvent.click(within(receipt.closest("article")!).getByRole("button", { name: "查看原频道答复" }));
   await waitFor(() => expect(screen.getByText("只看工作日").closest("article")).toHaveAttribute("data-located", "true"));
+});
+
+it("业务决定的已答回执重新加载后仍显示所选方案和相同备注", async () => {
+  const { items } = setup();
+  const answers = [
+    { origin: "支付 / 告警", label: "使用方案甲" },
+    { origin: "结算 / 告警", label: "使用方案乙" },
+  ];
+  const question = { text: "这次使用哪套方案？", options: answers.map(({ label }) => ({ label })) };
+  for (const item of items) item.question = question;
+  const note = "周五前";
+  const expected = answers.map(({ label }) => `答复已保存 · ${label} · ${note}`);
+
+  async function readReceipts() {
+    fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
+    return Promise.all(answers.map(async ({ origin }) => {
+      const card = within((await screen.findByText(origin)).closest("article")!);
+      return card.getByText(/^答复已保存/).textContent;
+    }));
+  }
+
+  const { unmount } = render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  for (const { origin, label } of answers) {
+    const card = within((await screen.findByText(origin)).closest("article")!);
+    fireEvent.click(card.getByRole("radio", { name: label }));
+    fireEvent.change(card.getByRole("textbox", { name: "答复" }), { target: { value: note } });
+    fireEvent.click(card.getByRole("button", { name: "提交答复" }));
+    await waitFor(() => expect(screen.queryByText(origin)).not.toBeInTheDocument());
+  }
+  expect.soft(await readReceipts()).toEqual(expected);
+
+  unmount();
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  expect(await readReceipts()).toEqual(expected);
 });
 
 it("授权目录撤回后刷新待办，保留附言并用原始索引提交另一个目录", async () => {

@@ -16,7 +16,7 @@ const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeS
 
 function receiptSummary(decision: Decision) {
   const review = decision.answer_review;
-  const option = decision.question.action === "authorize_work" ? decision.question.options?.[decision.answer_option_index ?? -1] : undefined;
+  const option = decision.question.options?.[decision.answer_option_index ?? -1];
   const outcome = review ? reviewLabels[review.repair ? "repair" : review.outcome] : option?.label;
   const note = review?.reason || decision.answer_text;
   return ["答复已保存", outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
