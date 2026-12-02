@@ -127,6 +127,69 @@ func TestGenericRegistryRecordsProviderEvidence(t *testing.T) {
 	}
 }
 
+func TestGenericRegistryReplacementEarnsItsOwnEvidence(t *testing.T) {
+	root := t.TempDir()
+	d := provider.AdapterDescriptor{ID: "offline-fixture", Path: filepath.Join(root, "adapter"), Version: "1.0.0",
+		Transport: provider.TransportNonInteractive, NoAccount: true, Timeout: 5 * time.Second}
+	writeExecutable := func(text string) {
+		t.Helper()
+		body := "#!/bin/sh\nIFS= read -r request\nprintf '%s\\n' '{\"version\":1,\"status\":\"succeeded\",\"text\":\"" + text + "\"}'\n"
+		if err := os.WriteFile(d.Path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() (*platform.Service, func()) {
+		t.Helper()
+		return openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	}
+	run := func(f fixture, member domain.Member, text string) domain.ProviderSelection {
+		t.Helper()
+		f.message(t, domain.MessageInput{Content: "请回应这条消息", RecipientMemberIDs: []domain.ID{member.ID}}, key("run-"+text))
+		run := waitProviderRun(t, f, member.ID, domain.RunSucceeded)
+		if run.Receipt == nil || run.Receipt.Text != text || run.Receipt.Provider == nil || run.Receipt.Provider.Outcome != domain.ModelResponse {
+			t.Fatalf("fixture did not earn execution evidence for %q: %+v", text, run.Receipt)
+		}
+		status := readProviderStatus(t, f.s)
+		assertGenericEvidence(t, status, domain.ConnectivityAvailable, false)
+		if run.Receipt.Provider.Selection != status.Selection() {
+			t.Errorf("receipt selection %+v differs from status %+v", run.Receipt.Provider.Selection, status.Selection())
+		}
+		return run.Receipt.Provider.Selection
+	}
+	writeExecutable("A")
+	s, closeService := open()
+	f, member := genericEvidenceMember(t, s, d.ID)
+	a := run(f, member, "A")
+	closeService()
+	s, closeService = open()
+	assertGenericEvidence(t, readProviderStatus(t, s), domain.ConnectivityAvailable, false)
+	closeService()
+
+	prior, err := os.Stat(d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable("B")
+	if err := os.Chtimes(d.Path, prior.ModTime(), prior.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	s, _ = open()
+	status := readProviderStatus(t, s)
+	if status.Install != domain.InstallPresent || status.Account != domain.AccountNotRequired || status.Path != a.Path || status.Version != a.Version {
+		t.Fatalf("replacement registration changed the declared installation: %+v", status)
+	}
+	assertGenericEvidence(t, status, domain.ConnectivityUnchecked, false)
+	f.s = s
+	member, err = s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "第二个执行者", ProviderID: d.ID}, key("member-b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := run(f, member, "B")
+	if a == b {
+		t.Error("different registry executables earned receipts for the same selection")
+	}
+}
+
 func TestGenericRegistryVerifierMCPDoesNotEstablishMemberCapability(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)

@@ -121,6 +121,41 @@ func TestDiscoveryPathsAreStatic(t *testing.T) {
 	missing(t, marker)
 }
 
+func TestDiscoveryPathPublicAPI(t *testing.T) {
+	f := newDiscoveryFixture(t, runtime.GOOS)
+	marker := filepath.Join(f.root, "shell-ran")
+	t.Setenv("SHELL", script(t, filepath.Join(f.root, "shell"), fmt.Sprintf("printf ran > '%s'", marker)))
+	t.Setenv("HOME", f.home)
+	for _, key := range []string{
+		"XDG_DATA_HOME", "npm_config_prefix", "NPM_CONFIG_PREFIX", "VOLTA_HOME", "ASDF_DATA_DIR",
+		"CARGO_HOME", "DENO_INSTALL", "PNPM_HOME", "NVM_DIR", "FNM_DIR",
+		"MISE_DATA_DIR", "MISE_INSTALLS_DIR", "MISE_SHIMS_DIR", "RTX_DATA_DIR", "RTX_INSTALLS_DIR", "RTX_SHIMS_DIR",
+	} {
+		t.Setenv(key, "")
+	}
+	bun := filepath.Join(f.root, "bun")
+	t.Setenv("BUN_INSTALL", bun)
+	bunBin, userBin := filepath.Join(bun, "bin"), filepath.Join(f.home, ".local", "bin")
+	mkdir(t, bunBin)
+	mkdir(t, userBin)
+	path := strings.Join([]string{".", f.bin, f.bin + "/.", "relative"}, string(os.PathListSeparator))
+	t.Setenv("PATH", path)
+
+	if got := UserBinDirs(); !slices.Equal(got, []string{bunBin, userBin}) {
+		t.Errorf("UserBinDirs() = %v", got)
+	}
+	if got := SystemDirs("relative", f.system[0], f.system[0]+"/.", f.bin); !slices.Equal(got, []string{f.system[0], f.bin}) {
+		t.Errorf("SystemDirs(paths...) = %v", got)
+	}
+	if got := LoginPath(); !slices.Equal(got, append([]string{f.bin}, SystemDirs()...)) {
+		t.Errorf("LoginPath() = %v", got)
+	}
+	if got := os.Getenv("PATH"); got != path {
+		t.Errorf("PATH changed to %q", got)
+	}
+	missing(t, marker)
+}
+
 func TestFindToolsEnumeratesVersionManagers(t *testing.T) {
 	for _, goos := range []string{"darwin", "linux"} {
 		t.Run(goos, func(t *testing.T) {

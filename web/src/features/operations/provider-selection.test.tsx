@@ -28,6 +28,19 @@ it("安装候选接口成功返回空列表时仍显示 Registry 的运行器状
   expect(screen.queryByText("没有运行器检测记录。")).toBeNull();
 });
 
+it.each([
+  ["unchecked", "待检测"], ["missing", "未找到"], ["installed", "已安装"], ["incompatible", "不兼容"],
+])("显示运行器安装状态 %s", async (install, label) => {
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/v1/providers") return [{ ...codex, install }];
+    if (path === "/api/v1/providers/candidates") return [];
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
+  expect(card.getByText("安装").nextElementSibling).toHaveTextContent(label);
+});
+
 it("原生候选与仅发现记录并存时显示已注册的适配器及其运行证据", async () => {
   const pi: ProviderStatus = { ...codex, id: "pi", name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc" };
   const acp: ProviderStatus = {

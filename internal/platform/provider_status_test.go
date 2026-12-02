@@ -84,10 +84,15 @@ func TestProviderSelectionKeepsUncheckedStatusAndRetriesCurrentChoice(t *testing
 	const id = "test"
 	assertUnchecked := func(status domain.ProviderStatus, choice domain.ProviderBinary) {
 		t.Helper()
-		if status.ID != id || status.Path != choice.Path || status.Version != choice.Version || status.Install != domain.InstallPresent ||
+		install := domain.InstallPresent
+		if choice.Path == "" {
+			install = "unchecked"
+		}
+		if status.ID != id || status.Path != choice.Path || status.Version != choice.Version || status.Install != install ||
 			status.Account != domain.AccountUnknown || status.Connectivity != domain.ConnectivityUnchecked || status.ConnectivityEvidence != nil ||
-			status.Capabilities != (domain.AdapterCapabilities{}) || status.CapabilityObservedAt != nil || status.TrustObservedAt != nil {
-			t.Errorf("unchecked status for %+v = %+v", choice, status)
+			status.Capabilities != (domain.AdapterCapabilities{}) || status.CapabilityObservedAt != nil || status.TrustObservedAt != nil ||
+			!status.CheckedAt.IsZero() {
+			t.Errorf("unchecked status for %+v = %+v, want install=%q", choice, status, install)
 		}
 	}
 	assertVisible := func(choice domain.ProviderBinary) {
@@ -126,7 +131,9 @@ func TestProviderSelectionKeepsUncheckedStatusAndRetriesCurrentChoice(t *testing
 			return installedProvider, context.DeadlineExceeded
 		}
 		status := installedProvider
-		status.Path, status.Version = choice.Path, choice.Version
+		if choice.Path != "" {
+			status.Path, status.Version = choice.Path, choice.Version
+		}
 		return status, nil
 	}
 	selectBinary := func(choice domain.ProviderBinary, mutation domain.Mutation) {
@@ -153,6 +160,16 @@ func TestProviderSelectionKeepsUncheckedStatusAndRetriesCurrentChoice(t *testing
 	assertPersisted(c)
 	if calls[b] != 2 || calls[c] != 1 {
 		t.Errorf("superseded replay changed probe calls: %+v", calls)
+	}
+	clear, clearKey := domain.ProviderBinary{}, key("clear")
+	selectBinary(clear, clearKey)
+	assertVisible(clear)
+	assertPersisted(clear)
+	selectBinary(clear, clearKey)
+	selectBinary(clear, clearKey)
+	if status := readProviderStatus(t, s); status.Install != domain.InstallPresent || status.Path != installedProvider.Path ||
+		status.Account != domain.AccountLoggedIn || calls[clear] != 2 {
+		t.Errorf("retry after clearing did not revalidate the default installation: %+v, probes=%d", status, calls[clear])
 	}
 }
 

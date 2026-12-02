@@ -57,12 +57,15 @@ func TestStoreRejectsTargetV1R5WithoutChangingBytes(t *testing.T) {
 	}
 }
 
-func TestStoreRejectsR6WithoutProviderSnapshotTable(t *testing.T) {
+func TestStoreRejectsR6WithoutProviderSnapshotIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		name, journal, extraDDL string
 	}{
 		{name: "missing", journal: "delete"},
 		{name: "view_in_wal", journal: "wal", extraDDL: `CREATE VIEW provider_status_snapshots AS SELECT id FROM provider_observations;`},
+		{name: "prior_shape", journal: "delete", extraDDL: `CREATE TABLE provider_status_snapshots(
+			id TEXT NOT NULL, path TEXT NOT NULL, version TEXT NOT NULL, transport TEXT NOT NULL, snapshot_json TEXT NOT NULL,
+			PRIMARY KEY (id, path, version, transport)) STRICT, WITHOUT ROWID;`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "target.db")
