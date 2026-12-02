@@ -258,6 +258,7 @@ func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.I
 			if err := tx.RevokeGrant(scope, id, g.CreatedAt); err != nil {
 				return g, err
 			}
+			emit(events, domain.EventDecision, domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID}, id)
 		}
 		emit(events, domain.EventGrant, scope, g.ID)
 		return g, tx.InsertGrant(g)
@@ -276,6 +277,7 @@ func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain
 		}
 		g.Status, g.RevokedAt = domain.GrantRevoked, &at
 		emit(events, domain.EventGrant, scope, id)
+		emit(events, domain.EventDecision, domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID}, id)
 		return g, nil
 	})
 }

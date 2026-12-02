@@ -92,6 +92,32 @@ func withdrawCorrectedAuthorizations(tx domain.Transaction, events *[]domain.Eve
 	return nil
 }
 
+func checkDecisionGrant(r domain.Reader, scope domain.Scope, option domain.DecisionOption, write bool) error {
+	grant, err := r.Grant(scope, option.GrantID)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	if !usableGrant(grant, option.MemberID, write) {
+		return domain.PreconditionFailed
+	}
+	return nil
+}
+
+func checkDecisionGrantOptions(r domain.Reader, d domain.Decision, write bool) error {
+	var stale error
+	for _, option := range d.Question.Options {
+		if option.GrantID == "" || (option.Effect != "authorize" && option.Effect != "authorize_permanent") {
+			continue
+		}
+		err := checkDecisionGrant(r, d.Scope, option, write)
+		if !errors.Is(err, domain.PreconditionFailed) {
+			return err
+		}
+		stale = err
+	}
+	return stale
+}
+
 func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.AnswerInput, m domain.Mutation) (domain.Decision, error) {
 	return mutate(ctx, s, "answer_decision", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Decision, error) {
 		d, err := tx.Decision(id)
@@ -163,7 +189,17 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		}
 		switch d.Question.Action {
 		case domain.AuthorizeWork:
+			op := d.Question.PolicyOperation
+			if d.Question.RequestedTask != nil && d.Question.RequestedTask.WorkspaceWrite {
+				op = domain.WorkspaceWrite
+			}
+			requiresGrant := op == domain.WorkspaceWrite || op == domain.ReadOnlyInvestigation
 			if option.Effect == "dismiss" {
+				if requiresGrant {
+					if err := checkDecisionGrantOptions(tx, d, op == domain.WorkspaceWrite); err != nil {
+						return d, err
+					}
+				}
 				break
 			}
 			if (option.Effect != "authorize" && option.Effect != "authorize_permanent") || d.Question.RequestedTask == nil {
@@ -191,23 +227,15 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, domain.Forbidden
 			}
 			request.AssigneeMemberID = worker
-			op := d.Question.PolicyOperation
-			if request.WorkspaceWrite {
-				op = domain.WorkspaceWrite
-			}
 			pinnedGrants := []domain.ID{}
-			if op == domain.WorkspaceWrite || op == domain.ReadOnlyInvestigation {
+			if requiresGrant {
 				if option.GrantID == "" || option.MemberID != worker {
 					return d, domain.PreconditionFailed
 				}
-				grant, err := tx.Grant(d.Scope, option.GrantID)
-				if err != nil && !errors.Is(err, domain.NotFound) {
+				if err := checkDecisionGrant(tx, d.Scope, option, op == domain.WorkspaceWrite); err != nil {
 					return d, err
 				}
-				if !usableGrant(grant, worker, op == domain.WorkspaceWrite) {
-					return d, domain.PreconditionFailed
-				}
-				pinnedGrants = append(pinnedGrants, grant.ID)
+				pinnedGrants = append(pinnedGrants, option.GrantID)
 			}
 			if option.Effect == "authorize_permanent" {
 				if len(pinnedGrants) != 0 {

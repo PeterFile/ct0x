@@ -51,9 +51,23 @@ const decisionSourceCurrent = `COALESCE(d.question_json->>'action','')<>'authori
 	AND EXISTS(SELECT 1 FROM messages m WHERE m.project_id=source.project_id AND m.channel_id=source.channel_id
 		AND m.id IN (source.id,` + authorityQuoteID + `) AND ` + effectiveThread + `<>d.thread_id))`
 
+const decisionRequiresWrite = `(COALESCE(d.question_json->>'policy_operation','')='workspace_write'
+	OR COALESCE(d.question_json->>'$.requested_task.workspace_write',0)=1)`
+
+const decisionPinnedGrantOptions = `SELECT 1 FROM json_each(d.question_json,'$.options') opt
+	WHERE opt.value->>'effect' IN ('authorize','authorize_permanent') AND COALESCE(opt.value->>'grant_id','')<>''`
+
+const decisionGrantCurrent = `COALESCE(d.question_json->>'action','')<>'authorize_work'
+	OR NOT (` + decisionRequiresWrite + ` OR COALESCE(d.question_json->>'policy_operation','')='read_only_investigation')
+	OR NOT EXISTS(` + decisionPinnedGrantOptions + `)
+	OR EXISTS(` + decisionPinnedGrantOptions + ` AND EXISTS(SELECT 1 FROM workspace_grants g
+		WHERE g.id=opt.value->>'grant_id' AND g.project_id=d.project_id AND g.channel_id=d.channel_id
+		AND g.member_id=opt.value->>'member_id' AND g.status='active' AND (g.scope='read_write' OR NOT ` + decisionRequiresWrite + `)))`
+
 func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
 	query, args := decisionScope(decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
-		AND `+decisionPolicyCurrent+` AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`) AND (`+decisionSourceCurrent+`)`, s)
+		AND `+decisionPolicyCurrent+` AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`)
+		AND (`+decisionSourceCurrent+`) AND (`+decisionGrantCurrent+`)`, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
 }
 
@@ -112,6 +126,7 @@ func (r repository) MatchingPendingDecision(d domain.Decision) (domain.Decision,
 		AND (d.owner_member_id IS ? OR (? AND d.owner_member_id IS NOT NULL AND d.author_turn_id IS NOT NULL
 			AND (`+decisionOwnerCurrent+`) AND d.question_json=?))
 		AND d.question_json->>'text'=? AND COALESCE(d.question_json->>'policy_revision',0)=?
+		AND (`+decisionGrantCurrent+`)
 		ORDER BY d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.ThreadID, d.Kind, d.Relay,
 		nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID), nullZero(d.MandateID),
 		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), sharedGap, asJSON(d.Question), d.Question.Text, d.Question.PolicyRevision)
