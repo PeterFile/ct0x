@@ -130,7 +130,7 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	}
 	prompt.Prompt = append(prompt.Prompt, acpText{Type: "text", Text: req.Prompt})
 	var answer struct {
-		StopReason string `json:"stopReason"`
+		StopReason uniqueJSONField[string] `json:"stopReason"`
 	}
 	err := a.call("session/prompt", prompt, &answer)
 	if errors.Is(err, errAdapterCancelRequested) {
@@ -140,7 +140,7 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		return adapterResult{}, err
 	}
 	out := adapterResult{accepted: true}
-	switch answer.StopReason {
+	switch answer.StopReason.value {
 	case "end_turn":
 		out.state = domain.RunSucceeded
 	case "max_tokens", "max_turn_requests":

@@ -23,17 +23,17 @@ type nonInteractiveInput struct {
 }
 
 type nonInteractiveReceipt struct {
-	Version nonInteractiveReceiptField[int]    `json:"version"`
-	Status  nonInteractiveReceiptField[string] `json:"status"`
-	Text    nonInteractiveReceiptField[string] `json:"text,omitempty"`
+	Version uniqueJSONField[int]    `json:"version"`
+	Status  uniqueJSONField[string] `json:"status"`
+	Text    uniqueJSONField[string] `json:"text,omitempty"`
 }
 
-type nonInteractiveReceiptField[T any] struct {
+type uniqueJSONField[T any] struct {
 	value T
 	seen  bool
 }
 
-func (f *nonInteractiveReceiptField[T]) UnmarshalJSON(raw []byte) error {
+func (f *uniqueJSONField[T]) UnmarshalJSON(raw []byte) error {
 	if f.seen {
 		return protocolError
 	}

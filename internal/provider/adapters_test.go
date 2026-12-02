@@ -31,6 +31,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"acp", "max_tokens", domain.RunTruncated, "hello world", true, false},
 		{"acp", "max_turn_requests", domain.RunTruncated, "hello world", true, false},
 		{"acp", "refusal", domain.RunFailed, "hello world", true, false},
+		{"acp", "duplicate-stop-reason", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-update", domain.RunSucceeded, "hello world after stop", true, false},
 		{"acp", "trailing-conflict", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-error", domain.RunUnknown, "", true, true},
@@ -79,6 +80,11 @@ func TestGenericAdapterReceipts(t *testing.T) {
 				}
 				return nil
 			})
+			if tc.mode == "duplicate-stop-reason" {
+				if _, err := os.Stat(filepath.Join(req.CWD, "prompt-result-written")); err != nil {
+					t.Fatal("fixture did not write its prompt result and receive EOF")
+				}
+			}
 			if strings.HasPrefix(tc.mode, "trailing-") {
 				if _, err := os.Stat(filepath.Join(req.CWD, "trailing-frames-written")); err != nil {
 					t.Fatal("fixture did not write its trailing frames after stdin closed")

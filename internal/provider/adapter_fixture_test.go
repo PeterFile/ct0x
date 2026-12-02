@@ -208,6 +208,11 @@ func acpFixture(mode string) int {
 	}
 	stop := "end_turn"
 	switch mode {
+	case "duplicate-stop-reason":
+		reply(id, json.RawMessage(`{"stopReason":"refusal","stopReason":"end_turn"}`))
+		fixtureCheck(in.Decode(new(any)) == io.EOF)
+		fixtureMark("prompt-result-written")
+		return 0
 	case "wrong-id":
 		id = json.RawMessage(`999`)
 	case "invalid-stop", "max_tokens", "max_turn_requests", "refusal":
