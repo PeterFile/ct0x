@@ -20,11 +20,14 @@ type wire struct {
 	incoming      chan json.RawMessage
 	done          chan struct{}
 	result        chan error
+	scanErr       error
 	identity      domain.ProcessIdentity
 	command       *exec.Cmd
 }
 
 var protocolError = domain.Problem{Code: domain.Unavailable, Message: "提供方协议回执不完整或不匹配"}
+
+const maxWireFrame = 16 << 20
 
 func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEvent) error) (*wire, error) {
 	stdin, input, err := os.Pipe()
@@ -94,7 +97,7 @@ func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEven
 	go func() {
 		defer close(w.incoming)
 		scan := bufio.NewScanner(output)
-		scan.Buffer(make([]byte, 64<<10), 16<<20)
+		scan.Buffer(make([]byte, 64<<10), maxWireFrame)
 		for scan.Scan() {
 			frame := append(json.RawMessage(nil), scan.Bytes()...)
 			select {
@@ -103,6 +106,7 @@ func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEven
 				return
 			}
 		}
+		w.scanErr = scan.Err()
 	}()
 	return w, nil
 }
@@ -122,21 +126,45 @@ func (w *wire) send(value any) error {
 }
 
 func (w *wire) read(value any) error {
+	raw, err := w.next(nil)
+	if errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, value); err != nil {
+		return protocolError
+	}
+	return nil
+}
+
+func (w *wire) next(cancel <-chan struct{}) (json.RawMessage, error) {
+	if err := w.ctx.Err(); err != nil {
+		return nil, err
+	}
 	select {
 	case <-w.ctx.Done():
-		return w.ctx.Err()
+		return nil, w.ctx.Err()
+	case <-cancel:
+		return nil, errAdapterCancelRequested
 	case raw, ok := <-w.incoming:
 		if !ok {
-			return io.ErrUnexpectedEOF
+			if w.scanErr != nil {
+				return nil, protocolError
+			}
+			return nil, io.EOF
 		}
-		if err := json.Unmarshal(raw, value); err != nil {
-			return protocolError
-		}
-		return nil
+		return raw, nil
 	}
 }
 
 func (w *wire) close() bool {
+	exit, absent := w.finish()
+	return exit == 0 && absent
+}
+
+func (w *wire) finish() (exit int, absent bool) {
 	w.input.Close()
 	go func() {
 		for range w.incoming {
@@ -145,10 +173,14 @@ func (w *wire) close() bool {
 	go func() { w.result <- w.command.Wait() }()
 	timer := time.NewTimer(3 * time.Second)
 	defer timer.Stop()
-	clean := false
+	exit = -1
 	select {
 	case err := <-w.result:
-		clean = err == nil
+		if err == nil {
+			exit = 0
+		} else if failure, ok := err.(*exec.ExitError); ok {
+			exit = failure.ExitCode()
+		}
 	case <-timer.C:
 		live, err := identify(w.identity.PID)
 		if err == nil && live == w.identity {
@@ -161,5 +193,5 @@ func (w *wire) close() bool {
 	}
 	close(w.done)
 	w.output.Close()
-	return clean && errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH)
+	return exit, errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH)
 }

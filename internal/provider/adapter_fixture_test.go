@@ -1,0 +1,283 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+const fixtureClaim = "synthetic-adapter-claim"
+const fixtureMCPURL = "http://127.0.0.1:7310/api/v1/member-tools/mcp"
+const fixtureSession = "acp-fixture-session"
+
+func genericFixture(t *testing.T, transport, mode string) (domain.Provider, domain.RunRequest) {
+	t.Helper()
+	dir := t.TempDir()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "fixture-cli")
+	if err := os.Symlink(program, path); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AW_ADAPTER_PARENT_ONLY", "synthetic-parent-value")
+	env := []string{"HOME=" + dir, "TMPDIR=" + dir, "GORACE=atexit_sleep_ms=0", "AW_ADAPTER_FIXTURE=" + transport + "/" + mode}
+	req := domain.RunRequest{ProviderID: "configured-fixture", SessionID: "platform-session", CWD: dir, Trust: domain.TrustedLocal,
+		SystemPrompt: "trusted system instructions", Prompt: "fixture input", ClaimToken: fixtureClaim,
+		MCPURL: fixtureMCPURL, MCPToken: fixtureClaim}
+	return fixtureProvider(t, req.ProviderID, path, env, transport, mode), req
+}
+
+func fixtureProvider(t *testing.T, id, path string, env []string, transport, mode string) domain.Provider {
+	t.Helper()
+	d := AdapterDescriptor{ID: id, Path: path, Transport: AdapterTransport(transport), Env: env,
+		Args: []string{"-test.run=^TestGenericAdapterFixtureProcess$"}, Timeout: 8 * time.Second}
+	if mode == "mcp" || mode == "mcp-unsupported" {
+		d.Capabilities.MCP = true
+	}
+	if mode == "timeout" {
+		d.Timeout = 1500 * time.Millisecond
+	}
+	p, err := NewRegistry(New("", "", t.TempDir()), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func awaitFixture(ctx context.Context, dir, name string) bool {
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+func TestGenericAdapterFixtureProcess(t *testing.T) {
+	transport, mode, ok := strings.Cut(os.Getenv("AW_ADAPTER_FIXTURE"), "/")
+	if !ok {
+		return
+	}
+	fixtureCheck(os.Getenv("AW_ADAPTER_PARENT_ONLY") == "" && os.Getenv("HOME") != "" && os.Getenv("HOME") == os.Getenv("TMPDIR"))
+	fixtureMark("started")
+	if transport == "acp" {
+		os.Exit(acpFixture(mode))
+	}
+	os.Exit(nonInteractiveFixture(mode))
+}
+
+func fixtureCheck(ok bool) {
+	if !ok {
+		os.Exit(91)
+	}
+}
+
+func fixtureMark(name string) {
+	fixtureCheck(os.WriteFile(name, nil, 0600) == nil)
+}
+
+func fixtureAwaitRelease() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	fixtureCheck(awaitFixture(ctx, ".", "release"))
+}
+
+func acpFixture(mode string) int {
+	const version = "2.0"
+	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	receive := func(method string, hasID bool, params any) json.RawMessage {
+		var msg struct {
+			JSONRPC string          `json:"jsonrpc"`
+			Method  string          `json:"method"`
+			ID      json.RawMessage `json:"id"`
+			Params  json.RawMessage `json:"params"`
+		}
+		fixtureCheck(in.Decode(&msg) == nil && msg.JSONRPC == version && msg.Method == method && (msg.ID != nil) == hasID)
+		fixtureCheck(json.Unmarshal(msg.Params, params) == nil)
+		return msg.ID
+	}
+	reply := func(id json.RawMessage, result any) {
+		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "id": id, "result": result}) == nil)
+	}
+	update := func(session, kind, text string) {
+		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "method": "session/update", "params": map[string]any{
+			"sessionId": session, "update": map[string]any{"sessionUpdate": kind, "content": map[string]string{"type": "text", "text": text}},
+		}}) == nil)
+	}
+	permission := func(wantOutcome, wantOption string) {
+		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "id": "permission-1", "method": "session/request_permission", "params": map[string]any{
+			"sessionId": fixtureSession,
+			"toolCall":  map[string]string{"toolCallId": "fixture-tool"},
+			"options":   []map[string]string{{"kind": "allow_once", "optionId": "allow", "name": "Allow"}, {"kind": "reject_once", "optionId": "deny", "name": "Reject"}},
+		}}) == nil)
+		var response struct {
+			JSONRPC string `json:"jsonrpc"`
+			ID      string `json:"id"`
+			Result  struct {
+				Outcome struct{ Outcome, OptionID string }
+			}
+		}
+		fixtureCheck(in.Decode(&response) == nil && response.JSONRPC == version && response.ID == "permission-1")
+		fixtureCheck(response.Result.Outcome.Outcome == wantOutcome && response.Result.Outcome.OptionID == wantOption)
+	}
+	var init struct {
+		ProtocolVersion    int            `json:"protocolVersion"`
+		ClientCapabilities map[string]any `json:"clientCapabilities"`
+	}
+	id := receive("initialize", true, &init)
+	fixtureCheck(init.ProtocolVersion == 1 && init.ClientCapabilities != nil && len(init.ClientCapabilities) == 0)
+	agentVersion := 1
+	if mode == "version" {
+		agentVersion = 2
+	}
+	reply(id, map[string]any{"protocolVersion": agentVersion, "agentCapabilities": map[string]any{
+		"mcpCapabilities": map[string]bool{"http": mode != "mcp-unsupported"},
+	}})
+	if mode == "version" || mode == "mcp-unsupported" {
+		fixtureCheck(in.Decode(new(any)) == io.EOF)
+		return 0
+	}
+	var setup struct {
+		CWD        string `json:"cwd"`
+		MCPServers []struct {
+			Type, Name, URL string
+			Headers         []struct{ Name, Value string }
+		} `json:"mcpServers"`
+	}
+	id = receive("session/new", true, &setup)
+	fixtureCheck(setup.CWD == os.Getenv("HOME") && setup.MCPServers != nil)
+	if mode == "mcp" {
+		fixtureCheck(len(setup.MCPServers) == 1)
+		mcp := setup.MCPServers[0]
+		fixtureCheck(mcp.Type == "http" && mcp.Name == "aw_member" && mcp.URL == fixtureMCPURL && len(mcp.Headers) == 1)
+		fixtureCheck(mcp.Headers[0].Name == "Authorization" && mcp.Headers[0].Value == "Bearer "+fixtureClaim)
+	} else {
+		fixtureCheck(len(setup.MCPServers) == 0)
+	}
+	if mode == "auth-required" {
+		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "id": id, "error": map[string]any{"code": -32000, "message": "fixture ignored"}}) == nil)
+		fixtureCheck(in.Decode(new(any)) == io.EOF)
+		return 0
+	}
+	reply(id, map[string]string{"sessionId": fixtureSession})
+	var prompt struct {
+		SessionID string                        `json:"sessionId"`
+		Prompt    []struct{ Type, Text string } `json:"prompt"`
+	}
+	id = receive("session/prompt", true, &prompt)
+	fixtureCheck(prompt.SessionID == fixtureSession && len(prompt.Prompt) == 2)
+	fixtureCheck(prompt.Prompt[0].Type == "text" && prompt.Prompt[0].Text == "trusted system instructions")
+	fixtureCheck(prompt.Prompt[1].Type == "text" && prompt.Prompt[1].Text == "fixture input")
+	fixtureMark("input-received")
+	update("foreign-session", "agent_message_chunk", "foreign text")
+	update(fixtureSession, "agent_thought_chunk", "private thought")
+	update(fixtureSession, "agent_message_chunk", "hello ")
+	update(fixtureSession, "agent_message_chunk", "world")
+	if mode == "crash" {
+		return 7
+	}
+	if mode == "timeout" {
+		fixtureCheck(in.Decode(new(any)) == io.EOF)
+		return 0
+	}
+	if mode == "permission-denied" {
+		permission("selected", "deny")
+	}
+	stop := "end_turn"
+	switch mode {
+	case "wrong-id":
+		id = json.RawMessage(`999`)
+	case "invalid-stop", "max_tokens", "max_turn_requests", "refusal":
+		stop = mode
+	case "cancelled", "cancel-lost":
+		var cancellation struct {
+			SessionID string `json:"sessionId"`
+		}
+		receive("session/cancel", false, &cancellation)
+		fixtureCheck(cancellation.SessionID == fixtureSession)
+		permission("cancelled", "")
+		fixtureMark("cancel-received")
+		fixtureAwaitRelease()
+		if mode == "cancel-lost" {
+			return 0
+		}
+		update(fixtureSession, "agent_message_chunk", " after cancel")
+		stop = "cancelled"
+	}
+	reply(id, map[string]string{"stopReason": stop})
+	fixtureCheck(in.Decode(new(any)) == io.EOF)
+	if mode == "unclean-exit" {
+		return 7
+	}
+	return 0
+}
+
+func nonInteractiveFixture(mode string) int {
+	in := json.NewDecoder(os.Stdin)
+	in.DisallowUnknownFields()
+	var input struct {
+		Version       int    `json:"version"`
+		SystemPrompt  string `json:"system_prompt"`
+		Prompt        string `json:"prompt"`
+		Model         string `json:"model"`
+		ThinkingLevel string `json:"thinking_level"`
+	}
+	fixtureCheck(in.Decode(&input) == nil && in.Decode(new(any)) == io.EOF)
+	fixtureCheck(input.Version == 1 && input.SystemPrompt == "trusted system instructions" && input.Prompt == "fixture input")
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	fixtureMark("input-received")
+	const success = `{"version":1,"status":"succeeded","text":"reply"}` + "\n"
+	var output string
+	exit := 0
+	switch mode {
+	case "success":
+		output = success
+	case "failure":
+		output, exit = `{"version":1,"status":"failed"}`+"\n", 1
+	case "bad-json":
+		output = "human readable output\n"
+	case "wrong-version":
+		output = `{"version":2,"status":"succeeded","text":"reply"}` + "\n"
+	case "duplicate":
+		output = success + success
+	case "oversize-tail":
+		output = success + strings.Repeat("x", 17<<20)
+	case "artifact-field":
+		output = `{"version":1,"status":"succeeded","artifact":"accepted"}` + "\n"
+	case "exit-conflict":
+		output, exit = success, 1
+	case "crash":
+		exit = 7
+	case "timeout":
+		time.Sleep(30 * time.Second)
+	case "cancelled", "cancel-lost":
+		<-stop
+		fixtureMark("cancel-received")
+		fixtureAwaitRelease()
+		if mode == "cancelled" {
+			output, exit = `{"version":1,"status":"cancelled"}`+"\n", 2
+		}
+	}
+	_, _ = io.WriteString(os.Stderr, "ignored synthetic diagnostic\n")
+	_, _ = io.WriteString(os.Stdout, output)
+	return exit
+}

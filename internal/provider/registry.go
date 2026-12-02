@@ -1,0 +1,244 @@
+package provider
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+type AdapterTransport string
+
+const (
+	TransportACP            AdapterTransport = "acp"
+	TransportNonInteractive AdapterTransport = "non-interactive"
+)
+
+type AdapterDescriptor struct {
+	ID           string
+	Path         string
+	Args         []string
+	Env          []string
+	Transport    AdapterTransport
+	Capabilities domain.AdapterCapabilities
+	Timeout      time.Duration
+}
+
+type Registry struct {
+	base     domain.Provider
+	selected map[string]AdapterDescriptor
+	mu       sync.Mutex
+	active   map[domain.ProcessIdentity]*adapterExecution
+	closed   bool
+}
+
+type adapterExecution struct {
+	claim  [32]byte
+	cancel chan struct{}
+}
+
+type adapterResult struct {
+	state    domain.RunState
+	exitCode int
+	accepted bool
+	text     string
+	reason   string
+}
+
+var _ domain.Provider = (*Registry)(nil)
+
+var errAdapterCancelRequested = errors.New("已请求取消提供方执行")
+
+func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry, error) {
+	if base == nil {
+		return nil, domain.Invalid
+	}
+	r := &Registry{base: base, selected: make(map[string]AdapterDescriptor, len(selected)), active: make(map[domain.ProcessIdentity]*adapterExecution)}
+	for _, d := range selected {
+		if !nativeID.MatchString(d.ID) || !filepath.IsAbs(d.Path) || d.Timeout <= 0 {
+			return nil, domain.Invalid
+		}
+		if _, exists := r.selected[d.ID]; exists {
+			return nil, domain.Conflict
+		}
+		if d.Transport != TransportACP && d.Transport != TransportNonInteractive {
+			return nil, domain.Invalid
+		}
+		allowed := domain.AdapterCapabilities{MCP: d.Transport == TransportACP && d.Capabilities.MCP}
+		if d.Capabilities != allowed {
+			return nil, domain.Invalid
+		}
+		d.Args, d.Env = slices.Clone(d.Args), slices.Clone(d.Env)
+		r.selected[d.ID] = d
+	}
+	return r, nil
+}
+
+func (r *Registry) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
+	return r.base.Probe(ctx)
+}
+
+func (r *Registry) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
+	if _, ok := r.selected[req.ProviderID]; ok {
+		return domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID, Reason: "所选传输不支持会话压缩"}, domain.Unavailable
+	}
+	return r.base.Compact(ctx, req)
+}
+
+func (r *Registry) LaunchBootID() (string, error) {
+	return bootIdentity()
+}
+
+func (r *Registry) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
+	state, err := r.base.Inspect(ctx, id)
+	if err == nil && state == domain.ProcessAbsent {
+		r.forget(id)
+	}
+	return state, err
+}
+
+func (r *Registry) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	run := r.active[id]
+	if run == nil {
+		r.mu.Unlock()
+		return r.base.Cancel(ctx, id, claimToken)
+	}
+	defer r.mu.Unlock()
+	if run.claim != sha256.Sum256([]byte(claimToken)) {
+		return domain.PreconditionFailed
+	}
+	if !cancelRequested(run.cancel) {
+		close(run.cancel)
+	}
+	return nil
+}
+
+func (r *Registry) Close() error {
+	r.mu.Lock()
+	r.closed = true
+	for _, run := range r.active {
+		if !cancelRequested(run.cancel) {
+			close(run.cancel)
+		}
+	}
+	r.mu.Unlock()
+	if base, ok := r.base.(interface{ Close() error }); ok {
+		return base.Close()
+	}
+	return nil
+}
+
+func (r *Registry) forget(id domain.ProcessIdentity) {
+	r.mu.Lock()
+	delete(r.active, id)
+	r.mu.Unlock()
+}
+
+func cancelRequested(cancel <-chan struct{}) bool {
+	select {
+	case <-cancel:
+		return true
+	default:
+		return false
+	}
+}
+
+func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+	d, ok := r.selected[req.ProviderID]
+	if !ok {
+		return r.base.Run(ctx, req, event)
+	}
+	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
+	if req.SessionID == "" || req.ClaimToken == "" || req.Prompt == "" || event == nil || !filepath.IsAbs(req.CWD) ||
+		req.NativeSessionID != "" || (req.Trust != "" && req.Trust != domain.TrustedLocal) {
+		return receipt, domain.Invalid
+	}
+	var mcp *acpMCPServer
+	if d.Capabilities.MCP && (req.MCPURL != "" || req.MCPToken != "") {
+		var err error
+		mcp, err = acpMemberMCP(req)
+		if err != nil {
+			return receipt, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return receipt, err
+	}
+	cmd := exec.Command(d.Path, d.Args...)
+	cmd.Dir, cmd.Env = req.CWD, d.Env
+	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
+	w, err := startWire(ctx, cmd, func(e domain.ProviderEvent) error {
+		id := *e.Process
+		r.mu.Lock()
+		if r.closed {
+			r.mu.Unlock()
+			return domain.Unavailable
+		}
+		receipt.Process, r.active[id] = id, run
+		r.mu.Unlock()
+		if err := event(domain.ProviderEvent{Process: &id}); err != nil {
+			return err
+		}
+		if cancelRequested(run.cancel) {
+			return errAdapterCancelRequested
+		}
+		return nil
+	})
+	if err != nil {
+		r.forget(receipt.Process)
+		if errors.Is(err, errAdapterCancelRequested) {
+			now := time.Now().UTC()
+			receipt.State, receipt.FinishedAt = domain.RunAborted, &now
+			return receipt, nil
+		}
+		if receipt.Process.PID == 0 {
+			return receipt, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
+		}
+		return receipt, err
+	}
+
+	var result adapterResult
+	if d.Transport == TransportACP {
+		result, err = runACP(w, req, mcp, run.cancel, func() error { return acknowledge(&receipt, event) })
+	} else {
+		result, err = runNonInteractive(w, req, run.cancel)
+	}
+	exitCode, absent := w.finish()
+	if absent {
+		r.forget(receipt.Process)
+	}
+	receipt.State, receipt.Reason = domain.RunUnknown, "提供方未返回可核验的终态，需对账"
+	if ctx.Err() != nil {
+		return receipt, ctx.Err()
+	}
+	if !absent || result.state == "" || exitCode != result.exitCode {
+		return receipt, protocolError
+	}
+	if result.accepted && receipt.AcceptedAt == nil {
+		if err := acknowledge(&receipt, event); err != nil {
+			return receipt, err
+		}
+	}
+	receipt.State, receipt.Text, receipt.Reason = result.state, result.text, result.reason
+	if mcp != nil {
+		receipt.Text = strings.ReplaceAll(receipt.Text, req.MCPToken, "[已脱敏]")
+	}
+	if receipt.State != domain.RunNotStarted {
+		now := time.Now().UTC()
+		receipt.FinishedAt = &now
+	}
+	return receipt, err
+}
