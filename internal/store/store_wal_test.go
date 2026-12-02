@@ -13,6 +13,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
 )
 
 func isSQLiteBusyErr(err error) bool {
@@ -68,7 +71,7 @@ func TestStoreOpenWALPoolAndSyncModes(t *testing.T) {
 		t.Fatalf("ReaderQueryOnly = %d, want 1", pragmas.ReaderQueryOnly)
 	}
 
-	if _, err := st.Reader().ExecContext(ctx, `INSERT INTO workspaces(id, name, is_default) VALUES('ws_ro', 'ro', 0)`); err == nil {
+	if _, err := st.readDB.ExecContext(ctx, `INSERT INTO workspaces(id, name, is_default) VALUES('ws_ro', 'ro', 0)`); err == nil {
 		t.Fatalf("expected reader connection write to fail under mode=ro / query_only=1")
 	}
 
@@ -96,19 +99,19 @@ func TestStoreOpenWALPoolAndSyncModes(t *testing.T) {
 		t.Fatalf("Synchronous(normal) = %d, want 1 (NORMAL)", pNormal.Synchronous)
 	}
 
-	if _, err := ParseSQLiteSyncMode("off"); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("expected ErrInvalid for unsupported sync mode, got %v", err)
+	if _, err := ParseSQLiteSyncMode("off"); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("expected domain.Invalid for unsupported sync mode, got %v", err)
 	}
-	if _, err := Open("   "); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("expected ErrInvalid for blank db path, got %v", err)
+	if _, err := Open("   "); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("expected domain.Invalid for blank db path, got %v", err)
 	}
 
 	symDB := filepath.Join(dir, "link.db")
 	if err := os.Symlink(dbPath, symDB); err != nil {
 		t.Fatalf("Symlink failed: %v", err)
 	}
-	if _, err := Open(symDB); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("expected ErrInvalid for symlink db path, got %v", err)
+	if _, err := Open(symDB); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("expected domain.Invalid for symlink db path, got %v", err)
 	}
 }
 
@@ -126,19 +129,19 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 	ctx := context.Background()
 	stamp := nowUTC()
 	for _, q := range []string{
-		`INSERT INTO workspaces(id, name, is_default) VALUES('ws1','WS',1)`,
+		`INSERT INTO workspaces(id, name, is_default) VALUES('ws1','WS',0)`,
 		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at) VALUES('p1','ws1','P1','','/tmp/p1','local','chat_only','` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c1','p1','general','','` + stamp + `')`,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, created_at) VALUES('mem1','p1','c1','Member 1','worker','permanent','active','` + stamp + `')`,
 		`INSERT INTO threads(id, project_id, channel_id, topic_key, title, status, created_at) VALUES('th1','p1','c1','topic-1','Topic 1','open','` + stamp + `')`,
 	} {
-		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
+		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("seed concurrent db (%s) failed: %v", q, err)
 		}
 	}
 
-	const numWriters = 8
-	const txPerWriter = 100
+	const numWriters = 16
+	const txPerWriter = 50
 	const numReaders = 4
 
 	var seq atomic.Int64
@@ -152,7 +155,7 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 		if err == nil {
 			return
 		}
-		if isSQLiteBusyErr(err) {
+		if errors.Is(err, domain.Unavailable) || isSQLiteBusyErr(err) {
 			busyErrors.Add(1)
 		} else {
 			otherErrors.Add(1)
@@ -180,7 +183,7 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 				default:
 				}
 				var msgCnt, wkpCnt int
-				err := st.Reader().QueryRowContext(ctx, `
+				err := st.readDB.QueryRowContext(ctx, `
 					SELECT (SELECT COUNT(*) FROM messages),
 					       (SELECT COUNT(*) FROM wakeups w JOIN deliveries d ON d.id = w.delivery_id)`).Scan(&msgCnt, &wkpCnt)
 				if err != nil {
@@ -208,33 +211,23 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 				delID := fmt.Sprintf("del_%d_%d_%d", workerID, i, n)
 				wkpID := fmt.Sprintf("wkp_%d_%d_%d", workerID, i, n)
 				audID := fmt.Sprintf("aud_%d_%d_%d", workerID, i, n)
-				ts := nowUTC()
-				if err := st.ExecWriteTx(ctx, func(tx *sql.Tx) error {
-					var nextSeq int64
-					if err := tx.QueryRowContext(ctx, `SELECT coalesce(MAX(sequence), 0) + 1 FROM messages`).Scan(&nextSeq); err != nil {
+				at := time.Now().UTC()
+				scope := domain.Scope{ProjectID: "p1", ChannelID: "c1", ThreadID: "th1"}
+				if err := st.Update(ctx, func(tx domain.Transaction) error {
+					if _, err := tx.InsertMessage(domain.Message{ID: domain.ID(msgID), Scope: scope, SenderID: domain.LocalUser,
+						SourceKind: domain.SourceUser, Content: "concurrent payload", CreatedAt: at}); err != nil {
 						return err
 					}
-					if _, err := tx.ExecContext(ctx,
-						`INSERT INTO messages(sequence, id, project_id, channel_id, thread_id, sender_id, source_kind, content, created_at) VALUES(?, ?, 'p1', 'c1', 'th1', 'user', 'local_user_chat', ?, ?)`,
-						nextSeq, msgID, "concurrent payload", ts); err != nil {
+					if err := tx.InsertDelivery(domain.Delivery{ID: domain.ID(delID), Scope: scope, MessageID: domain.ID(msgID),
+						RecipientMemberID: "mem1", State: domain.DeliveryQueued, CreatedAt: at}); err != nil {
 						return err
 					}
-					if _, err := tx.ExecContext(ctx,
-						`INSERT INTO deliveries(id, project_id, channel_id, thread_id, message_id, recipient_member_id, state, created_at) VALUES(?, 'p1', 'c1', 'th1', ?, 'mem1', 'queued', ?)`,
-						delID, msgID, ts); err != nil {
+					if err := tx.SaveWakeup(domain.Wakeup{ID: domain.ID(wkpID), Scope: scope, DeliveryID: domain.ID(delID),
+						MemberID: "mem1", Reason: "delivery", State: domain.WakeupPending, CreatedAt: at, UpdatedAt: at}); err != nil {
 						return err
 					}
-					if _, err := tx.ExecContext(ctx,
-						`INSERT INTO wakeups(id, project_id, channel_id, thread_id, delivery_id, member_id, reason, state, created_at, updated_at) VALUES(?, 'p1', 'c1', 'th1', ?, 'mem1', 'delivery', 'pending', ?, ?)`,
-						wkpID, delID, ts, ts); err != nil {
-						return err
-					}
-					if _, err := tx.ExecContext(ctx,
-						`INSERT INTO audit_events(id, project_id, channel_id, actor_id, event_type, entity_type, entity_id, payload_json, created_at) VALUES(?, 'p1', 'c1', 'user', 'concurrent_test', 'message', ?, '{}', ?)`,
-						audID, msgID, ts); err != nil {
-						return err
-					}
-					return nil
+					return tx.InsertAudit(domain.AuditEvent{ID: domain.ID(audID), Scope: scope, ActorID: domain.LocalUser,
+						Type: "concurrent_test", EntityType: "message", EntityID: domain.ID(msgID), Payload: []byte("{}"), CreatedAt: at})
 				}); err != nil {
 					recordErr(err)
 				}
@@ -257,7 +250,7 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 	expected := numWriters * txPerWriter
 	for _, tbl := range []string{"messages", "deliveries", "wakeups", "audit_events"} {
 		var cnt int
-		if err := st.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM `+tbl).Scan(&cnt); err != nil {
+		if err := st.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+tbl).Scan(&cnt); err != nil {
 			t.Fatalf("count %s failed: %v", tbl, err)
 		}
 		if cnt != expected {
@@ -265,7 +258,7 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 		}
 	}
 
-	ic, fkViolations, err := CheckIntegrityAndFK(st.Writer())
+	ic, fkViolations, err := CheckIntegrityAndFK(st.writeDB)
 	if err != nil || ic != "ok" || fkViolations != 0 {
 		t.Fatalf("post-concurrency integrity check failed: ic=%q fk=%d err=%v", ic, fkViolations, err)
 	}
@@ -334,8 +327,8 @@ func TestStoreOpenRejectsLegacyDatabaseWithChineseError(t *testing.T) {
 			if st != nil {
 				_ = st.Close()
 			}
-			if !errors.Is(err, ErrInvalid) {
-				t.Fatalf("Open(%s) error = %v, want ErrInvalid", tc.name, err)
+			if !errors.Is(err, domain.Invalid) {
+				t.Fatalf("Open(%s) error = %v, want domain.Invalid", tc.name, err)
 			}
 			msg := err.Error()
 			if !strings.Contains(msg, "旧版") || !strings.Contains(msg, "拒绝") || !strings.Contains(msg, "target_v1") {
@@ -351,4 +344,92 @@ func TestStoreOpenRejectsLegacyDatabaseWithChineseError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func fixtureTx(s *Store, ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func TestRejectedWALDatabaseDoesNotTouchOriginal(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy.sqlite")
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec(`PRAGMA journal_mode=WAL;
+		PRAGMA wal_autocheckpoint=0;
+		PRAGMA user_version=48;
+		CREATE TABLE legacy(id TEXT);
+		INSERT INTO legacy VALUES('original')`); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{dbPath, dbPath + "-wal", dbPath + "-shm"}
+	for _, walOnly := range []bool{false, true} {
+		if walOnly {
+			paths = paths[:2]
+			path := filepath.Join(t.TempDir(), "wal-only.sqlite")
+			for i, suffix := range []string{"", "-wal"} {
+				if err := copyProbeFile(paths[i], path+suffix); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dbPath = path
+			paths = []string{dbPath, dbPath + "-wal"}
+		}
+		hashes := make([]string, len(paths))
+		for i, path := range paths {
+			hashes[i] = sha256File(t, path)
+		}
+		if st, err := Open(dbPath); st != nil || !errors.Is(err, domain.Invalid) || !strings.Contains(err.Error(), "user_version=48") {
+			if st != nil {
+				_ = st.Close()
+			}
+			t.Fatalf("legacy WAL open returned %v, %v", st, err)
+		}
+		for i, path := range paths {
+			if sha256File(t, path) != hashes[i] {
+				t.Fatalf("rejected open modified %s", path)
+			}
+		}
+		if walOnly {
+			if _, err := os.Stat(dbPath + "-shm"); !os.IsNotExist(err) {
+				t.Fatalf("rejected open created SHM: %v", err)
+			}
+		}
+	}
+}
+
+func TestOpenRecoversTargetWithCommittedWAL(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	var original string
+	if err := f.db.writeDB.QueryRow(`PRAGMA database_list`).Scan(new(int), new(string), &original); err != nil {
+		t.Fatal(err)
+	}
+	recovered := filepath.Join(t.TempDir(), "recovered.sqlite")
+	for _, suffix := range []string{"", "-wal"} {
+		requireOK(t, copyProbeFile(original+suffix, recovered+suffix))
+	}
+	st, err := Open(recovered)
+	requireOK(t, err)
+	defer func() { requireOK(t, st.Close()) }()
+	requireOK(t, st.View(f.ctx, func(r domain.Reader) error {
+		p, err := r.Project(f.scope.ProjectID)
+		if err != nil {
+			return err
+		}
+		if p.ID != f.scope.ProjectID {
+			t.Fatalf("recovered project = %+v", p)
+		}
+		return nil
+	}))
 }

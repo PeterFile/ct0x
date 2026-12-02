@@ -17,7 +17,7 @@ func seedContractFixture(t *testing.T, dbPath string) *Store {
 	ctx := context.Background()
 	stamp := nowUTC()
 	stmts := []string{
-		`INSERT INTO workspaces(id, name, is_default) VALUES('ws1','WS',1)`,
+		`INSERT INTO workspaces(id, name, is_default) VALUES('ws1','WS',0)`,
 		`INSERT INTO agent_profiles(id, workspace_id, name, role, provider_id, created_at, updated_at) VALUES('researcher','ws1','Researcher','researcher','pi','` + stamp + `','` + stamp + `'),('preset-general-collaborator','ws1','Analyst','researcher','pi','` + stamp + `','` + stamp + `')`,
 		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at) VALUES('p1','ws1','P1','','/tmp/p1','local','chat_only','` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c1','p1','general','','` + stamp + `')`,
@@ -38,7 +38,7 @@ func seedContractFixture(t *testing.T, dbPath string) *Store {
 		`INSERT INTO sessions(id, project_id, channel_id, thread_id, member_id, provider_id, native_session_id, purpose, created_at, updated_at) VALUES('ses1','p1','c1','th1','m_temp','pi','nat1','worker','` + stamp + `','` + stamp + `')`,
 	}
 	for _, q := range stmts {
-		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
+		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			st.Close()
 			t.Fatalf("seedContractFixture(%s) failed: %v", q, err)
 		}
@@ -53,7 +53,7 @@ func TestDDLContractActiveTurnUniqueness(t *testing.T) {
 	ctx := context.Background()
 	stamp := nowUTC()
 
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO turns(id, project_id, channel_id, thread_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn1','p1','c1','th1','del1','wkp1','ses1','m_temp','tok1','running',?,?)`,
 		stamp, stamp); err != nil {
 		t.Fatalf("insert trn1 failed: %v", err)
@@ -64,28 +64,28 @@ func TestDDLContractActiveTurnUniqueness(t *testing.T) {
 		`INSERT INTO wakeups(id, project_id, channel_id, thread_id, delivery_id, member_id, state, created_at, updated_at) VALUES('wkp_th2','p1','c1','th2','del_th2','m_temp','pending','` + stamp + `','` + stamp + `')`,
 		`INSERT INTO sessions(id, project_id, channel_id, thread_id, member_id, provider_id, native_session_id, purpose, created_at, updated_at) VALUES('ses2','p1','c1','th1','m_temp','pi','nat2','worker','` + stamp + `','` + stamp + `')`,
 	} {
-		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
+		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("setup split proof 1 (%s) failed: %v", q, err)
 		}
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO turns(id, project_id, channel_id, thread_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn_sess_dup','p1','c1','th2','del_th2','wkp_th2','ses1','m_temp','tok_s','starting',?,?)`,
 		stamp, stamp); err == nil {
 		t.Fatalf("expected idx_turns_active_session to reject second active turn on same session")
 	} else if !strings.Contains(err.Error(), "turns.session_id") {
 		t.Fatalf("expected error on turns.session_id, got %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO turns(id, project_id, channel_id, thread_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn_thr_dup','p1','c1','th1','del2','wkp2','ses2','m_temp','tok_t','starting',?,?)`,
 		stamp, stamp); err == nil {
 		t.Fatalf("expected idx_turns_active_thread_member to reject second active turn on same thread+member")
 	} else if !strings.Contains(err.Error(), "turns.project_id") {
 		t.Fatalf("expected error on turns.(project_id,channel_id,thread_id,member_id), got %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE turns SET state='succeeded', updated_at=? WHERE id='trn1'`, stamp); err != nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE turns SET state='succeeded', updated_at=? WHERE id='trn1'`, stamp); err != nil {
 		t.Fatalf("settle trn1 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO turns(id, project_id, channel_id, thread_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn2','p1','c1','th1','del2','wkp2','ses1','m_temp','tok2','succeeded',?,?)`,
 		stamp, stamp); err != nil {
 		t.Fatalf("sequential turn after settle should succeed, got %v", err)
@@ -103,11 +103,11 @@ func TestDDLContractAssignmentHandoverPartialUnique(t *testing.T) {
 		`INSERT INTO tasks(id, project_id, channel_id, title, description, acceptance, assignee_member_id, status, revision, created_at) VALUES('tsk1','p1','c1','Up Task','','Done','m_temp','open',1,'` + stamp + `')`,
 		`INSERT INTO assignments(id, project_id, channel_id, task_id, worker_member_id, status, created_at) VALUES('asn1','p1','c1','tsk1','m_temp','active','` + stamp + `')`,
 	} {
-		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
+		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("setup query failed: %v", err)
 		}
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO assignments(id, project_id, channel_id, task_id, worker_member_id, status, created_at) VALUES('asn_dup','p1','c1','tsk1','m_coord','active',?)`, stamp); err == nil {
 		t.Fatalf("expected duplicate active assignment to fail")
 	}
@@ -119,12 +119,12 @@ func TestDDLContractAssignmentHandoverPartialUnique(t *testing.T) {
 		`UPDATE tasks SET status='open', assignee_member_id='m_coord' WHERE id='tsk1'`,
 		`INSERT INTO assignments(id, project_id, channel_id, task_id, worker_member_id, status, created_at) VALUES('asn2','p1','c1','tsk1','m_coord','active','` + stamp + `')`,
 	} {
-		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
+		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("handover step (%s) failed: %v", q, err)
 		}
 	}
 	var cnt int
-	if err := st.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM assignments WHERE task_id='tsk1'`).Scan(&cnt); err != nil || cnt != 2 {
+	if err := st.readDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM assignments WHERE task_id='tsk1'`).Scan(&cnt); err != nil || cnt != 2 {
 		t.Fatalf("assignments count = %d (err=%v), want 2", cnt, err)
 	}
 }
@@ -147,30 +147,30 @@ func TestDDLContractTaskCancelledAndMandateNoUnrevoke(t *testing.T) {
 		`INSERT INTO mandates(id, project_id, channel_id, thread_id, task_id, task_revision_at_admission, authority_generation, policy_revision, objective, acceptance, status, created_at) VALUES('mnd1','p1','c1','th1','tsk2',1,1,'local-user-explicit/v1','Build report','Verified','active','` + stamp + `')`,
 		`INSERT INTO mandates(id, project_id, channel_id, thread_id, task_id, task_revision_at_admission, authority_generation, policy_revision, objective, acceptance, status, created_at) VALUES('mnd2','p1','c1','th1','tsk2',1,2,'local-user-explicit/v1','Build report v2','Verified','active','` + stamp + `')`,
 	} {
-		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
+		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("setup (%s) failed: %v", q, err)
 		}
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE mandates SET authority_generation=99 WHERE id='mnd1'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE mandates SET authority_generation=99 WHERE id='mnd1'`); err == nil {
 		t.Fatalf("expected mandate core mutation of authority_generation to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE mandates SET status='superseded' WHERE id='mnd2'`); err != nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE mandates SET status='superseded' WHERE id='mnd2'`); err != nil {
 		t.Fatalf("supersede mnd2 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE mandates SET status='active' WHERE id='mnd2'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE mandates SET status='active' WHERE id='mnd2'`); err == nil {
 		t.Fatalf("expected un-supersede of mandate to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`UPDATE mandates SET status='revoked', revoked_at=?, revoked_by='user', revoke_reason='Manual stop' WHERE id='mnd1'`, stamp); err != nil {
 		t.Fatalf("revoke mnd1 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE mandates SET status='active', revoked_at=NULL WHERE id='mnd1'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE mandates SET status='active', revoked_at=NULL WHERE id='mnd1'`); err == nil {
 		t.Fatalf("expected unrevoke of mandate to be rejected by trigger")
 	}
-	if _, err := st.Writer().ExecContext(ctx, `DELETE FROM mandates WHERE id='mnd1'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `DELETE FROM mandates WHERE id='mnd1'`); err == nil {
 		t.Fatalf("expected delete of mandate to be rejected by trigger")
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`UPDATE tasks SET status='cancelled', cancelled_at=?, cancel_reason='Mandate revoked' WHERE id='tsk2'`, stamp); err != nil {
 		t.Fatalf("cancel tsk2 retaining active_attempt_id failed: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestDDLContractTaskThreadM2NAndPinnedArtifactRebind(t *testing.T) {
 	shaA := strings.Repeat("a", 64)
 	shaB := strings.Repeat("b", 64)
 
-	if err := st.ExecWriteTx(ctx, func(tx *sql.Tx) error {
+	if err := fixtureTx(st, ctx, func(tx *sql.Tx) error {
 		for _, q := range []string{
 			`INSERT INTO turns(id, project_id, channel_id, thread_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn1','p1','c1','th1','del1','wkp1','ses1','m_temp','tok1','succeeded','` + stamp + `','` + stamp + `')`,
 			`INSERT INTO turns(id, project_id, channel_id, thread_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn2','p1','c1','th1','del2','wkp2','ses1','m_temp','tok2','succeeded','` + stamp + `','` + stamp + `')`,
@@ -216,12 +216,12 @@ func TestDDLContractTaskThreadM2NAndPinnedArtifactRebind(t *testing.T) {
 		t.Fatalf("m2n/pin fixture commit failed: %v", err)
 	}
 
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`UPDATE task_dependencies SET pinned_dependency_revision=2, pinned_submission_id='sub2', pinned_version_id='ver2', rebound_from_version_id='ver1', rebound_by='m_coord', rebound_at=? WHERE task_id='tsk2' AND dependency_task_id='tsk1'`,
 		stamp); err == nil {
 		t.Fatalf("expected non-user rebind_by to fail CHECK constraint")
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`UPDATE task_dependencies SET pinned_dependency_revision=2, pinned_submission_id='sub2', pinned_version_id='ver2', rebound_from_version_id='ver1', rebound_by='user', rebound_at=?, rebind_decision_id='dec_rebind' WHERE task_id='tsk2' AND dependency_task_id='tsk1'`,
 		stamp); err != nil {
 		t.Fatalf("expected user-approved rebind to succeed, got %v", err)
@@ -236,31 +236,31 @@ func TestDDLContractThreadHeadSkillPinRunExplanation(t *testing.T) {
 	stamp := nowUTC()
 	shaS := strings.Repeat("c", 64)
 
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO turns(id, project_id, channel_id, thread_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn1','p1','c1','th1','del1','wkp1','ses1','m_temp','tok1','running',?,?)`,
 		stamp, stamp); err != nil {
 		t.Fatalf("insert trn1 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO thread_state_revisions(project_id, channel_id, thread_id, task_id, task_revision, revision, is_head, slot, kind, content, source_id, source_message_id, source_sequence, confirmed_at) VALUES('p1','c1','th1','',0,1,1,0,'constraint','Must support legacy CSV','src1','msg1',1,?)`,
 		stamp); err != nil {
 		t.Fatalf("insert head rev 1 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO thread_state_revisions(project_id, channel_id, thread_id, task_id, task_revision, revision, is_head, slot, kind, content, source_id, source_message_id, source_sequence, confirmed_at) VALUES('p1','c1','th1','',0,2,1,1,'plan','Second head must fail','src2','msg2',2,?)`,
 		stamp); err == nil {
 		t.Fatalf("expected second is_head=1 on same thread slot to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO skill_snapshots(id, project_id, channel_id, name, source_kind, source_uri, content_sha256, created_at) VALUES('sk1','p1','c1','csv-audit','project_draft','skills/csv-audit/SKILL.md',?,?)`,
 		shaS, stamp); err != nil {
 		t.Fatalf("insert skill_snapshots failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO turn_skill_bindings(turn_id, skill_snapshot_id, loaded_at) VALUES('trn1','sk1',?)`, stamp); err != nil {
 		t.Fatalf("insert turn_skill_bindings failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO run_explanations(turn_id, project_id, channel_id, thread_id, member_id, idempotency_key, text, created_at) VALUES('trn1','p1','c1','th1','m_temp','idem-expl-1','Checked CSV formula and confirmed scope.',?)`,
 		stamp); err != nil {
 		t.Fatalf("insert run_explanations failed: %v", err)
@@ -274,42 +274,42 @@ func TestDDLContractZeroMemberPresetDedup(t *testing.T) {
 	ctx := context.Background()
 	stamp := nowUTC()
 
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO channel_policies(id, project_id, channel_id, thread_id, revision, is_current, tier, enabled, allow_zero_member_preset, allow_zero_member_create, preferred_profile_id, created_at) VALUES('pol_zm_1','p1','c1',NULL,1,1,'read_only_collab',1,1,1,'researcher',?)`,
 		stamp); err != nil {
 		t.Fatalf("insert channel_policies zero-member row failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_pre1','p1','c1','Researcher','researcher','temporary','active','preset','researcher','msg1',?)`,
 		stamp); err != nil {
 		t.Fatalf("first preset member join failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_pre2','p1','c1','Researcher 2','researcher','temporary','active','preset','researcher','msg2',?)`,
 		stamp); err == nil {
 		t.Fatalf("expected duplicate preset template join in same channel to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_crt_dup_msg','p1','c1','Created Dup Msg','worker','temporary','active','create',NULL,'msg1',?)`,
 		stamp); err == nil {
 		t.Fatalf("expected duplicate origin_message_id in same channel to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_bad_man','p1','c1','Bad Manual','worker','permanent','active','manual','researcher',NULL,?)`,
 		stamp); err == nil {
 		t.Fatalf("expected manual join_kind with non-empty preset_template_id to fail CHECK constraint")
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_crt1','p1','c1','Created 1','worker','temporary','active','create',NULL,'msg2',?)`,
 		stamp); err != nil {
 		t.Fatalf("create join_kind 1 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_crt2','p1','c1','Created 2','worker','temporary','active','create',NULL,'msg3',?)`,
 		stamp); err != nil {
 		t.Fatalf("create join_kind 2 with different origin_message_id should succeed, got %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_pre_c2','p1','c2','Researcher C2','researcher','temporary','active','preset','researcher','msg_c2',?)`,
 		stamp); err != nil {
 		t.Fatalf("preset join in distinct channel c2 should succeed, got %v", err)
@@ -324,14 +324,14 @@ func TestDDLContractGroupADispatchIntentsAndPanelAllowPrep(t *testing.T) {
 	stamp := nowUTC()
 
 	// Zero-member channel c2 allows panel-authorized allow_preparation=1 without preauthorization_message_id.
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO channel_policies(id, project_id, channel_id, thread_id, revision, is_current, tier, enabled, allow_preparation, authorized_by, created_at) VALUES('pol_c2_panel','p1','c2',NULL,1,1,'read_only_collab',1,1,'user',?)`,
 		stamp); err != nil {
 		t.Fatalf("expected panel-authorized allow_preparation=1 without anchor message to succeed: %v", err)
 	}
 
 	// Group A: zero-member channel c2 message + pending dispatch intent in one transaction.
-	if err := st.ExecWriteTx(ctx, func(tx *sql.Tx) error {
+	if err := fixtureTx(st, ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO messages(sequence, id, project_id, channel_id, thread_id, sender_id, source_kind, command_source_id, content, created_at) VALUES(10,'msg_c2_bg','p1','c2','th_c2','user','local_user_chat','src_c2_bg','Help inspect logs',?)`,
 			stamp); err != nil {
@@ -354,7 +354,7 @@ func TestDDLContractGroupADispatchIntentsAndPanelAllowPrep(t *testing.T) {
 		`INSERT INTO wakeups(id, project_id, channel_id, thread_id, delivery_id, member_id, state, created_at, updated_at) VALUES('wkp_c2_bg','p1','c2','th_c2','del_c2_bg','m_c2_pre','pending','` + stamp + `','` + stamp + `')`,
 		`UPDATE channel_dispatch_intents SET state='routed', delivery_id='del_c2_bg', recipient_member_id='m_c2_pre', route_kind='preset', join_notice_message_id='msg_c2_notice', completed_at='` + stamp + `' WHERE sequence=10`,
 	} {
-		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
+		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("Group A settle step (%s) failed: %v", q, err)
 		}
 	}
@@ -374,13 +374,13 @@ func TestDDLContractGroupCThreadCorrectionsAndQueryPlans(t *testing.T) {
 		`INSERT INTO thread_corrections(sequence, id, project_id, channel_id, command_message_id, target_message_id, original_thread_id, previous_thread_id, effective_thread_id, question, created_at) VALUES(1,'tcorr_1','p1','c1','msg_corr_1','msg2','th1','th1','th2','','` + stamp + `')`,
 		`INSERT INTO thread_corrections(sequence, id, project_id, channel_id, command_message_id, target_message_id, original_thread_id, previous_thread_id, effective_thread_id, question, created_at) VALUES(2,'tcorr_2','p1','c1','msg_corr_2','msg2','th1','th2','th1','','` + stamp + `')`,
 	} {
-		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
+		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("Group C setup (%s) failed: %v", q, err)
 		}
 	}
 
 	var movedLater int
-	if err := st.Reader().QueryRowContext(ctx, `
+	if err := st.readDB.QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM thread_corrections c
 			WHERE c.project_id='p1' AND c.channel_id='c1' AND c.target_message_id='msg2'
@@ -391,10 +391,10 @@ func TestDDLContractGroupCThreadCorrectionsAndQueryPlans(t *testing.T) {
 	}
 
 	var planLatest, planIncoming string
-	if err := st.Reader().QueryRowContext(ctx, `EXPLAIN QUERY PLAN SELECT effective_thread_id FROM thread_corrections WHERE project_id='p1' AND channel_id='c1' AND target_message_id='msg2' AND previous_thread_id <> effective_thread_id ORDER BY sequence DESC LIMIT 1`).Scan(new(int), new(int), new(int), &planLatest); err != nil {
+	if err := st.readDB.QueryRowContext(ctx, `EXPLAIN QUERY PLAN SELECT effective_thread_id FROM thread_corrections WHERE project_id='p1' AND channel_id='c1' AND target_message_id='msg2' AND previous_thread_id <> effective_thread_id ORDER BY sequence DESC LIMIT 1`).Scan(new(int), new(int), new(int), &planLatest); err != nil {
 		t.Fatalf("EXPLAIN latest failed: %v", err)
 	}
-	if err := st.Reader().QueryRowContext(ctx, `EXPLAIN QUERY PLAN SELECT target_message_id FROM thread_corrections WHERE project_id='p1' AND channel_id='c1' AND effective_thread_id='th1' AND previous_thread_id <> effective_thread_id ORDER BY target_message_id, sequence`).Scan(new(int), new(int), new(int), &planIncoming); err != nil {
+	if err := st.readDB.QueryRowContext(ctx, `EXPLAIN QUERY PLAN SELECT target_message_id FROM thread_corrections WHERE project_id='p1' AND channel_id='c1' AND effective_thread_id='th1' AND previous_thread_id <> effective_thread_id ORDER BY target_message_id, sequence`).Scan(new(int), new(int), new(int), &planIncoming); err != nil {
 		t.Fatalf("EXPLAIN incoming failed: %v", err)
 	}
 	if !strings.Contains(planLatest, "idx_thread_corrections_latest") || !strings.Contains(planIncoming, "idx_thread_corrections_incoming") {
@@ -439,7 +439,7 @@ func TestDDLContractGroupBAndGroupDWorkReturn(t *testing.T) {
 		`INSERT INTO task_constraint_impacts(id, input_id, project_id, channel_id, source_task_id, task_id, task_revision, kind, ref_id, created_at) VALUES('imp1','twi1','p1','c1','tsk1','tsk1',1,'stale_delegation','dlg1','` + stamp + `')`,
 		`INSERT INTO task_constraint_impacts(id, input_id, project_id, channel_id, source_task_id, task_id, task_revision, kind, ref_id, created_at) VALUES('imp2','twi1','p1','c1','tsk1','tsk1',1,'stale_work_report','rep2','` + stamp + `')`,
 	} {
-		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
+		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("Group B/D step (%s) failed: %v", q, err)
 		}
 	}
@@ -453,37 +453,37 @@ func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
 	stamp := nowUTC()
 
 	// Multi-directory workspace_grants allowed for same member + scope; duplicate same directory rejected.
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, created_at) VALUES('wg1','p1','c1','m_temp','/tmp/d1','/tmp/d1','workspace:/tmp/d1','read_write',?)`,
 		stamp); err != nil {
 		t.Fatalf("insert wg1 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, created_at) VALUES('wg2','p1','c1','m_temp','/tmp/d2','/tmp/d2','workspace:/tmp/d2','read_write',?)`,
 		stamp); err != nil {
 		t.Fatalf("multi-directory grant wg2 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, created_at) VALUES('wg_dup','p1','c1','m_temp','/tmp/d1','/tmp/d1','workspace:/tmp/d1','read_write',?)`,
 		stamp); err == nil {
 		t.Fatalf("expected duplicate active grant on same directory+scope to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE workspace_grants SET scope='read_only' WHERE id='wg1'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE workspace_grants SET scope='read_only' WHERE id='wg1'`); err == nil {
 		t.Fatalf("expected core field mutation on workspace_grants to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE workspace_grants SET status='revoked', revoked_at=?, revoked_by='user' WHERE id='wg1'`, stamp); err != nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE workspace_grants SET status='revoked', revoked_at=?, revoked_by='user' WHERE id='wg1'`, stamp); err != nil {
 		t.Fatalf("revoke wg1 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE workspace_grants SET status='active', revoked_at=NULL WHERE id='wg1'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE workspace_grants SET status='active', revoked_at=NULL WHERE id='wg1'`); err == nil {
 		t.Fatalf("expected unrevoke of workspace_grants to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx, `DELETE FROM workspace_grants WHERE id='wg1'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `DELETE FROM workspace_grants WHERE id='wg1'`); err == nil {
 		t.Fatalf("expected delete of workspace_grants to fail")
 	}
 
 	// Artifact read grants immutability and no-unrevoke.
 	shaA := strings.Repeat("a", 64)
-	if err := st.ExecWriteTx(ctx, func(tx *sql.Tx) error {
+	if err := fixtureTx(st, ctx, func(tx *sql.Tx) error {
 		for _, q := range []string{
 			`INSERT INTO artifacts(id, project_id, channel_id, name, current_version_id, created_at) VALUES('art1','p1','c1','a.md','ver1','` + stamp + `')`,
 			`INSERT INTO artifact_versions(id, artifact_id, project_id, channel_id, author_id, blob_hash, size, applied, created_at) VALUES('ver1','art1','p1','c1','m_temp','` + shaA + `',10,1,'` + stamp + `')`,
@@ -497,28 +497,48 @@ func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("artifact_read_grants setup failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE artifact_read_grants SET version_id='ver2' WHERE id='arg1'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE artifact_read_grants SET version_id='ver2' WHERE id='arg1'`); err == nil {
 		t.Fatalf("expected artifact_read_grants core tamper to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE artifact_read_grants SET status='revoked', revoked_at=? WHERE id='arg1'`, stamp); err != nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE artifact_read_grants SET status='revoked', revoked_at=? WHERE id='arg1'`, stamp); err != nil {
 		t.Fatalf("revoke arg1 failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE artifact_read_grants SET status='active', revoked_at=NULL WHERE id='arg1'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `UPDATE artifact_read_grants SET status='active', revoked_at=NULL WHERE id='arg1'`); err == nil {
 		t.Fatalf("expected artifact_read_grants unrevoke to fail")
 	}
-	if _, err := st.Writer().ExecContext(ctx, `DELETE FROM artifact_read_grants WHERE id='arg1'`); err == nil {
+	if _, err := st.writeDB.ExecContext(ctx, `DELETE FROM artifact_read_grants WHERE id='arg1'`); err == nil {
 		t.Fatalf("expected artifact_read_grants delete to fail")
 	}
 
 	// Decisions status/answer consistency CHECK.
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO turns(id, project_id, channel_id, thread_id, delivery_id, wakeup_id, session_id, member_id, claim_token, state, created_at, updated_at) VALUES('trn_dec','p1','c1','th1','del1','wkp1','ses1','m_temp','tok_d','running',?,?)`,
 		stamp, stamp); err != nil {
 		t.Fatalf("insert trn_dec failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx,
+	if _, err := st.writeDB.ExecContext(ctx,
 		`INSERT INTO decisions(id, project_id, channel_id, thread_id, kind, relay, recipient_id, source_message_id, version, question_json, version_history_json, author_member_id, author_turn_id, status, created_at) VALUES('dec_bad','p1','c1','th1','clarification','origin_thread','user','msg1',1,'{"question":"q"}','[]','m_temp','trn_dec','answered',?)`,
 		stamp); err == nil {
 		t.Fatalf("expected answered decision without answer_id/answered_at to fail CHECK")
+	}
+}
+
+func TestRepositoryHotLookupsUseScopedIndexes(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "indexed.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, tc := range []struct{ query, index string }{
+		{`SELECT id FROM messages WHERE project_id='p' AND channel_id='c' AND sequence<100 ORDER BY sequence DESC LIMIT 50`, "idx_messages_channel_seq"},
+		{`SELECT id FROM tasks WHERE project_id='p' AND channel_id='c' ORDER BY created_at DESC,id DESC LIMIT 50`, "idx_tasks_scope_created"},
+		{`SELECT task_id FROM attempts WHERE turn_id='turn'`, "idx_attempts_turn"},
+		{`SELECT message_id FROM channel_dispatch_intents WHERE state='pending' ORDER BY sequence LIMIT 50`, "idx_channel_dispatch_sequence_pending"},
+	} {
+		var detail string
+		err := st.readDB.QueryRow(`EXPLAIN QUERY PLAN `+tc.query).Scan(new(int), new(int), new(int), &detail)
+		if err != nil || !strings.Contains(detail, tc.index) {
+			t.Fatalf("plan = %q, want index %s: %v", detail, tc.index, err)
+		}
 	}
 }
