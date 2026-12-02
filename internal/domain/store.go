@@ -178,7 +178,7 @@ type Reader interface {
 	Operations(ID) ([]WorkspaceOperation, error)
 	Tasks(Scope, PageQuery) (Page[Task], error)
 	Task(Scope, ID) (TaskDetails, error)
-	SplitParentOrigin(Scope, ID) (ID, error)
+	SplitParentAuthority(Scope, ID) (Mandate, bool, error)
 	ThreadTasks(Scope) ([]Task, error)
 	TasksByAssignee(Scope, ID) ([]Task, error)
 	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)

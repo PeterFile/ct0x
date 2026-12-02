@@ -144,15 +144,19 @@ func (r repository) InsertMandate(m domain.Mandate) error {
 		jsonArray(m.GrantIDs), m.Status, optionalTime(m.RevokedAt), m.Status, m.RevokeReason, stamp(m.CreatedAt), m.ParentMandateID, m.ParentMandateID)
 }
 
-func (r repository) SplitParentOrigin(s domain.Scope, id domain.ID) (domain.ID, error) {
-	return readOne(r, func(row scanner) (origin domain.ID, err error) {
-		err = row.Scan(&origin)
-		return
-	}, `SELECT COALESCE(m.origin_message_id,'') FROM mandates m JOIN tasks t
+func (r repository) SplitParentAuthority(s domain.Scope, id domain.ID) (domain.Mandate, bool, error) {
+	var workspaceWrite bool
+	parent, err := readOne(r, func(row scanner) (m domain.Mandate, err error) {
+		m.ID, m.Scope = id, s
+		err = row.Scan(&m.AuthorityKind, &m.PolicyRevision, &m.OriginMessageID, &m.AssigneeMemberID, jsonInto(&m.GrantIDs), &workspaceWrite)
+		return m, err
+	}, `SELECT m.authority_kind,CAST(m.policy_revision AS INTEGER),COALESCE(m.origin_message_id,''),
+		COALESCE(m.assignee_member_id,''),m.grant_ids_json,t.workspace_write FROM mandates m JOIN tasks t
 		ON t.id=m.task_id AND t.project_id=m.project_id AND t.channel_id=m.channel_id
 		WHERE m.id=? AND m.project_id=? AND m.channel_id=? AND m.thread_id=?
 		AND m.status='active' AND t.status IN ('open','submitted','accepted') AND t.revision=m.task_revision_at_admission`,
 		id, s.ProjectID, s.ChannelID, s.ThreadID)
+	return parent, workspaceWrite, err
 }
 
 func (r repository) EndMandate(s domain.Scope, id domain.ID, status domain.MandateStatus, reason string, at time.Time) error {

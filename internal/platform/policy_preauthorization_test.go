@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -142,6 +144,170 @@ func TestPreauthorizedSplitPinsParentAndRemainsBoundToAuthority(t *testing.T) {
 			_, err = f.s.StartAttempt(f.ctx, scope, r.child.ID, domain.AttemptInput{}, key("stale child start"))
 			if !errors.Is(err, domain.PreconditionFailed) {
 				t.Fatalf("stale child under %s could reserve an attempt: %v", change, err)
+			}
+		})
+	}
+}
+
+func TestSplitChildRechecksPermanentTopicApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name, request string
+		queued        bool
+	}{
+		{"queued after read approval", "请调查 AUTH-52 的目录样本。", true},
+		{"running after write approval", "请修改文件 AUTH-53 的配置。", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			worker := f.member(t, "父任务负责人", domain.Permanent)
+			grant := writeGrant(t, f, worker.ID, "approved directory")
+			if err := os.WriteFile(filepath.Join(grant.Root, "sample.txt"), []byte("样本"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.queued {
+				_ = writeGrant(t, f, worker.ID, "other directory")
+			}
+			if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
+				AllowPreparation: true}, key("read-only preparation")); err != nil {
+				t.Fatal(err)
+			}
+			in := domain.MessageInput{Content: tc.request, RecipientMemberIDs: []domain.ID{worker.ID}}
+			original := f.message(t, in, key("original request"))
+			if original.Task != nil || original.Decision == nil {
+				t.Fatal("original request did not need a directory decision")
+			}
+			i := slices.IndexFunc(original.Decision.Question.Options, func(o domain.DecisionOption) bool {
+				return o.Effect == "authorize_permanent" && o.GrantID == grant.ID
+			})
+			if i < 0 {
+				t.Fatal("missing permanent directory option")
+			}
+			if _, err := f.s.AnswerDecision(f.ctx, original.Decision.ID, domain.AnswerInput{Version: original.Decision.Version, OptionIndex: &i},
+				key("approve topic")); err != nil {
+				t.Fatal(err)
+			}
+			scope := original.Message.Scope
+			initial, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
+			if err != nil || len(initial.Items) != 1 {
+				t.Fatalf("original approved task missing: %v", err)
+			}
+			if _, err := f.s.CancelTask(f.ctx, scope, initial.Items[0].ID, "另行开工", key("cancel original task")); err != nil {
+				t.Fatal(err)
+			}
+			parent := f.message(t, in, key("start under permanent approval"))
+			if parent.Task == nil || parent.Decision != nil || parent.Message.Scope != scope {
+				t.Fatal("permanent topic approval did not admit the parent")
+			}
+			destination := f.message(t, domain.MessageInput{Content: "新话题：其他事项", Routing: domain.RoutePublic}, key("other topic")).Message
+			moveOriginal := func() {
+				t.Helper()
+				if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: original.Message.ID,
+					ThreadID: destination.ThreadID}, key("correct original request")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			type splitResult struct {
+				value any
+				err   error
+			}
+			split := make(chan splitResult, 1)
+			childRun := make(chan domain.ExecutionIdentity, 1)
+			releaseParent, releaseChild := make(chan struct{}, 1), make(chan struct{})
+			defer close(releaseParent)
+			defer close(releaseChild)
+			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				at := time.Now().UTC()
+				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at}
+				if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+					return receipt, err
+				}
+				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+				if err != nil {
+					return receipt, err
+				}
+				if id.TaskID != parent.Task.ID {
+					childRun <- id
+					<-releaseChild
+					return receipt, nil
+				}
+				m := key("split under permanent approval")
+				value, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolCreateTask, PayloadSHA256: m.PayloadSHA256,
+					Input: domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: m.Key}, Title: "整理调查样本",
+						Description: "读取已获准的目录", Acceptance: "交付样本摘要"}})
+				split <- splitResult{value, err}
+				<-releaseParent
+				return receipt, nil
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			var child domain.Task
+			select {
+			case result := <-split:
+				var ok bool
+				if child, ok = result.value.(domain.Task); result.err != nil || !ok {
+					t.Fatalf("parent could not prepare a child: %v", result.err)
+				}
+			case <-time.After(4 * time.Second):
+				t.Fatal("parent did not split a child")
+			}
+			detail, err := f.s.Task(f.ctx, scope, child.ID)
+			if err != nil || detail.WorkspaceWrite || detail.Mandate == nil || detail.Mandate.ParentTaskID != parent.Task.ID ||
+				!slices.Equal(detail.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+				t.Fatalf("child did not inherit the exact read grant from its parent: %v", err)
+			}
+			if tc.queued {
+				attempt, err := f.s.StartAttempt(f.ctx, scope, child.ID, domain.AttemptInput{}, key("reserve while authorized"))
+				if err != nil {
+					t.Fatalf("could not reserve an attempt under current authority: %v", err)
+				}
+				moveOriginal()
+				releaseParent <- struct{}{}
+				waitFor(t, func() bool {
+					page, err := f.s.Attempts(f.ctx, scope, child.ID, domain.PageQuery{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, a := range page.Items {
+						if a.ID != attempt.ID || a.State == domain.RunStarting {
+							continue
+						}
+						if a.State != domain.RunNotStarted || a.TurnID != "" {
+							t.Fatalf("child attempt reached state %s after its original approval moved", a.State)
+						}
+						return true
+					}
+					return false
+				})
+				for _, id := range []domain.ID{parent.Task.ID, child.ID} {
+					if _, err := f.s.StartAttempt(f.ctx, scope, id, domain.AttemptInput{}, key("reserve after correction")); !errors.Is(err, domain.PreconditionFailed) {
+						t.Errorf("task %s could reserve an attempt after the approval moved: %v", id, err)
+					}
+				}
+				return
+			}
+			releaseParent <- struct{}{}
+			var id domain.ExecutionIdentity
+			select {
+			case id = <-childRun:
+				if id.TaskID != child.ID || id.Scope != scope {
+					t.Fatal("running child lost its task or topic binding")
+				}
+			case <-time.After(4 * time.Second):
+				t.Fatal("authorized child did not start")
+			}
+			call := domain.MemberCall{Name: domain.ToolReadArtifact,
+				Input: domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.txt"}}
+			value, err := f.s.CallMemberTool(f.ctx, id, call)
+			result, ok := value.(domain.ToolReadArtifactResult)
+			if err != nil || !ok || result.Text == nil || *result.Text != "样本" {
+				t.Fatalf("authorized child could not read its directory: %v", err)
+			}
+			moveOriginal()
+			value, err = f.s.CallMemberTool(f.ctx, id, call)
+			result, _ = value.(domain.ToolReadArtifactResult)
+			if !errors.Is(err, domain.PreconditionFailed) || result.Text != nil {
+				t.Fatalf("running child could still read after its parent's approval moved: %v", err)
 			}
 		})
 	}

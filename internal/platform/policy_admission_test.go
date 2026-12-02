@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -97,6 +98,112 @@ func TestWriteMentionsWithoutADirectiveDoNotRequestWriteAuthority(t *testing.T) 
 		if r.Task == nil || r.Task.WorkspaceWrite {
 			t.Error("quoted, prohibited, or reported write should admit only non-writing work")
 		}
+	}
+}
+
+func TestInvestigationWriteIntentRequiresCurrentDirective(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "事故调查负责人", domain.Permanent)
+	g := writeGrant(t, f, worker.ID, "incident directory")
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true, AllowPreparation: true,
+		AllowWorkspaceChanges: true, MaxAdmissions: 8}, key("incident policy")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, content string
+		write         bool
+	}{
+		{"reported complement", "请调查这次事故的原因，修改文件的是谁一直没有查明。", false},
+		{"reported in a separate sentence", "请调查这次事故的原因。修改文件的是谁一直没有查明。", false},
+		{"reported chronology", "请调查这次事故的原因。修改文件后才出现告警。", false},
+		{"reported status", "请调查这次事故的原因。修改文件已经完成。", false},
+		{"reported instruction", "请调查这次事故的原因，值班人当时说，修改文件。", false},
+		{"current instruction in a clause", "请调查这次事故的原因，请修改文件恢复配置。", true},
+		{"current instruction with file attribute", "请调查这次事故的原因，请修改文件的编码。", true},
+		{"current standalone instruction", "请调查这次事故的原因。修改文件恢复配置。", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := f.message(t, domain.MessageInput{Content: tc.content}, key(tc.name))
+			if r.Task == nil || r.Decision != nil {
+				t.Fatalf("expected admitted work, task=%t decision=%t", r.Task != nil, r.Decision != nil)
+			}
+			work, err := f.s.Task(f.ctx, r.Message.Scope, r.Task.ID)
+			if err != nil || work.Mandate == nil || !slices.Equal(work.Mandate.GrantIDs, []domain.ID{g.ID}) {
+				t.Fatalf("work did not pin its directory: %v", err)
+			}
+			if work.WorkspaceWrite != tc.write {
+				t.Fatalf("workspace_write = %t, want %t", work.WorkspaceWrite, tc.write)
+			}
+		})
+	}
+}
+
+func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
+	const constraint = "约束：不要修改文件，只提交方案"
+	const replacement = "约束：保留原版配置作为对照"
+	for _, tc := range []struct {
+		name, instruction, retained string
+		noise                       int
+		replace, correct, write     bool
+	}{
+		{name: "recent constraint", retained: constraint},
+		{name: "constraint beyond recent history", retained: constraint, noise: 13},
+		{name: "current instruction", instruction: "按刚才讨论的开始做。不要修改文件，只提交方案。"},
+		{name: "superseded constraint", retained: replacement, replace: true, write: true},
+		{name: "constraint moved away", correct: true, write: true},
+		{name: "affirmative inherited goal", write: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			worker := f.member(t, "配置负责人", domain.Permanent)
+			grant := writeGrant(t, f, worker.ID, "configuration directory")
+			p, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true, AllowPreparation: true,
+				AllowAutoText: true, AllowWorkspaceChanges: true}, key("configuration policy"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			goal := f.message(t, domain.MessageInput{Content: "目标：修改文件配置", Routing: domain.RoutePublic}, key("goal")).Message
+			if tc.retained != "" || tc.correct {
+				saved := f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: constraint, Routing: domain.RoutePublic}, key("constraint"))
+				if tc.correct {
+					other := f.message(t, domain.MessageInput{Content: "新话题：独立方案", Routing: domain.RoutePublic}, key("other topic")).Message
+					if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: saved.Message.ID,
+						ThreadID: other.ThreadID}, key("move constraint")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if tc.replace {
+				f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: replacement, Routing: domain.RoutePublic}, key("replace constraint"))
+			}
+			for i := range tc.noise {
+				noise := fmt.Sprintf("闲聊 %d", i)
+				f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: noise, Routing: domain.RoutePublic}, key(noise))
+			}
+			instruction := tc.instruction
+			if instruction == "" {
+				instruction = "按刚才讨论的开始做。"
+			}
+			r := f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: instruction}, key("start from discussion"))
+			if r.Task == nil || r.Decision != nil {
+				t.Fatalf("expected admitted work, task=%t decision=%t", r.Task != nil, r.Decision != nil)
+			}
+			work, err := f.s.Task(f.ctx, goal.Scope, r.Task.ID)
+			if err != nil || work.Mandate == nil || work.Mandate.PolicyRevision != p.Revision || work.Mandate.OriginMessageID != r.Message.ID {
+				t.Fatalf("task lost its policy or instruction: %v", err)
+			}
+			var grants []domain.ID
+			if tc.write {
+				grants = []domain.ID{grant.ID}
+			}
+			if work.WorkspaceWrite != tc.write || !slices.Equal(work.Mandate.GrantIDs, grants) {
+				t.Errorf("workspace_write = %t, grants = %v, want %t and %v", work.WorkspaceWrite, work.Mandate.GrantIDs, tc.write, grants)
+			}
+			if !strings.Contains(work.Mandate.Description, goal.Content) || !strings.Contains(work.Mandate.Description, tc.retained) ||
+				strings.Contains(work.Mandate.Description, constraint) != (tc.retained == constraint) {
+				t.Errorf("mandate description lost the current goal or constraint: %q", work.Mandate.Description)
+			}
+		})
 	}
 }
 
@@ -279,6 +386,65 @@ func TestReadOnlyOverridePinsGrantAndStaysInTopic(t *testing.T) {
 	}
 }
 
+func TestPermanentReadAuthorizationUsesBoundMemberWithoutMention(t *testing.T) {
+	for _, tc := range []string{"no coordinator", "other member coordinates"} {
+		t.Run(tc, func(t *testing.T) {
+			f := newFixture(t)
+			a, b := f.member(t, "甲", domain.Permanent), f.member(t, "乙", domain.Permanent)
+			_ = writeGrant(t, f, a.ID, "first member directory")
+			grant := writeGrant(t, f, b.ID, "approved member directory")
+			in := domain.PolicyInput{MaxAdmissions: 8}
+			if tc == "other member coordinates" {
+				in.CoordinatorMemberID = a.ID
+			}
+			if _, err := f.s.SavePolicy(f.ctx, f.scope, in, key("channel policy")); err != nil {
+				t.Fatal(err)
+			}
+			const content = "请调查 INV-312 的目录样本。"
+			first := f.message(t, domain.MessageInput{Content: content, RecipientMemberIDs: []domain.ID{b.ID}}, key("first investigation"))
+			if first.Decision == nil || first.Task != nil {
+				t.Fatal("initial investigation should request authorization")
+			}
+			i := slices.IndexFunc(first.Decision.Question.Options, func(o domain.DecisionOption) bool {
+				return o.Effect == "authorize_permanent" && o.MemberID == b.ID && o.GrantID == grant.ID
+			})
+			if i < 0 {
+				t.Fatal("missing permanent read option for the requested member and directory")
+			}
+			if _, err := f.s.AnswerDecision(f.ctx, first.Decision.ID, domain.AnswerInput{Version: first.Decision.Version, OptionIndex: &i},
+				key("approve second member's directory")); err != nil {
+				t.Fatal(err)
+			}
+			scope := first.Message.Scope
+			preview, err := f.s.PreviewPolicy(f.ctx, scope, domain.PolicyPreviewInput{Operation: domain.ReadOnlyInvestigation})
+			if err != nil || !preview.Eligible || preview.MemberID != b.ID || !slices.Equal(preview.GrantIDs, []domain.ID{grant.ID}) {
+				t.Errorf("preview lost the approved member or directory: %+v, %v", preview, err)
+			}
+			next := f.message(t, domain.MessageInput{Content: content}, key("unaddressed investigation"))
+			if next.Task == nil || next.Decision != nil || next.Message.Scope != scope {
+				t.Errorf("same topic did not reuse permanent read authorization: task=%t decision=%t", next.Task != nil, next.Decision != nil)
+			} else {
+				task, err := f.s.Task(f.ctx, scope, next.Task.ID)
+				if err != nil || task.WorkspaceWrite || task.Assignment == nil || task.Assignment.MemberID != b.ID ||
+					task.Mandate == nil || !slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+					t.Errorf("admission changed the approved member, directory, or access type: %v", err)
+				}
+			}
+			direct := f.message(t, domain.MessageInput{Content: content, RecipientMemberIDs: []domain.ID{a.ID}}, key("direct to unapproved member"))
+			if direct.Task != nil || direct.Decision == nil {
+				t.Error("a different explicit recipient reused the permanent approval")
+			}
+			if _, err := f.s.LeaveMember(f.ctx, f.scope, b.ID, key("approved member left")); err != nil {
+				t.Fatal(err)
+			}
+			after := f.message(t, domain.MessageInput{Content: content}, key("investigation after member left"))
+			if after.Task != nil || after.Decision == nil {
+				t.Error("unaddressed request switched to a different member")
+			}
+		})
+	}
+}
+
 func TestStalePolicyMandateCannotReserveAttempt(t *testing.T) {
 	f := newFixture(t)
 	f.member(t, "文档负责人", domain.Permanent)
@@ -355,5 +521,49 @@ func TestPolicyPreviewRESTIsScopedAndReadOnly(t *testing.T) {
 	}
 	if len(tasks.Items)+len(inbox.Items)+len(history.Items) != 0 || current.ID != p.ID {
 		t.Fatal("dry preview changed visible workspace state")
+	}
+}
+
+func TestPolicyPreviewWithoutThreadUsesMainTopicOverride(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "写入负责人", domain.Permanent)
+	grant := writeGrant(t, f, worker.ID, "preview directory")
+	p, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+		AllowWorkspaceChanges: true}, key("channel write policy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := f.message(t, domain.MessageInput{Content: "群聊讨论", Routing: domain.RoutePublic}, key("main topic")).Message
+	other := f.message(t, domain.MessageInput{Content: "新话题：目录维护", Routing: domain.RoutePublic}, key("other topic")).Message
+	override, err := f.s.SavePolicy(f.ctx, main.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
+		AllowPreparation: true}, key("main read-only policy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := f.message(t, domain.MessageInput{Content: "请修改文件。"}, key("main write request"))
+	if r.Message.Scope != main.Scope || r.Task != nil || r.Decision == nil ||
+		r.Decision.Question.PolicyOperation != domain.WorkspaceWrite || r.Decision.Question.PolicyRevision != override.Revision {
+		t.Fatal("main topic admission did not honor its scoped override")
+	}
+	for _, tc := range []struct {
+		name, query string
+		revision    int64
+		grants      []domain.ID
+	}{
+		{"default main topic", "", r.Decision.Question.PolicyRevision, nil},
+		{"explicit main topic", "?thread_id=" + string(main.ThreadID), override.Revision, nil},
+		{"other topic", "?thread_id=" + string(other.ThreadID), p.Revision, []domain.ID{grant.ID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"operation":"workspace_write"}`
+			w := policyRequest(t, f, http.MethodPost, "/policy/preview"+tc.query, body)
+			var out domain.PolicyPreview
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != http.StatusOK {
+				t.Fatalf("policy preview status = %d: %v", w.Code, err)
+			}
+			if out.Eligible != (len(tc.grants) != 0) || out.PolicyRevision != tc.revision || !slices.Equal(out.GrantIDs, tc.grants) {
+				t.Fatalf("preview = %+v, want revision %d and grants %v", out, tc.revision, tc.grants)
+			}
+		})
 	}
 }

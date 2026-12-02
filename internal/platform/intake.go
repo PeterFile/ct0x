@@ -135,6 +135,7 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 		ThreadID: source.ThreadID}
 	known := !explicit
 	writeText := source.Content
+	var writeLimits []string
 	if explicit {
 		page, err := tx.History(source.Scope, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 12}})
 		if err != nil {
@@ -160,28 +161,30 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 				candidates = append(candidates, m)
 			}
 		}
-		if objective.ID == "" {
-			facts, err := tx.ThreadState(source.Scope, "")
+		facts, err := tx.ThreadState(source.Scope, "")
+		if err != nil {
+			return in, false, err
+		}
+		var constraints []string
+		for _, fact := range facts {
+			if fact.Kind != domain.ThreadConstraint && (fact.Kind != domain.ThreadGoal || objective.ID != "") {
+				continue
+			}
+			m, err := tx.Message(source.Scope, fact.SourceMessageID)
+			if errors.Is(err, domain.NotFound) {
+				continue
+			}
 			if err != nil {
 				return in, false, err
 			}
-			for _, fact := range facts {
-				goal, ok := strings.CutPrefix(strings.TrimSpace(fact.Content), "目标：")
-				if fact.Kind != domain.ThreadGoal || !ok || strings.TrimSpace(goal) == "" {
-					continue
-				}
-				m, err := tx.Message(source.Scope, fact.SourceMessageID)
-				if errors.Is(err, domain.NotFound) {
-					continue
-				}
-				if err != nil {
-					return in, false, err
-				}
-				if m.SourceKind == domain.SourceUser && m.Sequence < source.Sequence {
-					objective = m
-					candidates = append(candidates, m)
-					break
-				}
+			if m.SourceKind != domain.SourceUser || m.SenderID != domain.LocalUser || m.Sequence >= source.Sequence {
+				continue
+			}
+			if fact.Kind == domain.ThreadConstraint {
+				constraints = append(constraints, fact.Content)
+			} else if goal, ok := strings.CutPrefix(strings.TrimSpace(fact.Content), "目标："); ok && strings.TrimSpace(goal) != "" {
+				objective = m
+				candidates = append(candidates, m)
 			}
 		}
 		if objective.ID != "" {
@@ -192,19 +195,27 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 				in.Description += "\n" + m.Content
 				if _, acceptance, ok := strings.Cut(m.Content, "验收："); ok && strings.TrimSpace(acceptance) != "" && m.SourceKind == domain.SourceUser {
 					in.Acceptance = acceptance
-					writeText += "\n验收：" + acceptance
+					writeLimits = append(writeLimits, "验收："+acceptance)
 				}
 			}
+			for _, constraint := range constraints {
+				in.Description += "\n" + constraint
+			}
+			writeLimits = append(writeLimits, constraints...)
 			known = true
 		}
 	}
-	if coordination.WorkspaceWriteRequested(writeText) {
+	if coordination.WorkspaceWriteRequested(writeText, writeLimits...) {
 		in.Kind, in.WorkspaceWrite = domain.CodingTask, true
 	}
 	return in, known, nil
 }
 
 func availableWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipients []domain.ID) ([]domain.Member, error) {
+	return selectWorkers(tx, scope, p, recipients, p.CoordinatorMemberID)
+}
+
+func selectWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipients []domain.ID, preferred domain.ID) ([]domain.Member, error) {
 	var workers []domain.Member
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := tx.Members(scope, q)
@@ -216,7 +227,7 @@ func availableWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, rec
 				(len(recipients) > 0 && !slices.Contains(recipients, member.ID)) || !policyWorkerAllowed(p, member.ID) {
 				continue
 			}
-			if len(recipients) == 0 && member.ID == p.CoordinatorMemberID {
+			if len(recipients) == 0 && member.ID == preferred {
 				return []domain.Member{member}, nil
 			}
 			workers = append(workers, member)

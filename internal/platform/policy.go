@@ -51,6 +51,17 @@ func topicGrantBase(p domain.Policy) *domain.TopicGrantAuthorization {
 	return p.TopicRead
 }
 
+func topicGrantRule(p domain.Policy, op domain.PolicyOperation) *domain.TopicGrantAuthorization {
+	switch op {
+	case domain.ReadOnlyInvestigation:
+		return p.TopicRead
+	case domain.WorkspaceWrite:
+		return p.TopicWrite
+	default:
+		return nil
+	}
+}
+
 func readPreparationAllowed(p domain.Policy) bool {
 	return p.Enabled && p.AllowPreparation && p.Tier != domain.ChatOnly
 }
@@ -97,7 +108,11 @@ func validateInvestigationRule(r domain.Reader, scope domain.Scope, p domain.Pol
 
 func assessPolicy(r domain.Reader, scope domain.Scope, p domain.Policy, op domain.PolicyOperation, recipients []domain.ID, explicit bool) (domain.PolicyPreview, []domain.Member, error) {
 	out := domain.PolicyPreview{PolicyRevision: p.Revision, GrantIDs: []domain.ID{}}
-	workers, err := availableWorkers(r, scope, p, recipients)
+	preferred := p.CoordinatorMemberID
+	if rule := topicGrantRule(p, op); rule != nil {
+		preferred = rule.MemberID
+	}
+	workers, err := selectWorkers(r, scope, p, recipients, preferred)
 	if err != nil {
 		return out, nil, err
 	}
@@ -137,13 +152,11 @@ func assessPolicy(r domain.Reader, scope domain.Scope, p domain.Policy, op domai
 
 func policyGrants(r domain.Reader, scope domain.Scope, p domain.Policy, op domain.PolicyOperation, member domain.ID) ([]domain.ID, string, error) {
 	write := op == domain.WorkspaceWrite
-	rule := p.TopicRead
 	allowed := readPreparationAllowed(p)
 	if write {
-		rule = p.TopicWrite
 		allowed = policyWriteAllowed(p, member, nil)
 	}
-	if rule != nil {
+	if rule := topicGrantRule(p, op); rule != nil {
 		if rule.MemberID == member {
 			if err := topicGrantSourceCurrent(r, p, op); errors.Is(err, domain.PreconditionFailed) {
 				return nil, "话题授权的原始请求已失效", nil
@@ -195,16 +208,16 @@ func (s *Service) PreviewPolicy(ctx context.Context, scope domain.Scope, in doma
 		if err := validatePolicyScope(r, scope); err != nil {
 			return domain.PolicyPreview{}, err
 		}
-		p, err := policy(r, scope)
-		if err != nil {
-			return domain.PolicyPreview{}, err
-		}
 		if scope.ThreadID == "" {
 			thread, err := r.ThreadByKey(scope, "channel")
 			if err != nil && !errors.Is(err, domain.NotFound) {
 				return domain.PolicyPreview{}, err
 			}
 			scope.ThreadID = thread.ID
+		}
+		p, err := policy(r, scope)
+		if err != nil {
+			return domain.PolicyPreview{}, err
 		}
 		var recipients []domain.ID
 		if in.MemberID != "" {
@@ -221,36 +234,38 @@ func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails)
 	if err != nil {
 		return p, err
 	}
-	if !policyAuthorityCurrent(p, task) || (m.Scope != scope && len(m.GrantIDs) != 0) {
+	if err := mandateAuthority(r, scope, p, *m, task.WorkspaceWrite); err != nil || m.ParentMandateID == "" {
+		return p, err
+	}
+	parent, workspaceWrite, err := r.SplitParentAuthority(scope, m.ParentMandateID)
+	if errors.Is(err, domain.NotFound) {
 		return p, domain.PreconditionFailed
 	}
-	if m.ParentMandateID != "" {
-		origin, err := r.SplitParentOrigin(scope, m.ParentMandateID)
-		if errors.Is(err, domain.NotFound) {
-			return p, domain.PreconditionFailed
-		}
-		if err != nil {
-			return p, err
-		}
-		if _, err := authoritySourceCurrent(r, scope, origin); err != nil {
-			return p, err
-		}
+	if err != nil {
+		return p, err
+	}
+	return p, mandateAuthority(r, scope, p, parent, workspaceWrite)
+}
+
+func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m domain.Mandate, workspaceWrite bool) error {
+	if !policyAuthorityCurrent(p, m, workspaceWrite) || (m.Scope != scope && len(m.GrantIDs) != 0) {
+		return domain.PreconditionFailed
 	}
 	if m.Scope != scope {
-		return p, nil
+		return nil
 	}
 	source, err := authoritySourceCurrent(r, scope, m.OriginMessageID)
 	if err != nil || m.AuthorityKind != domain.PolicyAuthority || source.SourceKind != domain.SourceUser {
-		return p, err
+		return err
 	}
-	op, rule := domain.ReadOnlyInvestigation, p.TopicRead
-	if task.WorkspaceWrite {
-		op, rule = domain.WorkspaceWrite, p.TopicWrite
+	op := domain.ReadOnlyInvestigation
+	if workspaceWrite {
+		op = domain.WorkspaceWrite
 	}
-	if matchesTopicGrant(rule, m.AssigneeMemberID, m.GrantIDs) {
-		return p, topicGrantSourceCurrent(r, p, op)
+	if matchesTopicGrant(topicGrantRule(p, op), m.AssigneeMemberID, m.GrantIDs) {
+		return topicGrantSourceCurrent(r, p, op)
 	}
-	return p, nil
+	return nil
 }
 
 func topicGrantSourceCurrent(r domain.Reader, p domain.Policy, op domain.PolicyOperation) error {
@@ -279,15 +294,14 @@ func authoritySourceCurrent(r domain.Reader, scope domain.Scope, id domain.ID) (
 	return source, err
 }
 
-func policyAuthorityCurrent(p domain.Policy, t domain.TaskDetails) bool {
-	m := t.Mandate
+func policyAuthorityCurrent(p domain.Policy, m domain.Mandate, workspaceWrite bool) bool {
 	if m.AuthorityKind != domain.PolicyAuthority {
-		return (!t.WorkspaceWrite && len(m.GrantIDs) == 0) || m.PolicyRevision == p.Revision
+		return (!workspaceWrite && len(m.GrantIDs) == 0) || m.PolicyRevision == p.Revision
 	}
 	if m.PolicyRevision != p.Revision {
 		return false
 	}
-	if t.WorkspaceWrite {
+	if workspaceWrite {
 		return policyWriteAllowed(p, m.AssigneeMemberID, m.GrantIDs)
 	}
 	return p.Enabled || matchesTopicGrant(p.TopicRead, m.AssigneeMemberID, m.GrantIDs)
