@@ -65,7 +65,7 @@ func Run(ctx context.Context, stage string, inspect func() error) error {
 	return err
 }
 
-var errRejected = errors.New("preflight rejected")
+var errRejected = errors.New("预检未通过")
 
 func Check(ctx context.Context, stage string, inspect func() bool) bool {
 	return Run(ctx, stage, func() error {

@@ -1,84 +1,51 @@
-// Package contextpack renders deterministic, byte-bounded UTF-8 JSON.
-// The caller must provide an already bound scope and authoritative provenance;
-// this package neither authenticates identities nor reads paths or changes tasks.
 package contextpack
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
 )
 
-type Scope struct {
-	GroupID        string `json:"group_id"`
-	ConversationID string `json:"conversation_id"`
-}
-
-// Kind classifies supplied provenance or statements, never inferred from text.
-type Kind string
-
-const (
-	MessageKind       Kind = "message"
-	ConfirmedDecision Kind = "confirmed_decision"
-	Suggestion        Kind = "suggestion"
-	Dispute           Kind = "dispute"
-	// Observation is an ordinary factual paraphrase with no authority or decision
-	// meaning. It is valid only for statements, never Message or Source provenance.
-	Observation Kind = "observation"
-)
-
 type Source struct {
-	Scope    Scope  `json:"scope"`
-	ID       string `json:"id"`
-	Sequence uint64 `json:"sequence"`
-	Kind     Kind   `json:"kind"`
-}
-
-type Message struct {
-	Source
-	Content string `json:"content"`
+	Scope    domain.Scope `json:"scope"`
+	ID       domain.ID    `json:"id"`
+	Sequence int64        `json:"sequence"`
 }
 
 type Statement struct {
-	Kind    Kind     `json:"kind"`
+	Kind    string   `json:"kind"`
 	Text    string   `json:"text"`
 	Sources []Source `json:"sources"`
 }
 
-// Summary sources must be strictly sequence ordered within each statement and
-// not exceed CoveredThrough. CoverageAnchor, when present, identifies that
-// frontier; otherwise a statement source must do so. Only anchored summaries may
-// have no statements. Versions start at one.
-// Confirmed decisions require exclusively confirmed-decision sources.
 type Summary struct {
-	Scope          Scope       `json:"scope"`
-	Version        uint64      `json:"version"`
-	CoveredThrough uint64      `json:"covered_through"`
-	CoverageAnchor *Source     `json:"coverage_anchor,omitempty"`
-	Statements     []Statement `json:"statements"`
+	Scope          domain.Scope `json:"scope"`
+	Version        int64        `json:"version"`
+	CoverageAnchor Source       `json:"coverage_anchor"`
+	Statements     []Statement  `json:"statements"`
 }
 
 type Input struct {
-	Scope            Scope
+	Scope            domain.Scope
 	Responsibility   string
 	Permissions      []string
-	Pending, History []Message
+	TaskID           domain.ID
+	TaskRevision     int64
+	ThreadState      []domain.ThreadFact
+	History, Pending []domain.Message
+	SummaryEvidence  []domain.Message
 	Summary          *Summary
-	// StateScope is independently bound by the caller. State is mandatory but
-	// never supplies ContextPack sequences or summary coverage.
-	StateScope  domain.ThreadStateScope
-	ThreadState *domain.ThreadStateSnapshot
-	MaxBytes    int
+	Experience       []domain.ProjectExperience
+	AfterSequence    int64
+	MaxBytes         int
 }
 
 var ErrInvalid = errors.New("上下文输入无效")
 
-// BudgetError reports the minimum mandatory packet size.
 type BudgetError struct {
 	Required int
 	Limit    int
@@ -88,184 +55,182 @@ func (e *BudgetError) Error() string {
 	return fmt.Sprintf("上下文预算不足：需要 %d 字节，上限 %d 字节", e.Required, e.Limit)
 }
 
-type packet struct {
-	Scope          Scope                       `json:"scope"`
-	Responsibility string                      `json:"responsibility"`
-	Permissions    []string                    `json:"permissions"`
-	Pending        []Message                   `json:"pending"`
-	ThreadState    *domain.ThreadStateSnapshot `json:"thread_state,omitempty"`
-	Summary        *Summary                    `json:"summary,omitempty"`
-	History        []Message                   `json:"history"`
-	Overflow       []Source                    `json:"overflow"`
+type threadState struct {
+	Facts      []domain.ThreadFact        `json:"facts"`
+	Experience []domain.ProjectExperience `json:"experience,omitempty"`
 }
 
-// Build returns compact JSON without a trailing newline. All material must match
-// both scope IDs. Sequences are positive and unique across message identities;
-// duplicate messages (even across pending/history) are rejected. Matching source
-// references may recur across the anchor and statements or refer to supplied
-// messages. Validation checks supplied structural provenance only, not source
-// existence, authentication, or topic membership; callers must enforce those
-// boundaries.
-// Pending/history are copied and sorted by ascending sequence; other order is
-// preserved. Summary coverage still filters history. The supplied summary,
-// responsibility, permissions, pending bodies and durable state are mandatory.
-// Without durable state, all uncovered history refs are also mandatory (legacy
-// behavior). With state, only the newest contiguous refs that fit are retained.
-// Remaining bytes buy the newest contiguous history bodies.
-// MaxBytes counts every rendered byte, including JSON escaping and delimiters.
+type packet struct {
+	AfterSequence  int64            `json:"after_sequence,omitempty"`
+	Scope          domain.Scope     `json:"scope"`
+	Responsibility string           `json:"responsibility,omitempty"`
+	Permissions    *[]string        `json:"permissions,omitempty"`
+	ThreadState    *threadState     `json:"thread_state,omitempty"`
+	Summary        *Summary         `json:"summary,omitempty"`
+	History        []domain.Message `json:"history"`
+	Overflow       []Source         `json:"overflow"`
+	Pending        []domain.Message `json:"pending"`
+}
+
 func Build(in Input) ([]byte, error) {
-	if err := validate(in); err != nil {
-		return nil, err
+	if in.Scope.ProjectID == "" || in.Scope.ChannelID == "" || in.Scope.ThreadID == "" ||
+		in.MaxBytes < 0 || in.AfterSequence < 0 || (in.TaskID == "") != (in.TaskRevision == 0) || in.TaskRevision < 0 {
+		return nil, ErrInvalid
 	}
-	p := packet{Scope: in.Scope, Responsibility: in.Responsibility,
-		Permissions: append([]string{}, in.Permissions...), Pending: append([]Message{}, in.Pending...),
-		ThreadState: in.ThreadState, Summary: in.Summary, History: []Message{}}
-	history := make([]Message, 0, len(in.History))
-	for _, m := range in.History {
-		if in.Summary == nil || m.Sequence > in.Summary.CoveredThrough {
-			history = append(history, m)
+	p := packet{Scope: in.Scope, AfterSequence: in.AfterSequence, History: []domain.Message{},
+		Overflow: []Source{}, Pending: []domain.Message{}}
+	var covered int64
+	if in.AfterSequence == 0 {
+		if !validText(in.Responsibility) {
+			return nil, ErrInvalid
+		}
+		permissions := append([]string{}, in.Permissions...)
+		for _, permission := range permissions {
+			if !validText(permission) {
+				return nil, ErrInvalid
+			}
+		}
+		p.Responsibility, p.Permissions = in.Responsibility, &permissions
+		p.ThreadState = &threadState{Facts: []domain.ThreadFact{}}
+		for _, f := range in.ThreadState {
+			if f.Scope != in.Scope || (f.TaskID != "" && (f.TaskID != in.TaskID || f.TaskRevision != in.TaskRevision)) {
+				continue
+			}
+			switch f.Kind {
+			case domain.ThreadGoal, domain.ThreadConstraint, domain.ThreadDecision, domain.ThreadPlan:
+			default:
+				return nil, ErrInvalid
+			}
+			if f.Revision <= 0 || f.SourceSequence <= 0 || !validText(f.Content) ||
+				(f.CoveredThroughMessageID == "") != (f.CoveredThroughSequence == 0) || f.CoveredThroughSequence < 0 {
+				return nil, ErrInvalid
+			}
+			p.ThreadState.Facts = append(p.ThreadState.Facts, f)
+			covered = max(covered, f.CoveredThroughSequence)
+		}
+		for _, experience := range in.Experience {
+			if experience.ProjectID == in.Scope.ProjectID && experience.ChannelID == in.Scope.ChannelID &&
+				(experience.RetiredAt == nil || (in.TaskID != "" && experience.TaskID == in.TaskID)) {
+				p.ThreadState.Experience = append(p.ThreadState.Experience, experience)
+			}
+		}
+		if in.Summary != nil {
+			if !validSummary(in) {
+				return nil, ErrInvalid
+			}
+			p.Summary = in.Summary
+			covered = max(covered, in.Summary.CoverageAnchor.Sequence)
 		}
 	}
-	order := func(ms []Message) { sort.Slice(ms, func(i, j int) bool { return ms[i].Sequence < ms[j].Sequence }) }
-	order(p.Pending)
-	order(history)
-	refs := make([]Source, len(history))
-	for n, m := range history {
-		refs[n] = m.Source
-	}
-	p.Overflow = refs
-	if in.ThreadState != nil {
-		p.Overflow = refs[len(refs):]
+	history := make([]domain.Message, 0, len(in.History))
+	ids := make(map[domain.ID]bool)
+	sequences := make(map[int64]bool)
+	for i, messages := range [][]domain.Message{in.History, in.Pending} {
+		var previous int64
+		for _, m := range messages {
+			if effectiveScope(m) != in.Scope {
+				continue
+			}
+			if m.Sequence <= previous || m.ID == "" || ids[m.ID] || sequences[m.Sequence] ||
+				!utf8.ValidString(m.Content) || !utf8.ValidString(m.QuoteExcerpt) ||
+				(m.ReplyToMessageID == "" && (m.QuoteExcerpt != "" || m.QuotedSourceKind != "")) {
+				return nil, ErrInvalid
+			}
+			previous, ids[m.ID], sequences[m.Sequence] = m.Sequence, true, true
+			if i == 1 {
+				p.Pending = append(p.Pending, m)
+			} else if m.Sequence > max(covered, in.AfterSequence) {
+				history = append(history, m)
+			}
+		}
 	}
 	minimal, err := json.Marshal(p)
 	if err != nil {
-		return nil, invalid("持久状态无法编码")
+		return nil, err
 	}
 	size := len(minimal)
 	if size > in.MaxBytes {
 		return nil, &BudgetError{Required: size, Limit: in.MaxBytes}
 	}
-	if in.ThreadState != nil {
-		first := len(refs)
-		for first > 0 {
-			ref, _ := json.Marshal(refs[first-1])
-			extra := len(ref)
-			if first < len(refs) {
-				extra++ // Comma between refs.
-			}
-			if size+extra > in.MaxBytes {
-				break
-			}
-			size += extra
-			first--
+	var refs []Source
+	var refSizes []int
+	for i := len(history) - 1; i >= 0; i-- {
+		ref := Source{Scope: in.Scope, ID: history[i].ID, Sequence: history[i].Sequence}
+		data, _ := json.Marshal(ref)
+		extra := len(data)
+		if len(refs) > 0 {
+			extra++
 		}
-		history, p.Overflow = history[first:], refs[first:]
-	}
-	cut := len(history)
-	for cut > 0 {
-		body, _ := json.Marshal(history[cut-1])
-		ref, _ := json.Marshal(history[cut-1].Source)
-		next := size + len(body) - len(ref)
-		// Moving an item changes commas at empty-array boundaries as well.
-		if cut == len(history) {
-			next--
-		}
-		if cut == 1 {
-			next++
-		}
-		if next > in.MaxBytes {
+		if extra > in.MaxBytes-size {
 			break
 		}
-		size, cut = next, cut-1
+		size += extra
+		refs, refSizes = append(refs, ref), append(refSizes, len(data))
 	}
-	p.History, p.Overflow = history[cut:], p.Overflow[:cut]
+	cut := len(history)
+	for j, refSize := range refSizes {
+		data, _ := json.Marshal(history[cut-1])
+		extra := len(data) - refSize
+		if j == 0 {
+			extra--
+		}
+		if j == len(refSizes)-1 {
+			extra++
+		}
+		if extra > in.MaxBytes-size {
+			break
+		}
+		size, cut = size+extra, cut-1
+	}
+	p.History = history[cut:]
+	for i := len(refs) - 1; i >= len(history)-cut; i-- {
+		p.Overflow = append(p.Overflow, refs[i])
+	}
 	return json.Marshal(p)
 }
 
-func validText(s string) bool { return utf8.ValidString(s) && strings.TrimSpace(s) != "" }
-func validKind(k Kind) bool {
-	return k == MessageKind || k == ConfirmedDecision || k == Suggestion || k == Dispute
+func validText(text string) bool {
+	return utf8.ValidString(text) && strings.TrimSpace(text) != ""
 }
-func invalid(reason string) error { return fmt.Errorf("%w：%s", ErrInvalid, reason) }
 
-func validate(in Input) error {
-	if !validText(in.Scope.GroupID) || !validText(in.Scope.ConversationID) || !validText(in.Responsibility) || in.MaxBytes < 0 {
-		return invalid("范围、职责或预算无效")
+func effectiveScope(m domain.Message) domain.Scope {
+	scope := m.Scope
+	if m.EffectiveThreadID != "" {
+		scope.ThreadID = m.EffectiveThreadID
 	}
-	if state := in.ThreadState; state != nil && (state.Scope != in.StateScope || state.Scope.GroupID != in.Scope.GroupID || state.Revision <= 0) {
-		return invalid("持久状态的范围或版本无效")
-	}
-	for _, permission := range in.Permissions {
-		if !validText(permission) {
-			return invalid("权限信息无效")
-		}
-	}
-	ids := make(map[string]Source)
-	sequences := make(map[uint64]string)
-	checkSource := func(s Source) error {
-		if s.Scope != in.Scope || !validText(s.ID) || s.Sequence == 0 || !validKind(s.Kind) {
-			return invalid("来源范围、身份、序号或类型无效")
-		}
-		if old, ok := ids[s.ID]; ok && old != s {
-			return invalid("来源身份冲突")
-		}
-		if old, ok := sequences[s.Sequence]; ok && old != s.ID {
-			return invalid("消息序号冲突")
-		}
-		ids[s.ID], sequences[s.Sequence] = s, s.ID
-		return nil
-	}
-	seen := make(map[string]bool)
-	for _, messages := range [][]Message{in.Pending, in.History} {
+	return scope
+}
+
+func validSummary(in Input) bool {
+	summary := in.Summary
+	sources := make(map[Source]bool)
+	for _, messages := range [][]domain.Message{in.History, in.Pending, in.SummaryEvidence} {
 		for _, m := range messages {
-			if err := checkSource(m.Source); err != nil {
-				return err
+			if scope := effectiveScope(m); scope == in.Scope && m.ID != "" && m.Sequence > 0 {
+				sources[Source{Scope: scope, ID: m.ID, Sequence: m.Sequence}] = true
 			}
-			if seen[m.ID] || !validText(m.Content) {
-				return invalid("消息重复或内容无效")
-			}
-			seen[m.ID] = true
 		}
 	}
-	s := in.Summary
-	if s == nil {
-		return nil
+	if summary.Scope != in.Scope || summary.Version <= 0 || !sources[summary.CoverageAnchor] {
+		return false
 	}
-	if s.Scope != in.Scope || s.Version == 0 || s.CoveredThrough == 0 || (len(s.Statements) == 0 && s.CoverageAnchor == nil) {
-		return invalid("摘要范围、版本或覆盖信息无效")
-	}
-	if s.CoverageAnchor != nil {
-		if err := checkSource(*s.CoverageAnchor); err != nil {
-			return err
+	for _, statement := range summary.Statements {
+		switch statement.Kind {
+		case "observation", "suggestion", "dispute":
+		default:
+			return false
 		}
-		if s.CoverageAnchor.Sequence != s.CoveredThrough {
-			return invalid("摘要覆盖锚点与覆盖终点不一致")
+		if !validText(statement.Text) || len(statement.Sources) == 0 {
+			return false
 		}
-	}
-	var frontier uint64
-	for _, statement := range s.Statements {
-		if (!validKind(statement.Kind) && statement.Kind != Observation) || statement.Kind == MessageKind || !validText(statement.Text) || len(statement.Sources) == 0 {
-			return invalid("摘要陈述必须有类型、内容和来源")
-		}
-		var previous uint64
+		var previous int64
 		for _, source := range statement.Sources {
-			if err := checkSource(source); err != nil {
-				return err
-			}
-			if source.Sequence <= previous || source.Sequence > s.CoveredThrough {
-				return invalid("摘要来源重复、乱序或超出覆盖序号")
-			}
-			if statement.Kind == ConfirmedDecision && source.Kind != ConfirmedDecision {
-				return invalid("未确认的来源不能升级为确认决定")
+			if !sources[source] || source.Sequence <= previous || source.Sequence > summary.CoverageAnchor.Sequence ||
+				(source.Sequence == summary.CoverageAnchor.Sequence && source != summary.CoverageAnchor) {
+				return false
 			}
 			previous = source.Sequence
-			if previous > frontier {
-				frontier = previous
-			}
 		}
 	}
-	if s.CoverageAnchor == nil && frontier != s.CoveredThrough {
-		return invalid("摘要覆盖终点缺少来源")
-	}
-	return nil
+	return true
 }
