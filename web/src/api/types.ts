@@ -461,7 +461,7 @@ export interface ArtifactVersion {
 export interface ArtifactContent {
   version: ArtifactVersion;
   content: string;
-  encoding: "utf8" | "base64";
+  encoding: "utf-8" | "base64";
 }
 
 export interface ArtifactDiff {

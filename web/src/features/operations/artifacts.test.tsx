@@ -32,7 +32,7 @@ it("保留打开编辑器时的成果基版，并以刷新后的版本开始下�
     if (endpoint === path + "/artifact/versions") return { items: versions };
     if (endpoint === channel + "/threads") return { items: [] };
     if (endpoint.endsWith("/content")) {
-      return { version: versions.find(item => endpoint.endsWith("/" + item.id + "/content")), content: "已发布正文", encoding: "utf8" };
+      return { version: versions.find(item => endpoint.endsWith("/" + item.id + "/content")), content: "已发布正文", encoding: "utf-8" };
     }
     throw new Error(endpoint);
   });
@@ -44,6 +44,7 @@ it("保留打开编辑器时的成果基版，并以刷新后的版本开始下�
   const open = () => fireEvent.click(detail.getByText("发布新版本", { exact: true }));
   const submit = () => fireEvent.click(detail.getByRole("button", { name: "发布成果版本" }));
   const body = () => detail.getByRole("textbox", { name: "成果正文" });
+  expect(await detail.findByRole("heading", { name: "版本正文" })).toBeVisible();
   open();
   fireEvent.change(body(), { target: { value: "基于初稿的编辑" } });
 

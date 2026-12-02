@@ -144,12 +144,12 @@ export function Form({ onSubmit, children }: { onSubmit: (data: FormData) => unk
 export const value = (data: FormData, name: string) => String(data.get(name) ?? "").trim();
 export const optional = (data: FormData, name: string) => value(data, name) || undefined;
 
-export function Field({ label, name, initial, required, multiline }: {
-  label: string; name: string; initial?: string; required?: boolean; multiline?: boolean;
+export function Field({ label, name, initial, required, multiline, disabled }: {
+  label: string; name: string; initial?: string; required?: boolean; multiline?: boolean; disabled?: boolean;
 }) {
   return <label>{label}{multiline ?
-    <textarea name={name} defaultValue={initial} required={required} /> :
-    <input name={name} defaultValue={initial} required={required} />
+    <textarea name={name} defaultValue={initial} required={required} disabled={disabled} /> :
+    <input name={name} defaultValue={initial} required={required} disabled={disabled} />
   }</label>;
 }
 

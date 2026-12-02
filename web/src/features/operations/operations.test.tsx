@@ -98,7 +98,7 @@ describe("运维面板出站请求", () => {
     const request = stub({
       ["GET " + path]: { ...empty, items: [{ id: "artifact", name: "报告", current_version_id: "v2" }] },
       ["GET " + versions]: { ...empty, items: [latest, { id: "v1", created_at: "昨天" }] },
-      ["GET " + versions + "/v2/content"]: { version: latest, content: "正文", encoding: "utf8" },
+      ["GET " + versions + "/v2/content"]: { version: latest, content: "正文", encoding: "utf-8" },
       ["GET " + versions + "/v2/diff?against=v1"]: { diff: "+新增一行" },
       ["GET " + channel + "/threads"]: { ...empty, items: [{ id: "thread", title: "导出" }] },
       ["POST " + share]: { version_id: "v2" },

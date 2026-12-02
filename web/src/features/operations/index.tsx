@@ -36,7 +36,7 @@ function OperationsView({ section, onClose, ...context }: Props) {
     <header className="ops-header"><h2>{title}</h2>
       {onClose && <button type="button" onClick={onClose} aria-label={`关闭${title}`}>关闭</button>}
     </header>
-    {write.feedback}
+    {section !== "artifacts" && write.feedback}
     {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :
       <View context={{ ...context, revision: context.revision + localRevision }} write={write} />}
   </div>;

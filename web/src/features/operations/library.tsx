@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import type {
   Artifact, ArtifactContent, ArtifactDiff, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion,
   ExperienceInput, ProjectExperience, PublishInput, RetireExperienceInput, Scope, SkillInput, SkillSnapshot, Thread,
@@ -25,23 +25,41 @@ export function Artifacts({ context, write }: ViewProps) {
       <button type="button" onClick={() => setSelected(undefined)}>发布新成果</button>
     </section>
     <section aria-label={artifact ? "成果详情" : "发布成果"}>
-      {artifact && <ArtifactVersions key={artifact.id} artifact={artifact} path={path} context={context} write={write} />}
-      <details key={artifact?.id ?? "new"} open={!artifact || undefined}><summary>{artifact ? "发布新版本" : "发布成果"}</summary>
-        <Form onSubmit={data => {
-          const body: PublishInput = {
-            artifact_id: artifact?.id, name: value(data, "name"), content: String(data.get("content") ?? ""),
-            expected_version_id: artifact?.current_version_id,
-          };
-          return write.send<ArtifactVersion>(path, "POST", body, result =>
-            result.applied ? `已发布成果版本 ${result.id}。` : `版本 ${result.id} 已记录，未应用为当前版本。`);
-        }}>
-          <Field label="成果名称" name="name" initial={artifact?.name} required />
-          <Field label="成果正文" name="content" multiline required />
-          <Submit label={artifact ? "发布成果版本" : "发布成果"} busy={write.busy} />
-        </Form>
-      </details>
+      <Fragment key={artifact?.id ?? "new"}>
+        {artifact && <ArtifactVersions artifact={artifact} path={path} context={context} write={write} />}
+        <ArtifactPublisher artifact={artifact} path={path} write={write} />
+      </Fragment>
     </section>
   </div>;
+}
+
+function ArtifactPublisher({ artifact, path, write }: { artifact?: Artifact; path: string; write: Write }) {
+  const [draft, setDraft] = useState<{ base: string; expanded: boolean }>();
+  const form = <Form onSubmit={async data => {
+    if (artifact && !draft) return;
+    const body: PublishInput = {
+      artifact_id: artifact?.id, name: value(data, "name"), content: String(data.get("content") ?? ""),
+      expected_version_id: draft?.base,
+    };
+    const result = await write.send<ArtifactVersion>(path, "POST", body, version => version.applied
+      ? `已发布成果版本 ${version.id}。`
+      : `版本冲突。已保留你的版本 ${version.id}，可在版本列表中查看和比较。`);
+    if (result && draft) setDraft(undefined);
+  }}>
+    {draft && <Facts rows={[["编辑基版", draft.base]]} />}
+    <Field label="成果名称" name="name" initial={artifact?.name} disabled={write.busy} required />
+    <Field label="成果正文" name="content" disabled={write.busy} multiline required />
+    <Submit label={artifact ? "发布成果版本" : "发布成果"} busy={write.busy} />
+  </Form>;
+
+  if (!artifact) return <details open><summary>发布成果</summary>{write.feedback}{form}</details>;
+  return <>
+    {write.feedback}
+    <button type="button" aria-expanded={draft?.expanded ?? false} onClick={() => setDraft(current => current
+      ? { ...current, expanded: !current.expanded }
+      : { base: artifact.current_version_id, expanded: true })}>发布新版本</button>
+    {draft && <div hidden={!draft.expanded}>{form}</div>}
+  </>;
 }
 
 function ArtifactVersions({ artifact, path, context, write }: ViewProps & { artifact: Artifact; path: string }) {
@@ -64,16 +82,18 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
     <Facts rows={[["成果 ID", artifact.id], ["当前版本", artifact.current_version_id]]} />
     <Data {...versions}>
       <PickList items={versions.data?.items ?? []} selected={version} onPick={item => setSelected(item.id)}
-        render={item => `${item.id} · ${item.created_at}`} empty="尚无版本。" />
+        render={item => `${item.id} · ${item.created_at}${item.applied ? "" : " · 冲突版本"}`} empty="尚无版本。" />
       {versions.controls}
     </Data>
     {version && <Data {...content}>{content.data && <>
       <Facts rows={[
+        ["编辑基版", content.data.version.expected_version_id],
+        ["发布时的当前版本", content.data.version.applied ? undefined : content.data.version.observed_version_id],
         ["SHA-256", content.data.version.blob_hash], ["字节数", content.data.version.size],
         ["作者", content.data.version.author_id], ["来源任务", content.data.version.task_id],
         ["来源操作", content.data.version.source_operation_id],
       ]} />
-      <h4>{content.data.encoding === "utf8" ? "版本正文" : "版本正文（Base64）"}</h4>
+      <h4>{content.data.encoding === "utf-8" ? "版本正文" : "版本正文（Base64）"}</h4>
       <pre>{content.data.content}</pre>
     </>}</Data>}
     {!!version && !!versions.data?.items.some(item => item.id !== version) && <Form key={version} onSubmit={data =>
