@@ -68,7 +68,7 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.runtime = ctx
-	if err := s.scanSkills(ctx, domain.Scope{}); err != nil {
+	if err := errors.Join(s.scanSkills(ctx), s.scanProjectSkills(ctx)); err != nil {
 		slog.Warn("技能目录读取失败", "error", err)
 	}
 	s.wg.Go(func() { s.schedule(ctx) })

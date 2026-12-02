@@ -380,7 +380,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			}
 		}
 	}
-	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != 16 {
+	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != 19 {
 		t.Fatalf("tools/list: %d %s (%v)", list.Code, list.Body.String(), err)
 	}
 	names := make(map[string]bool)

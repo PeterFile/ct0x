@@ -70,6 +70,8 @@ type Input struct {
 	ArtifactReads    []domain.ArtifactReadReference
 	AfterSequence    int64
 	MaxBytes         int
+
+	SharedExperienceID domain.ID
 }
 
 var ErrInvalid = errors.New("上下文输入无效")
@@ -138,8 +140,9 @@ func Build(in Input) ([]byte, error) {
 			covered = max(covered, f.CoveredThroughSequence)
 		}
 		for _, experience := range in.Experience {
+			shared := in.SharedExperienceID != "" && experience.ID == in.SharedExperienceID
 			if experience.ProjectID == in.Scope.ProjectID && experience.ChannelID == in.Scope.ChannelID &&
-				(experience.RetiredAt == nil || experience.ThreadID == in.Scope.ThreadID || (in.TaskID != "" && experience.TaskID == in.TaskID)) {
+				(shared || experience.RetiredAt == nil || experience.ThreadID == in.Scope.ThreadID || (in.TaskID != "" && experience.TaskID == in.TaskID)) {
 				p.ThreadState.Experience = append(p.ThreadState.Experience, experience)
 			}
 		}

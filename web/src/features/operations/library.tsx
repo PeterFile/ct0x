@@ -1,10 +1,11 @@
 import { Fragment, useState } from "react";
 import type {
   Artifact, ArtifactContent, ArtifactDiff, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion,
-  ExperienceInput, ProjectExperience, PublishInput, RetireExperienceInput, Scope, SkillInput, SkillSnapshot, Thread,
+  ExperienceInput, Message, MessageResult, ProjectExperience, PublishInput, RetireExperienceInput,
+  Review, Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Submission, Task, Thread,
 } from "../../api/types";
 import {
-  artifactRef, ArtifactFields, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
+  artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
   projectPath, query, scopedQuery, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
@@ -206,31 +207,47 @@ export function Experiences({ context, write }: ViewProps) {
       {scope.channel_id && <button type="button" onClick={() => setSelected(undefined)}>新建经验</button>}
     </section>
     <section aria-label="经验详情">
-      {item ? <ExperienceDetails key={item.id} item={item} path={path} write={write} /> : scope.channel_id ?
-        <Form onSubmit={async data => {
-          const body: ExperienceInput = {
-            channel_id: scope.channel_id as string, thread_id: value(data, "thread_id"),
-            problem: value(data, "problem"), decision: value(data, "decision"), component: value(data, "component"),
-            applicable_version: value(data, "applicable_version"), conditions: optional(data, "conditions"),
-            original_message_id: value(data, "original_message_id"), confirmation_message_id: optional(data, "confirmation_message_id"),
-            ...experienceSources(data),
-          };
-          const result = await write.send<ProjectExperience>(path, "POST", body, "项目经验已保存。");
-          if (result) { setKeyword(""); setSelected(result.id); }
-        }}>
-          <Field label="来源话题 ID" name="thread_id" initial={scope.thread_id} required />
-          <Field label="问题" name="problem" required />
-          <Field label="确认的结论" name="decision" required multiline />
-          <Field label="适用组件" name="component" required />
-          <Field label="适用版本" name="applicable_version" required />
-          <Field label="适用或失效条件" name="conditions" multiline />
-          <Field label="原始消息 ID" name="original_message_id" required />
-          <Field label="确认消息 ID" name="confirmation_message_id" />
-          <ProvenanceFields />
-          <Submit label="保存项目经验" busy={write.busy} />
-        </Form> : <p>打开来源频道后登记经验。</p>}
+      {item ? <ExperienceDetails key={item.id} item={item} path={path} context={context} write={write} /> : scope.channel_id ?
+        <NewExperience context={context} write={write} scope={scope} path={path}
+          onSaved={record => { setKeyword(""); setSelected(record.id); }} /> : <p>打开来源频道后登记经验。</p>}
     </section>
   </div>;
+}
+
+function NewExperience({ context, write, scope, path, onSaved }: ViewProps & {
+  scope: Scope; path: string; onSaved: (record: ProjectExperience) => void;
+}) {
+  const threads = usePage<Thread>(context, channelPath(scope) + "/threads");
+  const [selection, setSelection] = useState<Thread | null>();
+  const thread = selection === undefined ? threads.data?.items.find(item => item.id === scope.thread_id) : selection ?? undefined;
+  const sourceScope = { ...scope, thread_id: thread?.id };
+  return <Form onSubmit={async data => {
+    if (!thread || !scope.channel_id) return;
+    const body: ExperienceInput = {
+      channel_id: scope.channel_id, thread_id: thread.id,
+      problem: value(data, "problem"), decision: value(data, "decision"), component: value(data, "component"),
+      applicable_version: value(data, "applicable_version"), conditions: optional(data, "conditions"),
+      original_message_id: value(data, "original_message_id"), confirmation_message_id: optional(data, "confirmation_message_id"),
+      ...experienceSources(data),
+    };
+    const result = await write.send<ProjectExperience>(path, "POST", body, "项目经验已保存。");
+    if (result) onSaved(result);
+  }}>
+    <SourceSelect name="thread_id" label="来源话题" items={threads.data?.items ?? []} selected={thread}
+      onPick={item => setSelection(item ?? null)} describe={item => item.title} required />
+    {threads.error && <p role="alert">{threads.error}</p>}
+    {threads.controls}
+    <Field label="问题" name="problem" required />
+    <Field label="确认的结论" name="decision" required multiline />
+    <Field label="适用组件" name="component" required />
+    <Field label="适用版本" name="applicable_version" required />
+    <Field label="适用或失效条件" name="conditions" multiline />
+    {thread && <Fragment key={thread.id}>
+      <ExperienceMessages scope={sourceScope} context={context} />
+      <ProvenanceFields scope={sourceScope} context={context} />
+    </Fragment>}
+    <Submit label="保存项目经验" busy={write.busy || !thread} />
+  </Form>;
 }
 
 function experienceSources(data: FormData) {
@@ -240,24 +257,111 @@ function experienceSources(data: FormData) {
   };
 }
 
-function ProvenanceFields() {
-  return <details><summary>关联任务与成果证据</summary>
-    <Field label="任务 ID" name="task_id" /><Field label="提交 ID" name="submission_id" />
-    <Field label="验收记录 ID" name="review_id" /><ArtifactFields />
+function SourceSelect<T extends { id: string }>({ name, label, items, selected, onPick, describe, required }: {
+  name: string; label: string; items: T[]; selected?: T; onPick: (item?: T) => void; describe: (item: T) => string; required?: boolean;
+}) {
+  const options = selected && !items.some(item => item.id === selected.id) ? [selected, ...items] : items;
+  return <label>{label}<select name={name} value={selected?.id ?? ""} required={required}
+    onChange={event => onPick(options.find(item => item.id === event.currentTarget.value))}>
+    <option value="">请选择</option>
+    {options.map(item => <option key={item.id} value={item.id}>{describe(item)}</option>)}
+  </select></label>;
+}
+
+function ExperienceMessages({ scope, context, retiring }: { scope: Scope; context: PanelContext; retiring?: boolean }) {
+  const history = usePage<Message>(context, query(channelPath(scope) + "/history", { thread_id: scope.thread_id }));
+  const [original, setOriginal] = useState<Message>();
+  const [confirmed, setConfirmed] = useState<Message>();
+  const messages = (history.data?.items ?? []).filter(item => item.thread_id === scope.thread_id);
+  const confirmations = messages.filter(item => item.sender_id === "user");
+  function describe(message: Message) {
+    const author = message.sender_id === "user" ? "你" : context.members.find(member => member.id === message.sender_id)?.name ?? "系统或成员";
+    const text = message.content.trim().replace(/\s+/g, " ").slice(0, 120);
+    return `${author} · ${text}`;
+  }
+  return <>
+    {retiring ?
+      <SourceSelect name="retirement_message_id" label="停用决定消息" items={confirmations} selected={confirmed}
+        onPick={setConfirmed} describe={describe} required /> : <>
+        <SourceSelect name="original_message_id" label="原始消息" items={messages} selected={original} onPick={setOriginal} describe={describe} required />
+        <SourceSelect name="confirmation_message_id" label="确认消息" items={confirmations} selected={confirmed} onPick={setConfirmed} describe={describe} />
+      </>}
+    <Data {...history}>
+      {!messages.length && <p>此页没有可选的来源消息。</p>}
+    </Data>
+    {history.controls}
+  </>;
+}
+
+function ProvenanceFields({ scope, context, retiring }: { scope: Scope; context: PanelContext; retiring?: boolean }) {
+  const channel = channelPath(scope);
+  const [opened, setOpened] = useState(false);
+  const [task, setTask] = useState<Task>();
+  const [receipt, setReceipt] = useState<{ id: string; submission: Submission }>();
+  const [artifact, setArtifact] = useState<Artifact>();
+  const [version, setVersion] = useState<ArtifactVersion>();
+  const thread = { thread_id: scope.thread_id };
+  const tasks = usePage<Task>(context, opened ? query(channel + "/tasks", thread) : "");
+  const taskPath = task ? channel + "/tasks/" + id(task.id) : "";
+  const submissions = usePage<Submission>(context, taskPath ? query(taskPath + "/submissions", thread) : "");
+  const reviews = usePage<Review>(context, taskPath ? query(taskPath + "/reviews", thread) : "");
+  const accepted = (reviews.data?.items ?? []).flatMap(review => {
+    if (review.outcome !== "accepted" || review.reviewed_by !== "user") return [];
+    const submission = submissions.data?.items.find(item => item.id === review.submission_id);
+    return submission ? [{ id: review.id, submission }] : [];
+  });
+  const artifacts = usePage<Artifact>(context, opened && (!retiring || receipt) ? channel + "/artifacts" : "");
+  const versions = usePage<ArtifactVersion>(context, artifact ? channel + "/artifacts/" + id(artifact.id) + "/versions" : "");
+  const artifactOptions = (artifacts.data?.items ?? []).filter(item => !receipt ||
+    receipt.submission.artifacts?.some(ref => ref.artifact_id === item.id));
+  const versionOptions = (versions.data?.items ?? []).filter(item => !receipt ||
+    receipt.submission.artifacts?.some(ref => ref.artifact_id === artifact?.id && ref.version_id === item.id));
+  return <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+    <summary>关联任务与成果证据</summary>
+    {opened && <>
+      <SourceSelect name="task_id" label="来源任务" items={tasks.data?.items ?? []} selected={task} describe={item => item.title}
+        onPick={item => { setTask(item); setReceipt(undefined); setArtifact(undefined); setVersion(undefined); }} />
+      {tasks.controls}
+      {task && <>
+        <SourceSelect name="review_id" label="已接纳提交" items={accepted} selected={receipt} required={retiring}
+          describe={item => item.submission.summary} onPick={item => { setReceipt(item); setArtifact(undefined); setVersion(undefined); }} />
+        <input type="hidden" name="submission_id" value={receipt?.submission.id ?? ""} />
+        {submissions.controls}{reviews.controls}
+      </>}
+      {(!retiring || receipt) && <>
+        <SourceSelect name="artifact_id" label="来源成果" items={artifactOptions} selected={artifact} required={retiring}
+          onPick={item => { setArtifact(item); setVersion(undefined); }} describe={item => item.name} />
+        {artifacts.controls}
+        {artifact && <>
+          <SourceSelect name="version_id" label="成果版本" items={versionOptions} selected={version} onPick={setVersion} required
+            describe={item => `${item.applied ? "版本" : "冲突版本"} · ${new Date(item.created_at).toLocaleString("zh-CN")}`} />
+          {versions.controls}
+        </>}
+      </>}
+      {[tasks.error, submissions.error, reviews.error, artifacts.error, versions.error].filter(Boolean).map((error, index) =>
+        <p key={index} role="alert">{error}</p>)}
+    </>}
   </details>;
 }
 
-function ExperienceDetails({ item, path, write }: { item: ProjectExperience; path: string; write: Write }) {
+function ExperienceDetails({ item, path, context, write }: ViewProps & { item: ProjectExperience; path: string }) {
   const retired = item.retirement;
+  const scope: Scope = { project_id: item.project_id, channel_id: item.channel_id, thread_id: item.thread_id };
+  function sourceMessage(label: string, message_id?: string) {
+    if (!message_id || !context.onMessageJump) return undefined;
+    return <button type="button" onClick={() => context.onMessageJump?.({ project_id: item.project_id, channel_id: item.channel_id, message_id })}>
+      {label}
+    </button>;
+  }
   return <>
     <h3>{item.problem}</h3><p>{item.decision}</p>
     <Facts rows={[
       ["适用组件", item.component], ["适用版本", item.applicable_version], ["适用条件", item.conditions],
-      ["来源频道", item.channel_id], ["来源话题", item.thread_id], ["原始消息", item.original_message_id],
-      ["确认消息", item.confirmation_message_id], ["确认时间", item.confirmed_at], ["收录时间", item.selected_at],
+      ["原始消息", sourceMessage("查看原始消息", item.original_message_id)],
+      ["确认消息", sourceMessage("查看确认消息", item.confirmation_message_id)], ["确认时间", item.confirmed_at], ["收录时间", item.selected_at],
       ["来源任务", item.task_id], ["来源提交", item.submission_id], ["来源验收", item.review_id],
       ["来源成果", item.artifact?.artifact_id], ["来源成果版本", item.artifact?.version_id],
-      ["停用时间", item.retired_at], ["停用消息", retired?.retirement_message_id], ["替代版本", retired?.replacement_version],
+      ["停用时间", item.retired_at], ["停用消息", sourceMessage("查看停用消息", retired?.retirement_message_id)], ["替代版本", retired?.replacement_version],
       ["停用任务", retired?.task_id], ["停用提交", retired?.submission_id], ["停用验收", retired?.review_id],
       ["替代成果", retired?.artifact?.artifact_id], ["替代成果版本", retired?.artifact?.version_id],
     ]} />
@@ -269,11 +373,33 @@ function ExperienceDetails({ item, path, write }: { item: ProjectExperience; pat
         };
         return write.send(path + "/" + id(item.id) + "/retire", "POST", body, "经验已停用，来源与原结论仍可查看。");
       }}>
-        <Field label="停用决定消息 ID" name="retirement_message_id" required />
+        <ExperienceMessages scope={scope} context={context} retiring />
         <Field label="替代版本" name="replacement_version" />
-        <ProvenanceFields />
+        <ProvenanceFields scope={scope} context={context} retiring />
         <Submit label="确认停用经验" busy={write.busy} />
       </Form>
     </details>}
+    {context.members.length > 0 && <ShareExperience item={item} scope={scope} path={path} context={context} write={write} />}
   </>;
+}
+
+function ShareExperience({ item, scope, path, context, write }: ViewProps & { item: ProjectExperience; scope: Scope; path: string }) {
+  const [opened, setOpened] = useState(false);
+  const [target, setTarget] = useState<Thread>();
+  const threads = usePage<Thread>(context, opened ? channelPath(scope) + "/threads" : "");
+  const recipients = memberOptions(context.members.filter(member => !member.task_id && (!member.thread_id || member.thread_id === target?.id)));
+  return <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+    <summary>发送给其他话题</summary>
+    {opened && <Form onSubmit={data => {
+      const body: ShareExperienceInput = { thread_id: value(data, "thread_id"), recipient_member_id: value(data, "recipient_member_id") };
+      return write.send<MessageResult>(path + "/" + id(item.id) + "/share", "POST", body, "所选经验已排队投递。");
+    }}>
+      <SourceSelect name="thread_id" label="接收话题" items={(threads.data?.items ?? []).filter(thread => thread.id !== item.thread_id)}
+        selected={target} onPick={setTarget} describe={thread => thread.title} required />
+      {threads.error && <p role="alert">{threads.error}</p>}
+      {threads.controls}
+      <Select key={target?.id} name="recipient_member_id" label="接收成员" options={recipients} placeholder="选择成员" required />
+      <Submit label="发送此经验" busy={write.busy || !target || !recipients.length} />
+    </Form>}
+  </details>;
 }

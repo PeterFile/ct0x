@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ArtifactRef, ErrorResponse, Member, Page, Scope } from "../../api/types";
 
+export type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
+
 export type ApiRequest = <T>(path: string, options?: {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
@@ -13,6 +15,7 @@ export interface PanelContext {
   members: Member[];
   revision: number;
   request: ApiRequest;
+  onMessageJump?: (origin: MessageOrigin) => void;
 }
 
 type ApiError = { status?: number; problem?: ErrorResponse["error"] };

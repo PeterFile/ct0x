@@ -61,6 +61,11 @@ type RetireExperienceInput struct {
 	Artifact            *ArtifactRef `json:"artifact,omitempty"`
 }
 
+type ShareExperienceInput struct {
+	ThreadID          ID `json:"thread_id"`
+	RecipientMemberID ID `json:"recipient_member_id"`
+}
+
 type ProjectExperience struct {
 	ID        ID `json:"id"`
 	ProjectID ID `json:"project_id"`
@@ -94,6 +99,9 @@ const (
 	ToolReadArtifact          ToolName = "read_artifact"
 	ToolSearchSkills          ToolName = "search_skills"
 	ToolLoadSkill             ToolName = "load_skill"
+	ToolSearchExperiences     ToolName = "search_project_experiences"
+	ToolRecordExperience      ToolName = "record_project_experience"
+	ToolCreateSkillDraft      ToolName = "create_skill_draft"
 )
 
 type ToolPage struct {
@@ -252,6 +260,32 @@ type ToolLoadSkillResult struct {
 	Skill    SkillSnapshot `json:"skill"`
 	Resource string        `json:"resource,omitempty"`
 	Content  string        `json:"content"`
+}
+
+type ToolSearchExperiencesInput struct {
+	ToolPage
+	Query string `json:"query,omitempty"`
+}
+
+type ToolRecordExperienceInput struct {
+	ToolWrite
+	Problem               string       `json:"problem"`
+	Decision              string       `json:"decision"`
+	Component             string       `json:"component"`
+	ApplicableVersion     string       `json:"applicable_version"`
+	Conditions            string       `json:"conditions,omitempty"`
+	OriginalMessageID     ID           `json:"original_message_id"`
+	ConfirmationMessageID ID           `json:"confirmation_message_id,omitempty"`
+	ReviewID              ID           `json:"review_id,omitempty"`
+	SubmissionID          ID           `json:"submission_id,omitempty"`
+	TaskID                ID           `json:"task_id,omitempty"`
+	Artifact              *ArtifactRef `json:"artifact,omitempty"`
+}
+
+type ToolCreateSkillDraftInput struct {
+	ToolWrite
+	Name    string `json:"name"`
+	Content string `json:"content"`
 }
 
 type MemberCall struct {

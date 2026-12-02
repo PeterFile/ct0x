@@ -125,8 +125,8 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 				return
 			}
 			writeRPCResult(w, call.ID, struct {
-				Tools [16]toolDefinition `json:"tools"`
-			}{memberTools})
+				Tools []toolDefinition `json:"tools"`
+			}{memberTools[:]})
 		case "tools/call":
 			var params toolParams
 			if !decodeObject(call.Params, &params, false) {

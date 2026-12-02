@@ -782,6 +782,11 @@ export interface RetireExperienceInput {
   artifact?: ArtifactRef;
 }
 
+export interface ShareExperienceInput {
+  thread_id: ID;
+  recipient_member_id: ID;
+}
+
 export interface ProjectExperience extends ExperienceInput {
   id: ID;
   project_id: ID;
@@ -871,7 +876,7 @@ export type REST = {
   & Record<`POST ${ChannelPath}/artifact-read-grants`, Command<ArtifactReadGrantInput, ArtifactReadGrant>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
   & Record<`POST ${ChannelPath}/sessions/{session}/compact`, Command<null, Session>>
-  & Record<`GET ${ChannelPath}/tasks`, Paged<Task>>
+  & Record<`GET ${ChannelPath}/tasks`, Query<PageQuery & { thread_id?: ID }, Page<Task>>>
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>
   & Record<`GET ${TaskPath}`, Response<TaskDetails>>
   & Record<`POST ${TaskPath}/cancel`, Command<{ reason?: string }, Task>>
@@ -880,11 +885,11 @@ export type REST = {
   & Record<`POST ${TaskPath}/attempts`, Command<AttemptInput, Attempt>>
   & Record<`GET ${TaskPath}/work-inputs`, Paged<TaskWorkInput>>
   & Record<`POST ${TaskPath}/work-inputs`, Command<WorkInput, TaskWorkInput>>
-  & Record<`GET ${TaskPath}/submissions`, Paged<Submission>>
+  & Record<`GET ${TaskPath}/submissions`, Query<PageQuery & { thread_id?: ID }, Page<Submission>>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>
   & Record<`GET ${TaskPath}/verifications`, Paged<Verification>>
   & Record<`POST ${TaskPath}/verifications`, Command<VerificationInput, Verification>>
-  & Record<`GET ${TaskPath}/reviews`, Paged<Review>>
+  & Record<`GET ${TaskPath}/reviews`, Query<PageQuery & { thread_id?: ID }, Page<Review>>>
   & Record<`POST ${TaskPath}/reviews`, Command<ReviewInput, Review>>
   & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>
   & Record<`POST ${ChannelPath}/artifacts`, Command<PublishInput, ArtifactVersion>>
@@ -895,7 +900,8 @@ export type REST = {
   & Record<`POST ${AttemptPath}/reconcile`, Command<ReconcileInput, ReconcileResult>>
   & Record<`GET ${ProjectPath}/project-experiences`, Query<PageQuery & { q?: string; channel_id?: ID }, Page<ProjectExperience>>>
   & Record<`POST ${ProjectPath}/project-experiences`, Command<ExperienceInput, ProjectExperience>>
-  & Record<`POST ${ProjectPath}/project-experiences/{experience}/retire`, Command<RetireExperienceInput, ProjectExperience>>;
+  & Record<`POST ${ProjectPath}/project-experiences/{experience}/retire`, Command<RetireExperienceInput, ProjectExperience>>
+  & Record<`POST ${ProjectPath}/project-experiences/{experience}/share`, Command<ShareExperienceInput, MessageResult>>;
 
 export const eventsPath = "/api/v1/events";
 
@@ -964,6 +970,9 @@ export interface MemberTools {
   read_artifact: Command<Partial<ArtifactRef> & { read_grant_id?: ID; path?: string }, Partial<ArtifactContent> & { path?: string; text?: string }>;
   search_skills: Command<PageQuery & { query?: string }, Page<SkillSnapshot>>;
   load_skill: Command<{ snapshot_id: ID; resource?: string }, { skill: SkillSnapshot; resource?: string; content: string }>;
+  search_project_experiences: Command<PageQuery & { query?: string }, Page<ProjectExperience>>;
+  record_project_experience: Command<ToolWrite & Omit<ExperienceInput, "channel_id" | "thread_id">, ProjectExperience>;
+  create_skill_draft: Command<ToolWrite & Pick<SkillInput, "name" | "content">, SkillSnapshot>;
 }
 
 export type MemberToolName = keyof MemberTools;

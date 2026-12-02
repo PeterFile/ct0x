@@ -11,6 +11,7 @@ import { HistorySearch } from "./features/chat/HistorySearch";
 import { DecisionCard, Inbox } from "./features/inbox/Inbox";
 import { Members, Profiles } from "./features/members/People";
 import OperationsPanel from "./features/operations";
+import type { MessageOrigin } from "./features/operations/shared";
 import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
@@ -18,7 +19,7 @@ const globalOperations = { runs: "运行日志", skills: "技能库", providers:
 const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", grants: "目录授权", sessions: "会话", experiences: "项目经验", skills: "项目技能" } as const;
 const channelPanels = { members: "成员", history: "搜索历史", decisions: "频道待决", ...channelOperations };
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
-type OperationsProps = { section: OperationsSection; scope?: Scope; members: Member[]; revision: number; request: ApiRequest; onClose?: () => void };
+type OperationsProps = { section: OperationsSection; scope?: Scope; members: Member[]; revision: number; request: ApiRequest; onClose?: () => void; onMessageJump?: (origin: MessageOrigin) => void };
 type Panel = keyof typeof channelPanels;
 type GlobalPage = "inbox" | "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; channels: Record<string, string> };
@@ -37,7 +38,7 @@ function subscribeLayout(onChange: () => void) {
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   policy: ["policy", "decision"], grants: ["grant"], tasks: ["task", "turn", "decision", "artifact"],
-  artifacts: ["artifact"], sessions: ["session", "turn"], experiences: ["experience"],
+  artifacts: ["artifact"], sessions: ["session", "turn"], experiences: ["experience", "message", "thread", "task", "artifact"],
   runs: ["turn", "delivery", "workspace_operation", "session"], providers: ["provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };
@@ -143,7 +144,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}`} section={operations}
     scope={page ? undefined : scope && { ...scope, thread_id: threadId }} members={page ? emptyMembers : members.data ?? emptyMembers}
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page ? undefined : scope), 0)}
-    request={request} onClose={page ? () => setPage(undefined) : undefined} /> : null;
+    request={request} onClose={page ? () => setPage(undefined) : undefined}
+    onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id)} /> : null;
 
   return <AppShell pane={pane} navigation={globalItems} pageId={page} contextId={panel}
     onNavigate={id => setPage(id as GlobalPage)} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}

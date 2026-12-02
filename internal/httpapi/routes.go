@@ -77,7 +77,7 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/sessions", pageFields, func(q request) (domain.Page[domain.Session], error) {
 			return s.Sessions(q.ctx, q.scope, q.page)
 		}),
-		read(channelPath+"/tasks", pageFields, func(q request) (domain.Page[domain.Task], error) {
+		read(channelPath+"/tasks", pageFields+" thread_id", func(q request) (domain.Page[domain.Task], error) {
 			return s.Tasks(q.ctx, q.scope, q.page)
 		}),
 		read(taskPath, "", func(q request) (domain.TaskDetails, error) {
@@ -89,13 +89,13 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath+"/work-inputs", pageFields, func(q request) (domain.Page[domain.TaskWorkInput], error) {
 			return s.WorkInputs(q.ctx, q.scope, q.id("task"), q.page)
 		}),
-		read(taskPath+"/submissions", pageFields, func(q request) (domain.Page[domain.Submission], error) {
+		read(taskPath+"/submissions", pageFields+" thread_id", func(q request) (domain.Page[domain.Submission], error) {
 			return s.Submissions(q.ctx, q.scope, q.id("task"), q.page)
 		}),
 		read(taskPath+"/verifications", pageFields, func(q request) (domain.Page[domain.Verification], error) {
 			return s.Verifications(q.ctx, q.scope, q.id("task"), q.page)
 		}),
-		read(taskPath+"/reviews", pageFields, func(q request) (domain.Page[domain.Review], error) {
+		read(taskPath+"/reviews", pageFields+" thread_id", func(q request) (domain.Page[domain.Review], error) {
 			return s.Reviews(q.ctx, q.scope, q.id("task"), q.page)
 		}),
 		read(channelPath+"/artifacts", pageFields, func(q request) (domain.Page[domain.Artifact], error) {
@@ -227,6 +227,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		change(http.MethodPost, projectPath+"/project-experiences/{experience}/retire", "", http.StatusOK, func(q request, body domain.RetireExperienceInput, mutation domain.Mutation) (domain.ProjectExperience, error) {
 			return s.RetireExperience(q.ctx, q.id("project"), q.id("experience"), body, mutation)
+		}),
+		change(http.MethodPost, projectPath+"/project-experiences/{experience}/share", "", http.StatusCreated, func(q request, body domain.ShareExperienceInput, mutation domain.Mutation) (domain.MessageResult, error) {
+			return s.ShareExperience(q.ctx, q.id("project"), q.id("experience"), body, mutation)
 		}),
 	}
 }

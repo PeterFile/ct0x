@@ -9,6 +9,7 @@ const tools: ReadonlyArray<[MemberToolName, string]> = [
   ["publish_run_explanation", "公布运行说明"], ["create_task", "建立任务"], ["propose_task_decision", "提出待决事项"],
   ["delegate_work", "协作委派"], ["handback_work", "回交工作"], ["submit_result", "提交成果"],
   ["publish_artifact", "发布成果"], ["read_artifact", "读取成果"], ["search_skills", "搜索技能"], ["load_skill", "加载技能"],
+  ["search_project_experiences", "搜索项目经验"], ["record_project_experience", "登记项目经验"], ["create_skill_draft", "生成项目技能草稿"],
 ];
 
 function text(data: FormData, key: string) {

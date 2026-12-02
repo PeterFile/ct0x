@@ -158,4 +158,7 @@ var memberTools = [...]toolDefinition{
 	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "读取获准的成果"),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),
 	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "加载指定技能或资源"),
+	makeTool[domain.ToolSearchExperiencesInput](domain.ToolSearchExperiences, "检索当前话题范围内的项目经验"),
+	makeTool[domain.ToolRecordExperienceInput](domain.ToolRecordExperience, "登记有用户确认或验收依据的项目经验"),
+	makeTool[domain.ToolCreateSkillDraftInput](domain.ToolCreateSkillDraft, "在当前频道保存 SKILL.md 项目技能草稿"),
 }

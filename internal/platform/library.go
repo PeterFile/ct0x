@@ -143,46 +143,68 @@ func (s *Service) SaveSkill(ctx context.Context, in domain.SkillInput, m domain.
 		if scope.ProjectID != "" {
 			source = domain.ProjectDraftSkill
 		}
-		if in.Name == "" || filepath.Base(in.Name) != in.Name || in.Name == "." || in.Name == ".." || len(in.Content) > 2<<20 || (in.ChannelID != "" && in.ProjectID == "") {
-			return record, domain.Invalid
-		}
-		dir, err := os.MkdirTemp(s.cfg.DataDir, "skill-")
+		var err error
+		record, err = s.skillFromContent(scope, source, in.Name, in.Content)
 		if err != nil {
 			return record, err
 		}
-		defer os.RemoveAll(dir)
-		entry := filepath.Join(dir, in.Name)
-		if err := os.Mkdir(entry, 0700); err != nil {
-			return record, err
-		}
-		if err := os.WriteFile(filepath.Join(entry, "SKILL.md"), []byte(in.Content), 0600); err != nil {
-			return record, err
-		}
-		catalog, err := skills.Open([]skills.Root{{ID: "request", Path: dir, Source: source, Scope: scope}}, skills.DefaultLimits())
-		if err != nil {
-			return record, err
-		}
-		defer catalog.Close()
-		listing, err := catalog.ListScope(scope)
-		if err != nil {
-			return record, err
-		}
-		if len(listing.Entries) != 1 {
-			return record, domain.Invalid
-		}
-		snapshot, err := catalog.SelectScope(scope, listing.Entries[0].ID)
-		if err != nil {
-			return record, err
-		}
-		record, err = s.saveArchive(snapshot)
-		if err != nil {
-			return record, err
-		}
-		record.SourceURI = string(source) + "/" + string(scope.ProjectID) + "/" + string(scope.ChannelID) + "/" + in.Name
 	}
 	return mutate(ctx, s, "save_skill", domain.LocalUser, key, m, func(tx domain.Transaction, events *[]domain.Event) (domain.SkillSnapshot, error) {
 		return saveSkillRecord(tx, events, record)
 	})
+}
+
+func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolCreateSkillDraftInput) (domain.SkillSnapshot, error) {
+	a, err := view(ctx, s, func(r domain.Reader) (access, error) { return memberAccess(r, id, call.Name, true) })
+	if err != nil {
+		return domain.SkillSnapshot{}, err
+	}
+	scope := domain.Scope{ProjectID: a.turn.ProjectID, ChannelID: a.turn.ChannelID}
+	record, err := s.skillFromContent(scope, domain.ProjectDraftSkill, in.Name, in.Content)
+	if err != nil {
+		return record, err
+	}
+	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, _ access) (domain.SkillSnapshot, error) {
+		return saveSkillRecord(tx, events, record)
+	})
+}
+
+func (s *Service) skillFromContent(scope domain.Scope, source domain.SkillSource, name, content string) (domain.SkillSnapshot, error) {
+	var record domain.SkillSnapshot
+	if name == "" || filepath.Base(name) != name || name == "." || name == ".." || len(content) > 2<<20 || (scope.ChannelID != "" && scope.ProjectID == "") {
+		return record, domain.Invalid
+	}
+	dir, err := os.MkdirTemp(s.cfg.DataDir, "skill-")
+	if err != nil {
+		return record, err
+	}
+	defer os.RemoveAll(dir)
+	entry := filepath.Join(dir, name)
+	if err := os.Mkdir(entry, 0700); err != nil {
+		return record, err
+	}
+	if err := os.WriteFile(filepath.Join(entry, "SKILL.md"), []byte(content), 0600); err != nil {
+		return record, err
+	}
+	catalog, err := skills.Open([]skills.Root{{ID: "request", Path: dir, Source: source, Scope: scope}}, skills.DefaultLimits())
+	if err != nil {
+		return record, err
+	}
+	defer catalog.Close()
+	listing, err := catalog.ListScope(scope)
+	if err != nil {
+		return record, err
+	}
+	if len(listing.Entries) != 1 {
+		return record, domain.Invalid
+	}
+	snapshot, err := catalog.SelectScope(scope, listing.Entries[0].ID)
+	if err != nil {
+		return record, err
+	}
+	record, err = s.saveArchive(snapshot)
+	record.SourceURI = string(source) + "/" + string(scope.ProjectID) + "/" + string(scope.ChannelID) + "/" + name
+	return record, err
 }
 
 func (s *Service) saveArchive(snapshot *skills.Snapshot) (domain.SkillSnapshot, error) {
@@ -212,24 +234,58 @@ func saveSkillRecord(tx domain.Transaction, events *[]domain.Event, r domain.Ski
 		return r, err
 	}
 	r.CreatedAt = now()
+	if err := tx.InsertSkill(r); err != nil {
+		return r, err
+	}
 	emit(events, domain.EventSkill, scope, r.ID)
-	return r, tx.InsertSkill(r)
+	return tx.Skill(scope, r.ID)
 }
 
-func (s *Service) scanSkills(ctx context.Context, scope domain.Scope) error {
-	home, err := os.UserHomeDir()
+func (s *Service) scanProjectSkills(ctx context.Context) error {
+	parent := filepath.Join(s.cfg.DataDir, "project-skills")
+	info, err := os.Lstat(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	candidates := []skills.Root{
-		{ID: "builtin", Path: filepath.Join(s.cfg.DataDir, "builtin-skills"), Source: domain.BuiltinSkill, Priority: 10},
-		{ID: "user", Path: filepath.Join(s.cfg.DataDir, "skills"), Source: domain.UserSkill, Priority: 30},
-		{ID: "codex", Path: filepath.Join(home, ".codex", "skills"), Source: domain.NativeSkill, Priority: 20},
-		{ID: "pi", Path: filepath.Join(home, ".pi", "agent", "skills"), Source: domain.NativeSkill, Priority: 20},
+	if !info.IsDir() {
+		return domain.Invalid
 	}
-	if scope.ProjectID != "" {
-		candidates = append(candidates, skills.Root{ID: "project-draft", Path: filepath.Join(s.cfg.DataDir, "project-skills", string(scope.ProjectID)),
-			Source: domain.ProjectDraftSkill, Scope: domain.Scope{ProjectID: scope.ProjectID}, Priority: 40})
+	var scanErr error
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := s.Projects(ctx, q)
+		if err != nil {
+			return errors.Join(scanErr, err)
+		}
+		for _, project := range page.Items {
+			scope := domain.Scope{ProjectID: project.ID}
+			root := skills.Root{ID: "project-draft", Path: filepath.Join(parent, string(project.ID)),
+				Source: domain.ProjectDraftSkill, Scope: scope}
+			info, err := os.Lstat(root.Path)
+			if err == nil && info.IsDir() {
+				scanErr = errors.Join(scanErr, s.scanSkillRoots(ctx, scope, []skills.Root{root}))
+			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+				scanErr = errors.Join(scanErr, err)
+			}
+		}
+		if page.NextCursor == "" {
+			return scanErr
+		}
+		q.Before = page.NextCursor
+	}
+}
+
+func (s *Service) scanSkills(ctx context.Context) error {
+	candidates := []skills.Root{
+		{ID: "builtin", Path: filepath.Join(s.cfg.DataDir, "builtin-skills"), Source: domain.BuiltinSkill},
+		{ID: "user", Path: filepath.Join(s.cfg.DataDir, "skills"), Source: domain.UserSkill},
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates,
+			skills.Root{ID: "codex", Path: filepath.Join(home, ".codex", "skills"), Source: domain.NativeSkill},
+			skills.Root{ID: "pi", Path: filepath.Join(home, ".pi", "agent", "skills"), Source: domain.NativeSkill})
 	}
 	roots := candidates[:0]
 	for _, candidate := range candidates {
@@ -237,6 +293,10 @@ func (s *Service) scanSkills(ctx context.Context, scope domain.Scope) error {
 			roots = append(roots, candidate)
 		}
 	}
+	return s.scanSkillRoots(ctx, domain.Scope{}, roots)
+}
+
+func (s *Service) scanSkillRoots(ctx context.Context, scope domain.Scope, roots []skills.Root) error {
 	if len(roots) == 0 {
 		return nil
 	}
@@ -252,9 +312,6 @@ func (s *Service) scanSkills(ctx context.Context, scope domain.Scope) error {
 	var records []domain.SkillSnapshot
 	for _, entry := range listing.Entries {
 		snapshot, err := catalog.SelectScope(scope, entry.ID)
-		if errors.Is(err, skills.ErrChanged) {
-			continue
-		}
 		if err != nil {
 			continue
 		}
@@ -262,12 +319,14 @@ func (s *Service) scanSkills(ctx context.Context, scope domain.Scope) error {
 		if err != nil {
 			return err
 		}
-		record.Conflict = entry.Conflict
 		record.SourceURI = entry.ID.RootID + "/" + entry.ID.Name + "/SKILL.md"
 		if record.ProjectID != "" {
 			record.SourceURI = string(record.ProjectID) + "/" + record.SourceURI
 		}
 		records = append(records, record)
+	}
+	if len(records) == 0 {
+		return nil
 	}
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		for _, record := range records {

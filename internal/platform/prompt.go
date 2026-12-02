@@ -80,15 +80,21 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		for _, e := range experiences.Items {
-			if e.ThreadID == scope.ThreadID || (input.TaskID != "" && e.TaskID == input.TaskID) {
-				input.Experience = append(input.Experience, e)
-				if e.Artifact != nil {
-					artifactRefs = append(artifactRefs, *e.Artifact)
-				}
-				if e.Retirement != nil && e.Retirement.Artifact != nil {
-					artifactRefs = append(artifactRefs, *e.Retirement.Artifact)
-				}
+		input.Experience = experiences.Items
+		shared, err := sharedExperience(tx, job.wakeup)
+		if err != nil {
+			return err
+		}
+		if shared.ID != "" {
+			input.SharedExperienceID = shared.ID
+			input.Experience = append([]domain.ProjectExperience{shared}, input.Experience...)
+		}
+		for _, e := range input.Experience {
+			if e.Artifact != nil {
+				artifactRefs = append(artifactRefs, *e.Artifact)
+			}
+			if e.Retirement != nil && e.Retirement.Artifact != nil {
+				artifactRefs = append(artifactRefs, *e.Retirement.Artifact)
 			}
 		}
 		input.ArtifactReads, err = tx.ArtifactReadReferences(scope, job.member.ID, artifactRefs)

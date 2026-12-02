@@ -167,6 +167,7 @@ type Service interface {
 	Experiences(context.Context, Scope, string, PageQuery) (Page[ProjectExperience], error)
 	SaveExperience(context.Context, ID, ExperienceInput, Mutation) (ProjectExperience, error)
 	RetireExperience(context.Context, ID, ID, RetireExperienceInput, Mutation) (ProjectExperience, error)
+	ShareExperience(context.Context, ID, ID, ShareExperienceInput, Mutation) (MessageResult, error)
 	PendingDecisions(context.Context, Scope, PageQuery) (Page[Decision], error)
 	AnswerDecision(context.Context, ID, AnswerInput, Mutation) (Decision, error)
 	Skills(context.Context, Scope, string, PageQuery) (Page[SkillSnapshot], error)

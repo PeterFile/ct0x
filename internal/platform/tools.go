@@ -91,9 +91,10 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 	if err != nil {
 		return a, err
 	}
+	explicitToolGrant := tool == domain.ToolRecordExperience || tool == domain.ToolCreateSkillDraft
 	if a.member.Status != domain.MemberActive ||
 		(a.member.TaskID != "" && a.member.TaskID != a.wakeup.TaskID) ||
-		(len(a.member.Tools) > 0 && !slices.Contains(a.member.Tools, tool)) {
+		((len(a.member.Tools) > 0 || explicitToolGrant) && !slices.Contains(a.member.Tools, tool)) {
 		return a, domain.Forbidden
 	}
 	if a.wakeup.TaskID != "" {
@@ -184,7 +185,18 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return r.History(a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), MessageID: in.MessageID})
+			scope := a.turn.Scope
+			if in.MessageID != "" {
+				item, err := sharedExperience(r, a.wakeup)
+				if err != nil {
+					return nil, err
+				}
+				if in.MessageID == item.OriginalMessageID || in.MessageID == item.ConfirmationMessageID ||
+					(item.Retirement != nil && in.MessageID == item.Retirement.RetirementMessageID) {
+					scope.ThreadID = ""
+				}
+			}
+			return r.History(scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), MessageID: in.MessageID})
 		})
 	case domain.ToolSearchHistory:
 		in, ok := call.Input.(domain.ToolSearchHistoryInput)
@@ -337,6 +349,28 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, err
 		}
 		return s.loadArchive(record, in.Resource)
+	case domain.ToolSearchExperiences:
+		in, ok := call.Input.(domain.ToolSearchExperiencesInput)
+		if !ok || len(in.Query) > 2048 {
+			return nil, domain.Invalid
+		}
+		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
+			return r.Experiences(a.turn.Scope, in.Query, toolPage(in.ToolPage))
+		})
+	case domain.ToolRecordExperience:
+		in, ok := call.Input.(domain.ToolRecordExperienceInput)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.ProjectExperience, error) {
+			return recordMemberExperience(tx, events, a, in)
+		})
+	case domain.ToolCreateSkillDraft:
+		in, ok := call.Input.(domain.ToolCreateSkillDraftInput)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		return s.toolCreateSkillDraft(ctx, id, call, in)
 	default:
 		return nil, domain.Invalid
 	}

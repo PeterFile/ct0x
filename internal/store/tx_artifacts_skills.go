@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -68,24 +69,29 @@ type skillMetadata struct {
 	Tools         []string `json:"tools"`
 	Resources     []string `json:"resources"`
 	Content       string   `json:"content"`
-	Conflict      bool     `json:"conflict"`
 }
 
-const skillSelect = `SELECT s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s.name,s.source_kind,s.source_uri,
-	s.content_sha256,s.metadata_json,s.created_at FROM skill_snapshots s`
+const skillColumns = `s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s.name,s.source_kind,s.source_uri,
+	s.content_sha256,s.metadata_json,s.created_at`
 
 const skillScope = `(s.project_id IS NULL OR s.project_id=?) AND (s.channel_id IS NULL OR s.channel_id=?)`
 
+const scopedSkillSelect = `WITH conflicts AS (
+		SELECT name FROM (SELECT DISTINCT name,source_kind,source_uri FROM skill_snapshots s WHERE ` + skillScope + `)
+		GROUP BY name HAVING count(*)>1
+	)
+	SELECT ` + skillColumns + `,c.name IS NOT NULL FROM skill_snapshots s LEFT JOIN conflicts c ON c.name=s.name WHERE ` + skillScope
+
 func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 	var m skillMetadata
-	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt))
-	s.Description, s.Compatibility, s.Tools, s.Resources, s.Content, s.Conflict = m.Description, m.Compatibility, m.Tools, m.Resources, m.Content, m.Conflict
+	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), &s.Conflict)
+	s.Description, s.Compatibility, s.Tools, s.Resources, s.Content = m.Description, m.Compatibility, m.Tools, m.Resources, m.Content
 	return
 }
 
 func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
-	query := skillSelect + ` WHERE ` + skillScope
-	args := []any{s.ProjectID, s.ChannelID}
+	query := scopedSkillSelect
+	args := []any{s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID}
 	if text != "" {
 		query += ` AND (instr(lower(s.name),lower(?))>0 OR instr(lower(COALESCE(json_extract(s.metadata_json,'$.description'),'')),lower(?))>0)`
 		args = append(args, text, text)
@@ -94,17 +100,17 @@ func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (dom
 }
 
 func (r repository) Skill(s domain.Scope, id domain.ID) (domain.SkillSnapshot, error) {
-	return readOne(r, scanSkill, skillSelect+` WHERE `+skillScope+` AND s.id=?`, s.ProjectID, s.ChannelID, id)
+	return readOne(r, scanSkill, scopedSkillSelect+` AND s.id=?`, s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID, id)
 }
 
 func (r repository) TurnSkills(turn domain.ID) ([]domain.SkillSnapshot, error) {
-	return readList(r, scanSkill, skillSelect+` JOIN turn_skill_bindings b ON b.skill_snapshot_id=s.id
+	return readList(r, scanSkill, `SELECT `+skillColumns+`,false FROM skill_snapshots s JOIN turn_skill_bindings b ON b.skill_snapshot_id=s.id
 		JOIN turns t ON t.id=b.turn_id WHERE b.turn_id=? AND (s.project_id IS NULL OR s.project_id=t.project_id)
 		AND (s.channel_id IS NULL OR s.channel_id=t.channel_id) ORDER BY b.loaded_at,s.id`, turn)
 }
 
 func (r repository) InsertSkill(s domain.SkillSnapshot) error {
-	meta := skillMetadata{Description: s.Description, Compatibility: s.Compatibility, Tools: s.Tools, Resources: s.Resources, Content: s.Content, Conflict: s.Conflict}
+	meta := skillMetadata{Description: s.Description, Compatibility: s.Compatibility, Tools: s.Tools, Resources: s.Resources, Content: s.Content}
 	return r.change(`INSERT INTO skill_snapshots(id,project_id,channel_id,name,source_kind,source_uri,content_sha256,metadata_json,created_at)
 		SELECT ?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM channels WHERE project_id=? AND id=?)`,
 		domain.Invalid, s.ID, nullZero(s.ProjectID), nullZero(s.ChannelID), s.Name, s.Source, s.SourceURI, s.ContentSHA256, asJSON(meta),
@@ -147,10 +153,16 @@ func scanExperience(row scanner) (x domain.ProjectExperience, err error) {
 func (r repository) Experiences(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
 	query, args := optionalFilter(experienceSelect, "channel_id", s.ChannelID, []any{s.ProjectID})
 	query, args = scopedRead(query, s, "thread_id", args...)
-	if text != "" {
-		query += ` AND (instr(lower(component),lower(?))>0 OR instr(lower(problem),lower(?))>0
-			OR instr(lower(decision),lower(?))>0 OR instr(lower(applicable_version),lower(?))>0)`
-		args = append(args, text, text, text, text)
+	if terms := strings.Fields(text); len(terms) != 0 {
+		query += ` AND NOT EXISTS(SELECT 1 FROM json_each(?) term
+			WHERE instr(lower(component),lower(term.value))=0
+			AND instr(lower(problem),lower(term.value))=0
+			AND instr(lower(decision),lower(term.value))=0
+			AND instr(lower(applicable_version),lower(term.value))=0
+			AND instr(lower(conditions),lower(term.value))=0
+			AND instr(lower(replacement_version),lower(term.value))=0
+			AND NOT EXISTS(SELECT 1 FROM threads t WHERE t.id=project_experiences.thread_id AND instr(lower(t.issue_id),lower(term.value))>0))`
+		args = append(args, jsonArray(terms))
 	}
 	return readPage(r, scanExperience, q, func(x domain.ProjectExperience) []string { return timeKey(x.ConfirmedAt, x.ID) },
 		query, "confirmed_at, id", args...)
@@ -163,11 +175,13 @@ func (r repository) Experience(project, id domain.ID) (domain.ProjectExperience,
 func (r repository) SaveExperience(x domain.ProjectExperience) error {
 	var artifact, retiredArtifact domain.ArtifactRef
 	var retirement domain.RetireExperienceInput
+	var retirementID any
 	if x.Artifact != nil {
 		artifact = *x.Artifact
 	}
 	if x.Retirement != nil {
 		retirement = *x.Retirement
+		retirementID = "experience:" + string(x.ID)
 		if retirement.Artifact != nil {
 			retiredArtifact = *retirement.Artifact
 		}
@@ -188,7 +202,7 @@ func (r repository) SaveExperience(x domain.ProjectExperience) error {
 		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id AND thread_id=excluded.thread_id AND retired_at IS NULL`,
 		domain.PreconditionFailed, x.ID, x.ChannelID, x.ThreadID, x.Problem, x.Decision, x.Component, x.ApplicableVersion,
 		x.Conditions, x.OriginalMessageID, nullZero(x.ConfirmationMessageID), nullZero(x.ReviewID), nullZero(x.SubmissionID), nullZero(x.TaskID),
-		nullZero(artifact.ArtifactID), nullZero(artifact.VersionID), stamp(x.ConfirmedAt), stamp(x.SelectedAt), nullZero(retirement.RetirementMessageID),
+		nullZero(artifact.ArtifactID), nullZero(artifact.VersionID), stamp(x.ConfirmedAt), stamp(x.SelectedAt), retirementID,
 		optionalTime(x.RetiredAt), nullZero(retirement.RetirementMessageID), retirement.ReplacementVersion, nullZero(retirement.ReviewID),
 		nullZero(retirement.SubmissionID), nullZero(retirement.TaskID), nullZero(retiredArtifact.ArtifactID), nullZero(retiredArtifact.VersionID),
 		x.ProjectID, nullZero(x.SubmissionID), x.SubmissionID, x.ChannelID, nullZero(retirement.SubmissionID), retirement.SubmissionID, x.ChannelID,
