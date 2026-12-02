@@ -1107,12 +1107,14 @@ CREATE UNIQUE INDEX idx_channel_members_origin_msg_dedup
 CREATE INDEX idx_projects_workspace           ON projects(workspace_id, created_at, id);
 CREATE INDEX idx_projects_root_path           ON projects(root_path) WHERE root_path <> '';
 CREATE INDEX idx_channel_members_scope        ON channel_members(project_id, channel_id, status);
+CREATE INDEX idx_messages_channel_seq         ON messages(project_id, channel_id, sequence);
 CREATE INDEX idx_messages_thread_seq          ON messages(project_id, channel_id, thread_id, sequence);
 CREATE INDEX idx_messages_reply_to            ON messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL;
 CREATE INDEX idx_deliveries_queued            ON deliveries(state, created_at, id) WHERE state = 'queued';
 CREATE INDEX idx_wakeups_pending              ON wakeups(state, created_at, id) WHERE state = 'pending';
 CREATE INDEX idx_turns_active                 ON turns(state, member_id, id) WHERE state IN ('starting', 'running', 'cancel_requested', 'unknown');
 CREATE INDEX idx_turns_scope                  ON turns(project_id, channel_id, created_at, id);
+CREATE INDEX idx_tasks_scope_created          ON tasks(project_id, channel_id, created_at, id);
 CREATE INDEX idx_tasks_scope_status           ON tasks(project_id, channel_id, status, created_at, id);
 CREATE INDEX idx_task_thread_links_thread     ON task_thread_links(project_id, channel_id, thread_id, task_id);
 CREATE INDEX idx_mandates_task_status         ON mandates(task_id, status, authority_generation);
@@ -1120,6 +1122,7 @@ CREATE INDEX idx_task_dependencies_dep        ON task_dependencies(dependency_ta
 CREATE INDEX idx_task_lineage_parent          ON task_lineage(parent_task_id, kind);
 CREATE INDEX idx_assignments_task_status      ON assignments(task_id, status, created_at);
 CREATE INDEX idx_attempts_task                ON attempts(task_id, task_revision, created_at, id);
+CREATE INDEX idx_attempts_turn                ON attempts(turn_id) WHERE turn_id IS NOT NULL;
 CREATE INDEX idx_attempts_active              ON attempts(state, id) WHERE state IN ('starting', 'running', 'cancel_requested', 'unknown');
 CREATE INDEX idx_task_work_inputs_task_status ON task_work_inputs(task_id, status, created_at);
 CREATE INDEX idx_task_constraint_impacts_task ON task_constraint_impacts(task_id, task_revision, kind);
@@ -1251,6 +1254,8 @@ CREATE TABLE channel_dispatch_intents (
 
 CREATE INDEX idx_channel_dispatch_intents_pending
     ON channel_dispatch_intents(project_id, channel_id, thread_id, sequence) WHERE state = 'pending';
+CREATE INDEX idx_channel_dispatch_sequence_pending
+    ON channel_dispatch_intents(sequence) WHERE state = 'pending';
 
 
 -- Group C: Thread attribution corrections (1 table; INTEGER PRIMARY KEY without AUTOINCREMENT avoids sqlite_sequence)

@@ -1,0 +1,103 @@
+package store
+
+import (
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+const grantSelect = `SELECT id,project_id,channel_id,member_id,root,scope,resolved_root,resource_key,node_id,status,created_at,revoked_at
+	FROM workspace_grants WHERE project_id=? AND channel_id=?`
+
+func scanGrant(s scanner) (g domain.WorkspaceGrant, err error) {
+	err = s.Scan(&g.ID, &g.ProjectID, &g.ChannelID, &g.MemberID, &g.Root, &g.Scope, &g.ResolvedRoot, &g.ResourceKey, &g.NodeID, &g.Status,
+		when(&g.CreatedAt), maybeWhen(&g.RevokedAt))
+	return
+}
+
+func (r repository) Grants(s domain.Scope, q domain.PageQuery) (domain.Page[domain.WorkspaceGrant], error) {
+	return readPage(r, scanGrant, q, func(g domain.WorkspaceGrant) []string { return []string{string(g.ID)} },
+		grantSelect, "id", s.ProjectID, s.ChannelID)
+}
+
+func (r repository) Grant(s domain.Scope, id domain.ID) (domain.WorkspaceGrant, error) {
+	return readOne(r, scanGrant, grantSelect+` AND id=?`, s.ProjectID, s.ChannelID, id)
+}
+
+func (r repository) InsertGrant(g domain.WorkspaceGrant) error {
+	return r.exec(`INSERT INTO workspace_grants(id,project_id,channel_id,member_id,root,scope,resolved_root,resource_key,node_id,
+		status,created_at,revoked_at,revoked_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,CASE WHEN ?='revoked' THEN 'user' END)`,
+		g.ID, g.ProjectID, g.ChannelID, g.MemberID, g.Root, g.Scope, g.ResolvedRoot, g.ResourceKey, g.NodeID, g.Status,
+		stamp(g.CreatedAt), optionalTime(g.RevokedAt), g.Status)
+}
+
+func (r repository) RevokeGrant(s domain.Scope, id domain.ID, at time.Time) error {
+	return r.change(`UPDATE workspace_grants SET status='revoked',revoked_by='user',revoked_at=?
+		WHERE id=? AND project_id=? AND channel_id=? AND status='active'`, domain.PreconditionFailed, stamp(at), id, s.ProjectID, s.ChannelID)
+}
+
+func (r repository) ArtifactGrant(s domain.Scope, id domain.ID, ref domain.ArtifactRef) (domain.ArtifactReadGrant, error) {
+	return readOne(r, func(row scanner) (g domain.ArtifactReadGrant, err error) {
+		err = row.Scan(&g.ID, &g.ProjectID, &g.ChannelID, &g.ThreadID, &g.RecipientMemberID, &g.ArtifactID, &g.VersionID, when(&g.CreatedAt))
+		return
+	}, `SELECT id,project_id,channel_id,thread_id,recipient_member_id,artifact_id,version_id,created_at FROM artifact_read_grants
+		WHERE project_id=? AND channel_id=? AND thread_id=? AND id=? AND artifact_id=? AND version_id=? AND status='active'`,
+		s.ProjectID, s.ChannelID, s.ThreadID, id, ref.ArtifactID, ref.VersionID)
+}
+
+func (r repository) InsertArtifactGrant(g domain.ArtifactReadGrant) error {
+	return r.exec(`INSERT INTO artifact_read_grants(id,project_id,channel_id,thread_id,recipient_member_id,artifact_id,version_id,created_at)
+		VALUES(?,?,?,?,?,?,?,?)`, g.ID, g.ProjectID, g.ChannelID, g.ThreadID, g.RecipientMemberID, g.ArtifactID, g.VersionID, stamp(g.CreatedAt))
+}
+
+func (r repository) Claims(turn domain.ID) ([]domain.ResourceClaim, error) {
+	return readList(r, func(row scanner) (c domain.ResourceClaim, err error) {
+		err = row.Scan(&c.Key, &c.TurnID, &c.AttemptID, &c.ProjectID, &c.ChannelID, &c.ThreadID, &c.MemberID, when(&c.CreatedAt))
+		return
+	}, `SELECT c.resource_key,c.turn_id,COALESCE(c.attempt_id,''),c.project_id,c.channel_id,t.thread_id,c.holder_member_id,c.acquired_at
+		FROM resource_claims c JOIN turns t ON t.id=c.turn_id WHERE c.turn_id=? ORDER BY c.resource_key`, turn)
+}
+
+func (r repository) InsertClaim(c domain.ResourceClaim) error {
+	return r.change(`INSERT INTO resource_claims(resource_key,project_id,channel_id,turn_id,attempt_id,holder_member_id,acquired_at)
+		SELECT ?,project_id,channel_id,id,?,?,? FROM turns WHERE id=? AND project_id=? AND channel_id=? AND thread_id=?
+		AND member_id=? AND state IN `+activeRunStates, domain.PreconditionFailed, c.Key, nullZero(c.AttemptID), c.MemberID,
+		stamp(c.CreatedAt), c.TurnID, c.ProjectID, c.ChannelID, c.ThreadID, c.MemberID)
+}
+
+func (r repository) ReleaseClaims(turn domain.ID) error {
+	return r.exec(`DELETE FROM resource_claims WHERE turn_id=? AND EXISTS(
+		SELECT 1 FROM turns WHERE id=? AND (state IN ('not_started','failed_reconciled','aborted_after_crash')
+		OR (state NOT IN `+activeRunStates+` AND receipt_json<>'')))`, turn, turn)
+}
+
+const operationColumns = `id,sequence,project_id,channel_id,task_id,task_revision,assignment_id,attempt_id,turn_id,
+	member_id,resource_key,idempotency_key,relative_path,kind,expected_hash,after_hash,after_size,preimage_exists,
+	preimage_hash,preimage_size,outcome,observed_hash,observed_size,error_code,created_at,finished_at`
+
+const operationSelect = `SELECT ` + operationColumns + ` FROM workspace_operations`
+
+func scanOperation(s scanner) (o domain.WorkspaceOperation, err error) {
+	err = s.Scan(&o.ID, &o.Sequence, &o.ProjectID, &o.ChannelID, &o.TaskID, &o.TaskRevision, &o.AssignmentID, &o.AttemptID, &o.TurnID,
+		&o.MemberID, &o.ResourceKey, &o.IdempotencyKey, &o.Path, &o.Kind, &o.ExpectedHash, &o.AfterHash, &o.AfterSize, &o.PreimageExists,
+		&o.PreimageHash, &o.PreimageSize, &o.Outcome, &o.ObservedHash, &o.ObservedSize, &o.ErrorCode, when(&o.CreatedAt), maybeWhen(&o.FinishedAt))
+	return
+}
+
+func (r repository) Operations(turn domain.ID) ([]domain.WorkspaceOperation, error) {
+	return readList(r, scanOperation, operationSelect+` WHERE turn_id=? ORDER BY sequence`, turn)
+}
+
+func (r repository) SaveOperation(o domain.WorkspaceOperation) (domain.WorkspaceOperation, error) {
+	return readOne(r, scanOperation, `INSERT INTO workspace_operations(sequence,id,project_id,channel_id,task_id,task_revision,assignment_id,
+		attempt_id,turn_id,member_id,resource_key,idempotency_key,relative_path,kind,expected_hash,after_hash,after_size,
+		preimage_exists,preimage_hash,preimage_size,outcome,observed_hash,observed_size,error_code,created_at,finished_at)
+		VALUES((SELECT COALESCE(MAX(sequence),0)+1 FROM workspace_operations),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET outcome=excluded.outcome,observed_hash=excluded.observed_hash,observed_size=excluded.observed_size,
+		error_code=excluded.error_code,finished_at=excluded.finished_at WHERE project_id=excluded.project_id
+		AND channel_id=excluded.channel_id AND attempt_id=excluded.attempt_id AND turn_id=excluded.turn_id
+		AND outcome IN ('pending','unknown','applied_sync_error') RETURNING `+operationColumns,
+		o.ID, o.ProjectID, o.ChannelID, o.TaskID, o.TaskRevision, o.AssignmentID, o.AttemptID, o.TurnID, o.MemberID, o.ResourceKey,
+		o.IdempotencyKey, o.Path, o.Kind, o.ExpectedHash, o.AfterHash, o.AfterSize, o.PreimageExists, o.PreimageHash, o.PreimageSize,
+		o.Outcome, o.ObservedHash, o.ObservedSize, o.ErrorCode, stamp(o.CreatedAt), optionalTime(o.FinishedAt))
+}

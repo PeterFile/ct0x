@@ -1,0 +1,195 @@
+package store
+
+import (
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+const artifactSelect = `SELECT a.id,a.project_id,a.channel_id,a.name,a.current_version_id,a.created_at
+	FROM artifacts a WHERE a.project_id=? AND a.channel_id=?`
+
+func scanArtifact(row scanner) (a domain.Artifact, err error) {
+	err = row.Scan(&a.ID, &a.ProjectID, &a.ChannelID, &a.Name, &a.CurrentVersionID, when(&a.CreatedAt))
+	return
+}
+
+func (r repository) Artifacts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Artifact], error) {
+	return readPage(r, scanArtifact, q, func(a domain.Artifact) []string { return timeKey(a.CreatedAt, a.ID) },
+		artifactSelect, "a.created_at, a.id", s.ProjectID, s.ChannelID)
+}
+
+func (r repository) Artifact(s domain.Scope, id domain.ID) (domain.Artifact, error) {
+	a, err := readOne(r, scanArtifact, artifactSelect+` AND a.id=?`, s.ProjectID, s.ChannelID, id)
+	if err != nil {
+		return a, err
+	}
+	page, err := r.ArtifactVersions(s, id, domain.PageQuery{Limit: maxLimit})
+	a.Versions = page.Items
+	return a, err
+}
+
+func (r repository) SaveArtifact(a domain.Artifact) error {
+	return r.change(`INSERT INTO artifacts(id,project_id,channel_id,name,current_version_id,created_at)
+		VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,current_version_id=excluded.current_version_id
+		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id`, domain.NotFound,
+		a.ID, a.ProjectID, a.ChannelID, a.Name, a.CurrentVersionID, stamp(a.CreatedAt))
+}
+
+const versionSelect = `SELECT id,artifact_id,COALESCE(source_task_id,''),COALESCE(source_operation_id,''),author_id,blob_hash,size,
+	COALESCE(expected_version_id,''),COALESCE(observed_version_id,''),applied,created_at
+	FROM artifact_versions WHERE project_id=? AND channel_id=? AND artifact_id=?`
+
+func scanVersion(row scanner) (v domain.ArtifactVersion, err error) {
+	err = row.Scan(&v.ID, &v.ArtifactID, &v.SourceTaskID, &v.SourceOperationID, &v.AuthorID, &v.BlobHash, &v.Size,
+		&v.ExpectedVersionID, &v.ObservedVersionID, &v.Applied, when(&v.CreatedAt))
+	return
+}
+
+func (r repository) ArtifactVersions(s domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.ArtifactVersion], error) {
+	return readPage(r, scanVersion, q, func(v domain.ArtifactVersion) []string { return timeKey(v.CreatedAt, v.ID) },
+		versionSelect, "created_at, id", s.ProjectID, s.ChannelID, id)
+}
+
+func (r repository) ArtifactVersion(s domain.Scope, ref domain.ArtifactRef) (domain.ArtifactVersion, error) {
+	return readOne(r, scanVersion, versionSelect+` AND id=?`, s.ProjectID, s.ChannelID, ref.ArtifactID, ref.VersionID)
+}
+
+func (r repository) InsertArtifactVersion(s domain.Scope, v domain.ArtifactVersion) error {
+	return r.exec(`INSERT INTO artifact_versions(id,artifact_id,project_id,channel_id,source_task_id,source_operation_id,author_id,
+		blob_hash,size,expected_version_id,observed_version_id,applied,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		v.ID, v.ArtifactID, s.ProjectID, s.ChannelID, nullZero(v.SourceTaskID), nullZero(v.SourceOperationID), v.AuthorID, v.BlobHash,
+		v.Size, nullZero(v.ExpectedVersionID), nullZero(v.ObservedVersionID), v.Applied, stamp(v.CreatedAt))
+}
+
+type skillMetadata struct {
+	Description   string   `json:"description"`
+	Compatibility string   `json:"compatibility"`
+	Tools         []string `json:"tools"`
+	Resources     []string `json:"resources"`
+	Content       string   `json:"content"`
+	Conflict      bool     `json:"conflict"`
+}
+
+const skillSelect = `SELECT s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s.name,s.source_kind,s.source_uri,
+	s.content_sha256,s.metadata_json,s.created_at FROM skill_snapshots s`
+
+const skillScope = `(s.project_id IS NULL OR s.project_id=?) AND (s.channel_id IS NULL OR s.channel_id=?)`
+
+func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
+	var m skillMetadata
+	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt))
+	s.Description, s.Compatibility, s.Tools, s.Resources, s.Content, s.Conflict = m.Description, m.Compatibility, m.Tools, m.Resources, m.Content, m.Conflict
+	return
+}
+
+func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
+	query := skillSelect + ` WHERE ` + skillScope
+	args := []any{s.ProjectID, s.ChannelID}
+	if text != "" {
+		query += ` AND (instr(lower(s.name),lower(?))>0 OR instr(lower(COALESCE(json_extract(s.metadata_json,'$.description'),'')),lower(?))>0)`
+		args = append(args, text, text)
+	}
+	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return []string{s.Name, string(s.ID)} }, query, "s.name, s.id", args...)
+}
+
+func (r repository) Skill(s domain.Scope, id domain.ID) (domain.SkillSnapshot, error) {
+	return readOne(r, scanSkill, skillSelect+` WHERE `+skillScope+` AND s.id=?`, s.ProjectID, s.ChannelID, id)
+}
+
+func (r repository) TurnSkills(turn domain.ID) ([]domain.SkillSnapshot, error) {
+	return readList(r, scanSkill, skillSelect+` JOIN turn_skill_bindings b ON b.skill_snapshot_id=s.id
+		JOIN turns t ON t.id=b.turn_id WHERE b.turn_id=? AND (s.project_id IS NULL OR s.project_id=t.project_id)
+		AND (s.channel_id IS NULL OR s.channel_id=t.channel_id) ORDER BY b.loaded_at,s.id`, turn)
+}
+
+func (r repository) InsertSkill(s domain.SkillSnapshot) error {
+	meta := skillMetadata{Description: s.Description, Compatibility: s.Compatibility, Tools: s.Tools, Resources: s.Resources, Content: s.Content, Conflict: s.Conflict}
+	return r.change(`INSERT INTO skill_snapshots(id,project_id,channel_id,name,source_kind,source_uri,content_sha256,metadata_json,created_at)
+		SELECT ?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM channels WHERE project_id=? AND id=?)`,
+		domain.Invalid, s.ID, nullZero(s.ProjectID), nullZero(s.ChannelID), s.Name, s.Source, s.SourceURI, s.ContentSHA256, asJSON(meta),
+		stamp(s.CreatedAt), nullZero(s.ChannelID), s.ProjectID, s.ChannelID)
+}
+
+func (r repository) BindSkill(turn, id domain.ID, at time.Time) error {
+	return r.change(`INSERT INTO turn_skill_bindings(turn_id,skill_snapshot_id,loaded_at)
+		SELECT t.id,s.id,? FROM turns t JOIN skill_snapshots s ON s.id=? WHERE t.id=?
+		AND (s.project_id IS NULL OR s.project_id=t.project_id) AND (s.channel_id IS NULL OR s.channel_id=t.channel_id)
+		ON CONFLICT(turn_id,skill_snapshot_id) DO NOTHING`, domain.PreconditionFailed, stamp(at), id, turn)
+}
+
+const experienceSelect = `SELECT id,project_id,channel_id,thread_id,problem,decision,component,applicable_version,conditions,
+	original_message_id,COALESCE(confirmation_message_id,''),COALESCE(review_id,''),COALESCE(submission_id,''),
+	COALESCE(task_id,''),COALESCE(artifact_id,''),COALESCE(version_id,''),confirmed_at,selected_at,retired_at,
+	COALESCE(retirement_message_id,''),replacement_version,COALESCE(retirement_review_id,''),
+	COALESCE(retirement_submission_id,''),COALESCE(retirement_task_id,''),COALESCE(retirement_artifact_id,''),
+	COALESCE(retirement_version_id,'') FROM project_experiences WHERE project_id=?`
+
+func scanExperience(row scanner) (x domain.ProjectExperience, err error) {
+	var artifact, retiredArtifact domain.ArtifactRef
+	var retirement domain.RetireExperienceInput
+	err = row.Scan(&x.ID, &x.ProjectID, &x.ChannelID, &x.ThreadID, &x.Problem, &x.Decision, &x.Component, &x.ApplicableVersion, &x.Conditions,
+		&x.OriginalMessageID, &x.ConfirmationMessageID, &x.ReviewID, &x.SubmissionID, &x.TaskID, &artifact.ArtifactID, &artifact.VersionID,
+		when(&x.ConfirmedAt), when(&x.SelectedAt), maybeWhen(&x.RetiredAt), &retirement.RetirementMessageID, &retirement.ReplacementVersion,
+		&retirement.ReviewID, &retirement.SubmissionID, &retirement.TaskID, &retiredArtifact.ArtifactID, &retiredArtifact.VersionID)
+	if artifact.ArtifactID != "" {
+		x.Artifact = &artifact
+	}
+	if x.RetiredAt != nil {
+		x.Retirement = &retirement
+		if retiredArtifact.ArtifactID != "" {
+			retirement.Artifact = &retiredArtifact
+		}
+	}
+	return
+}
+
+func (r repository) Experiences(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
+	query, args := optionalFilter(experienceSelect, "channel_id", s.ChannelID, []any{s.ProjectID})
+	query, args = scopedRead(query, s, "thread_id", args...)
+	if text != "" {
+		query += ` AND (instr(lower(component),lower(?))>0 OR instr(lower(problem),lower(?))>0 OR instr(lower(decision),lower(?))>0)`
+		args = append(args, text, text, text)
+	}
+	return readPage(r, scanExperience, q, func(x domain.ProjectExperience) []string { return timeKey(x.ConfirmedAt, x.ID) },
+		query, "confirmed_at, id", args...)
+}
+
+func (r repository) Experience(project, id domain.ID) (domain.ProjectExperience, error) {
+	return readOne(r, scanExperience, experienceSelect+` AND id=?`, project, id)
+}
+
+func (r repository) SaveExperience(x domain.ProjectExperience) error {
+	var artifact, retiredArtifact domain.ArtifactRef
+	var retirement domain.RetireExperienceInput
+	if x.Artifact != nil {
+		artifact = *x.Artifact
+	}
+	if x.Retirement != nil {
+		retirement = *x.Retirement
+		if retirement.Artifact != nil {
+			retiredArtifact = *retirement.Artifact
+		}
+	}
+	return r.change(`INSERT INTO project_experiences(id,workspace_id,project_id,channel_id,thread_id,problem,decision,component,
+		applicable_version,conditions,original_message_id,confirmation_message_id,review_id,submission_id,task_id,artifact_id,version_id,
+		confirmed_at,selected_at,retirement_id,retired_at,retirement_message_id,replacement_version,retirement_review_id,
+		retirement_submission_id,retirement_task_id,retirement_artifact_id,retirement_version_id)
+		SELECT ?,p.workspace_id,p.id,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM projects p WHERE p.id=?
+		AND (? IS NULL OR EXISTS(SELECT 1 FROM submissions s WHERE s.id=? AND s.project_id=p.id AND s.channel_id=?))
+		AND (? IS NULL OR EXISTS(SELECT 1 FROM submissions s WHERE s.id=? AND s.project_id=p.id AND s.channel_id=?))
+		AND (? IS NULL OR EXISTS(SELECT 1 FROM artifact_versions v WHERE v.id=? AND v.artifact_id=? AND v.project_id=p.id AND v.channel_id=?))
+		ON CONFLICT(id) DO UPDATE SET selected_at=excluded.selected_at,retired_at=excluded.retired_at,
+		retirement_id=excluded.retirement_id,retirement_message_id=excluded.retirement_message_id,
+		replacement_version=excluded.replacement_version,retirement_review_id=excluded.retirement_review_id,
+		retirement_submission_id=excluded.retirement_submission_id,retirement_task_id=excluded.retirement_task_id,
+		retirement_artifact_id=excluded.retirement_artifact_id,retirement_version_id=excluded.retirement_version_id
+		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id AND thread_id=excluded.thread_id AND retired_at IS NULL`,
+		domain.PreconditionFailed, x.ID, x.ChannelID, x.ThreadID, x.Problem, x.Decision, x.Component, x.ApplicableVersion,
+		x.Conditions, x.OriginalMessageID, nullZero(x.ConfirmationMessageID), nullZero(x.ReviewID), nullZero(x.SubmissionID), nullZero(x.TaskID),
+		nullZero(artifact.ArtifactID), nullZero(artifact.VersionID), stamp(x.ConfirmedAt), stamp(x.SelectedAt), nullZero(retirement.RetirementMessageID),
+		optionalTime(x.RetiredAt), nullZero(retirement.RetirementMessageID), retirement.ReplacementVersion, nullZero(retirement.ReviewID),
+		nullZero(retirement.SubmissionID), nullZero(retirement.TaskID), nullZero(retiredArtifact.ArtifactID), nullZero(retiredArtifact.VersionID),
+		x.ProjectID, nullZero(x.SubmissionID), x.SubmissionID, x.ChannelID, nullZero(retirement.SubmissionID), retirement.SubmissionID, x.ChannelID,
+		nullZero(artifact.VersionID), artifact.VersionID, artifact.ArtifactID, x.ChannelID)
+}

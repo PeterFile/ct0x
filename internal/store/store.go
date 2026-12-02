@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -13,22 +14,17 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"agentworkspace/internal/domain"
 )
 
 //go:embed target_v1.sql
 var targetSchemaSQL string
 
-var (
-	ErrNotFound = errors.New("未找到记录")
-	ErrInvalid  = errors.New("参数无效")
-	ErrConflict = errors.New("幂等键对应的请求内容冲突")
-)
-
 const (
 	TargetUserVersion  = 100
 	TargetSchemaFamily = "target_v1"
-	TargetSchemaRev    = "r3"
+	TargetSchemaRev    = domain.SchemaRevision
+	defaultWorkspaceID = "workspace-default"
 	timestampLayout    = "2006-01-02T15:04:05.000000000Z"
 )
 
@@ -46,7 +42,7 @@ func ParseSQLiteSyncMode(raw string) (SQLiteSyncMode, error) {
 	case string(SyncNormal):
 		return SyncNormal, nil
 	default:
-		return "", fmt.Errorf("%w：不支持的 --sqlite-sync=%q（仅支持 full|normal）", ErrInvalid, raw)
+		return "", fmt.Errorf("%w：不支持的 --sqlite-sync=%q（仅支持 full|normal）", domain.Invalid, raw)
 	}
 }
 
@@ -57,7 +53,7 @@ func (m SQLiteSyncMode) pragmaValue() (string, error) {
 	case SyncNormal:
 		return "NORMAL", nil
 	default:
-		return "", fmt.Errorf("%w：不支持的同步模式 %q", ErrInvalid, m)
+		return "", fmt.Errorf("%w：不支持的同步模式 %q", domain.Invalid, m)
 	}
 }
 
@@ -78,7 +74,6 @@ type PragmaSnapshot struct {
 type Store struct {
 	writeDB     *sql.DB
 	readDB      *sql.DB
-	path        string
 	syncMode    SQLiteSyncMode
 	userVersion int
 	closeOnce   sync.Once
@@ -102,7 +97,7 @@ func Open(path string) (*Store, error) {
 
 func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if strings.TrimSpace(path) == "" {
-		return nil, fmt.Errorf("%w：数据库路径不能为空", ErrInvalid)
+		return nil, fmt.Errorf("%w：数据库路径不能为空", domain.Invalid)
 	}
 	if opts.SyncMode == "" {
 		opts.SyncMode = SyncFull
@@ -121,17 +116,21 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	}
 	if err == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%w：数据库路径不能是符号链接", ErrInvalid)
+			return nil, fmt.Errorf("%w：数据库路径不能是符号链接", domain.Invalid)
 		}
 		if info.IsDir() {
-			return nil, fmt.Errorf("%w：数据库路径不能是目录", ErrInvalid)
+			return nil, fmt.Errorf("%w：数据库路径不能是目录", domain.Invalid)
 		}
 	}
 	if err := ensureParentNotSymlink(abs); err != nil {
 		return nil, err
 	}
 
-	if err != nil || info.Size() == 0 {
+	_, walErr := os.Lstat(abs + "-wal")
+	if walErr != nil && !os.IsNotExist(walErr) {
+		return nil, storeError("检查 WAL 文件失败", walErr)
+	}
+	if (err != nil || info.Size() == 0) && os.IsNotExist(walErr) {
 		existedEmpty := err == nil && info.Size() == 0
 		if err := initializeFreshTargetDB(abs, mode); err != nil {
 			if !existedEmpty {
@@ -152,14 +151,18 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	return &Store{
 		writeDB:     writeDB,
 		readDB:      readDB,
-		path:        abs,
 		syncMode:    mode,
 		userVersion: TargetUserVersion,
 	}, nil
 }
 
 func verifyExistingTargetDB(absPath string) error {
-	probeDB, err := openReadOnlySQLite(absPath)
+	probePath, query, cleanup, err := probeLocation(absPath)
+	if err != nil {
+		return storeError("准备只读探测失败", err)
+	}
+	defer cleanup()
+	probeDB, err := openReadOnlySQLite(probePath, query)
 	if err != nil {
 		return storeError("只读探测数据库失败", err)
 	}
@@ -178,21 +181,58 @@ func verifyExistingTargetDB(absPath string) error {
 		if closeErr != nil {
 			return storeError("关闭探测连接失败", closeErr)
 		}
-		return fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持全新 target_v1（user_version=100），已拒绝启动且未覆盖原文件", ErrInvalid, uv)
+		return fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持全新 target_v1（user_version=100），已拒绝启动且未覆盖原文件", domain.Invalid, uv)
 	}
 	ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
 	closeErr := probeDB.Close()
 	if chkErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 {
-		return fmt.Errorf("%w：既有目标数据库完整性校验失败（ic=%s fk=%d err=%v close=%v）", ErrInvalid, ic, fkCount, chkErr, closeErr)
+		return fmt.Errorf("%w：既有目标数据库完整性校验失败（ic=%s fk=%d err=%v close=%v）", domain.Invalid, ic, fkCount, chkErr, closeErr)
 	}
 	return nil
 }
 
-func openReadOnlySQLite(absPath string) (*sql.DB, error) {
+func probeLocation(path string) (string, string, func(), error) {
+	_, err := os.Lstat(path + "-wal")
+	if os.IsNotExist(err) {
+		return path, "&immutable=1", func() {}, nil
+	}
+	if err != nil {
+		return "", "", nil, err
+	}
+	dir, err := os.MkdirTemp("", "agent-workspace-probe-")
+	if err != nil {
+		return "", "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	copyPath := filepath.Join(dir, "probe.sqlite")
+	for _, suffix := range []string{"", "-wal"} {
+		if err := copyProbeFile(path+suffix, copyPath+suffix); err != nil {
+			cleanup()
+			return "", "", nil, err
+		}
+	}
+	return copyPath, "", cleanup, nil
+}
+
+func copyProbeFile(source, destination string) error {
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(output, input)
+	return errors.Join(copyErr, output.Close())
+}
+
+func openReadOnlySQLite(absPath, query string) (*sql.DB, error) {
 	dsn := url.URL{
 		Scheme:   "file",
 		Path:     absPath,
-		RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)",
+		RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)" + query,
 	}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
@@ -247,10 +287,10 @@ func ensureParentNotSymlink(absPath string) error {
 		return storeError("检查数据库目录失败", err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w：数据库父目录不能是符号链接", ErrInvalid)
+		return fmt.Errorf("%w：数据库父目录不能是符号链接", domain.Invalid)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("%w：数据库父路径不是目录", ErrInvalid)
+		return fmt.Errorf("%w：数据库父路径不是目录", domain.Invalid)
 	}
 	return nil
 }
@@ -332,6 +372,9 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) error {
 			return errors.Join(err, tx.Rollback(), db.Close())
 		}
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO workspaces(id,name,is_default) VALUES(?, '默认工作空间', 1)`, defaultWorkspaceID); err != nil {
+		return errors.Join(err, tx.Rollback(), db.Close())
+	}
 	if err := tx.Commit(); err != nil {
 		return errors.Join(err, db.Close())
 	}
@@ -369,22 +412,8 @@ func (s *Store) Close() error {
 	return s.closeErr
 }
 
-func (s *Store) Writer() *sql.DB        { return s.writeDB }
-func (s *Store) Reader() *sql.DB        { return s.readDB }
 func (s *Store) SyncMode() SQLiteSyncMode { return s.syncMode }
-func (s *Store) UserVersion() int       { return s.userVersion }
-
-func (s *Store) ExecWriteTx(ctx context.Context, fn func(*sql.Tx) error) error {
-	tx, err := s.writeDB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
+func (s *Store) UserVersion() int         { return s.userVersion }
 
 func (s *Store) InspectPragmas(ctx context.Context) (PragmaSnapshot, error) {
 	var p PragmaSnapshot
