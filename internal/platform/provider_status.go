@@ -294,7 +294,7 @@ func (s *Service) bindProviderRun(job run, e domain.ProviderEvent) {
 	}
 }
 
-func (s *Service) observeProviderRun(tx domain.Transaction, events *[]domain.Event, job run, receipt domain.ExecutionReceipt, native string) error {
+func (s *Service) observeProviderRun(tx domain.Transaction, events *[]domain.Event, job run, settledState domain.RunState, receipt domain.ExecutionReceipt, native string) error {
 	if receipt.Process.PID <= 1 || receipt.Provider == nil || receipt.Provider.Selection.ID != job.member.ProviderID {
 		return nil
 	}
@@ -302,15 +302,9 @@ func (s *Service) observeProviderRun(tx domain.Transaction, events *[]domain.Eve
 		Usage:  receipt.Usage != nil || receipt.FirstCallUsage != nil,
 		Resume: receipt.State == domain.RunSucceeded && native != "" && receipt.NativeSessionID == native,
 	}
-	if binding, found := s.providerRuns.Load(job.turn.ClaimToken); found && receipt.State == domain.RunSucceeded {
+	if binding, found := s.providerRuns.Load(job.turn.ClaimToken); found && settledState == domain.RunSucceeded {
 		bound := binding.(*providerRunBinding)
-		if bound.process == receipt.Process && bound.selection == receipt.Provider.Selection && bound.mcp.Load() {
-			turn, err := tx.Turn(job.turn.ID)
-			if err != nil {
-				return err
-			}
-			caps.MCP = turn.State == domain.RunSucceeded
-		}
+		caps.MCP = bound.process == receipt.Process && bound.selection == receipt.Provider.Selection && bound.mcp.Load()
 	}
 	return observeProvider(tx, events, *receipt.Provider, caps)
 }

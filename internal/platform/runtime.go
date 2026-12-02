@@ -747,7 +747,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			}
 		}
 		emit(events, domain.EventTurn, t.Scope, t.ID)
-		return s.observeProviderRun(tx, events, job, receipt, plan.request.NativeSessionID)
+		return s.observeProviderRun(tx, events, job, t.State, receipt, plan.request.NativeSessionID)
 	})
 	return err
 }
