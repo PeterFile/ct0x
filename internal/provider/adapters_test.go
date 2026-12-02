@@ -87,6 +87,9 @@ func TestGenericAdapterReceipts(t *testing.T) {
 			if got.State != tc.state || (err != nil) != tc.wantErr {
 				t.Fatalf("state=%s text=%q accepted=%t finished=%t error=%v, want state=%s error=%t", got.State, got.Text, got.AcceptedAt != nil, got.FinishedAt != nil, err, tc.state, tc.wantErr)
 			}
+			if got.Provider != nil {
+				t.Errorf("unversioned fixture produced provider evidence: %+v", got.Provider)
+			}
 			if process.PID <= 1 || got.Process != process || process.PGID != process.PID || process.BootID == "" || process.StartedAt == "" {
 				t.Fatal("expected the bound process identity in the run receipt")
 			}

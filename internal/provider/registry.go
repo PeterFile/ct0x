@@ -5,12 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"agentworkspace/internal/domain"
 )
@@ -25,6 +29,7 @@ const (
 type AdapterDescriptor struct {
 	ID           string
 	Path         string
+	Version      string
 	Args         []string
 	Env          []string
 	Transport    AdapterTransport
@@ -32,10 +37,41 @@ type AdapterDescriptor struct {
 	Timeout      time.Duration
 }
 
+type registeredAdapter struct {
+	AdapterDescriptor
+	file executableFile
+}
+
+func (d registeredAdapter) selection() domain.ProviderSelection {
+	return domain.ProviderSelection{ID: d.ID, Path: d.Path, Version: d.Version, Transport: string(d.Transport)}
+}
+
+func (d registeredAdapter) install() domain.InstallState {
+	file, err := executableStat(d.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return domain.InstallMissing
+	}
+	if err != nil || file != d.file {
+		return domain.InstallIncompatible
+	}
+	return domain.InstallPresent
+}
+
+func (d registeredAdapter) status() domain.ProviderStatus {
+	sel := d.selection()
+	s := domain.ProviderStatus{ID: sel.ID, Name: sel.ID, Path: sel.Path, Transport: sel.Transport,
+		Install: d.install(), Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked,
+		Trust: domain.TrustedLocal, CheckedAt: time.Now().UTC()}
+	if s.Install == domain.InstallPresent && sel.Version != "" {
+		s.Version, s.Account, s.Evidence = sel.Version, domain.AccountNotRequired, "控制器登记的离线版本"
+	}
+	return s
+}
+
 type Registry struct {
 	base      domain.Provider
 	selection selectionController
-	selected  map[string]AdapterDescriptor
+	selected  map[string]registeredAdapter
 	mu        sync.Mutex
 	active    map[domain.ProcessIdentity]*adapterExecution
 	closed    bool
@@ -74,7 +110,7 @@ func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry
 	if reservations, ok := base.(interface{ ReservedProviderIDs() []string }); ok {
 		reservedIDs = reservations.ReservedProviderIDs()
 	}
-	r := &Registry{base: base, selection: selection, selected: make(map[string]AdapterDescriptor, len(selected)), active: make(map[domain.ProcessIdentity]*adapterExecution)}
+	r := &Registry{base: base, selection: selection, selected: make(map[string]registeredAdapter, len(selected)), active: make(map[domain.ProcessIdentity]*adapterExecution)}
 	for _, d := range selected {
 		if !nativeID.MatchString(d.ID) || !filepath.IsAbs(d.Path) || d.Timeout <= 0 {
 			return nil, domain.Invalid
@@ -91,13 +127,30 @@ func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry
 			return nil, domain.Invalid
 		}
 		d.Args, d.Env = slices.Clone(d.Args), slices.Clone(d.Env)
-		r.selected[d.ID] = d
+		adapter := registeredAdapter{AdapterDescriptor: d}
+		if file, err := executableStat(d.Path); err == nil && file.mode&unix.S_IFMT == unix.S_IFREG && file.mode&0111 != 0 {
+			adapter.file = file
+		}
+		r.selected[d.ID] = adapter
 	}
 	return r, nil
 }
 
 func (r *Registry) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
-	return r.base.Probe(ctx)
+	statuses, err := r.base.Probe(ctx)
+	if err != nil || len(r.selected) == 0 {
+		return statuses, err
+	}
+	out := make([]domain.ProviderStatus, 0, len(statuses)+len(r.selected))
+	for _, status := range statuses {
+		if _, registered := r.selected[status.ID]; !registered {
+			out = append(out, status)
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(r.selected)) {
+		out = append(out, r.selected[id].status())
+	}
+	return out, ctx.Err()
 }
 
 func (r *Registry) ProviderInstallations(ctx context.Context) ([]domain.ProviderInstallations, error) {
@@ -108,6 +161,9 @@ func (r *Registry) ProviderInstallations(ctx context.Context) ([]domain.Provider
 }
 
 func (r *Registry) ValidateProviderChoice(ctx context.Context, id string, choice domain.ProviderBinary) error {
+	if _, ok := r.selected[id]; ok {
+		return domain.Invalid
+	}
 	if r.selection == nil {
 		return domain.Unavailable
 	}
@@ -127,6 +183,9 @@ func (r *Registry) UsePiModel(model domain.PiModel) {
 }
 
 func (r *Registry) ProbeProvider(ctx context.Context, id string) (domain.ProviderStatus, error) {
+	if d, ok := r.selected[id]; ok {
+		return d.status(), ctx.Err()
+	}
 	if r.selection == nil {
 		return domain.ProviderStatus{}, domain.Unavailable
 	}
@@ -225,6 +284,17 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	if err := ctx.Err(); err != nil {
 		return receipt, err
 	}
+	checkExecutable := func() error {
+		if d.install() != domain.InstallPresent {
+			receipt.Reason = "已登记的适配器可执行文件缺失、不可执行或已变化，请重新登记"
+			return domain.Problem{Code: domain.Unavailable, Message: receipt.Reason}
+		}
+		return nil
+	}
+	if err := checkExecutable(); err != nil {
+		return receipt, err
+	}
+	selection := d.selection()
 	cmd := exec.Command(d.Path, d.Args...)
 	cmd.Dir, cmd.Env = req.CWD, d.Env
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
@@ -237,13 +307,13 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		}
 		receipt.Process, r.active[id] = id, run
 		r.mu.Unlock()
-		if err := event(domain.ProviderEvent{Process: &id}); err != nil {
+		if err := event(domain.ProviderEvent{Process: &id, Selection: selection}); err != nil {
 			return err
 		}
 		if cancelRequested(run.cancel) {
 			return errAdapterCancelRequested
 		}
-		return nil
+		return checkExecutable()
 	})
 	if err != nil {
 		r.forget(receipt.Process)
@@ -293,12 +363,18 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	if onFrame != nil {
 		receipt.Text = acp.text.String()
 	}
-	if mcp != nil {
-		receipt.Text = strings.ReplaceAll(receipt.Text, req.MCPToken, "[已脱敏]")
-	}
 	if receipt.State != domain.RunNotStarted {
 		now := time.Now().UTC()
 		receipt.FinishedAt = &now
+		if err == nil && receipt.State == domain.RunSucceeded && selection.Bound() && d.install() == domain.InstallPresent {
+			receipt.Provider = &domain.ProviderRunEvidence{Selection: selection, Trust: domain.TrustedLocal, ObservedAt: now}
+			if strings.TrimSpace(receipt.Text) != "" {
+				receipt.Provider.Outcome = domain.ModelResponse
+			}
+		}
+	}
+	if mcp != nil {
+		receipt.Text = strings.ReplaceAll(receipt.Text, req.MCPToken, "[已脱敏]")
 	}
 	return receipt, err
 }

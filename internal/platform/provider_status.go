@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -286,7 +287,7 @@ func (s *Service) bindProviderRun(job run, e domain.ProviderEvent) {
 	if e.Process == nil {
 		return
 	}
-	if e.Selection.ID == job.member.ProviderID && e.Selection.Bound() {
+	if e.Selection.ID == job.member.ProviderID && e.Selection.Bound() && !strings.HasPrefix(job.wakeup.Reason, verifierPrefix) {
 		s.providerRuns.Store(job.turn.ClaimToken, &providerRunBinding{selection: e.Selection, process: *e.Process})
 	} else {
 		s.providerRuns.Delete(job.turn.ClaimToken)

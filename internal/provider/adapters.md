@@ -1,8 +1,8 @@
 # 通用 CLI 适配器契约
 
-控制器在本地用户选定程序后调用 `provider.NewRegistry(base, descriptors...)`，并将 `Registry` 作为 `domain.Provider` 交给平台。描述符包含 Provider ID、绝对可执行路径、固定参数、传输、启用的能力及正数 `Timeout`。传输值为 `acp` 或 `non-interactive`。`Env` 为 `nil` 时继承运行环境，非 `nil` 时使用给定环境。所选 CLI 负责读取自己的账户凭据。
+控制器在本地用户选定程序后调用 `provider.NewRegistry(base, descriptors...)`，并将 `Registry` 作为 `domain.Provider` 交给平台。描述符包含 Provider ID、绝对可执行路径、固定参数、传输、协商选项及正数 `Timeout`。传输值为 `acp` 或 `non-interactive`。`Env` 为 `nil` 时继承运行环境，非 `nil` 时使用给定环境。所选 CLI 负责读取自己的账户凭据。
 
-`Probe` 委托给 `base`。控制器负责维护发现结果与显式选用记录，并提供平台 `readyProvider` 所需的状态。状态证据绑定同一 Provider ID、路径、版本和传输。静态路径与版本属于安装证据。未注册的 ID 交给 `base` 处理，当前 `base` 处理 Pi 与 Codex。默认启动入口继续使用现有 provider。
+`Probe` 静态检查已注册的可执行文件，其他 ID 的状态由 `base` 提供。控制器通过 `Version` 提供选定离线程序的安装版本。更换文件时须以能区分新旧文件的版本重新注册。版本未知的程序可通过 `Run` 直接执行，平台账户状态保持未知，也不会为这类运行记录能力证据。版本已知时，经校验的答复建立连通性，同轮通过认证且成功响应的成员 MCP 请求可建立 MCP 能力。平台按 Provider ID、路径、版本与传输保存这些证据。默认启动入口装配原生 Pi 和 Codex。
 
 ## 执行与取消
 

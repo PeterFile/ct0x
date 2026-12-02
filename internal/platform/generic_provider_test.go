@@ -1,0 +1,412 @@
+package platform_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
+	"agentworkspace/internal/platform"
+	"agentworkspace/internal/provider"
+	"agentworkspace/internal/store"
+)
+
+type genericEvidenceBase struct {
+	domain.Provider
+	statuses []domain.ProviderStatus
+}
+
+func (b genericEvidenceBase) Probe(context.Context) ([]domain.ProviderStatus, error) {
+	return b.statuses, nil
+}
+
+func TestGenericRegistryRecordsProviderEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		mode         string
+		transport    provider.AdapterTransport
+		state        domain.RunState
+		connectivity domain.ConnectivityState
+		mcp          bool
+	}{
+		{"non-interactive", provider.TransportNonInteractive, domain.RunSucceeded, domain.ConnectivityAvailable, false},
+		{"empty-receipt", provider.TransportNonInteractive, domain.RunSucceeded, domain.ConnectivityUnchecked, false},
+		{"opt-in-only", provider.TransportACP, domain.RunSucceeded, domain.ConnectivityAvailable, false},
+		{"wrong-token", provider.TransportACP, domain.RunSucceeded, domain.ConnectivityAvailable, false},
+		{"denied-tool-call", provider.TransportACP, domain.RunSucceeded, domain.ConnectivityAvailable, false},
+		{"tool-call", provider.TransportACP, domain.RunSucceeded, domain.ConnectivityAvailable, true},
+		{"unknown-after-tool-call", provider.TransportACP, domain.RunUnknown, domain.ConnectivityUnchecked, false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("HOME", root)
+			d := genericEvidenceDescriptor(t, root, tc.mode, tc.transport)
+			selection := domain.ProviderSelection{ID: d.ID, Path: d.Path, Version: d.Version, Transport: string(d.Transport)}
+			registry := newGenericEvidenceRegistry(t, genericEvidenceBase{}, d)
+			s, closeService := openGenericEvidenceService(t, root, registry)
+			before := readProviderStatus(t, s)
+			if before.Selection() != selection || before.Install != domain.InstallPresent || before.Account != domain.AccountNotRequired || before.CheckedAt.IsZero() {
+				t.Fatalf("initial generic provider status = %+v", before)
+			}
+			assertGenericEvidence(t, before, domain.ConnectivityUnchecked, false)
+			f, member := genericEvidenceMember(t, s, d.ID)
+			f.message(t, domain.MessageInput{Content: "请回应这条消息", RecipientMemberIDs: []domain.ID{member.ID}}, key("run"))
+			run := waitProviderRun(t, f, member.ID, tc.state)
+			if run.Receipt == nil || run.Receipt.Process.PID <= 1 {
+				t.Fatalf("no process receipt from the executable fixture in state %s", run.State)
+			}
+			if tc.connectivity == domain.ConnectivityAvailable {
+				if run.Receipt.Text != "离线夹具答复" || run.Receipt.Provider == nil || run.Receipt.Provider.Selection != selection ||
+					run.Receipt.Provider.Outcome != domain.ModelResponse {
+					t.Fatalf("reply = %q, evidence = %+v", run.Receipt.Text, run.Receipt.Provider)
+				}
+			}
+			if tc.state == domain.RunUnknown && run.Receipt.Provider != nil {
+				t.Fatalf("unknown execution attached provider evidence: %+v", run.Receipt.Provider)
+			}
+			assertGenericEvidence(t, readProviderStatus(t, s), tc.connectivity, tc.mcp)
+			if !tc.mcp {
+				return
+			}
+			closeService()
+			restarted, closeRestart := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+			persisted := readProviderStatus(t, restarted)
+			assertGenericEvidence(t, persisted, tc.connectivity, tc.mcp)
+			closeRestart()
+			assertGenericEvidenceIsolated(t, root, d, genericEvidenceBase{statuses: []domain.ProviderStatus{persisted}})
+		})
+	}
+}
+
+func TestGenericRegistryVerifierMCPDoesNotEstablishMemberCapability(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	d := genericEvidenceDescriptor(t, root, "verifier-only", provider.TransportACP)
+	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	f, owner := genericEvidenceMember(t, s, d.ID)
+	f.message(t, domain.MessageInput{Content: "目标：求出结果", Routing: domain.RoutePublic}, key("goal"))
+	work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("start"))
+	if work.Task == nil {
+		t.Fatal("chat did not admit the fixture task")
+	}
+	ownerRun := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
+	if ownerRun.Attempt == nil {
+		t.Fatal("fixture task did not create an attempt")
+	}
+	sub, err := s.Submit(f.ctx, f.scope, work.Task.ID, domain.SubmissionInput{AttemptID: ownerRun.Attempt.ID, Summary: "交付确定结果"}, key("submit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "验证者", ProviderID: d.ID}, key("verifier"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RequestVerification(f.ctx, f.scope, work.Task.ID, domain.VerificationRequestInput{SubmissionID: sub.ID, VerifierMemberID: verifier.ID}, key("verify")); err != nil {
+		t.Fatal(err)
+	}
+	run := waitProviderRun(t, f, verifier.ID, domain.RunSucceeded)
+	if run.Receipt == nil || run.Receipt.Text != "验证夹具已调用 MCP" {
+		t.Fatal("verifier fixture did not confirm a successful MCP response")
+	}
+	assertGenericEvidence(t, readProviderStatus(t, s), domain.ConnectivityAvailable, false)
+}
+
+func assertGenericEvidence(t *testing.T, got domain.ProviderStatus, connectivity domain.ConnectivityState, mcp bool) {
+	t.Helper()
+	if got.Connectivity != connectivity || got.Capabilities != (domain.AdapterCapabilities{MCP: mcp}) || (got.CapabilityObservedAt != nil) != mcp {
+		t.Errorf("%s %s: connectivity=%s capabilities=%+v; want %s with MCP=%t", got.ID, got.Version, got.Connectivity, got.Capabilities, connectivity, mcp)
+	}
+	if connectivity == domain.ConnectivityUnchecked && got.ConnectivityEvidence != nil ||
+		connectivity == domain.ConnectivityAvailable && (got.ConnectivityEvidence == nil || got.ConnectivityEvidence.Outcome != domain.ModelResponse || got.ConnectivityEvidence.ObservedAt.IsZero()) {
+		t.Errorf("connectivity evidence for %s = %+v", connectivity, got.ConnectivityEvidence)
+	}
+}
+
+func assertGenericEvidenceIsolated(t *testing.T, root string, d provider.AdapterDescriptor, base genericEvidenceBase) {
+	t.Helper()
+	otherPath := filepath.Join(root, "other-adapter")
+	if err := os.Symlink(d.Path, otherPath); err != nil {
+		t.Fatal(err)
+	}
+	version, path, transport := d, d, d
+	version.Version = "2.0.0"
+	path.Path = otherPath
+	transport.Transport, transport.Capabilities = provider.TransportNonInteractive, domain.AdapterCapabilities{}
+	for _, next := range []provider.AdapterDescriptor{version, path, transport} {
+		s, closeService := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, base, next))
+		got := readProviderStatus(t, s)
+		if got.Install != domain.InstallPresent || got.Path != next.Path || got.Version != next.Version || got.Transport != string(next.Transport) {
+			t.Errorf("changed installation = %+v", got)
+		}
+		assertGenericEvidence(t, got, domain.ConnectivityUnchecked, false)
+		closeService()
+	}
+}
+
+func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	changed := genericEvidenceDescriptor(t, root, "opt-in-only", provider.TransportACP)
+	missing, unknown := changed, changed
+	missing.ID, missing.Path = "missing-fixture", filepath.Join(root, "missing-adapter")
+	unknown.ID, unknown.Path, unknown.Version = "unknown-fixture", filepath.Join(root, "unknown-adapter"), ""
+	stub := []byte("#!/bin/sh\n: > \"${0}.started\"\n")
+	if err := os.WriteFile(unknown.Path, stub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	native := provider.New(filepath.Join(root, "missing-pi"), unknown.Path, filepath.Join(root, "native"))
+	registry := newGenericEvidenceRegistry(t, native, changed, missing, unknown)
+	req := domain.RunRequest{ProviderID: changed.ID, SessionID: "offline", ClaimToken: "fixture-claim", CWD: root, Prompt: "Fixture input"}
+	receipt, err := registry.Run(t.Context(), req, func(event domain.ProviderEvent) error {
+		if event.Process == nil || !event.Selection.Bound() {
+			t.Error("launch gate did not receive the registered binding")
+		}
+		if err := os.Remove(changed.Path); err != nil {
+			return err
+		}
+		return os.WriteFile(changed.Path, stub, 0700)
+	})
+	if !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Process.PID <= 1 || receipt.Provider != nil {
+		t.Fatalf("replacement during launch gate = %s, %v, evidence %+v", receipt.State, err, receipt.Provider)
+	}
+	s, _ := openGenericEvidenceService(t, root, registry)
+	statuses, err := s.Providers(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]domain.InstallState{"pi": domain.InstallMissing, "codex": domain.InstallIncompatible,
+		missing.ID: domain.InstallMissing, unknown.ID: domain.InstallPresent, changed.ID: domain.InstallIncompatible}
+	if len(statuses) != len(want) {
+		t.Fatalf("installed status count = %d, want %d", len(statuses), len(want))
+	}
+	for _, status := range statuses {
+		if status.Install != want[status.ID] || status.Account != domain.AccountUnknown {
+			t.Errorf("unbound installation = %+v", status)
+		}
+		assertGenericEvidence(t, status, domain.ConnectivityUnchecked, false)
+	}
+	receipt, err = registry.Run(t.Context(), req, func(domain.ProviderEvent) error {
+		t.Error("replaced executable received a process binding")
+		return nil
+	})
+	if !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Provider != nil {
+		t.Fatalf("replaced executable = %s, %v, evidence %+v", receipt.State, err, receipt.Provider)
+	}
+	for _, path := range []string{changed.Path, unknown.Path} {
+		if _, err := os.Stat(path + ".started"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected stub execution at %s: %v", path, err)
+		}
+	}
+}
+
+func newGenericEvidenceRegistry(t *testing.T, base domain.Provider, descriptors ...provider.AdapterDescriptor) *provider.Registry {
+	t.Helper()
+	registry, err := provider.NewRegistry(base, descriptors...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := registry.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return registry
+}
+
+func genericEvidenceDescriptor(t *testing.T, root, mode string, transport provider.AdapterTransport) provider.AdapterDescriptor {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "fixture-adapter")
+	if err := os.Symlink(executable, path); err != nil {
+		t.Fatal(err)
+	}
+	return provider.AdapterDescriptor{ID: "offline-fixture", Path: path, Version: "1.0.0", Transport: transport,
+		Args: []string{"-test.run=^TestGenericEvidenceFixtureProcess$"}, Timeout: 5 * time.Second,
+		Env:          []string{"HOME=" + root, "TMPDIR=" + root, "GORACE=atexit_sleep_ms=0", "AW_GENERIC_EVIDENCE_FIXTURE=" + mode},
+		Capabilities: domain.AdapterCapabilities{MCP: transport == provider.TransportACP}}
+}
+
+func openGenericEvidenceService(t *testing.T, root string, registry *provider.Registry) (*platform.Service, func()) {
+	t.Helper()
+	server := httptest.NewUnstartedServer(nil)
+	t.Cleanup(server.Close)
+	address := server.Listener.Addr().String()
+	db, err := store.Open(filepath.Join(root, "workspace.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data"), MCPURL: "http://" + address + domain.MemberMCPPath}, db, registry)
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	closeService := sync.OnceFunc(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(closeService)
+	httpServer, err := httpapi.NewServerWithConfig(httpapi.Config{Address: address}, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Config.Handler = httpServer.Handler
+	server.Start()
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return s, closeService
+}
+
+func genericEvidenceMember(t *testing.T, s *platform.Service, id string) (fixture, domain.Member) {
+	t.Helper()
+	ctx := t.Context()
+	project, err := s.CreateProject(ctx, domain.ProjectInput{Name: "通用适配器证据"}, key("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := s.CreateChannel(ctx, project.ID, domain.ChannelInput{Name: "夹具"}, key("channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fixture{ctx: ctx, s: s, scope: domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}}
+	member, err := s.SaveMember(ctx, f.scope, "", domain.MemberInput{Name: "执行者", ProviderID: id}, key("member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, member
+}
+
+func TestGenericEvidenceFixtureProcess(t *testing.T) {
+	mode := os.Getenv("AW_GENERIC_EVIDENCE_FIXTURE")
+	if mode == "" {
+		return
+	}
+	input, output := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
+	if mode == "non-interactive" || mode == "empty-receipt" {
+		var request struct {
+			Version int
+			Prompt  string
+		}
+		reply := map[string]any{"version": 1, "status": "succeeded"}
+		if mode == "non-interactive" {
+			reply["text"] = "离线夹具答复"
+		}
+		if input.Decode(&request) != nil || request.Version != 1 || request.Prompt == "" ||
+			output.Encode(reply) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	var setup struct {
+		MCPServers []struct {
+			Name, URL string
+			Headers   []struct{ Name, Value string }
+		}
+	}
+	const session = "offline-session"
+	for _, method := range []string{"initialize", "session/new", "session/prompt"} {
+		var request struct {
+			ID     int
+			Method string
+			Params json.RawMessage
+		}
+		if input.Decode(&request) != nil || request.Method != method || request.ID == 0 {
+			os.Exit(1)
+		}
+		response := map[string]any{"jsonrpc": "2.0", "id": request.ID}
+		switch method {
+		case "initialize":
+			response["result"] = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]bool{"http": true}}}
+		case "session/new":
+			if json.Unmarshal(request.Params, &setup) != nil || len(setup.MCPServers) != 1 ||
+				len(setup.MCPServers[0].Headers) != 1 || setup.MCPServers[0].Headers[0].Name != "Authorization" {
+				os.Exit(1)
+			}
+			if setup.MCPServers[0].Name != domain.MemberMCPName && (mode != "verifier-only" || setup.MCPServers[0].Name != domain.VerifierMCPName) {
+				os.Exit(1)
+			}
+			response["result"] = map[string]string{"sessionId": session}
+		case "session/prompt":
+			server := setup.MCPServers[0]
+			call := server.Name == domain.VerifierMCPName || (mode != "opt-in-only" && mode != "verifier-only")
+			if call && !callGenericFixtureMCP(mode, server.URL, server.Headers[0].Value) {
+				os.Exit(1)
+			}
+			text := "离线夹具答复"
+			if server.Name == domain.VerifierMCPName {
+				text = "验证夹具已调用 MCP"
+			}
+			if output.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": session,
+				"update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": text}}}}) != nil {
+				os.Exit(1)
+			}
+			response["result"] = map[string]string{"stopReason": "end_turn"}
+			if mode == "unknown-after-tool-call" {
+				response["id"] = request.ID + 1
+			}
+		}
+		if output.Encode(response) != nil {
+			os.Exit(1)
+		}
+	}
+	os.Exit(0)
+}
+
+func callGenericFixtureMCP(mode, endpoint, auth string) bool {
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_members"}}`
+	switch mode {
+	case "denied-tool-call":
+		body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_skill_draft","arguments":{"idempotency_key":"fixture-key","name":"fixture","content":"夹具"}}}`
+	case "verifier-only":
+		body = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	}
+	r, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(body))
+	if err != nil {
+		return false
+	}
+	if mode == "wrong-token" {
+		auth = "Bearer " + strings.Repeat("0", 64)
+	}
+	r.Header.Set("Authorization", auth)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	r.Header.Set("MCP-Protocol-Version", domain.MemberMCPVersion)
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Do(r)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if mode == "wrong-token" {
+		return resp.StatusCode == http.StatusUnauthorized
+	}
+	var reply struct {
+		Result struct {
+			IsError *bool
+			Tools   []struct{ Name string }
+		}
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&reply) != nil {
+		return false
+	}
+	if mode == "verifier-only" {
+		return slices.ContainsFunc(reply.Result.Tools, func(tool struct{ Name string }) bool { return tool.Name == "record_verification" })
+	}
+	return reply.Result.IsError != nil && *reply.Result.IsError == (mode == "denied-tool-call")
+}
