@@ -100,6 +100,7 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	server, err := httpapi.NewServerWithConfig(httpapi.Config{
 		Address:     address,
 		DevOrigin:   cfg.devOrigin,
+		DataDir:     cfg.dataDir,
 		SQLiteSync:  string(db.SyncMode()),
 		UserVersion: db.UserVersion(),
 	}, service, webHandler)

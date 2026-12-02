@@ -2,6 +2,9 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { Decision, Member, Message } from "./api/types";
+import { stubDialogMethods } from "./test/dialog";
+
+stubDialogMethods();
 
 const base = "/api/v1";
 const p = (id: string) => `${base}/projects/${id}`;
@@ -95,6 +98,14 @@ function setup() {
     }
     reads.push(path + search);
     if (path === `${base}/workspace`) return response({ id: "ws", name: "本机工作台" });
+    if (path === `${base}/fs/directories`) {
+      const directory = url.searchParams.get("path");
+      return response(directory ? {
+        node_id: "local", path: directory, parent_path: "/tmp", selectable: true, items: [], truncated: false,
+      } : {
+        node_id: "local", path: "/tmp", selectable: false, items: [{ name: "investigation", path: "/tmp/investigation" }], truncated: false,
+      });
+    }
     if (path === `${base}/projects`) return page(projects);
     if (path === `${base}/me/pending-decisions`) return page(items.filter(item => item.status === "open"));
     if (path === `${base}/agent-profiles`) return page(profiles);
@@ -315,9 +326,17 @@ describe("原生工作台", () => {
     const { writes, reads, options } = setup();
     options.historyPaged = true;
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "打开文件夹" }));
+    fireEvent.click(screen.getByRole("button", { name: /打开(?:已有)?文件夹/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "调查" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "本机目录路径" }), { target: { value: "/tmp/investigation" } });
+    fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
+    const picker = screen.getByRole("dialog", { name: "选择本机目录" });
+    expect(within(picker).getByText("本地节点")).toBeVisible();
+    fireEvent.click(await within(picker).findByRole("button", { name: "investigation" }));
+    const select = within(picker).getByRole("button", { name: "选择当前目录" });
+    await waitFor(() => expect(select).toBeEnabled());
+    fireEvent.click(select);
+    await waitFor(() => expect(picker).not.toBeVisible());
+    expect(writes).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "创建" }));
     expect(await screen.findByRole("button", { name: "调查" })).toBeVisible();
     expect(writes[0]).toMatchObject({ path: `${base}/projects`, body: { name: "调查", root_path: "/tmp/investigation", default_policy_tier: "chat_only" } });

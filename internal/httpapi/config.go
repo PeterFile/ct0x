@@ -10,6 +10,7 @@ import (
 type Config struct {
 	Address     string
 	DevOrigin   string
+	DataDir     string
 	SQLiteSync  string
 	UserVersion int
 }

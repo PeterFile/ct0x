@@ -1,9 +1,10 @@
 import { useState } from "react";
-import type { Decision, GrantInput, GrantScope, Policy, PolicyInput, PolicyTier, Scope, WorkspaceGrant } from "../../api/types";
+import type { Decision, GrantScope, Policy, PolicyInput, PolicyTier, Scope, WorkspaceGrant } from "../../api/types";
 import {
   channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList, query, Select,
   Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { WorkspaceGrantForm } from "./WorkspaceGrantForm";
 
 const tiers: [PolicyTier, string][] = [
   ["chat_only", "仅聊天"], ["read_only_collab", "只读协作"], ["authorized_write", "获准写入"],
@@ -134,19 +135,8 @@ export function Grants({ context, write }: ViewProps) {
         ["原路径", grant.root], ["解析路径", grant.resolved_root], ["物理资源", grant.resource_key],
         ["撤销时间", grant.revoked_at],
       ]} />}
-      {grant?.status !== "revoked" && <Form key={JSON.stringify(grant ?? null)} onSubmit={async data => {
-        const body: GrantInput = { member_id: value(data, "member_id"), root: value(data, "root"), scope: value(data, "scope") as GrantScope };
-        if (!body.member_id) return;
-        const result = await write.send<WorkspaceGrant>(grant ? `${path}/${id(grant.id)}` : path,
-          grant ? "PATCH" : "POST", body, grant ? "授权已更新。" : "目录授权已添加。");
-        if (result) setSelected(result.id);
-      }}>
-        <Select label="成员" name="member_id" options={grantMembers} initial={grant?.member_id ?? (grantMembers.length === 1 ? grantMembers[0][0] : undefined)} placeholder="选择成员" required />
-        <Field label="目录路径" name="root" initial={grant?.root} required />
-        <Select label="访问范围" name="scope" options={access} initial={grant?.scope} />
-        {grantMembers.length === 0 && <p>请先添加频道成员。</p>}
-        <Submit label={grant ? "保存目录授权" : "添加目录授权"} busy={write.busy || grantMembers.length === 0} />
-      </Form>}
+      {grant?.status !== "revoked" && <WorkspaceGrantForm key={JSON.stringify(grant ?? null)} grant={grant}
+        members={grantMembers} access={access} path={path} read={context.request} write={write} onSaved={result => setSelected(result.id)} />}
       {grant?.status === "active" && <details><summary>撤销授权</summary>
         <Form onSubmit={() => write.send(`${path}/${id(grant.id)}`, "DELETE", null, "目录授权已撤销。")}>
           <p>撤销后，该授权不可恢复。</p>

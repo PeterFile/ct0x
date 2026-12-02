@@ -1,0 +1,86 @@
+.directory-field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.directory-field > button { justify-self: start; }
+.directory-field > label { font-size: var(--text-small); }
+.directory-field input, .directory-picker-location input, .directory-picker-path { font-family: var(--font-mono); }
+
+.directory-picker {
+  inline-size: min(37rem, calc(100% - var(--space-5)));
+  max-block-size: calc(100dvh - var(--space-5));
+  padding: var(--space-5);
+  border: var(--border-rule);
+  background: var(--color-panel);
+  color: var(--color-text);
+  box-shadow: 0 var(--space-3) var(--space-7) #0008;
+}
+
+.directory-picker::backdrop { background: #0009; }
+.directory-picker-content { display: grid; gap: var(--space-3); }
+
+.directory-picker-content > header,
+.directory-picker-nav,
+.directory-picker-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.directory-picker-content > header {
+  justify-content: space-between;
+  padding-block-end: var(--space-2);
+  border-block-end: var(--border-rule);
+}
+
+.directory-picker-content > header h2 { font-size: 1.125rem; }
+.directory-picker-location { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-2); }
+.directory-picker-location > label { font-size: var(--text-small); }
+.directory-picker button { min-block-size: var(--target-min); }
+
+.directory-picker-path {
+  padding: var(--space-2);
+  background: var(--color-canvas);
+  font-size: var(--text-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.directory-picker-list {
+  max-block-size: min(16rem, 34dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: var(--border-rule);
+}
+
+.directory-picker-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  inline-size: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border: 0;
+  border-block-end: var(--border-rule);
+}
+
+.directory-picker-list button::after {
+  content: "";
+  inline-size: 0.35rem;
+  block-size: 0.35rem;
+  flex: none;
+  border-block-start: var(--rule-width) solid currentColor;
+  border-inline-end: var(--rule-width) solid currentColor;
+  transform: rotate(45deg);
+}
+
+.directory-picker-actions { justify-content: end; }
+.directory-picker-actions > button:last-child { border-color: var(--color-accent); }

@@ -40,6 +40,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 
 	routes := restRoutes(service)
 	routes = append(routes,
+		directoryRoute(config.DataDir),
 		Route{http.MethodGet, "/healthz", func(w http.ResponseWriter, r *http.Request) {
 			WriteJSON(w, http.StatusOK, struct {
 				Status      string `json:"status"`
@@ -145,12 +146,7 @@ func sameOrigin(r *http.Request, authority, defaultAuthority, devOrigin string) 
 		// Only clients without browser Fetch Metadata may omit Origin. This is
 		// a browser CSRF boundary, not authentication: local software can forge
 		// these headers. Member tools need a separate run-bound capability.
-		for key := range r.Header {
-			if strings.HasPrefix(strings.ToLower(key), "sec-fetch-") {
-				return false
-			}
-		}
-		return true
+		return !hasFetchMetadata(r.Header)
 	}
 	development := devOrigin != "" && len(origins) == 1 && origins[0] == devOrigin
 	sites := r.Header.Values("Sec-Fetch-Site")
@@ -162,6 +158,15 @@ func sameOrigin(r *http.Request, authority, defaultAuthority, devOrigin string) 
 	}
 	// Exact serialized origins reject URL decorations, null, and origin lists.
 	return len(origins) == 1 && (development || origins[0] == "http://"+authority || origins[0] == "http://"+defaultAuthority)
+}
+
+func hasFetchMetadata(headers http.Header) bool {
+	for key := range headers {
+		if strings.HasPrefix(strings.ToLower(key), "sec-fetch-") {
+			return true
+		}
+	}
+	return false
 }
 
 func WriteError(w http.ResponseWriter, status int, code, message string) {

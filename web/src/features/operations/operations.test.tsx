@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Member, Scope } from "../../api/types";
+import { stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
+
+stubDialogMethods();
 
 const scope: Scope = { project_id: "project/A", channel_id: "channel", thread_id: "thread" };
 const project = "/api/v1/projects/project%2FA";
@@ -48,11 +51,22 @@ describe("运维面板出站请求", () => {
     const added = { id: "grant-two", member_id: member.id, root: "/other", scope: "read_write", status: "active" };
     const request = stub({
       ["GET " + path]: { ...empty, items: [existing] },
+      "GET /api/v1/fs/directories": {
+        node_id: "local", path: "/home", selectable: false, truncated: false, items: [{ name: "other", path: "/other" }],
+      },
+      "GET /api/v1/fs/directories?path=%2Fother": {
+        node_id: "local", path: "/other", selectable: true, truncated: false, items: [],
+      },
       ["POST " + path]: added,
     });
     render(<OperationsPanel section="grants" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
     await screen.findByRole("button", { name: /\/existing/ });
-    fireEvent.change(screen.getByLabelText("目录路径"), { target: { value: "/other" } });
+    fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
+    const picker = within(screen.getByRole("dialog", { name: "选择本机目录" }));
+    fireEvent.click(await picker.findByRole("button", { name: "other" }));
+    const select = picker.getByRole("button", { name: "选择当前目录" });
+    await waitFor(() => expect(select).toBeEnabled());
+    fireEvent.click(select);
     fireEvent.change(screen.getByLabelText("访问范围"), { target: { value: "read_write" } });
     fireEvent.click(screen.getByRole("button", { name: "添加目录授权" }));
     await screen.findByText("目录授权已添加。");
