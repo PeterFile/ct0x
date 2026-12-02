@@ -1158,7 +1158,10 @@ CREATE INDEX idx_messages_channel_seq         ON messages(project_id, channel_id
 CREATE INDEX idx_messages_thread_seq          ON messages(project_id, channel_id, thread_id, sequence);
 CREATE INDEX idx_messages_reply_to            ON messages(reply_to_message_id) WHERE reply_to_message_id IS NOT NULL;
 CREATE INDEX idx_deliveries_queued            ON deliveries(state, created_at, id) WHERE state = 'queued';
-CREATE INDEX idx_wakeups_pending              ON wakeups(state, created_at, id) WHERE state = 'pending';
+CREATE INDEX idx_wakeups_pending_interactive ON wakeups(created_at, id)
+    WHERE state = 'pending' AND reason IN ('message', 'task_input', 'decision_answer', 'discussion_reply');
+CREATE INDEX idx_wakeups_pending_background ON wakeups(created_at, id)
+    WHERE state = 'pending' AND reason NOT IN ('message', 'task_input', 'decision_answer', 'discussion_reply');
 CREATE INDEX idx_turns_active                 ON turns(state, member_id, id) WHERE state IN ('starting', 'running', 'cancel_requested', 'unknown');
 CREATE INDEX idx_turns_scope                  ON turns(project_id, channel_id, created_at, id);
 CREATE INDEX idx_tasks_scope_created          ON tasks(project_id, channel_id, created_at, id);
