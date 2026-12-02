@@ -47,7 +47,7 @@ func (s *Service) Start(ctx context.Context) error {
 			if t.State == domain.RunUnknown {
 				continue
 			}
-			if stoppedBeforeLaunch(t, s.launchBootID) {
+			if stoppedBeforeLaunch(t) {
 				if err := requeueUnstartedTurn(tx, events, t); err != nil {
 					return err
 				}

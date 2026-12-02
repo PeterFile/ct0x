@@ -26,10 +26,12 @@ type interruptedLaunch struct {
 }
 
 const launchTestTimeout = 45 * time.Second
+const launchStubBoot = "test-launch-boot"
 
 type crashLaunchProvider struct {
 	*testProvider
 	native          *provider.Provider
+	stubBoot        string
 	replacementBoot string
 }
 
@@ -37,11 +39,56 @@ func (p *crashLaunchProvider) LaunchBootID() (string, error) {
 	if p.replacementBoot != "" {
 		return p.replacementBoot, nil
 	}
+	if p.stubBoot != "" {
+		return p.stubBoot, nil
+	}
 	return p.native.LaunchBootID()
 }
 
 func (p *crashLaunchProvider) Inspect(ctx context.Context, identity domain.ProcessIdentity) (domain.ProcessState, error) {
+	if p.replacementBoot != "" && identity.BootID != p.replacementBoot {
+		return domain.ProcessMismatch, nil
+	}
+	if p.stubBoot != "" {
+		err := syscall.Kill(-identity.PGID, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			return domain.ProcessAbsent, nil
+		}
+		return domain.ProcessMatching, err
+	}
 	return p.native.Inspect(ctx, identity)
+}
+
+func runLaunchGateStub(dir, bin, boot string, bind func(domain.ProviderEvent) error) error {
+	root := filepath.Join(dir, "provider")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(root, "codex-")
+	if err != nil {
+		return err
+	}
+	gate, permit, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer gate.Close()
+	defer permit.Close()
+	cmd := exec.Command(os.Args[0], "agent-workspace-provider-launch-gate", "3", bin, bin)
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
+	cmd.ExtraFiles = []*os.File{gate}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	gate.Close()
+	id := domain.ProcessIdentity{PID: cmd.Process.Pid, PGID: cmd.Process.Pid, BootID: boot, StartedAt: "fixture-start"}
+	err = bind(domain.ProviderEvent{Process: &id})
+	if err == nil {
+		_, err = permit.Write([]byte{1})
+	}
+	permit.Close()
+	return errors.Join(err, cmd.Wait())
 }
 
 func TestProviderLaunchCrashFixture(t *testing.T) {
@@ -57,7 +104,7 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	p := &testProvider{runs: make(chan domain.RunRequest, 8)}
 	bin := filepath.Join(dir, "codex")
 	native := provider.New("", bin, filepath.Join(dir, "provider"))
-	launcher := &crashLaunchProvider{testProvider: p, native: native}
+	launcher := &crashLaunchProvider{testProvider: p, native: native, stubBoot: os.Getenv("AW_LAUNCH_CRASH_STUB_BOOT")}
 	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, launcher)
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +152,15 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 		if err != nil {
 			panic(err)
 		}
+		if os.Getenv("AW_LAUNCH_CRASH_CANCEL") == "1" {
+			run, err := s.AgentRun(ctx, marker.TurnID)
+			if err != nil || run.Attempt == nil {
+				panic(fmt.Sprintf("missing attempt before cancel: %v", err))
+			}
+			if _, err := s.CancelAttempt(ctx, scope.ProjectID, run.Attempt.ID, key("cancel before launch")); err != nil {
+				panic(err)
+			}
+		}
 		data, err := json.Marshal(marker)
 		if err != nil {
 			panic(err)
@@ -139,11 +195,10 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 		if !writing {
 			return (&testProvider{runs: make(chan domain.RunRequest, 1)}).Run(ctx, req, events)
 		}
-		if window == "before-provider" || window == "changed-boot" {
+		if window == "before-provider" {
 			return domain.ExecutionReceipt{}, block(domain.ProcessIdentity{})
 		}
-		req.ProviderID = "codex"
-		return native.Run(ctx, req, func(e domain.ProviderEvent) error {
+		bind := func(e domain.ProviderEvent) error {
 			if e.Process == nil {
 				return events(e)
 			}
@@ -154,7 +209,12 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 				return nil
 			}
 			return block(*e.Process)
-		})
+		}
+		if launcher.stubBoot != "" {
+			return domain.ExecutionReceipt{}, runLaunchGateStub(dir, bin, launcher.stubBoot, bind)
+		}
+		req.ProviderID = "codex"
+		return native.Run(ctx, req, bind)
 	}
 	if err := s.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -180,12 +240,33 @@ func nativeLaunchMarker(dir string) bool {
 }
 
 func TestProviderLaunchCrashRecovery(t *testing.T) {
-	for _, window := range []string{"before-provider", "before-identity", "after-identity", "changed-boot"} {
-		t.Run(window, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, window string
+		changedBoot  bool
+		cancel       bool
+	}{
+		{name: "before-provider", window: "before-provider"},
+		{name: "before-identity", window: "before-identity"},
+		{name: "after-identity", window: "after-identity"},
+		{name: "cross-boot-before-identity", window: "before-identity", changedBoot: true},
+		{name: "cross-boot-cancel-before-identity", window: "before-identity", changedBoot: true, cancel: true},
+		{name: "cross-boot-after-identity", window: "after-identity", changedBoot: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			var crash interruptedLaunch
+			native := provider.New("", "", filepath.Join(dir, "provider"))
+			watcher := crashLaunchProvider{native: native}
+			if _, err := native.LaunchBootID(); err != nil {
+				watcher.stubBoot = launchStubBoot
+				t.Log("host boot identity unavailable; using synthetic boot identity with the production launch gate")
+			}
 			cmd := exec.Command(os.Args[0], "-test.run=^TestProviderLaunchCrashFixture$")
-			cmd.Env = append(os.Environ(), "AW_LAUNCH_CRASH_FIXTURE="+dir, "AW_LAUNCH_CRASH_WINDOW="+window)
+			cmd.Env = append(os.Environ(), "AW_LAUNCH_CRASH_FIXTURE="+dir, "AW_LAUNCH_CRASH_WINDOW="+tc.window,
+				"AW_LAUNCH_CRASH_STUB_BOOT="+watcher.stubBoot)
+			if tc.cancel {
+				cmd.Env = append(cmd.Env, "AW_LAUNCH_CRASH_CANCEL=1")
+			}
 			log, err := os.Create(filepath.Join(dir, "child.log"))
 			if err != nil {
 				t.Fatal(err)
@@ -201,8 +282,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 					_ = cmd.Wait()
 				}
 				if crash.Process.PGID > 1 {
-					native := provider.New("", "", filepath.Join(dir, "provider"))
-					if state, err := native.Inspect(context.Background(), crash.Process); err == nil && state == domain.ProcessMatching {
+					if state, err := watcher.Inspect(context.Background(), crash.Process); err == nil && state == domain.ProcessMatching {
 						_ = syscall.Kill(-crash.Process.PGID, syscall.SIGKILL)
 					}
 				}
@@ -218,13 +298,16 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 				output, _ := os.ReadFile(log.Name())
 				t.Fatalf("launch boundary not reached: %s", output)
 			}
-			if window == "before-identity" {
+			if tc.window == "before-identity" {
+				if crash.Process.PID <= 1 || crash.Process.BootID == "" {
+					t.Fatal("fixture did not reach a launch gate with a process identity")
+				}
 				deadline := time.Now().Add(750 * time.Millisecond)
 				for time.Now().Before(deadline) && !nativeLaunchMarker(dir) {
 					time.Sleep(10 * time.Millisecond)
 				}
 			}
-			t.Logf("forced exit at %s; native executable started=%v", window, nativeLaunchMarker(dir))
+			t.Logf("forced exit at %s (changed boot=%v); native executable started=%v", tc.window, tc.changedBoot, nativeLaunchMarker(dir))
 			if err := cmd.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
@@ -235,9 +318,8 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			}
 			defer db.Close()
 			p := &testProvider{runs: make(chan domain.RunRequest, 3)}
-			native := provider.New("", "", filepath.Join(dir, "provider"))
-			launcher := &crashLaunchProvider{testProvider: p, native: native}
-			if window == "changed-boot" {
+			launcher := &crashLaunchProvider{testProvider: p, native: native, stubBoot: watcher.stubBoot}
+			if tc.changedBoot {
 				launcher.replacementBoot = "simulated-new-host-boot"
 			}
 			s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, launcher)
@@ -250,9 +332,18 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("restart input persisted state=%s process found=%v ledger boot found=%v", stored.State, stored.Process.PID > 1, stored.Process.BootID != "")
-			if window == "after-identity" && stored.Process != crash.Process || window != "after-identity" && stored.Process.PID != 0 {
-				t.Fatalf("wrong persisted launch state: %+v", stored.Process)
+			t.Logf("restart input persisted state=%s process found=%v ledger boot found=%v receipt found=%v",
+				stored.State, stored.Process.PID > 1, stored.Process.BootID != "", stored.Receipt != nil)
+			if tc.window == "after-identity" {
+				if stored.Process != crash.Process || !nativeLaunchMarker(dir) {
+					t.Fatal("fixture did not persist the launched process identity")
+				}
+			} else if stored.Process.BootID == "" || stored.Process != (domain.ProcessIdentity{BootID: stored.Process.BootID}) ||
+				stored.Receipt != nil || stored.AcceptedAt != nil || nativeLaunchMarker(dir) {
+				t.Fatal("fixture did not stop before process identity, acceptance and receipt")
+			}
+			if tc.cancel && stored.State != domain.RunCancelRequested {
+				t.Fatal("fixture did not persist the cancellation request")
 			}
 			if err := s.Start(ctx); err != nil {
 				t.Fatal(err)
@@ -261,14 +352,44 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if window == "before-provider" || window == "before-identity" {
-				if first.State != domain.RunNotStarted || nativeLaunchMarker(dir) {
-					t.Fatalf("original status=%s, native executable started=%v, expected a proved unstarted run and safe replay", first.State, nativeLaunchMarker(dir))
+			if tc.window != "after-identity" {
+				want := domain.RunNotStarted
+				if tc.cancel {
+					want = domain.RunAbortedAfterCrash
+				}
+				if first.State != want || nativeLaunchMarker(dir) {
+					t.Fatalf("original status=%s, want %s; native executable started=%v", first.State, want, nativeLaunchMarker(dir))
+				}
+				if err := db.View(ctx, func(r domain.Reader) error {
+					claims, err := r.Claims(first.ID)
+					if err == nil && len(claims) != 0 {
+						return fmt.Errorf("unstarted run still holds its directory claim")
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if tc.cancel {
+					if first.Attempt == nil || first.Attempt.State != domain.RunAbortedAfterCrash {
+						t.Fatal("cancelled attempt was not aborted")
+					}
+					if err := db.View(ctx, func(r domain.Reader) error {
+						w, err := r.Wakeup(first.WakeupID)
+						if err == nil && w.State != domain.WakeupSuppressed {
+							return fmt.Errorf("cancelled wakeup state=%s", w.State)
+						}
+						return err
+					}); err != nil {
+						t.Fatal(err)
+					}
+					t.Log("cancelled launch aborted and wakeup suppressed; old claim released")
+					return
 				}
 				replayed := assertRecoveredProviderRun(t, s, crash)
 				if replayed.DeliveryID != stored.DeliveryID {
 					t.Fatal("restart created a new delivery instead of replaying the original")
 				}
+				t.Log("unstarted launch closed; original delivery received a new successful receipt")
 				return
 			}
 			if first.State != domain.RunUnknown || first.Process != stored.Process || first.Attempt == nil {
@@ -284,11 +405,12 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			m := key("one reconciliation")
-			if window == "changed-boot" {
+			if tc.changedBoot {
 				in := domain.ReconcileInput{Process: first.Process, Mode: domain.ReconcileNoWriteOps}
 				if _, err := s.ReconcileAttempt(ctx, crash.Scope.ProjectID, first.Attempt.ID, in, m); !errors.Is(err, domain.PreconditionFailed) {
-					t.Fatalf("changed boot reconciliation without evidence: %v", err)
+					t.Fatalf("changed boot reconciliation with a mismatched boot identity: %v", err)
 				}
+				t.Log("identity-bearing launch remains unknown with its claim; mismatched boot rejected")
 				return
 			}
 			in := domain.ReconcileInput{Process: crash.Process, Mode: domain.ReconcileNoWriteOps}
@@ -299,7 +421,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitForLaunchTest(t, func() bool {
-				state, err := native.Inspect(ctx, crash.Process)
+				state, err := launcher.Inspect(ctx, crash.Process)
 				return err == nil && state == domain.ProcessAbsent
 			})
 			result, err := s.ReconcileAttempt(ctx, crash.Scope.ProjectID, first.Attempt.ID, in, m)

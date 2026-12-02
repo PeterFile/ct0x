@@ -11,8 +11,8 @@ import (
 	"agentworkspace/internal/workspacefs"
 )
 
-func stoppedBeforeLaunch(t domain.Turn, boot string) bool {
-	return boot != "" && t.Process == (domain.ProcessIdentity{BootID: boot}) &&
+func stoppedBeforeLaunch(t domain.Turn) bool {
+	return t.Process.BootID != "" && t.Process == (domain.ProcessIdentity{BootID: t.Process.BootID}) &&
 		t.AcceptedAt == nil && t.Receipt == nil && (t.State == domain.RunStarting || t.State == domain.RunCancelRequested)
 }
 
@@ -24,7 +24,7 @@ func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domai
 	w.UpdatedAt = now()
 	t.UpdatedAt = w.UpdatedAt
 	if t.State == domain.RunCancelRequested {
-		t.State, t.Reason = domain.RunAborted, "已取消，提供方未启动"
+		t.State, t.Reason = domain.RunAbortedAfterCrash, "已取消，提供方未启动"
 		w.State = domain.WakeupSuppressed
 	} else {
 		t.State, t.Reason = domain.RunNotStarted, "重启前未启动，已重新排队"
