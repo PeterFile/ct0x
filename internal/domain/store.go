@@ -56,6 +56,7 @@ type TopicCandidate struct {
 type Discussion struct {
 	Scope
 	OriginMessageID    ID
+	TriggerMessageID   ID
 	RootInviterID      ID
 	MaxInviteHops      int
 	MaxTargetedWakes   int
@@ -80,6 +81,7 @@ type DiscussionEvent struct {
 	OriginMessageID     ID
 	MessageID           ID
 	SourceMessageID     ID
+	TriggerMessageID    ID
 	ActorID             ID
 	RecipientID         ID
 	DeliveryID          ID
@@ -145,6 +147,7 @@ type Reader interface {
 	Members(Scope, PageQuery) (Page[Member], error)
 	Member(Scope, ID) (Member, error)
 	Policy(Scope) (Policy, error)
+	TopicGrantAnswer(Scope, int64, PolicyOperation) (ID, error)
 	Grants(Scope, PageQuery) (Page[WorkspaceGrant], error)
 	Grant(Scope, ID) (WorkspaceGrant, error)
 	ArtifactGrants(Scope, PageQuery) (Page[ArtifactReadGrant], error)

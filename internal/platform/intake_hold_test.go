@@ -1,8 +1,11 @@
 package platform_test
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -65,5 +68,98 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 	decisions, err := f.s.PendingDecisions(f.ctx, goal.Scope, domain.PageQuery{})
 	if err != nil || len(decisions.Items) != 0 {
 		t.Errorf("hold persisted %d decisions, error=%v", len(decisions.Items), err)
+	}
+}
+
+func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
+	for _, mode := range []string{"member tool", "provider receipt", "discussion relay"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t)
+			reporter, worker := f.member(t, "讨论成员", domain.Permanent), f.member(t, "调查负责人", domain.Permanent)
+			responder := reporter
+			if mode == "discussion relay" {
+				responder = f.member(t, "受邀讨论成员", domain.Permanent)
+			}
+			grant := writeGrant(t, f, worker.ID, "investigation directory")
+			topic := f.message(t, domain.MessageInput{Content: "新话题：导出表头", Routing: domain.RoutePublic}, key("hold topic")).Message
+			if _, err := f.s.SavePolicy(f.ctx, topic.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxInviteHops: 1, DiscussionBudget: 1,
+				Investigation: &domain.InvestigationRule{Keywords: []string{"只有表头"}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation rule")); err != nil {
+				t.Fatal(err)
+			}
+			const reply = "收到，先不调查‘只有表头’。"
+			result := make(chan error, 1)
+			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				at := time.Now().UTC()
+				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at}
+				if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+					return receipt, err
+				}
+				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+				if err != nil {
+					return receipt, err
+				}
+				if id.Scope != topic.Scope || id.TaskID != "" {
+					return receipt, errors.New("unexpected actor on held discussion")
+				}
+				if mode == "discussion relay" && id.MemberID == reporter.ID {
+					_, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: key("invite peer").PayloadSHA256,
+						Input: domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "invite peer"}, Content: "可以先交换已知情况吗？",
+							RecipientMemberIDs: []domain.ID{responder.ID}}})
+					if err != nil {
+						result <- err
+					}
+					return receipt, err
+				}
+				if id.MemberID != responder.ID {
+					return receipt, errors.New("unexpected respondent on held discussion")
+				}
+				if mode == "member tool" {
+					_, err = f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: key("hold reply").PayloadSHA256,
+						Input: domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "hold reply"}, Content: reply}})
+				} else {
+					receipt.Text = reply
+				}
+				result <- err
+				return receipt, err
+			}
+			const hold = "先不要执行。我们先讨论只有表头的现象。"
+			held := f.message(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: hold, Routing: domain.RouteDirect,
+				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("direct hold"))
+			if held.Task != nil || held.Decision != nil || len(held.Deliveries) != 1 || held.Deliveries[0].RecipientMemberID != reporter.ID {
+				t.Fatalf("explicit hold did not deliver a discussion to the selected member: %+v", held)
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := runInput(t, nextRun(t, f.p)); got != hold {
+				t.Fatalf("selected reporter received %q, want the hold message", got)
+			}
+			select {
+			case err := <-result:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(4 * time.Second):
+				t.Fatal("reporter did not reply from its bound turn")
+			}
+			waitFor(t, func() bool {
+				runs, err := f.s.AgentRuns(f.ctx, topic.Scope, reporter.ID, domain.PageQuery{})
+				return err == nil && len(runs.Items) == 1 && runs.Items[0].DeliveryID == held.Deliveries[0].ID && runs.Items[0].State == domain.RunSucceeded
+			})
+			if mode == "discussion relay" {
+				waitFor(t, func() bool {
+					runs, err := f.s.AgentRuns(f.ctx, topic.Scope, responder.ID, domain.PageQuery{})
+					return err == nil && len(runs.Items) == 1 && runs.Items[0].State == domain.RunSucceeded
+				})
+			}
+			history, err := f.s.History(f.ctx, topic.Scope, domain.HistoryQuery{Text: reply})
+			if err != nil || len(history.Items) != 1 || history.Items[0].SenderID != responder.ID {
+				t.Errorf("held discussion lost the reporter's reply: %v", err)
+			}
+			tasks, err := f.s.Tasks(f.ctx, topic.Scope, domain.PageQuery{})
+			if err != nil || len(tasks.Items) != 0 {
+				t.Errorf("reply to a hold admitted %d investigations: %v", len(tasks.Items), err)
+			}
+		})
 	}
 }

@@ -98,6 +98,10 @@ func boundAccess(r domain.Reader, id domain.ExecutionIdentity) (access, error) {
 	return a, nil
 }
 
+func requiresExplicitToolGrant(tool domain.ToolName) bool {
+	return tool == domain.ToolRecordExperience || tool == domain.ToolCreateSkillDraft
+}
+
 func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName, write bool) (access, error) {
 	a, err := boundAccess(r, id)
 	if err != nil {
@@ -111,10 +115,9 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 	if err != nil {
 		return a, err
 	}
-	explicitToolGrant := tool == domain.ToolRecordExperience || tool == domain.ToolCreateSkillDraft
 	if a.member.Status != domain.MemberActive ||
 		(a.member.TaskID != "" && a.member.TaskID != a.wakeup.TaskID) ||
-		((len(a.member.Tools) > 0 || explicitToolGrant) && !slices.Contains(a.member.Tools, tool)) {
+		((len(a.member.Tools) > 0 || requiresExplicitToolGrant(tool)) && !slices.Contains(a.member.Tools, tool)) {
 		return a, domain.Forbidden
 	}
 	if a.wakeup.TaskID != "" {
@@ -504,7 +507,9 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 		if profile.ArchivedAt != nil || len(profile.PermissionRequirements) != 0 {
 			return out, domain.Forbidden
 		}
-		fillProfile(&member, profile)
+		if err := fillProfile(&member, profile); err != nil {
+			return out, err
+		}
 	} else {
 		member.ProviderID, member.Model = p.DefaultProviderID, p.DefaultModel
 	}
@@ -571,7 +576,13 @@ func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in d
 		d.TargetedWakes >= d.MaxTargetedWakes || d.InviteHops >= d.MaxInviteHops) {
 		return sent, stopDiscussion(tx, events, a.turn, d, sent.Message)
 	}
+	var trigger domain.ID
 	if d.OriginMessageID == "" {
+		delivery, err := tx.Delivery(scope, a.turn.DeliveryID)
+		if err != nil {
+			return sent, err
+		}
+		trigger = delivery.MessageID
 		d = domain.Discussion{Scope: scope, OriginMessageID: sent.Message.ID, RootInviterID: a.member.ID, MaxInviteHops: p.MaxInviteHops,
 			MaxTargetedWakes: p.DiscussionBudget, CreatedAt: sent.Message.CreatedAt}
 		if err := tx.InsertDiscussion(d); err != nil {
@@ -591,7 +602,7 @@ func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in d
 	}
 	sent.Deliveries = append(sent.Deliveries, del)
 	err = tx.InsertDiscussionEvent(domain.DiscussionEvent{Scope: scope, OriginMessageID: d.OriginMessageID, MessageID: sent.Message.ID,
-		SourceMessageID: sent.Message.ID, Kind: domain.DiscussionInvite, ActorID: a.member.ID, RecipientID: target.ID, DeliveryID: del.ID,
+		SourceMessageID: sent.Message.ID, TriggerMessageID: trigger, Kind: domain.DiscussionInvite, ActorID: a.member.ID, RecipientID: target.ID, DeliveryID: del.ID,
 		RelatedInvitationID: d.LatestInvitationID, CreatedAt: sent.Message.CreatedAt})
 	return sent, err
 }

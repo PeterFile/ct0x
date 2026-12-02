@@ -103,7 +103,11 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 		if memberID == "" {
 			return domain.Unavailable
 		}
-		d, err := enqueue(tx, events, m, memberID, domain.Wakeup{Reason: "background_dispatch"})
+		reason := "background_dispatch"
+		if m.SourceKind == domain.SourceUser && m.SenderID == domain.LocalUser {
+			reason = "message"
+		}
+		d, err := enqueue(tx, events, m, memberID, domain.Wakeup{Reason: reason})
 		if err != nil {
 			return err
 		}
@@ -144,7 +148,8 @@ func dispatchOwner(tx domain.Reader, scope domain.Scope) (domain.ID, error) {
 
 func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID, content string) (domain.AgentProfile, error) {
 	usable := func(p domain.AgentProfile) bool {
-		return p.ArchivedAt == nil && len(p.PermissionRequirements) == 0 && readyProvider(s.providerStatus(p.ProviderID))
+		_, toolsUsable := profileTools(p)
+		return p.ArchivedAt == nil && len(p.PermissionRequirements) == 0 && toolsUsable && readyProvider(s.providerStatus(p.ProviderID))
 	}
 	if preferred != "" {
 		profile, err := tx.Profile(preferred)

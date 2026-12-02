@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-const writeAction = `(?:(?:修改|写入|替换)(?:工作区)?文件|更新工作区|修改代码|改代码|改仓库|实现代码|git worktree)`
+const writeAction = `(?:(?:修改|(?:把结果 *)?写入|替换)(?:工作区)?文件|更新工作区|修改代码|改代码|改仓库|实现代码|git worktree)`
 
 var (
 	writeDirective = regexp.MustCompile(`(?i)^(?:(?:目标|计划)[：:] *)?(?:(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *)?(?:(?:现在|马上|先) *)?` + writeAction)

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
@@ -65,6 +66,25 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 	return child, nil
 }
 
+func investigationTrigger(r domain.Reader, turn domain.Turn) (domain.Message, error) {
+	delivery, err := r.Delivery(turn.Scope, turn.DeliveryID)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	trigger, err := r.Message(turn.Scope, delivery.MessageID)
+	if err != nil || trigger.SourceKind != domain.SourceMember {
+		return trigger, err
+	}
+	discussion, err := r.Discussion(turn.Scope, trigger.ID)
+	if errors.Is(err, domain.NotFound) {
+		return trigger, nil
+	}
+	if err != nil || discussion.TriggerMessageID == "" {
+		return trigger, err
+	}
+	return r.Message(turn.Scope, discussion.TriggerMessageID)
+}
+
 func admitInvestigation(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, source domain.Message) (*domain.Task, error) {
 	if source.SourceKind != domain.SourceMember || source.SenderID != turn.MemberID || source.Scope != turn.Scope || turn.CancelRequestedAt != nil {
 		return nil, nil
@@ -81,6 +101,16 @@ func admitInvestigation(tx domain.Transaction, events *[]domain.Event, turn doma
 		return strings.Contains(source.Content, strings.TrimSpace(keyword))
 	})
 	if index < 0 {
+		return nil, nil
+	}
+	trigger, err := investigationTrigger(tx, turn)
+	if errors.Is(err, domain.NotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if trigger.SourceKind == domain.SourceUser && trigger.SenderID == domain.LocalUser && coordination.Classify(trigger.Content) == coordination.HoldWork {
 		return nil, nil
 	}
 	worker, err := tx.Member(source.Scope, rule.MemberID)

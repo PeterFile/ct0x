@@ -100,6 +100,45 @@ func TestWriteMentionsWithoutADirectiveDoNotRequestWriteAuthority(t *testing.T) 
 	}
 }
 
+func TestChineseResultWriteDirectiveRequiresScopedWrite(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "文件写入成员", domain.Permanent)
+	grant := writeGrant(t, f, worker.ID, "output directory")
+	p, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true, AllowPreparation: true,
+		AllowWorkspaceChanges: true, AllowAutoText: true, MaxAdmissions: 8}, key("enable writing"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		content string
+		write   bool
+	}{
+		{"请帮我把结果写入文件", true},
+		{"请帮我把结果写入文件。先不要把结果写入文件。", false},
+		{"请帮我把结果写入文件。先不要修改文件。", false},
+		{"请帮我不要把结果写入文件。", false},
+		{"请分析这句说明：‘请帮我把结果写入文件’。", false},
+	} {
+		t.Run(tc.content, func(t *testing.T) {
+			r := f.message(t, domain.MessageInput{Content: tc.content, RecipientMemberIDs: []domain.ID{worker.ID}}, key(tc.content))
+			if r.Task == nil || r.Decision != nil {
+				t.Fatalf("request did not admit the configured work: task=%t decision=%t", r.Task != nil, r.Decision != nil)
+			}
+			work, err := f.s.Task(f.ctx, r.Message.Scope, r.Task.ID)
+			if err != nil || work.Mandate == nil || work.Assignment == nil || work.Assignment.MemberID != worker.ID || work.Mandate.PolicyRevision != p.Revision {
+				t.Fatalf("request lost its member or policy binding: %v", err)
+			}
+			var grants []domain.ID
+			if tc.write {
+				grants = []domain.ID{grant.ID}
+			}
+			if work.WorkspaceWrite != tc.write || !slices.Equal(work.Mandate.GrantIDs, grants) {
+				t.Errorf("write=%t, grants=%v, want write=%t and grants=%v", work.WorkspaceWrite, work.Mandate.GrantIDs, tc.write, grants)
+			}
+		})
+	}
+}
+
 func TestReadOnlyCollabAdmitsAndEnforcesReadOnlyAttempt(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "调查负责人", domain.Permanent)

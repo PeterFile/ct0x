@@ -77,6 +77,36 @@ func TestSchedulerPrioritizesHumanAndBlockerRepliesWithBoundedAging(t *testing.T
 	}
 }
 
+func TestSchedulerPrioritizesDefaultDispatchedUserDiscussion(t *testing.T) {
+	const discussion = "本周的导出讨论还有哪些疑问？"
+	const background = "后台讨论"
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want string
+	}{
+		{"recent background yields", 0, discussion},
+		{"aged background proceeds", time.Minute, background},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			worker := f.member(t, "讨论成员", domain.Permanent)
+			scope := f.message(t, domain.MessageInput{Content: "新话题：调度优先级", Routing: domain.RoutePublic}, key("scheduler topic")).Message.Scope
+			persistQueuedInputs(t, f, scope, []queuedInput{{worker.ID, background, "discussion_invitation", time.Now().Add(-tc.age)}})
+			input := f.message(t, domain.MessageInput{Content: discussion, ThreadID: scope.ThreadID}, key("default user discussion"))
+			if input.Task != nil || input.Decision != nil || len(input.Deliveries) != 0 {
+				t.Fatalf("expected background routing of an unaddressed discussion: %+v", input)
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := runInput(t, nextRun(t, f.p)); got != tc.want {
+				t.Errorf("first run got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSchedulerSkipsAFullBacklogBehindUnknownMember(t *testing.T) {
 	f := newFixture(t)
 	blocked, available := f.member(t, "待对账成员", domain.Permanent), f.member(t, "空闲成员", domain.Permanent)

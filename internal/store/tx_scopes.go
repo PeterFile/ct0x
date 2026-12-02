@@ -167,6 +167,18 @@ func (r repository) Policy(s domain.Scope) (domain.Policy, error) {
 		s.ProjectID, s.ChannelID, nullZero(s.ThreadID))
 }
 
+func (r repository) TopicGrantAnswer(s domain.Scope, revision int64, op domain.PolicyOperation) (domain.ID, error) {
+	return readOne(r, func(row scanner) (id domain.ID, err error) {
+		err = row.Scan(&id)
+		return
+	}, `SELECT cp.preauthorization_message_id FROM channel_policies cp
+		JOIN decisions d ON d.answer_reply_message_id=cp.preauthorization_message_id AND d.project_id=cp.project_id
+			AND d.channel_id=cp.channel_id AND d.thread_id=cp.thread_id
+		WHERE cp.project_id=? AND cp.channel_id=? AND cp.thread_id=? AND cp.revision<=?
+			AND d.kind='authorization' AND d.answer_actor_id='user' AND d.question_json->>'policy_operation'=?
+		ORDER BY cp.revision DESC LIMIT 1`, s.ProjectID, s.ChannelID, s.ThreadID, revision, op)
+}
+
 func (r repository) NextPolicyRevision(s domain.Scope) (int64, error) {
 	return readOne(r, func(row scanner) (revision int64, err error) {
 		err = row.Scan(&revision)

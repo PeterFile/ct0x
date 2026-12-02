@@ -1,9 +1,12 @@
 package platform_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -190,5 +193,68 @@ func TestZeroMemberSelectionReusesPermittedConfiguration(t *testing.T) {
 				t.Errorf("ordinary discussion created %d tasks, error=%v", len(tasks.Items), err)
 			}
 		})
+	}
+}
+
+func TestZeroMemberPresetRequiresExplicitMutationGrants(t *testing.T) {
+	f := newFixture(t)
+	origin, confirmation := experienceMessages(t, f)
+	tools := []domain.ToolName{domain.ToolReadChannel, domain.ToolRecordExperience, domain.ToolCreateSkillDraft}
+	profile, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "导出顾问", Role: "CSV 导出", ProviderID: "test", Tools: tools}, key("global preset"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{}, 1)
+	f.p.run = func(ctx context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		ready <- struct{}{}
+		<-ctx.Done()
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{ThreadID: origin.ThreadID, Content: "这个结论还有哪些限制？"}, key("first discussion"))
+	req := nextRun(t, f.p)
+	select {
+	case <-ready:
+	case <-time.After(4 * time.Second):
+		t.Fatal("preset member did not start an authenticated run")
+	}
+	id, err := f.s.AuthenticateMember(f.ctx, req.MCPToken)
+	page, listErr := f.s.Members(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || listErr != nil || id.Scope != origin.Scope || len(page.Items) != 1 ||
+		page.Items[0].ID != id.MemberID || page.Items[0].ProfileID != profile.ID {
+		t.Fatalf("run did not bind the member onboarded from the preset: %v / %v", err, listErr)
+	}
+	if _, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolReadChannel, Input: domain.ToolPage{}}); err != nil {
+		t.Fatalf("preset member lost its ordinary read tool: %v", err)
+	}
+	calls := []domain.MemberCall{
+		{Name: domain.ToolRecordExperience, PayloadSHA256: key("record").PayloadSHA256, Input: domain.ToolRecordExperienceInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: "record"}, Problem: "旧版 CSV", Decision: "保留旧导出器", Component: "csv",
+			ApplicableVersion: "v2", OriginalMessageID: origin.ID, ConfirmationMessageID: confirmation.ID}},
+		{Name: domain.ToolCreateSkillDraft, PayloadSHA256: key("draft").PayloadSHA256, Input: domain.ToolCreateSkillDraftInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: "draft"}, Name: "preset-draft", Content: skillMarkdown("preset-draft", "复核旧版 CSV")}},
+	}
+	for _, call := range calls {
+		if _, err := f.s.CallMemberTool(f.ctx, id, call); !errors.Is(err, domain.Forbidden) {
+			t.Errorf("global preset alone authorized %s: %v", call.Name, err)
+		}
+	}
+	experiences, expErr := f.s.Experiences(f.ctx, origin.Scope, "csv", domain.PageQuery{})
+	drafts, draftErr := f.s.Skills(f.ctx, origin.Scope, "preset-draft", domain.PageQuery{})
+	if expErr != nil || draftErr != nil || len(experiences.Items) != 0 || len(drafts.Items) != 0 {
+		t.Errorf("onboarding persisted %d experiences and %d drafts: %v / %v", len(experiences.Items), len(drafts.Items), expErr, draftErr)
+	}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, id.MemberID, domain.MemberInput{Tools: tools}, key("grant tools to channel member")); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range calls {
+		if _, err := f.s.CallMemberTool(f.ctx, id, call); err != nil {
+			t.Errorf("explicit member configuration did not authorize %s: %v", call.Name, err)
+		}
 	}
 }

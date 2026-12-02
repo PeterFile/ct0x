@@ -145,6 +145,11 @@ func policyGrants(r domain.Reader, scope domain.Scope, p domain.Policy, op domai
 	}
 	if rule != nil {
 		if rule.MemberID == member {
+			if err := topicGrantSourceCurrent(r, p, op); errors.Is(err, domain.PreconditionFailed) {
+				return nil, "话题授权的原始请求已失效", nil
+			} else if err != nil {
+				return nil, "", err
+			}
 			g, err := r.Grant(scope, rule.GrantID)
 			if err != nil && !errors.Is(err, domain.NotFound) {
 				return nil, "", err
@@ -227,28 +232,51 @@ func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails)
 		if err != nil {
 			return p, err
 		}
-		if err := authoritySourceCurrent(r, scope, origin); err != nil {
+		if _, err := authoritySourceCurrent(r, scope, origin); err != nil {
 			return p, err
 		}
 	}
-	if m.Scope == scope {
-		return p, authoritySourceCurrent(r, scope, m.OriginMessageID)
+	if m.Scope != scope {
+		return p, nil
+	}
+	source, err := authoritySourceCurrent(r, scope, m.OriginMessageID)
+	if err != nil || m.AuthorityKind != domain.PolicyAuthority || source.SourceKind != domain.SourceUser {
+		return p, err
+	}
+	op, rule := domain.ReadOnlyInvestigation, p.TopicRead
+	if task.WorkspaceWrite {
+		op, rule = domain.WorkspaceWrite, p.TopicWrite
+	}
+	if matchesTopicGrant(rule, m.AssigneeMemberID, m.GrantIDs) {
+		return p, topicGrantSourceCurrent(r, p, op)
 	}
 	return p, nil
 }
 
-func authoritySourceCurrent(r domain.Reader, scope domain.Scope, id domain.ID) error {
+func topicGrantSourceCurrent(r domain.Reader, p domain.Policy, op domain.PolicyOperation) error {
+	id, err := r.TopicGrantAnswer(p.Scope, p.Revision, op)
+	if errors.Is(err, domain.NotFound) {
+		return domain.PreconditionFailed
+	}
+	if err != nil {
+		return err
+	}
+	_, err = authoritySourceCurrent(r, p.Scope, id)
+	return err
+}
+
+func authoritySourceCurrent(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {
 	if id == "" {
-		return nil
+		return domain.Message{}, nil
 	}
 	source, err := r.Message(scope, id)
 	if err == nil && source.SourceKind == domain.SourcePolicy && source.ReplyToMessageID != "" {
 		_, err = r.Message(scope, source.ReplyToMessageID)
 	}
 	if errors.Is(err, domain.NotFound) {
-		return domain.PreconditionFailed
+		return source, domain.PreconditionFailed
 	}
-	return err
+	return source, err
 }
 
 func policyAuthorityCurrent(p domain.Policy, t domain.TaskDetails) bool {

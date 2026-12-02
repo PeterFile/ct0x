@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -94,7 +95,12 @@ func (s *Service) ArchiveProfile(ctx context.Context, id domain.ID, m domain.Mut
 	})
 }
 
-func fillProfile(in *domain.MemberInput, profile domain.AgentProfile) {
+func profileTools(profile domain.AgentProfile) ([]domain.ToolName, bool) {
+	tools := slices.DeleteFunc(slices.Clone(profile.Tools), requiresExplicitToolGrant)
+	return tools, len(tools) != 0 || len(profile.Tools) == 0
+}
+
+func fillProfile(in *domain.MemberInput, profile domain.AgentProfile) error {
 	if in.Name == "" {
 		in.Name = profile.Name
 	}
@@ -114,8 +120,13 @@ func fillProfile(in *domain.MemberInput, profile domain.AgentProfile) {
 		in.Skills = profile.Skills
 	}
 	if in.Tools == nil {
-		in.Tools = profile.Tools
+		tools, usable := profileTools(profile)
+		if !usable {
+			return domain.Forbidden
+		}
+		in.Tools = tools
 	}
+	return nil
 }
 
 func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID, in domain.MemberInput, origin domain.ID, join domain.JoinKind) (domain.Member, error) {
@@ -149,7 +160,9 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 		if profile.ArchivedAt != nil && id == "" {
 			return member, domain.Conflict
 		}
-		fillProfile(&in, profile)
+		if err := fillProfile(&in, profile); err != nil {
+			return member, err
+		}
 	}
 	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" {
 		return member, domain.Invalid
