@@ -1,10 +1,27 @@
 package store
 
 import (
+	"database/sql"
+	_ "embed"
 	"time"
 
 	"agentworkspace/internal/domain"
 )
+
+//go:embed decision_reporters.sql
+var decisionReportersSQL string
+
+func installDecisionReporters(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(decisionReportersSQL); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 const decisionSelect = `SELECT d.id,d.project_id,d.channel_id,d.thread_id,p.name,c.name,COALESCE(d.task_id,''),
 	COALESCE(d.task_revision,0),COALESCE(d.assignment_id,''),COALESCE(d.mandate_id,''),COALESCE(d.authority_generation,0),
@@ -38,9 +55,18 @@ const decisionTaskCurrent = `d.task_id IS NULL OR EXISTS(
 	AND (d.assignment_id IS NULL OR d.kind='handover' OR EXISTS(SELECT 1 FROM assignments a
 		WHERE a.id=d.assignment_id AND a.task_id=t.id AND a.status='active')))`
 
+const decisionMemberCurrent = `cm.project_id=d.project_id AND cm.channel_id=d.channel_id AND cm.status='active'
+	AND (cm.thread_id IS NULL OR cm.thread_id=d.thread_id)`
+
 const decisionOwnerCurrent = `d.owner_member_id IS NULL OR d.kind='handover' OR COALESCE(d.question_json->>'action','')='review_submission'
-	OR EXISTS(SELECT 1 FROM channel_members m WHERE m.id=d.owner_member_id AND m.project_id=d.project_id
-		AND m.channel_id=d.channel_id AND m.status='active' AND (m.thread_id IS NULL OR m.thread_id=d.thread_id))`
+	OR EXISTS(SELECT 1 FROM channel_members cm WHERE cm.id=d.owner_member_id AND ` + decisionMemberCurrent + `)`
+
+const ordinaryDecisionGap = `d.kind='decision' AND d.relay='origin_thread' AND d.task_id IS NULL AND d.task_revision IS NULL
+	AND d.assignment_id IS NULL AND d.mandate_id IS NULL AND d.authority_generation IS NULL
+	AND d.owner_member_id IS NOT NULL AND d.author_turn_id IS NOT NULL AND COALESCE(d.question_json->>'action','')=''`
+
+const appendDecisionVersion = `json_insert(version_history_json,'$[#]',
+	json_object('version',version,'question',json(question_json),'owner_member_id',owner_member_id))`
 
 const decisionSource = `SELECT 1 FROM messages source
 	WHERE source.id=d.source_message_id AND source.project_id=d.project_id AND source.channel_id=d.channel_id`
@@ -101,10 +127,28 @@ func (r repository) WithdrawStaleTaskDecisions(s domain.Scope, task domain.ID, a
 		stamp(at), s.ProjectID, s.ChannelID, task)
 }
 
-func (r repository) WithdrawStaleMemberDecisions(s domain.Scope, member domain.ID, at time.Time) (bool, error) {
-	return r.withdrawDecisions(`UPDATE decisions AS d SET status='withdrawn',withdrawn_at=?
-		WHERE d.project_id=? AND d.channel_id=? AND d.owner_member_id=? AND d.status='open' AND NOT (`+decisionOwnerCurrent+`)`,
-		stamp(at), s.ProjectID, s.ChannelID, member)
+func (r repository) ReconcileMemberDecisions(s domain.Scope, member domain.ID, at time.Time) ([]domain.DecisionRef, error) {
+	return readList(r, func(row scanner) (d domain.DecisionRef, err error) {
+		err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID)
+		return
+	}, `WITH stale AS MATERIALIZED (
+		SELECT d.id AS decision_id, CASE WHEN (`+ordinaryDecisionGap+`) AND (`+decisionPolicyCurrent+`) THEN (
+			SELECT report.member_id FROM decision_reporters report
+			JOIN channel_members cm ON cm.id=report.member_id
+			JOIN messages source ON source.id=report.source_message_id
+			WHERE report.decision_id=d.id AND report.superseded_version IS NULL AND cm.task_id IS NULL AND `+decisionMemberCurrent+`
+			ORDER BY source.sequence LIMIT 1
+		) END AS replacement
+		FROM decisions d WHERE d.project_id=? AND d.channel_id=? AND d.owner_member_id=? AND d.status='open'
+		AND NOT (`+decisionOwnerCurrent+`)
+	)
+	UPDATE decisions SET owner_member_id=COALESCE(stale.replacement,owner_member_id),
+		version=version+(stale.replacement IS NOT NULL),
+		version_history_json=CASE WHEN stale.replacement IS NOT NULL THEN `+appendDecisionVersion+` ELSE version_history_json END,
+		status=CASE WHEN stale.replacement IS NULL THEN 'withdrawn' ELSE status END,
+		withdrawn_at=CASE WHEN stale.replacement IS NULL THEN ? END
+	FROM stale WHERE id=stale.decision_id RETURNING id,project_id,channel_id,thread_id`,
+		s.ProjectID, s.ChannelID, member, stamp(at))
 }
 
 func (r repository) withdrawDecisions(query string, args ...any) (bool, error) {
@@ -117,19 +161,39 @@ func (r repository) withdrawDecisions(query string, args ...any) (bool, error) {
 }
 
 func (r repository) MatchingPendingDecision(d domain.Decision) (domain.Decision, error) {
-	sharedGap := d.Kind == domain.GeneralDecision && d.Relay == "origin_thread" && d.TaskID == "" &&
-		d.Question.Action == "" && d.OwnerMemberID != "" && d.AuthorTurnID != ""
+	question := asJSON(d.Question)
 	return readOne(r, scanDecision, decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
 		AND d.project_id=? AND d.channel_id=? AND d.thread_id=? AND d.kind=? AND d.relay=?
 		AND d.task_id IS ? AND d.task_revision IS ? AND d.assignment_id IS ? AND d.mandate_id IS ?
 		AND d.authority_generation IS ?
-		AND (d.owner_member_id IS ? OR (? AND d.owner_member_id IS NOT NULL AND d.author_turn_id IS NOT NULL
+		AND (d.owner_member_id IS ? OR (? AND (`+ordinaryDecisionGap+`)
 			AND (`+decisionOwnerCurrent+`) AND d.question_json=?))
 		AND d.question_json->>'text'=? AND COALESCE(d.question_json->>'policy_revision',0)=?
 		AND (`+decisionGrantCurrent+`)
-		ORDER BY d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.ThreadID, d.Kind, d.Relay,
+		ORDER BY (d.question_json=?) DESC,d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.ThreadID, d.Kind, d.Relay,
 		nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID), nullZero(d.MandateID),
-		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), sharedGap, asJSON(d.Question), d.Question.Text, d.Question.PolicyRevision)
+		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), d.OwnerMemberID != "" && d.AuthorTurnID != "", question,
+		d.Question.Text, d.Question.PolicyRevision, question)
+}
+
+func (r repository) CurrentDecisionReport(id, member domain.ID) (domain.DecisionReport, error) {
+	return readOne(r, func(row scanner) (d domain.DecisionReport, err error) {
+		err = row.Scan(&d.DecisionID, &d.DecisionVersion, &d.MemberID, &d.TurnID, &d.SourceMessageID)
+		return
+	}, `SELECT decision_id,decision_version,member_id,turn_id,source_message_id FROM decision_reporters
+		WHERE decision_id=? AND member_id=? AND superseded_version IS NULL`, id, member)
+}
+
+func (r repository) InsertDecisionReport(report domain.DecisionReport) error {
+	return r.change(`INSERT INTO decision_reporters(decision_id,decision_version,member_id,turn_id,source_message_id)
+		SELECT d.id,d.version,source.sender_id,t.id,source.id FROM decisions d
+		JOIN messages source ON source.id=? AND source.project_id=d.project_id AND source.channel_id=d.channel_id
+			AND source.thread_id=d.thread_id AND source.source_kind='member'
+		JOIN turns t ON t.id=? AND t.project_id=d.project_id AND t.channel_id=d.channel_id AND t.thread_id=d.thread_id
+			AND t.member_id=source.sender_id
+		WHERE d.id=? AND d.version=? AND d.status='open' AND (`+ordinaryDecisionGap+`)
+		AND source.sender_id=? AND source.sender_id<>d.owner_member_id`, domain.PreconditionFailed,
+		report.SourceMessageID, report.TurnID, report.DecisionID, report.DecisionVersion, report.MemberID)
 }
 
 func (r repository) Decision(id domain.ID) (domain.Decision, error) {
@@ -146,8 +210,7 @@ func (r repository) SaveDecision(d domain.Decision) error {
 		version,question_json,answer_id,answer_actor_id,answer_text,answer_option_index,answer_reply_message_id,created_at,answered_at,withdrawn_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'user',?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET version=excluded.version,question_json=excluded.question_json,status=excluded.status,
-		version_history_json=CASE WHEN excluded.version>version THEN json_insert(version_history_json,'$[#]',
-			json_object('version',version,'question',json(question_json))) ELSE version_history_json END,
+		version_history_json=CASE WHEN excluded.version>version THEN `+appendDecisionVersion+` ELSE version_history_json END,
 		answer_id=excluded.answer_id,answer_actor_id=excluded.answer_actor_id,answer_text=excluded.answer_text,
 		answer_option_index=excluded.answer_option_index,answer_reply_message_id=excluded.answer_reply_message_id,
 		answered_at=excluded.answered_at,withdrawn_at=excluded.withdrawn_at

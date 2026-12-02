@@ -221,9 +221,11 @@ type Transaction interface {
 	InsertPolicy(Policy) error
 	WithdrawStalePolicyDecisions(Scope, time.Time) error
 	WithdrawStaleTaskDecisions(Scope, ID, time.Time) (bool, error)
-	WithdrawStaleMemberDecisions(Scope, ID, time.Time) (bool, error)
+	ReconcileMemberDecisions(Scope, ID, time.Time) ([]DecisionRef, error)
 	OpenAuthorizationsForSource(Scope, ID) ([]Decision, error)
 	MatchingPendingDecision(Decision) (Decision, error)
+	CurrentDecisionReport(ID, ID) (DecisionReport, error)
+	InsertDecisionReport(DecisionReport) error
 	InsertGrant(WorkspaceGrant) error
 	RevokeGrant(Scope, ID, time.Time) error
 	InsertArtifactGrant(ArtifactReadGrant) error

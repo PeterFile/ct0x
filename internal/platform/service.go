@@ -110,7 +110,7 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 		if err := fn(tx, &events); err != nil {
 			return err
 		}
-		return withdrawStaleDecisions(tx, &events)
+		return reconcileStaleDecisions(tx, &events)
 	}); err != nil {
 		return err
 	}

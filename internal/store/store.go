@@ -148,6 +148,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, storeError("打开 WAL 连接池失败", err)
 	}
+	if err := installDecisionReporters(writeDB); err != nil {
+		return nil, storeError("初始化待决报告记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	return &Store{
 		writeDB:     writeDB,
 		readDB:      readDB,

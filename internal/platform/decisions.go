@@ -20,6 +20,11 @@ func saveProposedDecision(tx domain.Transaction, events *[]domain.Event, d domai
 	switch {
 	case err == nil:
 		if reflect.DeepEqual(d.Question, current.Question) {
+			if d.OwnerMemberID != current.OwnerMemberID {
+				if err := recordDecisionReport(tx, events, current, d); err != nil {
+					return d, err
+				}
+			}
 			return current, nil
 		}
 		current.Question = d.Question
@@ -38,20 +43,27 @@ func saveProposedDecision(tx domain.Transaction, events *[]domain.Event, d domai
 	return d, tx.SaveDecision(d)
 }
 
-func withdrawStaleDecisions(tx domain.Transaction, events *[]domain.Event) error {
+func recordDecisionReport(tx domain.Transaction, events *[]domain.Event, current, proposed domain.Decision) error {
+	_, err := tx.CurrentDecisionReport(current.ID, proposed.AuthorMemberID)
+	if !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	source, err := recordMessage(tx, events, proposed.Scope, proposed.AuthorMemberID, domain.SourceMember, proposed.Question.Text)
+	if err != nil {
+		return err
+	}
+	return tx.InsertDecisionReport(domain.DecisionReport{DecisionID: current.ID, DecisionVersion: current.Version,
+		MemberID: proposed.AuthorMemberID, TurnID: proposed.AuthorTurnID, SourceMessageID: source.ID})
+}
+
+func reconcileStaleDecisions(tx domain.Transaction, events *[]domain.Event) error {
 	type target struct {
 		kind domain.EventType
 		id   domain.ID
 	}
 	seen := make(map[target]struct{})
 	for _, event := range *events {
-		var withdraw func(domain.Scope, domain.ID, time.Time) (bool, error)
-		switch event.Type {
-		case domain.EventTask:
-			withdraw = tx.WithdrawStaleTaskDecisions
-		case domain.EventMember:
-			withdraw = tx.WithdrawStaleMemberDecisions
-		default:
+		if event.Type != domain.EventTask && event.Type != domain.EventMember {
 			continue
 		}
 		key := target{event.Type, event.EntityID}
@@ -59,7 +71,17 @@ func withdrawStaleDecisions(tx domain.Transaction, events *[]domain.Event) error
 			continue
 		}
 		seen[key] = struct{}{}
-		changed, err := withdraw(event.Scope, event.EntityID, event.At)
+		if event.Type == domain.EventMember {
+			changed, err := tx.ReconcileMemberDecisions(event.Scope, event.EntityID, event.At)
+			if err != nil {
+				return err
+			}
+			for _, d := range changed {
+				emit(events, domain.EventDecision, d.Scope, d.ID)
+			}
+			continue
+		}
+		changed, err := tx.WithdrawStaleTaskDecisions(event.Scope, event.EntityID, event.At)
 		if err != nil {
 			return err
 		}

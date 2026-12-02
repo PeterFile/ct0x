@@ -408,6 +408,19 @@ type Decision struct {
 	WithdrawnAt         *time.Time       `json:"withdrawn_at,omitempty"`
 }
 
+type DecisionRef struct {
+	ID ID
+	Scope
+}
+
+type DecisionReport struct {
+	DecisionID      ID
+	DecisionVersion int64
+	MemberID        ID
+	TurnID          ID
+	SourceMessageID ID
+}
+
 type AnswerInput struct {
 	Version     int64        `json:"version"`
 	Text        string       `json:"text,omitempty"`
