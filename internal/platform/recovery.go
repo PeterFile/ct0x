@@ -99,7 +99,7 @@ func execution(r domain.Reader, project, id domain.ID) (domain.Attempt, domain.T
 }
 
 func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m domain.Mutation) (domain.Attempt, error) {
-	var signal domain.ProcessIdentity
+	var signal domain.Turn
 	a, err := mutate(ctx, s, "cancel_attempt:"+string(id), domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
 		a, t, err := execution(tx, project, id)
 		if err != nil {
@@ -123,14 +123,14 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		if err := updateAttempt(tx, t); err != nil {
 			return a, err
 		}
-		signal = t.Process
+		signal = t
 		emit(events, domain.EventTurn, t.Scope, t.ID)
 		return a, nil
 	})
-	if err == nil && signal != (domain.ProcessIdentity{}) {
+	if err == nil && signal.Process != (domain.ProcessIdentity{}) {
 		signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
-		_ = s.provider.Cancel(signalCtx, signal)
+		_ = s.provider.Cancel(signalCtx, signal.Process, signal.ClaimToken)
 	}
 	return a, err
 }

@@ -55,7 +55,7 @@ func (p *testProvider) Inspect(context.Context, domain.ProcessIdentity) (domain.
 	}
 	return domain.ProcessMatching, nil
 }
-func (*testProvider) Cancel(context.Context, domain.ProcessIdentity) error { return nil }
+func (*testProvider) Cancel(context.Context, domain.ProcessIdentity, string) error { return nil }
 
 func key(s string) domain.Mutation {
 	return domain.Mutation{Key: s, PayloadSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(s)))}

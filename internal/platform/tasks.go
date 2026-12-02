@@ -183,7 +183,7 @@ func cancelTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 }
 
 func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.ID, reason string, m domain.Mutation) (domain.Task, error) {
-	var signals []domain.ProcessIdentity
+	var signals []domain.Turn
 	out, err := mutate(ctx, s, "cancel_task:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
 		t, err := tx.Task(scope, id)
 		if err != nil {
@@ -218,7 +218,7 @@ func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.
 			}
 			emit(events, domain.EventTurn, turn.Scope, turn.ID)
 			if turn.Process != (domain.ProcessIdentity{}) {
-				signals = append(signals, turn.Process)
+				signals = append(signals, turn)
 			}
 		}
 		return result, nil
@@ -226,8 +226,8 @@ func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.
 	if err == nil && len(signals) != 0 {
 		signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
-		for _, process := range signals {
-			_ = s.provider.Cancel(signalCtx, process)
+		for _, turn := range signals {
+			_ = s.provider.Cancel(signalCtx, turn.Process, turn.ClaimToken)
 		}
 	}
 	return out, err

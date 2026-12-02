@@ -104,7 +104,7 @@ type Provider interface {
 	Run(context.Context, RunRequest, func(ProviderEvent) error) (ExecutionReceipt, error)
 	Compact(context.Context, RunRequest) (CompactionReceipt, error)
 	Inspect(context.Context, ProcessIdentity) (ProcessState, error)
-	Cancel(context.Context, ProcessIdentity) error
+	Cancel(context.Context, ProcessIdentity, string) error
 }
 
 type Service interface {
