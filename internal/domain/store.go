@@ -164,7 +164,7 @@ type Reader interface {
 	History(Scope, HistoryQuery) (Page[Message], error)
 	Delivery(Scope, ID) (Delivery, error)
 	DispatchQueue(int, int64) ([]DispatchIntent, error)
-	WakeupQueue(int, Wakeup) ([]Wakeup, error)
+	WakeupQueue(n int, after Wakeup, providerIDs ...string) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
 	Sessions(Scope, PageQuery) (Page[Session], error)
 	Session(Scope, ID) (Session, error)

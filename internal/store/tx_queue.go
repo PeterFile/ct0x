@@ -23,12 +23,16 @@ var wakeupQueueLanes = [...]struct {
 
 func wakeupLaneQuery(operator string) string {
 	return wakeupSelect + ` WHERE state='pending' AND (created_at,id)>(?,?)
-		AND reason` + operator + `('` + strings.Join(interactiveWakeupReasons, "','") + `')
-		AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.state IN ` + activeRunStates + `
-			AND (t.project_id,t.channel_id,t.thread_id,t.member_id) =
-				(wakeups.project_id,wakeups.channel_id,wakeups.thread_id,wakeups.member_id))
-		ORDER BY created_at,id LIMIT ?`
+		AND reason` + operator + `('` + strings.Join(interactiveWakeupReasons, "','") + `')`
 }
+
+const readyWakeupScopes = ` AND (project_id,channel_id,member_id) IN (
+	SELECT project_id,channel_id,id FROM channel_members WHERE provider_id IN (SELECT value FROM json_each(?)))`
+
+const wakeupLaneTail = ` AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.state IN ` + activeRunStates + `
+	AND (t.project_id,t.channel_id,t.thread_id,t.member_id) =
+		(wakeups.project_id,wakeups.channel_id,wakeups.thread_id,wakeups.member_id))
+	ORDER BY created_at,id LIMIT ?`
 
 func wakeupOrderTime(w domain.Wakeup) time.Time {
 	if slices.Contains(interactiveWakeupReasons, w.Reason) {
@@ -37,15 +41,22 @@ func wakeupOrderTime(w domain.Wakeup) time.Time {
 	return w.CreatedAt.Add(backgroundWakeupOffset)
 }
 
-func (r repository) WakeupQueue(n int, after domain.Wakeup) ([]domain.Wakeup, error) {
+func (r repository) WakeupQueue(n int, after domain.Wakeup, providerIDs ...string) ([]domain.Wakeup, error) {
 	n = limit(n)
+	providers := jsonArray(providerIDs)
 	var queue []domain.Wakeup
 	for _, lane := range wakeupQueueLanes {
 		from := after.CreatedAt
 		if after.ID != "" {
 			from = wakeupOrderTime(after).Add(-lane.offset)
 		}
-		rows, err := readList(r, scanWakeup, lane.query, stamp(from), after.ID, n)
+		query := lane.query
+		args := []any{stamp(from), after.ID}
+		if len(providerIDs) != 0 {
+			query += readyWakeupScopes
+			args = append(args, providers)
+		}
+		rows, err := readList(r, scanWakeup, query+wakeupLaneTail, append(args, n)...)
 		if err != nil {
 			return nil, err
 		}

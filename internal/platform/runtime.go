@@ -104,6 +104,18 @@ func (s *Service) schedule(ctx context.Context) {
 }
 
 func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
+	s.probeMu.Lock()
+	var providers []string
+	for _, status := range s.providers {
+		if readyProvider(status) {
+			providers = append(providers, status.ID)
+		}
+	}
+	s.probeMu.Unlock()
+	if len(providers) == 0 {
+		return
+	}
+
 	type sessionKey struct {
 		scope  domain.Scope
 		member domain.ID
@@ -111,7 +123,9 @@ func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 	started := make(map[sessionKey]struct{})
 	var after domain.Wakeup
 	for ctx.Err() == nil {
-		queue, err := view(ctx, s, func(tx domain.Reader) ([]domain.Wakeup, error) { return tx.WakeupQueue(batch, after) })
+		queue, err := view(ctx, s, func(tx domain.Reader) ([]domain.Wakeup, error) {
+			return tx.WakeupQueue(batch, after, providers...)
+		})
 		if err != nil {
 			return
 		}
@@ -263,7 +277,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 		}
 		if !readyProvider(s.providerStatus(member.ProviderID)) {
-			return domain.Conflict
+			return domain.Unavailable
 		}
 		del, err := tx.Delivery(w.Scope, w.DeliveryID)
 		if err != nil {

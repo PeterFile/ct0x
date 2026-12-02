@@ -72,6 +72,7 @@ func TestWakeupQueueBoundsPageAccesses(t *testing.T) {
 			f.db.readDB.SetMaxOpenConns(1)
 			requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 				r := tx.(repository)
+				requireOK(t, r.exec(`UPDATE channel_members SET provider_id='ready' WHERE id='owner'`))
 				requireOK(t, r.exec(`WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<?)
 					INSERT INTO messages(sequence,id,project_id,channel_id,thread_id,sender_id,content,created_at)
 					SELECT n,printf('w-%05d', n),'p','c','t','user','queued input',? FROM numbers`, backlog, stamp(f.at)))
@@ -89,26 +90,28 @@ func TestWakeupQueueBoundsPageAccesses(t *testing.T) {
 						return err
 					}))
 				}
-				before := wakeupQueuePageAccesses(t, f)
-				requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
-					page, err := r.WakeupQueue(pageSize, after)
-					if err != nil {
-						return err
-					}
-					if len(page) != pageSize {
-						t.Fatalf("after %q got %d wakeups, want %d", after.ID, len(page), pageSize)
-					}
-					for i, w := range page {
-						if want := domain.ID(fmt.Sprintf("w-%05d", start+i)); w.ID != want {
-							t.Fatalf("after %q row %d = %q, want %q", after.ID, i, w.ID, want)
+				for _, providers := range [][]string{nil, {"ready"}} {
+					before := wakeupQueuePageAccesses(t, f)
+					requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
+						page, err := r.WakeupQueue(pageSize, after, providers...)
+						if err != nil {
+							return err
 						}
+						if len(page) != pageSize {
+							t.Fatalf("after %q got %d wakeups, want %d", after.ID, len(page), pageSize)
+						}
+						for i, w := range page {
+							if want := domain.ID(fmt.Sprintf("w-%05d", start+i)); w.ID != want {
+								t.Fatalf("after %q row %d = %q, want %q", after.ID, i, w.ID, want)
+							}
+						}
+						return nil
+					}))
+					accesses := wakeupQueuePageAccesses(t, f) - before
+					t.Logf("providers %v after %q: %d SQLite page accesses for %d wakeups", providers, after.ID, accesses, pageSize)
+					if accesses > maxPageAccesses {
+						t.Errorf("providers %v after %q: %d SQLite page accesses, want at most %d", providers, after.ID, accesses, maxPageAccesses)
 					}
-					return nil
-				}))
-				accesses := wakeupQueuePageAccesses(t, f) - before
-				t.Logf("after %q: %d SQLite page accesses for %d wakeups", after.ID, accesses, pageSize)
-				if accesses > maxPageAccesses {
-					t.Errorf("after %q: %d SQLite page accesses, want at most %d", after.ID, accesses, maxPageAccesses)
 				}
 			}
 		})
