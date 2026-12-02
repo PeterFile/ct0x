@@ -31,9 +31,9 @@ type piRun struct {
 	retired         bool
 }
 
-func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelection, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	scope := nativeScope{binary, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
+	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
 	reusable := !compact && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	id := req.SessionID
@@ -92,7 +92,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	if warm {
 		identity := run.identity
 		r.Process = identity
-		if err = event(domain.ProviderEvent{Process: &identity}); err != nil {
+		if err = binding.launchGate(event)(domain.ProviderEvent{Process: &identity}); err != nil {
 			return r, err
 		}
 		p.runMu.Lock()
@@ -106,6 +106,9 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 		uncertain, rebindErr := run.rebind(req.MCPToken)
 		if uncertain {
 			r.State = domain.RunUnknown
+			return r, rebindErr
+		}
+		if rebindErr == executableChanged {
 			return r, rebindErr
 		}
 		if rebindErr != nil {
@@ -156,23 +159,27 @@ func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunReques
 			return false, err
 		}
 	}
-	cmd, _, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, false, binding)
+	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, binding)
 	run.cleanupHome = cleanup
 	if err != nil {
 		return false, err
 	}
 	cmd.Dir = req.CWD
-	bind := event
-	if event != nil {
+	forward := run.scope.binding.launchGate(event)
+	bind := forward
+	if forward != nil {
 		bind = func(e domain.ProviderEvent) error {
 			p.runMu.Lock()
 			run.identity = *e.Process
 			p.runMu.Unlock()
-			return event(e)
+			return forward(e)
 		}
 	}
 	w, err := startWire(ctx, cmd, bind)
 	if err != nil {
+		if err == executableChanged {
+			return false, err
+		}
 		return w != nil, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
 	}
 	p.runMu.Lock()
@@ -236,6 +243,9 @@ func (r *piRun) rebind(token string) (bool, error) {
 		return false, err
 	}
 	defer os.Remove(ack)
+	if err := r.scope.binding.check(); err != nil {
+		return false, err
+	}
 	if err := r.writeBinding(token); err != nil {
 		return false, err
 	}

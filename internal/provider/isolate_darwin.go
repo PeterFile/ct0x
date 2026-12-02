@@ -2,13 +2,14 @@ package provider
 
 import (
 	"errors"
-	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 func isolatedCommand(path string, args, writable, protected []string) *exec.Cmd {
@@ -29,7 +30,13 @@ func canonicalPath(path string) string {
 	return path
 }
 
-func preparePiHome(dir, source string, probe bool) (string, string, func(), error) {
+func piProbeIsolatedCommand(path string, args []string, dir string) *exec.Cmd {
+	profile := "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath " +
+		strconv.Quote(canonicalPath(dir)) + "))"
+	return exec.Command("/usr/bin/sandbox-exec", append([]string{"-p", profile, path}, args...)...)
+}
+
+func preparePiHome(dir, source string) (string, string, func(), error) {
 	target, err := filepath.EvalSymlinks(filepath.Join(source, "auth.json"))
 	if err != nil && !os.IsNotExist(err) {
 		return "", "", nil, err
@@ -63,9 +70,6 @@ func preparePiHome(dir, source string, probe bool) (string, string, func(), erro
 			}
 		}
 	}
-	if err != nil && probe {
-		err = os.Symlink(target, filepath.Join(home, "auth.json"))
-	}
 	if err != nil {
 		os.RemoveAll(home)
 		return "", "", nil, err
@@ -73,6 +77,6 @@ func preparePiHome(dir, source string, probe bool) (string, string, func(), erro
 	return home, target, func() { os.RemoveAll(home) }, nil
 }
 
-func piIsolatedCommand(path string, args, writable, protected []string, home, authTarget string, probe bool) *exec.Cmd {
+func piIsolatedCommand(path string, args, writable, protected []string, home, authTarget string) *exec.Cmd {
 	return isolatedCommand(path, args, writable, protected)
 }

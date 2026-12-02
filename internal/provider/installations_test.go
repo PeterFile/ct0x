@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -163,6 +164,205 @@ func TestProviderChecksPackageVersionBeforeReleasingLaunch(t *testing.T) {
 	})
 	if !updated || !errors.Is(err, domain.Unavailable) || r.State != domain.RunNotStarted || r.AcceptedAt != nil || r.Provider != nil {
 		t.Fatalf("run after update at launch gate: %+v, %v; updated=%t; want launch refused", r, err, updated)
+	}
+}
+
+func TestProviderRejectsUnobservedExecutableUntilReprobe(t *testing.T) {
+	for _, tc := range []struct {
+		id, source, change string
+	}{
+		{"pi", "discovered", "replace"},
+		{"codex", "discovered", "retarget"},
+		{"pi", "flag", "rewrite"},
+		{"codex", "flag", "replace"},
+		{"pi", "persisted", "replace"},
+		{"codex", "persisted", "manifest"},
+	} {
+		t.Run(tc.id+"/"+tc.source+"/"+tc.change, func(t *testing.T) {
+			p, path, alias, marker, command := probeLaunchFixture(t, tc.id, tc.source)
+			ctx := context.Background()
+			before, err := p.ProbeProvider(ctx, tc.id)
+			if err != nil || before.Install != domain.InstallPresent || before.Account != domain.AccountLoggedIn {
+				t.Fatalf("initial probe: %+v, %v", before, err)
+			}
+			req := launchProbeRequest(t, tc.id)
+			assertProbedLaunch(t, p, req, before.Selection(), marker, "A")
+
+			switch tc.change {
+			case "replace":
+				if err := os.WriteFile(path+".next", []byte(command("B")), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path+".next", path); err != nil {
+					t.Fatal(err)
+				}
+			case "retarget":
+				replacement := packageFixture(t, tc.id, command("B"))
+				if err := os.Symlink(replacement, alias+".next"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(alias+".next", alias); err != nil {
+					t.Fatal(err)
+				}
+			case "rewrite":
+				before, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(command("B")), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+			case "manifest":
+				writeCodexFixtureVersion(t, path, "0.172.0")
+				manifest := filepath.Join(filepath.Dir(filepath.Dir(path)), "package.json")
+				file, err := os.OpenFile(manifest, os.O_APPEND|os.O_WRONLY, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = file.WriteString("\n")
+				if err := errors.Join(err, file.Close()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, err := p.Run(ctx, req, nil)
+			assertLaunchWithheld(t, r, err, marker)
+			after, err := p.ProbeProvider(ctx, tc.id)
+			if err != nil || after.Install != domain.InstallPresent || after.Account != domain.AccountLoggedIn || after.Version != before.Version {
+				t.Fatalf("probe after update: %+v, %v", after, err)
+			}
+			want := "B"
+			if tc.change == "manifest" {
+				want = "A"
+			}
+			assertProbedLaunch(t, p, req, after.Selection(), marker, want)
+		})
+	}
+}
+
+func TestProviderRejectsExecutableReplacementAtRelease(t *testing.T) {
+	for _, id := range []string{"pi", "codex"} {
+		t.Run(id, func(t *testing.T) {
+			ctx := context.Background()
+			p, path, _, marker, command := probeLaunchFixture(t, id, "flag")
+			if status, err := p.ProbeProvider(ctx, id); err != nil || status.Account != domain.AccountLoggedIn {
+				t.Fatalf("initial probe: %+v, %v", status, err)
+			}
+			updated := false
+			r, err := p.Run(ctx, launchProbeRequest(t, id), func(event domain.ProviderEvent) error {
+				if event.Process == nil {
+					return nil
+				}
+				if err := os.WriteFile(path+".next", []byte(command("B")), 0700); err != nil {
+					return err
+				}
+				if err := os.Rename(path+".next", path); err != nil {
+					return err
+				}
+				status, err := p.ProbeProvider(ctx, id)
+				updated = err == nil && status.Account == domain.AccountLoggedIn
+				return err
+			})
+			if !updated {
+				t.Fatal("did not observe replacement during the process callback")
+			}
+			assertLaunchWithheld(t, r, err, marker)
+		})
+	}
+}
+
+func TestProviderPartialReprobeDoesNotReuseOldAccountTrust(t *testing.T) {
+	ctx := context.Background()
+	p, path, _, marker, command := probeLaunchFixture(t, "codex", "flag")
+	if status, err := p.ProbeProvider(ctx, "codex"); err != nil || status.Account != domain.AccountLoggedIn {
+		t.Fatalf("initial probe: %+v, %v", status, err)
+	}
+	script := strings.Replace(command("B"), "codex ok", "codex invalid", 1)
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := p.ProbeProvider(ctx, "codex"); err != nil || status.Install != domain.InstallPresent || status.Account != domain.AccountUnknown {
+		t.Fatalf("partial probe: %+v, %v", status, err)
+	}
+	r, err := p.Run(ctx, launchProbeRequest(t, "codex"), nil)
+	assertLaunchWithheld(t, r, err, marker)
+}
+
+func probeLaunchFixture(t *testing.T, id, source string) (*Provider, string, string, string, func(string) string) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("PATH", root)
+	t.Setenv("CODEX_HOME", filepath.Join(root, "codex-home"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(root, "pi-home"))
+	marker := filepath.Join(root, "released")
+	command := func(label string) string {
+		return fmt.Sprintf(`#!/bin/sh
+if [ "$AW_MEMBER_MCP_TOKEN" = "launch-fixture" ] || /usr/bin/grep -q 'Bearer launch-fixture' "$CODEX_HOME/config.toml" 2>/dev/null; then
+  printf '%%s' %q > %q || exit 11
+fi
+exec %q -test.run '^TestProviderFixture$' -- %s ok "$@"
+`, label, marker, os.Args[0], id)
+	}
+	path := packageFixture(t, id, command("A"))
+	physical, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path = physical
+	alias := filepath.Join(root, id)
+	configured := path
+	if source == "discovered" {
+		configured = ""
+		if err := os.Symlink(path, alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var p *Provider
+	if id == "pi" {
+		p = New(configured, filepath.Join(root, "missing-codex"), t.TempDir())
+	} else {
+		p = New(filepath.Join(root, "missing-pi"), configured, t.TempDir())
+	}
+	if source == "persisted" {
+		version := "1.5.2"
+		if id == "codex" {
+			version = "0.172.0"
+		}
+		p.UseProviderChoices(map[string]domain.ProviderBinary{id: {Path: path, Version: version}})
+	}
+	return p, path, alias, marker, command
+}
+
+func launchProbeRequest(t *testing.T, id string) domain.RunRequest {
+	t.Helper()
+	return domain.RunRequest{ProviderID: id, SessionID: "run", CWD: t.TempDir(), Prompt: "only new input",
+		MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MCPToken: "launch-fixture"}
+}
+
+func assertProbedLaunch(t *testing.T, p *Provider, req domain.RunRequest, selection domain.ProviderSelection, marker, want string) {
+	t.Helper()
+	r, err := p.Run(context.Background(), req, nil)
+	if err != nil || r.State != domain.RunSucceeded || r.AcceptedAt == nil || r.Provider == nil || r.Provider.Selection != selection {
+		t.Fatalf("run of probed executable: %+v, %v; want %+v", r, err, selection)
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != want {
+		t.Fatalf("launch marker = %q, %v; want %q", got, err, want)
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertLaunchWithheld(t *testing.T, r domain.ExecutionReceipt, err error, marker string) {
+	t.Helper()
+	if !errors.Is(err, domain.Unavailable) || r.State != domain.RunNotStarted || r.AcceptedAt != nil || r.Provider != nil {
+		t.Errorf("run after update: state=%s accepted=%t evidence=%+v error=%v; want launch refused", r.State, r.AcceptedAt != nil, r.Provider, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("fixture received the MCP token, marker stat=%v", err)
 	}
 }
 

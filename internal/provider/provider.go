@@ -20,7 +20,8 @@ import (
 type Provider struct {
 	piPath, codexPath, runtimeDir string
 	bindingMu                     sync.Mutex
-	bindings                      map[executableKey]executableBinding
+	bindings                      map[executableKey]*executableBinding
+	observed                      map[string]*executableBinding
 	choices                       map[string]domain.ProviderBinary
 	runMu                         sync.Mutex
 	codexRuns                     map[domain.ID]*codexRun
@@ -88,6 +89,20 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	if e != nil {
 		return r, domain.Problem{Code: domain.Unavailable, Message: "找不到提供方程序"}
 	}
+	binding, observed := p.observedExecutable(req.ProviderID)
+	selection := domain.ProviderSelection{ID: req.ProviderID, Path: path}
+	if observed || choice.Path != "" {
+		if binding == nil || binding.selection.Path != path ||
+			(choice.Version != "" && choice.Version != binding.version()) || binding.check() != nil {
+			r.Reason = executableChanged.Message
+			return r, *executableChanged
+		}
+		if req.MCPToken != "" && !binding.accountReady {
+			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
+			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
+		}
+		selection = binding.selection
+	}
 	if e := os.MkdirAll(p.runtimeDir, 0700); e != nil {
 		return r, domain.Problem{Code: domain.Internal, Message: "无法创建执行目录"}
 	}
@@ -96,40 +111,29 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	if ctx.Err() != nil {
 		return r, ctx.Err()
 	}
-	binding := p.executableBinding(req.ProviderID, path)
-	bound := binding.selection.Bound()
-	versionChanged := domain.Problem{Code: domain.Unavailable, Message: "所选提供方版本尚未通过检测或已经变化，请重新检测"}
-	if (choice.Path != "" && (!bound || choice.Version != "" && choice.Version != binding.version())) ||
-		(bound && !binding.matchesMetadata(ctx)) {
-		return r, versionChanged
-	}
-	if event != nil && bound {
+	if event != nil && binding != nil {
 		forward := event
 		event = func(e domain.ProviderEvent) error {
-			if binding.current() {
-				e.Selection = binding.selection
-			}
-			if err := forward(e); err != nil {
-				return err
-			}
-			if e.Process != nil && (!binding.current() || !binding.matchesMetadata(ctx)) {
-				return versionChanged
-			}
-			return nil
+			e.Selection = selection
+			return forward(e)
 		}
 	}
 	if req.ProviderID == "codex" {
-		r, err = p.executeCodex(ctx, binding.selection, req, event, compact)
+		r, err = p.executeCodex(ctx, selection, binding, req, event, compact)
 	} else {
-		r, err = p.executePi(ctx, binding.selection, req, event, compact)
+		r, err = p.executePi(ctx, selection, binding, req, event, compact)
 	}
-	if r.Process.PID <= 1 || r.NativeSessionID == "" || !bound || !binding.current() {
+	if err == executableChanged {
+		r.Reason = executableChanged.Message
+		err = *executableChanged
+	}
+	if r.Process.PID <= 1 || r.NativeSessionID == "" || binding == nil {
 		r.Provider = nil
 	} else {
 		if r.Provider == nil {
 			r.Provider = &domain.ProviderRunEvidence{ObservedAt: time.Now().UTC()}
 		}
-		r.Provider.Selection = binding.selection
+		r.Provider.Selection = selection
 		if r.Provider.Trust == "" {
 			r.Provider.Trust = domain.TrustedLocal
 		}

@@ -50,11 +50,11 @@ func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
 	return protected, nil
 }
 
-func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool, binding string) (*exec.Cmd, []string, func(), error) {
+func (p *Provider) piCommand(path, dir string, req domain.RunRequest, binding string) (*exec.Cmd, func(), error) {
 	source := hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
-	home, authTarget, cleanup, err := preparePiHome(dir, source, probe)
+	home, authTarget, cleanup, err := preparePiHome(dir, source)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	success := false
 	defer func() {
@@ -62,13 +62,9 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 			cleanup()
 		}
 	}()
-	names := []string{"models.json", "settings.json"}
-	if probe {
-		names = nil
-	}
-	protected, err := readOnlyLinks(source, home, names...)
+	protected, err := readOnlyLinks(source, home, "models.json", "settings.json")
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	if authTarget != "" {
 		protected = append(protected, authTarget, filepath.Join(home, "auth.json"))
@@ -80,18 +76,18 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 		token = ""
 	}
 	if err := os.WriteFile(extension, piExtension, 0400); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	data, err := os.ReadFile(extension)
 	if err != nil || sha256.Sum256(data) != sha256.Sum256(piExtension) {
-		return nil, nil, nil, protocolError
+		return nil, nil, protocolError
 	}
 	if err := os.WriteFile(filepath.Join(home, "mcp.json"), []byte(`{"mcpServers":{},"autoEnableCodemode":false}`), 0400); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	sessionDir := filepath.Join(p.runtimeDir, "pi-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(req.SessionID))))
 	if err := os.MkdirAll(sessionDir, 0700); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-context-files",
 		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "--no-builtin-tools",
@@ -99,26 +95,26 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 	if req.NativeSessionID != "" {
 		files, err := filepath.Glob(filepath.Join(sessionDir, "*.jsonl"))
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		var match string
 		for _, file := range files {
 			if piSessionFile(file, req.NativeSessionID) {
 				if match != "" {
-					return nil, nil, nil, protocolError
+					return nil, nil, protocolError
 				}
 				match = file
 			}
 		}
 		if match == "" {
-			return nil, nil, nil, domain.Problem{Code: domain.PreconditionFailed, Message: "找不到待续接的 Pi 原生会话"}
+			return nil, nil, domain.Problem{Code: domain.PreconditionFailed, Message: "找不到待续接的 Pi 原生会话"}
 		}
 		args = append(args, "--session", match)
 	}
 	if req.SystemPrompt != "" {
 		system := filepath.Join(dir, "instructions.md")
 		if err := os.WriteFile(system, []byte(req.SystemPrompt), 0400); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		args = append(args, "--system-prompt", system)
 	}
@@ -128,14 +124,14 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 	if req.ThinkingLevel != "" {
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}
-	cmd := piIsolatedCommand(path, args, []string{dir, home, sessionDir}, protected, home, authTarget, probe)
+	cmd := piIsolatedCommand(path, args, []string{dir, home, sessionDir}, protected, home, authTarget)
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
 		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN="+token, "AW_MEMBER_MCP_BINDING_FILE="+binding)
 	success = true
-	return cmd, protected, cleanup, nil
+	return cmd, cleanup, nil
 }
 
 func piSessionFile(path, id string) bool {

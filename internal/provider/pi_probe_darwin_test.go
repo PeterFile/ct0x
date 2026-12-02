@@ -2,63 +2,219 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
 
-func TestPiProbeKeepsAuthLockInScratch(t *testing.T) {
-	host, scratch, runtime := t.TempDir(), t.TempDir(), t.TempDir()
+func TestPiProbeUsesConfiguredModelWithoutHostAuthWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings string
+		want           domain.AccountState
+	}{
+		{"explicit default", `{"defaultProvider":"alternate","defaultModel":"group/local-one"}`, domain.AccountLoggedIn},
+		{"scoped startup", `{"defaultProvider":"alternate","defaultModel":"group/local-one","enabledModels":["other/*","alternate/*"]}`, domain.AccountUnknown},
+		{"implicit startup", `{}`, domain.AccountUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, scratch, path := piReadOnlyProbeFixture(t, tc.settings)
+			auth := filepath.Join(host, "auth.json")
+			before := probeFileStat(t, auth)
+			hostBefore := probeFileStat(t, host)
+			p := New(path, "", t.TempDir())
+			status, err := p.ProbeProvider(context.Background(), "pi")
+			if err != nil || status.Install != domain.InstallPresent || !status.Capabilities.Resume ||
+				status.Capabilities.AppendInput || status.Connectivity != domain.ConnectivityUnchecked || status.Account != tc.want {
+				t.Errorf("probe = %+v, %v; want account=%s", status, err, tc.want)
+			}
+			assertPiProbeSourceUnchanged(t, host, before, hostBefore)
+			if entries, err := os.ReadDir(scratch); err != nil || len(entries) != 0 {
+				t.Fatalf("probe scratch contains %d entries, error=%v", len(entries), err)
+			}
+		})
+	}
+}
+
+func TestPiProbeAbruptExitLeavesNoCredentialInode(t *testing.T) {
+	host, scratch, path := piReadOnlyProbeFixture(t, `{}`)
 	auth := filepath.Join(host, "auth.json")
-	const fixtureAuth = "synthetic auth fixture"
-	if err := os.WriteFile(auth, []byte(fixtureAuth), 0600); err != nil {
+	before, hostBefore := probeFileStat(t, auth), probeFileStat(t, host)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run", "^TestPiProbeExitFixture$")
+	cmd.Env = append(os.Environ(), "AW_PI_PROBE_EXIT_PATH="+path, "AW_PI_PROBE_ABRUPT=1")
+	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PI_CODING_AGENT_DIR", host)
-	t.Setenv("TMPDIR", scratch)
-	t.Setenv("AW_PI_PROBE_PROVIDER", "anthropic")
-	t.Setenv("AW_PI_PROBE_MODEL", "claude-sonnet-4-6")
-	t.Setenv("AW_PI_PROBE_RESPONSE", `{"provider":"anthropic","status":"ready","authType":"api_key"}`)
-	t.Setenv("AW_PI_PROBE_EXIT", "0")
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	for {
+		ready, err := filepath.Glob(filepath.Join(scratch, "agent-workspace-probe-*", "run", "probe-ready"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ready) > 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("probe did not enter the protocol handshake")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Fatal("probe workspace exited normally")
+	}
+	assertPiProbeSourceUnchanged(t, host, before, hostBefore)
+	if err := os.Remove(auth); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auth, []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := filepath.WalkDir(scratch, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err == nil && (os.SameFile(before, info) || entry.Name() == "auth.json") {
+			t.Errorf("probe left authentication at %s after source rotation", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
-	script := fmt.Sprintf(`#!/bin/sh
-auth="$PI_CODING_AGENT_DIR/auth.json"
-case "$1" in
-  --mode)
-    if [ -L "$auth" ]; then
-      auth=$(/usr/bin/readlink "$auth") || exit 11
-    fi
-    if /bin/mkdir "$auth.lock" 2>/dev/null; then
-      /bin/rmdir "$auth.lock" || exit 12
-    else
-      export AW_PI_PROBE_PROVIDER=unknown AW_PI_PROBE_MODEL=unknown
-    fi
-    ;;
-  auth)
-    [ -f "$auth" ] || exit 13
-    if ( : >> "$auth" ) 2>/dev/null; then exit 14; fi
-    ;;
-esac
-exec %q -test.run '^TestPiAccountProbeFixture$' -- "$@"
-`, os.Args[0])
-	p := New(packageFixture(t, "pi", script), "", runtime)
-	status, err := p.ProbeProvider(context.Background(), "pi")
+func TestPiProbeExitFixture(t *testing.T) {
+	path := os.Getenv("AW_PI_PROBE_EXIT_PATH")
+	if path == "" {
+		return
+	}
+	p := New(path, "", os.Getenv("TMPDIR"))
+	_, err := p.ProbeProvider(context.Background(), "pi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Install != domain.InstallPresent || status.Account != domain.AccountLoggedIn ||
-		status.Connectivity != domain.ConnectivityUnchecked || !status.Capabilities.Resume || status.Capabilities.AppendInput {
-		t.Fatalf("unexpected Pi readiness: %+v", status)
+}
+
+const piProbeFixtureAuth = `{"alternate":{"type":"api_key","key":"offline-synthetic"}}`
+
+func piReadOnlyProbeFixture(t *testing.T, settings string) (host, scratch, path string) {
+	t.Helper()
+	host, scratch = t.TempDir(), t.TempDir()
+	for name, data := range map[string]string{
+		"settings.json": settings,
+		"models.json":   `{"providers":{"alternate":{"models":[{"id":"group/local-one"}]}}}`,
+		"auth.json":     piProbeFixtureAuth,
+	} {
+		if err := os.WriteFile(filepath.Join(host, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	data, err := os.ReadFile(auth)
-	if err != nil || string(data) != fixtureAuth {
-		t.Fatalf("host auth changed: %v", err)
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	t.Setenv("TMPDIR", scratch)
+	path = packageFixture(t, "pi", fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestPiReadOnlyProbeCLI$' -- \"$@\"\n", os.Args[0]))
+	return host, scratch, path
+}
+
+func probeFileStat(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(scratch)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("probe scratch not cleaned up: %v, %v", entries, err)
+	return info
+}
+
+func assertPiProbeSourceUnchanged(t *testing.T, host string, authBefore, dirBefore os.FileInfo) {
+	t.Helper()
+	path := filepath.Join(host, "auth.json")
+	auth, dir := probeFileStat(t, path), probeFileStat(t, host)
+	data, err := os.ReadFile(path)
+	stat := auth.Sys().(*syscall.Stat_t)
+	if err != nil || string(data) != piProbeFixtureAuth || !os.SameFile(authBefore, auth) ||
+		!authBefore.ModTime().Equal(auth.ModTime()) || !dirBefore.ModTime().Equal(dir.ModTime()) ||
+		stat.Nlink != 1 || stat.Ctimespec != authBefore.Sys().(*syscall.Stat_t).Ctimespec {
+		t.Errorf("source auth file or directory changed: auth_links=%d error=%v", stat.Nlink, err)
 	}
+}
+
+func TestPiReadOnlyProbeCLI(t *testing.T) {
+	i := slices.Index(os.Args, "--")
+	if i < 0 {
+		return
+	}
+	args := os.Args[i+1:]
+	home := os.Getenv("PI_CODING_AGENT_DIR")
+	if args[0] == "auth" {
+		if strings.Join(args, " ") != "auth check --provider alternate --model group/local-one --json --no-refresh" {
+			os.Exit(21)
+		}
+		for _, name := range []string{"auth.json", "settings.json", "models.json"} {
+			file, err := os.OpenFile(filepath.Join(home, name), os.O_WRONLY, 0)
+			if err == nil {
+				file.Close()
+				os.Exit(22)
+			}
+		}
+		auth, err := os.ReadFile(filepath.Join(home, "auth.json"))
+		if err != nil || string(auth) != piProbeFixtureAuth {
+			os.Exit(23)
+		}
+		emit(map[string]string{"status": "ready", "provider": "alternate", "authType": "api_key"})
+		os.Exit(0)
+	}
+	in := json.NewDecoder(os.Stdin)
+	provider, model := "unknown", "unknown"
+	var settings []byte
+	lock := filepath.Join(home, "settings.json.lock")
+	if os.Mkdir(lock, 0700) == nil {
+		settings, _ = os.ReadFile(filepath.Join(home, "settings.json"))
+		_ = os.Remove(lock)
+	}
+	models, _ := os.ReadFile(filepath.Join(home, "models.json"))
+	if len(settings) > 0 && strings.Contains(string(models), `"alternate"`) {
+		if strings.Contains(string(settings), `"enabledModels"`) || string(settings) == `{}` ||
+			strings.Contains(strings.Join(args, " "), "--provider alternate --model group/local-one") {
+			provider, model = "alternate", "group/local-one"
+		}
+	}
+	for {
+		var frame struct{ ID, Type string }
+		if in.Decode(&frame) != nil {
+			break
+		}
+		if os.Getenv("AW_PI_PROBE_ABRUPT") == "1" {
+			if err := os.WriteFile(filepath.Join(os.Getenv("TMPDIR"), "probe-ready"), nil, 0600); err != nil {
+				os.Exit(24)
+			}
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			os.Exit(0)
+		}
+		state := map[string]any{"sessionId": "session", "model": map[string]string{"provider": provider, "id": model}}
+		if frame.Type == "get_entries" {
+			state = map[string]any{"entries": []any{}}
+		}
+		emit(map[string]any{"id": frame.ID, "type": "response", "command": frame.Type, "success": true, "data": state})
+	}
+	os.Exit(0)
 }

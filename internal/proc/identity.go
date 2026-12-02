@@ -46,14 +46,29 @@ func packageOwns(tool, pkg string) bool {
 }
 
 type toolIdentity struct {
-	real    string
-	info    os.FileInfo
-	version string
+	real, manifest, shimTarget string
+	info                       os.FileInfo
+	version                    string
 }
 
 func BinsOwn(name, path string) bool {
 	_, ok := inspectTool(name, host.resolveWrapper(name, path))
 	return ok
+}
+
+func ExecutableMetadata(name, path string) (string, []string) {
+	id, owned := inspectTool(name, host.resolveWrapper(name, path))
+	if !owned {
+		return "", nil
+	}
+	files := []string{id.real}
+	if id.manifest != "" {
+		files = append(files, id.manifest)
+	}
+	if id.shimTarget != "" {
+		files = append(files, id.shimTarget)
+	}
+	return id.version, files
 }
 
 func inspectTool(name, path string) (toolIdentity, bool) {
@@ -71,7 +86,7 @@ func inspectTool(name, path string) (toolIdentity, bool) {
 	id := toolIdentity{real: real, info: info}
 	if root, pkg := npmPackage(real); root != "" {
 		version, owns := ownedPackageVersion(name, real, root, pkg)
-		id.version = version
+		id.version, id.manifest = version, filepath.Join(root, "package.json")
 		return id, owns
 	}
 	if id.version = versionFromLayout(name, real); id.version != "" {
@@ -83,6 +98,7 @@ func inspectTool(name, path string) (toolIdentity, bool) {
 	}
 	source := readSmall(real, wrapperMax)
 	if target := npmShimTarget(real, source); target != "" {
+		id.shimTarget = target
 		target, err = filepath.EvalSymlinks(target)
 		if err != nil {
 			return toolIdentity{}, false
@@ -92,7 +108,7 @@ func inspectTool(name, path string) (toolIdentity, bool) {
 		}
 		root, pkg := npmPackage(target)
 		version, owns := ownedPackageVersion(name, target, root, pkg)
-		id.version = version
+		id.version, id.manifest = version, filepath.Join(root, "package.json")
 		return id, owns
 	}
 	return id, !foreignLauncher(name, source) && (name != "copilot" || !editorLauncher(real))

@@ -314,6 +314,9 @@ func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
 	if err := os.WriteFile(auth, []byte("scratch authentication file"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "settings.json"), []byte(`{"defaultProvider":"openai-codex","defaultModel":"fixture"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	before, err := os.Stat(auth)
 	if err != nil {
 		t.Fatal(err)
@@ -507,6 +510,11 @@ func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
 				}
 			})
 			ctx := context.Background()
+			if mode == "warm" {
+				if status, err := p.ProbeProvider(ctx, "codex"); err != nil || status.Account != domain.AccountLoggedIn {
+					t.Fatalf("initial probe: %+v, %v", status, err)
+				}
+			}
 			req := domain.RunRequest{ProviderID: "codex", SessionID: "warm-session", CWD: t.TempDir(), Prompt: "only new input",
 				MCPURL: srv.URL + "/api/v1/member-tools/mcp", MCPToken: "first-claim", ClaimToken: "first-claim"}
 			r, err := p.Run(ctx, req, nil)
@@ -516,6 +524,11 @@ func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
 			first := r.Process
 			if state, err := p.Inspect(ctx, first); err != nil || state != domain.ProcessMatching {
 				t.Fatalf("expected idle process: %s %v", state, err)
+			}
+			if mode == "warm" {
+				if status, err := p.ProbeProvider(ctx, "codex"); err != nil || status.Account != domain.AccountLoggedIn {
+					t.Fatalf("probe before warm continuation: %+v, %v", status, err)
+				}
 			}
 			req.NativeSessionID = r.NativeSessionID
 			req.MCPToken, req.ClaimToken = "second-claim", "second-claim"

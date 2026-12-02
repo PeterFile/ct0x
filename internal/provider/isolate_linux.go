@@ -69,7 +69,11 @@ func restrictWrites(roots []string) error {
 	return nil
 }
 
-func preparePiHome(dir, source string, probe bool) (string, string, func(), error) {
+func piProbeIsolatedCommand(path string, args []string, dir string) *exec.Cmd {
+	return isolatedCommand(path, args, []string{dir}, nil)
+}
+
+func preparePiHome(dir, source string) (string, string, func(), error) {
 	target, err := filepath.EvalSymlinks(filepath.Join(source, "auth.json"))
 	if err != nil && !os.IsNotExist(err) {
 		return "", "", nil, err
@@ -80,13 +84,7 @@ func preparePiHome(dir, source string, probe bool) (string, string, func(), erro
 	}
 	cleanup := func() { os.RemoveAll(home) }
 	if target != "" {
-		link := filepath.Join(home, "auth.json")
-		if probe {
-			err = os.Symlink(target, link)
-		} else {
-			err = os.WriteFile(link, nil, 0400)
-		}
-		if err != nil {
+		if err := os.WriteFile(filepath.Join(home, "auth.json"), nil, 0400); err != nil {
 			cleanup()
 			return "", "", nil, err
 		}
@@ -94,9 +92,9 @@ func preparePiHome(dir, source string, probe bool) (string, string, func(), erro
 	return home, target, cleanup, nil
 }
 
-func piIsolatedCommand(path string, args, writable, protected []string, home, authTarget string, probe bool) *exec.Cmd {
+func piIsolatedCommand(path string, args, writable, protected []string, home, authTarget string) *exec.Cmd {
 	cmd := isolatedCommand(path, args, writable, protected)
-	if authTarget == "" || probe {
+	if authTarget == "" {
 		return cmd
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{

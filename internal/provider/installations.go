@@ -161,7 +161,7 @@ func (p *Provider) candidates(ctx context.Context, id string, paths []string, na
 		}
 		version := proc.Version(ctx, id, path, proc.MetadataOnly)
 		if version == "" && native {
-			if binding := p.executableBinding(id, real); !binding.fromMetadata {
+			if binding := p.executableBinding(id, real); binding != nil && !binding.fromMetadata {
 				version = binding.version()
 			}
 		}
