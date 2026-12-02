@@ -5,15 +5,32 @@ import (
 	"strings"
 )
 
-const writeAction = `(?:(?:修改|(?:把结果 *)?写入|替换)(?:工作区)?文件|更新工作区|修改代码|改代码|改仓库|实现代码|git worktree)`
-const writeRequester = `(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *`
+const (
+	workspaceWriteAction = `(?:更新工作区|修改代码|改代码|改仓库|实现代码|git worktree)`
+	writeAction          = `(?:(?:修改|(?:把结果 *)?写入|替换)(?:工作区)?文件|` + workspaceWriteAction + `)`
+	writeRequester       = `(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *`
+	writeDenial          = `(?:不要|别|不用|无需|禁止|严禁|不得|不许|不能|不允许|不|勿|切勿) *`
+	fileQuantifier       = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部)的?) *`
+	workspaceFile        = `(?:工作区 *)?文件`
+	fileObject           = `(?:` + fileQuantifier + `)?` + workspaceFile
+	fileEdit             = `(?:修改|改动|更改|改写|改|编辑|替换)`
+	fileChange           = `(?:` + fileEdit + `|(?:把结果 *)?写入|写)`
+	reportVerb           = `(?:说(?:过|了)?|称|提到|写道)`
+)
 
 var (
 	writeDirective = regexp.MustCompile(`(?i)^((?:(?:目标|计划)[：:] *)?(?:` + writeRequester + `)?)(?:(?:现在|马上|先) *)?` + writeAction)
-	writeHold      = regexp.MustCompile(`(?i)^(?:(?:先|暂时|本次|本轮|必须) *|` + writeRequester + `)*` +
-		`(?:(?:不要|别|不用|无需|禁止|严禁|不得|不许|不能|不允许|不) *(?:` + writeAction + `|写入(?:目录|工作区)?$)|(?:保持|仅限)只读)`)
-	writeComplement = regexp.MustCompile(`^(?:的是|的人|的原因|这件事|一事|是|[以之]?[前后]|时|了|过|已|曾)`)
-	reportedSpeech  = regexp.MustCompile(`(?:说(?:过|了)?|称|提到|写道)[：:]?$`)
+	writeHold      = regexp.MustCompile(`(?i)^(?:(?:先|暂时|这次|本次|本轮|必须) *|` + writeRequester + `)*(?:` +
+		writeDenial + `(?:(?:在工作区 *)?` + fileChange + ` *` + fileObject +
+		`|对 *` + fileObject + ` *(?:进行|作)? *` + fileEdit +
+		`|写入(?:目录|工作区)?|` + workspaceWriteAction + `)` +
+		`|` + fileQuantifier + workspaceFile + ` *(?:都|也|一律)? *` + writeDenial + fileChange +
+		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
+		`|(?:只(?:能)?|仅(?:限|可|能)?) *(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
+		`)(?: *吧)? *[.!！]?$`)
+	writeComplement    = regexp.MustCompile(`^(?:的是|的人|的原因|这件事|一事|是|[以之]?[前后]|时|了|过|已|曾)`)
+	reportedSpeech     = regexp.MustCompile(reportVerb + `[：:]?$`)
+	reportedConstraint = regexp.MustCompile(reportVerb + `(?: *[：:]|$)`)
 )
 
 type writeIntent int
@@ -42,18 +59,29 @@ func WorkspaceWriteProhibited(text string) bool {
 
 func workspaceWriteIntent(text string) writeIntent {
 	intent := writeUnspecified
-	for _, statement := range intentStatement.FindAllString(unquoted(text), -1) {
+	for _, statement := range intentStatement.FindAllString(textOutsideQuotes(text, true), -1) {
 		statement = strings.TrimSpace(statement)
-		if strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?") {
-			continue
+		question := strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?")
+		if question {
+			lineBreak := strings.LastIndexByte(statement, '\n')
+			if lineBreak < 0 {
+				continue
+			}
+			statement = statement[:lineBreak]
 		}
 		clauses := strings.FieldsFunc(statement, func(r rune) bool { return r == '，' || r == ',' || r == '\n' })
 		previousDirective := false
+		reporting := false
 		for i, clause := range clauses {
 			clause = strings.TrimSpace(clause)
 			body, _ := constraintBody(clause)
-			if writeHold.MatchString(body) {
+			body = strings.TrimSpace(body)
+			reporting = reporting || reportedConstraint.MatchString(body)
+			if !reporting && writeHold.MatchString(body) {
 				return writeProhibited
+			}
+			if question {
+				continue
 			}
 			currentDirective := workRequest(clause)
 			match := writeDirective.FindStringSubmatchIndex(clause)

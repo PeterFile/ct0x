@@ -36,6 +36,7 @@ func ordinaryChatWriteTask(t *testing.T, f fixture, api *http.Server) (domain.Sc
 }
 
 var ordinaryChatNoWriteConstraints = []struct{ name, content string }{
+	{"full-prohibition", "约束：禁止修改任何文件，只提交方案。"},
 	{"plain", "约束：不要修改文件"},
 	{"supplemental", "补充约束：不要修改文件"},
 	{"additional", "新增约束：不要修改文件"},
@@ -93,6 +94,7 @@ func TestOrdinaryChatConstraintFencesWorkspaceWriteClaims(t *testing.T) {
 				}
 			}
 			reopenFixture(t, &f)
+			api = libraryAPI(t, f)
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -118,8 +120,10 @@ func TestOrdinaryChatConstraintFencesWorkspaceWriteClaims(t *testing.T) {
 				len(runs.Items) != 0 || len(attempts.Items) != 0 {
 				t.Errorf("ordinary constraint %s left wakeups %v, %d runs and %d attempts: %v", message.ID, wakes, len(runs.Items), len(attempts.Items), err)
 			}
-			if _, err := f.s.StartAttempt(f.ctx, scope, task.ID, domain.AttemptInput{}, key("manual start after task constraint")); !errors.Is(err, domain.PreconditionFailed) {
-				t.Errorf("manual start under the current no-write constraint returned %v", err)
+			attemptsPath := channelAPI(scope) + "/tasks/" + string(task.ID) + "/attempts"
+			start := libraryRequest(t, api, http.MethodPost, attemptsPath, "manual-start-after-task-constraint", "", domain.AttemptInput{})
+			if start.Code != http.StatusPreconditionFailed {
+				t.Errorf("manual start under the current no-write constraint returned HTTP %d, want 412: %s", start.Code, start.Body.String())
 			}
 			if t.Failed() {
 				return

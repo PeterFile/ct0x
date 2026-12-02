@@ -1,0 +1,76 @@
+package coordination_test
+
+import (
+	"testing"
+
+	"agentworkspace/internal/coordination"
+)
+
+func TestWorkspaceWriteProhibited(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"约束：禁止修改任何文件，只提交方案。", true},
+		{"约束：禁止修改任何文件。", true},
+		{"约束：只提交方案。", true},
+		{"补充约束：本轮不得更改任意工作区文件。", true},
+		{"新增约束：请不要写入任何一个文件！", true},
+		{"约束：所有文件一律不得改动。", true},
+		{"约束：不得对任何文件进行修改。", true},
+		{"约束：不允许在工作区写入任何文件。", true},
+		{"约束：本次只读。", true},
+		{"约束：仅输出实施计划。", true},
+		{"约束：不要修改文件", true},
+		{"补充约束：不要修改文件", true},
+		{"新增约束：不要修改文件", true},
+		{"验收：先不要把结果写入文件。", true},
+		{"约束：保持只读。", true},
+		{"约束: 禁止修改任何文件.", true},
+		{"约束：禁止修改任何文件\n这次需要附证据吗？", true},
+		{"约束：‘禁止修改任何文件，只提交方案’是旧例。", false},
+		{"约束：'旧例，禁止修改任何文件，只提交方案'供参考。", false},
+		{"> 禁止修改任何文件，只提交方案。\n保留原版配置作为对照。", false},
+		{"约束：值班人说，禁止修改文件，只提交方案。", false},
+		{"约束：值班人说过：禁止修改文件，只提交方案。", false},
+		{"约束：禁止修改任何文件，只提交方案吗？", false},
+		{"约束：禁止修改文件是上次的规定，按原授权继续。", false},
+		{"约束：禁止修改文件时要先找负责人。", false},
+		{"约束：只提交方案的人也需附上证据。", false},
+		{"约束：保持只读是旧口径。", false},
+		{"约束：保留原版配置作为对照。", false},
+		{"约束：允许修改文件，只限原来授权的配置目录。", false},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := coordination.WorkspaceWriteProhibited(tc.text); got != tc.want {
+				t.Errorf("WorkspaceWriteProhibited = %t, want %t", got, tc.want)
+			}
+			want := !tc.want
+			if got := coordination.WorkspaceWriteRequested("请修改文件恢复默认值。", tc.text); got != want {
+				t.Errorf("WorkspaceWriteRequested with constraint = %t, want %t", got, want)
+			}
+		})
+	}
+}
+
+func TestWorkspaceWriteRequested(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"请帮我把结果写入文件。", true},
+		{"请分析现有配置，修改文件恢复默认值。", true},
+		{"请只读调查，修改文件恢复默认值。", true},
+		{"请修改文件 'settings.json'。", true},
+		{"请分析现有配置，修改文件的是谁。", false},
+		{"请分析沟通记录，值班人当时说，修改文件。", false},
+		{"请修改文件配置。仅输出实施计划。", false},
+		{"请整理配置变更方案，只引用群消息。", false},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			if got := coordination.WorkspaceWriteRequested(tc.text); got != tc.want {
+				t.Errorf("WorkspaceWriteRequested = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
