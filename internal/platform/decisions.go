@@ -70,6 +70,28 @@ func withdrawStaleDecisions(tx domain.Transaction, events *[]domain.Event) error
 	return nil
 }
 
+func withdrawCorrectedAuthorizations(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, source domain.ID, at time.Time) error {
+	decisions, err := tx.OpenAuthorizationsForSource(scope, source)
+	if err != nil {
+		return err
+	}
+	for _, decision := range decisions {
+		err := authoritySourceCurrent(tx, decision.Scope, decision.SourceMessageID)
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, domain.PreconditionFailed) {
+			return err
+		}
+		decision.Status, decision.WithdrawnAt = domain.DecisionWithdrawn, &at
+		if err := tx.SaveDecision(decision); err != nil {
+			return err
+		}
+		emit(events, domain.EventDecision, decision.Scope, decision.ID)
+	}
+	return nil
+}
+
 func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.AnswerInput, m domain.Mutation) (domain.Decision, error) {
 	return mutate(ctx, s, "answer_decision", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Decision, error) {
 		d, err := tx.Decision(id)

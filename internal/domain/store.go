@@ -222,6 +222,7 @@ type Transaction interface {
 	WithdrawStalePolicyDecisions(Scope, time.Time) error
 	WithdrawStaleTaskDecisions(Scope, ID, time.Time) (bool, error)
 	WithdrawStaleMemberDecisions(Scope, ID, time.Time) (bool, error)
+	OpenAuthorizationsForSource(Scope, ID) ([]Decision, error)
 	MatchingPendingDecision(Decision) (Decision, error)
 	InsertGrant(WorkspaceGrant) error
 	RevokeGrant(Scope, ID, time.Time) error

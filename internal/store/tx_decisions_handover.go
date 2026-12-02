@@ -42,10 +42,25 @@ const decisionOwnerCurrent = `d.owner_member_id IS NULL OR d.kind='handover' OR 
 	OR EXISTS(SELECT 1 FROM channel_members m WHERE m.id=d.owner_member_id AND m.project_id=d.project_id
 		AND m.channel_id=d.channel_id AND m.status='active' AND (m.thread_id IS NULL OR m.thread_id=d.thread_id))`
 
+const decisionSource = `SELECT 1 FROM messages source
+	WHERE source.id=d.source_message_id AND source.project_id=d.project_id AND source.channel_id=d.channel_id`
+
+const authorityQuoteID = `CASE WHEN source.source_kind='` + string(domain.SourcePolicy) + `' THEN source.reply_to_message_id END`
+
+const decisionSourceCurrent = `COALESCE(d.question_json->>'action','')<>'authorize_work' OR NOT EXISTS(` + decisionSource + `
+	AND EXISTS(SELECT 1 FROM messages m WHERE m.project_id=source.project_id AND m.channel_id=source.channel_id
+		AND m.id IN (source.id,` + authorityQuoteID + `) AND ` + effectiveThread + `<>d.thread_id))`
+
 func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
 	query, args := decisionScope(decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
-		AND `+decisionPolicyCurrent+` AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`)`, s)
+		AND `+decisionPolicyCurrent+` AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`) AND (`+decisionSourceCurrent+`)`, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
+}
+
+func (r repository) OpenAuthorizationsForSource(s domain.Scope, id domain.ID) ([]domain.Decision, error) {
+	return readList(r, scanDecision, decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
+		AND d.project_id=? AND d.channel_id=? AND d.thread_id=? AND d.question_json->>'action'='authorize_work'
+		AND EXISTS(`+decisionSource+` AND ? IN (source.id,`+authorityQuoteID+`))`, s.ProjectID, s.ChannelID, s.ThreadID, id)
 }
 
 func (r repository) DecisionReceipts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
@@ -88,14 +103,18 @@ func (r repository) withdrawDecisions(query string, args ...any) (bool, error) {
 }
 
 func (r repository) MatchingPendingDecision(d domain.Decision) (domain.Decision, error) {
+	sharedGap := d.Kind == domain.GeneralDecision && d.Relay == "origin_thread" && d.TaskID == "" &&
+		d.Question.Action == "" && d.OwnerMemberID != "" && d.AuthorTurnID != ""
 	return readOne(r, scanDecision, decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
 		AND d.project_id=? AND d.channel_id=? AND d.thread_id=? AND d.kind=? AND d.relay=?
 		AND d.task_id IS ? AND d.task_revision IS ? AND d.assignment_id IS ? AND d.mandate_id IS ?
-		AND d.authority_generation IS ? AND d.owner_member_id IS ?
+		AND d.authority_generation IS ?
+		AND (d.owner_member_id IS ? OR (? AND d.owner_member_id IS NOT NULL AND d.author_turn_id IS NOT NULL
+			AND (`+decisionOwnerCurrent+`) AND d.question_json=?))
 		AND d.question_json->>'text'=? AND COALESCE(d.question_json->>'policy_revision',0)=?
 		ORDER BY d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.ThreadID, d.Kind, d.Relay,
 		nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID), nullZero(d.MandateID),
-		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), d.Question.Text, d.Question.PolicyRevision)
+		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), sharedGap, asJSON(d.Question), d.Question.Text, d.Question.PolicyRevision)
 }
 
 func (r repository) Decision(id domain.ID) (domain.Decision, error) {

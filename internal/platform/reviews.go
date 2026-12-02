@@ -141,32 +141,7 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 
 func (s *Service) Review(ctx context.Context, scope domain.Scope, id domain.ID, in domain.ReviewInput, m domain.Mutation) (domain.Review, error) {
 	return mutate(ctx, s, "review:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Review, error) {
-		out, err := review(tx, events, scope, id, in)
-		if err != nil {
-			return out, err
-		}
-		for q := (domain.PageQuery{Limit: 100}); ; {
-			page, err := tx.PendingDecisions(scope, q)
-			if err != nil {
-				return out, err
-			}
-			for _, d := range page.Items {
-				if d.TaskID != id || d.Question.Action != domain.ReviewSubmission || d.Question.SubmissionID != in.SubmissionID {
-					continue
-				}
-				at := now()
-				d.Status, d.WithdrawnAt = domain.DecisionWithdrawn, &at
-				if err := tx.SaveDecision(d); err != nil {
-					return out, err
-				}
-				emit(events, domain.EventDecision, d.Scope, d.ID)
-			}
-			if page.NextCursor == "" {
-				break
-			}
-			q.Before = page.NextCursor
-		}
-		return out, nil
+		return review(tx, events, scope, id, in)
 	})
 }
 

@@ -107,6 +107,7 @@ function PolicyForm({ policy, context, path, write, topic, profiles, profilesErr
       max_invite_hops: Number(value(data, "max_invite_hops")),
       max_members: Number(value(data, "max_members")),
       discussion_budget: Number(value(data, "discussion_budget")),
+      investigation: policy.investigation,
     };
     return write.send<Policy>(path, "PUT", body, result => `已保存策略版本 ${result.revision}。`);
   }

@@ -33,6 +33,9 @@ func (s *Service) CorrectThread(ctx context.Context, scope domain.Scope, in doma
 			return domain.ThreadCorrection{}, err
 		}
 		c, err := tx.InsertCorrection(domain.ThreadCorrection{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, ThreadCorrectionInput: in, CreatedAt: command.CreatedAt}, command.ID)
+		if err != nil {
+			return c, err
+		}
 		affected := []domain.ID{destination.ThreadID}
 		if target.EffectiveThreadID != destination.ThreadID {
 			affected = append(affected, target.EffectiveThreadID)
@@ -63,8 +66,11 @@ func (s *Service) CorrectThread(ctx context.Context, scope domain.Scope, in doma
 			previous := destination
 			previous.ThreadID = target.EffectiveThreadID
 			emit(events, domain.EventThread, previous, target.ID)
+			if err := withdrawCorrectedAuthorizations(tx, events, previous, target.ID, c.CreatedAt); err != nil {
+				return c, err
+			}
 		}
-		return c, err
+		return c, nil
 	})
 }
 

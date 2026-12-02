@@ -45,6 +45,29 @@ describe("运维面板出站请求", () => {
     });
   });
 
+  it("只调整成员上限时完整保留服务端的调查规则", async () => {
+    const endpoint = channel + "/policy";
+    const draft = {
+      tier: "read_only_collab", enabled: true, allow_preparation: true, allow_auto_text: false,
+      allow_workspace_changes: false, allow_zero_member_preset: true, allow_zero_member_create: false,
+      max_admissions: 2, max_invite_hops: 1, max_members: 10, discussion_budget: 20,
+      investigation: { keywords: ["只有表头", "导出异常"], member_id: member.id, read_grant_ids: ["grant-a", "grant-b"] },
+    };
+    const request = stub({
+      ["GET " + endpoint]: { ...draft, id: "channel-policy", revision: 4 },
+      "GET /api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel": empty,
+      ["PUT " + endpoint]: { ...draft, max_members: 12, revision: 5 },
+    });
+    render(<OperationsPanel section="policy" scope={{ ...scope, thread_id: undefined }} revision={0} members={[member]} request={request as ApiRequest} />);
+    fireEvent.click(await screen.findByText("默认配置与容量"));
+    fireEvent.change(screen.getByLabelText("成员数上限"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存频道策略" }));
+    expect(await screen.findByText("已保存策略版本 5。")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(endpoint, {
+      method: "PUT", body: { ...draft, max_members: 12, allowed_worker_ids: [] },
+    });
+  });
+
   it("向所选成员添加一项目录授权，保留既有目录", async () => {
     const path = channel + "/workspace-grants";
     const existing = { id: "grant-one", member_id: member.id, root: "/existing", scope: "read_only", status: "active" };
