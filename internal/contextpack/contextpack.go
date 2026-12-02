@@ -40,6 +40,7 @@ type Input struct {
 	SummaryEvidence  []domain.Message
 	Summary          *Summary
 	Experience       []domain.ProjectExperience
+	ArtifactReads    []domain.ArtifactReadReference
 	AfterSequence    int64
 	MaxBytes         int
 }
@@ -56,8 +57,9 @@ func (e *BudgetError) Error() string {
 }
 
 type threadState struct {
-	Facts      []domain.ThreadFact        `json:"facts"`
-	Experience []domain.ProjectExperience `json:"experience,omitempty"`
+	Facts         []domain.ThreadFact            `json:"facts"`
+	Experience    []domain.ProjectExperience     `json:"experience,omitempty"`
+	ArtifactReads []domain.ArtifactReadReference `json:"artifact_reads,omitempty"`
 }
 
 type packet struct {
@@ -91,7 +93,7 @@ func Build(in Input) ([]byte, error) {
 			}
 		}
 		p.Responsibility, p.Permissions = in.Responsibility, &permissions
-		p.ThreadState = &threadState{Facts: []domain.ThreadFact{}}
+		p.ThreadState = &threadState{Facts: []domain.ThreadFact{}, ArtifactReads: in.ArtifactReads}
 		for _, f := range in.ThreadState {
 			if f.Scope != in.Scope || (f.TaskID != "" && (f.TaskID != in.TaskID || f.TaskRevision != in.TaskRevision)) {
 				continue

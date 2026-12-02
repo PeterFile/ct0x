@@ -45,6 +45,21 @@ func (r repository) ArtifactGrant(s domain.Scope, id domain.ID, ref domain.Artif
 		s.ProjectID, s.ChannelID, s.ThreadID, id, ref.ArtifactID, ref.VersionID)
 }
 
+func (r repository) ArtifactReadReferences(s domain.Scope, member domain.ID, refs []domain.ArtifactRef) ([]domain.ArtifactReadReference, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	return readList(r, func(row scanner) (ref domain.ArtifactReadReference, err error) {
+		err = row.Scan(&ref.ArtifactID, &ref.VersionID, &ref.ReadGrantID)
+		return
+	}, `SELECT g.artifact_id,g.version_id,MIN(g.id) FROM artifact_read_grants g
+		JOIN json_each(?) ref ON g.artifact_id=ref.value->>'artifact_id' AND g.version_id=ref.value->>'version_id'
+		WHERE g.project_id=? AND g.channel_id=? AND g.thread_id=? AND g.recipient_member_id=?
+		AND g.status='active' AND g.delivery_id IS NULL AND g.message_id IS NULL
+		GROUP BY g.artifact_id,g.version_id ORDER BY g.artifact_id,g.version_id`,
+		jsonArray(refs), s.ProjectID, s.ChannelID, s.ThreadID, member)
+}
+
 func (r repository) InsertArtifactGrant(g domain.ArtifactReadGrant) error {
 	return r.exec(`INSERT INTO artifact_read_grants(id,project_id,channel_id,thread_id,recipient_member_id,artifact_id,version_id,created_at)
 		VALUES(?,?,?,?,?,?,?,?)`, g.ID, g.ProjectID, g.ChannelID, g.ThreadID, g.RecipientMemberID, g.ArtifactID, g.VersionID, stamp(g.CreatedAt))

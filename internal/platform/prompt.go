@@ -75,10 +75,21 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
+		var artifactRefs []domain.ArtifactRef
 		for _, e := range experiences.Items {
 			if e.ThreadID == scope.ThreadID || (input.TaskID != "" && e.TaskID == input.TaskID) {
 				input.Experience = append(input.Experience, e)
+				if e.Artifact != nil {
+					artifactRefs = append(artifactRefs, *e.Artifact)
+				}
+				if e.Retirement != nil && e.Retirement.Artifact != nil {
+					artifactRefs = append(artifactRefs, *e.Retirement.Artifact)
+				}
 			}
+		}
+		input.ArtifactReads, err = tx.ArtifactReadReferences(scope, job.member.ID, artifactRefs)
+		if err != nil {
+			return err
 		}
 		var skillIDs []domain.ID
 		if len(job.member.Skills) != 0 {
@@ -126,7 +137,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			Skills        []domain.ID
 			Model         string
 			ThinkingLevel string
-		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.ThreadState, input.Experience, skillIDs, req.Model, req.ThinkingLevel})
+			ArtifactReads []domain.ArtifactReadReference `json:"ArtifactReads,omitempty"`
+		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.ThreadState, input.Experience, skillIDs, req.Model, req.ThinkingLevel, input.ArtifactReads})
 		if err != nil {
 			return err
 		}

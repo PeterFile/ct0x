@@ -90,6 +90,11 @@ type ResourceClaim struct {
 	CreatedAt time.Time
 }
 
+type ArtifactReadReference struct {
+	ArtifactRef
+	ReadGrantID ID `json:"read_grant_id"`
+}
+
 type IdempotencyRecord struct {
 	Operation     string
 	ActorID       ID
@@ -132,6 +137,7 @@ type Reader interface {
 	Grants(Scope, PageQuery) (Page[WorkspaceGrant], error)
 	Grant(Scope, ID) (WorkspaceGrant, error)
 	ArtifactGrant(Scope, ID, ArtifactRef) (ArtifactReadGrant, error)
+	ArtifactReadReferences(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	Threads(Scope, PageQuery) (Page[Thread], error)
 	Thread(Scope, ID) (Thread, error)
 	ThreadByKey(Scope, string) (Thread, error)
