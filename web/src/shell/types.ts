@@ -1,29 +1,18 @@
-import type { ComponentPropsWithRef, ReactNode, Ref } from "react";
+import type { ReactNode } from "react";
 
-export type ShellContext = "members" | "tasks" | "history";
-
-export type ShellPage = {
-  id: string;
-  label: string;
-  content: ReactNode;
-  reminder?: string;
-};
+export type ShellNavigation = { id: string; label: string; reminder?: string };
 
 export interface AppShellProps {
-  slots: {
-    skip: ReactNode;
-    groups: ReactNode;
-    chat: ReactNode;
-    context: ReactNode;
-  };
-  groupsProps: ComponentPropsWithRef<"aside">;
+  projects: ReactNode;
+  chat: ReactNode;
+  context: ReactNode;
+  page: ReactNode;
   pane: "list" | "chat";
-  context: ShellContext | null;
-  globalPages: readonly ShellPage[];
-  globalPage: string | null;
-  onGlobalPage: (id: string) => void;
+  contextId?: string;
+  pageId?: string;
+  navigation: readonly ShellNavigation[];
+  journal?: ReactNode;
+  onNavigate: (id: string) => void;
   onList: () => void;
   onChat: () => void;
-  onContext: (context: ShellContext) => void;
-  contextTriggers: Record<ShellContext, Ref<HTMLButtonElement>>;
 }
