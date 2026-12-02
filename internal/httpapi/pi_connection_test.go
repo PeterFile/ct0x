@@ -30,6 +30,15 @@ const (
 )
 
 func TestRESTPiManualConnectionDispatchesWithOriginalAuth(t *testing.T) {
+	testRESTPiManualConnection(t, false)
+}
+
+func TestRESTRegistryPiManualConnection(t *testing.T) {
+	testRESTPiManualConnection(t, true)
+}
+
+func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
+	t.Helper()
 	type modelChoice struct {
 		Provider string `json:"provider"`
 		Model    string `json:"model"`
@@ -69,14 +78,25 @@ func TestRESTPiManualConnectionDispatchesWithOriginalAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	mcpURL := "http://" + DefaultAddress + domain.MemberMCPPath
-	open := func() (*http.Server, *provider.Provider, func()) {
+	open := func() (*http.Server, domain.Provider, func()) {
 		t.Helper()
+		data := filepath.Join(root, "data")
+		native := provider.New(executable, filepath.Join(root, "missing-codex"), filepath.Join(data, "providers"))
+		var adapter interface {
+			domain.Provider
+			Close() error
+		} = native
+		if useRegistry {
+			registry, err := provider.NewRegistry(native)
+			if err != nil {
+				t.Fatal(err)
+			}
+			adapter = registry
+		}
 		db, err := store.Open(filepath.Join(root, "workspace.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		data := filepath.Join(root, "data")
-		adapter := provider.New(executable, filepath.Join(root, "missing-codex"), filepath.Join(data, "providers"))
 		s, err := platform.New(platform.Config{DataDir: data, MCPURL: mcpURL}, db, adapter)
 		if err != nil {
 			db.Close()
@@ -137,14 +157,20 @@ func TestRESTPiManualConnectionDispatchesWithOriginalAuth(t *testing.T) {
 
 	const connectionPath = "/api/v1/providers/pi/connection"
 	wantChoice := modelChoice{Provider: piFixtureVendor, Model: piFixtureModel}
+	assertConnected := func() {
+		t.Helper()
+		status := assertStatus(domain.AccountLoggedIn)
+		if status.PiModel != wantChoice || status.CheckedAt.IsZero() || status.Evidence == "" ||
+			status.Connectivity != domain.ConnectivityUnchecked || status.ConnectivityEvidence != nil {
+			t.Fatalf("Pi connection status = %+v, want probed model %+v with unchecked connectivity", status, wantChoice)
+		}
+	}
 	var saved modelChoice
 	call(http.MethodPost, connectionPath, piFixtureChoice, "connect", 200, &saved)
 	if saved != wantChoice {
 		t.Fatalf("connection response = %+v, want %+v", saved, wantChoice)
 	}
-	if status := assertStatus(domain.AccountLoggedIn); status.PiModel != wantChoice || status.Connectivity != domain.ConnectivityUnchecked || status.ConnectivityEvidence != nil {
-		t.Fatalf("connection reported a model response: %+v", status)
-	}
+	assertConnected()
 	var authAfter unix.Stat_t
 	if err := unix.Stat(authPath, &authAfter); err != nil || authAfter.Ino != authBefore.Ino || authAfter.Dev != authBefore.Dev ||
 		authAfter.Mtim != authBefore.Mtim || authAfter.Ctim != authBefore.Ctim || authAfter.Nlink != authBefore.Nlink {
@@ -182,10 +208,10 @@ func TestRESTPiManualConnectionDispatchesWithOriginalAuth(t *testing.T) {
 	call(http.MethodPost, connectionPath, piFixtureChoice, "connect-again", 200, nil)
 	call(http.MethodPost, "/api/v1/providers/pi/selection", fmt.Sprintf(`{"path":%q,"version":"1.5.2"}`, physical), "pin-pi", 200, nil)
 	call(http.MethodPost, "/api/v1/providers/reprobe", "", "", 200, nil)
-	assertStatus(domain.AccountLoggedIn)
+	assertConnected()
 	closeServer()
-	server, adapter, _ = open()
-	assertStatus(domain.AccountLoggedIn)
+	server, adapter, closeServer = open()
+	assertConnected()
 	blocked.Model = "offline-other/another-model"
 	if receipt, err := adapter.Run(ctx, blocked, nil); receipt.State != domain.RunNotStarted || receipt.AcceptedAt != nil || !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("different runtime vendor was allowed to prompt: %+v, %v", receipt, err)
@@ -229,9 +255,16 @@ awaitRun:
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if status := assertStatus(domain.AccountLoggedIn); status.Connectivity != domain.ConnectivityAvailable ||
+	status := assertStatus(domain.AccountLoggedIn)
+	if status.PiModel != wantChoice || status.Connectivity != domain.ConnectivityAvailable ||
 		status.ConnectivityEvidence == nil || status.ConnectivityEvidence.Outcome != domain.ModelResponse {
 		t.Fatalf("first scheduled run did not record connectivity evidence: %+v", status)
+	}
+	closeServer()
+	server, _, _ = open()
+	if restored := assertStatus(domain.AccountLoggedIn); restored.PiModel != wantChoice || restored.Connectivity != status.Connectivity ||
+		restored.ConnectivityEvidence == nil || *restored.ConnectivityEvidence != *status.ConnectivityEvidence {
+		t.Fatalf("reload lost model selection or connectivity evidence: %+v", restored)
 	}
 	call(http.MethodPost, connectionPath, `{}`, "clear", 200, nil)
 	call(http.MethodPost, connectionPath, piFixtureChoice, "connect", 200, &saved)

@@ -115,6 +115,12 @@ func (r *Registry) UseProviderChoices(choices map[string]domain.ProviderBinary) 
 	}
 }
 
+func (r *Registry) UsePiModel(model domain.PiModel) {
+	if base, ok := r.selection.(interface{ UsePiModel(domain.PiModel) }); ok {
+		base.UsePiModel(model)
+	}
+}
+
 func (r *Registry) ProbeProvider(ctx context.Context, id string) (domain.ProviderStatus, error) {
 	if r.selection == nil {
 		return domain.ProviderStatus{}, domain.Unavailable

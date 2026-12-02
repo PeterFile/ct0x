@@ -158,6 +158,19 @@ func TestRESTRegistryRestoresProviderSelection(t *testing.T) {
 		t.Errorf("ordinary base exposed provider installations: %+v", groups)
 	}
 	selectBinary(server, "codex", fallback, "plain-base", http.StatusServiceUnavailable)
+	w := callHTTP(t, server, http.MethodPost, "/api/v1/providers/pi/connection", piFixtureChoice, http.Header{"Idempotency-Key": {"plain-pi"}})
+	if w.Code != http.StatusOK {
+		t.Fatalf("connect Pi with ordinary base returned %d: %s", w.Code, w.Body)
+	}
+	var statuses []domain.ProviderStatus
+	get(server, "/api/v1/providers", &statuses)
+	wantModel := domain.PiModel{Provider: piFixtureVendor, Model: piFixtureModel}
+	if !slices.ContainsFunc(statuses, func(status domain.ProviderStatus) bool {
+		return status.ID == "pi" && status.PiModel == wantModel && status.CheckedAt.IsZero() &&
+			status.Account == domain.AccountUnknown && status.Connectivity == domain.ConnectivityUnchecked && status.ConnectivityEvidence == nil
+	}) {
+		t.Errorf("ordinary base did not report the saved Pi model as unchecked: %+v", statuses)
+	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("generic descriptor was executed during installation selection: %v", err)
 	}
