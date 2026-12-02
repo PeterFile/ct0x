@@ -146,7 +146,7 @@ describe("运维面板出站请求", () => {
     fireEvent.click(await screen.findByRole("button", { name: "查看版本差异" }));
     await screen.findByText("+新增一行");
     fireEvent.click(screen.getByText("授权读取此版本"));
-    fireEvent.click(screen.getByRole("button", { name: "确认只读分享" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认只读分享" }));
     await screen.findByText("已授权读取版本 v2。");
     expect(request).toHaveBeenCalledWith(share, {
       method: "POST", body: { artifact_id: "artifact", version_id: "v2", thread_id: "thread", recipient_member_id: "worker" },

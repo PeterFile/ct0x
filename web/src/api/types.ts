@@ -7,6 +7,11 @@ export interface Scope {
   thread_id?: ID;
 }
 
+export interface SourceChannel {
+  source_project_id?: ID;
+  source_channel_id?: ID;
+}
+
 export interface Page<T> {
   items: T[];
   next_cursor: string;
@@ -153,7 +158,7 @@ export interface ArtifactRef {
   version_id: ID;
 }
 
-export interface ArtifactReadGrantInput extends ArtifactRef {
+export interface ArtifactReadGrantInput extends ArtifactRef, SourceChannel {
   thread_id: ID;
   recipient_member_id: ID;
 }
@@ -162,7 +167,9 @@ export interface ArtifactReadGrant extends ArtifactReadGrantInput {
   id: ID;
   project_id: ID;
   channel_id: ID;
+  status: "active" | "revoked";
   created_at: Timestamp;
+  revoked_at?: Timestamp;
 }
 
 export interface Thread extends Scope {
@@ -255,10 +262,8 @@ interface DependencyPin extends ArtifactRef {
   task_revision: number;
 }
 
-export interface DependencyInput {
+export interface DependencyInput extends SourceChannel {
   dependency_task_id: ID;
-  source_project_id?: ID;
-  source_channel_id?: ID;
   ready_when: "submitted" | "verified" | "accepted";
   pin?: DependencyPin;
 }
@@ -913,7 +918,9 @@ export type REST = {
   & Record<`GET ${ChannelPath}/workspace-grants`, Paged<WorkspaceGrant>>
   & Record<`POST ${ChannelPath}/workspace-grants` | `PATCH ${ChannelPath}/workspace-grants/{grant}`, Command<GrantInput, WorkspaceGrant>>
   & Record<`DELETE ${ChannelPath}/workspace-grants/{grant}`, Command<null, WorkspaceGrant>>
+  & Record<`GET ${ChannelPath}/artifact-read-grants`, Query<PageQuery & { thread_id?: ID }, Page<ArtifactReadGrant>>>
   & Record<`POST ${ChannelPath}/artifact-read-grants`, Command<ArtifactReadGrantInput, ArtifactReadGrant>>
+  & Record<`DELETE ${ChannelPath}/artifact-read-grants/{grant}`, Command<null, ArtifactReadGrant>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
   & Record<`POST ${ChannelPath}/sessions/{session}/compact`, Command<null, Session>>
   & Record<`GET ${ChannelPath}/tasks`, Query<PageQuery & { thread_id?: ID }, Page<Task>>>

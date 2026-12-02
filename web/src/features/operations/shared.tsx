@@ -161,10 +161,13 @@ export function Field({ label, name, initial, required, multiline, disabled }: {
   }</label>;
 }
 
-export function Select({ label, name, options, initial, placeholder, required }: {
+export function Select({ label, name, options, initial, placeholder, required, selected, onChange }: {
   label: string; name: string; options: ReadonlyArray<readonly [string, string]>; initial?: string; placeholder?: string; required?: boolean;
+  selected?: string; onChange?: (value: string) => void;
 }) {
-  return <label>{label}<select name={name} required={required} defaultValue={initial ?? (placeholder ? "" : undefined)}>
+  return <label>{label}<select name={name} required={required} value={selected}
+    defaultValue={selected === undefined ? initial ?? (placeholder ? "" : undefined) : undefined}
+    onChange={onChange && (event => onChange(event.currentTarget.value))}>
     {placeholder && <option value="">{placeholder}</option>}
     {options.map(([key, title]) => <option key={key} value={key}>{title}</option>)}
   </select></label>;

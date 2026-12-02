@@ -7,6 +7,7 @@ import {
   artifactRef, ArtifactFields, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
   projectPath, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
 import { TaskCollaboration } from "./task-collaboration";
 
 export const runStates = {
@@ -66,19 +67,38 @@ export function Tasks({ context, write }: ViewProps) {
 function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & {
   path: string; tasks: Task[]; onCreated: (id: string) => void;
 }) {
+  const scope = context.scope as Scope;
+  const [selection, setSelection] = useState<ChannelSelection>();
   const [upstream, setUpstream] = useState<Task>();
-  const upstreamOptions = upstream && !tasks.some(task => task.id === upstream.id) ? [upstream, ...tasks] : tasks;
-  const submissions = usePage<Submission>(context, upstream ? path + "/" + id(upstream.id) + "/submissions" : "");
+  const [versionKey, setVersionKey] = useState("");
+  const source = selectedChannelScope(scope, selection);
+  const sourcePath = source ? channelPath(source) + "/tasks" : "";
+  const sourceTasks = usePage<Task>(context, selection ? sourcePath : "");
+  const upstreamTasks = selection ? sourceTasks.data?.items ?? [] : tasks;
+  const upstreamOptions = upstream && !upstreamTasks.some(task => task.id === upstream.id) ? [upstream, ...upstreamTasks] : upstreamTasks;
+  const submissions = usePage<Submission>(context, sourcePath && upstream ? sourcePath + "/" + id(upstream.id) + "/submissions" : "");
   const versions = submissionVersions(submissions.data?.items);
+  const version = versions.find(option => option.key === versionKey);
+  const needsPin = !!(selection || upstream);
+
+  function selectUpstream(task?: Task) {
+    setUpstream(task);
+    setVersionKey("");
+  }
+
+  const upstreamSelect = <Select name="dependency_task" label="上游任务" selected={upstream?.id ?? ""}
+    options={upstreamOptions.map(task => [task.id, task.title])} placeholder={selection ? "选择上游任务" : "无依赖"}
+    onChange={next => selectUpstream(upstreamOptions.find(task => task.id === next))} />;
+
   return <Form onSubmit={async data => {
-    const version = versions.find(option => option.key === value(data, "dependency_version"));
-    if (upstream && !version) return;
+    if (!source || (needsPin && (!upstream || !version))) return;
     const body: TaskInput = {
       title: value(data, "title"), description: optional(data, "description"), acceptance: value(data, "acceptance"),
       kind: value(data, "kind") === "coding" ? "coding" : "general",
-      assignee_member_id: optional(data, "assignee_member_id"), thread_id: context.scope?.thread_id,
+      assignee_member_id: optional(data, "assignee_member_id"), thread_id: scope.thread_id,
       verification_required: data.has("verification"), workspace_write: data.has("workspace_write"),
       dependencies: upstream && version ? [{
+        ...sourceChannelFields(source, scope),
         dependency_task_id: upstream.id,
         ready_when: value(data, "dependency_condition") as DependencyInput["ready_when"],
         pin: version.pin,
@@ -94,18 +114,20 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
     <Select name="assignee_member_id" label="负责成员" options={memberOptions(context.members)} placeholder="未指定" />
     <Check name="verification" label="要求独立验证" />
     <Check name="workspace_write" label="请求工作区写入" />
-    <label>上游任务<select value={upstream?.id ?? ""} onChange={event => setUpstream(upstreamOptions.find(task => task.id === event.target.value))}>
-      <option value="">无依赖</option>
-      {upstreamOptions.map(task => <option key={task.id} value={task.id}>{task.title}</option>)}
-    </select></label>
+    <ChannelScopePicker context={context} mode="source" selection={selection} onChange={next => {
+      setSelection(next);
+      selectUpstream();
+    }} />
+    {selection ? source && <Data {...sourceTasks}>{upstreamSelect}{sourceTasks.controls}</Data> : upstreamSelect}
     {upstream && <Data {...submissions}>
-      {versions.length ? <Select key={upstream.id} name="dependency_version" label="上游成果版本"
+      {versions.length ? <Select name="dependency_version" label="上游成果版本" selected={version?.key ?? ""} onChange={setVersionKey}
         options={versions.map(version => [version.key, version.label])} placeholder="选择要钉选的版本" required /> :
         <p>此页没有可钉选的提交成果。</p>}
       {submissions.controls}
       <Select name="dependency_condition" label="依赖就绪条件" options={dependencyConditions} initial="accepted" />
     </Data>}
-    <Submit busy={write.busy || (!!upstream && versions.length === 0)} label="创建任务" />
+    {selection && version && <p>开工前，请给负责成员授权读取所选成果版本。</p>}
+    <Submit busy={write.busy || (needsPin && !version)} label="创建任务" />
   </Form>;
 }
 

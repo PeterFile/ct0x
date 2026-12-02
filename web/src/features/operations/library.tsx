@@ -1,13 +1,14 @@
 import { Fragment, useState } from "react";
 import type {
   Artifact, ArtifactContent, ArtifactDiff, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion,
-  ExperienceInput, Message, MessageResult, ProjectExperience, PublishInput, RetireExperienceInput,
+  ExperienceInput, Member, Message, MessageResult, ProjectExperience, PublishInput, RetireExperienceInput,
   Review, Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Submission, Task, Thread,
 } from "../../api/types";
 import {
   artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
   projectPath, query, scopedQuery, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -16,22 +17,54 @@ export function Artifacts({ context, write }: ViewProps) {
   const artifacts = usePage<Artifact>(context, path);
   const [selected, setSelected] = useState<string>();
   const artifact = artifacts.data?.items.find(item => item.id === selected);
-  return <div className="ops-split">
-    <section aria-label="成果列表">
-      <Data {...artifacts}>
-        <PickList items={artifacts.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-          render={item => item.name} empty="当前频道没有成果。" />
-        {artifacts.controls}
-      </Data>
-      <button type="button" onClick={() => setSelected(undefined)}>发布新成果</button>
-    </section>
-    <section aria-label={artifact ? "成果详情" : "发布成果"}>
-      <Fragment key={artifact?.id ?? "new"}>
-        {artifact && <ArtifactVersions artifact={artifact} path={path} context={context} write={write} />}
-        <ArtifactPublisher artifact={artifact} path={path} write={write} />
-      </Fragment>
-    </section>
-  </div>;
+  return <>
+    {write.feedback}
+    <ArtifactReadGrants context={context} write={write} />
+    <div className="ops-split">
+      <section aria-label="成果列表">
+        <Data {...artifacts}>
+          <PickList items={artifacts.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
+            render={item => item.name} empty="当前频道没有成果。" />
+          {artifacts.controls}
+        </Data>
+        <button type="button" onClick={() => setSelected(undefined)}>发布新成果</button>
+      </section>
+      <section aria-label={artifact ? "成果详情" : "发布成果"}>
+        <Fragment key={artifact?.id ?? "new"}>
+          {artifact && <ArtifactVersions artifact={artifact} path={path} context={context} write={write} />}
+          <ArtifactPublisher artifact={artifact} path={path} write={write} />
+        </Fragment>
+      </section>
+    </div>
+  </>;
+}
+
+function ArtifactReadGrants({ context, write }: ViewProps) {
+  const [opened, setOpened] = useState(false);
+  const path = channelPath(context.scope as Scope) + "/artifact-read-grants";
+  const grants = usePage<ArtifactReadGrant>(context, opened ? path : "");
+  return <details onToggle={event => {
+    if (event.currentTarget.open) setOpened(true);
+  }}>
+    <summary>本频道的成果读取授权</summary>
+    {opened && <section><Data {...grants}>
+      {grants.data?.items.length ? grants.data.items.map(grant => <article key={grant.id}>
+        <Facts rows={[
+          ["来源项目 ID", grant.source_project_id], ["来源频道 ID", grant.source_channel_id],
+          ["成果 ID", grant.artifact_id], ["固定版本", grant.version_id],
+          ["接收话题", context.threads?.find(thread => thread.id === grant.thread_id)?.title ?? grant.thread_id],
+          ["接收成员", context.members.find(member => member.id === grant.recipient_member_id)?.name ?? grant.recipient_member_id],
+          ["授权状态", grant.status === "active" ? "有效" : "已撤回"],
+          ["授权时间", grant.created_at], ["撤回时间", grant.revoked_at],
+        ]} />
+        {grant.status === "active" && <div className="ops-actions">
+          <button type="button" disabled={write.busy} onClick={() => void write.send<ArtifactReadGrant>(
+            path + "/" + id(grant.id), "DELETE", null, "成果读取授权已撤回。")}>撤回读取授权</button>
+        </div>}
+      </article>) : <p>此页没有显式读取授权。</p>}
+      {grants.controls}
+    </Data></section>}
+  </details>;
 }
 
 function ArtifactPublisher({ artifact, path, write }: { artifact?: Artifact; path: string; write: Write }) {
@@ -53,9 +86,8 @@ function ArtifactPublisher({ artifact, path, write }: { artifact?: Artifact; pat
     <Submit label={artifact ? "发布成果版本" : "发布成果"} busy={write.busy} />
   </Form>;
 
-  if (!artifact) return <details open><summary>发布成果</summary>{write.feedback}{form}</details>;
+  if (!artifact) return <details open><summary>发布成果</summary>{form}</details>;
   return <>
-    {write.feedback}
     <button type="button" aria-expanded={draft?.expanded ?? false} onClick={() => setDraft(current => current
       ? { ...current, expanded: !current.expanded }
       : { base: artifact.current_version_id, expanded: true })}>发布新版本</button>
@@ -68,16 +100,12 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
   const versions = usePage<ArtifactVersion>(context, versionPath);
   const [selected, setSelected] = useState<string>();
   const [comparison, setComparison] = useState<{ target: string; base: string }>();
+  const [sharing, setSharing] = useState(false);
   const version = selected ?? artifact.current_version_id;
   const versionEndpoint = version ? versionPath + "/" + id(version) : undefined;
   const content = useRead<ArtifactContent>(context, versionEndpoint && versionEndpoint + "/content");
   const diff = useRead<ArtifactDiff>(context, versionEndpoint && comparison?.target === version ?
     query(versionEndpoint + "/diff", { against: comparison.base }) : undefined);
-  const members = memberOptions(context.members);
-  const threads = usePage<Thread>(context, channelPath(context.scope as Scope) + "/threads");
-  const activeThread = context.scope?.thread_id;
-  const threadOptions = threads.data?.items.map(thread => [thread.id, thread.title] as const) ?? [];
-  if (activeThread && !threadOptions.some(([key]) => key === activeThread)) threadOptions.push([activeThread, "当前话题"]);
   return <>
     <h3>{artifact.name}</h3>
     <Facts rows={[["成果 ID", artifact.id], ["当前版本", artifact.current_version_id]]} />
@@ -105,24 +133,65 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
     {comparison?.target === version && <Data {...diff}>
       {diff.data && <><h4>版本差异</h4><pre>{diff.data.diff || "两个版本无文本差异。"}</pre></>}
     </Data>}
-    {version && <details><summary>授权读取此版本</summary>
-      {threads.error && <p role="alert">{threads.error}</p>}
-      {threads.controls}
-      <Form key={version} onSubmit={data => {
-        const body: ArtifactReadGrantInput = {
-          artifact_id: artifact.id, version_id: version, thread_id: value(data, "thread_id"),
-          recipient_member_id: value(data, "recipient_member_id"),
-        };
-        if (!body.thread_id || !body.recipient_member_id) return;
-        return write.send<ArtifactReadGrant>(channelPath(context.scope as Scope) + "/artifact-read-grants", "POST", body,
-          result => `已授权读取版本 ${result.version_id}。`);
-      }}>
-        <Select label="分享话题" name="thread_id" options={threadOptions} initial={activeThread} placeholder="选择话题" required />
-        <Select label="接收成员" name="recipient_member_id" options={members} initial={members.length === 1 ? members[0][0] : undefined} placeholder="选择成员" required />
-        <Submit label="确认只读分享" busy={write.busy || !threadOptions.length || !members.length} />
-      </Form>
+    {version && <details onToggle={event => {
+      if (event.currentTarget.open) {
+        setSelected(version);
+        setSharing(true);
+      }
+    }}>
+      <summary>授权读取此版本</summary>
+      {sharing && <ShareArtifactVersion key={version} artifactId={artifact.id} version={version} context={context} write={write} />}
     </details>}
   </>;
+}
+
+function ShareArtifactVersion({ artifactId, version, context, write }: ViewProps & { artifactId: string; version: string }) {
+  const source = context.scope as Scope;
+  const [selection, setSelection] = useState<ChannelSelection>();
+  const [threadChoice, setThreadChoice] = useState<readonly [string, string]>();
+  const [memberChoice, setMemberChoice] = useState<string>();
+  const target = selectedChannelScope(source, selection);
+  const path = target ? channelPath(target) : "";
+  const readThreads = !!path && (!!selection || !context.threads);
+  const threads = usePage<Thread>(context, readThreads ? path + "/threads" : "");
+  const members = usePage<Member>(context, path && selection ? path + "/members" : "");
+  const availableThreads = readThreads ? threads.data?.items : context.threads;
+  const threadID = threadChoice?.[0] ?? (selection ? "" : source.thread_id ?? "");
+  const threadOptions = availableThreads?.map(thread => [thread.id, thread.title] as const) ?? [];
+  if (threadID && !threadOptions.some(([key]) => key === threadID)) threadOptions.push(threadChoice ?? [threadID, "当前话题"]);
+  const targetMembers = selection ? members.data?.items ?? [] : context.members;
+  const memberChoices = selection && !threadID ? [] : memberOptions(targetMembers.filter(member => !member.thread_id || member.thread_id === threadID));
+  const pickedMember = memberChoice ?? (!selection && memberChoices.length === 1 ? memberChoices[0][0] : "");
+  const memberID = memberChoices.some(([key]) => key === pickedMember) ? pickedMember : "";
+
+  return <Form onSubmit={() => {
+    if (!target || !threadID || !memberID) return;
+    const body: ArtifactReadGrantInput = {
+      ...sourceChannelFields(source, target), artifact_id: artifactId, version_id: version,
+      thread_id: threadID, recipient_member_id: memberID,
+    };
+    return write.send<ArtifactReadGrant>(path + "/artifact-read-grants", "POST", body,
+      result => `已授权读取版本 ${result.version_id}。`);
+  }}>
+    <Facts rows={[["授权版本", version]]} />
+    <ChannelScopePicker context={context} mode="target" selection={selection} onChange={next => {
+      setSelection(next);
+      setThreadChoice(undefined);
+      setMemberChoice(undefined);
+    }} />
+    {target && <>
+      <Select label="分享话题" name="thread_id" options={threadOptions} selected={threadID} placeholder="选择话题" required
+        onChange={next => {
+          setThreadChoice(threadOptions.find(([key]) => key === next) ?? ["", ""]);
+          if (threadID || memberChoice !== undefined) setMemberChoice("");
+        }} />
+      {readThreads && <Data {...threads}>{threads.controls}</Data>}
+      <Select label="接收成员" name="recipient_member_id" options={memberChoices} selected={memberID} placeholder="选择成员"
+        onChange={setMemberChoice} required />
+      {selection && <Data {...members}>{members.controls}</Data>}
+    </>}
+    <Submit label="确认只读分享" busy={write.busy || !target || !threadID || !memberID} />
+  </Form>;
 }
 
 const sources = { builtin: "内置", user: "用户安装", native: "CLI 原生", project_draft: "项目草稿" };
