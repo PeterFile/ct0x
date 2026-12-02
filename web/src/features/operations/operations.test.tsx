@@ -60,14 +60,14 @@ describe("运维面板出站请求", () => {
     expect(screen.getByRole("button", { name: /\/existing/ })).toBeVisible();
   });
 
-  it("为编码任务提交基础提交与工作树选项，并且关闭时仅调用关闭处理器", async () => {
+  it("上一轮终态后为编码任务提交新的工作树执行", async () => {
     const tasks = channel + "/tasks";
     const path = tasks + "/task";
-    const task = { id: "task", title: "修复导出", kind: "coding", status: "open", revision: 3, thread_id: "thread" };
+    const task = { id: "task", title: "修复导出", kind: "coding", status: "open", revision: 3, thread_id: "thread", active_attempt_id: "previous" };
     const request = stub({
       ["GET " + tasks]: { ...empty, items: [task] },
       ["GET " + path]: task,
-      ["GET " + path + "/attempts"]: empty,
+      ["GET " + path + "/attempts"]: { ...empty, items: [{ id: "previous", state: "succeeded" }] },
       ["GET " + path + "/work-inputs"]: empty,
       ["GET " + path + "/submissions"]: empty,
       ["GET " + path + "/verifications"]: empty,
@@ -78,8 +78,8 @@ describe("运维面板出站请求", () => {
     render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} onClose={onClose} />);
     fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 进行中" }));
     fireEvent.click(await screen.findByText("执行记录与工作树"));
-    fireEvent.click(screen.getByLabelText("使用 Git 工作树"));
-    fireEvent.change(screen.getByLabelText("基础提交（可选）"), { target: { value: "abcdef" } });
+    fireEvent.click(await screen.findByLabelText("使用 Git 工作树"));
+    fireEvent.change(screen.getByLabelText("基础提交"), { target: { value: "abcdef" } });
     fireEvent.click(screen.getByRole("button", { name: "启动任务执行" }));
     expect(await screen.findByText("执行状态：正在启动。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(path + "/attempts", {
