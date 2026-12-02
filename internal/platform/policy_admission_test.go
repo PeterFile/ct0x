@@ -1,0 +1,320 @@
+package platform_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
+)
+
+func TestAuthorizedWritePolicyAdmissionPinsScopedGrant(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "写入负责人", domain.Permanent)
+	other := f.member(t, "其他成员", domain.Permanent)
+	grant := writeGrant(t, f, worker.ID, "worker grant")
+	_ = writeGrant(t, f, other.ID, "other grant")
+	for _, test := range []struct {
+		name    string
+		enabled bool
+		write   bool
+		tier    domain.PolicyTier
+		admit   bool
+	}{
+		{"disabled", false, true, domain.AuthorizedWrite, false},
+		{"no write opt-in", true, false, domain.AuthorizedWrite, false},
+		{"read-only tier", true, true, domain.ReadOnlyCollab, false},
+		{"enabled write", true, true, domain.AuthorizedWrite, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: test.tier, Enabled: test.enabled,
+				AllowWorkspaceChanges: test.write, AllowedWorkerIDs: []domain.ID{worker.ID}}, key(test.name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := domain.MessageInput{Content: "请修改文件。", RecipientMemberIDs: []domain.ID{worker.ID}}
+			r := f.message(t, in, key("request "+test.name))
+			if r.Task == nil || r.Decision != nil {
+				if test.admit {
+					t.Fatalf("authorized write produced task=%t decision=%t", r.Task != nil, r.Decision != nil)
+				}
+				if r.Task != nil || r.Decision == nil {
+					t.Fatal("out-of-policy write did not produce an authorization preview")
+				}
+				return
+			}
+			if !test.admit {
+				t.Fatal("out-of-policy write started")
+			}
+			retry := f.message(t, in, key("request "+test.name))
+			if retry.Task == nil || retry.Task.ID != r.Task.ID || retry.Message.ID != r.Message.ID {
+				t.Fatal("chat retry did not return the original admission")
+			}
+			work, err := f.s.Task(f.ctx, r.Message.Scope, r.Task.ID)
+			if err != nil || work.Mandate == nil || work.Assignment == nil {
+				t.Fatalf("read admitted task: %v", err)
+			}
+			if !work.WorkspaceWrite || work.Mandate.AuthorityKind != domain.PolicyAuthority || work.Mandate.PolicyRevision != p.Revision ||
+				work.Mandate.OriginMessageID != r.Message.ID || work.Assignment.MemberID != worker.ID ||
+				!slices.Equal(work.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+				t.Fatal("admission did not pin the source, policy revision, assignee, and scoped grant")
+			}
+		})
+	}
+	_ = writeGrant(t, f, worker.ID, "another worker directory")
+	r := f.message(t, domain.MessageInput{Content: "请修改文件。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("ambiguous directory"))
+	if r.Task != nil || r.Decision == nil {
+		t.Fatal("write with multiple eligible directories did not ask for a directory")
+	}
+}
+
+func TestWriteMentionsWithoutADirectiveDoNotRequestWriteAuthority(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "调查负责人", domain.Permanent)
+	_ = writeGrant(t, f, worker.ID, "directory")
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true, AllowPreparation: true,
+		AllowWorkspaceChanges: true, AllowAutoText: true}, key("enable scoped operations")); err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{
+		"请分析这句说明：“修改文件”。",
+		"请调查目录中的样本。不要修改文件。",
+		"请调查是谁修改文件。",
+	} {
+		r := f.message(t, domain.MessageInput{Content: content, RecipientMemberIDs: []domain.ID{worker.ID}}, key(content))
+		if r.Decision != nil && r.Decision.Question.RequestedTask != nil && r.Decision.Question.RequestedTask.WorkspaceWrite {
+			t.Error("quoted, prohibited, or reported write created a write authorization preview")
+		}
+		if r.Task == nil || r.Task.WorkspaceWrite {
+			t.Error("quoted, prohibited, or reported write should admit only non-writing work")
+		}
+	}
+}
+
+func TestReadOnlyCollabAdmitsAndEnforcesReadOnlyAttempt(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "调查负责人", domain.Permanent)
+	grant := writeGrant(t, f, worker.ID, "readable directory")
+	if err := os.WriteFile(filepath.Join(grant.Root, "sample.txt"), []byte("调查样本"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
+		AllowWorkspaceChanges: true}, key("read-only policy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := f.message(t, domain.MessageInput{Content: "请调查目录里的导出样本。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("investigate directory"))
+	if r.Task == nil || r.Decision != nil {
+		t.Fatalf("read-only investigation produced task=%t decision=%t", r.Task != nil, r.Decision != nil)
+	}
+	work, err := f.s.Task(f.ctx, r.Message.Scope, r.Task.ID)
+	if err != nil || work.WorkspaceWrite || work.Mandate == nil || work.Mandate.PolicyRevision != p.Revision ||
+		work.Mandate.AuthorityKind != domain.PolicyAuthority || !slices.Equal(work.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+		t.Fatalf("read-only admission did not pin the scoped grant and policy: %v", err)
+	}
+	result := make(chan error, 1)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		check := func() error {
+			if err := events(domain.ProviderEvent{Process: &process}); err != nil {
+				return err
+			}
+			id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+			if err != nil {
+				return err
+			}
+			value, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolReadArtifact,
+				Input: domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.txt"}})
+			read, ok := value.(domain.ToolReadArtifactResult)
+			if err != nil || !ok || read.Text == nil || *read.Text != "调查样本" {
+				return errors.New("approved investigation could not read its sample")
+			}
+			content := "越权写入"
+			m := key("investigation write")
+			_, err = f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolPublishArtifact, PayloadSHA256: m.PayloadSHA256,
+				Input: domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: m.Key},
+					PublishInput: domain.PublishInput{Name: "调查", Content: &content, WriteGrantID: grant.ID, WritePath: "sample.txt"}}})
+			if !errors.Is(err, domain.Forbidden) {
+				return errors.New("investigation gained write access")
+			}
+			return nil
+		}
+		result <- check()
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("read-only investigation did not reach the offline provider")
+	}
+	text, err := os.ReadFile(filepath.Join(grant.Root, "sample.txt"))
+	if err != nil || string(text) != "调查样本" {
+		t.Fatal("investigation changed the workspace file")
+	}
+}
+
+func TestOneTimeWriteOverrideCannotSwitchRevokedGrant(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "写入负责人", domain.Permanent)
+	g := writeGrant(t, f, worker.ID, "original grant")
+	r := f.message(t, domain.MessageInput{Content: "请修改文件。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("initial request"))
+	if r.Decision == nil || r.Task != nil {
+		t.Fatal("write did not produce an authorization preview")
+	}
+	if _, err := f.s.RevokeGrant(f.ctx, f.scope, g.ID, key("revoke original grant")); err != nil {
+		t.Fatal(err)
+	}
+	_ = writeGrant(t, f, worker.ID, "replacement grant")
+	i := slices.IndexFunc(r.Decision.Question.Options, func(o domain.DecisionOption) bool { return o.Effect == "authorize" })
+	_, err := f.s.AnswerDecision(f.ctx, r.Decision.ID, domain.AnswerInput{Version: r.Decision.Version, OptionIndex: &i}, key("stale override"))
+	if !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("stale write override returned %v, want precondition failure", err)
+	}
+	page, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatal("stale write override created a task")
+	}
+}
+
+func TestReadOnlyOverridePinsGrantAndStaysInTopic(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "调查负责人", domain.Permanent)
+	first := writeGrant(t, f, worker.ID, "first investigation directory")
+	second := writeGrant(t, f, worker.ID, "second investigation directory")
+	in := domain.MessageInput{Content: "请调查 INV-310 的目录样本。", RecipientMemberIDs: []domain.ID{worker.ID}}
+	request := f.message(t, in, key("investigation requiring approval"))
+	if request.Task != nil || request.Decision == nil {
+		t.Fatal("out-of-policy investigation did not produce an authorization preview")
+	}
+	for _, effect := range []string{"authorize", "authorize_permanent"} {
+		r := request
+		if effect == "authorize_permanent" {
+			r = f.message(t, in, key("permanent investigation request"))
+		}
+		i := slices.IndexFunc(r.Decision.Question.Options, func(o domain.DecisionOption) bool {
+			return o.Effect == effect && o.MemberID == worker.ID && o.GrantID == first.ID
+		})
+		if i < 0 {
+			t.Fatalf("%s did not show the exact investigation directory", effect)
+		}
+		answer, err := f.s.AnswerDecision(f.ctx, r.Decision.ID, domain.AnswerInput{Version: r.Decision.Version, OptionIndex: &i}, key(effect))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks, err := f.s.Tasks(f.ctx, r.Message.Scope, domain.PageQuery{})
+		if err != nil || len(tasks.Items) == 0 {
+			t.Fatalf("approved investigation missing: %v", err)
+		}
+		task, err := f.s.Task(f.ctx, r.Message.Scope, tasks.Items[0].ID)
+		if err != nil || task.WorkspaceWrite || task.Mandate == nil || task.Mandate.OriginMessageID != answer.AnswerMessageID ||
+			!slices.Equal(task.Mandate.GrantIDs, []domain.ID{first.ID}) {
+			t.Fatalf("approved investigation lost its reply or gained a different directory: %v", err)
+		}
+	}
+	r := f.message(t, in, key("repeat in approved topic"))
+	if r.Task == nil || r.Decision != nil {
+		t.Fatal("ongoing investigation authorization did not apply to its topic")
+	}
+	work, err := f.s.Task(f.ctx, r.Message.Scope, r.Task.ID)
+	if err != nil || work.Mandate == nil || !slices.Equal(work.Mandate.GrantIDs, []domain.ID{first.ID}) {
+		t.Fatalf("topic investigation switched to directory %s: %v", second.ID, err)
+	}
+	in.Content = "请调查 INV-311 的目录样本。"
+	r = f.message(t, in, key("different topic"))
+	if r.Task != nil || r.Decision == nil {
+		t.Fatal("ongoing investigation authorization crossed into another topic")
+	}
+}
+
+func TestStalePolicyMandateCannotReserveAttempt(t *testing.T) {
+	f := newFixture(t)
+	f.member(t, "文档负责人", domain.Permanent)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true}, key("enable text")); err != nil {
+		t.Fatal(err)
+	}
+	r := f.message(t, domain.MessageInput{Content: "请写调查记录。"}, key("text request"))
+	if r.Task == nil {
+		t.Fatal("test setup did not admit text work")
+	}
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ChatOnly}, key("disable text")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.s.StartAttempt(f.ctx, r.Message.Scope, r.Task.ID, domain.AttemptInput{}, key("stale start"))
+	if !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("stale mandate attempt returned %v, want precondition failure", err)
+	}
+}
+
+func policyRequest(t *testing.T, f fixture, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress}, f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := "/api/v1/projects/" + string(f.scope.ProjectID) + "/channels/" + string(f.scope.ChannelID)
+	r := httptest.NewRequest(method, "http://"+server.Addr+prefix+path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	if method == http.MethodPut {
+		r.Header.Set("Idempotency-Key", key(method+" "+path+" "+body).PayloadSHA256)
+	}
+	w := httptest.NewRecorder()
+	server.Handler.ServeHTTP(w, r)
+	return w
+}
+
+func TestPolicyPreviewRESTIsScopedAndReadOnly(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "写入负责人", domain.Permanent)
+	g := writeGrant(t, f, worker.ID, "preview grant")
+	p, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+		AllowWorkspaceChanges: true}, key("preview policy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"operation":"workspace_write","member_id":"` + string(worker.ID) + `"}`
+	for range 2 {
+		w := policyRequest(t, f, http.MethodPost, "/policy/preview", body)
+		if w.Code != http.StatusOK {
+			t.Fatalf("dry policy preview HTTP status = %d, want 200", w.Code)
+		}
+		var result struct {
+			Eligible       bool        `json:"eligible"`
+			PolicyRevision int64       `json:"policy_revision"`
+			MemberID       domain.ID   `json:"member_id"`
+			GrantIDs       []domain.ID `json:"grant_ids"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || !result.Eligible || result.PolicyRevision != p.Revision ||
+			result.MemberID != worker.ID || !slices.Equal(result.GrantIDs, []domain.ID{g.ID}) {
+			t.Fatalf("preview did not return the applicable policy and grant: %v", err)
+		}
+	}
+	w := policyRequest(t, f, http.MethodPost, "/policy/preview?thread_id=outside", body)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unknown thread preview status = %d, want 404", w.Code)
+	}
+	tasks, taskErr := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+	inbox, inboxErr := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+	history, historyErr := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	current, policyErr := f.s.Policy(f.ctx, f.scope)
+	if err := errors.Join(taskErr, inboxErr, historyErr, policyErr); err != nil {
+		t.Fatal(err)
+	}
+	if len(tasks.Items)+len(inbox.Items)+len(history.Items) != 0 || current.ID != p.ID {
+		t.Fatal("dry preview changed visible workspace state")
+	}
+}

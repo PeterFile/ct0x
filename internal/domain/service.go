@@ -129,6 +129,7 @@ type Service interface {
 	History(context.Context, Scope, HistoryQuery) (Page[Message], error)
 	SendMessage(context.Context, Scope, MessageInput, Mutation) (MessageResult, error)
 	Policy(context.Context, Scope) (Policy, error)
+	PreviewPolicy(context.Context, Scope, PolicyPreviewInput) (PolicyPreview, error)
 	SavePolicy(context.Context, Scope, PolicyInput, Mutation) (Policy, error)
 	Grants(context.Context, Scope, PageQuery) (Page[WorkspaceGrant], error)
 	SaveGrant(context.Context, Scope, ID, GrantInput, Mutation) (WorkspaceGrant, error)

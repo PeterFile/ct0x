@@ -103,6 +103,8 @@ type Mandate struct {
 	AuthorityKind       AuthorityKind `json:"authority_kind"`
 	PolicyRevision      int64         `json:"policy_revision"`
 	OriginMessageID     ID            `json:"origin_message_id,omitempty"`
+	ParentTaskID        ID            `json:"parent_task_id,omitempty"`
+	ParentMandateID     ID            `json:"parent_mandate_id,omitempty"`
 	Objective           string        `json:"objective"`
 	Description         string        `json:"description,omitempty"`
 	Acceptance          string        `json:"acceptance"`
@@ -349,6 +351,7 @@ type DecisionQuestion struct {
 	Recommended      *int             `json:"recommended,omitempty"`
 	Action           DecisionAction   `json:"action,omitempty"`
 	PolicyRevision   int64            `json:"policy_revision,omitempty"`
+	PolicyOperation  PolicyOperation  `json:"policy_operation,omitempty"`
 	RequestedTask    *TaskInput       `json:"requested_task,omitempty"`
 	SubmissionID     ID               `json:"submission_id,omitempty"`
 	DependencyTaskID ID               `json:"dependency_task_id,omitempty"`

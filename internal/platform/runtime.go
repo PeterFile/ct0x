@@ -132,9 +132,9 @@ func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 	}
 }
 
-func taskGrants(tx domain.Reader, scope domain.Scope, t domain.TaskDetails, member domain.Member) ([]domain.WorkspaceGrant, error) {
+func taskGrants(tx domain.Reader, scope domain.Scope, t domain.TaskDetails, member domain.ID) ([]domain.WorkspaceGrant, error) {
 	var grants []domain.WorkspaceGrant
-	if t.Mandate == nil || t.Mandate.AssigneeMemberID != member.ID {
+	if t.Mandate == nil || t.Mandate.AssigneeMemberID != member {
 		return grants, nil
 	}
 	for _, id := range t.Mandate.GrantIDs {
@@ -142,8 +142,11 @@ func taskGrants(tx domain.Reader, scope domain.Scope, t domain.TaskDetails, memb
 		if err != nil {
 			return nil, err
 		}
-		if grant.Status != domain.GrantActive || grant.MemberID != member.ID {
+		if !usableGrant(grant, member, false) {
 			return nil, domain.Forbidden
+		}
+		if !t.WorkspaceWrite {
+			grant.GrantInput.Scope = domain.ReadOnly
 		}
 		grants = append(grants, grant)
 	}
@@ -209,12 +212,10 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return suppressWake(tx, w)
 				}
 			}
-			p, err := policy(tx, w.Scope)
-			if err != nil {
-				return err
-			}
-			if !policyAuthorityCurrent(p, task) {
+			if err := taskAuthority(tx, w.Scope, task); errors.Is(err, domain.PreconditionFailed) {
 				return suppressWake(tx, w)
+			} else if err != nil {
+				return err
 			}
 			for _, dep := range task.Pins {
 				if err := pinReady(tx, w.Scope, dep); err != nil {
@@ -271,6 +272,16 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		} else if err != nil {
 			return err
 		}
+		grants, err := taskGrants(tx, w.Scope, task, member.ID)
+		if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
+			return suppressWake(tx, w)
+		}
+		if err != nil {
+			return err
+		}
+		if task.WorkspaceWrite && task.Assignment.MemberID == member.ID && len(grants) == 0 {
+			return suppressWake(tx, w)
+		}
 		at := now()
 		session, err := tx.MemberSession(w.Scope, w.MemberID)
 		if err != nil && !errors.Is(err, domain.NotFound) {
@@ -313,13 +324,6 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if err := tx.SaveTask(task.Task); err != nil {
 				return err
 			}
-		}
-		grants, err := taskGrants(tx, w.Scope, task, member)
-		if err != nil {
-			return err
-		}
-		if task.WorkspaceWrite && attempt.ID != "" && len(grants) == 0 {
-			return domain.Forbidden
 		}
 		if task.WorkspaceWrite && !w.UseWorktree {
 			var writes []domain.WorkspaceGrant
@@ -636,6 +640,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						return err
 					}
 					t.ReplyMessageID = message.ID
+					if job.wakeup.TaskID == "" {
+						if _, err := admitInvestigation(tx, events, t, message); err != nil {
+							return err
+						}
+					}
 					if job.wakeup.Reason == "discussion_invitation" || job.wakeup.Reason == "discussion_reply" {
 						d, err := activeDiscussion(tx, t, "")
 						if err != nil {

@@ -13,7 +13,7 @@ import (
 
 func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domain.WorkspaceGrant, error) {
 	var g domain.WorkspaceGrant
-	if id == "" || a.task.Mandate == nil || a.attempt.ID == "" {
+	if id == "" || a.task.Mandate == nil || a.attempt.ID == "" || (write && !a.task.WorkspaceWrite) {
 		return g, domain.Forbidden
 	}
 	allowed := false
@@ -26,20 +26,12 @@ func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domai
 	if !allowed {
 		return g, domain.Forbidden
 	}
-	p, err := policy(r, a.turn.Scope)
-	if err != nil {
-		return g, err
-	}
-	explicit := a.task.Mandate.AuthorityKind != domain.PolicyAuthority && a.task.Mandate.PolicyRevision == p.Revision
-	writeAllowed := a.task.WorkspaceWrite && (explicit || policyWriteAllowed(p, a.member.ID, a.task.Mandate.GrantIDs))
-	if (p.Tier == domain.ChatOnly || write) && !writeAllowed {
-		return g, domain.Forbidden
-	}
+	var err error
 	g, err = r.Grant(a.turn.Scope, id)
 	if err != nil {
 		return g, err
 	}
-	if g.Status != domain.GrantActive || g.MemberID != a.member.ID || (write && g.GrantInput.Scope != domain.ReadWrite) {
+	if !usableGrant(g, a.member.ID, write) {
 		return g, domain.Forbidden
 	}
 	if a.attempt.Worktree != nil {

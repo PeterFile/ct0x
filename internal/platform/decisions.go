@@ -77,6 +77,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if (option.Effect != "authorize" && option.Effect != "authorize_permanent") || d.Question.RequestedTask == nil {
 				return d, domain.Invalid
 			}
+			if err := authoritySourceCurrent(tx, d.Scope, d.SourceMessageID); err != nil {
+				return d, err
+			}
 			request := *d.Question.RequestedTask
 			if worker == "" {
 				worker = request.AssigneeMemberID
@@ -92,33 +95,42 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				worker = workers[0].ID
 			}
 			if !slices.ContainsFunc(d.Question.Options, func(o domain.DecisionOption) bool { return o.MemberID == worker }) &&
-				len(p.AllowedWorkerIDs) > 0 && worker != p.CoordinatorMemberID && !slices.Contains(p.AllowedWorkerIDs, worker) {
+				!policyWorkerAllowed(p, worker) {
 				return d, domain.Forbidden
 			}
 			request.AssigneeMemberID = worker
-			var pinnedGrants []domain.ID
+			op := d.Question.PolicyOperation
+			if request.WorkspaceWrite {
+				op = domain.WorkspaceWrite
+			}
+			pinnedGrants := []domain.ID{}
+			if op == domain.WorkspaceWrite || op == domain.ReadOnlyInvestigation {
+				if option.GrantID == "" || option.MemberID != worker {
+					return d, domain.PreconditionFailed
+				}
+				grant, err := tx.Grant(d.Scope, option.GrantID)
+				if err != nil && !errors.Is(err, domain.NotFound) {
+					return d, err
+				}
+				if !usableGrant(grant, worker, op == domain.WorkspaceWrite) {
+					return d, domain.PreconditionFailed
+				}
+				pinnedGrants = append(pinnedGrants, grant.ID)
+			}
 			if option.Effect == "authorize_permanent" {
-				if request.WorkspaceWrite {
-					if option.GrantID == "" || option.MemberID != worker {
-						return d, domain.PreconditionFailed
-					}
-					grant, err := tx.Grant(d.Scope, option.GrantID)
-					if err != nil && !errors.Is(err, domain.NotFound) {
-						return d, err
-					}
-					if !validWriteGrant(grant, worker) {
-						return d, domain.PreconditionFailed
-					}
-					pinnedGrants = []domain.ID{grant.ID}
-					rule := domain.TopicWriteAuthorization{MemberID: worker, GrantID: grant.ID}
-					if p.TopicWrite != nil {
-						rule.InheritsChannel, rule.ChannelPolicyID = p.TopicWrite.InheritsChannel, p.TopicWrite.ChannelPolicyID
+				if len(pinnedGrants) != 0 {
+					rule := &domain.TopicGrantAuthorization{MemberID: worker, GrantID: pinnedGrants[0]}
+					if base := topicGrantBase(p); base != nil {
+						rule.InheritsChannel, rule.ChannelPolicyID = base.InheritsChannel, base.ChannelPolicyID
 					} else if p.ID == "" || p.ThreadID == "" {
 						rule.InheritsChannel, rule.ChannelPolicyID = true, p.ID
 					}
-					p.TopicWrite = &rule
+					if op == domain.WorkspaceWrite {
+						p.TopicWrite = rule
+					} else {
+						p.TopicRead = rule
+					}
 				} else {
-					p.TopicWrite = nil
 					p.Enabled, p.AllowPreparation, p.AllowAutoText = true, true, true
 				}
 				p.Scope, p.ID, p.CreatedAt, p.OriginMessageID = d.Scope, newID(), answer.CreatedAt, answer.ID
@@ -145,7 +157,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err != nil {
 				return d, err
 			}
-			_, a, err := assign(tx, d.Scope, newTask, worker, p, d.SourceMessageID, domain.ExplicitAuthority, 1, pinnedGrants)
+			_, a, err := assign(tx, d.Scope, newTask, worker, p, answer.ID, domain.ExplicitAuthority, 1, pinnedGrants)
 			if err != nil {
 				return d, err
 			}

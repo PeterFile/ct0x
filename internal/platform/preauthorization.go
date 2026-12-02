@@ -1,0 +1,130 @@
+package platform
+
+import (
+	"errors"
+	"slices"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domain.TaskInput) (domain.Task, error) {
+	parent, scope := a.task, a.turn.Scope
+	m := parent.Mandate
+	if a.attempt.ID == "" || parent.Status != domain.TaskOpen || m.Scope != scope || m.ParentMandateID != "" {
+		return domain.Task{}, domain.Forbidden
+	}
+	p, err := policy(tx, scope)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if !p.Enabled || !p.AllowPreparation || !policyWorkerAllowed(p, a.member.ID) {
+		return domain.Task{}, domain.Forbidden
+	}
+	if parent.Revision != m.TaskRevision || p.Revision != m.PolicyRevision {
+		return domain.Task{}, domain.PreconditionFailed
+	}
+	active, err := activeTopicTasks(tx, scope)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	if len(active) >= admissionLimit(p) {
+		return domain.Task{}, domain.Problem{Code: domain.Conflict, Message: "当前话题已达到任务准入上限"}
+	}
+	if _, err := taskGrants(tx, scope, parent, a.member.ID); err != nil {
+		return domain.Task{}, err
+	}
+	grants := []domain.ID{}
+	if readPreparationAllowed(p) {
+		grants = append(grants, m.GrantIDs...)
+	}
+	in.ThreadID = scope.ThreadID
+	in.AssigneeMemberID = a.member.ID
+	in.VerificationRequired = parent.VerificationRequired
+	in.Description = "父任务目标：" + m.Objective + "\n父任务要求：" + m.Description + "\n准备事项：" + in.Description
+	notice, err := recordMessage(tx, events, scope, a.member.ID, domain.SourceMember,
+		"准备子任务："+in.Title+"\n"+in.Description+"\n验收条件："+in.Acceptance)
+	if err != nil {
+		return domain.Task{}, err
+	}
+	child, err := admitTask(tx, events, p, in, notice, admissionAuthority{source: notice.ID, kind: domain.PolicyAuthority,
+		generation: 1, grants: grants, parent: m.ID})
+	if err != nil {
+		return child, err
+	}
+	facts, err := tx.ThreadState(scope, parent.ID)
+	if err != nil {
+		return child, err
+	}
+	for _, fact := range facts {
+		if fact.Kind == domain.ThreadConstraint {
+			fact.TaskID, fact.TaskRevision, fact.Revision = child.ID, child.Revision, 2
+			return child, tx.InsertThreadFact(fact)
+		}
+	}
+	return child, nil
+}
+
+func admitInvestigation(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, source domain.Message) (*domain.Task, error) {
+	if source.SourceKind != domain.SourceMember || source.SenderID != turn.MemberID || source.Scope != turn.Scope || turn.CancelRequestedAt != nil {
+		return nil, nil
+	}
+	p, err := policy(tx, source.Scope)
+	if err != nil {
+		return nil, err
+	}
+	rule := p.Investigation
+	if rule == nil || !readPreparationAllowed(p) || !policyWorkerAllowed(p, rule.MemberID) {
+		return nil, nil
+	}
+	index := slices.IndexFunc(rule.Keywords, func(keyword string) bool {
+		return strings.Contains(source.Content, strings.TrimSpace(keyword))
+	})
+	if index < 0 {
+		return nil, nil
+	}
+	worker, err := tx.Member(source.Scope, rule.MemberID)
+	if errors.Is(err, domain.NotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if worker.Status != domain.MemberActive || worker.TaskID != "" {
+		return nil, nil
+	}
+	title := "只读调查：" + strings.TrimSpace(rule.Keywords[index])
+	active, err := activeTopicTasks(tx, source.Scope)
+	if err != nil {
+		return nil, err
+	}
+	if len(active) >= admissionLimit(p) || slices.ContainsFunc(active, func(t domain.Task) bool { return t.Title == title }) {
+		return nil, nil
+	}
+	grants := []domain.ID{}
+	for _, id := range rule.ReadGrantIDs {
+		g, err := tx.Grant(source.Scope, id)
+		if err != nil && !errors.Is(err, domain.NotFound) {
+			return nil, err
+		}
+		if !usableGrant(g, worker.ID, false) {
+			return nil, nil
+		}
+		grants = append(grants, g.ID)
+	}
+	const acceptance = "提交调查发现、证据来源和仍需核实的问题"
+	quote := []rune(source.Content)
+	notice, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: source.Scope, SenderID: domain.Platform, SourceKind: domain.SourcePlatform,
+		Content: title + "\n" + acceptance, ReplyToMessageID: source.ID, QuoteExcerpt: string(quote[:min(len(quote), 240)]),
+		QuotedSourceKind: source.SourceKind, CreatedAt: now()})
+	if err != nil {
+		return nil, err
+	}
+	emit(events, domain.EventMessage, notice.Scope, notice.ID)
+	in := domain.TaskInput{Title: title, Description: source.Content, Acceptance: acceptance, ThreadID: source.ThreadID, AssigneeMemberID: worker.ID}
+	task, err := admitTask(tx, events, p, in, notice, admissionAuthority{source: source.ID, kind: domain.PolicyAuthority, generation: 1, grants: grants})
+	if err != nil {
+		return nil, err
+	}
+	return &task, nil
+}

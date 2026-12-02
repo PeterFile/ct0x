@@ -47,9 +47,21 @@ func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.
 }
 
 func assign(tx domain.Transaction, scope domain.Scope, task domain.Task, member domain.ID, p domain.Policy, source domain.ID, kind domain.AuthorityKind, generation int64, priorGrants []domain.ID) (domain.Mandate, domain.Assignment, error) {
+	return assignAuthorized(tx, scope, task, member, p, admissionAuthority{source: source, kind: kind, generation: generation, grants: priorGrants})
+}
+
+type admissionAuthority struct {
+	source     domain.ID
+	kind       domain.AuthorityKind
+	generation int64
+	grants     []domain.ID
+	parent     domain.ID
+}
+
+func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Task, member domain.ID, p domain.Policy, auth admissionAuthority) (domain.Mandate, domain.Assignment, error) {
 	var a domain.Assignment
-	m := domain.Mandate{ID: newID(), Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, AuthorityGeneration: generation,
-		AuthorityKind: kind, PolicyRevision: p.Revision, OriginMessageID: source, Objective: task.Title, Description: task.Description,
+	m := domain.Mandate{ID: newID(), Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, AuthorityGeneration: auth.generation,
+		AuthorityKind: auth.kind, PolicyRevision: p.Revision, OriginMessageID: auth.source, ParentMandateID: auth.parent, Objective: task.Title, Description: task.Description,
 		Acceptance: task.Acceptance, AssigneeMemberID: member, Status: domain.MandateActive, CreatedAt: now()}
 	if member != "" {
 		worker, err := tx.Member(scope, member)
@@ -60,11 +72,11 @@ func assign(tx domain.Transaction, scope domain.Scope, task domain.Task, member 
 			return m, a, domain.Forbidden
 		}
 	}
-	writeAllowed := kind != domain.PolicyAuthority || policyWriteAllowed(p, member, priorGrants)
+	writeAllowed := auth.kind != domain.PolicyAuthority || policyWriteAllowed(p, member, auth.grants)
 	if task.WorkspaceWrite && (!writeAllowed || member == "") {
 		return m, a, domain.Forbidden
 	}
-	if member != "" && (p.Tier != domain.ChatOnly || task.WorkspaceWrite) {
+	if member != "" && (task.WorkspaceWrite || len(auth.grants) > 0 || (auth.grants == nil && p.Tier != domain.ChatOnly)) {
 		hasWrite := false
 		for q := (domain.PageQuery{Limit: 100}); ; {
 			page, err := tx.Grants(scope, q)
@@ -72,7 +84,7 @@ func assign(tx domain.Transaction, scope domain.Scope, task domain.Task, member 
 				return m, a, err
 			}
 			for _, g := range page.Items {
-				if g.MemberID != member || g.Status != domain.GrantActive || ((kind == domain.RepairAuthority || priorGrants != nil) && !slices.Contains(priorGrants, g.ID)) {
+				if !usableGrant(g, member, false) || ((auth.kind == domain.RepairAuthority || auth.grants != nil) && !slices.Contains(auth.grants, g.ID)) {
 					continue
 				}
 				if g.GrantInput.Scope == domain.ReadWrite {
@@ -100,6 +112,18 @@ func assign(tx domain.Transaction, scope domain.Scope, task domain.Task, member 
 		}
 	}
 	return m, a, nil
+}
+
+func admitTask(tx domain.Transaction, events *[]domain.Event, p domain.Policy, in domain.TaskInput, notice domain.Message, auth admissionAuthority) (domain.Task, error) {
+	t, err := createTask(tx, events, notice.Scope, in)
+	if err != nil {
+		return t, err
+	}
+	_, a, err := assignAuthorized(tx, notice.Scope, t, in.AssigneeMemberID, p, auth)
+	if err != nil {
+		return t, err
+	}
+	return t, seedTask(tx, events, notice.Scope, t, a, notice)
 }
 
 func recordMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, actor domain.ID, source domain.SourceKind, content string) (domain.Message, error) {

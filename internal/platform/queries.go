@@ -169,5 +169,10 @@ func (s *Service) ThreadState(ctx context.Context, scope domain.Scope) ([]domain
 }
 
 func (s *Service) Policy(ctx context.Context, scope domain.Scope) (domain.Policy, error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Policy, error) { return policy(r, scope) })
+	return view(ctx, s, func(r domain.Reader) (domain.Policy, error) {
+		if err := validatePolicyScope(r, scope); err != nil {
+			return domain.Policy{}, err
+		}
+		return policy(r, scope)
+	})
 }

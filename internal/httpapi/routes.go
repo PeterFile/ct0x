@@ -152,6 +152,9 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPut, channelPath+"/policy", "thread_id", http.StatusOK, func(q request, body domain.PolicyInput, mutation domain.Mutation) (domain.Policy, error) {
 			return s.SavePolicy(q.ctx, q.scope, body, mutation)
 		}),
+		change(http.MethodPost, channelPath+"/policy/preview", "thread_id", http.StatusOK, func(q request, body domain.PolicyPreviewInput, _ domain.Mutation) (domain.PolicyPreview, error) {
+			return s.PreviewPolicy(q.ctx, q.scope, body)
+		}),
 		change(http.MethodPost, channelPath+"/workspace-grants", "", http.StatusCreated, func(q request, body domain.GrantInput, mutation domain.Mutation) (domain.WorkspaceGrant, error) {
 			return s.SaveGrant(q.ctx, q.scope, "", body, mutation)
 		}),

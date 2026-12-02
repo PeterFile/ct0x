@@ -205,6 +205,9 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 	defaultPolicyLimits(&in)
 	return mutate(ctx, s, "save_policy", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Policy, error) {
 		var p domain.Policy
+		if err := validatePolicyScope(tx, scope); err != nil {
+			return p, err
+		}
 		previous, err := policy(tx, scope)
 		if err != nil {
 			return p, err
@@ -212,6 +215,9 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 		p = domain.Policy{ID: newID(), Scope: scope, PolicyInput: in, CreatedAt: now()}
 		if p.Tier == "" {
 			p.Tier = previous.Tier
+		}
+		if err := validateInvestigationRule(tx, scope, p); err != nil {
+			return p, err
 		}
 		if p.Revision, err = tx.NextPolicyRevision(scope); err != nil {
 			return p, err

@@ -105,17 +105,8 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 			a.task.Assignment.ID != a.wakeup.AssignmentID || a.task.Assignment.MandateID != a.task.Mandate.ID {
 			return a, domain.PreconditionFailed
 		}
-		p, err := policy(r, t.Scope)
-		if err != nil {
+		if err := taskAuthority(r, t.Scope, a.task); err != nil {
 			return a, err
-		}
-		if !policyAuthorityCurrent(p, a.task) {
-			return a, domain.PreconditionFailed
-		}
-		if a.task.Mandate.OriginMessageID != "" && a.task.Mandate.ThreadID == t.ThreadID {
-			if _, err := r.Message(t.Scope, a.task.Mandate.OriginMessageID); err != nil {
-				return a, domain.PreconditionFailed
-			}
 		}
 		if a.task.Assignment.MemberID != a.member.ID {
 			if err := delegatedWake(r, a.wakeup, a.task); err != nil {
@@ -235,10 +226,11 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
+			input := domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance}
 			if a.task.ID != "" {
-				return domain.Task{}, domain.Forbidden
+				return splitTask(tx, events, a, input)
 			}
-			return createTask(tx, events, a.turn.Scope, domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance})
+			return createTask(tx, events, a.turn.Scope, input)
 		})
 	case domain.ToolProposeTaskDecision:
 		in, ok := call.Input.(domain.ToolProposeDecisionInput)
@@ -397,6 +389,13 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 		d.Kind, d.TaskID, d.TaskRevision = domain.AuthorizationDecision, draft.ID, draft.Revision
 		d.Question.Action, d.Question.RequestedTask = domain.AuthorizeWork, &draft.TaskInput
 		d.Question.Options = []domain.DecisionOption{{Label: "授权本次", Effect: "authorize", MemberID: a.member.ID}, {Label: "继续讨论", Effect: "dismiss"}}
+		if draft.WorkspaceWrite {
+			d.Question.PolicyOperation = domain.WorkspaceWrite
+			d.Question.Text, d.Question.Options, err = authorizationOptions(tx, d.Scope, domain.WorkspaceWrite, []domain.Member{a.member})
+			if err != nil {
+				return d, err
+			}
+		}
 		d.Question.Recommended = nil
 	}
 	emit(events, domain.EventDecision, d.Scope, d.ID)
@@ -470,6 +469,12 @@ func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in d
 		a.member.ID, domain.SourceMember)
 	if err != nil {
 		return sent, err
+	}
+	if len(recipients) == 0 && a.task.ID == "" {
+		sent.Task, err = admitInvestigation(tx, events, a.turn, sent.Message)
+		if err != nil {
+			return sent, err
+		}
 	}
 	d, err := activeDiscussion(tx, a.turn, in.ReplyToMessageID)
 	if err != nil {

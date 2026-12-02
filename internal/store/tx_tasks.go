@@ -112,23 +112,39 @@ func (r repository) LinkTask(s domain.Scope, id domain.ID, at time.Time) error {
 
 const mandateSelect = `SELECT id,project_id,channel_id,thread_id,task_id,task_revision_at_admission,authority_generation,
 	authority_kind,CAST(policy_revision AS INTEGER),COALESCE(origin_message_id,''),objective,description,acceptance,
-	COALESCE(assignee_member_id,''),grant_ids_json,status,revoked_at,revoke_reason,created_at FROM mandates`
+	COALESCE(assignee_member_id,''),grant_ids_json,status,revoked_at,revoke_reason,created_at,
+	CASE WHEN routing_reason='task_split' THEN origin_trigger_id ELSE '' END,
+	COALESCE((SELECT parent.task_id FROM mandates parent WHERE mandates.routing_reason='task_split'
+		AND parent.id=mandates.origin_trigger_id AND parent.project_id=mandates.project_id
+		AND parent.channel_id=mandates.channel_id AND parent.thread_id=mandates.thread_id),'') FROM mandates`
 
 func scanMandate(s scanner) (m domain.Mandate, err error) {
 	err = s.Scan(&m.ID, &m.ProjectID, &m.ChannelID, &m.ThreadID, &m.TaskID, &m.TaskRevision, &m.AuthorityGeneration, &m.AuthorityKind,
 		&m.PolicyRevision, &m.OriginMessageID, &m.Objective, &m.Description, &m.Acceptance, &m.AssigneeMemberID, jsonInto(&m.GrantIDs),
-		&m.Status, maybeWhen(&m.RevokedAt), &m.RevokeReason, when(&m.CreatedAt))
+		&m.Status, maybeWhen(&m.RevokedAt), &m.RevokeReason, when(&m.CreatedAt), &m.ParentMandateID, &m.ParentTaskID)
 	return
 }
 
 func (r repository) InsertMandate(m domain.Mandate) error {
 	return r.exec(`INSERT INTO mandates(id,project_id,channel_id,thread_id,task_id,task_revision_at_admission,authority_generation,
 		authority_kind,strength,policy_revision,origin_message_id,objective,description,acceptance,assignee_member_id,grant_ids_json,
-		status,revoked_at,revoked_by,revoke_reason,created_at) VALUES(?,?,?,?,?,?,?,?,CASE WHEN ?='project_policy_preauth' THEN
-		'preauthorized' ELSE 'explicit' END,CAST(? AS TEXT),?,?,?,?,?,?,?,?,CASE WHEN ?='revoked' THEN 'user' END,?,?)`,
+		status,revoked_at,revoked_by,revoke_reason,created_at,origin_trigger_id,routing_reason)
+		VALUES(?,?,?,?,?,?,?,?,CASE WHEN ?='project_policy_preauth' THEN 'preauthorized' ELSE 'explicit' END,
+		CAST(? AS TEXT),?,?,?,?,?,?,?,?,CASE WHEN ?='revoked' THEN 'user' END,?,?,?,CASE WHEN ?<>'' THEN 'task_split' ELSE '' END)`,
 		m.ID, m.ProjectID, m.ChannelID, m.ThreadID, m.TaskID, m.TaskRevision, m.AuthorityGeneration, m.AuthorityKind, m.AuthorityKind,
 		m.PolicyRevision, nullZero(m.OriginMessageID), m.Objective, m.Description, m.Acceptance, nullZero(m.AssigneeMemberID),
-		jsonArray(m.GrantIDs), m.Status, optionalTime(m.RevokedAt), m.Status, m.RevokeReason, stamp(m.CreatedAt))
+		jsonArray(m.GrantIDs), m.Status, optionalTime(m.RevokedAt), m.Status, m.RevokeReason, stamp(m.CreatedAt), m.ParentMandateID, m.ParentMandateID)
+}
+
+func (r repository) SplitParentOrigin(s domain.Scope, id domain.ID) (domain.ID, error) {
+	return readOne(r, func(row scanner) (origin domain.ID, err error) {
+		err = row.Scan(&origin)
+		return
+	}, `SELECT COALESCE(m.origin_message_id,'') FROM mandates m JOIN tasks t
+		ON t.id=m.task_id AND t.project_id=m.project_id AND t.channel_id=m.channel_id
+		WHERE m.id=? AND m.project_id=? AND m.channel_id=? AND m.thread_id=?
+		AND m.status='active' AND t.status IN ('open','submitted','accepted') AND t.revision=m.task_revision_at_admission`,
+		id, s.ProjectID, s.ChannelID, s.ThreadID)
 }
 
 func (r repository) EndMandate(s domain.Scope, id domain.ID, status domain.MandateStatus, reason string, at time.Time) error {

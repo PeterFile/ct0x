@@ -98,6 +98,12 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 		if _, err := tx.Task(scope, id); err != nil {
 			return a, err
 		}
+		if err := taskAuthority(tx, scope, t); err != nil {
+			return a, err
+		}
+		if _, err := taskGrants(tx, scope, t, t.Assignment.MemberID); err != nil {
+			return a, err
+		}
 		a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,
 			AssignmentID: t.Assignment.ID, ActorID: domain.LocalUser, State: domain.RunStarting, CreatedAt: now(), UpdatedAt: now()}
 		if err := tx.SaveAttempt(a); err != nil {
