@@ -14,7 +14,7 @@
 - `internal/contextpack`、`internal/skills`、`internal/workspacefs`、`internal/artifactfs`、`internal/preflight`（轨道 C）：稳定前缀与增量 delta 缓存友好上下文构建、跨月 200 噪音隔离、四源 `SKILL.md` 扫描与快照钉选、多目录限域读写、Coding 可选 Git worktree 管理与不可变成果存储。
 - `web`（轨道 D）：100% 原创自研极简 React IM 单壳（零第三方非商业衍生代码与双壳切换），对照冻结的 `web/src/api/types.ts` 一次性交付全部 `Project/Channel`、聊天与 SSE、成员与预设模板、策略与多目录授权、5 态任务、成果版本与 diff、全局“待我决定”、技能、项目经验、运行日志、Provider 四态及两级崩溃对账界面，同步删除旧群组页面、旧调试面板与轮询器。
 - `internal/httpapi`、`internal/webassets`、`cmd/workspace`（轨道 E）：回环 HTTP 与有界 SSE `/api/v1/events` 服务（`127.0.0.1:7310` 默认）、统一会话绑定 Loopback Streamable HTTP MCP 端点（静态名 `aw_member` 与固定 16 工具 Schema）、两级崩溃对账 API、8 参数默认启动入口，同步删除全部旧群组与旧非 MCP HTTP 工具路由。
-- `internal/coordination`、`internal/scheduler`、`internal/platform`（轨道 F）：统一单遍事务性 Engine、单一上下文准备管线（彻底替换旧多路 `prepare_*.go` 与薄转发包装）、版本化 Policy 门槛与影子预览、零成员后台调度、投递与唤醒队列、双层并发锁、两级崩溃对账与长会话压缩协调。
+- `internal/coordination`、`internal/scheduler`、`internal/platform`（轨道 F）：统一单遍事务性 Engine、单一上下文准备管线、版本化 Policy 门槛与影子预览、零成员后台调度、投递与唤醒队列、双层并发锁、两级崩溃对账与长会话压缩协调。
 
 ## 存储、全新 target_v1 启动与并发控制
 
@@ -74,12 +74,12 @@ flowchart TD
 - **安全差异约束**：不采纳参考原型中基于超时的槽位释放或自动重启中断任务；任何取消请求或暂停调度均不是终态回执。
 - **两级崩溃对账协议**：`POST /api/v1/projects/{project}/attempts/{attempt}/cancel` 返回 `202` 并保持锁与槽位。`unknown` 或崩溃运行经 `POST /api/v1/projects/{project}/attempts/{attempt}/reconcile` 释锁，先核验 `external_pgid`、`external_process_started_at` 与 `external_boot_id` 防 OS PID 复用（不匹配返回 `412` 保持锁）：
   - **Tier 1**：无未决 `workspace_operations` 的纯文本或只读崩溃允许一键释锁（`one_click_no_write_ops` 返回 `200`）。
-  - **Tier 2**：存在 `pending`、`unknown` 或 `applied_sync_error` 写操作时，服务端返回 `428` 拦截一键释锁，要求核对文件预像与实时磁盘实测 SHA-256 并二次确认（`secondary_write_hash_confirmed`）后方返回 `200`、追加不可变 `audit_events` 并释放 `resource_claims`。
+  - **Tier 2**：存在 `pending`、`unknown` 或 `applied_sync_error` 写操作时，服务端返回 `428` 拦截一键释锁。用户逐项确认预像与当前磁盘的存在状态和 SHA-256，服务端再次核验两份证据（`secondary_write_hash_confirmed`）后方返回 `200`、追加不可变 `audit_events` 并释放 `resource_claims`。
 - **跨月噪音隔离与经验沉淀**：有效约束、目标与决定随版本与 `covered_through_sequence` 持久保存在 `thread_state_revisions`；闲聊与无关话题正文及摘要不进入本轮上下文组装。可复用结论与停用出处保存于 `project_experiences` 并受项目与频道权限边界约束。
 
 ## Prompt 结构、缓存命中率与双 CLI 提供方契约
 
-核心编排模块不判断 CLI 名称。首版支持按协议能力探测的 `Pi >= 1.5.2` 与 `Codex >= 0.172.0` 双主轨，本阶段仅支持本地执行节点（`node_id = 'local'`）。旧 ACP（Gemini、OpenCode、Agy）与 `codex exec --ephemeral` 并行执行代码在轨道 B 中物理删除，仅在 `Adapter` 接口保留未来扩展位。
+核心编排模块不判断 CLI 名称。首版支持按协议能力探测的 `Pi >= 1.5.2` 与 `Codex >= 0.172.0` 双主轨，本阶段仅支持本地执行节点（`node_id = 'local'`）。两套原生 CLI 统一实现 `domain.Provider`。
 
 - **零付费发现与四态分离**：启动探测仅执行有界本地命令与协议握手，严禁发起付费模型调用、自动登录、登出或改写宿主机配置。安装、账户、连通性与能力四态分别存储；`AdapterCapabilities` 默认全部不支持，必须绑定可执行文件路径、版本与实际握手证据。
 - **统一 Loopback MCP 与静态稳定契约**：所有平台成员工具通过单一端点 `POST /api/v1/member-tools/mcp`（Streamable HTTP MCP `2025-06-18`）暴露，覆盖消息/历史/成员类（`list_members`、`create_member`、`send_message`、`read_channel`、`search_history`、`read_history`、`publish_run_explanation`）、任务/协作/成果类（`create_task`、`propose_task_decision`、`delegate_work`、`handback_work`、`submit_result`、`publish_artifact`、`read_artifact`）与技能类（`search_skills`、`load_skill`）。MCP Server 名称固定为静态常量 `aw_member`（禁止每轮随机化击穿 `tools` 缓存前缀），工具 Schema 固定不变（禁止按条件动态变形），安全性由回环监听与每轮会话 bearer 令牌保障。
@@ -87,9 +87,9 @@ flowchart TD
 - **跨轮缓存友好上下文与增量续接**：淘汰碎片化多路准备器与 `map[string]json.RawMessage` 回写，统一使用单一确定性序列化管线。底层请求结构严格保持稳定前缀在前、易变载荷在后：
   1. 简洁静态平台 `SystemPrompt` 与固定 `aw_member` 工具定义位于最前部（Pi 不再附带无关本地文档索引与易变会话路径）。
   2. `ContextPack` 字段严格按 `scope`、`responsibility`（仅静态角色说明）、`permissions`、`thread_state`、`summary`、`history`（按持久 `messages.sequence` 稳定编号）、`overflow`、`pending`（本轮触发消息与引用元数据放末尾）顺序输出。
-  3. 默认绑定稳定平台 Session 级 `prompt_cache_key` 并启用原生会话增量 delta 续接：仅在首轮、压缩/替换重建或约束版本变化时发送基线，后续轮只发送新增消息与变更提示，消除重复重发整份历史。
+  3. 平台 Session 绑定稳定的原生会话。Pi 与 Codex 用同一原生会话生成稳定的 `prompt_cache_key`，后续轮次续接增量输入：仅在首轮、压缩/替换重建或约束版本变化时发送基线，后续轮只发送新增消息与变更提示，消除重复重发整份历史。
   4. `ExecutionReceipt` 与 `turns.receipt_json` 统一采集并落盘 `input_tokens`、`cache_read_tokens`、`output_tokens`，在运行日志中可观测。
-- **Pi 24 行薄壳与只读凭据隔离**：Go 通过 `//go:embed` 内嵌 24 行 `pi_thin_mcp.mjs`，以 SHA-256 校验落盘至私有 `0700` 目录并以 `-e builtin:mcp` 加载。每次 Pi 运行前生成临时 `0700` `PI_CODING_AGENT_DIR`，以只读符号链接挂载宿主机 `auth.json`、`models.json` 与 `settings.json`，并写入空 `mcp.json`（`{"mcpServers":{}}`）阻止拉起宿主机其它 MCP，确保宿主机认证文件 `mtime` 与内容零修改。
+- **Pi 24 行薄壳与只读凭据隔离**：Go 通过 `//go:embed` 内嵌 24 行 `pi_thin_mcp.mjs`，以 SHA-256 校验落盘至私有 `0700` 目录并以 `-e builtin:mcp` 加载。每次 Pi 运行前生成临时 `0700` `PI_CODING_AGENT_DIR`。宿主机认证保留在原处，由运行隔离层限制写入。macOS 在可用时使用同卷链接与 Seatbelt，Linux 使用只读绑定挂载与 Landlock。临时目录中的空 `mcp.json`（`{"mcpServers":{}}`）阻止拉起宿主机其它 MCP，确保宿主机认证文件 `mtime` 与内容零修改。
 - **Codex AppServer 接入与显式压缩**：Codex 通过 AppServer（`turn/start`、`thread/resume`、`thread/compact/start` 与原生事件流）直连同一固定名 `aw_member` Loopback MCP，无需任何 TypeScript 扩展桥。
 - **进程组身份与防 PID 复用**：Unix 启动统一 `Setpgid`，落盘 `external_pid`、`external_pgid`、`external_process_started_at` 与 `external_boot_id` 供两级崩溃对账核验。
 - **技能版本钉选**：`SKILL.md` 采用“元数据 -> 正文 -> 附属资源”渐进披露，运行时快照登记至 `skill_snapshots` 并由 `turn_skill_bindings` 钉选至在途 Turn，技能更新仅对后续运行生效。
@@ -134,7 +134,7 @@ flowchart TD
 
 ## 外部设计参考
 
-- [DSH Super-agent prototype（MIT）](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/6337fc823ce20251c8de8085948165c81aaa701e/docs/007-architecture.md)：编排 Engine、Policy、Ticket、Mandate 与 followup 结构参考，适配代码保留 MIT 许可署名，不采纳其非终态释锁与自动重启语义。
+- [DSH Super-agent prototype（MIT）](https://raw.githubusercontent.com/deepseek-ai/dsh-superagent-prototype/6337fc823ce20251c8de8085948165c81aaa701e/docs/007-architecture.md)：编排 Engine、Policy、Ticket、Mandate 与 followup 结构参考，适配代码保留 MIT 许可署名，不采纳其非终态释锁与自动重启语义。
 - [Orca 投递实现](https://github.com/stablyai/orca/blob/9470b4618c7a494254ab9e1ec81c52bd5994256b/src/main/runtime/orchestration/db/messages/role-mailbox-delivery.ts)：持久化投递与代次围栏局部参考；消息与投递同事务原子提交属本产品明确约束。
 - [Paseo](https://github.com/getpaseo/paseo)：适配器运行态与不确定启动对账局部参考。
 - [Agent Skills 规范](https://agentskills.io/specification)：渐进式技能元数据与按需正文加载标准。

@@ -1,0 +1,290 @@
+package platform
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/workspacefs"
+)
+
+func (s *Service) CreateProject(ctx context.Context, in domain.ProjectInput, m domain.Mutation) (domain.Project, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return domain.Project{}, domain.Invalid
+	}
+	if in.PolicyTier == "" {
+		in.PolicyTier = domain.ChatOnly
+	}
+	if in.RootPath != "" {
+		path, _, _, err := workspacefs.ResolveRoot(in.RootPath)
+		if err != nil {
+			return domain.Project{}, domain.Problem{Code: domain.Invalid, Message: "项目目录无法解析"}
+		}
+		in.RootPath = path
+	}
+	return mutate(ctx, s, "create_project", domain.LocalUser, "workspace", m, func(tx domain.Transaction, events *[]domain.Event) (domain.Project, error) {
+		workspace, err := tx.Workspace()
+		if err != nil {
+			return domain.Project{}, err
+		}
+		project := domain.Project{ID: newID(), WorkspaceID: workspace.ID, ProjectInput: in, NodeID: "local", CreatedAt: now()}
+		emit(events, domain.EventProject, domain.Scope{ProjectID: project.ID}, project.ID)
+		return project, tx.InsertProject(project)
+	})
+}
+
+func (s *Service) CreateChannel(ctx context.Context, project domain.ID, in domain.ChannelInput, m domain.Mutation) (domain.Channel, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" {
+		return domain.Channel{}, domain.Invalid
+	}
+	return mutate(ctx, s, "create_channel", domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
+		channel := domain.Channel{ID: newID(), ProjectID: project, ChannelInput: in, CreatedAt: now()}
+		emit(events, domain.EventChannel, domain.Scope{ProjectID: project, ChannelID: channel.ID}, channel.ID)
+		return channel, tx.InsertChannel(channel)
+	})
+}
+
+func (s *Service) SaveProfile(ctx context.Context, id domain.ID, in domain.ProfileInput, m domain.Mutation) (domain.AgentProfile, error) {
+	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" {
+		return domain.AgentProfile{}, domain.Invalid
+	}
+	key := id
+	if key == "" {
+		key = "workspace"
+	}
+	return mutate(ctx, s, "save_profile", domain.LocalUser, key, m, func(tx domain.Transaction, events *[]domain.Event) (domain.AgentProfile, error) {
+		var profile domain.AgentProfile
+		if id == "" {
+			w, err := tx.Workspace()
+			if err != nil {
+				return profile, err
+			}
+			profile = domain.AgentProfile{ID: newID(), WorkspaceID: w.ID, CreatedAt: now()}
+		} else {
+			var err error
+			profile, err = tx.Profile(id)
+			if err != nil {
+				return profile, err
+			}
+			if profile.ArchivedAt != nil {
+				return profile, domain.Conflict
+			}
+		}
+		profile.ProfileInput = in
+		profile.UpdatedAt = now()
+		emit(events, domain.EventProfile, domain.Scope{}, profile.ID)
+		return profile, tx.SaveProfile(profile)
+	})
+}
+
+func (s *Service) ArchiveProfile(ctx context.Context, id domain.ID, m domain.Mutation) (domain.AgentProfile, error) {
+	return mutate(ctx, s, "archive_profile", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.AgentProfile, error) {
+		profile, err := tx.Profile(id)
+		if err != nil || profile.ArchivedAt != nil {
+			return profile, err
+		}
+		profile.UpdatedAt = now()
+		profile.ArchivedAt = &profile.UpdatedAt
+		emit(events, domain.EventProfile, domain.Scope{}, id)
+		return profile, tx.SaveProfile(profile)
+	})
+}
+
+func fillProfile(in *domain.MemberInput, profile domain.AgentProfile) {
+	if in.Name == "" {
+		in.Name = profile.Name
+	}
+	if in.Role == "" {
+		in.Role = profile.Role
+	}
+	if in.ProviderID == "" {
+		in.ProviderID = profile.ProviderID
+	}
+	if in.Model == "" {
+		in.Model = profile.Model
+	}
+	if in.ThinkingLevel == "" {
+		in.ThinkingLevel = profile.ThinkingLevel
+	}
+	if in.Skills == nil {
+		in.Skills = profile.Skills
+	}
+	if in.Tools == nil {
+		in.Tools = profile.Tools
+	}
+}
+
+func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID, in domain.MemberInput, origin domain.ID, join domain.JoinKind) (domain.Member, error) {
+	var member domain.Member
+	if id != "" {
+		var err error
+		member, err = tx.Member(scope, id)
+		if err != nil {
+			return member, err
+		}
+		if member.Status != domain.MemberActive {
+			return member, domain.Conflict
+		}
+		in.ProfileID, in.Lifecycle = member.ProfileID, member.Lifecycle
+	} else {
+		if in.Lifecycle == "" {
+			in.Lifecycle = domain.Permanent
+		}
+		member = domain.Member{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, Status: domain.MemberActive,
+			JoinKind: join, CreatorID: creator, OwnerID: domain.LocalUser, OriginMessageID: origin, CreatedAt: now()}
+	}
+	if in.ProfileID != "" {
+		profile, err := tx.Profile(in.ProfileID)
+		if err != nil {
+			return member, err
+		}
+		if profile.ArchivedAt != nil && id == "" {
+			return member, domain.Conflict
+		}
+		fillProfile(&in, profile)
+	}
+	if strings.TrimSpace(in.Name) == "" || in.ProviderID == "" {
+		return member, domain.Invalid
+	}
+	if strings.TrimSpace(in.Role) == "" {
+		in.Role = "频道协作成员"
+	}
+	if scope.ThreadID != "" {
+		if in.ThreadID != "" && scope.ThreadID != in.ThreadID {
+			return member, domain.Forbidden
+		}
+		if in.Lifecycle == domain.Temporary {
+			in.ThreadID = scope.ThreadID
+		}
+	}
+	member.MemberInput = in
+	return member, tx.SaveMember(member)
+}
+
+func (s *Service) SaveMember(ctx context.Context, scope domain.Scope, id domain.ID, in domain.MemberInput, m domain.Mutation) (domain.Member, error) {
+	return mutate(ctx, s, "save_member:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Member, error) {
+		kind := domain.ManualJoin
+		if in.ProfileID != "" {
+			kind = domain.PresetJoin
+		}
+		member, err := saveMember(tx, scope, id, domain.LocalUser, in, "", kind)
+		emit(events, domain.EventMember, scope, member.ID)
+		return member, err
+	})
+}
+
+func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.Member, error) {
+	return mutate(ctx, s, "leave_member:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Member, error) {
+		member, err := tx.Member(scope, id)
+		if err != nil || member.Status == domain.MemberLeft {
+			return member, err
+		}
+		member.Status = domain.MemberLeft
+		if err := tx.SaveMember(member); err != nil {
+			return member, err
+		}
+		if member.Lifecycle == domain.Temporary {
+			if err := freezeAssignedTasks(tx, events, scope, member); err != nil {
+				return member, err
+			}
+		}
+		emit(events, domain.EventMember, scope, id)
+		return member, nil
+	})
+}
+
+func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.PolicyInput, m domain.Mutation) (domain.Policy, error) {
+	defaultPolicyLimits(&in)
+	return mutate(ctx, s, "save_policy", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Policy, error) {
+		var p domain.Policy
+		previous, err := policy(tx, scope)
+		if err != nil {
+			return p, err
+		}
+		p = domain.Policy{ID: newID(), Scope: scope, PolicyInput: in, Revision: previous.Revision + 1, CreatedAt: now()}
+		if p.Tier == "" {
+			p.Tier = previous.Tier
+		}
+		emit(events, domain.EventPolicy, scope, p.ID)
+		return p, tx.InsertPolicy(p)
+	})
+}
+
+func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.ID, in domain.GrantInput, m domain.Mutation) (domain.WorkspaceGrant, error) {
+	return mutate(ctx, s, "save_grant:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
+		var g domain.WorkspaceGrant
+		root, key, _, err := workspacefs.ResolveRoot(in.Root)
+		if err != nil {
+			return g, domain.Problem{Code: domain.Invalid, Message: "授权目录无法解析"}
+		}
+		if containsPath(root, s.cfg.DataDir) || containsPath(s.cfg.DataDir, root) {
+			return g, domain.Forbidden
+		}
+		g = domain.WorkspaceGrant{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, GrantInput: in,
+			ResolvedRoot: root, ResourceKey: key, NodeID: "local", Status: domain.GrantActive, CreatedAt: now()}
+		if id != "" {
+			if err := tx.RevokeGrant(scope, id, g.CreatedAt); err != nil {
+				return g, err
+			}
+		}
+		emit(events, domain.EventGrant, scope, g.ID)
+		return g, tx.InsertGrant(g)
+	})
+}
+
+func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.WorkspaceGrant, error) {
+	return mutate(ctx, s, "revoke_grant:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
+		g, err := tx.Grant(scope, id)
+		if err != nil || g.Status == domain.GrantRevoked {
+			return g, err
+		}
+		at := now()
+		if err := tx.RevokeGrant(scope, id, at); err != nil {
+			return g, err
+		}
+		g.Status, g.RevokedAt = domain.GrantRevoked, &at
+		emit(events, domain.EventGrant, scope, id)
+		return g, nil
+	})
+}
+
+func (s *Service) GrantArtifactRead(ctx context.Context, scope domain.Scope, in domain.ArtifactReadGrantInput, m domain.Mutation) (domain.ArtifactReadGrant, error) {
+	return mutate(ctx, s, "grant_artifact", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
+		if scope.ThreadID != "" && scope.ThreadID != in.ThreadID {
+			return domain.ArtifactReadGrant{}, domain.Forbidden
+		}
+		g := domain.ArtifactReadGrant{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, ArtifactReadGrantInput: in, CreatedAt: now()}
+		emit(events, domain.EventGrant, scope, g.ID)
+		return g, tx.InsertArtifactGrant(g)
+	})
+}
+
+func threadScope(tx domain.Transaction, scope domain.Scope, threadID domain.ID) (domain.Scope, error) {
+	if scope.ThreadID != "" {
+		if threadID != "" && scope.ThreadID != threadID {
+			return scope, domain.Forbidden
+		}
+		threadID = scope.ThreadID
+	}
+	if threadID != "" {
+		_, err := tx.Thread(scope, threadID)
+		scope.ThreadID = threadID
+		return scope, err
+	}
+	t, err := tx.ThreadByKey(scope, "channel")
+	if errors.Is(err, domain.NotFound) {
+		t = domain.Thread{ID: newID(), Scope: scope, TopicKey: "channel", Title: "群聊", Status: domain.ThreadOpen, CreatedAt: now()}
+		err = tx.SaveThread(t)
+	}
+	scope.ThreadID = t.ID
+	return scope, err
+}
+
+func containsPath(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(relative)
+}

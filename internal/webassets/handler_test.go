@@ -414,7 +414,7 @@ func TestTransportRoutePrecedenceAndGuards(t *testing.T) {
 	for _, target := range []string{"/api", "/api/v1/missing", "/healthz/missing", "/assets/missing-Ab12Cd34.js"} {
 		assertError(t, request(server.Handler, http.MethodGet, target, "text/html", nil), http.StatusNotFound, "not_found", false)
 	}
-	for _, target := range []string{"/api/v1/groups", "/api/v1/member-tools/send_message"} {
+	for _, target := range []string{"/api/v1/unregistered", "/api/v1/member-tools/unregistered"} {
 		assertError(t, request(server.Handler, http.MethodPost, target, "text/html", nil), http.StatusNotFound, "not_found", false)
 	}
 	assertError(t, request(server.Handler, http.MethodHead, "/missing.js", "text/html", nil), http.StatusNotFound, "not_found", true)

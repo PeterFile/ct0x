@@ -20,9 +20,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Go vet
-        run: go vet ./internal/artifactfs ./internal/contextpack ./internal/domain ./internal/preflight ./internal/provider ./internal/skills ./internal/store ./internal/workspacefs
+        run: go vet ./...
       - name: Go test (-race)
-        run: go test -race ./internal/artifactfs ./internal/contextpack ./internal/domain ./internal/preflight ./internal/provider ./internal/skills ./internal/store ./internal/workspacefs
+        run: go test -race ./...
 
   web:
     runs-on: ubuntu-latest

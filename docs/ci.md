@@ -4,11 +4,11 @@
 
 ## 本地与 CI 三项快检
 
-每条并行轨道合回 `arch-convergence` 前，在其隔离工作树内执行对应快检并全部通过：
+各轨道在隔离工作树上检查所属包。集成分支与 CI 运行全仓检查。
 
-1. Go 静态检查：并行轨道期对所拥有及依赖的可编译包运行 `go vet`；集成门禁 M1 恢复全仓编译后切为 `go vet ./...`。
-2. Go 并发测试：并行轨道期对所拥有的包运行 `go test -race`（`internal/provider` 清理旧 ACP 慢测后纳入分钟级预算）；集成门禁 M1 起切为全仓 `go test -race ./...`。
-3. 前端检查：`cd web && npm run typecheck && npm test && npm run build`。
+1. `go vet ./...` 检查全仓 Go 代码。
+2. `go test -race ./...` 检查全仓 Go 行为与数据竞态。
+3. 在 `web` 运行 `npm run typecheck && npm test && npm run build`。打包本地进程前先构建前端，随后 `go build ./cmd/workspace` 会嵌入 `web/dist`。
 
 ## 合入 `master` 时的受保护规则集处理
 
