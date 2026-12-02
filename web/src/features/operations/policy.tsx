@@ -30,7 +30,8 @@ const limits = [
 type ViewProps = { context: PanelContext; write: Write };
 
 export function PolicySettings({ context, write }: ViewProps) {
-  const [topic, setTopic] = useState(context.scope?.thread_id ?? "");
+  const [selection, setSelection] = useState<{ topic: string; previewTicket?: number }>();
+  const topic = selection && selection.previewTicket === context.policyPreviewTicket ? selection.topic : context.scope?.thread_id ?? "";
   const [receipt, setReceipt] = useState<Decision>();
   const [decisionRevision, refreshDecisions] = useState(0);
   const scope = { ...context.scope as Scope, thread_id: topic || undefined };
@@ -39,6 +40,7 @@ export function PolicySettings({ context, write }: ViewProps) {
   const topicCatalog = useCatalog<Thread>(context.threads === undefined ? base + "/threads" : "", context.revision, context.request);
   const topics = context.threads ?? topicCatalog.data;
   const profiles = useCatalog<AgentProfile>("/api/v1/agent-profiles", context.revision, context.request);
+  const grants = useCatalog<WorkspaceGrant>(base + "/workspace-grants", context.revision, context.request);
   const policy = useRead<Policy>(context, path);
   const channelPolicy = useRead<Policy>(context, topic ? base + "/policy" : undefined);
   const decisions = usePage<Decision>({ ...context, revision: context.revision + decisionRevision }, query("/api/v1/me/pending-decisions", {
@@ -54,7 +56,7 @@ export function PolicySettings({ context, write }: ViewProps) {
   if (receipt && (!topic || receipt.thread_id === topic)) authorizations.unshift(receipt);
   const topicError = context.threadError ?? topicCatalog.error;
   return <>
-    <label>策略适用话题<select value={topic} onChange={event => setTopic(event.target.value)}>
+    <label>策略适用话题<select value={topic} onChange={event => setSelection({ topic: event.target.value, previewTicket: context.policyPreviewTicket })}>
       <option value="">整个频道</option>
       {topic && !topics?.some(item => item.id === topic) && <option value={topic}>来源话题 · {topic}</option>}
       {topics?.map(item => <option key={item.id} value={item.id}>{item.topic_key === "channel" ? "频道主话题" : item.title}</option>)}
@@ -69,7 +71,7 @@ export function PolicySettings({ context, write }: ViewProps) {
       ]} />
       {channelPolicy.error && <p role="alert">{channelPolicy.error}</p>}
       <PolicyForm key={path + ":" + policy.data.revision} policy={policy.data} topic={topic} profiles={profiles.data}
-        profilesError={profiles.error} context={context} path={path} write={write} />
+        profilesError={profiles.error} grants={grants.data} grantsError={grants.error} context={context} path={path} write={write} />
     </>}</Data>
     <section aria-label="越级授权预览"><h3>越级授权预览</h3>
       <Data data={decisions.data ?? (authorizations.length ? authorizations : undefined)} error={decisions.error}>
@@ -86,9 +88,23 @@ export function PolicySettings({ context, write }: ViewProps) {
   </>;
 }
 
-function PolicyForm({ policy, context, path, write, topic, profiles, profilesError }: ViewProps & {
+function PolicyForm({ policy, context, path, write, topic, profiles, profilesError, grants, grantsError }: ViewProps & {
   policy: Policy; path: string; topic: string; profiles?: AgentProfile[]; profilesError?: string;
+  grants?: WorkspaceGrant[]; grantsError?: string;
 }) {
+  const [investigation, setInvestigation] = useState<{ configured: boolean; memberId: string; grantIds?: string[]; keywords?: string }>(() => ({
+    configured: !!policy.investigation,
+    memberId: policy.investigation?.member_id ?? "",
+    grantIds: policy.investigation?.read_grant_ids,
+  }));
+  const investigationMembers = memberOptions(context.members.filter(member =>
+    member.project_id === context.scope?.project_id && member.channel_id === context.scope?.channel_id &&
+    !member.task_id && (!member.thread_id || member.thread_id === topic)));
+  const hasInvestigator = investigationMembers.some(([key]) => key === investigation.memberId);
+  const readableGrants = grants?.filter(grant => grant.member_id === investigation.memberId && grant.status === "active") ?? [];
+  const readableIds = new Set(readableGrants.map(grant => grant.id));
+  const staleGrants = investigation.grantIds?.some(key => !readableIds.has(key));
+
   function save(data: FormData) {
     const body: PolicyInput = {
       tier: value(data, "tier") as PolicyTier,
@@ -107,7 +123,11 @@ function PolicyForm({ policy, context, path, write, topic, profiles, profilesErr
       max_invite_hops: Number(value(data, "max_invite_hops")),
       max_members: Number(value(data, "max_members")),
       discussion_budget: Number(value(data, "discussion_budget")),
-      investigation: policy.investigation,
+      investigation: investigation.configured ? {
+        keywords: investigation.keywords?.split("\n").map(keyword => keyword.trim()).filter(Boolean) ?? policy.investigation?.keywords ?? [],
+        member_id: investigation.memberId,
+        read_grant_ids: investigation.grantIds,
+      } : undefined,
     };
     return write.send<Policy>(path, "PUT", body, result => `已保存策略版本 ${result.revision}。`);
   }
@@ -136,6 +156,40 @@ function PolicyForm({ policy, context, path, write, topic, profiles, profilesErr
       </select></label>
       {limits.map(([key, title]) => <label key={key}>{title}<input name={key} type="number" min="0" required defaultValue={policy[key]} /></label>)}
     </details>
+    <label className="ops-check"><input type="checkbox" checked={investigation.configured} onChange={event => {
+      const configured = event.currentTarget.checked;
+      setInvestigation(previous => ({ ...previous, configured }));
+    }} />配置只读调查规则</label>
+    {investigation.configured && <>
+      <label>调查关键词（每行一个）<textarea required value={investigation.keywords ?? policy.investigation?.keywords.join("\n") ?? ""}
+        onChange={event => {
+          const keywords = event.currentTarget.value;
+          setInvestigation(previous => ({ ...previous, keywords }));
+        }} /></label>
+      <Select label="调查成员" name="investigation_member" options={investigationMembers} selected={investigation.memberId}
+        placeholder="选择调查成员" required={!investigation.memberId}
+        onChange={memberId => setInvestigation(previous => ({ ...previous, memberId, grantIds: undefined }))} />
+      {investigation.memberId && !hasInvestigator && <p role="alert">已选的调查成员不可用，请重新选择。</p>}
+      {hasInvestigator && <Data data={grants} error={grantsError}>
+        {readableGrants.length ? <>
+          <label>调查目录授权<select multiple value={investigation.grantIds ?? []} onChange={event => {
+            const grantIds = Array.from(event.currentTarget.selectedOptions, option => option.value);
+            setInvestigation(previous => ({ ...previous, grantIds }));
+          }}>
+            {readableGrants.map(grant => <option key={grant.id} value={grant.id}>
+              {grant.root} · {access.find(([key]) => key === grant.scope)?.[1]}
+            </option>)}
+          </select></label>
+          <p>可不选目录。调查仅使用所选目录的读取权限。</p>
+        </> : <p>该成员没有可用的目录授权。</p>}
+        {staleGrants && <div className="ops-actions">
+          <p role="alert">规则引用了失效的目录授权。</p>
+          <button type="button" onClick={() => setInvestigation(previous => ({
+            ...previous, grantIds: previous.grantIds?.filter(key => readableIds.has(key)),
+          }))}>移除失效授权</button>
+        </div>}
+      </Data>}
+    </>}
     <Submit label={topic ? "保存话题覆盖" : "保存频道策略"} busy={write.busy} />
   </Form>;
 }

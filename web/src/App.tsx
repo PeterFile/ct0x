@@ -53,7 +53,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [threadId, setThreadId] = useState<string>();
   const [focusedDecision, setFocusedDecision] = useState<string>();
   const [inboxFocus, setInboxFocus] = useState<string>();
-  const [policyPreview, setPolicyPreview] = useState<{ id: string; thread_id?: string }>();
+  const [policyPreview, setPolicyPreview] = useState<{ id: string; thread_id?: string; ticket: number }>();
   const ticket = useRef(0);
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [, updateJournal] = useReducer((current: number) => current + 1, 0);
@@ -138,7 +138,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function openAuthorization(decision: Decision) {
-    setPolicyPreview({ id: decision.id, thread_id: decision.thread_id });
+    setPolicyPreview({ id: decision.id, thread_id: decision.thread_id, ticket: ++ticket.current });
     setPanel("policy");
     setPane("chat");
   }
@@ -175,6 +175,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     scope={page ? undefined : scope && { ...scope, thread_id: operations === "policy" ? policyPreview?.thread_id : threadId }}
     members={page ? emptyMembers : members.data ?? emptyMembers} threads={threads.data ?? emptyThreads} threadError={threads.error}
     focusedDecision={operations === "policy" ? policyPreview?.id : undefined}
+    policyPreviewTicket={operations === "policy" ? policyPreview?.ticket : undefined}
     previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview.id) : undefined}
     onDecisionChange={refreshDecisions}
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" ? undefined : scope), 0)}

@@ -1,17 +1,35 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Member, Scope } from "../../api/types";
+import type { Member, Policy, PolicyInput, Scope, WorkspaceGrant } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
 stubDialogMethods();
 
-const scope: Scope = { project_id: "project/A", channel_id: "channel", thread_id: "thread" };
+const channelScope = { project_id: "project/A", channel_id: "channel" };
+const scope: Scope = { ...channelScope, thread_id: "thread" };
 const project = "/api/v1/projects/project%2FA";
 const channel = project + "/channels/channel";
 const empty = { items: [], next_cursor: "" };
-const member = { id: "worker", name: "研发成员", status: "active" } as Member;
+const created_at = "2026-12-02T00:00:00Z";
+const member: Member = { ...channelScope, created_at, id: "worker", name: "研发成员", status: "active", join_kind: "manual" };
+const investigator: Member = {
+  ...channelScope, created_at, id: "researcher", name: "话题调查员", status: "active", join_kind: "manual", thread_id: "thread",
+};
+const investigationPolicy: Policy = {
+  ...scope, created_at, id: "thread-policy", revision: 5, tier: "read_only_collab", enabled: true,
+  allow_preparation: true, allow_auto_text: true, allow_workspace_changes: false, allow_zero_member_preset: true,
+  allow_zero_member_create: false, max_admissions: 2, max_invite_hops: 1, max_members: 10, discussion_budget: 20,
+};
+const investigationPath = channel + "/policy?thread_id=thread";
+const directoryPage = channel + "/workspace-grants?limit=100";
+const pendingInThread = "/api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel&thread_id=thread";
+
+function investigationGrant(id: string, root: string, overrides: Partial<WorkspaceGrant> = {}): WorkspaceGrant {
+  return { ...channelScope, id, root, resolved_root: root, resource_key: id, node_id: "local", created_at,
+    member_id: investigator.id, scope: "read_only", status: "active", ...overrides };
+}
 
 function stub(routes: Record<string, unknown | ((options?: Parameters<ApiRequest>[1]) => unknown)>) {
   return vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
@@ -66,6 +84,113 @@ describe("运维面板出站请求", () => {
     expect(request).toHaveBeenCalledWith(endpoint, {
       method: "PUT", body: { ...draft, max_members: 12, allowed_worker_ids: [] },
     });
+  });
+
+  it("在所选话题用合格的成员和已有目录创建并移除只读调查规则", async () => {
+    let saved = investigationPolicy;
+    const request = stub({
+      ["GET " + channel + "/policy"]: { ...investigationPolicy, thread_id: undefined, revision: 4 },
+      ["GET " + investigationPath]: () => saved,
+      "GET /api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel": empty,
+      ["GET " + pendingInThread]: empty,
+      "GET /api/v1/agent-profiles?limit=100": empty,
+      ["GET " + directoryPage]: { items: [
+        investigationGrant("revoked", "/revoked", { status: "revoked" }),
+        investigationGrant("other-worker", "/other-worker", { member_id: member.id }),
+      ], next_cursor: "next" },
+      ["GET " + directoryPage + "&before=next"]: { ...empty, items: [
+        investigationGrant("read", "/samples"), investigationGrant("write", "/reports", { scope: "read_write" }),
+      ] },
+      ["PUT " + investigationPath]: (options: Parameters<ApiRequest>[1]) =>
+        (saved = { ...scope, created_at, id: saved.id, revision: saved.revision + 1, ...(options?.body as PolicyInput) }),
+    });
+    render(<OperationsPanel section="policy" scope={channelScope} revision={0} members={[
+      investigator,
+      { ...investigator, id: member.id, name: "频道成员", thread_id: undefined },
+      { ...investigator, id: "left", name: "已退出成员", status: "left" },
+      { ...investigator, id: "task", name: "任务专属成员", task_id: "task-a" },
+      { ...investigator, id: "other-topic", name: "另一话题成员", thread_id: "elsewhere" },
+    ]} threads={[{ ...scope, id: "thread", title: "导出调查", created_at, status: "open", topic_key: "export" }]}
+      request={request as ApiRequest} />);
+
+    const toggle = () => screen.getByRole("checkbox", { name: "配置只读调查规则" });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "配置只读调查规则" }));
+    expect(within(screen.getByRole("combobox", { name: "调查成员" })).getAllByRole("option").map(option => option.textContent))
+      .toEqual(["选择调查成员", "频道成员"]);
+    fireEvent.change(screen.getByLabelText("策略适用话题"), { target: { value: "thread" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "配置只读调查规则" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "调查关键词（每行一个）" }), { target: { value: " 导出异常 \n\n只有表头" } });
+    const members = screen.getByRole("combobox", { name: "调查成员" });
+    expect(within(members).getAllByRole("option").map(option => option.textContent)).toEqual(["选择调查成员", "话题调查员", "频道成员"]);
+    fireEvent.change(members, { target: { value: investigator.id } });
+    const directories = await screen.findByRole("listbox", { name: "调查目录授权" });
+    const read = await within(directories).findByRole<HTMLOptionElement>("option", { name: "/samples · 只读" });
+    const write = within(directories).getByRole<HTMLOptionElement>("option", { name: "/reports · 读写" });
+    expect(within(directories).getAllByRole("option")).toEqual([read, write]);
+    read.selected = true;
+    write.selected = true;
+    fireEvent.change(directories);
+    fireEvent.click(screen.getByRole("button", { name: "保存话题覆盖" }));
+
+    await screen.findByText("已保存策略版本 6。");
+    expect(await screen.findByText("6", { selector: "dd" })).toBeVisible();
+    expect(saved.investigation).toEqual({ keywords: ["导出异常", "只有表头"], member_id: investigator.id, read_grant_ids: ["read", "write"] });
+    expect(saved).toMatchObject({ allow_auto_text: true, allow_workspace_changes: false, max_admissions: 2 });
+    expect(toggle()).toBeChecked();
+    expect(screen.getByRole("listbox", { name: "调查目录授权" })).toHaveValue(["read", "write"]);
+
+    fireEvent.click(toggle());
+    fireEvent.click(screen.getByRole("button", { name: "保存话题覆盖" }));
+    await screen.findByText("已保存策略版本 7。");
+    expect(await screen.findByText("7", { selector: "dd" })).toBeVisible();
+    expect(saved.investigation).toBeUndefined();
+    expect(toggle()).not.toBeChecked();
+    expect(request.mock.calls.filter(([, options]) => options?.method)).toEqual([
+      [investigationPath, expect.objectContaining({ method: "PUT" })],
+      [investigationPath, expect.objectContaining({ method: "PUT" })],
+    ]);
+  });
+
+  it("撤销规则的目录授权后可在原策略里更换并保留其他改动", async () => {
+    const oldGrant = investigationGrant("old", "/original");
+    const retainedGrant = investigationGrant("retained", "/retained");
+    const newGrant = investigationGrant("new", "/replacement");
+    let directories = [oldGrant, retainedGrant, newGrant];
+    let saved: Policy = { ...investigationPolicy, investigation: {
+      keywords: ["只有表头"], member_id: investigator.id, read_grant_ids: [oldGrant.id, retainedGrant.id],
+    } };
+    const request = stub({
+      ["GET " + channel + "/policy"]: { ...investigationPolicy, thread_id: undefined, revision: 4 },
+      ["GET " + investigationPath]: () => saved,
+      ["GET " + pendingInThread]: empty,
+      "GET /api/v1/agent-profiles?limit=100": empty,
+      ["GET " + directoryPage]: () => ({ ...empty, items: directories }),
+      ["PUT " + investigationPath]: (options: Parameters<ApiRequest>[1]) =>
+        (saved = { ...scope, created_at, id: saved.id, revision: saved.revision + 1, ...(options?.body as PolicyInput) }),
+    });
+    const view = (revision: number) => <OperationsPanel section="policy" scope={scope} members={[investigator]} threads={[]}
+      request={request as ApiRequest} revision={revision} />;
+    const { rerender } = render(view(0));
+    const picker = await screen.findByRole("listbox", { name: "调查目录授权" });
+    expect(picker).toHaveValue([oldGrant.id, retainedGrant.id]);
+    fireEvent.click(screen.getByText("默认配置与容量"));
+    fireEvent.change(screen.getByLabelText("成员数上限"), { target: { value: "12" } });
+
+    directories = [{ ...oldGrant, status: "revoked" }, retainedGrant, newGrant];
+    rerender(view(1));
+    expect(await screen.findByText("规则引用了失效的目录授权。", { selector: "[role='alert']" })).toBeVisible();
+    expect(within(picker).queryByRole("option", { name: "/original · 只读" })).toBeNull();
+    expect(screen.getByLabelText("成员数上限")).toHaveValue(12);
+    within(picker).getByRole<HTMLOptionElement>("option", { name: "/replacement · 只读" }).selected = true;
+    fireEvent.change(picker);
+    expect(screen.queryByText("规则引用了失效的目录授权。")).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "调查关键词（每行一个）" }), { target: { value: "只有表头\n文件为空" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存话题覆盖" }));
+
+    expect(await screen.findByText("已保存策略版本 6。")).toBeVisible();
+    expect(saved).toMatchObject({ ...investigationPolicy, revision: 6, max_members: 12, investigation: {
+      keywords: ["只有表头", "文件为空"], member_id: investigator.id, read_grant_ids: [retainedGrant.id, newGrant.id],
+    } });
   });
 
   it("向所选成员添加一项目录授权，保留既有目录", async () => {

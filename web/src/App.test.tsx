@@ -498,3 +498,55 @@ it("聊天请求可打开同一话题的授权预览并保留后续草稿", asyn
   fireEvent.click(within(context).getByRole("button", { name: "关闭详情" }));
   expect(input).toHaveValue("保留的后续说明");
 });
+
+it("已打开的策略面板跟随点击的授权来源，并保留手动选择直到再次打开预览", async () => {
+  const { feed, items, options, reads, writes } = setup();
+  options.inspectTopics = true;
+  const authorizationA: Decision = {
+    ...decision("p1", "preview-a"), kind: "authorization", task_id: undefined, thread_id: "t1", source_message_id: "source-a",
+    question: { text: "允许调查导出吗？", action: "authorize_work", options: [{ label: "授权本次", effect: "authorize" }] },
+  };
+  const authorizationB: Decision = {
+    ...authorizationA, id: "preview-b", version: 5, thread_id: "t2", source_message_id: "source-b",
+    question: { ...authorizationA.question, text: "允许调查告警吗？" },
+  };
+  feed.splice(0, feed.length,
+    { ...message, id: authorizationA.source_message_id, thread_id: authorizationA.thread_id, content: "请调查导出" },
+    { ...message, id: authorizationB.source_message_id, thread_id: authorizationB.thread_id, sequence: 2, content: "请调查告警" });
+  items.splice(0, items.length, authorizationA, authorizationB);
+  render(<App />);
+  await openChannel();
+  const sourceA = within((await screen.findByText("请调查导出")).closest("article")!);
+  const sourceB = within((await screen.findByText("请调查告警")).closest("article")!);
+  const openPreview = async (source: typeof sourceA) => fireEvent.click(await source.findByRole("button", { name: "查看授权预览" }));
+
+  await openPreview(sourceA);
+  const panel = within(screen.getByRole("complementary", { name: "频道详情" }));
+  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t1");
+  expect(await panel.findByRole("heading", { name: authorizationA.question.text })).toBeVisible();
+  await openPreview(sourceB);
+  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t2");
+  expect(await panel.findByRole("heading", { name: authorizationB.question.text })).toBeVisible();
+  expect(panel.queryByRole("heading", { name: authorizationA.question.text })).toBeNull();
+
+  fireEvent.change(panel.getByLabelText("策略适用话题"), { target: { value: "t1" } });
+  await panel.findByRole("heading", { name: authorizationA.question.text });
+  const policyReads = (thread: string) => reads.filter(path => path === `${c("p1")}/policy?thread_id=${thread}`).length;
+  const beforeRefresh = policyReads("t1");
+  FakeSource.instances[0].send("decision", "preview-refresh", { ...scope, entity_id: authorizationA.id });
+  await waitFor(() => expect(policyReads("t1")).toBeGreaterThan(beforeRefresh));
+  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t1");
+
+  const beforeReopen = policyReads("t2");
+  await openPreview(sourceB);
+  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t2");
+  expect(await panel.findByRole("heading", { name: authorizationB.question.text })).toBeVisible();
+  expect(panel.queryByRole("heading", { name: authorizationA.question.text })).toBeNull();
+  await waitFor(() => expect(policyReads("t2")).toBeGreaterThan(beforeReopen));
+  fireEvent.click(panel.getByRole("radio", { name: "授权本次" }));
+  fireEvent.click(panel.getByRole("button", { name: "提交答复" }));
+  expect(await panel.findByText("答复已保存 · 授权本次")).toBeVisible();
+  expect(writes).toEqual([expect.objectContaining({
+    path: `${base}/me/decisions/${authorizationB.id}/answer`, body: { version: authorizationB.version, option_index: 0 },
+  })]);
+});

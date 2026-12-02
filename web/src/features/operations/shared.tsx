@@ -16,6 +16,7 @@ export interface PanelContext {
   threads?: Thread[];
   threadError?: string;
   focusedDecision?: string;
+  policyPreviewTicket?: number;
   previewDecision?: Decision;
   onDecisionChange?: () => void;
   revision: number;
