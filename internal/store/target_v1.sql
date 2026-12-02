@@ -599,12 +599,13 @@ CREATE TABLE task_dependencies (
     rebind_decision_id TEXT,
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     PRIMARY KEY(task_id, dependency_task_id),
-    CHECK((pinned_submission_id IS NULL AND pinned_artifact_id IS NULL AND pinned_version_id IS NULL AND pinned_dependency_revision IS NULL)
-       OR (pinned_submission_id IS NOT NULL AND pinned_artifact_id IS NOT NULL AND pinned_version_id IS NOT NULL AND pinned_dependency_revision IS NOT NULL)),
+    CHECK((pinned_submission_id IS NULL) = (pinned_dependency_revision IS NULL)),
+    CHECK((pinned_artifact_id IS NULL) = (pinned_version_id IS NULL)),
+    CHECK(pinned_artifact_id IS NULL OR pinned_submission_id IS NOT NULL),
     CHECK(CASE WHEN source_project_id = project_id AND source_channel_id = channel_id THEN cross_scope_authorized_by IS NULL
-        ELSE cross_scope_authorized_by IS 'user' AND pinned_submission_id IS NOT NULL END),
+        ELSE cross_scope_authorized_by IS 'user' AND pinned_version_id IS NOT NULL END),
     CHECK((rebound_from_version_id IS NULL AND rebound_by IS NULL AND rebound_at IS NULL AND rebind_decision_id IS NULL)
-       OR (pinned_version_id IS NOT NULL AND rebound_by IS 'user' AND rebound_at IS NOT NULL)),
+       OR (pinned_submission_id IS NOT NULL AND rebound_by IS 'user' AND rebound_at IS NOT NULL)),
     FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(dependency_task_id, source_project_id, source_channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(pinned_submission_id, dependency_task_id, source_project_id, source_channel_id, pinned_dependency_revision)
@@ -622,8 +623,8 @@ WHEN NEW.task_id <> OLD.task_id OR NEW.project_id <> OLD.project_id OR NEW.chann
   OR NEW.source_project_id <> OLD.source_project_id OR NEW.source_channel_id <> OLD.source_channel_id
   OR NEW.cross_scope_authorized_by IS NOT OLD.cross_scope_authorized_by
   OR NEW.ready_when <> OLD.ready_when OR NEW.created_at <> OLD.created_at
-  OR (OLD.pinned_version_id IS NULL AND NEW.dependency_task_id <> OLD.dependency_task_id)
-  OR (OLD.pinned_version_id IS NOT NULL AND (
+  OR (OLD.pinned_submission_id IS NULL AND NEW.dependency_task_id <> OLD.dependency_task_id)
+  OR (OLD.pinned_submission_id IS NOT NULL AND (
       NEW.pinned_dependency_revision IS NOT OLD.pinned_dependency_revision
       OR NEW.pinned_submission_id IS NOT OLD.pinned_submission_id
       OR NEW.pinned_artifact_id IS NOT OLD.pinned_artifact_id

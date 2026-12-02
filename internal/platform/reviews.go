@@ -31,6 +31,9 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		(actor != domain.LocalUser && t.Assignment.MemberID != actor) {
 		return out, domain.PreconditionFailed
 	}
+	if err := requireCurrentDependencies(tx, t); err != nil {
+		return out, err
+	}
 	if scope.ThreadID == "" {
 		scope.ThreadID = t.ThreadID
 	}
@@ -153,6 +156,9 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	}
 	if t.Status != domain.TaskSubmitted || t.CurrentSubmissionID != in.SubmissionID || t.Mandate == nil || t.Assignment == nil {
 		return out, domain.PreconditionFailed
+	}
+	if err := requireCurrentDependencies(tx, t); err != nil {
+		return out, err
 	}
 	sub, err := tx.Submission(scope, in.SubmissionID)
 	if err != nil {

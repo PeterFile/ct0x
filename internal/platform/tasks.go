@@ -2,11 +2,13 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/scheduler"
 )
 
 func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.TaskInput) (domain.Task, error) {
@@ -59,7 +61,7 @@ func createTaskWithDependencies(tx domain.Transaction, events *[]domain.Event, s
 			return t, err
 		}
 		if dep.Pin != nil {
-			sub, err := loadPinSubmission(tx, source.Scope(), *dep.Pin)
+			sub, err := loadPinSubmission(tx, dep)
 			if err != nil {
 				return t, err
 			}
@@ -317,8 +319,10 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if out.TaskID == "" {
 		return out, domain.NotFound
 	}
+	previous := out.Pin
+	out.Pin = &pin
 	source := out.SourceChannel.Scope()
-	submission, err := loadPinSubmission(tx, source, pin)
+	submission, err := loadPinSubmission(tx, out)
 	if err != nil {
 		return out, err
 	}
@@ -327,11 +331,11 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		return out, err
 	}
 	if submission.TaskID != dep {
-		if out.Pin == nil {
+		if previous == nil {
 			return out, domain.PreconditionFailed
 		}
 		if !slices.ContainsFunc(upstream.Lineage, func(link domain.TaskLineage) bool {
-			return link.ChildTaskID == submission.TaskID && link.ParentTaskID == dep && link.ParentSubmissionID == out.Pin.SubmissionID
+			return link.ChildTaskID == submission.TaskID && link.ParentTaskID == dep && link.ParentSubmissionID == previous.SubmissionID
 		}) {
 			return out, domain.PreconditionFailed
 		}
@@ -339,30 +343,65 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	}
 	at := now()
 	out.ReboundFromVersionID = ""
-	if out.Pin != nil {
-		out.ReboundFromVersionID = out.Pin.VersionID
+	if previous != nil {
+		out.ReboundFromVersionID = previous.VersionID
 	}
-	out.ReboundAt, out.Pin = &at, &pin
+	out.ReboundAt = &at
 	if err := checkPin(out, submission); err != nil {
 		return out, err
 	}
 	if err := submissionReady(tx, source, out.ReadyWhen, submission, upstream); err != nil {
 		return out, err
 	}
+	if t.ActiveAttemptID != "" && (previous == nil || *previous != pin) {
+		attempt, err := tx.Attempt(scope.ProjectID, t.ActiveAttemptID)
+		if err != nil {
+			return out, err
+		}
+		if !scheduler.Active(attempt.State) {
+			t.ActiveAttemptID = ""
+			if err := tx.SaveTask(t.Task); err != nil {
+				return out, err
+			}
+		} else if attempt.TurnID != "" {
+			return out, domain.Conflict
+		}
+	}
 	emit(events, domain.EventTask, scope, id)
 	return out, tx.RebindDependency(scope, dep, out)
 }
 
-func loadPinSubmission(tx domain.Reader, source domain.Scope, pin domain.DependencyPin) (domain.Submission, error) {
-	if pin.SubmissionID == "" || pin.ArtifactID == "" || pin.VersionID == "" || pin.TaskRevision < 1 {
+func loadPinSubmission(tx domain.Reader, dep domain.Dependency) (domain.Submission, error) {
+	pin := dep.Pin
+	if pin.SubmissionID == "" || pin.TaskRevision < 1 || (pin.ArtifactID == "") != (pin.VersionID == "") ||
+		(dep.CrossScopeAuthorizedBy != "" && pin.VersionID == "") {
 		return domain.Submission{}, domain.Invalid
 	}
-	return tx.Submission(source, pin.SubmissionID)
+	return tx.Submission(dep.SourceChannel.Scope(), pin.SubmissionID)
 }
 
 func checkPin(dep domain.Dependency, sub domain.Submission) error {
-	if sub.TaskID != dep.DependencyTaskID || sub.TaskRevision != dep.Pin.TaskRevision || !slices.Contains(sub.Artifacts, dep.Pin.ArtifactRef) {
+	pin := dep.Pin
+	if sub.TaskID != dep.DependencyTaskID || sub.TaskRevision != pin.TaskRevision {
 		return domain.PreconditionFailed
+	}
+	if pin.VersionID == "" && len(sub.Artifacts) == 0 || slices.Contains(sub.Artifacts, pin.ArtifactRef) {
+		return nil
+	}
+	return domain.PreconditionFailed
+}
+
+func requireCurrentDependencies(tx domain.Reader, task domain.TaskDetails) error {
+	for _, dep := range task.Pins {
+		if dep.Pin == nil {
+			return domain.PreconditionFailed
+		}
+		if _, err := readyDependencyPin(tx, dep); err != nil {
+			if errors.Is(err, domain.Conflict) {
+				return domain.Problem{Code: domain.PreconditionFailed, Message: "任务依赖已失效，请改绑后重新执行"}
+			}
+			return err
+		}
 	}
 	return nil
 }
@@ -373,9 +412,6 @@ func readyDependencies(tx domain.Transaction, events *[]domain.Event, scope doma
 		pin, err := readyDependencyPin(tx, dep)
 		if err != nil {
 			return err
-		}
-		if pin == nil {
-			continue
 		}
 		if dep.Pin == nil {
 			dep.Pin = pin
@@ -405,7 +441,7 @@ func readyDependencyPin(tx domain.Reader, dep domain.Dependency) (*domain.Depend
 		return nil, err
 	}
 	if dep.Pin != nil {
-		sub, err := loadPinSubmission(tx, source, *dep.Pin)
+		sub, err := loadPinSubmission(tx, dep)
 		if err != nil {
 			return nil, err
 		}
@@ -424,14 +460,14 @@ func readyDependencyPin(tx domain.Reader, dep domain.Dependency) (*domain.Depend
 	if err := submissionReady(tx, source, dep.ReadyWhen, sub, upstream); err != nil {
 		return nil, err
 	}
-	switch len(sub.Artifacts) {
-	case 0:
-		return nil, nil
-	case 1:
-		return &domain.DependencyPin{ArtifactRef: sub.Artifacts[0], SubmissionID: sub.ID, TaskRevision: sub.TaskRevision}, nil
-	default:
+	if len(sub.Artifacts) > 1 {
 		return nil, domain.Conflict
 	}
+	pin := domain.DependencyPin{SubmissionID: sub.ID, TaskRevision: sub.TaskRevision}
+	if len(sub.Artifacts) == 1 {
+		pin.ArtifactRef = sub.Artifacts[0]
+	}
+	return &pin, nil
 }
 
 func submissionReady(tx domain.Reader, source domain.Scope, condition domain.DependencyCondition, sub domain.Submission, upstream domain.TaskDetails) error {
@@ -579,9 +615,19 @@ func recordDependencyImpacts(tx domain.Transaction, events *[]domain.Event, inpu
 		}
 		impact := domain.ConstraintImpact{ID: newID(), InputID: input.ID, TaskID: downstream.TaskID,
 			SourceTaskID: input.TaskID, TaskRevision: downstream.TaskRevision, Kind: "stale_pinned_dependency",
-			RefID: downstream.VersionID, NoticeMessageID: notice.ID, AffectedSubmissionID: downstream.CurrentSubmissionID, CreatedAt: now()}
+			RefID: downstream.RefID, NoticeMessageID: notice.ID, AffectedSubmissionID: downstream.CurrentSubmissionID, CreatedAt: now()}
 		if err := tx.InsertConstraintImpact(scope, impact); err != nil {
 			return err
+		}
+		if downstream.Status == domain.TaskSubmitted {
+			task, err := tx.Task(scope, downstream.TaskID)
+			if err != nil {
+				return err
+			}
+			task.Status, task.CurrentSubmissionID = domain.TaskOpen, ""
+			if err := tx.SaveTask(task.Task); err != nil {
+				return err
+			}
 		}
 		emit(events, domain.EventTask, scope, downstream.TaskID)
 	}

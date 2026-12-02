@@ -188,9 +188,10 @@ func scanDependency(s scanner) (d domain.Dependency, err error) {
 
 func (r repository) AffectedTaskPins(s domain.Scope, sourceTask domain.ID, revision int64) ([]domain.AffectedTaskPin, error) {
 	return readList(r, func(row scanner) (d domain.AffectedTaskPin, err error) {
-		err = row.Scan(&d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.VersionID, &d.CurrentSubmissionID)
+		err = row.Scan(&d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.Status, &d.RefID, &d.CurrentSubmissionID)
 		return
-	}, `SELECT t.project_id,t.channel_id,`+taskOriginThread+`,t.id,t.revision,d.pinned_version_id,COALESCE(t.current_submission_id,'')
+	}, `SELECT t.project_id,t.channel_id,`+taskOriginThread+`,t.id,t.revision,t.status,
+		COALESCE(d.pinned_version_id,d.pinned_submission_id),COALESCE(t.current_submission_id,'')
 		FROM task_dependencies d JOIN tasks t ON t.id=d.task_id AND t.project_id=d.project_id AND t.channel_id=d.channel_id
 		WHERE d.dependency_task_id=? AND d.source_project_id=? AND d.source_channel_id=? AND d.pinned_dependency_revision<?
 		AND t.status NOT IN ('accepted','cancelled')
@@ -217,8 +218,8 @@ func (r repository) SaveDependency(s domain.Scope, d domain.Dependency) error {
 func (r repository) PinDependency(s domain.Scope, d domain.Dependency) error {
 	return r.change(`UPDATE task_dependencies SET pinned_dependency_revision=?,pinned_submission_id=?,pinned_artifact_id=?,pinned_version_id=?
 		WHERE task_id=? AND dependency_task_id=? AND project_id=? AND channel_id=? AND source_project_id=? AND source_channel_id=?
-		AND pinned_version_id IS NULL`, domain.PreconditionFailed,
-		d.Pin.TaskRevision, d.Pin.SubmissionID, d.Pin.ArtifactID, d.Pin.VersionID,
+		AND pinned_submission_id IS NULL`, domain.PreconditionFailed,
+		d.Pin.TaskRevision, d.Pin.SubmissionID, nullZero(d.Pin.ArtifactID), nullZero(d.Pin.VersionID),
 		d.TaskID, d.DependencyTaskID, s.ProjectID, s.ChannelID, d.SourceProjectID, d.SourceChannelID)
 }
 
@@ -235,7 +236,7 @@ func (r repository) RebindDependency(s domain.Scope, previous domain.ID, d domai
 	AND NOT EXISTS(SELECT 1 FROM required r WHERE r.task_id=task_dependencies.task_id
 		AND r.project_id=task_dependencies.project_id AND r.channel_id=task_dependencies.channel_id)`, domain.PreconditionFailed,
 		d.DependencyTaskID, d.SourceProjectID, d.SourceChannelID, d.DependencyTaskID, d.Pin.TaskRevision, d.Pin.SubmissionID,
-		d.Pin.ArtifactID, d.Pin.VersionID, optionalTime(d.ReboundAt), d.TaskID, previous, s.ProjectID, s.ChannelID,
+		nullZero(d.Pin.ArtifactID), nullZero(d.Pin.VersionID), optionalTime(d.ReboundAt), d.TaskID, previous, s.ProjectID, s.ChannelID,
 		d.SourceProjectID, d.SourceChannelID, nullZero(d.ReboundFromVersionID))
 }
 
