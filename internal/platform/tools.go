@@ -63,16 +63,31 @@ func (s *Service) authenticateExecution(ctx context.Context, token string, verif
 				if _, err := r.Session(t.Scope, t.SessionID); err != nil {
 					return domain.ExecutionIdentity{}, err
 				}
-				if binding, ok := s.providerRuns.Load(t.ClaimToken); ok {
-					run := binding.(*providerRunBinding)
-					if run.process == t.Process {
-						run.mcp.Store(true)
-					}
-				}
 				return executionIdentity(t, w), nil
 			}
 		}
 		return domain.ExecutionIdentity{}, domain.Unauthorized
+	})
+}
+
+func (s *Service) ObserveMCP(ctx context.Context, id domain.ExecutionIdentity) {
+	binding, ok := s.providerRuns.Load(id.ClaimToken)
+	if !ok {
+		return
+	}
+	run := binding.(*providerRunBinding)
+	if run.mcp.Load() {
+		return
+	}
+	_ = s.db.View(ctx, func(r domain.Reader) error {
+		a, err := boundAccess(r, id)
+		if err != nil {
+			return err
+		}
+		if run.process == a.turn.Process {
+			run.mcp.Store(true)
+		}
+		return nil
 	})
 }
 

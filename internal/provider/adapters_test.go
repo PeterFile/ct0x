@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +23,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 	}{
 		{"acp", "end", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "mcp", domain.RunSucceeded, "hello world", true, false},
+		{"acp", "mcp-verifier", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "permission-denied", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "mcp-unsupported", domain.RunNotStarted, "", false, true},
 		{"acp", "version", domain.RunNotStarted, "", false, true},
@@ -47,6 +50,9 @@ func TestGenericAdapterReceipts(t *testing.T) {
 	} {
 		t.Run(tc.transport+"/"+tc.mode, func(t *testing.T) {
 			p, req := genericFixture(t, tc.transport, tc.mode)
+			if tc.mode == "mcp-verifier" {
+				req.MCPURL = fixtureVerifierMCPURL
+			}
 			var process domain.ProcessIdentity
 			var accepted bool
 			got, err := p.Run(context.Background(), req, func(e domain.ProviderEvent) error {
@@ -187,6 +193,79 @@ func TestGenericAdapterCancellationReceipts(t *testing.T) {
 	}
 }
 
+func TestNonInteractiveCancellationBeforeInput(t *testing.T) {
+	dir := t.TempDir()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	cmd := exec.Command(program, "-test.run=^TestGenericAdapterFixtureProcess$")
+	cmd.Dir = dir
+	cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "GORACE=atexit_sleep_ms=0", "AW_ADAPTER_FIXTURE=non-interactive/cancel-before-input"}
+	w, err := startWire(ctx, cmd, func(domain.ProviderEvent) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if exit, absent := w.finish(); exit != 2 || !absent {
+			t.Errorf("fixture exit=%d absent=%t, want confirmed cancellation", exit, absent)
+		}
+	}()
+	if !awaitFixture(ctx, dir, "cancel-ready") {
+		t.Fatal("fixture did not start after the launch gate opened")
+	}
+	stop := make(chan struct{})
+	close(stop)
+	got, err := runNonInteractive(w, domain.RunRequest{Prompt: "unsent input"}, stop)
+	if err != nil || got.state != domain.RunAborted {
+		t.Fatalf("state=%s err=%v, want confirmed cancellation", got.state, err)
+	}
+	if got.accepted {
+		t.Fatal("terminal cancellation acknowledged input when the fixture received empty stdin")
+	}
+}
+
+func TestNonInteractiveCancellationAfterPartialInput(t *testing.T) {
+	p, req := genericFixture(t, "non-interactive", "cancel-partial-input")
+	req.Prompt = strings.Repeat("partial input", 1<<20)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	bound := make(chan domain.ProcessIdentity, 1)
+	released := make(chan error, 1)
+	go func() {
+		select {
+		case id := <-bound:
+			if !awaitFixture(ctx, req.CWD, "partial-input-received") {
+				released <- errors.New("fixture did not receive partial input")
+				return
+			}
+			if err := p.Cancel(ctx, id, req.ClaimToken); err != nil {
+				released <- err
+				return
+			}
+			released <- os.WriteFile(filepath.Join(req.CWD, "release"), nil, 0600)
+		case <-ctx.Done():
+			released <- ctx.Err()
+		}
+	}()
+	accepted := false
+	got, err := p.Run(ctx, req, func(e domain.ProviderEvent) error {
+		if e.Process != nil {
+			bound <- *e.Process
+		}
+		accepted = accepted || e.AcceptedAt != nil
+		return nil
+	})
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+	if got.State != domain.RunUnknown || err == nil || got.FinishedAt != nil || accepted || got.AcceptedAt != nil {
+		t.Fatalf("partially written input returned state=%s err=%v finished=%t accepted=%t", got.State, err, got.FinishedAt != nil, accepted || got.AcceptedAt != nil)
+	}
+}
+
 func TestGenericAdapterRequiresSelectionAndBinding(t *testing.T) {
 	_, req := genericFixture(t, "acp", "must-not-start")
 	p := New("", "", t.TempDir())
@@ -206,14 +285,19 @@ func TestGenericAdapterRequiresSelectionAndBinding(t *testing.T) {
 }
 
 func TestGenericAdapterRejectsForgedMCPBinding(t *testing.T) {
-	for _, field := range []string{"token", "endpoint"} {
-		t.Run(field, func(t *testing.T) {
+	for _, tc := range []struct{ name, url, token string }{
+		{"member-token", fixtureMCPURL, "another-execution"},
+		{"member-query", fixtureMCPURL + "?member_id=another-member", fixtureClaim},
+		{"verifier-token", fixtureVerifierMCPURL, "another-execution"},
+		{"verifier-query", fixtureVerifierMCPURL + "?verification_id=another-run", fixtureClaim},
+		{"verifier-trailing-slash", fixtureVerifierMCPURL + "/", fixtureClaim},
+		{"verifier-escaped-path", "http://127.0.0.1:7310/api/v1/%76erifier-tools/mcp", fixtureClaim},
+		{"verifier-external-host", "http://192.0.2.1:7310" + domain.VerifierMCPPath, fixtureClaim},
+		{"other-endpoint", "http://127.0.0.1:7310/api/v1/other-tools/mcp", fixtureClaim},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			p, req := genericFixture(t, "acp", "mcp")
-			if field == "token" {
-				req.MCPToken = "another-execution"
-			} else {
-				req.MCPURL += "?member_id=another-member"
-			}
+			req.MCPURL, req.MCPToken = tc.url, tc.token
 			got, err := p.Run(context.Background(), req, func(domain.ProviderEvent) error {
 				t.Error("invalid binding reached the launch gate")
 				return nil

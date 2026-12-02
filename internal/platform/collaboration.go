@@ -10,6 +10,10 @@ import (
 
 const delegationPrefix = "delegation:"
 
+func usesTaskLocalContext(reason string) bool {
+	return strings.HasPrefix(reason, delegationPrefix) || strings.HasPrefix(reason, verifierPrefix)
+}
+
 func (s *Service) Delegations(ctx context.Context, scope domain.Scope, id domain.ID, q domain.PageQuery) (domain.Page[domain.WorkDelegation], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.WorkDelegation], error) {
 		if _, err := r.Task(scope, id); err != nil {

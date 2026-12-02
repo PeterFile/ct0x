@@ -26,9 +26,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	if s.cfg.MCPURL != "" {
 		req.MCPURL, req.MCPToken = s.cfg.MCPURL, job.turn.ClaimToken
 	}
-	verifying := strings.HasPrefix(job.wakeup.Reason, verifierPrefix)
-	if verifying || strings.HasPrefix(job.wakeup.Reason, delegationPrefix) {
+	if usesTaskLocalContext(job.wakeup.Reason) {
+		req.SessionID = job.turn.ID
 		req.PromptCacheKey = string(job.wakeup.ID)
+		verifying := strings.HasPrefix(job.wakeup.Reason, verifierPrefix)
 		if verifying {
 			base, ok := strings.CutSuffix(req.MCPURL, domain.MemberMCPPath)
 			if !ok {
@@ -36,7 +37,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			req.MCPURL = base + domain.VerifierMCPPath
 		}
-		plan.revision = hash(job.wakeup.Reason)
 		req.Prompt, err = s.collaborationPrompt(ctx, job.wakeup, verifying)
 		return plan, err
 	}

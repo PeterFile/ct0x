@@ -17,6 +17,7 @@ import (
 
 const fixtureClaim = "synthetic-adapter-claim"
 const fixtureMCPURL = "http://127.0.0.1:7310/api/v1/member-tools/mcp"
+const fixtureVerifierMCPURL = "http://127.0.0.1:7310/api/v1/verifier-tools/mcp"
 const fixtureSession = "acp-fixture-session"
 
 func genericFixture(t *testing.T, transport, mode string) (domain.Provider, domain.RunRequest) {
@@ -42,7 +43,7 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 	t.Helper()
 	d := AdapterDescriptor{ID: id, Path: path, Transport: AdapterTransport(transport), Env: env,
 		Args: []string{"-test.run=^TestGenericAdapterFixtureProcess$"}, Timeout: 8 * time.Second}
-	if mode == "mcp" || mode == "mcp-unsupported" {
+	if mode == "mcp" || mode == "mcp-verifier" || mode == "mcp-unsupported" {
 		d.Capabilities.MCP = true
 	}
 	if mode == "timeout" {
@@ -163,10 +164,14 @@ func acpFixture(mode string) int {
 	}
 	id = receive("session/new", true, &setup)
 	fixtureCheck(setup.CWD == os.Getenv("HOME") && setup.MCPServers != nil)
-	if mode == "mcp" {
+	if mode == "mcp" || mode == "mcp-verifier" {
+		name, endpoint := "aw_member", fixtureMCPURL
+		if mode == "mcp-verifier" {
+			name, endpoint = "aw_verifier", fixtureVerifierMCPURL
+		}
 		fixtureCheck(len(setup.MCPServers) == 1)
 		mcp := setup.MCPServers[0]
-		fixtureCheck(mcp.Type == "http" && mcp.Name == "aw_member" && mcp.URL == fixtureMCPURL && len(mcp.Headers) == 1)
+		fixtureCheck(mcp.Type == "http" && mcp.Name == name && mcp.URL == endpoint && len(mcp.Headers) == 1)
 		fixtureCheck(mcp.Headers[0].Name == "Authorization" && mcp.Headers[0].Value == "Bearer "+fixtureClaim)
 	} else {
 		fixtureCheck(len(setup.MCPServers) == 0)
@@ -232,6 +237,25 @@ func acpFixture(mode string) int {
 func nonInteractiveFixture(mode string) int {
 	in := json.NewDecoder(os.Stdin)
 	in.DisallowUnknownFields()
+	switch mode {
+	case "cancel-before-input":
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, syscall.SIGTERM)
+		defer signal.Stop(stop)
+		fixtureMark("cancel-ready")
+		fixtureCheck(in.Decode(new(any)) == io.EOF)
+		<-stop
+		_, _ = io.WriteString(os.Stdout, `{"version":1,"status":"cancelled"}`+"\n")
+		return 2
+	case "cancel-partial-input":
+		var first [1]byte
+		_, err := io.ReadFull(os.Stdin, first[:])
+		fixtureCheck(err == nil && first[0] == '{')
+		fixtureMark("partial-input-received")
+		fixtureAwaitRelease()
+		_, _ = io.WriteString(os.Stdout, `{"version":1,"status":"failed"}`+"\n")
+		return 1
+	}
 	var input struct {
 		Version       int    `json:"version"`
 		SystemPrompt  string `json:"system_prompt"`

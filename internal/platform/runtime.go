@@ -217,7 +217,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					if err != nil {
 						return err
 					}
-					if existing.TaskID == w.TaskID && !strings.HasPrefix(existing.Reason, delegationPrefix) && !strings.HasPrefix(existing.Reason, verifierPrefix) {
+					if existing.TaskID == w.TaskID && !usesTaskLocalContext(existing.Reason) {
 						return domain.Conflict
 					}
 				}
@@ -304,7 +304,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if session.CompactionState == domain.CompactionRequested {
 			return domain.Conflict
 		}
-		if session.ID == "" || session.ProviderID != member.ProviderID {
+		if session.ID == "" || (session.ProviderID != member.ProviderID && !usesTaskLocalContext(w.Reason)) {
 			session = domain.Session{ID: newID(), Scope: w.Scope, MemberID: w.MemberID, ProviderID: member.ProviderID,
 				CompactionState: domain.CompactionIdle, ResumedFromID: session.ID, CreatedAt: at, UpdatedAt: at}
 			if err := tx.SaveSession(session); err != nil {
@@ -454,7 +454,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	plan, err := s.prepareRun(ctx, job)
 	req := plan.request
 	if err == nil {
-		req.CWD, err = s.executionDir(ctx, job)
+		req.CWD, err = s.executionDir(ctx, job, req.SessionID)
 	}
 	if err == nil {
 		receipt, err = s.provider.Run(ctx, req, func(e domain.ProviderEvent) error {
@@ -490,9 +490,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 }
 
-func (s *Service) executionDir(ctx context.Context, job run) (string, error) {
+func (s *Service) executionDir(ctx context.Context, job run, providerSessionID domain.ID) (string, error) {
 	if !job.wakeup.UseWorktree {
-		dir := filepath.Join(s.cfg.DataDir, "execution", string(job.session.ID))
+		dir := filepath.Join(s.cfg.DataDir, "execution", string(providerSessionID))
 		return dir, os.MkdirAll(dir, 0700)
 	}
 	if job.attempt.ID == "" {
@@ -574,6 +574,9 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 }
 
 func saveContextProgress(tx domain.Transaction, t domain.Turn, native string, sequence int64, revision, expected string) error {
+	if revision == "" {
+		return nil
+	}
 	session, err := tx.Session(t.Scope, t.SessionID)
 	if err != nil {
 		return err
@@ -633,8 +636,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 				emit(events, domain.EventDelivery, t.Scope, t.DeliveryID)
 			}
-			if receipt.Text != "" && receipt.State == domain.RunSucceeded &&
-				!strings.HasPrefix(job.wakeup.Reason, verifierPrefix) && !strings.HasPrefix(job.wakeup.Reason, delegationPrefix) {
+			if receipt.Text != "" && receipt.State == domain.RunSucceeded && !usesTaskLocalContext(job.wakeup.Reason) {
 				current := true
 				if job.attempt.ID != "" {
 					task, err := tx.Task(t.Scope, job.attempt.TaskID)

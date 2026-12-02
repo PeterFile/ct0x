@@ -103,6 +103,7 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 			}
 			return
 		}
+		observe := func() { s.ObserveMCP(r.Context(), identity) }
 		switch call.Method {
 		case "initialize":
 			var params struct {
@@ -122,7 +123,7 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 				"protocolVersion": domain.MemberMCPVersion,
 				"capabilities":    map[string]any{"tools": struct{}{}},
 				"serverInfo":      map[string]string{"name": name, "version": "1.0.0"},
-			})
+			}, observe)
 		case "ping", "tools/list":
 			var params struct {
 				Meta map[string]json.RawMessage `json:"_meta"`
@@ -132,12 +133,12 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 				return
 			}
 			if call.Method == "ping" {
-				writeRPCResult(w, call.ID, struct{}{})
+				writeRPCResult(w, call.ID, struct{}{}, observe)
 				return
 			}
 			writeRPCResult(w, call.ID, struct {
 				Tools []toolDefinition `json:"tools"`
-			}{tools})
+			}{tools}, observe)
 		case "tools/call":
 			var params toolParams
 			if !decodeObject(call.Params, &params, false) {
@@ -158,7 +159,7 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 					return
 				}
 				result, err := callTool(s, r.Context(), identity, domain.MemberCall{Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input)})
-				writeToolResult(w, call.ID, result, err)
+				writeToolResult(w, call.ID, result, err, observe)
 				return
 			}
 			writeRPCError(w, 200, call.ID, -32602, "未定义此成员工具")
@@ -212,11 +213,14 @@ func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code i
 	WriteJSON(w, status, rpcResult{Version: "2.0", ID: id, Error: &rpcError{code, message}})
 }
 
-func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any) {
+func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any, observe func()) {
+	if observe != nil {
+		observe()
+	}
 	WriteJSON(w, http.StatusOK, rpcResult{Version: "2.0", ID: id, Result: result})
 }
 
-func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err error) {
+func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err error, observe func()) {
 	var code domain.Code
 	if err != nil {
 		if errors.Is(err, domain.Invalid) {
@@ -230,6 +234,7 @@ func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err 
 	var payload any = result
 	if err != nil {
 		payload = domain.Problem{Code: code, Message: code.Error()}
+		observe = nil
 	}
 	body, encodeErr := json.Marshal(payload)
 	if encodeErr != nil || len(body) > MaxJSONBodyBytes {
@@ -243,5 +248,5 @@ func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err 
 	writeRPCResult(w, id, struct {
 		Content []content `json:"content"`
 		IsError bool      `json:"isError"`
-	}{[]content{{"text", string(body)}}, err != nil})
+	}{[]content{{"text", string(body)}}, err != nil}, observe)
 }

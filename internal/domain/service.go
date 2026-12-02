@@ -190,4 +190,5 @@ type Service interface {
 	CallMemberTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
 	AuthenticateVerifier(context.Context, string) (ExecutionIdentity, error)
 	CallVerifierTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
+	ObserveMCP(context.Context, ExecutionIdentity)
 }

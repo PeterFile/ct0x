@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
 	"agentworkspace/internal/store"
 )
@@ -273,54 +277,80 @@ func checkProviderStatusEvidence(status domain.ProviderStatus, outcome string, s
 }
 
 func TestProviderRuntimeAndMCPObserveExecutedSelectionDuringReprobe(t *testing.T) {
-	p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
-	bound := make(chan struct{})
-	finish := make(chan struct{})
-	p.run = func(ctx context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-		r := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "执行完成", Usage: &domain.Usage{InputTokens: 1}}
-		binding := domain.ProviderEvent{Process: &process}
-		observed := providerObservation(installedProvider, "model_response", domain.TrustedLocal, 111)
-		if err := setEvidence(&binding, "selection", observed["selection"]); err != nil {
-			return r, err
-		}
-		if err := event(binding); err != nil {
-			return r, err
-		}
-		close(bound)
-		select {
-		case <-finish:
-		case <-ctx.Done():
-			return r, ctx.Err()
-		}
-		return r, setEvidence(&r, "provider", observed)
+	for _, tc := range []struct {
+		name, version, body, response string
+		status                        int
+		mcp                           bool
+	}{
+		{"invalid_version", "1999-01-01", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, `"code":"invalid"`, http.StatusBadRequest, false},
+		{"unavailable_method", domain.MemberMCPVersion, `{"jsonrpc":"2.0","id":1,"method":"resources/list"}`, `"code":-32601`, http.StatusOK, false},
+		{"forbidden_tool", domain.MemberMCPVersion, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_skill_draft","arguments":{"idempotency_key":"draft","name":"sample","content":"草稿"}}}`, `\"code\":\"forbidden\"`, http.StatusOK, false},
+		{"initialize", domain.MemberMCPVersion, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`, `"name":"aw_member"`, http.StatusOK, true},
+		{"list_tools", domain.MemberMCPVersion, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, `"tools":[`, http.StatusOK, true},
+		{"call_tool", domain.MemberMCPVersion, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_members"}}`, `"isError":false`, http.StatusOK, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+			bound := make(chan struct{})
+			finish := make(chan struct{})
+			p.run = func(ctx context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				r := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "执行完成", Usage: &domain.Usage{InputTokens: 1}}
+				binding := domain.ProviderEvent{Process: &process}
+				observed := providerObservation(installedProvider, "model_response", domain.TrustedLocal, 111)
+				if err := setEvidence(&binding, "selection", observed["selection"]); err != nil {
+					return r, err
+				}
+				if err := event(binding); err != nil {
+					return r, err
+				}
+				close(bound)
+				select {
+				case <-finish:
+				case <-ctx.Done():
+					return r, ctx.Err()
+				}
+				return r, setEvidence(&r, "provider", observed)
+			}
+			f, _, _ := newProviderStatusService(t, p)
+			member := f.member(t, "执行者", domain.Permanent)
+			f.message(t, domain.MessageInput{Content: "开始", RecipientMemberIDs: []domain.ID{member.ID}}, key("run"))
+			req := nextRun(t, f.p)
+			select {
+			case <-bound:
+			case <-time.After(4 * time.Second):
+				t.Fatal("provider process not bound")
+			}
+			next := installedProvider
+			next.Version = "2"
+			p.selected.Store(next)
+			if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress}, f.s, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPost, req.MCPURL, strings.NewReader(tc.body))
+			r.Header.Set("Authorization", "Bearer "+req.MCPToken)
+			r.Header.Set("MCP-Protocol-Version", tc.version)
+			r.Header.Set("Accept", "application/json, text/event-stream")
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			server.Handler.ServeHTTP(w, r)
+			if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.response) {
+				t.Fatalf("MCP response: %d %s, want %d containing %s", w.Code, w.Body, tc.status, tc.response)
+			}
+			close(finish)
+			waitProviderRun(t, f, member.ID, domain.RunSucceeded)
+			assertProviderObservation(t, readProviderStatus(t, f.s), domain.ConnectivityUnchecked, false, false, false, false)
+			p.selected.Store(installedProvider)
+			statuses, err := f.s.ReprobeProviders(f.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertProviderObservation(t, statuses[0], domain.ConnectivityAvailable, true, tc.mcp, false, false)
+		})
 	}
-	f, _, _ := newProviderStatusService(t, p)
-	member := f.member(t, "执行者", domain.Permanent)
-	f.message(t, domain.MessageInput{Content: "开始", RecipientMemberIDs: []domain.ID{member.ID}}, key("run"))
-	req := nextRun(t, f.p)
-	select {
-	case <-bound:
-	case <-time.After(4 * time.Second):
-		t.Fatal("provider process not bound")
-	}
-	next := installedProvider
-	next.Version = "2"
-	p.selected.Store(next)
-	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.AuthenticateMember(f.ctx, req.ClaimToken); err != nil {
-		t.Fatal(err)
-	}
-	close(finish)
-	waitProviderRun(t, f, member.ID, domain.RunSucceeded)
-	assertProviderObservation(t, readProviderStatus(t, f.s), domain.ConnectivityUnchecked, false, false, false, false)
-	p.selected.Store(installedProvider)
-	statuses, err := f.s.ReprobeProviders(f.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertProviderObservation(t, statuses[0], domain.ConnectivityAvailable, true, true, false, false)
 }
 
 func TestProviderConnectivityRequiresTypedModelOutcome(t *testing.T) {

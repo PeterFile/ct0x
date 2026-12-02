@@ -56,14 +56,23 @@ type acpMCPServer struct {
 	Headers []acpHeader `json:"headers"`
 }
 
-func acpMemberMCP(req domain.RunRequest) (*acpMCPServer, error) {
+func acpLoopbackMCP(req domain.RunRequest) (*acpMCPServer, error) {
 	u, err := url.Parse(req.MCPURL)
 	if err != nil || u.Scheme != "http" || u.User != nil || u.Fragment != "" || u.ForceQuery || u.RawQuery != "" ||
-		u.EscapedPath() != domain.MemberMCPPath || !mcpLoopback(u.Hostname()) || req.MCPToken != req.ClaimToken ||
+		!mcpLoopback(u.Hostname()) || req.MCPToken != req.ClaimToken ||
 		strings.ContainsAny(req.MCPToken, "\r\n\x00") {
 		return nil, domain.Invalid
 	}
-	return &acpMCPServer{Type: "http", Name: "aw_member", URL: req.MCPURL,
+	var name string
+	switch u.EscapedPath() {
+	case domain.MemberMCPPath:
+		name = domain.MemberMCPName
+	case domain.VerifierMCPPath:
+		name = domain.VerifierMCPName
+	default:
+		return nil, domain.Invalid
+	}
+	return &acpMCPServer{Type: "http", Name: name, URL: req.MCPURL,
 		Headers: []acpHeader{{Name: "Authorization", Value: "Bearer " + req.MCPToken}}}, nil
 }
 

@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -120,9 +121,16 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 				}
 				currentPolicy = &p
 			}
-			if check.PolicyID == currentPolicy.ID {
-				return true, nil
+			if check.PolicyID != currentPolicy.ID {
+				continue
 			}
+			if err := checkVerifierArtifactAuthors(tx, scope, sub.Artifacts, check.VerifierID); err != nil {
+				if errors.Is(err, domain.Forbidden) {
+					continue
+				}
+				return false, err
+			}
+			return true, nil
 		}
 		if page.NextCursor == "" {
 			return false, nil

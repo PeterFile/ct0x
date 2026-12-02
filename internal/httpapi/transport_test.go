@@ -49,6 +49,7 @@ func (s apiStub) AuthenticateMember(_ context.Context, token string) (domain.Exe
 func (s apiStub) CallMemberTool(_ context.Context, identity domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
 	return s.tool(identity, call)
 }
+func (apiStub) ObserveMCP(context.Context, domain.ExecutionIdentity) {}
 
 func serverFor(t *testing.T, s domain.Service, addr string) *http.Server {
 	t.Helper()

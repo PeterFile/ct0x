@@ -29,12 +29,14 @@ type nonInteractiveReceipt struct {
 }
 
 func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (adapterResult, error) {
+	inputSent := false
 	if !cancelRequested(cancel) {
 		input := nonInteractiveInput{Version: nonInteractiveVersion, Prompt: req.Prompt, SystemPrompt: req.SystemPrompt,
 			Model: req.Model, ThinkingLevel: req.ThinkingLevel}
 		if err := w.send(input); err != nil {
 			return adapterResult{}, err
 		}
+		inputSent = true
 	}
 	_ = w.input.Close()
 	signalled := false
@@ -64,7 +66,7 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (
 	if _, err := read(); !errors.Is(err, io.EOF) {
 		return adapterResult{}, protocolError
 	}
-	out := adapterResult{accepted: true, text: receipt.Text}
+	out := adapterResult{accepted: inputSent, text: receipt.Text}
 	switch receipt.Status {
 	case "succeeded":
 		out.state, out.exitCode = domain.RunSucceeded, 0

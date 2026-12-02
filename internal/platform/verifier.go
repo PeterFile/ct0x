@@ -74,11 +74,27 @@ func verificationSubmission(r domain.Reader, scope domain.Scope, task domain.Tas
 	if sub.TaskID != task.ID || sub.TaskRevision != task.Revision || sub.AttemptID != task.ActiveAttemptID {
 		return sub, domain.PreconditionFailed
 	}
-	if member.ID == sub.SubmittedBy || member.ID == task.Assignment.MemberID || member.Status != domain.MemberActive ||
-		(member.TaskID != "" && member.TaskID != task.ID) {
+	if member.ID == sub.SubmittedBy || member.ID == task.Assignment.MemberID || !verifierMemberAllowed(member, task.ID) {
 		return sub, domain.Forbidden
 	}
-	return sub, nil
+	return sub, checkVerifierArtifactAuthors(r, scope, sub.Artifacts, member.ID)
+}
+
+func verifierMemberAllowed(member domain.Member, taskID domain.ID) bool {
+	return member.Status == domain.MemberActive && (member.TaskID == "" || member.TaskID == taskID)
+}
+
+func checkVerifierArtifactAuthors(r domain.Reader, scope domain.Scope, refs []domain.ArtifactRef, verifier domain.ID) error {
+	for _, ref := range refs {
+		version, err := r.ArtifactVersion(scope, ref)
+		if err != nil {
+			return err
+		}
+		if version.AuthorID == verifier {
+			return domain.Forbidden
+		}
+	}
+	return nil
 }
 
 func verificationForWake(r domain.Reader, w domain.Wakeup, task domain.TaskDetails, p domain.Policy, member domain.Member) (work verificationWork, err error) {
@@ -99,43 +115,47 @@ func verificationForWake(r domain.Reader, w domain.Wakeup, task domain.TaskDetai
 	return work, err
 }
 
-func verifierAccess(r domain.Reader, id domain.ExecutionIdentity) (a access, work verificationWork, err error) {
-	a, err = boundAccess(r, id)
+func boundVerifierAccess(r domain.Reader, id domain.ExecutionIdentity) (access, error) {
+	a, err := boundAccess(r, id)
 	if err != nil {
-		return a, work, err
+		return a, err
 	}
 	if !strings.HasPrefix(a.wakeup.Reason, verifierPrefix) {
-		return a, work, domain.Unauthorized
-	}
-	a.task, err = r.Task(a.turn.Scope, a.wakeup.TaskID)
-	if err != nil {
-		return a, work, err
-	}
-	if a.task.Assignment == nil || a.task.Mandate == nil || a.task.Assignment.ID != a.wakeup.AssignmentID ||
-		a.task.Assignment.MandateID != a.task.Mandate.ID {
-		return a, work, domain.PreconditionFailed
-	}
-	p, err := taskAuthority(r, a.turn.Scope, a.task)
-	if err != nil {
-		return a, work, err
+		return a, domain.Unauthorized
 	}
 	a.member, err = r.Member(a.turn.Scope, a.turn.MemberID)
+	if err == nil && !verifierMemberAllowed(a.member, a.wakeup.TaskID) {
+		err = domain.Forbidden
+	}
+	return a, err
+}
+
+func currentVerificationWork(r domain.Reader, a access) (work verificationWork, err error) {
+	task, err := r.Task(a.turn.Scope, a.wakeup.TaskID)
 	if err != nil {
-		return a, work, err
+		return work, err
 	}
-	work, err = verificationForWake(r, a.wakeup, a.task, p, a.member)
+	if task.Assignment == nil || task.Mandate == nil || task.Assignment.ID != a.wakeup.AssignmentID ||
+		task.Assignment.MandateID != task.Mandate.ID {
+		return work, domain.PreconditionFailed
+	}
+	p, err := taskAuthority(r, a.turn.Scope, task)
 	if err != nil {
-		return a, work, err
+		return work, err
 	}
-	a.attempt, err = r.TurnAttempt(a.turn.ID)
+	work, err = verificationForWake(r, a.wakeup, task, p, a.member)
 	if err != nil {
-		return a, work, err
+		return work, err
 	}
-	if a.attempt.ID != id.AttemptID || a.attempt.ActorID != a.turn.MemberID || a.attempt.TaskID != a.task.ID ||
-		a.attempt.TaskRevision != a.task.Revision || a.attempt.AssignmentID != a.wakeup.AssignmentID || a.attempt.ID == work.submission.AttemptID {
-		return a, work, domain.PreconditionFailed
+	attempt, err := r.TurnAttempt(a.turn.ID)
+	if err != nil {
+		return work, err
 	}
-	return a, work, nil
+	if attempt.ID != a.wakeup.AttemptID || attempt.ActorID != a.turn.MemberID || attempt.TaskID != task.ID ||
+		attempt.TaskRevision != task.Revision || attempt.AssignmentID != a.wakeup.AssignmentID || attempt.ID == work.submission.AttemptID {
+		return work, domain.PreconditionFailed
+	}
+	return work, nil
 }
 
 func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
@@ -147,7 +167,11 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 		}
 		return view(ctx, s, func(r domain.Reader) (domain.ToolReadArtifactResult, error) {
 			var out domain.ToolReadArtifactResult
-			a, work, err := verifierAccess(r, id)
+			a, err := boundVerifierAccess(r, id)
+			if err != nil {
+				return out, err
+			}
+			work, err := currentVerificationWork(r, a)
 			if err != nil {
 				return out, err
 			}
@@ -173,15 +197,18 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 			return nil, domain.Invalid
 		}
 		var a access
-		var work verificationWork
 		m := domain.Mutation{Key: in.IdempotencyKey, PayloadSHA256: call.PayloadSHA256}
 		return guardedMutation(ctx, s, "mcp:"+string(call.Name), id.MemberID, id.TurnID, m, func(tx domain.Transaction) error {
 			var err error
-			a, work, err = verifierAccess(tx, id)
+			a, err = boundVerifierAccess(tx, id)
 			return err
 		}, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
-			out := domain.Verification{ID: newID(), TaskID: a.task.ID, TaskRevision: work.submission.TaskRevision, Artifacts: work.submission.Artifacts,
-				VerifierID: a.turn.MemberID, TurnID: a.turn.ID, AttemptID: a.attempt.ID, RequestID: work.request.ID, PolicyID: work.request.PolicyID, CreatedAt: now(),
+			work, err := currentVerificationWork(tx, a)
+			if err != nil {
+				return domain.Verification{}, err
+			}
+			out := domain.Verification{ID: newID(), TaskID: work.submission.TaskID, TaskRevision: work.submission.TaskRevision, Artifacts: work.submission.Artifacts,
+				VerifierID: a.turn.MemberID, TurnID: a.turn.ID, AttemptID: a.wakeup.AttemptID, RequestID: work.request.ID, PolicyID: work.request.PolicyID, CreatedAt: now(),
 				VerificationInput: domain.VerificationInput{SubmissionID: work.submission.ID, Kind: verifierKind, Outcome: in.Outcome, Evidence: in.Evidence}}
 			emit(events, domain.EventTask, a.turn.Scope, out.TaskID)
 			return out, tx.InsertVerification(a.turn.Scope, out)

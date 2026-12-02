@@ -3,11 +3,14 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,14 +62,24 @@ func collaborationSetup(t *testing.T, workspaceWrite bool) collaborationFixture 
 		t.Fatal(err)
 	}
 	decisions := make(chan domain.Decision, 1)
+	var runCount atomic.Int64
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
-		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "stub"}); err != nil {
+		native := req.NativeSessionID
+		if native == "" {
+			native = fmt.Sprintf("stub-%d", runCount.Add(1))
+		}
+		verifying := strings.HasSuffix(req.MCPURL, verifierMCP)
+		event := domain.ProviderEvent{Process: &process}
+		if !verifying {
+			event.AcceptedAt, event.NativeSessionID = &at, native
+		}
+		if err := emit(event); err != nil {
 			return domain.ExecutionReceipt{}, err
 		}
-		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: "stub", AcceptedAt: &at, FinishedAt: &at}
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}
 		run := taskRun{request: req, release: make(chan struct{})}
-		if !strings.HasSuffix(req.MCPURL, verifierMCP) {
+		if !verifying {
 			id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 			if err != nil {
 				return receipt, err
@@ -363,6 +376,20 @@ func TestIndependentVerifierMCP(t *testing.T) {
 	if check.ReviewedBy != domain.LocalUser || check.SubmissionID != sub.ID {
 		t.Fatalf("review = %+v", check)
 	}
+	t.Run("retry after human acceptance", func(t *testing.T) {
+		retry := toolResponse[verification](t, f.tool(verifier, verifierMCP, "record_verification", checkArgs))
+		if !reflect.DeepEqual(retry, result) {
+			t.Fatalf("committed verification = %+v, retry = %+v", result, retry)
+		}
+	})
+	newRecord := f.tool(verifier, verifierMCP, "record_verification", strings.Replace(checkArgs, `"record"`, `"new-after-acceptance"`, 1))
+	if !strings.Contains(newRecord.Body.String(), `"isError":true`) || !strings.Contains(newRecord.Body.String(), "precondition_failed") {
+		t.Fatalf("new verification after acceptance = %d %s", newRecord.Code, newRecord.Body.String())
+	}
+	changedRecord := f.tool(verifier, verifierMCP, "record_verification", strings.Replace(checkArgs, `"passed"`, `"failed"`, 1))
+	if !strings.Contains(changedRecord.Body.String(), `"isError":true`) || !strings.Contains(changedRecord.Body.String(), "conflict") {
+		t.Errorf("changed replay after acceptance = %d %s", changedRecord.Code, changedRecord.Body.String())
+	}
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
 		ownerClaims, err := r.Claims(owner.identity.TurnID)
 		if err != nil {
@@ -386,6 +413,193 @@ func TestIndependentVerifierMCP(t *testing.T) {
 	close(verifier.release)
 	close(owner.release)
 	waitFor(t, func() bool {
-		return f.request("POST", verifierMCP, ping, "", verifier.request.MCPToken).Code == 401
+		return f.tool(verifier, verifierMCP, "record_verification", checkArgs).Code == 401
+	})
+}
+
+func TestVerifierEligibilityUsesEveryPinnedArtifactAuthor(t *testing.T) {
+	for _, pinAuthoredVersion := range []bool{true, false} {
+		name := "authored version unpinned"
+		if pinAuthoredVersion {
+			name = "authored version pinned"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := collaborationSetup(t, false)
+			owner := f.next(t)
+			defer close(owner.release)
+			f.requestDelegation(t)
+			child := f.next(t)
+			var authored []domain.ArtifactVersion
+			for _, name := range []string{"样本甲", "样本乙"} {
+				v := toolResponse[domain.ArtifactVersion](t, f.tool(child, domain.MemberMCPPath, "publish_artifact",
+					fmt.Sprintf(`{"idempotency_key":%q,"name":%q,"content":"协作成果"}`, name, name)))
+				if v.AuthorID != f.child.ID || v.SourceTaskID != f.task.ID {
+					t.Fatalf("published version provenance = %+v", v)
+				}
+				authored = append(authored, v)
+			}
+			close(child.release)
+			slices.SortFunc(authored, func(a, b domain.ArtifactVersion) int {
+				return strings.Compare(string(a.ArtifactID), string(b.ArtifactID))
+			})
+			artifactsPath := strings.Split(f.path(), "/tasks/")[0] + "/artifacts"
+			var current []domain.ArtifactVersion
+			for i, v := range authored {
+				body := fmt.Sprintf(`{"name":"订正的样本","content":"人类订正","task_id":%q,"artifact_id":%q,"expected_version_id":%q}`, f.task.ID, v.ArtifactID, v.ID)
+				current = append(current, response[domain.ArtifactVersion](t, f.request("POST", artifactsPath, body, fmt.Sprintf("revise-%d", i), ""), 201))
+			}
+			second := current[1]
+			if pinAuthoredVersion {
+				second = authored[1]
+			}
+			sub := f.submitForVerification(t, owner, []domain.ArtifactRef{
+				{ArtifactID: current[0].ArtifactID, VersionID: current[0].ID},
+				{ArtifactID: second.ArtifactID, VersionID: second.ID},
+			})
+			w := f.requestVerifier(sub, f.child.ID)
+			if pinAuthoredVersion {
+				if w.Code != 403 {
+					t.Errorf("contributor requesting verification = %d, want 403", w.Code)
+				}
+				checks := response[domain.Page[domain.Verification]](t, f.request("GET", f.path()+"/verifications", "", "", ""), 200)
+				if len(checks.Items) != 0 {
+					t.Errorf("ineligible verifier created a request: %+v", checks)
+				}
+				w = f.requestVerifier(sub, f.coordinator.ID)
+			}
+			pending := response[domain.Verification](t, w, 201)
+			if pending.SubmissionID != sub.ID || pending.Outcome != domain.VerificationPending {
+				t.Fatalf("verification request = %+v", pending)
+			}
+			if pinAuthoredVersion {
+				previous := pending
+				previous.ID, previous.RequestID, previous.VerifierID = "previous-request", "previous-request", f.child.ID
+				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+					p, err := tx.Policy(f.scope)
+					if err != nil {
+						return err
+					}
+					previous.PolicyID = p.ID
+					if err := tx.InsertVerification(f.scope, previous); err != nil {
+						return err
+					}
+					previous.ID, previous.Outcome, previous.Evidence = "previous-result", domain.VerificationPassed, "旧版本的通过记录"
+					return tx.InsertVerification(f.scope, previous)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				accept := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
+				response[any](t, f.request("POST", f.path()+"/reviews", accept, "accept-after-contributor-check", ""), 409)
+			}
+		})
+	}
+}
+
+func TestTaskLocalRunsPreserveMemberSession(t *testing.T) {
+	for _, name := range []string{"delegation", "verification"} {
+		t.Run(name, func(t *testing.T) {
+			f := collaborationSetup(t, false)
+			owner := f.next(t)
+			defer close(owner.release)
+
+			scope := f.scope
+			scope.ThreadID = f.task.ThreadID
+			chat := func(content string) domain.MessageResult {
+				return f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RouteDirect,
+					RecipientMemberIDs: []domain.ID{f.child.ID}, Content: content}, key(content))
+			}
+			memberSession := func() (session domain.Session) {
+				t.Helper()
+				if err := f.db.View(f.ctx, func(r domain.Reader) error {
+					var err error
+					session, err = r.MemberSession(scope, f.child.ID)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return session
+			}
+			const chatContent = "普通讨论独有消息"
+			initial := chat(chatContent)
+			ordinary := f.next(t)
+			close(ordinary.release)
+			f.waitForSettled(t, ordinary.identity.TurnID)
+			before := memberSession()
+			if before.NativeSessionID == "" || before.ContextRevision == "" || before.DeliveredThroughSequence < initial.Message.Sequence {
+				t.Fatalf("ordinary session was not established: %+v", before)
+			}
+
+			if name == "delegation" {
+				f.requestDelegation(t)
+			} else {
+				sub := f.submitForVerification(t, owner, []domain.ArtifactRef{})
+				response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), 201)
+			}
+			special := f.next(t)
+			if special.request.SessionID == ordinary.request.SessionID || special.request.NativeSessionID != "" ||
+				special.request.CWD == ordinary.request.CWD || strings.Contains(special.request.Prompt, chatContent) {
+				t.Errorf("task-local run did not isolate the provider session, directory and input: session %q, native %q, cwd %q, prompt %s",
+					special.request.SessionID, special.request.NativeSessionID, special.request.CWD, special.request.Prompt)
+			}
+			id := special.identity
+			if name == "verification" {
+				var err error
+				id, err = f.s.AuthenticateVerifier(f.ctx, special.request.MCPToken)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.s.CompactSession(f.ctx, scope, before.ID, key("compact during task-local run")); !errors.Is(err, domain.Conflict) {
+				t.Fatalf("active task-local run did not hold the member session lock: %v", err)
+			}
+			close(special.release)
+			f.waitForSettled(t, id.TurnID)
+			after := memberSession()
+			if after.ID != before.ID || after.NativeSessionID != before.NativeSessionID || after.ContextRevision != before.ContextRevision ||
+				after.DeliveredThroughSequence != before.DeliveredThroughSequence {
+				t.Errorf("task-local run changed ordinary session: before %+v, after %+v", before, after)
+			}
+
+			chat("普通讨论续接消息")
+			resumed := f.next(t)
+			close(resumed.release)
+			if resumed.request.SessionID != ordinary.request.SessionID || resumed.request.NativeSessionID != before.NativeSessionID ||
+				strings.Contains(resumed.request.Prompt, chatContent) || !strings.Contains(resumed.request.Prompt, "普通讨论续接消息") {
+				t.Errorf("ordinary conversation was not resumed: session %q, native %q, want %q and %q",
+					resumed.request.SessionID, resumed.request.NativeSessionID, ordinary.request.SessionID, before.NativeSessionID)
+			}
+		})
+	}
+}
+
+func (f collaborationFixture) requestDelegation(t *testing.T) {
+	t.Helper()
+	body := fmt.Sprintf(`{"delegate_member_id":%q,"question":"请核查小样本"}`, f.child.ID)
+	response[domain.WorkDelegation](t, f.request("POST", f.path()+"/delegations", body, "delegate", ""), 201)
+}
+
+func (f collaborationFixture) submitForVerification(t *testing.T, owner taskRun, refs []domain.ArtifactRef) domain.Submission {
+	t.Helper()
+	artifacts, err := json.Marshal(refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"已交付","artifacts":%s}`, f.task.ID, artifacts)
+	return toolResponse[domain.Submission](t, f.tool(owner, domain.MemberMCPPath, "submit_result", args))
+}
+
+func (f collaborationFixture) requestVerifier(sub domain.Submission, member domain.ID) *httptest.ResponseRecorder {
+	body := fmt.Sprintf(`{"submission_id":%q,"verifier_member_id":%q}`, sub.ID, member)
+	return f.request("POST", f.path()+"/verification-requests", body, "verification-"+string(member), "")
+}
+
+func (f collaborationFixture) waitForSettled(t *testing.T, turn domain.ID) {
+	t.Helper()
+	waitFor(t, func() bool {
+		run, err := f.s.AgentRun(f.ctx, turn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.State == domain.RunSucceeded && run.AcceptedAt != nil
 	})
 }

@@ -16,7 +16,7 @@
 
 适配器通过 stdio 交换换行分帧的 JSON-RPC 2.0。`initialize` 协商版本 `1`，随后用绝对 `cwd` 与 `mcpServers` 调用 `session/new`。`session/prompt` 使用返回的 `sessionId`，把平台系统说明和本轮输入作为文本块发送。模型与思考级别由选定的 ACP 启动命令配置。[ACP 传输规范](https://agentclientprotocol.com/protocol/v1/transports) · [初始化规范](https://agentclientprotocol.com/protocol/v1/initialization) · [会话规范](https://agentclientprotocol.com/protocol/v1/session-setup)
 
-只有描述符启用 `Capabilities.MCP` 且握手声明 `mcpCapabilities.http`，适配器才传入 `aw_member` 回环 MCP。地址限定为 `/api/v1/member-tools/mcp`，bearer 必须与服务端本轮 `ClaimToken` 一致。MCP 服务端解析身份与授权。客户端拒绝 ACP 文件和终端请求，权限请求只选择 `reject_once`，取消后返回 `cancelled`。[ACP 工具调用规范](https://agentclientprotocol.com/protocol/v1/tool-calls)
+描述符启用 `Capabilities.MCP` 且握手声明 `mcpCapabilities.http` 时，适配器按服务端给出的回环地址传入 MCP。成员工具使用 `aw_member` 和 `/api/v1/member-tools/mcp`，验证工具使用 `aw_verifier` 和 `/api/v1/verifier-tools/mcp`。Bearer 必须与服务端本轮 `ClaimToken` 一致。MCP 服务端解析身份与授权。客户端拒绝 ACP 文件和终端请求，权限请求只选择 `reject_once`，取消后返回 `cancelled`。[ACP 工具调用规范](https://agentclientprotocol.com/protocol/v1/tool-calls)
 
 同会话 `agent_message_chunk` 文本按序拼接。首个匹配文本更新证明输入已受理，缺少文本更新时由匹配的终态回执确认。`session/cancel` 为无 ID 通知，已发出的 `session/prompt` 仍须返回 `stopReason`。收到 `cancelled` 前可继续接收同会话更新。`end_turn`、`max_tokens` 或 `max_turn_requests`、`refusal` 分别对应 `succeeded`、`truncated`、`failed`。本轮发出取消通知后收到 `cancelled` 对应 `aborted`。协议版本或能力不符，以及提交提示前收到明确 RPC 拒绝，在进程正常退出后返回 `not_started`。[ACP 提示轮次规范](https://agentclientprotocol.com/protocol/v1/prompt-turn)
 
@@ -32,4 +32,4 @@
 | `failed` | `1` | `failed` |
 | `cancelled` | `2` | `aborted`，需收到本轮 `SIGTERM` |
 
-适配器在终态 JSON、退出码和进程组检查一致后确认输入受理。空 stdout、额外记录、未定义字段、版本错误、信号终止或退出码冲突均返回 `unknown`。该传输通过进程身份发送 `SIGTERM`，封装负责终止工作并写出取消回执。输入协议无平台 MCP 凭据。
+适配器确认完整写入 stdin 后，仍需终态 JSON、退出码和进程组检查一致才确认输入受理。空 stdout、额外记录、未定义字段、版本错误、信号终止或退出码冲突均返回 `unknown`。该传输通过进程身份发送 `SIGTERM`，封装负责终止工作并写出取消回执。输入协议无平台 MCP 凭据。

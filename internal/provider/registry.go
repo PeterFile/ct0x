@@ -167,7 +167,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	var mcp *acpMCPServer
 	if d.Capabilities.MCP && (req.MCPURL != "" || req.MCPToken != "") {
 		var err error
-		mcp, err = acpMemberMCP(req)
+		mcp, err = acpLoopbackMCP(req)
 		if err != nil {
 			return receipt, err
 		}
