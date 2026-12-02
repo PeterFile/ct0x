@@ -130,15 +130,21 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		}
 		return nil, &t, nil
 	}
+	if !known {
+		d := domain.Decision{ID: newID(), Scope: source.Scope, Kind: domain.ClarificationDecision, Relay: "origin_thread",
+			Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: domain.LocalUser, Version: 1, CreatedAt: now(),
+			Question: domain.DecisionQuestion{Text: "请说明这次工作要交付什么？", Facts: source.Content,
+				Action: domain.ContinueWork, PolicyRevision: p.Revision}}
+		emit(events, domain.EventDecision, source.Scope, d.ID)
+		return &d, nil, tx.SaveDecision(d)
+	}
+
 	question := "是否授权执行此请求？"
 	permanent := "持续允许文字工作"
 	if in.WorkspaceWrite {
 		permanent = "持续允许此话题的获准写入"
 	}
 	options := []domain.DecisionOption{{Label: "授权本次", Effect: "authorize"}, {Label: permanent, Effect: "authorize_permanent"}, {Label: "继续讨论", Effect: "dismiss"}}
-	if !known {
-		question = "请说明这次工作要交付什么？"
-	}
 	if len(workers) > 1 {
 		question = "请确认这次工作的负责人"
 		options = options[:0]
@@ -164,27 +170,57 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 		if err != nil {
 			return in, false, err
 		}
+		var objective domain.Message
 		var candidates []domain.Message
 		for _, m := range page.Items {
-			if m.Sequence >= source.Sequence || m.SourceKind != domain.SourceUser || coordination.Classify(m.Content) == coordination.BeginWork {
+			if m.Sequence >= source.Sequence {
 				continue
 			}
-			if coordination.Classify(m.Content) == coordination.RequestWork || source.ReplyToMessageID == m.ID ||
-				strings.Contains(m.Content, "目标") || strings.Contains(m.Content, "验收") {
+			text := strings.TrimSpace(m.Content)
+			goal, hasGoal := strings.CutPrefix(text, "目标：")
+			request := m.SourceKind == domain.SourceUser && coordination.Classify(text) == coordination.RequestWork
+			plan, hasPlan := strings.CutPrefix(text, "计划：")
+			isObjective := m.SourceKind == domain.SourceUser && hasGoal && strings.TrimSpace(goal) != "" || request ||
+				m.ID == source.ReplyToMessageID && hasPlan && strings.TrimSpace(plan) != ""
+			acceptance, hasAcceptance := strings.CutPrefix(text, "验收：")
+			if isObjective && objective.ID == "" {
+				objective = m
+			}
+			if isObjective || m.SourceKind == domain.SourceUser && hasAcceptance && strings.TrimSpace(acceptance) != "" {
 				candidates = append(candidates, m)
 			}
 		}
-		if len(candidates) == 0 && source.QuoteExcerpt != "" {
-			in.Title = coordination.Title(source.QuoteExcerpt)
-			in.Description = source.QuoteExcerpt + "\n" + source.Content
-			known = true
-		} else if len(candidates) != 0 {
-			in.Title = coordination.Title(candidates[0].Content)
+		if objective.ID == "" {
+			facts, err := tx.ThreadState(source.Scope, "")
+			if err != nil {
+				return in, false, err
+			}
+			for _, fact := range facts {
+				goal, ok := strings.CutPrefix(strings.TrimSpace(fact.Content), "目标：")
+				if fact.Kind != domain.ThreadGoal || !ok || strings.TrimSpace(goal) == "" {
+					continue
+				}
+				m, err := tx.Message(source.Scope, fact.SourceMessageID)
+				if errors.Is(err, domain.NotFound) {
+					continue
+				}
+				if err != nil {
+					return in, false, err
+				}
+				if m.SourceKind == domain.SourceUser && m.Sequence < source.Sequence {
+					objective = m
+					candidates = append(candidates, m)
+					break
+				}
+			}
+		}
+		if objective.ID != "" {
+			in.Title = coordination.Title(objective.Content)
 			slices.Reverse(candidates)
 			for _, m := range candidates {
 				in.Description += "\n" + m.Content
-				if _, some, ok := strings.Cut(m.Content, "验收："); ok {
-					in.Acceptance = some
+				if _, acceptance, ok := strings.Cut(m.Content, "验收："); ok && strings.TrimSpace(acceptance) != "" && m.SourceKind == domain.SourceUser {
+					in.Acceptance = acceptance
 				}
 			}
 			known = true

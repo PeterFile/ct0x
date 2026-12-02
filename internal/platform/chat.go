@@ -124,10 +124,12 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	if kind == domain.SourceUser && in.Routing != domain.RoutePublic {
 		action := coordination.Classify(in.Content)
 		switch action {
+		case coordination.HoldWork:
+			return out, nil
 		case coordination.RequestWork, coordination.BeginWork:
 			decision, task, err := admitChat(tx, events, out.Message, recipients, action == coordination.BeginWork)
 			out.Decision, out.Task = decision, task
-			if err != nil || task != nil {
+			if err != nil || task != nil || decision != nil {
 				return out, err
 			}
 		case coordination.AddConstraint:
