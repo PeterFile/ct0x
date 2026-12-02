@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -11,6 +12,25 @@ import (
 
 	"agentworkspace/internal/domain"
 )
+
+func TestStoreProviderChoiceRequiresDigest(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "target.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, digest := range []string{"", strings.Repeat("g", 64)} {
+		choice := domain.ProviderChoice{
+			ProviderBinary: domain.ProviderBinary{Path: "/fixture/codex", Version: "0.173.0"},
+			ContentSHA256:  digest,
+		}
+		if err := db.Update(context.Background(), func(tx domain.Transaction) error {
+			return tx.SaveProviderChoice("codex", choice)
+		}); err == nil {
+			t.Errorf("saved choice with invalid digest %q", digest)
+		}
+	}
+}
 
 func TestStoreRejectsTargetV1R5WithoutChangingBytes(t *testing.T) {
 	for _, journal := range []string{"delete", "wal"} {

@@ -212,7 +212,7 @@ func (*selectionTestProvider) ProviderInstallations(context.Context) ([]domain.P
 }
 
 func (*selectionTestProvider) BindProviderChoice(_ context.Context, _ string, input domain.ProviderBinary) (domain.ProviderChoice, error) {
-	return domain.ProviderChoice{ProviderBinary: input}, nil
+	return domain.ProviderChoice{ProviderBinary: input, ContentSHA256: strings.Repeat("a", 64)}, nil
 }
 
 func (p *selectionTestProvider) UseProviderChoices(choices map[string]domain.ProviderChoice) {

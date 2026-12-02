@@ -43,8 +43,7 @@ CREATE TABLE provider_binary_choices (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     path TEXT NOT NULL CHECK(path <> ''),
     version TEXT NOT NULL,
-    content_sha256 TEXT NOT NULL DEFAULT '' CHECK(content_sha256 = '' OR
-        (length(content_sha256) = 64 AND content_sha256 NOT GLOB '*[^0-9a-f]*'))
+    content_sha256 TEXT NOT NULL CHECK(length(content_sha256) = 64 AND content_sha256 NOT GLOB '*[^0-9a-f]*')
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE provider_observations (

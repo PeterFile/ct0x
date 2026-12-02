@@ -81,7 +81,9 @@ func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
 				if err := os.Chmod(installed, 0600); err != nil {
 					t.Fatal(err)
 				}
-				p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": {ProviderBinary: domain.ProviderBinary{Path: alias, Version: "0.172.0"}}})
+				configured := New(filepath.Join(root, "missing-pi"), alias, t.TempDir())
+				choice := bindFixtureChoice(t, configured, id, domain.ProviderBinary{Path: alias, Version: "0.172.0"})
+				p.UseProviderChoices(map[string]domain.ProviderChoice{id: choice})
 				status, err := p.ProbeProvider(ctx, id)
 				if err != nil || status.Path != alias || status.Install != domain.InstallPresent || !status.Capabilities.Resume {
 					t.Fatalf("saved shim with a readable script target: %+v, %v", status, err)

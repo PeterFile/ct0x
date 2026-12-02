@@ -199,13 +199,16 @@ func TestProviderChoiceChangesNextExecutionAndLeavesActiveBinding(t *testing.T) 
 		}
 		paths[i] = physical
 	}
+	t.Setenv("PATH", filepath.Dir(paths[1]))
 	p := New(filepath.Join(t.TempDir(), "no-pi"), paths[0], t.TempDir())
 	t.Cleanup(func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)
 		}
 	})
-	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": {ProviderBinary: domain.ProviderBinary{Path: paths[0], Version: "0.172.0"}}})
+	first := bindFixtureChoice(t, p, "codex", domain.ProviderBinary{Path: paths[0], Version: "0.172.0"})
+	second := bindFixtureChoice(t, p, "codex", domain.ProviderBinary{Path: paths[1], Version: "0.172.0"})
+	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": first})
 	if _, err := p.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +221,7 @@ func TestProviderChoiceChangesNextExecutionAndLeavesActiveBinding(t *testing.T) 
 		if e.Selection.Path != paths[0] {
 			t.Errorf("active execution event uses %+v", e.Selection)
 		}
-		p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": {ProviderBinary: domain.ProviderBinary{Path: paths[1], Version: "0.172.0"}}})
+		p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": second})
 		changed = true
 		_, err := p.Probe(ctx)
 		return err
@@ -357,6 +360,12 @@ func TestProviderRejectsUnobservedExecutableUntilReprobe(t *testing.T) {
 			r, err := p.Run(ctx, req, nil)
 			assertLaunchWithheld(t, r, err, marker)
 			after, err := p.ProbeProvider(ctx, tc.id)
+			if tc.source == "persisted" && tc.change == "replace" {
+				if err != nil || after.Install != domain.InstallIncompatible || after.Account != domain.AccountUnknown || after.Path != path {
+					t.Fatalf("probe after saved executable changed: %+v, %v", after, err)
+				}
+				return
+			}
 			if err != nil || after.Install != domain.InstallPresent || after.Account != domain.AccountLoggedIn || after.Version != before.Version {
 				t.Fatalf("probe after update: %+v, %v", after, err)
 			}
@@ -458,9 +467,19 @@ exec %q -test.run '^TestProviderFixture$' -- %s ok "$@"
 		if id == "codex" {
 			version = "0.172.0"
 		}
-		p.UseProviderChoices(map[string]domain.ProviderChoice{id: {ProviderBinary: domain.ProviderBinary{Path: path, Version: version}}})
+		choice := bindFixtureChoice(t, p, id, domain.ProviderBinary{Path: path, Version: version})
+		p.UseProviderChoices(map[string]domain.ProviderChoice{id: choice})
 	}
 	return p, path, alias, marker, command
+}
+
+func bindFixtureChoice(t *testing.T, p *Provider, id string, binary domain.ProviderBinary) domain.ProviderChoice {
+	t.Helper()
+	choice, err := p.BindProviderChoice(context.Background(), id, binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return choice
 }
 
 func launchProbeRequest(t *testing.T, id string) domain.RunRequest {

@@ -49,24 +49,27 @@ func executableFileFromStat(path string, stat unix.Stat_t) executableFile {
 	return executableFile{path, uint64(stat.Dev), stat.Ino, uint32(stat.Mode), stat.Size, stat.Mtim, stat.Ctim}
 }
 
-func inspectExecutable(id, path string) (string, *executableBinding) {
+func inspectExecutable(id, path string) *executableBinding {
 	file, err := executableStat(path)
 	if err != nil {
-		return "", nil
+		return nil
 	}
 	version, paths := proc.ExecutableMetadata(id, path)
 	if len(paths) == 0 || paths[0] != path {
-		return "", nil
+		return nil
 	}
 	files := []executableFile{file}
 	for _, path := range paths[1:] {
 		file, err := executableStat(path)
 		if err != nil {
-			return "", nil
+			return nil
 		}
 		files = append(files, file)
 	}
-	return version, &executableBinding{files: files, fromMetadata: version != ""}
+	return &executableBinding{
+		selection: domain.ProviderSelection{ID: id, Path: path, Version: version},
+		files:     files, fromMetadata: version != "",
+	}
 }
 
 func (b *executableBinding) current() bool {

@@ -129,17 +129,21 @@ func (p *Provider) BindProviderChoice(ctx context.Context, id string, input doma
 			if candidate.Path != input.Path {
 				continue
 			}
-			if candidate.Install != domain.InstallPresent || candidate.Version != input.Version {
+			if candidate.Install != domain.InstallPresent || candidate.Version == "" || candidate.Version != input.Version {
 				return domain.ProviderChoice{}, domain.Conflict
 			}
-			choice := domain.ProviderChoice{ProviderBinary: candidate.ProviderBinary}
-			if binding := candidate.binding; binding != nil {
-				if !binding.current() || !binding.matchesMetadata(ctx) {
+			binding := candidate.binding
+			if binding == nil {
+				binding = inspectExecutable(id, candidate.Path)
+				if binding == nil || binding.version() != candidate.Version {
 					return domain.ProviderChoice{}, domain.Conflict
 				}
-				choice.ContentSHA256 = binding.contentSHA256
+				binding.contentSHA256 = binding.digest(ctx)
 			}
-			return choice, ctx.Err()
+			if binding.contentSHA256 == "" || !binding.matchesMetadata(ctx) || !binding.current() {
+				return domain.ProviderChoice{}, domain.Conflict
+			}
+			return domain.ProviderChoice{ProviderBinary: candidate.ProviderBinary, ContentSHA256: binding.contentSHA256}, ctx.Err()
 		}
 		return domain.ProviderChoice{}, domain.NotFound
 	}
@@ -194,7 +198,7 @@ func (p *Provider) candidates(ctx context.Context, id string, paths []string, na
 		if err != nil || !file.Mode().IsRegular() || file.Mode().Perm()&0111 == 0 {
 			continue
 		}
-		pinned := choice.Path == real && choice.ContentSHA256 != ""
+		pinned := choice.Path == real
 		var version string
 		if !pinned {
 			version = proc.Version(ctx, id, path, proc.MetadataOnly)

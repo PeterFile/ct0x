@@ -98,22 +98,27 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	s.Install = domain.InstallIncompatible
 	changedExecutable := s
 	changedExecutable.Evidence = "探测期间可执行程序发生变化"
-	version, binding := inspectExecutable(s.ID, path)
+	binding := inspectExecutable(s.ID, path)
 	if binding == nil || !binding.current() {
 		return changedExecutable
 	}
-	if choice.ContentSHA256 != "" || (version == "" && allowNativeVersion) {
+	version := binding.version()
+	selected := choice.Path != ""
+	if selected || (version == "" && allowNativeVersion) {
 		binding.contentSHA256 = binding.digest(ctx)
 		if binding.contentSHA256 == "" || !binding.current() {
 			return changedExecutable
 		}
-		if choice.ContentSHA256 != "" {
-			if binding.contentSHA256 != choice.ContentSHA256 {
-				s.Evidence = "所选独立可执行文件与已验证内容不同，请恢复原文件或重新选择安装"
-				return s
-			}
+	}
+	if selected && binding.contentSHA256 != choice.ContentSHA256 {
+		s.Evidence = "无法确认所选可执行文件与已验证内容一致，请恢复原文件或重新选择安装"
+		return s
+	}
+	if version == "" {
+		switch {
+		case selected:
 			version = proc.ProbeBoundNativeVersion(ctx, path, binding.current)
-		} else {
+		case allowNativeVersion:
 			version = proc.Version(ctx, s.ID, path, proc.AllowNativeVersion)
 		}
 	}
@@ -125,7 +130,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	if !binding.current() {
 		return changedExecutable
 	}
-	if choice.Version != "" && version != choice.Version {
+	if selected && version != choice.Version {
 		s.Evidence = "所选版本已变化或无法确认，请重新选择"
 		return s
 	}
@@ -133,7 +138,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		s.Evidence = "无法确认程序版本兼容"
 		return s
 	}
-	if binding.contentSHA256 == "" {
+	if binding.fromMetadata {
 		s.Install = domain.InstallPresent
 	}
 	defer func() {
@@ -141,7 +146,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 			out = changedExecutable
 			return
 		}
-		if out.Install != domain.InstallPresent || (binding.contentSHA256 != "" && out.Account == domain.AccountUnknown && !out.Capabilities.Resume) {
+		if out.Install != domain.InstallPresent || (!binding.fromMetadata && out.Account == domain.AccountUnknown && !out.Capabilities.Resume) {
 			return
 		}
 		if ctx.Err() == nil {

@@ -100,8 +100,8 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	selection := domain.ProviderSelection{ID: req.ProviderID, Path: path}
 	if observed || choice.Path != "" {
 		if binding == nil || binding.selection.Path != path ||
-			(choice.Version != "" && choice.Version != binding.version()) ||
-			(choice.ContentSHA256 != "" && choice.ContentSHA256 != binding.contentSHA256) || binding.check() != nil {
+			(choice.Path != "" && (binding.contentSHA256 == "" || choice.ContentSHA256 != binding.contentSHA256 ||
+				choice.Version != binding.version())) || binding.check() != nil {
 			r.Reason = executableChanged.Message
 			return r, *executableChanged
 		}
