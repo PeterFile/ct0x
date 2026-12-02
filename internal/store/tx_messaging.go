@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
@@ -146,16 +147,41 @@ func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {
 }
 
 func (r repository) InvestigationSourceBlocked(s domain.Scope, source domain.ID, trigger domain.Message) (bool, error) {
-	return readOne(r, func(row scanner) (blocked bool, err error) {
+	const laterUserMessages = `FROM messages m WHERE m.project_id=? AND m.channel_id=? AND m.sequence>?
+		AND m.source_kind=? AND m.sender_id=?`
+	args := []any{s.ProjectID, s.ChannelID, trigger.Sequence, domain.SourceUser, domain.LocalUser}
+	blocked, err := readOne(r, func(row scanner) (blocked bool, err error) {
 		err = row.Scan(&blocked)
 		return
-	}, `SELECT EXISTS(SELECT 1 FROM messages m WHERE m.project_id=? AND m.channel_id=? AND m.sequence>?
-		AND m.source_kind=? AND m.sender_id=? AND m.command_source_id=?||m.id
+	}, `SELECT EXISTS(SELECT 1 `+laterUserMessages+` AND m.command_source_id=?||m.id
 		AND `+effectiveThread+`=?)
 		OR EXISTS(SELECT 1 FROM thread_corrections WHERE project_id=? AND channel_id=? AND target_message_id IN (?,?)
 		AND previous_thread_id<>effective_thread_id)`,
-		s.ProjectID, s.ChannelID, trigger.Sequence, domain.SourceUser, domain.LocalUser, workHoldSourcePrefix, s.ThreadID,
-		s.ProjectID, s.ChannelID, source, trigger.ID)
+		append(args, workHoldSourcePrefix, s.ThreadID, s.ProjectID, s.ChannelID, source, trigger.ID)...)
+	if err != nil || blocked {
+		return blocked, err
+	}
+
+	rows, err := r.tx.QueryContext(r.ctx, `SELECT m.content `+laterUserMessages+`
+		AND m.command_source_id='' AND instr(m.content,?)>0 AND `+effectiveThread+`=?
+		AND NOT EXISTS(SELECT 1 FROM task_work_inputs w WHERE w.source_id=m.id AND w.source_message_id=m.id
+			AND w.project_id=m.project_id AND w.channel_id=m.channel_id)`,
+		append(args, coordination.DiscussionDirectiveKeyword, s.ThreadID)...)
+	if err != nil {
+		return false, dbError(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			return false, dbError(err)
+		}
+		intent := coordination.ParseIntent(content)
+		if intent.Action == coordination.DiscussOnly && intent.WorkHold {
+			return true, nil
+		}
+	}
+	return false, dbError(rows.Err())
 }
 
 func (r repository) InsertCorrection(c domain.ThreadCorrection, command domain.ID) (domain.ThreadCorrection, error) {

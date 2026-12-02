@@ -395,7 +395,10 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			switch scenario {
 			case "restart and FIFO":
 				f.message(t, domain.MessageInput{ThreadID: other.ThreadID, Content: "先不要执行。", Routing: domain.RoutePublic}, key("hold the other topic"))
-				reopenInvestigationFixture(t, &f)
+				reopenFixture(t, &f)
+				if err := f.s.Start(f.ctx); err != nil {
+					t.Fatal(err)
+				}
 				if restored := queue(); len(restored) != 2 || restored[0].MessageID != pending[0].MessageID || restored[1].MessageID != pending[1].MessageID {
 					t.Fatal("the ordered original clues were not restored from disk")
 				}
@@ -476,7 +479,194 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 	}
 }
 
-func reopenInvestigationFixture(t *testing.T, f *fixture) {
+func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name, content                         string
+		discussion, paused, legacy, taskInput bool
+	}{
+		{name: "bare hold", content: "先不要执行。", paused: true},
+		{name: "mixed discussion and hold", content: "只讨论，先不要执行。", discussion: true, paused: true},
+		{name: "discussion only", content: "只讨论", discussion: true},
+		{name: "quoted hold", content: "只讨论，引用“先不要执行。”", discussion: true},
+		{name: "single quoted hold", content: "只讨论旧日志：'当时已取消。先不要执行。'。", discussion: true},
+		{name: "hold after possessive", content: "只讨论 users' notes，先不要执行。", discussion: true, paused: true},
+		{name: "legacy mixed hold", content: "只讨论，先不要执行。", paused: true, legacy: true},
+		{name: "task input", content: "只讨论这个任务的方案，先不要执行。", taskInput: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			reporter := f.member(t, "报告人", domain.Permanent)
+			discussant := f.member(t, "讨论成员", domain.Permanent)
+			worker := f.member(t, "调查人", domain.Permanent)
+			scope := f.message(t, domain.MessageInput{Content: "新话题：导出检查", Routing: domain.RoutePublic}, key("topic")).Message.Scope
+			grant, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: worker.ID, Root: t.TempDir(),
+				Scope: domain.ReadOnly}, key("investigation directory"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, AllowAutoText: true,
+				MaxAdmissions: 1, CoordinatorMemberID: discussant.ID, Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue},
+					MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation policy")); err != nil {
+				t.Fatal(err)
+			}
+			request := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请整理已知情况，只引用群消息。",
+				Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{discussant.ID}}, key("fill capacity"))
+			blocker := request.Task
+			if blocker == nil || blocker.Status != domain.TaskOpen {
+				t.Fatalf("admission capacity was not occupied by open work: %+v", request)
+			}
+			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				at := time.Now().UTC()
+				if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+				if err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, Text: "收到。"}
+				if id.MemberID == reporter.ID {
+					receipt.Text = capacityClue
+				}
+				return receipt, nil
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "记录已知现象。", Routing: domain.RouteDirect,
+				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("reporter prompt"))
+			queue := func() []domain.DispatchIntent {
+				t.Helper()
+				var items []domain.DispatchIntent
+				if err := f.db.View(f.ctx, func(r domain.Reader) error {
+					var err error
+					items, err = r.DispatchQueue(10, 0)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return items
+			}
+			var clue domain.ID
+			waitFor(t, func() bool {
+				items := queue()
+				if len(items) != 1 || items[0].Investigation == nil {
+					return false
+				}
+				runs, err := f.s.AgentRuns(f.ctx, scope, discussant.ID, domain.PageQuery{})
+				if err != nil || len(runs.Items) != 1 || runs.Items[0].State != domain.RunSucceeded ||
+					runs.Items[0].Attempt == nil || runs.Items[0].Attempt.TaskID != blocker.ID {
+					return false
+				}
+				clue = items[0].MessageID
+				return true
+			})
+			tasks, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
+			if err != nil || len(tasks.Items) != 1 || tasks.Items[0].ID != blocker.ID {
+				t.Fatalf("expected saturated capacity and only the blocker task after the report: %+v, %v", tasks.Items, err)
+			}
+			t.Logf("one open task fills the admission limit; investigation for clue %s is pending", clue)
+
+			reopenFixture(t, &f)
+			var userMessageID domain.ID
+			switch {
+			case tc.legacy:
+				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+					userMessage, err := tx.InsertMessage(domain.Message{ID: "legacy-hold", Scope: scope, SenderID: domain.LocalUser,
+						SourceKind: domain.SourceUser, Content: tc.content, CreatedAt: time.Now().UTC()})
+					userMessageID = userMessage.ID
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case tc.taskInput:
+				input, err := f.s.AddWorkInput(f.ctx, scope, blocker.ID, domain.WorkInput{Content: tc.content}, key("input for blocker"))
+				if err != nil || input.TaskID != blocker.ID || input.SourceMessageID == "" {
+					t.Fatalf("task-scoped input was not attached to the blocker: %+v, %v", input, err)
+				}
+				userMessageID = input.SourceMessageID
+			default:
+				sent := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: tc.content, Routing: domain.RouteDefault}, key("later user message"))
+				if sent.Task != nil || sent.Decision != nil || len(sent.Deliveries) != 0 {
+					t.Fatalf("message acquired work or a synchronous delivery: %+v", sent)
+				}
+				userMessageID = sent.Message.ID
+			}
+			reopenFixture(t, &f)
+			if !slices.ContainsFunc(queue(), func(intent domain.DispatchIntent) bool {
+				return intent.MessageID == clue && intent.Investigation != nil
+			}) {
+				t.Fatal("original investigation did not survive restart before capacity was released")
+			}
+			history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: userMessageID})
+			if err != nil || len(history.Items) != 1 || history.Items[0].Content != tc.content {
+				t.Fatalf("later user message did not survive restart: %+v, %v", history.Items, err)
+			}
+			if cancelled, err := f.s.CancelTask(f.ctx, scope, blocker.ID, "释放测试容量", key("release capacity")); err != nil ||
+				cancelled.Status != domain.TaskCancelled {
+				t.Fatalf("failed to release admission capacity: %+v, %v", cancelled, err)
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool { return len(queue()) == 0 })
+			if tc.discussion {
+				var discussion domain.AgentRun
+				waitFor(t, func() bool {
+					runs, err := f.s.AgentRuns(f.ctx, scope, "", domain.PageQuery{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, run := range runs.Items {
+						if run.Trigger != nil && run.Trigger.ID == userMessageID && run.Receipt != nil {
+							discussion = run
+							return true
+						}
+					}
+					return false
+				})
+				if discussion.State != domain.RunSucceeded || discussion.Attempt != nil || discussion.Reply == nil {
+					t.Errorf("the later message did not get a discussion-only response: state=%s, attempt=%t, reply=%t",
+						discussion.State, discussion.Attempt != nil, discussion.Reply != nil)
+				}
+			}
+			tasks, err = f.s.Tasks(f.ctx, scope, domain.PageQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.paused {
+				runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
+				launched := slices.ContainsFunc(runs.Items, func(run domain.AgentRun) bool { return run.Attempt != nil })
+				if err != nil || len(tasks.Items) != 1 || launched {
+					t.Fatalf("released capacity created %d investigation tasks, worker attempted=%t: %v", len(tasks.Items)-1, launched, err)
+				}
+				t.Log("released capacity settled the pending clue with zero investigation tasks or runs")
+				return
+			}
+			if len(tasks.Items) != 2 {
+				t.Fatalf("released capacity should admit one investigation, got %d", len(tasks.Items)-1)
+			}
+			investigation := tasks.Items[0]
+			if investigation.ID == blocker.ID {
+				investigation = tasks.Items[1]
+			}
+			work, err := f.s.Task(f.ctx, scope, investigation.ID)
+			if err != nil || work.WorkspaceWrite || work.Mandate == nil || work.Mandate.OriginMessageID != clue ||
+				!slices.Equal(work.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+				t.Fatalf("released capacity should admit the original clue as read-only work: %+v, %v", work, err)
+			}
+			waitFor(t, func() bool {
+				runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
+				return err == nil && slices.ContainsFunc(runs.Items, func(run domain.AgentRun) bool {
+					return run.State == domain.RunSucceeded && run.Attempt != nil && run.Attempt.TaskID == work.ID
+				})
+			})
+			t.Log("released capacity admitted the original clue and ran one read-only investigation")
+		})
+	}
+}
+
+func reopenFixture(t *testing.T, f *fixture) {
 	t.Helper()
 	project, err := f.s.Project(f.ctx, f.scope.ProjectID)
 	if err != nil {
@@ -508,7 +698,4 @@ func reopenInvestigationFixture(t *testing.T, f *fixture) {
 		}
 	})
 	f.db, f.s = db, s
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
 }

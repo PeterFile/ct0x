@@ -121,13 +121,14 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	if len(text) > 240 {
 		text = text[:240]
 	}
-	action := coordination.Discuss
+	var intent coordination.ParsedIntent
 	if kind == domain.SourceUser {
-		action = coordination.Classify(in.Content)
+		intent = coordination.ParseIntent(in.Content)
 	}
+	action := intent.Action
 	out.Message, err = tx.InsertMessage(domain.Message{ID: newID(), Scope: scope, SenderID: actor, SourceKind: kind, Content: in.Content,
 		ReplyToMessageID: quote.ID, QuoteExcerpt: string(text), QuotedSourceKind: quote.SourceKind, CreatedAt: now(),
-		WorkHold: kind == domain.SourceUser && actor == domain.LocalUser && action == coordination.HoldWork})
+		WorkHold: kind == domain.SourceUser && actor == domain.LocalUser && intent.WorkHold})
 	if err != nil {
 		return out, err
 	}

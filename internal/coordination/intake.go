@@ -80,28 +80,53 @@ func ExplicitTopic(text string) string {
 	return ""
 }
 
+const DiscussionDirectiveKeyword = "讨论"
+
 var (
-	intentStatement = regexp.MustCompile(`[^。！？!?；;]+[！？!?]?`)
-	startDirective  = regexp.MustCompile(
+	intentStatement    = regexp.MustCompile(`[^。！？!?；;]+[！？!?]?`)
+	constraintEnvelope = regexp.MustCompile(`^(?:((?:补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|约束：)|约束:|验收[：:]) *`)
+	startDirective     = regexp.MustCompile(
 		`^(?:(?:好(?:的|吧)?|行|可以|我(?:同意|确认|决定))[，,：: ]*)?(?:那就|就)?(?:现在|马上|接下来|正式)?(?:请|麻烦)?(?:你们?)?` +
 			`(?:(?:按(?:照)?|照)(?:刚才|之前|上面|讨论|这|那|约定|方案|计划|已定|\x{fffc})[^，,：:\n]{0,28}?(?:开始做|开始执行|执行|落实|办|做)|交给你们?(?:来)?做|开始做|开始执行|开工|动手)吧?(?:[[:space:]，,：:.]|$)`)
 	holdDirective = regexp.MustCompile(
 		`^(?:请)?(?:(?:这个方案|这项工作|目前|现在|先|暂时|还) *)*(?:(?:不要|别|不用|不必|不许|不允许|暂不|先不)(?:再)?(?:开始|开工|执行|做|动手|开展)|(?:暂缓|暂停)(?:开始|开工|执行|动手|开展))`)
-	discussOnlyDirective = regexp.MustCompile(`^(?:(?:请|我们|这次|本次|本轮|现在|暂时|先) *)*(?:只|仅|先)讨论`)
+	discussOnlyDirective = regexp.MustCompile(`^(?:(?:请|我们|这次|本次|本轮|现在|暂时|先) *)*(?:只|仅|先)` + DiscussionDirectiveKeyword)
 )
 
+func constraintBody(text string) (string, bool) {
+	match := constraintEnvelope.FindStringSubmatch(text)
+	if match == nil {
+		return text, false
+	}
+	return text[len(match[0]):], match[1] != ""
+}
+
+type ParsedIntent struct {
+	Action   Intent
+	WorkHold bool
+}
+
 func Classify(text string) Intent {
+	return parseIntent(text, false).Action
+}
+
+func ParseIntent(text string) ParsedIntent {
+	parsed := parseIntent(text, false)
+	if parsed.Action == DiscussOnly && parsed.WorkHold && strings.ContainsRune(text, '\'') {
+		parsed.WorkHold = parseIntent(text, true).WorkHold
+	}
+	return parsed
+}
+
+func parseIntent(text string, asciiSingleQuotes bool) ParsedIntent {
 	text = strings.TrimSpace(text)
+	parsed := ParsedIntent{Action: Discuss}
 	if discussOnlyDirective.MatchString(text) {
-		return DiscussOnly
+		parsed.Action = DiscussOnly
+	} else if _, chatConstraint := constraintBody(text); chatConstraint {
+		return ParsedIntent{Action: AddConstraint}
 	}
-	for _, prefix := range []string{"补充约束", "新增约束", "补充要求", "修改约束", "约束：", "要求变更"} {
-		if strings.HasPrefix(text, prefix) {
-			return AddConstraint
-		}
-	}
-	intent := Discuss
-	for _, statement := range intentStatement.FindAllString(unquoted(text), -1) {
+	for _, statement := range intentStatement.FindAllString(textOutsideQuotes(text, asciiSingleQuotes), -1) {
 		statement = strings.TrimSpace(statement)
 		if strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?") {
 			continue
@@ -109,19 +134,25 @@ func Classify(text string) Intent {
 		for _, clause := range strings.FieldsFunc(statement, func(r rune) bool { return r == '，' || r == ',' || r == '\n' }) {
 			clause = strings.TrimSpace(clause)
 			if discussOnlyDirective.MatchString(clause) {
-				return DiscussOnly
+				parsed.Action = DiscussOnly
+			} else if holdDirective.MatchString(clause) {
+				if parsed.Action != DiscussOnly {
+					parsed.Action = HoldWork
+				}
+				parsed.WorkHold = true
+				return parsed
 			}
-			if holdDirective.MatchString(clause) {
-				return HoldWork
-			}
+		}
+		if parsed.Action == DiscussOnly {
+			continue
 		}
 		if startDirective.MatchString(statement) {
-			intent = BeginWork
-		} else if intent == Discuss && workRequest(statement) {
-			intent = RequestWork
+			parsed.Action = BeginWork
+		} else if parsed.Action == Discuss && workRequest(statement) {
+			parsed.Action = RequestWork
 		}
 	}
-	return intent
+	return parsed
 }
 
 func workRequest(statement string) bool {
@@ -173,12 +204,16 @@ func InvestigationAccess(title, details string) InvestigationScope {
 }
 
 func unquoted(text string) string {
+	return textOutsideQuotes(text, false)
+}
+
+func textOutsideQuotes(text string, asciiSingleQuotes bool) string {
 	var outside strings.Builder
 	var closing []rune
 	quotes := map[rune]rune{'“': '”', '‘': '’', '「': '」', '『': '』', '"': '"', '`': '`'}
 	lineQuote := false
 	lineStart := true
-	for _, r := range text {
+	for i, r := range text {
 		if len(closing) == 0 {
 			if r == '\n' {
 				lineStart, lineQuote = true, false
@@ -192,9 +227,22 @@ func unquoted(text string) string {
 				continue
 			}
 		}
-		if n := len(closing); n != 0 && closing[n-1] == r {
+		n := len(closing)
+		closes := n != 0 && closing[n-1] == r
+		end, opens := quotes[r]
+		if asciiSingleQuotes && r == '\'' {
+			if closes {
+				next, _ := utf8.DecodeRuneInString(text[i+1:])
+				closes = !unicode.Is(unicode.Latin, next) && !unicode.IsDigit(next)
+			} else if n == 0 {
+				previous, _ := utf8.DecodeLastRuneInString(text[:i])
+				end = r
+				opens = !unicode.Is(unicode.Latin, previous) && !unicode.IsDigit(previous) && strings.ContainsRune(text[i+1:], r)
+			}
+		}
+		if closes {
 			closing = closing[:n-1]
-		} else if end, opens := quotes[r]; opens {
+		} else if opens {
 			if len(closing) == 0 {
 				outside.WriteRune('\ufffc')
 			}
