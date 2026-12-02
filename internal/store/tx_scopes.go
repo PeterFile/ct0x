@@ -123,7 +123,7 @@ func (r repository) SaveMember(m domain.Member) error {
 		lifecycle, creator_id, owner_id, status, workspace, join_kind, preset_template_id, skills_json, tools_json,
 		thread_id, task_id, origin_message_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, role=excluded.role, provider_id=excluded.provider_id,
-		model=excluded.model, thinking_level=excluded.thinking_level, status=excluded.status, workspace=excluded.workspace,
+		model=excluded.model, thinking_level=excluded.thinking_level, lifecycle=excluded.lifecycle, status=excluded.status, workspace=excluded.workspace,
 		skills_json=excluded.skills_json, tools_json=excluded.tools_json, thread_id=excluded.thread_id, task_id=excluded.task_id
 		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id`, domain.NotFound,
 		m.ID, m.ProjectID, m.ChannelID, m.Name, m.Role, m.ProviderID, m.Model, m.ThinkingLevel, m.Lifecycle, m.CreatorID,

@@ -154,6 +154,17 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if _, err := enqueue(tx, events, answer, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID}); err != nil {
 				return d, err
 			}
+			if in.Permanent {
+				member, err := tx.Member(d.Scope, worker)
+				if err != nil {
+					return d, err
+				}
+				member.Lifecycle = domain.Permanent
+				if err := tx.SaveMember(member); err != nil {
+					return d, err
+				}
+				emit(events, domain.EventMember, d.Scope, worker)
+			}
 			emit(events, domain.EventTask, d.Scope, t.ID)
 		case domain.RebindDependency:
 			if option.Effect == "dismiss" {

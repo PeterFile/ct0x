@@ -54,7 +54,7 @@ func preparePiHome(dir, source string, probe bool) (string, string, func(), erro
 		var stat unix.Statfs_t
 		if unix.Statfs(target, &stat) == nil {
 			volume := unix.ByteSliceToString(stat.Mntonname[:])
-			if volume != "/" {
+			if volume != "/" && volume != "/System/Volumes/Data" {
 				tmp = filepath.Join(volume, "tmp")
 			}
 		}

@@ -129,7 +129,11 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 		if member.Status != domain.MemberActive {
 			return member, domain.Conflict
 		}
-		in.ProfileID, in.Lifecycle = member.ProfileID, member.Lifecycle
+		in.ProfileID = member.ProfileID
+		if in.Lifecycle == "" {
+			in.Lifecycle = member.Lifecycle
+		}
+		in.ThreadID, in.TaskID = member.ThreadID, member.TaskID
 	} else {
 		if in.Lifecycle == "" {
 			in.Lifecycle = domain.Permanent
