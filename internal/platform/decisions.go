@@ -76,7 +76,7 @@ func withdrawCorrectedAuthorizations(tx domain.Transaction, events *[]domain.Eve
 		return err
 	}
 	for _, decision := range decisions {
-		err := authoritySourceCurrent(tx, decision.Scope, decision.SourceMessageID)
+		_, err := authoritySourceCurrent(tx, decision.Scope, decision.SourceMessageID)
 		if err == nil {
 			continue
 		}
