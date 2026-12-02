@@ -181,7 +181,7 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 			}
 		}
 	}
-	goal, constraints, err := effectiveThreadWork(tx, source.Scope, explicit && objective.ID == "")
+	goal, constraints, err := effectiveWork(tx, source.Scope, domain.Task{}, explicit && objective.ID == "")
 	if err != nil {
 		return in, false, err
 	}
@@ -212,15 +212,15 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 	return in, known, nil
 }
 
-func effectiveThreadWork(r domain.Reader, scope domain.Scope, includeGoal bool) (domain.Message, []string, error) {
+func effectiveWork(r domain.Reader, scope domain.Scope, task domain.Task, includeGoal bool) (domain.Message, []string, error) {
 	var goal domain.Message
 	var constraints []string
-	facts, err := r.ThreadState(scope, "")
+	facts, err := r.ThreadState(scope, task.ID)
 	if err != nil {
 		return goal, nil, err
 	}
 	for _, fact := range facts {
-		if fact.Kind != domain.ThreadConstraint && (!includeGoal || fact.Kind != domain.ThreadGoal) {
+		if fact.TaskRevision != task.Revision || (fact.Kind != domain.ThreadConstraint && (!includeGoal || fact.Kind != domain.ThreadGoal)) {
 			continue
 		}
 		source, err := r.Message(scope, fact.SourceMessageID)

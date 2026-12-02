@@ -107,6 +107,13 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 	if index < 0 {
 		return nil, nil
 	}
+	reporter, err := tx.Member(turn.Scope, turn.MemberID)
+	if errors.Is(err, domain.NotFound) {
+		return nil, nil
+	}
+	if err != nil || reporter.Status != domain.MemberActive || reporter.TaskID != "" {
+		return nil, err
+	}
 	trigger, err := investigationTrigger(tx, turn)
 	if errors.Is(err, domain.NotFound) {
 		return nil, nil
@@ -144,15 +151,6 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 	blocked, err := tx.InvestigationSourceBlocked(source.Scope, source.ID, trigger)
 	if err != nil || blocked {
 		return nil, err
-	}
-	if pending != nil {
-		reporter, err := tx.Member(source.Scope, source.SenderID)
-		if errors.Is(err, domain.NotFound) {
-			return nil, nil
-		}
-		if err != nil || reporter.Status != domain.MemberActive || reporter.TaskID != "" {
-			return nil, err
-		}
 	}
 	title := "只读调查：" + strings.TrimSpace(rule.Keywords[index])
 	active, err := tx.ActiveTopicTasks(source.Scope)

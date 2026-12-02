@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,126 @@ import (
 )
 
 const capacityClue = "导出偶尔只有表头"
+
+func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		tasks int
+	}{{"available capacity", 0}, {"full capacity", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			api := libraryAPI(t, f)
+			reporter := f.member(t, "原报告人", domain.Temporary)
+			worker := f.member(t, "调查人", domain.Permanent)
+			grant := writeGrant(t, f, worker.ID, "investigation grant")
+			scope := f.message(t, domain.MessageInput{Content: "新话题：导出", Routing: domain.RoutePublic}, key("topic")).Message.Scope
+			p, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
+				MaxAdmissions: 1, Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue}, MemberID: worker.ID,
+					ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation rule"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var blocker domain.Task
+			if tc.tasks > 0 {
+				blocker, err = f.s.CreateTask(f.ctx, scope, domain.TaskInput{Title: "占用调查容量", Acceptance: "提交证据"}, key("fill capacity"))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			finish := make(chan struct{})
+			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				at := time.Now().UTC()
+				if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+				if err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+				if id.MemberID == reporter.ID {
+					select {
+					case <-finish:
+					case <-ctx.Done():
+						return domain.ExecutionReceipt{State: domain.RunAborted, Process: process}, nil
+					}
+				}
+				end := time.Now().UTC()
+				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &end}
+				if id.TaskID == "" {
+					receipt.Text = capacityClue
+				}
+				return receipt, nil
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			trigger := func(member domain.ID, requestKey string) {
+				f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "记录这次观察。", Routing: domain.RouteDirect,
+					RecipientMemberIDs: []domain.ID{member}}, key(requestKey))
+			}
+			trigger(reporter.ID, "reporter prompt")
+			request := nextRun(t, f.p)
+			var identity domain.ExecutionIdentity
+			waitFor(t, func() bool {
+				var err error
+				identity, err = f.s.AuthenticateMember(f.ctx, request.MCPToken)
+				return err == nil && identity.MemberID == reporter.ID && identity.TaskID == ""
+			})
+			send := func(content, messageKey string) (domain.MessageResult, error) {
+				return policyMCP[domain.MessageResult](t, api, request.MCPToken, domain.ToolSendMessage,
+					domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: messageKey}, Content: content})
+			}
+			previous, err := send("开始查看导出现象。", "report-before-departure")
+			if err != nil || previous.Message.ID == "" {
+				t.Fatalf("active reporter's message failed: %+v, %v", previous, err)
+			}
+			left, err := f.s.LeaveMember(f.ctx, f.scope, reporter.ID, key("reporter left"))
+			if err != nil || left.Status != domain.MemberLeft {
+				t.Fatalf("reporter did not leave: %+v, %v", left, err)
+			}
+			if _, err := send(capacityClue, "report-after-departure"); !errors.Is(err, domain.Forbidden) {
+				t.Errorf("departed reporter's member tool returned %v, want forbidden", err)
+			}
+			close(finish)
+			var run domain.AgentRun
+			waitFor(t, func() bool {
+				var err error
+				run, err = f.s.AgentRun(f.ctx, identity.TurnID)
+				return err == nil && run.State == domain.RunSucceeded
+			})
+			if run.Receipt == nil || run.Receipt.Text != capacityClue || run.Reply == nil || run.Reply.Content != capacityClue ||
+				run.Reply.SenderID != reporter.ID || len(run.Messages) != 1 || run.Messages[0].ID != previous.Message.ID {
+				t.Fatalf("original tool message or late successful receipt disappeared after departure: %+v", run)
+			}
+			tasks, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
+			if err != nil || len(tasks.Items) != tc.tasks {
+				t.Fatalf("departed reporter's receipt admitted a new investigation: %+v, %v", tasks.Items, err)
+			}
+			if blocker.ID != "" {
+				if _, err := f.s.CancelTask(f.ctx, scope, blocker.ID, "释放测试容量", key("release capacity")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			trigger(worker.ID, "active reporter prompt")
+			var investigation domain.AgentRun
+			waitFor(t, func() bool {
+				runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
+				if err != nil || len(runs.Items) != 2 || runs.Items[0].Attempt == nil || runs.Items[0].State != domain.RunSucceeded {
+					return false
+				}
+				investigation = runs.Items[0]
+				return runs.Items[1].Reply != nil && investigation.Trigger != nil && investigation.Trigger.ReplyToMessageID == runs.Items[1].Reply.ID
+			})
+			task, taskErr := f.s.Task(f.ctx, scope, investigation.Attempt.TaskID)
+			tasks, listErr := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
+			if err := errors.Join(taskErr, listErr); err != nil || len(tasks.Items) != tc.tasks+1 || task.WorkspaceWrite || task.Mandate == nil ||
+				task.Mandate.OriginMessageID != investigation.Trigger.ReplyToMessageID || task.Mandate.PolicyRevision != p.Revision ||
+				!slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+				t.Fatalf("next active reporter did not get exactly one scoped read-only investigation: %+v, %v", task, err)
+			}
+		})
+	}
+}
 
 func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 	for _, mode := range []string{"member tool", "provider receipt"} {
@@ -196,7 +317,7 @@ func cancelCapacityTask(t *testing.T, f fixture, path string, task domain.ID) {
 
 func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 	const secondClue = "导出日期缺少时区"
-	for _, scenario := range []string{"restart and FIFO", "corrected clue", "corrected trigger", "revoked grant", "replaced policy", "later hold", "worker left"} {
+	for _, scenario := range []string{"restart and FIFO", "corrected clue", "corrected trigger", "revoked grant", "replaced policy", "later hold", "worker left", "reporter left"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
 			reporter := f.member(t, "报告人", domain.Permanent)
@@ -297,8 +418,12 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			case "later hold":
 				f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "先不要执行。", Routing: domain.RoutePublic}, key("hold pending investigation"))
 				f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "补记一下时间。", Routing: domain.RoutePublic}, key("ordinary comment after hold"))
-			case "worker left":
-				if _, err := f.s.LeaveMember(f.ctx, f.scope, worker.ID, key("leave while queued")); err != nil {
+			case "worker left", "reporter left":
+				leaving := worker.ID
+				if scenario == "reporter left" {
+					leaving = reporter.ID
+				}
+				if _, err := f.s.LeaveMember(f.ctx, f.scope, leaving, key("leave while queued")); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -339,6 +464,12 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			consoleREST(t, f, "/api/v1/me/agent-runs?member_id="+string(worker.ID), &runs)
 			if len(tasks.Items) != 1+len(want) || len(runs.Items) != len(want) {
 				t.Fatalf("replay left %d tasks and %d runs, want %d tasks and %d runs", len(tasks.Items), len(runs.Items), 1+len(want), len(want))
+			}
+			if scenario == "reporter left" {
+				history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: pending[0].MessageID})
+				if err != nil || len(history.Items) != 1 || history.Items[0].SenderID != reporter.ID {
+					t.Fatalf("discarding a queued investigation lost the departed member's message: %+v, %v", history.Items, err)
+				}
 			}
 			t.Logf("after the queue settled, API shows %d investigation tasks and %d worker runs", len(tasks.Items)-1, len(runs.Items))
 		})

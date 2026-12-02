@@ -1,0 +1,238 @@
+package platform_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+func ordinaryChatWriteTask(t *testing.T, f fixture, api *http.Server) (domain.Scope, domain.TaskDetails, domain.WorkspaceGrant) {
+	t.Helper()
+	worker := f.member(t, "配置负责人", domain.Permanent)
+	grant := writeGrant(t, f, worker.ID, "ordinary chat directory")
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("ordinary chat write policy")); err != nil {
+		t.Fatal(err)
+	}
+	request := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channelAPI(f.scope)+"/messages", "ordinary-write-request", "",
+		domain.MessageInput{Content: "请修改文件配置。", Routing: domain.RouteDefault}), http.StatusCreated)
+	if request.Task == nil || request.Decision != nil {
+		t.Fatal("ordinary chat did not admit the initial write task")
+	}
+	scope := request.Message.Scope
+	task, err := f.s.Task(f.ctx, scope, request.Task.ID)
+	if err != nil || !task.WorkspaceWrite || task.Mandate == nil || task.Assignment == nil || task.Mandate.AuthorityKind != domain.PolicyAuthority ||
+		!slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) || task.Assignment.MemberID != worker.ID {
+		t.Fatalf("initial task did not have an automatically authorized workspace grant: %+v, %v", task, err)
+	}
+	return scope, task, grant
+}
+
+func promoteOrdinaryChatConstraint(t *testing.T, f fixture, api *http.Server, scope domain.Scope, initial domain.TaskDetails) domain.Message {
+	t.Helper()
+	result := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channelAPI(scope)+"/messages", "ordinary-no-write-constraint", "",
+		domain.MessageInput{ThreadID: scope.ThreadID, Content: noWorkspaceWrites, Routing: domain.RouteDefault}), http.StatusCreated)
+	if result.Task != nil || result.Decision != nil || result.Message.Scope != scope {
+		t.Fatalf("constraint was routed outside the existing task's discussion: %+v", result)
+	}
+	work, taskErr := f.s.Task(f.ctx, scope, initial.ID)
+	inputs, inputErr := f.s.WorkInputs(f.ctx, scope, initial.ID, domain.PageQuery{})
+	facts, factErr := f.s.ThreadState(f.ctx, scope)
+	if err := errors.Join(taskErr, inputErr, factErr); err != nil {
+		t.Fatal(err)
+	}
+	if work.Revision != initial.Revision+1 || work.Status != domain.TaskOpen || !work.WorkspaceWrite || work.Mandate == nil || work.Assignment == nil ||
+		work.Mandate.ID != initial.Mandate.ID || work.Assignment.ID != initial.Assignment.ID || len(inputs.Items) != 1 {
+		t.Fatalf("constraint did not revise the existing task while preserving its historical authority: %+v, inputs=%d", work, len(inputs.Items))
+	}
+	input := inputs.Items[0]
+	if input.TaskID != initial.ID || input.TaskRevision != work.Revision || input.AssignmentID != initial.Assignment.ID || input.MandateID != initial.Mandate.ID ||
+		input.SourceMessageID != result.Message.ID || input.Constraint != noWorkspaceWrites || input.Scope != scope || input.Status != "pending" {
+		t.Fatalf("ordinary constraint did not arrive as a pending work input on the exact task version: %+v", input)
+	}
+	if !slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool {
+		return fact.Scope == scope && fact.TaskID == initial.ID && fact.TaskRevision == work.Revision && fact.Kind == domain.ThreadConstraint &&
+			fact.SourceMessageID == result.Message.ID && fact.Content == noWorkspaceWrites
+	}) {
+		t.Fatalf("current task version is missing its confirmed constraint: %+v", facts)
+	}
+	return result.Message
+}
+
+func TestOrdinaryChatConstraintFencesWorkspaceWriteClaims(t *testing.T) {
+	f := newFixture(t)
+	api := libraryAPI(t, f)
+	scope, task, _ := ordinaryChatWriteTask(t, f, api)
+	message := promoteOrdinaryChatConstraint(t, f, api, scope, task)
+	var queued []domain.Wakeup
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		var err error
+		queued, err = r.WakeupQueue(10, domain.Wakeup{})
+		return err
+	}); err != nil || len(queued) != 2 || queued[0].Reason == queued[1].Reason {
+		t.Fatalf("missing original or revised wakeup: %+v, %v", queued, err)
+	}
+	for _, wake := range queued {
+		if wake.TaskID != task.ID || wake.Scope != scope || (wake.Reason != "authorized_work" && wake.Reason != "task_input") {
+			t.Fatalf("unexpected task wakeup: %+v", wake)
+		}
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	wakes := make([]domain.WakeupState, len(queued))
+	waitFor(t, func() bool {
+		return f.db.View(f.ctx, func(r domain.Reader) error {
+			for i, initial := range queued {
+				wake, err := r.Wakeup(initial.ID)
+				if err != nil {
+					return err
+				}
+				if wake.State != domain.WakeupSuppressed && wake.State != domain.WakeupSettled {
+					return domain.Unavailable
+				}
+				wakes[i] = wake.State
+			}
+			return nil
+		}) == nil
+	})
+	runs, runErr := f.s.AgentRuns(f.ctx, scope, task.AssigneeMemberID, domain.PageQuery{})
+	attempts, attemptErr := f.s.Attempts(f.ctx, scope, task.ID, domain.PageQuery{})
+	if err := errors.Join(runErr, attemptErr); err != nil || wakes[0] != domain.WakeupSuppressed || wakes[1] != domain.WakeupSuppressed ||
+		len(runs.Items) != 0 || len(attempts.Items) != 0 {
+		t.Errorf("ordinary constraint %s left wakeups %v, %d runs and %d attempts: %v", message.ID, wakes, len(runs.Items), len(attempts.Items), err)
+	}
+	if _, err := f.s.StartAttempt(f.ctx, scope, task.ID, domain.AttemptInput{}, key("manual start after task constraint")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Errorf("manual start under the current no-write constraint returned %v", err)
+	}
+	if t.Failed() {
+		return
+	}
+	plan := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请整理配置变更方案，只引用群消息。",
+		Routing: domain.RouteDefault}, key("text plan under no-write constraint"))
+	if plan.Task == nil || plan.Task.WorkspaceWrite || plan.Decision != nil {
+		t.Fatalf("permitted text plan did not enter the queue without write authority: %+v", plan)
+	}
+	waitFor(t, func() bool {
+		var err error
+		runs, err = f.s.AgentRuns(f.ctx, scope, task.AssigneeMemberID, domain.PageQuery{})
+		return err == nil && len(runs.Items) == 1 && runs.Items[0].State == domain.RunSucceeded
+	})
+	if planRun := runs.Items[0]; planRun.Attempt == nil || planRun.Attempt.TaskID != plan.Task.ID || len(planRun.Operations) != 0 {
+		t.Fatalf("the next authorized action did not remain a text plan: %+v", planRun)
+	}
+	const replacement = "约束：允许修改文件，只限原来授权的配置目录。"
+	allowed, err := f.s.AddWorkInput(f.ctx, scope, task.ID, domain.WorkInput{Content: replacement, Constraint: replacement}, key("explicit replacement of no-write constraint"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		runs, err = f.s.AgentRuns(f.ctx, scope, task.AssigneeMemberID, domain.PageQuery{})
+		return err == nil && len(runs.Items) == 2 && runs.Items[0].State == domain.RunSucceeded
+	})
+	run := runs.Items[0]
+	if run.Attempt == nil || run.Attempt.TaskID != task.ID || run.Attempt.TaskRevision != task.Revision+2 || run.Trigger == nil || run.Trigger.ID != allowed.SourceMessageID {
+		t.Fatalf("the next explicitly permitted revision did not run under the original task: %+v", run)
+	}
+}
+
+func TestWorkspaceWriteRevisionRequiresConstraintInExecutionScope(t *testing.T) {
+	f := newFixture(t)
+	scope, task, _ := ordinaryChatWriteTask(t, f, libraryAPI(t, f))
+	other := f.message(t, domain.MessageInput{Content: "新话题：配置变更讨论", Routing: domain.RoutePublic}, key("linked topic")).Message.Scope
+	input, err := f.s.AddWorkInput(f.ctx, f.scope, task.ID, domain.WorkInput{ThreadID: other.ThreadID, Content: noWorkspaceWrites, Constraint: noWorkspaceWrites},
+		key("constraint from linked topic"))
+	if err != nil || input.Scope != other || input.TaskRevision != task.Revision+1 {
+		t.Fatalf("linked topic did not create a new task version: %+v, %v", input, err)
+	}
+	if _, err := f.s.StartAttempt(f.ctx, scope, task.ID, domain.AttemptInput{}, key("start revised task from old scope")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("write attempt accepted a revision with no confirmed constraint in its execution scope: %v", err)
+	}
+}
+
+func TestOrdinaryChatConstraintFencesActiveMemberWorkspaceWrite(t *testing.T) {
+	f := newFixture(t)
+	api := libraryAPI(t, f)
+	scope, task, grant := ordinaryChatWriteTask(t, f, api)
+	finish := make(chan struct{})
+	f.p.run = func(ctx context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		select {
+		case <-finish:
+		case <-ctx.Done():
+		}
+		end := time.Now().UTC()
+		return domain.ExecutionReceipt{State: domain.RunAborted, Process: process, AcceptedAt: &at, FinishedAt: &end}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	request := nextRun(t, f.p)
+	var identity domain.ExecutionIdentity
+	waitFor(t, func() bool {
+		var err error
+		identity, err = f.s.AuthenticateMember(f.ctx, request.MCPToken)
+		return err == nil && identity.TaskID == task.ID
+	})
+	publication := func(path string) domain.ToolPublishInput {
+		content := "测试配置"
+		return domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: path},
+			PublishInput: domain.PublishInput{Name: path, Content: &content, WriteGrantID: grant.ID, WritePath: path}}
+	}
+	first, err := policyMCP[domain.ArtifactVersion](t, api, request.MCPToken, domain.ToolPublishArtifact, publication("before.txt"))
+	if err != nil || first.SourceOperationID == "" {
+		t.Fatalf("the initial authorized write did not produce a receipt: %+v, %v", first, err)
+	}
+	promoteOrdinaryChatConstraint(t, f, api, scope, task)
+	denied := publication("after.txt")
+	if _, err := policyMCP[domain.ArtifactVersion](t, api, request.MCPToken, domain.ToolPublishArtifact, denied); !errors.Is(err, domain.PreconditionFailed) {
+		t.Errorf("active member MCP could still write after the current constraint: %v", err)
+	}
+	var problem domain.Problem
+	if _, err := f.s.CallMemberTool(f.ctx, identity, domain.MemberCall{Name: domain.ToolPublishArtifact, Input: denied,
+		PayloadSHA256: key("after.txt").PayloadSHA256}); !errors.As(err, &problem) || problem.Code != domain.PreconditionFailed ||
+		problem.Message != "当前任务约束不允许修改工作区" {
+		t.Errorf("active member write did not hit the current task's policy boundary: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(grant.Root, "after.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("denied write left a filesystem effect: %v", err)
+	}
+	claims := func() []domain.ResourceClaim {
+		var items []domain.ResourceClaim
+		if err := f.db.View(f.ctx, func(r domain.Reader) error {
+			var err error
+			items, err = r.Claims(identity.TurnID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	run, err := f.s.AgentRun(f.ctx, identity.TurnID)
+	if err != nil || run.State != domain.RunRunning || run.Attempt == nil || run.Attempt.TaskRevision != task.Revision || len(claims()) != 1 {
+		t.Fatalf("constraint prematurely changed the original execution or claim: %+v, %v", run, err)
+	}
+	cancelled, err := f.s.CancelAttempt(f.ctx, scope.ProjectID, identity.AttemptID, key("cancel old write attempt"))
+	if err != nil || cancelled.State != domain.RunCancelRequested || len(claims()) != 1 {
+		t.Fatalf("cancellation released the active claim before a terminal receipt: %+v, %v", cancelled, err)
+	}
+	close(finish)
+	waitFor(t, func() bool {
+		var err error
+		run, err = f.s.AgentRun(f.ctx, identity.TurnID)
+		return err == nil && run.State == domain.RunAborted && run.Receipt != nil
+	})
+	if len(claims()) != 0 || len(run.Operations) != 1 || run.Operations[0].ID != first.SourceOperationID || run.Operations[0].Outcome != domain.OperationDone {
+		t.Fatalf("terminal receipt did not release the claim and retain the authorized write: %+v", run.Operations)
+	}
+}

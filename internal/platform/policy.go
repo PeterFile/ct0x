@@ -42,12 +42,23 @@ func policyWriteAllowed(p domain.Policy, member domain.ID, grants []domain.ID) b
 }
 
 func checkThreadWorkspaceWrite(r domain.Reader, scope domain.Scope) error {
-	_, constraints, err := effectiveThreadWork(r, scope, false)
+	return checkWorkspaceWriteConstraints(r, scope, domain.Task{})
+}
+
+func checkWorkspaceWriteConstraints(r domain.Reader, scope domain.Scope, task domain.Task) error {
+	_, constraints, err := effectiveWork(r, scope, task, false)
 	if err != nil {
 		return err
 	}
+	if task.Revision > 1 && len(constraints) == 0 {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "当前任务版本缺少执行话题内已确认的约束"}
+	}
 	if slices.ContainsFunc(constraints, coordination.WorkspaceWriteProhibited) {
-		return domain.Problem{Code: domain.PreconditionFailed, Message: "当前话题约束不允许修改工作区"}
+		message := "当前话题约束不允许修改工作区"
+		if task.ID != "" {
+			message = "当前任务约束不允许修改工作区"
+		}
+		return domain.Problem{Code: domain.PreconditionFailed, Message: message}
 	}
 	return nil
 }
@@ -251,8 +262,16 @@ func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails)
 	if err != nil {
 		return p, err
 	}
-	if err := mandateAuthority(r, scope, p, *m, task.WorkspaceWrite); err != nil || m.ParentMandateID == "" {
+	if err := mandateAuthority(r, scope, p, *m, task.WorkspaceWrite); err != nil {
 		return p, err
+	}
+	if task.WorkspaceWrite {
+		if err := checkWorkspaceWriteConstraints(r, scope, task.Task); err != nil {
+			return p, err
+		}
+	}
+	if m.ParentMandateID == "" {
+		return p, nil
 	}
 	parent, workspaceWrite, err := r.SplitParentAuthority(scope, m.ParentMandateID)
 	if errors.Is(err, domain.NotFound) {
