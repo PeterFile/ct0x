@@ -26,7 +26,7 @@ func codexConfig(dir string, req domain.RunRequest) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = fmt.Fprintf(tmp, "[mcp_servers.aw_member]\nurl = %s\nrequired = true\nhttp_headers = { Authorization = %s }\n",
+	_, err = fmt.Fprintf(tmp, "[mcp_servers.aw_member]\nurl = %s\nrequired = true\nomit_tools_from = [\"deferred\", \"code_mode\"]\nhttp_headers = { Authorization = %s }\n",
 		strconv.Quote(req.MCPURL), strconv.Quote("Bearer "+req.MCPToken))
 	closeErr := tmp.Close()
 	if err != nil {
@@ -57,7 +57,7 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 		protected = append(protected, target, auth)
 	}
 	args := []string{}
-	for _, feature := range strings.Fields("plugins apps hooks shell_tool view_image unified_exec multi_agent multi_agent_v2 code_mode code_mode_only code_mode_host tool_suggest") {
+	for _, feature := range strings.Fields("plugins apps hooks shell_tool view_image unified_exec multi_agent multi_agent_v2 code_mode code_mode_only code_mode_only_strict_3p_tools code_mode_host tool_suggest") {
 		args = append(args, "-c", "features."+feature+"=false")
 	}
 	args = append(args,
