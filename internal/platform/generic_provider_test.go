@@ -30,6 +30,46 @@ func (b genericEvidenceBase) Probe(context.Context) ([]domain.ProviderStatus, er
 	return b.statuses, nil
 }
 
+func TestGenericRegistryVersionDoesNotImplyNoAccount(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	d := genericEvidenceDescriptor(t, root, "non-interactive", provider.TransportNonInteractive)
+	selection := domain.ProviderSelection{ID: d.ID, Path: d.Path, Version: d.Version, Transport: string(d.Transport)}
+	assertStatus := func(source string, statuses []domain.ProviderStatus) {
+		t.Helper()
+		if len(statuses) != 1 {
+			t.Fatalf("%s returned %d statuses, want 1", source, len(statuses))
+		}
+		got := statuses[0]
+		if got.Install != domain.InstallPresent || got.Selection() != selection {
+			t.Fatalf("%s status = %+v, want installed selection %+v", source, got, selection)
+		}
+		if got.Account != domain.AccountUnknown {
+			t.Errorf("%s account = %q with version %q, want %q", source, got.Account, got.Version, domain.AccountUnknown)
+		}
+		assertGenericEvidence(t, got, domain.ConnectivityUnchecked, false)
+	}
+	registry := newGenericEvidenceRegistry(t, genericEvidenceBase{}, d)
+	statuses, err := registry.Probe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStatus("Registry.Probe", statuses)
+
+	s, _ := openGenericEvidenceService(t, root, registry)
+	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress}, s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	server.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+server.Addr+"/api/v1/providers", nil))
+	var apiStatuses []domain.ProviderStatus
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &apiStatuses) != nil {
+		t.Fatalf("GET providers returned %d: %s", w.Code, w.Body)
+	}
+	assertStatus("GET /api/v1/providers", apiStatuses)
+}
+
 func TestGenericRegistryRecordsProviderEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		mode         string
@@ -50,6 +90,7 @@ func TestGenericRegistryRecordsProviderEvidence(t *testing.T) {
 			root := t.TempDir()
 			t.Setenv("HOME", root)
 			d := genericEvidenceDescriptor(t, root, tc.mode, tc.transport)
+			d.NoAccount = true
 			selection := domain.ProviderSelection{ID: d.ID, Path: d.Path, Version: d.Version, Transport: string(d.Transport)}
 			registry := newGenericEvidenceRegistry(t, genericEvidenceBase{}, d)
 			s, closeService := openGenericEvidenceService(t, root, registry)
@@ -91,6 +132,7 @@ func TestGenericRegistryVerifierMCPDoesNotEstablishMemberCapability(t *testing.T
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	d := genericEvidenceDescriptor(t, root, "verifier-only", provider.TransportACP)
+	d.NoAccount = true
 	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
 	f, owner := genericEvidenceMember(t, s, d.ID)
 	f.message(t, domain.MessageInput{Content: "目标：求出结果", Routing: domain.RoutePublic}, key("goal"))
@@ -156,15 +198,16 @@ func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	changed := genericEvidenceDescriptor(t, root, "opt-in-only", provider.TransportACP)
-	missing, unknown := changed, changed
+	changed.NoAccount = true
+	missing, unversioned := changed, changed
 	missing.ID, missing.Path = "missing-fixture", filepath.Join(root, "missing-adapter")
-	unknown.ID, unknown.Path, unknown.Version = "unknown-fixture", filepath.Join(root, "unknown-adapter"), ""
+	unversioned.ID, unversioned.Path, unversioned.Version = "unversioned-fixture", filepath.Join(root, "unversioned-adapter"), ""
 	stub := []byte("#!/bin/sh\n: > \"${0}.started\"\n")
-	if err := os.WriteFile(unknown.Path, stub, 0700); err != nil {
+	if err := os.WriteFile(unversioned.Path, stub, 0700); err != nil {
 		t.Fatal(err)
 	}
-	native := provider.New(filepath.Join(root, "missing-pi"), unknown.Path, filepath.Join(root, "native"))
-	registry := newGenericEvidenceRegistry(t, native, changed, missing, unknown)
+	native := provider.New(filepath.Join(root, "missing-pi"), unversioned.Path, filepath.Join(root, "native"))
+	registry := newGenericEvidenceRegistry(t, native, changed, missing, unversioned)
 	req := domain.RunRequest{ProviderID: changed.ID, SessionID: "offline", ClaimToken: "fixture-claim", CWD: root, Prompt: "Fixture input"}
 	receipt, err := registry.Run(t.Context(), req, func(event domain.ProviderEvent) error {
 		if event.Process == nil || !event.Selection.Bound() {
@@ -184,12 +227,16 @@ func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]domain.InstallState{"pi": domain.InstallMissing, "codex": domain.InstallIncompatible,
-		missing.ID: domain.InstallMissing, unknown.ID: domain.InstallPresent, changed.ID: domain.InstallIncompatible}
+		missing.ID: domain.InstallMissing, unversioned.ID: domain.InstallPresent, changed.ID: domain.InstallIncompatible}
 	if len(statuses) != len(want) {
 		t.Fatalf("installed status count = %d, want %d", len(statuses), len(want))
 	}
 	for _, status := range statuses {
-		if status.Install != want[status.ID] || status.Account != domain.AccountUnknown {
+		account := domain.AccountUnknown
+		if status.ID == unversioned.ID {
+			account = domain.AccountNotRequired
+		}
+		if status.Install != want[status.ID] || status.Account != account {
 			t.Errorf("unbound installation = %+v", status)
 		}
 		assertGenericEvidence(t, status, domain.ConnectivityUnchecked, false)
@@ -201,7 +248,7 @@ func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
 	if !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Provider != nil {
 		t.Fatalf("replaced executable = %s, %v, evidence %+v", receipt.State, err, receipt.Provider)
 	}
-	for _, path := range []string{changed.Path, unknown.Path} {
+	for _, path := range []string{changed.Path, unversioned.Path} {
 		if _, err := os.Stat(path + ".started"); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("unexpected stub execution at %s: %v", path, err)
 		}

@@ -30,6 +30,7 @@ type AdapterDescriptor struct {
 	ID           string
 	Path         string
 	Version      string
+	NoAccount    bool
 	Args         []string
 	Env          []string
 	Transport    AdapterTransport
@@ -62,8 +63,15 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 	s := domain.ProviderStatus{ID: sel.ID, Name: sel.ID, Path: sel.Path, Transport: sel.Transport,
 		Install: d.install(), Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked,
 		Trust: domain.TrustedLocal, CheckedAt: time.Now().UTC()}
-	if s.Install == domain.InstallPresent && sel.Version != "" {
-		s.Version, s.Account, s.Evidence = sel.Version, domain.AccountNotRequired, "控制器登记的离线版本"
+	if s.Install != domain.InstallPresent {
+		return s
+	}
+	s.Version = sel.Version
+	if s.Version != "" {
+		s.Evidence = "控制器登记的离线版本"
+	}
+	if d.NoAccount {
+		s.Account = domain.AccountNotRequired
 	}
 	return s
 }
