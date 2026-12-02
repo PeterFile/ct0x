@@ -36,13 +36,20 @@ type DispatchIntent struct {
 	SourceID  ID
 	MessageID ID
 	Scope
-	State        string
-	DeliveryID   ID
-	MemberID     ID
-	RouteKind    string
-	JoinNoticeID ID
-	CompletedAt  *time.Time
-	CreatedAt    time.Time
+	State         string
+	DeliveryID    ID
+	MemberID      ID
+	RouteKind     string
+	JoinNoticeID  ID
+	CompletedAt   *time.Time
+	CreatedAt     time.Time
+	Investigation *InvestigationDispatch
+}
+
+type InvestigationDispatch struct {
+	TurnID       ID
+	PolicyID     ID
+	KeywordIndex int
 }
 
 type TopicCandidate struct {
@@ -163,7 +170,10 @@ type Reader interface {
 	Message(Scope, ID) (Message, error)
 	History(Scope, HistoryQuery) (Page[Message], error)
 	Delivery(Scope, ID) (Delivery, error)
+	DispatchQueueTail() (int64, error)
 	DispatchQueue(int, int64) ([]DispatchIntent, error)
+	EarlierInvestigations(DispatchIntent) (bool, bool, error)
+	InvestigationSourceBlocked(Scope, ID, Message) (bool, error)
 	WakeupQueue(n int, after Wakeup, providerIDs ...string) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
 	Sessions(Scope, PageQuery) (Page[Session], error)
@@ -180,6 +190,7 @@ type Reader interface {
 	Task(Scope, ID) (TaskDetails, error)
 	SplitParentAuthority(Scope, ID) (Mandate, bool, error)
 	ThreadTasks(Scope) ([]Task, error)
+	ActiveTopicTasks(Scope) ([]Task, error)
 	TasksByAssignee(Scope, ID) ([]Task, error)
 	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)
 	Attempt(ID, ID) (Attempt, error)
@@ -238,6 +249,7 @@ type Transaction interface {
 	AcceptDelivery(ID, time.Time) error
 	SaveWakeup(Wakeup) error
 	SaveDispatch(DispatchIntent) error
+	RouteInvestigation(DispatchIntent, ID, ID, time.Time) error
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error

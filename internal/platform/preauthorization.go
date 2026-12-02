@@ -25,7 +25,7 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 	if parent.Revision != m.TaskRevision || p.Revision != m.PolicyRevision {
 		return domain.Task{}, domain.PreconditionFailed
 	}
-	active, err := activeTopicTasks(tx, scope)
+	active, err := tx.ActiveTopicTasks(scope)
 	if err != nil {
 		return domain.Task{}, err
 	}
@@ -86,6 +86,10 @@ func investigationTrigger(r domain.Reader, turn domain.Turn) (domain.Message, er
 }
 
 func admitInvestigation(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, source domain.Message) (*domain.Task, error) {
+	return evaluateInvestigation(tx, events, turn, source, nil)
+}
+
+func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, source domain.Message, pending *domain.DispatchIntent) (*domain.Task, error) {
 	if source.SourceKind != domain.SourceMember || source.SenderID != turn.MemberID || source.Scope != turn.Scope || turn.CancelRequestedAt != nil {
 		return nil, nil
 	}
@@ -123,14 +127,6 @@ func admitInvestigation(tx domain.Transaction, events *[]domain.Event, turn doma
 	if worker.Status != domain.MemberActive || worker.TaskID != "" {
 		return nil, nil
 	}
-	title := "只读调查：" + strings.TrimSpace(rule.Keywords[index])
-	active, err := activeTopicTasks(tx, source.Scope)
-	if err != nil {
-		return nil, err
-	}
-	if len(active) >= admissionLimit(p) || slices.ContainsFunc(active, func(t domain.Task) bool { return t.Title == title }) {
-		return nil, nil
-	}
 	grants := []domain.ID{}
 	for _, id := range rule.ReadGrantIDs {
 		g, err := tx.Grant(source.Scope, id)
@@ -141,6 +137,40 @@ func admitInvestigation(tx domain.Transaction, events *[]domain.Event, turn doma
 			return nil, nil
 		}
 		grants = append(grants, g.ID)
+	}
+	if pending != nil && (pending.Investigation.PolicyID != p.ID || pending.Investigation.KeywordIndex != index) {
+		return nil, nil
+	}
+	blocked, err := tx.InvestigationSourceBlocked(source.Scope, source.ID, trigger)
+	if err != nil || blocked {
+		return nil, err
+	}
+	if pending != nil {
+		reporter, err := tx.Member(source.Scope, source.SenderID)
+		if errors.Is(err, domain.NotFound) {
+			return nil, nil
+		}
+		if err != nil || reporter.Status != domain.MemberActive || reporter.TaskID != "" {
+			return nil, err
+		}
+	}
+	title := "只读调查：" + strings.TrimSpace(rule.Keywords[index])
+	active, err := tx.ActiveTopicTasks(source.Scope)
+	if err != nil || slices.ContainsFunc(active, func(t domain.Task) bool { return t.Title == title }) {
+		return nil, err
+	}
+	intent := domain.DispatchIntent{Sequence: source.Sequence, SourceID: source.ID, MessageID: source.ID, Scope: source.Scope,
+		State: "pending", CreatedAt: source.CreatedAt,
+		Investigation: &domain.InvestigationDispatch{TurnID: turn.ID, PolicyID: p.ID, KeywordIndex: index}}
+	earlier, duplicate, err := tx.EarlierInvestigations(intent)
+	if err != nil || duplicate {
+		return nil, err
+	}
+	if len(active) >= admissionLimit(p) || earlier {
+		if pending != nil {
+			return nil, domain.Unavailable
+		}
+		return nil, tx.SaveDispatch(intent)
 	}
 	const acceptance = "提交调查发现、证据来源和仍需核实的问题"
 	quote := []rune(source.Content)
@@ -155,6 +185,9 @@ func admitInvestigation(tx domain.Transaction, events *[]domain.Event, turn doma
 	task, err := admitTask(tx, events, p, in, notice, admissionAuthority{source: source.ID, kind: domain.PolicyAuthority, generation: 1, grants: grants})
 	if err != nil {
 		return nil, err
+	}
+	if pending != nil {
+		return &task, tx.RouteInvestigation(*pending, notice.ID, worker.ID, now())
 	}
 	return &task, nil
 }

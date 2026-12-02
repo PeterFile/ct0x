@@ -2,6 +2,7 @@ package store
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -128,14 +129,33 @@ func (r repository) History(s domain.Scope, q domain.HistoryQuery) (domain.Page[
 	return page, err
 }
 
+const workHoldSourcePrefix = "hold_work:"
+
 func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {
+	var commandSourceID string
+	if m.WorkHold {
+		commandSourceID = workHoldSourcePrefix + string(m.ID)
+	}
 	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,thread_id,sender_id,source_kind,
-		content,reply_to_message_id,quote_excerpt,quoted_source_kind,created_at)
-		VALUES((SELECT COALESCE(MAX(sequence),0)+1 FROM messages),?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
-		m.ID, m.ProjectID, m.ChannelID, m.ThreadID, m.SenderID, m.SourceKind, m.Content, nullZero(m.ReplyToMessageID),
+		command_source_id,content,reply_to_message_id,quote_excerpt,quoted_source_kind,created_at)
+		VALUES((SELECT COALESCE(MAX(sequence),0)+1 FROM messages),?,?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
+		m.ID, m.ProjectID, m.ChannelID, m.ThreadID, m.SenderID, m.SourceKind, commandSourceID, m.Content, nullZero(m.ReplyToMessageID),
 		m.QuoteExcerpt, m.QuotedSourceKind, stamp(m.CreatedAt)).Scan(&m.Sequence)
 	m.EffectiveThreadID = m.ThreadID
 	return m, dbError(err)
+}
+
+func (r repository) InvestigationSourceBlocked(s domain.Scope, source domain.ID, trigger domain.Message) (bool, error) {
+	return readOne(r, func(row scanner) (blocked bool, err error) {
+		err = row.Scan(&blocked)
+		return
+	}, `SELECT EXISTS(SELECT 1 FROM messages m WHERE m.project_id=? AND m.channel_id=? AND m.sequence>?
+		AND m.source_kind=? AND m.sender_id=? AND m.command_source_id=?||m.id
+		AND `+effectiveThread+`=?)
+		OR EXISTS(SELECT 1 FROM thread_corrections WHERE project_id=? AND channel_id=? AND target_message_id IN (?,?)
+		AND previous_thread_id<>effective_thread_id)`,
+		s.ProjectID, s.ChannelID, trigger.Sequence, domain.SourceUser, domain.LocalUser, workHoldSourcePrefix, s.ThreadID,
+		s.ProjectID, s.ChannelID, source, trigger.ID)
 }
 
 func (r repository) InsertCorrection(c domain.ThreadCorrection, command domain.ID) (domain.ThreadCorrection, error) {
@@ -193,14 +213,59 @@ func (r repository) SaveWakeup(w domain.Wakeup) error {
 		w.UseWorktree, w.BaseCommit, w.Reason, w.State, stamp(w.CreatedAt), stamp(w.UpdatedAt))
 }
 
+const investigationDispatchPrefix = "investigation:"
+
+func investigationDispatchKey(i *domain.InvestigationDispatch) string {
+	return investigationDispatchPrefix + string(i.PolicyID) + ":" + strconv.Itoa(i.KeywordIndex) + ":"
+}
+
+func dispatchSourceKey(d domain.DispatchIntent) string {
+	if d.Investigation == nil {
+		return string(d.SourceID)
+	}
+	return investigationDispatchKey(d.Investigation) + string(d.Investigation.TurnID) + ":" + string(d.SourceID)
+}
+
+func (r repository) DispatchQueueTail() (int64, error) {
+	return readOne(r, func(row scanner) (sequence int64, err error) {
+		err = row.Scan(&sequence)
+		return
+	}, `SELECT COALESCE(MAX(sequence),0) FROM channel_dispatch_intents WHERE state='pending'`)
+}
+
 func (r repository) DispatchQueue(n int, after int64) ([]domain.DispatchIntent, error) {
 	return readList(r, func(row scanner) (d domain.DispatchIntent, err error) {
 		err = row.Scan(&d.Sequence, &d.SourceID, &d.MessageID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.State, &d.DeliveryID, &d.MemberID,
 			&d.RouteKind, &d.JoinNoticeID, maybeWhen(&d.CompletedAt), when(&d.CreatedAt))
+		if raw, ok := strings.CutPrefix(string(d.SourceID), investigationDispatchPrefix); err == nil && ok {
+			parts := strings.SplitN(raw, ":", 4)
+			if len(parts) != 4 || parts[0] == "" || parts[2] == "" || domain.ID(parts[3]) != d.MessageID {
+				return d, domain.Invalid
+			}
+			index, err := strconv.Atoi(parts[1])
+			if err != nil || index < 0 {
+				return d, domain.Invalid
+			}
+			d.SourceID = d.MessageID
+			d.Investigation = &domain.InvestigationDispatch{PolicyID: domain.ID(parts[0]), TurnID: domain.ID(parts[2]), KeywordIndex: index}
+		}
 		return
 	}, `SELECT sequence,source_id,message_id,project_id,channel_id,thread_id,state,COALESCE(delivery_id,''),COALESCE(recipient_member_id,''),
 		COALESCE(route_kind,''),COALESCE(join_notice_message_id,''),completed_at,created_at FROM channel_dispatch_intents
 		WHERE state='pending' AND sequence>? ORDER BY sequence LIMIT ?`, after, limit(n))
+}
+
+func (r repository) EarlierInvestigations(d domain.DispatchIntent) (bool, bool, error) {
+	type earlier struct{ pending, sameKeyword bool }
+	const matching = `SELECT 1 FROM channel_dispatch_intents WHERE project_id=? AND channel_id=? AND thread_id=?
+		AND state='pending' AND sequence<? AND source_id GLOB ?`
+	result, err := readOne(r, func(row scanner) (found earlier, err error) {
+		err = row.Scan(&found.pending, &found.sameKeyword)
+		return
+	}, `SELECT EXISTS(`+matching+`), EXISTS(`+matching+`)`,
+		d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, investigationDispatchPrefix+"*",
+		d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, investigationDispatchKey(d.Investigation)+"*")
+	return result.pending, result.sameKeyword, err
 }
 
 func (r repository) SaveDispatch(d domain.DispatchIntent) error {
@@ -211,6 +276,15 @@ func (r repository) SaveDispatch(d domain.DispatchIntent) error {
 		ON CONFLICT(sequence) DO UPDATE SET state=excluded.state,delivery_id=excluded.delivery_id,
 		recipient_member_id=excluded.recipient_member_id,route_kind=excluded.route_kind,join_notice_message_id=excluded.join_notice_message_id,
 		completed_at=excluded.completed_at WHERE source_id=excluded.source_id AND state='pending'`, domain.PreconditionFailed,
-		d.SourceID, d.State, nullZero(d.DeliveryID), nullZero(d.MemberID), nullZero(d.RouteKind), nullZero(d.JoinNoticeID),
+		dispatchSourceKey(d), d.State, nullZero(d.DeliveryID), nullZero(d.MemberID), nullZero(d.RouteKind), nullZero(d.JoinNoticeID),
 		optionalTime(d.CompletedAt), stamp(d.CreatedAt), d.MessageID, d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, d.Sequence)
+}
+
+func (r repository) RouteInvestigation(d domain.DispatchIntent, notice, member domain.ID, at time.Time) error {
+	return r.change(`UPDATE channel_dispatch_intents AS i SET state='routed',delivery_id=dl.id,
+		recipient_member_id=dl.recipient_member_id,route_kind='existing',completed_at=?
+		FROM deliveries dl WHERE i.sequence=? AND i.source_id=? AND i.state='pending'
+		AND dl.project_id=i.project_id AND dl.channel_id=i.channel_id AND dl.thread_id=i.thread_id
+		AND dl.message_id=? AND dl.recipient_member_id=?`, domain.PreconditionFailed,
+		stamp(at), d.Sequence, dispatchSourceKey(d), notice, member)
 }

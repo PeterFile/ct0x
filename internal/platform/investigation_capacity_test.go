@@ -1,0 +1,383 @@
+package platform_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
+	"agentworkspace/internal/platform"
+	"agentworkspace/internal/store"
+)
+
+const capacityClue = "导出偶尔只有表头"
+
+func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
+	for _, mode := range []string{"member tool", "provider receipt"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t)
+			blocker := f.member(t, "存量任务负责人", domain.Permanent)
+			reporter := f.member(t, "线索报告人", domain.Permanent)
+			worker := f.member(t, "调查负责人", domain.Permanent)
+			grant := writeGrant(t, f, worker.ID, "capacity investigation directory")
+			_ = writeGrant(t, f, worker.ID, "capacity unrelated directory")
+			if err := os.WriteFile(filepath.Join(grant.Root, "sample.csv"), []byte("name,amount\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			scope := f.message(t, domain.MessageInput{Content: "新话题：导出问题", Routing: domain.RoutePublic}, key("capacity topic")).Message.Scope
+			policy, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
+				AllowAutoText: true, MaxAdmissions: 1, Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue},
+					MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("capacity rule"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := fmt.Sprintf("/api/v1/projects/%s/channels/%s", scope.ProjectID, scope.ChannelID)
+			tasks := func() []domain.Task {
+				var page domain.Page[domain.Task]
+				consoleREST(t, f, path+"/tasks?thread_id="+string(scope.ThreadID), &page)
+				return page.Items
+			}
+			runs := func(member domain.ID) []domain.AgentRun {
+				var page domain.Page[domain.AgentRun]
+				consoleREST(t, f, "/api/v1/me/agent-runs?member_id="+string(member), &page)
+				return page.Items
+			}
+			release := make(chan struct{})
+			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (receipt domain.ExecutionReceipt, err error) {
+				at := time.Now().UTC()
+				receipt = domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at}
+				defer func() {
+					end := time.Now().UTC()
+					receipt.FinishedAt = &end
+				}()
+				if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+					return receipt, err
+				}
+				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+				if err != nil {
+					return receipt, err
+				}
+				switch id.MemberID {
+				case blocker.ID:
+					select {
+					case <-release:
+						receipt.State, receipt.Reason = domain.RunAborted, "offline blocker cancellation receipt"
+					case <-ctx.Done():
+						return domain.ExecutionReceipt{State: domain.RunUnknown, Process: process}, ctx.Err()
+					}
+				case reporter.ID:
+					receipt.Reason = "offline reporter success receipt"
+					if mode == "provider receipt" {
+						receipt.Text = capacityClue
+						break
+					}
+					m := key("capacity member report")
+					call := domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: m.PayloadSHA256,
+						Input: domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: m.Key}, Content: capacityClue}}
+					first, err := f.s.CallMemberTool(ctx, id, call)
+					if err != nil {
+						return receipt, err
+					}
+					second, err := f.s.CallMemberTool(ctx, id, call)
+					if err != nil || first.(domain.MessageResult).Message.ID != second.(domain.MessageResult).Message.ID {
+						return receipt, fmt.Errorf("member tool did not preserve the original report on request retry: %v", err)
+					}
+				case worker.ID:
+					receipt.Reason = "offline investigation success receipt"
+					_, err = f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolReadArtifact,
+						Input: domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.csv"}})
+					if err != nil {
+						return receipt, err
+					}
+				}
+				return receipt, nil
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			request := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请整理历史样本，给出清单。",
+				RecipientMemberIDs: []domain.ID{blocker.ID}}, key("capacity blocker"))
+			if request.Task == nil || request.Decision != nil {
+				t.Fatal("the blocker did not enter the topic as authorized work")
+			}
+			waitFor(t, func() bool {
+				logs := runs(blocker.ID)
+				return len(logs) == 1 && logs[0].State == domain.RunRunning && logs[0].Attempt != nil && logs[0].Attempt.TaskID == request.Task.ID
+			})
+			f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "把已知现象记在这里。", Routing: domain.RouteDirect,
+				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("capacity reporter prompt"))
+			waitFor(t, func() bool {
+				logs := runs(reporter.ID)
+				return len(logs) == 1 && logs[0].State == domain.RunSucceeded && logs[0].Receipt != nil && logs[0].Receipt.Reason == "offline reporter success receipt"
+			})
+			history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: capacityClue})
+			if err != nil || len(history.Items) != 1 || history.Items[0].SenderID != reporter.ID {
+				t.Fatalf("want one visible member clue before capacity closes, got %+v: %v", history.Items, err)
+			}
+			clue := history.Items[0]
+			if items := tasks(); len(items) != 1 || len(runs(worker.ID)) != 0 {
+				t.Fatal("the member's visible clue exceeded the topic's capacity")
+			}
+			cancelCapacityTask(t, f, path, request.Task.ID)
+			time.Sleep(600 * time.Millisecond)
+			logs := runs(blocker.ID)
+			if len(logs) != 1 || logs[0].State != domain.RunCancelRequested || logs[0].Receipt != nil || len(tasks()) != 1 || len(runs(worker.ID)) != 0 {
+				t.Fatal("requesting cancellation released admission capacity before the terminal receipt")
+			}
+			t.Logf("visible source %s; blocker %s still cancel_requested; one task and zero investigation runs", clue.ID, request.Task.ID)
+			close(release)
+			waitFor(t, func() bool {
+				logs := runs(blocker.ID)
+				return len(logs) == 1 && logs[0].State == domain.RunAborted && logs[0].Receipt != nil && logs[0].Receipt.FinishedAt != nil &&
+					logs[0].Receipt.Reason == "offline blocker cancellation receipt"
+			})
+			t.Log("blocker aborted receipt is visible; waiting for the original clue to create and run an investigation")
+			var admitted domain.Task
+			for until := time.Now().Add(4 * time.Second); time.Now().Before(until); time.Sleep(15 * time.Millisecond) {
+				if items := tasks(); len(items) == 2 {
+					admitted = items[0]
+					break
+				}
+			}
+			if admitted.ID == "" || admitted.ID == request.Task.ID {
+				t.Fatalf("capacity closed but no task became visible for the original clue %s", clue.ID)
+			}
+			var task domain.TaskDetails
+			consoleREST(t, f, path+"/tasks/"+string(admitted.ID), &task)
+			if task.WorkspaceWrite || task.Title != "只读调查："+capacityClue || task.Mandate == nil || task.Mandate.OriginMessageID != clue.ID ||
+				task.Mandate.PolicyRevision != policy.Revision || task.Mandate.AuthorityKind != domain.PolicyAuthority ||
+				!slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) || task.Assignment == nil || task.Assignment.MemberID != worker.ID {
+				t.Fatalf("released capacity changed the source, policy, assignee or directory: %+v", task)
+			}
+			waitFor(t, func() bool {
+				logs := runs(worker.ID)
+				return len(logs) == 1 && logs[0].State == domain.RunSucceeded && logs[0].Attempt != nil && logs[0].Attempt.TaskID == admitted.ID
+			})
+			executed := runs(worker.ID)[0]
+			var detail domain.AgentRun
+			consoleREST(t, f, "/api/v1/me/agent-runs/"+string(executed.ID), &detail)
+			if detail.Receipt == nil || detail.Receipt.FinishedAt == nil || detail.Receipt.Reason != "offline investigation success receipt" ||
+				detail.Trigger == nil || detail.Trigger.ReplyToMessageID != clue.ID || len(detail.Reads) != 1 || detail.Reads[0].GrantID != grant.ID || detail.Reads[0].Path != "sample.csv" {
+				t.Fatalf("the investigation did not run with the original clue and expected scoped read: %+v", detail)
+			}
+			t.Logf("task %s and successful run %s are visible with original source %s and one scoped file read", admitted.ID, executed.ID, clue.ID)
+			cancelCapacityTask(t, f, path, admitted.ID)
+			time.Sleep(600 * time.Millisecond)
+			if len(tasks()) != 2 || len(runs(worker.ID)) != 1 {
+				t.Fatal("the consumed clue admitted or ran another task after cancellation")
+			}
+		})
+	}
+}
+
+func cancelCapacityTask(t *testing.T, f fixture, path string, task domain.ID) {
+	t.Helper()
+	api, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress}, f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "http://"+api.Addr+path+"/tasks/"+string(task)+"/cancel", strings.NewReader(`{"reason":"测试停止"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "cancel-capacity-"+string(task))
+	res := httptest.NewRecorder()
+	api.Handler.ServeHTTP(res, req)
+	if res.Code != http.StatusAccepted {
+		t.Fatalf("task cancellation status=%d, body=%s", res.Code, res.Body.String())
+	}
+}
+
+func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
+	const secondClue = "导出日期缺少时区"
+	for _, scenario := range []string{"restart and FIFO", "corrected clue", "corrected trigger", "revoked grant", "replaced policy", "later hold", "worker left"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newFixture(t)
+			reporter := f.member(t, "报告人", domain.Permanent)
+			worker := f.member(t, "调查人", domain.Permanent)
+			grant := writeGrant(t, f, worker.ID, "replay directory")
+			_ = writeGrant(t, f, worker.ID, "different active directory")
+			scope := f.message(t, domain.MessageInput{Content: "新话题：导出检查", Routing: domain.RoutePublic}, key("replay topic")).Message.Scope
+			other := f.message(t, domain.MessageInput{Content: "新话题：其它问题", Routing: domain.RoutePublic}, key("other replay topic")).Message.Scope
+			in := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxAdmissions: 1,
+				Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue, secondClue}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}
+			savePolicy := func(label string) {
+				t.Helper()
+				if _, err := f.s.SavePolicy(f.ctx, scope, in, key(label)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			savePolicy("replay rule")
+			blocker, err := f.s.CreateTask(f.ctx, scope, domain.TaskInput{ThreadID: scope.ThreadID, Title: "已占用的工作", Acceptance: "提交证据"}, key("replay cap"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				at := time.Now().UTC()
+				receipt := domain.ExecutionReceipt{State: domain.RunFailed, Process: process, AcceptedAt: &at}
+				if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+					return receipt, err
+				}
+				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+				if err != nil {
+					return receipt, err
+				}
+				if id.MemberID == reporter.ID {
+					for _, clue := range []string{capacityClue, "再次核对：" + capacityClue, secondClue} {
+						m := key(clue)
+						_, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: m.PayloadSHA256,
+							Input: domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: m.Key}, Content: clue}})
+						if err != nil {
+							return receipt, err
+						}
+					}
+				}
+				end := time.Now().UTC()
+				receipt.State, receipt.FinishedAt = domain.RunSucceeded, &end
+				return receipt, nil
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			trigger := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "记录已知问题。", Routing: domain.RouteDirect,
+				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("replay trigger")).Message
+			queue := func() (pending []domain.DispatchIntent) {
+				t.Helper()
+				if err := f.db.View(f.ctx, func(r domain.Reader) error {
+					var err error
+					pending, err = r.DispatchQueue(10, 0)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				return pending
+			}
+			waitFor(t, func() bool {
+				runs, err := f.s.AgentRuns(f.ctx, scope, reporter.ID, domain.PageQuery{})
+				return err == nil && len(runs.Items) == 1 && runs.Items[0].State == domain.RunSucceeded
+			})
+			pending := queue()
+			if len(pending) != 2 {
+				t.Fatalf("want two distinct pending clues after the report, got %d", len(pending))
+			}
+			history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: pending[0].MessageID})
+			if err != nil || len(history.Items) != 1 || history.Items[0].Content != capacityClue {
+				t.Fatalf("queued investigation did not retain the first report: %v", err)
+			}
+			var want []domain.ID
+			switch scenario {
+			case "restart and FIFO":
+				f.message(t, domain.MessageInput{ThreadID: other.ThreadID, Content: "先不要执行。", Routing: domain.RoutePublic}, key("hold the other topic"))
+				reopenInvestigationFixture(t, &f)
+				if restored := queue(); len(restored) != 2 || restored[0].MessageID != pending[0].MessageID || restored[1].MessageID != pending[1].MessageID {
+					t.Fatal("the ordered original clues were not restored from disk")
+				}
+				want = []domain.ID{pending[0].MessageID, pending[1].MessageID}
+			case "corrected clue", "corrected trigger":
+				target := trigger.ID
+				if scenario == "corrected clue" {
+					target, want = pending[0].MessageID, []domain.ID{pending[1].MessageID}
+				}
+				if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: target, ThreadID: other.ThreadID}, key("correct "+scenario)); err != nil {
+					t.Fatal(err)
+				}
+			case "revoked grant":
+				if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke investigation directory")); err != nil {
+					t.Fatal(err)
+				}
+			case "replaced policy":
+				in.DiscussionBudget = 2
+				savePolicy("replace the enabled policy with the same investigation grant")
+			case "later hold":
+				f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "先不要执行。", Routing: domain.RoutePublic}, key("hold pending investigation"))
+				f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "补记一下时间。", Routing: domain.RoutePublic}, key("ordinary comment after hold"))
+			case "worker left":
+				if _, err := f.s.LeaveMember(f.ctx, f.scope, worker.ID, key("leave while queued")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := fmt.Sprintf("/api/v1/projects/%s/channels/%s", scope.ProjectID, scope.ChannelID)
+			cancelCapacityTask(t, f, path, blocker.ID)
+			for i, source := range want {
+				var run domain.AgentRun
+				waitFor(t, func() bool {
+					runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
+					if err != nil || len(runs.Items) != i+1 || runs.Items[0].State != domain.RunSucceeded {
+						return false
+					}
+					run = runs.Items[0]
+					return true
+				})
+				if run.Attempt == nil || run.Trigger == nil || run.Trigger.ReplyToMessageID != source {
+					t.Fatalf("investigation %d ran out of order or used the wrong clue: %+v", i, run)
+				}
+				t.Logf("source %s generated task %s and run %s in order", source, run.Attempt.TaskID, run.ID)
+				if scenario == "restart and FIFO" && i == 0 {
+					submission, err := f.s.Submit(f.ctx, scope, run.Attempt.TaskID, domain.SubmissionInput{AttemptID: run.Attempt.ID,
+						Summary: "调查结果和证据"}, key("submit first investigation"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := f.s.Review(f.ctx, scope, run.Attempt.TaskID, domain.ReviewInput{SubmissionID: submission.ID,
+						Outcome: domain.ReviewAccepted}, key("accept first investigation")); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				cancelCapacityTask(t, f, path, run.Attempt.TaskID)
+			}
+			waitFor(t, func() bool { return len(queue()) == 0 })
+			var tasks domain.Page[domain.Task]
+			var runs domain.Page[domain.AgentRun]
+			consoleREST(t, f, path+"/tasks", &tasks)
+			consoleREST(t, f, "/api/v1/me/agent-runs?member_id="+string(worker.ID), &runs)
+			if len(tasks.Items) != 1+len(want) || len(runs.Items) != len(want) {
+				t.Fatalf("replay left %d tasks and %d runs, want %d tasks and %d runs", len(tasks.Items), len(runs.Items), 1+len(want), len(want))
+			}
+			t.Logf("after the queue settled, API shows %d investigation tasks and %d worker runs", len(tasks.Items)-1, len(runs.Items))
+		})
+	}
+}
+
+func reopenInvestigationFixture(t *testing.T, f *fixture) {
+	t.Helper()
+	project, err := f.s.Project(f.ctx, f.scope.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(filepath.Join(project.RootPath, "workspace.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(project.RootPath, "data"), MaxActive: 2,
+		MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, f.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	f.db, f.s = db, s
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+}

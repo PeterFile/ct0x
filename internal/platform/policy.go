@@ -135,7 +135,7 @@ func assessPolicy(r domain.Reader, scope domain.Scope, p domain.Policy, op domai
 		}
 	}
 	if out.Reason == "" && scope.ThreadID != "" {
-		active, err := activeTopicTasks(r, scope)
+		active, err := r.ActiveTopicTasks(scope)
 		if err != nil {
 			return out, workers, err
 		}

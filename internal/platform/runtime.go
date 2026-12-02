@@ -79,7 +79,7 @@ func (s *Service) schedule(ctx context.Context) {
 	const batch = 100
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
-	var routeAfter int64
+	var routeAfter, routeThrough int64
 	for {
 		select {
 		case <-ctx.Done():
@@ -87,15 +87,27 @@ func (s *Service) schedule(ctx context.Context) {
 		case <-tick.C:
 		case <-s.wake:
 		}
-		intents, err := view(ctx, s, func(tx domain.Reader) ([]domain.DispatchIntent, error) { return tx.DispatchQueue(batch, routeAfter) })
+		intents, err := view(ctx, s, func(tx domain.Reader) ([]domain.DispatchIntent, error) {
+			if routeAfter == 0 {
+				tail, err := tx.DispatchQueueTail()
+				if err != nil {
+					return nil, err
+				}
+				routeThrough = tail
+			}
+			return tx.DispatchQueue(batch, routeAfter)
+		})
 		if err == nil {
 			for _, intent := range intents {
 				routeAfter = intent.Sequence
+				if routeAfter > routeThrough {
+					break
+				}
 				if err := s.dispatch(ctx, intent); err != nil && !errors.Is(err, domain.Unavailable) && ctx.Err() == nil {
 					slog.Warn("频道路由失败", "message_id", intent.MessageID, "error", err)
 				}
 			}
-			if len(intents) < batch {
+			if len(intents) < batch || routeAfter >= routeThrough {
 				routeAfter = 0
 			}
 		}

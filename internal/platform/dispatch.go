@@ -37,6 +37,9 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 			intent.State = "superseded"
 			return tx.SaveDispatch(intent)
 		}
+		if intent.Investigation != nil {
+			return replayInvestigation(tx, events, intent, m)
+		}
 		p, err := policy(tx, intent.Scope)
 		if err != nil {
 			return err
@@ -114,6 +117,21 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 		intent.State, intent.DeliveryID, intent.MemberID = "routed", d.ID, memberID
 		return tx.SaveDispatch(intent)
 	})
+}
+
+func replayInvestigation(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message) error {
+	turn, err := tx.Turn(intent.Investigation.TurnID)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	if err == nil {
+		task, err := evaluateInvestigation(tx, events, turn, source, &intent)
+		if err != nil || task != nil {
+			return err
+		}
+	}
+	intent.State = "superseded"
+	return tx.SaveDispatch(intent)
 }
 
 func dispatchOwner(tx domain.Reader, scope domain.Scope) (domain.ID, error) {

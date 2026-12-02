@@ -121,15 +121,18 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	if len(text) > 240 {
 		text = text[:240]
 	}
+	action := coordination.Discuss
+	if kind == domain.SourceUser {
+		action = coordination.Classify(in.Content)
+	}
 	out.Message, err = tx.InsertMessage(domain.Message{ID: newID(), Scope: scope, SenderID: actor, SourceKind: kind, Content: in.Content,
-		ReplyToMessageID: quote.ID, QuoteExcerpt: string(text), QuotedSourceKind: quote.SourceKind, CreatedAt: now()})
+		ReplyToMessageID: quote.ID, QuoteExcerpt: string(text), QuotedSourceKind: quote.SourceKind, CreatedAt: now(),
+		WorkHold: kind == domain.SourceUser && actor == domain.LocalUser && action == coordination.HoldWork})
 	if err != nil {
 		return out, err
 	}
 	emit(events, domain.EventMessage, scope, out.Message.ID)
-	action := coordination.Discuss
 	if kind == domain.SourceUser && in.Routing != domain.RoutePublic {
-		action = coordination.Classify(in.Content)
 		switch action {
 		case coordination.HoldWork:
 			if len(in.RecipientMemberIDs) == 0 {
@@ -159,7 +162,7 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 			}
 		}
 	}
-	if kind == domain.SourceUser && scope.ThreadID != "" && action != coordination.HoldWork {
+	if kind == domain.SourceUser && scope.ThreadID != "" && (action != coordination.HoldWork || in.Routing == domain.RoutePublic) {
 		if err := recordThreadStatement(tx, events, out.Message); err != nil {
 			return out, err
 		}

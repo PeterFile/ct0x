@@ -239,13 +239,6 @@ func selectWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipi
 	}
 }
 
-func activeTopicTasks(r domain.Reader, scope domain.Scope) ([]domain.Task, error) {
-	tasks, err := r.ThreadTasks(scope)
-	return slices.DeleteFunc(tasks, func(t domain.Task) bool {
-		return t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted && t.Status != domain.TaskHandoverPending
-	}), err
-}
-
 func admissionLimit(p domain.Policy) int {
 	if p.MaxAdmissions > 0 {
 		return p.MaxAdmissions

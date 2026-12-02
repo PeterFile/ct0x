@@ -370,6 +370,7 @@ type Message struct {
 	QuotedSourceKind  SourceKind `json:"quoted_source_kind,omitempty"`
 	EffectiveThreadID ID         `json:"effective_thread_id,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
+	WorkHold          bool       `json:"-"`
 }
 
 type DeliveryState string
