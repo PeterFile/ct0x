@@ -73,16 +73,18 @@ const decisionDirectoryAuthorization = `COALESCE(d.question_json->>'action','')=
 const decisionGrantOptions = ` FROM json_each(d.question_json,'$.options') opt
 	WHERE opt.value->>'effect' IN ('authorize','authorize_permanent')`
 
-const decisionOptionGrantCurrent = `EXISTS(SELECT 1 FROM workspace_grants g
+const decisionDirectoryOptionCurrent = `EXISTS(SELECT 1 FROM workspace_grants g
+	JOIN channel_members cm ON cm.id=g.member_id
 	WHERE g.id=opt.value->>'grant_id' AND g.project_id=d.project_id AND g.channel_id=d.channel_id
-	AND g.member_id=opt.value->>'member_id' AND g.status='active' AND (g.scope='read_write' OR NOT ` + decisionRequiresWrite + `))`
+	AND g.member_id=opt.value->>'member_id' AND g.status='active'
+	AND ` + decisionMemberCurrent + ` AND (g.scope='read_write' OR NOT ` + decisionRequiresWrite + `))`
 
 const decisionGrantCurrent = `NOT (` + decisionDirectoryAuthorization + `)
 	OR NOT EXISTS(SELECT 1` + decisionGrantOptions + ` AND COALESCE(opt.value->>'grant_id','')<>'')
-	OR EXISTS(SELECT 1` + decisionGrantOptions + ` AND ` + decisionOptionGrantCurrent + `)`
+	OR EXISTS(SELECT 1` + decisionGrantOptions + ` AND ` + decisionDirectoryOptionCurrent + `)`
 
 const decisionUnavailableOptions = `CASE WHEN ` + decisionDirectoryAuthorization + ` THEN (
-	SELECT json_group_array(opt.key ORDER BY opt.key)` + decisionGrantOptions + ` AND NOT ` + decisionOptionGrantCurrent + `) END`
+	SELECT json_group_array(opt.key ORDER BY opt.key)` + decisionGrantOptions + ` AND NOT ` + decisionDirectoryOptionCurrent + `) END`
 
 const decisionReviewReceipt = `(SELECT json_object('outcome',r.outcome,'reason',r.reason,'repair',json(
 	CASE WHEN EXISTS(SELECT 1 FROM task_lineage l WHERE l.parent_task_id=r.task_id AND l.kind='repair'

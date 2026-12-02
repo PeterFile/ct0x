@@ -214,6 +214,95 @@ func TestConsoleScopedAuthorizationFiltersRevokedDirectory(t *testing.T) {
 	}
 }
 
+func TestConsoleDirectoryAuthorizationFiltersDepartedMember(t *testing.T) {
+	f := newFixture(t)
+	api := libraryAPI(t, f)
+	base := channelAPI(f.scope)
+	leaving := f.member(t, "即将退场的成员", domain.Permanent)
+	remaining := f.member(t, "继续调查的成员", domain.Permanent)
+	addGrant := func(member domain.ID) domain.WorkspaceGrant {
+		return libraryResponse[domain.WorkspaceGrant](t, libraryRequest(t, api, http.MethodPost, base+"/workspace-grants", "grant-"+string(member), "",
+			domain.GrantInput{MemberID: member, Root: t.TempDir(), Scope: domain.ReadOnly}), http.StatusCreated)
+	}
+	oldGrant, remainingGrant := addGrant(leaving.ID), addGrant(remaining.ID)
+	request := func(content, mutation string, recipients ...domain.ID) domain.Decision {
+		result := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, base+"/messages", mutation, "",
+			domain.MessageInput{Content: content, RecipientMemberIDs: recipients}), http.StatusCreated)
+		if result.Task != nil || result.Decision == nil || result.Decision.OwnerMemberID != "" ||
+			result.Decision.Question.PolicyOperation != domain.ReadOnlyInvestigation {
+			t.Fatalf("expected an ownerless read-only authorization, got %+v", result.Decision)
+		}
+		return *result.Decision
+	}
+	single := request("请调查 GRANT-401 的目录样本。", "single-member-request", leaving.ID)
+	staleChoice := grantDecisionChoice(t, &single, oldGrant)
+	mixed := request("请调查 GRANT-402 的目录样本。", "two-member-request", leaving.ID, remaining.ID)
+	var unavailable []int
+	for i, option := range mixed.Question.Options {
+		if option.MemberID == leaving.ID && option.GrantID == oldGrant.ID {
+			unavailable = append(unavailable, i)
+		}
+	}
+	choice := slices.IndexFunc(mixed.Question.Options, func(o domain.DecisionOption) bool {
+		return o.Effect == "authorize" && o.MemberID == remaining.ID && o.GrantID == remainingGrant.ID
+	})
+	if len(unavailable) != 2 || choice < 0 {
+		t.Fatalf("expected one-time and permanent choices for the departing member and a valid alternative, got %+v", mixed.Question.Options)
+	}
+	const inboxPath = "/api/v1/me/pending-decisions"
+	pending := func() []domain.Decision {
+		return libraryResponse[domain.Page[domain.Decision]](t, libraryRequest(t, api, http.MethodGet, inboxPath, "", "", nil), http.StatusOK).Items
+	}
+	if before := pending(); len(before) != 2 {
+		t.Fatalf("expected both authorizations before departure, got %d", len(before))
+	}
+	leave := func(member domain.ID) {
+		left := libraryResponse[domain.Member](t, libraryRequest(t, api, http.MethodDelete, base+"/members/"+string(member),
+			"leave-"+string(member), "", json.RawMessage("null")), http.StatusOK)
+		if left.Status != domain.MemberLeft {
+			t.Fatalf("member remained %s", left.Status)
+		}
+	}
+	leave(leaving.ID)
+	grants := libraryResponse[domain.Page[domain.WorkspaceGrant]](t, libraryRequest(t, api, http.MethodGet, base+"/workspace-grants", "", "", nil), http.StatusOK)
+	if !slices.ContainsFunc(grants.Items, func(g domain.WorkspaceGrant) bool { return g.ID == oldGrant.ID && g.Status == domain.GrantActive }) {
+		t.Fatal("expected the departing member's directory grant to remain recorded as active")
+	}
+	after := pending()
+	if slices.ContainsFunc(after, func(d domain.Decision) bool { return d.ID == single.ID }) {
+		t.Error("authorization with no active directory member remains pending")
+	}
+	i := slices.IndexFunc(after, func(d domain.Decision) bool { return d.ID == mixed.ID })
+	if i < 0 || after[i].Version != mixed.Version || !slices.Equal(after[i].Question.Options, mixed.Question.Options) {
+		t.Fatal("departure removed the decision with a valid alternative or changed its original options")
+	}
+	if got := after[i].UnavailableOptionIndices; !slices.Equal(got, unavailable) {
+		t.Errorf("unavailable option indices = %v, want %v", got, unavailable)
+	}
+	stalePath := "/api/v1/me/decisions/" + string(single.ID) + "/answer"
+	stale := domain.AnswerInput{Version: single.Version, OptionIndex: &staleChoice}
+	libraryResponse[map[string]any](t, libraryRequest(t, api, http.MethodPost, stalePath, "stale-choice", "", stale), http.StatusForbidden)
+
+	mixedPath := "/api/v1/me/decisions/" + string(mixed.ID) + "/answer"
+	in := domain.AnswerInput{Version: mixed.Version, OptionIndex: &choice, Text: "同意只读调查"}
+	answer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, mixedPath, "remaining-choice", "", in), http.StatusOK)
+	tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, base+"/tasks", "", "", nil), http.StatusOK)
+	if len(tasks.Items) != 1 || tasks.Items[0].ThreadID != mixed.ThreadID || tasks.Items[0].AssigneeMemberID != remaining.ID {
+		t.Fatalf("expected only the task assigned to the remaining member, got %+v", tasks.Items)
+	}
+	task := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, base+"/tasks/"+string(tasks.Items[0].ID), "", "", nil), http.StatusOK)
+	if task.Mandate == nil || !slices.Equal(task.Mandate.GrantIDs, []domain.ID{remainingGrant.ID}) {
+		t.Fatalf("task bound the wrong directory grant: %+v", task.Mandate)
+	}
+	leave(remaining.ID)
+	receipts := libraryResponse[domain.Page[domain.Decision]](t, libraryRequest(t, api, http.MethodGet, inboxPath+"?status=answered", "", "", nil), http.StatusOK).Items
+	if len(receipts) != 1 || receipts[0].ID != mixed.ID || receipts[0].AnswerID != answer.AnswerID || receipts[0].AnswerText != in.Text ||
+		receipts[0].AnswerOptionIndex == nil || *receipts[0].AnswerOptionIndex != choice ||
+		!slices.Equal(receipts[0].Question.Options, mixed.Question.Options) || len(receipts[0].UnavailableOptionIndices) != 0 {
+		t.Fatalf("departure changed the historical answer: %+v", receipts)
+	}
+}
+
 func TestConsoleWorkspaceGrantProposalCoalescesOnlyWhileCurrent(t *testing.T) {
 	f := newFixture(t)
 	identity := startConsoleRun(t, f)
