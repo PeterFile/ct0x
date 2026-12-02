@@ -185,16 +185,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		plan.revision = grantRevision + hash(string(serialized))
-		if job.session.NativeSessionID != "" && s.providerStatus(job.member.ProviderID).Capabilities.Resume {
-			switch job.session.ContextRevision {
-			case plan.revision:
-				req.NativeSessionID = job.session.NativeSessionID
-				input.AfterSequence = job.session.DeliveredThroughSequence
-			case "compacted:" + plan.revision:
-				req.NativeSessionID = job.session.NativeSessionID
-			}
-		}
 		delivery, err := tx.Delivery(scope, job.turn.DeliveryID)
 		if err != nil {
 			return err
@@ -204,7 +194,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		input.Pending = []domain.Message{trigger}
-		plan.sequence = max(trigger.Sequence, input.AfterSequence)
+		pendingThrough := trigger.Sequence
 		pending := map[domain.ID]bool{trigger.ID: true}
 		if input.TaskID != "" && job.attempt.ID != "" {
 			work, err := tx.WorkInputs(scope, input.TaskID, domain.PageQuery{Limit: 32})
@@ -225,7 +215,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				pending[m.ID] = true
 				input.Pending = append(input.Pending, m)
-				plan.sequence = max(plan.sequence, m.Sequence)
+				pendingThrough = max(pendingThrough, m.Sequence)
 			}
 		}
 		slices.SortFunc(input.Pending, messageOrder)
@@ -233,21 +223,36 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		for _, m := range page.Items {
-			if m.Sequence <= input.AfterSequence || pending[m.ID] {
-				continue
+		resume := job.session.NativeSessionID != "" && s.providerStatus(job.member.ProviderID).Capabilities.Resume
+		build := func(revision string) ([]byte, error) {
+			plan.revision = revision
+			req.NativeSessionID, input.AfterSequence = "", 0
+			if resume {
+				switch job.session.ContextRevision {
+				case revision:
+					req.NativeSessionID = job.session.NativeSessionID
+					input.AfterSequence = job.session.DeliveredThroughSequence
+				case "compacted:" + revision:
+					req.NativeSessionID = job.session.NativeSessionID
+				}
 			}
-			input.History = append(input.History, m)
-			plan.sequence = max(plan.sequence, m.Sequence)
+			plan.sequence = max(pendingThrough, input.AfterSequence)
+			input.History = input.History[:0]
+			for _, m := range page.Items {
+				if m.Sequence <= input.AfterSequence || pending[m.ID] {
+					continue
+				}
+				input.History = append(input.History, m)
+				plan.sequence = max(plan.sequence, m.Sequence)
+			}
+			slices.Reverse(input.History)
+			return contextpack.Build(input)
 		}
-		slices.Reverse(input.History)
-		packed, err := contextpack.Build(input)
+		packed, err := build(grantRevision + hash(string(serialized)))
 		var budget *contextpack.BudgetError
 		if input.Summary != nil && input.AfterSequence == 0 && errors.As(err, &budget) {
-			input.Summary = nil
-			packed, err = contextpack.Build(input)
-			req.NativeSessionID = ""
-			plan.revision = grantRevision + hash("without compaction summary\n"+string(serialized))
+			input.Summary, input.SummaryEvidence = nil, nil
+			packed, err = build(grantRevision + hash("without compaction summary\n"+string(serialized)))
 		}
 		if input.Summary != nil {
 			plan.sequence = max(plan.sequence, input.Summary.CoverageAnchor.Sequence)
