@@ -226,6 +226,8 @@ type ReconcileHash struct {
 	OperationID    ID     `json:"operation_id"`
 	ObservedHash   string `json:"observed_hash"`
 	ObservedExists bool   `json:"observed_exists"`
+	PreimageHash   string `json:"preimage_hash"`
+	PreimageExists bool   `json:"preimage_exists"`
 }
 
 type ReconcileDetail struct {

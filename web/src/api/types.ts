@@ -644,12 +644,12 @@ export interface ReconcileHash {
   operation_id: ID;
   observed_hash: string;
   observed_exists: boolean;
+  preimage_hash: string;
+  preimage_exists: boolean;
 }
 
 export interface ReconcileDetail extends ReconcileHash {
   path: string;
-  preimage_hash: string;
-  preimage_exists: boolean;
 }
 
 export interface ReconcileInput {

@@ -202,9 +202,7 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
       ["进程启动时间", attempt.process.started_at], ["启动标识", attempt.process.boot_id],
     ]} />
     {current ? <Form key={current.version} onSubmit={data => {
-      const confirmations: ReconcileHash[] = current.writes.map(({ operation_id, observed_hash, observed_exists }) => ({
-        operation_id, observed_hash, observed_exists,
-      }));
+      const confirmations: ReconcileHash[] = current.writes.map(({ path: _path, ...evidence }) => evidence);
       if (!confirmations.every(item => data.has(item.operation_id))) return;
       return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", confirmations });
     }}>

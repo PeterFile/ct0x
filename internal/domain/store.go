@@ -45,6 +45,42 @@ type DispatchIntent struct {
 	CreatedAt    time.Time
 }
 
+type Discussion struct {
+	Scope
+	OriginMessageID    ID
+	RootInviterID      ID
+	MaxInviteHops      int
+	MaxTargetedWakes   int
+	Step               int
+	InviteHops         int
+	TargetedWakes      int
+	LatestInvitationID ID
+	Closed             bool
+	CreatedAt          time.Time
+}
+
+type DiscussionEventKind string
+
+const (
+	DiscussionInvite  DiscussionEventKind = "invite"
+	DiscussionReply   DiscussionEventKind = "reply"
+	DiscussionResolve DiscussionEventKind = "resolve"
+)
+
+type DiscussionEvent struct {
+	Scope
+	OriginMessageID     ID
+	MessageID           ID
+	SourceMessageID     ID
+	ActorID             ID
+	RecipientID         ID
+	DeliveryID          ID
+	RelatedInvitationID ID
+	Kind                DiscussionEventKind
+	ExpectedReply       string
+	CreatedAt           time.Time
+}
+
 type ResourceClaim struct {
 	Key string
 	Scope
@@ -140,6 +176,7 @@ type Reader interface {
 	Experiences(Scope, string, PageQuery) (Page[ProjectExperience], error)
 	Experience(ID, ID) (ProjectExperience, error)
 	Delegation(Scope, ID) (WorkDelegation, error)
+	Discussion(Scope, ID) (Discussion, error)
 }
 
 type Transaction interface {
@@ -188,6 +225,8 @@ type Transaction interface {
 	SaveExperience(ProjectExperience) error
 	InsertDelegation(WorkDelegation) error
 	InsertWorkReport(WorkReport) error
+	InsertDiscussion(Discussion) error
+	InsertDiscussionEvent(DiscussionEvent) error
 	ReserveIdempotency(IdempotencyRecord) (*IdempotencyRecord, error)
 	CompleteIdempotency(IdempotencyRecord) error
 	InsertAudit(AuditEvent) error

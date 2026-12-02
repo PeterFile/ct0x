@@ -411,3 +411,57 @@ func TestCorrectedHistoryKeepsOriginAndEffectiveThreadSeparate(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestDiscussionRetainsBudgetAndResolvesWithinItsScope(t *testing.T) {
+	t.Parallel()
+	db := seedContractFixture(t, filepath.Join(t.TempDir(), "discussion.db"))
+	defer db.Close()
+	ctx := context.Background()
+	scope := domain.Scope{ProjectID: "p1", ChannelID: "c1", ThreadID: "th1"}
+	now := time.Now().UTC()
+
+	err := db.Update(ctx, func(tx domain.Transaction) error {
+		err := tx.InsertDiscussion(domain.Discussion{
+			Scope: scope, OriginMessageID: "msg1", RootInviterID: "m_coord",
+			MaxInviteHops: 2, MaxTargetedWakes: 3, CreatedAt: now,
+		})
+		if err != nil {
+			return err
+		}
+		return tx.InsertDiscussionEvent(domain.DiscussionEvent{
+			Scope: scope, OriginMessageID: "msg1", MessageID: "msg2", SourceMessageID: "msg1",
+			ActorID: "m_coord", RecipientID: "m_temp", DeliveryID: "del2", Kind: domain.DiscussionInvite, CreatedAt: now,
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.Update(ctx, func(tx domain.Transaction) error {
+		return tx.InsertDiscussionEvent(domain.DiscussionEvent{
+			Scope: scope, OriginMessageID: "msg1", MessageID: "msg3", SourceMessageID: "msg2",
+			ActorID: "m_temp", RelatedInvitationID: "msg2", Kind: domain.DiscussionResolve, CreatedAt: now,
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.View(ctx, func(reader domain.Reader) error {
+		discussion, err := reader.Discussion(scope, "msg3")
+		if err != nil {
+			return err
+		}
+		if discussion.OriginMessageID != "msg1" || discussion.LatestInvitationID != "msg2" ||
+			discussion.MaxInviteHops != 2 || discussion.MaxTargetedWakes != 3 ||
+			discussion.Step != 2 || discussion.InviteHops != 1 || discussion.TargetedWakes != 1 || !discussion.Closed {
+			t.Fatalf("unexpected discussion after resolve: %+v", discussion)
+		}
+		_, err = reader.Discussion(domain.Scope{ProjectID: "p1", ChannelID: "c2"}, "msg3")
+		if !errors.Is(err, domain.NotFound) {
+			t.Fatalf("discussion visible from outside its channel: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

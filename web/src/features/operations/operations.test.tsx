@@ -148,8 +148,8 @@ describe("运维面板出站请求", () => {
     expect(request).toHaveBeenCalledWith(path, { method: "POST", body: {
       process, mode: "secondary_write_hash_confirmed",
       confirmations: [
-        { operation_id: "op-1", observed_hash: "on-disk", observed_exists: true },
-        { operation_id: "op-2", observed_hash: "", observed_exists: false },
+        { operation_id: "op-1", preimage_hash: "before", preimage_exists: true, observed_hash: "on-disk", observed_exists: true },
+        { operation_id: "op-2", preimage_hash: "removed", preimage_exists: true, observed_hash: "", observed_exists: false },
       ],
     } });
     expect(screen.queryByRole("button", { name: "确认二级对账" })).toBeNull();
