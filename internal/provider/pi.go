@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,6 +17,8 @@ import (
 
 //go:embed pi_thin_mcp.mjs
 var piExtension []byte
+
+var piRejected = errors.New("Pi 已拒绝执行请求")
 
 func hostDir(env string, parts ...string) string {
 	if dir := os.Getenv(env); dir != "" {
@@ -162,8 +165,11 @@ func piResponse(w *wire, command string, params map[string]any) (json.RawMessage
 			return nil, err
 		}
 		if frame.Type == "response" && frame.ID == command && frame.Command == command {
-			if frame.Success == nil || !*frame.Success {
+			if frame.Success == nil {
 				return nil, protocolError
+			}
+			if !*frame.Success {
+				return nil, piRejected
 			}
 			return frame.Data, nil
 		}
@@ -189,6 +195,11 @@ func runPi(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event fun
 	r.State = domain.RunUnknown
 	if compact {
 		data, err := piResponse(w, "compact", map[string]any{})
+		if errors.Is(err, piRejected) {
+			r.State = domain.RunFailed
+			r.Reason = "Pi 已拒绝本次会话压缩"
+			return err
+		}
 		var result struct{ FirstKeptEntryID string }
 		if err != nil || json.Unmarshal(data, &result) != nil || result.FirstKeptEntryID == "" ||
 			!piSessionFile(state.SessionFile, state.SessionID) {

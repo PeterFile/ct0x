@@ -171,6 +171,7 @@ func TestProviderFixture(t *testing.T) {
 			event("turn/completed", map[string]any{"turn": map[string]string{"id": turnID, "status": "completed"}})
 		case "thread/compact/start":
 			result(map[string]any{})
+			event("item/started", map[string]any{"turnId": "compact-1", "item": map[string]string{"id": "item-1", "type": "contextCompaction"}})
 			event("item/completed", map[string]any{"turnId": "compact-1", "item": map[string]string{"id": "item-1", "type": "contextCompaction"}})
 			event("turn/completed", map[string]any{"turn": map[string]string{"id": "compact-1", "status": "completed"}})
 		case "get_state":
@@ -206,6 +207,10 @@ func TestProviderFixture(t *testing.T) {
 			}})
 			emit(map[string]any{"type": "agent_settled", "aborted": false})
 		case "compact":
+			if mode == "compact-rejected" {
+				emit(map[string]any{"id": id, "type": "response", "command": method, "success": false, "error": "Nothing to compact (session too small)"})
+				continue
+			}
 			piResult(map[string]string{"firstKeptEntryId": "entry-1"})
 		default:
 			os.Exit(18)
@@ -284,7 +289,10 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 				}
 				req.NativeSessionID = r.NativeSessionID
 			}
-			r, err := p.Compact(context.Background(), req)
+			req.MCPURL, req.MCPToken = "", ""
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			r, err := p.Compact(ctx, req)
 			if err != nil || r.State != domain.CompactionCompleted || r.NativeSessionID != req.NativeSessionID {
 				t.Fatalf("compaction %#v: %v", r, err)
 			}
@@ -298,6 +306,21 @@ func TestProviderAcceptedDisconnectRemainsUnknown(t *testing.T) {
 	r, err := p.Run(context.Background(), domain.RunRequest{ProviderID: "codex", SessionID: "s-1", Prompt: "only new input", CWD: t.TempDir()}, nil)
 	if err == nil || r.State != domain.RunUnknown || r.AcceptedAt == nil || r.FinishedAt != nil || r.Process.PID <= 1 {
 		t.Fatalf("receipt %#v: %v", r, err)
+	}
+}
+
+func TestPiRejectedCompactionIsTerminal(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	p := New(fixture(t, "pi", "compact-rejected"), "", t.TempDir())
+	req := domain.RunRequest{ProviderID: "pi", SessionID: "pi-short", Prompt: "only new input", CWD: t.TempDir()}
+	run, err := p.Run(context.Background(), req, nil)
+	if err != nil || run.State != domain.RunSucceeded {
+		t.Fatalf("initial run %#v: %v", run, err)
+	}
+	req.NativeSessionID = run.NativeSessionID
+	r, err := p.Compact(context.Background(), req)
+	if r.State != domain.CompactionFailed || r.NativeSessionID != run.NativeSessionID || r.Reason == "" || err == nil {
+		t.Fatalf("rejected compaction %#v: %v", r, err)
 	}
 }
 

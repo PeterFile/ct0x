@@ -236,7 +236,7 @@ func (t *codexTurnEvents) captureBaseline(frame codexFrame) error {
 
 func (t *codexTurnEvents) consume(frame codexFrame) error {
 	switch frame.Method {
-	case "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed", "thread/compacted":
+	case "item/started", "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed":
 	default:
 		return nil
 	}
@@ -253,12 +253,17 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 	if !nativeID.MatchString(e.TurnID) {
 		return protocolError
 	}
-	if t.turn == "" {
-		t.turn = e.TurnID
+	if frame.Method == "item/started" {
+		if t.turn == "" && e.Item.Type == "contextCompaction" {
+			t.turn = e.TurnID
+		}
+		return nil
 	}
 	if e.TurnID != t.turn {
-		if t.lastTotal == nil {
-			return t.captureBaseline(frame)
+		if t.lastTotal == nil && frame.Method == "thread/tokenUsage/updated" {
+			if total := e.TokenUsage.Total.observation(); total != nil {
+				t.baseline = total
+			}
 		}
 		return nil
 	}
@@ -271,8 +276,6 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 			t.items[e.Item.ID] = e.Item.Text
 			t.text = append(t.text, e.Item.Text)
 		}
-	case "thread/compacted":
-		t.compacted = true
 	case "turn/completed":
 		if e.Turn == nil || t.terminal != nil {
 			return protocolError
@@ -379,7 +382,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		var earlyBytes int
 		data, err := c.call("turn/start", params, func(frame codexFrame) error {
 			switch frame.Method {
-			case "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed", "thread/compacted":
+			case "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed":
 				earlyBytes += len(frame.Params)
 				if len(early) >= 256 || earlyBytes > 16<<20 {
 					return protocolError

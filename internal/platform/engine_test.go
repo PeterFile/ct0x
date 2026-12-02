@@ -694,7 +694,8 @@ func TestCompactionResumesBoundNativeSessionAfterEvidence(t *testing.T) {
 	}
 	waitFor(t, func() bool {
 		current, err := f.s.Sessions(f.ctx, first.Message.Scope, domain.PageQuery{})
-		return err == nil && len(current.Items) == 1 && current.Items[0].CompactionState == domain.CompactionCompleted
+		return err == nil && len(current.Items) == 1 && current.Items[0].CompactionState == domain.CompactionCompleted &&
+			current.Items[0].CompactedThroughMessageID == first.Message.ID
 	})
 	f.message(t, domain.MessageInput{Content: "压缩后", RecipientMemberIDs: []domain.ID{one.ID}}, key("compact after"))
 	r := nextRun(t, f.p)

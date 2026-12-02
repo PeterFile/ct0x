@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,7 +94,10 @@ func (s *Service) compact(ctx context.Context, session domain.Session) error {
 			current.CompactionState = domain.CompactionCompleted
 			current.ContextRevision = "compacted:" + strings.TrimPrefix(current.ContextRevision, "compacted:")
 			if current.DeliveredThroughSequence > 0 {
-				msgs, err := tx.History(current.Scope, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 1}, AfterSequence: current.DeliveredThroughSequence - 1})
+				sequence := current.DeliveredThroughSequence
+				msgs, err := tx.History(current.Scope, domain.HistoryQuery{
+					PageQuery: domain.PageQuery{Limit: 1, Before: strconv.FormatInt(sequence+1, 10)}, AfterSequence: sequence - 1,
+				})
 				if err != nil {
 					return err
 				}
