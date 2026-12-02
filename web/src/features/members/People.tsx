@@ -17,6 +17,10 @@ function text(data: FormData, key: string) {
 }
 const skills = (data: FormData) => (text(data, "skills") ?? "").split(/[\n,，]/).map(item => item.trim()).filter(Boolean);
 
+export function profileOptions(profiles: AgentProfile[] = []) {
+  return profiles.filter(profile => !profile.archived_at).map(profile => [profile.id, profile.name] as const);
+}
+
 function Fields({ item, providers }: { item?: MemberInput | ProfileInput; providers: ProviderStatus[] }) {
   return <>
     <label>名称<input name="name" defaultValue={item?.name} /></label>
@@ -91,7 +95,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
       void mutate(() => request<Member>(endpoint, { method: editing ? "PATCH" : "POST", body }));
     }}>
       <h3>{editing ? "编辑成员" : "添加成员"}</h3>
-      {!editing && <label>预设模板<select value={template} onChange={event => setTemplate(event.target.value)}><option value="">自定义</option>{profiles.filter(profile => !profile.archived_at).map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>}
+      {!editing && <label>预设模板<select value={template} onChange={event => setTemplate(event.target.value)}><option value="">自定义</option>{profileOptions(profiles).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
       <Fields key={template} item={editing ?? selected} providers={providers} />
       <label>成员类型<select name="lifecycle" defaultValue={editing?.lifecycle ?? "permanent"}><option value="permanent">固定成员</option><option value="temporary">临时成员</option></select></label>
       <label>执行目录<input name="workspace" defaultValue={editing?.workspace} /></label>

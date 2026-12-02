@@ -10,10 +10,10 @@
 .ops summary { cursor: pointer; }
 .ops form { display: grid; gap: var(--space-3); align-items: end; }
 .ops form > button { justify-self: start; }
-.ops input:not([type=checkbox]), .ops select, .ops textarea { min-width: 0; width: 100%; min-height: var(--target-min); }
+.ops input:not([type=checkbox], [type=radio]), .ops select, .ops textarea { min-width: 0; width: 100%; min-height: var(--target-min); }
 .ops textarea { min-height: 6rem; resize: vertical; }
 .ops button { min-height: var(--target-min); }
-.ops label { display: grid; gap: var(--space-1); }
+.ops label:not(.decision-option) { display: grid; gap: var(--space-1); }
 .ops .ops-check { display: flex; align-items: center; gap: var(--space-2); }
 .ops-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; gap: var(--space-4); }
 .ops-facts { display: grid; gap: var(--space-2); margin: 0; }
@@ -23,6 +23,10 @@
 .ops-pick { display: grid; align-content: start; gap: var(--space-1); list-style: none; padding: 0; margin: 0; }
 .ops-pick button { width: 100%; text-align: start; }
 .ops-pick button[aria-pressed=true] { border-color: var(--color-accent); }
+.ops-timeline { display: grid; gap: var(--space-3); padding-inline-start: var(--space-4); margin: 0; border-inline-start: var(--border-rule); list-style: none; }
+.ops-timeline li { display: grid; gap: var(--space-1); }
+.ops-timeline-meta { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.ops-timeline li > p { white-space: pre-wrap; }
 .ops pre { max-width: 100%; white-space: pre-wrap; padding: var(--space-3); background: var(--color-canvas); border: var(--border-rule); overflow: auto; }
 .ops [role=alert] { color: var(--color-accent); }
 @container (max-width: 42rem) { .ops-split { grid-template-columns: minmax(0, 1fr); } }

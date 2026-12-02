@@ -1,25 +1,25 @@
-import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType } from "react";
 import { api, channelPath, pendingWrites, projectPath, readLocal, request, writeLocal } from "./api/client";
-import type { ApiRequest, Write } from "./api/client";
+import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, Channel, Decision, EventType, Member, MessageResult, Project, ProviderStatus, Scope, Thread, Workspace } from "./api/types";
 import { AppShell } from "./shell/AppShell";
 import { Chat, clearSentDraft } from "./features/chat/Chat";
 import { HistorySearch } from "./features/chat/HistorySearch";
-import { DecisionCard, Inbox } from "./features/inbox/Inbox";
+import { DecisionCard, Inbox, useDecisionReminders } from "./features/inbox/Inbox";
 import { Members, Profiles } from "./features/members/People";
 import OperationsPanel from "./features/operations";
-import type { MessageOrigin } from "./features/operations/shared";
+import type { PanelContext } from "./features/operations/shared";
 import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
-const globalOperations = { runs: "运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
+const globalOperations = { runs: "Agent 运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
 const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", grants: "目录授权", sessions: "会话", experiences: "项目经验", skills: "项目技能" } as const;
 const channelPanels = { members: "成员", history: "搜索历史", decisions: "频道待决", ...channelOperations };
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
-type OperationsProps = { section: OperationsSection; scope?: Scope; members: Member[]; revision: number; request: ApiRequest; onClose?: () => void; onMessageJump?: (origin: MessageOrigin) => void };
+type OperationsProps = PanelContext & { section: OperationsSection; onClose?: () => void };
 type Panel = keyof typeof channelPanels;
 type GlobalPage = "inbox" | "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; channels: Record<string, string> };
@@ -37,7 +37,7 @@ function subscribeLayout(onChange: () => void) {
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
-  policy: ["policy", "decision"], grants: ["grant"], tasks: ["task", "turn", "decision", "artifact"],
+  policy: ["policy", "decision", "agent_profile"], grants: ["grant"], tasks: ["task", "turn", "decision", "artifact"],
   artifacts: ["artifact"], sessions: ["session", "turn"], experiences: ["experience", "message", "thread", "task", "artifact"],
   runs: ["turn", "delivery", "workspace_operation", "session"], providers: ["provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
@@ -52,6 +52,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [mention, setMention] = useState<Target>();
   const [threadId, setThreadId] = useState<string>();
   const [focusedDecision, setFocusedDecision] = useState<string>();
+  const [inboxFocus, setInboxFocus] = useState<string>();
+  const [policyPreview, setPolicyPreview] = useState<{ id: string; thread_id?: string }>();
   const ticket = useRef(0);
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [, updateJournal] = useReducer((current: number) => current + 1, 0);
@@ -71,9 +73,21 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const threads = useCatalog<Thread>(path ? `${path}/threads` : "", revision("thread", scope));
   const profiles = useCatalog<AgentProfile>(page === "profiles" || panel === "members" ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || panel === "members" ? `${api}/providers` : "", revision("provider"));
-  const decisions = useCatalog<Decision>(`${api}/me/pending-decisions`, revision("decision"));
-  const unresolved = decisions.data?.filter(decision => decision.status === "open");
-  const channelDecisions = unresolved?.filter(decision => decision.project_id === projectId && decision.channel_id === channelId) ?? [];
+  const decisionRevision = revision("decision");
+  const decisions = useCatalog<Decision>(`${api}/me/pending-decisions`, decisionRevision);
+  const unresolved = useMemo(() => decisions.data?.filter(decision => decision.status === "open"), [decisions.data]);
+  const channelDecisions = useMemo(() =>
+    unresolved?.filter(decision => decision.project_id === projectId && decision.channel_id === channelId) ?? [], [unresolved, projectId, channelId]);
+  const authorizations = useMemo(() => {
+    const byMessage = new Map<string, Decision>();
+    for (const decision of channelDecisions) {
+      if (decision.kind === "authorization" && decision.question.action === "authorize_work" && !byMessage.has(decision.source_message_id)) {
+        byMessage.set(decision.source_message_id, decision);
+      }
+    }
+    return byMessage;
+  }, [channelDecisions]);
+  const reminder = useDecisionReminders(unresolved, page === "inbox");
   const correction = changes.events.get(eventKey("thread", scope))?.event.entity_id;
   const queued = pendingWrites().length;
 
@@ -98,6 +112,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPanel(undefined);
     setThreadId(undefined);
     setFocusedDecision(undefined);
+    setPolicyPreview(undefined);
     setMention(undefined);
     setJump(channel_id && origin ? { path: channelPath({ project_id, channel_id }), id: origin, ticket: ++ticket.current } : undefined);
     setPane(channel_id ? "chat" : "list");
@@ -113,9 +128,24 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   function reopenDecision(decision: Decision) {
     if (!decision.channel_id) return;
+    if (decision.status === "answered") {
+      navigate(decision.project_id, decision.channel_id, decision.answer_message_id ?? decision.source_message_id);
+      return;
+    }
     navigate(decision.project_id, decision.channel_id, decision.source_message_id);
     setFocusedDecision(decision.id);
     setPanel("decisions");
+  }
+
+  function openAuthorization(decision: Decision) {
+    setPolicyPreview({ id: decision.id, thread_id: decision.thread_id });
+    setPanel("policy");
+    setPane("chat");
+  }
+
+  function refreshDecisions() {
+    invalidate("decision");
+    invalidate("message");
   }
 
   function channelJump(id: string) {
@@ -142,21 +172,31 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : !page && panel && panel in channelOperations ? panel as OperationsSection : undefined);
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}`} section={operations}
-    scope={page ? undefined : scope && { ...scope, thread_id: threadId }} members={page ? emptyMembers : members.data ?? emptyMembers}
-    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page ? undefined : scope), 0)}
+    scope={page ? undefined : scope && { ...scope, thread_id: operations === "policy" ? policyPreview?.thread_id : threadId }}
+    members={page ? emptyMembers : members.data ?? emptyMembers} threads={threads.data ?? emptyThreads} threadError={threads.error}
+    focusedDecision={operations === "policy" ? policyPreview?.id : undefined}
+    previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview.id) : undefined}
+    onDecisionChange={refreshDecisions}
+    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" ? undefined : scope), 0)}
     request={request} onClose={page ? () => setPage(undefined) : undefined}
     onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id)} /> : null;
 
   return <AppShell pane={pane} navigation={globalItems} pageId={page} contextId={panel}
-    onNavigate={id => setPage(id as GlobalPage)} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
+    onNavigate={id => { setInboxFocus(undefined); setPage(id as GlobalPage); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree workspace={workspace.data?.name} projects={projects.data} channels={channels.data}
       projectId={projectId} channelId={channelId} error={projects.error || channels.error || workspace.error}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onCreated={invalidate} />}
-    page={page === "inbox" ? <Inbox items={unresolved} error={decisions.error} onOrigin={reopenDecision} onAnswer={() => {
-      invalidate("decision"); invalidate("message");
-    }} /> :
+    page={page === "inbox" ? <Inbox items={unresolved} error={decisions.error} revision={decisionRevision}
+      focused={inboxFocus} onOrigin={reopenDecision} onAnswer={refreshDecisions} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
       page === "journal" ? <Journal onRetry={onRecovered} /> : operationPanel}
+    notice={page !== "inbox" && reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
+      <p role="status">有 {reminder.items.length} 项新的待决事项</p>
+      <div className="button-row">
+        <button type="button" onClick={() => { setInboxFocus(reminder.items[0].id); setPage("inbox"); }}>查看新待决</button>
+        <button type="button" onClick={reminder.dismiss}>关闭待决提醒</button>
+      </div>
+    </section> : null}
     chat={<>
       <header className="im-chat-header">
         <div className="im-chat-summary">
@@ -166,7 +206,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         {status === "offline" && <span className="muted" role="status">连接中断，正在重连</span>}
         {path && <nav className="button-row channel-nav" aria-label="频道工具">
           {Object.entries(channelPanels).filter(([key]) => Operations || !(key in channelOperations)).map(([key, label]) =>
-            <button key={key} aria-controls="channel-context" aria-expanded={panel === key} onClick={() => { setPanel(panel === key ? undefined : key as Panel); setPane("chat"); }}>
+            <button key={key} aria-controls="channel-context" aria-expanded={panel === key} onClick={() => {
+              setPolicyPreview(undefined);
+              setPanel(panel === key ? undefined : key as Panel);
+              setPane("chat");
+            }}>
               {label}{key === "decisions" && channelDecisions.length ? ` ${channelDecisions.length}` : ""}
             </button>)}
         </nav>}
@@ -174,7 +218,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {path ? <Chat key={path} path={path} members={members.data ?? emptyMembers} threads={threads.data ?? emptyThreads}
         messageRevision={revision("message", scope)} threadRevision={revision("thread", scope)} correctionId={correction}
         visible={!page && (!mobile || (pane === "chat" && !panel))} jump={jump?.path === path ? jump : undefined} mention={mention?.path === path ? mention : undefined}
-        onThread={setThreadId} onSent={sendResult} /> :
+        authorizations={Operations ? authorizations : undefined} onAuthorization={openAuthorization} onThread={setThreadId} onSent={sendResult} /> :
         <p className="channel-empty muted">{project ? "请在项目列表中新建频道。" : projects.data ? "请选择项目或新建项目。" : "正在加载工作台…"}</p>}
     </>}
     context={panel && path && !page ? <>
@@ -188,9 +232,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           panel === "decisions" ? <div className="ws-stack">
             {decisions.error && <p role="alert">{decisions.error}</p>}
             {decisions.data && !channelDecisions.length && <p className="muted">本频道暂无待决事项</p>}
-            {channelDecisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={() => {
-              invalidate("decision"); invalidate("message");
-            }} />)}
+            {channelDecisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
           </div> : operationPanel}
       </div>
     </> : undefined}

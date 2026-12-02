@@ -106,7 +106,12 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	var events []domain.Event
-	if err := s.db.Update(ctx, func(tx domain.Transaction) error { return fn(tx, &events) }); err != nil {
+	if err := s.db.Update(ctx, func(tx domain.Transaction) error {
+		if err := fn(tx, &events); err != nil {
+			return err
+		}
+		return withdrawStaleDecisions(tx, &events)
+	}); err != nil {
 		return err
 	}
 	for _, event := range events {

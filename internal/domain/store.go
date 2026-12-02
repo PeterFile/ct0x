@@ -189,6 +189,7 @@ type Reader interface {
 	ArtifactVersions(Scope, ID, PageQuery) (Page[ArtifactVersion], error)
 	ArtifactVersion(Scope, ArtifactRef) (ArtifactVersion, error)
 	PendingDecisions(Scope, PageQuery) (Page[Decision], error)
+	DecisionReceipts(Scope, PageQuery) (Page[Decision], error)
 	Decision(ID) (Decision, error)
 	Skills(Scope, string, PageQuery) (Page[SkillSnapshot], error)
 	Skill(Scope, ID) (SkillSnapshot, error)
@@ -211,6 +212,9 @@ type Transaction interface {
 	NextPolicyRevision(Scope) (int64, error)
 	InsertPolicy(Policy) error
 	WithdrawStalePolicyDecisions(Scope, time.Time) error
+	WithdrawStaleTaskDecisions(Scope, ID, time.Time) (bool, error)
+	WithdrawStaleMemberDecisions(Scope, ID, time.Time) (bool, error)
+	MatchingPendingDecision(Decision) (Decision, error)
 	InsertGrant(WorkspaceGrant) error
 	RevokeGrant(Scope, ID, time.Time) error
 	InsertArtifactGrant(ArtifactReadGrant) error

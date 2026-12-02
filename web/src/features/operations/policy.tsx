@@ -1,5 +1,8 @@
 import { useState } from "react";
-import type { Decision, GrantScope, Policy, PolicyInput, PolicyTier, Scope, WorkspaceGrant } from "../../api/types";
+import type { AgentProfile, Decision, GrantScope, Policy, PolicyInput, PolicyTier, Scope, Thread, WorkspaceGrant } from "../../api/types";
+import { useCatalog } from "../../api/queries";
+import { DecisionCard } from "../inbox/Inbox";
+import { profileOptions } from "../members/People";
 import {
   channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList, query, Select,
   Submit, usePage, useRead, value, type PanelContext, type Write,
@@ -27,15 +30,36 @@ const limits = [
 type ViewProps = { context: PanelContext; write: Write };
 
 export function PolicySettings({ context, write }: ViewProps) {
-  const scope = context.scope as Scope;
-  const path = query(channelPath(scope) + "/policy", { thread_id: scope.thread_id });
+  const [topic, setTopic] = useState(context.scope?.thread_id ?? "");
+  const [receipt, setReceipt] = useState<Decision>();
+  const [decisionRevision, refreshDecisions] = useState(0);
+  const scope = { ...context.scope as Scope, thread_id: topic || undefined };
+  const base = channelPath(scope);
+  const path = query(base + "/policy", { thread_id: scope.thread_id });
+  const topicCatalog = useCatalog<Thread>(context.threads === undefined ? base + "/threads" : "", context.revision, context.request);
+  const topics = context.threads ?? topicCatalog.data;
+  const profiles = useCatalog<AgentProfile>("/api/v1/agent-profiles", context.revision, context.request);
   const policy = useRead<Policy>(context, path);
-  const channelPolicy = useRead<Policy>(context, scope.thread_id ? channelPath(scope) + "/policy" : undefined);
-  const decisions = usePage<Decision>(context, query("/api/v1/me/pending-decisions", {
+  const channelPolicy = useRead<Policy>(context, topic ? base + "/policy" : undefined);
+  const decisions = usePage<Decision>({ ...context, revision: context.revision + decisionRevision }, query("/api/v1/me/pending-decisions", {
     project_id: scope.project_id, channel_id: scope.channel_id, thread_id: scope.thread_id,
   }));
-  const authorizations = decisions.data?.items.filter(item => item.kind === "authorization" && item.question.action === "authorize_work") ?? [];
+  const authorizations = decisions.data?.items.filter(item => item.status === "open" && item.kind === "authorization" &&
+    item.question.action === "authorize_work" && item.id !== receipt?.id) ?? [];
+  const preview = context.previewDecision;
+  if (preview && preview.id !== receipt?.id && (!topic || preview.thread_id === topic) && !authorizations.some(item => item.id === preview.id)) {
+    authorizations.unshift(preview);
+  }
+  authorizations.sort((a, b) => Number(b.id === context.focusedDecision) - Number(a.id === context.focusedDecision));
+  if (receipt && (!topic || receipt.thread_id === topic)) authorizations.unshift(receipt);
+  const topicError = context.threadError ?? topicCatalog.error;
   return <>
+    <label>策略适用话题<select value={topic} onChange={event => setTopic(event.target.value)}>
+      <option value="">整个频道</option>
+      {topic && !topics?.some(item => item.id === topic) && <option value={topic}>来源话题 · {topic}</option>}
+      {topics?.map(item => <option key={item.id} value={item.id}>{item.topic_key === "channel" ? "频道主话题" : item.title}</option>)}
+    </select></label>
+    {topicError && <p role="alert">{topicError}</p>}
     <Data {...policy}>{policy.data && <>
       <Facts rows={[
         ["当前层级", tiers.find(([key]) => key === policy.data?.tier)?.[1]],
@@ -44,26 +68,27 @@ export function PolicySettings({ context, write }: ViewProps) {
         ["频道策略版本", channelPolicy.data?.revision],
       ]} />
       {channelPolicy.error && <p role="alert">{channelPolicy.error}</p>}
-      <PolicyForm key={policy.data.id + ":" + policy.data.revision} policy={policy.data} context={context} path={path} write={write} />
+      <PolicyForm key={path + ":" + policy.data.revision} policy={policy.data} topic={topic} profiles={profiles.data}
+        profilesError={profiles.error} context={context} path={path} write={write} />
     </>}</Data>
     <section aria-label="越级授权预览"><h3>越级授权预览</h3>
-      <Data {...decisions}>
-        {authorizations.length ? authorizations.map(item => <article key={item.id}>
-          <h4>{item.question.requested_task?.title || item.question.text}</h4>
-          <p>{item.question.facts || item.question.text}</p>
-          <Facts rows={[
-            ["策略版本", item.question.policy_revision], ["验收条件", item.question.requested_task?.acceptance],
-          ]} />
-          {item.question.options?.length ? <ul>{item.question.options.map((option, index) =>
-            <li key={index}>{option.label}</li>)}</ul> : null}
-        </article>) : <p>当前页没有待确认的越级授权。</p>}
+      <Data data={decisions.data ?? (authorizations.length ? authorizations : undefined)} error={decisions.error}>
+        {authorizations.length ? authorizations.map(item => <DecisionCard key={`${item.id}:${item.version}`}
+          decision={item} members={context.members} focused={item.id === context.focusedDecision} request={context.request}
+          onAnswer={result => {
+            if (result) setReceipt(result);
+            refreshDecisions(previous => previous + 1);
+            context.onDecisionChange?.();
+          }} />) : <p>当前页没有待确认的越级授权。</p>}
         {decisions.controls}
       </Data>
     </section>
   </>;
 }
 
-function PolicyForm({ policy, context, path, write }: ViewProps & { policy: Policy; path: string }) {
+function PolicyForm({ policy, context, path, write, topic, profiles, profilesError }: ViewProps & {
+  policy: Policy; path: string; topic: string; profiles?: AgentProfile[]; profilesError?: string;
+}) {
   function save(data: FormData) {
     const body: PolicyInput = {
       tier: value(data, "tier") as PolicyTier,
@@ -91,12 +116,18 @@ function PolicyForm({ policy, context, path, write }: ViewProps & { policy: Poli
   const listed = new Set(members.map(([key]) => key));
   const coordinatorOptions = coordinator && !listed.has(coordinator) ? [...members, [coordinator, coordinator] as const] : members;
   const workers = [...members, ...workerIds.filter(key => !listed.has(key)).map(key => [key, key] as const)];
+  const preferred = policy.preferred_profile_id;
+  const presets = profileOptions(profiles);
+  if (preferred && !presets.some(([key]) => key === preferred)) {
+    presets.push([preferred, profiles?.find(profile => profile.id === preferred)?.name ?? preferred]);
+  }
   return <Form onSubmit={save}>
     <Select label="策略层级" name="tier" options={tiers} initial={policy.tier} />
     <div className="ops-actions">{allowed.map(([key, title]) => <Check key={key} name={key} label={title} initial={policy[key]} />)}</div>
     <details><summary>默认配置与容量</summary>
-      <Field label="首选预设 ID" name="preferred_profile_id" initial={policy.preferred_profile_id} />
-      <Field label="默认 Provider ID" name="default_provider_id" initial={policy.default_provider_id} />
+      <Select label="首选预设" name="preferred_profile_id" options={presets} initial={preferred} placeholder="未指定" />
+      {profilesError && <p role="alert">{profilesError}</p>}
+      <Field label="默认运行器 ID" name="default_provider_id" initial={policy.default_provider_id} />
       <Field label="默认模型" name="default_model" initial={policy.default_model} />
       <Select label="协调成员" name="coordinator_member_id" options={coordinatorOptions} initial={coordinator} placeholder="未指定" />
       <label>可选执行成员<select name="allowed_worker_ids" multiple defaultValue={workerIds}>
@@ -104,7 +135,7 @@ function PolicyForm({ policy, context, path, write }: ViewProps & { policy: Poli
       </select></label>
       {limits.map(([key, title]) => <label key={key}>{title}<input name={key} type="number" min="0" required defaultValue={policy[key]} /></label>)}
     </details>
-    <Submit label={context.scope?.thread_id ? "保存话题覆盖" : "保存频道策略"} busy={write.busy} />
+    <Submit label={topic ? "保存话题覆盖" : "保存频道策略"} busy={write.busy} />
   </Form>;
 }
 

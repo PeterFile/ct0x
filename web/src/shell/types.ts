@@ -11,7 +11,7 @@ export interface AppShellProps {
   contextId?: string;
   pageId?: string;
   navigation: readonly ShellNavigation[];
-  journal?: ReactNode;
+  notice?: ReactNode;
   onNavigate: (id: string) => void;
   onList: () => void;
   onChat: () => void;

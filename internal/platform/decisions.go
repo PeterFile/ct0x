@@ -3,11 +3,72 @@ package platform
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
+
+func (s *Service) DecisionReceipts(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Decision], error) { return r.DecisionReceipts(scope, q) })
+}
+
+func saveProposedDecision(tx domain.Transaction, events *[]domain.Event, d domain.Decision) (domain.Decision, error) {
+	current, err := tx.MatchingPendingDecision(d)
+	switch {
+	case err == nil:
+		if reflect.DeepEqual(d.Question, current.Question) {
+			return current, nil
+		}
+		current.Question = d.Question
+		current.Version++
+		d = current
+	case errors.Is(err, domain.NotFound):
+		source, err := recordMessage(tx, events, d.Scope, d.AuthorMemberID, domain.SourceMember, d.Question.Text)
+		if err != nil {
+			return d, err
+		}
+		d.SourceMessageID = source.ID
+	default:
+		return d, err
+	}
+	emit(events, domain.EventDecision, d.Scope, d.ID)
+	return d, tx.SaveDecision(d)
+}
+
+func withdrawStaleDecisions(tx domain.Transaction, events *[]domain.Event) error {
+	type target struct {
+		kind domain.EventType
+		id   domain.ID
+	}
+	seen := make(map[target]struct{})
+	for _, event := range *events {
+		var withdraw func(domain.Scope, domain.ID, time.Time) (bool, error)
+		switch event.Type {
+		case domain.EventTask:
+			withdraw = tx.WithdrawStaleTaskDecisions
+		case domain.EventMember:
+			withdraw = tx.WithdrawStaleMemberDecisions
+		default:
+			continue
+		}
+		key := target{event.Type, event.EntityID}
+		if _, handled := seen[key]; handled {
+			continue
+		}
+		seen[key] = struct{}{}
+		changed, err := withdraw(event.Scope, event.EntityID, event.At)
+		if err != nil {
+			return err
+		}
+		if changed {
+			emit(events, domain.EventDecision, event.Scope, event.EntityID)
+		}
+	}
+	return nil
+}
 
 func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.AnswerInput, m domain.Mutation) (domain.Decision, error) {
 	return mutate(ctx, s, "answer_decision", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Decision, error) {
@@ -17,6 +78,15 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		}
 		if d.Status != domain.DecisionOpen || d.Version != in.Version {
 			return d, domain.PreconditionFailed
+		}
+		if d.OwnerMemberID != "" && d.Kind != domain.HandoverDecision && d.Question.Action != domain.ReviewSubmission {
+			owner, err := tx.Member(d.Scope, d.OwnerMemberID)
+			if err != nil && !errors.Is(err, domain.NotFound) {
+				return d, err
+			}
+			if owner.Status != domain.MemberActive {
+				return d, domain.PreconditionFailed
+			}
 		}
 		p, err := policy(tx, d.Scope)
 		if err != nil {

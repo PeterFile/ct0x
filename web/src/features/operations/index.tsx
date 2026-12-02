@@ -15,7 +15,7 @@ const sections = {
   skills: ["技能库", Skills, "global"],
   experiences: ["项目经验", Experiences, "project"],
   runs: ["Agent 运行日志", Runs, "global"],
-  providers: ["Provider 状态", Providers, "global"],
+  providers: ["运行器状态", Providers, "global"],
   reconcile: ["执行对账", Reconcile, "global"],
   sessions: ["会话", Sessions, "channel"],
 } as const;
@@ -24,7 +24,7 @@ type Props = PanelContext & { section: keyof typeof sections; onClose?: () => vo
 
 export default function OperationsPanel(props: Props) {
   const { section, scope } = props;
-  return <OperationsView key={JSON.stringify([section, scope?.project_id, scope?.channel_id, scope?.thread_id])} {...props} />;
+  return <OperationsView key={JSON.stringify([section, scope?.project_id, scope?.channel_id, scope?.thread_id, props.focusedDecision])} {...props} />;
 }
 
 function OperationsView({ section, onClose, ...context }: Props) {

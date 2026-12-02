@@ -344,12 +344,15 @@ type WorkspaceRead struct {
 
 type AgentRun struct {
 	Turn
-	Attempt           *Attempt             `json:"attempt,omitempty"`
-	Trigger           *Message             `json:"trigger,omitempty"`
-	Reply             *Message             `json:"reply,omitempty"`
-	PublicExplanation string               `json:"public_explanation,omitempty"`
-	Skills            []SkillSnapshot      `json:"skills"`
-	Operations        []WorkspaceOperation `json:"operations"`
-	Trust             TrustLevel           `json:"trust"`
-	Reads             []WorkspaceRead      `json:"reads,omitempty"`
+	MemberName          string               `json:"member_name,omitempty"`
+	Attempt             *Attempt             `json:"attempt,omitempty"`
+	Trigger             *Message             `json:"trigger,omitempty"`
+	Reply               *Message             `json:"reply,omitempty"`
+	Messages            []Message            `json:"messages,omitempty"`
+	PublicExplanation   string               `json:"public_explanation,omitempty"`
+	PublicExplanationAt *time.Time           `json:"public_explanation_at,omitempty"`
+	Skills              []SkillSnapshot      `json:"skills"`
+	Operations          []WorkspaceOperation `json:"operations"`
+	Trust               TrustLevel           `json:"trust"`
+	Reads               []WorkspaceRead      `json:"reads,omitempty"`
 }

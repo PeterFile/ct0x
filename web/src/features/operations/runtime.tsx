@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type {
   AgentRun, Attempt, ProcessIdentity, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput,
   ReconcileResult, Scope, Session, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  channelPath, Check, Data, Facts, failure, Form, id, memberOptions, PickList, projectPath, scopedQuery,
-  Select, Submit, usePage, useRead, value, type PanelContext, type Write,
+  channelPath, Check, Data, Facts, failure, Form, id, PickList, projectPath, query, scopedQuery,
+  Submit, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
 
@@ -73,28 +73,47 @@ export function Sessions({ context, write }: ViewProps) {
 }
 
 const operationStates = {
-  pending: "等待处理", unchanged: "未变更", done: "已完成",
+  pending: "待确认", unchanged: "未变更", done: "已完成",
   unknown: "结果未知", applied_sync_error: "已应用，同步失败",
 };
+const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "运行器沙箱" };
+
+const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
+const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
 export function Runs({ context, write }: ViewProps) {
   const path = "/api/v1/me/agent-runs";
   const [selected, setSelected] = useState<string>();
-  const [member, setMember] = useState("");
-  const endpoint = scopedQuery(path, context.scope);
-  const runs = usePage<AgentRun>(context, member ? endpoint + (endpoint.includes("?") ? "&" : "?") + "member_id=" + id(member) : endpoint);
+  const [filter, setFilter] = useState<{ member: string; options: Map<string, string> }>();
+  const runs = usePage<AgentRun>(context, query(path, { ...context.scope, member_id: filter?.member }));
   const detail = useRead<AgentRun>(context, selected ? path + "/" + id(selected) : undefined);
-  const members = new Map(context.members.map(item => [item.id, item.name]));
+  const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || member.id] as const));
+  const groups = new Map<string, AgentRun[]>();
+  for (const run of runs.data?.items ?? []) {
+    options.set(run.member_id, run.member_name || options.get(run.member_id) || run.member_id);
+    const group = groups.get(run.member_id);
+    if (group) group.push(run);
+    else groups.set(run.member_id, [run]);
+  }
+  const nameCounts = new Map<string, number>();
+  for (const name of options.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  const memberName = (key: string, name: string) => (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${key}` : name;
   return <div className="ops-split">
     <section aria-label="运行列表">
-      {context.members.length > 0 && <Form onSubmit={data => { setMember(value(data, "member_id")); setSelected(undefined); }}>
-        <Select label="按成员筛选" name="member_id" options={memberOptions(context.members)} placeholder="全部成员" />
-        <Submit label="筛选运行" busy={false} />
-      </Form>}
+      <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
+        const member = event.target.value;
+        setFilter(member ? { member, options } : undefined);
+        setSelected(undefined);
+      }}>
+        <option value="">全部成员</option>
+        {[...options].map(([key, name]) => <option key={key} value={key}>{memberName(key, name)}</option>)}
+      </select></label>
       <Data {...runs}>
-        <PickList items={runs.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-          render={item => `${members.get(item.member_id) || item.member_id} · ${runStates[item.state]} · ${item.created_at}`}
-          empty="没有运行记录。" />
+        {groups.size ? [...groups].map(([member, items]) => <section key={member}>
+          <h3>{memberName(member, options.get(member) ?? member)}</h3>
+          <PickList items={items} selected={selected} onPick={item => setSelected(item.id)}
+            render={item => `${runStates[item.state]} · ${runTime.format(new Date(item.created_at))}`} empty="没有运行记录。" />
+        </section>) : <p>没有运行记录。</p>}
         {runs.controls}
       </Data>
     </section>
@@ -111,7 +130,7 @@ function RunDetails({ run, write }: { run: AgentRun; write: Write }) {
     <Facts rows={[
       ["运行 ID", run.id], ["项目", run.project_id], ["频道", run.channel_id], ["话题", run.thread_id],
       ["状态", runStates[run.state]], ["会话", run.session_id], ["任务执行", run.attempt?.id],
-      ["信任边界", run.trust === "trusted_local" ? "受信本地执行" : "Provider 沙箱"],
+      ["信任边界", trustLabels[run.trust]],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
       ["回执状态", run.receipt && runStates[run.receipt.state]], ["终态回执时间", run.receipt?.finished_at],
       ["说明", run.receipt?.reason ?? run.reason],
@@ -121,12 +140,9 @@ function RunDetails({ run, write }: { run: AgentRun; write: Write }) {
         <Submit label="确认请求取消" busy={write.busy} />
       </Form>
     </details>}
-    {run.state === "unknown" && <ReconcileControls key={run.attempt?.id ?? run.id}
+    {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
       attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write} />}
-    {run.trigger && <article><h3>触发消息</h3><p>{run.trigger.content}</p></article>}
-    {run.reply && <article><h3>已发送答复</h3><p>{run.reply.content}</p></article>}
-    {run.receipt?.text && <article><h3>执行回执输出</h3><pre>{run.receipt.text}</pre></article>}
-    {run.public_explanation && <article><h3>可公开说明</h3><p>{run.public_explanation}</p></article>}
+    <RunTimeline run={run} />
     <article><h3>用量</h3>
       {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
       <h4>首次调用</h4>
@@ -139,20 +155,54 @@ function RunDetails({ run, write }: { run: AgentRun; write: Write }) {
         ]} />
       </article>) : <p>没有已记录的技能快照。</p>}
     </section></details>
-    <details><summary>工作区操作证据</summary><section>
-      {run.reads?.map(read => <article key={read.id}><h4>{read.path}</h4>
-        <Facts rows={[["类型", "读取"], ["SHA-256", read.sha256], ["字节数", read.size], ["回执时间", read.created_at]]} />
-      </article>)}
-      {run.operations?.map(operation => <article key={operation.id}><h4>{operation.path}</h4>
-        <Facts rows={[
-          ["操作 ID", operation.id], ["类型", operation.kind], ["状态", operationStates[operation.outcome]],
-          ["预期哈希", operation.expected_hash], ["预像哈希", operation.preimage_hash], ["结果哈希", operation.after_hash],
-          ["观测哈希", operation.observed_hash], ["错误码", operation.error_code], ["回执时间", operation.finished_at],
-        ]} />
-      </article>)}
-      {!run.operations?.length && !run.reads?.length && <p>没有已记录的工作区操作。</p>}
-    </section></details>
   </>;
+}
+
+type TimelineEntry = { id: string; title: string; at?: string; state?: string; content?: ReactNode; evidence?: ReactNode };
+
+function timelineTime(at?: string) {
+  if (!at) return "\uffff";
+  const [seconds, fraction = ""] = at.slice(0, -1).split(".");
+  return `${seconds}.${fraction.padEnd(9, "0")}`;
+}
+
+function RunTimeline({ run }: { run: AgentRun }) {
+  const entries: TimelineEntry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
+  if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
+  if (run.accepted_at) entries.push({ id: "accepted", title: "执行器已接受输入", at: run.accepted_at });
+  if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
+  for (const message of run.messages ?? []) {
+    entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
+  }
+  for (const read of run.reads ?? []) {
+    entries.push({ id: read.id, title: "读取文件", at: read.created_at, state: "已读取",
+      evidence: <Facts rows={[["路径", read.path], ["SHA-256", read.sha256], ["字节数", read.size], ["授权 ID", read.grant_id]]} /> });
+  }
+  for (const operation of run.operations ?? []) {
+    const title = operation.kind === "create" ? "创建文件" : operation.kind === "replace" ? "替换文件" : "工作区操作";
+    entries.push({ id: operation.id, title, at: operation.created_at, state: operationStates[operation.outcome], evidence: <Facts rows={[
+      ["路径", operation.path], ["操作 ID", operation.id], ["预期哈希", operation.expected_hash], ["预像哈希", operation.preimage_hash],
+      ["结果哈希", operation.after_hash], ["观测哈希", operation.observed_hash], ["错误码", operation.error_code], ["回执时间", operation.finished_at],
+    ]} /> });
+  }
+  if (run.public_explanation) entries.push({ id: "explanation", title: "可公开说明", at: run.public_explanation_at, content: run.public_explanation });
+  if (run.reply) entries.push({ id: "reply", title: "已发送答复", at: run.reply.created_at, content: run.reply.content });
+  if (run.receipt) entries.push({ id: "receipt", title: "执行回执", at: run.receipt.finished_at,
+    state: runStates[run.receipt.state], content: run.receipt.text ? <pre>{run.receipt.text}</pre> : undefined });
+  if (run.state === "failed_reconciled" || run.state === "aborted_after_crash") {
+    entries.push({ id: "reconciled", title: "执行对账", at: run.updated_at, state: runStates[run.state], content: run.reason });
+  }
+  entries.sort((a, b) => timelineTime(a.at).localeCompare(timelineTime(b.at)));
+  return <ol aria-label="运行时间线" className="ops-timeline">
+    {entries.map(entry => <li key={entry.id}>
+      <div className="ops-timeline-meta">
+        {entry.at ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
+        {entry.state && <small>{entry.state}</small>}
+      </div>
+      {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}
+      {typeof entry.content === "string" ? <p>{entry.content}</p> : entry.content}
+    </li>)}
+  </ol>;
 }
 
 function UsageFacts({ usage }: { usage: Usage }) {
@@ -204,12 +254,13 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
   }
 
   if (completed) return <Facts rows={[["对账状态", runStates[completed.attempt.state]], ["审计 ID", completed.audit_id]]} />;
-  if (attempt.state !== "unknown" || !attempt.process) return null;
-  if (attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
+  if (!reconcilable(attempt.state)) return null;
+  if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
     return <p>缺少可核验的进程身份，已有执行锁会保留。</p>;
   }
 
-  return <details><summary>崩溃对账</summary><section>
+  return <details><summary>{attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账"}</summary><section>
+    {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <Facts rows={[
       ["进程 PID", attempt.process.pid], ["进程组 PGID", attempt.process.pgid],
       ["进程启动时间", attempt.process.started_at], ["启动标识", attempt.process.boot_id],

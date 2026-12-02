@@ -252,6 +252,8 @@ export interface DependencyPin extends ArtifactRef {
 
 export interface DependencyInput {
   dependency_task_id: ID;
+  source_project_id?: ID;
+  source_channel_id?: ID;
   ready_when: "submitted" | "verified" | "accepted";
   pin?: DependencyPin;
 }
@@ -732,10 +734,13 @@ export interface WorkspaceRead {
 }
 
 export interface AgentRun extends Turn {
+  member_name?: string;
   attempt?: Attempt;
   trigger?: Message;
   reply?: Message;
+  messages?: Message[];
   public_explanation?: string;
+  public_explanation_at?: Timestamp;
   skills: SkillSnapshot[];
   operations: WorkspaceOperation[];
   trust: ProviderTrust;
@@ -861,7 +866,7 @@ export type REST = {
   "DELETE /api/v1/agent-profiles/{profile}": Command<null, AgentProfile>;
   "GET /api/v1/projects": Paged<Project>;
   "POST /api/v1/projects": Command<ProjectInput, Project>;
-  "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope>, Page<Decision>>;
+  "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope> & { status?: "open" | "answered" }, Page<Decision>>;
   "POST /api/v1/me/decisions/{decision}/answer": Command<AnswerInput, Decision>;
   "GET /api/v1/me/unknown-attempts": Query<PageQuery & Partial<Scope>, Page<UnknownAttempt>>;
   "GET /api/v1/me/agent-runs": Query<PageQuery & Partial<Scope> & { member_id?: ID }, Page<AgentRun>>;

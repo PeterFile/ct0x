@@ -46,7 +46,7 @@ function setup() {
   const roster = [author, duplicate];
   const items = [decision("p1", "d1"), decision("p2", "d2")];
   const feed = [message];
-  const options = { dropNextWrite: false, historyPaged: false, inspectTopics: false };
+  const options = { dropNextWrite: false, historyPaged: false, inspectTopics: false, authorizationOnSend: false };
   const profiles: unknown[] = [];
   const fetcher = vi.fn(async (source: string, init?: RequestInit) => {
     const url = new URL(source, "http://localhost");
@@ -63,11 +63,20 @@ function setup() {
       if (path.endsWith("/messages")) {
         const result = { ...message, ...body, id: "m-sent", sequence: 2, sender_id: "local-user", source_kind: "local_user_chat", quote_excerpt: body.reply_to_message_id ? message.content : undefined };
         feed.push(result);
+        if (options.authorizationOnSend) {
+          const preview: Decision = { ...decision("p1", "preview"), kind: "authorization", task_id: undefined, thread_id: "t1",
+            source_message_id: result.id, question: { text: "允许保存文件吗？", action: "authorize_work", options: [{ label: "授权本次", effect: "authorize" }] } };
+          items.push(preview);
+          return response({ message: result, deliveries: [], decision: preview });
+        }
         return response({ message: result, deliveries: [] });
       }
       if (path.endsWith("/answer")) {
         const item = items.find(decision => path.includes(`/${decision.id}/`))!;
-        Object.assign(item, { status: "answered", answer_text: body.text });
+        const answer = { ...message, id: item.id + "-answer", project_id: item.project_id, sequence: 3,
+          sender_id: "user", source_kind: "local_user_policy" as const, content: body.text ?? item.question.options?.[body.option_index]?.label ?? "" };
+        feed.push(answer);
+        Object.assign(item, { status: "answered", answer_text: answer.content, answered_at: now, answer_message_id: answer.id, answer_id: "receipt-" + item.id });
         return response(item);
       }
       if (path === `${base}/projects`) {
@@ -107,7 +116,10 @@ function setup() {
       });
     }
     if (path === `${base}/projects`) return page(projects);
-    if (path === `${base}/me/pending-decisions`) return page(items.filter(item => item.status === "open"));
+    if (path === `${base}/me/pending-decisions`) return page(items.filter(item => item.status === (url.searchParams.get("status") ?? "open") &&
+      (!url.searchParams.get("project_id") || item.project_id === url.searchParams.get("project_id")) &&
+      (!url.searchParams.get("channel_id") || item.channel_id === url.searchParams.get("channel_id")) &&
+      (!url.searchParams.get("thread_id") || item.thread_id === url.searchParams.get("thread_id"))));
     if (path === `${base}/agent-profiles`) return page(profiles);
     if (path === `${base}/providers`) return response([]);
     if (path.endsWith("/channels")) {
@@ -117,6 +129,7 @@ function setup() {
     if (path.endsWith("/members")) return page(path.startsWith(c("p1")) ? roster : []);
     if (path.endsWith("/threads")) return page(options.inspectTopics ? [{ ...scope, ...stamp, id: "t1", topic_key: "tr", title: "延迟调查", status: "open" }] : []);
     if (path.endsWith("/threads/t1/state")) return response([{ ...scope, kind: "constraint", revision: 1, content: "只看工作日" }]);
+    if (path.endsWith("/policy")) return response({ ...scope, tier: "chat_only", revision: 0, id: "default-policy" });
     if (path.endsWith("/messages")) {
       const after = Number(url.searchParams.get("after_sequence") ?? 0);
       if (path === `${c("p1")}/messages`) return page(feed.filter(item => item.sequence > after));
@@ -131,7 +144,7 @@ function setup() {
     throw Error(`Unexpected GET ${path}`);
   });
   vi.stubGlobal("fetch", fetcher);
-  return { writes, reads, feed, options };
+  return { writes, reads, feed, items, options };
 }
 
 async function openChannel(project = "支付", channel = "告警") {
@@ -349,4 +362,71 @@ describe("原生工作台", () => {
     expect(await screen.findByText("第二组搜索结果")).toBeVisible();
     expect(reads.some(path => path.includes("before=older"))).toBe(true);
   });
+});
+
+it("待决作答后从已答回执回到频道中的同一条答复", async () => {
+  const { reads } = setup();
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  const first = (await screen.findAllByRole("article")).find(card => card.textContent?.includes("支付"))!;
+  fireEvent.click(within(first).getByRole("radio", { name: /只看工作日/ }));
+  fireEvent.click(within(first).getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+  const receipts = screen.queryByRole("button", { name: "已答回执" });
+  expect(receipts).not.toBeNull();
+  fireEvent.click(receipts!);
+  const receipt = await screen.findByText("答复已保存 · 只看工作日");
+  expect(reads.some(path => path.includes("status=answered"))).toBe(true);
+  fireEvent.click(within(receipt.closest("article")!).getByRole("button", { name: "查看原频道答复" }));
+  await waitFor(() => expect(screen.getByText("只看工作日").closest("article")).toHaveAttribute("data-located", "true"));
+});
+
+it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", async () => {
+  const { items } = setup();
+  const initial = items.splice(0);
+  render(<App />);
+  await openChannel();
+  const source = FakeSource.instances[0];
+  items.push(...initial);
+  act(() => {
+    source.send("decision", "decision-a", { project_id: "p1", channel_id: "c1", entity_id: "d1" });
+    source.send("decision", "decision-b", { project_id: "p2", channel_id: "c1", entity_id: "d2" });
+  });
+  await waitFor(() => expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("2"));
+  const reminder = screen.queryAllByRole("button", { name: "查看新待决" });
+  expect(reminder).toHaveLength(1);
+  expect(screen.getByText("有 2 项新的待决事项")).toBeVisible();
+  items[0].status = "withdrawn";
+  act(() => source.send("decision", "withdraw-a", { project_id: "p1", channel_id: "c1", entity_id: "d1" }));
+  expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "查看新待决" }));
+  const remaining = (await screen.findByText("是否纳入周末样本？")).closest("article");
+  expect(remaining).toHaveFocus();
+  expect(remaining).toHaveTextContent("结算");
+  expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "聊天" }));
+  act(() => source.send("decision", "no-change", { project_id: "p2", channel_id: "c1", entity_id: "d2" }));
+  await waitFor(() => expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("1"));
+  expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
+});
+
+it("聊天请求可打开同一话题的授权预览并保留后续草稿", async () => {
+  const { items, options, writes } = setup();
+  items.splice(0);
+  options.inspectTopics = true;
+  options.authorizationOnSend = true;
+  render(<App />);
+  const input = await openChannel();
+  fireEvent.change(input, { target: { value: "请修改目录中的文件" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await screen.findByText("请修改目录中的文件");
+  fireEvent.change(input, { target: { value: "保留的后续说明" } });
+  fireEvent.click(await screen.findByRole("button", { name: "查看授权预览" }));
+  const context = screen.getByRole("complementary", { name: "频道详情" });
+  expect(await within(context).findByLabelText("策略适用话题")).toHaveValue("t1");
+  fireEvent.click(await within(context).findByRole("radio", { name: "授权本次" }));
+  fireEvent.click(within(context).getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(writes.at(-1)).toMatchObject({ path: `${base}/me/decisions/preview/answer`, body: { version: 4, option_index: 0 } }));
+  fireEvent.click(within(context).getByRole("button", { name: "关闭详情" }));
+  expect(input).toHaveValue("保留的后续说明");
 });

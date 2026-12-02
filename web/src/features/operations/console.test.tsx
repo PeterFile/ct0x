@@ -1,0 +1,127 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import OperationsPanel from ".";
+import type { ApiRequest } from "./shared";
+
+const root = "/api/v1";
+const channel = root + "/projects/project/channels/channel";
+const scope = { project_id: "project", channel_id: "channel" };
+const runPath = root + "/me/agent-runs";
+const at = (seconds: number) => `2026-12-02T00:00:${String(seconds).padStart(2, "0")}Z`;
+const page = (...items: unknown[]) => ({ items, next_cursor: "" });
+const run = { ...scope, id: "turn", member_id: "worker", member_name: "数据成员", state: "running", created_at: at(2), trust: "trusted_local", skills: [], operations: [] };
+
+function api(routes: Record<string, unknown>) {
+  return vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) =>
+    routes[(options?.method ?? "GET") + " " + path.replace(/\?limit=100$/, "")] ?? page());
+}
+
+it("运行日志按全局记录的成员名称分组并通过稳定 ID 筛选", async () => {
+  const team = { ...run, id: "other", member_id: "other", member_name: "规划成员" };
+  const request = api({ ["GET " + runPath]: page(run, team), ["GET " + runPath + "?member_id=worker"]: page(run) });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  const list = within(screen.getByRole("region", { name: "运行列表" }));
+  await list.findAllByRole("button", { name: /运行中/ });
+  expect(list.queryByRole("heading", { name: "数据成员" })).not.toBeNull();
+  expect(list.queryByRole("heading", { name: "规划成员" })).not.toBeNull();
+  fireEvent.change(list.getByLabelText("按成员筛选"), { target: { value: "worker" } });
+  await list.findByRole("heading", { name: "数据成员" });
+  expect(request.mock.calls.some(([path]) => path === runPath + "?member_id=worker")).toBe(true);
+  expect(list.queryByRole("heading", { name: "规划成员" })).toBeNull();
+});
+
+it("运行时间线按服务端时间交错展示触发、Agent 发言、动作和回执", async () => {
+  const detail = {
+    ...run, state: "unknown", updated_at: at(9),
+    trigger: { id: "trigger", content: "开始核对", created_at: at(1) },
+    reply: { id: "reply", content: "已回复结果", created_at: at(8) },
+    messages: [{ id: "progress", content: "发现新资料", created_at: at(4) }],
+    reads: [{ id: "read", path: "sample.txt", sha256: "read-sha", size: 4, created_at: at(3) }],
+    operations: [{ id: "op", path: "update.txt", kind: "replace", outcome: "unknown", created_at: at(5), finished_at: at(6) }],
+    public_explanation: "依据已公开", public_explanation_at: at(7),
+    receipt: { state: "unknown", text: "等待核对回执", finished_at: at(9) },
+  };
+  const request = api({ ["GET " + runPath]: page(run), ["GET " + runPath + "/turn"]: detail });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
+  expect(await screen.findByText("依据已公开")).toBeInTheDocument();
+  const timeline = screen.queryByRole("list", { name: "运行时间线" });
+  expect(timeline).not.toBeNull();
+  const entries = within(timeline!).getAllByRole("listitem");
+  expect(entries.map(entry => entry.querySelector("time")?.dateTime)).toEqual([1, 2, 3, 4, 5, 7, 8, 9].map(at));
+  expect(entries.map(entry => entry.textContent)).toEqual(expect.arrayContaining([
+    expect.stringContaining("开始核对"), expect.stringContaining("读取文件"), expect.stringContaining("发现新资料"),
+    expect.stringContaining("替换文件"), expect.stringContaining("结果未知"), expect.stringContaining("等待核对回执"),
+  ]));
+  fireEvent.click(within(entries[4]).getByText("替换文件"));
+  expect(within(entries[4]).getByText("update.txt")).toBeVisible();
+});
+
+it("已请求取消的运行可以直接提交核验", async () => {
+  const process = { pid: 18, pgid: 18, started_at: at(2), boot_id: "boot" };
+  const cancelling = { ...run, state: "cancel_requested", cancel_requested_at: at(3), process };
+  const resolve = root + "/projects/project/attempts/turn/reconcile";
+  const request = api({
+    ["GET " + runPath]: page(cancelling), ["GET " + runPath + "/turn"]: cancelling,
+    ["POST " + resolve]: { audit_id: "receipt", attempt: { state: "failed_reconciled" } },
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /已请求取消/ }));
+  await screen.findByText(at(3));
+  const reconcile = screen.queryByText("取消请求对账");
+  expect(reconcile).not.toBeNull();
+  fireEvent.click(reconcile!);
+  fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
+  expect(await screen.findByText("receipt")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(resolve, { method: "POST", body: { process, mode: "one_click_no_write_ops" } });
+});
+
+const policy = { ...scope, id: "policy", tier: "chat_only", revision: 7, max_admissions: 4, max_members: 10, max_invite_hops: 2, discussion_budget: 1 };
+const decision = {
+  ...scope, id: "need-write", thread_id: "shipping", kind: "authorization", status: "open", version: 2, source_message_id: "message",
+  question: { text: "允许保存计划吗？", action: "authorize_work", policy_revision: 7, options: [{ label: "授权本次", effect: "authorize" }, { label: "永久放行", effect: "authorize_permanent" }], requested_task: { title: "保存计划", acceptance: "计划写入授权目录", workspace_write: true } },
+};
+
+it("在策略影子预览上直接按原事项版本作答", async () => {
+  const pending = root + "/me/pending-decisions?project_id=project&channel_id=channel";
+  const answer = root + "/me/decisions/need-write/answer";
+  const request = api({
+    ["GET " + channel + "/policy"]: policy, ["GET " + pending]: page(decision),
+    ["POST " + answer]: { ...decision, status: "answered", answer_text: "永久放行" },
+  });
+  render(<OperationsPanel section="policy" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  const preview = within(screen.getByRole("region", { name: "越级授权预览" }));
+  await preview.findByText("计划写入授权目录");
+  const choice = preview.queryByRole("radio", { name: "永久放行" });
+  expect(choice).not.toBeNull();
+  fireEvent.click(choice!);
+  fireEvent.click(preview.getByRole("button", { name: "提交答复" }));
+  expect(await preview.findByText("答复已保存 · 永久放行")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(answer, expect.objectContaining({ method: "POST", body: { version: 2, option_index: 1 } }));
+});
+
+it("策略表单在所选话题保存覆盖并以模板名称选择首选预设", async () => {
+  const request = api({
+    ["GET " + channel + "/policy"]: policy, ["GET " + channel + "/policy?thread_id=shipping"]: policy,
+    ["GET " + channel + "/threads"]: page({ id: "shipping", title: "发版计划", topic_key: "release", status: "open" }),
+    ["GET " + root + "/agent-profiles"]: page({ id: "research", name: "调研模板" }, { id: "old", name: "已删模板", archived_at: at(1) }),
+    ["PUT " + channel + "/policy?thread_id=shipping"]: { ...policy, revision: 8, thread_id: "shipping" },
+  });
+  render(<OperationsPanel section="policy" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  await screen.findByRole("button", { name: "保存频道策略" });
+  const picker = screen.queryByLabelText("策略适用话题");
+  expect(picker).not.toBeNull();
+  await screen.findByRole("option", { name: "发版计划" });
+  fireEvent.change(picker!, { target: { value: "shipping" } });
+  const submit = await screen.findByRole("button", { name: "保存话题覆盖" });
+  fireEvent.click(screen.getByText("默认配置与容量"));
+  const template = await screen.findByRole("combobox", { name: "首选预设" });
+  expect(within(template).queryByRole("option", { name: "已删模板" })).toBeNull();
+  const label = await within(template).findByRole("option", { name: "调研模板" });
+  fireEvent.change(template, { target: { value: (label as HTMLOptionElement).value } });
+  fireEvent.click(submit);
+  expect(await screen.findByText("已保存策略版本 8。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(channel + "/policy?thread_id=shipping", expect.objectContaining({
+    method: "PUT", body: expect.objectContaining({ preferred_profile_id: "research" }),
+  }));
+});

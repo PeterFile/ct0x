@@ -25,11 +25,38 @@ const decisionPolicyCurrent = `COALESCE(json_extract(d.question_json,'$.policy_r
 	SELECT cp.revision FROM channel_policies cp WHERE cp.project_id=d.project_id AND cp.channel_id=d.channel_id
 	AND (cp.thread_id IS NULL OR cp.thread_id=d.thread_id) AND ` + currentPolicy + ` ORDER BY cp.thread_id DESC LIMIT 1),0)`
 
+const decisionTaskCurrent = `d.task_id IS NULL OR EXISTS(
+	SELECT 1 FROM tasks t WHERE t.id=d.task_id AND t.project_id=d.project_id AND t.channel_id=d.channel_id
+	AND t.revision=d.task_revision AND t.status NOT IN ('cancelled','accepted')
+	AND (d.kind='handover')=(t.status='handover_pending')
+	AND (COALESCE(d.question_json->>'action','')<>'review_submission' OR
+		(t.status='submitted' AND t.current_submission_id=d.question_json->>'submission_id'))
+	AND (COALESCE(d.question_json->>'action','')<>'authorize_work' OR
+		(t.status='open' AND NOT EXISTS(SELECT 1 FROM mandates m WHERE m.task_id=t.id AND m.status='active')))
+	AND (d.mandate_id IS NULL OR EXISTS(SELECT 1 FROM mandates m WHERE m.id=d.mandate_id
+		AND m.task_id=t.id AND m.authority_generation=d.authority_generation AND m.status='active'))
+	AND (d.assignment_id IS NULL OR d.kind='handover' OR EXISTS(SELECT 1 FROM assignments a
+		WHERE a.id=d.assignment_id AND a.task_id=t.id AND a.status='active')))`
+
+const decisionOwnerCurrent = `d.owner_member_id IS NULL OR d.kind='handover' OR COALESCE(d.question_json->>'action','')='review_submission'
+	OR EXISTS(SELECT 1 FROM channel_members m WHERE m.id=d.owner_member_id AND m.project_id=d.project_id
+		AND m.channel_id=d.channel_id AND m.status='active' AND (m.thread_id IS NULL OR m.thread_id=d.thread_id))`
+
 func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := optionalFilter(decisionSelect+` WHERE d.recipient_id='user' AND d.status='open' AND `+decisionPolicyCurrent, "d.project_id", s.ProjectID, nil)
-	query, args = optionalFilter(query, "d.channel_id", s.ChannelID, args)
-	query, args = scopedRead(query, s, "d.thread_id", args...)
+	query, args := decisionScope(decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
+		AND `+decisionPolicyCurrent+` AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`)`, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
+}
+
+func (r repository) DecisionReceipts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
+	query, args := decisionScope(decisionSelect+` WHERE d.recipient_id='user' AND d.status='answered'`, s)
+	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(*d.AnsweredAt, d.ID) }, query, "d.answered_at, d.id", args...)
+}
+
+func decisionScope(query string, s domain.Scope) (string, []any) {
+	query, args := optionalFilter(query, "d.project_id", s.ProjectID, nil)
+	query, args = optionalFilter(query, "d.channel_id", s.ChannelID, args)
+	return scopedRead(query, s, "d.thread_id", args...)
 }
 
 func (r repository) WithdrawStalePolicyDecisions(s domain.Scope, at time.Time) error {
@@ -37,6 +64,38 @@ func (r repository) WithdrawStalePolicyDecisions(s domain.Scope, at time.Time) e
 		WHERE d.project_id=? AND d.channel_id=? AND d.status='open' AND NOT (`+decisionPolicyCurrent+`)`,
 		s, "d.thread_id", stamp(at), s.ProjectID, s.ChannelID)
 	return r.exec(query, args...)
+}
+
+func (r repository) WithdrawStaleTaskDecisions(s domain.Scope, task domain.ID, at time.Time) (bool, error) {
+	return r.withdrawDecisions(`UPDATE decisions AS d SET status='withdrawn',withdrawn_at=?
+		WHERE d.project_id=? AND d.channel_id=? AND d.task_id=? AND d.status='open' AND NOT (`+decisionTaskCurrent+`)`,
+		stamp(at), s.ProjectID, s.ChannelID, task)
+}
+
+func (r repository) WithdrawStaleMemberDecisions(s domain.Scope, member domain.ID, at time.Time) (bool, error) {
+	return r.withdrawDecisions(`UPDATE decisions AS d SET status='withdrawn',withdrawn_at=?
+		WHERE d.project_id=? AND d.channel_id=? AND d.owner_member_id=? AND d.status='open' AND NOT (`+decisionOwnerCurrent+`)`,
+		stamp(at), s.ProjectID, s.ChannelID, member)
+}
+
+func (r repository) withdrawDecisions(query string, args ...any) (bool, error) {
+	result, err := r.tx.ExecContext(r.ctx, query, args...)
+	if err != nil {
+		return false, dbError(err)
+	}
+	count, err := result.RowsAffected()
+	return count != 0, dbError(err)
+}
+
+func (r repository) MatchingPendingDecision(d domain.Decision) (domain.Decision, error) {
+	return readOne(r, scanDecision, decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
+		AND d.project_id=? AND d.channel_id=? AND d.thread_id=? AND d.kind=? AND d.relay=?
+		AND d.task_id IS ? AND d.task_revision IS ? AND d.assignment_id IS ? AND d.mandate_id IS ?
+		AND d.authority_generation IS ? AND d.owner_member_id IS ?
+		AND d.question_json->>'text'=? AND COALESCE(d.question_json->>'policy_revision',0)=?
+		ORDER BY d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.ThreadID, d.Kind, d.Relay,
+		nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID), nullZero(d.MandateID),
+		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), d.Question.Text, d.Question.PolicyRevision)
 }
 
 func (r repository) Decision(id domain.ID) (domain.Decision, error) {

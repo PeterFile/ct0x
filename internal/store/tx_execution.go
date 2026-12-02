@@ -130,6 +130,15 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 		WHERE entity_type='turn' AND entity_id=? AND event_type='workspace_read'
 		AND project_id=? AND channel_id=? AND actor_id=? ORDER BY seq DESC LIMIT 200`,
 		t.ID, t.ProjectID, t.ChannelID, t.MemberID)
+	if err != nil {
+		return run, err
+	}
+	run.Messages, err = readList(r, scanMessage, messageSelect+` JOIN audit_events a
+		ON a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.actor_id=m.sender_id
+		AND json_extract(a.payload_json,'$.message_id')=m.id
+		WHERE a.entity_type='turn' AND a.entity_id=? AND a.event_type='run_message'
+		AND m.project_id=? AND m.channel_id=? AND m.thread_id=? AND m.sender_id=? AND m.source_kind='member'
+		ORDER BY a.seq DESC LIMIT 200`, t.ID, t.ProjectID, t.ChannelID, t.ThreadID, t.MemberID)
 	return run, err
 }
 
@@ -182,9 +191,11 @@ func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 		}
 		run.Reply = &reply
 	}
-	if err := r.tx.QueryRowContext(r.ctx, `SELECT COALESCE((SELECT text FROM run_explanations WHERE turn_id=? AND project_id=?
-		AND channel_id=? AND thread_id=? AND member_id=?),'')`,
-		t.ID, t.ProjectID, t.ChannelID, t.ThreadID, t.MemberID).Scan(&run.PublicExplanation); err != nil {
+	if err := r.tx.QueryRowContext(r.ctx, `SELECT m.name,COALESCE(e.text,''),e.created_at FROM channel_members m
+		LEFT JOIN run_explanations e ON e.turn_id=? AND e.thread_id=? AND e.project_id=m.project_id
+		AND e.channel_id=m.channel_id AND e.member_id=m.id
+		WHERE m.project_id=? AND m.channel_id=? AND m.id=?`,
+		t.ID, t.ThreadID, t.ProjectID, t.ChannelID, t.MemberID).Scan(&run.MemberName, &run.PublicExplanation, maybeWhen(&run.PublicExplanationAt)); err != nil {
 		return run, dbError(err)
 	}
 	run.Skills, err = r.TurnSkills(t.ID)

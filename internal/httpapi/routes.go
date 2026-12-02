@@ -26,8 +26,15 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/projects", pageFields, func(q request) (domain.Page[domain.Project], error) {
 			return s.Projects(q.ctx, q.page)
 		}),
-		read("/api/v1/me/pending-decisions", pageFields+" "+scopeFields, func(q request) (domain.Page[domain.Decision], error) {
-			return s.PendingDecisions(q.ctx, q.scope, q.page)
+		read("/api/v1/me/pending-decisions", pageFields+" "+scopeFields+" status", func(q request) (domain.Page[domain.Decision], error) {
+			switch status := q.query.Get("status"); status {
+			case "", string(domain.DecisionOpen):
+				return s.PendingDecisions(q.ctx, q.scope, q.page)
+			case string(domain.DecisionAnswered):
+				return s.DecisionReceipts(q.ctx, q.scope, q.page)
+			default:
+				return domain.Page[domain.Decision]{}, domain.Invalid
+			}
 		}),
 		read("/api/v1/me/unknown-attempts", pageFields+" "+scopeFields, func(q request) (domain.Page[domain.UnknownAttempt], error) {
 			return s.UnknownAttempts(q.ctx, q.scope, q.page)

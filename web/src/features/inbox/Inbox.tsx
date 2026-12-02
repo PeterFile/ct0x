@@ -1,26 +1,34 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api, channelPath, errorText, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
+import { ApiError, api, channelPath, errorText, pendingWrites, readLocal, request, writeLocal, type ApiRequest } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, Member, ReviewInput } from "../../api/types";
+import { Data, usePage } from "../operations/shared";
 
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
+const effects: Record<string, string> = {
+  authorize: "授权本次", authorize_permanent: "持续授权", dismiss: "继续讨论", cancel: "取消任务", handover: "任务交接",
+  continue_work: "继续工作", rebind_dependency: "改绑依赖", review_submission: "验收提交",
+};
 const initial = { text: "", option: "", member: "", permanent: false };
 const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
+const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
 type Props = {
   decision: Decision;
   members?: Member[];
   focused?: boolean;
   onOrigin?: () => void;
-  onAnswer: () => void;
+  onAnswer: (receipt?: Decision) => void;
+  request?: ApiRequest;
 };
 
-export function DecisionCard({ decision, members, focused, onOrigin, onAnswer }: Props) {
+export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, request: send = request }: Props) {
   const localKey = `aw:v1:answer:${decision.id}:${decision.version}`;
   const [draft, setDraft] = useState(() => readLocal(localKey, initial));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [choosing, setChoosing] = useState(false);
+  const [saved, setSaved] = useState<Decision>();
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
     if (focused) card.current?.focus();
@@ -29,6 +37,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer }:
   const available = (members ?? choices.data)?.filter(member => member.status === "active");
   const path = getAnswerPath(decision.id);
   const pending = pendingWrites().find(write => write.path === path && write.method === "POST");
+  const receipt = saved ?? decision;
   const question = decision.question;
   const handover = decision.kind === "handover";
   const review = question.action === "review_submission";
@@ -40,7 +49,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer }:
   }
 
   async function answer(outcome?: ReviewInput["outcome"], repair = false) {
-    if (busy) return;
+    if (busy || receipt.status !== "open") return;
     const body: AnswerInput = pending ? pending.body as AnswerInput : { version: decision.version };
     if (!pending) {
       const text = draft.text.trim() || undefined;
@@ -61,10 +70,14 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer }:
     setBusy(true);
     setFailure("");
     try {
-      const result = await request<Decision>(path, { method: "POST", key: pending?.key, body });
+      const result = await send<Decision>(path, { method: "POST", key: pending?.key, body });
+      if (result.status !== "answered") {
+        setFailure("服务尚未确认作答。");
+        return;
+      }
       localStorage.removeItem(localKey);
-      onAnswer();
-      if (result.status !== "answered") setFailure("服务尚未确认作答。");
+      setSaved(result);
+      onAnswer(result);
     } catch (error) {
       setFailure(errorText(error));
       if (error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) onAnswer();
@@ -88,13 +101,14 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer }:
     {decision.thread_id && !decision.task_id && <p className="muted">话题 {decision.thread_id}</p>}
     {question.pin && <p className="muted">目标成果版本 {question.pin.version_id}</p>}
     {question.submission_id && <p className="muted">提交版本 {question.submission_id}</p>}
-    {onOrigin && <button onClick={onOrigin}>打开来源频道</button>}
-    {(decision.status === "open" || pending) && <form className="ws-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
+    {onOrigin && <button onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
+    {receipt.status === "open" && <form className="ws-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
       {!review && !!question.options?.length && <fieldset><legend>选项</legend>
         {question.options.map((option, index) => <label key={index} className="decision-option">
           <input type="radio" name="option" checked={draft.option === String(index)} onChange={() => update({ ...draft, option: String(index), member: "" })} />
           <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}
-            {option.effect && question.action !== "authorize_work" && question.action !== "handover_task" && <small>{option.effect}</small>}</span>
+            {option.effect && question.action !== "authorize_work" && question.action !== "handover_task" &&
+              <small>{effects[option.effect] ?? option.effect}</small>}</span>
         </label>)}
         {draft.option !== "" && <button type="button" onClick={() => update({ ...draft, option: "" })}>取消选择</button>}
       </fieldset>}
@@ -112,19 +126,58 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer }:
           <button type="button" disabled={busy || !question.submission_id} onClick={() => void answer("rejected", true)}>拒收并发起修复</button>
         </div> : <button disabled={busy || !(draft.text.trim() || draft.option || draft.member)}>提交答复</button>}
     </form>}
-    {decision.status === "answered" && <p>答复已保存{decision.answer_text ? ` · ${decision.answer_text}` : ""}</p>}
-    {decision.status === "withdrawn" && <p>事项已撤回</p>}
+    {receipt.status === "answered" && <>
+      <p>答复已保存{receipt.answer_text ? ` · ${receipt.answer_text}` : ""}</p>
+      {receipt.answered_at && <time dateTime={receipt.answered_at}>{receiptTime.format(new Date(receipt.answered_at))}</time>}
+    </>}
+    {receipt.status === "withdrawn" && <p>事项已撤回</p>}
     {failure && <p role="alert">{failure}</p>}
   </article>;
 }
 
-export function Inbox({ items, error, onOrigin, onAnswer }: {
-  items?: Decision[]; error?: string; onOrigin: (decision: Decision) => void; onAnswer: () => void;
+export function Inbox({ items, error, revision, focused, onOrigin, onAnswer }: {
+  items?: Decision[]; error?: string; revision: number; focused?: string;
+  onOrigin: (decision: Decision) => void; onAnswer: () => void;
 }) {
+  const [answered, setAnswered] = useState(false);
+  const receipts = usePage<Decision>({ members: [], request, revision }, answered ? `${api}/me/pending-decisions?status=answered` : "");
+  const cards = (decisions?: Decision[]) => decisions?.map(decision =>
+    <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} focused={focused === decision.id}
+      onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} onAnswer={onAnswer} />);
   return <div className="workspace-page ws-stack">
     <h1>待我决定</h1>
-    {error && <p role="alert">{error}</p>}
-    {items?.length === 0 && <p className="muted">暂无待决事项</p>}
-    {items?.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} onAnswer={onAnswer} />)}
+    <div className="button-row inbox-tabs" aria-label="事项状态">
+      <button aria-pressed={!answered} onClick={() => setAnswered(false)}>待处理</button>
+      <button aria-pressed={answered} onClick={() => setAnswered(true)}>已答回执</button>
+    </div>
+    {answered ? <Data {...receipts}>
+      {receipts.data?.items.length === 0 && <p className="muted">暂无已答回执</p>}
+      {cards(receipts.data?.items)}
+      {receipts.controls}
+    </Data> : <Data data={items} error={error}>
+      {items?.length === 0 && <p className="muted">暂无待决事项</p>}
+      {cards(items)}
+    </Data>}
   </div>;
+}
+
+const reminderKey = "aw:v1:decision-reminders";
+
+export function useDecisionReminders(items: Decision[] | undefined, inboxOpen: boolean) {
+  const seen = useRef<Record<string, number> | undefined>(undefined);
+  const [reminders, setReminders] = useState<Record<string, number>>({});
+  useEffect(() => {
+    if (!items) return;
+    const previous = seen.current ?? readLocal<Record<string, number>>(reminderKey, {});
+    const snapshot = Object.fromEntries(items.map(item => [item.id, item.version]));
+    seen.current = snapshot;
+    try { writeLocal(reminderKey, snapshot); } catch {}
+    setReminders(current => inboxOpen ? {} : Object.fromEntries(items.filter(item =>
+      current[item.id] === item.version || previous[item.id] !== item.version,
+    ).map(item => [item.id, item.version])));
+  }, [items, inboxOpen]);
+  return {
+    items: items?.filter(item => reminders[item.id] === item.version) ?? [],
+    dismiss: () => setReminders({}),
+  };
 }

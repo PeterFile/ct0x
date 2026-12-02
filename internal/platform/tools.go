@@ -235,7 +235,13 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
-			return memberMessage(tx, events, a, in)
+			out, err := memberMessage(tx, events, a, in)
+			if err != nil {
+				return out, err
+			}
+			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
+			return out, tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: a.turn.Scope, ActorID: a.member.ID, Type: "run_message",
+				EntityType: "turn", EntityID: a.turn.ID, Payload: auditPayload(map[string]domain.ID{"message_id": out.Message.ID}), CreatedAt: out.Message.CreatedAt})
 		})
 	case domain.ToolCreateMember:
 		in, ok := call.Input.(domain.ToolCreateMemberInput)
@@ -438,13 +444,12 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 	if err != nil {
 		return d, err
 	}
-	source, err := recordMessage(tx, events, a.turn.Scope, a.member.ID, domain.SourceMember, in.Question)
-	if err != nil {
-		return d, err
-	}
 	d = domain.Decision{ID: newID(), Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision, OwnerMemberID: a.member.ID, Kind: domain.GeneralDecision,
-		Relay: "origin_thread", Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: a.member.ID, AuthorTurnID: a.turn.ID, Version: 1, CreatedAt: now(),
-		Question: domain.DecisionQuestion{Text: in.Question, Facts: in.Facts, Options: in.Options, Recommended: in.Recommended, PolicyRevision: p.Revision}}
+		Relay: "origin_thread", Status: domain.DecisionOpen, AuthorMemberID: a.member.ID, AuthorTurnID: a.turn.ID, Version: 1, CreatedAt: now(),
+		Question: domain.DecisionQuestion{Text: strings.TrimSpace(in.Question), Facts: strings.TrimSpace(in.Facts), Options: in.Options, Recommended: in.Recommended, PolicyRevision: p.Revision}}
+	if len(d.Question.Options) == 0 {
+		d.Question.Options = nil
+	}
 	if a.task.ID != "" {
 		d.Relay, d.AssignmentID, d.MandateID, d.AuthorityGeneration = "task_owner", a.task.Assignment.ID, a.task.Mandate.ID, a.task.Mandate.AuthorityGeneration
 	}
@@ -461,8 +466,7 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 		}
 		d.Question.Recommended = nil
 	}
-	emit(events, domain.EventDecision, d.Scope, d.ID)
-	return d, tx.SaveDecision(d)
+	return saveProposedDecision(tx, events, d)
 }
 
 func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCreateMemberInput) (domain.Member, error) {

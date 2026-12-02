@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { ArtifactRef, ErrorResponse, Member, Page, Scope } from "../../api/types";
+import type { ArtifactRef, Decision, ErrorResponse, Member, Page, Scope, Thread } from "../../api/types";
 
 export type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
 
@@ -13,6 +13,11 @@ export type ApiRequest = <T>(path: string, options?: {
 export interface PanelContext {
   scope?: Scope;
   members: Member[];
+  threads?: Thread[];
+  threadError?: string;
+  focusedDecision?: string;
+  previewDecision?: Decision;
+  onDecisionChange?: () => void;
   revision: number;
   request: ApiRequest;
   onMessageJump?: (origin: MessageOrigin) => void;
@@ -26,7 +31,7 @@ export function failure(error: unknown): ApiError {
 
 export function errorText(error: unknown) {
   const { status, problem } = failure(error);
-  if (status === 412) return "进程身份或写入证据已变化，未完成对账。请重新读取证据后核对。";
+  if (status === 412) return problem?.message || "进程身份或写入证据已变化，未完成对账。请重新读取证据后核对。";
   if (status === 428) return "存在未决写入，请核对每项磁盘状态后再次确认。";
   return problem?.message || "请求未取得确认，请重试。";
 }
@@ -82,7 +87,7 @@ export function usePage<T>(context: PanelContext, path: string) {
   const cursor = result.data?.next_cursor !== page?.before ? result.data?.next_cursor : undefined;
   const data = result.data && { ...result.data, items: result.data.items ?? [] };
   const controls = cursor || currentPath !== path ? (
-    <div className="ops-actions">
+    <div className="button-row">
       {currentPath !== path && <button type="button" onClick={() => setPage(undefined)}>回到第一页</button>}
       {cursor && <button type="button" onClick={() => setPage({ path, before: cursor })}>下一页</button>}
     </div>
