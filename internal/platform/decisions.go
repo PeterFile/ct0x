@@ -36,6 +36,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, domain.PreconditionFailed
 			}
 		}
+		var changedPolicy *domain.Policy
 		var option domain.DecisionOption
 		if in.OptionIndex != nil {
 			i := *in.OptionIndex
@@ -95,7 +96,10 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			}
 			request.AssigneeMemberID = worker
 			if option.Effect == "authorize_permanent" {
-				p.Scope, p.ID, p.CreatedAt, p.Revision = d.Scope, newID(), answer.CreatedAt, p.Revision+1
+				p.Scope, p.ID, p.CreatedAt = d.Scope, newID(), answer.CreatedAt
+				if p.Revision, err = tx.NextPolicyRevision(d.Scope); err != nil {
+					return d, err
+				}
 				p.Enabled, p.AllowPreparation, p.AllowAutoText = true, true, true
 				if request.WorkspaceWrite {
 					p.Tier, p.AllowWorkspaceChanges = domain.AuthorizedWrite, true
@@ -104,7 +108,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				if err := tx.InsertPolicy(p); err != nil {
 					return d, err
 				}
-				emit(events, domain.EventPolicy, d.Scope, p.ID)
+				changedPolicy = &p
 			}
 			var newTask domain.Task
 			if d.TaskID == "" {
@@ -192,8 +196,23 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		}
 		d.Status, d.AnswerID, d.AnswerText, d.AnswerOptionIndex, d.AnswerMessageID, d.AnsweredAt = domain.DecisionAnswered, newID(), text, in.OptionIndex, answer.ID, &answer.CreatedAt
 		emit(events, domain.EventDecision, d.Scope, id)
-		return d, tx.SaveDecision(d)
+		if err := tx.SaveDecision(d); err != nil {
+			return d, err
+		}
+		if changedPolicy != nil {
+			return d, publishPolicyChange(tx, events, *changedPolicy)
+		}
+		return d, nil
 	})
+}
+
+func publishPolicyChange(tx domain.Transaction, events *[]domain.Event, p domain.Policy) error {
+	if err := tx.WithdrawStalePolicyDecisions(p.Scope, p.CreatedAt); err != nil {
+		return err
+	}
+	emit(events, domain.EventPolicy, p.Scope, p.ID)
+	emit(events, domain.EventDecision, p.Scope, p.ID)
+	return nil
 }
 
 func defaultPolicyLimits(in *domain.PolicyInput) {

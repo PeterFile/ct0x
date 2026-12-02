@@ -1,6 +1,10 @@
 package store
 
-import "agentworkspace/internal/domain"
+import (
+	"time"
+
+	"agentworkspace/internal/domain"
+)
 
 const decisionSelect = `SELECT d.id,d.project_id,d.channel_id,d.thread_id,p.name,c.name,COALESCE(d.task_id,''),
 	COALESCE(d.task_revision,0),COALESCE(d.assignment_id,''),COALESCE(d.mandate_id,''),COALESCE(d.authority_generation,0),
@@ -17,11 +21,22 @@ func scanDecision(row scanner) (d domain.Decision, err error) {
 	return
 }
 
+const decisionPolicyCurrent = `COALESCE(json_extract(d.question_json,'$.policy_revision'),0)=COALESCE((
+	SELECT cp.revision FROM channel_policies cp WHERE cp.project_id=d.project_id AND cp.channel_id=d.channel_id
+	AND (cp.thread_id IS NULL OR cp.thread_id=d.thread_id) AND ` + currentPolicy + ` ORDER BY cp.thread_id DESC LIMIT 1),0)`
+
 func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := optionalFilter(decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'`, "d.project_id", s.ProjectID, nil)
+	query, args := optionalFilter(decisionSelect+` WHERE d.recipient_id='user' AND d.status='open' AND `+decisionPolicyCurrent, "d.project_id", s.ProjectID, nil)
 	query, args = optionalFilter(query, "d.channel_id", s.ChannelID, args)
 	query, args = scopedRead(query, s, "d.thread_id", args...)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
+}
+
+func (r repository) WithdrawStalePolicyDecisions(s domain.Scope, at time.Time) error {
+	query, args := scopedRead(`UPDATE decisions AS d SET status='withdrawn',withdrawn_at=?
+		WHERE d.project_id=? AND d.channel_id=? AND d.status='open' AND NOT (`+decisionPolicyCurrent+`)`,
+		s, "d.thread_id", stamp(at), s.ProjectID, s.ChannelID)
+	return r.exec(query, args...)
 }
 
 func (r repository) Decision(id domain.ID) (domain.Decision, error) {

@@ -185,7 +185,9 @@ type Transaction interface {
 	InsertChannel(Channel) error
 	SaveProfile(AgentProfile) error
 	SaveMember(Member) error
+	NextPolicyRevision(Scope) (int64, error)
 	InsertPolicy(Policy) error
+	WithdrawStalePolicyDecisions(Scope, time.Time) error
 	InsertGrant(WorkspaceGrant) error
 	RevokeGrant(Scope, ID, time.Time) error
 	InsertArtifactGrant(ArtifactReadGrant) error

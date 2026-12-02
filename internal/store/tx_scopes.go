@@ -131,11 +131,13 @@ func (r repository) SaveMember(m domain.Member) error {
 		nullZero(m.ThreadID), nullZero(m.TaskID), nullZero(m.OriginMessageID), stamp(m.CreatedAt))
 }
 
-const policySelect = `SELECT id, project_id, channel_id, COALESCE(thread_id,''), revision, tier, enabled, allow_preparation,
-	allow_auto_text, allow_workspace_changes, allow_zero_member_preset, allow_zero_member_create,
-	COALESCE(preferred_profile_id,''), default_provider_id, default_model, COALESCE(coordinator_member_id,''),
-	allowed_worker_ids_json, max_admissions, max_invite_hops, max_members, discussion_budget, created_at
-	FROM channel_policies WHERE project_id=? AND channel_id=? AND is_current=1`
+const currentPolicy = `cp.is_current=1`
+
+const policySelect = `SELECT cp.id, cp.project_id, cp.channel_id, COALESCE(cp.thread_id,''), cp.revision, cp.tier, cp.enabled, cp.allow_preparation,
+	cp.allow_auto_text, cp.allow_workspace_changes, cp.allow_zero_member_preset, cp.allow_zero_member_create,
+	COALESCE(cp.preferred_profile_id,''), cp.default_provider_id, cp.default_model, COALESCE(cp.coordinator_member_id,''),
+	cp.allowed_worker_ids_json, cp.max_admissions, cp.max_invite_hops, cp.max_members, cp.discussion_budget, cp.created_at
+	FROM channel_policies cp WHERE cp.project_id=? AND cp.channel_id=? AND ` + currentPolicy
 
 func scanPolicy(s scanner) (p domain.Policy, err error) {
 	err = s.Scan(&p.ID, &p.ProjectID, &p.ChannelID, &p.ThreadID, &p.Revision, &p.Tier, &p.Enabled, &p.AllowPreparation,
@@ -146,8 +148,15 @@ func scanPolicy(s scanner) (p domain.Policy, err error) {
 }
 
 func (r repository) Policy(s domain.Scope) (domain.Policy, error) {
-	return readOne(r, scanPolicy, policySelect+` AND (thread_id IS NULL OR thread_id=?) ORDER BY thread_id DESC LIMIT 1`,
+	return readOne(r, scanPolicy, policySelect+` AND (cp.thread_id IS NULL OR cp.thread_id=?) ORDER BY cp.thread_id DESC LIMIT 1`,
 		s.ProjectID, s.ChannelID, nullZero(s.ThreadID))
+}
+
+func (r repository) NextPolicyRevision(s domain.Scope) (int64, error) {
+	return readOne(r, func(row scanner) (revision int64, err error) {
+		err = row.Scan(&revision)
+		return
+	}, `SELECT COALESCE(MAX(revision),0)+1 FROM channel_policies WHERE project_id=? AND channel_id=?`, s.ProjectID, s.ChannelID)
 }
 
 func (r repository) InsertPolicy(p domain.Policy) error {

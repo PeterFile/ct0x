@@ -209,12 +209,17 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 		if err != nil {
 			return p, err
 		}
-		p = domain.Policy{ID: newID(), Scope: scope, PolicyInput: in, Revision: previous.Revision + 1, CreatedAt: now()}
+		p = domain.Policy{ID: newID(), Scope: scope, PolicyInput: in, CreatedAt: now()}
 		if p.Tier == "" {
 			p.Tier = previous.Tier
 		}
-		emit(events, domain.EventPolicy, scope, p.ID)
-		return p, tx.InsertPolicy(p)
+		if p.Revision, err = tx.NextPolicyRevision(scope); err != nil {
+			return p, err
+		}
+		if err := tx.InsertPolicy(p); err != nil {
+			return p, err
+		}
+		return p, publishPolicyChange(tx, events, p)
 	})
 }
 
