@@ -1,0 +1,449 @@
+package proc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type discoveryFixture struct {
+	*finder
+	root, home, bin string
+}
+
+func newDiscoveryFixture(t *testing.T, goos string) discoveryFixture {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	bin := filepath.Join(root, "bin")
+	system := filepath.Join(root, "system", "bin")
+	mkdir(t, home)
+	mkdir(t, bin)
+	return discoveryFixture{
+		finder: &finder{
+			goos: goos,
+			getenv: func(key string) string {
+				return map[string]string{"HOME": home, "PATH": bin}[key]
+			},
+			system: []string{system},
+			now:    func() time.Time { return time.Unix(2_000_000_000, 0) },
+		},
+		root: root, home: home, bin: bin,
+	}
+}
+
+func mkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func put(t *testing.T, path, text string, mode os.FileMode) string {
+	t.Helper()
+	mkdir(t, filepath.Dir(path))
+	if err := os.WriteFile(path, []byte(text), mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func script(t *testing.T, path, text string) string {
+	t.Helper()
+	return put(t, path, "#!/bin/sh\n"+text+"\n", 0o700)
+}
+
+func link(t *testing.T, path, target string) string {
+	t.Helper()
+	mkdir(t, filepath.Dir(path))
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func setTimes(t *testing.T, path string, stamp time.Time) {
+	t.Helper()
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func missing(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a fixture program or profile was executed")
+	}
+}
+
+func TestDiscoveryPathsAreStatic(t *testing.T) {
+	f := newDiscoveryFixture(t, "darwin")
+	marker := filepath.Join(f.root, "profile-ran")
+	shell := script(t, filepath.Join(f.root, "shell"), fmt.Sprintf("printf ran > '%s'", marker))
+	override := f.getenv
+	f.getenv = func(key string) string {
+		switch key {
+		case "PATH":
+			return strings.Join([]string{"", ".", f.bin, "relative", f.bin}, string(os.PathListSeparator))
+		case "SHELL":
+			return shell
+		default:
+			return override(key)
+		}
+	}
+	script(t, filepath.Join(f.home, ".zprofile"), fmt.Sprintf("printf ran > '%s'", marker))
+	put(t, filepath.Join(f.home, ".npmrc"), "prefix="+filepath.Join(f.root, "npm")+"\n", 0o600)
+	script(t, filepath.Join(f.root, "npm", "bin", "pi"), "exit 0")
+	local := filepath.Join(f.home, ".local", "bin")
+	mkdir(t, local)
+	mkdir(t, f.system[0])
+	missing(t, marker)
+	if !slices.Equal(f.loginPath(), []string{f.bin, f.system[0]}) {
+		t.Error("login path must keep inherited absolute directories and system defaults")
+	}
+	if !slices.Equal(f.userBinDirs(), []string{local}) {
+		t.Error("user bin directories must include the standalone installer directory")
+	}
+	want := strings.Join([]string{f.bin, local, f.system[0]}, string(os.PathListSeparator))
+	if f.userPath() != want || override("PATH") != f.bin {
+		t.Error("user path must merge inherited, user and system paths without mutation")
+	}
+	if len(f.findTools("pi")) != 0 {
+		t.Error("the npm configuration file must not extend discovery")
+	}
+	missing(t, marker)
+}
+
+func TestFindToolsEnumeratesVersionManagers(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			f := newDiscoveryFixture(t, goos)
+			nvm := filepath.Join(f.home, ".nvm")
+			nvmBin := func(version string) string {
+				bin := filepath.Join(nvm, "versions", "node", version, "bin")
+				return script(t, filepath.Join(bin, "pi"), "exit 0")
+			}
+			old := nvmBin("v9.9.1")
+			preferred := nvmBin("v18.4.0")
+			latest := nvmBin("v22.10.1")
+			put(t, filepath.Join(nvm, "alias", "default"), "lts/*\n", 0o600)
+			put(t, filepath.Join(nvm, "alias", "lts", "*"), "lts/hydrogen\n", 0o600)
+			put(t, filepath.Join(nvm, "alias", "lts", "hydrogen"), "v18\n", 0o600)
+
+			mise := filepath.Join(f.home, ".local", "share", "mise", "installs", "node")
+			mise9 := script(t, filepath.Join(mise, "9.4.0", "bin", "pi"), "exit 0")
+			mise20 := script(t, filepath.Join(mise, "20.19.0", "bin", "pi"), "exit 0")
+			mise20Alias := filepath.Join(mise, "latest")
+			link(t, mise20Alias, "20.19.0")
+			system := script(t, filepath.Join(f.system[0], "pi"), "exit 0")
+			if got := f.findTools("pi"); !slices.Equal(got, []string{preferred, latest, old, mise20, mise9, system}) {
+				t.Error("expected nvm default, remaining Node versions in numeric order, and system fallback")
+			}
+			primary := link(t, filepath.Join(f.bin, "pi"), latest)
+			if got := f.findTools("pi"); !slices.Equal(got, []string{primary, preferred, old, mise20, mise9, system}) {
+				t.Error("the inherited PATH alias must take precedence without duplicating its target")
+			}
+			if got, err := f.lookPath("pi"); err != nil || got != primary {
+				t.Error("LookPath must return the inherited executable")
+			}
+			if got := ToolIn("pi", []string{filepath.Dir(primary), filepath.Dir(system)}); got != primary {
+				t.Error("ToolIn must return the first executable")
+			}
+		})
+	}
+}
+
+func TestBinsOwnRejectsConflictingInstallationEvidence(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	put(t, filepath.Join(f.home, ".codex", "config.toml"), "", 0o600)
+	put(t, filepath.Join(f.home, ".config", "opencode", "opencode.json"), "{}", 0o600)
+	if len(f.findTools("codex")) != 0 || len(f.findTools("opencode")) != 0 {
+		t.Fatal("empty provider configuration must not count as an installation")
+	}
+	foreign := script(t, filepath.Join(f.root, "unrelated"), "exit 0")
+	alias := link(t, filepath.Join(f.bin, "codex"), foreign)
+	misnamed := script(t, filepath.Join(f.root, "node_modules", "other", "bin", "opencode"), "exit 0")
+	put(t, filepath.Join(f.root, "node_modules", "other", "package.json"), `{"name":"other","version":"9.1.0","bin":{"opencode":"bin/opencode"}}`, 0o600)
+	npm := link(t, filepath.Join(f.bin, "opencode"), misnamed)
+	if BinsOwn("codex", alias) || len(f.findTools("codex")) != 0 {
+		t.Error("an alias to an unrelated executable must be excluded")
+	}
+	if BinsOwn("opencode", npm) || len(f.findTools("opencode")) != 0 {
+		t.Error("an unrelated npm package exporting the same bin name must be excluded")
+	}
+}
+
+func TestBinsOwnRejectsEditorCopilotLauncher(t *testing.T) {
+	f := newDiscoveryFixture(t, "darwin")
+	editor := filepath.Join(f.root, "Visual Studio Code.app", "Contents", "Resources", "app")
+	put(t, filepath.Join(editor, "product.json"), "{}", 0o600)
+	shim := script(t, filepath.Join(editor, "bin", "copilot-shim", "copilot"), "exit 0")
+	link(t, filepath.Join(f.bin, "copilot"), shim)
+	own := script(t, filepath.Join(f.home, ".local", "bin", "copilot"), "exit 0")
+	if BinsOwn("copilot", shim) || !slices.Equal(f.findTools("copilot"), []string{own}) {
+		t.Error("the editor launcher must not hide the standalone CLI")
+	}
+}
+
+func TestBinsOwnRejectsBrokenAndForeignShims(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	pkg := filepath.Join(f.bin, "node_modules", "opencode-ai")
+	put(t, filepath.Join(pkg, "package.json"), `{"name":"opencode-ai","version":"1.1.9","bin":{"opencode":"bin/opencode"}}`, 0o600)
+	shim := script(t, filepath.Join(f.bin, "opencode"), "exec \"$basedir/node_modules/opencode-ai/bin/opencode\" \"$@\"")
+	assertExcluded := func() {
+		t.Helper()
+		if BinsOwn("opencode", shim) || len(f.findTools("opencode")) != 0 || Version(context.Background(), "opencode", shim, MetadataOnly) != "" {
+			t.Error("a missing or foreign shim target must leave installation and version unknown")
+		}
+	}
+	assertExcluded()
+	foreign := script(t, filepath.Join(f.root, "claude"), "exit 0")
+	link(t, filepath.Join(pkg, "bin", "opencode"), foreign)
+	assertExcluded()
+	script(t, shim, fmt.Sprintf("exec '%s' \"$@\"", foreign))
+	assertExcluded()
+}
+
+func TestOpenCodeInstallPathsAreReadOnly(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	marker := filepath.Join(f.root, "opencode-ran")
+	body := fmt.Sprintf("printf ran > '%s'\nprintf '9.9.9\\n'", marker)
+	standalone := script(t, filepath.Join(f.home, ".opencode", "bin", "opencode"), body)
+	pkg := filepath.Join(f.root, "node_modules", "@opencode", "cli-linux-x64-baseline-musl")
+	native := script(t, filepath.Join(pkg, "bin", "opencode"), body)
+	put(t, filepath.Join(pkg, "package.json"), `{"name":"@opencode/cli-linux-x64-baseline-musl","version":"2.0.0"}`, 0o600)
+	npm := link(t, filepath.Join(f.bin, "opencode"), native)
+	if got := f.findTools("opencode"); !slices.Equal(got, []string{npm, standalone}) {
+		t.Error("the npm v2 and off-PATH standalone installations must both be discoverable")
+	}
+	if got := Version(context.Background(), "opencode", npm, MetadataOnly); got != "2.0.0" {
+		t.Error("OpenCode v2 platform package must report its static version")
+	}
+	if got := Version(context.Background(), "opencode", standalone, AllowNativeVersion); got != "" {
+		t.Error("an unpackaged OpenCode version must stay unknown")
+	}
+	missing(t, marker)
+}
+
+func TestLookupCacheRefresh(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	path := script(t, filepath.Join(f.bin, "workbench"), "exit 0")
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setTimes(t, f.bin, f.now().Add(-time.Second))
+	checkMissing := func(path string) {
+		t.Helper()
+		if _, err := f.lookPath(path); !errors.Is(err, exec.ErrNotFound) {
+			t.Error("expected an executable lookup miss")
+		}
+	}
+	checkMissing("workbench")
+	if err := os.Chmod(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	checkMissing("workbench")
+	f.forget()
+	if got, err := f.lookPath("workbench"); err != nil || got != path {
+		t.Error("Forget must reveal an in-place executable permission change")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	checkMissing("workbench")
+	setTimes(t, f.bin, f.now())
+	checkMissing("workbench")
+	script(t, path, "exit 0")
+	setTimes(t, f.bin, f.now())
+	if got, err := f.lookPath("workbench"); err != nil || got != path {
+		t.Error("a directory inside the settle window must reveal a same-tick installation")
+	}
+}
+
+func TestUnwrapUsesStaticMiseAndRtxInstallations(t *testing.T) {
+	for _, manager := range []string{"mise", "rtx"} {
+		t.Run(manager, func(t *testing.T) {
+			f := newDiscoveryFixture(t, "linux")
+			marker := filepath.Join(f.root, "manager-ran")
+			command := script(t, filepath.Join(f.bin, manager), fmt.Sprintf("printf ran > '%s'", marker))
+			store := filepath.Join(f.home, ".local", "share", manager)
+			install := func(ver string) string {
+				return script(t, filepath.Join(store, "installs", "claude", ver, "bin", "claude"), "exit 0")
+			}
+			pinned := install("1.2.3")
+			newest := install("2.0.0")
+			wrapper := script(t, filepath.Join(f.bin, "claude"), fmt.Sprintf("exec %s x \"claude@1.2.3\" -- \"claude\" \"$@\"", command))
+			shim := link(t, filepath.Join(store, "shims", "claude"), command)
+
+			if got := f.unwrap("claude", wrapper); got != pinned {
+				t.Error("the script must resolve to the installed version it pins")
+			}
+			if got := f.unwrap("claude", shim); got != newest {
+				t.Error("the static manager shim must resolve to the highest installed version")
+			}
+			if got := f.findTools("claude"); !slices.Equal(got, []string{pinned, newest}) {
+				t.Error("manager wrappers and links must collapse to their executable versions")
+			}
+			script(t, wrapper, fmt.Sprintf("exec %s exec claude@9.0.0 -- claude \"$@\"", command))
+			if got := f.unwrap("claude", wrapper); got != wrapper {
+				t.Error("a missing pinned version must not resolve to another version")
+			}
+			missing(t, marker)
+		})
+	}
+}
+
+func TestVersionReadsOnlyOwnedMetadataBeforeProbing(t *testing.T) {
+	f := newDiscoveryFixture(t, "darwin")
+	f.probe = runVersion
+	marker := func(name string) string { return filepath.Join(f.root, name+"-ran") }
+	body := func(name string) string {
+		return fmt.Sprintf("printf ran > '%s'\nprintf '9.1.0\\n'", marker(name))
+	}
+	pkg := filepath.Join(f.root, "node_modules", "@earendil-works", "pi-coding-agent")
+	pi := script(t, filepath.Join(pkg, "dist", "cli.js"), body("pi"))
+	put(t, filepath.Join(pkg, "package.json"), `{"name":"@earendil-works/pi-coding-agent","version":"1.5.2","bin":{"pi":"dist/cli.js"}}`, 0o600)
+	piLink := link(t, filepath.Join(f.bin, "pi"), pi)
+
+	opencode := filepath.Join(f.bin, "node_modules", "opencode-ai")
+	script(t, filepath.Join(opencode, "bin", "opencode"), body("opencode"))
+	put(t, filepath.Join(opencode, "package.json"), `{"name":"opencode-ai","version":"1.1.9","bin":{"opencode":"bin/opencode"}}`, 0o600)
+	shim := script(t, filepath.Join(f.bin, "opencode"),
+		"basedir=\"$(dirname \"$0\")\"\nexec \"$basedir/node_modules/opencode-ai/bin/opencode\" \"$@\"")
+	claude := script(t, filepath.Join(f.home, ".local", "share", "claude", "versions", "2.0.9"), body("claude"))
+	claudeLink := link(t, filepath.Join(f.bin, "claude"), claude)
+
+	for _, tc := range []struct{ name, path, want string }{
+		{"pi", piLink, "1.5.2"},
+		{"opencode", shim, "1.1.9"},
+		{"claude", claudeLink, "2.0.9"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := f.version(context.Background(), tc.name, tc.path, AllowNativeVersion); got != tc.want {
+				t.Errorf("version = %q, want %q from static metadata", got, tc.want)
+			}
+			missing(t, marker(tc.name))
+		})
+	}
+}
+
+func TestVersionPolicyDeniesOtherCLIsAndShellLaunchers(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	marker := filepath.Join(f.root, "cli-ran")
+	body := fmt.Sprintf("printf ran > '%s'\nprintf '9.1.0\\n'", marker)
+	for _, name := range []string{"claude", "opencode", "gemini", "copilot"} {
+		path := script(t, filepath.Join(f.bin, name), body)
+		if got := Version(context.Background(), name, path, AllowNativeVersion); got != "" {
+			t.Errorf("%s must remain unknown without static version evidence", name)
+		}
+		missing(t, marker)
+	}
+	claude := filepath.Join(f.bin, "claude")
+	alias := link(t, filepath.Join(f.bin, "pi"), claude)
+	launcher := script(t, filepath.Join(f.bin, "codex"), fmt.Sprintf("exec '%s' \"$@\"", claude))
+	for _, tc := range []struct{ name, path string }{{"pi", alias}, {"codex", launcher}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(func() { _ = os.Remove(marker) })
+			if got := Version(context.Background(), tc.name, tc.path, AllowNativeVersion); got != "" {
+				t.Error("a native name must not authorize an alias or launcher for another CLI")
+			}
+			missing(t, marker)
+		})
+	}
+}
+
+func TestVersionFailureCacheAndTimeout(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	f.probe = runVersion
+	calls := filepath.Join(f.root, "calls")
+	path := script(t, filepath.Join(f.bin, "codex"), fmt.Sprintf("printf x >> '%s'\nexit 4", calls))
+	ctx := context.Background()
+	if got := f.version(ctx, "codex", path, MetadataOnly); got != "" {
+		t.Fatal("metadata-only must leave an unpackaged version unknown")
+	}
+	missing(t, calls)
+	for i := 0; i < 2; i++ {
+		if got := f.version(ctx, "codex", path, AllowNativeVersion); got != "" {
+			t.Errorf("a failed probe must not supply a version, got %q", got)
+		}
+	}
+	data, err := os.ReadFile(calls)
+	if err != nil || string(data) != "x" {
+		t.Error("the same failed executable must be run only once")
+	}
+	f.forget()
+	f.version(ctx, "codex", path, AllowNativeVersion)
+	data, err = os.ReadFile(calls)
+	if err != nil || string(data) != "xx" {
+		t.Error("Forget must retry an unchanged failed executable")
+	}
+	script(t, path, "printf 'codex-cli 0.172.1\\n' >&2")
+	if got := f.version(ctx, "codex", path, AllowNativeVersion); got != "0.172.1" {
+		t.Error("replacing a failed executable must allow the new version to be reported")
+	}
+
+	f.probe = func(ctx context.Context, path string) (string, error) {
+		ctx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+		defer cancel()
+		return runVersion(ctx, path)
+	}
+	started := filepath.Join(f.root, "started")
+	slow := script(t, filepath.Join(f.bin, "pi"), fmt.Sprintf(
+		"if [ ! -f '%s' ]; then printf x > '%s'; exec /bin/sleep 20; fi\nprintf '1.5.3\\n'", started, started))
+	if got := f.version(ctx, "pi", slow, AllowNativeVersion); got != "" {
+		t.Error("a timed out probe must leave the version unknown")
+	}
+	if _, err := os.Stat(started); err != nil {
+		t.Fatal("timeout fixture did not start before its deadline")
+	}
+	if got := f.version(ctx, "pi", slow, AllowNativeVersion); got != "1.5.3" {
+		t.Error("a deadline must allow a later probe of the same executable")
+	}
+}
+
+func TestProbeDeadlineClosesInheritedOutput(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	path := script(t, filepath.Join(f.bin, "pi"), "/bin/sleep 4 &\nexit 0")
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if got, err := runVersion(ctx, path); got != "" || !errors.Is(err, context.DeadlineExceeded) {
+		t.Error("a descendant holding the output stream must hit the probe deadline")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Error("waiting for inherited output exceeded the probe bound")
+	}
+}
+
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println("codex-cli 0.172.2")
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestVersionProbesExplicitNativeExecutable(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	current, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.ReadFile(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := put(t, filepath.Join(f.bin, "codex"), string(bin), 0o700)
+	if got := Version(context.Background(), "codex", path, MetadataOnly); got != "" {
+		t.Error("metadata-only policy must not execute the native fixture")
+	}
+	if got := Version(context.Background(), "codex", path, AllowNativeVersion); got != "0.172.2" {
+		t.Error("the explicit native version policy must accept the executable's version")
+	}
+}
