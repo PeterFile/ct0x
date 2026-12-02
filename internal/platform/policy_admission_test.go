@@ -142,9 +142,9 @@ func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 	const constraint = "约束：不要修改文件，只提交方案"
 	const replacement = "约束：保留原版配置作为对照"
 	for _, tc := range []struct {
-		name, instruction, retained string
-		noise                       int
-		replace, correct, write     bool
+		name, instruction, retained     string
+		noise                           int
+		replace, correct, direct, write bool
 	}{
 		{name: "recent constraint", retained: constraint},
 		{name: "constraint beyond recent history", retained: constraint, noise: 13},
@@ -152,6 +152,11 @@ func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 		{name: "superseded constraint", retained: replacement, replace: true, write: true},
 		{name: "constraint moved away", correct: true, write: true},
 		{name: "affirmative inherited goal", write: true},
+		{name: "direct request with durable constraint", retained: constraint, noise: 13, direct: true},
+		{name: "direct request with read-only constraint", retained: "约束：保持只读", direct: true},
+		{name: "direct request after constraint replacement", retained: replacement, replace: true, direct: true, write: true},
+		{name: "direct request after constraint moved away", correct: true, direct: true, write: true},
+		{name: "fresh direct write instruction", direct: true, write: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -164,7 +169,11 @@ func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 			}
 			goal := f.message(t, domain.MessageInput{Content: "目标：修改文件配置", Routing: domain.RoutePublic}, key("goal")).Message
 			if tc.retained != "" || tc.correct {
-				saved := f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: constraint, Routing: domain.RoutePublic}, key("constraint"))
+				content := tc.retained
+				if tc.replace || tc.correct {
+					content = constraint
+				}
+				saved := f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: content, Routing: domain.RoutePublic}, key("constraint"))
 				if tc.correct {
 					other := f.message(t, domain.MessageInput{Content: "新话题：独立方案", Routing: domain.RoutePublic}, key("other topic")).Message
 					if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: saved.Message.ID,
@@ -181,7 +190,9 @@ func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 				f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: noise, Routing: domain.RoutePublic}, key(noise))
 			}
 			instruction := tc.instruction
-			if instruction == "" {
+			if tc.direct {
+				instruction = "请修改文件配置。"
+			} else if instruction == "" {
 				instruction = "按刚才讨论的开始做。"
 			}
 			r := f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: instruction}, key("start from discussion"))
@@ -199,7 +210,7 @@ func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 			if work.WorkspaceWrite != tc.write || !slices.Equal(work.Mandate.GrantIDs, grants) {
 				t.Errorf("workspace_write = %t, grants = %v, want %t and %v", work.WorkspaceWrite, work.Mandate.GrantIDs, tc.write, grants)
 			}
-			if !strings.Contains(work.Mandate.Description, goal.Content) || !strings.Contains(work.Mandate.Description, tc.retained) ||
+			if (!tc.direct && !strings.Contains(work.Mandate.Description, goal.Content)) || !strings.Contains(work.Mandate.Description, tc.retained) ||
 				strings.Contains(work.Mandate.Description, constraint) != (tc.retained == constraint) {
 				t.Errorf("mandate description lost the current goal or constraint: %q", work.Mandate.Description)
 			}

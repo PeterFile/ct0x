@@ -29,7 +29,10 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		emit(events, domain.EventDecision, source.Scope, d.ID)
 		return &d, nil, tx.SaveDecision(d)
 	}
-	op := taskOperation(in)
+	op, err := taskOperation(tx, source.Scope, in, p.Tier != domain.ChatOnly)
+	if err != nil {
+		return nil, nil, err
+	}
 	preview, workers, err := assessPolicy(tx, source.Scope, p, op, recipients, explicit)
 	if err != nil {
 		return nil, nil, err
@@ -68,7 +71,7 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		}
 		return nil, &t, nil
 	}
-	question, options, err := authorizationOptions(tx, source.Scope, op, workers)
+	question, options, err := authorizationOptions(tx, source.Scope, op, workers, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -81,9 +84,10 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 	return &d, nil, tx.SaveDecision(d)
 }
 
-func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyOperation, workers []domain.Member) (string, []domain.DecisionOption, error) {
+func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyOperation, workers []domain.Member, permanentDirectory bool) (string, []domain.DecisionOption, error) {
 	question := "是否授权执行此请求？"
 	options := []domain.DecisionOption{}
+	dismiss := domain.DecisionOption{Label: "继续讨论", Effect: "dismiss"}
 	if op == domain.TextWork {
 		if len(workers) <= 1 {
 			options = append(options, domain.DecisionOption{Label: "授权本次", Effect: "authorize"},
@@ -99,6 +103,11 @@ func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyO
 		write := op == domain.WorkspaceWrite
 		action := "只读调查"
 		if write {
+			if err := checkThreadWorkspaceWrite(r, scope); errors.Is(err, domain.PreconditionFailed) {
+				return err.Error(), []domain.DecisionOption{dismiss}, nil
+			} else if err != nil {
+				return "", nil, err
+			}
 			action = "写入"
 		}
 		for _, worker := range workers[:min(len(workers), 6)] {
@@ -108,26 +117,35 @@ func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyO
 			}
 			for _, g := range grants {
 				target := " · " + worker.Name + " · " + g.Root
-				options = append(options,
-					domain.DecisionOption{Label: "授权本次" + action + target, Effect: "authorize", MemberID: worker.ID, GrantID: g.ID},
-					domain.DecisionOption{Label: "持续允许此话题的" + action + target, Effect: "authorize_permanent", MemberID: worker.ID, GrantID: g.ID})
+				options = append(options, domain.DecisionOption{Label: "授权本次" + action + target, Effect: "authorize", MemberID: worker.ID, GrantID: g.ID})
+				if permanentDirectory {
+					options = append(options, domain.DecisionOption{Label: "持续允许此话题的" + action + target, Effect: "authorize_permanent", MemberID: worker.ID, GrantID: g.ID})
+				}
 			}
 		}
 	}
-	return question, append(options, domain.DecisionOption{Label: "继续讨论", Effect: "dismiss"}), nil
+	return question, append(options, dismiss), nil
 }
 
-func taskOperation(in domain.TaskInput) domain.PolicyOperation {
+func taskOperation(r domain.Reader, scope domain.Scope, in domain.TaskInput, inferDirectory bool) (domain.PolicyOperation, error) {
 	if in.WorkspaceWrite {
-		return domain.WorkspaceWrite
+		return domain.WorkspaceWrite, nil
 	}
-	title := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(in.Title, "目标：")))
-	for _, prefix := range []string{"调查", "请调查", "请帮我调查", "帮我调查", "只读调查", "请只读调查", "please investigate "} {
-		if strings.HasPrefix(title, prefix) {
-			return domain.ReadOnlyInvestigation
+	switch coordination.InvestigationAccess(in.Title, in.Description+"\n"+in.Acceptance) {
+	case coordination.DirectoryInvestigation:
+		return domain.ReadOnlyInvestigation, nil
+	case coordination.UnscopedInvestigation:
+		if inferDirectory {
+			project, err := r.Project(scope.ProjectID)
+			if err != nil {
+				return "", err
+			}
+			if project.RootPath != "" {
+				return domain.ReadOnlyInvestigation, nil
+			}
 		}
 	}
-	return domain.TextWork
+	return domain.TextWork, nil
 }
 
 func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain.TaskInput, bool, error) {
@@ -136,79 +154,92 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 	known := !explicit
 	writeText := source.Content
 	var writeLimits []string
+	var objective domain.Message
+	var candidates []domain.Message
 	if explicit {
 		page, err := tx.History(source.Scope, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 12}})
 		if err != nil {
 			return in, false, err
 		}
-		var objective domain.Message
-		var candidates []domain.Message
 		for _, m := range page.Items {
 			if m.Sequence >= source.Sequence {
 				continue
 			}
 			text := strings.TrimSpace(m.Content)
 			goal, hasGoal := strings.CutPrefix(text, "目标：")
-			request := m.SourceKind == domain.SourceUser && coordination.Classify(text) == coordination.RequestWork
+			user := m.SourceKind == domain.SourceUser && m.SenderID == domain.LocalUser
+			request := user && coordination.Classify(text) == coordination.RequestWork
 			plan, hasPlan := strings.CutPrefix(text, "计划：")
-			isObjective := m.SourceKind == domain.SourceUser && hasGoal && strings.TrimSpace(goal) != "" || request ||
+			isObjective := user && hasGoal && strings.TrimSpace(goal) != "" || request ||
 				m.ID == source.ReplyToMessageID && hasPlan && strings.TrimSpace(plan) != ""
 			acceptance, hasAcceptance := strings.CutPrefix(text, "验收：")
 			if isObjective && objective.ID == "" {
 				objective = m
 			}
-			if isObjective || m.SourceKind == domain.SourceUser && hasAcceptance && strings.TrimSpace(acceptance) != "" {
+			if isObjective || user && hasAcceptance && strings.TrimSpace(acceptance) != "" {
 				candidates = append(candidates, m)
 			}
 		}
-		facts, err := tx.ThreadState(source.Scope, "")
-		if err != nil {
-			return in, false, err
-		}
-		var constraints []string
-		for _, fact := range facts {
-			if fact.Kind != domain.ThreadConstraint && (fact.Kind != domain.ThreadGoal || objective.ID != "") {
-				continue
-			}
-			m, err := tx.Message(source.Scope, fact.SourceMessageID)
-			if errors.Is(err, domain.NotFound) {
-				continue
-			}
-			if err != nil {
-				return in, false, err
-			}
-			if m.SourceKind != domain.SourceUser || m.SenderID != domain.LocalUser || m.Sequence >= source.Sequence {
-				continue
-			}
-			if fact.Kind == domain.ThreadConstraint {
-				constraints = append(constraints, fact.Content)
-			} else if goal, ok := strings.CutPrefix(strings.TrimSpace(fact.Content), "目标："); ok && strings.TrimSpace(goal) != "" {
-				objective = m
-				candidates = append(candidates, m)
+	}
+	goal, constraints, err := effectiveThreadWork(tx, source.Scope, explicit && objective.ID == "")
+	if err != nil {
+		return in, false, err
+	}
+	if goal.ID != "" && goal.Sequence < source.Sequence {
+		objective = goal
+		candidates = append(candidates, goal)
+	}
+	if objective.ID != "" {
+		in.Title = coordination.Title(objective.Content)
+		writeText += "\n" + objective.Content
+		slices.Reverse(candidates)
+		for _, m := range candidates {
+			in.Description += "\n" + m.Content
+			if _, acceptance, ok := strings.Cut(m.Content, "验收："); ok && strings.TrimSpace(acceptance) != "" && m.SourceKind == domain.SourceUser && m.SenderID == domain.LocalUser {
+				in.Acceptance = acceptance
+				writeLimits = append(writeLimits, "验收："+acceptance)
 			}
 		}
-		if objective.ID != "" {
-			in.Title = coordination.Title(objective.Content)
-			writeText += "\n" + objective.Content
-			slices.Reverse(candidates)
-			for _, m := range candidates {
-				in.Description += "\n" + m.Content
-				if _, acceptance, ok := strings.Cut(m.Content, "验收："); ok && strings.TrimSpace(acceptance) != "" && m.SourceKind == domain.SourceUser {
-					in.Acceptance = acceptance
-					writeLimits = append(writeLimits, "验收："+acceptance)
-				}
-			}
-			for _, constraint := range constraints {
-				in.Description += "\n" + constraint
-			}
-			writeLimits = append(writeLimits, constraints...)
-			known = true
-		}
+		known = true
+	}
+	if len(constraints) > 0 {
+		in.Description += "\n" + strings.Join(constraints, "\n")
+		writeLimits = append(writeLimits, constraints...)
 	}
 	if coordination.WorkspaceWriteRequested(writeText, writeLimits...) {
 		in.Kind, in.WorkspaceWrite = domain.CodingTask, true
 	}
 	return in, known, nil
+}
+
+func effectiveThreadWork(r domain.Reader, scope domain.Scope, includeGoal bool) (domain.Message, []string, error) {
+	var goal domain.Message
+	var constraints []string
+	facts, err := r.ThreadState(scope, "")
+	if err != nil {
+		return goal, nil, err
+	}
+	for _, fact := range facts {
+		if fact.Kind != domain.ThreadConstraint && (!includeGoal || fact.Kind != domain.ThreadGoal) {
+			continue
+		}
+		source, err := r.Message(scope, fact.SourceMessageID)
+		if errors.Is(err, domain.NotFound) {
+			continue
+		}
+		if err != nil {
+			return goal, nil, err
+		}
+		if source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser {
+			continue
+		}
+		if fact.Kind == domain.ThreadConstraint {
+			constraints = append(constraints, fact.Content)
+		} else if text, ok := strings.CutPrefix(strings.TrimSpace(fact.Content), "目标："); ok && strings.TrimSpace(text) != "" {
+			goal = source
+		}
+	}
+	return goal, constraints, nil
 }
 
 func availableWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipients []domain.ID) ([]domain.Member, error) {

@@ -110,9 +110,13 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 			return m, a, domain.Forbidden
 		}
 	}
-	writeAllowed := auth.kind != domain.PolicyAuthority || policyWriteAllowed(p, member, auth.grants)
-	if task.WorkspaceWrite && (!writeAllowed || member == "") {
-		return m, a, domain.Forbidden
+	if task.WorkspaceWrite {
+		if member == "" || (auth.kind == domain.PolicyAuthority && !policyWriteAllowed(p, member, auth.grants)) {
+			return m, a, domain.Forbidden
+		}
+		if err := checkThreadWorkspaceWrite(tx, scope); err != nil {
+			return m, a, err
+		}
 	}
 	if member != "" && (task.WorkspaceWrite || len(auth.grants) > 0 || (auth.grants == nil && p.Tier != domain.ChatOnly)) {
 		hasWrite := false

@@ -72,8 +72,17 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 }
 
 func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
-	for _, mode := range []string{"member tool", "provider receipt", "discussion relay"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, tc := range []struct{ mode, hold string }{
+		{"member tool", "先不要执行。我们先讨论只有表头的现象。"},
+		{"provider receipt", "先不要执行。我们先讨论只有表头的现象。"},
+		{"discussion relay", "先不要执行。我们先讨论只有表头的现象。"},
+		{"member tool", "只讨论导出只有表头，先不要执行。"},
+		{"provider receipt", "只讨论导出只有表头。"},
+		{"discussion relay", "只讨论导出只有表头，先不要执行。"},
+		{"provider receipt", "请核对只有表头的描述，只引用群消息。"},
+	} {
+		t.Run(tc.mode+"/"+tc.hold, func(t *testing.T) {
+			mode, hold := tc.mode, tc.hold
 			f := newFixture(t)
 			reporter, worker := f.member(t, "讨论成员", domain.Permanent), f.member(t, "调查负责人", domain.Permanent)
 			responder := reporter
@@ -122,7 +131,6 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				result <- err
 				return receipt, err
 			}
-			const hold = "先不要执行。我们先讨论只有表头的现象。"
 			held := f.message(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: hold, Routing: domain.RouteDirect,
 				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("direct hold"))
 			if held.Task != nil || held.Decision != nil || len(held.Deliveries) != 1 || held.Deliveries[0].RecipientMemberID != reporter.ID {
@@ -159,6 +167,10 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 			tasks, err := f.s.Tasks(f.ctx, topic.Scope, domain.PageQuery{})
 			if err != nil || len(tasks.Items) != 0 {
 				t.Errorf("reply to a hold admitted %d investigations: %v", len(tasks.Items), err)
+			}
+			runs, err := f.s.AgentRuns(f.ctx, topic.Scope, worker.ID, domain.PageQuery{})
+			if err != nil || len(runs.Items) != 0 {
+				t.Errorf("reply to a hold launched %d investigation runs: %v", len(runs.Items), err)
 			}
 		})
 	}

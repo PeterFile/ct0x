@@ -475,9 +475,13 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 		d.Kind, d.TaskID, d.TaskRevision = domain.AuthorizationDecision, draft.ID, draft.Revision
 		d.Question.Action, d.Question.RequestedTask = domain.AuthorizeWork, &draft.TaskInput
 		d.Question.Options = []domain.DecisionOption{{Label: "授权本次", Effect: "authorize", MemberID: a.member.ID}, {Label: "继续讨论", Effect: "dismiss"}}
-		if draft.WorkspaceWrite {
-			d.Question.PolicyOperation = domain.WorkspaceWrite
-			d.Question.Text, d.Question.Options, err = authorizationOptions(tx, d.Scope, domain.WorkspaceWrite, []domain.Member{a.member})
+		op, err := taskOperation(tx, d.Scope, draft.TaskInput, false)
+		if err != nil {
+			return d, err
+		}
+		if op != domain.TextWork {
+			d.Question.PolicyOperation = op
+			d.Question.Text, d.Question.Options, err = authorizationOptions(tx, d.Scope, op, []domain.Member{a.member}, op == domain.WorkspaceWrite)
 			if err != nil {
 				return d, err
 			}

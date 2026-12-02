@@ -15,6 +15,7 @@ const (
 	BeginWork
 	AddConstraint
 	HoldWork
+	DiscussOnly
 )
 
 var issuePattern = regexp.MustCompile(`(?i)\b[A-Z][A-Z0-9]{1,20}-[0-9]+\b|#[0-9]+`)
@@ -86,12 +87,13 @@ var (
 			`(?:(?:按(?:照)?|照)(?:刚才|之前|上面|讨论|这|那|约定|方案|计划|已定|\x{fffc})[^，,：:\n]{0,28}?(?:开始做|开始执行|执行|落实|办|做)|交给你们?(?:来)?做|开始做|开始执行|开工|动手)吧?(?:[[:space:]，,：:.]|$)`)
 	holdDirective = regexp.MustCompile(
 		`^(?:请)?(?:(?:这个方案|这项工作|目前|现在|先|暂时|还) *)*(?:(?:不要|别|不用|不必|不许|不允许|暂不|先不)(?:再)?(?:开始|开工|执行|做|动手|开展)|(?:暂缓|暂停)(?:开始|开工|执行|动手|开展))`)
+	discussOnlyDirective = regexp.MustCompile(`^(?:(?:请|我们|这次|本次|本轮|现在|暂时|先) *)*(?:只|仅|先)讨论`)
 )
 
 func Classify(text string) Intent {
 	text = strings.TrimSpace(text)
-	if strings.HasPrefix(text, "只讨论") || strings.HasPrefix(text, "先讨论") {
-		return Discuss
+	if discussOnlyDirective.MatchString(text) {
+		return DiscussOnly
 	}
 	for _, prefix := range []string{"补充约束", "新增约束", "补充要求", "修改约束", "约束：", "要求变更"} {
 		if strings.HasPrefix(text, prefix) {
@@ -104,8 +106,12 @@ func Classify(text string) Intent {
 		if strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?") {
 			continue
 		}
-		for _, clause := range strings.FieldsFunc(statement, func(r rune) bool { return r == '，' || r == ',' }) {
-			if holdDirective.MatchString(strings.TrimSpace(clause)) {
+		for _, clause := range strings.FieldsFunc(statement, func(r rune) bool { return r == '，' || r == ',' || r == '\n' }) {
+			clause = strings.TrimSpace(clause)
+			if discussOnlyDirective.MatchString(clause) {
+				return DiscussOnly
+			}
+			if holdDirective.MatchString(clause) {
 				return HoldWork
 			}
 		}
@@ -120,12 +126,50 @@ func Classify(text string) Intent {
 
 func workRequest(statement string) bool {
 	statement = strings.ToLower(statement)
-	for _, prefix := range []string{"请帮我", "帮我", "请执行", "请完成", "请调查", "请实现", "请修复", "请修改", "请写", "请整理", "请分析", "please implement ", "please write ", "please investigate ", "please fix "} {
+	for _, prefix := range []string{"请帮我", "帮我", "请执行", "请完成", "请调查", "请只读调查", "请实现", "请修复", "请修改", "请写", "请整理", "请分析", "please implement ", "please write ", "please investigate ", "please fix "} {
 		if strings.HasPrefix(statement, prefix) {
 			return true
 		}
 	}
 	return false
+}
+
+type InvestigationScope int
+
+const (
+	NoDirectoryInvestigation InvestigationScope = iota
+	UnscopedInvestigation
+	DirectoryInvestigation
+)
+
+var (
+	investigationDirective = regexp.MustCompile(`(?i)^(?:(?:目标|计划)[：:] *)?(?:(?:请(?:帮我)?|帮我)?(?:只读)?调查|(?:请)?只读(?:检查|分析|核查)|please investigate\b|read[ -]only investigation\b)`)
+	workspaceSubject       = regexp.MustCompile(`(?i)目录|工作区|仓库|本地文件|配置文件|\b(?:directory|workspace|repository|filesystem)\b`)
+	chatSubject            = regexp.MustCompile(`(?i)本群|群聊|群消息|聊天记录|对话记录|\b(?:chat|messages)\b`)
+	chatEvidenceOnly       = regexp.MustCompile(`(?i)(?:只|仅(?:限)?) *(?:引用|使用|参考|查看|读取|基于|依据|根据|看|用)? *(?:上述|上面(?:的)?|已有)? *(?:本群|群聊|群消息|聊天(?:记录|历史|内容|消息)|对话(?:记录|历史|内容|消息))|\bonly (?:the )?(?:chat|messages)\b`)
+)
+
+func BlocksInvestigation(text string) bool {
+	intent := Classify(text)
+	return intent == HoldWork || intent == DiscussOnly || chatEvidenceOnly.MatchString(unquoted(text))
+}
+
+func InvestigationAccess(title, details string) InvestigationScope {
+	title = strings.TrimSpace(unquoted(title))
+	if !investigationDirective.MatchString(title) {
+		return NoDirectoryInvestigation
+	}
+	text := title + "\n" + unquoted(details)
+	if chatEvidenceOnly.MatchString(text) {
+		return NoDirectoryInvestigation
+	}
+	if workspaceSubject.MatchString(text) {
+		return DirectoryInvestigation
+	}
+	if chatSubject.MatchString(title) {
+		return NoDirectoryInvestigation
+	}
+	return UnscopedInvestigation
 }
 
 func unquoted(text string) string {

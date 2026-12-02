@@ -114,7 +114,7 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 	if err != nil {
 		return nil, err
 	}
-	if trigger.SourceKind == domain.SourceUser && trigger.SenderID == domain.LocalUser && coordination.Classify(trigger.Content) == coordination.HoldWork {
+	if trigger.SourceKind == domain.SourceUser && trigger.SenderID == domain.LocalUser && coordination.BlocksInvestigation(trigger.Content) {
 		return nil, nil
 	}
 	worker, err := tx.Member(source.Scope, rule.MemberID)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
@@ -38,6 +39,17 @@ func policyWriteAllowed(p domain.Policy, member domain.ID, grants []domain.ID) b
 		return matchesTopicGrant(p.TopicWrite, member, grants)
 	}
 	return p.Enabled && p.Tier == domain.AuthorizedWrite && p.AllowWorkspaceChanges
+}
+
+func checkThreadWorkspaceWrite(r domain.Reader, scope domain.Scope) error {
+	_, constraints, err := effectiveThreadWork(r, scope, false)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(constraints, coordination.WorkspaceWriteProhibited) {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "当前话题约束不允许修改工作区"}
+	}
+	return nil
 }
 
 func matchesTopicGrant(rule *domain.TopicGrantAuthorization, member domain.ID, grants []domain.ID) bool {
@@ -154,6 +166,11 @@ func policyGrants(r domain.Reader, scope domain.Scope, p domain.Policy, op domai
 	write := op == domain.WorkspaceWrite
 	allowed := readPreparationAllowed(p)
 	if write {
+		if err := checkThreadWorkspaceWrite(r, scope); errors.Is(err, domain.PreconditionFailed) {
+			return nil, err.Error(), nil
+		} else if err != nil {
+			return nil, "", err
+		}
 		allowed = policyWriteAllowed(p, member, nil)
 	}
 	if rule := topicGrantRule(p, op); rule != nil {
@@ -253,6 +270,11 @@ func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m do
 	}
 	if m.Scope != scope {
 		return nil
+	}
+	if workspaceWrite {
+		if err := checkThreadWorkspaceWrite(r, scope); err != nil {
+			return err
+		}
 	}
 	source, err := authoritySourceCurrent(r, scope, m.OriginMessageID)
 	if err != nil || m.AuthorityKind != domain.PolicyAuthority || source.SourceKind != domain.SourceUser {
