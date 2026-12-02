@@ -182,6 +182,8 @@ type WorkDelegation struct {
 	NoticeMessageID     ID            `json:"notice_message_id,omitempty"`
 	Status              string        `json:"status"`
 	CreatedAt           time.Time     `json:"created_at"`
+	DeliveryID          ID            `json:"-"`
+	MaxDelegations      int           `json:"-"`
 }
 
 type ToolHandbackInput struct {
@@ -195,18 +197,21 @@ type ToolHandbackInput struct {
 type WorkReport struct {
 	ID ID `json:"id"`
 	Scope
-	TaskID          ID            `json:"task_id"`
-	TaskRevision    int64         `json:"task_revision"`
-	DelegationID    ID            `json:"delegation_id,omitempty"`
-	AssignmentID    ID            `json:"assignment_id"`
-	MandateID       ID            `json:"mandate_id"`
-	MemberID        ID            `json:"member_id"`
-	AuthorTurnID    ID            `json:"author_turn_id"`
-	AuthorAttemptID ID            `json:"author_attempt_id"`
-	Report          string        `json:"report"`
-	Artifacts       []ArtifactRef `json:"artifacts,omitempty"`
-	NoticeMessageID ID            `json:"notice_message_id,omitempty"`
-	CreatedAt       time.Time     `json:"created_at"`
+	TaskID              ID            `json:"task_id"`
+	TaskRevision        int64         `json:"task_revision"`
+	DelegationID        ID            `json:"delegation_id,omitempty"`
+	AssignmentID        ID            `json:"assignment_id"`
+	MandateID           ID            `json:"mandate_id"`
+	MemberID            ID            `json:"member_id"`
+	AuthorTurnID        ID            `json:"author_turn_id"`
+	AuthorAttemptID     ID            `json:"author_attempt_id"`
+	Report              string        `json:"report"`
+	Artifacts           []ArtifactRef `json:"artifacts,omitempty"`
+	NoticeMessageID     ID            `json:"notice_message_id,omitempty"`
+	CreatedAt           time.Time     `json:"created_at"`
+	DeliveryID          ID            `json:"-"`
+	CoordinatorMemberID ID            `json:"-"`
+	AuthorityGeneration int64         `json:"-"`
 }
 
 type ToolSubmitInput struct {
