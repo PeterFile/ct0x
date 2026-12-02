@@ -645,9 +645,15 @@ type ProviderTrust = "trusted_local" | "provider_sandbox";
 
 interface ProviderRunEvidence {
   selection: { id: string; path: string; version: string; transport: string };
+  pi_model?: PiModel;
   outcome?: ProviderModelOutcome;
   trust?: ProviderTrust;
   observed_at: Timestamp;
+}
+
+export interface PiModel {
+  provider: string;
+  model: string;
 }
 
 export interface ProviderStatus {
@@ -656,6 +662,7 @@ export interface ProviderStatus {
   path?: string;
   version?: string;
   transport?: string;
+  pi_model?: PiModel;
   install: "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
@@ -887,6 +894,7 @@ export type REST = {
   "GET /api/v1/providers/candidates": Response<ProviderInstallations[]>;
   "POST /api/v1/providers/reprobe": Command<null, ProviderStatus[]>;
   "POST /api/v1/providers/{provider}/selection": Command<ProviderBinary, ProviderBinary>;
+  "POST /api/v1/providers/pi/connection": Command<PiModel | Record<string, never>, PiModel>;
   "GET /api/v1/skills": Query<PageQuery & Partial<Scope> & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills/{skill}": Query<Partial<Scope>, SkillSnapshot>;
   "POST /api/v1/skills": Command<SkillInput, SkillSnapshot>;

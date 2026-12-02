@@ -23,6 +23,7 @@ type Provider struct {
 	bindings                      map[executableKey]*executableBinding
 	observed                      map[string]*executableBinding
 	choices                       map[string]domain.ProviderBinary
+	piModel                       domain.PiModel
 	runMu                         sync.Mutex
 	codexRuns                     map[domain.ID]*codexRun
 	piRuns                        map[domain.ID]*piRun
@@ -97,7 +98,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			r.Reason = executableChanged.Message
 			return r, *executableChanged
 		}
-		if req.MCPToken != "" && !binding.accountReady {
+		if (req.MCPToken != "" || binding.piModel != (domain.PiModel{})) && !binding.accountReady {
 			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
 			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
 		}
@@ -134,6 +135,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			r.Provider = &domain.ProviderRunEvidence{ObservedAt: time.Now().UTC()}
 		}
 		r.Provider.Selection = selection
+		r.Provider.PiModel = binding.piModel
 		if r.Provider.Trust == "" {
 			r.Provider.Trust = domain.TrustedLocal
 		}

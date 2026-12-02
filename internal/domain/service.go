@@ -183,6 +183,7 @@ type Service interface {
 	ReprobeProviders(context.Context) ([]ProviderStatus, error)
 	ProviderInstallations(context.Context) ([]ProviderInstallations, error)
 	SelectProviderBinary(context.Context, string, ProviderBinary, Mutation) (ProviderBinary, error)
+	SelectPiModel(context.Context, PiModel, Mutation) (PiModel, error)
 	UnknownAttempts(context.Context, Scope, PageQuery) (Page[UnknownAttempt], error)
 	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
 	AgentRun(context.Context, ID) (AgentRun, error)

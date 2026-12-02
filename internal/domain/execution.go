@@ -2,7 +2,9 @@ package domain
 
 import (
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode"
 )
 
 type RunState string
@@ -220,6 +222,7 @@ func (s ProviderSelection) Bound() bool {
 
 type ProviderRunEvidence struct {
 	Selection  ProviderSelection `json:"selection"`
+	PiModel    PiModel           `json:"pi_model,omitzero"`
 	Outcome    ModelOutcome      `json:"outcome,omitempty"`
 	Trust      TrustLevel        `json:"trust,omitempty"`
 	ObservedAt time.Time         `json:"observed_at"`
@@ -236,6 +239,7 @@ type ProviderStatus struct {
 	Path                 string                        `json:"path,omitempty"`
 	Version              string                        `json:"version,omitempty"`
 	Transport            string                        `json:"transport,omitempty"`
+	PiModel              PiModel                       `json:"pi_model,omitzero"`
 	Install              InstallState                  `json:"install"`
 	Account              AccountState                  `json:"account"`
 	Connectivity         ConnectivityState             `json:"connectivity"`
@@ -250,6 +254,21 @@ type ProviderStatus struct {
 
 func (s ProviderStatus) Selection() ProviderSelection {
 	return ProviderSelection{ID: s.ID, Path: s.Path, Version: s.Version, Transport: s.Transport}
+}
+
+type PiModel struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+func (m PiModel) Valid() bool {
+	for _, value := range []string{m.Provider, m.Model} {
+		if value == "" || value == "unknown" || len(value) > 256 || strings.HasPrefix(value, "-") ||
+			strings.TrimSpace(value) != value || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return false
+		}
+	}
+	return true
 }
 
 type ProviderBinary struct {

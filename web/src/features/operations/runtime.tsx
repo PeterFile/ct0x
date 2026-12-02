@@ -4,8 +4,8 @@ import type {
   ReconcileResult, Scope, Session, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  channelPath, Check, Data, Facts, failure, Form, id, PickList, projectPath, query, scopedQuery,
-  Submit, usePage, useRead, type PanelContext, type Write,
+  channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, scopedQuery,
+  Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
 
@@ -48,12 +48,34 @@ export function Providers({ context, write }: ViewProps) {
               ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
               ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
             ]} /> : <p>等待运行器检测结果。</p>}
+            {status?.id === "pi" && (status.pi_model || (status.install === "installed" && status.account !== "logged_in")) &&
+              <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
             {candidateGroups && <ProviderSelector key={JSON.stringify(group.choice)} group={group} write={write} />}
           </>}
         </article>;
       }) : <p>没有运行器检测记录。</p>}
     </Data>
   </>;
+}
+
+function PiConnection({ status, write }: { status: ProviderStatus; write: Write }) {
+  const path = "/api/v1/providers/pi/connection";
+  const choice = status.pi_model;
+  const disabled = write.busy || status.install !== "installed";
+  return <Form onSubmit={data => {
+    const provider = value(data, "provider"), model = value(data, "model");
+    if (disabled || !provider || !model) return;
+    return write.send(path, "POST", { provider, model }, "已保存 Pi 模型选择。请查看账户状态。");
+  }}>
+    <p className="muted">填写 Pi 中已有凭据的厂商和模型 ID。</p>
+    <Field label="Pi 厂商" name="provider" initial={choice?.provider} required disabled={disabled} />
+    <Field label="Pi 模型 ID" name="model" initial={choice?.model} required disabled={disabled} />
+    <div className="ops-actions">
+      <Submit label="检测并连接 Pi" busy={disabled} />
+      {choice && <button type="button" disabled={write.busy} onClick={() =>
+        void write.send(path, "POST", {}, "已恢复 Pi 自动选择。")}>恢复自动选择</button>}
+    </div>
+  </Form>;
 }
 
 function ProviderSelector({ group, write }: { group: ProviderInstallations; write: Write }) {

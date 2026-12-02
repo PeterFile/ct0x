@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import type { ProviderBinary, ProviderInstallations, ProviderStatus } from "../../api/types";
+import type { PiModel, ProviderBinary, ProviderInstallations, ProviderStatus } from "../../api/types";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
@@ -119,4 +119,34 @@ it("显示已失效的版本并允许恢复启动参数", async () => {
   expect(request).toHaveBeenCalledWith("/api/v1/providers/pi/selection", {
     method: "POST", body: { path: "" },
   });
+});
+
+it("手动连接 Pi 使用厂商和模型 ID，并显示服务端账户状态", async () => {
+  let status: ProviderStatus = { ...codex, name: "Pi", id: "pi", account: "unknown", path: "/local/pi", version: "1.5.2", transport: "rpc" };
+  const choice: PiModel = { provider: "offline-vendor", model: "family/offline-one" };
+  const path = "/api/v1/providers/pi/connection";
+  const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
+    if (target === "/api/v1/providers") return [status];
+    if (target === "/api/v1/providers/candidates") return [];
+    if (target === path) {
+      const selection = options?.body as Partial<PiModel>;
+      status = selection.provider && selection.model ?
+        { ...status, account: "logged_in", pi_model: selection as PiModel } :
+        { ...status, account: "unknown", pi_model: undefined };
+      return options?.body;
+    }
+    throw new Error(target);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.change(await screen.findByLabelText("Pi 厂商"), { target: { value: choice.provider } });
+  fireEvent.change(screen.getByLabelText("Pi 模型 ID"), { target: { value: choice.model } });
+  fireEvent.click(screen.getByRole("button", { name: "检测并连接 Pi" }));
+  expect(await screen.findByText("已登录")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path, { method: "POST", body: choice });
+  expect(screen.getByText("未检测")).toBeVisible();
+  expect(screen.getByLabelText("Pi 模型 ID")).toHaveValue(choice.model);
+  fireEvent.click(screen.getByRole("button", { name: "恢复自动选择" }));
+  expect(await screen.findByText("未知")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path, { method: "POST", body: {} });
+  expect(screen.getByLabelText("Pi 模型 ID")).toHaveValue("");
 });

@@ -33,6 +33,13 @@ type piRun struct {
 
 func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
+	var model domain.PiModel
+	if binding != nil {
+		model = binding.piModel
+		if req.Model != "" && req.Model != model.Model && req.Model != model.Provider+"/"+model.Model {
+			model.Model = ""
+		}
+	}
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
 	reusable := !compact && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
@@ -129,7 +136,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 		}
 	}
 	if !warm {
-		uncertain, startErr := p.startPi(ctx, run, req, event, reusable)
+		uncertain, startErr := p.startPi(ctx, run, req, model, event, reusable)
 		if startErr != nil {
 			if uncertain {
 				r.State = domain.RunUnknown
@@ -138,11 +145,11 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 		}
 		r.Process = run.identity
 	}
-	err = runPi(run.wire, req, &r, event, compact)
+	err = runPi(run.wire, req, model, &r, event, compact)
 	return r, err
 }
 
-func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, event func(domain.ProviderEvent) error, reusable bool) (bool, error) {
+func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, model domain.PiModel, event func(domain.ProviderEvent) error, reusable bool) (bool, error) {
 	var err error
 	run.dir, err = os.MkdirTemp(p.runtimeDir, "pi-")
 	if err != nil {
@@ -159,7 +166,7 @@ func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunReques
 			return false, err
 		}
 	}
-	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, binding)
+	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, model, binding)
 	run.cleanupHome = cleanup
 	if err != nil {
 		return false, err

@@ -17,6 +17,7 @@ type executableKey struct {
 
 type executableBinding struct {
 	selection    domain.ProviderSelection
+	piModel      domain.PiModel
 	files        []executableFile
 	fromMetadata bool
 	accountReady bool
@@ -124,7 +125,7 @@ func (p *Provider) rememberExecutable(binding *executableBinding) {
 		p.bindings = make(map[executableKey]*executableBinding)
 	}
 	key := executableKey{binding.selection.ID, binding.selection.Path}
-	if prior := p.bindings[key]; prior != nil && prior.selection == binding.selection && prior.accountReady == binding.accountReady &&
+	if prior := p.bindings[key]; prior != nil && prior.selection == binding.selection && prior.piModel == binding.piModel && prior.accountReady == binding.accountReady &&
 		slices.Equal(prior.files, binding.files) {
 		binding = prior
 	}

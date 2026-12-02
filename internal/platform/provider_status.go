@@ -47,6 +47,11 @@ type providerInstaller interface {
 	ProbeProvider(context.Context, string) (domain.ProviderStatus, error)
 }
 
+type piModelSelector interface {
+	providerInstaller
+	UsePiModel(domain.PiModel)
+}
+
 func (s *Service) ProviderInstallations(ctx context.Context) ([]domain.ProviderInstallations, error) {
 	if adapter, ok := s.provider.(providerInstaller); ok {
 		return adapter.ProviderInstallations(ctx)
@@ -79,6 +84,13 @@ func (s *Service) SelectProviderBinary(ctx context.Context, id string, choice do
 		if err := tx.SaveProviderChoice(id, choice); err != nil {
 			return domain.ProviderBinary{}, err
 		}
+		if id == "pi" {
+			prior, err := tx.ProviderObservation(id)
+			if err != nil && !errors.Is(err, domain.NotFound) {
+				return domain.ProviderBinary{}, err
+			}
+			unchecked.PiModel = prior.PiModel
+		}
 		if err := tx.SaveProviderObservation(unchecked); err != nil {
 			return domain.ProviderBinary{}, err
 		}
@@ -109,12 +121,59 @@ func (s *Service) SelectProviderBinary(ctx context.Context, id string, choice do
 		}
 	}
 
+	s.probeProviderSelection(ctx, id)
+	return out, nil
+}
+
+func (s *Service) SelectPiModel(ctx context.Context, choice domain.PiModel, m domain.Mutation) (domain.PiModel, error) {
+	adapter, ok := s.provider.(piModelSelector)
+	if !ok {
+		return domain.PiModel{}, domain.Unavailable
+	}
+	if choice != (domain.PiModel{}) && !choice.Valid() {
+		return domain.PiModel{}, domain.Problem{Code: domain.Invalid, Message: "请同时填写有效的 Pi 厂商和模型 ID"}
+	}
+	s.reprobeMu.Lock()
+	defer s.reprobeMu.Unlock()
+	prior := s.providerStatus("pi")
+	unchecked := domain.ProviderStatus{ID: "pi", Name: "Pi", Path: prior.Path, Version: prior.Version, Install: prior.Install,
+		PiModel: choice, Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked, Trust: domain.TrustedLocal,
+		Evidence: "Pi 模型选择已保存，尚未完成检测"}
+	if unchecked.Install == "" {
+		unchecked.Install = domain.InstallMissing
+	}
+	changed := false
+	out, err := mutate(ctx, s, "select_pi_model", domain.LocalUser, "pi", m, func(tx domain.Transaction, events *[]domain.Event) (domain.PiModel, error) {
+		if err := tx.SaveProviderObservation(unchecked); err != nil {
+			return domain.PiModel{}, err
+		}
+		s.probeMu.Lock()
+		changed = true
+		emit(events, domain.EventProvider, domain.Scope{}, "pi")
+		return choice, nil
+	})
+	if changed {
+		if err == nil {
+			adapter.UsePiModel(out)
+			s.setProviderStatusLocked(unchecked)
+		}
+		s.probeMu.Unlock()
+	}
+	if err != nil {
+		return out, err
+	}
+	if changed || (prior.ID == "pi" && prior.CheckedAt.IsZero() && prior.PiModel == out) {
+		s.probeProviderSelection(ctx, "pi")
+	}
+	return out, nil
+}
+
+func (s *Service) probeProviderSelection(ctx context.Context, id string) {
 	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	defer cancel()
 	if _, err := s.reprobeProviders(probeCtx, id); err != nil {
 		slog.Warn("已保存提供方选择，重新检测未完成", "provider", id, "error", err)
 	}
-	return out, nil
 }
 
 func (s *Service) setProviderStatusLocked(status domain.ProviderStatus) {
@@ -128,11 +187,25 @@ func (s *Service) setProviderStatusLocked(status domain.ProviderStatus) {
 func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.ProviderStatus, error) {
 	adapter, selectable := s.provider.(providerInstaller)
 	if selectable && id == "" {
-		choices, err := view(ctx, s, domain.Reader.ProviderChoices)
+		connector, supportsPiModel := adapter.(piModelSelector)
+		var model domain.PiModel
+		choices, err := view(ctx, s, func(r domain.Reader) (map[string]domain.ProviderBinary, error) {
+			if supportsPiModel {
+				prior, err := r.ProviderObservation("pi")
+				if err != nil && !errors.Is(err, domain.NotFound) {
+					return nil, err
+				}
+				model = prior.PiModel
+			}
+			return r.ProviderChoices()
+		})
 		if err != nil {
 			return nil, err
 		}
 		adapter.UseProviderChoices(choices)
+		if supportsPiModel {
+			connector.UsePiModel(model)
+		}
 	}
 	var statuses []domain.ProviderStatus
 	var err error
@@ -164,7 +237,9 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 			}
 			prior, err := tx.ProviderSnapshot(key)
 			if err == nil {
-				status.Connectivity, status.ConnectivityEvidence = prior.Connectivity, prior.ConnectivityEvidence
+				if prior.PiModel == status.PiModel {
+					status.Connectivity, status.ConnectivityEvidence = prior.Connectivity, prior.ConnectivityEvidence
+				}
 				status.Trust, status.TrustObservedAt = prior.Trust, prior.TrustObservedAt
 				status.Capabilities = mergeCapabilities(status.Capabilities, prior.Capabilities)
 				status.Capabilities.Sandbox = prior.TrustObservedAt != nil && prior.Trust == domain.ProviderSandbox
@@ -255,7 +330,8 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 	case domain.ModelRateLimited:
 		connectivity = domain.ConnectivityLimited
 	}
-	if connectivity != "" && (status.ConnectivityEvidence == nil || at.After(status.ConnectivityEvidence.ObservedAt)) {
+	if connectivity != "" && status.PiModel == evidence.PiModel &&
+		(status.ConnectivityEvidence == nil || at.After(status.ConnectivityEvidence.ObservedAt)) {
 		status.Connectivity = connectivity
 		status.ConnectivityEvidence = &domain.ProviderConnectivityEvidence{Outcome: evidence.Outcome, ObservedAt: at}
 	}

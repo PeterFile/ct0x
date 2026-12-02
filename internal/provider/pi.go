@@ -21,6 +21,25 @@ var piExtension []byte
 
 var piRejected = errors.New("Pi 已拒绝执行请求")
 
+func (p *Provider) UsePiModel(model domain.PiModel) {
+	p.bindingMu.Lock()
+	defer p.bindingMu.Unlock()
+	if p.piModel == model {
+		return
+	}
+	p.piModel = model
+	if p.observed == nil {
+		p.observed = make(map[string]*executableBinding)
+	}
+	p.observed["pi"] = nil
+}
+
+func (p *Provider) piModelChoice() domain.PiModel {
+	p.bindingMu.Lock()
+	defer p.bindingMu.Unlock()
+	return p.piModel
+}
+
 func hostDir(env string, parts ...string) string {
 	if dir := os.Getenv(env); dir != "" {
 		if abs, err := filepath.Abs(dir); err == nil {
@@ -50,7 +69,7 @@ func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
 	return protected, nil
 }
 
-func (p *Provider) piCommand(path, dir string, req domain.RunRequest, binding string) (*exec.Cmd, func(), error) {
+func (p *Provider) piCommand(path, dir string, req domain.RunRequest, model domain.PiModel, binding string) (*exec.Cmd, func(), error) {
 	source := hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
 	home, authTarget, cleanup, err := preparePiHome(dir, source)
 	if err != nil {
@@ -118,7 +137,9 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, binding st
 		}
 		args = append(args, "--system-prompt", system)
 	}
-	if req.Model != "" {
+	if model.Model != "" {
+		args = append(args, "--provider", model.Provider, "--model", model.Model)
+	} else if req.Model != "" {
 		args = append(args, "--model", req.Model)
 	}
 	if req.ThinkingLevel != "" {
@@ -178,7 +199,7 @@ func piResponse(w *wire, command string, params map[string]any) (json.RawMessage
 	}
 }
 
-func runPi(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
+func runPi(w *wire, req domain.RunRequest, model domain.PiModel, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
 	data, err := piResponse(w, "get_state", map[string]any{})
 	if err != nil {
 		return err
@@ -186,12 +207,16 @@ func runPi(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event fun
 	var state struct {
 		SessionID, SessionFile    string
 		IsStreaming, IsCompacting bool
-		Model                     *struct{ ID, Provider string }
+		Model                     *piProbeModel
 	}
 	if json.Unmarshal(data, &state) != nil || !nativeID.MatchString(state.SessionID) ||
 		!filepath.IsAbs(state.SessionFile) || state.IsStreaming || state.IsCompacting || state.Model == nil ||
 		(req.NativeSessionID != "" && state.SessionID != req.NativeSessionID) {
 		return protocolError
+	}
+	if model.Provider != "" && (!state.Model.valid() || state.Model.Provider != model.Provider || model.Model != "" && state.Model.ID != model.Model) {
+		r.Reason = "Pi 实际使用的厂商或模型与手动连接不一致，请核对成员的模型配置"
+		return domain.Problem{Code: domain.PreconditionFailed, Message: r.Reason}
 	}
 	r.NativeSessionID = state.SessionID
 	r.State = domain.RunUnknown

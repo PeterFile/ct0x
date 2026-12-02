@@ -63,6 +63,9 @@ func (p *Provider) ProbeProvider(ctx context.Context, id string) (domain.Provide
 
 func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.ProviderStatus) {
 	s := domain.ProviderStatus{ID: cli.id, Name: cli.name, Transport: cli.transport}
+	if s.ID == "pi" {
+		s.PiModel = p.piModelChoice()
+	}
 	p.beginExecutableProbe(s.ID)
 	remembered := false
 	defer func() {
@@ -128,6 +131,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		}
 		if ctx.Err() == nil {
 			binding.accountReady = out.Account == domain.AccountLoggedIn || out.Account == domain.AccountNotRequired
+			binding.piModel = out.PiModel
 			p.rememberExecutable(binding)
 			remembered = true
 		}
@@ -147,9 +151,14 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	var source string
 	var configured piProbeModel
 	var useRPCModel bool
+	manual := s.PiModel != (domain.PiModel{})
 	if s.ID == "pi" {
 		source = hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
-		configured, useRPCModel = piProbeStartupModel(source)
+		if manual {
+			configured = piProbeModel{Provider: s.PiModel.Provider, ID: s.PiModel.Model}
+		} else {
+			configured, useRPCModel = piProbeStartupModel(source)
+		}
 		cmd, err = piProbeCommand(path, dir, source, configured)
 	} else {
 		cmd, err = codexCommand(path, dir, req)
@@ -183,9 +192,11 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		}
 		if state.Model != nil && (useRPCModel || *state.Model == configured) {
 			account := probePiAccount(ctx, path, dir, source, cmd, *state.Model)
-			if useRPCModel || account == domain.AccountLoggedIn {
+			if manual || useRPCModel || account == domain.AccountLoggedIn {
 				s.Account = account
 			}
+		} else if manual {
+			s.Evidence = "Pi 未确认手动选择的厂商和模型"
 		}
 		switch s.Account {
 		case domain.AccountLoggedIn:
