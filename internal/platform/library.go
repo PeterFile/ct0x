@@ -155,16 +155,12 @@ func (s *Service) SaveSkill(ctx context.Context, in domain.SkillInput, m domain.
 }
 
 func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolCreateSkillDraftInput) (domain.SkillSnapshot, error) {
-	a, err := view(ctx, s, func(r domain.Reader) (access, error) { return memberAccess(r, id, call.Name, true) })
-	if err != nil {
-		return domain.SkillSnapshot{}, err
-	}
-	scope := domain.Scope{ProjectID: a.turn.ProjectID, ChannelID: a.turn.ChannelID}
-	record, err := s.skillFromContent(scope, domain.ProjectDraftSkill, in.Name, in.Content)
-	if err != nil {
-		return record, err
-	}
-	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, _ access) (domain.SkillSnapshot, error) {
+	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.SkillSnapshot, error) {
+		scope := domain.Scope{ProjectID: a.turn.ProjectID, ChannelID: a.turn.ChannelID}
+		record, err := s.skillFromContent(scope, domain.ProjectDraftSkill, in.Name, in.Content)
+		if err != nil {
+			return record, err
+		}
 		return saveSkillRecord(tx, events, record)
 	})
 }

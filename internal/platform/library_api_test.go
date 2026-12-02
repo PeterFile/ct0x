@@ -2,8 +2,10 @@ package platform_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -244,11 +246,12 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 		}
 		return run.MCPToken
 	}
-	allowed := start("允许写入", "search_project_experiences", "record_project_experience", "create_skill_draft")
+	allowed := start("允许写入", "search_project_experiences", "record_project_experience", "create_skill_draft", "load_skill")
 	ungranted := start("默认工具")
 	original := map[string]any{"idempotency_key": "record", "problem": "人工确认的经验", "decision": "保留现有写法",
 		"component": "csv", "applicable_version": "v3", "original_message_id": origin.ID, "confirmation_message_id": confirmation.ID}
-	draft := map[string]any{"idempotency_key": "draft", "name": "agent-draft", "content": skillMarkdown("agent-draft", "成员生成草稿")}
+	draftContent := skillMarkdown("agent-draft", "成员生成草稿")
+	draft := map[string]any{"idempotency_key": "draft", "name": "agent-draft", "content": draftContent}
 	call := func(token, name string, args map[string]any) libraryRPCResult {
 		t.Helper()
 		return libraryResponse[libraryRPCResult](t, libraryRequest(t, server, "POST", domain.MemberMCPPath, "", token, map[string]any{
@@ -285,11 +288,67 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 	})
 	t.Run("draft", func(t *testing.T) {
 		tool := "create_skill_draft"
-		record := libraryToolPayload[domain.SkillSnapshot](t, call(allowed, tool, draft), false)
-		replay := libraryToolPayload[domain.SkillSnapshot](t, call(allowed, tool, draft), false)
-		if record.ID == "" || record.ID != replay.ID || record.ProjectID != origin.ProjectID || record.ChannelID != origin.ChannelID ||
+		project, err := f.s.Project(f.ctx, origin.ProjectID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dataDir := filepath.Join(project.RootPath, "data")
+		files := libraryFileHashes(t, dataDir)
+		first := call(allowed, tool, draft)
+		record := libraryToolPayload[domain.SkillSnapshot](t, first, false)
+		if record.ID == "" || record.ContentSHA256 == "" || record.ProjectID != origin.ProjectID || record.ChannelID != origin.ChannelID ||
 			record.Source != domain.ProjectDraftSkill {
-			t.Fatal("draft was not saved in the bound channel as an idempotent project draft")
+			t.Fatal("draft was not saved in the bound channel as a project draft")
+		}
+		files[filepath.Join("blobs", record.ContentSHA256)] = record.ContentSHA256
+		skillPath := fmt.Sprintf("/api/v1/skills?project_id=%s&channel_id=%s&q=agent-draft", origin.ProjectID, origin.ChannelID)
+		list := func() *httptest.ResponseRecorder { return libraryRequest(t, server, "GET", skillPath, "", "", nil) }
+		initial := list()
+		page := libraryResponse[domain.Page[domain.SkillSnapshot]](t, initial, http.StatusOK)
+		if len(page.Items) != 1 || page.Items[0].ID != record.ID || page.Items[0].ContentSHA256 != record.ContentSHA256 {
+			t.Fatalf("skill list does not contain exactly the accepted draft: %+v", page.Items)
+		}
+		checkStorage := func(t *testing.T) {
+			t.Helper()
+			if got := libraryFileHashes(t, dataDir); !maps.Equal(got, files) {
+				t.Errorf("persistent files after draft request = %v, want %v", got, files)
+			}
+			if got := list(); got.Code != initial.Code || got.Body.String() != initial.Body.String() {
+				t.Errorf("skill list after draft request = HTTP %d %s, want HTTP %d %s", got.Code, got.Body, initial.Code, initial.Body)
+			}
+		}
+		checkStorage(t)
+		t.Run("replay", func(t *testing.T) {
+			for _, dir := range []string{dataDir, filepath.Join(dataDir, "blobs")} {
+				if err := os.Chmod(dir, 0500); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := os.Chmod(dir, 0700); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			reply := call(allowed, tool, draft)
+			libraryToolPayload[domain.SkillSnapshot](t, reply, false)
+			if reply.Result.Content[0].Text != first.Result.Content[0].Text {
+				t.Fatal("replay did not return the original draft receipt")
+			}
+			checkStorage(t)
+		})
+		t.Run("conflict", func(t *testing.T) {
+			changed := maps.Clone(draft)
+			changed["content"] = skillMarkdown("agent-draft", "另一份合法草稿")
+			if got := libraryToolPayload[domain.Problem](t, call(allowed, tool, changed), true); got.Code != domain.Conflict {
+				t.Fatalf("same key with changed draft content returned %s, want conflict", got.Code)
+			}
+			checkStorage(t)
+		})
+		loaded := libraryToolPayload[domain.ToolLoadSkillResult](t, call(allowed, "load_skill", map[string]any{
+			"snapshot_id": record.ID, "resource": "SKILL.md",
+		}), false)
+		if loaded.Content != draftContent {
+			t.Fatal("accepted draft archive is no longer readable")
 		}
 		if got := libraryToolPayload[domain.Problem](t, call(ungranted, tool, draft), true); got.Code != domain.Forbidden {
 			t.Fatalf("implicit draft grant returned %s, want forbidden", got.Code)
@@ -320,6 +379,30 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 			}
 		}
 	})
+}
+
+func libraryFileHashes(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files[rel] = fmt.Sprintf("%x", sha256.Sum256(data))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
 }
 
 type libraryRPCResult struct {
