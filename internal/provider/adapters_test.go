@@ -43,6 +43,10 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"non-interactive", "bad-json", domain.RunUnknown, "", false, true},
 		{"non-interactive", "wrong-version", domain.RunUnknown, "", false, true},
 		{"non-interactive", "duplicate", domain.RunUnknown, "", false, true},
+		{"non-interactive", "duplicate-status", domain.RunUnknown, "", false, true},
+		{"non-interactive", "duplicate-status-alias", domain.RunUnknown, "", false, true},
+		{"non-interactive", "duplicate-version", domain.RunUnknown, "", false, true},
+		{"non-interactive", "duplicate-text", domain.RunUnknown, "", false, true},
 		{"non-interactive", "oversize-tail", domain.RunUnknown, "", false, true},
 		{"non-interactive", "artifact-field", domain.RunUnknown, "", false, true},
 		{"non-interactive", "exit-conflict", domain.RunUnknown, "", false, true},
@@ -71,7 +75,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 				return nil
 			})
 			if got.State != tc.state || (err != nil) != tc.wantErr {
-				t.Fatalf("state=%s error=%t, want state=%s error=%t", got.State, err != nil, tc.state, tc.wantErr)
+				t.Fatalf("state=%s text=%q accepted=%t finished=%t error=%v, want state=%s error=%t", got.State, got.Text, got.AcceptedAt != nil, got.FinishedAt != nil, err, tc.state, tc.wantErr)
 			}
 			if process.PID <= 1 || got.Process != process || process.PGID != process.PID || process.BootID == "" || process.StartedAt == "" {
 				t.Fatal("expected the bound process identity in the run receipt")
@@ -193,37 +197,56 @@ func TestGenericAdapterCancellationReceipts(t *testing.T) {
 	}
 }
 
-func TestNonInteractiveCancellationBeforeInput(t *testing.T) {
-	dir := t.TempDir()
-	program, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	cmd := exec.Command(program, "-test.run=^TestGenericAdapterFixtureProcess$")
-	cmd.Dir = dir
-	cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "GORACE=atexit_sleep_ms=0", "AW_ADAPTER_FIXTURE=non-interactive/cancel-before-input"}
-	w, err := startWire(ctx, cmd, func(domain.ProviderEvent) error { return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if exit, absent := w.finish(); exit != 2 || !absent {
-			t.Errorf("fixture exit=%d absent=%t, want confirmed cancellation", exit, absent)
-		}
-	}()
-	if !awaitFixture(ctx, dir, "cancel-ready") {
-		t.Fatal("fixture did not start after the launch gate opened")
-	}
-	stop := make(chan struct{})
-	close(stop)
-	got, err := runNonInteractive(w, domain.RunRequest{Prompt: "unsent input"}, stop)
-	if err != nil || got.state != domain.RunAborted {
-		t.Fatalf("state=%s err=%v, want confirmed cancellation", got.state, err)
-	}
-	if got.accepted {
-		t.Fatal("terminal cancellation acknowledged input when the fixture received empty stdin")
+func TestNonInteractiveInputDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		mode              string
+		cancelBeforeInput bool
+		state             domain.RunState
+		text              string
+		accepted          bool
+		exit              int
+		wantErr           error
+	}{
+		{"cancel-before-input", true, domain.RunAborted, "", false, 2, nil},
+		{"success-before-input", true, "", "", false, 0, domain.Unavailable},
+		{"empty-prompt", false, domain.RunSucceeded, "reply", true, 0, nil},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			dir := t.TempDir()
+			program, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			cmd := exec.Command(program, "-test.run=^TestGenericAdapterFixtureProcess$")
+			cmd.Dir = dir
+			cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "GORACE=atexit_sleep_ms=0", "AW_ADAPTER_FIXTURE=non-interactive/" + tc.mode}
+			w, err := startWire(ctx, cmd, func(domain.ProviderEvent) error { return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if exit, absent := w.finish(); exit != tc.exit || !absent {
+					t.Errorf("fixture exit=%d absent=%t, want exit=%d with process absent", exit, absent, tc.exit)
+				}
+			}()
+			req := domain.RunRequest{SystemPrompt: "trusted system instructions"}
+			var stop chan struct{}
+			if tc.cancelBeforeInput {
+				if !awaitFixture(ctx, dir, "cancel-ready") {
+					t.Fatal("fixture did not start after the launch gate opened")
+				}
+				req.Prompt = "unsent input"
+				stop = make(chan struct{})
+				close(stop)
+			}
+			got, err := runNonInteractive(w, req, stop)
+			if got.state != tc.state || got.accepted != tc.accepted || got.text != tc.text || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("state=%q text=%q accepted=%t err=%v, want state=%q text=%q accepted=%t err=%v",
+					got.state, got.text, got.accepted, err, tc.state, tc.text, tc.accepted, tc.wantErr)
+			}
+		})
 	}
 }
 

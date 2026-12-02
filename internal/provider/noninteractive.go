@@ -23,9 +23,22 @@ type nonInteractiveInput struct {
 }
 
 type nonInteractiveReceipt struct {
-	Version int    `json:"version"`
-	Status  string `json:"status"`
-	Text    string `json:"text,omitempty"`
+	Version nonInteractiveReceiptField[int]    `json:"version"`
+	Status  nonInteractiveReceiptField[string] `json:"status"`
+	Text    nonInteractiveReceiptField[string] `json:"text,omitempty"`
+}
+
+type nonInteractiveReceiptField[T any] struct {
+	value T
+	seen  bool
+}
+
+func (f *nonInteractiveReceiptField[T]) UnmarshalJSON(raw []byte) error {
+	if f.seen {
+		return protocolError
+	}
+	f.seen = true
+	return json.Unmarshal(raw, &f.value)
 }
 
 func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (adapterResult, error) {
@@ -60,15 +73,18 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (
 	var receipt nonInteractiveReceipt
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if !utf8.Valid(raw) || dec.Decode(&receipt) != nil || dec.Decode(new(any)) != io.EOF || receipt.Version != nonInteractiveVersion {
+	if !utf8.Valid(raw) || dec.Decode(&receipt) != nil || dec.Decode(new(any)) != io.EOF || receipt.Version.value != nonInteractiveVersion {
 		return adapterResult{}, protocolError
 	}
 	if _, err := read(); !errors.Is(err, io.EOF) {
 		return adapterResult{}, protocolError
 	}
-	out := adapterResult{accepted: inputSent, text: receipt.Text}
-	switch receipt.Status {
+	out := adapterResult{accepted: inputSent, text: receipt.Text.value}
+	switch receipt.Status.value {
 	case "succeeded":
+		if !inputSent {
+			return adapterResult{}, protocolError
+		}
 		out.state, out.exitCode = domain.RunSucceeded, 0
 	case "failed":
 		out.state, out.exitCode, out.reason = domain.RunFailed, 1, "提供方报告执行失败"

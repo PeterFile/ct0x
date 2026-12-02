@@ -235,18 +235,25 @@ func acpFixture(mode string) int {
 }
 
 func nonInteractiveFixture(mode string) int {
+	const success = `{"version":1,"status":"succeeded","text":"reply"}` + "\n"
 	in := json.NewDecoder(os.Stdin)
 	in.DisallowUnknownFields()
 	switch mode {
-	case "cancel-before-input":
+	case "cancel-before-input", "success-before-input":
 		stop := make(chan os.Signal, 1)
 		signal.Notify(stop, syscall.SIGTERM)
 		defer signal.Stop(stop)
 		fixtureMark("cancel-ready")
-		fixtureCheck(in.Decode(new(any)) == io.EOF)
+		input, err := io.ReadAll(os.Stdin)
+		fixtureCheck(err == nil && len(input) == 0)
 		<-stop
-		_, _ = io.WriteString(os.Stdout, `{"version":1,"status":"cancelled"}`+"\n")
-		return 2
+		output, exit := `{"version":1,"status":"cancelled"}`+"\n", 2
+		if mode == "success-before-input" {
+			output, exit = success, 0
+		}
+		_, err = io.WriteString(os.Stdout, output)
+		fixtureCheck(err == nil)
+		return exit
 	case "cancel-partial-input":
 		var first [1]byte
 		_, err := io.ReadFull(os.Stdin, first[:])
@@ -257,23 +264,26 @@ func nonInteractiveFixture(mode string) int {
 		return 1
 	}
 	var input struct {
-		Version       int    `json:"version"`
-		SystemPrompt  string `json:"system_prompt"`
-		Prompt        string `json:"prompt"`
-		Model         string `json:"model"`
-		ThinkingLevel string `json:"thinking_level"`
+		Version       int     `json:"version"`
+		SystemPrompt  string  `json:"system_prompt"`
+		Prompt        *string `json:"prompt"`
+		Model         string  `json:"model"`
+		ThinkingLevel string  `json:"thinking_level"`
 	}
 	fixtureCheck(in.Decode(&input) == nil && in.Decode(new(any)) == io.EOF)
-	fixtureCheck(input.Version == 1 && input.SystemPrompt == "trusted system instructions" && input.Prompt == "fixture input")
+	wantPrompt := "fixture input"
+	if mode == "empty-prompt" {
+		wantPrompt = ""
+	}
+	fixtureCheck(input.Version == 1 && input.SystemPrompt == "trusted system instructions" && input.Prompt != nil && *input.Prompt == wantPrompt)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM)
 	defer signal.Stop(stop)
 	fixtureMark("input-received")
-	const success = `{"version":1,"status":"succeeded","text":"reply"}` + "\n"
 	var output string
 	exit := 0
 	switch mode {
-	case "success":
+	case "success", "empty-prompt":
 		output = success
 	case "failure":
 		output, exit = `{"version":1,"status":"failed"}`+"\n", 1
@@ -283,6 +293,14 @@ func nonInteractiveFixture(mode string) int {
 		output = `{"version":2,"status":"succeeded","text":"reply"}` + "\n"
 	case "duplicate":
 		output = success + success
+	case "duplicate-status":
+		output = `{"version":1,"status":"failed","status":"succeeded","text":"reply"}` + "\n"
+	case "duplicate-status-alias":
+		output = `{"version":1,"status":"failed","Statu\u0073":"succeeded","text":"reply"}` + "\n"
+	case "duplicate-version":
+		output = `{"version":null,"version":1,"status":"succeeded","text":"reply"}` + "\n"
+	case "duplicate-text":
+		output = `{"version":1,"status":"succeeded","text":"ignored","text":"reply"}` + "\n"
 	case "oversize-tail":
 		output = success + strings.Repeat("x", 17<<20)
 	case "artifact-field":
