@@ -1,6 +1,7 @@
 .ws-shell {
   display: grid;
   grid-template-columns: 5.5rem var(--column-side) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   height: 100svh;
   min-height: 0;
   overflow: hidden;
@@ -46,16 +47,15 @@
   text-align: center;
 }
 .ws-decision-notice {
-  position: fixed;
-  inset-inline-end: var(--space-4);
-  inset-block-end: var(--space-4);
-  z-index: var(--layer-heading);
-  display: grid;
-  gap: var(--space-2);
-  max-width: calc(100vw - 2 * var(--space-4));
-  padding: var(--space-3);
-  border: var(--border-rule);
-  border-inline-start: var(--border-accent);
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-block-start: var(--border-accent);
   background: var(--color-panel);
 }
 .ws-sidebar,
