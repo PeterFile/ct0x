@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ComponentType } from "react";
 import type { Group, Member } from "./api";
-import type { AppShellProps, ShellContext, ShellPage } from "./openbot-shell/types";
+import { AppShell } from "./shell/AppShell";
+import type { ShellContext, ShellPage } from "./shell/types";
 import { AgentRunLogPage } from "./AgentRunLogPage";
 import { Discussion } from "./Discussion";
 import type { RecipientSelection } from "./Discussion";
@@ -12,7 +12,6 @@ import { PendingDecisions } from "./PendingDecisions";
 import { PendingReviews } from "./PendingReviews";
 import { Tasks } from "./Tasks";
 import { usePendingReminder } from "./usePendingReminder";
-import "./im-shell.css";
 
 type Context = ShellContext;
 const pendingReviewsId = "im-pending-reviews";
@@ -29,7 +28,7 @@ function useMobile() {
   return mobile;
 }
 
-export function App({ shell: Shell }: { shell?: ComponentType<AppShellProps> } = {}) {
+export function App() {
   const mobile = useMobile();
   const [pane, setPane] = useState<"list" | "chat">("list");
   const [context, setContext] = useState<Context | null>(null);
@@ -98,7 +97,7 @@ export function App({ shell: Shell }: { shell?: ComponentType<AppShellProps> } =
     focusNext.current = "context";
     if (next === "tasks") setTasksVisited(true);
     if (next === "history") setHistoryVisited(true);
-    if (Shell) setPane("chat");
+    if (mobile) setPane("chat");
     setContext(next); setViewVersion(previous => previous + 1);
   }
   function selectRecipient(groupId: string, memberId: string) {
@@ -119,7 +118,7 @@ export function App({ shell: Shell }: { shell?: ComponentType<AppShellProps> } =
     setGlobalPage(null); setPane("list"); setContext(null); setViewVersion(previous => previous + 1);
   }
   const inboxActive = globalPage === pendingReviewsId;
-  const { pending, onSaved } = usePendingReminder(Boolean(Shell), !inboxActive);
+  const { pending, onSaved } = usePendingReminder(true, !inboxActive);
   const globalPages: ShellPage[] = [
     { id: pendingReviewsId, label: "待我决定",
       reminder: pending ? "有待处理事项" : "",
@@ -158,14 +157,6 @@ export function App({ shell: Shell }: { shell?: ComponentType<AppShellProps> } =
             <h2 ref={chatHeading} tabIndex={-1} title={selected?.name}>{selected?.name ?? "讨论"}</h2>
             {selected ? <p>{selected.description || "此群组尚无说明。"}</p> : null}
           </div>
-          {!Shell ? <div className="im-chat-actions">
-            <button type="button" ref={historyTrigger} aria-expanded={contextVisible && context === "history"}
-              aria-controls="im-history" onClick={() => openContext("history")}>搜索</button>
-            <button type="button" ref={membersTrigger} aria-expanded={contextVisible && context === "members"}
-              aria-controls="im-members" onClick={() => openContext("members")}>成员</button>
-            <button type="button" ref={tasksTrigger} aria-expanded={contextVisible && context === "tasks"}
-              aria-controls="im-tasks" onClick={() => openContext("tasks")}>任务</button>
-          </div> : null}
         </div>
         {selected ? <ChatDecisionDisclosure key={selected.id} groupId={selected.id} active={chatVisible} onSaved={onSaved} /> : null}
         <div className="discussion-content">
@@ -195,16 +186,10 @@ export function App({ shell: Shell }: { shell?: ComponentType<AppShellProps> } =
         </div>
       </aside>,
   };
-  if (Shell) return <Shell slots={slots} groupsProps={groupsProps} pane={pane} context={contextVisible ? context : null}
+  return <AppShell slots={slots} groupsProps={groupsProps} pane={pane} context={contextVisible ? context : null}
     globalPages={globalPages} globalPage={globalPage} onGlobalPage={openGlobalPage}
     onList={backToList} onChat={showChat} onContext={openContext}
     contextTriggers={{ members: membersTrigger, tasks: tasksTrigger, history: historyTrigger }} />;
-  return <div className="app im-shell" data-context={contextVisible}>
-    {slots.skip}
-    <aside className="im-conversations" {...groupsProps}>{slots.groups}</aside>
-    {slots.chat}
-    {slots.context}
-  </div>;
 }
 
 function ChatDecisionDisclosure({ groupId, active, onSaved }: { groupId: string; active: boolean; onSaved: () => void }) {

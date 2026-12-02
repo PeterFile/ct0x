@@ -45,7 +45,7 @@ beforeEach(() => {
     const url = String(input);
     if (url.includes("/messages")) return (init?.method === "POST" ? writes : /\/messages\//.test(url) ? details : reads)(input, init);
     if (url.includes("/members")) return Promise.resolve(page(url.includes(other.id) ? [] : [member, { ...member, id: "member-2", role: "复核" }]));
-    return Promise.resolve(url.startsWith("/api/v1/providers") ? page() : page([group, other]));
+    return Promise.resolve(url.startsWith("/api/v1/providers") || url.startsWith("/api/v1/me/pending-") ? page() : page([group, other]));
   }));
 });
 afterEach(() => vi.unstubAllGlobals());

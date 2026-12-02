@@ -420,7 +420,7 @@ it("treats roster errors as stale and keeps drafts instead of granting new-write
 it("uses active same-group membership, not role, and cannot save an empty coordinator", async () => {
   members.mockImplementation(async () => page([
     rosterMember("A", "active", "group-A", "worker"), rosterMember("B", "active", "group-A", "coordinator"),
-    rosterMember("C", "active", "group-A", "observer"), rosterMember("left", "left", "group-A", "coordinator"),
+    rosterMember("C", "active", "group-A", "viewer"), rosterMember("left", "left", "group-A", "coordinator"),
     rosterMember("future", "future"),
   ]));
   await open();

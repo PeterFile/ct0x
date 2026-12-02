@@ -25,7 +25,7 @@ it("refreshes the actual roster from the existing chat feed after a platform joi
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const route = String(input);
     if (route.startsWith("/api/v1/groups?")) return page([group]);
-    if (route.startsWith("/api/v1/providers?")) return page();
+    if (route.startsWith("/api/v1/providers?") || route.startsWith("/api/v1/me/pending-")) return page();
     if (route.includes("/members?")) return roster();
     if (route.endsWith("/messages") && init?.method === "POST") return send(init);
     if (route.includes("/messages?")) return page(joined ? [notice, original] : []);
@@ -67,7 +67,7 @@ it("refreshes once when a join is already outside the first successful latest pa
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const route = String(input);
     if (route.startsWith("/api/v1/groups?")) return page([group]);
-    if (route.startsWith("/api/v1/providers?")) return page();
+    if (route.startsWith("/api/v1/providers?") || route.startsWith("/api/v1/me/pending-")) return page();
     if (route.includes("/members?")) return roster();
     if (route.includes("/messages?")) return messages(route);
     throw new Error(`Unexpected test route ${route}`);
@@ -102,7 +102,7 @@ it("refreshes the visible roster when a burst pushes a join out of the latest pa
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const route = String(input);
     if (route.startsWith("/api/v1/groups?")) return page([group]);
-    if (route.startsWith("/api/v1/providers?")) return page();
+    if (route.startsWith("/api/v1/providers?") || route.startsWith("/api/v1/me/pending-")) return page();
     if (route.includes("/members?")) return roster();
     if (route.includes("/messages?")) return messages(route);
     throw new Error(`Unexpected test route ${route}`);
@@ -145,7 +145,7 @@ it("observes a join in the mobile roster without reopening the chat", async () =
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const route = String(input);
     if (route.startsWith("/api/v1/groups?")) return page([group]);
-    if (route.startsWith("/api/v1/providers?")) return page();
+    if (route.startsWith("/api/v1/providers?") || route.startsWith("/api/v1/me/pending-")) return page();
     if (route.includes("/members?")) return roster();
     if (route.includes("/messages?")) return messages();
     throw new Error(`Unexpected test route ${route}`);

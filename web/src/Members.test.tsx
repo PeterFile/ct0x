@@ -43,7 +43,7 @@ beforeEach(() => {
     : String(input).includes("/members")
     ? (init?.method === "POST" ? writes : reads)(input, init)
     : String(input).startsWith("/api/v1/providers") ? catalogue(input, init)
-    : Promise.resolve(String(input).includes("/messages") ? page() : page([group, other])));
+    : Promise.resolve(String(input).includes("/messages") || String(input).startsWith("/api/v1/me/pending-") ? page() : page([group, other])));
 });
 afterEach(() => vi.unstubAllGlobals());
 

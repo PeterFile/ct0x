@@ -4,7 +4,6 @@ import { App } from "./App";
 import { Tasks } from "./Tasks";
 import type { Group, Member } from "./api";
 import type { CoordinatorBinding, DispatchPolicy } from "./coordinator-configuration-api";
-import { OpenbotShell } from "./openbot-shell/OpenbotShell";
 import type { Task, TaskAttempt, TaskSubmission } from "./task-api";
 import { deferred, group, json, other, page } from "./test/groups";
 import { secondTask, submittedTask, task } from "./test/tasks";
@@ -115,10 +114,10 @@ afterEach(() => {
   expect(unexpected).toEqual([]);
 });
 
-it.each(["classic", "openbot"] as const)("lazily reads settings through the real %s App, separately from its existing roster", async shell => {
+it("lazily reads settings through the real App, separately from its existing roster", async () => {
   members.mockImplementation(async input => page(roster(groupOf(input), urlOf(input).searchParams.has("before")
     ? ["candidate", "extra"] : ["lead", "worker"]), urlOf(input).searchParams.has("before") ? "" : "members+/"));
-  render(<App shell={shell === "openbot" ? OpenbotShell : undefined} />);
+  render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: group.name }));
   await screen.findByText("尚无消息，可发送第一条讨论。");
   expect(members).toHaveBeenCalledTimes(1);

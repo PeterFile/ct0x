@@ -52,34 +52,34 @@ export function Discussion({ groupId, active = true, rosterGroupId, members, rec
     {visited.map(id => <div key={id} className="discussion-scope" hidden={id !== groupId}>
       <DiscussionScope groupId={id} active={id === groupId && active}
         paused={id === groupId && !active && id !== rosterGroupId}
-        observeRoster={id === rosterGroupId}
+        watchRoster={id === rosterGroupId}
         members={members[id] ?? emptyMembers} recipientSelection={recipientSelection} />
     </div>)}
   </>;
 }
-function DiscussionScope({ groupId, active, paused, observeRoster, members, recipientSelection }: {
-  groupId: string; active: boolean; paused: boolean; observeRoster: boolean; members: Member[]; recipientSelection?: RecipientSelection;
+function DiscussionScope({ groupId, active, paused, watchRoster, members, recipientSelection }: {
+  groupId: string; active: boolean; paused: boolean; watchRoster: boolean; members: Member[]; recipientSelection?: RecipientSelection;
 }) {
-  const observeFeed = active || observeRoster;
-  const formId = useId(), feed = useMessageFeed(groupId, observeFeed, paused, active);
+  const watchFeed = active || watchRoster;
+  const formId = useId(), feed = useMessageFeed(groupId, watchFeed, paused, active);
   const visibleItems = useMemo(() => feed.items.filter(message => !isWorkspaceIntentTrace(message)), [feed.items]);
   const scroll = useMessageScroll(active, visibleItems, feed.page);
   // Validate discussion relations against the full loaded window, not just rendered rows.
   const loaded = useMemo(() => new Map(feed.items.map(message => [message.id, message])), [feed.items]);
   const seenJoins = useRef(new Set<string>()), refreshedGap = useRef(0);
   useEffect(() => {
-    if (!observeFeed) return;
+    if (!watchFeed) return;
     let joined = false;
     for (const message of feed.items) {
       if (message.group_id !== groupId || !backgroundJoin(message) || seenJoins.current.has(message.id)) continue;
       seenJoins.current.add(message.id);
       joined = true;
     }
-    if (joined || (observeRoster && feed.latestGap !== refreshedGap.current)) {
+    if (joined || (watchRoster && feed.latestGap !== refreshedGap.current)) {
       refreshedGap.current = feed.latestGap;
       refreshBackgroundRoster(groupId);
     }
-  }, [observeFeed, observeRoster, feed.items, feed.latestGap, groupId]);
+  }, [watchFeed, watchRoster, feed.items, feed.latestGap, groupId]);
   const [content, setContent] = useState("");
   const [quote, setQuote] = useState<(Pick<Message, "id" | "sender_id" | "source_kind"> & { excerpt: string }) | null>(null);
   const [quoteAuthor, setQuoteAuthor] = useState<Pick<Member, "id" | "name"> | null>(null);

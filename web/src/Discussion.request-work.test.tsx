@@ -103,7 +103,7 @@ async function selectGroup(name: string) {
 }
 async function visitMobileDetails(originalRegion: HTMLElement, title: HTMLElement) {
   for (const name of ["成员", "任务", "搜索"]) {
-    const trigger = within(main()).getByRole("button", { name });
+    const trigger = screen.getByRole("button", { name });
     fireEvent.click(trigger);
     const context = screen.getByRole("complementary", { name });
     expect(document.getElementById(context.getAttribute("aria-labelledby")!)).toHaveFocus();
@@ -141,7 +141,7 @@ beforeEach(() => {
     if (method !== "GET") return Promise.reject(new Error(`Unexpected mutation: ${url}`));
     if (/\/messages\?/.test(url)) return feedReads(input, init);
     if (/\/tasks\//.test(url)) return taskReads(input, init);
-    if (/\/tasks\?/.test(url) || url.includes("/history") || url.startsWith("/api/v1/providers")) return Promise.resolve(page());
+    if (/\/tasks\?/.test(url) || url.includes("/history") || url.startsWith("/api/v1/providers") || url.startsWith("/api/v1/me/pending-")) return Promise.resolve(page());
     if (url.includes("/members")) return Promise.resolve(page(url.includes(`/${other.id}/`) ? [] : [member]));
     if (url.startsWith("/api/v1/groups?")) return Promise.resolve(page([group, other]));
     return Promise.reject(new Error(`Unexpected request: ${url}`));
@@ -234,7 +234,7 @@ it.each([false, true])("isolates a pending admission and late 201 across actual 
   await selectGroup(other.name);
   expect(title).toBeInTheDocument(); expect(title).not.toBeVisible(); expect(title).toBeDisabled();
   openSource(foreign); change(field(), "B 的任务草稿"); const bTitle = field(); bTitle.focus();
-  if (mobile) fireEvent.click(within(main()).getByRole("button", { name: "搜索" }));
+  if (mobile) fireEvent.click(screen.getByRole("button", { name: "搜索" }));
   const focused = document.activeElement;
   expect(workWrites.mock.calls[0][1]?.signal).toBeUndefined();
   await act(async () => pending.resolve(json(admission(group.id, JSON.parse(String(original.body))), 201)));
@@ -270,7 +270,7 @@ it("preserves an actual 503 unknown through mobile details/groups and retries on
   change(title, "不能替换输入"); expect(title).toHaveValue(draft.title); expect(title).toBeDisabled();
   const retry = deferred<Response>(); workWrites.mockReturnValueOnce(retry.promise);
   fireEvent.click(work().getByRole("button", { name: "重试同一次创建" })); expect(attempt(1)).toEqual(original);
-  collapse(); fireEvent.click(within(main()).getByRole("button", { name: "搜索" }));
+  collapse(); fireEvent.click(screen.getByRole("button", { name: "搜索" }));
   const focused = document.activeElement;
   await act(async () => retry.resolve(json(admission(group.id, JSON.parse(String(original.body))), 201)));
   expect(document.activeElement).toBe(focused); expect(taskReads).not.toHaveBeenCalled();

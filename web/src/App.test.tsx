@@ -42,7 +42,7 @@ beforeEach(() => {
   transport.mockReset();
   transport.mockImplementation(async () => page());
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
-    String(input).includes("/members") || String(input).includes("/messages") || String(input).startsWith("/api/v1/providers")
+    String(input).includes("/members") || String(input).includes("/messages") || String(input).startsWith("/api/v1/providers") || String(input).startsWith("/api/v1/me/pending-")
       ? Promise.resolve(page()) : transport(input, init));
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -228,7 +228,7 @@ describe("IM shell", () => {
   const historyReads = vi.fn<typeof fetch>(), historyDetails = vi.fn<typeof fetch>();
   const memberReads = vi.fn<typeof fetch>(), memberWrites = vi.fn<typeof fetch>(), catalogue = vi.fn<typeof fetch>();
   const main = () => screen.getByRole("main", { name: "讨论" });
-  const trigger = (name: "成员" | "任务" | "搜索") => within(main()).getByRole("button", { name });
+  const trigger = (name: "成员" | "任务" | "搜索") => screen.getByRole("button", { name });
   const context = (name: "成员" | "任务" | "搜索") => screen.getByRole("complementary", { name });
   const closeContext = () => fireEvent.click(screen.getByRole("button", { name: /^(关闭详情|返回聊天)$/ }));
   function showContext(name: "成员" | "任务" | "搜索") {
@@ -291,6 +291,7 @@ describe("IM shell", () => {
       if (url.includes("/messages")) return (init?.method === "POST" ? messageWrites : messageReads)(input, init);
       if (url.includes("/members")) return (init?.method === "POST" ? memberWrites : memberReads)(input, init);
       if (url.startsWith("/api/v1/providers")) return catalogue(input, init);
+      if (url.startsWith("/api/v1/me/pending-")) return Promise.resolve(page());
       if (url.startsWith("/api/v1/groups")) return transport(input, init);
       return Promise.reject(new Error(`Unexpected request: ${url}`));
     });
@@ -399,7 +400,7 @@ describe("IM shell", () => {
 
   it("keeps chat primary on desktop and supplies real recipients without opening members or reading hidden catalogues/tasks", async () => {
     render(<App />);
-    expect(screen.queryByRole("navigation", { name: "工作区页面" })).not.toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "主导航" })).toBeVisible();
     expect(screen.queryByText(/先有讨论/)).not.toBeInTheDocument();
     selectGroup((await screen.findByRole("button", { name: group.name })).textContent!);
     await screen.findByText("尚无消息，可发送第一条讨论。");

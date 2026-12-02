@@ -31,7 +31,7 @@ beforeEach(() => {
     if (init?.method === "POST") return writes(input, init);
     const url = String(input);
     return Promise.resolve(url.includes("/members") ? page([member, twin, departed])
-      : url.includes("/messages") || url.startsWith("/api/v1/providers") ? page() : page([group, other]));
+      : url.includes("/messages") || url.startsWith("/api/v1/providers") || url.startsWith("/api/v1/me/pending-") ? page() : page([group, other]));
   });
 });
 afterEach(() => vi.unstubAllGlobals());

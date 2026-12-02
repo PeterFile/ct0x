@@ -23,7 +23,7 @@ beforeEach(() => {
     if (init?.method === "POST") return writes(input, init);
     const url = String(input);
     return Promise.resolve(url.includes("/messages") ? page([message], "older")
-      : url.includes("/members") || url.includes("/providers") ? page() : page([group, other]));
+      : url.includes("/members") || url.includes("/providers") || url.startsWith("/api/v1/me/pending-") ? page() : page([group, other]));
   });
 });
 afterEach(() => vi.unstubAllGlobals());
