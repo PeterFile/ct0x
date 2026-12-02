@@ -54,6 +54,7 @@ func TestOrdinaryChatPersistsStandaloneConstraintsBeforeStarting(t *testing.T) {
 		{"joined-objects", "约束：禁止修改文件和代码", domain.RouteDefault},
 		{"joined-actions", "约束：请勿编辑或替换任何工作区文件、源代码及目录。", domain.RouteDefault},
 		{"qualified-objects", "约束：不要修改文件和代码中的默认配置，包括本地配置。", domain.RouteDefault},
+		{"elaborated-attributes", "约束：禁止修改文件和代码中的数据校验逻辑。", domain.RouteDefault},
 		{"plain-ascii", "  约束: 禁止修改任何文件  ", domain.RouteDefault},
 		{"must", "必须禁止修改任何文件", domain.RouteDefault},
 		{"supplemental", "补充约束：禁止修改任何文件", domain.RouteDefault},

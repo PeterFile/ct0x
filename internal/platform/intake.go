@@ -85,6 +85,7 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 }
 
 func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyOperation, workers []domain.Member, permanentDirectory bool) (string, []domain.DecisionOption, error) {
+	const workerLimit = 6
 	question := "是否授权执行此请求？"
 	options := []domain.DecisionOption{}
 	dismiss := domain.DecisionOption{Label: "继续讨论", Effect: "dismiss"}
@@ -94,7 +95,7 @@ func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyO
 				domain.DecisionOption{Label: "持续允许文字工作", Effect: "authorize_permanent"})
 		} else {
 			question = "请确认这次工作的负责人"
-			for _, worker := range workers[:min(len(workers), 6)] {
+			for _, worker := range workers[:min(len(workers), workerLimit)] {
 				options = append(options, domain.DecisionOption{Label: "由 " + worker.Name + " 执行", Effect: "authorize", MemberID: worker.ID})
 			}
 		}
@@ -110,10 +111,15 @@ func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyO
 			}
 			action = "写入"
 		}
-		for _, worker := range workers[:min(len(workers), 6)] {
-			grants, err := workspaceGrants(r, scope, worker.ID, write)
-			if err != nil {
-				return "", nil, err
+		grantsByWorker, err := directoryOptionGrants(r, scope, workers, write)
+		if err != nil {
+			return "", nil, err
+		}
+		shown := 0
+		for _, worker := range workers {
+			grants := grantsByWorker[worker.ID]
+			if len(grants) == 0 {
+				continue
 			}
 			for _, g := range grants {
 				target := " · " + worker.Name + " · " + g.Root
@@ -122,9 +128,38 @@ func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyO
 					options = append(options, domain.DecisionOption{Label: "持续允许此话题的" + action + target, Effect: "authorize_permanent", MemberID: worker.ID, GrantID: g.ID})
 				}
 			}
+			shown++
+			if shown == workerLimit {
+				break
+			}
 		}
 	}
 	return question, append(options, dismiss), nil
+}
+
+func directoryOptionGrants(r domain.Reader, scope domain.Scope, workers []domain.Member, write bool) (map[domain.ID][]domain.WorkspaceGrant, error) {
+	if len(workers) == 0 {
+		return nil, nil
+	}
+	grantsByWorker := make(map[domain.ID][]domain.WorkspaceGrant, len(workers))
+	for _, worker := range workers {
+		grantsByWorker[worker.ID] = nil
+	}
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := r.Grants(scope, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, grant := range page.Items {
+			if grants, eligible := grantsByWorker[grant.MemberID]; eligible && usableGrant(grant, grant.MemberID, write) {
+				grantsByWorker[grant.MemberID] = append(grants, grant)
+			}
+		}
+		if page.NextCursor == "" {
+			return grantsByWorker, nil
+		}
+		q.Before = page.NextCursor
+	}
 }
 
 func taskOperation(r domain.Reader, scope domain.Scope, in domain.TaskInput, inferDirectory bool) (domain.PolicyOperation, error) {

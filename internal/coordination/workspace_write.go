@@ -11,26 +11,37 @@ const (
 	codeWriteAction      = `(?:修改|改|实现)代码`
 	writeAction          = `(?:(?:修改|(?:把结果 *)?写入|替换)(?:工作区)?文件|` + codeWriteAction + `|` + workspaceWriteAction + `)`
 	writeRequester       = `(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *`
-	writeDenial          = `(?:不要|别|不用|无需|禁止|严禁|不得|不许|不能|不允许|不|勿|切勿) *`
-	fileQuantifier       = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部)的?) *`
+	writeDenial          = `(?:不要|别|不用|无需|禁止|严禁|不得|不许|不能|不允许|不准|不可|不|勿|切勿) *(?:(?:擅自|直接|实际) *)?`
 	writeObjectSuffix    = `(?: *的? *(?:内容|结构|配置|编码))?`
-	workspaceFile        = `(?:工作区 *)?文件` + writeObjectSuffix
-	fileObject           = `(?:` + fileQuantifier + `)?` + workspaceFile
-	fileEdit             = `(?:修改|改动|更改|改写|改|编辑|替换)`
-	fileChange           = `(?:` + fileEdit + `|(?:把结果 *)?写入|写)`
+
+	writeJoin       = ` *(?:以及|或者|并且|和|与|及|或|并|、) *`
+	writeEdit       = `(?:(?:把结果 *)?写入|写|修改|改动|更改|改写|改|编辑|替换|更新|删除|创建|覆盖|实现)`
+	writeEditList   = writeEdit + `(?:` + writeJoin + writeEdit + `)*`
+	writeQuantifier = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部|其他)的?) *`
+	writeAttribute  = `(?:内容|结构|(?:默认)?配置|编码|权限|名称|路径|格式|默认值)`
+	writeTarget     = `(?:` + writeQuantifier + `)?(?:(?:工作区|项目|本地) *(?:[内中里] *)?的? *)?` +
+		`(?:源?文件|配置(?:文件)?|源?代码|源码|目录|工作区|仓库)` +
+		`(?: *(?:[内中里] *)?的? *` + writeAttribute + `(?:` + writeJoin + writeAttribute + `)*)?`
+	writeTargets  = writeTarget + `(?:` + writeJoin + writeTarget + `)*`
+	writeMutation = `(?:(?:在工作区 *)?` + writeEditList + ` *` + writeTargets +
+		`|对 *` + writeTargets + ` *(?:进行|作|做)? *(?:任何|任意)? *` + writeEditList + `)`
+	writeRestriction = `(?:` + writeDenial + `(?:` + writeMutation + `(?:` + writeJoin + `(?:` + writeDenial + `)?` + writeMutation + `)*|写入|git worktree)` +
+		`|` + writeTargets + ` *(?:都|也|均|一律)? *` + writeDenial + writeEditList + `)`
+	writeElaboration = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
+		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
+		`|((?:以 *[^ 前后内外()（）]|来|用来|用于|为了|保持|保留|恢复|修复|避免|确保) *[^()（）]+)))?`
 )
 
 var (
 	writeDirective = regexp.MustCompile(`(?i)^((?:(?:目标|计划)[：:] *)?(?:` + writeRequester + `)?)(?:(?:现在|马上|先) *)?` + writeAction)
 	writeHold      = regexp.MustCompile(`(?i)^(?:(?:先|暂时|这次|本次|本轮|必须) *|` + writeRequester + `)*(?:` +
-		writeDenial + `(?:(?:在工作区 *)?` + fileChange + ` *` + fileObject +
-		`|对 *` + fileObject + ` *(?:进行|作)? *` + fileEdit +
-		`|` + codeWriteAction + writeObjectSuffix + `|写入(?:目录|工作区)?|` + workspaceWriteAction + `)` +
-		`|` + fileQuantifier + workspaceFile + ` *(?:都|也|一律)? *` + writeDenial + fileChange +
+		writeRestriction + writeElaboration +
 		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
 		`|(?:只(?:能)?|仅(?:限|可|能)?) *(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
 		`)(?: *吧)? *[.!！]?$`)
-	writeComplement = regexp.MustCompile(`^(?:(?:\x{fffc}|[\w./-]*\.[\w-]+) *)?(?:` +
+	attributeComplement = regexp.MustCompile(`^的 *(?:是|人|原因|话|做法|说法|方法|方式|规定|要求)|[时前后] *(?:先|要|才|再|请|就|须)`)
+	pastRestriction     = regexp.MustCompile(`(?:是|属于) *(?:上次|上一?轮|此前|先前|之前|以前|当时|原来|旧) *的? *(?:要求|规定|约定|指令|口径|限制|说明|规则)`)
+	writeComplement     = regexp.MustCompile(`^(?:(?:\x{fffc}|[\w./-]*\.[\w-]+) *)?(?:` +
 		`的是|的人|的原因|这件事|一事|是|[以之]?[前后]|时|了|过|已|曾|` +
 		writeObjectSuffix + ` *(?:(?:又|再次|仍(?:然)?|还是|刚才|刚刚) *)*(?:` +
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
@@ -104,7 +115,8 @@ func workspaceWriteIntent(text string) writeIntent {
 				previousDirective = false
 				continue
 			}
-			if writeHold.MatchString(body) {
+			if hold := writeHold.FindStringSubmatch(body); hold != nil &&
+				!attributeComplement.MatchString(hold[1]) && !pastRestriction.MatchString(hold[1]+hold[2]) {
 				return writeProhibited
 			}
 			if question {
