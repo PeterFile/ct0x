@@ -236,7 +236,7 @@ func (t *codexTurnEvents) captureBaseline(frame codexFrame) error {
 
 func (t *codexTurnEvents) consume(frame codexFrame) error {
 	switch frame.Method {
-	case "item/started", "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed":
+	case "turn/started", "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed":
 	default:
 		return nil
 	}
@@ -253,8 +253,11 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 	if !nativeID.MatchString(e.TurnID) {
 		return protocolError
 	}
-	if frame.Method == "item/started" {
-		if t.turn == "" && e.Item.Type == "contextCompaction" {
+	if frame.Method == "turn/started" {
+		if t.turn == "" {
+			if e.Turn == nil || e.Turn.Status != "inProgress" {
+				return protocolError
+			}
 			t.turn = e.TurnID
 		}
 		return nil

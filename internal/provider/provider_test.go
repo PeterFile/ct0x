@@ -171,7 +171,7 @@ func TestProviderFixture(t *testing.T) {
 			event("turn/completed", map[string]any{"turn": map[string]string{"id": turnID, "status": "completed"}})
 		case "thread/compact/start":
 			result(map[string]any{})
-			event("item/started", map[string]any{"turnId": "compact-1", "item": map[string]string{"id": "item-1", "type": "contextCompaction"}})
+			event("turn/started", map[string]any{"turn": map[string]string{"id": "compact-1", "status": "inProgress"}})
 			event("item/completed", map[string]any{"turnId": "compact-1", "item": map[string]string{"id": "item-1", "type": "contextCompaction"}})
 			event("turn/completed", map[string]any{"turn": map[string]string{"id": "compact-1", "status": "completed"}})
 		case "get_state":
