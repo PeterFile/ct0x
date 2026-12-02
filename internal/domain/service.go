@@ -160,6 +160,7 @@ type Service interface {
 	Submit(context.Context, Scope, ID, SubmissionInput, Mutation) (Submission, error)
 	Verifications(context.Context, Scope, ID, PageQuery) (Page[Verification], error)
 	Verify(context.Context, Scope, ID, VerificationInput, Mutation) (Verification, error)
+	VerificationCandidates(context.Context, Scope, ID, ID, PageQuery) (Page[Member], error)
 	RequestVerification(context.Context, Scope, ID, VerificationRequestInput, Mutation) (Verification, error)
 	Reviews(context.Context, Scope, ID, PageQuery) (Page[Review], error)
 	Review(context.Context, Scope, ID, ReviewInput, Mutation) (Review, error)

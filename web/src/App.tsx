@@ -37,7 +37,8 @@ function subscribeLayout(onChange: () => void) {
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
-  policy: ["policy", "decision", "agent_profile"], grants: ["grant"], tasks: ["task", "turn", "decision", "artifact"],
+  policy: ["policy", "decision", "agent_profile"], grants: ["grant"],
+  tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "thread", "task", "artifact"],
   runs: ["turn", "delivery", "workspace_operation", "session"], providers: ["provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
@@ -178,7 +179,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     policyPreviewTicket={operations === "policy" ? policyPreview?.ticket : undefined}
     previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview.id) : undefined}
     onDecisionChange={refreshDecisions}
-    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" ? undefined : scope), 0)}
+    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), 0)}
     request={request} onClose={page ? () => setPage(undefined) : undefined}
     onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id)} /> : null;
 

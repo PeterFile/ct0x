@@ -111,6 +111,13 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath+"/verifications", pageFields, func(q request) (domain.Page[domain.Verification], error) {
 			return s.Verifications(q.ctx, q.scope, q.id("task"), q.page)
 		}),
+		read(taskPath+"/verification-candidates", pageFields+" thread_id submission_id", func(q request) (domain.Page[domain.Member], error) {
+			submission := q.query.Get("submission_id")
+			if submission == "" || !bounded(submission, 256) {
+				return domain.Page[domain.Member]{}, domain.Invalid
+			}
+			return s.VerificationCandidates(q.ctx, q.scope, q.id("task"), domain.ID(submission), q.page)
+		}),
 		read(taskPath+"/reviews", pageFields+" thread_id", func(q request) (domain.Page[domain.Review], error) {
 			return s.Reviews(q.ctx, q.scope, q.id("task"), q.page)
 		}),

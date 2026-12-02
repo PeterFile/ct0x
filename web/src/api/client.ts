@@ -36,7 +36,7 @@ export function query(path: string, values: object) {
     if (value !== undefined && value !== "") params.set(key, String(value));
   }
   const string = params.toString();
-  return string ? `${path}?${string}` : path;
+  return string ? `${path}${path.includes("?") ? "&" : "?"}${string}` : path;
 }
 
 const journalKey = "aw:v1:writes";

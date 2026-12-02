@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -96,34 +97,71 @@ func verificationUserSource(r domain.Reader, scope domain.Scope, id domain.ID) (
 	return source, err
 }
 
+type verificationTarget struct {
+	task       domain.TaskDetails
+	submission domain.Submission
+	scope      domain.Scope
+	policy     domain.Policy
+}
+
+func loadVerificationTarget(r domain.Reader, scope domain.Scope, taskID, subID domain.ID) (target verificationTarget, err error) {
+	target.task, err = r.Task(scope, taskID)
+	if err != nil {
+		return target, err
+	}
+	task := target.task
+	if task.Assignment == nil || task.Mandate == nil || task.Assignment.MandateID != task.Mandate.ID {
+		return target, domain.PreconditionFailed
+	}
+	target.submission, err = verificationSubmission(r, scope, task, subID)
+	if err != nil {
+		return target, err
+	}
+	target.scope, err = submissionVerificationScope(r, task.Task, target.submission)
+	if err != nil {
+		return target, err
+	}
+	if scope.ThreadID != "" && scope != target.scope {
+		return target, domain.NotFound
+	}
+	target.policy, err = taskAuthority(r, target.scope, task)
+	return target, err
+}
+
+func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.Page[domain.Member], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) {
+		target, err := loadVerificationTarget(r, scope, taskID, subID)
+		if err != nil {
+			return domain.Page[domain.Member]{}, err
+		}
+		versions, err := submissionArtifactVersions(r, target.scope, target.submission)
+		if err != nil {
+			return domain.Page[domain.Member]{}, err
+		}
+		page, err := r.Members(target.scope, q)
+		if err != nil {
+			return page, err
+		}
+		page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
+			return !verifierEligibleForSubmission(target.task, target.submission, member) ||
+				verifierAuthoredArtifact(member.ID, versions) ||
+				!s.supportsVerifierTools(s.providerStatus(member.ProviderID))
+		})
+		return page, nil
+	})
+}
+
 func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput, m domain.Mutation) (domain.Verification, error) {
 	return mutate(ctx, s, "request_verification:"+string(taskID), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
 		var out domain.Verification
 		if in.SubmissionID == "" || in.VerifierMemberID == "" {
 			return out, domain.Invalid
 		}
-		task, err := tx.Task(scope, taskID)
+		target, err := loadVerificationTarget(tx, scope, taskID, in.SubmissionID)
 		if err != nil {
 			return out, err
 		}
-		if task.Assignment == nil || task.Mandate == nil || task.Assignment.MandateID != task.Mandate.ID {
-			return out, domain.PreconditionFailed
-		}
-		sub, err := verificationSubmission(tx, scope, task, in.SubmissionID)
-		if err != nil {
-			return out, err
-		}
-		submittedScope, err := submissionVerificationScope(tx, task.Task, sub)
-		if err != nil {
-			return out, err
-		}
-		if scope.ThreadID != "" && scope != submittedScope {
-			return out, domain.NotFound
-		}
-		p, err := taskAuthority(tx, submittedScope, task)
-		if err != nil {
-			return out, err
-		}
+		task, sub, submittedScope := target.task, target.submission, target.scope
 		member, err := tx.Member(submittedScope, in.VerifierMemberID)
 		if err != nil {
 			return out, err
@@ -136,7 +174,7 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		}
 		id := newID()
 		out = domain.Verification{ID: id, RequestID: id, TaskID: taskID, TaskRevision: sub.TaskRevision, VerifierID: in.VerifierMemberID,
-			Artifacts: sub.Artifacts, PolicyID: p.ID, CreatedAt: now(),
+			Artifacts: sub.Artifacts, PolicyID: target.policy.ID, CreatedAt: now(),
 			VerificationInput: domain.VerificationInput{SubmissionID: sub.ID, Kind: verifierKind, Outcome: domain.VerificationPending}}
 		notice, err := recordMessage(tx, events, submittedScope, domain.LocalUser, domain.SourcePolicy, "安排独立验证："+task.Title)
 		if err != nil {
@@ -197,23 +235,34 @@ func submissionVerificationScope(r domain.Reader, task domain.Task, sub domain.S
 }
 
 func checkVerifierEligibility(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission, member domain.Member) (map[domain.ArtifactRef]domain.ArtifactVersion, error) {
-	if member.ID == sub.SubmittedBy || member.ID == task.Assignment.MemberID || !verifierMemberAllowed(member, task.ID) {
+	if !verifierEligibleForSubmission(task, sub, member) {
 		return nil, domain.Forbidden
 	}
 	versions, err := submissionArtifactVersions(r, scope, sub)
 	if err != nil {
 		return nil, err
 	}
-	for _, version := range versions {
-		if version.AuthorID == member.ID {
-			return nil, domain.Forbidden
-		}
+	if verifierAuthoredArtifact(member.ID, versions) {
+		return nil, domain.Forbidden
 	}
 	return versions, nil
 }
 
+func verifierEligibleForSubmission(task domain.TaskDetails, sub domain.Submission, member domain.Member) bool {
+	return member.ID != sub.SubmittedBy && member.ID != task.Assignment.MemberID && verifierMemberAllowed(member, task.ID)
+}
+
 func verifierMemberAllowed(member domain.Member, taskID domain.ID) bool {
 	return member.Status == domain.MemberActive && (member.TaskID == "" || member.TaskID == taskID)
+}
+
+func verifierAuthoredArtifact(memberID domain.ID, versions map[domain.ArtifactRef]domain.ArtifactVersion) bool {
+	for _, version := range versions {
+		if version.AuthorID == memberID {
+			return true
+		}
+	}
+	return false
 }
 
 func checkVerifierArtifactAuthors(r domain.Reader, scope domain.Scope, refs []domain.ArtifactRef, verifier domain.ID) error {

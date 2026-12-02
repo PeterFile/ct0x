@@ -827,6 +827,32 @@ func TestIndependentVerifierUsesSubmittedAttemptThread(t *testing.T) {
 	f.waitForSettled(t, owner.identity.TurnID)
 	review(current, "review-with-old-pass", 409)
 
+	newVerifier := func(name string, thread domain.Scope) domain.Member {
+		t.Helper()
+		member, err := f.s.SaveMember(f.ctx, thread, "", domain.MemberInput{
+			Name: name, ProviderID: "test", Lifecycle: domain.Temporary,
+		}, key(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return member
+	}
+	originVerifier := newVerifier("仅起源话题验证成员", scopeA)
+	linkedVerifier := newVerifier("仅交付话题验证成员", scopeB)
+	candidatesPath := path + "/verification-candidates?submission_id="
+	response[any](t, f.request("GET", candidatesPath+string(first.ID), "", "", ""), 412)
+	candidatesPath += string(current.ID)
+	for _, suffix := range []string{"", "&thread_id=" + string(scopeB.ThreadID)} {
+		candidates := response[domain.Page[domain.Member]](t, f.request("GET", candidatesPath+suffix, "", "", ""), 200)
+		has := func(id domain.ID) bool {
+			return slices.ContainsFunc(candidates.Items, func(member domain.Member) bool { return member.ID == id })
+		}
+		if !has(linkedVerifier.ID) || has(originVerifier.ID) {
+			t.Errorf("verifier candidates outside submitted topic: %+v", candidates.Items)
+		}
+	}
+	response[any](t, f.request("GET", candidatesPath+"&thread_id="+string(scopeA.ThreadID), "", "", ""), 404)
+
 	pending := request(current, "verify-linked-submission")
 	verifier := f.next(t)
 	defer close(verifier.release)
@@ -1042,6 +1068,28 @@ func TestVerifierEligibilityUsesEveryPinnedArtifactAuthor(t *testing.T) {
 				{ArtifactID: current[0].ArtifactID, VersionID: current[0].ID},
 				{ArtifactID: second.ArtifactID, VersionID: second.ID},
 			})
+			unsupported, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{
+				Name: "未启用验证工具的成员", ProviderID: "without-verifier-tools",
+			}, key("unsupported verifier"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			response[any](t, f.requestVerifier(sub, unsupported.ID), 403)
+			candidates := response[domain.Page[domain.Member]](t, f.request("GET",
+				f.path()+"/verification-candidates?submission_id="+string(sub.ID), "", "", ""), 200)
+			want := []domain.ID{f.coordinator.ID}
+			if !pinAuthoredVersion {
+				want = append(want, f.child.ID)
+			}
+			got := make([]domain.ID, 0, len(candidates.Items))
+			for _, candidate := range candidates.Items {
+				got = append(got, candidate.ID)
+			}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("verifier candidates = %v, want %v", got, want)
+			}
 			w := f.requestVerifier(sub, f.child.ID)
 			if pinAuthoredVersion {
 				if w.Code != 403 {

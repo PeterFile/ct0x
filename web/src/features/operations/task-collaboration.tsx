@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, ProviderStatus, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
   artifactRef, ArtifactFields, Data, Facts, Field, Form, id, memberOptions, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
@@ -26,34 +26,36 @@ export function TaskCollaboration({ context, write, path, task }: {
   const delegations = usePage<WorkDelegation>(context, loaded ? path + "/delegations" : "");
   const reports = usePage<WorkReport>(context, loaded ? path + "/reports" : "");
   const verifications = usePage<Verification>(context, loaded ? path + "/verifications" : "");
-  const owner = task.assignment?.member_id ?? task.assignee_member_id;
-  const eligible = context.members.filter(member => member.status === "active" &&
-    member.id !== owner && (!member.task_id || member.task_id === task.id));
   const currentSubmission = task.status === "submitted" ? task.current_submission_id : undefined;
-  const providers = useRead<ProviderStatus[]>(context, loaded && currentSubmission ? "/api/v1/providers" : undefined);
-  const verifierProviderIDs = new Set(providers.data?.filter(provider => provider.verifier_tools).map(provider => provider.id));
-  const canHandBack = !!task.assignment && !!task.mandate && !!task.active_attempt_id && (task.status === "open" || !!currentSubmission);
-  const canDelegate = task.status === "open" && canHandBack;
-  const delegateMembers = canDelegate ? eligible.filter(member => !member.tools?.length || member.tools.includes("handback_work")) : [];
-  const needsAttemptThread = loaded && (currentSubmission ? eligible : delegateMembers).some(member => member.thread_id);
-  const attempts = useCatalog<Attempt>(needsAttemptThread ? path + "/attempts" : "", context.revision, context.request);
-  const currentAttempt = attempts.data?.find(attempt => attempt.id === task.active_attempt_id);
+  const candidates = useCatalog<Member>(loaded && currentSubmission ?
+    path + "/verification-candidates?submission_id=" + id(currentSubmission) : "", context.revision, context.request);
+  const attemptPath = loaded && task.active_attempt_id && task.mandate && task.assignment?.mandate_id === task.mandate.id &&
+    (task.status === "open" || task.status === "submitted") ? path + "/attempts" : "";
+  const attempts = useCatalog<Attempt>(attemptPath, context.revision, context.request);
+  const currentAttempt = attempts.data?.find(attempt => attempt.id === task.active_attempt_id &&
+    attempt.task_revision === task.revision && attempt.assignment_id === task.assignment?.id);
   const turnID = currentAttempt?.turn_id;
-  const currentTurn = useRead<Pick<AgentRun, "thread_id">>(context, turnID ? "/api/v1/me/agent-runs/" + id(turnID) : undefined);
-  const executionThread = currentTurn.data?.thread_id;
-  const submittedThread = currentAttempt && !turnID ? task.thread_id : executionThread;
-  const delegateOptions = memberOptions(delegateMembers.filter(member => !member.thread_id || member.thread_id === executionThread));
-  const verifierOptions = memberOptions(eligible.filter(member => verifierProviderIDs.has(member.provider_id ?? "") &&
-    (!member.thread_id || member.thread_id === submittedThread)));
-  const scopeError = attempts.error || currentTurn.error;
-  const scopeLoading = needsAttemptThread && (!attempts.data || (!!turnID && !currentTurn.data));
-  const scopeStatus = scopeError ? <p role="alert">{scopeError}</p> : scopeLoading ? <p role="status">正在读取当前执行话题…</p> : null;
+  const ownerTurn = useRead<Pick<AgentRun, "member_id" | "thread_id">>(context, turnID ? "/api/v1/me/agent-runs/" + id(turnID) : undefined);
+  const executionThread = ownerTurn.data?.thread_id;
+  const owner = task.assignment?.member_id;
+  const scopeError = attempts.error || ownerTurn.error;
+  const scopeLoading = !!attemptPath && (!attempts.data || (!!turnID && !ownerTurn.data));
+  const canHandBack = !!executionThread && ownerTurn.data?.member_id === owner && !scopeError;
+  const canDelegate = task.status === "open" && canHandBack;
+  const delegateOptions = canDelegate ? memberOptions(context.members.filter(member => member.id !== owner &&
+    (!member.task_id || member.task_id === task.id) && (!member.thread_id || member.thread_id === executionThread) &&
+    (!member.tools?.length || member.tools.includes("handback_work")))) : [];
   const checks = verifications.data?.items.filter(item => item.request_id) ?? [];
   const memberName = (id?: string) => id === "user" ? "本地用户" : context.members.find(member => member.id === id)?.name ?? id;
 
   return <details onToggle={event => { if (event.currentTarget.open) setLoaded(true); }}>
     <summary>任务内协作</summary>
     {loaded && <>
+      {!canHandBack && (task.status === "open" || attemptPath) && (
+        scopeError ? <p role="alert">{scopeError}</p> :
+        scopeLoading ? <p role="status">正在读取负责人的执行轮次…</p> :
+        <p role="status">{task.status === "open" ? "等待负责人开始执行，开始后可委派或回交。" : "等待负责人开始执行，开始后可回交。"}</p>
+      )}
       <section aria-label="任务委派">
         <h4>委派</h4>
         <Data {...delegations}>
@@ -70,7 +72,6 @@ export function TaskCollaboration({ context, write, path, task }: {
           </article>) : <p>没有委派记录。</p>}
           {delegations.controls}
         </Data>
-        {canDelegate && scopeStatus}
         {delegateOptions.length > 0 && <Form onSubmit={data => {
           const body: DelegationInput = { delegate_member_id: value(data, "member"), question: value(data, "question"), artifacts: reportedArtifacts(data) };
           return write.send(path + "/delegations", "POST", body, "委派已登记。");
@@ -104,7 +105,6 @@ export function TaskCollaboration({ context, write, path, task }: {
           <details><summary>附上回交成果版本</summary><ArtifactFields /></details>
           <Submit label="回交协调员" busy={write.busy} />
         </Form>}
-        {task.status === "open" && !canHandBack && <p>负责人开始执行当前版本后可委派或回交。</p>}
       </section>
       <section aria-label="成员独立验证">
         <h4>成员独立验证</h4>
@@ -120,15 +120,14 @@ export function TaskCollaboration({ context, write, path, task }: {
           </article>) : <p>没有成员独立验证记录。</p>}
           {verifications.controls}
         </Data>
-        {currentSubmission && scopeStatus}
-        {currentSubmission && <Data {...providers}>
-          {verifierOptions.length > 0 ? <Form key={currentSubmission} onSubmit={data => {
+        {currentSubmission && <Data error={candidates.error} data={candidates.error ? undefined : candidates.data}>
+          {candidates.data?.length ? <Form key={currentSubmission} onSubmit={data => {
             const body: VerificationRequestInput = { verifier_member_id: value(data, "verifier"), submission_id: currentSubmission };
             return write.send(path + "/verification-requests", "POST", body, "独立验证已排队。");
           }}>
-            <Select label="独立验证成员" name="verifier" options={verifierOptions} placeholder="选择当前提交的验证成员" required />
+            <Select label="独立验证成员" name="verifier" options={memberOptions(candidates.data)} placeholder="选择当前提交的验证成员" required />
             <Submit label="安排独立验证" busy={write.busy} />
-          </Form> : !scopeError && !scopeLoading && <p>没有可用的独立验证成员。</p>}
+          </Form> : <p>没有可用的独立验证成员。</p>}
         </Data>}
       </section>
     </>}
