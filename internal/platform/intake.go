@@ -121,11 +121,11 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		if !explicit {
 			authority = domain.PolicyAuthority
 		}
-		m, a, err := assign(tx, source.Scope, t, in.AssigneeMemberID, p, source.ID, authority, 1)
+		_, a, err := assign(tx, source.Scope, t, in.AssigneeMemberID, p, source.ID, authority, 1, nil)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := seedTask(tx, events, source.Scope, t, m, a, source); err != nil {
+		if err := seedTask(tx, events, source.Scope, t, a, source); err != nil {
 			return nil, nil, err
 		}
 		return nil, &t, nil

@@ -139,8 +139,8 @@ type Reader interface {
 	Message(Scope, ID) (Message, error)
 	History(Scope, HistoryQuery) (Page[Message], error)
 	Delivery(Scope, ID) (Delivery, error)
-	DispatchQueue(int) ([]DispatchIntent, error)
-	WakeupQueue(int) ([]Wakeup, error)
+	DispatchQueue(int, int64) ([]DispatchIntent, error)
+	WakeupQueue(int, Wakeup) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
 	Sessions(Scope, PageQuery) (Page[Session], error)
 	Session(Scope, ID) (Session, error)
@@ -209,6 +209,7 @@ type Transaction interface {
 	EndMandate(Scope, ID, MandateStatus, string, time.Time) error
 	SaveAssignment(Assignment) error
 	SaveDependency(Scope, Dependency) error
+	RebindDependency(Scope, ID, Dependency) error
 	InsertLineage(TaskLineage) error
 	SaveAttempt(Attempt) error
 	InsertWorkInput(TaskWorkInput) error

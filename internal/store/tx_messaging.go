@@ -178,8 +178,9 @@ func scanWakeup(s scanner) (w domain.Wakeup, err error) {
 	return
 }
 
-func (r repository) WakeupQueue(n int) ([]domain.Wakeup, error) {
-	return readList(r, scanWakeup, wakeupSelect+` WHERE state='pending' ORDER BY created_at,id LIMIT ?`, limit(n))
+func (r repository) WakeupQueue(n int, after domain.Wakeup) ([]domain.Wakeup, error) {
+	return readList(r, scanWakeup, wakeupSelect+` WHERE state='pending' AND (created_at,id)>(?,?) ORDER BY created_at,id LIMIT ?`,
+		stamp(after.CreatedAt), after.ID, limit(n))
 }
 
 func (r repository) Wakeup(id domain.ID) (domain.Wakeup, error) {
@@ -197,14 +198,14 @@ func (r repository) SaveWakeup(w domain.Wakeup) error {
 		w.UseWorktree, w.BaseCommit, w.Reason, w.State, stamp(w.CreatedAt), stamp(w.UpdatedAt))
 }
 
-func (r repository) DispatchQueue(n int) ([]domain.DispatchIntent, error) {
+func (r repository) DispatchQueue(n int, after int64) ([]domain.DispatchIntent, error) {
 	return readList(r, func(row scanner) (d domain.DispatchIntent, err error) {
 		err = row.Scan(&d.Sequence, &d.SourceID, &d.MessageID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.State, &d.DeliveryID, &d.MemberID,
 			&d.RouteKind, &d.JoinNoticeID, maybeWhen(&d.CompletedAt), when(&d.CreatedAt))
 		return
 	}, `SELECT sequence,source_id,message_id,project_id,channel_id,thread_id,state,COALESCE(delivery_id,''),COALESCE(recipient_member_id,''),
 		COALESCE(route_kind,''),COALESCE(join_notice_message_id,''),completed_at,created_at FROM channel_dispatch_intents
-		WHERE state='pending' ORDER BY sequence LIMIT ?`, limit(n))
+		WHERE state='pending' AND sequence>? ORDER BY sequence LIMIT ?`, after, limit(n))
 }
 
 func (r repository) SaveDispatch(d domain.DispatchIntent) error {

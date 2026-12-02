@@ -30,7 +30,7 @@ func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domai
 	if err != nil {
 		return g, err
 	}
-	explicit := a.task.Mandate.AuthorityKind == domain.ExplicitAuthority && a.task.Mandate.PolicyRevision == p.Revision && a.task.WorkspaceWrite
+	explicit := a.task.Mandate.AuthorityKind != domain.PolicyAuthority && a.task.Mandate.PolicyRevision == p.Revision && a.task.WorkspaceWrite
 	if (p.Tier == domain.ChatOnly && !explicit) || (write && (!a.task.WorkspaceWrite ||
 		(!explicit && (!p.Enabled || p.Tier != domain.AuthorizedWrite || !p.AllowWorkspaceChanges)))) {
 		return g, domain.Forbidden

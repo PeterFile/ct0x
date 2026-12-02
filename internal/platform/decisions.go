@@ -120,11 +120,11 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err != nil {
 				return d, err
 			}
-			mandate, a, err := assign(tx, d.Scope, newTask, worker, p, d.SourceMessageID, domain.ExplicitAuthority, 1)
+			_, a, err := assign(tx, d.Scope, newTask, worker, p, d.SourceMessageID, domain.ExplicitAuthority, 1, nil)
 			if err != nil {
 				return d, err
 			}
-			if err := seedTask(tx, events, d.Scope, newTask, mandate, a, answer); err != nil {
+			if err := seedTask(tx, events, d.Scope, newTask, a, answer); err != nil {
 				return d, err
 			}
 		case domain.HandoverTask:
@@ -147,13 +147,14 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err := tx.SaveTask(t.Task); err != nil {
 				return d, err
 			}
-			mandate, a, err := assign(tx, d.Scope, t.Task, worker, p, answer.ID, domain.ExplicitAuthority, t.Mandate.AuthorityGeneration+1)
+			_, a, err := assign(tx, d.Scope, t.Task, worker, p, answer.ID, domain.ExplicitAuthority, t.Mandate.AuthorityGeneration+1, nil)
 			if err != nil {
 				return d, err
 			}
-			if err := seedTask(tx, events, d.Scope, t.Task, mandate, a, answer); err != nil {
+			if _, err := enqueue(tx, events, answer, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID}); err != nil {
 				return d, err
 			}
+			emit(events, domain.EventTask, d.Scope, t.ID)
 		case domain.RebindDependency:
 			if option.Effect == "dismiss" {
 				break
@@ -193,7 +194,7 @@ func defaultPolicyLimits(in *domain.PolicyInput) {
 	}
 }
 
-func seedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, t domain.Task, m domain.Mandate, a domain.Assignment, source domain.Message) error {
+func seedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, t domain.Task, a domain.Assignment, source domain.Message) error {
 	if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, TaskID: t.ID, TaskRevision: t.Revision, Revision: 1, Kind: domain.ThreadGoal,
 		Content: t.Title, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: now()}); err != nil {
 		return err
@@ -201,11 +202,6 @@ func seedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope,
 	emit(events, domain.EventTask, scope, t.ID)
 	if a.ID == "" {
 		return nil
-	}
-	for _, dep := range t.Dependencies {
-		if err := pinReady(tx, scope, domain.Dependency{DependencyInput: dep}); err != nil {
-			return nil
-		}
 	}
 	_, err := enqueue(tx, events, source, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID})
 	return err

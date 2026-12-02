@@ -183,7 +183,7 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		if err != nil {
 			return out, err
 		}
-		m, a, err := assign(tx, scope, child, t.Assignment.MemberID, p, source.ID, domain.RepairAuthority, 1)
+		m, a, err := assign(tx, scope, child, t.Assignment.MemberID, p, source.ID, domain.RepairAuthority, 1, t.Mandate.GrantIDs)
 		if err != nil {
 			return out, err
 		}
@@ -197,7 +197,7 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 			PolicyRevision: rev, ArtifactVersions: sub.Artifacts, CreatedAt: now()}); err != nil {
 			return out, err
 		}
-		if err := seedTask(tx, events, scope, child, m, a, source); err != nil {
+		if err := seedTask(tx, events, scope, child, a, source); err != nil {
 			return out, err
 		}
 	}

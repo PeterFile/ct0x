@@ -179,6 +179,19 @@ func (r repository) SaveDependency(s domain.Scope, d domain.Dependency) error {
 		optionalTime(d.ReboundAt), stamp(d.CreatedAt))
 }
 
+func (r repository) RebindDependency(s domain.Scope, previous domain.ID, d domain.Dependency) error {
+	return r.change(`WITH RECURSIVE required(id) AS (
+		SELECT ? UNION SELECT dependency_task_id FROM task_dependencies JOIN required ON task_id=required.id
+		WHERE project_id=? AND channel_id=?
+	)
+	UPDATE task_dependencies SET dependency_task_id=?,pinned_dependency_revision=?,pinned_submission_id=?,pinned_artifact_id=?,
+		pinned_version_id=?,rebound_from_version_id=pinned_version_id,rebound_by='user',rebound_at=?
+	WHERE task_id=? AND dependency_task_id=? AND project_id=? AND channel_id=? AND pinned_version_id=?
+	AND task_id NOT IN (SELECT id FROM required)`, domain.PreconditionFailed,
+		d.DependencyTaskID, s.ProjectID, s.ChannelID, d.DependencyTaskID, d.Pin.TaskRevision, d.Pin.SubmissionID, d.Pin.ArtifactID,
+		d.Pin.VersionID, optionalTime(d.ReboundAt), d.TaskID, previous, s.ProjectID, s.ChannelID, d.ReboundFromVersionID)
+}
+
 func scanLineage(s scanner) (l domain.TaskLineage, err error) {
 	err = s.Scan(&l.ID, &l.ProjectID, &l.ChannelID, &l.ThreadID, &l.Kind, &l.ChildTaskID, &l.ParentTaskID, &l.ParentTaskRevision,
 		&l.ParentSubmissionID, &l.ParentReviewID, &l.ParentMandateID, &l.ChildMandateID, &l.PolicyRevision, jsonInto(&l.ArtifactVersions), when(&l.CreatedAt))

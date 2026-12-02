@@ -266,6 +266,16 @@ func TestCreateTaskGrantsNothingAndTemporaryLeaveHasHandover(t *testing.T) {
 	if err != nil || len(d.Items) != 1 || d.Items[0].Kind != domain.HandoverDecision {
 		t.Fatalf("handover %+v %v", d, err)
 	}
+	next := f.member(t, "乙", domain.Permanent)
+	decision := d.Items[0]
+	if _, err := f.s.AnswerDecision(f.ctx, decision.ID, domain.AnswerInput{Version: decision.Version, MemberID: next.ID}, key("handover")); err != nil {
+		t.Fatal(err)
+	}
+	assigned, err := f.s.Task(f.ctx, f.scope, decision.TaskID)
+	if err != nil || assigned.Status != domain.TaskOpen || assigned.Assignment == nil || assigned.Assignment.MemberID != next.ID ||
+		assigned.Mandate == nil || assigned.Mandate.AuthorityGeneration != 2 {
+		t.Fatalf("reassigned %+v %v", assigned, err)
+	}
 }
 
 func TestDiscussionOnlyUnknownReconcileChecksIdentity(t *testing.T) {
