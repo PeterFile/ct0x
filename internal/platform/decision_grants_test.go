@@ -3,6 +3,7 @@ package platform_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"testing"
@@ -210,6 +211,75 @@ func TestConsoleScopedAuthorizationFiltersRevokedDirectory(t *testing.T) {
 				*receipts.Items[0].AnswerOptionIndex != choice || !slices.Equal(receipts.Items[0].Question.Options, options) || len(receipts.Items[0].Unavailable) != 0 {
 				t.Fatalf("receipt lost the selected original option or user note: %+v", receipts.Items)
 			}
+		})
+	}
+}
+
+func TestConsoleDirectoryAuthorizationLimitsGrantedMembers(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		granted, shown []int
+	}{
+		{"seventh-only", []int{6}, []int{6}},
+		{"first-six-with-grants", []int{1, 2, 3, 4, 5, 6, 7}, []int{1, 2, 3, 4, 5, 6}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			api, base := libraryAPI(t, f), channelAPI(f.scope)
+			for i := range 8 {
+				f.member(t, fmt.Sprintf("调查成员 %d", i+1), domain.Permanent)
+			}
+			members := libraryResponse[domain.Page[domain.Member]](t, libraryRequest(t, api, http.MethodGet, base+"/members", "", "", nil), http.StatusOK).Items
+			if len(members) != 8 {
+				t.Fatalf("member count = %d, want 8", len(members))
+			}
+			grants := make(map[int]domain.WorkspaceGrant, len(tc.granted))
+			for _, position := range tc.granted {
+				member := members[position].ID
+				grants[position] = libraryResponse[domain.WorkspaceGrant](t, libraryRequest(t, api, http.MethodPost, base+"/workspace-grants", "grant-"+string(member), "",
+					domain.GrantInput{MemberID: member, Root: t.TempDir(), Scope: domain.ReadOnly}), http.StatusCreated)
+			}
+			request := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, base+"/messages", "directory-investigation", "",
+				domain.MessageInput{Content: "请调查目录中的样本。"}), http.StatusCreated)
+			if request.Task != nil || request.Decision == nil || request.Decision.Question.PolicyOperation != domain.ReadOnlyInvestigation {
+				t.Fatalf("expected a read-only authorization card: %+v", request)
+			}
+			decision := *request.Decision
+			options := decision.Question.Options
+			if len(options) != 2*len(tc.shown)+1 {
+				t.Fatalf("read-only card options = %+v, want two per member at positions %v and dismiss", options, tc.shown)
+			}
+			for i, position := range tc.shown {
+				grant := grants[position]
+				for j, effect := range []string{"authorize", "authorize_permanent"} {
+					option := options[2*i+j]
+					if option.Effect != effect || option.MemberID != grant.MemberID || option.GrantID != grant.ID {
+						t.Errorf("option %d = %+v, want %s for member position %d and grant %s", 2*i+j, option, effect, position, grant.ID)
+					}
+				}
+			}
+			if options[len(options)-1].Effect != "dismiss" {
+				t.Fatal("read-only card did not end with the dismiss option")
+			}
+			pending := libraryResponse[domain.Page[domain.Decision]](t, libraryRequest(t, api, http.MethodGet, "/api/v1/me/pending-decisions", "", "", nil), http.StatusOK)
+			if len(pending.Items) != 1 || pending.Items[0].ID != decision.ID || !slices.Equal(pending.Items[0].Question.Options, options) ||
+				len(pending.Items[0].UnavailableOptionIndices) != 0 {
+				t.Fatalf("pending decisions did not expose the available card options: %+v", pending.Items)
+			}
+			choice := 2 * (len(tc.shown) - 1)
+			answer := domain.AnswerInput{Version: decision.Version, OptionIndex: &choice}
+			answerPath := "/api/v1/me/decisions/" + string(decision.ID) + "/answer"
+			libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, answerPath, "approve-read-only", "", answer), http.StatusOK)
+			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, base+"/tasks?thread_id="+string(decision.ThreadID), "", "", nil), http.StatusOK)
+			if len(tasks.Items) != 1 {
+				t.Fatalf("read-only approval created %d tasks, want one", len(tasks.Items))
+			}
+			work := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, base+"/tasks/"+string(tasks.Items[0].ID), "", "", nil), http.StatusOK)
+			grant := grants[tc.shown[len(tc.shown)-1]]
+			if work.WorkspaceWrite || work.AssigneeMemberID != grant.MemberID || work.Mandate == nil || !slices.Equal(work.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+				t.Fatalf("approval did not admit read-only work bound to the selected member and directory: %+v", work)
+			}
+			t.Logf("read-only card offered %d granted members and approved the directory for member %d", len(tc.shown), tc.shown[len(tc.shown)-1]+1)
 		})
 	}
 }
