@@ -82,12 +82,14 @@ function PiConnection({ status, write }: { status: ProviderStatus; write: Write 
 
 function ProviderSelector({ group, write }: { group: ProviderInstallations; write: Write }) {
   const { choice, candidates, configured_path } = group;
+  const selectable = (candidate: ProviderInstallations["candidates"][number]) =>
+    candidate.install === "installed" && !!candidate.version?.trim();
   const saved = choice && candidates.find(candidate =>
     candidate.path === choice.path && candidate.version === choice.version && candidate.install === "installed");
   const current = choice ? saved?.path ?? "saved" : "";
   const [draft, setDraft] = useState<string>();
   const path = draft ?? current;
-  const picked = candidates.find(candidate => candidate.path === path && candidate.install === "installed");
+  const picked = candidates.find(candidate => candidate.path === path && selectable(candidate));
   const pathOnly = choice && !choice.version && candidates.some(candidate => candidate.path === choice.path && candidate.install === "installed");
   const canSave = !write.busy && path !== current && (path === "" || !!picked);
   return <>
@@ -107,8 +109,8 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
           {current === "saved" && <option value="saved" disabled>
             {pathOnly ? "已固定路径" : `已保存的${choice?.version ? `版本 ${choice.version} ` : "路径"}不可用`}
           </option>}
-          {candidates.map(candidate => <option key={candidate.path} value={candidate.path} disabled={candidate.install !== "installed"}>
-            {candidate.version ?? "版本未知"} · {candidate.path}{candidate.install === "incompatible" ? "（不兼容）" : ""}
+          {candidates.map(candidate => <option key={candidate.path} value={candidate.path} disabled={!selectable(candidate)}>
+            {candidate.version?.trim() || "版本未知"} · {candidate.path}{candidate.install === "incompatible" ? "（不兼容）" : ""}
           </option>)}
         </select>
       </label>
