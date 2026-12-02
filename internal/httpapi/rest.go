@@ -197,11 +197,11 @@ func writeProblem(w http.ResponseWriter, err error) {
 		domain.Conflict: 409, domain.PreconditionFailed: 412, domain.PreconditionRequired: 428,
 		domain.Unavailable: 503, domain.Internal: 500,
 	}[problem.Code]
-	if status == 0 {
-		status = 500
+	if status == 0 || problem.Code == domain.Internal {
+		status = http.StatusInternalServerError
 		problem = domain.Problem{Code: domain.Internal}
 	}
-	problem.Message = problem.Code.Error()
+	problem.Message = problem.Error()
 	WriteJSON(w, status, struct {
 		Error domain.Problem `json:"error"`
 	}{problem})

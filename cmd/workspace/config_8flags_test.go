@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,6 +64,26 @@ func TestParseConfigValidOverridesAndHelp(t *testing.T) {
 	}
 	if cfg.listen != "127.0.0.1:0" || cfg.maxActive != 8 || cfg.sqliteSync != store.SyncNormal {
 		t.Fatalf("unexpected parsed config: %+v", cfg)
+	}
+}
+
+func TestRunPrintsHelpOnceWithoutStarting(t *testing.T) {
+	for _, arg := range []string{"--help", "-h"} {
+		t.Run(arg, func(t *testing.T) {
+			dataDir := filepath.Join(t.TempDir(), "data")
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			var output bytes.Buffer
+			if err := run(ctx, []string{"--data-dir", dataDir, arg}, &output); err != nil {
+				t.Fatalf("help returned an error: %v", err)
+			}
+			if count := strings.Count(output.String(), "用法：workspace [选项]"); count != 1 {
+				t.Fatalf("help printed %d usage headers, want 1:\n%s", count, &output)
+			}
+			if _, err := os.Stat(dataDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("help touched the data directory: %v", err)
+			}
+		})
 	}
 }
 
