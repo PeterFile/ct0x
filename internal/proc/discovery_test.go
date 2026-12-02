@@ -124,10 +124,16 @@ func TestFindToolsEnumeratesVersionManagers(t *testing.T) {
 	for _, goos := range []string{"darwin", "linux"} {
 		t.Run(goos, func(t *testing.T) {
 			f := newDiscoveryFixture(t, goos)
+			installPi := func(bin string) string {
+				pkg := filepath.Join(filepath.Dir(bin), "lib", "node_modules", "@earendil-works", "pi-coding-agent")
+				cli := script(t, filepath.Join(pkg, "dist", "cli.js"), "exit 0")
+				put(t, filepath.Join(pkg, "package.json"), `{"name":"@earendil-works/pi-coding-agent","version":"1.5.2","bin":{"pi":"dist/cli.js"}}`, 0600)
+				link(t, filepath.Join(bin, "pi"), cli)
+				return physicalPath(t, cli)
+			}
 			nvm := filepath.Join(f.home, ".nvm")
 			nvmBin := func(version string) string {
-				bin := filepath.Join(nvm, "versions", "node", version, "bin")
-				return script(t, filepath.Join(bin, "pi"), "exit 0")
+				return installPi(filepath.Join(nvm, "versions", "node", version, "bin"))
 			}
 			old := nvmBin("v9.9.1")
 			preferred := nvmBin("v18.4.0")
@@ -137,22 +143,22 @@ func TestFindToolsEnumeratesVersionManagers(t *testing.T) {
 			put(t, filepath.Join(nvm, "alias", "lts", "hydrogen"), "v18\n", 0o600)
 
 			mise := filepath.Join(f.home, ".local", "share", "mise", "installs", "node")
-			mise9 := script(t, filepath.Join(mise, "9.4.0", "bin", "pi"), "exit 0")
-			mise20 := script(t, filepath.Join(mise, "20.19.0", "bin", "pi"), "exit 0")
+			mise9 := installPi(filepath.Join(mise, "9.4.0", "bin"))
+			mise20 := installPi(filepath.Join(mise, "20.19.0", "bin"))
 			mise20Alias := filepath.Join(mise, "latest")
 			link(t, mise20Alias, "20.19.0")
-			system := script(t, filepath.Join(f.system[0], "pi"), "exit 0")
+			system := installPi(f.system[0])
 			if got := f.findTools("pi"); !slices.Equal(got, []string{preferred, latest, old, mise20, mise9, system}) {
 				t.Error("expected nvm default, remaining Node versions in numeric order, and system fallback")
 			}
 			primary := link(t, filepath.Join(f.bin, "pi"), latest)
-			if got := f.findTools("pi"); !slices.Equal(got, []string{primary, preferred, old, mise20, mise9, system}) {
+			if got := f.findTools("pi"); !slices.Equal(got, []string{latest, preferred, old, mise20, mise9, system}) {
 				t.Error("the inherited PATH alias must take precedence without duplicating its target")
 			}
 			if got, err := f.lookPath("pi"); err != nil || got != primary {
 				t.Error("LookPath must return the inherited executable")
 			}
-			if got := ToolIn("pi", []string{filepath.Dir(primary), filepath.Dir(system)}); got != primary {
+			if got := ToolIn("pi", []string{filepath.Dir(primary), f.system[0]}); got != primary {
 				t.Error("ToolIn must return the first executable")
 			}
 		})
@@ -170,10 +176,16 @@ func TestFindToolsIncludesHomebrewVersionsFromStaticSystemPath(t *testing.T) {
 	if !slices.Equal(f.system, []string{f.bin, systemBin}) {
 		t.Fatalf("static system directories = %v", f.system)
 	}
-	old := script(t, filepath.Join(prefix, "Cellar", "codex", "0.172.0", "bin", "codex"), "exit 1")
-	latest := script(t, filepath.Join(prefix, "Cellar", "codex", "0.173.0", "bin", "codex"), "exit 1")
-	alias := link(t, filepath.Join(systemBin, "codex"), latest)
-	if got := f.findTools("codex"); !slices.Equal(got, []string{alias, old}) {
+	install := func(version string) string {
+		dir := filepath.Join(prefix, "Cellar", "codex", version)
+		manifest := fmt.Sprintf(`{"layoutVersion":1,"version":%q,"variant":"codex","target":"x86_64-apple-darwin","entrypoint":"bin/codex","pathDir":"codex-path","resourcesDir":"codex-resources"}`, version)
+		put(t, filepath.Join(dir, "codex-package.json"), manifest, 0600)
+		return physicalPath(t, script(t, filepath.Join(dir, "bin", "codex"), "exit 1"))
+	}
+	old, latest := install("0.172.0"), install("0.173.0")
+	script(t, filepath.Join(prefix, "Cellar", "codex", "0.174.0", "bin", "codex"), "exit 1")
+	link(t, filepath.Join(systemBin, "codex"), latest)
+	if got := f.findTools("codex"); !slices.Equal(got, []string{latest, old}) {
 		t.Fatalf("Homebrew candidate paths = %v", got)
 	}
 	if got := f.version(context.Background(), "codex", old, MetadataOnly); got != "0.172.0" {
@@ -181,7 +193,16 @@ func TestFindToolsIncludesHomebrewVersionsFromStaticSystemPath(t *testing.T) {
 	}
 }
 
-func TestBinsOwnRejectsConflictingInstallationEvidence(t *testing.T) {
+func physicalPath(t *testing.T, path string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}
+
+func TestFindToolsRejectsConflictingInstallationEvidence(t *testing.T) {
 	f := newDiscoveryFixture(t, "linux")
 	put(t, filepath.Join(f.home, ".codex", "config.toml"), "", 0o600)
 	put(t, filepath.Join(f.home, ".config", "opencode", "opencode.json"), "{}", 0o600)
@@ -189,38 +210,38 @@ func TestBinsOwnRejectsConflictingInstallationEvidence(t *testing.T) {
 		t.Fatal("empty provider configuration must not count as an installation")
 	}
 	foreign := script(t, filepath.Join(f.root, "unrelated"), "exit 0")
-	alias := link(t, filepath.Join(f.bin, "codex"), foreign)
+	link(t, filepath.Join(f.bin, "codex"), foreign)
 	misnamed := script(t, filepath.Join(f.root, "node_modules", "other", "bin", "opencode"), "exit 0")
 	put(t, filepath.Join(f.root, "node_modules", "other", "package.json"), `{"name":"other","version":"9.1.0","bin":{"opencode":"bin/opencode"}}`, 0o600)
-	npm := link(t, filepath.Join(f.bin, "opencode"), misnamed)
-	if BinsOwn("codex", alias) || len(f.findTools("codex")) != 0 {
+	link(t, filepath.Join(f.bin, "opencode"), misnamed)
+	if len(f.findTools("codex")) != 0 {
 		t.Error("an alias to an unrelated executable must be excluded")
 	}
-	if BinsOwn("opencode", npm) || len(f.findTools("opencode")) != 0 {
+	if len(f.findTools("opencode")) != 0 {
 		t.Error("an unrelated npm package exporting the same bin name must be excluded")
 	}
 }
 
-func TestBinsOwnRejectsEditorCopilotLauncher(t *testing.T) {
+func TestFindToolsRejectsEditorCopilotLauncher(t *testing.T) {
 	f := newDiscoveryFixture(t, "darwin")
 	editor := filepath.Join(f.root, "Visual Studio Code.app", "Contents", "Resources", "app")
 	put(t, filepath.Join(editor, "product.json"), "{}", 0o600)
 	shim := script(t, filepath.Join(editor, "bin", "copilot-shim", "copilot"), "exit 0")
 	link(t, filepath.Join(f.bin, "copilot"), shim)
 	own := script(t, filepath.Join(f.home, ".local", "bin", "copilot"), "exit 0")
-	if BinsOwn("copilot", shim) || !slices.Equal(f.findTools("copilot"), []string{own}) {
+	if !slices.Equal(f.findTools("copilot"), []string{own}) {
 		t.Error("the editor launcher must not hide the standalone CLI")
 	}
 }
 
-func TestBinsOwnRejectsBrokenAndForeignShims(t *testing.T) {
+func TestFindToolsRejectsBrokenAndForeignShims(t *testing.T) {
 	f := newDiscoveryFixture(t, "linux")
 	pkg := filepath.Join(f.bin, "node_modules", "opencode-ai")
 	put(t, filepath.Join(pkg, "package.json"), `{"name":"opencode-ai","version":"1.1.9","bin":{"opencode":"bin/opencode"}}`, 0o600)
 	shim := script(t, filepath.Join(f.bin, "opencode"), "exec \"$basedir/node_modules/opencode-ai/bin/opencode\" \"$@\"")
 	assertExcluded := func() {
 		t.Helper()
-		if BinsOwn("opencode", shim) || len(f.findTools("opencode")) != 0 || Version(context.Background(), "opencode", shim, MetadataOnly) != "" {
+		if len(f.findTools("opencode")) != 0 || Version(context.Background(), "opencode", shim, MetadataOnly) != "" {
 			t.Error("a missing or foreign shim target must leave installation and version unknown")
 		}
 	}
@@ -318,6 +339,26 @@ func TestUnwrapUsesStaticMiseAndRtxInstallations(t *testing.T) {
 			}
 			missing(t, marker)
 		})
+	}
+}
+
+func TestFindNativeToolsRequiresManagedPackageEntrypoint(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	root := filepath.Join(f.home, ".local", "share", "mise")
+	manager := script(t, filepath.Join(f.root, "mise"), "exit 1")
+	link(t, filepath.Join(root, "shims", "pi"), manager)
+	script(t, filepath.Join(root, "installs", "pi", "2.0.0", "bin", "pi"), "exit 1")
+	prefix := filepath.Join(root, "installs", "pi", "1.5.2")
+	pkg := filepath.Join(prefix, "lib", "node_modules", "@earendil-works", "pi-coding-agent")
+	path := script(t, filepath.Join(pkg, "dist", "cli.js"), "exit 1")
+	link(t, filepath.Join(prefix, "bin", "pi"), path)
+	put(t, filepath.Join(pkg, "package.json"), `{"name":"@earendil-works/pi-coding-agent","version":"1.5.2"}`, 0600)
+	if got := f.findTools("pi"); len(got) != 0 {
+		t.Fatalf("same-name manager install and package without a declared entrypoint were discovered: %v", got)
+	}
+	put(t, filepath.Join(pkg, "package.json"), `{"name":"@earendil-works/pi-coding-agent","version":"1.5.2","bin":{"pi":"dist/cli.js"}}`, 0600)
+	if got := f.findTools("pi"); !slices.Equal(got, []string{physicalPath(t, path)}) {
+		t.Fatalf("managed Pi candidate paths = %v; want declared entrypoint %s", got, path)
 	}
 }
 

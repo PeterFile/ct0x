@@ -37,13 +37,13 @@ type managerWrapper struct {
 func Unwrap(name, path string) string { return host.unwrap(name, path) }
 
 func (f *finder) unwrap(name, path string) string {
-	if resolved := f.resolveWrapper(name, path); resolved != "" {
+	if resolved := f.resolveWrapper(name, path, true); resolved != "" {
 		return resolved
 	}
 	return path
 }
 
-func (f *finder) resolveWrapper(name, path string) string {
+func (f *finder) resolveWrapper(name, path string, explicit bool) string {
 	if !toolName.MatchString(name) || !filepath.IsAbs(path) {
 		return ""
 	}
@@ -79,7 +79,7 @@ func (f *finder) resolveWrapper(name, path string) string {
 			}
 			for _, dir := range manager.toolBins(tool, selector) {
 				candidate := filepath.Join(dir, name)
-				if identity, ok := inspectTool(name, candidate); ok && identity.real != real {
+				if identity, ok := inspectTool(name, candidate, explicit); ok && identity.real != real {
 					if _, nested := parseMiseWrapper(readSmall(identity.real, wrapperMax), name); !nested {
 						return candidate
 					}

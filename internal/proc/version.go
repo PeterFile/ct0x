@@ -50,11 +50,12 @@ func (f *finder) version(ctx context.Context, name, path string, policy VersionP
 	if ctx.Err() != nil {
 		return ""
 	}
-	id, owned := inspectTool(name, f.resolveWrapper(name, path))
+	explicit := policy == AllowNativeVersion
+	id, owned := inspectTool(name, f.resolveWrapper(name, path, explicit), explicit)
 	if !owned {
 		return ""
 	}
-	if id.version != "" || policy != AllowNativeVersion || (name != "pi" && name != "codex") {
+	if id.version != "" || !explicit || !nativeTool(name) {
 		return id.version
 	}
 	return f.probeVersion(ctx, probeKey{name, id.real}, id.info)

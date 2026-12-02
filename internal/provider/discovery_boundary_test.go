@@ -1,0 +1,197 @@
+package provider
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
+	for _, id := range []string{"pi", "codex"} {
+		t.Run(id, func(t *testing.T) {
+			root := discoveryHome(t)
+			unowned := filepath.Join(root, ".local", "bin", id)
+			copyDiscoveryExecutable(t, unowned)
+			installed, err := filepath.EvalSymlinks(fixture(t, id, "ok"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			alias := filepath.Join(root, ".npm-global", "bin", id)
+			if err := os.MkdirAll(filepath.Dir(alias), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if id == "codex" {
+				module := filepath.Join(filepath.Dir(alias), "node_modules", "@openai", "codex")
+				if err := os.MkdirAll(filepath.Dir(module), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Dir(filepath.Dir(installed)), module); err != nil {
+					t.Fatal(err)
+				}
+				shim := fmt.Sprintf("#!/bin/sh\n: > %q\nbasedir=%q\nexec /bin/sh \"$basedir/node_modules/@openai/codex/bin/codex\" \"$@\"\n", alias+".ran", filepath.Dir(alias))
+				if err := os.WriteFile(alias, []byte(shim), 0700); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Symlink(installed, alias); err != nil {
+				t.Fatal(err)
+			}
+			p := New("", filepath.Join(root, "missing-codex"), t.TempDir())
+			if id == "codex" {
+				p = New(filepath.Join(root, "missing-pi"), "", t.TempDir())
+			}
+			ctx := context.Background()
+			groups, err := p.ProviderInstallations(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			index := slices.IndexFunc(groups, func(g domain.ProviderInstallations) bool { return g.ID == id })
+			if index == -1 {
+				t.Fatalf("missing installation group %s", id)
+			}
+			candidates := groups[index].Candidates
+			if len(candidates) == 0 || (candidates[0].Path != installed && candidates[0].Path != unowned && candidates[0].Path != alias) {
+				t.Fatalf("no temporary installation first in discovery: %+v", candidates)
+			}
+			if candidates[0].Path != installed || candidates[0].Install != domain.InstallPresent ||
+				slices.ContainsFunc(candidates, func(c domain.ProviderCandidate) bool { return c.Path == unowned }) {
+				t.Errorf("installation candidates = %+v; want packaged installation first and unsigned executable excluded", candidates)
+			}
+			status, err := p.ProbeProvider(ctx, id)
+			if err != nil || status.Path != installed || status.Install != domain.InstallPresent || !status.Capabilities.Resume {
+				t.Errorf("automatic probe = %+v, %v; want handshake with packaged installation %s", status, err, installed)
+			}
+			if ran, err := os.ReadFile(unowned + ".ran"); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("unowned native executable must not start, marker = %q, error = %v", ran, err)
+			}
+			if _, err := os.Stat(alias + ".ran"); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("automatic discovery must reach the declared entrypoint without running the npm shim: %v", err)
+			}
+			if t.Failed() {
+				return
+			}
+			t.Logf("probe handshook with %s, and both execution sentinels are absent", installed)
+			if id == "codex" {
+				if err := os.Chmod(installed, 0600); err != nil {
+					t.Fatal(err)
+				}
+				p.UseProviderChoices(map[string]domain.ProviderBinary{"codex": {Path: alias, Version: "0.172.0"}})
+				status, err := p.ProbeProvider(ctx, id)
+				if err != nil || status.Path != alias || status.Install != domain.InstallPresent || !status.Capabilities.Resume {
+					t.Fatalf("saved shim with a readable script target: %+v, %v", status, err)
+				}
+			}
+		})
+	}
+}
+
+func TestProviderExplicitRenamedCodexBindsCompatibleExecutable(t *testing.T) {
+	root := discoveryHome(t)
+	path := filepath.Join(root, "bin", "codex-0.173.0")
+	copyDiscoveryExecutable(t, path)
+	p := New(filepath.Join(root, "missing-pi"), path, t.TempDir())
+	ctx := context.Background()
+	req := domain.RunRequest{ProviderID: "codex", SessionID: "renamed", CWD: root, Prompt: "only new input"}
+	if receipt, err := p.Run(ctx, req, nil); !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Process.PID != 0 {
+		t.Errorf("unprobed renamed executable: %+v, %v", receipt, err)
+	}
+	status, err := p.ProbeProvider(ctx, "codex")
+	if err != nil || status.Install != domain.InstallPresent || status.Path != path || status.Version != "codex-cli 0.173.0" || !status.Capabilities.Resume {
+		t.Fatalf("explicit probe: %+v, %v; want version and App Server handshake at %s", status, err, path)
+	}
+	chosen := domain.ProviderBinary{Path: path, Version: "0.173.0"}
+	if err := p.ValidateProviderChoice(ctx, "codex", chosen); err != nil {
+		t.Fatalf("validate compatible explicit installation: %v", err)
+	}
+	p.UseProviderChoices(map[string]domain.ProviderBinary{"codex": chosen})
+	if receipt, err := p.Run(ctx, req, nil); err != nil || receipt.State != domain.RunSucceeded ||
+		receipt.Provider == nil || receipt.Provider.Selection != status.Selection() {
+		t.Fatalf("bound execution: %+v, %v; want %+v", receipt, err, status.Selection())
+	}
+	copyDiscoveryExecutable(t, path+".new")
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := p.Run(ctx, req, nil); !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Process.PID != 0 {
+		t.Fatalf("replaced explicit executable: %+v, %v", receipt, err)
+	}
+	t.Logf("handshake and successful receipt bound %s to %s, replacement was rejected before launch", status.Version, status.Path)
+}
+
+func TestProviderExplicitVersionWithoutHandshakeDoesNotBind(t *testing.T) {
+	root := discoveryHome(t)
+	path := filepath.Join(root, "bin", "codex-invalid-handshake")
+	copyDiscoveryExecutable(t, path)
+	p := New(filepath.Join(root, "missing-pi"), path, t.TempDir())
+	ctx := context.Background()
+	status, err := p.ProbeProvider(ctx, "codex")
+	if err != nil || status.Version != "codex-cli 0.173.0" || status.Capabilities.Resume || status.Account != domain.AccountUnknown {
+		t.Fatalf("failed handshake status: %+v, %v", status, err)
+	}
+	req := domain.RunRequest{ProviderID: "codex", SessionID: "invalid", CWD: root, Prompt: "only new input"}
+	if receipt, err := p.Run(ctx, req, nil); !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Process.PID != 0 {
+		t.Fatalf("executable with failed handshake reached launch: %+v, %v", receipt, err)
+	}
+}
+
+func discoveryHome(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", root)
+	t.Setenv("PATH", filepath.Join(root, "path"))
+	t.Setenv("BUN_INSTALL", filepath.Join(root, ".bun"))
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(root, "pi"))
+	t.Setenv("CODEX_HOME", filepath.Join(root, "codex"))
+	return root
+}
+
+func copyDiscoveryExecutable(t *testing.T, path string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 {
+		switch filepath.Base(os.Args[0]) {
+		case "pi", "codex":
+			if err := os.WriteFile(os.Args[0]+".ran", []byte(strings.Join(os.Args[1:], " ")), 0600); err != nil {
+				os.Exit(2)
+			}
+			fmt.Println("unrelated program")
+			os.Exit(0)
+		case "codex-0.173.0", "codex-invalid-handshake":
+			if len(os.Args) == 2 && os.Args[1] == "--version" {
+				fmt.Println("codex-cli 0.173.0")
+				os.Exit(0)
+			}
+			if filepath.Base(os.Args[0]) == "codex-0.173.0" && slices.Contains(os.Args[1:], "app-server") {
+				os.Args = append([]string{os.Args[0], "--", "codex", "ok"}, os.Args[1:]...)
+				TestProviderFixture(nil)
+			}
+			os.Exit(2)
+		}
+	}
+	os.Exit(m.Run())
+}

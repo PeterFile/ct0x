@@ -73,7 +73,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	s.Install, s.Account, s.Connectivity = domain.InstallMissing, domain.AccountUnknown, domain.ConnectivityUnchecked
 	s.CheckedAt, s.Trust = time.Now().UTC(), domain.TrustedLocal
 	choice := p.choice(s.ID)
-	path, err := p.executable(s.ID, choice)
+	path, explicit, err := p.installation(s.ID, choice)
 	switch {
 	case errors.Is(err, domain.Invalid):
 		s.Install, s.Evidence = domain.InstallIncompatible, "无法确认可执行程序属于此提供方"
@@ -83,6 +83,9 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		return s
 	case err != nil:
 		s.Evidence = "找不到可执行程序"
+		if !explicit {
+			s.Evidence = "未找到可确认归属的可执行程序，可使用 --" + s.ID + "-path 指定绝对路径"
+		}
 		return s
 	}
 	s.Path = path
@@ -95,7 +98,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	if binding == nil || !binding.current() {
 		return changedExecutable
 	}
-	if version == "" {
+	if version == "" && explicit {
 		version = proc.Version(ctx, s.ID, path, proc.AllowNativeVersion)
 	}
 	s.Version = version
@@ -118,6 +121,9 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	defer func() {
 		if !binding.current() || (ctx.Err() == nil && !binding.matchesMetadata(ctx)) {
 			out = changedExecutable
+			return
+		}
+		if !binding.fromMetadata && out.Account == domain.AccountUnknown && !out.Capabilities.Resume {
 			return
 		}
 		if ctx.Err() == nil {

@@ -103,10 +103,24 @@ func (f *finder) findTools(name string) []string {
 	var paths []string
 	seen := map[string]bool{}
 	for _, path := range f.lookup(lookupKey{name, true}, dirs) {
-		path = f.resolveWrapper(name, path)
-		if tool, ok := inspectTool(name, path); ok && !seen[tool.real] {
+		path = f.resolveWrapper(name, path, false)
+		tool, ok := inspectTool(name, path, false)
+		if !ok {
+			continue
+		}
+		key := tool.real
+		if nativeTool(name) {
+			if tool.shimTarget != "" {
+				if tool.shimExecutable == "" {
+					continue
+				}
+				key = tool.shimExecutable
+			}
+			path = key
+		}
+		if !seen[key] {
 			paths = append(paths, path)
-			seen[tool.real] = true
+			seen[key] = true
 		}
 	}
 	return paths

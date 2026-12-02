@@ -46,39 +46,53 @@ func (p *Provider) choice(id string) domain.ProviderBinary {
 	return p.choices[id]
 }
 
-func ownedPath(id, path string) (string, error) {
+func explicitPath(id, path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", domain.Invalid
+	}
 	found, err := proc.LookPath(path)
 	if err != nil {
 		return "", err
 	}
-	real, err := filepath.EvalSymlinks(proc.Unwrap(id, found))
-	if err != nil {
-		return "", err
-	}
-	if !proc.BinsOwn(id, real) {
+	_, files := proc.ExecutableMetadata(id, proc.Unwrap(id, found))
+	if len(files) == 0 {
 		return "", domain.Invalid
 	}
-	return real, nil
+	return files[0], nil
+}
+
+func (p *Provider) installation(id string, choice domain.ProviderBinary) (path string, explicit bool, err error) {
+	if id != "pi" && id != "codex" {
+		return "", false, domain.Invalid
+	}
+	selected := choice.Path
+	if selected == "" {
+		selected = p.configuredPath(id)
+	}
+	if selected != "" {
+		path, err := explicitPath(id, selected)
+		if err == nil && choice.Path != "" && path != choice.Path {
+			return "", true, domain.Conflict
+		}
+		return path, true, err
+	}
+	if path := proc.FindTool(id); path != "" {
+		return path, false, nil
+	}
+	return "", false, os.ErrNotExist
 }
 
 func (p *Provider) executable(id string, choice domain.ProviderBinary) (string, error) {
-	if id != "pi" && id != "codex" {
-		return "", domain.Invalid
+	path, _, err := p.installation(id, choice)
+	if err != nil {
+		return "", err
 	}
-	if choice.Path != "" {
-		path, err := ownedPath(id, choice.Path)
-		if err == nil && path != choice.Path {
-			return "", domain.Conflict
+	if _, observed := p.observedExecutable(id); !observed {
+		if version, _ := proc.ExecutableMetadata(id, path); version == "" {
+			return "", executableChanged
 		}
-		return path, err
 	}
-	if configured := p.configuredPath(id); configured != "" {
-		return ownedPath(id, configured)
-	}
-	if path := proc.FindTool(id); path != "" {
-		return ownedPath(id, path)
-	}
-	return "", os.ErrNotExist
+	return path, nil
 }
 
 func (p *Provider) ProviderInstallations(ctx context.Context) ([]domain.ProviderInstallations, error) {
@@ -128,7 +142,7 @@ func (p *Provider) nativeCandidates(ctx context.Context, cli nativeCLI, choice d
 	paths := make([]string, 0, 2)
 	for _, preferred := range []string{choice.Path, configured} {
 		if preferred != "" {
-			if path, err := ownedPath(cli.id, preferred); err == nil {
+			if path, err := explicitPath(cli.id, preferred); err == nil {
 				paths = append(paths, path)
 			}
 		}

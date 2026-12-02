@@ -21,9 +21,13 @@ var npmOwners = map[string][]string{
 }
 
 var (
-	nativeCodexName = regexp.MustCompile(`^codex-(?:aarch64|x86_64)-(?:apple-darwin|unknown-linux-(?:gnu|musl))$`)
+	codexTarget     = regexp.MustCompile(`^(?:aarch64|x86_64)-(?:apple-darwin|unknown-linux-(?:gnu|musl))$`)
 	platformPackage = regexp.MustCompile(`^(darwin|linux)-(?:arm64|x64)(?:-baseline)?(?:-musl)?$`)
 )
+
+func nativeTool(name string) bool {
+	return name == "pi" || name == "codex"
+}
 
 func packageOwns(tool, pkg string) bool {
 	owners, known := npmOwners[tool]
@@ -46,18 +50,13 @@ func packageOwns(tool, pkg string) bool {
 }
 
 type toolIdentity struct {
-	real, manifest, shimTarget string
-	info                       os.FileInfo
-	version                    string
-}
-
-func BinsOwn(name, path string) bool {
-	_, ok := inspectTool(name, host.resolveWrapper(name, path))
-	return ok
+	real, manifest, shimTarget, shimExecutable string
+	info                                       os.FileInfo
+	version                                    string
 }
 
 func ExecutableMetadata(name, path string) (string, []string) {
-	id, owned := inspectTool(name, host.resolveWrapper(name, path))
+	id, owned := inspectTool(name, path, true)
 	if !owned {
 		return "", nil
 	}
@@ -71,7 +70,7 @@ func ExecutableMetadata(name, path string) (string, []string) {
 	return id.version, files
 }
 
-func inspectTool(name, path string) (toolIdentity, bool) {
+func inspectTool(name, path string, explicit bool) (toolIdentity, bool) {
 	if !filepath.IsAbs(path) || !toolName.MatchString(name) {
 		return toolIdentity{}, false
 	}
@@ -84,16 +83,25 @@ func inspectTool(name, path string) (toolIdentity, bool) {
 		return toolIdentity{}, false
 	}
 	id := toolIdentity{real: real, info: info}
-	if root, pkg := npmPackage(real); root != "" {
+	native := nativeTool(name)
+	root, pkg := npmPackage(real)
+	if name == "codex" && (root == "" || packageOwns(name, pkg)) {
+		if version, manifest := codexPackageVersion(real); version != "" {
+			id.version, id.manifest = version, manifest
+			return id, true
+		}
+	}
+	if root != "" {
 		version, owns := ownedPackageVersion(name, real, root, pkg)
 		id.version, id.manifest = version, filepath.Join(root, "package.json")
-		return id, owns
+		return id, owns && (!native || explicit || version != "")
 	}
-	if id.version = versionFromLayout(name, real); id.version != "" {
-		return id, true
+	if !native {
+		if id.version = versionFromLayout(name, real); id.version != "" {
+			return id, true
+		}
 	}
-	base := filepath.Base(real)
-	if base != name && (name != "codex" || !nativeCodexName.MatchString(base)) {
+	if filepath.Base(real) != name && !(native && explicit) {
 		return toolIdentity{}, false
 	}
 	source := readSmall(real, wrapperMax)
@@ -103,15 +111,41 @@ func inspectTool(name, path string) (toolIdentity, bool) {
 		if err != nil {
 			return toolIdentity{}, false
 		}
-		if st, err := os.Stat(target); err != nil || !st.Mode().IsRegular() {
+		st, err := os.Stat(target)
+		if err != nil || !st.Mode().IsRegular() {
 			return toolIdentity{}, false
+		}
+		if st.Mode().Perm()&0o111 != 0 {
+			id.shimExecutable = target
 		}
 		root, pkg := npmPackage(target)
 		version, owns := ownedPackageVersion(name, target, root, pkg)
 		id.version, id.manifest = version, filepath.Join(root, "package.json")
-		return id, owns
+		return id, owns && (!native || explicit || version != "")
+	}
+	if native && !explicit {
+		return id, false
 	}
 	return id, !foreignLauncher(name, source) && (name != "copilot" || !editorLauncher(real))
+}
+
+func codexPackageVersion(path string) (string, string) {
+	bin := filepath.Dir(path)
+	if filepath.Base(path) != "codex" || filepath.Base(bin) != "bin" {
+		return "", ""
+	}
+	manifest := filepath.Join(filepath.Dir(bin), "codex-package.json")
+	var pkg struct {
+		LayoutVersion                                               int
+		Version, Variant, Target, Entrypoint, PathDir, ResourcesDir string
+	}
+	if json.Unmarshal(readSmall(manifest, 64<<10), &pkg) != nil ||
+		pkg.LayoutVersion != 1 || pkg.Variant != "codex" ||
+		pkg.Entrypoint != "bin/codex" || !codexTarget.MatchString(pkg.Target) ||
+		pkg.PathDir != "codex-path" || pkg.ResourcesDir != "codex-resources" {
+		return "", ""
+	}
+	return normalizedVersion(pkg.Version), manifest
 }
 
 func npmPackage(path string) (root, pkg string) {
@@ -137,24 +171,26 @@ func ownedPackageVersion(name, target, root, pkg string) (string, bool) {
 		Bin     json.RawMessage `json:"bin"`
 	}
 	data := readSmall(filepath.Join(root, "package.json"), 256<<10)
-	if json.Unmarshal(data, &manifest) != nil || manifest.Name != "" && manifest.Name != pkg {
+	native := nativeTool(name)
+	if json.Unmarshal(data, &manifest) != nil || manifest.Name != pkg && (native || manifest.Name != "") {
 		return "", false
 	}
-	if len(manifest.Bin) != 0 && string(manifest.Bin) != "null" {
-		var bin string
-		if json.Unmarshal(manifest.Bin, &bin) != nil {
-			var bins map[string]string
-			if json.Unmarshal(manifest.Bin, &bins) != nil {
-				return "", false
-			}
-			bin = bins[name]
-		}
-		if !filepath.IsLocal(bin) {
+	if len(manifest.Bin) == 0 || string(manifest.Bin) == "null" {
+		return normalizedVersion(manifest.Version), !native
+	}
+	var bin string
+	if json.Unmarshal(manifest.Bin, &bin) != nil {
+		var bins map[string]string
+		if json.Unmarshal(manifest.Bin, &bins) != nil {
 			return "", false
 		}
-		if real, err := filepath.EvalSymlinks(filepath.Join(root, bin)); err != nil || real != target {
-			return "", false
-		}
+		bin = bins[name]
+	}
+	if !filepath.IsLocal(bin) {
+		return "", false
+	}
+	if real, err := filepath.EvalSymlinks(filepath.Join(root, bin)); err != nil || real != target {
+		return "", false
 	}
 	return normalizedVersion(manifest.Version), true
 }
