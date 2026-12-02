@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -190,6 +191,62 @@ func TestFindToolsIncludesHomebrewVersionsFromStaticSystemPath(t *testing.T) {
 	}
 	if got := f.version(context.Background(), "codex", old, MetadataOnly); got != "0.172.0" {
 		t.Fatalf("Homebrew metadata version = %q", got)
+	}
+}
+
+func TestFindToolsPiStandaloneRelease(t *testing.T) {
+	var native string
+	switch runtime.GOOS {
+	case "darwin":
+		native = "\xcf\xfa\xed\xfe"
+	case "linux":
+		native = "\x7fELF"
+	default:
+		t.Skip("Pi standalone discovery requires macOS or Linux")
+	}
+	const release = ".local/share/pi/1.5.2"
+	const owner = "@earendil-works/pi-coding-agent"
+	const entrypoint = "dist/bundle/cli.js"
+	for _, tc := range []struct {
+		name, dir, header, owner, version, entrypoint string
+	}{
+		{"standalone", release, native, owner, "1.5.2", entrypoint},
+		{"same basename", "bin", native, "", "", ""},
+		{"foreign layout", "share/pi/1.5.2", native, owner, "1.5.2", entrypoint},
+		{"no manifest", release, native, "", "", ""},
+		{"foreign manifest", release, native, "other", "1.5.2", entrypoint},
+		{"different version", release, native, owner, "1.5.3", entrypoint},
+		{"different entrypoint", release, native, owner, "1.5.2", "dist/cli.js"},
+		{"shell script", release, "#!/bin/sh\nexit 1\n", owner, "1.5.2", entrypoint},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDiscoveryFixture(t, runtime.GOOS)
+			f.probe = func(context.Context, string) (string, error) {
+				t.Fatal("automatic discovery must not probe the executable")
+				return "", nil
+			}
+			dir := filepath.Join(f.home, tc.dir)
+			path := physicalPath(t, put(t, filepath.Join(dir, "pi"), tc.header, 0o700))
+			manifest := filepath.Join(filepath.Dir(path), "package.json")
+			if tc.owner != "" {
+				put(t, manifest, fmt.Sprintf(`{"name":%q,"version":%q,"bin":{"pi":%q}}`, tc.owner, tc.version, tc.entrypoint), 0o600)
+			}
+			launcher := link(t, filepath.Join(f.home, ".local", "bin", "pi"), path)
+			paths := f.findTools("pi")
+			version := f.version(context.Background(), "pi", launcher, MetadataOnly)
+			if tc.name != "standalone" {
+				if len(paths) != 0 || version != "" {
+					t.Errorf("unconfirmed Pi evidence: paths %v, version %q", paths, version)
+				}
+				return
+			}
+			if !slices.Equal(paths, []string{path}) || version != tc.version {
+				t.Errorf("standalone discovery = %v, %q, want %s, %q", paths, version, path, tc.version)
+			}
+			if boundVersion, files := ExecutableMetadata("pi", path); boundVersion != tc.version || !slices.Equal(files, []string{path, manifest}) {
+				t.Errorf("binding metadata = %q, %v, want %q and executable plus manifest", boundVersion, files, tc.version)
+			}
+		})
 	}
 }
 

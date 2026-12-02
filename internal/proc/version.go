@@ -106,17 +106,21 @@ func sameExecutable(a, b os.FileInfo) bool {
 }
 
 func probeNativeVersion(ctx context.Context, path string) (string, error) {
-	file, _ := openRegular(path)
-	if file == nil {
-		return "", os.ErrInvalid
-	}
-	var header [4]byte
-	_, err := file.ReadAt(header[:], 0)
-	file.Close()
-	if err != nil || !nativeExecutable(header) {
+	if !hasNativeExecutableHeader(path) {
 		return "", os.ErrInvalid
 	}
 	return runVersion(ctx, path)
+}
+
+func hasNativeExecutableHeader(path string) bool {
+	file, _ := openRegular(path)
+	if file == nil {
+		return false
+	}
+	defer file.Close()
+	var header [4]byte
+	_, err := file.ReadAt(header[:], 0)
+	return err == nil && nativeExecutable(header)
 }
 
 func nativeExecutable(header [4]byte) bool {

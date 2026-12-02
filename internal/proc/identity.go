@@ -96,6 +96,12 @@ func inspectTool(name, path string, explicit bool) (toolIdentity, bool) {
 		id.version, id.manifest = version, filepath.Join(root, "package.json")
 		return id, owns && (!native || explicit || version != "")
 	}
+	if name == "pi" {
+		if version, manifest := piStandaloneVersion(real); version != "" {
+			id.version, id.manifest = version, manifest
+			return id, true
+		}
+	}
 	if !native {
 		if id.version = versionFromLayout(name, real); id.version != "" {
 			return id, true
@@ -127,6 +133,25 @@ func inspectTool(name, path string, explicit bool) (toolIdentity, bool) {
 		return id, false
 	}
 	return id, !foreignLauncher(name, source) && (name != "copilot" || !editorLauncher(real))
+}
+
+func piStandaloneVersion(path string) (string, string) {
+	dir := filepath.Dir(path)
+	version := filepath.Base(dir)
+	if filepath.Base(path) != "pi" || !strings.HasSuffix(filepath.Dir(dir), "/.local/share/pi") || normalizedVersion(version) != version {
+		return "", ""
+	}
+	manifest := filepath.Join(dir, "package.json")
+	var pkg struct {
+		Name, Version string
+		Bin           map[string]string
+	}
+	if json.Unmarshal(readSmall(manifest, 256<<10), &pkg) != nil ||
+		pkg.Name != "@earendil-works/pi-coding-agent" || pkg.Version != version ||
+		pkg.Bin["pi"] != "dist/bundle/cli.js" || !hasNativeExecutableHeader(path) {
+		return "", ""
+	}
+	return version, manifest
 }
 
 func codexPackageVersion(path string) (string, string) {
