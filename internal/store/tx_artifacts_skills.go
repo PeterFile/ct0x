@@ -148,8 +148,9 @@ func (r repository) Experiences(s domain.Scope, text string, q domain.PageQuery)
 	query, args := optionalFilter(experienceSelect, "channel_id", s.ChannelID, []any{s.ProjectID})
 	query, args = scopedRead(query, s, "thread_id", args...)
 	if text != "" {
-		query += ` AND (instr(lower(component),lower(?))>0 OR instr(lower(problem),lower(?))>0 OR instr(lower(decision),lower(?))>0)`
-		args = append(args, text, text, text)
+		query += ` AND (instr(lower(component),lower(?))>0 OR instr(lower(problem),lower(?))>0
+			OR instr(lower(decision),lower(?))>0 OR instr(lower(applicable_version),lower(?))>0)`
+		args = append(args, text, text, text, text)
 	}
 	return readPage(r, scanExperience, q, func(x domain.ProjectExperience) []string { return timeKey(x.ConfirmedAt, x.ID) },
 		query, "confirmed_at, id", args...)

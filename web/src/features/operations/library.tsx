@@ -139,7 +139,9 @@ export function Skills({ context, write }: ViewProps) {
         {skill.content !== undefined && <pre>{skill.content}</pre>}
         {skill.source === "project_draft" && skill.content !== undefined && <details><summary>提升为全局技能</summary>
           <Form onSubmit={async () => {
-            const body: SkillInput = { name: skill.name, content: skill.content ?? "", promote_from: skill.id };
+            const body: SkillInput = {
+              name: skill.name, content: "", project_id: skill.project_id, channel_id: skill.channel_id, promote_from: skill.id,
+            };
             const result = await write.send<SkillSnapshot>(path, "POST", body, "已保存为全局复用技能。");
             if (result) setSelected(result.id);
           }}>
