@@ -1094,12 +1094,6 @@ BEGIN SELECT RAISE(ABORT, 'reviews is append-only and immutable'); END;
 CREATE TRIGGER reviews_no_delete BEFORE DELETE ON reviews
 BEGIN SELECT RAISE(ABORT, 'reviews is append-only and immutable'); END;
 
-CREATE TRIGGER run_explanations_no_update BEFORE UPDATE ON run_explanations
-BEGIN SELECT RAISE(ABORT, 'run_explanations is append-only and immutable'); END;
-
-CREATE TRIGGER run_explanations_no_delete BEFORE DELETE ON run_explanations
-BEGIN SELECT RAISE(ABORT, 'run_explanations is append-only and immutable'); END;
-
 CREATE TRIGGER mandates_no_delete BEFORE DELETE ON mandates
 BEGIN SELECT RAISE(ABORT, 'mandates is immutable and cannot be deleted'); END;
 
@@ -1197,20 +1191,6 @@ CREATE TABLE channel_dispatch_intents (
 CREATE INDEX idx_channel_dispatch_intents_pending
     ON channel_dispatch_intents(project_id, channel_id, thread_id, sequence) WHERE state = 'pending';
 
-CREATE TRIGGER channel_dispatch_intents_no_delete BEFORE DELETE ON channel_dispatch_intents
-BEGIN SELECT RAISE(ABORT, 'channel_dispatch_intents cannot be deleted'); END;
-
-CREATE TRIGGER channel_dispatch_intents_immutable_settled BEFORE UPDATE ON channel_dispatch_intents
-WHEN OLD.state <> 'pending'
-  OR NEW.sequence <> OLD.sequence
-  OR NEW.message_id <> OLD.message_id
-  OR NEW.source_id <> OLD.source_id
-  OR NEW.project_id <> OLD.project_id
-  OR NEW.channel_id <> OLD.channel_id
-  OR NEW.thread_id <> OLD.thread_id
-  OR NEW.created_at <> OLD.created_at
-BEGIN SELECT RAISE(ABORT, 'channel_dispatch_intents settled rows and identity are immutable'); END;
-
 
 -- Group C: Thread attribution corrections (1 table; INTEGER PRIMARY KEY without AUTOINCREMENT avoids sqlite_sequence)
 CREATE TABLE thread_corrections (
@@ -1242,12 +1222,6 @@ CREATE INDEX idx_thread_corrections_latest
 CREATE INDEX idx_thread_corrections_incoming
     ON thread_corrections(project_id, channel_id, effective_thread_id, target_message_id, sequence)
     WHERE previous_thread_id <> effective_thread_id;
-
-CREATE TRIGGER thread_corrections_no_update BEFORE UPDATE ON thread_corrections
-BEGIN SELECT RAISE(ABORT, 'thread_corrections is append-only and immutable'); END;
-
-CREATE TRIGGER thread_corrections_no_delete BEFORE DELETE ON thread_corrections
-BEGIN SELECT RAISE(ABORT, 'thread_corrections is append-only and immutable'); END;
 
 
 -- Group B (Y-46 zero-polymorphism): In-task delegations, work reports, and handbacks (3 tables)
@@ -1286,12 +1260,6 @@ CREATE TABLE task_work_delegations (
         REFERENCES deliveries(id, project_id, channel_id, thread_id, recipient_member_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
-CREATE TRIGGER task_work_delegations_no_update BEFORE UPDATE ON task_work_delegations
-BEGIN SELECT RAISE(ABORT, 'task_work_delegations is immutable'); END;
-
-CREATE TRIGGER task_work_delegations_no_delete BEFORE DELETE ON task_work_delegations
-BEGIN SELECT RAISE(ABORT, 'task_work_delegations is immutable'); END;
-
 CREATE TABLE task_work_reports (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     delegation_id TEXT NOT NULL,
@@ -1316,12 +1284,6 @@ CREATE TABLE task_work_reports (
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_task_work_reports_task ON task_work_reports(project_id, channel_id, task_id, created_at DESC, id DESC);
-
-CREATE TRIGGER task_work_reports_no_update BEFORE UPDATE ON task_work_reports
-BEGIN SELECT RAISE(ABORT, 'task_work_reports is immutable'); END;
-
-CREATE TRIGGER task_work_reports_no_delete BEFORE DELETE ON task_work_reports
-BEGIN SELECT RAISE(ABORT, 'task_work_reports is immutable'); END;
 
 CREATE TABLE task_work_handbacks (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
@@ -1353,12 +1315,6 @@ CREATE TABLE task_work_handbacks (
     FOREIGN KEY(notice_message_id, project_id, channel_id, thread_id) REFERENCES messages(id, project_id, channel_id, thread_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
-CREATE TRIGGER task_work_handbacks_no_update BEFORE UPDATE ON task_work_handbacks
-BEGIN SELECT RAISE(ABORT, 'task_work_handbacks is immutable'); END;
-
-CREATE TRIGGER task_work_handbacks_no_delete BEFORE DELETE ON task_work_handbacks
-BEGIN SELECT RAISE(ABORT, 'task_work_handbacks is immutable'); END;
-
 
 -- Group D: Controlled multi-member discussions & work-return closure (2 tables)
 CREATE TABLE channel_discussions (
@@ -1384,21 +1340,6 @@ CREATE TABLE channel_discussions (
     FOREIGN KEY(work_return_message_id, project_id, channel_id, thread_id) REFERENCES messages(id, project_id, channel_id, thread_id) ON DELETE RESTRICT,
     FOREIGN KEY(work_return_delivery_id) REFERENCES deliveries(id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
-
-CREATE TRIGGER channel_discussions_no_delete BEFORE DELETE ON channel_discussions
-BEGIN SELECT RAISE(ABORT, 'channel_discussions is immutable and cannot be deleted'); END;
-
-CREATE TRIGGER channel_discussions_immutable_after_return BEFORE UPDATE ON channel_discussions
-WHEN OLD.work_return_handback_id IS NOT NULL
-  OR NEW.origin_message_id <> OLD.origin_message_id
-  OR NEW.project_id <> OLD.project_id
-  OR NEW.channel_id <> OLD.channel_id
-  OR NEW.thread_id <> OLD.thread_id
-  OR NEW.root_inviter_id <> OLD.root_inviter_id
-  OR NEW.max_invite_hops <> OLD.max_invite_hops
-  OR NEW.max_targeted_wakes <> OLD.max_targeted_wakes
-  OR NEW.created_at <> OLD.created_at
-BEGIN SELECT RAISE(ABORT, 'channel_discussions core terms and settled work return are immutable'); END;
 
 CREATE TABLE channel_discussion_events (
     message_id TEXT PRIMARY KEY NOT NULL CHECK(message_id <> ''),
@@ -1434,9 +1375,3 @@ CREATE TABLE channel_discussion_events (
 
 CREATE INDEX idx_channel_discussion_events_recipient
     ON channel_discussion_events(project_id, channel_id, recipient_id, delivery_id) WHERE delivery_id IS NOT NULL;
-
-CREATE TRIGGER channel_discussion_events_no_update BEFORE UPDATE ON channel_discussion_events
-BEGIN SELECT RAISE(ABORT, 'channel_discussion_events is immutable'); END;
-
-CREATE TRIGGER channel_discussion_events_no_delete BEFORE DELETE ON channel_discussion_events
-BEGIN SELECT RAISE(ABORT, 'channel_discussion_events is immutable'); END;

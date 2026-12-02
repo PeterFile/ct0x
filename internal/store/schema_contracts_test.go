@@ -264,9 +264,6 @@ func TestDDLContractThreadHeadSkillPinRunExplanation(t *testing.T) {
 		stamp); err != nil {
 		t.Fatalf("insert run_explanations failed: %v", err)
 	}
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE run_explanations SET text='tampered' WHERE turn_id='trn1'`); err == nil {
-		t.Fatalf("expected UPDATE on immutable run_explanations to be rejected by trigger")
-	}
 }
 
 func TestDDLContractZeroMemberPresetDedup(t *testing.T) {
@@ -360,13 +357,6 @@ func TestDDLContractGroupADispatchIntentsAndPanelAllowPrep(t *testing.T) {
 			t.Fatalf("Group A settle step (%s) failed: %v", q, err)
 		}
 	}
-
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE channel_dispatch_intents SET route_kind='existing', join_notice_message_id=NULL WHERE sequence=10`); err == nil {
-		t.Fatalf("expected settled channel_dispatch_intents update to fail trigger")
-	}
-	if _, err := st.Writer().ExecContext(ctx, `DELETE FROM channel_dispatch_intents WHERE sequence=10`); err == nil {
-		t.Fatalf("expected channel_dispatch_intents delete to fail trigger")
-	}
 }
 
 func TestDDLContractGroupCThreadCorrectionsAndQueryPlans(t *testing.T) {
@@ -409,13 +399,6 @@ func TestDDLContractGroupCThreadCorrectionsAndQueryPlans(t *testing.T) {
 	if !strings.Contains(planLatest, "idx_thread_corrections_latest") || !strings.Contains(planIncoming, "idx_thread_corrections_incoming") {
 		t.Fatalf("expected correction indexes in query plan: latest=%q incoming=%q", planLatest, planIncoming)
 	}
-
-	if _, err := st.Writer().ExecContext(ctx, `UPDATE thread_corrections SET question='x' WHERE id='tcorr_1'`); err == nil {
-		t.Fatalf("expected UPDATE on thread_corrections to fail trigger")
-	}
-	if _, err := st.Writer().ExecContext(ctx, `DELETE FROM thread_corrections WHERE id='tcorr_1'`); err == nil {
-		t.Fatalf("expected DELETE on thread_corrections to fail trigger")
-	}
 }
 
 func TestDDLContractGroupBAndGroupDWorkReturn(t *testing.T) {
@@ -457,23 +440,6 @@ func TestDDLContractGroupBAndGroupDWorkReturn(t *testing.T) {
 	} {
 		if _, err := st.Writer().ExecContext(ctx, q); err != nil {
 			t.Fatalf("Group B/D step (%s) failed: %v", q, err)
-		}
-	}
-
-	for _, neg := range []string{
-		`UPDATE task_work_delegations SET question='tamper' WHERE id='dlg1'`,
-		`DELETE FROM task_work_delegations WHERE id='dlg1'`,
-		`UPDATE task_work_reports SET summary='tamper' WHERE id='rep1'`,
-		`DELETE FROM task_work_reports WHERE id='rep1'`,
-		`UPDATE task_work_handbacks SET summary='tamper' WHERE id='hb1'`,
-		`DELETE FROM task_work_handbacks WHERE id='hb1'`,
-		`UPDATE channel_discussions SET max_invite_hops=9 WHERE origin_message_id='msg1'`,
-		`DELETE FROM channel_discussions WHERE origin_message_id='msg1'`,
-		`UPDATE channel_discussion_events SET expected_reply='other' WHERE message_id='msg_inv'`,
-		`DELETE FROM channel_discussion_events WHERE message_id='msg_inv'`,
-	} {
-		if _, err := st.Writer().ExecContext(ctx, neg); err == nil {
-			t.Fatalf("expected immutability trigger to reject %q", neg)
 		}
 	}
 }
