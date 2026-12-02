@@ -1,0 +1,376 @@
+package platform
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/scheduler"
+	"agentworkspace/internal/workspacefs"
+)
+
+func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domain.ID, in domain.AttemptInput, m domain.Mutation) (domain.Attempt, error) {
+	return mutate(ctx, s, "start_attempt:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
+		var a domain.Attempt
+		t, err := tx.Task(scope, id)
+		if err != nil {
+			return a, err
+		}
+		if t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil || t.Mandate.ID != t.Assignment.MandateID {
+			return a, domain.Forbidden
+		}
+		if t.ActiveAttemptID != "" {
+			previous, err := tx.Attempt(scope.ProjectID, t.ActiveAttemptID)
+			if err != nil {
+				return a, err
+			}
+			if scheduler.Active(previous.State) {
+				return a, domain.Conflict
+			}
+		}
+		for _, dep := range t.Pins {
+			if err := pinReady(tx, scope, dep); err != nil {
+				return a, err
+			}
+		}
+		if in.UseWorktree && (t.Kind != domain.CodingTask || in.BaseCommit == "" || !t.WorkspaceWrite) {
+			return a, domain.Invalid
+		}
+		if in.ThreadID == "" {
+			in.ThreadID = t.ThreadID
+		}
+		scope, err = threadScope(tx, scope, in.ThreadID)
+		if err != nil {
+			return a, err
+		}
+		if _, err := tx.Task(scope, id); err != nil {
+			return a, err
+		}
+		a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,
+			AssignmentID: t.Assignment.ID, ActorID: domain.LocalUser, State: domain.RunStarting, CreatedAt: now(), UpdatedAt: now()}
+		if err := tx.SaveAttempt(a); err != nil {
+			return a, err
+		}
+		t.ActiveAttemptID = a.ID
+		if err := tx.SaveTask(t.Task); err != nil {
+			return a, err
+		}
+		message, err := recordMessage(tx, events, scope, domain.LocalUser, domain.SourcePolicy, "开始执行任务："+t.Title)
+		if err != nil {
+			return a, err
+		}
+		if _, err := enqueue(tx, events, message, t.Assignment.MemberID, domain.Wakeup{Reason: "start_attempt", TaskID: id,
+			AssignmentID: t.Assignment.ID, AttemptID: a.ID, UseWorktree: in.UseWorktree, BaseCommit: in.BaseCommit}); err != nil {
+			return a, err
+		}
+		emit(events, domain.EventTask, scope, id)
+		return a, nil
+	})
+}
+
+func execution(r domain.Reader, project, id domain.ID) (domain.Attempt, domain.Turn, error) {
+	a, err := r.Attempt(project, id)
+	if err == nil {
+		if a.TurnID == "" {
+			return a, domain.Turn{}, nil
+		}
+		t, err := r.Turn(a.TurnID)
+		return a, t, err
+	}
+	if !errors.Is(err, domain.NotFound) {
+		return a, domain.Turn{}, err
+	}
+	t, err := r.Turn(id)
+	if err != nil {
+		return a, t, err
+	}
+	if t.ProjectID != project {
+		return a, t, domain.NotFound
+	}
+	if _, err := r.TurnAttempt(t.ID); err == nil {
+		return a, t, domain.NotFound
+	} else if !errors.Is(err, domain.NotFound) {
+		return a, t, err
+	}
+	return domain.Attempt{ID: t.ID, ProjectID: t.ProjectID, ChannelID: t.ChannelID, ActorID: t.MemberID, TurnID: t.ID, State: t.State,
+		CancelRequestedAt: t.CancelRequestedAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}, t, nil
+}
+
+func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m domain.Mutation) (domain.Attempt, error) {
+	var signal domain.ProcessIdentity
+	a, err := mutate(ctx, s, "cancel_attempt:"+string(id), domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
+		a, t, err := execution(tx, project, id)
+		if err != nil {
+			return a, err
+		}
+		if a.State == domain.RunCancelRequested {
+			return a, nil
+		}
+		if !scheduler.Active(a.State) || a.State == domain.RunUnknown {
+			return a, domain.PreconditionFailed
+		}
+		at := now()
+		a.State, a.CancelRequestedAt, a.UpdatedAt = domain.RunCancelRequested, &at, at
+		if t.ID == "" {
+			return a, tx.SaveAttempt(a)
+		}
+		t.State, t.CancelRequestedAt, t.UpdatedAt = a.State, &at, at
+		if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
+			return a, err
+		}
+		if err := updateAttempt(tx, t); err != nil {
+			return a, err
+		}
+		signal = t.Process
+		emit(events, domain.EventTurn, t.Scope, t.ID)
+		return a, nil
+	})
+	if err == nil && signal != (domain.ProcessIdentity{}) {
+		signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_ = s.provider.Cancel(signalCtx, signal)
+	}
+	return a, err
+}
+
+type observation struct {
+	detail domain.ReconcileDetail
+	size   int64
+}
+
+type reconciliation struct {
+	turn       domain.Turn
+	operations []domain.WorkspaceOperation
+	grants     []domain.WorkspaceGrant
+}
+
+func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, in domain.ReconcileInput, m domain.Mutation) (domain.ReconcileResult, error) {
+	var out domain.ReconcileResult
+	first, err := view(ctx, s, func(r domain.Reader) (domain.Turn, error) {
+		_, t, err := execution(r, project, id)
+		return t, err
+	})
+	if err != nil {
+		return out, err
+	}
+	release := s.guardFiles("turn:" + string(first.ID))
+	defer release()
+	snapshot, err := view(ctx, s, func(r domain.Reader) (reconciliation, error) {
+		var snapshot reconciliation
+		a, t, err := execution(r, project, id)
+		if err != nil {
+			return snapshot, err
+		}
+		snapshot.turn = t
+		if !reconcilable(t, in.Process) {
+			return snapshot, nil
+		}
+		ops, err := r.Operations(t.ID)
+		if err != nil {
+			return snapshot, err
+		}
+		keys := make(map[string]domain.ID)
+		for _, op := range ops {
+			if scheduler.PendingWrite(op.Outcome) {
+				snapshot.operations = append(snapshot.operations, op)
+				keys[op.ResourceKey] = op.MemberID
+			}
+		}
+		for q := (domain.PageQuery{Limit: 100}); len(keys) > 0; {
+			page, err := r.Grants(t.Scope, q)
+			if err != nil {
+				return snapshot, err
+			}
+			for _, grant := range page.Items {
+				if keys[grant.ResourceKey] != grant.MemberID {
+					continue
+				}
+				delete(keys, grant.ResourceKey)
+				snapshot.grants = append(snapshot.grants, grant)
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			q.Before = page.NextCursor
+		}
+		if a.Worktree != nil && len(keys) > 0 {
+			claims, err := r.Claims(t.ID)
+			if err != nil {
+				return snapshot, err
+			}
+			for _, claim := range claims {
+				if keys[claim.Key] != claim.MemberID || claim.AttemptID != a.ID {
+					continue
+				}
+				delete(keys, claim.Key)
+				snapshot.grants = append(snapshot.grants, domain.WorkspaceGrant{GrantInput: domain.GrantInput{MemberID: claim.MemberID}, ResourceKey: claim.Key, ResolvedRoot: a.Worktree.Path})
+			}
+		}
+		if len(keys) > 0 {
+			return snapshot, domain.PreconditionFailed
+		}
+		return snapshot, nil
+	})
+	if err != nil {
+		return out, err
+	}
+	var observed []observation
+	var details []domain.ReconcileDetail
+	var probeErr error
+	if reconcilable(snapshot.turn, in.Process) {
+		state, err := s.provider.Inspect(ctx, in.Process)
+		switch {
+		case err != nil:
+			probeErr = err
+		case state != domain.ProcessAbsent:
+			probeErr = domain.PreconditionFailed
+		default:
+			for _, op := range snapshot.operations {
+				o, err := observeOperation(ctx, snapshot.grants, op)
+				if err != nil {
+					probeErr = err
+					break
+				}
+				observed, details = append(observed, o), append(details, o.detail)
+			}
+		}
+	}
+	return mutate(ctx, s, "reconcile_attempt:"+string(id), domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ReconcileResult, error) {
+		a, t, err := execution(tx, project, id)
+		if err != nil {
+			return out, err
+		}
+		if !reconcilable(t, in.Process) || snapshot.turn.State != t.State || snapshot.turn.ClaimToken != t.ClaimToken ||
+			!snapshot.turn.UpdatedAt.Equal(t.UpdatedAt) {
+			return out, domain.PreconditionFailed
+		}
+		if probeErr != nil {
+			return out, probeErr
+		}
+		ops, err := tx.Operations(t.ID)
+		if err != nil {
+			return out, err
+		}
+		pending := make([]domain.WorkspaceOperation, 0, len(snapshot.operations))
+		for _, op := range ops {
+			if scheduler.PendingWrite(op.Outcome) {
+				pending = append(pending, op)
+			}
+		}
+		if len(pending) != len(snapshot.operations) {
+			return out, domain.PreconditionFailed
+		}
+		for i, op := range pending {
+			if string(auditPayload(op)) != string(auditPayload(snapshot.operations[i])) {
+				return out, domain.PreconditionFailed
+			}
+		}
+
+		if len(pending) > 0 {
+			confirm := make(map[domain.ID]domain.ReconcileHash, len(in.Confirmations))
+			for _, c := range in.Confirmations {
+				confirm[c.OperationID] = c
+			}
+			valid := in.Mode == domain.ReconcileConfirmedWrite && len(confirm) == len(pending) && len(confirm) == len(in.Confirmations)
+			for _, d := range details {
+				e, ok := confirm[d.OperationID]
+				if !ok || e.PreimageHash != d.PreimageHash || e.PreimageExists != d.PreimageExists ||
+					e.ObservedHash != d.ObservedHash || e.ObservedExists != d.ObservedExists {
+					valid = false
+				}
+			}
+			if !valid {
+				return out, domain.Problem{Code: domain.PreconditionRequired, Writes: details}
+			}
+		} else if in.Mode != domain.ReconcileNoWriteOps || len(in.Confirmations) != 0 {
+			return out, domain.Invalid
+		}
+		at := now()
+		for i, op := range pending {
+			o := observed[i]
+			op.ObservedHash, op.ObservedSize, op.FinishedAt = o.detail.ObservedHash, o.size, &at
+			switch {
+			case o.detail.ObservedExists && o.detail.ObservedHash == op.AfterHash:
+				op.Outcome = domain.OperationDone
+			case o.detail.ObservedExists == op.PreimageExists && o.detail.ObservedHash == op.PreimageHash:
+				op.Outcome = domain.OperationUnchanged
+			default:
+				op.Outcome = domain.OperationUnknown
+				op.ErrorCode = "changed_confirmed"
+			}
+			if _, err := tx.SaveOperation(op); err != nil {
+				return out, err
+			}
+			emit(events, domain.EventOperation, t.Scope, op.ID)
+		}
+		payload, err := json.Marshal(struct {
+			Process domain.ProcessIdentity   `json:"process"`
+			Mode    domain.ReconcileMode     `json:"mode"`
+			Writes  []domain.ReconcileDetail `json:"writes"`
+		}{in.Process, in.Mode, details})
+		if err != nil {
+			return out, err
+		}
+		audit := domain.AuditEvent{ID: newID(), Scope: t.Scope, ActorID: domain.LocalUser, Type: "execution_reconciled", EntityType: "turn", EntityID: t.ID, Payload: payload, CreatedAt: at}
+		if err := tx.InsertAudit(audit); err != nil {
+			return out, err
+		}
+		t.State, t.UpdatedAt, t.Reason = domain.RunFailedReconciled, at, "已核对进程与文件证据"
+		if a.CancelRequestedAt != nil {
+			t.State = domain.RunAbortedAfterCrash
+		}
+		if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
+			return out, err
+		}
+		if err := updateAttempt(tx, t); err != nil {
+			return out, err
+		}
+		w, err := tx.Wakeup(t.WakeupID)
+		if err != nil {
+			return out, err
+		}
+		w.State, w.UpdatedAt = domain.WakeupSettled, at
+		if err := tx.SaveWakeup(w); err != nil {
+			return out, err
+		}
+		if err := tx.ReleaseClaims(t.ID); err != nil {
+			return out, err
+		}
+		a.State, a.UpdatedAt = t.State, at
+		emit(events, domain.EventTurn, t.Scope, t.ID)
+		return domain.ReconcileResult{Attempt: a, Mode: in.Mode, AuditID: audit.ID}, nil
+	})
+}
+
+func reconcilable(t domain.Turn, process domain.ProcessIdentity) bool {
+	return t.ID != "" && (t.State == domain.RunUnknown || t.State == domain.RunCancelRequested) && t.Process == process &&
+		process.PID > 1 && process.PGID > 1 && process.StartedAt != "" && process.BootID != ""
+}
+
+func observeOperation(ctx context.Context, grants []domain.WorkspaceGrant, op domain.WorkspaceOperation) (observation, error) {
+	out := observation{detail: domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash, PreimageExists: op.PreimageExists}}
+	for _, grant := range grants {
+		if grant.ResourceKey != op.ResourceKey || grant.MemberID != op.MemberID {
+			continue
+		}
+		root, err := openGrant(grant)
+		if err != nil {
+			return out, err
+		}
+		defer root.Close()
+		snap, exists, err := root.Observe(ctx, op.Path)
+		out.detail.ObservedHash, out.detail.ObservedExists, out.size = snap.SHA256, exists, int64(len(snap.Text))
+		return out, err
+	}
+	return out, domain.PreconditionFailed
+}
+
+func openGrant(g domain.WorkspaceGrant) (*workspacefs.Root, error) {
+	path, key, identity, err := workspacefs.ResolveRoot(g.ResolvedRoot)
+	if err != nil || key != g.ResourceKey || path != g.ResolvedRoot {
+		return nil, domain.PreconditionFailed
+	}
+	return workspacefs.Open(path, identity)
+}
