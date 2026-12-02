@@ -35,20 +35,30 @@ func topicForMessage(tx domain.Transaction, scope domain.Scope, in domain.Messag
 	if previous.ID != "" {
 		return threadScope(tx, scope, previous.EffectiveThreadID)
 	}
-	page, err := tx.Threads(scope, domain.PageQuery{Limit: 100})
-	if err != nil {
-		return scope, err
-	}
+	content := strings.ToLower(in.Content)
 	var found domain.ID
-	for _, t := range page.Items {
-		if t.Status != domain.ThreadOpen || t.TopicKey == "channel" || utf8.RuneCountInString(t.Title) < 3 || !strings.Contains(in.Content, t.Title) {
-			continue
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := tx.Threads(scope, q)
+		if err != nil {
+			return scope, err
 		}
-		if found != "" {
-			found = ""
+		for _, t := range page.Items {
+			title := strings.ToLower(t.Title)
+			if t.IssueID != "" {
+				title = strings.Join(strings.Fields(strings.ReplaceAll(title, strings.ToLower(t.IssueID), "")), " ")
+			}
+			if t.Status != domain.ThreadOpen || t.TopicKey == "channel" || utf8.RuneCountInString(title) < 3 || !strings.Contains(content, title) {
+				continue
+			}
+			if found != "" {
+				return threadScope(tx, scope, "")
+			}
+			found = t.ID
+		}
+		if page.NextCursor == "" {
 			break
 		}
-		found = t.ID
+		q.Before = page.NextCursor
 	}
 	return threadScope(tx, scope, found)
 }
@@ -121,7 +131,11 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		return nil, &t, nil
 	}
 	question := "是否授权执行此请求？"
-	options := []domain.DecisionOption{{Label: "授权本次", Effect: "authorize"}, {Label: "持续允许文字工作", Effect: "authorize_permanent"}, {Label: "继续讨论", Effect: "dismiss"}}
+	permanent := "持续允许文字工作"
+	if in.WorkspaceWrite {
+		permanent = "持续允许此话题的获准写入"
+	}
+	options := []domain.DecisionOption{{Label: "授权本次", Effect: "authorize"}, {Label: permanent, Effect: "authorize_permanent"}, {Label: "继续讨论", Effect: "dismiss"}}
 	if !known {
 		question = "请说明这次工作要交付什么？"
 	}

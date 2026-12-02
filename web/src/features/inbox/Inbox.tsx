@@ -93,7 +93,8 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer }:
       {!review && !!question.options?.length && <fieldset><legend>选项</legend>
         {question.options.map((option, index) => <label key={index} className="decision-option">
           <input type="radio" name="option" checked={draft.option === String(index)} onChange={() => update({ ...draft, option: String(index), member: "" })} />
-          <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}{option.effect && <small>{option.effect}</small>}</span>
+          <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}
+            {option.effect && question.action !== "authorize_work" && question.action !== "handover_task" && <small>{option.effect}</small>}</span>
         </label>)}
         {draft.option !== "" && <button type="button" onClick={() => update({ ...draft, option: "" })}>取消选择</button>}
       </fieldset>}

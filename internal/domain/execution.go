@@ -153,6 +153,7 @@ type RunRequest struct {
 	CWD             string
 	MCPURL          string
 	MCPToken        string
+	ClaimToken      string
 	Trust           TrustLevel
 }
 

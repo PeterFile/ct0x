@@ -46,14 +46,15 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 		Experience: []domain.ProjectExperience{
 			{ID: "e1", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", Decision: "适用经验"}},
 			{ID: "e2", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", Decision: "曾用方案", TaskID: "task"}, RetiredAt: &february, Retirement: &domain.RetireExperienceInput{RetirementMessageID: "m203"}},
-			{ID: "e3", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", Decision: "irrelevant retired"}, RetiredAt: &february},
+			{ID: "e3", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", ThreadID: "noise", Decision: "irrelevant retired"}, RetiredAt: &february},
 			{ID: "e4", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "private", Decision: "foreign experience"}},
+			{ID: "e5", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", ThreadID: scope.ThreadID, Decision: "已停用的话题方案"}, RetiredAt: &february, Retirement: &domain.RetireExperienceInput{RetirementMessageID: "m204"}},
 		}, MaxBytes: 8192}
 	data, err := Build(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"必须保留旧版本", "确切的新进展", "仅带指定原话", "适用经验", "曾用方案", "retirement_message_id"} {
+	for _, text := range []string{"必须保留旧版本", "确切的新进展", "仅带指定原话", "适用经验", "曾用方案", "已停用的话题方案", `"retirement_message_id":"m204"`} {
 		if !bytes.Contains(data, []byte(text)) {
 			t.Errorf("missing %q in %s", text, data)
 		}

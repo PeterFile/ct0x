@@ -54,7 +54,7 @@ export function PolicySettings({ context, write }: ViewProps) {
             ["策略版本", item.question.policy_revision], ["验收条件", item.question.requested_task?.acceptance],
           ]} />
           {item.question.options?.length ? <ul>{item.question.options.map((option, index) =>
-            <li key={index}>{option.label}{option.effect && ` · ${option.effect}`}</li>)}</ul> : null}
+            <li key={index}>{option.label}</li>)}</ul> : null}
         </article>) : <p>当前页没有待确认的越级授权。</p>}
         {decisions.controls}
       </Data>

@@ -87,6 +87,7 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	address := listener.Addr().String()
 	baseURL := "http://" + address
 	adapter := provider.New(cfg.piPath, cfg.codexPath, filepath.Join(cfg.dataDir, "providers"))
+	defer func() { err = errors.Join(err, adapter.Close()) }()
 	service, err := platform.New(platform.Config{
 		DataDir:   cfg.dataDir,
 		MaxActive: cfg.maxActive,

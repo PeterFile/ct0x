@@ -55,7 +55,7 @@ func (p *testProvider) Inspect(context.Context, domain.ProcessIdentity) (domain.
 	}
 	return domain.ProcessMatching, nil
 }
-func (*testProvider) Cancel(context.Context, domain.ProcessIdentity) error { return nil }
+func (*testProvider) Cancel(context.Context, domain.ProcessIdentity, string) error { return nil }
 
 func key(s string) domain.Mutation {
 	return domain.Mutation{Key: s, PayloadSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(s)))}
@@ -614,6 +614,21 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	if !strings.Contains(r.Prompt, "必须兼容旧版 CSV") || !strings.Contains(r.Prompt, "按刚才讨论的开始做") ||
 		strings.Contains(r.Prompt, "不相关的日常消息") {
 		t.Fatalf("cross-thread prompt %s", r.Prompt)
+	}
+}
+
+func TestFollowUpByTopicTitleWithIssueSuffix(t *testing.T) {
+	f := newFixture(t)
+	first := f.message(t, domain.MessageInput{Content: "新话题：导出 BUG EXPORT-42。", Routing: domain.RoutePublic}, key("topic with issue"))
+	other := f.message(t, domain.MessageInput{Content: "新话题：告警策略 ALERT-15。", Routing: domain.RoutePublic}, key("other topic"))
+	follow := f.message(t, domain.MessageInput{Content: "跟进那个导出 bug。", Routing: domain.RoutePublic}, key("follow topic"))
+	if first.Message.ThreadID == other.Message.ThreadID || follow.Message.ThreadID != first.Message.ThreadID {
+		t.Fatalf("follow-up thread %s, want %s", follow.Message.ThreadID, first.Message.ThreadID)
+	}
+	f.message(t, domain.MessageInput{Content: "新话题：导出 BUG EXPORT-43。", Routing: domain.RoutePublic}, key("duplicate title"))
+	ambiguous := f.message(t, domain.MessageInput{Content: "跟进那个导出 BUG。", Routing: domain.RoutePublic}, key("ambiguous topic"))
+	if ambiguous.Message.ThreadID == first.Message.ThreadID {
+		t.Fatalf("ambiguous follow-up attached to first issue %s", first.Message.ThreadID)
 	}
 }
 

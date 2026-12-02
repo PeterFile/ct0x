@@ -110,7 +110,7 @@ func Build(in Input) ([]byte, error) {
 		}
 		for _, experience := range in.Experience {
 			if experience.ProjectID == in.Scope.ProjectID && experience.ChannelID == in.Scope.ChannelID &&
-				(experience.RetiredAt == nil || (in.TaskID != "" && experience.TaskID == in.TaskID)) {
+				(experience.RetiredAt == nil || experience.ThreadID == in.Scope.ThreadID || (in.TaskID != "" && experience.TaskID == in.TaskID)) {
 				p.ThreadState.Experience = append(p.ThreadState.Experience, experience)
 			}
 		}
