@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, ProviderStatus, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, Policy, ProviderStatus, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  artifactRef, ArtifactFields, Data, Facts, Field, Form, id, memberOptions, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
+  artifactRef, ArtifactFields, channelPath, Data, Facts, Field, Form, id, memberOptions, query, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
@@ -42,8 +42,14 @@ export function TaskCollaboration({ context, write, path, task }: {
   const owner = task.assignment?.member_id;
   const scopeError = attempts.error || ownerTurn.error;
   const scopeLoading = !!attemptPath && (!attempts.data || (!!turnID && !ownerTurn.data));
-  const canHandBack = !!executionThread && ownerTurn.data?.member_id === owner && !scopeError;
-  const canDelegate = task.status === "open" && canHandBack;
+  const hasOwnerTurn = !!executionThread && ownerTurn.data?.member_id === owner && !scopeError;
+  const policy = useRead<Pick<Policy, "coordinator_member_id">>(context, hasOwnerTurn ?
+    query(channelPath(task) + "/policy", { thread_id: executionThread }) : undefined);
+  const coordinatorID = policy.data?.coordinator_member_id;
+  const canHandBack = !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
+    member.id === coordinatorID && member.status === "active" && !member.task_id &&
+    (!member.thread_id || member.thread_id === executionThread));
+  const canDelegate = task.status === "open" && hasOwnerTurn;
   const providersWithMCP = new Set<string>();
   for (const provider of providers.data ?? []) {
     if (provider.verifier_tools) providersWithMCP.add(provider.id);
@@ -58,10 +64,10 @@ export function TaskCollaboration({ context, write, path, task }: {
   return <details onToggle={event => { if (event.currentTarget.open) setLoaded(true); }}>
     <summary>任务内协作</summary>
     {loaded && <>
-      {!canHandBack && (task.status === "open" || attemptPath) && (
+      {!hasOwnerTurn && (task.status === "open" || attemptPath) && (
         scopeError ? <p role="alert">{scopeError}</p> :
         scopeLoading ? <p role="status">正在读取负责人的执行轮次…</p> :
-        <p role="status">{task.status === "open" ? "等待负责人开始执行，开始后可委派或回交。" : "等待负责人开始执行，开始后可回交。"}</p>
+        <p role="status">等待负责人开始执行。</p>
       )}
       <section aria-label="任务委派">
         <h4>委派</h4>
@@ -105,6 +111,7 @@ export function TaskCollaboration({ context, write, path, task }: {
           </article>) : <p>没有报告或回交记录。</p>}
           {reports.controls}
         </Data>
+        {policy.error && <p role="alert">{policy.error}</p>}
         {canHandBack && <Form onSubmit={data => {
           const body: HandbackInput = { report: value(data, "report"), artifacts: reportedArtifacts(data) };
           return write.send(path + "/handbacks", "POST", body, "工作已回交。");

@@ -110,7 +110,7 @@ it("当前执行排队时等待负责人轮次，确认协调员后才开放回�
     delegation.queryByRole("button", { name: "委派工作" }),
     handback.queryByRole("button", { name: "回交协调员" }),
   ]).toEqual([null, null]);
-  expect(await screen.findByText("等待负责人开始执行，开始后可委派或回交。")).toBeVisible();
+  expect(await screen.findByText("等待负责人开始执行。")).toBeVisible();
 
   attempt = { ...ownerAttempt, state: "running", turn_id: ownerTurn.id };
   rerender(panel(1));
@@ -118,7 +118,7 @@ it("当前执行排队时等待负责人轮次，确认协调员后才开放回�
   expect(handback.queryByRole("button", { name: "回交协调员" })).not.toBeInTheDocument();
   await act(async () => resolvePolicy({ coordinator_member_id: members[2].id }));
   expect(await handback.findByRole("button", { name: "回交协调员" })).toBeEnabled();
-  expect(screen.queryByText("等待负责人开始执行，开始后可委派或回交。")).not.toBeInTheDocument();
+  expect(screen.queryByText("等待负责人开始执行。")).not.toBeInTheDocument();
 });
 
 it.each<{ label: string; coordinator?: Member; coordinatorID?: string }>([
