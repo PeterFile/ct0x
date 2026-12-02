@@ -117,6 +117,8 @@ function Attempts({ context, write, path, task }: TaskProps) {
   const endpoint = path + "/attempts";
   const attempts = usePage<Attempt>(context, endpoint);
   const [worktree, setWorktree] = useState(false);
+  const current = attempts.data?.items.find(item => item.id === task.active_attempt_id);
+  const canStart = !task.active_attempt_id || (current && !["starting", "running", "cancel_requested", "unknown"].includes(current.state));
   return <details><summary>执行记录与工作树</summary>
     <section>
       <Data {...attempts}>
@@ -135,7 +137,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
         </article>) : <p>没有执行记录。</p>}
         {attempts.controls}
       </Data>
-      {task.status === "open" && !task.active_attempt_id && <Form onSubmit={data => {
+      {task.status === "open" && canStart && <Form onSubmit={data => {
         const body: AttemptInput = { thread_id: task.thread_id, use_worktree: worktree, base_commit: worktree ? optional(data, "base_commit") : undefined };
         return write.send<Attempt>(endpoint, "POST", body, result => `执行状态：${runStates[result.state]}。`);
       }}>
@@ -146,7 +148,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
           </label>
           <p id="ops-worktree-boundary">工作树分开存放文件，操作系统权限由执行边界控制。</p>
         </>}
-        {task.kind === "coding" && worktree && <Field name="base_commit" label="基础提交（可选）" />}
+        {task.kind === "coding" && worktree && <Field name="base_commit" label="基础提交" required />}
         <Submit busy={write.busy} label="启动任务执行" />
       </Form>}
     </section>
