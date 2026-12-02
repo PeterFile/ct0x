@@ -69,6 +69,12 @@ func TestProviderFixture(t *testing.T) {
 		fmt.Println("{}")
 		os.Exit(0)
 	}
+	if mode == "verifier" && os.Args[separator+1] == "pi" {
+		if os.Getenv("AW_MEMBER_MCP_URL") != "http://127.0.0.1:7310"+domain.VerifierMCPPath ||
+			os.Getenv("AW_MEMBER_MCP_TOKEN") != "verifier-token" {
+			os.Exit(26)
+		}
+	}
 	resuming := false
 	turns := 0
 	var endpoint, authorization string
@@ -157,7 +163,7 @@ func TestProviderFixture(t *testing.T) {
 			if strings.HasSuffix(endpoint, domain.VerifierMCPPath) {
 				tools["read_artifact"], tools["record_verification"] = map[string]any{}, map[string]any{}
 			} else {
-				for i := range 16 {
+				for i := range 19 {
 					tools[fmt.Sprint(i)] = map[string]any{}
 				}
 			}
@@ -367,7 +373,7 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 func TestVerifierMCPProviderProtocol(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())
+	p := New(fixture(t, "pi", "verifier"), fixture(t, "codex", "verifier"), t.TempDir())
 	for _, id := range []string{"pi", "codex"} {
 		t.Run(id, func(t *testing.T) {
 			r, err := p.Run(context.Background(), domain.RunRequest{ProviderID: id, SessionID: "verifier", CWD: t.TempDir(),

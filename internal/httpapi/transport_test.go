@@ -334,6 +334,19 @@ func TestBoundedSSEPaginationCursorNotAckAndChineseErrors(t *testing.T) {
 	}
 }
 
+func TestVerifierMCPLoopbackBoundary(t *testing.T) {
+	server := serverFor(t, nil, DefaultAddress)
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	foreign := callHTTP(t, server, "POST", domain.VerifierMCPPath, body, http.Header{"Origin": {"http://localhost:5173"}})
+	if foreign.Code != http.StatusForbidden || foreign.Header().Get("WWW-Authenticate") != "" {
+		t.Fatalf("development origin reached verifier authentication: %d %s", foreign.Code, foreign.Body.String())
+	}
+	local := callHTTP(t, server, "POST", domain.VerifierMCPPath, body, http.Header{"Origin": {"http://" + server.Addr}})
+	if local.Code != http.StatusUnauthorized || local.Header().Get("WWW-Authenticate") != `Bearer realm="aw_verifier"` {
+		t.Fatalf("same-origin request did not reach verifier authentication: %d %s", local.Code, local.Body.String())
+	}
+}
+
 func TestMCPToolIdentityForgingRejected(t *testing.T) {
 	identity := domain.ExecutionIdentity{Scope: domain.Scope{ProjectID: "bound-project", ChannelID: "bound-channel", ThreadID: "bound-thread"}, MemberID: "bound-member", SessionID: "bound-session", Generation: 9}
 	var calls int

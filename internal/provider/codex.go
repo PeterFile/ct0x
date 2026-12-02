@@ -368,7 +368,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	t.thread = c.thread
 	r.NativeSessionID = c.thread
 	if req.MCPURL != "" {
-		toolCount := 16
+		toolCount := domain.MemberToolCount
 		if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
 			toolCount = domain.VerifierToolCount
 		}

@@ -38,15 +38,16 @@ type rpcResult struct {
 }
 
 func memberMCP(s domain.Service) http.HandlerFunc {
-	return toolMCP(domain.MemberMCPName, memberTools[:], s.AuthenticateMember, s.CallMemberTool)
+	return toolMCP(s, domain.MemberMCPName, memberTools[:], domain.Service.AuthenticateMember, domain.Service.CallMemberTool)
 }
 
 func verifierMCP(s domain.Service) http.HandlerFunc {
-	return toolMCP(domain.VerifierMCPName, verifierTools[:], s.AuthenticateVerifier, s.CallVerifierTool)
+	return toolMCP(s, domain.VerifierMCPName, verifierTools[:], domain.Service.AuthenticateVerifier, domain.Service.CallVerifierTool)
 }
 
-func toolMCP(name string, tools []toolDefinition, authenticate func(context.Context, string) (domain.ExecutionIdentity, error),
-	callTool func(context.Context, domain.ExecutionIdentity, domain.MemberCall) (any, error)) http.HandlerFunc {
+func toolMCP(s domain.Service, name string, tools []toolDefinition,
+	authenticate func(domain.Service, context.Context, string) (domain.ExecutionIdentity, error),
+	callTool func(domain.Service, context.Context, domain.ExecutionIdentity, domain.MemberCall) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, err := readRequest(r, ""); err != nil {
 			writeProblem(w, err)
@@ -62,7 +63,7 @@ func toolMCP(name string, tools []toolDefinition, authenticate func(context.Cont
 			mcpUnauthorized(w, name)
 			return
 		}
-		identity, err := authenticate(r.Context(), token)
+		identity, err := authenticate(s, r.Context(), token)
 		if err != nil {
 			if errors.Is(err, domain.Unauthorized) {
 				mcpUnauthorized(w, name)
@@ -156,7 +157,7 @@ func toolMCP(name string, tools []toolDefinition, authenticate func(context.Cont
 					writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
 					return
 				}
-				result, err := callTool(r.Context(), identity, domain.MemberCall{Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input)})
+				result, err := callTool(s, r.Context(), identity, domain.MemberCall{Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input)})
 				writeToolResult(w, call.ID, result, err)
 				return
 			}

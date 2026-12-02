@@ -141,7 +141,7 @@ func (s toolSchema) accepts(decoder *json.Decoder) bool {
 	}
 }
 
-var memberTools = [...]toolDefinition{
+var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolPage](domain.ToolListMembers, "列出当前频道成员"),
 	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember, "在当前频道创建成员"),
 	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage, "发出当前话题的消息"),
