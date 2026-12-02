@@ -2,7 +2,7 @@
 
 仅提供真实目录的有界文本 IO，不是用户授权、执行器或 Artifact 版本库。
 
-- 可信 server 调用 `Open(absolutePath, expectedFileInfo)`；物理身份取自可信 caller 的实际目录观察，不能由模型选择根、用户、项目、频道或 grants。每次操作核对当前根路径与持有句柄的物理身份；句柄由本包持有，`Close` 等待同实例操作完成。
+- 可信 server 调用 `Open(absolutePath, expectedFileInfo)`；物理身份取自可信 caller 的实际目录观察，不能由模型选择根、用户、群或 grants。每次操作核对当前根路径与持有句柄的物理身份；句柄由本包持有，`Close` 等待同实例操作完成。
 - `List(ctx, relativeDir)` 非递归、按名称排序，最多 200 个公开项（含 symlink/特殊项）；保留暂存目录的同 parent 物理等价项及保守 simple-fold 别名隐藏且不计入公开项上限。最多读取 203 个原始目录项（包括确认尾部的一项）；公开项超限，或隐藏别名过多而无法在该扫描预算内确认完整时，整体返回 `ErrTooManyEntries`，绝不返回假完整的部分列表。根目录用 `.`，列表不是一致性快照。
 - `Read(ctx, relativeFile)` 返回 `Snapshot{Text, SHA256, Mode}`；只读取普通文件、有效 UTF-8，最多 64 KiB（按字节，包含边界），SHA256 为实际字节的小写十六进制。Snapshot 是观察，不是授权或 OS snapshot。
 - `Replace(ctx, relativeFile, expectedSHA256, text)` 检查实际 preimage，staging 后重新检查字节、inode、大小、mtime、mode，再以同一父目录下私有暂存区的 `Root.Rename` 发布完整的新 inode。保留普通权限位 `0777`；不承诺保留 owner/group、ACL、xattr、特殊权限位、时间或 hardlink 关系。
