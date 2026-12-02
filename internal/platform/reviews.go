@@ -38,6 +38,11 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		scope.ThreadID = t.ThreadID
 	}
 	out = domain.Submission{ID: newID(), SubmissionInput: in, TaskID: id, TaskRevision: t.Revision, SubmittedBy: actor, CreatedAt: now()}
+	if actor != domain.LocalUser {
+		if _, err := submissionArtifactVersions(tx, scope, out); err != nil {
+			return domain.Submission{}, err
+		}
+	}
 	if err := tx.InsertSubmission(scope, out); err != nil {
 		return out, err
 	}
@@ -63,6 +68,32 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	emit(events, domain.EventTask, scope, id)
 	emit(events, domain.EventDecision, scope, d.ID)
 	return out, nil
+}
+
+func submissionArtifactVersions(r domain.Reader, scope domain.Scope, sub domain.Submission) (map[domain.ArtifactRef]domain.ArtifactVersion, error) {
+	versions := make(map[domain.ArtifactRef]domain.ArtifactVersion, len(sub.Artifacts))
+	var needsGrant []domain.ArtifactRef
+	for _, ref := range sub.Artifacts {
+		if _, ok := versions[ref]; ok {
+			continue
+		}
+		v, err := r.ArtifactVersion(scope, ref)
+		if err != nil {
+			return nil, err
+		}
+		if sub.SubmittedBy != domain.LocalUser && !memberCanReadArtifact(v, sub.SubmittedBy, sub.TaskID) {
+			needsGrant = append(needsGrant, ref)
+		}
+		versions[ref] = v
+	}
+	granted, err := r.ArtifactReadReferencesBefore(scope, sub.SubmittedBy, needsGrant, sub.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if len(granted) != len(needsGrant) {
+		return nil, domain.Forbidden
+	}
+	return versions, nil
 }
 
 func (s *Service) Verify(ctx context.Context, scope domain.Scope, id domain.ID, in domain.VerificationInput, m domain.Mutation) (domain.Verification, error) {

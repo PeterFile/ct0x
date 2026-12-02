@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, ProviderStatus, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
   artifactRef, ArtifactFields, Data, Facts, Field, Form, id, memberOptions, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
@@ -30,6 +30,8 @@ export function TaskCollaboration({ context, write, path, task }: {
   const eligible = context.members.filter(member => member.status === "active" &&
     member.id !== owner && (!member.task_id || member.task_id === task.id));
   const currentSubmission = task.status === "submitted" ? task.current_submission_id : undefined;
+  const providers = useRead<ProviderStatus[]>(context, loaded && currentSubmission ? "/api/v1/providers" : undefined);
+  const verifierProviderIDs = new Set(providers.data?.filter(provider => provider.verifier_tools).map(provider => provider.id));
   const canHandBack = !!task.assignment && !!task.mandate && !!task.active_attempt_id && (task.status === "open" || !!currentSubmission);
   const canDelegate = task.status === "open" && canHandBack;
   const delegateMembers = canDelegate ? eligible.filter(member => !member.tools?.length || member.tools.includes("handback_work")) : [];
@@ -41,7 +43,8 @@ export function TaskCollaboration({ context, write, path, task }: {
   const executionThread = currentTurn.data?.thread_id;
   const submittedThread = currentAttempt && !turnID ? task.thread_id : executionThread;
   const delegateOptions = memberOptions(delegateMembers.filter(member => !member.thread_id || member.thread_id === executionThread));
-  const verifierOptions = memberOptions(eligible.filter(member => !member.thread_id || member.thread_id === submittedThread));
+  const verifierOptions = memberOptions(eligible.filter(member => verifierProviderIDs.has(member.provider_id ?? "") &&
+    (!member.thread_id || member.thread_id === submittedThread)));
   const scopeError = attempts.error || currentTurn.error;
   const scopeLoading = needsAttemptThread && (!attempts.data || (!!turnID && !currentTurn.data));
   const scopeStatus = scopeError ? <p role="alert">{scopeError}</p> : scopeLoading ? <p role="status">正在读取当前执行话题…</p> : null;
@@ -118,13 +121,15 @@ export function TaskCollaboration({ context, write, path, task }: {
           {verifications.controls}
         </Data>
         {currentSubmission && scopeStatus}
-        {currentSubmission && verifierOptions.length > 0 && <Form key={currentSubmission} onSubmit={data => {
-          const body: VerificationRequestInput = { verifier_member_id: value(data, "verifier"), submission_id: currentSubmission };
-          return write.send(path + "/verification-requests", "POST", body, "独立验证已排队。");
-        }}>
-          <Select label="独立验证成员" name="verifier" options={verifierOptions} placeholder="选择当前提交的验证成员" required />
-          <Submit label="安排独立验证" busy={write.busy} />
-        </Form>}
+        {currentSubmission && <Data {...providers}>
+          {verifierOptions.length > 0 ? <Form key={currentSubmission} onSubmit={data => {
+            const body: VerificationRequestInput = { verifier_member_id: value(data, "verifier"), submission_id: currentSubmission };
+            return write.send(path + "/verification-requests", "POST", body, "独立验证已排队。");
+          }}>
+            <Select label="独立验证成员" name="verifier" options={verifierOptions} placeholder="选择当前提交的验证成员" required />
+            <Submit label="安排独立验证" busy={write.busy} />
+          </Form> : !scopeError && !scopeLoading && <p>没有可用的独立验证成员。</p>}
+        </Data>}
       </section>
     </>}
   </details>;

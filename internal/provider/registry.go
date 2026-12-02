@@ -66,6 +66,7 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 	if s.Install != domain.InstallPresent {
 		return s
 	}
+	s.VerifierTools = d.Transport == TransportACP && d.Capabilities.MCP
 	s.Version = sel.Version
 	if s.Version != "" {
 		s.Evidence = "控制器登记的离线版本"

@@ -248,6 +248,7 @@ type ProviderStatus struct {
 	Account              AccountState                  `json:"account"`
 	Connectivity         ConnectivityState             `json:"connectivity"`
 	Capabilities         AdapterCapabilities           `json:"capabilities"`
+	VerifierTools        bool                          `json:"verifier_tools"`
 	Evidence             string                        `json:"evidence,omitempty"`
 	CheckedAt            time.Time                     `json:"checked_at"`
 	Trust                TrustLevel                    `json:"trust"`

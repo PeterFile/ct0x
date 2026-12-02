@@ -670,6 +670,7 @@ export interface ProviderStatus {
   install: "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
+  verifier_tools: boolean;
   capabilities: {
     resume: boolean;
     append_input: boolean;

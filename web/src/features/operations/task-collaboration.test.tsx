@@ -105,10 +105,12 @@ it("从负责人当前执行的话题选择委派成员", async () => {
   });
 });
 
-it("本地用户提交后可以为当前版本安排另一成员验证", async () => {
+it("本地用户提交后只可安排有验证工具路由的提交话题成员", async () => {
   const submitted = { ...task, thread_id: "origin", status: "submitted", current_submission_id: "submission", verification_required: true };
-  const originMember = { ...member("origin-only", "起源话题成员"), lifecycle: "temporary", thread_id: "origin" } as const;
-  const executionMember = { ...member("execution-only", "提交话题成员"), lifecycle: "temporary", thread_id: "execution" } as const;
+  const originMember = { ...member("origin-only", "起源话题成员"), lifecycle: "temporary", thread_id: "origin", provider_id: "native" } as const;
+  const executionMember = { ...member("execution-only", "提交话题成员"), lifecycle: "temporary", thread_id: "execution", provider_id: "native" } as const;
+  const nonInteractive = { ...member("no-tools", "仅可非交互执行的成员"), provider_id: "non-interactive" };
+  const acpWithoutRoute = { ...member("member-tools", "只有普通成员工具的成员"), provider_id: "acp" };
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method === "POST") return { id: "request" };
     if (endpoint === tasks) return { items: [submitted] };
@@ -118,13 +120,19 @@ it("本地用户提交后可以为当前版本安排另一成员验证", async (
     }] };
     if (endpoint === path + "/attempts?limit=100") return { items: [{ id: "owner-attempt", turn_id: "owner-turn" }] };
     if (endpoint === "/api/v1/me/agent-runs/owner-turn") return { thread_id: "execution" };
+    if (endpoint === "/api/v1/providers") return [
+      { id: "native", transport: "rpc", verifier_tools: true, capabilities: { mcp: false } },
+      { id: "non-interactive", transport: "non-interactive", verifier_tools: false, capabilities: { mcp: false } },
+      { id: "acp", transport: "acp", verifier_tools: false, capabilities: { mcp: true } },
+    ];
     if (endpoint === path + "/verifications") return { items: [{
       ...provenance, id: "check", request_id: "request", submission_id: "submission", verifier_id: "worker", kind: "独立验证",
       outcome: "passed", evidence: "固定版本已对照验收条件", turn_id: "verifier-turn", attempt_id: "verifier-attempt", artifacts: [artifact],
     }] };
     return { items: [] };
   });
-  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[...members, originMember, executionMember]}
+  render(<OperationsPanel section="tasks" scope={scope} revision={0}
+    members={[...members, originMember, executionMember, nonInteractive, acpWithoutRoute]}
     request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 已提交" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
@@ -139,10 +147,12 @@ it("本地用户提交后可以为当前版本安排另一成员验证", async (
   expect(details.getByText("verifier-turn")).toBeVisible();
   expect(details.getByText("verifier-attempt")).toBeVisible();
   expect(details.getByText("report / pinned-v1")).toBeVisible();
-  const verifier = details.getByLabelText("独立验证成员");
+  const verifier = await details.findByLabelText("独立验证成员");
   const executionOption = await within(verifier).findByRole<HTMLOptionElement>("option", { name: "提交话题成员" });
   expect(within(verifier).queryByRole("option", { name: "陈负责人" })).not.toBeInTheDocument();
   expect(within(verifier).queryByRole("option", { name: "起源话题成员" })).not.toBeInTheDocument();
+  expect(within(verifier).queryByRole("option", { name: nonInteractive.name })).not.toBeInTheDocument();
+  expect(within(verifier).queryByRole("option", { name: acpWithoutRoute.name })).not.toBeInTheDocument();
   expect(taskDetails.getAllByRole("button", { name: "安排独立验证" })).toHaveLength(1);
   fireEvent.change(verifier, { target: { value: executionOption.value } });
   fireEvent.click(details.getByRole("button", { name: "安排独立验证" }));

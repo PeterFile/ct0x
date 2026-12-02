@@ -7,6 +7,7 @@ import type { ApiRequest } from "./shared";
 const codex: ProviderStatus = {
   id: "codex", name: "Codex", install: "installed", account: "logged_in", connectivity: "unchecked",
   path: "/local/codex", version: "0.173.0", transport: "app-server", trust: "trusted_local",
+  verifier_tools: true,
   capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
   evidence: "Codex 本地 App Server 已握手，模型服务未探测", checked_at: "2026-12-02T00:00:00Z",
 };

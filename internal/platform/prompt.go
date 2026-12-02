@@ -34,11 +34,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		req.PromptCacheKey = string(job.wakeup.ID)
 		verifying := strings.HasPrefix(job.wakeup.Reason, verifierPrefix)
 		if verifying {
-			base, ok := strings.CutSuffix(req.MCPURL, domain.MemberMCPPath)
-			if !ok {
+			req.MCPURL = s.verifierMCPURL()
+			if req.MCPURL == "" {
 				return plan, domain.Unavailable
 			}
-			req.MCPURL = base + domain.VerifierMCPPath
 		}
 		req.Prompt, err = s.collaborationPrompt(ctx, job.wakeup, verifying)
 		return plan, err

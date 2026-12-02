@@ -30,6 +30,7 @@ func (s *Service) Providers(ctx context.Context) ([]domain.ProviderStatus, error
 			if err != nil {
 				return nil, err
 			}
+			statuses[i].VerifierTools = s.supportsVerifierTools(status)
 		}
 		return statuses, nil
 	})

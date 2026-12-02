@@ -237,6 +237,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 			switch {
 			case verifying:
+				if !s.supportsVerifierTools(s.providerStatus(member.ProviderID)) {
+					return suppressWake(tx, w)
+				}
 				if _, err := verificationForWake(tx, w, task, p, member); err != nil {
 					if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) {
 						return suppressWake(tx, w)

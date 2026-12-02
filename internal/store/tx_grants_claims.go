@@ -80,17 +80,25 @@ func (r repository) ArtifactGrantState(s domain.Scope, member domain.ID) (string
 }
 
 func (r repository) ArtifactReadReferences(s domain.Scope, member domain.ID, refs []domain.ArtifactRef) ([]domain.ArtifactReadReference, error) {
+	return r.ArtifactReadReferencesBefore(s, member, refs, time.Time{})
+}
+
+func (r repository) ArtifactReadReferencesBefore(s domain.Scope, member domain.ID, refs []domain.ArtifactRef, before time.Time) ([]domain.ArtifactReadReference, error) {
 	if len(refs) == 0 {
 		return nil, nil
+	}
+	where := ` WHERE g.project_id=? AND g.channel_id=? AND g.thread_id=? AND g.recipient_member_id=?` + activeArtifactGrant
+	args := []any{jsonArray(refs), s.ProjectID, s.ChannelID, s.ThreadID, member}
+	if !before.IsZero() {
+		where += ` AND g.created_at<?`
+		args = append(args, stamp(before))
 	}
 	return readList(r, func(row scanner) (ref domain.ArtifactReadReference, err error) {
 		err = row.Scan(&ref.ArtifactID, &ref.VersionID, &ref.ReadGrantID)
 		return
 	}, `SELECT g.artifact_id,g.version_id,MIN(g.id) FROM artifact_read_grants g
-		JOIN json_each(?) ref ON g.artifact_id=ref.value->>'artifact_id' AND g.version_id=ref.value->>'version_id'
-		WHERE g.project_id=? AND g.channel_id=? AND g.thread_id=? AND g.recipient_member_id=?`+activeArtifactGrant+
-		` GROUP BY g.artifact_id,g.version_id ORDER BY g.artifact_id,g.version_id`,
-		jsonArray(refs), s.ProjectID, s.ChannelID, s.ThreadID, member)
+		JOIN json_each(?) ref ON g.artifact_id=ref.value->>'artifact_id' AND g.version_id=ref.value->>'version_id'`+where+
+		` GROUP BY g.artifact_id,g.version_id ORDER BY g.artifact_id,g.version_id`, args...)
 }
 
 func (r repository) InsertArtifactGrant(g domain.ArtifactReadGrant) error {

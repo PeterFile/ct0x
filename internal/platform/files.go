@@ -137,7 +137,7 @@ func (s *Service) toolReadArtifact(r domain.Reader, a access, in domain.ToolRead
 		if err != nil {
 			return out, err
 		}
-		allowed := v.AuthorID == a.member.ID || taskArtifact(a.task, v)
+		allowed := memberCanReadArtifact(v, a.member.ID, a.task.ID)
 		if a.delegation != nil {
 			allowed = slices.Contains(a.delegation.Artifacts, in.ArtifactRef) || (v.AuthorID == a.member.ID && taskArtifact(a.task, v))
 		}
@@ -151,6 +151,10 @@ func (s *Service) toolReadArtifact(r domain.Reader, a access, in domain.ToolRead
 	content, err := s.blobs.ReadVersion(v)
 	out.ArtifactContent = &content
 	return out, err
+}
+
+func memberCanReadArtifact(v domain.ArtifactVersion, memberID, taskID domain.ID) bool {
+	return v.AuthorID == memberID || (taskID != "" && v.SourceTaskID == taskID)
 }
 
 func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolPublishInput) (domain.ArtifactVersion, error) {

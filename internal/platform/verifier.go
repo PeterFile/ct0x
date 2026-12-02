@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -12,9 +11,22 @@ import (
 const verifierPrefix = "verification:"
 const verifierKind = "成员独立验证"
 
+func (s *Service) verifierMCPURL() string {
+	base, ok := strings.CutSuffix(s.cfg.MCPURL, domain.MemberMCPPath)
+	if !ok || base == "" {
+		return ""
+	}
+	return base + domain.VerifierMCPPath
+}
+
+func (s *Service) supportsVerifierTools(status domain.ProviderStatus) bool {
+	return status.Install == domain.InstallPresent && status.VerifierTools && s.verifierMCPURL() != ""
+}
+
 type verificationWork struct {
 	request    domain.Verification
 	submission domain.Submission
+	artifacts  map[domain.ArtifactRef]domain.ArtifactVersion
 }
 
 type verificationContext struct {
@@ -116,7 +128,10 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil {
 			return out, err
 		}
-		if err := checkVerifierEligibility(tx, submittedScope, task, sub, member); err != nil {
+		if !s.supportsVerifierTools(s.providerStatus(member.ProviderID)) {
+			return out, domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器未启用独立验证工具"}
+		}
+		if _, err := checkVerifierEligibility(tx, submittedScope, task, sub, member); err != nil {
 			return out, err
 		}
 		id := newID()
@@ -181,11 +196,20 @@ func submissionVerificationScope(r domain.Reader, task domain.Task, sub domain.S
 	return turn.Scope, nil
 }
 
-func checkVerifierEligibility(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission, member domain.Member) error {
+func checkVerifierEligibility(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission, member domain.Member) (map[domain.ArtifactRef]domain.ArtifactVersion, error) {
 	if member.ID == sub.SubmittedBy || member.ID == task.Assignment.MemberID || !verifierMemberAllowed(member, task.ID) {
-		return domain.Forbidden
+		return nil, domain.Forbidden
 	}
-	return checkVerifierArtifactAuthors(r, scope, sub.Artifacts, member.ID)
+	versions, err := submissionArtifactVersions(r, scope, sub)
+	if err != nil {
+		return nil, err
+	}
+	for _, version := range versions {
+		if version.AuthorID == member.ID {
+			return nil, domain.Forbidden
+		}
+	}
+	return versions, nil
 }
 
 func verifierMemberAllowed(member domain.Member, taskID domain.ID) bool {
@@ -230,7 +254,8 @@ func verificationForWake(r domain.Reader, w domain.Wakeup, task domain.TaskDetai
 	if scope != w.Scope {
 		return work, domain.PreconditionFailed
 	}
-	return work, checkVerifierEligibility(r, scope, task, work.submission, member)
+	work.artifacts, err = checkVerifierEligibility(r, scope, task, work.submission, member)
+	return work, err
 }
 
 func boundVerifierAccess(r domain.Reader, id domain.ExecutionIdentity) (access, error) {
@@ -293,12 +318,9 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 			if err != nil {
 				return out, err
 			}
-			if !slices.Contains(work.submission.Artifacts, ref) {
+			version, ok := work.artifacts[ref]
+			if !ok {
 				return out, domain.Forbidden
-			}
-			version, err := r.ArtifactVersion(a.turn.Scope, ref)
-			if err != nil {
-				return out, err
 			}
 			content, err := s.blobs.ReadVersion(version)
 			out.ArtifactContent = &content

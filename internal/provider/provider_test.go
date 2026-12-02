@@ -321,7 +321,7 @@ func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
 	}
 	for _, s := range out {
 		if s.Install != domain.InstallPresent || s.Account != domain.AccountLoggedIn ||
-			s.Connectivity != domain.ConnectivityUnchecked || !s.Capabilities.Resume {
+			s.Connectivity != domain.ConnectivityUnchecked || !s.Capabilities.Resume || s.Capabilities.MCP || !s.VerifierTools {
 			t.Fatalf("unexpected probe %#v", s)
 		}
 	}
@@ -342,7 +342,7 @@ func TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence(t *testing.T) {
 	}
 	for _, s := range out {
 		if s.Install != domain.InstallPresent || s.Account != domain.AccountUnknown ||
-			s.Connectivity != domain.ConnectivityUnchecked || s.Capabilities != (domain.AdapterCapabilities{}) {
+			s.Connectivity != domain.ConnectivityUnchecked || s.Capabilities != (domain.AdapterCapabilities{}) || s.VerifierTools {
 			t.Fatalf("invented evidence %#v", s)
 		}
 	}
