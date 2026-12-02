@@ -429,6 +429,15 @@ func TestVersionFailureCacheAndTimeout(t *testing.T) {
 	}
 }
 
+func TestVersionRejectsOutputFromFailedCommand(t *testing.T) {
+	f := newDiscoveryFixture(t, "linux")
+	f.probe = runVersion
+	path := script(t, filepath.Join(f.bin, "codex"), "printf 'codex-cli 0.172.1\\n'\nexit 1")
+	if got := f.version(context.Background(), "codex", path, AllowNativeVersion); got != "" {
+		t.Fatalf("failed version command returned version %q", got)
+	}
+}
+
 func TestProbeDeadlineClosesInheritedOutput(t *testing.T) {
 	f := newDiscoveryFixture(t, "linux")
 	path := script(t, filepath.Join(f.bin, "pi"), "/bin/sleep 4 &\nexit 0")

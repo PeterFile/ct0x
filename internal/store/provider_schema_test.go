@@ -32,37 +32,78 @@ func TestStoreRejectsTargetV1R5WithoutChangingBytes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			files := []string{path}
-			if journal == "wal" {
-				files = append(files, path+"-wal", path+"-shm")
+			assertRejectedWithoutChanges(t, path, journal == "wal")
+		})
+	}
+}
+
+func TestStoreRejectsR6WithoutProviderSnapshotTable(t *testing.T) {
+	for _, tc := range []struct {
+		name, journal, extraDDL string
+	}{
+		{name: "missing", journal: "delete"},
+		{name: "view_in_wal", journal: "wal", extraDDL: `CREATE VIEW provider_status_snapshots AS SELECT id FROM provider_observations;`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "target.db")
+			db, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
 			}
-			before := make([][]byte, len(files))
-			for i, path := range files {
-				before[i], err = os.ReadFile(path)
-				if err != nil {
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			broken, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer broken.Close()
+			if _, err := broken.Exec("PRAGMA journal_mode=" + tc.journal + `; PRAGMA wal_autocheckpoint=0;
+				DROP TABLE provider_status_snapshots;` + tc.extraDDL); err != nil {
+				t.Fatal(err)
+			}
+			if tc.journal == "delete" {
+				if err := broken.Close(); err != nil {
 					t.Fatal(err)
 				}
 			}
-			db, err := Open(path)
-			if db != nil {
-				db.Close()
-			}
-			if !errors.Is(err, domain.Invalid) || !strings.Contains(err.Error(), "拒绝启动") {
-				t.Errorf("target_v1 r5 accepted=%t, error=%v; want Chinese refusal", db != nil, err)
-			}
-			for i, path := range files {
-				after, err := os.ReadFile(path)
-				if err != nil || !bytes.Equal(after, before[i]) {
-					t.Errorf("original %s bytes changed, read error=%v", filepath.Base(path), err)
-				}
-			}
-			if journal == "delete" {
-				for _, suffix := range []string{"-wal", "-shm"} {
-					if _, err := os.Stat(path + suffix); !os.IsNotExist(err) {
-						t.Errorf("unexpected %s sidecar, stat error=%v", suffix, err)
-					}
-				}
-			}
+			assertRejectedWithoutChanges(t, path, tc.journal == "wal")
 		})
+	}
+}
+
+func assertRejectedWithoutChanges(t *testing.T, path string, wal bool) {
+	t.Helper()
+	files := []string{path}
+	if wal {
+		files = append(files, path+"-wal", path+"-shm")
+	}
+	before := make([][]byte, len(files))
+	for i, file := range files {
+		var err error
+		before[i], err = os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := Open(path)
+	if db != nil {
+		db.Close()
+	}
+	if !errors.Is(err, domain.Invalid) || !strings.Contains(err.Error(), "拒绝启动") {
+		t.Errorf("incompatible database accepted=%t, error=%v; want Chinese refusal", db != nil, err)
+	}
+	for i, file := range files {
+		after, err := os.ReadFile(file)
+		if err != nil || !bytes.Equal(after, before[i]) {
+			t.Errorf("original %s bytes changed, read error=%v", filepath.Base(file), err)
+		}
+	}
+	if !wal {
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if _, err := os.Stat(path + suffix); !os.IsNotExist(err) {
+				t.Errorf("unexpected %s sidecar, stat error=%v", suffix, err)
+			}
+		}
 	}
 }

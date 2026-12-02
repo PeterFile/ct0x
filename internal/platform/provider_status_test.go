@@ -64,6 +64,98 @@ func TestProviderProbePersistsIncompleteInstallationObservations(t *testing.T) {
 	}
 }
 
+func TestProviderSelectionKeepsUncheckedStatusAndRetriesCurrentChoice(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	p := &selectionTestProvider{statusTestProvider: &statusTestProvider{testProvider: &testProvider{}}}
+	p.selected.Store(installedProvider)
+	s, _ := openProviderStatusService(t, root, p)
+	db, err := store.Open(filepath.Join(root, "workspace.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	b := domain.ProviderBinary{Path: "/provider/b", Version: "2"}
+	c := domain.ProviderBinary{Path: "/provider/c", Version: "3"}
+	const id = "test"
+	assertUnchecked := func(status domain.ProviderStatus, choice domain.ProviderBinary) {
+		t.Helper()
+		if status.ID != id || status.Path != choice.Path || status.Version != choice.Version || status.Install != domain.InstallPresent ||
+			status.Account != domain.AccountUnknown || status.Connectivity != domain.ConnectivityUnchecked || status.ConnectivityEvidence != nil ||
+			status.Capabilities != (domain.AdapterCapabilities{}) || status.CapabilityObservedAt != nil || status.TrustObservedAt != nil {
+			t.Errorf("unchecked status for %+v = %+v", choice, status)
+		}
+	}
+	assertVisible := func(choice domain.ProviderBinary) {
+		t.Helper()
+		statuses, err := s.Providers(ctx)
+		if err != nil || len(statuses) != 1 {
+			t.Errorf("visible statuses for %+v = %+v, %v", choice, statuses, err)
+			return
+		}
+		assertUnchecked(statuses[0], choice)
+	}
+	assertPersisted := func(choice domain.ProviderBinary) {
+		t.Helper()
+		if err := db.View(ctx, func(r domain.Reader) error {
+			choices, err := r.ProviderChoices()
+			if err != nil {
+				return err
+			}
+			if choices[id] != choice {
+				t.Errorf("persisted choice = %+v, want %+v", choices[id], choice)
+			}
+			status, err := r.ProviderObservation(id)
+			if err == nil {
+				assertUnchecked(status, choice)
+			}
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	calls := map[domain.ProviderBinary]int{}
+	p.probe = func(choice domain.ProviderBinary) (domain.ProviderStatus, error) {
+		calls[choice]++
+		if calls[choice] == 1 {
+			assertVisible(choice)
+			return installedProvider, context.DeadlineExceeded
+		}
+		status := installedProvider
+		status.Path, status.Version = choice.Path, choice.Version
+		return status, nil
+	}
+	selectBinary := func(choice domain.ProviderBinary, mutation domain.Mutation) {
+		t.Helper()
+		if receipt, err := s.SelectProviderBinary(ctx, id, choice, mutation); err != nil || receipt != choice {
+			t.Fatalf("selection receipt = %+v, %v; want %+v", receipt, err, choice)
+		}
+	}
+	bKey, cKey := key("select-b"), key("select-c")
+	selectBinary(b, bKey)
+	assertVisible(b)
+	assertPersisted(b)
+	selectBinary(b, bKey)
+	selectBinary(b, bKey)
+	if status, err := s.Providers(ctx); err != nil || len(status) != 1 || status[0].Path != b.Path || status[0].Account != domain.AccountLoggedIn {
+		t.Errorf("retry did not revalidate the selected account: %+v, %v", status, err)
+	}
+	if calls[b] != 2 {
+		t.Errorf("selected binary was probed %d times, want 2", calls[b])
+	}
+	selectBinary(c, cKey)
+	selectBinary(b, bKey)
+	assertVisible(c)
+	assertPersisted(c)
+	if calls[b] != 2 || calls[c] != 1 {
+		t.Errorf("superseded replay changed probe calls: %+v", calls)
+	}
+}
+
 func TestProviderSandboxFollowsLatestTrustObservation(t *testing.T) {
 	p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
 	next := make(chan map[string]any, 1)
@@ -109,6 +201,28 @@ type statusTestProvider struct {
 	compact  func(context.Context) (domain.CompactionReceipt, error)
 }
 
+type selectionTestProvider struct {
+	*statusTestProvider
+	choices map[string]domain.ProviderBinary
+	probe   func(domain.ProviderBinary) (domain.ProviderStatus, error)
+}
+
+func (*selectionTestProvider) ProviderInstallations(context.Context) ([]domain.ProviderInstallations, error) {
+	return nil, nil
+}
+
+func (*selectionTestProvider) ValidateProviderChoice(context.Context, string, domain.ProviderBinary) error {
+	return nil
+}
+
+func (p *selectionTestProvider) UseProviderChoices(choices map[string]domain.ProviderBinary) {
+	p.choices = choices
+}
+
+func (p *selectionTestProvider) ProbeProvider(_ context.Context, id string) (domain.ProviderStatus, error) {
+	return p.probe(p.choices[id])
+}
+
 func (p *statusTestProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
 	return []domain.ProviderStatus{p.selected.Load().(domain.ProviderStatus)}, nil
 }
@@ -138,7 +252,7 @@ func setEvidence(out any, field string, observation any) error {
 	return json.Unmarshal(data, out)
 }
 
-func openProviderStatusService(t *testing.T, root string, p *statusTestProvider) (*platform.Service, func()) {
+func openProviderStatusService(t *testing.T, root string, p domain.Provider) (*platform.Service, func()) {
 	t.Helper()
 	db, err := store.Open(filepath.Join(root, "workspace.db"))
 	if err != nil {

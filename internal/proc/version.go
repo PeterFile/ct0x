@@ -82,7 +82,7 @@ func (f *finder) probeVersion(ctx context.Context, key probeKey, info os.FileInf
 	defer cancel()
 	out, err := f.probe(ctx, key.path)
 	var version string
-	if ctx.Err() == nil {
+	if err == nil && ctx.Err() == nil {
 		for line := range strings.SplitSeq(out, "\n") {
 			if version = normalizedVersion(strings.TrimPrefix(strings.TrimSpace(line), "codex-cli ")); version != "" {
 				break

@@ -62,41 +62,72 @@ func (s *Service) SelectProviderBinary(ctx context.Context, id string, choice do
 	s.reprobeMu.Lock()
 	defer s.reprobeMu.Unlock()
 	validation := adapter.ValidateProviderChoice(ctx, id, choice)
+	unchecked := domain.ProviderStatus{
+		ID: id, Name: s.providerStatus(id).Name, Path: choice.Path, Version: choice.Version,
+		Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked, Trust: domain.TrustedLocal,
+		Evidence: "提供方选择已保存，尚未完成检测",
+	}
+	if choice.Path != "" {
+		unchecked.Install = domain.InstallPresent
+	}
 	changed := false
-	out, err := mutate(ctx, s, "select_provider_binary", domain.LocalUser, domain.ID(id), m, func(tx domain.Transaction, _ *[]domain.Event) (domain.ProviderBinary, error) {
+	var choices map[string]domain.ProviderBinary
+	out, err := mutate(ctx, s, "select_provider_binary", domain.LocalUser, domain.ID(id), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ProviderBinary, error) {
 		if validation != nil {
 			return domain.ProviderBinary{}, validation
 		}
+		if err := tx.SaveProviderChoice(id, choice); err != nil {
+			return domain.ProviderBinary{}, err
+		}
+		if err := tx.SaveProviderObservation(unchecked); err != nil {
+			return domain.ProviderBinary{}, err
+		}
+		var err error
+		choices, err = tx.ProviderChoices()
+		if err != nil {
+			return domain.ProviderBinary{}, err
+		}
+		s.probeMu.Lock()
 		changed = true
-		return choice, tx.SaveProviderChoice(id, choice)
+		emit(events, domain.EventProvider, domain.Scope{}, domain.ID(id))
+		return choice, nil
 	})
-	if err != nil || !changed {
+	if changed {
+		if err == nil {
+			adapter.UseProviderChoices(choices)
+			s.setProviderStatusLocked(unchecked)
+		}
+		s.probeMu.Unlock()
+	}
+	if err != nil {
 		return out, err
+	}
+	if !changed {
+		status := s.providerStatus(id)
+		if status.ID == "" || !status.CheckedAt.IsZero() || status.Path != out.Path || status.Version != out.Version {
+			return out, nil
+		}
 	}
 
 	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 	defer cancel()
 	if _, err := s.reprobeProviders(probeCtx, id); err != nil {
 		slog.Warn("已保存提供方选择，重新检测未完成", "provider", id, "error", err)
-		s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})
 	}
 	return out, nil
 }
 
-func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.ProviderStatus, error) {
-	var position int
-	if id != "" {
-		s.probeMu.Lock()
-		position = slices.IndexFunc(s.providers, func(status domain.ProviderStatus) bool { return status.ID == id })
-		if position >= 0 {
-			s.providers = slices.Delete(s.providers, position, position+1)
-		} else {
-			position = len(s.providers)
-		}
-		s.probeMu.Unlock()
+func (s *Service) setProviderStatusLocked(status domain.ProviderStatus) {
+	if i := slices.IndexFunc(s.providers, func(prior domain.ProviderStatus) bool { return prior.ID == status.ID }); i >= 0 {
+		s.providers[i] = status
+	} else {
+		s.providers = append(s.providers, status)
 	}
+}
+
+func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.ProviderStatus, error) {
 	adapter, selectable := s.provider.(providerInstaller)
-	if selectable {
+	if selectable && id == "" {
 		choices, err := view(ctx, s, domain.Reader.ProviderChoices)
 		if err != nil {
 			return nil, err
@@ -155,7 +186,7 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 	if id == "" {
 		s.providers = statuses
 	} else {
-		s.providers = slices.Insert(s.providers, position, statuses...)
+		s.setProviderStatusLocked(statuses[0])
 	}
 	s.probeMu.Unlock()
 	s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})

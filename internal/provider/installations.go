@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/proc"
@@ -145,28 +144,35 @@ func (p *Provider) nativeCandidates(ctx context.Context, cli nativeCLI, choice d
 }
 
 func (p *Provider) candidates(ctx context.Context, id string, paths []string, native bool) []domain.ProviderCandidate {
+	type installation struct {
+		domain.ProviderBinary
+		file os.FileInfo
+	}
 	out := make([]domain.ProviderCandidate, 0, len(paths))
-	seen := make([]os.FileInfo, 0, len(paths))
+	seen := make([]installation, 0, len(paths))
 	for _, path := range paths {
 		real, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			continue
 		}
 		file, err := os.Stat(real)
-		if err != nil || !file.Mode().IsRegular() || file.Mode().Perm()&0111 == 0 ||
-			slices.ContainsFunc(seen, func(prior os.FileInfo) bool { return os.SameFile(file, prior) }) {
+		if err != nil || !file.Mode().IsRegular() || file.Mode().Perm()&0111 == 0 {
 			continue
 		}
 		version := proc.Version(ctx, id, path, proc.MetadataOnly)
 		if version == "" && native {
 			if binding := p.executableBinding(id, real); !binding.fromMetadata {
-				version = strings.TrimPrefix(binding.selection.Version, "codex-cli ")
+				version = binding.version()
 			}
 		}
-		seen = append(seen, file)
-		out = append(out, domain.ProviderCandidate{
-			ProviderBinary: domain.ProviderBinary{Path: real, Version: version}, Install: domain.InstallPresent,
-		})
+		if slices.ContainsFunc(seen, func(prior installation) bool {
+			return prior.Path == real || os.SameFile(file, prior.file) && (version == "" || version == prior.Version)
+		}) {
+			continue
+		}
+		binary := domain.ProviderBinary{Path: real, Version: version}
+		seen = append(seen, installation{binary, file})
+		out = append(out, domain.ProviderCandidate{ProviderBinary: binary, Install: domain.InstallPresent})
 	}
 	return out
 }

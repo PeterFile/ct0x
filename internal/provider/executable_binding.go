@@ -1,9 +1,12 @@
 package provider
 
 import (
+	"context"
 	"os"
+	"strings"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/proc"
 )
 
 type executableKey struct {
@@ -23,6 +26,15 @@ func (b executableBinding) current() bool {
 	file, err := os.Stat(b.selection.Path)
 	return err == nil && os.SameFile(b.file, file) && b.file.Size() == file.Size() &&
 		b.file.ModTime().Equal(file.ModTime()) && b.file.Mode() == file.Mode()
+}
+
+func (b executableBinding) version() string {
+	return strings.TrimPrefix(b.selection.Version, "codex-cli ")
+}
+
+func (b executableBinding) matchesMetadata(ctx context.Context) bool {
+	version := proc.Version(ctx, b.selection.ID, b.selection.Path, proc.MetadataOnly)
+	return version == b.version() || (version == "" && !b.fromMetadata)
 }
 
 func (p *Provider) rememberExecutable(binding executableBinding) bool {

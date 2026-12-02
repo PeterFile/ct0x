@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/proc"
 )
 
 type Provider struct {
@@ -98,21 +97,25 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 		return r, ctx.Err()
 	}
 	binding := p.executableBinding(req.ProviderID, path)
-	if choice.Path != "" {
-		version := strings.TrimPrefix(binding.selection.Version, "codex-cli ")
-		metadata := proc.Version(ctx, req.ProviderID, path, proc.MetadataOnly)
-		if !binding.selection.Bound() || choice.Version != "" && choice.Version != version ||
-			(binding.fromMetadata || metadata != "") && metadata != version {
-			return r, domain.Problem{Code: domain.Unavailable, Message: "所选提供方版本尚未通过检测或已经变化"}
-		}
+	bound := binding.selection.Bound()
+	versionChanged := domain.Problem{Code: domain.Unavailable, Message: "所选提供方版本尚未通过检测或已经变化，请重新检测"}
+	if (choice.Path != "" && (!bound || choice.Version != "" && choice.Version != binding.version())) ||
+		(bound && !binding.matchesMetadata(ctx)) {
+		return r, versionChanged
 	}
-	if event != nil && binding.selection.Bound() {
+	if event != nil && bound {
 		forward := event
 		event = func(e domain.ProviderEvent) error {
 			if binding.current() {
 				e.Selection = binding.selection
 			}
-			return forward(e)
+			if err := forward(e); err != nil {
+				return err
+			}
+			if e.Process != nil && (!binding.current() || !binding.matchesMetadata(ctx)) {
+				return versionChanged
+			}
+			return nil
 		}
 	}
 	if req.ProviderID == "codex" {
@@ -120,7 +123,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	} else {
 		r, err = p.executePi(ctx, binding.selection, req, event, compact)
 	}
-	if r.Process.PID <= 1 || r.NativeSessionID == "" || !binding.selection.Bound() || !binding.current() {
+	if r.Process.PID <= 1 || r.NativeSessionID == "" || !bound || !binding.current() {
 		r.Provider = nil
 	} else {
 		if r.Provider == nil {
