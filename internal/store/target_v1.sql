@@ -1,11 +1,10 @@
--- Agent Workspace Converged Target Domain Model Schema (target_v1 / user_version=100, revision r3)
+-- Agent Workspace Converged Target Domain Model Schema (target_v1 / user_version=100, revision r4)
 -- Design basis:
---   * Unit A1 + Unit B: WAL + synchronous=FULL (CLI escape hatch --sqlite-sync=full|normal) +
+--   * WAL + synchronous=FULL (CLI escape hatch --sqlite-sync=full|normal) +
 --     foreign_keys=1 + busy_timeout=5000 + wal_autocheckpoint=1000 + _txlock=immediate.
---   * Zero dual-track legacy tables (no `groups`, no `legacy_group_id`, no `message_log`, no `conversations` shadow tables).
 --   * SQL enforces structural invariants only: PKs, composite project/channel-scoped FKs, UNIQUE/CHECK constraints,
---     partial unique concurrency/handover indexes, targeted covering indexes, and 28 lightweight single-table
---     immutability/no-unrevoke triggers (0 multi-table JOIN triggers, 0 views).
+--     partial unique concurrency/handover indexes, targeted covering indexes, and single-table immutability
+--     and revocation triggers.
 --   * Core PRD.md invariants enforced structurally:
 --       - `projects.root_path` is NOT unique; `projects.default_policy_tier` defaults to `chat_only` (Decision 2C).
 --       - `channels` enforces `UNIQUE(project_id, name)` and composite FK scoping across every child entity.
@@ -32,7 +31,7 @@
 PRAGMA user_version = 100;
 
 -- ============================================================================
--- 1. Metadata & Top-Level Scopes (6 tables)
+-- 1. Metadata & Top-Level Scopes
 -- ============================================================================
 
 CREATE TABLE schema_meta (
@@ -45,6 +44,26 @@ CREATE TABLE workspaces (
     name TEXT NOT NULL CHECK(trim(name) <> ''),
     is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1))
 ) STRICT, WITHOUT ROWID;
+
+CREATE TABLE agent_profiles (
+    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
+    name TEXT NOT NULL CHECK(trim(name) <> ''),
+    role TEXT NOT NULL CHECK(trim(role) <> ''),
+    provider_id TEXT NOT NULL CHECK(provider_id <> ''),
+    model TEXT NOT NULL DEFAULT '',
+    thinking_level TEXT NOT NULL DEFAULT '',
+    skills_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(skills_json) AND json_type(skills_json) = 'array'),
+    tools_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tools_json) AND json_type(tools_json) = 'array'),
+    permission_requirements_json TEXT NOT NULL DEFAULT '[]'
+        CHECK(json_valid(permission_requirements_json) AND json_type(permission_requirements_json) = 'array'),
+    created_at TEXT NOT NULL CHECK(created_at <> ''),
+    updated_at TEXT NOT NULL CHECK(updated_at <> ''),
+    archived_at TEXT
+) STRICT, WITHOUT ROWID;
+
+CREATE UNIQUE INDEX idx_agent_profiles_active_name
+    ON agent_profiles(workspace_id, name) WHERE archived_at IS NULL;
 
 CREATE TABLE projects (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
@@ -85,17 +104,24 @@ CREATE TABLE channel_members (
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'left')),
     workspace TEXT NOT NULL DEFAULT '',
     join_kind TEXT NOT NULL DEFAULT 'manual' CHECK(join_kind IN ('manual', 'preset', 'create')),
-    preset_template_id TEXT NOT NULL DEFAULT '',
+    preset_template_id TEXT REFERENCES agent_profiles(id) ON DELETE RESTRICT,
+    skills_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(skills_json) AND json_type(skills_json) = 'array'),
+    tools_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(tools_json) AND json_type(tools_json) = 'array'),
+    thread_id TEXT,
+    task_id TEXT,
     origin_message_id TEXT,
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     UNIQUE(id, project_id, channel_id),
-    CHECK((join_kind = 'manual' AND preset_template_id = '') OR (join_kind <> 'manual' AND preset_template_id <> '')),
+    CHECK(join_kind <> 'preset' OR preset_template_id IS NOT NULL),
+    CHECK(join_kind <> 'manual' OR preset_template_id IS NULL),
+    CHECK(lifecycle = 'temporary' OR (thread_id IS NULL AND task_id IS NULL)),
+    FOREIGN KEY(thread_id, project_id, channel_id) REFERENCES threads(id, project_id, channel_id) ON DELETE RESTRICT,
+    FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
     FOREIGN KEY(origin_message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT, WITHOUT ROWID;
 
--- Unified versioned policy table (Decision 2C: channel/thread overrides of project default_policy_tier,
--- absorbing chat_policies*, group_coordinator_bindings*, and group_dispatch_policies*).
+-- Versioned channel and thread overrides of the project default policy.
 CREATE TABLE channel_policies (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     project_id TEXT NOT NULL,
@@ -117,15 +143,16 @@ CREATE TABLE channel_policies (
     max_members INTEGER NOT NULL DEFAULT 20 CHECK(max_members BETWEEN 1 AND 200),
     allow_zero_member_preset INTEGER NOT NULL DEFAULT 0 CHECK(allow_zero_member_preset IN (0, 1)),
     allow_zero_member_create INTEGER NOT NULL DEFAULT 0 CHECK(allow_zero_member_create IN (0, 1)),
-    preset_catalog_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(preset_catalog_json)),
+    preferred_profile_id TEXT REFERENCES agent_profiles(id) ON DELETE RESTRICT,
+    default_provider_id TEXT NOT NULL DEFAULT '',
+    default_model TEXT NOT NULL DEFAULT '',
+    discussion_budget INTEGER NOT NULL DEFAULT 0 CHECK(discussion_budget BETWEEN 0 AND 20),
     coordinator_member_id TEXT,
     allowed_worker_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(allowed_worker_ids_json)),
     preauthorization_message_id TEXT,
     command_source_id TEXT NOT NULL DEFAULT '',
     authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
-    -- Panel-authorized toggle may enable allow_preparation without an anchor message; command-message preauth preserves preauthorization_message_id.
-    CHECK(allow_preparation IN (0, 1)),
     FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
     FOREIGN KEY(thread_id, project_id, channel_id) REFERENCES threads(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(coordinator_member_id, project_id, channel_id)
@@ -297,10 +324,18 @@ CREATE TABLE wakeups (
     delivery_id TEXT NOT NULL UNIQUE,
     member_id TEXT NOT NULL,
     reason TEXT NOT NULL DEFAULT 'delivery',
+    task_id TEXT,
+    assignment_id TEXT,
+    attempt_id TEXT,
+    use_worktree INTEGER NOT NULL DEFAULT 0 CHECK(use_worktree IN (0, 1)),
+    worktree_base_commit TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'claimed', 'settled', 'suppressed')),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     updated_at TEXT NOT NULL CHECK(updated_at <> ''),
     UNIQUE(id, project_id, channel_id, thread_id, member_id),
+    FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
+    FOREIGN KEY(assignment_id, project_id, channel_id) REFERENCES assignments(id, project_id, channel_id) ON DELETE RESTRICT,
+    FOREIGN KEY(attempt_id, project_id, channel_id) REFERENCES attempts(id, project_id, channel_id) DEFERRABLE INITIALLY DEFERRED,
     FOREIGN KEY(delivery_id, project_id, channel_id, thread_id, member_id)
         REFERENCES deliveries(id, project_id, channel_id, thread_id, recipient_member_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
@@ -318,11 +353,26 @@ CREATE TABLE sessions (
     profile_sha256 TEXT,
     binding_json TEXT CHECK(binding_json IS NULL OR json_valid(binding_json)),
     native_ref_json TEXT CHECK(native_ref_json IS NULL OR json_valid(native_ref_json)),
-    resumed_from_session_id TEXT REFERENCES sessions(id) ON DELETE RESTRICT,
+    resumed_from_session_id TEXT,
+    delivered_through_sequence INTEGER NOT NULL DEFAULT 0 CHECK(delivered_through_sequence >= 0),
+    context_revision TEXT NOT NULL DEFAULT '',
+    compaction_state TEXT NOT NULL DEFAULT 'idle'
+        CHECK(compaction_state IN ('idle', 'requested', 'completed', 'failed', 'replaced')),
+    compacted_through_sequence INTEGER CHECK(compacted_through_sequence > 0),
+    compacted_through_message_id TEXT,
+    compaction_requested_at TEXT,
+    compaction_completed_at TEXT,
+    compaction_error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     updated_at TEXT NOT NULL CHECK(updated_at <> ''),
-    UNIQUE(id, project_id, channel_id, member_id),
+    UNIQUE(id, project_id, channel_id, thread_id, member_id),
     CHECK(resumed_from_session_id IS NULL OR resumed_from_session_id <> id),
+    CHECK((compacted_through_sequence IS NULL) = (compacted_through_message_id IS NULL)),
+    CHECK(compaction_state NOT IN ('completed', 'replaced') OR compaction_completed_at IS NOT NULL),
+    FOREIGN KEY(resumed_from_session_id, project_id, channel_id, thread_id, member_id)
+        REFERENCES sessions(id, project_id, channel_id, thread_id, member_id) ON DELETE RESTRICT,
+    FOREIGN KEY(compacted_through_message_id, project_id, channel_id)
+        REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(thread_id, project_id, channel_id) REFERENCES threads(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
@@ -370,7 +420,8 @@ CREATE TABLE turns (
     candidate_terminal TEXT NOT NULL DEFAULT '' CHECK(candidate_terminal IN ('', 'succeeded', 'failed', 'aborted', 'truncated')),
     reply_message_id TEXT NOT NULL DEFAULT '',
     reason TEXT NOT NULL DEFAULT '',
-    receipt_json TEXT NOT NULL DEFAULT '',
+    -- usage and first_call_usage hold input_tokens, cache_read_tokens, and output_tokens when observed.
+    receipt_json TEXT NOT NULL DEFAULT '' CHECK(receipt_json = '' OR (json_valid(receipt_json) AND json_type(receipt_json) = 'object')),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     updated_at TEXT NOT NULL CHECK(updated_at <> ''),
     UNIQUE(id, project_id, channel_id),
@@ -380,8 +431,8 @@ CREATE TABLE turns (
         REFERENCES deliveries(id, project_id, channel_id, thread_id, recipient_member_id) ON DELETE RESTRICT,
     FOREIGN KEY(wakeup_id, project_id, channel_id, thread_id, member_id)
         REFERENCES wakeups(id, project_id, channel_id, thread_id, member_id) ON DELETE RESTRICT,
-    FOREIGN KEY(session_id, project_id, channel_id, member_id)
-        REFERENCES sessions(id, project_id, channel_id, member_id) ON DELETE RESTRICT,
+    FOREIGN KEY(session_id, project_id, channel_id, thread_id, member_id)
+        REFERENCES sessions(id, project_id, channel_id, thread_id, member_id) ON DELETE RESTRICT,
     FOREIGN KEY(member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
@@ -421,6 +472,9 @@ CREATE TABLE tasks (
     title TEXT NOT NULL CHECK(trim(title) <> ''),
     description TEXT NOT NULL DEFAULT '',
     acceptance TEXT NOT NULL CHECK(trim(acceptance) <> ''),
+    kind TEXT NOT NULL DEFAULT 'general' CHECK(kind IN ('general', 'coding')),
+    verification_required INTEGER NOT NULL DEFAULT 0 CHECK(verification_required IN (0, 1)),
+    workspace_write INTEGER NOT NULL DEFAULT 0 CHECK(workspace_write IN (0, 1)),
     assignee_member_id TEXT,
     -- Includes `handover_pending` (Decision 3C) and terminal `cancelled` (PRD.md#L234 & Decision 3C).
     status TEXT NOT NULL DEFAULT 'open'
@@ -484,6 +538,7 @@ CREATE TABLE mandates (
     acceptance TEXT NOT NULL CHECK(trim(acceptance) <> ''),
     assignee_member_id TEXT,
     dependency_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(dependency_ids_json)),
+    grant_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(grant_ids_json) AND json_type(grant_ids_json) = 'array'),
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'revoked', 'superseded')),
     revoked_at TEXT,
     revoked_by TEXT,
@@ -607,9 +662,13 @@ CREATE TABLE attempts (
         'failed_reconciled', 'aborted_after_crash'
     )),
     cancel_requested_at TEXT,
+    worktree_path TEXT,
+    worktree_base_commit TEXT,
+    worktree_state TEXT CHECK(worktree_state IN ('active', 'released')),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     updated_at TEXT NOT NULL CHECK(updated_at <> ''),
     CHECK(actor_id = 'user' OR turn_id IS NOT NULL),
+    CHECK((worktree_path IS NULL) = (worktree_base_commit IS NULL) AND (worktree_path IS NULL) = (worktree_state IS NULL)),
     UNIQUE(id, project_id, channel_id),
     UNIQUE(id, task_id, project_id, channel_id, task_revision),
     FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
@@ -844,7 +903,7 @@ CREATE TABLE decisions (
     answered_at TEXT,
     withdrawn_at TEXT,
     UNIQUE(id, project_id, channel_id),
-    CHECK(kind = 'handover' OR author_turn_id IS NOT NULL),
+    CHECK(kind = 'handover' OR author_member_id IN ('platform', 'user') OR author_turn_id IS NOT NULL),
     CHECK((status = 'open' AND answer_id IS NULL AND answer_actor_id IS NULL AND answer_text IS NULL AND answer_option_index IS NULL AND answer_reply_message_id IS NULL AND answered_at IS NULL AND withdrawn_at IS NULL)
        OR (status = 'answered' AND answer_id IS NOT NULL AND answer_actor_id IS NOT NULL AND answer_reply_message_id IS NOT NULL AND answered_at IS NOT NULL AND withdrawn_at IS NULL)
        OR (status = 'withdrawn' AND answer_id IS NULL AND answer_actor_id IS NULL AND answer_text IS NULL AND answer_option_index IS NULL AND answer_reply_message_id IS NULL AND answered_at IS NULL AND withdrawn_at IS NOT NULL)),
@@ -976,6 +1035,7 @@ CREATE TABLE idempotency_keys (
     idempotency_key TEXT NOT NULL CHECK(idempotency_key <> ''),
     payload_sha256 TEXT NOT NULL CHECK(length(payload_sha256) = 64),
     record_id TEXT NOT NULL,
+    result_json TEXT CHECK(result_json IS NULL OR json_valid(result_json)),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     PRIMARY KEY(operation, actor_id, scope_id, idempotency_key)
 ) STRICT, WITHOUT ROWID;
@@ -1026,7 +1086,7 @@ CREATE UNIQUE INDEX idx_channel_policies_thread_current
     ON channel_policies(project_id, channel_id, thread_id)
     WHERE thread_id IS NOT NULL AND is_current = 1;
 
--- At most 1 active workspace grant per (project, channel, member, scope).
+-- At most one active grant per member, physical resource, and access scope.
 CREATE UNIQUE INDEX idx_workspace_grants_active_member_scope
     ON workspace_grants(project_id, channel_id, member_id, resource_key, scope)
     WHERE status = 'active';
@@ -1038,7 +1098,7 @@ CREATE UNIQUE INDEX idx_thread_state_head
 
 CREATE UNIQUE INDEX idx_channel_members_preset_dedup
     ON channel_members(project_id, channel_id, preset_template_id)
-    WHERE join_kind = 'preset' AND preset_template_id <> '';
+    WHERE join_kind = 'preset' AND status = 'active';
 CREATE UNIQUE INDEX idx_channel_members_origin_msg_dedup
     ON channel_members(project_id, channel_id, origin_message_id)
     WHERE origin_message_id IS NOT NULL;
@@ -1120,6 +1180,7 @@ WHEN OLD.status IN ('revoked', 'superseded')
   OR NEW.acceptance <> OLD.acceptance
   OR NEW.assignee_member_id IS NOT OLD.assignee_member_id
   OR NEW.dependency_ids_json <> OLD.dependency_ids_json
+  OR NEW.grant_ids_json <> OLD.grant_ids_json
   OR NEW.created_at <> OLD.created_at
 BEGIN SELECT RAISE(ABORT, 'mandates core terms are immutable and revoked/superseded mandates cannot mutate'); END;
 

@@ -1,0 +1,268 @@
+package domain
+
+import "time"
+
+type SkillSource string
+
+const (
+	BuiltinSkill      SkillSource = "builtin"
+	UserSkill         SkillSource = "user"
+	NativeSkill       SkillSource = "native"
+	ProjectDraftSkill SkillSource = "project_draft"
+)
+
+type SkillInput struct {
+	Name        string `json:"name"`
+	Content     string `json:"content"`
+	ProjectID   ID     `json:"project_id,omitempty"`
+	ChannelID   ID     `json:"channel_id,omitempty"`
+	PromoteFrom ID     `json:"promote_from,omitempty"`
+}
+
+type SkillSnapshot struct {
+	ID            ID          `json:"id"`
+	ProjectID     ID          `json:"project_id,omitempty"`
+	ChannelID     ID          `json:"channel_id,omitempty"`
+	Name          string      `json:"name"`
+	Description   string      `json:"description"`
+	Source        SkillSource `json:"source"`
+	SourceURI     string      `json:"source_uri"`
+	ContentSHA256 string      `json:"content_sha256"`
+	Compatibility string      `json:"compatibility,omitempty"`
+	Tools         []string    `json:"tools,omitempty"`
+	Resources     []string    `json:"resources,omitempty"`
+	Content       string      `json:"content,omitempty"`
+	Conflict      bool        `json:"conflict,omitempty"`
+	CreatedAt     time.Time   `json:"created_at"`
+}
+
+type ExperienceInput struct {
+	ChannelID             ID           `json:"channel_id"`
+	ThreadID              ID           `json:"thread_id"`
+	Problem               string       `json:"problem"`
+	Decision              string       `json:"decision"`
+	Component             string       `json:"component"`
+	ApplicableVersion     string       `json:"applicable_version"`
+	Conditions            string       `json:"conditions,omitempty"`
+	OriginalMessageID     ID           `json:"original_message_id"`
+	ConfirmationMessageID ID           `json:"confirmation_message_id,omitempty"`
+	ReviewID              ID           `json:"review_id,omitempty"`
+	SubmissionID          ID           `json:"submission_id,omitempty"`
+	TaskID                ID           `json:"task_id,omitempty"`
+	Artifact              *ArtifactRef `json:"artifact,omitempty"`
+}
+
+type RetireExperienceInput struct {
+	RetirementMessageID ID           `json:"retirement_message_id"`
+	ReplacementVersion  string       `json:"replacement_version,omitempty"`
+	ReviewID            ID           `json:"review_id,omitempty"`
+	SubmissionID        ID           `json:"submission_id,omitempty"`
+	TaskID              ID           `json:"task_id,omitempty"`
+	Artifact            *ArtifactRef `json:"artifact,omitempty"`
+}
+
+type ProjectExperience struct {
+	ID        ID `json:"id"`
+	ProjectID ID `json:"project_id"`
+	ExperienceInput
+	ConfirmedAt time.Time              `json:"confirmed_at"`
+	SelectedAt  time.Time              `json:"selected_at"`
+	RetiredAt   *time.Time             `json:"retired_at,omitempty"`
+	Retirement  *RetireExperienceInput `json:"retirement,omitempty"`
+}
+
+const MemberMCPName = "aw_member"
+const MemberMCPPath = "/api/v1/member-tools/mcp"
+const MemberMCPVersion = "2025-06-18"
+
+type ToolName string
+
+const (
+	ToolListMembers           ToolName = "list_members"
+	ToolCreateMember          ToolName = "create_member"
+	ToolSendMessage           ToolName = "send_message"
+	ToolReadChannel           ToolName = "read_channel"
+	ToolSearchHistory         ToolName = "search_history"
+	ToolReadHistory           ToolName = "read_history"
+	ToolPublishRunExplanation ToolName = "publish_run_explanation"
+	ToolCreateTask            ToolName = "create_task"
+	ToolProposeTaskDecision   ToolName = "propose_task_decision"
+	ToolDelegateWork          ToolName = "delegate_work"
+	ToolHandbackWork          ToolName = "handback_work"
+	ToolSubmitResult          ToolName = "submit_result"
+	ToolPublishArtifact       ToolName = "publish_artifact"
+	ToolReadArtifact          ToolName = "read_artifact"
+	ToolSearchSkills          ToolName = "search_skills"
+	ToolLoadSkill             ToolName = "load_skill"
+)
+
+type ToolPage struct {
+	Limit  int    `json:"limit,omitempty"`
+	Before string `json:"before,omitempty"`
+}
+
+type ToolWrite struct {
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+type ToolCreateMemberInput struct {
+	ToolWrite
+	Name      string `json:"name,omitempty"`
+	Role      string `json:"role,omitempty"`
+	ProfileID ID     `json:"profile_id,omitempty"`
+	TaskID    ID     `json:"task_id,omitempty"`
+}
+
+type ToolSendMessageInput struct {
+	ToolWrite
+	Content            string `json:"content"`
+	ReplyToMessageID   ID     `json:"reply_to_message_id,omitempty"`
+	RecipientMemberIDs []ID   `json:"recipient_member_ids,omitempty"`
+}
+
+type ToolSearchHistoryInput struct {
+	ToolPage
+	Query string `json:"query"`
+}
+
+type ToolReadHistoryInput struct {
+	ToolPage
+	MessageID ID `json:"message_id,omitempty"`
+}
+
+type ToolExplanationInput struct {
+	ToolWrite
+	Text string `json:"text"`
+}
+
+type RunExplanation struct {
+	TurnID    ID        `json:"turn_id"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type ToolCreateTaskInput struct {
+	ToolWrite
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Acceptance  string `json:"acceptance"`
+}
+
+type ToolProposeDecisionInput struct {
+	ToolWrite
+	TaskID      ID               `json:"task_id,omitempty"`
+	Question    string           `json:"question"`
+	Facts       string           `json:"facts,omitempty"`
+	Options     []DecisionOption `json:"options,omitempty"`
+	Recommended *int             `json:"recommended,omitempty"`
+}
+
+type ToolDelegateInput struct {
+	ToolWrite
+	TaskID           ID            `json:"task_id"`
+	DelegateMemberID ID            `json:"delegate_member_id"`
+	Question         string        `json:"question"`
+	Artifacts        []ArtifactRef `json:"artifacts,omitempty"`
+}
+
+type WorkDelegation struct {
+	ID ID `json:"id"`
+	Scope
+	TaskID              ID            `json:"task_id"`
+	TaskRevision        int64         `json:"task_revision"`
+	AssignmentID        ID            `json:"assignment_id"`
+	MandateID           ID            `json:"mandate_id"`
+	AuthorityGeneration int64         `json:"authority_generation"`
+	OwnerMemberID       ID            `json:"owner_member_id"`
+	AuthorTurnID        ID            `json:"author_turn_id"`
+	AuthorAttemptID     ID            `json:"author_attempt_id"`
+	DelegateMemberID    ID            `json:"delegate_member_id"`
+	Question            string        `json:"question"`
+	Artifacts           []ArtifactRef `json:"artifacts,omitempty"`
+	NoticeMessageID     ID            `json:"notice_message_id,omitempty"`
+	Status              string        `json:"status"`
+	CreatedAt           time.Time     `json:"created_at"`
+}
+
+type ToolHandbackInput struct {
+	ToolWrite
+	TaskID       ID            `json:"task_id"`
+	DelegationID ID            `json:"delegation_id,omitempty"`
+	Report       string        `json:"report"`
+	Artifacts    []ArtifactRef `json:"artifacts,omitempty"`
+}
+
+type WorkReport struct {
+	ID ID `json:"id"`
+	Scope
+	TaskID          ID            `json:"task_id"`
+	TaskRevision    int64         `json:"task_revision"`
+	DelegationID    ID            `json:"delegation_id,omitempty"`
+	AssignmentID    ID            `json:"assignment_id"`
+	MandateID       ID            `json:"mandate_id"`
+	MemberID        ID            `json:"member_id"`
+	AuthorTurnID    ID            `json:"author_turn_id"`
+	AuthorAttemptID ID            `json:"author_attempt_id"`
+	Report          string        `json:"report"`
+	Artifacts       []ArtifactRef `json:"artifacts,omitempty"`
+	NoticeMessageID ID            `json:"notice_message_id,omitempty"`
+	CreatedAt       time.Time     `json:"created_at"`
+}
+
+type ToolSubmitInput struct {
+	ToolWrite
+	TaskID    ID            `json:"task_id"`
+	Summary   string        `json:"summary"`
+	Artifacts []ArtifactRef `json:"artifacts,omitempty"`
+}
+
+type ToolPublishInput struct {
+	ToolWrite
+	PublishInput
+}
+
+type ToolReadArtifactInput struct {
+	ArtifactRef
+	ReadGrantID ID     `json:"read_grant_id,omitempty"`
+	Path        string `json:"path,omitempty"`
+}
+
+type ToolReadArtifactResult struct {
+	*ArtifactContent
+	Path string  `json:"path,omitempty"`
+	Text *string `json:"text,omitempty"`
+}
+
+type ToolSearchSkillsInput struct {
+	ToolPage
+	Query string `json:"query,omitempty"`
+}
+
+type ToolLoadSkillInput struct {
+	SnapshotID ID     `json:"snapshot_id"`
+	Resource   string `json:"resource,omitempty"`
+}
+
+type ToolLoadSkillResult struct {
+	Skill    SkillSnapshot `json:"skill"`
+	Resource string        `json:"resource,omitempty"`
+	Content  string        `json:"content"`
+}
+
+type MemberCall struct {
+	Name          ToolName
+	Input         any
+	PayloadSHA256 string
+}
+
+type ExecutionIdentity struct {
+	Scope
+	MemberID     ID
+	SessionID    ID
+	TurnID       ID
+	TaskID       ID
+	AttemptID    ID
+	AssignmentID ID
+	Generation   int64
+	ClaimToken   string
+}

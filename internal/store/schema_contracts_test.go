@@ -18,6 +18,7 @@ func seedContractFixture(t *testing.T, dbPath string) *Store {
 	stamp := nowUTC()
 	stmts := []string{
 		`INSERT INTO workspaces(id, name, is_default) VALUES('ws1','WS',1)`,
+		`INSERT INTO agent_profiles(id, workspace_id, name, role, provider_id, created_at, updated_at) VALUES('researcher','ws1','Researcher','researcher','pi','` + stamp + `','` + stamp + `'),('preset-general-collaborator','ws1','Analyst','researcher','pi','` + stamp + `','` + stamp + `')`,
 		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at) VALUES('p1','ws1','P1','','/tmp/p1','local','chat_only','` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c1','p1','general','','` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c2','p1','ops','','` + stamp + `')`,
@@ -274,7 +275,7 @@ func TestDDLContractZeroMemberPresetDedup(t *testing.T) {
 	stamp := nowUTC()
 
 	if _, err := st.Writer().ExecContext(ctx,
-		`INSERT INTO channel_policies(id, project_id, channel_id, thread_id, revision, is_current, tier, enabled, allow_zero_member_preset, allow_zero_member_create, preset_catalog_json, created_at) VALUES('pol_zm_1','p1','c1',NULL,1,1,'read_only_collab',1,1,1,'[{"id":"researcher","role":"researcher"}]',?)`,
+		`INSERT INTO channel_policies(id, project_id, channel_id, thread_id, revision, is_current, tier, enabled, allow_zero_member_preset, allow_zero_member_create, preferred_profile_id, created_at) VALUES('pol_zm_1','p1','c1',NULL,1,1,'read_only_collab',1,1,1,'researcher',?)`,
 		stamp); err != nil {
 		t.Fatalf("insert channel_policies zero-member row failed: %v", err)
 	}
@@ -289,7 +290,7 @@ func TestDDLContractZeroMemberPresetDedup(t *testing.T) {
 		t.Fatalf("expected duplicate preset template join in same channel to fail")
 	}
 	if _, err := st.Writer().ExecContext(ctx,
-		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_crt_dup_msg','p1','c1','Created Dup Msg','worker','temporary','active','create','custom-a','msg1',?)`,
+		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_crt_dup_msg','p1','c1','Created Dup Msg','worker','temporary','active','create',NULL,'msg1',?)`,
 		stamp); err == nil {
 		t.Fatalf("expected duplicate origin_message_id in same channel to fail")
 	}
@@ -299,12 +300,12 @@ func TestDDLContractZeroMemberPresetDedup(t *testing.T) {
 		t.Fatalf("expected manual join_kind with non-empty preset_template_id to fail CHECK constraint")
 	}
 	if _, err := st.Writer().ExecContext(ctx,
-		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_crt1','p1','c1','Created 1','worker','temporary','active','create','custom-a','msg2',?)`,
+		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_crt1','p1','c1','Created 1','worker','temporary','active','create',NULL,'msg2',?)`,
 		stamp); err != nil {
 		t.Fatalf("create join_kind 1 failed: %v", err)
 	}
 	if _, err := st.Writer().ExecContext(ctx,
-		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_crt2','p1','c1','Created 2','worker','temporary','active','create','custom-a','msg3',?)`,
+		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, join_kind, preset_template_id, origin_message_id, created_at) VALUES('m_crt2','p1','c1','Created 2','worker','temporary','active','create',NULL,'msg3',?)`,
 		stamp); err != nil {
 		t.Fatalf("create join_kind 2 with different origin_message_id should succeed, got %v", err)
 	}

@@ -1,0 +1,194 @@
+package domain
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
+
+type WakeupState string
+
+const (
+	WakeupPending    WakeupState = "pending"
+	WakeupClaimed    WakeupState = "claimed"
+	WakeupSettled    WakeupState = "settled"
+	WakeupSuppressed WakeupState = "suppressed"
+)
+
+type Wakeup struct {
+	ID ID
+	Scope
+	DeliveryID   ID
+	MemberID     ID
+	TaskID       ID
+	AssignmentID ID
+	AttemptID    ID
+	UseWorktree  bool
+	BaseCommit   string
+	Reason       string
+	State        WakeupState
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+type DispatchIntent struct {
+	Sequence  int64
+	SourceID  ID
+	MessageID ID
+	Scope
+	State        string
+	DeliveryID   ID
+	MemberID     ID
+	RouteKind    string
+	JoinNoticeID ID
+	CompletedAt  *time.Time
+	CreatedAt    time.Time
+}
+
+type ResourceClaim struct {
+	Key string
+	Scope
+	TurnID    ID
+	AttemptID ID
+	MemberID  ID
+	CreatedAt time.Time
+}
+
+type IdempotencyRecord struct {
+	Operation     string
+	ActorID       ID
+	ScopeID       ID
+	Key           string
+	PayloadSHA256 string
+	RecordID      ID
+	Result        json.RawMessage
+	CreatedAt     time.Time
+}
+
+type AuditEvent struct {
+	ID ID
+	Scope
+	ActorID    ID
+	Type       string
+	EntityType string
+	EntityID   ID
+	Payload    json.RawMessage
+	CreatedAt  time.Time
+}
+
+type Store interface {
+	View(context.Context, func(Reader) error) error
+	Update(context.Context, func(Transaction) error) error
+}
+
+type Reader interface {
+	Workspace() (Workspace, error)
+	Projects(PageQuery) (Page[Project], error)
+	Project(ID) (Project, error)
+	Channels(ID, PageQuery) (Page[Channel], error)
+	Channel(Scope) (Channel, error)
+	ChannelByName(ID, string) (Channel, error)
+	Profiles(PageQuery) (Page[AgentProfile], error)
+	Profile(ID) (AgentProfile, error)
+	Members(Scope, PageQuery) (Page[Member], error)
+	Member(Scope, ID) (Member, error)
+	Policy(Scope) (Policy, error)
+	Grants(Scope, PageQuery) (Page[WorkspaceGrant], error)
+	Grant(Scope, ID) (WorkspaceGrant, error)
+	ArtifactGrant(Scope, ID, ArtifactRef) (ArtifactReadGrant, error)
+	Threads(Scope, PageQuery) (Page[Thread], error)
+	Thread(Scope, ID) (Thread, error)
+	ThreadByKey(Scope, string) (Thread, error)
+	ThreadState(Scope, ID) ([]ThreadFact, error)
+	Message(Scope, ID) (Message, error)
+	History(Scope, HistoryQuery) (Page[Message], error)
+	Delivery(Scope, ID) (Delivery, error)
+	DispatchQueue(int) ([]DispatchIntent, error)
+	WakeupQueue(int) ([]Wakeup, error)
+	Wakeup(ID) (Wakeup, error)
+	Sessions(Scope, PageQuery) (Page[Session], error)
+	Session(Scope, ID) (Session, error)
+	MemberSession(Scope, ID) (Session, error)
+	Turn(ID) (Turn, error)
+	ActiveTurns() ([]Turn, error)
+	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
+	AgentRun(ID) (AgentRun, error)
+	UnknownAttempts(Scope, PageQuery) (Page[UnknownAttempt], error)
+	Claims(ID) ([]ResourceClaim, error)
+	Operations(ID) ([]WorkspaceOperation, error)
+	Tasks(Scope, PageQuery) (Page[Task], error)
+	Task(Scope, ID) (TaskDetails, error)
+	ThreadTasks(Scope) ([]Task, error)
+	TasksByAssignee(Scope, ID) ([]Task, error)
+	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)
+	Attempt(ID, ID) (Attempt, error)
+	TurnAttempt(ID) (Attempt, error)
+	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
+	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
+	Submission(Scope, ID) (Submission, error)
+	Verifications(Scope, ID, PageQuery) (Page[Verification], error)
+	Reviews(Scope, ID, PageQuery) (Page[Review], error)
+	Artifacts(Scope, PageQuery) (Page[Artifact], error)
+	Artifact(Scope, ID) (Artifact, error)
+	ArtifactVersions(Scope, ID, PageQuery) (Page[ArtifactVersion], error)
+	ArtifactVersion(Scope, ArtifactRef) (ArtifactVersion, error)
+	PendingDecisions(Scope, PageQuery) (Page[Decision], error)
+	Decision(ID) (Decision, error)
+	Skills(Scope, string, PageQuery) (Page[SkillSnapshot], error)
+	Skill(Scope, ID) (SkillSnapshot, error)
+	TurnSkills(ID) ([]SkillSnapshot, error)
+	Experiences(Scope, string, PageQuery) (Page[ProjectExperience], error)
+	Experience(ID, ID) (ProjectExperience, error)
+	Delegation(Scope, ID) (WorkDelegation, error)
+}
+
+type Transaction interface {
+	Reader
+	InsertProject(Project) error
+	InsertChannel(Channel) error
+	SaveProfile(AgentProfile) error
+	SaveMember(Member) error
+	InsertPolicy(Policy) error
+	InsertGrant(WorkspaceGrant) error
+	RevokeGrant(Scope, ID, time.Time) error
+	InsertArtifactGrant(ArtifactReadGrant) error
+	SaveThread(Thread) error
+	InsertThreadFact(ThreadFact) error
+	InsertCorrection(ThreadCorrection, ID) (ThreadCorrection, error)
+	InsertMessage(Message) (Message, error)
+	InsertDelivery(Delivery) error
+	AcceptDelivery(ID, time.Time) error
+	SaveWakeup(Wakeup) error
+	SaveDispatch(DispatchIntent) error
+	SaveSession(Session) error
+	InsertTurn(Turn) error
+	UpdateTurn(Turn, string) error
+	InsertClaim(ResourceClaim) error
+	ReleaseClaims(ID) error
+	SaveOperation(WorkspaceOperation) (WorkspaceOperation, error)
+	SaveTask(Task) error
+	LinkTask(Scope, ID, time.Time) error
+	InsertMandate(Mandate) error
+	EndMandate(Scope, ID, MandateStatus, string, time.Time) error
+	SaveAssignment(Assignment) error
+	SaveDependency(Scope, Dependency) error
+	InsertLineage(TaskLineage) error
+	SaveAttempt(Attempt) error
+	InsertWorkInput(TaskWorkInput) error
+	InsertConstraintImpact(Scope, ConstraintImpact) error
+	InsertSubmission(Scope, Submission) error
+	InsertVerification(Scope, Verification) error
+	InsertReview(Scope, Review) error
+	SaveArtifact(Artifact) error
+	InsertArtifactVersion(Scope, ArtifactVersion) error
+	SaveDecision(Decision) error
+	InsertSkill(SkillSnapshot) error
+	BindSkill(ID, ID, time.Time) error
+	InsertExplanation(Scope, ID, string, RunExplanation) error
+	SaveExperience(ProjectExperience) error
+	InsertDelegation(WorkDelegation) error
+	InsertWorkReport(WorkReport) error
+	ReserveIdempotency(IdempotencyRecord) (*IdempotencyRecord, error)
+	CompleteIdempotency(IdempotencyRecord) error
+	InsertAudit(AuditEvent) error
+}

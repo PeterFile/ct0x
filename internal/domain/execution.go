@@ -1,0 +1,299 @@
+package domain
+
+import "time"
+
+type RunState string
+
+const (
+	RunStarting          RunState = "starting"
+	RunRunning           RunState = "running"
+	RunCancelRequested   RunState = "cancel_requested"
+	RunUnknown           RunState = "unknown"
+	RunNotStarted        RunState = "not_started"
+	RunSucceeded         RunState = "succeeded"
+	RunFailed            RunState = "failed"
+	RunAborted           RunState = "aborted"
+	RunTruncated         RunState = "truncated"
+	RunFailedReconciled  RunState = "failed_reconciled"
+	RunAbortedAfterCrash RunState = "aborted_after_crash"
+)
+
+type CompactionState string
+
+const (
+	CompactionIdle      CompactionState = "idle"
+	CompactionRequested CompactionState = "requested"
+	CompactionCompleted CompactionState = "completed"
+	CompactionFailed    CompactionState = "failed"
+	CompactionReplaced  CompactionState = "replaced"
+)
+
+type Session struct {
+	ID ID `json:"id"`
+	Scope
+	MemberID                  ID              `json:"member_id"`
+	ProviderID                string          `json:"provider_id"`
+	NativeSessionID           string          `json:"native_session_id,omitempty"`
+	ResumedFromID             ID              `json:"resumed_from_session_id,omitempty"`
+	DeliveredThroughSequence  int64           `json:"delivered_through_sequence"`
+	ContextRevision           string          `json:"context_revision"`
+	CompactionState           CompactionState `json:"compaction_state"`
+	CompactedThroughSequence  int64           `json:"compacted_through_sequence,omitempty"`
+	CompactedThroughMessageID ID              `json:"compacted_through_message_id,omitempty"`
+	CompactionRequestedAt     *time.Time      `json:"compaction_requested_at,omitempty"`
+	CompactionCompletedAt     *time.Time      `json:"compaction_completed_at,omitempty"`
+	CompactionError           string          `json:"compaction_error,omitempty"`
+	CreatedAt                 time.Time       `json:"created_at"`
+	UpdatedAt                 time.Time       `json:"updated_at"`
+}
+
+type WorktreeState string
+
+const (
+	WorktreeActive   WorktreeState = "active"
+	WorktreeReleased WorktreeState = "released"
+)
+
+type Worktree struct {
+	Path       string        `json:"path"`
+	BaseCommit string        `json:"base_commit"`
+	State      WorktreeState `json:"state"`
+}
+
+type AttemptInput struct {
+	ThreadID    ID     `json:"thread_id,omitempty"`
+	UseWorktree bool   `json:"use_worktree,omitempty"`
+	BaseCommit  string `json:"base_commit,omitempty"`
+}
+
+type Attempt struct {
+	ID                ID         `json:"id"`
+	ProjectID         ID         `json:"project_id"`
+	ChannelID         ID         `json:"channel_id"`
+	TaskID            ID         `json:"task_id"`
+	TaskRevision      int64      `json:"task_revision"`
+	AssignmentID      ID         `json:"assignment_id,omitempty"`
+	ActorID           ID         `json:"actor_id"`
+	TurnID            ID         `json:"turn_id,omitempty"`
+	State             RunState   `json:"state"`
+	Worktree          *Worktree  `json:"worktree,omitempty"`
+	CancelRequestedAt *time.Time `json:"cancel_requested_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+type ProcessIdentity struct {
+	PID       int    `json:"pid"`
+	PGID      int    `json:"pgid"`
+	StartedAt string `json:"started_at"`
+	BootID    string `json:"boot_id"`
+}
+
+type ProcessState string
+
+const (
+	ProcessAbsent   ProcessState = "absent"
+	ProcessMatching ProcessState = "matching"
+	ProcessMismatch ProcessState = "mismatch"
+)
+
+type Usage struct {
+	InputTokens     int64 `json:"input_tokens"`
+	CacheReadTokens int64 `json:"cache_read_tokens"`
+	OutputTokens    int64 `json:"output_tokens"`
+}
+
+type ExecutionReceipt struct {
+	State           RunState        `json:"state"`
+	Process         ProcessIdentity `json:"process"`
+	NativeSessionID string          `json:"native_session_id,omitempty"`
+	Text            string          `json:"text,omitempty"`
+	Reason          string          `json:"reason,omitempty"`
+	Usage           *Usage          `json:"usage,omitempty"`
+	FirstCallUsage  *Usage          `json:"first_call_usage,omitempty"`
+	AcceptedAt      *time.Time      `json:"accepted_at,omitempty"`
+	FinishedAt      *time.Time      `json:"finished_at,omitempty"`
+}
+
+type Turn struct {
+	ID ID `json:"id"`
+	Scope
+	SessionID         ID                `json:"session_id"`
+	MemberID          ID                `json:"member_id"`
+	DeliveryID        ID                `json:"delivery_id"`
+	WakeupID          ID                `json:"wakeup_id"`
+	ClaimToken        string            `json:"-"`
+	State             RunState          `json:"state"`
+	Process           ProcessIdentity   `json:"process"`
+	Receipt           *ExecutionReceipt `json:"receipt,omitempty"`
+	Reason            string            `json:"reason,omitempty"`
+	ReplyMessageID    ID                `json:"reply_message_id,omitempty"`
+	AcceptedAt        *time.Time        `json:"accepted_at,omitempty"`
+	CancelRequestedAt *time.Time        `json:"cancel_requested_at,omitempty"`
+	CreatedAt         time.Time         `json:"created_at"`
+	UpdatedAt         time.Time         `json:"updated_at"`
+}
+
+type TrustLevel string
+
+const (
+	TrustedLocal    TrustLevel = "trusted_local"
+	ProviderSandbox TrustLevel = "provider_sandbox"
+)
+
+type RunRequest struct {
+	ProviderID      string
+	Model           string
+	ThinkingLevel   string
+	SessionID       ID
+	NativeSessionID string
+	PromptCacheKey  string
+	SystemPrompt    string
+	Prompt          string
+	CWD             string
+	MCPURL          string
+	MCPToken        string
+	Trust           TrustLevel
+}
+
+type ProviderEvent struct {
+	Process         *ProcessIdentity
+	AcceptedAt      *time.Time
+	NativeSessionID string
+}
+
+type CompactionReceipt struct {
+	State           CompactionState
+	NativeSessionID string
+	Reason          string
+}
+
+type InstallState string
+type AccountState string
+type ConnectivityState string
+
+const (
+	InstallMissing          InstallState      = "missing"
+	InstallPresent          InstallState      = "installed"
+	InstallIncompatible     InstallState      = "incompatible"
+	AccountUnknown          AccountState      = "unknown"
+	AccountLoggedIn         AccountState      = "logged_in"
+	AccountLoggedOut        AccountState      = "logged_out"
+	AccountNotRequired      AccountState      = "not_required"
+	ConnectivityUnchecked   ConnectivityState = "unchecked"
+	ConnectivityAvailable   ConnectivityState = "available"
+	ConnectivityUnavailable ConnectivityState = "unavailable"
+	ConnectivityLimited     ConnectivityState = "limited"
+)
+
+type AdapterCapabilities struct {
+	Resume      bool `json:"resume"`
+	AppendInput bool `json:"append_input"`
+	MCP         bool `json:"mcp"`
+	Compact     bool `json:"compact"`
+	Usage       bool `json:"usage"`
+	Sandbox     bool `json:"sandbox"`
+}
+
+type ProviderStatus struct {
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	Path         string              `json:"path,omitempty"`
+	Version      string              `json:"version,omitempty"`
+	Transport    string              `json:"transport,omitempty"`
+	Install      InstallState        `json:"install"`
+	Account      AccountState        `json:"account"`
+	Connectivity ConnectivityState   `json:"connectivity"`
+	Capabilities AdapterCapabilities `json:"capabilities"`
+	Evidence     string              `json:"evidence,omitempty"`
+	CheckedAt    time.Time           `json:"checked_at"`
+}
+
+type ReconcileMode string
+
+const (
+	ReconcileNoWriteOps     ReconcileMode = "one_click_no_write_ops"
+	ReconcileConfirmedWrite ReconcileMode = "secondary_write_hash_confirmed"
+)
+
+type ReconcileInput struct {
+	Process       ProcessIdentity `json:"process"`
+	Mode          ReconcileMode   `json:"mode"`
+	Confirmations []ReconcileHash `json:"confirmations,omitempty"`
+}
+
+type ReconcileHash struct {
+	OperationID    ID     `json:"operation_id"`
+	ObservedHash   string `json:"observed_hash"`
+	ObservedExists bool   `json:"observed_exists"`
+}
+
+type ReconcileDetail struct {
+	OperationID    ID     `json:"operation_id"`
+	Path           string `json:"path"`
+	PreimageHash   string `json:"preimage_hash"`
+	PreimageExists bool   `json:"preimage_exists"`
+	ObservedHash   string `json:"observed_hash"`
+	ObservedExists bool   `json:"observed_exists"`
+}
+
+type ReconcileResult struct {
+	Attempt Attempt       `json:"attempt"`
+	Mode    ReconcileMode `json:"mode"`
+	AuditID ID            `json:"audit_id"`
+}
+
+type UnknownAttempt struct {
+	Attempt
+	Process ProcessIdentity `json:"process"`
+}
+
+type OperationOutcome string
+
+const (
+	OperationPending   OperationOutcome = "pending"
+	OperationUnchanged OperationOutcome = "unchanged"
+	OperationDone      OperationOutcome = "done"
+	OperationUnknown   OperationOutcome = "unknown"
+	OperationSyncError OperationOutcome = "applied_sync_error"
+)
+
+type WorkspaceOperation struct {
+	ID             ID               `json:"id"`
+	Sequence       int64            `json:"sequence"`
+	ProjectID      ID               `json:"project_id"`
+	ChannelID      ID               `json:"channel_id"`
+	TaskID         ID               `json:"task_id"`
+	TaskRevision   int64            `json:"task_revision"`
+	AssignmentID   ID               `json:"assignment_id"`
+	AttemptID      ID               `json:"attempt_id"`
+	TurnID         ID               `json:"turn_id"`
+	MemberID       ID               `json:"member_id"`
+	ResourceKey    string           `json:"resource_key"`
+	IdempotencyKey string           `json:"-"`
+	Path           string           `json:"path"`
+	Kind           string           `json:"kind"`
+	ExpectedHash   string           `json:"expected_hash,omitempty"`
+	AfterHash      string           `json:"after_hash"`
+	AfterSize      int64            `json:"after_size"`
+	PreimageExists bool             `json:"preimage_exists"`
+	PreimageHash   string           `json:"preimage_hash,omitempty"`
+	PreimageSize   int64            `json:"preimage_size"`
+	Outcome        OperationOutcome `json:"outcome"`
+	ObservedHash   string           `json:"observed_hash,omitempty"`
+	ObservedSize   int64            `json:"observed_size"`
+	ErrorCode      string           `json:"error_code,omitempty"`
+	CreatedAt      time.Time        `json:"created_at"`
+	FinishedAt     *time.Time       `json:"finished_at,omitempty"`
+}
+
+type AgentRun struct {
+	Turn
+	Attempt           *Attempt             `json:"attempt,omitempty"`
+	Trigger           *Message             `json:"trigger,omitempty"`
+	Reply             *Message             `json:"reply,omitempty"`
+	PublicExplanation string               `json:"public_explanation,omitempty"`
+	Skills            []SkillSnapshot      `json:"skills"`
+	Operations        []WorkspaceOperation `json:"operations"`
+	Trust             TrustLevel           `json:"trust"`
+}

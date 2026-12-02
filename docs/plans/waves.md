@@ -42,11 +42,11 @@ flowchart TD
 ## 三、阶段 0：共享契约冻结（唯一串行锚点）
 
 - **分支与工作树**：`plan/s0-contract-freeze`（基于 `arch-convergence`）。
-- **独占写范围**：`internal/store/target_v1.sql`、`internal/domain/`、`docs/contracts/api-v1.md`（新增）、`web/src/api/types.ts`（新增）。
+- **独占写范围**：`internal/store/target_v1.sql`、`internal/domain/`、`web/src/api/types.ts`（新增）。
 - **一步到位交付物**：
   1. 在 `internal/store/target_v1.sql` 一次补齐 3 处结构缺口并清理注释漂移：新增工作空间级 `agent_profiles` 一等表（替换单频道内嵌 JSON 预设目录）、`sessions` 长会话压缩状态与覆盖锚点列、`attempts` 可选 Coding Git worktree 绑定列，并固化 `turns.receipt_json` 的 `usage` / `cache_read_tokens` 结构约定。
   2. 彻底删除 `internal/domain/` 下 28 个旧群组文件，替换为精简的 `target_v1` 值类型、状态枚举、错误码，以及供并行轨道解耦编译的核心 Go 端口接口（`Store`、`Provider`、`Service`、`EventBus`）。
-  3. 冻结 `docs/contracts/api-v1.md` 与 `web/src/api/types.ts`，明确全部 REST 路径、JSON `snake_case` 载荷、有界 SSE `/api/v1/events` 事件帧、以及静态名 `aw_member` 的 16 个 MCP 工具输入输出契约。
+  3. 冻结 `web/src/api/types.ts`，明确全部 REST 路径、JSON `snake_case` 载荷、有界 SSE `/api/v1/events` 事件帧、以及静态名 `aw_member` 的 16 个 MCP 工具输入输出契约。
 - **退出验证**：`go vet ./internal/domain/... ./internal/store/...`、`go test -race ./internal/domain/... ./internal/store/...`（含新 DDL 与旧库中文拒斥测试）与 `cd web && npm run typecheck` 全绿，快进合回 `arch-convergence`。
 
 ## 四、6 条文件完全互斥的并行轨道
@@ -61,7 +61,7 @@ flowchart TD
 | **轨道 B** 双 CLI 提供方与缓存执行 | `track/b-provider` | `internal/provider/` | 删除全部 4,964 行旧 ACP 代码（`adapter_acp.go`、`execution_acp*.go` 及测试）与 `codex exec --ephemeral` 路径；删除冗余超慢子进程测试 | 落地内嵌 24 行 `pi_thin_mcp.mjs` 加临时只读 `0700` `PI_CODING_AGENT_DIR`；Codex AppServer 接入固定静态名 `aw_member` MCP 与 `thread/compact/start`；默认稳定会话 `prompt_cache_key` 与原生增量续接；Unix `Setpgid` 与 `external_pgid`/`started_at`/`boot_id` 采集；解析并回传 `input_tokens`/`cache_read_tokens`/`output_tokens`；实现 `domain.Provider` | `go test -race ./internal/provider/...`（零付费探针、宿主机认证只读、四态隔离，单包耗时压至分钟级） |
 | **轨道 C** 上下文、技能与文件底座 | `track/c-core-libs` | `internal/contextpack/`、`internal/skills/`、`internal/workspacefs/`、`internal/artifactfs/`、`internal/preflight/` | 删除 `ContextPack` 局部重排逻辑与 `pending` 前置序列化 | 重写 `contextpack` 为稳定前缀在前、持久 `messages.sequence` 编号、增量 delta 模式与 200 噪音跨月隔离；补齐 `skills` 四源扫描、同名冲突解析与快照钉选；扩展 `workspacefs` 支持可选 Coding Git worktree 生命周期与诚实信任级别；完善 `artifactfs` 版本内容读取与基版本冲突双留 | `go test -race ./internal/contextpack/... ./internal/skills/... ./internal/workspacefs/... ./internal/artifactfs/... ./internal/preflight/...` |
 | **轨道 D** 原创极简 IM 全量前端 | `track/d-web` | `web/`（不改 `web/src/api/types.ts` 冻结签名） | 物理删除 `Groups.tsx`、4 个旧调试面板（`CoordinationSettings`、`ChatPolicySettings`、`ChatDiscussionPolicySettings`、`ChatInvestigationSettings`）、`useActiveRefresh.ts` 轮询器与全部 `/api/v1/groups` 引用 | 基于 `AppShell` 与冻结 `api/types.ts`（配契约桩测试）一次交付完整中文界面：左侧 `Project/Channel` 树与打开文件夹、SSE 实时聊天（引用回复、结构化 `@member_id`、话题归属纠偏）、成员全生命周期与预设模板管理、三档策略与越级影子预览、多目录授权增查改撤、5 态任务详情（取消撤权、独立验证、依赖钉选改绑、修复链）、成果版本与 diff 面板、全局“待我决定”、技能库管理页、项目经验管理页、运行日志升级（技能快照、token 与缓存命中率、对账入口）、Provider 四态页、Tier 1/2 崩溃对账弹窗、会话压缩与 Coding worktree 控件 | `cd web && npm run typecheck && npm test && npm run build` 全绿，且源码中 `/api/v1/groups` 与 `group_id` 为 0 |
-| **轨道 E** HTTP、SSE、统一 MCP 与启动入口 | `track/e-http-mcp` | `internal/httpapi/`、`internal/webassets/`、`cmd/workspace/` | 物理删除全部 14 个 `/api/v1/groups` 路由文件与 5 个旧非 MCP `/api/v1/member-tools/*` 文件 | 对照 `domain.Service` 接口与 `docs/contracts/api-v1.md` 一次落地全部 `/api/v1/projects/...` REST 路由、`/api/v1/agent-profiles`、`/api/v1/skills`、`/api/v1/providers`、有界 SSE `/api/v1/events`、统一静态 Schema 的 `POST /api/v1/member-tools/mcp`（全部 16 工具与 `-32602` 身份防伪造）、Tier 1/2 `/cancel` 与 `/reconcile` 接口，以及 8 参数 `cmd/workspace` 主入口装配 | `go test -race ./internal/httpapi/... ./internal/webassets/... ./cmd/workspace/...`（基于接口契约桩），且 `httpapi` 中 `/api/v1/groups` 为 0 |
+| **轨道 E** HTTP、SSE、统一 MCP 与启动入口 | `track/e-http-mcp` | `internal/httpapi/`、`internal/webassets/`、`cmd/workspace/` | 物理删除全部 14 个 `/api/v1/groups` 路由文件与 5 个旧非 MCP `/api/v1/member-tools/*` 文件 | 对照 `domain.Service` 接口与 `web/src/api/types.ts` 一次落地全部 `/api/v1/projects/...` REST 路由、`/api/v1/agent-profiles`、`/api/v1/skills`、`/api/v1/providers`、有界 SSE `/api/v1/events`、统一静态 Schema 的 `POST /api/v1/member-tools/mcp`（全部 16 工具与 `-32602` 身份防伪造）、Tier 1/2 `/cancel` 与 `/reconcile` 接口，以及 8 参数 `cmd/workspace` 主入口装配 | `go test -race ./internal/httpapi/... ./internal/webassets/... ./cmd/workspace/...`（基于接口契约桩），且 `httpapi` 中 `/api/v1/groups` 为 0 |
 
 > **可选前端二次并行**：若同时投入 2 名 前端执行代理，轨道 D 可再无冲突拆分为 `D1`（`web/src/features/workspace/`、`chat/`、`members/`、`inbox/` 含 SSE 与预设模板）和 `D2`（`web/src/features/policy/`、`tasks/`、`artifacts/`、`skills/`、`experiences/`、`runs/`、`providers/`、`reconcile/`），只在 `App.tsx` 导航注册表做一次极小汇聚。
 

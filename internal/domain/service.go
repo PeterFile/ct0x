@@ -1,0 +1,176 @@
+package domain
+
+import (
+	"context"
+	"time"
+)
+
+type Code string
+
+const (
+	Invalid              Code = "invalid"
+	Unauthorized         Code = "unauthorized"
+	Forbidden            Code = "forbidden"
+	NotFound             Code = "not_found"
+	Conflict             Code = "conflict"
+	Unavailable          Code = "unavailable"
+	PreconditionFailed   Code = "precondition_failed"
+	PreconditionRequired Code = "precondition_required"
+	Internal             Code = "internal"
+)
+
+func (c Code) Error() string {
+	switch c {
+	case Invalid:
+		return "请求参数有误"
+	case Unauthorized:
+		return "执行会话凭证无效"
+	case Forbidden:
+		return "当前授权不允许此操作"
+	case NotFound:
+		return "找不到此记录"
+	case Conflict:
+		return "操作与当前状态冲突"
+	case Unavailable:
+		return "服务暂时不可用"
+	case PreconditionFailed:
+		return "当前执行身份或状态与记录不符"
+	case PreconditionRequired:
+		return "请核对写入前后的文件哈希并再次确认"
+	default:
+		return "内部错误"
+	}
+}
+
+type Problem struct {
+	Code    Code              `json:"code"`
+	Message string            `json:"message"`
+	Writes  []ReconcileDetail `json:"writes,omitempty"`
+}
+
+func (p Problem) Error() string {
+	if p.Message == "" {
+		return p.Code.Error()
+	}
+	return p.Message
+}
+
+func (p Problem) Unwrap() error { return p.Code }
+
+type Mutation struct {
+	Key           string
+	PayloadSHA256 string
+}
+
+type EventType string
+
+const (
+	EventProject    EventType = "project"
+	EventChannel    EventType = "channel"
+	EventMessage    EventType = "message"
+	EventDelivery   EventType = "delivery"
+	EventMember     EventType = "member"
+	EventPolicy     EventType = "policy"
+	EventGrant      EventType = "grant"
+	EventThread     EventType = "thread"
+	EventSession    EventType = "session"
+	EventTurn       EventType = "turn"
+	EventTask       EventType = "task"
+	EventDecision   EventType = "decision"
+	EventArtifact   EventType = "artifact"
+	EventOperation  EventType = "workspace_operation"
+	EventSkill      EventType = "skill"
+	EventExperience EventType = "experience"
+	EventProfile    EventType = "agent_profile"
+	EventProvider   EventType = "provider"
+	EventReset      EventType = "reset"
+)
+
+type Event struct {
+	ID   string    `json:"id"`
+	Type EventType `json:"type"`
+	Scope
+	EntityID ID        `json:"entity_id,omitempty"`
+	At       time.Time `json:"at"`
+}
+
+type EventBus interface {
+	Publish(Event)
+	Subscribe(ctx context.Context, scope Scope, after string) (<-chan Event, error)
+}
+
+type Provider interface {
+	Probe(context.Context) ([]ProviderStatus, error)
+	Run(context.Context, RunRequest, func(ProviderEvent) error) (ExecutionReceipt, error)
+	Compact(context.Context, RunRequest) (CompactionReceipt, error)
+	Inspect(context.Context, ProcessIdentity) (ProcessState, error)
+	Cancel(context.Context, ProcessIdentity) error
+}
+
+type Service interface {
+	Events() EventBus
+	Workspace(context.Context) (Workspace, error)
+	Projects(context.Context, PageQuery) (Page[Project], error)
+	Project(context.Context, ID) (Project, error)
+	CreateProject(context.Context, ProjectInput, Mutation) (Project, error)
+	Channels(context.Context, ID, PageQuery) (Page[Channel], error)
+	Channel(context.Context, Scope) (Channel, error)
+	ChannelByName(context.Context, ID, string) (Channel, error)
+	CreateChannel(context.Context, ID, ChannelInput, Mutation) (Channel, error)
+	Profiles(context.Context, PageQuery) (Page[AgentProfile], error)
+	SaveProfile(context.Context, ID, ProfileInput, Mutation) (AgentProfile, error)
+	ArchiveProfile(context.Context, ID, Mutation) (AgentProfile, error)
+	Members(context.Context, Scope, PageQuery) (Page[Member], error)
+	SaveMember(context.Context, Scope, ID, MemberInput, Mutation) (Member, error)
+	LeaveMember(context.Context, Scope, ID, Mutation) (Member, error)
+	Threads(context.Context, Scope, PageQuery) (Page[Thread], error)
+	ThreadState(context.Context, Scope) ([]ThreadFact, error)
+	CorrectThread(context.Context, Scope, ThreadCorrectionInput, Mutation) (ThreadCorrection, error)
+	History(context.Context, Scope, HistoryQuery) (Page[Message], error)
+	SendMessage(context.Context, Scope, MessageInput, Mutation) (MessageResult, error)
+	Policy(context.Context, Scope) (Policy, error)
+	SavePolicy(context.Context, Scope, PolicyInput, Mutation) (Policy, error)
+	Grants(context.Context, Scope, PageQuery) (Page[WorkspaceGrant], error)
+	SaveGrant(context.Context, Scope, ID, GrantInput, Mutation) (WorkspaceGrant, error)
+	RevokeGrant(context.Context, Scope, ID, Mutation) (WorkspaceGrant, error)
+	GrantArtifactRead(context.Context, Scope, ArtifactReadGrantInput, Mutation) (ArtifactReadGrant, error)
+	Sessions(context.Context, Scope, PageQuery) (Page[Session], error)
+	CompactSession(context.Context, Scope, ID, Mutation) (Session, error)
+	Tasks(context.Context, Scope, PageQuery) (Page[Task], error)
+	Task(context.Context, Scope, ID) (TaskDetails, error)
+	CreateTask(context.Context, Scope, TaskInput, Mutation) (Task, error)
+	CancelTask(context.Context, Scope, ID, string, Mutation) (Task, error)
+	RebindDependency(context.Context, Scope, ID, ID, DependencyPin, Mutation) (Dependency, error)
+	Attempts(context.Context, Scope, ID, PageQuery) (Page[Attempt], error)
+	StartAttempt(context.Context, Scope, ID, AttemptInput, Mutation) (Attempt, error)
+	CancelAttempt(context.Context, ID, ID, Mutation) (Attempt, error)
+	ReconcileAttempt(context.Context, ID, ID, ReconcileInput, Mutation) (ReconcileResult, error)
+	WorkInputs(context.Context, Scope, ID, PageQuery) (Page[TaskWorkInput], error)
+	AddWorkInput(context.Context, Scope, ID, WorkInput, Mutation) (TaskWorkInput, error)
+	Submissions(context.Context, Scope, ID, PageQuery) (Page[Submission], error)
+	Submit(context.Context, Scope, ID, SubmissionInput, Mutation) (Submission, error)
+	Verifications(context.Context, Scope, ID, PageQuery) (Page[Verification], error)
+	Verify(context.Context, Scope, ID, VerificationInput, Mutation) (Verification, error)
+	Reviews(context.Context, Scope, ID, PageQuery) (Page[Review], error)
+	Review(context.Context, Scope, ID, ReviewInput, Mutation) (Review, error)
+	Artifacts(context.Context, Scope, PageQuery) (Page[Artifact], error)
+	PublishArtifact(context.Context, Scope, PublishInput, Mutation) (ArtifactVersion, error)
+	ArtifactVersions(context.Context, Scope, ID, PageQuery) (Page[ArtifactVersion], error)
+	ArtifactContent(context.Context, Scope, ArtifactRef) (ArtifactContent, error)
+	ArtifactDiff(context.Context, Scope, ArtifactRef, ID) (ArtifactDiff, error)
+	Experiences(context.Context, Scope, string, PageQuery) (Page[ProjectExperience], error)
+	SaveExperience(context.Context, ID, ExperienceInput, Mutation) (ProjectExperience, error)
+	RetireExperience(context.Context, ID, ID, RetireExperienceInput, Mutation) (ProjectExperience, error)
+	PendingDecisions(context.Context, Scope, PageQuery) (Page[Decision], error)
+	AnswerDecision(context.Context, ID, AnswerInput, Mutation) (Decision, error)
+	Skills(context.Context, Scope, string, PageQuery) (Page[SkillSnapshot], error)
+	Skill(context.Context, Scope, ID) (SkillSnapshot, error)
+	SaveSkill(context.Context, SkillInput, Mutation) (SkillSnapshot, error)
+	Providers(context.Context) ([]ProviderStatus, error)
+	ReprobeProviders(context.Context) ([]ProviderStatus, error)
+	UnknownAttempts(context.Context, Scope, PageQuery) (Page[UnknownAttempt], error)
+	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
+	AgentRun(context.Context, ID) (AgentRun, error)
+	AuthenticateMember(context.Context, string) (ExecutionIdentity, error)
+	CallMemberTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
+}
