@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -204,9 +205,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		input.Pending = []domain.Message{trigger}
 		plan.sequence = max(trigger.Sequence, input.AfterSequence)
-		if input.Summary != nil {
-			plan.sequence = max(plan.sequence, input.Summary.CoverageAnchor.Sequence)
-		}
 		pending := map[domain.ID]bool{trigger.ID: true}
 		if input.TaskID != "" && job.attempt.ID != "" {
 			work, err := tx.WorkInputs(scope, input.TaskID, domain.PageQuery{Limit: 32})
@@ -244,6 +242,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		slices.Reverse(input.History)
 		packed, err := contextpack.Build(input)
+		var budget *contextpack.BudgetError
+		if input.Summary != nil && input.AfterSequence == 0 && errors.As(err, &budget) {
+			input.Summary = nil
+			packed, err = contextpack.Build(input)
+			req.NativeSessionID = ""
+			plan.revision = grantRevision + hash("without compaction summary\n"+string(serialized))
+		}
+		if input.Summary != nil {
+			plan.sequence = max(plan.sequence, input.Summary.CoverageAnchor.Sequence)
+		}
 		req.Prompt = string(packed)
 		return err
 	})

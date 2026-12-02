@@ -134,11 +134,16 @@ func replacementSummary(r domain.Reader, session domain.Session) (*contextpack.S
 		return prior, err
 	}
 	covered := page.Items[min(recentMessages, len(page.Items)-1):]
-	if prior != nil && prior.CoverageAnchor.Sequence >= covered[0].Sequence {
+	if prior != nil {
+		for len(covered) > 0 && covered[len(covered)-1].Sequence <= prior.CoverageAnchor.Sequence {
+			covered = covered[:len(covered)-1]
+		}
+	}
+	if len(covered) == 0 {
 		return prior, nil
 	}
 	slices.Reverse(covered)
-	summary, err := contextpack.Summarize(session.Scope, covered)
+	summary, err := contextpack.Summarize(session.Scope, prior, covered)
 	return &summary, err
 }
 
@@ -154,32 +159,44 @@ func sessionSummary(r domain.Reader, session domain.Session) (*contextpack.Summa
 	if summary.Scope != session.Scope || summary.CoverageAnchor != anchor {
 		return nil, nil, nil
 	}
-	sources := []contextpack.Source{anchor}
+	verified := make(map[contextpack.Source]bool, len(summary.Statements))
+	evidence := make([]domain.Message, 0, len(summary.Statements))
+	kept := summary.Statements[:0]
+	var latest contextpack.Source
+statements:
 	for _, statement := range summary.Statements {
-		sources = append(sources, statement.Sources...)
+		for _, source := range statement.Sources {
+			if source.Scope != session.Scope || source.Sequence > anchor.Sequence {
+				continue statements
+			}
+			if verified[source] {
+				continue
+			}
+			message, err := r.Message(session.Scope, source.ID)
+			if errors.Is(err, domain.NotFound) {
+				continue statements
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			if message.Sequence != source.Sequence {
+				continue statements
+			}
+			verified[source] = true
+			evidence = append(evidence, domain.Message{Scope: message.Scope, ID: message.ID,
+				Sequence: message.Sequence, EffectiveThreadID: message.EffectiveThreadID})
+		}
+		for _, source := range statement.Sources {
+			if source.Sequence > latest.Sequence {
+				latest = source
+			}
+		}
+		kept = append(kept, statement)
 	}
-	seen := make(map[contextpack.Source]bool, len(sources))
-	evidence := make([]domain.Message, 0, len(sources))
-	for _, source := range sources {
-		if seen[source] {
-			continue
-		}
-		if source.Scope != session.Scope {
-			return nil, nil, nil
-		}
-		message, err := r.Message(session.Scope, source.ID)
-		if errors.Is(err, domain.NotFound) {
-			return nil, nil, nil
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		if message.Sequence != source.Sequence {
-			return nil, nil, nil
-		}
-		seen[source] = true
-		evidence = append(evidence, message)
+	if latest.ID == "" {
+		return nil, nil, nil
 	}
+	summary.Statements, summary.CoverageAnchor = kept, latest
 	return &summary, evidence, nil
 }
 

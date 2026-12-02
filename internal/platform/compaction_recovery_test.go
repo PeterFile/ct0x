@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -347,8 +348,16 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 					t.Fatal(err)
 				}
 				corrected := turn("复核迁出后的有效约束")
-				if strings.Contains(corrected.Prompt, "ARCHIVE-92") || strings.Contains(corrected.Prompt, `"summary":`) || !strings.Contains(corrected.Prompt, "ACTIVE-92") {
-					t.Fatal("a moved source leaked into the old scope, or the active fact was lost")
+				var correctedPacket struct {
+					Summary *contextpack.Summary `json:"summary"`
+				}
+				if err := json.Unmarshal([]byte(corrected.Prompt), &correctedPacket); err != nil {
+					t.Fatal(err)
+				}
+				correctedAnchor := contextpack.Source{Scope: scope, ID: fact.ID, Sequence: fact.Sequence}
+				if strings.Contains(corrected.Prompt, "ARCHIVE-92") || !strings.Contains(corrected.Prompt, "ACTIVE-92") ||
+					correctedPacket.Summary == nil || correctedPacket.Summary.CoverageAnchor != correctedAnchor {
+					t.Fatal("a moved source leaked or its independently scoped predecessor was lost")
 				}
 			}
 			statuses, err := f.s.Providers(f.ctx)
@@ -487,6 +496,194 @@ func TestFallbackCompactionPreservesHistoryOutsideSummarySources(t *testing.T) {
 	}
 	if len(missing) != 0 {
 		t.Errorf("unrepresented message sequences missing from history and overflow: %v, summary anchor: %d", missing, anchor.Sequence)
+	}
+}
+
+func TestRepeatedFallbackCompactionCarriesScopedSources(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "压缩成员", domain.Permanent)
+	f.p.run = func(_ context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{AcceptedAt: &at}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, AcceptedAt: &at, FinishedAt: &at}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	scope := f.scope
+	messages := make([]domain.Message, 0, 94)
+	post := func(n int, direct bool) domain.Message {
+		t.Helper()
+		label := fmt.Sprintf("讨论档案-%02d", n)
+		in := domain.MessageInput{Content: label, ThreadID: scope.ThreadID, Routing: domain.RoutePublic}
+		if n == 15 {
+			in.Content += " " + strings.Repeat("详情", 150) + "仅在原文结尾"
+		}
+		if n == 93 {
+			in.Content += strings.Repeat("x", 63<<10)
+		}
+		if direct {
+			in.Routing, in.RecipientMemberIDs = domain.RouteDirect, []domain.ID{worker.ID}
+		}
+		m := f.message(t, in, key(label)).Message
+		scope = m.Scope
+		messages = append(messages, m)
+		return m
+	}
+	foreign := f.message(t, domain.MessageInput{Content: "新话题：独立材料 FOREIGN-92", Routing: domain.RoutePublic}, key("standalone topic")).Message
+	for n := 1; n < 30; n++ {
+		post(n, false)
+	}
+	if foreign.ThreadID == scope.ThreadID {
+		t.Fatal("fixture did not create a separate topic")
+	}
+	run := func(n int) domain.RunRequest {
+		t.Helper()
+		m := post(n, true)
+		req := nextRun(t, f.p)
+		receipt := waitForContextRun(t, f, scope, worker.ID, m.ID).Receipt
+		if receipt == nil || receipt.State != domain.RunSucceeded || receipt.AcceptedAt == nil {
+			t.Fatalf("message %d has no accepted success receipt: %+v", n, receipt)
+		}
+		return req
+	}
+	replace := func(req domain.RunRequest, through, anchorIndex int) domain.Session {
+		t.Helper()
+		m := key(fmt.Sprintf("replace through %d", through))
+		old, err := f.s.CompactSession(f.ctx, scope, req.SessionID, m)
+		if err != nil || old.CompactionState != domain.CompactionReplaced || old.CompactionCompletedAt == nil ||
+			old.DeliveredThroughSequence != messages[through-1].Sequence {
+			t.Fatalf("compaction through %d: %+v, %v", through, old, err)
+		}
+		page, err := f.s.Sessions(f.ctx, scope, domain.PageQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		anchor := messages[anchorIndex-1]
+		for _, session := range page.Items {
+			if session.ResumedFromID == req.SessionID {
+				if session.Scope != scope || session.MemberID != worker.ID || session.NativeSessionID != "" ||
+					session.CompactedThroughMessageID != anchor.ID || session.CompactedThroughSequence != anchor.Sequence {
+					t.Fatalf("successor through message %d (sequence %d): %+v", anchorIndex, anchor.Sequence, session)
+				}
+				return session
+			}
+		}
+		t.Fatal("replacement session is missing")
+		return domain.Session{}
+	}
+	first := replace(run(30), 30, 22)
+	for n := 31; n < 90; n++ {
+		post(n, false)
+	}
+	secondRun := run(90)
+	if secondRun.SessionID != first.ID || secondRun.NativeSessionID != "" || !strings.Contains(secondRun.Prompt, "讨论档案-15") {
+		t.Fatal("the first successor did not receive the first summary after its sources left the recent window")
+	}
+	second := replace(secondRun, 90, 82)
+	if second.CompactionSummaryJSON == first.CompactionSummaryJSON {
+		t.Fatal("successor did not advance the summary")
+	}
+	req := run(91)
+	type contextPacket struct {
+		Summary *contextpack.Summary `json:"summary"`
+		History []domain.Message     `json:"history"`
+		Pending []domain.Message     `json:"pending"`
+	}
+	decode := func(req domain.RunRequest) (packet contextPacket) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
+			t.Fatal(err)
+		}
+		return packet
+	}
+	packet := decode(req)
+	if req.SessionID != second.ID || len(req.Prompt) > 64<<10 || packet.Summary == nil ||
+		len(packet.Pending) != 1 || packet.Pending[0].ID != messages[90].ID || strings.Contains(req.Prompt, "FOREIGN-92") {
+		t.Fatal("the second successor did not receive a bounded, scoped summary and pending message")
+	}
+	prior := decode(secondRun).Summary
+	if prior == nil || len(packet.Summary.Statements) < len(prior.Statements) ||
+		!reflect.DeepEqual(packet.Summary.Statements[:len(prior.Statements)], prior.Statements) {
+		t.Error("the second successor changed prior observations or their source references")
+	}
+	anchor := contextpack.Source{Scope: scope, ID: messages[81].ID, Sequence: messages[81].Sequence}
+	if packet.Summary.CoverageAnchor != anchor {
+		t.Fatalf("summary anchor %+v, want %+v", packet.Summary.CoverageAnchor, anchor)
+	}
+	var sources, want []contextpack.Source
+	for _, statement := range packet.Summary.Statements {
+		if statement.Kind != "observation" || len(statement.Sources) != 1 || strings.Contains(statement.Text, "仅在原文结尾") {
+			t.Fatalf("historical detail changed in the successor: %+v", statement)
+		}
+		sources = append(sources, statement.Sources[0])
+	}
+	for _, m := range append(append([]domain.Message{}, messages[14:22]...), messages[74:82]...) {
+		want = append(want, contextpack.Source{Scope: scope, ID: m.ID, Sequence: m.Sequence})
+	}
+	if !reflect.DeepEqual(sources, want) {
+		var sequences []int64
+		for _, source := range sources {
+			sequences = append(sequences, source.Sequence)
+		}
+		t.Errorf("summary sources %v, want both ordered windows %d–%d and %d–%d", sequences,
+			want[0].Sequence, want[7].Sequence, want[8].Sequence, want[15].Sequence)
+	}
+	ordinary := make(map[domain.ID]bool)
+	for _, m := range packet.History {
+		ordinary[m.ID] = true
+	}
+	for i, m := range messages[41:90] {
+		n := i + 42
+		if covered := n >= 75 && n <= 82; ordinary[m.ID] == covered {
+			t.Errorf("message %d ordinary history presence=%t, summarized=%t", n, ordinary[m.ID], covered)
+		}
+	}
+	page, err := f.s.Sessions(f.ctx, scope, domain.PageQuery{})
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("session chain: count=%d err=%v", len(page.Items), err)
+	}
+	for _, session := range page.Items {
+		if session.ID == first.ID && (session.CompactedThroughMessageID != first.CompactedThroughMessageID ||
+			session.CompactionSummaryJSON != first.CompactionSummaryJSON || session.CompactionState != domain.CompactionReplaced) {
+			t.Fatal("replacement changed the previous summary audit")
+		}
+	}
+	old := messages[14]
+	history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: old.ID})
+	if err != nil || len(history.Items) != 1 || history.Items[0].Content != old.Content {
+		t.Fatal("old source could not be retrieved in full from its original topic")
+	}
+	moved := messages[21]
+	if _, err := f.s.CorrectThread(f.ctx, scope, domain.ThreadCorrectionInput{MessageID: moved.ID, ThreadID: foreign.ThreadID}, key("move older summary source")); err != nil {
+		t.Fatal(err)
+	}
+	third := replace(req, 91, 83)
+	corrected := run(92)
+	correctedPacket := decode(corrected)
+	latest := messages[82]
+	latestSource := contextpack.Source{Scope: scope, ID: latest.ID, Sequence: latest.Sequence}
+	if corrected.SessionID != third.ID || correctedPacket.Summary == nil || correctedPacket.Summary.CoverageAnchor != latestSource ||
+		strings.Contains(corrected.Prompt, string(moved.ID)) {
+		t.Fatal("replacement retained a reclassified source or lost its new coverage anchor")
+	}
+	want = append(slices.DeleteFunc(want, func(s contextpack.Source) bool { return s.ID == moved.ID }), latestSource)
+	sources = sources[:0]
+	for _, statement := range correctedPacket.Summary.Statements {
+		sources = append(sources, statement.Sources...)
+	}
+	if !reflect.DeepEqual(sources, want) {
+		t.Error("replacement after a correction lost valid sources or duplicated the overlapping window")
+	}
+	large := run(93)
+	largePacket := decode(large)
+	if len(large.Prompt) > 64<<10 || len(largePacket.Pending) != 1 || largePacket.Pending[0].Content != messages[92].Content {
+		t.Fatal("the historical summary displaced the current request or exceeded its budget")
+	}
+	if following := decode(run(94)); !reflect.DeepEqual(following.Summary, correctedPacket.Summary) {
+		t.Fatal("a large request changed the durable summary")
 	}
 }
 

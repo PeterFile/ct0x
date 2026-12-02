@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -29,10 +30,14 @@ type Summary struct {
 	Statements     []Statement  `json:"statements"`
 }
 
-func Summarize(scope domain.Scope, messages []domain.Message) (Summary, error) {
+func Summarize(scope domain.Scope, prior *Summary, messages []domain.Message) (Summary, error) {
 	summary := Summary{Scope: scope, Version: 1, Statements: []Statement{}}
 	if len(messages) == 0 {
 		return summary, ErrInvalid
+	}
+	if prior != nil {
+		summary = *prior
+		summary.Statements = slices.Clone(prior.Statements)
 	}
 	for _, m := range messages {
 		if effectiveScope(m) != scope || m.ID == "" || m.Sequence <= summary.CoverageAnchor.Sequence {
@@ -54,6 +59,20 @@ func Summarize(scope domain.Scope, messages []domain.Message) (Summary, error) {
 			text = "历史消息摘录：" + excerpt
 		}
 		summary.Statements = append(summary.Statements, Statement{Kind: "observation", Text: text, Sources: []Source{source}})
+	}
+	const maxSummaryBytes = 16 << 10
+	data, err := json.Marshal(summary)
+	if err != nil {
+		return summary, err
+	}
+	size := len(data)
+	for size > maxSummaryBytes && len(summary.Statements) > 1 {
+		statement, _ := json.Marshal(summary.Statements[0])
+		size -= len(statement) + 1
+		summary.Statements = summary.Statements[1:]
+	}
+	if size > maxSummaryBytes {
+		return summary, &BudgetError{Required: size, Limit: maxSummaryBytes}
 	}
 	return summary, nil
 }

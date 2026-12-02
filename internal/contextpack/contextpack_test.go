@@ -148,3 +148,36 @@ func TestSummaryAnchorAndByteBudget(t *testing.T) {
 		t.Fatalf("cross-project error=%v", err)
 	}
 }
+
+func TestCumulativeSummaryUsesEncodedByteBudget(t *testing.T) {
+	var messages []domain.Message
+	for i := int64(1); i <= 16; i++ {
+		messages = append(messages, message(i, strings.Repeat("&", 256)+"结尾"))
+	}
+	prior, err := Summarize(scope, nil, messages[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := Summarize(scope, &prior, messages[8:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := len(merged.Statements)
+	if len(encoded) > 16<<10 || kept <= 8 || kept >= len(messages) || len(prior.Statements) != 8 {
+		t.Fatalf("budget did not retain a bounded suffix of both batches: bytes=%d statements=%d prior=%d", len(encoded), kept, len(prior.Statements))
+	}
+	for i, statement := range merged.Statements {
+		m := messages[len(messages)-kept+i]
+		want := Source{Scope: scope, ID: m.ID, Sequence: m.Sequence}
+		if len(statement.Sources) != 1 || statement.Sources[0] != want || statement.Kind != "observation" || strings.Contains(statement.Text, "结尾") {
+			t.Fatalf("source %d changed during budget trimming: %+v", m.Sequence, statement)
+		}
+	}
+	if merged.CoverageAnchor != merged.Statements[kept-1].Sources[0] || prior.CoverageAnchor.Sequence != 8 {
+		t.Fatal("budget trimming lost the latest represented source or changed the prior anchor")
+	}
+}
