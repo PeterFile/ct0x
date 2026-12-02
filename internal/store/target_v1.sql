@@ -369,6 +369,7 @@ CREATE TABLE sessions (
         CHECK(compaction_state IN ('idle', 'requested', 'completed', 'failed', 'replaced')),
     compacted_through_sequence INTEGER CHECK(compacted_through_sequence > 0),
     compacted_through_message_id TEXT,
+    compaction_summary_json TEXT CHECK(compaction_summary_json IS NULL OR json_valid(compaction_summary_json)),
     compaction_requested_at TEXT,
     compaction_completed_at TEXT,
     compaction_error TEXT NOT NULL DEFAULT '',
@@ -377,6 +378,7 @@ CREATE TABLE sessions (
     UNIQUE(id, project_id, channel_id, thread_id, member_id),
     CHECK(resumed_from_session_id IS NULL OR resumed_from_session_id <> id),
     CHECK((compacted_through_sequence IS NULL) = (compacted_through_message_id IS NULL)),
+    CHECK(compaction_summary_json IS NULL OR compacted_through_sequence IS NOT NULL),
     CHECK(compaction_state NOT IN ('completed', 'replaced') OR compaction_completed_at IS NOT NULL),
     FOREIGN KEY(resumed_from_session_id, project_id, channel_id, thread_id, member_id)
         REFERENCES sessions(id, project_id, channel_id, thread_id, member_id) ON DELETE RESTRICT,

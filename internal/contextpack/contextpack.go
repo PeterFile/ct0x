@@ -29,6 +29,33 @@ type Summary struct {
 	Statements     []Statement  `json:"statements"`
 }
 
+func Summarize(scope domain.Scope, messages []domain.Message) (Summary, error) {
+	summary := Summary{Scope: scope, Version: 1, Statements: []Statement{}}
+	if len(messages) == 0 {
+		return summary, ErrInvalid
+	}
+	for _, m := range messages {
+		if effectiveScope(m) != scope || m.ID == "" || m.Sequence <= summary.CoverageAnchor.Sequence {
+			return summary, ErrInvalid
+		}
+		source := Source{Scope: scope, ID: m.ID, Sequence: m.Sequence}
+		summary.CoverageAnchor = source
+		text := strings.TrimSpace(m.Content)
+		if validText(text) {
+			const maxExcerptBytes = 256
+			if len(text) > maxExcerptBytes {
+				cut := maxExcerptBytes
+				for !utf8.RuneStart(text[cut]) {
+					cut--
+				}
+				text = text[:cut] + "…"
+			}
+			summary.Statements = append(summary.Statements, Statement{Kind: "observation", Text: "历史消息摘录：" + text, Sources: []Source{source}})
+		}
+	}
+	return summary, nil
+}
+
 type Input struct {
 	Scope            domain.Scope
 	Responsibility   string

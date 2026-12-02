@@ -43,6 +43,7 @@ type Session struct {
 	CompactionState           CompactionState `json:"compaction_state"`
 	CompactedThroughSequence  int64           `json:"compacted_through_sequence,omitempty"`
 	CompactedThroughMessageID ID              `json:"compacted_through_message_id,omitempty"`
+	CompactionSummaryJSON     string          `json:"-"`
 	CompactionRequestedAt     *time.Time      `json:"compaction_requested_at,omitempty"`
 	CompactionCompletedAt     *time.Time      `json:"compaction_completed_at,omitempty"`
 	CompactionError           string          `json:"compaction_error,omitempty"`

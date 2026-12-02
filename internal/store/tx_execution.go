@@ -9,13 +9,14 @@ import (
 
 const sessionSelect = `SELECT id,project_id,channel_id,thread_id,member_id,provider_id,native_session_id,
 	COALESCE(resumed_from_session_id,''),delivered_through_sequence,context_revision,compaction_state,
-	COALESCE(compacted_through_sequence,0),COALESCE(compacted_through_message_id,''),compaction_requested_at,
+	COALESCE(compacted_through_sequence,0),COALESCE(compacted_through_message_id,''),COALESCE(compaction_summary_json,''),compaction_requested_at,
 	compaction_completed_at,compaction_error,created_at,updated_at FROM sessions WHERE project_id=? AND channel_id=?`
 
 func scanSession(s scanner) (x domain.Session, err error) {
 	err = s.Scan(&x.ID, &x.ProjectID, &x.ChannelID, &x.ThreadID, &x.MemberID, &x.ProviderID, &x.NativeSessionID, &x.ResumedFromID,
 		&x.DeliveredThroughSequence, &x.ContextRevision, &x.CompactionState, &x.CompactedThroughSequence, &x.CompactedThroughMessageID,
-		maybeWhen(&x.CompactionRequestedAt), maybeWhen(&x.CompactionCompletedAt), &x.CompactionError, when(&x.CreatedAt), when(&x.UpdatedAt))
+		&x.CompactionSummaryJSON, maybeWhen(&x.CompactionRequestedAt), maybeWhen(&x.CompactionCompletedAt),
+		&x.CompactionError, when(&x.CreatedAt), when(&x.UpdatedAt))
 	return
 }
 
@@ -37,11 +38,12 @@ func (r repository) MemberSession(s domain.Scope, member domain.ID) (domain.Sess
 func (r repository) SaveSession(s domain.Session) error {
 	return r.change(`INSERT INTO sessions(id,project_id,channel_id,thread_id,member_id,provider_id,native_session_id,
 		resumed_from_session_id,delivered_through_sequence,context_revision,compaction_state,compacted_through_sequence,
-		compacted_through_message_id,compaction_requested_at,compaction_completed_at,compaction_error,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+		compacted_through_message_id,compaction_summary_json,compaction_requested_at,compaction_completed_at,compaction_error,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
 		native_session_id=excluded.native_session_id,delivered_through_sequence=excluded.delivered_through_sequence,
 		context_revision=excluded.context_revision,compaction_state=excluded.compaction_state,
 		compacted_through_sequence=excluded.compacted_through_sequence,compacted_through_message_id=excluded.compacted_through_message_id,
+		compaction_summary_json=excluded.compaction_summary_json,
 		compaction_requested_at=excluded.compaction_requested_at,compaction_completed_at=excluded.compaction_completed_at,
 		compaction_error=excluded.compaction_error,updated_at=excluded.updated_at WHERE project_id=excluded.project_id
 		AND channel_id=excluded.channel_id AND thread_id=excluded.thread_id AND member_id=excluded.member_id
@@ -49,7 +51,8 @@ func (r repository) SaveSession(s domain.Session) error {
 		AND COALESCE(excluded.compacted_through_sequence,0)>=COALESCE(compacted_through_sequence,0)`,
 		domain.PreconditionFailed, s.ID, s.ProjectID, s.ChannelID, s.ThreadID, s.MemberID, s.ProviderID, s.NativeSessionID, nullZero(s.ResumedFromID),
 		s.DeliveredThroughSequence, s.ContextRevision, s.CompactionState, nullZero(s.CompactedThroughSequence), nullZero(s.CompactedThroughMessageID),
-		optionalTime(s.CompactionRequestedAt), optionalTime(s.CompactionCompletedAt), s.CompactionError, stamp(s.CreatedAt), stamp(s.UpdatedAt))
+		nullZero(s.CompactionSummaryJSON), optionalTime(s.CompactionRequestedAt), optionalTime(s.CompactionCompletedAt),
+		s.CompactionError, stamp(s.CreatedAt), stamp(s.UpdatedAt))
 }
 
 func (r repository) MarkInterruptedCompactions(at time.Time, reason string) error {

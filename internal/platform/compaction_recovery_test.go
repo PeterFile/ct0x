@@ -3,26 +3,32 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
+	"agentworkspace/internal/store"
 )
 
 type compactionProvider struct {
 	*testProvider
 	compact func(context.Context) domain.CompactionReceipt
+	err     error
 }
 
 func (p compactionProvider) Compact(ctx context.Context, _ domain.RunRequest) (domain.CompactionReceipt, error) {
-	return p.compact(ctx), nil
+	return p.compact(ctx), p.err
 }
 
 type crashableCompactionStore struct {
@@ -173,6 +179,253 @@ func TestUnknownCompactionCanResumeOriginalThread(t *testing.T) {
 				}
 				return false
 			})
+		})
+	}
+}
+
+func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		native bool
+	}{
+		{name: "no-native-session"},
+		{name: "confirmed-native-rejection", native: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			worker := f.member(t, "压缩成员", domain.Permanent)
+			data := t.TempDir()
+			var compactions atomic.Int32
+			p := compactionProvider{testProvider: f.p, err: domain.Unavailable, compact: func(context.Context) domain.CompactionReceipt {
+				compactions.Add(1)
+				return domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: "native"}
+			}}
+			if !tc.native {
+				f.p.run = func(_ context.Context, _ domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+					at := time.Now().UTC()
+					if err := events(domain.ProviderEvent{AcceptedAt: &at}); err != nil {
+						return domain.ExecutionReceipt{}, err
+					}
+					return domain.ExecutionReceipt{State: domain.RunSucceeded, Text: "已收到", AcceptedAt: &at, FinishedAt: &at}, nil
+				}
+			}
+			boot := func(db domain.Store) *platform.Service {
+				s, err := platform.New(platform.Config{DataDir: data}, db, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = s.Close() })
+				if err := s.Start(f.ctx); err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			f.s = boot(f.db)
+			fact := f.message(t, domain.MessageInput{Content: "约束：使用当前清册 ACTIVE-92。", Routing: domain.RoutePublic}, key("active fact")).Message
+			scope := fact.Scope
+			foreign := f.message(t, domain.MessageInput{Content: "新话题：其他话题 SECRET-92", Routing: domain.RoutePublic}, key("other thread")).Message
+			oldText := "历史调查 ARCHIVE-92 " + strings.Repeat("详细资料", 125)
+			old := f.message(t, domain.MessageInput{Content: oldText, ThreadID: scope.ThreadID, Routing: domain.RoutePublic}, key("covered original")).Message
+			for i := range 7 {
+				text := fmt.Sprintf("近期记录 RECENT-%d", i)
+				f.message(t, domain.MessageInput{Content: text, ThreadID: scope.ThreadID, Routing: domain.RoutePublic}, key(text))
+			}
+			turn := func(text string) domain.RunRequest {
+				t.Helper()
+				message := f.message(t, domain.MessageInput{Content: text, ThreadID: scope.ThreadID, RecipientMemberIDs: []domain.ID{worker.ID}}, key(text)).Message
+				req := nextRun(t, f.p)
+				waitFor(t, func() bool {
+					runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
+					return err == nil && len(runs.Items) != 0 && runs.Items[0].Trigger.ID == message.ID && runs.Items[0].State == domain.RunSucceeded
+				})
+				return req
+			}
+			before := turn("请查看同话题的记录")
+			sessions := func() []domain.Session {
+				t.Helper()
+				page, err := f.s.Sessions(f.ctx, scope, domain.PageQuery{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return page.Items
+			}
+			initial := sessions()
+			if len(initial) != 1 || initial[0].ID != before.SessionID || foreign.ThreadID == scope.ThreadID {
+				t.Fatal("fixture did not establish one session and a separate thread")
+			}
+			m := key("compact fallback")
+			if _, err := f.s.CompactSession(f.ctx, scope, before.SessionID, m); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool { return len(sessions()) == 2 })
+			project, err := f.s.Project(f.ctx, scope.ProjectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := errors.Join(f.s.Close(), f.db.Close()); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := store.Open(filepath.Join(project.RootPath, "workspace.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = reopened.Close() })
+			f.s = boot(reopened)
+			finished, err := f.s.CompactSession(f.ctx, scope, before.SessionID, m)
+			if err != nil || finished.CompactionState != domain.CompactionReplaced || finished.NativeSessionID != initial[0].NativeSessionID {
+				t.Fatalf("retried compaction lost its replacement or native evidence: state=%s err=%v", finished.CompactionState, err)
+			}
+			all := sessions()
+			if len(all) != 2 {
+				t.Fatalf("retry created another session: count=%d", len(all))
+			}
+			var successor domain.Session
+			for _, session := range all {
+				if session.ResumedFromID == before.SessionID {
+					successor = session
+				}
+			}
+			if successor.ID == "" || successor.NativeSessionID != "" || successor.Scope != scope || successor.MemberID != worker.ID {
+				t.Fatal("replacement is not bound to the original scope and member")
+			}
+			if successor.CompactedThroughMessageID != old.ID || successor.CompactedThroughSequence != old.Sequence {
+				t.Errorf("replacement coverage matches the last summarized message=%v, sequence recorded=%v",
+					successor.CompactedThroughMessageID == old.ID, successor.CompactedThroughSequence > 0)
+			}
+			history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: old.ID})
+			if err != nil || len(history.Items) != 1 || history.Items[0].Content != oldText {
+				t.Fatal("compaction changed the original message")
+			}
+			req := turn("请复述有效约束和近期记录")
+			var packet struct {
+				Summary *contextpack.Summary `json:"summary"`
+				History []domain.Message     `json:"history"`
+			}
+			if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
+				t.Fatal(err)
+			}
+			if req.SessionID != successor.ID || req.NativeSessionID != "" || req.PromptCacheKey != string(successor.ID) ||
+				!strings.Contains(req.Prompt, `"kind":"constraint","content":"约束：使用当前清册 ACTIVE-92。"`) ||
+				!strings.Contains(req.Prompt, "RECENT-0") || !strings.Contains(req.Prompt, "请复述有效约束和近期记录") ||
+				strings.Contains(req.Prompt, "SECRET-92") {
+				t.Fatal("replacement request lost scoping, recent messages, pending input or the active fact")
+			}
+			if packet.Summary == nil {
+				t.Error("replacement first call has no persisted summary")
+			} else {
+				want := contextpack.Source{Scope: scope, ID: old.ID, Sequence: old.Sequence}
+				if packet.Summary.Scope != scope || packet.Summary.CoverageAnchor != want || packet.Summary.Version <= 0 {
+					t.Fatal("first-call summary does not match the persisted coverage anchor")
+				}
+				var found bool
+				for _, statement := range packet.Summary.Statements {
+					if strings.Contains(statement.Text, "ARCHIVE-92") {
+						found = len(statement.Text) < len(oldText) && reflect.DeepEqual(statement.Sources, []contextpack.Source{want})
+					}
+				}
+				if !found {
+					t.Error("summary lacks a bounded excerpt with the original source reference")
+				}
+			}
+			for _, msg := range packet.History {
+				if msg.ID == old.ID {
+					t.Error("replacement retransmitted the covered original in history")
+				}
+			}
+			next := turn("检查压缩后的续接")
+			if tc.native {
+				if next.NativeSessionID == "" || !strings.Contains(next.Prompt, `"after_sequence":`) || strings.Contains(next.Prompt, `"summary":`) {
+					t.Fatal("replacement did not resume with a delta after the first call")
+				}
+			} else {
+				firstPrefix, _, ok := strings.Cut(req.Prompt, `,"history":`)
+				secondPrefix, _, _ := strings.Cut(next.Prompt, `,"history":`)
+				if !ok || firstPrefix != secondPrefix || req.SystemPrompt != next.SystemPrompt || req.PromptCacheKey != next.PromptCacheKey {
+					t.Fatal("full first-call prefix changed between replacement-session turns")
+				}
+				if _, err := f.s.CorrectThread(f.ctx, scope, domain.ThreadCorrectionInput{MessageID: old.ID, ThreadID: foreign.ThreadID}, key("move summarized source")); err != nil {
+					t.Fatal(err)
+				}
+				corrected := turn("复核迁出后的有效约束")
+				if strings.Contains(corrected.Prompt, "ARCHIVE-92") || strings.Contains(corrected.Prompt, `"summary":`) || !strings.Contains(corrected.Prompt, "ACTIVE-92") {
+					t.Fatal("a moved source leaked into the old scope, or the active fact was lost")
+				}
+			}
+			statuses, err := f.s.Providers(f.ctx)
+			var expectedCompactions int32
+			if tc.native {
+				expectedCompactions = 1
+			}
+			if err != nil || len(statuses) != 1 || statuses[0].Capabilities.Compact || compactions.Load() != expectedCompactions {
+				t.Fatal("fallback claimed native capability or retried native compaction")
+			}
+			t.Logf("reopened session: scoped summary=%v, original preserved=true, native calls=%d", packet.Summary != nil, compactions.Load())
+		})
+	}
+}
+
+func TestAmbiguousCompactionRequiresExplicitRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		receipt domain.CompactionReceipt
+		err     error
+	}{
+		{name: "missing-receipt", err: domain.Unavailable},
+		{name: "other-native-session", receipt: domain.CompactionReceipt{State: domain.CompactionCompleted, NativeSessionID: "other"}},
+		{name: "contradictory-receipt", receipt: domain.CompactionReceipt{State: domain.CompactionCompleted, NativeSessionID: "native"}, err: domain.Unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			worker := f.member(t, "压缩成员", domain.Permanent)
+			p := compactionProvider{testProvider: f.p, err: tc.err, compact: func(context.Context) domain.CompactionReceipt { return tc.receipt }}
+			s, err := platform.New(platform.Config{DataDir: t.TempDir()}, f.db, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			f.s = s
+			if err := s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			trigger := f.message(t, domain.MessageInput{Content: "核对原始记录", RecipientMemberIDs: []domain.ID{worker.ID}}, key("trigger")).Message
+			req := nextRun(t, f.p)
+			waitFor(t, func() bool {
+				runs, err := s.AgentRuns(f.ctx, trigger.Scope, worker.ID, domain.PageQuery{})
+				return err == nil && len(runs.Items) == 1 && runs.Items[0].State == domain.RunSucceeded
+			})
+			if _, err := s.CompactSession(f.ctx, trigger.Scope, req.SessionID, key("uncertain")); err != nil {
+				t.Fatal(err)
+			}
+			var state domain.Session
+			var count int
+			waitFor(t, func() bool {
+				page, err := s.Sessions(f.ctx, trigger.Scope, domain.PageQuery{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				count = len(page.Items)
+				for _, session := range page.Items {
+					if session.ID == req.SessionID {
+						state = session
+					}
+				}
+				return state.CompactionState != domain.CompactionRequested || state.CompactionError != ""
+			})
+			if state.CompactionState != domain.CompactionRequested || state.CompactionCompletedAt != nil || count != 1 {
+				t.Fatalf("ambiguous native result produced state=%s sessions=%d, want requested and one session", state.CompactionState, count)
+			}
+			if _, err := s.CompactSession(f.ctx, trigger.Scope, req.SessionID, key("retry uncertain as new request")); !errors.Is(err, domain.Conflict) {
+				t.Fatalf("unconfirmed compaction accepted another request: %v", err)
+			}
+			pending := f.message(t, domain.MessageInput{Content: "继续核对", ThreadID: trigger.ThreadID, RecipientMemberIDs: []domain.ID{worker.ID}}, key("queued")).Message
+			if _, err := s.RecoverCompaction(f.ctx, trigger.Scope, req.SessionID, key("recover explicitly")); err != nil {
+				t.Fatal(err)
+			}
+			after := nextRun(t, f.p)
+			if after.SessionID == req.SessionID || after.NativeSessionID != "" || !strings.Contains(after.Prompt, string(pending.ID)) {
+				t.Fatal("queued input did not proceed on the explicitly replaced session")
+			}
+			t.Log("ambiguous native result retained one requested session until explicit recovery")
 		})
 	}
 }

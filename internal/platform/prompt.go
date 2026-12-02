@@ -124,6 +124,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				input.Permissions = append(input.Permissions, "skill_snapshot:"+string(id))
 			}
 		}
+		input.Summary, input.SummaryEvidence, err = sessionSummary(tx, job.session)
+		if err != nil {
+			return err
+		}
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
 			Task          domain.ID
@@ -138,7 +142,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			Model         string
 			ThinkingLevel string
 			ArtifactReads []domain.ArtifactReadReference `json:"ArtifactReads,omitempty"`
-		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.ThreadState, input.Experience, skillIDs, req.Model, req.ThinkingLevel, input.ArtifactReads})
+			Summary       *contextpack.Summary           `json:"Summary,omitempty"`
+		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.ThreadState, input.Experience, skillIDs, req.Model, req.ThinkingLevel, input.ArtifactReads, input.Summary})
 		if err != nil {
 			return err
 		}
@@ -162,6 +167,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		input.Pending = []domain.Message{trigger}
 		plan.sequence = max(trigger.Sequence, input.AfterSequence)
+		if input.Summary != nil {
+			plan.sequence = max(plan.sequence, input.Summary.CoverageAnchor.Sequence)
+		}
 		pending := map[domain.ID]bool{trigger.ID: true}
 		if input.TaskID != "" && job.attempt.ID != "" {
 			work, err := tx.WorkInputs(scope, input.TaskID, domain.PageQuery{Limit: 32})
