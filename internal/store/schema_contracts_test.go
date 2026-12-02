@@ -554,6 +554,65 @@ func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
 	}
 }
 
+func TestDDLContractSkillAndPendingWakeupIndexes(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(targetSchemaSQL); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		table, index, query string
+		args                []any
+	}{
+		{
+			table: "skill_snapshots",
+			index: "idx_skill_snapshots_name_scope_source",
+			query: scopedSkillSelect + ` ORDER BY s.name DESC, s.id DESC LIMIT ?`,
+			args:  []any{"p", "c", "p", "c", 51},
+		},
+		{
+			table: "wakeups",
+			index: "idx_wakeups_pending_attempt",
+			query: wakeupSelect + ` WHERE project_id=? AND channel_id=? AND attempt_id=? AND state='pending'`,
+			args:  []any{"p", "c", "a"},
+		},
+	} {
+		t.Run(tc.index, func(t *testing.T) {
+			var ddl string
+			if err := db.QueryRow(`SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name=? AND name=?`,
+				tc.table, tc.index).Scan(&ddl); err != nil {
+				t.Errorf("read index %s on %s from shipped DDL: %v", tc.index, tc.table, err)
+			}
+
+			rows, err := db.Query(`EXPLAIN QUERY PLAN `+tc.query, tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var plan []string
+			for rows.Next() {
+				var detail string
+				if err := rows.Scan(new(int), new(int), new(int), &detail); err != nil {
+					t.Fatal(err)
+				}
+				plan = append(plan, detail)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(strings.Join(plan, "\n"), tc.index) {
+				t.Errorf("plan %q does not use %s", plan, tc.index)
+			}
+			t.Logf("DDL = %q, plan = %q", ddl, plan)
+		})
+	}
+}
+
 func TestRepositoryHotLookupsUseScopedIndexes(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "indexed.sqlite"))
 	if err != nil {

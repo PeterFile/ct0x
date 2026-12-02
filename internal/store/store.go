@@ -325,10 +325,8 @@ func openWALPools(absPath string, syncMode SQLiteSyncMode) (*sql.DB, *sql.DB, er
 	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
-	for _, statement := range []string{skillNameIndex, pendingAttemptWakeupIndex} {
-		if _, err := writeDB.Exec(statement); err != nil {
-			return nil, nil, errors.Join(err, writeDB.Close())
-		}
+	if err := writeDB.Ping(); err != nil {
+		return nil, nil, errors.Join(err, writeDB.Close())
 	}
 
 	rDSN := url.URL{

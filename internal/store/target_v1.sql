@@ -1181,6 +1181,10 @@ CREATE INDEX idx_wakeups_pending_interactive ON wakeups(created_at, id)
     WHERE state = 'pending' AND reason IN ('message', 'task_input', 'decision_answer', 'discussion_reply');
 CREATE INDEX idx_wakeups_pending_background ON wakeups(created_at, id)
     WHERE state = 'pending' AND reason NOT IN ('message', 'task_input', 'decision_answer', 'discussion_reply');
+CREATE INDEX idx_wakeups_pending_attempt ON wakeups(project_id, channel_id, attempt_id)
+    WHERE state = 'pending' AND attempt_id IS NOT NULL;
+CREATE INDEX idx_skill_snapshots_name_scope_source
+    ON skill_snapshots(name, project_id, channel_id, source_kind, source_uri);
 CREATE INDEX idx_turns_active                 ON turns(state, member_id, id) WHERE state IN ('starting', 'running', 'cancel_requested', 'unknown');
 CREATE INDEX idx_turns_scope                  ON turns(project_id, channel_id, created_at, id);
 CREATE INDEX idx_tasks_scope_created          ON tasks(project_id, channel_id, created_at, id);

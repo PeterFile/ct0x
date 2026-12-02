@@ -76,9 +76,6 @@ const skillColumns = `s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s
 
 const skillScope = `(project_id IS NULL OR project_id=?) AND (channel_id IS NULL OR channel_id=?)`
 
-const skillNameIndex = `CREATE INDEX IF NOT EXISTS idx_skill_snapshots_name_scope_source
-	ON skill_snapshots(name,project_id,channel_id,source_kind,source_uri)`
-
 const scopedSkillSelect = `WITH conflicts AS (
 		SELECT name FROM (SELECT DISTINCT name,source_kind,source_uri FROM skill_snapshots s WHERE ` + skillScope + `)
 		GROUP BY name HAVING count(*)>1
