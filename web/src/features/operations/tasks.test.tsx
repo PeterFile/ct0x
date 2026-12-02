@@ -128,3 +128,55 @@ it.each([
   } });
   expect(request.mock.calls.some(([endpoint]) => endpoint.includes("/unrelated"))).toBe(false);
 });
+
+it.each([
+  { name: "同频道", sourceProject: "project", sourceChannel: "channel", allowsText: true },
+  { name: "跨频道", sourceProject: "project", sourceChannel: "source-channel", allowsText: false },
+  { name: "跨项目", sourceProject: "source-project", sourceChannel: "channel", allowsText: false },
+])("$name 依赖可以从允许的提交版本改绑", async ({ sourceProject, sourceChannel, allowsText }) => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const tasks = "/api/v1/projects/project/channels/channel/tasks";
+  const taskPath = tasks + "/downstream";
+  const upstreamPath = `/api/v1/projects/${sourceProject}/channels/${sourceChannel}/tasks/upstream`;
+  const oldRef = allowsText ? { artifact_id: "", version_id: "" } : { artifact_id: "report", version_id: "v1" };
+  const old = { id: "old", summary: "原提交", task_revision: 1, artifacts: allowsText ? [] : [oldRef] };
+  const text = { id: "text-new", summary: "修订文字报告", task_revision: 2 };
+  const artifactRef = { artifact_id: "report", version_id: "v3" };
+  const artifact = { id: "artifact-new", summary: "修订成果报告", task_revision: 3, artifacts: [artifactRef] };
+  const downstream = {
+    id: "downstream", title: "下游检查", status: "open", pins: [{
+      source_project_id: sourceProject, source_channel_id: sourceChannel, dependency_task_id: "upstream", ready_when: "submitted",
+      pin: { ...oldRef, submission_id: old.id, task_revision: old.task_revision },
+    }],
+  };
+  const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
+    if (options?.method === "POST") return {};
+    if (path === tasks) return { items: [downstream] };
+    if (path === taskPath) return downstream;
+    if (path === upstreamPath) return { id: "upstream", title: "上游报告" };
+    if (path === upstreamPath + "/submissions") return { items: allowsText ? [text, old] : [artifact, text, old] };
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "下游检查 · 进行中" }));
+  fireEvent.click(await screen.findByText("依赖与版本钉选"));
+  fireEvent.click(await screen.findByText("改绑依赖版本"));
+  const select = await screen.findByRole("combobox", { name: allowsText ? "可改绑提交版本" : "可改绑成果版本" });
+  const choices = within(select);
+  expect(choices.queryByRole("option", { name: /^原提交/ })).not.toBeInTheDocument();
+  if (!allowsText) expect(choices.queryByRole("option", { name: /修订文字报告/ })).not.toBeInTheDocument();
+  const choice = choices.getByRole<HTMLOptionElement>("option", {
+    name: allowsText ? "修订文字报告 · 任务版本 2 · 文字提交" : "修订成果报告 · 任务版本 3 · 成果版本 v3",
+  });
+  expect(choice).toBeVisible();
+  fireEvent.change(select, { target: { value: choice.value } });
+  fireEvent.click(screen.getByRole("button", { name: "确认改绑" }));
+
+  expect(await screen.findByText("依赖版本已改绑。")).toBeVisible();
+  const writes = request.mock.calls.filter(([, options]) => options?.method === "POST");
+  expect(writes).toStrictEqual([[taskPath + "/dependencies/upstream/rebind", {
+    method: "POST",
+    body: allowsText ? { artifact_id: "", version_id: "", submission_id: text.id, task_revision: text.task_revision } :
+      { ...artifactRef, submission_id: artifact.id, task_revision: artifact.task_revision },
+  }]]);
+});

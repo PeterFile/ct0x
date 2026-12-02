@@ -30,12 +30,17 @@ const taskStates: Record<TaskStatus, string> = {
 const outcomes = [["pending", "待验证"], ["passed", "通过"], ["failed", "失败"], ["inconclusive", "结论不明"]] as const;
 const dependencyConditions = [["submitted", "已提交"], ["verified", "已验证"], ["accepted", "已接纳"]] as const;
 
-function submissionVersions(submissions: Submission[] = []) {
-  return submissions.flatMap(submission => (submission.artifacts ?? []).map(ref => ({
-    key: JSON.stringify([submission.id, ref.artifact_id, ref.version_id]),
-    label: `${submission.summary} · 任务版本 ${submission.task_revision} · 成果版本 ${ref.version_id}`,
-    pin: { ...ref, submission_id: submission.id, task_revision: submission.task_revision },
-  })));
+function submissionVersions(submissions: Submission[] = [], includeText = false) {
+  return submissions.flatMap(submission => {
+    const artifacts = submission.artifacts ?? [];
+    const textOnly = includeText && artifacts.length === 0;
+    const refs = textOnly ? [{ artifact_id: "", version_id: "" }] : artifacts;
+    return refs.map(ref => ({
+      key: JSON.stringify([submission.id, ref.artifact_id, ref.version_id]),
+      label: `${submission.summary} · 任务版本 ${submission.task_revision} · ${textOnly ? "文字提交" : `成果版本 ${ref.version_id}`}`,
+      pin: { ...ref, submission_id: submission.id, task_revision: submission.task_revision },
+    }));
+  });
 }
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -367,10 +372,12 @@ function Pin({ pin, ...props }: TaskProps & { pin: Dependency }) {
 
 function RebindForm({ dependency, context, path, write }: TaskProps & { dependency: Dependency }) {
   const scope = context.scope as Scope;
-  const tasks = channelPath({
+  const sourceScope = {
     project_id: dependency.source_project_id ?? scope.project_id,
     channel_id: dependency.source_channel_id ?? scope.channel_id,
-  }) + "/tasks";
+  };
+  const sameScope = sourceScope.project_id === scope.project_id && sourceScope.channel_id === scope.channel_id;
+  const tasks = channelPath(sourceScope) + "/tasks";
   const current = dependency.pin;
   const upstreamID = dependency.dependency_task_id;
   const upstream = useRead<TaskDetails>(context, tasks + "/" + id(upstreamID));
@@ -378,8 +385,9 @@ function RebindForm({ dependency, context, path, write }: TaskProps & { dependen
   const repairs = current ? upstream.data?.lineage?.filter(link => link.parent_task_id === upstreamID && link.parent_submission_id === current.submission_id) ?? [] : [];
   const sourceID = repairs.some(link => link.child_task_id === source) ? source : upstreamID;
   const submissions = usePage<Submission>(context, tasks + "/" + id(sourceID) + "/submissions");
-  const versions = submissionVersions(submissions.data?.items).filter(({ pin }) =>
+  const versions = submissionVersions(submissions.data?.items, sameScope).filter(({ pin }) =>
     !current || pin.submission_id !== current.submission_id || pin.artifact_id !== current.artifact_id || pin.version_id !== current.version_id);
+  const versionLabel = versions.some(({ pin }) => pin.version_id === "") ? "提交版本" : "成果版本";
 
   return <Form onSubmit={data => {
     const selection = versions.find(option => option.key === value(data, "dependency_version"));
@@ -392,8 +400,8 @@ function RebindForm({ dependency, context, path, write }: TaskProps & { dependen
     </select></label>
     {upstream.error && <p role="alert">{upstream.error}</p>}
     <Data {...submissions}>
-      {versions.length ? <Select key={sourceID} label="可改绑成果版本" name="dependency_version"
-        options={versions.map(version => [version.key, version.label])} placeholder="选择成果版本" required /> :
+      {versions.length ? <Select key={sourceID} label={`可改绑${versionLabel}`} name="dependency_version"
+        options={versions.map(version => [version.key, version.label])} placeholder={`选择${versionLabel}`} required /> :
         <p>此页没有其他可选提交成果。</p>}
       {submissions.controls}
     </Data>
