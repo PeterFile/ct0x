@@ -6,12 +6,14 @@ import (
 )
 
 const (
-	workspaceWriteAction = `(?:更新工作区|修改代码|改代码|改仓库|实现代码|git worktree)`
-	writeAction          = `(?:(?:修改|(?:把结果 *)?写入|替换)(?:工作区)?文件|` + workspaceWriteAction + `)`
+	workspaceWriteAction = `(?:更新工作区|改仓库|git worktree)`
+	codeWriteAction      = `(?:修改|改|实现)代码`
+	writeAction          = `(?:(?:修改|(?:把结果 *)?写入|替换)(?:工作区)?文件|` + codeWriteAction + `|` + workspaceWriteAction + `)`
 	writeRequester       = `(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *`
 	writeDenial          = `(?:不要|别|不用|无需|禁止|严禁|不得|不许|不能|不允许|不|勿|切勿) *`
 	fileQuantifier       = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部)的?) *`
-	workspaceFile        = `(?:工作区 *)?文件`
+	writeObjectSuffix    = `(?: *的? *(?:内容|结构|配置|编码))?`
+	workspaceFile        = `(?:工作区 *)?文件` + writeObjectSuffix
 	fileObject           = `(?:` + fileQuantifier + `)?` + workspaceFile
 	fileEdit             = `(?:修改|改动|更改|改写|改|编辑|替换)`
 	fileChange           = `(?:` + fileEdit + `|(?:把结果 *)?写入|写)`
@@ -23,7 +25,7 @@ var (
 	writeHold      = regexp.MustCompile(`(?i)^(?:(?:先|暂时|这次|本次|本轮|必须) *|` + writeRequester + `)*(?:` +
 		writeDenial + `(?:(?:在工作区 *)?` + fileChange + ` *` + fileObject +
 		`|对 *` + fileObject + ` *(?:进行|作)? *` + fileEdit +
-		`|写入(?:目录|工作区)?|` + workspaceWriteAction + `)` +
+		`|` + codeWriteAction + writeObjectSuffix + `|写入(?:目录|工作区)?|` + workspaceWriteAction + `)` +
 		`|` + fileQuantifier + workspaceFile + ` *(?:都|也|一律)? *` + writeDenial + fileChange +
 		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
 		`|(?:只(?:能)?|仅(?:限|可|能)?) *(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
