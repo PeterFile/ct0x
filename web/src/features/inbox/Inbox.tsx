@@ -168,11 +168,11 @@ export function useDecisionReminders(items: Decision[] | undefined, inboxOpen: b
   const [reminders, setReminders] = useState<Record<string, number>>({});
   useEffect(() => {
     if (!items) return;
-    const previous = seen.current ?? readLocal<Record<string, number>>(reminderKey, {});
+    const previous = seen.current ?? readLocal<Record<string, number> | undefined>(reminderKey, undefined);
     const snapshot = Object.fromEntries(items.map(item => [item.id, item.version]));
     seen.current = snapshot;
     try { writeLocal(reminderKey, snapshot); } catch {}
-    setReminders(current => inboxOpen ? {} : Object.fromEntries(items.filter(item =>
+    setReminders(current => inboxOpen || !previous ? {} : Object.fromEntries(items.filter(item =>
       current[item.id] === item.version || previous[item.id] !== item.version,
     ).map(item => [item.id, item.version])));
   }, [items, inboxOpen]);

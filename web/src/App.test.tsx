@@ -381,10 +381,29 @@ it("待决作答后从已答回执回到频道中的同一条答复", async () =
   await waitFor(() => expect(screen.getByText("只看工作日").closest("article")).toHaveAttribute("data-located", "true"));
 });
 
-it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", async () => {
+it("首次加载已有待决只显示数量，重新打开时仅提醒新增事项", async () => {
   const { items } = setup();
+  const { unmount } = await act(async () => render(<App />));
+  expect(screen.getByRole("status", { name: "待我决定：2" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "待决提醒" })).toBeNull();
+
+  unmount();
+  const incoming = { ...decision("p2", "d3"), question: { text: "是否扩大采样？" } };
+  items.push(incoming);
+  render(<App />);
+  expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
+  expect(screen.getByRole("status", { name: "待我决定：3" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "查看新待决" }));
+  expect(screen.getByText(incoming.question.text).closest("article")).toHaveFocus();
+});
+
+it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", async () => {
+  const { items, reads } = setup();
   const initial = items.splice(0);
   render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  expect(await screen.findByText("暂无待决事项")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "聊天" }));
   await openChannel();
   const source = FakeSource.instances[0];
   items.push(...initial);
@@ -392,10 +411,11 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
     source.send("decision", "decision-a", { project_id: "p1", channel_id: "c1", entity_id: "d1" });
     source.send("decision", "decision-b", { project_id: "p2", channel_id: "c1", entity_id: "d2" });
   });
-  await waitFor(() => expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("2"));
-  const reminder = screen.queryAllByRole("button", { name: "查看新待决" });
-  expect(reminder).toHaveLength(1);
-  expect(screen.getByText("有 2 项新的待决事项")).toBeVisible();
+  await waitFor(() => {
+    expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("2");
+    expect(screen.getAllByRole("button", { name: "查看新待决" })).toHaveLength(1);
+    expect(screen.getByText("有 2 项新的待决事项")).toBeVisible();
+  });
   items[0].status = "withdrawn";
   act(() => source.send("decision", "withdraw-a", { project_id: "p1", channel_id: "c1", entity_id: "d1" }));
   expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
@@ -405,8 +425,17 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   expect(remaining).toHaveTextContent("结算");
   expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "聊天" }));
-  act(() => source.send("decision", "no-change", { project_id: "p2", channel_id: "c1", entity_id: "d2" }));
-  await waitFor(() => expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("1"));
+  const decisionReads = () => reads.filter(path => path.startsWith(`${base}/me/pending-decisions?`));
+  const count = decisionReads().length;
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      source.send("decision", "no-change", { project_id: "p2", channel_id: "c1", entity_id: "d2" });
+      await vi.runOnlyPendingTimersAsync();
+    });
+  } finally { vi.useRealTimers(); }
+  expect(decisionReads()).toHaveLength(count + 1);
+  expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("1");
   expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
 });
 
