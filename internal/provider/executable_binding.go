@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -47,6 +48,26 @@ func executableStat(path string) (executableFile, error) {
 
 func executableFileFromStat(path string, stat unix.Stat_t) executableFile {
 	return executableFile{path, uint64(stat.Dev), stat.Ino, uint32(stat.Mode), stat.Size, stat.Mtim, stat.Ctim}
+}
+
+func (f executableFile) fingerprint() string {
+	fields := fmt.Sprintf("%x:%x:%x:%x:%x:%x:%x:%x", f.device, f.inode, f.mode, f.size,
+		f.modified.Sec, f.modified.Nsec, f.changed.Sec, f.changed.Nsec)
+	sum := sha256.Sum256([]byte(fields))
+	return "stat:" + hex.EncodeToString(sum[:])
+}
+
+func (b *executableBinding) identity() string {
+	var identity string
+	if b.contentSHA256 != "" {
+		identity = "sha256:" + b.contentSHA256
+	} else {
+		identity = b.files[0].fingerprint()
+	}
+	for _, file := range b.files[1:] {
+		identity += "/" + file.fingerprint()
+	}
+	return identity
 }
 
 func inspectExecutable(id, path string) *executableBinding {

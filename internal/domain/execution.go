@@ -185,6 +185,7 @@ type ConnectivityState string
 type ModelOutcome string
 
 const (
+	InstallUnchecked        InstallState      = "unchecked"
 	InstallMissing          InstallState      = "missing"
 	InstallPresent          InstallState      = "installed"
 	InstallIncompatible     InstallState      = "incompatible"
@@ -211,14 +212,15 @@ type AdapterCapabilities struct {
 }
 
 type ProviderSelection struct {
-	ID        string `json:"id"`
-	Path      string `json:"path"`
-	Version   string `json:"version"`
-	Transport string `json:"transport"`
+	ID                 string `json:"id"`
+	Path               string `json:"path"`
+	Version            string `json:"version"`
+	Transport          string `json:"transport"`
+	ExecutableIdentity string `json:"executable_identity,omitempty"`
 }
 
 func (s ProviderSelection) Bound() bool {
-	return s.ID != "" && filepath.IsAbs(s.Path) && s.Version != "" && s.Transport != ""
+	return s.ID != "" && filepath.IsAbs(s.Path) && s.Version != "" && s.Transport != "" && s.ExecutableIdentity != ""
 }
 
 type ProviderRunEvidence struct {
@@ -241,6 +243,7 @@ type ProviderStatus struct {
 	Path                 string                        `json:"path,omitempty"`
 	Version              string                        `json:"version,omitempty"`
 	Transport            string                        `json:"transport,omitempty"`
+	ExecutableIdentity   string                        `json:"executable_identity,omitempty"`
 	PiModel              PiModel                       `json:"pi_model,omitzero"`
 	PiResolvedModel      PiModel                       `json:"pi_resolved_model,omitzero"`
 	PiAccountProvider    string                        `json:"pi_account_provider,omitempty"`
@@ -258,7 +261,7 @@ type ProviderStatus struct {
 }
 
 func (s ProviderStatus) Selection() ProviderSelection {
-	return ProviderSelection{ID: s.ID, Path: s.Path, Version: s.Version, Transport: s.Transport}
+	return ProviderSelection{ID: s.ID, Path: s.Path, Version: s.Version, Transport: s.Transport, ExecutableIdentity: s.ExecutableIdentity}
 }
 
 type PiModel struct {

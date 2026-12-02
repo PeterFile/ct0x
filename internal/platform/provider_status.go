@@ -70,11 +70,11 @@ func (s *Service) SelectProviderBinary(ctx context.Context, id string, choice do
 	defer s.reprobeMu.Unlock()
 	bound, validation := adapter.BindProviderChoice(ctx, id, choice)
 	unchecked := domain.ProviderStatus{
-		ID: id, Name: s.providerStatus(id).Name, Path: choice.Path, Version: choice.Version,
-		Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked, Trust: domain.TrustedLocal,
+		ID: id, Name: s.providerStatus(id).Name, Path: bound.Path, Version: bound.Version,
+		Install: domain.InstallUnchecked, Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked, Trust: domain.TrustedLocal,
 		Evidence: "提供方选择已保存，尚未完成检测",
 	}
-	if choice.Path != "" {
+	if bound.Path != "" {
 		unchecked.Install = domain.InstallPresent
 	}
 	changed := false
@@ -142,7 +142,7 @@ func (s *Service) SelectPiModel(ctx context.Context, choice domain.PiModel, m do
 		PiModel: choice, Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked, Trust: domain.TrustedLocal,
 		Evidence: "Pi 模型选择已保存，尚未完成检测"}
 	if unchecked.Install == "" {
-		unchecked.Install = domain.InstallMissing
+		unchecked.Install = domain.InstallUnchecked
 	}
 	changed := false
 	out, err := mutate(ctx, s, "select_pi_model", domain.LocalUser, "pi", m, func(tx domain.Transaction, events *[]domain.Event) (domain.PiModel, error) {

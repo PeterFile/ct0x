@@ -11,8 +11,8 @@ func (r repository) ProviderSnapshot(key domain.ProviderSelection) (domain.Provi
 		var status domain.ProviderStatus
 		err := row.Scan(jsonInto(&status))
 		return status, err
-	}, `SELECT snapshot_json FROM provider_status_snapshots WHERE id=? AND path=? AND version=? AND transport=?`,
-		key.ID, key.Path, key.Version, key.Transport)
+	}, `SELECT snapshot_json FROM provider_status_snapshots WHERE id=? AND path=? AND version=? AND transport=? AND executable_identity=?`,
+		key.ID, key.Path, key.Version, key.Transport, key.ExecutableIdentity)
 }
 
 func (r repository) SaveProviderSnapshot(status domain.ProviderStatus) error {
@@ -20,9 +20,9 @@ func (r repository) SaveProviderSnapshot(status domain.ProviderStatus) error {
 	if err != nil {
 		return err
 	}
-	return r.exec(`INSERT INTO provider_status_snapshots(id, path, version, transport, snapshot_json) VALUES(?,?,?,?,?)
-		ON CONFLICT(id, path, version, transport) DO UPDATE SET snapshot_json=excluded.snapshot_json`,
-		status.ID, status.Path, status.Version, status.Transport, string(snapshot))
+	return r.exec(`INSERT INTO provider_status_snapshots(id, path, version, transport, executable_identity, snapshot_json) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(id, path, version, transport, executable_identity) DO UPDATE SET snapshot_json=excluded.snapshot_json`,
+		status.ID, status.Path, status.Version, status.Transport, status.ExecutableIdentity, string(snapshot))
 }
 
 func (r repository) ProviderObservation(id string) (domain.ProviderStatus, error) {

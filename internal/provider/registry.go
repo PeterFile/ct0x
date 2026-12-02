@@ -40,11 +40,13 @@ type AdapterDescriptor struct {
 
 type registeredAdapter struct {
 	AdapterDescriptor
-	file executableFile
+	file               executableFile
+	executableIdentity string
 }
 
 func (d registeredAdapter) selection() domain.ProviderSelection {
-	return domain.ProviderSelection{ID: d.ID, Path: d.Path, Version: d.Version, Transport: string(d.Transport)}
+	return domain.ProviderSelection{ID: d.ID, Path: d.Path, Version: d.Version, Transport: string(d.Transport),
+		ExecutableIdentity: d.executableIdentity}
 }
 
 func (d registeredAdapter) install() domain.InstallState {
@@ -67,7 +69,7 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 		return s
 	}
 	s.VerifierTools = d.Transport == TransportACP && d.Capabilities.MCP
-	s.Version = sel.Version
+	s.Version, s.ExecutableIdentity = sel.Version, sel.ExecutableIdentity
 	if s.Version != "" {
 		s.Evidence = "控制器登记的离线版本"
 	}
@@ -139,6 +141,7 @@ func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry
 		adapter := registeredAdapter{AdapterDescriptor: d}
 		if file, err := executableStat(d.Path); err == nil && file.mode&unix.S_IFMT == unix.S_IFREG && file.mode&0111 != 0 {
 			adapter.file = file
+			adapter.executableIdentity = file.fingerprint()
 		}
 		r.selected[d.ID] = adapter
 	}

@@ -86,7 +86,7 @@ func TestProviderSelectionKeepsUncheckedStatusAndRetriesCurrentChoice(t *testing
 		t.Helper()
 		install := domain.InstallPresent
 		if choice.Path == "" {
-			install = "unchecked"
+			install = domain.InstallUnchecked
 		}
 		if status.ID != id || status.Path != choice.Path || status.Version != choice.Version || status.Install != install ||
 			status.Account != domain.AccountUnknown || status.Connectivity != domain.ConnectivityUnchecked || status.ConnectivityEvidence != nil ||
@@ -250,13 +250,14 @@ func (p *statusTestProvider) Compact(ctx context.Context, _ domain.RunRequest) (
 
 var installedProvider = domain.ProviderStatus{
 	ID: "test", Name: "Test", Path: "/provider/a", Version: "1", Transport: "rpc", Install: domain.InstallPresent,
-	Account: domain.AccountLoggedIn, Connectivity: domain.ConnectivityUnchecked, Capabilities: domain.AdapterCapabilities{Resume: true},
+	ExecutableIdentity: "fixture-a",
+	Account:            domain.AccountLoggedIn, Connectivity: domain.ConnectivityUnchecked, Capabilities: domain.AdapterCapabilities{Resume: true},
 	CheckedAt: time.Unix(100, 0).UTC(),
 }
 
 func providerObservation(status domain.ProviderStatus, outcome string, trust domain.TrustLevel, second int64) map[string]any {
 	return map[string]any{
-		"selection": map[string]string{"id": status.ID, "path": status.Path, "version": status.Version, "transport": status.Transport},
+		"selection": status.Selection(),
 		"outcome":   outcome, "trust": trust, "observed_at": time.Unix(second, 0).UTC(),
 	}
 }
@@ -366,11 +367,12 @@ func TestProviderSnapshotsSurviveRestartOnlyForExactSelection(t *testing.T) {
 	if err := checkProviderStatusEvidence(got, "model_response", 110, domain.TrustedLocal); err != nil {
 		t.Error(err)
 	}
-	for _, change := range []struct{ path, version, transport string }{
-		{"/provider/b", "1", "rpc"}, {"/provider/a", "2", "rpc"}, {"/provider/a", "1", "stdio"},
+	for _, change := range []struct{ path, version, transport, identity string }{
+		{"/provider/b", "1", "rpc", "fixture-a"}, {"/provider/a", "2", "rpc", "fixture-a"},
+		{"/provider/a", "1", "stdio", "fixture-a"}, {"/provider/a", "1", "rpc", "fixture-b"},
 	} {
 		next := installedProvider
-		next.Path, next.Version, next.Transport = change.path, change.version, change.transport
+		next.Path, next.Version, next.Transport, next.ExecutableIdentity = change.path, change.version, change.transport, change.identity
 		p.selected.Store(next)
 		statuses, err := restarted.ReprobeProviders(f.ctx)
 		if err != nil {
@@ -452,7 +454,7 @@ func TestProviderRuntimeAndMCPObserveExecutedSelectionDuringReprobe(t *testing.T
 				t.Fatal("provider process not bound")
 			}
 			next := installedProvider
-			next.Version = "2"
+			next.ExecutableIdentity = "fixture-b"
 			p.selected.Store(next)
 			if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 				t.Fatal(err)

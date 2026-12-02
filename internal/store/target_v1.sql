@@ -56,8 +56,9 @@ CREATE TABLE provider_status_snapshots (
     path TEXT NOT NULL CHECK(path <> ''),
     version TEXT NOT NULL CHECK(version <> ''),
     transport TEXT NOT NULL CHECK(transport <> ''),
+    executable_identity TEXT NOT NULL CHECK(executable_identity <> ''),
     snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json) AND json_type(snapshot_json) = 'object'),
-    PRIMARY KEY (id, path, version, transport)
+    PRIMARY KEY (id, path, version, transport, executable_identity)
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE workspaces (

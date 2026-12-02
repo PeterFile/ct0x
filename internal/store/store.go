@@ -178,7 +178,7 @@ func verifyExistingTargetDB(absPath string) error {
 	}
 	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily || rev != TargetSchemaRev ||
 		!tableExists(probeDB, "provider_binary_choices") || !tableExists(probeDB, "provider_observations") ||
-		!tableExists(probeDB, "provider_status_snapshots") || !hasDecisionReporterSchema(probeDB) {
+		!hasProviderSnapshotSchema(probeDB) || !hasDecisionReporterSchema(probeDB) {
 		closeErr := probeDB.Close()
 		if closeErr != nil {
 			return storeError("关闭探测连接失败", closeErr)
@@ -249,6 +249,13 @@ func tableExists(db *sql.DB, name string) bool {
 	var cnt int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&cnt)
 	return cnt > 0
+}
+
+func hasProviderSnapshotSchema(db *sql.DB) bool {
+	var present bool
+	err := db.QueryRow(`SELECT EXISTS(
+		SELECT 1 FROM pragma_table_info('provider_status_snapshots') WHERE name='executable_identity' AND pk=5)`).Scan(&present)
+	return err == nil && present
 }
 
 func hasDecisionReporterSchema(db *sql.DB) bool {

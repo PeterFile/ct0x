@@ -126,7 +126,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	if s.ID == "codex" && version != "" {
 		s.Version = "codex-cli " + version
 	}
-	binding.selection = s.Selection()
+	binding.selection.Version = s.Version
 	if !binding.current() {
 		return changedExecutable
 	}
@@ -146,10 +146,12 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 			out = changedExecutable
 			return
 		}
-		if out.Install != domain.InstallPresent || (!binding.fromMetadata && out.Account == domain.AccountUnknown && !out.Capabilities.Resume) {
+		if out.Install != domain.InstallPresent {
 			return
 		}
-		if ctx.Err() == nil {
+		out.ExecutableIdentity = binding.identity()
+		if ctx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume) {
+			binding.selection = out.Selection()
 			binding.accountReady = out.Account == domain.AccountLoggedIn || out.Account == domain.AccountNotRequired
 			p.rememberExecutable(binding)
 			remembered = true

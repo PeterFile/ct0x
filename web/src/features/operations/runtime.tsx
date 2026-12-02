@@ -11,7 +11,7 @@ import { runStates } from "./tasks";
 
 type ViewProps = { context: PanelContext; write: Write };
 
-const install = { missing: "未找到", installed: "已安装", incompatible: "不兼容" };
+const install = { unchecked: "待检测", missing: "未找到", installed: "已安装", incompatible: "不兼容" };
 const account = { unknown: "未知", logged_in: "已登录", logged_out: "未登录", not_required: "无需登录" };
 const connectivity = { unchecked: "未检测", available: "可用", unavailable: "不可用", limited: "受限" };
 const modelOutcomes = { model_response: "模型已响应", model_network_failure: "模型网络异常", model_rate_limited: "模型请求被限流" };

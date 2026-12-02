@@ -646,7 +646,7 @@ type ProviderModelOutcome = "model_response" | "model_network_failure" | "model_
 type ProviderTrust = "trusted_local" | "provider_sandbox";
 
 interface ProviderRunEvidence {
-  selection: { id: string; path: string; version: string; transport: string };
+  selection: { id: string; path: string; version: string; transport: string; executable_identity?: string };
   pi_model?: PiModel;
   outcome?: ProviderModelOutcome;
   trust?: ProviderTrust;
@@ -664,10 +664,11 @@ export interface ProviderStatus {
   path?: string;
   version?: string;
   transport?: string;
+  executable_identity?: string;
   pi_model?: PiModel;
   pi_resolved_model?: PiModel;
   pi_account_provider?: string;
-  install: "missing" | "installed" | "incompatible";
+  install: "unchecked" | "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
   verifier_tools: boolean;
@@ -693,7 +694,7 @@ export interface ProviderBinary {
 }
 
 interface ProviderCandidate extends ProviderBinary {
-  install: ProviderStatus["install"];
+  install: Exclude<ProviderStatus["install"], "unchecked">;
 }
 
 export interface ProviderInstallations {

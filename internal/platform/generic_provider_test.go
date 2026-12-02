@@ -33,15 +33,15 @@ func TestGenericRegistryVersionDoesNotImplyNoAccount(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	d := genericEvidenceDescriptor(t, root, "non-interactive", provider.TransportNonInteractive)
-	selection := domain.ProviderSelection{ID: d.ID, Path: d.Path, Version: d.Version, Transport: string(d.Transport)}
 	assertStatus := func(source string, statuses []domain.ProviderStatus) {
 		t.Helper()
 		if len(statuses) != 1 {
 			t.Fatalf("%s returned %d statuses, want 1", source, len(statuses))
 		}
 		got := statuses[0]
-		if got.Install != domain.InstallPresent || got.Selection() != selection {
-			t.Fatalf("%s status = %+v, want installed selection %+v", source, got, selection)
+		if got.Install != domain.InstallPresent || !got.Selection().Bound() || got.ID != d.ID || got.Path != d.Path ||
+			got.Version != d.Version || got.Transport != string(d.Transport) {
+			t.Fatalf("%s status = %+v, want installed adapter %s at %s", source, got, d.ID, d.Path)
 		}
 		if got.Account != domain.AccountUnknown {
 			t.Errorf("%s account = %q with version %q, want %q", source, got.Account, got.Version, domain.AccountUnknown)
@@ -90,11 +90,11 @@ func TestGenericRegistryRecordsProviderEvidence(t *testing.T) {
 			t.Setenv("HOME", root)
 			d := genericEvidenceDescriptor(t, root, tc.mode, tc.transport)
 			d.NoAccount = true
-			selection := domain.ProviderSelection{ID: d.ID, Path: d.Path, Version: d.Version, Transport: string(d.Transport)}
 			registry := newGenericEvidenceRegistry(t, genericEvidenceBase{}, d)
 			s, closeService := openGenericEvidenceService(t, root, registry)
 			before := readProviderStatus(t, s)
-			if before.Selection() != selection || before.Install != domain.InstallPresent || before.Account != domain.AccountNotRequired || before.CheckedAt.IsZero() {
+			if !before.Selection().Bound() || before.ID != d.ID || before.Path != d.Path || before.Version != d.Version || before.Transport != string(d.Transport) ||
+				before.Install != domain.InstallPresent || before.Account != domain.AccountNotRequired || before.CheckedAt.IsZero() {
 				t.Fatalf("initial generic provider status = %+v", before)
 			}
 			assertGenericEvidence(t, before, domain.ConnectivityUnchecked, false)
@@ -105,7 +105,7 @@ func TestGenericRegistryRecordsProviderEvidence(t *testing.T) {
 				t.Fatalf("no process receipt from the executable fixture in state %s", run.State)
 			}
 			if tc.connectivity == domain.ConnectivityAvailable {
-				if run.Receipt.Text != "离线夹具答复" || run.Receipt.Provider == nil || run.Receipt.Provider.Selection != selection ||
+				if run.Receipt.Text != "离线夹具答复" || run.Receipt.Provider == nil || run.Receipt.Provider.Selection != before.Selection() ||
 					run.Receipt.Provider.Outcome != domain.ModelResponse {
 					t.Fatalf("reply = %q, evidence = %+v", run.Receipt.Text, run.Receipt.Provider)
 				}
