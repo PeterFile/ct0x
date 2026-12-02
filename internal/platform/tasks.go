@@ -232,6 +232,17 @@ func cancelTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 		return t.Task, domain.Conflict
 	}
 	at := now()
+	if t.ActiveAttemptID != "" {
+		a, err := tx.Attempt(scope.ProjectID, t.ActiveAttemptID)
+		if err != nil {
+			return t.Task, err
+		}
+		if unclaimedAttempt(a) {
+			if _, err := cancelUnclaimedAttempt(tx, &a, at); err != nil {
+				return t.Task, err
+			}
+		}
+	}
 	if t.Mandate != nil {
 		if err := tx.EndMandate(scope, t.Mandate.ID, domain.MandateRevoked, reason, at); err != nil {
 			return t.Task, err

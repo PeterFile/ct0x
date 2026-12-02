@@ -152,6 +152,25 @@ func execution(r domain.Reader, project, id domain.ID) (domain.Attempt, domain.T
 		CancelRequestedAt: t.CancelRequestedAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}, t, nil
 }
 
+func unclaimedAttempt(a domain.Attempt) bool {
+	return a.TurnID == "" && (a.State == domain.RunStarting || a.State == domain.RunCancelRequested)
+}
+
+func cancelUnclaimedAttempt(tx domain.Transaction, a *domain.Attempt, at time.Time) (domain.Scope, error) {
+	w, err := tx.PendingAttemptWakeup(*a)
+	if err != nil {
+		return w.Scope, err
+	}
+	if a.CancelRequestedAt == nil {
+		a.CancelRequestedAt = &at
+	}
+	a.State, a.UpdatedAt = domain.RunAborted, at
+	if err := tx.SaveAttempt(*a); err != nil {
+		return w.Scope, err
+	}
+	return w.Scope, suppressWake(tx, w)
+}
+
 func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m domain.Mutation) (domain.Attempt, error) {
 	var signal domain.Turn
 	a, err := mutate(ctx, s, "cancel_attempt:"+string(id), domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
@@ -167,24 +186,14 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		}
 		at := now()
 		if t.ID == "" {
-			if a.State != domain.RunStarting && a.State != domain.RunCancelRequested {
+			if !unclaimedAttempt(a) {
 				return a, domain.PreconditionFailed
 			}
-			w, err := tx.PendingAttemptWakeup(a)
+			scope, err := cancelUnclaimedAttempt(tx, &a, at)
 			if err != nil {
 				return a, err
 			}
-			if a.CancelRequestedAt == nil {
-				a.CancelRequestedAt = &at
-			}
-			a.State, a.UpdatedAt = domain.RunAborted, at
-			if err := tx.SaveAttempt(a); err != nil {
-				return a, err
-			}
-			if err := suppressWake(tx, w); err != nil {
-				return a, err
-			}
-			emit(events, domain.EventTask, w.Scope, a.TaskID)
+			emit(events, domain.EventTask, scope, a.TaskID)
 			return a, nil
 		}
 		a.State, a.CancelRequestedAt, a.UpdatedAt = domain.RunCancelRequested, &at, at
