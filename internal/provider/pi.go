@@ -1,0 +1,284 @@
+package provider
+
+import (
+	"bufio"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+//go:embed pi_thin_mcp.mjs
+var piExtension []byte
+
+func hostDir(env string, parts ...string) string {
+	if dir := os.Getenv(env); dir != "" {
+		if abs, err := filepath.Abs(dir); err == nil {
+			return abs
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(append([]string{home}, parts...)...)
+}
+
+func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
+	protected := []string{source}
+	for _, name := range names {
+		target := filepath.Join(source, name)
+		resolved, err := filepath.EvalSymlinks(target)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := os.Symlink(resolved, filepath.Join(dir, name)); err != nil {
+			return nil, err
+		}
+		protected = append(protected, resolved)
+	}
+	return protected, nil
+}
+
+func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool) (*exec.Cmd, func(), error) {
+	source := hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
+	home, authTarget, cleanup, err := preparePiHome(dir, source, probe)
+	if err != nil {
+		return nil, nil, err
+	}
+	success := false
+	defer func() {
+		if !success {
+			cleanup()
+		}
+	}()
+	names := []string{"models.json", "settings.json"}
+	if probe {
+		names = nil
+	}
+	protected, err := readOnlyLinks(source, home, names...)
+	if err != nil {
+		return nil, nil, err
+	}
+	if authTarget != "" {
+		protected = append(protected, authTarget, filepath.Join(home, "auth.json"))
+	}
+	extension := filepath.Join(dir, "pi_thin_mcp.mjs")
+	if err := os.WriteFile(extension, piExtension, 0400); err != nil {
+		return nil, nil, err
+	}
+	data, err := os.ReadFile(extension)
+	if err != nil || sha256.Sum256(data) != sha256.Sum256(piExtension) {
+		return nil, nil, protocolError
+	}
+	if err := os.WriteFile(filepath.Join(home, "mcp.json"), []byte(`{"mcpServers":{},"autoEnableCodemode":false}`), 0400); err != nil {
+		return nil, nil, err
+	}
+	sessionDir := filepath.Join(p.runtimeDir, "pi-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(req.SessionID))))
+	if err := os.MkdirAll(sessionDir, 0700); err != nil {
+		return nil, nil, err
+	}
+	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-context-files",
+		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "--no-builtin-tools",
+		"--session-dir", sessionDir, "-e", "builtin:mcp", "-e", extension}
+	if req.NativeSessionID != "" {
+		files, err := filepath.Glob(filepath.Join(sessionDir, "*.jsonl"))
+		if err != nil {
+			return nil, nil, err
+		}
+		var match string
+		for _, file := range files {
+			if piSessionFile(file, req.NativeSessionID) {
+				if match != "" {
+					return nil, nil, protocolError
+				}
+				match = file
+			}
+		}
+		if match == "" {
+			return nil, nil, domain.Problem{Code: domain.PreconditionFailed, Message: "找不到待续接的 Pi 原生会话"}
+		}
+		args = append(args, "--session", match)
+	}
+	if req.SystemPrompt != "" {
+		system := filepath.Join(dir, "instructions.md")
+		if err := os.WriteFile(system, []byte(req.SystemPrompt), 0400); err != nil {
+			return nil, nil, err
+		}
+		args = append(args, "--system-prompt", system)
+	}
+	if req.Model != "" {
+		args = append(args, "--model", req.Model)
+	}
+	if req.ThinkingLevel != "" {
+		args = append(args, "--thinking", req.ThinkingLevel)
+	}
+	cmd := piIsolatedCommand(path, args, []string{dir, home, sessionDir}, protected, home, authTarget, probe)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
+		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN="+req.MCPToken)
+	success = true
+	return cmd, cleanup, nil
+}
+
+func piSessionFile(path, id string) bool {
+	stat, err := os.Lstat(path)
+	if err != nil || !stat.Mode().IsRegular() {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var header struct{ Type, ID string }
+	scan := bufio.NewScanner(file)
+	return scan.Scan() && json.Unmarshal(scan.Bytes(), &header) == nil && header.Type == "session" && header.ID == id
+}
+
+type piFrame struct {
+	ID, Type, Command string
+	Success, Aborted  *bool
+	Data              json.RawMessage
+	Message           json.RawMessage
+}
+
+func piResponse(w *wire, command string, params map[string]any) (json.RawMessage, error) {
+	params["id"], params["type"] = command, command
+	if err := w.send(params); err != nil {
+		return nil, err
+	}
+	for {
+		var frame piFrame
+		if err := w.read(&frame); err != nil {
+			return nil, err
+		}
+		if frame.Type == "response" && frame.ID == command && frame.Command == command {
+			if frame.Success == nil || !*frame.Success {
+				return nil, protocolError
+			}
+			return frame.Data, nil
+		}
+	}
+}
+
+func runPi(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
+	data, err := piResponse(w, "get_state", map[string]any{})
+	if err != nil {
+		return err
+	}
+	var state struct {
+		SessionID, SessionFile    string
+		IsStreaming, IsCompacting bool
+		Model                     *struct{ ID, Provider string }
+	}
+	if json.Unmarshal(data, &state) != nil || !nativeID.MatchString(state.SessionID) ||
+		!filepath.IsAbs(state.SessionFile) || state.IsStreaming || state.IsCompacting || state.Model == nil ||
+		(req.NativeSessionID != "" && state.SessionID != req.NativeSessionID) {
+		return protocolError
+	}
+	r.NativeSessionID = state.SessionID
+	r.State = domain.RunUnknown
+	if compact {
+		data, err := piResponse(w, "compact", map[string]any{})
+		var result struct{ FirstKeptEntryID string }
+		if err != nil || json.Unmarshal(data, &result) != nil || result.FirstKeptEntryID == "" ||
+			!piSessionFile(state.SessionFile, state.SessionID) {
+			return protocolError
+		}
+		r.State = domain.RunSucceeded
+		return nil
+	}
+	if err := w.send(map[string]any{"type": "prompt", "id": "prompt", "message": req.Prompt}); err != nil {
+		return err
+	}
+	var lastStop string
+	var settled *bool
+	accepted, sawAssistant := false, false
+	for !accepted || settled == nil {
+		var frame piFrame
+		if err := w.read(&frame); err != nil {
+			return err
+		}
+		switch frame.Type {
+		case "response":
+			if frame.ID != "prompt" || frame.Command != "prompt" {
+				continue
+			}
+			var data struct{ Disposition string }
+			if frame.Success == nil || !*frame.Success || json.Unmarshal(frame.Data, &data) != nil || data.Disposition != "started" {
+				return protocolError
+			}
+			accepted = true
+			if err := acknowledge(r, event); err != nil {
+				return err
+			}
+		case "message_end":
+			var msg struct {
+				Role, StopReason string
+				Content          json.RawMessage
+				Usage            *struct{ Input, CacheRead, CacheWrite, Output *int64 }
+			}
+			if json.Unmarshal(frame.Message, &msg) != nil {
+				return protocolError
+			}
+			if msg.Role != "assistant" {
+				continue
+			}
+			var content []struct{ Type, Text string }
+			if json.Unmarshal(msg.Content, &content) != nil {
+				return protocolError
+			}
+			first := !sawAssistant
+			sawAssistant = true
+			lastStop = msg.StopReason
+			var text strings.Builder
+			for _, block := range content {
+				if block.Type == "text" {
+					text.WriteString(block.Text)
+				}
+			}
+			r.Text = text.String()
+			if u := msg.Usage; u != nil && u.Input != nil && u.CacheRead != nil && u.CacheWrite != nil && u.Output != nil &&
+				*u.Input >= 0 && *u.CacheRead >= 0 && *u.CacheWrite >= 0 && *u.Output >= 0 {
+				usage := domain.Usage{InputTokens: *u.Input + *u.CacheRead + *u.CacheWrite, CacheReadTokens: *u.CacheRead, OutputTokens: *u.Output}
+				if r.Usage == nil {
+					r.Usage = &domain.Usage{}
+				}
+				r.Usage.InputTokens += usage.InputTokens
+				r.Usage.CacheReadTokens += usage.CacheReadTokens
+				r.Usage.OutputTokens += usage.OutputTokens
+				if first && (usage.InputTokens > 0 || usage.OutputTokens > 0) && lastStop != "error" && lastStop != "aborted" {
+					r.FirstCallUsage = &usage
+				}
+			}
+		case "agent_settled":
+			settled = frame.Aborted
+		}
+	}
+	if !piSessionFile(state.SessionFile, state.SessionID) {
+		return protocolError
+	}
+	switch {
+	case *settled || lastStop == "aborted":
+		r.State = domain.RunAborted
+	case lastStop == "error":
+		r.State = domain.RunFailed
+		r.Reason = "Pi 报告模型执行失败"
+	case lastStop == "stop" && r.Text != "":
+		r.State = domain.RunSucceeded
+	case lastStop == "length":
+		r.State = domain.RunTruncated
+	default:
+		return protocolError
+	}
+	return nil
+}
