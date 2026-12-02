@@ -465,3 +465,40 @@ func TestDiscussionRetainsBudgetAndResolvesWithinItsScope(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestThreadStateReplacesOnlyTheMatchingFactSlot(t *testing.T) {
+	t.Parallel()
+	db := seedContractFixture(t, filepath.Join(t.TempDir(), "thread-slots.db"))
+	defer db.Close()
+	ctx := context.Background()
+	scope := domain.Scope{ProjectID: "p1", ChannelID: "c1", ThreadID: "th1"}
+	err := db.Update(ctx, func(tx domain.Transaction) error {
+		at := time.Now().UTC()
+		for _, fact := range []domain.ThreadFact{
+			{Scope: scope, Slot: 0, Revision: 1, Kind: domain.ThreadGoal, Content: "原目标", SourceSequence: 1, ConfirmedAt: at},
+			{Scope: scope, Slot: 1, Revision: 2, Kind: domain.ThreadConstraint, Content: "兼容旧版 CSV", SourceSequence: 2, ConfirmedAt: at},
+			{Scope: scope, Slot: 0, Revision: 3, Kind: domain.ThreadGoal, Content: "新目标", SourceSequence: 3, ConfirmedAt: at},
+		} {
+			if err := tx.InsertThreadFact(fact); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.View(ctx, func(reader domain.Reader) error {
+		facts, err := reader.ThreadState(scope, "")
+		if err != nil {
+			return err
+		}
+		if len(facts) != 2 || facts[0].Content != "新目标" || facts[1].Content != "兼容旧版 CSV" {
+			t.Fatalf("unexpected current facts: %+v", facts)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

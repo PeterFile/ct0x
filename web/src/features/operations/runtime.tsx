@@ -134,13 +134,17 @@ function RunDetails({ run, write }: { run: AgentRun; write: Write }) {
       </article>) : <p>没有已记录的技能快照。</p>}
     </section></details>
     <details><summary>工作区操作证据</summary><section>
-      {run.operations?.length ? run.operations.map(operation => <article key={operation.id}><h4>{operation.path}</h4>
+      {run.reads?.map(read => <article key={read.id}><h4>{read.path}</h4>
+        <Facts rows={[["类型", "读取"], ["SHA-256", read.sha256], ["字节数", read.size], ["回执时间", read.created_at]]} />
+      </article>)}
+      {run.operations?.map(operation => <article key={operation.id}><h4>{operation.path}</h4>
         <Facts rows={[
           ["操作 ID", operation.id], ["类型", operation.kind], ["状态", operationStates[operation.outcome]],
           ["预期哈希", operation.expected_hash], ["预像哈希", operation.preimage_hash], ["结果哈希", operation.after_hash],
           ["观测哈希", operation.observed_hash], ["错误码", operation.error_code], ["回执时间", operation.finished_at],
         ]} />
-      </article>) : <p>没有已记录的工作区操作。</p>}
+      </article>)}
+      {!run.operations?.length && !run.reads?.length && <p>没有已记录的工作区操作。</p>}
     </section></details>
   </>;
 }

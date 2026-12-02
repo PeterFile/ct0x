@@ -311,3 +311,14 @@ func (r repository) InsertConstraintImpact(s domain.Scope, x domain.ConstraintIm
 		x.ID, x.InputID, s.ProjectID, s.ChannelID, x.TaskID, x.TaskRevision, x.SourceTaskID, x.Kind, x.RefID, nullZero(x.NoticeMessageID),
 		nullZero(x.AffectedSubmissionID), stamp(x.CreatedAt))
 }
+
+func (r repository) ConsumeWorkInput(scope domain.Scope, inputID, turnID, attemptID domain.ID, at time.Time) error {
+	return r.exec(`UPDATE task_work_inputs SET status='consumed',consumed_turn_id=?,consumed_attempt_id=?,consumed_at=?
+		WHERE id=? AND project_id=? AND channel_id=? AND thread_id=? AND status='pending'
+		AND EXISTS(SELECT 1 FROM attempts a JOIN turns t ON t.id=a.turn_id
+			WHERE a.id=? AND t.id=? AND a.state='succeeded' AND t.state='succeeded'
+			AND a.project_id=task_work_inputs.project_id AND a.channel_id=task_work_inputs.channel_id
+			AND a.task_id=task_work_inputs.task_id AND a.task_revision=task_work_inputs.task_revision
+			AND a.assignment_id=task_work_inputs.assignment_id AND t.member_id=task_work_inputs.worker_member_id)`,
+		turnID, attemptID, stamp(at), inputID, scope.ProjectID, scope.ChannelID, scope.ThreadID, attemptID, turnID)
+}

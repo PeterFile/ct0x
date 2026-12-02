@@ -1,4 +1,4 @@
--- Agent Workspace Converged Target Domain Model Schema (target_v1 / user_version=100, revision r4)
+-- Agent Workspace Converged Target Domain Model Schema (target_v1 / user_version=100, revision r5)
 -- Design basis:
 --   * WAL + synchronous=FULL (CLI escape hatch --sqlite-sync=full|normal) +
 --     foreign_keys=1 + busy_timeout=5000 + wal_autocheckpoint=1000 + _txlock=immediate.
@@ -1091,9 +1091,9 @@ CREATE UNIQUE INDEX idx_workspace_grants_active_member_scope
     ON workspace_grants(project_id, channel_id, member_id, resource_key, scope)
     WHERE status = 'active';
 
--- Single head revision per (project, channel, thread, task, task_revision).
+-- Single head revision per scope, task revision, and fact slot.
 CREATE UNIQUE INDEX idx_thread_state_head
-    ON thread_state_revisions(project_id, channel_id, thread_id, task_id, task_revision)
+    ON thread_state_revisions(project_id, channel_id, thread_id, task_id, task_revision, slot)
     WHERE is_head = 1;
 
 CREATE UNIQUE INDEX idx_channel_members_preset_dedup

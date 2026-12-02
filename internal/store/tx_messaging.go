@@ -42,29 +42,31 @@ func (r repository) SaveThread(t domain.Thread) error {
 func (r repository) ThreadState(s domain.Scope, task domain.ID) ([]domain.ThreadFact, error) {
 	return readList(r, func(row scanner) (f domain.ThreadFact, err error) {
 		err = row.Scan(&f.ProjectID, &f.ChannelID, &f.ThreadID, &f.TaskID, &f.TaskRevision, &f.Revision, &f.Kind, &f.Content,
-			&f.SourceMessageID, &f.SourceSequence, &f.CoveredThroughMessageID, &f.CoveredThroughSequence, when(&f.ConfirmedAt))
+			&f.SourceMessageID, &f.SourceSequence, &f.CoveredThroughMessageID, &f.CoveredThroughSequence, when(&f.ConfirmedAt), &f.Slot)
 		return
 	}, `SELECT project_id,channel_id,thread_id,task_id,task_revision,revision,kind,content,COALESCE(source_message_id,''),
-		source_sequence,COALESCE(covered_through_message_id,''),COALESCE(covered_through_sequence,0),confirmed_at
+		source_sequence,COALESCE(covered_through_message_id,''),COALESCE(covered_through_sequence,0),confirmed_at,slot
 		FROM thread_state_revisions WHERE project_id=? AND channel_id=? AND thread_id=? AND task_id=? AND is_head=1
-		ORDER BY task_revision DESC LIMIT 1`, s.ProjectID, s.ChannelID, s.ThreadID, task)
+		AND task_revision=(SELECT MAX(h.task_revision) FROM thread_state_revisions h
+			WHERE h.project_id=? AND h.channel_id=? AND h.thread_id=? AND h.task_id=? AND h.is_head=1)
+		ORDER BY revision DESC`, s.ProjectID, s.ChannelID, s.ThreadID, task, s.ProjectID, s.ChannelID, s.ThreadID, task)
 }
 
 func (r repository) InsertThreadFact(f domain.ThreadFact) error {
 	if err := r.exec(`UPDATE thread_state_revisions SET is_head=0
-		WHERE project_id=? AND channel_id=? AND thread_id=? AND task_id=? AND task_revision=? AND is_head=1 AND revision<?`,
-		f.ProjectID, f.ChannelID, f.ThreadID, f.TaskID, f.TaskRevision, f.Revision); err != nil {
+		WHERE project_id=? AND channel_id=? AND thread_id=? AND task_id=? AND task_revision=? AND slot=? AND is_head=1 AND revision<?`,
+		f.ProjectID, f.ChannelID, f.ThreadID, f.TaskID, f.TaskRevision, f.Slot, f.Revision); err != nil {
 		return err
 	}
 	return r.change(`INSERT INTO thread_state_revisions(project_id,channel_id,thread_id,task_id,task_revision,revision,is_head,slot,
 		kind,content,source_id,source_message_id,source_sequence,confirmed_at,covered_through_message_id,covered_through_sequence,
 		confirmed_at_correction_tip)
-		SELECT ?,?,?, ?,?,?,1,0,?,?,m.id,?,?,?, ?,?,
+		SELECT ?,?,?, ?,?,?,1,?, ?,?,m.id,?,?,?, ?,?,
 		COALESCE((SELECT MAX(sequence) FROM thread_corrections c WHERE c.project_id=m.project_id AND c.channel_id=m.channel_id),0)
 		FROM messages m WHERE m.sequence=? AND m.project_id=? AND m.channel_id=? AND (? IS NULL OR m.id=?)
 		AND (? IS NULL OR EXISTS(SELECT 1 FROM messages covered WHERE covered.sequence=? AND covered.id=?
 		AND covered.project_id=m.project_id AND covered.channel_id=m.channel_id AND covered.thread_id=?))`,
-		domain.Invalid, f.ProjectID, f.ChannelID, f.ThreadID, f.TaskID, f.TaskRevision, f.Revision, f.Kind, f.Content,
+		domain.Invalid, f.ProjectID, f.ChannelID, f.ThreadID, f.TaskID, f.TaskRevision, f.Revision, f.Slot, f.Kind, f.Content,
 		nullZero(f.SourceMessageID), f.SourceSequence, stamp(f.ConfirmedAt), nullZero(f.CoveredThroughMessageID),
 		nullZero(f.CoveredThroughSequence), f.SourceSequence, f.ProjectID, f.ChannelID, nullZero(f.SourceMessageID), f.SourceMessageID,
 		nullZero(f.CoveredThroughSequence), f.CoveredThroughSequence, f.CoveredThroughMessageID, f.ThreadID)

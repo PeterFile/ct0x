@@ -212,6 +212,7 @@ type Transaction interface {
 	InsertLineage(TaskLineage) error
 	SaveAttempt(Attempt) error
 	InsertWorkInput(TaskWorkInput) error
+	ConsumeWorkInput(Scope, ID, ID, ID, time.Time) error
 	InsertConstraintImpact(Scope, ConstraintImpact) error
 	InsertSubmission(Scope, Submission) error
 	InsertVerification(Scope, Verification) error

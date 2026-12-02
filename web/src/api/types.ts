@@ -696,6 +696,16 @@ export interface WorkspaceOperation {
   finished_at?: Timestamp;
 }
 
+export interface WorkspaceRead {
+  id: ID;
+  path: string;
+  resource_key: string;
+  grant_id: ID;
+  sha256: string;
+  size: number;
+  created_at: Timestamp;
+}
+
 export interface AgentRun extends Turn {
   attempt?: Attempt;
   trigger?: Message;
@@ -704,6 +714,7 @@ export interface AgentRun extends Turn {
   skills: SkillSnapshot[];
   operations: WorkspaceOperation[];
   trust: "trusted_local" | "provider_sandbox";
+  reads?: WorkspaceRead[];
 }
 
 export interface SkillInput {

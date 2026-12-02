@@ -289,6 +289,16 @@ type WorkspaceOperation struct {
 	FinishedAt     *time.Time       `json:"finished_at,omitempty"`
 }
 
+type WorkspaceRead struct {
+	ID          ID        `json:"id"`
+	Path        string    `json:"path"`
+	ResourceKey string    `json:"resource_key"`
+	GrantID     ID        `json:"grant_id"`
+	SHA256      string    `json:"sha256"`
+	Size        int64     `json:"size"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
 type AgentRun struct {
 	Turn
 	Attempt           *Attempt             `json:"attempt,omitempty"`
@@ -298,4 +308,5 @@ type AgentRun struct {
 	Skills            []SkillSnapshot      `json:"skills"`
 	Operations        []WorkspaceOperation `json:"operations"`
 	Trust             TrustLevel           `json:"trust"`
+	Reads             []WorkspaceRead      `json:"reads,omitempty"`
 }

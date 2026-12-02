@@ -110,7 +110,18 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 	if err != nil {
 		return domain.AgentRun{}, err
 	}
-	return r.runDetails(t)
+	run, err := r.runDetails(t)
+	if err != nil {
+		return run, err
+	}
+	run.Reads, err = readList(r, func(row scanner) (read domain.WorkspaceRead, err error) {
+		err = row.Scan(jsonInto(&read), &read.ID, when(&read.CreatedAt))
+		return
+	}, `SELECT payload_json,id,created_at FROM audit_events
+		WHERE entity_type='turn' AND entity_id=? AND event_type='workspace_read'
+		AND project_id=? AND channel_id=? AND actor_id=? ORDER BY seq DESC LIMIT 200`,
+		t.ID, t.ProjectID, t.ChannelID, t.MemberID)
+	return run, err
 }
 
 func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQuery) (domain.Page[domain.AgentRun], error) {

@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r4"
+const SchemaRevision = "r5"
 
 type ID string
 
@@ -251,6 +251,7 @@ type ThreadFact struct {
 	CoveredThroughMessageID ID             `json:"covered_through_message_id,omitempty"`
 	CoveredThroughSequence  int64          `json:"covered_through_sequence,omitempty"`
 	ConfirmedAt             time.Time      `json:"confirmed_at"`
+	Slot                    int            `json:"-"`
 }
 
 type ThreadCorrectionInput struct {

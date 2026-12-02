@@ -247,7 +247,7 @@ func TestDDLContractThreadHeadSkillPinRunExplanation(t *testing.T) {
 		t.Fatalf("insert head rev 1 failed: %v", err)
 	}
 	if _, err := st.writeDB.ExecContext(ctx,
-		`INSERT INTO thread_state_revisions(project_id, channel_id, thread_id, task_id, task_revision, revision, is_head, slot, kind, content, source_id, source_message_id, source_sequence, confirmed_at) VALUES('p1','c1','th1','',0,2,1,1,'plan','Second head must fail','src2','msg2',2,?)`,
+		`INSERT INTO thread_state_revisions(project_id, channel_id, thread_id, task_id, task_revision, revision, is_head, slot, kind, content, source_id, source_message_id, source_sequence, confirmed_at) VALUES('p1','c1','th1','',0,2,1,0,'plan','Second head must fail','src2','msg2',2,?)`,
 		stamp); err == nil {
 		t.Fatalf("expected second is_head=1 on same thread slot to fail")
 	}
