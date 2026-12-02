@@ -109,7 +109,7 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 		if err != nil {
 			return a, err
 		}
-		if a.task.Mandate.AuthorityKind == domain.PolicyAuthority && (!p.Enabled || p.Revision != a.task.Mandate.PolicyRevision) {
+		if !policyAuthorityCurrent(p, a.task) {
 			return a, domain.PreconditionFailed
 		}
 		if a.task.Mandate.OriginMessageID != "" && a.task.Mandate.ThreadID == t.ThreadID {

@@ -72,6 +72,14 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 	if err != nil {
 		return nil, nil, err
 	}
+	if !known {
+		d := domain.Decision{ID: newID(), Scope: source.Scope, Kind: domain.ClarificationDecision, Relay: "origin_thread",
+			Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: domain.LocalUser, Version: 1, CreatedAt: now(),
+			Question: domain.DecisionQuestion{Text: "请说明这次工作要交付什么？", Facts: source.Content,
+				Action: domain.ContinueWork, PolicyRevision: p.Revision}}
+		emit(events, domain.EventDecision, source.Scope, d.ID)
+		return &d, nil, tx.SaveDecision(d)
+	}
 	workers, err := availableWorkers(tx, source.Scope, p, recipients)
 	if err != nil {
 		return nil, nil, err
@@ -90,7 +98,19 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		}
 	}
 	enabled := p.Enabled && p.AllowPreparation && p.AllowAutoText
-	if known && !in.WorkspaceWrite && len(workers) == 1 && admissions < admissionLimit(p) && (enabled || (explicit && p.ID == "")) {
+	var pinnedGrants []domain.ID
+	if in.WorkspaceWrite && p.TopicWrite != nil && len(workers) == 1 && workers[0].ID == p.TopicWrite.MemberID {
+		grant, err := tx.Grant(source.Scope, p.TopicWrite.GrantID)
+		if err != nil && !errors.Is(err, domain.NotFound) {
+			return nil, nil, err
+		}
+		if validWriteGrant(grant, workers[0].ID) {
+			pinnedGrants = []domain.ID{grant.ID}
+		}
+	}
+	usesProjectDefault := p.ID == "" || (p.TopicWrite != nil && p.TopicWrite.InheritsChannel && p.TopicWrite.ChannelPolicyID == "")
+	textAllowed := !in.WorkspaceWrite && (enabled || (explicit && usesProjectDefault))
+	if len(workers) == 1 && admissions < admissionLimit(p) && (textAllowed || len(pinnedGrants) != 0) {
 		for q := (domain.PageQuery{Limit: 100}); ; {
 			page, err := tx.PendingDecisions(source.Scope, q)
 			if err != nil {
@@ -118,10 +138,10 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 			return nil, nil, err
 		}
 		authority := domain.ExplicitAuthority
-		if !explicit {
+		if !explicit || len(pinnedGrants) != 0 {
 			authority = domain.PolicyAuthority
 		}
-		_, a, err := assign(tx, source.Scope, t, in.AssigneeMemberID, p, source.ID, authority, 1, nil)
+		_, a, err := assign(tx, source.Scope, t, in.AssigneeMemberID, p, source.ID, authority, 1, pinnedGrants)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -130,21 +150,30 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		}
 		return nil, &t, nil
 	}
-	if !known {
-		d := domain.Decision{ID: newID(), Scope: source.Scope, Kind: domain.ClarificationDecision, Relay: "origin_thread",
-			Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: domain.LocalUser, Version: 1, CreatedAt: now(),
-			Question: domain.DecisionQuestion{Text: "请说明这次工作要交付什么？", Facts: source.Content,
-				Action: domain.ContinueWork, PolicyRevision: p.Revision}}
-		emit(events, domain.EventDecision, source.Scope, d.ID)
-		return &d, nil, tx.SaveDecision(d)
-	}
-
 	question := "是否授权执行此请求？"
-	permanent := "持续允许文字工作"
-	if in.WorkspaceWrite {
-		permanent = "持续允许此话题的获准写入"
+	facts := in.Description
+	options := []domain.DecisionOption{{Label: "授权本次", Effect: "authorize"}}
+	if !in.WorkspaceWrite {
+		options = append(options, domain.DecisionOption{Label: "持续允许文字工作", Effect: "authorize_permanent"})
+	} else if len(workers) == 1 {
+		grants, err := writeGrants(tx, source.Scope, workers[0].ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, g := range grants {
+			label := "持续允许此话题的获准写入"
+			if len(grants) > 1 {
+				label += " · " + g.Root
+			} else {
+				facts += "\n持续授权目录 " + g.Root
+			}
+			options = append(options, domain.DecisionOption{Label: label, Effect: "authorize_permanent", MemberID: workers[0].ID, GrantID: g.ID})
+		}
+		if len(grants) > 0 {
+			facts += "\n持续授权成员 " + workers[0].Name
+		}
 	}
-	options := []domain.DecisionOption{{Label: "授权本次", Effect: "authorize"}, {Label: permanent, Effect: "authorize_permanent"}, {Label: "继续讨论", Effect: "dismiss"}}
+	options = append(options, domain.DecisionOption{Label: "继续讨论", Effect: "dismiss"})
 	if len(workers) > 1 {
 		question = "请确认这次工作的负责人"
 		options = options[:0]
@@ -155,7 +184,7 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 	}
 	d := domain.Decision{ID: newID(), Scope: source.Scope, Kind: domain.AuthorizationDecision, Relay: "origin_thread",
 		Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: domain.LocalUser, Version: 1, CreatedAt: now(),
-		Question: domain.DecisionQuestion{Text: question, Facts: in.Description, Action: domain.AuthorizeWork, PolicyRevision: p.Revision,
+		Question: domain.DecisionQuestion{Text: question, Facts: facts, Action: domain.AuthorizeWork, PolicyRevision: p.Revision,
 			RequestedTask: &in, Options: options}}
 	emit(events, domain.EventDecision, source.Scope, d.ID)
 	return &d, nil, tx.SaveDecision(d)

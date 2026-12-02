@@ -156,12 +156,21 @@ type PolicyInput struct {
 	DiscussionBudget      int        `json:"discussion_budget"`
 }
 
+type TopicWriteAuthorization struct {
+	MemberID        ID   `json:"member_id"`
+	GrantID         ID   `json:"grant_id"`
+	InheritsChannel bool `json:"inherits_channel,omitempty"`
+	ChannelPolicyID ID   `json:"channel_policy_id,omitempty"`
+}
+
 type Policy struct {
 	ID ID `json:"id"`
 	Scope
 	PolicyInput
-	Revision  int64     `json:"revision"`
-	CreatedAt time.Time `json:"created_at"`
+	Revision        int64                    `json:"revision"`
+	CreatedAt       time.Time                `json:"created_at"`
+	OriginMessageID ID                       `json:"origin_message_id,omitempty"`
+	TopicWrite      *TopicWriteAuthorization `json:"topic_write,omitempty"`
 }
 
 type GrantScope string

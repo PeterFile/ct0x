@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -95,14 +96,34 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, domain.Forbidden
 			}
 			request.AssigneeMemberID = worker
+			var pinnedGrants []domain.ID
 			if option.Effect == "authorize_permanent" {
-				p.Scope, p.ID, p.CreatedAt = d.Scope, newID(), answer.CreatedAt
+				if request.WorkspaceWrite {
+					if option.GrantID == "" || option.MemberID != worker {
+						return d, domain.PreconditionFailed
+					}
+					grant, err := tx.Grant(d.Scope, option.GrantID)
+					if err != nil && !errors.Is(err, domain.NotFound) {
+						return d, err
+					}
+					if !validWriteGrant(grant, worker) {
+						return d, domain.PreconditionFailed
+					}
+					pinnedGrants = []domain.ID{grant.ID}
+					rule := domain.TopicWriteAuthorization{MemberID: worker, GrantID: grant.ID}
+					if p.TopicWrite != nil {
+						rule.InheritsChannel, rule.ChannelPolicyID = p.TopicWrite.InheritsChannel, p.TopicWrite.ChannelPolicyID
+					} else if p.ID == "" || p.ThreadID == "" {
+						rule.InheritsChannel, rule.ChannelPolicyID = true, p.ID
+					}
+					p.TopicWrite = &rule
+				} else {
+					p.TopicWrite = nil
+					p.Enabled, p.AllowPreparation, p.AllowAutoText = true, true, true
+				}
+				p.Scope, p.ID, p.CreatedAt, p.OriginMessageID = d.Scope, newID(), answer.CreatedAt, answer.ID
 				if p.Revision, err = tx.NextPolicyRevision(d.Scope); err != nil {
 					return d, err
-				}
-				p.Enabled, p.AllowPreparation, p.AllowAutoText = true, true, true
-				if request.WorkspaceWrite {
-					p.Tier, p.AllowWorkspaceChanges = domain.AuthorizedWrite, true
 				}
 				defaultPolicyLimits(&p.PolicyInput)
 				if err := tx.InsertPolicy(p); err != nil {
@@ -124,7 +145,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err != nil {
 				return d, err
 			}
-			_, a, err := assign(tx, d.Scope, newTask, worker, p, d.SourceMessageID, domain.ExplicitAuthority, 1, nil)
+			_, a, err := assign(tx, d.Scope, newTask, worker, p, d.SourceMessageID, domain.ExplicitAuthority, 1, pinnedGrants)
 			if err != nil {
 				return d, err
 			}

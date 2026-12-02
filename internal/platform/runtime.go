@@ -196,7 +196,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if err != nil {
 				return err
 			}
-			if task.Mandate.AuthorityKind == domain.PolicyAuthority && (!p.Enabled || p.Revision != task.Mandate.PolicyRevision) {
+			if !policyAuthorityCurrent(p, task) {
 				return suppressWake(tx, w)
 			}
 			for _, dep := range task.Pins {

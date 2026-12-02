@@ -131,19 +131,30 @@ func (r repository) SaveMember(m domain.Member) error {
 		nullZero(m.ThreadID), nullZero(m.TaskID), nullZero(m.OriginMessageID), stamp(m.CreatedAt))
 }
 
-const currentPolicy = `cp.is_current=1`
+const currentPolicy = `cp.is_current=1 AND (
+	COALESCE(json_extract(cp.investigation_scope_json,'$.topic_write.inherits_channel'),0)=0
+	OR COALESCE(json_extract(cp.investigation_scope_json,'$.topic_write.channel_policy_id'),'')=COALESCE((
+		SELECT base.id FROM channel_policies base WHERE base.project_id=cp.project_id AND base.channel_id=cp.channel_id
+		AND base.thread_id IS NULL AND base.is_current=1),''))`
+
+type policyRules struct {
+	TopicWrite *domain.TopicWriteAuthorization `json:"topic_write,omitempty"`
+}
 
 const policySelect = `SELECT cp.id, cp.project_id, cp.channel_id, COALESCE(cp.thread_id,''), cp.revision, cp.tier, cp.enabled, cp.allow_preparation,
 	cp.allow_auto_text, cp.allow_workspace_changes, cp.allow_zero_member_preset, cp.allow_zero_member_create,
 	COALESCE(cp.preferred_profile_id,''), cp.default_provider_id, cp.default_model, COALESCE(cp.coordinator_member_id,''),
-	cp.allowed_worker_ids_json, cp.max_admissions, cp.max_invite_hops, cp.max_members, cp.discussion_budget, cp.created_at
+	cp.allowed_worker_ids_json, cp.max_admissions, cp.max_invite_hops, cp.max_members, cp.discussion_budget, cp.created_at,
+	COALESCE(cp.preauthorization_message_id,''), cp.investigation_scope_json
 	FROM channel_policies cp WHERE cp.project_id=? AND cp.channel_id=? AND ` + currentPolicy
 
 func scanPolicy(s scanner) (p domain.Policy, err error) {
+	var rules policyRules
 	err = s.Scan(&p.ID, &p.ProjectID, &p.ChannelID, &p.ThreadID, &p.Revision, &p.Tier, &p.Enabled, &p.AllowPreparation,
 		&p.AllowAutoText, &p.AllowWorkspaceChanges, &p.AllowZeroMemberPreset, &p.AllowZeroMemberCreate,
 		&p.PreferredProfileID, &p.DefaultProviderID, &p.DefaultModel, &p.CoordinatorMemberID, jsonInto(&p.AllowedWorkerIDs),
-		&p.MaxAdmissions, &p.MaxInviteHops, &p.MaxMembers, &p.DiscussionBudget, when(&p.CreatedAt))
+		&p.MaxAdmissions, &p.MaxInviteHops, &p.MaxMembers, &p.DiscussionBudget, when(&p.CreatedAt), &p.OriginMessageID, jsonInto(&rules))
+	p.TopicWrite = rules.TopicWrite
 	return
 }
 
@@ -167,9 +178,10 @@ func (r repository) InsertPolicy(p domain.Policy) error {
 	return r.exec(`INSERT INTO channel_policies(id,project_id,channel_id,thread_id,revision,tier,enabled,allow_preparation,
 		allow_auto_text,allow_workspace_changes,allow_zero_member_preset,allow_zero_member_create,preferred_profile_id,
 		default_provider_id,default_model,coordinator_member_id,allowed_worker_ids_json,max_admissions,max_invite_hops,
-		max_members,discussion_budget,created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		max_members,discussion_budget,created_at,preauthorization_message_id,investigation_scope_json)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.ProjectID, p.ChannelID, nullZero(p.ThreadID), p.Revision, p.Tier, p.Enabled, p.AllowPreparation,
 		p.AllowAutoText, p.AllowWorkspaceChanges, p.AllowZeroMemberPreset, p.AllowZeroMemberCreate, nullZero(p.PreferredProfileID),
 		p.DefaultProviderID, p.DefaultModel, nullZero(p.CoordinatorMemberID), jsonArray(p.AllowedWorkerIDs), p.MaxAdmissions,
-		p.MaxInviteHops, p.MaxMembers, p.DiscussionBudget, stamp(p.CreatedAt))
+		p.MaxInviteHops, p.MaxMembers, p.DiscussionBudget, stamp(p.CreatedAt), nullZero(p.OriginMessageID), asJSON(policyRules{TopicWrite: p.TopicWrite}))
 }

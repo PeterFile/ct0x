@@ -60,7 +60,7 @@ func assign(tx domain.Transaction, scope domain.Scope, task domain.Task, member 
 			return m, a, domain.Forbidden
 		}
 	}
-	writeAllowed := kind != domain.PolicyAuthority || (p.Enabled && p.Tier == domain.AuthorizedWrite && p.AllowWorkspaceChanges)
+	writeAllowed := kind != domain.PolicyAuthority || policyWriteAllowed(p, member, priorGrants)
 	if task.WorkspaceWrite && (!writeAllowed || member == "") {
 		return m, a, domain.Forbidden
 	}
@@ -72,7 +72,7 @@ func assign(tx domain.Transaction, scope domain.Scope, task domain.Task, member 
 				return m, a, err
 			}
 			for _, g := range page.Items {
-				if g.MemberID != member || g.Status != domain.GrantActive || (kind == domain.RepairAuthority && !slices.Contains(priorGrants, g.ID)) {
+				if g.MemberID != member || g.Status != domain.GrantActive || ((kind == domain.RepairAuthority || priorGrants != nil) && !slices.Contains(priorGrants, g.ID)) {
 					continue
 				}
 				if g.GrantInput.Scope == domain.ReadWrite {
