@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -155,6 +156,33 @@ func sharedExperience(r domain.Reader, w domain.Wakeup) (domain.ProjectExperienc
 	return item, nil
 }
 
+func requireHumanExperienceMessage(r domain.Reader, scope domain.Scope, m domain.Message) error {
+	if m.SenderID != domain.LocalUser {
+		return domain.Forbidden
+	}
+	if m.SourceKind == domain.SourceUser {
+		return nil
+	}
+	if m.SourceKind != domain.SourcePolicy || m.ReplyToMessageID == "" {
+		return domain.Forbidden
+	}
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := r.DecisionReceipts(scope, q)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(page.Items, func(d domain.Decision) bool {
+			return d.AnswerMessageID == m.ID && d.SourceMessageID == m.ReplyToMessageID && d.AnswerText == m.Content
+		}) {
+			return nil
+		}
+		if page.NextCursor == "" {
+			return domain.Forbidden
+		}
+		q.Before = page.NextCursor
+	}
+}
+
 func experienceEvidence(r domain.Reader, scope domain.Scope, message, review, submission, task domain.ID, artifact *domain.ArtifactRef) (int64, error) {
 	var sequence int64
 	if message != "" {
@@ -162,8 +190,8 @@ func experienceEvidence(r domain.Reader, scope domain.Scope, message, review, su
 		if err != nil {
 			return 0, err
 		}
-		if m.SenderID != domain.LocalUser {
-			return 0, domain.Forbidden
+		if err := requireHumanExperienceMessage(r, scope, m); err != nil {
+			return 0, err
 		}
 		sequence = m.Sequence
 	}

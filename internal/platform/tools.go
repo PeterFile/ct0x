@@ -301,13 +301,19 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
-			input := domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance}
-			if a.task.ID != "" {
-				return splitTask(tx, events, a, input)
-			}
-			return createTask(tx, events, a.turn.Scope, input)
-		})
+		write := func() (domain.Task, error) {
+			return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
+				input := domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance}
+				if a.task.ID != "" {
+					return splitTask(tx, events, a, input)
+				}
+				return createTask(tx, events, a.turn.Scope, input)
+			})
+		}
+		if id.TaskID != "" {
+			return memberMutationWithReplay(ctx, s, id, call, in.IdempotencyKey, write)
+		}
+		return write()
 	case domain.ToolProposeTaskDecision:
 		in, ok := call.Input.(domain.ToolProposeDecisionInput)
 		if !ok {
