@@ -104,6 +104,11 @@ func (s *Service) schedule(ctx context.Context) {
 }
 
 func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
+	type sessionKey struct {
+		scope  domain.Scope
+		member domain.ID
+	}
+	started := make(map[sessionKey]struct{})
 	var after domain.Wakeup
 	for ctx.Err() == nil {
 		queue, err := view(ctx, s, func(tx domain.Reader) ([]domain.Wakeup, error) { return tx.WakeupQueue(batch, after) })
@@ -112,6 +117,10 @@ func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 		}
 		for _, w := range queue {
 			after = w
+			key := sessionKey{scope: w.Scope, member: w.MemberID}
+			if _, ok := started[key]; ok {
+				continue
+			}
 			job, err := s.claim(ctx, w.ID)
 			if errors.Is(err, domain.Unavailable) {
 				return
@@ -123,6 +132,7 @@ func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 				continue
 			}
 			if job.turn.ID != "" {
+				started[key] = struct{}{}
 				s.wg.Go(func() { s.execute(ctx, job) })
 			}
 		}

@@ -77,6 +77,130 @@ func TestSchedulerPrioritizesHumanAndBlockerRepliesWithBoundedAging(t *testing.T
 	}
 }
 
+type wakeupPageGate struct {
+	domain.Store
+	reached, resume chan struct{}
+}
+
+func (g wakeupPageGate) View(ctx context.Context, read func(domain.Reader) error) error {
+	return g.Store.View(ctx, func(r domain.Reader) error {
+		return read(gatedWakeupReader{Reader: r, ctx: ctx, gate: g})
+	})
+}
+
+type gatedWakeupReader struct {
+	domain.Reader
+	ctx  context.Context
+	gate wakeupPageGate
+}
+
+func (r gatedWakeupReader) WakeupQueue(n int, after domain.Wakeup) ([]domain.Wakeup, error) {
+	if after.ID != "" {
+		select {
+		case r.gate.reached <- struct{}{}:
+		case <-r.gate.resume:
+		case <-r.ctx.Done():
+			return nil, r.ctx.Err()
+		}
+		select {
+		case <-r.gate.resume:
+		case <-r.ctx.Done():
+			return nil, r.ctx.Err()
+		}
+	}
+	return r.Reader.WakeupQueue(n, after)
+}
+
+func TestSchedulerKeepsPriorityWhenTurnFinishesBetweenPages(t *testing.T) {
+	const (
+		first       = "等候已久的后台输入"
+		preferred   = "用户解除阻塞"
+		background  = "新到的后台输入"
+		independent = "另一话题的输入"
+		pageSize    = 100
+	)
+	f := newFixture(t)
+	worker := f.member(t, "跨话题成员", domain.Permanent)
+	scope := f.message(t, domain.MessageInput{Content: "新话题：调度顺序", Routing: domain.RoutePublic}, key("wakeup order")).Message.Scope
+	other := f.message(t, domain.MessageInput{Content: "新话题：独立工作", Routing: domain.RoutePublic}, key("independent thread")).Message.Scope
+	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	inputs := []queuedInput{
+		{worker.ID, first, "background_dispatch", at.Add(-time.Minute)},
+		{worker.ID, preferred, "decision_answer", at.Add(time.Second)},
+		{worker.ID, background, "background_dispatch", at.Add(4 * time.Second)},
+	}
+	for i := range pageSize - 3 {
+		inputs = append(inputs, queuedInput{worker.ID, fmt.Sprintf("待处理的后台输入 %02d", i), "background_dispatch", at.Add(3*time.Second + time.Duration(i)*time.Millisecond)})
+	}
+	persistQueuedInputs(t, f, scope, inputs)
+	persistQueuedInputs(t, f, other, []queuedInput{{worker.ID, independent, "message", at.Add(2 * time.Second)}})
+
+	gate := wakeupPageGate{Store: f.db, reached: make(chan struct{}), resume: make(chan struct{})}
+	s, err := platform.New(platform.Config{DataDir: t.TempDir(), MaxActive: 3}, gate, f.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	finish := make(chan struct{})
+	var finishClaim string
+	f.p.run = func(ctx context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		select {
+		case <-finish:
+			if req.ClaimToken == finishClaim {
+				at := time.Now().UTC()
+				return domain.ExecutionReceipt{State: domain.RunSucceeded, NativeSessionID: "native", AcceptedAt: &at, FinishedAt: &at}, nil
+			}
+		case <-ctx.Done():
+		}
+		<-ctx.Done()
+		return domain.ExecutionReceipt{State: domain.RunNotStarted}, ctx.Err()
+	}
+	watch, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	events, err := s.Events().Subscribe(watch, scope, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	firstRun, otherRun := nextRun(t, f.p), nextRun(t, f.p)
+	if runInput(t, firstRun) == independent {
+		firstRun, otherRun = otherRun, firstRun
+	}
+	if gotFirst, gotOther := runInput(t, firstRun), runInput(t, otherRun); gotFirst != first || gotOther != independent {
+		t.Fatalf("initial runs got %q and %q, want %q and %q", gotFirst, gotOther, first, independent)
+	}
+	select {
+	case <-gate.reached:
+	case <-watch.Done():
+		t.Fatal("scheduler did not reach the second wakeup page")
+	}
+	finishClaim = firstRun.ClaimToken
+	close(finish)
+	for event := range events {
+		if event.Type != domain.EventTurn {
+			continue
+		}
+		run, err := s.AgentRun(watch, event.EntityID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.ClaimToken == finishClaim && run.State == domain.RunSucceeded {
+			close(gate.resume)
+			if got := runInput(t, nextRun(t, f.p)); got != preferred {
+				t.Errorf("after the first turn finished, got %q, want %q", got, preferred)
+			}
+			return
+		}
+	}
+	t.Fatal("first turn completion was not recorded")
+}
+
 func TestSchedulerPrioritizesDefaultDispatchedUserDiscussion(t *testing.T) {
 	const discussion = "本周的导出讨论还有哪些疑问？"
 	const background = "后台讨论"
