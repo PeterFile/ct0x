@@ -156,7 +156,7 @@ func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunReques
 			return false, err
 		}
 	}
-	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, false, binding)
+	cmd, _, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, false, binding)
 	run.cleanupHome = cleanup
 	if err != nil {
 		return false, err

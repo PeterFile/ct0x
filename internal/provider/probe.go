@@ -134,9 +134,10 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		return s
 	}
 	var cmd *exec.Cmd
+	var protected []string
 	if s.ID == "pi" {
 		var cleanup func()
-		cmd, cleanup, err = probe.piCommand(path, dir, req, true, "")
+		cmd, protected, cleanup, err = probe.piCommand(path, dir, req, true, "")
 		if cleanup != nil {
 			defer cleanup()
 		}
@@ -171,7 +172,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 			s.Capabilities.Resume = true
 		}
 		if state.Model != nil {
-			s.Account = probePiAccount(ctx, path, root, dir, state.Model.Provider, state.Model.ID)
+			s.Account = probePiAccount(ctx, path, dir, cmd, protected, state.Model.Provider, state.Model.ID)
 		}
 		switch s.Account {
 		case domain.AccountLoggedIn:
@@ -211,23 +212,16 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	return s
 }
 
-func probePiAccount(ctx context.Context, path, root, dir, provider, model string) domain.AccountState {
+func probePiAccount(ctx context.Context, path, dir string, rpc *exec.Cmd, protected []string, provider, model string) domain.AccountState {
 	for _, value := range []string{provider, model} {
 		if value == "" || value == "unknown" || strings.HasPrefix(value, "-") {
 			return domain.AccountUnknown
 		}
 	}
-	home := filepath.Join(dir, "pi-home")
-	authFile := filepath.Join(home, "auth.json")
-	protected := []string{hostDir("PI_CODING_AGENT_DIR", ".pi", "agent"), authFile}
-	if resolved, err := filepath.EvalSymlinks(authFile); err == nil {
-		protected = append(protected, resolved)
-	}
 	isolated := isolatedCommand(path, []string{"auth", "check", "--provider", provider, "--model", model, "--json", "--no-refresh"},
 		[]string{dir}, protected)
 	cmd := exec.CommandContext(ctx, isolated.Path, isolated.Args[1:]...)
-	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir)
-	cmd.Dir, cmd.WaitDelay = root, time.Second
+	cmd.Env, cmd.Dir, cmd.WaitDelay = rpc.Env, rpc.Dir, time.Second
 	data, err := cmd.Output()
 	var auth struct{ Status, Provider, AuthType, Reason string }
 	if ctx.Err() != nil || json.Unmarshal(data, &auth) != nil || auth.Provider != provider {

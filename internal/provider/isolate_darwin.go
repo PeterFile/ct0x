@@ -38,18 +38,11 @@ func preparePiHome(dir, source string, probe bool) (string, string, func(), erro
 	if err := os.Mkdir(home, 0700); err != nil {
 		return "", "", nil, err
 	}
-	if target == "" || probe {
-		if target != "" {
-			if err := os.Symlink(target, filepath.Join(home, "auth.json")); err != nil {
-				os.RemoveAll(home)
-				return "", "", nil, err
-			}
-		}
-		return home, target, func() { os.RemoveAll(home) }, nil
+	if target == "" {
+		return home, "", func() { os.RemoveAll(home) }, nil
 	}
 	err = os.Link(target, filepath.Join(home, "auth.json"))
-	if err != nil && errors.Is(err, syscall.EXDEV) {
-		os.RemoveAll(home)
+	if errors.Is(err, syscall.EXDEV) {
 		tmp := "/private/tmp"
 		var stat unix.Statfs_t
 		if unix.Statfs(target, &stat) == nil {
@@ -58,11 +51,20 @@ func preparePiHome(dir, source string, probe bool) (string, string, func(), erro
 				tmp = filepath.Join(volume, "tmp")
 			}
 		}
-		home, err = os.MkdirTemp(tmp, "agent-workspace-pi-")
-		if err != nil {
-			return "", "", nil, err
+		var alternate string
+		alternate, err = os.MkdirTemp(tmp, "agent-workspace-pi-")
+		if err == nil {
+			err = os.Link(target, filepath.Join(alternate, "auth.json"))
+			if err == nil {
+				os.RemoveAll(home)
+				home = alternate
+			} else {
+				os.RemoveAll(alternate)
+			}
 		}
-		err = os.Link(target, filepath.Join(home, "auth.json"))
+	}
+	if err != nil && probe {
+		err = os.Symlink(target, filepath.Join(home, "auth.json"))
 	}
 	if err != nil {
 		os.RemoveAll(home)
