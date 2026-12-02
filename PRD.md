@@ -2,7 +2,7 @@
 
 首版按“本地优先、单用户、多项目/多群”设计，后端保持一个 Go 本地进程与 SQLite，沿用本地原生 CLI Agent 及其认证边界。工作可以是调研、写作、分析、设计或 Coding，不限于软件开发；Agent 的 provider 和模型可配置，不绑定产品开发时使用的模型。
 
-本文描述已采纳的产品目标与验收要求。[系统不变量账本](docs/invariants.md)锁定不可违反约束，[目标架构契约](docs/architecture.md)确立全新 `target_v1` 下的 `Workspace → Project → Channel` 目标域模型，被取代的冻结决策摘要见[架构收敛 ADR](docs/adr/0001-architecture-convergence.md)，分波次落地安排见[快速开发波次计划](docs/plans/waves.md)。新架构直接以全新 `target_v1` SQLite 库启动，遇旧库以中文报错拒绝，不维持旧 `Group/Conversation` 双轨运行。
+本文描述已采纳的产品目标与验收要求。[系统不变量账本](docs/invariants.md)锁定不可违反约束，[目标架构契约](docs/architecture.md)确立全新 `target_v1` 下的 `Workspace → Project → Channel` 目标域模型，被取代的冻结决策摘要见[架构收敛 ADR](docs/adr/0001-architecture-convergence.md)，并行实施与验收安排见[并行开发计划](docs/plans/waves.md)。新架构直接以全新 `target_v1` SQLite 库启动，遇旧库以中文报错拒绝，不维持旧 `Group/Conversation` 双轨运行。
 
 **1. 以 Project 作为长期工作边界，分清群聊、任务与会话。**
 

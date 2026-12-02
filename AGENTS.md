@@ -1,7 +1,7 @@
 # Agent Workspace
 
 - Backend: Go. Keep one local process and SQLite; do not introduce microservices.
-- Product authority: `PRD.md`. System invariants: `docs/invariants.md`. Target architecture: `docs/architecture.md`. Wave plan: `docs/plans/waves.md`. CI checks: `docs/ci.md`. Superseded decision summary: `docs/adr/0001-architecture-convergence.md`.
+- Product authority: `PRD.md`. System invariants: `docs/invariants.md`. Target architecture: `docs/architecture.md`. Parallel execution plan: `docs/plans/waves.md`. CI checks: `docs/ci.md`. Superseded decision summary: `docs/adr/0001-architecture-convergence.md`.
 - Main branch is `master`. Use an isolated branch/worktree for each slice. Do not edit another worker's owned paths or revert its changes.
 - Never commit `.local/`, runtime databases, agent sessions, credentials, or personal configuration. Local progress is `.local/progress/development.md`.
 - Keep message visibility separate from model wakeups, message persistence separate from delivery acknowledgements, and task submission separate from acceptance.
