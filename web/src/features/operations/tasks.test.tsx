@@ -1,7 +1,47 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import type { TaskInput } from "../../api/types";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
+
+it.each([
+  { title: "尚未提交", status: "open", submissions: [] },
+  { title: "已提交文字报告", status: "submitted", submissions: [{ id: "submission", summary: "仅文字报告", task_revision: 1 }] },
+])("同频道上游$title 时可以登记依赖并选择就绪条件", async ({ status, submissions }) => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const tasks = "/api/v1/projects/project/channels/channel/tasks";
+  const upstream = { id: "upstream", title: "上游任务报告", status };
+  const downstream = { id: "downstream", title: "下游检查", status: "open" };
+  const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
+    if (path === tasks) return options?.method === "POST" ? downstream : { items: [upstream] };
+    if (path === tasks + "/upstream/submissions") return { items: submissions };
+    if (path === tasks + "/downstream") return downstream;
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  const form = within(screen.getByRole("region", { name: "新建任务" }));
+  fireEvent.change(form.getByLabelText("任务目标"), { target: { value: downstream.title } });
+  fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "核对上游报告" } });
+  const option = await form.findByRole<HTMLOptionElement>("option", { name: upstream.title });
+  fireEvent.change(form.getByLabelText("上游任务"), { target: { value: option.value } });
+  fireEvent.change(await form.findByLabelText("依赖就绪条件"), { target: { value: "verified" } });
+
+  const submit = form.getByRole("button", { name: "创建任务" });
+  expect(submit).toBeEnabled();
+  const pin = form.getByRole("checkbox", { name: "钉选上游成果版本" });
+  fireEvent.click(pin);
+  expect(await form.findByText("此页没有可钉选的提交成果。")).toBeVisible();
+  expect(submit).toBeDisabled();
+  fireEvent.click(pin);
+  fireEvent.click(submit);
+
+  expect(await screen.findByText("任务已登记。")).toBeVisible();
+  const writes = request.mock.calls.filter(([, options]) => options?.method === "POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe(tasks);
+  const body = writes[0][1]?.body as TaskInput;
+  expect(body.dependencies).toStrictEqual([{ dependency_task_id: upstream.id, ready_when: "verified" }]);
+});
 
 it("从新建任务选择上游提交的固定成果版本", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
@@ -23,13 +63,20 @@ it("从新建任务选择上游提交的固定成果版本", async () => {
   fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "保留第一版" } });
   const upstreamOption = await form.findByRole("option", { name: "原始报告" });
   fireEvent.change(form.getByLabelText("上游任务"), { target: { value: (upstreamOption as HTMLOptionElement).value } });
+  const submit = form.getByRole("button", { name: "创建任务" });
+  expect(submit).toBeEnabled();
+  expect(form.queryByLabelText("上游成果版本")).toBeNull();
+  const pin = form.getByRole("checkbox", { name: "钉选上游成果版本" });
+  expect(pin).not.toBeChecked();
+  fireEvent.click(pin);
+  expect(submit).toBeDisabled();
   const version = await form.findByRole("option", { name: /最初版本.*成果版本 v1/ });
   fireEvent.change(form.getByLabelText("上游成果版本"), { target: { value: (version as HTMLOptionElement).value } });
   fireEvent.click(screen.getByRole("button", { name: "下一页" }));
   await screen.findByRole("button", { name: "旧任务 · 进行中" });
   expect(form.getByLabelText("上游任务")).toHaveValue("upstream");
   fireEvent.change(form.getByLabelText("依赖就绪条件"), { target: { value: "submitted" } });
-  fireEvent.click(form.getByRole("button", { name: "创建任务" }));
+  fireEvent.click(submit);
   expect(await screen.findByText("任务已登记。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(tasks, { method: "POST", body: expect.objectContaining({
     dependencies: [{

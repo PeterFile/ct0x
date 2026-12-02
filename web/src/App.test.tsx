@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { Decision, Member, Message } from "./api/types";
+import type { ArtifactReadGrant, Decision, Member, Message } from "./api/types";
 import { stubDialogMethods } from "./test/dialog";
 
 stubDialogMethods();
@@ -46,6 +46,7 @@ function setup() {
   const roster = [author, duplicate];
   const items = [decision("p1", "d1"), decision("p2", "d2")];
   const feed = [message];
+  const artifactGrants: ArtifactReadGrant[] = [];
   const options = { dropNextWrite: false, historyPaged: false, inspectTopics: false, authorizationOnSend: false };
   const profiles: unknown[] = [];
   const fetcher = vi.fn(async (source: string, init?: RequestInit) => {
@@ -130,6 +131,8 @@ function setup() {
     if (path.endsWith("/threads")) return page(options.inspectTopics ? [{ ...scope, ...stamp, id: "t1", topic_key: "tr", title: "延迟调查", status: "open" }] : []);
     if (path.endsWith("/threads/t1/state")) return response([{ ...scope, kind: "constraint", revision: 1, content: "只看工作日" }]);
     if (path.endsWith("/policy")) return response({ ...scope, tier: "chat_only", revision: 0, id: "default-policy" });
+    if (path === `${c("p1")}/artifacts`) return page([]);
+    if (path === `${c("p1")}/artifact-read-grants`) return page(artifactGrants);
     if (path.endsWith("/messages")) {
       const after = Number(url.searchParams.get("after_sequence") ?? 0);
       if (path === `${c("p1")}/messages`) return page(feed.filter(item => item.sequence > after));
@@ -144,7 +147,7 @@ function setup() {
     throw Error(`Unexpected GET ${path}`);
   });
   vi.stubGlobal("fetch", fetcher);
-  return { writes, reads, feed, items, options };
+  return { writes, reads, feed, items, options, artifactGrants };
 }
 
 async function openChannel(project = "支付", channel = "告警") {
@@ -437,6 +440,42 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   expect(decisionReads()).toHaveLength(count + 1);
   expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("1");
   expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
+});
+
+it("其他窗口授予或撤回成果读取权限时刷新已打开的成果面板", async () => {
+  const { artifactGrants, writes } = setup();
+  render(<App />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "成果" }));
+  const panel = within(screen.getByRole("complementary", { name: "频道详情" }));
+  fireEvent.click(panel.getByText("本频道的成果读取授权"));
+  await panel.findByText("此页没有显式读取授权。");
+  const grant: ArtifactReadGrant = {
+    ...scope, ...stamp, id: "read-grant", thread_id: "t1", recipient_member_id: author.id,
+    source_project_id: "p2", source_channel_id: "c2", artifact_id: "report", version_id: "v1", status: "active",
+  };
+  const source = FakeSource.instances[0];
+  const sendGrant = (id: string, channel_id: string) => act(async () => {
+    source.send("grant", id, { ...scope, channel_id, thread_id: grant.thread_id, entity_id: grant.id });
+    await vi.runOnlyPendingTimersAsync();
+  });
+
+  vi.useFakeTimers();
+  try {
+    artifactGrants.push(grant);
+    await sendGrant("other-channel-grant", "c2");
+    expect(panel.getByText("此页没有显式读取授权。")).toBeVisible();
+    await sendGrant("grant-created", scope.channel_id);
+    const row = within(panel.getByText(grant.version_id).closest("article")!);
+    expect(row.getByText("有效")).toBeVisible();
+    expect(row.getByRole("button", { name: "撤回读取授权" })).toBeVisible();
+
+    artifactGrants[0] = { ...grant, status: "revoked", revoked_at: now };
+    await sendGrant("grant-revoked", scope.channel_id);
+    expect(row.getByText("已撤回")).toBeVisible();
+    expect(row.queryByRole("button", { name: "撤回读取授权" })).toBeNull();
+  } finally { vi.useRealTimers(); }
+  expect(writes).toHaveLength(0);
 });
 
 it("聊天请求可打开同一话题的授权预览并保留后续草稿", async () => {

@@ -14,6 +14,7 @@ type ViewProps = { context: PanelContext; write: Write };
 const install = { missing: "未找到", installed: "已安装", incompatible: "不兼容" };
 const account = { unknown: "未知", logged_in: "已登录", logged_out: "未登录", not_required: "无需登录" };
 const connectivity = { unchecked: "未检测", available: "可用", unavailable: "不可用", limited: "受限" };
+const modelOutcomes = { model_response: "模型已响应", model_network_failure: "模型网络异常", model_rate_limited: "模型请求被限流" };
 const capabilities = [
   ["resume", "继续会话"], ["append_input", "追加输入"], ["mcp", "MCP"],
   ["compact", "压缩"], ["usage", "用量"], ["sandbox", "沙箱"],
@@ -23,13 +24,15 @@ export function Providers({ context, write }: ViewProps) {
   const statuses = useRead<ProviderStatus[]>(context, "/api/v1/providers");
   const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
   const byID = new Map(statuses.data?.map(status => [status.id, status]));
-  const groups: ProviderInstallations[] = installations.data ?? statuses.data?.map(({ id, name }) => ({ id, name, candidates: [] })) ?? [];
+  const candidateGroups = installations.data?.length ? installations.data : undefined;
+  const groups: ProviderInstallations[] | undefined = candidateGroups ?? statuses.data?.map(({ id, name }) => ({ id, name, candidates: [] }));
   return <>
     <div className="ops-actions"><button type="button" disabled={write.busy} onClick={() =>
       void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机运行器。")}>重新检测</button></div>
-    <Data data={installations.data ?? statuses.data} error={installations.error ?? statuses.error}>
-      {groups.length ? groups.map(group => {
+    <Data data={groups} error={installations.error ?? statuses.error}>
+      {groups?.length ? groups.map(group => {
         const status = byID.get(group.id);
+        const observed = status?.connectivity_evidence;
         return <article key={group.id}>
           <h3>{group.name}</h3>
           {group.discovery_only ? <>
@@ -40,11 +43,12 @@ export function Providers({ context, write }: ViewProps) {
           </> : <>
             {status ? <Facts rows={[
               ["安装", install[status.install]], ["账户", account[status.account]], ["连通性", connectivity[status.connectivity]],
+              ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
               ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
               ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
-              ["检测证据", status.evidence], ["检测时间", status.checked_at],
+              ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
             ]} /> : <p>等待运行器检测结果。</p>}
-            {installations.data && <ProviderSelector key={JSON.stringify(group.choice)} group={group} write={write} />}
+            {candidateGroups && <ProviderSelector key={JSON.stringify(group.choice)} group={group} write={write} />}
           </>}
         </article>;
       }) : <p>没有运行器检测记录。</p>}

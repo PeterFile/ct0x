@@ -55,6 +55,7 @@ it.each([
   await pick(form, "上游任务", upstream.title);
   const submit = form.getByRole("button", { name: "创建任务" });
   expect(submit).toBeDisabled();
+  fireEvent.submit(submit.closest("form")!);
   fireEvent.click(await form.findByRole("button", { name: "下一页" }));
   await pick(form, "上游成果版本", /原始提交.*成果版本 v1/);
   expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);

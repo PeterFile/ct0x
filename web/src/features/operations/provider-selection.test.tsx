@@ -1,8 +1,52 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import type { ProviderBinary, ProviderInstallations } from "../../api/types";
+import type { ProviderBinary, ProviderInstallations, ProviderStatus } from "../../api/types";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
+
+const codex: ProviderStatus = {
+  id: "codex", name: "Codex", install: "installed", account: "logged_in", connectivity: "unchecked",
+  path: "/local/codex", version: "0.173.0", transport: "app-server", trust: "trusted_local",
+  capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
+  evidence: "Codex 本地 App Server 已握手，模型服务未探测", checked_at: "2026-12-02T00:00:00Z",
+};
+
+it("安装候选接口成功返回空列表时仍显示 Registry 的运行器状态", async () => {
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/v1/providers") return [codex];
+    if (path === "/api/v1/providers/candidates") return [];
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
+  expect(card.getByText("已安装")).toBeVisible();
+  expect(card.getByText("已登录")).toBeVisible();
+  expect(card.getByText("未检测")).toBeVisible();
+  expect(card.queryByText("模型连通性事件")).toBeNull();
+  expect(card.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByText("没有运行器检测记录。")).toBeNull();
+});
+
+it.each([
+  { outcome: "model_response", connectivity: "available", state: "可用", event: "模型已响应" },
+  { outcome: "model_network_failure", connectivity: "unavailable", state: "不可用", event: "模型网络异常" },
+  { outcome: "model_rate_limited", connectivity: "limited", state: "受限", event: "模型请求被限流" },
+] as const)("分别展示本地探测和模型运行观测 $outcome", async ({ outcome, connectivity, state, event }) => {
+  const observed_at = "2026-12-02T00:05:30Z";
+  const status: ProviderStatus = { ...codex, connectivity, connectivity_evidence: { outcome, observed_at } };
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/v1/providers") return [status];
+    if (path === "/api/v1/providers/candidates") return [{ id: codex.id, name: codex.name, candidates: [] }];
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
+  expect(await card.findByText(state)).toBeVisible();
+  expect(card.getByText("模型连通性事件").nextElementSibling).toHaveTextContent(event);
+  expect(card.getByText("模型观测时间").nextElementSibling).toHaveTextContent(observed_at);
+  expect(card.getByText("本地检测证据").nextElementSibling).toHaveTextContent(codex.evidence!);
+  expect(card.getByText("本地检测时间").nextElementSibling).toHaveTextContent(codex.checked_at);
+});
 
 it("显示本机运行器的可选版本和路径，并将第三方运行器标记为仅发现", async () => {
   const active = { path: "/local/codex/0.173.0/codex", version: "0.173.0" };

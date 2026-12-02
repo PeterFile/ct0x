@@ -70,19 +70,22 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
   const scope = context.scope as Scope;
   const [selection, setSelection] = useState<ChannelSelection>();
   const [upstream, setUpstream] = useState<Task>();
+  const [pinVersion, setPinVersion] = useState(false);
   const [versionKey, setVersionKey] = useState("");
   const source = selectedChannelScope(scope, selection);
   const sourcePath = source ? channelPath(source) + "/tasks" : "";
   const sourceTasks = usePage<Task>(context, selection ? sourcePath : "");
   const upstreamTasks = selection ? sourceTasks.data?.items ?? [] : tasks;
   const upstreamOptions = upstream && !upstreamTasks.some(task => task.id === upstream.id) ? [upstream, ...upstreamTasks] : upstreamTasks;
-  const submissions = usePage<Submission>(context, sourcePath && upstream ? sourcePath + "/" + id(upstream.id) + "/submissions" : "");
+  const needsPin = !!selection || pinVersion;
+  const submissions = usePage<Submission>(context, needsPin && sourcePath && upstream ? sourcePath + "/" + id(upstream.id) + "/submissions" : "");
   const versions = submissionVersions(submissions.data?.items);
   const version = versions.find(option => option.key === versionKey);
-  const needsPin = !!(selection || upstream);
+  const canSubmit = !!source && (!needsPin || !!version);
 
   function selectUpstream(task?: Task) {
     setUpstream(task);
+    setPinVersion(false);
     setVersionKey("");
   }
 
@@ -91,17 +94,17 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
     onChange={next => selectUpstream(upstreamOptions.find(task => task.id === next))} />;
 
   return <Form onSubmit={async data => {
-    if (!source || (needsPin && (!upstream || !version))) return;
+    if (!canSubmit) return;
     const body: TaskInput = {
       title: value(data, "title"), description: optional(data, "description"), acceptance: value(data, "acceptance"),
       kind: value(data, "kind") === "coding" ? "coding" : "general",
       assignee_member_id: optional(data, "assignee_member_id"), thread_id: scope.thread_id,
       verification_required: data.has("verification"), workspace_write: data.has("workspace_write"),
-      dependencies: upstream && version ? [{
+      dependencies: upstream ? [{
         ...sourceChannelFields(source, scope),
         dependency_task_id: upstream.id,
         ready_when: value(data, "dependency_condition") as DependencyInput["ready_when"],
-        pin: version.pin,
+        ...(version && { pin: version.pin }),
       }] : undefined,
     };
     const result = await write.send<Task>(path, "POST", body, "任务已登记。");
@@ -119,15 +122,23 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
       selectUpstream();
     }} />
     {selection ? source && <Data {...sourceTasks}>{upstreamSelect}{sourceTasks.controls}</Data> : upstreamSelect}
-    {upstream && <Data {...submissions}>
-      {versions.length ? <Select name="dependency_version" label="上游成果版本" selected={version?.key ?? ""} onChange={setVersionKey}
-        options={versions.map(version => [version.key, version.label])} placeholder="选择要钉选的版本" required /> :
-        <p>此页没有可钉选的提交成果。</p>}
-      {submissions.controls}
+    {upstream && <>
       <Select name="dependency_condition" label="依赖就绪条件" options={dependencyConditions} initial="accepted" />
-    </Data>}
+      {!selection && <label className="ops-check">
+        <input type="checkbox" checked={pinVersion} onChange={event => {
+          setPinVersion(event.currentTarget.checked);
+          setVersionKey("");
+        }} />钉选上游成果版本
+      </label>}
+      {needsPin && <Data {...submissions}>
+        {versions.length ? <Select name="dependency_version" label="上游成果版本" selected={version?.key ?? ""} onChange={setVersionKey}
+          options={versions.map(version => [version.key, version.label])} placeholder="选择要钉选的版本" required /> :
+          <p>此页没有可钉选的提交成果。</p>}
+        {submissions.controls}
+      </Data>}
+    </>}
     {selection && version && <p>开工前，请给负责成员授权读取所选成果版本。</p>}
-    <Submit busy={write.busy || (needsPin && !version)} label="创建任务" />
+    <Submit busy={write.busy || !canSubmit} label="创建任务" />
   </Form>;
 }
 
