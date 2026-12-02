@@ -176,6 +176,7 @@ func otherListenAddress(t *testing.T) string {
 }
 
 func TestInstanceOwnershipAcrossProcesses(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	dir := t.TempDir()
 	path := filepath.Join(dir, instanceLockName)
 	contents := []byte("999999\nstale ownership text is not a lock\n")
