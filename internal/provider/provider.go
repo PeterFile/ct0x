@@ -1,105 +1,234 @@
-// Package provider discovers local CLIs without reading their credentials.
 package provider
 
 import (
-	"crypto/sha256"
-	"fmt"
+	"context"
+	"errors"
+	"net"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
 	"time"
+
+	"agentworkspace/internal/domain"
 )
-
-type Installation string
-type Account string
-type Connectivity string
-type ProbeType string
-
-const (
-	Pi                           = "pi"
-	Codex                        = "codex"
-	Installed       Installation = "installed"
-	AccountUnknown  Account      = "unknown"
-	Authenticated   Account      = "authenticated"
-	Unauthenticated Account      = "unauthenticated"
-	Unchecked       Connectivity = "unchecked"
-	DiscoveryProbe  ProbeType    = "discovery"
-	VersionProbe    ProbeType    = "version"
-	AccountProbe    ProbeType    = "account"
-	ProtocolProbe   ProbeType    = "protocol"
-)
-
-type Capabilities struct {
-	OneShot bool `json:"one_shot"`
-	Resume  bool `json:"resume"`
-	Tools   bool `json:"tools"`
-}
-
-type Evidence struct {
-	At     time.Time `json:"at"`
-	Type   ProbeType `json:"type"`
-	Reason string    `json:"reason"`
-}
 
 type Provider struct {
-	ID           string       `json:"id"`
-	Name         string       `json:"name"`
-	Path         string       `json:"path"`
-	Version      string       `json:"version"`
-	Installation Installation `json:"installation"`
-	Account      Account      `json:"account"`
-	Connectivity Connectivity `json:"connectivity"`
-	Capabilities Capabilities `json:"capabilities"`
-	Evidence     []Evidence   `json:"evidence"`
+	piPath, codexPath, runtimeDir string
 }
 
-type Location struct{ Name, Path string }
-type Search struct {
-	Explicit             []Location
-	PathDirs, CommonDirs []string
+var _ domain.Provider = (*Provider)(nil)
+
+func New(piPath, codexPath, runtimeDir string) *Provider {
+	return &Provider{piPath, codexPath, runtimeDir}
 }
 
-// Discover checks only supplied paths, in explicit/PATH/common priority order.
-// The first alias wins; IDs use canonical paths, and deduplication is per provider.
-func Discover(search Search) []Provider {
-	locations := append([]Location{}, search.Explicit...)
-	for _, dirs := range [][]string{search.PathDirs, search.CommonDirs} {
-		for _, dir := range dirs {
-			if dir != "" {
-				locations = append(locations, Location{Pi, filepath.Join(dir, Pi)}, Location{Codex, filepath.Join(dir, Codex)})
-			}
+var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+func (p *Provider) executable(id string) (string, error) {
+	var path string
+	switch id {
+	case "pi":
+		path = p.piPath
+	case "codex":
+		path = p.codexPath
+	default:
+		return "", domain.Invalid
+	}
+	if path == "" {
+		path = id
+	}
+	path, err := exec.LookPath(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(path)
+}
+
+func (p *Provider) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
+	if req.Prompt == "" || req.SessionID == "" {
+		return r, domain.Invalid
+	}
+	return p.execute(ctx, req, event, false)
+}
+
+func (p *Provider) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
+	out := domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID}
+	if req.NativeSessionID == "" {
+		return out, domain.Invalid
+	}
+	receipt, err := p.execute(ctx, req, nil, true)
+	out.Reason = receipt.Reason
+	switch receipt.State {
+	case domain.RunSucceeded:
+		out.State = domain.CompactionCompleted
+	case domain.RunUnknown:
+		out.State = domain.CompactionRequested
+	}
+	return out, err
+}
+
+func mcpLoopback(host string) bool {
+	ip := net.ParseIP(host)
+	return ip.IsLoopback() && (strings.HasPrefix(host, "127.") || host == "::1")
+}
+
+func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+	r.State = domain.RunNotStarted
+	if req.NativeSessionID != "" && !nativeID.MatchString(req.NativeSessionID) {
+		return r, domain.Invalid
+	}
+	if !filepath.IsAbs(req.CWD) || !filepath.IsAbs(p.runtimeDir) {
+		return r, domain.Invalid
+	}
+	if req.MCPURL != "" || req.MCPToken != "" {
+		endpoint, e := url.Parse(req.MCPURL)
+		if e != nil || endpoint.Scheme != "http" || endpoint.User != nil || endpoint.Fragment != "" ||
+			endpoint.RawQuery != "" || endpoint.Path != "/api/v1/member-tools/mcp" ||
+			!mcpLoopback(endpoint.Hostname()) || req.MCPToken == "" || strings.ContainsAny(req.MCPToken, "\r\n\x00") {
+			return r, domain.Invalid
 		}
 	}
-	providers := []Provider{}
-	seen := map[string][]os.FileInfo{}
-next:
-	for _, location := range locations {
-		if (location.Name != Pi && location.Name != Codex) || location.Path == "" {
-			continue
-		}
-		path, err := filepath.Abs(location.Path)
-		if err != nil {
-			continue
-		}
-		real, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			continue
-		}
-		info, err := os.Stat(real)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-			continue
-		}
-		for _, previous := range seen[location.Name] {
-			if os.SameFile(info, previous) {
-				continue next
-			}
-		}
-		seen[location.Name] = append(seen[location.Name], info)
-		providers = append(providers, Provider{
-			ID:   fmt.Sprintf("%s_%x", location.Name, sha256.Sum256([]byte(real))),
-			Name: location.Name, Path: path, Installation: Installed,
-			Account: AccountUnknown, Connectivity: Unchecked,
-			Evidence: []Evidence{{time.Now().UTC(), DiscoveryProbe, "已找到可执行文件"}},
-		})
+	path, e := p.executable(req.ProviderID)
+	if e != nil {
+		return r, domain.Problem{Code: domain.Unavailable, Message: "找不到提供方程序"}
 	}
-	return providers
+	if e := os.MkdirAll(p.runtimeDir, 0700); e != nil {
+		return r, domain.Problem{Code: domain.Internal, Message: "无法创建执行目录"}
+	}
+	dir, e := os.MkdirTemp(p.runtimeDir, req.ProviderID+"-")
+	if e != nil {
+		return r, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	if ctx.Err() != nil {
+		return r, ctx.Err()
+	}
+	var cmd *exec.Cmd
+	if req.ProviderID == "pi" {
+		var cleanup func()
+		cmd, cleanup, e = p.piCommand(path, dir, req, false)
+		if cleanup != nil {
+			defer cleanup()
+		}
+	} else {
+		cmd, e = codexCommand(path, dir, req)
+	}
+	if e != nil {
+		return r, e
+	}
+	cmd.Dir = req.CWD
+	wire, e := startWire(ctx, cmd)
+	if e != nil {
+		if wire != nil {
+			r.State = domain.RunUnknown
+		}
+		return r, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
+	}
+	r.Process = wire.identity
+	defer func() {
+		if !wire.close() {
+			r.State = domain.RunUnknown
+			r.FinishedAt = nil
+			r.Reason = "提供方进程组退出未获证实，需对账"
+		}
+		if r.State != domain.RunUnknown && r.State != domain.RunNotStarted {
+			now := time.Now().UTC()
+			r.FinishedAt = &now
+		}
+	}()
+	if event != nil {
+		if e := event(domain.ProviderEvent{Process: &wire.identity}); e != nil {
+			return r, e
+		}
+	}
+	if req.ProviderID == "pi" {
+		err = runPi(wire, req, &r, event, compact)
+	} else {
+		err = runCodex(wire, req, &r, event, compact)
+	}
+	if err != nil && r.State == domain.RunUnknown {
+		r.Reason = "提供方未返回可核验的终态，需对账"
+	}
+	return r, err
+}
+
+func acknowledge(r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error) error {
+	now := time.Now().UTC()
+	r.AcceptedAt = &now
+	if event != nil {
+		return event(domain.ProviderEvent{AcceptedAt: &now, NativeSessionID: r.NativeSessionID})
+	}
+	return nil
+}
+
+func identify(pid int) (domain.ProcessIdentity, error) {
+	boot, err := bootIdentity()
+	if err != nil {
+		return domain.ProcessIdentity{}, err
+	}
+	pgid, err := syscall.Getpgid(pid)
+	if err != nil {
+		return domain.ProcessIdentity{}, err
+	}
+	start, err := processStart(pid)
+	return domain.ProcessIdentity{PID: pid, PGID: pgid, BootID: boot, StartedAt: start}, err
+}
+
+func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if want.PID <= 1 || want.PID != want.PGID || want.BootID == "" || want.StartedAt == "" {
+		return domain.ProcessMismatch, nil
+	}
+	boot, err := bootIdentity()
+	if err != nil {
+		return "", err
+	}
+	if boot != want.BootID {
+		return domain.ProcessMismatch, nil
+	}
+	live, err := identify(want.PID)
+	switch {
+	case err == nil && live == want:
+		return domain.ProcessMatching, nil
+	case err == nil:
+		return domain.ProcessMismatch, nil
+	case errors.Is(err, syscall.ESRCH), errors.Is(err, os.ErrNotExist):
+		switch err := syscall.Kill(-want.PGID, 0); {
+		case errors.Is(err, syscall.ESRCH):
+			return domain.ProcessAbsent, nil
+		case err == nil, errors.Is(err, syscall.EPERM):
+			return domain.ProcessMismatch, nil
+		default:
+			return "", err
+		}
+	default:
+		return "", err
+	}
+}
+
+func (p *Provider) Cancel(ctx context.Context, id domain.ProcessIdentity) error {
+	state, err := p.Inspect(ctx, id)
+	if err != nil {
+		return err
+	}
+	switch state {
+	case domain.ProcessAbsent:
+		return nil
+	case domain.ProcessMatching:
+		err := signalIdentity(id)
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return err
+	default:
+		return domain.PreconditionFailed
+	}
 }
