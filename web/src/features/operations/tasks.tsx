@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type {
-  Attempt, AttemptInput, Dependency, DependencyPin, Review, ReviewInput, Scope, Submission, SubmissionInput,
+  Attempt, AttemptInput, Dependency, DependencyInput, DependencyPin, Review, ReviewInput, Scope, Submission, SubmissionInput,
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, Verification, VerificationInput, WorkInput,
 } from "../../api/types";
 import {
@@ -26,6 +26,7 @@ const taskStates: Record<TaskStatus, string> = {
   open: "进行中", handover_pending: "待交接", submitted: "已提交", accepted: "已接纳", cancelled: "已取消",
 };
 const outcomes = [["pending", "待验证"], ["passed", "通过"], ["failed", "失败"], ["inconclusive", "结论不明"]] as const;
+const dependencyConditions = [["submitted", "已提交"], ["verified", "已验证"], ["accepted", "已接纳"]] as const;
 
 type ViewProps = { context: PanelContext; write: Write };
 type TaskProps = ViewProps & { path: string; task: TaskDetails };
@@ -48,27 +49,59 @@ export function Tasks({ context, write }: ViewProps) {
     <section aria-label={selected ? "任务详情" : "新建任务"}>
       {selected && taskPath ? <Data {...detail}>
         {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
-      </Data> : <Form onSubmit={async data => {
-        const body: TaskInput = {
-          title: value(data, "title"), description: optional(data, "description"), acceptance: value(data, "acceptance"),
-          kind: value(data, "kind") === "coding" ? "coding" : "general",
-          assignee_member_id: optional(data, "assignee_member_id"), thread_id: context.scope?.thread_id,
-          verification_required: data.has("verification"), workspace_write: data.has("workspace_write"),
-        };
-        const result = await write.send<Task>(path, "POST", body, "任务已登记。");
-        if (result) setSelected(result.id);
-      }}>
-        <Field name="title" label="任务目标" required />
-        <Field name="description" label="说明与约束" multiline />
-        <Field name="acceptance" label="验收条件" multiline required />
-        <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} />
-        <Select name="assignee_member_id" label="负责成员" options={memberOptions(context.members)} placeholder="未指定" />
-        <Check name="verification" label="要求独立验证" />
-        <Check name="workspace_write" label="请求工作区写入" />
-        <Submit busy={write.busy} label="创建任务" />
-      </Form>}
+      </Data> : <CreateTaskForm context={context} write={write} path={path} tasks={page.data?.items ?? []} onCreated={setSelected} />}
     </section>
   </div>;
+}
+
+function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & {
+  path: string; tasks: Task[]; onCreated: (id: string) => void;
+}) {
+  const [upstream, setUpstream] = useState<Task>();
+  const upstreamOptions = upstream && !tasks.some(task => task.id === upstream.id) ? [upstream, ...tasks] : tasks;
+  const submissions = usePage<Submission>(context, upstream ? path + "/" + id(upstream.id) + "/submissions" : "");
+  const versions = submissions.data?.items.flatMap(submission => (submission.artifacts ?? []).map(ref => ({
+    key: JSON.stringify([submission.id, ref.version_id]),
+    label: `${submission.summary} · 任务版本 ${submission.task_revision} · 成果版本 ${ref.version_id}`,
+    pin: { ...ref, submission_id: submission.id, task_revision: submission.task_revision },
+  }))) ?? [];
+  return <Form onSubmit={async data => {
+    const version = versions.find(option => option.key === value(data, "dependency_version"));
+    if (upstream && !version) return;
+    const body: TaskInput = {
+      title: value(data, "title"), description: optional(data, "description"), acceptance: value(data, "acceptance"),
+      kind: value(data, "kind") === "coding" ? "coding" : "general",
+      assignee_member_id: optional(data, "assignee_member_id"), thread_id: context.scope?.thread_id,
+      verification_required: data.has("verification"), workspace_write: data.has("workspace_write"),
+      dependencies: upstream && version ? [{
+        dependency_task_id: upstream.id,
+        ready_when: value(data, "dependency_condition") as DependencyInput["ready_when"],
+        pin: version.pin,
+      }] : undefined,
+    };
+    const result = await write.send<Task>(path, "POST", body, "任务已登记。");
+    if (result) onCreated(result.id);
+  }}>
+    <Field name="title" label="任务目标" required />
+    <Field name="description" label="说明与约束" multiline />
+    <Field name="acceptance" label="验收条件" multiline required />
+    <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} />
+    <Select name="assignee_member_id" label="负责成员" options={memberOptions(context.members)} placeholder="未指定" />
+    <Check name="verification" label="要求独立验证" />
+    <Check name="workspace_write" label="请求工作区写入" />
+    <label>上游任务<select value={upstream?.id ?? ""} onChange={event => setUpstream(upstreamOptions.find(task => task.id === event.target.value))}>
+      <option value="">无依赖</option>
+      {upstreamOptions.map(task => <option key={task.id} value={task.id}>{task.title}</option>)}
+    </select></label>
+    {upstream && <Data {...submissions}>
+      {versions.length ? <Select key={upstream.id} name="dependency_version" label="上游成果版本"
+        options={versions.map(version => [version.key, version.label])} placeholder="选择要钉选的版本" required /> :
+        <p>此页没有可钉选的提交成果。</p>}
+      {submissions.controls}
+      <Select name="dependency_condition" label="依赖就绪条件" options={dependencyConditions} initial="accepted" />
+    </Data>}
+    <Submit busy={write.busy || (!!upstream && versions.length === 0)} label="创建任务" />
+  </Form>;
 }
 
 function TaskDetailsView(props: TaskProps) {
@@ -79,7 +112,7 @@ function TaskDetailsView(props: TaskProps) {
     <h3>{task.title}</h3>
     <Facts rows={[
       ["任务状态", taskStates[task.status]], ["任务版本", task.revision], ["任务 ID", task.id],
-      ["说明", task.description], ["验收条件", task.acceptance],
+      ["说明", task.description], ["验收条件", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],
       ["负责成员", context.members.find(member => member.id === task.assignee_member_id)?.name ?? task.assignee_member_id],
       ["话题 ID", task.thread_id], ["当前执行", task.active_attempt_id], ["当前提交", task.current_submission_id],
       ["授权状态", task.mandate && mandateStates[task.mandate.status]], ["授权代次", task.mandate?.authority_generation],
@@ -199,6 +232,7 @@ function Results({ context, write, path, task }: TaskProps) {
   const checks = usePage<Verification>(context, path + "/verifications");
   const reviews = usePage<Review>(context, path + "/reviews");
   const current = task.current_submission_id;
+  const currentSubmission = submissions.data?.items.find(submission => submission.id === current);
   const terminal = task.status === "accepted" || task.status === "cancelled";
   return <details><summary>提交、验证与验收</summary><section>
     <h4>提交记录</h4>
@@ -231,16 +265,18 @@ function Results({ context, write, path, task }: TaskProps) {
       ]} /></article>) : <p>尚无验证记录。</p>}
       {checks.controls}
     </Data>
-    {current && !terminal && <Form onSubmit={data => {
+    {current && !terminal && (task.verification_required && currentSubmission?.submitted_by === "user" ?
+      <p>此结果由你提交。请拒收后由负责成员重新提交，再记录独立验证。</p> : <Form onSubmit={data => {
       const body: VerificationInput = { submission_id: current, kind: value(data, "kind"),
         outcome: value(data, "outcome") as VerificationInput["outcome"], evidence: optional(data, "evidence") };
       return write.send(path + "/verifications", "POST", body, "独立验证已记录。");
     }}>
       <Field name="kind" label="验证方式" required />
       <Select name="outcome" label="验证结论" options={outcomes} />
+      {task.verification_required && <p>记录验证结论时，请填写当前提交版本的证据。</p>}
       <Field name="evidence" label="验证证据" multiline />
       <Submit busy={write.busy} label="记录独立验证" />
-    </Form>}
+    </Form>)}
     <h4>人工验收</h4>
     <Data {...reviews}>
       {reviews.data?.items.length ? reviews.data.items.map(review => <article key={review.id}><Facts rows={[
@@ -274,7 +310,7 @@ function ReviewForm({ submission, path, write }: { submission: string; path: str
 function Pin({ pin, task, path, write }: TaskProps & { pin: Dependency }) {
   return <article>
     <Facts rows={[
-      ["依赖任务", pin.dependency_task_id], ["就绪条件", { submitted: "已提交", verified: "已验证", accepted: "已接纳" }[pin.ready_when]],
+      ["依赖任务", pin.dependency_task_id], ["就绪条件", dependencyConditions.find(([key]) => key === pin.ready_when)?.[1]],
       ["固定成果", pin.pin?.artifact_id], ["固定版本", pin.pin?.version_id], ["来源提交", pin.pin?.submission_id],
       ["来源任务版本", pin.pin?.task_revision], ["改绑前版本", pin.rebound_from_version_id], ["改绑时间", pin.rebound_at],
     ]} />

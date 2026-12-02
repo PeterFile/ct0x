@@ -320,20 +320,13 @@ func pinnedSubmissionReady(tx domain.Reader, ch domain.Scope, dep domain.Depende
 			q.Before = p.NextCursor
 		}
 	case domain.DependencyVerified:
-		for {
-			p, err := tx.Verifications(ch, sub.TaskID, q)
-			if err != nil {
-				return err
-			}
-			for _, v := range p.Items {
-				if v.SubmissionID == sub.ID && v.Outcome == domain.VerificationPassed {
-					return nil
-				}
-			}
-			if p.NextCursor == "" {
-				break
-			}
-			q.Before = p.NextCursor
+		upstream, err := tx.Task(ch, sub.TaskID)
+		if err != nil {
+			return err
+		}
+		passed, err := hasPassingVerification(tx, ch, sub, upstream.VerificationRequired)
+		if err != nil || passed {
+			return err
 		}
 	}
 	return domain.Conflict

@@ -71,9 +71,47 @@ func (s *Service) Verify(ctx context.Context, scope domain.Scope, id domain.ID, 
 			return domain.Verification{}, domain.NotFound
 		}
 		out := domain.Verification{ID: newID(), VerificationInput: in, TaskID: id, VerifierID: domain.LocalUser, CreatedAt: now()}
+		task, err := tx.Task(scope, id)
+		if err != nil {
+			return domain.Verification{}, err
+		}
+		if task.VerificationRequired {
+			if err := checkIndependentVerification(sub, out); err != nil {
+				return domain.Verification{}, err
+			}
+		}
 		emit(events, domain.EventTask, scope, id)
 		return out, tx.InsertVerification(scope, out)
 	})
+}
+
+func checkIndependentVerification(sub domain.Submission, check domain.Verification) error {
+	if check.VerifierID == sub.SubmittedBy {
+		return domain.Problem{Code: domain.Forbidden, Message: "独立验证需要由提交者之外的人完成"}
+	}
+	if check.Outcome != domain.VerificationPending && strings.TrimSpace(check.Evidence) == "" {
+		return domain.Problem{Code: domain.Invalid, Message: "请填写对应提交版本的验证证据"}
+	}
+	return nil
+}
+
+func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Submission, independent bool) (bool, error) {
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := tx.Verifications(scope, sub.TaskID, q)
+		if err != nil {
+			return false, err
+		}
+		for _, check := range page.Items {
+			if check.SubmissionID == sub.ID && check.Outcome == domain.VerificationPassed &&
+				(!independent || checkIndependentVerification(sub, check) == nil) {
+				return true, nil
+			}
+		}
+		if page.NextCursor == "" {
+			return false, nil
+		}
+		q.Before = page.NextCursor
+	}
 }
 
 func (s *Service) Review(ctx context.Context, scope domain.Scope, id domain.ID, in domain.ReviewInput, m domain.Mutation) (domain.Review, error) {
@@ -121,26 +159,12 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		return out, err
 	}
 	if in.Outcome == domain.ReviewAccepted && t.VerificationRequired {
-		page := domain.PageQuery{Limit: 100}
-		passed := false
-		for {
-			results, err := tx.Verifications(scope, id, page)
-			if err != nil {
-				return out, err
-			}
-			for _, v := range results.Items {
-				if v.SubmissionID == sub.ID && v.Outcome == domain.VerificationPassed {
-					passed = true
-					break
-				}
-			}
-			if passed || results.NextCursor == "" {
-				break
-			}
-			page.Before = results.NextCursor
+		passed, err := hasPassingVerification(tx, scope, sub, true)
+		if err != nil {
+			return out, err
 		}
 		if !passed {
-			return out, domain.Conflict
+			return out, domain.Problem{Code: domain.Conflict, Message: "请先完成当前提交版本的独立验证"}
 		}
 	}
 	if in.Repair && in.Outcome != domain.ReviewRejected {
