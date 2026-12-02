@@ -23,13 +23,13 @@ SQLite 运行在 `WAL` 模式，写连接池 `MaxOpenConns=1`（`_txlock=immedia
 `store.Open` 支持 `target_v1` 的 `r6`。`PRAGMA user_version` 为 `100`，`schema_meta` 中的 `schema_family` 为 `target_v1`，`schema_revision` 为 `r6`。
 
 - 空路径、不存在路径或零字节文件时，按 `target_v1` DDL 直接建库并写入 `schema_meta`，校验 `integrity_check` 与 `foreign_key_check` 后返回可用实例。
-- 已存在非空数据库时，先以只读连接检查版本与完整性。`user_version` 或任一元数据值不匹配时，以中文错误拒绝启动并原样保留文件。`user_version` 同为 `100` 的 `target_v1 r5` 也会被拒绝。
+- 已存在非空数据库时，先以只读连接检查版本与完整性。`user_version` 或任一元数据值不匹配时，以中文错误拒绝启动并原样保留文件。同为 `user_version=100` 的 `target_v1 r5` 和缺少 Provider 表的早期 r6 数据库也会被拒绝。
 
 `target_v1` 域模型由 6 组 `STRICT` 表（含 `schema_meta`、工作空间级 `agent_profiles` 与只追加 `audit_events`）、核心单表防篡改/防反撤权触发器和部分唯一守卫索引组成（具体列定义以 [target_v1.sql](../internal/store/target_v1.sql) 为准，并在阶段 0 一次性补齐全部底座字段）：
 
 | 域分组 | 目标表与关键底座扩展 |
 | --- | --- |
-| 元数据、模板与顶层作用域 | `schema_meta`、`workspaces`、`provider_status_snapshots`、`agent_profiles`（工作空间级可复用预设模板）、`projects`、`channels`、`channel_members`、`channel_policies`（引用预设模板与开关） |
+| 元数据、模板与顶层作用域 | `schema_meta`、`workspaces`、`provider_binary_choices`（选择的路径与版本）、`provider_observations`（最近检测）、`provider_status_snapshots`（绑定路径、版本与传输的证据）、`agent_profiles`（工作空间级可复用预设模板）、`projects`、`channels`、`channel_members`、`channel_policies`（引用预设模板与开关） |
 | 显式资源与成果授权 | `workspace_grants`、`artifact_read_grants` |
 | 话题、消息、讨论、技能与执行 | `threads`、`thread_state_revisions`、`thread_corrections`、`messages`、`deliveries`、`wakeups`、`channel_dispatch_intents`、`channel_discussions`、`channel_discussion_events`、`sessions`（含压缩状态、覆盖锚点与平台后备摘要）、`skill_snapshots`、`turns`（`receipt_json` 保存结构化 `usage` 与 `cache_read_tokens`）、`turn_skill_bindings`、`run_explanations` |
 | 任务、授权、依赖与协作 | `tasks`、`task_thread_links`、`mandates`、`task_dependencies`、`task_lineage`、`assignments`、`attempts`（含可选 Coding Git worktree 路径、基提交与状态字段）、`task_work_inputs`、`task_constraint_impacts`、`task_work_delegations`、`task_work_reports`、`task_work_handbacks`、`submissions`、`verifications`、`reviews` |

@@ -39,6 +39,17 @@ CREATE TABLE schema_meta (
     value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE provider_binary_choices (
+    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
+    path TEXT NOT NULL CHECK(path <> ''),
+    version TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE provider_observations (
+    id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
+    observation_json TEXT NOT NULL CHECK(json_valid(observation_json) AND json_type(observation_json) = 'object')
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE provider_status_snapshots (
     id TEXT NOT NULL CHECK(id <> ''),
     path TEXT NOT NULL CHECK(path <> ''),

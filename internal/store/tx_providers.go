@@ -2,13 +2,9 @@ package store
 
 import (
 	"encoding/json"
-	"strings"
 
 	"agentworkspace/internal/domain"
 )
-
-const providerChoicePrefix = "provider.choice."
-const providerObservationPrefix = "provider.observation."
 
 func (r repository) ProviderSnapshot(key domain.ProviderSelection) (domain.ProviderStatus, error) {
 	return readOne(r, func(row scanner) (domain.ProviderStatus, error) {
@@ -34,46 +30,42 @@ func (r repository) ProviderObservation(id string) (domain.ProviderStatus, error
 		var status domain.ProviderStatus
 		err := row.Scan(jsonInto(&status))
 		return status, err
-	}, `SELECT value FROM schema_meta WHERE key=?`, providerObservationPrefix+id)
+	}, `SELECT observation_json FROM provider_observations WHERE id=?`, id)
 }
 
 func (r repository) SaveProviderObservation(status domain.ProviderStatus) error {
-	return r.saveProviderMeta(providerObservationPrefix+status.ID, status)
+	data, err := json.Marshal(status)
+	if err != nil {
+		return err
+	}
+	return r.exec(`INSERT INTO provider_observations(id, observation_json) VALUES(?,?)
+		ON CONFLICT(id) DO UPDATE SET observation_json=excluded.observation_json`, status.ID, string(data))
 }
 
 func (r repository) ProviderChoices() (map[string]domain.ProviderBinary, error) {
 	type entry struct {
-		key    string
+		id     string
 		binary domain.ProviderBinary
 	}
 	entries, err := readList(r, func(row scanner) (entry, error) {
 		var item entry
-		err := row.Scan(&item.key, jsonInto(&item.binary))
+		err := row.Scan(&item.id, &item.binary.Path, &item.binary.Version)
 		return item, err
-	}, `SELECT key, value FROM schema_meta WHERE key GLOB ?`, providerChoicePrefix+"*")
+	}, `SELECT id, path, version FROM provider_binary_choices`)
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]domain.ProviderBinary, len(entries))
 	for _, item := range entries {
-		out[strings.TrimPrefix(item.key, providerChoicePrefix)] = item.binary
+		out[item.id] = item.binary
 	}
 	return out, nil
 }
 
 func (r repository) SaveProviderChoice(id string, binary domain.ProviderBinary) error {
-	key := providerChoicePrefix + id
 	if binary.Path == "" {
-		return r.exec(`DELETE FROM schema_meta WHERE key=?`, key)
+		return r.exec(`DELETE FROM provider_binary_choices WHERE id=?`, id)
 	}
-	return r.saveProviderMeta(key, binary)
-}
-
-func (r repository) saveProviderMeta(key string, value any) error {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	return r.exec(`INSERT INTO schema_meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
-		key, string(data))
+	return r.exec(`INSERT INTO provider_binary_choices(id, path, version) VALUES(?,?,?)
+		ON CONFLICT(id) DO UPDATE SET path=excluded.path, version=excluded.version`, id, binary.Path, binary.Version)
 }

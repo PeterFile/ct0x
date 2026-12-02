@@ -176,7 +176,8 @@ func verifyExistingTargetDB(absPath string) error {
 		_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
 		_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
 	}
-	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily || rev != TargetSchemaRev {
+	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily || rev != TargetSchemaRev ||
+		!tableExists(probeDB, "provider_binary_choices") || !tableExists(probeDB, "provider_observations") {
 		closeErr := probeDB.Close()
 		if closeErr != nil {
 			return storeError("关闭探测连接失败", closeErr)
