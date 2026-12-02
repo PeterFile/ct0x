@@ -1,0 +1,305 @@
+package provider
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+const piRebindCommand = "aw-member-rebind"
+const piBindingAck = "member-binding.ack"
+
+type piRun struct {
+	wire            *wire
+	scope           nativeScope
+	identity        domain.ProcessIdentity
+	native          string
+	claim           [32]byte
+	dir, bindingDir string
+	cleanupHome     func()
+	idle            *time.Timer
+	expires         time.Time
+	cancelled       bool
+	retired         bool
+}
+
+func (p *Provider) executePi(ctx context.Context, path string, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+	r.State = domain.RunNotStarted
+	scope := nativeScope{path, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
+	claim := sha256.Sum256([]byte(req.ClaimToken))
+	reusable := !compact && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
+	id := req.SessionID
+
+	p.runMu.Lock()
+	if p.closed {
+		p.runMu.Unlock()
+		return r, domain.Unavailable
+	}
+	run := p.piRuns[id]
+	warm := false
+	if run != nil {
+		if !run.retired && (run.idle == nil || (req.ClaimToken != "" && run.claim == claim)) {
+			p.runMu.Unlock()
+			return r, domain.Conflict
+		}
+		warm = !run.retired && reusable && time.Now().Before(run.expires) && run.scope == scope && run.native == req.NativeSessionID
+		if warm {
+			run.idle.Stop()
+			run.idle = nil
+		} else {
+			if absent, _ := p.closePi(id, run); !absent {
+				p.runMu.Unlock()
+				return domain.ExecutionReceipt{State: domain.RunUnknown, Process: run.identity, Reason: "提供方进程组退出未获证实，需对账"}, protocolError
+			}
+			run = nil
+		}
+	}
+	if run == nil {
+		run = &piRun{scope: scope}
+		p.piRuns[id] = run
+	}
+	run.claim = claim
+	p.runMu.Unlock()
+
+	defer func() {
+		p.runMu.Lock()
+		defer p.runMu.Unlock()
+		keep := reusable && err == nil && r.State == domain.RunSucceeded && !run.cancelled && !p.closed
+		if keep && os.Remove(run.bindingPath()) == nil {
+			run.native = r.NativeSessionID
+			p.keepPi(id, run)
+		} else if _, clean := p.closePi(id, run); !clean {
+			r.State = domain.RunUnknown
+			r.Reason = "提供方进程组退出未获证实，需对账"
+		}
+		if r.State == domain.RunUnknown && r.Reason == "" {
+			r.Reason = "提供方未返回可核验的终态，需对账"
+		}
+		if r.State != domain.RunUnknown && r.State != domain.RunNotStarted {
+			now := time.Now().UTC()
+			r.FinishedAt = &now
+		}
+	}()
+
+	if warm {
+		identity := run.identity
+		r.Process = identity
+		if err = event(domain.ProviderEvent{Process: &identity}); err != nil {
+			return r, err
+		}
+		p.runMu.Lock()
+		cancelled := run.cancelled || p.closed
+		p.runMu.Unlock()
+		if cancelled || ctx.Err() != nil {
+			return r, domain.Unavailable
+		}
+
+		run.wire.ctx = ctx
+		uncertain, rebindErr := run.rebind(req.MCPToken)
+		if uncertain {
+			r.State = domain.RunUnknown
+			return r, rebindErr
+		}
+		if rebindErr != nil {
+			p.runMu.Lock()
+			if run.cancelled || p.closed || ctx.Err() != nil {
+				p.runMu.Unlock()
+				return r, rebindErr
+			}
+			if absent, _ := p.closePi(id, run); !absent {
+				p.runMu.Unlock()
+				r.State = domain.RunUnknown
+				return r, rebindErr
+			}
+			run = &piRun{scope: scope, claim: claim}
+			p.piRuns[id] = run
+			p.runMu.Unlock()
+			warm = false
+		}
+	}
+	if !warm {
+		uncertain, startErr := p.startPi(ctx, run, req, event, reusable)
+		if startErr != nil {
+			if uncertain {
+				r.State = domain.RunUnknown
+			}
+			return r, startErr
+		}
+		r.Process = run.identity
+	}
+	err = runPi(run.wire, req, &r, event, compact)
+	return r, err
+}
+
+func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, event func(domain.ProviderEvent) error, reusable bool) (bool, error) {
+	var err error
+	run.dir, err = os.MkdirTemp(p.runtimeDir, "pi-")
+	if err != nil {
+		return false, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
+	}
+	binding := ""
+	if reusable {
+		run.bindingDir, err = os.MkdirTemp(p.runtimeDir, "pi-binding-")
+		if err != nil {
+			return false, err
+		}
+		binding = run.bindingPath()
+		if err := run.writeBinding(req.MCPToken); err != nil {
+			return false, err
+		}
+	}
+	cmd, cleanup, err := p.piCommand(run.scope.path, run.dir, req, false, binding)
+	run.cleanupHome = cleanup
+	if err != nil {
+		return false, err
+	}
+	cmd.Dir = req.CWD
+	bind := event
+	if event != nil {
+		bind = func(e domain.ProviderEvent) error {
+			p.runMu.Lock()
+			run.identity = *e.Process
+			p.runMu.Unlock()
+			return event(e)
+		}
+	}
+	w, err := startWire(ctx, cmd, bind)
+	if err != nil {
+		return w != nil, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
+	}
+	p.runMu.Lock()
+	run.identity = w.identity
+	run.wire = w
+	p.runMu.Unlock()
+	return false, nil
+}
+
+func (r *piRun) bindingPath() string {
+	return filepath.Join(r.bindingDir, "member-binding")
+}
+
+func (r *piRun) writeBinding(token string) error {
+	tmp, err := os.CreateTemp(r.bindingDir, ".binding-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.WriteString(token)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), r.bindingPath())
+}
+
+func (r *piRun) rebind(token string) (bool, error) {
+	w := r.wire
+	ctx, cancel := context.WithTimeout(w.ctx, 6*time.Second)
+	defer cancel()
+	parent := w.ctx
+	w.ctx = ctx
+	defer func() { w.ctx = parent }()
+
+	data, err := piResponse(w, "get_commands", map[string]any{})
+	if err != nil {
+		return false, err
+	}
+	var catalog struct {
+		Commands []struct{ Name, Source string }
+	}
+	if json.Unmarshal(data, &catalog) != nil {
+		return false, protocolError
+	}
+	found := false
+	for _, command := range catalog.Commands {
+		if command.Name == piRebindCommand && command.Source == "extension" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return false, protocolError
+	}
+
+	ack := filepath.Join(r.dir, piBindingAck)
+	if err := os.Remove(ack); err != nil && !os.IsNotExist(err) {
+		return false, err
+	}
+	defer os.Remove(ack)
+	if err := r.writeBinding(token); err != nil {
+		return false, err
+	}
+	data, err = piResponse(w, "prompt", map[string]any{"message": "/" + piRebindCommand})
+	var response struct{ Disposition string }
+	if err != nil {
+		return !errors.Is(err, piRejected), err
+	}
+	if json.Unmarshal(data, &response) != nil || response.Disposition != "handled" {
+		return true, protocolError
+	}
+	confirmed, err := os.ReadFile(ack)
+	if err != nil || string(confirmed) != fmt.Sprintf("%x", r.claim) {
+		return false, protocolError
+	}
+	return false, nil
+}
+
+func (p *Provider) keepPi(id domain.ID, run *piRun) {
+	run.expires = time.Now().Add(nativeIdleTime)
+	run.idle = time.AfterFunc(nativeIdleTime, func() {
+		p.runMu.Lock()
+		defer p.runMu.Unlock()
+		if p.piRuns[id] == run && run.idle != nil && !time.Now().Before(run.expires) {
+			p.closePi(id, run)
+		}
+	})
+	var oldestID domain.ID
+	var oldest *piRun
+	idle := 0
+	for key, candidate := range p.piRuns {
+		if candidate.idle != nil {
+			idle++
+			if oldest == nil || candidate.expires.Before(oldest.expires) || (candidate.expires.Equal(oldest.expires) && key < oldestID) {
+				oldestID, oldest = key, candidate
+			}
+		}
+	}
+	if idle > nativeIdleLimit {
+		p.closePi(oldestID, oldest)
+	}
+}
+
+func (p *Provider) closePi(id domain.ID, run *piRun) (absent, clean bool) {
+	if run.idle != nil {
+		run.idle.Stop()
+		run.idle = nil
+	}
+	clean = true
+	if run.wire != nil {
+		clean = run.wire.close()
+		run.wire = nil
+	}
+	absent = run.identity.PGID == 0 || errors.Is(syscall.Kill(-run.identity.PGID, 0), syscall.ESRCH)
+	run.retired = true
+	if run.bindingDir != "" {
+		_ = os.RemoveAll(run.bindingDir)
+	}
+	if absent {
+		if run.cleanupHome != nil {
+			run.cleanupHome()
+		}
+		_ = os.RemoveAll(run.dir)
+		delete(p.piRuns, id)
+	}
+	return absent, clean && absent
+}

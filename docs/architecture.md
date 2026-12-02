@@ -1,116 +1,142 @@
-# Target architecture: Project and Channel collaboration
+# 目标架构契约：Project 与 Channel 协作平台
 
-> **Status & Dual-State Notice**: This document defines the **sole target engineering contract** for all subsequent development work under the converged 39-table `Workspace -> Project -> Channel` architecture (frozen decisions in [ADR-0001](adr/0001-architecture-convergence.md); phased execution plan in [architecture-convergence-roadmap.md](plans/architecture-convergence-roadmap.md)). On current `origin/master` (`0188361`), running runtime code remains the legacy `Group/Conversation` implementation until architecture convergence merges into `master`.
+本文档定义 `Workspace -> Project -> Channel` 目标架构的唯一工程契约，并结合 [系统不变量账本](invariants.md) 与 [PRD.md](../PRD.md) 约束全部后端与前端交付。被取代的历史冻结决策摘要见 [ADR-0001](adr/0001-architecture-convergence.md)，契约冻结与多轨并行实施安排见 [并行开发计划](plans/waves.md)。
 
-The product is a local, single-user collaboration workspace for Darwin and Linux. [PRD.md](../PRD.md) is the product authority. The converged domain hierarchy is `Workspace -> Project -> Channel`.
+系统面向 Darwin 与 Linux 单用户本地运行，后端保持单一本地 Go 进程与嵌入式 SQLite，不引入微服务或第二套执行系统。前端为原创自研 React + TypeScript + Vite 单壳 IM 应用，编译期由 Go 进程托管。
 
-An empty Channel can begin a discussion without a profile, Task, Git repository, or external working directory. The backend is one local Go process with embedded SQLite and no microservices or external queues. The web client is React with TypeScript and Vite, served locally by the backend in the packaged build via the single [Openbot-derived shell](openbot-shell.md).
+## 包边界与并行所有权划分
 
-The coordination model adapts the pinned dsh-superagent-prototype architecture. [Conversation-led orchestration](orchestration.md) defines the domain mapping, Engine boundaries, two-tier crash reconciliation, and atomic schema migration rules.
+全仓先由单一阶段 0 契约切片冻结共享数据结构、Go 服务端口接口与 HTTP/SSE/MCP 类型定义，随后按互斥目录所有权并行重写并清理全部旧群组与旧执行双轨：
 
-## Boundaries
+- `internal/domain`（阶段 0 冻结）：共享领域值类型、显式状态枚举（5 态 `Task`、`unknown` `Turn`、`handover` `Decision`、`PolicyTier`、`AgentProfile`）、核心 `Store` / `Provider` / `Service` 端口接口与统一中文领域错误映射。
+- `internal/store`（轨道 A）：SQLite WAL 读写分离连接池、全新 `target_v1` 建库与旧库中文拒斥、单遍 `BEGIN IMMEDIATE` 事务读写、索引游标分页与持久化约束。
+- `internal/provider`（轨道 B）：零付费 CLI 发现（按协议能力探测 `Pi >= 1.5.2` 与 `Codex >= 0.172.0`）、`domain.Provider` 统一原生执行、临时只读 `0700` `PI_CODING_AGENT_DIR` 隔离、内嵌 24 行 `pi_thin_mcp.mjs`、Codex AppServer 传输与显式压缩、进程组与 `boot_id` 防 PID 复用采集，以及 `usage` / `cache_read_tokens` 回执解析。
+- `internal/contextpack`、`internal/skills`、`internal/workspacefs`、`internal/artifactfs`、`internal/preflight`（轨道 C）：稳定前缀与增量 delta 缓存友好上下文构建、跨月 200 噪音隔离、四源 `SKILL.md` 扫描与快照钉选、多目录限域读写、Coding 可选 Git worktree 管理与不可变成果存储。
+- `web`（轨道 D）：100% 原创自研极简 React IM 单壳（零第三方非商业衍生代码与双壳切换），对照冻结的 `web/src/api/types.ts` 一次性交付全部 `Project/Channel`、聊天与 SSE、成员与预设模板、策略与多目录授权、5 态任务、成果版本与 diff、全局“待我决定”、技能、项目经验、运行日志、Provider 四态及两级崩溃对账界面，同步删除旧群组页面、旧调试面板与轮询器。
+- `internal/httpapi`、`internal/webassets`、`cmd/workspace`（轨道 E）：回环 HTTP 与有界 SSE `/api/v1/events` 服务（`127.0.0.1:7310` 默认）、统一会话绑定 Loopback Streamable HTTP MCP 端点（静态名 `aw_member` 与固定 16 工具 Schema）、两级崩溃对账 API、8 参数默认启动入口，同步删除全部旧群组与旧非 MCP HTTP 工具路由。
+- `internal/coordination`、`internal/scheduler`、`internal/platform`（轨道 F）：统一单遍事务性 Engine、单一上下文准备管线、版本化 Policy 门槛与影子预览、零成员后台调度、投递与唤醒队列、双层并发锁、两级崩溃对账与长会话压缩协调。
 
-- `internal/domain`: shared value types, explicit states (`open`/`handover_pending`/`submitted`/`accepted`/`cancelled` Tasks, `unknown` Turns, `handover` Decisions), and zero-dual-track domain models.
-- `internal/store`: SQLite WAL writer/reader pools, 39-table `target_v1` schema (`user_version=100`), atomic `v48`-to-`target_v1` migration, indexed bounded reads, and single-pass `BEGIN IMMEDIATE` write transactions.
-- `internal/provider`: zero-paid-probe CLI discovery (`Pi >= 1.5.2`, `Codex >= 0.172.0` by protocol capability), per-run isolated `0700` `PI_CODING_AGENT_DIR` handling, embedded 24-LOC `pi_thin_mcp.mjs`, AppServer transport, and process-group/boot-id anti-PID-reuse evidence.
-- `internal/platform`: shared platform operations, server-bound actor/project/channel identity validation (`404`/`403`/`409`), discussion routing, three-tier Project policy templates with Channel/Thread overrides, task lifecycle, artifacts, skill snapshots, and bounded context assembly.
-- `internal/coordination`: unified transactional Engine for source intake, versioned Policy admission, immutable Mandates, Assignment handover, follow-up ownership, and structured attention without ephemeral scratchpad tables or process-level feature flags.
-- `internal/scheduler`: durable delivery/wakeup separation, fair inbox/work scheduling, two-layer concurrency locking (DB partial unique active-turn indexes + exclusive write `resource_claims`), cancellation, and crash recovery.
-- `internal/httpapi`, `cmd/workspace`: loopback-only HTTP/SSE server (`127.0.0.1:7310` default), single Session-Bound Loopback Streamable HTTP MCP endpoint (`POST /api/v1/member-tools/mcp`), two-tier crash reconciliation endpoint, and converged 8-flag default startup profile.
-- `web`: single-shell `OpenbotShell` (`ProjectChannelNav`, `ChannelPolicyPanel`, `Discussion`, `Members`, `PendingDecisions`, `Tasks`, `UnknownReconcilePanel`), central CSS tokens, and accessible server-backed panels.
+## 存储、全新 target_v1 启动与并发控制
 
-## Storage, schema, and concurrency
+SQLite 运行在 `WAL` 模式，写连接池 `MaxOpenConns=1`（`_txlock=immediate`、`synchronous=FULL`、`fullfsync=0`、`foreign_keys=1`、`busy_timeout=5000`、`wal_autocheckpoint=1000`），只读连接池独立（`mode=ro`、`query_only=1`、`MaxOpenConns=4`），正常退出执行 `PRAGMA wal_checkpoint(TRUNCATE)`。运维可通过显式逃生参数 `--sqlite-sync=full|normal`（默认 `full`）在启动日志与 `GET /healthz` 中回显同步模式。
 
-SQLite operates in `WAL` mode with `synchronous=FULL` (with `--sqlite-sync=full|normal` escape hatch defaulting to `full`), `foreign_keys=1`, `busy_timeout=5000`, `wal_autocheckpoint=1000`, `_txlock=immediate`, writer pool `MaxOpenConns=1`, separate read-only pool (`mode=ro`, `query_only=1`, `MaxOpenConns=4`), and `PRAGMA wal_checkpoint(TRUNCATE)` on clean shutdown.
+`store.Open` 只支持全新 `target_v1`（`PRAGMA user_version = 100`）数据库：
 
-The converged `target_v1` (`user_version=100`, revision `r2`) schema contains **39 strict tables**, **9 partial unique structural guard indexes**, **27 targeted covering indexes** (49 auto + 36 explicit = 85 indexes total), **10 single-table immutability/no-unrevoke triggers**, **0 multi-table JOIN triggers**, and **0 views**. It eliminates all dual-track shadow tables and cross-table validation triggers, enforcing multi-entity invariants inside single-pass `BEGIN IMMEDIATE` Go transactions.
+- 空路径、不存在路径或零字节文件时，按 `target_v1` DDL 直接建库并写入 `schema_meta`，校验 `integrity_check` 与 `foreign_key_check` 后返回可用实例。
+- 已存在非空数据库时，先以只读连接检查 `PRAGMA user_version`、`schema_meta` 中的 `schema_family` / `schema_revision` 与完整性。遇到 `user_version != 100` 或元数据不匹配的旧库时，立即以清晰中文错误拒绝启动且绝不静默覆盖或自动迁移。
 
-| Domain Group | Exact Target Tables (39) |
+`target_v1` 域模型由 6 组 `STRICT` 表（含 `schema_meta`、工作空间级 `agent_profiles` 与只追加 `audit_events`）、核心单表防篡改/防反撤权触发器和部分唯一守卫索引组成（具体列定义以 [target_v1.sql](../internal/store/target_v1.sql) 为准，并在阶段 0 一次性补齐全部底座字段）：
+
+| 域分组 | 目标表与关键底座扩展 |
 | --- | --- |
-| Metadata & Top-Level Scopes (6) | `schema_meta`, `workspaces`, `projects`, `channels`, `channel_members`, `channel_policies` |
-| Explicit Resource & Artifact Grants (2) | `workspace_grants`, `artifact_read_grants` |
-| Threads, Messaging, Skills & Execution (10) | `threads`, `thread_state_revisions`, `messages`, `deliveries`, `wakeups`, `sessions`, `skill_snapshots`, `turns`, `turn_skill_bindings`, `run_explanations` |
-| Tasks, Mandates, Dependencies & Collaboration (12) | `tasks`, `task_thread_links`, `mandates`, `task_dependencies`, `task_lineage`, `assignments`, `attempts`, `task_work_inputs`, `task_constraint_impacts`, `submissions`, `verifications`, `reviews` |
-| Artifacts & Pending User Decisions (4) | `artifacts`, `artifact_versions`, `submission_artifacts`, `decisions` |
-| Resource Locking, Ops, Experiences, Idempotency & Audit (5) | `resource_claims`, `workspace_operations`, `project_experiences`, `idempotency_keys`, `audit_events` |
+| 元数据、模板与顶层作用域 | `schema_meta`、`workspaces`、`agent_profiles`（工作空间级可复用预设模板一等表）、`projects`、`channels`、`channel_members`、`channel_policies`（引用预设模板与开关，不再把全局目录塞进单频道 JSON） |
+| 显式资源与成果授权 | `workspace_grants`、`artifact_read_grants` |
+| 话题、消息、讨论、技能与执行 | `threads`、`thread_state_revisions`、`thread_corrections`、`messages`、`deliveries`、`wakeups`、`channel_dispatch_intents`、`channel_discussions`、`channel_discussion_events`、`sessions`（含压缩状态与覆盖锚点字段）、`skill_snapshots`、`turns`（`receipt_json` 固化结构化 `usage` 与 `cache_read_tokens`）、`turn_skill_bindings`、`run_explanations` |
+| 任务、授权、依赖与协作 | `tasks`、`task_thread_links`、`mandates`、`task_dependencies`、`task_lineage`、`assignments`、`attempts`（含可选 Coding Git worktree 路径、基提交与状态字段）、`task_work_inputs`、`task_constraint_impacts`、`task_work_delegations`、`task_work_reports`、`task_work_handbacks`、`submissions`、`verifications`、`reviews` |
+| 成果与待决 | `artifacts`、`artifact_versions`、`submission_artifacts`、`decisions` |
+| 锁、写操作、经验、幂等与审计 | `resource_claims`、`workspace_operations`、`project_experiences`、`idempotency_keys`、`audit_events` |
 
-Historical databases (`v1..v47` normalized to `v48` first, then `v48 -> target_v1`) migrate via a one-shot offline/startup atomic temp-file transaction gated by `PRAGMA integrity_check == ok`, `PRAGMA foreign_key_check == 0`, SHA-256 equivalence across all 37 business tables, and zero unaccounted non-empty source tables before `fsync` + atomic `rename`. See [ADR-0001](adr/0001-architecture-convergence.md) for the full 100-source-table disposition audit.
+并发与跨项目物理写互斥由双层锁在数据库与调度器共同保证：
 
-## Stable invariants
+1. **会话与话题成员单活**：`turns` 上的部分唯一索引 `idx_turns_active_session` 与 `idx_turns_active_thread_member` 强制同一 Session 以及同一 `(project_id, channel_id, thread_id, member_id)` 在任意时刻至多存在 1 个活跃 Turn（覆盖 `starting`、`running`、`cancel_requested` 与 `unknown`）。
+2. **跨项目物理写资源互斥**：`projects.root_path` 允许非唯一以支持多项目指向同一目录，但共享写操作必须先获取按物理节点与规范化路径键控的排他 `resource_claims`（主键 `resource_key`），跨项目指向同一物理目录同样互斥；同 `cwd` 只读操作允许并发。
 
-`projects.root_path` is deliberately non-unique: multiple Projects may point to the same directory with isolated identities and independent grants. Opening a folder never grants filesystem permissions; `projects.default_policy_tier` defaults to `chat_only` (`read_only_collab` and `authorized_write` require explicit authorization, and Channel/Thread overrides live in versioned `channel_policies` with shadow preview approval for over-tier requests).
+## 编排、授权与两级崩溃对账
 
-Channel membership (`channel_members`) and lifecycle ownership are distinct from creator and working directory. Threads (`(project_id, channel_id, topic_key)`) and Tasks have true many-to-many links (`task_thread_links`); ordinary discussion creates a Turn without a Task. When a temporary member leaves (`status = 'left'`), active `assignments` become `cancelled` (preserving history), open Tasks freeze in `handover_pending`, and a `decisions(kind='handover')` card enters the user's global pending queue with an optional one-click coordinator handover suggestion or task cancellation (revoking the Mandate non-restorably).
+```mermaid
+flowchart TD
+    IM[本地 IM / 用户输入] --> Intake[Engine 单遍事务准入与分类]
+    Intake --> Discussion[普通频道/话题讨论]
+    Intake --> Follow[在途任务补充或约束变更]
+    Intake --> Gate[确定性 Policy 门槛与影子预览]
+    Gate --> Decision[不可变 Mandate 与 task_thread_links]
+    Decision --> Task[Task 与活跃 Assignment]
+    Follow --> Task
+    Task --> Wake[投递与唤醒队列解耦]
+    Discussion --> Wake
+    Wake --> Runtime[双层锁与 Loopback MCP 执行]
+    Runtime --> Receipt[执行回执、pgid/boot_id 与 usage/cache]
+    Receipt --> Report[进度报告 / workspace_operations / Decision]
+    Report --> Outbox[消息与投递落盘后 SSE 推送]
+    Report --> Submission[版本化 Submission 与 ArtifactVersion]
+    Submission -. "按任务约定或 Policy" .-> Verify[独立 Verification]
+    Submission --> Review[独立 local-user Review]
+    Verify -. "供终审参考" .-> Review
+```
 
-A message (with optional inline `reply_to_message_id` / `quote_excerpt`) and its recipient deliveries commit in one transaction before notification; `deliveries` and `wakeups` remain strictly decoupled. Repeating an idempotency key with the same payload returns the same result; a different payload conflicts (`409`). Queued, accepted by CLI, terminal turn, submitted task, independent `verifications` outcome, and local-user `reviews` acceptance are distinct facts.
+核心编排契约（改编自 MIT 许可的 `dsh-superagent-prototype`，见文末引用）：
 
-Two-layer concurrency protection prevents data loss: partial unique indexes (`idx_turns_active_session` and `idx_turns_active_thread_member`) allow at most one active turn per session and per `(project_id, channel_id, thread_id, member_id)`, while mutable directory writes acquire exclusive `resource_claims` until terminal receipt or formal reconciliation (read-only operations on the same `cwd` run concurrently).
+- **讨论与策略三档**：新群允许 0 成员直接发言；后台以系统身份按“本群成员、工作空间 `agent_profiles` 预设目录、获准创员”顺序选人并隐藏系统身份（仅记入 `channel_dispatch_intents`、成员入群记录与原话题通知）。`projects.default_policy_tier` 默认 `chat_only`（打开文件夹不授予隐式读写），另有 `read_only_collab` 与 `authorized_write`；频道与话题覆写保存在版本化 `channel_policies`。越级动作弹出影子预览卡片，由用户确认本次或永久放行。
+- **消息可见性、投递与唤醒分离**：仅公开消息与话题归属修订（`thread_corrections`）不唤醒模型。结构化 `@` 与头像右键绑定稳定 `member_id`，纯正文同名文本不触发定向投递；同消息既引用又 `@` 同一成员合并为 1 次投递（`deliveries` 唯一约束）；成员不因看见其他 Agent 的消息互相唤醒。
+- **持久化原子性、幂等与执行代次**：指定收件人的消息与 `Delivery`、或零成员后台调度意图在单一 `BEGIN IMMEDIATE` Go 事务内提交；文件 I/O、模型调用与进程启动均在提交后执行。`idempotency_keys`（按 `operation, actor_id, scope_id, idempotency_key` 与 `payload_sha256`）保证重放返回原结果、载荷冲突返回 `409`。`turns.claim_token` 与执行代次阻止过期回执覆盖新运行。
+- **成员退场交接**：成员退场不删除其历史消息、成果或执行证据。临时成员退场（`channel_members.status = 'left'`）时，原活跃 `assignments` 转为 `cancelled` 并保留历史，名下未完结任务冻结为 `tasks.status = 'handover_pending'`，并生成 `decisions(kind='handover')` 进入全局“待我决定”（已绑协调员时附一键转交建议；也可改派或取消任务至 `cancelled` 并不可恢复撤回 `Mandate`）。
+- **提交、验证、终审与依赖修复链**：`Submission`、`Verification` 与 local-user `Review` 各自独立；CLI `exit 0`、文字总结或独立验证通过均不能替代人类终审。人工停止持久撤回 `Mandate`，普通 followup、重试或重关联不得恢复原授权，恢复须经新的有效授权决定。`task_dependencies` 钉选精确 `(pinned_submission_id, pinned_artifact_id, pinned_version_id)` 元组，聊天消息不能解除依赖，改绑仅能由 local-user 批准执行（`rebound_by = 'user'`）。`artifact_versions` 保留全部历史版本，共享文档替换校验基版本并在冲突时保留双方结果；拒收修复与续办记录于 `task_lineage`。
+- **安全差异约束**：不采纳参考原型中基于超时的槽位释放或自动重启中断任务；任何取消请求或暂停调度均不是终态回执。
+- **两级崩溃对账协议**：`POST /api/v1/projects/{project}/attempts/{attempt}/cancel` 返回 `202` 并保持锁与槽位。`unknown` 或崩溃运行经 `POST /api/v1/projects/{project}/attempts/{attempt}/reconcile` 释锁，先核验 `external_pgid`、`external_process_started_at` 与 `external_boot_id` 防 OS PID 复用（不匹配返回 `412` 保持锁）：
+  - **Tier 1**：无未决 `workspace_operations` 的纯文本或只读崩溃允许一键释锁（`one_click_no_write_ops` 返回 `200`）。
+  - **Tier 2**：存在 `pending`、`unknown` 或 `applied_sync_error` 写操作时，服务端返回 `428` 拦截一键释锁。用户逐项确认预像与当前磁盘的存在状态和 SHA-256，服务端再次核验两份证据（`secondary_write_hash_confirmed`）后方返回 `200`、追加不可变 `audit_events` 并释放 `resource_claims`。
+- **跨月噪音隔离与经验沉淀**：有效约束、目标与决定随版本与 `covered_through_sequence` 持久保存在 `thread_state_revisions`；闲聊与无关话题正文及摘要不进入本轮上下文组装。可复用结论与停用出处保存于 `project_experiences` 并受项目与频道权限边界约束。
 
-A cancelling or `unknown` turn retains its capacity slot and `resource_claims` until a trustworthy terminal or formal two-tier reconciliation receipt (`412` on `external_pgid`/`started_at`/`boot_id` mismatch; Tier 1 one-click `200` for pure-text/read-only crashes; Tier 2 `428` blocking one-click release until secondary SHA-256 preimage vs disk observation confirmation returns `200` and appends `audit_events`).
+## Prompt 结构、缓存命中率与双 CLI 提供方契约
 
-Local user operations and member tools share platform semantics, with runtime `claim_token` hard-binding caller identity, `project_id`, `channel_id`, and grants. Cross-project mismatches return `404`, cross-scope capabilities return `403`, and duplicate intra-project channel names return `409`.
+核心编排模块不判断 CLI 名称。首版支持按协议能力探测的 `Pi >= 1.5.2` 与 `Codex >= 0.172.0` 双主轨，本阶段仅支持本地执行节点（`node_id = 'local'`）。两套原生 CLI 统一实现 `domain.Provider`。
 
-## Unified Loopback MCP and provider execution
+- **零付费发现与四态分离**：启动探测仅执行有界本地命令与协议握手，严禁发起付费模型调用、自动登录、登出或改写宿主机配置。安装、账户、连通性与能力四态分别存储；`AdapterCapabilities` 默认全部不支持，必须绑定可执行文件路径、版本与实际握手证据。
+- **统一 Loopback MCP 与静态稳定契约**：所有平台成员工具通过单一端点 `POST /api/v1/member-tools/mcp`（Streamable HTTP MCP `2025-06-18`）暴露，覆盖消息/历史/成员类（`list_members`、`create_member`、`send_message`、`read_channel`、`search_history`、`read_history`、`publish_run_explanation`）、任务/协作/成果类（`create_task`、`propose_task_decision`、`delegate_work`、`handback_work`、`submit_result`、`publish_artifact`、`read_artifact`）与技能类（`search_skills`、`load_skill`）。MCP Server 名称固定为静态常量 `aw_member`（禁止每轮随机化击穿 `tools` 缓存前缀），工具 Schema 固定不变（禁止按条件动态变形），安全性由回环监听与每轮会话 bearer 令牌保障。
+- **会话硬绑定与防伪造**：MCP 入口由服务端执行会话令牌解析调用方、`project_id`、`channel_id`、`thread_id`、`session_id`、执行代次与 grants；模型参数试图选择或覆盖作用域、身份或权限时直接返回 JSON-RPC `-32602`；重放保护要求显式 session 级 `idempotency_key` 与 write-unknown 熔断。
+- **跨轮缓存友好上下文与增量续接**：淘汰碎片化多路准备器与 `map[string]json.RawMessage` 回写，统一使用单一确定性序列化管线。底层请求结构严格保持稳定前缀在前、易变载荷在后：
+  1. 简洁静态平台 `SystemPrompt` 与固定 `aw_member` 工具定义位于最前部（Pi 不再附带无关本地文档索引与易变会话路径）。
+  2. `ContextPack` 字段严格按 `scope`、`responsibility`（仅静态角色说明）、`permissions`、`thread_state`、`summary`、`history`（按持久 `messages.sequence` 稳定编号）、`overflow`、`pending`（本轮触发消息与引用元数据放末尾）顺序输出。
+  3. 平台 Session 绑定稳定的原生会话。Pi 与 Codex 用同一原生会话生成稳定的 `prompt_cache_key`，后续轮次续接增量输入：仅在首轮、压缩/替换重建或约束版本变化时发送基线，后续轮只发送新增消息与变更提示，消除重复重发整份历史。
+  4. `ExecutionReceipt` 与 `turns.receipt_json` 统一采集并落盘 `input_tokens`、`cache_read_tokens`、`output_tokens`，在运行日志中可观测。
+- **Pi 24 行薄壳与只读凭据隔离**：Go 通过 `//go:embed` 内嵌 24 行 `pi_thin_mcp.mjs`，以 SHA-256 校验落盘至私有 `0700` 目录并以 `-e builtin:mcp` 加载。每次 Pi 运行前生成临时 `0700` `PI_CODING_AGENT_DIR`。宿主机认证保留在原处，由运行隔离层限制写入。macOS 在可用时使用同卷链接与 Seatbelt，Linux 使用只读绑定挂载与 Landlock。临时目录中的空 `mcp.json`（`{"mcpServers":{}}`）阻止拉起宿主机其它 MCP，确保宿主机认证文件 `mtime` 与内容零修改。
+- **Codex AppServer 接入与显式压缩**：Codex 通过 AppServer（`turn/start`、`thread/resume`、`thread/compact/start` 与原生事件流）直连固定名 `aw_member` Loopback MCP。短间隔续接时保留同一会话的 AppServer，提交新一轮前轮换 bearer 并等待 MCP 就绪；空闲进程最多保留 8 个，单进程最多空闲 2 分钟，退出服务时回收。
+- **进程组身份与防 PID 复用**：Unix 启动统一 `Setpgid`，落盘 `external_pid`、`external_pgid`、`external_process_started_at` 与 `external_boot_id` 供两级崩溃对账核验。
+- **技能版本钉选**：`SKILL.md` 采用“元数据 -> 正文 -> 附属资源”渐进披露，运行时快照登记至 `skill_snapshots` 并由 `turn_skill_bindings` 钉选至在途 Turn，技能更新仅对后续运行生效。
 
-Pi (`>= 1.5.2`) and Codex (`>= 0.172.0`) connect through a single Session-Bound Loopback Streamable HTTP MCP endpoint (`2025-06-18`) at `POST /api/v1/member-tools/mcp`, eliminating legacy multi-extension TypeScript bridges and per-operation HTTP member endpoints.
+## HTTP v1、SSE 实时流与 8 参数启动档案
 
-- Go embeds a 24-LOC `pi_thin_mcp.mjs` shell via `//go:embed`, materializes it into a private `0700` directory with SHA-256 verification, and launches Pi with `-e builtin:mcp` (omitting `--no-mcp` so `registerMcpServer` stays active).
-- Before each Pi run, Go creates an isolated `0700` `PI_CODING_AGENT_DIR` containing read-only symlinks to host `auth.json`, `models.json`, and `settings.json`, plus an empty `mcp.json` (`{"mcpServers":{}}`) so host MCP servers never spawn in the background.
-- Forged scope arguments (`caller`, `project_id`, `channel_id`, `grants`, etc.) are rejected with JSON-RPC `-32602`; reconnect replays require explicit session-level `idempotency_key` with write-unknown circuit breaking.
-- See [provider-compatibility.md](provider-compatibility.md) for capability discovery, credential boundaries, and out-of-scope CLI exclusions (experimental `agy` ACP is removed in Phase 0).
+所有 HTTP 接口采用 `/api/v1` 前缀、JSON `snake_case`、不透明字符串 ID、UTC RFC3339 时间戳与中文错误格式 `{ "error": { "code": "...", "message": "..." } }`。列表接口返回 `{ "items": [], "next_cursor": "" }`（默认 `limit=50`，上限 `200`；展示用 `before` 游标不充当消费确认或处理位点）。变更请求支持 `Idempotency-Key`（载荷不一致返回 `409`），同源校验拒绝泛滥 CORS。
 
-## Startup configuration
+实时同步通过 `GET /api/v1/events` 有界 SSE 事件流推送消息、投递、轮次状态、任务、待决变更与写操作回执，彻底取代前端定时轮询（仅保留断线重连游标补齐，不扫描全量历史）。
 
-`cmd/workspace` converges from 28 startup flags (including 13 `--enable-*` experimental toggles) to a single default startup profile with **8 operational flags** (runtime capability boundaries are governed by Project templates and `channel_policies`, not CLI feature flags):
+| 领域 | 目标路由 |
+| --- | --- |
+| 系统、发现、技能、模板与 SSE | `GET /healthz`（回显 `sqlite_sync`）、`GET /api/v1/providers`、`POST /api/v1/providers/reprobe`、`GET/POST /api/v1/skills`、`GET/POST/PUT/DELETE /api/v1/agent-profiles`、`GET /api/v1/events` |
+| 项目与频道 | `GET/POST /api/v1/projects`、`GET /api/v1/projects/{project}`、`GET/POST /api/v1/projects/{project}/channels`、`GET /.../channels/{channel}`、`GET /.../channels/by-name/{name}` |
+| 成员、话题、消息与历史 | `GET/POST/PATCH/DELETE /.../channels/{channel}/members`、`GET /.../threads`、`GET /.../threads/{thread}/state`、`POST /.../threads/corrections`、`GET/POST /.../messages`、`GET /.../history?q=...` |
+| 策略、显式授权与会话压缩 | `GET/PUT /.../channels/{channel}/policy`、`GET/POST/PATCH/DELETE /.../channels/{channel}/workspace-grants`、`POST /.../channels/{channel}/artifact-read-grants`、`POST /.../sessions/{session}/compact` |
+| 任务、依赖、验证与成果 | `GET/POST /.../channels/{channel}/tasks`、`POST /.../tasks/{task}/cancel`、`POST /.../tasks/{task}/dependencies/{dep}/rebind`、`GET/POST /.../tasks/{task}/{attempts,work-inputs,submissions,verifications,reviews}`、`GET/POST /.../artifacts`、`GET /.../artifacts/{artifact}/versions/{version}/content` |
+| 取消与分级对账 | `POST /api/v1/projects/{project}/attempts/{attempt}/cancel`、`POST /api/v1/projects/{project}/attempts/{attempt}/reconcile` |
+| 项目经验 | `GET/POST /api/v1/projects/{project}/project-experiences`、`POST /.../project-experiences/{experience}/retire` |
+| 全局待办与运行日志 | `GET /api/v1/me/pending-decisions`、`POST /api/v1/me/decisions/{decision}/answer`、`GET /api/v1/me/unknown-attempts`、`GET /api/v1/me/agent-runs`、`GET /api/v1/me/agent-runs/{run}` |
+| 统一成员工具 | `POST /api/v1/member-tools/mcp` |
 
-| Flag | Default / Domain | Purpose |
+`cmd/workspace` 收敛至单一默认启动档案与 **8 个运维参数**（移除所有实验特性开关，运行时能力与授权完全由数据库中的 Project 模板与 `channel_policies` 控制）：
+
+| 参数 | 默认值 / 取值域 | 用途 |
 | --- | --- | --- |
-| `--listen` | `127.0.0.1:7310` | Loopback-only HTTP listen address |
-| `--data-dir` | User config `agent-workspace` (`0700`) | Private SQLite and runtime artifact root |
-| `--web-dir` | Embedded/dist default | Static web UI asset override |
-| `--dev-origin` | Empty | Explicit local development CORS/origin allowance |
-| `--max-active` | `4` (range `1..8`) | Global maximum concurrent active executions |
-| `--sqlite-sync` | `full` (`full\|normal`) | SQLite `synchronous` mode escape hatch (echoed in `/healthz`) |
-| `--pi-path` | `PATH` discovery | Optional explicit Pi executable path |
-| `--codex-path` | `PATH` discovery | Optional explicit Codex executable path |
+| `--listen` | `127.0.0.1:7310` | 回环 HTTP 监听地址与端口 |
+| `--data-dir` | 用户配置目录 `agent-workspace`（`0700`） | 私有 SQLite 数据库与运行时目录 |
+| `--web-dir` | 内嵌静态资源 | 可选外部静态前端覆盖目录 |
+| `--dev-origin` | 空 | 本地开发期允许的回环来源 |
+| `--max-active` | `4`（`1..8`） | 全局最大并发活跃执行数 |
+| `--sqlite-sync` | `full`（`full\|normal`） | SQLite `synchronous` 开关 |
+| `--pi-path` | `PATH` 探测 | 可选 Pi 可执行文件绝对路径 |
+| `--codex-path` | `PATH` 探测 | 可选 Codex 可执行文件绝对路径 |
 
-## HTTP contract, version 1
+## 原创极简 React IM 外壳契约
 
-Use `/api/v1`, JSON snake_case, opaque string IDs, UTC RFC3339 timestamps, and errors shaped as `{ "error": { "code": "...", "message": "..." } }`. Lists return `{ "items": [], "next_cursor": "" }` bounded by `limit` (default 50, max 200) and opaque `before` cursors (`created_at, id` descending); mutations accept `Idempotency-Key` (`409` on payload mismatch). Enforce same-origin browser mutations and JSON bodies; never expose wildcard CORS or bind non-loopback by default.
+前端完全采用原创自研 React + TypeScript 代码实现单一 IM 入口，仅依赖本地 `tokens.css` 样式变量与简洁属性契约，严禁包含任何第三方非商业衍生代码、第三方许可声明或双壳切换参数。
 
-Target routes (legacy Group routes are removed in the same Phase 4 cutover wave per Decision 4A):
+- 界面结构由最左侧全局导航栏（聊天、待我决定含实时未决角标、Agent 运行日志、技能库、Provider 运行器与预设模板管理）、项目与频道列表（含“打开文件夹”与无目录新建）、主聊天时间线与输入框（SSE 实时同步、选择性引用回复、结构化 `@member_id`、话题归属按需查看与纠偏）以及按需展开的上下文右侧栏（成员与多目录授权、三档策略与影子预览、5 态任务与依赖/验证/修复链、成果版本与 diff、项目经验、历史搜索、崩溃对账）构成。
+- 界面严禁伪造已读回执、活动进度或成功状态，全部状态仅由服务端持久事实与 SSE 事件驱动。切换项目、频道或上下文面板时必须完整保留草稿、阅读位置与未决写入及其原输入和幂等键，关闭详情面板绝不触发取消执行请求。
 
-| Domain | Target Routes |
-| --- | --- |
-| System & Discovery | `GET /healthz` (echoes active `sqlite_sync`), `GET /api/v1/providers`, `GET /api/v1/skills`, `GET /api/v1/events` |
-| Projects & Channels | `GET/POST /api/v1/projects` (`default_policy_tier`), `GET /api/v1/projects/{project}`, `GET/POST /api/v1/projects/{project}/channels`, `GET /.../channels/{channel}`, `GET /.../channels/by-name/{name}` |
-| Members, Threads, Messages & History | `GET/POST/DELETE /.../channels/{channel}/members`, `GET /.../threads`, `GET /.../threads/{thread}/state`, `GET/POST /.../messages` (`reply_to_message_id`), `GET /.../history?q=...` |
-| Policy & Explicit Grants | `GET/PUT /.../channels/{channel}/policy`, `GET/POST/DELETE /.../channels/{channel}/workspace-grants`, `POST /.../channels/{channel}/artifact-read-grants` |
-| Tasks, Dependencies, Verification & Artifacts | `GET/POST /.../channels/{channel}/tasks`, `POST /.../tasks/{task}/cancel`, `POST /.../tasks/{task}/dependencies/{dep}/rebind`, `GET/POST /.../tasks/{task}/{attempts,work-inputs,submissions,verifications,reviews}`, `GET/POST /.../artifacts`, `GET /.../artifacts/{artifact}/versions/{version}/content` |
-| Cancellation & Tiered Reconciliation | `POST /api/v1/projects/{project}/attempts/{attempt}/cancel` (`202`, holds claims), `POST /api/v1/projects/{project}/attempts/{attempt}/reconcile` (`412` identity mismatch; Tier 1 `200`; Tier 2 `428` -> SHA-256 confirm `200`) |
-| Project Experiences | `GET/POST /api/v1/projects/{project}/project-experiences`, `POST /.../project-experiences/{experience}/retire` |
-| Personal Inbox & Run Observability | `GET /api/v1/me/pending-reviews`, `GET /api/v1/me/pending-decisions` (includes `handover`), `POST /api/v1/me/decisions/{decision}/answer`, `GET /api/v1/me/unknown-attempts`, `GET /api/v1/me/agent-runs`, `GET /api/v1/me/agent-runs/{run}` (timeline includes `dispatch_decision`, `submission`, and immutable `public_explanation` from `run_explanations`) |
-| Unified Member Tools | `POST /api/v1/member-tools/mcp` (Loopback Streamable HTTP MCP `2025-06-18`) |
+## 外部设计参考
 
-`GET /api/v1/me/agent-runs/{run}` returns `timeline.items` newest first by `(created_at, id)` descending; `public_explanation:<turn_id>` carries an optional immutable member-published text (non-blank UTF-8, `<= 1024` bytes, no NUL) stored in `run_explanations`, distinct from receipts, authorization, or chat messages. `task_dependencies` pins exact `(pinned_submission_id, pinned_artifact_id, pinned_version_id)` tuples that do not follow artifact heads and require explicit `local-user` approval (`rebind_decision_id`) to rebind.
-
-## Visual language
-
-The sole UI target is the single [Openbot-derived shell](openbot-shell.md). Phase 4 retires legacy fallback layouts and unused reception defaults. This shell supersedes the earlier visual reference inspected on 2026-10-30 at [claude.dev](https://claude.dev/), which informed the restrained charcoal canvas, warm off-white text, vermilion highlights, monospaced navigation, thin rules, and editorial spacing under an original product identity without copying logos or illustrations. It preserves PolyForm Noncommercial 1.0.0 attribution, NOTICE, and source mappings alongside the central CSS palette (`#131412` canvas, `#1b1c19` panel, `#eeede6` text, `#a5a69c` muted, `#34362f` line, `#dc7958` accent, `#9eaf87` success), keyboard navigation, visible focus, reduced motion, and narrow-screen usability.
-
-The primary screen remains an IM with left navigation (`ProjectChannelNav`), central message timeline with selective quote/reply and composer (`Discussion`), and contextual server-backed panels (`ChannelPolicyPanel`, `Members`, `PendingDecisions`, `Tasks` with `Verification` and dependency rebind, and `UnknownReconcilePanel`). Never fabricate activity, read receipts, or unverified completion.
-
-## Verified design sources
-
-- [DSH Super-agent prototype, pinned architecture](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/6337fc823ce20251c8de8085948165c81aaa701e/docs/007-architecture.md): the primary coordination reference; adaptations and deliberate safety differences are recorded in [orchestration.md](orchestration.md).
-- [OpenBot channel context](https://github.com/nightly-labs/openbot/blob/f3e3f8ade9c146e96d9d68d65770d2a9126a7856/docs/architecture/channels-and-messaging.md): shared channel history and independent member sessions.
-- [Orca durable mailbox](https://github.com/stablyai/orca/blob/9470b4618c7a494254ab9e1ec81c52bd5994256b/src/main/runtime/orchestration/db/messages/role-mailbox-delivery.ts): FIFO claims, replay, idempotent acknowledgement, and consumer-generation fencing. Atomic message-plus-recipient creation is our PRD requirement, not a claim inferred from this file.
-- [Paseo](https://github.com/getpaseo/paseo): adapter-owned runtime and uncertain-start reconciliation; exact contracts are checked against the installed/source version before use.
-- [Agent Skills specification](https://agentskills.io/specification): metadata first, selected body next, supporting resources on demand.
-- [Go database/sql](https://go.dev/doc/database/execute-transactions): transactions own one connection; all operations inside a transaction use that transaction.
-
-## Delivery and regression gates
-
-Independent code review applies to repository development. For a product Task, its acceptance agreement or a user-enabled Policy determines whether independent verification is required.
-
-Deliver independently reviewable slices inside isolated worktrees under [architecture-convergence-roadmap.md](plans/architecture-convergence-roadmap.md), with behavior-specific tests, zero `SQLITE_BUSY` under `-race`, and rollback safety. Do not commit `.local/`, databases, credentials, or mocks pretending to be real CLI/browser acceptance. Keep raw evidence under `.local/` and satisfy all four release gates (lossless 5-sample migration, zero `SQLITE_BUSY` & DDL structural parity, per-package `-race` speedup calibrated against Phase 0 local baseline, and 6 real Playwright + dual CLI end-to-end loops on the default `127.0.0.1:7310` startup profile).
+- [DSH Super-agent prototype（MIT）](https://raw.githubusercontent.com/deepseek-ai/dsh-superagent-prototype/6337fc823ce20251c8de8085948165c81aaa701e/docs/007-architecture.md)：编排 Engine、Policy、Ticket、Mandate 与 followup 结构参考，适配代码保留 MIT 许可署名，不采纳其非终态释锁与自动重启语义。
+- [Orca 投递实现](https://github.com/stablyai/orca/blob/9470b4618c7a494254ab9e1ec81c52bd5994256b/src/main/runtime/orchestration/db/messages/role-mailbox-delivery.ts)：持久化投递与代次围栏局部参考；消息与投递同事务原子提交属本产品明确约束。
+- [Paseo](https://github.com/getpaseo/paseo)：适配器运行态与不确定启动对账局部参考。
+- [Agent Skills 规范](https://agentskills.io/specification)：渐进式技能元数据与按需正文加载标准。
+- [ACP 初始化规范](https://agentclientprotocol.com/protocol/v1/initialization) 与 [Codex AppServer 接口](https://learn.chatgpt.com/docs/app-server#auth-endpoints)：协议能力协商与原生会话压缩/认证接口参考。
+- [Go database/sql 事务文档](https://go.dev/doc/database/execute-transactions)：单连接事务边界规范。

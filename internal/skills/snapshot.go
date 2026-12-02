@@ -10,9 +10,10 @@ import (
 	"maps"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
+
+	"agentworkspace/internal/domain"
 )
 
 var ErrChanged = errors.New("技能正文版本已变更，请重新列出并选择")
@@ -39,6 +40,10 @@ type Snapshot struct {
 // snapshot version. Relative file symlinks must stay inside this selected skill;
 // directory symlinks are rejected. Limits include SKILL.md and the root directory.
 func (c *Catalog) Select(id Identity) (*Snapshot, error) {
+	return c.SelectScope(domain.Scope{}, id)
+}
+
+func (c *Catalog) SelectScope(scope domain.Scope, id Identity) (*Snapshot, error) {
 	hash, err := hex.DecodeString(id.SkillSHA256)
 	if len(id.Name) > 64 || !skillName.MatchString(id.Name) || err != nil || len(hash) != sha256.Size || strings.ToLower(id.SkillSHA256) != id.SkillSHA256 {
 		return nil, invalid("选择身份、名称或完整文件哈希无效")
@@ -50,7 +55,7 @@ func (c *Catalog) Select(id Identity) (*Snapshot, error) {
 			break
 		}
 	}
-	if source == nil {
+	if source == nil || !source.visible(scope) {
 		return nil, invalid("未授权的技能根名称")
 	}
 	root, err := source.handle.OpenRoot(id.Name + "/.")
@@ -90,7 +95,7 @@ func (c *Catalog) Select(id Identity) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.entry = Entry{ID: id, SourcePath: filepath.Join(source.Path, id.Name, "SKILL.md"), Metadata: metadata}
+	s.entry = source.entry(id, metadata)
 	s.body = raw[offset:]
 	directories, count := []string{"."}, 1
 	for len(directories) > 0 {
@@ -145,34 +150,61 @@ func copyFile(root *os.Root, name string, max int64) (string, error) {
 	return string(data), nil
 }
 
+const snapshotPrefix = "agentworkspace/skills/snapshot/v1\x00"
+
 func (s *Snapshot) seal() {
-	names := make([]string, 0, len(s.files))
-	for name := range s.files {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	hash := sha256.New()
-	_, _ = io.WriteString(hash, "agentworkspace/skills/snapshot/v1\x00")
-	var size [8]byte
+	names := slices.Sorted(maps.Keys(s.files))
 	for _, name := range names {
 		data := s.files[name]
-		// Length framing makes names and arbitrary binary content unambiguous.
-		for _, part := range []string{name, data} {
-			binary.BigEndian.PutUint64(size[:], uint64(len(part)))
-			_, _ = hash.Write(size[:])
-			_, _ = io.WriteString(hash, part)
-		}
 		s.manifest = append(s.manifest, File{Path: name, SHA256: contentHash(data), Size: int64(len(data))})
 	}
+	hash := sha256.New()
+	_ = s.WriteArchive(hash)
 	s.version = hex.EncodeToString(hash.Sum(nil))
+}
+
+func (s *Snapshot) WriteArchive(w io.Writer) error {
+	if _, err := io.WriteString(w, snapshotPrefix); err != nil {
+		return err
+	}
+	var size [8]byte
+	for _, file := range s.manifest {
+		for _, part := range []string{file.Path, s.files[file.Path]} {
+			binary.BigEndian.PutUint64(size[:], uint64(len(part)))
+			if _, err := w.Write(size[:]); err != nil {
+				return err
+			}
+			if _, err := io.WriteString(w, part); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Snapshot) Record() domain.SkillSnapshot {
+	entry := s.entry
+	record := domain.SkillSnapshot{ProjectID: entry.Scope.ProjectID, ChannelID: entry.Scope.ChannelID,
+		Name: entry.ID.Name, Description: entry.Metadata.Description, Source: entry.Source,
+		SourceURI: entry.SourcePath, ContentSHA256: s.version, Compatibility: entry.Metadata.Compatibility,
+		Content: s.body, Tools: strings.Fields(entry.Metadata.AllowedTools)}
+	for _, file := range s.manifest {
+		if file.Path != "SKILL.md" {
+			record.Resources = append(record.Resources, file.Path)
+		}
+	}
+	return record
 }
 
 func contentHash(data string) string {
 	hash := sha256.Sum256([]byte(data))
 	return hex.EncodeToString(hash[:])
 }
+
+const maxResourcePath = 4096
+
 func safeResourcePath(name string) bool {
-	return name != "." && fs.ValidPath(name) && !strings.ContainsAny(name, "\\:\x00")
+	return len(name) <= maxResourcePath && name != "." && fs.ValidPath(name) && !strings.ContainsAny(name, "\\:\x00")
 }
 
 func (s *Snapshot) Entry() Entry {

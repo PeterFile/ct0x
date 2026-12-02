@@ -10,6 +10,7 @@ package webassets
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -27,7 +28,8 @@ var viteAsset = regexp.MustCompile(`^assets/(?:[^/]+/)*[^/]+-[A-Za-z0-9_-]{8,}\.
 // Handler holds an open build-directory handle and supports concurrent requests.
 // It does not own the HTTP server or the build output.
 type Handler struct {
-	root *os.Root
+	root  *os.Root
+	files fs.FS
 }
 
 // Open validates the build directory and its readable, regular index.html.
@@ -45,7 +47,7 @@ func Open(dir string) (*Handler, error) {
 	if err != nil {
 		return nil, errors.New("无法打开网页构建目录，请先运行 npm run build")
 	}
-	h := &Handler{root: root}
+	h := &Handler{root: root, files: root.FS()}
 	index, _, err := h.openRegular("index.html")
 	if err != nil {
 		_ = root.Close()
@@ -55,9 +57,22 @@ func Open(dir string) (*Handler, error) {
 	return h, nil
 }
 
-// Close releases the directory handle. The caller must first stop accepting
-// requests and drain all in-flight requests, then close the handler.
-func (h *Handler) Close() error { return h.root.Close() }
+func FromFS(files fs.FS) (*Handler, error) {
+	h := &Handler{files: files}
+	index, _, err := h.openRegular("index.html")
+	if err != nil {
+		return nil, errors.New("内嵌网页缺少可读取的普通文件 index.html")
+	}
+	_ = index.Close()
+	return h, nil
+}
+
+func (h *Handler) Close() error {
+	if h.root != nil {
+		return h.root.Close()
+	}
+	return nil
+}
 
 // ServeHTTP serves only GET and HEAD; rejected paths never receive SPA fallback.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -93,16 +108,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(&contentResponse{ResponseWriter: w}, r, name, info.ModTime(), file)
 }
 
-func (h *Handler) openRegular(name string) (*os.File, fs.FileInfo, error) {
+type assetFile interface {
+	fs.File
+	io.Seeker
+}
+
+func (h *Handler) openRegular(name string) (assetFile, fs.FileInfo, error) {
 	// Reject special files before Open: a FIFO can block before file.Stat runs.
-	info, err := h.root.Stat(name)
+	info, err := fs.Stat(h.files, name)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, nil, fs.ErrInvalid
 	}
-	file, err := h.root.Open(name)
+	file, err := h.files.Open(name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -114,7 +134,12 @@ func (h *Handler) openRegular(name string) (*os.File, fs.FileInfo, error) {
 		_ = file.Close()
 		return nil, nil, err
 	}
-	return file, info, nil
+	seekable, ok := file.(assetFile)
+	if !ok {
+		_ = file.Close()
+		return nil, nil, fs.ErrInvalid
+	}
+	return seekable, info, nil
 }
 
 func requestName(p string) (string, bool) {

@@ -1,4 +1,3 @@
-// Package httpapi provides a local-user HTTP transport, not a member tool transport.
 package httpapi
 
 import (
@@ -10,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"agentworkspace/internal/domain"
 )
 
 const DefaultAddress = "127.0.0.1:7310"
@@ -22,26 +23,13 @@ type Route struct {
 	Handler http.HandlerFunc
 }
 
-// NewServer does not bind or serve. Pass the actual bound listener address,
-// including its assigned port when using an ephemeral listener. Port zero is
-// rejected because it cannot identify a request authority. IPs are canonicalized;
-// request authorities must match that spelling (port 80 may be omitted).
-// The caller must Serve on that listener, keep it loopback-only, and own shutdown.
-// These limits and cooperative context deadlines are for short JSON requests,
-// not streaming endpoints. Routes and listener configuration are trusted code.
-func NewServer(address string, routes ...Route) (*http.Server, error) {
-	return NewServerWithConfig(Config{Address: address}, routes...)
-}
-
-// NewServerWithConfig adds one explicit development proxy origin. It does not
-// enable CORS or change the Host guard; proxies must rewrite Host to the listener.
-func NewServerWithConfig(config Config, routes ...Route) (*http.Server, error) {
+func NewServerWithConfig(config Config, service domain.Service, assets http.Handler) (*http.Server, error) {
 	devOrigin, err := canonicalDevOrigin(config.DevOrigin)
 	if err != nil {
 		return nil, err
 	}
 	listener, err := netip.ParseAddrPort(config.Address)
-	if err != nil || !listener.Addr().IsLoopback() || listener.Addr().Zone() != "" || listener.Port() == 0 {
+	if err != nil || !listener.Addr().IsLoopback() || listener.Addr().Zone() != "" || listener.Addr().Is4In6() || listener.Port() == 0 {
 		return nil, errors.New("监听地址必须是带有明确非零端口的回环 IP 地址")
 	}
 	authority := listener.String()
@@ -50,11 +38,22 @@ func NewServerWithConfig(config Config, routes ...Route) (*http.Server, error) {
 		defaultAuthority = strings.TrimSuffix(authority, ":80")
 	}
 
+	routes := restRoutes(service)
+	routes = append(routes,
+		Route{http.MethodGet, "/healthz", func(w http.ResponseWriter, r *http.Request) {
+			WriteJSON(w, http.StatusOK, struct {
+				Status      string `json:"status"`
+				SQLiteSync  string `json:"sqlite_sync"`
+				UserVersion int    `json:"user_version"`
+			}{"ok", config.SQLiteSync, config.UserVersion})
+		}},
+		Route{http.MethodGet, eventsPath, events(service)},
+		Route{http.MethodPost, domain.MemberMCPPath, memberMCP(service)},
+	)
+	if assets != nil {
+		routes = append(routes, Route{http.MethodGet, "/", assets.ServeHTTP}, Route{http.MethodHead, "/", assets.ServeHTTP})
+	}
 	methods := make(map[string]map[string]http.HandlerFunc)
-	routes = append([]Route{{Method: http.MethodGet, Pattern: "/healthz", Handler: func(w http.ResponseWriter, r *http.Request) {
-		// Process readiness only, not complete application or dependency health.
-		WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
-	}}}, routes...)
 	for _, route := range routes {
 		if methods[route.Pattern] == nil {
 			methods[route.Pattern] = make(map[string]http.HandlerFunc)
@@ -65,10 +64,14 @@ func NewServerWithConfig(config Config, routes ...Route) (*http.Server, error) {
 		methods[route.Pattern][route.Method] = route.Handler
 	}
 	mux := http.NewServeMux()
+	channelNames := http.NewServeMux()
+	notFound := func(w http.ResponseWriter, _ *http.Request) {
+		writeProblem(w, domain.NotFound)
+	}
+	mux.HandleFunc("/api", notFound)
+	mux.HandleFunc("/api/", notFound)
 	if methods["/"] == nil {
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			WriteError(w, http.StatusNotFound, "not_found", "接口不存在")
-		})
+		mux.HandleFunc("/", notFound)
 	}
 	for pattern, handlers := range methods {
 		allowed := make([]string, 0, len(handlers))
@@ -77,33 +80,52 @@ func NewServerWithConfig(config Config, routes ...Route) (*http.Server, error) {
 		}
 		sort.Strings(allowed)
 		allow := strings.Join(allowed, ", ")
-		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		destination := mux
+		if pattern == channelByNamePath {
+			destination = channelNames
+		}
+		destination.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if handler := handlers[r.Method]; handler != nil {
 				handler.ServeHTTP(w, r)
 				return
 			}
 			w.Header().Set("Allow", allow)
-			WriteError(w, http.StatusMethodNotAllowed, "method_not_allowed", "此接口不支持该请求方法")
+			WriteError(w, http.StatusMethodNotAllowed, "invalid", "此接口不支持该请求方法")
 		})
 	}
 
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Forwarded headers never determine local authority or origin.
 		if r.Host != authority && r.Host != defaultAuthority {
-			WriteError(w, http.StatusForbidden, "invalid_host", "请求主机与本地监听地址不匹配")
+			WriteError(w, http.StatusForbidden, "forbidden", "请求主机与本地监听地址不匹配")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions && !sameOrigin(r, authority, defaultAuthority, devOrigin) {
-			WriteError(w, http.StatusForbidden, "invalid_origin", "仅允许同源浏览器写入请求或本地客户端请求")
+		browserOrigin := len(r.Header.Values("Origin")) != 0
+		write := r.Method != http.MethodGet && r.Method != http.MethodHead
+		origin := devOrigin
+		if r.URL.Path == domain.MemberMCPPath {
+			origin = ""
+		}
+		if (write || browserOrigin) && !sameOrigin(r, authority, defaultAuthority, origin) {
+			WriteError(w, http.StatusForbidden, "forbidden", "仅允许同源浏览器写入请求或本地客户端请求")
 			return
 		}
-		if r.RequestURI == "*" {
+		if r.RequestURI == "*" || strings.Contains(r.URL.EscapedPath(), "//") || strings.ContainsAny(r.URL.Path, "\\\x00") {
 			WriteError(w, http.StatusNotFound, "not_found", "接口不存在")
+			return
+		}
+		if r.URL.Path == eventsPath && r.Method == http.MethodGet {
+			mux.ServeHTTP(w, r)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
-		mux.ServeHTTP(w, r.WithContext(ctx))
+		r = r.WithContext(ctx)
+		if _, pattern := channelNames.Handler(r); pattern != "" {
+			channelNames.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
 	})
 	return &http.Server{
 		Addr: authority, Handler: handler,
@@ -143,25 +165,20 @@ func sameOrigin(r *http.Request, authority, defaultAuthority, devOrigin string) 
 }
 
 func WriteError(w http.ResponseWriter, status int, code, message string) {
-	WriteJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+	WriteJSON(w, status, struct {
+		Error domain.Problem `json:"error"`
+	}{domain.Problem{Code: domain.Code(code), Message: message}})
 }
 
 func WriteJSON(w http.ResponseWriter, status int, value any) {
-	writeJSON(w, status, value)
-}
-
-// Report whether the original JSON was accepted by the response writer, not
-// whether it reached the client or whether a command committed.
-func writeJSON(w http.ResponseWriter, status int, value any) bool {
 	body, encodeErr := json.Marshal(value)
 	if encodeErr != nil {
 		status = http.StatusInternalServerError
-		body = []byte(`{"error":{"code":"internal_error","message":"响应编码失败"}}`)
+		body = []byte(`{"error":{"code":"internal","message":"响应编码失败"}}`)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	body = append(body, '\n')
-	n, err := w.Write(body)
-	return encodeErr == nil && err == nil && n == len(body)
+	_, _ = w.Write(body)
 }

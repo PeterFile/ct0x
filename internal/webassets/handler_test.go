@@ -1,6 +1,7 @@
 package webassets_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime"
@@ -12,9 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 	"unicode"
 
+	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/webassets"
 )
@@ -390,19 +393,19 @@ func TestRootHandleAndCloseLifecycle(t *testing.T) {
 	assertError(t, request(h, http.MethodHead, "/", "", nil), http.StatusNotFound, "not_found", true)
 }
 
+type workspaceService struct{ domain.Service }
+
+func (workspaceService) Workspace(context.Context) (domain.Workspace, error) {
+	return domain.Workspace{ID: "workspace", Name: "工作区"}, nil
+}
+
 func TestTransportRoutePrecedenceAndGuards(t *testing.T) {
 	h, _ := fixture(t)
-	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress},
-		httpapi.Route{Method: http.MethodGet, Pattern: "/", Handler: h.ServeHTTP},
-		httpapi.Route{Method: http.MethodHead, Pattern: "/", Handler: h.ServeHTTP},
-		httpapi.Route{Method: http.MethodGet, Pattern: "/api/v1/probe", Handler: func(w http.ResponseWriter, _ *http.Request) {
-			httpapi.WriteJSON(w, http.StatusOK, map[string]string{"source": "api"})
-		}},
-	)
+	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress, SQLiteSync: "full", UserVersion: 100}, workspaceService{}, h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for target, body := range map[string]string{"/": indexBody, "/groups/one": indexBody, "/healthz": "{\"status\":\"ready\"}\n", "/api/v1/probe": "{\"source\":\"api\"}\n"} {
+	for target, body := range map[string]string{"/": indexBody, "/projects/one": indexBody, "/healthz": "{\"status\":\"ok\",\"sqlite_sync\":\"full\",\"user_version\":100}\n", "/api/v1/workspace": "{\"id\":\"workspace\",\"name\":\"工作区\"}\n"} {
 		w := request(server.Handler, http.MethodGet, target, "text/html", nil)
 		if w.Code != http.StatusOK || w.Body.String() != body {
 			t.Fatalf("specific route precedence %s: %d %q", target, w.Code, w.Body.String())
@@ -411,10 +414,13 @@ func TestTransportRoutePrecedenceAndGuards(t *testing.T) {
 	for _, target := range []string{"/api", "/api/v1/missing", "/healthz/missing", "/assets/missing-Ab12Cd34.js"} {
 		assertError(t, request(server.Handler, http.MethodGet, target, "text/html", nil), http.StatusNotFound, "not_found", false)
 	}
+	for _, target := range []string{"/api/v1/unregistered", "/api/v1/member-tools/unregistered"} {
+		assertError(t, request(server.Handler, http.MethodPost, target, "text/html", nil), http.StatusNotFound, "not_found", false)
+	}
 	assertError(t, request(server.Handler, http.MethodHead, "/missing.js", "text/html", nil), http.StatusNotFound, "not_found", true)
 	for _, tt := range []struct{ method, host, origin, code string }{
-		{"GET", "attacker.example:7310", "", "invalid_host"},
-		{"POST", httpapi.DefaultAddress, "http://attacker.example", "invalid_origin"},
+		{"GET", "attacker.example:7310", "", "forbidden"},
+		{"POST", httpapi.DefaultAddress, "http://attacker.example", "forbidden"},
 	} {
 		r := httptest.NewRequest(tt.method, "/", nil)
 		r.Host = tt.host
@@ -424,5 +430,25 @@ func TestTransportRoutePrecedenceAndGuards(t *testing.T) {
 		w := httptest.NewRecorder()
 		server.Handler.ServeHTTP(w, r)
 		assertError(t, w, http.StatusForbidden, tt.code, false)
+	}
+}
+
+func TestEmbeddedFilesystemUsesTheSameSPAAndAssetResponses(t *testing.T) {
+	files := fstest.MapFS{
+		"index.html":             {Data: []byte(indexBody)},
+		"assets/app-Ab12Cd34.js": {Data: []byte(assetBody)},
+	}
+	h, err := webassets.FromFS(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	index := request(h, http.MethodGet, "/projects/one", "text/html", nil)
+	if index.Code != 200 || index.Body.String() != indexBody || index.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("embedded app root: %d %s", index.Code, index.Body.String())
+	}
+	asset := request(h, http.MethodGet, assetPath, "", map[string]string{"Range": "bytes=0-5"})
+	if asset.Code != 206 || asset.Body.String() != assetBody[:6] || asset.Header().Get("Cache-Control") != immutable {
+		t.Fatalf("embedded asset range: %d %s", asset.Code, asset.Body.String())
 	}
 }

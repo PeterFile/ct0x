@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,454 +8,338 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
-	"unicode"
+
+	"agentworkspace/internal/domain"
 )
 
-func hasChinese(text string) bool {
-	return strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) })
+type apiStub struct {
+	domain.Service
+	bus       domain.EventBus
+	history   func(domain.Scope, domain.HistoryQuery) (domain.Page[domain.Message], error)
+	create    func(domain.ProjectInput, domain.Mutation) (domain.Project, error)
+	reconcile func(domain.ReconcileInput) (domain.ReconcileResult, error)
+	auth      func(string) (domain.ExecutionIdentity, error)
+	tool      func(domain.ExecutionIdentity, domain.MemberCall) (any, error)
 }
 
-func mustServer(t *testing.T, address string, routes ...Route) *http.Server {
+func (s apiStub) Events() domain.EventBus { return s.bus }
+func (s apiStub) History(_ context.Context, scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+	return s.history(scope, q)
+}
+func (s apiStub) CreateProject(_ context.Context, in domain.ProjectInput, m domain.Mutation) (domain.Project, error) {
+	return s.create(in, m)
+}
+func (s apiStub) ReconcileAttempt(_ context.Context, _, _ domain.ID, in domain.ReconcileInput, _ domain.Mutation) (domain.ReconcileResult, error) {
+	return s.reconcile(in)
+}
+func (s apiStub) CancelAttempt(_ context.Context, p, a domain.ID, _ domain.Mutation) (domain.Attempt, error) {
+	return domain.Attempt{ID: a, ProjectID: p, State: domain.RunCancelRequested}, nil
+}
+func (s apiStub) ChannelByName(_ context.Context, p domain.ID, name string) (domain.Channel, error) {
+	return domain.Channel{ProjectID: p, ChannelInput: domain.ChannelInput{Name: name}}, nil
+}
+func (s apiStub) AuthenticateMember(_ context.Context, token string) (domain.ExecutionIdentity, error) {
+	return s.auth(token)
+}
+func (s apiStub) CallMemberTool(_ context.Context, identity domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
+	return s.tool(identity, call)
+}
+
+func serverFor(t *testing.T, s domain.Service, addr string) *http.Server {
 	t.Helper()
-	server, err := NewServer(address, routes...)
+	server, err := NewServerWithConfig(Config{Address: addr, DevOrigin: "http://localhost:5173", SQLiteSync: "normal", UserVersion: 100}, s, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return server
 }
 
-func assertError(t *testing.T, status int, header http.Header, body []byte, wantStatus int, wantCode string) {
+func callHTTP(t *testing.T, server *http.Server, method, target, body string, headers http.Header) *httptest.ResponseRecorder {
 	t.Helper()
-	if status != wantStatus {
-		t.Fatalf("status = %d, want %d; body = %s", status, wantStatus, body)
+	r := httptest.NewRequest(method, "http://"+server.Addr+target, strings.NewReader(body))
+	r.Header = headers.Clone()
+	if r.Header == nil {
+		r.Header = make(http.Header)
 	}
-	var envelope map[string]map[string]string
-	if err := json.Unmarshal(body, &envelope); err != nil {
-		t.Fatalf("error is not JSON: %s (%v)", body, err)
-	}
-	if len(envelope) != 1 || len(envelope["error"]) != 2 || envelope["error"]["code"] != wantCode || !hasChinese(envelope["error"]["message"]) {
-		t.Fatalf("unexpected error contract: %s", body)
-	}
-	if !strings.HasPrefix(header.Get("Content-Type"), "application/json") || header.Get("Access-Control-Allow-Origin") != "" {
-		t.Fatalf("unexpected response headers: %v", header)
-	}
-}
-
-func TestListenerAddress(t *testing.T) {
-	for _, address := range []string{DefaultAddress, "127.0.0.2:7310", "127.0.0.1:80", "[::1]:7310", "[::1]:80", "[0:0:0:0:0:0:0:1]:7310"} {
-		t.Run(address, func(t *testing.T) {
-			server := mustServer(t, address)
-			if server.Addr == "" || server.Handler == nil {
-				t.Fatal("server must have an explicit address and handler")
-			}
-		})
-	}
-	for _, address := range []string{"", "localhost:7310", "attacker.example:7310", ":7310", "0.0.0.0:7310", "[::]:7310", "192.168.1.1:7310", "[2001:db8::1]:7310", "127.0.0.1", "127.0.0.1:0", "[::1]:0", "127.0.0.1:http", "127.0.0.1:-1", "127.0.0.1:65536", "[::1%lo0]:7310", "http://127.0.0.1:7310", "user@127.0.0.1:7310"} {
-		t.Run("reject/"+address, func(t *testing.T) {
-			if _, err := NewServer(address); err == nil {
-				t.Fatalf("accepted unsafe or unresolved listener %q", address)
-			} else if !hasChinese(err.Error()) {
-				t.Fatalf("configuration error must be Chinese: %v", err)
-			}
-		})
-	}
-}
-
-func TestRouteConflicts(t *testing.T) {
-	route := Route{Method: http.MethodGet, Pattern: "/probe", Handler: func(http.ResponseWriter, *http.Request) {}}
-	for _, routes := range [][]Route{{route, route}, {{Method: http.MethodGet, Pattern: "/healthz", Handler: route.Handler}}} {
-		if _, err := NewServer(DefaultAddress, routes...); err == nil {
-			t.Fatal("duplicate routes must not silently replace another handler")
-		}
-	}
-}
-
-func TestWriteJSONEncodingFailure(t *testing.T) {
-	w := httptest.NewRecorder()
-	WriteJSON(w, http.StatusOK, make(chan int))
-	assertError(t, w.Code, w.Header(), w.Body.Bytes(), http.StatusInternalServerError, "internal_error")
-}
-
-func TestHostGuard(t *testing.T) {
-	for _, tt := range []struct {
-		address string
-		valid   []string
-		invalid []string
-	}{
-		{DefaultAddress, []string{DefaultAddress}, []string{"", "localhost:7310", "attacker.example:7310", "127.0.0.1", "127.0.0.1:80", "127.0.0.1:7311", "127.0.0.2:7310", "127.0.0.1:07310", "127.0.0.1:7310.", "user@127.0.0.1:7310"}},
-		{"[::1]:7310", []string{"[::1]:7310"}, []string{"::1", "[::1]", "[::1]:7311", "[0:0:0:0:0:0:0:1]:7310", DefaultAddress}},
-		{"127.0.0.1:80", []string{"127.0.0.1", "127.0.0.1:80"}, []string{"127.0.0.1:81", "localhost"}},
-		{"[::1]:80", []string{"[::1]", "[::1]:80"}, []string{"::1", "[::1]:81"}},
-	} {
-		t.Run(tt.address, func(t *testing.T) {
-			server := mustServer(t, tt.address)
-			for _, host := range tt.valid {
-				r := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-				r.Host = host
-				r.Header.Set("X-Forwarded-Host", "attacker.example")
-				r.Header.Set("X-Forwarded-Proto", "https")
-				r.Header.Set("Forwarded", "host=attacker.example;proto=https")
-				w := httptest.NewRecorder()
-				server.Handler.ServeHTTP(w, r)
-				if w.Code != http.StatusOK {
-					t.Fatalf("valid host %q rejected: %d %s", host, w.Code, w.Body)
-				}
-			}
-			for _, host := range tt.invalid {
-				for _, path := range []string{"/healthz", "/missing", "/api/v1/groups"} {
-					r := httptest.NewRequest(http.MethodGet, path, nil)
-					r.Host = host
-					r.Header.Set("X-Forwarded-Host", tt.address)
-					r.Header.Set("Forwarded", "host="+tt.address)
-					w := httptest.NewRecorder()
-					server.Handler.ServeHTTP(w, r)
-					assertError(t, w.Code, w.Header(), w.Body.Bytes(), http.StatusForbidden, "invalid_host")
-				}
-			}
-		})
-	}
-}
-
-func TestHealthAndRouting(t *testing.T) {
-	server := mustServer(t, DefaultAddress, Route{Method: http.MethodGet, Pattern: "/api/v1/probes/{id}", Handler: func(w http.ResponseWriter, r *http.Request) {
-		WriteJSON(w, http.StatusOK, map[string]string{"id": r.PathValue("id")})
-	}})
-	for _, tt := range []struct {
-		method, path, code, allow string
-		status                    int
-	}{
-		{http.MethodGet, "/healthz", "", "", http.StatusOK},
-		{http.MethodPost, "/healthz", "method_not_allowed", "GET", http.StatusMethodNotAllowed},
-		{http.MethodHead, "/healthz", "method_not_allowed", "GET", http.StatusMethodNotAllowed},
-		{http.MethodOptions, "/healthz", "method_not_allowed", "GET", http.StatusMethodNotAllowed},
-		{http.MethodGet, "/api/v1/groups", "not_found", "", http.StatusNotFound},
-		{http.MethodPost, "/missing", "not_found", "", http.StatusNotFound},
-		{http.MethodGet, "/api/v1/probes/probe-1", "", "", http.StatusOK},
-		{http.MethodDelete, "/api/v1/probes/probe-1", "method_not_allowed", "GET", http.StatusMethodNotAllowed},
-	} {
-		t.Run(tt.method+tt.path, func(t *testing.T) {
-			r := httptest.NewRequest(tt.method, "http://"+DefaultAddress+tt.path, nil)
-			w := httptest.NewRecorder()
-			server.Handler.ServeHTTP(w, r)
-			if tt.code != "" {
-				assertError(t, w.Code, w.Header(), w.Body.Bytes(), tt.status, tt.code)
-				if w.Header().Get("Allow") != tt.allow {
-					t.Fatalf("Allow = %q, want %q", w.Header().Get("Allow"), tt.allow)
-				}
-				return
-			}
-			var got map[string]string
-			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != tt.status || len(got) != 1 {
-				t.Fatalf("unexpected response: %d %s (%v)", w.Code, w.Body, err)
-			}
-			if tt.path == "/healthz" && got["status"] != "ready" || tt.path != "/healthz" && got["id"] != "probe-1" {
-				t.Fatalf("unexpected readiness or route response: %v", got)
-			}
-			if !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") || w.Header().Get("Access-Control-Allow-Origin") != "" {
-				t.Fatalf("unexpected JSON/CORS headers: %v", w.Header())
-			}
-		})
-	}
-}
-
-func mutationRoutes() []Route {
-	routes := make([]Route, 0, 4)
-	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		routes = append(routes, Route{Method: method, Pattern: "/api/v1/probes", Handler: func(w http.ResponseWriter, r *http.Request) {
-			var input struct {
-				Name    string `json:"name"`
-				Options struct {
-					Note string `json:"note"`
-				} `json:"options"`
-				Rows []struct {
-					Value string `json:"value"`
-				} `json:"rows"`
-			}
-			if DecodeJSON(w, r, &input) {
-				WriteJSON(w, http.StatusCreated, input)
-			}
-		}})
-	}
-	return routes
-}
-
-func TestMutationOrigin(t *testing.T) {
-	for _, address := range []string{DefaultAddress, "[::1]:7310", "127.0.0.1:80", "[::1]:80"} {
-		t.Run(address, func(t *testing.T) {
-			server := mustServer(t, address, mutationRoutes()...)
-			origin := "http://" + address
-			for _, tt := range []struct {
-				name    string
-				origins []string
-				sites   []string
-				mode    string
-				allowed bool
-			}{
-				{"local client", nil, nil, "", true},
-				{"same origin", []string{origin}, nil, "", true},
-				{"same origin fetch", []string{origin}, []string{"same-origin"}, "cors", true},
-				{"user initiated", []string{origin}, []string{"none"}, "navigate", true},
-				{"foreign", []string{"http://attacker.example"}, nil, "", false},
-				{"dev origin not enabled", []string{"http://localhost:5173"}, nil, "", false},
-				{"wrong scheme", []string{"https://" + address}, nil, "", false},
-				{"null", []string{"null"}, nil, "", false},
-				{"empty", []string{""}, nil, "", false},
-				{"malformed", []string{"://"}, nil, "", false},
-				{"userinfo", []string{"http://user@" + address}, nil, "", false},
-				{"path", []string{origin + "/"}, nil, "", false},
-				{"query", []string{origin + "?x=1"}, nil, "", false},
-				{"fragment", []string{origin + "#fragment"}, nil, "", false},
-				{"list", []string{origin + " http://attacker.example"}, nil, "", false},
-				{"comma list", []string{origin + ", " + origin}, nil, "", false},
-				{"repeated same", []string{origin, origin}, nil, "", false},
-				{"repeated foreign", []string{origin, "http://attacker.example"}, nil, "", false},
-				{"cross site", []string{origin}, []string{"cross-site"}, "", false},
-				{"same site is not same origin", []string{origin}, []string{"same-site"}, "", false},
-				{"bad site", []string{origin}, []string{"garbage"}, "", false},
-				{"empty site", []string{origin}, []string{""}, "", false},
-				{"multiple sites", []string{origin}, []string{"same-origin", "cross-site"}, "", false},
-				{"joined sites", []string{origin}, []string{"same-origin, cross-site"}, "", false},
-				{"no origin cross site", nil, []string{"cross-site"}, "", false},
-				{"no origin same origin metadata", nil, []string{"same-origin"}, "", false},
-				{"no origin navigation", nil, []string{"none"}, "navigate", false},
-				{"no origin other browser metadata", nil, nil, "cors", false},
-			} {
-				for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-					t.Run(tt.name+"/"+method, func(t *testing.T) {
-						r := httptest.NewRequest(method, "http://"+address+"/api/v1/probes", strings.NewReader(`{"name":"test"}`))
-						r.Header.Set("Content-Type", "application/json")
-						for _, value := range tt.origins {
-							r.Header.Add("Origin", value)
-						}
-						for _, value := range tt.sites {
-							r.Header.Add("Sec-Fetch-Site", value)
-						}
-						if tt.mode != "" {
-							r.Header.Set("Sec-Fetch-Mode", tt.mode)
-						}
-						r.Header.Set("X-Forwarded-Host", "attacker.example")
-						r.Header.Set("X-Forwarded-Proto", "https")
-						w := httptest.NewRecorder()
-						server.Handler.ServeHTTP(w, r)
-						if !tt.allowed {
-							assertError(t, w.Code, w.Header(), w.Body.Bytes(), http.StatusForbidden, "invalid_origin")
-						} else if w.Code != http.StatusCreated {
-							t.Fatalf("valid mutation rejected: %d %s", w.Code, w.Body)
-						}
-					})
-				}
-			}
-		})
-	}
-}
-
-func TestDefaultPortOrigins(t *testing.T) {
-	for _, literal := range []string{"127.0.0.1", "[::1]"} {
-		server := mustServer(t, literal+":80", mutationRoutes()...)
-		for _, host := range []string{literal, literal + ":80"} {
-			for _, origin := range []string{"http://" + literal, "http://" + literal + ":80"} {
-				r := httptest.NewRequest(http.MethodPost, "/api/v1/probes", strings.NewReader(`{}`))
-				r.Host = host
-				r.Header.Set("Origin", origin)
-				r.Header.Set("Content-Type", "application/json")
-				w := httptest.NewRecorder()
-				server.Handler.ServeHTTP(w, r)
-				if w.Code != http.StatusCreated {
-					t.Fatalf("equivalent default-port origin rejected: host=%s origin=%s: %d %s", host, origin, w.Code, w.Body)
-				}
-			}
-		}
-	}
-}
-
-func TestStrictJSON(t *testing.T) {
-	server := mustServer(t, DefaultAddress, mutationRoutes()...)
-	for _, tt := range []struct {
-		name, body string
-		types      []string
-		status     int
-		code       string
-	}{
-		{"object", `{"name":"中文"}`, []string{"application/json"}, 201, ""},
-		{"empty object", `{}`, []string{"application/json"}, 201, ""},
-		{"whitespace", " \n{\"name\":\"test\"}\t\r\n", []string{"application/json"}, 201, ""},
-		{"utf8 charset", `{}`, []string{`application/json; charset="UTF-8"`}, 201, ""},
-		{"optional parameter", `{}`, []string{`application/json; profile="local"`}, 201, ""},
-		{"missing type", `{}`, nil, 415, "unsupported_media_type"},
-		{"wrong type", `{}`, []string{"text/plain"}, 415, "unsupported_media_type"},
-		{"json suffix not accepted", `{}`, []string{"application/problem+json"}, 415, "unsupported_media_type"},
-		{"wrong charset", `{}`, []string{"application/json; charset=iso-8859-1"}, 415, "unsupported_media_type"},
-		{"malformed type", `{}`, []string{"application/json; charset"}, 415, "unsupported_media_type"},
-		{"conflicting parameters", `{}`, []string{"application/json; charset=utf-8; charset=ascii"}, 415, "unsupported_media_type"},
-		{"repeated type", `{}`, []string{"application/json", "application/json"}, 415, "unsupported_media_type"},
-		{"conflicting types", `{}`, []string{"application/json", "text/plain"}, 415, "unsupported_media_type"},
-		{"joined types", `{}`, []string{"application/json, application/json"}, 415, "unsupported_media_type"},
-		{"empty", ``, []string{"application/json"}, 400, "invalid_json"},
-		{"blank", " \n\t", []string{"application/json"}, 400, "invalid_json"},
-		{"null", `null`, []string{"application/json"}, 400, "invalid_json"},
-		{"array", `[]`, []string{"application/json"}, 400, "invalid_json"},
-		{"string", `"name"`, []string{"application/json"}, 400, "invalid_json"},
-		{"number", `1`, []string{"application/json"}, 400, "invalid_json"},
-		{"boolean", `true`, []string{"application/json"}, 400, "invalid_json"},
-		{"unknown field", `{"extra":1}`, []string{"application/json"}, 400, "invalid_json"},
-		{"caller identity", `{"name":"test","sender_id":"admin"}`, []string{"application/json"}, 400, "invalid_json"},
-		{"nested unknown", `{"options":{"extra":1}}`, []string{"application/json"}, 400, "invalid_json"},
-		{"wrong field type", `{"name":1}`, []string{"application/json"}, 400, "invalid_json"},
-		{"duplicate field", `{"name":"first","name":"second"}`, []string{"application/json"}, 400, "invalid_json"},
-		{"case alias duplicate", `{"name":"first","Name":"second"}`, []string{"application/json"}, 400, "invalid_json"},
-		{"escaped duplicate", `{"name":"first","na\u006de":"second"}`, []string{"application/json"}, 400, "invalid_json"},
-		{"nested duplicate", `{"options":{"note":"first","note":"second"}}`, []string{"application/json"}, 400, "invalid_json"},
-		{"array duplicate", `{"rows":[{"value":"first","value":"second"}]}`, []string{"application/json"}, 400, "invalid_json"},
-		{"distinct array objects", `{"rows":[{"value":"first"},{"value":"second"}]}`, []string{"application/json"}, 201, ""},
-		{"second object", `{} {}`, []string{"application/json"}, 400, "invalid_json"},
-		{"trailing null", `{} null`, []string{"application/json"}, 400, "invalid_json"},
-		{"trailing junk", `{} junk`, []string{"application/json"}, 400, "invalid_json"},
-		{"incomplete", `{"name":`, []string{"application/json"}, 400, "invalid_json"},
-		{"invalid utf8", "{\"name\":\"\xff\"}", []string{"application/json"}, 400, "invalid_json"},
-		{"unicode outside JSON", "\u00a0{}", []string{"application/json"}, 400, "invalid_json"},
-		{"at limit", `{"name":"` + strings.Repeat("x", MaxJSONBodyBytes-11) + `"}`, []string{"application/json"}, 201, ""},
-		{"over limit", `{"name":"` + strings.Repeat("x", MaxJSONBodyBytes-10) + `"}`, []string{"application/json"}, 413, "body_too_large"},
-		{"trailing whitespace over limit", `{}` + strings.Repeat(" ", MaxJSONBodyBytes), []string{"application/json"}, 413, "body_too_large"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodPost, "http://"+DefaultAddress+"/api/v1/probes?name=query&name=duplicate", strings.NewReader(tt.body))
-			for _, value := range tt.types {
-				r.Header.Add("Content-Type", value)
-			}
-			w := httptest.NewRecorder()
-			server.Handler.ServeHTTP(w, r)
-			if tt.code != "" {
-				assertError(t, w.Code, w.Header(), w.Body.Bytes(), tt.status, tt.code)
-			} else if w.Code != tt.status {
-				t.Fatalf("valid JSON rejected: %d %s", w.Code, w.Body)
-			} else if tt.name == "object" && !strings.Contains(w.Body.String(), `"name":"中文"`) {
-				t.Fatalf("query parameters must not override or merge into the body: %s", w.Body)
-			}
-		})
-	}
-}
-
-func TestServerTimeoutsAndContext(t *testing.T) {
-	var captured context.Context
-	server := mustServer(t, DefaultAddress, Route{Method: http.MethodGet, Pattern: "/context", Handler: func(w http.ResponseWriter, r *http.Request) {
-		captured = r.Context()
-		deadline, ok := captured.Deadline()
-		if !ok || time.Until(deadline) <= 0 || time.Until(deadline) > 15*time.Second {
-			t.Errorf("short requests need a bounded context deadline: %v %v", deadline, ok)
-		}
-		WriteJSON(w, http.StatusOK, struct{}{})
-	}})
-	if server.ReadHeaderTimeout <= 0 || server.ReadTimeout < server.ReadHeaderTimeout || server.WriteTimeout <= server.ReadTimeout || server.IdleTimeout <= 0 || server.MaxHeaderBytes <= 0 || server.MaxHeaderBytes > 64<<10 {
-		t.Errorf("server limits are missing or inconsistent: %+v", server)
-	}
-	r := httptest.NewRequest(http.MethodGet, "http://"+DefaultAddress+"/context", nil)
-	server.Handler.ServeHTTP(httptest.NewRecorder(), r)
-	if captured == nil || captured.Err() != context.Canceled {
-		t.Fatal("request context must be cancelled after handler returns")
-	}
-}
-
-func TestRealHTTPStack(t *testing.T) {
-	ts := httptest.NewUnstartedServer(nil)
-	ts.Config = mustServer(t, ts.Listener.Addr().String(), mutationRoutes()...)
-	ts.Start()
-	t.Cleanup(ts.Close)
-	client := ts.Client()
-	client.Timeout = 5 * time.Second
-
-	for _, tt := range []struct {
-		name, method, path, host, origin, code string
-		status                                 int
-	}{
-		{"health", http.MethodGet, "/healthz", "", "", "", 200},
-		{"host defense", http.MethodGet, "/healthz", "attacker.example", "", "invalid_host", 403},
-		{"wrong port", http.MethodGet, "/healthz", "127.0.0.1:1", "", "invalid_host", 403},
-		{"local mutation", http.MethodPost, "/api/v1/probes", "", "", "", 201},
-		{"same origin", http.MethodPost, "/api/v1/probes", "", ts.URL, "", 201},
-		{"foreign origin", http.MethodPost, "/api/v1/probes", "", "http://attacker.example", "invalid_origin", 403},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			r, err := http.NewRequest(tt.method, ts.URL+tt.path, strings.NewReader(`{"name":"real"}`))
-			if err != nil {
-				t.Fatal(err)
-			}
-			r.Host = tt.host
-			r.Header.Set("Content-Type", "application/json")
-			r.Header.Set("X-Forwarded-Host", ts.Listener.Addr().String())
-			if tt.origin != "" {
-				r.Header.Set("Origin", tt.origin)
-			}
-			response, err := client.Do(r)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer response.Body.Close()
-			body, err := io.ReadAll(response.Body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tt.code != "" {
-				assertError(t, response.StatusCode, response.Header, body, tt.status, tt.code)
-			} else if response.StatusCode != tt.status {
-				t.Fatalf("unexpected real HTTP response: %d %s", response.StatusCode, body)
-			}
-		})
-	}
-
-	for _, tt := range []struct {
-		name, request, code string
-		status              int
-	}{
-		{"options star host guard", "OPTIONS * HTTP/1.1\r\nHost: attacker.example\r\n", "invalid_host", 403},
-		{"options star not fake success", "OPTIONS * HTTP/1.1\r\nHost: " + ts.Listener.Addr().String() + "\r\n", "not_found", 404},
-		{"absolute URI uses effective host", "GET http://attacker.example/healthz HTTP/1.1\r\nHost: " + ts.Listener.Addr().String() + "\r\n", "invalid_host", 403},
-		{"duplicate origin", "POST /api/v1/probes HTTP/1.1\r\nHost: " + ts.Listener.Addr().String() + "\r\nOrigin: " + ts.URL + "\r\nOrigin: " + ts.URL + "\r\nContent-Length: 2\r\nContent-Type: application/json\r\n", "invalid_origin", 403},
-		{"duplicate content type", "POST /api/v1/probes HTTP/1.1\r\nHost: " + ts.Listener.Addr().String() + "\r\nContent-Type: application/json\r\nContent-Type: application/json\r\nContent-Length: 2\r\n", "unsupported_media_type", 415},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			connection, err := net.DialTimeout("tcp", ts.Listener.Addr().String(), time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer connection.Close()
-			if err := connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := fmt.Fprint(connection, tt.request+"Connection: close\r\n\r\n{}"); err != nil {
-				t.Fatal(err)
-			}
-			response, err := http.ReadResponse(bufio.NewReader(connection), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer response.Body.Close()
-			body, err := io.ReadAll(response.Body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			assertError(t, response.StatusCode, response.Header, body, tt.status, tt.code)
-		})
-	}
-
-	t.Run("chunked over limit", func(t *testing.T) {
-		r, err := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/probes", strings.NewReader(`{}`+strings.Repeat(" ", MaxJSONBodyBytes)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		r.ContentLength = -1
+	if body != "" && r.Header.Get("Content-Type") == "" {
 		r.Header.Set("Content-Type", "application/json")
-		response, err := client.Do(r)
+	}
+	w := httptest.NewRecorder()
+	server.Handler.ServeHTTP(w, r)
+	return w
+}
+
+func TestRESTMutationAndReconcileStatus(t *testing.T) {
+	var first domain.Mutation
+	calls := 0
+	stub := apiStub{
+		create: func(in domain.ProjectInput, m domain.Mutation) (domain.Project, error) {
+			calls++
+			if m.Key != "request-1" || len(m.PayloadSHA256) != 64 {
+				t.Fatalf("mutation = %+v", m)
+			}
+			if first.Key == "" {
+				first = m
+			}
+			if first.PayloadSHA256 != m.PayloadSHA256 {
+				return domain.Project{}, domain.Conflict
+			}
+			return domain.Project{ID: "prj", ProjectInput: in}, nil
+		},
+		reconcile: func(in domain.ReconcileInput) (domain.ReconcileResult, error) {
+			if in.Process.PID == 1 {
+				return domain.ReconcileResult{}, domain.PreconditionFailed
+			}
+			return domain.ReconcileResult{}, &domain.Problem{Code: domain.PreconditionRequired, Writes: []domain.ReconcileDetail{{OperationID: "write-1", ObservedHash: "new", PreimageHash: "old"}}}
+		},
+	}
+	s := serverFor(t, stub, DefaultAddress)
+	headers := http.Header{"Idempotency-Key": {"request-1"}}
+	for _, tc := range []struct {
+		body   string
+		status int
+	}{
+		{`{"name":"项目","description":"用途"}`, 201},
+		{`{ "description":"用途", "name":"项目" }`, 201},
+		{`{"name":"其他","description":"用途"}`, 409},
+		{`{"name":"项目","name":"其他"}`, 400},
+		{`{"name":"项目","workspace_id":"forged"}`, 400},
+	} {
+		w := callHTTP(t, s, "POST", "/api/v1/projects", tc.body, headers)
+		if w.Code != tc.status {
+			t.Fatalf("%d wanted %d: %s", w.Code, tc.status, w.Body.String())
+		}
+	}
+	if calls != 3 {
+		t.Fatalf("project calls = %d", calls)
+	}
+	cancel := callHTTP(t, s, "POST", "/api/v1/projects/p/attempts/a/cancel", "", nil)
+	if cancel.Code != 202 || !strings.Contains(cancel.Body.String(), `"state":"cancel_requested"`) {
+		t.Fatalf("cancel: %d %s", cancel.Code, cancel.Body.String())
+	}
+	for _, pid := range []int{1, 2} {
+		response := callHTTP(t, s, "POST", "/api/v1/projects/p/attempts/a/reconcile", fmt.Sprintf(`{"process":{"pid":%d},"mode":"failed_reconciled"}`, pid), nil)
+		status := 412
+		if pid == 2 {
+			status = 428
+		}
+		if response.Code != status || pid == 2 && !strings.Contains(response.Body.String(), `"writes":[{"operation_id":"write-1"`) {
+			t.Fatalf("reconcile: %d %s", response.Code, response.Body.String())
+		}
+	}
+	for _, tc := range []struct {
+		method, target string
+		headers        http.Header
+		status         int
+	}{
+		{"GET", "/api/v1/projects/p/channels/by-name/messages", nil, 200},
+		{"GET", "/api/v1/projects/p/channels/by-name/messages", http.Header{"Origin": {"http://localhost:5173"}}, 200},
+		{"GET", "/api/v1/projects/p/channels/by-name/messages", http.Header{"Origin": {"http://remote.invalid"}}, 403},
+	} {
+		w := callHTTP(t, s, tc.method, tc.target, "", tc.headers)
+		if w.Code != tc.status || w.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Fatalf("%s %s: %d %s", tc.method, tc.target, w.Code, w.Body.String())
+		}
+	}
+}
+
+type busStub struct {
+	subscribe func(domain.Scope, string) <-chan domain.Event
+}
+
+func (b busStub) Publish(domain.Event) { panic("read transport published an event") }
+func (b busStub) Subscribe(_ context.Context, scope domain.Scope, after string) (<-chan domain.Event, error) {
+	return b.subscribe(scope, after), nil
+}
+
+func TestBoundedSSEPaginationCursorNotAckAndChineseErrors(t *testing.T) {
+	var historyCalls int
+	baseScope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	observed := make(chan string, 4)
+	stub := apiStub{
+		history: func(scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+			historyCalls++
+			scope.ThreadID = ""
+			if scope != baseScope || q.Limit != 2 || q.Before != "previous" || q.Text != "关键词" {
+				t.Fatalf("bounded query: %+v %+v", scope, q)
+			}
+			return domain.Page[domain.Message]{Items: []domain.Message{}, NextCursor: "next"}, nil
+		},
+		bus: busStub{subscribe: func(scope domain.Scope, after string) <-chan domain.Event {
+			observed <- string(scope.ProjectID) + "/" + string(scope.ChannelID) + ":" + after
+			size := 300
+			if strings.HasPrefix(after, "expired") {
+				size = 1
+			}
+			ch := make(chan domain.Event, size)
+			for i := 1; i <= size; i++ {
+				event := domain.Event{ID: fmt.Sprint(i), Type: domain.EventMessage, Scope: scope}
+				if strings.HasPrefix(after, "expired") {
+					event.Type = domain.EventReset
+					event.ID = "new-cursor"
+					if after == "expired-empty" {
+						event.ID = ""
+					}
+				}
+				ch <- event
+			}
+			close(ch)
+			return ch
+		}},
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := serverFor(t, stub, listener.Addr().String())
+	go s.Serve(listener)
+	t.Cleanup(func() { _ = s.Close() })
+	path := "/api/v1/projects/p/channels/c/history"
+	for _, q := range []string{"limit=201", "limit=1&limit=2", "limit=0", "after_sequence=-1", "unbounded=true"} {
+		w := callHTTP(t, s, "GET", path+"?"+q, "", nil)
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "请求参数有误") {
+			t.Fatalf("invalid %s: %d %s", q, w.Code, w.Body.String())
+		}
+	}
+	w := callHTTP(t, s, "GET", path+"?limit=2&before=previous&q=%E5%85%B3%E9%94%AE%E8%AF%8D&thread_id=t", "", nil)
+	if historyCalls != 1 || w.Code != 200 || !strings.Contains(w.Body.String(), `"next_cursor":"next"`) {
+		t.Fatalf("history: %d %s (calls=%d)", w.Code, w.Body.String(), historyCalls)
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	for _, tc := range []struct {
+		after, last, want string
+		events            int
+	}{
+		{"initial", "resume-12", "resume-12", 256},
+		{"expired", "", "expired", 1},
+		{"expired-empty", "", "expired-empty", 1},
+	} {
+		r, err := http.NewRequest("GET", "http://"+s.Addr+eventsPath+"?project_id=p&channel_id=c&after="+tc.after, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer response.Body.Close()
-		body, err := io.ReadAll(response.Body)
+		if tc.last != "" {
+			r.Header.Set("Last-Event-ID", tc.last)
+		}
+		res, err := client.Do(r)
 		if err != nil {
 			t.Fatal(err)
 		}
-		assertError(t, response.StatusCode, response.Header, body, http.StatusRequestEntityTooLarge, "body_too_large")
-	})
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+			t.Fatalf("stream: %d %s %v", res.StatusCode, res.Header, err)
+		}
+		if got := <-observed; got != "p/c:"+tc.want {
+			t.Fatalf("subscription = %s", got)
+		}
+		text := string(body)
+		if strings.Count(text, "\nevent: ") != tc.events {
+			t.Fatalf("expected %d frames", tc.events)
+		}
+		if tc.after == "expired" && !strings.Contains(text, "id: new-cursor\nevent: reset\n") {
+			t.Fatalf("reset frame: %s", text)
+		}
+		if tc.after == "expired-empty" && !strings.Contains(text, "id: \nevent: reset\n") {
+			t.Fatalf("reset did not clear EventSource cursor: %s", text)
+		}
+		if tc.last != "" && !strings.Contains(text, "id: 256\nevent: message\n") {
+			t.Fatal("missing final bounded message")
+		}
+	}
+}
+
+func TestMCPToolIdentityForgingRejected(t *testing.T) {
+	identity := domain.ExecutionIdentity{Scope: domain.Scope{ProjectID: "bound-project", ChannelID: "bound-channel", ThreadID: "bound-thread"}, MemberID: "bound-member", SessionID: "bound-session", Generation: 9}
+	var calls int
+	stub := apiStub{
+		auth: func(token string) (domain.ExecutionIdentity, error) {
+			if token != "private" {
+				return domain.ExecutionIdentity{}, domain.Unauthorized
+			}
+			return identity, nil
+		},
+		tool: func(got domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
+			calls++
+			if !reflect.DeepEqual(got, identity) || call.Name != domain.ToolCreateTask || len(call.PayloadSHA256) != 64 {
+				t.Fatalf("call identity = %+v, call = %+v", got, call)
+			}
+			in, ok := call.Input.(domain.ToolCreateTaskInput)
+			if !ok || in.Title != "题目" || in.IdempotencyKey != "write-1" {
+				t.Fatalf("typed args = %#v", call.Input)
+			}
+			return domain.Task{ID: "result"}, nil
+		},
+	}
+	s := serverFor(t, stub, DefaultAddress)
+	headers := http.Header{"Accept": {"application/json, text/event-stream"}, "Authorization": {"Bearer private"}, "Mcp-Protocol-Version": {"2025-06-18"}}
+	post := func(body string) *httptest.ResponseRecorder {
+		return callHTTP(t, s, "POST", domain.MemberMCPPath, body, headers)
+	}
+	initialize := post(`{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"测试","version":"1"},"capabilities":{}}}`)
+	if initialize.Code != 200 || !strings.Contains(initialize.Body.String(), `"name":"aw_member"`) {
+		t.Fatalf("initialize: %d %s", initialize.Code, initialize.Body.String())
+	}
+	notification := post(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if notification.Code != 202 || notification.Body.Len() != 0 {
+		t.Fatalf("notification: %d %s", notification.Code, notification.Body.String())
+	}
+	list := post(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var definitions struct {
+		Result struct {
+			Tools []struct {
+				Name        string
+				InputSchema struct {
+					AdditionalProperties *bool
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != 16 {
+		t.Fatalf("tools/list: %d %s (%v)", list.Code, list.Body.String(), err)
+	}
+	names := make(map[string]bool)
+	for _, tool := range definitions.Result.Tools {
+		if names[tool.Name] || tool.InputSchema.AdditionalProperties == nil || *tool.InputSchema.AdditionalProperties {
+			t.Fatalf("open or duplicate schema: %+v", tool)
+		}
+		names[tool.Name] = true
+	}
+	parameters := `"idempotency_key":"write-1","title":"题目","acceptance":"标准"`
+	call := func(tool, args string) *httptest.ResponseRecorder {
+		return post(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":{%s}}}`, tool, args))
+	}
+	for _, field := range []string{"member_id", "caller_id", "actor_id", "project_id", "channel_id", "thread_id", "session_id", "turn_id", "attempt_id", "generation", "grants", "grant_ids", "claim_token"} {
+		w := call("create_task", parameters+fmt.Sprintf(",%q:\"forged\"", field))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"code":-32602`) {
+			t.Fatalf("%s: %d %s", field, w.Code, w.Body.String())
+		}
+	}
+	for _, bad := range []struct{ tool, args string }{
+		{"delegate_work", `"idempotency_key":"write-1","task_id":"t","delegate_member_id":"m","question":"问题","artifacts":[{"artifact_id":"a","version_id":"v","grants":["g"]}]`},
+		{"list_members", `"limit":0`},
+		{"list_members", `"limit":201`},
+		{"list_members", `"limit":1,"limit":2`},
+		{"list_members", `"limit":null`},
+		{"list_members", `"Limit":1`},
+		{"create_task", `"title":"题目","acceptance":"标准"`},
+		{"unknown", ``},
+	} {
+		w := call(bad.tool, bad.args)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"code":-32602`) {
+			t.Fatalf("%s %s: %d %s", bad.tool, bad.args, w.Code, w.Body.String())
+		}
+	}
+	ok := call("create_task", parameters)
+	if calls != 1 || ok.Code != 200 || !strings.Contains(ok.Body.String(), `"isError":false`) {
+		t.Fatalf("tool calls=%d: %d %s", calls, ok.Code, ok.Body.String())
+	}
+	headers.Set("Authorization", "Bearer forged")
+	if w := post(`{"jsonrpc":"2.0","id":3,"method":"ping"}`); w.Code != 401 || w.Header().Get("WWW-Authenticate") == "" {
+		t.Fatalf("auth: %d %s", w.Code, w.Body.String())
+	}
 }

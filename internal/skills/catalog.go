@@ -13,9 +13,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"agentworkspace/internal/domain"
 )
 
-type Root struct{ ID, Path string }
+type Root struct {
+	ID, Path string
+	Source   domain.SkillSource
+	Scope    domain.Scope
+	Priority int
+}
 
 // Limits bound each operation. MaxEntries is per directory. Listing bounds
 // roots, skill candidates and total bytes (including reads of invalid entries).
@@ -44,6 +51,11 @@ type Entry struct {
 	ID         Identity
 	SourcePath string
 	Metadata   Metadata
+	Source     domain.SkillSource
+	Scope      domain.Scope
+	Priority   int
+	Conflict   bool
+	Preferred  bool
 }
 
 type Problem struct {
@@ -97,6 +109,24 @@ func Open(roots []Root, limits Limits) (*Catalog, error) {
 			return nil, invalid("根名称为空、重复或路径无效")
 		}
 		seen[spec.ID] = true
+		if spec.Source == "" {
+			spec.Source = domain.UserSkill
+		}
+		switch spec.Source {
+		case domain.BuiltinSkill, domain.UserSkill, domain.NativeSkill:
+			if spec.Scope != (domain.Scope{}) {
+				_ = c.Close()
+				return nil, invalid("全局技能目录不能绑定项目或频道")
+			}
+		case domain.ProjectDraftSkill:
+			if spec.Scope.ProjectID == "" || spec.Scope.ThreadID != "" {
+				_ = c.Close()
+				return nil, invalid("技能草稿目录必须绑定项目")
+			}
+		default:
+			_ = c.Close()
+			return nil, invalid("技能来源无效")
+		}
 		absolute, err := filepath.Abs(spec.Path)
 		if err != nil {
 			_ = c.Close()
@@ -129,9 +159,16 @@ func (c *Catalog) Close() error {
 // Invalid entries produce Problems; exhausted limits fail the entire listing
 // rather than returning partial success.
 func (c *Catalog) List() (Listing, error) {
+	return c.ListScope(domain.Scope{})
+}
+
+func (c *Catalog) ListScope(scope domain.Scope) (Listing, error) {
 	out := Listing{Entries: []Entry{}, Problems: []Problem{}}
 	remaining, count := c.limits.MaxTotalBytes, 0
 	for _, root := range c.roots {
+		if !root.visible(scope) {
+			continue
+		}
 		entries, err := readDir(root.handle, ".", c.limits.MaxEntries)
 		if err != nil {
 			return Listing{}, err
@@ -153,11 +190,39 @@ func (c *Catalog) List() (Listing, error) {
 				out.Problems = append(out.Problems, Problem{RootID: root.ID, Name: entry.Name(), Err: err})
 				continue
 			}
-			out.Entries = append(out.Entries, Entry{ID: Identity{root.ID, entry.Name(), hash},
-				SourcePath: filepath.Join(root.Path, entry.Name(), "SKILL.md"), Metadata: m})
+			out.Entries = append(out.Entries, root.entry(Identity{root.ID, entry.Name(), hash}, m))
 		}
 	}
+	type ranking struct{ count, top, priority int }
+	names := make(map[string]ranking)
+	for _, entry := range out.Entries {
+		r := names[entry.ID.Name]
+		if r.count == 0 || entry.Priority > r.priority {
+			r.priority, r.top = entry.Priority, 0
+		}
+		if entry.Priority == r.priority {
+			r.top++
+		}
+		r.count++
+		names[entry.ID.Name] = r
+	}
+	for i := range out.Entries {
+		entry := &out.Entries[i]
+		r := names[entry.ID.Name]
+		entry.Conflict = r.count > 1
+		entry.Preferred = entry.Conflict && entry.Priority == r.priority && r.top == 1
+	}
 	return out, nil
+}
+
+func (root Root) visible(scope domain.Scope) bool {
+	return root.Source != domain.ProjectDraftSkill || (root.Scope.ProjectID == scope.ProjectID &&
+		(root.Scope.ChannelID == "" || root.Scope.ChannelID == scope.ChannelID))
+}
+
+func (root Root) entry(id Identity, metadata Metadata) Entry {
+	return Entry{ID: id, SourcePath: filepath.Join(root.Path, id.Name, "SKILL.md"), Metadata: metadata,
+		Source: root.Source, Scope: root.Scope, Priority: root.Priority}
 }
 
 func (c *Catalog) inspect(root openedRoot, name string, remaining int64) (Metadata, string, int64, error) {

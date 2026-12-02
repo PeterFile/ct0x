@@ -7,9 +7,11 @@ package workspacefs
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 )
 
 var (
@@ -104,4 +106,23 @@ func (r *Root) Close() error {
 	}
 	r.closed = true
 	return r.root.Close()
+}
+
+func ResolveRoot(path string) (canonical, resourceKey string, identity os.FileInfo, err error) {
+	if !filepath.IsAbs(path) {
+		return "", "", nil, ErrPath
+	}
+	canonical, err = filepath.EvalSymlinks(filepath.Clean(path))
+	if err != nil {
+		return "", "", nil, errors.Join(ErrRootChanged, err)
+	}
+	identity, err = os.Lstat(canonical)
+	if err != nil || !identity.IsDir() {
+		return "", "", nil, errors.Join(ErrRootChanged, err)
+	}
+	stat, ok := identity.Sys().(*syscall.Stat_t)
+	if !ok {
+		return "", "", nil, ErrRootChanged
+	}
+	return canonical, fmt.Sprintf("workspace:%d:%d", stat.Dev, stat.Ino), identity, nil
 }

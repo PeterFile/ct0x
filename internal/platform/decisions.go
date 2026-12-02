@@ -1,0 +1,259 @@
+package platform
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.AnswerInput, m domain.Mutation) (domain.Decision, error) {
+	return mutate(ctx, s, "answer_decision", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Decision, error) {
+		d, err := tx.Decision(id)
+		if err != nil {
+			return d, err
+		}
+		if d.Status != domain.DecisionOpen || d.Version != in.Version {
+			return d, domain.PreconditionFailed
+		}
+		p, err := policy(tx, d.Scope)
+		if err != nil {
+			return d, err
+		}
+		if p.Revision != d.Question.PolicyRevision {
+			return d, domain.PreconditionFailed
+		}
+		var t domain.TaskDetails
+		if d.TaskID != "" {
+			t, err = tx.Task(d.Scope, d.TaskID)
+			if err != nil {
+				return d, err
+			}
+			if t.Revision != d.TaskRevision || t.Status == domain.TaskCancelled || t.Status == domain.TaskAccepted ||
+				(d.MandateID != "" && (t.Mandate == nil || t.Mandate.ID != d.MandateID || t.Mandate.AuthorityGeneration != d.AuthorityGeneration)) ||
+				(d.AssignmentID != "" && d.Kind != domain.HandoverDecision && (t.Assignment == nil || t.Assignment.ID != d.AssignmentID)) {
+				return d, domain.PreconditionFailed
+			}
+		}
+		var changedPolicy *domain.Policy
+		var option domain.DecisionOption
+		if in.OptionIndex != nil {
+			i := *in.OptionIndex
+			if i < 0 || i >= len(d.Question.Options) {
+				return d, domain.Invalid
+			}
+			option = d.Question.Options[i]
+		}
+		text := strings.TrimSpace(in.Text)
+		if text == "" {
+			text = option.Label
+		}
+		if text == "" && in.MemberID != "" {
+			text = "确认交接"
+		}
+		if text == "" && in.Review != nil {
+			text = "提交终审决定"
+		}
+		if text == "" {
+			return d, domain.Invalid
+		}
+		answer, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: d.Scope, SenderID: domain.LocalUser, SourceKind: domain.SourcePolicy,
+			Content: text, ReplyToMessageID: d.SourceMessageID, CreatedAt: now()})
+		if err != nil {
+			return d, err
+		}
+		emit(events, domain.EventMessage, d.Scope, answer.ID)
+		worker := option.MemberID
+		if in.MemberID != "" {
+			worker = in.MemberID
+		}
+		switch d.Question.Action {
+		case domain.AuthorizeWork:
+			if option.Effect == "dismiss" {
+				break
+			}
+			if (option.Effect != "authorize" && option.Effect != "authorize_permanent") || d.Question.RequestedTask == nil {
+				return d, domain.Invalid
+			}
+			request := *d.Question.RequestedTask
+			if worker == "" {
+				worker = request.AssigneeMemberID
+			}
+			if worker == "" {
+				workers, err := availableWorkers(tx, d.Scope, p, nil)
+				if err != nil {
+					return d, err
+				}
+				if len(workers) != 1 {
+					return d, domain.Problem{Code: domain.Conflict, Message: "请为该工作选择有效负责人"}
+				}
+				worker = workers[0].ID
+			}
+			if !slices.ContainsFunc(d.Question.Options, func(o domain.DecisionOption) bool { return o.MemberID == worker }) &&
+				len(p.AllowedWorkerIDs) > 0 && worker != p.CoordinatorMemberID && !slices.Contains(p.AllowedWorkerIDs, worker) {
+				return d, domain.Forbidden
+			}
+			request.AssigneeMemberID = worker
+			var pinnedGrants []domain.ID
+			if option.Effect == "authorize_permanent" {
+				if request.WorkspaceWrite {
+					if option.GrantID == "" || option.MemberID != worker {
+						return d, domain.PreconditionFailed
+					}
+					grant, err := tx.Grant(d.Scope, option.GrantID)
+					if err != nil && !errors.Is(err, domain.NotFound) {
+						return d, err
+					}
+					if !validWriteGrant(grant, worker) {
+						return d, domain.PreconditionFailed
+					}
+					pinnedGrants = []domain.ID{grant.ID}
+					rule := domain.TopicWriteAuthorization{MemberID: worker, GrantID: grant.ID}
+					if p.TopicWrite != nil {
+						rule.InheritsChannel, rule.ChannelPolicyID = p.TopicWrite.InheritsChannel, p.TopicWrite.ChannelPolicyID
+					} else if p.ID == "" || p.ThreadID == "" {
+						rule.InheritsChannel, rule.ChannelPolicyID = true, p.ID
+					}
+					p.TopicWrite = &rule
+				} else {
+					p.TopicWrite = nil
+					p.Enabled, p.AllowPreparation, p.AllowAutoText = true, true, true
+				}
+				p.Scope, p.ID, p.CreatedAt, p.OriginMessageID = d.Scope, newID(), answer.CreatedAt, answer.ID
+				if p.Revision, err = tx.NextPolicyRevision(d.Scope); err != nil {
+					return d, err
+				}
+				defaultPolicyLimits(&p.PolicyInput)
+				if err := tx.InsertPolicy(p); err != nil {
+					return d, err
+				}
+				changedPolicy = &p
+			}
+			var newTask domain.Task
+			if d.TaskID == "" {
+				newTask, err = createTask(tx, events, d.Scope, request)
+			} else {
+				if t.Mandate != nil || t.Assignment != nil || t.Status != domain.TaskOpen {
+					return d, domain.PreconditionFailed
+				}
+				newTask = t.Task
+				newTask.AssigneeMemberID = worker
+				err = tx.SaveTask(newTask)
+			}
+			if err != nil {
+				return d, err
+			}
+			_, a, err := assign(tx, d.Scope, newTask, worker, p, d.SourceMessageID, domain.ExplicitAuthority, 1, pinnedGrants)
+			if err != nil {
+				return d, err
+			}
+			if err := seedTask(tx, events, d.Scope, newTask, a, answer); err != nil {
+				return d, err
+			}
+		case domain.HandoverTask:
+			if t.Status != domain.TaskHandoverPending {
+				return d, domain.Conflict
+			}
+			if option.Effect == "cancel" && in.MemberID == "" {
+				if _, err := cancelTask(tx, events, d.Scope, t, text); err != nil {
+					return d, err
+				}
+				break
+			}
+			if worker == "" || worker == d.OwnerMemberID || t.Mandate == nil {
+				return d, domain.Invalid
+			}
+			if err := tx.EndMandate(d.Scope, t.Mandate.ID, domain.MandateSuperseded, text, now()); err != nil {
+				return d, err
+			}
+			t.Status, t.AssigneeMemberID, t.CurrentSubmissionID, t.ActiveAttemptID = domain.TaskOpen, worker, "", ""
+			if err := tx.SaveTask(t.Task); err != nil {
+				return d, err
+			}
+			_, a, err := assign(tx, d.Scope, t.Task, worker, p, answer.ID, domain.ExplicitAuthority, t.Mandate.AuthorityGeneration+1, nil)
+			if err != nil {
+				return d, err
+			}
+			if _, err := enqueue(tx, events, answer, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID}); err != nil {
+				return d, err
+			}
+			if in.Permanent {
+				member, err := tx.Member(d.Scope, worker)
+				if err != nil {
+					return d, err
+				}
+				member.Lifecycle = domain.Permanent
+				if err := tx.SaveMember(member); err != nil {
+					return d, err
+				}
+				emit(events, domain.EventMember, d.Scope, worker)
+			}
+			emit(events, domain.EventTask, d.Scope, t.ID)
+		case domain.RebindDependency:
+			if option.Effect == "dismiss" {
+				break
+			}
+			if d.Question.Pin == nil {
+				return d, domain.Invalid
+			}
+			if _, err := rebind(tx, events, d.Scope, d.TaskID, d.Question.DependencyTaskID, *d.Question.Pin); err != nil {
+				return d, err
+			}
+		case domain.ReviewSubmission:
+			if in.Review == nil || in.Review.SubmissionID != d.Question.SubmissionID {
+				return d, domain.Invalid
+			}
+			if _, err := review(tx, events, d.Scope, d.TaskID, *in.Review); err != nil {
+				return d, err
+			}
+		default:
+			if d.OwnerMemberID != "" {
+				if _, err := enqueue(tx, events, answer, d.OwnerMemberID, domain.Wakeup{Reason: "decision_answer", TaskID: d.TaskID, AssignmentID: d.AssignmentID}); err != nil {
+					return d, err
+				}
+			}
+		}
+		d.Status, d.AnswerID, d.AnswerText, d.AnswerOptionIndex, d.AnswerMessageID, d.AnsweredAt = domain.DecisionAnswered, newID(), text, in.OptionIndex, answer.ID, &answer.CreatedAt
+		emit(events, domain.EventDecision, d.Scope, id)
+		if err := tx.SaveDecision(d); err != nil {
+			return d, err
+		}
+		if changedPolicy != nil {
+			return d, publishPolicyChange(tx, events, *changedPolicy)
+		}
+		return d, nil
+	})
+}
+
+func publishPolicyChange(tx domain.Transaction, events *[]domain.Event, p domain.Policy) error {
+	if err := tx.WithdrawStalePolicyDecisions(p.Scope, p.CreatedAt); err != nil {
+		return err
+	}
+	emit(events, domain.EventPolicy, p.Scope, p.ID)
+	emit(events, domain.EventDecision, p.Scope, p.ID)
+	return nil
+}
+
+func defaultPolicyLimits(in *domain.PolicyInput) {
+	if in.MaxAdmissions == 0 {
+		in.MaxAdmissions = 4
+	}
+	if in.MaxMembers == 0 {
+		in.MaxMembers = 20
+	}
+}
+
+func seedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, t domain.Task, a domain.Assignment, source domain.Message) error {
+	if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, TaskID: t.ID, TaskRevision: t.Revision, Revision: 1, Kind: domain.ThreadGoal,
+		Content: t.Title, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: now()}); err != nil {
+		return err
+	}
+	emit(events, domain.EventTask, scope, t.ID)
+	if a.ID == "" {
+		return nil
+	}
+	_, err := enqueue(tx, events, source, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID})
+	return err
+}

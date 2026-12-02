@@ -16,18 +16,18 @@ type Observation struct {
 	Elapsed time.Duration
 }
 
-type observerKey struct{}
+type tracerKey struct{}
 
-// WithObserver installs a trusted, synchronous observer. It must not block or
+// WithTracer installs a trusted, synchronous tracer. It must not block or
 // do filesystem/network I/O. No diagnostics are emitted when it is absent.
-func WithObserver(ctx context.Context, observe func(Observation)) context.Context {
-	return context.WithValue(ctx, observerKey{}, observe)
+func WithTracer(ctx context.Context, observe func(Observation)) context.Context {
+	return context.WithValue(ctx, tracerKey{}, observe)
 }
 
 // Begin records the start of one stage. Pass only a constant stage label. The
 // returned function maps errors to fixed statuses without exposing their text.
 func Begin(ctx context.Context, stage string) func(error) {
-	observe, _ := ctx.Value(observerKey{}).(func(Observation))
+	observe, _ := ctx.Value(tracerKey{}).(func(Observation))
 	if observe == nil {
 		return func(error) {}
 	}
@@ -65,7 +65,7 @@ func Run(ctx context.Context, stage string, inspect func() error) error {
 	return err
 }
 
-var errRejected = errors.New("preflight rejected")
+var errRejected = errors.New("预检未通过")
 
 func Check(ctx context.Context, stage string, inspect func() bool) bool {
 	return Run(ctx, stage, func() error {

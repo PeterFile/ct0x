@@ -25,7 +25,8 @@ func trustedInfo(t testing.TB, path string) os.FileInfo {
 
 func fixture(t testing.TB) (*Root, string) {
 	t.Helper()
-	path := t.TempDir()
+	path, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
 	r, err := Open(path, trustedInfo(t, path))
 	must(t, err)
 	t.Cleanup(func() { must(t, r.Close()) })

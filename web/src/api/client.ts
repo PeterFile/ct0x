@@ -1,0 +1,101 @@
+import type { ErrorResponse, Scope } from "./types";
+
+export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
+export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
+export type Write = { path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown };
+
+export function readLocal<T>(key: string, fallback: T): T {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeLocal(key: string, value: unknown) {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, public problem: ErrorResponse["error"]) {
+    super(problem.message);
+  }
+}
+
+export function errorText(error: unknown) {
+  return error instanceof ApiError ? error.message : "无法完成请求，请重试。";
+}
+
+export const api = "/api/v1";
+export const projectPath = (id: string) => `${api}/projects/${encodeURIComponent(id)}`;
+export const channelPath = (scope: Scope) => `${projectPath(scope.project_id)}/channels/${encodeURIComponent(scope.channel_id ?? "")}`;
+export function query(path: string, values: object) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value !== undefined && value !== "") params.set(key, String(value));
+  }
+  const string = params.toString();
+  return string ? `${path}?${string}` : path;
+}
+
+const journalKey = "aw:v1:writes";
+const inFlight = new Map<string, Promise<unknown>>();
+export const pendingWrites = () => readLocal<Write[]>(journalKey, []);
+
+function record(write: Write, remove = false) {
+  const remaining = pendingWrites().filter(item => item.key !== write.key);
+  writeLocal(journalKey, remove ? remaining : [...remaining, write]);
+  window.dispatchEvent(new Event("aw:writes"));
+}
+
+async function fetchJSON<T>(path: string, options: RequestOptions): Promise<T> {
+  const { method = "GET", body, key, signal } = options;
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method, signal, mode: "same-origin", redirect: "error",
+      headers: {
+        Accept: "application/json",
+        ...(body === undefined || body === null ? {} : { "Content-Type": "application/json" }),
+        ...(key ? { "Idempotency-Key": key } : {}),
+      },
+      body: body === undefined || body === null ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, { code: "unavailable", message: method === "GET" ? "无法连接服务。" : "写入结果未知。可使用原请求重试。" });
+  }
+  if (!response.ok) {
+    const envelope = await response.json().catch(() => null) as ErrorResponse | null;
+    throw new ApiError(response.status, envelope?.error ?? { code: "internal", message: "服务未能完成请求。" });
+  }
+  if (response.status === 204) return undefined as T;
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new ApiError(0, { code: "unavailable", message: method === "GET" ? "服务返回了无法读取的结果。" : "写入结果未知。可使用原请求重试。" });
+  }
+}
+
+export const request: ApiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
+  const { method = "GET", body, key, signal } = options;
+  if (method === "GET") return fetchJSON<T>(path, options);
+  const previous = key ? pendingWrites().find(item => item.key === key)
+    : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
+  if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body))) {
+    return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
+  }
+  const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
+  const active = inFlight.get(write.key);
+  if (active) return active as Promise<T>;
+  record(write);
+  const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
+    record(write, true);
+    return value;
+  }, error => {
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) record(write, true);
+    throw error;
+  }).finally(() => inFlight.delete(write.key));
+  inFlight.set(write.key, result);
+  return result;
+};

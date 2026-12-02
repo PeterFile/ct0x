@@ -1,0 +1,236 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+type rpcRequest struct {
+	Version string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+type toolParams struct {
+	Name      domain.ToolName            `json:"name"`
+	Arguments json.RawMessage            `json:"arguments"`
+	Meta      map[string]json.RawMessage `json:"_meta,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResult struct {
+	Version string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcError       `json:"error,omitempty"`
+}
+
+func memberMCP(s domain.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, err := readRequest(r, ""); err != nil {
+			writeProblem(w, err)
+			return
+		}
+		auth := r.Header.Values("Authorization")
+		if len(auth) != 1 {
+			mcpUnauthorized(w)
+			return
+		}
+		scheme, token, ok := strings.Cut(auth[0], " ")
+		if !ok || !strings.EqualFold(scheme, "bearer") || !validKey(token) {
+			mcpUnauthorized(w)
+			return
+		}
+		identity, err := s.AuthenticateMember(r.Context(), token)
+		if err != nil {
+			if errors.Is(err, domain.Unauthorized) {
+				mcpUnauthorized(w)
+				return
+			}
+			writeProblem(w, err)
+			return
+		}
+		versions := r.Header.Values("MCP-Protocol-Version")
+		if len(versions) > 1 || len(versions) == 1 && versions[0] != domain.MemberMCPVersion {
+			writeProblem(w, domain.Invalid)
+			return
+		}
+		if !mcpAccepts(r.Header) {
+			WriteError(w, http.StatusNotAcceptable, "invalid", "Accept 必须支持 application/json 和 text/event-stream")
+			return
+		}
+		body, ok := readBody(w, r, true)
+		if !ok {
+			return
+		}
+		var call rpcRequest
+		if !json.Valid(body) {
+			writeRPCError(w, 400, nil, -32700, "JSON-RPC 请求无法解析")
+			return
+		}
+		if !decodeObject(body, &call, false) || call.Version != "2.0" || call.Method == "" || !validRPCID(call.ID) {
+			writeRPCError(w, 400, nil, -32600, "JSON-RPC 请求格式无效")
+			return
+		}
+		if len(call.ID) == 0 {
+			switch call.Method {
+			case "notifications/initialized", "notifications/cancelled", "notifications/roots/list_changed":
+				w.WriteHeader(http.StatusAccepted)
+			default:
+				writeRPCError(w, 400, nil, -32600, "此请求需要有效的 JSON-RPC id")
+			}
+			return
+		}
+		switch call.Method {
+		case "initialize":
+			var params struct {
+				ProtocolVersion string                     `json:"protocolVersion"`
+				Capabilities    map[string]json.RawMessage `json:"capabilities"`
+				ClientInfo      struct {
+					Name    string `json:"name"`
+					Title   string `json:"title,omitempty"`
+					Version string `json:"version"`
+				} `json:"clientInfo"`
+			}
+			if !DecodeStrictJSONObject(call.Params, &params) || params.ProtocolVersion == "" || params.Capabilities == nil || params.ClientInfo.Name == "" || params.ClientInfo.Version == "" {
+				writeRPCError(w, 200, call.ID, -32602, "初始化参数无效")
+				return
+			}
+			writeRPCResult(w, call.ID, map[string]any{
+				"protocolVersion": domain.MemberMCPVersion,
+				"capabilities":    map[string]any{"tools": struct{}{}},
+				"serverInfo":      map[string]string{"name": domain.MemberMCPName, "version": "1.0.0"},
+			})
+		case "ping", "tools/list":
+			var params struct {
+				Meta map[string]json.RawMessage `json:"_meta"`
+			}
+			if len(call.Params) != 0 && !DecodeStrictJSONObject(call.Params, &params) {
+				writeRPCError(w, 200, call.ID, -32602, "请求参数无效")
+				return
+			}
+			if call.Method == "ping" {
+				writeRPCResult(w, call.ID, struct{}{})
+				return
+			}
+			writeRPCResult(w, call.ID, struct {
+				Tools [16]toolDefinition `json:"tools"`
+			}{memberTools})
+		case "tools/call":
+			var params toolParams
+			if !decodeObject(call.Params, &params, false) {
+				writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
+				return
+			}
+			for _, tool := range memberTools {
+				if tool.Name != params.Name {
+					continue
+				}
+				args := params.Arguments
+				if len(args) == 0 {
+					args = json.RawMessage("{}")
+				}
+				input, valid := tool.decode(args)
+				if !valid {
+					writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
+					return
+				}
+				result, err := s.CallMemberTool(r.Context(), identity, domain.MemberCall{Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input)})
+				writeToolResult(w, call.ID, result, err)
+				return
+			}
+			writeRPCError(w, 200, call.ID, -32602, "未定义此成员工具")
+		default:
+			writeRPCError(w, 200, call.ID, -32601, "此 JSON-RPC 方法不可用")
+		}
+	}
+}
+
+func mcpUnauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="aw_member"`)
+	writeProblem(w, domain.Unauthorized)
+}
+
+func validRPCID(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	if len(raw) > 770 {
+		return false
+	}
+	if raw[0] == '"' {
+		var id string
+		return json.Unmarshal(raw, &id) == nil && len(id) <= 128
+	}
+	return raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9'
+}
+
+func mcpAccepts(headers http.Header) bool {
+	var jsonType, streamType bool
+	for _, line := range headers.Values("Accept") {
+		for _, part := range strings.Split(line, ",") {
+			kind, params, err := mime.ParseMediaType(part)
+			if err != nil {
+				continue
+			}
+			if raw, ok := params["q"]; ok {
+				q, err := strconv.ParseFloat(raw, 64)
+				if err != nil || !(q > 0 && q <= 1) {
+					continue
+				}
+			}
+			jsonType = jsonType || kind == "application/json"
+			streamType = streamType || kind == "text/event-stream"
+		}
+	}
+	return jsonType && streamType
+}
+
+func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {
+	WriteJSON(w, status, rpcResult{Version: "2.0", ID: id, Error: &rpcError{code, message}})
+}
+
+func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any) {
+	WriteJSON(w, http.StatusOK, rpcResult{Version: "2.0", ID: id, Result: result})
+}
+
+func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err error) {
+	var code domain.Code
+	if err != nil {
+		if errors.Is(err, domain.Invalid) {
+			writeRPCError(w, http.StatusOK, id, -32602, domain.Invalid.Error())
+			return
+		}
+		if !errors.As(err, &code) {
+			code = domain.Internal
+		}
+	}
+	var payload any = result
+	if err != nil {
+		payload = domain.Problem{Code: code, Message: code.Error()}
+	}
+	body, encodeErr := json.Marshal(payload)
+	if encodeErr != nil || len(body) > MaxJSONBodyBytes {
+		writeRPCError(w, http.StatusOK, id, -32603, domain.Internal.Error())
+		return
+	}
+	type content struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	writeRPCResult(w, id, struct {
+		Content []content `json:"content"`
+		IsError bool      `json:"isError"`
+	}{[]content{{"text", string(body)}}, err != nil})
+}
