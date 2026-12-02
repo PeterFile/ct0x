@@ -625,6 +625,146 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	accept(currentSub, "review-verified-current-submission", 201)
 }
 
+func TestIndependentVerifierUsesSubmittedAttemptThread(t *testing.T) {
+	f := collaborationSetup(t, false)
+	path := f.path()
+	a := f.task.ThreadID
+	public := func(thread domain.ID, content string) domain.Message {
+		return f.message(t, domain.MessageInput{ThreadID: thread, Content: content, Routing: domain.RoutePublic}, key(content)).Message
+	}
+	rootConstraint := public(a, "约束：起源话题只讨论华东样本")
+	rootChat := public(a, "起源话题的闲聊")
+	b := public("", "话题：华北样本交付").ThreadID
+	if b == a {
+		t.Fatal("the submitted revision must execute in a different topic")
+	}
+	scopeA, scopeB := f.scope, f.scope
+	scopeA.ThreadID, scopeB.ThreadID = a, b
+	if _, err := f.s.SavePolicy(f.ctx, scopeB, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true},
+		key("linked topic policy")); err != nil {
+		t.Fatal(err)
+	}
+	topicChat := public(b, "交付话题中无关的闲聊")
+	topicPlan := public(b, "计划：尚未确认的取样方案")
+	topicDecision := public(b, "确认：报告要保留城市列")
+	addInput := func(thread domain.ID, content, constraint, k string) domain.TaskWorkInput {
+		t.Helper()
+		body := fmt.Sprintf(`{"thread_id":%q,"content":%q,"constraint":%q}`, thread, content, constraint)
+		return response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs", body, k, ""), 201)
+	}
+	request := func(sub domain.Submission, k string) domain.Verification {
+		t.Helper()
+		body := fmt.Sprintf(`{"submission_id":%q,"verifier_member_id":%q}`, sub.ID, f.child.ID)
+		return response[domain.Verification](t, f.request("POST", path+"/verification-requests", body, k, ""), 201)
+	}
+	record := func(run taskRun, k string) *httptest.ResponseRecorder {
+		return f.tool(run, verifierMCP, "record_verification", fmt.Sprintf(`{"idempotency_key":%q,"outcome":"passed","evidence":"已核对提交的样本及本版约束"}`, k))
+	}
+	review := func(sub domain.Submission, k string, status int) domain.Review {
+		t.Helper()
+		body := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
+		return response[domain.Review](t, f.request("POST", path+"/reviews", body, k, ""), status)
+	}
+
+	firstOwner := f.next(t)
+	first := f.submitForVerification(t, firstOwner, []domain.ArtifactRef{})
+	request(first, "verify-first-topic")
+	firstVerifier := f.next(t)
+	toolResponse[domain.Verification](t, record(firstVerifier, "first-pass"))
+
+	superseded := addInput(b, "已被替换的旧任务输入", "先看天津样本", "superseded-input")
+	const constraint = "约束：只使用北京和河北的样本"
+	currentConstraint := f.message(t, domain.MessageInput{ThreadID: b, Content: constraint, Routing: domain.RouteDefault}, key("current linked constraint")).Message
+	selected := addInput(b, "本版补充输入：逐行核对北京和河北", "", "selected-input")
+	rootInput := addInput(a, "起源话题中未选入交付的工作输入", "", "root-input")
+	if selected.TaskRevision != first.TaskRevision+2 || selected.TaskRevision != rootInput.TaskRevision {
+		t.Fatalf("linked chat did not revise the task: first=%d, B=%d, A=%d", first.TaskRevision, selected.TaskRevision, rootInput.TaskRevision)
+	}
+	if rejected := record(firstVerifier, "stale-pass"); !strings.Contains(rejected.Body.String(), "precondition_failed") {
+		t.Fatalf("stale verifier still able to record a result: %d %s", rejected.Code, rejected.Body.String())
+	}
+	review(first, "review-superseded-submission", 412)
+	close(firstVerifier.release)
+	close(firstOwner.release)
+
+	owner := f.next(t)
+	if owner.identity.ThreadID != b || owner.identity.MemberID != f.owner.ID || owner.identity.AttemptID == first.AttemptID ||
+		!strings.Contains(owner.request.Prompt, constraint) || !strings.Contains(owner.request.Prompt, selected.Content) {
+		t.Fatalf("owner did not execute the revised work in the linked topic: %+v\n%s", owner.identity, owner.request.Prompt)
+	}
+	current := f.submitForVerification(t, owner, []domain.ArtifactRef{})
+	close(owner.release)
+	f.waitForSettled(t, owner.identity.TurnID)
+	review(current, "review-with-old-pass", 409)
+
+	pending := request(current, "verify-linked-submission")
+	verifier := f.next(t)
+	defer close(verifier.release)
+	_, body, _ := strings.Cut(verifier.request.Prompt, "\n")
+	var packet struct {
+		SubmissionID domain.ID `json:"submission_id"`
+		TaskRevision int64     `json:"task_revision"`
+		Summary      string    `json:"summary"`
+	}
+	if err := json.Unmarshal([]byte(body), &packet); err != nil || packet.SubmissionID != current.ID ||
+		packet.TaskRevision != selected.TaskRevision || packet.Summary != current.Summary {
+		t.Fatalf("work packet did not identify the saved submission: %s (%v)", body, err)
+	}
+	for _, want := range []string{constraint, string(currentConstraint.ID), selected.Content, string(selected.SourceMessageID),
+		topicDecision.Content, string(topicDecision.ID)} {
+		if !strings.Contains(body, want) {
+			t.Errorf("verifier packet missing linked work %q: %s", want, body)
+		}
+	}
+	for _, exclude := range []string{rootConstraint.Content, rootChat.Content, rootInput.Content, topicChat.Content, topicPlan.Content,
+		superseded.Content, superseded.Constraint} {
+		if strings.Contains(body, exclude) {
+			t.Errorf("verifier packet includes unrelated or superseded work %q: %s", exclude, body)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	identity, err := f.s.AuthenticateVerifier(f.ctx, verifier.request.MCPToken)
+	if err != nil || identity.Scope != scopeB || identity.MemberID != f.child.ID {
+		t.Fatalf("verifier was not bound to the submitted execution scope and member: %+v %s %v", identity.Scope, identity.MemberID, err)
+	}
+	rootVerifier, err := f.s.SaveMember(f.ctx, scopeA, "", domain.MemberInput{Name: "仅起源话题的验证者", ProviderID: "test",
+		Lifecycle: domain.Temporary}, key("root-only verifier"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response[any](t, f.requestVerifier(current, rootVerifier.ID), 404)
+	detail := response[domain.TaskDetails](t, f.request("GET", path, "", "", ""), 200)
+	if detail.Mandate == nil || detail.Mandate.OriginMessageID == "" {
+		t.Fatal("linked work must retain its original authorization source")
+	}
+	moveAuthorization := func(thread domain.ID, k string) {
+		t.Helper()
+		if _, err := f.s.CorrectThread(f.ctx, f.scope,
+			domain.ThreadCorrectionInput{MessageID: detail.Mandate.OriginMessageID, ThreadID: thread}, key(k)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moveAuthorization(b, "correct original authorization")
+	response[any](t, f.requestVerifier(current, f.child.ID), 412)
+	if rejected := record(verifier, "pass-after-authority-correction"); !strings.Contains(rejected.Body.String(), "precondition_failed") {
+		t.Fatalf("verifier still used the displaced authority: %d %s", rejected.Code, rejected.Body.String())
+	}
+	moveAuthorization(a, "restore original authorization location")
+	passed := toolResponse[domain.Verification](t, record(verifier, "linked-pass"))
+	if passed.SubmissionID != current.ID || passed.TaskRevision != current.TaskRevision || passed.RequestID != pending.ID ||
+		passed.VerifierID != f.child.ID || passed.AttemptID == current.AttemptID || passed.TurnID == owner.identity.TurnID ||
+		passed.Outcome != domain.VerificationPassed {
+		t.Fatalf("verification receipt did not bind independent evidence to the current submission: %+v", passed)
+	}
+	accepted := review(current, "review-verified-linked-submission", 201)
+	if accepted.SubmissionID != current.ID || accepted.TaskRevision != current.TaskRevision || accepted.ReviewedBy != domain.LocalUser ||
+		accepted.Outcome != domain.ReviewAccepted {
+		t.Fatalf("review did not bind the local user's decision to the current submission: %+v", accepted)
+	}
+}
+
 func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
 	for _, oversized := range []bool{false, true} {
 		name := "complete snapshot"
@@ -790,6 +930,7 @@ func TestVerifierEligibilityUsesEveryPinnedArtifactAuthor(t *testing.T) {
 			if pinAuthoredVersion {
 				previous := pending
 				previous.ID, previous.RequestID, previous.VerifierID = "previous-request", "previous-request", f.child.ID
+				previous.TurnID, previous.AttemptID = child.identity.TurnID, child.identity.AttemptID
 				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 					p, err := tx.Policy(f.scope)
 					if err != nil {

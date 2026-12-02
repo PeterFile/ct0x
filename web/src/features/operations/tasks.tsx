@@ -278,6 +278,9 @@ function Results({ context, write, path, task }: TaskProps) {
   const current = task.current_submission_id;
   const currentSubmission = submissions.data?.items.find(submission => submission.id === current);
   const terminal = task.status === "accepted" || task.status === "cancelled";
+  const requiresMemberVerification = task.verification_required && currentSubmission?.submitted_by === "user";
+  const canRecordVerification = current && !terminal && (!task.verification_required ||
+    (currentSubmission && !requiresMemberVerification));
   return <details><summary>提交、验证与验收</summary><section>
     <h4>提交记录</h4>
     <Data {...submissions}>
@@ -309,8 +312,8 @@ function Results({ context, write, path, task }: TaskProps) {
       ]} /></article>) : <p>尚无验证记录。</p>}
       {checks.controls}
     </Data>
-    {current && !terminal && (task.verification_required && currentSubmission?.submitted_by === "user" ?
-      <p>此结果由你提交。请拒收后由负责成员重新提交，再记录独立验证。</p> : <Form onSubmit={data => {
+    {requiresMemberVerification && !terminal && <p>在「任务内协作」中为当前提交安排成员独立验证。</p>}
+    {canRecordVerification && <Form onSubmit={data => {
       const body: VerificationInput = { submission_id: current, kind: value(data, "kind"),
         outcome: value(data, "outcome") as VerificationInput["outcome"], evidence: optional(data, "evidence") };
       return write.send(path + "/verifications", "POST", body, "独立验证已记录。");
@@ -320,7 +323,7 @@ function Results({ context, write, path, task }: TaskProps) {
       {task.verification_required && <p>记录验证结论时，请填写当前提交版本的证据。</p>}
       <Field name="evidence" label="验证证据" multiline />
       <Submit busy={write.busy} label="记录独立验证" />
-    </Form>)}
+    </Form>}
     <h4>人工验收</h4>
     <Data {...reviews}>
       {reviews.data?.items.length ? reviews.data.items.map(review => <article key={review.id}><Facts rows={[

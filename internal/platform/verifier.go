@@ -94,30 +94,39 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil {
 			return out, err
 		}
-		if scope.ThreadID != "" && scope.ThreadID != task.ThreadID {
-			return out, domain.NotFound
-		}
-		scope.ThreadID = task.ThreadID
 		if task.Assignment == nil || task.Mandate == nil || task.Assignment.MandateID != task.Mandate.ID {
 			return out, domain.PreconditionFailed
 		}
-		p, err := taskAuthority(tx, scope, task)
+		sub, err := verificationSubmission(tx, scope, task, in.SubmissionID)
 		if err != nil {
 			return out, err
 		}
-		member, err := tx.Member(scope, in.VerifierMemberID)
+		submittedScope, err := submissionVerificationScope(tx, task.Task, sub)
 		if err != nil {
 			return out, err
 		}
-		sub, err := verificationSubmission(tx, scope, task, in.SubmissionID, member)
+		if scope.ThreadID != "" && scope != submittedScope {
+			return out, domain.NotFound
+		}
+		p, err := taskAuthority(tx, submittedScope, task)
 		if err != nil {
+			return out, err
+		}
+		if err := checkVerificationOriginAuthority(tx, submittedScope, task); err != nil {
+			return out, err
+		}
+		member, err := tx.Member(submittedScope, in.VerifierMemberID)
+		if err != nil {
+			return out, err
+		}
+		if err := checkVerifierEligibility(tx, submittedScope, task, sub, member); err != nil {
 			return out, err
 		}
 		id := newID()
 		out = domain.Verification{ID: id, RequestID: id, TaskID: taskID, TaskRevision: sub.TaskRevision, VerifierID: in.VerifierMemberID,
 			Artifacts: sub.Artifacts, PolicyID: p.ID, CreatedAt: now(),
 			VerificationInput: domain.VerificationInput{SubmissionID: sub.ID, Kind: verifierKind, Outcome: domain.VerificationPending}}
-		notice, err := recordMessage(tx, events, scope, domain.LocalUser, domain.SourcePolicy, "安排独立验证："+task.Title)
+		notice, err := recordMessage(tx, events, submittedScope, domain.LocalUser, domain.SourcePolicy, "安排独立验证："+task.Title)
 		if err != nil {
 			return out, err
 		}
@@ -125,12 +134,12 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 			Reason: verifierPrefix + string(id)}); err != nil {
 			return out, err
 		}
-		emit(events, domain.EventTask, scope, taskID)
-		return out, tx.InsertVerification(scope, out)
+		emit(events, domain.EventTask, submittedScope, taskID)
+		return out, tx.InsertVerification(submittedScope, out)
 	})
 }
 
-func verificationSubmission(r domain.Reader, scope domain.Scope, task domain.TaskDetails, subID domain.ID, member domain.Member) (domain.Submission, error) {
+func verificationSubmission(r domain.Reader, scope domain.Scope, task domain.TaskDetails, subID domain.ID) (domain.Submission, error) {
 	var sub domain.Submission
 	if task.Status != domain.TaskSubmitted || task.CurrentSubmissionID != subID {
 		return sub, domain.PreconditionFailed
@@ -142,10 +151,52 @@ func verificationSubmission(r domain.Reader, scope domain.Scope, task domain.Tas
 	if sub.TaskID != task.ID || sub.TaskRevision != task.Revision || sub.AttemptID != task.ActiveAttemptID {
 		return sub, domain.PreconditionFailed
 	}
-	if member.ID == sub.SubmittedBy || member.ID == task.Assignment.MemberID || !verifierMemberAllowed(member, task.ID) {
-		return sub, domain.Forbidden
+	return sub, nil
+}
+
+func submissionVerificationScope(r domain.Reader, task domain.Task, sub domain.Submission) (domain.Scope, error) {
+	origin := domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID, ThreadID: task.ThreadID}
+	attempt, err := r.Attempt(origin.ProjectID, sub.AttemptID)
+	if err != nil {
+		return domain.Scope{}, err
 	}
-	return sub, checkVerifierArtifactAuthors(r, scope, sub.Artifacts, member.ID)
+	if attempt.ChannelID != origin.ChannelID || attempt.TaskID != task.ID || attempt.TaskRevision != sub.TaskRevision {
+		return domain.Scope{}, domain.PreconditionFailed
+	}
+	if attempt.TurnID == "" {
+		if sub.SubmittedBy != domain.LocalUser || origin.ThreadID == "" {
+			return domain.Scope{}, domain.PreconditionFailed
+		}
+		return origin, nil
+	}
+	turn, err := r.Turn(attempt.TurnID)
+	if err != nil {
+		return domain.Scope{}, err
+	}
+	if turn.ProjectID != origin.ProjectID || turn.ChannelID != origin.ChannelID || turn.ThreadID == "" {
+		return domain.Scope{}, domain.NotFound
+	}
+	if turn.Scope != origin {
+		if _, err := r.Task(turn.Scope, task.ID); err != nil {
+			return domain.Scope{}, err
+		}
+	}
+	return turn.Scope, nil
+}
+
+func checkVerificationOriginAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails) error {
+	if task.Mandate.Scope == scope {
+		return nil
+	}
+	_, err := taskAuthority(r, task.Mandate.Scope, task)
+	return err
+}
+
+func checkVerifierEligibility(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission, member domain.Member) error {
+	if member.ID == sub.SubmittedBy || member.ID == task.Assignment.MemberID || !verifierMemberAllowed(member, task.ID) {
+		return domain.Forbidden
+	}
+	return checkVerifierArtifactAuthors(r, scope, sub.Artifacts, member.ID)
 }
 
 func verifierMemberAllowed(member domain.Member, taskID domain.ID) bool {
@@ -179,8 +230,21 @@ func verificationForWake(r domain.Reader, w domain.Wakeup, task domain.TaskDetai
 		check.VerifierID != w.MemberID || check.PolicyID != p.ID || check.TaskRevision != task.Revision {
 		return work, domain.PreconditionFailed
 	}
-	work.submission, err = verificationSubmission(r, w.Scope, task, check.SubmissionID, member)
-	return work, err
+	work.submission, err = verificationSubmission(r, w.Scope, task, check.SubmissionID)
+	if err != nil {
+		return work, err
+	}
+	scope, err := submissionVerificationScope(r, task.Task, work.submission)
+	if err != nil {
+		return work, err
+	}
+	if scope != w.Scope {
+		return work, domain.PreconditionFailed
+	}
+	if err := checkVerificationOriginAuthority(r, scope, task); err != nil {
+		return work, err
+	}
+	return work, checkVerifierEligibility(r, scope, task, work.submission, member)
 }
 
 func boundVerifierAccess(r domain.Reader, id domain.ExecutionIdentity) (access, error) {

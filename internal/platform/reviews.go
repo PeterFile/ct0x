@@ -101,8 +101,7 @@ func checkIndependentVerification(sub domain.Submission, check domain.Verificati
 }
 
 func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Submission, task domain.TaskDetails) (bool, error) {
-	policyScope := scope
-	policyScope.ThreadID = task.ThreadID
+	var submittedScope domain.Scope
 	var currentPolicy *domain.Policy
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := tx.Verifications(scope, sub.TaskID, q)
@@ -118,7 +117,11 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 				return true, nil
 			}
 			if currentPolicy == nil {
-				p, err := policy(tx, policyScope)
+				submittedScope, err = submissionVerificationScope(tx, task.Task, sub)
+				if err != nil {
+					return false, err
+				}
+				p, err := policy(tx, submittedScope)
 				if err != nil {
 					return false, err
 				}
@@ -127,7 +130,17 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 			if check.PolicyID != currentPolicy.ID {
 				continue
 			}
-			if err := checkVerifierArtifactAuthors(tx, scope, sub.Artifacts, check.VerifierID); err != nil {
+			turn, err := tx.Turn(check.TurnID)
+			if errors.Is(err, domain.NotFound) {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			if turn.Scope != submittedScope {
+				continue
+			}
+			if err := checkVerifierArtifactAuthors(tx, submittedScope, sub.Artifacts, check.VerifierID); err != nil {
 				if errors.Is(err, domain.Forbidden) {
 					continue
 				}

@@ -1,9 +1,10 @@
 import { useState } from "react";
+import { useCatalog } from "../../api/queries";
 import type {
-  ArtifactRef, DelegationInput, HandbackInput, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  artifactRef, ArtifactFields, Data, Facts, Field, Form, memberOptions, Select, Submit, usePage, value, type PanelContext, type Write,
+  artifactRef, ArtifactFields, Data, Facts, Field, Form, id, memberOptions, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
@@ -26,9 +27,18 @@ export function TaskCollaboration({ context, write, path, task }: {
   const reports = usePage<WorkReport>(context, loaded ? path + "/reports" : "");
   const verifications = usePage<Verification>(context, loaded ? path + "/verifications" : "");
   const owner = task.assignment?.member_id ?? task.assignee_member_id;
-  const eligible = memberOptions(context.members.filter(member =>
-    member.id !== owner && (!member.task_id || member.task_id === task.id) && (!member.thread_id || member.thread_id === task.thread_id)));
+  const eligible = context.members.filter(member => member.status === "active" &&
+    member.id !== owner && (!member.task_id || member.task_id === task.id));
+  const delegateOptions = memberOptions(eligible.filter(member => !member.thread_id || member.thread_id === task.thread_id));
   const currentSubmission = task.status === "submitted" ? task.current_submission_id : undefined;
+  const needsSubmittedThread = loaded && currentSubmission && eligible.some(member => member.thread_id);
+  const attempts = useCatalog<Attempt>(needsSubmittedThread ? path + "/attempts" : "", context.revision, context.request);
+  const submittedAttempt = attempts.data?.find(attempt => attempt.id === task.active_attempt_id);
+  const submittedTurn = useRead<Pick<AgentRun, "thread_id">>(context,
+    submittedAttempt?.turn_id ? "/api/v1/me/agent-runs/" + id(submittedAttempt.turn_id) : undefined);
+  const submittedThread = submittedAttempt?.turn_id ? submittedTurn.data?.thread_id : submittedAttempt && task.thread_id;
+  const verifierOptions = memberOptions(eligible.filter(member => !member.thread_id || member.thread_id === submittedThread));
+  const verificationScopeError = attempts.error || submittedTurn.error;
   const canHandBack = !!task.assignment && !!task.mandate && !!task.active_attempt_id && (task.status === "open" || !!currentSubmission);
   const checks = verifications.data?.items.filter(item => item.request_id) ?? [];
   const memberName = (id?: string) => id === "user" ? "本地用户" : context.members.find(member => member.id === id)?.name ?? id;
@@ -52,11 +62,11 @@ export function TaskCollaboration({ context, write, path, task }: {
           </article>) : <p>没有委派记录。</p>}
           {delegations.controls}
         </Data>
-        {task.status === "open" && canHandBack && eligible.length > 0 && <Form onSubmit={data => {
+        {task.status === "open" && canHandBack && delegateOptions.length > 0 && <Form onSubmit={data => {
           const body: DelegationInput = { delegate_member_id: value(data, "member"), question: value(data, "question"), artifacts: reportedArtifacts(data) };
           return write.send(path + "/delegations", "POST", body, "委派已登记。");
         }}>
-          <Select label="协作成员" name="member" options={eligible} placeholder="选择本任务的协作成员" required />
+          <Select label="协作成员" name="member" options={delegateOptions} placeholder="选择本任务的协作成员" required />
           <Field label="委派问题" name="question" multiline required />
           <details><summary>附上委派成果版本</summary><ArtifactFields /></details>
           <Submit label="委派工作" busy={write.busy} />
@@ -101,11 +111,12 @@ export function TaskCollaboration({ context, write, path, task }: {
           </article>) : <p>没有成员独立验证记录。</p>}
           {verifications.controls}
         </Data>
-        {currentSubmission && eligible.length > 0 && <Form onSubmit={data => {
+        {currentSubmission && verificationScopeError && <p role="alert">{verificationScopeError}</p>}
+        {currentSubmission && verifierOptions.length > 0 && <Form key={currentSubmission} onSubmit={data => {
           const body: VerificationRequestInput = { verifier_member_id: value(data, "verifier"), submission_id: currentSubmission };
           return write.send(path + "/verification-requests", "POST", body, "独立验证已排队。");
         }}>
-          <Select label="独立验证成员" name="verifier" options={eligible} placeholder="选择当前提交的验证成员" required />
+          <Select label="独立验证成员" name="verifier" options={verifierOptions} placeholder="选择当前提交的验证成员" required />
           <Submit label="安排独立验证" busy={write.busy} />
         </Form>}
       </section>
