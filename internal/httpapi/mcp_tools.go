@@ -1,0 +1,161 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"reflect"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"agentworkspace/internal/domain"
+)
+
+type toolDefinition struct {
+	Name        domain.ToolName `json:"name"`
+	Description string          `json:"description"`
+	Schema      toolSchema      `json:"inputSchema"`
+	decode      func(json.RawMessage) (any, bool)
+}
+
+type toolSchema struct {
+	validate             func(string) bool
+	Type                 string                 `json:"type"`
+	Properties           *map[string]toolSchema `json:"properties,omitempty"`
+	AdditionalProperties *bool                  `json:"additionalProperties,omitempty"`
+	Required             []string               `json:"required,omitempty"`
+	Items                *toolSchema            `json:"items,omitempty"`
+	Minimum              int                    `json:"minimum,omitempty"`
+	Maximum              int                    `json:"maximum,omitempty"`
+}
+
+func makeTool[T any](name domain.ToolName, description string) toolDefinition {
+	schema := schemaFor(reflect.TypeFor[T]())
+	return toolDefinition{name, description, schema, func(raw json.RawMessage) (any, bool) {
+		var input T
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		if !utf8.Valid(raw) || !schema.accepts(decoder) || json.Unmarshal(raw, &input) != nil {
+			return nil, false
+		}
+		return input, true
+	}}
+}
+
+func schemaFor(t reflect.Type) toolSchema {
+	switch t.Kind() {
+	case reflect.Pointer:
+		return schemaFor(t.Elem())
+	case reflect.Struct:
+		fields := make(map[string]toolSchema)
+		no := false
+		schema := toolSchema{Type: "object", Properties: &fields, AdditionalProperties: &no}
+		for _, field := range reflect.VisibleFields(t) {
+			if field.Anonymous {
+				continue
+			}
+			name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+			child := schemaFor(field.Type)
+			switch name {
+			case "limit":
+				child.Minimum, child.Maximum = 1, 200
+			case "before":
+				child.validate = func(value string) bool { return bounded(value, 2048) }
+			case "idempotency_key":
+				child.validate = validKey
+			}
+			fields[name] = child
+			if options != "omitempty" && t != reflect.TypeFor[domain.ToolReadArtifactInput]() {
+				schema.Required = append(schema.Required, name)
+			}
+		}
+		return schema
+	case reflect.Slice:
+		child := schemaFor(t.Elem())
+		return toolSchema{Type: "array", Items: &child}
+	case reflect.Int:
+		return toolSchema{Type: "integer"}
+	case reflect.Bool:
+		return toolSchema{Type: "boolean"}
+	default:
+		return toolSchema{Type: "string"}
+	}
+}
+
+func (s toolSchema) accepts(decoder *json.Decoder) bool {
+	token, err := decoder.Token()
+	if err != nil {
+		return false
+	}
+	switch s.Type {
+	case "object":
+		if token != json.Delim('{') {
+			return false
+		}
+		seen := make(map[string]bool)
+		for decoder.More() {
+			key, err := decoder.Token()
+			name, ok := key.(string)
+			if err != nil || !ok || seen[name] {
+				return false
+			}
+			child, ok := (*s.Properties)[name]
+			if !ok || !child.accepts(decoder) {
+				return false
+			}
+			seen[name] = true
+		}
+		for _, name := range s.Required {
+			if !seen[name] {
+				return false
+			}
+		}
+		_, err = decoder.Token()
+		return err == nil
+	case "array":
+		if token != json.Delim('[') {
+			return false
+		}
+		for decoder.More() {
+			if !s.Items.accepts(decoder) {
+				return false
+			}
+		}
+		_, err = decoder.Token()
+		return err == nil
+	case "integer":
+		number, ok := token.(json.Number)
+		if !ok {
+			return false
+		}
+		n, err := strconv.Atoi(string(number))
+		return err == nil && (s.Maximum == 0 || n >= s.Minimum && n <= s.Maximum)
+	case "boolean":
+		_, ok := token.(bool)
+		return ok
+	case "string":
+		text, ok := token.(string)
+		return ok && (s.validate == nil || s.validate(text))
+	default:
+		return false
+	}
+}
+
+var memberTools = [...]toolDefinition{
+	makeTool[domain.ToolPage](domain.ToolListMembers, "列出当前频道成员"),
+	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember, "在当前频道创建成员"),
+	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage, "发出当前话题的消息"),
+	makeTool[domain.ToolPage](domain.ToolReadChannel, "读取当前频道"),
+	makeTool[domain.ToolSearchHistoryInput](domain.ToolSearchHistory, "检索当前频道的历史消息"),
+	makeTool[domain.ToolReadHistoryInput](domain.ToolReadHistory, "读取当前频道的历史消息"),
+	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation, "发布本轮的运行说明"),
+	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "提出任务"),
+	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "提交待决问题"),
+	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派工作"),
+	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "交回工作"),
+	makeTool[domain.ToolSubmitInput](domain.ToolSubmitResult, "提交任务结果"),
+	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "发布成果版本"),
+	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "读取获准的成果"),
+	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),
+	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "加载指定技能或资源"),
+}

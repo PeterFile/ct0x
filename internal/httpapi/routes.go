@@ -1,0 +1,210 @@
+package httpapi
+
+import (
+	"net/http"
+
+	"agentworkspace/internal/domain"
+)
+
+func restRoutes(s domain.Service) []Route {
+	return []Route{
+		read("/api/v1/workspace", "", func(q request) (domain.Workspace, error) {
+			return s.Workspace(q.ctx)
+		}),
+		read("/api/v1/providers", "", func(q request) ([]domain.ProviderStatus, error) {
+			return s.Providers(q.ctx)
+		}),
+		read("/api/v1/skills", pageFields+" "+scopeFields+" "+"q", func(q request) (domain.Page[domain.SkillSnapshot], error) {
+			return s.Skills(q.ctx, q.scope, q.query.Get("q"), q.page)
+		}),
+		read("/api/v1/skills/{skill}", scopeFields, func(q request) (domain.SkillSnapshot, error) {
+			return s.Skill(q.ctx, q.scope, q.id("skill"))
+		}),
+		read("/api/v1/agent-profiles", pageFields, func(q request) (domain.Page[domain.AgentProfile], error) {
+			return s.Profiles(q.ctx, q.page)
+		}),
+		read("/api/v1/projects", pageFields, func(q request) (domain.Page[domain.Project], error) {
+			return s.Projects(q.ctx, q.page)
+		}),
+		read("/api/v1/me/pending-decisions", pageFields+" "+scopeFields, func(q request) (domain.Page[domain.Decision], error) {
+			return s.PendingDecisions(q.ctx, q.scope, q.page)
+		}),
+		read("/api/v1/me/unknown-attempts", pageFields+" "+scopeFields, func(q request) (domain.Page[domain.UnknownAttempt], error) {
+			return s.UnknownAttempts(q.ctx, q.scope, q.page)
+		}),
+		read("/api/v1/me/agent-runs", pageFields+" "+scopeFields+" "+"member_id", func(q request) (domain.Page[domain.AgentRun], error) {
+			return s.AgentRuns(q.ctx, q.scope, domain.ID(q.query.Get("member_id")), q.page)
+		}),
+		read("/api/v1/me/agent-runs/{run}", "", func(q request) (domain.AgentRun, error) {
+			return s.AgentRun(q.ctx, q.id("run"))
+		}),
+		read(projectPath, "", func(q request) (domain.Project, error) {
+			return s.Project(q.ctx, q.id("project"))
+		}),
+		read(projectPath+"/channels", pageFields, func(q request) (domain.Page[domain.Channel], error) {
+			return s.Channels(q.ctx, q.id("project"), q.page)
+		}),
+		read(channelPath, "", func(q request) (domain.Channel, error) {
+			return s.Channel(q.ctx, q.scope)
+		}),
+		read(channelByNamePath, "", func(q request) (domain.Channel, error) {
+			return s.ChannelByName(q.ctx, q.id("project"), q.r.PathValue("name"))
+		}),
+		read(channelPath+"/members", pageFields, func(q request) (domain.Page[domain.Member], error) {
+			return s.Members(q.ctx, q.scope, q.page)
+		}),
+		read(channelPath+"/threads", pageFields, func(q request) (domain.Page[domain.Thread], error) {
+			return s.Threads(q.ctx, q.scope, q.page)
+		}),
+		read(channelPath+"/threads/{thread}/state", "", func(q request) ([]domain.ThreadFact, error) {
+			return s.ThreadState(q.ctx, q.scope)
+		}),
+		read(channelPath+"/messages", pageFields+" "+"q"+" "+"thread_id"+" "+"message_id"+" "+"after_sequence", func(q request) (domain.Page[domain.Message], error) {
+			return s.History(q.ctx, q.scope, q.history)
+		}),
+		read(channelPath+"/history", pageFields+" "+"q"+" "+"thread_id"+" "+"message_id"+" "+"after_sequence", func(q request) (domain.Page[domain.Message], error) {
+			return s.History(q.ctx, q.scope, q.history)
+		}),
+		read(channelPath+"/policy", "thread_id", func(q request) (domain.Policy, error) {
+			return s.Policy(q.ctx, q.scope)
+		}),
+		read(channelPath+"/workspace-grants", pageFields, func(q request) (domain.Page[domain.WorkspaceGrant], error) {
+			return s.Grants(q.ctx, q.scope, q.page)
+		}),
+		read(channelPath+"/sessions", pageFields, func(q request) (domain.Page[domain.Session], error) {
+			return s.Sessions(q.ctx, q.scope, q.page)
+		}),
+		read(channelPath+"/tasks", pageFields, func(q request) (domain.Page[domain.Task], error) {
+			return s.Tasks(q.ctx, q.scope, q.page)
+		}),
+		read(taskPath, "", func(q request) (domain.TaskDetails, error) {
+			return s.Task(q.ctx, q.scope, q.id("task"))
+		}),
+		read(taskPath+"/attempts", pageFields, func(q request) (domain.Page[domain.Attempt], error) {
+			return s.Attempts(q.ctx, q.scope, q.id("task"), q.page)
+		}),
+		read(taskPath+"/work-inputs", pageFields, func(q request) (domain.Page[domain.TaskWorkInput], error) {
+			return s.WorkInputs(q.ctx, q.scope, q.id("task"), q.page)
+		}),
+		read(taskPath+"/submissions", pageFields, func(q request) (domain.Page[domain.Submission], error) {
+			return s.Submissions(q.ctx, q.scope, q.id("task"), q.page)
+		}),
+		read(taskPath+"/verifications", pageFields, func(q request) (domain.Page[domain.Verification], error) {
+			return s.Verifications(q.ctx, q.scope, q.id("task"), q.page)
+		}),
+		read(taskPath+"/reviews", pageFields, func(q request) (domain.Page[domain.Review], error) {
+			return s.Reviews(q.ctx, q.scope, q.id("task"), q.page)
+		}),
+		read(channelPath+"/artifacts", pageFields, func(q request) (domain.Page[domain.Artifact], error) {
+			return s.Artifacts(q.ctx, q.scope, q.page)
+		}),
+		read(channelPath+"/artifacts/{artifact}/versions", pageFields, func(q request) (domain.Page[domain.ArtifactVersion], error) {
+			return s.ArtifactVersions(q.ctx, q.scope, q.id("artifact"), q.page)
+		}),
+		read(versionPath+"/content", "", func(q request) (domain.ArtifactContent, error) {
+			return s.ArtifactContent(q.ctx, q.scope, domain.ArtifactRef{ArtifactID: q.id("artifact"), VersionID: q.id("version")})
+		}),
+		read(versionPath+"/diff", "against", func(q request) (domain.ArtifactDiff, error) {
+			return s.ArtifactDiff(q.ctx, q.scope, domain.ArtifactRef{ArtifactID: q.id("artifact"), VersionID: q.id("version")}, domain.ID(q.query.Get("against")))
+		}),
+		read(projectPath+"/project-experiences", pageFields+" "+"q"+" "+"channel_id", func(q request) (domain.Page[domain.ProjectExperience], error) {
+			return s.Experiences(q.ctx, q.scope, q.query.Get("q"), q.page)
+		}),
+		change(http.MethodPost, "/api/v1/providers/reprobe", "", http.StatusOK, func(q request, _ noBody, _ domain.Mutation) ([]domain.ProviderStatus, error) {
+			return s.ReprobeProviders(q.ctx)
+		}),
+		change(http.MethodPost, "/api/v1/skills", "", http.StatusCreated, func(q request, body domain.SkillInput, mutation domain.Mutation) (domain.SkillSnapshot, error) {
+			return s.SaveSkill(q.ctx, body, mutation)
+		}),
+		change(http.MethodPost, "/api/v1/agent-profiles", "", http.StatusCreated, func(q request, body domain.ProfileInput, mutation domain.Mutation) (domain.AgentProfile, error) {
+			return s.SaveProfile(q.ctx, "", body, mutation)
+		}),
+		change(http.MethodPut, "/api/v1/agent-profiles/{profile}", "", http.StatusOK, func(q request, body domain.ProfileInput, mutation domain.Mutation) (domain.AgentProfile, error) {
+			return s.SaveProfile(q.ctx, q.id("profile"), body, mutation)
+		}),
+		change(http.MethodDelete, "/api/v1/agent-profiles/{profile}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.AgentProfile, error) {
+			return s.ArchiveProfile(q.ctx, q.id("profile"), mutation)
+		}),
+		change(http.MethodPost, "/api/v1/projects", "", http.StatusCreated, func(q request, body domain.ProjectInput, mutation domain.Mutation) (domain.Project, error) {
+			return s.CreateProject(q.ctx, body, mutation)
+		}),
+		change(http.MethodPost, "/api/v1/me/decisions/{decision}/answer", "", http.StatusOK, func(q request, body domain.AnswerInput, mutation domain.Mutation) (domain.Decision, error) {
+			return s.AnswerDecision(q.ctx, q.id("decision"), body, mutation)
+		}),
+		change(http.MethodPost, projectPath+"/channels", "", http.StatusCreated, func(q request, body domain.ChannelInput, mutation domain.Mutation) (domain.Channel, error) {
+			return s.CreateChannel(q.ctx, q.id("project"), body, mutation)
+		}),
+		change(http.MethodPost, channelPath+"/members", "", http.StatusCreated, func(q request, body domain.MemberInput, mutation domain.Mutation) (domain.Member, error) {
+			return s.SaveMember(q.ctx, q.scope, "", body, mutation)
+		}),
+		change(http.MethodPatch, channelPath+"/members/{member}", "", http.StatusOK, func(q request, body domain.MemberInput, mutation domain.Mutation) (domain.Member, error) {
+			return s.SaveMember(q.ctx, q.scope, q.id("member"), body, mutation)
+		}),
+		change(http.MethodDelete, channelPath+"/members/{member}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Member, error) {
+			return s.LeaveMember(q.ctx, q.scope, q.id("member"), mutation)
+		}),
+		change(http.MethodPost, channelPath+"/threads/corrections", "", http.StatusCreated, func(q request, body domain.ThreadCorrectionInput, mutation domain.Mutation) (domain.ThreadCorrection, error) {
+			return s.CorrectThread(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodPost, channelPath+"/messages", "", http.StatusCreated, func(q request, body domain.MessageInput, mutation domain.Mutation) (domain.MessageResult, error) {
+			return s.SendMessage(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodPut, channelPath+"/policy", "thread_id", http.StatusOK, func(q request, body domain.PolicyInput, mutation domain.Mutation) (domain.Policy, error) {
+			return s.SavePolicy(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodPost, channelPath+"/workspace-grants", "", http.StatusCreated, func(q request, body domain.GrantInput, mutation domain.Mutation) (domain.WorkspaceGrant, error) {
+			return s.SaveGrant(q.ctx, q.scope, "", body, mutation)
+		}),
+		change(http.MethodPatch, channelPath+"/workspace-grants/{grant}", "", http.StatusOK, func(q request, body domain.GrantInput, mutation domain.Mutation) (domain.WorkspaceGrant, error) {
+			return s.SaveGrant(q.ctx, q.scope, q.id("grant"), body, mutation)
+		}),
+		change(http.MethodDelete, channelPath+"/workspace-grants/{grant}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.WorkspaceGrant, error) {
+			return s.RevokeGrant(q.ctx, q.scope, q.id("grant"), mutation)
+		}),
+		change(http.MethodPost, channelPath+"/artifact-read-grants", "", http.StatusCreated, func(q request, body domain.ArtifactReadGrantInput, mutation domain.Mutation) (domain.ArtifactReadGrant, error) {
+			return s.GrantArtifactRead(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodPost, channelPath+"/sessions/{session}/compact", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Session, error) {
+			return s.CompactSession(q.ctx, q.scope, q.id("session"), mutation)
+		}),
+		change(http.MethodPost, channelPath+"/tasks", "", http.StatusCreated, func(q request, body domain.TaskInput, mutation domain.Mutation) (domain.Task, error) {
+			return s.CreateTask(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/cancel", "", http.StatusAccepted, func(q request, body cancelTaskInput, mutation domain.Mutation) (domain.Task, error) {
+			return s.CancelTask(q.ctx, q.scope, q.id("task"), body.Reason, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/dependencies/{dep}/rebind", "", http.StatusOK, func(q request, body domain.DependencyPin, mutation domain.Mutation) (domain.Dependency, error) {
+			return s.RebindDependency(q.ctx, q.scope, q.id("task"), q.id("dep"), body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/attempts", "", http.StatusCreated, func(q request, body domain.AttemptInput, mutation domain.Mutation) (domain.Attempt, error) {
+			return s.StartAttempt(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/work-inputs", "", http.StatusCreated, func(q request, body domain.WorkInput, mutation domain.Mutation) (domain.TaskWorkInput, error) {
+			return s.AddWorkInput(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/submissions", "", http.StatusCreated, func(q request, body domain.SubmissionInput, mutation domain.Mutation) (domain.Submission, error) {
+			return s.Submit(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/verifications", "", http.StatusCreated, func(q request, body domain.VerificationInput, mutation domain.Mutation) (domain.Verification, error) {
+			return s.Verify(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/reviews", "", http.StatusCreated, func(q request, body domain.ReviewInput, mutation domain.Mutation) (domain.Review, error) {
+			return s.Review(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, channelPath+"/artifacts", "", http.StatusCreated, func(q request, body domain.PublishInput, mutation domain.Mutation) (domain.ArtifactVersion, error) {
+			return s.PublishArtifact(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodPost, attemptPath+"/cancel", "", http.StatusAccepted, func(q request, _ noBody, mutation domain.Mutation) (domain.Attempt, error) {
+			return s.CancelAttempt(q.ctx, q.id("project"), q.id("attempt"), mutation)
+		}),
+		change(http.MethodPost, attemptPath+"/reconcile", "", http.StatusOK, func(q request, body domain.ReconcileInput, mutation domain.Mutation) (domain.ReconcileResult, error) {
+			return s.ReconcileAttempt(q.ctx, q.id("project"), q.id("attempt"), body, mutation)
+		}),
+		change(http.MethodPost, projectPath+"/project-experiences", "", http.StatusCreated, func(q request, body domain.ExperienceInput, mutation domain.Mutation) (domain.ProjectExperience, error) {
+			return s.SaveExperience(q.ctx, q.id("project"), body, mutation)
+		}),
+		change(http.MethodPost, projectPath+"/project-experiences/{experience}/retire", "", http.StatusOK, func(q request, body domain.RetireExperienceInput, mutation domain.Mutation) (domain.ProjectExperience, error) {
+			return s.RetireExperience(q.ctx, q.id("project"), q.id("experience"), body, mutation)
+		}),
+	}
+}

@@ -8,9 +8,10 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strconv"
+
 	"strings"
 
+	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/store"
 )
 
@@ -42,7 +43,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 		fmt.Fprintf(output, "用法：workspace [选项]\n"+
 			"  --listen 地址       回环 IP 与端口（默认 %s，显式指定时可用端口 0）\n"+
 			"  --data-dir 路径     数据目录（默认用户配置目录下的 agent-workspace）\n"+
-			"  --web-dir 路径      网页构建目录（默认禁用，仅提供 API）\n"+
+			"  --web-dir 路径      网页构建目录（默认使用内嵌构建（若已打包））\n"+
 			"  --dev-origin 来源   单个 HTTP 回环开发来源，须含非零端口（默认禁用）\n"+
 			"  --max-active 数量   最大并发执行数（默认 %d，范围 %d..%d）\n"+
 			"  --sqlite-sync 模式  SQLite 同步模式：full 或 normal（默认 full）\n"+
@@ -64,7 +65,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 			return errors.New("开发来源只能指定一次且不能为空")
 		}
 		devSet = true
-		if err := validateDevOrigin(value); err != nil {
+		if err := httpapi.ValidateDevOrigin(value); err != nil {
 			return err
 		}
 		cfg.devOrigin = value
@@ -133,26 +134,4 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 		return cfg, fmt.Errorf("解析数据目录失败：%w", err)
 	}
 	return cfg, nil
-}
-
-func validateDevOrigin(origin string) error {
-	authority, httpScheme := strings.CutPrefix(origin, "http://")
-	if !httpScheme || authority == "" || strings.ContainsAny(authority, "/?#\\@") {
-		return errors.New("开发来源必须是包含明确非零端口的 HTTP 回环来源，不得含有路径或其他 URL 内容")
-	}
-	if host, portText, ok := strings.Cut(authority, ":"); ok && strings.EqualFold(host, "localhost") {
-		port, err := strconv.Atoi(portText)
-		if err != nil || port < 1 || port > 65535 || portText != strconv.Itoa(port) {
-			return errors.New("开发来源端口无效")
-		}
-		return nil
-	}
-	address, err := netip.ParseAddrPort(authority)
-	if err != nil || !address.Addr().IsLoopback() || address.Addr().Zone() != "" || address.Port() == 0 {
-		return errors.New("开发来源必须是包含明确非零端口的 HTTP 回环 IP 或 localhost 来源")
-	}
-	if address.Addr().Is4In6() {
-		return errors.New("开发来源不支持 IPv4 映射 IPv6 地址")
-	}
-	return nil
 }
