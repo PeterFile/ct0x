@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"agentworkspace/internal/domain"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -19,45 +20,61 @@ const MaxJSONBodyBytes = 1 << 20
 // stop on false. Query parameters are never merged into the body; their meaning
 // and duplicate validation belong to each route, not to this decoder.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	types := r.Header.Values("Content-Type")
-	if len(types) != 1 {
-		WriteError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "请求必须使用单一的 application/json 内容类型")
+	body, ok := readBody(w, r, true)
+	if !ok {
 		return false
 	}
-	mediaType, params, err := mime.ParseMediaType(types[0])
-	if err != nil || mediaType != "application/json" || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") {
-		WriteError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "请求内容类型必须为 application/json，字符编码必须为 UTF-8")
-		return false
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, MaxJSONBodyBytes)
-	body, err := io.ReadAll(r.Body)
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		WriteError(w, http.StatusRequestEntityTooLarge, "body_too_large", "请求体不能超过 1 MiB")
-		return false
-	}
-	if err == nil && DecodeStrictJSONObject(body, dst) {
+	if DecodeStrictJSONObject(body, dst) {
 		return true
 	}
-	WriteError(w, http.StatusBadRequest, "invalid_json", "请求体必须是有效的单个 JSON 对象，且不得含有未知或重复字段")
+	WriteError(w, http.StatusBadRequest, "invalid", "请求体必须是有效的单个 JSON 对象，且不得含有未知或重复字段")
 	return false
+}
+
+func readBody(w http.ResponseWriter, r *http.Request, required bool) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxJSONBodyBytes))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		WriteError(w, http.StatusRequestEntityTooLarge, "invalid", "请求体不能超过 1 MiB")
+		return nil, false
+	}
+	if err != nil {
+		writeProblem(w, domain.Invalid)
+		return nil, false
+	}
+	if !required && len(bytes.TrimSpace(body)) == 0 {
+		return body, true
+	}
+	types := r.Header.Values("Content-Type")
+	if len(types) == 1 {
+		mediaType, params, err := mime.ParseMediaType(types[0])
+		if err == nil && mediaType == "application/json" && (params["charset"] == "" || strings.EqualFold(params["charset"], "utf-8")) {
+			return body, true
+		}
+	}
+	WriteError(w, http.StatusUnsupportedMediaType, "invalid", "请求必须使用单一的 application/json 内容类型及 UTF-8 编码")
+	return nil, false
 }
 
 // DecodeStrictJSONObject decodes a single UTF-8 JSON object into a narrow DTO,
 // rejecting unknown fields and case-folded duplicate keys at any depth. Callers
 // must bound the input size, pass a pointer and discard the result on failure.
 func DecodeStrictJSONObject(body []byte, dst any) bool {
+	return decodeObject(body, dst, true)
+}
+
+func decodeObject(body []byte, dst any, deep bool) bool {
 	trimmed := bytes.TrimSpace(body)
 	if !utf8.Valid(body) || len(trimmed) == 0 || trimmed[0] != '{' {
 		return false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
-	return decoder.Decode(dst) == nil && decoder.Decode(new(any)) == io.EOF && uniqueJSONKeys(json.NewDecoder(bytes.NewReader(body)))
+	return decoder.Decode(dst) == nil && decoder.Decode(new(any)) == io.EOF && uniqueJSONKeys(json.NewDecoder(bytes.NewReader(body)), deep)
 }
 
 // Token traversal catches duplicate keys in nested objects, including arrays.
-func uniqueJSONKeys(decoder *json.Decoder) bool {
+func uniqueJSONKeys(decoder *json.Decoder, deep bool) bool {
 	token, err := decoder.Token()
 	if err != nil {
 		return false
@@ -80,8 +97,15 @@ func uniqueJSONKeys(decoder *json.Decoder) bool {
 			}
 			keys[key] = true
 		}
-		if !uniqueJSONKeys(decoder) {
-			return false
+		if deep {
+			if !uniqueJSONKeys(decoder, true) {
+				return false
+			}
+		} else {
+			var raw json.RawMessage
+			if decoder.Decode(&raw) != nil {
+				return false
+			}
 		}
 	}
 	_, err = decoder.Token()

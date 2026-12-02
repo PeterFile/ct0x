@@ -1,0 +1,212 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"agentworkspace/internal/domain"
+)
+
+const (
+	projectPath       = "/api/v1/projects/{project}"
+	channelPath       = projectPath + "/channels/{channel}"
+	channelByNamePath = projectPath + "/channels/by-name/{name}"
+	taskPath          = channelPath + "/tasks/{task}"
+	versionPath       = channelPath + "/artifacts/{artifact}/versions/{version}"
+	attemptPath       = projectPath + "/attempts/{attempt}"
+	pageFields        = "before limit"
+	scopeFields       = "project_id channel_id thread_id"
+)
+
+type request struct {
+	ctx     context.Context
+	r       *http.Request
+	query   url.Values
+	scope   domain.Scope
+	page    domain.PageQuery
+	history domain.HistoryQuery
+}
+
+func (q request) id(name string) domain.ID { return domain.ID(q.r.PathValue(name)) }
+
+func bounded(s string, max int) bool {
+	return len(s) <= max && utf8.ValidString(s) && strings.IndexFunc(s, unicode.IsControl) < 0
+}
+
+func readRequest(r *http.Request, fields string) (request, error) {
+	q := request{ctx: r.Context(), r: r}
+	if len(r.URL.RawQuery) > 8192 {
+		return q, domain.Invalid
+	}
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return q, domain.Invalid
+	}
+	for key, list := range values {
+		if len(list) != 1 || !strings.Contains(" "+fields+" ", " "+key+" ") || key == "" || strings.ContainsRune(key, ' ') || !bounded(list[0], 2048) {
+			return q, domain.Invalid
+		}
+	}
+	if fields == "against" && values.Get("against") == "" {
+		return q, domain.Invalid
+	}
+	q.query = values
+	for _, name := range strings.Fields("project channel thread profile skill decision run member grant task dep attempt artifact version experience session name") {
+		if !bounded(r.PathValue(name), 256) {
+			return q, domain.Invalid
+		}
+	}
+	q.scope = domain.Scope{ProjectID: q.id("project"), ChannelID: q.id("channel"), ThreadID: q.id("thread")}
+	for _, item := range []struct {
+		key    string
+		target *domain.ID
+	}{
+		{"project_id", &q.scope.ProjectID}, {"channel_id", &q.scope.ChannelID}, {"thread_id", &q.scope.ThreadID},
+	} {
+		if values.Has(item.key) {
+			if values.Get(item.key) == "" || !bounded(values.Get(item.key), 256) {
+				return q, domain.Invalid
+			}
+			*item.target = domain.ID(values.Get(item.key))
+		}
+	}
+	if (q.scope.ChannelID != "" && q.scope.ProjectID == "") || (q.scope.ThreadID != "" && q.scope.ChannelID == "") {
+		return q, domain.Invalid
+	}
+	q.page = domain.PageQuery{Before: values.Get("before"), Limit: 50}
+	if values.Has("limit") {
+		q.page.Limit, err = strconv.Atoi(values.Get("limit"))
+		if err != nil || q.page.Limit < 1 || q.page.Limit > 200 {
+			return q, domain.Invalid
+		}
+	}
+	q.history = domain.HistoryQuery{PageQuery: q.page, Text: values.Get("q"), MessageID: domain.ID(values.Get("message_id"))}
+	if values.Has("after_sequence") {
+		q.history.AfterSequence, err = strconv.ParseInt(values.Get("after_sequence"), 10, 64)
+		if err != nil || q.history.AfterSequence < 0 {
+			return q, domain.Invalid
+		}
+	}
+	for _, name := range []string{"against", "member_id", "message_id"} {
+		if !bounded(values.Get(name), 256) {
+			return q, domain.Invalid
+		}
+	}
+	return q, nil
+}
+
+func read[R any](path, fields string, call func(request) (R, error)) Route {
+	return Route{http.MethodGet, path, func(w http.ResponseWriter, r *http.Request) {
+		q, err := readRequest(r, fields)
+		if err != nil {
+			writeProblem(w, err)
+			return
+		}
+		result, err := call(q)
+		respond(w, http.StatusOK, result, err)
+	}}
+}
+
+type noBody struct{}
+
+func change[B, R any](method, path, fields string, status int, call func(request, B, domain.Mutation) (R, error)) Route {
+	return Route{method, path, func(w http.ResponseWriter, r *http.Request) {
+		q, err := readRequest(r, fields)
+		if err != nil {
+			writeProblem(w, err)
+			return
+		}
+		keys := r.Header.Values("Idempotency-Key")
+		var mutation domain.Mutation
+		if len(keys) > 1 || len(keys) == 1 && !validKey(keys[0]) {
+			writeProblem(w, domain.Invalid)
+			return
+		}
+		if len(keys) == 1 {
+			mutation.Key = keys[0]
+		}
+		var body B
+		if _, unneeded := any(body).(noBody); unneeded {
+			raw, ok := readBody(w, r, false)
+			if !ok {
+				return
+			}
+			switch strings.TrimSpace(string(raw)) {
+			case "", "null":
+			default:
+				writeProblem(w, domain.Invalid)
+				return
+			}
+		} else if !DecodeJSON(w, r, &body) {
+			return
+		}
+		mutation.PayloadSHA256 = canonicalSHA(struct {
+			Path  string `json:"path"`
+			Query string `json:"query"`
+			Body  B      `json:"body"`
+		}{r.URL.Path, q.query.Encode(), body})
+		result, err := call(q, body, mutation)
+		respond(w, status, result, err)
+	}}
+}
+
+func canonicalSHA(value any) string {
+	body, _ := json.Marshal(value)
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+func validKey(key string) bool {
+	return key != "" && bounded(key, 128) && !strings.ContainsAny(key, " ,\t")
+}
+
+func respond(w http.ResponseWriter, status int, result any, err error) {
+	if err != nil {
+		writeProblem(w, err)
+		return
+	}
+	WriteJSON(w, status, result)
+}
+
+func writeProblem(w http.ResponseWriter, err error) {
+	problem := domain.Problem{Code: domain.Internal}
+	var detail domain.Problem
+	var detailPtr *domain.Problem
+	var code domain.Code
+	switch {
+	case errors.As(err, &detail):
+		problem = detail
+	case errors.As(err, &detailPtr) && detailPtr != nil:
+		problem = *detailPtr
+	case errors.As(err, &code):
+		problem.Code = code
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		problem.Code = domain.Unavailable
+	}
+	status := map[domain.Code]int{
+		domain.Invalid: 400, domain.Unauthorized: 401, domain.Forbidden: 403, domain.NotFound: 404,
+		domain.Conflict: 409, domain.PreconditionFailed: 412, domain.PreconditionRequired: 428,
+		domain.Unavailable: 503, domain.Internal: 500,
+	}[problem.Code]
+	if status == 0 {
+		status = 500
+		problem = domain.Problem{Code: domain.Internal}
+	}
+	problem.Message = problem.Code.Error()
+	WriteJSON(w, status, struct {
+		Error domain.Problem `json:"error"`
+	}{problem})
+}
+
+type cancelTaskInput struct {
+	Reason string `json:"reason,omitempty"`
+}
