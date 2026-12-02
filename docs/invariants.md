@@ -12,7 +12,7 @@
 | `INV-04` | 创建者与生命周期分离。成员退出不删除其消息、成果或未决执行证据。临时成员退出时，其名下未完结任务自动冻结为 `handover_pending` 并生成待决交接项。 | `PRD.md:34,120,346` | 边界校验（成员退出单遍事务标记 `status='left'`、冻结任务并写入 `kind='handover'` 待决项） | `TestCreateTaskGrantsNothingAndTemporaryLeaveHasHandover` |
 | `INV-05` | 服务端执行会话绑定工具身份。工具调用者、Project、Channel、Session、执行代次与 grants 由服务端会话决定，来源身份取自可信元数据。模型参数不得选择或覆盖调用方、作用域或权限，伪造请求返回 `-32602`。 | `PRD.md:67,120,145,219`; `AGENTS.md:9` | 边界校验（Loopback MCP 入口由会话令牌解析上下文并拒斥覆盖参数） | `TestMCPToolIdentityForgingRejected` |
 | `INV-06` | 凭据留在原 CLI 且发现过程零付费、零副作用。平台不复制 token 到应用或项目数据区，不改写宿主机 CLI 认证、个人配置与原生指令文件。自动发现不发起付费模型调用，不弹窗登录，也不执行登出。 | `PRD.md:110,112,253,264,335-336`; `AGENTS.md:10` | 边界校验（Provider 发现探针与临时只读 `PI_CODING_AGENT_DIR` 隔离层） | `TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified` |
-| `INV-07` | CLI 能力默认不支持并按实证声明，核心编排不按 CLI 名称分支。配置文件存在、环境变量存在、ACP 返回登录方式或版本号，均不能单独证明已登录或具备某项能力。安装、账户、连通性与能力分开保存并绑定可执行路径、版本与实测证据。 | `PRD.md:80,89,98,108,110` | 类型（`AdapterCapabilities` 零值全不支持，仅由探针与握手回执填充） | `TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence` |
+| `INV-07` | CLI 能力默认不支持并按实证声明，核心编排不按 CLI 名称分支。配置文件存在、环境变量存在、自报登录方式或版本号，均不能单独证明已登录或具备某项能力。安装、账户、连通性与能力分开保存并绑定可执行路径、版本与实测证据。 | `PRD.md:80,89,98,108,110` | 类型（`AdapterCapabilities` 零值全不支持，仅由探针与握手回执填充） | `TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence` |
 | `INV-08` | 消息可见性、投递记录与模型唤醒分离。仅公开消息与话题归属修订不唤醒模型。结构化 `@` 绑定稳定 `member_id`，纯正文同名不触发定向投递。同消息既引用又 `@` 同一成员时合并为 1 次投递。成员不因看见其他 Agent 的消息互相唤醒。 | `PRD.md:19,151,153,155-158,164`; `AGENTS.md:7` | 边界校验（消息写入边界判定路由并按 `(message_id, recipient_member_id)` 去重生成投递与唤醒） | `TestVisibilityWakeupSeparationAndMentionQuoteDeduplication` |
 | `INV-09` | 持久化原子性、显式幂等与执行代次围栏。指定收件人的消息与 `Delivery`、或零成员后台调度意图在单一 SQLite 事务内提交，外部调用、推送与进程启动均在提交后执行。同幂等键同载荷返回原结果，同键异载荷报冲突。重试、双入口并发作答与重启不产生重复建员、投递或决定，执行代次与 `claim_token` 阻止旧回执覆盖新运行。 | `PRD.md:182,219,241,393`; `AGENTS.md:7,11` | DB 约束（单遍 `BEGIN IMMEDIATE` 事务、`idempotency_keys` 载荷哈希校验与 `claim_token` 条件更新） | `TestAtomicPersistIdempotentRetryAndStaleClaimTokenFence` |
 | `INV-10` | 零成员群后台调度隐身且不扩权。新群允许 0 成员直接发言。后台以系统身份按本群成员、预设目录、获准创员顺序选人，不出现在成员列表，不计入人数，不在前台发言。后台调度、建员与入群本身不扩大权限。 | `PRD.md:116,118,126,128-132,145,362,364` | 边界校验（后台调度器在已有授权与容量内选人并隐藏系统身份） | M1 两种空频道派发与可见成员核对 |
@@ -30,7 +30,7 @@
 
 以下四项不再属于系统不变量，已从文档与方案中永久移除，后续并行开发严禁回流。
 
-- **历史旧库自动升级链路**（原 `PRD.md:5,14,38,40,344,346,350,358`）：项目尚未对外发布，新架构直接以全新 `target_v1` SQLite 库启动，遇非目标版本旧库按 `INV-01` 以中文报错拒绝，不再保留旧 `Group/Conversation` 历史库自动升级代码与兼容分支。
+- **历史旧库自动升级链路**（原 `PRD.md:5,14,38,40,344,346,350,358`）：项目尚未对外发布，新架构直接以全新 `target_v1` SQLite 库启动，遇非目标版本旧库按 `INV-01` 以中文报错拒绝。
 - **Schema 对象精确计数门禁与超配 CI 编排**：不再维护断言精确表数、外键数、索引数或触发器数的脆弱测试，也不再维护双模式桥接门禁、后台巡检流程与发布机脚本。
 - **第三方非商业衍生前端外壳与双壳回退入口**（原 `PRD.md:406`）：已移除外部非商业许可外壳代码与旧壳切换参数，统一使用原创极简 React IM 外壳。
-- **旧水平瀑布路线图与旧多执行轨并存**：已废弃按技术层串行切分的旧路线图及旧工作树，同时在 `internal/provider` 收口阶段移除旧 ACP 与 `codex exec` 并行执行轨；首版直接按[并行开发计划](plans/waves.md)交付原生 `Project/Channel` 平台与 Pi/Codex 双主轨。
+- **按技术层串行开发与并列执行入口**：首版按[并行开发计划](plans/waves.md)交付 `Project/Channel` 平台，由原生 Pi 和 Codex 执行。

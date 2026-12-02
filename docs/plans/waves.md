@@ -99,7 +99,7 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | `B01` | 阶段 0 / 轨道 A | `target_v1` 缺口补齐与单遍事务仓储 | 阶段 0 一次补齐表结构与 `domain`；轨道 A 交付全部单遍 `BEGIN IMMEDIATE` 事务与零 `SQLITE_BUSY` 并发测试 | `INV-01`, `INV-09`, `INV-15` |
 | `B02` | 轨道 B / C / E / F | Prompt 结构与跨轮缓存命中率重构 | 固定 `aw_member` 与 16 工具 Schema；稳定前缀 `ContextPack` + 持久序号；稳定 `prompt_cache_key` + 增量 delta 续接；落盘并展示 `input_tokens`/`cache_read_tokens`/`output_tokens` | `INV-05`, `INV-17`, `INV-18` |
-| `B03` | 轨道 B | `internal/provider` 去双轨与慢测根治 | 物理删除旧 ACP 与 `codex exec`；落地 24 行 Pi 薄壳 + 只读 `PI_CODING_AGENT_DIR` + Codex AppServer + `Setpgid`/`boot_id`；`-race` 压至分钟级 | `INV-06`, `INV-07`, `INV-16` |
+| `B03` | 轨道 B | `internal/provider` 原生执行与门禁耗时 | 清理废弃执行入口及相关慢测，使用 24 行 Pi 薄壳、只读 `PI_CODING_AGENT_DIR`、Codex AppServer 与 `Setpgid`/`boot_id`，`-race` 压至分钟级 | `INV-06`, `INV-07`, `INV-16` |
 | `B04` | 轨道 D / E / F | 整块替换旧群组双轨与轮询 | 项目与频道路由、原生 MCP 和 SSE 单轨运行。 | `INV-01`, `INV-02`, `INV-18` |
 | `F01` | 轨道 A/D/E/F → M1 | `Project/Channel`、打开文件夹与 8 参数启动 | 完整 `Workspace -> Project -> Channel` 导航、打开已有文件夹（默认 `chat_only`）或无目录新建、跨项目隔离与 8 参数启动 | `INV-01`, `INV-02`, `INV-03` |
 | `F02` | 轨道 A/D/E/F → M1 | 成员全生命周期与临时成员退出交接 | 固定/临时成员增查改退全通；退出保历史成果；临时成员退出冻结任务至 `handover_pending` 并推送交接待决 | `INV-04`, `INV-09` |

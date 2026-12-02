@@ -10,7 +10,7 @@
 
 - `internal/domain`（阶段 0 冻结）：共享领域值类型、显式状态枚举（5 态 `Task`、`unknown` `Turn`、`handover` `Decision`、`PolicyTier`、`AgentProfile`）、核心 `Store` / `Provider` / `Service` 端口接口与统一中文领域错误映射。
 - `internal/store`（轨道 A）：SQLite WAL 读写分离连接池、全新 `target_v1` 建库与旧库中文拒斥、单遍 `BEGIN IMMEDIATE` 事务读写、索引游标分页与持久化约束。
-- `internal/provider`（轨道 B）：零付费 CLI 发现（按协议能力探测 `Pi >= 1.5.2` 与 `Codex >= 0.172.0`）、删除旧 ACP 与 `codex exec` 并行执行轨（仅在 `Adapter` 接口保留扩展契约）、临时只读 `0700` `PI_CODING_AGENT_DIR` 隔离、内嵌 24 行 `pi_thin_mcp.mjs`、Codex AppServer 传输与显式压缩、进程组与 `boot_id` 防 PID 复用采集，以及 `usage` / `cache_read_tokens` 回执解析。
+- `internal/provider`（轨道 B）：零付费 CLI 发现（按协议能力探测 `Pi >= 1.5.2` 与 `Codex >= 0.172.0`）、`domain.Provider` 统一原生执行、临时只读 `0700` `PI_CODING_AGENT_DIR` 隔离、内嵌 24 行 `pi_thin_mcp.mjs`、Codex AppServer 传输与显式压缩、进程组与 `boot_id` 防 PID 复用采集，以及 `usage` / `cache_read_tokens` 回执解析。
 - `internal/contextpack`、`internal/skills`、`internal/workspacefs`、`internal/artifactfs`、`internal/preflight`（轨道 C）：稳定前缀与增量 delta 缓存友好上下文构建、跨月 200 噪音隔离、四源 `SKILL.md` 扫描与快照钉选、多目录限域读写、Coding 可选 Git worktree 管理与不可变成果存储。
 - `web`（轨道 D）：100% 原创自研极简 React IM 单壳（零第三方非商业衍生代码与双壳切换），对照冻结的 `web/src/api/types.ts` 一次性交付全部 `Project/Channel`、聊天与 SSE、成员与预设模板、策略与多目录授权、5 态任务、成果版本与 diff、全局“待我决定”、技能、项目经验、运行日志、Provider 四态及两级崩溃对账界面，同步删除旧群组页面、旧调试面板与轮询器。
 - `internal/httpapi`、`internal/webassets`、`cmd/workspace`（轨道 E）：回环 HTTP 与有界 SSE `/api/v1/events` 服务（`127.0.0.1:7310` 默认）、统一会话绑定 Loopback Streamable HTTP MCP 端点（静态名 `aw_member` 与固定 16 工具 Schema）、两级崩溃对账 API、8 参数默认启动入口，同步删除全部旧群组与旧非 MCP HTTP 工具路由。
