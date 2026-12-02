@@ -141,6 +141,7 @@ type Store interface {
 
 type Reader interface {
 	Workspace() (Workspace, error)
+	Idempotency(IdempotencyRecord) (*IdempotencyRecord, error)
 	ProviderSnapshot(ProviderSelection) (ProviderStatus, error)
 	ProviderObservation(string) (ProviderStatus, error)
 	ProviderChoices() (map[string]ProviderChoice, error)

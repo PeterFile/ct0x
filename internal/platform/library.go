@@ -3,6 +3,7 @@ package platform
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -155,12 +156,32 @@ func (s *Service) SaveSkill(ctx context.Context, in domain.SkillInput, m domain.
 }
 
 func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolCreateSkillDraftInput) (domain.SkillSnapshot, error) {
-	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.SkillSnapshot, error) {
-		scope := domain.Scope{ProjectID: a.turn.ProjectID, ChannelID: a.turn.ChannelID}
-		record, err := s.skillFromContent(scope, domain.ProjectDraftSkill, in.Name, in.Content)
-		if err != nil {
-			return record, err
+	var record domain.SkillSnapshot
+	request := memberIdempotency(id, call, in.IdempotencyKey)
+	if !validIdempotency(request) {
+		return record, domain.Invalid
+	}
+	release := s.guardFiles("idempotency:" + request.Operation + "\x00" + string(request.ActorID) + "\x00" + string(request.ScopeID) + "\x00" + request.Key)
+	defer release()
+	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
+		if _, err := memberAccess(r, id, call.Name, true); err != nil {
+			return nil, err
 		}
+		return r.Idempotency(request)
+	})
+	if err != nil {
+		return record, err
+	}
+	if prior != nil {
+		err = json.Unmarshal(prior.Result, &record)
+		return record, err
+	}
+	scope := domain.Scope{ProjectID: id.ProjectID, ChannelID: id.ChannelID}
+	record, err = s.skillFromContent(scope, domain.ProjectDraftSkill, in.Name, in.Content)
+	if err != nil {
+		return record, err
+	}
+	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, _ access) (domain.SkillSnapshot, error) {
 		return saveSkillRecord(tx, events, record)
 	})
 }

@@ -344,6 +344,22 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 			}
 			checkStorage(t)
 		})
+		t.Run("retry after invalid archive", func(t *testing.T) {
+			retry := maps.Clone(draft)
+			retry["idempotency_key"] = "invalid-archive"
+			retry["content"] = "# 缺少技能元数据"
+			if got := call(allowed, tool, retry); got.Error.Code != -32602 {
+				t.Fatalf("invalid skill archive returned RPC code %d, want -32602", got.Error.Code)
+			}
+			checkStorage(t)
+			retry["content"] = draftContent
+			reply := call(allowed, tool, retry)
+			libraryToolPayload[domain.SkillSnapshot](t, reply, false)
+			if reply.Result.Content[0].Text != first.Result.Content[0].Text {
+				t.Fatal("retry after invalid archive did not return the existing draft receipt")
+			}
+			checkStorage(t)
+		})
 		loaded := libraryToolPayload[domain.ToolLoadSkillResult](t, call(allowed, "load_skill", map[string]any{
 			"snapshot_id": record.ID, "resource": "SKILL.md",
 		}), false)

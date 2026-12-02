@@ -134,11 +134,20 @@ func mutate[T any](ctx context.Context, s *Service, op string, actor, scope doma
 	return guardedMutation(ctx, s, op, actor, scope, m, nil, change)
 }
 
-func guardedMutation[T any](ctx context.Context, s *Service, op string, actor, scope domain.ID, m domain.Mutation, guard func(domain.Transaction) error, change command[T]) (out T, err error) {
-	if m.Key == "" || len(m.PayloadSHA256) != 64 {
+func guardedMutation[T any](ctx context.Context, s *Service, op string, actor, scope domain.ID, m domain.Mutation, guard func(domain.Transaction) error, change command[T]) (T, error) {
+	record := domain.IdempotencyRecord{Operation: op, ActorID: actor, ScopeID: scope, Key: m.Key, PayloadSHA256: m.PayloadSHA256}
+	return commitMutation(ctx, s, record, guard, change)
+}
+
+func validIdempotency(record domain.IdempotencyRecord) bool {
+	return record.Key != "" && len(record.PayloadSHA256) == 64
+}
+
+func commitMutation[T any](ctx context.Context, s *Service, record domain.IdempotencyRecord, guard func(domain.Transaction) error, change command[T]) (out T, err error) {
+	if !validIdempotency(record) {
 		return out, domain.Invalid
 	}
-	record := domain.IdempotencyRecord{Operation: op, ActorID: actor, ScopeID: scope, Key: m.Key, PayloadSHA256: m.PayloadSHA256, CreatedAt: now()}
+	record.CreatedAt = now()
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		if guard != nil {
 			if err := guard(tx); err != nil {

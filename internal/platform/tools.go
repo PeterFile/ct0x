@@ -183,10 +183,13 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 	return a, nil
 }
 
+func memberIdempotency(id domain.ExecutionIdentity, call domain.MemberCall, key string) domain.IdempotencyRecord {
+	return domain.IdempotencyRecord{Operation: "mcp:" + string(call.Name), ActorID: id.MemberID, ScopeID: id.TurnID, Key: key, PayloadSHA256: call.PayloadSHA256}
+}
+
 func memberMutation[T any](ctx context.Context, s *Service, id domain.ExecutionIdentity, call domain.MemberCall, key string, fn func(domain.Transaction, *[]domain.Event, access) (T, error)) (T, error) {
 	var a access
-	m := domain.Mutation{Key: key, PayloadSHA256: call.PayloadSHA256}
-	return guardedMutation(ctx, s, "mcp:"+string(call.Name), id.MemberID, id.TurnID, m, func(tx domain.Transaction) error {
+	return commitMutation(ctx, s, memberIdempotency(id, call, key), func(tx domain.Transaction) error {
 		verified, err := memberAccess(tx, id, call.Name, true)
 		a = verified
 		return err
