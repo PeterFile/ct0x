@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ArtifactRef, Decision, ErrorResponse, Member, Page, Scope, Thread } from "../../api/types";
 
-export type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
+type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
 
 export type ApiRequest = <T>(path: string, options?: {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

@@ -245,7 +245,7 @@ export interface HistoryQuery extends PageQuery {
 export type TaskStatus = "open" | "handover_pending" | "submitted" | "accepted" | "cancelled";
 export type TaskKind = "general" | "coding";
 
-export interface DependencyPin extends ArtifactRef {
+interface DependencyPin extends ArtifactRef {
   submission_id: ID;
   task_revision: number;
 }
@@ -630,10 +630,10 @@ export interface Turn extends Scope {
   updated_at: Timestamp;
 }
 
-export type ProviderModelOutcome = "model_response" | "model_network_failure" | "model_rate_limited";
-export type ProviderTrust = "trusted_local" | "provider_sandbox";
+type ProviderModelOutcome = "model_response" | "model_network_failure" | "model_rate_limited";
+type ProviderTrust = "trusted_local" | "provider_sandbox";
 
-export interface ProviderRunEvidence {
+interface ProviderRunEvidence {
   selection: { id: string; path: string; version: string; transport: string };
   outcome?: ProviderModelOutcome;
   trust?: ProviderTrust;
@@ -670,7 +670,7 @@ export interface ProviderBinary {
   version?: string;
 }
 
-export interface ProviderCandidate extends ProviderBinary {
+interface ProviderCandidate extends ProviderBinary {
   install: ProviderStatus["install"];
 }
 
