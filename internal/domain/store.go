@@ -124,6 +124,7 @@ type Store interface {
 
 type Reader interface {
 	Workspace() (Workspace, error)
+	ProviderSnapshot(ProviderSelection) (ProviderStatus, error)
 	Projects(PageQuery) (Page[Project], error)
 	Project(ID) (Project, error)
 	Channels(ID, PageQuery) (Page[Channel], error)
@@ -187,6 +188,7 @@ type Reader interface {
 
 type Transaction interface {
 	Reader
+	SaveProviderSnapshot(ProviderStatus) error
 	InsertProject(Project) error
 	InsertChannel(Channel) error
 	SaveProfile(AgentProfile) error

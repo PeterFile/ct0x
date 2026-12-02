@@ -31,9 +31,9 @@ type piRun struct {
 	retired         bool
 }
 
-func (p *Provider) executePi(ctx context.Context, path string, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelection, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	scope := nativeScope{path, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
+	scope := nativeScope{binary, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
 	reusable := !compact && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	id := req.SessionID
@@ -156,7 +156,7 @@ func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunReques
 			return false, err
 		}
 	}
-	cmd, cleanup, err := p.piCommand(run.scope.path, run.dir, req, false, binding)
+	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, false, binding)
 	run.cleanupHome = cleanup
 	if err != nil {
 		return false, err

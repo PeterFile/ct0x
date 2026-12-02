@@ -598,6 +598,7 @@ export interface ExecutionReceipt {
   first_call_usage?: Usage;
   accepted_at?: Timestamp;
   finished_at?: Timestamp;
+  provider?: ProviderRunEvidence;
 }
 
 export interface Turn extends Scope {
@@ -615,6 +616,16 @@ export interface Turn extends Scope {
   cancel_requested_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+export type ProviderModelOutcome = "model_response" | "model_network_failure" | "model_rate_limited";
+export type ProviderTrust = "trusted_local" | "provider_sandbox";
+
+export interface ProviderRunEvidence {
+  selection: { id: string; path: string; version: string; transport: string };
+  outcome?: ProviderModelOutcome;
+  trust?: ProviderTrust;
+  observed_at: Timestamp;
 }
 
 export interface ProviderStatus {
@@ -636,6 +647,10 @@ export interface ProviderStatus {
   };
   evidence?: string;
   checked_at: Timestamp;
+  trust: ProviderTrust;
+  connectivity_evidence?: { outcome: ProviderModelOutcome; observed_at: Timestamp };
+  capability_observed_at?: Timestamp;
+  trust_observed_at?: Timestamp;
 }
 
 export type ReconcileMode = "one_click_no_write_ops" | "secondary_write_hash_confirmed";
@@ -713,7 +728,7 @@ export interface AgentRun extends Turn {
   public_explanation?: string;
   skills: SkillSnapshot[];
   operations: WorkspaceOperation[];
-  trust: "trusted_local" | "provider_sandbox";
+  trust: ProviderTrust;
   reads?: WorkspaceRead[];
 }
 

@@ -181,7 +181,7 @@ func verifyExistingTargetDB(absPath string) error {
 		if closeErr != nil {
 			return storeError("关闭探测连接失败", closeErr)
 		}
-		return fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持全新 target_v1（user_version=100），已拒绝启动且未覆盖原文件", domain.Invalid, uv)
+		return fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持 target_v1 %s（user_version=%d），已拒绝启动且未覆盖原文件", domain.Invalid, uv, TargetSchemaRev, TargetUserVersion)
 	}
 	ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
 	closeErr := probeDB.Close()

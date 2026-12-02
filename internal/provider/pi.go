@@ -291,8 +291,10 @@ func runPi(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event fun
 		r.Reason = "Pi 报告模型执行失败"
 	case lastStop == "stop" && r.Text != "":
 		r.State = domain.RunSucceeded
+		r.Provider = modelEvidence(domain.ModelResponse)
 	case lastStop == "length":
 		r.State = domain.RunTruncated
+		r.Provider = modelEvidence(domain.ModelResponse)
 	default:
 		return protocolError
 	}

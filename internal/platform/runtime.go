@@ -431,6 +431,7 @@ func updateAttempt(tx domain.Transaction, t domain.Turn) error {
 }
 
 func (s *Service) execute(ctx context.Context, job run) {
+	defer s.providerRuns.Delete(job.turn.ClaimToken)
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	plan, err := s.prepareRun(ctx, job)
 	req := plan.request
@@ -444,6 +445,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 			if err := s.acceptProviderEvent(saveCtx, job, e, plan); err != nil {
 				return err
 			}
+			s.bindProviderRun(job, e)
 			if e.Process != nil {
 				t, err := view(saveCtx, s, func(r domain.Reader) (domain.Turn, error) { return r.Turn(job.turn.ID) })
 				if err != nil {
@@ -677,18 +679,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			}
 		}
 		emit(events, domain.EventTurn, t.Scope, t.ID)
-		return nil
+		return s.observeProviderRun(tx, events, job, receipt, plan.request.NativeSessionID)
 	})
-	if err == nil && (receipt.State == domain.RunSucceeded || receipt.Usage != nil || receipt.FirstCallUsage != nil) {
-		s.observeProvider(job.member.ProviderID, func(status *domain.ProviderStatus) {
-			if receipt.State == domain.RunSucceeded || receipt.Usage != nil {
-				status.Connectivity = domain.ConnectivityAvailable
-			}
-			if receipt.Usage != nil || receipt.FirstCallUsage != nil {
-				status.Capabilities.Usage = true
-			}
-		})
-	}
 	return err
 }
 

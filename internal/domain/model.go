@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r5"
+const SchemaRevision = "r6"
 
 type ID string
 

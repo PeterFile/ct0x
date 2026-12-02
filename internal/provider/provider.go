@@ -20,6 +20,8 @@ import (
 
 type Provider struct {
 	piPath, codexPath, runtimeDir string
+	bindingMu                     sync.Mutex
+	bindings                      map[string]executableBinding
 	runMu                         sync.Mutex
 	codexRuns                     map[domain.ID]*codexRun
 	piRuns                        map[domain.ID]*piRun
@@ -52,7 +54,11 @@ func (p *Provider) executable(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Abs(path)
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(absolute)
 }
 
 func (p *Provider) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -70,6 +76,7 @@ func (p *Provider) Compact(ctx context.Context, req domain.RunRequest) (domain.C
 	}
 	receipt, err := p.execute(ctx, req, nil, true)
 	out.Reason = receipt.Reason
+	out.Provider = receipt.Provider
 	switch receipt.State {
 	case domain.RunSucceeded:
 		out.State = domain.CompactionCompleted
@@ -112,10 +119,33 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	if ctx.Err() != nil {
 		return r, ctx.Err()
 	}
-	if req.ProviderID == "codex" {
-		return p.executeCodex(ctx, path, req, event, compact)
+	binding := p.executableBinding(req.ProviderID, path)
+	if event != nil && binding.selection.Bound() {
+		forward := event
+		event = func(e domain.ProviderEvent) error {
+			if binding.current() {
+				e.Selection = binding.selection
+			}
+			return forward(e)
+		}
 	}
-	return p.executePi(ctx, path, req, event, compact)
+	if req.ProviderID == "codex" {
+		r, err = p.executeCodex(ctx, binding.selection, req, event, compact)
+	} else {
+		r, err = p.executePi(ctx, binding.selection, req, event, compact)
+	}
+	if r.Process.PID <= 1 || r.NativeSessionID == "" || !binding.selection.Bound() || !binding.current() {
+		r.Provider = nil
+	} else {
+		if r.Provider == nil {
+			r.Provider = &domain.ProviderRunEvidence{ObservedAt: time.Now().UTC()}
+		}
+		r.Provider.Selection = binding.selection
+		if r.Provider.Trust == "" {
+			r.Provider.Trust = domain.TrustedLocal
+		}
+	}
+	return r, err
 }
 
 func acknowledge(r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error) error {

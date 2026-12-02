@@ -146,12 +146,14 @@ func (s *Service) compact(ctx context.Context, session domain.Session) error {
 				current.CompactedThroughMessageID, current.CompactedThroughSequence = msgs.Items[0].ID, sequence
 			}
 		}
-		session = current
 		emit(events, domain.EventSession, current.Scope, current.ID)
-		return tx.SaveSession(current)
+		if err := tx.SaveSession(current); err != nil {
+			return err
+		}
+		if receipt.Provider != nil && receipt.Provider.Selection.ID == current.ProviderID {
+			return observeProvider(tx, events, *receipt.Provider, domain.AdapterCapabilities{Compact: true})
+		}
+		return nil
 	})
-	if err == nil && session.CompactionState == domain.CompactionCompleted {
-		s.observeProvider(session.ProviderID, func(status *domain.ProviderStatus) { status.Capabilities.Compact = true })
-	}
 	return err
 }

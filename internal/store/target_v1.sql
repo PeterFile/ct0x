@@ -39,6 +39,15 @@ CREATE TABLE schema_meta (
     value TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE provider_status_snapshots (
+    id TEXT NOT NULL CHECK(id <> ''),
+    path TEXT NOT NULL CHECK(path <> ''),
+    version TEXT NOT NULL CHECK(version <> ''),
+    transport TEXT NOT NULL CHECK(transport <> ''),
+    snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json) AND json_type(snapshot_json) = 'object'),
+    PRIMARY KEY (id, path, version, transport)
+) STRICT, WITHOUT ROWID;
+
 CREATE TABLE workspaces (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     name TEXT NOT NULL CHECK(trim(name) <> ''),

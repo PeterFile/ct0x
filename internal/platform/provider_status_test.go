@@ -1,0 +1,340 @@
+package platform_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
+	"agentworkspace/internal/store"
+)
+
+type statusTestProvider struct {
+	*testProvider
+	selected atomic.Value
+	compact  func(context.Context) (domain.CompactionReceipt, error)
+}
+
+func (p *statusTestProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
+	return []domain.ProviderStatus{p.selected.Load().(domain.ProviderStatus)}, nil
+}
+
+func (p *statusTestProvider) Compact(ctx context.Context, _ domain.RunRequest) (domain.CompactionReceipt, error) {
+	return p.compact(ctx)
+}
+
+var installedProvider = domain.ProviderStatus{
+	ID: "test", Name: "Test", Path: "/provider/a", Version: "1", Transport: "rpc", Install: domain.InstallPresent,
+	Account: domain.AccountLoggedIn, Connectivity: domain.ConnectivityUnchecked, Capabilities: domain.AdapterCapabilities{Resume: true},
+	CheckedAt: time.Unix(100, 0).UTC(),
+}
+
+func providerObservation(status domain.ProviderStatus, outcome string, trust domain.TrustLevel, second int64) map[string]any {
+	return map[string]any{
+		"selection": map[string]string{"id": status.ID, "path": status.Path, "version": status.Version, "transport": status.Transport},
+		"outcome":   outcome, "trust": trust, "observed_at": time.Unix(second, 0).UTC(),
+	}
+}
+
+func setEvidence(out any, field string, observation any) error {
+	data, err := json.Marshal(map[string]any{field: observation})
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, out)
+}
+
+func openProviderStatusService(t *testing.T, root string, p *statusTestProvider) (*platform.Service, func()) {
+	t.Helper()
+	db, err := store.Open(filepath.Join(root, "workspace.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data"), MaxActive: 2,
+		MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
+	if err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	closeService := func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(closeService)
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return s, closeService
+}
+
+func newProviderStatusService(t *testing.T, p *statusTestProvider) (fixture, string, func()) {
+	t.Helper()
+	root := t.TempDir()
+	p.selected.Store(installedProvider)
+	s, closeService := openProviderStatusService(t, root, p)
+	ctx := context.Background()
+	project, err := s.CreateProject(ctx, domain.ProjectInput{Name: "提供方证据"}, key("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := s.CreateChannel(ctx, project.ID, domain.ChannelInput{Name: "测试"}, key("channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fixture{ctx: ctx, s: s, p: p.testProvider, scope: domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}}, root, closeService
+}
+
+func readProviderStatus(t *testing.T, s *platform.Service) domain.ProviderStatus {
+	t.Helper()
+	result, err := s.Providers(context.Background())
+	if err != nil || len(result) != 1 {
+		t.Fatalf("provider status count=%d error=%v", len(result), err)
+	}
+	return result[0]
+}
+
+func waitProviderRun(t *testing.T, f fixture, member domain.ID, state domain.RunState) domain.AgentRun {
+	t.Helper()
+	var result domain.AgentRun
+	waitFor(t, func() bool {
+		runs, err := f.s.AgentRuns(f.ctx, f.scope, member, domain.PageQuery{})
+		if err != nil || len(runs.Items) == 0 || runs.Items[0].State != state {
+			return false
+		}
+		result = runs.Items[0]
+		return true
+	})
+	return result
+}
+
+func assertProviderObservation(t *testing.T, got domain.ProviderStatus, connectivity domain.ConnectivityState, usage, mcp, compact, sandbox bool) {
+	t.Helper()
+	if got.Connectivity != connectivity || got.Capabilities.Usage != usage || got.Capabilities.MCP != mcp ||
+		got.Capabilities.Compact != compact || got.Capabilities.Sandbox != sandbox || got.Capabilities.AppendInput {
+		t.Errorf("connectivity=%s usage=%t mcp=%t compact=%t sandbox=%t append_input=%t; want %s/%t/%t/%t/%t/false",
+			got.Connectivity, got.Capabilities.Usage, got.Capabilities.MCP, got.Capabilities.Compact, got.Capabilities.Sandbox,
+			got.Capabilities.AppendInput, connectivity, usage, mcp, compact, sandbox)
+	}
+}
+
+func TestProviderSnapshotsSurviveRestartOnlyForExactSelection(t *testing.T) {
+	p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+	p.run = func(_ context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		r := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "完成", Usage: &domain.Usage{InputTokens: 1}}
+		if err := event(domain.ProviderEvent{Process: &process}); err != nil {
+			return r, err
+		}
+		return r, setEvidence(&r, "provider", providerObservation(installedProvider, "model_response", domain.TrustedLocal, 110))
+	}
+	f, root, shutdown := newProviderStatusService(t, p)
+	member := f.member(t, "执行者", domain.Permanent)
+	f.message(t, domain.MessageInput{Content: "开始", RecipientMemberIDs: []domain.ID{member.ID}}, key("run"))
+	waitProviderRun(t, f, member.ID, domain.RunSucceeded)
+	shutdown()
+	restarted, _ := openProviderStatusService(t, root, p)
+	got := readProviderStatus(t, restarted)
+	assertProviderObservation(t, got, domain.ConnectivityAvailable, true, false, false, false)
+	if err := checkProviderStatusEvidence(got, "model_response", 110, domain.TrustedLocal); err != nil {
+		t.Error(err)
+	}
+	for _, change := range []struct{ path, version, transport string }{
+		{"/provider/b", "1", "rpc"}, {"/provider/a", "2", "rpc"}, {"/provider/a", "1", "stdio"},
+	} {
+		next := installedProvider
+		next.Path, next.Version, next.Transport = change.path, change.version, change.transport
+		p.selected.Store(next)
+		statuses, err := restarted.ReprobeProviders(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertProviderObservation(t, statuses[0], domain.ConnectivityUnchecked, false, false, false, false)
+	}
+	p.selected.Store(installedProvider)
+	reselected, err := restarted.ReprobeProviders(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProviderObservation(t, reselected[0], domain.ConnectivityAvailable, true, false, false, false)
+}
+
+func checkProviderStatusEvidence(status domain.ProviderStatus, outcome string, second int64, trust domain.TrustLevel) error {
+	raw, err := json.Marshal(status)
+	if err != nil {
+		return err
+	}
+	var wire struct {
+		Trust        domain.TrustLevel
+		Connectivity *struct {
+			Outcome    string
+			ObservedAt time.Time `json:"observed_at"`
+		} `json:"connectivity_evidence"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return err
+	}
+	if wire.Trust != trust || wire.Connectivity == nil || wire.Connectivity.Outcome != outcome || !wire.Connectivity.ObservedAt.Equal(time.Unix(second, 0)) {
+		return fmt.Errorf("status evidence did not contain %s at %d with trust %s", outcome, second, trust)
+	}
+	return nil
+}
+
+func TestProviderRuntimeAndMCPObserveExecutedSelectionDuringReprobe(t *testing.T) {
+	p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+	bound := make(chan struct{})
+	finish := make(chan struct{})
+	p.run = func(ctx context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		r := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "执行完成", Usage: &domain.Usage{InputTokens: 1}}
+		binding := domain.ProviderEvent{Process: &process}
+		observed := providerObservation(installedProvider, "model_response", domain.TrustedLocal, 111)
+		if err := setEvidence(&binding, "selection", observed["selection"]); err != nil {
+			return r, err
+		}
+		if err := event(binding); err != nil {
+			return r, err
+		}
+		close(bound)
+		select {
+		case <-finish:
+		case <-ctx.Done():
+			return r, ctx.Err()
+		}
+		return r, setEvidence(&r, "provider", observed)
+	}
+	f, _, _ := newProviderStatusService(t, p)
+	member := f.member(t, "执行者", domain.Permanent)
+	f.message(t, domain.MessageInput{Content: "开始", RecipientMemberIDs: []domain.ID{member.ID}}, key("run"))
+	req := nextRun(t, f.p)
+	select {
+	case <-bound:
+	case <-time.After(4 * time.Second):
+		t.Fatal("provider process not bound")
+	}
+	next := installedProvider
+	next.Version = "2"
+	p.selected.Store(next)
+	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.AuthenticateMember(f.ctx, req.ClaimToken); err != nil {
+		t.Fatal(err)
+	}
+	close(finish)
+	waitProviderRun(t, f, member.ID, domain.RunSucceeded)
+	assertProviderObservation(t, readProviderStatus(t, f.s), domain.ConnectivityUnchecked, false, false, false, false)
+	p.selected.Store(installedProvider)
+	statuses, err := f.s.ReprobeProviders(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProviderObservation(t, statuses[0], domain.ConnectivityAvailable, true, true, false, false)
+}
+
+func TestProviderConnectivityRequiresTypedModelOutcome(t *testing.T) {
+	tests := []struct {
+		name, outcome string
+		state         domain.RunState
+		trust         domain.TrustLevel
+		runErr        error
+		usage         bool
+		want          domain.ConnectivityState
+	}{
+		{"typed_transport_failure", "model_network_failure", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityUnavailable},
+		{"typed_rate_limit", "model_rate_limited", domain.RunFailed, domain.TrustedLocal, nil, false, domain.ConnectivityLimited},
+		{"typed_model_response", "model_response", domain.RunSucceeded, domain.ProviderSandbox, nil, true, domain.ConnectivityAvailable},
+		{"local_eof", "", domain.RunUnknown, domain.TrustedLocal, io.ErrUnexpectedEOF, false, domain.ConnectivityUnchecked},
+		{"usage_without_model_outcome", "", domain.RunFailed, domain.TrustedLocal, nil, true, domain.ConnectivityUnchecked},
+		{"success_without_model_outcome", "", domain.RunSucceeded, domain.TrustedLocal, nil, false, domain.ConnectivityUnchecked},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+			p.run = func(_ context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				r := domain.ExecutionReceipt{State: tc.state, Process: process, Text: "回执"}
+				if tc.usage {
+					r.Usage = &domain.Usage{InputTokens: 1}
+				}
+				if err := event(domain.ProviderEvent{Process: &process}); err != nil {
+					return r, err
+				}
+				if err := setEvidence(&r, "provider", providerObservation(installedProvider, tc.outcome, tc.trust, 120)); err != nil {
+					return r, err
+				}
+				return r, tc.runErr
+			}
+			f, _, _ := newProviderStatusService(t, p)
+			member := f.member(t, "执行者", domain.Permanent)
+			f.message(t, domain.MessageInput{Content: "开始", RecipientMemberIDs: []domain.ID{member.ID}}, key("run"))
+			run := waitProviderRun(t, f, member.ID, tc.state)
+			got := readProviderStatus(t, f.s)
+			assertProviderObservation(t, got, tc.want, tc.usage, false, false, tc.trust == domain.ProviderSandbox)
+			if tc.outcome != "" {
+				if err := checkProviderStatusEvidence(got, tc.outcome, 120, tc.trust); err != nil {
+					t.Error(err)
+				}
+			}
+			if run.Trust != tc.trust {
+				t.Errorf("run trust=%s, want %s", run.Trust, tc.trust)
+			}
+		})
+	}
+}
+
+func TestProviderCompactionEvidenceStaysWithExecutedSelection(t *testing.T) {
+	p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+	started, release := make(chan struct{}), make(chan struct{})
+	p.compact = func(ctx context.Context) (domain.CompactionReceipt, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return domain.CompactionReceipt{}, ctx.Err()
+		}
+		r := domain.CompactionReceipt{State: domain.CompactionCompleted, NativeSessionID: "native"}
+		return r, setEvidence(&r, "Provider", providerObservation(installedProvider, "", domain.TrustedLocal, 130))
+	}
+	f, _, _ := newProviderStatusService(t, p)
+	member := f.member(t, "执行者", domain.Permanent)
+	first := f.message(t, domain.MessageInput{Content: "开始", RecipientMemberIDs: []domain.ID{member.ID}}, key("run"))
+	req := nextRun(t, f.p)
+	waitProviderRun(t, f, member.ID, domain.RunSucceeded)
+	if _, err := f.s.CompactSession(f.ctx, first.Message.Scope, req.SessionID, key("compact")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(4 * time.Second):
+		t.Fatal("compaction not started")
+	}
+	newSelection := installedProvider
+	newSelection.Transport = "other-rpc"
+	p.selected.Store(newSelection)
+	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	waitFor(t, func() bool {
+		sessions, err := f.s.Sessions(f.ctx, first.Message.Scope, domain.PageQuery{})
+		return err == nil && len(sessions.Items) == 1 && sessions.Items[0].CompactionState == domain.CompactionCompleted
+	})
+	if readProviderStatus(t, f.s).Capabilities.Compact {
+		t.Error("compaction appeared on a different transport")
+	}
+	p.selected.Store(installedProvider)
+	result, err := f.s.ReprobeProviders(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result[0].Capabilities.Compact {
+		t.Error("executed transport did not retain confirmed compaction")
+	}
+}

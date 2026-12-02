@@ -59,7 +59,7 @@ func TestProviderFixture(t *testing.T) {
 		os.Exit(0)
 	}
 	if len(args) > 0 && args[0] == "auth" {
-		if strings.Join(args, " ") != "auth check --provider openai-codex --json --no-refresh" {
+		if strings.Join(args, " ") != "auth check --provider openai-codex --model fixture --json --no-refresh" {
 			os.Exit(8)
 		}
 		emit(map[string]string{"status": "ready", "provider": "openai-codex", "authType": "oauth"})
@@ -167,6 +167,20 @@ func TestProviderFixture(t *testing.T) {
 			turnID := fmt.Sprintf("turn-%d", turns)
 			start["turn"].(map[string]any)["id"] = turnID
 			result(start)
+			if strings.HasPrefix(mode, "typed-") {
+				var report any
+				switch mode {
+				case "typed-network":
+					report = map[string]any{"responseStreamConnectionFailed": map[string]any{"httpStatusCode": nil}}
+				case "typed-rate":
+					report = "usageLimitExceeded"
+				case "typed-local":
+					report = "sandboxError"
+				}
+				event("turn/completed", map[string]any{"turn": map[string]any{"id": turnID, "status": "failed",
+					"error": map[string]any{"message": "connection failed in model service", "codexErrorInfo": report}}})
+				continue
+			}
 			if mode == "lost" || (mode == "warm-uncertain" && turns == 2) {
 				os.Exit(0)
 			}

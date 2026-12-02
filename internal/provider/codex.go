@@ -184,6 +184,7 @@ func (u *codexUsage) observation() *domain.Usage {
 type codexTurn struct {
 	ID, Status string
 	Items      []codexItem
+	Error      *struct{ CodexErrorInfo json.RawMessage }
 }
 type codexItem struct{ ID, Type, Text string }
 type codexTurnEvents struct {
@@ -446,9 +447,15 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			}
 		}
 		r.State = domain.RunSucceeded
+		if !compact {
+			r.Provider = modelEvidence(domain.ModelResponse)
+		}
 	case "failed":
 		r.State = domain.RunFailed
 		r.Reason = "Codex 报告执行失败"
+		if !compact && t.terminal.Error != nil {
+			r.Provider = modelEvidence(codexModelFailure(t.terminal.Error.CodexErrorInfo))
+		}
 	case "interrupted":
 		r.State = domain.RunAborted
 	default:

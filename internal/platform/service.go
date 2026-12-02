@@ -33,8 +33,10 @@ type Service struct {
 	fileGuards   sync.Mutex
 	heldFiles    map[string]*fileGuard
 	commit       sync.Mutex
+	reprobeMu    sync.Mutex
 	probeMu      sync.Mutex
 	providers    []domain.ProviderStatus
+	providerRuns sync.Map
 	launchBootID string
 	lifecycle    sync.Mutex
 	runtime      context.Context
@@ -168,34 +170,6 @@ func scopeID(scope domain.Scope) domain.ID {
 	return scope.ProjectID
 }
 
-func (s *Service) Providers(context.Context) ([]domain.ProviderStatus, error) {
-	s.probeMu.Lock()
-	defer s.probeMu.Unlock()
-	return append([]domain.ProviderStatus{}, s.providers...), nil
-}
-
-func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus, error) {
-	statuses, err := s.provider.Probe(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.probeMu.Lock()
-	defer s.probeMu.Unlock()
-	for i := range statuses {
-		for _, old := range s.providers {
-			if old.ID == statuses[i].ID && old.Path == statuses[i].Path && old.Version == statuses[i].Version && old.Transport == statuses[i].Transport {
-				statuses[i].Connectivity = old.Connectivity
-				statuses[i].Capabilities.MCP = statuses[i].Capabilities.MCP || old.Capabilities.MCP
-				statuses[i].Capabilities.Compact = statuses[i].Capabilities.Compact || old.Capabilities.Compact
-				statuses[i].Capabilities.Usage = statuses[i].Capabilities.Usage || old.Capabilities.Usage
-			}
-		}
-	}
-	s.providers = statuses
-	s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})
-	return append([]domain.ProviderStatus{}, statuses...), nil
-}
-
 func (s *Service) Close() error {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
@@ -250,22 +224,5 @@ func (s *Service) guardFiles(key string) func() {
 			delete(s.heldFiles, key)
 		}
 		s.fileGuards.Unlock()
-	}
-}
-
-func (s *Service) observeProvider(id string, update func(*domain.ProviderStatus)) {
-	s.probeMu.Lock()
-	changed := false
-	for i := range s.providers {
-		if s.providers[i].ID == id {
-			before := s.providers[i]
-			update(&s.providers[i])
-			changed = before != s.providers[i]
-			break
-		}
-	}
-	s.probeMu.Unlock()
-	if changed {
-		s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})
 	}
 }

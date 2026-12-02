@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,15 +61,20 @@ func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 	return out, ctx.Err()
 }
 
-func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3]int) domain.ProviderStatus {
+func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3]int) (out domain.ProviderStatus) {
 	s.Install, s.Account, s.Connectivity = domain.InstallMissing, domain.AccountUnknown, domain.ConnectivityUnchecked
-	s.CheckedAt = time.Now().UTC()
+	s.CheckedAt, s.Trust = time.Now().UTC(), domain.TrustedLocal
 	path, err := p.executable(s.ID)
 	if err != nil {
 		s.Evidence = "找不到可执行程序"
 		return s
 	}
 	s.Path = path
+	file, err := os.Stat(path)
+	if err != nil {
+		s.Evidence = "无法确认可执行程序"
+		return s
+	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	data, err := exec.CommandContext(ctx, path, "--version").Output()
@@ -79,6 +85,18 @@ func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3
 		return s
 	}
 	s.Install = domain.InstallPresent
+	binding := executableBinding{selection: s.Selection(), file: file}
+	changedExecutable := s
+	changedExecutable.Install, changedExecutable.Version = domain.InstallIncompatible, ""
+	changedExecutable.Evidence = "探测期间可执行程序发生变化"
+	if !binding.current() {
+		return changedExecutable
+	}
+	defer func() {
+		if !p.rememberExecutable(binding) {
+			out = changedExecutable
+		}
+	}()
 	root, err := os.MkdirTemp("", "agent-workspace-probe-")
 	if err != nil {
 		s.Evidence = "无法创建独立探测目录"
@@ -116,40 +134,26 @@ func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3
 		data, err := piResponse(w, "get_state", map[string]any{})
 		var state struct {
 			SessionID string
-			Model     *struct{ Provider string }
+			Model     *struct{ Provider, ID string }
 		}
 		if err != nil || json.Unmarshal(data, &state) != nil || !nativeID.MatchString(state.SessionID) {
 			s.Evidence = "Pi 未返回原生会话状态"
 			return s
 		}
-		s.Connectivity = domain.ConnectivityUnchecked
 		s.Evidence = "Pi 本地 RPC 已握手，模型服务未探测"
-		if _, err := piResponse(w, "get_entries", map[string]any{}); err == nil {
+		var history struct{ Entries []json.RawMessage }
+		if data, err := piResponse(w, "get_entries", map[string]any{}); err == nil &&
+			json.Unmarshal(data, &history) == nil && history.Entries != nil {
 			s.Capabilities.Resume = true
-			s.Capabilities.AppendInput = true
 		}
-		accountProviders := []string{"openai-codex"}
-		if state.Model != nil && state.Model.Provider == "openai" {
-			accountProviders = append(accountProviders, "openai")
+		if state.Model != nil {
+			s.Account = probePiAccount(ctx, path, root, dir, state.Model.Provider, state.Model.ID)
 		}
-		for _, accountProvider := range accountProviders {
-			cmd := isolatedCommand(path, []string{"auth", "check", "--provider", accountProvider, "--json", "--no-refresh"},
-				[]string{dir}, []string{hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")})
-			cmd.Env = append(os.Environ(), "PI_CODING_AGENT_DIR="+filepath.Join(dir, "pi-home"), "PI_OFFLINE=1", "TMPDIR="+dir)
-			cmd.Dir = root
-			authWire, err := startWire(ctx, cmd, nil)
-			if err != nil {
-				continue
-			}
-			var auth struct{ Status, Provider, AuthType string }
-			err = authWire.read(&auth)
-			authWire.close()
-			if err == nil && auth.Provider == accountProvider &&
-				auth.Status == "ready" && (auth.AuthType == "oauth" || auth.AuthType == "api_key") {
-				s.Account = domain.AccountLoggedIn
-				s.Evidence = "Pi 本地 RPC 已握手，凭据就绪（" + accountProvider + "），模型服务未探测"
-				break
-			}
+		switch s.Account {
+		case domain.AccountLoggedIn:
+			s.Evidence = "Pi 本地 RPC 已握手，当前模型的凭据就绪，模型服务未探测"
+		case domain.AccountLoggedOut:
+			s.Evidence = "Pi 本地 RPC 已握手，当前模型未配置凭据"
 		}
 		return s
 	}
@@ -158,7 +162,6 @@ func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3
 		s.Evidence = "Codex 未返回有效握手"
 		return s
 	}
-	s.Connectivity = domain.ConnectivityUnchecked
 	s.Evidence = "Codex 本地 App Server 已握手，模型服务未探测"
 	data, err = c.call("account/read", map[string]bool{"refreshToken": false}, nil)
 	var acct struct {
@@ -179,8 +182,40 @@ func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3
 		var result struct{ Data []json.RawMessage }
 		if json.Unmarshal(data, &result) == nil && result.Data != nil {
 			s.Capabilities.Resume = true
-			s.Capabilities.AppendInput = true
 		}
 	}
 	return s
+}
+
+func probePiAccount(ctx context.Context, path, root, dir, provider, model string) domain.AccountState {
+	for _, value := range []string{provider, model} {
+		if value == "" || value == "unknown" || strings.HasPrefix(value, "-") {
+			return domain.AccountUnknown
+		}
+	}
+	home := filepath.Join(dir, "pi-home")
+	authFile := filepath.Join(home, "auth.json")
+	protected := []string{hostDir("PI_CODING_AGENT_DIR", ".pi", "agent"), authFile}
+	if resolved, err := filepath.EvalSymlinks(authFile); err == nil {
+		protected = append(protected, resolved)
+	}
+	isolated := isolatedCommand(path, []string{"auth", "check", "--provider", provider, "--model", model, "--json", "--no-refresh"},
+		[]string{dir}, protected)
+	cmd := exec.CommandContext(ctx, isolated.Path, isolated.Args[1:]...)
+	cmd.Env = append(os.Environ(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir)
+	cmd.Dir, cmd.WaitDelay = root, time.Second
+	data, err := cmd.Output()
+	var auth struct{ Status, Provider, AuthType, Reason string }
+	if ctx.Err() != nil || json.Unmarshal(data, &auth) != nil || auth.Provider != provider {
+		return domain.AccountUnknown
+	}
+	if err == nil && auth.Status == "ready" && (auth.AuthType == "oauth" || auth.AuthType == "api_key") {
+		return domain.AccountLoggedIn
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 &&
+		auth.Status == "not_ready" && auth.Reason == "credentials_not_configured" {
+		return domain.AccountLoggedOut
+	}
+	return domain.AccountUnknown
 }

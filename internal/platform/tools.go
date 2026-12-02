@@ -41,28 +41,28 @@ func toolActive(t domain.Turn) bool {
 }
 
 func (s *Service) AuthenticateMember(ctx context.Context, token string) (domain.ExecutionIdentity, error) {
-	var provider string
-	id, err := view(ctx, s, func(r domain.Reader) (domain.ExecutionIdentity, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.ExecutionIdentity, error) {
 		active, err := r.ActiveTurns()
 		if err != nil {
 			return domain.ExecutionIdentity{}, err
 		}
 		for _, t := range active {
 			if toolActive(t) && subtle.ConstantTimeCompare([]byte(t.ClaimToken), []byte(token)) == 1 {
-				session, err := r.Session(t.Scope, t.SessionID)
-				if err != nil {
+				if _, err := r.Session(t.Scope, t.SessionID); err != nil {
 					return domain.ExecutionIdentity{}, err
 				}
-				provider = session.ProviderID
-				return executionIdentity(r, t)
+				id, err := executionIdentity(r, t)
+				if binding, ok := s.providerRuns.Load(t.ClaimToken); err == nil && ok {
+					run := binding.(*providerRunBinding)
+					if run.process == t.Process {
+						run.mcp.Store(true)
+					}
+				}
+				return id, err
 			}
 		}
 		return domain.ExecutionIdentity{}, domain.Unauthorized
 	})
-	if err == nil {
-		s.observeProvider(provider, func(status *domain.ProviderStatus) { status.Capabilities.MCP = true })
-	}
-	return id, err
 }
 
 func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName, write bool) (access, error) {

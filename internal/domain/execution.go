@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"path/filepath"
+	"time"
+)
 
 type RunState string
 
@@ -104,15 +107,16 @@ type Usage struct {
 }
 
 type ExecutionReceipt struct {
-	State           RunState        `json:"state"`
-	Process         ProcessIdentity `json:"process"`
-	NativeSessionID string          `json:"native_session_id,omitempty"`
-	Text            string          `json:"text,omitempty"`
-	Reason          string          `json:"reason,omitempty"`
-	Usage           *Usage          `json:"usage,omitempty"`
-	FirstCallUsage  *Usage          `json:"first_call_usage,omitempty"`
-	AcceptedAt      *time.Time      `json:"accepted_at,omitempty"`
-	FinishedAt      *time.Time      `json:"finished_at,omitempty"`
+	State           RunState             `json:"state"`
+	Process         ProcessIdentity      `json:"process"`
+	NativeSessionID string               `json:"native_session_id,omitempty"`
+	Text            string               `json:"text,omitempty"`
+	Reason          string               `json:"reason,omitempty"`
+	Usage           *Usage               `json:"usage,omitempty"`
+	FirstCallUsage  *Usage               `json:"first_call_usage,omitempty"`
+	AcceptedAt      *time.Time           `json:"accepted_at,omitempty"`
+	FinishedAt      *time.Time           `json:"finished_at,omitempty"`
+	Provider        *ProviderRunEvidence `json:"provider,omitempty"`
 }
 
 type Turn struct {
@@ -161,17 +165,20 @@ type ProviderEvent struct {
 	Process         *ProcessIdentity
 	AcceptedAt      *time.Time
 	NativeSessionID string
+	Selection       ProviderSelection
 }
 
 type CompactionReceipt struct {
 	State           CompactionState
 	NativeSessionID string
 	Reason          string
+	Provider        *ProviderRunEvidence
 }
 
 type InstallState string
 type AccountState string
 type ConnectivityState string
+type ModelOutcome string
 
 const (
 	InstallMissing          InstallState      = "missing"
@@ -185,6 +192,9 @@ const (
 	ConnectivityAvailable   ConnectivityState = "available"
 	ConnectivityUnavailable ConnectivityState = "unavailable"
 	ConnectivityLimited     ConnectivityState = "limited"
+	ModelResponse           ModelOutcome      = "model_response"
+	ModelNetworkFailure     ModelOutcome      = "model_network_failure"
+	ModelRateLimited        ModelOutcome      = "model_rate_limited"
 )
 
 type AdapterCapabilities struct {
@@ -196,18 +206,49 @@ type AdapterCapabilities struct {
 	Sandbox     bool `json:"sandbox"`
 }
 
+type ProviderSelection struct {
+	ID        string `json:"id"`
+	Path      string `json:"path"`
+	Version   string `json:"version"`
+	Transport string `json:"transport"`
+}
+
+func (s ProviderSelection) Bound() bool {
+	return s.ID != "" && filepath.IsAbs(s.Path) && s.Version != "" && s.Transport != ""
+}
+
+type ProviderRunEvidence struct {
+	Selection  ProviderSelection `json:"selection"`
+	Outcome    ModelOutcome      `json:"outcome,omitempty"`
+	Trust      TrustLevel        `json:"trust,omitempty"`
+	ObservedAt time.Time         `json:"observed_at"`
+}
+
+type ProviderConnectivityEvidence struct {
+	Outcome    ModelOutcome `json:"outcome"`
+	ObservedAt time.Time    `json:"observed_at"`
+}
+
 type ProviderStatus struct {
-	ID           string              `json:"id"`
-	Name         string              `json:"name"`
-	Path         string              `json:"path,omitempty"`
-	Version      string              `json:"version,omitempty"`
-	Transport    string              `json:"transport,omitempty"`
-	Install      InstallState        `json:"install"`
-	Account      AccountState        `json:"account"`
-	Connectivity ConnectivityState   `json:"connectivity"`
-	Capabilities AdapterCapabilities `json:"capabilities"`
-	Evidence     string              `json:"evidence,omitempty"`
-	CheckedAt    time.Time           `json:"checked_at"`
+	ID                   string                        `json:"id"`
+	Name                 string                        `json:"name"`
+	Path                 string                        `json:"path,omitempty"`
+	Version              string                        `json:"version,omitempty"`
+	Transport            string                        `json:"transport,omitempty"`
+	Install              InstallState                  `json:"install"`
+	Account              AccountState                  `json:"account"`
+	Connectivity         ConnectivityState             `json:"connectivity"`
+	Capabilities         AdapterCapabilities           `json:"capabilities"`
+	Evidence             string                        `json:"evidence,omitempty"`
+	CheckedAt            time.Time                     `json:"checked_at"`
+	Trust                TrustLevel                    `json:"trust"`
+	ConnectivityEvidence *ProviderConnectivityEvidence `json:"connectivity_evidence,omitempty"`
+	CapabilityObservedAt *time.Time                    `json:"capability_observed_at,omitempty"`
+	TrustObservedAt      *time.Time                    `json:"trust_observed_at,omitempty"`
+}
+
+func (s ProviderStatus) Selection() ProviderSelection {
+	return ProviderSelection{ID: s.ID, Path: s.Path, Version: s.Version, Transport: s.Transport}
 }
 
 type ReconcileMode string

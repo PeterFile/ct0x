@@ -16,8 +16,9 @@ const nativeIdleLimit = 8
 const nativeIdleTime = 2 * time.Minute
 
 type nativeScope struct {
-	path, cwd, model, effort, instructions, cacheKey, mcpURL string
-	trust                                                    domain.TrustLevel
+	binary                                             domain.ProviderSelection
+	cwd, model, effort, instructions, cacheKey, mcpURL string
+	trust                                              domain.TrustLevel
 }
 
 type codexRun struct {
@@ -32,9 +33,9 @@ type codexRun struct {
 	expires   time.Time
 }
 
-func (p *Provider) executeCodex(ctx context.Context, path string, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelection, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	scope := nativeScope{path, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
+	scope := nativeScope{binary, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
 	reusable := !compact && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	p.runMu.Lock()
@@ -111,7 +112,7 @@ func (p *Provider) executeCodex(ctx context.Context, path string, req domain.Run
 				return r, e
 			}
 			run.dir = dir
-			cmd, e := codexCommand(path, dir, req)
+			cmd, e := codexCommand(binary.Path, dir, req)
 			if e != nil {
 				return r, e
 			}

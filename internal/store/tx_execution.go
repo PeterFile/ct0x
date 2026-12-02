@@ -152,6 +152,10 @@ func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQue
 
 func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 	run := domain.AgentRun{Turn: t, Trust: domain.TrustedLocal}
+	if t.Receipt != nil && t.Receipt.Provider != nil && t.Receipt.Provider.Selection.Bound() &&
+		t.Receipt.Provider.Trust == domain.ProviderSandbox {
+		run.Trust = domain.ProviderSandbox
+	}
 	attempt, err := r.TurnAttempt(t.ID)
 	if err == nil {
 		run.Attempt = &attempt
