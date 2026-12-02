@@ -274,6 +274,7 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 			SubmissionID domain.ID            `json:"submission_id,omitempty"`
 			Summary      string               `json:"summary,omitempty"`
 			Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
+			verificationContext
 		}
 		snapshot.TaskID, snapshot.TaskRevision, snapshot.Title = task.ID, task.Revision, task.Title
 		var instruction string
@@ -286,7 +287,11 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 			if err != nil {
 				return "", err
 			}
-			instruction = "你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照验收条件，用 record_verification 登记结论和证据。"
+			snapshot.verificationContext, err = loadVerificationContext(r, w.Scope, task)
+			if err != nil {
+				return "", err
+			}
+			instruction = "你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。"
 			snapshot.Acceptance, snapshot.SubmissionID = task.Acceptance, work.submission.ID
 			snapshot.Summary, snapshot.Artifacts = work.submission.Summary, work.submission.Artifacts
 		} else {

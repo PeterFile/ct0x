@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -14,6 +15,68 @@ const verifierKind = "成员独立验证"
 type verificationWork struct {
 	request    domain.Verification
 	submission domain.Submission
+}
+
+type verificationContext struct {
+	ConfirmedState []domain.ThreadFact     `json:"confirmed_state,omitempty"`
+	WorkInputs     []verificationWorkInput `json:"work_inputs,omitempty"`
+}
+
+type verificationWorkInput struct {
+	SourceMessageID domain.ID `json:"source_message_id"`
+	SourceSequence  int64     `json:"source_sequence"`
+	Content         string    `json:"content"`
+}
+
+func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (verificationContext, error) {
+	var out verificationContext
+	for _, taskID := range []domain.ID{"", task.ID} {
+		facts, err := r.ThreadState(scope, taskID)
+		if err != nil {
+			return out, err
+		}
+		for _, fact := range facts {
+			if (fact.Kind != domain.ThreadConstraint && fact.Kind != domain.ThreadDecision) ||
+				(taskID != "" && fact.TaskRevision != task.Revision) {
+				continue
+			}
+			source, err := verificationUserSource(r, scope, fact.SourceMessageID)
+			if err != nil {
+				return out, err
+			}
+			if source.ID != "" {
+				out.ConfirmedState = append(out.ConfirmedState, fact)
+			}
+		}
+	}
+	inputs, err := r.WorkInputs(scope, task.ID, domain.PageQuery{Limit: 32})
+	if err != nil {
+		return out, err
+	}
+	for _, input := range inputs.Items {
+		if input.TaskRevision != task.Revision || input.AssignmentID != task.Assignment.ID {
+			continue
+		}
+		source, err := verificationUserSource(r, scope, input.SourceMessageID)
+		if err != nil {
+			return out, err
+		}
+		if source.ID != "" {
+			out.WorkInputs = append(out.WorkInputs, verificationWorkInput{SourceMessageID: source.ID, SourceSequence: source.Sequence, Content: input.Content})
+		}
+	}
+	return out, nil
+}
+
+func verificationUserSource(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {
+	source, err := r.Message(scope, id)
+	if errors.Is(err, domain.NotFound) {
+		return domain.Message{}, nil
+	}
+	if source.SenderID != domain.LocalUser || (source.SourceKind != domain.SourceUser && source.SourceKind != domain.SourcePolicy) {
+		return domain.Message{}, err
+	}
+	return source, err
 }
 
 func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput, m domain.Mutation) (domain.Verification, error) {

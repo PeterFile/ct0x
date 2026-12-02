@@ -269,6 +269,62 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 	close(owner.release)
 }
 
+func TestDelegationRequiresHandbackPermission(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	defer close(owner.release)
+	child := f.child.MemberInput
+	child.Tools = []domain.ToolName{domain.ToolReadArtifact}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, f.child.ID, child, key("omit handback tool")); err != nil {
+		t.Fatal(err)
+	}
+	const question = "核对委派权限的样本"
+	body := fmt.Sprintf(`{"delegate_member_id":%q,"question":%q}`, f.child.ID, question)
+	w := f.request("POST", f.path()+"/delegations", body, "denied-rest-delegation", "")
+	if w.Code != 403 || !strings.Contains(w.Body.String(), `"code":"forbidden"`) {
+		t.Errorf("REST delegation without handback permission = %d %s", w.Code, w.Body.String())
+	}
+	args := fmt.Sprintf(`{"idempotency_key":"denied-mcp-delegation","task_id":%q,"delegate_member_id":%q,"question":%q}`,
+		f.task.ID, f.child.ID, question)
+	w = f.tool(owner, domain.MemberMCPPath, "delegate_work", args)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":true`) || !strings.Contains(w.Body.String(), "forbidden") {
+		t.Errorf("MCP delegation without handback permission = %d %s", w.Code, w.Body.String())
+	}
+	delegations := response[domain.Page[domain.WorkDelegation]](t, f.request("GET", f.path()+"/delegations", "", "", ""), 200)
+	if len(delegations.Items) != 0 {
+		t.Errorf("rejected delegation persisted: %+v", delegations.Items)
+	}
+	scope := f.scope
+	scope.ThreadID = f.task.ThreadID
+	history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: question})
+	if err != nil || len(history.Items) != 0 {
+		t.Errorf("rejected delegation published a notice: %+v (%v)", history.Items, err)
+	}
+	runs, err := f.s.AgentRuns(f.ctx, scope, f.child.ID, domain.PageQuery{})
+	if err != nil || len(runs.Items) != 0 {
+		t.Errorf("rejected delegation created a run: %+v (%v)", runs.Items, err)
+	}
+	if t.Failed() {
+		return
+	}
+	child.Tools = []domain.ToolName{domain.ToolHandbackWork}
+	if _, err := f.s.SaveMember(f.ctx, f.scope, f.child.ID, child, key("allow handback tool")); err != nil {
+		t.Fatal(err)
+	}
+	delegation := response[domain.WorkDelegation](t, f.request("POST", f.path()+"/delegations", body, "allowed-delegation", ""), 201)
+	delegated := f.next(t)
+	defer close(delegated.release)
+	args = fmt.Sprintf(`{"idempotency_key":"allowed-report","task_id":%q,"delegation_id":%q,"report":"委派样本已核对"}`, f.task.ID, delegation.ID)
+	report := toolResponse[domain.WorkReport](t, f.tool(delegated, domain.MemberMCPPath, "handback_work", args))
+	if report.DelegationID != delegation.ID || report.MemberID != f.child.ID {
+		t.Fatalf("delegation did not produce the child's report: %+v", report)
+	}
+	runs, err = f.s.AgentRuns(f.ctx, scope, f.child.ID, domain.PageQuery{})
+	if err != nil || len(runs.Items) != 1 || runs.Items[0].ID != delegated.identity.TurnID {
+		t.Fatalf("expected only the permitted delegation to run: %+v (%v)", runs.Items, err)
+	}
+}
+
 func TestIndependentVerifierMCP(t *testing.T) {
 	f := collaborationSetup(t, true)
 	owner := f.next(t)
@@ -415,6 +471,152 @@ func TestIndependentVerifierMCP(t *testing.T) {
 	waitFor(t, func() bool {
 		return f.tool(verifier, verifierMCP, "record_verification", checkArgs).Code == 401
 	})
+}
+
+func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	path := f.path()
+	artifactsPath := strings.Split(path, "/tasks/")[0] + "/artifacts"
+	public := func(thread domain.ID, text string) domain.Message {
+		return f.message(t, domain.MessageInput{ThreadID: thread, Routing: domain.RoutePublic, Content: text}, key(text)).Message
+	}
+	previousDiscussion := public(f.task.ThreadID, "约束：旧版讨论口径")
+	discussion := public(f.task.ThreadID, "约束：只用脱敏数据")
+	decision := public(f.task.ThreadID, "确认：保留城市字段")
+	plan := public(f.task.ThreadID, "计划：未经确认的试验方案")
+	chat := public(f.task.ThreadID, "这是同话题闲聊")
+	otherThread := public("", "话题：另一个测试话题").ThreadID
+	if otherThread == f.task.ThreadID {
+		t.Fatal("unrelated topic shares the task thread")
+	}
+	private := public(otherThread, "约束：其他话题的私有口径")
+
+	publish := func(text string, previous domain.ArtifactRef) domain.ArtifactVersion {
+		body := fmt.Sprintf(`{"name":"城市样本","content":%q,"task_id":%q,"artifact_id":%q,"expected_version_id":%q}`,
+			text, f.task.ID, previous.ArtifactID, previous.VersionID)
+		return response[domain.ArtifactVersion](t, f.request("POST", artifactsPath, body, "publish-"+string(previous.VersionID), ""), 201)
+	}
+	request := func(sub domain.Submission, requestKey string) domain.Verification {
+		body := fmt.Sprintf(`{"submission_id":%q,"verifier_member_id":%q}`, sub.ID, f.child.ID)
+		return response[domain.Verification](t, f.request("POST", path+"/verification-requests", body, requestKey, ""), 201)
+	}
+	readArgs := func(ref domain.ArtifactRef) string {
+		return fmt.Sprintf(`{"artifact_id":%q,"version_id":%q}`, ref.ArtifactID, ref.VersionID)
+	}
+	checkArtifact := func(run taskRun, ref domain.ArtifactRef, expected string) {
+		t.Helper()
+		read := toolResponse[domain.ToolReadArtifactResult](t, f.tool(run, verifierMCP, "read_artifact", readArgs(ref)))
+		if read.ArtifactContent == nil || read.ArtifactContent.Version.ID != ref.VersionID || read.ArtifactContent.Content != expected {
+			t.Fatalf("unexpected submitted content: %+v", read.ArtifactContent)
+		}
+	}
+	accept := func(sub domain.Submission, reviewKey string, status int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
+		response[any](t, f.request("POST", path+"/reviews", body, reviewKey, ""), status)
+	}
+
+	const oldContent = "初版脱敏样本：上海"
+	initial := publish(oldContent, domain.ArtifactRef{})
+	initialRef := domain.ArtifactRef{ArtifactID: initial.ArtifactID, VersionID: initial.ID}
+	oldSub := f.submitForVerification(t, owner, []domain.ArtifactRef{initialRef})
+	request(oldSub, "verify-initial-revision")
+	oldVerifier := f.next(t)
+	checkArtifact(oldVerifier, initialRef, oldContent)
+	oldResult := toolResponse[domain.Verification](t, f.tool(oldVerifier, verifierMCP, "record_verification",
+		`{"idempotency_key":"old-result","outcome":"passed","evidence":"已核对初版脱敏样本"}`))
+
+	oldInput := response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs",
+		`{"content":"已被替换的任务输入","constraint":"选用华东样本"}`, "intermediate-constraint", ""), 201)
+	latest := response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs",
+		`{"content":"请核对北京和河北两行","constraint":"仅限华北样本"}`, "current-constraint", ""), 201)
+	if latest.TaskRevision != oldSub.TaskRevision+2 {
+		t.Fatalf("task revision after changes = %d, initial submission revision was %d", latest.TaskRevision, oldSub.TaskRevision)
+	}
+	staleRead := f.tool(oldVerifier, verifierMCP, "read_artifact", readArgs(initialRef))
+	staleRecord := f.tool(oldVerifier, verifierMCP, "record_verification",
+		`{"idempotency_key":"stale-result","outcome":"passed","evidence":"使用旧版约束"}`)
+	if !strings.Contains(staleRead.Body.String(), "precondition_failed") || strings.Contains(staleRead.Body.String(), oldContent) ||
+		!strings.Contains(staleRecord.Body.String(), "precondition_failed") {
+		t.Fatalf("outdated verifier still had access: %s %s", staleRead.Body.String(), staleRecord.Body.String())
+	}
+	accept(oldSub, "review-superseded-submission", 412)
+	close(oldVerifier.release)
+	close(owner.release)
+
+	currentOwner := f.next(t)
+	if currentOwner.identity.MemberID != f.owner.ID || currentOwner.identity.AttemptID == owner.identity.AttemptID {
+		t.Fatalf("expected a new owner attempt: %+v", currentOwner.identity)
+	}
+	const pinnedContent = "华北脱敏样本：北京、河北"
+	version := publish(pinnedContent, initialRef)
+	currentRef := domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
+	currentSub := f.submitForVerification(t, currentOwner, []domain.ArtifactRef{currentRef})
+	close(currentOwner.release)
+	f.waitForSettled(t, currentOwner.identity.TurnID)
+	inputs := response[domain.Page[domain.TaskWorkInput]](t, f.request("GET", path+"/work-inputs", "", "", ""), 200)
+	if !slices.ContainsFunc(inputs.Items, func(input domain.TaskWorkInput) bool {
+		return input.ID == latest.ID && input.Status == "consumed"
+	}) {
+		t.Fatalf("current task input was not consumed by the owner attempt: %+v", inputs.Items)
+	}
+	moved := response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs",
+		`{"content":"已经纠偏到其他话题的原文"}`, "input-to-correct", ""), 201)
+	if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: moved.SourceMessageID, ThreadID: otherThread},
+		key("correct task input source")); err != nil {
+		t.Fatal(err)
+	}
+	later := publish("未提交的最新版本：上海", currentRef)
+	accept(currentSub, "review-with-old-evidence", 409)
+	requested := request(currentSub, "verify-current-revision")
+	verifier := f.next(t)
+	defer close(verifier.release)
+	_, body, _ := strings.Cut(verifier.request.Prompt, "\n")
+	var snapshot struct {
+		TaskRevision int64                `json:"task_revision"`
+		SubmissionID domain.ID            `json:"submission_id"`
+		Artifacts    []domain.ArtifactRef `json:"artifacts"`
+	}
+	if err := json.Unmarshal([]byte(body), &snapshot); err != nil || snapshot.TaskRevision != latest.TaskRevision ||
+		snapshot.SubmissionID != currentSub.ID || !slices.Equal(snapshot.Artifacts, []domain.ArtifactRef{currentRef}) {
+		t.Fatalf("verifier snapshot = %s (%v)", body, err)
+	}
+	var missing []string
+	for _, want := range []string{f.task.Acceptance, discussion.Content, string(discussion.ID), decision.Content, string(decision.ID),
+		latest.Constraint, latest.Content, string(latest.SourceMessageID)} {
+		if !strings.Contains(body, want) {
+			missing = append(missing, want)
+		}
+	}
+	if len(missing) > 0 {
+		t.Fatalf("verifier prompt lacks confirmed constraints or their sources %q: %s", missing, body)
+	}
+	for _, excluded := range []string{previousDiscussion.Content, plan.Content, chat.Content, private.Content, string(private.ID),
+		oldInput.Constraint, oldInput.Content, string(oldInput.SourceMessageID), moved.Content, string(moved.SourceMessageID),
+		string(initial.ID), string(later.ID)} {
+		if strings.Contains(body, excluded) {
+			t.Fatalf("verifier prompt includes unrelated or superseded material %q: %s", excluded, body)
+		}
+	}
+	checkArtifact(verifier, currentRef, pinnedContent)
+	wrong := f.tool(verifier, verifierMCP, "read_artifact", readArgs(domain.ArtifactRef{ArtifactID: later.ArtifactID, VersionID: later.ID}))
+	if !strings.Contains(wrong.Body.String(), "forbidden") || strings.Contains(wrong.Body.String(), "未提交的最新版本") {
+		t.Fatalf("verifier read an unsubmitted version: %s", wrong.Body.String())
+	}
+	result := toolResponse[domain.Verification](t, f.tool(verifier, verifierMCP, "record_verification",
+		`{"idempotency_key":"current-result","outcome":"passed","evidence":"已核对固定版本仅含脱敏的北京和河北样本"}`))
+	if result.TaskRevision != latest.TaskRevision || result.SubmissionID != currentSub.ID || result.RequestID != requested.ID ||
+		!slices.Equal(result.Artifacts, []domain.ArtifactRef{currentRef}) {
+		t.Fatalf("recorded evidence is not bound to the verified revision and artifact: %+v", result)
+	}
+	checks := response[domain.Page[domain.Verification]](t, f.request("GET", path+"/verifications", "", "", ""), 200)
+	if !slices.ContainsFunc(checks.Items, func(check domain.Verification) bool {
+		return check.ID == oldResult.ID && check.TaskRevision == oldSub.TaskRevision && check.Outcome == domain.VerificationPassed
+	}) {
+		t.Fatalf("earlier verification was not retained as history: %+v", checks.Items)
+	}
+	accept(currentSub, "review-verified-current-submission", 201)
 }
 
 func TestVerifierEligibilityUsesEveryPinnedArtifactAuthor(t *testing.T) {

@@ -106,7 +106,8 @@ func delegateWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 	if err != nil {
 		return out, err
 	}
-	if target.Status != domain.MemberActive || (target.TaskID != "" && target.TaskID != a.task.ID) {
+	if target.Status != domain.MemberActive || (target.TaskID != "" && target.TaskID != a.task.ID) ||
+		(len(target.Tools) > 0 && !slices.Contains(target.Tools, domain.ToolHandbackWork)) {
 		return out, domain.Forbidden
 	}
 	if err := collaborationArtifacts(tx, a, in.Artifacts); err != nil {
