@@ -1,0 +1,28 @@
+.ops { container-type: inline-size; display: grid; align-content: start; gap: var(--space-4); min-width: 0; width: 100%; overflow-wrap: anywhere; }
+.ops h2, .ops h3, .ops h4, .ops p { margin: 0; }
+.ops h2 { font-family: var(--font-display); font-weight: var(--weight-medium); }
+.ops-header, .ops-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.ops-header { justify-content: space-between; padding-block-end: var(--space-3); border-bottom: var(--border-rule); }
+.ops section, .ops article, .ops details { min-width: 0; }
+.ops section, .ops article { display: grid; align-content: start; gap: var(--space-3); }
+.ops article, .ops details { padding: var(--space-3); border: var(--border-rule); }
+.ops details[open] > summary { margin-bottom: var(--space-3); }
+.ops summary { cursor: pointer; }
+.ops form { display: grid; gap: var(--space-3); align-items: end; }
+.ops form > button { justify-self: start; }
+.ops input:not([type=checkbox]), .ops select, .ops textarea { min-width: 0; width: 100%; min-height: var(--target-min); }
+.ops textarea { min-height: 6rem; resize: vertical; }
+.ops button { min-height: var(--target-min); }
+.ops label { display: grid; gap: var(--space-1); }
+.ops .ops-check { display: flex; align-items: center; gap: var(--space-2); }
+.ops-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; gap: var(--space-4); }
+.ops-facts { display: grid; gap: var(--space-2); margin: 0; }
+.ops-facts div { display: grid; grid-template-columns: minmax(5rem, 10rem) minmax(0, 1fr); gap: var(--space-2); }
+.ops-facts dt { color: var(--color-muted); }
+.ops-facts dd { margin: 0; }
+.ops-pick { display: grid; align-content: start; gap: var(--space-1); list-style: none; padding: 0; margin: 0; }
+.ops-pick button { width: 100%; text-align: start; }
+.ops-pick button[aria-pressed=true] { border-color: var(--color-accent); }
+.ops pre { max-width: 100%; white-space: pre-wrap; padding: var(--space-3); background: var(--color-canvas); border: var(--border-rule); overflow: auto; }
+.ops [role=alert] { color: var(--color-accent); }
+@container (max-width: 42rem) { .ops-split { grid-template-columns: minmax(0, 1fr); } }
