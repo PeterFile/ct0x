@@ -23,37 +23,37 @@ const capabilities = [
 export function Providers({ context, write }: ViewProps) {
   const statuses = useRead<ProviderStatus[]>(context, "/api/v1/providers");
   const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
-  const byID = new Map(statuses.data?.map(status => [status.id, status]));
-  const candidateGroups = installations.data?.length ? installations.data : undefined;
-  const groups: ProviderInstallations[] | undefined = candidateGroups ?? statuses.data?.map(({ id, name }) => ({ id, name, candidates: [] }));
+  const groups = new Map<string, { installation?: ProviderInstallations; status?: ProviderStatus }>(
+    installations.data?.map(installation => [installation.id, { installation }]),
+  );
+  for (const status of statuses.data ?? []) {
+    groups.set(status.id, { installation: groups.get(status.id)?.installation, status });
+  }
   return <>
     <div className="ops-actions"><button type="button" disabled={write.busy} onClick={() =>
       void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机运行器。")}>重新检测</button></div>
-    <Data data={groups} error={installations.error ?? statuses.error}>
-      {groups?.length ? groups.map(group => {
-        const status = byID.get(group.id);
+    <Data data={groups.size > 0 || statuses.data ? groups : undefined} error={installations.error ?? statuses.error}>
+      {groups.size ? Array.from(groups, ([providerID, { installation, status }]) => {
         const observed = status?.connectivity_evidence;
         const resolved = status?.pi_resolved_model;
-        return <article key={group.id}>
-          <h3>{group.name}</h3>
-          {group.discovery_only ? <>
-            <p>仅发现</p>
-            {group.candidates.map(candidate => <Facts key={candidate.path} rows={[
+        return <article key={providerID}>
+          <h3>{installation?.name ?? status?.name}</h3>
+          {status ? <Facts rows={[
+            ["安装", install[status.install]], ["账户", account[status.account]], ["账户厂商", status.pi_account_provider],
+            ["当前模型", resolved && `${resolved.provider}/${resolved.model}`], ["连通性", connectivity[status.connectivity]],
+            ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
+            ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
+            ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
+            ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
+          ]} /> : !installation?.discovery_only && <p>等待运行器检测结果。</p>}
+          {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
+            <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
+          {installation?.discovery_only ? <>
+            <p>{status ? "本机发现的安装" : "仅发现"}</p>
+            {installation.candidates.map(candidate => <Facts key={candidate.path} rows={[
               ["版本", candidate.version ?? "版本未知"], ["可执行路径", candidate.path],
             ]} />)}
-          </> : <>
-            {status ? <Facts rows={[
-              ["安装", install[status.install]], ["账户", account[status.account]], ["账户厂商", status.pi_account_provider],
-              ["当前模型", resolved && `${resolved.provider}/${resolved.model}`], ["连通性", connectivity[status.connectivity]],
-              ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
-              ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
-              ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
-              ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
-            ]} /> : <p>等待运行器检测结果。</p>}
-            {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
-              <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
-            {candidateGroups && <ProviderSelector key={JSON.stringify(group.choice)} group={group} write={write} />}
-          </>}
+          </> : installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
         </article>;
       }) : <p>没有运行器检测记录。</p>}
     </Data>

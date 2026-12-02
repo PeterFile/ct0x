@@ -298,14 +298,19 @@ func (s *Service) observeProviderRun(tx domain.Transaction, events *[]domain.Eve
 	if receipt.Process.PID <= 1 || receipt.Provider == nil || receipt.Provider.Selection.ID != job.member.ProviderID {
 		return nil
 	}
-	binding, found := s.providerRuns.Load(job.turn.ClaimToken)
 	caps := domain.AdapterCapabilities{
 		Usage:  receipt.Usage != nil || receipt.FirstCallUsage != nil,
 		Resume: receipt.State == domain.RunSucceeded && native != "" && receipt.NativeSessionID == native,
 	}
-	if found {
-		run := binding.(*providerRunBinding)
-		caps.MCP = run.process == receipt.Process && run.selection == receipt.Provider.Selection && run.mcp.Load()
+	if binding, found := s.providerRuns.Load(job.turn.ClaimToken); found && receipt.State == domain.RunSucceeded {
+		bound := binding.(*providerRunBinding)
+		if bound.process == receipt.Process && bound.selection == receipt.Provider.Selection && bound.mcp.Load() {
+			turn, err := tx.Turn(job.turn.ID)
+			if err != nil {
+				return err
+			}
+			caps.MCP = turn.State == domain.RunSucceeded
+		}
 	}
 	return observeProvider(tx, events, *receipt.Provider, caps)
 }

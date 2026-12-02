@@ -27,6 +27,50 @@ it("安装候选接口成功返回空列表时仍显示 Registry 的运行器状
   expect(screen.queryByText("没有运行器检测记录。")).toBeNull();
 });
 
+it("原生候选与仅发现记录并存时显示已注册的适配器及其运行证据", async () => {
+  const pi: ProviderStatus = { ...codex, id: "pi", name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc" };
+  const acp: ProviderStatus = {
+    ...codex, id: "offline-acp", name: "offline-acp", path: "/local/acp", version: "1.0.0", transport: "acp",
+    account: "not_required", connectivity: "available", capabilities: { ...codex.capabilities, mcp: true },
+    connectivity_evidence: { outcome: "model_response", observed_at: "2026-12-02T00:05:30Z" },
+    evidence: "控制器登记的离线版本",
+  };
+  const command: ProviderStatus = {
+    ...acp, id: "claude", name: "claude", path: "/local/offline-command", transport: "non-interactive",
+    account: "unknown", capabilities: codex.capabilities,
+  };
+  const groups: ProviderInstallations[] = [
+    { id: pi.id, name: pi.name, candidates: [] },
+    { id: codex.id, name: codex.name, candidates: [] },
+    { id: "gemini", name: "Gemini CLI", discovery_only: true, candidates: [{ path: "/local/gemini", install: "installed" }] },
+    { id: "claude", name: "Claude Code", discovery_only: true, candidates: [{ path: "/local/claude", install: "installed" }] },
+  ];
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/v1/providers") return [pi, codex, acp, command];
+    if (path === "/api/v1/providers/candidates") return groups;
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  expect(await screen.findByRole("combobox", { name: "Codex 版本与路径" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Pi 版本与路径" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "检测并连接 Pi" })).toBeVisible();
+  const discovery = within(screen.getByRole("heading", { name: "Gemini CLI" }).closest("article")!);
+  expect(discovery.getByText("仅发现")).toBeVisible();
+  expect(discovery.getByText("/local/gemini")).toBeVisible();
+  expect(discovery.queryByRole("combobox")).toBeNull();
+  for (const [name, account, mcp] of [["offline-acp", "无需登录", "支持"], ["Claude Code", "未知", "未证实支持"]]) {
+    const card = within((await screen.findByRole("heading", { name })).closest("article")!);
+    expect(card.getByText(account)).toBeVisible();
+    expect(card.getByText("可用")).toBeVisible();
+    expect(card.getByText("模型已响应")).toBeVisible();
+    expect(card.getByText("能力").nextElementSibling).toHaveTextContent(`MCP：${mcp}`);
+    expect(card.queryByRole("combobox")).toBeNull();
+    expect(card.queryByRole("button", { name: "保存选择" })).toBeNull();
+  }
+  expect(screen.getByText("/local/offline-command")).toBeVisible();
+  expect(screen.getByText("/local/claude")).toBeVisible();
+});
+
 it.each([
   { outcome: "model_response", connectivity: "available", state: "可用", event: "模型已响应" },
   { outcome: "model_network_failure", connectivity: "unavailable", state: "不可用", event: "模型网络异常" },
