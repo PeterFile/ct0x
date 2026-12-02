@@ -487,13 +487,20 @@ func updateAttempt(tx domain.Transaction, t domain.Turn) error {
 func (s *Service) execute(ctx context.Context, job run) {
 	defer s.providerRuns.Delete(job.turn.ClaimToken)
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
-	plan, err := s.prepareRun(ctx, job)
-	req := plan.request
-	if err == nil {
-		req.CWD, err = s.executionDir(ctx, job, req.SessionID)
+	var plan preparedRun
+	var err error
+	if job.wakeup.UseWorktree {
+		job.attempt.Worktree, err = s.prepareWorktree(ctx, job)
 	}
 	if err == nil {
-		receipt, err = s.provider.Run(ctx, req, func(e domain.ProviderEvent) error {
+		plan, err = s.prepareRun(ctx, job)
+	}
+	if err == nil && plan.request.CWD == "" {
+		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
+		err = os.MkdirAll(plan.request.CWD, 0700)
+	}
+	if err == nil {
+		receipt, err = s.provider.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			if err := s.acceptProviderEvent(saveCtx, job, e, plan); err != nil {
@@ -526,13 +533,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 }
 
-func (s *Service) executionDir(ctx context.Context, job run, providerSessionID domain.ID) (string, error) {
-	if !job.wakeup.UseWorktree {
-		dir := filepath.Join(s.cfg.DataDir, "execution", string(providerSessionID))
-		return dir, os.MkdirAll(dir, 0700)
-	}
+func (s *Service) prepareWorktree(ctx context.Context, job run) (*domain.Worktree, error) {
 	if job.attempt.ID == "" {
-		return "", domain.Forbidden
+		return nil, domain.Forbidden
 	}
 	var source string
 	for _, g := range job.grants {
@@ -542,19 +545,19 @@ func (s *Service) executionDir(ctx context.Context, job run, providerSessionID d
 		}
 	}
 	if source == "" {
-		return "", domain.Forbidden
+		return nil, domain.Forbidden
 	}
 	dir := filepath.Join(s.cfg.DataDir, "worktrees")
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", err
+		return nil, err
 	}
 	tree, err := workspacefs.CreateWorktree(ctx, source, dir, job.attempt.ID, job.wakeup.BaseCommit)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	path, key, _, err := workspacefs.ResolveRoot(tree.Path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	tree.Path = path
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -569,7 +572,10 @@ func (s *Service) executionDir(ctx context.Context, job run, providerSessionID d
 		return tx.InsertClaim(domain.ResourceClaim{Key: key, Scope: job.turn.Scope, TurnID: job.turn.ID,
 			AttemptID: a.ID, MemberID: job.member.ID, CreatedAt: a.UpdatedAt})
 	})
-	return tree.Path, err
+	if err != nil {
+		return nil, err
+	}
+	return &tree, nil
 }
 
 func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.ProviderEvent, plan preparedRun) error {

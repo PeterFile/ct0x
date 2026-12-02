@@ -53,18 +53,15 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		for _, g := range job.grants {
-			input.Permissions = append(input.Permissions, string(g.GrantInput.Scope)+":"+string(g.ID))
-		}
-		slices.Sort(input.Permissions)
 		input.ThreadState, err = tx.ThreadState(scope, "")
 		if err != nil {
 			return err
 		}
 		var assignment domain.ID
 		var artifactRefs, sharedDependencies []domain.ArtifactRef
+		var task domain.TaskDetails
 		if job.wakeup.TaskID != "" {
-			task, err := tx.Task(scope, job.wakeup.TaskID)
+			task, err = tx.Task(scope, job.wakeup.TaskID)
 			if err != nil {
 				return err
 			}
@@ -108,6 +105,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					SourceSequence: message.Sequence, ConfirmedAt: task.Mandate.CreatedAt})
 			}
 			input.ThreadState = append(input.ThreadState, facts...)
+		}
+		input.Permissions, input.Worktree, err = workspacePermissions(tx, access{turn: job.turn, member: job.member, task: task, attempt: job.attempt}, job.grants)
+		if err != nil {
+			return err
+		}
+		if input.Worktree != nil {
+			req.CWD = input.Worktree.Path
 		}
 		experiences, err := tx.Experiences(scope, "", domain.PageQuery{Limit: 12})
 		if err != nil {
@@ -202,7 +206,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			ThinkingLevel string
 			ArtifactReads []domain.ArtifactReadReference `json:"ArtifactReads,omitempty"`
 			Summary       *contextpack.Summary           `json:"Summary,omitempty"`
-		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.ThreadState, input.Experience, skillIDs, req.Model, req.ThinkingLevel, input.ArtifactReads, input.Summary})
+			Worktree      *contextpack.WorktreeTarget    `json:"Worktree,omitempty"`
+		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.ThreadState, input.Experience, skillIDs, req.Model, req.ThinkingLevel, input.ArtifactReads, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}
@@ -282,6 +287,34 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		return err
 	})
 	return plan, err
+}
+
+func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGrant) ([]string, *contextpack.WorktreeTarget, error) {
+	var permissions []string
+	var target *contextpack.WorktreeTarget
+	if tree := a.attempt.Worktree; tree != nil {
+		target = &contextpack.WorktreeTarget{Path: tree.Path,
+			Instruction: "本次尝试使用此 Git 工作树。若提供 write_grant_id，原项目根目录的授权在本轮指向此工作树。调用 publish_artifact 时使用该授权，并在 write_path 填写工作树内的相对路径。"}
+	}
+	for _, g := range grants {
+		if target != nil {
+			effective, err := authorizedGrant(r, a, g.ID, true)
+			if errors.Is(err, domain.Forbidden) {
+				effective, err = authorizedGrant(r, a, g.ID, false)
+				effective.GrantInput.Scope = domain.ReadOnly
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			g = effective
+			if g.GrantInput.Scope == domain.ReadWrite && (target.WriteGrantID == "" || g.ID < target.WriteGrantID) {
+				target.WriteGrantID = g.ID
+			}
+		}
+		permissions = append(permissions, string(g.GrantInput.Scope)+":"+string(g.ID))
+	}
+	slices.Sort(permissions)
+	return permissions, target, nil
 }
 
 func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, verifying bool) (string, error) {

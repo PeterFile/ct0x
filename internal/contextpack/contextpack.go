@@ -84,10 +84,17 @@ type TextDependency struct {
 	Summary      string    `json:"summary"`
 }
 
+type WorktreeTarget struct {
+	Path         string    `json:"path"`
+	WriteGrantID domain.ID `json:"write_grant_id,omitempty"`
+	Instruction  string    `json:"instruction"`
+}
+
 type Input struct {
 	Scope            domain.Scope
 	Responsibility   string
 	Permissions      []string
+	Worktree         *WorktreeTarget
 	TaskID           domain.ID
 	TaskRevision     int64
 	ThreadState      []domain.ThreadFact
@@ -126,6 +133,7 @@ type packet struct {
 	Scope          domain.Scope     `json:"scope"`
 	Responsibility string           `json:"responsibility,omitempty"`
 	Permissions    *[]string        `json:"permissions,omitempty"`
+	Worktree       *WorktreeTarget  `json:"worktree,omitempty"`
 	ThreadState    *threadState     `json:"thread_state,omitempty"`
 	Summary        *Summary         `json:"summary,omitempty"`
 	History        []domain.Message `json:"history"`
@@ -152,7 +160,7 @@ func Build(in Input) ([]byte, error) {
 				return nil, ErrInvalid
 			}
 		}
-		p.Responsibility, p.Permissions = in.Responsibility, &permissions
+		p.Responsibility, p.Permissions, p.Worktree = in.Responsibility, &permissions, in.Worktree
 		p.ThreadState = &threadState{Facts: []domain.ThreadFact{}, ArtifactReads: in.ArtifactReads, TextDependencies: in.TextDependencies}
 		for _, f := range in.ThreadState {
 			if f.Scope != in.Scope || (f.TaskID != "" && (f.TaskID != in.TaskID || f.TaskRevision != in.TaskRevision)) {
