@@ -150,3 +150,36 @@ it("手动连接 Pi 使用厂商和模型 ID，并显示服务端账户状态", 
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: {} });
   expect(screen.getByLabelText("Pi 模型 ID")).toHaveValue("");
 });
+
+it("Pi 自动登录后显示实际厂商和模型，并允许显式选择", async () => {
+  const automatic: PiModel = { provider: "auto-vendor", model: "family/automatic" };
+  const choice: PiModel = { provider: "manual-vendor", model: "family/manual" };
+  const path = "/api/v1/providers/pi/connection";
+  let status = {
+    ...codex, id: "pi", name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc",
+    pi_resolved_model: automatic, pi_account_provider: automatic.provider,
+  };
+  const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
+    if (target === "/api/v1/providers") return [status];
+    if (target === "/api/v1/providers/candidates") return [];
+    if (target === path) {
+      const selected = options?.body as PiModel;
+      status = { ...status, pi_model: selected, pi_resolved_model: selected, pi_account_provider: selected.provider };
+      return selected;
+    }
+    throw new Error(target);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  expect(await screen.findByText("已登录")).toBeVisible();
+  expect(screen.getByText("账户厂商").nextElementSibling).toHaveTextContent(automatic.provider);
+  expect(screen.getByText("当前模型").nextElementSibling).toHaveTextContent(`${automatic.provider}/${automatic.model}`);
+  const provider = screen.getByLabelText("Pi 厂商"), model = screen.getByLabelText("Pi 模型 ID");
+  expect(provider).toHaveValue("");
+  expect(model).toHaveValue("");
+  fireEvent.change(provider, { target: { value: choice.provider } });
+  fireEvent.change(model, { target: { value: choice.model } });
+  fireEvent.click(screen.getByRole("button", { name: "检测并连接 Pi" }));
+  expect(await screen.findByText("已保存 Pi 模型选择。请查看账户状态。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path, { method: "POST", body: choice });
+  expect(await screen.findByText(`${choice.provider}/${choice.model}`)).toBeVisible();
+});

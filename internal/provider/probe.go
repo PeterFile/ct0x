@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -77,7 +78,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	s.Install, s.Account, s.Connectivity = domain.InstallMissing, domain.AccountUnknown, domain.ConnectivityUnchecked
 	s.CheckedAt, s.Trust = time.Now().UTC(), domain.TrustedLocal
 	choice := p.choice(s.ID)
-	path, explicit, err := p.installation(s.ID, choice)
+	path, allowNativeVersion, err := p.installation(s.ID, choice)
 	switch {
 	case errors.Is(err, domain.Invalid):
 		s.Install, s.Evidence = domain.InstallIncompatible, "无法确认可执行程序属于此提供方"
@@ -87,7 +88,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		return s
 	case err != nil:
 		s.Evidence = "找不到可执行程序"
-		if !explicit {
+		if !allowNativeVersion && choice.Path == "" {
 			s.Evidence = "未找到可确认归属的可执行程序，可使用 --" + s.ID + "-path 指定绝对路径"
 		}
 		return s
@@ -102,8 +103,15 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	if binding == nil || !binding.current() {
 		return changedExecutable
 	}
-	if version == "" && explicit {
-		version = proc.Version(ctx, s.ID, path, proc.AllowNativeVersion)
+	if version == "" {
+		switch {
+		case allowNativeVersion:
+			version = proc.Version(ctx, s.ID, path, proc.AllowNativeVersion)
+		case choice.Path != "":
+			if verified := p.executableBinding(s.ID, path); verified != nil && !verified.fromMetadata && slices.Equal(binding.files, verified.files) {
+				version = verified.version()
+			}
+		}
 	}
 	s.Version = version
 	if s.ID == "codex" && version != "" {

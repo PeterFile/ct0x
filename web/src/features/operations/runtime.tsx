@@ -33,6 +33,7 @@ export function Providers({ context, write }: ViewProps) {
       {groups?.length ? groups.map(group => {
         const status = byID.get(group.id);
         const observed = status?.connectivity_evidence;
+        const resolved = status?.pi_resolved_model;
         return <article key={group.id}>
           <h3>{group.name}</h3>
           {group.discovery_only ? <>
@@ -42,13 +43,14 @@ export function Providers({ context, write }: ViewProps) {
             ]} />)}
           </> : <>
             {status ? <Facts rows={[
-              ["安装", install[status.install]], ["账户", account[status.account]], ["连通性", connectivity[status.connectivity]],
+              ["安装", install[status.install]], ["账户", account[status.account]], ["账户厂商", status.pi_account_provider],
+              ["当前模型", resolved && `${resolved.provider}/${resolved.model}`], ["连通性", connectivity[status.connectivity]],
               ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
               ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
               ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
               ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
             ]} /> : <p>等待运行器检测结果。</p>}
-            {status?.id === "pi" && (status.pi_model || (status.install === "installed" && status.account !== "logged_in")) &&
+            {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
               <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
             {candidateGroups && <ProviderSelector key={JSON.stringify(group.choice)} group={group} write={write} />}
           </>}

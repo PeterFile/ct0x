@@ -61,7 +61,7 @@ func explicitPath(id, path string) (string, error) {
 	return files[0], nil
 }
 
-func (p *Provider) installation(id string, choice domain.ProviderBinary) (path string, explicit bool, err error) {
+func (p *Provider) installation(id string, choice domain.ProviderBinary) (path string, allowNativeVersion bool, err error) {
 	if id != "pi" && id != "codex" {
 		return "", false, domain.Invalid
 	}
@@ -72,9 +72,9 @@ func (p *Provider) installation(id string, choice domain.ProviderBinary) (path s
 	if selected != "" {
 		path, err := explicitPath(id, selected)
 		if err == nil && choice.Path != "" && path != choice.Path {
-			return "", true, domain.Conflict
+			return "", false, domain.Conflict
 		}
-		return path, true, err
+		return path, choice.Path == "", err
 	}
 	if path := proc.FindTool(id); path != "" {
 		return path, false, nil

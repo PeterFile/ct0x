@@ -110,6 +110,9 @@ func TestProviderExplicitRenamedCodexBindsCompatibleExecutable(t *testing.T) {
 		t.Fatalf("validate compatible explicit installation: %v", err)
 	}
 	p.UseProviderChoices(map[string]domain.ProviderBinary{"codex": chosen})
+	if got, err := p.ProbeProvider(ctx, "codex"); err != nil || got.Install != domain.InstallPresent || got.Selection() != status.Selection() {
+		t.Fatalf("reprobe of verified saved installation: %+v, %v; want %+v", got, err, status.Selection())
+	}
 	if receipt, err := p.Run(ctx, req, nil); err != nil || receipt.State != domain.RunSucceeded ||
 		receipt.Provider == nil || receipt.Provider.Selection != status.Selection() {
 		t.Fatalf("bound execution: %+v, %v; want %+v", receipt, err, status.Selection())
@@ -121,7 +124,29 @@ func TestProviderExplicitRenamedCodexBindsCompatibleExecutable(t *testing.T) {
 	if receipt, err := p.Run(ctx, req, nil); !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Process.PID != 0 {
 		t.Fatalf("replaced explicit executable: %+v, %v", receipt, err)
 	}
+	if got, err := p.ProbeProvider(ctx, "codex"); err != nil || got.Install != domain.InstallIncompatible || got.Version != "" {
+		t.Fatalf("saved choice inherited startup path permission after replacement: %+v, %v", got, err)
+	}
 	t.Logf("handshake and successful receipt bound %s to %s, replacement was rejected before launch", status.Version, status.Path)
+}
+
+func TestProviderStartupPathCanProbeNativeVersion(t *testing.T) {
+	for _, id := range []string{"pi", "codex"} {
+		t.Run(id, func(t *testing.T) {
+			root := discoveryHome(t)
+			piPath, codexPath := filepath.Join(root, "pi"), filepath.Join(root, "codex")
+			path := filepath.Join(root, id)
+			copyDiscoveryExecutable(t, path)
+			p := New(piPath, codexPath, t.TempDir())
+			status, err := p.ProbeProvider(context.Background(), id)
+			if err != nil || status.Install != domain.InstallIncompatible || status.Path != path {
+				t.Fatalf("startup path probe = %+v, %v", status, err)
+			}
+			if args, err := os.ReadFile(path + ".ran"); err != nil || string(args) != "--version" {
+				t.Fatalf("startup path probe invoked %q, %v; want --version only", args, err)
+			}
+		})
+	}
 }
 
 func TestProviderExplicitVersionWithoutHandshakeDoesNotBind(t *testing.T) {

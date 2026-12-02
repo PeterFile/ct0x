@@ -2,16 +2,143 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
+	"agentworkspace/internal/platform"
+	"agentworkspace/internal/store"
 )
+
+func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
+	ctx := context.Background()
+	root := discoveryHome(t)
+	fallbackMarker := filepath.Join(root, "fallback-started")
+	fallback := packageFixture(t, "codex", fmt.Sprintf("#!/bin/sh\n: > %q\n", fallbackMarker))
+	choice := domain.ProviderBinary{Path: filepath.Join(root, "release", "bin", "codex"), Version: "0.173.0"}
+	manifest := filepath.Join(root, "release", "codex-package.json")
+	if err := os.MkdirAll(filepath.Dir(choice.Path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	metadata := `{"layoutVersion":1,"version":"0.173.0","variant":"codex","target":"x86_64-apple-darwin","entrypoint":"bin/codex","pathDir":"codex-path","resourcesDir":"codex-resources"}`
+	if err := os.WriteFile(manifest, []byte(metadata), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(fixture(t, "codex", "ok"), choice.Path); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", strings.Join([]string{filepath.Dir(choice.Path), filepath.Dir(fallback)}, string(os.PathListSeparator)))
+	open := func() (*http.Server, func()) {
+		t.Helper()
+		db, err := store.Open(filepath.Join(root, "workspace.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := New(filepath.Join(root, "missing-pi"), fallback, filepath.Join(root, "runtime"))
+		svc, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data")}, db, p)
+		if err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		closeService := sync.OnceFunc(func() {
+			if err := errors.Join(svc.Close(), p.Close(), db.Close()); err != nil {
+				t.Error(err)
+			}
+		})
+		t.Cleanup(closeService)
+		if err := svc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress}, svc, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return server, closeService
+	}
+	server, closeService := open()
+	call := func(method, path, body string, dst any) {
+		t.Helper()
+		r := httptest.NewRequest(method, "http://"+server.Addr+path, strings.NewReader(body))
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Idempotency-Key", "save-installation")
+		}
+		w := httptest.NewRecorder()
+		server.Handler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s returned %d: %s", method, path, w.Code, w.Body)
+		}
+		if dst != nil {
+			if err := json.Unmarshal(w.Body.Bytes(), dst); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	status := func() domain.ProviderStatus {
+		t.Helper()
+		var statuses []domain.ProviderStatus
+		call(http.MethodGet, "/api/v1/providers", "", &statuses)
+		for _, status := range statuses {
+			if status.ID == "codex" {
+				return status
+			}
+		}
+		t.Fatal("missing Codex status")
+		return domain.ProviderStatus{}
+	}
+	call(http.MethodPost, "/api/v1/providers/codex/selection", fmt.Sprintf(`{"path":%q,"version":%q}`, choice.Path, choice.Version), nil)
+	if got := status(); got.Path != choice.Path || got.Version != "codex-cli "+choice.Version || got.Account != domain.AccountLoggedIn {
+		t.Fatalf("selected installation did not complete its probe: %+v", got)
+	}
+	if err := os.Remove(fallbackMarker); err != nil {
+		t.Fatal(err)
+	}
+	copyDiscoveryExecutable(t, choice.Path+".replacement")
+	if err := os.Rename(choice.Path+".replacement", choice.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	assertUnverified := func(phase string) {
+		t.Helper()
+		if got := status(); got.Path != choice.Path || got.Install != domain.InstallIncompatible || got.Account != domain.AccountUnknown || got.Version != "" {
+			t.Errorf("%s: expected unverified saved installation, got %+v", phase, got)
+		}
+		var groups []domain.ProviderInstallations
+		call(http.MethodGet, "/api/v1/providers/candidates", "", &groups)
+		if !slices.ContainsFunc(groups, func(group domain.ProviderInstallations) bool {
+			return group.ID == "codex" && group.Choice != nil && *group.Choice == choice
+		}) {
+			t.Errorf("%s: saved choice changed: %+v", phase, groups)
+		}
+		marker := choice.Path + ".ran"
+		if args, err := os.ReadFile(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: replacement started with %q (marker read: %v)", phase, args, err)
+			if err == nil {
+				_ = os.Remove(marker)
+			}
+		}
+		if _, err := os.Stat(fallbackMarker); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: fell back to startup installation (marker stat: %v)", phase, err)
+		}
+	}
+	call(http.MethodPost, "/api/v1/providers/reprobe", "", nil)
+	assertUnverified("reprobe")
+	closeService()
+	server, _ = open()
+	assertUnverified("restart")
+}
 
 func TestProviderProbeUsesStaticInstallationsAndHonorsMissingConfig(t *testing.T) {
 	root := t.TempDir()

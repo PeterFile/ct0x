@@ -665,6 +665,8 @@ export interface ProviderStatus {
   version?: string;
   transport?: string;
   pi_model?: PiModel;
+  pi_resolved_model?: PiModel;
+  pi_account_provider?: string;
   install: "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
