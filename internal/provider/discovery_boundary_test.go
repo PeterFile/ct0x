@@ -81,7 +81,7 @@ func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
 				if err := os.Chmod(installed, 0600); err != nil {
 					t.Fatal(err)
 				}
-				p.UseProviderChoices(map[string]domain.ProviderBinary{"codex": {Path: alias, Version: "0.172.0"}})
+				p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": {ProviderBinary: domain.ProviderBinary{Path: alias, Version: "0.172.0"}}})
 				status, err := p.ProbeProvider(ctx, id)
 				if err != nil || status.Path != alias || status.Install != domain.InstallPresent || !status.Capabilities.Resume {
 					t.Fatalf("saved shim with a readable script target: %+v, %v", status, err)
@@ -106,10 +106,11 @@ func TestProviderExplicitRenamedCodexBindsCompatibleExecutable(t *testing.T) {
 		t.Fatalf("explicit probe: %+v, %v; want version and App Server handshake at %s", status, err, path)
 	}
 	chosen := domain.ProviderBinary{Path: path, Version: "0.173.0"}
-	if err := p.ValidateProviderChoice(ctx, "codex", chosen); err != nil {
+	bound, err := p.BindProviderChoice(ctx, "codex", chosen)
+	if err != nil {
 		t.Fatalf("validate compatible explicit installation: %v", err)
 	}
-	p.UseProviderChoices(map[string]domain.ProviderBinary{"codex": chosen})
+	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": bound})
 	if got, err := p.ProbeProvider(ctx, "codex"); err != nil || got.Install != domain.InstallPresent || got.Selection() != status.Selection() {
 		t.Fatalf("reprobe of verified saved installation: %+v, %v; want %+v", got, err, status.Selection())
 	}
@@ -124,10 +125,10 @@ func TestProviderExplicitRenamedCodexBindsCompatibleExecutable(t *testing.T) {
 	if receipt, err := p.Run(ctx, req, nil); !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Process.PID != 0 {
 		t.Fatalf("replaced explicit executable: %+v, %v", receipt, err)
 	}
-	if got, err := p.ProbeProvider(ctx, "codex"); err != nil || got.Install != domain.InstallIncompatible || got.Version != "" {
-		t.Fatalf("saved choice inherited startup path permission after replacement: %+v, %v", got, err)
+	if got, err := p.ProbeProvider(ctx, "codex"); err != nil || got.Install != domain.InstallPresent || got.Selection() != status.Selection() {
+		t.Fatalf("fresh probe did not verify identical file contents: %+v, %v", got, err)
 	}
-	t.Logf("handshake and successful receipt bound %s to %s, replacement was rejected before launch", status.Version, status.Path)
+	t.Logf("bound %s to %s, replacement required a fresh probe even with identical bytes", status.Version, status.Path)
 }
 
 func TestProviderStartupPathCanProbeNativeVersion(t *testing.T) {
@@ -156,7 +157,7 @@ func TestProviderExplicitVersionWithoutHandshakeDoesNotBind(t *testing.T) {
 	p := New(filepath.Join(root, "missing-pi"), path, t.TempDir())
 	ctx := context.Background()
 	status, err := p.ProbeProvider(ctx, "codex")
-	if err != nil || status.Version != "codex-cli 0.173.0" || status.Capabilities.Resume || status.Account != domain.AccountUnknown {
+	if err != nil || status.Install != domain.InstallIncompatible || status.Version != "codex-cli 0.173.0" || status.Capabilities.Resume || status.Account != domain.AccountUnknown {
 		t.Fatalf("failed handshake status: %+v, %v", status, err)
 	}
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "invalid", CWD: root, Prompt: "only new input"}

@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -103,14 +102,19 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	if binding == nil || !binding.current() {
 		return changedExecutable
 	}
-	if version == "" {
-		switch {
-		case allowNativeVersion:
-			version = proc.Version(ctx, s.ID, path, proc.AllowNativeVersion)
-		case choice.Path != "":
-			if verified := p.executableBinding(s.ID, path); verified != nil && !verified.fromMetadata && slices.Equal(binding.files, verified.files) {
-				version = verified.version()
+	if choice.ContentSHA256 != "" || (version == "" && allowNativeVersion) {
+		binding.contentSHA256 = binding.digest(ctx)
+		if binding.contentSHA256 == "" || !binding.current() {
+			return changedExecutable
+		}
+		if choice.ContentSHA256 != "" {
+			if binding.contentSHA256 != choice.ContentSHA256 {
+				s.Evidence = "所选独立可执行文件与已验证内容不同，请恢复原文件或重新选择安装"
+				return s
 			}
+			version = proc.ProbeBoundNativeVersion(ctx, path, binding.current)
+		} else {
+			version = proc.Version(ctx, s.ID, path, proc.AllowNativeVersion)
 		}
 	}
 	s.Version = version
@@ -129,13 +133,15 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		s.Evidence = "无法确认程序版本兼容"
 		return s
 	}
-	s.Install = domain.InstallPresent
+	if binding.contentSHA256 == "" {
+		s.Install = domain.InstallPresent
+	}
 	defer func() {
 		if !binding.current() || (ctx.Err() == nil && !binding.matchesMetadata(ctx)) {
 			out = changedExecutable
 			return
 		}
-		if !binding.fromMetadata && out.Account == domain.AccountUnknown && !out.Capabilities.Resume {
+		if out.Install != domain.InstallPresent || (binding.contentSHA256 != "" && out.Account == domain.AccountUnknown && !out.Capabilities.Resume) {
 			return
 		}
 		if ctx.Err() == nil {
@@ -176,7 +182,14 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		return s
 	}
 	cmd.Dir = root
-	w, err := startWire(ctx, cmd, nil)
+	var launch func(domain.ProviderEvent) error
+	if binding.contentSHA256 != "" {
+		launch = binding.launchGate(nil)
+	}
+	w, err := startWire(ctx, cmd, launch)
+	if err == executableChanged {
+		return changedExecutable
+	}
 	if err != nil {
 		s.Evidence = "无法启动只读协议探测"
 		return s
@@ -188,6 +201,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 			s.Evidence = "Pi 未返回原生会话状态"
 			return s
 		}
+		s.Install = domain.InstallPresent
 		s.PiResolvedModel = state.model()
 		s.Evidence = "Pi 本地 RPC 已握手，模型服务未探测"
 		var history struct{ Entries []json.RawMessage }
@@ -221,6 +235,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		s.Evidence = "Codex 未返回有效握手"
 		return s
 	}
+	s.Install = domain.InstallPresent
 	s.Evidence = "Codex 本地 App Server 已握手，模型服务未探测"
 	data, err := c.call("account/read", map[string]bool{"refreshToken": false}, nil)
 	var acct struct {

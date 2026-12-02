@@ -87,8 +87,8 @@ type Registry struct {
 
 type selectionController interface {
 	ProviderInstallations(context.Context) ([]domain.ProviderInstallations, error)
-	ValidateProviderChoice(context.Context, string, domain.ProviderBinary) error
-	UseProviderChoices(map[string]domain.ProviderBinary)
+	BindProviderChoice(context.Context, string, domain.ProviderBinary) (domain.ProviderChoice, error)
+	UseProviderChoices(map[string]domain.ProviderChoice)
 	ProbeProvider(context.Context, string) (domain.ProviderStatus, error)
 }
 
@@ -168,17 +168,17 @@ func (r *Registry) ProviderInstallations(ctx context.Context) ([]domain.Provider
 	return r.selection.ProviderInstallations(ctx)
 }
 
-func (r *Registry) ValidateProviderChoice(ctx context.Context, id string, choice domain.ProviderBinary) error {
+func (r *Registry) BindProviderChoice(ctx context.Context, id string, choice domain.ProviderBinary) (domain.ProviderChoice, error) {
 	if _, ok := r.selected[id]; ok {
-		return domain.Invalid
+		return domain.ProviderChoice{}, domain.Invalid
 	}
 	if r.selection == nil {
-		return domain.Unavailable
+		return domain.ProviderChoice{}, domain.Unavailable
 	}
-	return r.selection.ValidateProviderChoice(ctx, id, choice)
+	return r.selection.BindProviderChoice(ctx, id, choice)
 }
 
-func (r *Registry) UseProviderChoices(choices map[string]domain.ProviderBinary) {
+func (r *Registry) UseProviderChoices(choices map[string]domain.ProviderChoice) {
 	if r.selection != nil {
 		r.selection.UseProviderChoices(choices)
 	}

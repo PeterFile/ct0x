@@ -43,8 +43,8 @@ func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus
 
 type providerInstaller interface {
 	ProviderInstallations(context.Context) ([]domain.ProviderInstallations, error)
-	ValidateProviderChoice(context.Context, string, domain.ProviderBinary) error
-	UseProviderChoices(map[string]domain.ProviderBinary)
+	BindProviderChoice(context.Context, string, domain.ProviderBinary) (domain.ProviderChoice, error)
+	UseProviderChoices(map[string]domain.ProviderChoice)
 	ProbeProvider(context.Context, string) (domain.ProviderStatus, error)
 }
 
@@ -67,7 +67,7 @@ func (s *Service) SelectProviderBinary(ctx context.Context, id string, choice do
 	}
 	s.reprobeMu.Lock()
 	defer s.reprobeMu.Unlock()
-	validation := adapter.ValidateProviderChoice(ctx, id, choice)
+	bound, validation := adapter.BindProviderChoice(ctx, id, choice)
 	unchecked := domain.ProviderStatus{
 		ID: id, Name: s.providerStatus(id).Name, Path: choice.Path, Version: choice.Version,
 		Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked, Trust: domain.TrustedLocal,
@@ -77,12 +77,12 @@ func (s *Service) SelectProviderBinary(ctx context.Context, id string, choice do
 		unchecked.Install = domain.InstallPresent
 	}
 	changed := false
-	var choices map[string]domain.ProviderBinary
+	var choices map[string]domain.ProviderChoice
 	out, err := mutate(ctx, s, "select_provider_binary", domain.LocalUser, domain.ID(id), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ProviderBinary, error) {
 		if validation != nil {
 			return domain.ProviderBinary{}, validation
 		}
-		if err := tx.SaveProviderChoice(id, choice); err != nil {
+		if err := tx.SaveProviderChoice(id, bound); err != nil {
 			return domain.ProviderBinary{}, err
 		}
 		if id == "pi" {
@@ -190,7 +190,7 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 	if selectable && id == "" {
 		connector, supportsPiModel := adapter.(piModelSelector)
 		var model domain.PiModel
-		choices, err := view(ctx, s, func(r domain.Reader) (map[string]domain.ProviderBinary, error) {
+		choices, err := view(ctx, s, func(r domain.Reader) (map[string]domain.ProviderChoice, error) {
 			if supportsPiModel {
 				prior, err := r.ProviderObservation("pi")
 				if err != nil && !errors.Is(err, domain.NotFound) {

@@ -280,6 +280,11 @@ type ProviderBinary struct {
 	Version string `json:"version,omitempty"`
 }
 
+type ProviderChoice struct {
+	ProviderBinary
+	ContentSHA256 string `json:"-"`
+}
+
 type ProviderCandidate struct {
 	ProviderBinary
 	Install InstallState `json:"install"`

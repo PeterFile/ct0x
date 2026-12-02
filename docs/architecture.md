@@ -29,7 +29,7 @@ SQLite 运行在 `WAL` 模式，写连接池 `MaxOpenConns=1`（`_txlock=immedia
 
 | 域分组 | 目标表与关键底座扩展 |
 | --- | --- |
-| 元数据、模板与顶层作用域 | `schema_meta`、`workspaces`、`provider_binary_choices`（选择的路径与版本）、`provider_observations`（最近检测）、`provider_status_snapshots`（绑定路径、版本与传输的证据）、`agent_profiles`（工作空间级可复用预设模板）、`projects`、`channels`、`channel_members`、`channel_policies`（引用预设模板与开关） |
+| 元数据、模板与顶层作用域 | `schema_meta`、`workspaces`、`provider_binary_choices`（规范路径、版本及独立安装的内容摘要）、`provider_observations`（最近检测）、`provider_status_snapshots`（绑定路径、版本与传输的证据）、`agent_profiles`（工作空间级可复用预设模板）、`projects`、`channels`、`channel_members`、`channel_policies`（引用预设模板与开关） |
 | 显式资源与成果授权 | `workspace_grants`、`artifact_read_grants` |
 | 话题、消息、讨论、技能与执行 | `threads`、`thread_state_revisions`、`thread_corrections`、`messages`、`deliveries`、`wakeups`、`channel_dispatch_intents`、`channel_discussions`、`channel_discussion_events`、`sessions`（含压缩状态、覆盖锚点与平台后备摘要）、`skill_snapshots`、`turns`（`receipt_json` 保存结构化 `usage` 与 `cache_read_tokens`）、`turn_skill_bindings`、`run_explanations` |
 | 任务、授权、依赖与协作 | `tasks`、`task_thread_links`、`mandates`、`task_dependencies`、`task_lineage`、`assignments`、`attempts`（含可选 Coding Git worktree 路径、基提交与状态字段）、`task_work_inputs`、`task_constraint_impacts`、`task_work_delegations`、`task_work_reports`、`task_work_handbacks`、`submissions`、`verifications`、`reviews` |
@@ -85,6 +85,7 @@ flowchart TD
 核心编排模块不判断 CLI 名称。首版支持按协议能力探测的 `Pi >= 1.5.2` 与 `Codex >= 0.172.0` 双主轨，本阶段仅支持本地执行节点（`node_id = 'local'`）。两套原生 CLI 统一实现 `domain.Provider`。
 
 - 安装、账户、连通性与能力分别保存。Pi 与 Codex 的探测限于有界本地命令和只读协议握手，原生 CLI 继续管理登录和凭据。能力从零值开始，以路径、版本、传输和实际证据为准。`internal/proc` 从 PATH、已知安装路径与包元数据查找候选并提取版本。查找 Claude Code、OpenCode、Gemini CLI 和 GitHub Copilot CLI 时只读静态安装证据，缺少版本证据时保留未知。默认启动只装配 Pi 与 Codex。控制器显式注册离线 ACP 或非交互适配器时，可通过 `Version` 提供用于绑定证据的静态版本。离线适配器的账户状态默认为 `unknown`。安装有效且控制器声明 `NoAccount: true` 时，状态为 `not_required`。`Registry.Probe` 合并静态安装状态与基础 Provider 的状态。更换可执行文件时，控制器须以能区分新旧文件的版本重新注册。平台按 Provider ID、可执行路径、版本和传输保存证据。连通性来自经校验的成功答复，MCP 能力来自成功终态所属轮次中通过认证且得到成功响应的成员 MCP 请求。
+- 没有静态版本元数据的独立原生程序，首次检测由运维人员通过 `--pi-path` 或 `--codex-path` 指定路径。保存已验证的选择时，服务端将可执行文件的规范绝对路径、版本及 SHA-256 一起写入 SQLite。REST 选择请求只接收 `path` 和 `version`。重启先核对文件身份，再确认当前版本及协议握手。文件内容变更时，原选择标记为不兼容，即使启动参数和包元数据仍与原选择匹配。可恢复原文件并重新检测。需要原地升级时，先核实新文件和启动参数，再清除旧选择以重新检测并保存。也可直接选择另一处已验证的安装。
 - `aw_member` 通过 `POST /api/v1/member-tools/mcp` 提供 19 项固定工具。消息、历史和成员工具包括 `list_members`、`create_member`、`send_message`、`read_channel`、`search_history`、`read_history`、`publish_run_explanation`。任务、协作与成果工具包括 `create_task`、`propose_task_decision`、`delegate_work`、`handback_work`、`submit_result`、`publish_artifact`、`read_artifact`。技能和经验工具包括 `search_skills`、`load_skill`、`search_project_experiences`、`record_project_experience`、`create_skill_draft`。写入经验和技能草稿需要显式工具授权。
 - `aw_verifier` 通过 `POST /api/v1/verifier-tools/mcp` 提供 `read_artifact` 和 `record_verification`。两个端点均使用 Streamable HTTP MCP `2025-06-18`，依据服务端轮次令牌区分成员和验证者。
 - **会话硬绑定与防伪造**：MCP 入口由服务端执行会话令牌解析调用方、`project_id`、`channel_id`、`thread_id`、`session_id`、执行代次与 grants；模型参数试图选择或覆盖作用域、身份或权限时直接返回 JSON-RPC `-32602`；重放保护要求显式 session 级 `idempotency_key` 与 write-unknown 熔断。

@@ -42,30 +42,31 @@ func (r repository) SaveProviderObservation(status domain.ProviderStatus) error 
 		ON CONFLICT(id) DO UPDATE SET observation_json=excluded.observation_json`, status.ID, string(data))
 }
 
-func (r repository) ProviderChoices() (map[string]domain.ProviderBinary, error) {
+func (r repository) ProviderChoices() (map[string]domain.ProviderChoice, error) {
 	type entry struct {
 		id     string
-		binary domain.ProviderBinary
+		choice domain.ProviderChoice
 	}
 	entries, err := readList(r, func(row scanner) (entry, error) {
 		var item entry
-		err := row.Scan(&item.id, &item.binary.Path, &item.binary.Version)
+		err := row.Scan(&item.id, &item.choice.Path, &item.choice.Version, &item.choice.ContentSHA256)
 		return item, err
-	}, `SELECT id, path, version FROM provider_binary_choices`)
+	}, `SELECT id, path, version, content_sha256 FROM provider_binary_choices`)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]domain.ProviderBinary, len(entries))
+	out := make(map[string]domain.ProviderChoice, len(entries))
 	for _, item := range entries {
-		out[item.id] = item.binary
+		out[item.id] = item.choice
 	}
 	return out, nil
 }
 
-func (r repository) SaveProviderChoice(id string, binary domain.ProviderBinary) error {
-	if binary.Path == "" {
+func (r repository) SaveProviderChoice(id string, choice domain.ProviderChoice) error {
+	if choice.Path == "" {
 		return r.exec(`DELETE FROM provider_binary_choices WHERE id=?`, id)
 	}
-	return r.exec(`INSERT INTO provider_binary_choices(id, path, version) VALUES(?,?,?)
-		ON CONFLICT(id) DO UPDATE SET path=excluded.path, version=excluded.version`, id, binary.Path, binary.Version)
+	return r.exec(`INSERT INTO provider_binary_choices(id, path, version, content_sha256) VALUES(?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET path=excluded.path, version=excluded.version, content_sha256=excluded.content_sha256`,
+		id, choice.Path, choice.Version, choice.ContentSHA256)
 }

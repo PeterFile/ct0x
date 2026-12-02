@@ -106,7 +106,7 @@ func TestProviderSelectionKeepsUncheckedStatusAndRetriesCurrentChoice(t *testing
 			if err != nil {
 				return err
 			}
-			if choices[id] != choice {
+			if choices[id].ProviderBinary != choice {
 				t.Errorf("persisted choice = %+v, want %+v", choices[id], choice)
 			}
 			status, err := r.ProviderObservation(id)
@@ -203,7 +203,7 @@ type statusTestProvider struct {
 
 type selectionTestProvider struct {
 	*statusTestProvider
-	choices map[string]domain.ProviderBinary
+	choices map[string]domain.ProviderChoice
 	probe   func(domain.ProviderBinary) (domain.ProviderStatus, error)
 }
 
@@ -211,16 +211,16 @@ func (*selectionTestProvider) ProviderInstallations(context.Context) ([]domain.P
 	return nil, nil
 }
 
-func (*selectionTestProvider) ValidateProviderChoice(context.Context, string, domain.ProviderBinary) error {
-	return nil
+func (*selectionTestProvider) BindProviderChoice(_ context.Context, _ string, input domain.ProviderBinary) (domain.ProviderChoice, error) {
+	return domain.ProviderChoice{ProviderBinary: input}, nil
 }
 
-func (p *selectionTestProvider) UseProviderChoices(choices map[string]domain.ProviderBinary) {
+func (p *selectionTestProvider) UseProviderChoices(choices map[string]domain.ProviderChoice) {
 	p.choices = choices
 }
 
 func (p *selectionTestProvider) ProbeProvider(_ context.Context, id string) (domain.ProviderStatus, error) {
-	return p.probe(p.choices[id])
+	return p.probe(p.choices[id].ProviderBinary)
 }
 
 func (p *statusTestProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {

@@ -22,7 +22,7 @@ type Provider struct {
 	bindingMu                     sync.Mutex
 	bindings                      map[executableKey]*executableBinding
 	observed                      map[string]*executableBinding
-	choices                       map[string]domain.ProviderBinary
+	choices                       map[string]domain.ProviderChoice
 	piModel                       domain.PiModel
 	runMu                         sync.Mutex
 	codexRuns                     map[domain.ID]*codexRun
@@ -100,7 +100,8 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	selection := domain.ProviderSelection{ID: req.ProviderID, Path: path}
 	if observed || choice.Path != "" {
 		if binding == nil || binding.selection.Path != path ||
-			(choice.Version != "" && choice.Version != binding.version()) || binding.check() != nil {
+			(choice.Version != "" && choice.Version != binding.version()) ||
+			(choice.ContentSHA256 != "" && choice.ContentSHA256 != binding.contentSHA256) || binding.check() != nil {
 			r.Reason = executableChanged.Message
 			return r, *executableChanged
 		}

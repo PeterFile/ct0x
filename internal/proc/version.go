@@ -46,6 +46,16 @@ func Version(ctx context.Context, name, path string, policy VersionPolicy) strin
 	return host.version(ctx, name, path, policy)
 }
 
+func ProbeBoundNativeVersion(ctx context.Context, path string, unchanged func() bool) string {
+	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
+	defer cancel()
+	if !hasNativeExecutableHeader(path) || !unchanged() {
+		return ""
+	}
+	out, err := runVersion(ctx, path)
+	return reportedVersion(ctx, out, err)
+}
+
 func (f *finder) version(ctx context.Context, name, path string, policy VersionPolicy) string {
 	if ctx.Err() != nil {
 		return ""
@@ -82,14 +92,7 @@ func (f *finder) probeVersion(ctx context.Context, key probeKey, info os.FileInf
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
 	out, err := f.probe(ctx, key.path)
-	var version string
-	if err == nil && ctx.Err() == nil {
-		for line := range strings.SplitSeq(out, "\n") {
-			if version = normalizedVersion(strings.TrimPrefix(strings.TrimSpace(line), "codex-cli ")); version != "" {
-				break
-			}
-		}
-	}
+	version := reportedVersion(ctx, out, err)
 	retry := version != "" || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 	f.mu.Lock()
 	attempt.version = version
@@ -99,6 +102,17 @@ func (f *finder) probeVersion(ctx context.Context, key probeKey, info os.FileInf
 	close(attempt.done)
 	f.mu.Unlock()
 	return version
+}
+
+func reportedVersion(ctx context.Context, out string, err error) string {
+	if err == nil && ctx.Err() == nil {
+		for line := range strings.SplitSeq(out, "\n") {
+			if version := normalizedVersion(strings.TrimPrefix(strings.TrimSpace(line), "codex-cli ")); version != "" {
+				return version
+			}
+		}
+	}
+	return ""
 }
 
 func sameExecutable(a, b os.FileInfo) bool {

@@ -143,7 +143,7 @@ type Reader interface {
 	Workspace() (Workspace, error)
 	ProviderSnapshot(ProviderSelection) (ProviderStatus, error)
 	ProviderObservation(string) (ProviderStatus, error)
-	ProviderChoices() (map[string]ProviderBinary, error)
+	ProviderChoices() (map[string]ProviderChoice, error)
 	Projects(PageQuery) (Page[Project], error)
 	Project(ID) (Project, error)
 	Channels(ID, PageQuery) (Page[Channel], error)
@@ -224,7 +224,7 @@ type Transaction interface {
 	Reader
 	SaveProviderSnapshot(ProviderStatus) error
 	SaveProviderObservation(ProviderStatus) error
-	SaveProviderChoice(string, ProviderBinary) error
+	SaveProviderChoice(string, ProviderChoice) error
 	InsertProject(Project) error
 	InsertChannel(Channel) error
 	SaveProfile(AgentProfile) error

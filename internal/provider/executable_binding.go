@@ -2,6 +2,11 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -16,11 +21,12 @@ type executableKey struct {
 }
 
 type executableBinding struct {
-	selection    domain.ProviderSelection
-	piAccount    piAccountBinding
-	files        []executableFile
-	fromMetadata bool
-	accountReady bool
+	selection     domain.ProviderSelection
+	piAccount     piAccountBinding
+	files         []executableFile
+	contentSHA256 string
+	fromMetadata  bool
+	accountReady  bool
 }
 
 type executableFile struct {
@@ -36,7 +42,11 @@ func executableStat(path string) (executableFile, error) {
 	if err := unix.Stat(path, &stat); err != nil {
 		return executableFile{}, err
 	}
-	return executableFile{path, uint64(stat.Dev), stat.Ino, uint32(stat.Mode), stat.Size, stat.Mtim, stat.Ctim}, nil
+	return executableFileFromStat(path, stat), nil
+}
+
+func executableFileFromStat(path string, stat unix.Stat_t) executableFile {
+	return executableFile{path, uint64(stat.Dev), stat.Ino, uint32(stat.Mode), stat.Size, stat.Mtim, stat.Ctim}
 }
 
 func inspectExecutable(id, path string) (string, *executableBinding) {
@@ -60,6 +70,12 @@ func inspectExecutable(id, path string) (string, *executableBinding) {
 }
 
 func (b *executableBinding) current() bool {
+	if b.contentSHA256 != "" {
+		path := b.files[0].path
+		if real, err := filepath.EvalSymlinks(path); err != nil || real != path {
+			return false
+		}
+	}
 	for _, prior := range b.files {
 		file, err := executableStat(prior.path)
 		if err != nil || file != prior {
@@ -67,6 +83,26 @@ func (b *executableBinding) current() bool {
 		}
 	}
 	return true
+}
+
+func (b *executableBinding) digest(ctx context.Context) string {
+	prior := b.files[0]
+	fd, err := unix.Open(prior.path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return ""
+	}
+	file := os.NewFile(uintptr(fd), prior.path)
+	defer file.Close()
+	var stat unix.Stat_t
+	if unix.Fstat(fd, &stat) != nil || executableFileFromStat(prior.path, stat) != prior ||
+		stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Mode&0111 == 0 {
+		return ""
+	}
+	hash := sha256.New()
+	if _, err := io.CopyN(hash, file, prior.size); err != nil || ctx.Err() != nil || !b.current() {
+		return ""
+	}
+	return hex.EncodeToString(hash.Sum(nil))
 }
 
 func (b executableBinding) version() string {
@@ -126,7 +162,7 @@ func (p *Provider) rememberExecutable(binding *executableBinding) {
 	}
 	key := executableKey{binding.selection.ID, binding.selection.Path}
 	if prior := p.bindings[key]; prior != nil && prior.selection == binding.selection && prior.piAccount == binding.piAccount && prior.accountReady == binding.accountReady &&
-		slices.Equal(prior.files, binding.files) {
+		prior.contentSHA256 == binding.contentSHA256 && slices.Equal(prior.files, binding.files) {
 		binding = prior
 	}
 	p.bindings[key] = binding

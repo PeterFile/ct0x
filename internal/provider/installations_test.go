@@ -205,7 +205,7 @@ func TestProviderChoiceChangesNextExecutionAndLeavesActiveBinding(t *testing.T) 
 			t.Error(err)
 		}
 	})
-	p.UseProviderChoices(map[string]domain.ProviderBinary{"codex": {Path: paths[0], Version: "0.172.0"}})
+	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": {ProviderBinary: domain.ProviderBinary{Path: paths[0], Version: "0.172.0"}}})
 	if _, err := p.Probe(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestProviderChoiceChangesNextExecutionAndLeavesActiveBinding(t *testing.T) 
 		if e.Selection.Path != paths[0] {
 			t.Errorf("active execution event uses %+v", e.Selection)
 		}
-		p.UseProviderChoices(map[string]domain.ProviderBinary{"codex": {Path: paths[1], Version: "0.172.0"}})
+		p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": {ProviderBinary: domain.ProviderBinary{Path: paths[1], Version: "0.172.0"}}})
 		changed = true
 		_, err := p.Probe(ctx)
 		return err
@@ -458,7 +458,7 @@ exec %q -test.run '^TestProviderFixture$' -- %s ok "$@"
 		if id == "codex" {
 			version = "0.172.0"
 		}
-		p.UseProviderChoices(map[string]domain.ProviderBinary{id: {Path: path, Version: version}})
+		p.UseProviderChoices(map[string]domain.ProviderChoice{id: {ProviderBinary: domain.ProviderBinary{Path: path, Version: version}}})
 	}
 	return p, path, alias, marker, command
 }
@@ -550,7 +550,7 @@ func TestProviderCandidatesKeepDifferentHardlinkedPackageVersions(t *testing.T) 
 		{ProviderBinary: domain.ProviderBinary{Path: second, Version: "0.173.0"}, Install: domain.InstallPresent},
 	}
 	p := New("", "", t.TempDir())
-	got := p.candidates(context.Background(), "codex", []string{first, alias, second, first}, true)
+	got := publicCandidates(p.candidates(context.Background(), "codex", []string{first, alias, second, first}, true, domain.ProviderChoice{}))
 	if !slices.Equal(got, want) {
 		t.Fatalf("hardlinked candidates = %+v, want %+v", got, want)
 	}
