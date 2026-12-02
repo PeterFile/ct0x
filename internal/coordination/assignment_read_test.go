@@ -16,7 +16,7 @@ type engineAssignmentReadAPI interface {
 }
 
 func TestEngineAssignmentTrustedReads(t *testing.T) {
-	s, r, scope, worker, observer := engineDecideFixture(t)
+	s, r, scope, worker, inspector := engineDecideFixture(t)
 	api, ok := any(New(s)).(engineAssignmentReadAPI)
 	if !ok {
 		t.Fatal("Engine lacks trusted exact Decision/Assignment reads")
@@ -30,7 +30,7 @@ func TestEngineAssignmentTrustedReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := engineCoordinatorSnapshot(t, observer)
+	before := engineCoordinatorSnapshot(t, inspector)
 	got, err := api.GetDispatchDecision(ctx, r.GroupID, r.ID)
 	if err != nil || !reflect.DeepEqual(got, receipt) {
 		t.Fatalf("decision forwarding: %+v, %v", got, err)
@@ -49,7 +49,7 @@ func TestEngineAssignmentTrustedReads(t *testing.T) {
 			t.Fatalf("error forwarding: %v", err)
 		}
 	}
-	if !reflect.DeepEqual(before, engineCoordinatorSnapshot(t, observer)) {
+	if !reflect.DeepEqual(before, engineCoordinatorSnapshot(t, inspector)) {
 		t.Fatal("Engine reads wrote rows")
 	}
 }

@@ -312,7 +312,7 @@ func trustedIntentRequireOutput(t *testing.T, f intentFixture, messageID, delive
 	}
 	var messages, logs, deliveries int
 	var logged bool
-	// This observer connection does not borrow the callback's cancelled context.
+	// This inspector connection does not borrow the callback's cancelled context.
 	err = f.db.QueryRow(`SELECT (SELECT count(*) FROM messages WHERE id=?),
 	 (SELECT count(*) FROM message_log WHERE message_id=?),
 	 (SELECT count(*) FROM deliveries WHERE message_id=?),

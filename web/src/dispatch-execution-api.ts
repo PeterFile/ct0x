@@ -2,8 +2,8 @@ import { ApiError } from "./api";
 import type { DispatchState } from "./dispatch-request-api";
 
 export type ExecutionTurnState = "starting" | "running" | "cancel_requested" | "unknown" | "succeeded" | "failed" | "aborted" | "truncated" | "not_started";
-export type ExecutionOutcome = Exclude<ExecutionTurnState, "starting" | "running" | "cancel_requested">;
-export type ExecutionReceipt = Readonly<{
+type ExecutionOutcome = Exclude<ExecutionTurnState, "starting" | "running" | "cancel_requested">;
+type ExecutionReceipt = Readonly<{
   started: boolean; accepted: boolean; outcome: ExecutionOutcome; terminal: Exclude<ExecutionOutcome, "unknown" | "not_started"> | ""; delivery_failed: boolean;
   native_session_id: string; direct_child_reaped: boolean; output_complete: boolean; exit_code: number; logs_truncated: boolean;
 }>;

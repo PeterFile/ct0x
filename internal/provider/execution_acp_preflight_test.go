@@ -18,7 +18,7 @@ func TestACPPreflightCancellationBeforeStart(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			var events []preflight.Observation
-			ctx = preflight.WithObserver(ctx, func(event preflight.Observation) {
+			ctx = preflight.WithTracer(ctx, func(event preflight.Observation) {
 				events = append(events, event)
 				if event.Stage == stage && event.Status == "begin" {
 					cancel()
@@ -66,7 +66,7 @@ func TestACPPreflightDuplicateRunIDStaysUnknown(t *testing.T) {
 			reserve := func() {
 				ownerCtx, cancelOwner := context.WithCancel(context.Background())
 				defer cancelOwner()
-				ownerCtx = preflight.WithObserver(ownerCtx, func(o preflight.Observation) {
+				ownerCtx = preflight.WithTracer(ownerCtx, func(o preflight.Observation) {
 					if o.Stage == "acp_run_dir" && o.Status == "ok" {
 						cancelOwner() // The other path owns the exact RunID, but never starts a child.
 					}
@@ -88,7 +88,7 @@ func TestACPPreflightDuplicateRunIDStaysUnknown(t *testing.T) {
 				reserve()
 				cancel()
 			}
-			ctx = preflight.WithObserver(ctx, func(o preflight.Observation) {
+			ctx = preflight.WithTracer(ctx, func(o preflight.Observation) {
 				if o.Stage == "acp_os_start" {
 					t.Fatal("duplicate crossed the preflight boundary")
 				}
@@ -144,7 +144,7 @@ func TestACPOpenCodePinnedConstructorPhases(t *testing.T) {
 	}
 	// In this offline test only, emit each sanitized line through the live
 	// verbose logger rather than saving it until the inspection returns.
-	trace := preflight.WithObserver(context.Background(), func(phase preflight.Observation) {
+	trace := preflight.WithTracer(context.Background(), func(phase preflight.Observation) {
 		t.Logf("stage=%s status=%s elapsed_ms=%d", phase.Stage, phase.Status, phase.Elapsed.Milliseconds())
 	})
 	// Run with a separate test timeout (e.g. -timeout=26m). The phase budgets

@@ -25,7 +25,7 @@ func engineDispatchCommands(t *testing.T, engine *Engine) engineDispatchAPI {
 }
 
 func TestEngineDispatchBorrowedStoreLocalUserAndNoFanout(t *testing.T) {
-	s, observer, thread := engineLocalFixture(t)
+	s, inspector, thread := engineLocalFixture(t)
 	ctx := context.Background()
 	coord, err := s.CreateMember(ctx, store.CreateMemberInput{GroupID: thread.GroupID, Name: "协调员", Role: "worker"})
 	if err != nil {
@@ -54,12 +54,12 @@ func TestEngineDispatchBorrowedStoreLocalUserAndNoFanout(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := engineDispatchCommands(t, engine)
-	before := engineCoordinatorSnapshot(t, observer)
+	before := engineCoordinatorSnapshot(t, inspector)
 	request, err := api.RequestDispatch(ctx, thread.GroupID, admission.Task.ID, 1, 1, " 原样原因 ", "shared")
 	if err != nil || request.RequestedBy != "user" || request.CoordinatorMemberID != coord.ID || request.MandateID != admission.Mandate.ID || request.TopicID != thread.TopicID || request.Reason != " 原样原因 " {
 		t.Fatalf("Engine did not forward trusted local-user command: %+v, %v", request, err)
 	}
-	after := engineCoordinatorSnapshot(t, observer)
+	after := engineCoordinatorSnapshot(t, inspector)
 	for table, rows := range before {
 		if table == "coordination_dispatch_requests" || table == "coordination_dispatch_state" || table == "mutation_idempotency" {
 			if len(after[table]) != len(rows)+1 {
@@ -82,30 +82,30 @@ func TestEngineDispatchBorrowedStoreLocalUserAndNoFanout(t *testing.T) {
 	}
 	changed, err := api.RequestDispatch(ctx, thread.GroupID, admission.Task.ID, 1, 1, " 原样原因  ", "shared")
 	engineCoordinatorRequireZero(t, changed, err, store.ErrConflict)
-	if !reflect.DeepEqual(engineCoordinatorSnapshot(t, observer), after) {
+	if !reflect.DeepEqual(engineCoordinatorSnapshot(t, inspector), after) {
 		t.Fatal("Engine changed-payload conflict wrote state")
 	}
 	if _, err := s.SetDispatchPolicy(ctx, thread.GroupID, nil, 1, "clear"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := observer.Exec("UPDATE members SET status='left'"); err != nil {
+	if _, err := inspector.Exec("UPDATE members SET status='left'"); err != nil {
 		t.Fatal(err)
 	}
-	before = engineCoordinatorSnapshot(t, observer)
+	before = engineCoordinatorSnapshot(t, inspector)
 	if got, err := api.RequestDispatch(ctx, thread.GroupID, admission.Task.ID, 1, 1, " 原样原因 ", "shared"); err != nil || got != request {
 		t.Fatalf("Engine revalidated historical request: %+v, %v", got, err)
 	}
 	if got, err := api.GetDispatchRequest(ctx, thread.GroupID, request.ID); err != nil || !reflect.DeepEqual(got, stored) {
 		t.Fatalf("Engine Get requires live business eligibility: %+v, %v", got, err)
 	}
-	if !reflect.DeepEqual(engineCoordinatorSnapshot(t, observer), before) {
+	if !reflect.DeepEqual(engineCoordinatorSnapshot(t, inspector), before) {
 		t.Fatal("Engine replay/Get wrote state")
 	}
 	if _, err := s.GetGroup(ctx, thread.GroupID); err != nil {
 		t.Fatalf("Engine took ownership of Store: %v", err)
 	}
 	var path string
-	if err := observer.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+	if err := inspector.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -123,10 +123,10 @@ func TestEngineDispatchBorrowedStoreLocalUserAndNoFanout(t *testing.T) {
 }
 
 func TestEngineDispatchErrorsAreForwardedWithoutWrites(t *testing.T) {
-	s, observer, thread := engineLocalFixture(t)
+	s, inspector, thread := engineLocalFixture(t)
 	api := engineDispatchCommands(t, New(s))
 	ctx := context.Background()
-	before := engineCoordinatorSnapshot(t, observer)
+	before := engineCoordinatorSnapshot(t, inspector)
 	for _, key := range []string{"", " ", "\u2003"} {
 		got, err := api.RequestDispatch(ctx, thread.GroupID, "task", 1, 1, "安排", key)
 		engineCoordinatorRequireZero(t, got, err, store.ErrInvalid)
@@ -145,7 +145,7 @@ func TestEngineDispatchErrorsAreForwardedWithoutWrites(t *testing.T) {
 	engineCoordinatorRequireZero(t, got, err, context.Canceled)
 	view, err = api.GetDispatchRequest(cancelled, thread.GroupID, "request")
 	engineCoordinatorRequireZero(t, view, err, context.Canceled)
-	if !reflect.DeepEqual(engineCoordinatorSnapshot(t, observer), before) {
+	if !reflect.DeepEqual(engineCoordinatorSnapshot(t, inspector), before) {
 		t.Fatal("Engine failure changed storage")
 	}
 	if err := s.Close(); err != nil {

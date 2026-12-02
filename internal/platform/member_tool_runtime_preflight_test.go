@@ -25,7 +25,7 @@ func TestMemberToolRuntimeContextFactoryCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var memberReadCanceled, runtimeChecked bool
-	ctx = preflight.WithObserver(ctx, func(event preflight.Observation) {
+	ctx = preflight.WithTracer(ctx, func(event preflight.Observation) {
 		switch event.Stage {
 		case "acp_constructor_member_config":
 			if event.Status == "begin" {
@@ -123,7 +123,7 @@ func TestMemberToolRuntimePreHandoffDuplicateRunID(t *testing.T) {
 			if scenario == "cancel-in-factory" {
 				status = "canceled"
 			}
-			ctx = preflight.WithObserver(ctx, func(o preflight.Observation) {
+			ctx = preflight.WithTracer(ctx, func(o preflight.Observation) {
 				if o.Stage == "member_runtime_post_factory" && o.Status == status {
 					// Win after the absence check, before the other mode settles.
 					competingReceipt = legacy.Execute(context.Background(), f.request, nil)

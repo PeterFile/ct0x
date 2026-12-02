@@ -29,7 +29,7 @@ func TestExpiredStageDoesNotInspect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	var trace []Observation
-	ctx = WithObserver(ctx, func(o Observation) { trace = append(trace, o) })
+	ctx = WithTracer(ctx, func(o Observation) { trace = append(trace, o) })
 	err := Run(ctx, "fixture_stage", func() error {
 		t.Fatal("expired preflight began inspection")
 		return nil

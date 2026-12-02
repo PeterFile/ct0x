@@ -38,7 +38,7 @@ type Result struct {
 }
 
 // Run executes an absolute path directly, never a shell. Timeout defaults to
-// two seconds (maximum five); each output stream defaults to 4 KiB (max 64 KiB).
+// two seconds (maximum fifteen); each output stream defaults to 4 KiB (max 64 KiB).
 // WaitDelay bounds inherited pipes; descendants are not claimed to be stopped.
 func (r Runner) Run(ctx context.Context, path string, args, env []string) Result {
 	result := Result{ExitCode: -1}
@@ -50,8 +50,8 @@ func (r Runner) Run(ctx context.Context, path string, args, env []string) Result
 	if timeout <= 0 {
 		timeout = 2 * time.Second
 	}
-	if timeout > 5*time.Second {
-		timeout = 5 * time.Second
+	if timeout > 15*time.Second {
+		timeout = 15 * time.Second
 	}
 	if limit <= 0 {
 		limit = 4096

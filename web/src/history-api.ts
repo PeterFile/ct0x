@@ -3,7 +3,7 @@ import type { Message, WireMessage } from "./api";
 
 export type HistoryQuery = Readonly<{ q: string; topic_id?: string; before?: string }>;
 type EffectiveTopic = { effective_topic_id?: string };
-export type HistoryMessage = Message & EffectiveTopic;
+type HistoryMessage = Message & EffectiveTopic;
 type WireHistoryMessage = WireMessage & EffectiveTopic;
 export type HistoryPage = { items: HistoryMessage[]; next_cursor: string };
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

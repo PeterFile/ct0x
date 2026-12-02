@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -85,11 +84,6 @@ type ExecutionReceipt struct {
 	Reason            string  `json:"reason"`
 
 	NativeRef *NativeSessionReference `json:"-"`
-	// Write evidence from the exact fresh Pi bridge. Only the live runtime
-	// can match an ACK to the Store or preserve an unresolved attempt.
-	RunExplanationAckKey        string `json:"-"`
-	RunExplanationAckTextSHA256 string `json:"-"`
-	RunExplanationUnknown       bool   `json:"-"`
 	// NativePreflightFailure is set only by the trusted native launch wrapper
 	// before invocation. Apply may preserve a prior receipt instead of treating
 	// this result as new execution or reconciliation evidence.
@@ -173,11 +167,6 @@ func (e executionCommand) execute(ctx context.Context, request ExecuteRequest, o
 		return r
 	}
 	dir := filepath.Join(request.RuntimeDir, request.RunID)
-	explanation := e.memberTools != nil && e.memberTools.runExplanation != ""
-	if explanation && e.memberTools.runExplanationJournal != filepath.Join(dir, PiRunExplanationJournalName) {
-		r.Reason = "公开运行说明的留存路径绑定不匹配，执行未启动"
-		return r
-	}
 	r.Reason = "无法独占创建执行日志目录"
 	if err := os.Mkdir(dir, 0700); err != nil {
 		if os.IsExist(err) {
@@ -189,15 +178,6 @@ func (e executionCommand) execute(ctx context.Context, request ExecuteRequest, o
 	if !e.memberTools.launchConfigMatches() {
 		r.Reason = "成员工具配置无效或已变化，执行未启动"
 		return r
-	}
-	if explanation {
-		// Persist the new run directory's own entry before the child can
-		// sync a journal inside it and send. Do not change legacy launch I/O.
-		root, err := os.Open(request.RuntimeDir)
-		if err != nil || errors.Join(root.Sync(), root.Close()) != nil {
-			r.Reason = "无法安全准备运行说明的留存目录，执行未启动"
-			return r
-		}
 	}
 	var session *piSessionRun
 	if e.piSession != nil {
@@ -226,13 +206,6 @@ func (e executionCommand) execute(ctx context.Context, request ExecuteRequest, o
 		frameLimit, toolFlag = piMemberToolFrameLimit, "--no-builtin-tools"
 	}
 	out := &executionOutput{log: outLog, receipt: &r, delivery: delivery, runID: request.RunID, codex: codex, frameLimit: frameLimit}
-	if explanation {
-		out.piRunExplanation = &piRunExplanationOutput{}
-	}
-	if opts := e.memberTools; opts != nil && opts.typedWorkRole != "" {
-		out.piTypedWork = &piTypedWorkOutput{role: opts.typedWorkRole, tools: opts.toolNames}
-		outLog.tailReserve = piTypedWriteLogReserve
-	}
 	args := []string{"--offline", "--mode", "json", "-p", "--no-extensions", "--no-mcp", toolFlag, "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve", "--session-dir", dir, "--session-id", request.RunID}
 	if e.discussionWorkReturn {
 		// No-context-files doesn't suppress SYSTEM.md or APPEND_SYSTEM.md.
@@ -245,23 +218,7 @@ func (e executionCommand) execute(ctx context.Context, request ExecuteRequest, o
 		args = append(args[:len(args)-4], "--session", session.file, "--session-dir", filepath.Dir(session.file))
 	}
 	if opts := e.memberTools; opts != nil {
-		typedInvestigation := opts.investigationConfigFile != nil
-		if typedInvestigation {
-			args = append(args, "--no-session") // Exact --session-id, but never load or append to a session file.
-			out.piInvestigation = &piInvestigationStartup{role: opts.typedWorkRole, configSHA256: hex.EncodeToString(opts.configSHA256[:]),
-				unverifiedWrites: piTypedWorkOutput{role: opts.typedWorkRole, tools: opts.toolNames}, bearer: opts.investigationBearer}
-		}
 		args = append(args, "--tools", strings.Join(opts.toolNames, ","), "--extension", opts.extensionPath)
-		if opts.investigation || typedInvestigation {
-			// Explicit prompts prevent Pi from loading ambient SYSTEM.md and
-			// APPEND_SYSTEM.md independently of --no-context-files.
-			systemPrompt := "你只可使用本轮获准的只读调查工具。"
-			if typedInvestigation {
-				systemPrompt = "你只可使用本轮注册的调查工具，在绑定范围内读取材料或执行工具定义的平台操作。"
-			}
-			args = append(args, "--no-themes", "--exclude-tools", "read,bash,powershell,edit,write,grep,find,ls,codemode,tool_search,mcp__*",
-				"--system-prompt", systemPrompt, "--append-system-prompt", "不得向宿主机请求文件、命令或网络工具。")
-		}
 	}
 	if codex {
 		args = []string{"--ask-for-approval", "never", "exec", "--json", "--sandbox", "read-only", "--ignore-user-config", "--ephemeral", "--cd", request.CWD, "--skip-git-repo-check", "--color", "never"}
@@ -300,31 +257,12 @@ func (e executionCommand) execute(ctx context.Context, request ExecuteRequest, o
 	r.Started, r.Outcome = true, OutcomeUnknown
 	err = cmd.Wait()
 	frames.finish()
-	if out.piInvestigation != nil {
-		out.piInvestigation.finish(out, outDrain.complete)
-	}
 	// Only now may the event queue close. Consolidate delivery failure after its sole
 	// consumer finishes, including failures racing normal native completion.
 	r.DeliveryFailed = delivery.finish()
 	r.DirectChildReaped = cmd.ProcessState != nil
 	if r.DirectChildReaped {
 		r.ExitCode = cmd.ProcessState.ExitCode()
-	}
-	if out.piTypedWork != nil && out.piTypedWork.hasOpenWrite() {
-		out.damaged = true
-	}
-	if p := out.piRunExplanation; p != nil {
-		out.damaged = out.damaged || len(p.pending) != 0
-		r.RunExplanationUnknown = p.unknown
-	}
-	writeUnknown := out.piTypedWork != nil && out.piTypedWork.unknown != nil
-	if writeUnknown {
-		outLog.failed = !out.piTypedWork.unknown.retain(outLog, piTypedWriteUnknown, nil)
-	} else if s := out.piInvestigation; s != nil && !r.Accepted && outLog.truncated {
-		if evidence := s.unverifiedWrites.unknown; evidence != nil {
-			// Best effort; diagnostic retention does not update execution state.
-			_ = evidence.retain(outLog, piTypedWriteUnverified, &s.bearer)
-		}
 	}
 	outClose, errClose := stdout.Close(), stderr.Close()
 	r.LogsTruncated = outLog.truncated || errLog.truncated
@@ -335,18 +273,8 @@ func (e executionCommand) execute(ctx context.Context, request ExecuteRequest, o
 	}
 	r.OutputComplete = normalExit && outDrain.complete && errDrain.complete && !out.damaged && len(out.line) == 0 && !out.dropping && !outLog.failed && !errLog.failed && outClose == nil && errClose == nil
 	r.Reason = "执行结果未知，需对账后再重试"
-	if out.piInvestigation != nil && out.piInvestigation.invalid {
-		r.Reason = "调查启动证明无法确认，需对账后再处理"
-	}
 	canSettle := r.OutputComplete && ctx.Err() == nil && !r.DeliveryFailed && r.Terminal != "" &&
-		(out.piTypedWork == nil || !writeUnknown && !outLog.truncated) && !r.RunExplanationUnknown &&
 		(session == nil || r.Accepted && r.DirectChildReaped && !session.tracker.hasUncertainExecution())
-	if writeUnknown {
-		r.Reason = "成员工具写入结果未知，需对账后再处理"
-	}
-	if r.RunExplanationUnknown {
-		r.Reason = "运行说明保存结果未知，需对账后再处理"
-	}
 	if canSettle && session != nil {
 		// Only success has a supported persistence proof. Withhold publication
 		// and claim release for other terminals pending reconciliation, without
@@ -360,9 +288,6 @@ func (e executionCommand) execute(ctx context.Context, request ExecuteRequest, o
 		}
 	}
 	if canSettle {
-		if p := out.piRunExplanation; p != nil {
-			r.RunExplanationAckKey, r.RunExplanationAckTextSHA256 = p.ackKey, p.ackTextSHA
-		}
 		r.Outcome = r.Terminal
 		r.Reason = map[Outcome]string{OutcomeSucceeded: "执行完成", OutcomeFailed: "模型执行失败", OutcomeAborted: "模型执行已中止", OutcomeTruncated: "模型输出被截断"}[r.Outcome]
 	}

@@ -19,7 +19,7 @@ export type DecisionReceipt = Readonly<{
   task_id: string; task_revision: number; option_index?: number; text: string;
   reply_message_id: string; wake_delivery_id: string; wake_message_id: string; created_at: string;
 }>;
-export type DecisionHandling = Readonly<{ turn_id: string; consumed_at: string }
+type DecisionHandling = Readonly<{ turn_id: string; consumed_at: string }
   & ({ attempt_id: string } | { attempt_id?: never })>;
 export type DecisionAnswerView = Readonly<{ receipt: DecisionReceipt; handling: DecisionHandling | null }>;
 export type DecisionReference = Readonly<Pick<DecisionReceipt, "request_id" | "group_id" | "topic_id" | "version" | "task_id" | "task_revision">>;

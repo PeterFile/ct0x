@@ -18,7 +18,7 @@ export type AgentRunReceipt = {
   started: boolean; accepted: boolean; delivery_failed: boolean; direct_child_reaped: boolean; output_complete: boolean;
 };
 export type AgentRunMessage = { message_id: string; sender_id: string; preview: string; truncated: boolean };
-export type AgentRunSubmission = {
+type AgentRunSubmission = {
   submission_id: string; task_id: string; task_revision: number; attempt_id: string; preview: string; truncated: boolean;
 };
 export type AgentRunDispatchDecision = {

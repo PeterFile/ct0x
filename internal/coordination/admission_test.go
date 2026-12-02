@@ -51,7 +51,7 @@ func TestEngineRequestWorkLocalAuthorityAndNoFanout(t *testing.T) {
 	for _, mode := range []domain.RoutingDecisionKind{domain.RoutingDecisionCreateNew, domain.RoutingDecisionLinkExisting} {
 		for _, author := range []string{"user", "agent"} {
 			t.Run(string(mode)+"/"+author, func(t *testing.T) {
-				s, observer, thread := engineLocalFixture(t)
+				s, inspector, thread := engineLocalFixture(t)
 				ctx := context.Background()
 				sender := "user"
 				if author == "agent" {
@@ -69,7 +69,7 @@ func TestEngineRequestWorkLocalAuthorityAndNoFanout(t *testing.T) {
 				if mode == domain.RoutingDecisionLinkExisting {
 					request = engineWorkLink(t, s, thread, request)
 				}
-				before := engineLocalSnapshot(t, observer)
+				before := engineLocalSnapshot(t, inspector)
 				engine := New(s)
 				receipt, err := engine.RequestWork(ctx, thread.GroupID, request, "explicit")
 				if err != nil || receipt.Decision.ActorID != "user" || receipt.Mandate.AuthorizedBy != "user" || receipt.Decision.Kind != mode ||
@@ -91,10 +91,10 @@ func TestEngineRequestWorkLocalAuthorityAndNoFanout(t *testing.T) {
 				if got, err := engine.RequestWork(ctx, thread.GroupID, request, "explicit"); err != nil || !reflect.DeepEqual(got, receipt) {
 					t.Fatalf("engine replay: %+v, %v", got, err)
 				}
-				engineWorkPreservesOtherTables(t, before, engineLocalSnapshot(t, observer))
+				engineWorkPreservesOtherTables(t, before, engineLocalSnapshot(t, inspector))
 				for _, table := range []string{"tasks", "coordination_triggers", "routing_decisions", "mandates", "task_coordination", "mutation_idempotency"} {
 					var count int
-					if err := observer.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 1 {
+					if err := inspector.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 1 {
 						t.Fatalf("%s count=%d, %v", table, count, err)
 					}
 				}
@@ -104,24 +104,24 @@ func TestEngineRequestWorkLocalAuthorityAndNoFanout(t *testing.T) {
 }
 
 func TestEngineRequestWorkRequiredKeyBeforeWrites(t *testing.T) {
-	s, observer, thread := engineLocalFixture(t)
+	s, inspector, thread := engineLocalFixture(t)
 	ctx := context.Background()
 	message, err := s.CreateMessage(ctx, store.MessageRequest{GroupID: thread.GroupID, TopicID: thread.TopicID, ActorID: "user", Content: "source"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request := engineWorkRequest(thread, message.ID)
-	before := engineLocalSnapshot(t, observer)
+	before := engineLocalSnapshot(t, inspector)
 	for _, key := range []string{"", " ", "\t\n", "\u2003"} {
 		got, err := New(s).RequestWork(ctx, thread.GroupID, request, key)
 		if !errors.Is(err, store.ErrInvalid) || !reflect.DeepEqual(got, domain.AdmissionReceipt{}) {
 			t.Fatalf("blank key accepted: %+v, %v", got, err)
 		}
-		if after := engineLocalSnapshot(t, observer); !reflect.DeepEqual(after, before) {
+		if after := engineLocalSnapshot(t, inspector); !reflect.DeepEqual(after, before) {
 			t.Fatal("invalid key wrote state")
 		}
 		var triggers int
-		if err := observer.QueryRow("SELECT count(*) FROM coordination_triggers").Scan(&triggers); err != nil || triggers != 0 {
+		if err := inspector.QueryRow("SELECT count(*) FROM coordination_triggers").Scan(&triggers); err != nil || triggers != 0 {
 			t.Fatalf("invalid key captured a Trigger: %d, %v", triggers, err)
 		}
 	}
@@ -142,7 +142,7 @@ func TestEngineRequestWorkPreservesUnknownCancelResourceAndDeliveryEvidence(t *t
 	for _, state := range []domain.TurnState{domain.TurnStateUnknown, domain.TurnStateCancelRequested} {
 		for _, mode := range []domain.RoutingDecisionKind{domain.RoutingDecisionCreateNew, domain.RoutingDecisionLinkExisting} {
 			t.Run(string(state)+"/"+string(mode), func(t *testing.T) {
-				s, observer, thread := engineLocalFixture(t)
+				s, inspector, thread := engineLocalFixture(t)
 				ctx := context.Background()
 				member, err := s.CreateMember(ctx, store.CreateMemberInput{GroupID: thread.GroupID, Name: "协调员", Role: "admin", CreatorID: "user"})
 				if err != nil {
@@ -172,14 +172,14 @@ func TestEngineRequestWorkPreservesUnknownCancelResourceAndDeliveryEvidence(t *t
 				if mode == domain.RoutingDecisionLinkExisting {
 					request = engineWorkLink(t, s, thread, request)
 				}
-				before := engineLocalSnapshot(t, observer)
+				before := engineLocalSnapshot(t, inspector)
 				if len(before["turns"]) != 1 || len(before["resource_claims"]) != 1 || len(before["deliveries"]) != 1 {
 					t.Fatal("fixture lacks real execution/resource/delivery evidence")
 				}
 				if _, err := New(s).RequestWork(ctx, thread.GroupID, request, "explicit"); err != nil {
 					t.Fatal(err)
 				}
-				engineWorkPreservesOtherTables(t, before, engineLocalSnapshot(t, observer))
+				engineWorkPreservesOtherTables(t, before, engineLocalSnapshot(t, inspector))
 				current, err := s.GetTurn(ctx, thread.GroupID, turn.ID)
 				if err != nil || current.State != state || current.CancelRequestedAt == nil || current.AcceptedAt == nil || current.ReplyMessageID != "" {
 					t.Fatalf("admission altered uncertain execution: %+v, %v", current, err)

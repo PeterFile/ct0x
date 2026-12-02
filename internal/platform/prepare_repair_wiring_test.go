@@ -253,7 +253,7 @@ func TestChatRepairPreparationWaitsUnclaimedAndSchedulerContinues(t *testing.T) 
 	if receipt.Outcome != "admitted" || receipt.RepairLink == nil || receipt.MessageID != f.notice.ID || receipt.SourceKind != "platform" || receipt.SourceID != f.notice.SourceID || receipt.RepairLink.ParentReviewID != f.review.ID {
 		t.Fatalf("repair required another user action or changed source: %+v", receipt)
 	}
-	// Use the Store's single connection so the observer cannot contend with the receipt commit.
+	// Use the Store's single connection so the inspector cannot contend with the receipt commit.
 	observeCtx, cancelObserve := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelObserve()
 	for {

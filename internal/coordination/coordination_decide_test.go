@@ -24,7 +24,7 @@ type engineDecideAPI interface {
 
 func engineDecideFixture(t *testing.T) (*store.Store, domain.DispatchRequest, store.CoordinationToolScope, string, *sql.DB) {
 	t.Helper()
-	s, observer, thread := engineLocalFixture(t)
+	s, inspector, thread := engineLocalFixture(t)
 	ctx := context.Background()
 	coord, err := s.CreateMember(ctx, store.CreateMemberInput{GroupID: thread.GroupID, Name: "协调员", Role: "ordinary"})
 	if err != nil {
@@ -68,13 +68,13 @@ func engineDecideFixture(t *testing.T) (*store.Store, domain.DispatchRequest, st
 	}
 	p := store.CoordinationRoleProvenance{Kind: store.CoordinationRoleCoordinator, GroupID: r.GroupID, DeliveryID: d.DeliveryID,
 		MessageID: d.MessageID, ConversationID: d.ConversationID, MemberID: coord.ID, TopicID: r.TopicID, RequestID: r.ID, TaskID: r.TaskID, TaskRevision: r.TaskRevision}
-	return s, r, store.CoordinationToolScope{Member: member, Provenance: p}, worker.ID, observer
+	return s, r, store.CoordinationToolScope{Member: member, Provenance: p}, worker.ID, inspector
 }
 
 func TestEngineDecideAlwaysClosed(t *testing.T) {
-	s, r, scope, worker, observer := engineDecideFixture(t)
-	// A separate observer verifies the real borrowed Store, not a mock call counter.
-	before := engineCoordinatorSnapshot(t, observer)
+	s, r, scope, worker, inspector := engineDecideFixture(t)
+	// A separate inspector verifies the real borrowed Store, not a mock call counter.
+	before := engineCoordinatorSnapshot(t, inspector)
 	for _, engine := range []*Engine{New(nil), New(s)} {
 		api, ok := any(engine).(engineDecideAPI)
 		if !ok {
@@ -87,7 +87,7 @@ func TestEngineDecideAlwaysClosed(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(before, engineCoordinatorSnapshot(t, observer)) {
+	if !reflect.DeepEqual(before, engineCoordinatorSnapshot(t, inspector)) {
 		t.Fatal("closed Engine changed Store rows")
 	}
 	got, err := s.GetDispatchDecision(context.Background(), r.GroupID, r.ID)

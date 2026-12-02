@@ -58,7 +58,7 @@ func newReadinessHTTPFixture(t *testing.T) *readinessHTTPFixture {
 	t.Helper()
 	f := &readinessHTTPFixture{dispatchRequestHTTPFixture: dispatchRequestHTTPSetup(t), root: t.TempDir()}
 	f.raw = messageSQL(t, f.a)
-	f.raw.SetMaxOpenConns(1) // Keep PRAGMA data_version on the same observer connection.
+	f.raw.SetMaxOpenConns(1) // Keep PRAGMA data_version on the same inspector connection.
 	private := filepath.Join(f.root, "private")
 	f.configRoot, f.runRoot, f.marker = filepath.Join(f.root, "config"), filepath.Join(f.root, "runs"), filepath.Join(f.root, "PRIVATE-native-invoked")
 	for _, path := range []string{private, f.configRoot, f.runRoot} {

@@ -27,22 +27,15 @@ var memberToolEndpoint = regexp.MustCompile(`^http://(127\.0\.0\.1|\[::1\]):([0-
 var memberToolBearer = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
 
 type memberToolConfig struct {
-	endpoint               string
-	origin                 string
-	token                  string
-	file                   os.FileInfo
-	digest                 [32]byte
-	investigationTools     []string // Pi strict mode only.
-	discussionRelay        bool     // Digest-bound Pi intake only.
-	projectExperienceTools []string // Qualified fresh Pi only.
+	endpoint string
+	origin   string
+	token    string
+	file     os.FileInfo
+	digest   [32]byte
 }
 
 // Trusted, stable ancestors are required. Descriptor and path checks detect
 // replacement/metadata drift, not hostile ancestor mutation or ABA writes.
-func readMemberToolConfigFile(path string) ([]byte, os.FileInfo, error) {
-	return readMemberToolConfigFileContext(context.Background(), path)
-}
-
 func readMemberToolConfigFileContext(ctx context.Context, path string) ([]byte, os.FileInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -89,26 +82,10 @@ func readMemberToolConfigFileContext(ctx context.Context, path string) ([]byte, 
 }
 
 func readMemberToolConfig(path string) (memberToolConfig, error) {
-	return readMemberToolConfigMode(path, false, false, false)
+	return readMemberToolConfigContext(context.Background(), path)
 }
 
 func readMemberToolConfigContext(ctx context.Context, path string) (memberToolConfig, error) {
-	return readMemberToolConfigModeContext(ctx, path, false, false, false)
-}
-
-func readPiMemberToolConfig(path string, strict bool) (memberToolConfig, error) {
-	return readMemberToolConfigMode(path, true, strict, false)
-}
-
-func readPiProjectExperienceConfig(path string) (memberToolConfig, error) {
-	return readMemberToolConfigMode(path, true, false, true)
-}
-
-func readMemberToolConfigMode(path string, pi, strict, projectExperience bool) (memberToolConfig, error) {
-	return readMemberToolConfigModeContext(context.Background(), path, pi, strict, projectExperience)
-}
-
-func readMemberToolConfigModeContext(ctx context.Context, path string, pi, strict, projectExperience bool) (memberToolConfig, error) {
 	raw, file, err := readMemberToolConfigFileContext(ctx, path)
 	if err != nil {
 		return memberToolConfig{}, err
@@ -119,33 +96,8 @@ func readMemberToolConfigModeContext(ctx context.Context, path string, pi, stric
 	var config memberToolConfig
 	fields, err := codexAppServerMap(raw)
 	count := 2
-	if projectExperience {
+	if string(fields["continue_work"]) == "true" {
 		count++
-		if json.Unmarshal(fields["project_experience_tools"], &config.projectExperienceTools) != nil || !validPiProjectExperienceToolNames(config.projectExperienceTools) {
-			return memberToolConfig{}, errPiMemberToolConfiguration
-		}
-	}
-	if strict {
-		count++
-		if json.Unmarshal(fields["investigation_tools"], &config.investigationTools) != nil || len(config.investigationTools) == 0 {
-			return memberToolConfig{}, errPiMemberToolConfiguration
-		}
-	} else {
-		// Optional schema hints are not authority. Codex discovers through MCP.
-		// The fresh experience profile accepts only the discussion hint.
-		if !projectExperience && string(fields["continue_work"]) == "true" {
-			count++
-		}
-		if pi && string(fields["discussion_only_excerpt"]) == "true" {
-			count++
-		}
-		if pi && string(fields["discussion_relay"]) == "true" {
-			count++
-			config.discussionRelay = true
-		}
-		if pi && !projectExperience && string(fields["intake_assessment_action"]) == `"read_only_investigation"` {
-			count++
-		}
 	}
 	if err != nil || len(fields) != count ||
 		json.Unmarshal(fields["endpoint"], &config.endpoint) != nil || json.Unmarshal(fields["token"], &config.token) != nil {

@@ -66,7 +66,7 @@ func engineCoordinatorPreserved(t *testing.T, before, after map[string][][]any) 
 }
 
 func TestEngineCoordinatorConcreteBorrowedStoreAndHistoricalReplay(t *testing.T) {
-	s, observer, thread := engineLocalFixture(t)
+	s, inspector, thread := engineLocalFixture(t)
 	ctx := context.Background()
 	a, err := s.CreateMember(ctx, store.CreateMemberInput{GroupID: thread.GroupID, Name: "coordinator", Role: "admin default reception", CreatorID: "user"})
 	if err != nil {
@@ -80,14 +80,14 @@ func TestEngineCoordinatorConcreteBorrowedStoreAndHistoricalReplay(t *testing.T)
 		t.Fatal(err)
 	}
 	engine := New(s)
-	before := engineCoordinatorSnapshot(t, observer)
+	before := engineCoordinatorSnapshot(t, inspector)
 	binding, err := engine.GetCoordinator(ctx, thread.GroupID)
 	engineCoordinatorRequireZero(t, binding, err, store.ErrNotFound)
 	policy, err := engine.GetDispatchPolicy(ctx, thread.GroupID)
 	if err != nil || !reflect.DeepEqual(policy, domain.GroupDispatchPolicy{GroupID: thread.GroupID, AllowedWorkerIDs: []string{}}) {
 		t.Fatalf("Role/chat created implicit authority: %+v, %v", policy, err)
 	}
-	if after := engineCoordinatorSnapshot(t, observer); !reflect.DeepEqual(after, before) {
+	if after := engineCoordinatorSnapshot(t, inspector); !reflect.DeepEqual(after, before) {
 		t.Fatal("ordinary configuration reads wrote state")
 	}
 	firstBinding, err := engine.SetCoordinator(ctx, thread.GroupID, a.ID, 0, "shared")
@@ -117,8 +117,8 @@ func TestEngineCoordinatorConcreteBorrowedStoreAndHistoricalReplay(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	engineCoordinatorPreserved(t, before, engineCoordinatorSnapshot(t, observer))
-	rows := engineLocalRows(t, observer, "SELECT actor_id,group_id,record_id FROM mutation_idempotency ORDER BY operation,idempotency_key")
+	engineCoordinatorPreserved(t, before, engineCoordinatorSnapshot(t, inspector))
+	rows := engineLocalRows(t, inspector, "SELECT actor_id,group_id,record_id FROM mutation_idempotency ORDER BY operation,idempotency_key")
 	if len(rows) != 5 {
 		t.Fatalf("expected one receipt per configuration mutation: %v", rows)
 	}
@@ -127,11 +127,11 @@ func TestEngineCoordinatorConcreteBorrowedStoreAndHistoricalReplay(t *testing.T)
 			t.Fatalf("configuration actor/group was not server-bound: %v", row)
 		}
 	}
-	if _, err := observer.Exec("UPDATE members SET status='left',name='renamed',role='worker admin' WHERE group_id=?", thread.GroupID); err != nil {
+	if _, err := inspector.Exec("UPDATE members SET status='left',name='renamed',role='worker admin' WHERE group_id=?", thread.GroupID); err != nil {
 		t.Fatal(err)
 	}
 	var path string
-	if err := observer.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+	if err := inspector.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -143,7 +143,7 @@ func TestEngineCoordinatorConcreteBorrowedStoreAndHistoricalReplay(t *testing.T)
 	}
 	t.Cleanup(func() { reopened.Close() })
 	engine = New(reopened)
-	before = engineCoordinatorSnapshot(t, observer)
+	before = engineCoordinatorSnapshot(t, inspector)
 	if got, err := engine.GetCoordinator(ctx, thread.GroupID); err != nil || got != currentBinding {
 		t.Fatalf("current binding after reopen/member-left: %+v, %v", got, err)
 	}
@@ -156,7 +156,7 @@ func TestEngineCoordinatorConcreteBorrowedStoreAndHistoricalReplay(t *testing.T)
 	if got, err := engine.SetDispatchPolicy(ctx, thread.GroupID, []string{b.ID}, 0, "shared"); err != nil || !reflect.DeepEqual(got, firstPolicy) {
 		t.Fatalf("Engine replay used current policy: %+v, %v", got, err)
 	}
-	if after := engineCoordinatorSnapshot(t, observer); !reflect.DeepEqual(after, before) {
+	if after := engineCoordinatorSnapshot(t, inspector); !reflect.DeepEqual(after, before) {
 		t.Fatal("Engine historical replay changed saved state")
 	}
 	if _, err := reopened.GetGroup(ctx, thread.GroupID); err != nil {
@@ -165,7 +165,7 @@ func TestEngineCoordinatorConcreteBorrowedStoreAndHistoricalReplay(t *testing.T)
 }
 
 func TestEngineCoordinatorValidationCASIsolationAndExclusion(t *testing.T) {
-	s, observer, thread := engineLocalFixture(t)
+	s, inspector, thread := engineLocalFixture(t)
 	ctx := context.Background()
 	engine := New(s)
 	a, err := s.CreateMember(ctx, store.CreateMemberInput{GroupID: thread.GroupID, Name: "a", Role: "worker"})
@@ -184,7 +184,7 @@ func TestEngineCoordinatorValidationCASIsolationAndExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := engineCoordinatorSnapshot(t, observer)
+	before := engineCoordinatorSnapshot(t, inspector)
 	for _, key := range []string{"", " ", "\t\r\n", "\u2003"} {
 		binding, err := engine.SetCoordinator(ctx, thread.GroupID, a.ID, 0, key)
 		engineCoordinatorRequireZero(t, binding, err, store.ErrInvalid)
@@ -215,7 +215,7 @@ func TestEngineCoordinatorValidationCASIsolationAndExclusion(t *testing.T) {
 	engineCoordinatorRequireZero(t, binding, err, store.ErrConflict)
 	policy, err = engine.SetDispatchPolicy(ctx, thread.GroupID, []string{b.ID}, 1, "create")
 	engineCoordinatorRequireZero(t, policy, err, store.ErrConflict)
-	if after := engineCoordinatorSnapshot(t, observer); !reflect.DeepEqual(after, before) {
+	if after := engineCoordinatorSnapshot(t, inspector); !reflect.DeepEqual(after, before) {
 		t.Fatal("Engine validation/CAS failure wrote state or burned keys")
 	}
 	if _, err := engine.SetCoordinator(ctx, thread.GroupID, a.ID, 0, "create"); err != nil {
@@ -226,7 +226,7 @@ func TestEngineCoordinatorValidationCASIsolationAndExclusion(t *testing.T) {
 	if _, err := engine.SetDispatchPolicy(ctx, thread.GroupID, []string{b.ID}, 0, "create"); err != nil {
 		t.Fatal(err)
 	}
-	before = engineCoordinatorSnapshot(t, observer)
+	before = engineCoordinatorSnapshot(t, inspector)
 	binding, err = engine.SetCoordinator(ctx, thread.GroupID, b.ID, 1, "self")
 	engineCoordinatorRequireZero(t, binding, err, store.ErrConflict)
 	binding, err = engine.SetCoordinator(ctx, thread.GroupID, b.ID, 0, "create")
@@ -237,7 +237,7 @@ func TestEngineCoordinatorValidationCASIsolationAndExclusion(t *testing.T) {
 	engineCoordinatorRequireZero(t, binding, err, store.ErrConflict)
 	policy, err = engine.SetDispatchPolicy(ctx, thread.GroupID, []string{b.ID}, 0, "stale")
 	engineCoordinatorRequireZero(t, policy, err, store.ErrConflict)
-	if after := engineCoordinatorSnapshot(t, observer); !reflect.DeepEqual(after, before) {
+	if after := engineCoordinatorSnapshot(t, inspector); !reflect.DeepEqual(after, before) {
 		t.Fatal("Engine conflict leaked versions/pointers/receipts")
 	}
 	if _, err := engine.SetCoordinator(ctx, thread.GroupID, a.ID, 1, "stale"); err != nil {
@@ -254,7 +254,7 @@ func TestEngineCoordinatorValidationCASIsolationAndExclusion(t *testing.T) {
 func TestEngineCoordinatorPreservesRealUnknownCancelAndResources(t *testing.T) {
 	for _, state := range []domain.TurnState{domain.TurnStateUnknown, domain.TurnStateCancelRequested} {
 		t.Run(string(state), func(t *testing.T) {
-			s, observer, thread := engineLocalFixture(t)
+			s, inspector, thread := engineLocalFixture(t)
 			ctx := context.Background()
 			a, err := s.CreateMember(ctx, store.CreateMemberInput{GroupID: thread.GroupID, Name: "a", Role: "coordinator"})
 			if err != nil {
@@ -293,7 +293,7 @@ func TestEngineCoordinatorPreservesRealUnknownCancelAndResources(t *testing.T) {
 			if err != nil || beforeTurn.State != state || beforeTurn.CancelRequestedAt == nil || beforeTurn.AcceptedAt == nil {
 				t.Fatalf("fixture lacks real uncertain execution: %+v, %v", beforeTurn, err)
 			}
-			before := engineCoordinatorSnapshot(t, observer)
+			before := engineCoordinatorSnapshot(t, inspector)
 			if len(before["resource_claims"]) != 1 || len(before["turns"]) != 1 || len(before["deliveries"]) != 1 {
 				t.Fatal("fixture lacks held execution/resource/delivery evidence")
 			}
@@ -316,7 +316,7 @@ func TestEngineCoordinatorPreservesRealUnknownCancelAndResources(t *testing.T) {
 			if _, err := engine.GetDispatchPolicy(ctx, thread.GroupID); err != nil {
 				t.Fatal(err)
 			}
-			engineCoordinatorPreserved(t, before, engineCoordinatorSnapshot(t, observer))
+			engineCoordinatorPreserved(t, before, engineCoordinatorSnapshot(t, inspector))
 			if got, err := s.GetTurn(ctx, thread.GroupID, turn.ID); err != nil || !reflect.DeepEqual(got, beforeTurn) {
 				t.Fatalf("configuration released/cancelled/restarted uncertain execution: %+v, %v", got, err)
 			}
@@ -325,7 +325,7 @@ func TestEngineCoordinatorPreservesRealUnknownCancelAndResources(t *testing.T) {
 }
 
 func TestEngineCoordinatorCancelledClosedStorageFailZero(t *testing.T) {
-	s, observer, thread := engineLocalFixture(t)
+	s, inspector, thread := engineLocalFixture(t)
 	ctx := context.Background()
 	m, err := s.CreateMember(ctx, store.CreateMemberInput{GroupID: thread.GroupID, Name: "member", Role: "worker"})
 	if err != nil {
@@ -338,7 +338,7 @@ func TestEngineCoordinatorCancelledClosedStorageFailZero(t *testing.T) {
 	if _, err := engine.SetDispatchPolicy(ctx, thread.GroupID, nil, 0, "policy"); err != nil {
 		t.Fatal(err)
 	}
-	before := engineCoordinatorSnapshot(t, observer)
+	before := engineCoordinatorSnapshot(t, inspector)
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	binding, err := engine.GetCoordinator(cancelled, thread.GroupID)
@@ -349,7 +349,7 @@ func TestEngineCoordinatorCancelledClosedStorageFailZero(t *testing.T) {
 	engineCoordinatorRequireZero(t, binding, err, context.Canceled)
 	policy, err = engine.SetDispatchPolicy(cancelled, thread.GroupID, nil, 0, "policy")
 	engineCoordinatorRequireZero(t, policy, err, context.Canceled)
-	if after := engineCoordinatorSnapshot(t, observer); !reflect.DeepEqual(after, before) {
+	if after := engineCoordinatorSnapshot(t, inspector); !reflect.DeepEqual(after, before) {
 		t.Fatal("cancelled Engine operations changed state")
 	}
 	if err := s.Close(); err != nil {

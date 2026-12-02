@@ -72,7 +72,7 @@ func TestThreadCorrectionNormalPost(t *testing.T) {
 	installed := threadCorrectionFixtureInstalled(t, a)
 	g := newGroup(t, a, "correction")
 	path := "/api/v1/groups/" + g.ID + "/messages"
-	owner := decoded[domain.Member](t, a.request("POST", "/api/v1/groups/"+g.ID+"/members", `{"name":"owner","role":"observer"}`), 201)
+	owner := decoded[domain.Member](t, a.request("POST", "/api/v1/groups/"+g.ID+"/members", `{"name":"owner","role":"viewer"}`), 201)
 	const originalBody = `{"content":"只在连续两次失败后通知。"}`
 	if !installed {
 		original := decoded[domain.Message](t, a.request("POST", path, originalBody, "original"), 201)
@@ -145,7 +145,7 @@ func TestThreadCorrectionDefaultPostPersistsClarification(t *testing.T) {
 	installed := threadCorrectionFixtureInstalled(t, a)
 	g := newGroup(t, a, "ambiguous correction")
 	path := "/api/v1/groups/" + g.ID + "/messages"
-	decoded[domain.Member](t, a.request("POST", "/api/v1/groups/"+g.ID+"/members", `{"name":"on call","role":"observer"}`), 201)
+	decoded[domain.Member](t, a.request("POST", "/api/v1/groups/"+g.ID+"/members", `{"name":"on call","role":"viewer"}`), 201)
 	if !installed {
 		// With no predecessor, the unavailable command must not persist a clarification or wake the member.
 		assertUnavailableThreadCorrection(t, a, g.ID, map[string]any{"content": "这句话指的是告警"})
@@ -183,7 +183,7 @@ func TestThreadCorrectionExplicitReplyAndAmbiguity(t *testing.T) {
 	a := openMessageAPI(t, "")
 	installed := threadCorrectionFixtureInstalled(t, a)
 	g := newGroup(t, a, "same group")
-	m := decoded[domain.Member](t, a.request("POST", "/api/v1/groups/"+g.ID+"/members", `{"name":"owner","role":"observer"}`), 201)
+	m := decoded[domain.Member](t, a.request("POST", "/api/v1/groups/"+g.ID+"/members", `{"name":"owner","role":"viewer"}`), 201)
 	if !installed {
 		const topic = "legacy-topic"
 		original := decoded[domain.Message](t, postCorrectionHTTP(t, a, g.ID, "original", map[string]any{

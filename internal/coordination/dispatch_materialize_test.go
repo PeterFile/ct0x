@@ -16,7 +16,7 @@ type engineMaterializeAPI interface {
 }
 
 func TestEngineDispatchMaterializeDefaultsClosedBeforeAnyStoreCall(t *testing.T) {
-	s, observer, thread := engineLocalFixture(t)
+	s, inspector, thread := engineLocalFixture(t)
 	ctx := context.Background()
 	coord, err := s.CreateMember(ctx, store.CreateMemberInput{GroupID: thread.GroupID, Name: "协调员", Role: "coordinator"})
 	if err != nil {
@@ -50,12 +50,12 @@ func TestEngineDispatchMaterializeDefaultsClosedBeforeAnyStoreCall(t *testing.T)
 		if !ok {
 			t.Fatal("Engine lacks a default-closed materialization gate")
 		}
-		before := engineCoordinatorSnapshot(t, observer)
+		before := engineCoordinatorSnapshot(t, inspector)
 		got, err := api.MaterializeDispatchRequest(ctx, request.ID, 1, time.Now())
 		if !errors.Is(err, ErrDispatchRuntimeNotReady) || !reflect.ValueOf(got).IsZero() {
 			t.Fatalf("not-ready runtime should return zero result and an explicit error: %+v, %v", got, err)
 		}
-		if !reflect.DeepEqual(engineCoordinatorSnapshot(t, observer), before) {
+		if !reflect.DeepEqual(engineCoordinatorSnapshot(t, inspector), before) {
 			t.Fatal("default-closed Engine changed Store state")
 		}
 	}

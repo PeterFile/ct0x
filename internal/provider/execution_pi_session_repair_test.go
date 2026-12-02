@@ -193,7 +193,7 @@ func TestPiSessionRepairObservesToolsAfterAnchorLoss(t *testing.T) {
 			tracker := newPiSessionTracker(profile, "", request.Prompt)
 			for line := range bytes.SplitSeq(bytes.TrimSuffix(data, []byte{'\n'}), []byte{'\n'}) {
 				if !tracker.observe(line) {
-					t.Fatal("invalid tool observer fixture frame")
+					t.Fatal("invalid tool watcher fixture frame")
 				}
 			}
 			wantUncertain := mode != "valid" && mode != "anchor-only" && mode != "model-anchor-only"
@@ -401,7 +401,7 @@ func TestPiSessionRepairExactFileBoundsRemainValid(t *testing.T) {
 	})
 }
 
-func BenchmarkPiSessionRepairObserver(b *testing.B) {
+func BenchmarkPiSessionRepairWatcher(b *testing.B) {
 	for _, mode := range []string{"valid", "anchor-only", "unknown-write"} {
 		b.Run(mode, func(b *testing.B) {
 			profile := piSessionTestProfile()
@@ -423,7 +423,7 @@ func BenchmarkPiSessionRepairObserver(b *testing.B) {
 					out.recordPi(line)
 				}
 				if out.damaged || r.Terminal != OutcomeSucceeded {
-					b.Fatal("invalid synthetic observer benchmark stream")
+					b.Fatal("invalid synthetic watcher benchmark stream")
 				}
 			}
 		})

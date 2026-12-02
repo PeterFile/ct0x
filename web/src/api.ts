@@ -10,12 +10,12 @@ export type Member = {
 export type MemberInput = Readonly<{ name: string; role: string; provider_id?: string; model?: string; workspace?: string }>;
 export type AdapterProtocol = "one_shot" | "pi_extension" | "codex_app_server";
 export type AdapterSupport = "supported" | "unsupported" | "unknown";
-export type ProviderAdapterCapabilities = {
+type ProviderAdapterCapabilities = {
   platform_tools: AdapterSupport; native_resume: AdapterSupport; permission_interaction: AdapterSupport;
   cancel: AdapterSupport; terminal_evidence: AdapterSupport; steer: AdapterSupport;
   evidence: { source: "builtin_contract"; provider_id: string; name: string; path: string; version: string; protocol: AdapterProtocol };
 };
-export type ProviderAdapter = {
+type ProviderAdapter = {
   id: string; protocol: AdapterProtocol; enabled: boolean; capabilities?: ProviderAdapterCapabilities;
 };
 export type Provider = {
@@ -28,7 +28,7 @@ export type Delivery = {
   id: string; message_id: string; conversation_id: string; recipient_id: string;
   state: string; turn_id: string; error: string; created_at: string;
 };
-export type MessageDiscussion = Readonly<{
+type MessageDiscussion = Readonly<{
   kind: "invite" | "reply" | "resolve";
   root_message_id: string; invitation_message_id: string; parent_invitation_message_id?: string;
   inviter_id: string; assignee_id: string; expected_reply: string;
@@ -36,7 +36,7 @@ export type MessageDiscussion = Readonly<{
 export type MessageDiscussionWork = Readonly<{
   task_id: string; mandate_id: string; dispatch_request_id: string;
 } & ({ assignment_id?: never; worker_member_id?: never } | { assignment_id: string; worker_member_id: string })>;
-export type MessageQuote = Readonly<{
+type MessageQuote = Readonly<{
   message_id: string; group_id: string; topic_id: string; sender_id: string; sender_name: string; source_kind: MessageSourceKind; excerpt: string;
 }>;
 // An E-only reply attests the ID within this group, not the original's topic, author or excerpt.

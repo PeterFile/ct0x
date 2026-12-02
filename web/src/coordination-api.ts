@@ -1,6 +1,6 @@
 import { ApiError } from "./api";
 
-export type NewTaskRequest = Readonly<{
+type NewTaskRequest = Readonly<{
   title: string; description?: string; acceptance: string; assignee_id?: string;
   dependency_ids?: readonly string[] | null;
 }>;
@@ -8,20 +8,20 @@ export type RequestWorkInput = Readonly<{
   topic_id: string; message_id: string; mode: "create_new"; reason: string;
   new_task: NewTaskRequest; existing_task?: never;
 }>;
-export type TaskScope = Readonly<{
+type TaskScope = Readonly<{
   objective: string; description: string; acceptance: string; assignee_id: string; dependency_ids: readonly string[];
 }>;
-export type RoutingDecision = Readonly<{
+type RoutingDecision = Readonly<{
   id: string; trigger_id: string; group_id: string; topic_id: string; kind: "create_new";
   actor_id: "user"; policy_revision: "local-user-explicit/v1"; reason: string; task_id: string;
   task_revision_at_admission: number; mandate_id: string; created_at: string;
 }>;
-export type Mandate = Readonly<{
+type Mandate = Readonly<{
   id: string; decision_id: string; origin_trigger_id: string; group_id: string; topic_id: string; task_id: string;
   task_revision_at_admission: number; authority_kind: "local_user_explicit"; authorized_by: "user";
   strength: "explicit"; policy_revision: "local-user-explicit/v1"; scope: TaskScope; created_at: string;
 }>;
-export type TaskRef = Readonly<{ id: string; group_id: string; revision_at_admission: number }>;
+type TaskRef = Readonly<{ id: string; group_id: string; revision_at_admission: number }>;
 export type AdmissionReceipt = Readonly<{ decision: RoutingDecision; mandate: Mandate; task: TaskRef }>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

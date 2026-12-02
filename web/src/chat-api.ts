@@ -29,10 +29,10 @@ export type ChatPolicyInput = Readonly<{
   preauthorization_message_id?: string;
   action: "text_submission"; max_admissions: number; expected_revision: number;
 }>;
-export type TaskWorkspaceGrant = Readonly<{
+type TaskWorkspaceGrant = Readonly<{
   grant_id: string; member_id: string; root: string; resolved_root: string; grant_schema_version: 19;
 }>;
-export type TaskWorkspaceScope = Readonly<{
+type TaskWorkspaceScope = Readonly<{
   group_id: string; topic_id: string; task_id: string; task_revision: number; mandate_id: string;
   candidate_id: string; assessment_id: string; dispatch_request_id: string; policy_revision: number;
   resource_key: string; node_id: "local"; grants: readonly TaskWorkspaceGrant[];

@@ -41,8 +41,8 @@ type MemberMCPAuditEvent struct {
 	ToolSucceeded       bool   `json:"tool_succeeded,omitempty"`
 }
 
-func (a memberToolAPI) observeMemberMCP(token string, observer func(MemberMCPAuditEvent), event MemberMCPAuditEvent) {
-	if observer == nil {
+func (a memberToolAPI) observeMemberMCP(token string, inspector func(MemberMCPAuditEvent), event MemberMCPAuditEvent) {
+	if inspector == nil {
 		return
 	}
 	event.RunID = a.tools.MemberMCPObservedRun(token)
@@ -52,28 +52,28 @@ func (a memberToolAPI) observeMemberMCP(token string, observer func(MemberMCPAud
 	event.Route = "/api/v1/member-tools/mcp"
 	event.ProtocolVersion = memberMCPVersion
 	event.BearerAuthenticated = true
-	observer(event)
+	inspector(event)
 }
 
 // MemberMCPRoutes is opt-in; mount on the same NewServer and registry as native
 // routes. NewServer rejects GET with 405/Allow: POST: this endpoint has no SSE.
 // No session ID, initialization state, execution queue or additional authority.
-func MemberMCPRoutes(tools *platform.MemberTools, observers ...func(MemberMCPAuditEvent)) []Route {
+func MemberMCPRoutes(tools *platform.MemberTools, inspectors ...func(MemberMCPAuditEvent)) []Route {
 	a := memberToolAPI{tools}
-	var observer func(MemberMCPAuditEvent)
-	if len(observers) != 0 {
-		observer = observers[0]
+	var inspector func(MemberMCPAuditEvent)
+	if len(inspectors) != 0 {
+		inspector = inspectors[0]
 	}
 	return []Route{{http.MethodPost, "/api/v1/member-tools/mcp", func(w http.ResponseWriter, r *http.Request) {
 		// Take the ACK cutoff at ingress, not after reading a possibly delayed body.
 		entered := time.Now()
 		memberToolNative(func(w http.ResponseWriter, r *http.Request, token string) {
-			a.memberMCP(w, r, token, entered, observer)
+			a.memberMCP(w, r, token, entered, inspector)
 		})(w, r)
 	}}}
 }
 
-func (a memberToolAPI) memberMCP(w http.ResponseWriter, r *http.Request, token string, entered time.Time, observer func(MemberMCPAuditEvent)) {
+func (a memberToolAPI) memberMCP(w http.ResponseWriter, r *http.Request, token string, entered time.Time, inspector func(MemberMCPAuditEvent)) {
 	// Fresh continuation and typed investigation capabilities use their native codecs.
 	if a.tools.IsFreshTaskWorkCapability(token) {
 		memberToolError(w, store.ErrMemberToolDenied)
@@ -144,7 +144,7 @@ func (a memberToolAPI) memberMCP(w http.ResponseWriter, r *http.Request, token s
 		} else if memberMCPNotification(method) {
 			w.WriteHeader(http.StatusAccepted)
 			if method == "notifications/roots/list_changed" {
-				a.observeMemberMCP(token, observer, MemberMCPAuditEvent{Method: method, Status: http.StatusAccepted, ResponseBytes: new(int)})
+				a.observeMemberMCP(token, inspector, MemberMCPAuditEvent{Method: method, Status: http.StatusAccepted, ResponseBytes: new(int)})
 			}
 		} else {
 			memberMCPReply(w, id, map[string]any{})
@@ -313,7 +313,7 @@ func (a memberToolAPI) memberMCP(w http.ResponseWriter, r *http.Request, token s
 			intact := memberMCPToolReply(w, id, tool.write, buffer)
 			rejected = finish != nil && intact && memberMCPReportRejected(buffer)
 			if name == "read_channel" && intact && buffer.status == http.StatusOK {
-				a.observeMemberMCP(token, observer, MemberMCPAuditEvent{Method: method, Status: http.StatusOK, ToolName: name, ToolSucceeded: true})
+				a.observeMemberMCP(token, inspector, MemberMCPAuditEvent{Method: method, Status: http.StatusOK, ToolName: name, ToolSucceeded: true})
 			}
 			return
 		}

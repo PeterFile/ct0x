@@ -344,18 +344,18 @@ func TestExecutionSignalDrainsReceiptsAndHTTPBeforeOwnershipRelease(t *testing.T
 	owner := launchInstance(t, dir, "127.0.0.1:0", "--enable-execution", "--pi-path", f.path)
 	url := owner.url(t)
 	_, _, message := enqueueExecution(t, url, executionProvider(t, url).ID, "")
-	observer, err := sql.Open("sqlite", filepath.Join(dir, "workspace.db"))
+	inspector, err := sql.Open("sqlite", filepath.Join(dir, "workspace.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer observer.Close()
+	defer inspector.Close()
 	var turnID string
 	awaitExecution(t, func() bool {
 		var state string
-		err := observer.QueryRow("SELECT turn_id,state FROM deliveries WHERE id=?", message.Deliveries[0].ID).Scan(&turnID, &state)
+		err := inspector.QueryRow("SELECT turn_id,state FROM deliveries WHERE id=?", message.Deliveries[0].ID).Scan(&turnID, &state)
 		return err == nil && state == "accepted"
 	})
-	tx, err := observer.Begin()
+	tx, err := inspector.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestExecutionSignalDrainsReceiptsAndHTTPBeforeOwnershipRelease(t *testing.T
 	var receipt provider.ExecutionReceipt
 	awaitExecution(t, func() bool {
 		var raw string
-		err := observer.QueryRow("SELECT receipt_json FROM turns WHERE id=?", turnID).Scan(&raw)
+		err := inspector.QueryRow("SELECT receipt_json FROM turns WHERE id=?", turnID).Scan(&raw)
 		return err == nil && raw != "" && json.Unmarshal([]byte(raw), &receipt) == nil
 	})
 	if !receipt.Started || !receipt.Accepted || !receipt.DirectChildReaped || receipt.Outcome != provider.OutcomeUnknown {
@@ -441,10 +441,10 @@ func TestExecutionSignalDrainsReceiptsAndHTTPBeforeOwnershipRelease(t *testing.T
 	defer lock.Close()
 	var state string
 	var committed int
-	if err := observer.QueryRow("SELECT state FROM turns WHERE id=?", turnID).Scan(&state); err != nil || state != "unknown" {
+	if err := inspector.QueryRow("SELECT state FROM turns WHERE id=?", turnID).Scan(&state); err != nil || state != "unknown" {
 		t.Fatalf("cancelled unknown outcome was lost: state=%s err=%v", state, err)
 	}
-	if err := observer.QueryRow("SELECT count(*) FROM groups WHERE name=?", "drain 后提交").Scan(&committed); err != nil || committed != 1 {
+	if err := inspector.QueryRow("SELECT count(*) FROM groups WHERE name=?", "drain 后提交").Scan(&committed); err != nil || committed != 1 {
 		t.Fatalf("HTTP drain lost its commit: count=%d err=%v", committed, err)
 	}
 	t.Logf("SIGTERM: receipt reaped=%t outcome=%s; HTTP committed=%d; ownership retained until both drains", receipt.DirectChildReaped, receipt.Outcome, committed)

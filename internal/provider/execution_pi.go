@@ -48,9 +48,6 @@ type executionOutput struct {
 	dropping, damaged, settled bool
 	last                       Outcome
 	piSession                  *piSessionTracker
-	piTypedWork                *piTypedWorkOutput
-	piInvestigation            *piInvestigationStartup
-	piRunExplanation           *piRunExplanationOutput
 }
 
 func (o *executionOutput) Write(p []byte) (int, error) {
@@ -86,24 +83,11 @@ func (o *executionOutput) Write(p []byte) (int, error) {
 
 func (o *executionOutput) emit(event Event) {
 	event.NativeSessionID = o.receipt.NativeSessionID
-	if s := o.piInvestigation; s != nil {
-		switch event.Kind {
-		case ResponseEvent:
-			s.response = event
-			return
-		case TerminalEvent:
-			return // Only deliver after checking the entire framed stream.
-		}
-	}
 	o.delivery.enqueue(event)
 }
 
 func (o *executionOutput) damageFrame() {
 	o.damaged, o.last = true, ""
-	if o.piInvestigation != nil {
-		// A lost or malformed frame could hide a conflicting startup proof.
-		o.piInvestigation.invalid = true
-	}
 }
 
 // Pi >= 1.5.2 print-mode emits the header before prompt(). The ordinary
@@ -133,15 +117,8 @@ func (o *executionOutput) recordPi(line []byte) {
 			Content          json.RawMessage
 		}
 	}
-	if !utf8.Valid(line) || json.Unmarshal(line, &event) != nil || event.Type == "" ||
-		(o.piTypedWork != nil || o.piRunExplanation != nil) && !piTypedWorkHasExactType(line) {
+	if !utf8.Valid(line) || json.Unmarshal(line, &event) != nil || event.Type == "" {
 		o.damageFrame()
-		return
-	}
-	if s := o.piInvestigation; s != nil && !s.allow(o, event.Type, line) {
-		if s.invalid && !o.receipt.Accepted {
-			s.observeUnverifiedWrite(event.Type, line, o.runID)
-		}
 		return
 	}
 	r := o.receipt
@@ -169,18 +146,6 @@ func (o *executionOutput) recordPi(line []byte) {
 		o.emit(Event{Kind: SessionEvent})
 	case "agent_start":
 		o.last = ""
-	case "tool_execution_start", "tool_execution_end":
-		active := r.Accepted && !o.settled
-		if p := o.piRunExplanation; p != nil && !p.observe(line, event.Type, event.ToolName, o.runID, active) {
-			o.damaged = true
-		}
-		if p := o.piTypedWork; p != nil {
-			if event.Type == "tool_execution_start" && !p.observeStart(line, active) ||
-				event.Type == "tool_execution_end" && !p.observeEnd(line, o.runID, active) {
-				// A bad pair denies settlement but does not erase native terminal evidence.
-				o.damaged = true
-			}
-		}
 	case "message_start", "message_end":
 		if event.Message.Role == "" {
 			o.damaged, o.last = true, ""

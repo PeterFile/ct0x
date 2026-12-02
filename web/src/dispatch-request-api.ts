@@ -14,7 +14,7 @@ export type DispatchRequest = Readonly<{
   mandate_id: string; coordinator_member_id: string; binding_revision: number; policy_revision: number;
   requested_by: "user"; reason: string; created_at: string;
 }>;
-export type DispatchDelivery = Readonly<{
+type DispatchDelivery = Readonly<{
   message_id: string; delivery_id: string; conversation_id: string; coordinator_member_id: string;
   materialized_from_generation: number; created_at: string;
 }>;

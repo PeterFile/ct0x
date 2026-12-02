@@ -23,16 +23,16 @@ func engineLocalFixture(t *testing.T) (*store.Store, *sql.DB, domain.ThreadRef) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	observer, err := sql.Open("sqlite", path)
+	inspector, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { observer.Close() })
+	t.Cleanup(func() { inspector.Close() })
 	g, err := s.CreateGroup(context.Background(), store.CreateGroupInput{Name: "讨论组"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return s, observer, domain.ThreadRef{GroupID: g.ID, TopicID: "bound-topic"}
+	return s, inspector, domain.ThreadRef{GroupID: g.ID, TopicID: "bound-topic"}
 }
 
 func engineLocalRows(t *testing.T, db *sql.DB, query string) [][]any {
@@ -87,13 +87,13 @@ func engineLocalSnapshot(t *testing.T, db *sql.DB) map[string][][]any {
 }
 
 func TestEngineLocalCaptureHasNoFanout(t *testing.T) {
-	s, observer, thread := engineLocalFixture(t)
+	s, inspector, thread := engineLocalFixture(t)
 	ctx := context.Background()
 	message, err := s.CreateMessage(ctx, store.MessageRequest{GroupID: thread.GroupID, TopicID: thread.TopicID, ActorID: "user", Content: "创建任务、唤醒所有人不是本片功能"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := engineLocalSnapshot(t, observer)
+	before := engineLocalSnapshot(t, inspector)
 	engine := New(s)
 	trigger, err := engine.ReceiveLocalMessage(ctx, thread, message.ID)
 	if err != nil || trigger.MessageID != message.ID || trigger.SourceKind != domain.TriggerSourceLocalIM || trigger.MessageSequence <= 0 {
@@ -123,7 +123,7 @@ func TestEngineLocalCaptureHasNoFanout(t *testing.T) {
 	if _, err := engine.ReceiveLocalMessage(ctx, domain.ThreadRef{}, message.ID); !errors.Is(err, store.ErrInvalid) {
 		t.Fatalf("engine invalid scope: %v", err)
 	}
-	if got := engineLocalSnapshot(t, observer); !reflect.DeepEqual(got, before) {
+	if got := engineLocalSnapshot(t, inspector); !reflect.DeepEqual(got, before) {
 		t.Fatal("capture/read altered source or existing tables")
 	}
 	for _, table := range []string{"tasks", "task_attempts", "turns", "resource_claims", "deliveries"} {
@@ -140,7 +140,7 @@ func TestEngineLocalCaptureHasNoFanout(t *testing.T) {
 func TestEngineLocalCapturePreservesUnknownAndCancelEvidence(t *testing.T) {
 	for _, state := range []domain.TurnState{domain.TurnStateUnknown, domain.TurnStateCancelRequested} {
 		t.Run(string(state), func(t *testing.T) {
-			s, observer, thread := engineLocalFixture(t)
+			s, inspector, thread := engineLocalFixture(t)
 			ctx := context.Background()
 			member, err := s.CreateMember(ctx, store.CreateMemberInput{GroupID: thread.GroupID, Name: "管理员", Role: "coordinator admin", CreatorID: "user"})
 			if err != nil {
@@ -175,7 +175,7 @@ func TestEngineLocalCapturePreservesUnknownAndCancelEvidence(t *testing.T) {
 			if err != nil || beforeTurn.State != state || beforeTurn.AcceptedAt == nil || beforeTurn.CancelRequestedAt == nil || beforeTurn.ReplyMessageID != "" {
 				t.Fatalf("real execution fixture: %+v, %v", beforeTurn, err)
 			}
-			before := engineLocalSnapshot(t, observer)
+			before := engineLocalSnapshot(t, inspector)
 			if len(before["resource_claims"]) != 1 || len(before["turns"]) != 1 || len(before["deliveries"]) != 1 || len(before["tasks"]) != 0 {
 				t.Fatal("fixture lacks held execution/resource/delivery evidence")
 			}
@@ -193,7 +193,7 @@ func TestEngineLocalCapturePreservesUnknownAndCancelEvidence(t *testing.T) {
 			if _, err := engine.ListTriggers(ctx, thread, store.ListOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			if after := engineLocalSnapshot(t, observer); !reflect.DeepEqual(after, before) {
+			if after := engineLocalSnapshot(t, inspector); !reflect.DeepEqual(after, before) {
 				for table, want := range before {
 					if !reflect.DeepEqual(after[table], want) {
 						t.Errorf("capture changed %s evidence", table)
@@ -204,12 +204,12 @@ func TestEngineLocalCapturePreservesUnknownAndCancelEvidence(t *testing.T) {
 				t.Fatalf("capture changed uncertain execution: %+v, %v", got, err)
 			}
 			var held string
-			if err := observer.QueryRow("SELECT turn_id FROM resource_claims WHERE resource_key='workspace:held'").Scan(&held); err != nil || held != turn.ID {
+			if err := inspector.QueryRow("SELECT turn_id FROM resource_claims WHERE resource_key='workspace:held'").Scan(&held); err != nil || held != turn.ID {
 				t.Fatalf("capture released resource: %q, %v", held, err)
 			}
 			for _, table := range []string{"tasks", "task_attempts", "task_submissions"} {
 				var count int
-				if err := observer.QueryRow(fmt.Sprintf("SELECT count(*) FROM %s", table)).Scan(&count); err != nil || count != 0 {
+				if err := inspector.QueryRow(fmt.Sprintf("SELECT count(*) FROM %s", table)).Scan(&count); err != nil || count != 0 {
 					t.Fatalf("capture created %s: %d, %v", table, count, err)
 				}
 			}

@@ -25,23 +25,10 @@ func WorkspaceWorkerToolNames() []string {
 var errPiMemberToolConfiguration = errors.New("成员工具执行配置无效")
 
 type piMemberToolOptions struct {
-	// Trusted only from the exact pinned fresh typed adapters, never inferred
-	// from tool names, ordinary digest options, the child stream or the prompt.
-	typedWorkRole     string
-	taskDecisionRunID string // Only for the exact fresh proposal profile.
-
-	extensionPath         string
-	configPath            string
-	toolNames             []string
-	configSHA256          [sha256.Size]byte // Nonzero only for runtime-bound profiles.
-	investigation         bool              // Strict first-investigation config and argv.
-	runExplanation        string            // Bound RunID for the fresh public-explanation profile only.
-	runExplanationJournal string            // Bound absolute path under that run's directory.
-	projectExperience     bool              // Qualified fresh history profile; never typed or resumable.
-
-	// Only typed investigation uses its own wire schema and in-memory session.
-	investigationConfigFile os.FileInfo
-	investigationBearer     piInvestigationBearerFingerprint
+	extensionPath string
+	configPath    string
+	toolNames     []string
+	configSHA256  [sha256.Size]byte
 }
 
 // NewPiMemberToolExecutor opts into four native member tools on verified Pi >= 1.5.2.
@@ -61,14 +48,14 @@ func NewPiMemberToolExecutor(selected Provider, extensionPath, configPath string
 // can include issued work-input operations. Names do not grant authority.
 // It preserves the legacy constructor's file/version gates and does not launch Pi.
 func NewPiMemberToolExecutorWithTools(selected Provider, extensionPath, configPath string, toolNames []string, timeout time.Duration) (Executor, error) {
-	native, err := newPiMemberToolExecutor(selected, extensionPath, configPath, toolNames, timeout, false)
+	native, err := newPiMemberToolExecutor(selected, extensionPath, configPath, toolNames, timeout)
 	if err != nil {
 		return nil, err
 	}
 	return native, nil
 }
 
-func newPiMemberToolExecutor(selected Provider, extensionPath, configPath string, toolNames []string, timeout time.Duration, investigation bool) (piExecutor, error) {
+func newPiMemberToolExecutor(selected Provider, extensionPath, configPath string, toolNames []string, timeout time.Duration) (piExecutor, error) {
 	if selected.Name != Pi {
 		return piExecutor{}, errExecutorConfiguration
 	}
@@ -76,12 +63,7 @@ func newPiMemberToolExecutor(selected Provider, extensionPath, configPath string
 	if err != nil {
 		return piExecutor{}, err
 	}
-	var names []string
-	if investigation {
-		names, err = piInvestigationProfile(toolNames)
-	} else {
-		names, err = canonicalMemberToolProfile(toolNames, true)
-	}
+	names, err := canonicalMemberToolProfile(toolNames, true)
 	if err != nil {
 		return piExecutor{}, err
 	}
@@ -106,7 +88,7 @@ func newPiMemberToolExecutor(selected Provider, extensionPath, configPath string
 		return piExecutor{}, errPiMemberToolConfiguration
 	}
 	e := baseline.(piExecutor)
-	e.memberTools = &piMemberToolOptions{extensionPath: extensionPath, configPath: configPath, toolNames: names, investigation: investigation}
+	e.memberTools = &piMemberToolOptions{extensionPath: extensionPath, configPath: configPath, toolNames: names}
 	return e, nil
 }
 
@@ -166,21 +148,6 @@ func (o *piMemberToolOptions) launchConfigMatches() bool {
 	if !o.boundConfig() {
 		return true
 	}
-	if o.projectExperience {
-		config, err := readPiProjectExperienceConfig(o.configPath)
-		return err == nil && config.digest == o.configSHA256
-	}
-	if o.runExplanation != "" {
-		return piRunExplanationConfigJournal(o.configPath, o.configSHA256, o.runExplanation) == o.runExplanationJournal
-	}
-	if o.taskDecisionRunID != "" {
-		config, err := readFreshTaskWorkConfig(o.configPath, o.taskDecisionRunID)
-		return err == nil && config.digest == o.configSHA256
-	}
-	if o.investigationConfigFile == nil {
-		return piMemberToolConfigMatches(o.configPath, o.configSHA256, o.investigation)
-	}
-	// The typed adapter already checked the schema of exactly these bytes.
-	raw, file, err := readMemberToolConfigFile(o.configPath)
-	return err == nil && os.SameFile(o.investigationConfigFile, file) && sha256.Sum256(raw) == o.configSHA256
+	config, err := readMemberToolConfig(o.configPath)
+	return err == nil && config.digest == o.configSHA256
 }
