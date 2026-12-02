@@ -23,6 +23,15 @@ import (
 )
 
 func TestRESTStandaloneCodexSelectionAcrossRestart(t *testing.T) {
+	testRESTCodexSelectionAcrossRestart(t, false)
+}
+
+func TestRESTPackagedCodexSelectionAcrossRestart(t *testing.T) {
+	testRESTCodexSelectionAcrossRestart(t, true)
+}
+
+func testRESTCodexSelectionAcrossRestart(t *testing.T, withMetadata bool) {
+	t.Helper()
 	ctx := context.Background()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -77,6 +86,20 @@ func TestRESTStandaloneCodexSelectionAcrossRestart(t *testing.T) {
 		}
 	}
 	build(path, "original")
+	manifest := `{"layoutVersion":1,"version":"0.173.0","variant":"codex","target":"aarch64-apple-darwin","entrypoint":"bin/codex","pathDir":"codex-path","resourcesDir":"codex-resources"}`
+	manifestPath := filepath.Join(root, "release", "codex-package.json")
+	writeManifest := func() {
+		t.Helper()
+		if err := os.WriteFile(manifestPath, []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantStarts := []string{"original app-server"}
+	if withMetadata {
+		writeManifest()
+	} else {
+		wantStarts = []string{"original --version", "original app-server"}
+	}
 	original := filepath.Join(root, "original")
 	if err := os.Link(path, original); err != nil {
 		t.Fatal(err)
@@ -148,7 +171,7 @@ func TestRESTStandaloneCodexSelectionAcrossRestart(t *testing.T) {
 	}
 	server, _, closeServer := open(t, alias)
 	assertUsable(t, server)
-	assertStarts(t, "original --version", "original app-server")
+	assertStarts(t, wantStarts...)
 	selection := fmt.Sprintf(`{"path":%q,"version":"0.173.0"}`, path)
 	selectBinary(t, server, fmt.Sprintf(`{"path":%q,"version":"0.173.0"}`, alias), "alias", http.StatusNotFound)
 	selectBinary(t, server, fmt.Sprintf(`{"path":%q,"version":"0.173.0","content_sha256":"forged"}`, path), "forged", http.StatusBadRequest)
@@ -158,14 +181,14 @@ func TestRESTStandaloneCodexSelectionAcrossRestart(t *testing.T) {
 		t.Fatalf("unexpected selection receipt: %s", receipt)
 	}
 	assertUsable(t, server)
+	assertStarts(t, wantStarts...)
 	closeServer()
-	readStarts(t)
 
 	for _, config := range []struct{ name, flag string }{{"same_flag", alias}, {"without_flag", ""}} {
 		t.Run("unchanged_"+config.name, func(t *testing.T) {
 			server, _, _ := open(t, config.flag)
 			assertUsable(t, server)
-			assertStarts(t, "original --version", "original app-server")
+			assertStarts(t, wantStarts...)
 		})
 	}
 	assertBlocked := func(t *testing.T, flag string, starts ...string) *http.Server {
@@ -181,21 +204,21 @@ func TestRESTStandaloneCodexSelectionAcrossRestart(t *testing.T) {
 		assertStarts(t, starts...)
 		return server
 	}
-	if err := os.Link(replacement, path+".swap"); err != nil {
-		t.Fatal(err)
+	if !withMetadata {
+		if err := os.Link(replacement, path+".swap"); err != nil {
+			t.Fatal(err)
+		}
+		t.Run("replacement_during_version", func(t *testing.T) {
+			assertBlocked(t, alias, "original --version")
+		})
 	}
-	t.Run("replacement_during_version", func(t *testing.T) {
-		assertBlocked(t, alias, "original --version")
-	})
 	if err := os.Rename(replacement, path); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("replacement_same_flag", func(t *testing.T) { assertBlocked(t, alias) })
 	t.Run("replacement_without_flag", func(t *testing.T) { assertBlocked(t, "") })
-	manifest := `{"layoutVersion":1,"version":"0.173.0","variant":"codex","target":"aarch64-apple-darwin","entrypoint":"bin/codex","pathDir":"codex-path","resourcesDir":"codex-resources"}`
-	manifestPath := filepath.Join(root, "release", "codex-package.json")
-	if err := os.WriteFile(manifestPath, []byte(manifest), 0600); err != nil {
-		t.Fatal(err)
+	if !withMetadata {
+		writeManifest()
 	}
 	t.Run("replacement_with_matching_metadata", func(t *testing.T) {
 		server := assertBlocked(t, alias)
@@ -203,8 +226,10 @@ func TestRESTStandaloneCodexSelectionAcrossRestart(t *testing.T) {
 		selectBinary(t, server, fmt.Sprintf(`{"path":%q}`, path), "drop-version", http.StatusConflict)
 		assertStarts(t)
 	})
-	if err := os.Remove(manifestPath); err != nil {
-		t.Fatal(err)
+	if !withMetadata {
+		if err := os.Remove(manifestPath); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Rename(original, path); err != nil {
 		t.Fatal(err)
@@ -212,6 +237,6 @@ func TestRESTStandaloneCodexSelectionAcrossRestart(t *testing.T) {
 	t.Run("restored_original", func(t *testing.T) {
 		server, _, _ := open(t, "")
 		assertUsable(t, server)
-		assertStarts(t, "original --version", "original app-server")
+		assertStarts(t, wantStarts...)
 	})
 }
