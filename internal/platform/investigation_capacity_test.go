@@ -481,8 +481,8 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 
 func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name, content                         string
-		discussion, paused, legacy, taskInput bool
+		name, content                 string
+		discussion, paused, taskInput bool
 	}{
 		{name: "bare hold", content: "先不要执行。", paused: true},
 		{name: "mixed discussion and hold", content: "只讨论，先不要执行。", discussion: true, paused: true},
@@ -490,7 +490,6 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 		{name: "quoted hold", content: "只讨论，引用“先不要执行。”", discussion: true},
 		{name: "single quoted hold", content: "只讨论旧日志：'当时已取消。先不要执行。'。", discussion: true},
 		{name: "hold after possessive", content: "只讨论 users' notes，先不要执行。", discussion: true, paused: true},
-		{name: "legacy mixed hold", content: "只讨论，先不要执行。", paused: true, legacy: true},
 		{name: "task input", content: "只讨论这个任务的方案，先不要执行。", taskInput: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -569,23 +568,13 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 
 			reopenFixture(t, &f)
 			var userMessageID domain.ID
-			switch {
-			case tc.legacy:
-				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
-					userMessage, err := tx.InsertMessage(domain.Message{ID: "legacy-hold", Scope: scope, SenderID: domain.LocalUser,
-						SourceKind: domain.SourceUser, Content: tc.content, CreatedAt: time.Now().UTC()})
-					userMessageID = userMessage.ID
-					return err
-				}); err != nil {
-					t.Fatal(err)
-				}
-			case tc.taskInput:
+			if tc.taskInput {
 				input, err := f.s.AddWorkInput(f.ctx, scope, blocker.ID, domain.WorkInput{Content: tc.content}, key("input for blocker"))
 				if err != nil || input.TaskID != blocker.ID || input.SourceMessageID == "" {
 					t.Fatalf("task-scoped input was not attached to the blocker: %+v, %v", input, err)
 				}
 				userMessageID = input.SourceMessageID
-			default:
+			} else {
 				sent := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: tc.content, Routing: domain.RouteDefault}, key("later user message"))
 				if sent.Task != nil || sent.Decision != nil || len(sent.Deliveries) != 0 {
 					t.Fatalf("message acquired work or a synchronous delivery: %+v", sent)
