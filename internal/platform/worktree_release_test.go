@@ -105,6 +105,20 @@ func TestProductWorktreeReleaseKeepsUnsubmittedChanges(t *testing.T) {
 	if content, err := os.ReadFile(draft); err != nil || string(content) != "preserve me" || attempt().Worktree.State != domain.WorktreeActive {
 		t.Fatalf("unsubmitted changes were not retained: %q %v", content, err)
 	}
+	moved := tree + "-moved"
+	if err := os.Rename(tree, moved); err != nil {
+		t.Fatal(err)
+	}
+	if response := productPost(t, f.s, path, "moved"); response.Code != http.StatusPreconditionFailed {
+		t.Errorf("release with stale registration: %d %s", response.Code, response.Body.String())
+	}
+	if content, err := os.ReadFile(filepath.Join(moved, "unsubmitted.txt")); err != nil || string(content) != "preserve me" ||
+		attempt().Worktree.State != domain.WorktreeActive {
+		t.Fatalf("unexpected release of a moved worktree: %q %v", content, err)
+	}
+	if err := os.Rename(moved, tree); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(draft); err != nil {
 		t.Fatal(err)
 	}

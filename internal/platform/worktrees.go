@@ -36,10 +36,14 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 	}
 	if attempt.Worktree.State == domain.WorktreeActive {
 		if err := workspacefs.ReleaseWorktree(ctx, source, filepath.Join(s.cfg.DataDir, "worktrees"), attemptID, *attempt.Worktree); err != nil {
-			if errors.Is(err, workspacefs.ErrWorktreeDirty) {
+			switch {
+			case errors.Is(err, workspacefs.ErrWorktreeDirty):
 				return attempt, domain.Problem{Code: domain.Conflict, Message: workspacefs.ErrWorktreeDirty.Error()}
+			case errors.Is(err, workspacefs.ErrRootChanged):
+				return attempt, domain.Problem{Code: domain.PreconditionFailed, Message: "工作树路径或 Git 登记已变化，记录已保留"}
+			default:
+				return attempt, err
 			}
-			return attempt, err
 		}
 	}
 	return mutate(ctx, s, "release_worktree:"+string(attemptID), domain.LocalUser, projectID, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {

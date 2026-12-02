@@ -58,6 +58,13 @@ func ReleaseWorktree(ctx context.Context, source, privateParent string, attemptI
 		return ErrPath
 	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		registered, err := worktreeRegistered(ctx, source, path)
+		if err != nil {
+			return err
+		}
+		if registered {
+			return ErrRootChanged
+		}
 		return nil
 	} else if err != nil {
 		return err
@@ -115,18 +122,11 @@ func checkWorktree(ctx context.Context, source, path, base string) error {
 	if err != nil || !marker.Mode().IsRegular() {
 		return errors.Join(ErrRootChanged, err)
 	}
-	registered, err := git(ctx, source, "worktree", "list", "--porcelain", "-z")
+	registered, err := worktreeRegistered(ctx, source, path)
 	if err != nil {
 		return err
 	}
-	found := false
-	for item := range strings.SplitSeq(registered, "\x00") {
-		if item == "worktree "+path {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if !registered {
 		return ErrRootChanged
 	}
 	common, err := git(ctx, source, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -145,6 +145,19 @@ func checkWorktree(ctx context.Context, source, path, base string) error {
 		return ErrWorktreeDirty
 	}
 	return nil
+}
+
+func worktreeRegistered(ctx context.Context, source, path string) (bool, error) {
+	registered, err := git(ctx, source, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return false, err
+	}
+	for item := range strings.SplitSeq(registered, "\x00") {
+		if item == "worktree "+path {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func git(ctx context.Context, path string, args ...string) (string, error) {
