@@ -619,6 +619,114 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	accept(currentSub, "review-verified-current-submission", 201)
 }
 
+func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
+	for _, oversized := range []bool{false, true} {
+		name := "complete snapshot"
+		if oversized {
+			name = "required context exceeds budget"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			h := sliceRoutes(t, f)
+			const description = "说明与约束：仅验收中国华北地区的样本"
+			const acceptance = "符合说明中的地区范围"
+			channel := channelAPI(f.scope)
+			var task domain.Task
+			sliceRequest(t, h, "POST", channel+"/tasks", domain.TaskInput{Title: "验收区域样本", Description: description,
+				Acceptance: acceptance, VerificationRequired: true}, "create task", 201, &task)
+			attempt := sliceAssign(t, f, task, f.member(t, "原执行者", domain.Permanent), true)
+			verifier := f.member(t, "独立验证者", domain.Permanent)
+			path := channel + "/tasks/" + string(task.ID)
+			workInput := func(content, idempotency string) domain.TaskWorkInput {
+				var result domain.TaskWorkInput
+				sliceRequest(t, h, "POST", path+"/work-inputs", domain.WorkInput{Content: content}, idempotency, 201, &result)
+				return result
+			}
+			want := make(map[domain.ID]string)
+			if oversized {
+				for i := range 10 {
+					workInput(strings.Repeat("任务证据", 600), fmt.Sprintf("large-input-%d", i))
+				}
+			} else {
+				for i := range 105 {
+					input := workInput(fmt.Sprintf("任务补充第 %03d 条", i), fmt.Sprintf("input-%d", i))
+					want[input.SourceMessageID] = input.Content
+				}
+			}
+			var sub domain.Submission
+			sliceRequest(t, h, "POST", path+"/submissions", domain.SubmissionInput{AttemptID: attempt.ID, Summary: "华北取样结果"},
+				"submit samples", 201, &sub)
+			later := workInput("封存后收到的补充", "later input")
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			sliceRequest(t, h, "POST", path+"/verification-requests", domain.VerificationRequestInput{SubmissionID: sub.ID,
+				VerifierMemberID: verifier.ID}, "request verification", 201, nil)
+			if oversized {
+				var state domain.RunState
+				waitFor(t, func() bool {
+					var attempts domain.Page[domain.Attempt]
+					sliceRequest(t, h, "GET", path+"/attempts", nil, "", 200, &attempts)
+					for _, a := range attempts.Items {
+						if a.ActorID == verifier.ID {
+							state = a.State
+							return state == domain.RunNotStarted || state == domain.RunSucceeded
+						}
+					}
+					return false
+				})
+				if state != domain.RunNotStarted || len(f.p.runs) != 0 {
+					t.Fatalf("oversized verification reached provider: attempt %s, launches %d", state, len(f.p.runs))
+				}
+				return
+			}
+			var req domain.RunRequest
+			select {
+			case req = <-f.p.runs:
+			case <-time.After(20 * time.Second):
+				t.Fatal("verifier did not start for the submitted work inputs")
+			}
+			_, body, _ := strings.Cut(req.Prompt, "\n")
+			var snapshot struct {
+				Description  string    `json:"description"`
+				Acceptance   string    `json:"acceptance"`
+				SubmissionID domain.ID `json:"submission_id"`
+				TaskRevision int64     `json:"task_revision"`
+				WorkInputs   []struct {
+					SourceMessageID domain.ID `json:"source_message_id"`
+					SourceSequence  int64     `json:"source_sequence"`
+					Content         string    `json:"content"`
+				} `json:"work_inputs"`
+			}
+			if err := json.Unmarshal([]byte(body), &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if snapshot.Description != description || snapshot.Acceptance != acceptance {
+				t.Errorf("verifier description = %q, acceptance = %q", snapshot.Description, snapshot.Acceptance)
+			}
+			if snapshot.SubmissionID != sub.ID || snapshot.TaskRevision != sub.TaskRevision || !strings.HasSuffix(req.MCPURL, verifierMCP) {
+				t.Errorf("request not bound to sealed submission %s at revision %d", sub.ID, sub.TaskRevision)
+			}
+			if len(snapshot.WorkInputs) != len(want) {
+				t.Errorf("verifier received %d work inputs, want all %d", len(snapshot.WorkInputs), len(want))
+			}
+			for _, input := range snapshot.WorkInputs {
+				if input.SourceMessageID == later.SourceMessageID {
+					t.Error("verifier received a work input added after submission")
+					continue
+				}
+				if want[input.SourceMessageID] != input.Content || input.SourceSequence <= 0 {
+					t.Errorf("verifier received an unexpected work input: %+v", input)
+				}
+				delete(want, input.SourceMessageID)
+			}
+			if len(want) != 0 {
+				t.Errorf("verifier omitted %d exact source messages", len(want))
+			}
+		})
+	}
+}
+
 func TestVerifierEligibilityUsesEveryPinnedArtifactAuthor(t *testing.T) {
 	for _, pinAuthoredVersion := range []bool{true, false} {
 		name := "authored version unpinned"

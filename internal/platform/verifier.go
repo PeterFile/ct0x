@@ -28,7 +28,7 @@ type verificationWorkInput struct {
 	Content         string    `json:"content"`
 }
 
-func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (verificationContext, error) {
+func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission) (verificationContext, error) {
 	var out verificationContext
 	for _, taskID := range []domain.ID{"", task.ID} {
 		facts, err := r.ThreadState(scope, taskID)
@@ -37,7 +37,7 @@ func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.Ta
 		}
 		for _, fact := range facts {
 			if (fact.Kind != domain.ThreadConstraint && fact.Kind != domain.ThreadDecision) ||
-				(taskID != "" && fact.TaskRevision != task.Revision) {
+				(taskID != "" && fact.TaskRevision != sub.TaskRevision) {
 				continue
 			}
 			source, err := verificationUserSource(r, scope, fact.SourceMessageID)
@@ -49,23 +49,28 @@ func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.Ta
 			}
 		}
 	}
-	inputs, err := r.WorkInputs(scope, task.ID, domain.PageQuery{Limit: 32})
-	if err != nil {
-		return out, err
-	}
-	for _, input := range inputs.Items {
-		if input.TaskRevision != task.Revision || input.AssignmentID != task.Assignment.ID {
-			continue
-		}
-		source, err := verificationUserSource(r, scope, input.SourceMessageID)
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		inputs, err := r.WorkInputs(scope, sub.TaskID, q)
 		if err != nil {
 			return out, err
 		}
-		if source.ID != "" {
-			out.WorkInputs = append(out.WorkInputs, verificationWorkInput{SourceMessageID: source.ID, SourceSequence: source.Sequence, Content: input.Content})
+		for _, input := range inputs.Items {
+			if input.TaskRevision != sub.TaskRevision || input.AssignmentID != task.Assignment.ID || input.CreatedAt.After(sub.CreatedAt) {
+				continue
+			}
+			source, err := verificationUserSource(r, scope, input.SourceMessageID)
+			if err != nil {
+				return out, err
+			}
+			if source.ID != "" {
+				out.WorkInputs = append(out.WorkInputs, verificationWorkInput{SourceMessageID: source.ID, SourceSequence: source.Sequence, Content: input.Content})
+			}
 		}
+		if inputs.NextCursor == "" {
+			return out, nil
+		}
+		q.Before = inputs.NextCursor
 	}
-	return out, nil
 }
 
 func verificationUserSource(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {

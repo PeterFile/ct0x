@@ -12,6 +12,7 @@ import (
 )
 
 const systemPrompt = "你是 Agent Workspace 的协作成员。仅使用本轮授权的范围、资料和工具。以最新有效事实与任务约束为准。未经用户授权，不得开工或扩大权限。用户接纳前，交付和验证均不表示任务已完成。"
+const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
 	request    domain.RunRequest
@@ -43,7 +44,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	}
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		scope := job.turn.Scope
-		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: 64 << 10}
+		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: maxPromptBytes}
 		if strings.TrimSpace(input.Responsibility) == "" {
 			input.Responsibility = "频道协作成员"
 		}
@@ -71,11 +72,23 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return domain.PreconditionFailed
 			}
 			for _, dep := range task.Pins {
-				if dep.Pin != nil {
-					artifactRefs = append(artifactRefs, dep.Pin.ArtifactRef)
-					if dep.SourceChannel.Crosses(scope) {
-						sharedDependencies = append(sharedDependencies, dep.Pin.ArtifactRef)
+				if dep.Pin == nil {
+					continue
+				}
+				if dep.Pin.VersionID == "" {
+					sub, err := scopedTextSubmission(tx, scope, dep.Pin.SubmissionID)
+					if err != nil {
+						return err
 					}
+					if sub.ID != "" {
+						input.TextDependencies = append(input.TextDependencies, contextpack.TextDependency{TaskID: sub.TaskID,
+							SubmissionID: sub.ID, TaskRevision: sub.TaskRevision, Summary: sub.Summary})
+					}
+					continue
+				}
+				artifactRefs = append(artifactRefs, dep.Pin.ArtifactRef)
+				if dep.SourceChannel.Crosses(scope) {
+					sharedDependencies = append(sharedDependencies, dep.Pin.ArtifactRef)
 				}
 			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
@@ -123,6 +136,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		grantRevision, err := artifactGrantRevisionPrefix(tx, scope, job.member.ID)
 		if err != nil {
 			return err
+		}
+		if len(input.TextDependencies) != 0 {
+			text, err := json.Marshal(input.TextDependencies)
+			if err != nil {
+				return err
+			}
+			grantRevision += "text-dependencies:" + hash(string(text)) + ":"
 		}
 		for _, ref := range sharedDependencies {
 			if !slices.ContainsFunc(input.ArtifactReads, func(read domain.ArtifactReadReference) bool { return read.ArtifactRef == ref }) {
@@ -281,6 +301,7 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 			TaskID       domain.ID            `json:"task_id"`
 			TaskRevision int64                `json:"task_revision"`
 			Title        string               `json:"title"`
+			Description  string               `json:"description,omitempty"`
 			Acceptance   string               `json:"acceptance,omitempty"`
 			DelegationID domain.ID            `json:"delegation_id,omitempty"`
 			Question     string               `json:"question,omitempty"`
@@ -300,11 +321,12 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 			if err != nil {
 				return "", err
 			}
-			snapshot.verificationContext, err = loadVerificationContext(r, w.Scope, task)
+			snapshot.verificationContext, err = loadVerificationContext(r, w.Scope, task, work.submission)
 			if err != nil {
 				return "", err
 			}
-			instruction = "你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。"
+			instruction = "你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照任务说明、验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。"
+			snapshot.Description = task.Description
 			snapshot.Acceptance, snapshot.SubmissionID = task.Acceptance, work.submission.ID
 			snapshot.Summary, snapshot.Artifacts = work.submission.Summary, work.submission.Artifacts
 		} else {
@@ -322,8 +344,37 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 		if err != nil {
 			return "", err
 		}
+		if size := len(instruction) + 1 + len(body); verifying && size > maxPromptBytes {
+			return "", &contextpack.BudgetError{Required: size, Limit: maxPromptBytes}
+		}
 		return instruction + "\n" + string(body), nil
 	})
+}
+
+func scopedTextSubmission(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Submission, error) {
+	sub, err := r.Submission(scope, id)
+	if errors.Is(err, domain.NotFound) {
+		return domain.Submission{}, nil
+	}
+	if err != nil {
+		return sub, err
+	}
+	attempt, err := r.Attempt(scope.ProjectID, sub.AttemptID)
+	if err != nil {
+		return domain.Submission{}, err
+	}
+	if attempt.TurnID != "" {
+		turn, err := r.Turn(attempt.TurnID)
+		if err != nil || turn.Scope != scope {
+			return domain.Submission{}, err
+		}
+		return sub, nil
+	}
+	task, err := r.Task(scope, sub.TaskID)
+	if err != nil || task.ThreadID != scope.ThreadID {
+		return domain.Submission{}, err
+	}
+	return sub, nil
 }
 
 func messageOrder(a, b domain.Message) int {

@@ -398,7 +398,11 @@ func requireCurrentDependencies(tx domain.Reader, task domain.TaskDetails) error
 		}
 		if _, err := readyDependencyPin(tx, dep); err != nil {
 			if errors.Is(err, domain.Conflict) {
-				return domain.Problem{Code: domain.PreconditionFailed, Message: "任务依赖已失效，请改绑后重新执行"}
+				message := "任务依赖已失效，请改绑后重新执行"
+				if task.Status == domain.TaskSubmitted {
+					message = "任务依赖已失效，请先拒收当前提交，再改绑后重新执行"
+				}
+				return domain.Problem{Code: domain.PreconditionFailed, Message: message}
 			}
 			return err
 		}

@@ -157,8 +157,13 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if t.Status != domain.TaskSubmitted || t.CurrentSubmissionID != in.SubmissionID || t.Mandate == nil || t.Assignment == nil {
 		return out, domain.PreconditionFailed
 	}
-	if err := requireCurrentDependencies(tx, t); err != nil {
-		return out, err
+	if in.Repair && in.Outcome != domain.ReviewRejected {
+		return out, domain.Invalid
+	}
+	if in.Outcome == domain.ReviewAccepted || in.Repair {
+		if err := requireCurrentDependencies(tx, t); err != nil {
+			return out, err
+		}
 	}
 	sub, err := tx.Submission(scope, in.SubmissionID)
 	if err != nil {
@@ -172,9 +177,6 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		if !passed {
 			return out, domain.Problem{Code: domain.Conflict, Message: "请先完成当前提交版本的独立验证"}
 		}
-	}
-	if in.Repair && in.Outcome != domain.ReviewRejected {
-		return out, domain.Invalid
 	}
 	out = domain.Review{ID: newID(), ReviewInput: in, TaskID: id, TaskRevision: t.Revision, ReviewedBy: domain.LocalUser, CreatedAt: now()}
 	if err := tx.InsertReview(scope, out); err != nil {

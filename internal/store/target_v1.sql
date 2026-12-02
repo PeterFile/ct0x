@@ -1,4 +1,4 @@
--- Agent Workspace Converged Target Domain Model Schema (target_v1 / user_version=100, revision r5)
+-- Agent Workspace Converged Target Domain Model Schema (target_v1 / user_version=100)
 -- Design basis:
 --   * WAL + synchronous=FULL (CLI escape hatch --sqlite-sync=full|normal) +
 --     foreign_keys=1 + busy_timeout=5000 + wal_autocheckpoint=1000 + _txlock=immediate.
