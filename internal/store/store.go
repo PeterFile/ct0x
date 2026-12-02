@@ -316,7 +316,7 @@ func openWALPools(absPath string, syncMode SQLiteSyncMode) (*sql.DB, *sql.DB, er
 	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
-	if err := writeDB.Ping(); err != nil {
+	if _, err := writeDB.Exec(skillNameIndex); err != nil {
 		return nil, nil, errors.Join(err, writeDB.Close())
 	}
 

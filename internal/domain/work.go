@@ -175,6 +175,14 @@ type ConstraintImpact struct {
 	CreatedAt            time.Time `json:"created_at"`
 }
 
+type AffectedTaskPin struct {
+	Scope
+	TaskID              ID
+	TaskRevision        int64
+	VersionID           ID
+	CurrentSubmissionID ID
+}
+
 type TaskLineage struct {
 	ID ID `json:"id"`
 	Scope

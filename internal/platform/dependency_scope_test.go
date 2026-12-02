@@ -347,6 +347,126 @@ func TestCrossScopeDependencyAPI(t *testing.T) {
 	}
 }
 
+func TestConstraintChangeInvalidatesCrossScopeDependency(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		separateProject bool
+	}{{"other channel", false}, {"other project", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			recipient := newFixture(t)
+			h := sliceRoutes(t, recipient)
+			source := sliceChannel(t, recipient, tc.separateProject)
+			upstream := sliceTask(t, h, source, "来源内部任务", nil)
+			version := slicePublish(t, h, source, upstream, "来源成果正文", domain.ArtifactVersion{})
+			sub := sliceSubmit(t, h, source, upstream, version)
+			pin := slicePin(sub, version)
+			dep := sliceDependency(source.scope, upstream, &pin)
+			downstream := sliceTask(t, h, recipient, "待执行的下游", dep)
+			member := recipient.member(t, "下游执行者", domain.Permanent)
+			sliceAssign(t, recipient, downstream, member, false)
+			dest := channelAPI(recipient.scope)
+			path := dest + "/tasks/" + string(downstream.ID)
+			upstreamPath := channelAPI(source.scope) + "/tasks/" + string(upstream.ID)
+			grantPath := dest + "/artifact-read-grants"
+			sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "before grant", 403, nil)
+			sliceRequest(t, h, "POST", grantPath, sliceGrant(source.scope, downstream, member, version), "grant original", 201, nil)
+
+			completed := sliceTask(t, h, recipient, "已接纳的下游", dep)
+			completedSub := sliceSubmit(t, h, recipient, completed)
+			completedPath := dest + "/tasks/" + string(completed.ID)
+			sliceRequest(t, h, "POST", completedPath+"/reviews", domain.ReviewInput{SubmissionID: completedSub.ID,
+				Outcome: domain.ReviewAccepted}, "accept downstream", 201, nil)
+
+			input := domain.WorkInput{Content: "来源频道私有原文", Constraint: "来源频道私有约束"}
+			var changed, replay domain.TaskWorkInput
+			sliceRequest(t, h, "POST", upstreamPath+"/work-inputs", input, "change source constraint", 201, &changed)
+			sliceRequest(t, h, "POST", upstreamPath+"/work-inputs", input, "change source constraint", 201, &replay)
+			if changed.ID == "" || changed.ID != replay.ID || changed.TaskRevision != sub.TaskRevision+1 || changed.Status != "pending" {
+				t.Fatalf("unexpected constraint change receipt: %+v, replay: %+v", changed, replay)
+			}
+			var current domain.TaskDetails
+			sliceRequest(t, h, "GET", upstreamPath, nil, "", 200, &current)
+			if current.Revision != changed.TaskRevision || current.Status != domain.TaskOpen || current.CurrentSubmissionID != "" ||
+				len(current.Impacts) != 2 {
+				t.Fatalf("upstream submission was not invalidated: %+v", current)
+			}
+			sliceRequest(t, h, "POST", upstreamPath+"/reviews", domain.ReviewInput{SubmissionID: sub.ID,
+				Outcome: domain.ReviewAccepted}, "accept stale source", 412, nil)
+
+			t.Run("impact receipt", func(t *testing.T) {
+				var detail domain.TaskDetails
+				body := sliceRequest(t, h, "GET", path, nil, "", 200, &detail)
+				if len(detail.Pins) != 1 || detail.Pins[0].Pin == nil || *detail.Pins[0].Pin != pin {
+					t.Fatalf("constraint change rewrote the pin: %+v", detail.Pins)
+				}
+				if len(detail.Impacts) != 1 {
+					t.Fatalf("downstream impact count = %d, want 1", len(detail.Impacts))
+				}
+				impact := detail.Impacts[0]
+				if impact.Kind != "stale_pinned_dependency" || impact.TaskID != downstream.ID ||
+					impact.TaskRevision != downstream.Revision || impact.SourceTaskID != upstream.ID || impact.RefID != version.ID ||
+					impact.NoticeMessageID == "" {
+					t.Fatalf("wrong downstream impact: %+v", impact)
+				}
+				var notice domain.Page[domain.Message]
+				body += sliceRequest(t, h, "GET", dest+"/history?message_id="+string(impact.NoticeMessageID), nil, "", 200, &notice)
+				if len(notice.Items) != 1 || notice.Items[0].ThreadID != downstream.ThreadID || notice.Items[0].SourceKind != domain.SourcePlatform {
+					t.Fatalf("notice was not recorded in the dependent thread: %+v", notice.Items)
+				}
+				for _, private := range []string{input.Content, input.Constraint, upstream.Title, "来源成果正文", string(changed.ID), string(changed.SourceMessageID)} {
+					if strings.Contains(body, private) {
+						t.Fatal("downstream receipt disclosed source channel content")
+					}
+				}
+				var accepted domain.TaskDetails
+				sliceRequest(t, h, "GET", completedPath, nil, "", 200, &accepted)
+				if accepted.Status != domain.TaskAccepted || accepted.CurrentSubmissionID != completedSub.ID || len(accepted.Impacts) != 0 ||
+					len(accepted.Pins) != 1 || accepted.Pins[0].Pin == nil || *accepted.Pins[0].Pin != pin {
+					t.Fatalf("previously accepted work lost its provenance: %+v", accepted)
+				}
+			})
+			t.Run("start with stale pin", func(t *testing.T) {
+				sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "start with stale pin", 409, nil)
+				var attempts domain.Page[domain.Attempt]
+				sliceRequest(t, h, "GET", path+"/attempts", nil, "", 200, &attempts)
+				if len(attempts.Items) != 0 {
+					t.Fatalf("rejected start created attempts: %+v", attempts.Items)
+				}
+			})
+			t.Run("rebind to stale pin", func(t *testing.T) {
+				rebind := path + "/dependencies/" + string(upstream.ID) + "/rebind"
+				sliceRequest(t, h, "POST", rebind, pin, "rebind stale pin", 409, nil)
+			})
+			t.Run("rebind to new submission with explicit grant", func(t *testing.T) {
+				if err := source.s.Start(source.ctx); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(t, func() bool {
+					page, err := source.s.WorkInputs(source.ctx, source.scope, upstream.ID, domain.PageQuery{})
+					return err == nil && len(page.Items) == 1 && page.Items[0].Status == "consumed"
+				})
+				var updated domain.TaskDetails
+				sliceRequest(t, h, "GET", upstreamPath, nil, "", 200, &updated)
+				replacement := slicePublish(t, h, source, updated.Task, "来源修改后的成果", version)
+				var submitted domain.Submission
+				ref := domain.ArtifactRef{ArtifactID: replacement.ArtifactID, VersionID: replacement.ID}
+				sliceRequest(t, h, "POST", upstreamPath+"/submissions", domain.SubmissionInput{AttemptID: updated.ActiveAttemptID,
+					Summary: "更新交付", Artifacts: []domain.ArtifactRef{ref}}, "submit new revision", 201, &submitted)
+				newPin := slicePin(submitted, replacement)
+				var rebound domain.Dependency
+				rebind := path + "/dependencies/" + string(upstream.ID) + "/rebind"
+				sliceRequest(t, h, "POST", rebind, newPin, "rebind current pin", 200, &rebound)
+				if rebound.Pin == nil || *rebound.Pin != newPin || rebound.ReboundFromVersionID != version.ID {
+					t.Fatalf("human rebind lost submission provenance: %+v", rebound)
+				}
+				sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "without new grant", 403, nil)
+				sliceRequest(t, h, "POST", grantPath, sliceGrant(source.scope, downstream, member, replacement), "grant new version", 201, nil)
+				sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "start with current pin", 201, nil)
+			})
+		})
+	}
+}
+
 func TestArtifactReadGrantRevocationAPI(t *testing.T) {
 	for _, tc := range []struct {
 		name         string

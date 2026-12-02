@@ -7,10 +7,11 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+const taskOriginThread = `COALESCE((SELECT thread_id FROM task_thread_links WHERE task_id=t.id AND link_kind='origin' ORDER BY created_at,thread_id LIMIT 1),'')`
+
 const taskSelect = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.acceptance,t.kind,t.verification_required,
 	t.workspace_write,COALESCE(t.assignee_member_id,''),t.status,t.revision,COALESCE(t.active_attempt_id,''),
-	COALESCE(t.current_submission_id,''),t.cancelled_at,t.cancel_reason,t.created_at,
-	COALESCE((SELECT thread_id FROM task_thread_links WHERE task_id=t.id AND link_kind='origin' ORDER BY created_at,thread_id LIMIT 1),'')
+	COALESCE(t.current_submission_id,''),t.cancelled_at,t.cancel_reason,t.created_at,` + taskOriginThread + `
 	FROM tasks t WHERE t.project_id=? AND t.channel_id=?`
 
 func scanTask(row scanner) (t domain.Task, err error) {
@@ -86,7 +87,13 @@ func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, erro
 	}
 	out.Impacts, err = readList(r, scanImpact, `SELECT id,input_id,task_id,task_revision,source_task_id,kind,ref_id,COALESCE(notice_message_id,''),
 		COALESCE(affected_submission_id,''),created_at FROM task_constraint_impacts WHERE project_id=? AND channel_id=? AND task_id=?
-		ORDER BY created_at,id`, s.ProjectID, s.ChannelID, id)
+		UNION ALL
+		SELECT a.id,COALESCE(w.id,''),a.entity_id,a.payload_json->>'task_revision',a.payload_json->>'source_task_id',a.event_type,
+			a.payload_json->>'ref_id',a.payload_json->>'notice_message_id',COALESCE(a.payload_json->>'affected_submission_id',''),a.created_at
+		FROM audit_events a LEFT JOIN task_work_inputs w
+			ON w.id=a.payload_json->>'input_id' AND w.project_id=a.project_id AND w.channel_id=a.channel_id
+		WHERE a.project_id=? AND a.channel_id=? AND a.entity_type='task' AND a.entity_id=? AND a.event_type='stale_pinned_dependency'
+		ORDER BY created_at,id`, s.ProjectID, s.ChannelID, id, s.ProjectID, s.ChannelID, id)
 	return out, err
 }
 
@@ -177,6 +184,18 @@ func scanDependency(s scanner) (d domain.Dependency, err error) {
 		d.Pin = &pin
 	}
 	return
+}
+
+func (r repository) AffectedTaskPins(s domain.Scope, sourceTask domain.ID, revision int64) ([]domain.AffectedTaskPin, error) {
+	return readList(r, func(row scanner) (d domain.AffectedTaskPin, err error) {
+		err = row.Scan(&d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.VersionID, &d.CurrentSubmissionID)
+		return
+	}, `SELECT t.project_id,t.channel_id,`+taskOriginThread+`,t.id,t.revision,d.pinned_version_id,COALESCE(t.current_submission_id,'')
+		FROM task_dependencies d JOIN tasks t ON t.id=d.task_id AND t.project_id=d.project_id AND t.channel_id=d.channel_id
+		WHERE d.dependency_task_id=? AND d.source_project_id=? AND d.source_channel_id=? AND d.pinned_dependency_revision<?
+		AND t.status NOT IN ('accepted','cancelled')
+		AND (d.cross_scope_authorized_by='user' OR (t.project_id=d.source_project_id AND t.channel_id=d.source_channel_id))
+		ORDER BY d.task_id`, sourceTask, s.ProjectID, s.ChannelID, revision)
 }
 
 func (r repository) SaveDependency(s domain.Scope, d domain.Dependency) error {
@@ -354,6 +373,10 @@ func scanImpact(row scanner) (x domain.ConstraintImpact, err error) {
 }
 
 func (r repository) InsertConstraintImpact(s domain.Scope, x domain.ConstraintImpact) error {
+	if x.Kind == "stale_pinned_dependency" {
+		return r.InsertAudit(domain.AuditEvent{ID: x.ID, Scope: s, ActorID: domain.Platform, Type: x.Kind,
+			EntityType: "task", EntityID: x.TaskID, Payload: []byte(asJSON(x)), CreatedAt: x.CreatedAt})
+	}
 	return r.exec(`INSERT INTO task_constraint_impacts(id,input_id,project_id,channel_id,task_id,task_revision,source_task_id,
 		kind,ref_id,notice_message_id,affected_submission_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 		x.ID, x.InputID, s.ProjectID, s.ChannelID, x.TaskID, x.TaskRevision, x.SourceTaskID, x.Kind, x.RefID, nullZero(x.NoticeMessageID),

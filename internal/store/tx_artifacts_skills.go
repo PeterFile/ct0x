@@ -74,7 +74,10 @@ type skillMetadata struct {
 const skillColumns = `s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s.name,s.source_kind,s.source_uri,
 	s.content_sha256,s.metadata_json,s.created_at`
 
-const skillScope = `(s.project_id IS NULL OR s.project_id=?) AND (s.channel_id IS NULL OR s.channel_id=?)`
+const skillScope = `(project_id IS NULL OR project_id=?) AND (channel_id IS NULL OR channel_id=?)`
+
+const skillNameIndex = `CREATE INDEX IF NOT EXISTS idx_skill_snapshots_name_scope_source
+	ON skill_snapshots(name,project_id,channel_id,source_kind,source_uri)`
 
 const scopedSkillSelect = `WITH conflicts AS (
 		SELECT name FROM (SELECT DISTINCT name,source_kind,source_uri FROM skill_snapshots s WHERE ` + skillScope + `)
@@ -100,7 +103,10 @@ func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (dom
 }
 
 func (r repository) Skill(s domain.Scope, id domain.ID) (domain.SkillSnapshot, error) {
-	return readOne(r, scanSkill, scopedSkillSelect+` AND s.id=?`, s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID, id)
+	return readOne(r, scanSkill, `SELECT `+skillColumns+`,EXISTS(
+		SELECT 1 FROM skill_snapshots c WHERE c.name=s.name AND (c.source_kind<>s.source_kind OR c.source_uri<>s.source_uri)
+		AND `+skillScope+`
+	) FROM skill_snapshots s WHERE `+skillScope+` AND s.id=?`, s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID, id)
 }
 
 func (r repository) TurnSkills(turn domain.ID) ([]domain.SkillSnapshot, error) {

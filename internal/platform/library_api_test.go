@@ -169,6 +169,12 @@ func TestLibraryAPISkillConflictReflectsVisibleSources(t *testing.T) {
 	if len(global.Items) != 2 || global.Items[0].Conflict || global.Items[1].Conflict {
 		t.Fatal("versions of one visible source should not conflict")
 	}
+	for _, item := range global.Items {
+		detail := libraryResponse[domain.SkillSnapshot](t, libraryRequest(t, server, "GET", path+"/"+string(item.ID), "", "", nil), 200)
+		if detail.Conflict {
+			t.Fatal("global detail reported a conflict with a hidden source or another version")
+		}
+	}
 	scope := "?project_id=" + string(f.scope.ProjectID) + "&channel_id=" + string(f.scope.ChannelID)
 	visible := libraryResponse[domain.Page[domain.SkillSnapshot]](t, libraryRequest(t, server, "GET", path+scope+"&q="+name, "", "", nil), 200)
 	if len(visible.Items) != 3 {
@@ -182,6 +188,18 @@ func TestLibraryAPISkillConflictReflectsVisibleSources(t *testing.T) {
 		if !detail.Conflict {
 			t.Fatalf("visible %s detail missing same-name conflict", item.Source)
 		}
+	}
+	pagePath := path + scope + "&q=" + name + "&limit=1"
+	cursor := ""
+	for i, want := range visible.Items {
+		page := libraryResponse[domain.Page[domain.SkillSnapshot]](t, libraryRequest(t, server, "GET", pagePath+cursor, "", "", nil), 200)
+		if len(page.Items) != 1 || page.Items[0].ID != want.ID || !page.Items[0].Conflict {
+			t.Fatalf("page %d lost a visible version or its conflict: %+v", i, page)
+		}
+		if (page.NextCursor != "") != (i+1 < len(visible.Items)) {
+			t.Fatalf("page %d has unexpected next cursor %q", i, page.NextCursor)
+		}
+		cursor = "&before=" + page.NextCursor
 	}
 }
 

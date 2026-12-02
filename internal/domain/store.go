@@ -252,6 +252,7 @@ type Transaction interface {
 	SaveDependency(Scope, Dependency) error
 	PinDependency(Scope, Dependency) error
 	RebindDependency(Scope, ID, Dependency) error
+	AffectedTaskPins(Scope, ID, int64) ([]AffectedTaskPin, error)
 	InsertLineage(TaskLineage) error
 	SaveAttempt(Attempt) error
 	InsertWorkInput(TaskWorkInput) error
