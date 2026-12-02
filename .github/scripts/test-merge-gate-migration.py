@@ -103,6 +103,29 @@ class MigrationTests(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertFalse((self.store / "merge_gate_migration_generated_test.go").exists())
 
+    def test_target_v1_template_selection_and_cleanup(self):
+        auth_file = self.store / "merge_gate_authority_generated_test.go"
+        mig_file = self.store / "merge_gate_migration_generated_test.go"
+        with self.driver.generated(self.root, self.authority, mode="target_v1"):
+            content = mig_file.read_text(encoding="utf-8")
+            self.assertIn("ValidateTargetV1", content)
+            self.assertIn("TargetUserVersion", content)
+        self.assertFalse(auth_file.exists())
+        self.assertFalse(mig_file.exists())
+
+        (self.store / "target_v1.sql").write_text("-- target_v1\n", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            with self.driver.generated(self.root, self.authority):
+                self.assertIn("ValidateTargetV1", mig_file.read_text(encoding="utf-8"))
+                raise RuntimeError("boom")
+        self.assertFalse(auth_file.exists())
+        self.assertFalse(mig_file.exists())
+
+    def test_invalid_mode_rejected(self):
+        with self.assertRaises(ValueError):
+            with self.driver.generated(self.root, self.authority, mode="unknown"):
+                self.fail("invalid migration mode was accepted")
+
 
 if __name__ == "__main__":
     unittest.main()

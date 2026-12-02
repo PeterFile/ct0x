@@ -22,6 +22,7 @@ POLICY_PATHS = (
     ".github/workflows/merge-gate.yml", ".github/scripts/merge-gate.py",
     ".github/scripts/merge-gate-manifest.json", ".github/scripts/merge-gate-migrations.json",
     ".github/scripts/merge-gate-migration.py", ".github/scripts/merge-gate-migration_test.go.template",
+    ".github/scripts/merge-gate-migration_target_v1_test.go.template",
     ".github/scripts/merge-gate-weights.json",
     ".github/scripts/ci-plan.py", ".github/scripts/ci-shards.py", ".github/scripts/verify-store-shard.py",
 )
@@ -193,9 +194,35 @@ def matches(path, prefix):
     return path.startswith(prefix) if prefix.endswith("/") else fnmatch.fnmatchcase(path, prefix)
 
 
+def is_main_workspace(root):
+    go_mod = Path(root).resolve() / "go.mod"
+    return go_mod.is_file() and re.search(r"(?m)^module\s+agentworkspace\s*$", go_mod.read_text(encoding="utf-8")) is not None
+
+
+def detect_schema_mode(root):
+    root = Path(root).resolve()
+    store = root / "internal/store"
+    has_target = (store / "target_v1.sql").is_file()
+    has_legacy_dir = (store / "legacy_v48").is_dir()
+    has_legacy_go = (store / "migrations.go").is_file()
+    if has_target or has_legacy_dir:
+        check(has_target and has_legacy_dir and not has_legacy_go,
+              "schema 模式冲突：target_v1.sql/legacy_v48 与 migrations.go 不能并存或残缺")
+        return "target_v1"
+    if has_legacy_go:
+        return "legacy_v48"
+    if is_main_workspace(root):
+        raise ValueError("主仓库缺少可识别的 internal/store schema 定义")
+    return "legacy_v48"
+
+
 def select(root, base, sha, manifest):
     root = Path(root).resolve()
     check(re.fullmatch(SHA, sha) is not None and git(root, "rev-parse", "HEAD") == sha, "依赖图必须来自 --sha 的实际 checkout")
+    schema_mode = detect_schema_mode(root)
+    bridge_present = (root / "extensions/pi-bridge/package.json").is_file()
+    if schema_mode == "legacy_v48" and is_main_workspace(root):
+        check(bridge_present, "legacy_v48 模式下禁止删除 extensions/pi-bridge")
     paths = routing.changed_paths(base, sha, root)
     deleted = set(os.fsdecode(path) for path in routing.git(root, "diff", "--no-renames", "--name-only", "--diff-filter=D", "-z", base, sha, "--").split(b"\0") if path)
     packages, reverse, files, ignored, modes = graph(root)
@@ -315,8 +342,14 @@ def select(root, base, sha, manifest):
     affected = impacted | race_impacted
     race_full = race_impacted - impacted
     race_full.update(package for package in affected if modes[True]["inputs"].get(package, set()) != modes[False]["inputs"].get(package, set()))
+    active_rules = manifest.get("target_v1_rules") if schema_mode == "target_v1" else manifest["rules"]
+    check(isinstance(active_rules, list) and (schema_mode == "legacy_v48" or active_rules), "缺少对应 schema_mode 的回归规则")
+    migration_patterns = (manifest.get("target_v1_migration_paths", manifest.get("migration_paths", []))
+                          if schema_mode == "target_v1" else manifest.get("migration_paths", []))
+    if schema_mode == "target_v1" and not bridge_present:
+        bridge = False
     race, ordinary = {}, {}
-    for rule in manifest["rules"]:
+    for rule in active_rules:
         triggered = conservative or any(matches(path, prefix) for path in paths for prefix in rule["paths"])
         for key, target in (("tests", race), ("ordinary", ordinary)):
             for package, names in rule.get(key, {}).items():
@@ -335,8 +368,8 @@ def select(root, base, sha, manifest):
             "ordinary_required": {p: sorted(n) for p, n in sorted(ordinary.items())},
             "unresolved": sorted(unresolved), "conservative": conservative, "all_race": all_go,
             "race_full": sorted(race_full),
-            "migrations": all_go or any(path in POLICY_PATHS or any(matches(path, pattern) for pattern in manifest.get("migration_paths", [])) for path in paths),
-            "web": web, "bridge": bridge, "ci": ci}
+            "migrations": all_go or any(path in POLICY_PATHS or any(matches(path, pattern) for pattern in migration_patterns) for path in paths),
+            "schema_mode": schema_mode, "web": web, "bridge": bridge, "ci": ci}
 
 
 def named_groups(package, race, names, budget):
@@ -606,7 +639,7 @@ def run_go(root, task):
     if task.get("migration"):
         check(task["package"] == "agentworkspace/internal/store" and task["race"] is False and
               task["names"] == list(module("merge-gate-migration").NAMES), "迁移模板只允许固定 ordinary 必需测试")
-        with module("merge-gate-migration").generated(root, HERE / "merge-gate-migrations.json") as flags:
+        with module("merge-gate-migration").generated(root, HERE / "merge-gate-migrations.json", mode=detect_schema_mode(root)) as flags:
             return _run_go(root, task, flags)
     return _run_go(root, task, [])
 
@@ -710,14 +743,24 @@ def load_manifest(path):
         for prefix, suites in value.get(key, {}).items():
             check(isinstance(prefix, str) and prefix and not prefix.startswith("/") and ".." not in prefix.split("/") and
                   isinstance(suites, list) and suites and all(isinstance(name, str) and name.endswith(".py") and "/" not in name for name in suites), "CI 套件登记非法")
-    for rule in value["rules"]:
-        check(isinstance(rule.get("paths"), list) and rule["paths"] and all(isinstance(p, str) and p and not p.startswith("/") and ".." not in p.split("/") for p in rule["paths"]), "回归路径登记非法")
-        for key in ("tests", "ordinary"):
-            check(isinstance(rule.get(key, {}), dict), "回归包登记非法")
-            for package, names in rule.get(key, {}).items():
-                check(isinstance(package, str) and isinstance(names, list) and names and len(names) == len(set(names)), "必需回归名称登记非法")
-                for name in names:
-                    verifier.valid_name(name)
+    for path_key in ("migration_paths", "target_v1_migration_paths"):
+        if path_key not in value:
+            continue
+        patterns = value[path_key]
+        check(isinstance(patterns, list) and patterns and all(isinstance(p, str) and p and not p.startswith("/") and ".." not in p.split("/") for p in patterns), "迁移路径登记非法")
+    for rules_key in ("rules", "target_v1_rules"):
+        if rules_key == "target_v1_rules" and rules_key not in value:
+            continue
+        rules_list = value.get(rules_key)
+        check(isinstance(rules_list, list) and rules_list, "回归登记 schema/rules 非法")
+        for rule in rules_list:
+            check(isinstance(rule.get("paths"), list) and rule["paths"] and all(isinstance(p, str) and p and not p.startswith("/") and ".." not in p.split("/") for p in rule["paths"]), "回归路径登记非法")
+            for key in ("tests", "ordinary"):
+                check(isinstance(rule.get(key, {}), dict), "回归包登记非法")
+                for package, names in rule.get(key, {}).items():
+                    check(isinstance(package, str) and isinstance(names, list) and names and len(names) == len(set(names)), "必需回归名称登记非法")
+                    for name in names:
+                        verifier.valid_name(name)
     return value
 
 

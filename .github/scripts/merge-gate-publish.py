@@ -859,8 +859,8 @@ def merge_lock(root):
 
 
 def validate_command(command, number, reviewed_head):
-    expected = ["gh", "pr", "merge", str(integer(number)), "--repo", REPO, "--merge", "--match-head-commit", sha(reviewed_head)]
-    check(command == expected, "仅接受明确授权的指定 PR/head 普通 merge 命令，禁止 shell/admin/额外参数")
+    expected = ["gh", "pr", "merge", str(integer(number)), "--repo", REPO, "--squash", "--match-head-commit", sha(reviewed_head)]
+    check(command == expected, "仅接受明确授权的指定 PR/head squash merge 命令，禁止 shell/admin/额外参数")
 
 
 def verify_publisher(api, pr, validation):
@@ -937,7 +937,8 @@ def consume_operation(api, root, number, reviewed_head, validation, command, rev
           source_identity(current[0]) == validation["source"], "发送前精确合并身份已变化，未准备合并意图")
     lock = shared_lock_path(root)
     owner = gate.read_json(lock / "merge-gate-owner")
-    record = {"schema": 1, "result": "unknown", "submitted": False, "identity": identity, "source": validation["source"],
+    record = {"schema": 1, "result": "unknown", "submitted": False, "merge_method": "squash",
+              "identity": identity, "source": validation["source"],
               "reviewer": approval["reviewer"], "command_returncode": None, "command_stdout": None, "command_stderr": None,
               "lock": {"path": str(lock), **{key: owner[key] for key in ("token", "inode", "lease_inode") if key in owner}}}
     durable_json(outcome, record, exclusive=True)
@@ -988,7 +989,8 @@ def remote_outcome(api, record):
     if after["state"] != "closed" or after.get("merged") is not True:
         return {"result": "unknown"}
     merged = api.get("git/commits/" + sha(after["merge_commit_sha"]))
-    check([p["sha"] for p in merged["parents"]] == [sha(identity["base"]), identity["head"]] and merged["tree"]["sha"] == sha(identity["tree"]), "实际合并 parents/tree 不符；保留锁等待事故处理")
+    expected_parents = [sha(identity["base"])] if record.get("merge_method") == "squash" else [sha(identity["base"]), identity["head"]]
+    check([p["sha"] for p in merged["parents"]] == expected_parents and merged["tree"]["sha"] == sha(identity["tree"]), "实际合并 parents/tree 不符；保留锁等待事故处理")
     master = sha(api.get("git/ref/heads/master")["object"]["sha"])
     check(ancestor(api, merged["sha"], master), "无法确认合入后的主干关系")
     return {"result": "merged", "merged_sha": merged["sha"], "master_sha": master}
