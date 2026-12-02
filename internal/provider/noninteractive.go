@@ -70,6 +70,7 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (
 	if err != nil {
 		return adapterResult{}, err
 	}
+	signalledBeforeReceipt := signalled
 	var receipt nonInteractiveReceipt
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -89,7 +90,7 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (
 	case "failed":
 		out.state, out.exitCode, out.reason = domain.RunFailed, 1, "提供方报告执行失败"
 	case "cancelled":
-		if !signalled {
+		if !signalledBeforeReceipt {
 			return adapterResult{}, protocolError
 		}
 		out.state, out.exitCode = domain.RunAborted, 2

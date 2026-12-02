@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,23 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 		t.Fatal(err)
 	}
 	return p
+}
+
+func startNonInteractiveFixture(t *testing.T, ctx context.Context, mode string) (*wire, string) {
+	t.Helper()
+	dir := t.TempDir()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(program, "-test.run=^TestGenericAdapterFixtureProcess$")
+	cmd.Dir = dir
+	cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "GORACE=atexit_sleep_ms=0", "AW_ADAPTER_FIXTURE=non-interactive/" + mode}
+	w, err := startWire(ctx, cmd, func(domain.ProviderEvent) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, dir
 }
 
 func awaitFixture(ctx context.Context, dir, name string) bool {
@@ -208,8 +226,13 @@ func acpFixture(mode string) int {
 	}
 	stop := "end_turn"
 	switch mode {
-	case "duplicate-stop-reason":
-		reply(id, json.RawMessage(`{"stopReason":"refusal","stopReason":"end_turn"}`))
+	case "duplicate-stop-reason", "duplicate-result":
+		result := `"result":{"stopReason":"refusal","stopReason":"end_turn"}`
+		if mode == "duplicate-result" {
+			result = `"result":{"stopReason":"refusal"},"result":{"stopReason":"end_turn"}`
+		}
+		_, err := io.WriteString(os.Stdout, `{"jsonrpc":"2.0","id":`+string(id)+`,`+result+"}\n")
+		fixtureCheck(err == nil)
 		fixtureCheck(in.Decode(new(any)) == io.EOF)
 		fixtureMark("prompt-result-written")
 		return 0
@@ -264,6 +287,7 @@ func acpFixture(mode string) int {
 
 func nonInteractiveFixture(mode string) int {
 	const success = `{"version":1,"status":"succeeded","text":"reply"}` + "\n"
+	const cancelled = `{"version":1,"status":"cancelled"}` + "\n"
 	in := json.NewDecoder(os.Stdin)
 	in.DisallowUnknownFields()
 	switch mode {
@@ -275,7 +299,7 @@ func nonInteractiveFixture(mode string) int {
 		input, err := io.ReadAll(os.Stdin)
 		fixtureCheck(err == nil && len(input) == 0)
 		<-stop
-		output, exit := `{"version":1,"status":"cancelled"}`+"\n", 2
+		output, exit := cancelled, 2
 		if mode == "success-before-input" {
 			output, exit = success, 0
 		}
@@ -339,12 +363,18 @@ func nonInteractiveFixture(mode string) int {
 		exit = 7
 	case "timeout":
 		time.Sleep(30 * time.Second)
+	case "cancel-after-receipt":
+		_, err := io.WriteString(os.Stdout, cancelled)
+		fixtureCheck(err == nil)
+		<-stop
+		fixtureMark("cancel-received")
+		return 2
 	case "cancelled", "cancel-lost":
 		<-stop
 		fixtureMark("cancel-received")
 		fixtureAwaitRelease()
 		if mode == "cancelled" {
-			output, exit = `{"version":1,"status":"cancelled"}`+"\n", 2
+			output, exit = cancelled, 2
 		}
 	}
 	_, _ = io.WriteString(os.Stderr, "ignored synthetic diagnostic\n")

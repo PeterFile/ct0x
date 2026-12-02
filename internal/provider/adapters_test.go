@@ -2,9 +2,10 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,33 @@ import (
 
 	"agentworkspace/internal/domain"
 )
+
+func TestACPFrameEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		wantErr   error
+	}{
+		{"result", `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`, nil},
+		{"error", `{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"fixture"}}`, nil},
+		{"request", `{"jsonrpc":"2.0","id":"permission-1","method":"session/request_permission","params":{}}`, nil},
+		{"notification", `{"jsonrpc":"2.0","method":"session/update","params":{}}`, nil},
+		{"duplicate-result", `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"refusal"},"result":{"stopReason":"end_turn"}}`, domain.Unavailable},
+		{"duplicate-id-alias", `{"jsonrpc":"2.0","id":2,"I\u0044":3,"result":{"stopReason":"end_turn"}}`, domain.Unavailable},
+		{"duplicate-error", `{"jsonrpc":"2.0","id":3,"error":null,"error":{"code":-32000,"message":"fixture"}}`, domain.Unavailable},
+		{"duplicate-jsonrpc", `{"jsonrpc":"1.0","jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`, domain.Unavailable},
+		{"duplicate-method", `{"jsonrpc":"2.0","method":"session/request_permission","Method":"session/update","params":{}}`, domain.Unavailable},
+		{"duplicate-params", `{"jsonrpc":"2.0","method":"session/update","params":null,"params":{}}`, domain.Unavailable},
+		{"result-and-error", `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"},"error":{"code":-32000,"message":"fixture"}}`, domain.Unavailable},
+		{"result-and-null-error", `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"},"error":null}`, domain.Unavailable},
+		{"method-and-result", `{"jsonrpc":"2.0","id":3,"method":"session/update","result":{}}`, domain.Unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := decodeACPFrame(json.RawMessage(tc.raw)); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("decodeACPFrame error=%v, want %v", err, tc.wantErr)
+			}
+		})
+	}
+}
 
 func TestGenericAdapterReceipts(t *testing.T) {
 	for _, tc := range []struct {
@@ -32,6 +60,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"acp", "max_turn_requests", domain.RunTruncated, "hello world", true, false},
 		{"acp", "refusal", domain.RunFailed, "hello world", true, false},
 		{"acp", "duplicate-stop-reason", domain.RunUnknown, "", true, true},
+		{"acp", "duplicate-result", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-update", domain.RunSucceeded, "hello world after stop", true, false},
 		{"acp", "trailing-conflict", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-error", domain.RunUnknown, "", true, true},
@@ -80,7 +109,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 				}
 				return nil
 			})
-			if tc.mode == "duplicate-stop-reason" {
+			if tc.mode == "duplicate-stop-reason" || tc.mode == "duplicate-result" {
 				if _, err := os.Stat(filepath.Join(req.CWD, "prompt-result-written")); err != nil {
 					t.Fatal("fixture did not write its prompt result and receive EOF")
 				}
@@ -243,20 +272,9 @@ func TestNonInteractiveInputDelivery(t *testing.T) {
 		{"empty-prompt", false, domain.RunSucceeded, "reply", true, 0, nil},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
-			dir := t.TempDir()
-			program, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
-			cmd := exec.Command(program, "-test.run=^TestGenericAdapterFixtureProcess$")
-			cmd.Dir = dir
-			cmd.Env = []string{"HOME=" + dir, "TMPDIR=" + dir, "GORACE=atexit_sleep_ms=0", "AW_ADAPTER_FIXTURE=non-interactive/" + tc.mode}
-			w, err := startWire(ctx, cmd, func(domain.ProviderEvent) error { return nil })
-			if err != nil {
-				t.Fatal(err)
-			}
+			w, dir := startNonInteractiveFixture(t, ctx, tc.mode)
 			defer func() {
 				if exit, absent, _ := w.finish(nil); exit != tc.exit || !absent {
 					t.Errorf("fixture exit=%d absent=%t, want exit=%d with process absent", exit, absent, tc.exit)
@@ -278,6 +296,51 @@ func TestNonInteractiveInputDelivery(t *testing.T) {
 					got.state, got.text, got.accepted, err, tc.state, tc.text, tc.accepted, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestNonInteractiveCancellationAfterReceipt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	w, dir := startNonInteractiveFixture(t, ctx, "cancel-after-receipt")
+	defer func() {
+		if exit, absent, _ := w.finish(nil); exit != 2 || !absent {
+			t.Errorf("fixture exit=%d absent=%t, want exit=2 with process absent", exit, absent)
+		}
+	}()
+
+	terminal := make(chan json.RawMessage)
+	stop := make(chan struct{})
+	relayDone := make(chan error, 1)
+	go func() {
+		defer close(terminal)
+		raw, err := w.next(nil)
+		if err != nil {
+			relayDone <- err
+			return
+		}
+		select {
+		case terminal <- raw:
+			close(stop)
+		case <-ctx.Done():
+			relayDone <- ctx.Err()
+			return
+		}
+		_, err = w.next(nil)
+		relayDone <- err
+	}()
+
+	req := domain.RunRequest{Prompt: "fixture input", SystemPrompt: "trusted system instructions"}
+	adapter := &wire{ctx: ctx, input: w.input, incoming: terminal, identity: w.identity}
+	got, err := runNonInteractive(adapter, req, stop)
+	if eof := <-relayDone; !errors.Is(eof, io.EOF) {
+		t.Fatalf("fixture did not close stdout after the late cancel request: %v", eof)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cancel-received")); err != nil {
+		t.Fatalf("fixture did not receive SIGTERM: %v", err)
+	}
+	if got.state != "" || got.accepted || !errors.Is(err, domain.Unavailable) {
+		t.Fatalf("late cancellation returned state=%q accepted=%t err=%v, want inconclusive receipt", got.state, got.accepted, err)
 	}
 }
 
