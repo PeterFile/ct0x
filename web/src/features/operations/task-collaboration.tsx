@@ -29,17 +29,22 @@ export function TaskCollaboration({ context, write, path, task }: {
   const owner = task.assignment?.member_id ?? task.assignee_member_id;
   const eligible = context.members.filter(member => member.status === "active" &&
     member.id !== owner && (!member.task_id || member.task_id === task.id));
-  const delegateOptions = memberOptions(eligible.filter(member => !member.thread_id || member.thread_id === task.thread_id));
   const currentSubmission = task.status === "submitted" ? task.current_submission_id : undefined;
-  const needsSubmittedThread = loaded && currentSubmission && eligible.some(member => member.thread_id);
-  const attempts = useCatalog<Attempt>(needsSubmittedThread ? path + "/attempts" : "", context.revision, context.request);
-  const submittedAttempt = attempts.data?.find(attempt => attempt.id === task.active_attempt_id);
-  const submittedTurn = useRead<Pick<AgentRun, "thread_id">>(context,
-    submittedAttempt?.turn_id ? "/api/v1/me/agent-runs/" + id(submittedAttempt.turn_id) : undefined);
-  const submittedThread = submittedAttempt?.turn_id ? submittedTurn.data?.thread_id : submittedAttempt && task.thread_id;
-  const verifierOptions = memberOptions(eligible.filter(member => !member.thread_id || member.thread_id === submittedThread));
-  const verificationScopeError = attempts.error || submittedTurn.error;
   const canHandBack = !!task.assignment && !!task.mandate && !!task.active_attempt_id && (task.status === "open" || !!currentSubmission);
+  const canDelegate = task.status === "open" && canHandBack;
+  const delegateMembers = canDelegate ? eligible.filter(member => !member.tools?.length || member.tools.includes("handback_work")) : [];
+  const needsAttemptThread = loaded && (currentSubmission ? eligible : delegateMembers).some(member => member.thread_id);
+  const attempts = useCatalog<Attempt>(needsAttemptThread ? path + "/attempts" : "", context.revision, context.request);
+  const currentAttempt = attempts.data?.find(attempt => attempt.id === task.active_attempt_id);
+  const turnID = currentAttempt?.turn_id;
+  const currentTurn = useRead<Pick<AgentRun, "thread_id">>(context, turnID ? "/api/v1/me/agent-runs/" + id(turnID) : undefined);
+  const executionThread = currentTurn.data?.thread_id;
+  const submittedThread = currentAttempt && !turnID ? task.thread_id : executionThread;
+  const delegateOptions = memberOptions(delegateMembers.filter(member => !member.thread_id || member.thread_id === executionThread));
+  const verifierOptions = memberOptions(eligible.filter(member => !member.thread_id || member.thread_id === submittedThread));
+  const scopeError = attempts.error || currentTurn.error;
+  const scopeLoading = needsAttemptThread && (!attempts.data || (!!turnID && !currentTurn.data));
+  const scopeStatus = scopeError ? <p role="alert">{scopeError}</p> : scopeLoading ? <p role="status">正在读取当前执行话题…</p> : null;
   const checks = verifications.data?.items.filter(item => item.request_id) ?? [];
   const memberName = (id?: string) => id === "user" ? "本地用户" : context.members.find(member => member.id === id)?.name ?? id;
 
@@ -62,7 +67,8 @@ export function TaskCollaboration({ context, write, path, task }: {
           </article>) : <p>没有委派记录。</p>}
           {delegations.controls}
         </Data>
-        {task.status === "open" && canHandBack && delegateOptions.length > 0 && <Form onSubmit={data => {
+        {canDelegate && scopeStatus}
+        {delegateOptions.length > 0 && <Form onSubmit={data => {
           const body: DelegationInput = { delegate_member_id: value(data, "member"), question: value(data, "question"), artifacts: reportedArtifacts(data) };
           return write.send(path + "/delegations", "POST", body, "委派已登记。");
         }}>
@@ -111,7 +117,7 @@ export function TaskCollaboration({ context, write, path, task }: {
           </article>) : <p>没有成员独立验证记录。</p>}
           {verifications.controls}
         </Data>
-        {currentSubmission && verificationScopeError && <p role="alert">{verificationScopeError}</p>}
+        {currentSubmission && scopeStatus}
         {currentSubmission && verifierOptions.length > 0 && <Form key={currentSubmission} onSubmit={data => {
           const body: VerificationRequestInput = { verifier_member_id: value(data, "verifier"), submission_id: currentSubmission };
           return write.send(path + "/verification-requests", "POST", body, "独立验证已排队。");

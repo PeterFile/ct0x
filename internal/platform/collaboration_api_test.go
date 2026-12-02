@@ -272,6 +272,136 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 	close(owner.release)
 }
 
+func TestLinkedDelegationRequiresOriginalAuthority(t *testing.T) {
+	f := collaborationSetup(t, false)
+	firstOwner := f.next(t)
+	close(firstOwner.release)
+	f.waitForSettled(t, firstOwner.identity.TurnID)
+	path, channel, api := f.path(), channelAPI(f.scope), f.server.Handler
+	detail := response[domain.TaskDetails](t, f.request("GET", path, "", "", ""), 200)
+	mandate := detail.Mandate
+	if mandate == nil || mandate.ThreadID != firstOwner.identity.ThreadID || mandate.OriginMessageID == "" || len(mandate.GrantIDs) != 0 {
+		t.Fatalf("expected a text mandate bound to the original topic and source: %+v", mandate)
+	}
+	var topic domain.MessageResult
+	sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "新话题：核查华北样本", Routing: domain.RoutePublic}, "linked-topic", 201, &topic)
+	linkedScope := topic.Message.Scope
+	if linkedScope.ThreadID == mandate.ThreadID {
+		t.Fatal("expected separate origin and execution topics")
+	}
+	sliceRequest(t, api, "POST", path+"/work-inputs", domain.WorkInput{ThreadID: linkedScope.ThreadID, Content: "在这条话题中校对样本"}, "linked-work", 201, nil)
+	owner := f.next(t)
+	defer close(owner.release)
+	if owner.identity.Scope != linkedScope || owner.identity.MemberID != f.owner.ID || owner.identity.AttemptID == firstOwner.identity.AttemptID {
+		t.Fatalf("expected a new owner attempt in the linked topic: %+v", owner.identity)
+	}
+	newMember := func(name string, thread domain.ID) domain.Member {
+		t.Helper()
+		var member domain.Member
+		sliceRequest(t, api, "POST", channel+"/members", domain.MemberInput{Name: name, ProviderID: "test", Lifecycle: domain.Temporary,
+			ThreadID: thread}, name, 201, &member)
+		return member
+	}
+	originMember := newMember("仅起源话题成员", mandate.ThreadID)
+	linkedMember := newMember("仅执行话题成员", linkedScope.ThreadID)
+	delegatePath := path + "/delegations"
+	setPreparation := func(allow bool, k string) {
+		t.Helper()
+		sliceRequest(t, api, "PUT", channel+"/policy?thread_id="+string(linkedScope.ThreadID), domain.PolicyInput{
+			Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: allow, DiscussionBudget: 4,
+		}, k, 200, nil)
+	}
+	input := domain.DelegationInput{DelegateMemberID: linkedMember.ID, Question: "请校对华北样本"}
+	setPreparation(false, "disable-linked-preparation")
+	sliceRequest(t, api, "POST", delegatePath, input, "blocked-by-execution-policy", 403, nil)
+	setPreparation(true, "enable-linked-preparation")
+	sliceRequest(t, api, "POST", delegatePath, domain.DelegationInput{DelegateMemberID: originMember.ID, Question: input.Question}, "origin-only", 404, nil)
+	var delegation domain.WorkDelegation
+	sliceRequest(t, api, "POST", delegatePath, input, "delegate-in-linked-topic", 201, &delegation)
+	child := f.next(t)
+	defer close(child.release)
+	if delegation.Scope != linkedScope || delegation.AuthorAttemptID != owner.identity.AttemptID || child.identity.Scope != linkedScope ||
+		child.identity.MemberID != linkedMember.ID || child.identity.TaskID != f.task.ID {
+		t.Fatalf("delegation did not use the current owner attempt and topic: %+v, %+v", delegation, child.identity)
+	}
+	moveAuthority := func(thread domain.ID, k string) {
+		t.Helper()
+		sliceRequest(t, api, "POST", channel+"/threads/corrections", domain.ThreadCorrectionInput{MessageID: mandate.OriginMessageID, ThreadID: thread}, k, 201, nil)
+	}
+	moveAuthority(linkedScope.ThreadID, "move-authorization-to-execution-topic")
+	events := consoleEvents(t, f.fixture, linkedScope)
+	_ = drainConsoleEvents(events)
+	const deniedQuestion = "纠偏后重新委派样本"
+	body := fmt.Sprintf(`{"delegate_member_id":%q,"question":%q}`, f.child.ID, deniedQuestion)
+	denied := f.request("POST", delegatePath, body, "after-authority-correction", "")
+	if denied.Code != 412 || !strings.Contains(denied.Body.String(), `"code":"precondition_failed"`) {
+		t.Errorf("REST delegation after authority correction = %d %s, want 412 precondition_failed", denied.Code, denied.Body.String())
+	}
+	args := fmt.Sprintf(`{"idempotency_key":"report-linked-delegation","task_id":%q,"delegation_id":%q,"report":"已校对华北样本"}`, f.task.ID, delegation.ID)
+	deniedReport := f.tool(child, domain.MemberMCPPath, "handback_work", args)
+	if deniedReport.Code != 200 || !strings.Contains(deniedReport.Body.String(), `"isError":true`) || !strings.Contains(deniedReport.Body.String(), "precondition_failed") {
+		t.Errorf("MCP handback after authority correction = %d %s, want precondition_failed", deniedReport.Code, deniedReport.Body.String())
+	}
+	delegations := response[domain.Page[domain.WorkDelegation]](t, f.request("GET", delegatePath, "", "", ""), 200)
+	reports := response[domain.Page[domain.WorkReport]](t, f.request("GET", path+"/reports", "", "", ""), 200)
+	history := response[domain.Page[domain.Message]](t, f.request("GET", channel+"/messages?thread_id="+string(linkedScope.ThreadID), "", "", ""), 200)
+	if len(delegations.Items) != 1 || delegations.Items[0].ID != delegation.ID || len(reports.Items) != 0 ||
+		slices.ContainsFunc(history.Items, func(m domain.Message) bool { return m.Content == deniedQuestion }) {
+		t.Errorf("rejected collaboration persisted a delegation, report, or notice: delegations=%d, reports=%d", len(delegations.Items), len(reports.Items))
+	}
+	if slices.ContainsFunc(drainConsoleEvents(events), func(event domain.Event) bool { return event.Type == domain.EventDelivery }) {
+		t.Error("rejected collaboration published a delivery")
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		queued, err := r.WakeupQueue(20, domain.Wakeup{})
+		if slices.ContainsFunc(queued, func(w domain.Wakeup) bool { return w.Scope == linkedScope && w.MemberID == f.child.ID }) {
+			t.Error("rejected delegation queued a wakeup")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if t.Failed() {
+		return
+	}
+	moveAuthority(mandate.ThreadID, "restore-authorization-to-origin")
+	report := toolResponse[domain.WorkReport](t, f.tool(child, domain.MemberMCPPath, "handback_work", args))
+	if report.DelegationID != delegation.ID || report.Scope != linkedScope {
+		t.Fatalf("restored authority did not permit the original delegated claim: %+v", report)
+	}
+}
+
+func TestLinkedAttemptRequiresOriginalPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		replaceOrigin bool
+		status        int
+	}{
+		{"shared current policy", false, 201},
+		{"origin policy replaced", true, 412},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.member(t, "文档负责人", domain.Permanent)
+			api, channel := sliceRoutes(t, f), channelAPI(f.scope)
+			policy := domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true, AllowPreparation: true, AllowAutoText: true}
+			sliceRequest(t, api, "PUT", channel+"/policy", policy, "allow-text", 200, nil)
+			var request, linked domain.MessageResult
+			sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "请写调查记录。"}, "text-work", 201, &request)
+			if request.Task == nil {
+				t.Fatal("expected the channel policy to authorize the text task")
+			}
+			path := channel + "/tasks/" + string(request.Task.ID)
+			sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "话题：核对调查记录", Routing: domain.RoutePublic}, "linked-topic", 201, &linked)
+			sliceRequest(t, api, "POST", path+"/work-inputs", domain.WorkInput{ThreadID: linked.Message.ThreadID, Content: "在这条话题核对调查记录"}, "linked-work", 201, nil)
+			if tc.replaceOrigin {
+				sliceRequest(t, api, "PUT", channel+"/policy?thread_id="+string(request.Message.ThreadID), policy, "replace-origin-policy", 200, nil)
+			}
+			sliceRequest(t, api, "POST", path+"/attempts", domain.AttemptInput{ThreadID: linked.Message.ThreadID}, "start-linked-attempt", tc.status, nil)
+		})
+	}
+}
+
 func TestDelegationRequiresHandbackPermission(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)

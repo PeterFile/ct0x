@@ -284,18 +284,29 @@ func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails)
 }
 
 func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m domain.Mandate, workspaceWrite bool) error {
-	if !policyAuthorityCurrent(p, m, workspaceWrite) || (m.Scope != scope && len(m.GrantIDs) != 0) {
+	if !policyAuthorityCurrent(p, m, workspaceWrite) {
 		return domain.PreconditionFailed
 	}
 	if m.Scope != scope {
-		return nil
+		if m.ProjectID != scope.ProjectID || m.ChannelID != scope.ChannelID || workspaceWrite || len(m.GrantIDs) != 0 {
+			return domain.PreconditionFailed
+		}
+		if m.AuthorityKind == domain.PolicyAuthority {
+			originPolicy, err := policy(r, m.Scope)
+			if err != nil {
+				return err
+			}
+			if !policyAuthorityCurrent(originPolicy, m, false) {
+				return domain.PreconditionFailed
+			}
+		}
 	}
 	if workspaceWrite {
 		if err := checkThreadWorkspaceWrite(r, scope); err != nil {
 			return err
 		}
 	}
-	source, err := authoritySourceCurrent(r, scope, m.OriginMessageID)
+	source, err := authoritySourceCurrent(r, m.Scope, m.OriginMessageID)
 	if err != nil || m.AuthorityKind != domain.PolicyAuthority || source.SourceKind != domain.SourceUser {
 		return err
 	}

@@ -112,9 +112,6 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil {
 			return out, err
 		}
-		if err := checkVerificationOriginAuthority(tx, submittedScope, task); err != nil {
-			return out, err
-		}
 		member, err := tx.Member(submittedScope, in.VerifierMemberID)
 		if err != nil {
 			return out, err
@@ -184,14 +181,6 @@ func submissionVerificationScope(r domain.Reader, task domain.Task, sub domain.S
 	return turn.Scope, nil
 }
 
-func checkVerificationOriginAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails) error {
-	if task.Mandate.Scope == scope {
-		return nil
-	}
-	_, err := taskAuthority(r, task.Mandate.Scope, task)
-	return err
-}
-
 func checkVerifierEligibility(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission, member domain.Member) error {
 	if member.ID == sub.SubmittedBy || member.ID == task.Assignment.MemberID || !verifierMemberAllowed(member, task.ID) {
 		return domain.Forbidden
@@ -240,9 +229,6 @@ func verificationForWake(r domain.Reader, w domain.Wakeup, task domain.TaskDetai
 	}
 	if scope != w.Scope {
 		return work, domain.PreconditionFailed
-	}
-	if err := checkVerificationOriginAuthority(r, scope, task); err != nil {
-		return work, err
 	}
 	return work, checkVerifierEligibility(r, scope, task, work.submission, member)
 }

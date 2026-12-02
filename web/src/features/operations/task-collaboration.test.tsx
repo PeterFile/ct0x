@@ -67,6 +67,44 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   });
 });
 
+it("从负责人当前执行的话题选择委派成员", async () => {
+  const linkedTask = { ...task, thread_id: "origin", revision: 2, current_submission_id: "earlier-submission" };
+  const originMember = { ...member("origin-only", "仅起源话题成员"), thread_id: "origin" };
+  const executionMember = { ...member("execution-only", "仅执行话题成员"), thread_id: "execution" };
+  const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
+    if (options?.method === "POST") return { id: "receipt" };
+    if (endpoint === tasks) return { items: [linkedTask] };
+    if (endpoint === path) return linkedTask;
+    if (endpoint === path + "/submissions") return { items: [{
+      ...provenance, id: "earlier-submission", attempt_id: "earlier-attempt", submitted_by: "owner", summary: "起源话题中的旧提交",
+    }] };
+    if (endpoint === path + "/attempts?limit=100") return { items: [
+      { id: "earlier-attempt", turn_id: "earlier-turn" }, { id: "owner-attempt", turn_id: "owner-turn" },
+    ] };
+    if (endpoint === "/api/v1/me/agent-runs/earlier-turn") return { thread_id: "origin" };
+    if (endpoint === "/api/v1/me/agent-runs/owner-turn") return { thread_id: "execution" };
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[...members, originMember, executionMember]}
+    request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
+  const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(taskDetails.getByText("任务内协作"));
+  const delegation = within(await taskDetails.findByRole("region", { name: "任务委派" }));
+  const selector = await delegation.findByLabelText("协作成员");
+  const options = within(selector);
+  const executionOption = await options.findByRole<HTMLOptionElement>("option", { name: executionMember.name });
+  expect(options.getByRole("option", { name: "周协作者" })).toBeInTheDocument();
+  expect(options.queryByRole("option", { name: originMember.name })).not.toBeInTheDocument();
+  fireEvent.change(selector, { target: { value: executionOption.value } });
+  fireEvent.change(delegation.getByLabelText("委派问题"), { target: { value: "核查华北样本" } });
+  fireEvent.click(delegation.getByRole("button", { name: "委派工作" }));
+  expect(await screen.findByText("委派已登记。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path + "/delegations", {
+    method: "POST", body: expect.objectContaining({ delegate_member_id: executionMember.id, question: "核查华北样本" }),
+  });
+});
+
 it("本地用户提交后可以为当前版本安排另一成员验证", async () => {
   const submitted = { ...task, thread_id: "origin", status: "submitted", current_submission_id: "submission", verification_required: true };
   const originMember = { ...member("origin-only", "起源话题成员"), lifecycle: "temporary", thread_id: "origin" } as const;
