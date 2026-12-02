@@ -178,52 +178,68 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err != nil {
 			return err
 		}
+		verifying := strings.HasPrefix(w.Reason, verifierPrefix)
+		if !verifying && (member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != w.TaskID)) {
+			return suppressWake(tx, w)
+		}
 		var task domain.TaskDetails
+		var attempt domain.Attempt
 		if w.TaskID != "" {
 			task, err = tx.Task(w.Scope, w.TaskID)
 			if err != nil {
 				return err
 			}
-			if task.Status != domain.TaskOpen || task.Assignment == nil || task.Mandate == nil ||
+			if (!verifying && task.Status != domain.TaskOpen) || task.Assignment == nil || task.Mandate == nil ||
 				task.Assignment.ID != w.AssignmentID || task.Assignment.MandateID != task.Mandate.ID {
 				return suppressWake(tx, w)
 			}
-			if task.Assignment.MemberID != member.ID {
-				if err := delegatedWake(tx, w, task); err != nil {
+			p, err := taskAuthority(tx, w.Scope, task)
+			if errors.Is(err, domain.PreconditionFailed) {
+				return suppressWake(tx, w)
+			} else if err != nil {
+				return err
+			}
+			switch {
+			case verifying:
+				if _, err := verificationForWake(tx, w, task, p, member); err != nil {
+					if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) {
+						return suppressWake(tx, w)
+					}
+					return err
+				}
+			case task.Assignment.MemberID != member.ID:
+				if _, err := delegatedWake(tx, w, task, p); err != nil {
 					return suppressWake(tx, w)
 				}
-			} else {
+			default:
 				for _, t := range active {
 					existing, err := tx.Wakeup(t.WakeupID)
 					if err != nil {
 						return err
 					}
-					if existing.TaskID == w.TaskID && !strings.HasPrefix(existing.Reason, "delegation:") {
+					if existing.TaskID == w.TaskID && !strings.HasPrefix(existing.Reason, delegationPrefix) && !strings.HasPrefix(existing.Reason, verifierPrefix) {
 						return domain.Conflict
 					}
 				}
 			}
 			if w.AttemptID != "" {
-				queued, err := tx.Attempt(w.ProjectID, w.AttemptID)
+				attempt, err = tx.Attempt(w.ProjectID, w.AttemptID)
 				if err != nil {
 					return err
 				}
-				if queued.State != domain.RunStarting || queued.TaskRevision != task.Revision || queued.AssignmentID != task.Assignment.ID {
+				if attempt.State != domain.RunStarting || attempt.TaskRevision != task.Revision || attempt.AssignmentID != task.Assignment.ID {
 					return suppressWake(tx, w)
 				}
 			}
-			if err := taskAuthority(tx, w.Scope, task); errors.Is(err, domain.PreconditionFailed) {
-				return suppressWake(tx, w)
-			} else if err != nil {
-				return err
-			}
-			if _, err := readyDependencies(tx, events, w.Scope, task, member.ID); err != nil {
-				if errors.Is(err, domain.Forbidden) {
-					return domain.Conflict
+			if !verifying {
+				if err := readyDependencies(tx, events, w.Scope, task, task.Assignment.MemberID); err != nil {
+					if errors.Is(err, domain.Forbidden) {
+						return domain.Conflict
+					}
+					return err
 				}
-				return err
 			}
-			if task.ActiveAttemptID != "" && task.ActiveAttemptID != w.AttemptID && task.Assignment.MemberID == member.ID {
+			if !verifying && task.ActiveAttemptID != "" && task.ActiveAttemptID != w.AttemptID && task.Assignment.MemberID == member.ID {
 				attempt, err := tx.Attempt(w.ProjectID, task.ActiveAttemptID)
 				if err != nil {
 					return err
@@ -235,9 +251,6 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return domain.Conflict
 				}
 			}
-		}
-		if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != w.TaskID) {
-			return suppressWake(tx, w)
 		}
 		if !readyProvider(s.providerStatus(member.ProviderID)) {
 			return domain.Conflict
@@ -304,29 +317,23 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err := tx.InsertTurn(turn); err != nil {
 			return err
 		}
-		var attempt domain.Attempt
-		if w.TaskID != "" && task.Assignment.MemberID == member.ID {
-			if w.AttemptID != "" {
-				attempt, err = tx.Attempt(w.ProjectID, w.AttemptID)
-				if err != nil {
-					return err
-				}
-				if attempt.State != domain.RunStarting || attempt.TaskRevision != task.Revision {
-					return domain.PreconditionFailed
-				}
-			} else {
+		if w.TaskID != "" && (verifying || task.Assignment.MemberID == member.ID) {
+			if attempt.ID == "" {
 				attempt = domain.Attempt{ID: newID(), ProjectID: w.ProjectID, ChannelID: w.ChannelID, TaskID: w.TaskID,
 					TaskRevision: task.Revision, AssignmentID: w.AssignmentID, ActorID: w.MemberID, State: domain.RunStarting, CreatedAt: at, UpdatedAt: at}
 			}
-			attempt.TurnID, task.ActiveAttemptID, w.AttemptID = turn.ID, attempt.ID, attempt.ID
+			attempt.TurnID, w.AttemptID = turn.ID, attempt.ID
 			if err := tx.SaveAttempt(attempt); err != nil {
 				return err
 			}
-			if err := tx.SaveTask(task.Task); err != nil {
-				return err
+			if !verifying {
+				task.ActiveAttemptID = attempt.ID
+				if err := tx.SaveTask(task.Task); err != nil {
+					return err
+				}
 			}
 		}
-		if task.WorkspaceWrite && !w.UseWorktree {
+		if len(grants) > 0 && task.WorkspaceWrite && !w.UseWorktree {
 			var writes []domain.WorkspaceGrant
 			for _, g := range grants {
 				if g.GrantInput.Scope == domain.ReadWrite {
@@ -626,7 +633,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 				emit(events, domain.EventDelivery, t.Scope, t.DeliveryID)
 			}
-			if receipt.Text != "" && receipt.State == domain.RunSucceeded {
+			if receipt.Text != "" && receipt.State == domain.RunSucceeded &&
+				!strings.HasPrefix(job.wakeup.Reason, verifierPrefix) && !strings.HasPrefix(job.wakeup.Reason, delegationPrefix) {
 				current := true
 				if job.attempt.ID != "" {
 					task, err := tx.Task(t.Scope, job.attempt.TaskID)
@@ -698,20 +706,4 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		return s.observeProviderRun(tx, events, job, receipt, plan.request.NativeSessionID)
 	})
 	return err
-}
-
-func delegatedWake(tx domain.Reader, w domain.Wakeup, t domain.TaskDetails) error {
-	const prefix = "delegation:"
-	if len(w.Reason) <= len(prefix) || w.Reason[:len(prefix)] != prefix {
-		return domain.Forbidden
-	}
-	delegation, err := tx.Delegation(w.Scope, domain.ID(w.Reason[len(prefix):]))
-	if err != nil {
-		return err
-	}
-	if delegation.TaskID != t.ID || delegation.TaskRevision != t.Revision || delegation.MandateID != t.Mandate.ID ||
-		delegation.AssignmentID != t.Assignment.ID || delegation.DelegateMemberID != w.MemberID {
-		return domain.Forbidden
-	}
-	return nil
 }

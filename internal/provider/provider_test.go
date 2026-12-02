@@ -138,10 +138,6 @@ func TestProviderFixture(t *testing.T) {
 				event("mcpServer/startupStatus/updated", map[string]any{"name": "aw_member", "status": "ready"})
 			}
 		case "mcpServerStatus/list":
-			tools := map[string]any{}
-			for i := range 16 {
-				tools[fmt.Sprint(i)] = map[string]any{}
-			}
 			cfg, err := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml"))
 			if err != nil || os.Getenv("AW_MEMBER_MCP_TOKEN") != "" || !strings.Contains(string(cfg), "[mcp_servers.aw_member]") {
 				os.Exit(13)
@@ -156,6 +152,14 @@ func TestProviderFixture(t *testing.T) {
 			}
 			if strings.HasPrefix(mode, "warm") && !fixtureMCP(endpoint, authorization, "initialize") {
 				os.Exit(20)
+			}
+			tools := map[string]any{}
+			if strings.HasSuffix(endpoint, domain.VerifierMCPPath) {
+				tools["read_artifact"], tools["record_verification"] = map[string]any{}, map[string]any{}
+			} else {
+				for i := range 16 {
+					tools[fmt.Sprint(i)] = map[string]any{}
+				}
 			}
 			result(map[string]any{"data": []any{map[string]any{"name": "aw_member", "runtimeStatus": "connected", "tools": tools}}})
 		case "turn/start":
@@ -355,6 +359,21 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 			r, err := p.Compact(ctx, req)
 			if err != nil || r.State != domain.CompactionCompleted || r.NativeSessionID != req.NativeSessionID {
 				t.Fatalf("compaction %#v: %v", r, err)
+			}
+		})
+	}
+}
+
+func TestVerifierMCPProviderProtocol(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())
+	for _, id := range []string{"pi", "codex"} {
+		t.Run(id, func(t *testing.T) {
+			r, err := p.Run(context.Background(), domain.RunRequest{ProviderID: id, SessionID: "verifier", CWD: t.TempDir(),
+				Prompt: "only new input", MCPURL: "http://127.0.0.1:7310" + domain.VerifierMCPPath, MCPToken: "verifier-token"}, nil)
+			if err != nil || r.State != domain.RunSucceeded {
+				t.Fatalf("verifier receipt = %+v, %v", r, err)
 			}
 		})
 	}

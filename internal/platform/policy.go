@@ -210,31 +210,31 @@ func (s *Service) PreviewPolicy(ctx context.Context, scope domain.Scope, in doma
 	})
 }
 
-func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails) error {
+func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (domain.Policy, error) {
 	m := task.Mandate
 	p, err := policy(r, scope)
 	if err != nil {
-		return err
+		return p, err
 	}
 	if !policyAuthorityCurrent(p, task) || (m.Scope != scope && len(m.GrantIDs) != 0) {
-		return domain.PreconditionFailed
+		return p, domain.PreconditionFailed
 	}
 	if m.ParentMandateID != "" {
 		origin, err := r.SplitParentOrigin(scope, m.ParentMandateID)
 		if errors.Is(err, domain.NotFound) {
-			return domain.PreconditionFailed
+			return p, domain.PreconditionFailed
 		}
 		if err != nil {
-			return err
+			return p, err
 		}
 		if err := authoritySourceCurrent(r, scope, origin); err != nil {
-			return err
+			return p, err
 		}
 	}
 	if m.Scope == scope {
-		return authoritySourceCurrent(r, scope, m.OriginMessageID)
+		return p, authoritySourceCurrent(r, scope, m.OriginMessageID)
 	}
-	return nil
+	return p, nil
 }
 
 func authoritySourceCurrent(r domain.Reader, scope domain.Scope, id domain.ID) error {

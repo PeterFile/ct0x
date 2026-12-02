@@ -58,7 +58,7 @@ func recordMemberExperience(tx domain.Transaction, events *[]domain.Event, a acc
 		if err != nil {
 			return out, err
 		}
-		if version.AuthorID != a.member.ID && !taskArtifact(a.task, version, *in.Artifact) {
+		if version.AuthorID != a.member.ID && !taskArtifact(a.task, version) {
 			refs, err := tx.ArtifactReadReferences(scope, a.member.ID, []domain.ArtifactRef{*in.Artifact})
 			if err != nil {
 				return out, err

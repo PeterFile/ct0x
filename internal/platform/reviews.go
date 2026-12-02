@@ -70,7 +70,8 @@ func (s *Service) Verify(ctx context.Context, scope domain.Scope, id domain.ID, 
 		if sub.TaskID != id {
 			return domain.Verification{}, domain.NotFound
 		}
-		out := domain.Verification{ID: newID(), VerificationInput: in, TaskID: id, VerifierID: domain.LocalUser, CreatedAt: now()}
+		out := domain.Verification{ID: newID(), VerificationInput: in, TaskID: id, TaskRevision: sub.TaskRevision,
+			Artifacts: sub.Artifacts, VerifierID: domain.LocalUser, CreatedAt: now()}
 		task, err := tx.Task(scope, id)
 		if err != nil {
 			return domain.Verification{}, err
@@ -95,15 +96,31 @@ func checkIndependentVerification(sub domain.Submission, check domain.Verificati
 	return nil
 }
 
-func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Submission, independent bool) (bool, error) {
+func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Submission, task domain.TaskDetails) (bool, error) {
+	policyScope := scope
+	policyScope.ThreadID = task.ThreadID
+	var currentPolicy *domain.Policy
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := tx.Verifications(scope, sub.TaskID, q)
 		if err != nil {
 			return false, err
 		}
 		for _, check := range page.Items {
-			if check.SubmissionID == sub.ID && check.Outcome == domain.VerificationPassed &&
-				(!independent || checkIndependentVerification(sub, check) == nil) {
+			if check.SubmissionID != sub.ID || check.Outcome != domain.VerificationPassed ||
+				(task.VerificationRequired && checkIndependentVerification(sub, check) != nil) {
+				continue
+			}
+			if check.RequestID == "" {
+				return true, nil
+			}
+			if currentPolicy == nil {
+				p, err := policy(tx, policyScope)
+				if err != nil {
+					return false, err
+				}
+				currentPolicy = &p
+			}
+			if check.PolicyID == currentPolicy.ID {
 				return true, nil
 			}
 		}
@@ -159,7 +176,7 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		return out, err
 	}
 	if in.Outcome == domain.ReviewAccepted && t.VerificationRequired {
-		passed, err := hasPassingVerification(tx, scope, sub, true)
+		passed, err := hasPassingVerification(tx, scope, sub, t)
 		if err != nil {
 			return out, err
 		}

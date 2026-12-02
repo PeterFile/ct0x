@@ -368,7 +368,11 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	t.thread = c.thread
 	r.NativeSessionID = c.thread
 	if req.MCPURL != "" {
-		if err := c.ready(t.captureBaseline, warm); err != nil {
+		toolCount := 16
+		if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
+			toolCount = domain.VerifierToolCount
+		}
+		if err := c.ready(t.captureBaseline, warm, toolCount); err != nil {
 			return err
 		}
 	}
@@ -464,7 +468,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	return nil
 }
 
-func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool) error {
+func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool, toolCount int) error {
 	starting, ready := false, false
 	observe := func(frame codexFrame) error {
 		if frame.Method == "mcpServer/startupStatus/updated" {
@@ -496,7 +500,7 @@ func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool) error 
 		}
 	}
 	if err != nil || json.Unmarshal(data, &result) != nil || len(result.Data) != 1 || result.Data[0].Name != "aw_member" ||
-		result.Data[0].RuntimeStatus != "connected" || len(result.Data[0].Tools) != 16 || (warm && !ready) {
+		result.Data[0].RuntimeStatus != "connected" || len(result.Data[0].Tools) != toolCount || (warm && !ready) {
 		return protocolError
 	}
 	catalog, err := json.Marshal(result.Data[0].Tools)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"mime"
@@ -37,6 +38,15 @@ type rpcResult struct {
 }
 
 func memberMCP(s domain.Service) http.HandlerFunc {
+	return toolMCP(domain.MemberMCPName, memberTools[:], s.AuthenticateMember, s.CallMemberTool)
+}
+
+func verifierMCP(s domain.Service) http.HandlerFunc {
+	return toolMCP(domain.VerifierMCPName, verifierTools[:], s.AuthenticateVerifier, s.CallVerifierTool)
+}
+
+func toolMCP(name string, tools []toolDefinition, authenticate func(context.Context, string) (domain.ExecutionIdentity, error),
+	callTool func(context.Context, domain.ExecutionIdentity, domain.MemberCall) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, err := readRequest(r, ""); err != nil {
 			writeProblem(w, err)
@@ -44,18 +54,18 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 		}
 		auth := r.Header.Values("Authorization")
 		if len(auth) != 1 {
-			mcpUnauthorized(w)
+			mcpUnauthorized(w, name)
 			return
 		}
 		scheme, token, ok := strings.Cut(auth[0], " ")
 		if !ok || !strings.EqualFold(scheme, "bearer") || !validKey(token) {
-			mcpUnauthorized(w)
+			mcpUnauthorized(w, name)
 			return
 		}
-		identity, err := s.AuthenticateMember(r.Context(), token)
+		identity, err := authenticate(r.Context(), token)
 		if err != nil {
 			if errors.Is(err, domain.Unauthorized) {
-				mcpUnauthorized(w)
+				mcpUnauthorized(w, name)
 				return
 			}
 			writeProblem(w, err)
@@ -110,7 +120,7 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 			writeRPCResult(w, call.ID, map[string]any{
 				"protocolVersion": domain.MemberMCPVersion,
 				"capabilities":    map[string]any{"tools": struct{}{}},
-				"serverInfo":      map[string]string{"name": domain.MemberMCPName, "version": "1.0.0"},
+				"serverInfo":      map[string]string{"name": name, "version": "1.0.0"},
 			})
 		case "ping", "tools/list":
 			var params struct {
@@ -126,14 +136,14 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 			}
 			writeRPCResult(w, call.ID, struct {
 				Tools []toolDefinition `json:"tools"`
-			}{memberTools[:]})
+			}{tools})
 		case "tools/call":
 			var params toolParams
 			if !decodeObject(call.Params, &params, false) {
 				writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
 				return
 			}
-			for _, tool := range memberTools {
+			for _, tool := range tools {
 				if tool.Name != params.Name {
 					continue
 				}
@@ -146,7 +156,7 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 					writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
 					return
 				}
-				result, err := s.CallMemberTool(r.Context(), identity, domain.MemberCall{Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input)})
+				result, err := callTool(r.Context(), identity, domain.MemberCall{Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input)})
 				writeToolResult(w, call.ID, result, err)
 				return
 			}
@@ -157,8 +167,8 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 	}
 }
 
-func mcpUnauthorized(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="aw_member"`)
+func mcpUnauthorized(w http.ResponseWriter, name string) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="`+name+`"`)
 	writeProblem(w, domain.Unauthorized)
 }
 

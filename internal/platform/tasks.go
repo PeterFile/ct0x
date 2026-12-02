@@ -367,12 +367,12 @@ func checkPin(dep domain.Dependency, sub domain.Submission) error {
 	return nil
 }
 
-func readyDependencies(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.TaskDetails, member domain.ID) ([]domain.ArtifactRef, error) {
-	var refs, shared []domain.ArtifactRef
+func readyDependencies(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.TaskDetails, member domain.ID) error {
+	var shared []domain.ArtifactRef
 	for _, dep := range task.Pins {
 		pin, err := readyDependencyPin(tx, dep)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if pin == nil {
 			continue
@@ -380,23 +380,22 @@ func readyDependencies(tx domain.Transaction, events *[]domain.Event, scope doma
 		if dep.Pin == nil {
 			dep.Pin = pin
 			if err := tx.PinDependency(scope, dep); err != nil {
-				return nil, err
+				return err
 			}
 			emit(events, domain.EventTask, scope, task.ID)
 		}
-		refs = append(refs, pin.ArtifactRef)
 		if dep.SourceChannel.Crosses(scope) && !slices.Contains(shared, pin.ArtifactRef) {
 			shared = append(shared, pin.ArtifactRef)
 		}
 	}
 	grants, err := tx.ArtifactReadReferences(scope, member, shared)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if len(grants) != len(shared) {
-		return nil, domain.Forbidden
+		return domain.Forbidden
 	}
-	return refs, nil
+	return nil
 }
 
 func readyDependencyPin(tx domain.Reader, dep domain.Dependency) (*domain.DependencyPin, error) {
@@ -460,7 +459,7 @@ func submissionReady(tx domain.Reader, source domain.Scope, condition domain.Dep
 		if err != nil {
 			return err
 		}
-		passed, err := hasPassingVerification(tx, source, sub, upstream.VerificationRequired)
+		passed, err := hasPassingVerification(tx, source, sub, upstream)
 		if err != nil || passed {
 			return err
 		}

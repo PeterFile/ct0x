@@ -231,12 +231,23 @@ type VerificationInput struct {
 	Evidence     string              `json:"evidence,omitempty"`
 }
 
+type VerificationRequestInput struct {
+	SubmissionID     ID `json:"submission_id"`
+	VerifierMemberID ID `json:"verifier_member_id"`
+}
+
 type Verification struct {
 	ID ID `json:"id"`
 	VerificationInput
-	TaskID     ID        `json:"task_id"`
-	VerifierID ID        `json:"verifier_id"`
-	CreatedAt  time.Time `json:"created_at"`
+	TaskID       ID            `json:"task_id"`
+	TaskRevision int64         `json:"task_revision"`
+	VerifierID   ID            `json:"verifier_id"`
+	RequestID    ID            `json:"request_id,omitempty"`
+	TurnID       ID            `json:"turn_id,omitempty"`
+	AttemptID    ID            `json:"attempt_id,omitempty"`
+	Artifacts    []ArtifactRef `json:"artifacts,omitempty"`
+	CreatedAt    time.Time     `json:"created_at"`
+	PolicyID     ID            `json:"-"`
 }
 
 type ReviewOutcome string

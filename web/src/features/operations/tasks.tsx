@@ -7,6 +7,7 @@ import {
   artifactRef, ArtifactFields, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
   projectPath, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { TaskCollaboration } from "./task-collaboration";
 
 export const runStates = {
   starting: "正在启动",
@@ -128,6 +129,7 @@ function TaskDetailsView(props: TaskProps) {
     </details>}
     <Attempts {...props} />
     <Inputs {...props} />
+    <TaskCollaboration {...props} />
     <Results {...props} />
     <details><summary>依赖与版本钉选</summary>
       <section>

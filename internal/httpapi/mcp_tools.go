@@ -162,3 +162,8 @@ var memberTools = [...]toolDefinition{
 	makeTool[domain.ToolRecordExperienceInput](domain.ToolRecordExperience, "登记有用户确认或验收依据的项目经验"),
 	makeTool[domain.ToolCreateSkillDraftInput](domain.ToolCreateSkillDraft, "在当前频道保存 SKILL.md 项目技能草稿"),
 }
+
+var verifierTools = [domain.VerifierToolCount]toolDefinition{
+	makeTool[domain.ArtifactRef](domain.ToolReadArtifact, "读取该提交钉选的成果版本"),
+	makeTool[domain.ToolRecordVerificationInput](domain.ToolRecordVerification, "登记该提交的独立验证结论和证据"),
+}

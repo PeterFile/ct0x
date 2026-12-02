@@ -1,0 +1,192 @@
+package platform
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+const verifierPrefix = "verification:"
+const verifierKind = "成员独立验证"
+
+type verificationWork struct {
+	request    domain.Verification
+	submission domain.Submission
+}
+
+func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput, m domain.Mutation) (domain.Verification, error) {
+	return mutate(ctx, s, "request_verification:"+string(taskID), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
+		var out domain.Verification
+		if in.SubmissionID == "" || in.VerifierMemberID == "" {
+			return out, domain.Invalid
+		}
+		task, err := tx.Task(scope, taskID)
+		if err != nil {
+			return out, err
+		}
+		if scope.ThreadID != "" && scope.ThreadID != task.ThreadID {
+			return out, domain.NotFound
+		}
+		scope.ThreadID = task.ThreadID
+		if task.Assignment == nil || task.Mandate == nil || task.Assignment.MandateID != task.Mandate.ID {
+			return out, domain.PreconditionFailed
+		}
+		p, err := taskAuthority(tx, scope, task)
+		if err != nil {
+			return out, err
+		}
+		member, err := tx.Member(scope, in.VerifierMemberID)
+		if err != nil {
+			return out, err
+		}
+		sub, err := verificationSubmission(tx, scope, task, in.SubmissionID, member)
+		if err != nil {
+			return out, err
+		}
+		id := newID()
+		out = domain.Verification{ID: id, RequestID: id, TaskID: taskID, TaskRevision: sub.TaskRevision, VerifierID: in.VerifierMemberID,
+			Artifacts: sub.Artifacts, PolicyID: p.ID, CreatedAt: now(),
+			VerificationInput: domain.VerificationInput{SubmissionID: sub.ID, Kind: verifierKind, Outcome: domain.VerificationPending}}
+		notice, err := recordMessage(tx, events, scope, domain.LocalUser, domain.SourcePolicy, "安排独立验证："+task.Title)
+		if err != nil {
+			return out, err
+		}
+		if _, err := enqueue(tx, events, notice, in.VerifierMemberID, domain.Wakeup{TaskID: taskID, AssignmentID: task.Assignment.ID,
+			Reason: verifierPrefix + string(id)}); err != nil {
+			return out, err
+		}
+		emit(events, domain.EventTask, scope, taskID)
+		return out, tx.InsertVerification(scope, out)
+	})
+}
+
+func verificationSubmission(r domain.Reader, scope domain.Scope, task domain.TaskDetails, subID domain.ID, member domain.Member) (domain.Submission, error) {
+	var sub domain.Submission
+	if task.Status != domain.TaskSubmitted || task.CurrentSubmissionID != subID {
+		return sub, domain.PreconditionFailed
+	}
+	sub, err := r.Submission(scope, subID)
+	if err != nil {
+		return sub, err
+	}
+	if sub.TaskID != task.ID || sub.TaskRevision != task.Revision || sub.AttemptID != task.ActiveAttemptID {
+		return sub, domain.PreconditionFailed
+	}
+	if member.ID == sub.SubmittedBy || member.ID == task.Assignment.MemberID || member.Status != domain.MemberActive ||
+		(member.TaskID != "" && member.TaskID != task.ID) {
+		return sub, domain.Forbidden
+	}
+	return sub, nil
+}
+
+func verificationForWake(r domain.Reader, w domain.Wakeup, task domain.TaskDetails, p domain.Policy, member domain.Member) (work verificationWork, err error) {
+	id, ok := strings.CutPrefix(w.Reason, verifierPrefix)
+	if !ok || id == "" || w.UseWorktree {
+		return work, domain.Forbidden
+	}
+	work.request, err = r.Verification(w.Scope, domain.ID(id))
+	if err != nil {
+		return work, err
+	}
+	check := work.request
+	if check.ID != check.RequestID || check.Outcome != domain.VerificationPending || check.TaskID != w.TaskID ||
+		check.VerifierID != w.MemberID || check.PolicyID != p.ID || check.TaskRevision != task.Revision {
+		return work, domain.PreconditionFailed
+	}
+	work.submission, err = verificationSubmission(r, w.Scope, task, check.SubmissionID, member)
+	return work, err
+}
+
+func verifierAccess(r domain.Reader, id domain.ExecutionIdentity) (a access, work verificationWork, err error) {
+	a, err = boundAccess(r, id)
+	if err != nil {
+		return a, work, err
+	}
+	if !strings.HasPrefix(a.wakeup.Reason, verifierPrefix) {
+		return a, work, domain.Unauthorized
+	}
+	a.task, err = r.Task(a.turn.Scope, a.wakeup.TaskID)
+	if err != nil {
+		return a, work, err
+	}
+	if a.task.Assignment == nil || a.task.Mandate == nil || a.task.Assignment.ID != a.wakeup.AssignmentID ||
+		a.task.Assignment.MandateID != a.task.Mandate.ID {
+		return a, work, domain.PreconditionFailed
+	}
+	p, err := taskAuthority(r, a.turn.Scope, a.task)
+	if err != nil {
+		return a, work, err
+	}
+	a.member, err = r.Member(a.turn.Scope, a.turn.MemberID)
+	if err != nil {
+		return a, work, err
+	}
+	work, err = verificationForWake(r, a.wakeup, a.task, p, a.member)
+	if err != nil {
+		return a, work, err
+	}
+	a.attempt, err = r.TurnAttempt(a.turn.ID)
+	if err != nil {
+		return a, work, err
+	}
+	if a.attempt.ID != id.AttemptID || a.attempt.ActorID != a.turn.MemberID || a.attempt.TaskID != a.task.ID ||
+		a.attempt.TaskRevision != a.task.Revision || a.attempt.AssignmentID != a.wakeup.AssignmentID || a.attempt.ID == work.submission.AttemptID {
+		return a, work, domain.PreconditionFailed
+	}
+	return a, work, nil
+}
+
+func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
+	switch call.Name {
+	case domain.ToolReadArtifact:
+		ref, ok := call.Input.(domain.ArtifactRef)
+		if !ok || ref.ArtifactID == "" || ref.VersionID == "" {
+			return nil, domain.Invalid
+		}
+		return view(ctx, s, func(r domain.Reader) (domain.ToolReadArtifactResult, error) {
+			var out domain.ToolReadArtifactResult
+			a, work, err := verifierAccess(r, id)
+			if err != nil {
+				return out, err
+			}
+			if !slices.Contains(work.submission.Artifacts, ref) {
+				return out, domain.Forbidden
+			}
+			version, err := r.ArtifactVersion(a.turn.Scope, ref)
+			if err != nil {
+				return out, err
+			}
+			content, err := s.blobs.ReadVersion(version)
+			out.ArtifactContent = &content
+			return out, err
+		})
+	case domain.ToolRecordVerification:
+		in, ok := call.Input.(domain.ToolRecordVerificationInput)
+		if !ok || strings.TrimSpace(in.Evidence) == "" || len(in.Evidence) > 8192 {
+			return nil, domain.Invalid
+		}
+		switch in.Outcome {
+		case domain.VerificationPassed, domain.VerificationFailed, domain.VerificationInconclusive:
+		default:
+			return nil, domain.Invalid
+		}
+		var a access
+		var work verificationWork
+		m := domain.Mutation{Key: in.IdempotencyKey, PayloadSHA256: call.PayloadSHA256}
+		return guardedMutation(ctx, s, "mcp:"+string(call.Name), id.MemberID, id.TurnID, m, func(tx domain.Transaction) error {
+			var err error
+			a, work, err = verifierAccess(tx, id)
+			return err
+		}, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
+			out := domain.Verification{ID: newID(), TaskID: a.task.ID, TaskRevision: work.submission.TaskRevision, Artifacts: work.submission.Artifacts,
+				VerifierID: a.turn.MemberID, TurnID: a.turn.ID, AttemptID: a.attempt.ID, RequestID: work.request.ID, PolicyID: work.request.PolicyID, CreatedAt: now(),
+				VerificationInput: domain.VerificationInput{SubmissionID: work.submission.ID, Kind: verifierKind, Outcome: in.Outcome, Evidence: in.Evidence}}
+			emit(events, domain.EventTask, a.turn.Scope, out.TaskID)
+			return out, tx.InsertVerification(a.turn.Scope, out)
+		})
+	default:
+		return nil, domain.Invalid
+	}
+}

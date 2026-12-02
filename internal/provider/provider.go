@@ -102,7 +102,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	if req.MCPURL != "" || req.MCPToken != "" {
 		endpoint, e := url.Parse(req.MCPURL)
 		if e != nil || endpoint.Scheme != "http" || endpoint.User != nil || endpoint.Fragment != "" ||
-			endpoint.RawQuery != "" || endpoint.Path != "/api/v1/member-tools/mcp" ||
+			endpoint.RawQuery != "" || (endpoint.Path != domain.MemberMCPPath && endpoint.Path != domain.VerifierMCPPath) ||
 			!mcpLoopback(endpoint.Hostname()) || req.MCPToken == "" || strings.ContainsAny(req.MCPToken, "\r\n\x00") {
 			return r, domain.Invalid
 		}

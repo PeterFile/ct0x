@@ -26,6 +26,20 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	if s.cfg.MCPURL != "" {
 		req.MCPURL, req.MCPToken = s.cfg.MCPURL, job.turn.ClaimToken
 	}
+	verifying := strings.HasPrefix(job.wakeup.Reason, verifierPrefix)
+	if verifying || strings.HasPrefix(job.wakeup.Reason, delegationPrefix) {
+		req.PromptCacheKey = string(job.wakeup.ID)
+		if verifying {
+			base, ok := strings.CutSuffix(req.MCPURL, domain.MemberMCPPath)
+			if !ok {
+				return plan, domain.Unavailable
+			}
+			req.MCPURL = base + domain.VerifierMCPPath
+		}
+		plan.revision = hash(job.wakeup.Reason)
+		req.Prompt, err = s.collaborationPrompt(ctx, job.wakeup, verifying)
+		return plan, err
+	}
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		scope := job.turn.Scope
 		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: 64 << 10}
@@ -45,7 +59,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		var assignment domain.ID
-		var artifactRefs []domain.ArtifactRef
+		var artifactRefs, sharedDependencies []domain.ArtifactRef
 		if job.wakeup.TaskID != "" {
 			task, err := tx.Task(scope, job.wakeup.TaskID)
 			if err != nil {
@@ -55,9 +69,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				(job.attempt.ID != "" && job.attempt.TaskRevision != task.Revision) {
 				return domain.PreconditionFailed
 			}
-			artifactRefs, err = readyDependencies(tx, events, scope, task, job.member.ID)
-			if err != nil {
-				return err
+			for _, dep := range task.Pins {
+				if dep.Pin != nil {
+					artifactRefs = append(artifactRefs, dep.Pin.ArtifactRef)
+					if dep.SourceChannel.Crosses(scope) {
+						sharedDependencies = append(sharedDependencies, dep.Pin.ArtifactRef)
+					}
+				}
 			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
 			facts, err := tx.ThreadState(scope, task.ID)
@@ -100,6 +118,11 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		input.ArtifactReads, err = tx.ArtifactReadReferences(scope, job.member.ID, artifactRefs)
 		if err != nil {
 			return err
+		}
+		for _, ref := range sharedDependencies {
+			if !slices.ContainsFunc(input.ArtifactReads, func(read domain.ArtifactReadReference) bool { return read.ArtifactRef == ref }) {
+				return domain.Forbidden
+			}
 		}
 		var skillIDs []domain.ID
 		if len(job.member.Skills) != 0 {
@@ -221,6 +244,64 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		return err
 	})
 	return plan, err
+}
+
+func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, verifying bool) (string, error) {
+	return view(ctx, s, func(r domain.Reader) (string, error) {
+		task, err := r.Task(w.Scope, w.TaskID)
+		if err != nil {
+			return "", err
+		}
+		if task.Assignment == nil || task.Mandate == nil || task.Assignment.ID != w.AssignmentID ||
+			task.Assignment.MandateID != task.Mandate.ID {
+			return "", domain.PreconditionFailed
+		}
+		p, err := taskAuthority(r, w.Scope, task)
+		if err != nil {
+			return "", err
+		}
+		var snapshot struct {
+			TaskID       domain.ID            `json:"task_id"`
+			TaskRevision int64                `json:"task_revision"`
+			Title        string               `json:"title"`
+			Acceptance   string               `json:"acceptance,omitempty"`
+			DelegationID domain.ID            `json:"delegation_id,omitempty"`
+			Question     string               `json:"question,omitempty"`
+			SubmissionID domain.ID            `json:"submission_id,omitempty"`
+			Summary      string               `json:"summary,omitempty"`
+			Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
+		}
+		snapshot.TaskID, snapshot.TaskRevision, snapshot.Title = task.ID, task.Revision, task.Title
+		var instruction string
+		if verifying {
+			member, err := r.Member(w.Scope, w.MemberID)
+			if err != nil {
+				return "", err
+			}
+			work, err := verificationForWake(r, w, task, p, member)
+			if err != nil {
+				return "", err
+			}
+			instruction = "你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照验收条件，用 record_verification 登记结论和证据。"
+			snapshot.Acceptance, snapshot.SubmissionID = task.Acceptance, work.submission.ID
+			snapshot.Summary, snapshot.Artifacts = work.submission.Summary, work.submission.Artifacts
+		} else {
+			d, err := delegatedWake(r, w, task, p)
+			if err != nil {
+				return "", err
+			}
+			if task.Status != domain.TaskOpen || d.Status == "reported" {
+				return "", domain.PreconditionFailed
+			}
+			instruction = "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回负责人。"
+			snapshot.DelegationID, snapshot.Question, snapshot.Artifacts = d.ID, d.Question, d.Artifacts
+		}
+		body, err := json.Marshal(snapshot)
+		if err != nil {
+			return "", err
+		}
+		return instruction + "\n" + string(body), nil
+	})
 }
 
 func messageOrder(a, b domain.Message) int {

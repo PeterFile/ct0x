@@ -79,6 +79,9 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
+const VerifierMCPName = "aw_verifier"
+const VerifierMCPPath = "/api/v1/verifier-tools/mcp"
+const VerifierToolCount = 2
 
 type ToolName string
 
@@ -102,6 +105,7 @@ const (
 	ToolSearchExperiences     ToolName = "search_project_experiences"
 	ToolRecordExperience      ToolName = "record_project_experience"
 	ToolCreateSkillDraft      ToolName = "create_skill_draft"
+	ToolRecordVerification    ToolName = "record_verification"
 )
 
 type ToolPage struct {
@@ -167,7 +171,11 @@ type ToolProposeDecisionInput struct {
 
 type ToolDelegateInput struct {
 	ToolWrite
-	TaskID           ID            `json:"task_id"`
+	TaskID ID `json:"task_id"`
+	DelegationInput
+}
+
+type DelegationInput struct {
 	DelegateMemberID ID            `json:"delegate_member_id"`
 	Question         string        `json:"question"`
 	Artifacts        []ArtifactRef `json:"artifacts,omitempty"`
@@ -182,6 +190,7 @@ type WorkDelegation struct {
 	MandateID           ID            `json:"mandate_id"`
 	AuthorityGeneration int64         `json:"authority_generation"`
 	OwnerMemberID       ID            `json:"owner_member_id"`
+	AuthorID            ID            `json:"author_id"`
 	AuthorTurnID        ID            `json:"author_turn_id"`
 	AuthorAttemptID     ID            `json:"author_attempt_id"`
 	DelegateMemberID    ID            `json:"delegate_member_id"`
@@ -190,16 +199,20 @@ type WorkDelegation struct {
 	NoticeMessageID     ID            `json:"notice_message_id,omitempty"`
 	Status              string        `json:"status"`
 	CreatedAt           time.Time     `json:"created_at"`
-	DeliveryID          ID            `json:"-"`
+	DeliveryID          ID            `json:"delivery_id,omitempty"`
 	MaxDelegations      int           `json:"-"`
 }
 
 type ToolHandbackInput struct {
 	ToolWrite
-	TaskID       ID            `json:"task_id"`
-	DelegationID ID            `json:"delegation_id,omitempty"`
-	Report       string        `json:"report"`
-	Artifacts    []ArtifactRef `json:"artifacts,omitempty"`
+	TaskID       ID `json:"task_id"`
+	DelegationID ID `json:"delegation_id,omitempty"`
+	HandbackInput
+}
+
+type HandbackInput struct {
+	Report    string        `json:"report"`
+	Artifacts []ArtifactRef `json:"artifacts,omitempty"`
 }
 
 type WorkReport struct {
@@ -211,15 +224,23 @@ type WorkReport struct {
 	AssignmentID        ID            `json:"assignment_id"`
 	MandateID           ID            `json:"mandate_id"`
 	MemberID            ID            `json:"member_id"`
+	AuthorID            ID            `json:"author_id"`
 	AuthorTurnID        ID            `json:"author_turn_id"`
-	AuthorAttemptID     ID            `json:"author_attempt_id"`
+	AuthorAttemptID     ID            `json:"author_attempt_id,omitempty"`
+	Kind                string        `json:"kind"`
 	Report              string        `json:"report"`
 	Artifacts           []ArtifactRef `json:"artifacts,omitempty"`
 	NoticeMessageID     ID            `json:"notice_message_id,omitempty"`
 	CreatedAt           time.Time     `json:"created_at"`
-	DeliveryID          ID            `json:"-"`
-	CoordinatorMemberID ID            `json:"-"`
-	AuthorityGeneration int64         `json:"-"`
+	DeliveryID          ID            `json:"delivery_id,omitempty"`
+	CoordinatorMemberID ID            `json:"coordinator_member_id,omitempty"`
+	AuthorityGeneration int64         `json:"authority_generation"`
+}
+
+type ToolRecordVerificationInput struct {
+	ToolWrite
+	Outcome  VerificationOutcome `json:"outcome"`
+	Evidence string              `json:"evidence"`
 }
 
 type ToolSubmitInput struct {

@@ -128,6 +128,9 @@ func (s *Service) toolReadArtifact(r domain.Reader, a access, in domain.ToolRead
 	var v domain.ArtifactVersion
 	var err error
 	if in.ReadGrantID != "" {
+		if a.delegation != nil {
+			return out, domain.Forbidden
+		}
 		v, err = grantedArtifactVersion(r, a.turn.Scope, a.member.ID, in.ArtifactRef, in.ReadGrantID)
 	} else {
 		v, err = r.ArtifactVersion(a.turn.Scope, in.ArtifactRef)
@@ -136,7 +139,7 @@ func (s *Service) toolReadArtifact(r domain.Reader, a access, in domain.ToolRead
 		}
 		allowed := v.AuthorID == a.member.ID || taskArtifact(a.task, v)
 		if a.delegation != nil {
-			allowed = slices.Contains(a.delegation.Artifacts, in.ArtifactRef)
+			allowed = slices.Contains(a.delegation.Artifacts, in.ArtifactRef) || (v.AuthorID == a.member.ID && taskArtifact(a.task, v))
 		}
 		if !allowed {
 			return out, domain.Forbidden

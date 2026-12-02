@@ -66,19 +66,56 @@ func (r repository) SaveDecision(d domain.Decision) error {
 		d.AnswerOptionIndex, nullZero(d.AnswerMessageID), stamp(d.CreatedAt), optionalTime(d.AnsweredAt), optionalTime(d.WithdrawnAt))
 }
 
-func (r repository) Delegation(s domain.Scope, id domain.ID) (domain.WorkDelegation, error) {
-	query, args := scopedRead(`SELECT d.id,d.project_id,d.channel_id,d.thread_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
-		d.authority_generation,d.owner_member_id,d.author_turn_id,d.author_attempt_id,d.member_id,d.question,d.artifact_versions_json,
+const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.thread_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
+		d.authority_generation,d.owner_member_id,notice.sender_id,d.author_turn_id,d.author_attempt_id,d.member_id,d.question,d.artifact_versions_json,
 		delivery.message_id,d.delivery_id,d.max_delegations,CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
 		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported' ELSE 'active' END,d.created_at
 		FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id
-		WHERE d.id=? AND d.project_id=? AND d.channel_id=?`, s, "d.thread_id", id, s.ProjectID, s.ChannelID)
-	return readOne(r, func(row scanner) (d domain.WorkDelegation, err error) {
-		err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
-			&d.AuthorityGeneration, &d.OwnerMemberID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
-			jsonInto(&d.Artifacts), &d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt))
+		JOIN messages notice ON notice.id=delivery.message_id
+		WHERE d.project_id=? AND d.channel_id=?`
+
+func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
+	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
+		&d.AuthorityGeneration, &d.OwnerMemberID, &d.AuthorID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
+		jsonInto(&d.Artifacts), &d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt))
+	return
+}
+
+func (r repository) Delegation(s domain.Scope, id domain.ID) (domain.WorkDelegation, error) {
+	query, args := scopedRead(delegationSelect+` AND d.id=?`, s, "d.thread_id", s.ProjectID, s.ChannelID, id)
+	return readOne(r, scanDelegation, query, args...)
+}
+
+func (r repository) Delegations(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkDelegation], error) {
+	query, args := scopedRead(delegationSelect+` AND d.task_id=?`, s, "d.thread_id", s.ProjectID, s.ChannelID, task)
+	return readPage(r, scanDelegation, q, func(d domain.WorkDelegation) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
+}
+
+func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
+	query, args := scopedRead(`WITH reports(id,project_id,channel_id,thread_id,task_id,task_revision,delegation_id,
+		assignment_id,mandate_id,authority_generation,member_id,author_id,turn_id,attempt_id,coordinator_id,
+		kind,summary,artifact_versions,notice_id,delivery_id,created_at) AS (
+			SELECT r.id,r.project_id,r.channel_id,r.thread_id,r.task_id,d.task_revision,r.delegation_id,
+				d.assignment_id,d.mandate_id,d.authority_generation,r.worker_member_id,r.worker_member_id,r.source_turn_id,'','',
+				r.kind,r.summary,r.artifact_versions_json,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at
+			FROM task_work_reports r JOIN task_work_delegations d ON d.id=r.delegation_id
+			LEFT JOIN deliveries dl ON dl.id=r.delivery_id
+			WHERE r.project_id=? AND r.channel_id=? AND r.task_id=?
+			UNION ALL
+			SELECT h.id,h.project_id,h.channel_id,h.thread_id,h.task_id,h.task_revision,'',h.assignment_id,h.mandate_id,
+				h.authority_generation,h.owner_member_id,m.sender_id,h.author_turn_id,h.author_attempt_id,h.coordinator_member_id,
+				'handback',h.summary,h.artifact_versions_json,h.notice_message_id,COALESCE(dl.id,''),h.created_at
+			FROM task_work_handbacks h JOIN messages m ON m.id=h.notice_message_id
+			LEFT JOIN deliveries dl ON dl.message_id=h.notice_message_id AND dl.project_id=h.project_id
+				AND dl.channel_id=h.channel_id AND dl.recipient_member_id=h.coordinator_member_id
+			WHERE h.project_id=? AND h.channel_id=? AND h.task_id=?
+		) SELECT * FROM reports WHERE 1=1`, s, "thread_id", s.ProjectID, s.ChannelID, task, s.ProjectID, s.ChannelID, task)
+	return readPage(r, func(row scanner) (w domain.WorkReport, err error) {
+		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.ThreadID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
+			&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
+			&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
 		return
-	}, query, args...)
+	}, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) }, query, "created_at, id", args...)
 }
 
 func (r repository) InsertDelegation(d domain.WorkDelegation) error {

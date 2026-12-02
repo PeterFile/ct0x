@@ -50,6 +50,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		}},
 		Route{http.MethodGet, eventsPath, events(service)},
 		Route{http.MethodPost, domain.MemberMCPPath, memberMCP(service)},
+		Route{http.MethodPost, domain.VerifierMCPPath, verifierMCP(service)},
 	)
 	if assets != nil {
 		routes = append(routes, Route{http.MethodGet, "/", assets.ServeHTTP}, Route{http.MethodHead, "/", assets.ServeHTTP})
@@ -104,7 +105,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		browserOrigin := len(r.Header.Values("Origin")) != 0
 		write := r.Method != http.MethodGet && r.Method != http.MethodHead
 		origin := devOrigin
-		if r.URL.Path == domain.MemberMCPPath {
+		if r.URL.Path == domain.MemberMCPPath || r.URL.Path == domain.VerifierMCPPath {
 			origin = ""
 		}
 		if (write || browserOrigin) && !sameOrigin(r, authority, defaultAuthority, origin) {

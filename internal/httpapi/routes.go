@@ -89,6 +89,12 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath+"/work-inputs", pageFields, func(q request) (domain.Page[domain.TaskWorkInput], error) {
 			return s.WorkInputs(q.ctx, q.scope, q.id("task"), q.page)
 		}),
+		read(taskPath+"/delegations", pageFields+" thread_id", func(q request) (domain.Page[domain.WorkDelegation], error) {
+			return s.Delegations(q.ctx, q.scope, q.id("task"), q.page)
+		}),
+		read(taskPath+"/reports", pageFields+" thread_id", func(q request) (domain.Page[domain.WorkReport], error) {
+			return s.WorkReports(q.ctx, q.scope, q.id("task"), q.page)
+		}),
 		read(taskPath+"/submissions", pageFields+" thread_id", func(q request) (domain.Page[domain.Submission], error) {
 			return s.Submissions(q.ctx, q.scope, q.id("task"), q.page)
 		}),
@@ -201,11 +207,20 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, taskPath+"/work-inputs", "", http.StatusCreated, func(q request, body domain.WorkInput, mutation domain.Mutation) (domain.TaskWorkInput, error) {
 			return s.AddWorkInput(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
+		change(http.MethodPost, taskPath+"/delegations", "thread_id", http.StatusCreated, func(q request, body domain.DelegationInput, mutation domain.Mutation) (domain.WorkDelegation, error) {
+			return s.DelegateWork(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/handbacks", "thread_id", http.StatusCreated, func(q request, body domain.HandbackInput, mutation domain.Mutation) (domain.WorkReport, error) {
+			return s.HandbackWork(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
 		change(http.MethodPost, taskPath+"/submissions", "", http.StatusCreated, func(q request, body domain.SubmissionInput, mutation domain.Mutation) (domain.Submission, error) {
 			return s.Submit(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, taskPath+"/verifications", "", http.StatusCreated, func(q request, body domain.VerificationInput, mutation domain.Mutation) (domain.Verification, error) {
 			return s.Verify(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/verification-requests", "", http.StatusCreated, func(q request, body domain.VerificationRequestInput, mutation domain.Mutation) (domain.Verification, error) {
+			return s.RequestVerification(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, taskPath+"/reviews", "", http.StatusCreated, func(q request, body domain.ReviewInput, mutation domain.Mutation) (domain.Review, error) {
 			return s.Review(q.ctx, q.scope, q.id("task"), body, mutation)

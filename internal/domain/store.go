@@ -182,6 +182,7 @@ type Reader interface {
 	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
 	Submission(Scope, ID) (Submission, error)
 	Verifications(Scope, ID, PageQuery) (Page[Verification], error)
+	Verification(Scope, ID) (Verification, error)
 	Reviews(Scope, ID, PageQuery) (Page[Review], error)
 	Artifacts(Scope, PageQuery) (Page[Artifact], error)
 	Artifact(Scope, ID) (Artifact, error)
@@ -195,6 +196,8 @@ type Reader interface {
 	Experiences(Scope, string, PageQuery) (Page[ProjectExperience], error)
 	Experience(ID, ID) (ProjectExperience, error)
 	Delegation(Scope, ID) (WorkDelegation, error)
+	Delegations(Scope, ID, PageQuery) (Page[WorkDelegation], error)
+	WorkReports(Scope, ID, PageQuery) (Page[WorkReport], error)
 	Discussion(Scope, ID) (Discussion, error)
 }
 

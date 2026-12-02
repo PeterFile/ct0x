@@ -403,7 +403,17 @@ export interface Verification extends VerificationInput {
   id: ID;
   task_id: ID;
   verifier_id: ID;
+  task_revision: number;
+  request_id?: ID;
+  turn_id?: ID;
+  attempt_id?: ID;
+  artifacts?: ArtifactRef[];
   created_at: Timestamp;
+}
+
+export interface VerificationRequestInput {
+  submission_id: ID;
+  verifier_member_id: ID;
 }
 
 export interface ReviewInput {
@@ -885,10 +895,15 @@ export type REST = {
   & Record<`POST ${TaskPath}/attempts`, Command<AttemptInput, Attempt>>
   & Record<`GET ${TaskPath}/work-inputs`, Paged<TaskWorkInput>>
   & Record<`POST ${TaskPath}/work-inputs`, Command<WorkInput, TaskWorkInput>>
+  & Record<`GET ${TaskPath}/delegations`, Query<PageQuery & { thread_id?: ID }, Page<WorkDelegation>>>
+  & Record<`POST ${TaskPath}/delegations`, Command<DelegationInput, WorkDelegation>>
+  & Record<`GET ${TaskPath}/reports`, Query<PageQuery & { thread_id?: ID }, Page<WorkReport>>>
+  & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
   & Record<`GET ${TaskPath}/submissions`, Query<PageQuery & { thread_id?: ID }, Page<Submission>>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>
   & Record<`GET ${TaskPath}/verifications`, Paged<Verification>>
   & Record<`POST ${TaskPath}/verifications`, Command<VerificationInput, Verification>>
+  & Record<`POST ${TaskPath}/verification-requests`, Command<VerificationRequestInput, Verification>>
   & Record<`GET ${TaskPath}/reviews`, Query<PageQuery & { thread_id?: ID }, Page<Review>>>
   & Record<`POST ${TaskPath}/reviews`, Command<ReviewInput, Review>>
   & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>
@@ -919,7 +934,13 @@ export const memberMCP = {
 
 type ToolWrite = { idempotency_key: string };
 
-export interface WorkDelegation extends Scope {
+export interface DelegationInput {
+  delegate_member_id: ID;
+  question: string;
+  artifacts?: ArtifactRef[];
+}
+
+export interface WorkDelegation extends Scope, DelegationInput {
   id: ID;
   task_id: ID;
   task_revision: number;
@@ -927,29 +948,36 @@ export interface WorkDelegation extends Scope {
   mandate_id: ID;
   authority_generation: number;
   owner_member_id: ID;
+  author_id: ID;
   author_turn_id: ID;
   author_attempt_id: ID;
-  delegate_member_id: ID;
-  question: string;
-  artifacts?: ArtifactRef[];
   notice_message_id?: ID;
+  delivery_id?: ID;
   status: string;
   created_at: Timestamp;
 }
 
-export interface WorkReport extends Scope {
+export interface HandbackInput {
+  report: string;
+  artifacts?: ArtifactRef[];
+}
+
+export interface WorkReport extends Scope, HandbackInput {
   id: ID;
   task_id: ID;
   task_revision: number;
   delegation_id?: ID;
   assignment_id: ID;
   mandate_id: ID;
+  authority_generation: number;
   member_id: ID;
+  author_id: ID;
   author_turn_id: ID;
-  author_attempt_id: ID;
-  report: string;
-  artifacts?: ArtifactRef[];
+  author_attempt_id?: ID;
+  coordinator_member_id?: ID;
+  kind: "progress" | "question" | "blocked" | "delivered" | "handback";
   notice_message_id?: ID;
+  delivery_id?: ID;
   created_at: Timestamp;
 }
 
@@ -963,8 +991,8 @@ export interface MemberTools {
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
   create_task: Command<ToolWrite & Pick<TaskInput, "title" | "description" | "acceptance">, Task>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; options?: DecisionOption[]; recommended?: number }, Decision>;
-  delegate_work: Command<ToolWrite & { task_id: ID; delegate_member_id: ID; question: string; artifacts?: ArtifactRef[] }, WorkDelegation>;
-  handback_work: Command<ToolWrite & { task_id: ID; delegation_id?: ID; report: string; artifacts?: ArtifactRef[] }, WorkReport>;
+  delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
+  handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
   submit_result: Command<ToolWrite & Omit<SubmissionInput, "attempt_id"> & { task_id: ID }, Submission>;
   publish_artifact: Command<ToolWrite & PublishInput, ArtifactVersion>;
   read_artifact: Command<Partial<ArtifactRef> & { read_grant_id?: ID; path?: string }, Partial<ArtifactContent> & { path?: string; text?: string }>;
