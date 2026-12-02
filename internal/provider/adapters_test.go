@@ -31,6 +31,11 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"acp", "max_tokens", domain.RunTruncated, "hello world", true, false},
 		{"acp", "max_turn_requests", domain.RunTruncated, "hello world", true, false},
 		{"acp", "refusal", domain.RunFailed, "hello world", true, false},
+		{"acp", "trailing-update", domain.RunSucceeded, "hello world after stop", true, false},
+		{"acp", "trailing-conflict", domain.RunUnknown, "", true, true},
+		{"acp", "trailing-error", domain.RunUnknown, "", true, true},
+		{"acp", "trailing-malformed", domain.RunUnknown, "", true, true},
+		{"acp", "trailing-oversize", domain.RunUnknown, "", true, true},
 		{"acp", "crash", domain.RunUnknown, "", true, true},
 		{"acp", "wrong-id", domain.RunUnknown, "", true, true},
 		{"acp", "invalid-stop", domain.RunUnknown, "", true, true},
@@ -74,6 +79,11 @@ func TestGenericAdapterReceipts(t *testing.T) {
 				}
 				return nil
 			})
+			if strings.HasPrefix(tc.mode, "trailing-") {
+				if _, err := os.Stat(filepath.Join(req.CWD, "trailing-frames-written")); err != nil {
+					t.Fatal("fixture did not write its trailing frames after stdin closed")
+				}
+			}
 			if got.State != tc.state || (err != nil) != tc.wantErr {
 				t.Fatalf("state=%s text=%q accepted=%t finished=%t error=%v, want state=%s error=%t", got.State, got.Text, got.AcceptedAt != nil, got.FinishedAt != nil, err, tc.state, tc.wantErr)
 			}
@@ -85,7 +95,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 			}
 			terminal := tc.state != domain.RunUnknown && tc.state != domain.RunNotStarted
 			if got.Text != tc.text || accepted != tc.accepted || (got.AcceptedAt != nil) != tc.accepted || (got.FinishedAt != nil) != terminal {
-				t.Fatal("unexpected text, acceptance, or finish evidence")
+				t.Fatalf("text=%q accepted=%t finished=%t, want text=%q accepted=%t finished=%t", got.Text, accepted, got.FinishedAt != nil, tc.text, tc.accepted, terminal)
 			}
 			if tc.mode == "timeout" {
 				if _, markErr := os.Stat(filepath.Join(req.CWD, "input-received")); markErr != nil || !errors.Is(err, context.DeadlineExceeded) {
@@ -132,7 +142,11 @@ func TestGenericAdapterLaunchGate(t *testing.T) {
 
 func TestGenericAdapterCancellationReceipts(t *testing.T) {
 	for _, transport := range []string{"acp", "non-interactive"} {
-		for _, mode := range []string{"cancelled", "cancel-lost"} {
+		modes := []string{"cancelled", "cancel-lost"}
+		if transport == "acp" {
+			modes = append(modes, "cancel-conflict")
+		}
+		for _, mode := range modes {
 			t.Run(transport+"/"+mode, func(t *testing.T) {
 				p, req := genericFixture(t, transport, mode)
 				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -182,12 +196,20 @@ func TestGenericAdapterCancellationReceipts(t *testing.T) {
 				}
 				select {
 				case got := <-done:
+					if mode == "cancel-conflict" {
+						if _, err := os.Stat(filepath.Join(req.CWD, "trailing-frames-written")); err != nil {
+							t.Fatal("fixture did not write the conflicting stop after stdin closed")
+						}
+					}
 					if mode == "cancelled" {
 						if got.err != nil || got.receipt.State != domain.RunAborted || got.receipt.FinishedAt == nil {
 							t.Fatal("cancel receipt did not prove termination")
 						}
+						if transport == "acp" && got.receipt.Text != "hello world after cancel" {
+							t.Fatalf("lost ACP text sent before the cancel receipt: %q", got.receipt.Text)
+						}
 					} else if got.err == nil || got.receipt.State != domain.RunUnknown || got.receipt.FinishedAt != nil {
-						t.Fatal("missing cancel receipt did not stay unknown")
+						t.Fatalf("unproven cancellation returned state=%s finished=%t err=%v", got.receipt.State, got.receipt.FinishedAt != nil, got.err)
 					}
 				case <-ctx.Done():
 					t.Fatal("timed out waiting for the terminal receipt")
@@ -227,7 +249,7 @@ func TestNonInteractiveInputDelivery(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() {
-				if exit, absent := w.finish(); exit != tc.exit || !absent {
+				if exit, absent, _ := w.finish(nil); exit != tc.exit || !absent {
 					t.Errorf("fixture exit=%d absent=%t, want exit=%d with process absent", exit, absent, tc.exit)
 				}
 			}()

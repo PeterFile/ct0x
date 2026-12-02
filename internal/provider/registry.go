@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -32,11 +33,19 @@ type AdapterDescriptor struct {
 }
 
 type Registry struct {
-	base     domain.Provider
-	selected map[string]AdapterDescriptor
-	mu       sync.Mutex
-	active   map[domain.ProcessIdentity]*adapterExecution
-	closed   bool
+	base      domain.Provider
+	selection selectionController
+	selected  map[string]AdapterDescriptor
+	mu        sync.Mutex
+	active    map[domain.ProcessIdentity]*adapterExecution
+	closed    bool
+}
+
+type selectionController interface {
+	ProviderInstallations(context.Context) ([]domain.ProviderInstallations, error)
+	ValidateProviderChoice(context.Context, string, domain.ProviderBinary) error
+	UseProviderChoices(map[string]domain.ProviderBinary)
+	ProbeProvider(context.Context, string) (domain.ProviderStatus, error)
 }
 
 type adapterExecution struct {
@@ -60,7 +69,8 @@ func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry
 	if base == nil {
 		return nil, domain.Invalid
 	}
-	r := &Registry{base: base, selected: make(map[string]AdapterDescriptor, len(selected)), active: make(map[domain.ProcessIdentity]*adapterExecution)}
+	selection, _ := base.(selectionController)
+	r := &Registry{base: base, selection: selection, selected: make(map[string]AdapterDescriptor, len(selected)), active: make(map[domain.ProcessIdentity]*adapterExecution)}
 	for _, d := range selected {
 		if !nativeID.MatchString(d.ID) || !filepath.IsAbs(d.Path) || d.Timeout <= 0 {
 			return nil, domain.Invalid
@@ -83,6 +93,33 @@ func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry
 
 func (r *Registry) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 	return r.base.Probe(ctx)
+}
+
+func (r *Registry) ProviderInstallations(ctx context.Context) ([]domain.ProviderInstallations, error) {
+	if r.selection == nil {
+		return []domain.ProviderInstallations{}, nil
+	}
+	return r.selection.ProviderInstallations(ctx)
+}
+
+func (r *Registry) ValidateProviderChoice(ctx context.Context, id string, choice domain.ProviderBinary) error {
+	if r.selection == nil {
+		return domain.Unavailable
+	}
+	return r.selection.ValidateProviderChoice(ctx, id, choice)
+}
+
+func (r *Registry) UseProviderChoices(choices map[string]domain.ProviderBinary) {
+	if r.selection != nil {
+		r.selection.UseProviderChoices(choices)
+	}
+}
+
+func (r *Registry) ProbeProvider(ctx context.Context, id string) (domain.ProviderStatus, error) {
+	if r.selection == nil {
+		return domain.ProviderStatus{}, domain.Unavailable
+	}
+	return r.selection.ProbeProvider(ctx, id)
 }
 
 func (r *Registry) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
@@ -211,12 +248,18 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	}
 
 	var result adapterResult
+	var acp acpConnection
+	var onFrame func(json.RawMessage) error
 	if d.Transport == TransportACP {
-		result, err = runACP(w, req, mcp, run.cancel, func() error { return acknowledge(&receipt, event) })
+		acp = acpConnection{w: w, cancel: run.cancel, accept: func() error { return acknowledge(&receipt, event) }}
+		result, err = acp.run(req, mcp)
+		if result.accepted {
+			onFrame = acp.trailingFrame
+		}
 	} else {
 		result, err = runNonInteractive(w, req, run.cancel)
 	}
-	exitCode, absent := w.finish()
+	exitCode, absent, frameErr := w.finish(onFrame)
 	if absent {
 		r.forget(receipt.Process)
 	}
@@ -227,12 +270,18 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	if !absent || result.state == "" || exitCode != result.exitCode {
 		return receipt, protocolError
 	}
+	if frameErr != nil {
+		return receipt, frameErr
+	}
 	if result.accepted && receipt.AcceptedAt == nil {
 		if err := acknowledge(&receipt, event); err != nil {
 			return receipt, err
 		}
 	}
 	receipt.State, receipt.Text, receipt.Reason = result.state, result.text, result.reason
+	if onFrame != nil {
+		receipt.Text = acp.text.String()
+	}
 	if mcp != nil {
 		receipt.Text = strings.ReplaceAll(receipt.Text, req.MCPToken, "[已脱敏]")
 	}

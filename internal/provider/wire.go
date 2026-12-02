@@ -19,7 +19,6 @@ type wire struct {
 	input, output *os.File
 	incoming      chan json.RawMessage
 	done          chan struct{}
-	result        chan error
 	scanErr       error
 	identity      domain.ProcessIdentity
 	command       *exec.Cmd
@@ -65,7 +64,7 @@ func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEven
 		output.Close()
 		return nil, startErr
 	}
-	w := &wire{ctx: ctx, input: input, output: output, incoming: make(chan json.RawMessage, 16), done: make(chan struct{}), result: make(chan error, 1), command: cmd}
+	w := &wire{ctx: ctx, input: input, output: output, incoming: make(chan json.RawMessage, 16), done: make(chan struct{}), command: cmd}
 	w.identity, err = identify(cmd.Process.Pid)
 	if err != nil || w.identity.PGID != cmd.Process.Pid || w.identity.BootID == "" || w.identity.StartedAt == "" {
 		cmd.Process.Kill()
@@ -160,38 +159,53 @@ func (w *wire) next(cancel <-chan struct{}) (json.RawMessage, error) {
 }
 
 func (w *wire) close() bool {
-	exit, absent := w.finish()
+	exit, absent, _ := w.finish(nil)
 	return exit == 0 && absent
 }
 
-func (w *wire) finish() (exit int, absent bool) {
+func (w *wire) finish(onFrame func(json.RawMessage) error) (exit int, absent bool, frameErr error) {
 	w.input.Close()
-	go func() {
-		for range w.incoming {
-		}
-	}()
-	go func() { w.result <- w.command.Wait() }()
+	result := make(chan error, 1)
+	go func() { result <- w.command.Wait() }()
 	timer := time.NewTimer(3 * time.Second)
 	defer timer.Stop()
 	exit = -1
-	select {
-	case err := <-w.result:
-		if err == nil {
-			exit = 0
-		} else if failure, ok := err.(*exec.ExitError); ok {
-			exit = failure.ExitCode()
-		}
-	case <-timer.C:
-		live, err := identify(w.identity.PID)
-		if err == nil && live == w.identity {
-			_ = syscall.Kill(-w.identity.PGID, syscall.SIGKILL)
-		}
+	frames, wait := w.incoming, result
+drain:
+	for wait != nil || (onFrame != nil && frames != nil) {
 		select {
-		case <-w.result:
-		case <-time.After(time.Second):
+		case raw, ok := <-frames:
+			if !ok {
+				frames = nil
+				if onFrame != nil && frameErr == nil && w.scanErr != nil {
+					frameErr = protocolError
+				}
+			} else if onFrame != nil && frameErr == nil {
+				frameErr = onFrame(raw)
+			}
+		case err := <-wait:
+			wait = nil
+			if err == nil {
+				exit = 0
+			} else if failure, ok := err.(*exec.ExitError); ok {
+				exit = failure.ExitCode()
+			}
+		case <-timer.C:
+			exit = -1
+			if wait != nil {
+				live, err := identify(w.identity.PID)
+				if err == nil && live == w.identity {
+					_ = syscall.Kill(-w.identity.PGID, syscall.SIGKILL)
+				}
+				select {
+				case <-wait:
+				case <-time.After(time.Second):
+				}
+			}
+			break drain
 		}
 	}
 	close(w.done)
 	w.output.Close()
-	return exit, errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH)
+	return exit, errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH), frameErr
 }

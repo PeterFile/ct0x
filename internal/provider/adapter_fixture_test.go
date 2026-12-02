@@ -49,7 +49,8 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 	if mode == "timeout" {
 		d.Timeout = 1500 * time.Millisecond
 	}
-	p, err := NewRegistry(New("", "", t.TempDir()), d)
+	base := struct{ domain.Provider }{New("", "", t.TempDir())}
+	p, err := NewRegistry(base, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +212,7 @@ func acpFixture(mode string) int {
 		id = json.RawMessage(`999`)
 	case "invalid-stop", "max_tokens", "max_turn_requests", "refusal":
 		stop = mode
-	case "cancelled", "cancel-lost":
+	case "cancelled", "cancel-lost", "cancel-conflict":
 		var cancellation struct {
 			SessionID string `json:"sessionId"`
 		}
@@ -228,6 +229,28 @@ func acpFixture(mode string) int {
 	}
 	reply(id, map[string]string{"stopReason": stop})
 	fixtureCheck(in.Decode(new(any)) == io.EOF)
+	if strings.HasPrefix(mode, "trailing-") || mode == "cancel-conflict" {
+		for range 24 {
+			update("foreign-session", "agent_message_chunk", "foreign tail")
+		}
+		switch mode {
+		case "trailing-update":
+			update(fixtureSession, "agent_message_chunk", " after stop")
+		case "trailing-conflict":
+			reply(id, map[string]string{"stopReason": "refusal"})
+		case "trailing-error":
+			fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "id": id, "error": map[string]any{"code": -32000, "message": "fixture error"}}) == nil)
+		case "trailing-malformed":
+			_, err := io.WriteString(os.Stdout, "{\n")
+			fixtureCheck(err == nil)
+		case "trailing-oversize":
+			_, err := io.WriteString(os.Stdout, strings.Repeat("x", maxWireFrame))
+			fixtureCheck(err == nil)
+		case "cancel-conflict":
+			reply(id, map[string]string{"stopReason": "end_turn"})
+		}
+		fixtureMark("trailing-frames-written")
+	}
 	if mode == "unclean-exit" {
 		return 7
 	}
