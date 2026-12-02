@@ -102,6 +102,10 @@ func withinDirectory(root, path string) bool {
 	return root != "" && (path == root || strings.HasPrefix(path, strings.TrimSuffix(root, "/")+"/"))
 }
 
+func withinHomeRoots(foldedPath string) bool {
+	return withinDirectory("/home", foldedPath) || withinDirectory("/users", foldedPath)
+}
+
 func (b directoryBrowser) protected(path string) bool {
 	if path == "/" || strings.Contains(path, "/.") {
 		return true
@@ -112,8 +116,7 @@ func (b directoryBrowser) protected(path string) bool {
 			return true
 		}
 	}
-	home := strings.ToLower(b.home)
-	return (withinDirectory("/home", folded) || withinDirectory("/users", folded)) && !withinDirectory(home, folded)
+	return withinHomeRoots(folded) && !withinDirectory(strings.ToLower(b.home), folded)
 }
 
 func (b directoryBrowser) selectable(path string) bool {
@@ -157,6 +160,9 @@ func (b directoryBrowser) list(q request) (directoryPage, error) {
 	}
 	if canonical != path {
 		return directoryPage{}, domain.NotFound
+	}
+	if withinHomeRoots(strings.ToLower(canonical)) && !withinDirectory(b.home, canonical) {
+		return directoryPage{}, domain.Forbidden
 	}
 	entries, err := directory.ReadDir(maxDirectoryScan + 1)
 	if err != nil && !errors.Is(err, io.EOF) {

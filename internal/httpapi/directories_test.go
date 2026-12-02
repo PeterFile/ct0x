@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -153,6 +154,81 @@ func TestDirectoryBrowserListsOnlyCanonicalDirectories(t *testing.T) {
 			w := callHTTP(t, server, "GET", tc.target, "", nil)
 			if w.Code != tc.status || !strings.Contains(w.Body.String(), `"code":"`+tc.code+`"`) || strings.Contains(w.Body.String(), "private-file") {
 				t.Fatalf("status = %d, want %d %s, body = %s", w.Code, tc.status, tc.code, w.Body)
+			}
+		})
+	}
+}
+
+func TestDirectoryBrowserFencesPhysicalHome(t *testing.T) {
+	parent, _ := os.UserHomeDir()
+	if runtime.GOOS == "darwin" {
+		parent = "/Users/Shared"
+	} else if !strings.HasPrefix(parent, "/home/") {
+		t.Skip("a writable scratch parent under /home is required")
+	}
+	scratch, err := os.MkdirTemp(parent, "aw-directory-homes-")
+	if os.IsPermission(err) || os.IsNotExist(err) {
+		t.Skipf("cannot create protected-home fixture: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(scratch) })
+	base, err := filepath.EvalSymlinks(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(base, "/home/") && !strings.HasPrefix(base, "/Users/") {
+		t.Skip("scratch directory resolves outside the protected home roots")
+	}
+	for _, tc := range []struct{ name, own, variant string }{
+		{"ASCII", "Alice", "alice"},
+		{"Unicode", "İrem", "irem"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := filepath.Join(base, tc.name)
+			home := makeDirectory(t, filepath.Join(root, tc.own))
+			variant := makeDirectory(t, filepath.Join(root, tc.variant))
+			homeInfo, err := os.Stat(home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			variantInfo, err := os.Stat(variant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sameHome := os.SameFile(homeInfo, variantInfo)
+			t.Logf("fixture names %q and %q refer to the same directory: %t", tc.own, tc.variant, sameHome)
+			homeSetting := home
+			if sameHome {
+				homeSetting = variant
+			}
+			t.Setenv("HOME", homeSetting)
+			project := makeDirectory(t, filepath.Join(home, "project"))
+			server := serverFor(t, nil, DefaultAddress)
+			headers := http.Header{"Sec-Fetch-Site": {"same-origin"}}
+			got := listing(t, callHTTP(t, server, "GET", directoryEndpoint, "", headers))
+			if got.Path != home || got.Selectable || got.ParentPath != "" || len(got.Items) != 1 || got.Items[0].Path != project {
+				t.Fatalf("unexpected home listing: %+v", got)
+			}
+			got = listing(t, callHTTP(t, server, "GET", directoryURL(project), "", headers))
+			if got.Path != project || !got.Selectable || got.ParentPath != home {
+				t.Fatalf("unexpected project listing: %+v", got)
+			}
+			if sameHome {
+				w := callHTTP(t, server, "GET", directoryURL(variant), "", headers)
+				if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"code":"not_found"`) {
+					t.Fatalf("noncanonical request: status = %d, want 404 not_found, body = %s", w.Code, w.Body)
+				}
+				return
+			}
+			private := makeDirectory(t, filepath.Join(variant, "fixture-private"))
+			for _, target := range []string{variant, private} {
+				w := callHTTP(t, server, "GET", directoryURL(target), "", headers)
+				body := w.Body.String()
+				if w.Code != http.StatusForbidden || !strings.Contains(body, `"code":"forbidden"`) || strings.Contains(body, `"items"`) || strings.Contains(body, "fixture-private") {
+					t.Errorf("different home %q: status = %d, want 403 forbidden with no directory names, body = %s", filepath.Base(target), w.Code, body)
+				}
 			}
 		})
 	}
