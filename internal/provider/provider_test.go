@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -65,6 +69,8 @@ func TestProviderFixture(t *testing.T) {
 		os.Exit(0)
 	}
 	resuming := false
+	turns := 0
+	var endpoint, authorization string
 	scan := bufio.NewScanner(os.Stdin)
 	for scan.Scan() {
 		var msg map[string]any
@@ -108,14 +114,34 @@ func TestProviderFixture(t *testing.T) {
 				resuming = true
 				event("thread/tokenUsage/updated", map[string]any{"turnId": "old-turn", "tokenUsage": map[string]any{"total": billing, "last": billing}})
 			}
+		case "config/mcpServer/reload":
+			if turns != 1 {
+				os.Exit(21)
+			}
+			result(map[string]any{})
+			if mode != "warm-no-ready" {
+				event("mcpServer/startupStatus/updated", map[string]any{"name": "aw_member", "status": "starting"})
+				event("mcpServer/startupStatus/updated", map[string]any{"name": "aw_member", "status": "ready"})
+			}
 		case "mcpServerStatus/list":
 			tools := map[string]any{}
 			for i := range 16 {
 				tools[fmt.Sprint(i)] = map[string]any{}
 			}
-			if os.Getenv("AW_MEMBER_MCP_TOKEN") != "session-secret" ||
-				!strings.Contains(strings.Join(args, " "), `mcp_servers.aw_member.bearer_token_env_var="AW_MEMBER_MCP_TOKEN"`) {
+			cfg, err := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml"))
+			if err != nil || os.Getenv("AW_MEMBER_MCP_TOKEN") != "" || !strings.Contains(string(cfg), "[mcp_servers.aw_member]") {
 				os.Exit(13)
+			}
+			for _, line := range strings.Split(string(cfg), "\n") {
+				if value, ok := strings.CutPrefix(line, "url = "); ok {
+					endpoint, _ = strconv.Unquote(value)
+				}
+				if value, ok := strings.CutPrefix(line, "http_headers = { Authorization = "); ok {
+					authorization, _ = strconv.Unquote(strings.TrimSuffix(value, " }"))
+				}
+			}
+			if strings.HasPrefix(mode, "warm") && !fixtureMCP(endpoint, authorization, "initialize") {
+				os.Exit(20)
 			}
 			result(map[string]any{"data": []any{map[string]any{"name": "aw_member", "runtimeStatus": "connected", "tools": tools}}})
 		case "turn/start":
@@ -123,19 +149,26 @@ func TestProviderFixture(t *testing.T) {
 			if len(input) != 1 || input[0].(map[string]any)["text"] != "only new input" {
 				os.Exit(14)
 			}
+			turns++
+			turnID := fmt.Sprintf("turn-%d", turns)
+			start["turn"].(map[string]any)["id"] = turnID
 			result(start)
-			if mode == "lost" {
+			if mode == "lost" || (mode == "warm-uncertain" && turns == 2) {
 				os.Exit(0)
 			}
 			total := billing
-			if resuming {
-				total = map[string]any{"inputTokens": 200, "cachedInputTokens": 150, "outputTokens": 12}
-			} else {
-				event("rawResponse/completed", map[string]any{"turnId": "turn-1", "responseId": "r1", "usage": billing})
+			if strings.HasPrefix(mode, "warm") && !fixtureMCP(endpoint, authorization, "tools/call") {
+				os.Exit(19)
 			}
-			event("thread/tokenUsage/updated", map[string]any{"turnId": "turn-1", "tokenUsage": map[string]any{"last": billing, "total": total}})
-			event("item/completed", map[string]any{"turnId": "turn-1", "item": map[string]string{"id": "item-1", "type": "agentMessage", "text": "答复"}})
-			event("turn/completed", map[string]any{"turn": map[string]string{"id": "turn-1", "status": "completed"}})
+			if resuming || turns == 2 {
+				total = map[string]any{"inputTokens": 200, "cachedInputTokens": 150, "outputTokens": 12}
+			}
+			if !resuming {
+				event("rawResponse/completed", map[string]any{"turnId": turnID, "responseId": fmt.Sprintf("r%d", turns), "usage": billing})
+			}
+			event("thread/tokenUsage/updated", map[string]any{"turnId": turnID, "tokenUsage": map[string]any{"last": billing, "total": total}})
+			event("item/completed", map[string]any{"turnId": turnID, "item": map[string]string{"id": "item-1", "type": "agentMessage", "text": "答复"}})
+			event("turn/completed", map[string]any{"turn": map[string]string{"id": turnID, "status": "completed"}})
 		case "thread/compact/start":
 			result(map[string]any{})
 			event("item/completed", map[string]any{"turnId": "compact-1", "item": map[string]string{"id": "item-1", "type": "contextCompaction"}})
@@ -291,19 +324,125 @@ func TestProviderInspectAndCancelByIdentity(t *testing.T) {
 		{PID: id.PID, PGID: id.PGID, StartedAt: id.StartedAt, BootID: "other-boot"},
 		{PID: id.PID, PGID: id.PGID + 1, StartedAt: id.StartedAt, BootID: id.BootID},
 	} {
-		if err := p.Cancel(ctx, forged); !errors.Is(err, domain.PreconditionFailed) {
+		if err := p.Cancel(ctx, forged, ""); !errors.Is(err, domain.PreconditionFailed) {
 			t.Fatalf("cancel forged identity: %v", err)
 		}
 	}
 	if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessMatching {
 		t.Fatalf("inspect after mismatch state %s: %v", state, err)
 	}
-	if err := p.Cancel(ctx, id); err != nil {
+	if err := p.Cancel(ctx, id, ""); err != nil {
 		t.Fatal(err)
 	}
 	w.close()
 	w = nil
 	if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessAbsent {
 		t.Fatalf("inspect after terminated state %s: %v", state, err)
+	}
+}
+
+func fixtureMCP(endpoint, authorization, method string) bool {
+	req, err := http.NewRequest("POST", endpoint, strings.NewReader(method))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", authorization)
+	client := http.Client{Timeout: 2 * time.Second}
+	res, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	return res.StatusCode == http.StatusOK
+}
+
+func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
+	for _, mode := range []string{"warm", "warm-no-ready", "warm-uncertain"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("CODEX_HOME", t.TempDir())
+			var mu sync.Mutex
+			var received []string
+			expected := "first-claim"
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				if r.Header.Get("Authorization") != "Bearer "+expected {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				body := bufio.NewScanner(r.Body)
+				body.Scan()
+				received = append(received, expected+" "+body.Text())
+			}))
+			defer srv.Close()
+			p := New("", fixture(t, "codex", mode), t.TempDir())
+			t.Cleanup(func() {
+				if err := p.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			ctx := context.Background()
+			req := domain.RunRequest{ProviderID: "codex", SessionID: "warm-session", CWD: t.TempDir(), Prompt: "only new input",
+				MCPURL: srv.URL + "/api/v1/member-tools/mcp", MCPToken: "first-claim", ClaimToken: "first-claim"}
+			r, err := p.Run(ctx, req, nil)
+			if err != nil || r.State != domain.RunSucceeded || r.FirstCallUsage == nil || r.FirstCallUsage.CacheReadTokens != 75 {
+				t.Fatalf("first receipt %#v: %v", r, err)
+			}
+			first := r.Process
+			if state, err := p.Inspect(ctx, first); err != nil || state != domain.ProcessMatching {
+				t.Fatalf("expected idle process: %s %v", state, err)
+			}
+			req.NativeSessionID = r.NativeSessionID
+			req.MCPToken, req.ClaimToken = "second-claim", "second-claim"
+			mu.Lock()
+			expected = req.ClaimToken
+			mu.Unlock()
+			if fixtureMCP(req.MCPURL, "Bearer first-claim", "tools/call") {
+				t.Fatal("previous claim still accepted")
+			}
+			var bound []domain.ProcessIdentity
+			r, err = p.Run(ctx, req, func(e domain.ProviderEvent) error {
+				if e.Process != nil {
+					bound = append(bound, *e.Process)
+					if *e.Process == first && !errors.Is(p.Cancel(ctx, first, "first-claim"), domain.PreconditionFailed) {
+						t.Fatal("stale cancel reached the new claim")
+					}
+				}
+				return nil
+			})
+			if mode == "warm-uncertain" {
+				if err == nil || r.State != domain.RunUnknown || r.Process != first || r.AcceptedAt == nil || len(bound) != 1 {
+					t.Fatalf("uncertain receipt %#v, bindings %#v: %v", r, bound, err)
+				}
+				return
+			}
+			if err != nil || r.State != domain.RunSucceeded || r.NativeSessionID != req.NativeSessionID || r.Usage == nil ||
+				r.FirstCallUsage == nil || *r.Usage != (domain.Usage{InputTokens: 100, CacheReadTokens: 75, OutputTokens: 6}) ||
+				*r.FirstCallUsage != *r.Usage {
+				t.Fatalf("second receipt %#v: %v", r, err)
+			}
+			if mode == "warm" && (r.Process != first || len(bound) != 1) {
+				t.Fatalf("warm generation restarted: bindings %#v", bound)
+			}
+			if mode == "warm-no-ready" && (r.Process == first || len(bound) != 2 || bound[0] != first || bound[1] != r.Process) {
+				t.Fatalf("unconfirmed reload failed closed: bindings %#v", bound)
+			}
+			mu.Lock()
+			actual := strings.Join(received, ",")
+			mu.Unlock()
+			want := "first-claim initialize,first-claim tools/call,second-claim initialize,second-claim tools/call"
+			if mode == "warm-no-ready" {
+				want = "first-claim initialize,first-claim tools/call,second-claim initialize,second-claim initialize,second-claim tools/call"
+			}
+			if actual != want {
+				t.Fatalf("ingress %s", actual)
+			}
+			if err := p.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if state, err := p.Inspect(ctx, r.Process); err != nil || state != domain.ProcessAbsent {
+				t.Fatalf("process leaked after shutdown: %s %v", state, err)
+			}
+		})
 	}
 }

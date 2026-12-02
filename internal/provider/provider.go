@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -18,12 +20,15 @@ import (
 
 type Provider struct {
 	piPath, codexPath, runtimeDir string
+	codexMu                       sync.Mutex
+	codexRuns                     map[domain.ID]*codexRun
+	closed                        bool
 }
 
 var _ domain.Provider = (*Provider)(nil)
 
 func New(piPath, codexPath, runtimeDir string) *Provider {
-	return &Provider{piPath, codexPath, runtimeDir}
+	return &Provider{piPath: piPath, codexPath: codexPath, runtimeDir: runtimeDir, codexRuns: make(map[domain.ID]*codexRun)}
 }
 
 var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -100,24 +105,21 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	if e := os.MkdirAll(p.runtimeDir, 0700); e != nil {
 		return r, domain.Problem{Code: domain.Internal, Message: "无法创建执行目录"}
 	}
-	dir, e := os.MkdirTemp(p.runtimeDir, req.ProviderID+"-")
-	if e != nil {
-		return r, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
-	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	if ctx.Err() != nil {
 		return r, ctx.Err()
 	}
-	var cmd *exec.Cmd
-	if req.ProviderID == "pi" {
-		var cleanup func()
-		cmd, cleanup, e = p.piCommand(path, dir, req, false)
-		if cleanup != nil {
-			defer cleanup()
-		}
-	} else {
-		cmd, e = codexCommand(path, dir, req)
+	if req.ProviderID == "codex" {
+		return p.executeCodex(ctx, path, req, event, compact)
+	}
+	dir, e := os.MkdirTemp(p.runtimeDir, req.ProviderID+"-")
+	if e != nil {
+		return r, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
+	}
+	cmd, cleanup, e := p.piCommand(path, dir, req, false)
+	if cleanup != nil {
+		defer cleanup()
 	}
 	if e != nil {
 		return r, e
@@ -147,11 +149,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			return r, e
 		}
 	}
-	if req.ProviderID == "pi" {
-		err = runPi(wire, req, &r, event, compact)
-	} else {
-		err = runCodex(wire, req, &r, event, compact)
-	}
+	err = runPi(wire, req, &r, event, compact)
 	if err != nil && r.State == domain.RunUnknown {
 		r.Reason = "提供方未返回可核验的终态，需对账"
 	}
@@ -214,7 +212,17 @@ func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (do
 	}
 }
 
-func (p *Provider) Cancel(ctx context.Context, id domain.ProcessIdentity) error {
+func (p *Provider) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
+	p.codexMu.Lock()
+	defer p.codexMu.Unlock()
+	for _, run := range p.codexRuns {
+		if run.identity == id {
+			if run.idle != nil || run.retired || run.claim != sha256.Sum256([]byte(claimToken)) {
+				return domain.PreconditionFailed
+			}
+			run.cancelled = true
+		}
+	}
 	state, err := p.Inspect(ctx, id)
 	if err != nil {
 		return err

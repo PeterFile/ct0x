@@ -13,8 +13,33 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+func codexHome(dir string, session domain.ID) string {
+	return filepath.Join(filepath.Dir(dir), "codex-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(session))))
+}
+
+func codexConfig(dir string, req domain.RunRequest) error {
+	if req.MCPURL == "" {
+		return nil
+	}
+	tmp, err := os.CreateTemp(dir, "codex-config-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = fmt.Fprintf(tmp, "[mcp_servers.aw_member]\nurl = %s\nrequired = true\nhttp_headers = { Authorization = %s }\n",
+		strconv.Quote(req.MCPURL), strconv.Quote("Bearer "+req.MCPToken))
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, "config.toml"))
+}
+
 func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
-	home := filepath.Join(filepath.Dir(dir), "codex-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(req.SessionID))))
+	home := codexHome(dir, req.SessionID)
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return nil, err
 	}
@@ -44,15 +69,40 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 		"-c", "project_doc_max_bytes=0",
 		"-c", `approval_policy="never"`,
 		"-c", `sandbox_mode="read-only"`)
+	link := filepath.Join(home, "config.toml")
+	if stale, err := os.Readlink(link); err == nil {
+		staleDir := filepath.Dir(stale)
+		if !filepath.IsAbs(stale) || filepath.Clean(stale) != stale || filepath.Base(stale) != "config.toml" ||
+			filepath.Dir(staleDir) != filepath.Dir(dir) || !strings.HasPrefix(filepath.Base(staleDir), "codex-") {
+			return nil, protocolError
+		}
+		if info, err := os.Lstat(staleDir); err == nil {
+			if !info.IsDir() {
+				return nil, protocolError
+			}
+			if err := os.Remove(stale); err != nil && !os.IsNotExist(err) {
+				return nil, err
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+		if err := os.Remove(link); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
 	if req.MCPURL != "" {
-		args = append(args,
-			"-c", "mcp_servers.aw_member.url="+strconv.Quote(req.MCPURL),
-			"-c", `mcp_servers.aw_member.bearer_token_env_var="AW_MEMBER_MCP_TOKEN"`,
-			"-c", "mcp_servers.aw_member.required=true")
+		if err := codexConfig(dir, req); err != nil {
+			return nil, err
+		}
+		if err := os.Symlink(filepath.Join(dir, "config.toml"), link); err != nil {
+			return nil, err
+		}
 	}
 	args = append(args, "app-server", "--listen", "stdio://")
 	cmd := isolatedCommand(path, args, []string{dir, home}, protected)
-	cmd.Env = append(os.Environ(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN="+req.MCPToken)
+	cmd.Env = append(os.Environ(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
 	return cmd, nil
 }
 
@@ -63,9 +113,11 @@ type codexFrame struct {
 }
 
 type codexProtocol struct {
-	w      *wire
-	id     int
-	thread string
+	w                    *wire
+	id                   int
+	thread, previousTurn string
+	total                *domain.Usage
+	catalog              [32]byte
 }
 
 func (c *codexProtocol) call(method string, params any, consume func(codexFrame) error) (json.RawMessage, error) {
@@ -244,10 +296,12 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 	return nil
 }
 
-func runCodex(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
-	c := codexProtocol{w: w}
-	if err := c.initialize(); err != nil {
-		return err
+func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact, warm bool) error {
+	w := c.w
+	if !warm {
+		if err := c.initialize(); err != nil {
+			return err
+		}
 	}
 	args := map[string]any{"cwd": req.CWD, "sandbox": "read-only", "approvalPolicy": "never"}
 	if req.SystemPrompt != "" {
@@ -269,41 +323,40 @@ func runCodex(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event 
 	}
 	defer func() {
 		r.Usage = usageDelta(t.lastTotal, t.baseline)
+		if t.lastTotal != nil {
+			c.total = t.lastTotal
+		}
 		r.FirstCallUsage = t.first
 		if len(t.responses) > 0 {
 			r.FirstCallUsage = t.rawFirst
 		}
 	}()
-	data, err := c.call(method, args, t.captureBaseline)
-	if err != nil {
-		return err
-	}
-	var started struct {
-		Thread struct {
-			ID, CWD   string
-			Ephemeral *bool
-			Status    struct{ Type string }
+	if !warm {
+		data, err := c.call(method, args, t.captureBaseline)
+		if err != nil {
+			return err
 		}
+		var started struct {
+			Thread struct {
+				ID, CWD   string
+				Ephemeral *bool
+				Status    struct{ Type string }
+			}
+		}
+		if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
+			started.Thread.Ephemeral == nil || *started.Thread.Ephemeral || started.Thread.Status.Type != "idle" ||
+			(req.NativeSessionID != "" && started.Thread.ID != req.NativeSessionID) {
+			return protocolError
+		}
+		c.thread = started.Thread.ID
+	} else {
+		t.baseline = c.total
 	}
-	if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
-		started.Thread.Ephemeral == nil || *started.Thread.Ephemeral || started.Thread.Status.Type != "idle" ||
-		(req.NativeSessionID != "" && started.Thread.ID != req.NativeSessionID) {
-		return protocolError
-	}
-	c.thread = started.Thread.ID
 	t.thread = c.thread
 	r.NativeSessionID = c.thread
 	if req.MCPURL != "" {
-		data, err := c.call("mcpServerStatus/list", map[string]any{"threadId": c.thread, "serverName": "aw_member"}, t.captureBaseline)
-		var result struct {
-			Data []struct {
-				Name, RuntimeStatus string
-				Tools               map[string]json.RawMessage
-			}
-		}
-		if err != nil || json.Unmarshal(data, &result) != nil || len(result.Data) != 1 ||
-			result.Data[0].Name != "aw_member" || result.Data[0].RuntimeStatus != "connected" || len(result.Data[0].Tools) != 16 {
-			return protocolError
+		if err := c.ready(t.captureBaseline, warm); err != nil {
+			return err
 		}
 	}
 	r.State = domain.RunUnknown
@@ -334,6 +387,9 @@ func runCodex(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event 
 			start.Turn.Status != "inProgress" || (t.turn != "" && t.turn != start.Turn.ID) {
 			return protocolError
 		}
+		if start.Turn.ID == c.previousTurn {
+			return protocolError
+		}
 		t.turn = start.Turn.ID
 		for _, frame := range early {
 			if err := t.consume(frame); err != nil {
@@ -359,6 +415,7 @@ func runCodex(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event 
 			return err
 		}
 	}
+	c.previousTurn = t.terminal.ID
 	switch t.terminal.Status {
 	case "completed":
 		if compact {
@@ -385,5 +442,52 @@ func runCodex(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event 
 	default:
 		return protocolError
 	}
+	return nil
+}
+
+func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool) error {
+	starting, ready := false, false
+	observe := func(frame codexFrame) error {
+		if frame.Method == "mcpServer/startupStatus/updated" {
+			var state struct{ ThreadID, Name, Status string }
+			if json.Unmarshal(frame.Params, &state) != nil {
+				return protocolError
+			}
+			if state.ThreadID == c.thread && state.Name == "aw_member" {
+				switch state.Status {
+				case "starting":
+					starting, ready = true, false
+				case "ready":
+					ready = starting
+				}
+			}
+		}
+		return baseline(frame)
+	}
+	if warm {
+		if _, err := c.call("config/mcpServer/reload", map[string]any{}, observe); err != nil {
+			return err
+		}
+	}
+	data, err := c.call("mcpServerStatus/list", map[string]any{"threadId": c.thread, "serverName": "aw_member"}, observe)
+	var result struct {
+		Data []struct {
+			Name, RuntimeStatus string
+			Tools               map[string]json.RawMessage
+		}
+	}
+	if err != nil || json.Unmarshal(data, &result) != nil || len(result.Data) != 1 || result.Data[0].Name != "aw_member" ||
+		result.Data[0].RuntimeStatus != "connected" || len(result.Data[0].Tools) != 16 || (warm && !ready) {
+		return protocolError
+	}
+	catalog, err := json.Marshal(result.Data[0].Tools)
+	if err != nil {
+		return protocolError
+	}
+	digest := sha256.Sum256(catalog)
+	if warm && c.catalog != digest {
+		return protocolError
+	}
+	c.catalog = digest
 	return nil
 }
