@@ -45,12 +45,27 @@ func (r repository) ThreadState(s domain.Scope, task domain.ID) ([]domain.Thread
 		err = row.Scan(&f.ProjectID, &f.ChannelID, &f.ThreadID, &f.TaskID, &f.TaskRevision, &f.Revision, &f.Kind, &f.Content,
 			&f.SourceMessageID, &f.SourceSequence, &f.CoveredThroughMessageID, &f.CoveredThroughSequence, when(&f.ConfirmedAt), &f.Slot)
 		return
-	}, `SELECT project_id,channel_id,thread_id,task_id,task_revision,revision,kind,content,COALESCE(source_message_id,''),
+	}, `WITH heads AS MATERIALIZED (
+		SELECT * FROM thread_state_revisions INDEXED BY idx_thread_state_head
+		WHERE project_id=?1 AND channel_id=?2 AND thread_id=?3 AND task_id=?4 AND is_head=1
+		AND task_revision=(SELECT MAX(task_revision) FROM thread_state_revisions
+			WHERE project_id=?1 AND channel_id=?2 AND thread_id=?3 AND task_id=?4 AND is_head=1)
+	), constraint_range AS (
+		SELECT MAX(task_revision) AS task_revision,
+			COALESCE(MAX(revision) FILTER (WHERE slot=1 AND kind='constraint'),0) AS replacement,
+			MAX(revision) FILTER (WHERE slot=4 AND kind='constraint') AS latest_addition
+		FROM heads
+	), current_facts AS (
+		SELECT * FROM heads WHERE slot<>4 OR kind<>'constraint'
+		UNION ALL
+		SELECT f.* FROM constraint_range b JOIN thread_state_revisions f
+			ON f.project_id=?1 AND f.channel_id=?2 AND f.thread_id=?3 AND f.task_id=?4 AND f.task_revision=b.task_revision
+			AND f.revision>b.replacement AND f.revision<=b.latest_addition
+		WHERE f.slot=4 AND f.kind='constraint'
+	)
+	SELECT project_id,channel_id,thread_id,task_id,task_revision,revision,kind,content,COALESCE(source_message_id,''),
 		source_sequence,COALESCE(covered_through_message_id,''),COALESCE(covered_through_sequence,0),confirmed_at,slot
-		FROM thread_state_revisions WHERE project_id=? AND channel_id=? AND thread_id=? AND task_id=? AND is_head=1
-		AND task_revision=(SELECT MAX(h.task_revision) FROM thread_state_revisions h
-			WHERE h.project_id=? AND h.channel_id=? AND h.thread_id=? AND h.task_id=? AND h.is_head=1)
-		ORDER BY revision DESC`, s.ProjectID, s.ChannelID, s.ThreadID, task, s.ProjectID, s.ChannelID, s.ThreadID, task)
+	FROM current_facts ORDER BY revision DESC`, s.ProjectID, s.ChannelID, s.ThreadID, task)
 }
 
 func (r repository) InsertThreadFact(f domain.ThreadFact) error {

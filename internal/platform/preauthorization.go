@@ -57,10 +57,15 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 	if err != nil {
 		return child, err
 	}
-	for _, fact := range facts {
-		if fact.Kind == domain.ThreadConstraint {
-			fact.TaskID, fact.TaskRevision, fact.Revision = child.ID, child.Revision, 2
-			return child, tx.InsertThreadFact(fact)
+	revision := int64(1)
+	for _, fact := range slices.Backward(facts) {
+		if fact.Kind != domain.ThreadConstraint || fact.TaskRevision != parent.Revision {
+			continue
+		}
+		revision = max(revision+1, fact.Revision)
+		fact.TaskID, fact.TaskRevision, fact.Revision = child.ID, child.Revision, revision
+		if err := tx.InsertThreadFact(fact); err != nil {
+			return child, err
 		}
 	}
 	return child, nil

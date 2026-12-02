@@ -3,6 +3,7 @@ package coordination
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -72,7 +73,7 @@ func WorkspaceWriteProhibited(text string) bool {
 
 func workspaceWriteIntent(text string) writeIntent {
 	intent := writeUnspecified
-	for _, statement := range intentStatement.FindAllString(textOutsideQuotes(text, true), -1) {
+	for _, statement := range intentStatement.FindAllString(directiveText(text, true), -1) {
 		statement = strings.TrimSpace(statement)
 		question := strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?")
 		if question {
@@ -86,12 +87,16 @@ func workspaceWriteIntent(text string) writeIntent {
 		previousDirective := false
 		for i, clause := range clauses {
 			clause = strings.TrimSpace(clause)
-			body, _ := constraintBody(clause)
+			plain := withoutExplanations(clause)
+			if plain == "" {
+				continue
+			}
+			body, _ := constraintBody(plain)
 			body = strings.TrimSpace(body)
 			if report := reportedSpeech.FindStringIndex(body); report != nil {
 				speech := strings.TrimSpace(body[report[1]:])
 				if speech == "" && i+1 < len(clauses) {
-					speech = strings.TrimSpace(clauses[i+1])
+					speech = withoutExplanations(clauses[i+1])
 				}
 				if speech != "\ufffc" {
 					break
@@ -108,7 +113,7 @@ func workspaceWriteIntent(text string) writeIntent {
 			currentDirective := workRequest(clause)
 			match := writeDirective.FindStringSubmatchIndex(clause)
 			if match != nil {
-				complement := strings.TrimSpace(clause[match[1]:])
+				complement := withoutExplanations(clause[match[1]:])
 				if (i == 0 || match[2] != match[3] || (previousDirective && !strings.HasPrefix(complement, "的"))) && !writeComplement.MatchString(complement) {
 					intent = writeRequested
 					currentDirective = true
@@ -118,4 +123,50 @@ func workspaceWriteIntent(text string) writeIntent {
 		}
 	}
 	return intent
+}
+
+const emptyExplanation = "()"
+
+func directiveText(text string, asciiSingleQuotes bool) string {
+	text = textOutsideQuotes(text, asciiSingleQuotes)
+	var outside strings.Builder
+	var closing []rune
+	var start, written int
+	for i, r := range text {
+		switch r {
+		case '(', '（':
+			if len(closing) == 0 {
+				start = i
+			}
+			if r == '(' {
+				closing = append(closing, ')')
+			} else {
+				closing = append(closing, '）')
+			}
+		case ')', '）':
+			if len(closing) == 0 {
+				continue
+			}
+			last := len(closing) - 1
+			if closing[last] != r {
+				closing = closing[:0]
+				continue
+			}
+			closing = closing[:last]
+			if len(closing) == 0 {
+				outside.WriteString(text[written:start])
+				outside.WriteString(emptyExplanation)
+				written = i + utf8.RuneLen(r)
+			}
+		}
+	}
+	if written == 0 {
+		return text
+	}
+	outside.WriteString(text[written:])
+	return outside.String()
+}
+
+func withoutExplanations(text string) string {
+	return strings.TrimSpace(strings.ReplaceAll(text, emptyExplanation, " "))
 }

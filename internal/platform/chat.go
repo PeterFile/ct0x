@@ -211,16 +211,26 @@ func enqueue(tx domain.Transaction, events *[]domain.Event, m domain.Message, me
 	return d, nil
 }
 
-func recordThreadStatement(tx domain.Transaction, events *[]domain.Event, m domain.Message, constraint bool) error {
+func constraintSlot(mode coordination.ConstraintMode) int {
+	if mode == coordination.AppendConstraint {
+		return 4
+	}
+	return 1
+}
+
+func recordThreadStatement(tx domain.Transaction, events *[]domain.Event, m domain.Message, constraint coordination.ConstraintMode) error {
 	if len(m.Content) > 1024 {
+		if constraint != coordination.NotConstraint {
+			return domain.Problem{Code: domain.Invalid, Message: "约束超过 1024 字节"}
+		}
 		return nil
 	}
 	var kind domain.ThreadFactKind
 	var slot int
 	text := strings.TrimSpace(m.Content)
 	switch {
-	case constraint:
-		kind, slot = domain.ThreadConstraint, 1
+	case constraint != coordination.NotConstraint:
+		kind, slot = domain.ThreadConstraint, constraintSlot(constraint)
 	case strings.HasPrefix(text, "目标："):
 		kind, slot = domain.ThreadGoal, 0
 	case strings.HasPrefix(text, "决定："), strings.HasPrefix(text, "确认："):

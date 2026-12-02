@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/scheduler"
 )
@@ -541,6 +542,13 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	}
 	w = domain.TaskWorkInput{ID: newID(), Scope: scope, Content: in.Content, TaskID: id, TaskRevision: t.Revision, AssignmentID: t.Assignment.ID,
 		MandateID: t.Mandate.ID, WorkerMemberID: t.Assignment.MemberID, SourceMessageID: source.ID, Status: "pending", CreatedAt: now()}
+	change := coordination.ConstraintChange(in.Constraint)
+	if in.Constraint == "" {
+		change = coordination.ConstraintChange(in.Content)
+		if change != coordination.NotConstraint {
+			in.Constraint = in.Content
+		}
+	}
 	if in.Constraint != "" {
 		if len(in.Constraint) > 1024 {
 			return w, domain.Problem{Code: domain.Invalid, Message: "约束超过 1024 字节"}
@@ -549,27 +557,32 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		if err != nil {
 			return w, err
 		}
-		var revision int64 = 1
-		for _, old := range facts {
-			revision = max(revision, old.Revision+1)
-			if old.Kind == domain.ThreadConstraint {
-				w.BeforeRevision, w.BeforeConstraint = old.Revision, old.Content
-			}
+		appendConstraint := change == coordination.AppendConstraint
+		if appendConstraint && t.Revision > 1 && (len(facts) == 0 || facts[0].TaskRevision != t.Revision) {
+			return w, domain.Problem{Code: domain.PreconditionFailed, Message: "请在当前任务约束所在的话题补充约束"}
 		}
-		w.AfterRevision, w.Constraint = w.BeforeRevision+1, in.Constraint
+		revision := int64(1)
+		if len(facts) > 0 {
+			revision = facts[0].Revision + 1
+		}
 		t.Revision++
 		w.TaskRevision = t.Revision
-		for _, old := range facts {
+		for _, old := range slices.Backward(facts) {
 			if old.Kind == domain.ThreadConstraint {
-				continue
+				w.BeforeRevision, w.BeforeConstraint = old.Revision, old.Content
+				if !appendConstraint {
+					continue
+				}
 			}
 			old.TaskRevision = t.Revision
 			if err := tx.InsertThreadFact(old); err != nil {
 				return w, err
 			}
 		}
+		w.AfterRevision, w.Constraint = w.BeforeRevision+1, in.Constraint
 		if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, TaskID: id, TaskRevision: t.Revision, Revision: revision,
-			Kind: domain.ThreadConstraint, Content: in.Constraint, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: now(), Slot: 1}); err != nil {
+			Kind: domain.ThreadConstraint, Content: in.Constraint, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: now(),
+			Slot: constraintSlot(change)}); err != nil {
 			return w, err
 		}
 	}

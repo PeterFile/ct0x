@@ -84,7 +84,7 @@ const DiscussionDirectiveKeyword = "讨论"
 
 var (
 	intentStatement    = regexp.MustCompile(`[^。！？!?；;]+[！？!?]?`)
-	constraintEnvelope = regexp.MustCompile(`^(?:(?:补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|约束[：:]|(验收)[：:]) *`)
+	constraintEnvelope = regexp.MustCompile(`^(?:(补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|(约束|验收)[：:]) *`)
 	startDirective     = regexp.MustCompile(
 		`^(?:(?:好(?:的|吧)?|行|可以|我(?:同意|确认|决定))[，,：: ]*)?(?:那就|就)?(?:现在|马上|接下来|正式)?(?:请|麻烦)?(?:你们?)?` +
 			`(?:(?:按(?:照)?|照)(?:刚才|之前|上面|讨论|这|那|约定|方案|计划|已定|\x{fffc})[^，,：:\n]{0,28}?(?:开始做|开始执行|执行|落实|办|做)|交给你们?(?:来)?做|开始做|开始执行|开工|动手)吧?(?:[[:space:]，,：:.]|$)`)
@@ -93,18 +93,40 @@ var (
 	discussOnlyDirective = regexp.MustCompile(`^(?:(?:请|我们|这次|本次|本轮|现在|暂时|先) *)*(?:只|仅|先)` + DiscussionDirectiveKeyword)
 )
 
-func constraintBody(text string) (string, bool) {
+type ConstraintMode int
+
+const (
+	NotConstraint ConstraintMode = iota
+	ReplaceConstraints
+	AppendConstraint
+)
+
+func constraintBody(text string) (string, ConstraintMode) {
 	match := constraintEnvelope.FindStringSubmatch(text)
 	if match == nil {
-		return text, false
+		return text, NotConstraint
 	}
-	return text[len(match[0]):], match[1] == ""
+	body := text[len(match[0]):]
+	if match[2] == "验收" {
+		return body, NotConstraint
+	}
+	switch match[1] {
+	case "补充约束", "新增约束", "补充要求":
+		return body, AppendConstraint
+	default:
+		return body, ReplaceConstraints
+	}
+}
+
+func ConstraintChange(text string) ConstraintMode {
+	_, change := constraintBody(strings.TrimSpace(text))
+	return change
 }
 
 type ParsedIntent struct {
 	Action     Intent
 	WorkHold   bool
-	Constraint bool
+	Constraint ConstraintMode
 }
 
 func Classify(text string) Intent {
@@ -121,15 +143,18 @@ func ParseIntent(text string) ParsedIntent {
 
 func parseIntent(text string, asciiSingleQuotes bool) ParsedIntent {
 	text = strings.TrimSpace(text)
-	_, explicitConstraint := constraintBody(text)
-	parsed := ParsedIntent{Action: Discuss, Constraint: explicitConstraint || strings.HasPrefix(text, "必须")}
+	change := ConstraintChange(text)
+	parsed := ParsedIntent{Action: Discuss, Constraint: change}
+	if change == NotConstraint && strings.HasPrefix(text, "必须") {
+		parsed.Constraint = AppendConstraint
+	}
 	if discussOnlyDirective.MatchString(text) {
 		parsed.Action = DiscussOnly
-	} else if explicitConstraint {
+	} else if change != NotConstraint {
 		parsed.Action = AddConstraint
 		return parsed
 	}
-	for _, statement := range intentStatement.FindAllString(textOutsideQuotes(text, asciiSingleQuotes), -1) {
+	for _, statement := range intentStatement.FindAllString(directiveText(text, asciiSingleQuotes), -1) {
 		statement = strings.TrimSpace(statement)
 		if strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?") {
 			continue

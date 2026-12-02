@@ -75,6 +75,7 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 			if tc.many {
 				record("plan", "计划：逐项列出设置", domain.ThreadPlan, domain.RoutePublic)
 				record("decision", "决定：确认输出格式", domain.ThreadDecision, domain.RoutePublic)
+				record("must", "必须逐项核对", domain.ThreadConstraint, domain.RoutePublic)
 				for i := range 13 {
 					record(fmt.Sprint("additional-", i), fmt.Sprintf("新增约束：列出第 %d 项设置", i), domain.ThreadConstraint, domain.RoutePublic)
 				}
@@ -338,6 +339,7 @@ func TestPreauthorizedSplitInheritsAllCurrentTaskConstraints(t *testing.T) {
 	old := postConstraint("约束：报告采用旧版格式")
 	prohibition := postConstraint("修改约束：禁止修改任何文件")
 	supplement := postConstraint("新增约束：输出用中文")
+	later := postConstraint("补充要求：列出样本来源")
 	worker := f.member(t, "接手负责人", domain.Permanent)
 	if _, err := f.s.LeaveMember(f.ctx, f.scope, first.ID, key("leave")); err != nil {
 		t.Fatal(err)
@@ -359,7 +361,7 @@ func TestPreauthorizedSplitInheritsAllCurrentTaskConstraints(t *testing.T) {
 	}
 	facts := libraryResponse[[]domain.ThreadFact](t, libraryRequest(t, api, http.MethodGet,
 		channelAPI(scope)+"/threads/"+string(scope.ThreadID)+"/state", "", "", nil), http.StatusOK)
-	for _, source := range []domain.Message{prohibition, supplement} {
+	for _, source := range []domain.Message{prohibition, supplement, later} {
 		if !slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool {
 			return fact.TaskID == child.ID && fact.TaskRevision == child.Revision && fact.Kind == domain.ThreadConstraint &&
 				fact.SourceMessageID == source.ID && fact.SourceSequence == source.Sequence && fact.Content == source.Content
