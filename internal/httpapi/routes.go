@@ -14,6 +14,9 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/providers", "", func(q request) ([]domain.ProviderStatus, error) {
 			return s.Providers(q.ctx)
 		}),
+		read("/api/v1/providers/candidates", "", func(q request) ([]domain.ProviderInstallations, error) {
+			return s.ProviderInstallations(q.ctx)
+		}),
 		read("/api/v1/skills", pageFields+" "+scopeFields+" "+"q", func(q request) (domain.Page[domain.SkillSnapshot], error) {
 			return s.Skills(q.ctx, q.scope, q.query.Get("q"), q.page)
 		}),
@@ -135,6 +138,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		change(http.MethodPost, "/api/v1/providers/reprobe", "", http.StatusOK, func(q request, _ noBody, _ domain.Mutation) ([]domain.ProviderStatus, error) {
 			return s.ReprobeProviders(q.ctx)
+		}),
+		change(http.MethodPost, "/api/v1/providers/{provider}/selection", "", http.StatusOK, func(q request, body domain.ProviderBinary, mutation domain.Mutation) (domain.ProviderBinary, error) {
+			return s.SelectProviderBinary(q.ctx, string(q.id("provider")), body, mutation)
 		}),
 		change(http.MethodPost, "/api/v1/skills", "", http.StatusCreated, func(q request, body domain.SkillInput, mutation domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.SaveSkill(q.ctx, body, mutation)

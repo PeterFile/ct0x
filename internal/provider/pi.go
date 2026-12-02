@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/proc"
 )
 
 //go:embed pi_thin_mcp.mjs
@@ -131,7 +132,7 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
-	cmd.Env = append(cmd.Env, "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
+	cmd.Env = append(cmd.Env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
 		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN="+token, "AW_MEMBER_MCP_BINDING_FILE="+binding)
 	success = true
 	return cmd, cleanup, nil

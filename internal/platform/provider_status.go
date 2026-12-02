@@ -3,6 +3,8 @@ package platform
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -18,12 +20,14 @@ func (s *Service) Providers(ctx context.Context) ([]domain.ProviderStatus, error
 	}
 	return view(ctx, s, func(r domain.Reader) ([]domain.ProviderStatus, error) {
 		for i, status := range statuses {
+			var err error
 			if status.Install == domain.InstallPresent && status.Selection().Bound() {
-				var err error
 				statuses[i], err = r.ProviderSnapshot(status.Selection())
-				if err != nil {
-					return nil, err
-				}
+			} else {
+				statuses[i], err = r.ProviderObservation(status.ID)
+			}
+			if err != nil {
+				return nil, err
 			}
 		}
 		return statuses, nil
@@ -33,7 +37,81 @@ func (s *Service) Providers(ctx context.Context) ([]domain.ProviderStatus, error
 func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus, error) {
 	s.reprobeMu.Lock()
 	defer s.reprobeMu.Unlock()
-	statuses, err := s.provider.Probe(ctx)
+	return s.reprobeProviders(ctx, "")
+}
+
+type providerInstaller interface {
+	ProviderInstallations(context.Context) ([]domain.ProviderInstallations, error)
+	ValidateProviderChoice(context.Context, string, domain.ProviderBinary) error
+	UseProviderChoices(map[string]domain.ProviderBinary)
+	ProbeProvider(context.Context, string) (domain.ProviderStatus, error)
+}
+
+func (s *Service) ProviderInstallations(ctx context.Context) ([]domain.ProviderInstallations, error) {
+	if adapter, ok := s.provider.(providerInstaller); ok {
+		return adapter.ProviderInstallations(ctx)
+	}
+	return []domain.ProviderInstallations{}, nil
+}
+
+func (s *Service) SelectProviderBinary(ctx context.Context, id string, choice domain.ProviderBinary, m domain.Mutation) (domain.ProviderBinary, error) {
+	adapter, ok := s.provider.(providerInstaller)
+	if !ok {
+		return domain.ProviderBinary{}, domain.Unavailable
+	}
+	s.reprobeMu.Lock()
+	defer s.reprobeMu.Unlock()
+	validation := adapter.ValidateProviderChoice(ctx, id, choice)
+	changed := false
+	out, err := mutate(ctx, s, "select_provider_binary", domain.LocalUser, domain.ID(id), m, func(tx domain.Transaction, _ *[]domain.Event) (domain.ProviderBinary, error) {
+		if validation != nil {
+			return domain.ProviderBinary{}, validation
+		}
+		changed = true
+		return choice, tx.SaveProviderChoice(id, choice)
+	})
+	if err != nil || !changed {
+		return out, err
+	}
+
+	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+	defer cancel()
+	if _, err := s.reprobeProviders(probeCtx, id); err != nil {
+		slog.Warn("已保存提供方选择，重新检测未完成", "provider", id, "error", err)
+		s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})
+	}
+	return out, nil
+}
+
+func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.ProviderStatus, error) {
+	var position int
+	if id != "" {
+		s.probeMu.Lock()
+		position = slices.IndexFunc(s.providers, func(status domain.ProviderStatus) bool { return status.ID == id })
+		if position >= 0 {
+			s.providers = slices.Delete(s.providers, position, position+1)
+		} else {
+			position = len(s.providers)
+		}
+		s.probeMu.Unlock()
+	}
+	adapter, selectable := s.provider.(providerInstaller)
+	if selectable {
+		choices, err := view(ctx, s, domain.Reader.ProviderChoices)
+		if err != nil {
+			return nil, err
+		}
+		adapter.UseProviderChoices(choices)
+	}
+	var statuses []domain.ProviderStatus
+	var err error
+	if id == "" {
+		statuses, err = s.provider.Probe(ctx)
+	} else {
+		var status domain.ProviderStatus
+		status, err = adapter.ProbeProvider(ctx, id)
+		statuses = []domain.ProviderStatus{status}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -46,6 +124,9 @@ func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus
 			if status.Capabilities != (domain.AdapterCapabilities{}) {
 				status.CapabilityObservedAt = &status.CheckedAt
 			}
+			if err := tx.SaveProviderObservation(*status); err != nil {
+				return err
+			}
 			key := status.Selection()
 			if status.Install != domain.InstallPresent || !key.Bound() {
 				continue
@@ -55,6 +136,7 @@ func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus
 				status.Connectivity, status.ConnectivityEvidence = prior.Connectivity, prior.ConnectivityEvidence
 				status.Trust, status.TrustObservedAt = prior.Trust, prior.TrustObservedAt
 				status.Capabilities = mergeCapabilities(status.Capabilities, prior.Capabilities)
+				status.Capabilities.Sandbox = prior.TrustObservedAt != nil && prior.Trust == domain.ProviderSandbox
 				if prior.CapabilityObservedAt != nil && (status.CapabilityObservedAt == nil || prior.CapabilityObservedAt.After(*status.CapabilityObservedAt)) {
 					status.CapabilityObservedAt = prior.CapabilityObservedAt
 				}
@@ -70,7 +152,11 @@ func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus
 		return nil, err
 	}
 	s.probeMu.Lock()
-	s.providers = statuses
+	if id == "" {
+		s.providers = statuses
+	} else {
+		s.providers = slices.Insert(s.providers, position, statuses...)
+	}
 	s.probeMu.Unlock()
 	s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})
 	return s.Providers(ctx)
@@ -79,7 +165,7 @@ func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus
 func mergeCapabilities(a, b domain.AdapterCapabilities) domain.AdapterCapabilities {
 	return domain.AdapterCapabilities{
 		Resume: a.Resume || b.Resume, AppendInput: a.AppendInput || b.AppendInput, MCP: a.MCP || b.MCP,
-		Compact: a.Compact || b.Compact, Usage: a.Usage || b.Usage, Sandbox: a.Sandbox || b.Sandbox,
+		Compact: a.Compact || b.Compact, Usage: a.Usage || b.Usage, Sandbox: a.Sandbox,
 	}
 }
 
@@ -142,14 +228,16 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 		status.Connectivity = connectivity
 		status.ConnectivityEvidence = &domain.ProviderConnectivityEvidence{Outcome: evidence.Outcome, ObservedAt: at}
 	}
+	sandboxObserved := false
 	switch evidence.Trust {
 	case domain.ProviderSandbox, domain.TrustedLocal:
-		caps.Sandbox = evidence.Trust == domain.ProviderSandbox
 		if newerObservation(at, status.TrustObservedAt) {
 			status.Trust, status.TrustObservedAt = evidence.Trust, &at
+			sandboxObserved = status.Capabilities.Sandbox != (evidence.Trust == domain.ProviderSandbox)
+			status.Capabilities.Sandbox = evidence.Trust == domain.ProviderSandbox
 		}
 	}
-	if caps != (domain.AdapterCapabilities{}) {
+	if caps != (domain.AdapterCapabilities{}) || sandboxObserved {
 		status.Capabilities = mergeCapabilities(status.Capabilities, caps)
 		if newerObservation(at, status.CapabilityObservedAt) {
 			status.CapabilityObservedAt = &at

@@ -15,6 +15,90 @@ import (
 	"agentworkspace/internal/store"
 )
 
+func TestProviderProbePersistsIncompleteInstallationObservations(t *testing.T) {
+	p := &statusTestProvider{testProvider: &testProvider{}}
+	root := t.TempDir()
+	p.selected.Store(installedProvider)
+	s, _ := openProviderStatusService(t, root, p)
+	ctx := context.Background()
+	for _, input := range []struct {
+		install       domain.InstallState
+		path, version string
+	}{
+		{domain.InstallMissing, "", ""},
+		{domain.InstallIncompatible, "/provider/incompatible", ""},
+		{domain.InstallIncompatible, "/provider/incompatible", "0.1.0"},
+	} {
+		want := domain.ProviderStatus{ID: "test", Name: "Test", Transport: "rpc", Install: input.install,
+			Path: input.path, Version: input.version, Account: domain.AccountUnknown,
+			Connectivity: domain.ConnectivityUnchecked, CheckedAt: time.Unix(200, 0).UTC()}
+		p.selected.Store(want)
+		statuses, err := s.ReprobeProviders(ctx)
+		if err != nil || len(statuses) != 1 || statuses[0].Selection() != want.Selection() || statuses[0].Install != want.Install {
+			t.Fatalf("probe observed %+v, %v, want %+v", statuses, err, want)
+		}
+		db, err := store.Open(filepath.Join(root, "workspace.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = db.View(ctx, func(r domain.Reader) error {
+			actual, err := r.ProviderObservation(want.ID)
+			if err != nil {
+				return err
+			}
+			if actual.Install != want.Install || actual.Selection() != want.Selection() || actual.CheckedAt != want.CheckedAt {
+				t.Errorf("stored %+v, want %+v", actual, want)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Errorf("read persisted %s observation at %q version %q: %v", input.install, input.path, input.version, err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestProviderSandboxFollowsLatestTrustObservation(t *testing.T) {
+	p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+	next := make(chan map[string]any, 1)
+	p.run = func(_ context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		r := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "完成"}
+		if err := event(domain.ProviderEvent{Process: &process}); err != nil {
+			return r, err
+		}
+		return r, setEvidence(&r, "provider", <-next)
+	}
+	f, _, _ := newProviderStatusService(t, p)
+	member := f.member(t, "执行者", domain.Permanent)
+	for i, tc := range []struct {
+		trust domain.TrustLevel
+		at    int64
+		want  bool
+	}{
+		{domain.ProviderSandbox, 120, true},
+		{domain.TrustedLocal, 140, false},
+		{domain.ProviderSandbox, 130, false},
+	} {
+		next <- providerObservation(installedProvider, "", tc.trust, tc.at)
+		id := fmt.Sprintf("sandbox-%d", i)
+		f.message(t, domain.MessageInput{Content: id, RecipientMemberIDs: []domain.ID{member.ID}}, key(id))
+		nextRun(t, f.p)
+		waitFor(t, func() bool {
+			runs, err := f.s.AgentRuns(f.ctx, f.scope, member.ID, domain.PageQuery{})
+			return err == nil && len(runs.Items) == i+1 && runs.Items[0].State == domain.RunSucceeded
+		})
+		statuses, err := f.s.ReprobeProviders(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := statuses[0]; got.Capabilities.Sandbox != tc.want || (got.Trust == domain.ProviderSandbox) != tc.want {
+			t.Errorf("observation %d gave trust=%s sandbox=%t, want sandbox=%t", tc.at, got.Trust, got.Capabilities.Sandbox, tc.want)
+		}
+	}
+}
+
 type statusTestProvider struct {
 	*testProvider
 	selected atomic.Value

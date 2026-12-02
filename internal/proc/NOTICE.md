@@ -6,7 +6,7 @@ The upstream source is pinned to commit `fd3f46f035fbac183b57b6d7c441bb6d0f0f129
 
 ## Read-only discovery
 
-`LoginPath` combines the inherited absolute PATH entries and platform defaults. `UserPath` also includes known install directories and returns the result without mutating the process environment. A directory configured only in a login profile or `.npmrc` becomes visible through an inherited PATH entry, an absolute installer environment setting, or an explicit path. See `TestDiscoveryPathsAreStatic` and `TestFindToolsEnumeratesVersionManagers`.
+`LoginPath` combines the inherited absolute PATH entries and platform defaults. On macOS it also reads `/etc/paths` and `/etc/paths.d`. `UserPath` includes known install directories and returns the result without mutating the process environment. Discovery checks installed Homebrew formula versions under known Cellar directories. A directory configured only in a login profile or `.npmrc` becomes visible through an inherited PATH entry, an absolute installer environment setting, or an explicit path. See `TestDiscoveryPathsAreStatic` and `TestFindToolsEnumeratesVersionManagers`.
 
 `Unwrap` resolves supported mise and rtx wrappers against their installed directories. A versionless wrapper selects the highest visible installed version in the matched tool directory. A pinned wrapper needs a matching installation. Shell-dependent activation, project config, and other dynamic settings can select a different version. See `TestUnwrapUsesStaticMiseAndRtxInstallations`.
 

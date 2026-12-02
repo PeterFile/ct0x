@@ -99,7 +99,7 @@ func (f *finder) findTools(name string) []string {
 	for _, manager := range f.managerDirs() {
 		managed = append(managed, manager.toolBins(name, "")...)
 	}
-	dirs := absoluteDirs(slices.Concat(f.inheritedPath(), f.userBinDirs(), managed, f.system))
+	dirs := absoluteDirs(slices.Concat(f.inheritedPath(), f.userBinDirs(), managed, f.system, f.homebrewBins(name)))
 	var paths []string
 	seen := map[string]bool{}
 	for _, path := range f.lookup(lookupKey{name, true}, dirs) {

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type {
-  AgentRun, Attempt, ProcessIdentity, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput,
+  AgentRun, Attempt, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput,
   ReconcileResult, Scope, Session, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
@@ -11,7 +11,7 @@ import { runStates } from "./tasks";
 
 type ViewProps = { context: PanelContext; write: Write };
 
-const install = { missing: "未安装", installed: "已安装", incompatible: "不兼容" };
+const install = { missing: "未找到", installed: "已安装", incompatible: "不兼容" };
 const account = { unknown: "未知", logged_in: "已登录", logged_out: "未登录", not_required: "无需登录" };
 const connectivity = { unchecked: "未检测", available: "可用", unavailable: "不可用", limited: "受限" };
 const capabilities = [
@@ -21,20 +21,72 @@ const capabilities = [
 
 export function Providers({ context, write }: ViewProps) {
   const statuses = useRead<ProviderStatus[]>(context, "/api/v1/providers");
+  const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
+  const byID = new Map(statuses.data?.map(status => [status.id, status]));
+  const groups: ProviderInstallations[] = installations.data ?? statuses.data?.map(({ id, name }) => ({ id, name, candidates: [] })) ?? [];
   return <>
     <div className="ops-actions"><button type="button" disabled={write.busy} onClick={() =>
-      void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机 Provider。")}>重新检测</button></div>
-    <Data {...statuses}>
-      {statuses.data?.length ? statuses.data.map(status => <article key={status.id}>
-        <h3>{status.name}</h3>
-        <Facts rows={[
-          ["安装", install[status.install]], ["账户", account[status.account]], ["连通性", connectivity[status.connectivity]],
-          ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
-          ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
-          ["检测证据", status.evidence], ["检测时间", status.checked_at],
-        ]} />
-      </article>) : <p>没有 Provider 检测记录。</p>}
+      void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机运行器。")}>重新检测</button></div>
+    <Data data={installations.data ?? statuses.data} error={installations.error ?? statuses.error}>
+      {groups.length ? groups.map(group => {
+        const status = byID.get(group.id);
+        return <article key={group.id}>
+          <h3>{group.name}</h3>
+          {group.discovery_only ? <>
+            <p>仅发现</p>
+            {group.candidates.map(candidate => <Facts key={candidate.path} rows={[
+              ["版本", candidate.version ?? "版本未知"], ["可执行路径", candidate.path],
+            ]} />)}
+          </> : <>
+            {status ? <Facts rows={[
+              ["安装", install[status.install]], ["账户", account[status.account]], ["连通性", connectivity[status.connectivity]],
+              ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
+              ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
+              ["检测证据", status.evidence], ["检测时间", status.checked_at],
+            ]} /> : <p>等待运行器检测结果。</p>}
+            {installations.data && <ProviderSelector key={JSON.stringify(group.choice)} group={group} write={write} />}
+          </>}
+        </article>;
+      }) : <p>没有运行器检测记录。</p>}
     </Data>
+  </>;
+}
+
+function ProviderSelector({ group, write }: { group: ProviderInstallations; write: Write }) {
+  const { choice, candidates, configured_path } = group;
+  const saved = choice && candidates.find(candidate =>
+    candidate.path === choice.path && candidate.version === choice.version && candidate.install === "installed");
+  const current = choice ? saved?.path ?? "saved" : "";
+  const [draft, setDraft] = useState<string>();
+  const path = draft ?? current;
+  const picked = candidates.find(candidate => candidate.path === path && candidate.install === "installed");
+  const pathOnly = choice && !choice.version && candidates.some(candidate => candidate.path === choice.path && candidate.install === "installed");
+  const canSave = !write.busy && path !== current && (path === "" || !!picked);
+  return <>
+    <Facts rows={[
+      ["启动参数路径", configured_path],
+      ["已保存路径", current === "saved" ? choice?.path : undefined],
+    ]} />
+    <Form onSubmit={() => {
+      if (!canSave) return;
+      const binary = picked ? { path: picked.path, version: picked.version } : { path: "" };
+      return write.send(`/api/v1/providers/${id(group.id)}/selection`, "POST", binary,
+        picked ? "已保存。将在下一次执行时使用。" : "已恢复默认查找方式。");
+    }}>
+      <label>{group.name} 版本与路径
+        <select value={path} onChange={event => setDraft(event.target.value)} disabled={write.busy}>
+          <option value="">{configured_path ? "使用启动参数" : "自动查找"}</option>
+          {current === "saved" && <option value="saved" disabled>
+            {pathOnly ? "已固定路径" : `已保存的${choice?.version ? `版本 ${choice.version} ` : "路径"}不可用`}
+          </option>}
+          {candidates.map(candidate => <option key={candidate.path} value={candidate.path} disabled={candidate.install !== "installed"}>
+            {candidate.version ?? "版本未知"} · {candidate.path}{candidate.install === "incompatible" ? "（不兼容）" : ""}
+          </option>)}
+        </select>
+      </label>
+      {picked && path !== current && <p>{picked.path}</p>}
+      <Submit label="保存选择" busy={!canSave} />
+    </Form>
   </>;
 }
 

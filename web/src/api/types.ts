@@ -665,6 +665,24 @@ export interface ProviderStatus {
   trust_observed_at?: Timestamp;
 }
 
+export interface ProviderBinary {
+  path: string;
+  version?: string;
+}
+
+export interface ProviderCandidate extends ProviderBinary {
+  install: ProviderStatus["install"];
+}
+
+export interface ProviderInstallations {
+  id: string;
+  name: string;
+  discovery_only?: boolean;
+  configured_path?: string;
+  choice?: ProviderBinary;
+  candidates: ProviderCandidate[];
+}
+
 export type ReconcileMode = "one_click_no_write_ops" | "secondary_write_hash_confirmed";
 
 export interface ReconcileHash {
@@ -856,7 +874,9 @@ export type REST = {
   "GET /healthz": Response<Health>;
   "GET /api/v1/workspace": Response<Workspace>;
   "GET /api/v1/providers": Response<ProviderStatus[]>;
+  "GET /api/v1/providers/candidates": Response<ProviderInstallations[]>;
   "POST /api/v1/providers/reprobe": Command<null, ProviderStatus[]>;
+  "POST /api/v1/providers/{provider}/selection": Command<ProviderBinary, ProviderBinary>;
   "GET /api/v1/skills": Query<PageQuery & Partial<Scope> & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills/{skill}": Query<Partial<Scope>, SkillSnapshot>;
   "POST /api/v1/skills": Command<SkillInput, SkillSnapshot>;

@@ -37,13 +37,41 @@ func systemDirsFor(goos string) []string {
 	dirs := []string{"/usr/local/bin", "/usr/local/sbin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
 	switch goos {
 	case "darwin":
-		return slices.Concat([]string{"/opt/homebrew/bin", "/opt/local/bin"}, dirs)
+		return slices.Concat(pathConfig("/etc/paths", "/etc/paths.d"), []string{"/opt/homebrew/bin", "/opt/local/bin"}, dirs)
 	case "linux":
 		return slices.Concat([]string{"/home/linuxbrew/.linuxbrew/bin"}, dirs,
 			[]string{"/snap/bin", "/run/current-system/sw/bin", "/nix/var/nix/profiles/default/bin"})
 	default:
 		return nil
 	}
+}
+
+func pathConfig(path, dir string) []string {
+	paths := strings.Split(string(readSmall(path, 64<<10)), "\n")
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		for line := range strings.SplitSeq(string(readSmall(filepath.Join(dir, entry.Name()), 64<<10)), "\n") {
+			paths = append(paths, line)
+		}
+	}
+	for i := range paths {
+		paths[i] = strings.TrimSpace(paths[i])
+	}
+	return absoluteDirs(paths)
+}
+
+func (f *finder) homebrewBins(tool string) []string {
+	cellars := []string{f.envPath("HOMEBREW_CELLAR", ""), subdir(f.envPath("HOMEBREW_PREFIX", ""), "Cellar")}
+	for _, dir := range f.loginPath() {
+		if filepath.Base(dir) == "bin" {
+			cellars = append(cellars, filepath.Join(filepath.Dir(dir), "Cellar"))
+		}
+	}
+	var bins []string
+	for _, cellar := range absoluteDirs(cellars) {
+		bins = append(bins, versionBins(filepath.Join(cellar, tool), "bin", "")...)
+	}
+	return bins
 }
 
 func absoluteDirs(paths []string) []string {

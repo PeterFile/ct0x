@@ -10,12 +10,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/proc"
 )
 
-var versionPattern = regexp.MustCompile(`^(?:codex-cli )?([0-9]+)\.([0-9]+)\.([0-9]+)(?:[-+][A-Za-z0-9.-]+)?$`)
+var versionPattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$`)
 
 func supported(version string, min [3]int) bool {
 	match := versionPattern.FindStringSubmatch(version)
@@ -31,67 +33,89 @@ func supported(version string, min [3]int) bool {
 			return n > expected
 		}
 	}
-	return !strings.Contains(strings.TrimPrefix(version, "codex-cli "), "-")
+	return match[4] == ""
 }
 
 func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	out := []domain.ProviderStatus{
-		{ID: "pi", Name: "Pi", Transport: "rpc"},
-		{ID: "codex", Name: "Codex", Transport: "app-server"},
+	proc.Forget()
+	out := make([]domain.ProviderStatus, len(nativeCLIs))
+	var probes sync.WaitGroup
+	for i, cli := range nativeCLIs {
+		probes.Go(func() { out[i] = p.probeOne(ctx, cli) })
 	}
-	results := make(chan domain.ProviderStatus, len(out))
-	for i, s := range out {
-		min := [3]int{1, 5, 2}
-		if i == 1 {
-			min = [3]int{0, 172, 0}
-		}
-		go func() { results <- p.probeOne(ctx, s, min) }()
-	}
-	for range out {
-		s := <-results
-		if s.ID == "pi" {
-			out[0] = s
-		} else {
-			out[1] = s
-		}
-	}
+	probes.Wait()
 	return out, ctx.Err()
 }
 
-func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3]int) (out domain.ProviderStatus) {
+func (p *Provider) ProbeProvider(ctx context.Context, id string) (domain.ProviderStatus, error) {
+	for _, cli := range nativeCLIs {
+		if cli.id == id {
+			status := p.probeOne(ctx, cli)
+			return status, ctx.Err()
+		}
+	}
+	return domain.ProviderStatus{}, domain.Invalid
+}
+
+func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.ProviderStatus) {
+	s := domain.ProviderStatus{ID: cli.id, Name: cli.name, Transport: cli.transport}
 	s.Install, s.Account, s.Connectivity = domain.InstallMissing, domain.AccountUnknown, domain.ConnectivityUnchecked
 	s.CheckedAt, s.Trust = time.Now().UTC(), domain.TrustedLocal
-	path, err := p.executable(s.ID)
-	if err != nil {
+	choice := p.choice(s.ID)
+	path, err := p.executable(s.ID, choice)
+	switch {
+	case errors.Is(err, domain.Invalid):
+		s.Install, s.Evidence = domain.InstallIncompatible, "无法确认可执行程序属于此提供方"
+		return s
+	case errors.Is(err, domain.Conflict):
+		s.Install, s.Evidence = domain.InstallIncompatible, "所选可执行路径已指向其他安装"
+		return s
+	case err != nil:
 		s.Evidence = "找不到可执行程序"
 		return s
 	}
-	s.Path = path
 	file, err := os.Stat(path)
 	if err != nil {
 		s.Evidence = "无法确认可执行程序"
 		return s
 	}
+	s.Path = path
+	defer func() {
+		if out.Install != domain.InstallPresent {
+			p.forgetExecutable(s.ID, path)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	data, err := exec.CommandContext(ctx, path, "--version").Output()
-	s.Version = strings.TrimSpace(string(data))
-	if err != nil || !supported(s.Version, min) {
-		s.Install = domain.InstallIncompatible
-		s.Evidence = "程序未报告受支持的版本"
-		return s
+	metadata := proc.Version(ctx, s.ID, path, proc.MetadataOnly)
+	version := metadata
+	if version == "" {
+		version = proc.Version(ctx, s.ID, path, proc.AllowNativeVersion)
 	}
-	s.Install = domain.InstallPresent
-	binding := executableBinding{selection: s.Selection(), file: file}
+	s.Version = version
+	if s.ID == "codex" && version != "" {
+		s.Version = "codex-cli " + version
+	}
+	s.Install = domain.InstallIncompatible
 	changedExecutable := s
-	changedExecutable.Install, changedExecutable.Version = domain.InstallIncompatible, ""
+	changedExecutable.Version = ""
 	changedExecutable.Evidence = "探测期间可执行程序发生变化"
+	binding := executableBinding{selection: s.Selection(), file: file, fromMetadata: metadata != ""}
 	if !binding.current() {
 		return changedExecutable
 	}
+	if choice.Version != "" && version != choice.Version {
+		s.Evidence = "所选版本已变化或无法确认，请重新选择"
+		return s
+	}
+	if !supported(version, cli.minimum) {
+		s.Evidence = "无法确认程序版本兼容"
+		return s
+	}
+	s.Install = domain.InstallPresent
 	defer func() {
 		if !p.rememberExecutable(binding) {
 			out = changedExecutable
@@ -163,7 +187,7 @@ func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3
 		return s
 	}
 	s.Evidence = "Codex 本地 App Server 已握手，模型服务未探测"
-	data, err = c.call("account/read", map[string]bool{"refreshToken": false}, nil)
+	data, err := c.call("account/read", map[string]bool{"refreshToken": false}, nil)
 	var acct struct {
 		Account            *struct{ Type string }
 		RequiresOpenaiAuth *bool
@@ -202,7 +226,7 @@ func probePiAccount(ctx context.Context, path, root, dir, provider, model string
 	isolated := isolatedCommand(path, []string{"auth", "check", "--provider", provider, "--model", model, "--json", "--no-refresh"},
 		[]string{dir}, protected)
 	cmd := exec.CommandContext(ctx, isolated.Path, isolated.Args[1:]...)
-	cmd.Env = append(os.Environ(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir)
+	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir)
 	cmd.Dir, cmd.WaitDelay = root, time.Second
 	data, err := cmd.Output()
 	var auth struct{ Status, Provider, AuthType, Reason string }

@@ -23,8 +23,25 @@ import (
 
 func fixture(t *testing.T, provider, mode string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), provider)
 	command := fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestProviderFixture$' -- %s %s \"$@\"\n", os.Args[0], provider, mode)
+	return packageFixture(t, provider, command)
+}
+
+func packageFixture(t *testing.T, provider, command string) string {
+	t.Helper()
+	pkg, version := "@earendil-works/pi-coding-agent", "1.5.2"
+	if provider == "codex" {
+		pkg, version = "@openai/codex", "0.172.0"
+	}
+	root := filepath.Join(t.TempDir(), "node_modules", pkg)
+	path := filepath.Join(root, "bin", provider)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"name":%q,"version":%q,"bin":%q}`, pkg, version, "bin/"+provider)
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(command), 0700); err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/proc"
 )
 
 func codexHome(dir string, session domain.ID) string {
@@ -108,7 +109,7 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 	}
 	args = append(args, "app-server", "--listen", "stdio://")
 	cmd := isolatedCommand(path, args, []string{dir, home}, protected)
-	cmd.Env = append(os.Environ(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
+	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
 	return cmd, nil
 }
 

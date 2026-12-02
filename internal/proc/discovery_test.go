@@ -159,6 +159,28 @@ func TestFindToolsEnumeratesVersionManagers(t *testing.T) {
 	}
 }
 
+func TestFindToolsIncludesHomebrewVersionsFromStaticSystemPath(t *testing.T) {
+	f := newDiscoveryFixture(t, "darwin")
+	prefix := filepath.Join(f.root, "brew")
+	systemBin := filepath.Join(prefix, "bin")
+	paths := put(t, filepath.Join(f.root, "etc", "paths"), "relative\n"+f.bin+"\n", 0600)
+	fragments := filepath.Join(f.root, "etc", "paths.d")
+	put(t, filepath.Join(fragments, "10-brew"), systemBin+"\n"+f.bin+"\n", 0600)
+	f.system = pathConfig(paths, fragments)
+	if !slices.Equal(f.system, []string{f.bin, systemBin}) {
+		t.Fatalf("static system directories = %v", f.system)
+	}
+	old := script(t, filepath.Join(prefix, "Cellar", "codex", "0.172.0", "bin", "codex"), "exit 1")
+	latest := script(t, filepath.Join(prefix, "Cellar", "codex", "0.173.0", "bin", "codex"), "exit 1")
+	alias := link(t, filepath.Join(systemBin, "codex"), latest)
+	if got := f.findTools("codex"); !slices.Equal(got, []string{alias, old}) {
+		t.Fatalf("Homebrew candidate paths = %v", got)
+	}
+	if got := f.version(context.Background(), "codex", old, MetadataOnly); got != "0.172.0" {
+		t.Fatalf("Homebrew metadata version = %q", got)
+	}
+}
+
 func TestBinsOwnRejectsConflictingInstallationEvidence(t *testing.T) {
 	f := newDiscoveryFixture(t, "linux")
 	put(t, filepath.Join(f.home, ".codex", "config.toml"), "", 0o600)

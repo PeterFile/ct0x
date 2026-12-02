@@ -252,6 +252,25 @@ func (s ProviderStatus) Selection() ProviderSelection {
 	return ProviderSelection{ID: s.ID, Path: s.Path, Version: s.Version, Transport: s.Transport}
 }
 
+type ProviderBinary struct {
+	Path    string `json:"path"`
+	Version string `json:"version,omitempty"`
+}
+
+type ProviderCandidate struct {
+	ProviderBinary
+	Install InstallState `json:"install"`
+}
+
+type ProviderInstallations struct {
+	ID             string              `json:"id"`
+	Name           string              `json:"name"`
+	DiscoveryOnly  bool                `json:"discovery_only,omitempty"`
+	ConfiguredPath string              `json:"configured_path,omitempty"`
+	Choice         *ProviderBinary     `json:"choice,omitempty"`
+	Candidates     []ProviderCandidate `json:"candidates"`
+}
+
 type ReconcileMode string
 
 const (

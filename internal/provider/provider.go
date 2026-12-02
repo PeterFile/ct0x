@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -16,12 +15,14 @@ import (
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/proc"
 )
 
 type Provider struct {
 	piPath, codexPath, runtimeDir string
 	bindingMu                     sync.Mutex
-	bindings                      map[string]executableBinding
+	bindings                      map[executableKey]executableBinding
+	choices                       map[string]domain.ProviderBinary
 	runMu                         sync.Mutex
 	codexRuns                     map[domain.ID]*codexRun
 	piRuns                        map[domain.ID]*piRun
@@ -36,30 +37,6 @@ func New(piPath, codexPath, runtimeDir string) *Provider {
 }
 
 var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
-
-func (p *Provider) executable(id string) (string, error) {
-	var path string
-	switch id {
-	case "pi":
-		path = p.piPath
-	case "codex":
-		path = p.codexPath
-	default:
-		return "", domain.Invalid
-	}
-	if path == "" {
-		path = id
-	}
-	path, err := exec.LookPath(path)
-	if err != nil {
-		return "", err
-	}
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(absolute)
-}
 
 func (p *Provider) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
@@ -107,7 +84,8 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			return r, domain.Invalid
 		}
 	}
-	path, e := p.executable(req.ProviderID)
+	choice := p.choice(req.ProviderID)
+	path, e := p.executable(req.ProviderID, choice)
 	if e != nil {
 		return r, domain.Problem{Code: domain.Unavailable, Message: "找不到提供方程序"}
 	}
@@ -120,6 +98,14 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 		return r, ctx.Err()
 	}
 	binding := p.executableBinding(req.ProviderID, path)
+	if choice.Path != "" {
+		version := strings.TrimPrefix(binding.selection.Version, "codex-cli ")
+		metadata := proc.Version(ctx, req.ProviderID, path, proc.MetadataOnly)
+		if !binding.selection.Bound() || choice.Version != "" && choice.Version != version ||
+			(binding.fromMetadata || metadata != "") && metadata != version {
+			return r, domain.Problem{Code: domain.Unavailable, Message: "所选提供方版本尚未通过检测或已经变化"}
+		}
+	}
 	if event != nil && binding.selection.Bound() {
 		forward := event
 		event = func(e domain.ProviderEvent) error {

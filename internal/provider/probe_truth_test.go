@@ -56,11 +56,8 @@ func TestPiProbeAccountUsesActiveModel(t *testing.T) {
 			t.Setenv("AW_PI_PROBE_RESPONSE", tc.response)
 			t.Setenv("AW_PI_PROBE_EXIT", tc.exit)
 
-			executable := filepath.Join(root, "pi")
 			script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestPiAccountProbeFixture$' -- \"$@\"\n", os.Args[0])
-			if err := os.WriteFile(executable, []byte(script), 0700); err != nil {
-				t.Fatal(err)
-			}
+			executable := packageFixture(t, "pi", script)
 			p := New(executable, filepath.Join(root, "no-codex"), t.TempDir())
 			got, err := p.Probe(context.Background())
 			if err != nil {
@@ -175,16 +172,12 @@ func TestProviderEvidenceUsesLaunchedExecutableOnReprobe(t *testing.T) {
 	}
 }
 
-func TestProviderProbeDoesNotBindAnExecutableReplacedDuringVersionCheck(t *testing.T) {
+func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
-	root := t.TempDir()
-	current := filepath.Join(root, "codex")
 	replacement := fixture(t, "codex", "ok")
-	script := fmt.Sprintf("#!/bin/sh\n/bin/mv %q %q\nprintf 'codex-cli 0.172.0\\n'\n", replacement, current)
-	if err := os.WriteFile(current, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	p := New(filepath.Join(root, "no-pi"), current, t.TempDir())
+	script := fmt.Sprintf("#!/bin/sh\n/bin/mv %q \"$0\"\n", replacement)
+	current := packageFixture(t, "codex", script)
+	p := New(filepath.Join(t.TempDir(), "no-pi"), current, t.TempDir())
 	got, err := p.Probe(context.Background())
 	if err != nil {
 		t.Fatal(err)
