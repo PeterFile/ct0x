@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -37,10 +39,6 @@ func TestStoreOpenWALPoolAndSyncModes(t *testing.T) {
 	}
 	if got := st.SyncMode(); got != SyncFull {
 		t.Fatalf("SyncMode = %q, want %q", got, SyncFull)
-	}
-	rep := st.MigrationReport()
-	if rep == nil || rep.Action != MigrationFresh || !rep.AllSHA256Matched || rep.IntegrityCheck != "ok" || rep.ForeignKeyViolations != 0 {
-		t.Fatalf("unexpected fresh MigrationReport: %+v", rep)
 	}
 
 	ctx := context.Background()
@@ -89,9 +87,6 @@ func TestStoreOpenWALPoolAndSyncModes(t *testing.T) {
 	defer stNormal.Close()
 	if got := stNormal.SyncMode(); got != SyncNormal {
 		t.Fatalf("SyncMode = %q, want %q", got, SyncNormal)
-	}
-	if rep := stNormal.MigrationReport(); rep == nil || rep.Action != MigrationNoop {
-		t.Fatalf("expected MigrationNoop on reopen, got %+v", rep)
 	}
 	pNormal, err := stNormal.InspectPragmas(ctx)
 	if err != nil {
@@ -273,5 +268,87 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 	ic, fkViolations, err := CheckIntegrityAndFK(st.Writer())
 	if err != nil || ic != "ok" || fkViolations != 0 {
 		t.Fatalf("post-concurrency integrity check failed: ic=%q fk=%d err=%v", ic, fkViolations, err)
+	}
+}
+
+func sha256File(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestStoreOpenRejectsLegacyDatabaseWithChineseError(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		setup string
+	}{
+		{
+			name: "user_version_0_legacy_groups",
+			setup: `
+				PRAGMA user_version = 0;
+				CREATE TABLE groups (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+				INSERT INTO groups(id, name) VALUES('g1', 'legacy');
+			`,
+		},
+		{
+			name: "user_version_48",
+			setup: `
+				PRAGMA user_version = 48;
+				CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY);
+				INSERT INTO schema_migrations(version) VALUES(48);
+			`,
+		},
+		{
+			name: "user_version_100_without_schema_meta",
+			setup: `
+				PRAGMA user_version = 100;
+				CREATE TABLE placeholder (id TEXT PRIMARY KEY);
+				INSERT INTO placeholder(id) VALUES('x');
+			`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dbPath := filepath.Join(t.TempDir(), "legacy.db")
+			rawDB, err := sql.Open("sqlite", dbPath)
+			if err != nil {
+				t.Fatalf("open raw sqlite: %v", err)
+			}
+			if _, err := rawDB.Exec(tc.setup); err != nil {
+				_ = rawDB.Close()
+				t.Fatalf("seed legacy db: %v", err)
+			}
+			if err := rawDB.Close(); err != nil {
+				t.Fatalf("close seeded db: %v", err)
+			}
+
+			beforeHash := sha256File(t, dbPath)
+			st, err := Open(dbPath)
+			if st != nil {
+				_ = st.Close()
+			}
+			if !errors.Is(err, ErrInvalid) {
+				t.Fatalf("Open(%s) error = %v, want ErrInvalid", tc.name, err)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "旧版") || !strings.Contains(msg, "拒绝") || !strings.Contains(msg, "target_v1") {
+				t.Fatalf("Open(%s) error %q missing Chinese legacy-rejection message", tc.name, msg)
+			}
+			if afterHash := sha256File(t, dbPath); afterHash != beforeHash {
+				t.Fatalf("legacy db modified on rejected open: before=%s after=%s", beforeHash, afterHash)
+			}
+			for _, sidecar := range []string{dbPath + "-wal", dbPath + "-shm"} {
+				if _, statErr := os.Stat(sidecar); !os.IsNotExist(statErr) {
+					t.Fatalf("unexpected sidecar created on rejected open: %s (%v)", sidecar, statErr)
+				}
+			}
+		})
 	}
 }

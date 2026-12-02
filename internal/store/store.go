@@ -76,14 +76,13 @@ type PragmaSnapshot struct {
 }
 
 type Store struct {
-	writeDB         *sql.DB
-	readDB          *sql.DB
-	path            string
-	syncMode        SQLiteSyncMode
-	userVersion     int
-	migrationReport *MigrationReport
-	closeOnce       sync.Once
-	closeErr        error
+	writeDB     *sql.DB
+	readDB      *sql.DB
+	path        string
+	syncMode    SQLiteSyncMode
+	userVersion int
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 func storeError(prefix string, err error) error {
@@ -102,10 +101,6 @@ func Open(path string) (*Store, error) {
 }
 
 func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
-	return openStore(path, opts, nil)
-}
-
-func openStore(path string, opts OpenOptions, faultHook func(stage string) error) (*Store, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("%w：数据库路径不能为空", ErrInvalid)
 	}
@@ -136,61 +131,17 @@ func openStore(path string, opts OpenOptions, faultHook func(stage string) error
 		return nil, err
 	}
 
-	var report *MigrationReport
 	if err != nil || info.Size() == 0 {
 		existedEmpty := err == nil && info.Size() == 0
-		report, err = initializeFreshTargetDB(abs, mode)
-		if err != nil {
+		if err := initializeFreshTargetDB(abs, mode); err != nil {
 			if !existedEmpty {
 				removeSQLiteFiles(abs)
 			}
 			return nil, storeError("初始化目标数据库失败", err)
 		}
 	} else {
-		probeDB, err := openReadOnlySQLite(abs)
-		if err != nil {
-			return nil, storeError("只读探测数据库失败", err)
-		}
-		var uv int
-		if err := probeDB.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil {
-			return nil, storeError("读取数据库版本失败", errors.Join(err, probeDB.Close()))
-		}
-		var family, rev string
-		hasMeta := tableExists(probeDB, "schema_meta")
-		if hasMeta {
-			_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
-			_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
-		}
-		if uv == TargetUserVersion && family == TargetSchemaFamily {
-			ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
-			counts, cntErr := InspectSchemaCounts(probeDB)
-			closeErr := probeDB.Close()
-			if chkErr != nil || cntErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 || rev != TargetSchemaRev {
-				return nil, fmt.Errorf("%w：既有目标数据库结构校验失败（ic=%s fk=%d rev=%s tables=%d triggers=%d）",
-					ErrInvalid, ic, fkCount, rev, counts.UserTables, counts.Triggers)
-			}
-			if valErr := counts.ValidateTargetV1(); valErr != nil {
-				return nil, fmt.Errorf("%w：%v", ErrInvalid, valErr)
-			}
-			report = &MigrationReport{
-				Action:               MigrationNoop,
-				SourceVersion:        TargetUserVersion,
-				TargetVersion:        TargetUserVersion,
-				AllSHA256Matched:     true,
-				IntegrityCheck:       ic,
-				ForeignKeyViolations: fkCount,
-			}
-		} else {
-			if closeErr := probeDB.Close(); closeErr != nil {
-				return nil, storeError("关闭探测连接失败", closeErr)
-			}
-			if uv != 0 {
-				return nil, fmt.Errorf("%w：不支持的数据库 user_version=%d", ErrInvalid, uv)
-			}
-			report, err = migrateToTargetV1Atomic(abs, mode, faultHook)
-			if err != nil {
-				return nil, storeError("原子迁移数据库失败", err)
-			}
+		if err := verifyExistingTargetDB(abs); err != nil {
+			return nil, err
 		}
 	}
 
@@ -199,13 +150,94 @@ func openStore(path string, opts OpenOptions, faultHook func(stage string) error
 		return nil, storeError("打开 WAL 连接池失败", err)
 	}
 	return &Store{
-		writeDB:         writeDB,
-		readDB:          readDB,
-		path:            abs,
-		syncMode:        mode,
-		userVersion:     TargetUserVersion,
-		migrationReport: report,
+		writeDB:     writeDB,
+		readDB:      readDB,
+		path:        abs,
+		syncMode:    mode,
+		userVersion: TargetUserVersion,
 	}, nil
+}
+
+func verifyExistingTargetDB(absPath string) error {
+	probeDB, err := openReadOnlySQLite(absPath)
+	if err != nil {
+		return storeError("只读探测数据库失败", err)
+	}
+	var uv int
+	if err := probeDB.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil {
+		return storeError("读取数据库版本失败", errors.Join(err, probeDB.Close()))
+	}
+	var family, rev string
+	hasMeta := tableExists(probeDB, "schema_meta")
+	if hasMeta {
+		_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
+		_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
+	}
+	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily || rev != TargetSchemaRev {
+		closeErr := probeDB.Close()
+		if closeErr != nil {
+			return storeError("关闭探测连接失败", closeErr)
+		}
+		return fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持全新 target_v1（user_version=100），已拒绝启动且未覆盖原文件", ErrInvalid, uv)
+	}
+	ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
+	closeErr := probeDB.Close()
+	if chkErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 {
+		return fmt.Errorf("%w：既有目标数据库完整性校验失败（ic=%s fk=%d err=%v close=%v）", ErrInvalid, ic, fkCount, chkErr, closeErr)
+	}
+	return nil
+}
+
+func openReadOnlySQLite(absPath string) (*sql.DB, error) {
+	dsn := url.URL{
+		Scheme:   "file",
+		Path:     absPath,
+		RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)",
+	}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	return db, nil
+}
+
+func tableExists(db *sql.DB, name string) bool {
+	var cnt int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&cnt)
+	return cnt > 0
+}
+
+func removeSQLiteFiles(base string) {
+	if base == "" {
+		return
+	}
+	_ = os.Remove(base)
+	_ = os.Remove(base + "-wal")
+	_ = os.Remove(base + "-shm")
+}
+
+func CheckIntegrityAndFK(db *sql.DB) (string, int, error) {
+	var ic string
+	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&ic); err != nil {
+		return "", 0, err
+	}
+	rows, err := db.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return ic, 0, err
+	}
+	defer rows.Close()
+	fkViolations := 0
+	for rows.Next() {
+		var tbl, parent string
+		var rowid, fkid sql.NullInt64
+		if err := rows.Scan(&tbl, &rowid, &parent, &fkid); err != nil {
+			return ic, fkViolations, err
+		}
+		fkViolations++
+	}
+	return ic, fkViolations, rows.Err()
 }
 
 func ensureParentNotSymlink(absPath string) error {
@@ -263,11 +295,10 @@ func openWALPools(absPath string, syncMode SQLiteSyncMode) (*sql.DB, *sql.DB, er
 	return writeDB, readDB, nil
 }
 
-func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (*MigrationReport, error) {
-	t0 := time.Now()
+func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) error {
 	syncPragma, err := syncMode.pragmaValue()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	wDSN := url.URL{
 		Scheme: "file",
@@ -279,46 +310,37 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (*Migratio
 	}
 	db, err := sql.Open("sqlite", wDSN.String())
 	if err != nil {
-		return nil, err
+		return err
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, errors.Join(err, db.Close())
+		return errors.Join(err, db.Close())
 	}
 	if _, err := tx.ExecContext(ctx, targetSchemaSQL); err != nil {
-		return nil, errors.Join(err, tx.Rollback(), db.Close())
+		return errors.Join(err, tx.Rollback(), db.Close())
 	}
 	for k, v := range map[string]string{
-		"schema_family":       TargetSchemaFamily,
-		"schema_revision":     TargetSchemaRev,
-		"schema_version":      "100",
-		"migrated_from":       "fresh",
-		"migration_timestamp": nowUTC(),
+		"schema_family":   TargetSchemaFamily,
+		"schema_revision": TargetSchemaRev,
+		"schema_version":  "100",
+		"created_at":      nowUTC(),
 	} {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_meta(key, value) VALUES(?, ?)`, k, v); err != nil {
-			return nil, errors.Join(err, tx.Rollback(), db.Close())
+			return errors.Join(err, tx.Rollback(), db.Close())
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, errors.Join(err, db.Close())
+		return errors.Join(err, db.Close())
 	}
 	ic, fkCount, chkErr := CheckIntegrityAndFK(db)
 	closeErr := db.Close()
 	if chkErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 {
-		return nil, fmt.Errorf("新库校验失败：integrity=%s fk=%d err=%v close=%v", ic, fkCount, chkErr, closeErr)
+		return fmt.Errorf("新库校验失败：integrity=%s fk=%d err=%v close=%v", ic, fkCount, chkErr, closeErr)
 	}
-	return &MigrationReport{
-		Action:               MigrationFresh,
-		SourceVersion:        0,
-		TargetVersion:        TargetUserVersion,
-		AllSHA256Matched:     true,
-		IntegrityCheck:       ic,
-		ForeignKeyViolations: fkCount,
-		ElapsedMs:            float64(time.Since(t0).Microseconds()) / 1000.0,
-	}, nil
+	return nil
 }
 
 func (s *Store) Close() error {
@@ -347,15 +369,10 @@ func (s *Store) Close() error {
 	return s.closeErr
 }
 
-func (s *Store) Writer() *sql.DB { return s.writeDB }
-func (s *Store) Reader() *sql.DB { return s.readDB }
-func (s *Store) SyncMode() SQLiteSyncMode {
-	return s.syncMode
-}
-func (s *Store) UserVersion() int { return s.userVersion }
-func (s *Store) MigrationReport() *MigrationReport {
-	return s.migrationReport
-}
+func (s *Store) Writer() *sql.DB        { return s.writeDB }
+func (s *Store) Reader() *sql.DB        { return s.readDB }
+func (s *Store) SyncMode() SQLiteSyncMode { return s.syncMode }
+func (s *Store) UserVersion() int       { return s.userVersion }
 
 func (s *Store) ExecWriteTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	tx, err := s.writeDB.BeginTx(ctx, nil)

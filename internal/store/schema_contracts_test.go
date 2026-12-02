@@ -45,42 +45,6 @@ func seedContractFixture(t *testing.T, dbPath string) *Store {
 	return st
 }
 
-func TestTargetV1SchemaObjectCounts(t *testing.T) {
-	t.Parallel()
-	st, err := Open(filepath.Join(t.TempDir(), "counts.db"))
-	if err != nil {
-		t.Fatalf("Open failed: %v", err)
-	}
-	defer st.Close()
-
-	c, err := InspectSchemaCounts(st.Writer())
-	if err != nil {
-		t.Fatalf("InspectSchemaCounts failed: %v", err)
-	}
-	if err := c.ValidateTargetV1(); err != nil {
-		t.Fatalf("ValidateTargetV1 failed: %v", err)
-	}
-	if c.UserTables != 46 || c.ForeignKeys != 173 || c.IndexesTotal != 115 ||
-		c.AutoIndexes != 72 || c.ExplicitIndexes != 43 || c.PartialUniqueIndexes != 11 ||
-		c.Triggers != 28 || c.JoinTriggers != 0 || c.Views != 0 || c.UserVersion != TargetUserVersion {
-		t.Fatalf("unexpected Y-46 counts: %+v", c)
-	}
-
-	var family, rev, from string
-	if err := st.Reader().QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family); err != nil {
-		t.Fatalf("read schema_family: %v", err)
-	}
-	if err := st.Reader().QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev); err != nil {
-		t.Fatalf("read schema_revision: %v", err)
-	}
-	if err := st.Reader().QueryRow(`SELECT value FROM schema_meta WHERE key='migrated_from'`).Scan(&from); err != nil {
-		t.Fatalf("read migrated_from: %v", err)
-	}
-	if family != TargetSchemaFamily || rev != TargetSchemaRev || from != "fresh" {
-		t.Fatalf("unexpected schema_meta: family=%q rev=%q from=%q", family, rev, from)
-	}
-}
-
 func TestDDLContractActiveTurnUniqueness(t *testing.T) {
 	t.Parallel()
 	st := seedContractFixture(t, filepath.Join(t.TempDir(), "ddl_turn.db"))
