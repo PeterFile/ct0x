@@ -11,6 +11,56 @@ import (
 	"agentworkspace/internal/workspacefs"
 )
 
+func stoppedBeforeLaunch(t domain.Turn, boot string) bool {
+	return boot != "" && t.Process == (domain.ProcessIdentity{BootID: boot}) &&
+		t.AcceptedAt == nil && t.Receipt == nil && (t.State == domain.RunStarting || t.State == domain.RunCancelRequested)
+}
+
+func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domain.Turn) error {
+	w, err := tx.Wakeup(t.WakeupID)
+	if err != nil {
+		return err
+	}
+	w.UpdatedAt = now()
+	t.UpdatedAt = w.UpdatedAt
+	if t.State == domain.RunCancelRequested {
+		t.State, t.Reason = domain.RunAborted, "已取消，提供方未启动"
+		w.State = domain.WakeupSuppressed
+	} else {
+		t.State, t.Reason = domain.RunNotStarted, "重启前未启动，已重新排队"
+		w.State = domain.WakeupPending
+	}
+	if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
+		return err
+	}
+	a, err := tx.TurnAttempt(t.ID)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	if err == nil {
+		if w.State == domain.WakeupPending && a.ActorID == domain.LocalUser {
+			err = tx.RequeueUnstartedAttempt(a, t.UpdatedAt)
+		} else {
+			a.State, a.UpdatedAt, a.CancelRequestedAt = t.State, t.UpdatedAt, t.CancelRequestedAt
+			err = tx.SaveAttempt(a)
+			if w.State == domain.WakeupPending {
+				w.AttemptID = ""
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err := tx.SaveWakeup(w); err != nil {
+		return err
+	}
+	if err := tx.ReleaseClaims(t.ID); err != nil {
+		return err
+	}
+	emit(events, domain.EventTurn, t.Scope, t.ID)
+	return nil
+}
+
 func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domain.ID, in domain.AttemptInput, m domain.Mutation) (domain.Attempt, error) {
 	return mutate(ctx, s, "start_attempt:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
 		var a domain.Attempt
@@ -127,7 +177,7 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		emit(events, domain.EventTurn, t.Scope, t.ID)
 		return a, nil
 	})
-	if err == nil && signal.Process != (domain.ProcessIdentity{}) {
+	if err == nil && signal.Process.PID > 1 {
 		signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		_ = s.provider.Cancel(signalCtx, signal.Process, signal.ClaimToken)

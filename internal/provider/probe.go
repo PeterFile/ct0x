@@ -106,7 +106,7 @@ func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3
 		return s
 	}
 	cmd.Dir = root
-	w, err := startWire(ctx, cmd)
+	w, err := startWire(ctx, cmd, nil)
 	if err != nil {
 		s.Evidence = "无法启动只读协议探测"
 		return s
@@ -137,7 +137,7 @@ func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3
 				[]string{dir}, []string{hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")})
 			cmd.Env = append(os.Environ(), "PI_CODING_AGENT_DIR="+filepath.Join(dir, "pi-home"), "PI_OFFLINE=1", "TMPDIR="+dir)
 			cmd.Dir = root
-			authWire, err := startWire(ctx, cmd)
+			authWire, err := startWire(ctx, cmd, nil)
 			if err != nil {
 				continue
 			}

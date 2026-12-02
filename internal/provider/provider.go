@@ -125,7 +125,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 		return r, e
 	}
 	cmd.Dir = req.CWD
-	wire, e := startWire(ctx, cmd)
+	wire, e := startWire(ctx, cmd, event)
 	if e != nil {
 		if wire != nil {
 			r.State = domain.RunUnknown
@@ -144,11 +144,6 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			r.FinishedAt = &now
 		}
 	}()
-	if event != nil {
-		if e := event(domain.ProviderEvent{Process: &wire.identity}); e != nil {
-			return r, e
-		}
-	}
 	err = runPi(wire, req, &r, event, compact)
 	if err != nil && r.State == domain.RunUnknown {
 		r.Reason = "提供方未返回可核验的终态，需对账"
@@ -176,6 +171,10 @@ func identify(pid int) (domain.ProcessIdentity, error) {
 	}
 	start, err := processStart(pid)
 	return domain.ProcessIdentity{PID: pid, PGID: pgid, BootID: boot, StartedAt: start}, err
+}
+
+func (*Provider) LaunchBootID() (string, error) {
+	return bootIdentity()
 }
 
 func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {

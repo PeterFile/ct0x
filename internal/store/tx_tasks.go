@@ -291,6 +291,13 @@ func (r repository) SaveAttempt(a domain.Attempt) error {
 		optionalTime(a.CancelRequestedAt), path, base, state, stamp(a.CreatedAt), stamp(a.UpdatedAt))
 }
 
+func (r repository) RequeueUnstartedAttempt(a domain.Attempt, at time.Time) error {
+	return r.change(`UPDATE attempts SET turn_id=NULL,updated_at=?
+		WHERE id=? AND project_id=? AND channel_id=? AND turn_id=? AND state='starting' AND actor_id='user'
+		AND EXISTS(SELECT 1 FROM turns WHERE id=attempts.turn_id AND state='not_started')`,
+		domain.PreconditionFailed, stamp(at), a.ID, a.ProjectID, a.ChannelID, a.TurnID)
+}
+
 const workInputSelect = `SELECT id,project_id,channel_id,thread_id,content,after_constraint,task_id,task_revision,assignment_id,
 	mandate_id,worker_member_id,COALESCE(source_message_id,''),before_revision,before_constraint,after_revision,status,created_at
 	FROM task_work_inputs WHERE project_id=? AND channel_id=? AND task_id=?`

@@ -205,6 +205,9 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
 
   if (completed) return <Facts rows={[["对账状态", runStates[completed.attempt.state]], ["审计 ID", completed.audit_id]]} />;
   if (attempt.state !== "unknown" || !attempt.process) return null;
+  if (attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
+    return <p>缺少可核验的进程身份，已有执行锁会保留。</p>;
+  }
 
   return <details><summary>崩溃对账</summary><section>
     <Facts rows={[

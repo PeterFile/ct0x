@@ -117,21 +117,24 @@ describe("运维面板出站请求", () => {
   });
 
   it("先执行一级核验，再逐项确认服务端返回的磁盘哈希；412 后丢弃旧证据", async () => {
-    const process = { pid: 8, pgid: 9, started_at: "2026-11-30", boot_id: "boot" };
+    const process = { pid: 8, pgid: 8, started_at: "2026-11-30", boot_id: "boot" };
     const attempt = { id: "attempt", project_id: scope.project_id, channel_id: scope.channel_id, state: "unknown", process };
+    const missing = { ...attempt, id: "missing-identity", process: { pid: 0, pgid: 0, started_at: "", boot_id: "" } };
     const path = project + "/attempts/attempt/reconcile";
     const writes = [
       { operation_id: "op-1", path: "/one", preimage_hash: "before", preimage_exists: true, observed_hash: "on-disk", observed_exists: true },
       { operation_id: "op-2", path: "/two", preimage_hash: "removed", preimage_exists: true, observed_hash: "", observed_exists: false },
     ];
     const request = stub({
-      "GET /api/v1/me/unknown-attempts": { ...empty, items: [attempt] },
+      "GET /api/v1/me/unknown-attempts": { ...empty, items: [attempt, missing] },
       ["POST " + path]: (options?: Parameters<ApiRequest>[1]) => {
         if ((options?.body as { mode: string }).mode === "one_click_no_write_ops") throw { status: 428, problem: { writes } };
         throw { status: 412 };
       },
     });
     render(<OperationsPanel section="reconcile" revision={0} members={[]} request={request as ApiRequest} />);
+    const held = await screen.findByText("缺少可核验的进程身份，已有执行锁会保留。");
+    expect(within(held.closest("article") as HTMLElement).queryByText("崩溃对账")).toBeNull();
     fireEvent.click(await screen.findByText("崩溃对账"));
     fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("存在未决写入");

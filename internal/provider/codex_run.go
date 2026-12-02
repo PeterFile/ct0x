@@ -116,7 +116,7 @@ func (p *Provider) executeCodex(ctx context.Context, path string, req domain.Run
 				return r, e
 			}
 			cmd.Dir = req.CWD
-			w, e := startWire(ctx, cmd)
+			w, e := startWire(ctx, cmd, event)
 			if e != nil {
 				if w != nil {
 					r.State = domain.RunUnknown
@@ -130,7 +130,7 @@ func (p *Provider) executeCodex(ctx context.Context, path string, req domain.Run
 		}
 
 		r.Process = run.identity
-		if event != nil {
+		if warm && event != nil {
 			identity := run.identity
 			if e := event(domain.ProviderEvent{Process: &identity}); e != nil {
 				return r, e

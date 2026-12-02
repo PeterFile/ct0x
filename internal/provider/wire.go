@@ -26,7 +26,7 @@ type wire struct {
 
 var protocolError = domain.Problem{Code: domain.Unavailable, Message: "提供方协议回执不完整或不匹配"}
 
-func startWire(ctx context.Context, cmd *exec.Cmd) (*wire, error) {
+func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEvent) error) (*wire, error) {
 	stdin, input, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -43,10 +43,24 @@ func startWire(ctx context.Context, cmd *exec.Cmd) (*wire, error) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Setpgid = true
-	if err := cmd.Start(); err != nil {
+	var gate, permit *os.File
+	if bind != nil {
+		gate, permit, err = prepareLaunchGate(cmd)
+		if err != nil {
+			input.Close()
+			output.Close()
+			return nil, err
+		}
+		defer permit.Close()
+	}
+	startErr := cmd.Start()
+	if gate != nil {
+		gate.Close()
+	}
+	if startErr != nil {
 		input.Close()
 		output.Close()
-		return nil, err
+		return nil, startErr
 	}
 	w := &wire{ctx: ctx, input: input, output: output, incoming: make(chan json.RawMessage, 16), done: make(chan struct{}), result: make(chan error, 1), command: cmd}
 	w.identity, err = identify(cmd.Process.Pid)
@@ -55,7 +69,27 @@ func startWire(ctx context.Context, cmd *exec.Cmd) (*wire, error) {
 		cmd.Wait()
 		input.Close()
 		output.Close()
+		if bind != nil {
+			return nil, protocolError
+		}
 		return w, protocolError
+	}
+	if bind != nil {
+		err = bind(domain.ProviderEvent{Process: &w.identity})
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil {
+			_, err = permit.Write([]byte{1})
+		}
+		if err != nil {
+			permit.Close()
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			input.Close()
+			output.Close()
+			return nil, err
+		}
 	}
 	go func() {
 		defer close(w.incoming)

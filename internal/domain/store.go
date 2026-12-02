@@ -203,6 +203,7 @@ type Transaction interface {
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
 	UpdateTurn(Turn, string) error
+	RequeueUnstartedAttempt(Attempt, time.Time) error
 	InsertClaim(ResourceClaim) error
 	ReleaseClaims(ID) error
 	SaveOperation(WorkspaceOperation) (WorkspaceOperation, error)

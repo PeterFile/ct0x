@@ -217,7 +217,7 @@ func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.
 				return result, err
 			}
 			emit(events, domain.EventTurn, turn.Scope, turn.ID)
-			if turn.Process != (domain.ProcessIdentity{}) {
+			if turn.Process.PID > 1 {
 				signals = append(signals, turn)
 			}
 		}

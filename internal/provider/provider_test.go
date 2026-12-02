@@ -329,7 +329,7 @@ func TestProviderInspectAndCancelByIdentity(t *testing.T) {
 	defer cancel()
 	p := New("", "", t.TempDir())
 	cmd := exec.Command("/bin/sleep", "60")
-	w, err := startWire(ctx, cmd)
+	w, err := startWire(ctx, cmd, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

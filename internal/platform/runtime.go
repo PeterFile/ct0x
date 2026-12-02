@@ -33,6 +33,11 @@ func (s *Service) Start(ctx context.Context) error {
 	if _, err := s.ReprobeProviders(ctx); err != nil {
 		return err
 	}
+	if p, ok := s.provider.(interface{ LaunchBootID() (string, error) }); ok {
+		if boot, err := p.LaunchBootID(); err == nil {
+			s.launchBootID = boot
+		}
+	}
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		active, err := tx.ActiveTurns()
 		if err != nil {
@@ -40,6 +45,12 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 		for _, t := range active {
 			if t.State == domain.RunUnknown {
+				continue
+			}
+			if stoppedBeforeLaunch(t, s.launchBootID) {
+				if err := requeueUnstartedTurn(tx, events, t); err != nil {
+					return err
+				}
 				continue
 			}
 			t.State, t.Reason, t.UpdatedAt = domain.RunUnknown, "服务重启，等待执行对账", now()
@@ -270,7 +281,8 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 		}
 		turn := domain.Turn{ID: newID(), Scope: w.Scope, SessionID: session.ID, MemberID: w.MemberID, DeliveryID: w.DeliveryID,
-			WakeupID: w.ID, ClaimToken: string(newID()) + string(newID()), State: domain.RunStarting, CreatedAt: at, UpdatedAt: at}
+			WakeupID: w.ID, ClaimToken: string(newID()) + string(newID()), State: domain.RunStarting,
+			Process: domain.ProcessIdentity{BootID: s.launchBootID}, CreatedAt: at, UpdatedAt: at}
 		if err := tx.InsertTurn(turn); err != nil {
 			return err
 		}
