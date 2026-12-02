@@ -93,9 +93,14 @@ def source(authority):
 
 
 @contextmanager
-def generated(root, authority):
+def generated(root, authority, mode=None):
     store = Path(root) / "internal/store"
-    upgrade = Path(__file__).with_name("merge-gate-migration_test.go.template").read_text(encoding="utf-8")
+    if mode is None:
+        mode = "target_v1" if (store / "target_v1.sql").is_file() else "legacy_v48"
+    if mode not in ("legacy_v48", "target_v1"):
+        raise ValueError("不支持的迁移验证模式：" + str(mode))
+    template_name = "merge-gate-migration_target_v1_test.go.template" if mode == "target_v1" else "merge-gate-migration_test.go.template"
+    upgrade = Path(__file__).with_name(template_name).read_text(encoding="utf-8")
     created = []
     try:
         for name, data in (("merge_gate_authority_generated_test.go", source(authority)),

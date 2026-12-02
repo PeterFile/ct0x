@@ -25,6 +25,11 @@
 
 `merge-gate-migrations.json` 独立固定已发布 18d11a3 的 48 个原始 SQL SHA-256，构建旧数据库前校验。候选登记必须精确覆盖运行时全部迁移的长度、顺序和摘要，同时保留受信主干全部旧前缀；追加 v49 后，下一轮主干的 v49 也被冻结，不能同步改 SQL/摘要/测试来自证。每个前缀创建有 group/member 标记的磁盘 SQLite，升级、比较 ledger/schema、重复 reopen/replay 和跨群组读取。
 
+在架构收敛切换期间，`merge-gate.py` 与 `merge-gate-migration.py` 依据 `internal/store/` 实际目录布局自动判定 `legacy_v48`（存在 `migrations.go` 且无 `target_v1.sql`/`legacy_v48/`）或 `target_v1`（`target_v1.sql` 与 `legacy_v48/` 成对存在且已移除 `migrations.go`），两者并存或残缺时 fail-closed 阻断：
+
+- `legacy_v48` 模式保留既有 `rules` 与 `merge-gate-migration_test.go.template`，且在主仓库 `go.mod` 下禁止删除 `extensions/pi-bridge/package.json`。
+- `target_v1` 模式切换至 `merge-gate-manifest.json` 的 `target_v1_rules`、`target_v1_migration_paths` 与 `merge-gate-migration_target_v1_test.go.template`（校验全量 `v1..v48 -> target_v1` 原子迁移、无静默丢行、`user_version=100`、schema 对象计数及跨频道隔离），并在移除 `extensions/pi-bridge/` 后跳过 bridge client 构建而继续触发 `internal/provider` 与 `internal/platform` Go 门禁。
+
 高风险路径及原执行模式登记见 `merge-gate-manifest.json`。历史缺少现代测试、旧 schema/方法数前置失败或未到业务断言，不算已捕获安全缺陷；纯 docs/Web 的 CLI 时序故障保留给相应 Full，不按时间相关性扩大合并门禁。
 
 `Merge tests / <unit>` 和 `Merge evidence` 均只读。汇总明确要求计划及每个任务为 success，核对 repo/PR/来源 fork/head/base/merge/tree/run/attempt 和精确槽覆盖，cancelled/skipped/missing 不算成功。上传 `merge-gate-<run_id>-<run_attempt>`，只含 `merge-gate.json`。
@@ -57,7 +62,7 @@ python3 -B .github/scripts/merge-gate-publish.py premerge \
   --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT"
 ```
 
-取得本次合并授权后，增加 `--consume --review "$REVIEW_RECEIPT" --outcome "$NEW_OUTCOME" -- gh pr merge "$PR" --repo PeterFile/ct0x --merge --match-head-commit "$REVIEWED_HEAD"`。只接受这个 argv，不接受 shell/admin/额外参数。协调者用 `result: approved`、`independent: true`、实际 reviewer、完整 head、原始 `evidence_path`/`evidence_sha256` 封装已有独立批准，不得自批。base/tree 只在原审查限定时填写。
+取得本次合并授权后，增加 `--consume --review "$REVIEW_RECEIPT" --outcome "$NEW_OUTCOME" -- gh pr merge "$PR" --repo PeterFile/ct0x --squash --match-head-commit "$REVIEWED_HEAD"`。只接受这个 argv，不接受 `--merge`、`--rebase`、shell/admin/额外参数；合入后按精确 `[base]` 单亲父提交及已验证 `tree` SHA 核对 squash 提交（兼容旧两亲事故回执对账）。协调者用 `result: approved`、`independent: true`、实际 reviewer、完整 head、原始 `evidence_path`/`evidence_sha256` 封装已有独立批准，不得自批。base/tree 只在原审查限定时填写。
 
 工具通过 `git rev-parse --git-common-dir` 找到共享 `.local/merge.lock`，使用历史 mkdir 协议；检查与已授权 merge 操作必须同在锁内。关闭/已合入、draft、非 master、head 不符、冲突、来源不明或交集未验证均阻塞。锁内在消费前再次要求每个目标的最新相关 run/attempt 正是回执所列且明确 completed/success；发布器仍排队时也不能消费被较新失败取代的旧绿灯。入口回执 stale 或锁内 base 前移时，消费模式移除/添加 `ci:refresh` 请求同 head 的新原生树，退出且绝不 merge；不调用 update-branch，不重跑旧 `GITHUB_SHA` attempt 冒充刷新。
 
