@@ -113,12 +113,14 @@ function TaskDetailsView(props: TaskProps) {
   </>;
 }
 
+const activeAttemptStates = ["starting", "running", "cancel_requested", "unknown"];
+
 function Attempts({ context, write, path, task }: TaskProps) {
   const endpoint = path + "/attempts";
   const attempts = usePage<Attempt>(context, endpoint);
   const [worktree, setWorktree] = useState(false);
   const current = attempts.data?.items.find(item => item.id === task.active_attempt_id);
-  const canStart = !task.active_attempt_id || (current && !["starting", "running", "cancel_requested", "unknown"].includes(current.state));
+  const canStart = !task.active_attempt_id || (current && !activeAttemptStates.includes(current.state));
   return <details><summary>执行记录与工作树</summary>
     <section>
       <Data {...attempts}>
@@ -126,13 +128,18 @@ function Attempts({ context, write, path, task }: TaskProps) {
           <Facts rows={[
             ["执行 ID", attempt.id], ["状态", runStates[attempt.state]], ["任务版本", attempt.task_revision],
             ["Git 工作树", attempt.worktree?.path], ["基础提交", attempt.worktree?.base_commit],
-            ["工作树状态", attempt.worktree && (attempt.worktree.state === "active" ? "使用中" : "已释放")],
+            ["工作树状态", attempt.worktree && (attempt.worktree.state === "released" ? "已释放" : activeAttemptStates.includes(attempt.state) ? "使用中" : "已保留")],
             ["取消请求时间", attempt.cancel_requested_at], ["更新时间", attempt.updated_at],
           ]} />
           {(attempt.state === "starting" || attempt.state === "running") && <Form onSubmit={() =>
             write.send(projectPath(context.scope as Scope) + "/attempts/" + id(attempt.id) + "/cancel", "POST", null,
               "取消请求已提交，等待执行终态回执。")}>
             <Submit busy={write.busy} label="请求取消执行" />
+          </Form>}
+          {attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) && <Form onSubmit={() =>
+            write.send(projectPath(attempt) + "/attempts/" + id(attempt.id) + "/release-worktree", "POST", null,
+              "工作树已释放。")}>
+            <Submit busy={write.busy} label="安全释放工作树" />
           </Form>}
         </article>) : <p>没有执行记录。</p>}
         {attempts.controls}
@@ -146,7 +153,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
             <input type="checkbox" checked={worktree} onChange={event => setWorktree(event.target.checked)}
               aria-describedby="ops-worktree-boundary" />使用 Git 工作树
           </label>
-          <p id="ops-worktree-boundary">工作树分开存放文件，操作系统权限由执行边界控制。</p>
+          <p id="ops-worktree-boundary">工作树分开存放文件，执行仍共享本机的操作系统权限。</p>
         </>}
         {task.kind === "coding" && worktree && <Field name="base_commit" label="基础提交" required />}
         <Submit busy={write.busy} label="启动任务执行" />

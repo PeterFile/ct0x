@@ -167,6 +167,9 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, channelPath+"/sessions/{session}/compact", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Session, error) {
 			return s.CompactSession(q.ctx, q.scope, q.id("session"), mutation)
 		}),
+		change(http.MethodPost, channelPath+"/sessions/{session}/recover-compaction", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Session, error) {
+			return s.RecoverCompaction(q.ctx, q.scope, q.id("session"), mutation)
+		}),
 		change(http.MethodPost, channelPath+"/tasks", "", http.StatusCreated, func(q request, body domain.TaskInput, mutation domain.Mutation) (domain.Task, error) {
 			return s.CreateTask(q.ctx, q.scope, body, mutation)
 		}),
@@ -193,6 +196,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		change(http.MethodPost, channelPath+"/artifacts", "", http.StatusCreated, func(q request, body domain.PublishInput, mutation domain.Mutation) (domain.ArtifactVersion, error) {
 			return s.PublishArtifact(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodPost, attemptPath+"/release-worktree", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Attempt, error) {
+			return s.ReleaseWorktree(q.ctx, q.id("project"), q.id("attempt"), mutation)
 		}),
 		change(http.MethodPost, attemptPath+"/cancel", "", http.StatusAccepted, func(q request, _ noBody, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.CancelAttempt(q.ctx, q.id("project"), q.id("attempt"), mutation)

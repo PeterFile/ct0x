@@ -51,10 +51,16 @@ export function Sessions({ context, write }: ViewProps) {
         ["会话 ID", session.id], ["话题", session.thread_id], ["原生会话 ID", session.native_session_id],
         ["延续自", session.resumed_from_session_id], ["上下文版本", session.context_revision],
         ["已交付到消息序号", session.delivered_through_sequence],
-        ["压缩状态", compactionStates[session.compaction_state]], ["压缩覆盖消息", session.compacted_through_message_id],
+        ["压缩状态", session.compaction_state === "requested" && session.compaction_error ? "终态未知" : compactionStates[session.compaction_state]], ["压缩覆盖消息", session.compacted_through_message_id],
         ["压缩覆盖序号", session.compacted_through_sequence], ["请求时间", session.compaction_requested_at],
-        ["完成时间", session.compaction_completed_at], ["错误", session.compaction_error],
+        [session.compaction_state === "replaced" ? "替代时间" : "完成时间", session.compaction_completed_at], ["错误", session.compaction_error],
       ]} />
+      {session.compaction_state === "requested" && session.compaction_error && <div className="ops-actions">
+        <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
+          path + "/" + id(session.id) + "/recover-compaction", "POST", null,
+          "已建立替代会话。可在原话题继续，原记录与覆盖锚点已保留。",
+        )}>建立替代会话并继续</button>
+      </div>}
       {session.compaction_state !== "requested" && session.compaction_state !== "replaced" && <div className="ops-actions">
         <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/" + id(session.id) + "/compact", "POST", null,

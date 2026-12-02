@@ -51,7 +51,7 @@ func (s *Service) Start(ctx context.Context) error {
 			}
 			emit(events, domain.EventTurn, t.Scope, t.ID)
 		}
-		return nil
+		return tx.MarkInterruptedCompactions(now(), "服务重启时未收到压缩终态，可建立替代会话")
 	}); err != nil {
 		return err
 	}

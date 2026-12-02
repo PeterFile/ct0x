@@ -198,6 +198,7 @@ type Transaction interface {
 	SaveWakeup(Wakeup) error
 	SaveDispatch(DispatchIntent) error
 	SaveSession(Session) error
+	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
 	UpdateTurn(Turn, string) error
 	InsertClaim(ResourceClaim) error

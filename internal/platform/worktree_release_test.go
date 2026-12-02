@@ -1,0 +1,120 @@
+package platform_test
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestProductWorktreeReleaseKeepsUnsubmittedChanges(t *testing.T) {
+	f := newFixture(t)
+	repo := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "core.hooksPath=/dev/null"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s %v", args, out, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git(repo, "init", "-q")
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("unsubmitted.txt\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git(repo, "add", ".gitignore")
+	git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+	base := git(repo, "rev-parse", "HEAD")
+	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "工作树项目", RootPath: repo}, key("tree project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := f.s.CreateChannel(f.ctx, project.ID, domain.ChannelInput{Name: "工作树频道"}, key("tree chat"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
+	worker := f.member(t, "编码", domain.Permanent)
+	task, _ := f.authorizeWrite(t, worker, repo)
+	in := domain.AttemptInput{UseWorktree: true, BaseCommit: base}
+	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, in, key("first tree"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	executing, done := make(chan struct{}, 1), make(chan struct{})
+	f.p.run = func(ctx context.Context, request domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if strings.Contains(request.CWD, "/worktrees/") {
+			executing <- struct{}{}
+			select {
+			case <-done:
+			case <-ctx.Done():
+			}
+		}
+		if err := events(domain.ProviderEvent{Process: &process}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		if err := events(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "worktree-native"}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, FinishedAt: &at}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-executing:
+	case <-time.After(4 * time.Second):
+		t.Fatal("worktree execution did not start")
+	}
+	path := "/api/v1/projects/" + string(project.ID) + "/attempts/" + string(a.ID) + "/release-worktree"
+	if response := productPost(t, f.s, path, "release-in-flight"); response.Code != http.StatusPreconditionFailed {
+		t.Errorf("in-flight release: %d %s", response.Code, response.Body.String())
+	}
+	close(done)
+	attempt := func() domain.Attempt {
+		t.Helper()
+		page, err := f.s.Attempts(f.ctx, f.scope, task.ID, domain.PageQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range page.Items {
+			if item.ID == a.ID {
+				return item
+			}
+		}
+		t.Fatal("attempt missing")
+		return domain.Attempt{}
+	}
+	waitFor(t, func() bool { return attempt().State == domain.RunSucceeded })
+	tree := attempt().Worktree.Path
+	draft := filepath.Join(tree, "unsubmitted.txt")
+	if err := os.WriteFile(draft, []byte("preserve me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if response := productPost(t, f.s, path, "dirty"); response.Code != http.StatusConflict {
+		t.Errorf("dirty release: %d %s", response.Code, response.Body.String())
+	}
+	if content, err := os.ReadFile(draft); err != nil || string(content) != "preserve me" || attempt().Worktree.State != domain.WorktreeActive {
+		t.Fatalf("unsubmitted changes were not retained: %q %v", content, err)
+	}
+	if err := os.Remove(draft); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"clean", "clean", "already-released"} {
+		if response := productPost(t, f.s, path, key); response.Code != http.StatusOK {
+			t.Fatalf("clean release: %d %s", response.Code, response.Body.String())
+		}
+	}
+	if _, err := os.Stat(tree); !os.IsNotExist(err) || attempt().Worktree.State != domain.WorktreeReleased ||
+		strings.Contains(git(repo, "worktree", "list", "--porcelain"), tree) {
+		t.Fatalf("worktree was not released: %+v %v", attempt().Worktree, err)
+	}
+}

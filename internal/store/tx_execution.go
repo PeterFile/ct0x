@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -49,6 +50,11 @@ func (r repository) SaveSession(s domain.Session) error {
 		domain.PreconditionFailed, s.ID, s.ProjectID, s.ChannelID, s.ThreadID, s.MemberID, s.ProviderID, s.NativeSessionID, nullZero(s.ResumedFromID),
 		s.DeliveredThroughSequence, s.ContextRevision, s.CompactionState, nullZero(s.CompactedThroughSequence), nullZero(s.CompactedThroughMessageID),
 		optionalTime(s.CompactionRequestedAt), optionalTime(s.CompactionCompletedAt), s.CompactionError, stamp(s.CreatedAt), stamp(s.UpdatedAt))
+}
+
+func (r repository) MarkInterruptedCompactions(at time.Time, reason string) error {
+	return r.exec(`UPDATE sessions SET compaction_error=?,updated_at=? WHERE compaction_state=? AND compaction_error=''`,
+		reason, stamp(at), domain.CompactionRequested)
 }
 
 const activeRunStates = `('starting','running','cancel_requested','unknown')`
