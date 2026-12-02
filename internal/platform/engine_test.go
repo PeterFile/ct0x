@@ -195,7 +195,7 @@ func TestNativeDeltaAndAcceptedUsage(t *testing.T) {
 	in := domain.MessageInput{Content: "第一条", RecipientMemberIDs: []domain.ID{one.ID}}
 	f.message(t, in, key("first"))
 	first := nextRun(t, f.p)
-	if first.NativeSessionID != "" || !strings.Contains(first.Prompt, "第一条") {
+	if first.SingleUse || first.NativeSessionID != "" || !strings.Contains(first.Prompt, "第一条") {
 		t.Fatalf("first %+v", first)
 	}
 	waitFor(t, func() bool {
@@ -208,7 +208,7 @@ func TestNativeDeltaAndAcceptedUsage(t *testing.T) {
 	in.Content = "第二条"
 	f.message(t, in, key("second"))
 	second := nextRun(t, f.p)
-	if second.NativeSessionID != "native" || second.PromptCacheKey != first.PromptCacheKey || strings.Contains(second.Prompt, "第一条") || !strings.Contains(second.Prompt, "第二条") {
+	if second.SingleUse || second.NativeSessionID != "native" || second.PromptCacheKey != first.PromptCacheKey || strings.Contains(second.Prompt, "第一条") || !strings.Contains(second.Prompt, "第二条") {
 		t.Fatalf("delta %+v", second)
 	}
 	waitFor(t, func() bool {

@@ -70,12 +70,17 @@ func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry
 		return nil, domain.Invalid
 	}
 	selection, _ := base.(selectionController)
+	var reservedIDs []string
+	if reservations, ok := base.(interface{ ReservedProviderIDs() []string }); ok {
+		reservedIDs = reservations.ReservedProviderIDs()
+	}
 	r := &Registry{base: base, selection: selection, selected: make(map[string]AdapterDescriptor, len(selected)), active: make(map[domain.ProcessIdentity]*adapterExecution)}
 	for _, d := range selected {
 		if !nativeID.MatchString(d.ID) || !filepath.IsAbs(d.Path) || d.Timeout <= 0 {
 			return nil, domain.Invalid
 		}
-		if _, exists := r.selected[d.ID]; exists {
+		_, exists := r.selected[d.ID]
+		if exists || slices.Contains(reservedIDs, d.ID) || slices.ContainsFunc(nativeCLIs, func(cli nativeCLI) bool { return cli.id == d.ID }) {
 			return nil, domain.Conflict
 		}
 		if d.Transport != TransportACP && d.Transport != TransportNonInteractive {

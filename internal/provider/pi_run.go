@@ -42,7 +42,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	}
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
-	reusable := !compact && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
+	reusable := !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	id := req.SessionID
 
 	p.runMu.Lock()

@@ -202,6 +202,9 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 	if child.identity.MemberID != f.child.ID || child.identity.TaskID != f.task.ID || child.identity.AttemptID != "" {
 		t.Fatalf("child run = %+v", child.identity)
 	}
+	if !child.request.SingleUse || child.request.SessionID != child.identity.TurnID {
+		t.Errorf("delegation provider session = %q, single-use = %t, want single-use session %q", child.request.SessionID, child.request.SingleUse, child.identity.TurnID)
+	}
 	args := fmt.Sprintf(`{"idempotency_key":"report","task_id":%q,"delegation_id":%q,"report":"样本无缺失"}`, f.task.ID, created.ID)
 	toolError := f.tool(child, domain.MemberMCPPath, "submit_result",
 		fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"越权提交"}`, f.task.ID))
@@ -403,6 +406,9 @@ func TestIndependentVerifierMCP(t *testing.T) {
 		Artifacts []domain.ArtifactRef `json:"artifacts"`
 	}
 	result := toolResponse[verification](t, f.tool(verifier, verifierMCP, "record_verification", checkArgs))
+	if !verifier.request.SingleUse || verifier.request.SessionID != result.TurnID {
+		t.Errorf("verifier provider session = %q, single-use = %t, want single-use session %q", verifier.request.SessionID, verifier.request.SingleUse, result.TurnID)
+	}
 	if result.VerifierID != f.child.ID || result.SubmissionID != sub.ID || result.Revision != sub.TaskRevision ||
 		result.RequestID != pending.ID || result.TurnID == "" || result.TurnID == owner.identity.TurnID ||
 		result.AttemptID == "" || result.AttemptID == sub.AttemptID || !reflect.DeepEqual(result.Artifacts, sub.Artifacts) {

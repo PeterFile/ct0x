@@ -30,6 +30,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	}
 	if usesTaskLocalContext(job.wakeup.Reason) {
 		req.SessionID = job.turn.ID
+		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
 		verifying := strings.HasPrefix(job.wakeup.Reason, verifierPrefix)
 		if verifying {

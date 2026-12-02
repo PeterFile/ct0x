@@ -39,7 +39,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	bind := binding.launchGate(event)
 	claim := sha256.Sum256([]byte(req.ClaimToken))
-	reusable := !compact && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
+	reusable := !compact && !req.SingleUse && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	p.runMu.Lock()
 	if p.closed {
 		p.runMu.Unlock()

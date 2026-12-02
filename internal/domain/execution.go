@@ -154,6 +154,7 @@ type RunRequest struct {
 	ThinkingLevel   string
 	SessionID       ID
 	NativeSessionID string
+	SingleUse       bool
 	PromptCacheKey  string
 	SystemPrompt    string
 	Prompt          string
