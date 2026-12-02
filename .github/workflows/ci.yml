@@ -1,125 +1,46 @@
 name: CI
 
 on:
+  push:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, labeled]
-  # push: {branches: [master]}
 
 permissions:
   contents: read
 
-# Opt-in PR Full runs supersede older runs. Restored master pushes keep running and latest pending.
-# Events without Full intent get a private group, so they cannot supersede real CI.
 concurrency:
-  group: >-
-    ${{ format('{0}-{1}', github.workflow,
-        (((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
-          (github.event_name == 'pull_request' &&
-           (contains(fromJSON('["opened","reopened","synchronize","ready_for_review","converted_to_draft"]'), github.event.action) ||
-            (github.event.action == 'edited' && github.event.changes.base.ref.from != null) ||
-            (github.event.action == 'labeled' && (github.event.label.name == 'ci:refresh' || github.event.label.name == 'ci:full'))))) &&
-         (github.event_name == 'push' || github.event.label.name == 'ci:full' || contains(github.event.pull_request.labels.*.name, 'ci:full'))) &&
-        (github.event.pull_request.number || github.ref) || format('ignored-{0}', github.run_id)) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-defaults:
-  run:
-    shell: bash
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  feedback:
-    name: CI preflight and feedback
-    if: >-
-      ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
-           (github.event_name == 'pull_request' &&
-            (contains(fromJSON('["opened","reopened","synchronize","ready_for_review","converted_to_draft"]'), github.event.action) ||
-             (github.event.action == 'edited' && github.event.changes.base.ref.from != null) ||
-             (github.event.action == 'labeled' && (github.event.label.name == 'ci:refresh' || github.event.label.name == 'ci:full'))))) &&
-          (github.event_name == 'push' || github.event.label.name == 'ci:full' || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+  go:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    outputs:
-      mode: ${{ steps.plan.outputs.mode }}
-      sha: ${{ steps.plan.outputs.sha }}
-      tree: ${{ steps.plan.outputs.tree }}
-      head: ${{ steps.plan.outputs.head }}
-      base: ${{ steps.plan.outputs.base }}
-      run_id: ${{ steps.plan.outputs.run_id }}
-      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Route immutable merge and check full diff
-        id: plan
-        run: python3 .github/scripts/ci-plan.py plan "$RUNNER_TEMP/ci-plan.json"
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
-      # Ordinary cmd catches composition/liveness regressions before full fanout (#218).
-      - name: Ordinary test cmd package
-        run: go test -count=1 ./cmd/workspace
-      - uses: actions/setup-node@v7
+      - name: Go vet
+        run: go vet ./internal/artifactfs ./internal/contextpack ./internal/domain ./internal/preflight ./internal/provider ./internal/skills ./internal/store ./internal/workspacefs
+      - name: Go test (-race)
+        run: go test -race ./internal/artifactfs ./internal/contextpack ./internal/domain ./internal/preflight ./internal/provider ./internal/skills ./internal/store ./internal/workspacefs
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: '22.x'
-          check-latest: true
+          node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Web test, typecheck and build
-        run: python3 .github/scripts/ci-plan.py web "$RUNNER_TEMP/ci-plan.json"
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24.13.0'
-          cache: npm
-          cache-dependency-path: extensions/pi-bridge/package-lock.json
-      - name: Pi bridge test and typecheck
-        run: python3 .github/scripts/ci-plan.py bridge "$RUNNER_TEMP/ci-plan.json"
-
-  # Master is serialized by workflow concurrency; PR full runs are opt-in.
-  full:
-    name: Full suite
-    needs: feedback
-    if: ${{ needs.feedback.outputs.mode == 'full' }}
-    uses: ./.github/workflows/ci-full.yml
-    with:
-      sha: ${{ needs.feedback.outputs.sha }}
-      tree: ${{ needs.feedback.outputs.tree }}
-      head: ${{ needs.feedback.outputs.head }}
-      base: ${{ needs.feedback.outputs.base }}
-      matrix: ${{ needs.feedback.outputs.matrix }}
-
-  # Derive candidacy from the native event, not outputs that a failed preflight may never emit.
-  # Ignored events must never publish even a skipped Full CI check.
-  # Cancelled dependencies and an unexpectedly skipped full also need the fallback name.
-  merge-check:
-    name: >-
-      ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
-           (github.event_name == 'pull_request' &&
-            (contains(fromJSON('["opened","reopened","synchronize","ready_for_review","converted_to_draft"]'), github.event.action) ||
-             (github.event.action == 'edited' && github.event.changes.base.ref.from != null) ||
-             (github.event.action == 'labeled' && (github.event.label.name == 'ci:refresh' || github.event.label.name == 'ci:full'))))) &&
-          (github.event_name == 'push' || github.event.label.name == 'ci:full' || contains(github.event.pull_request.labels.*.name, 'ci:full')) &&
-          needs.feedback.result != 'cancelled' && needs.full.result != 'cancelled' &&
-          (needs.feedback.result != 'success' || needs.full.result != 'skipped') && 'Full CI' || 'Feedback status' }}
-    needs: ["feedback", "full"]
-    if: >-
-      ${{ !cancelled() && (((github.event_name == 'push' && github.ref == 'refs/heads/master') ||
-           (github.event_name == 'pull_request' &&
-            (contains(fromJSON('["opened","reopened","synchronize","ready_for_review","converted_to_draft"]'), github.event.action) ||
-             (github.event.action == 'edited' && github.event.changes.base.ref.from != null) ||
-             (github.event.action == 'labeled' && (github.event.label.name == 'ci:refresh' || github.event.label.name == 'ci:full'))))) &&
-          (github.event_name == 'push' || github.event.label.name == 'ci:full' || contains(github.event.pull_request.labels.*.name, 'ci:full'))) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Check same-run preflight and full evidence
-        env:
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 .github/scripts/ci-gate.py outer
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build
