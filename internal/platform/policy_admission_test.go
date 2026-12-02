@@ -145,7 +145,13 @@ func TestOrdinaryChatDistinguishesWriteDirectiveFromIncident(t *testing.T) {
 		write         bool
 	}{
 		{"incident", "请只读调查目录中的异常。修改文件失败了。", false},
+		{"reported instruction", "请调查目录中的异常。值班人说，请修改文件恢复默认值。", false},
+		{"reported instruction with colon", "请调查目录中的异常。值班人称：先检查当前配置，请修改文件恢复默认值。", false},
+		{"quoted instruction", "请调查目录中的异常。值班人说：“请修改文件恢复默认值。”", false},
+		{"current instruction after quoted speech", "请调查目录中的异常。值班人说：“只读检查”，请修改文件恢复默认值。", true},
+		{"independent instruction after report", "请调查目录中的异常。值班人说，禁止修改文件。请修改文件名称。", true},
 		{"read then write", "请只读调查目录中的异常，修改文件恢复默认值。", true},
+		{"read then write in separate sentences", "请只读调查目录中的异常。修改文件恢复默认值。", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -248,6 +254,7 @@ func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 		{name: "superseded constraint", retained: replacement, replace: true, write: true},
 		{name: "constraint moved away", correct: true, write: true},
 		{name: "affirmative inherited goal", write: true},
+		{name: "affirmative inherited goal after report", instruction: "按刚才讨论的开始做，值班人说，请先检查权限", write: true},
 		{name: "direct request with durable constraint", retained: constraint, noise: 13, direct: true},
 		{name: "direct request with read-only constraint", retained: "约束：保持只读", direct: true},
 		{name: "direct request after constraint replacement", retained: replacement, replace: true, direct: true, write: true},

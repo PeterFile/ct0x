@@ -84,7 +84,7 @@ const DiscussionDirectiveKeyword = "讨论"
 
 var (
 	intentStatement    = regexp.MustCompile(`[^。！？!?；;]+[！？!?]?`)
-	constraintEnvelope = regexp.MustCompile(`^(?:((?:补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|约束：)|约束:|验收[：:]) *`)
+	constraintEnvelope = regexp.MustCompile(`^(?:(?:补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|约束[：:]|(验收)[：:]) *`)
 	startDirective     = regexp.MustCompile(
 		`^(?:(?:好(?:的|吧)?|行|可以|我(?:同意|确认|决定))[，,：: ]*)?(?:那就|就)?(?:现在|马上|接下来|正式)?(?:请|麻烦)?(?:你们?)?` +
 			`(?:(?:按(?:照)?|照)(?:刚才|之前|上面|讨论|这|那|约定|方案|计划|已定|\x{fffc})[^，,：:\n]{0,28}?(?:开始做|开始执行|执行|落实|办|做)|交给你们?(?:来)?做|开始做|开始执行|开工|动手)吧?(?:[[:space:]，,：:.]|$)`)
@@ -98,12 +98,13 @@ func constraintBody(text string) (string, bool) {
 	if match == nil {
 		return text, false
 	}
-	return text[len(match[0]):], match[1] != ""
+	return text[len(match[0]):], match[1] == ""
 }
 
 type ParsedIntent struct {
-	Action   Intent
-	WorkHold bool
+	Action     Intent
+	WorkHold   bool
+	Constraint bool
 }
 
 func Classify(text string) Intent {
@@ -120,11 +121,13 @@ func ParseIntent(text string) ParsedIntent {
 
 func parseIntent(text string, asciiSingleQuotes bool) ParsedIntent {
 	text = strings.TrimSpace(text)
-	parsed := ParsedIntent{Action: Discuss}
+	_, explicitConstraint := constraintBody(text)
+	parsed := ParsedIntent{Action: Discuss, Constraint: explicitConstraint || strings.HasPrefix(text, "必须")}
 	if discussOnlyDirective.MatchString(text) {
 		parsed.Action = DiscussOnly
-	} else if _, chatConstraint := constraintBody(text); chatConstraint {
-		return ParsedIntent{Action: AddConstraint}
+	} else if explicitConstraint {
+		parsed.Action = AddConstraint
+		return parsed
 	}
 	for _, statement := range intentStatement.FindAllString(textOutsideQuotes(text, asciiSingleQuotes), -1) {
 		statement = strings.TrimSpace(statement)

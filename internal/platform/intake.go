@@ -152,7 +152,7 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 	in := domain.TaskInput{Title: coordination.Title(source.Content), Description: source.Content, Acceptance: "按讨论中的要求交付，供用户验收",
 		ThreadID: source.ThreadID}
 	known := !explicit
-	writeText := source.Content
+	writeSources := []string{source.Content}
 	var writeLimits []string
 	var objective domain.Message
 	var candidates []domain.Message
@@ -191,7 +191,7 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 	}
 	if objective.ID != "" {
 		in.Title = coordination.Title(objective.Content)
-		writeText += "\n" + objective.Content
+		writeSources = append(writeSources, objective.Content)
 		slices.Reverse(candidates)
 		for _, m := range candidates {
 			in.Description += "\n" + m.Content
@@ -206,7 +206,7 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 		in.Description += "\n" + strings.Join(constraints, "\n")
 		writeLimits = append(writeLimits, constraints...)
 	}
-	if coordination.WorkspaceWriteRequested(writeText, writeLimits...) {
+	if coordination.WorkspaceWriteRequested(writeSources, writeLimits...) {
 		in.Kind, in.WorkspaceWrite = domain.CodingTask, true
 	}
 	return in, known, nil

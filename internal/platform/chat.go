@@ -164,7 +164,7 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 		}
 	}
 	if kind == domain.SourceUser && scope.ThreadID != "" && (action != coordination.HoldWork || in.Routing == domain.RoutePublic) {
-		if err := recordThreadStatement(tx, events, out.Message); err != nil {
+		if err := recordThreadStatement(tx, events, out.Message, intent.Constraint); err != nil {
 			return out, err
 		}
 	}
@@ -211,31 +211,35 @@ func enqueue(tx domain.Transaction, events *[]domain.Event, m domain.Message, me
 	return d, nil
 }
 
-func recordThreadStatement(tx domain.Transaction, events *[]domain.Event, m domain.Message) error {
-	fields := []struct {
-		prefix string
-		kind   domain.ThreadFactKind
-		slot   int
-	}{
-		{"目标：", domain.ThreadGoal, 0}, {"约束：", domain.ThreadConstraint, 1}, {"必须", domain.ThreadConstraint, 1},
-		{"决定：", domain.ThreadDecision, 2}, {"确认：", domain.ThreadDecision, 2}, {"计划：", domain.ThreadPlan, 3},
+func recordThreadStatement(tx domain.Transaction, events *[]domain.Event, m domain.Message, constraint bool) error {
+	if len(m.Content) > 1024 {
+		return nil
 	}
-	for _, field := range fields {
-		if !strings.HasPrefix(strings.TrimSpace(m.Content), field.prefix) || len(m.Content) > 1024 {
-			continue
-		}
-		facts, err := tx.ThreadState(m.Scope, "")
-		if err != nil {
-			return err
-		}
-		var revision int64 = 1
-		if len(facts) > 0 {
-			revision = facts[0].Revision + 1
-		}
-		err = tx.InsertThreadFact(domain.ThreadFact{Scope: m.Scope, Revision: revision, Kind: field.kind, Content: m.Content, SourceMessageID: m.ID,
-			SourceSequence: m.Sequence, ConfirmedAt: m.CreatedAt, Slot: field.slot})
-		emit(events, domain.EventThread, m.Scope, m.ID)
+	var kind domain.ThreadFactKind
+	var slot int
+	text := strings.TrimSpace(m.Content)
+	switch {
+	case constraint:
+		kind, slot = domain.ThreadConstraint, 1
+	case strings.HasPrefix(text, "目标："):
+		kind, slot = domain.ThreadGoal, 0
+	case strings.HasPrefix(text, "决定："), strings.HasPrefix(text, "确认："):
+		kind, slot = domain.ThreadDecision, 2
+	case strings.HasPrefix(text, "计划："):
+		kind, slot = domain.ThreadPlan, 3
+	default:
+		return nil
+	}
+	facts, err := tx.ThreadState(m.Scope, "")
+	if err != nil {
 		return err
 	}
-	return nil
+	var revision int64 = 1
+	if len(facts) > 0 {
+		revision = facts[0].Revision + 1
+	}
+	err = tx.InsertThreadFact(domain.ThreadFact{Scope: m.Scope, Revision: revision, Kind: kind, Content: m.Content, SourceMessageID: m.ID,
+		SourceSequence: m.Sequence, ConfirmedAt: m.CreatedAt, Slot: slot})
+	emit(events, domain.EventThread, m.Scope, m.ID)
+	return err
 }

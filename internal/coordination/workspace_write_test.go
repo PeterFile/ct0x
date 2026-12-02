@@ -56,7 +56,7 @@ func TestWorkspaceWriteProhibited(t *testing.T) {
 				t.Errorf("WorkspaceWriteProhibited = %t, want %t", got, tc.want)
 			}
 			want := !tc.want
-			if got := coordination.WorkspaceWriteRequested("请修改文件恢复默认值。", tc.text); got != want {
+			if got := coordination.WorkspaceWriteRequested([]string{"请修改文件恢复默认值。"}, tc.text); got != want {
 				t.Errorf("WorkspaceWriteRequested with constraint = %t, want %t", got, want)
 			}
 		})
@@ -100,7 +100,7 @@ func TestWorkspaceWriteRequested(t *testing.T) {
 		{"请整理配置变更方案，只引用群消息。", false},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
-			if got := coordination.WorkspaceWriteRequested(tc.text); got != tc.want {
+			if got := coordination.WorkspaceWriteRequested([]string{tc.text}); got != tc.want {
 				t.Errorf("WorkspaceWriteRequested = %t, want %t", got, tc.want)
 			}
 		})

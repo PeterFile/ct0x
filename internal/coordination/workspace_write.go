@@ -17,7 +17,6 @@ const (
 	fileObject           = `(?:` + fileQuantifier + `)?` + workspaceFile
 	fileEdit             = `(?:修改|改动|更改|改写|改|编辑|替换)`
 	fileChange           = `(?:` + fileEdit + `|(?:把结果 *)?写入|写)`
-	reportVerb           = `(?:说(?:过|了)?|称|提到|写道)`
 )
 
 var (
@@ -35,8 +34,7 @@ var (
 		writeObjectSuffix + ` *(?:(?:又|再次|仍(?:然)?|还是|刚才|刚刚) *)*(?:` +
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
 		`(?:遇到|出现|提示)了? *(?:权限(?:不足|问题)|错误|异常|冲突)))`)
-	reportedSpeech     = regexp.MustCompile(reportVerb + `[：:]?$`)
-	reportedConstraint = regexp.MustCompile(reportVerb + `(?: *[：:]|$)`)
+	reportedSpeech = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
 )
 
 type writeIntent int
@@ -47,8 +45,17 @@ const (
 	writeProhibited
 )
 
-func WorkspaceWriteRequested(text string, constraints ...string) bool {
-	if workspaceWriteIntent(text) != writeRequested {
+func WorkspaceWriteRequested(sources []string, constraints ...string) bool {
+	requested := false
+	for _, source := range sources {
+		switch workspaceWriteIntent(source) {
+		case writeProhibited:
+			return false
+		case writeRequested:
+			requested = true
+		}
+	}
+	if !requested {
 		return false
 	}
 	for _, constraint := range constraints {
@@ -77,13 +84,22 @@ func workspaceWriteIntent(text string) writeIntent {
 		}
 		clauses := strings.FieldsFunc(statement, func(r rune) bool { return r == '，' || r == ',' || r == '\n' })
 		previousDirective := false
-		reporting := false
 		for i, clause := range clauses {
 			clause = strings.TrimSpace(clause)
 			body, _ := constraintBody(clause)
 			body = strings.TrimSpace(body)
-			reporting = reporting || reportedConstraint.MatchString(body)
-			if !reporting && writeHold.MatchString(body) {
+			if report := reportedSpeech.FindStringIndex(body); report != nil {
+				speech := strings.TrimSpace(body[report[1]:])
+				if speech == "" && i+1 < len(clauses) {
+					speech = strings.TrimSpace(clauses[i+1])
+				}
+				if speech != "\ufffc" {
+					break
+				}
+				previousDirective = false
+				continue
+			}
+			if writeHold.MatchString(body) {
 				return writeProhibited
 			}
 			if question {
@@ -98,7 +114,7 @@ func workspaceWriteIntent(text string) writeIntent {
 					currentDirective = true
 				}
 			}
-			previousDirective = currentDirective && !reportedSpeech.MatchString(clause)
+			previousDirective = currentDirective
 		}
 	}
 	return intent
