@@ -10,6 +10,7 @@ import { Chat, clearSentDraft } from "./features/chat/Chat";
 import { HistorySearch } from "./features/chat/HistorySearch";
 import { DecisionCard, Inbox } from "./features/inbox/Inbox";
 import { Members, Profiles } from "./features/members/People";
+import OperationsPanel from "./features/operations";
 import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
@@ -41,7 +42,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };
 
-export function App({ Operations = undefined }: { Operations?: ComponentType<OperationsProps> } = {}) {
+export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
   const [selection, setSelection] = useState(() => readLocal<Selection>(selectionKey, { channels: {} }));
   const [page, setPage] = useState<GlobalPage>();
   const [panel, setPanel] = useState<Panel>();
