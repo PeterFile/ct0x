@@ -49,7 +49,7 @@ func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
 	return protected, nil
 }
 
-func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool) (*exec.Cmd, func(), error) {
+func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool, binding string) (*exec.Cmd, func(), error) {
 	source := hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
 	home, authTarget, cleanup, err := preparePiHome(dir, source, probe)
 	if err != nil {
@@ -73,6 +73,11 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 		protected = append(protected, authTarget, filepath.Join(home, "auth.json"))
 	}
 	extension := filepath.Join(dir, "pi_thin_mcp.mjs")
+	token := req.MCPToken
+	if binding != "" {
+		protected = append(protected, filepath.Dir(binding), extension)
+		token = ""
+	}
 	if err := os.WriteFile(extension, piExtension, 0400); err != nil {
 		return nil, nil, err
 	}
@@ -127,7 +132,7 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
-		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN="+req.MCPToken)
+		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN="+token, "AW_MEMBER_MCP_BINDING_FILE="+binding)
 	success = true
 	return cmd, cleanup, nil
 }

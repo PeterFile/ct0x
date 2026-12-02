@@ -3,6 +3,7 @@ package provider
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +72,19 @@ func TestProviderFixture(t *testing.T) {
 	resuming := false
 	turns := 0
 	var endpoint, authorization string
+	piWarm := strings.HasPrefix(mode, "pi-warm")
+	binding := os.Getenv("AW_MEMBER_MCP_BINDING_FILE")
+	if piWarm {
+		endpoint = os.Getenv("AW_MEMBER_MCP_URL")
+	}
+	piBind := func() []byte {
+		value, err := os.ReadFile(binding)
+		if err != nil || len(value) == 0 || os.Getenv("AW_MEMBER_MCP_TOKEN") != "" || os.WriteFile(binding, []byte("untrusted"), 0600) == nil {
+			os.Exit(22)
+		}
+		authorization = "Bearer " + string(value)
+		return value
+	}
 	scan := bufio.NewScanner(os.Stdin)
 	for scan.Scan() {
 		var msg map[string]any
@@ -187,11 +201,43 @@ func TestProviderFixture(t *testing.T) {
 			piResult(map[string]any{"sessionId": "native-1", "sessionFile": sessionFile, "model": map[string]string{"provider": "openai-codex", "id": "fixture"}})
 		case "get_entries":
 			piResult(map[string]any{"entries": []any{}})
+		case "get_commands":
+			piResult(map[string]any{"commands": []any{map[string]string{"name": piRebindCommand, "source": "extension"}}})
 		case "prompt":
+			if piWarm && msg["message"] == "/"+piRebindCommand {
+				token := piBind()
+				if !fixtureMCP(endpoint, authorization, "tools/list") {
+					os.Exit(23)
+				}
+				if mode == "pi-warm-control-started" {
+					piResult(map[string]string{"disposition": "started"})
+					continue
+				}
+				if mode != "pi-warm-no-ready" {
+					digest := fmt.Sprintf("%x", sha256.Sum256(token))
+					if os.WriteFile(filepath.Join(os.Getenv("TMPDIR"), piBindingAck), []byte(digest), 0600) != nil {
+						os.Exit(24)
+					}
+				}
+				piResult(map[string]string{"disposition": "handled"})
+				continue
+			}
 			if msg["message"] != "only new input" {
 				os.Exit(16)
 			}
 			piResult(map[string]string{"disposition": "started"})
+			if piWarm {
+				turns++
+				if turns == 1 {
+					piBind()
+				}
+				if !fixtureMCP(endpoint, authorization, "tools/call") {
+					os.Exit(25)
+				}
+				if mode == "pi-warm-uncertain" && turns == 2 {
+					os.Exit(0)
+				}
+			}
 			emit(map[string]any{"type": "message_end", "message": map[string]string{"role": "user", "content": "only new input"}})
 			for i, arg := range args {
 				if arg == "--session-dir" {

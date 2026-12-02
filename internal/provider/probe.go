@@ -94,7 +94,7 @@ func (p *Provider) probeOne(ctx context.Context, s domain.ProviderStatus, min [3
 	var cmd *exec.Cmd
 	if s.ID == "pi" {
 		var cleanup func()
-		cmd, cleanup, err = probe.piCommand(path, dir, req, true)
+		cmd, cleanup, err = probe.piCommand(path, dir, req, true, "")
 		if cleanup != nil {
 			defer cleanup()
 		}

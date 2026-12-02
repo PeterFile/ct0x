@@ -20,15 +20,17 @@ import (
 
 type Provider struct {
 	piPath, codexPath, runtimeDir string
-	codexMu                       sync.Mutex
+	runMu                         sync.Mutex
 	codexRuns                     map[domain.ID]*codexRun
+	piRuns                        map[domain.ID]*piRun
 	closed                        bool
 }
 
 var _ domain.Provider = (*Provider)(nil)
 
 func New(piPath, codexPath, runtimeDir string) *Provider {
-	return &Provider{piPath: piPath, codexPath: codexPath, runtimeDir: runtimeDir, codexRuns: make(map[domain.ID]*codexRun)}
+	return &Provider{piPath: piPath, codexPath: codexPath, runtimeDir: runtimeDir,
+		codexRuns: make(map[domain.ID]*codexRun), piRuns: make(map[domain.ID]*piRun)}
 }
 
 var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -113,42 +115,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	if req.ProviderID == "codex" {
 		return p.executeCodex(ctx, path, req, event, compact)
 	}
-	dir, e := os.MkdirTemp(p.runtimeDir, req.ProviderID+"-")
-	if e != nil {
-		return r, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
-	}
-	cmd, cleanup, e := p.piCommand(path, dir, req, false)
-	if cleanup != nil {
-		defer cleanup()
-	}
-	if e != nil {
-		return r, e
-	}
-	cmd.Dir = req.CWD
-	wire, e := startWire(ctx, cmd, event)
-	if e != nil {
-		if wire != nil {
-			r.State = domain.RunUnknown
-		}
-		return r, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
-	}
-	r.Process = wire.identity
-	defer func() {
-		if !wire.close() {
-			r.State = domain.RunUnknown
-			r.FinishedAt = nil
-			r.Reason = "提供方进程组退出未获证实，需对账"
-		}
-		if r.State != domain.RunUnknown && r.State != domain.RunNotStarted {
-			now := time.Now().UTC()
-			r.FinishedAt = &now
-		}
-	}()
-	err = runPi(wire, req, &r, event, compact)
-	if err != nil && r.State == domain.RunUnknown {
-		r.Reason = "提供方未返回可核验的终态，需对账"
-	}
-	return r, err
+	return p.executePi(ctx, path, req, event, compact)
 }
 
 func acknowledge(r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error) error {
@@ -212,11 +179,20 @@ func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (do
 }
 
 func (p *Provider) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
-	p.codexMu.Lock()
-	defer p.codexMu.Unlock()
+	p.runMu.Lock()
+	defer p.runMu.Unlock()
+	claim := sha256.Sum256([]byte(claimToken))
+	for _, run := range p.piRuns {
+		if run.identity == id {
+			if run.idle != nil || run.retired || run.claim != claim {
+				return domain.PreconditionFailed
+			}
+			run.cancelled = true
+		}
+	}
 	for _, run := range p.codexRuns {
 		if run.identity == id {
-			if run.idle != nil || run.retired || run.claim != sha256.Sum256([]byte(claimToken)) {
+			if run.idle != nil || run.retired || run.claim != claim {
 				return domain.PreconditionFailed
 			}
 			run.cancelled = true
