@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { PiModel, ProviderBinary, ProviderInstallations, ProviderStatus } from "../../api/types";
 import OperationsPanel from ".";
@@ -131,6 +131,7 @@ it("显示本机运行器的可选版本和路径，并将第三方运行器标�
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   const select = await screen.findByRole("combobox", { name: "Codex 版本与路径" });
+  expect(within(select).getByRole("option", { name: "自动查找" })).toBeEnabled();
   expect(screen.getByRole("option", { name: /0\.172\.0.*\/local\/codex\/0\.172\.0\/codex/ })).toBeVisible();
   expect(screen.getByText("仅发现")).toBeVisible();
   expect(screen.getByText("/local/claude")).toBeVisible();
@@ -142,6 +143,35 @@ it("显示本机运行器的可选版本和路径，并将第三方运行器标�
     method: "POST", body: other,
   });
   expect(screen.getByRole("combobox", { name: "Codex 版本与路径" })).toHaveValue(other.path);
+});
+
+it.each([
+  ["缺少版本", undefined], ["空版本", ""], ["空白版本", " "],
+])("%s的已安装候选只读显示且不能保存", async (_kind, version) => {
+  const candidatePath = "/unknown/pi";
+  const selection = "/api/v1/providers/pi/selection";
+  const group: ProviderInstallations = {
+    id: "pi", name: "Pi", candidates: [{ path: candidatePath, version, install: "installed" }],
+  };
+  const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
+    if (path === "/api/v1/providers") return [];
+    if (path === "/api/v1/providers/candidates") return [group];
+    if (path === selection) return options?.body;
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const select = await screen.findByRole("combobox", { name: "Pi 版本与路径" });
+  const option = within(select).getByRole("option", { name: `版本未知 · ${candidatePath}` });
+  const save = screen.getByRole("button", { name: "保存选择" });
+  expect(option).toBeVisible();
+  fireEvent.change(select, { target: { value: candidatePath } });
+  expect(select).toHaveValue(candidatePath);
+  await act(async () => {
+    fireEvent.submit(save.closest("form")!);
+  });
+  expect(request).not.toHaveBeenCalledWith(selection, expect.objectContaining({ method: "POST" }));
+  expect(option).toBeDisabled();
+  expect(save).toBeDisabled();
 });
 
 it("显示已失效的版本并允许恢复启动参数", async () => {
@@ -165,6 +195,8 @@ it("显示已失效的版本并允许恢复启动参数", async () => {
   });
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   const select = await screen.findByRole("combobox", { name: "Pi 版本与路径" });
+  expect(select).toHaveDisplayValue("已保存的版本 1.5.2 不可用");
+  expect(within(select).getByRole("option", { name: "使用启动参数" })).toBeEnabled();
   expect(screen.getByText("/old/pi")).toBeVisible();
   expect(screen.getByText("/custom/pi")).toBeVisible();
   expect(screen.getByRole("option", { name: "已保存的版本 1.5.2 不可用" })).toBeDisabled();
