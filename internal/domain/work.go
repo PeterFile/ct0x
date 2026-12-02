@@ -39,6 +39,7 @@ type DependencyPin struct {
 }
 
 type DependencyInput struct {
+	SourceChannel
 	DependencyTaskID ID                  `json:"dependency_task_id"`
 	ReadyWhen        DependencyCondition `json:"ready_when"`
 	Pin              *DependencyPin      `json:"pin,omitempty"`
@@ -46,10 +47,11 @@ type DependencyInput struct {
 
 type Dependency struct {
 	DependencyInput
-	TaskID               ID         `json:"task_id"`
-	ReboundFromVersionID ID         `json:"rebound_from_version_id,omitempty"`
-	ReboundAt            *time.Time `json:"rebound_at,omitempty"`
-	CreatedAt            time.Time  `json:"created_at"`
+	CrossScopeAuthorizedBy ID         `json:"-"`
+	TaskID                 ID         `json:"task_id"`
+	ReboundFromVersionID   ID         `json:"rebound_from_version_id,omitempty"`
+	ReboundAt              *time.Time `json:"rebound_at,omitempty"`
+	CreatedAt              time.Time  `json:"created_at"`
 }
 
 type TaskInput struct {

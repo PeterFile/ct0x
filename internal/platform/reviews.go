@@ -199,7 +199,7 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		req := t.TaskInput
 		req.Title = "修复：" + req.Title
 		req.Description = req.Description + "\n拒收原因：" + in.Reason
-		child, err := createTask(tx, events, scope, req)
+		child, err := createTaskWithDependencies(tx, events, scope, req, domain.LocalUser)
 		if err != nil {
 			return out, err
 		}

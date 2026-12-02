@@ -204,6 +204,8 @@ CREATE TABLE artifact_read_grants (
     delivery_id TEXT,
     message_id TEXT,
     recipient_member_id TEXT NOT NULL,
+    source_project_id TEXT NOT NULL,
+    source_channel_id TEXT NOT NULL,
     artifact_id TEXT NOT NULL,
     version_id TEXT NOT NULL,
     authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
@@ -218,7 +220,7 @@ CREATE TABLE artifact_read_grants (
         REFERENCES messages(id, project_id, channel_id, thread_id) ON DELETE RESTRICT,
     FOREIGN KEY(recipient_member_id, project_id, channel_id)
         REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(version_id, artifact_id, project_id, channel_id)
+    FOREIGN KEY(version_id, artifact_id, source_project_id, source_channel_id)
         REFERENCES artifact_versions(id, artifact_id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
@@ -572,6 +574,9 @@ CREATE TABLE task_dependencies (
     dependency_task_id TEXT NOT NULL CHECK(task_id <> dependency_task_id),
     project_id TEXT NOT NULL,
     channel_id TEXT NOT NULL,
+    source_project_id TEXT NOT NULL,
+    source_channel_id TEXT NOT NULL,
+    cross_scope_authorized_by TEXT,
     ready_when TEXT NOT NULL DEFAULT 'accepted' CHECK(ready_when IN ('submitted', 'verified', 'accepted')),
     pinned_dependency_revision INTEGER CHECK(pinned_dependency_revision IS NULL OR pinned_dependency_revision > 0),
     pinned_submission_id TEXT,
@@ -585,19 +590,37 @@ CREATE TABLE task_dependencies (
     PRIMARY KEY(task_id, dependency_task_id),
     CHECK((pinned_submission_id IS NULL AND pinned_artifact_id IS NULL AND pinned_version_id IS NULL AND pinned_dependency_revision IS NULL)
        OR (pinned_submission_id IS NOT NULL AND pinned_artifact_id IS NOT NULL AND pinned_version_id IS NOT NULL AND pinned_dependency_revision IS NOT NULL)),
-    CHECK((rebound_from_version_id IS NULL AND rebound_by IS NULL AND rebound_at IS NULL)
-       OR (rebound_from_version_id IS NOT NULL AND rebound_by = 'user' AND rebound_at IS NOT NULL)),
+    CHECK(CASE WHEN source_project_id = project_id AND source_channel_id = channel_id THEN cross_scope_authorized_by IS NULL
+        ELSE cross_scope_authorized_by IS 'user' AND pinned_submission_id IS NOT NULL END),
+    CHECK((rebound_from_version_id IS NULL AND rebound_by IS NULL AND rebound_at IS NULL AND rebind_decision_id IS NULL)
+       OR (pinned_version_id IS NOT NULL AND rebound_by IS 'user' AND rebound_at IS NOT NULL)),
     FOREIGN KEY(task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(dependency_task_id, project_id, channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(pinned_submission_id, dependency_task_id, project_id, channel_id, pinned_dependency_revision)
+    FOREIGN KEY(dependency_task_id, source_project_id, source_channel_id) REFERENCES tasks(id, project_id, channel_id) ON DELETE RESTRICT,
+    FOREIGN KEY(pinned_submission_id, dependency_task_id, source_project_id, source_channel_id, pinned_dependency_revision)
         REFERENCES submissions(id, task_id, project_id, channel_id, task_revision) ON DELETE RESTRICT,
     FOREIGN KEY(pinned_submission_id, pinned_artifact_id, pinned_version_id)
         REFERENCES submission_artifacts(submission_id, artifact_id, version_id) ON DELETE RESTRICT,
-    FOREIGN KEY(rebound_from_version_id, pinned_artifact_id, project_id, channel_id)
-        REFERENCES artifact_versions(id, artifact_id, project_id, channel_id) ON DELETE RESTRICT,
+    FOREIGN KEY(rebound_from_version_id, source_project_id, source_channel_id)
+        REFERENCES artifact_versions(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(rebind_decision_id, project_id, channel_id)
         REFERENCES decisions(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
+
+CREATE TRIGGER task_dependencies_rebind_requires_user BEFORE UPDATE ON task_dependencies
+WHEN NEW.task_id <> OLD.task_id OR NEW.project_id <> OLD.project_id OR NEW.channel_id <> OLD.channel_id
+  OR NEW.source_project_id <> OLD.source_project_id OR NEW.source_channel_id <> OLD.source_channel_id
+  OR NEW.cross_scope_authorized_by IS NOT OLD.cross_scope_authorized_by
+  OR NEW.ready_when <> OLD.ready_when OR NEW.created_at <> OLD.created_at
+  OR (OLD.pinned_version_id IS NULL AND NEW.dependency_task_id <> OLD.dependency_task_id)
+  OR (OLD.pinned_version_id IS NOT NULL AND (
+      NEW.pinned_dependency_revision IS NOT OLD.pinned_dependency_revision
+      OR NEW.pinned_submission_id IS NOT OLD.pinned_submission_id
+      OR NEW.pinned_artifact_id IS NOT OLD.pinned_artifact_id
+      OR NEW.pinned_version_id IS NOT OLD.pinned_version_id
+      OR NEW.dependency_task_id <> OLD.dependency_task_id
+  ) AND (NEW.rebound_by IS NOT 'user' OR NEW.rebound_at IS OLD.rebound_at
+         OR NEW.rebound_from_version_id IS NOT OLD.pinned_version_id))
+BEGIN SELECT RAISE(ABORT, 'task dependency pins require a local-user rebind'); END;
 
 -- Repair and successor task provenance (absorbs `chat_repair_links`, `chat_repair_artifact_versions`, `task_successors`).
 CREATE TABLE task_lineage (
@@ -858,6 +881,7 @@ CREATE TABLE artifact_versions (
     observed_version_id TEXT CHECK(observed_version_id IS NULL OR observed_version_id <> id),
     applied INTEGER NOT NULL CHECK(applied IN (0, 1)),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
+    UNIQUE(id, project_id, channel_id),
     UNIQUE(id, artifact_id, project_id, channel_id),
     CHECK((applied = 1 AND expected_version_id IS observed_version_id)
        OR (applied = 0 AND expected_version_id IS NOT NULL AND observed_version_id IS NOT NULL AND expected_version_id <> observed_version_id)),
@@ -1226,11 +1250,18 @@ WHEN OLD.status = 'revoked'
   OR NEW.delivery_id IS NOT OLD.delivery_id
   OR NEW.message_id IS NOT OLD.message_id
   OR NEW.recipient_member_id <> OLD.recipient_member_id
+  OR NEW.source_project_id <> OLD.source_project_id
+  OR NEW.source_channel_id <> OLD.source_channel_id
   OR NEW.artifact_id <> OLD.artifact_id
   OR NEW.version_id <> OLD.version_id
   OR NEW.authorized_by <> OLD.authorized_by
   OR NEW.created_at <> OLD.created_at
 BEGIN SELECT RAISE(ABORT, 'artifact_read_grants core terms are immutable and revoked grants cannot be restored'); END;
+
+CREATE INDEX idx_artifact_read_grants_scope ON artifact_read_grants(project_id, channel_id, created_at, id);
+CREATE INDEX idx_artifact_read_grants_active_recipient ON artifact_read_grants
+    (project_id, channel_id, thread_id, recipient_member_id, artifact_id, version_id)
+    WHERE status = 'active' AND delivery_id IS NULL AND message_id IS NULL;
 
 
 -- Group A: Zero-member channel background dispatch intents (1 table)

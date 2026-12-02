@@ -10,6 +10,10 @@ import (
 )
 
 func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.TaskInput) (domain.Task, error) {
+	return createTaskWithDependencies(tx, events, scope, in, "")
+}
+
+func createTaskWithDependencies(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.TaskInput, authorizer domain.ID) (domain.Task, error) {
 	if strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.Acceptance) == "" {
 		return domain.Task{}, domain.Invalid
 	}
@@ -28,13 +32,45 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 	if err := tx.LinkTask(scope, t.ID, t.CreatedAt); err != nil {
 		return t, err
 	}
-	for _, in := range in.Dependencies {
-		if in.ReadyWhen == "" {
-			in.ReadyWhen = domain.DependencyAccepted
+	t.Dependencies = nil
+	for _, input := range in.Dependencies {
+		if input.ReadyWhen == "" {
+			input.ReadyWhen = domain.DependencyAccepted
 		}
-		if err := tx.SaveDependency(scope, domain.Dependency{DependencyInput: in, TaskID: t.ID, CreatedAt: t.CreatedAt}); err != nil {
+		if input.DependencyTaskID == "" {
+			return t, domain.Invalid
+		}
+		source, err := input.SourceChannel.Resolve(scope)
+		if err != nil {
 			return t, err
 		}
+		input.SourceChannel = source
+		dep := domain.Dependency{DependencyInput: input, TaskID: t.ID, CreatedAt: t.CreatedAt}
+		if source.Crosses(scope) {
+			if authorizer != domain.LocalUser {
+				return t, domain.Forbidden
+			}
+			if dep.Pin == nil {
+				return t, domain.Invalid
+			}
+			dep.CrossScopeAuthorizedBy = authorizer
+		}
+		if _, err := tx.Task(source.Scope(), dep.DependencyTaskID); err != nil {
+			return t, err
+		}
+		if dep.Pin != nil {
+			sub, err := loadPinSubmission(tx, source.Scope(), *dep.Pin)
+			if err != nil {
+				return t, err
+			}
+			if err := checkPin(dep, sub); err != nil {
+				return t, err
+			}
+		}
+		if err := tx.SaveDependency(scope, dep); err != nil {
+			return t, err
+		}
+		t.Dependencies = append(t.Dependencies, dep.DependencyInput)
 	}
 	emit(events, domain.EventTask, scope, t.ID)
 	return t, nil
@@ -42,7 +78,7 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 
 func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.TaskInput, m domain.Mutation) (domain.Task, error) {
 	return mutate(ctx, s, "create_task", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
-		return createTask(tx, events, scope, in)
+		return createTaskWithDependencies(tx, events, scope, in, domain.LocalUser)
 	})
 }
 
@@ -278,16 +314,19 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 			break
 		}
 	}
-	if out.TaskID == "" || out.Pin == nil {
+	if out.TaskID == "" {
 		return out, domain.NotFound
 	}
-	channel := domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}
-	submission, err := tx.Submission(channel, pin.SubmissionID)
+	source := out.SourceChannel.Scope()
+	submission, err := loadPinSubmission(tx, source, pin)
 	if err != nil {
 		return out, err
 	}
 	if submission.TaskID != dep {
-		repair, err := tx.Task(channel, submission.TaskID)
+		if out.Pin == nil {
+			return out, domain.PreconditionFailed
+		}
+		repair, err := tx.Task(source, submission.TaskID)
 		if err != nil {
 			return out, err
 		}
@@ -299,42 +338,115 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		out.DependencyTaskID = submission.TaskID
 	}
 	at := now()
-	out.ReboundFromVersionID, out.ReboundAt, out.Pin = out.Pin.VersionID, &at, &pin
-	if err := pinnedSubmissionReady(tx, channel, out, submission); err != nil {
+	out.ReboundFromVersionID = ""
+	if out.Pin != nil {
+		out.ReboundFromVersionID = out.Pin.VersionID
+	}
+	out.ReboundAt, out.Pin = &at, &pin
+	if err := checkPin(out, submission); err != nil {
+		return out, err
+	}
+	if err := submissionReady(tx, source, out.ReadyWhen, submission); err != nil {
 		return out, err
 	}
 	emit(events, domain.EventTask, scope, id)
 	return out, tx.RebindDependency(scope, dep, out)
 }
 
-func pinReady(tx domain.Reader, scope domain.Scope, dep domain.Dependency) error {
-	if dep.Pin == nil {
-		return domain.Conflict
+func loadPinSubmission(tx domain.Reader, source domain.Scope, pin domain.DependencyPin) (domain.Submission, error) {
+	if pin.SubmissionID == "" || pin.ArtifactID == "" || pin.VersionID == "" || pin.TaskRevision < 1 {
+		return domain.Submission{}, domain.Invalid
 	}
-	ch := domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}
-	sub, err := tx.Submission(ch, dep.Pin.SubmissionID)
-	if err != nil {
-		return err
-	}
-	return pinnedSubmissionReady(tx, ch, dep, sub)
+	return tx.Submission(source, pin.SubmissionID)
 }
 
-func pinnedSubmissionReady(tx domain.Reader, ch domain.Scope, dep domain.Dependency, sub domain.Submission) error {
+func checkPin(dep domain.Dependency, sub domain.Submission) error {
 	if sub.TaskID != dep.DependencyTaskID || sub.TaskRevision != dep.Pin.TaskRevision || !slices.Contains(sub.Artifacts, dep.Pin.ArtifactRef) {
 		return domain.PreconditionFailed
 	}
-	q := domain.PageQuery{Limit: 100}
-	switch dep.ReadyWhen {
+	return nil
+}
+
+func readyDependencies(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.TaskDetails, member domain.ID) ([]domain.ArtifactRef, error) {
+	var refs, shared []domain.ArtifactRef
+	for _, dep := range task.Pins {
+		pin, err := readyDependencyPin(tx, dep)
+		if err != nil {
+			return nil, err
+		}
+		if pin == nil {
+			continue
+		}
+		if dep.Pin == nil {
+			dep.Pin = pin
+			if err := tx.PinDependency(scope, dep); err != nil {
+				return nil, err
+			}
+			emit(events, domain.EventTask, scope, task.ID)
+		}
+		refs = append(refs, pin.ArtifactRef)
+		if dep.SourceChannel.Crosses(scope) && !slices.Contains(shared, pin.ArtifactRef) {
+			shared = append(shared, pin.ArtifactRef)
+		}
+	}
+	grants, err := tx.ArtifactReadReferences(scope, member, shared)
+	if err != nil {
+		return nil, err
+	}
+	if len(grants) != len(shared) {
+		return nil, domain.Forbidden
+	}
+	return refs, nil
+}
+
+func readyDependencyPin(tx domain.Reader, dep domain.Dependency) (*domain.DependencyPin, error) {
+	source := dep.SourceChannel.Scope()
+	if dep.Pin != nil {
+		sub, err := loadPinSubmission(tx, source, *dep.Pin)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkPin(dep, sub); err != nil {
+			return nil, err
+		}
+		return dep.Pin, submissionReady(tx, source, dep.ReadyWhen, sub)
+	}
+	upstream, err := tx.Task(source, dep.DependencyTaskID)
+	if err != nil {
+		return nil, err
+	}
+	if upstream.CurrentSubmissionID == "" || upstream.Status == domain.TaskCancelled {
+		return nil, domain.Conflict
+	}
+	sub, err := tx.Submission(source, upstream.CurrentSubmissionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := submissionReady(tx, source, dep.ReadyWhen, sub); err != nil {
+		return nil, err
+	}
+	switch len(sub.Artifacts) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &domain.DependencyPin{ArtifactRef: sub.Artifacts[0], SubmissionID: sub.ID, TaskRevision: sub.TaskRevision}, nil
+	default:
+		return nil, domain.Conflict
+	}
+}
+
+func submissionReady(tx domain.Reader, source domain.Scope, condition domain.DependencyCondition, sub domain.Submission) error {
+	switch condition {
 	case domain.DependencySubmitted:
 		return nil
 	case domain.DependencyAccepted:
-		for {
-			p, err := tx.Reviews(ch, sub.TaskID, q)
+		for q := (domain.PageQuery{Limit: 100}); ; {
+			p, err := tx.Reviews(source, sub.TaskID, q)
 			if err != nil {
 				return err
 			}
 			for _, r := range p.Items {
-				if r.SubmissionID == sub.ID && r.Outcome == domain.ReviewAccepted {
+				if r.SubmissionID == sub.ID && r.Outcome == domain.ReviewAccepted && r.ReviewedBy == domain.LocalUser {
 					return nil
 				}
 			}
@@ -344,11 +456,11 @@ func pinnedSubmissionReady(tx domain.Reader, ch domain.Scope, dep domain.Depende
 			q.Before = p.NextCursor
 		}
 	case domain.DependencyVerified:
-		upstream, err := tx.Task(ch, sub.TaskID)
+		upstream, err := tx.Task(source, sub.TaskID)
 		if err != nil {
 			return err
 		}
-		passed, err := hasPassingVerification(tx, ch, sub, upstream.VerificationRequired)
+		passed, err := hasPassingVerification(tx, source, sub, upstream.VerificationRequired)
 		if err != nil || passed {
 			return err
 		}

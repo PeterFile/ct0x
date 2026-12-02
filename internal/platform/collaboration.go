@@ -33,7 +33,7 @@ func delegateWork(tx domain.Transaction, events *[]domain.Event, a access, in do
 		if err != nil {
 			return out, err
 		}
-		if !taskArtifact(a.task, v, ref) {
+		if !taskArtifact(a.task, v) {
 			return out, domain.Forbidden
 		}
 	}
@@ -71,7 +71,7 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, in do
 		if err != nil {
 			return out, err
 		}
-		if !taskArtifact(a.task, v, ref) {
+		if !taskArtifact(a.task, v) {
 			return out, domain.Forbidden
 		}
 	}
@@ -123,17 +123,6 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, in do
 	return out, nil
 }
 
-func taskArtifact(task domain.TaskDetails, v domain.ArtifactVersion, ref domain.ArtifactRef) bool {
-	if task.ID == "" {
-		return false
-	}
-	if v.SourceTaskID == task.ID {
-		return true
-	}
-	for _, dep := range task.Pins {
-		if dep.Pin != nil && dep.Pin.ArtifactRef == ref {
-			return true
-		}
-	}
-	return false
+func taskArtifact(task domain.TaskDetails, v domain.ArtifactVersion) bool {
+	return task.ID != "" && v.SourceTaskID == task.ID
 }

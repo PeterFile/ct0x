@@ -145,6 +145,8 @@ type Reader interface {
 	Policy(Scope) (Policy, error)
 	Grants(Scope, PageQuery) (Page[WorkspaceGrant], error)
 	Grant(Scope, ID) (WorkspaceGrant, error)
+	ArtifactGrants(Scope, PageQuery) (Page[ArtifactReadGrant], error)
+	ArtifactGrantRecord(Scope, ID) (ArtifactReadGrant, error)
 	ArtifactGrant(Scope, ID, ArtifactRef) (ArtifactReadGrant, error)
 	ArtifactReadReferences(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	Threads(Scope, PageQuery) (Page[Thread], error)
@@ -209,6 +211,7 @@ type Transaction interface {
 	InsertGrant(WorkspaceGrant) error
 	RevokeGrant(Scope, ID, time.Time) error
 	InsertArtifactGrant(ArtifactReadGrant) error
+	RevokeArtifactGrant(Scope, ID, time.Time) error
 	SaveThread(Thread) error
 	InsertThreadFact(ThreadFact) error
 	InsertCorrection(ThreadCorrection, ID) (ThreadCorrection, error)
@@ -231,6 +234,7 @@ type Transaction interface {
 	EndMandate(Scope, ID, MandateStatus, string, time.Time) error
 	SaveAssignment(Assignment) error
 	SaveDependency(Scope, Dependency) error
+	PinDependency(Scope, Dependency) error
 	RebindDependency(Scope, ID, Dependency) error
 	InsertLineage(TaskLineage) error
 	SaveAttempt(Attempt) error

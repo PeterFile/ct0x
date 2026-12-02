@@ -96,7 +96,7 @@ func readRequest(r *http.Request, fields string) (request, error) {
 			return q, domain.Invalid
 		}
 	}
-	for _, name := range []string{"against", "member_id", "message_id"} {
+	for _, name := range []string{"against", "member_id", "message_id", "read_grant_id"} {
 		if !bounded(values.Get(name), 256) {
 			return q, domain.Invalid
 		}

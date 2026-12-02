@@ -66,7 +66,8 @@ func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, erro
 	} else if !errors.Is(err, domain.NotFound) {
 		return out, err
 	}
-	out.Pins, err = readList(r, scanDependency, `SELECT task_id,dependency_task_id,ready_when,COALESCE(pinned_dependency_revision,0),
+	out.Pins, err = readList(r, scanDependency, `SELECT task_id,dependency_task_id,source_project_id,source_channel_id,
+		COALESCE(cross_scope_authorized_by,''),ready_when,COALESCE(pinned_dependency_revision,0),
 		COALESCE(pinned_submission_id,''),COALESCE(pinned_artifact_id,''),COALESCE(pinned_version_id,''),
 		COALESCE(rebound_from_version_id,''),rebound_at,created_at FROM task_dependencies
 		WHERE project_id=? AND channel_id=? AND task_id=? ORDER BY dependency_task_id`, s.ProjectID, s.ChannelID, id)
@@ -169,7 +170,8 @@ func (r repository) SaveAssignment(a domain.Assignment) error {
 
 func scanDependency(s scanner) (d domain.Dependency, err error) {
 	var pin domain.DependencyPin
-	err = s.Scan(&d.TaskID, &d.DependencyTaskID, &d.ReadyWhen, &pin.TaskRevision, &pin.SubmissionID, &pin.ArtifactID, &pin.VersionID,
+	err = s.Scan(&d.TaskID, &d.DependencyTaskID, &d.SourceProjectID, &d.SourceChannelID, &d.CrossScopeAuthorizedBy,
+		&d.ReadyWhen, &pin.TaskRevision, &pin.SubmissionID, &pin.ArtifactID, &pin.VersionID,
 		&d.ReboundFromVersionID, maybeWhen(&d.ReboundAt), when(&d.CreatedAt))
 	if pin.SubmissionID != "" {
 		d.Pin = &pin
@@ -178,34 +180,44 @@ func scanDependency(s scanner) (d domain.Dependency, err error) {
 }
 
 func (r repository) SaveDependency(s domain.Scope, d domain.Dependency) error {
+	source, err := d.SourceChannel.Resolve(s)
+	if err != nil {
+		return err
+	}
 	var pin domain.DependencyPin
 	if d.Pin != nil {
 		pin = *d.Pin
 	}
-	return r.change(`INSERT INTO task_dependencies(task_id,dependency_task_id,project_id,channel_id,ready_when,
-		pinned_dependency_revision,pinned_submission_id,pinned_artifact_id,pinned_version_id,rebound_from_version_id,rebound_by,rebound_at,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,CASE WHEN ? IS NOT NULL THEN 'user' END,?,?)
-		ON CONFLICT(task_id,dependency_task_id) DO UPDATE SET ready_when=excluded.ready_when,
-		pinned_dependency_revision=excluded.pinned_dependency_revision,pinned_submission_id=excluded.pinned_submission_id,
-		pinned_artifact_id=excluded.pinned_artifact_id,pinned_version_id=excluded.pinned_version_id,
-		rebound_from_version_id=excluded.rebound_from_version_id,rebound_by=excluded.rebound_by,rebound_at=excluded.rebound_at
-		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id`, domain.NotFound,
-		d.TaskID, d.DependencyTaskID, s.ProjectID, s.ChannelID, d.ReadyWhen, nullZero(pin.TaskRevision), nullZero(pin.SubmissionID),
-		nullZero(pin.ArtifactID), nullZero(pin.VersionID), nullZero(d.ReboundFromVersionID), nullZero(d.ReboundFromVersionID),
-		optionalTime(d.ReboundAt), stamp(d.CreatedAt))
+	return r.exec(`INSERT INTO task_dependencies(task_id,dependency_task_id,project_id,channel_id,source_project_id,source_channel_id,
+		cross_scope_authorized_by,ready_when,pinned_dependency_revision,pinned_submission_id,pinned_artifact_id,pinned_version_id,created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, d.TaskID, d.DependencyTaskID, s.ProjectID, s.ChannelID, source.SourceProjectID,
+		source.SourceChannelID, nullZero(d.CrossScopeAuthorizedBy), d.ReadyWhen, nullZero(pin.TaskRevision), nullZero(pin.SubmissionID),
+		nullZero(pin.ArtifactID), nullZero(pin.VersionID), stamp(d.CreatedAt))
+}
+
+func (r repository) PinDependency(s domain.Scope, d domain.Dependency) error {
+	return r.change(`UPDATE task_dependencies SET pinned_dependency_revision=?,pinned_submission_id=?,pinned_artifact_id=?,pinned_version_id=?
+		WHERE task_id=? AND dependency_task_id=? AND project_id=? AND channel_id=? AND source_project_id=? AND source_channel_id=?
+		AND pinned_version_id IS NULL`, domain.PreconditionFailed,
+		d.Pin.TaskRevision, d.Pin.SubmissionID, d.Pin.ArtifactID, d.Pin.VersionID,
+		d.TaskID, d.DependencyTaskID, s.ProjectID, s.ChannelID, d.SourceProjectID, d.SourceChannelID)
 }
 
 func (r repository) RebindDependency(s domain.Scope, previous domain.ID, d domain.Dependency) error {
-	return r.change(`WITH RECURSIVE required(id) AS (
-		SELECT ? UNION SELECT dependency_task_id FROM task_dependencies JOIN required ON task_id=required.id
-		WHERE project_id=? AND channel_id=?
+	return r.change(`WITH RECURSIVE required(task_id,project_id,channel_id) AS (
+		SELECT ?,?,? UNION
+		SELECT d.dependency_task_id,d.source_project_id,d.source_channel_id FROM task_dependencies d
+		JOIN required r ON r.task_id=d.task_id AND r.project_id=d.project_id AND r.channel_id=d.channel_id
 	)
 	UPDATE task_dependencies SET dependency_task_id=?,pinned_dependency_revision=?,pinned_submission_id=?,pinned_artifact_id=?,
 		pinned_version_id=?,rebound_from_version_id=pinned_version_id,rebound_by='user',rebound_at=?
-	WHERE task_id=? AND dependency_task_id=? AND project_id=? AND channel_id=? AND pinned_version_id=?
-	AND task_id NOT IN (SELECT id FROM required)`, domain.PreconditionFailed,
-		d.DependencyTaskID, s.ProjectID, s.ChannelID, d.DependencyTaskID, d.Pin.TaskRevision, d.Pin.SubmissionID, d.Pin.ArtifactID,
-		d.Pin.VersionID, optionalTime(d.ReboundAt), d.TaskID, previous, s.ProjectID, s.ChannelID, d.ReboundFromVersionID)
+	WHERE task_id=? AND dependency_task_id=? AND project_id=? AND channel_id=? AND source_project_id=? AND source_channel_id=?
+	AND pinned_version_id IS ?
+	AND NOT EXISTS(SELECT 1 FROM required r WHERE r.task_id=task_dependencies.task_id
+		AND r.project_id=task_dependencies.project_id AND r.channel_id=task_dependencies.channel_id)`, domain.PreconditionFailed,
+		d.DependencyTaskID, d.SourceProjectID, d.SourceChannelID, d.DependencyTaskID, d.Pin.TaskRevision, d.Pin.SubmissionID,
+		d.Pin.ArtifactID, d.Pin.VersionID, optionalTime(d.ReboundAt), d.TaskID, previous, s.ProjectID, s.ChannelID,
+		d.SourceProjectID, d.SourceChannelID, nullZero(d.ReboundFromVersionID))
 }
 
 func scanLineage(s scanner) (l domain.TaskLineage, err error) {

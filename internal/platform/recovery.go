@@ -80,11 +80,6 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 				return a, domain.Conflict
 			}
 		}
-		for _, dep := range t.Pins {
-			if err := pinReady(tx, scope, dep); err != nil {
-				return a, err
-			}
-		}
 		if in.UseWorktree && (t.Kind != domain.CodingTask || in.BaseCommit == "" || !t.WorkspaceWrite) {
 			return a, domain.Invalid
 		}
@@ -102,6 +97,9 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 			return a, err
 		}
 		if _, err := taskGrants(tx, scope, t, t.Assignment.MemberID); err != nil {
+			return a, err
+		}
+		if _, err := readyDependencies(tx, events, scope, t, t.Assignment.MemberID); err != nil {
 			return a, err
 		}
 		a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,

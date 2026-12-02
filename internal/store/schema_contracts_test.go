@@ -205,7 +205,7 @@ func TestDDLContractTaskThreadM2NAndPinnedArtifactRebind(t *testing.T) {
 			`INSERT INTO submission_artifacts(submission_id, artifact_id, version_id, project_id, channel_id) VALUES('sub1','art1','ver1','p1','c1')`,
 			`INSERT INTO submission_artifacts(submission_id, artifact_id, version_id, project_id, channel_id) VALUES('sub2','art1','ver2','p1','c1')`,
 			`INSERT INTO decisions(id, project_id, channel_id, thread_id, task_id, assignment_id, kind, relay, recipient_id, source_message_id, version, question_json, author_member_id, author_turn_id, status, created_at) VALUES('dec_rebind','p1','c1','th1','tsk2',NULL,'decision','origin_thread','user','msg1',1,'{"question":"是否切换至 ver2？"}','m_coord','trn2','open','` + stamp + `')`,
-			`INSERT INTO task_dependencies(task_id, dependency_task_id, project_id, channel_id, ready_when, pinned_dependency_revision, pinned_submission_id, pinned_artifact_id, pinned_version_id, created_at) VALUES('tsk2','tsk1','p1','c1','accepted',1,'sub1','art1','ver1','` + stamp + `')`,
+			`INSERT INTO task_dependencies(task_id, dependency_task_id, project_id, channel_id, source_project_id, source_channel_id, ready_when, pinned_dependency_revision, pinned_submission_id, pinned_artifact_id, pinned_version_id, created_at) VALUES('tsk2','tsk1','p1','c1','p1','c1','accepted',1,'sub1','art1','ver1','` + stamp + `')`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
@@ -216,6 +216,37 @@ func TestDDLContractTaskThreadM2NAndPinnedArtifactRebind(t *testing.T) {
 		t.Fatalf("m2n/pin fixture commit failed: %v", err)
 	}
 
+	t.Run("cross-channel pin", func(t *testing.T) {
+		if _, err := st.writeDB.ExecContext(ctx,
+			`INSERT INTO tasks(id,project_id,channel_id,title,acceptance,status,revision,created_at)
+			VALUES('tsk_c2','p1','c2','Down Task','Use exact pin','open',1,?)`, stamp); err != nil {
+			t.Fatal(err)
+		}
+		const insert = `INSERT INTO task_dependencies(task_id,dependency_task_id,project_id,channel_id,source_project_id,source_channel_id,
+			cross_scope_authorized_by,pinned_dependency_revision,pinned_submission_id,pinned_artifact_id,pinned_version_id,created_at)
+			VALUES('tsk_c2','tsk1','p1','c2','p1',?,?,1,'sub1','art1',?,?)`
+		for _, invalid := range []struct {
+			source, version string
+			author          any
+		}{
+			{"c1", "ver1", nil},
+			{"c1", "ver1", "agent"},
+			{"c2", "ver1", "user"},
+			{"c1", "ver2", "user"},
+		} {
+			if _, err := st.writeDB.ExecContext(ctx, insert, invalid.source, invalid.author, invalid.version, stamp); err == nil {
+				t.Errorf("mismatched cross-channel pin was stored: %+v", invalid)
+			}
+		}
+		if _, err := st.writeDB.ExecContext(ctx, insert, "c1", "user", "ver1", stamp); err != nil {
+			t.Fatalf("exact authorized cross-channel pin was rejected: %v", err)
+		}
+	})
+
+	if _, err := st.writeDB.ExecContext(ctx,
+		`UPDATE task_dependencies SET pinned_dependency_revision=2, pinned_submission_id='sub2', pinned_version_id='ver2' WHERE task_id='tsk2' AND dependency_task_id='tsk1'`); err == nil {
+		t.Fatal("pinned dependency changed without a human rebind")
+	}
 	if _, err := st.writeDB.ExecContext(ctx,
 		`UPDATE task_dependencies SET pinned_dependency_revision=2, pinned_submission_id='sub2', pinned_version_id='ver2', rebound_from_version_id='ver1', rebound_by='m_coord', rebound_at=? WHERE task_id='tsk2' AND dependency_task_id='tsk1'`,
 		stamp); err == nil {
@@ -487,7 +518,7 @@ func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
 		for _, q := range []string{
 			`INSERT INTO artifacts(id, project_id, channel_id, name, current_version_id, created_at) VALUES('art1','p1','c1','a.md','ver1','` + stamp + `')`,
 			`INSERT INTO artifact_versions(id, artifact_id, project_id, channel_id, author_id, blob_hash, size, applied, created_at) VALUES('ver1','art1','p1','c1','m_temp','` + shaA + `',10,1,'` + stamp + `')`,
-			`INSERT INTO artifact_read_grants(id, project_id, channel_id, thread_id, delivery_id, message_id, recipient_member_id, artifact_id, version_id, created_at) VALUES('arg1','p1','c1','th1','del1','msg1','m_temp','art1','ver1','` + stamp + `')`,
+			`INSERT INTO artifact_read_grants(id, project_id, channel_id, thread_id, delivery_id, message_id, recipient_member_id, source_project_id, source_channel_id, artifact_id, version_id, created_at) VALUES('arg1','p1','c1','th1','del1','msg1','m_temp','p1','c1','art1','ver1','` + stamp + `')`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err

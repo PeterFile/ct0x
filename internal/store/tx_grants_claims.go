@@ -36,12 +36,34 @@ func (r repository) RevokeGrant(s domain.Scope, id domain.ID, at time.Time) erro
 		WHERE id=? AND project_id=? AND channel_id=? AND status='active'`, domain.PreconditionFailed, stamp(at), id, s.ProjectID, s.ChannelID)
 }
 
+const artifactGrantSelect = `SELECT g.id,g.project_id,g.channel_id,g.thread_id,g.recipient_member_id,g.source_project_id,
+	g.source_channel_id,g.artifact_id,g.version_id,g.status,g.created_at,g.revoked_at FROM artifact_read_grants g
+	WHERE g.project_id=? AND g.channel_id=?`
+
+const activeArtifactGrant = ` AND g.status='active' AND g.delivery_id IS NULL AND g.message_id IS NULL
+	AND EXISTS(SELECT 1 FROM channel_members m WHERE m.id=g.recipient_member_id AND m.project_id=g.project_id
+		AND m.channel_id=g.channel_id AND m.status='active' AND (m.thread_id IS NULL OR m.thread_id=g.thread_id))`
+
+func scanArtifactGrant(row scanner) (g domain.ArtifactReadGrant, err error) {
+	err = row.Scan(&g.ID, &g.ProjectID, &g.ChannelID, &g.ThreadID, &g.RecipientMemberID, &g.SourceProjectID,
+		&g.SourceChannelID, &g.ArtifactID, &g.VersionID, &g.Status, when(&g.CreatedAt), maybeWhen(&g.RevokedAt))
+	return
+}
+
+func (r repository) ArtifactGrants(s domain.Scope, q domain.PageQuery) (domain.Page[domain.ArtifactReadGrant], error) {
+	query, args := scopedRead(artifactGrantSelect, s, "g.thread_id", s.ProjectID, s.ChannelID)
+	return readPage(r, scanArtifactGrant, q, func(g domain.ArtifactReadGrant) []string { return timeKey(g.CreatedAt, g.ID) },
+		query, "g.created_at, g.id", args...)
+}
+
+func (r repository) ArtifactGrantRecord(s domain.Scope, id domain.ID) (domain.ArtifactReadGrant, error) {
+	query, args := scopedRead(artifactGrantSelect+` AND g.id=?`, s, "g.thread_id", s.ProjectID, s.ChannelID, id)
+	return readOne(r, scanArtifactGrant, query, args...)
+}
+
 func (r repository) ArtifactGrant(s domain.Scope, id domain.ID, ref domain.ArtifactRef) (domain.ArtifactReadGrant, error) {
-	return readOne(r, func(row scanner) (g domain.ArtifactReadGrant, err error) {
-		err = row.Scan(&g.ID, &g.ProjectID, &g.ChannelID, &g.ThreadID, &g.RecipientMemberID, &g.ArtifactID, &g.VersionID, when(&g.CreatedAt))
-		return
-	}, `SELECT id,project_id,channel_id,thread_id,recipient_member_id,artifact_id,version_id,created_at FROM artifact_read_grants
-		WHERE project_id=? AND channel_id=? AND thread_id=? AND id=? AND artifact_id=? AND version_id=? AND status='active'`,
+	return readOne(r, scanArtifactGrant, artifactGrantSelect+
+		` AND g.thread_id=? AND g.id=? AND g.artifact_id=? AND g.version_id=?`+activeArtifactGrant,
 		s.ProjectID, s.ChannelID, s.ThreadID, id, ref.ArtifactID, ref.VersionID)
 }
 
@@ -54,15 +76,26 @@ func (r repository) ArtifactReadReferences(s domain.Scope, member domain.ID, ref
 		return
 	}, `SELECT g.artifact_id,g.version_id,MIN(g.id) FROM artifact_read_grants g
 		JOIN json_each(?) ref ON g.artifact_id=ref.value->>'artifact_id' AND g.version_id=ref.value->>'version_id'
-		WHERE g.project_id=? AND g.channel_id=? AND g.thread_id=? AND g.recipient_member_id=?
-		AND g.status='active' AND g.delivery_id IS NULL AND g.message_id IS NULL
-		GROUP BY g.artifact_id,g.version_id ORDER BY g.artifact_id,g.version_id`,
+		WHERE g.project_id=? AND g.channel_id=? AND g.thread_id=? AND g.recipient_member_id=?`+activeArtifactGrant+
+		` GROUP BY g.artifact_id,g.version_id ORDER BY g.artifact_id,g.version_id`,
 		jsonArray(refs), s.ProjectID, s.ChannelID, s.ThreadID, member)
 }
 
 func (r repository) InsertArtifactGrant(g domain.ArtifactReadGrant) error {
-	return r.exec(`INSERT INTO artifact_read_grants(id,project_id,channel_id,thread_id,recipient_member_id,artifact_id,version_id,created_at)
-		VALUES(?,?,?,?,?,?,?,?)`, g.ID, g.ProjectID, g.ChannelID, g.ThreadID, g.RecipientMemberID, g.ArtifactID, g.VersionID, stamp(g.CreatedAt))
+	source, err := g.SourceChannel.Resolve(domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID})
+	if err != nil {
+		return err
+	}
+	return r.exec(`INSERT INTO artifact_read_grants(id,project_id,channel_id,thread_id,recipient_member_id,source_project_id,
+		source_channel_id,artifact_id,version_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		g.ID, g.ProjectID, g.ChannelID, g.ThreadID, g.RecipientMemberID, source.SourceProjectID, source.SourceChannelID,
+		g.ArtifactID, g.VersionID, stamp(g.CreatedAt))
+}
+
+func (r repository) RevokeArtifactGrant(s domain.Scope, id domain.ID, at time.Time) error {
+	query, args := scopedRead(`UPDATE artifact_read_grants SET status='revoked',revoked_at=?
+		WHERE project_id=? AND channel_id=? AND id=? AND status='active'`, s, "thread_id", stamp(at), s.ProjectID, s.ChannelID, id)
+	return r.change(query, domain.PreconditionFailed, args...)
 }
 
 func (r repository) Claims(turn domain.ID) ([]domain.ResourceClaim, error) {

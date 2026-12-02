@@ -45,6 +45,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		var assignment domain.ID
+		var artifactRefs []domain.ArtifactRef
 		if job.wakeup.TaskID != "" {
 			task, err := tx.Task(scope, job.wakeup.TaskID)
 			if err != nil {
@@ -53,6 +54,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if task.Mandate == nil || task.Assignment == nil || task.Assignment.ID != job.wakeup.AssignmentID ||
 				(job.attempt.ID != "" && job.attempt.TaskRevision != task.Revision) {
 				return domain.PreconditionFailed
+			}
+			artifactRefs, err = readyDependencies(tx, events, scope, task, job.member.ID)
+			if err != nil {
+				return err
 			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
 			facts, err := tx.ThreadState(scope, task.ID)
@@ -75,7 +80,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		var artifactRefs []domain.ArtifactRef
 		for _, e := range experiences.Items {
 			if e.ThreadID == scope.ThreadID || (input.TaskID != "" && e.TaskID == input.TaskID) {
 				input.Experience = append(input.Experience, e)

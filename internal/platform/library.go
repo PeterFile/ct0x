@@ -79,6 +79,30 @@ func (s *Service) ArtifactContent(ctx context.Context, scope domain.Scope, ref d
 	return s.blobs.ReadVersion(v)
 }
 
+func (s *Service) GrantedArtifactContent(ctx context.Context, scope domain.Scope, ref domain.ArtifactRef, grantID domain.ID) (domain.ArtifactContent, error) {
+	if scope.ThreadID == "" || grantID == "" {
+		return domain.ArtifactContent{}, domain.Invalid
+	}
+	v, err := view(ctx, s, func(r domain.Reader) (domain.ArtifactVersion, error) {
+		return grantedArtifactVersion(r, scope, "", ref, grantID)
+	})
+	if err != nil {
+		return domain.ArtifactContent{}, err
+	}
+	return s.blobs.ReadVersion(v)
+}
+
+func grantedArtifactVersion(r domain.Reader, scope domain.Scope, member domain.ID, ref domain.ArtifactRef, grantID domain.ID) (domain.ArtifactVersion, error) {
+	g, err := r.ArtifactGrant(scope, grantID, ref)
+	if err != nil {
+		return domain.ArtifactVersion{}, err
+	}
+	if member != "" && g.RecipientMemberID != member {
+		return domain.ArtifactVersion{}, domain.Forbidden
+	}
+	return r.ArtifactVersion(g.SourceChannel.Scope(), ref)
+}
+
 func (s *Service) ArtifactDiff(ctx context.Context, scope domain.Scope, ref domain.ArtifactRef, base domain.ID) (domain.ArtifactDiff, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.ArtifactDiff, error) {
 		next, err := r.ArtifactVersion(scope, ref)

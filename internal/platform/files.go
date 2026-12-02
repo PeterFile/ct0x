@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -124,32 +125,25 @@ func (s *Service) toolReadArtifact(r domain.Reader, a access, in domain.ToolRead
 	if in.ArtifactID == "" || in.VersionID == "" {
 		return out, domain.Invalid
 	}
-	v, err := r.ArtifactVersion(a.turn.Scope, in.ArtifactRef)
-	if err != nil {
-		return out, err
-	}
-	allowed := v.AuthorID == a.member.ID || taskArtifact(a.task, v, in.ArtifactRef)
-	if a.delegation != nil {
-		allowed = false
-		for _, ref := range a.delegation.Artifacts {
-			if ref == in.ArtifactRef {
-				allowed = true
-				break
-			}
-		}
-	}
+	var v domain.ArtifactVersion
+	var err error
 	if in.ReadGrantID != "" {
-		g, err := r.ArtifactGrant(a.turn.Scope, in.ReadGrantID, in.ArtifactRef)
+		v, err = grantedArtifactVersion(r, a.turn.Scope, a.member.ID, in.ArtifactRef, in.ReadGrantID)
+	} else {
+		v, err = r.ArtifactVersion(a.turn.Scope, in.ArtifactRef)
 		if err != nil {
 			return out, err
 		}
-		if g.RecipientMemberID != a.member.ID {
+		allowed := v.AuthorID == a.member.ID || taskArtifact(a.task, v)
+		if a.delegation != nil {
+			allowed = slices.Contains(a.delegation.Artifacts, in.ArtifactRef)
+		}
+		if !allowed {
 			return out, domain.Forbidden
 		}
-		allowed = true
 	}
-	if !allowed {
-		return out, domain.Forbidden
+	if err != nil {
+		return out, err
 	}
 	content, err := s.blobs.ReadVersion(v)
 	out.ArtifactContent = &content

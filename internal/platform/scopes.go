@@ -269,12 +269,59 @@ func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain
 
 func (s *Service) GrantArtifactRead(ctx context.Context, scope domain.Scope, in domain.ArtifactReadGrantInput, m domain.Mutation) (domain.ArtifactReadGrant, error) {
 	return mutate(ctx, s, "grant_artifact", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
-		if scope.ThreadID != "" && scope.ThreadID != in.ThreadID {
-			return domain.ArtifactReadGrant{}, domain.Forbidden
+		var g domain.ArtifactReadGrant
+		if in.ThreadID == "" || in.RecipientMemberID == "" || in.ArtifactID == "" || in.VersionID == "" {
+			return g, domain.Invalid
 		}
-		g := domain.ArtifactReadGrant{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, ArtifactReadGrantInput: in, CreatedAt: now()}
+		if scope.ThreadID != "" && scope.ThreadID != in.ThreadID {
+			return g, domain.Forbidden
+		}
+		source, err := in.SourceChannel.Resolve(scope)
+		if err != nil {
+			return g, err
+		}
+		scope.ThreadID = in.ThreadID
+		if _, err := tx.Thread(scope, scope.ThreadID); err != nil {
+			return g, err
+		}
+		member, err := tx.Member(scope, in.RecipientMemberID)
+		if err != nil {
+			return g, err
+		}
+		if member.Status != domain.MemberActive {
+			return g, domain.Forbidden
+		}
+		if _, err := tx.ArtifactVersion(source.Scope(), domain.ArtifactRef{ArtifactID: in.ArtifactID, VersionID: in.VersionID}); err != nil {
+			return g, err
+		}
+		in.SourceChannel = source
+		g = domain.ArtifactReadGrant{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
+			ArtifactReadGrantInput: in, Status: domain.GrantActive, CreatedAt: now()}
 		emit(events, domain.EventGrant, scope, g.ID)
 		return g, tx.InsertArtifactGrant(g)
+	})
+}
+
+func (s *Service) ArtifactGrants(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.ArtifactReadGrant], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.ArtifactReadGrant], error) {
+		return r.ArtifactGrants(scope, q)
+	})
+}
+
+func (s *Service) RevokeArtifactRead(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.ArtifactReadGrant, error) {
+	return mutate(ctx, s, "revoke_artifact_grant:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
+		g, err := tx.ArtifactGrantRecord(scope, id)
+		if err != nil || g.Status == domain.GrantRevoked {
+			return g, err
+		}
+		at := now()
+		if err := tx.RevokeArtifactGrant(scope, id, at); err != nil {
+			return g, err
+		}
+		g.Status, g.RevokedAt = domain.GrantRevoked, &at
+		scope.ThreadID = g.ThreadID
+		emit(events, domain.EventGrant, scope, id)
+		return g, nil
 	})
 }
 

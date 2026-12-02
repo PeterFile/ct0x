@@ -1,0 +1,555 @@
+package platform_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
+)
+
+func channelAPI(scope domain.Scope) string {
+	return fmt.Sprintf("/api/v1/projects/%s/channels/%s", scope.ProjectID, scope.ChannelID)
+}
+
+func versionAPI(scope domain.Scope, v domain.ArtifactVersion) string {
+	return fmt.Sprintf("%s/artifacts/%s/versions/%s/content", channelAPI(scope), v.ArtifactID, v.ID)
+}
+
+func sliceRoutes(t *testing.T, f fixture) http.Handler {
+	t.Helper()
+	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress}, f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server.Handler
+}
+
+func sliceRequest(t *testing.T, h http.Handler, method, path string, body any, key string, status int, out any) string {
+	t.Helper()
+	var payload []byte
+	if body != nil {
+		var err error
+		payload, err = json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, "http://"+httpapi.DefaultAddress+path, strings.NewReader(string(payload)))
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", strings.ReplaceAll(key, " ", "-"))
+	}
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != status {
+		t.Fatalf("%s status = %d, want %d: %s", method, resp.Code, status, resp.Body)
+	}
+	if out != nil {
+		if err := json.Unmarshal(resp.Body.Bytes(), out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resp.Body.String()
+}
+
+func sliceChannel(t *testing.T, f fixture, separateProject bool) fixture {
+	t.Helper()
+	project := f.scope.ProjectID
+	if separateProject {
+		p, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "来源项目"}, key("source project"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		project = p.ID
+	}
+	channel, err := f.s.CreateChannel(f.ctx, project, domain.ChannelInput{Name: "来源群"}, key("source channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = domain.Scope{ProjectID: project, ChannelID: channel.ID}
+	return f
+}
+
+func sliceTask(t *testing.T, h http.Handler, f fixture, name string, dep any) domain.Task {
+	t.Helper()
+	body := map[string]any{"title": name, "acceptance": "核对交付"}
+	if dep != nil {
+		body["dependencies"] = []any{dep}
+	}
+	var task domain.Task
+	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks", body, name, 201, &task)
+	return task
+}
+
+func sliceAssign(t *testing.T, f fixture, task domain.Task, member domain.Member, completedAttempt bool) domain.Attempt {
+	t.Helper()
+	scope := domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID, ThreadID: task.ThreadID}
+	at := time.Now().UTC()
+	mandate := domain.Mandate{ID: task.ID + "-mandate", Scope: scope, TaskID: task.ID, TaskRevision: task.Revision,
+		AuthorityGeneration: 1, AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1,
+		Objective: task.Title, Acceptance: task.Acceptance, AssigneeMemberID: member.ID, Status: domain.MandateActive, CreatedAt: at}
+	assignment := domain.Assignment{ID: task.ID + "-assignment", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
+		TaskID: task.ID, MandateID: mandate.ID, MemberID: member.ID, Status: domain.AssignmentActive, CreatedAt: at}
+	var attempt domain.Attempt
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		if err := tx.InsertMandate(mandate); err != nil {
+			return err
+		}
+		if err := tx.SaveAssignment(assignment); err != nil {
+			return err
+		}
+		task.AssigneeMemberID = member.ID
+		if completedAttempt {
+			attempt = domain.Attempt{ID: task.ID + "-completed", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: task.ID,
+				TaskRevision: task.Revision, AssignmentID: assignment.ID, ActorID: domain.LocalUser, State: domain.RunSucceeded, CreatedAt: at, UpdatedAt: at}
+			if err := tx.SaveAttempt(attempt); err != nil {
+				return err
+			}
+			task.ActiveAttemptID = attempt.ID
+		}
+		return tx.SaveTask(task)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return attempt
+}
+
+func slicePublish(t *testing.T, h http.Handler, f fixture, task domain.Task, label string, prior domain.ArtifactVersion) domain.ArtifactVersion {
+	t.Helper()
+	var version domain.ArtifactVersion
+	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/artifacts", domain.PublishInput{Name: "交付成果", Content: &label,
+		SourceTaskID: task.ID, ArtifactID: prior.ArtifactID, ExpectedVersionID: prior.ID}, label, 201, &version)
+	return version
+}
+
+func sliceSubmit(t *testing.T, h http.Handler, f fixture, task domain.Task, versions ...domain.ArtifactVersion) domain.Submission {
+	t.Helper()
+	worker := f.member(t, task.Title+"执行者", domain.Permanent)
+	attempt := sliceAssign(t, f, task, worker, true)
+	in := domain.SubmissionInput{AttemptID: attempt.ID, Summary: "上游交付"}
+	for _, v := range versions {
+		in.Artifacts = append(in.Artifacts, domain.ArtifactRef{ArtifactID: v.ArtifactID, VersionID: v.ID})
+	}
+	var out domain.Submission
+	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks/"+string(task.ID)+"/submissions", in, task.Title+"-submit", 201, &out)
+	return out
+}
+
+func slicePin(sub domain.Submission, v domain.ArtifactVersion) domain.DependencyPin {
+	return domain.DependencyPin{ArtifactRef: domain.ArtifactRef{ArtifactID: v.ArtifactID, VersionID: v.ID}, SubmissionID: sub.ID, TaskRevision: sub.TaskRevision}
+}
+
+func sliceDependency(scope domain.Scope, task domain.Task, pin *domain.DependencyPin) map[string]any {
+	dep := map[string]any{"dependency_task_id": task.ID, "ready_when": "submitted"}
+	if scope.ProjectID != "" {
+		dep["source_project_id"] = scope.ProjectID
+	}
+	if scope.ChannelID != "" {
+		dep["source_channel_id"] = scope.ChannelID
+	}
+	if pin != nil {
+		dep["pin"] = pin
+	}
+	return dep
+}
+
+func sliceGrant(source domain.Scope, task domain.Task, member domain.Member, v domain.ArtifactVersion) map[string]any {
+	in := map[string]any{"thread_id": task.ThreadID, "recipient_member_id": member.ID, "artifact_id": v.ArtifactID, "version_id": v.ID}
+	if source.ProjectID != "" {
+		in["source_project_id"], in["source_channel_id"] = source.ProjectID, source.ChannelID
+	}
+	return in
+}
+
+func TestDependencyWithoutPinUsesStructuredReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		condition domain.DependencyCondition
+		artifact  bool
+	}{
+		{domain.DependencyAccepted, true},
+		{domain.DependencyVerified, false},
+		{domain.DependencySubmitted, false},
+	} {
+		t.Run(string(tc.condition), func(t *testing.T) {
+			f := newFixture(t)
+			h := sliceRoutes(t, f)
+			upstream := sliceTask(t, h, f, "上游", nil)
+			dep := sliceDependency(domain.Scope{}, upstream, nil)
+			dep["ready_when"] = tc.condition
+			downstream := sliceTask(t, h, f, "下游", dep)
+			sliceAssign(t, f, downstream, f.member(t, "下游执行者", domain.Permanent), false)
+			path := channelAPI(f.scope) + "/tasks/" + string(downstream.ID)
+			checkAttempt := func(id string, status int) {
+				sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, id, status, nil)
+			}
+			checkAttempt("before-submission", 409)
+			f.message(t, domain.MessageInput{Content: "上游已经完成", Routing: domain.RoutePublic}, key("chat completion"))
+			checkAttempt("after-chat", 409)
+			var versions []domain.ArtifactVersion
+			if tc.artifact {
+				versions = append(versions, slicePublish(t, h, f, upstream, "唯一成果正文", domain.ArtifactVersion{}))
+			}
+			sub := sliceSubmit(t, h, f, upstream, versions...)
+			sourcePath := channelAPI(f.scope) + "/tasks/" + string(upstream.ID)
+			if tc.condition != domain.DependencySubmitted {
+				checkAttempt("after-submission", 409)
+				sliceRequest(t, h, "POST", sourcePath+"/verifications", domain.VerificationInput{SubmissionID: sub.ID, Kind: "核对",
+					Outcome: domain.VerificationPassed, Evidence: "核对交付记录"}, "verified", 201, nil)
+			}
+			if tc.condition == domain.DependencyAccepted {
+				checkAttempt("after-verification", 409)
+				sliceRequest(t, h, "POST", sourcePath+"/reviews", domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}, "accepted", 201, nil)
+			}
+			checkAttempt("ready", 201)
+			var detail domain.TaskDetails
+			sliceRequest(t, h, "GET", path, nil, "", 200, &detail)
+			if len(detail.Pins) != 1 {
+				t.Fatal("dependency was not persisted")
+			}
+			pin := detail.Pins[0].Pin
+			if tc.artifact && (pin == nil || *pin != slicePin(sub, versions[0])) {
+				t.Fatal("dependency did not retain the exact submission and artifact version")
+			}
+			if !tc.artifact && pin != nil {
+				t.Fatal("artifactless submission acquired a fabricated version")
+			}
+		})
+	}
+}
+
+func TestDependencyWithoutPinRequiresHumanChoiceForMultipleArtifacts(t *testing.T) {
+	f := newFixture(t)
+	h := sliceRoutes(t, f)
+	upstream := sliceTask(t, h, f, "上游", nil)
+	first := slicePublish(t, h, f, upstream, "第一份输出", domain.ArtifactVersion{})
+	second := slicePublish(t, h, f, upstream, "第二份输出", domain.ArtifactVersion{})
+	sub := sliceSubmit(t, h, f, upstream, first, second)
+	downstream := sliceTask(t, h, f, "下游", sliceDependency(domain.Scope{}, upstream, nil))
+	sliceAssign(t, f, downstream, f.member(t, "下游执行者", domain.Permanent), false)
+	path := channelAPI(f.scope) + "/tasks/" + string(downstream.ID)
+	sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "ambiguous", 409, nil)
+	pin := slicePin(sub, second)
+	var selected domain.Dependency
+	sliceRequest(t, h, "POST", path+"/dependencies/"+string(upstream.ID)+"/rebind", pin, "human-selects", 200, &selected)
+	if selected.Pin == nil || *selected.Pin != pin || selected.ReboundAt == nil {
+		t.Fatal("human choice was not recorded")
+	}
+	sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "after-choice", 201, nil)
+}
+
+func TestDependencyRebindPreservesRepairVersionAcrossArtifacts(t *testing.T) {
+	f := newFixture(t)
+	h := sliceRoutes(t, f)
+	upstream := sliceTask(t, h, f, "上游", nil)
+	original := slicePublish(t, h, f, upstream, "拒收的成果", domain.ArtifactVersion{})
+	sub := sliceSubmit(t, h, f, upstream, original)
+	pin := slicePin(sub, original)
+	dep := sliceDependency(domain.Scope{}, upstream, &pin)
+	dep["ready_when"] = "accepted"
+	downstream := sliceTask(t, h, f, "下游", dep)
+	tasks := channelAPI(f.scope) + "/tasks/"
+	var rejected domain.Review
+	sliceRequest(t, h, "POST", tasks+string(upstream.ID)+"/reviews", domain.ReviewInput{SubmissionID: sub.ID,
+		Outcome: domain.ReviewRejected, Reason: "请修正并单独提交", Repair: true}, "reject with repair", 201, &rejected)
+	var repair domain.Task
+	path := tasks + string(rejected.RepairTaskID)
+	sliceRequest(t, h, "GET", path, nil, "", 200, &repair)
+	replacement := slicePublish(t, h, f, repair, "修复任务的新成果", domain.ArtifactVersion{})
+	var attempt domain.Attempt
+	sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, "attempt repair", 201, &attempt)
+	var submitted domain.Submission
+	ref := domain.ArtifactRef{ArtifactID: replacement.ArtifactID, VersionID: replacement.ID}
+	sliceRequest(t, h, "POST", path+"/submissions", domain.SubmissionInput{AttemptID: attempt.ID, Summary: "修复交付",
+		Artifacts: []domain.ArtifactRef{ref}}, "submit repair", 201, &submitted)
+	newPin := slicePin(submitted, replacement)
+	rebindPath := tasks + string(downstream.ID) + "/dependencies/" + string(upstream.ID) + "/rebind"
+	sliceRequest(t, h, "POST", rebindPath, newPin, "repair not accepted", 409, nil)
+	sliceRequest(t, h, "POST", path+"/reviews", domain.ReviewInput{SubmissionID: submitted.ID, Outcome: domain.ReviewAccepted}, "accept repair", 201, nil)
+	var rebound domain.Dependency
+	sliceRequest(t, h, "POST", rebindPath, newPin, "rebind after acceptance", 200, &rebound)
+	if rebound.Pin == nil || *rebound.Pin != newPin || rebound.DependencyTaskID != repair.ID ||
+		rebound.ReboundFromVersionID != original.ID {
+		t.Fatal("human rebind lost the original version or repaired submission")
+	}
+}
+
+func TestCrossScopeDependencyAPI(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		separateProject bool
+	}{{"other channel", false}, {"other project", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			recipient := newFixture(t)
+			h := sliceRoutes(t, recipient)
+			source := sliceChannel(t, recipient, tc.separateProject)
+			upstream := sliceTask(t, h, source, "同名工作", nil)
+			local := sliceTask(t, h, recipient, "同名工作", nil)
+			first := slicePublish(t, h, source, upstream, "授权的旧版本", domain.ArtifactVersion{})
+			sub := sliceSubmit(t, h, source, upstream, first)
+			newer := slicePublish(t, h, source, upstream, "未提交的新版本", first)
+			pin := slicePin(sub, first)
+			downstream := sliceTask(t, h, recipient, "下游", sliceDependency(source.scope, upstream, &pin))
+			dest := channelAPI(recipient.scope)
+			sourcePath := channelAPI(source.scope)
+			sliceRequest(t, h, "GET", dest+"/tasks/"+string(upstream.ID), nil, "", 404, nil)
+			sliceRequest(t, h, "GET", sourcePath+"/tasks/"+string(downstream.ID), nil, "", 404, nil)
+			sliceRequest(t, h, "GET", versionAPI(recipient.scope, first), nil, "", 404, nil)
+			var detail struct {
+				Pins []struct {
+					domain.Dependency
+					SourceProject domain.ID `json:"source_project_id"`
+					SourceChannel domain.ID `json:"source_channel_id"`
+				} `json:"pins"`
+			}
+			sliceRequest(t, h, "GET", dest+"/tasks/"+string(downstream.ID), nil, "", 200, &detail)
+			if len(detail.Pins) != 1 || detail.Pins[0].DependencyTaskID != upstream.ID || detail.Pins[0].Pin == nil ||
+				*detail.Pins[0].Pin != pin || detail.Pins[0].SourceProject != source.scope.ProjectID || detail.Pins[0].SourceChannel != source.scope.ChannelID {
+				t.Fatal("dependency did not retain its exact upstream and scope")
+			}
+			badVersion := slicePin(sub, newer)
+			badRevision := pin
+			badRevision.TaskRevision++
+			for _, check := range []struct {
+				name   string
+				dep    map[string]any
+				status int
+			}{
+				{"no source scope", sliceDependency(domain.Scope{}, upstream, &pin), 404},
+				{"only one source field", sliceDependency(domain.Scope{ChannelID: source.scope.ChannelID}, upstream, &pin), 400},
+				{"wrong source scope", sliceDependency(source.scope, local, &pin), 404},
+				{"no pin across scope", sliceDependency(source.scope, upstream, nil), 400},
+				{"version absent from submission", sliceDependency(source.scope, upstream, &badVersion), 412},
+				{"wrong task revision", sliceDependency(source.scope, upstream, &badRevision), 412},
+			} {
+				t.Run(check.name, func(t *testing.T) {
+					body := map[string]any{"title": "无效依赖", "acceptance": "核对", "dependencies": []any{check.dep}}
+					sliceRequest(t, h, "POST", dest+"/tasks", body, check.name, check.status, nil)
+				})
+			}
+			var tasks domain.Page[domain.Task]
+			sliceRequest(t, h, "GET", dest+"/tasks", nil, "", 200, &tasks)
+			if len(tasks.Items) != 2 {
+				t.Fatal("invalid dependency created a partial downstream task")
+			}
+			rebind := dest + "/tasks/" + string(downstream.ID) + "/dependencies/" + string(upstream.ID) + "/rebind"
+			sliceRequest(t, h, "POST", rebind, badVersion, "reject wrong rebind version", 412, nil)
+			sliceRequest(t, h, "POST", sourcePath+"/tasks/"+string(downstream.ID)+"/dependencies/"+string(upstream.ID)+"/rebind", pin, "reject wrong rebind scope", 404, nil)
+		})
+	}
+}
+
+func TestArtifactReadGrantRevocationAPI(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		crossChannel bool
+		crossProject bool
+	}{{"same channel", false, false}, {"other channel", true, false}, {"other project", true, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			recipient := newFixture(t)
+			h := sliceRoutes(t, recipient)
+			source, sourceBody := recipient, domain.Scope{}
+			if tc.crossChannel {
+				source = sliceChannel(t, recipient, tc.crossProject)
+				sourceBody = source.scope
+			}
+			task := sliceTask(t, h, recipient, "接收方", nil)
+			upstream := sliceTask(t, h, source, "来源", nil)
+			v := slicePublish(t, h, source, upstream, "仅分享此版本正文", domain.ArtifactVersion{})
+			newer := slicePublish(t, h, source, upstream, "未授权版本正文", v)
+			member := recipient.member(t, "接收成员", domain.Permanent)
+			grantPath := channelAPI(recipient.scope) + "/artifact-read-grants"
+			var grant domain.ArtifactReadGrant
+			in := sliceGrant(sourceBody, task, member, v)
+			sliceRequest(t, h, "POST", grantPath, in, "grant", 201, &grant)
+			path := versionAPI(recipient.scope, v)
+			q := "?thread_id=" + string(task.ThreadID) + "&read_grant_id=" + string(grant.ID)
+			if tc.crossChannel {
+				if body := sliceRequest(t, h, "GET", path+q, nil, "", 200, nil); !strings.Contains(body, "仅分享此版本正文") {
+					t.Fatal("authorized version body was not returned")
+				}
+				sliceRequest(t, h, "GET", path, nil, "", 404, nil)
+				sliceRequest(t, h, "GET", versionAPI(recipient.scope, newer)+q, nil, "", 404, nil)
+				sliceRequest(t, h, "GET", path+"?thread_id=another-thread&read_grant_id="+string(grant.ID), nil, "", 404, nil)
+				sliceRequest(t, h, "DELETE", channelAPI(source.scope)+"/artifact-read-grants/"+string(grant.ID), nil, "wrong-channel-revoke", 404, nil)
+				sliceRequest(t, h, "POST", grantPath, sliceGrant(recipient.scope, task, member, v), "wrong source", 404, nil)
+				wrongMember := source.member(t, "来源成员", domain.Permanent)
+				sliceRequest(t, h, "POST", grantPath, sliceGrant(sourceBody, task, wrongMember, v), "wrong member", 404, nil)
+			}
+			var revoked struct {
+				Status    domain.GrantStatus `json:"status"`
+				RevokedAt *time.Time         `json:"revoked_at"`
+			}
+			revokePath := grantPath + "/" + string(grant.ID)
+			first := sliceRequest(t, h, "DELETE", revokePath, nil, "revoke", 200, &revoked)
+			if revoked.Status != domain.GrantRevoked || revoked.RevokedAt == nil {
+				t.Fatal("revoke did not return a durable revoked status")
+			}
+			if first != sliceRequest(t, h, "DELETE", revokePath, nil, "revoke", 200, nil) {
+				t.Fatal("retried revoke did not return the original result")
+			}
+			var listed domain.Page[domain.ArtifactReadGrant]
+			sliceRequest(t, h, "GET", grantPath+"?thread_id="+string(task.ThreadID), nil, "", 200, &listed)
+			if len(listed.Items) != 1 || listed.Items[0].ID != grant.ID {
+				t.Fatal("list did not retain the exact revoked grant")
+			}
+			sliceRequest(t, h, "GET", path+q, nil, "", 404, nil)
+			sliceRequest(t, h, "POST", grantPath, in, "grant", 201, nil)
+			sliceRequest(t, h, "GET", path+q, nil, "", 404, nil)
+			sliceRequest(t, h, "GET", versionAPI(source.scope, v), nil, "", 200, nil)
+		})
+	}
+}
+
+func sliceMCP(t *testing.T, h http.Handler, token string, args any) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "read_artifact", "arguments": args}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "http://"+httpapi.DefaultAddress+domain.MemberMCPPath, strings.NewReader(string(raw)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != 200 {
+		t.Fatalf("MCP status = %d: %s", resp.Code, resp.Body)
+	}
+	return resp.Body.String()
+}
+
+func sliceHoldRun(f fixture) <-chan string {
+	ready := make(chan string, 4)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "stub"}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		ready <- req.MCPToken
+		<-ctx.Done()
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at}, nil
+	}
+	return ready
+}
+
+func sliceRunToken(t *testing.T, ready <-chan string) string {
+	t.Helper()
+	select {
+	case token := <-ready:
+		return token
+	case <-time.After(4 * time.Second):
+		t.Fatal("offline provider did not run")
+		return ""
+	}
+}
+
+func TestDependencyPinDoesNotGrantMCPArtifactRead(t *testing.T) {
+	f := newFixture(t)
+	h := sliceRoutes(t, f)
+	source := sliceTask(t, h, f, "上游", nil)
+	v := slicePublish(t, h, f, source, "仅分享此版本正文", domain.ArtifactVersion{})
+	sub := sliceSubmit(t, h, f, source, v)
+	pin := slicePin(sub, v)
+	task := sliceTask(t, h, f, "下游", sliceDependency(domain.Scope{}, source, &pin))
+	member := f.member(t, "接收成员", domain.Permanent)
+	sliceAssign(t, f, task, member, false)
+	sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks/"+string(task.ID)+"/attempts", domain.AttemptInput{}, "schedule", 201, nil)
+	ready := sliceHoldRun(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	token := sliceRunToken(t, ready)
+	if got := sliceMCP(t, h, token, pin.ArtifactRef); strings.Contains(got, "仅分享此版本正文") {
+		t.Fatal("dependency pin disclosed the artifact without a read grant")
+	}
+	var grant domain.ArtifactReadGrant
+	path := channelAPI(f.scope) + "/artifact-read-grants"
+	sliceRequest(t, h, "POST", path, sliceGrant(domain.Scope{}, task, member, v), "grant live", 201, &grant)
+	in := domain.ToolReadArtifactInput{ArtifactRef: pin.ArtifactRef, ReadGrantID: grant.ID}
+	if got := sliceMCP(t, h, token, in); !strings.Contains(got, "仅分享此版本正文") {
+		t.Fatal("active read grant did not resolve the exact artifact")
+	}
+	sliceRequest(t, h, "DELETE", path+"/"+string(grant.ID), nil, "revoke live", 200, nil)
+	if got := sliceMCP(t, h, token, in); strings.Contains(got, "仅分享此版本正文") {
+		t.Fatal("revoked grant still disclosed the artifact to a live execution")
+	}
+}
+
+func TestRevokedCrossScopeGrantBlocksQueuedDependency(t *testing.T) {
+	recipient := newFixture(t)
+	h := sliceRoutes(t, recipient)
+	source := sliceChannel(t, recipient, true)
+	upstream := sliceTask(t, h, source, "上游", nil)
+	v := slicePublish(t, h, source, upstream, "仅分享此版本正文", domain.ArtifactVersion{})
+	unshared := slicePublish(t, h, source, upstream, "未授权版本正文", v)
+	sub := sliceSubmit(t, h, source, upstream, v)
+	pin := slicePin(sub, v)
+	task := sliceTask(t, h, recipient, "下游", sliceDependency(source.scope, upstream, &pin))
+	member := recipient.member(t, "接收成员", domain.Permanent)
+	other := recipient.member(t, "其他成员", domain.Permanent)
+	sliceAssign(t, recipient, task, member, false)
+	dest := channelAPI(recipient.scope)
+	attemptPath := dest + "/tasks/" + string(task.ID) + "/attempts"
+	grantPath := dest + "/artifact-read-grants"
+	sliceRequest(t, h, "POST", attemptPath, domain.AttemptInput{}, "without grant", 403, nil)
+	sliceRequest(t, h, "POST", grantPath, sliceGrant(source.scope, task, other, v), "other member grant", 201, nil)
+	sliceRequest(t, h, "POST", grantPath, sliceGrant(source.scope, task, member, unshared), "other version grant", 201, nil)
+	sliceRequest(t, h, "POST", attemptPath, domain.AttemptInput{}, "wrong grants", 403, nil)
+	var granted domain.ArtifactReadGrant
+	in := sliceGrant(source.scope, task, member, v)
+	sliceRequest(t, h, "POST", grantPath, in, "first grant", 201, &granted)
+	var queued domain.Attempt
+	sliceRequest(t, h, "POST", attemptPath, domain.AttemptInput{}, "schedule while granted", 201, &queued)
+	sliceRequest(t, h, "DELETE", grantPath+"/"+string(granted.ID), nil, "revoke before claim", 200, nil)
+	recipient.message(t, domain.MessageInput{ThreadID: task.ThreadID, Content: "核对普通消息", Routing: domain.RouteDirect,
+		RecipientMemberIDs: []domain.ID{other.ID}}, key("witness"))
+	ready := sliceHoldRun(recipient)
+	if err := recipient.s.Start(recipient.ctx); err != nil {
+		t.Fatal(err)
+	}
+	witness := sliceRunToken(t, ready)
+	identity, err := recipient.s.AuthenticateMember(recipient.ctx, witness)
+	if err != nil || identity.TaskID != "" || identity.MemberID != other.ID {
+		t.Fatal("the revoked dependency ran before the unrelated queued message")
+	}
+	if err := recipient.db.View(recipient.ctx, func(r domain.Reader) error {
+		a, err := r.Attempt(recipient.scope.ProjectID, queued.ID)
+		if err != nil {
+			return err
+		}
+		if a.TurnID != "" || a.State != domain.RunStarting {
+			return fmt.Errorf("revoked queued work acquired a turn")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var active domain.ArtifactReadGrant
+	sliceRequest(t, h, "POST", grantPath, in, "new explicit grant", 201, &active)
+	token := sliceRunToken(t, ready)
+	identity, err = recipient.s.AuthenticateMember(recipient.ctx, token)
+	if err != nil || identity.AttemptID != queued.ID || identity.MemberID != member.ID {
+		t.Fatal("fresh grant did not unblock the original queued work")
+	}
+	args := map[string]any{"artifact_id": v.ArtifactID, "version_id": v.ID, "read_grant_id": active.ID}
+	if got := sliceMCP(t, h, token, args); !strings.Contains(got, "仅分享此版本正文") {
+		t.Fatal("the bound recipient could not read the exact shared artifact")
+	}
+	if got := sliceMCP(t, h, witness, args); strings.Contains(got, "仅分享此版本正文") {
+		t.Fatal("a different member used the grant")
+	}
+	args["project_id"] = source.scope.ProjectID
+	if got := sliceMCP(t, h, token, args); !strings.Contains(got, "-32602") {
+		t.Fatal("MCP accepted a source scope override")
+	}
+}
