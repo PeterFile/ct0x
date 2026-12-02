@@ -380,6 +380,12 @@ type DecisionQuestion struct {
 	Pin              *DependencyPin   `json:"pin,omitempty"`
 }
 
+type DecisionReviewReceipt struct {
+	Outcome ReviewOutcome `json:"outcome"`
+	Reason  string        `json:"reason,omitempty"`
+	Repair  bool          `json:"repair,omitempty"`
+}
+
 type Decision struct {
 	ID ID `json:"id"`
 	Scope
@@ -406,6 +412,9 @@ type Decision struct {
 	CreatedAt           time.Time        `json:"created_at"`
 	AnsweredAt          *time.Time       `json:"answered_at,omitempty"`
 	WithdrawnAt         *time.Time       `json:"withdrawn_at,omitempty"`
+
+	UnavailableOptionIndices []int                  `json:"unavailable_option_indices,omitempty"`
+	AnswerReview             *DecisionReviewReceipt `json:"answer_review,omitempty"`
 }
 
 type DecisionRef struct {

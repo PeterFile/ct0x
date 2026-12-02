@@ -6,18 +6,22 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const decisionSelect = `SELECT d.id,d.project_id,d.channel_id,d.thread_id,p.name,c.name,COALESCE(d.task_id,''),
+const decisionColumns = `d.id,d.project_id,d.channel_id,d.thread_id,p.name,c.name,COALESCE(d.task_id,''),
 	COALESCE(d.task_revision,0),COALESCE(d.assignment_id,''),COALESCE(d.mandate_id,''),COALESCE(d.authority_generation,0),
 	COALESCE(d.owner_member_id,''),d.kind,d.relay,d.status,d.source_message_id,d.author_member_id,COALESCE(d.author_turn_id,''),
 	d.version,d.question_json,COALESCE(d.answer_id,''),COALESCE(d.answer_text,''),d.answer_option_index,COALESCE(d.answer_reply_message_id,''),
-	d.created_at,d.answered_at,d.withdrawn_at FROM decisions d
+	d.created_at,d.answered_at,d.withdrawn_at`
+
+const decisionFrom = ` FROM decisions d
 	JOIN projects p ON p.id=d.project_id JOIN channels c ON c.id=d.channel_id AND c.project_id=d.project_id`
+
+const decisionSelect = `SELECT ` + decisionColumns + `,NULL,NULL` + decisionFrom
 
 func scanDecision(row scanner) (d domain.Decision, err error) {
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.ProjectName, &d.ChannelName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
 		&d.MandateID, &d.AuthorityGeneration, &d.OwnerMemberID, &d.Kind, &d.Relay, &d.Status, &d.SourceMessageID, &d.AuthorMemberID,
 		&d.AuthorTurnID, &d.Version, jsonInto(&d.Question), &d.AnswerID, &d.AnswerText, &d.AnswerOptionIndex, &d.AnswerMessageID,
-		when(&d.CreatedAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt))
+		when(&d.CreatedAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), jsonInto(&d.UnavailableOptionIndices), jsonInto(&d.AnswerReview))
 	return
 }
 
@@ -63,18 +67,33 @@ const decisionSourceCurrent = `COALESCE(d.question_json->>'action','')<>'authori
 const decisionRequiresWrite = `(COALESCE(d.question_json->>'policy_operation','')='workspace_write'
 	OR COALESCE(d.question_json->>'$.requested_task.workspace_write',0)=1)`
 
-const decisionPinnedGrantOptions = `SELECT 1 FROM json_each(d.question_json,'$.options') opt
-	WHERE opt.value->>'effect' IN ('authorize','authorize_permanent') AND COALESCE(opt.value->>'grant_id','')<>''`
+const decisionDirectoryAuthorization = `COALESCE(d.question_json->>'action','')='authorize_work'
+	AND (` + decisionRequiresWrite + ` OR COALESCE(d.question_json->>'policy_operation','')='read_only_investigation')`
 
-const decisionGrantCurrent = `COALESCE(d.question_json->>'action','')<>'authorize_work'
-	OR NOT (` + decisionRequiresWrite + ` OR COALESCE(d.question_json->>'policy_operation','')='read_only_investigation')
-	OR NOT EXISTS(` + decisionPinnedGrantOptions + `)
-	OR EXISTS(` + decisionPinnedGrantOptions + ` AND EXISTS(SELECT 1 FROM workspace_grants g
-		WHERE g.id=opt.value->>'grant_id' AND g.project_id=d.project_id AND g.channel_id=d.channel_id
-		AND g.member_id=opt.value->>'member_id' AND g.status='active' AND (g.scope='read_write' OR NOT ` + decisionRequiresWrite + `)))`
+const decisionGrantOptions = ` FROM json_each(d.question_json,'$.options') opt
+	WHERE opt.value->>'effect' IN ('authorize','authorize_permanent')`
+
+const decisionOptionGrantCurrent = `EXISTS(SELECT 1 FROM workspace_grants g
+	WHERE g.id=opt.value->>'grant_id' AND g.project_id=d.project_id AND g.channel_id=d.channel_id
+	AND g.member_id=opt.value->>'member_id' AND g.status='active' AND (g.scope='read_write' OR NOT ` + decisionRequiresWrite + `))`
+
+const decisionGrantCurrent = `NOT (` + decisionDirectoryAuthorization + `)
+	OR NOT EXISTS(SELECT 1` + decisionGrantOptions + ` AND COALESCE(opt.value->>'grant_id','')<>'')
+	OR EXISTS(SELECT 1` + decisionGrantOptions + ` AND ` + decisionOptionGrantCurrent + `)`
+
+const decisionUnavailableOptions = `CASE WHEN ` + decisionDirectoryAuthorization + ` THEN (
+	SELECT json_group_array(opt.key ORDER BY opt.key)` + decisionGrantOptions + ` AND NOT ` + decisionOptionGrantCurrent + `) END`
+
+const decisionReviewReceipt = `(SELECT json_object('outcome',r.outcome,'reason',r.reason,'repair',json(
+	CASE WHEN EXISTS(SELECT 1 FROM task_lineage l WHERE l.parent_task_id=r.task_id AND l.kind='repair'
+		AND l.parent_review_id=r.id AND l.parent_submission_id=r.submission_id AND l.authorization_kind='review_request'
+		AND l.project_id=r.project_id AND l.channel_id=r.channel_id) THEN 'true' ELSE 'false' END))
+	FROM reviews r WHERE d.question_json->>'action'='review_submission' AND r.submission_id=d.question_json->>'submission_id'
+	AND r.task_id=d.task_id AND r.task_revision=d.task_revision AND r.project_id=d.project_id AND r.channel_id=d.channel_id
+	AND r.reviewed_by='user')`
 
 func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := decisionScope(decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
+	query, args := decisionScope(`SELECT `+decisionColumns+`,`+decisionUnavailableOptions+`,NULL`+decisionFrom+` WHERE d.recipient_id='user' AND d.status='open'
 		AND `+decisionPolicyCurrent+` AND (`+decisionTaskCurrent+`) AND (`+decisionOwnerCurrent+`)
 		AND (`+decisionSourceCurrent+`) AND (`+decisionGrantCurrent+`)`, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
@@ -87,7 +106,7 @@ func (r repository) OpenAuthorizationsForSource(s domain.Scope, id domain.ID) ([
 }
 
 func (r repository) DecisionReceipts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := decisionScope(decisionSelect+` WHERE d.recipient_id='user' AND d.status='answered'`, s)
+	query, args := decisionScope(`SELECT `+decisionColumns+`,NULL,`+decisionReviewReceipt+decisionFrom+` WHERE d.recipient_id='user' AND d.status='answered'`, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(*d.AnsweredAt, d.ID) }, query, "d.answered_at, d.id", args...)
 }
 

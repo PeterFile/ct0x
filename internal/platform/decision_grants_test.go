@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -118,6 +119,98 @@ func TestConsolePersistedWorkspaceGrantAuthorizationRefresh(t *testing.T) {
 		if response.Code != http.StatusPreconditionFailed {
 			t.Errorf("old persisted %s option returned HTTP %d, want 412", effect, response.Code)
 		}
+	}
+}
+
+func TestConsoleScopedAuthorizationFiltersRevokedDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name, request, method, effect string
+		operation                     domain.PolicyOperation
+		scope                         domain.GrantScope
+	}{
+		{"revoke read grant", "请调查 GRANT-301 的目录样本。", http.MethodDelete, "authorize", domain.ReadOnlyInvestigation, domain.ReadOnly},
+		{"replace write grant", "请修改文件 GRANT-301。", http.MethodPatch, "authorize_permanent", domain.WorkspaceWrite, domain.ReadWrite},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			member := f.member(t, "目录执行成员", domain.Permanent)
+			base := "/api/v1/projects/" + string(f.scope.ProjectID) + "/channels/" + string(f.scope.ChannelID)
+			api := libraryAPI(t, f)
+			addGrant := func(key string) {
+				libraryResponse[domain.WorkspaceGrant](t, libraryRequest(t, api, http.MethodPost, base+"/workspace-grants", key, "",
+					domain.GrantInput{MemberID: member.ID, Root: t.TempDir(), Scope: tc.scope}), http.StatusCreated)
+			}
+			addGrant("directory-a")
+			addGrant("directory-b")
+			request := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, base+"/messages", "request", "",
+				domain.MessageInput{Content: tc.request, RecipientMemberIDs: []domain.ID{member.ID}}), http.StatusCreated)
+			if request.Decision == nil || request.Decision.Question.PolicyOperation != tc.operation {
+				t.Fatalf("expected a scoped directory decision, got %+v", request.Decision)
+			}
+			d := *request.Decision
+			options := d.Question.Options
+			if len(options) != 5 || options[0].GrantID == "" || options[0].GrantID != options[1].GrantID ||
+				options[2].GrantID == "" || options[2].GrantID != options[3].GrantID || options[2].GrantID == options[0].GrantID {
+				t.Fatalf("expected both durations for each of two directories, got %+v", options)
+			}
+			scoped := scopedDecisionList(d.Scope)
+			type listedDecision struct {
+				domain.Decision
+				Unavailable []int `json:"unavailable_option_indices"`
+			}
+			checkPending := func(wantUnavailable []int) {
+				t.Helper()
+				page := libraryResponse[domain.Page[listedDecision]](t, libraryRequest(t, api, http.MethodGet, scoped, "", "", nil), http.StatusOK)
+				if len(page.Items) != 1 || page.Items[0].ID != d.ID || page.Items[0].Version != d.Version ||
+					!slices.Equal(page.Items[0].Question.Options, options) {
+					t.Fatalf("refresh changed the original question or index mapping: %+v", page.Items)
+				}
+				if !slices.Equal(page.Items[0].Unavailable, wantUnavailable) {
+					t.Errorf("unavailable original indices = %v, want %v", page.Items[0].Unavailable, wantUnavailable)
+				}
+			}
+			checkPending(nil)
+			var body any = json.RawMessage("null")
+			if tc.method == http.MethodPatch {
+				body = domain.GrantInput{MemberID: member.ID, Root: t.TempDir(), Scope: domain.ReadOnly}
+			}
+			libraryResponse[domain.WorkspaceGrant](t, libraryRequest(t, api, tc.method, base+"/workspace-grants/"+string(options[0].GrantID),
+				"change-first-directory", "", body), http.StatusOK)
+			addGrant("later-directory")
+			checkPending([]int{0, 1})
+			api = reopenDecisionREST(t, f)
+			checkPending([]int{0, 1})
+
+			answerPath := "/api/v1/me/decisions/" + string(d.ID) + "/answer"
+			for i := range 2 {
+				in := domain.AnswerInput{Version: d.Version, OptionIndex: &i}
+				response := libraryRequest(t, api, http.MethodPost, answerPath, options[i].Effect, "", in)
+				if response.Code != http.StatusPreconditionFailed {
+					t.Errorf("answer for revoked directory returned HTTP %d, want 412", response.Code)
+				}
+			}
+			choice := slices.IndexFunc(options, func(o domain.DecisionOption) bool {
+				return o.GrantID == options[2].GrantID && o.Effect == tc.effect
+			})
+			in := domain.AnswerInput{Version: d.Version, OptionIndex: &choice, Text: "同意"}
+			libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, answerPath, "valid-remaining-choice", "", in), http.StatusOK)
+			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, base+"/tasks?thread_id="+string(d.ThreadID),
+				"", "", nil), http.StatusOK)
+			if len(tasks.Items) != 1 {
+				t.Fatalf("expected only the task authorized through the remaining choice, got %d", len(tasks.Items))
+			}
+			task := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, base+"/tasks/"+string(tasks.Items[0].ID),
+				"", "", nil), http.StatusOK)
+			if task.Mandate == nil || !slices.Equal(task.Mandate.GrantIDs, []domain.ID{options[choice].GrantID}) {
+				t.Fatalf("task bound the wrong directory: %+v", task.Mandate)
+			}
+			receipts := libraryResponse[domain.Page[listedDecision]](t, libraryRequest(t, api, http.MethodGet, scoped+"&status=answered",
+				"", "", nil), http.StatusOK)
+			if len(receipts.Items) != 1 || receipts.Items[0].AnswerText != "同意" || receipts.Items[0].AnswerOptionIndex == nil ||
+				*receipts.Items[0].AnswerOptionIndex != choice || !slices.Equal(receipts.Items[0].Question.Options, options) || len(receipts.Items[0].Unavailable) != 0 {
+				t.Fatalf("receipt lost the selected original option or user note: %+v", receipts.Items)
+			}
+		})
 	}
 }
 

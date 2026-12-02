@@ -9,9 +9,18 @@ const effects: Record<string, string> = {
   authorize: "授权本次", authorize_permanent: "持续授权", dismiss: "继续讨论", cancel: "取消任务", handover: "任务交接",
   continue_work: "继续工作", rebind_dependency: "改绑依赖", review_submission: "验收提交",
 };
+const reviewLabels = { accepted: "接纳提交", rejected: "拒收", repair: "拒收并发起修复" };
 const initial = { text: "", option: "", member: "", permanent: false };
 const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
 const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
+
+function receiptSummary(decision: Decision) {
+  const review = decision.answer_review;
+  const option = decision.question.action === "authorize_work" ? decision.question.options?.[decision.answer_option_index ?? -1] : undefined;
+  const outcome = review ? reviewLabels[review.repair ? "repair" : review.outcome] : option?.label;
+  const note = review?.reason || decision.answer_text;
+  return ["答复已保存", outcome, note === outcome ? undefined : note].filter(Boolean).join(" · ");
+}
 
 type Props = {
   decision: Decision;
@@ -41,7 +50,16 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
   const question = decision.question;
   const handover = decision.kind === "handover";
   const review = question.action === "review_submission";
-  const optedMember = draft.option === "" ? undefined : question.options?.[Number(draft.option)]?.member_id;
+  const authorization = question.action === "authorize_work";
+  const unavailable = new Set(decision.unavailable_option_indices);
+  const optionIndex = draft.option === "" ? -1 : Number(draft.option);
+  const selectedOption = unavailable.has(optionIndex) ? undefined : question.options?.[optionIndex];
+  const chosenMember = handover ? draft.member || selectedOption?.member_id : undefined;
+  const text = draft.text.trim();
+  const canAnswer = authorization ? !!selectedOption : !!(text || selectedOption || chosenMember);
+  const answered = receipt.status === "answered";
+  const origin = (answered ? [receipt.project_name, receipt.channel_name]
+    : [decision.project_name || decision.project_id, decision.channel_name || decision.channel_id]).filter(Boolean).join(" / ");
 
   function update(next: typeof draft) {
     setDraft(next);
@@ -52,19 +70,17 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
     if (busy || receipt.status !== "open") return;
     const body: AnswerInput = pending ? pending.body as AnswerInput : { version: decision.version };
     if (!pending) {
-      const text = draft.text.trim() || undefined;
-      const option_index = draft.option === "" ? undefined : Number(draft.option);
       if (review) {
         if (!outcome || !question.submission_id) return;
-        body.review = { submission_id: question.submission_id, outcome, reason: text, repair };
+        body.review = { submission_id: question.submission_id, outcome, reason: text || undefined, repair };
       } else {
+        if (!canAnswer) return;
         if (text) body.text = text;
-        if (option_index !== undefined) body.option_index = option_index;
-        if (handover && (draft.member || optedMember)) {
-          body.member_id = draft.member || optedMember;
+        if (selectedOption) body.option_index = optionIndex;
+        if (chosenMember) {
+          body.member_id = chosenMember;
           body.permanent = draft.permanent;
         }
-        if (!body.text && body.option_index === undefined && !body.member_id) return;
       }
     }
     setBusy(true);
@@ -87,7 +103,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
   return <article className="decision-card" ref={card} tabIndex={-1}>
     <header>
       <span className="muted">{labels[decision.kind]}</span>
-      <span className="muted">{[decision.project_name || decision.project_id, decision.channel_name || decision.channel_id].filter(Boolean).join(" / ")}</span>
+      {origin && <span className="muted">{origin}</span>}
     </header>
     <h3>{question.text}</h3>
     {question.facts && <p className="decision-facts">{question.facts}</p>}
@@ -97,37 +113,39 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
       <dt>验收条件</dt><dd>{question.requested_task.acceptance}</dd>
       {question.requested_task.workspace_write && <><dt>目录写入</dt><dd>申请目录写入</dd></>}
     </dl>}
-    {decision.task_id && <p className="muted">任务 {decision.task_id}{decision.task_revision !== undefined ? ` · 版本 ${decision.task_revision}` : ""}</p>}
-    {decision.thread_id && !decision.task_id && <p className="muted">话题 {decision.thread_id}</p>}
-    {question.pin && <p className="muted">目标成果版本 {question.pin.version_id}</p>}
-    {question.submission_id && <p className="muted">提交版本 {question.submission_id}</p>}
+    {!answered && <>
+      {decision.task_id && <p className="muted">任务 {decision.task_id}{decision.task_revision !== undefined ? ` · 版本 ${decision.task_revision}` : ""}</p>}
+      {decision.thread_id && !decision.task_id && <p className="muted">话题 {decision.thread_id}</p>}
+      {question.pin && <p className="muted">目标成果版本 {question.pin.version_id}</p>}
+      {question.submission_id && <p className="muted">提交版本 {question.submission_id}</p>}
+    </>}
     {onOrigin && <button onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
     {receipt.status === "open" && <form className="ws-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
       {!review && !!question.options?.length && <fieldset><legend>选项</legend>
-        {question.options.map((option, index) => <label key={index} className="decision-option">
-          <input type="radio" name="option" checked={draft.option === String(index)} onChange={() => update({ ...draft, option: String(index), member: "" })} />
+        {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
+          <input type="radio" name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
           <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}
-            {option.effect && question.action !== "authorize_work" && question.action !== "handover_task" &&
+            {option.effect && !authorization && question.action !== "handover_task" &&
               <small>{effects[option.effect] ?? option.effect}</small>}</span>
         </label>)}
-        {draft.option !== "" && <button type="button" onClick={() => update({ ...draft, option: "" })}>取消选择</button>}
+        {selectedOption && <button type="button" onClick={() => update({ ...draft, option: "" })}>取消选择</button>}
       </fieldset>}
       {handover && <div className="button-row">
         {!available && !choosing && decision.channel_id && <button type="button" onClick={() => setChoosing(true)}>从原频道选择成员</button>}
         {choices.error && <p role="alert">{choices.error}</p>}
         {available && <label>改派给<select value={draft.member} onChange={event => update({ ...draft, member: event.target.value, option: "" })}><option value="">选择成员</option>{available.map(member => <option key={member.id} value={member.id}>{member.name ?? member.id}</option>)}</select></label>}
-        {(draft.member || optedMember) && <label><input type="checkbox" checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /> 转为固定成员</label>}
+        {chosenMember && <label><input type="checkbox" checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /> 转为固定成员</label>}
       </div>}
       <label>{review ? "验收意见" : "答复"}<textarea value={draft.text} onChange={event => update({ ...draft, text: event.target.value })} rows={2} /></label>
       {pending ? <button disabled={busy}>重试原答复</button> : review ?
         <div className="button-row">
-          <button type="button" disabled={busy || !question.submission_id} onClick={() => void answer("accepted")}>接纳提交</button>
-          <button type="button" disabled={busy || !question.submission_id} onClick={() => void answer("rejected")}>拒收</button>
-          <button type="button" disabled={busy || !question.submission_id} onClick={() => void answer("rejected", true)}>拒收并发起修复</button>
-        </div> : <button disabled={busy || !(draft.text.trim() || draft.option || draft.member)}>提交答复</button>}
+          <button type="button" disabled={busy || !question.submission_id} onClick={() => void answer("accepted")}>{reviewLabels.accepted}</button>
+          <button type="button" disabled={busy || !question.submission_id} onClick={() => void answer("rejected")}>{reviewLabels.rejected}</button>
+          <button type="button" disabled={busy || !question.submission_id} onClick={() => void answer("rejected", true)}>{reviewLabels.repair}</button>
+        </div> : <button disabled={busy || !canAnswer}>提交答复</button>}
     </form>}
-    {receipt.status === "answered" && <>
-      <p>答复已保存{receipt.answer_text ? ` · ${receipt.answer_text}` : ""}</p>
+    {answered && <>
+      <p>{receiptSummary(receipt)}</p>
       {receipt.answered_at && <time dateTime={receipt.answered_at}>{receiptTime.format(new Date(receipt.answered_at))}</time>}
     </>}
     {receipt.status === "withdrawn" && <p>事项已撤回</p>}

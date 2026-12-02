@@ -359,9 +359,11 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if in.Review == nil || in.Review.SubmissionID != d.Question.SubmissionID {
 				return d, domain.Invalid
 			}
-			if _, err := review(tx, events, d.Scope, d.TaskID, *in.Review); err != nil {
+			out, err := review(tx, events, d.Scope, d.TaskID, *in.Review)
+			if err != nil {
 				return d, err
 			}
+			d.AnswerReview = &domain.DecisionReviewReceipt{Outcome: out.Outcome, Reason: out.Reason, Repair: out.RepairTaskID != ""}
 		default:
 			if d.OwnerMemberID != "" {
 				if _, err := enqueue(tx, events, answer, d.OwnerMemberID, domain.Wakeup{Reason: "decision_answer", TaskID: d.TaskID, AssignmentID: d.AssignmentID}); err != nil {

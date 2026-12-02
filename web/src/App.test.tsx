@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { ArtifactReadGrant, Decision, Member, Message } from "./api/types";
+import { DecisionCard } from "./features/inbox/Inbox";
 import { stubDialogMethods } from "./test/dialog";
 
 stubDialogMethods();
@@ -382,6 +384,93 @@ it("待决作答后从已答回执回到频道中的同一条答复", async () =
   expect(reads.some(path => path.includes("status=answered"))).toBe(true);
   fireEvent.click(within(receipt.closest("article")!).getByRole("button", { name: "查看原频道答复" }));
   await waitFor(() => expect(screen.getByText("只看工作日").closest("article")).toHaveAttribute("data-located", "true"));
+});
+
+it("授权目录撤回后刷新待办，保留附言并用原始索引提交另一个目录", async () => {
+  const { items, writes } = setup();
+  const authorization: Decision = {
+    ...decision("p1", "directory-approval"), kind: "authorization",
+    question: { text: "选择调查目录", action: "authorize_work", options: [
+      { label: "授权本次调查目录甲", effect: "authorize" },
+      { label: "持续允许调查目录甲", effect: "authorize_permanent" },
+      { label: "授权本次调查目录乙", effect: "authorize" },
+      { label: "持续允许调查目录乙", effect: "authorize_permanent" },
+      { label: "继续讨论", effect: "dismiss" },
+    ] },
+  };
+  items.splice(0, items.length, authorization);
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "授权本次调查目录甲" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "答复" }), { target: { value: "先核对样本" } });
+
+  const refreshed = { ...authorization, unavailable_option_indices: [0, 1] };
+  items[0] = refreshed;
+  FakeSource.instances[0].send("decision", "grant-revoked", { ...scope, entity_id: "revoked-grant" });
+  await waitFor(() => expect(screen.queryAllByRole("radio", { name: /目录甲/ })).toHaveLength(0));
+  expect(screen.getByRole("textbox", { name: "答复" })).toHaveValue("先核对样本");
+  expect(screen.getByRole("button", { name: "提交答复" })).toBeDisabled();
+  expect(screen.getByRole("radio", { name: "继续讨论" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("radio", { name: "授权本次调查目录乙" }));
+  fireEvent.click(screen.getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(writes).toEqual([expect.objectContaining({
+    path: `${base}/me/decisions/${authorization.id}/answer`,
+    body: { version: authorization.version, option_index: 2, text: "先核对样本" },
+  })]));
+});
+
+it("服务端渲染待决卡片时只提供有效选项，并兼容没有选项状态的旧列表", () => {
+  const original: Decision = {
+    ...decision("p1", "server-rendered-authorization"), kind: "authorization",
+    question: { text: "选择目录", action: "authorize_work", options: [{ label: "目录甲" }, { label: "目录乙" }] },
+  };
+  const refreshed = { ...original, unavailable_option_indices: [0] };
+  vi.stubGlobal("localStorage", undefined);
+  try {
+    const markup = (item: Decision) => renderToStaticMarkup(<DecisionCard decision={item} onAnswer={vi.fn()} />);
+    const current = markup(refreshed);
+    expect(current).not.toContain("目录甲");
+    expect(current).toContain("目录乙");
+    expect(markup(original)).toContain("目录甲");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("已答回执从保存的选项和终审结果区分同样的答复文字", async () => {
+  const { items } = setup();
+  const answered = {
+    ...decision("p1", "saved"), status: "answered" as const, answered_at: now, answer_message_id: "internal-answer-id",
+    task_id: "internal-task-id", thread_id: "internal-thread-id",
+  };
+  const options = [{ label: "授权本次", effect: "authorize" }, { label: "持续允许此话题", effect: "authorize_permanent" }];
+  const authorizations = options.map((option, index) => ({
+    ...answered, id: `authorization-${index}`, answer_option_index: index, answer_text: "同意",
+    question: { text: option.label + "的申请", action: "authorize_work" as const, options },
+  }));
+  const review = {
+    ...answered, answer_text: "提交终审决定",
+    question: { text: "请验收交付", action: "review_submission" as const, submission_id: "internal-submission-id" },
+  };
+  const reviews = ([
+    { outcome: "accepted", reason: "相同的验收意见" },
+    { outcome: "rejected", reason: "相同的验收意见" },
+    { outcome: "rejected", reason: "相同的验收意见", repair: true },
+  ] as const).map((answer_review, index) => ({ ...review, id: `review-${index}`, answer_review }));
+  items.splice(0, items.length, ...authorizations, ...reviews, { ...review, id: "legacy-review" });
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
+  const cards = await screen.findAllByRole("article");
+  const summaries = [
+    "授权本次 · 同意", "持续允许此话题 · 同意", "接纳提交 · 相同的验收意见",
+    "拒收 · 相同的验收意见", "拒收并发起修复 · 相同的验收意见", "提交终审决定",
+  ];
+  expect(cards).toHaveLength(summaries.length);
+  for (const [i, summary] of summaries.entries()) {
+    expect.soft(cards[i]).toHaveTextContent(`答复已保存 · ${summary}`);
+    expect.soft(cards[i]).not.toHaveTextContent(/internal-(task|thread|submission|answer)-id/);
+  }
 });
 
 it("首次加载已有待决只显示数量，重新打开时仅提醒新增事项", async () => {

@@ -531,9 +531,11 @@ export interface Decision extends Scope {
   author_turn_id?: ID;
   version: number;
   question: DecisionQuestion;
+  unavailable_option_indices?: number[];
   answer_id?: ID;
   answer_text?: string;
   answer_option_index?: number;
+  answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
   created_at: Timestamp;
   answered_at?: Timestamp;
