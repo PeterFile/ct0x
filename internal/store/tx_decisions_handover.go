@@ -1,27 +1,10 @@
 package store
 
 import (
-	"database/sql"
-	_ "embed"
 	"time"
 
 	"agentworkspace/internal/domain"
 )
-
-//go:embed decision_reporters.sql
-var decisionReportersSQL string
-
-func installDecisionReporters(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(decisionReportersSQL); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
 
 const decisionSelect = `SELECT d.id,d.project_id,d.channel_id,d.thread_id,p.name,c.name,COALESCE(d.task_id,''),
 	COALESCE(d.task_revision,0),COALESCE(d.assignment_id,''),COALESCE(d.mandate_id,''),COALESCE(d.authority_generation,0),

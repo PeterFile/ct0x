@@ -148,9 +148,6 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, storeError("打开 WAL 连接池失败", err)
 	}
-	if err := installDecisionReporters(writeDB); err != nil {
-		return nil, storeError("初始化待决报告记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
 	return &Store{
 		writeDB:     writeDB,
 		readDB:      readDB,
@@ -181,7 +178,7 @@ func verifyExistingTargetDB(absPath string) error {
 	}
 	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily || rev != TargetSchemaRev ||
 		!tableExists(probeDB, "provider_binary_choices") || !tableExists(probeDB, "provider_observations") ||
-		!tableExists(probeDB, "provider_status_snapshots") {
+		!tableExists(probeDB, "provider_status_snapshots") || !hasDecisionReporterSchema(probeDB) {
 		closeErr := probeDB.Close()
 		if closeErr != nil {
 			return storeError("关闭探测连接失败", closeErr)
@@ -252,6 +249,15 @@ func tableExists(db *sql.DB, name string) bool {
 	var cnt int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&cnt)
 	return cnt > 0
+}
+
+func hasDecisionReporterSchema(db *sql.DB) bool {
+	var present bool
+	err := db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_reporters')
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_decision_reporters_current' AND tbl_name='decision_reporters')
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='decision_reporters_supersede' AND tbl_name='decisions')`).Scan(&present)
+	return err == nil && present
 }
 
 func removeSQLiteFiles(base string) {
