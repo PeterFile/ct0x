@@ -364,6 +364,132 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 	}
 }
 
+func TestFallbackCompactionPreservesHistoryOutsideSummarySources(t *testing.T) {
+	f := newFixture(t)
+	worker := f.member(t, "压缩成员", domain.Permanent)
+	f.p.run = func(_ context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{AcceptedAt: &at}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, AcceptedAt: &at, FinishedAt: &at}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var messages []domain.Message
+	var scope domain.Scope
+	for i := range 30 {
+		label := fmt.Sprintf("讨论记录-%02d", i+1)
+		in := domain.MessageInput{ThreadID: scope.ThreadID, Content: label, Routing: domain.RoutePublic}
+		if i < 15 {
+			in.Content += " " + strings.Repeat("详", 1600)
+		}
+		if i == 29 {
+			in.Routing, in.RecipientMemberIDs = domain.RouteDirect, []domain.ID{worker.ID}
+		}
+		m := f.message(t, in, key(label)).Message
+		scope = m.Scope
+		messages = append(messages, m)
+		if i == 16 {
+			f.message(t, domain.MessageInput{Content: "新话题：压缩范围外的消息 FOREIGN-73", Routing: domain.RoutePublic}, key("foreign"))
+		}
+	}
+	prev := nextRun(t, f.p)
+	last := messages[len(messages)-1]
+	waitForContextRun(t, f, scope, worker.ID, last.ID)
+	var successor domain.Session
+	if _, err := f.s.CompactSession(f.ctx, scope, prev.SessionID, key("replace long history")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		current, err := r.Session(scope, prev.SessionID)
+		if err != nil {
+			return err
+		}
+		if current.DeliveredThroughSequence != last.Sequence || current.CompactionState != domain.CompactionReplaced {
+			return fmt.Errorf("fixture did not compact through the delivered chat: sequence=%d state=%s", current.DeliveredThroughSequence, current.CompactionState)
+		}
+		successor, err = r.MemberSession(scope, worker.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var summary contextpack.Summary
+	if err := json.Unmarshal([]byte(successor.CompactionSummaryJSON), &summary); err != nil || successor.ResumedFromID != prev.SessionID {
+		t.Fatalf("replacement did not persist a scoped summary: %v", err)
+	}
+	anchor := contextpack.Source{Scope: scope, ID: successor.CompactedThroughMessageID, Sequence: successor.CompactedThroughSequence}
+	if summary.CoverageAnchor != anchor || len(summary.Statements) == 0 {
+		t.Fatalf("persisted coverage anchor=%+v summary=%+v", anchor, summary)
+	}
+	covered := make(map[domain.ID]bool)
+	var first int64
+	for _, statement := range summary.Statements {
+		for _, src := range statement.Sources {
+			if src.Scope != scope || src.Sequence > anchor.Sequence || covered[src.ID] {
+				t.Fatalf("invalid summary source %+v", src)
+			}
+			if first == 0 {
+				first = src.Sequence
+			}
+			covered[src.ID] = true
+			found := false
+			for i, m := range messages {
+				if src.ID == m.ID && src.Sequence == m.Sequence && strings.Contains(statement.Text, fmt.Sprintf("讨论记录-%02d", i+1)) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("summary source %+v does not support its excerpt", src)
+			}
+		}
+	}
+	if !covered[anchor.ID] {
+		t.Fatal("anchor does not have a summary source")
+	}
+	next := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "复核讨论记录", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{worker.ID}}, key("after fallback")).Message
+	req := nextRun(t, f.p)
+	var packet struct {
+		Summary  *contextpack.Summary `json:"summary"`
+		History  []domain.Message     `json:"history"`
+		Overflow []contextpack.Source `json:"overflow"`
+		Pending  []domain.Message     `json:"pending"`
+	}
+	if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
+		t.Fatal(err)
+	}
+	if req.SessionID != successor.ID || !reflect.DeepEqual(packet.Summary, &summary) || len(req.Prompt) > 64<<10 ||
+		len(packet.Pending) != 1 || packet.Pending[0].ID != next.ID || strings.Contains(req.Prompt, "FOREIGN-73") {
+		t.Fatal("replacement input lost its persisted summary, budget, conversation scope or pending message")
+	}
+	history := make(map[domain.ID]string)
+	for _, m := range packet.History {
+		history[m.ID] = m.Content
+	}
+	overflow := make(map[domain.ID]contextpack.Source)
+	for _, src := range packet.Overflow {
+		overflow[src.ID] = src
+	}
+	var missing []int64
+	for i, m := range messages {
+		inRange := m.Sequence >= first && m.Sequence <= anchor.Sequence
+		if covered[m.ID] != inRange || (covered[m.ID] && history[m.ID] != "") {
+			t.Errorf("message %d did not match its summary coverage", i+1)
+		}
+		if !covered[m.ID] && history[m.ID] != m.Content && overflow[m.ID] != (contextpack.Source{Scope: scope, ID: m.ID, Sequence: m.Sequence}) {
+			missing = append(missing, m.Sequence)
+		}
+		if i >= len(messages)-8 && history[m.ID] != m.Content {
+			t.Errorf("recent message %d lost its full text", i+1)
+		}
+	}
+	if len(missing) != 0 {
+		t.Errorf("unrepresented message sequences missing from history and overflow: %v, summary anchor: %d", missing, anchor.Sequence)
+	}
+}
+
 func TestAmbiguousCompactionRequiresExplicitRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

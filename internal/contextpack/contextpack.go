@@ -40,18 +40,20 @@ func Summarize(scope domain.Scope, messages []domain.Message) (Summary, error) {
 		}
 		source := Source{Scope: scope, ID: m.ID, Sequence: m.Sequence}
 		summary.CoverageAnchor = source
-		text := strings.TrimSpace(m.Content)
-		if validText(text) {
+		text := "历史消息原文见来源"
+		excerpt := strings.TrimSpace(m.Content)
+		if validText(excerpt) {
 			const maxExcerptBytes = 256
-			if len(text) > maxExcerptBytes {
+			if len(excerpt) > maxExcerptBytes {
 				cut := maxExcerptBytes
-				for !utf8.RuneStart(text[cut]) {
+				for !utf8.RuneStart(excerpt[cut]) {
 					cut--
 				}
-				text = text[:cut] + "…"
+				excerpt = excerpt[:cut] + "…"
 			}
-			summary.Statements = append(summary.Statements, Statement{Kind: "observation", Text: "历史消息摘录：" + text, Sources: []Source{source}})
+			text = "历史消息摘录：" + excerpt
 		}
+		summary.Statements = append(summary.Statements, Statement{Kind: "observation", Text: text, Sources: []Source{source}})
 	}
 	return summary, nil
 }
@@ -111,6 +113,7 @@ func Build(in Input) ([]byte, error) {
 	p := packet{Scope: in.Scope, AfterSequence: in.AfterSequence, History: []domain.Message{},
 		Overflow: []Source{}, Pending: []domain.Message{}}
 	var covered int64
+	var summarized map[Source]bool
 	if in.AfterSequence == 0 {
 		if !validText(in.Responsibility) {
 			return nil, ErrInvalid
@@ -147,11 +150,11 @@ func Build(in Input) ([]byte, error) {
 			}
 		}
 		if in.Summary != nil {
-			if !validSummary(in) {
+			summarized = validatedSummarySources(in)
+			if summarized == nil {
 				return nil, ErrInvalid
 			}
 			p.Summary = in.Summary
-			covered = max(covered, in.Summary.CoverageAnchor.Sequence)
 		}
 	}
 	history := make([]domain.Message, 0, len(in.History))
@@ -171,7 +174,8 @@ func Build(in Input) ([]byte, error) {
 			previous, ids[m.ID], sequences[m.Sequence] = m.Sequence, true, true
 			if i == 1 {
 				p.Pending = append(p.Pending, m)
-			} else if m.Sequence > max(covered, in.AfterSequence) {
+			} else if m.Sequence > max(covered, in.AfterSequence) &&
+				!summarized[Source{Scope: in.Scope, ID: m.ID, Sequence: m.Sequence}] {
 				history = append(history, m)
 			}
 		}
@@ -233,7 +237,7 @@ func effectiveScope(m domain.Message) domain.Scope {
 	return scope
 }
 
-func validSummary(in Input) bool {
+func validatedSummarySources(in Input) map[Source]bool {
 	summary := in.Summary
 	sources := make(map[Source]bool)
 	for _, messages := range [][]domain.Message{in.History, in.Pending, in.SummaryEvidence} {
@@ -244,25 +248,27 @@ func validSummary(in Input) bool {
 		}
 	}
 	if summary.Scope != in.Scope || summary.Version <= 0 || !sources[summary.CoverageAnchor] {
-		return false
+		return nil
 	}
+	summarized := make(map[Source]bool)
 	for _, statement := range summary.Statements {
 		switch statement.Kind {
 		case "observation", "suggestion", "dispute":
 		default:
-			return false
+			return nil
 		}
 		if !validText(statement.Text) || len(statement.Sources) == 0 {
-			return false
+			return nil
 		}
 		var previous int64
 		for _, source := range statement.Sources {
 			if !sources[source] || source.Sequence <= previous || source.Sequence > summary.CoverageAnchor.Sequence ||
 				(source.Sequence == summary.CoverageAnchor.Sequence && source != summary.CoverageAnchor) {
-				return false
+				return nil
 			}
 			previous = source.Sequence
+			summarized[source] = true
 		}
 	}
-	return true
+	return summarized
 }

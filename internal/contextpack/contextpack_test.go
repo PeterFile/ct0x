@@ -91,6 +91,11 @@ func TestSummaryAnchorAndByteBudget(t *testing.T) {
 	anchor := Source{Scope: scope, ID: "m1", Sequence: 1}
 	in := Input{Scope: scope, Responsibility: "执行", MaxBytes: 8192, Summary: &Summary{Scope: scope, Version: 1, CoverageAnchor: anchor},
 		History: []domain.Message{message(1, "covered"), message(2, strings.Repeat("旧", 120)), message(3, strings.Repeat("新", 40))}, Pending: []domain.Message{message(4, "确认")}}
+	anchorOnly, err := Build(in)
+	if err != nil || !bytes.Contains(anchorOnly, []byte(`"content":"covered"`)) {
+		t.Fatalf("anchor-only summary lost history: %s err=%v", anchorOnly, err)
+	}
+	in.Summary.Statements = []Statement{{Kind: "observation", Text: "已记录历史消息", Sources: []Source{anchor}}}
 	full, err := Build(in)
 	if err != nil || bytes.Contains(full, []byte("covered")) {
 		t.Fatalf("full=%s err=%v", full, err)

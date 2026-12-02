@@ -150,6 +150,7 @@ type Reader interface {
 	ArtifactGrants(Scope, PageQuery) (Page[ArtifactReadGrant], error)
 	ArtifactGrantRecord(Scope, ID) (ArtifactReadGrant, error)
 	ArtifactGrant(Scope, ID, ArtifactRef) (ArtifactReadGrant, error)
+	ArtifactGrantState(Scope, ID) (string, error)
 	ArtifactReadReferences(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	Threads(Scope, PageQuery) (Page[Thread], error)
 	TopicCandidates(Scope, PageQuery) (Page[TopicCandidate], error)

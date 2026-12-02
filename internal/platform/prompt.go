@@ -119,6 +119,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
+		grantRevision, err := artifactGrantRevisionPrefix(tx, scope, job.member.ID)
+		if err != nil {
+			return err
+		}
 		for _, ref := range sharedDependencies {
 			if !slices.ContainsFunc(input.ArtifactReads, func(read domain.ArtifactReadReference) bool { return read.ArtifactRef == ref }) {
 				return domain.Forbidden
@@ -180,7 +184,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		plan.revision = hash(string(serialized))
+		plan.revision = grantRevision + hash(string(serialized))
 		if job.session.NativeSessionID != "" && s.providerStatus(job.member.ProviderID).Capabilities.Resume {
 			switch job.session.ContextRevision {
 			case plan.revision:
@@ -312,4 +316,12 @@ func messageOrder(a, b domain.Message) int {
 		return 1
 	}
 	return 0
+}
+
+func artifactGrantRevisionPrefix(r domain.Reader, scope domain.Scope, member domain.ID) (string, error) {
+	state, err := r.ArtifactGrantState(scope, member)
+	if err != nil {
+		return "", err
+	}
+	return "grants:" + hash(state) + ":", nil
 }

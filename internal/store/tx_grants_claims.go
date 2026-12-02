@@ -40,9 +40,11 @@ const artifactGrantSelect = `SELECT g.id,g.project_id,g.channel_id,g.thread_id,g
 	g.source_channel_id,g.artifact_id,g.version_id,g.status,g.created_at,g.revoked_at FROM artifact_read_grants g
 	WHERE g.project_id=? AND g.channel_id=?`
 
-const activeArtifactGrant = ` AND g.status='active' AND g.delivery_id IS NULL AND g.message_id IS NULL
+const artifactGrantRecipient = ` AND g.delivery_id IS NULL AND g.message_id IS NULL
 	AND EXISTS(SELECT 1 FROM channel_members m WHERE m.id=g.recipient_member_id AND m.project_id=g.project_id
 		AND m.channel_id=g.channel_id AND m.status='active' AND (m.thread_id IS NULL OR m.thread_id=g.thread_id))`
+
+const activeArtifactGrant = ` AND g.status='active'` + artifactGrantRecipient
 
 func scanArtifactGrant(row scanner) (g domain.ArtifactReadGrant, err error) {
 	err = row.Scan(&g.ID, &g.ProjectID, &g.ChannelID, &g.ThreadID, &g.RecipientMemberID, &g.SourceProjectID,
@@ -65,6 +67,16 @@ func (r repository) ArtifactGrant(s domain.Scope, id domain.ID, ref domain.Artif
 	return readOne(r, scanArtifactGrant, artifactGrantSelect+
 		` AND g.thread_id=? AND g.id=? AND g.artifact_id=? AND g.version_id=?`+activeArtifactGrant,
 		s.ProjectID, s.ChannelID, s.ThreadID, id, ref.ArtifactID, ref.VersionID)
+}
+
+func (r repository) ArtifactGrantState(s domain.Scope, member domain.ID) (string, error) {
+	return readOne(r, func(row scanner) (state string, err error) {
+		err = row.Scan(&state)
+		return
+	}, `SELECT json_array(json_group_array(g.id ORDER BY g.id) FILTER (WHERE g.status='active'),
+		COUNT(*) FILTER (WHERE g.status='revoked')) FROM artifact_read_grants g
+		WHERE g.project_id=? AND g.channel_id=? AND g.thread_id=? AND g.recipient_member_id=?`+artifactGrantRecipient,
+		s.ProjectID, s.ChannelID, s.ThreadID, member)
 }
 
 func (r repository) ArtifactReadReferences(s domain.Scope, member domain.ID, refs []domain.ArtifactRef) ([]domain.ArtifactReadReference, error) {
