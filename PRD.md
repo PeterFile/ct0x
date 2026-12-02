@@ -2,7 +2,7 @@
 
 首版按“本地优先、单用户、多项目/多群”设计，后端保持一个 Go 本地进程与 SQLite，沿用本地原生 CLI Agent 及其认证边界。工作可以是调研、写作、分析、设计或 Coding，不限于软件开发；Agent 的 provider 和模型可配置，不绑定产品开发时使用的模型。
 
-本文描述已采纳的产品目标与验收要求。[目标架构契约](docs/architecture.md)与[编排契约](docs/orchestration.md)确立了收敛后的 39 表 `Workspace → Project → Channel` 目标域模型，决策依据见[架构收敛 ADR](docs/adr/0001-architecture-convergence.md)，分阶段推进安排见[施工路线](docs/plans/architecture-convergence-roadmap.md)。截至基线 `origin/master`，主干当前运行代码仍为待替换的旧 `Group/Conversation` 实现，直至架构收敛合入 `master`。
+本文描述已采纳的产品目标与验收要求。[系统不变量账本](docs/invariants.md)锁定不可违反约束，[目标架构契约](docs/architecture.md)确立全新 `target_v1` 下的 `Workspace → Project → Channel` 目标域模型，被取代的冻结决策摘要见[架构收敛 ADR](docs/adr/0001-architecture-convergence.md)，分波次落地安排见[快速开发波次计划](docs/plans/waves.md)。新架构直接以全新 `target_v1` SQLite 库启动，遇旧库以中文报错拒绝，不维持旧 `Group/Conversation` 双轨运行。
 
 **1. 以 Project 作为长期工作边界，分清群聊、任务与会话。**
 
@@ -11,7 +11,7 @@
 | `Workspace` 工作空间 | 组织多个 Project；不是文件夹，也不自动授予跨项目权限 |
 | `Project` 项目 | 长期工作、成员、权限、资料与 Task 的边界；可以没有外部目录 |
 | `Channel` 群 | Project 下的交流入口，一个项目可有多个群；可见范围受授权约束 |
-| `Group` 旧群对象 | 历史兼容术语；经一次性原子迁移无损并入目标 `Channel` 与所属 `Project`，不长期维持双轨影子类表 |
+| `Group` 旧群对象 | 已废弃历史术语；由 `Project / Channel` 取代，新架构以全新 `target_v1` 启动，遇旧库以中文报错拒绝，不维持双轨影子类表 |
 | `Thread` 话题 | 群内按议题关联的消息与证据，与 Task 多对多。后台据此路由并隔离上下文，用户可按需追溯原话 |
 | `AgentProfile` 模板 | 可复用的职责、Skill、工具、权限需求及运行偏好；模板本身不授予权限 |
 | `AgentInstance` 成员 | 项目中的具体 Agent 身份；固定和临时成员使用相同的角色结构，生命周期和可见范围可不同 |
@@ -35,9 +35,9 @@ local-user 指本机的人类操作者，是授权与最终 Review 的主体；�
 - **协作关系与工作目录分开。** 成员在哪个目录执行，不决定它属于哪个项目、能看哪个群，或在回答谁。
 - Task 可关联多个 Turn 和明确绑定的工作上下文，但不能预设 Task、Session、provider 原生会话一一对应。平台持久状态独立保存，Session 替换或压缩不改变任务授权和接纳状态。
 
-旧 `Group` 不能默认等同于新 `Project`，也不能仅靠改名视为完成 `Channel` 迁移。架构收敛通过离线或启动期临时文件单事务原子迁移，将历史 `Group` 与 `Conversation` 事实无损迁入目标 `Project`、`Channel`、`Thread`、`Session` 与 `Turn`，完整保留原标识符、成员身份、消息与话题、投递与唤醒、任务版本、`Mandate`、授权范围、成果引用、幂等记录及 `unknown` 执行证据，保证零静默丢行且不丢失或悄悄扩大原可见性与隔离范围。
+旧 `Group` 不等同于新 `Project` 或 `Channel`。项目尚未对外发布，新架构直接以全新 `target_v1` SQLite 数据库启动；启动遇到非 `target_v1` 旧库时必须以中文报错拒绝并保持原文件零覆盖，不再维护旧 `Group/Conversation` 自动升级链路，也不放松原有可见性与隔离范围。
 
-在架构收敛合入主干前，当前 `origin/master` 运行代码仍执行既有 `Group/Conversation` 接口与服务端校验，不声称现网已切换；收敛上线后直接切至统一的 `Project/Channel` 接口与提交围栏，不维持双轨并行表结构。
+收敛实施直接切至统一的 `Project/Channel` 接口、单遍服务端校验与提交围栏，不维持双轨并行表结构或旧群组兼容路由。
 
 目标职责仍放在同一个本地 Go 进程内，Engine 复用现有 Store、队列与调度，不引入微服务或第二套执行系统：
 
@@ -341,13 +341,13 @@ OpenBot 的原生读取、插件和指令目录分工作为这三种方式的参
 
 平台工具保留统一内部实现，外部通过 MCP、原生工具注册或平台 CLI 暴露。Codex 动态工具接口作为实验性、可选适配路径，实施时按所选版本复核，不作为所有 Agent 的必备能力。[动态工具参考](https://learn.chatgpt.com/docs/app-server#dynamic-tool-calls-experimental)
 
-**8. 经原子迁移收敛至目标模型，以真实协作闭环为准绳。**
+**8. 以全新 `target_v1` 模型起步，以真实协作闭环为准绳。**
 
-历史数据经临时文件单事务原子迁移并校验完整性、外键与全表去向后直接进入目标 `Project / Channel / Thread / Task` 模型，不保留长期双轨影子表。产品以单一默认启动档案提供统一平台工具与单壳 IM 界面，端到端覆盖自然聊天开工、限域目录读写与版本化 Artifact 交付、依赖钉选与人类批准改绑、多工作并行、跨项目决定回送、临时成员退出交接及 `unknown` 崩溃分级对账。
+新架构直接以全新 `target_v1` SQLite 数据库启动，遇旧库以中文报错拒绝且不静默覆盖，不保留长期双轨影子表。产品以单一默认启动档案提供统一平台工具与原创极简单壳 IM 界面，端到端覆盖自然聊天开工、限域目录读写与版本化 Artifact 交付、依赖钉选与人类批准改绑、多工作并行、跨项目决定回送、临时成员退出交接及 `unknown` 崩溃分级对账。
 
 | 阶段目标 | 验收重点 |
 |---|---|
-| 历史无损迁移与目标模型基线 | 旧 `Group/Conversation` 历史全量无损迁入 `Project/Channel/Thread/Session`，原消息、投递、任务版本、授权和 `unknown` 证据完整保留，原可见性与隔离范围不丢失、不扩大 |
+| 全新目标模型基线 | 直接以全新 `target_v1` 库启动并完整校验 `Project/Channel/Thread/Session` 隔离与约束；遇旧库中文报错拒绝，原可见性与隔离范围不丢失、不扩大 |
 | 接入验证 | 两个真实本地 CLI，零付费发现、账户状态、统一协议会话、事件与服务端绑定成员工具 |
 | 项目讨论 | 打开已有文件夹或无目录讨论，多群、Thread、`@Agent`、固定/临时成员及受控多人讨论 |
 | 授权与可靠执行 | Engine/Policy/Mandate、三档项目模板与影子预览、预授权拆分、任务内子 Agent、任务间依赖、持久投递、两级崩溃对账与恢复 |
@@ -355,7 +355,7 @@ OpenBot 的原生读取、插件和指令目录分工作为这三种方式的参
 | 资料、Skill 与长会话 | 项目成果引用、技能渐进加载及固定版本、摘要、历史检索、适配器压缩 |
 | 后续能力 | 更多 provider、通用 ACP、服务器节点及显式版本交接 |
 
-发布门槛包括历史无损升级、零并发锁冲突、消息/投递原子持久化、幂等重试、重启恢复、跨项目及跨频道隔离、会话/资源并发、`unknown` 与取消保护，以及授权变更和修复复验链。真实浏览器与真实 CLI 协作、实际成果和验证证据不能由 mock、CLI exit 0 或文字总结替代；改变已验证性能行为前保留基准证据，维持技能加载回归约束。
+发布门槛包括全新 `target_v1` 启动与旧库中文拒斥、零并发锁冲突、消息/投递原子持久化、幂等重试、重启恢复、跨项目及跨频道隔离、会话/资源并发、`unknown` 与取消保护，以及授权变更和修复复验链。真实浏览器与真实 CLI 协作、实际成果和验证证据不能由 mock、CLI exit 0 或文字总结替代；改变已验证性能行为前保留基准证据，维持技能加载回归约束。
 
 **新群后台调度的待验收情景。**
 
@@ -402,8 +402,7 @@ OpenBot 的原生读取、插件和指令目录分工作为这三种方式的参
 
 参考来源与署名继续保留，并区分参考职责和产品扩展：
 
-- [DeepSeek 的 dsh-superagent-prototype（Superagent）](https://github.com/deepseek-ai/dsh-superagent-prototype/tree/6337fc823ce20251c8de8085948165c81aaa701e)是 Engine、Policy、Ticket、Mandate、Worker 与 followup 的编排参考。[编排文档](docs/orchestration.md)保留固定源码引用及差异；原型依赖 DeepSeek Harness 的运行服务，不等于独立实现了本产品运行时。适配代码须保留 MIT 许可与署名，不能照搬其不符合本产品 unknown/取消回执规则的行为。多项工作自主推进及何时需要人介入，参见 [DeepSeek Harness 团队的设计文章](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg)及[公开原型的设计原则](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/6337fc823ce20251c8de8085948165c81aaa701e/docs/000-philosophy.md)。
-- [nightly-labs/OpenBot](docs/openbot-shell.md)是 IM 外壳及相关频道/上下文设计参考；外壳源码来源、署名、NOTICE 和 PolyForm Noncommercial 1.0.0 许可按该文档保留，不声称商业复用已获许可。
+- [DeepSeek 的 dsh-superagent-prototype（Superagent）](https://github.com/deepseek-ai/dsh-superagent-prototype/tree/6337fc823ce20251c8de8085948165c81aaa701e)是 Engine、Policy、Ticket、Mandate、Worker 与 followup 的编排参考。[目标架构](docs/architecture.md)保留固定源码引用及差异；原型依赖 DeepSeek Harness 的运行服务，不等于独立实现了本产品运行时。适配代码须保留 MIT 许可与署名，不能照搬其不符合本产品 unknown/取消回执规则的行为。多项工作自主推进及何时需要人介入，参见 [DeepSeek Harness 团队的设计文章](https://mp.weixin.qq.com/s/zoS7GlReWPhfCjENGxXCdg)及[公开原型的设计原则](https://github.com/deepseek-ai/dsh-superagent-prototype/blob/6337fc823ce20251c8de8085948165c81aaa701e/docs/000-philosophy.md)。
 - [Paseo](https://github.com/getpaseo/paseo)的运行接口、Orca 的任务尝试与持久投递、SkyTurn 的执行证据经验继续作为局部参考；具体契约按使用版本验证。
 - [用户群聊产品讨论示例](https://chatgpt.com/s/cx_6afbaf8778348191bc8c7e54f8c8b74a)说明正常群聊→识别决定/任务/变更→同一 Engine→结果回群的目标，仅作产品讨论来源，不作技术实现证据。
 
