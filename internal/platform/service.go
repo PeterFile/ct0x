@@ -36,6 +36,7 @@ type Service struct {
 	probeMu    sync.Mutex
 	providers  []domain.ProviderStatus
 	lifecycle  sync.Mutex
+	runtime    context.Context
 	cancel     context.CancelFunc
 	closed     bool
 	wg         sync.WaitGroup

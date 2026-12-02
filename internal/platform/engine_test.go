@@ -685,9 +685,13 @@ func TestCompactionResumesBoundNativeSessionAfterEvidence(t *testing.T) {
 		t.Fatalf("sessions %+v %v", sessions, err)
 	}
 	compacted, err := f.s.CompactSession(f.ctx, first.Message.Scope, sessions.Items[0].ID, key("compact"))
-	if err != nil || compacted.CompactionState != domain.CompactionCompleted {
+	if err != nil || compacted.CompactionState != domain.CompactionRequested {
 		t.Fatalf("compaction %+v %v", compacted, err)
 	}
+	waitFor(t, func() bool {
+		current, err := f.s.Sessions(f.ctx, first.Message.Scope, domain.PageQuery{})
+		return err == nil && len(current.Items) == 1 && current.Items[0].CompactionState == domain.CompactionCompleted
+	})
 	f.message(t, domain.MessageInput{Content: "压缩后", RecipientMemberIDs: []domain.ID{one.ID}}, key("compact after"))
 	r := nextRun(t, f.p)
 	if r.NativeSessionID != "native" || !strings.Contains(r.Prompt, `"responsibility"`) || !strings.Contains(r.Prompt, "压缩后") {

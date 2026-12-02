@@ -56,6 +56,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return err
 	}
 	ctx, s.cancel = context.WithCancel(ctx)
+	s.runtime = ctx
 	if err := s.scanSkills(ctx, domain.Scope{}); err != nil {
 		slog.Warn("技能目录读取失败", "error", err)
 	}
