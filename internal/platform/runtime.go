@@ -237,7 +237,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 			switch {
 			case verifying:
-				if !s.supportsVerifierTools(s.providerStatus(member.ProviderID)) {
+				if !s.supportsMCPTools(s.providerStatus(member.ProviderID)) {
 					return suppressWake(tx, w)
 				}
 				if _, err := verificationForWake(tx, w, task, p, member); err != nil {
@@ -247,7 +247,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return err
 				}
 			case task.Assignment.MemberID != member.ID:
-				if _, err := delegatedWake(tx, w, task, p); err != nil {
+				if _, err := delegatedWake(tx, w, task, p); err != nil || !s.supportsMCPTools(s.providerStatus(member.ProviderID)) {
 					return suppressWake(tx, w)
 				}
 			default:

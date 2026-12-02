@@ -13,10 +13,10 @@ const member = (id: string, name: string): Member => ({
 });
 const members = [member("owner", "陈负责人"), member("worker", "周协作者"), member("coordinator", "吴协调员")];
 const providers = [
-  { id: "native", mcp_tool_route: true, capabilities: { mcp: false } },
-  { id: "acp", mcp_tool_route: true, capabilities: { mcp: false } },
-  { id: "non-interactive", mcp_tool_route: false, capabilities: { mcp: false } },
-  { id: "acp-without-route", mcp_tool_route: false, capabilities: { mcp: true } },
+  { id: "native", verifier_tools: true, capabilities: { mcp: false } },
+  { id: "acp", verifier_tools: true, capabilities: { mcp: false } },
+  { id: "non-interactive", verifier_tools: false, capabilities: { mcp: false } },
+  { id: "acp-without-route", verifier_tools: false, capabilities: { mcp: true } },
 ];
 const artifact = { artifact_id: "report", version_id: "pinned-v1" };
 const task = {

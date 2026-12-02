@@ -325,7 +325,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			if in.TaskID != a.task.ID {
 				return domain.WorkDelegation{}, domain.Forbidden
 			}
-			return delegateWork(tx, events, a, a.member.ID, in.DelegationInput)
+			return s.delegateWork(tx, events, a, a.member.ID, in.DelegationInput)
 		})
 	case domain.ToolHandbackWork:
 		in, ok := call.Input.(domain.ToolHandbackInput)

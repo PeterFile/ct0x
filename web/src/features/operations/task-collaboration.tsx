@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, ProviderStatus, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
   artifactRef, ArtifactFields, Data, Facts, Field, Form, id, memberOptions, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
@@ -29,6 +29,8 @@ export function TaskCollaboration({ context, write, path, task }: {
   const currentSubmission = task.status === "submitted" ? task.current_submission_id : undefined;
   const candidates = useCatalog<Member>(loaded && currentSubmission ?
     path + "/verification-candidates?submission_id=" + id(currentSubmission) : "", context.revision, context.request);
+  const providers = useRead<Pick<ProviderStatus, "id" | "verifier_tools">[]>(context,
+    loaded && task.status === "open" ? "/api/v1/providers" : undefined);
   const attemptPath = loaded && task.active_attempt_id && task.mandate && task.assignment?.mandate_id === task.mandate.id &&
     (task.status === "open" || task.status === "submitted") ? path + "/attempts" : "";
   const attempts = useCatalog<Attempt>(attemptPath, context.revision, context.request);
@@ -42,7 +44,12 @@ export function TaskCollaboration({ context, write, path, task }: {
   const scopeLoading = !!attemptPath && (!attempts.data || (!!turnID && !ownerTurn.data));
   const canHandBack = !!executionThread && ownerTurn.data?.member_id === owner && !scopeError;
   const canDelegate = task.status === "open" && canHandBack;
+  const providersWithMCP = new Set<string>();
+  for (const provider of providers.data ?? []) {
+    if (provider.verifier_tools) providersWithMCP.add(provider.id);
+  }
   const delegateOptions = canDelegate ? memberOptions(context.members.filter(member => member.id !== owner &&
+    member.provider_id && providersWithMCP.has(member.provider_id) &&
     (!member.task_id || member.task_id === task.id) && (!member.thread_id || member.thread_id === executionThread) &&
     (!member.tools?.length || member.tools.includes("handback_work")))) : [];
   const checks = verifications.data?.items.filter(item => item.request_id) ?? [];
@@ -72,6 +79,7 @@ export function TaskCollaboration({ context, write, path, task }: {
           </article>) : <p>没有委派记录。</p>}
           {delegations.controls}
         </Data>
+        {canDelegate && providers.error && <p role="alert">{providers.error}</p>}
         {delegateOptions.length > 0 && <Form onSubmit={data => {
           const body: DelegationInput = { delegate_member_id: value(data, "member"), question: value(data, "question"), artifacts: reportedArtifacts(data) };
           return write.send(path + "/delegations", "POST", body, "委派已登记。");

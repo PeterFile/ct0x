@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -190,6 +191,50 @@ func TestGenericRegistryReplacementEarnsItsOwnEvidence(t *testing.T) {
 	}
 }
 
+func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	d := genericEvidenceDescriptor(t, root, "delegation-report", provider.TransportACP)
+	d.NoAccount = true
+	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	f, owner := genericEvidenceMember(t, s, d.ID)
+	if _, err := s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true, DiscussionBudget: 4}, key("allow task collaboration")); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{Content: "目标：求出结果", Routing: domain.RoutePublic}, key("goal"))
+	work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("start"))
+	if work.Task == nil {
+		t.Fatal("chat did not admit the fixture task")
+	}
+	waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
+	delegate, err := s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "协作者", ProviderID: d.ID,
+		Tools: []domain.ToolName{domain.ToolHandbackWork}}, key("delegate member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := readProviderStatus(t, s); !status.MCPToolRoute || status.Capabilities.MCP {
+		t.Fatalf("before delegation: MCP route=%t, observed MCP=%t", status.MCPToolRoute, status.Capabilities.MCP)
+	}
+	h := sliceRoutes(t, f)
+	path := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
+	var created domain.WorkDelegation
+	sliceRequest(t, h, "POST", path+"/delegations", domain.DelegationInput{DelegateMemberID: delegate.ID, Question: "复核离线样本"},
+		"delegate", http.StatusCreated, &created)
+	delegateRun := waitProviderRun(t, f, delegate.ID, domain.RunSucceeded)
+	var reports domain.Page[domain.WorkReport]
+	sliceRequest(t, h, "GET", path+"/reports", nil, "", http.StatusOK, &reports)
+	if len(reports.Items) != 1 || reports.Items[0].DelegationID != created.ID || reports.Items[0].AuthorID != delegate.ID ||
+		reports.Items[0].AuthorTurnID != delegateRun.ID || reports.Items[0].Report != "离线夹具已核对样本" {
+		t.Fatalf("ACP delegate did not return a structured report for the current turn: %+v", reports.Items)
+	}
+	var delegations domain.Page[domain.WorkDelegation]
+	sliceRequest(t, h, "GET", path+"/delegations", nil, "", http.StatusOK, &delegations)
+	if len(delegations.Items) != 1 || delegations.Items[0].ID != created.ID || delegations.Items[0].Status != "reported" {
+		t.Fatalf("delegation did not complete with the report: %+v", delegations.Items)
+	}
+}
+
 func TestGenericRegistryVerifierMCPDoesNotEstablishMemberCapability(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
@@ -217,11 +262,11 @@ func TestGenericRegistryVerifierMCPDoesNotEstablishMemberCapability(t *testing.T
 	h := sliceRoutes(t, f)
 	path := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
 	var statuses []struct {
-		domain.ProviderStatus
-		VerifierTools bool `json:"verifier_tools"`
+		MCPToolRoute bool                       `json:"verifier_tools"`
+		Capabilities domain.AdapterCapabilities `json:"capabilities"`
 	}
 	sliceRequest(t, h, "GET", "/api/v1/providers", nil, "", 200, &statuses)
-	if len(statuses) != 1 || !statuses[0].VerifierTools || statuses[0].Capabilities.MCP {
+	if len(statuses) != 1 || !statuses[0].MCPToolRoute || statuses[0].Capabilities.MCP {
 		t.Errorf("dedicated verifier route before any member MCP success = %+v", statuses)
 	}
 	var pending domain.Verification
@@ -513,7 +558,7 @@ func TestGenericEvidenceFixtureProcess(t *testing.T) {
 		case "session/prompt":
 			server := setup.MCPServers[0]
 			call := server.Name == domain.VerifierMCPName || (mode != "opt-in-only" && mode != "verifier-only")
-			if call && !callGenericFixtureMCP(mode, server.URL, server.Headers[0].Value) {
+			if call && !callGenericFixtureMCP(mode, server.URL, server.Headers[0].Value, request.Params) {
 				os.Exit(1)
 			}
 			text := "离线夹具答复"
@@ -536,13 +581,25 @@ func TestGenericEvidenceFixtureProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func callGenericFixtureMCP(mode, endpoint, auth string) bool {
+func callGenericFixtureMCP(mode, endpoint, auth string, params json.RawMessage) bool {
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_members"}}`
 	switch mode {
 	case "denied-tool-call":
 		body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_skill_draft","arguments":{"idempotency_key":"fixture-key","name":"fixture","content":"夹具"}}}`
 	case "verifier-only":
 		body = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"record_verification","arguments":{"idempotency_key":"fixture-result","outcome":"passed","evidence":"离线夹具已核对验收条件"}}}`
+	case "delegation-report":
+		var prompt struct{ Prompt []struct{ Text string } }
+		if json.Unmarshal(params, &prompt) != nil || len(prompt.Prompt) == 0 {
+			return false
+		}
+		_, snapshot, _ := strings.Cut(prompt.Prompt[len(prompt.Prompt)-1].Text, "\n")
+		var work domain.ToolHandbackInput
+		if json.Unmarshal([]byte(snapshot), &work) != nil || work.DelegationID == "" {
+			return true
+		}
+		body = fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"handback_work","arguments":{"idempotency_key":"fixture-report","task_id":%q,"delegation_id":%q,"report":"离线夹具已核对样本"}}}`,
+			work.TaskID, work.DelegationID)
 	}
 	r, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(body))
 	if err != nil {

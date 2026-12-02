@@ -30,10 +30,14 @@ func (s *Service) Providers(ctx context.Context) ([]domain.ProviderStatus, error
 			if err != nil {
 				return nil, err
 			}
-			statuses[i].VerifierTools = s.supportsVerifierTools(status)
+			statuses[i].MCPToolRoute = s.supportsMCPTools(status)
 		}
 		return statuses, nil
 	})
+}
+
+func (s *Service) supportsMCPTools(status domain.ProviderStatus) bool {
+	return status.Install == domain.InstallPresent && status.MCPToolRoute && s.verifierMCPURL() != ""
 }
 
 func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus, error) {

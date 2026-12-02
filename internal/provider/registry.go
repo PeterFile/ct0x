@@ -38,6 +38,10 @@ type AdapterDescriptor struct {
 	Timeout      time.Duration
 }
 
+func (d AdapterDescriptor) hasMCPToolRoute() bool {
+	return d.Transport == TransportACP && d.Capabilities.MCP
+}
+
 type registeredAdapter struct {
 	AdapterDescriptor
 	file               executableFile
@@ -68,7 +72,7 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 	if s.Install != domain.InstallPresent {
 		return s
 	}
-	s.VerifierTools = d.Transport == TransportACP && d.Capabilities.MCP
+	s.MCPToolRoute = d.hasMCPToolRoute()
 	s.Version, s.ExecutableIdentity = sel.Version, sel.ExecutableIdentity
 	if s.Version != "" {
 		s.Evidence = "控制器登记的离线版本"
@@ -133,7 +137,7 @@ func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry
 		if d.Transport != TransportACP && d.Transport != TransportNonInteractive {
 			return nil, domain.Invalid
 		}
-		allowed := domain.AdapterCapabilities{MCP: d.Transport == TransportACP && d.Capabilities.MCP}
+		allowed := domain.AdapterCapabilities{MCP: d.hasMCPToolRoute()}
 		if d.Capabilities != allowed {
 			return nil, domain.Invalid
 		}
@@ -284,7 +288,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return receipt, domain.Invalid
 	}
 	var mcp *acpMCPServer
-	if d.Capabilities.MCP && (req.MCPURL != "" || req.MCPToken != "") {
+	if d.hasMCPToolRoute() && (req.MCPURL != "" || req.MCPToken != "") {
 		var err error
 		mcp, err = acpLoopbackMCP(req)
 		if err != nil {

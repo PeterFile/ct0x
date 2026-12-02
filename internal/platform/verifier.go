@@ -20,10 +20,6 @@ func (s *Service) verifierMCPURL() string {
 	return base + domain.VerifierMCPPath
 }
 
-func (s *Service) supportsVerifierTools(status domain.ProviderStatus) bool {
-	return status.Install == domain.InstallPresent && status.VerifierTools && s.verifierMCPURL() != ""
-}
-
 type verificationWork struct {
 	request    domain.Verification
 	submission domain.Submission
@@ -145,7 +141,7 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 		page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
 			return !verifierEligibleForSubmission(target.task, target.submission, member) ||
 				verifierAuthoredArtifact(member.ID, versions) ||
-				!s.supportsVerifierTools(s.providerStatus(member.ProviderID))
+				!s.supportsMCPTools(s.providerStatus(member.ProviderID))
 		})
 		return page, nil
 	})
@@ -166,7 +162,7 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil {
 			return out, err
 		}
-		if !s.supportsVerifierTools(s.providerStatus(member.ProviderID)) {
+		if !s.supportsMCPTools(s.providerStatus(member.ProviderID)) {
 			return out, domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器未启用独立验证工具"}
 		}
 		if _, err := checkVerifierEligibility(tx, submittedScope, task, sub, member); err != nil {

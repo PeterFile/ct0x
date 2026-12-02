@@ -38,7 +38,7 @@ func (s *Service) DelegateWork(ctx context.Context, scope domain.Scope, id domai
 		if err != nil {
 			return domain.WorkDelegation{}, err
 		}
-		return delegateWork(tx, events, a, domain.LocalUser, in)
+		return s.delegateWork(tx, events, a, domain.LocalUser, in)
 	})
 }
 
@@ -91,7 +91,7 @@ func preparationAllowed(p domain.Policy) bool {
 	return p.Enabled && p.AllowPreparation && p.DiscussionBudget > 0
 }
 
-func delegateWork(tx domain.Transaction, events *[]domain.Event, a access, author domain.ID, in domain.DelegationInput) (domain.WorkDelegation, error) {
+func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a access, author domain.ID, in domain.DelegationInput) (domain.WorkDelegation, error) {
 	var out domain.WorkDelegation
 	if a.attempt.ID == "" || a.task.Status != domain.TaskOpen || in.DelegateMemberID == a.member.ID {
 		return out, domain.Forbidden
@@ -109,6 +109,9 @@ func delegateWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 	if target.Status != domain.MemberActive || (target.TaskID != "" && target.TaskID != a.task.ID) ||
 		(len(target.Tools) > 0 && !slices.Contains(target.Tools, domain.ToolHandbackWork)) {
 		return out, domain.Forbidden
+	}
+	if !s.supportsMCPTools(s.providerStatus(target.ProviderID)) {
+		return out, domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器没有可用的报告回交工具通道"}
 	}
 	if err := collaborationArtifacts(tx, a, in.Artifacts); err != nil {
 		return out, err

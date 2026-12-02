@@ -208,7 +208,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 			s.Evidence = "Pi 未返回原生会话状态"
 			return s
 		}
-		s.Install, s.VerifierTools = domain.InstallPresent, true
+		s.Install, s.MCPToolRoute = domain.InstallPresent, true
 		s.PiResolvedModel = state.model()
 		s.Evidence = "Pi 本地 RPC 已握手，模型服务未探测"
 		var history struct{ Entries []json.RawMessage }
@@ -242,7 +242,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		s.Evidence = "Codex 未返回有效握手"
 		return s
 	}
-	s.Install, s.VerifierTools = domain.InstallPresent, true
+	s.Install, s.MCPToolRoute = domain.InstallPresent, true
 	s.Evidence = "Codex 本地 App Server 已握手，模型服务未探测"
 	data, err := c.call("account/read", map[string]bool{"refreshToken": false}, nil)
 	var acct struct {

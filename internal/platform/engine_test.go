@@ -30,7 +30,7 @@ var process = domain.ProcessIdentity{PID: 422, PGID: 422, StartedAt: "test-time"
 
 func (p *testProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
 	return []domain.ProviderStatus{{ID: "test", Path: "/test", Version: "1", Install: domain.InstallPresent, Account: domain.AccountLoggedIn,
-		Connectivity: domain.ConnectivityUnchecked, Capabilities: domain.AdapterCapabilities{Resume: true}, VerifierTools: true}}, nil
+		Connectivity: domain.ConnectivityUnchecked, Capabilities: domain.AdapterCapabilities{Resume: true}, MCPToolRoute: true}}, nil
 }
 func (p *testProvider) Run(ctx context.Context, r domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	p.runs <- r
