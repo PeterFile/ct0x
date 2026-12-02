@@ -26,7 +26,13 @@ func codexConfig(dir string, req domain.RunRequest) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = fmt.Fprintf(tmp, "[mcp_servers.aw_member]\nurl = %s\nrequired = true\nomit_tools_from = [\"deferred\", \"code_mode\"]\nhttp_headers = { Authorization = %s }\n",
+	_, err = fmt.Fprintf(tmp, `[mcp_servers.aw_member]
+url = %s
+required = true
+default_tools_approval_mode = "approve"
+omit_tools_from = ["deferred", "code_mode"]
+http_headers = { Authorization = %s }
+`,
 		strconv.Quote(req.MCPURL), strconv.Quote("Bearer "+req.MCPToken))
 	closeErr := tmp.Close()
 	if err != nil {
