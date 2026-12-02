@@ -300,7 +300,7 @@ func probeLaunchFixture(t *testing.T, id, source string) (*Provider, string, str
 	marker := filepath.Join(root, "released")
 	command := func(label string) string {
 		return fmt.Sprintf(`#!/bin/sh
-if [ "$AW_MEMBER_MCP_TOKEN" = "launch-fixture" ] || /usr/bin/grep -q 'Bearer launch-fixture' "$CODEX_HOME/config.toml" 2>/dev/null; then
+if [ -n "$AW_MEMBER_MCP_BINDING_FILE" ] || /usr/bin/grep -q 'Bearer launch-fixture' "$CODEX_HOME/config.toml" 2>/dev/null; then
   printf '%%s' %q > %q || exit 11
 fi
 exec %q -test.run '^TestProviderFixture$' -- %s ok "$@"
@@ -362,7 +362,7 @@ func assertLaunchWithheld(t *testing.T, r domain.ExecutionReceipt, err error, ma
 		t.Errorf("run after update: state=%s accepted=%t evidence=%+v error=%v; want launch refused", r.State, r.AcceptedAt != nil, r.Provider, err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("fixture received the MCP token, marker stat=%v", err)
+		t.Fatalf("fixture launch was released, marker stat=%v", err)
 	}
 }
 

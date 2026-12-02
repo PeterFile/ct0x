@@ -86,20 +86,12 @@ func TestProviderFixture(t *testing.T) {
 		fmt.Println("{}")
 		os.Exit(0)
 	}
-	if mode == "verifier" && os.Args[separator+1] == "pi" {
-		if os.Getenv("AW_MEMBER_MCP_URL") != "http://127.0.0.1:7310"+domain.VerifierMCPPath ||
-			os.Getenv("AW_MEMBER_MCP_TOKEN") != "verifier-token" {
-			os.Exit(26)
-		}
-	}
 	resuming := false
 	turns := 0
-	var endpoint, authorization string
+	endpoint := os.Getenv("AW_MEMBER_MCP_URL")
+	var authorization string
 	piWarm := strings.HasPrefix(mode, "pi-warm")
 	binding := os.Getenv("AW_MEMBER_MCP_BINDING_FILE")
-	if piWarm {
-		endpoint = os.Getenv("AW_MEMBER_MCP_URL")
-	}
 	piBind := func() []byte {
 		value, err := os.ReadFile(binding)
 		if err != nil || len(value) == 0 || os.Getenv("AW_MEMBER_MCP_TOKEN") != "" || os.WriteFile(binding, []byte("untrusted"), 0600) == nil {
@@ -245,16 +237,20 @@ func TestProviderFixture(t *testing.T) {
 		case "get_commands":
 			piResult(map[string]any{"commands": []any{map[string]string{"name": piRebindCommand, "source": "extension"}}})
 		case "prompt":
-			if piWarm && msg["message"] == "/"+piRebindCommand {
+			if msg["message"] == "/"+piRebindCommand {
 				token := piBind()
-				if !fixtureMCP(endpoint, authorization, "tools/list") {
+				if mode == "verifier" && (endpoint != "http://127.0.0.1:7310"+domain.VerifierMCPPath || string(token) != "verifier-token") {
+					os.Exit(26)
+				}
+				warmRebind := piWarm && turns > 0
+				if warmRebind && !fixtureMCP(endpoint, authorization, "tools/list") {
 					os.Exit(23)
 				}
-				if mode == "pi-warm-control-started" {
+				if warmRebind && mode == "pi-warm-control-started" {
 					piResult(map[string]string{"disposition": "started"})
 					continue
 				}
-				if mode != "pi-warm-no-ready" {
+				if !warmRebind || mode != "pi-warm-no-ready" {
 					digest := fmt.Sprintf("%x", sha256.Sum256(token))
 					if os.WriteFile(filepath.Join(os.Getenv("TMPDIR"), piBindingAck), []byte(digest), 0600) != nil {
 						os.Exit(24)
@@ -269,9 +265,6 @@ func TestProviderFixture(t *testing.T) {
 			piResult(map[string]string{"disposition": "started"})
 			if piWarm {
 				turns++
-				if turns == 1 {
-					piBind()
-				}
 				if !fixtureMCP(endpoint, authorization, "tools/call") {
 					os.Exit(25)
 				}
@@ -288,7 +281,7 @@ func TestProviderFixture(t *testing.T) {
 				}
 			}
 			emit(map[string]any{"type": "message_end", "message": map[string]any{
-				"role": "assistant", "stopReason": "stop",
+				"role": "assistant", "stopReason": "stop", "provider": "openai-codex", "model": "fixture",
 				"content": []any{map[string]string{"type": "text", "text": "答复"}},
 				"usage":   map[string]int{"input": 25, "cacheRead": 75, "cacheWrite": 0, "output": 6},
 			}})

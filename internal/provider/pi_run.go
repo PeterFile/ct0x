@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -33,12 +34,8 @@ type piRun struct {
 
 func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	var model domain.PiModel
-	if binding != nil {
-		model = binding.piModel
-		if req.Model != "" && req.Model != model.Model && req.Model != model.Provider+"/"+model.Model {
-			model.Model = ""
-		}
+	if strings.HasPrefix(strings.TrimSpace(req.Model), "-") {
+		return r, domain.Invalid
 	}
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
@@ -83,7 +80,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 		if keep && os.Remove(run.bindingPath()) == nil {
 			run.native = r.NativeSessionID
 			p.keepPi(id, run)
-		} else if _, clean := p.closePi(id, run); !clean {
+		} else if absent, clean := p.closePi(id, run); !clean && (!absent || r.State != domain.RunNotStarted) {
 			r.State = domain.RunUnknown
 			r.Reason = "提供方进程组退出未获证实，需对账"
 		}
@@ -108,65 +105,114 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 		if cancelled || ctx.Err() != nil {
 			return r, domain.Unavailable
 		}
-
 		run.wire.ctx = ctx
+	}
+	var state piState
+	for {
+		if !warm {
+			uncertain, startErr := p.startPi(ctx, run, req, event)
+			if startErr != nil {
+				if uncertain {
+					r.State = domain.RunUnknown
+				}
+				return r, startErr
+			}
+			r.Process = run.identity
+		}
+		state, err = run.verifiedState(ctx, req)
+		if err != nil {
+			var problem domain.Problem
+			if errors.As(err, &problem) {
+				r.Reason = problem.Message
+			}
+			return r, err
+		}
+		if req.MCPToken == "" {
+			break
+		}
 		uncertain, rebindErr := run.rebind(req.MCPToken)
+		if rebindErr == nil {
+			break
+		}
 		if uncertain {
 			r.State = domain.RunUnknown
 			return r, rebindErr
 		}
-		if rebindErr == executableChanged {
+		if !warm || rebindErr == executableChanged {
 			return r, rebindErr
 		}
-		if rebindErr != nil {
-			p.runMu.Lock()
-			if run.cancelled || p.closed || ctx.Err() != nil {
-				p.runMu.Unlock()
-				return r, rebindErr
-			}
-			if absent, _ := p.closePi(id, run); !absent {
-				p.runMu.Unlock()
-				r.State = domain.RunUnknown
-				return r, rebindErr
-			}
-			run = &piRun{scope: scope, claim: claim}
-			p.piRuns[id] = run
+		p.runMu.Lock()
+		if run.cancelled || p.closed || ctx.Err() != nil {
 			p.runMu.Unlock()
-			warm = false
+			return r, rebindErr
 		}
-	}
-	if !warm {
-		uncertain, startErr := p.startPi(ctx, run, req, model, event, reusable)
-		if startErr != nil {
-			if uncertain {
-				r.State = domain.RunUnknown
-			}
-			return r, startErr
+		if absent, _ := p.closePi(id, run); !absent {
+			p.runMu.Unlock()
+			r.State = domain.RunUnknown
+			return r, rebindErr
 		}
-		r.Process = run.identity
+		run = &piRun{scope: scope, claim: claim}
+		p.piRuns[id] = run
+		p.runMu.Unlock()
+		r.Process = domain.ProcessIdentity{}
+		warm = false
 	}
-	err = runPi(run.wire, req, model, &r, event, compact)
+	if err = binding.check(); err != nil {
+		return r, err
+	}
+	err = runPi(run.wire, req, state, &r, event, compact)
 	return r, err
 }
 
-func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, model domain.PiModel, event func(domain.ProviderEvent) error, reusable bool) (bool, error) {
+func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest) (piState, error) {
+	state, err := readPiState(r.wire)
+	if err != nil {
+		return state, err
+	}
+	if !filepath.IsAbs(state.SessionFile) || state.IsStreaming || state.IsCompacting ||
+		(req.NativeSessionID != "" && state.SessionID != req.NativeSessionID) {
+		return state, protocolError
+	}
+	binding := r.scope.binding
+	account := binding.piAccount
+	model := state.model()
+	matches := model == account.model
+	if req.Model != "" {
+		matches = piModelMatches(model, req.Model)
+	}
+	if !model.Valid() || !matches {
+		return state, domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 实际使用的厂商或模型与所选模型不一致，请核对模型 ID"}
+	}
+	if err := binding.check(); err != nil || model == account.model {
+		return state, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	status := probePiAccount(ctx, binding.selection.Path, r.dir, account.source, model)
+	if err := binding.check(); err != nil {
+		return state, err
+	}
+	if status != domain.AccountLoggedIn {
+		return state, domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 未确认所选厂商和模型的账户就绪，请核对 Pi 的登录状态和模型配置"}
+	}
+	return state, nil
+}
+
+func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, event func(domain.ProviderEvent) error) (bool, error) {
 	var err error
 	run.dir, err = os.MkdirTemp(p.runtimeDir, "pi-")
 	if err != nil {
 		return false, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
 	}
 	binding := ""
-	if reusable {
+	if req.MCPToken != "" {
 		run.bindingDir, err = os.MkdirTemp(p.runtimeDir, "pi-binding-")
 		if err != nil {
 			return false, err
 		}
 		binding = run.bindingPath()
-		if err := run.writeBinding(req.MCPToken); err != nil {
-			return false, err
-		}
 	}
-	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, model, binding)
+	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, run.scope.binding.piAccount, binding)
 	run.cleanupHome = cleanup
 	if err != nil {
 		return false, err
@@ -265,7 +311,7 @@ func (r *piRun) rebind(token string) (bool, error) {
 		return true, protocolError
 	}
 	confirmed, err := os.ReadFile(ack)
-	if err != nil || string(confirmed) != fmt.Sprintf("%x", r.claim) {
+	if err != nil || string(confirmed) != fmt.Sprintf("%x", sha256.Sum256([]byte(token))) {
 		return false, protocolError
 	}
 	return false, nil

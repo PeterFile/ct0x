@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +18,8 @@ import (
 )
 
 var versionPattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$`)
+
+const probeTimeout = 12 * time.Second
 
 func supported(version string, min [3]int) bool {
 	match := versionPattern.FindStringSubmatch(version)
@@ -92,7 +93,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		return s
 	}
 	s.Path = path
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	s.Install = domain.InstallIncompatible
 	changedExecutable := s
@@ -131,7 +132,6 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		}
 		if ctx.Err() == nil {
 			binding.accountReady = out.Account == domain.AccountLoggedIn || out.Account == domain.AccountNotRequired
-			binding.piModel = out.PiModel
 			p.rememberExecutable(binding)
 			remembered = true
 		}
@@ -149,13 +149,13 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	}
 	var cmd *exec.Cmd
 	var source string
-	var configured piProbeModel
+	var configured domain.PiModel
 	var useRPCModel bool
 	manual := s.PiModel != (domain.PiModel{})
 	if s.ID == "pi" {
 		source = hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
 		if manual {
-			configured = piProbeModel{Provider: s.PiModel.Provider, ID: s.PiModel.Model}
+			configured = s.PiModel
 		} else {
 			configured, useRPCModel = piProbeStartupModel(source)
 		}
@@ -175,23 +175,23 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	}
 	defer w.close()
 	if s.ID == "pi" {
-		data, err := piResponse(w, "get_state", map[string]any{})
-		var state struct {
-			SessionID string
-			Model     *piProbeModel
-		}
-		if err != nil || json.Unmarshal(data, &state) != nil || !nativeID.MatchString(state.SessionID) {
+		state, err := readPiState(w)
+		if err != nil {
 			s.Evidence = "Pi 未返回原生会话状态"
 			return s
 		}
+		s.PiResolvedModel = state.model()
 		s.Evidence = "Pi 本地 RPC 已握手，模型服务未探测"
 		var history struct{ Entries []json.RawMessage }
 		if data, err := piResponse(w, "get_entries", map[string]any{}); err == nil &&
 			json.Unmarshal(data, &history) == nil && history.Entries != nil {
 			s.Capabilities.Resume = true
 		}
-		if state.Model != nil && (useRPCModel || *state.Model == configured) {
-			account := probePiAccount(ctx, path, dir, source, cmd, *state.Model)
+		if s.PiResolvedModel.Valid() && (useRPCModel || s.PiResolvedModel == configured) {
+			if !binding.current() {
+				return changedExecutable
+			}
+			account := probePiAccount(ctx, path, dir, source, s.PiResolvedModel)
 			if manual || useRPCModel || account == domain.AccountLoggedIn {
 				s.Account = account
 			}
@@ -200,6 +200,8 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		}
 		switch s.Account {
 		case domain.AccountLoggedIn:
+			s.PiAccountProvider = s.PiResolvedModel.Provider
+			binding.piAccount = piAccountBinding{s.PiResolvedModel, source}
 			s.Evidence = "Pi 本地 RPC 已握手，当前模型的凭据就绪，模型服务未探测"
 		case domain.AccountLoggedOut:
 			s.Evidence = "Pi 本地 RPC 已握手，当前模型未配置凭据"
@@ -236,20 +238,9 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	return s
 }
 
-type piProbeModel struct{ Provider, ID string }
-
-func (m piProbeModel) valid() bool {
-	for _, value := range []string{m.Provider, m.ID} {
-		if value == "" || value == "unknown" || strings.HasPrefix(value, "-") {
-			return false
-		}
-	}
-	return true
-}
-
-func piProbeStartupModel(source string) (configured piProbeModel, useRPCModel bool) {
+func piProbeStartupModel(source string) (configured domain.PiModel, useRPCModel bool) {
 	if _, err := os.Lstat(filepath.Join(source, "auth.json")); os.IsNotExist(err) {
-		return piProbeModel{}, true
+		return domain.PiModel{}, true
 	}
 	data, err := os.ReadFile(filepath.Join(source, "settings.json"))
 	var settings struct {
@@ -257,12 +248,12 @@ func piProbeStartupModel(source string) (configured piProbeModel, useRPCModel bo
 		EnabledModels                 []string
 	}
 	if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte("\ufeff")), &settings) != nil || len(settings.EnabledModels) != 0 {
-		return piProbeModel{}, false
+		return domain.PiModel{}, false
 	}
-	return piProbeModel{Provider: settings.DefaultProvider, ID: settings.DefaultModel}, false
+	return domain.PiModel{Provider: settings.DefaultProvider, Model: settings.DefaultModel}, false
 }
 
-func piProbeCommand(path, dir, source string, model piProbeModel) (*exec.Cmd, error) {
+func piProbeCommand(path, dir, source string, model domain.PiModel) (*exec.Cmd, error) {
 	home := filepath.Join(dir, "pi-home")
 	if err := os.Mkdir(home, 0700); err != nil {
 		return nil, err
@@ -272,23 +263,24 @@ func piProbeCommand(path, dir, source string, model piProbeModel) (*exec.Cmd, er
 	}
 	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-session", "--no-context-files", "--no-skills",
 		"--no-prompt-templates", "--no-themes", "--no-extensions", "--no-builtin-tools", "--no-mcp"}
-	if model.valid() {
-		args = append(args, "--provider", model.Provider, "--model", model.ID)
+	if model.Valid() {
+		args = append(args, "--provider", model.Provider, "--model", model.Model)
 	}
 	cmd := piProbeIsolatedCommand(path, args, dir)
-	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
-		"AW_MEMBER_MCP_URL=", "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE=")
+	cmd.Env = piProbeEnvironment(home, dir)
 	return cmd, nil
 }
 
-func probePiAccount(ctx context.Context, path, dir, source string, rpc *exec.Cmd, model piProbeModel) domain.AccountState {
-	if !model.valid() {
-		return domain.AccountUnknown
-	}
-	isolated := piProbeIsolatedCommand(path, []string{"auth", "check", "--provider", model.Provider, "--model", model.ID, "--json", "--no-refresh"}, dir)
+func piProbeEnvironment(home, dir string) []string {
+	return append(os.Environ(), "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
+		"AW_MEMBER_MCP_URL=", "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE=", "AW_PRIVATE_MOUNT_SOURCE=", "AW_PRIVATE_MOUNT_TARGET=")
+}
+
+func probePiAccount(ctx context.Context, path, dir, source string, model domain.PiModel) domain.AccountState {
+	isolated := piProbeIsolatedCommand(path, []string{"auth", "check", "--provider", model.Provider, "--model", model.Model, "--json", "--no-refresh"}, dir)
 	cmd := exec.CommandContext(ctx, isolated.Path, isolated.Args[1:]...)
-	cmd.Env = append(rpc.Env, "PI_CODING_AGENT_DIR="+source)
-	cmd.Dir, cmd.WaitDelay = rpc.Dir, time.Second
+	cmd.Env = piProbeEnvironment(source, dir)
+	cmd.Dir, cmd.WaitDelay = dir, time.Second
 	data, err := cmd.Output()
 	var auth struct{ Status, Provider, AuthType, Reason string }
 	if ctx.Err() != nil || json.Unmarshal(data, &auth) != nil || auth.Provider != model.Provider {

@@ -237,7 +237,8 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 			}
 			prior, err := tx.ProviderSnapshot(key)
 			if err == nil {
-				if prior.PiModel == status.PiModel {
+				if prior.PiModel == status.PiModel && prior.PiResolvedModel == status.PiResolvedModel &&
+					(status.ID != "pi" || status.PiResolvedModel.Valid()) {
 					status.Connectivity, status.ConnectivityEvidence = prior.Connectivity, prior.ConnectivityEvidence
 				}
 				status.Trust, status.TrustObservedAt = prior.Trust, prior.TrustObservedAt
@@ -330,7 +331,8 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 	case domain.ModelRateLimited:
 		connectivity = domain.ConnectivityLimited
 	}
-	if connectivity != "" && status.PiModel == evidence.PiModel &&
+	if connectivity != "" && status.PiResolvedModel == evidence.PiModel && status.PiAccountProvider == evidence.PiAccountProvider &&
+		(status.ID != "pi" || evidence.PiModel.Valid() && evidence.PiAccountProvider == evidence.PiModel.Provider) &&
 		(status.ConnectivityEvidence == nil || at.After(status.ConnectivityEvidence.ObservedAt)) {
 		status.Connectivity = connectivity
 		status.ConnectivityEvidence = &domain.ProviderConnectivityEvidence{Outcome: evidence.Outcome, ObservedAt: at}

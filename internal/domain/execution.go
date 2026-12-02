@@ -222,11 +222,12 @@ func (s ProviderSelection) Bound() bool {
 }
 
 type ProviderRunEvidence struct {
-	Selection  ProviderSelection `json:"selection"`
-	PiModel    PiModel           `json:"pi_model,omitzero"`
-	Outcome    ModelOutcome      `json:"outcome,omitempty"`
-	Trust      TrustLevel        `json:"trust,omitempty"`
-	ObservedAt time.Time         `json:"observed_at"`
+	Selection         ProviderSelection `json:"selection"`
+	PiModel           PiModel           `json:"pi_model,omitzero"`
+	PiAccountProvider string            `json:"pi_account_provider,omitempty"`
+	Outcome           ModelOutcome      `json:"outcome,omitempty"`
+	Trust             TrustLevel        `json:"trust,omitempty"`
+	ObservedAt        time.Time         `json:"observed_at"`
 }
 
 type ProviderConnectivityEvidence struct {
@@ -241,6 +242,8 @@ type ProviderStatus struct {
 	Version              string                        `json:"version,omitempty"`
 	Transport            string                        `json:"transport,omitempty"`
 	PiModel              PiModel                       `json:"pi_model,omitzero"`
+	PiResolvedModel      PiModel                       `json:"pi_resolved_model,omitzero"`
+	PiAccountProvider    string                        `json:"pi_account_provider,omitempty"`
 	Install              InstallState                  `json:"install"`
 	Account              AccountState                  `json:"account"`
 	Connectivity         ConnectivityState             `json:"connectivity"`

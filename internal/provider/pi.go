@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/proc"
@@ -20,6 +21,11 @@ import (
 var piExtension []byte
 
 var piRejected = errors.New("Pi 已拒绝执行请求")
+
+type piAccountBinding struct {
+	model  domain.PiModel
+	source string
+}
 
 func (p *Provider) UsePiModel(model domain.PiModel) {
 	p.bindingMu.Lock()
@@ -69,8 +75,8 @@ func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
 	return protected, nil
 }
 
-func (p *Provider) piCommand(path, dir string, req domain.RunRequest, model domain.PiModel, binding string) (*exec.Cmd, func(), error) {
-	source := hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
+func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account piAccountBinding, binding string) (*exec.Cmd, func(), error) {
+	source := account.source
 	home, authTarget, cleanup, err := preparePiHome(dir, source)
 	if err != nil {
 		return nil, nil, err
@@ -89,10 +95,8 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, model doma
 		protected = append(protected, authTarget, filepath.Join(home, "auth.json"))
 	}
 	extension := filepath.Join(dir, "pi_thin_mcp.mjs")
-	token := req.MCPToken
 	if binding != "" {
 		protected = append(protected, filepath.Dir(binding), extension)
-		token = ""
 	}
 	if err := os.WriteFile(extension, piExtension, 0400); err != nil {
 		return nil, nil, err
@@ -137,10 +141,10 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, model doma
 		}
 		args = append(args, "--system-prompt", system)
 	}
-	if model.Model != "" {
-		args = append(args, "--provider", model.Provider, "--model", model.Model)
-	} else if req.Model != "" {
+	if req.Model != "" && !piModelMatches(account.model, req.Model) {
 		args = append(args, "--model", req.Model)
+	} else {
+		args = append(args, "--provider", account.model.Provider, "--model", account.model.Model)
 	}
 	if req.ThinkingLevel != "" {
 		args = append(args, "--thinking", req.ThinkingLevel)
@@ -150,7 +154,7 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, model doma
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
-		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN="+token, "AW_MEMBER_MCP_BINDING_FILE="+binding)
+		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
 	success = true
 	return cmd, cleanup, nil
 }
@@ -199,26 +203,39 @@ func piResponse(w *wire, command string, params map[string]any) (json.RawMessage
 	}
 }
 
-func runPi(w *wire, req domain.RunRequest, model domain.PiModel, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
+type piState struct {
+	SessionID, SessionFile    string
+	IsStreaming, IsCompacting bool
+	Model                     struct{ Provider, ID, API string }
+}
+
+func piModelMatches(model domain.PiModel, ref string) bool {
+	return ref == model.Model || ref == model.Provider+"/"+model.Model
+}
+
+func (s piState) model() domain.PiModel {
+	model := domain.PiModel{Provider: s.Model.Provider, Model: s.Model.ID}
+	if s.Model.API == "pi-virtual" || !model.Valid() {
+		return domain.PiModel{}
+	}
+	return model
+}
+
+func readPiState(w *wire) (state piState, err error) {
 	data, err := piResponse(w, "get_state", map[string]any{})
 	if err != nil {
-		return err
+		return state, err
 	}
-	var state struct {
-		SessionID, SessionFile    string
-		IsStreaming, IsCompacting bool
-		Model                     *piProbeModel
+	if json.Unmarshal(data, &state) != nil || !nativeID.MatchString(state.SessionID) {
+		return state, protocolError
 	}
-	if json.Unmarshal(data, &state) != nil || !nativeID.MatchString(state.SessionID) ||
-		!filepath.IsAbs(state.SessionFile) || state.IsStreaming || state.IsCompacting || state.Model == nil ||
-		(req.NativeSessionID != "" && state.SessionID != req.NativeSessionID) {
-		return protocolError
-	}
-	if model.Provider != "" && (!state.Model.valid() || state.Model.Provider != model.Provider || model.Model != "" && state.Model.ID != model.Model) {
-		r.Reason = "Pi 实际使用的厂商或模型与手动连接不一致，请核对成员的模型配置"
-		return domain.Problem{Code: domain.PreconditionFailed, Message: r.Reason}
-	}
+	return state, nil
+}
+
+func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
+	model := state.model()
 	r.NativeSessionID = state.SessionID
+	r.Provider = &domain.ProviderRunEvidence{PiModel: model, PiAccountProvider: model.Provider, ObservedAt: time.Now().UTC()}
 	r.State = domain.RunUnknown
 	if compact {
 		data, err := piResponse(w, "compact", map[string]any{})
@@ -261,15 +278,20 @@ func runPi(w *wire, req domain.RunRequest, model domain.PiModel, r *domain.Execu
 			}
 		case "message_end":
 			var msg struct {
-				Role, StopReason string
-				Content          json.RawMessage
-				Usage            *struct{ Input, CacheRead, CacheWrite, Output *int64 }
+				Role, StopReason, Provider, Model string
+				Content                           json.RawMessage
+				Usage                             *struct{ Input, CacheRead, CacheWrite, Output *int64 }
 			}
 			if json.Unmarshal(frame.Message, &msg) != nil {
 				return protocolError
 			}
 			if msg.Role != "assistant" {
 				continue
+			}
+			if msg.Provider != model.Provider || msg.Model != model.Model {
+				r.Provider = nil
+				r.Reason = "Pi 的模型回执与本轮核验不一致，需对账"
+				return protocolError
 			}
 			var content []struct{ Type, Text string }
 			if json.Unmarshal(msg.Content, &content) != nil {
@@ -313,12 +335,13 @@ func runPi(w *wire, req domain.RunRequest, model domain.PiModel, r *domain.Execu
 		r.Reason = "Pi 报告模型执行失败"
 	case lastStop == "stop" && r.Text != "":
 		r.State = domain.RunSucceeded
-		r.Provider = modelEvidence(domain.ModelResponse)
 	case lastStop == "length":
 		r.State = domain.RunTruncated
-		r.Provider = modelEvidence(domain.ModelResponse)
 	default:
 		return protocolError
+	}
+	if r.State == domain.RunSucceeded || r.State == domain.RunTruncated {
+		r.Provider.Outcome, r.Provider.ObservedAt = domain.ModelResponse, time.Now().UTC()
 	}
 	return nil
 }

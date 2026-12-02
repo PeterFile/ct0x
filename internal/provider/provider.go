@@ -91,6 +91,12 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 		return r, domain.Problem{Code: domain.Unavailable, Message: "找不到提供方程序"}
 	}
 	binding, observed := p.observedExecutable(req.ProviderID)
+	if req.ProviderID == "pi" && !observed {
+		if _, err := p.ProbeProvider(ctx, req.ProviderID); err != nil {
+			return r, err
+		}
+		binding, observed = p.observedExecutable(req.ProviderID)
+	}
 	selection := domain.ProviderSelection{ID: req.ProviderID, Path: path}
 	if observed || choice.Path != "" {
 		if binding == nil || binding.selection.Path != path ||
@@ -98,7 +104,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			r.Reason = executableChanged.Message
 			return r, *executableChanged
 		}
-		if (req.MCPToken != "" || binding.piModel != (domain.PiModel{})) && !binding.accountReady {
+		if (req.MCPToken != "" || req.ProviderID == "pi") && !binding.accountReady {
 			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
 			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
 		}
@@ -130,12 +136,11 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	}
 	if r.Process.PID <= 1 || r.NativeSessionID == "" || binding == nil {
 		r.Provider = nil
-	} else {
+	} else if req.ProviderID != "pi" || r.Provider != nil {
 		if r.Provider == nil {
 			r.Provider = &domain.ProviderRunEvidence{ObservedAt: time.Now().UTC()}
 		}
 		r.Provider.Selection = selection
-		r.Provider.PiModel = binding.piModel
 		if r.Provider.Trust == "" {
 			r.Provider.Trust = domain.TrustedLocal
 		}
