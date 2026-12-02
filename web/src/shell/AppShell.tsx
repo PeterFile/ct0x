@@ -1,112 +1,28 @@
-import type { AppShellProps, ShellContext } from "./types";
+import type { AppShellProps } from "./types";
 import "./shell.css";
 
-const contextItems: readonly { key: ShellContext; label: string; controls: string }[] = [
-  { key: "members", label: "成员", controls: "im-members" },
-  { key: "tasks", label: "任务", controls: "im-tasks" },
-  { key: "history", label: "搜索", controls: "im-history" },
-];
-
-export function AppShell(props: AppShellProps) {
-  const {
-    slots,
-    groupsProps,
-    pane,
-    context,
-    globalPages,
-    globalPage,
-    onGlobalPage,
-    onList,
-    onChat,
-    onContext,
-    contextTriggers,
-  } = props;
-  const { className: groupsClassName, ...restGroupsProps } = groupsProps;
-  const sidebarClassName = groupsClassName ? `ws-sidebar ${groupsClassName}` : "ws-sidebar";
-  const inGlobal = globalPage !== null;
-
-  return (
-    <div
-      className="ws-shell"
-      data-context={context !== null}
-      data-global={inGlobal}
-      data-pane={pane}
-    >
-      {slots.skip}
-      <nav className="ws-rail" aria-label="主导航">
-        <div className="ws-rail-group">
-          <button
-            type="button"
-            className="ws-rail-btn"
-            aria-controls={groupsProps.id}
-            aria-current={!inGlobal && pane === "list" && context === null ? "page" : undefined}
-            onClick={onList}
-          >
-            群组
-          </button>
-          <button
-            type="button"
-            className="ws-rail-btn"
-            aria-controls="im-chat"
-            aria-current={!inGlobal && pane === "chat" && context === null ? "page" : undefined}
-            onClick={onChat}
-          >
-            讨论
-          </button>
-          {contextItems.map(item => (
-            <button
-              key={item.key}
-              type="button"
-              ref={contextTriggers[item.key]}
-              className="ws-rail-btn"
-              aria-expanded={context === item.key}
-              aria-controls={item.controls}
-              onClick={() => onContext(item.key)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <div className="ws-rail-group">
-          {globalPages.map(page => (
-            <div key={page.id} className="ws-rail-item">
-              <button
-                type="button"
-                className="ws-rail-btn"
-                aria-controls={page.id}
-                aria-current={globalPage === page.id ? "page" : undefined}
-                onClick={() => onGlobalPage(page.id)}
-              >
-                {page.label}
-              </button>
-              {page.reminder ? (
-                <span className="ws-rail-reminder" role="status" aria-label={`${page.label}：${page.reminder}`}>
-                  {page.reminder}
-                </span>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      </nav>
-      <aside className={sidebarClassName} {...restGroupsProps}>
-        {slots.groups}
-      </aside>
-      <div className="ws-main">
-        {globalPages.map(page => (
-          <section
-            key={page.id}
-            id={page.id}
-            className="ws-global"
-            tabIndex={-1}
-            aria-label={page.label}
-            hidden={globalPage !== page.id}
-          >
-            {page.content}
-          </section>
-        ))}
-        {slots.chat}
-        {slots.context}
+export function AppShell({ projects, chat, context, page, pane, pageId, contextId, navigation, journal, onNavigate, onList, onChat }: AppShellProps) {
+  const global = !!pageId;
+  return <div className="ws-shell" data-context={!!contextId} data-global={global} data-pane={pane}>
+    <a className="skip-link" href={global ? "#workspace-page" : contextId ? "#channel-context" : pane === "list" ? "#project-list" : "#channel-chat"}>跳到当前内容</a>
+    <nav className="ws-rail" aria-label="主导航">
+      <div className="ws-rail-group">
+        <button className="ws-rail-btn" aria-controls="project-list" aria-current={!global && pane === "list" ? "page" : undefined} onClick={onList}>项目</button>
+        <button className="ws-rail-btn" aria-controls="channel-chat" aria-current={!global && pane === "chat" && !contextId ? "page" : undefined} onClick={onChat}>聊天</button>
       </div>
-    </div>
-  );
+      <div className="ws-rail-group">
+        {navigation.map(item => <div key={item.id} className="ws-rail-item">
+          <button className="ws-rail-btn" aria-controls="workspace-page" aria-current={pageId === item.id ? "page" : undefined} onClick={() => onNavigate(item.id)}>{item.label}</button>
+          {item.reminder && <span className="ws-rail-reminder" role="status" aria-label={`${item.label}：${item.reminder}`}>{item.reminder}</span>}
+        </div>)}
+        {journal}
+      </div>
+    </nav>
+    <aside id="project-list" className="ws-sidebar" aria-label="项目列表" tabIndex={-1} hidden={global}>{projects}</aside>
+    <main className="ws-main">
+      <section id="workspace-page" className="ws-global" tabIndex={-1} hidden={!global}>{page}</section>
+      <section id="channel-chat" className="im-chat" aria-label="频道聊天" tabIndex={-1} hidden={global}>{chat}</section>
+      <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={global || !contextId}>{context}</aside>
+    </main>
+  </div>;
 }

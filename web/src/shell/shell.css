@@ -84,16 +84,13 @@
   color: var(--color-muted);
   border-block-end: var(--border-rule);
 }
-.ws-shell :is(.im-group-body, .im-context-body) {
+.ws-shell :is(.im-tree-body, .im-context-body) {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--space-4);
   scroll-padding-block: var(--space-4);
-}
-.ws-shell .im-group-body > .group-panel {
-  margin: 0;
 }
 .ws-shell .im-chat {
   padding: var(--space-4);
@@ -176,6 +173,10 @@
   }
   .ws-sidebar {
     border-inline-end: 0;
+  }
+  .ws-shell[data-pane="chat"] > .ws-sidebar,
+  .ws-shell[data-context="true"] .im-chat {
+    display: none;
   }
   .ws-shell :is(.im-chat, .ws-global) {
     padding: var(--space-3);
