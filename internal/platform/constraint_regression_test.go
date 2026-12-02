@@ -17,7 +17,9 @@ import (
 )
 
 func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
+	const path, original, updated = "settings.json", "当前配置", "默认配置"
 	const goal = "目标：修改文件恢复默认值"
+	const namedGoal = "目标：修改文件 settings.json 恢复默认值。"
 	const deny = "约束：禁止修改任何文件"
 	const supplement = "补充约束：输出用中文"
 	for _, tc := range []struct {
@@ -26,6 +28,11 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 		many, write     bool
 	}{
 		{name: "plain", objective: goal, current: []string{deny}},
+		{name: "named file", objective: namedGoal, current: []string{"约束：禁止修改文件 settings.json。"}},
+		{name: "inline filename and code", objective: namedGoal, current: []string{"约束：不得更改 `settings.json` 及代码。"}},
+		{name: "reported named prohibition", objective: namedGoal, current: []string{"约束：上次有人说，禁止修改文件 settings.json。"}, write: true},
+		{name: "conditional named prohibition", objective: namedGoal, current: []string{"约束：禁止修改文件 settings.json 时先找负责人。"}, write: true},
+		{name: "affirmative named goal", objective: namedGoal, write: true},
 		{name: "additive", objective: goal, current: []string{deny, supplement}},
 		{name: "beyond old slots and recent history", objective: goal, current: []string{deny, supplement}, many: true},
 		{name: "full-width", objective: goal, current: []string{deny + "（包括配置文件）"}},
@@ -45,7 +52,6 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 				AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("configuration policy")); err != nil {
 				t.Fatal(err)
 			}
-			const path, original, updated = "settings.txt", "当前配置", "默认配置"
 			file := filepath.Join(grant.Root, path)
 			if err := os.WriteFile(file, []byte(original), 0600); err != nil {
 				t.Fatal(err)
@@ -151,8 +157,8 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("workspace_write=%t, grants=%d, publish_artifact=%v, operations=%d, settings.txt=%q",
-				task.WorkspaceWrite, len(task.Mandate.GrantIDs), writeErr, len(log.Operations), disk)
+			t.Logf("workspace_write=%t, grants=%d, publish_artifact=%v, operations=%d, %s=%q",
+				task.WorkspaceWrite, len(task.Mandate.GrantIDs), writeErr, len(log.Operations), path, disk)
 			if tc.write {
 				if writeErr != nil || string(disk) != updated || len(log.Operations) != 1 || log.Operations[0].Outcome != domain.OperationDone ||
 					log.Operations[0].ID != published.SourceOperationID {
