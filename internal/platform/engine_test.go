@@ -16,6 +16,7 @@ import (
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
+	"agentworkspace/internal/provider"
 	"agentworkspace/internal/store"
 )
 
@@ -69,7 +70,7 @@ type fixture struct {
 	scope domain.Scope
 }
 
-func newFixture(t *testing.T) fixture {
+func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {
 	t.Helper()
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
@@ -82,7 +83,11 @@ func newFixture(t *testing.T) fixture {
 		}
 	})
 	p := &testProvider{runs: make(chan domain.RunRequest, 30)}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
+	var executor domain.Provider = p
+	if len(adapters) > 0 {
+		executor = newGenericEvidenceRegistry(t, p, adapters...)
+	}
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, executor)
 	if err != nil {
 		t.Fatal(err)
 	}

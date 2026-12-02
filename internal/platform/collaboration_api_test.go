@@ -16,6 +16,7 @@ import (
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
+	"agentworkspace/internal/provider"
 )
 
 const verifierMCP = "/api/v1/verifier-tools/mcp"
@@ -34,9 +35,9 @@ type collaborationFixture struct {
 	running                   chan taskRun
 }
 
-func collaborationSetup(t *testing.T, workspaceWrite bool) collaborationFixture {
+func collaborationSetup(t *testing.T, workspaceWrite bool, adapters ...provider.AdapterDescriptor) collaborationFixture {
 	t.Helper()
-	f := collaborationFixture{fixture: newFixture(t), running: make(chan taskRun, 8)}
+	f := collaborationFixture{fixture: newFixture(t, adapters...), running: make(chan taskRun, 8)}
 	f.owner = f.member(t, "任务负责人", domain.Permanent)
 	f.child = f.member(t, "协作成员", domain.Permanent)
 	f.coordinator = f.member(t, "协调员", domain.Permanent)
@@ -455,6 +456,65 @@ func TestDelegationRequiresHandbackPermission(t *testing.T) {
 	runs, err = f.s.AgentRuns(f.ctx, scope, f.child.ID, domain.PageQuery{})
 	if err != nil || len(runs.Items) != 1 || runs.Items[0].ID != delegated.identity.TurnID {
 		t.Fatalf("expected only the permitted delegation to run: %+v (%v)", runs.Items, err)
+	}
+}
+
+func TestDelegationRequiresMCPToolRoute(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	nonInteractive := genericEvidenceDescriptor(t, root, "non-interactive", provider.TransportNonInteractive)
+	nonInteractive.ID, nonInteractive.NoAccount = "non-interactive", true
+	acp := nonInteractive
+	acp.ID, acp.Transport = "acp-without-mcp", provider.TransportACP
+	for _, providerID := range []string{nonInteractive.ID, acp.ID, "unconfigured"} {
+		t.Run(providerID, func(t *testing.T) {
+			f := collaborationSetup(t, false, nonInteractive, acp)
+			owner := f.next(t)
+			defer close(owner.release)
+			member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: providerID, ProviderID: providerID,
+				Tools: []domain.ToolName{domain.ToolHandbackWork}}, key(providerID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			question := "核对委派样本 " + providerID
+			body := fmt.Sprintf(`{"delegate_member_id":%q,"question":%q}`, member.ID, question)
+			w := f.request("POST", f.path()+"/delegations", body, "deny-rest-"+providerID, "")
+			if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"forbidden"`) {
+				t.Errorf("REST delegation returned HTTP %d, want 403 forbidden", w.Code)
+			}
+			args := fmt.Sprintf(`{"idempotency_key":%q,"task_id":%q,"delegate_member_id":%q,"question":%q}`,
+				"deny-mcp-"+providerID, f.task.ID, member.ID, question)
+			w = f.tool(owner, domain.MemberMCPPath, "delegate_work", args)
+			rpc := response[libraryRPCResult](t, w, http.StatusOK)
+			if rpc.Error.Code != 0 {
+				t.Errorf("MCP delegate_work returned JSON-RPC error %d, want forbidden", rpc.Error.Code)
+			} else if !rpc.Result.IsError {
+				t.Error("MCP delegate_work succeeded, want forbidden")
+			} else if problem := libraryToolPayload[domain.Problem](t, rpc, true); problem.Code != domain.Forbidden {
+				t.Errorf("MCP delegate_work returned %s, want forbidden", problem.Code)
+			}
+			history, err := f.s.History(f.ctx, owner.identity.Scope, domain.HistoryQuery{Text: question})
+			if err != nil || len(history.Items) != 0 {
+				t.Errorf("rejected delegation published %d notices (error: %v)", len(history.Items), err)
+			}
+			delegations := response[domain.Page[domain.WorkDelegation]](t, f.request("GET", f.path()+"/delegations", "", "", ""), http.StatusOK)
+			if len(delegations.Items) != 0 {
+				t.Errorf("rejected requests persisted %d delegations", len(delegations.Items))
+			}
+			if err := f.db.View(f.ctx, func(r domain.Reader) error {
+				queued, err := r.WakeupQueue(100, domain.Wakeup{}, providerID)
+				if err != nil {
+					return err
+				}
+				runs, err := r.AgentRuns(owner.identity.Scope, member.ID, domain.PageQuery{})
+				if len(queued) != 0 || len(runs.Items) != 0 {
+					t.Errorf("rejected requests created %d queued wakeups and %d runs", len(queued), len(runs.Items))
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
