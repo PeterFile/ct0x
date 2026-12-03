@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -29,11 +31,13 @@ func libraryAPI(t *testing.T, f fixture) *http.Server {
 
 func libraryRequest(t *testing.T, server *http.Server, method, path, idem, token string, body any) *httptest.ResponseRecorder {
 	t.Helper()
-	raw, err := json.Marshal(body)
-	if err != nil {
+	var raw bytes.Buffer
+	encoder := json.NewEncoder(&raw)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(body); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(method, "http://"+server.Addr+path, strings.NewReader(string(raw)))
+	req := httptest.NewRequest(method, "http://"+server.Addr+path, &raw)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -398,7 +402,7 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 		"component": "csv", "applicable_version": "v3", "original_message_id": origin.ID, "confirmation_message_id": confirmation.ID}
 	draftContent := skillMarkdown("agent-draft", "成员生成草稿")
 	draft := map[string]any{"idempotency_key": "draft", "name": "agent-draft", "content": draftContent}
-	call := func(token, name string, args map[string]any) libraryRPCResult {
+	call := func(token, name string, args any) libraryRPCResult {
 		t.Helper()
 		return libraryResponse[libraryRPCResult](t, libraryRequest(t, server, "POST", domain.MemberMCPPath, "", token, map[string]any{
 			"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args},
@@ -518,6 +522,91 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 		delete(draft, "idempotency_key")
 		if got := call(allowed, tool, draft); got.Error.Code != -32602 {
 			t.Fatalf("write without idempotency key returned %d, want -32602", got.Error.Code)
+		}
+	})
+	t.Run("large_draft_receipt", func(t *testing.T) {
+		const tool = "create_skill_draft"
+		const name = "large-agent-draft"
+		const description = "成员生成的大草稿"
+		body := strings.Repeat("<", 200_000) + "\n"
+		input := domain.ToolCreateSkillDraftInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "large-draft"},
+			Name: name, Content: skillMarkdown(name, description) + body}
+		first := call(allowed, tool, input)
+		replay := call(allowed, tool, input)
+
+		scope := fmt.Sprintf("?project_id=%s&channel_id=%s", origin.ProjectID, origin.ChannelID)
+		const skillPath = "/api/v1/skills"
+		page := libraryResponse[domain.Page[domain.SkillSnapshot]](t,
+			libraryRequest(t, server, http.MethodGet, skillPath+scope+"&q="+name, "", "", nil), http.StatusOK)
+		if len(page.Items) != 1 || page.NextCursor != "" {
+			t.Fatalf("found %d drafts after create and replay, want one", len(page.Items))
+		}
+		detail := libraryResponse[domain.SkillSnapshot](t,
+			libraryRequest(t, server, http.MethodGet, skillPath+"/"+string(page.Items[0].ID)+scope, "", "", nil), http.StatusOK)
+		if detail.ID == "" || len(detail.ContentSHA256) != sha256.Size*2 || detail.Name != name || detail.Description != description ||
+			detail.Source != domain.ProjectDraftSkill || detail.ProjectID != origin.ProjectID || detail.ChannelID != origin.ChannelID ||
+			detail.Content != "# "+description+"\n"+body {
+			t.Fatal("stored draft did not preserve the body, fingerprint, metadata or bound scope")
+		}
+		fullResult, err := json.Marshal(detail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(fullResult) <= httpapi.MaxJSONBodyBytes {
+			t.Fatalf("full draft response is %d bytes, want over %d", len(fullResult), httpapi.MaxJSONBodyBytes)
+		}
+		t.Logf("SKILL.md is %d bytes, full result is %d bytes and the MCP limit is %d bytes", len(input.Content), len(fullResult), httpapi.MaxJSONBodyBytes)
+		want := detail
+		want.Content = ""
+		checkReceipt := func(t *testing.T, reply libraryRPCResult) {
+			t.Helper()
+			receipt := libraryToolPayload[domain.SkillSnapshot](t, reply, false)
+			if !reflect.DeepEqual(receipt, want) {
+				t.Fatal("draft receipt did not match the stored draft metadata and fingerprint")
+			}
+		}
+		t.Run("create_and_replay", func(t *testing.T) {
+			if first.Error.Code != 0 || replay.Error.Code != 0 {
+				t.Fatalf("draft exists once but create RPC code is %d and same-key replay RPC code is %d, want both successful", first.Error.Code, replay.Error.Code)
+			}
+			checkReceipt(t, first)
+			checkReceipt(t, replay)
+			if first.Result.Content[0].Text != replay.Result.Content[0].Text {
+				t.Fatal("same-key replay changed the draft receipt")
+			}
+			t.Logf("create and replay returned the same %d-byte receipt for one draft", len(first.Result.Content[0].Text))
+		})
+
+		identity, err := f.s.AuthenticateMember(f.ctx, allowed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Run("legacy_replay", func(t *testing.T) {
+			legacy := input
+			legacy.IdempotencyKey = "legacy-large-draft"
+			payload, err := json.Marshal(legacy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			record := domain.IdempotencyRecord{Operation: "mcp:" + tool, ActorID: identity.MemberID, ScopeID: identity.TurnID,
+				Key: legacy.IdempotencyKey, PayloadSHA256: fmt.Sprintf("%x", sha256.Sum256(payload)), Result: fullResult, CreatedAt: detail.CreatedAt}
+			if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+				if _, err := tx.ReserveIdempotency(record); err != nil {
+					return err
+				}
+				return tx.CompleteIdempotency(record)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			checkReceipt(t, call(allowed, tool, legacy))
+		})
+		value, err := f.s.CallMemberTool(f.ctx, identity, domain.MemberCall{Name: domain.ToolLoadSkill,
+			Input: domain.ToolLoadSkillInput{SnapshotID: detail.ID, Resource: "SKILL.md"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded, ok := value.(domain.ToolLoadSkillResult); !ok || loaded.Content != input.Content {
+			t.Fatal("load_skill did not read the original SKILL.md bytes from the archive")
 		}
 	})
 	t.Run("sealed parameters", func(t *testing.T) {
