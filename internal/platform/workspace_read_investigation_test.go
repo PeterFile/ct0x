@@ -47,7 +47,13 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		{"mixed evidence", "请调查工作区和群消息的差异。不要读取工作区。", false},
 		{"directory fallback", "请调查导出异常，工作区先不要读。", false},
 		{"directory access excluded", "请调查导出异常，暂不访问本地目录。", false},
+		{"file exclusion", "请调查工作区的导出异常。不要读取文件。", false},
+		{"quantified file exclusion", "请调查工作区的导出异常。不要读取任何文件。", false},
+		{"directory file exclusion", "请调查工作区的导出异常。不要读取目录下的文件。", false},
+		{"nested file quantity", "请调查工作区的导出异常。请勿打开仓库里的任何源文件。", false},
+		{"file exclusion with object first", "请调查工作区的导出异常。所有文件都不要读。", false},
 		{"English exclusion", "Please investigate the chat. Don't access the repository.", false},
+		{"English file exclusion", "Please investigate the workspace. Do not read any files.", false},
 		{"parenthetical exclusion", "请调查这次异常（请勿读取工作区）。", false},
 		{"room subject", "请调查群聊中关于导出异常的讨论。", false},
 		{"room evidence only", "请调查工作区的异常，仅根据现有的群消息。", false},
@@ -60,6 +66,9 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		{"changes excluded", "请只读调查工作区，不要修改文件或写入工作区。", true},
 		{"explicit workspace", "请调查工作区里的导出样本。", true},
 		{"explicit mixed evidence", "请调查工作区和群消息里的导出样本。", true},
+		{"read supplied text alongside explicit workspace", "请调查工作区里的导出样本，并读取我贴出的文字。", true},
+		{"prohibition applies to supplied text", "请调查工作区里的导出样本。不要读取我贴出的文字。", true},
+		{"only chat supplied text", "请调查群聊中的导出异常，请读取我贴在群里的文字。", false},
 		{"workspace fallback", "请调查导出异常。", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,8 +184,16 @@ func checkReadInvestigation(t *testing.T, f fixture, api *http.Server, worker do
 }
 
 func TestWorkspaceReadConstraintFencesQueuedInvestigation(t *testing.T) {
-	for _, routing := range []domain.Routing{domain.RoutePublic, domain.RouteDefault} {
-		t.Run(string(routing), func(t *testing.T) {
+	for _, tc := range []struct {
+		name, constraint string
+		routing          domain.Routing
+	}{
+		{"public workspace exclusion", "约束：不要读取工作区。", domain.RoutePublic},
+		{"default workspace exclusion", "约束：不要读取工作区。", domain.RouteDefault},
+		{"public quantified file exclusion", "约束：不要读取任何文件。", domain.RoutePublic},
+		{"default directory file exclusion", "补充约束：目录下的文件先不要读。", domain.RouteDefault},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f, worker, _ := readInvestigationFixture(t)
 			api := libraryAPI(t, f)
 			admitted := readInvestigationChat(t, api, f.scope, "read-directory", domain.MessageInput{Content: "请调查工作区里的导出样本。"})
@@ -184,7 +201,7 @@ func TestWorkspaceReadConstraintFencesQueuedInvestigation(t *testing.T) {
 				t.Fatal("fixture did not admit directory work before the constraint")
 			}
 			scope, task := admitted.Message.Scope, admitted.Task.ID
-			constraint := readInvestigationChat(t, api, scope, "exclude-directory", domain.MessageInput{Content: "约束：不要读取工作区。", ThreadID: scope.ThreadID, Routing: routing})
+			constraint := readInvestigationChat(t, api, scope, "exclude-directory", domain.MessageInput{Content: tc.constraint, ThreadID: scope.ThreadID, Routing: tc.routing})
 			if constraint.Task != nil || constraint.Decision != nil || constraint.Message.Scope != scope {
 				t.Fatalf("constraint did not stay in the investigation thread: %+v", constraint)
 			}

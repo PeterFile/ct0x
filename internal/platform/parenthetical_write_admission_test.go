@@ -17,7 +17,20 @@ func TestParentheticalWorkspaceWriteAdmission(t *testing.T) {
 	}{
 		{"explicit hold", "请修改代码（先不要写入文件，等我确认后再写）", true},
 		{"inline ASCII hold", "请修改代码 (先不要写入文件) 恢复默认值。", true},
+		{"after neutral comma clause", "请修改代码（先给我看差异，不要写入文件）", true},
+		{"between neutral clauses", "请修改代码 (先给我看差异; 不要写入文件; 逐项说明原因)。", true},
+		{"after neutral newline", "请修改代码（先给我看差异\n不要写入文件）", true},
+		{"after independent question", "请修改代码（差异准备好了吗？本轮不要写入文件）。", true},
+		{"nested after neutral clause", "请修改代码（先给我看差异（逐项说明，不要写入文件），再汇报）。", true},
+		{"top-level hold", "请修改代码。先给我看差异，不要写入文件。", true},
 		{"reported rule", "请修改代码（值班人说：禁止修改任何文件是上次的规定）。", false},
+		{"reported rule after neutral clause", "请修改代码（逐项说明差异，值班人说，不要写入文件）。", false},
+		{"historical example", "请修改代码（旧例。禁止修改任何文件。）。", false},
+		{"historical rule after neutral clause", "请修改代码（逐项说明差异，不要写入文件是上次的规定）。", false},
+		{"quoted example after neutral clause", "请修改代码（逐项说明差异，“不要写入文件”只是群里的例句）。", false},
+		{"nested example", "请修改代码（逐项说明差异（仅举例：不要写入文件），再汇报）。", false},
+		{"question after neutral clause", "请修改代码（先给我看差异，不要写入文件吗？）。", false},
+		{"positive write and explanation", "请修改代码（先给我看差异，逐项说明原因）。", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
