@@ -451,7 +451,7 @@ func TestConsoleDirectoryAuthorizationFiltersDepartedMember(t *testing.T) {
 	}
 	stalePath := "/api/v1/me/decisions/" + string(single.ID) + "/answer"
 	stale := domain.AnswerInput{Version: single.Version, OptionIndex: &staleChoice}
-	libraryResponse[map[string]any](t, libraryRequest(t, api, http.MethodPost, stalePath, "stale-choice", "", stale), http.StatusForbidden)
+	libraryResponse[map[string]any](t, libraryRequest(t, api, http.MethodPost, stalePath, "stale-choice", "", stale), http.StatusPreconditionFailed)
 
 	mixedPath := "/api/v1/me/decisions/" + string(mixed.ID) + "/answer"
 	in := domain.AnswerInput{Version: mixed.Version, OptionIndex: &choice, Text: "同意只读调查"}

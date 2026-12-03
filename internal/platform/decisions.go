@@ -122,6 +122,13 @@ func checkDecisionGrant(r domain.Reader, scope domain.Scope, option domain.Decis
 	if !usableGrant(grant, option.MemberID, write) {
 		return domain.PreconditionFailed
 	}
+	member, err := r.Member(scope, option.MemberID)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	if member.Status != domain.MemberActive || (member.ThreadID != "" && member.ThreadID != scope.ThreadID) {
+		return domain.PreconditionFailed
+	}
 	return nil
 }
 

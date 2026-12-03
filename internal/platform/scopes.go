@@ -210,6 +210,7 @@ func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain
 			}
 		}
 		emit(events, domain.EventMember, scope, id)
+		emit(events, domain.EventDecision, domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}, id)
 		return member, nil
 	})
 }
