@@ -104,6 +104,152 @@ func TestLibraryAPIRetireExperiencesWithSameDecision(t *testing.T) {
 	}
 }
 
+func TestLibraryAPIRetireExperienceProvenanceBoundary(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "执行成员", domain.Permanent)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	server, path := libraryAPI(t, f), experiencePath(f)
+	origin, confirmation := experienceMessages(t, f)
+	scope := origin.Scope
+	first := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "exp-1", "", experienceInput(origin, confirmation, "纯文字停用边界")), 201)
+	second := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "exp-2", "", experienceInput(origin, confirmation, "仅决定消息停用")), 201)
+	retirement := f.message(t, domain.MessageInput{Content: "决定：停用旧版导出结论。", ReplyToMessageID: origin.ID,
+		Routing: domain.RoutePublic}, key("retire boundary decision")).Message
+
+	completeTask := func(goalText, label string, artifacts []domain.ArtifactRef) (domain.ID, domain.Submission, domain.Review) {
+		t.Helper()
+		goal := f.message(t, domain.MessageInput{Content: "目标：" + goalText, Routing: domain.RoutePublic, ReplyToMessageID: origin.ID}, key(label+"-goal")).Message
+		work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做。", Routing: domain.RouteDirect, ReplyToMessageID: goal.ID,
+			RecipientMemberIDs: []domain.ID{member.ID}}, key(label+"-start"))
+		if work.Task == nil {
+			t.Fatalf("%s task was not opened", label)
+		}
+		_ = nextRun(t, f.p)
+		var attemptID domain.ID
+		waitFor(t, func() bool {
+			page, err := f.s.AgentRuns(f.ctx, f.scope, member.ID, domain.PageQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range page.Items {
+				if item.Trigger != nil && item.Trigger.ID == work.Message.ID && item.State == domain.RunSucceeded && item.Attempt != nil {
+					attemptID = item.Attempt.ID
+					return true
+				}
+			}
+			return false
+		})
+		sub, err := f.s.Submit(f.ctx, scope, work.Task.ID, domain.SubmissionInput{
+			AttemptID: attemptID, Summary: "验收提交：" + goalText, Artifacts: artifacts,
+		}, key(label+"-sub"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev, err := f.s.Review(f.ctx, scope, work.Task.ID, domain.ReviewInput{
+			SubmissionID: sub.ID, Outcome: domain.ReviewAccepted,
+		}, key(label+"-rev"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return work.Task.ID, sub, rev
+	}
+
+	textTaskID, textSub, textReview := completeTask("只输出文字结论", "text", nil)
+
+	artBody := "新版导出实现"
+	artVersion, err := f.s.PublishArtifact(f.ctx, scope, domain.PublishInput{Name: "exporter.go", Content: &artBody}, key("art-v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelatedBody := "无关文档"
+	unrelatedVersion, err := f.s.PublishArtifact(f.ctx, scope, domain.PublishInput{Name: "other.md", Content: &unrelatedBody}, key("art-other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := domain.ArtifactRef{ArtifactID: artVersion.ArtifactID, VersionID: artVersion.ID}
+	artTaskID, artSub, artReview := completeTask("产出新版导出文件", "art", []domain.ArtifactRef{pinned})
+
+	retireFirst := path + "/" + string(first.ID) + "/retire"
+	for _, tc := range []struct {
+		name, key string
+		input     domain.RetireExperienceInput
+	}{
+		{
+			name: "text-only submission without artifact",
+			key:  "bad-text-only",
+			input: domain.RetireExperienceInput{
+				RetirementMessageID: retirement.ID,
+				ReplacementVersion:  "v2",
+				TaskID:              textTaskID,
+				SubmissionID:        textSub.ID,
+				ReviewID:            textReview.ID,
+			},
+		},
+		{
+			name: "artifact provenance with blank replacement version",
+			key:  "bad-blank-version",
+			input: domain.RetireExperienceInput{
+				RetirementMessageID: retirement.ID,
+				ReplacementVersion:  "   ",
+				TaskID:              artTaskID,
+				SubmissionID:        artSub.ID,
+				ReviewID:            artReview.ID,
+				Artifact:            &pinned,
+			},
+		},
+		{
+			name: "artifact not pinned by submission",
+			key:  "bad-unpinned-artifact",
+			input: domain.RetireExperienceInput{
+				RetirementMessageID: retirement.ID,
+				ReplacementVersion:  "v2",
+				TaskID:              artTaskID,
+				SubmissionID:        artSub.ID,
+				ReviewID:            artReview.ID,
+				Artifact:            &domain.ArtifactRef{ArtifactID: unrelatedVersion.ArtifactID, VersionID: unrelatedVersion.ID},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := libraryRequest(t, server, "POST", retireFirst, tc.key, "", tc.input)
+			if resp.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d (%s), want 400", resp.Code, resp.Body.String())
+			}
+			var body struct {
+				Error domain.Problem `json:"error"`
+			}
+			if err := json.Unmarshal(resp.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode problem: %v (%s)", err, resp.Body.String())
+			}
+			if !strings.Contains(body.Error.Message, "替代版本") || !strings.Contains(body.Error.Message, "成果版本") {
+				t.Errorf("problem message = %q, want clear Chinese requirement for replacement version and artifact version", body.Error.Message)
+			}
+		})
+	}
+
+	complete := domain.RetireExperienceInput{
+		RetirementMessageID: retirement.ID,
+		ReplacementVersion:  "v2",
+		TaskID:              artTaskID,
+		SubmissionID:        artSub.ID,
+		ReviewID:            artReview.ID,
+		Artifact:            &pinned,
+	}
+	retiredFirst := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", retireFirst, "complete", "", complete), 200)
+	if retiredFirst.Retirement == nil || retiredFirst.Retirement.Artifact == nil || *retiredFirst.Retirement.Artifact != pinned || retiredFirst.Retirement.ReplacementVersion != "v2" {
+		t.Fatalf("complete retirement not saved: %+v", retiredFirst.Retirement)
+	}
+
+	retireSecond := path + "/" + string(second.ID) + "/retire"
+	retiredSecond := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", retireSecond, "message-only", "",
+		domain.RetireExperienceInput{RetirementMessageID: retirement.ID}), 200)
+	if retiredSecond.Retirement == nil || retiredSecond.Retirement.RetirementMessageID != retirement.ID || retiredSecond.Retirement.TaskID != "" {
+		t.Fatalf("message-only retirement not saved: %+v", retiredSecond.Retirement)
+	}
+}
+
 func TestLibraryAPIExperienceSearchCombinesKeywords(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)

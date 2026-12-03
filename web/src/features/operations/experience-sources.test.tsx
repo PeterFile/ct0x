@@ -145,18 +145,25 @@ it("选择停用决定、已接纳提交和钉选成果版本，并跳转到三�
     [{ project_id: "project", channel_id: "channel", message_id }]));
 });
 
-it("停用经验关联纯文字已接纳提交时允许不附带成果版本提交", async () => {
-  const options = { task_id: "task", review_id: "review", submission_id: "submission" };
-  const retired = { ...item, retired_at: time, retirement: { retirement_message_id: retirementAnswer.id, replacement_version: "v2", ...options } };
-  const task = channel + "/tasks/task";
+it("停用经验在纯文字任务不提供无成果提交，关联成果证据时要求替代版本与成果版本齐全", async () => {
+  const retired = { ...item, retired_at: time, retirement: { retirement_message_id: retirementAnswer.id } };
+  const textTask = channel + "/tasks/text-task";
+  const artTask = channel + "/tasks/art-task";
   let saved = item;
   const request = libraryRequest({
     ["GET " + list]: () => ({ ...empty, items: [saved] }),
     ["GET " + channel + "/history?thread_id=source"]: { ...empty, items: [source, retirement, retirementAnswer] },
     ["GET " + receipts]: { ...empty, items: [decisionReceipt(retirementAnswer)] },
-    ["GET " + channel + "/tasks?thread_id=source"]: { ...empty, items: [{ id: "task", title: "纯文字修复" }] },
-    ["GET " + task + "/submissions?thread_id=source"]: { ...empty, items: [{ id: "submission", summary: "纯文字结论提交", artifacts: [], created_at: time }] },
-    ["GET " + task + "/reviews?thread_id=source"]: { ...empty, items: [{ id: "review", submission_id: "submission", outcome: "accepted", reviewed_by: "user", created_at: time }] },
+    ["GET " + channel + "/tasks?thread_id=source"]: { ...empty, items: [
+      { id: "text-task", title: "纯文字修复" },
+      { id: "art-task", title: "带成果修复" },
+    ] },
+    ["GET " + textTask + "/submissions?thread_id=source"]: { ...empty, items: [{ id: "text-sub", summary: "纯文字结论提交", artifacts: [], created_at: time }] },
+    ["GET " + textTask + "/reviews?thread_id=source"]: { ...empty, items: [{ id: "text-review", submission_id: "text-sub", outcome: "accepted", reviewed_by: "user", created_at: time }] },
+    ["GET " + artTask + "/submissions?thread_id=source"]: { ...empty, items: [{ id: "art-sub", summary: "带成果结论提交", artifacts: [{ artifact_id: "artifact", version_id: "v2" }], created_at: time }] },
+    ["GET " + artTask + "/reviews?thread_id=source"]: { ...empty, items: [{ id: "art-review", submission_id: "art-sub", outcome: "accepted", reviewed_by: "user", created_at: time }] },
+    ["GET " + channel + "/artifacts"]: { ...empty, items: [{ id: "artifact", name: "兼容报告" }] },
+    ["GET " + channel + "/artifacts/artifact/versions"]: { ...empty, items: [{ id: "v2", applied: true, created_at: time }] },
     ["POST " + path + "/experience/retire"]: () => (saved = retired),
   });
   render(<OperationsPanel section="experiences" scope={scope} members={[]} revision={0} request={request as ApiRequest} />);
@@ -165,20 +172,38 @@ it("停用经验关联纯文字已接纳提交时允许不附带成果版本提�
   const decision = screen.getByLabelText("停用决定消息");
   await within(decision).findByRole("option", { name: /同意停用旧版导出器/ });
   fireEvent.change(decision, { target: { value: retirementAnswer.id } });
-  fireEvent.change(screen.getByLabelText("替代版本"), { target: { value: "v2" } });
   fireEvent.click(screen.getByText("关联任务与成果证据", { selector: "summary" }));
   await screen.findByRole("option", { name: "纯文字修复" });
-  fireEvent.change(screen.getByLabelText("来源任务"), { target: { value: "task" } });
-  await screen.findByRole("option", { name: /纯文字结论提交/ });
-  fireEvent.change(screen.getByLabelText("已接纳提交"), { target: { value: "review" } });
+
+  fireEvent.change(screen.getByLabelText("来源任务"), { target: { value: "text-task" } });
+  await screen.findByText("此任务没有带成果版本的已接纳提交，停用时可不关联任务证据。");
+  expect(within(screen.getByLabelText("已接纳提交")).queryByRole("option", { name: /纯文字结论提交/ })).toBeNull();
+
   const submit = screen.getByRole("button", { name: "确认停用经验" });
   const form = submit.closest("form");
   expect(form).not.toBeNull();
+  expect(form?.checkValidity()).toBe(false);
+
+  fireEvent.change(screen.getByLabelText("来源任务"), { target: { value: "art-task" } });
+  await screen.findByRole("option", { name: /带成果结论提交/ });
+  fireEvent.change(screen.getByLabelText("已接纳提交"), { target: { value: "art-review" } });
+  expect(form?.checkValidity()).toBe(false);
+  await screen.findByRole("option", { name: "兼容报告" });
+  fireEvent.change(screen.getByLabelText("来源成果"), { target: { value: "artifact" } });
+  await screen.findByRole("option", { name: /版本.*2026/ });
+  fireEvent.change(screen.getByLabelText("成果版本"), { target: { value: "v2" } });
+  expect(form?.checkValidity()).toBe(false);
+  fireEvent.change(screen.getByLabelText("替代版本"), { target: { value: "v2" } });
+  expect(form?.checkValidity()).toBe(true);
+
+  fireEvent.change(screen.getByLabelText("替代版本"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("来源任务"), { target: { value: "" } });
   expect(form?.checkValidity()).toBe(true);
   fireEvent.click(submit);
   await screen.findByText("经验已停用，来源与原结论仍可查看。");
   expect(request).toHaveBeenCalledWith(path + "/experience/retire", { method: "POST", body: {
-    retirement_message_id: retirementAnswer.id, replacement_version: "v2", ...options, artifact: undefined,
+    retirement_message_id: retirementAnswer.id, replacement_version: undefined,
+    review_id: undefined, submission_id: undefined, task_id: undefined, artifact: undefined,
   } });
 });
 
