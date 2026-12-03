@@ -37,6 +37,10 @@ function memberAllowsTool(member: Member, tool: MemberToolName) {
   return !member.tools?.length || member.tools.includes(tool);
 }
 
+function terminatedDelegationOwnerState(state?: RunState) {
+  return state === "aborted" || state === "aborted_after_crash" || state === "failed_reconciled";
+}
+
 function DelegationForm({ members, path, threadID, write }: { members: Member[]; path: string; threadID: string; write: Write }) {
   const [memberID, setMemberID] = useState("");
   const [artifactID, setArtifactID] = useState("");
@@ -113,13 +117,15 @@ export function TaskCollaboration({ context, write, path, task }: {
   const hasOwnerTurn = !!executionThread && ownerTurn.data?.member_id === owner && !scopeError;
   const ownerFrozen = currentAttempt?.state === "unknown" || currentAttempt?.state === "cancel_requested" ||
     ownerTurn.data?.state === "unknown" || ownerTurn.data?.state === "cancel_requested";
+  const delegationNeedsNewAttempt = task.status === "open" && !ownerFrozen &&
+    (terminatedDelegationOwnerState(currentAttempt?.state) || (hasOwnerTurn && terminatedDelegationOwnerState(ownerTurn.data?.state)));
   const policy = useRead<Pick<Policy, "coordinator_member_id" | "enabled" | "allow_preparation" | "discussion_budget">>(context,
     hasOwnerTurn ? query(channelPath(task) + "/policy", { thread_id: executionThread }) : undefined);
   const coordinatorID = policy.data?.coordinator_member_id;
   const canHandBack = hasOwnerTurn && !ownerFrozen && !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
     member.id === coordinatorID && member.status === "active" && !member.task_id &&
     (!member.thread_id || member.thread_id === executionThread));
-  const canDelegate = task.status === "open" && hasOwnerTurn && !ownerFrozen && policy.data?.enabled === true &&
+  const canDelegate = task.status === "open" && hasOwnerTurn && !ownerFrozen && !delegationNeedsNewAttempt && policy.data?.enabled === true &&
     policy.data.allow_preparation === true && policy.data.discussion_budget > 0;
   const providersWithMCP = new Set<string>();
   for (const provider of providers.data ?? []) {
@@ -138,11 +144,12 @@ export function TaskCollaboration({ context, write, path, task }: {
       {!hasOwnerTurn && (task.status === "open" || attemptPath) && (
         scopeError ? <p role="alert">{scopeError}</p> :
         scopeLoading ? <p role="status">正在读取负责人的执行轮次…</p> :
-        <p role="status">等待负责人开始执行。</p>
+        delegationNeedsNewAttempt ? null : <p role="status">等待负责人开始执行。</p>
       )}
       {hasOwnerTurn && ownerFrozen && <p role="status">负责人当前执行处于待对账或取消中，完成对账前不能发起委派或回交。</p>}
       <section aria-label="任务委派">
         <h4>委派</h4>
+        {delegationNeedsNewAttempt && <p role="status">负责人当前执行已结束，需开始新的执行才能发起委派。</p>}
         <Data {...delegations}>
           {delegations.data?.items.length ? delegations.data.items.map(item => <article key={item.id}>
             <p>{item.question}</p>

@@ -114,6 +114,9 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if a.attempt.ID == "" || a.task.Status != domain.TaskOpen || in.DelegateMemberID == a.member.ID {
 		return out, domain.Forbidden
 	}
+	if terminatedDelegationOwnerState(a.attempt.State) || terminatedDelegationOwnerState(a.turn.State) {
+		return out, domain.Problem{Code: domain.PreconditionFailed, Message: "负责人当前执行已结束，需开始新的执行才能发起委派。"}
+	}
 	if strings.TrimSpace(in.Question) == "" || len(in.Question) > 4096 {
 		return out, domain.Invalid
 	}
