@@ -310,7 +310,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		status := s.providerStatus(member.ProviderID)
 		if verifying {
-			if err := s.verifierProviderEligibility(status); err != nil {
+			if _, err := s.verifierProviderAccount(status, member.Model); err != nil {
 				if !readyProvider(status) {
 					return domain.Conflict
 				}

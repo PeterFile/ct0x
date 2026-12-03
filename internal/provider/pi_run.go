@@ -38,12 +38,20 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 		return r, domain.Invalid
 	}
 	account := binding.piAccount
-	if !binding.accountReady {
-		model := account.alternateModel(req.Model)
+	var model domain.PiModel
+	if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
+		model, err = binding.verifierModel(req.Model)
+	} else if !binding.accountReady {
+		model = account.alternateModel(req.Model)
 		if account.source == "" || !model.Valid() {
-			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
-			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
+			err = domain.Unavailable
 		}
+	}
+	if err != nil {
+		r.Reason = "所选提供方的账户尚未就绪，请重新检测"
+		return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
+	}
+	if model.Valid() {
 		if err := binding.checkPiModelAccount(ctx, model); err != nil {
 			r.Reason = err.Error()
 			return r, err
@@ -132,7 +140,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 			}
 			r.Process = run.identity
 		}
-		state, err = run.verifiedState(ctx, req, account.model)
+		state, err = run.verifiedState(ctx, req, account.model, binding.accountReady && !model.Valid())
 		if err != nil {
 			var problem domain.Problem
 			if errors.As(err, &problem) {
@@ -177,7 +185,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	return r, err
 }
 
-func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checkedModel domain.PiModel) (piState, error) {
+func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checkedModel domain.PiModel, matchReference bool) (piState, error) {
 	state, err := readPiState(r.wire)
 	if err != nil {
 		return state, err
@@ -189,7 +197,7 @@ func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checke
 	binding := r.scope.binding
 	model := state.model()
 	matches := model == checkedModel
-	if req.Model != "" && binding.accountReady {
+	if req.Model != "" && matchReference {
 		matches = piModelMatches(model, req.Model)
 	}
 	if !model.Valid() || !matches {

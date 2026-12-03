@@ -872,10 +872,12 @@ func TestPiConnectionFixture(t *testing.T) {
 		if os.Getenv("PI_CONNECTION_FIXTURE_OTHER_READY") == "1" && vendor == piFixtureOtherVendor && model == "another-model" {
 			verified = vendor
 		}
-		if err := os.WriteFile(checkFile, []byte(vendor+"/"+model), 0600); err != nil {
-			os.Exit(17)
-		}
-		if (vendor != piFixtureVendor || model != piFixtureModel) && os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK") == "1" {
+		ref := vendor + "/" + model
+		hold := os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK")
+		if hold == ref || (hold == "1" && (vendor != piFixtureVendor || model != piFixtureModel)) {
+			if err := os.WriteFile(checkFile, []byte(ref), 0600); err != nil {
+				os.Exit(17)
+			}
 			for {
 				if _, err := os.Stat(checkFile + ".release"); err == nil {
 					break

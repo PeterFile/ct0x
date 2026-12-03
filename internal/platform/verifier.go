@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -201,12 +202,35 @@ type verificationTarget struct {
 	policy     domain.Policy
 }
 
-func (s *Service) verifierProviderEligibility(status domain.ProviderStatus) error {
+type verifierAccount struct {
+	selection    domain.ProviderSelection
+	state        domain.AccountState
+	defaultModel domain.PiModel
+	ref          string
+}
+
+var verifierAccountUnavailable = domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器账户尚不可用，请检查登录状态"}
+
+func (s *Service) verifierProviderAccount(status domain.ProviderStatus, ref string) (verifierAccount, error) {
 	if !s.supportsMCPTools(status) {
-		return domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器未启用独立验证工具"}
+		return verifierAccount{}, domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器未启用独立验证工具"}
 	}
-	if !readyProvider(status) {
-		return domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器账户尚不可用，请检查登录状态"}
+	if _, checkable := s.provider.(domain.ModelAccountChecker); !readyProvider(status) && (!checkable || !s.canScheduleMember(status, ref)) {
+		return verifierAccount{}, verifierAccountUnavailable
+	}
+	return verifierAccount{selection: status.Selection(), state: status.Account, defaultModel: status.PiResolvedModel, ref: ref}, nil
+}
+
+func (s *Service) checkVerifierAccount(ctx context.Context, account verifierAccount) error {
+	p, ok := s.provider.(domain.ModelAccountChecker)
+	if !ok || account.selection.ID != "pi" || !account.selection.Bound() {
+		return nil
+	}
+	if err := p.CheckModelAccount(ctx, account.selection, account.ref); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return verifierAccountUnavailable
 	}
 	return nil
 }
@@ -235,50 +259,114 @@ func loadVerificationTarget(r domain.Reader, scope domain.Scope, taskID, subID d
 	return target, err
 }
 
-func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.Page[domain.Member], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) {
-		target, err := loadVerificationTarget(r, scope, taskID, subID)
-		if err != nil {
-			return domain.Page[domain.Member]{}, err
-		}
-		versions, err := submissionArtifactVersions(r, target.scope, target.submission)
-		if err != nil {
-			return domain.Page[domain.Member]{}, err
-		}
-		page, err := r.Members(target.scope, q)
-		if err != nil {
-			return page, err
-		}
+func verificationCandidates(r domain.Reader, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.Page[domain.Member], error) {
+	target, err := loadVerificationTarget(r, scope, taskID, subID)
+	if err != nil {
+		return domain.Page[domain.Member]{}, err
+	}
+	versions, err := submissionArtifactVersions(r, target.scope, target.submission)
+	if err != nil {
+		return domain.Page[domain.Member]{}, err
+	}
+	page, err := r.Members(target.scope, q)
+	if err == nil {
 		page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
-			return !verifierEligibleForSubmission(target.task, target.submission, member) ||
-				verifierAuthoredArtifact(member.ID, versions) ||
-				s.verifierProviderEligibility(s.providerStatus(member.ProviderID)) != nil
+			return !verifierEligibleForSubmission(target.task, target.submission, member) || verifierAuthoredArtifact(member.ID, versions)
 		})
-		return page, nil
+	}
+	return page, err
+}
+
+func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.Page[domain.Member], error) {
+	page, err := view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) {
+		return verificationCandidates(r, scope, taskID, subID, q)
+	})
+	if err != nil {
+		return page, err
+	}
+	checked := make(map[verifierAccount]bool)
+	for _, member := range page.Items {
+		account, err := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
+		if err != nil {
+			continue
+		}
+		if _, ok := checked[account]; !ok {
+			checked[account] = s.checkVerifierAccount(ctx, account) == nil
+			if ctx.Err() != nil {
+				return domain.Page[domain.Member]{}, ctx.Err()
+			}
+		}
+	}
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) {
+		page, err := verificationCandidates(r, scope, taskID, subID, q)
+		if err == nil {
+			page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
+				account, err := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
+				return err != nil || !checked[account]
+			})
+		}
+		return page, err
 	})
 }
 
-func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput, m domain.Mutation) (domain.Verification, error) {
-	return mutate(ctx, s, "request_verification:"+string(taskID), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
-		var out domain.Verification
-		if in.SubmissionID == "" || in.VerifierMemberID == "" {
-			return out, domain.Invalid
+func loadVerificationRequest(r domain.Reader, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput) (verificationTarget, domain.Member, error) {
+	if in.SubmissionID == "" || in.VerifierMemberID == "" {
+		return verificationTarget{}, domain.Member{}, domain.Invalid
+	}
+	target, err := loadVerificationTarget(r, scope, taskID, in.SubmissionID)
+	if err != nil {
+		return target, domain.Member{}, err
+	}
+	member, err := r.Member(target.scope, in.VerifierMemberID)
+	if err != nil {
+		return target, member, err
+	}
+	_, err = checkVerifierEligibility(r, target.scope, target.task, target.submission, member)
+	return target, member, err
+}
+
+func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput, m domain.Mutation) (out domain.Verification, err error) {
+	record := domain.IdempotencyRecord{Operation: "request_verification:" + string(taskID), ActorID: domain.LocalUser, ScopeID: scopeID(scope), Key: m.Key, PayloadSHA256: m.PayloadSHA256}
+	if !validIdempotency(record) {
+		return out, domain.Invalid
+	}
+	var prior *domain.IdempotencyRecord
+	member, err := view(ctx, s, func(r domain.Reader) (domain.Member, error) {
+		prior, err = r.Idempotency(record)
+		if err != nil || prior != nil {
+			return domain.Member{}, err
 		}
-		target, err := loadVerificationTarget(tx, scope, taskID, in.SubmissionID)
+		_, member, err := loadVerificationRequest(r, scope, taskID, in)
+		return member, err
+	})
+	if err != nil {
+		return out, err
+	}
+	if prior != nil {
+		err = json.Unmarshal(prior.Result, &out)
+		return out, err
+	}
+	checked, accountErr := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
+	if accountErr == nil {
+		accountErr = s.checkVerifierAccount(ctx, checked)
+	}
+	return commitMutation(ctx, s, record, nil, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
+		var out domain.Verification
+		target, member, err := loadVerificationRequest(tx, scope, taskID, in)
 		if err != nil {
 			return out, err
+		}
+		current, err := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
+		if err != nil {
+			return out, err
+		}
+		if current != checked {
+			return out, domain.PreconditionFailed
+		}
+		if accountErr != nil {
+			return out, accountErr
 		}
 		task, sub, submittedScope := target.task, target.submission, target.scope
-		member, err := tx.Member(submittedScope, in.VerifierMemberID)
-		if err != nil {
-			return out, err
-		}
-		if err := s.verifierProviderEligibility(s.providerStatus(member.ProviderID)); err != nil {
-			return out, err
-		}
-		if _, err := checkVerifierEligibility(tx, submittedScope, task, sub, member); err != nil {
-			return out, err
-		}
 		id := newID()
 		out = domain.Verification{ID: id, RequestID: id, TaskID: taskID, TaskRevision: sub.TaskRevision, VerifierID: in.VerifierMemberID,
 			Artifacts: sub.Artifacts, PolicyID: target.policy.ID, CreatedAt: now(),

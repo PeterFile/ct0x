@@ -117,6 +117,10 @@ type ModelAccountProvider interface {
 	AlternateModelCandidate(ProviderSelection) func(model string) bool
 }
 
+type ModelAccountChecker interface {
+	CheckModelAccount(context.Context, ProviderSelection, string) error
+}
+
 type Service interface {
 	Events() EventBus
 	Workspace(context.Context) (Workspace, error)

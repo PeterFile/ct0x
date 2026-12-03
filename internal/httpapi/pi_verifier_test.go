@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -88,10 +89,16 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			twin := member("同型号的备选验证者", model)
 			missing := member("没有凭据的验证者", "offline-missing/another-model")
 			mismatched := member("凭据厂商不符的验证者", "offline-mismatched/another-model")
-			candidates := func(want ...domain.ID) {
+			candidates := func() *httptest.ResponseRecorder {
+				t.Helper()
+				return callHTTP(t, server, "GET", taskURL+"/verification-candidates?submission_id="+string(sub.ID), "", nil)
+			}
+			assertCandidates := func(w *httptest.ResponseRecorder, want ...domain.ID) {
 				t.Helper()
 				var page domain.Page[domain.Member]
-				call("GET", taskURL+"/verification-candidates?submission_id="+string(sub.ID), "", "", 200, &page)
+				if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != 200 {
+					t.Fatalf("candidate list returned %d %s", w.Code, w.Body)
+				}
 				var got []domain.ID
 				for _, record := range page.Items {
 					got = append(got, record.ID)
@@ -118,7 +125,19 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			if tc.account == domain.AccountLoggedIn {
 				want = append(want, defaultMember.ID, defaultModelMember.ID)
 			}
-			candidates(want...)
+			assertCandidates(candidates(), want...)
+			if tc.name == "unknown_default" {
+				afterExit := piVerifierAccountCheckWhileMemberLeaves(t, fixture, server, channelURL, twin.ID, tc.verifierModel, candidates)
+				assertCandidates(afterExit, verifier.ID)
+				departing := member("请求期间退出的验证者", model)
+				refused := piVerifierAccountCheckWhileMemberLeaves(t, fixture, server, channelURL, departing.ID, tc.verifierModel, func() *httptest.ResponseRecorder {
+					body := fmt.Sprintf(`{"submission_id":%q,"verifier_member_id":%q}`, sub.ID, departing.ID)
+					return callHTTP(t, server, "POST", taskURL+"/verification-requests", body, http.Header{"Idempotency-Key": {"verifier-leaves"}})
+				})
+				if refused.Code != 403 {
+					t.Fatalf("verification scheduled after member exited: %d %s", refused.Code, refused.Body)
+				}
+			}
 			request(owner.ID, "reject-owner", 403, nil)
 			request(missing.ID, "reject-missing-credentials", 403, nil)
 			request(mismatched.ID, "reject-other-vendor-credentials", 403, nil)
@@ -179,7 +198,11 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 				call("GET", taskURL+"/verifications", "", "", 200, &checks)
 				i := slices.IndexFunc(checks.Items, func(check domain.Verification) bool { return check.ID == queued.ID })
 				if i >= 0 && checks.Items[i].ExecutionState == domain.RunNotStarted {
-					if len(checks.Items) != 3 || checks.Items[i].VerdictID != "" {
+					passed := slices.ContainsFunc(checks.Items, func(check domain.Verification) bool {
+						return check.RequestID == pending.ID && check.Outcome == domain.VerificationPassed &&
+							check.VerifierID == verifier.ID && check.Evidence == "核对了固定样本正文"
+					})
+					if len(checks.Items) != 3 || checks.Items[i].VerdictID != "" || !passed {
 						t.Fatalf("credential loss changed verification verdicts: %+v", checks.Items)
 					}
 					break
@@ -210,7 +233,7 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			closeServer()
 			fixture.mcpURL = ""
 			server, _, _ = fixture.open(t, tc.registry)
-			candidates()
+			assertCandidates(candidates())
 			request(verifier.ID, "without-mcp-context", 403, nil)
 		})
 	}
@@ -246,4 +269,34 @@ func waitPiVerifierPrompt(t *testing.T, fixture piConnectionFixture) (string, ht
 	}
 	t.Fatal("the offline Pi process did not receive a verifier prompt")
 	return "", nil, nil
+}
+
+func piVerifierAccountCheckWhileMemberLeaves(t *testing.T, fixture piConnectionFixture, server *http.Server, channel string,
+	member domain.ID, model domain.PiModel, request func() *httptest.ResponseRecorder) *httptest.ResponseRecorder {
+	t.Helper()
+	t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK", model.Provider+"/"+model.Model)
+	defer t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK", "")
+	requested := make(chan *httptest.ResponseRecorder, 1)
+	go func() { requested <- request() }()
+	exited := make(chan *httptest.ResponseRecorder, 1)
+	fixture.observeAccountCheck(t, model, false, func() {
+		go func() {
+			exited <- callHTTP(t, server, "DELETE", channel+"/members/"+string(member), "", http.Header{"Idempotency-Key": {"leave"}})
+		}()
+		select {
+		case w := <-exited:
+			if w.Code != 200 {
+				t.Errorf("member failed to leave during verifier account check: %d %s", w.Code, w.Body)
+			}
+		case <-time.After(3 * time.Second):
+			t.Error("member exit was blocked by the verifier account check")
+		}
+	})
+	select {
+	case w := <-requested:
+		return w
+	case <-time.After(3 * time.Second):
+		t.Fatal("verification request did not return after releasing the single account check")
+		return nil
+	}
 }

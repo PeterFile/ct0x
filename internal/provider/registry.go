@@ -218,6 +218,13 @@ func (r *Registry) AlternateModelCandidate(selection domain.ProviderSelection) f
 	return nil
 }
 
+func (r *Registry) CheckModelAccount(ctx context.Context, selection domain.ProviderSelection, model string) error {
+	if base, ok := r.base.(domain.ModelAccountChecker); ok {
+		return base.CheckModelAccount(ctx, selection, model)
+	}
+	return domain.Unavailable
+}
+
 func (r *Registry) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
 	if _, ok := r.selected[req.ProviderID]; ok {
 		return domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID, Reason: "所选传输不支持会话压缩"}, domain.Unavailable

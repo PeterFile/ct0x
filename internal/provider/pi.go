@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
@@ -45,6 +46,41 @@ func (p *Provider) AlternateModelCandidate(selection domain.ProviderSelection) f
 		return nil
 	}
 	return func(ref string) bool { return binding.piAccount.alternateModel(ref).Valid() }
+}
+
+func (b *executableBinding) verifierModel(ref string) (domain.PiModel, error) {
+	account := b.piAccount
+	if b.accountReady && (ref == "" || piModelMatches(account.model, ref) ||
+		(!strings.Contains(ref, "/") && (domain.PiModel{Provider: account.model.Provider, Model: ref}).Valid())) {
+		return domain.PiModel{}, nil
+	}
+	if model := account.alternateModel(ref); account.source != "" && model.Valid() {
+		return model, nil
+	}
+	return domain.PiModel{}, domain.Unavailable
+}
+
+func (p *Provider) CheckModelAccount(ctx context.Context, selection domain.ProviderSelection, ref string) error {
+	if selection.ID != "pi" || !selection.Bound() {
+		return domain.Unavailable
+	}
+	binding, _ := p.observedExecutable(selection.ID)
+	if binding == nil || binding.selection != selection {
+		return domain.Unavailable
+	}
+	model, err := binding.verifierModel(ref)
+	if err != nil {
+		return err
+	}
+	if model.Valid() {
+		err = binding.checkPiModelAccount(ctx, model)
+	} else {
+		err = binding.check()
+	}
+	if current, _ := p.observedExecutable(selection.ID); current != binding {
+		return domain.Unavailable
+	}
+	return err
 }
 
 func (p *Provider) UsePiModel(model domain.PiModel) {
