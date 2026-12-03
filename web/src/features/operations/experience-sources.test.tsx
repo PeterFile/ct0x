@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import { App } from "../../App";
-import type { Member, Scope } from "../../api/types";
+import type { Member, Message, Scope } from "../../api/types";
 import type { ApiRequest } from "./shared";
 
 const scope: Scope = { project_id: "project", channel_id: "channel", thread_id: "source" };
@@ -10,12 +10,16 @@ const project = "/api/v1/projects/project";
 const channel = project + "/channels/channel";
 const path = project + "/project-experiences";
 const list = path + "?channel_id=channel";
+const receipts = "/api/v1/me/pending-decisions?status=answered&project_id=project&channel_id=channel&thread_id=source&limit=100";
 const empty = { items: [], next_cursor: "" };
 const time = "2026-11-29T12:00:00Z";
 const member = { id: "worker", name: "接手成员", status: "active" } as Member;
-const source = { id: "original", sender_id: "author", source_kind: "member", content: "旧版导出从这一行开始", thread_id: "source", created_at: time };
-const confirmed = { id: "confirm", sender_id: "user", source_kind: "local_user_chat", content: "确认继续用旧版导出", thread_id: "source", created_at: time };
-const retirement = { id: "retire", sender_id: "user", source_kind: "local_user_chat", content: "决定停用旧导出器", thread_id: "source", created_at: time };
+const source: Message = { ...scope, id: "original", sequence: 1, sender_id: "author", source_kind: "member", content: "旧版导出从这一行开始", created_at: time };
+const confirmed: Message = { ...scope, id: "confirm", sequence: 3, sender_id: "user", source_kind: "local_user_chat", content: "确认继续用旧版导出", created_at: time };
+const retirement: Message = { ...confirmed, id: "retire", sequence: 6, content: "决定停用旧导出器" };
+const startNotice: Message = { ...confirmed, id: "start", sequence: 5, source_kind: "local_user_policy", content: "开始执行任务：核对导出" };
+const approval: Message = { ...confirmed, id: "approval", sequence: 4, source_kind: "local_user_policy", reply_to_message_id: source.id, content: "同意保留旧版导出器" };
+const retirementAnswer: Message = { ...approval, id: "retirement-answer", sequence: 7, reply_to_message_id: "retirement-question", content: "同意停用旧版导出器" };
 const item = {
   id: "experience", project_id: "project", channel_id: "channel", thread_id: "source",
   problem: "导出问题", decision: "使用旧版导出器", component: "CSV", applicable_version: "v1",
@@ -31,14 +35,34 @@ function libraryRequest(routes: Record<string, unknown>) {
   return request;
 }
 
+function decisionReceipt(message: Message) {
+  return {
+    ...scope, id: `decision-${message.id}`, status: "answered", answer_message_id: message.id,
+    source_message_id: message.reply_to_message_id, answer_text: message.content,
+  };
+}
+
 it("从话题和可见原话选择经验来源，并跨页保留已选消息", async () => {
   const history = channel + "/history?thread_id=source";
+  const corrected = { ...source, thread_id: "target", effective_thread_id: "source" };
+  const movedOut = { ...confirmed, id: "moved", content: "归入其他话题的确认", effective_thread_id: "target" };
+  const wrongAnswer = { ...approval, id: "wrong-answer", content: "回执指向另一条答复" };
+  const wrongReply = { ...approval, id: "wrong-reply", content: "引用与回执不同" };
+  const wrongText = { ...approval, id: "wrong-text", content: "正文与回执不同" };
+  const wrongScope = { ...approval, id: "wrong-scope", content: "回执来自其他话题" };
   const request = libraryRequest({
     ["GET " + list]: empty,
     ["GET " + channel + "/threads"]: { ...empty, items: threads },
-    ["GET " + history]: { items: [source], next_cursor: "1" },
-    ["GET " + history + "&before=1"]: { ...empty, items: [confirmed] },
-    ["POST " + path]: item,
+    ["GET " + history]: { items: [startNotice, approval, confirmed, movedOut, wrongAnswer, wrongReply, wrongText, wrongScope], next_cursor: "3" },
+    ["GET " + history + "&before=3"]: { ...empty, items: [corrected] },
+    ["GET " + receipts]: { next_cursor: "older-receipts", items: [
+      { ...decisionReceipt(wrongAnswer), answer_message_id: "other-answer" },
+      { ...decisionReceipt(wrongReply), source_message_id: "other-question" },
+      { ...decisionReceipt(wrongText), answer_text: "另一段正文" },
+      { ...decisionReceipt(wrongScope), thread_id: "target" },
+    ] },
+    ["GET " + receipts + "&before=older-receipts"]: { ...empty, items: [decisionReceipt(approval)] },
+    ["POST " + path]: { ...item, confirmation_message_id: approval.id },
   });
   render(<OperationsPanel section="experiences" scope={{ ...scope, thread_id: undefined }} members={[]} revision={0} request={request as ApiRequest} />);
   await screen.findByRole("option", { name: "导出复盘" });
@@ -48,17 +72,25 @@ it("从话题和可见原话选择经验来源，并跨页保留已选消息", a
   fireEvent.change(screen.getByLabelText("适用组件"), { target: { value: item.component } });
   fireEvent.change(screen.getByLabelText("适用版本"), { target: { value: item.applicable_version } });
   const original = screen.getByLabelText("原始消息");
-  await within(original).findByRole("option", { name: /旧版导出从这一行开始/ });
-  fireEvent.change(original, { target: { value: source.id } });
-  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
   const confirmation = screen.getByLabelText("确认消息");
   await within(confirmation).findByRole("option", { name: /确认继续用旧版导出/ });
-  fireEvent.change(confirmation, { target: { value: confirmed.id } });
-  expect(original).toHaveValue(source.id);
+  expect(within(confirmation).queryByRole("option", { name: /开始执行任务/ })).toBeNull();
+  expect(within(original).queryByRole("option", { name: /开始执行任务/ })).toBeNull();
+  confirmation.focus();
+  await within(confirmation).findByRole("option", { name: /同意保留旧版导出器/ });
+  for (const message of [movedOut, wrongAnswer, wrongReply, wrongText, wrongScope]) {
+    expect(within(confirmation).queryByRole("option", { name: `你 · ${message.content}` })).toBeNull();
+  }
+  expect(confirmation).toHaveFocus();
+  fireEvent.change(confirmation, { target: { value: approval.id } });
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  await within(original).findByRole("option", { name: /旧版导出从这一行开始/ });
+  fireEvent.change(original, { target: { value: source.id } });
+  expect(confirmation).toHaveValue(approval.id);
   fireEvent.click(screen.getByRole("button", { name: "保存项目经验" }));
   await screen.findByText("项目经验已保存。");
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: expect.objectContaining({
-    channel_id: scope.channel_id, thread_id: "source", original_message_id: source.id, confirmation_message_id: confirmed.id,
+    channel_id: scope.channel_id, thread_id: "source", original_message_id: source.id, confirmation_message_id: approval.id,
   }) });
   expect(screen.queryByLabelText(/消息 ID|话题 ID|成果 ID|任务 ID/)).toBeNull();
 });
@@ -66,12 +98,13 @@ it("从话题和可见原话选择经验来源，并跨页保留已选消息", a
 it("选择停用决定、已接纳提交和钉选成果版本，并跳转到三条来源原话", async () => {
   const options = { task_id: "task", review_id: "review", submission_id: "submission",
     artifact: { artifact_id: "artifact", version_id: "v2" } };
-  const retired = { ...item, retired_at: time, retirement: { retirement_message_id: retirement.id, replacement_version: "v2", ...options } };
+  const retired = { ...item, retired_at: time, retirement: { retirement_message_id: retirementAnswer.id, replacement_version: "v2", ...options } };
   const task = channel + "/tasks/task";
   let saved = item;
   const request = libraryRequest({
     ["GET " + list]: () => ({ ...empty, items: [saved] }),
-    ["GET " + channel + "/history?thread_id=source"]: { ...empty, items: [source, retirement] },
+    ["GET " + channel + "/history?thread_id=source"]: { ...empty, items: [source, startNotice, retirement, retirementAnswer] },
+    ["GET " + receipts]: { ...empty, items: [decisionReceipt(retirementAnswer)] },
     ["GET " + channel + "/tasks?thread_id=source"]: { ...empty, items: [{ id: "task", title: "兼容修复" }] },
     ["GET " + task + "/submissions?thread_id=source"]: { ...empty, items: [{ id: "submission", summary: "修复提交", artifacts: [options.artifact], created_at: time }] },
     ["GET " + task + "/reviews?thread_id=source"]: { ...empty, items: [{ id: "review", submission_id: "submission", outcome: "accepted", reviewed_by: "user", created_at: time }] },
@@ -85,8 +118,11 @@ it("选择停用决定、已接纳提交和钉选成果版本，并跳转到三�
   fireEvent.click(screen.getByText("停用经验", { selector: "summary" }));
   const decision = screen.getByLabelText("停用决定消息");
   await within(decision).findByRole("option", { name: /决定停用旧导出器/ });
+  expect(within(decision).queryByRole("option", { name: /开始执行任务/ })).toBeNull();
   expect(within(decision).queryByRole("option", { name: /旧版导出从这一行开始/ })).toBeNull();
-  fireEvent.change(decision, { target: { value: retirement.id } });
+  await within(decision).findByRole("option", { name: /同意停用旧版导出器/ });
+  fireEvent.change(decision, { target: { value: retirementAnswer.id } });
+  expect(decision).toHaveValue(retirementAnswer.id);
   fireEvent.change(screen.getByLabelText("替代版本"), { target: { value: "v2" } });
   fireEvent.click(screen.getByText("关联任务与成果证据", { selector: "summary" }));
   await screen.findByRole("option", { name: "兼容修复" });
@@ -100,12 +136,12 @@ it("选择停用决定、已接纳提交和钉选成果版本，并跳转到三�
   fireEvent.click(screen.getByRole("button", { name: "确认停用经验" }));
   await screen.findByText("经验已停用，来源与原结论仍可查看。");
   expect(request).toHaveBeenCalledWith(path + "/experience/retire", { method: "POST", body: {
-    retirement_message_id: retirement.id, replacement_version: "v2", ...options,
+    retirement_message_id: retirementAnswer.id, replacement_version: "v2", ...options,
   } });
   fireEvent.click(screen.getByRole("button", { name: "查看原始消息" }));
   fireEvent.click(screen.getByRole("button", { name: "查看确认消息" }));
   fireEvent.click(await screen.findByRole("button", { name: "查看停用消息" }));
-  expect(onMessageJump.mock.calls).toEqual([source.id, confirmed.id, retirement.id].map(message_id =>
+  expect(onMessageJump.mock.calls).toEqual([source.id, confirmed.id, retirementAnswer.id].map(message_id =>
     [{ project_id: "project", channel_id: "channel", message_id }]));
 });
 
