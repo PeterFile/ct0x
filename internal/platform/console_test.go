@@ -161,6 +161,92 @@ func TestConsoleCoalescesPendingQuestionAndVersionsMaterialChange(t *testing.T) 
 	}
 }
 
+func TestConsoleDistinctTurnsWithSameQuestionAndDifferentFactsKeepSeparateDecisions(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "审核成员", domain.Permanent)
+	releases := make(chan chan struct{}, 4)
+	f.p.run = func(ctx context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		if err := emit(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "console-turns"}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		done := make(chan struct{})
+		releases <- done
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return domain.ExecutionReceipt{State: domain.RunUnknown, Process: process}, ctx.Err()
+		}
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: "console-turns", AcceptedAt: &at, FinishedAt: &at}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	firstMsg := f.message(t, domain.MessageInput{Content: "审核第一份材料", RecipientMemberIDs: []domain.ID{member.ID}}, key("turn-1"))
+	scope := firstMsg.Message.Scope
+	turn1 := nextConsoleRun(t, f)
+	rel1 := <-releases
+	propose := func(id domain.ExecutionIdentity, facts, mutation string) domain.Decision {
+		t.Helper()
+		res, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{
+			Name:          domain.ToolProposeTaskDecision,
+			PayloadSHA256: key(mutation).PayloadSHA256,
+			Input: domain.ToolProposeDecisionInput{
+				ToolWrite: domain.ToolWrite{IdempotencyKey: mutation},
+				Question:  "是否批准？",
+				Facts:     facts,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(domain.Decision)
+	}
+	finance := propose(turn1, "财务报表数据已核对", "finance-decision")
+	close(rel1)
+	waitProviderRun(t, f, member.ID, domain.RunSucceeded)
+
+	f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "审核第二份材料", RecipientMemberIDs: []domain.ID{member.ID}}, key("turn-2"))
+	turn2 := nextConsoleRun(t, f)
+	rel2 := <-releases
+	support := propose(turn2, "客服样本数据已核对", "support-decision")
+	close(rel2)
+	waitFor(t, func() bool {
+		run, err := f.s.AgentRun(f.ctx, turn2.TurnID)
+		return err == nil && run.State == domain.RunSucceeded
+	})
+	if support.ID == finance.ID || support.SourceMessageID == finance.SourceMessageID || finance.Version != 1 || support.Version != 1 {
+		t.Fatalf("distinct turns with different facts overwrote first decision: finance=%+v support=%+v", finance, support)
+	}
+
+	f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "再次提醒第二份材料", RecipientMemberIDs: []domain.ID{member.ID}}, key("turn-3"))
+	turn3 := nextConsoleRun(t, f)
+	rel3 := <-releases
+	duplicate := propose(turn3, "客服样本数据已核对", "support-duplicate")
+	close(rel3)
+	waitFor(t, func() bool {
+		run, err := f.s.AgentRun(f.ctx, turn3.TurnID)
+		return err == nil && run.State == domain.RunSucceeded
+	})
+	if duplicate.ID != support.ID || duplicate.Version != 1 {
+		t.Fatalf("identical facts across turns did not coalesce: support=%+v duplicate=%+v", support, duplicate)
+	}
+
+	pending, err := f.s.PendingDecisions(f.ctx, scope, domain.PageQuery{})
+	if err != nil || len(pending.Items) != 2 {
+		t.Fatalf("expected 2 independent pending decisions, got %d (err=%v)", len(pending.Items), err)
+	}
+	if _, err := f.s.AnswerDecision(f.ctx, finance.ID, domain.AnswerInput{Version: finance.Version, Text: "批准财务报表"}, key("ans-finance")); err != nil {
+		t.Fatalf("answer finance decision: %v", err)
+	}
+	if _, err := f.s.AnswerDecision(f.ctx, support.ID, domain.AnswerInput{Version: support.Version, Text: "批准客服样本"}, key("ans-support")); err != nil {
+		t.Fatalf("answer support decision: %v", err)
+	}
+}
+
 func TestConsoleTwoMembersCoalesceOneScopedGap(t *testing.T) {
 	f := newFixture(t)
 	one := f.member(t, "告警验证成员", domain.Permanent)
