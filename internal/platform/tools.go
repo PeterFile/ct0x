@@ -388,7 +388,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			}
 			return s.toolWorkspaceRead(ctx, id, in)
 		}
-		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) { return s.toolReadArtifact(r, a, in) })
+		return s.toolReadArtifact(ctx, id, in)
 	case domain.ToolSearchSkills:
 		in, ok := call.Input.(domain.ToolSearchSkillsInput)
 		if !ok {

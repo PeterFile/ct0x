@@ -124,37 +124,61 @@ func auditTurnRead(tx domain.Transaction, events *[]domain.Event, id domain.Exec
 	return nil
 }
 
-func (s *Service) toolReadArtifact(r domain.Reader, a access, in domain.ToolReadArtifactInput) (domain.ToolReadArtifactResult, error) {
+func (s *Service) readArtifactVersion(ctx context.Context, id domain.ExecutionIdentity, authorize func(domain.Reader) (domain.ArtifactVersion, error)) (domain.ToolReadArtifactResult, error) {
 	var out domain.ToolReadArtifactResult
-	if in.ArtifactID == "" || in.VersionID == "" {
-		return out, domain.Invalid
+	version, err := view(ctx, s, authorize)
+	if err != nil {
+		return out, err
 	}
-	var v domain.ArtifactVersion
-	var err error
-	if in.ReadGrantID != "" {
-		if a.delegation != nil {
-			return out, domain.Forbidden
-		}
-		v, err = grantedArtifactVersion(r, a.turn.Scope, a.member.ID, in.ArtifactRef, in.ReadGrantID)
-	} else {
-		v, err = r.ArtifactVersion(a.turn.Scope, in.ArtifactRef)
+	content, err := s.blobs.ReadVersion(version)
+	if err != nil {
+		return out, err
+	}
+	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		current, err := authorize(tx)
 		if err != nil {
-			return out, err
+			return err
+		}
+		if current.BlobHash != version.BlobHash || current.Size != version.Size {
+			return domain.PreconditionFailed
+		}
+		actual := domain.ArtifactRef{ArtifactID: content.Version.ArtifactID, VersionID: content.Version.ID}
+		return auditTurnRead(tx, events, id, "artifact_read", actual)
+	})
+	if err != nil {
+		return out, err
+	}
+	return domain.ToolReadArtifactResult{ArtifactContent: &content}, nil
+}
+
+func (s *Service) toolReadArtifact(ctx context.Context, id domain.ExecutionIdentity, in domain.ToolReadArtifactInput) (domain.ToolReadArtifactResult, error) {
+	return s.readArtifactVersion(ctx, id, func(r domain.Reader) (domain.ArtifactVersion, error) {
+		a, err := memberAccess(r, id, domain.ToolReadArtifact, false)
+		if err != nil {
+			return domain.ArtifactVersion{}, err
+		}
+		if in.ArtifactID == "" || in.VersionID == "" {
+			return domain.ArtifactVersion{}, domain.Invalid
+		}
+		if in.ReadGrantID != "" {
+			if a.delegation != nil {
+				return domain.ArtifactVersion{}, domain.Forbidden
+			}
+			return grantedArtifactVersion(r, a.turn.Scope, a.member.ID, in.ArtifactRef, in.ReadGrantID)
+		}
+		v, err := r.ArtifactVersion(a.turn.Scope, in.ArtifactRef)
+		if err != nil {
+			return domain.ArtifactVersion{}, err
 		}
 		allowed := memberCanReadArtifact(v, a.member.ID, a.task.ID)
 		if a.delegation != nil {
 			allowed = slices.Contains(a.delegation.Artifacts, in.ArtifactRef) || (v.AuthorID == a.member.ID && taskArtifact(a.task, v))
 		}
 		if !allowed {
-			return out, domain.Forbidden
+			return domain.ArtifactVersion{}, domain.Forbidden
 		}
-	}
-	if err != nil {
-		return out, err
-	}
-	content, err := s.blobs.ReadVersion(v)
-	out.ArtifactContent = &content
-	return out, err
+		return v, nil
+	})
 }
 
 func memberCanReadArtifact(v domain.ArtifactVersion, memberID, taskID domain.ID) bool {
