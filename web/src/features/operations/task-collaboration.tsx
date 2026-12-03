@@ -43,13 +43,14 @@ export function TaskCollaboration({ context, write, path, task }: {
   const scopeError = attempts.error || ownerTurn.error;
   const scopeLoading = !!attemptPath && (!attempts.data || (!!turnID && !ownerTurn.data));
   const hasOwnerTurn = !!executionThread && ownerTurn.data?.member_id === owner && !scopeError;
-  const policy = useRead<Pick<Policy, "coordinator_member_id">>(context, hasOwnerTurn ?
-    query(channelPath(task) + "/policy", { thread_id: executionThread }) : undefined);
+  const policy = useRead<Pick<Policy, "coordinator_member_id" | "enabled" | "allow_preparation" | "discussion_budget">>(context,
+    hasOwnerTurn ? query(channelPath(task) + "/policy", { thread_id: executionThread }) : undefined);
   const coordinatorID = policy.data?.coordinator_member_id;
   const canHandBack = !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
     member.id === coordinatorID && member.status === "active" && !member.task_id &&
     (!member.thread_id || member.thread_id === executionThread));
-  const canDelegate = task.status === "open" && hasOwnerTurn;
+  const canDelegate = task.status === "open" && hasOwnerTurn && policy.data?.enabled === true &&
+    policy.data.allow_preparation === true && policy.data.discussion_budget > 0;
   const providersWithMCP = new Set<string>();
   for (const provider of providers.data ?? []) {
     if (provider.verifier_tools) providersWithMCP.add(provider.id);
