@@ -18,8 +18,9 @@ import (
 	"agentworkspace/internal/provider"
 )
 
-type skillDraftFixtureReply struct {
+type memberReplayFixtureReply struct {
 	Endpoint, Authorization, Receipt string
+	Status                           int
 }
 
 func skillDraftReplayInput() domain.ToolCreateSkillDraftInput {
@@ -27,23 +28,39 @@ func skillDraftReplayInput() domain.ToolCreateSkillDraftInput {
 		Name: "reviewed-draft", Content: skillMarkdown("reviewed-draft", "成员草稿")}
 }
 
-func skillDraftFixtureMCP(t *testing.T, binding skillDraftFixtureReply, name domain.ToolName, args any) *httptest.ResponseRecorder {
+func memberReplayFixtureMCP(t *testing.T, binding memberReplayFixtureReply, name domain.ToolName, args any) *httptest.ResponseRecorder {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-		"params": map[string]any{"name": name, "arguments": args}})
-	if err != nil {
-		t.Fatal(err)
+	return memberReplayFixtureHTTP(t, http.MethodPost, binding.Endpoint, "", binding.Authorization,
+		map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+}
+
+func memberReplayFixtureHTTP(t *testing.T, method, endpoint, key, auth string, input any) *httptest.ResponseRecorder {
+	t.Helper()
+	var body []byte
+	var err error
+	if input != nil {
+		body, err = json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, binding.Endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", binding.Authorization)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("MCP-Protocol-Version", domain.MemberMCPVersion)
+	if input != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("MCP-Protocol-Version", domain.MemberMCPVersion)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -57,15 +74,17 @@ func skillDraftFixtureMCP(t *testing.T, binding skillDraftFixtureReply, name dom
 	return reply
 }
 
-func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("HOME", root)
-	active := make(chan skillDraftFixtureReply, 1)
+func startMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, input any) (fixture, domain.Member, <-chan memberReplayFixtureReply, func()) {
+	t.Helper()
+	args, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := make(chan memberReplayFixtureReply, 1)
 	release := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(release) })
-	defer finish()
 	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var reply skillDraftFixtureReply
+		var reply memberReplayFixtureReply
 		if err := json.NewDecoder(r.Body).Decode(&reply); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -81,13 +100,37 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 		}
 	}))
 	t.Cleanup(gate.Close)
-	d := genericEvidenceDescriptor(t, root, "skill-draft-replay", provider.TransportACP)
+	d := genericEvidenceDescriptor(t, root, "member-replay", provider.TransportACP)
 	d.NoAccount = true
-	d.Args = []string{"-test.run=^TestSkillDraftReplayFixtureProcess$"}
-	d.Env = append(d.Env, "AW_SKILL_DRAFT_REPLAY_GATE="+gate.URL)
+	d.Args = []string{"-test.run=^TestMemberReplayFixtureProcess$"}
+	d.Env = []string{"TMPDIR=" + os.TempDir(), "GORACE=atexit_sleep_ms=0", "AW_MEMBER_REPLAY_GATE=" + gate.URL,
+		"AW_MEMBER_REPLAY_TOOL=" + string(tool), "AW_MEMBER_REPLAY_ARGS=" + string(args)}
 	d.Timeout = 15 * time.Second
 	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	t.Cleanup(finish)
 	f, owner := genericEvidenceMember(t, s, d.ID)
+	return f, owner, active, finish
+}
+
+func awaitMemberReplayFixture(t *testing.T, f fixture, member domain.ID, active <-chan memberReplayFixtureReply) memberReplayFixtureReply {
+	t.Helper()
+	select {
+	case binding := <-active:
+		if binding.Status != http.StatusOK {
+			t.Fatalf("offline MCP returned HTTP %d: %s", binding.Status, binding.Receipt)
+		}
+		return binding
+	case <-time.After(5 * time.Second):
+		runs, err := f.s.AgentRuns(t.Context(), f.scope, member, domain.PageQuery{Limit: 1})
+		t.Fatalf("offline adapter did not return its MCP response: runs=%+v, error=%v", runs.Items, err)
+		return memberReplayFixtureReply{}
+	}
+}
+
+func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	f, owner, active, finish := startMemberReplayFixture(t, root, domain.ToolCreateSkillDraft, skillDraftReplayInput())
 	server := libraryAPI(t, f)
 	memberPath := channelAPI(f.scope) + "/members/" + string(owner.ID)
 	member := owner.MemberInput
@@ -98,16 +141,7 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 	if work.Task == nil {
 		t.Fatal("chat did not admit the fixture task")
 	}
-	var binding skillDraftFixtureReply
-	select {
-	case binding = <-active:
-	case <-time.After(5 * time.Second):
-		runs, err := s.AgentRuns(t.Context(), f.scope, owner.ID, domain.PageQuery{Limit: 1})
-		if err == nil && len(runs.Items) == 1 {
-			t.Fatalf("offline adapter did not return its first draft response in state %s: %s", runs.Items[0].State, runs.Items[0].Reason)
-		}
-		t.Fatal("offline adapter did not return its first draft response")
-	}
+	binding := awaitMemberReplayFixture(t, f, owner.ID, active)
 	var first libraryRPCResult
 	if err := json.Unmarshal([]byte(binding.Receipt), &first); err != nil {
 		t.Fatal(err)
@@ -118,7 +152,7 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 	}
 	dataDir := filepath.Join(root, "data")
 	files := libraryFileHashes(t, dataDir)
-	submission := toolResponse[domain.Submission](t, skillDraftFixtureMCP(t, binding, domain.ToolSubmitResult,
+	submission := toolResponse[domain.Submission](t, memberReplayFixtureMCP(t, binding, domain.ToolSubmitResult,
 		map[string]any{"idempotency_key": "result", "task_id": work.Task.ID, "summary": "整理完成"}))
 	taskPath := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
 	libraryResponse[domain.Review](t, libraryRequest(t, server, http.MethodPost, taskPath+"/reviews", "accept", "",
@@ -126,7 +160,7 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 
 	args := skillDraftReplayInput()
 	call := func(in domain.ToolCreateSkillDraftInput) *httptest.ResponseRecorder {
-		return skillDraftFixtureMCP(t, binding, domain.ToolCreateSkillDraft, in)
+		return memberReplayFixtureMCP(t, binding, domain.ToolCreateSkillDraft, in)
 	}
 	if got := call(args); got.Code != http.StatusOK || got.Body.String() != binding.Receipt {
 		t.Errorf("draft replay after acceptance = HTTP %d %s, want original receipt %s", got.Code, got.Body.String(), binding.Receipt)
@@ -188,8 +222,8 @@ func TestSkillDraftDelegatedTurnCannotCreateDraft(t *testing.T) {
 	}
 }
 
-func TestSkillDraftReplayFixtureProcess(t *testing.T) {
-	gate := os.Getenv("AW_SKILL_DRAFT_REPLAY_GATE")
+func TestMemberReplayFixtureProcess(t *testing.T) {
+	gate := os.Getenv("AW_MEMBER_REPLAY_GATE")
 	if gate == "" {
 		return
 	}
@@ -218,11 +252,12 @@ func TestSkillDraftReplayFixtureProcess(t *testing.T) {
 				len(setup.MCPServers[0].Headers) != 1 || setup.MCPServers[0].Headers[0].Name != "Authorization" {
 				os.Exit(1)
 			}
-			result = map[string]string{"sessionId": "offline-draft-replay"}
+			result = map[string]string{"sessionId": "offline-member-replay"}
 		case "session/prompt":
 			server := setup.MCPServers[0]
-			binding := skillDraftFixtureReply{Endpoint: server.URL, Authorization: server.Headers[0].Value}
-			binding.Receipt = skillDraftFixtureMCP(t, binding, domain.ToolCreateSkillDraft, skillDraftReplayInput()).Body.String()
+			binding := memberReplayFixtureReply{Endpoint: server.URL, Authorization: server.Headers[0].Value}
+			reply := memberReplayFixtureMCP(t, binding, domain.ToolName(os.Getenv("AW_MEMBER_REPLAY_TOOL")), json.RawMessage(os.Getenv("AW_MEMBER_REPLAY_ARGS")))
+			binding.Status, binding.Receipt = reply.Code, reply.Body.String()
 			body, err := json.Marshal(binding)
 			if err != nil {
 				os.Exit(1)
