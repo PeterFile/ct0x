@@ -93,17 +93,31 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 	delegate := f.member(t, "清单复核成员", domain.Permanent)
 	task, goal := delegationPromptChat(t, f, owner, "核对样本清单")
 
-	var refs []domain.ArtifactRef
-	var previous domain.ArtifactRef
+	const artifactName = "样本记录"
 	content := "待复核的离线样本记录"
-	for i := range 665 {
-		version, err := f.s.PublishArtifact(f.ctx, goal.Scope, domain.PublishInput{Name: "样本记录", Content: &content, SourceTaskID: task.ID,
-			ArtifactID: previous.ArtifactID, ExpectedVersionID: previous.VersionID}, key(fmt.Sprintf("sample-version-%d", i)))
-		if err != nil {
-			t.Fatal(err)
+	first, err := f.s.PublishArtifact(f.ctx, goal.Scope, domain.PublishInput{Name: artifactName, Content: &content, SourceTaskID: task.ID},
+		key("first sample version"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := []domain.ArtifactRef{{ArtifactID: first.ArtifactID, VersionID: first.ID}}
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		previous := first.ID
+		for i := range 664 {
+			version := first
+			version.ID = domain.ID(fmt.Sprintf("%032x", i+1))
+			version.ExpectedVersionID, version.ObservedVersionID = previous, previous
+			version.CreatedAt = first.CreatedAt.Add(time.Duration(i+1) * time.Microsecond)
+			if err := tx.InsertArtifactVersion(goal.Scope, version); err != nil {
+				return err
+			}
+			refs = append(refs, domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID})
+			previous = version.ID
 		}
-		previous = domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
-		refs = append(refs, previous)
+		return tx.SaveArtifact(domain.Artifact{ID: first.ArtifactID, ProjectID: goal.ProjectID, ChannelID: goal.ChannelID,
+			Name: artifactName, CurrentVersionID: previous, CreatedAt: first.CreatedAt})
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := f.s.Start(f.ctx); err != nil {
