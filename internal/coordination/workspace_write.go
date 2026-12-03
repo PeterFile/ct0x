@@ -19,12 +19,19 @@ const (
 	writeEditList   = writeEdit + `(?:` + writeJoin + writeEdit + `)*`
 	writeQuantifier = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部|其他)的?) *`
 	writeAttribute  = `(?:内容|结构|(?:默认)?配置|编码|权限|名称|路径|格式|默认值)`
-	writePathPrefix = `(?:[\w.-]*/)`
-	writeFileName   = `\.?[\w-]+(?:\.[\w-]+)*`
+	writeNameChars  = `\p{L}\p{M}\p{N}_`
+	writeStemPart   = `[` + writeNameChars + `-]+`
+	writePathChar   = `[` + writeNameChars + `.-]`
+	writePathPrefix = `(?:` + writePathChar + `*/)`
+	writeBareName   = `(?-i:[\w-]+)`
+	writeExtension  = `\.` + writeBareName
+	writeDottedName = `(?:\.?` + writeStemPart + `(?:\.` + writeStemPart + `)*)?` + writeExtension
+	writeFileName   = `(?:` + writeDottedName + `|` + writeBareName + `)`
+	quotedPathPart  = writePathChar + `+(?: +` + writePathChar + `+)*`
 	inlineFileToken = "\ufff9"
 	writeFilePath   = writePathPrefix + `*` + writeFileName
 	writeFileRef    = `(?:` + writeFilePath + `|` + inlineFileToken + `)`
-	writeNamedFile  = `(?:` + writePathPrefix + `+` + writeFileName + `|[\w-]*(?:\.[\w-]+)+|` + inlineFileToken + `)`
+	writeNamedFile  = `(?:` + writePathPrefix + `+` + writeFileName + `|` + writeDottedName + `|` + inlineFileToken + `)`
 	writeTarget     = `(?:` + writeQuantifier + `)?(?:(?:工作区|项目|本地) *(?:[内中里] *)?的? *)?` +
 		`(?:(?:源?文件|配置(?:文件)?)(?: *` + writeFileRef + `)?|源?代码|源码|目录|工作区|仓库|` + writeNamedFile + `)` +
 		`(?: *(?:[内中里] *)?的? *` + writeAttribute + `(?:` + writeJoin + writeAttribute + `)*)?`
@@ -39,9 +46,12 @@ const (
 )
 
 var (
-	inlineWriteFile = regexp.MustCompile("`" + writeFilePath + "`")
-	writeDirective  = regexp.MustCompile(`(?i)^((?:(?:目标|计划)[：:] *)?(?:` + writeRequester + `)?)(?:(?:现在|马上|先) *)?` + writeAction)
-	writeHold       = regexp.MustCompile(`(?i)^(?:(?:先|暂时|这次|本次|本轮|必须) *|` + writeRequester + `)*(?:` +
+	writeQuote = regexp.MustCompile("(?m:^[\\t\\p{Zs}]*>[^\\n]*)|(`+|" +
+		`“[^”\r\n]*”|‘[^’\r\n]*’|「[^」\r\n]*」|『[^』\r\n]*』|"[^"\r\n]*")`)
+	quotedWriteFile  = regexp.MustCompile(`^(?:(?:` + quotedPathPart + `)?/)*(?:` + quotedPathPart + `)?` + writeExtension + `$`)
+	bareBacktickFile = regexp.MustCompile(`^` + writePathPrefix + `*` + writeBareName + `$`)
+	writeDirective   = regexp.MustCompile(`(?i)^((?:(?:目标|计划)[：:] *)?(?:` + writeRequester + `)?)(?:(?:现在|马上|先) *)?` + writeAction)
+	writeHold        = regexp.MustCompile(`(?i)^(?:(?:先|暂时|这次|本次|本轮|必须) *|` + writeRequester + `)*(?:` +
 		writeRestriction + writeElaboration +
 		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
 		`|(?:只(?:能)?|仅(?:限|可|能)?) *(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
@@ -91,7 +101,7 @@ func WorkspaceWriteProhibited(text string) bool {
 
 func workspaceWriteIntent(text string) writeIntent {
 	intent := writeUnspecified
-	text = inlineWriteFile.ReplaceAllString(text, inlineFileToken)
+	text = tokenizeWriteFiles(text)
 	for _, statement := range intentStatement.FindAllString(directiveText(text, true), -1) {
 		statement = strings.TrimSpace(statement)
 		question := strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?")
@@ -143,6 +153,79 @@ func workspaceWriteIntent(text string) writeIntent {
 		}
 	}
 	return intent
+}
+
+func tokenizeWriteFiles(text string) string {
+	var tokenized strings.Builder
+	var written int
+	for at := 0; at < len(text); {
+		span := writeQuote.FindStringSubmatchIndex(text[at:])
+		if span == nil {
+			break
+		}
+		start, end := at+span[0], at+span[1]
+		at = end
+		if span[2] < 0 {
+			continue
+		}
+		opener, width := utf8.DecodeRuneInString(text[start:end])
+		replacement := inlineFileToken
+		if opener == '`' {
+			close, closeEnd := matchingBackticks(text, start, end)
+			if close < 0 {
+				continue
+			}
+			at = closeEnd
+			file := text[end:close]
+			if end-start != 1 || (!quotedWriteFile.MatchString(file) && !bareBacktickFile.MatchString(file)) {
+				replacement = "\ufffc"
+			}
+		} else {
+			_, closingWidth := utf8.DecodeLastRuneInString(text[start:end])
+			if !quotedWriteFile.MatchString(text[start+width : end-closingWidth]) {
+				continue
+			}
+		}
+		tokenized.WriteString(text[written:start])
+		tokenized.WriteString(replacement)
+		written = at
+	}
+	if written == 0 {
+		return text
+	}
+	tokenized.WriteString(text[written:])
+	return tokenized.String()
+}
+
+func matchingBackticks(text string, start, end int) (int, int) {
+	width := end - start
+	fenced := false
+	if width >= 3 {
+		before := text[strings.LastIndexByte(text[:start], '\n')+1 : start]
+		info, _, _ := strings.Cut(text[end:], "\n")
+		fenced = strings.TrimSpace(before) == "" && !strings.ContainsRune(info, '`')
+	}
+	for at := end; ; {
+		next := strings.IndexByte(text[at:], '`')
+		if next < 0 {
+			if fenced {
+				return len(text), len(text)
+			}
+			return -1, -1
+		}
+		close := at + next
+		at = len(text) - len(strings.TrimLeft(text[close:], "`"))
+		if !fenced && at-close == width {
+			return close, at
+		}
+		if fenced && at-close >= width {
+			before := text[strings.LastIndexByte(text[:close], '\n')+1 : close]
+			after, _, _ := strings.Cut(text[at:], "\n")
+			if strings.TrimSpace(before) == "" && strings.TrimSpace(after) == "" {
+				return close, at
+			}
+		}
+	}
 }
 
 const emptyExplanation = "()"
