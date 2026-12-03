@@ -230,6 +230,40 @@ func TestWorkspaceWriteRequested(t *testing.T) {
 	}
 }
 
+func TestWorkspaceWriteApprovalHold(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		want       bool
+	}{
+		{"before comma", "等我确认后再动手，请修改代码。", false},
+		{"before contrast", "等我确认后再动手，但请修改代码。", false},
+		{"before sentence break", "等我确认后再动手。请修改代码。", false},
+		{"after comma", "请修改代码，等我确认后再动手。", false},
+		{"after contrast", "请修改代码，但等我确认后再动手。", false},
+		{"after inline contrast", "请修改代码但等我确认后再动手。", false},
+		{"after sentence break", "请修改代码。等我确认后再动手。", false},
+		{"after with courtesy question", "请修改代码。等我确认后再动手，可以吗？", false},
+		{"after with explicit write action", "请修改代码。等人工批准后再写入文件。", false},
+		{"after with split approval and action", "请修改代码。等我确认方案后，再动手。", false},
+		{"after with bare request to wait", "请修改代码。等我确认。", false},
+		{"unconditional", "请修改代码。", true},
+		{"approval given", "我确认方案。请修改代码。", true},
+		{"quoted", "请修改代码。‘等我确认后再动手’是旧例。", true},
+		{"reported", "请修改代码。值班人上次说，等我确认后再动手。", true},
+		{"unrelated failure conditional", "请修改代码，但如果写入失败就记录错误。", true},
+		{"unrelated notification conditional", "请修改代码。等我确认收到日志后再发通知。", true},
+		{"unrelated split notification conditional", "请修改代码。等我确认方案后，再发通知。", true},
+		{"hold within release conditional", "请修改代码。若需要发布，等我确认后再动手。", true},
+		{"question about an approval hold", "请修改代码。要等我确认后再动手吗？", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := coordination.WorkspaceWriteRequested([]string{tc.text}); got != tc.want {
+				t.Errorf("WorkspaceWriteRequested = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWorkspaceWriteRequestedWithGroupedSource(t *testing.T) {
 	for _, tc := range []struct {
 		source string
