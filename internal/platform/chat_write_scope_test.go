@@ -93,3 +93,100 @@ func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
+	const (
+		path     = "example.go"
+		original = "package before\n"
+		updated  = "package after\n"
+	)
+	for _, tc := range []struct {
+		name, content string
+		write         bool
+	}{
+		{"review wording", "请修改代码示例，只在回复里展示，不要落盘。", false},
+		{"example without a directory target", "请修改代码示例。", false},
+		{"snippet without a directory target", "请修改代码片段。", false},
+		{"quoted identifier in an example", "请修改代码示例 `calculate`。", false},
+		{"reply-only limit on a file request", "请修改代码示例文件 `example.go`，只在回复里展示。", false},
+		{"reply-only limit with an explicit deliverable", "请修改代码，但这次仅在回复中展示修改后的代码。", false},
+		{"no persist limit on a code request", "请修改代码，不要落盘。", false},
+		{"named example file", "请修改代码示例文件 `example.go`。", true},
+		{"example with an explicit filename", "请修改代码示例 `example.go` 中的内容。", true},
+		{"separate instruction to write an example", "请修改代码示例，把结果写入文件 `example.go`。", true},
+		{"reply requested alongside an edit", "请修改代码，在回复里展示结果。", true},
+		{"historical no-persist rule", "请修改代码。不要落盘是上次的要求。", true},
+		{"historical reply-only rule", "请修改代码。只在回复里展示结果是上次的要求。", true},
+		{"reported output restriction", "请修改代码。值班人说，只在回复里展示，不要落盘。", true},
+		{"quoted output restriction", "请修改代码。旧例是‘只在回复里展示，不要落盘’。", true},
+		{"quoted example file edit", "请整理交付说明。‘请修改代码示例文件’是上次的指令。", false},
+		{"failed example file edit report", "请整理交付说明。修改代码示例文件 `example.go` 又失败了。", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			api := libraryAPI(t, f)
+			member := f.member(t, "配置负责人", domain.Permanent)
+			grant := writeGrant(t, f, member.ID, "directory")
+			policy, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+				AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("write policy"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			file := filepath.Join(grant.Root, path)
+			if err := os.WriteFile(file, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			channel := channelAPI(f.scope)
+			post := libraryRequest(t, api, http.MethodPost, channel+"/messages", "chat-request", "",
+				domain.MessageInput{Content: tc.content, Routing: domain.RouteDefault})
+			sent := libraryResponse[domain.MessageResult](t, post, http.StatusCreated)
+			if sent.Message.Content != tc.content || sent.Task == nil || sent.Decision != nil {
+				t.Fatalf("expected the original message and a policy-admitted task for %q: task=%t decision=%t", tc.content, sent.Task != nil, sent.Decision != nil)
+			}
+			work := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, channel+"/tasks/"+string(sent.Task.ID), "", "", nil), http.StatusOK)
+			if work.Mandate == nil || work.Assignment == nil || work.Mandate.OriginMessageID != sent.Message.ID ||
+				work.Mandate.AuthorityKind != domain.PolicyAuthority || work.Mandate.PolicyRevision != policy.Revision || work.Assignment.MemberID != member.ID {
+				t.Fatalf("task did not pin its message, policy, and assignee: %+v", work)
+			}
+			var wantGrants []domain.ID
+			if tc.write {
+				wantGrants = []domain.ID{grant.ID}
+			}
+			t.Logf("HTTP %d, workspace_write=%t, mandate grants=%d", post.Code, work.WorkspaceWrite, len(work.Mandate.GrantIDs))
+			if sent.Task.WorkspaceWrite != tc.write || work.WorkspaceWrite != tc.write || !slices.Equal(work.Mandate.GrantIDs, wantGrants) {
+				t.Fatalf("unexpected workspace write authority for %q; want workspace_write=%t with %d pinned grants", tc.content, tc.write, len(wantGrants))
+			}
+
+			run := startOfflineTask(t, f, work.ID)
+			replacement := updated
+			version, err := policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact,
+				domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "fixture-write"},
+					PublishInput: domain.PublishInput{Name: path, Content: &replacement, WriteGrantID: grant.ID, WritePath: path,
+						ExpectedHash: key(original).PayloadSHA256}})
+			var operations []domain.WorkspaceOperation
+			if dbErr := f.db.View(f.ctx, func(r domain.Reader) error {
+				var loadErr error
+				operations, loadErr = r.Operations(run.identity.TurnID)
+				return loadErr
+			}); dbErr != nil {
+				t.Fatal(dbErr)
+			}
+			wantContent := original
+			if tc.write {
+				if err != nil || len(operations) != 1 || operations[0].Path != path || operations[0].Outcome != domain.OperationDone ||
+					version.SourceOperationID == "" || version.SourceOperationID != operations[0].ID {
+					t.Fatalf("authorized edit lacked a completed workspace operation: operations=%+v, error=%v", operations, err)
+				}
+				wantContent = updated
+			} else if !errors.Is(err, domain.Forbidden) || len(operations) != 0 {
+				t.Fatalf("text task should be denied at the directory boundary: operations=%+v, error=%v", operations, err)
+			}
+			disk, err := os.ReadFile(file)
+			if err != nil || string(disk) != wantContent {
+				t.Errorf("%s = %q, want %q: %v", path, disk, wantContent, err)
+			}
+			t.Logf("workspace operations=%d, %s=%q", len(operations), path, disk)
+		})
+	}
+}
