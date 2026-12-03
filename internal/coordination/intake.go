@@ -80,11 +80,14 @@ func ExplicitTopic(text string) string {
 	return ""
 }
 
-const DiscussionDirectiveKeyword = "讨论"
+const (
+	DiscussionDirectiveKeyword = "讨论"
+	contrastConnector          = `(?:但是?|不过|然而|可是)`
+)
 
 var (
 	intentStatement    = regexp.MustCompile(`[^。！？!?；;]+[！？!?]?`)
-	contrastConnector  = regexp.MustCompile(`但是?|不过|然而|可是`)
+	restrictionToken   = regexp.MustCompile(`/` + writeFilePath + `|` + contrastConnector + writeExtension + `|(` + contrastConnector + `)`)
 	constraintEnvelope = regexp.MustCompile(`^(?:(补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|(约束|验收)[：:]) *`)
 	startDirective     = regexp.MustCompile(
 		`^(?:(?:好(?:的|吧)?|行|可以|我(?:同意|确认|决定))[，,：: ]*)?(?:那就|就)?(?:现在|马上|接下来|正式)?(?:请|麻烦)?(?:你们?)?` +
@@ -119,20 +122,34 @@ func constraintBody(text string) (string, ConstraintMode) {
 	}
 }
 
-func restrictionClauses(clause string) [3]string {
-	if connector := contrastConnector.FindStringIndex(clause); connector != nil {
-		before := strings.TrimSpace(clause[:connector[0]])
-		after := strings.TrimSpace(clause[connector[1]:])
-		if before == "" {
-			return [3]string{clause, after}
-		}
-		for _, part := range [...]string{before, after} {
-			if workRequest(part) || writeDirective.MatchString(part) || investigationDirective.MatchString(part) || startDirective.MatchString(part) {
-				return [3]string{clause, before, after}
+func restrictionClauses(clause string) []string {
+	parts := []string{clause}
+	firstEnd, start := 0, 0
+	for _, token := range restrictionToken.FindAllStringSubmatchIndex(clause, -1) {
+		if token[2] >= 0 {
+			parts = append(parts, strings.TrimSpace(clause[start:token[0]]))
+			start = token[1]
+			if firstEnd == 0 {
+				firstEnd = start
 			}
 		}
 	}
-	return [3]string{clause}
+	if start == 0 {
+		return parts
+	}
+	parts = append(parts, strings.TrimSpace(clause[start:]))
+	if firstEnd != start {
+		parts = append(parts, strings.TrimSpace(clause[firstEnd:]))
+	}
+	if parts[1] == "" {
+		return parts
+	}
+	for _, part := range parts[1:] {
+		if workRequest(part) || writeDirective.MatchString(part) || investigationDirective.MatchString(part) || startDirective.MatchString(part) {
+			return parts
+		}
+	}
+	return parts[:1]
 }
 
 func ConstraintChange(text string) ConstraintMode {
