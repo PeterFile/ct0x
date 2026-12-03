@@ -16,7 +16,9 @@
 
 ## ACP v1
 
-适配器通过 stdio 交换换行分帧的 JSON-RPC 2.0。`initialize` 协商版本 `1`，随后用绝对 `cwd` 与 `mcpServers` 调用 `session/new`。`session/prompt` 使用返回的 `sessionId`，把平台系统说明和本轮输入作为文本块发送。模型与思考级别由选定的 ACP 启动命令配置。[ACP 传输规范](https://agentclientprotocol.com/protocol/v1/transports) · [初始化规范](https://agentclientprotocol.com/protocol/v1/initialization) · [会话规范](https://agentclientprotocol.com/protocol/v1/session-setup)
+适配器通过 stdio 交换换行分帧的 JSON-RPC 2.0。`initialize` 协商版本 `1`，随后用绝对 `cwd` 与 `mcpServers` 调用 `session/new`。`session/prompt` 使用返回的 `sessionId`，把平台系统说明和本轮输入作为文本块发送。[ACP 传输规范](https://agentclientprotocol.com/protocol/v1/transports) · [初始化规范](https://agentclientprotocol.com/protocol/v1/initialization) · [会话规范](https://agentclientprotocol.com/protocol/v1/session-setup)
+
+成员留空的模型和推理级别使用提供方默认值。成员指定值时填写 ACP 提供方公布的值 ID。适配器用 `configOptions` 中的 `model` 和 `thought_level` 选择器定位设置。未标注类别时，可用同名配置 ID。两项都指定时，适配器在同一会话先确认模型，再确认推理级别，以最新完整配置回执为准。遇到不支持的设置、明确拒绝或无法确认的配置回执时，适配器在 `session/prompt` 前停止。收到有效的 JSON-RPC 应答且进程如期退出后，配置错误记为 `not_started`。[ACP 会话配置规范](https://agentclientprotocol.com/protocol/v1/session-config-options)
 
 描述符启用 `Capabilities.MCP` 且握手声明 `mcpCapabilities.http` 时，适配器按服务端给出的回环地址传入 MCP。成员工具使用 `aw_member` 和 `/api/v1/member-tools/mcp`，验证工具使用 `aw_verifier` 和 `/api/v1/verifier-tools/mcp`。Bearer 必须与服务端本轮 `ClaimToken` 一致。MCP 服务端解析身份与授权。客户端拒绝 ACP 文件和终端请求，权限请求只选择 `reject_once`，取消后返回 `cancelled`。[ACP 工具调用规范](https://agentclientprotocol.com/protocol/v1/tool-calls)
 

@@ -119,14 +119,18 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		}
 		setup.MCPServers = append(setup.MCPServers, *mcp)
 	}
-	var sessionID string
-	if err := a.call("session/new", setup, acpFields{"sessionId": &sessionID}); err != nil {
+	var session json.RawMessage
+	if err := a.call("session/new", setup, &session); err != nil {
 		return acpSetupError(err)
 	}
-	if sessionID == "" {
+	if err := (acpFields{"sessionId": &a.session}).UnmarshalJSON(session); err != nil || a.session == "" {
 		return adapterResult{}, protocolError
 	}
-	a.session = sessionID
+	if req.Model != "" || req.ThinkingLevel != "" {
+		if result, err := a.configure(req, session); result.state != "" || err != nil {
+			return result, err
+		}
+	}
 	prompt := struct {
 		SessionID string    `json:"sessionId"`
 		Prompt    []acpText `json:"prompt"`
@@ -173,7 +177,7 @@ func acpSetupError(err error) (adapterResult, error) {
 	}
 }
 
-func (a *acpConnection) call(method string, params any, result acpFields) error {
+func (a *acpConnection) call(method string, params any, result json.Unmarshaler) error {
 	if cancelRequested(a.cancel) {
 		return errAdapterCancelRequested
 	}
@@ -201,7 +205,7 @@ func (a *acpConnection) call(method string, params any, result acpFields) error 
 		if frame.Method != "" {
 			if frame.ID != nil {
 				err = a.replyToRequest(frame)
-			} else {
+			} else if method == "session/prompt" {
 				err = a.applyUpdate(frame)
 			}
 			if err != nil {
@@ -220,6 +224,9 @@ func (a *acpConnection) call(method string, params any, result acpFields) error 
 				return protocolError
 			}
 			return errACPRejected
+		}
+		if frame.Result == nil {
+			return protocolError
 		}
 		return result.UnmarshalJSON(frame.Result)
 	}
