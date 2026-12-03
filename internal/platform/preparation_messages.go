@@ -2,6 +2,7 @@ package platform
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -50,20 +51,38 @@ func sanitizePreparationMessages(r domain.Reader, scope domain.Scope, batches ..
 }
 
 func modelHistory(r domain.Reader, scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
-	page, err := r.History(scope, q)
-	if err != nil {
-		return page, err
+	query := strings.ToLower(q.Text)
+	var visible domain.Page[domain.Message]
+	var limit int
+	for {
+		page, err := r.History(scope, q)
+		if err != nil {
+			return page, err
+		}
+		notices, err := sanitizePreparationMessages(r, scope, page.Items)
+		if err != nil {
+			return domain.Page[domain.Message]{}, err
+		}
+		if query == "" {
+			return page, nil
+		}
+		if visible.Items == nil {
+			limit = len(page.Items)
+			visible.Items = make([]domain.Message, 0, limit)
+		}
+		for _, m := range page.Items {
+			if _, preparation := notices[m.ID]; preparation && !strings.Contains(strings.ToLower(m.Content), query) {
+				continue
+			}
+			if len(visible.Items) == limit {
+				visible.NextCursor = strconv.FormatInt(visible.Items[limit-1].Sequence, 10)
+				return visible, nil
+			}
+			visible.Items = append(visible.Items, m)
+		}
+		if page.NextCursor == "" {
+			return visible, nil
+		}
+		q.Before = page.NextCursor
 	}
-	notices, err := sanitizePreparationMessages(r, scope, page.Items)
-	if err != nil {
-		return domain.Page[domain.Message]{}, err
-	}
-	if q.Text != "" && len(notices) > 0 {
-		query := strings.ToLower(q.Text)
-		page.Items = slices.DeleteFunc(page.Items, func(m domain.Message) bool {
-			_, preparation := notices[m.ID]
-			return preparation && !strings.Contains(strings.ToLower(m.Content), query)
-		})
-	}
-	return page, nil
 }
