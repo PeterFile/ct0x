@@ -248,7 +248,7 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 	}
 	allowed := start("允许写入", "search_project_experiences", "record_project_experience", "create_skill_draft", "load_skill")
 	ungranted := start("默认工具")
-	original := map[string]any{"idempotency_key": "record", "problem": "人工确认的经验", "decision": "保留现有写法",
+	original := map[string]any{"idempotency_key": "record", "problem": "人工确认的经验", "decision": "适用旧导出器",
 		"component": "csv", "applicable_version": "v3", "original_message_id": origin.ID, "confirmation_message_id": confirmation.ID}
 	draftContent := skillMarkdown("agent-draft", "成员生成草稿")
 	draft := map[string]any{"idempotency_key": "draft", "name": "agent-draft", "content": draftContent}

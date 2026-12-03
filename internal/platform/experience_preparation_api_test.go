@@ -18,17 +18,29 @@ import (
 )
 
 func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
-	f, owner, fixtureListener := newExperiencePreparationFixture(t, domain.ToolRecordExperience, domain.ToolSubmitResult)
+	f, owner, fixtureListener := newExperiencePreparationFixture(t, domain.ToolRecordExperience, domain.ToolSearchExperiences,
+		domain.ToolSubmitResult, domain.ToolProposeTaskDecision)
 	api := libraryAPI(t, f)
 	origin, approval, task := approvePreparationParent(t, f, api)
+	if approval.Question.RequestedTask == nil || approval.Question.RequestedTask.Title != "目标：核对旧版 CSV 导出" {
+		t.Fatalf("expected work approval for the CSV investigation, got %+v", approval.Question.RequestedTask)
+	}
 	turn := fixtureListener.next(t)
 	turn.finish(t)
 	waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
 
 	channel := channelAPI(f.scope)
 	taskPath := channel + "/tasks/" + string(task.ID)
-	confirmation := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", "confirm", "",
-		domain.MessageInput{Content: "确认保留旧版导出器", ReplyToMessageID: origin.ID, Routing: domain.RoutePublic}), http.StatusCreated).Message
+	postPublic := func(key, text string, reply domain.ID) domain.Message {
+		t.Helper()
+		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", key, "",
+			domain.MessageInput{Content: text, ReplyToMessageID: reply, Routing: domain.RoutePublic}), http.StatusCreated).Message
+	}
+	negated := postPublic("negated", "确认：不保留旧版导出器。", origin.ID)
+	retracted := postPublic("retracted", "撤回确认：保留旧版导出器。", origin.ID)
+	otherSource := postPublic("other-source", "另查新版导出器的列顺序。", origin.ID)
+	question := postPublic("question", "确认保留旧版导出器？", origin.ID)
+	confirmation := postPublic("confirm", "确认保留旧版导出器。", origin.ID)
 	libraryResponse[domain.Attempt](t, libraryRequest(t, api, http.MethodPost, taskPath+"/attempts", "retry-attempt", "",
 		domain.AttemptInput{}), http.StatusCreated)
 	turn = fixtureListener.next(t)
@@ -48,53 +60,138 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	path := experiencePath(f)
 	if got := libraryRequest(t, api, http.MethodPost, path, "notice", "", experienceInput(origin, notice, "启动通知")); got.Code != http.StatusForbidden {
 		t.Errorf("REST start notice returned HTTP %d, want HTTP 403", got.Code)
-	} else {
-		t.Log("REST start notice returned HTTP 403")
 	}
 	manual := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, api, http.MethodPost, path, "manual", "",
 		experienceInput(origin, confirmation, "用户收录")), http.StatusCreated)
-	if manual.ConfirmationMessageID != confirmation.ID || manual.ConfirmedAt.IsZero() {
-		t.Fatalf("local-user save lost its confirmation: %+v", manual)
+	if manual.ConfirmationMessageID != confirmation.ID || manual.ConfirmedAt.IsZero() || manual.Decision != "保留旧版导出方式" {
+		t.Fatalf("local-user save lost its manually selected conclusion or source: %+v", manual)
 	}
-	args := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "notice"}, Problem: "CSV 兼容", Decision: "保留旧版导出器",
-		Component: "csv", ApplicableVersion: "v2", OriginalMessageID: origin.ID, ConfirmationMessageID: notice.ID}
-	response := libraryResponse[libraryRPCResult](t, turn.call(t, domain.ToolRecordExperience, args, false), http.StatusOK)
-	if !response.Result.IsError {
-		t.Error("member MCP saved a confirmed experience using the start notice")
-	} else if got := libraryToolPayload[domain.Problem](t, response, true); got.Code != domain.Forbidden {
-		t.Errorf("member MCP start notice returned %s, want forbidden", string(got.Code))
-	} else {
-		t.Log("member MCP start notice returned forbidden")
+
+	args := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "chat"}, Problem: "CSV 兼容", Decision: "保留旧版导出器",
+		Component: "csv", ApplicableVersion: "v2", OriginalMessageID: origin.ID, ConfirmationMessageID: confirmation.ID}
+	call := func(in domain.ToolRecordExperienceInput) libraryRPCResult {
+		t.Helper()
+		return libraryResponse[libraryRPCResult](t, turn.call(t, domain.ToolRecordExperience, in, false), http.StatusOK)
 	}
-	for _, evidence := range []struct {
-		key string
-		id  domain.ID
-	}{
-		{"chat", confirmation.ID},
-		{"approval", approval.AnswerMessageID},
-	} {
-		args.IdempotencyKey, args.ConfirmationMessageID = evidence.key, evidence.id
-		saved := toolResponse[domain.ProjectExperience](t, turn.call(t, domain.ToolRecordExperience, args, false))
-		if saved.ConfirmationMessageID != evidence.id || saved.OriginalMessageID != origin.ID || saved.TaskID != task.ID || saved.ConfirmedAt.IsZero() {
-			t.Fatalf("member save lost the scoped %s evidence: %+v", evidence.key, saved)
+	deny := func(in domain.ToolRecordExperienceInput, want domain.Code) {
+		t.Helper()
+		reply := call(in)
+		if !reply.Result.IsError {
+			saved := libraryToolPayload[domain.ProjectExperience](t, reply, false)
+			t.Errorf("%s saved %q as confirmed=%t, want %s", in.IdempotencyKey, saved.Decision, !saved.ConfirmedAt.IsZero(), string(want))
+			return
+		}
+		if got := libraryToolPayload[domain.Problem](t, reply, true); got.Code != want {
+			t.Errorf("%s returned %s, want %s", in.IdempotencyKey, string(got.Code), string(want))
+		} else {
+			t.Logf("%s returned %s", in.IdempotencyKey, string(got.Code))
 		}
 	}
+	for _, evidence := range []struct {
+		key  string
+		id   domain.ID
+		want domain.Code
+	}{
+		{"start-notice", notice.ID, domain.Forbidden},
+		{"work-approval", approval.AnswerMessageID, domain.PreconditionFailed},
+		{"negated-confirmation", negated.ID, domain.PreconditionFailed},
+		{"retracted-confirmation", retracted.ID, domain.PreconditionFailed},
+	} {
+		misbound := args
+		misbound.IdempotencyKey, misbound.ConfirmationMessageID = evidence.key, evidence.id
+		deny(misbound, evidence.want)
+	}
+	misbound := args
+	misbound.IdempotencyKey, misbound.Decision = "different-conclusion", "切换到新版导出器"
+	deny(misbound, domain.PreconditionFailed)
+	misbound = args
+	misbound.IdempotencyKey, misbound.OriginalMessageID = "chat-other-context", otherSource.ID
+	deny(misbound, domain.PreconditionFailed)
+	misbound = args
+	misbound.IdempotencyKey, misbound.ConfirmationMessageID, misbound.Decision = "confirmation-question", question.ID, "保留旧版导出器？"
+	deny(misbound, domain.PreconditionFailed)
+	saved := libraryToolPayload[domain.ProjectExperience](t, call(args), false)
+	if saved.ConfirmationMessageID != confirmation.ID || saved.OriginalMessageID != origin.ID ||
+		saved.TaskID != task.ID || saved.ConfirmedAt.IsZero() || saved.Decision != args.Decision {
+		t.Fatalf("member save lost the confirmed conclusion or its sources: %+v", saved)
+	}
+	t.Log("member saved the exact conclusion from the human chat confirmation")
+
 	sub := toolResponse[domain.Submission](t, turn.call(t, domain.ToolSubmitResult, domain.ToolSubmitInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, TaskID: task.ID, Summary: "已核对导出兼容性"}, false))
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, TaskID: task.ID, Summary: "旧 CSV 文件兼容已有列顺序"}, false))
 	review := libraryResponse[domain.Review](t, libraryRequest(t, api, http.MethodPost, taskPath+"/reviews", "accept", "",
 		domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)
 	input := experienceInput(origin, domain.Message{}, "已接纳的交付")
 	input.ReviewID, input.SubmissionID, input.TaskID = review.ID, sub.ID, task.ID
 	reviewed := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, api, http.MethodPost, path, "accepted-review", "", input), http.StatusCreated)
 	if reviewed.ReviewID != review.ID || reviewed.SubmissionID != sub.ID || reviewed.TaskID != task.ID || reviewed.ConfirmedAt.IsZero() {
-		t.Fatalf("review evidence was not preserved: %+v", reviewed)
+		t.Fatalf("local-user save lost review evidence: %+v", reviewed)
+	}
+	turn.finish(t)
+
+	nextDiscussion := func(key, text string) experienceFixtureTools {
+		t.Helper()
+		libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", key, "",
+			domain.MessageInput{Content: text, ThreadID: origin.ThreadID, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{owner.ID}}),
+			http.StatusCreated)
+		return fixtureListener.next(t)
+	}
+	turn = nextDiscussion("review-evidence", "整理已接纳交付里的经验")
+	fromReview := args
+	fromReview.IdempotencyKey, fromReview.ConfirmationMessageID = "unrelated-review-conclusion", ""
+	fromReview.ReviewID, fromReview.SubmissionID, fromReview.TaskID = review.ID, sub.ID, task.ID
+	deny(fromReview, domain.PreconditionFailed)
+	fromReview.IdempotencyKey, fromReview.Decision = "accepted-review-conclusion", sub.Summary
+	accepted := libraryToolPayload[domain.ProjectExperience](t, call(fromReview), false)
+	if accepted.ReviewID != review.ID || accepted.SubmissionID != sub.ID || accepted.Decision != sub.Summary || accepted.ConfirmedAt.IsZero() {
+		t.Fatalf("member save lost the accepted submission or its exact conclusion: %+v", accepted)
+	}
+
+	proposal := toolResponse[domain.Decision](t, turn.call(t, domain.ToolProposeTaskDecision, domain.ToolProposeDecisionInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "propose-retention"}, Question: "旧版导出器需要保留到什么时候？"}, false))
+	answer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, "/api/v1/me/decisions/"+string(proposal.ID)+"/answer",
+		"answer-retention", "", domain.AnswerInput{Version: proposal.Version, Text: "我确认：月底前保留旧版导出器。"}), http.StatusOK)
+	fromAnswer := args
+	fromAnswer.IdempotencyKey, fromAnswer.Decision = "answer-other-context", "月底前保留旧版导出器"
+	fromAnswer.ConfirmationMessageID = answer.AnswerMessageID
+	deny(fromAnswer, domain.PreconditionFailed)
+	fromAnswer.IdempotencyKey, fromAnswer.OriginalMessageID = "answer-same-context", proposal.SourceMessageID
+	answered := libraryToolPayload[domain.ProjectExperience](t, call(fromAnswer), false)
+	if answered.OriginalMessageID != proposal.SourceMessageID || answered.ConfirmationMessageID != answer.AnswerMessageID ||
+		answered.Decision != fromAnswer.Decision || answered.ConfirmedAt.IsZero() {
+		t.Fatalf("member save lost the exact human answer or its decision context: %+v", answered)
+	}
+	turn.finish(t)
+
+	turn = fixtureListener.next(t)
+	want := []domain.ID{manual.ID, saved.ID, reviewed.ID, accepted.ID, answered.ID}
+	slices.Sort(want)
+	checkExperiences := func(label string, items []domain.ProjectExperience) {
+		t.Helper()
+		got := make([]domain.ID, 0, len(items))
+		for _, item := range items {
+			got = append(got, item.ID)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s returned %d experiences, want only the five correctly confirmed records", label, len(got))
+		} else {
+			t.Logf("%s returned only the five correctly confirmed records", label)
+		}
 	}
 	stored := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, api, http.MethodGet, path, "", "", nil), http.StatusOK)
-	if len(stored.Items) != 4 || slices.ContainsFunc(stored.Items, func(item domain.ProjectExperience) bool { return item.ConfirmationMessageID == notice.ID }) {
-		t.Errorf("REST lists %d experiences, want four with human evidence only", len(stored.Items))
-	} else {
-		t.Log("REST lists only the human-confirmed saves, including approval and accepted review provenance")
+	checkExperiences("REST list", stored.Items)
+	found := toolResponse[domain.Page[domain.ProjectExperience]](t, turn.call(t, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}, false))
+	checkExperiences("MCP search", found.Items)
+	var packet struct {
+		ThreadState struct {
+			Experience []domain.ProjectExperience `json:"experience"`
+		} `json:"thread_state"`
 	}
+	if err := json.Unmarshal([]byte(turn.prompt), &packet); err != nil {
+		t.Fatal(err)
+	}
+	checkExperiences("next ACP prompt", packet.ThreadState.Experience)
 	turn.finish(t)
 }
 
@@ -199,8 +296,9 @@ type experienceFixtureReply struct {
 type experienceFixtureListener struct{ *net.TCPListener }
 
 type experienceFixtureTools struct {
-	in  *json.Decoder
-	out *json.Encoder
+	in     *json.Decoder
+	out    *json.Encoder
+	prompt string
 }
 
 func newExperiencePreparationFixture(t *testing.T, names ...domain.ToolName) (fixture, domain.Member, experienceFixtureListener) {
@@ -240,7 +338,11 @@ func (listener experienceFixtureListener) next(t *testing.T) experienceFixtureTo
 	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	return experienceFixtureTools{json.NewDecoder(conn), json.NewEncoder(conn)}
+	turn := experienceFixtureTools{in: json.NewDecoder(conn), out: json.NewEncoder(conn)}
+	if err := turn.in.Decode(&turn.prompt); err != nil {
+		t.Fatal(err)
+	}
+	return turn
 }
 
 func (f experienceFixtureTools) finish(t *testing.T) {
@@ -302,8 +404,14 @@ func TestExperiencePreparationFixtureProcess(t *testing.T) {
 			}
 			result = map[string]string{"sessionId": "offline-experience-preparation"}
 		case "session/prompt":
+			var prompt struct {
+				Prompt []struct{ Text string }
+			}
+			if err := json.Unmarshal(req.Params, &prompt); err != nil || len(prompt.Prompt) == 0 {
+				t.Fatalf("ACP did not receive the prompt: %v", err)
+			}
 			server := setup.MCPServers[0]
-			runExperiencePreparationCalls(t, gate, server.URL, server.Headers[0].Value)
+			runExperiencePreparationCalls(t, gate, server.URL, server.Headers[0].Value, prompt.Prompt[len(prompt.Prompt)-1].Text)
 			result = map[string]string{"stopReason": "end_turn"}
 		}
 		if err := output.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result}); err != nil {
@@ -316,7 +424,7 @@ func TestExperiencePreparationFixtureProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func runExperiencePreparationCalls(t *testing.T, gate, endpoint, auth string) {
+func runExperiencePreparationCalls(t *testing.T, gate, endpoint, auth, prompt string) {
 	t.Helper()
 	control, err := net.DialTimeout("tcp4", gate, 5*time.Second)
 	if err != nil {
@@ -324,6 +432,9 @@ func runExperiencePreparationCalls(t *testing.T, gate, endpoint, auth string) {
 	}
 	defer control.Close()
 	in, out := json.NewDecoder(control), json.NewEncoder(control)
+	if err := out.Encode(prompt); err != nil {
+		t.Fatal(err)
+	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	for {
 		var call experienceFixtureCall
