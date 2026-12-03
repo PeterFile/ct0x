@@ -347,11 +347,17 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		return out, err
 	}
 	if submission.TaskID != dep {
-		if previous == nil {
+		if previous == nil && out.SourceChannel.Crosses(scope) {
 			return out, domain.PreconditionFailed
 		}
 		if !slices.ContainsFunc(upstream.Lineage, func(link domain.TaskLineage) bool {
-			return link.ChildTaskID == submission.TaskID && link.ParentTaskID == dep && link.ParentSubmissionID == previous.SubmissionID
+			if link.ChildTaskID != submission.TaskID || link.ParentTaskID != dep {
+				return false
+			}
+			if previous == nil {
+				return link.Kind == "repair"
+			}
+			return link.ParentSubmissionID == previous.SubmissionID
 		}) {
 			return out, domain.PreconditionFailed
 		}

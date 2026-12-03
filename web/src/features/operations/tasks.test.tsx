@@ -100,26 +100,37 @@ it.each([
 });
 
 it.each([
-  { source_project_id: undefined, source_channel_id: undefined },
-  { source_project_id: "source-project", source_channel_id: "source-channel" },
-])("按来源作用域查找上游和修复版本 $source_channel_id", async source => {
+  { name: "同频道已钉选", source: {}, pinned: true },
+  { name: "跨范围已钉选", source: { source_project_id: "source-project", source_channel_id: "source-channel" }, pinned: true },
+  { name: "同频道未钉选", source: {}, pinned: false },
+])("$name 依赖可以从直接修复任务改绑", async ({ source, pinned }) => {
   const scope = { project_id: "project", channel_id: "channel" };
   const tasks = "/api/v1/projects/project/channels/channel/tasks";
   const sourceTasks = source.source_project_id ? "/api/v1/projects/source-project/channels/source-channel/tasks" : tasks;
   const path = tasks + "/downstream";
   const downstream = {
     id: "downstream", title: "下游核对", status: "open", pins: [{
-      ...source, dependency_task_id: "upstream", ready_when: "submitted",
-      pin: { artifact_id: "report", version_id: "v1", submission_id: "old", task_revision: 1 },
+      ...source, dependency_task_id: "upstream", ready_when: "accepted",
+      pin: pinned ? { artifact_id: "report", version_id: "v1", submission_id: "old", task_revision: 1 } : undefined,
     }],
   };
-  const link = { id: "link", kind: "repair", parent_task_id: "upstream", parent_submission_id: "old", child_task_id: "repair" };
+  const link = {
+    id: "link", kind: "repair", parent_task_id: "upstream", parent_submission_id: "old", child_task_id: "repair",
+    project_id: source.source_project_id ?? scope.project_id, channel_id: source.source_channel_id ?? scope.channel_id,
+  };
+  const lineage = [
+    link,
+    { ...link, id: "unrelated", parent_task_id: "other", child_task_id: "unrelated" },
+    ...(pinned ? [{ ...link, id: "another-submission", parent_submission_id: "other", child_task_id: "another-submission" }] : [
+      { ...link, id: "successor", kind: "successor", child_task_id: "successor" },
+    ]),
+  ];
   const result = { id: "new", summary: "复验报告", task_revision: 3, artifacts: [{ artifact_id: "report", version_id: "v3" }] };
   const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method === "POST") return {};
     if (path === tasks) return { items: [downstream] };
     if (path === tasks + "/downstream") return downstream;
-    if (path === sourceTasks + "/upstream") return { id: "upstream", title: "原始报告", lineage: [link, { ...link, parent_submission_id: "other", child_task_id: "unrelated" }] };
+    if (path === sourceTasks + "/upstream") return { id: "upstream", title: "原始报告", lineage };
     if (path === sourceTasks + "/repair") return { id: "repair", title: "修复报告" };
     if (path === sourceTasks + "/upstream/submissions") return { items: [{ ...result, id: "old", summary: "原报告", task_revision: 1, artifacts: [{ artifact_id: "report", version_id: "v1" }] }] };
     if (path === sourceTasks + "/repair/submissions") return { items: [result] };
@@ -139,7 +150,9 @@ it.each([
   expect(request).toHaveBeenCalledWith(path + "/dependencies/upstream/rebind", { method: "POST", body: {
     artifact_id: "report", version_id: "v3", submission_id: "new", task_revision: 3,
   } });
-  expect(request.mock.calls.some(([endpoint]) => endpoint.includes("/unrelated"))).toBe(false);
+  for (const child of lineage.slice(1)) {
+    expect(request.mock.calls.some(([endpoint]) => endpoint.includes("/" + child.child_task_id))).toBe(false);
+  }
 });
 
 it.each([

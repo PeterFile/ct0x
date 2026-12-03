@@ -392,7 +392,8 @@ function RebindForm({ dependency, context, path, write }: TaskProps & { dependen
   const upstreamID = dependency.dependency_task_id;
   const upstream = useRead<TaskDetails>(context, tasks + "/" + id(upstreamID));
   const [source, setSource] = useState(upstreamID);
-  const repairs = current ? upstream.data?.lineage?.filter(link => link.parent_task_id === upstreamID && link.parent_submission_id === current.submission_id) ?? [] : [];
+  const repairs = upstream.data?.lineage?.filter(link => link.parent_task_id === upstreamID &&
+    (current ? link.parent_submission_id === current.submission_id : sameScope && link.kind === "repair")) ?? [];
   const sourceID = repairs.some(link => link.child_task_id === source) ? source : upstreamID;
   const submissions = usePage<Submission>(context, tasks + "/" + id(sourceID) + "/submissions");
   const versions = submissionVersions(submissions.data?.items, sameScope).filter(({ pin }) =>
