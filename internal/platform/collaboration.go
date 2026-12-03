@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -75,6 +76,9 @@ func localCollaboration(r domain.Reader, scope domain.Scope, id domain.ID) (a ac
 	}
 	if a.turn.ChannelID != scope.ChannelID || (scope.ThreadID != "" && scope.ThreadID != a.turn.ThreadID) || a.turn.MemberID != t.Assignment.MemberID {
 		return a, domain.NotFound
+	}
+	if frozenExecutionState(a.attempt.State) || frozenExecutionState(a.turn.State) {
+		return a, domain.Problem{Code: domain.Conflict, Message: "负责人当前执行处于待对账或取消中，完成对账前不能发起任务协作"}
 	}
 	a.member, err = r.Member(a.turn.Scope, a.turn.MemberID)
 	if err != nil {
@@ -245,9 +249,73 @@ func delegatedWake(r domain.Reader, w domain.Wakeup, t domain.TaskDetails, p dom
 	return d, nil
 }
 
+func frozenExecutionState(state domain.RunState) bool {
+	return state == domain.RunUnknown || state == domain.RunCancelRequested
+}
+
+func terminatedDelegationOwnerState(state domain.RunState) bool {
+	return state == domain.RunAborted || state == domain.RunAbortedAfterCrash || state == domain.RunFailedReconciled
+}
+
+func delegationOwnerReady(r domain.Reader, task domain.TaskDetails, d domain.WorkDelegation) error {
+	if task.ActiveAttemptID != "" {
+		active, err := r.Attempt(task.ProjectID, task.ActiveAttemptID)
+		if err != nil {
+			return err
+		}
+		if frozenExecutionState(active.State) {
+			return domain.Conflict
+		}
+		if active.TurnID != "" {
+			turn, err := r.Turn(active.TurnID)
+			if err != nil {
+				return err
+			}
+			if frozenExecutionState(turn.State) {
+				return domain.Conflict
+			}
+		}
+		if d.AuthorAttemptID == task.ActiveAttemptID && terminatedDelegationOwnerState(active.State) {
+			return domain.PreconditionFailed
+		}
+	}
+	if d.AuthorAttemptID != "" && d.AuthorAttemptID != task.ActiveAttemptID {
+		authorAttempt, err := r.Attempt(task.ProjectID, d.AuthorAttemptID)
+		if err != nil && !errors.Is(err, domain.NotFound) {
+			return err
+		}
+		if err == nil {
+			if frozenExecutionState(authorAttempt.State) {
+				return domain.Conflict
+			}
+			if terminatedDelegationOwnerState(authorAttempt.State) {
+				return domain.PreconditionFailed
+			}
+		}
+	}
+	if d.AuthorTurnID != "" {
+		authorTurn, err := r.Turn(d.AuthorTurnID)
+		if err != nil && !errors.Is(err, domain.NotFound) {
+			return err
+		}
+		if err == nil {
+			if frozenExecutionState(authorTurn.State) {
+				return domain.Conflict
+			}
+			if terminatedDelegationOwnerState(authorTurn.State) {
+				return domain.PreconditionFailed
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) delegationForLaunch(r domain.Reader, w domain.Wakeup, task domain.TaskDetails, p domain.Policy, member domain.Member) (domain.WorkDelegation, error) {
 	d, err := delegatedWake(r, w, task, p)
 	if err != nil {
+		return d, err
+	}
+	if err := delegationOwnerReady(r, task, d); err != nil {
 		return d, err
 	}
 	return d, s.delegationEligibility(member, task.ID, d.Artifacts)

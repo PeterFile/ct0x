@@ -105,19 +105,21 @@ export function TaskCollaboration({ context, write, path, task }: {
   const currentAttempt = attempts.data?.find(attempt => attempt.id === task.active_attempt_id &&
     attempt.task_revision === task.revision && attempt.assignment_id === task.assignment?.id);
   const turnID = currentAttempt?.turn_id;
-  const ownerTurn = useRead<Pick<AgentRun, "member_id" | "thread_id">>(context, turnID ? "/api/v1/me/agent-runs/" + id(turnID) : undefined);
+  const ownerTurn = useRead<Pick<AgentRun, "member_id" | "thread_id" | "state">>(context, turnID ? "/api/v1/me/agent-runs/" + id(turnID) : undefined);
   const executionThread = ownerTurn.data?.thread_id;
   const owner = task.assignment?.member_id;
   const scopeError = attempts.error || ownerTurn.error;
   const scopeLoading = !!attemptPath && (!attempts.data || (!!turnID && !ownerTurn.data));
   const hasOwnerTurn = !!executionThread && ownerTurn.data?.member_id === owner && !scopeError;
+  const ownerFrozen = currentAttempt?.state === "unknown" || currentAttempt?.state === "cancel_requested" ||
+    ownerTurn.data?.state === "unknown" || ownerTurn.data?.state === "cancel_requested";
   const policy = useRead<Pick<Policy, "coordinator_member_id" | "enabled" | "allow_preparation" | "discussion_budget">>(context,
     hasOwnerTurn ? query(channelPath(task) + "/policy", { thread_id: executionThread }) : undefined);
   const coordinatorID = policy.data?.coordinator_member_id;
-  const canHandBack = hasOwnerTurn && !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
+  const canHandBack = hasOwnerTurn && !ownerFrozen && !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
     member.id === coordinatorID && member.status === "active" && !member.task_id &&
     (!member.thread_id || member.thread_id === executionThread));
-  const canDelegate = task.status === "open" && hasOwnerTurn && policy.data?.enabled === true &&
+  const canDelegate = task.status === "open" && hasOwnerTurn && !ownerFrozen && policy.data?.enabled === true &&
     policy.data.allow_preparation === true && policy.data.discussion_budget > 0;
   const providersWithMCP = new Set<string>();
   for (const provider of providers.data ?? []) {
@@ -138,6 +140,7 @@ export function TaskCollaboration({ context, write, path, task }: {
         scopeLoading ? <p role="status">正在读取负责人的执行轮次…</p> :
         <p role="status">等待负责人开始执行。</p>
       )}
+      {hasOwnerTurn && ownerFrozen && <p role="status">负责人当前执行处于待对账或取消中，完成对账前不能发起委派或回交。</p>}
       <section aria-label="任务委派">
         <h4>委派</h4>
         <Data {...delegations}>

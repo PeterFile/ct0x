@@ -251,7 +251,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return err
 				}
 			case task.Assignment.MemberID != member.ID:
-				if _, err := s.delegationForLaunch(tx, w, task, p, member); err != nil {
+				if _, err := s.delegationForLaunch(tx, w, task, p, member); errors.Is(err, domain.Conflict) {
+					return domain.Conflict
+				} else if err != nil {
 					return suppress()
 				}
 			default:
