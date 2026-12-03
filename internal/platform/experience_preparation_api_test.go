@@ -115,7 +115,8 @@ func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
 		t.Fatalf("preparation split has incorrect authority: %+v", detail)
 	}
 	message := domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "message"}, Content: "已列出准备事项"}
-	toolResponse[domain.MessageResult](t, turn.call(t, domain.ToolSendMessage, message, false))
+	sent := turn.call(t, domain.ToolSendMessage, message, false)
+	toolResponse[domain.MessageResult](t, sent)
 	updated := libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, parentPath+"/work-inputs", "new-constraint", "",
 		domain.WorkInput{Content: "只使用当日样本", Constraint: "只使用当日样本"}), http.StatusCreated)
 	if updated.TaskRevision != parent.Revision+1 {
@@ -140,7 +141,11 @@ func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
 	denied("changed split payload", turn.call(t, domain.ToolCreateTask, changed, false), domain.Conflict)
 	changed.IdempotencyKey = "new-split"
 	denied("new split from the stale turn", turn.call(t, domain.ToolCreateTask, changed, false), domain.PreconditionFailed)
-	denied("send_message replay from the stale turn", turn.call(t, domain.ToolSendMessage, message, false), domain.PreconditionFailed)
+	if got := turn.call(t, domain.ToolSendMessage, message, false); got.Code != sent.Code || !bytes.Equal(got.Body.Bytes(), sent.Body.Bytes()) {
+		t.Errorf("send_message replay after parent revision = HTTP %d %s, want the original response", got.Code, got.Body)
+	}
+	message.IdempotencyKey = "new-message"
+	denied("new send_message from the stale turn", turn.call(t, domain.ToolSendMessage, message, false), domain.PreconditionFailed)
 	if got := turn.call(t, domain.ToolCreateTask, args, true); got.Code != http.StatusUnauthorized {
 		t.Errorf("split replay with an invalid bearer returned HTTP %d, want HTTP 401", got.Code)
 	}

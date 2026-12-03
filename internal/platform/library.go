@@ -155,11 +155,11 @@ func (s *Service) SaveSkill(ctx context.Context, in domain.SkillInput, m domain.
 	})
 }
 
-func memberMutationWithReplay[T any](ctx context.Context, s *Service, id domain.ExecutionIdentity, call domain.MemberCall, key string, write func() (T, error)) (T, error) {
-	var out T
-	request := memberIdempotency(id, call, key)
+func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolCreateSkillDraftInput) (domain.SkillSnapshot, error) {
+	var record domain.SkillSnapshot
+	request := memberIdempotency(id, call, in.IdempotencyKey)
 	if !validIdempotency(request) {
-		return out, domain.Invalid
+		return record, domain.Invalid
 	}
 	release := s.guardFiles("idempotency:" + request.Operation + "\x00" + string(request.ActorID) + "\x00" + string(request.ScopeID) + "\x00" + request.Key)
 	defer release()
@@ -175,25 +175,20 @@ func memberMutationWithReplay[T any](ctx context.Context, s *Service, id domain.
 		return nil, err
 	})
 	if err != nil {
-		return out, err
+		return record, err
 	}
 	if prior != nil {
-		err = json.Unmarshal(prior.Result, &out)
-		return out, err
+		err = json.Unmarshal(prior.Result, &record)
+		return record, err
 	}
-	return write()
-}
 
-func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolCreateSkillDraftInput) (domain.SkillSnapshot, error) {
-	return memberMutationWithReplay(ctx, s, id, call, in.IdempotencyKey, func() (domain.SkillSnapshot, error) {
-		scope := domain.Scope{ProjectID: id.ProjectID, ChannelID: id.ChannelID}
-		record, err := s.skillFromContent(scope, domain.ProjectDraftSkill, in.Name, in.Content)
-		if err != nil {
-			return record, err
-		}
-		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, _ access) (domain.SkillSnapshot, error) {
-			return saveSkillRecord(tx, events, record)
-		})
+	scope := domain.Scope{ProjectID: id.ProjectID, ChannelID: id.ChannelID}
+	record, err = s.skillFromContent(scope, domain.ProjectDraftSkill, in.Name, in.Content)
+	if err != nil {
+		return record, err
+	}
+	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, _ access) (domain.SkillSnapshot, error) {
+		return saveSkillRecord(tx, events, record)
 	})
 }
 

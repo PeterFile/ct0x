@@ -203,11 +203,26 @@ func memberIdempotency(id domain.ExecutionIdentity, call domain.MemberCall, key 
 
 func memberMutation[T any](ctx context.Context, s *Service, id domain.ExecutionIdentity, call domain.MemberCall, key string, fn func(domain.Transaction, *[]domain.Event, access) (T, error)) (T, error) {
 	var a access
+	checkCurrentBeforeReplay := call.Name == domain.ToolPublishArtifact
 	return commitMutation(ctx, s, memberIdempotency(id, call, key), func(tx domain.Transaction) error {
-		verified, err := memberAccess(tx, id, call.Name, true)
-		a = verified
+		var err error
+		if checkCurrentBeforeReplay {
+			a, err = memberAccess(tx, id, call.Name, true)
+		} else {
+			a, err = boundMemberAccess(tx, id, call.Name)
+		}
 		return err
-	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) { return fn(tx, events, a) })
+	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) {
+		if !checkCurrentBeforeReplay {
+			var err error
+			a, err = currentMemberAccess(tx, a, call.Name, true)
+			if err != nil {
+				var out T
+				return out, err
+			}
+		}
+		return fn(tx, events, a)
+	})
 }
 
 func toolPage(q domain.ToolPage) domain.PageQuery {
@@ -301,19 +316,13 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		write := func() (domain.Task, error) {
-			return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
-				input := domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance}
-				if a.task.ID != "" {
-					return splitTask(tx, events, a, input)
-				}
-				return createTask(tx, events, a.turn.Scope, input)
-			})
-		}
-		if id.TaskID != "" {
-			return memberMutationWithReplay(ctx, s, id, call, in.IdempotencyKey, write)
-		}
-		return write()
+		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
+			input := domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance}
+			if a.task.ID != "" {
+				return splitTask(tx, events, a, input)
+			}
+			return createTask(tx, events, a.turn.Scope, input)
+		})
 	case domain.ToolProposeTaskDecision:
 		in, ok := call.Input.(domain.ToolProposeDecisionInput)
 		if !ok {
@@ -438,10 +447,8 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		return memberMutationWithReplay(ctx, s, id, call, in.IdempotencyKey, func() (domain.ProjectExperience, error) {
-			return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.ProjectExperience, error) {
-				return recordMemberExperience(tx, events, a, in)
-			})
+		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.ProjectExperience, error) {
+			return recordMemberExperience(tx, events, a, in)
 		})
 	case domain.ToolCreateSkillDraft:
 		in, ok := call.Input.(domain.ToolCreateSkillDraftInput)
