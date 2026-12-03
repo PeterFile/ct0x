@@ -78,13 +78,14 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
   const [pinVersion, setPinVersion] = useState(false);
   const [versionKey, setVersionKey] = useState("");
   const source = selectedChannelScope(scope, selection);
+  const sameScope = source?.project_id === scope.project_id && source.channel_id === scope.channel_id;
   const sourcePath = source ? channelPath(source) + "/tasks" : "";
   const sourceTasks = usePage<Task>(context, selection ? sourcePath : "");
   const upstreamTasks = selection ? sourceTasks.data?.items ?? [] : tasks;
   const upstreamOptions = upstream && !upstreamTasks.some(task => task.id === upstream.id) ? [upstream, ...upstreamTasks] : upstreamTasks;
   const needsPin = !!selection || pinVersion;
   const submissions = usePage<Submission>(context, needsPin && sourcePath && upstream ? sourcePath + "/" + id(upstream.id) + "/submissions" : "");
-  const versions = submissionVersions(submissions.data?.items);
+  const versions = submissionVersions(submissions.data?.items, sameScope);
   const version = versions.find(option => option.key === versionKey);
   const canSubmit = !!source && (!needsPin || !!version);
 
@@ -100,19 +101,22 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
 
   return <Form onSubmit={async data => {
     if (!canSubmit) return;
-    const body: TaskInput = {
+    const selectedPin = version?.pin;
+    const pin = selectedPin?.version_id === "" ?
+      { submission_id: selectedPin.submission_id, task_revision: selectedPin.task_revision } : selectedPin;
+    const body: Omit<TaskInput, "dependencies"> = {
       title: value(data, "title"), description: optional(data, "description"), acceptance: value(data, "acceptance"),
       kind: value(data, "kind") === "coding" ? "coding" : "general",
       assignee_member_id: optional(data, "assignee_member_id"), thread_id: scope.thread_id,
       verification_required: data.has("verification"), workspace_write: data.has("workspace_write"),
-      dependencies: upstream ? [{
-        ...sourceChannelFields(source, scope),
-        dependency_task_id: upstream.id,
-        ready_when: value(data, "dependency_condition") as DependencyInput["ready_when"],
-        ...(version && { pin: version.pin }),
-      }] : undefined,
     };
-    const result = await write.send<Task>(path, "POST", body, "任务已登记。");
+    const dependencies = upstream ? [{
+      ...sourceChannelFields(source, scope),
+      dependency_task_id: upstream.id,
+      ready_when: value(data, "dependency_condition") as DependencyInput["ready_when"],
+      ...(pin && { pin }),
+    }] : undefined;
+    const result = await write.send<Task>(path, "POST", { ...body, dependencies }, "任务已登记。");
     if (result) onCreated(result.id);
   }}>
     <Field name="title" label="任务目标" required />
@@ -133,10 +137,10 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
         <input type="checkbox" checked={pinVersion} onChange={event => {
           setPinVersion(event.currentTarget.checked);
           setVersionKey("");
-        }} />钉选上游成果版本
+        }} />钉选上游提交版本
       </label>}
       {needsPin && <Data {...submissions}>
-        {versions.length ? <Select name="dependency_version" label="上游成果版本" selected={version?.key ?? ""} onChange={setVersionKey}
+        {versions.length ? <Select name="dependency_version" label={sameScope ? "上游提交版本" : "上游成果版本"} selected={version?.key ?? ""} onChange={setVersionKey}
           options={versions.map(version => [version.key, version.label])} placeholder="选择要钉选的版本" required /> :
           <p>此页没有可钉选的提交成果。</p>}
         {submissions.controls}
