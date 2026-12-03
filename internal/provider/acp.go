@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
 )
@@ -34,12 +33,21 @@ type acpRequest struct {
 }
 
 type acpFrame struct {
-	JSONRPC uniqueJSONField[string]          `json:"jsonrpc"`
-	ID      uniqueJSONField[json.RawMessage] `json:"id"`
-	Method  uniqueJSONField[string]          `json:"method"`
-	Params  uniqueJSONField[json.RawMessage] `json:"params"`
-	Result  uniqueJSONField[json.RawMessage] `json:"result"`
-	Error   uniqueJSONField[json.RawMessage] `json:"error"`
+	JSONRPC string
+	ID      json.RawMessage
+	Method  string
+	Params  json.RawMessage
+	Result  json.RawMessage
+	Error   json.RawMessage
+}
+
+type acpFields map[string]any
+
+func (fields acpFields) UnmarshalJSON(raw []byte) error {
+	if string(raw) == "null" {
+		return nil
+	}
+	return decodeExactJSONObject(raw, fields, true)
 }
 
 type acpText struct {
@@ -80,25 +88,25 @@ func acpLoopbackMCP(req domain.RunRequest) (*acpMCPServer, error) {
 }
 
 func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterResult, error) {
-	var init struct {
-		ProtocolVersion   int `json:"protocolVersion"`
-		AgentCapabilities struct {
-			MCP struct {
-				HTTP bool `json:"http"`
-			} `json:"mcpCapabilities"`
-		} `json:"agentCapabilities"`
-	}
 	params := struct {
 		ProtocolVersion    int      `json:"protocolVersion"`
 		ClientCapabilities struct{} `json:"clientCapabilities"`
 	}{ProtocolVersion: acpVersion}
-	if err := a.call("initialize", params, &init); err != nil {
+	var protocolVersion int
+	var httpMCP bool
+	init := acpFields{
+		"protocolVersion": &protocolVersion,
+		"agentCapabilities": &acpFields{
+			"mcpCapabilities": &acpFields{"http": &httpMCP},
+		},
+	}
+	if err := a.call("initialize", params, init); err != nil {
 		return acpSetupError(err)
 	}
-	if init.ProtocolVersion == 0 {
+	if protocolVersion == 0 {
 		return adapterResult{}, protocolError
 	}
-	if init.ProtocolVersion != acpVersion {
+	if protocolVersion != acpVersion {
 		return adapterResult{state: domain.RunNotStarted, reason: "ACP 协议版本不兼容"}, domain.Unavailable
 	}
 	setup := struct {
@@ -106,21 +114,19 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		MCPServers []acpMCPServer `json:"mcpServers"`
 	}{CWD: req.CWD, MCPServers: []acpMCPServer{}}
 	if mcp != nil {
-		if !init.AgentCapabilities.MCP.HTTP {
+		if !httpMCP {
 			return adapterResult{state: domain.RunNotStarted, reason: "ACP 提供方未声明 HTTP MCP 能力"}, domain.Unavailable
 		}
 		setup.MCPServers = append(setup.MCPServers, *mcp)
 	}
-	var session struct {
-		ID string `json:"sessionId"`
-	}
-	if err := a.call("session/new", setup, &session); err != nil {
+	var sessionID string
+	if err := a.call("session/new", setup, acpFields{"sessionId": &sessionID}); err != nil {
 		return acpSetupError(err)
 	}
-	if session.ID == "" {
+	if sessionID == "" {
 		return adapterResult{}, protocolError
 	}
-	a.session = session.ID
+	a.session = sessionID
 	prompt := struct {
 		SessionID string    `json:"sessionId"`
 		Prompt    []acpText `json:"prompt"`
@@ -129,10 +135,8 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		prompt.Prompt = append(prompt.Prompt, acpText{Type: "text", Text: req.SystemPrompt})
 	}
 	prompt.Prompt = append(prompt.Prompt, acpText{Type: "text", Text: req.Prompt})
-	var answer struct {
-		StopReason uniqueJSONField[string] `json:"stopReason"`
-	}
-	err := a.call("session/prompt", prompt, &answer)
+	var stopReason string
+	err := a.call("session/prompt", prompt, acpFields{"stopReason": &stopReason})
 	if errors.Is(err, errAdapterCancelRequested) {
 		return adapterResult{state: domain.RunAborted}, nil
 	}
@@ -140,7 +144,7 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		return adapterResult{}, err
 	}
 	out := adapterResult{accepted: true}
-	switch answer.StopReason.value {
+	switch stopReason {
 	case "end_turn":
 		out.state = domain.RunSucceeded
 	case "max_tokens", "max_turn_requests":
@@ -169,7 +173,7 @@ func acpSetupError(err error) (adapterResult, error) {
 	}
 }
 
-func (a *acpConnection) call(method string, params, result any) error {
+func (a *acpConnection) call(method string, params any, result acpFields) error {
 	if cancelRequested(a.cancel) {
 		return errAdapterCancelRequested
 	}
@@ -194,8 +198,8 @@ func (a *acpConnection) call(method string, params, result any) error {
 		if err != nil {
 			return err
 		}
-		if frame.Method.value != "" {
-			if frame.ID.seen {
+		if frame.Method != "" {
+			if frame.ID != nil {
 				err = a.replyToRequest(frame)
 			} else {
 				err = a.applyUpdate(frame)
@@ -205,31 +209,35 @@ func (a *acpConnection) call(method string, params, result any) error {
 			}
 			continue
 		}
-		if string(frame.ID.value) != strconv.Itoa(a.id) || frame.Params.seen {
+		if string(frame.ID) != strconv.Itoa(a.id) || frame.Params != nil {
 			return protocolError
 		}
-		if frame.Error.seen {
-			var fault struct {
-				Code    *int    `json:"code"`
-				Message *string `json:"message"`
-			}
-			if json.Unmarshal(frame.Error.value, &fault) != nil || fault.Code == nil || fault.Message == nil {
+		if frame.Error != nil {
+			var code *int
+			var message *string
+			fields := acpFields{"code": &code, "message": &message}
+			if fields.UnmarshalJSON(frame.Error) != nil || code == nil || message == nil {
 				return protocolError
 			}
 			return errACPRejected
 		}
-		if json.Unmarshal(frame.Result.value, result) != nil {
-			return protocolError
-		}
-		return nil
+		return result.UnmarshalJSON(frame.Result)
 	}
 }
 
 func decodeACPFrame(raw json.RawMessage) (acpFrame, error) {
 	var frame acpFrame
-	if !utf8.Valid(raw) || json.Unmarshal(raw, &frame) != nil || frame.JSONRPC.value != acpJSONRPC ||
-		(frame.Result.seen && frame.Error.seen) ||
-		(frame.Method.value != "" && (frame.Error.seen || frame.Result.seen)) {
+	fields := acpFields{
+		"jsonrpc": &frame.JSONRPC,
+		"id":      &frame.ID,
+		"method":  &frame.Method,
+		"params":  &frame.Params,
+		"result":  &frame.Result,
+		"error":   &frame.Error,
+	}
+	if fields.UnmarshalJSON(raw) != nil || frame.JSONRPC != acpJSONRPC ||
+		(frame.Result != nil && frame.Error != nil) ||
+		(frame.Method != "" && (frame.Error != nil || frame.Result != nil)) {
 		return acpFrame{}, protocolError
 	}
 	return frame, nil
@@ -240,33 +248,31 @@ func (a *acpConnection) trailingFrame(raw json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if frame.Method.value == "" {
+	if frame.Method == "" {
 		return protocolError
 	}
 	return a.applyUpdate(frame)
 }
 
 func (a *acpConnection) applyUpdate(frame acpFrame) error {
-	if frame.Method.value != "session/update" || frame.ID.seen || a.session == "" {
+	if frame.Method != "session/update" || frame.ID != nil || a.session == "" {
 		return nil
 	}
-	var params struct {
-		SessionID string `json:"sessionId"`
-		Update    struct {
-			Kind    string `json:"sessionUpdate"`
-			Content struct {
-				Type string  `json:"type"`
-				Text *string `json:"text"`
-			} `json:"content"`
-		} `json:"update"`
+	var sessionID, kind, contentType string
+	var chunk *string
+	fields := acpFields{
+		"sessionId": &sessionID,
+		"update": &acpFields{
+			"sessionUpdate": &kind,
+			"content":       &acpFields{"type": &contentType, "text": &chunk},
+		},
 	}
-	if json.Unmarshal(frame.Params.value, &params) != nil || params.SessionID == "" || params.Update.Kind == "" {
+	if fields.UnmarshalJSON(frame.Params) != nil || sessionID == "" || kind == "" {
 		return protocolError
 	}
-	if params.SessionID != a.session || params.Update.Kind != "agent_message_chunk" || params.Update.Content.Type != "text" {
+	if sessionID != a.session || kind != "agent_message_chunk" || contentType != "text" {
 		return nil
 	}
-	chunk := params.Update.Content.Text
 	if chunk == nil || a.text.Len()+len(*chunk) > maxWireFrame {
 		return protocolError
 	}
@@ -281,8 +287,8 @@ func (a *acpConnection) applyUpdate(frame acpFrame) error {
 }
 
 func (a *acpConnection) replyToRequest(frame acpFrame) error {
-	reply := map[string]any{"jsonrpc": acpJSONRPC, "id": frame.ID.value}
-	if frame.Method.value == "session/request_permission" && a.session != "" {
+	reply := map[string]any{"jsonrpc": acpJSONRPC, "id": frame.ID}
+	if frame.Method == "session/request_permission" && a.session != "" {
 		var params struct {
 			SessionID string `json:"sessionId"`
 			Options   []struct {
@@ -290,7 +296,7 @@ func (a *acpConnection) replyToRequest(frame acpFrame) error {
 				Kind string `json:"kind"`
 			} `json:"options"`
 		}
-		if json.Unmarshal(frame.Params.value, &params) == nil && params.SessionID == a.session {
+		if json.Unmarshal(frame.Params, &params) == nil && params.SessionID == a.session {
 			if a.cancel == nil {
 				reply["result"] = map[string]any{"outcome": map[string]string{"outcome": "cancelled"}}
 				return a.w.send(reply)

@@ -1,13 +1,11 @@
 package provider
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"syscall"
-	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
 )
@@ -23,50 +21,19 @@ type nonInteractiveInput struct {
 }
 
 type nonInteractiveReceipt struct {
-	Version uniqueJSONField[int]
-	Status  uniqueJSONField[string]
-	Text    uniqueJSONField[string]
-}
-
-type uniqueJSONField[T any] struct {
-	value T
-	seen  bool
-}
-
-func (f *uniqueJSONField[T]) UnmarshalJSON(raw []byte) error {
-	if f.seen {
-		return protocolError
-	}
-	f.seen = true
-	return json.Unmarshal(raw, &f.value)
+	Version int
+	Status  string
+	Text    string
 }
 
 func decodeNonInteractiveReceipt(raw json.RawMessage) (nonInteractiveReceipt, error) {
-	if !utf8.Valid(raw) {
-		return nonInteractiveReceipt{}, protocolError
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
-		return nonInteractiveReceipt{}, protocolError
-	}
 	var receipt nonInteractiveReceipt
-	fields := map[string]json.Unmarshaler{
+	fields := map[string]any{
 		"version": &receipt.Version,
 		"status":  &receipt.Status,
 		"text":    &receipt.Text,
 	}
-	for dec.More() {
-		token, err := dec.Token()
-		name, _ := token.(string)
-		field := fields[name]
-		if err != nil || field == nil || dec.Decode(field) != nil {
-			return nonInteractiveReceipt{}, protocolError
-		}
-	}
-	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
-		return nonInteractiveReceipt{}, protocolError
-	}
-	if _, err := dec.Token(); err != io.EOF || receipt.Version.value != nonInteractiveVersion {
+	if decodeExactJSONObject(raw, fields, false) != nil || receipt.Version != nonInteractiveVersion {
 		return nonInteractiveReceipt{}, protocolError
 	}
 	return receipt, nil
@@ -109,8 +76,8 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (
 	if _, err := read(); !errors.Is(err, io.EOF) {
 		return adapterResult{}, protocolError
 	}
-	out := adapterResult{accepted: inputSent, text: receipt.Text.value}
-	switch receipt.Status.value {
+	out := adapterResult{accepted: inputSent, text: receipt.Text}
+	switch receipt.Status {
 	case "succeeded":
 		if !inputSent {
 			return adapterResult{}, protocolError
