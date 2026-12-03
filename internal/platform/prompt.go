@@ -305,6 +305,9 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 			return slices.Delete(facts, goal, goal+1), nil
 		}
 		facts[goal].Content = text.Title
+		if text.includeDescription && text.Description != "" {
+			facts[goal].Content = text.Title + "\n" + text.Description
+		}
 		return facts, nil
 	}
 	if text.Title == "" {

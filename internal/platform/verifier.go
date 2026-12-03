@@ -39,6 +39,7 @@ type taskPromptText struct {
 	Acceptance         string      `json:"acceptance,omitempty"`
 	DescriptionSources []domain.ID `json:"description_sources,omitempty"`
 	AcceptanceSourceID domain.ID   `json:"acceptance_source_id,omitempty"`
+	includeDescription bool
 }
 
 type verificationWorkInput struct {
@@ -123,7 +124,7 @@ func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDet
 	case request.SourceKind == domain.SourceUser && request.SenderID == domain.LocalUser:
 		return chatTaskPromptText(r, scope, request, origin.TaskTextSources)
 	case origin.AuthorityKind == domain.PolicyAuthority && request.SourceKind == domain.SourceMember:
-		return taskPromptText{Title: task.Title, Description: request.Content, Acceptance: task.Acceptance, DescriptionSources: []domain.ID{request.ID}}, nil
+		return taskPromptText{Title: task.Title, Description: request.Content, Acceptance: task.Acceptance, DescriptionSources: []domain.ID{request.ID}, includeDescription: true}, nil
 	}
 	return out, nil
 }
