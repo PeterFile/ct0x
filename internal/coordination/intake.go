@@ -87,6 +87,8 @@ const (
 
 var (
 	intentStatement    = regexp.MustCompile(`[^。！？!?；;]+[！？!?]?`)
+	courtesyQuestion   = regexp.MustCompile(`[，,][\t\p{Zs}]*(?:可以吗|好吗|行吗|可不可以|好不好|行不行)[？?]$`)
+	conditionalClause  = regexp.MustCompile(`(?i)^(?:如果|假如|若|要是|除非|(?:if|unless|when)\b)`)
 	restrictionToken   = regexp.MustCompile(`/` + writeFilePath + `|` + contrastConnector + writeExtension + `|(` + contrastConnector + `)`)
 	constraintEnvelope = regexp.MustCompile(`^(?:(补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|(约束|验收)[：:]) *`)
 	startDirective     = regexp.MustCompile(
@@ -164,13 +166,13 @@ type ParsedIntent struct {
 }
 
 func Classify(text string) Intent {
-	return parseIntent(text, false).Action
+	return ParseIntent(text).Action
 }
 
 func ParseIntent(text string) ParsedIntent {
 	parsed := parseIntent(text, false)
-	if parsed.Action == DiscussOnly && parsed.WorkHold && strings.ContainsRune(text, '\'') {
-		parsed.WorkHold = parseIntent(text, true).WorkHold
+	if parsed.WorkHold && strings.ContainsRune(text, '\'') {
+		return parseIntent(text, true)
 	}
 	return parsed
 }
@@ -189,12 +191,15 @@ func parseIntent(text string, asciiSingleQuotes bool) ParsedIntent {
 		return parsed
 	}
 	for _, statement := range intentStatement.FindAllString(directiveText(text, asciiSingleQuotes), -1) {
-		statement = strings.TrimSpace(statement)
-		if strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?") {
-			continue
-		}
+		statement, question := beforeQuestion(strings.TrimSpace(statement))
 		for _, clause := range strings.FieldsFunc(statement, func(r rune) bool { return r == '，' || r == ',' || r == '\n' }) {
 			clause = strings.TrimSpace(clause)
+			if question {
+				report := reportedSpeech.FindStringIndex(clause)
+				if conditionalClause.MatchString(clause) || (report != nil && strings.TrimSpace(clause[report[1]:]) != "\ufffc") {
+					break
+				}
+			}
 			if discussOnlyDirective.MatchString(clause) {
 				parsed.Action = DiscussOnly
 			} else if holdDirective.MatchString(clause) {
@@ -205,7 +210,7 @@ func parseIntent(text string, asciiSingleQuotes bool) ParsedIntent {
 				return parsed
 			}
 		}
-		if parsed.Action == DiscussOnly {
+		if question || parsed.Action == DiscussOnly {
 			continue
 		}
 		if startDirective.MatchString(statement) {
@@ -215,6 +220,16 @@ func parseIntent(text string, asciiSingleQuotes bool) ParsedIntent {
 		}
 	}
 	return parsed
+}
+
+func beforeQuestion(statement string) (string, bool) {
+	if !strings.HasSuffix(statement, "？") && !strings.HasSuffix(statement, "?") {
+		return statement, false
+	}
+	if tag := courtesyQuestion.FindStringIndex(statement); tag != nil {
+		return statement[:tag[0]], true
+	}
+	return statement[:max(0, strings.LastIndexByte(statement, '\n'))], true
 }
 
 func workRequest(statement string) bool {
@@ -248,7 +263,6 @@ var (
 	chatSubject            = regexp.MustCompile(`(?i)本群|群聊|群消息|聊天记录|对话记录|\b(?:chat|messages)\b`)
 	chatEvidenceOnly       = regexp.MustCompile(`(?i)(?:只|仅(?:限)?) *(?:引用|使用|参考|查看|读取|基于|依据|根据|看|用)? *(?:上述|(?:上面|已有|现有)的?)? *(?:本群|群聊|群消息|聊天(?:记录|历史|内容|消息)|对话(?:记录|历史|内容|消息))|\bonly (?:the )?(?:chat|messages)\b`)
 	investigationStatement = regexp.MustCompile(`[^\r\n。.!！?？;；]+[?？]?`)
-	investigationCondition = regexp.MustCompile(`(?i)^(?:如果|假如|若|要是|除非|(?:if|unless|when)\b)`)
 	workspaceReadExclusion = regexp.MustCompile(`(?i)^(?:(?:请(?:你)?|这次|本次|本轮|先|暂时|必须|务必) *)*` +
 		`(?:` + readDenial + readAction + ` *` + readTarget + `|` + readTarget + ` *(?:(?:先|暂时) *)?` + readDenial + readAction +
 		`|(?:do not|don't) (?:read|access|open) (?:the )?` + workspaceSource + `)(?: *吧)? *$`)
@@ -266,7 +280,7 @@ statements:
 				if body == "" {
 					continue
 				}
-				if investigationCondition.MatchString(body) {
+				if conditionalClause.MatchString(body) {
 					continue statements
 				}
 				if report := reportedSpeech.FindStringIndex(body); report != nil && !investigationDirective.MatchString(body) {

@@ -161,18 +161,13 @@ func (input writeText) intent(context writeContext) writeIntent {
 	for _, span := range intentStatement.FindAllStringIndex(input.outside, -1) {
 		statement := strings.TrimLeftFunc(input.outside[span[0]:span[1]], unicode.IsSpace)
 		offset := span[1] - len(statement)
-		statement = strings.TrimRightFunc(statement, unicode.IsSpace)
-		question := strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?")
-		if question {
-			lineBreak := strings.LastIndexByte(statement, '\n')
-			if lineBreak < 0 {
-				if context == writeParenthetical {
-					return writeUnspecified
-				}
-				activeRequest = false
-				continue
+		statement, question := beforeQuestion(strings.TrimRightFunc(statement, unicode.IsSpace))
+		if question && statement == "" {
+			if context == writeParenthetical {
+				return writeUnspecified
 			}
-			statement = statement[:lineBreak]
+			activeRequest = false
+			continue
 		}
 		clauses := writeClause.FindAllStringIndex(statement, -1)
 		previousDirective, started := false, false
@@ -187,6 +182,9 @@ func (input writeText) intent(context writeContext) writeIntent {
 			}
 			body, mode := constraintBody(plain)
 			body = strings.TrimSpace(body)
+			if question && conditionalClause.MatchString(body) {
+				break
+			}
 			if report := reportedSpeech.FindStringIndex(body); report != nil {
 				if context == writeParenthetical {
 					return writeUnspecified
