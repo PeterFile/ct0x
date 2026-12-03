@@ -208,6 +208,16 @@ func (r *Registry) ProbeProvider(ctx context.Context, id string) (domain.Provide
 	return r.selection.ProbeProvider(ctx, id)
 }
 
+func (r *Registry) AlternateModelCandidate(selection domain.ProviderSelection) func(string) bool {
+	if _, registered := r.selected[selection.ID]; registered {
+		return nil
+	}
+	if base, ok := r.base.(domain.ModelAccountProvider); ok {
+		return base.AlternateModelCandidate(selection)
+	}
+	return nil
+}
+
 func (r *Registry) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
 	if _, ok := r.selected[req.ProviderID]; ok {
 		return domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID, Reason: "所选传输不支持会话压缩"}, domain.Unavailable

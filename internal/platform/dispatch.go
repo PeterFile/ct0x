@@ -13,6 +13,25 @@ func readyProvider(status domain.ProviderStatus) bool {
 	return status.Install == domain.InstallPresent && (status.Account == domain.AccountLoggedIn || status.Account == domain.AccountNotRequired)
 }
 
+func (s *Service) alternateModelCandidate(status domain.ProviderStatus) func(string) bool {
+	selection := status.Selection()
+	if p, ok := s.provider.(domain.ModelAccountProvider); ok && status.Install == domain.InstallPresent && selection.Bound() {
+		return p.AlternateModelCandidate(selection)
+	}
+	return nil
+}
+
+func (s *Service) canScheduleMember(status domain.ProviderStatus, model string) bool {
+	if readyProvider(status) {
+		return true
+	}
+	if model == "" {
+		return false
+	}
+	candidate := s.alternateModelCandidate(status)
+	return candidate != nil && candidate(model)
+}
+
 func (s *Service) providerStatus(id string) domain.ProviderStatus {
 	s.probeMu.Lock()
 	defer s.probeMu.Unlock()
@@ -60,7 +79,7 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 			for _, member := range page.Items {
 				if member.TaskID != "" || (member.ThreadID != "" && member.ThreadID != intent.ThreadID) ||
 					(len(p.AllowedWorkerIDs) != 0 && member.ID != p.CoordinatorMemberID && !slices.Contains(p.AllowedWorkerIDs, member.ID)) ||
-					!readyProvider(s.providerStatus(member.ProviderID)) {
+					!s.canScheduleMember(s.providerStatus(member.ProviderID), member.Model) {
 					continue
 				}
 				if memberID == "" || member.ID == owner || (memberID != owner && member.ID == p.CoordinatorMemberID) {

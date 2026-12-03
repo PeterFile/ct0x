@@ -63,6 +63,49 @@ func TestWakeupQueuePaginatesAcrossEqualEffectiveTimes(t *testing.T) {
 	}
 }
 
+func TestWakeupQueueFiltersModelOverrideProviders(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		r := tx.(repository)
+		requireOK(t, r.exec(`UPDATE channel_members SET provider_id='pi' WHERE id='owner'`))
+		requireOK(t, r.exec(`UPDATE channel_members SET provider_id='ready' WHERE id='worker'`))
+		requireOK(t, tx.SaveMember(domain.Member{ID: "alternate", ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID,
+			MemberInput: domain.MemberInput{Name: "alternate", Role: "worker", ProviderID: "pi", Model: "vendor/model", Lifecycle: domain.Permanent},
+			Status:      domain.MemberActive, JoinKind: domain.ManualJoin, CreatedAt: f.at}))
+		for _, input := range []struct {
+			id, member domain.ID
+			reason     string
+		}{
+			{"01", "owner", "message"},
+			{"02", "worker", "message"},
+			{"03", "alternate", "background_dispatch"},
+		} {
+			_, err := tx.InsertMessage(f.message(input.id))
+			requireOK(t, err)
+			requireOK(t, tx.InsertDelivery(domain.Delivery{ID: input.id, Scope: f.scope, MessageID: input.id,
+				RecipientMemberID: input.member, State: domain.DeliveryQueued, CreatedAt: f.at}))
+			requireOK(t, tx.SaveWakeup(domain.Wakeup{ID: input.id, Scope: f.scope, DeliveryID: input.id, MemberID: input.member,
+				Reason: input.reason, State: domain.WakeupPending, CreatedAt: f.at, UpdatedAt: f.at}))
+		}
+		return nil
+	}))
+	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
+		providers := []domain.WakeupProvider{{ID: "ready"}, {ID: "pi", RequiresModel: true}}
+		first, err := r.WakeupQueue(1, domain.Wakeup{}, providers...)
+		requireOK(t, err)
+		if len(first) != 1 || first[0].ID != "02" {
+			t.Fatalf("first wakeup page = %+v, want ready default member", first)
+		}
+		next, err := r.WakeupQueue(1, first[0], providers...)
+		requireOK(t, err)
+		if len(next) != 1 || next[0].ID != "03" {
+			t.Fatalf("second wakeup page = %+v, want explicit alternate model member", next)
+		}
+		return nil
+	}))
+}
+
 func TestWakeupQueueBoundsPageAccesses(t *testing.T) {
 	const backlog, pageSize, maxPageAccesses = 1000, 100, 1000
 	for _, reason := range []string{"message", "background_dispatch"} {
@@ -90,7 +133,7 @@ func TestWakeupQueueBoundsPageAccesses(t *testing.T) {
 						return err
 					}))
 				}
-				for _, providers := range [][]string{nil, {"ready"}} {
+				for _, providers := range [][]domain.WakeupProvider{nil, {{ID: "ready"}}} {
 					before := wakeupQueuePageAccesses(t, f)
 					requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
 						page, err := r.WakeupQueue(pageSize, after, providers...)

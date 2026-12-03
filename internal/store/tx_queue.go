@@ -27,7 +27,9 @@ func wakeupLaneQuery(operator string) string {
 }
 
 const readyWakeupScopes = ` AND (project_id,channel_id,member_id) IN (
-	SELECT project_id,channel_id,id FROM channel_members WHERE provider_id IN (SELECT value FROM json_each(?)))`
+	SELECT project_id,channel_id,id FROM channel_members WHERE provider_id IN (SELECT value FROM json_each(?))`
+
+const modelWakeupScopes = ` OR (model <> '' AND provider_id IN (SELECT value FROM json_each(?)))`
 
 const wakeupLaneTail = ` AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.state IN ` + activeRunStates + `
 	AND (t.project_id,t.channel_id,t.thread_id,t.member_id) =
@@ -41,9 +43,17 @@ func wakeupOrderTime(w domain.Wakeup) time.Time {
 	return w.CreatedAt.Add(backgroundWakeupOffset)
 }
 
-func (r repository) WakeupQueue(n int, after domain.Wakeup, providerIDs ...string) ([]domain.Wakeup, error) {
+func (r repository) WakeupQueue(n int, after domain.Wakeup, providers ...domain.WakeupProvider) ([]domain.Wakeup, error) {
 	n = limit(n)
-	providers := jsonArray(providerIDs)
+	var readyIDs, modelIDs []string
+	for _, provider := range providers {
+		if provider.RequiresModel {
+			modelIDs = append(modelIDs, provider.ID)
+		} else {
+			readyIDs = append(readyIDs, provider.ID)
+		}
+	}
+	ready, models := jsonArray(readyIDs), jsonArray(modelIDs)
 	var queue []domain.Wakeup
 	for _, lane := range wakeupQueueLanes {
 		from := after.CreatedAt
@@ -52,9 +62,14 @@ func (r repository) WakeupQueue(n int, after domain.Wakeup, providerIDs ...strin
 		}
 		query := lane.query
 		args := []any{stamp(from), after.ID}
-		if len(providerIDs) != 0 {
+		if len(providers) != 0 {
 			query += readyWakeupScopes
-			args = append(args, providers)
+			args = append(args, ready)
+			if len(modelIDs) != 0 {
+				query += modelWakeupScopes
+				args = append(args, models)
+			}
+			query += ")"
 		}
 		rows, err := readList(r, scanWakeup, query+wakeupLaneTail, append(args, n)...)
 		if err != nil {

@@ -23,8 +23,28 @@ var piExtension []byte
 var piRejected = errors.New("Pi 已拒绝执行请求")
 
 type piAccountBinding struct {
-	model  domain.PiModel
-	source string
+	model, defaultModel domain.PiModel
+	source              string
+}
+
+func (a piAccountBinding) alternateModel(ref string) domain.PiModel {
+	vendor, model, qualified := strings.Cut(ref, "/")
+	alternate := domain.PiModel{Provider: vendor, Model: model}
+	if !qualified || !alternate.Valid() || piModelMatches(a.defaultModel, ref) {
+		return domain.PiModel{}
+	}
+	return alternate
+}
+
+func (p *Provider) AlternateModelCandidate(selection domain.ProviderSelection) func(string) bool {
+	if selection.ID != "pi" || !selection.Bound() {
+		return nil
+	}
+	binding, _ := p.observedExecutable(selection.ID)
+	if binding == nil || binding.selection != selection || binding.piAccount.source == "" {
+		return nil
+	}
+	return func(ref string) bool { return binding.piAccount.alternateModel(ref).Valid() }
 }
 
 func (p *Provider) UsePiModel(model domain.PiModel) {

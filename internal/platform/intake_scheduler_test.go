@@ -94,7 +94,7 @@ type gatedWakeupReader struct {
 	gate wakeupPageGate
 }
 
-func (r gatedWakeupReader) WakeupQueue(n int, after domain.Wakeup, providerIDs ...string) ([]domain.Wakeup, error) {
+func (r gatedWakeupReader) WakeupQueue(n int, after domain.Wakeup, providers ...domain.WakeupProvider) ([]domain.Wakeup, error) {
 	if after.ID != "" {
 		select {
 		case r.gate.reached <- struct{}{}:
@@ -108,7 +108,7 @@ func (r gatedWakeupReader) WakeupQueue(n int, after domain.Wakeup, providerIDs .
 			return nil, r.ctx.Err()
 		}
 	}
-	return r.Reader.WakeupQueue(n, after, providerIDs...)
+	return r.Reader.WakeupQueue(n, after, providers...)
 }
 
 func TestSchedulerKeepsPriorityWhenTurnFinishesBetweenPages(t *testing.T) {

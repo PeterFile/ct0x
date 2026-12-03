@@ -118,10 +118,12 @@ func (s *Service) schedule(ctx context.Context) {
 
 func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 	s.probeMu.Lock()
-	var providers []string
+	var providers []domain.WakeupProvider
 	for _, status := range s.providers {
 		if readyProvider(status) {
-			providers = append(providers, status.ID)
+			providers = append(providers, domain.WakeupProvider{ID: status.ID})
+		} else if s.alternateModelCandidate(status) != nil {
+			providers = append(providers, domain.WakeupProvider{ID: status.ID, RequiresModel: true})
 		}
 	}
 	s.probeMu.Unlock()
@@ -314,8 +316,8 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 				return suppress()
 			}
-		} else if !readyProvider(status) {
-			return domain.Unavailable
+		} else if !s.canScheduleMember(status, member.Model) {
+			return domain.Conflict
 		}
 		del, err := tx.Delivery(w.Scope, w.DeliveryID)
 		if err != nil {

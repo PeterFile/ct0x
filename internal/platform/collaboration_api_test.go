@@ -507,7 +507,7 @@ func TestDelegationRequiresMCPToolRoute(t *testing.T) {
 				t.Errorf("rejected requests persisted %d delegations", len(delegations.Items))
 			}
 			if err := f.db.View(f.ctx, func(r domain.Reader) error {
-				queued, err := r.WakeupQueue(100, domain.Wakeup{}, providerID)
+				queued, err := r.WakeupQueue(100, domain.Wakeup{}, domain.WakeupProvider{ID: providerID})
 				if err != nil {
 					return err
 				}

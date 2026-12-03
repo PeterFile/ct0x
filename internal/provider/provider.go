@@ -106,7 +106,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			r.Reason = executableChanged.Message
 			return r, *executableChanged
 		}
-		if (req.MCPToken != "" || req.ProviderID == "pi") && !binding.accountReady {
+		if req.ProviderID != "pi" && req.MCPToken != "" && !binding.accountReady {
 			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
 			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
 		}

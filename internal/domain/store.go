@@ -31,6 +31,11 @@ type Wakeup struct {
 	UpdatedAt    time.Time
 }
 
+type WakeupProvider struct {
+	ID            string
+	RequiresModel bool
+}
+
 type DispatchIntent struct {
 	Sequence  int64
 	SourceID  ID
@@ -183,7 +188,7 @@ type Reader interface {
 	DispatchQueue(int, int64) ([]DispatchIntent, error)
 	EarlierInvestigations(DispatchIntent) (bool, bool, error)
 	InvestigationSourceBlocked(Scope, ID, Message) (bool, error)
-	WakeupQueue(n int, after Wakeup, providerIDs ...string) ([]Wakeup, error)
+	WakeupQueue(n int, after Wakeup, providers ...WakeupProvider) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
 	PendingAttemptWakeup(Attempt) (Wakeup, error)
 	PendingAuthorizedWorkWakeups(Attempt, ID) ([]Wakeup, error)

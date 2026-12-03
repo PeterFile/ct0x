@@ -213,6 +213,11 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		}
 		s.Install, s.MCPToolRoute = domain.InstallPresent, true
 		s.PiResolvedModel = state.model()
+		defaultModel := configured
+		if useRPCModel {
+			defaultModel = s.PiResolvedModel
+		}
+		binding.piAccount = piAccountBinding{model: s.PiResolvedModel, defaultModel: defaultModel, source: source}
 		s.Evidence = "Pi 本地 RPC 已握手，模型服务未探测"
 		var history struct{ Entries []json.RawMessage }
 		if data, err := piResponse(w, "get_entries", map[string]any{}); err == nil &&
@@ -233,7 +238,6 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		switch s.Account {
 		case domain.AccountLoggedIn:
 			s.PiAccountProvider = s.PiResolvedModel.Provider
-			binding.piAccount = piAccountBinding{s.PiResolvedModel, source}
 			s.Evidence = "Pi 本地 RPC 已握手，当前模型的凭据就绪，模型服务未探测"
 		case domain.AccountLoggedOut:
 			s.Evidence = "Pi 本地 RPC 已握手，当前模型未配置凭据"

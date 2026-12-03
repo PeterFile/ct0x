@@ -37,6 +37,19 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	if strings.HasPrefix(strings.TrimSpace(req.Model), "-") {
 		return r, domain.Invalid
 	}
+	account := binding.piAccount
+	if !binding.accountReady {
+		model := account.alternateModel(req.Model)
+		if account.source == "" || !model.Valid() {
+			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
+			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
+		}
+		if err := binding.checkPiModelAccount(ctx, model); err != nil {
+			r.Reason = err.Error()
+			return r, err
+		}
+		account.model = model
+	}
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
 	reusable := !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
@@ -110,7 +123,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	var state piState
 	for {
 		if !warm {
-			uncertain, startErr := p.startPi(ctx, run, req, event)
+			uncertain, startErr := p.startPi(ctx, run, req, account, event)
 			if startErr != nil {
 				if uncertain {
 					r.State = domain.RunUnknown
@@ -119,7 +132,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 			}
 			r.Process = run.identity
 		}
-		state, err = run.verifiedState(ctx, req)
+		state, err = run.verifiedState(ctx, req, account.model)
 		if err != nil {
 			var problem domain.Problem
 			if errors.As(err, &problem) {
@@ -164,7 +177,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	return r, err
 }
 
-func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest) (piState, error) {
+func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checkedModel domain.PiModel) (piState, error) {
 	state, err := readPiState(r.wire)
 	if err != nil {
 		return state, err
@@ -174,36 +187,42 @@ func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest) (piSta
 		return state, protocolError
 	}
 	binding := r.scope.binding
-	account := binding.piAccount
 	model := state.model()
-	matches := model == account.model
-	if req.Model != "" {
+	matches := model == checkedModel
+	if req.Model != "" && binding.accountReady {
 		matches = piModelMatches(model, req.Model)
 	}
 	if !model.Valid() || !matches {
 		return state, domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 实际使用的厂商或模型与所选模型不一致，请核对模型 ID"}
 	}
-	if err := binding.check(); err != nil || model == account.model {
-		return state, err
+	if model == checkedModel {
+		return state, binding.check()
+	}
+	return state, binding.checkPiModelAccount(ctx, model)
+}
+
+func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domain.PiModel) error {
+	if err := b.check(); err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	probeDir, err := os.MkdirTemp("", "agent-workspace-probe-")
 	if err != nil {
-		return state, domain.Problem{Code: domain.Internal, Message: "无法创建独立探测目录"}
+		return domain.Problem{Code: domain.Internal, Message: "无法创建独立探测目录"}
 	}
 	defer os.RemoveAll(probeDir)
-	status := probePiAccount(ctx, binding.selection.Path, probeDir, account.source, model)
-	if err := binding.check(); err != nil {
-		return state, err
+	status := probePiAccount(ctx, b.selection.Path, probeDir, b.piAccount.source, model)
+	if err := b.check(); err != nil {
+		return err
 	}
 	if status != domain.AccountLoggedIn {
-		return state, domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 未确认所选厂商和模型的账户就绪，请核对 Pi 的登录状态和模型配置"}
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 未确认所选厂商和模型的账户就绪，请核对 Pi 的登录状态和模型配置"}
 	}
-	return state, nil
+	return nil
 }
 
-func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, event func(domain.ProviderEvent) error) (bool, error) {
+func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, event func(domain.ProviderEvent) error) (bool, error) {
 	var err error
 	run.dir, err = os.MkdirTemp(p.runtimeDir, "pi-")
 	if err != nil {
@@ -217,7 +236,7 @@ func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunReques
 		}
 		binding = run.bindingPath()
 	}
-	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, run.scope.binding.piAccount, binding)
+	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, account, binding)
 	run.cleanupHome = cleanup
 	if err != nil {
 		return false, err

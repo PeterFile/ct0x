@@ -113,6 +113,10 @@ type GatedLaunchProvider interface {
 	GatesLaunch(providerID string) bool
 }
 
+type ModelAccountProvider interface {
+	AlternateModelCandidate(ProviderSelection) func(model string) bool
+}
+
 type Service interface {
 	Events() EventBus
 	Workspace(context.Context) (Workspace, error)

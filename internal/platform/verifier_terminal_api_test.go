@@ -195,7 +195,7 @@ func TestVerifierSuppressedBeforeAttempt(t *testing.T) {
 			f.checkRequest(t, original, "", "", "", "")
 			var wakeID domain.ID
 			if err := f.db.View(f.ctx, func(r domain.Reader) error {
-				queue, err := r.WakeupQueue(100, domain.Wakeup{}, "test")
+				queue, err := r.WakeupQueue(100, domain.Wakeup{}, domain.WakeupProvider{ID: "test"})
 				for _, w := range queue {
 					if w.Reason == domain.VerifierWakeupPrefix+string(original.ID) {
 						wakeID = w.ID
