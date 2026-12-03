@@ -240,15 +240,7 @@ func recordThreadStatement(tx domain.Transaction, events *[]domain.Event, m doma
 	default:
 		return nil
 	}
-	facts, err := tx.ThreadState(m.Scope, "")
-	if err != nil {
-		return err
-	}
-	var revision int64 = 1
-	if len(facts) > 0 {
-		revision = facts[0].Revision + 1
-	}
-	err = tx.InsertThreadFact(domain.ThreadFact{Scope: m.Scope, Revision: revision, Kind: kind, Content: m.Content, SourceMessageID: m.ID,
+	err := tx.InsertThreadFact(domain.ThreadFact{Scope: m.Scope, Revision: 1, Kind: kind, Content: m.Content, SourceMessageID: m.ID,
 		SourceSequence: m.Sequence, ConfirmedAt: m.CreatedAt, Slot: slot})
 	emit(events, domain.EventThread, m.Scope, m.ID)
 	return err
