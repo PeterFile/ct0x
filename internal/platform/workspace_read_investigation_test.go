@@ -44,6 +44,10 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		read          bool
 	}{
 		{"explicit exclusion", "请只读调查群消息，不要读取工作区。", false},
+		{"read guard after contrast", "请调查工作区的导出样本，但千万不要读取工作区。", false},
+		{"read guard with the object first", "请调查工作区。工作区文件就算出错也不得打开。", false},
+		{"read guard with a chat target", "请调查工作区。绝对不要读取群消息。", true},
+		{"read guard described as historical", "请调查工作区。千万不要读取工作区，那是上次的要求。", true},
 		{"attention after read request", "请调查工作区的导出样本。注意：不要读取工作区。", false},
 		{"attention in comma-separated clause", "请调查工作区的导出样本，提醒一下 :　本轮不要读取任何文件，并核对日志。", false},
 		{"attention after inline contrasts", "请调查工作区的导出样本但是先确认现象不过请留意：本次不要读取文件。", false},
@@ -202,6 +206,7 @@ func TestWorkspaceReadConstraintFencesQueuedInvestigation(t *testing.T) {
 		{"default workspace exclusion", "约束：不要读取工作区。", domain.RouteDefault},
 		{"public quantified file exclusion", "约束：不要读取任何文件。", domain.RoutePublic},
 		{"default directory file exclusion", "补充约束：目录下的文件先不要读。", domain.RouteDefault},
+		{"read guard with emphasis", "约束：无论如何也别打开任何本地文件。", domain.RouteDefault},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, worker, _ := readInvestigationFixture(t)

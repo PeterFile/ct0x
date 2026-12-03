@@ -43,6 +43,7 @@ var ordinaryChatNoWriteConstraints = []struct{ name, content string }{
 	{"supplemental", "补充约束：不要修改文件"},
 	{"additional", "新增约束：不要修改文件"},
 	{"prior-approval", "约束：仅在收到我的批准后才可写入文件。"},
+	{"write-guard", "约束：工作区文件哪怕一个字也不许更改。"},
 }
 
 func TestOrdinaryChatPersistsStandaloneConstraintsBeforeStarting(t *testing.T) {

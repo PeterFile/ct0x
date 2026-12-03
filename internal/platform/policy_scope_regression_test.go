@@ -21,6 +21,7 @@ func TestThreadWriteConstraintRecheckedAtApproval(t *testing.T) {
 		{"authorize", "authorize", noWorkspaceWrites},
 		{"authorize_permanent", "authorize_permanent", noWorkspaceWrites},
 		{"prior approval condition", "authorize_permanent", "约束：只有我确认后才能动手。"},
+		{"write guard with emphasis", "authorize_permanent", "约束：在任何情况下都不要写回配置文件。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
