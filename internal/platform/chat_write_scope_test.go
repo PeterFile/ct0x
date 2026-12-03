@@ -39,6 +39,7 @@ func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
 		{"approval hold after contrast", "请修改代码，但等我确认后再动手。", domain.TextWork},
 		{"approval hold after inline contrast", "请修改代码但等我确认后再动手。", domain.TextWork},
 		{"approval hold after write across sentences", "请修改代码。等我确认后再动手。", domain.TextWork},
+		{"approval hold with synonymous sequencing", "请修改代码。等我确认后就动手。", domain.TextWork},
 		{"approval hold with courtesy question", "请修改代码。等我确认后再动手，可以吗？", domain.TextWork},
 		{"quoted approval hold", "请修改代码。‘等我确认后再动手’是旧例。", domain.WorkspaceWrite},
 		{"reported approval hold", "请修改代码。值班人上次说，等我确认后再动手。", domain.WorkspaceWrite},

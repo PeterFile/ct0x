@@ -242,6 +242,7 @@ func TestWorkspaceWriteApprovalHold(t *testing.T) {
 		{"after contrast", "请修改代码，但等我确认后再动手。", false},
 		{"after inline contrast", "请修改代码但等我确认后再动手。", false},
 		{"after sentence break", "请修改代码。等我确认后再动手。", false},
+		{"after synonymous hold", "请修改代码。等我确认后就动手。", false},
 		{"after with courtesy question", "请修改代码。等我确认后再动手，可以吗？", false},
 		{"after with explicit write action", "请修改代码。等人工批准后再写入文件。", false},
 		{"after with split approval and action", "请修改代码。等我确认方案后，再动手。", false},
@@ -264,7 +265,7 @@ func TestWorkspaceWriteApprovalHold(t *testing.T) {
 	}
 }
 
-func TestWorkspaceWriteRequestedWithGroupedSource(t *testing.T) {
+func TestWorkspaceWriteRequestedWithAdditionalSource(t *testing.T) {
 	for _, tc := range []struct {
 		source string
 		want   bool
@@ -278,6 +279,9 @@ func TestWorkspaceWriteRequestedWithGroupedSource(t *testing.T) {
 		{"请调查目录（不要修改文件）。", false},
 		{"按刚才讨论的开始做（先不要写入文件）。", false},
 		{"按刚才讨论的开始做 （先不要写入文件", false},
+		{"等我确认后再动手。", false},
+		{"等我确认后就动手。", false},
+		{"等我确认收到日志后再发通知。", true},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			if got := coordination.WorkspaceWriteRequested([]string{"请修改代码。", tc.source}); got != tc.want {

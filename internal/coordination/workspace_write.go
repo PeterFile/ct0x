@@ -52,6 +52,7 @@ const (
 	writeElaboration = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
 		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
 		`|((?:以 *[^ 前后内外()（）]|来|用来|用于|为了|保持|保留|恢复|修复|避免|确保) *[^()（）]+)))?`
+	writeDeferral = `(?:(?:等(?:待)?|待)(?:我|大家|人工|审批|评审)?[^，,\n]{0,16}?(?:确认|同意|批准|回复|通过|审阅|拍板)|(?:我|人工)?(?:确认|同意|批准|通过)[^，,\n]{0,12}?[之以]?后|after (?:i |we )?(?:confirm|approve)\b)`
 )
 
 var (
@@ -75,8 +76,11 @@ var (
 		`(?:遇到|出现|提示)了? *(?:权限(?:不足|问题)|错误|异常|冲突)))`)
 	reportedSpeech      = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
 	leadingContrast     = regexp.MustCompile(`^` + contrastConnector + ` *`)
-	deferredWriteClause = regexp.MustCompile(`(?i)^(?:(?:等(?:待)?|待)(?:我|大家|人工|审批|评审)?[^，,\n]{0,16}?(?:确认|同意|批准|回复|通过|审阅|拍板)|(?:我|人工)?(?:确认|同意|批准|通过)[^，,\n]{0,12}?[之以]?后|after (?:i |we )?(?:confirm|approve)\b)`)
-	writeClause         = regexp.MustCompile(`[^，,\n]+`)
+	deferredWriteClause = regexp.MustCompile(`(?i)^` + writeDeferral)
+	writeApprovalHold   = regexp.MustCompile(`(?i)^(?:(?:请|先|暂时) *)*` + writeDeferral +
+		` *(?:(?:本次|这次)?(?:方案|计划|改动|变更))? *(?:[之以]?后)? *` +
+		`(?:(?:(?:再|就|才|才能|方可) *(?:请 *)?|请 *)(动手|开工|开始(?:做|执行)|执行|落盘|写入|写回|` + writeMutation + `))? *[.!！]?$`)
+	writeClause = regexp.MustCompile(`[^，,\n]+`)
 )
 
 type writeIntent int
@@ -181,6 +185,7 @@ func (input writeText) intent(context writeContext) writeIntent {
 		}
 		clauses := writeClause.FindAllStringIndex(statement, -1)
 		previousDirective, started, conditional := false, false, false
+		var readExcluded bool
 		for i, clauseSpan := range clauses {
 			start, end := offset+clauseSpan[0], offset+clauseSpan[1]
 			takeGroupsBefore(start)
@@ -196,6 +201,7 @@ func (input writeText) intent(context writeContext) writeIntent {
 			if question && conditionalClause.MatchString(head) {
 				break
 			}
+			approvalInScope := !conditional
 			if !question && isConditionalWriteClause(head) {
 				conditional = true
 				activeRequest = false
@@ -217,7 +223,16 @@ func (input writeText) intent(context writeContext) writeIntent {
 				previousDirective = false
 				continue
 			}
-			for _, limit := range restrictionClauses(body) {
+			parts := restrictionClauses(body)
+			for _, limit := range parts {
+				if approvalInScope {
+					limitHead := conditionalHead(limit)
+					approvalInScope = !conditionalClause.MatchString(limitHead)
+					if approvalInScope && waitsForWriteApproval(limitHead, statement[clauseSpan[1]:], readExcluded) {
+						return writeProhibited
+					}
+					readExcluded = readExcluded || workspaceReadExclusion.MatchString(limitHead) || chatEvidenceOnly.MatchString(limitHead)
+				}
 				hold := writeHold.FindStringSubmatch(limit)
 				if hold == nil {
 					continue
@@ -251,12 +266,10 @@ func (input writeText) intent(context writeContext) writeIntent {
 					currentDirective = true
 				}
 			}
-			if !question && !conditional {
-				if parts := restrictionClauses(body); len(parts) > 1 && isConditionalWriteClause(conditionalHead(parts[len(parts)-1])) {
-					conditional = true
-					activeRequest = false
-					currentDirective = false
-				}
+			if !question && !conditional && len(parts) > 1 && isConditionalWriteClause(conditionalHead(parts[len(parts)-1])) {
+				conditional = true
+				activeRequest = false
+				currentDirective = false
 			}
 			sawRequest = sawRequest || activeRequest
 			if context == writeConstraint || markedConstraint || mode != NotConstraint || activeRequest {
@@ -456,4 +469,14 @@ func conditionalHead(body string) string {
 
 func isConditionalWriteClause(head string) bool {
 	return conditionalClause.MatchString(head) || deferredWriteClause.MatchString(head)
+}
+
+func waitsForWriteApproval(clause, rest string, requireAction bool) bool {
+	if strings.HasSuffix(clause, "后") {
+		if next := withoutExplanations(writeClause.FindString(rest)); next != "" {
+			clause += " " + next
+		}
+	}
+	match := writeApprovalHold.FindStringSubmatch(clause)
+	return match != nil && (!requireAction || match[1] != "")
 }
