@@ -210,23 +210,16 @@ func memberIdempotency(id domain.ExecutionIdentity, call domain.MemberCall, key 
 
 func memberMutation[T any](ctx context.Context, s *Service, id domain.ExecutionIdentity, call domain.MemberCall, key string, fn func(domain.Transaction, *[]domain.Event, access) (T, error)) (T, error) {
 	var a access
-	checkCurrentBeforeReplay := call.Name == domain.ToolPublishArtifact
 	return commitMutation(ctx, s, memberIdempotency(id, call, key), func(tx domain.Transaction) error {
 		var err error
-		if checkCurrentBeforeReplay {
-			a, err = memberAccess(tx, id, call.Name, true)
-		} else {
-			a, err = boundMemberAccess(tx, id, call.Name)
-		}
+		a, err = boundMemberAccess(tx, id, call.Name)
 		return err
 	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) {
-		if !checkCurrentBeforeReplay {
-			var err error
-			a, err = currentMemberAccess(tx, a, call.Name, true)
-			if err != nil {
-				var out T
-				return out, err
-			}
+		var err error
+		a, err = currentMemberAccess(tx, a, call.Name, true)
+		if err != nil {
+			var out T
+			return out, err
 		}
 		return fn(tx, events, a)
 	})

@@ -187,8 +187,8 @@ func memberCanReadArtifact(v domain.ArtifactVersion, memberID, taskID domain.ID)
 
 func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolPublishInput) (domain.ArtifactVersion, error) {
 	var out domain.ArtifactVersion
-	if (in.Content == nil) == (in.Path == "") || ((in.WriteGrantID == "") != (in.WritePath == "")) ||
-		(in.ExpectedHash != "" && (in.WritePath == "" || len(in.ExpectedHash) != 64)) {
+	request := memberIdempotency(id, call, in.IdempotencyKey)
+	if !validIdempotency(request) {
 		return out, domain.Invalid
 	}
 	if in.ArtifactID != "" {
@@ -198,8 +198,30 @@ func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, 
 	if in.WriteGrantID != "" {
 		return s.writeArtifact(ctx, id, call, in)
 	}
-	a, err := view(ctx, s, func(r domain.Reader) (access, error) { return memberAccess(r, id, call.Name, true) })
+	var a access
+	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
+		var err error
+		a, err = boundMemberAccess(r, id, call.Name)
+		if err != nil {
+			return nil, err
+		}
+		if prior, err := r.Idempotency(request); err != nil || prior != nil {
+			return prior, err
+		}
+		if (in.Content == nil) == (in.Path == "") || in.WritePath != "" || in.ExpectedHash != "" {
+			return nil, domain.Invalid
+		}
+		a, err = currentMemberAccess(r, a, call.Name, true)
+		return nil, err
+	})
 	if err != nil {
+		return out, err
+	}
+	if prior != nil {
+		if len(prior.Result) == 0 {
+			return out, domain.PreconditionRequired
+		}
+		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
 	text, err := artifactText(ctx, a, in.PublishInput)
@@ -275,14 +297,28 @@ type writePlan struct {
 
 func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolPublishInput) (domain.ArtifactVersion, error) {
 	var out publicationResult
-	if in.IdempotencyKey == "" || len(call.PayloadSHA256) != 64 {
+	rec := memberIdempotency(id, call, in.IdempotencyKey)
+	if !validIdempotency(rec) {
 		return out.Version, domain.Invalid
 	}
+	rec.CreatedAt = now()
 	release := s.guardFiles("turn:" + string(id.TurnID))
 	defer release()
+	var prior *domain.IdempotencyRecord
 	plan, err := view(ctx, s, func(r domain.Reader) (writePlan, error) {
 		var plan writePlan
-		a, err := memberAccess(r, id, call.Name, false)
+		a, err := boundMemberAccess(r, id, call.Name)
+		if err != nil {
+			return plan, err
+		}
+		if prior, err = r.Idempotency(rec); err != nil || prior != nil {
+			return plan, err
+		}
+		if (in.Content == nil) == (in.Path == "") || in.WritePath == "" ||
+			(in.ExpectedHash != "" && len(in.ExpectedHash) != 64) {
+			return plan, domain.Invalid
+		}
+		a, err = currentMemberAccess(r, a, call.Name, false)
 		if err != nil {
 			return plan, err
 		}
@@ -292,6 +328,18 @@ func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity
 	})
 	if err != nil {
 		return out.Version, err
+	}
+	if prior != nil {
+		if len(prior.Result) == 0 {
+			return out.Version, domain.PreconditionRequired
+		}
+		if err := json.Unmarshal(prior.Result, &out); err != nil {
+			return out.Version, err
+		}
+		if out.Error != "" {
+			return out.Version, out.Error
+		}
+		return out.Version, nil
 	}
 	text, probeErr := artifactText(ctx, plan.access, in.PublishInput)
 	var root *workspacefs.Root
@@ -312,11 +360,9 @@ func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity
 	if in.ExpectedHash != "" {
 		kind = "replace"
 	}
-	rec := domain.IdempotencyRecord{Operation: "mcp:" + string(call.Name), ActorID: id.MemberID, ScopeID: id.TurnID, Key: in.IdempotencyKey,
-		PayloadSHA256: call.PayloadSHA256, CreatedAt: now()}
 	var op domain.WorkspaceOperation
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		a, err := memberAccess(tx, id, call.Name, false)
+		a, err := boundMemberAccess(tx, id, call.Name)
 		if err != nil {
 			return err
 		}
@@ -330,7 +376,8 @@ func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity
 			}
 			return json.Unmarshal(prior.Result, &out)
 		}
-		if _, err := memberAccess(tx, id, call.Name, true); err != nil {
+		a, err = currentMemberAccess(tx, a, call.Name, true)
+		if err != nil {
 			return err
 		}
 		if in.SourceTaskID != "" && in.SourceTaskID != a.task.ID {
