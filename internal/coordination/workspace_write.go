@@ -24,7 +24,6 @@ const (
 	writeJoin       = ` *(?:` + writeConjunction + `|或者|和|与|及|或|、) *`
 	writeEdit       = `(?:(?:(?:把|将) *(?:结果|改动|修改|变更|内容|代码) *)?(?:写入|写回|回写|保存到)|写入|写回|回写|写|保存|修改|改动|更改|改写|改|编辑|替换|更新|删除|创建|覆盖|实现|触碰|碰|动)`
 	writeEditList   = writeEdit + `(?:` + writeJoin + writeEdit + `)*`
-	writeQuantifier = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部|其他)的?) *`
 	writeAttribute  = `(?:内容|结构|(?:默认)?配置|编码|权限|名称|路径|格式|默认值)`
 	writeNameChars  = `\p{L}\p{M}\p{N}_`
 	writeStemPart   = `[` + writeNameChars + `-]+`
@@ -43,7 +42,7 @@ const (
 	writeExplicitFile   = `(?:` + writePathPrefix + `+` + writeFileName + `|` + writeDottedName + `|` + inlineFileToken + `)`
 	writeNamedFile      = `(?:` + writeExplicitFile + `|` + inlineBareNameToken + `)`
 
-	writeTarget = `(?:` + writeQuantifier + `)?(?:(?:工作区|项目|本地) *(?:[内中里] *)?的? *)?` +
+	writeTarget = `(?:` + resourceQuantifier + `)?(?:(?:工作区|项目|本地) *(?:[内中里] *)?的? *)?` +
 		`(?:(?:源?文件|配置(?:文件)?)(?: *` + writeFileRef + `)?|源?代码|源码|目录|工作区|仓库|` + writeNamedFile + `)` +
 		`(?: *(?:[内中里] *)?的? *` + writeAttribute + `(?:` + writeJoin + writeAttribute + `)*)?`
 	writeTargets  = writeTarget + `(?:` + writeJoin + writeTarget + `)*`
@@ -67,6 +66,8 @@ const (
 		`|(?:由 *|` + approvalQualifier + `)` + approvalActorResult + `)`
 	writeDeferral = `(?:(?:等(?:待)?|待)(?:我|大家|人工|审批|评审)?[^，,\n]{0,16}?` + approvalResult +
 		`|(?:我|人工)?(?:确认|同意|批准|通过)[^，,\n]{0,12}?[之以]?后|after (?:i |we )?(?:confirm|approve)\b)`
+	previousTime    = `(?:上次|上一?轮|此前|先前|之前|以前|当时|原来|旧)`
+	restrictionKind = `(?:要求|规定|约定|指令|口径|限制|说明|规则)`
 )
 
 var (
@@ -81,9 +82,11 @@ var (
 		`|` + writeOutputOnly + `(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
 		`|` + replyOnlyOutput +
 		`)(?: *吧)? *[.!！]?$`)
-	attributeComplement = regexp.MustCompile(`^的 *(?:是|人|原因|话|做法|说法|方法|方式|规定|要求)|[时前后] *(?:先|要|才|再|请|就|须)`)
-	pastRestriction     = regexp.MustCompile(`(?:是|属于) *(?:上次|上一?轮|此前|先前|之前|以前|当时|原来|旧) *的? *(?:要求|规定|约定|指令|口径|限制|说明|规则)`)
-	writeComplement     = regexp.MustCompile(`^(?:(?:\x{fffc}|` + writeFileRef + `) *)?(?:` +
+	attributeComplement  = regexp.MustCompile(`^的 *(?:是|人|原因|话|做法|说法|方法|方式|规定|要求)|[时前后] *(?:先|要|才|再|请|就|须)`)
+	pastRestriction      = regexp.MustCompile(`(?:是|属于) *` + previousTime + ` *的? *` + restrictionKind)
+	parentheticalExample = regexp.MustCompile(`^(?:例如|比如|(?:(?:这是|以下是|此为) *)?` +
+		`(?:旧例|(?:仅|只)?举例|仅供(?:参考|对照|核对)|(?:` + previousTime + `|历史) *的? *(?:` + restrictionKind + `|例子|示例|记录))(?:[[:space:]，,：:。.!！；;]|$))`)
+	writeComplement = regexp.MustCompile(`^(?:(?:\x{fffc}|` + writeFileRef + `) *)?(?:` +
 		`的是|的人|的原因|这件事|一事|是|[以之]?[前后]|时|了|过|已|曾|` +
 		writeObjectSuffix + ` *(?:(?:又|再次|仍(?:然)?|还是|刚才|刚刚) *)*(?:` +
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
@@ -161,6 +164,9 @@ func (input writeText) intent(context writeContext) writeIntent {
 	var markedConstraint bool
 	for {
 		body, mode := constraintBody(strings.TrimSpace(input.outside))
+		if context == writeParenthetical && parentheticalExample.MatchString(withoutExplanations(body)) {
+			return writeUnspecified
+		}
 		markedConstraint = mode != NotConstraint
 		if context == writeParenthetical && markedConstraint {
 			context = writeConstraint
@@ -194,9 +200,6 @@ func (input writeText) intent(context writeContext) writeIntent {
 		offset := span[1] - len(statement)
 		statement, question := beforeQuestion(strings.TrimRightFunc(statement, unicode.IsSpace))
 		if question && statement == "" {
-			if context == writeParenthetical {
-				return writeUnspecified
-			}
 			activeRequest = false
 			continue
 		}
@@ -217,6 +220,9 @@ func (input writeText) intent(context writeContext) writeIntent {
 			}
 			body, mode := constraintBody(plain)
 			body = strings.TrimSpace(body)
+			if context == writeParenthetical && parentheticalExample.MatchString(body) {
+				break
+			}
 			head := conditionalHead(body)
 			if question && conditionalClause.MatchString(head) {
 				break
@@ -228,9 +234,6 @@ func (input writeText) intent(context writeContext) writeIntent {
 				previousDirective = false
 			}
 			if report := reportedSpeech.FindStringIndex(body); report != nil {
-				if context == writeParenthetical {
-					return writeUnspecified
-				}
 				activeRequest = false
 				speech := strings.TrimSpace(body[report[1]:])
 				if speech == "" && i+1 < len(clauses) {
@@ -262,12 +265,6 @@ func (input writeText) intent(context writeContext) writeIntent {
 					return writeProhibited
 				}
 			}
-			if context == writeParenthetical {
-				if plain == "" {
-					continue
-				}
-				return writeUnspecified
-			}
 			currentDirective := !conditional && workRequest(clause)
 			if !conditional {
 				activeRequest = activeRequest || currentDirective || startDirective.MatchString(plain)
@@ -292,7 +289,7 @@ func (input writeText) intent(context writeContext) writeIntent {
 				currentDirective = false
 			}
 			sawRequest = sawRequest || activeRequest
-			if context == writeConstraint || markedConstraint || mode != NotConstraint || activeRequest {
+			if context != writeSource || markedConstraint || mode != NotConstraint || activeRequest {
 				prefix := start
 				for _, group := range nested {
 					if plain != "" && strings.TrimSpace(input.outside[prefix:group.offset]) == "" {

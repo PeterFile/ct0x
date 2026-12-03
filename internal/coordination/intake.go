@@ -148,7 +148,8 @@ func restrictionClauses(clause string) []string {
 		return parts
 	}
 	for _, part := range parts[1:] {
-		if workRequest(part) || writeDirective.MatchString(part) || investigationDirective.MatchString(part) || startDirective.MatchString(part) {
+		if workRequest(part) || writeDirective.MatchString(part) || investigationDirective.MatchString(part) ||
+			startDirective.MatchString(part) || writeHold.MatchString(part) || workspaceReadExclusion.MatchString(part) {
 			return parts
 		}
 	}
@@ -258,10 +259,16 @@ const (
 )
 
 const (
-	workspaceSource = `(?:目录|工作区|仓库|本地文件|配置文件|\b(?:directory|workspace|repository|filesystem)\b)`
-	readTarget      = `(?:(?:任何|任意|本地|项目的?) *)?` + workspaceSource + `(?:(?:[里内中]的?|的)?(?:文件|内容))?`
-	readDenial      = `(?:不要|不许|不得|禁止|不能|不允许|不可|不用|无需|暂不|别|勿|不) *`
-	readAction      = `(?:读取|读|访问|查看|查阅|打开)`
+	resourceQuantifier = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部|其他)的?) *`
+	englishWorkspace   = `(?:directory|workspace|repository|filesystem)`
+	workspaceLocation  = `(?:目录|工作区|仓库|\b` + englishWorkspace + `\b)`
+	workspaceSource    = `(?:` + workspaceLocation + `|本地文件|配置文件)`
+	readFile           = `(?:本地 *)?(?:配置|源)?文件(?: *内容)?`
+	readTarget         = `(?:` + resourceQuantifier + `)?(?:(?:本地|项目) *的? *)?(?:` + readFile +
+		`|` + workspaceLocation + `(?: *(?:[里内中下] *(?:面 *)?)?的? *(?:(?:` + resourceQuantifier + `)?` + readFile + `|内容))?)`
+	englishReadTarget = `(?:(?:any|all|the) )?(?:local )?(?:` + workspaceSource + `|files?(?: (?:in|under|from) (?:the )?` + englishWorkspace + `)?)`
+	readDenial        = `(?:不要|不许|不得|禁止|不能|不允许|不可|不用|无需|暂不|别|勿|不) *`
+	readAction        = `(?:读取|读|访问|查看|查阅|打开)`
 )
 
 var (
@@ -271,8 +278,8 @@ var (
 	chatEvidenceOnly       = regexp.MustCompile(`(?i)(?:只|仅(?:限)?) *(?:引用|使用|参考|查看|读取|基于|依据|根据|看|用)? *(?:上述|(?:上面|已有|现有)的?)? *(?:本群|群聊|群消息|聊天(?:记录|历史|内容|消息)|对话(?:记录|历史|内容|消息))|\bonly (?:the )?(?:chat|messages)\b`)
 	investigationStatement = regexp.MustCompile(`[^\r\n。.!！?？;；]+[?？]?`)
 	workspaceReadExclusion = regexp.MustCompile(`(?i)^(?:(?:请(?:你)?|这次|本次|本轮|先|暂时|必须|务必) *)*` +
-		`(?:` + readDenial + readAction + ` *` + readTarget + `|` + readTarget + ` *(?:(?:先|暂时) *)?` + readDenial + readAction +
-		`|(?:do not|don't) (?:read|access|open) (?:the )?` + workspaceSource + `)(?: *吧)? *$`)
+		`(?:` + readDenial + readAction + ` *` + readTarget + `|` + readTarget + ` *(?:(?:都|也|均|一律|先|暂时) *)*` + readDenial + readAction +
+		`|(?:do not|don't) (?:read|access|open) ` + englishReadTarget + `)(?: *吧)? *$`)
 )
 
 func WorkspaceReadProhibited(text string) bool {

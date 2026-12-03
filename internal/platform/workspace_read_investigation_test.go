@@ -50,6 +50,7 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		{"file exclusion", "请调查工作区的导出异常。不要读取文件。", false},
 		{"quantified file exclusion", "请调查工作区的导出异常。不要读取任何文件。", false},
 		{"directory file exclusion", "请调查工作区的导出异常。不要读取目录下的文件。", false},
+		{"file exclusion after neutral contrast", "请调查工作区的导出异常。先确认现象但不要读取文件。", false},
 		{"nested file quantity", "请调查工作区的导出异常。请勿打开仓库里的任何源文件。", false},
 		{"file exclusion with object first", "请调查工作区的导出异常。所有文件都不要读。", false},
 		{"English exclusion", "Please investigate the chat. Don't access the repository.", false},
@@ -67,8 +68,8 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		{"explicit workspace", "请调查工作区里的导出样本。", true},
 		{"explicit mixed evidence", "请调查工作区和群消息里的导出样本。", true},
 		{"read supplied text alongside explicit workspace", "请调查工作区里的导出样本，并读取我贴出的文字。", true},
-		{"prohibition applies to supplied text", "请调查工作区里的导出样本。不要读取我贴出的文字。", true},
-		{"only chat supplied text", "请调查群聊中的导出异常，请读取我贴在群里的文字。", false},
+		{"prohibition applies to supplied text", "请调查工作区里的导出样本。不要读取我贴在群里的文件内容。", true},
+		{"only chat supplied text", "请调查群聊中的导出异常，请读取我贴出的文件内容。", false},
 		{"workspace fallback", "请调查导出异常。", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

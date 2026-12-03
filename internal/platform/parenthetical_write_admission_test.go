@@ -18,6 +18,7 @@ func TestParentheticalWorkspaceWriteAdmission(t *testing.T) {
 		{"explicit hold", "请修改代码（先不要写入文件，等我确认后再写）", true},
 		{"inline ASCII hold", "请修改代码 (先不要写入文件) 恢复默认值。", true},
 		{"after neutral comma clause", "请修改代码（先给我看差异，不要写入文件）", true},
+		{"after neutral contrast clause", "请修改代码（先给我看差异但不要写入文件）", true},
 		{"between neutral clauses", "请修改代码 (先给我看差异; 不要写入文件; 逐项说明原因)。", true},
 		{"after neutral newline", "请修改代码（先给我看差异\n不要写入文件）", true},
 		{"after independent question", "请修改代码（差异准备好了吗？本轮不要写入文件）。", true},
