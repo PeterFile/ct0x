@@ -69,6 +69,7 @@ type skillMetadata struct {
 	Tools         []string `json:"tools"`
 	Resources     []string `json:"resources"`
 	Content       string   `json:"content"`
+	ObservedAt    string   `json:"observed_at,omitempty"`
 }
 
 const skillColumns = `s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s.name,s.source_kind,s.source_uri,
@@ -86,6 +87,9 @@ func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 	var m skillMetadata
 	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), &s.Conflict)
 	s.Description, s.Compatibility, s.Tools, s.Resources, s.Content = m.Description, m.Compatibility, m.Tools, m.Resources, m.Content
+	if err == nil && m.ObservedAt != "" {
+		s.ObservedAt, err = time.Parse(time.RFC3339Nano, m.ObservedAt)
+	}
 	return
 }
 
@@ -114,10 +118,34 @@ func (r repository) TurnSkills(turn domain.ID) ([]domain.SkillSnapshot, error) {
 
 func (r repository) InsertSkill(s domain.SkillSnapshot) error {
 	meta := skillMetadata{Description: s.Description, Compatibility: s.Compatibility, Tools: s.Tools, Resources: s.Resources, Content: s.Content}
+	if !s.ObservedAt.IsZero() {
+		meta.ObservedAt = stamp(s.ObservedAt)
+	}
 	return r.change(`INSERT INTO skill_snapshots(id,project_id,channel_id,name,source_kind,source_uri,content_sha256,metadata_json,created_at)
 		SELECT ?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM channels WHERE project_id=? AND id=?)`,
 		domain.Invalid, s.ID, nullZero(s.ProjectID), nullZero(s.ChannelID), s.Name, s.Source, s.SourceURI, s.ContentSHA256, asJSON(meta),
 		stamp(s.CreatedAt), nullZero(s.ChannelID), s.ProjectID, s.ChannelID)
+}
+
+func (r repository) SkillSourceLatest(s domain.Scope, source domain.SkillSource, sourceURI string) (domain.ID, time.Time, error) {
+	type latest struct {
+		id domain.ID
+		at time.Time
+	}
+	row, err := readOne(r, func(row scanner) (out latest, err error) {
+		err = row.Scan(&out.id, when(&out.at))
+		return
+	}, `SELECT id,COALESCE(json_extract(metadata_json,'$.observed_at'),created_at) AS observed_at
+		FROM skill_snapshots WHERE project_id IS ? AND channel_id IS ? AND source_kind=? AND source_uri=?
+		ORDER BY observed_at DESC,id DESC LIMIT 1`,
+		nullZero(s.ProjectID), nullZero(s.ChannelID), source, sourceURI)
+	return row.id, row.at, err
+}
+
+func (r repository) TouchSkill(s domain.Scope, id domain.ID, at time.Time) error {
+	return r.change(`UPDATE skill_snapshots SET metadata_json=json_set(metadata_json,'$.observed_at',?)
+		WHERE project_id IS ? AND channel_id IS ? AND id=?`,
+		domain.NotFound, stamp(at), nullZero(s.ProjectID), nullZero(s.ChannelID), id)
 }
 
 func (r repository) BindSkill(turn, id domain.ID, at time.Time) error {

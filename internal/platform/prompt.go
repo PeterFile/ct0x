@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
@@ -145,19 +146,26 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		var skillIDs []domain.ID
 		if len(job.member.Skills) != 0 {
-			selected := make(map[string]domain.SkillSnapshot)
+			type skillSourceKey struct {
+				source domain.SkillSource
+				uri    string
+			}
+			selected := make(map[skillSourceKey]domain.SkillSnapshot)
 			for q := (domain.PageQuery{Limit: 100}); ; {
 				page, err := tx.Skills(scope, "", q)
 				if err != nil {
 					return err
 				}
 				for _, skill := range page.Items {
-					if !slices.Contains(job.member.Skills, string(skill.ID)) && (!slices.Contains(job.member.Skills, skill.Name) || skill.Conflict) {
+					explicit := slices.Contains(job.member.Skills, string(skill.ID))
+					if !explicit && (!slices.Contains(job.member.Skills, skill.Name) || skill.Conflict) {
 						continue
 					}
-					prev := selected[skill.SourceURI]
-					if prev.ID == "" || prev.CreatedAt.Before(skill.CreatedAt) || slices.Contains(job.member.Skills, string(skill.ID)) {
-						selected[skill.SourceURI] = skill
+					key := skillSourceKey{source: skill.Source, uri: skill.SourceURI}
+					prev := selected[key]
+					prevExplicit := prev.ID != "" && slices.Contains(job.member.Skills, string(prev.ID))
+					if prev.ID == "" || (explicit && !prevExplicit) || (explicit == prevExplicit && skillObservedAt(prev).Before(skillObservedAt(skill))) {
+						selected[key] = skill
 					}
 				}
 				if page.NextCursor == "" {
@@ -450,4 +458,11 @@ func artifactGrantRevisionPrefix(r domain.Reader, scope domain.Scope, member dom
 		return "", err
 	}
 	return "grants:" + hash(state) + ":", nil
+}
+
+func skillObservedAt(s domain.SkillSnapshot) time.Time {
+	if !s.ObservedAt.IsZero() {
+		return s.ObservedAt
+	}
+	return s.CreatedAt
 }

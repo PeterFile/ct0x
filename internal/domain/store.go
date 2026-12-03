@@ -293,6 +293,8 @@ type Transaction interface {
 	InsertArtifactVersion(Scope, ArtifactVersion) error
 	SaveDecision(Decision) error
 	InsertSkill(SkillSnapshot) error
+	SkillSourceLatest(Scope, SkillSource, string) (ID, time.Time, error)
+	TouchSkill(Scope, ID, time.Time) error
 	BindSkill(ID, ID, time.Time) error
 	InsertExplanation(Scope, ID, string, RunExplanation) error
 	SaveExperience(ProjectExperience) error

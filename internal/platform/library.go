@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/artifactfs"
 	"agentworkspace/internal/domain"
@@ -249,14 +250,30 @@ func (s *Service) saveArchive(snapshot *skills.Snapshot) (domain.SkillSnapshot, 
 func saveSkillRecord(tx domain.Transaction, events *[]domain.Event, r domain.SkillSnapshot) (domain.SkillSnapshot, error) {
 	scope := domain.Scope{ProjectID: r.ProjectID, ChannelID: r.ChannelID}
 	r.ID = domain.ID(hash(string(r.Source) + "\x00" + r.SourceURI + "\x00" + r.ContentSHA256))
+	latestID, latestAt, err := tx.SkillSourceLatest(scope, r.Source, r.SourceURI)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return r, err
+	}
+	at := now()
+	if !latestAt.IsZero() && !at.After(latestAt) {
+		at = latestAt.Add(time.Nanosecond)
+	}
 	existing, err := tx.Skill(scope, r.ID)
 	if err == nil {
+		if latestID != existing.ID {
+			if err := tx.TouchSkill(scope, existing.ID, at); err != nil {
+				return existing, err
+			}
+			emit(events, domain.EventSkill, scope, existing.ID)
+			return tx.Skill(scope, existing.ID)
+		}
 		return existing, nil
 	}
 	if !errors.Is(err, domain.NotFound) {
 		return r, err
 	}
-	r.CreatedAt = now()
+	r.CreatedAt = at
+	r.ObservedAt = at
 	if err := tx.InsertSkill(r); err != nil {
 		return r, err
 	}

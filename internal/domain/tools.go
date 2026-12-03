@@ -34,6 +34,7 @@ type SkillSnapshot struct {
 	Content       string      `json:"content,omitempty"`
 	Conflict      bool        `json:"conflict,omitempty"`
 	CreatedAt     time.Time   `json:"created_at"`
+	ObservedAt    time.Time   `json:"-"`
 }
 
 type ExperienceInput struct {
