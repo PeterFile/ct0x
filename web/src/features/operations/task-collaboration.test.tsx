@@ -369,6 +369,25 @@ it("回交表单阻止半填成果版本并拒绝已切换执行话题的陈旧�
   });
 });
 
+it.each(["unknown", "cancel_requested"] as const)("负责人执行处于 %s 冻结状态时隐藏委派和回交表单", async frozenState => {
+  const request = vi.fn(async (endpoint: string) => {
+    if (endpoint === tasks) return { items: [task] };
+    if (endpoint === path) return task;
+    if (endpoint === "/api/v1/providers") return providers;
+    if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, state: frozenState, turn_id: ownerTurn.id }] };
+    if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return { ...ownerTurn, state: frozenState };
+    if (endpoint === executionPolicyPath) return { ...preparationPolicy, coordinator_member_id: members[2].id };
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
+  const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(taskDetails.getByText("任务内协作"));
+  expect(await taskDetails.findByText(/待对账或取消中/)).toBeVisible();
+  expect(taskDetails.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
+  expect(taskDetails.queryByRole("button", { name: "回交协调员" })).not.toBeInTheDocument();
+});
+
 it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工具的提交话题成员", async submittedBy => {
   const submitted = { ...task, thread_id: "origin", status: "submitted", current_submission_id: "submission", verification_required: true };
   const originMember = { ...member("origin-only", "起源话题成员"), lifecycle: "temporary", thread_id: "origin", provider_id: "native" } as const;
