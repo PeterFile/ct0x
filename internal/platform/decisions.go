@@ -232,8 +232,8 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, err
 			}
 			if requiresGrant {
-				if reason := originalDirectoryRestriction(source); reason != "" {
-					return d, directoryPrecondition(reason)
+				if err := checkDirectoryRequest(tx, d.Scope, source, op == domain.WorkspaceWrite); err != nil {
+					return d, err
 				}
 			}
 			request := *d.Question.RequestedTask

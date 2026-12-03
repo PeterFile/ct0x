@@ -136,6 +136,17 @@ func (r repository) TaskTextOrigin(s domain.Scope, id domain.ID) (domain.TaskTex
 		domain.TaskTextSourcesEvent, s.ProjectID, s.ChannelID, s.ThreadID, id)
 }
 
+func (r repository) TaskTextSources(s domain.Scope, message domain.ID) (domain.TaskTextSources, error) {
+	return readOne(r, func(row scanner) (sources domain.TaskTextSources, err error) {
+		err = row.Scan(jsonInto(&sources))
+		return
+	}, `SELECT a.payload_json FROM audit_events a
+		JOIN messages m ON m.id=a.entity_id AND m.project_id=a.project_id AND m.channel_id=a.channel_id
+		WHERE a.entity_type='message' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND `+effectiveThread+`=?
+		AND a.event_type=? AND a.actor_id=? ORDER BY a.seq LIMIT 1`,
+		message, s.ProjectID, s.ChannelID, s.ThreadID, domain.TaskTextSourcesEvent, domain.Platform)
+}
+
 func (r repository) LinkTask(s domain.Scope, id domain.ID, at time.Time) error {
 	return r.exec(`INSERT INTO task_thread_links(task_id,thread_id,project_id,channel_id,link_kind,created_at)
 		VALUES(?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM task_thread_links WHERE task_id=? AND project_id=? AND channel_id=?)

@@ -349,7 +349,7 @@ func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m do
 		return err
 	}
 	if len(m.GrantIDs) > 0 {
-		if err := checkMandateDirectorySource(r, m, source); err != nil {
+		if err := checkDirectoryRequest(r, m.Scope, source, workspaceWrite); err != nil {
 			return err
 		}
 	}
@@ -366,36 +366,48 @@ func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m do
 	return nil
 }
 
-func checkMandateDirectorySource(r domain.Reader, m domain.Mandate, source domain.Message) error {
+func checkDirectoryRequest(r domain.Reader, scope domain.Scope, source domain.Message, write bool) error {
+	if source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser {
+		return nil
+	}
 	if reason := originalDirectoryRestriction(source); reason != "" {
 		return directoryPrecondition(reason)
 	}
-	if m.TaskID == "" || source.SenderID != domain.LocalUser || coordination.Classify(source.Content) != coordination.BeginWork {
-		return nil
-	}
-	origin, err := r.TaskTextOrigin(m.Scope, m.TaskID)
-	if errors.Is(err, domain.NotFound) {
-		return nil
-	}
-	if err != nil || origin.MessageID != source.ID {
-		return err
-	}
-	for _, id := range []domain.ID{origin.ObjectiveMessageID, origin.AcceptanceMessageID} {
-		if id == "" {
-			continue
-		}
-		original, err := r.Message(m.Scope, id)
-		if errors.Is(err, domain.NotFound) {
-			continue
-		}
-		if err != nil {
+	workSources := []string{source.Content}
+	var writeLimits []string
+	if coordination.Classify(source.Content) == coordination.BeginWork {
+		sources, err := r.TaskTextSources(scope, source.ID)
+		if err != nil && !errors.Is(err, domain.NotFound) {
 			return err
 		}
-		if original.Sequence < source.Sequence {
+		for i, id := range []domain.ID{sources.ObjectiveMessageID, sources.AcceptanceMessageID} {
+			if id == "" {
+				continue
+			}
+			original, err := r.Message(scope, id)
+			if errors.Is(err, domain.NotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if original.Sequence >= source.Sequence {
+				continue
+			}
 			if reason := originalDirectoryRestriction(original); reason != "" {
 				return directoryPrecondition(reason)
 			}
+			if i == 0 {
+				if (original.SourceKind == domain.SourceUser && original.SenderID == domain.LocalUser) || original.ID == source.ReplyToMessageID {
+					workSources = append(workSources, original.Content)
+				}
+			} else if acceptance := chatAcceptance(original); acceptance != "" {
+				writeLimits = append(writeLimits, "验收："+acceptance)
+			}
 		}
+	}
+	if write && !coordination.WorkspaceWriteRequested(workSources, writeLimits...) {
+		return directoryPrecondition("本话题内已无有效的写入请求")
 	}
 	return nil
 }
@@ -412,7 +424,7 @@ func topicGrantSourceCurrent(r domain.Reader, p domain.Policy, op domain.PolicyO
 	if err != nil {
 		return err
 	}
-	return directoryPrecondition(originalDirectoryRestriction(source))
+	return checkDirectoryRequest(r, p.Scope, source, op == domain.WorkspaceWrite)
 }
 
 func authoritySourceCurrent(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {
