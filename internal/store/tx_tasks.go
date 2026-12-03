@@ -134,11 +134,14 @@ func (r repository) SaveTask(t domain.Task) error {
 
 func (r repository) TaskTextOrigin(s domain.Scope, id domain.ID) (domain.TaskTextOrigin, error) {
 	return readOne(r, func(row scanner) (origin domain.TaskTextOrigin, err error) {
-		err = row.Scan(&origin.MandateID, &origin.AuthorityKind, &origin.MessageID, &origin.ApprovedDraft, &origin.Preparation, jsonInto(&origin.TaskTextSources))
+		err = row.Scan(&origin.MandateID, &origin.AuthorityKind, &origin.MessageID, &origin.ApprovedDraft,
+			&origin.Preparation, &origin.ParentTaskID, jsonInto(&origin.TaskTextSources))
 		return
 	}, `SELECT m.id,m.authority_kind,COALESCE(d.source_message_id,m.origin_message_id,''),COALESCE(d.task_id=m.task_id,0),
-		m.routing_reason='task_split',COALESCE(a.payload_json,'{}')
+		m.routing_reason='task_split',COALESCE(parent.task_id,''),COALESCE(a.payload_json,'{}')
 		FROM mandates m
+		LEFT JOIN mandates parent ON m.routing_reason='task_split' AND parent.id=m.origin_trigger_id AND parent.project_id=m.project_id
+			AND parent.channel_id=m.channel_id AND parent.thread_id=m.thread_id
 		LEFT JOIN decisions d ON d.answer_reply_message_id=m.origin_message_id AND d.project_id=m.project_id
 			AND d.channel_id=m.channel_id AND d.thread_id=m.thread_id AND d.kind='authorization'
 			AND d.status='answered' AND d.answer_actor_id='user' AND d.question_json->>'action'='authorize_work'

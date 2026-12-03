@@ -223,7 +223,16 @@ type TaskTextOrigin struct {
 	MessageID     ID
 	ApprovedDraft bool
 	Preparation   bool
+	ParentTaskID  ID
 	TaskTextSources
+}
+
+type PreparationNotice struct {
+	MessageID         ID
+	EffectiveThreadID ID
+	Title             string
+	Description       string
+	Acceptance        string
 }
 
 type SubmissionInput struct {

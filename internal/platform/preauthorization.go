@@ -42,33 +42,12 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 	in.ThreadID = scope.ThreadID
 	in.AssigneeMemberID = a.member.ID
 	in.VerificationRequired = parent.VerificationRequired
-	text, err := loadTaskPromptText(tx, scope, parent)
-	if err != nil {
-		return domain.Task{}, err
-	}
-	_, constraints, err := effectiveWork(tx, scope, domain.Task{}, false)
-	if err != nil {
-		return domain.Task{}, err
-	}
-	var description []string
-	if text.Title != "" {
-		description = append(description, "父任务目标："+text.Title)
-	}
-	if text.Description != "" {
-		description = append(description, "父任务要求："+text.Description)
-	}
-	if text.AcceptanceSourceID != "" {
-		description = append(description, "父任务验收："+text.Acceptance)
-	}
-	description = append(description, constraints...)
-	sources := domain.TaskTextSources{PreparationDescription: in.Description}
-	in.Description = strings.Join(append(description, "准备事项："+in.Description), "\n")
 	notice, err := recordMessage(tx, events, scope, a.member.ID, domain.SourceMember,
-		"准备子任务："+in.Title+"\n"+in.Description+"\n验收条件："+in.Acceptance)
+		preparationNoticeText(in.Title, in.Description, in.Acceptance))
 	if err != nil {
 		return domain.Task{}, err
 	}
-	if err := recordTaskTextSources(tx, notice, sources); err != nil {
+	if err := recordTaskTextSources(tx, notice, domain.TaskTextSources{PreparationDescription: in.Description}); err != nil {
 		return domain.Task{}, err
 	}
 	child, err := admitTask(tx, events, p, in, notice, admissionAuthority{source: notice.ID, kind: domain.PolicyAuthority,
@@ -92,6 +71,36 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 		}
 	}
 	return child, nil
+}
+
+func preparationNoticeText(title, description, acceptance string) string {
+	text := "准备子任务：" + title
+	if description != "" {
+		text += "\n准备事项：" + description
+	}
+	return text + "\n验收条件：" + acceptance
+}
+
+func preparationGoal(r domain.Reader, scope domain.Scope, child taskPromptText) (string, error) {
+	parent, err := r.Task(scope, child.parentTaskID)
+	if err != nil {
+		return "", err
+	}
+	text, err := loadTaskPromptText(r, scope, parent)
+	if err != nil {
+		return "", err
+	}
+	lines := []string{child.Title}
+	if text.Title != "" {
+		lines = append(lines, "父任务目标："+text.Title)
+	}
+	if text.Description != "" {
+		lines = append(lines, "父任务要求："+text.Description)
+	}
+	if text.AcceptanceSourceID != "" {
+		lines = append(lines, "父任务验收："+text.Acceptance)
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 func investigationTrigger(r domain.Reader, turn domain.Turn) (domain.Message, error) {

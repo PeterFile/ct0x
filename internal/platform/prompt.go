@@ -247,6 +247,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
+		if _, err := sanitizePreparationMessages(tx, scope, input.Pending, page.Items); err != nil {
+			return err
+		}
 		resume := job.session.NativeSessionID != "" && s.providerStatus(job.member.ProviderID).Capabilities.Resume
 		build := func(revision string) ([]byte, error) {
 			plan.revision = revision
@@ -306,7 +309,12 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 			return slices.Delete(facts, goal, goal+1), nil
 		}
 		facts[goal].Content = text.Title
-		if text.includeDescription && text.Description != "" {
+		if text.parentTaskID != "" {
+			facts[goal].Content, err = preparationGoal(r, scope, text)
+			if err != nil {
+				return nil, err
+			}
+		} else if text.includeDescription && text.Description != "" {
 			facts[goal].Content = text.Title + "\n" + text.Description
 		}
 		return facts, nil

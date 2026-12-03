@@ -186,6 +186,25 @@ func (r repository) History(s domain.Scope, q domain.HistoryQuery) (domain.Page[
 	return page, err
 }
 
+func (r repository) PreparationNotices(s domain.Scope, ids []domain.ID) ([]domain.PreparationNotice, error) {
+	return readList(r, func(row scanner) (n domain.PreparationNotice, err error) {
+		err = row.Scan(&n.MessageID, &n.EffectiveThreadID, &n.Title, &n.Description, &n.Acceptance)
+		return
+	}, `SELECT m.id,`+effectiveThread+`,a.objective,COALESCE(src.payload_json->>'preparation_description',''),a.acceptance
+		FROM json_each(?) ids
+		CROSS JOIN messages m ON m.id=ids.value AND m.project_id=? AND m.channel_id=? AND m.source_kind='member'
+		JOIN deliveries d ON d.message_id=m.id AND d.project_id=m.project_id AND d.channel_id=m.channel_id
+			AND d.thread_id=m.thread_id AND d.recipient_member_id=m.sender_id
+		JOIN wakeups w ON w.delivery_id=d.id AND w.project_id=d.project_id AND w.channel_id=d.channel_id
+			AND w.thread_id=d.thread_id AND w.member_id=d.recipient_member_id AND w.reason='authorized_work'
+		JOIN mandates a ON a.task_id=w.task_id AND a.project_id=w.project_id AND a.channel_id=w.channel_id
+			AND a.thread_id=w.thread_id AND a.origin_message_id=m.id AND a.assignee_member_id=w.member_id
+			AND a.routing_reason='task_split' AND a.authority_generation=1 AND a.authority_kind=?
+		LEFT JOIN audit_events src INDEXED BY idx_audit_events_entity ON src.entity_type='message' AND src.entity_id=m.id AND src.project_id=m.project_id
+			AND src.channel_id=m.channel_id AND src.event_type=? AND src.actor_id=?`,
+		jsonArray(ids), s.ProjectID, s.ChannelID, domain.PolicyAuthority, domain.TaskTextSourcesEvent, domain.Platform)
+}
+
 const workHoldSourcePrefix = "hold_work:"
 
 func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {

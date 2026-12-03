@@ -183,6 +183,7 @@ type Reader interface {
 	ThreadState(Scope, ID) ([]ThreadFact, error)
 	Message(Scope, ID) (Message, error)
 	History(Scope, HistoryQuery) (Page[Message], error)
+	PreparationNotices(Scope, []ID) ([]PreparationNotice, error)
 	Delivery(Scope, ID) (Delivery, error)
 	DispatchQueueTail() (int64, error)
 	DispatchQueue(int, int64) ([]DispatchIntent, error)

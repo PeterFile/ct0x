@@ -142,6 +142,9 @@ func replacementSummary(r domain.Reader, session domain.Session) (*contextpack.S
 	if len(covered) == 0 {
 		return prior, nil
 	}
+	if _, err := sanitizePreparationMessages(r, session.Scope, covered); err != nil {
+		return nil, err
+	}
 	slices.Reverse(covered)
 	summary, err := contextpack.Summarize(session.Scope, prior, covered)
 	return &summary, err
@@ -183,8 +186,7 @@ statements:
 				continue statements
 			}
 			verified[source] = true
-			evidence = append(evidence, domain.Message{Scope: message.Scope, ID: message.ID,
-				Sequence: message.Sequence, EffectiveThreadID: message.EffectiveThreadID})
+			evidence = append(evidence, message)
 		}
 		for _, source := range statement.Sources {
 			if source.Sequence > latest.Sequence {
@@ -195,6 +197,28 @@ statements:
 	}
 	if latest.ID == "" {
 		return nil, nil, nil
+	}
+	notices, err := sanitizePreparationMessages(r, session.Scope, evidence)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, statement := range kept {
+		for _, source := range statement.Sources {
+			n, ok := notices[source.ID]
+			if !ok {
+				continue
+			}
+			kept[i].Text = "历史消息原文见来源"
+			if len(statement.Sources) == 1 {
+				fresh, err := contextpack.Summarize(session.Scope, nil, []domain.Message{{ID: source.ID, Scope: source.Scope, Sequence: source.Sequence,
+					Content: preparationNoticeText(n.Title, n.Description, n.Acceptance)}})
+				if err != nil {
+					return nil, nil, err
+				}
+				kept[i].Text = fresh.Statements[0].Text
+			}
+			break
+		}
 	}
 	summary.Statements, summary.CoverageAnchor = kept, latest
 	return &summary, evidence, nil

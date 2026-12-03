@@ -254,7 +254,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return r.History(a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in)})
+			return modelHistory(r, a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in)})
 		})
 	case domain.ToolReadHistory:
 		in, ok := call.Input.(domain.ToolReadHistoryInput)
@@ -273,7 +273,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 					scope.ThreadID = ""
 				}
 			}
-			return r.History(scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), MessageID: in.MessageID})
+			return modelHistory(r, scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), MessageID: in.MessageID})
 		})
 	case domain.ToolSearchHistory:
 		in, ok := call.Input.(domain.ToolSearchHistoryInput)
@@ -281,7 +281,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return r.History(a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), Text: in.Query})
+			return modelHistory(r, a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), Text: in.Query})
 		})
 	case domain.ToolSendMessage:
 		in, ok := call.Input.(domain.ToolSendMessageInput)

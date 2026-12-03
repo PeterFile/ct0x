@@ -4,20 +4,26 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 )
 
+const preparationInstructions = "按批次列出待复核的样本\n父任务要求：使用随表附送的核对表"
+
 func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
-	t.Run("correction_before_split", func(t *testing.T) { checkPreparationSplitSources(t, false) })
-	t.Run("correction_after_split", func(t *testing.T) { checkPreparationSplitSources(t, true) })
+	t.Run("correction_before_split", func(t *testing.T) { checkPreparationSplitSources(t, false, false, preparationInstructions) })
+	t.Run("correction_after_split", func(t *testing.T) { checkPreparationSplitSources(t, true, false, preparationInstructions) })
+	t.Run("legacy_r6_after_split", func(t *testing.T) { checkPreparationSplitSources(t, true, true, preparationInstructions) })
+	t.Run("legacy_r6_without_description", func(t *testing.T) { checkPreparationSplitSources(t, true, true, "") })
 }
 
-func checkPreparationSplitSources(t *testing.T, correctionAfterSplit bool) {
+func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy bool, preparation string) {
 	t.Helper()
 	f := newFixture(t)
 	api := libraryAPI(t, f)
@@ -39,8 +45,8 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit bool) {
 		t.Helper()
 		return chat(idem, domain.MessageInput{ThreadID: a.ThreadID, Content: text, Routing: domain.RoutePublic}).Message
 	}
-	goal := post("parent-goal", "目标：按批次整理白桦样本")
-	acceptance := post("parent-acceptance", "验收：列出每份样本的登记页")
+	goal := post("parent-goal", "目标：归档白桦样本")
+	acceptance := post("parent-acceptance", "验收：能回查登记页")
 	kept := post("kept-constraint", "必须保留样本登记日期")
 	moved := post("moved-constraint", "补充约束：注明南区临时归档编号")
 	const start = "按刚才讨论的开始做"
@@ -106,13 +112,18 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit bool) {
 	}
 
 	const childTitle = "准备可复核的条目表"
-	const preparation = "按批次列出待复核的样本\n父任务要求：使用随表附送的核对表"
 	const criterion = "清单各项可以回查"
-	child, err := policyMCP[domain.Task](t, api, parentRun.request.MCPToken, domain.ToolCreateTask, domain.ToolCreateTaskInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "split-preparation"}, Title: childTitle, Description: preparation, Acceptance: criterion,
-	})
-	if err != nil || child.ID == "" {
-		t.Fatalf("authorized member could not create a preparation task: %+v, %v", child, err)
+	input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split-preparation"},
+		Title: childTitle, Description: preparation, Acceptance: criterion}
+	var child domain.Task
+	if legacy {
+		parentRequirements := admitted.Message.Content + "\n" + goal.Content
+		child = queueLegacyPreparation(t, f, parent, input, parentRequirements, moved, kept)
+	} else {
+		child, err = policyMCP[domain.Task](t, api, parentRun.request.MCPToken, domain.ToolCreateTask, input)
+		if err != nil || child.ID == "" {
+			t.Fatalf("authorized member could not create a preparation task: %+v, %v", child, err)
+		}
 	}
 	detail, err := f.s.Task(f.ctx, a, child.ID)
 	if err != nil || detail.Mandate == nil || detail.Assignment == nil || detail.Assignment.MemberID != owner.ID || detail.WorkspaceWrite ||
@@ -120,17 +131,37 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit bool) {
 		detail.Mandate.ParentTaskID != parent.ID || detail.Mandate.ParentMandateID != parent.Mandate.ID || len(detail.Mandate.GrantIDs) != 0 {
 		t.Fatalf("preparation task did not inherit the same-topic, read-only authority: %+v, %v", detail, err)
 	}
-	historyQuery := domain.HistoryQuery{MessageID: detail.Mandate.OriginMessageID}
-	notice, err := f.s.History(f.ctx, a, historyQuery)
-	if err != nil || len(notice.Items) != 1 || notice.Items[0].SenderID != owner.ID || notice.Items[0].SourceKind != domain.SourceMember {
-		t.Fatalf("expected a stored member notice for the preparation task: %+v, %v", notice, err)
+	noticeQuery := url.Values{"thread_id": {string(a.ThreadID)}, "message_id": {string(detail.Mandate.OriginMessageID)}}
+	noticePath := channelAPI(a) + "/history?" + noticeQuery.Encode()
+	readNotice := func() domain.Page[domain.Message] {
+		t.Helper()
+		return libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, http.MethodGet, noticePath, "", "", nil), http.StatusOK)
+	}
+	notice := readNotice()
+	if len(notice.Items) != 1 || notice.Items[0].SenderID != owner.ID || notice.Items[0].SourceKind != domain.SourceMember {
+		t.Fatalf("expected a stored member notice for the preparation task: %+v", notice)
+	}
+	var quote, memberMessage domain.Message
+	if legacy {
+		quote = chat("quote-legacy-notice", domain.MessageInput{ThreadID: a.ThreadID, Content: "记录这条准备通知", Routing: domain.RoutePublic,
+			ReplyToMessageID: notice.Items[0].ID}).Message
+		if !strings.Contains(quote.QuoteExcerpt, moved.Content) {
+			t.Fatalf("fixture did not record the legacy quote: %+v", quote)
+		}
+		sent, err := policyMCP[domain.MessageResult](t, api, parentRun.request.MCPToken, domain.ToolSendMessage, domain.ToolSendMessageInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: "ordinary-member-message"}, Content: "准备子任务：这是成员发出的普通记录\n父任务要求：按示例编号",
+		})
+		if err != nil || sent.Message.ID == "" {
+			t.Fatalf("could not send the ordinary member message: %+v, %v", sent, err)
+		}
+		memberMessage = sent.Message
 	}
 	if correctionAfterSplit {
 		correct()
 	}
-	confirmedNotice, err := f.s.History(f.ctx, a, historyQuery)
-	if err != nil || len(confirmedNotice.Items) != 1 || confirmedNotice.Items[0] != notice.Items[0] {
-		t.Fatalf("thread correction changed the original preparation notice: %+v, %v", confirmedNotice, err)
+	confirmedNotice := readNotice()
+	if len(confirmedNotice.Items) != 1 || confirmedNotice.Items[0] != notice.Items[0] {
+		t.Fatalf("thread correction changed the original preparation notice: %+v", confirmedNotice)
 	}
 	close(parentRun.release)
 
@@ -145,15 +176,26 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(history.Items) != 0 {
-		t.Errorf("topic A persisted moved parent constraint %q in %d message(s)", moved.Content, len(history.Items))
+	if legacy {
+		if len(history.Items) != 1 || history.Items[0] != notice.Items[0] {
+			t.Fatalf("user history lost the original r6 raw notice: %+v", history)
+		}
+	} else if len(history.Items) != 0 {
+		t.Errorf("new split notice copied parent constraint %q", moved.Content)
 	}
 	movedHistory, err := f.s.History(f.ctx, b, domain.HistoryQuery{MessageID: moved.ID})
 	if err != nil || len(movedHistory.Items) != 1 || movedHistory.Items[0].Content != moved.Content {
 		t.Errorf("topic B lost the original constraint: %+v, %v", movedHistory, err)
 	}
-	if strings.Contains(child.Description, moved.Content) || strings.Contains(detail.Mandate.Description, moved.Content) {
-		t.Errorf("preparation task and mandate captured moved parent constraint %q", moved.Content)
+	if !legacy && (child.Description != preparation || detail.Mandate.Description != preparation) {
+		t.Errorf("new preparation task and mandate did not store just the preparation instructions: %q, %q", child.Description, detail.Mandate.Description)
+	}
+	if !legacy {
+		for _, source := range []domain.Message{goal, acceptance, kept} {
+			if strings.Contains(notice.Items[0].Content, source.Content) {
+				t.Errorf("new preparation notice copied parent source %q", source.Content)
+			}
+		}
 	}
 
 	childRun := next()
@@ -163,8 +205,10 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit bool) {
 		t.Fatalf("child provider request lost the preparation attempt and scope: %+v", childRun.identity)
 	}
 	var packet struct {
-		Scope       domain.Scope     `json:"scope"`
-		Pending     []domain.Message `json:"pending"`
+		Scope       domain.Scope         `json:"scope"`
+		Pending     []domain.Message     `json:"pending"`
+		History     []domain.Message     `json:"history"`
+		Summary     *contextpack.Summary `json:"summary"`
 		ThreadState struct {
 			Facts []domain.ThreadFact `json:"facts"`
 		} `json:"thread_state"`
@@ -189,8 +233,10 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit bool) {
 			t.Errorf("child provider request omitted the current input %q", want)
 		}
 	}
-	if !strings.Contains(packet.Pending[0].Content, preparation) {
-		t.Errorf("child provider lost the child-specific preparation instructions %q", preparation)
+	for _, want := range []string{childTitle, preparation, criterion} {
+		if !strings.Contains(packet.Pending[0].Content, want) {
+			t.Errorf("child provider lost the child-specific preparation input %q", want)
+		}
 	}
 	run, err := f.s.AgentRun(f.ctx, childRun.identity.TurnID)
 	if err != nil || run.Trigger == nil || *run.Trigger != notice.Items[0] {
@@ -215,5 +261,117 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit bool) {
 	}) {
 		t.Errorf("child channel read exposed moved parent constraint %q", moved.Content)
 	}
+	if legacy {
+		if packet.Summary == nil || packet.Summary.CoverageAnchor.ID != notice.Items[0].ID || len(packet.Summary.Statements) != 1 ||
+			!strings.Contains(packet.Summary.Statements[0].Text, childTitle) {
+			t.Fatalf("provider lost the original r6 summary reference: %+v", packet.Summary)
+		}
+		for _, messages := range [][]domain.Message{packet.History, read.Items} {
+			if !slices.ContainsFunc(messages, func(m domain.Message) bool { return m == memberMessage }) ||
+				!slices.ContainsFunc(messages, func(m domain.Message) bool {
+					return m.ID == quote.ID && m.ReplyToMessageID == notice.Items[0].ID && m.QuoteExcerpt == packet.Pending[0].Content
+				}) {
+				t.Errorf("model history lost the ordinary member text or safe quote from the original notice")
+			}
+		}
+		byID, err := policyMCP[domain.Page[domain.Message]](t, api, childRun.request.MCPToken, domain.ToolReadHistory,
+			domain.ToolReadHistoryInput{MessageID: notice.Items[0].ID})
+		if err != nil || len(byID.Items) != 1 || byID.Items[0] != packet.Pending[0] {
+			t.Fatalf("direct model history read changed the r6 trigger or restored its stale text: %+v, %v", byID, err)
+		}
+		matches, err := policyMCP[domain.Page[domain.Message]](t, api, childRun.request.MCPToken, domain.ToolSearchHistory,
+			domain.ToolSearchHistoryInput{Query: moved.Content})
+		if err != nil || len(matches.Items) != 0 {
+			t.Fatalf("model history search exposed the moved r6 constraint: %+v, %v", matches, err)
+		}
+		sent, err := policyMCP[domain.MessageResult](t, api, childRun.request.MCPToken, domain.ToolSendMessage, domain.ToolSendMessageInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: "member-quote-legacy"}, ReplyToMessageID: notice.Items[0].ID, Content: "已核对准备事项",
+		})
+		if err != nil || sent.Message.QuoteExcerpt != packet.Pending[0].Content {
+			t.Fatalf("model reply receipt exposed the original r6 quote: %+v, %v", sent, err)
+		}
+		if !t.Failed() {
+			t.Log("r6 retained the user-visible notice and gave the model only child-specific text in the trigger, quote, and summary")
+		}
+	}
 	t.Logf("notice sequence %d retained its delivery and receipt", notice.Items[0].Sequence)
+}
+
+func queueLegacyPreparation(t *testing.T, f fixture, parent domain.TaskDetails, in domain.ToolCreateTaskInput, parentRequirements string, moved, kept domain.Message) domain.Task {
+	t.Helper()
+	scope, owner := parent.Mandate.Scope, parent.Assignment.MemberID
+	at := time.Now().UTC()
+	description := "父任务目标：" + parent.Title + "\n父任务要求：" + parentRequirements + "\n父任务验收：" + parent.Acceptance +
+		"\n" + moved.Content + "\n" + kept.Content + "\n准备事项：" + in.Description
+	child := domain.Task{ID: "r6-child", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, CreatedAt: at, Status: domain.TaskOpen, Revision: 1,
+		TaskInput: domain.TaskInput{Title: in.Title, Description: description, Acceptance: in.Acceptance, ThreadID: scope.ThreadID,
+			Kind: domain.GeneralTask, AssigneeMemberID: owner}}
+	err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		notice, err := tx.InsertMessage(domain.Message{ID: "r6-notice", Scope: scope, SenderID: owner, SourceKind: domain.SourceMember, CreatedAt: at,
+			Content: "准备子任务：" + in.Title + "\n" + description + "\n验收条件：" + in.Acceptance})
+		if err != nil {
+			return err
+		}
+		if in.Description != "" {
+			payload, err := json.Marshal(domain.TaskTextSources{PreparationDescription: in.Description})
+			if err != nil {
+				return err
+			}
+			if err := tx.InsertAudit(domain.AuditEvent{ID: "r6-notice-audit", Scope: scope, ActorID: domain.Platform, Type: domain.TaskTextSourcesEvent,
+				EntityType: "message", EntityID: notice.ID, Payload: payload, CreatedAt: at}); err != nil {
+				return err
+			}
+		}
+		if err := tx.SaveTask(child); err != nil {
+			return err
+		}
+		if err := tx.LinkTask(scope, child.ID, at); err != nil {
+			return err
+		}
+		mandate := domain.Mandate{ID: "r6-child-mandate", Scope: scope, TaskID: child.ID, TaskRevision: child.Revision, AuthorityGeneration: 1,
+			AuthorityKind: domain.PolicyAuthority, PolicyRevision: parent.Mandate.PolicyRevision, OriginMessageID: notice.ID, ParentMandateID: parent.Mandate.ID,
+			Objective: in.Title, Description: description, Acceptance: in.Acceptance, AssigneeMemberID: owner, Status: domain.MandateActive, CreatedAt: at}
+		if err := tx.InsertMandate(mandate); err != nil {
+			return err
+		}
+		assignment := domain.Assignment{ID: "r6-child-assignment", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
+			TaskID: child.ID, MandateID: mandate.ID, MemberID: owner, Status: domain.AssignmentActive, CreatedAt: at}
+		if err := tx.SaveAssignment(assignment); err != nil {
+			return err
+		}
+		if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, TaskID: child.ID, TaskRevision: child.Revision, Revision: 1, Kind: domain.ThreadGoal,
+			Content: in.Title, SourceMessageID: notice.ID, SourceSequence: notice.Sequence, ConfirmedAt: at}); err != nil {
+			return err
+		}
+		delivery := domain.Delivery{ID: "r6-notice-delivery", Scope: scope, MessageID: notice.ID, RecipientMemberID: owner, State: domain.DeliveryQueued, CreatedAt: at}
+		if err := tx.InsertDelivery(delivery); err != nil {
+			return err
+		}
+		if err := tx.SaveWakeup(domain.Wakeup{ID: "r6-notice-wakeup", Scope: scope, DeliveryID: delivery.ID, MemberID: owner, TaskID: child.ID,
+			AssignmentID: assignment.ID, Reason: "authorized_work", State: domain.WakeupPending, CreatedAt: at, UpdatedAt: at}); err != nil {
+			return err
+		}
+		summary, err := contextpack.Summarize(scope, nil, []domain.Message{notice})
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(summary.Statements[0].Text, moved.Content) {
+			t.Error("fixture summary did not include the moved r6 constraint")
+		}
+		data, err := json.Marshal(summary)
+		if err != nil {
+			return err
+		}
+		session, err := tx.MemberSession(scope, owner)
+		if err != nil {
+			return err
+		}
+		session.CompactionSummaryJSON = string(data)
+		session.DeliveredThroughSequence, session.CompactedThroughSequence, session.CompactedThroughMessageID = notice.Sequence, notice.Sequence, notice.ID
+		return tx.SaveSession(session)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return child
 }

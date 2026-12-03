@@ -117,6 +117,13 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	if in.Routing == domain.RouteDirect && len(recipients) == 0 {
 		return out, domain.Invalid
 	}
+	if kind == domain.SourceMember && quote.SourceKind == domain.SourceMember {
+		sources := []domain.Message{quote}
+		if _, err := sanitizePreparationMessages(tx, scope, sources); err != nil {
+			return out, err
+		}
+		quote = sources[0]
+	}
 	text := []rune(quote.Content)
 	if len(text) > 240 {
 		text = text[:240]

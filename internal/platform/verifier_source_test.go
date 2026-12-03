@@ -140,8 +140,8 @@ func TestIndependentVerifierUsesPreparationTaskSources(t *testing.T) {
 	var child domain.Task
 	select {
 	case result := <-split:
-		if result.err != nil || result.task.ID == "" || !strings.Contains(result.task.Description, moved.Content) {
-			t.Fatalf("preparation task did not record its parent context: %+v, %v", result.task, result.err)
+		if result.err != nil || result.task.ID == "" || result.task.Description != description {
+			t.Fatalf("preparation task did not record its own description: %+v, %v", result.task, result.err)
 		}
 		child = result.task
 	case <-time.After(4 * time.Second):
