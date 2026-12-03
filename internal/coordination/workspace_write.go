@@ -73,8 +73,10 @@ var (
 		writeObjectSuffix + ` *(?:(?:又|再次|仍(?:然)?|还是|刚才|刚刚) *)*(?:` +
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
 		`(?:遇到|出现|提示)了? *(?:权限(?:不足|问题)|错误|异常|冲突)))`)
-	reportedSpeech = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
-	writeClause    = regexp.MustCompile(`[^，,\n]+`)
+	reportedSpeech      = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
+	leadingContrast     = regexp.MustCompile(`^` + contrastConnector + ` *`)
+	deferredWriteClause = regexp.MustCompile(`(?i)^(?:(?:等(?:待)?|待)(?:我|大家|人工|审批|评审)?[^，,\n]{0,16}?(?:确认|同意|批准|回复|通过|审阅|拍板)|(?:我|人工)?(?:确认|同意|批准|通过)[^，,\n]{0,12}?[之以]?后|after (?:i |we )?(?:confirm|approve)\b)`)
+	writeClause         = regexp.MustCompile(`[^，,\n]+`)
 )
 
 type writeIntent int
@@ -178,7 +180,7 @@ func (input writeText) intent(context writeContext) writeIntent {
 			continue
 		}
 		clauses := writeClause.FindAllStringIndex(statement, -1)
-		previousDirective, started := false, false
+		previousDirective, started, conditional := false, false, false
 		for i, clauseSpan := range clauses {
 			start, end := offset+clauseSpan[0], offset+clauseSpan[1]
 			takeGroupsBefore(start)
@@ -190,8 +192,14 @@ func (input writeText) intent(context writeContext) writeIntent {
 			}
 			body, mode := constraintBody(plain)
 			body = strings.TrimSpace(body)
-			if question && conditionalClause.MatchString(body) {
+			head := conditionalHead(body)
+			if question && conditionalClause.MatchString(head) {
 				break
+			}
+			if !question && isConditionalWriteClause(head) {
+				conditional = true
+				activeRequest = false
+				previousDirective = false
 			}
 			if report := reportedSpeech.FindStringIndex(body); report != nil {
 				if context == writeParenthetical {
@@ -225,20 +233,29 @@ func (input writeText) intent(context writeContext) writeIntent {
 				}
 				return writeUnspecified
 			}
-			currentDirective := workRequest(clause)
-			activeRequest = activeRequest || currentDirective || startDirective.MatchString(plain)
+			currentDirective := !conditional && workRequest(clause)
+			if !conditional {
+				activeRequest = activeRequest || currentDirective || startDirective.MatchString(plain)
+			}
 			match := writeDirective.FindStringSubmatch(clause)
 			if match != nil {
 				directive, requester, sample, file := match[0], match[1], match[2], match[3]
 				complement := withoutExplanations(clause[len(directive):])
 				if writeComplement.MatchString(complement) {
 					activeRequest = false
-				} else if i == 0 || requester != "" || (previousDirective && !strings.HasPrefix(complement, "的")) {
+				} else if !conditional && (i == 0 || requester != "" || (previousDirective && !strings.HasPrefix(complement, "的"))) {
 					if !question && context == writeSource && (sample == "" || file != "") {
 						intent = writeRequested
 					}
 					activeRequest = true
 					currentDirective = true
+				}
+			}
+			if !question && !conditional {
+				if parts := restrictionClauses(body); len(parts) > 1 && isConditionalWriteClause(conditionalHead(parts[len(parts)-1])) {
+					conditional = true
+					activeRequest = false
+					currentDirective = false
 				}
 			}
 			sawRequest = sawRequest || activeRequest
@@ -431,4 +448,12 @@ func scanParentheses(text string, visit func(start, end int, outer bool)) {
 
 func withoutExplanations(text string) string {
 	return strings.TrimSpace(strings.ReplaceAll(text, emptyExplanation, " "))
+}
+
+func conditionalHead(body string) string {
+	return strings.TrimSpace(leadingContrast.ReplaceAllString(body, ""))
+}
+
+func isConditionalWriteClause(head string) bool {
+	return conditionalClause.MatchString(head) || deferredWriteClause.MatchString(head)
 }
