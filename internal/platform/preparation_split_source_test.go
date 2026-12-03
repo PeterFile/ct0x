@@ -13,6 +13,12 @@ import (
 )
 
 func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
+	t.Run("correction_before_split", func(t *testing.T) { checkPreparationSplitSources(t, false) })
+	t.Run("correction_after_split", func(t *testing.T) { checkPreparationSplitSources(t, true) })
+}
+
+func checkPreparationSplitSources(t *testing.T, correctionAfterSplit bool) {
+	t.Helper()
 	f := newFixture(t)
 	api := libraryAPI(t, f)
 	owner := f.member(t, "归档任务负责人", domain.Permanent)
@@ -87,10 +93,20 @@ func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
 		parentRun.identity.AttemptID == "" || !strings.Contains(parentRun.request.Prompt, moved.Content) {
 		t.Fatalf("parent did not run with its originally visible input and authority: %+v", parentRun.identity)
 	}
-	correctFactSource(t, f, moved, b)
+	correct := func() {
+		t.Helper()
+		correction := libraryResponse[domain.ThreadCorrection](t, libraryRequest(t, api, http.MethodPost, channelAPI(a)+"/threads/corrections",
+			"correct-parent-constraint", "", domain.ThreadCorrectionInput{MessageID: moved.ID, ThreadID: b.ThreadID}), http.StatusCreated)
+		if correction.PreviousThreadID != a.ThreadID || correction.ThreadID != b.ThreadID {
+			t.Fatalf("could not move the parent constraint: %+v", correction)
+		}
+	}
+	if !correctionAfterSplit {
+		correct()
+	}
 
 	const childTitle = "准备可复核的条目表"
-	const preparation = "按批次列出待复核的样本"
+	const preparation = "按批次列出待复核的样本\n父任务要求：使用随表附送的核对表"
 	const criterion = "清单各项可以回查"
 	child, err := policyMCP[domain.Task](t, api, parentRun.request.MCPToken, domain.ToolCreateTask, domain.ToolCreateTaskInput{
 		ToolWrite: domain.ToolWrite{IdempotencyKey: "split-preparation"}, Title: childTitle, Description: preparation, Acceptance: criterion,
@@ -98,13 +114,26 @@ func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
 	if err != nil || child.ID == "" {
 		t.Fatalf("authorized member could not create a preparation task: %+v, %v", child, err)
 	}
-	close(parentRun.release)
 	detail, err := f.s.Task(f.ctx, a, child.ID)
 	if err != nil || detail.Mandate == nil || detail.Assignment == nil || detail.Assignment.MemberID != owner.ID || detail.WorkspaceWrite ||
 		detail.Mandate.Scope != a || detail.Mandate.AuthorityKind != domain.PolicyAuthority || detail.Mandate.PolicyRevision != policy.Revision ||
 		detail.Mandate.ParentTaskID != parent.ID || detail.Mandate.ParentMandateID != parent.Mandate.ID || len(detail.Mandate.GrantIDs) != 0 {
 		t.Fatalf("preparation task did not inherit the same-topic, read-only authority: %+v, %v", detail, err)
 	}
+	historyQuery := domain.HistoryQuery{MessageID: detail.Mandate.OriginMessageID}
+	notice, err := f.s.History(f.ctx, a, historyQuery)
+	if err != nil || len(notice.Items) != 1 || notice.Items[0].SenderID != owner.ID || notice.Items[0].SourceKind != domain.SourceMember {
+		t.Fatalf("expected a stored member notice for the preparation task: %+v, %v", notice, err)
+	}
+	if correctionAfterSplit {
+		correct()
+	}
+	confirmedNotice, err := f.s.History(f.ctx, a, historyQuery)
+	if err != nil || len(confirmedNotice.Items) != 1 || confirmedNotice.Items[0] != notice.Items[0] {
+		t.Fatalf("thread correction changed the original preparation notice: %+v, %v", confirmedNotice, err)
+	}
+	close(parentRun.release)
+
 	historical, err := f.s.Task(f.ctx, a, parent.ID)
 	if err != nil || historical.Mandate == nil || historical.Title != parent.Title || historical.Description != parent.Description ||
 		historical.Acceptance != parent.Acceptance || historical.Mandate.ID != parent.Mandate.ID ||
@@ -112,16 +141,16 @@ func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
 		t.Fatalf("preparation changed the historical parent task or mandate: %+v, %v", historical, err)
 	}
 
-	notice, err := f.s.History(f.ctx, a, domain.HistoryQuery{MessageID: detail.Mandate.OriginMessageID})
-	if err != nil || len(notice.Items) != 1 || notice.Items[0].SenderID != owner.ID || notice.Items[0].SourceKind != domain.SourceMember {
-		t.Fatalf("expected a stored member notice for the preparation task: %+v, %v", notice, err)
-	}
 	history, err := f.s.History(f.ctx, a, domain.HistoryQuery{Text: moved.Content})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(history.Items) != 0 {
 		t.Errorf("topic A persisted moved parent constraint %q in %d message(s)", moved.Content, len(history.Items))
+	}
+	movedHistory, err := f.s.History(f.ctx, b, domain.HistoryQuery{MessageID: moved.ID})
+	if err != nil || len(movedHistory.Items) != 1 || movedHistory.Items[0].Content != moved.Content {
+		t.Errorf("topic B lost the original constraint: %+v, %v", movedHistory, err)
 	}
 	if strings.Contains(child.Description, moved.Content) || strings.Contains(detail.Mandate.Description, moved.Content) {
 		t.Errorf("preparation task and mandate captured moved parent constraint %q", moved.Content)
@@ -134,24 +163,48 @@ func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
 		t.Fatalf("child provider request lost the preparation attempt and scope: %+v", childRun.identity)
 	}
 	var packet struct {
-		Scope   domain.Scope     `json:"scope"`
-		Pending []domain.Message `json:"pending"`
+		Scope       domain.Scope     `json:"scope"`
+		Pending     []domain.Message `json:"pending"`
+		ThreadState struct {
+			Facts []domain.ThreadFact `json:"facts"`
+		} `json:"thread_state"`
 	}
 	if err := json.Unmarshal([]byte(childRun.request.Prompt), &packet); err != nil || packet.Scope != a {
 		t.Fatalf("child provider request did not carry a same-topic packet: %+v, %v", packet.Scope, err)
 	}
-	if !slices.ContainsFunc(packet.Pending, func(m domain.Message) bool {
-		return m.ID == detail.Mandate.OriginMessageID && m.Content == notice.Items[0].Content
-	}) {
-		t.Fatalf("child provider did not receive the recorded preparation trigger: %+v", packet.Pending)
+	if len(packet.Pending) != 1 || packet.Pending[0].ID != detail.Mandate.OriginMessageID ||
+		packet.Pending[0].Sequence != notice.Items[0].Sequence || packet.Pending[0].SenderID != owner.ID {
+		t.Fatalf("child provider did not receive the original preparation trigger: %+v", packet.Pending)
 	}
 	if strings.Contains(childRun.request.Prompt, moved.Content) || strings.Contains(childRun.request.Prompt, string(moved.ID)) {
 		t.Errorf("child provider trigger republished moved parent constraint %q", moved.Content)
 	}
-	for _, want := range []string{goal.Content, acceptance.Content, kept.Content, childTitle, preparation, criterion} {
-		if !strings.Contains(notice.Items[0].Content, want) || !strings.Contains(childRun.request.Prompt, want) {
-			t.Errorf("preparation notice or provider request omitted the current input %q", want)
+	if !slices.ContainsFunc(packet.ThreadState.Facts, func(f domain.ThreadFact) bool {
+		return f.Scope == a && f.SourceMessageID == kept.ID && f.SourceSequence == kept.Sequence && f.Content == kept.Content
+	}) {
+		t.Errorf("child provider lost the same-topic constraint and its source %q", kept.Content)
+	}
+	for _, want := range []string{goal.Content, acceptance.Content, kept.Content, childTitle, criterion} {
+		if !strings.Contains(childRun.request.Prompt, want) {
+			t.Errorf("child provider request omitted the current input %q", want)
 		}
+	}
+	if !strings.Contains(packet.Pending[0].Content, preparation) {
+		t.Errorf("child provider lost the child-specific preparation instructions %q", preparation)
+	}
+	run, err := f.s.AgentRun(f.ctx, childRun.identity.TurnID)
+	if err != nil || run.Trigger == nil || *run.Trigger != notice.Items[0] {
+		t.Fatalf("run receipt lost its original preparation trigger: %+v, %v", run.Trigger, err)
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		delivery, err := r.Delivery(a, run.DeliveryID)
+		if err == nil && (delivery.MessageID != notice.Items[0].ID || delivery.RecipientMemberID != owner.ID ||
+			delivery.State != domain.DeliveryAccepted || delivery.AckedAt == nil) {
+			t.Errorf("provider acceptance lost the original delivery: %+v", delivery)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	read, err := policyMCP[domain.Page[domain.Message]](t, api, childRun.request.MCPToken, domain.ToolReadChannel, domain.ToolPage{})
 	if err != nil || !slices.ContainsFunc(read.Items, func(m domain.Message) bool { return m.ID == kept.ID && m.Content == kept.Content }) {
@@ -162,7 +215,5 @@ func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
 	}) {
 		t.Errorf("child channel read exposed moved parent constraint %q", moved.Content)
 	}
-	if !t.Failed() {
-		t.Log("topic A history and the child provider trigger kept current sources; the historical parent snapshot retains the corrected text")
-	}
+	t.Logf("notice sequence %d retained its delivery and receipt", notice.Items[0].Sequence)
 }
