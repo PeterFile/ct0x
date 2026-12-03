@@ -3,9 +3,11 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -115,10 +117,10 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy boo
 	const criterion = "清单各项可以回查"
 	input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split-preparation"},
 		Title: childTitle, Description: preparation, Acceptance: criterion}
+	parentRequirements := admitted.Message.Content + "\n" + goal.Content
 	var child domain.Task
 	if legacy {
-		parentRequirements := admitted.Message.Content + "\n" + goal.Content
-		child = queueLegacyPreparation(t, f, parent, input, parentRequirements, moved, kept)
+		child = seedLegacyPreparation(t, f, parent, input, parentRequirements, moved, kept, "r6", domain.WakeupPending)
 	} else {
 		child, err = policyMCP[domain.Task](t, api, parentRun.request.MCPToken, domain.ToolCreateTask, input)
 		if err != nil || child.ID == "" {
@@ -284,6 +286,9 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy boo
 		if err != nil || len(matches.Items) != 0 {
 			t.Fatalf("model history search exposed the moved r6 constraint: %+v, %v", matches, err)
 		}
+		if preparation != "" {
+			checkPreparationSearchPages(t, f, api, childRun, parent, input, parentRequirements, moved, kept, packet.Pending[0])
+		}
 		sent, err := policyMCP[domain.MessageResult](t, api, childRun.request.MCPToken, domain.ToolSendMessage, domain.ToolSendMessageInput{
 			ToolWrite: domain.ToolWrite{IdempotencyKey: "member-quote-legacy"}, ReplyToMessageID: notice.Items[0].ID, Content: "已核对准备事项",
 		})
@@ -297,17 +302,99 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy boo
 	t.Logf("notice sequence %d retained its delivery and receipt", notice.Items[0].Sequence)
 }
 
-func queueLegacyPreparation(t *testing.T, f fixture, parent domain.TaskDetails, in domain.ToolCreateTaskInput, parentRequirements string, moved, kept domain.Message) domain.Task {
+func checkPreparationSearchPages(t *testing.T, f fixture, api *http.Server, childRun taskRun, parent domain.TaskDetails,
+	in domain.ToolCreateTaskInput, parentRequirements string, moved, kept, currentNotice domain.Message) {
+	t.Helper()
+	const pageLimit = 2
+	scope := childRun.identity.Scope
+	searchPayload := func(t *testing.T, text, before string) json.RawMessage {
+		t.Helper()
+		payload, err := policyMCP[json.RawMessage](t, api, childRun.request.MCPToken, domain.ToolSearchHistory,
+			domain.ToolSearchHistoryInput{ToolPage: domain.ToolPage{Limit: pageLimit, Before: before}, Query: text})
+		if err != nil {
+			t.Fatalf("model history search failed: %v", err)
+		}
+		return payload
+	}
+	search := func(t *testing.T, text, before string) domain.Page[domain.Message] {
+		t.Helper()
+		var page domain.Page[domain.Message]
+		if err := json.Unmarshal(searchPayload(t, text, before), &page); err != nil {
+			t.Fatalf("invalid model history page: %v", err)
+		}
+		return page
+	}
+	seedHidden := func(t *testing.T, name string) {
+		t.Helper()
+		previous := domain.ToolCreateTaskInput{Title: "校对旧样本", Description: "重查编号", Acceptance: "列出核对记录"}
+		seedLegacyPreparation(t, f, parent, previous, parentRequirements, moved, kept, name, domain.WakeupSettled)
+	}
+	t.Run("only_legacy_copies", func(t *testing.T) {
+		for i := range 3 {
+			seedHidden(t, fmt.Sprintf("r6-hidden-%d", i))
+		}
+		query := url.Values{"thread_id": {string(scope.ThreadID)}, "q": {moved.Content}, "limit": {strconv.Itoa(pageLimit)}}
+		raw := libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, http.MethodGet,
+			channelAPI(scope)+"/history?"+query.Encode(), "", "", nil), http.StatusOK)
+		if len(raw.Items) != pageLimit || raw.NextCursor == "" {
+			t.Fatalf("fixture should have more original r6 matches than the page limit: %+v", raw)
+		}
+		empty := searchPayload(t, "不存在的复核索引 000000", "")
+		onlyLegacy := searchPayload(t, moved.Content, "")
+		if string(empty) != `{"items":[],"next_cursor":""}` || string(onlyLegacy) != string(empty) {
+			t.Errorf("model search distinguished legacy-only matches %s from no matches %s", onlyLegacy, empty)
+		}
+		if page := search(t, in.Description, ""); !slices.Equal(page.Items, []domain.Message{currentNotice}) || page.NextCursor != "" {
+			t.Errorf("model search lost the actual preparation instructions: %+v", page)
+		}
+	})
+	t.Run("visible_matches_between_legacy_copies", func(t *testing.T) {
+		var visible []domain.Message
+		for i := range 5 {
+			id := fmt.Sprintf("history-result-%d", i)
+			seedHidden(t, "r6-between-"+id)
+			result := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channelAPI(scope)+"/messages",
+				id, "", domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RoutePublic,
+					Content: fmt.Sprintf("第 %d 条复核结果引用“%s”", i+1, moved.Content)}), http.StatusCreated)
+			visible = append(visible, result.Message)
+		}
+		slices.Reverse(visible)
+		var all []domain.Message
+		var cursor string
+		for offset := 0; offset < len(visible); offset += pageLimit {
+			end := min(offset+pageLimit, len(visible))
+			want := visible[offset:end]
+			var wantCursor string
+			if end < len(visible) {
+				wantCursor = strconv.FormatInt(want[len(want)-1].Sequence, 10)
+			}
+			page := search(t, moved.Content, cursor)
+			if !slices.Equal(page.Items, want) || page.NextCursor != wantCursor {
+				t.Fatalf("page %d got %d items and cursor %q, want %d descending visible items and cursor %q",
+					offset/pageLimit+1, len(page.Items), page.NextCursor, len(want), wantCursor)
+			}
+			all = append(all, page.Items...)
+			cursor = page.NextCursor
+		}
+		if !slices.Equal(all, visible) {
+			t.Fatal("pagination skipped or repeated visible results")
+		}
+		t.Log("five visible results paged 2/2/1 with no cursor after the last result")
+	})
+}
+
+func seedLegacyPreparation(t *testing.T, f fixture, parent domain.TaskDetails, in domain.ToolCreateTaskInput, parentRequirements string, moved, kept domain.Message,
+	prefix string, state domain.WakeupState) domain.Task {
 	t.Helper()
 	scope, owner := parent.Mandate.Scope, parent.Assignment.MemberID
 	at := time.Now().UTC()
 	description := "父任务目标：" + parent.Title + "\n父任务要求：" + parentRequirements + "\n父任务验收：" + parent.Acceptance +
 		"\n" + moved.Content + "\n" + kept.Content + "\n准备事项：" + in.Description
-	child := domain.Task{ID: "r6-child", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, CreatedAt: at, Status: domain.TaskOpen, Revision: 1,
+	child := domain.Task{ID: domain.ID(prefix + "-child"), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, CreatedAt: at, Status: domain.TaskOpen, Revision: 1,
 		TaskInput: domain.TaskInput{Title: in.Title, Description: description, Acceptance: in.Acceptance, ThreadID: scope.ThreadID,
 			Kind: domain.GeneralTask, AssigneeMemberID: owner}}
 	err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		notice, err := tx.InsertMessage(domain.Message{ID: "r6-notice", Scope: scope, SenderID: owner, SourceKind: domain.SourceMember, CreatedAt: at,
+		notice, err := tx.InsertMessage(domain.Message{ID: domain.ID(prefix + "-notice"), Scope: scope, SenderID: owner, SourceKind: domain.SourceMember, CreatedAt: at,
 			Content: "准备子任务：" + in.Title + "\n" + description + "\n验收条件：" + in.Acceptance})
 		if err != nil {
 			return err
@@ -317,7 +404,7 @@ func queueLegacyPreparation(t *testing.T, f fixture, parent domain.TaskDetails, 
 			if err != nil {
 				return err
 			}
-			if err := tx.InsertAudit(domain.AuditEvent{ID: "r6-notice-audit", Scope: scope, ActorID: domain.Platform, Type: domain.TaskTextSourcesEvent,
+			if err := tx.InsertAudit(domain.AuditEvent{ID: domain.ID(prefix + "-notice-audit"), Scope: scope, ActorID: domain.Platform, Type: domain.TaskTextSourcesEvent,
 				EntityType: "message", EntityID: notice.ID, Payload: payload, CreatedAt: at}); err != nil {
 				return err
 			}
@@ -328,13 +415,13 @@ func queueLegacyPreparation(t *testing.T, f fixture, parent domain.TaskDetails, 
 		if err := tx.LinkTask(scope, child.ID, at); err != nil {
 			return err
 		}
-		mandate := domain.Mandate{ID: "r6-child-mandate", Scope: scope, TaskID: child.ID, TaskRevision: child.Revision, AuthorityGeneration: 1,
+		mandate := domain.Mandate{ID: domain.ID(prefix + "-child-mandate"), Scope: scope, TaskID: child.ID, TaskRevision: child.Revision, AuthorityGeneration: 1,
 			AuthorityKind: domain.PolicyAuthority, PolicyRevision: parent.Mandate.PolicyRevision, OriginMessageID: notice.ID, ParentMandateID: parent.Mandate.ID,
 			Objective: in.Title, Description: description, Acceptance: in.Acceptance, AssigneeMemberID: owner, Status: domain.MandateActive, CreatedAt: at}
 		if err := tx.InsertMandate(mandate); err != nil {
 			return err
 		}
-		assignment := domain.Assignment{ID: "r6-child-assignment", ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
+		assignment := domain.Assignment{ID: domain.ID(prefix + "-child-assignment"), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
 			TaskID: child.ID, MandateID: mandate.ID, MemberID: owner, Status: domain.AssignmentActive, CreatedAt: at}
 		if err := tx.SaveAssignment(assignment); err != nil {
 			return err
@@ -343,12 +430,16 @@ func queueLegacyPreparation(t *testing.T, f fixture, parent domain.TaskDetails, 
 			Content: in.Title, SourceMessageID: notice.ID, SourceSequence: notice.Sequence, ConfirmedAt: at}); err != nil {
 			return err
 		}
-		delivery := domain.Delivery{ID: "r6-notice-delivery", Scope: scope, MessageID: notice.ID, RecipientMemberID: owner, State: domain.DeliveryQueued, CreatedAt: at}
+		delivery := domain.Delivery{ID: domain.ID(prefix + "-notice-delivery"), Scope: scope, MessageID: notice.ID,
+			RecipientMemberID: owner, State: domain.DeliveryQueued, CreatedAt: at}
+		if state == domain.WakeupSettled {
+			delivery.State, delivery.AckedAt = domain.DeliveryAccepted, &at
+		}
 		if err := tx.InsertDelivery(delivery); err != nil {
 			return err
 		}
-		if err := tx.SaveWakeup(domain.Wakeup{ID: "r6-notice-wakeup", Scope: scope, DeliveryID: delivery.ID, MemberID: owner, TaskID: child.ID,
-			AssignmentID: assignment.ID, Reason: "authorized_work", State: domain.WakeupPending, CreatedAt: at, UpdatedAt: at}); err != nil {
+		if err := tx.SaveWakeup(domain.Wakeup{ID: domain.ID(prefix + "-notice-wakeup"), Scope: scope, DeliveryID: delivery.ID, MemberID: owner, TaskID: child.ID,
+			AssignmentID: assignment.ID, Reason: "authorized_work", State: state, CreatedAt: at, UpdatedAt: at}); err != nil || state != domain.WakeupPending {
 			return err
 		}
 		summary, err := contextpack.Summarize(scope, nil, []domain.Message{notice})
