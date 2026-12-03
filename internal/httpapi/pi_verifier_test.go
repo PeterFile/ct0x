@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+const piFixtureBareModel = "offline-bare"
+
 func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 	const unavailableVendor = "offline-unauthenticated"
 	for _, tc := range []struct {
@@ -27,6 +30,8 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 		{"logged_out_default", unavailableVendor, true, domain.AccountLoggedOut, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"ready_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureOtherVendor, Model: "another-model"}},
 		{"ready_default_bare_slash", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
+		{"ready_default_bare", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureBareModel}},
+		{"candidate_budget", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, tc.defaultVendor, piFixtureModel)
@@ -83,19 +88,25 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			call("POST", taskURL+"/submissions", fmt.Sprintf(`{"attempt_id":%q,"summary":"样本已交付","artifacts":[{"artifact_id":%q,"version_id":%q}]}`,
 				ownerRun.Attempt.ID, artifact.ArtifactID, artifact.ID), "submit", 201, &sub)
 
+			if tc.name == "candidate_budget" {
+				testPiVerifierCandidateBudget(t, fixture, server, channelURL, taskURL, sub.ID, member)
+				return
+			}
+
 			defaultMember := member("默认成员", "")
 			defaultModelMember := member("默认裸型号成员", piFixtureModel)
 			model := tc.verifierModel.Provider + "/" + tc.verifierModel.Model
-			if tc.name == "ready_default_bare_slash" {
+			if tc.name == "ready_default_bare_slash" || tc.name == "ready_default_bare" {
 				model = tc.verifierModel.Model
 			}
 			verifier := member("独立验证者", model)
 			twin := member("同型号的备选验证者", model)
 			missing := member("没有凭据的验证者", "offline-missing/another-model")
 			mismatched := member("凭据厂商不符的验证者", "offline-mismatched/another-model")
-			var wrongModel domain.Member
+			var wrongModel, unknownBare domain.Member
 			if tc.account == domain.AccountLoggedIn {
 				wrongModel = member("实际型号不符的验证者", piFixtureVendor+"/family/unmatched")
+				unknownBare = member("未知裸型号", "missing-model")
 			}
 			candidates := func() *httptest.ResponseRecorder {
 				t.Helper()
@@ -151,6 +162,7 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			request(mismatched.ID, "reject-other-vendor-credentials", 403, nil)
 			if tc.account == domain.AccountLoggedIn {
 				request(wrongModel.ID, "reject-model-mismatch", 403, nil)
+				request(unknownBare.ID, "reject-unknown-bare", 403, nil)
 			}
 			auth(`{}`)
 			request(verifier.ID, "verify", 403, nil)
@@ -309,5 +321,98 @@ func piVerifierAccountCheckWhileMemberLeaves(t *testing.T, fixture piConnectionF
 	case <-time.After(3 * time.Second):
 		t.Fatal("verification request did not return after releasing the single account check")
 		return nil
+	}
+}
+
+func testPiVerifierCandidateBudget(t *testing.T, fixture piConnectionFixture, server *http.Server, channelURL, taskURL string,
+	submission domain.ID, member func(string, string) domain.Member) {
+	t.Helper()
+	const prefix = piFixtureVendor + "/budget-"
+	const readyRef = prefix + "ready"
+	defaultMember := member("默认型号", "")
+	slots := make([]domain.Member, 8)
+	for i := range slots {
+		slots[i] = member(fmt.Sprintf("验证账户-%d", i), "")
+	}
+	slices.SortFunc(slots, func(a, b domain.Member) int { return strings.Compare(string(b.ID), string(a.ID)) })
+	for i, slot := range slots {
+		ref := fmt.Sprintf("%sslow-%d", prefix, i)
+		if i == 1 || i == 2 {
+			ref = readyRef
+		}
+		path := channelURL + "/members/" + string(slot.ID)
+		body := fmt.Sprintf(`{"name":%q,"provider_id":"pi","model":%q}`, slot.Name, ref)
+		piConnectionCall(t, server, http.MethodPatch, path, body, fmt.Sprintf("configure-%d", i), 200, nil)
+	}
+
+	t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK_PREFIX", prefix)
+	const deadline = 6 * time.Second
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
+	defer cancel()
+	path := taskURL + "/verification-candidates?submission_id=" + string(submission)
+	result := make(chan *httptest.ResponseRecorder, 1)
+	started := time.Now()
+	go func() {
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://"+server.Addr+path, nil)
+		w := httptest.NewRecorder()
+		server.Handler.ServeHTTP(w, r)
+		result <- w
+	}()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	timeout := time.NewTimer(deadline + time.Second)
+	defer timeout.Stop()
+	pattern := filepath.Join(fixture.tmp, "agent-workspace-probe-*", "fixture-account-check")
+	peak := 0
+	released := false
+	for {
+		select {
+		case w := <-result:
+			t.Logf("candidate request returned %d in %s on its %s request deadline; peak %d simultaneous offline checks", w.Code, time.Since(started), deadline, peak)
+			if w.Code != http.StatusOK || ctx.Err() != nil {
+				t.Fatalf("a blocked account discarded the candidate page: %d %s", w.Code, w.Body)
+			}
+			var page domain.Page[domain.Member]
+			if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+				t.Fatal(err)
+			}
+			var got []domain.ID
+			for _, candidate := range page.Items {
+				got = append(got, candidate.ID)
+			}
+			want := []domain.ID{defaultMember.ID, slots[1].ID, slots[2].ID}
+			slices.Sort(got)
+			slices.Sort(want)
+			if !released || !slices.Equal(got, want) {
+				t.Fatalf("candidate page lost verified accounts or included pending accounts: got %v, want %v", got, want)
+			}
+			if peak < 2 || peak > 4 {
+				t.Fatalf("want two to four simultaneous offline account checks, observed %d", peak)
+			}
+			return
+		case <-tick.C:
+			files, err := filepath.Glob(pattern)
+			if err != nil {
+				t.Fatal(err)
+			}
+			peak = max(peak, len(files))
+			var ready []string
+			for _, file := range files {
+				if data, err := os.ReadFile(file); err == nil && string(data) == readyRef {
+					ready = append(ready, file)
+				}
+			}
+			if len(ready) > 1 {
+				t.Fatal("members with the same account triggered simultaneous duplicate checks")
+			}
+			if !released && len(ready) == 1 && len(files) >= 2 {
+				if err := os.WriteFile(ready[0]+".release", nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+				released = true
+			}
+		case <-timeout.C:
+			t.Fatal("candidate request could not complete after cancellation")
+		}
 	}
 }

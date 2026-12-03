@@ -874,7 +874,9 @@ func TestPiConnectionFixture(t *testing.T) {
 		}
 		ref := vendor + "/" + model
 		hold := os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK")
-		if hold == ref || (hold == "1" && (vendor != piFixtureVendor || model != piFixtureModel)) {
+		prefix := os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK_PREFIX")
+		if hold == ref || (hold == "1" && (vendor != piFixtureVendor || model != piFixtureModel)) ||
+			(prefix != "" && strings.HasPrefix(ref, prefix)) {
 			if err := os.WriteFile(checkFile, []byte(ref), 0600); err != nil {
 				os.Exit(17)
 			}
@@ -893,7 +895,9 @@ func TestPiConnectionFixture(t *testing.T) {
 	}
 	if vendor == "" && strings.HasPrefix(model, piFixtureOtherVendor+"/") {
 		vendor, model = piFixtureOtherVendor, strings.TrimPrefix(model, piFixtureOtherVendor+"/")
-	} else if vendor == "" && (model == piFixtureOtherModel || model == "family/switched") {
+	} else if vendor == "" && verifierFixture && strings.HasPrefix(model, piFixtureVendor+"/budget-") {
+		vendor, model = piFixtureVendor, strings.TrimPrefix(model, piFixtureVendor+"/")
+	} else if vendor == "" && (model == piFixtureOtherModel || model == "family/switched" || (verifierFixture && model == piFixtureBareModel)) {
 		vendor = piFixtureVendor
 	} else if vendor == "" && (model == "family/unmatched" || (verifierFixture && model == piFixtureVendor+"/family/unmatched")) {
 		vendor, model = piFixtureVendor, piFixtureModel
