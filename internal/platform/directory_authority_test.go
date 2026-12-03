@@ -36,6 +36,7 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 	}{
 		{name: "direct rejection", content: "请修改代码，不要读取工作区。"},
 		{name: "read rejection before confirmation", content: "请修改文件。先不要读取工作区，等我确认，可以吗？"},
+		{name: "read rejection before materials question", content: "请修改文件。先不要读取工作区，等我确认，下一步还需要哪些资料？"},
 		{name: "attached contrast rejection", content: "请修改代码，但不要读取工作区。"},
 		{name: "inline contrast rejection", content: "请修改代码但不要读取工作区。"},
 		{name: "multiple inline contrasts rejection", content: "请修改代码但是先讨论风险不过本次不要读取工作区。"},
