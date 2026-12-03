@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -13,11 +14,11 @@ const experienceWakePrefix = "experience:"
 func (s *Service) SaveExperience(ctx context.Context, project domain.ID, in domain.ExperienceInput, m domain.Mutation) (domain.ProjectExperience, error) {
 	scope := domain.Scope{ProjectID: project, ChannelID: in.ChannelID, ThreadID: in.ThreadID}
 	return mutate(ctx, s, "save_experience", domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ProjectExperience, error) {
-		return saveExperience(tx, events, scope, in)
+		return saveExperience(tx, events, scope, domain.LocalUser, in)
 	})
 }
 
-func saveExperience(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.ExperienceInput) (domain.ProjectExperience, error) {
+func saveExperience(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, actor domain.ID, in domain.ExperienceInput) (domain.ProjectExperience, error) {
 	var out domain.ProjectExperience
 	original, err := tx.Message(scope, in.OriginalMessageID)
 	if err != nil {
@@ -26,15 +27,22 @@ func saveExperience(tx domain.Transaction, events *[]domain.Event, scope domain.
 	if scope.ThreadID == "" || in.Component == "" || in.Problem == "" || in.Decision == "" {
 		return out, domain.Invalid
 	}
-	confirmed, err := experienceEvidence(tx, scope, in.ConfirmationMessageID, in.ReviewID, in.SubmissionID, in.TaskID, in.Artifact)
+	evidence, err := readExperienceEvidence(tx, scope, in.ConfirmationMessageID, in.ReviewID, in.SubmissionID, in.TaskID, in.Artifact)
 	if err != nil {
 		return out, err
 	}
-	if confirmed < original.Sequence && confirmed != 0 {
+	if seq := evidence.message.Sequence; seq != 0 && seq < original.Sequence {
 		return out, domain.PreconditionFailed
 	}
 	at := now()
-	out = domain.ProjectExperience{ID: newID(), ProjectID: scope.ProjectID, ExperienceInput: in, ConfirmedAt: at, SelectedAt: at}
+	confirmedAt := at
+	if actor != domain.LocalUser {
+		confirmedAt = evidence.confirmedAt(in)
+		if confirmedAt.IsZero() {
+			return out, domain.Problem{Code: domain.PreconditionFailed, Message: "请引用明确确认此结论的消息或已接纳提交的原摘要"}
+		}
+	}
+	out = domain.ProjectExperience{ID: newID(), ProjectID: scope.ProjectID, ExperienceInput: in, ConfirmedAt: confirmedAt, SelectedAt: at}
 	emit(events, domain.EventExperience, scope, out.ID)
 	return out, tx.SaveExperience(out)
 }
@@ -69,7 +77,7 @@ func recordMemberExperience(tx domain.Transaction, events *[]domain.Event, a acc
 			}
 		}
 	}
-	return saveExperience(tx, events, scope, domain.ExperienceInput{
+	return saveExperience(tx, events, scope, a.member.ID, domain.ExperienceInput{
 		ChannelID: scope.ChannelID, ThreadID: scope.ThreadID, Problem: in.Problem, Decision: in.Decision,
 		Component: in.Component, ApplicableVersion: in.ApplicableVersion, Conditions: in.Conditions,
 		OriginalMessageID: in.OriginalMessageID, ConfirmationMessageID: in.ConfirmationMessageID,
@@ -90,7 +98,7 @@ func (s *Service) RetireExperience(ctx context.Context, project, id domain.ID, i
 		if in.RetirementMessageID == "" {
 			return out, domain.Invalid
 		}
-		seq, err := experienceEvidence(tx, scope, in.RetirementMessageID, in.ReviewID, in.SubmissionID, in.TaskID, in.Artifact)
+		evidence, err := readExperienceEvidence(tx, scope, in.RetirementMessageID, in.ReviewID, in.SubmissionID, in.TaskID, in.Artifact)
 		if err != nil {
 			return out, err
 		}
@@ -99,7 +107,7 @@ func (s *Service) RetireExperience(ctx context.Context, project, id domain.ID, i
 			if err != nil {
 				return out, err
 			}
-			if seq <= confirmation.Sequence {
+			if evidence.message.Sequence <= confirmation.Sequence {
 				return out, domain.PreconditionFailed
 			}
 		}
@@ -156,84 +164,130 @@ func sharedExperience(r domain.Reader, w domain.Wakeup) (domain.ProjectExperienc
 	return item, nil
 }
 
-func requireHumanExperienceMessage(r domain.Reader, scope domain.Scope, m domain.Message) error {
+type experienceEvidence struct {
+	message    domain.Message
+	answer     *domain.Decision
+	submission domain.Submission
+	review     domain.Review
+}
+
+func (e experienceEvidence) confirmedAt(in domain.ExperienceInput) time.Time {
+	decision := experienceConclusion(in.Decision)
+	if decision == "" {
+		return time.Time{}
+	}
+	if e.message.ID == "" {
+		if experienceConclusion(e.submission.Summary) == decision {
+			return e.review.CreatedAt
+		}
+		return time.Time{}
+	}
+	if reply := e.message.ReplyToMessageID; reply != "" && reply != in.OriginalMessageID {
+		return time.Time{}
+	}
+	if answer := e.answer; answer != nil && (answer.Kind != domain.GeneralDecision || answer.Question.Action != "" ||
+		answer.AnswerOptionIndex != nil || (answer.TaskID != "" && answer.TaskID != in.TaskID)) {
+		return time.Time{}
+	}
+	if confirmsExperienceConclusion(e.message.Content, decision) {
+		return e.message.CreatedAt
+	}
+	return time.Time{}
+}
+
+func experienceConclusion(text string) string {
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(text), "。"), "."))
+}
+
+func confirmsExperienceConclusion(text, decision string) bool {
+	text = strings.TrimSpace(text)
+	if strings.ContainsAny(text, "?？") {
+		return false
+	}
+	for _, marker := range []string{"我确认", "确认", "我决定", "决定", "我同意", "同意"} {
+		if body, ok := strings.CutPrefix(text, marker); ok {
+			body = experienceConclusion(strings.TrimLeft(strings.TrimSpace(body), "：:"))
+			return body == decision && !strings.HasPrefix(body, "是否")
+		}
+	}
+	return false
+}
+
+func humanExperienceAnswer(r domain.Reader, scope domain.Scope, m domain.Message) (*domain.Decision, error) {
 	if m.SenderID != domain.LocalUser {
-		return domain.Forbidden
+		return nil, domain.Forbidden
 	}
 	if m.SourceKind == domain.SourceUser {
-		return nil
+		return nil, nil
 	}
 	if m.SourceKind != domain.SourcePolicy || m.ReplyToMessageID == "" {
-		return domain.Forbidden
+		return nil, domain.Forbidden
 	}
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := r.DecisionReceipts(scope, q)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if slices.ContainsFunc(page.Items, func(d domain.Decision) bool {
-			return d.AnswerMessageID == m.ID && d.SourceMessageID == m.ReplyToMessageID && d.AnswerText == m.Content
-		}) {
-			return nil
+		for _, d := range page.Items {
+			if d.AnswerMessageID == m.ID && d.SourceMessageID == m.ReplyToMessageID && d.AnswerText == m.Content {
+				return &d, nil
+			}
 		}
 		if page.NextCursor == "" {
-			return domain.Forbidden
+			return nil, domain.Forbidden
 		}
 		q.Before = page.NextCursor
 	}
 }
 
-func experienceEvidence(r domain.Reader, scope domain.Scope, message, review, submission, task domain.ID, artifact *domain.ArtifactRef) (int64, error) {
-	var sequence int64
+func readExperienceEvidence(r domain.Reader, scope domain.Scope, message, review, submission, task domain.ID, artifact *domain.ArtifactRef) (experienceEvidence, error) {
+	var evidence experienceEvidence
 	if message != "" {
 		m, err := r.Message(scope, message)
 		if err != nil {
-			return 0, err
+			return evidence, err
 		}
-		if err := requireHumanExperienceMessage(r, scope, m); err != nil {
-			return 0, err
+		answer, err := humanExperienceAnswer(r, scope, m)
+		if err != nil {
+			return evidence, err
 		}
-		sequence = m.Sequence
+		evidence.message, evidence.answer = m, answer
 	}
 	if review != "" || submission != "" {
 		if review == "" || submission == "" || task == "" {
-			return 0, domain.Invalid
+			return evidence, domain.Invalid
 		}
 		sub, err := r.Submission(scope, submission)
 		if err != nil {
-			return 0, err
+			return evidence, err
 		}
 		if sub.TaskID != task {
-			return 0, domain.PreconditionFailed
+			return evidence, domain.PreconditionFailed
 		}
-		q := domain.PageQuery{Limit: 100}
-		for {
+		for q := (domain.PageQuery{Limit: 100}); ; {
 			page, err := r.Reviews(scope, task, q)
 			if err != nil {
-				return 0, err
+				return evidence, err
 			}
-			found := false
-			for _, item := range page.Items {
-				if item.ID == review && item.SubmissionID == submission && item.Outcome == domain.ReviewAccepted && item.ReviewedBy == domain.LocalUser {
-					found = true
-					break
-				}
-			}
-			if found {
+			i := slices.IndexFunc(page.Items, func(item domain.Review) bool {
+				return item.ID == review && item.SubmissionID == submission && item.Outcome == domain.ReviewAccepted && item.ReviewedBy == domain.LocalUser
+			})
+			if i >= 0 {
+				evidence.submission, evidence.review = sub, page.Items[i]
 				break
 			}
 			if page.NextCursor == "" {
-				return 0, domain.PreconditionFailed
+				return evidence, domain.PreconditionFailed
 			}
 			q.Before = page.NextCursor
 		}
-	} else if sequence == 0 {
-		return 0, domain.Invalid
+	} else if evidence.message.ID == "" {
+		return evidence, domain.Invalid
 	}
 	if artifact != nil {
 		if _, err := r.ArtifactVersion(scope, *artifact); err != nil {
-			return 0, err
+			return evidence, err
 		}
 	}
-	return sequence, nil
+	return evidence, nil
 }
