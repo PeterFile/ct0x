@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, Policy, ProviderStatus, RunState, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
   artifactRef, ArtifactFields, channelPath, Data, Facts, Field, Form, id, memberOptions, query, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
@@ -36,6 +36,38 @@ function versionNames(artifacts?: ArtifactRef[]) {
 function reportedArtifacts(data: FormData) {
   const ref = artifactRef(data);
   return ref ? [ref] : undefined;
+}
+
+function memberAllowsTool(member: Member, tool: MemberToolName) {
+  return !member.tools?.length || member.tools.includes(tool);
+}
+
+function DelegationForm({ members, path, write }: { members: Member[]; path: string; write: Write }) {
+  const [memberID, setMemberID] = useState("");
+  const [artifactID, setArtifactID] = useState("");
+  const [versionID, setVersionID] = useState("");
+  const artifact_id = artifactID.trim();
+  const version_id = versionID.trim();
+  const ref = artifact_id && version_id ? { artifact_id, version_id } : undefined;
+  const incompletePin = !ref && Boolean(artifact_id || version_id);
+  const candidates = ref ? members.filter(member => memberAllowsTool(member, "read_artifact")) : members;
+  const selected = candidates.some(member => member.id === memberID) ? memberID : "";
+  return <Form onSubmit={data => {
+    if (!selected || incompletePin) return;
+    const body: DelegationInput = { delegate_member_id: selected, question: value(data, "question"), artifacts: ref ? [ref] : undefined };
+    return write.send(path + "/delegations", "POST", body, "委派已登记。");
+  }}>
+    <Select label="协作成员" name="member" options={memberOptions(candidates)} placeholder="选择本任务的协作成员"
+      selected={selected} onChange={setMemberID} required />
+    <Field label="委派问题" name="question" multiline required />
+    <details><summary>附上委派成果版本</summary>
+      <label>成果 ID<input name="artifact_id" value={artifactID} onChange={event => setArtifactID(event.currentTarget.value)} /></label>
+      <label>成果版本 ID<input name="version_id" value={versionID} onChange={event => setVersionID(event.currentTarget.value)} /></label>
+      {incompletePin && <p role="status">请同时填写成果 ID 和成果版本 ID。</p>}
+    </details>
+    {ref && !candidates.length && <p role="status">当前没有可读取成果并回交工作的协作成员。</p>}
+    <Submit label="委派工作" busy={write.busy || incompletePin || Boolean(ref && !selected)} />
+  </Form>;
 }
 
 export function TaskCollaboration({ context, write, path, task }: {
@@ -74,10 +106,10 @@ export function TaskCollaboration({ context, write, path, task }: {
   for (const provider of providers.data ?? []) {
     if (provider.verifier_tools) providersWithMCP.add(provider.id);
   }
-  const delegateOptions = canDelegate ? memberOptions(context.members.filter(member => member.id !== owner &&
+  const delegateMembers = canDelegate ? context.members.filter(member => member.status === "active" && member.id !== owner &&
     member.provider_id && providersWithMCP.has(member.provider_id) &&
     (!member.task_id || member.task_id === task.id) && (!member.thread_id || member.thread_id === executionThread) &&
-    (!member.tools?.length || member.tools.includes("handback_work")))) : [];
+    memberAllowsTool(member, "handback_work")) : [];
   const checks = verifications.data?.items.filter(item => item.request_id) ?? [];
   const memberName = (id?: string) => id === "user" ? "本地用户" : context.members.find(member => member.id === id)?.name ?? id;
 
@@ -106,15 +138,7 @@ export function TaskCollaboration({ context, write, path, task }: {
           {delegations.controls}
         </Data>
         {canDelegate && providers.error && <p role="alert">{providers.error}</p>}
-        {delegateOptions.length > 0 && <Form onSubmit={data => {
-          const body: DelegationInput = { delegate_member_id: value(data, "member"), question: value(data, "question"), artifacts: reportedArtifacts(data) };
-          return write.send(path + "/delegations", "POST", body, "委派已登记。");
-        }}>
-          <Select label="协作成员" name="member" options={delegateOptions} placeholder="选择本任务的协作成员" required />
-          <Field label="委派问题" name="question" multiline required />
-          <details><summary>附上委派成果版本</summary><ArtifactFields /></details>
-          <Submit label="委派工作" busy={write.busy} />
-        </Form>}
+        {delegateMembers.length > 0 && <DelegationForm members={delegateMembers} path={path} write={write} />}
       </section>
       <section aria-label="报告与回交">
         <h4>报告与回交</h4>

@@ -86,9 +86,9 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
 });
 
 it("仅向能读取所附固定版本并回交的成员提供带成果委派", async () => {
-  const handbackOnly = { ...members[1], tools: ["handback_work"] };
-  const explicit = { ...member("reader", "指定读取和回交的成员"), tools: ["handback_work", "read_artifact"] };
-  const readOnly = { ...member("read-only", "只可读取的成员"), tools: ["read_artifact"] };
+  const handbackOnly = { ...members[1], tools: ["handback_work"] } satisfies Member;
+  const explicit = { ...member("reader", "指定读取和回交的成员"), tools: ["handback_work", "read_artifact"] } satisfies Member;
+  const readOnly = { ...member("read-only", "只可读取的成员"), tools: ["read_artifact"] } satisfies Member;
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method === "POST") return { id: "receipt" };
     if (endpoint === tasks) return { items: [task] };
@@ -124,7 +124,7 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
   const artifactID = delegation.getByLabelText("成果 ID");
   const versionID = delegation.getByLabelText("成果版本 ID");
   fireEvent.change(artifactID, { target: { value: artifact.artifact_id } });
-  expect(submit).toBeDisabled();
+  expect.soft(submit).toBeDisabled();
   fireEvent.change(versionID, { target: { value: artifact.version_id } });
   expect(targetOptions.queryByRole("option", { name: handbackOnly.name })).not.toBeInTheDocument();
   expect(targetOptions.getByRole("option", { name: explicit.name })).toBeInTheDocument();
