@@ -154,3 +154,66 @@ func TestConstraintChangeWithdrawsTransitiveDependencySubmissions(t *testing.T) 
 	}
 	sliceRequest(t, h, "POST", unchanged.path+"/attempts", domain.AttemptInput{}, "start unchanged branch", 201, nil)
 }
+
+func TestReopenedTransitiveDependencyRejectsWithdrawnAncestor(t *testing.T) {
+	f := newFixture(t)
+	h := sliceRoutes(t, f)
+	other := sliceChannel(t, f, false)
+	dest := channelAPI(f.scope)
+	source := channelAPI(other.scope)
+
+	a := sliceTask(t, h, f, "旧库 A", nil)
+	aVersion := slicePublish(t, h, f, a, "旧库 A 成果", domain.ArtifactVersion{})
+	aPin := slicePin(sliceSubmit(t, h, f, a, aVersion), aVersion)
+	b := sliceTask(t, h, other, "旧库 B", sliceDependency(f.scope, a, &aPin))
+	bVersion := slicePublish(t, h, other, b, "旧库 B 成果", domain.ArtifactVersion{})
+	bPin := slicePin(sliceSubmit(t, h, other, b, bVersion), bVersion)
+	c := sliceTask(t, h, f, "旧库 C", sliceDependency(other.scope, b, &bPin))
+	cVersion := slicePublish(t, h, f, c, "旧库 C 成果", domain.ArtifactVersion{})
+	cSub := sliceSubmit(t, h, f, c, cVersion)
+	cPin := slicePin(cSub, cVersion)
+	d := sliceTask(t, h, other, "旧库 D", sliceDependency(f.scope, c, &cPin))
+	worker := other.member(t, "旧库 D 执行者", domain.Permanent)
+	sliceAssign(t, other, d, worker, false)
+	sliceRequest(t, h, "POST", source+"/artifact-read-grants", sliceGrant(f.scope, d, worker, cVersion), "grant original C", 201, nil)
+	inReview := sliceTask(t, h, other, "旧库待验收", sliceDependency(f.scope, c, &cPin))
+	oldSubmission := sliceSubmit(t, h, other, inReview)
+
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		root, err := tx.Task(f.scope, a.ID)
+		if err != nil {
+			return err
+		}
+		root.Revision++
+		root.Status, root.ActiveAttemptID, root.CurrentSubmissionID = domain.TaskOpen, "", ""
+		if err := tx.SaveTask(root.Task); err != nil {
+			return err
+		}
+		direct, err := tx.Task(other.scope, b.ID)
+		if err != nil {
+			return err
+		}
+		direct.Status, direct.CurrentSubmissionID = domain.TaskOpen, ""
+		return tx.SaveTask(direct.Task)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reopenFixture(t, &f)
+	h = sliceRoutes(t, f)
+
+	t.Run("start with a withdrawn ancestor", func(t *testing.T) {
+		sliceRequest(t, h, "POST", source+"/tasks/"+string(d.ID)+"/attempts", domain.AttemptInput{}, "start with old chain", 409, nil)
+	})
+	t.Run("review with a withdrawn ancestor", func(t *testing.T) {
+		path := source + "/tasks/" + string(inReview.ID) + "/reviews"
+		accept := domain.ReviewInput{SubmissionID: oldSubmission.ID, Outcome: domain.ReviewAccepted}
+		sliceRequest(t, h, "POST", path, accept, "accept with old chain", 412, nil)
+		reject := domain.ReviewInput{SubmissionID: oldSubmission.ID, Outcome: domain.ReviewRejected, Reason: "重新核对依赖"}
+		sliceRequest(t, h, "POST", path, reject, "reject with old chain", 201, nil)
+	})
+	var original domain.TaskDetails
+	sliceRequest(t, h, "GET", dest+"/tasks/"+string(c.ID), nil, "", 200, &original)
+	if original.Status != domain.TaskSubmitted || original.CurrentSubmissionID != cSub.ID || len(original.Impacts) != 0 {
+		t.Fatalf("readiness checks changed the historical pending submission: %+v", original)
+	}
+}
