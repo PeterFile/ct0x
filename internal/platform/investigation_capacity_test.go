@@ -688,3 +688,103 @@ func reopenFixture(t *testing.T, f *fixture) {
 	})
 	f.db, f.s = db, s
 }
+
+func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
+	f := newFixture(t)
+	reporter := f.member(t, "线索报告员", domain.Permanent)
+	discussant := f.member(t, "占位执行员", domain.Permanent)
+	worker, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{
+		Name: "只读调查员", Role: "调查", ProviderID: "test", Lifecycle: domain.Permanent,
+		Tools: []domain.ToolName{domain.ToolSubmitResult},
+	}, key("inv-worker-no-history"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const keyword = "出口异常"
+	const tailEvidence = "TAIL_REPRO_CONDITION_8472"
+	longReport := keyword + "：" + strings.Repeat("样本背景说明", 50) + "关键复现条件=" + tailEvidence
+
+	origin := f.message(t, domain.MessageInput{Content: "初始化调查话题", Routing: domain.RoutePublic}, key("inv-origin"))
+	scope := origin.Message.Scope
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{
+		Tier: domain.ReadOnlyCollab, Enabled: true, AllowAutoText: true, AllowPreparation: true,
+		MaxAdmissions: 1, Investigation: &domain.InvestigationRule{Keywords: []string{keyword}, MemberID: worker.ID},
+	}, key("inv-policy")); err != nil {
+		t.Fatal(err)
+	}
+	blockerMsg := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请帮我整理当前进度报告。", RecipientMemberIDs: []domain.ID{discussant.ID}}, key("inv-blocker"))
+	if blockerMsg.Task == nil {
+		t.Fatal("expected blocking task to saturate admission capacity")
+	}
+	blockerID := blockerMsg.Task.ID
+
+	prompts := make(chan domain.RunRequest, 8)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "inv-" + string(req.SessionID)}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		if id.MemberID == reporter.ID {
+			if _, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{
+				Name:          domain.ToolSendMessage,
+				PayloadSHA256: key("long-clue").PayloadSHA256,
+				Input:         domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "long-clue"}, Content: longReport},
+			}); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+		}
+		if id.MemberID == worker.ID {
+			prompts <- req
+		}
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: "inv-" + string(req.SessionID), AcceptedAt: &at, FinishedAt: &at}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitProviderRun(t, f, discussant.ID, domain.RunSucceeded)
+
+	f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请报告发现的现象。", Routing: domain.RouteDirect,
+		RecipientMemberIDs: []domain.ID{reporter.ID}}, key("ask-reporter"))
+	waitProviderRun(t, f, reporter.ID, domain.RunSucceeded)
+	waitFor(t, func() bool {
+		var queued int
+		_ = f.db.View(f.ctx, func(r domain.Reader) error {
+			items, err := r.DispatchQueue(10, 0)
+			if err == nil {
+				for _, item := range items {
+					if item.Investigation != nil {
+						queued++
+					}
+				}
+			}
+			return err
+		})
+		return queued == 1
+	})
+
+	for i := range 55 {
+		f.message(t, domain.MessageInput{
+			ThreadID: scope.ThreadID,
+			Content:  fmt.Sprintf("后续无关进展消息 %02d", i+1),
+			Routing:  domain.RoutePublic,
+		}, key(fmt.Sprintf("noise-%02d", i+1)))
+	}
+
+	if _, err := f.s.CancelTask(f.ctx, scope, blockerID, "释放调查容量", key("release-inv-cap")); err != nil {
+		t.Fatal(err)
+	}
+
+	var workerReq domain.RunRequest
+	select {
+	case workerReq = <-prompts:
+	case <-time.After(6 * time.Second):
+		t.Fatal("queued read-only investigation did not start after capacity released")
+	}
+	if !strings.Contains(workerReq.Prompt, tailEvidence) {
+		t.Fatalf("queued investigation prompt omitted tail report evidence beyond 240 chars and 50-message history window: %s", workerReq.Prompt)
+	}
+}
