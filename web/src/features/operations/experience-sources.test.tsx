@@ -145,6 +145,43 @@ it("选择停用决定、已接纳提交和钉选成果版本，并跳转到三�
     [{ project_id: "project", channel_id: "channel", message_id }]));
 });
 
+it("停用经验关联纯文字已接纳提交时允许不附带成果版本提交", async () => {
+  const options = { task_id: "task", review_id: "review", submission_id: "submission" };
+  const retired = { ...item, retired_at: time, retirement: { retirement_message_id: retirementAnswer.id, replacement_version: "v2", ...options } };
+  const task = channel + "/tasks/task";
+  let saved = item;
+  const request = libraryRequest({
+    ["GET " + list]: () => ({ ...empty, items: [saved] }),
+    ["GET " + channel + "/history?thread_id=source"]: { ...empty, items: [source, retirement, retirementAnswer] },
+    ["GET " + receipts]: { ...empty, items: [decisionReceipt(retirementAnswer)] },
+    ["GET " + channel + "/tasks?thread_id=source"]: { ...empty, items: [{ id: "task", title: "纯文字修复" }] },
+    ["GET " + task + "/submissions?thread_id=source"]: { ...empty, items: [{ id: "submission", summary: "纯文字结论提交", artifacts: [], created_at: time }] },
+    ["GET " + task + "/reviews?thread_id=source"]: { ...empty, items: [{ id: "review", submission_id: "submission", outcome: "accepted", reviewed_by: "user", created_at: time }] },
+    ["POST " + path + "/experience/retire"]: () => (saved = retired),
+  });
+  render(<OperationsPanel section="experiences" scope={scope} members={[]} revision={0} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /导出问题/ }));
+  fireEvent.click(screen.getByText("停用经验", { selector: "summary" }));
+  const decision = screen.getByLabelText("停用决定消息");
+  await within(decision).findByRole("option", { name: /同意停用旧版导出器/ });
+  fireEvent.change(decision, { target: { value: retirementAnswer.id } });
+  fireEvent.change(screen.getByLabelText("替代版本"), { target: { value: "v2" } });
+  fireEvent.click(screen.getByText("关联任务与成果证据", { selector: "summary" }));
+  await screen.findByRole("option", { name: "纯文字修复" });
+  fireEvent.change(screen.getByLabelText("来源任务"), { target: { value: "task" } });
+  await screen.findByRole("option", { name: /纯文字结论提交/ });
+  fireEvent.change(screen.getByLabelText("已接纳提交"), { target: { value: "review" } });
+  const submit = screen.getByRole("button", { name: "确认停用经验" });
+  const form = submit.closest("form");
+  expect(form).not.toBeNull();
+  expect(form?.checkValidity()).toBe(true);
+  fireEvent.click(submit);
+  await screen.findByText("经验已停用，来源与原结论仍可查看。");
+  expect(request).toHaveBeenCalledWith(path + "/experience/retire", { method: "POST", body: {
+    retirement_message_id: retirementAnswer.id, replacement_version: "v2", ...options, artifact: undefined,
+  } });
+});
+
 it("将选中的经验明确发送给同一频道另一话题的接收成员", async () => {
   const share = path + "/experience/share";
   const request = libraryRequest({
