@@ -26,6 +26,7 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 		{"unknown_default", unavailableVendor, false, domain.AccountUnknown, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"logged_out_default", unavailableVendor, true, domain.AccountLoggedOut, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"ready_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureOtherVendor, Model: "another-model"}},
+		{"ready_default_bare_slash", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, tc.defaultVendor, piFixtureModel)
@@ -85,6 +86,9 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			defaultMember := member("默认成员", "")
 			defaultModelMember := member("默认裸型号成员", piFixtureModel)
 			model := tc.verifierModel.Provider + "/" + tc.verifierModel.Model
+			if tc.name == "ready_default_bare_slash" {
+				model = tc.verifierModel.Model
+			}
 			verifier := member("独立验证者", model)
 			twin := member("同型号的备选验证者", model)
 			missing := member("没有凭据的验证者", "offline-missing/another-model")
