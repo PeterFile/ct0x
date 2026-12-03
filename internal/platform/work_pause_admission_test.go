@@ -45,6 +45,8 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 		{"same-sentence conditional write", "请帮我整理方案，如果我确认方案，请修改文件 README.md。", domain.RouteDefault, effects{decisions: 1}},
 		{"contrast conditional write", "请帮我整理方案，但如果我确认方案，请修改文件 README.md。", domain.RouteDefault, effects{decisions: 1}},
 		{"deferred write after confirmation", "请帮我整理方案。等我确认方案后，请修改文件 README.md。", domain.RouteDefault, effects{decisions: 1}},
+		{"no save file denial", "请修改代码，但不要保存文件。", domain.RouteDefault, effects{decisions: 1}},
+		{"no write-back file denial", "请修改代码，但不要写回文件。", domain.RouteDefault, effects{decisions: 1}},
 		{"affirmative confirmation write", "我确认方案。请修改文件 README.md。", domain.RouteDefault, write},
 		{"structured mention", hold, domain.RouteDirect, effects{deliveries: 1, wakeups: 1}},
 		{"affirmative write", "请修改文件 settings.txt，把内容改为默认配置。", domain.RouteDefault, write},

@@ -215,6 +215,11 @@ func TestWorkspaceWriteRequested(t *testing.T) {
 		{"请帮我整理方案。等我确认方案后，请修改文件 README.md。", false},
 		{"请帮我整理方案。确认方案后，请修改文件 README.md。", false},
 		{"请修改文件 README.md。除非我确认，不要修改文件。", false},
+		{"请修改代码，但不要保存文件。", false},
+		{"请修改代码，但不要写回文件。", false},
+		{"请修改代码，不要回写文件。", false},
+		{"请修改代码，不要把改动保存到文件。", false},
+		{"请修改代码，不要存盘。", false},
 		{"我确认方案，请修改文件 README.md。", true},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
