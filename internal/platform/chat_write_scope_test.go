@@ -23,6 +23,8 @@ func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
 		{"different limit", "请修改代码；然而本轮不得更改任何工作区文件。", domain.TextWork},
 		{"limit first", "这次只提交方案。请修改代码。", domain.TextWork},
 		{"limit first with contrast", "请整理交付内容，不过这次只提交方案，请修改代码。", domain.TextWork},
+		{"inline limit first", "请修改代码。这次只提交方案但请修改代码。", domain.TextWork},
+		{"connector in filename", "请修改代码，请帮我不要修改 config/不过.yaml。", domain.TextWork},
 		{"read scope retained", "请只读调查工作区，请修改代码，但这次只提交方案。", domain.ReadOnlyInvestigation},
 		{"plain write", "请修改代码。", domain.WorkspaceWrite},
 		{"affirmative contrast", "请修改代码，但先核对默认值。", domain.WorkspaceWrite},
