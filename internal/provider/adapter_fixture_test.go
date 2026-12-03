@@ -44,7 +44,7 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 	t.Helper()
 	d := AdapterDescriptor{ID: id, Path: path, Transport: AdapterTransport(transport), Env: env,
 		Args: []string{"-test.run=^TestGenericAdapterFixtureProcess$"}, Timeout: 8 * time.Second}
-	if mode == "mcp" || mode == "mcp-verifier" || mode == "mcp-unsupported" {
+	if mode == "mcp" || mode == "mcp-verifier" || mode == "mcp-unsupported" || mode == "case-mcp-http" {
 		d.Capabilities.MCP = true
 	}
 	if mode == "timeout" {
@@ -129,7 +129,12 @@ func acpFixture(mode string) int {
 			ID      json.RawMessage `json:"id"`
 			Params  json.RawMessage `json:"params"`
 		}
-		fixtureCheck(in.Decode(&msg) == nil && msg.JSONRPC == version && msg.Method == method && (msg.ID != nil) == hasID)
+		err := in.Decode(&msg)
+		if err == io.EOF && ((method == "session/new" && (mode == "case-protocol-version" || mode == "case-mcp-http")) ||
+			(method == "session/prompt" && mode == "case-session-id")) {
+			return nil
+		}
+		fixtureCheck(err == nil && msg.JSONRPC == version && msg.Method == method && (msg.ID != nil) == hasID)
 		fixtureCheck(json.Unmarshal(msg.Params, params) == nil)
 		return msg.ID
 	}
@@ -137,8 +142,19 @@ func acpFixture(mode string) int {
 		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "id": id, "result": result}) == nil)
 	}
 	update := func(session, kind, text string) {
+		sessionField, kindField, textField := "sessionId", "sessionUpdate", "text"
+		if session == fixtureSession && kind == "agent_message_chunk" {
+			switch mode {
+			case "case-update-session":
+				sessionField = "SESSIONID"
+			case "case-update-kind":
+				kindField = "SESSIONUPDATE"
+			case "case-update-text":
+				textField = "TEXT"
+			}
+		}
 		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "method": "session/update", "params": map[string]any{
-			"sessionId": session, "update": map[string]any{"sessionUpdate": kind, "content": map[string]string{"type": "text", "text": text}},
+			sessionField: session, "update": map[string]any{kindField: kind, "content": map[string]string{"type": "text", textField: text}},
 		}}) == nil)
 	}
 	permission := func(wantOutcome, wantOption string) {
@@ -167,8 +183,15 @@ func acpFixture(mode string) int {
 	if mode == "version" {
 		agentVersion = 2
 	}
-	reply(id, map[string]any{"protocolVersion": agentVersion, "agentCapabilities": map[string]any{
-		"mcpCapabilities": map[string]bool{"http": mode != "mcp-unsupported"},
+	protocolField, httpField := "protocolVersion", "http"
+	if mode == "case-protocol-version" {
+		protocolField = "PROTOCOLVERSION"
+	}
+	if mode == "case-mcp-http" {
+		httpField = "HTTP"
+	}
+	reply(id, map[string]any{protocolField: agentVersion, "agentCapabilities": map[string]any{
+		"mcpCapabilities": map[string]bool{httpField: mode != "mcp-unsupported"},
 	}})
 	if mode == "version" || mode == "mcp-unsupported" {
 		fixtureCheck(in.Decode(new(any)) == io.EOF)
@@ -182,8 +205,11 @@ func acpFixture(mode string) int {
 		} `json:"mcpServers"`
 	}
 	id = receive("session/new", true, &setup)
+	if id == nil {
+		return 0
+	}
 	fixtureCheck(setup.CWD == os.Getenv("HOME") && setup.MCPServers != nil)
-	if mode == "mcp" || mode == "mcp-verifier" {
+	if mode == "mcp" || mode == "mcp-verifier" || mode == "case-mcp-http" {
 		name, endpoint := "aw_member", fixtureMCPURL
 		if mode == "mcp-verifier" {
 			name, endpoint = "aw_verifier", fixtureVerifierMCPURL
@@ -195,25 +221,38 @@ func acpFixture(mode string) int {
 	} else {
 		fixtureCheck(len(setup.MCPServers) == 0)
 	}
-	if mode == "auth-required" {
-		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "id": id, "error": map[string]any{"code": -32000, "message": "fixture ignored"}}) == nil)
+	if mode == "auth-required" || mode == "case-error-code" {
+		codeField := "code"
+		if mode == "case-error-code" {
+			codeField = "CODE"
+		}
+		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "id": id, "error": map[string]any{codeField: -32000, "message": "fixture ignored"}}) == nil)
 		fixtureCheck(in.Decode(new(any)) == io.EOF)
 		return 0
 	}
-	reply(id, map[string]string{"sessionId": fixtureSession})
+	sessionField := "sessionId"
+	if mode == "case-session-id" {
+		sessionField = "SESSIONID"
+	}
+	reply(id, map[string]string{sessionField: fixtureSession})
 	var prompt struct {
 		SessionID string                        `json:"sessionId"`
 		Prompt    []struct{ Type, Text string } `json:"prompt"`
 	}
 	id = receive("session/prompt", true, &prompt)
+	if id == nil {
+		return 0
+	}
 	fixtureCheck(prompt.SessionID == fixtureSession && len(prompt.Prompt) == 2)
 	fixtureCheck(prompt.Prompt[0].Type == "text" && prompt.Prompt[0].Text == "trusted system instructions")
 	fixtureCheck(prompt.Prompt[1].Type == "text" && prompt.Prompt[1].Text == "fixture input")
 	fixtureMark("input-received")
 	update("foreign-session", "agent_message_chunk", "foreign text")
 	update(fixtureSession, "agent_thought_chunk", "private thought")
-	update(fixtureSession, "agent_message_chunk", "hello ")
-	update(fixtureSession, "agent_message_chunk", "world")
+	if mode != "case-stop-reason-without-text" {
+		update(fixtureSession, "agent_message_chunk", "hello ")
+		update(fixtureSession, "agent_message_chunk", "world")
+	}
 	if mode == "crash" {
 		return 7
 	}
@@ -226,9 +265,12 @@ func acpFixture(mode string) int {
 	}
 	stop := "end_turn"
 	switch mode {
-	case "duplicate-stop-reason", "duplicate-result":
+	case "duplicate-stop-reason", "duplicate-stop-reason-alias", "duplicate-result":
 		result := `"result":{"stopReason":"refusal","stopReason":"end_turn"}`
-		if mode == "duplicate-result" {
+		switch mode {
+		case "duplicate-stop-reason-alias":
+			result = `"result":{"stopReason":"refusal","STOPREASO\u004e":"end_turn"}`
+		case "duplicate-result":
 			result = `"result":{"stopReason":"refusal"},"result":{"stopReason":"end_turn"}`
 		}
 		_, err := io.WriteString(os.Stdout, `{"jsonrpc":"2.0","id":`+string(id)+`,`+result+"}\n")
@@ -240,7 +282,9 @@ func acpFixture(mode string) int {
 		id = json.RawMessage(`999`)
 	case "invalid-stop", "max_tokens", "max_turn_requests", "refusal":
 		stop = mode
-	case "cancelled", "cancel-lost", "cancel-conflict":
+	case "unsolicited-cancelled":
+		stop = "cancelled"
+	case "cancelled", "cancel-lost", "cancel-conflict", "cancel-case-envelope", "cancel-case-stop-reason":
 		var cancellation struct {
 			SessionID string `json:"sessionId"`
 		}
@@ -255,8 +299,22 @@ func acpFixture(mode string) int {
 		update(fixtureSession, "agent_message_chunk", " after cancel")
 		stop = "cancelled"
 	}
-	reply(id, map[string]string{"stopReason": stop})
+	rpcField, stopField := "jsonrpc", "stopReason"
+	switch mode {
+	case "case-envelope", "cancel-case-envelope":
+		rpcField = "JSONRPC"
+	case "case-stop-reason", "case-stop-reason-without-text", "cancel-case-stop-reason":
+		stopField = "STOPREASON"
+	}
+	result := map[string]any{stopField: stop}
+	frame := map[string]any{rpcField: version, "id": id, "result": result}
+	if mode == "extensions" {
+		frame["fixtureExtension"] = []string{"protocol extension"}
+		result["_meta"] = map[string]string{"STOPREASON": "unrelated extension data"}
+	}
+	fixtureCheck(out.Encode(frame) == nil)
 	fixtureCheck(in.Decode(new(any)) == io.EOF)
+	fixtureMark("prompt-result-written")
 	if strings.HasPrefix(mode, "trailing-") || mode == "cancel-conflict" {
 		for range 24 {
 			update("foreign-session", "agent_message_chunk", "foreign tail")

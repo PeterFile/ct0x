@@ -23,6 +23,13 @@ func TestACPFrameEnvelope(t *testing.T) {
 		{"error", `{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"fixture"}}`, nil},
 		{"request", `{"jsonrpc":"2.0","id":"permission-1","method":"session/request_permission","params":{}}`, nil},
 		{"notification", `{"jsonrpc":"2.0","method":"session/update","params":{}}`, nil},
+		{"escaped-result", `{"jsonrpc":"2.0","id":3,"resul\u0074":{"stopReason":"end_turn"}}`, nil},
+		{"case-jsonrpc", `{"JSONRPC":"2.0","id":3,"result":{}}`, domain.Unavailable},
+		{"case-id", `{"jsonrpc":"2.0","ID":3,"result":{}}`, domain.Unavailable},
+		{"case-method", `{"jsonrpc":"2.0","METHOD":"session/update","params":{}}`, domain.Unavailable},
+		{"case-params", `{"jsonrpc":"2.0","method":"session/update","PARAMS":{}}`, domain.Unavailable},
+		{"case-result", `{"jsonrpc":"2.0","id":3,"RESULT":{}}`, domain.Unavailable},
+		{"case-error", `{"jsonrpc":"2.0","id":3,"ERROR":{"code":-32000,"message":"fixture"}}`, domain.Unavailable},
 		{"duplicate-result", `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"refusal"},"result":{"stopReason":"end_turn"}}`, domain.Unavailable},
 		{"duplicate-id-alias", `{"jsonrpc":"2.0","id":2,"I\u0044":3,"result":{"stopReason":"end_turn"}}`, domain.Unavailable},
 		{"duplicate-error", `{"jsonrpc":"2.0","id":3,"error":null,"error":{"code":-32000,"message":"fixture"}}`, domain.Unavailable},
@@ -56,11 +63,24 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"acp", "mcp-unsupported", domain.RunNotStarted, "", false, true},
 		{"acp", "version", domain.RunNotStarted, "", false, true},
 		{"acp", "auth-required", domain.RunNotStarted, "", false, true},
+		{"acp", "case-protocol-version", domain.RunUnknown, "", false, true},
+		{"acp", "case-mcp-http", domain.RunUnknown, "", false, true},
+		{"acp", "case-error-code", domain.RunUnknown, "", false, true},
+		{"acp", "case-session-id", domain.RunUnknown, "", false, true},
+		{"acp", "case-update-session", domain.RunUnknown, "", false, true},
+		{"acp", "case-update-kind", domain.RunUnknown, "", false, true},
+		{"acp", "case-update-text", domain.RunUnknown, "", false, true},
 		{"acp", "max_tokens", domain.RunTruncated, "hello world", true, false},
 		{"acp", "max_turn_requests", domain.RunTruncated, "hello world", true, false},
 		{"acp", "refusal", domain.RunFailed, "hello world", true, false},
+		{"acp", "case-envelope", domain.RunUnknown, "", true, true},
+		{"acp", "case-stop-reason", domain.RunUnknown, "", true, true},
+		{"acp", "case-stop-reason-without-text", domain.RunUnknown, "", false, true},
+		{"acp", "duplicate-stop-reason-alias", domain.RunUnknown, "", true, true},
 		{"acp", "duplicate-stop-reason", domain.RunUnknown, "", true, true},
 		{"acp", "duplicate-result", domain.RunUnknown, "", true, true},
+		{"acp", "extensions", domain.RunSucceeded, "hello world", true, false},
+		{"acp", "unsolicited-cancelled", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-update", domain.RunSucceeded, "hello world after stop", true, false},
 		{"acp", "trailing-conflict", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-error", domain.RunUnknown, "", true, true},
@@ -122,7 +142,8 @@ func TestGenericAdapterReceipts(t *testing.T) {
 				}
 				return nil
 			})
-			if tc.mode == "duplicate-stop-reason" || tc.mode == "duplicate-result" {
+			switch tc.mode {
+			case "duplicate-stop-reason", "duplicate-stop-reason-alias", "duplicate-result", "case-envelope", "case-stop-reason", "case-stop-reason-without-text", "extensions", "unsolicited-cancelled":
 				if _, err := os.Stat(filepath.Join(req.CWD, "prompt-result-written")); err != nil {
 					t.Fatal("fixture did not write its prompt result and receive EOF")
 				}
@@ -195,7 +216,7 @@ func TestGenericAdapterCancellationReceipts(t *testing.T) {
 	for _, transport := range []string{"acp", "non-interactive"} {
 		modes := []string{"cancelled", "cancel-lost"}
 		if transport == "acp" {
-			modes = append(modes, "cancel-conflict")
+			modes = append(modes, "cancel-conflict", "cancel-case-envelope", "cancel-case-stop-reason")
 		} else {
 			modes = append(modes, "cancel-uppercase-status")
 		}
@@ -249,12 +270,20 @@ func TestGenericAdapterCancellationReceipts(t *testing.T) {
 				}
 				select {
 				case got := <-done:
+					if transport == "acp" && got.receipt.AcceptedAt == nil {
+						t.Error("lost input acceptance from matching ACP text updates")
+					}
 					if transport == "non-interactive" && (got.receipt.AcceptedAt != nil) != (mode == "cancelled") {
 						t.Errorf("unexpected input acceptance for %s: %t", mode, got.receipt.AcceptedAt != nil)
 					}
 					if mode == "cancel-conflict" {
 						if _, err := os.Stat(filepath.Join(req.CWD, "trailing-frames-written")); err != nil {
 							t.Fatal("fixture did not write the conflicting stop after stdin closed")
+						}
+					}
+					if strings.HasPrefix(mode, "cancel-case-") {
+						if _, err := os.Stat(filepath.Join(req.CWD, "prompt-result-written")); err != nil {
+							t.Fatal("fixture did not write its cancel result and receive EOF")
 						}
 					}
 					if mode == "cancelled" {
