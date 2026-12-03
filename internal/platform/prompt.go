@@ -341,12 +341,12 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 			verificationContext
 		}
 		snapshot.TaskID, snapshot.TaskRevision = task.ID, task.Revision
+		member, err := r.Member(w.Scope, w.MemberID)
+		if err != nil {
+			return "", err
+		}
 		var instruction string
 		if verifying {
-			member, err := r.Member(w.Scope, w.MemberID)
-			if err != nil {
-				return "", err
-			}
 			work, err := verificationForWake(r, w, task, p, member)
 			if err != nil {
 				return "", err
@@ -359,7 +359,7 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 			snapshot.SubmissionID = work.submission.ID
 			snapshot.Summary, snapshot.Artifacts = work.submission.Summary, work.submission.Artifacts
 		} else {
-			d, err := delegatedWake(r, w, task, p)
+			d, err := s.delegationForLaunch(r, w, task, p, member)
 			if err != nil {
 				return "", err
 			}

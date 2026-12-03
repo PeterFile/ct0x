@@ -117,6 +117,13 @@ func requiresExplicitToolGrant(tool domain.ToolName) bool {
 	return tool == domain.ToolRecordExperience || tool == domain.ToolCreateSkillDraft
 }
 
+func memberAllowsTool(member domain.Member, tool domain.ToolName) bool {
+	if len(member.Tools) == 0 {
+		return !requiresExplicitToolGrant(tool)
+	}
+	return slices.Contains(member.Tools, tool)
+}
+
 func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName, write bool) (access, error) {
 	a, err := boundMemberAccess(r, id, tool)
 	if err != nil {
@@ -140,7 +147,7 @@ func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain
 	}
 	if a.member.Status != domain.MemberActive ||
 		(a.member.TaskID != "" && a.member.TaskID != a.wakeup.TaskID) ||
-		((len(a.member.Tools) > 0 || requiresExplicitToolGrant(tool)) && !slices.Contains(a.member.Tools, tool)) {
+		!memberAllowsTool(a.member, tool) {
 		return a, domain.Forbidden
 	}
 	return a, nil

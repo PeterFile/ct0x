@@ -91,6 +91,20 @@ func preparationAllowed(p domain.Policy) bool {
 	return p.Enabled && p.AllowPreparation && p.DiscussionBudget > 0
 }
 
+func (s *Service) delegationEligibility(member domain.Member, taskID domain.ID, artifacts []domain.ArtifactRef) error {
+	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != taskID) ||
+		!memberAllowsTool(member, domain.ToolHandbackWork) {
+		return domain.Forbidden
+	}
+	if len(artifacts) > 0 && !memberAllowsTool(member, domain.ToolReadArtifact) {
+		return domain.Problem{Code: domain.Forbidden, Message: "带成果版本的委派需要协作成员有读取成果权限"}
+	}
+	if !s.supportsMCPTools(s.providerStatus(member.ProviderID)) {
+		return domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器没有可用的报告回交工具通道"}
+	}
+	return nil
+}
+
 func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a access, author domain.ID, in domain.DelegationInput) (domain.WorkDelegation, error) {
 	var out domain.WorkDelegation
 	if a.attempt.ID == "" || a.task.Status != domain.TaskOpen || in.DelegateMemberID == a.member.ID {
@@ -106,12 +120,8 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if err != nil {
 		return out, err
 	}
-	if target.Status != domain.MemberActive || (target.TaskID != "" && target.TaskID != a.task.ID) ||
-		(len(target.Tools) > 0 && !slices.Contains(target.Tools, domain.ToolHandbackWork)) {
-		return out, domain.Forbidden
-	}
-	if !s.supportsMCPTools(s.providerStatus(target.ProviderID)) {
-		return out, domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器没有可用的报告回交工具通道"}
+	if err := s.delegationEligibility(target, a.task.ID, in.Artifacts); err != nil {
+		return out, err
 	}
 	if err := collaborationArtifacts(tx, a, in.Artifacts); err != nil {
 		return out, err
@@ -233,6 +243,14 @@ func delegatedWake(r domain.Reader, w domain.Wakeup, t domain.TaskDetails, p dom
 		return d, domain.PreconditionFailed
 	}
 	return d, nil
+}
+
+func (s *Service) delegationForLaunch(r domain.Reader, w domain.Wakeup, task domain.TaskDetails, p domain.Policy, member domain.Member) (domain.WorkDelegation, error) {
+	d, err := delegatedWake(r, w, task, p)
+	if err != nil {
+		return d, err
+	}
+	return d, s.delegationEligibility(member, task.ID, d.Artifacts)
 }
 
 func taskArtifact(task domain.TaskDetails, v domain.ArtifactVersion) bool {
