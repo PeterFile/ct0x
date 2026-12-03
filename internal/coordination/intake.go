@@ -87,7 +87,7 @@ const (
 
 var (
 	intentStatement    = regexp.MustCompile(`[^。！？!?；;]+[！？!?]?`)
-	courtesyQuestion   = regexp.MustCompile(`[，,][\t\p{Zs}]*(?:可以吗|好吗|行吗|可不可以|好不好|行不行)[？?]$`)
+	courtesyQuestion   = regexp.MustCompile(`[，,][\t\p{Zs}]*(?:(?:可以|好|行)吗|可不可以|好不好|行不行|(?:明白|清楚)了?吗)[？?]$`)
 	conditionalClause  = regexp.MustCompile(`(?i)^(?:如果|假如|若|要是|除非|(?:if|unless|when)\b)`)
 	restrictionToken   = regexp.MustCompile(`/` + writeFilePath + `|` + contrastConnector + writeExtension + `|(` + contrastConnector + `)`)
 	constraintEnvelope = regexp.MustCompile(`^(?:(补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|(约束|验收)[：:]) *`)
@@ -271,9 +271,7 @@ var (
 func WorkspaceReadProhibited(text string) bool {
 statements:
 	for _, statement := range investigationStatement.FindAllString(textOutsideQuotes(text, true), -1) {
-		if strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?") {
-			continue
-		}
+		statement, _ = beforeQuestion(strings.TrimSpace(statement))
 		for _, clause := range strings.FieldsFunc(statement, func(r rune) bool { return strings.ContainsRune("，,（）()", r) }) {
 			clause, _ = constraintBody(strings.TrimSpace(clause))
 			for _, body := range restrictionClauses(clause) {
