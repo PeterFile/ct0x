@@ -402,9 +402,10 @@ type ArtifactRead struct {
 }
 
 type RunActivity struct {
-	Messages      []Message      `json:"messages,omitempty"`
-	ArtifactReads []ArtifactRead `json:"artifact_reads,omitempty"`
-	NextCursor    string         `json:"activity_next_cursor,omitempty"`
+	Messages      []Message       `json:"messages,omitempty"`
+	ArtifactReads []ArtifactRead  `json:"artifact_reads,omitempty"`
+	Reads         []WorkspaceRead `json:"reads,omitempty"`
+	NextCursor    string          `json:"activity_next_cursor,omitempty"`
 }
 
 type RunReconciliation struct {
@@ -426,6 +427,5 @@ type AgentRun struct {
 	Skills              []SkillSnapshot      `json:"skills"`
 	Operations          []WorkspaceOperation `json:"operations"`
 	Trust               TrustLevel           `json:"trust"`
-	Reads               []WorkspaceRead      `json:"reads,omitempty"`
 	Reconciliation      *RunReconciliation   `json:"reconciliation,omitempty"`
 }

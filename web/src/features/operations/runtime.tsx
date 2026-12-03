@@ -265,7 +265,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     entries.push({ id: read.id, title: "读取成果", at: read.created_at, state: "已读取",
       evidence: <Facts rows={[["成果 ID", read.artifact_id], ["版本 ID", read.version_id], ["审计 ID", read.id]]} /> });
   }
-  for (const read of run.reads ?? []) {
+  for (const read of [...(activity?.reads ?? [])].reverse()) {
     entries.push({ id: read.id, title: "读取文件", at: read.created_at, state: "已读取",
       evidence: <Facts rows={[["路径", read.path], ["SHA-256", read.sha256], ["字节数", read.size], ["授权 ID", read.grant_id]]} /> });
   }

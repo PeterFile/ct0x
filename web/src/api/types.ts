@@ -784,6 +784,7 @@ interface ArtifactRead extends ArtifactRef {
 export interface RunActivity {
   messages?: Message[];
   artifact_reads?: ArtifactRead[];
+  reads?: WorkspaceRead[];
   activity_next_cursor?: string;
 }
 
@@ -804,7 +805,6 @@ export interface AgentRun extends Turn, RunActivity {
   skills: SkillSnapshot[];
   operations: WorkspaceOperation[];
   trust: ProviderTrust;
-  reads?: WorkspaceRead[];
   reconciliation?: RunReconciliation;
 }
 

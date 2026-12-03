@@ -125,16 +125,6 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 	if err != nil {
 		return run, err
 	}
-	run.Reads, err = readList(r, func(row scanner) (read domain.WorkspaceRead, err error) {
-		err = row.Scan(jsonInto(&read), &read.ID, when(&read.CreatedAt))
-		return
-	}, `SELECT payload_json,id,created_at FROM audit_events
-		WHERE entity_type='turn' AND entity_id=? AND event_type='workspace_read'
-		AND project_id=? AND channel_id=? AND actor_id=? ORDER BY seq DESC LIMIT 200`,
-		t.ID, t.ProjectID, t.ChannelID, t.MemberID)
-	if err != nil {
-		return run, err
-	}
 	run.RunActivity, err = r.runActivity(t, domain.PageQuery{Limit: maxLimit})
 	if err != nil {
 		return run, err
@@ -182,7 +172,7 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 		return
 	}, q, func(entry auditEntry) []string { return []string{strconv.FormatInt(entry.seq, 10)} },
 		`SELECT a.seq,a.event_type FROM audit_events a INDEXED BY idx_audit_events_entity WHERE `+runAuditScope+
-			` AND a.event_type IN ('run_message','artifact_read')`, "a.seq", args...)
+			` AND a.event_type IN ('run_message','artifact_read','workspace_read')`, "a.seq", args...)
 	out := domain.RunActivity{NextCursor: page.NextCursor}
 	if err != nil || len(page.Items) == 0 {
 		return out, err
@@ -204,6 +194,16 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 			return
 		}, `SELECT a.payload_json,a.id,a.created_at FROM audit_events a INDEXED BY idx_audit_events_entity
 			WHERE `+runAuditScope+` AND a.event_type='artifact_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
+		if err != nil {
+			return out, err
+		}
+	}
+	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "workspace_read" }) {
+		out.Reads, err = readList(r, func(row scanner) (read domain.WorkspaceRead, err error) {
+			err = row.Scan(jsonInto(&read), &read.ID, when(&read.CreatedAt))
+			return
+		}, `SELECT a.payload_json,a.id,a.created_at FROM audit_events a INDEXED BY idx_audit_events_entity
+			WHERE `+runAuditScope+` AND a.event_type='workspace_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
 	}
 	return out, err
 }
