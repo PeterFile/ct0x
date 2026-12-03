@@ -258,19 +258,28 @@ func (a *acpConnection) applyUpdate(frame acpFrame) error {
 	if frame.Method != "session/update" || frame.ID != nil || a.session == "" {
 		return nil
 	}
-	var sessionID, kind, contentType string
-	var chunk *string
+	var sessionID, kind string
+	var content json.RawMessage
 	fields := acpFields{
 		"sessionId": &sessionID,
 		"update": &acpFields{
 			"sessionUpdate": &kind,
-			"content":       &acpFields{"type": &contentType, "text": &chunk},
+			"content":       &content,
 		},
 	}
 	if fields.UnmarshalJSON(frame.Params) != nil || sessionID == "" || kind == "" {
 		return protocolError
 	}
-	if sessionID != a.session || kind != "agent_message_chunk" || contentType != "text" {
+	if sessionID != a.session || kind != "agent_message_chunk" || content == nil {
+		return nil
+	}
+	var contentType string
+	var chunk *string
+	contentFields := acpFields{"type": &contentType, "text": &chunk}
+	if contentFields.UnmarshalJSON(content) != nil {
+		return protocolError
+	}
+	if contentType != "text" {
 		return nil
 	}
 	if chunk == nil || a.text.Len()+len(*chunk) > maxWireFrame {
