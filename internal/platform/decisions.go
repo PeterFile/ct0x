@@ -227,8 +227,14 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if (option.Effect != "authorize" && option.Effect != "authorize_permanent") || d.Question.RequestedTask == nil {
 				return d, domain.Invalid
 			}
-			if _, err := authoritySourceCurrent(tx, d.Scope, d.SourceMessageID); err != nil {
+			source, err := authoritySourceCurrent(tx, d.Scope, d.SourceMessageID)
+			if err != nil {
 				return d, err
+			}
+			if requiresGrant {
+				if reason := originalDirectoryRestriction(source); reason != "" {
+					return d, directoryPrecondition(reason)
+				}
 			}
 			request := *d.Question.RequestedTask
 			if worker == "" {

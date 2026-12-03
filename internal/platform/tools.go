@@ -512,8 +512,12 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 			return d, err
 		}
 		if op != domain.TextWork {
+			directoryBlock, err := threadDirectoryRestriction(tx, d.Scope, op == domain.WorkspaceWrite)
+			if err != nil {
+				return d, err
+			}
 			d.Question.PolicyOperation = op
-			d.Question.Text, d.Question.Options, err = authorizationOptions(tx, d.Scope, op, []domain.Member{a.member}, op == domain.WorkspaceWrite)
+			d.Question.Text, d.Question.Options, err = authorizationOptions(tx, d.Scope, op, []domain.Member{a.member}, op == domain.WorkspaceWrite, directoryBlock)
 			if err != nil {
 				return d, err
 			}

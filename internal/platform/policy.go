@@ -41,42 +41,58 @@ func policyWriteAllowed(p domain.Policy, member domain.ID, grants []domain.ID) b
 	return p.Enabled && p.Tier == domain.AuthorizedWrite && p.AllowWorkspaceChanges
 }
 
-func checkThreadWorkspaceWrite(r domain.Reader, scope domain.Scope) error {
-	return checkWorkspaceWriteConstraints(r, scope, domain.Task{})
+func directoryConstraintReason(constraints []string, write bool, subject string) string {
+	for _, text := range constraints {
+		if coordination.WorkspaceReadProhibited(text) {
+			return subject + "不允许读取工作区"
+		}
+		if write && coordination.WorkspaceWriteProhibited(text) {
+			return subject + "不允许修改工作区"
+		}
+	}
+	return ""
 }
 
-func checkWorkspaceWriteConstraints(r domain.Reader, scope domain.Scope, task domain.Task) error {
+func originalDirectoryRestriction(sources ...domain.Message) string {
+	for _, source := range sources {
+		if source.SourceKind == domain.SourceUser && source.SenderID == domain.LocalUser && coordination.WorkspaceReadProhibited(source.Content) {
+			return "原始请求不允许读取工作区"
+		}
+	}
+	return ""
+}
+
+func directoryPrecondition(reason string) error {
+	if reason == "" {
+		return nil
+	}
+	return domain.Problem{Code: domain.PreconditionFailed, Message: reason}
+}
+
+func threadDirectoryRestriction(r domain.Reader, scope domain.Scope, write bool) (string, error) {
+	_, constraints, err := effectiveWork(r, scope, domain.Task{}, false)
+	if err != nil {
+		return "", err
+	}
+	return directoryConstraintReason(constraints, write, "当前话题约束"), nil
+}
+
+func checkDirectoryConstraints(r domain.Reader, scope domain.Scope, task domain.Task, threadWrite bool) error {
+	reason, err := threadDirectoryRestriction(r, scope, threadWrite)
+	if err != nil {
+		return err
+	}
+	if reason != "" || task.ID == "" {
+		return directoryPrecondition(reason)
+	}
 	_, constraints, err := effectiveWork(r, scope, task, false)
 	if err != nil {
 		return err
 	}
 	if task.Revision > 1 && len(constraints) == 0 {
-		return domain.Problem{Code: domain.PreconditionFailed, Message: "当前任务版本缺少执行话题内已确认的约束"}
+		return directoryPrecondition("当前任务版本缺少执行话题内已确认的约束")
 	}
-	if slices.ContainsFunc(constraints, coordination.WorkspaceWriteProhibited) {
-		message := "当前话题约束不允许修改工作区"
-		if task.ID != "" {
-			message = "当前任务约束不允许修改工作区"
-		}
-		return domain.Problem{Code: domain.PreconditionFailed, Message: message}
-	}
-	return nil
-}
-
-func checkWorkspaceReadConstraints(r domain.Reader, scope domain.Scope, task domain.Task) error {
-	for _, target := range []domain.Task{{}, task} {
-		_, constraints, err := effectiveWork(r, scope, target, false)
-		if err != nil {
-			return err
-		}
-		if target.Revision > 1 && len(constraints) == 0 {
-			return domain.Problem{Code: domain.PreconditionFailed, Message: "当前任务版本缺少执行话题内已确认的约束"}
-		}
-		if slices.ContainsFunc(constraints, coordination.WorkspaceReadProhibited) {
-			return domain.Problem{Code: domain.PreconditionFailed, Message: "当前约束不允许读取工作区"}
-		}
-	}
-	return nil
+	return directoryPrecondition(directoryConstraintReason(constraints, task.WorkspaceWrite, "当前任务约束"))
 }
 
 func matchesTopicGrant(rule *domain.TopicGrantAuthorization, member domain.ID, grants []domain.ID) bool {
@@ -145,8 +161,12 @@ func validateInvestigationRule(r domain.Reader, scope domain.Scope, p domain.Pol
 	return nil
 }
 
-func assessPolicy(r domain.Reader, scope domain.Scope, p domain.Policy, op domain.PolicyOperation, recipients []domain.ID, explicit bool) (domain.PolicyPreview, []domain.Member, error) {
+func assessPolicy(r domain.Reader, scope domain.Scope, p domain.Policy, op domain.PolicyOperation, recipients []domain.ID, explicit bool, directoryBlock string) (domain.PolicyPreview, []domain.Member, error) {
 	out := domain.PolicyPreview{PolicyRevision: p.Revision, GrantIDs: []domain.ID{}}
+	if directoryBlock != "" {
+		out.Reason = directoryBlock
+		return out, nil, nil
+	}
 	preferred := p.CoordinatorMemberID
 	if rule := topicGrantRule(p, op); rule != nil {
 		preferred = rule.MemberID
@@ -193,11 +213,6 @@ func policyGrants(r domain.Reader, scope domain.Scope, p domain.Policy, op domai
 	write := op == domain.WorkspaceWrite
 	allowed := readPreparationAllowed(p)
 	if write {
-		if err := checkThreadWorkspaceWrite(r, scope); errors.Is(err, domain.PreconditionFailed) {
-			return nil, err.Error(), nil
-		} else if err != nil {
-			return nil, "", err
-		}
 		allowed = policyWriteAllowed(p, member, nil)
 	}
 	if rule := topicGrantRule(p, op); rule != nil {
@@ -267,7 +282,14 @@ func (s *Service) PreviewPolicy(ctx context.Context, scope domain.Scope, in doma
 		if in.MemberID != "" {
 			recipients = []domain.ID{in.MemberID}
 		}
-		out, _, err := assessPolicy(r, scope, p, in.Operation, recipients, false)
+		var directoryBlock string
+		if in.Operation != domain.TextWork {
+			directoryBlock, err = threadDirectoryRestriction(r, scope, in.Operation == domain.WorkspaceWrite)
+			if err != nil {
+				return domain.PolicyPreview{}, err
+			}
+		}
+		out, _, err := assessPolicy(r, scope, p, in.Operation, recipients, false, directoryBlock)
 		return out, err
 	})
 }
@@ -281,26 +303,27 @@ func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails)
 	if err := mandateAuthority(r, scope, p, *m, task.WorkspaceWrite); err != nil {
 		return p, err
 	}
-	if task.WorkspaceWrite {
-		if err := checkWorkspaceWriteConstraints(r, scope, task.Task); err != nil {
+	var parent domain.Mandate
+	var parentWrite bool
+	if m.ParentMandateID != "" {
+		parent, parentWrite, err = r.SplitParentAuthority(scope, m.ParentMandateID)
+		if errors.Is(err, domain.NotFound) {
+			return p, domain.PreconditionFailed
+		}
+		if err != nil {
 			return p, err
 		}
-	} else if len(m.GrantIDs) > 0 {
-		if err := checkWorkspaceReadConstraints(r, scope, task.Task); err != nil {
+		if err := mandateAuthority(r, scope, p, parent, parentWrite); err != nil {
 			return p, err
 		}
 	}
-	if m.ParentMandateID == "" {
-		return p, nil
+	if len(m.GrantIDs) > 0 {
+		return p, checkDirectoryConstraints(r, scope, task.Task, task.WorkspaceWrite || parentWrite)
 	}
-	parent, workspaceWrite, err := r.SplitParentAuthority(scope, m.ParentMandateID)
-	if errors.Is(err, domain.NotFound) {
-		return p, domain.PreconditionFailed
+	if len(parent.GrantIDs) > 0 {
+		return p, checkDirectoryConstraints(r, scope, domain.Task{}, parentWrite)
 	}
-	if err != nil {
-		return p, err
-	}
-	return p, mandateAuthority(r, scope, p, parent, workspaceWrite)
+	return p, nil
 }
 
 func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m domain.Mandate, workspaceWrite bool) error {
@@ -321,17 +344,14 @@ func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m do
 			}
 		}
 	}
-	if workspaceWrite {
-		if err := checkThreadWorkspaceWrite(r, scope); err != nil {
-			return err
-		}
-	}
 	source, err := authoritySourceCurrent(r, m.Scope, m.OriginMessageID)
 	if err != nil || source.SourceKind != domain.SourceUser {
 		return err
 	}
-	if !workspaceWrite && len(m.GrantIDs) > 0 && source.SenderID == domain.LocalUser && coordination.WorkspaceReadProhibited(source.Content) {
-		return domain.Problem{Code: domain.PreconditionFailed, Message: "原始请求不允许读取工作区"}
+	if len(m.GrantIDs) > 0 {
+		if err := checkMandateDirectorySource(r, m, source); err != nil {
+			return err
+		}
 	}
 	if m.AuthorityKind != domain.PolicyAuthority {
 		return nil
@@ -346,6 +366,40 @@ func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m do
 	return nil
 }
 
+func checkMandateDirectorySource(r domain.Reader, m domain.Mandate, source domain.Message) error {
+	if reason := originalDirectoryRestriction(source); reason != "" {
+		return directoryPrecondition(reason)
+	}
+	if m.TaskID == "" || source.SenderID != domain.LocalUser || coordination.Classify(source.Content) != coordination.BeginWork {
+		return nil
+	}
+	origin, err := r.TaskTextOrigin(m.Scope, m.TaskID)
+	if errors.Is(err, domain.NotFound) {
+		return nil
+	}
+	if err != nil || origin.MessageID != source.ID {
+		return err
+	}
+	for _, id := range []domain.ID{origin.ObjectiveMessageID, origin.AcceptanceMessageID} {
+		if id == "" {
+			continue
+		}
+		original, err := r.Message(m.Scope, id)
+		if errors.Is(err, domain.NotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if original.Sequence < source.Sequence {
+			if reason := originalDirectoryRestriction(original); reason != "" {
+				return directoryPrecondition(reason)
+			}
+		}
+	}
+	return nil
+}
+
 func topicGrantSourceCurrent(r domain.Reader, p domain.Policy, op domain.PolicyOperation) error {
 	id, err := r.TopicGrantAnswer(p.Scope, p.Revision, op)
 	if errors.Is(err, domain.NotFound) {
@@ -354,8 +408,11 @@ func topicGrantSourceCurrent(r domain.Reader, p domain.Policy, op domain.PolicyO
 	if err != nil {
 		return err
 	}
-	_, err = authoritySourceCurrent(r, p.Scope, id)
-	return err
+	source, err := authoritySourceCurrent(r, p.Scope, id)
+	if err != nil {
+		return err
+	}
+	return directoryPrecondition(originalDirectoryRestriction(source))
 }
 
 func authoritySourceCurrent(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {
@@ -364,7 +421,7 @@ func authoritySourceCurrent(r domain.Reader, scope domain.Scope, id domain.ID) (
 	}
 	source, err := r.Message(scope, id)
 	if err == nil && source.SourceKind == domain.SourcePolicy && source.ReplyToMessageID != "" {
-		_, err = r.Message(scope, source.ReplyToMessageID)
+		source, err = r.Message(scope, source.ReplyToMessageID)
 	}
 	if errors.Is(err, domain.NotFound) {
 		return source, domain.PreconditionFailed

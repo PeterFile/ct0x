@@ -161,6 +161,12 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 	if err != nil || blocked {
 		return nil, err
 	}
+	if len(grants) > 0 {
+		reason, err := threadDirectoryRestriction(tx, source.Scope, false)
+		if err != nil || reason != "" {
+			return nil, err
+		}
+	}
 	title := "只读调查：" + strings.TrimSpace(rule.Keywords[index])
 	active, err := tx.ActiveTopicTasks(source.Scope)
 	if err != nil || slices.ContainsFunc(active, func(t domain.Task) bool { return t.Title == title }) {

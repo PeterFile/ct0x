@@ -40,7 +40,7 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 	if err != nil {
 		return nil, nil, err
 	}
-	preview, workers, err := assessPolicy(tx, source.Scope, p, op, recipients, explicit)
+	preview, workers, err := assessPolicy(tx, source.Scope, p, op, recipients, explicit, candidate.directoryBlock)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -78,7 +78,7 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		}
 		return nil, &t, nil
 	}
-	question, options, err := authorizationOptions(tx, source.Scope, op, workers, true)
+	question, options, err := authorizationOptions(tx, source.Scope, op, workers, true, candidate.directoryBlock)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -91,11 +91,14 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 	return &d, nil, tx.SaveDecision(d)
 }
 
-func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyOperation, workers []domain.Member, permanentDirectory bool) (string, []domain.DecisionOption, error) {
+func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyOperation, workers []domain.Member, permanentDirectory bool, directoryBlock string) (string, []domain.DecisionOption, error) {
 	const workerLimit = 6
 	question := "是否授权执行此请求？"
 	options := []domain.DecisionOption{}
 	dismiss := domain.DecisionOption{Label: "继续讨论", Effect: "dismiss"}
+	if directoryBlock != "" {
+		return directoryBlock, []domain.DecisionOption{dismiss}, nil
+	}
 	if op == domain.TextWork {
 		if len(workers) <= 1 {
 			options = append(options, domain.DecisionOption{Label: "授权本次", Effect: "authorize"},
@@ -111,11 +114,6 @@ func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyO
 		write := op == domain.WorkspaceWrite
 		action := "只读调查"
 		if write {
-			if err := checkThreadWorkspaceWrite(r, scope); errors.Is(err, domain.PreconditionFailed) {
-				return err.Error(), []domain.DecisionOption{dismiss}, nil
-			} else if err != nil {
-				return "", nil, err
-			}
 			action = "写入"
 		}
 		grantsByWorker, err := directoryOptionGrants(r, scope, workers, write)
@@ -197,6 +195,7 @@ type chatTaskCandidate struct {
 	input                domain.TaskInput
 	sources              domain.TaskTextSources
 	investigationSources []string
+	directoryBlock       string
 	known                bool
 }
 
@@ -206,7 +205,7 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (chatTa
 	in := &candidate.input
 	workSources := []string{source.Content}
 	var writeLimits []string
-	var objective domain.Message
+	var objective, acceptanceMessage domain.Message
 	var candidates []domain.Message
 	if explicit {
 		page, err := tx.History(source.Scope, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 12}})
@@ -249,6 +248,7 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (chatTa
 		for _, m := range candidates {
 			in.Description += "\n" + m.Content
 			if acceptance := chatAcceptance(m); acceptance != "" {
+				acceptanceMessage = m
 				candidate.sources.AcceptanceMessageID = m.ID
 				in.Acceptance = acceptance
 				writeLimits = append(writeLimits, "验收："+acceptance)
@@ -262,6 +262,10 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (chatTa
 	}
 	if coordination.WorkspaceWriteRequested(workSources, writeLimits...) {
 		in.Kind, in.WorkspaceWrite = domain.CodingTask, true
+		candidate.directoryBlock = originalDirectoryRestriction(source, objective, acceptanceMessage)
+		if candidate.directoryBlock == "" {
+			candidate.directoryBlock = directoryConstraintReason(constraints, false, "当前话题约束")
+		}
 	}
 	candidate.investigationSources = append(append(workSources, in.Acceptance), constraints...)
 	return candidate, nil
