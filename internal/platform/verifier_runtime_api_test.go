@@ -220,3 +220,40 @@ func TestVerificationAvailabilityTracksAccountAndMCPRoute(t *testing.T) {
 		return err == nil && got.State == domain.RunSucceeded
 	})
 }
+
+func TestVerifierRecordIdempotencyConflictPrecedesBusinessValidation(t *testing.T) {
+	f := newVerifierRuntimeFixture(t)
+	f.reprobe(t, domain.AccountLoggedIn, true)
+	f.start(t)
+	response[domain.Verification](t, f.verificationRequest("verify-idempotency"), http.StatusCreated)
+	run, identity := f.nextVerification(t)
+	defer func() {
+		run.receipt <- domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}
+		waitFor(t, func() bool {
+			got, err := f.s.AgentRun(f.ctx, identity.TurnID)
+			return err == nil && got.State == domain.RunSucceeded
+		})
+	}()
+	tr := taskRun{request: run.request}
+	origArgs := `{"idempotency_key":"v-key-1","outcome":"passed","evidence":"有效验证证据"}`
+	first := toolResponse[domain.Verification](t, f.tool(tr, verifierMCP, "record_verification", origArgs))
+
+	oversized := strings.Repeat("a", 8193)
+	conflictResp := f.tool(tr, verifierMCP, "record_verification",
+		`{"idempotency_key":"v-key-1","outcome":"passed","evidence":"`+oversized+`"}`)
+	if conflictResp.Code != http.StatusOK || !strings.Contains(conflictResp.Body.String(), `"isError":true`) ||
+		!strings.Contains(conflictResp.Body.String(), `"conflict"`) || strings.Contains(conflictResp.Body.String(), `-32602`) {
+		t.Fatalf("same key with oversized evidence must report conflict, got %d %s", conflictResp.Code, conflictResp.Body.String())
+	}
+
+	freshInvalid := f.tool(tr, verifierMCP, "record_verification",
+		`{"idempotency_key":"v-key-2","outcome":"passed","evidence":"`+oversized+`"}`)
+	if freshInvalid.Code != http.StatusOK || !strings.Contains(freshInvalid.Body.String(), `-32602`) {
+		t.Fatalf("fresh key with oversized evidence must report -32602, got %d %s", freshInvalid.Code, freshInvalid.Body.String())
+	}
+
+	replayed := toolResponse[domain.Verification](t, f.tool(tr, verifierMCP, "record_verification", origArgs))
+	if replayed.ID != first.ID {
+		t.Fatalf("replay returned %+v, want %+v", replayed, first)
+	}
+}
