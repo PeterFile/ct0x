@@ -217,7 +217,7 @@ func (input writeText) intent(context writeContext) writeIntent {
 			body, mode := constraintBody(plain)
 			body = strings.TrimSpace(body)
 			head := conditionalHead(body)
-			if context == writeParenthetical && parentheticalExample.MatchString(body) {
+			if context == writeParenthetical && parentheticalExample.MatchString(restrictionBody(body)) {
 				inExample = true
 				continue
 			}
@@ -250,16 +250,16 @@ func (input writeText) intent(context writeContext) writeIntent {
 				continue
 			}
 			parts := restrictionClauses(body)
-			for _, limit := range parts {
+			for _, part := range parts {
 				if approvalInScope {
-					limitHead := conditionalHead(limit)
+					limitHead := conditionalHead(part)
 					approvalInScope = !conditionalClause.MatchString(limitHead)
 					if approvalInScope && waitsForWriteApproval(limitHead, statement[clauseSpan[1]:], readExcluded) {
 						return writeProhibited
 					}
 					readExcluded = readExcluded || workspaceReadExclusion.MatchString(limitHead) || chatEvidenceOnly.MatchString(limitHead)
 				}
-				hold := writeHold.FindStringSubmatch(limit)
+				hold := writeHold.FindStringSubmatch(restrictionBody(part))
 				if hold == nil {
 					continue
 				}
@@ -484,7 +484,7 @@ func withoutExplanations(text string) string {
 }
 
 func conditionalHead(body string) string {
-	return strings.TrimSpace(leadingContrast.ReplaceAllString(body, ""))
+	return restrictionBody(strings.TrimSpace(leadingContrast.ReplaceAllString(body, "")))
 }
 
 func isConditionalWriteClause(head string) bool {

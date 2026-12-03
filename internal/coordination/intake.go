@@ -91,6 +91,7 @@ var (
 	questionWord       = regexp.MustCompile(`谁|什么|啥|哪[一些个里儿种]|怎么|怎样|如何|何时|为何|多少|多久`)
 	conditionalClause  = regexp.MustCompile(`(?i)^(?:如果|假如|若|要是|除非|(?:if|unless|when)\b)`)
 	restrictionToken   = regexp.MustCompile(`/` + writeFilePath + `|` + contrastConnector + writeExtension + `|(` + contrastConnector + `)`)
+	reminderPrefix     = regexp.MustCompile(`^[\t\p{Zs}]*(?:请[\t\p{Zs}]*)?(?:注意|留意|提醒(?:一下)?)[\t\p{Zs}]*[：:]`)
 	constraintEnvelope = regexp.MustCompile(`^(?:(补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|(约束|验收)[：:]) *`)
 	startDirective     = regexp.MustCompile(
 		`^(?:(?:好(?:的|吧)?|行|可以|我(?:同意|确认|决定))[，,：: ]*)?(?:那就|就)?(?:现在|马上|接下来|正式)?(?:请|麻烦)?(?:你们?)?` +
@@ -125,6 +126,13 @@ func constraintBody(text string) (string, ConstraintMode) {
 	}
 }
 
+func restrictionBody(clause string) string {
+	if prefix := reminderPrefix.FindStringIndex(clause); prefix != nil {
+		return strings.TrimSpace(clause[prefix[1]:])
+	}
+	return clause
+}
+
 func restrictionClauses(clause string) []string {
 	parts := []string{clause}
 	firstEnd, start := 0, 0
@@ -148,8 +156,9 @@ func restrictionClauses(clause string) []string {
 		return parts
 	}
 	for _, part := range parts[1:] {
+		body := restrictionBody(part)
 		if workRequest(part) || writeDirective.MatchString(part) || investigationDirective.MatchString(part) ||
-			startDirective.MatchString(part) || writeHold.MatchString(part) || workspaceReadExclusion.MatchString(part) {
+			startDirective.MatchString(part) || writeHold.MatchString(body) || workspaceReadExclusion.MatchString(body) {
 			return parts
 		}
 	}
@@ -288,7 +297,8 @@ statements:
 		statement, _ = beforeQuestion(strings.TrimSpace(statement))
 		for _, clause := range strings.FieldsFunc(statement, func(r rune) bool { return strings.ContainsRune("，,（）()", r) }) {
 			clause, _ = constraintBody(strings.TrimSpace(clause))
-			for _, body := range restrictionClauses(clause) {
+			for _, part := range restrictionClauses(clause) {
+				body := restrictionBody(part)
 				if body == "" {
 					continue
 				}
