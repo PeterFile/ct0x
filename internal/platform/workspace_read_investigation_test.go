@@ -46,6 +46,8 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		{"explicit exclusion", "请只读调查群消息，不要读取工作区。", false},
 		{"mixed evidence", "请调查工作区和群消息的差异。不要读取工作区。", false},
 		{"directory fallback", "请调查导出异常，工作区先不要读。", false},
+		{"directory access excluded", "请调查导出异常，暂不访问本地目录。", false},
+		{"English exclusion", "Please investigate the chat. Don't access the repository.", false},
 		{"parenthetical exclusion", "请调查这次异常（请勿读取工作区）。", false},
 		{"room subject", "请调查群聊中关于导出异常的讨论。", false},
 		{"room evidence only", "请调查工作区的异常，仅根据现有的群消息。", false},
@@ -54,6 +56,7 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		{"prior instruction", "请调查工作区。不要读取工作区是上次的要求。", true},
 		{"quoted example", "请调查工作区。'不要读取工作区'只是群里的例句。", true},
 		{"question", "请调查工作区里的导出样本。不要读取工作区吗？", true},
+		{"question in display title", "请调查工作区，不要读取工作区？\n请调查工作区里的导出样本。", true},
 		{"changes excluded", "请只读调查工作区，不要修改文件或写入工作区。", true},
 		{"explicit workspace", "请调查工作区里的导出样本。", true},
 		{"explicit mixed evidence", "请调查工作区和群消息里的导出样本。", true},
@@ -71,7 +74,7 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 func TestChatWorkspaceReadExclusionUsesPersistedThreadConstraint(t *testing.T) {
 	f, worker, grant := readInvestigationFixture(t)
 	api := libraryAPI(t, f)
-	goal := readInvestigationChat(t, api, f.scope, "goal", domain.MessageInput{Content: "目标：请调查工作区的导出样本。", Routing: domain.RoutePublic})
+	goal := readInvestigationChat(t, api, f.scope, "goal", domain.MessageInput{Content: "目标：请调查工作区的导出样本。原消息：“引文尚未补全", Routing: domain.RoutePublic})
 	scope := goal.Message.Scope
 	constraint := readInvestigationChat(t, api, scope, "constraint", domain.MessageInput{Content: "补充约束：本轮不要读取工作区。", ThreadID: scope.ThreadID, Routing: domain.RoutePublic})
 	reopenFixture(t, &f)

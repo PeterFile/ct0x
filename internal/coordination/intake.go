@@ -201,31 +201,70 @@ const (
 	DirectoryInvestigation
 )
 
+const (
+	workspaceSource = `(?:目录|工作区|仓库|本地文件|配置文件|\b(?:directory|workspace|repository|filesystem)\b)`
+	readTarget      = `(?:(?:任何|任意|本地|项目的?) *)?` + workspaceSource + `(?:(?:[里内中]的?|的)?(?:文件|内容))?`
+	readDenial      = `(?:不要|不许|不得|禁止|不能|不允许|不可|不用|无需|暂不|别|勿|不) *`
+	readAction      = `(?:读取|读|访问|查看|查阅|打开)`
+)
+
 var (
 	investigationDirective = regexp.MustCompile(`(?i)^(?:(?:目标|计划)[：:] *)?(?:(?:请(?:帮我)?|帮我)?(?:只读)?调查|(?:请)?只读(?:检查|分析|核查)|please investigate\b|read[ -]only investigation\b)`)
-	workspaceSubject       = regexp.MustCompile(`(?i)目录|工作区|仓库|本地文件|配置文件|\b(?:directory|workspace|repository|filesystem)\b`)
+	workspaceSubject       = regexp.MustCompile(`(?i)` + workspaceSource)
 	chatSubject            = regexp.MustCompile(`(?i)本群|群聊|群消息|聊天记录|对话记录|\b(?:chat|messages)\b`)
-	chatEvidenceOnly       = regexp.MustCompile(`(?i)(?:只|仅(?:限)?) *(?:引用|使用|参考|查看|读取|基于|依据|根据|看|用)? *(?:上述|上面(?:的)?|已有)? *(?:本群|群聊|群消息|聊天(?:记录|历史|内容|消息)|对话(?:记录|历史|内容|消息))|\bonly (?:the )?(?:chat|messages)\b`)
+	chatEvidenceOnly       = regexp.MustCompile(`(?i)(?:只|仅(?:限)?) *(?:引用|使用|参考|查看|读取|基于|依据|根据|看|用)? *(?:上述|(?:上面|已有|现有)的?)? *(?:本群|群聊|群消息|聊天(?:记录|历史|内容|消息)|对话(?:记录|历史|内容|消息))|\bonly (?:the )?(?:chat|messages)\b`)
+	investigationStatement = regexp.MustCompile(`[^\r\n。.!！?？;；]+[?？]?`)
+	investigationCondition = regexp.MustCompile(`(?i)^(?:如果|假如|若|要是|除非|(?:if|unless|when)\b)`)
+	workspaceReadExclusion = regexp.MustCompile(`(?i)^(?:(?:请(?:你)?|这次|本次|本轮|先|暂时|必须|务必) *)*` +
+		`(?:` + readDenial + readAction + ` *` + readTarget + `|` + readTarget + ` *(?:(?:先|暂时) *)?` + readDenial + readAction +
+		`|(?:do not|don't) (?:read|access|open) (?:the )?` + workspaceSource + `)(?: *吧)? *$`)
 )
+
+func WorkspaceReadProhibited(text string) bool {
+	for _, statement := range investigationStatement.FindAllString(textOutsideQuotes(text, true), -1) {
+		if strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?") {
+			continue
+		}
+		for _, clause := range strings.FieldsFunc(statement, func(r rune) bool { return strings.ContainsRune("，,（）()", r) }) {
+			clause, _ = constraintBody(strings.TrimSpace(clause))
+			if investigationCondition.MatchString(clause) {
+				break
+			}
+			if report := reportedSpeech.FindStringIndex(clause); report != nil && !investigationDirective.MatchString(clause) {
+				if strings.TrimSpace(clause[report[1]:]) != "\ufffc" {
+					break
+				}
+				continue
+			}
+			if workspaceReadExclusion.MatchString(clause) || chatEvidenceOnly.MatchString(clause) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func BlocksInvestigation(text string) bool {
 	intent := Classify(text)
-	return intent == HoldWork || intent == DiscussOnly || chatEvidenceOnly.MatchString(unquoted(text))
+	return intent == HoldWork || intent == DiscussOnly || WorkspaceReadProhibited(text)
 }
 
-func InvestigationAccess(title, details string) InvestigationScope {
-	title = strings.TrimSpace(unquoted(title))
-	if !investigationDirective.MatchString(title) {
+func InvestigationAccess(title string, sources ...string) InvestigationScope {
+	head := strings.TrimSpace(textOutsideQuotes(title, true))
+	if !investigationDirective.MatchString(head) {
 		return NoDirectoryInvestigation
 	}
-	text := title + "\n" + unquoted(details)
-	if chatEvidenceOnly.MatchString(text) {
-		return NoDirectoryInvestigation
+	directory := workspaceSubject.MatchString(head)
+	for _, source := range sources {
+		if WorkspaceReadProhibited(source) {
+			return NoDirectoryInvestigation
+		}
+		directory = directory || workspaceSubject.MatchString(textOutsideQuotes(source, true))
 	}
-	if workspaceSubject.MatchString(text) {
+	if directory {
 		return DirectoryInvestigation
 	}
-	if chatSubject.MatchString(title) {
+	if chatSubject.MatchString(head) {
 		return NoDirectoryInvestigation
 	}
 	return UnscopedInvestigation

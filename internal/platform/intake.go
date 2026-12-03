@@ -36,7 +36,7 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		return nil, nil, err
 	}
 	in := candidate.input
-	op, err := taskOperation(tx, source.Scope, in, p.Tier != domain.ChatOnly)
+	op, err := taskOperation(tx, source.Scope, in, p.Tier != domain.ChatOnly, candidate.investigationSources...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -169,11 +169,14 @@ func directoryOptionGrants(r domain.Reader, scope domain.Scope, workers []domain
 	}
 }
 
-func taskOperation(r domain.Reader, scope domain.Scope, in domain.TaskInput, inferDirectory bool) (domain.PolicyOperation, error) {
+func taskOperation(r domain.Reader, scope domain.Scope, in domain.TaskInput, inferDirectory bool, investigationSources ...string) (domain.PolicyOperation, error) {
 	if in.WorkspaceWrite {
 		return domain.WorkspaceWrite, nil
 	}
-	switch coordination.InvestigationAccess(in.Title, in.Description+"\n"+in.Acceptance) {
+	if len(investigationSources) == 0 {
+		investigationSources = []string{in.Title, in.Description, in.Acceptance}
+	}
+	switch coordination.InvestigationAccess(in.Title, investigationSources...) {
 	case coordination.DirectoryInvestigation:
 		return domain.ReadOnlyInvestigation, nil
 	case coordination.UnscopedInvestigation:
@@ -191,16 +194,17 @@ func taskOperation(r domain.Reader, scope domain.Scope, in domain.TaskInput, inf
 }
 
 type chatTaskCandidate struct {
-	input   domain.TaskInput
-	sources domain.TaskTextSources
-	known   bool
+	input                domain.TaskInput
+	sources              domain.TaskTextSources
+	investigationSources []string
+	known                bool
 }
 
 func extractTask(tx domain.Reader, source domain.Message, explicit bool) (chatTaskCandidate, error) {
 	candidate := chatTaskCandidate{known: !explicit, input: domain.TaskInput{Title: coordination.Title(source.Content), Description: source.Content,
 		Acceptance: chatAcceptanceDefault, ThreadID: source.ThreadID}}
 	in := &candidate.input
-	writeSources := []string{source.Content}
+	workSources := []string{source.Content}
 	var writeLimits []string
 	var objective domain.Message
 	var candidates []domain.Message
@@ -240,7 +244,7 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (chatTa
 	if objective.ID != "" {
 		candidate.sources.ObjectiveMessageID = objective.ID
 		in.Title = coordination.Title(objective.Content)
-		writeSources = append(writeSources, objective.Content)
+		workSources = append(workSources, objective.Content)
 		slices.Reverse(candidates)
 		for _, m := range candidates {
 			in.Description += "\n" + m.Content
@@ -256,9 +260,10 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (chatTa
 		in.Description += "\n" + strings.Join(constraints, "\n")
 		writeLimits = append(writeLimits, constraints...)
 	}
-	if coordination.WorkspaceWriteRequested(writeSources, writeLimits...) {
+	if coordination.WorkspaceWriteRequested(workSources, writeLimits...) {
 		in.Kind, in.WorkspaceWrite = domain.CodingTask, true
 	}
+	candidate.investigationSources = append(append(workSources, in.Acceptance), constraints...)
 	return candidate, nil
 }
 

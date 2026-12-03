@@ -63,6 +63,22 @@ func checkWorkspaceWriteConstraints(r domain.Reader, scope domain.Scope, task do
 	return nil
 }
 
+func checkWorkspaceReadConstraints(r domain.Reader, scope domain.Scope, task domain.Task) error {
+	for _, target := range []domain.Task{{}, task} {
+		_, constraints, err := effectiveWork(r, scope, target, false)
+		if err != nil {
+			return err
+		}
+		if target.Revision > 1 && len(constraints) == 0 {
+			return domain.Problem{Code: domain.PreconditionFailed, Message: "当前任务版本缺少执行话题内已确认的约束"}
+		}
+		if slices.ContainsFunc(constraints, coordination.WorkspaceReadProhibited) {
+			return domain.Problem{Code: domain.PreconditionFailed, Message: "当前约束不允许读取工作区"}
+		}
+	}
+	return nil
+}
+
 func matchesTopicGrant(rule *domain.TopicGrantAuthorization, member domain.ID, grants []domain.ID) bool {
 	return rule != nil && rule.MemberID == member && len(grants) == 1 && rule.GrantID == grants[0]
 }
@@ -269,6 +285,10 @@ func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails)
 		if err := checkWorkspaceWriteConstraints(r, scope, task.Task); err != nil {
 			return p, err
 		}
+	} else if len(m.GrantIDs) > 0 {
+		if err := checkWorkspaceReadConstraints(r, scope, task.Task); err != nil {
+			return p, err
+		}
 	}
 	if m.ParentMandateID == "" {
 		return p, nil
@@ -307,8 +327,14 @@ func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m do
 		}
 	}
 	source, err := authoritySourceCurrent(r, m.Scope, m.OriginMessageID)
-	if err != nil || m.AuthorityKind != domain.PolicyAuthority || source.SourceKind != domain.SourceUser {
+	if err != nil || source.SourceKind != domain.SourceUser {
 		return err
+	}
+	if !workspaceWrite && len(m.GrantIDs) > 0 && source.SenderID == domain.LocalUser && coordination.WorkspaceReadProhibited(source.Content) {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "原始请求不允许读取工作区"}
+	}
+	if m.AuthorityKind != domain.PolicyAuthority {
+		return nil
 	}
 	op := domain.ReadOnlyInvestigation
 	if workspaceWrite {
