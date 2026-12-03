@@ -58,6 +58,7 @@ func TestOrdinaryChatPersistsStandaloneConstraintsBeforeStarting(t *testing.T) {
 		{"plain-ascii", "  约束: 禁止修改任何文件  ", domain.RouteDefault},
 		{"must", "必须禁止修改任何文件", domain.RouteDefault},
 		{"supplemental", "补充约束：禁止修改任何文件", domain.RouteDefault},
+		{"attention in supplemental constraint", "补充约束：注意：不要写入文件。", domain.RouteDefault},
 		{"additional", "新增约束 禁止修改任何文件", domain.RouteDefault},
 		{"supplemental-requirement", "补充要求: 禁止修改任何文件", domain.RouteDefault},
 		{"revised", "修改约束：禁止修改任何文件", domain.RouteDefault},

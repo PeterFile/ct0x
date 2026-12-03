@@ -35,6 +35,7 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 		want                domain.PolicyOperation
 	}{
 		{name: "direct rejection", content: "请修改代码，不要读取工作区。"},
+		{name: "attention excludes read and write grant", content: "请修改代码。注意：本轮不要读取工作区。"},
 		{name: "read rejection before confirmation", content: "请修改文件。先不要读取工作区，等我确认，可以吗？"},
 		{name: "read rejection before materials question", content: "请修改文件。先不要读取工作区，等我确认，下一步还需要哪些资料？"},
 		{name: "attached contrast rejection", content: "请修改代码，但不要读取工作区。"},

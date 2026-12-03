@@ -251,6 +251,8 @@ func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 		{name: "recent constraint", retained: constraint},
 		{name: "constraint beyond recent history", retained: constraint, noise: 13},
 		{name: "current instruction", instruction: "按刚才讨论的开始做。不要修改文件，只提交方案。"},
+		{name: "current attention limits inherited goal", instruction: "按刚才讨论的开始做。注意：本次不要写入文件。"},
+		{name: "quoted attention leaves inherited goal", instruction: "按刚才讨论的开始做。‘注意：不要写入文件’是旧例。", write: true},
 		{name: "superseded constraint", retained: replacement, replace: true, write: true},
 		{name: "constraint moved away", correct: true, write: true},
 		{name: "affirmative inherited goal", write: true},
@@ -312,6 +314,17 @@ func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 			}
 			if work.WorkspaceWrite != tc.write || !slices.Equal(work.Mandate.GrantIDs, grants) {
 				t.Errorf("workspace_write = %t, grants = %v, want %t and %v", work.WorkspaceWrite, work.Mandate.GrantIDs, tc.write, grants)
+			}
+			if tc.instruction != "" {
+				facts, err := f.s.ThreadState(f.ctx, goal.Scope)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool {
+					return fact.Kind == domain.ThreadConstraint && fact.SourceMessageID == r.Message.ID
+				}) {
+					t.Error("the start message was persisted as an ongoing thread constraint")
+				}
 			}
 			if (!tc.direct && !strings.Contains(work.Mandate.Description, goal.Content)) || !strings.Contains(work.Mandate.Description, tc.retained) ||
 				strings.Contains(work.Mandate.Description, constraint) != (tc.retained == constraint) {

@@ -44,6 +44,14 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		read          bool
 	}{
 		{"explicit exclusion", "请只读调查群消息，不要读取工作区。", false},
+		{"attention after read request", "请调查工作区的导出样本。注意：不要读取工作区。", false},
+		{"attention in comma-separated clause", "请调查工作区的导出样本，提醒一下 :　本轮不要读取任何文件，并核对日志。", false},
+		{"attention after inline contrasts", "请调查工作区的导出样本但是先确认现象不过请留意：本次不要读取文件。", false},
+		{"quoted attention", "请调查工作区。'注意：不要读取工作区'只是群里的例句。", true},
+		{"historical attention", "请调查工作区。注意：不要读取工作区是上次的要求。", true},
+		{"reported attention", "请调查工作区。值班人上次说，注意：不要读取工作区。", true},
+		{"example inside attention", "请调查工作区。注意：旧例：不要读取工作区。", true},
+		{"conditional attention", "请调查工作区。注意：若目录没有授权，不要读取工作区。", true},
 		{"mixed evidence", "请调查工作区和群消息的差异。不要读取工作区。", false},
 		{"directory fallback", "请调查导出异常，工作区先不要读。", false},
 		{"directory access excluded", "请调查导出异常，暂不访问本地目录。", false},
@@ -87,7 +95,7 @@ func TestChatWorkspaceReadExclusionUsesPersistedThreadConstraint(t *testing.T) {
 	api := libraryAPI(t, f)
 	goal := readInvestigationChat(t, api, f.scope, "goal", domain.MessageInput{Content: "目标：请调查工作区的导出样本。原消息：“引文尚未补全", Routing: domain.RoutePublic})
 	scope := goal.Message.Scope
-	constraint := readInvestigationChat(t, api, scope, "constraint", domain.MessageInput{Content: "补充约束：本轮不要读取工作区。", ThreadID: scope.ThreadID, Routing: domain.RoutePublic})
+	constraint := readInvestigationChat(t, api, scope, "constraint", domain.MessageInput{Content: "补充约束：提醒一下 : 本轮不要读取工作区。", ThreadID: scope.ThreadID, Routing: domain.RoutePublic})
 	reopenFixture(t, &f)
 	api = libraryAPI(t, f)
 	path := channelAPI(scope) + "/threads/" + string(scope.ThreadID) + "/state"
