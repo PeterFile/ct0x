@@ -203,6 +203,7 @@ type Reader interface {
 	TaskTextSources(Scope, ID) (TaskTextSources, error)
 	SplitParentAuthority(Scope, ID) (Mandate, bool, error)
 	ThreadTasks(Scope) ([]Task, error)
+	TopicTaskOwnerCandidates(Scope) ([]ID, error)
 	ActiveTopicTasks(Scope) ([]Task, error)
 	TasksByAssignee(Scope, ID) ([]Task, error)
 	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)

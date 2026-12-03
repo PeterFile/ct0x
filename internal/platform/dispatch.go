@@ -139,29 +139,11 @@ func dispatchOwner(tx domain.Reader, scope domain.Scope) (domain.ID, error) {
 	if err != nil || thread.TopicKey == "channel" {
 		return "", err
 	}
-	tasks, err := tx.ThreadTasks(scope)
-	if err != nil {
+	owners, err := tx.TopicTaskOwnerCandidates(scope)
+	if err != nil || len(owners) != 1 {
 		return "", err
 	}
-	var owner domain.ID
-	for _, task := range tasks {
-		if task.ThreadID != scope.ThreadID || task.AssigneeMemberID == "" ||
-			(task.Status != domain.TaskOpen && task.Status != domain.TaskSubmitted) {
-			continue
-		}
-		detail, err := tx.Task(scope, task.ID)
-		if err != nil {
-			return "", err
-		}
-		if detail.Mandate == nil || detail.Assignment == nil || detail.Assignment.MandateID != detail.Mandate.ID {
-			continue
-		}
-		if owner != "" && owner != detail.Assignment.MemberID {
-			return "", nil
-		}
-		owner = detail.Assignment.MemberID
-	}
-	return owner, nil
+	return owners[0], nil
 }
 
 func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID, content string) (domain.AgentProfile, error) {

@@ -40,6 +40,19 @@ func (r repository) ThreadTasks(s domain.Scope) ([]domain.Task, error) {
 	return readList(r, scanTask, query+` ORDER BY t.created_at DESC,t.id DESC`, args...)
 }
 
+func (r repository) TopicTaskOwnerCandidates(s domain.Scope) ([]domain.ID, error) {
+	return readList(r, func(row scanner) (id domain.ID, err error) {
+		err = row.Scan(&id)
+		return
+	}, `SELECT DISTINCT a.worker_member_id FROM tasks t
+		JOIN assignments a ON a.task_id=t.id AND a.project_id=t.project_id AND a.channel_id=t.channel_id AND a.status='active'
+		WHERE t.project_id=? AND t.channel_id=? AND t.status IN ('open','submitted') AND t.assignee_member_id<>''
+		AND `+taskOriginThread+`=? AND a.mandate_id=(
+			SELECT m.id FROM mandates m WHERE m.task_id=t.id AND m.project_id=t.project_id AND m.channel_id=t.channel_id
+			AND m.status='active' ORDER BY m.authority_generation DESC LIMIT 1)
+		LIMIT 2`, s.ProjectID, s.ChannelID, s.ThreadID)
+}
+
 func (r repository) ActiveTopicTasks(s domain.Scope) ([]domain.Task, error) {
 	query, args := taskThreadFilter(taskSelect+` AND (t.status IN ('open','submitted','handover_pending') OR EXISTS(
 		SELECT 1 FROM turns run JOIN wakeups w ON w.id=run.wakeup_id
