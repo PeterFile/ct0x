@@ -150,6 +150,26 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 		{"quoted output restriction", "请修改代码。旧例是‘只在回复里展示，不要落盘’。", true},
 		{"quoted example file edit", "请整理交付说明。‘请修改代码示例文件’是上次的指令。", false},
 		{"failed example file edit report", "请整理交付说明。修改代码示例文件 `example.go` 又失败了。", false},
+		{"action synonym after request", "请修改代码。先不要动任何文件。", false},
+		{"action synonym before request", "先别碰本地文件。请修改代码。", false},
+		{"coordinated denial", "请修改代码，并且本轮不得实际触碰工作区文件。", false},
+		{"object before temporary denial", "请修改代码，任何工作区文件都先别碰。", false},
+		{"manner after denial", "请修改代码，但先不要按约定改动任何文件。", false},
+		{"manner after approval hold", "请修改代码。等我确认后再按约定修改文件 README.md。", false},
+		{"quoted contact restriction", "请修改代码。‘先不要动任何文件’是旧例。", true},
+		{"reported contact restriction", "请修改代码。值班人上次说，先别碰任何文件。", true},
+		{"historical contact restriction", "请修改代码。先不要动任何文件是上次的要求。", true},
+		{"descriptive contact restriction", "请修改代码。不动任何文件也能完成复核。", true},
+		{"contact restriction about a different object", "请修改代码。先别动排期。", true},
+		{"manner after explicit requester", "请帮我按约定修改文件 README.md。", true},
+		{"manner and timing after explicit requester", "请先照已确认的方案再修改文件 README.md。", true},
+		{"manner before requester", "按约定请帮我修改文件 README.md。", true},
+		{"manner in a coordinated request", "请整理交付说明，然后依照已定方案修改文件 README.md。", true},
+		{"manner that refers to earlier edits", "请帮我根据上次修改文件 README.md 的记录整理说明。", false},
+		{"manner before a discussion action", "请帮我按约定讨论修改文件 README.md 的风险。", false},
+		{"manner in a coordinated incident report", "请整理交付说明，然后依照已定方案修改文件 README.md 又失败了。", false},
+		{"manner inside a quote", "请整理交付说明。‘请帮我按约定修改文件 README.md’是旧指令。", false},
+		{"manner in a conditional request", "请整理交付说明，如果方案通过，再按约定修改文件 README.md。", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -184,7 +204,7 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 			}
 			t.Logf("HTTP %d, workspace_write=%t, mandate grants=%d", post.Code, work.WorkspaceWrite, len(work.Mandate.GrantIDs))
 			if sent.Task.WorkspaceWrite != tc.write || work.WorkspaceWrite != tc.write || !slices.Equal(work.Mandate.GrantIDs, wantGrants) {
-				t.Fatalf("unexpected workspace write authority for %q; want workspace_write=%t with %d pinned grants", tc.content, tc.write, len(wantGrants))
+				t.Errorf("unexpected workspace write authority for %q; want workspace_write=%t with %d pinned grants", tc.content, tc.write, len(wantGrants))
 			}
 
 			run := startOfflineTask(t, f, work.ID)
@@ -205,11 +225,11 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 			if tc.write {
 				if err != nil || len(operations) != 1 || operations[0].Path != path || operations[0].Outcome != domain.OperationDone ||
 					version.SourceOperationID == "" || version.SourceOperationID != operations[0].ID {
-					t.Fatalf("authorized edit lacked a completed workspace operation: operations=%+v, error=%v", operations, err)
+					t.Errorf("authorized edit lacked a completed workspace operation: operations=%+v, error=%v", operations, err)
 				}
 				wantContent = updated
 			} else if !errors.Is(err, domain.Forbidden) || len(operations) != 0 {
-				t.Fatalf("text task should be denied at the directory boundary: operations=%+v, error=%v", operations, err)
+				t.Errorf("text task should be denied at the directory boundary: operations=%+v, error=%v", operations, err)
 			}
 			disk, err := os.ReadFile(file)
 			if err != nil || string(disk) != wantContent {
