@@ -258,6 +258,8 @@ type ProviderStatus struct {
 	ConnectivityEvidence *ProviderConnectivityEvidence `json:"connectivity_evidence,omitempty"`
 	CapabilityObservedAt *time.Time                    `json:"capability_observed_at,omitempty"`
 	TrustObservedAt      *time.Time                    `json:"trust_observed_at,omitempty"`
+
+	DiscoveredExecutableIdentity string `json:"-"`
 }
 
 func (s ProviderStatus) Selection() ProviderSelection {

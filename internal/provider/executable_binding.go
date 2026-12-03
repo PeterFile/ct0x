@@ -57,10 +57,10 @@ func (f executableFile) fingerprint() string {
 	return "stat:" + hex.EncodeToString(sum[:])
 }
 
-func (b *executableBinding) identity() string {
+func (b *executableBinding) identity(contentSHA256 string) string {
 	var identity string
-	if b.contentSHA256 != "" {
-		identity = "sha256:" + b.contentSHA256
+	if contentSHA256 != "" {
+		identity = "sha256:" + contentSHA256
 	} else {
 		identity = b.files[0].fingerprint()
 	}

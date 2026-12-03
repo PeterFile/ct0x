@@ -409,6 +409,51 @@ func checkProviderStatusEvidence(status domain.ProviderStatus, outcome string, s
 	return nil
 }
 
+func TestProviderPinIncludesReceiptSettledAfterSelection(t *testing.T) {
+	p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+	started, finish := make(chan struct{}), make(chan struct{})
+	p.run = func(ctx context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		r := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "执行完成", Usage: &domain.Usage{InputTokens: 1}}
+		selection := installedProvider.Selection()
+		if err := event(domain.ProviderEvent{Process: &process, Selection: selection}); err != nil {
+			return r, err
+		}
+		close(started)
+		select {
+		case <-finish:
+		case <-ctx.Done():
+			return r, ctx.Err()
+		}
+		r.Provider = &domain.ProviderRunEvidence{Selection: selection, Outcome: domain.ModelResponse,
+			Trust: domain.TrustedLocal, ObservedAt: time.Unix(120, 0).UTC()}
+		return r, nil
+	}
+	f, _, _ := newProviderStatusService(t, p)
+	member := f.member(t, "执行者", domain.Permanent)
+	f.message(t, domain.MessageInput{Content: "请讨论", RecipientMemberIDs: []domain.ID{member.ID}}, key("run"))
+	select {
+	case <-started:
+	case <-time.After(4 * time.Second):
+		t.Fatal("provider process not bound")
+	}
+	pinned := installedProvider
+	pinned.ExecutableIdentity, pinned.DiscoveredExecutableIdentity = "fixture-pinned", installedProvider.ExecutableIdentity
+	p.selected.Store(pinned)
+	if statuses, err := f.s.ReprobeProviders(f.ctx); err != nil || len(statuses) != 1 || statuses[0].Selection() != pinned.Selection() ||
+		statuses[0].Connectivity != domain.ConnectivityUnchecked {
+		t.Fatalf("pin before receipt = %+v, %v", statuses, err)
+	}
+	close(finish)
+	waitProviderRun(t, f, member.ID, domain.RunSucceeded)
+	got := readProviderStatus(t, f.s)
+	if got.Selection() != pinned.Selection() || !got.Capabilities.Usage {
+		t.Fatalf("pin lost late run evidence: %+v", got)
+	}
+	if err := checkProviderStatusEvidence(got, "model_response", 120, domain.TrustedLocal); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestProviderRuntimeAndMCPObserveExecutedSelectionDuringReprobe(t *testing.T) {
 	for _, tc := range []struct {
 		name, version, body, response string

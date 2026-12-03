@@ -147,6 +147,125 @@ func TestRESTPiModelRunBinding(t *testing.T) {
 	}
 }
 
+func TestRESTPinningDiscoveredPiRetainsObservedEvidence(t *testing.T) {
+	fixture := newPiConnectionFixture(t, fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, piFixtureVendor, piFixtureModel))
+	t.Setenv("PATH", fixture.root)
+	if err := os.Symlink(fixture.executable, filepath.Join(fixture.root, "pi")); err != nil {
+		t.Fatal(err)
+	}
+	server, _, closeServer := fixture.openConfigured(t, true, "")
+	status := func() domain.ProviderStatus {
+		t.Helper()
+		return piConnectionStatus(t, server, fixture.executable, domain.AccountLoggedIn)
+	}
+	initial := status()
+	if initial.Connectivity != domain.ConnectivityUnchecked || initial.Capabilities.Usage {
+		t.Fatalf("discovery alone claimed model evidence: %+v", initial)
+	}
+
+	var project domain.Project
+	piConnectionCall(t, server, http.MethodPost, "/api/v1/projects", `{"name":"离线安装证据"}`, "project", 201, &project)
+	projectURL := "/api/v1/projects/" + string(project.ID)
+	var channel domain.Channel
+	piConnectionCall(t, server, http.MethodPost, projectURL+"/channels", `{"name":"离线群"}`, "channel", 201, &channel)
+	channelURL := projectURL + "/channels/" + string(channel.ID)
+	var member domain.Member
+	piConnectionCall(t, server, http.MethodPost, channelURL+"/members", `{"name":"Pi 成员","provider_id":"pi"}`, "member", 201, &member)
+	runEvidence := func(key string, selection domain.ProviderSelection) domain.ProviderStatus {
+		t.Helper()
+		var sent domain.MessageResult
+		piConnectionCall(t, server, http.MethodPost, channelURL+"/messages",
+			fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), key, 201, &sent)
+		if len(sent.Deliveries) != 1 {
+			t.Fatalf("message deliveries = %+v", sent.Deliveries)
+		}
+		run := waitPiConnectionRun(t, server, sent.Deliveries[0].ID)
+		if run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil || run.Receipt.Usage == nil ||
+			run.Receipt.Provider.Selection != selection || run.Receipt.Provider.Outcome != domain.ModelResponse {
+			t.Fatalf("temporary executable did not earn bound evidence: %+v", run)
+		}
+		observed := status()
+		if observed.Connectivity != domain.ConnectivityAvailable || observed.ConnectivityEvidence == nil ||
+			observed.ConnectivityEvidence.ObservedAt != run.Receipt.Provider.ObservedAt || !observed.Capabilities.Usage || observed.TrustObservedAt == nil {
+			t.Fatalf("execution evidence was not recorded: %+v", observed)
+		}
+		return observed
+	}
+
+	observed := runEvidence("run-discovered", initial.Selection())
+	const selectionPath = "/api/v1/providers/pi/selection"
+	choice := fmt.Sprintf(`{"path":%q,"version":%q}`, initial.Path, initial.Version)
+	piConnectionCall(t, server, http.MethodPost, selectionPath, choice, "pin-discovered", 200, nil)
+	assertRetained := func(phase string, observed domain.ProviderStatus) {
+		t.Helper()
+		got := status()
+		if got.Connectivity != observed.Connectivity || got.ConnectivityEvidence == nil || *got.ConnectivityEvidence != *observed.ConnectivityEvidence ||
+			!got.Capabilities.Usage || got.TrustObservedAt == nil || *got.TrustObservedAt != *observed.TrustObservedAt {
+			t.Fatalf("%s: pinning the same installation lost observed evidence: connectivity=%s usage=%t trust_observed=%t, identity was %s, now %s",
+				phase, got.Connectivity, got.Capabilities.Usage, got.TrustObservedAt != nil, observed.ExecutableIdentity, got.ExecutableIdentity)
+		}
+		t.Logf("%s retained the model and usage evidence observed at %s", phase, got.ConnectivityEvidence.ObservedAt.Format(time.RFC3339Nano))
+	}
+	assertRetained("after selection", observed)
+	closeServer()
+	server, adapter, _ := fixture.openConfigured(t, true, "")
+	assertRetained("after restart", observed)
+
+	pinned := runEvidence("run-pinned", status().Selection())
+	piConnectionCall(t, server, http.MethodPost, "/api/v1/providers/reprobe", "", "", 200, nil)
+	assertRetained("after a newer pinned run", pinned)
+	piConnectionCall(t, server, http.MethodPost, selectionPath, `{}`, "clear-pinned", 200, nil)
+	discovered := runEvidence("run-discovered-again", status().Selection())
+	piConnectionCall(t, server, http.MethodPost, selectionPath, choice, "pin-again", 200, nil)
+	assertRetained("after a newer discovery run", discovered)
+
+	assertFresh := func(path string) {
+		t.Helper()
+		got := piConnectionStatus(t, server, path, domain.AccountLoggedIn)
+		if got.Connectivity != domain.ConnectivityUnchecked || got.Capabilities.Usage || got.TrustObservedAt != nil {
+			t.Fatalf("another installation inherited execution evidence: %+v", got)
+		}
+		t.Logf("%s has no inherited run evidence", path)
+	}
+	other := filepath.Join(fixture.root, "other", "node_modules", "@earendil-works", "pi-coding-agent")
+	if err := os.CopyFS(other, os.DirFS(filepath.Dir(fixture.executable))); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", fixture.root+string(os.PathListSeparator)+other)
+	otherPath, err := filepath.EvalSymlinks(filepath.Join(other, "pi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	piConnectionCall(t, server, http.MethodPost, selectionPath, fmt.Sprintf(`{"path":%q,"version":%q}`, otherPath, initial.Version), "pin-other", 200, nil)
+	assertFresh(otherPath)
+
+	piConnectionCall(t, server, http.MethodPost, selectionPath, `{}`, "clear-other", 200, nil)
+	prior, err := os.Stat(fixture.executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(fixture.executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated := strings.Replace(string(script), "exec ", "exec\t", 1)
+	if updated == string(script) {
+		t.Fatal("replacement fixture did not change executable contents")
+	}
+	if err := os.WriteFile(fixture.executable, []byte(updated), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(fixture.executable, prior.ModTime(), prior.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	r := domain.RunRequest{ProviderID: "pi", SessionID: "replaced", CWD: fixture.root, Prompt: "离线验证"}
+	if got, err := adapter.Run(t.Context(), r, nil); got.State != domain.RunNotStarted || got.Process.PID != 0 || !errors.Is(err, domain.Unavailable) {
+		t.Fatalf("unprobed replacement launched: %+v, %v", got, err)
+	}
+	piConnectionCall(t, server, http.MethodPost, selectionPath, choice, "pin-replacement", 200, nil)
+	assertFresh(fixture.executable)
+}
+
 func TestRESTSelectedPiExecutableEarnsItsOwnEvidence(t *testing.T) {
 	fixture := newPiConnectionFixture(t, fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, piFixtureVendor, piFixtureModel))
 	script, err := os.ReadFile(fixture.executable)
@@ -413,8 +532,13 @@ func newPiConnectionFixture(t *testing.T, settings string) piConnectionFixture {
 
 func (f piConnectionFixture) open(t *testing.T, useRegistry bool) (*http.Server, domain.Provider, func()) {
 	t.Helper()
+	return f.openConfigured(t, useRegistry, f.executable)
+}
+
+func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, configuredPath string) (*http.Server, domain.Provider, func()) {
+	t.Helper()
 	data := filepath.Join(f.root, "data")
-	native := provider.New(f.executable, filepath.Join(f.root, "missing-codex"), filepath.Join(data, "providers"))
+	native := provider.New(configuredPath, filepath.Join(f.root, "missing-codex"), filepath.Join(data, "providers"))
 	var adapter interface {
 		domain.Provider
 		Close() error
@@ -682,6 +806,7 @@ func TestPiConnectionFixture(t *testing.T) {
 			}
 			emit(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "stop",
 				"provider": vendor, "model": reported,
+				"usage":   map[string]int{"input": 2, "output": 1, "cacheRead": 0, "cacheWrite": 0},
 				"content": []any{map[string]string{"type": "text", "text": reply}}}})
 			emit(map[string]any{"type": "agent_settled", "aborted": false})
 		}

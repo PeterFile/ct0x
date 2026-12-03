@@ -24,6 +24,9 @@ func (s *Service) Providers(ctx context.Context) ([]domain.ProviderStatus, error
 			var err error
 			if status.Install == domain.InstallPresent && status.Selection().Bound() {
 				statuses[i], err = r.ProviderSnapshot(status.Selection())
+				if err == nil {
+					err = mergeProviderSnapshots(r, &statuses[i], status.DiscoveredExecutableIdentity)
+				}
 			} else {
 				statuses[i], err = r.ProviderObservation(status.ID)
 			}
@@ -237,23 +240,10 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 			if err := tx.SaveProviderObservation(*status); err != nil {
 				return err
 			}
-			key := status.Selection()
-			if status.Install != domain.InstallPresent || !key.Bound() {
+			if status.Install != domain.InstallPresent || !status.Selection().Bound() {
 				continue
 			}
-			prior, err := tx.ProviderSnapshot(key)
-			if err == nil {
-				if prior.PiModel == status.PiModel && prior.PiResolvedModel == status.PiResolvedModel &&
-					(status.ID != "pi" || status.PiResolvedModel.Valid()) {
-					status.Connectivity, status.ConnectivityEvidence = prior.Connectivity, prior.ConnectivityEvidence
-				}
-				status.Trust, status.TrustObservedAt = prior.Trust, prior.TrustObservedAt
-				status.Capabilities = mergeCapabilities(status.Capabilities, prior.Capabilities)
-				status.Capabilities.Sandbox = prior.TrustObservedAt != nil && prior.Trust == domain.ProviderSandbox
-				if prior.CapabilityObservedAt != nil && (status.CapabilityObservedAt == nil || prior.CapabilityObservedAt.After(*status.CapabilityObservedAt)) {
-					status.CapabilityObservedAt = prior.CapabilityObservedAt
-				}
-			} else if !errors.Is(err, domain.NotFound) {
+			if err := mergeProviderSnapshots(tx, status, status.ExecutableIdentity, status.DiscoveredExecutableIdentity); err != nil {
 				return err
 			}
 			if err := tx.SaveProviderSnapshot(*status); err != nil {
@@ -273,6 +263,37 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 	s.probeMu.Unlock()
 	s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})
 	return s.Providers(ctx)
+}
+
+func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, executableIdentities ...string) error {
+	key := status.Selection()
+	for _, identity := range executableIdentities {
+		if identity == "" {
+			continue
+		}
+		key.ExecutableIdentity = identity
+		prior, err := r.ProviderSnapshot(key)
+		if errors.Is(err, domain.NotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if prior.ConnectivityEvidence != nil && prior.PiModel == status.PiModel && prior.PiResolvedModel == status.PiResolvedModel &&
+			(status.ID != "pi" || status.PiResolvedModel.Valid()) &&
+			(status.ConnectivityEvidence == nil || prior.ConnectivityEvidence.ObservedAt.After(status.ConnectivityEvidence.ObservedAt)) {
+			status.Connectivity, status.ConnectivityEvidence = prior.Connectivity, prior.ConnectivityEvidence
+		}
+		if prior.TrustObservedAt != nil && newerObservation(*prior.TrustObservedAt, status.TrustObservedAt) {
+			status.Trust, status.TrustObservedAt = prior.Trust, prior.TrustObservedAt
+		}
+		status.Capabilities = mergeCapabilities(status.Capabilities, prior.Capabilities)
+		status.Capabilities.Sandbox = status.TrustObservedAt != nil && status.Trust == domain.ProviderSandbox
+		if prior.CapabilityObservedAt != nil && newerObservation(*prior.CapabilityObservedAt, status.CapabilityObservedAt) {
+			status.CapabilityObservedAt = prior.CapabilityObservedAt
+		}
+	}
+	return nil
 }
 
 func mergeCapabilities(a, b domain.AdapterCapabilities) domain.AdapterCapabilities {

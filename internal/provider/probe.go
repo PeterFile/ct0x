@@ -149,8 +149,11 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		if out.Install != domain.InstallPresent {
 			return
 		}
-		out.ExecutableIdentity = binding.identity()
+		out.ExecutableIdentity = binding.identity(binding.contentSHA256)
 		if ctx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume) {
+			if selected && binding.fromMetadata {
+				out.DiscoveredExecutableIdentity = binding.identity("")
+			}
 			binding.selection = out.Selection()
 			binding.accountReady = out.Account == domain.AccountLoggedIn || out.Account == domain.AccountNotRequired
 			p.rememberExecutable(binding)
