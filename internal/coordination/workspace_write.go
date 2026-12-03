@@ -19,8 +19,14 @@ const (
 	writeEditList   = writeEdit + `(?:` + writeJoin + writeEdit + `)*`
 	writeQuantifier = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部|其他)的?) *`
 	writeAttribute  = `(?:内容|结构|(?:默认)?配置|编码|权限|名称|路径|格式|默认值)`
+	writePathPrefix = `(?:[\w.-]*/)`
+	writeFileName   = `\.?[\w-]+(?:\.[\w-]+)*`
+	inlineFileToken = "\ufff9"
+	writeFilePath   = writePathPrefix + `*` + writeFileName
+	writeFileRef    = `(?:` + writeFilePath + `|` + inlineFileToken + `)`
+	writeNamedFile  = `(?:` + writePathPrefix + `+` + writeFileName + `|[\w-]*(?:\.[\w-]+)+|` + inlineFileToken + `)`
 	writeTarget     = `(?:` + writeQuantifier + `)?(?:(?:工作区|项目|本地) *(?:[内中里] *)?的? *)?` +
-		`(?:源?文件|配置(?:文件)?|源?代码|源码|目录|工作区|仓库)` +
+		`(?:(?:源?文件|配置(?:文件)?)(?: *` + writeFileRef + `)?|源?代码|源码|目录|工作区|仓库|` + writeNamedFile + `)` +
 		`(?: *(?:[内中里] *)?的? *` + writeAttribute + `(?:` + writeJoin + writeAttribute + `)*)?`
 	writeTargets  = writeTarget + `(?:` + writeJoin + writeTarget + `)*`
 	writeMutation = `(?:(?:在工作区 *)?` + writeEditList + ` *` + writeTargets +
@@ -33,15 +39,16 @@ const (
 )
 
 var (
-	writeDirective = regexp.MustCompile(`(?i)^((?:(?:目标|计划)[：:] *)?(?:` + writeRequester + `)?)(?:(?:现在|马上|先) *)?` + writeAction)
-	writeHold      = regexp.MustCompile(`(?i)^(?:(?:先|暂时|这次|本次|本轮|必须) *|` + writeRequester + `)*(?:` +
+	inlineWriteFile = regexp.MustCompile("`" + writeFilePath + "`")
+	writeDirective  = regexp.MustCompile(`(?i)^((?:(?:目标|计划)[：:] *)?(?:` + writeRequester + `)?)(?:(?:现在|马上|先) *)?` + writeAction)
+	writeHold       = regexp.MustCompile(`(?i)^(?:(?:先|暂时|这次|本次|本轮|必须) *|` + writeRequester + `)*(?:` +
 		writeRestriction + writeElaboration +
 		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
 		`|(?:只(?:能)?|仅(?:限|可|能)?) *(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
 		`)(?: *吧)? *[.!！]?$`)
 	attributeComplement = regexp.MustCompile(`^的 *(?:是|人|原因|话|做法|说法|方法|方式|规定|要求)|[时前后] *(?:先|要|才|再|请|就|须)`)
 	pastRestriction     = regexp.MustCompile(`(?:是|属于) *(?:上次|上一?轮|此前|先前|之前|以前|当时|原来|旧) *的? *(?:要求|规定|约定|指令|口径|限制|说明|规则)`)
-	writeComplement     = regexp.MustCompile(`^(?:(?:\x{fffc}|[\w./-]*\.[\w-]+) *)?(?:` +
+	writeComplement     = regexp.MustCompile(`^(?:(?:\x{fffc}|` + writeFileRef + `) *)?(?:` +
 		`的是|的人|的原因|这件事|一事|是|[以之]?[前后]|时|了|过|已|曾|` +
 		writeObjectSuffix + ` *(?:(?:又|再次|仍(?:然)?|还是|刚才|刚刚) *)*(?:` +
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
@@ -84,6 +91,7 @@ func WorkspaceWriteProhibited(text string) bool {
 
 func workspaceWriteIntent(text string) writeIntent {
 	intent := writeUnspecified
+	text = inlineWriteFile.ReplaceAllString(text, inlineFileToken)
 	for _, statement := range intentStatement.FindAllString(directiveText(text, true), -1) {
 		statement = strings.TrimSpace(statement)
 		question := strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?")
@@ -109,7 +117,7 @@ func workspaceWriteIntent(text string) writeIntent {
 				if speech == "" && i+1 < len(clauses) {
 					speech = withoutExplanations(clauses[i+1])
 				}
-				if speech != "\ufffc" {
+				if speech != "\ufffc" && speech != inlineFileToken {
 					break
 				}
 				previousDirective = false
