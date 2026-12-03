@@ -245,7 +245,8 @@ func workRequest(statement string) bool {
 			return true
 		}
 	}
-	return false
+	match := writeDirective.FindStringSubmatch(statement)
+	return match != nil && match[2] != "" && !writeComplement.MatchString(withoutExplanations(statement[len(match[0]):]))
 }
 
 type InvestigationScope int

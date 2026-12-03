@@ -14,12 +14,15 @@ const (
 	codeWriteAction      = `(?:修改|改|实现)代码(?:( *的? *` + codeSample + `)( *(?:文件|` + writeExplicitFile + `))?)?`
 	writeAction          = `(?:(?:修改|(?:把结果 *)?写入|替换)(?:工作区)?文件|` + codeWriteAction + `|` + workspaceWriteAction + `)`
 	writeRequester       = `(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *`
-	writeDenial          = `(?:不要|别|不用|无需|禁止|严禁|不得|不许|不能|不允许|不准|不可|不|勿|切勿) *(?:(?:擅自|直接|实际) *)?`
-	writeObjectSuffix    = `(?: *的? *(?:内容|结构|配置|编码))?`
-	writeConjunction     = `(?:以及|并且|并)`
+	writeManner          = `(?:按(?:照)?|依照|遵照|照|根据|依据) *(?:(?:原有|现有|已有|既有|既定|上述|此前|之前|双方|已经?|原) *)*` +
+		`(?:(?:约定|定|商定|确定|确认|批准|通过) *的? *)?(?:约定|协议|方案|计划|要求|规则|规范|步骤|流程|顺序)`
+	writeModifier     = `(?:(?:现在|马上|先|暂时|这次|本次|本轮|然后|接着|随后|再|依次|逐项|` + writeManner + `) *)`
+	writeDenial       = `(?:不要|别|不用|无需|禁止|严禁|不得|不许|不能|不允许|不准|不可|不|勿|切勿) *(?:(?:擅自|直接|实际) *|` + writeModifier + `)*`
+	writeObjectSuffix = `(?: *的? *(?:内容|结构|配置|编码))?`
+	writeConjunction  = `(?:以及|并且|并)`
 
 	writeJoin       = ` *(?:` + writeConjunction + `|或者|和|与|及|或|、) *`
-	writeEdit       = `(?:(?:(?:把|将) *(?:结果|改动|修改|变更|内容|代码) *)?(?:写入|写回|回写|保存到)|写入|写回|回写|写|保存|修改|改动|更改|改写|改|编辑|替换|更新|删除|创建|覆盖|实现)`
+	writeEdit       = `(?:(?:(?:把|将) *(?:结果|改动|修改|变更|内容|代码) *)?(?:写入|写回|回写|保存到)|写入|写回|回写|写|保存|修改|改动|更改|改写|改|编辑|替换|更新|删除|创建|覆盖|实现|触碰|碰|动)`
 	writeEditList   = writeEdit + `(?:` + writeJoin + writeEdit + `)*`
 	writeQuantifier = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部|其他)的?) *`
 	writeAttribute  = `(?:内容|结构|(?:默认)?配置|编码|权限|名称|路径|格式|默认值)`
@@ -47,14 +50,14 @@ const (
 	writeMutation = `(?:(?:在工作区 *)?` + writeEditList + ` *` + writeTargets +
 		`|对 *` + writeTargets + ` *(?:进行|作|做)? *(?:任何|任意)? *` + writeEditList + `)`
 	writeRestriction = `(?:` + writeDenial + `(?:` + writeMutation + `(?:` + writeJoin + `(?:` + writeDenial + `)?` + writeMutation + `)*|写入|写回|回写|落盘|写盘|存盘|写入磁盘|保存到(?:磁盘|本地|工作区|仓库|文件)|git worktree)` +
-		`|` + writeTargets + ` *(?:都|也|均|一律)? *` + writeDenial + writeEditList + `)`
+		`|` + writeTargets + ` *(?:(?:都|也|均|一律) *|` + writeModifier + `)*` + writeDenial + writeEditList + `)`
 	writeOutputOnly  = `(?:只(?:能)?|仅(?:限|可|能)?) *`
 	replyOnlyOutput  = writeOutputOnly + `在 *(?:回复|答复|回答)(?:[里中内])? *(?:展示|显示|列出|贴出|给出|输出|提供) *(.*?)`
 	writeElaboration = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
 		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
 		`|((?:以 *[^ 前后内外()（）]|来|用来|用于|为了|保持|保留|恢复|修复|避免|确保) *[^()（）]+)))?`
 
-	approvalAction      = `(?:动手|开工|开始(?:做|执行)|执行|落盘|写入|写回|` + writeMutation + `)`
+	approvalAction      = writeModifier + `*(?:动手|开工|开始(?:做|执行)|执行|落盘|写入|写回|` + writeMutation + `)`
 	approvalResult      = `(?:确认|同意|批准|回复|通过|审阅|拍板)`
 	approvalSequence    = `(?:再|就|才(?:能)?|方可) *(?:请 *)?`
 	approvalReceipt     = `(?:得到|获得|取得|经(?:过)?|等(?:待)?|待)`
@@ -71,8 +74,8 @@ var (
 		`“[^”\r\n]*”|‘[^’\r\n]*’|「[^」\r\n]*」|『[^』\r\n]*』|"[^"\r\n]*")`)
 	quotedWriteFile  = regexp.MustCompile(`^(?:(?:` + quotedPathPart + `)?/)*(?:` + quotedPathPart + `)?` + writeExtension + `$`)
 	bareBacktickFile = regexp.MustCompile(`^` + writePathPrefix + `*` + writeBareName + `$`)
-	writeDirective   = regexp.MustCompile(`(?i)^((?:(?:目标|计划)[：:] *)?(?:` + writeRequester + `)?)(?:(?:现在|马上|先) *)?` + writeAction)
-	writeHold        = regexp.MustCompile(`(?i)^(?:(?:先|暂时|这次|本次|本轮|必须) *|` + writeRequester + `)*(?:` +
+	writeDirective   = regexp.MustCompile(`(?i)^(?:(目标|计划)[：:] *)?` + writeModifier + `*(` + writeRequester + `)?` + writeModifier + `*` + writeAction)
+	writeHold        = regexp.MustCompile(`(?i)^(?:必须 *|` + writeModifier + `|` + writeRequester + `)*(?:` +
 		writeRestriction + writeElaboration +
 		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
 		`|` + writeOutputOnly + `(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
@@ -271,11 +274,11 @@ func (input writeText) intent(context writeContext) writeIntent {
 			}
 			match := writeDirective.FindStringSubmatch(clause)
 			if match != nil {
-				directive, requester, sample, file := match[0], match[1], match[2], match[3]
+				directive, objective, requester, sample, file := match[0], match[1], match[2], match[3], match[4]
 				complement := withoutExplanations(clause[len(directive):])
 				if writeComplement.MatchString(complement) {
 					activeRequest = false
-				} else if !conditional && (i == 0 || requester != "" || (previousDirective && !strings.HasPrefix(complement, "的"))) {
+				} else if !conditional && (i == 0 || objective != "" || requester != "" || (previousDirective && !strings.HasPrefix(complement, "的"))) {
 					if !question && context == writeSource && (sample == "" || file != "") {
 						intent = writeRequested
 					}
