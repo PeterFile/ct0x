@@ -156,7 +156,7 @@ func piStandaloneVersion(path string) (string, string) {
 
 func codexPackageVersion(path string) (string, string) {
 	bin := filepath.Dir(path)
-	if filepath.Base(path) != "codex" || filepath.Base(bin) != "bin" {
+	if filepath.Base(path) != "codex" || filepath.Base(bin) != "bin" || !hasNativeExecutableHeader(path) {
 		return "", ""
 	}
 	manifest := filepath.Join(filepath.Dir(bin), "codex-package.json")

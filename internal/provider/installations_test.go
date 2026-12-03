@@ -34,9 +34,7 @@ func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
 	if err := os.WriteFile(manifest, []byte(metadata), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(fixture(t, "codex", "ok"), choice.Path); err != nil {
-		t.Fatal(err)
-	}
+	copyDiscoveryExecutable(t, choice.Path)
 	t.Setenv("PATH", strings.Join([]string{filepath.Dir(choice.Path), filepath.Dir(fallback)}, string(os.PathListSeparator)))
 	open := func() (*http.Server, func()) {
 		t.Helper()
@@ -104,6 +102,14 @@ func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyDiscoveryExecutable(t, choice.Path+".replacement")
+	if f, err := os.OpenFile(choice.Path+".replacement", os.O_WRONLY|os.O_APPEND, 0); err != nil {
+		t.Fatal(err)
+	} else {
+		_, writeErr := f.Write([]byte("modified"))
+		if closeErr := f.Close(); writeErr != nil || closeErr != nil {
+			t.Fatalf("modify replacement: %v %v", writeErr, closeErr)
+		}
+	}
 	if err := os.Rename(choice.Path+".replacement", choice.Path); err != nil {
 		t.Fatal(err)
 	}

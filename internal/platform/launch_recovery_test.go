@@ -104,7 +104,8 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &testProvider{runs: make(chan domain.RunRequest, 8)}
-	bin := filepath.Join(dir, "bin", "codex")
+	pkgRoot := filepath.Join(dir, "node_modules", "@openai", "codex")
+	bin := filepath.Join(pkgRoot, "bin", "codex")
 	native := provider.New("", bin, filepath.Join(dir, "provider"))
 	launcher := &crashLaunchProvider{testProvider: p, native: native, stubBoot: os.Getenv("AW_LAUNCH_CRASH_STUB_BOOT")}
 	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, launcher)
@@ -128,19 +129,11 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	f := fixture{ctx: ctx, s: s, db: db, p: p, scope: scope}
 	member := f.member(t, "执行成员", domain.Permanent)
 	f.authorizeWrite(t, member, root)
-	if err := os.Mkdir(filepath.Dir(bin), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
 		t.Fatal(err)
 	}
-	const manifest = `{
-		"layoutVersion": 1,
-		"version": "0.172.0",
-		"variant": "codex",
-		"target": "x86_64-apple-darwin",
-		"entrypoint": "bin/codex",
-		"pathDir": "codex-path",
-		"resourcesDir": "codex-resources"
-	}`
-	if err := os.WriteFile(filepath.Join(dir, "codex-package.json"), []byte(manifest), 0600); err != nil {
+	const manifest = `{"name":"@openai/codex","version":"0.172.0","bin":"bin/codex"}`
+	if err := os.WriteFile(filepath.Join(pkgRoot, "package.json"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n: > \"$TMPDIR/native-started\"\nexec /bin/sleep 120\n"), 0700); err != nil {

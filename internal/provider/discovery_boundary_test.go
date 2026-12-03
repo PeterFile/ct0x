@@ -204,6 +204,13 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch filepath.Base(os.Args[0]) {
 		case "pi", "codex":
+			if filepath.Base(os.Args[0]) == "codex" && slices.Contains(os.Args[1:], "app-server") {
+				if _, err := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(os.Args[0])), "codex-package.json")); err == nil {
+					os.Args = append([]string{os.Args[0], "--", "codex", "ok"}, os.Args[1:]...)
+					TestProviderFixture(nil)
+					os.Exit(2)
+				}
+			}
 			if err := os.WriteFile(os.Args[0]+".ran", []byte(strings.Join(os.Args[1:], " ")), 0600); err != nil {
 				os.Exit(2)
 			}
