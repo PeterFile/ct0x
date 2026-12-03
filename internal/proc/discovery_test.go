@@ -212,20 +212,36 @@ func TestFindToolsIncludesHomebrewVersionsFromStaticSystemPath(t *testing.T) {
 	if !slices.Equal(f.system, []string{f.bin, systemBin}) {
 		t.Fatalf("static system directories = %v", f.system)
 	}
-	install := func(version string) string {
+	var native string
+	switch runtime.GOOS {
+	case "darwin":
+		native = "\xcf\xfa\xed\xfe"
+	case "linux":
+		native = "\x7fELF"
+	default:
+		t.Skip("Codex release discovery requires macOS or Linux")
+	}
+	install := func(version, body string) string {
 		dir := filepath.Join(prefix, "Cellar", "codex", version)
 		manifest := fmt.Sprintf(`{"layoutVersion":1,"version":%q,"variant":"codex","target":"x86_64-apple-darwin","entrypoint":"bin/codex","pathDir":"codex-path","resourcesDir":"codex-resources"}`, version)
 		put(t, filepath.Join(dir, "codex-package.json"), manifest, 0600)
-		return physicalPath(t, script(t, filepath.Join(dir, "bin", "codex"), "exit 1"))
+		return physicalPath(t, put(t, filepath.Join(dir, "bin", "codex"), body, 0o700))
 	}
-	old, latest := install("0.172.0"), install("0.173.0")
+	old, latest := install("0.172.0", native), install("0.173.0", native)
 	script(t, filepath.Join(prefix, "Cellar", "codex", "0.174.0", "bin", "codex"), "exit 1")
+	spoofed := install("0.175.0", "#!/bin/sh\nexit 1\n")
 	link(t, filepath.Join(systemBin, "codex"), latest)
 	if got := f.findTools("codex"); !slices.Equal(got, []string{latest, old}) {
 		t.Fatalf("Homebrew candidate paths = %v", got)
 	}
 	if got := f.version(context.Background(), "codex", old, MetadataOnly); got != "0.172.0" {
 		t.Fatalf("Homebrew metadata version = %q", got)
+	}
+	if got := f.version(context.Background(), "codex", spoofed, MetadataOnly); got != "" {
+		t.Fatalf("shell script beside codex-package.json returned metadata version = %q", got)
+	}
+	if version, files := ExecutableMetadata("codex", spoofed); version != "" || len(files) != 1 || files[0] != spoofed {
+		t.Fatalf("shell script beside codex-package.json returned binding metadata %q %v", version, files)
 	}
 }
 
