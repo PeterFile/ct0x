@@ -387,7 +387,9 @@ function ExperienceMessages({ scope, context, retiring }: { scope: Scope; contex
   </>;
 }
 
-function ProvenanceFields({ scope, context, retiring }: { scope: Scope; context: PanelContext; retiring?: boolean }) {
+function ProvenanceFields({ scope, context, retiring, onLinkedChange }: {
+  scope: Scope; context: PanelContext; retiring?: boolean; onLinkedChange?: (linked: boolean) => void;
+}) {
   const channel = channelPath(scope);
   const [opened, setOpened] = useState(false);
   const [task, setTask] = useState<Task>();
@@ -402,10 +404,10 @@ function ProvenanceFields({ scope, context, retiring }: { scope: Scope; context:
   const accepted = (reviews.data?.items ?? []).flatMap(review => {
     if (review.outcome !== "accepted" || review.reviewed_by !== "user") return [];
     const submission = submissions.data?.items.find(item => item.id === review.submission_id);
-    return submission ? [{ id: review.id, submission }] : [];
+    if (!submission || (retiring && !submission.artifacts?.length)) return [];
+    return [{ id: review.id, submission }];
   });
-  const hasSubmissionArtifacts = Boolean(receipt?.submission.artifacts?.length);
-  const artifacts = usePage<Artifact>(context, opened && (!retiring || hasSubmissionArtifacts) ? channel + "/artifacts" : "");
+  const artifacts = usePage<Artifact>(context, opened && (!retiring || receipt) ? channel + "/artifacts" : "");
   const versions = usePage<ArtifactVersion>(context, artifact ? channel + "/artifacts/" + id(artifact.id) + "/versions" : "");
   const artifactOptions = (artifacts.data?.items ?? []).filter(item => !receipt ||
     receipt.submission.artifacts?.some(ref => ref.artifact_id === item.id));
@@ -415,16 +417,18 @@ function ProvenanceFields({ scope, context, retiring }: { scope: Scope; context:
     <summary>关联任务与成果证据</summary>
     {opened && <>
       <SourceSelect name="task_id" label="来源任务" items={tasks.data?.items ?? []} selected={task} describe={item => item.title}
-        onPick={item => { setTask(item); setReceipt(undefined); setArtifact(undefined); setVersion(undefined); }} />
+        onPick={item => { setTask(item); setReceipt(undefined); setArtifact(undefined); setVersion(undefined); onLinkedChange?.(Boolean(item)); }} />
       {tasks.controls}
       {task && <>
         <SourceSelect name="review_id" label="已接纳提交" items={accepted} selected={receipt} required={retiring}
           describe={item => item.submission.summary} onPick={item => { setReceipt(item); setArtifact(undefined); setVersion(undefined); }} />
         <input type="hidden" name="submission_id" value={receipt?.submission.id ?? ""} />
+        {retiring && submissions.data && reviews.data && accepted.length === 0 &&
+          <p>此任务没有带成果版本的已接纳提交，停用时可不关联任务证据。</p>}
         {submissions.controls}{reviews.controls}
       </>}
-      {(!retiring || hasSubmissionArtifacts) && <>
-        <SourceSelect name="artifact_id" label="来源成果" items={artifactOptions} selected={artifact}
+      {(!retiring || receipt) && <>
+        <SourceSelect name="artifact_id" label="来源成果" items={artifactOptions} selected={artifact} required={retiring}
           onPick={item => { setArtifact(item); setVersion(undefined); }} describe={item => item.name} />
         {artifacts.controls}
         {artifact && <>
@@ -442,6 +446,7 @@ function ProvenanceFields({ scope, context, retiring }: { scope: Scope; context:
 function ExperienceDetails({ item, path, context, write }: ViewProps & { item: ProjectExperience; path: string }) {
   const retired = item.retirement;
   const scope: Scope = { project_id: item.project_id, channel_id: item.channel_id, thread_id: item.thread_id };
+  const [linkedRetirement, setLinkedRetirement] = useState(false);
   function sourceMessage(label: string, message_id?: string) {
     if (!message_id || !context.onMessageJump) return undefined;
     return <button type="button" onClick={() => context.onMessageJump?.({ project_id: item.project_id, channel_id: item.channel_id, message_id })}>
@@ -469,8 +474,8 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
         return write.send(path + "/" + id(item.id) + "/retire", "POST", body, "经验已停用，来源与原结论仍可查看。");
       }}>
         <ExperienceMessages scope={scope} context={context} retiring />
-        <Field label="替代版本" name="replacement_version" />
-        <ProvenanceFields scope={scope} context={context} retiring />
+        <Field label="替代版本" name="replacement_version" required={linkedRetirement} />
+        <ProvenanceFields scope={scope} context={context} retiring onLinkedChange={setLinkedRetirement} />
         <Submit label="确认停用经验" busy={write.busy} />
       </Form>
     </details>}

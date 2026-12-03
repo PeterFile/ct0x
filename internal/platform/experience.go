@@ -98,9 +98,20 @@ func (s *Service) RetireExperience(ctx context.Context, project, id domain.ID, i
 		if in.RetirementMessageID == "" {
 			return out, domain.Invalid
 		}
+		hasWorkEvidence := in.TaskID != "" || in.SubmissionID != "" || in.ReviewID != "" || in.Artifact != nil
+		if hasWorkEvidence {
+			if in.TaskID == "" || in.SubmissionID == "" || in.ReviewID == "" ||
+				in.Artifact == nil || in.Artifact.ArtifactID == "" || in.Artifact.VersionID == "" ||
+				strings.TrimSpace(in.ReplacementVersion) == "" {
+				return out, domain.Problem{Code: domain.Invalid, Message: "关联任务证据停用经验时，请同时提供替代版本、已接纳提交及其钉选成果版本"}
+			}
+		}
 		evidence, err := readExperienceEvidence(tx, scope, in.RetirementMessageID, in.ReviewID, in.SubmissionID, in.TaskID, in.Artifact)
 		if err != nil {
 			return out, err
+		}
+		if hasWorkEvidence && !slices.Contains(evidence.submission.Artifacts, *in.Artifact) {
+			return out, domain.Problem{Code: domain.Invalid, Message: "关联任务证据停用经验时，请同时提供替代版本、已接纳提交及其钉选成果版本"}
 		}
 		if out.ConfirmationMessageID != "" {
 			confirmation, err := tx.Message(scope, out.ConfirmationMessageID)
