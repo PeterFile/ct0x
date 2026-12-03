@@ -467,12 +467,7 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 		return s.readVerifierArtifact(ctx, id, ref)
 	case domain.ToolRecordVerification:
 		in, ok := call.Input.(domain.ToolRecordVerificationInput)
-		if !ok || strings.TrimSpace(in.Evidence) == "" || len(in.Evidence) > 8192 {
-			return nil, domain.Invalid
-		}
-		switch in.Outcome {
-		case domain.VerificationPassed, domain.VerificationFailed, domain.VerificationInconclusive:
-		default:
+		if !ok {
 			return nil, domain.Invalid
 		}
 		var a access
@@ -482,6 +477,14 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 			a, err = boundVerifierAccess(tx, id)
 			return err
 		}, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
+			if strings.TrimSpace(in.Evidence) == "" || len(in.Evidence) > 8192 {
+				return domain.Verification{}, domain.Invalid
+			}
+			switch in.Outcome {
+			case domain.VerificationPassed, domain.VerificationFailed, domain.VerificationInconclusive:
+			default:
+				return domain.Verification{}, domain.Invalid
+			}
 			work, err := currentVerificationWork(tx, a)
 			if err != nil {
 				return domain.Verification{}, err

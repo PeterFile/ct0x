@@ -307,10 +307,13 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		})
 	case domain.ToolPublishRunExplanation:
 		in, ok := call.Input.(domain.ToolExplanationInput)
-		if !ok || strings.TrimSpace(in.Text) == "" {
+		if !ok {
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.RunExplanation, error) {
+			if strings.TrimSpace(in.Text) == "" {
+				return domain.RunExplanation{}, domain.Invalid
+			}
 			out := domain.RunExplanation{TurnID: a.turn.ID, Text: in.Text, CreatedAt: now()}
 			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
 			return out, tx.InsertExplanation(a.turn.Scope, a.member.ID, in.IdempotencyKey, out)

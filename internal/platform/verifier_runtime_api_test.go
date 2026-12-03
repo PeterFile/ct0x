@@ -241,9 +241,9 @@ func TestVerifierRecordIdempotencyConflictPrecedesBusinessValidation(t *testing.
 	oversized := strings.Repeat("a", 8193)
 	conflictResp := f.tool(tr, verifierMCP, "record_verification",
 		`{"idempotency_key":"v-key-1","outcome":"passed","evidence":"`+oversized+`"}`)
-	if conflictResp.Code != http.StatusOK || !strings.Contains(conflictResp.Body.String(), `"isError":true`) ||
-		!strings.Contains(conflictResp.Body.String(), `"conflict"`) || strings.Contains(conflictResp.Body.String(), `-32602`) {
-		t.Fatalf("same key with oversized evidence must report conflict, got %d %s", conflictResp.Code, conflictResp.Body.String())
+	problem := libraryToolPayload[domain.Problem](t, response[libraryRPCResult](t, conflictResp, http.StatusOK), true)
+	if problem.Code != domain.Conflict {
+		t.Fatalf("same key with oversized evidence returned %+v, want conflict", problem)
 	}
 
 	freshInvalid := f.tool(tr, verifierMCP, "record_verification",
