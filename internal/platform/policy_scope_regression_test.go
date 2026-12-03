@@ -17,24 +17,29 @@ import (
 const noWorkspaceWrites = "约束：不要修改文件，只提交方案"
 
 func TestThreadWriteConstraintRecheckedAtApproval(t *testing.T) {
-	for _, effect := range []string{"authorize", "authorize_permanent"} {
-		t.Run(effect, func(t *testing.T) {
+	for _, tc := range []struct{ name, effect, constraint string }{
+		{"authorize", "authorize", noWorkspaceWrites},
+		{"authorize_permanent", "authorize_permanent", noWorkspaceWrites},
+		{"prior approval condition", "authorize_permanent", "约束：只有我确认后才能动手。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			worker := f.member(t, "配置负责人", domain.Permanent)
 			grant := writeGrant(t, f, worker.ID, "directory")
 			r := f.message(t, domain.MessageInput{Content: "请修改文件配置。"}, key("pending scoped write"))
 			grantDecisionChoice(t, r.Decision, grant)
 			choice := slices.IndexFunc(r.Decision.Question.Options, func(option domain.DecisionOption) bool {
-				return option.Effect == effect && option.GrantID == grant.ID
+				return option.Effect == tc.effect && option.GrantID == grant.ID
 			})
 			if choice < 0 {
 				t.Fatal("initial request did not offer scoped approval")
 			}
-			f.message(t, domain.MessageInput{ThreadID: r.Message.ThreadID, Content: noWorkspaceWrites, Routing: domain.RoutePublic}, key("new thread constraint"))
+			f.message(t, domain.MessageInput{ThreadID: r.Message.ThreadID, Content: tc.constraint, Routing: domain.RoutePublic}, key("new thread constraint"))
 			in := domain.AnswerInput{Version: r.Decision.Version, OptionIndex: &choice}
-			res := libraryRequest(t, libraryAPI(t, f), http.MethodPost, "/api/v1/me/decisions/"+string(r.Decision.ID)+"/answer", effect, "", in)
+			res := libraryRequest(t, libraryAPI(t, f), http.MethodPost, "/api/v1/me/decisions/"+string(r.Decision.ID)+"/answer", tc.effect, "", in)
+			t.Logf("%s returned HTTP %d after %q", tc.effect, res.Code, tc.constraint)
 			if res.Code != http.StatusPreconditionFailed {
-				t.Errorf("%s after a thread constraint returned HTTP %d, want 412", effect, res.Code)
+				t.Errorf("%s after a thread constraint returned HTTP %d, want 412", tc.effect, res.Code)
 			}
 			tasks, taskErr := f.s.Tasks(f.ctx, r.Message.Scope, domain.PageQuery{})
 			p, policyErr := f.s.Policy(f.ctx, r.Message.Scope)
