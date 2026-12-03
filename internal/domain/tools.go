@@ -327,4 +327,5 @@ type ExecutionIdentity struct {
 	AssignmentID ID
 	Generation   int64
 	ClaimToken   string
+	Process      ProcessIdentity
 }

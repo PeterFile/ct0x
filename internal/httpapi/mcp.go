@@ -103,7 +103,7 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 			}
 			return
 		}
-		observe := func() { s.ObserveMCP(r.Context(), identity) }
+		observe := func() { s.ObserveMCP(context.WithoutCancel(r.Context()), identity) }
 		switch call.Method {
 		case "initialize":
 			var params struct {
@@ -214,10 +214,9 @@ func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code i
 }
 
 func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any, observe func()) {
-	if observe != nil {
+	if writeJSON(w, http.StatusOK, rpcResult{Version: "2.0", ID: id, Result: result}) && observe != nil {
 		observe()
 	}
-	WriteJSON(w, http.StatusOK, rpcResult{Version: "2.0", ID: id, Result: result})
 }
 
 func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err error, observe func()) {

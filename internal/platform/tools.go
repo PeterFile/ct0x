@@ -30,7 +30,7 @@ func tokenGeneration(t domain.Turn) int64 {
 
 func executionIdentity(t domain.Turn, w domain.Wakeup) domain.ExecutionIdentity {
 	return domain.ExecutionIdentity{Scope: t.Scope, MemberID: t.MemberID, SessionID: t.SessionID, TurnID: t.ID, TaskID: w.TaskID,
-		AttemptID: w.AttemptID, AssignmentID: w.AssignmentID, Generation: tokenGeneration(t), ClaimToken: t.ClaimToken}
+		AttemptID: w.AttemptID, AssignmentID: w.AssignmentID, Generation: tokenGeneration(t), ClaimToken: t.ClaimToken, Process: t.Process}
 }
 
 func toolActive(t domain.Turn) bool {
@@ -77,6 +77,10 @@ func (s *Service) ObserveMCP(ctx context.Context, id domain.ExecutionIdentity) {
 	}
 	run := binding.(*providerRunBinding)
 	if run.mcp.Load() {
+		return
+	}
+	if id.Process.PID > 1 && run.process == id.Process {
+		run.mcp.Store(true)
 		return
 	}
 	_ = s.db.View(ctx, func(r domain.Reader) error {

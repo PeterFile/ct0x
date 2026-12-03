@@ -177,6 +177,10 @@ func WriteError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func WriteJSON(w http.ResponseWriter, status int, value any) {
+	_ = writeJSON(w, status, value)
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) bool {
 	body, encodeErr := json.Marshal(value)
 	if encodeErr != nil {
 		status = http.StatusInternalServerError
@@ -186,5 +190,12 @@ func WriteJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	body = append(body, '\n')
-	_, _ = w.Write(body)
+	n, err := w.Write(body)
+	if encodeErr != nil || err != nil || n != len(body) {
+		return false
+	}
+	if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return false
+	}
+	return true
 }
