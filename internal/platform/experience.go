@@ -38,7 +38,7 @@ func saveExperience(tx domain.Transaction, events *[]domain.Event, scope domain.
 	at := now()
 	confirmedAt := at
 	if actor != domain.LocalUser {
-		confirmedAt = evidence.confirmedAt(in)
+		confirmedAt = evidence.confirmedAt(in, original)
 		if confirmedAt.IsZero() {
 			return out, domain.Problem{Code: domain.PreconditionFailed, Message: "请引用明确确认此结论的消息或已接纳提交的原摘要"}
 		}
@@ -151,6 +151,13 @@ func (s *Service) ShareExperience(ctx context.Context, project, id domain.ID, in
 		if member.Status != domain.MemberActive || member.TaskID != "" {
 			return out, domain.Forbidden
 		}
+		earlyReview, err := reviewPredatesExperienceDiscussion(tx, item)
+		if err != nil {
+			return out, err
+		}
+		if earlyReview {
+			return out, domain.Problem{Code: domain.PreconditionFailed, Message: "该经验引用的验收早于原讨论。请重新确认结论后收录经验。"}
+		}
 		out.Message, err = recordMessage(tx, events, scope, domain.LocalUser, domain.SourcePolicy, "请查看本次分享的项目经验，核对适用范围和出处。")
 		if err != nil {
 			return out, err
@@ -173,7 +180,22 @@ func sharedExperience(r domain.Reader, w domain.Wakeup) (domain.ProjectExperienc
 	if item.ChannelID != w.ChannelID {
 		return domain.ProjectExperience{}, domain.Forbidden
 	}
+	earlyReview, err := reviewPredatesExperienceDiscussion(r, item)
+	if err != nil || earlyReview {
+		return domain.ProjectExperience{}, err
+	}
 	return item, nil
+}
+
+func reviewPredatesExperienceDiscussion(r domain.Reader, item domain.ProjectExperience) (bool, error) {
+	if item.ReviewID == "" || item.ConfirmationMessageID != "" || item.ConfirmedAt.Equal(item.SelectedAt) {
+		return false, nil
+	}
+	original, err := r.Message(domain.Scope{ProjectID: item.ProjectID, ChannelID: item.ChannelID}, item.OriginalMessageID)
+	if err != nil {
+		return false, err
+	}
+	return item.ConfirmedAt.Before(original.CreatedAt), nil
 }
 
 type experienceEvidence struct {
@@ -183,18 +205,18 @@ type experienceEvidence struct {
 	review     domain.Review
 }
 
-func (e experienceEvidence) confirmedAt(in domain.ExperienceInput) time.Time {
+func (e experienceEvidence) confirmedAt(in domain.ExperienceInput, original domain.Message) time.Time {
 	decision := experienceConclusion(in.Decision)
 	if decision == "" {
 		return time.Time{}
 	}
 	if e.message.ID == "" {
-		if experienceConclusion(e.submission.Summary) == decision {
+		if !e.review.CreatedAt.Before(original.CreatedAt) && experienceConclusion(e.submission.Summary) == decision {
 			return e.review.CreatedAt
 		}
 		return time.Time{}
 	}
-	if reply := e.message.ReplyToMessageID; reply != "" && reply != in.OriginalMessageID {
+	if reply := e.message.ReplyToMessageID; reply != "" && reply != original.ID {
 		return time.Time{}
 	}
 	if answer := e.answer; answer != nil && (answer.Kind != domain.GeneralDecision || answer.Question.Action != "" ||

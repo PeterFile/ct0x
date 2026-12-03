@@ -182,7 +182,9 @@ func scanExperience(row scanner) (x domain.ProjectExperience, err error) {
 }
 
 func (r repository) Experiences(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
-	query, args := optionalFilter(experienceSelect, "channel_id", s.ChannelID, []any{s.ProjectID})
+	query, args := optionalFilter(experienceSelect+` AND (review_id IS NULL OR confirmation_message_id IS NOT NULL OR confirmed_at=selected_at
+		OR NOT EXISTS(SELECT 1 FROM messages m WHERE m.id=project_experiences.original_message_id
+		AND m.created_at>project_experiences.confirmed_at))`, "channel_id", s.ChannelID, []any{s.ProjectID})
 	query, args = scopedRead(query, s, "thread_id", args...)
 	if terms := strings.Fields(text); len(terms) != 0 {
 		query += ` AND NOT EXISTS(SELECT 1 FROM json_each(?) term
