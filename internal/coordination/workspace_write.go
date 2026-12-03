@@ -3,6 +3,7 @@ package coordination
 import (
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -77,7 +78,7 @@ const (
 func WorkspaceWriteRequested(sources []string, constraints ...string) bool {
 	requested := false
 	for _, source := range sources {
-		switch workspaceWriteIntent(source) {
+		switch workspaceWriteIntent(source, false) {
 		case writeProhibited:
 			return false
 		case writeRequested:
@@ -96,13 +97,18 @@ func WorkspaceWriteRequested(sources []string, constraints ...string) bool {
 }
 
 func WorkspaceWriteProhibited(text string) bool {
-	return workspaceWriteIntent(text) == writeProhibited
+	return workspaceWriteIntent(text, true) == writeProhibited
 }
 
-func workspaceWriteIntent(text string) writeIntent {
+func workspaceWriteIntent(text string, constraint bool) writeIntent {
+	text = textOutsideQuotes(tokenizeWriteFiles(text), true)
+	if body, mode := constraintBody(strings.TrimSpace(text)); constraint || mode != NotConstraint {
+		if group, ok := groupedConstraint(body); ok {
+			text, constraint = group, true
+		}
+	}
 	intent := writeUnspecified
-	text = tokenizeWriteFiles(text)
-	for _, statement := range intentStatement.FindAllString(directiveText(text, true), -1) {
+	for _, statement := range intentStatement.FindAllString(maskExplanations(text), -1) {
 		statement = strings.TrimSpace(statement)
 		question := strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?")
 		if question {
@@ -137,7 +143,7 @@ func workspaceWriteIntent(text string) writeIntent {
 				!attributeComplement.MatchString(hold[1]) && !pastRestriction.MatchString(hold[1]+hold[2]) {
 				return writeProhibited
 			}
-			if question {
+			if question || constraint {
 				continue
 			}
 			currentDirective := workRequest(clause)
@@ -231,43 +237,82 @@ func matchingBackticks(text string, start, end int) (int, int) {
 const emptyExplanation = "()"
 
 func directiveText(text string, asciiSingleQuotes bool) string {
-	text = textOutsideQuotes(text, asciiSingleQuotes)
-	var outside strings.Builder
-	var closing []rune
-	var start, written int
-	for i, r := range text {
-		switch r {
-		case '(', '（':
-			if len(closing) == 0 {
-				start = i
-			}
-			if r == '(' {
-				closing = append(closing, ')')
-			} else {
-				closing = append(closing, '）')
-			}
-		case ')', '）':
-			if len(closing) == 0 {
-				continue
-			}
-			last := len(closing) - 1
-			if closing[last] != r {
-				closing = closing[:0]
-				continue
-			}
-			closing = closing[:last]
-			if len(closing) == 0 {
-				outside.WriteString(text[written:start])
-				outside.WriteString(emptyExplanation)
-				written = i + utf8.RuneLen(r)
-			}
-		}
+	return maskExplanations(textOutsideQuotes(text, asciiSingleQuotes))
+}
+
+func groupedConstraint(text string) (string, bool) {
+	terminator := func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("。.!！；;", r) }
+	text = strings.TrimRightFunc(strings.TrimSpace(text), terminator)
+	leadingEnd := len(text) - len(strings.TrimLeftFunc(text, func(r rune) bool {
+		return r == '(' || r == '（' || unicode.IsSpace(r)
+	}))
+	if leadingEnd == 0 {
+		return "", false
 	}
+	trailingStart := len(strings.TrimRightFunc(text, func(r rune) bool {
+		return r == ')' || r == '）' || terminator(r)
+	}))
+	var groupStart, groupEnd int
+	whole := false
+	scanParentheses(text, func(start, end int, _ bool) {
+		if groupEnd == 0 && start < leadingEnd && end > trailingStart {
+			groupStart, groupEnd = start, end
+		}
+		whole = whole || start == 0 && end == len(text)
+	})
+	if !whole {
+		return "", false
+	}
+	_, openingWidth := utf8.DecodeRuneInString(text[groupStart:])
+	_, closingWidth := utf8.DecodeLastRuneInString(text[:groupEnd])
+	return text[groupStart+openingWidth : groupEnd-closingWidth], true
+}
+
+func maskExplanations(text string) string {
+	var outside strings.Builder
+	var written int
+	scanParentheses(text, func(start, end int, outer bool) {
+		if outer {
+			outside.WriteString(text[written:start])
+			outside.WriteString(emptyExplanation)
+			written = end
+		}
+	})
 	if written == 0 {
 		return text
 	}
 	outside.WriteString(text[written:])
 	return outside.String()
+}
+
+func scanParentheses(text string, visit func(start, end int, outer bool)) {
+	type opening struct {
+		start int
+		close rune
+	}
+	var stack []opening
+	for i, r := range text {
+		switch r {
+		case '(', '（':
+			close := ')'
+			if r == '（' {
+				close = '）'
+			}
+			stack = append(stack, opening{i, close})
+		case ')', '）':
+			if len(stack) == 0 {
+				continue
+			}
+			last := len(stack) - 1
+			open := stack[last]
+			if open.close != r {
+				stack = stack[:0]
+				continue
+			}
+			stack = stack[:last]
+			visit(open.start, i+utf8.RuneLen(r), last == 0)
+		}
+	}
 }
 
 func withoutExplanations(text string) string {
