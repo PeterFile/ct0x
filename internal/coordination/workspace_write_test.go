@@ -208,6 +208,14 @@ func TestWorkspaceWriteRequested(t *testing.T) {
 		{"请分析沟通记录，值班人当时说，修改文件。", false},
 		{"请修改文件配置。仅输出实施计划。", false},
 		{"请整理配置变更方案，只引用群消息。", false},
+		{"请帮我整理方案。如果我确认方案，请修改文件 README.md。", false},
+		{"请帮我整理方案，如果我确认方案，请修改文件 README.md。", false},
+		{"请帮我整理方案，但如果我确认方案，请修改文件 README.md。", false},
+		{"请帮我整理方案但是如果我确认方案，请修改文件 README.md。", false},
+		{"请帮我整理方案。等我确认方案后，请修改文件 README.md。", false},
+		{"请帮我整理方案。确认方案后，请修改文件 README.md。", false},
+		{"请修改文件 README.md。除非我确认，不要修改文件。", false},
+		{"我确认方案，请修改文件 README.md。", true},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			if got := coordination.WorkspaceWriteRequested([]string{tc.text}); got != tc.want {
