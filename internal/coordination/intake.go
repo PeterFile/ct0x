@@ -84,6 +84,7 @@ const DiscussionDirectiveKeyword = "讨论"
 
 var (
 	intentStatement    = regexp.MustCompile(`[^。！？!?；;]+[！？!?]?`)
+	contrastConnector  = regexp.MustCompile(`但是?|不过|然而|可是`)
 	constraintEnvelope = regexp.MustCompile(`^(?:(补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|(约束|验收)[：:]) *`)
 	startDirective     = regexp.MustCompile(
 		`^(?:(?:好(?:的|吧)?|行|可以|我(?:同意|确认|决定))[，,：: ]*)?(?:那就|就)?(?:现在|马上|接下来|正式)?(?:请|麻烦)?(?:你们?)?` +
@@ -116,6 +117,22 @@ func constraintBody(text string) (string, ConstraintMode) {
 	default:
 		return body, ReplaceConstraints
 	}
+}
+
+func restrictionClauses(clause string) [3]string {
+	if connector := contrastConnector.FindStringIndex(clause); connector != nil {
+		before := strings.TrimSpace(clause[:connector[0]])
+		after := strings.TrimSpace(clause[connector[1]:])
+		if before == "" {
+			return [3]string{clause, after}
+		}
+		for _, part := range [...]string{before, after} {
+			if workRequest(part) || writeDirective.MatchString(part) || investigationDirective.MatchString(part) || startDirective.MatchString(part) {
+				return [3]string{clause, before, after}
+			}
+		}
+	}
+	return [3]string{clause}
 }
 
 func ConstraintChange(text string) ConstraintMode {
@@ -221,23 +238,29 @@ var (
 )
 
 func WorkspaceReadProhibited(text string) bool {
+statements:
 	for _, statement := range investigationStatement.FindAllString(textOutsideQuotes(text, true), -1) {
 		if strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?") {
 			continue
 		}
 		for _, clause := range strings.FieldsFunc(statement, func(r rune) bool { return strings.ContainsRune("，,（）()", r) }) {
 			clause, _ = constraintBody(strings.TrimSpace(clause))
-			if investigationCondition.MatchString(clause) {
-				break
-			}
-			if report := reportedSpeech.FindStringIndex(clause); report != nil && !investigationDirective.MatchString(clause) {
-				if strings.TrimSpace(clause[report[1]:]) != "\ufffc" {
-					break
+			for _, body := range restrictionClauses(clause) {
+				if body == "" {
+					continue
 				}
-				continue
-			}
-			if workspaceReadExclusion.MatchString(clause) || chatEvidenceOnly.MatchString(clause) {
-				return true
+				if investigationCondition.MatchString(body) {
+					continue statements
+				}
+				if report := reportedSpeech.FindStringIndex(body); report != nil && !investigationDirective.MatchString(body) {
+					if strings.TrimSpace(body[report[1]:]) != "\ufffc" {
+						continue statements
+					}
+					continue
+				}
+				if workspaceReadExclusion.MatchString(body) || chatEvidenceOnly.MatchString(body) {
+					return true
+				}
 			}
 		}
 	}

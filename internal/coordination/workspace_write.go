@@ -203,9 +203,14 @@ func (input writeText) intent(context writeContext) writeIntent {
 				previousDirective = false
 				continue
 			}
-			if hold := writeHold.FindStringSubmatch(body); hold != nil &&
-				!attributeComplement.MatchString(hold[1]) && !pastRestriction.MatchString(hold[1]+hold[2]) {
-				return writeProhibited
+			for _, limit := range restrictionClauses(body) {
+				if limit == "" {
+					continue
+				}
+				if hold := writeHold.FindStringSubmatch(limit); hold != nil &&
+					!attributeComplement.MatchString(hold[1]) && !pastRestriction.MatchString(hold[1]+hold[2]) {
+					return writeProhibited
+				}
 			}
 			if context == writeParenthetical {
 				if plain == "" {
