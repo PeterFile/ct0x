@@ -170,13 +170,14 @@ func (r repository) MatchingPendingDecision(d domain.Decision) (domain.Decision,
 		AND d.project_id=? AND d.channel_id=? AND d.thread_id=? AND d.kind=? AND d.relay=?
 		AND d.task_id IS ? AND d.task_revision IS ? AND d.assignment_id IS ? AND d.mandate_id IS ?
 		AND d.authority_generation IS ?
-		AND (d.owner_member_id IS ? OR (? AND (`+ordinaryDecisionGap+`)
-			AND (`+decisionOwnerCurrent+`) AND d.question_json=?))
+		AND ((d.owner_member_id IS ? AND (d.question_json=? OR (? AND d.author_turn_id=?) OR (d.task_id IS NOT NULL AND d.kind<>'decision')))
+			OR (? AND (`+ordinaryDecisionGap+`) AND (`+decisionOwnerCurrent+`) AND d.question_json=?))
 		AND d.question_json->>'text'=? AND COALESCE(d.question_json->>'policy_revision',0)=?
 		AND (`+decisionGrantCurrent+`)
 		ORDER BY (d.question_json=?) DESC,d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.ThreadID, d.Kind, d.Relay,
 		nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID), nullZero(d.MandateID),
-		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), d.OwnerMemberID != "" && d.AuthorTurnID != "", question,
+		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), question, d.AuthorTurnID != "", nullZero(d.AuthorTurnID),
+		d.OwnerMemberID != "" && d.AuthorTurnID != "", question,
 		d.Question.Text, d.Question.PolicyRevision, question)
 }
 
