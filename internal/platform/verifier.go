@@ -28,12 +28,12 @@ type verificationWork struct {
 }
 
 type verificationContext struct {
-	verificationTaskText
+	taskPromptText
 	ConfirmedState []domain.ThreadFact     `json:"confirmed_state,omitempty"`
 	WorkInputs     []verificationWorkInput `json:"work_inputs,omitempty"`
 }
 
-type verificationTaskText struct {
+type taskPromptText struct {
 	Title              string      `json:"title,omitempty"`
 	Description        string      `json:"description,omitempty"`
 	Acceptance         string      `json:"acceptance,omitempty"`
@@ -49,11 +49,11 @@ type verificationWorkInput struct {
 
 func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission) (verificationContext, error) {
 	var out verificationContext
-	text, err := loadVerificationTaskText(r, scope, task)
+	text, err := loadTaskPromptText(r, scope, task)
 	if err != nil {
 		return out, err
 	}
-	out.verificationTaskText = text
+	out.taskPromptText = text
 	for _, taskID := range []domain.ID{"", task.ID} {
 		facts, err := r.ThreadState(scope, taskID)
 		if err != nil {
@@ -97,7 +97,7 @@ func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.Ta
 	}
 }
 
-func loadVerificationTaskText(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (out verificationTaskText, err error) {
+func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (out taskPromptText, err error) {
 	if scope.ThreadID != task.ThreadID {
 		return out, nil
 	}
@@ -109,7 +109,7 @@ func loadVerificationTaskText(r domain.Reader, scope domain.Scope, task domain.T
 		return out, err
 	}
 	if origin.ApprovedDraft || (origin.AuthorityKind == domain.ExplicitAuthority && origin.MessageID == "") {
-		return verificationTaskText{Title: task.Title, Description: task.Description, Acceptance: task.Acceptance}, nil
+		return taskPromptText{Title: task.Title, Description: task.Description, Acceptance: task.Acceptance}, nil
 	}
 	request, err := verificationSource(r, scope, origin.MessageID)
 	if err != nil || request.ID == "" {
@@ -117,19 +117,19 @@ func loadVerificationTaskText(r domain.Reader, scope domain.Scope, task domain.T
 	}
 	switch {
 	case origin.Preparation && request.SourceKind == domain.SourceMember:
-		return verificationTaskText{Title: task.Title, Description: origin.PreparationDescription, Acceptance: task.Acceptance}, nil
+		return taskPromptText{Title: task.Title, Description: origin.PreparationDescription, Acceptance: task.Acceptance}, nil
 	case origin.AuthorityKind == domain.RepairAuthority && request.SourceKind == domain.SourcePolicy && request.SenderID == domain.LocalUser:
-		return verificationRepairText(r, scope, task, origin.MandateID, request)
+		return repairTaskPromptText(r, scope, task, origin.MandateID, request)
 	case request.SourceKind == domain.SourceUser && request.SenderID == domain.LocalUser:
-		return verificationChatText(r, scope, request, origin.TaskTextSources)
+		return chatTaskPromptText(r, scope, request, origin.TaskTextSources)
 	case origin.AuthorityKind == domain.PolicyAuthority && request.SourceKind == domain.SourceMember:
-		return verificationTaskText{Title: task.Title, Description: request.Content, Acceptance: task.Acceptance, DescriptionSources: []domain.ID{request.ID}}, nil
+		return taskPromptText{Title: task.Title, Description: request.Content, Acceptance: task.Acceptance, DescriptionSources: []domain.ID{request.ID}}, nil
 	}
 	return out, nil
 }
 
-func verificationChatText(r domain.Reader, scope domain.Scope, request domain.Message, sources domain.TaskTextSources) (verificationTaskText, error) {
-	out := verificationTaskText{Title: coordination.Title(request.Content), Description: request.Content, Acceptance: chatAcceptanceDefault,
+func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Message, sources domain.TaskTextSources) (taskPromptText, error) {
+	out := taskPromptText{Title: coordination.Title(request.Content), Description: request.Content, Acceptance: chatAcceptanceDefault,
 		DescriptionSources: []domain.ID{request.ID}}
 	goal, err := verificationSource(r, scope, sources.ObjectiveMessageID)
 	if err != nil {
@@ -148,8 +148,8 @@ func verificationChatText(r domain.Reader, scope domain.Scope, request domain.Me
 	return out, err
 }
 
-func verificationRepairText(r domain.Reader, scope domain.Scope, task domain.TaskDetails, mandateID domain.ID, request domain.Message) (verificationTaskText, error) {
-	out := verificationTaskText{Title: "修复任务", Description: request.Content, DescriptionSources: []domain.ID{request.ID}}
+func repairTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDetails, mandateID domain.ID, request domain.Message) (taskPromptText, error) {
+	out := taskPromptText{Title: "修复任务", Description: request.Content, DescriptionSources: []domain.ID{request.ID}}
 	for _, link := range task.Lineage {
 		if link.Kind != "repair" || link.Scope != scope || link.ChildTaskID != task.ID || link.ChildMandateID != mandateID {
 			continue
@@ -158,7 +158,7 @@ func verificationRepairText(r domain.Reader, scope domain.Scope, task domain.Tas
 		if err != nil {
 			return out, err
 		}
-		text, err := loadVerificationTaskText(r, scope, parent)
+		text, err := loadTaskPromptText(r, scope, parent)
 		if text.Title != "" {
 			out.Title = "修复：" + text.Title
 		}

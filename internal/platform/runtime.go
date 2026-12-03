@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/scheduler"
 	"agentworkspace/internal/workspacefs"
@@ -508,6 +509,10 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 	if err == nil {
 		plan, err = s.prepareRun(ctx, job)
+		var budget *contextpack.BudgetError
+		if errors.As(err, &budget) {
+			receipt.Reason = budget.Error()
+		}
 	}
 	if err == nil && plan.request.CWD == "" {
 		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))

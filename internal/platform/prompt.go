@@ -367,14 +367,18 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 				return "", domain.PreconditionFailed
 			}
 			instruction = "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回负责人。"
-			snapshot.Title = task.Title
+			text, err := loadTaskPromptText(r, w.Scope, task)
+			if err != nil {
+				return "", err
+			}
+			snapshot.Title = text.Title
 			snapshot.DelegationID, snapshot.Question, snapshot.Artifacts = d.ID, d.Question, d.Artifacts
 		}
 		body, err := json.Marshal(snapshot)
 		if err != nil {
 			return "", err
 		}
-		if size := len(instruction) + 1 + len(body); verifying && size > maxPromptBytes {
+		if size := len(instruction) + 1 + len(body); size > maxPromptBytes {
 			return "", &contextpack.BudgetError{Required: size, Limit: maxPromptBytes}
 		}
 		return instruction + "\n" + string(body), nil
