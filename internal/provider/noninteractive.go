@@ -23,9 +23,9 @@ type nonInteractiveInput struct {
 }
 
 type nonInteractiveReceipt struct {
-	Version uniqueJSONField[int]    `json:"version"`
-	Status  uniqueJSONField[string] `json:"status"`
-	Text    uniqueJSONField[string] `json:"text,omitempty"`
+	Version uniqueJSONField[int]
+	Status  uniqueJSONField[string]
+	Text    uniqueJSONField[string]
 }
 
 type uniqueJSONField[T any] struct {
@@ -39,6 +39,37 @@ func (f *uniqueJSONField[T]) UnmarshalJSON(raw []byte) error {
 	}
 	f.seen = true
 	return json.Unmarshal(raw, &f.value)
+}
+
+func decodeNonInteractiveReceipt(raw json.RawMessage) (nonInteractiveReceipt, error) {
+	if !utf8.Valid(raw) {
+		return nonInteractiveReceipt{}, protocolError
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return nonInteractiveReceipt{}, protocolError
+	}
+	var receipt nonInteractiveReceipt
+	fields := map[string]json.Unmarshaler{
+		"version": &receipt.Version,
+		"status":  &receipt.Status,
+		"text":    &receipt.Text,
+	}
+	for dec.More() {
+		token, err := dec.Token()
+		name, _ := token.(string)
+		field := fields[name]
+		if err != nil || field == nil || dec.Decode(field) != nil {
+			return nonInteractiveReceipt{}, protocolError
+		}
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		return nonInteractiveReceipt{}, protocolError
+	}
+	if _, err := dec.Token(); err != io.EOF || receipt.Version.value != nonInteractiveVersion {
+		return nonInteractiveReceipt{}, protocolError
+	}
+	return receipt, nil
 }
 
 func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (adapterResult, error) {
@@ -71,11 +102,9 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (
 		return adapterResult{}, err
 	}
 	signalledBeforeReceipt := signalled
-	var receipt nonInteractiveReceipt
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if !utf8.Valid(raw) || dec.Decode(&receipt) != nil || dec.Decode(new(any)) != io.EOF || receipt.Version.value != nonInteractiveVersion {
-		return adapterResult{}, protocolError
+	receipt, err := decodeNonInteractiveReceipt(raw)
+	if err != nil {
+		return adapterResult{}, err
 	}
 	if _, err := read(); !errors.Is(err, io.EOF) {
 		return adapterResult{}, protocolError
