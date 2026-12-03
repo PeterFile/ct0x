@@ -32,6 +32,130 @@ const (
 	piFixtureChoice      = `{"provider":"offline-vendor","model":"family/offline-one"}`
 )
 
+func TestRESTPiAlternateModelWhenDefaultAccountUnavailable(t *testing.T) {
+	const defaultVendor = "offline-unauthenticated"
+	for _, tc := range []struct {
+		name     string
+		registry bool
+		account  domain.AccountState
+	}{
+		{"automatic", false, domain.AccountUnknown},
+		{"manual_registry", true, domain.AccountLoggedOut},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, defaultVendor, piFixtureModel)
+			fixture := newPiConnectionFixture(t, settings)
+			t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK", "1")
+			authPath := filepath.Join(fixture.host, "auth.json")
+			var authBefore unix.Stat_t
+			if err := unix.Stat(authPath, &authBefore); err != nil {
+				t.Fatal(err)
+			}
+			server, _, closeServer := fixture.open(t, tc.registry)
+			if tc.registry {
+				body := fmt.Sprintf(`{"provider":%q,"model":%q}`, defaultVendor, piFixtureModel)
+				piConnectionCall(t, server, http.MethodPost, "/api/v1/providers/pi/connection", body, "connect", 200, nil)
+			}
+			before := piConnectionStatus(t, server, fixture.executable, tc.account)
+			if !before.Selection().Bound() || before.PiResolvedModel != (domain.PiModel{Provider: defaultVendor, Model: piFixtureModel}) || before.PiAccountProvider != "" {
+				t.Fatalf("expected a bound installation with an unavailable default account: %+v", before)
+			}
+			var project domain.Project
+			piConnectionCall(t, server, http.MethodPost, "/api/v1/projects", `{"name":"离线项目"}`, "project", 201, &project)
+			projectURL := "/api/v1/projects/" + string(project.ID)
+			var channel domain.Channel
+			piConnectionCall(t, server, http.MethodPost, projectURL+"/channels", `{"name":"离线群"}`, "channel", 201, &channel)
+			channelURL := projectURL + "/channels/" + string(channel.ID)
+			addMember := func(key, ref string) domain.Member {
+				t.Helper()
+				var member domain.Member
+				piConnectionCall(t, server, http.MethodPost, channelURL+"/members",
+					fmt.Sprintf(`{"name":%q,"role":"讨论","provider_id":"pi","model":%q}`, key, ref), key+"-member", 201, &member)
+				return member
+			}
+			send := func(key string, memberID domain.ID) domain.MessageResult {
+				t.Helper()
+				var sent domain.MessageResult
+				body := `{"content":"只讨论离线验证"}`
+				want := 0
+				if memberID != "" {
+					body = fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, memberID)
+					want = 1
+				}
+				piConnectionCall(t, server, http.MethodPost, channelURL+"/messages", body, key, 201, &sent)
+				if len(sent.Deliveries) != want {
+					t.Fatalf("message delivery for %s = %+v", key, sent.Deliveries)
+				}
+				return sent
+			}
+			unconfigured := send("default", addMember("default", "").ID).Deliveries[0]
+			configuredDefault := send("configured-default", addMember("configured-default", defaultVendor+"/"+piFixtureModel).ID).Deliveries[0]
+			missing := send("missing", addMember("missing", "offline-missing/another-model").ID).Deliveries[0]
+			want := domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}
+			alternate := addMember("alternate", want.Provider+"/"+want.Model)
+			recipient := alternate.ID
+			if tc.registry {
+				policy := fmt.Sprintf(`{"tier":"chat_only","enabled":true,"coordinator_member_id":%q}`, alternate.ID)
+				piConnectionCall(t, server, http.MethodPut, channelURL+"/policy", policy, "discussion-policy", 200, nil)
+				recipient = ""
+			}
+			message := send("alternate", recipient).Message
+			sessions := filepath.Join(fixture.root, "data", "providers", "pi-sessions")
+			fixture.observeAccountCheck(t, want, false, func() {
+				if _, err := os.Stat(sessions); !os.IsNotExist(err) {
+					t.Fatalf("a native Pi work session started before the explicit account was verified: %v", err)
+				}
+				var authDuring unix.Stat_t
+				if err := unix.Stat(authPath, &authDuring); err != nil || authDuring.Ino != authBefore.Ino || authDuring.Dev != authBefore.Dev ||
+					authDuring.Mtim != authBefore.Mtim || authDuring.Ctim != authBefore.Ctim || authDuring.Nlink != authBefore.Nlink {
+					t.Fatalf("the account check replaced, modified or linked fixture auth: %v", err)
+				}
+			})
+			run := waitPiConnectionRunMatch(t, server, func(run domain.AgentRun) bool {
+				return run.Trigger != nil && run.Trigger.ID == message.ID
+			})
+			if run.MemberID != alternate.ID || run.State != domain.RunSucceeded || run.AcceptedAt == nil || run.Receipt == nil || run.Receipt.Provider == nil {
+				t.Fatalf("alternate Pi model did not complete: %+v", run)
+			}
+			if evidence := run.Receipt.Provider; evidence.Selection != before.Selection() || evidence.PiModel != want ||
+				evidence.PiAccountProvider != want.Provider || evidence.Outcome != domain.ModelResponse || evidence.ObservedAt.IsZero() {
+				t.Errorf("alternate Pi run evidence = %+v", evidence)
+			}
+			tracePath := filepath.Join(sessions, fmt.Sprintf("%x", sha256.Sum256([]byte(run.SessionID))), "fixture-trace.json")
+			var trace piConnectionTrace
+			if data, err := os.ReadFile(tracePath); err != nil || json.Unmarshal(data, &trace) != nil || trace.Model != want ||
+				trace.PID <= 1 || trace.PID != run.Process.PID || trace.PID != run.Process.PGID || trace.EarlyBinding || !trace.Bound || !trace.Prompt {
+				t.Errorf("alternate Pi process/binding trace = %+v, process = %+v, error = %v", trace, run.Process, err)
+			}
+			refused := waitPiConnectionRun(t, server, missing.ID)
+			if refused.State != domain.RunNotStarted || refused.AcceptedAt != nil || refused.Process.PID != 0 || refused.Receipt == nil || refused.Receipt.Provider != nil {
+				t.Errorf("explicit model with missing credentials gained a process or provider evidence: %+v", refused)
+			}
+			var runs domain.Page[domain.AgentRun]
+			piConnectionCall(t, server, http.MethodGet, "/api/v1/me/agent-runs", "", "", 200, &runs)
+			if len(runs.Items) != 2 || slices.ContainsFunc(runs.Items, func(run domain.AgentRun) bool {
+				return run.DeliveryID == unconfigured.ID || run.DeliveryID == configuredDefault.ID
+			}) {
+				t.Errorf("default Pi deliveries ran despite their unavailable account: %+v", runs.Items)
+			}
+			after := piConnectionStatus(t, server, fixture.executable, tc.account)
+			if after.PiResolvedModel != before.PiResolvedModel || after.PiAccountProvider != "" ||
+				after.Connectivity != domain.ConnectivityUnchecked || after.ConnectivityEvidence != nil {
+				t.Errorf("alternate Pi run changed the default account evidence: %+v", after)
+			}
+			closeServer()
+			var authAfter unix.Stat_t
+			if err := unix.Stat(authPath, &authAfter); err != nil || authAfter.Ino != authBefore.Ino || authAfter.Dev != authBefore.Dev ||
+				authAfter.Mtim != authBefore.Mtim || authAfter.Nlink != authBefore.Nlink {
+				t.Errorf("fixture auth was replaced, modified or linked: %v", err)
+			}
+			if data, err := os.ReadFile(authPath); err != nil || string(data) != piFixtureAuth {
+				t.Error("fixture auth contents changed")
+			}
+		})
+	}
+}
+
 func TestRESTPiModelRunBinding(t *testing.T) {
 	connected := domain.PiModel{Provider: piFixtureVendor, Model: piFixtureModel}
 	for _, tc := range []struct {
@@ -87,7 +211,7 @@ func TestRESTPiModelRunBinding(t *testing.T) {
 				t.Fatalf("message delivery = %+v", sent.Deliveries)
 			}
 			if needsAccountCheck {
-				fixture.observeAccountCheck(t, tc.resolved, changeVersion)
+				fixture.observeAccountCheck(t, tc.resolved, changeVersion, nil)
 			}
 			run := waitPiConnectionRun(t, server, sent.Deliveries[0].ID)
 			if leftover, err := filepath.Glob(filepath.Join(fixture.tmp, "agent-workspace-probe-*")); err != nil || len(leftover) != 0 {
@@ -601,7 +725,7 @@ func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, conf
 	return serverFor(t, s, DefaultAddress), adapter, closeServer
 }
 
-func (f piConnectionFixture) observeAccountCheck(t *testing.T, want domain.PiModel, changeVersion bool) {
+func (f piConnectionFixture) observeAccountCheck(t *testing.T, want domain.PiModel, changeVersion bool, beforeRelease func()) {
 	t.Helper()
 	pattern := filepath.Join(f.tmp, "agent-workspace-probe-*", "fixture-account-check")
 	deadline := time.Now().Add(5 * time.Second)
@@ -618,6 +742,9 @@ func (f piConnectionFixture) observeAccountCheck(t *testing.T, want domain.PiMod
 			expected := want.Provider + "/" + want.Model
 			if string(checked) != expected {
 				t.Fatalf("alternate-model account check observed %q, want %q", checked, expected)
+			}
+			if beforeRelease != nil {
+				beforeRelease()
 			}
 			if changeVersion {
 				manifest := filepath.Join(filepath.Dir(f.executable), "package.json")
@@ -674,12 +801,17 @@ func piConnectionStatus(t *testing.T, server *http.Server, path string, want dom
 
 func waitPiConnectionRun(t *testing.T, server *http.Server, delivery domain.ID) domain.AgentRun {
 	t.Helper()
+	return waitPiConnectionRunMatch(t, server, func(run domain.AgentRun) bool { return run.DeliveryID == delivery })
+}
+
+func waitPiConnectionRunMatch(t *testing.T, server *http.Server, match func(domain.AgentRun) bool) domain.AgentRun {
+	t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		var runs domain.Page[domain.AgentRun]
 		piConnectionCall(t, server, http.MethodGet, "/api/v1/me/agent-runs", "", "", 200, &runs)
 		for _, run := range runs.Items {
-			if run.DeliveryID == delivery && run.State != domain.RunStarting && run.State != domain.RunRunning {
+			if match(run) && run.State != domain.RunStarting && run.State != domain.RunRunning {
 				return run
 			}
 		}
@@ -730,7 +862,7 @@ func TestPiConnectionFixture(t *testing.T) {
 		if err != nil || string(data) != piFixtureAuth {
 			os.Exit(12)
 		}
-		if vendor == "offline-unauthenticated" {
+		if vendor == "offline-unauthenticated" || vendor == "offline-missing" {
 			emit(map[string]string{"status": "not_ready", "provider": vendor, "reason": "credentials_not_configured"})
 			os.Exit(1)
 		}
