@@ -133,7 +133,7 @@ func restrictionBody(clause string) string {
 	return clause
 }
 
-func restrictionClauses(clause string, denial directoryDenial) []string {
+func restrictionClauses(clause string, limited func(string) bool) []string {
 	parts := []string{clause}
 	firstEnd, start := 0, 0
 	for _, token := range restrictionToken.FindAllStringSubmatchIndex(clause, -1) {
@@ -158,7 +158,7 @@ func restrictionClauses(clause string, denial directoryDenial) []string {
 	for _, part := range parts[1:] {
 		body := restrictionBody(part)
 		if workRequest(part) || writeDirective.MatchString(part) || investigationDirective.MatchString(part) ||
-			startDirective.MatchString(part) || writeHold.MatchString(body) || workspaceReadExclusion.MatchString(body) || denial.matches(body) {
+			startDirective.MatchString(part) || writeHold.MatchString(body) || workspaceReadExclusion.MatchString(body) || limited(body) {
 			return parts
 		}
 	}
@@ -311,7 +311,7 @@ statements:
 		clauses := strings.FieldsFunc(statement, func(r rune) bool { return strings.ContainsRune("，,（）()", r) })
 		for i, clause := range clauses {
 			clause, _ = constraintBody(strings.TrimSpace(clause))
-			parts := restrictionClauses(clause, workspaceReadDenial)
+			parts := restrictionClauses(clause, workspaceReadDenial.matches)
 			for j, part := range parts {
 				body := restrictionBody(part)
 				if body == "" {
