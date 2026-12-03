@@ -179,7 +179,7 @@ type AffectedTaskPin struct {
 	Scope
 	TaskID              ID
 	TaskRevision        int64
-	Status              TaskStatus
+	SourceTaskID        ID
 	RefID               ID
 	CurrentSubmissionID ID
 }

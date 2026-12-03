@@ -241,15 +241,31 @@ func scanDependency(s scanner) (d domain.Dependency, err error) {
 
 func (r repository) AffectedTaskPins(s domain.Scope, sourceTask domain.ID, revision int64) ([]domain.AffectedTaskPin, error) {
 	return readList(r, func(row scanner) (d domain.AffectedTaskPin, err error) {
-		err = row.Scan(&d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.Status, &d.RefID, &d.CurrentSubmissionID)
+		err = row.Scan(&d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.SourceTaskID, &d.RefID, &d.CurrentSubmissionID)
 		return
-	}, `SELECT t.project_id,t.channel_id,`+taskOriginThread+`,t.id,t.revision,t.status,
-		COALESCE(d.pinned_version_id,d.pinned_submission_id),COALESCE(t.current_submission_id,'')
+	}, `WITH RECURSIVE eligible_pins AS NOT MATERIALIZED (
+		SELECT d.task_id,d.dependency_task_id,d.source_project_id,d.source_channel_id,d.pinned_dependency_revision,
+			d.pinned_submission_id,COALESCE(d.pinned_version_id,d.pinned_submission_id) AS ref_id
 		FROM task_dependencies d JOIN tasks t ON t.id=d.task_id AND t.project_id=d.project_id AND t.channel_id=d.channel_id
-		WHERE d.dependency_task_id=? AND d.source_project_id=? AND d.source_channel_id=? AND d.pinned_dependency_revision<?
-		AND t.status NOT IN ('accepted','cancelled')
+		WHERE t.status NOT IN ('accepted','cancelled')
 		AND (d.cross_scope_authorized_by='user' OR (t.project_id=d.source_project_id AND t.channel_id=d.source_channel_id))
-		ORDER BY d.task_id`, sourceTask, s.ProjectID, s.ChannelID, revision)
+	), affected(task_id,source_task_id,ref_id) AS (
+		SELECT task_id,dependency_task_id,ref_id FROM eligible_pins
+		WHERE dependency_task_id=? AND source_project_id=? AND source_channel_id=? AND pinned_dependency_revision<?
+		UNION
+		SELECT d.task_id,d.dependency_task_id,d.ref_id FROM affected a
+		JOIN tasks upstream ON upstream.id=a.task_id
+		JOIN eligible_pins d ON d.dependency_task_id=upstream.id AND d.source_project_id=upstream.project_id
+			AND d.source_channel_id=upstream.channel_id AND d.pinned_submission_id=upstream.current_submission_id
+	), impacts AS (
+		SELECT task_id,source_task_id,ref_id,ROW_NUMBER() OVER (
+			PARTITION BY task_id ORDER BY source_task_id<>?,source_task_id
+		) AS preference FROM affected
+	)
+	SELECT t.project_id,t.channel_id,`+taskOriginThread+`,t.id,t.revision,
+		a.source_task_id,a.ref_id,COALESCE(t.current_submission_id,'')
+	FROM impacts a JOIN tasks t ON t.id=a.task_id
+	WHERE a.preference=1 ORDER BY t.id`, sourceTask, s.ProjectID, s.ChannelID, revision, sourceTask)
 }
 
 func (r repository) SaveDependency(s domain.Scope, d domain.Dependency) error {

@@ -630,17 +630,20 @@ func recordDependencyImpacts(tx domain.Transaction, events *[]domain.Event, inpu
 			return err
 		}
 		impact := domain.ConstraintImpact{ID: newID(), InputID: input.ID, TaskID: downstream.TaskID,
-			SourceTaskID: input.TaskID, TaskRevision: downstream.TaskRevision, Kind: "stale_pinned_dependency",
+			SourceTaskID: downstream.SourceTaskID, TaskRevision: downstream.TaskRevision, Kind: "stale_pinned_dependency",
 			RefID: downstream.RefID, NoticeMessageID: notice.ID, AffectedSubmissionID: downstream.CurrentSubmissionID, CreatedAt: now()}
 		if err := tx.InsertConstraintImpact(scope, impact); err != nil {
 			return err
 		}
-		if downstream.Status == domain.TaskSubmitted {
+		if downstream.CurrentSubmissionID != "" {
 			task, err := tx.Task(scope, downstream.TaskID)
 			if err != nil {
 				return err
 			}
-			task.Status, task.CurrentSubmissionID = domain.TaskOpen, ""
+			task.CurrentSubmissionID = ""
+			if task.Status == domain.TaskSubmitted {
+				task.Status = domain.TaskOpen
+			}
 			if err := tx.SaveTask(task.Task); err != nil {
 				return err
 			}
