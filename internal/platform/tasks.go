@@ -564,34 +564,18 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		if len(in.Constraint) > 1024 {
 			return w, domain.Problem{Code: domain.Invalid, Message: "约束超过 1024 字节"}
 		}
-		facts, err := tx.ThreadState(scope, id)
+		head, err := tx.TaskFactHead(scope, id)
 		if err != nil {
 			return w, err
 		}
-		appendConstraint := change == coordination.AppendConstraint
-		if appendConstraint && t.Revision > 1 && (len(facts) == 0 || facts[0].TaskRevision != t.Revision) {
+		if change == coordination.AppendConstraint && t.Revision > 1 && head.TaskRevision != t.Revision {
 			return w, domain.Problem{Code: domain.PreconditionFailed, Message: "请在当前任务约束所在的话题补充约束"}
-		}
-		revision := int64(1)
-		if len(facts) > 0 {
-			revision = facts[0].Revision + 1
 		}
 		t.Revision++
 		w.TaskRevision = t.Revision
-		for _, old := range slices.Backward(facts) {
-			if old.Kind == domain.ThreadConstraint {
-				w.BeforeRevision, w.BeforeConstraint = old.Revision, old.Content
-				if !appendConstraint {
-					continue
-				}
-			}
-			old.TaskRevision = t.Revision
-			if err := tx.InsertThreadFact(old); err != nil {
-				return w, err
-			}
-		}
+		w.BeforeRevision, w.BeforeConstraint = head.ConstraintRevision, head.Constraint
 		w.AfterRevision, w.Constraint = w.BeforeRevision+1, in.Constraint
-		if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, TaskID: id, TaskRevision: t.Revision, Revision: revision,
+		if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, TaskID: id, TaskRevision: t.Revision, Revision: head.Revision + 1,
 			Kind: domain.ThreadConstraint, Content: in.Constraint, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: now(),
 			Slot: constraintSlot(change)}); err != nil {
 			return w, err

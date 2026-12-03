@@ -52,6 +52,13 @@ type InvestigationDispatch struct {
 	KeywordIndex int
 }
 
+type TaskFactHead struct {
+	TaskRevision       int64
+	Revision           int64
+	ConstraintRevision int64
+	Constraint         string
+}
+
 type TopicCandidate struct {
 	ThreadID ID
 	TopicKey string
@@ -245,6 +252,7 @@ type Transaction interface {
 	InsertArtifactGrant(ArtifactReadGrant) error
 	RevokeArtifactGrant(Scope, ID, time.Time) error
 	SaveThread(Thread) error
+	TaskFactHead(Scope, ID) (TaskFactHead, error)
 	InsertThreadFact(ThreadFact) error
 	InsertCorrection(ThreadCorrection, ID) (ThreadCorrection, error)
 	InsertMessage(Message) (Message, error)

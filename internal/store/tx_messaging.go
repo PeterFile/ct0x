@@ -40,35 +40,77 @@ func (r repository) SaveThread(t domain.Thread) error {
 		domain.NotFound, t.ID, t.ProjectID, t.ChannelID, t.TopicKey, t.Title, t.IssueID, t.Status, nullZero(t.OriginMessageID), stamp(t.CreatedAt))
 }
 
+const threadFactScope = `f.project_id=?1 AND f.channel_id=?2 AND f.thread_id=?3 AND f.task_id=?4`
+
+const threadFactSource = `JOIN messages m ON m.sequence=f.source_sequence AND m.project_id=f.project_id AND m.channel_id=f.channel_id
+	AND (f.source_message_id IS NULL OR m.id=f.source_message_id)`
+
 func (r repository) ThreadState(s domain.Scope, task domain.ID) ([]domain.ThreadFact, error) {
 	return readList(r, func(row scanner) (f domain.ThreadFact, err error) {
 		err = row.Scan(&f.ProjectID, &f.ChannelID, &f.ThreadID, &f.TaskID, &f.TaskRevision, &f.Revision, &f.Kind, &f.Content,
 			&f.SourceMessageID, &f.SourceSequence, &f.CoveredThroughMessageID, &f.CoveredThroughSequence, when(&f.ConfirmedAt), &f.Slot)
 		return
-	}, `WITH heads AS MATERIALIZED (
-		SELECT * FROM thread_state_revisions INDEXED BY idx_thread_state_head
-		WHERE project_id=?1 AND channel_id=?2 AND thread_id=?3 AND task_id=?4 AND is_head=1
-		AND task_revision=(SELECT MAX(task_revision) FROM thread_state_revisions
-			WHERE project_id=?1 AND channel_id=?2 AND thread_id=?3 AND task_id=?4 AND is_head=1)
-	), constraint_range AS (
-		SELECT MAX(task_revision) AS task_revision,
-			COALESCE(MAX(revision) FILTER (WHERE slot=1 AND kind='constraint'),0) AS replacement,
-			MAX(revision) FILTER (WHERE slot=4 AND kind='constraint') AS latest_addition
-		FROM heads
-	), current_facts AS (
-		SELECT * FROM heads WHERE slot<>4 OR kind<>'constraint'
+	}, `WITH current_version(task_revision) AS MATERIALIZED (
+		SELECT 0 WHERE ?4=''
 		UNION ALL
-		SELECT f.* FROM constraint_range b JOIN thread_state_revisions f
-			ON f.project_id=?1 AND f.channel_id=?2 AND f.thread_id=?3 AND f.task_id=?4 AND f.task_revision=b.task_revision
-			AND f.revision>b.replacement AND f.revision<=b.latest_addition
+		SELECT t.revision FROM tasks t JOIN task_thread_links l ON l.task_id=t.id AND l.project_id=t.project_id AND l.channel_id=t.channel_id
+		WHERE t.project_id=?1 AND t.channel_id=?2 AND l.thread_id=?3 AND t.id=?4
+	), heads AS MATERIALIZED (
+		SELECT f.task_revision,f.revision,f.slot,f.kind FROM thread_state_revisions f INDEXED BY idx_thread_state_head
+		WHERE `+threadFactScope+` AND f.is_head=1 AND f.task_revision<=(SELECT task_revision FROM current_version)
+	), active_constraints AS MATERIALIZED (
+		SELECT COALESCE(MAX(revision) FILTER (WHERE slot=1 AND kind='constraint'),0) AS replacement,
+			MAX(revision) FILTER (WHERE slot=4 AND kind='constraint' AND task_revision<=1) AS initial_addition
+		FROM heads
+		HAVING MAX(task_revision) FILTER (WHERE kind='constraint')=(SELECT task_revision FROM current_version)
+	), latest_slots AS (
+		SELECT task_revision,revision,kind,ROW_NUMBER() OVER (PARTITION BY slot ORDER BY task_revision DESC) AS position
+		FROM heads WHERE slot<>4 OR kind<>'constraint'
+	), current_facts AS MATERIALIZED (
+		SELECT task_revision,revision FROM latest_slots WHERE position=1
+		AND (kind<>'constraint' OR EXISTS(SELECT 1 FROM active_constraints))
+		UNION ALL
+		SELECT task_revision,revision FROM heads WHERE slot=4 AND kind='constraint' AND task_revision>1
+		AND revision>(SELECT replacement FROM active_constraints)
+		UNION ALL
+		SELECT f.task_revision,f.revision FROM active_constraints b CROSS JOIN thread_state_revisions f ON `+threadFactScope+`
+		AND f.task_revision=CASE WHEN ?4='' THEN 0 ELSE 1 END AND f.revision>b.replacement AND f.revision<=b.initial_addition
 		WHERE f.slot=4 AND f.kind='constraint'
 	)
-	SELECT project_id,channel_id,thread_id,task_id,task_revision,revision,kind,content,COALESCE(source_message_id,''),
-		source_sequence,COALESCE(covered_through_message_id,''),COALESCE(covered_through_sequence,0),confirmed_at,slot
-	FROM current_facts ORDER BY revision DESC`, s.ProjectID, s.ChannelID, s.ThreadID, task)
+	SELECT f.project_id,f.channel_id,f.thread_id,f.task_id,(SELECT task_revision FROM current_version),f.revision,f.kind,f.content,COALESCE(f.source_message_id,''),
+		f.source_sequence,COALESCE(f.covered_through_message_id,''),COALESCE(f.covered_through_sequence,0),f.confirmed_at,f.slot
+	FROM current_facts k CROSS JOIN thread_state_revisions f ON `+threadFactScope+` AND f.task_revision=k.task_revision AND f.revision=k.revision
+	`+threadFactSource+` WHERE `+effectiveThread+`=?3 ORDER BY f.revision DESC`,
+		s.ProjectID, s.ChannelID, s.ThreadID, task)
+}
+
+func (r repository) TaskFactHead(s domain.Scope, task domain.ID) (domain.TaskFactHead, error) {
+	return readOne(r, func(row scanner) (h domain.TaskFactHead, err error) {
+		err = row.Scan(&h.TaskRevision, &h.Revision, &h.ConstraintRevision, &h.Constraint)
+		return
+	}, `WITH latest AS MATERIALIZED (
+		SELECT f.task_revision,f.revision,f.kind,f.is_head FROM thread_state_revisions f WHERE `+threadFactScope+`
+		ORDER BY f.task_revision DESC,f.revision DESC LIMIT 1
+	), prior_constraint AS MATERIALIZED (
+		SELECT f.revision,CASE WHEN `+effectiveThread+`=?3 THEN f.content END AS content
+		FROM thread_state_revisions f `+threadFactSource+`
+		WHERE `+threadFactScope+` AND f.kind='constraint' AND (f.slot=1 OR `+effectiveThread+`=?3)
+		ORDER BY f.task_revision DESC,f.revision DESC LIMIT 1
+	)
+	SELECT COALESCE((SELECT task_revision FROM latest WHERE kind='constraint' AND is_head=1),0),COALESCE((SELECT revision FROM latest),0),
+		COALESCE((SELECT revision FROM prior_constraint WHERE content IS NOT NULL),0),COALESCE((SELECT content FROM prior_constraint),'')`,
+		s.ProjectID, s.ChannelID, s.ThreadID, task)
 }
 
 func (r repository) InsertThreadFact(f domain.ThreadFact) error {
+	if f.TaskID == "" && f.Revision > 0 {
+		err := r.tx.QueryRowContext(r.ctx, `SELECT MAX(?5,COALESCE((SELECT f.revision FROM thread_state_revisions f
+			WHERE `+threadFactScope+` AND f.task_revision=0 ORDER BY f.revision DESC LIMIT 1),0)+1)`,
+			f.ProjectID, f.ChannelID, f.ThreadID, f.TaskID, f.Revision).Scan(&f.Revision)
+		if err != nil {
+			return dbError(err)
+		}
+	}
 	if err := r.exec(`UPDATE thread_state_revisions SET is_head=0
 		WHERE project_id=? AND channel_id=? AND thread_id=? AND task_id=? AND task_revision=? AND slot=? AND is_head=1 AND revision<?`,
 		f.ProjectID, f.ChannelID, f.ThreadID, f.TaskID, f.TaskRevision, f.Slot, f.Revision); err != nil {
