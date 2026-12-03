@@ -85,6 +85,69 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   });
 });
 
+it("仅向能读取所附固定版本并回交的成员提供带成果委派", async () => {
+  const handbackOnly = { ...members[1], tools: ["handback_work"] };
+  const explicit = { ...member("reader", "指定读取和回交的成员"), tools: ["handback_work", "read_artifact"] };
+  const readOnly = { ...member("read-only", "只可读取的成员"), tools: ["read_artifact"] };
+  const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
+    if (options?.method === "POST") return { id: "receipt" };
+    if (endpoint === tasks) return { items: [task] };
+    if (endpoint === path) return task;
+    if (endpoint === "/api/v1/providers") return providers;
+    if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
+    if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
+    if (endpoint === executionPolicyPath) return preparationPolicy;
+    return { items: [] };
+  });
+  const panel = (channelMembers: Member[]) => <OperationsPanel section="tasks" scope={scope} revision={0}
+    members={channelMembers} request={request as ApiRequest} />;
+  const { rerender } = render(panel([members[0], handbackOnly, members[2], explicit, readOnly]));
+  fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
+  const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(taskDetails.getByText("任务内协作"));
+  const delegation = within(await taskDetails.findByRole("region", { name: "任务委派" }));
+  const selector = await delegation.findByLabelText("协作成员");
+  const targetOptions = within(selector);
+  const submit = delegation.getByRole("button", { name: "委派工作" });
+  const question = delegation.getByLabelText("委派问题");
+  expect(targetOptions.getByRole("option", { name: handbackOnly.name })).toBeInTheDocument();
+  expect(targetOptions.queryByRole("option", { name: readOnly.name })).not.toBeInTheDocument();
+  fireEvent.change(selector, { target: { value: handbackOnly.id } });
+  fireEvent.change(question, { target: { value: "请核查描述" } });
+  fireEvent.click(submit);
+  expect(await screen.findByText("委派已登记。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path + "/delegations", {
+    method: "POST", body: { delegate_member_id: handbackOnly.id, question: "请核查描述", artifacts: undefined },
+  });
+
+  fireEvent.click(delegation.getByText("附上委派成果版本"));
+  const artifactID = delegation.getByLabelText("成果 ID");
+  const versionID = delegation.getByLabelText("成果版本 ID");
+  fireEvent.change(artifactID, { target: { value: artifact.artifact_id } });
+  expect(submit).toBeDisabled();
+  fireEvent.change(versionID, { target: { value: artifact.version_id } });
+  expect(targetOptions.queryByRole("option", { name: handbackOnly.name })).not.toBeInTheDocument();
+  expect(targetOptions.getByRole("option", { name: explicit.name })).toBeInTheDocument();
+  expect(targetOptions.getByRole("option", { name: members[2].name })).toBeInTheDocument();
+  expect(selector).toHaveValue("");
+  expect(submit).toBeDisabled();
+  fireEvent.change(selector, { target: { value: explicit.id } });
+  fireEvent.change(question, { target: { value: "请核查固定版本" } });
+  fireEvent.click(submit);
+  expect(await screen.findByText("委派已登记。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path + "/delegations", {
+    method: "POST", body: { delegate_member_id: explicit.id, question: "请核查固定版本", artifacts: [artifact] },
+  });
+
+  rerender(panel([members[0], handbackOnly, readOnly]));
+  expect(targetOptions.queryByRole("option", { name: handbackOnly.name })).not.toBeInTheDocument();
+  expect(submit).toBeDisabled();
+  fireEvent.change(artifactID, { target: { value: "" } });
+  fireEvent.change(versionID, { target: { value: "" } });
+  expect(targetOptions.getByRole("option", { name: handbackOnly.name })).toBeInTheDocument();
+  expect(submit).toBeEnabled();
+});
+
 it("当前执行排队时等待负责人轮次，确认策略后才开放委派和回交", async () => {
   let attempt: typeof ownerAttempt & { turn_id?: string } = ownerAttempt;
   let resolvePolicy!: (policy: CollaborationPolicy) => void;
