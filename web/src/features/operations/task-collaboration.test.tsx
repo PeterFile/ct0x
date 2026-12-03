@@ -74,13 +74,13 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   fireEvent.change(details.getByLabelText("委派问题"), { target: { value: "核查工作日样本" } });
   fireEvent.click(details.getByRole("button", { name: "委派工作" }));
   expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations", {
+  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
     method: "POST", body: expect.objectContaining({ delegate_member_id: "worker", question: "核查工作日样本" }),
   });
   fireEvent.change(details.getByLabelText("回交说明"), { target: { value: "请确认下一阶段的范围" } });
   fireEvent.click(details.getByRole("button", { name: "回交协调员" }));
   expect(await screen.findByText("工作已回交。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/handbacks", {
+  expect(request).toHaveBeenCalledWith(path + "/handbacks?thread_id=execution", {
     method: "POST", body: expect.objectContaining({ report: "请确认下一阶段的范围" }),
   });
 });
@@ -116,7 +116,7 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
   fireEvent.change(question, { target: { value: "请核查描述" } });
   fireEvent.click(submit);
   expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations", {
+  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
     method: "POST", body: { delegate_member_id: handbackOnly.id, question: "请核查描述", artifacts: undefined },
   });
 
@@ -135,7 +135,7 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
   fireEvent.change(question, { target: { value: "请核查固定版本" } });
   fireEvent.click(submit);
   expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations", {
+  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
     method: "POST", body: { delegate_member_id: explicit.id, question: "请核查固定版本", artifacts: [artifact] },
   });
 
@@ -292,15 +292,80 @@ it("按负责人当前执行话题提供委派和回交", async () => {
   fireEvent.change(delegation.getByLabelText("委派问题"), { target: { value: "核查华北样本" } });
   fireEvent.click(delegation.getByRole("button", { name: "委派工作" }));
   expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations", {
+  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
     method: "POST", body: expect.objectContaining({ delegate_member_id: executionMember.id, question: "核查华北样本" }),
   });
   const handback = within(taskDetails.getByRole("region", { name: "报告与回交" }));
   fireEvent.change(await handback.findByLabelText("回交说明"), { target: { value: "请确认执行话题的范围" } });
   fireEvent.click(handback.getByRole("button", { name: "回交协调员" }));
   expect(await screen.findByText("工作已回交。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/handbacks", {
+  expect(request).toHaveBeenCalledWith(path + "/handbacks?thread_id=execution", {
     method: "POST", body: expect.objectContaining({ report: "请确认执行话题的范围" }),
+  });
+});
+
+it("回交表单阻止半填成果版本并拒绝已切换执行话题的陈旧提交", async () => {
+  const linkedTask = { ...task, thread_id: "origin" };
+  let rejectStaleThread = false;
+  const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
+    if (options?.method === "POST") {
+      if (rejectStaleThread) {
+        throw { status: 404, problem: { code: "not_found", message: "执行话题已变化" } };
+      }
+      return { id: "receipt" };
+    }
+    if (endpoint === tasks) return { items: [linkedTask] };
+    if (endpoint === path) return linkedTask;
+    if (endpoint === "/api/v1/providers") return providers;
+    if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
+    if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
+    if (endpoint === executionPolicyPath) return { ...preparationPolicy, coordinator_member_id: members[2].id };
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={{ ...scope, thread_id: "origin" }} revision={0}
+    members={members} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
+  const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(taskDetails.getByText("任务内协作"));
+  const handback = within(await taskDetails.findByRole("region", { name: "报告与回交" }));
+  const reportInput = await handback.findByLabelText("回交说明");
+  const submit = handback.getByRole("button", { name: "回交协调员" });
+  const form = submit.closest("form")!;
+
+  fireEvent.change(reportInput, { target: { value: "交回工作" } });
+  fireEvent.click(handback.getByText("附上回交成果版本"));
+  const artifactID = handback.getByLabelText("成果 ID");
+  const versionID = handback.getByLabelText("成果版本 ID");
+
+  fireEvent.change(artifactID, { target: { value: artifact.artifact_id } });
+  expect(handback.getByText("请同时填写成果 ID 和成果版本 ID。")).toBeVisible();
+  expect(submit).toBeDisabled();
+  fireEvent.submit(form);
+  expect(request).not.toHaveBeenCalledWith(expect.stringContaining("/handbacks"), expect.anything());
+
+  fireEvent.change(artifactID, { target: { value: "" } });
+  fireEvent.change(versionID, { target: { value: artifact.version_id } });
+  expect(handback.getByText("请同时填写成果 ID 和成果版本 ID。")).toBeVisible();
+  expect(submit).toBeDisabled();
+  fireEvent.submit(form);
+  expect(request).not.toHaveBeenCalledWith(expect.stringContaining("/handbacks"), expect.anything());
+
+  fireEvent.change(artifactID, { target: { value: artifact.artifact_id } });
+  expect(handback.queryByText("请同时填写成果 ID 和成果版本 ID。")).not.toBeInTheDocument();
+  expect(submit).toBeEnabled();
+  fireEvent.click(submit);
+  expect(await screen.findByText("工作已回交。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path + "/handbacks?thread_id=execution", {
+    method: "POST", body: { report: "交回工作", artifacts: [artifact] },
+  });
+
+  fireEvent.change(artifactID, { target: { value: "" } });
+  fireEvent.change(versionID, { target: { value: "" } });
+  rejectStaleThread = true;
+  fireEvent.click(submit);
+  expect(await screen.findByRole("alert")).toHaveTextContent("执行话题已变化");
+  expect(request).toHaveBeenLastCalledWith(path + "/handbacks?thread_id=execution", {
+    method: "POST", body: { report: "交回工作", artifacts: undefined },
   });
 });
 
