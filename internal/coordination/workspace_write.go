@@ -16,7 +16,8 @@ const (
 	writeRequester       = `(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *`
 	writeManner          = `(?:按(?:照)?|依照|遵照|照|根据|依据) *(?:(?:原有|现有|已有|既有|既定|上述|此前|之前|双方|已经?|原) *的? *)*` +
 		`(?:(?:约定|定|商定|确定|确认|批准|通过) *的? *)?(?:约定|协议|方案|计划|要求|规则|规范|步骤|流程|顺序)`
-	writeModifier     = `(?:(?:现在|马上|先|暂时|这次|本次|本轮|然后|接着|随后|再|依次|逐项|` + writeManner + `) *)`
+	currentWork       = `(?:现在|这次|本次|本轮)`
+	writeModifier     = `(?:(?:` + currentWork + `|马上|先|暂时|然后|接着|随后|再|依次|逐项|` + writeManner + `) *)`
 	writeDenial       = `(?:暂?不(?:要|用|得|许|能|允许|准|可)?|别|无需|禁止|严禁|勿|切勿) *(?:(?:擅自|直接|实际) *|` + writeModifier + `)*`
 	writeObjectSuffix = `(?: *的? *(?:内容|结构|配置|编码))?`
 	writeConjunction  = `(?:以及|并且|并)`
@@ -86,7 +87,8 @@ var (
 	pastRestriction      = regexp.MustCompile(`(?:是|属于) *` + previousTime + ` *的? *` + restrictionKind)
 	parentheticalExample = regexp.MustCompile(`^(?:例如|比如|(?:(?:这是|以下是|此为) *)?` +
 		`(?:旧例|(?:仅|只)?举例|仅供(?:参考|对照|核对)|(?:` + previousTime + `|历史) *的? *(?:` + restrictionKind + `|例子|示例|记录))(?:[[:space:]，,：:。.!！；;]|$))`)
-	writeComplement = regexp.MustCompile(`^(?:(?:\x{fffc}|` + writeFileRef + `) *)?(?:` +
+	currentWriteScope = regexp.MustCompile(`^(?:` + writeRequester + `)?` + currentWork)
+	writeComplement   = regexp.MustCompile(`^(?:(?:\x{fffc}|` + writeFileRef + `) *)?(?:` +
 		`的是|的人|的原因|这件事|一事|是|[以之]?[前后]|时|了|过|已|曾|` +
 		writeObjectSuffix + ` *(?:(?:又|再次|仍(?:然)?|还是|刚才|刚刚) *)*(?:` +
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
@@ -164,13 +166,7 @@ func (input writeText) intent(context writeContext) writeIntent {
 	var markedConstraint bool
 	for {
 		body, mode := constraintBody(strings.TrimSpace(input.outside))
-		if context == writeParenthetical && parentheticalExample.MatchString(withoutExplanations(body)) {
-			return writeUnspecified
-		}
 		markedConstraint = mode != NotConstraint
-		if context == writeParenthetical && markedConstraint {
-			context = writeConstraint
-		}
 		if (context == writeSource && !markedConstraint) || len(input.groups) != 1 ||
 			strings.TrimRightFunc(strings.TrimSpace(body), func(r rune) bool {
 				return unicode.IsSpace(r) || strings.ContainsRune("。.!！；;", r)
@@ -194,7 +190,7 @@ func (input writeText) intent(context writeContext) writeIntent {
 		return taken
 	}
 	intent := writeUnspecified
-	activeRequest, sawRequest := false, false
+	activeRequest, sawRequest, inExample := false, false, false
 	for _, span := range intentStatement.FindAllStringIndex(input.outside, -1) {
 		statement := strings.TrimLeftFunc(input.outside[span[0]:span[1]], unicode.IsSpace)
 		offset := span[1] - len(statement)
@@ -220,10 +216,17 @@ func (input writeText) intent(context writeContext) writeIntent {
 			}
 			body, mode := constraintBody(plain)
 			body = strings.TrimSpace(body)
-			if context == writeParenthetical && parentheticalExample.MatchString(body) {
-				break
-			}
 			head := conditionalHead(body)
+			if context == writeParenthetical && parentheticalExample.MatchString(body) {
+				inExample = true
+				continue
+			}
+			if inExample {
+				if i != 0 || !currentWriteScope.MatchString(head) {
+					continue
+				}
+				inExample = false
+			}
 			if question && conditionalClause.MatchString(head) {
 				break
 			}

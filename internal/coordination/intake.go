@@ -265,7 +265,7 @@ const (
 	workspaceSource    = `(?:` + workspaceLocation + `|本地文件|配置文件)`
 	readFile           = `(?:本地 *)?(?:配置|源)?文件(?: *内容)?`
 	readTarget         = `(?:` + resourceQuantifier + `)?(?:(?:本地|项目) *的? *)?(?:` + readFile +
-		`|` + workspaceLocation + `(?: *(?:[里内中下] *(?:面 *)?)?的? *(?:(?:` + resourceQuantifier + `)?` + readFile + `|内容))?)`
+		`|` + workspaceLocation + `(?: *(?:[里内中下] *(?:面 *)?)?的? *(?:` + resourceQuantifier + `)?(?:` + readFile + `|内容))?)`
 	englishReadTarget = `(?:(?:any|all|the) )?(?:local )?(?:` + workspaceSource + `|files?(?: (?:in|under|from) (?:the )?` + englishWorkspace + `)?)`
 	readDenial        = `(?:不要|不许|不得|禁止|不能|不允许|不可|不用|无需|暂不|别|勿|不) *`
 	readAction        = `(?:读取|读|访问|查看|查阅|打开)`
