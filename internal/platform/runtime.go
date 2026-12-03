@@ -257,6 +257,15 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return suppress()
 				}
 			default:
+				if w.Reason == "authorized_work" && w.AttemptID == "" {
+					canceled, err := tx.HasCanceledUnclaimedAttempt(w)
+					if err != nil {
+						return err
+					}
+					if canceled {
+						return suppress()
+					}
+				}
 				for _, t := range active {
 					existing, err := tx.Wakeup(t.WakeupID)
 					if err != nil {

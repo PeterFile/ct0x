@@ -264,6 +264,20 @@ func (r repository) PendingAttemptWakeup(a domain.Attempt) (domain.Wakeup, error
 		a.ProjectID, a.ChannelID, a.ID)
 }
 
+func (r repository) PendingAuthorizedWorkWakeups(a domain.Attempt, member domain.ID) ([]domain.Wakeup, error) {
+	return readList(r, scanWakeup, wakeupSelect+` WHERE project_id=? AND channel_id=? AND task_id=? AND assignment_id=? AND member_id=?
+		AND reason='authorized_work' AND state='pending' AND attempt_id IS NULL`, a.ProjectID, a.ChannelID, a.TaskID, a.AssignmentID, member)
+}
+
+func (r repository) HasCanceledUnclaimedAttempt(w domain.Wakeup) (bool, error) {
+	return readOne(r, func(row scanner) (canceled bool, err error) {
+		err = row.Scan(&canceled)
+		return
+	}, `SELECT EXISTS(SELECT 1 FROM attempts WHERE project_id=? AND channel_id=? AND task_id=? AND assignment_id=?
+		AND turn_id IS NULL AND state='aborted' AND cancel_requested_at>=?)`,
+		w.ProjectID, w.ChannelID, w.TaskID, w.AssignmentID, stamp(w.CreatedAt))
+}
+
 func (r repository) SaveWakeup(w domain.Wakeup) error {
 	return r.change(`INSERT INTO wakeups(id,project_id,channel_id,thread_id,delivery_id,member_id,task_id,assignment_id,attempt_id,
 		use_worktree,worktree_base_commit,reason,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)

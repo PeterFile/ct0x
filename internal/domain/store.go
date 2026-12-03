@@ -186,6 +186,8 @@ type Reader interface {
 	WakeupQueue(n int, after Wakeup, providerIDs ...string) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
 	PendingAttemptWakeup(Attempt) (Wakeup, error)
+	PendingAuthorizedWorkWakeups(Attempt, ID) ([]Wakeup, error)
+	HasCanceledUnclaimedAttempt(Wakeup) (bool, error)
 	Sessions(Scope, PageQuery) (Page[Session], error)
 	Session(Scope, ID) (Session, error)
 	MemberSession(Scope, ID) (Session, error)

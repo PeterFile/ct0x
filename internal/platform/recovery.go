@@ -165,6 +165,10 @@ func cancelUnclaimedAttempt(tx domain.Transaction, a *domain.Attempt, at time.Ti
 	if err != nil {
 		return w.Scope, err
 	}
+	duplicates, err := tx.PendingAuthorizedWorkWakeups(*a, w.MemberID)
+	if err != nil {
+		return w.Scope, err
+	}
 	if a.CancelRequestedAt == nil {
 		a.CancelRequestedAt = &at
 	}
@@ -172,7 +176,12 @@ func cancelUnclaimedAttempt(tx domain.Transaction, a *domain.Attempt, at time.Ti
 	if err := tx.SaveAttempt(*a); err != nil {
 		return w.Scope, err
 	}
-	return w.Scope, suppressWake(tx, w)
+	for _, pending := range append(duplicates, w) {
+		if err := suppressWake(tx, pending); err != nil {
+			return w.Scope, err
+		}
+	}
+	return w.Scope, nil
 }
 
 func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m domain.Mutation) (domain.Attempt, error) {
