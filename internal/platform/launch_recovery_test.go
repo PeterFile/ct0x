@@ -28,6 +28,7 @@ type interruptedLaunch struct {
 
 const launchTestTimeout = 45 * time.Second
 const launchStubBoot = "test-launch-boot"
+const fallbackLaunchWindow = "after-fallback-start"
 
 type crashLaunchProvider struct {
 	*testProvider
@@ -58,6 +59,25 @@ func (p *crashLaunchProvider) Inspect(ctx context.Context, identity domain.Proce
 		return domain.ProcessMatching, err
 	}
 	return p.native.Inspect(ctx, identity)
+}
+
+type registryWithBootID struct {
+	*provider.Registry
+	bootID string
+}
+
+func (p registryWithBootID) LaunchBootID() (string, error) { return p.bootID, nil }
+
+func launchRecoveryRegistry(t *testing.T, base domain.Provider, registeredID string) *provider.Registry {
+	t.Helper()
+	path, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newGenericEvidenceRegistry(t, base, provider.AdapterDescriptor{
+		ID: registeredID, Path: path, Version: "1.0.0", NoAccount: true, Transport: provider.TransportNonInteractive,
+		Args: []string{"-test.run=^$"}, Timeout: 5 * time.Second,
+	})
 }
 
 func runLaunchGateStub(dir, bin, boot string, bind func(domain.ProviderEvent) error) error {
@@ -108,7 +128,11 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	bin := filepath.Join(pkgRoot, "bin", "codex")
 	native := provider.New("", bin, filepath.Join(dir, "provider"))
 	launcher := &crashLaunchProvider{testProvider: p, native: native, stubBoot: os.Getenv("AW_LAUNCH_CRASH_STUB_BOOT")}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, launcher)
+	var adapter domain.Provider = launcher
+	if window == fallbackLaunchWindow {
+		adapter = launchRecoveryRegistry(t, p, "offline-fixture")
+	}
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,6 +229,12 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 		if !writing {
 			return (&testProvider{runs: make(chan domain.RunRequest, 1)}).Run(ctx, req, events)
 		}
+		if window == fallbackLaunchWindow {
+			if err := os.WriteFile(filepath.Join(dir, "fallback-started"), []byte("started"), 0600); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+			return domain.ExecutionReceipt{}, block(domain.ProcessIdentity{})
+		}
 		if window == "before-provider" {
 			return domain.ExecutionReceipt{}, block(domain.ProcessIdentity{})
 		}
@@ -254,6 +284,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 		name, window string
 		changedBoot  bool
 		cancel       bool
+		legacy       bool
 	}{
 		{name: "before-provider", window: "before-provider"},
 		{name: "before-identity", window: "before-identity"},
@@ -261,6 +292,10 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 		{name: "cross-boot-before-identity", window: "before-identity", changedBoot: true},
 		{name: "cross-boot-cancel-before-identity", window: "before-identity", changedBoot: true, cancel: true},
 		{name: "cross-boot-after-identity", window: "after-identity", changedBoot: true},
+		{name: "fallback-same-boot", window: fallbackLaunchWindow},
+		{name: "fallback-cross-boot", window: fallbackLaunchWindow, changedBoot: true},
+		{name: "fallback-cancel-cross-boot", window: fallbackLaunchWindow, changedBoot: true, cancel: true},
+		{name: "legacy-fallback-changed-route", window: fallbackLaunchWindow, changedBoot: true, legacy: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -332,12 +367,34 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			if tc.changedBoot {
 				launcher.replacementBoot = "simulated-new-host-boot"
 			}
-			s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, launcher)
+			ctx := context.Background()
+			var adapter domain.Provider = launcher
+			if tc.window == fallbackLaunchWindow {
+				registeredID := "offline-fixture"
+				if tc.legacy {
+					registeredID = "test"
+					if err := db.Update(ctx, func(tx domain.Transaction) error {
+						turn, err := tx.Turn(crash.TurnID)
+						if err != nil {
+							return err
+						}
+						turn.Process.BootID = "legacy-host-boot"
+						return tx.UpdateTurn(turn, turn.ClaimToken)
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				registry := launchRecoveryRegistry(t, p, registeredID)
+				adapter = registry
+				if tc.changedBoot {
+					adapter = registryWithBootID{Registry: registry, bootID: launcher.replacementBoot}
+				}
+			}
+			s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, adapter)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer s.Close()
-			ctx := context.Background()
 			stored, err := s.AgentRun(ctx, crash.TurnID)
 			if err != nil {
 				t.Fatal(err)
@@ -347,6 +404,11 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			if tc.window == "after-identity" {
 				if stored.Process != crash.Process || !nativeLaunchMarker(dir) {
 					t.Fatal("fixture did not persist the launched process identity")
+				}
+			} else if tc.window == fallbackLaunchWindow {
+				effect, err := os.ReadFile(filepath.Join(dir, "fallback-started"))
+				if err != nil || string(effect) != "started" || stored.Process.PID != 0 || stored.AcceptedAt != nil || stored.Receipt != nil {
+					t.Fatalf("fallback start was not interrupted before its identity callback: %v", err)
 				}
 			} else if stored.Process.BootID == "" || stored.Process != (domain.ProcessIdentity{BootID: stored.Process.BootID}) ||
 				stored.Receipt != nil || stored.AcceptedAt != nil || nativeLaunchMarker(dir) {
@@ -361,6 +423,13 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			first, err := s.AgentRun(ctx, crash.TurnID)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.window == fallbackLaunchWindow {
+				assertFallbackLaunchFrozen(t, db, first, stored)
+				if _, err := s.StartAttempt(ctx, first.Scope, first.Attempt.TaskID, domain.AttemptInput{}, key("retry unknown work")); !errors.Is(err, domain.Conflict) {
+					t.Fatalf("starting a replacement attempt for unknown work returned %v, want conflict", err)
+				}
+				return
 			}
 			if tc.window != "after-identity" {
 				want := domain.RunNotStarted
@@ -475,6 +544,32 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			}
 			assertRecoveredProviderRun(t, s, crash)
 		})
+	}
+}
+
+func assertFallbackLaunchFrozen(t *testing.T, db *store.Store, after, before domain.AgentRun) {
+	t.Helper()
+	var claims []domain.ResourceClaim
+	var wake domain.Wakeup
+	if err := db.View(t.Context(), func(r domain.Reader) error {
+		var err error
+		claims, err = r.Claims(after.ID)
+		if err != nil {
+			return err
+		}
+		wake, err = r.Wakeup(after.WakeupID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("recovered fallback status=%s wakeup=%s claims=%d", after.State, wake.State, len(claims))
+	if after.State != domain.RunUnknown || after.Attempt == nil || after.Attempt.State != domain.RunUnknown ||
+		wake.State != domain.WakeupClaimed || len(claims) != 1 {
+		t.Fatalf("fallback work started before its process receipt: status=%s wakeup=%s claims=%d; want unknown, claimed and 1",
+			after.State, wake.State, len(claims))
+	}
+	if after.Process != before.Process || (after.Attempt.CancelRequestedAt == nil) != (before.Attempt.CancelRequestedAt == nil) {
+		t.Fatal("recovery did not preserve recorded process and cancellation evidence")
 	}
 }
 
