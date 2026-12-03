@@ -180,6 +180,7 @@ func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionI
 	}
 	if prior != nil {
 		err = json.Unmarshal(prior.Result, &record)
+		record.Content = ""
 		return record, err
 	}
 
@@ -189,7 +190,9 @@ func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionI
 		return record, err
 	}
 	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, _ access) (domain.SkillSnapshot, error) {
-		return saveSkillRecord(tx, events, record)
+		saved, err := saveSkillRecord(tx, events, record)
+		saved.Content = ""
+		return saved, err
 	})
 }
 
