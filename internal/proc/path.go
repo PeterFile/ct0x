@@ -74,17 +74,25 @@ func (f *finder) homebrewBins(tool string) []string {
 	return bins
 }
 
-func (f *finder) piStandalonePaths() []string {
+func (f *finder) standaloneRoot(dir string) string {
 	home := f.envPath("HOME", "")
 	if home == "" {
-		return nil
+		return ""
 	}
 	home, err := filepath.EvalSymlinks(home)
 	if err != nil {
-		return nil
+		return ""
 	}
-	root := filepath.Join(home, piStandaloneDir)
+	root := filepath.Join(home, dir)
 	if real, err := filepath.EvalSymlinks(root); err != nil || real != root {
+		return ""
+	}
+	return root
+}
+
+func (f *finder) piStandalonePaths() []string {
+	root := f.standaloneRoot(piStandaloneDir)
+	if root == "" {
 		return nil
 	}
 	entries, _ := os.ReadDir(root)
@@ -95,6 +103,26 @@ func (f *finder) piStandalonePaths() []string {
 		}
 		path := filepath.Join(root, entry.Name(), "pi")
 		if version, _ := piStandaloneVersion(path); version != "" && executable(path) != nil {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+func (f *finder) claudeStandalonePaths() []string {
+	root := f.standaloneRoot(".local/share/claude/versions")
+	if root == "" {
+		return nil
+	}
+	entries, _ := os.ReadDir(root)
+	var paths []string
+	for _, entry := range entries {
+		version := normalizedVersion(entry.Name())
+		if !entry.Type().IsRegular() || version == "" {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		if id, ok := inspectTool("claude", path, false); ok && id.real == path && id.version == version {
 			paths = append(paths, path)
 		}
 	}
