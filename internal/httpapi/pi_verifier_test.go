@@ -93,6 +93,10 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			twin := member("同型号的备选验证者", model)
 			missing := member("没有凭据的验证者", "offline-missing/another-model")
 			mismatched := member("凭据厂商不符的验证者", "offline-mismatched/another-model")
+			var wrongModel domain.Member
+			if tc.account == domain.AccountLoggedIn {
+				wrongModel = member("实际型号不符的验证者", piFixtureVendor+"/family/unmatched")
+			}
 			candidates := func() *httptest.ResponseRecorder {
 				t.Helper()
 				return callHTTP(t, server, "GET", taskURL+"/verification-candidates?submission_id="+string(sub.ID), "", nil)
@@ -145,6 +149,9 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			request(owner.ID, "reject-owner", 403, nil)
 			request(missing.ID, "reject-missing-credentials", 403, nil)
 			request(mismatched.ID, "reject-other-vendor-credentials", 403, nil)
+			if tc.account == domain.AccountLoggedIn {
+				request(wrongModel.ID, "reject-model-mismatch", 403, nil)
+			}
 			auth(`{}`)
 			request(verifier.ID, "verify", 403, nil)
 			auth(piFixtureAuth)

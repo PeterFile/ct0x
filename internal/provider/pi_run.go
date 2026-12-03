@@ -40,16 +40,19 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	account := binding.piAccount
 	var model domain.PiModel
 	if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
-		model, err = binding.verifierModel(req.Model)
+		model, err = binding.verifierModel(ctx, req.Model)
 	} else if !binding.accountReady {
 		model = account.alternateModel(req.Model)
 		if account.source == "" || !model.Valid() {
-			err = domain.Unavailable
+			err = piAccountUnavailable
 		}
 	}
 	if err != nil {
-		r.Reason = "所选提供方的账户尚未就绪，请重新检测"
-		return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
+		var problem domain.Problem
+		if errors.As(err, &problem) {
+			r.Reason = problem.Message
+		}
+		return r, err
 	}
 	if model.Valid() {
 		if err := binding.checkPiModelAccount(ctx, model); err != nil {
@@ -201,7 +204,7 @@ func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checke
 		matches = piModelMatches(model, req.Model)
 	}
 	if !model.Valid() || !matches {
-		return state, domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 实际使用的厂商或模型与所选模型不一致，请核对模型 ID"}
+		return state, piModelMismatch
 	}
 	if model == checkedModel {
 		return state, binding.check()

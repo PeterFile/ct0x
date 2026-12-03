@@ -895,7 +895,7 @@ func TestPiConnectionFixture(t *testing.T) {
 		vendor, model = piFixtureOtherVendor, strings.TrimPrefix(model, piFixtureOtherVendor+"/")
 	} else if vendor == "" && (model == piFixtureOtherModel || model == "family/switched") {
 		vendor = piFixtureVendor
-	} else if vendor == "" && model == "family/unmatched" {
+	} else if vendor == "" && (model == "family/unmatched" || (verifierFixture && model == piFixtureVendor+"/family/unmatched")) {
 		vendor, model = piFixtureVendor, piFixtureModel
 	} else if vendor == "" || model == "" {
 		vendor, model = "unknown", "unknown"

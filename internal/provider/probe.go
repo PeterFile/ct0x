@@ -183,7 +183,11 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		} else {
 			configured, useRPCModel = piProbeStartupModel(source)
 		}
-		cmd, err = piProbeCommand(path, dir, source, configured)
+		var modelArgs []string
+		if configured.Valid() {
+			modelArgs = []string{"--provider", configured.Provider, "--model", configured.Model}
+		}
+		cmd, err = piProbeCommand(path, dir, source, modelArgs...)
 	} else {
 		cmd, err = codexCommand(path, dir, req)
 	}
@@ -290,7 +294,35 @@ func piProbeStartupModel(source string) (configured domain.PiModel, useRPCModel 
 	return domain.PiModel{Provider: settings.DefaultProvider, Model: settings.DefaultModel}, false
 }
 
-func piProbeCommand(path, dir, source string, model domain.PiModel) (*exec.Cmd, error) {
+func (b *executableBinding) resolvePiModelReference(ctx context.Context, ref string) (domain.PiModel, error) {
+	if err := b.check(); err != nil {
+		return domain.PiModel{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "agent-workspace-probe-")
+	if err != nil {
+		return domain.PiModel{}, err
+	}
+	defer os.RemoveAll(dir)
+	cmd, err := piProbeCommand(b.selection.Path, dir, b.piAccount.source, "--model", ref)
+	if err != nil {
+		return domain.PiModel{}, err
+	}
+	cmd.Dir = dir
+	w, err := startWire(ctx, cmd, b.launchGate(nil))
+	if err != nil {
+		return domain.PiModel{}, err
+	}
+	defer w.close()
+	state, err := readPiState(w)
+	if err != nil {
+		return domain.PiModel{}, err
+	}
+	return state.model(), b.check()
+}
+
+func piProbeCommand(path, dir, source string, modelArgs ...string) (*exec.Cmd, error) {
 	home := filepath.Join(dir, "pi-home")
 	if err := os.Mkdir(home, 0700); err != nil {
 		return nil, err
@@ -300,10 +332,7 @@ func piProbeCommand(path, dir, source string, model domain.PiModel) (*exec.Cmd, 
 	}
 	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-session", "--no-context-files", "--no-skills",
 		"--no-prompt-templates", "--no-themes", "--no-extensions", "--no-builtin-tools", "--no-mcp"}
-	if model.Valid() {
-		args = append(args, "--provider", model.Provider, "--model", model.Model)
-	}
-	cmd := piProbeIsolatedCommand(path, args, dir)
+	cmd := piProbeIsolatedCommand(path, append(args, modelArgs...), dir)
 	cmd.Env = piProbeEnvironment(home, dir)
 	return cmd, nil
 }

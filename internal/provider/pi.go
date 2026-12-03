@@ -23,6 +23,9 @@ var piExtension []byte
 
 var piRejected = errors.New("Pi 已拒绝执行请求")
 
+var piAccountUnavailable = domain.Problem{Code: domain.Unavailable, Message: "所选提供方的账户尚未就绪，请重新检测"}
+var piModelMismatch = domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 实际使用的厂商或模型与所选模型不一致，请核对模型 ID"}
+
 type piAccountBinding struct {
 	model, defaultModel domain.PiModel
 	source              string
@@ -48,16 +51,27 @@ func (p *Provider) AlternateModelCandidate(selection domain.ProviderSelection) f
 	return func(ref string) bool { return binding.piAccount.alternateModel(ref).Valid() }
 }
 
-func (b *executableBinding) verifierModel(ref string) (domain.PiModel, error) {
+func (b *executableBinding) verifierModel(ctx context.Context, ref string) (domain.PiModel, error) {
 	account := b.piAccount
 	if b.accountReady && (ref == "" || piModelMatches(account.model, ref) ||
 		(!strings.Contains(ref, "/") && (domain.PiModel{Provider: account.model.Provider, Model: ref}).Valid())) {
 		return domain.PiModel{}, nil
 	}
-	if model := account.alternateModel(ref); account.source != "" && model.Valid() {
+	model := account.alternateModel(ref)
+	if account.source == "" || !model.Valid() {
+		return domain.PiModel{}, piAccountUnavailable
+	}
+	if !b.accountReady {
 		return model, nil
 	}
-	return domain.PiModel{}, domain.Unavailable
+	model, err := b.resolvePiModelReference(ctx, ref)
+	if err != nil {
+		return domain.PiModel{}, err
+	}
+	if !model.Valid() || !piModelMatches(model, ref) {
+		return domain.PiModel{}, piModelMismatch
+	}
+	return model, nil
 }
 
 func (p *Provider) CheckModelAccount(ctx context.Context, selection domain.ProviderSelection, ref string) error {
@@ -68,7 +82,7 @@ func (p *Provider) CheckModelAccount(ctx context.Context, selection domain.Provi
 	if binding == nil || binding.selection != selection {
 		return domain.Unavailable
 	}
-	model, err := binding.verifierModel(ref)
+	model, err := binding.verifierModel(ctx, ref)
 	if err != nil {
 		return err
 	}
