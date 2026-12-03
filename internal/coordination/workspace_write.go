@@ -10,7 +10,8 @@ import (
 
 const (
 	workspaceWriteAction = `(?:更新工作区|改仓库|git worktree)`
-	codeWriteAction      = `(?:修改|改|实现)代码`
+	codeSample           = `(?:示例|样例|范例|例子|片段|块)`
+	codeWriteAction      = `(?:修改|改|实现)代码(?:( *的? *` + codeSample + `)( *(?:文件|` + writeExplicitFile + `))?)?`
 	writeAction          = `(?:(?:修改|(?:把结果 *)?写入|替换)(?:工作区)?文件|` + codeWriteAction + `|` + workspaceWriteAction + `)`
 	writeRequester       = `(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *`
 	writeDenial          = `(?:不要|别|不用|无需|禁止|严禁|不得|不许|不能|不允许|不准|不可|不|勿|切勿) *(?:(?:擅自|直接|实际) *)?`
@@ -30,18 +31,24 @@ const (
 	writeDottedName = `(?:\.?` + writeStemPart + `(?:\.` + writeStemPart + `)*)?` + writeExtension
 	writeFileName   = `(?:` + writeDottedName + `|` + writeBareName + `)`
 	quotedPathPart  = writePathChar + `+(?: +` + writePathChar + `+)*`
-	inlineFileToken = "\ufff9"
-	writeFilePath   = writePathPrefix + `*` + writeFileName
-	writeFileRef    = `(?:` + writeFilePath + `|` + inlineFileToken + `)`
-	writeNamedFile  = `(?:` + writePathPrefix + `+` + writeFileName + `|` + writeDottedName + `|` + inlineFileToken + `)`
-	writeTarget     = `(?:` + writeQuantifier + `)?(?:(?:工作区|项目|本地) *(?:[内中里] *)?的? *)?` +
+
+	inlineFileToken     = "\ufff9"
+	inlineBareNameToken = "\ufffa"
+	writeFilePath       = writePathPrefix + `*` + writeFileName
+	writeFileRef        = `(?:` + writeFilePath + `|` + inlineFileToken + `|` + inlineBareNameToken + `)`
+	writeExplicitFile   = `(?:` + writePathPrefix + `+` + writeFileName + `|` + writeDottedName + `|` + inlineFileToken + `)`
+	writeNamedFile      = `(?:` + writeExplicitFile + `|` + inlineBareNameToken + `)`
+
+	writeTarget = `(?:` + writeQuantifier + `)?(?:(?:工作区|项目|本地) *(?:[内中里] *)?的? *)?` +
 		`(?:(?:源?文件|配置(?:文件)?)(?: *` + writeFileRef + `)?|源?代码|源码|目录|工作区|仓库|` + writeNamedFile + `)` +
 		`(?: *(?:[内中里] *)?的? *` + writeAttribute + `(?:` + writeJoin + writeAttribute + `)*)?`
 	writeTargets  = writeTarget + `(?:` + writeJoin + writeTarget + `)*`
 	writeMutation = `(?:(?:在工作区 *)?` + writeEditList + ` *` + writeTargets +
 		`|对 *` + writeTargets + ` *(?:进行|作|做)? *(?:任何|任意)? *` + writeEditList + `)`
-	writeRestriction = `(?:` + writeDenial + `(?:` + writeMutation + `(?:` + writeJoin + `(?:` + writeDenial + `)?` + writeMutation + `)*|写入|git worktree)` +
+	writeRestriction = `(?:` + writeDenial + `(?:` + writeMutation + `(?:` + writeJoin + `(?:` + writeDenial + `)?` + writeMutation + `)*|写入|落盘|写盘|写入磁盘|保存到(?:磁盘|文件)|git worktree)` +
 		`|` + writeTargets + ` *(?:都|也|均|一律)? *` + writeDenial + writeEditList + `)`
+	writeOutputOnly  = `(?:只(?:能)?|仅(?:限|可|能)?) *`
+	replyOnlyOutput  = writeOutputOnly + `在 *(?:回复|答复|回答)(?:[里中内])? *(?:展示|显示|列出|贴出|给出|输出|提供) *(.*?)`
 	writeElaboration = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
 		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
 		`|((?:以 *[^ 前后内外()（）]|来|用来|用于|为了|保持|保留|恢复|修复|避免|确保) *[^()（）]+)))?`
@@ -56,7 +63,8 @@ var (
 	writeHold        = regexp.MustCompile(`(?i)^(?:(?:先|暂时|这次|本次|本轮|必须) *|` + writeRequester + `)*(?:` +
 		writeRestriction + writeElaboration +
 		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
-		`|(?:只(?:能)?|仅(?:限|可|能)?) *(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
+		`|` + writeOutputOnly + `(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
+		`|` + replyOnlyOutput +
 		`)(?: *吧)? *[.!！]?$`)
 	attributeComplement = regexp.MustCompile(`^的 *(?:是|人|原因|话|做法|说法|方法|方式|规定|要求)|[时前后] *(?:先|要|才|再|请|就|须)`)
 	pastRestriction     = regexp.MustCompile(`(?:是|属于) *(?:上次|上一?轮|此前|先前|之前|以前|当时|原来|旧) *的? *(?:要求|规定|约定|指令|口径|限制|说明|规则)`)
@@ -195,18 +203,19 @@ func (input writeText) intent(context writeContext) writeIntent {
 					next := clauses[i+1]
 					speech = withoutExplanations(statement[next[0]:next[1]])
 				}
-				if speech != "\ufffc" && speech != inlineFileToken {
+				if speech != "\ufffc" && speech != inlineFileToken && speech != inlineBareNameToken {
 					break
 				}
 				previousDirective = false
 				continue
 			}
 			for _, limit := range restrictionClauses(body) {
-				if limit == "" {
+				hold := writeHold.FindStringSubmatch(limit)
+				if hold == nil {
 					continue
 				}
-				if hold := writeHold.FindStringSubmatch(limit); hold != nil &&
-					!attributeComplement.MatchString(hold[1]) && !pastRestriction.MatchString(hold[1]+hold[2]) {
+				attributes, purpose, reply := hold[1], hold[2], hold[3]
+				if !attributeComplement.MatchString(attributes+reply) && !pastRestriction.MatchString(attributes+purpose+reply) {
 					return writeProhibited
 				}
 			}
@@ -218,13 +227,14 @@ func (input writeText) intent(context writeContext) writeIntent {
 			}
 			currentDirective := workRequest(clause)
 			activeRequest = activeRequest || currentDirective || startDirective.MatchString(plain)
-			match := writeDirective.FindStringSubmatchIndex(clause)
+			match := writeDirective.FindStringSubmatch(clause)
 			if match != nil {
-				complement := withoutExplanations(clause[match[1]:])
+				directive, requester, sample, file := match[0], match[1], match[2], match[3]
+				complement := withoutExplanations(clause[len(directive):])
 				if writeComplement.MatchString(complement) {
 					activeRequest = false
-				} else if i == 0 || match[2] != match[3] || (previousDirective && !strings.HasPrefix(complement, "的")) {
-					if !question && context == writeSource {
+				} else if i == 0 || requester != "" || (previousDirective && !strings.HasPrefix(complement, "的")) {
+					if !question && context == writeSource && (sample == "" || file != "") {
 						intent = writeRequested
 					}
 					activeRequest = true
@@ -279,6 +289,8 @@ func tokenizeWriteFiles(text string) string {
 			file := text[end:close]
 			if end-start != 1 || (!quotedWriteFile.MatchString(file) && !bareBacktickFile.MatchString(file)) {
 				replacement = "\ufffc"
+			} else if !strings.ContainsAny(file, "./") {
+				replacement = inlineBareNameToken
 			}
 		} else {
 			_, closingWidth := utf8.DecodeLastRuneInString(text[start:end])
