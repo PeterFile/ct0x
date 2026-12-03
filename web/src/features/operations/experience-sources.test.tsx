@@ -44,7 +44,7 @@ function decisionReceipt(message: Message) {
 
 it("从话题和可见原话选择经验来源，并跨页保留已选消息", async () => {
   const history = channel + "/history?thread_id=source";
-  const corrected = { ...source, thread_id: "target", effective_thread_id: "source" };
+  const movedIn = { ...confirmed, id: "moved-in", content: "从其他话题归入的消息", thread_id: "target", effective_thread_id: "source" };
   const movedOut = { ...confirmed, id: "moved", content: "归入其他话题的确认", effective_thread_id: "target" };
   const wrongAnswer = { ...approval, id: "wrong-answer", content: "回执指向另一条答复" };
   const wrongReply = { ...approval, id: "wrong-reply", content: "引用与回执不同" };
@@ -53,8 +53,8 @@ it("从话题和可见原话选择经验来源，并跨页保留已选消息", a
   const request = libraryRequest({
     ["GET " + list]: empty,
     ["GET " + channel + "/threads"]: { ...empty, items: threads },
-    ["GET " + history]: { items: [startNotice, approval, confirmed, movedOut, wrongAnswer, wrongReply, wrongText, wrongScope], next_cursor: "3" },
-    ["GET " + history + "&before=3"]: { ...empty, items: [corrected] },
+    ["GET " + history]: { items: [startNotice, approval, confirmed, movedIn, movedOut, wrongAnswer, wrongReply, wrongText, wrongScope], next_cursor: "3" },
+    ["GET " + history + "&before=3"]: { ...empty, items: [source] },
     ["GET " + receipts]: { next_cursor: "older-receipts", items: [
       { ...decisionReceipt(wrongAnswer), answer_message_id: "other-answer" },
       { ...decisionReceipt(wrongReply), source_message_id: "other-question" },
@@ -78,8 +78,12 @@ it("从话题和可见原话选择经验来源，并跨页保留已选消息", a
   expect(within(original).queryByRole("option", { name: /开始执行任务/ })).toBeNull();
   confirmation.focus();
   await within(confirmation).findByRole("option", { name: /同意保留旧版导出器/ });
-  for (const message of [movedOut, wrongAnswer, wrongReply, wrongText, wrongScope]) {
+  for (const message of [wrongAnswer, wrongReply, wrongText, wrongScope]) {
     expect(within(confirmation).queryByRole("option", { name: `你 · ${message.content}` })).toBeNull();
+  }
+  for (const message of [movedIn, movedOut]) {
+    expect.soft(within(original).queryByRole("option", { name: `你 · ${message.content}` })).toBeNull();
+    expect.soft(within(confirmation).queryByRole("option", { name: `你 · ${message.content}` })).toBeNull();
   }
   expect(confirmation).toHaveFocus();
   fireEvent.change(confirmation, { target: { value: approval.id } });
@@ -100,10 +104,11 @@ it("选择停用决定、已接纳提交和钉选成果版本，并跳转到三�
     artifact: { artifact_id: "artifact", version_id: "v2" } };
   const retired = { ...item, retired_at: time, retirement: { retirement_message_id: retirementAnswer.id, replacement_version: "v2", ...options } };
   const task = channel + "/tasks/task";
+  const movedIn = { ...retirement, id: "moved-in", content: "另一个话题的停用决定", thread_id: "target", effective_thread_id: "source" };
   let saved = item;
   const request = libraryRequest({
     ["GET " + list]: () => ({ ...empty, items: [saved] }),
-    ["GET " + channel + "/history?thread_id=source"]: { ...empty, items: [source, startNotice, retirement, retirementAnswer] },
+    ["GET " + channel + "/history?thread_id=source"]: { ...empty, items: [source, startNotice, retirement, retirementAnswer, movedIn] },
     ["GET " + receipts]: { ...empty, items: [decisionReceipt(retirementAnswer)] },
     ["GET " + channel + "/tasks?thread_id=source"]: { ...empty, items: [{ id: "task", title: "兼容修复" }] },
     ["GET " + task + "/submissions?thread_id=source"]: { ...empty, items: [{ id: "submission", summary: "修复提交", artifacts: [options.artifact], created_at: time }] },
@@ -118,6 +123,7 @@ it("选择停用决定、已接纳提交和钉选成果版本，并跳转到三�
   fireEvent.click(screen.getByText("停用经验", { selector: "summary" }));
   const decision = screen.getByLabelText("停用决定消息");
   await within(decision).findByRole("option", { name: /决定停用旧导出器/ });
+  expect.soft(within(decision).queryByRole("option", { name: /另一个话题的停用决定/ })).toBeNull();
   expect(within(decision).queryByRole("option", { name: /开始执行任务/ })).toBeNull();
   expect(within(decision).queryByRole("option", { name: /旧版导出从这一行开始/ })).toBeNull();
   await within(decision).findByRole("option", { name: /同意停用旧版导出器/ });
