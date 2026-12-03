@@ -333,9 +333,6 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 		var snapshot struct {
 			TaskID       domain.ID            `json:"task_id"`
 			TaskRevision int64                `json:"task_revision"`
-			Title        string               `json:"title"`
-			Description  string               `json:"description,omitempty"`
-			Acceptance   string               `json:"acceptance,omitempty"`
 			DelegationID domain.ID            `json:"delegation_id,omitempty"`
 			Question     string               `json:"question,omitempty"`
 			SubmissionID domain.ID            `json:"submission_id,omitempty"`
@@ -343,7 +340,7 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 			Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
 			verificationContext
 		}
-		snapshot.TaskID, snapshot.TaskRevision, snapshot.Title = task.ID, task.Revision, task.Title
+		snapshot.TaskID, snapshot.TaskRevision = task.ID, task.Revision
 		var instruction string
 		if verifying {
 			member, err := r.Member(w.Scope, w.MemberID)
@@ -359,8 +356,7 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 				return "", err
 			}
 			instruction = "你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照任务说明、验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。"
-			snapshot.Description = task.Description
-			snapshot.Acceptance, snapshot.SubmissionID = task.Acceptance, work.submission.ID
+			snapshot.SubmissionID = work.submission.ID
 			snapshot.Summary, snapshot.Artifacts = work.submission.Summary, work.submission.Artifacts
 		} else {
 			d, err := delegatedWake(r, w, task, p)
@@ -371,6 +367,7 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 				return "", domain.PreconditionFailed
 			}
 			instruction = "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回负责人。"
+			snapshot.Title = task.Title
 			snapshot.DelegationID, snapshot.Question, snapshot.Artifacts = d.ID, d.Question, d.Artifacts
 		}
 		body, err := json.Marshal(snapshot)

@@ -92,7 +92,7 @@ func TestIndependentVerifierUsesCurrentTaskSources(t *testing.T) {
 					if strings.Contains(prompt, text) || strings.Contains(prompt, string(source.ID)) {
 						t.Errorf("verifier prompt includes corrected source %q", text)
 					}
-				} else if !strings.Contains(prompt, text) {
+				} else if !strings.Contains(prompt, text) || !strings.Contains(prompt, string(source.ID)) {
 					t.Errorf("verifier prompt omitted the in-scope input %q: %s", text, prompt)
 				}
 			}
@@ -161,6 +161,48 @@ func TestIndependentVerifierUsesPreparationTaskSources(t *testing.T) {
 	}
 }
 
+func TestIndependentVerifierUsesRepairTaskSources(t *testing.T) {
+	f, owner, verifier, a, b := verifierSourceFixture(t, true)
+	publish := func(text string) domain.Message {
+		return f.message(t, domain.MessageInput{ThreadID: a.ThreadID, Content: text, Routing: domain.RoutePublic}, key(text)).Message
+	}
+	const goal = "列出东区专有样本"
+	const acceptance = "核对清单中的批次与序号"
+	const reason = "补齐缺失的批次"
+	moved := publish("目标：" + goal)
+	criterion := publish("验收：" + acceptance)
+	kept := publish("必须保留样本登记时间")
+	parent := f.message(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "按刚才讨论的开始做", RecipientMemberIDs: []domain.ID{owner.ID}}, key("parent report"))
+	if parent.Task == nil || parent.Task.Acceptance != acceptance {
+		t.Fatalf("missing the original task acceptance: %+v", parent.Task)
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	nextRun(t, f.p)
+	sub := submitCompletedSourceTask(t, f, a, *parent.Task, owner)
+	review, err := f.s.Review(f.ctx, a, parent.Task.ID, domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewRejected,
+		Reason: reason, Repair: true}, key("repair report"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repair, err := f.s.Task(f.ctx, a, review.RepairTaskID)
+	if err != nil || !strings.Contains(repair.Description, goal) || repair.Acceptance != acceptance {
+		t.Fatalf("repair task lost its history: %+v, %v", repair, err)
+	}
+	correctFactSource(t, f, moved, b)
+	nextRun(t, f.p)
+	prompt := captureSourceVerification(t, f, a, repair.Task, owner, verifier)
+	for _, want := range []string{reason, acceptance, string(criterion.ID), kept.Content, string(kept.ID)} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("repair verifier omitted %q: %s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, goal) || strings.Contains(prompt, string(moved.ID)) {
+		t.Errorf("repair verifier prompt includes corrected parent source %q", goal)
+	}
+}
+
 func verifierSourceFixture(t *testing.T, auto bool) (fixture, domain.Member, domain.Member, domain.Scope, domain.Scope) {
 	t.Helper()
 	f := newFixture(t)
@@ -176,6 +218,26 @@ func verifierSourceFixture(t *testing.T, auto bool) (fixture, domain.Member, dom
 }
 
 func captureSourceVerification(t *testing.T, f fixture, scope domain.Scope, task domain.Task, owner, verifier domain.Member) string {
+	t.Helper()
+	sub := submitCompletedSourceTask(t, f, scope, task, owner)
+	if _, err := f.s.RequestVerification(f.ctx, scope, task.ID, domain.VerificationRequestInput{SubmissionID: sub.ID, VerifierMemberID: verifier.ID}, key("verify report")); err != nil {
+		t.Fatal(err)
+	}
+	req := nextRun(t, f.p)
+	_, body, _ := strings.Cut(req.Prompt, "\n")
+	var packet struct {
+		TaskID       domain.ID `json:"task_id"`
+		SubmissionID domain.ID `json:"submission_id"`
+		TaskRevision int64     `json:"task_revision"`
+	}
+	if err := json.Unmarshal([]byte(body), &packet); err != nil || !req.SingleUse || !strings.HasSuffix(req.MCPURL, verifierMCP) ||
+		packet.TaskID != task.ID || packet.SubmissionID != sub.ID || packet.TaskRevision != sub.TaskRevision {
+		t.Fatalf("provider request did not bind the verifier to the submitted task version: %+v, %v", packet, err)
+	}
+	return req.Prompt
+}
+
+func submitCompletedSourceTask(t *testing.T, f fixture, scope domain.Scope, task domain.Task, owner domain.Member) domain.Submission {
 	t.Helper()
 	var attempt domain.ID
 	waitFor(t, func() bool {
@@ -195,19 +257,5 @@ func captureSourceVerification(t *testing.T, f fixture, scope domain.Scope, task
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.RequestVerification(f.ctx, scope, task.ID, domain.VerificationRequestInput{SubmissionID: sub.ID, VerifierMemberID: verifier.ID}, key("verify report")); err != nil {
-		t.Fatal(err)
-	}
-	req := nextRun(t, f.p)
-	_, body, _ := strings.Cut(req.Prompt, "\n")
-	var packet struct {
-		TaskID       domain.ID `json:"task_id"`
-		SubmissionID domain.ID `json:"submission_id"`
-		TaskRevision int64     `json:"task_revision"`
-	}
-	if err := json.Unmarshal([]byte(body), &packet); err != nil || !req.SingleUse || !strings.HasSuffix(req.MCPURL, verifierMCP) ||
-		packet.TaskID != task.ID || packet.SubmissionID != sub.ID || packet.TaskRevision != sub.TaskRevision {
-		t.Fatalf("provider request did not bind the verifier to the submitted task version: %+v, %v", packet, err)
-	}
-	return req.Prompt
+	return sub
 }

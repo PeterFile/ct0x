@@ -37,6 +37,11 @@ type collaborationFixture struct {
 
 func collaborationSetup(t *testing.T, workspaceWrite bool, adapters ...provider.AdapterDescriptor) collaborationFixture {
 	t.Helper()
+	return collaborationSetupWithDescription(t, workspaceWrite, "", adapters...)
+}
+
+func collaborationSetupWithDescription(t *testing.T, workspaceWrite bool, description string, adapters ...provider.AdapterDescriptor) collaborationFixture {
+	t.Helper()
 	f := collaborationFixture{fixture: newFixture(t, adapters...), running: make(chan taskRun, 8)}
 	f.owner = f.member(t, "任务负责人", domain.Permanent)
 	f.child = f.member(t, "协作成员", domain.Permanent)
@@ -57,7 +62,7 @@ func collaborationSetup(t *testing.T, workspaceWrite bool, adapters ...provider.
 			t.Fatal(err)
 		}
 	}
-	f.task, err = f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "核查固定版本", Acceptance: "有一条可复核证据",
+	f.task, err = f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "核查固定版本", Description: description, Acceptance: "有一条可复核证据",
 		AssigneeMemberID: f.owner.ID, VerificationRequired: true, WorkspaceWrite: workspaceWrite}, key("collaboration draft"))
 	if err != nil {
 		t.Fatal(err)
@@ -670,7 +675,8 @@ func TestIndependentVerifierMCP(t *testing.T) {
 }
 
 func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
-	f := collaborationSetup(t, false)
+	const description = "补充约束：手动核准城市列"
+	f := collaborationSetupWithDescription(t, false, description)
 	owner := f.next(t)
 	path := f.path()
 	artifactsPath := strings.Split(path, "/tasks/")[0] + "/artifacts"
@@ -687,6 +693,8 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 		t.Fatal("unrelated topic shares the task thread")
 	}
 	private := public(otherThread, "约束：其他话题的私有口径")
+	sameText := public(f.task.ThreadID, description)
+	correctFactSource(t, f.fixture, sameText, private.Scope)
 
 	publish := func(text string, previous domain.ArtifactRef) domain.ArtifactVersion {
 		body := fmt.Sprintf(`{"name":"城市样本","content":%q,"task_id":%q,"artifact_id":%q,"expected_version_id":%q}`,
@@ -779,7 +787,7 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 		t.Fatalf("verifier snapshot = %s (%v)", body, err)
 	}
 	var missing []string
-	for _, want := range []string{f.task.Acceptance, discussion.Content, string(discussion.ID), decision.Content, string(decision.ID),
+	for _, want := range []string{description, f.task.Acceptance, discussion.Content, string(discussion.ID), decision.Content, string(decision.ID),
 		latest.Constraint, latest.Content, string(latest.SourceMessageID)} {
 		if !strings.Contains(body, want) {
 			missing = append(missing, want)
@@ -788,7 +796,7 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	if len(missing) > 0 {
 		t.Fatalf("verifier prompt lacks confirmed constraints or their sources %q: %s", missing, body)
 	}
-	for _, excluded := range []string{previousDiscussion.Content, plan.Content, chat.Content, private.Content, string(private.ID),
+	for _, excluded := range []string{previousDiscussion.Content, plan.Content, chat.Content, private.Content, string(private.ID), string(sameText.ID),
 		oldInput.Constraint, oldInput.Content, string(oldInput.SourceMessageID), moved.Content, string(moved.SourceMessageID),
 		string(initial.ID), string(later.ID)} {
 		if strings.Contains(body, excluded) {

@@ -209,6 +209,23 @@ type TaskDetails struct {
 	Impacts    []ConstraintImpact `json:"impacts"`
 }
 
+const TaskTextSourcesEvent = "task_text_sources"
+
+type TaskTextSources struct {
+	ObjectiveMessageID     ID     `json:"objective_message_id,omitempty"`
+	AcceptanceMessageID    ID     `json:"acceptance_message_id,omitempty"`
+	PreparationDescription string `json:"preparation_description,omitempty"`
+}
+
+type TaskTextOrigin struct {
+	MandateID     ID
+	AuthorityKind AuthorityKind
+	MessageID     ID
+	ApprovedDraft bool
+	Preparation   bool
+	TaskTextSources
+}
+
 type SubmissionInput struct {
 	AttemptID ID            `json:"attempt_id"`
 	Summary   string        `json:"summary"`

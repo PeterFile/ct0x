@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
@@ -27,8 +28,17 @@ type verificationWork struct {
 }
 
 type verificationContext struct {
+	verificationTaskText
 	ConfirmedState []domain.ThreadFact     `json:"confirmed_state,omitempty"`
 	WorkInputs     []verificationWorkInput `json:"work_inputs,omitempty"`
+}
+
+type verificationTaskText struct {
+	Title              string      `json:"title,omitempty"`
+	Description        string      `json:"description,omitempty"`
+	Acceptance         string      `json:"acceptance,omitempty"`
+	DescriptionSources []domain.ID `json:"description_sources,omitempty"`
+	AcceptanceSourceID domain.ID   `json:"acceptance_source_id,omitempty"`
 }
 
 type verificationWorkInput struct {
@@ -39,6 +49,11 @@ type verificationWorkInput struct {
 
 func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission) (verificationContext, error) {
 	var out verificationContext
+	text, err := loadVerificationTaskText(r, scope, task)
+	if err != nil {
+		return out, err
+	}
+	out.verificationTaskText = text
 	for _, taskID := range []domain.ID{"", task.ID} {
 		facts, err := r.ThreadState(scope, taskID)
 		if err != nil {
@@ -82,11 +97,94 @@ func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.Ta
 	}
 }
 
-func verificationUserSource(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {
+func loadVerificationTaskText(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (out verificationTaskText, err error) {
+	if scope.ThreadID != task.ThreadID {
+		return out, nil
+	}
+	origin, err := r.TaskTextOrigin(scope, task.ID)
+	if errors.Is(err, domain.NotFound) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	if origin.ApprovedDraft || (origin.AuthorityKind == domain.ExplicitAuthority && origin.MessageID == "") {
+		return verificationTaskText{Title: task.Title, Description: task.Description, Acceptance: task.Acceptance}, nil
+	}
+	request, err := verificationSource(r, scope, origin.MessageID)
+	if err != nil || request.ID == "" {
+		return out, err
+	}
+	switch {
+	case origin.Preparation && request.SourceKind == domain.SourceMember:
+		return verificationTaskText{Title: task.Title, Description: origin.PreparationDescription, Acceptance: task.Acceptance}, nil
+	case origin.AuthorityKind == domain.RepairAuthority && request.SourceKind == domain.SourcePolicy && request.SenderID == domain.LocalUser:
+		return verificationRepairText(r, scope, task, origin.MandateID, request)
+	case request.SourceKind == domain.SourceUser && request.SenderID == domain.LocalUser:
+		return verificationChatText(r, scope, request, origin.TaskTextSources)
+	case origin.AuthorityKind == domain.PolicyAuthority && request.SourceKind == domain.SourceMember:
+		return verificationTaskText{Title: task.Title, Description: request.Content, Acceptance: task.Acceptance, DescriptionSources: []domain.ID{request.ID}}, nil
+	}
+	return out, nil
+}
+
+func verificationChatText(r domain.Reader, scope domain.Scope, request domain.Message, sources domain.TaskTextSources) (verificationTaskText, error) {
+	out := verificationTaskText{Title: coordination.Title(request.Content), Description: request.Content, Acceptance: chatAcceptanceDefault,
+		DescriptionSources: []domain.ID{request.ID}}
+	goal, err := verificationSource(r, scope, sources.ObjectiveMessageID)
+	if err != nil {
+		return out, err
+	}
+	if (goal.SourceKind == domain.SourceUser && goal.SenderID == domain.LocalUser) ||
+		(goal.SourceKind == domain.SourceMember && goal.ID == request.ReplyToMessageID) {
+		out.Title = coordination.Title(goal.Content)
+		out.Description += "\n" + goal.Content
+		out.DescriptionSources = append(out.DescriptionSources, goal.ID)
+	}
+	acceptance, err := verificationSource(r, scope, sources.AcceptanceMessageID)
+	if text := chatAcceptance(acceptance); text != "" {
+		out.Acceptance, out.AcceptanceSourceID = text, acceptance.ID
+	}
+	return out, err
+}
+
+func verificationRepairText(r domain.Reader, scope domain.Scope, task domain.TaskDetails, mandateID domain.ID, request domain.Message) (verificationTaskText, error) {
+	out := verificationTaskText{Title: "修复任务", Description: request.Content, DescriptionSources: []domain.ID{request.ID}}
+	for _, link := range task.Lineage {
+		if link.Kind != "repair" || link.Scope != scope || link.ChildTaskID != task.ID || link.ChildMandateID != mandateID {
+			continue
+		}
+		parent, err := r.Task(scope, link.ParentTaskID)
+		if err != nil {
+			return out, err
+		}
+		text, err := loadVerificationTaskText(r, scope, parent)
+		if text.Title != "" {
+			out.Title = "修复：" + text.Title
+		}
+		if text.Description != "" {
+			out.Description = text.Description + "\n" + out.Description
+			out.DescriptionSources = append(text.DescriptionSources, request.ID)
+		}
+		out.Acceptance, out.AcceptanceSourceID = text.Acceptance, text.AcceptanceSourceID
+		return out, err
+	}
+	return out, nil
+}
+
+func verificationSource(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {
+	if id == "" {
+		return domain.Message{}, nil
+	}
 	source, err := r.Message(scope, id)
 	if errors.Is(err, domain.NotFound) {
 		return domain.Message{}, nil
 	}
+	return source, err
+}
+
+func verificationUserSource(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {
+	source, err := verificationSource(r, scope, id)
 	if source.SenderID != domain.LocalUser || (source.SourceKind != domain.SourceUser && source.SourceKind != domain.SourcePolicy) {
 		return domain.Message{}, err
 	}
@@ -172,7 +270,7 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		out = domain.Verification{ID: id, RequestID: id, TaskID: taskID, TaskRevision: sub.TaskRevision, VerifierID: in.VerifierMemberID,
 			Artifacts: sub.Artifacts, PolicyID: target.policy.ID, CreatedAt: now(),
 			VerificationInput: domain.VerificationInput{SubmissionID: sub.ID, Kind: verifierKind, Outcome: domain.VerificationPending}}
-		notice, err := recordMessage(tx, events, submittedScope, domain.LocalUser, domain.SourcePolicy, "安排独立验证："+task.Title)
+		notice, err := recordMessage(tx, events, submittedScope, domain.LocalUser, domain.SourcePolicy, "安排独立验证")
 		if err != nil {
 			return out, err
 		}

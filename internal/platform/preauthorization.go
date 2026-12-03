@@ -42,10 +42,14 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 	in.ThreadID = scope.ThreadID
 	in.AssigneeMemberID = a.member.ID
 	in.VerificationRequired = parent.VerificationRequired
+	sources := domain.TaskTextSources{PreparationDescription: in.Description}
 	in.Description = "父任务目标：" + m.Objective + "\n父任务要求：" + m.Description + "\n准备事项：" + in.Description
 	notice, err := recordMessage(tx, events, scope, a.member.ID, domain.SourceMember,
 		"准备子任务："+in.Title+"\n"+in.Description+"\n验收条件："+in.Acceptance)
 	if err != nil {
+		return domain.Task{}, err
+	}
+	if err := recordTaskTextSources(tx, notice, sources); err != nil {
 		return domain.Task{}, err
 	}
 	child, err := admitTask(tx, events, p, in, notice, admissionAuthority{source: notice.ID, kind: domain.PolicyAuthority,

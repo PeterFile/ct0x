@@ -119,6 +119,23 @@ func (r repository) SaveTask(t domain.Task) error {
 		t.CancelReason, stamp(t.CreatedAt))
 }
 
+func (r repository) TaskTextOrigin(s domain.Scope, id domain.ID) (domain.TaskTextOrigin, error) {
+	return readOne(r, func(row scanner) (origin domain.TaskTextOrigin, err error) {
+		err = row.Scan(&origin.MandateID, &origin.AuthorityKind, &origin.MessageID, &origin.ApprovedDraft, &origin.Preparation, jsonInto(&origin.TaskTextSources))
+		return
+	}, `SELECT m.id,m.authority_kind,COALESCE(d.source_message_id,m.origin_message_id,''),COALESCE(d.task_id=m.task_id,0),
+		m.routing_reason='task_split',COALESCE(a.payload_json,'{}')
+		FROM mandates m
+		LEFT JOIN decisions d ON d.answer_reply_message_id=m.origin_message_id AND d.project_id=m.project_id
+			AND d.channel_id=m.channel_id AND d.thread_id=m.thread_id AND d.kind='authorization'
+			AND d.status='answered' AND d.answer_actor_id='user' AND d.question_json->>'action'='authorize_work'
+			AND (d.task_id=m.task_id OR (d.task_id IS NULL AND d.author_member_id='user'))
+		LEFT JOIN audit_events a ON a.entity_type='message' AND a.entity_id=COALESCE(d.source_message_id,m.origin_message_id)
+			AND a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.event_type=? AND a.actor_id='platform'
+		WHERE m.project_id=? AND m.channel_id=? AND m.thread_id=? AND m.task_id=? AND m.authority_generation=1`,
+		domain.TaskTextSourcesEvent, s.ProjectID, s.ChannelID, s.ThreadID, id)
+}
+
 func (r repository) LinkTask(s domain.Scope, id domain.ID, at time.Time) error {
 	return r.exec(`INSERT INTO task_thread_links(task_id,thread_id,project_id,channel_id,link_kind,created_at)
 		VALUES(?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM task_thread_links WHERE task_id=? AND project_id=? AND channel_id=?)

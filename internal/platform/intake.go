@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -8,6 +9,8 @@ import (
 	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
+
+const chatAcceptanceDefault = "按讨论中的要求交付，供用户验收"
 
 func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, explicit bool) (*domain.Decision, *domain.Task, error) {
 	if source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser {
@@ -17,11 +20,11 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 	if err != nil {
 		return nil, nil, err
 	}
-	in, known, err := extractTask(tx, source, explicit)
+	candidate, err := extractTask(tx, source, explicit)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !known {
+	if !candidate.known {
 		d := domain.Decision{ID: newID(), Scope: source.Scope, Kind: domain.ClarificationDecision, Relay: "origin_thread",
 			Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: domain.LocalUser, Version: 1, CreatedAt: now(),
 			Question: domain.DecisionQuestion{Text: "请说明这次工作要交付什么？", Facts: source.Content,
@@ -29,6 +32,10 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		emit(events, domain.EventDecision, source.Scope, d.ID)
 		return &d, nil, tx.SaveDecision(d)
 	}
+	if err := recordTaskTextSources(tx, source, candidate.sources); err != nil {
+		return nil, nil, err
+	}
+	in := candidate.input
 	op, err := taskOperation(tx, source.Scope, in, p.Tier != domain.ChatOnly)
 	if err != nil {
 		return nil, nil, err
@@ -183,10 +190,16 @@ func taskOperation(r domain.Reader, scope domain.Scope, in domain.TaskInput, inf
 	return domain.TextWork, nil
 }
 
-func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain.TaskInput, bool, error) {
-	in := domain.TaskInput{Title: coordination.Title(source.Content), Description: source.Content, Acceptance: "按讨论中的要求交付，供用户验收",
-		ThreadID: source.ThreadID}
-	known := !explicit
+type chatTaskCandidate struct {
+	input   domain.TaskInput
+	sources domain.TaskTextSources
+	known   bool
+}
+
+func extractTask(tx domain.Reader, source domain.Message, explicit bool) (chatTaskCandidate, error) {
+	candidate := chatTaskCandidate{known: !explicit, input: domain.TaskInput{Title: coordination.Title(source.Content), Description: source.Content,
+		Acceptance: chatAcceptanceDefault, ThreadID: source.ThreadID}}
+	in := &candidate.input
 	writeSources := []string{source.Content}
 	var writeLimits []string
 	var objective domain.Message
@@ -194,7 +207,7 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 	if explicit {
 		page, err := tx.History(source.Scope, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 12}})
 		if err != nil {
-			return in, false, err
+			return candidate, err
 		}
 		for _, m := range page.Items {
 			if m.Sequence >= source.Sequence {
@@ -218,24 +231,26 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 	}
 	goal, constraints, err := effectiveWork(tx, source.Scope, domain.Task{}, explicit && objective.ID == "")
 	if err != nil {
-		return in, false, err
+		return candidate, err
 	}
 	if goal.ID != "" && goal.Sequence < source.Sequence {
 		objective = goal
 		candidates = append(candidates, goal)
 	}
 	if objective.ID != "" {
+		candidate.sources.ObjectiveMessageID = objective.ID
 		in.Title = coordination.Title(objective.Content)
 		writeSources = append(writeSources, objective.Content)
 		slices.Reverse(candidates)
 		for _, m := range candidates {
 			in.Description += "\n" + m.Content
-			if _, acceptance, ok := strings.Cut(m.Content, "验收："); ok && strings.TrimSpace(acceptance) != "" && m.SourceKind == domain.SourceUser && m.SenderID == domain.LocalUser {
+			if acceptance := chatAcceptance(m); acceptance != "" {
+				candidate.sources.AcceptanceMessageID = m.ID
 				in.Acceptance = acceptance
 				writeLimits = append(writeLimits, "验收："+acceptance)
 			}
 		}
-		known = true
+		candidate.known = true
 	}
 	if len(constraints) > 0 {
 		in.Description += "\n" + strings.Join(constraints, "\n")
@@ -244,7 +259,26 @@ func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain
 	if coordination.WorkspaceWriteRequested(writeSources, writeLimits...) {
 		in.Kind, in.WorkspaceWrite = domain.CodingTask, true
 	}
-	return in, known, nil
+	return candidate, nil
+}
+
+func chatAcceptance(m domain.Message) string {
+	if _, text, ok := strings.Cut(m.Content, "验收："); ok && strings.TrimSpace(text) != "" && m.SourceKind == domain.SourceUser && m.SenderID == domain.LocalUser {
+		return text
+	}
+	return ""
+}
+
+func recordTaskTextSources(tx domain.Transaction, source domain.Message, sources domain.TaskTextSources) error {
+	if sources == (domain.TaskTextSources{}) {
+		return nil
+	}
+	payload, err := json.Marshal(sources)
+	if err != nil {
+		return err
+	}
+	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: source.Scope, ActorID: domain.Platform, Type: domain.TaskTextSourcesEvent,
+		EntityType: "message", EntityID: source.ID, Payload: payload, CreatedAt: now()})
 }
 
 func effectiveWork(r domain.Reader, scope domain.Scope, task domain.Task, includeGoal bool) (domain.Message, []string, error) {
