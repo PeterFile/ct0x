@@ -236,3 +236,53 @@ func waitForContextRun(t *testing.T, f fixture, scope domain.Scope, member, mess
 	})
 	return run
 }
+
+func TestCompactionPassesMemberModelAndThinkingLevel(t *testing.T) {
+	f := newFixture(t)
+	p := artifactContextProvider{testProvider: f.p, compactions: make(chan domain.RunRequest, 1)}
+	s, err := platform.New(platform.Config{DataDir: t.TempDir()}, f.db, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s = s
+	if err := s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	member, err := s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{
+		Name:          "自定义模型成员",
+		Role:          "讨论",
+		ProviderID:    "test",
+		Model:         "offline-other/custom-model",
+		ThinkingLevel: "high",
+		Lifecycle:     domain.Permanent,
+	}, key("custom-model-member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := f.message(t, domain.MessageInput{Content: "压缩前对话", RecipientMemberIDs: []domain.ID{member.ID}}, key("before-compact"))
+	runReq := nextRun(t, f.p)
+	if runReq.Model != member.Model || runReq.ThinkingLevel != member.ThinkingLevel {
+		t.Fatalf("initial run model/thinking = %q/%q, want %q/%q", runReq.Model, runReq.ThinkingLevel, member.Model, member.ThinkingLevel)
+	}
+	waitForContextRun(t, f, first.Message.Scope, member.ID, first.Message.ID)
+	sessions, err := s.Sessions(f.ctx, first.Message.Scope, domain.PageQuery{})
+	if err != nil || len(sessions.Items) != 1 {
+		t.Fatalf("sessions = %+v (%v)", sessions, err)
+	}
+	if _, err := s.CompactSession(f.ctx, first.Message.Scope, sessions.Items[0].ID, key("compact-custom-model")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case req := <-p.compactions:
+		if req.Model != member.Model || req.ThinkingLevel != member.ThinkingLevel {
+			t.Fatalf("compact request model/thinking = %q/%q, want %q/%q", req.Model, req.ThinkingLevel, member.Model, member.ThinkingLevel)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for provider.Compact")
+	}
+}
