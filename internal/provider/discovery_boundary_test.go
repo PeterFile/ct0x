@@ -93,6 +93,58 @@ func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
 	}
 }
 
+func TestProviderSelectsPiStandaloneAlternative(t *testing.T) {
+	root := discoveryHome(t)
+	install := func(version string) domain.ProviderBinary {
+		dir := filepath.Join(root, ".local", "share", "pi", version)
+		path := filepath.Join(dir, "pi")
+		copyDiscoveryExecutable(t, path)
+		manifest := fmt.Sprintf(`{"name":"@earendil-works/pi-coding-agent","version":%q,"bin":{"pi":"dist/bundle/cli.js"}}`, version)
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(manifest), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return domain.ProviderBinary{Path: path, Version: version}
+	}
+	active, alternate := install("1.5.2"), install("1.5.3")
+	bin := filepath.Join(root, ".local", "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(active.Path, filepath.Join(bin, "pi")); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	p := New("", filepath.Join(root, "missing-codex"), t.TempDir())
+	groups, err := p.ProviderInstallations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(groups, func(group domain.ProviderInstallations) bool { return group.ID == "pi" })
+	if i < 0 {
+		t.Fatal("missing Pi installation group")
+	}
+	candidates := groups[i].Candidates
+	if len(candidates) == 0 || candidates[0].ProviderBinary != active ||
+		!slices.ContainsFunc(candidates, func(candidate domain.ProviderCandidate) bool {
+			return candidate.ProviderBinary == alternate && candidate.Install == domain.InstallPresent
+		}) {
+		t.Errorf("Pi candidates = %+v, want launcher target first and the other release selectable", candidates)
+	}
+	choice, err := p.BindProviderChoice(ctx, "pi", alternate)
+	if err != nil || choice.ProviderBinary != alternate || choice.ContentSHA256 == "" {
+		t.Fatalf("binding alternate Pi release = %+v, %v", choice, err)
+	}
+	p.UseProviderChoices(map[string]domain.ProviderChoice{"pi": choice})
+	if path, allowProbe, err := p.installation("pi", p.choice("pi")); err != nil || path != alternate.Path || allowProbe {
+		t.Fatalf("pinned Pi installation = %q, %v, %v", path, allowProbe, err)
+	}
+	for _, binary := range []domain.ProviderBinary{active, alternate} {
+		if _, err := os.Stat(binary.Path + ".ran"); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("listing or selecting a Pi release invoked %s: %v", binary.Path, err)
+		}
+	}
+}
+
 func TestProviderExplicitRenamedCodexBindsCompatibleExecutable(t *testing.T) {
 	root := discoveryHome(t)
 	path := filepath.Join(root, "bin", "codex-0.173.0")

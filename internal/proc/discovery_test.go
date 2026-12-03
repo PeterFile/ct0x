@@ -299,6 +299,52 @@ func TestFindToolsPiStandaloneRelease(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("side-by-side versions", func(t *testing.T) {
+		f := newDiscoveryFixture(t, runtime.GOOS)
+		store := filepath.Join(f.home, ".local", "share", "pi")
+		install := func(root, version, header string) string {
+			dir := filepath.Join(root, version)
+			put(t, filepath.Join(dir, "package.json"), fmt.Sprintf(
+				`{"name":%q,"version":%q,"bin":{"pi":%q}}`, owner, version, entrypoint), 0600)
+			return physicalPath(t, put(t, filepath.Join(dir, "pi"), header, 0700))
+		}
+		active := install(store, "1.5.2", native)
+		alternate := install(store, "1.5.3", native)
+		link(t, filepath.Join(f.home, ".local", "bin", "pi"), active)
+		foreign := install(filepath.Join(f.root, "foreign", ".local", "share", "pi"), "1.6.0", native)
+		link(t, filepath.Join(store, "1.6.0"), filepath.Dir(foreign))
+		linkedExecutable := install(store, "1.7.0", native)
+		if err := os.Remove(linkedExecutable); err != nil {
+			t.Fatal(err)
+		}
+		link(t, linkedExecutable, foreign)
+		install(store, "v1.8.0", native)
+		install(store, "1.9.0", "#!/bin/sh\nexit 1\n")
+		put(t, filepath.Join(store, "1.10.0"), native, 0700)
+
+		check := func(want ...string) {
+			t.Helper()
+			if got := f.findTools("pi"); !slices.Equal(got, want) {
+				t.Errorf("Pi candidates = %v, want %v", got, want)
+			}
+		}
+		check(active, alternate)
+
+		pkg := filepath.Join(f.bin, "node_modules", owner)
+		path := script(t, filepath.Join(pkg, "dist", "cli.js"), "exit 1")
+		put(t, filepath.Join(pkg, "package.json"), fmt.Sprintf(
+			`{"name":%q,"version":"1.5.4","bin":{"pi":"dist/cli.js"}}`, owner), 0600)
+		link(t, filepath.Join(f.bin, "pi"), path)
+		check(physicalPath(t, path), active, alternate)
+
+		linkedStore := newDiscoveryFixture(t, runtime.GOOS)
+		link(t, filepath.Join(linkedStore.home, ".local", "share", "pi"), filepath.Dir(filepath.Dir(foreign)))
+		if got := linkedStore.findTools("pi"); len(got) != 0 {
+			t.Errorf("Pi candidates from a linked standalone store = %v, want none", got)
+		}
+	})
+
 }
 
 func physicalPath(t *testing.T, path string) string {
