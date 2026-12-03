@@ -87,7 +87,8 @@ const (
 
 var (
 	intentStatement    = regexp.MustCompile(`[^。！？!?；;]+[！？!?]?`)
-	courtesyQuestion   = regexp.MustCompile(`[，,][\t\p{Zs}]*(?:(?:可以|好|行)吗|可不可以|好不好|行不行|(?:明白|清楚)了?吗)[？?]$`)
+	courtesyQuestion   = regexp.MustCompile(`^(?:(?:可以|好|行)吗|可不可以|好不好|行不行|(?:明白|清楚)了?吗)$`)
+	questionWord       = regexp.MustCompile(`谁|什么|啥|哪[一些个里儿种]|怎么|怎样|如何|何时|为何|多少|多久`)
 	conditionalClause  = regexp.MustCompile(`(?i)^(?:如果|假如|若|要是|除非|(?:if|unless|when)\b)`)
 	restrictionToken   = regexp.MustCompile(`/` + writeFilePath + `|` + contrastConnector + writeExtension + `|(` + contrastConnector + `)`)
 	constraintEnvelope = regexp.MustCompile(`^(?:(补充约束|新增约束|补充要求|修改约束|要求变更)(?: *[：:])?|(约束|验收)[：:]) *`)
@@ -226,10 +227,15 @@ func beforeQuestion(statement string) (string, bool) {
 	if !strings.HasSuffix(statement, "？") && !strings.HasSuffix(statement, "?") {
 		return statement, false
 	}
-	if tag := courtesyQuestion.FindStringIndex(statement); tag != nil {
-		return statement[:tag[0]], true
+	lineBreak := strings.LastIndexByte(statement, '\n')
+	if comma := strings.LastIndexAny(statement, "，,"); comma > lineBreak {
+		_, width := utf8.DecodeRuneInString(statement[comma:])
+		tail := strings.TrimSpace(strings.TrimRight(statement[comma+width:], "？?"))
+		if courtesyQuestion.MatchString(tail) || questionWord.MatchString(tail) {
+			return statement[:comma], true
+		}
 	}
-	return statement[:max(0, strings.LastIndexByte(statement, '\n'))], true
+	return statement[:max(0, lineBreak)], true
 }
 
 func workRequest(statement string) bool {
