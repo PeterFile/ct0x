@@ -230,7 +230,10 @@ func acpFixture(mode string) int {
 	if id == nil {
 		return 0
 	}
-	fixtureCheck(setup.CWD == os.Getenv("HOME") && setup.MCPServers != nil)
+	requestedDir, requestedErr := os.Stat(setup.CWD)
+	workingDir, workingErr := os.Stat(".")
+	fixtureCheck(filepath.IsAbs(setup.CWD) && requestedErr == nil && workingErr == nil &&
+		os.SameFile(requestedDir, workingDir) && setup.MCPServers != nil)
 	if mode == "mcp" || mode == "mcp-verifier" || mode == "case-mcp-http" {
 		name, endpoint := "aw_member", fixtureMCPURL
 		if mode == "mcp-verifier" {
