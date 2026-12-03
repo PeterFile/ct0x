@@ -33,6 +33,7 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 		{"same sentence and ASCII punctuation", "请修改文件, 先不要动手, 等我确认, 好吗?", domain.RouteDefault, effects{}},
 		{"own line before a separate question", "请修改文件。\n先不要动手，等我确认\n还需要哪些资料？", domain.RouteDefault, effects{}},
 		{"write-only restriction", "请修改文件。先不要写入文件，等我确认，可以吗？", domain.RouteDefault, effects{decisions: 1}},
+		{"action-before-approval restriction", "请修改文件，但动手前必须得到我的批准。", domain.RouteDefault, effects{decisions: 1}},
 		{"write-only restriction before materials question", "请修改文件。先不要写入文件，等我确认，下一步还需要哪些资料？", domain.RouteDefault, effects{decisions: 1}},
 		{"genuine question", "要先等确认再修改文件吗？", domain.RouteDefault, effects{dispatches: 1}},
 		{"write suggested in a question", "请修改文件，可以吗？", domain.RouteDefault, effects{dispatches: 1}},
