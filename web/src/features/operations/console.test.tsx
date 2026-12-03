@@ -125,6 +125,39 @@ it("已请求取消的运行可以直接提交核验", async () => {
   expect(request).toHaveBeenCalledWith(resolve, { method: "POST", body: { process, mode: "one_click_no_write_ops" } });
 });
 
+it("未启动取消恢复不显示执行对账，仅正式对账展示审计证据", async () => {
+  const unstarted = {
+    ...run, id: "unstarted-turn", state: "aborted_after_crash", updated_at: at(5),
+    cancel_requested_at: at(3), reason: "已取消，提供方未启动",
+  };
+  const process = { pid: 18, pgid: 18, started_at: at(2), boot_id: "boot-evidence" };
+  const reconciled = {
+    ...run, id: "reconciled-turn", state: "aborted_after_crash", updated_at: at(6),
+    cancel_requested_at: at(3), reason: "已核对进程与文件证据",
+    reconciliation: { audit_id: "audit-rec-1", mode: "one_click_no_write_ops", process, created_at: at(6) },
+  };
+  const request = api({
+    ["GET " + runPath]: page(unstarted, reconciled),
+    ["GET " + runPath + "/unstarted-turn"]: unstarted,
+    ["GET " + runPath + "/reconciled-turn"]: reconciled,
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  const buttons = await screen.findAllByRole("button", { name: /崩溃后确认终止/ });
+  fireEvent.click(buttons[0]);
+  const unstartedTimeline = within(await screen.findByRole("list", { name: "运行时间线" }));
+  expect(unstartedTimeline.queryByText("执行对账")).toBeNull();
+  expect(unstartedTimeline.getByText("重启恢复（未启动）")).toBeVisible();
+  expect(unstartedTimeline.getByText("已取消，提供方未启动")).toBeVisible();
+
+  fireEvent.click(buttons[1]);
+  const reconciledTimeline = within(await screen.findByRole("list", { name: "运行时间线" }));
+  const entry = await reconciledTimeline.findByText("执行对账");
+  fireEvent.click(entry);
+  const evidence = within(entry.closest("li")!);
+  expect(evidence.getByText("audit-rec-1")).toBeVisible();
+  expect(evidence.getByText("boot-evidence")).toBeVisible();
+});
+
 const policy = { ...scope, id: "policy", tier: "chat_only", revision: 7, max_admissions: 4, max_members: 10, max_invite_hops: 2, discussion_budget: 1 };
 const decision = {
   ...scope, id: "need-write", thread_id: "shipping", kind: "authorization", status: "open", version: 2, source_message_id: "message",

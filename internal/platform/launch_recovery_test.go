@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -389,6 +390,11 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 					if first.Attempt == nil || first.Attempt.State != domain.RunAbortedAfterCrash {
 						t.Fatal("cancelled attempt was not aborted")
 					}
+					if raw, err := json.Marshal(first); err != nil {
+						t.Fatal(err)
+					} else if strings.Contains(string(raw), `"reconciliation"`) {
+						t.Fatalf("unstarted cancelled run must not expose reconciliation evidence: %s", raw)
+					}
 					if err := db.View(ctx, func(r domain.Reader) error {
 						w, err := r.Wakeup(first.WakeupID)
 						if err == nil && w.State != domain.WakeupSuppressed {
@@ -443,6 +449,28 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			result, err := s.ReconcileAttempt(ctx, crash.Scope.ProjectID, first.Attempt.ID, in, m)
 			if err != nil || result.AuditID == "" || result.Attempt.State != domain.RunFailedReconciled {
 				t.Fatalf("proved reconciliation: %+v %v", result, err)
+			}
+			reconciledRun, err := s.AgentRun(ctx, crash.TurnID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded struct {
+				Reconciliation *struct {
+					AuditID domain.ID              `json:"audit_id"`
+					Mode    domain.ReconcileMode   `json:"mode"`
+					Process domain.ProcessIdentity `json:"process"`
+				} `json:"reconciliation"`
+			}
+			raw, err := json.Marshal(reconciledRun)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if decoded.Reconciliation == nil || decoded.Reconciliation.AuditID != result.AuditID ||
+				decoded.Reconciliation.Mode != domain.ReconcileNoWriteOps || decoded.Reconciliation.Process != crash.Process {
+				t.Fatalf("reconciled run missing reconciliation audit evidence: %s", raw)
 			}
 			repeated, err := s.ReconcileAttempt(ctx, crash.Scope.ProjectID, first.Attempt.ID, in, m)
 			if err != nil || repeated.AuditID != result.AuditID {
