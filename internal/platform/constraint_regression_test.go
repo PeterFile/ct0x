@@ -39,6 +39,9 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 		{name: "affirmative named goal", objective: namedGoal, write: true},
 		{name: "additive", objective: goal, current: []string{deny, supplement}},
 		{name: "beyond old slots and recent history", objective: goal, current: []string{deny, supplement}, many: true},
+		{name: "grouped constraint", objective: goal, current: []string{"约束：（不要修改文件，只提交方案）"}},
+		{name: "ASCII grouped constraint", objective: goal, current: []string{"补充约束：(禁止修改任何代码，只提交方案)。"}},
+		{name: "grouped constraint with nested explanation", objective: goal, current: []string{"约束：（禁止修改文件（包括本地配置），只提交方案）。"}},
 		{name: "full-width", objective: goal, current: []string{deny + "（包括配置文件）"}},
 		{name: "ascii with nesting", objective: goal, current: []string{deny + "(包括配置文件, 例如 settings.txt (本地))"}},
 		{name: "explicit replacement and a later addition", objective: goal, old: []string{deny, supplement},
@@ -176,6 +179,25 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 				t.Errorf("expected denied write and original fixture bytes: %v, %q", writeErr, disk)
 			}
 		})
+	}
+}
+
+func TestTaskWriteRechecksTypedGroupedConstraint(t *testing.T) {
+	f := newFixture(t)
+	api := libraryAPI(t, f)
+	scope, task, _ := ordinaryChatWriteTask(t, f, api)
+	path := channelAPI(scope) + "/tasks/" + string(task.ID)
+	const restriction = "(不要修改文件，只提交方案)"
+	input := libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, path+"/work-inputs", "grouped-constraint", "",
+		domain.WorkInput{Content: "更新执行约束", Constraint: restriction}), http.StatusCreated)
+	if input.Constraint != restriction || input.TaskRevision != task.Revision+1 {
+		t.Fatalf("grouped constraint not preserved in the new task revision: %+v", input)
+	}
+	reopenFixture(t, &f)
+	result := libraryRequest(t, libraryAPI(t, f), http.MethodPost, path+"/attempts", "start-under-grouped-constraint", "", domain.AttemptInput{})
+	t.Logf("start after reopening task with typed grouped constraint returned HTTP %d", result.Code)
+	if result.Code != http.StatusPreconditionFailed {
+		t.Errorf("start under grouped constraint returned HTTP %d, want 412: %s", result.Code, result.Body.String())
 	}
 }
 

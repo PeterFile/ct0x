@@ -12,6 +12,11 @@ func TestWorkspaceWriteProhibited(t *testing.T) {
 		want bool
 	}{
 		{"约束：禁止修改任何文件，只提交方案。", true},
+		{"约束：（不要修改文件，只提交方案）", true},
+		{"补充约束：(禁止修改任何代码，只提交方案)。", true},
+		{"约束：（禁止修改文件（包括本地配置），只提交方案）。", true},
+		{"约束：（(禁止修改文件 `导出 配置.json`)）。", true},
+		{"(不要修改文件，只提交方案)", true},
 		{"约束：禁止修改任何文件。", true},
 		{"约束：禁止修改文件和代码。", true},
 		{"约束：禁止修改文件 settings.json。", true},
@@ -62,6 +67,18 @@ func TestWorkspaceWriteProhibited(t *testing.T) {
 		{"约束：禁止修改任何文件（包括配置文件 (本地，项目)，是否清楚？），照常汇报。", true},
 		{"约束：禁止（包括配置文件）修改任何文件。", true},
 		{"约束：保留原版配置（旧例，禁止修改任何文件）。", false},
+		{"约束：保留（旧例，禁止修改任何文件）原版配置。", false},
+		{"约束：（(不要修改文件) 保留原版配置 (仅供核对)）。", false},
+		{"约束：“（不要修改文件，只提交方案）”", false},
+		{"约束：（“不要修改文件，只提交方案”）", false},
+		{"约束：（\n```text\n示例中出现 ``` 字样。\n禁止修改文件 设置.json。\n````\n）。", false},
+		{"约束：（此前有人说：不要修改文件）", false},
+		{"约束：（此前有人说，不要修改文件，只提交方案）", false},
+		{"约束：（禁止修改文件，只提交方案）吗？", false},
+		{"约束：（禁止修改文件，只提交方案）？", false},
+		{"约束：（禁止修改文件，只提交方案？）", false},
+		{"约束：（禁止修改文件", false},
+		{"约束：（(禁止修改文件），只提交方案)", false},
 		{"约束：禁止修改任何文件(包括配置文件)吗？", false},
 		{"约束：禁止修改任何文件（包括配置文件）是上次的规定。", false},
 		{"约束：禁止修改任何文件（括号未配对)。", false},
@@ -134,6 +151,8 @@ func TestWorkspaceWriteRequested(t *testing.T) {
 		{"请调查目录。值班人说：“导出 配置.json”，请修改文件“导出 配置.json”恢复默认值。", true},
 		{"请调查目录。\n```text\n示例中出现 ``` 字样。\n禁止修改文件 设置.json。\n````\n请修改文件 设置.json 恢复默认值。", true},
 		{"请调查目录（备选，(仅供讨论)，请修改文件恢复默认值）。", false},
+		{"约束：（备选，请修改文件恢复默认值）", false},
+		{"请修改文件恢复默认值。（旧例，禁止修改任何文件）", true},
 		{"请（不要）修改文件恢复默认值。", false},
 		{"请调查目录。值班人说（见记录），请修改文件恢复默认值。", false},
 		{"请调查目录。如果（样本不一致）需要修改文件，请先确认。", false},
@@ -173,6 +192,22 @@ func TestWorkspaceWriteRequested(t *testing.T) {
 		t.Run(tc.text, func(t *testing.T) {
 			if got := coordination.WorkspaceWriteRequested([]string{tc.text}); got != tc.want {
 				t.Errorf("WorkspaceWriteRequested = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWorkspaceWriteRequestedWithGroupedSource(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   bool
+	}{
+		{"约束：（不要修改文件，只提交方案）", false},
+		{"（不要修改文件，只提交方案）", true},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			if got := coordination.WorkspaceWriteRequested([]string{"请修改代码。", tc.source}); got != tc.want {
+				t.Errorf("WorkspaceWriteRequested with source = %t, want %t", got, tc.want)
 			}
 		})
 	}
