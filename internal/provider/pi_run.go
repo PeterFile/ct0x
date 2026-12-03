@@ -188,7 +188,12 @@ func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest) (piSta
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	status := probePiAccount(ctx, binding.selection.Path, r.dir, account.source, model)
+	probeDir, err := os.MkdirTemp("", "agent-workspace-probe-")
+	if err != nil {
+		return state, domain.Problem{Code: domain.Internal, Message: "无法创建独立探测目录"}
+	}
+	defer os.RemoveAll(probeDir)
+	status := probePiAccount(ctx, binding.selection.Path, probeDir, account.source, model)
 	if err := binding.check(); err != nil {
 		return state, err
 	}
