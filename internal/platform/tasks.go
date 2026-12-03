@@ -366,7 +366,8 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if err := checkPin(out, submission); err != nil {
 		return out, err
 	}
-	if err := submissionReady(tx, source, out.ReadyWhen, submission, upstream); err != nil {
+	readiness := dependencyReadiness{tx: tx}
+	if err := readiness.checkSubmission(source, out.ReadyWhen, submission, upstream); err != nil {
 		return out, err
 	}
 	if t.ActiveAttemptID != "" && (previous == nil || *previous != pin) {
@@ -407,29 +408,29 @@ func checkPin(dep domain.Dependency, sub domain.Submission) error {
 	return domain.PreconditionFailed
 }
 
+type dependencyReadiness struct {
+	tx      domain.Reader
+	checked map[domain.ID]bool
+}
+
 func requireCurrentDependencies(tx domain.Reader, task domain.TaskDetails) error {
-	for _, dep := range task.Pins {
-		if dep.Pin == nil {
-			return domain.PreconditionFailed
-		}
-		if _, err := readyDependencyPin(tx, dep); err != nil {
-			if errors.Is(err, domain.Conflict) {
-				message := "任务依赖已失效，请改绑后重新执行"
-				if task.Status == domain.TaskSubmitted {
-					message = "任务依赖已失效，请先拒收当前提交，再改绑后重新执行"
-				}
-				return domain.Problem{Code: domain.PreconditionFailed, Message: message}
-			}
-			return err
-		}
+	readiness := dependencyReadiness{tx: tx}
+	err := readiness.checkPins(task)
+	if !errors.Is(err, domain.Conflict) {
+		return err
 	}
-	return nil
+	message := "任务依赖已失效，请改绑后重新执行"
+	if task.Status == domain.TaskSubmitted {
+		message = "任务依赖已失效，请先拒收当前提交，再改绑后重新执行"
+	}
+	return domain.Problem{Code: domain.PreconditionFailed, Message: message}
 }
 
 func readyDependencies(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.TaskDetails, member domain.ID) error {
+	readiness := dependencyReadiness{tx: tx}
 	var shared []domain.ArtifactRef
 	for _, dep := range task.Pins {
-		pin, err := readyDependencyPin(tx, dep)
+		pin, err := readiness.readyPin(dep)
 		if err != nil {
 			return err
 		}
@@ -454,30 +455,30 @@ func readyDependencies(tx domain.Transaction, events *[]domain.Event, scope doma
 	return nil
 }
 
-func readyDependencyPin(tx domain.Reader, dep domain.Dependency) (*domain.DependencyPin, error) {
+func (r *dependencyReadiness) readyPin(dep domain.Dependency) (*domain.DependencyPin, error) {
 	source := dep.SourceChannel.Scope()
-	upstream, err := tx.Task(source, dep.DependencyTaskID)
+	upstream, err := r.tx.Task(source, dep.DependencyTaskID)
 	if err != nil {
 		return nil, err
 	}
 	if dep.Pin != nil {
-		sub, err := loadPinSubmission(tx, dep)
+		sub, err := loadPinSubmission(r.tx, dep)
 		if err != nil {
 			return nil, err
 		}
 		if err := checkPin(dep, sub); err != nil {
 			return nil, err
 		}
-		return dep.Pin, submissionReady(tx, source, dep.ReadyWhen, sub, upstream)
+		return dep.Pin, r.checkSubmission(source, dep.ReadyWhen, sub, upstream)
 	}
 	if upstream.CurrentSubmissionID == "" || upstream.Status == domain.TaskCancelled {
 		return nil, domain.Conflict
 	}
-	sub, err := tx.Submission(source, upstream.CurrentSubmissionID)
+	sub, err := r.tx.Submission(source, upstream.CurrentSubmissionID)
 	if err != nil {
 		return nil, err
 	}
-	if err := submissionReady(tx, source, dep.ReadyWhen, sub, upstream); err != nil {
+	if err := r.checkSubmission(source, dep.ReadyWhen, sub, upstream); err != nil {
 		return nil, err
 	}
 	if len(sub.Artifacts) > 1 {
@@ -490,22 +491,25 @@ func readyDependencyPin(tx domain.Reader, dep domain.Dependency) (*domain.Depend
 	return &pin, nil
 }
 
-func submissionReady(tx domain.Reader, source domain.Scope, condition domain.DependencyCondition, sub domain.Submission, upstream domain.TaskDetails) error {
+func (r *dependencyReadiness) checkSubmission(source domain.Scope, condition domain.DependencyCondition, sub domain.Submission, upstream domain.TaskDetails) error {
 	switch condition {
 	case domain.DependencySubmitted, domain.DependencyVerified:
 		if upstream.Status == domain.TaskCancelled || upstream.Revision != sub.TaskRevision || upstream.CurrentSubmissionID != sub.ID {
 			return domain.Conflict
 		}
-		if condition == domain.DependencySubmitted {
-			return nil
+		if condition == domain.DependencyVerified {
+			passed, err := hasPassingVerification(r.tx, source, sub, upstream)
+			if err != nil {
+				return err
+			}
+			if !passed {
+				return domain.Conflict
+			}
 		}
-		passed, err := hasPassingVerification(tx, source, sub, upstream)
-		if err != nil || passed {
-			return err
-		}
+		return r.checkPins(upstream)
 	case domain.DependencyAccepted:
 		for q := (domain.PageQuery{Limit: 100}); ; {
-			p, err := tx.Reviews(source, sub.TaskID, q)
+			p, err := r.tx.Reviews(source, sub.TaskID, q)
 			if err != nil {
 				return err
 			}
@@ -521,6 +525,32 @@ func submissionReady(tx domain.Reader, source domain.Scope, condition domain.Dep
 		}
 	}
 	return domain.Conflict
+}
+
+func (r *dependencyReadiness) checkPins(task domain.TaskDetails) error {
+	if task.Status == domain.TaskAccepted || len(task.Pins) == 0 {
+		return nil
+	}
+	if ready, seen := r.checked[task.ID]; seen {
+		if ready {
+			return nil
+		}
+		return domain.Conflict
+	}
+	if r.checked == nil {
+		r.checked = make(map[domain.ID]bool)
+	}
+	r.checked[task.ID] = false
+	for _, dep := range task.Pins {
+		if dep.Pin == nil {
+			return domain.Conflict
+		}
+		if _, err := r.readyPin(dep); err != nil {
+			return err
+		}
+	}
+	r.checked[task.ID] = true
+	return nil
 }
 
 func (s *Service) AddWorkInput(ctx context.Context, scope domain.Scope, id domain.ID, in domain.WorkInput, m domain.Mutation) (domain.TaskWorkInput, error) {
