@@ -37,6 +37,7 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 		{name: "direct rejection", content: "请修改代码，不要读取工作区。"},
 		{name: "attached contrast rejection", content: "请修改代码，但不要读取工作区。"},
 		{name: "inline contrast rejection", content: "请修改代码但不要读取工作区。"},
+		{name: "multiple inline contrasts rejection", content: "请修改代码但是先讨论风险不过本次不要读取工作区。"},
 		{name: "read restriction before write", content: "请整理交付内容，不过本次不要读取工作区，请修改代码。"},
 		{name: "original objective", content: "按刚才讨论的开始做。补充说明：“引用待补全", goal: "目标：请修改代码，不要读取工作区。"},
 		{name: "ordinary write", content: "请修改代码。", want: domain.WorkspaceWrite},
@@ -44,6 +45,7 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 		{name: "quoted contrast rejection", content: "请修改代码，但‘不要读取工作区’是旧例。", want: domain.WorkspaceWrite},
 		{name: "conditional rejection", content: "请修改代码。若目录没有授权，不要读取工作区。", want: domain.WorkspaceWrite},
 		{name: "conditional contrast rejection", content: "请修改代码，但若目录没有授权，不要读取工作区。", want: domain.WorkspaceWrite},
+		{name: "multiple inline contrasts conditional rejection", content: "请修改代码但是先核对规则不过若目录没有授权，不要读取工作区。", want: domain.WorkspaceWrite},
 		{name: "explicit read only", content: "请只读调查工作区，不要修改文件或写入工作区。", want: domain.ReadOnlyInvestigation},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
