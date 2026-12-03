@@ -202,15 +202,22 @@ statements:
 
 func (s *Service) compact(ctx context.Context, session domain.Session) error {
 	receipt := domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: session.NativeSessionID}
+	var member domain.Member
 	allowed, compactErr := view(ctx, s, func(r domain.Reader) (bool, error) {
+		var err error
+		member, err = r.Member(session.Scope, session.MemberID)
+		if err != nil {
+			return false, err
+		}
 		grantRevision, err := artifactGrantRevisionPrefix(r, session.Scope, session.MemberID)
 		return strings.HasPrefix(strings.TrimPrefix(session.ContextRevision, "compacted:"), grantRevision), err
 	})
 	if compactErr == nil && allowed {
 		dir := filepath.Join(s.cfg.DataDir, "execution", string(session.ID))
 		if err := os.MkdirAll(dir, 0700); err == nil {
-			receipt, compactErr = s.provider.Compact(ctx, domain.RunRequest{ProviderID: session.ProviderID, SessionID: session.ID,
-				NativeSessionID: session.NativeSessionID, PromptCacheKey: string(session.ID), CWD: dir, Trust: domain.TrustedLocal})
+			receipt, compactErr = s.provider.Compact(ctx, domain.RunRequest{ProviderID: session.ProviderID, Model: member.Model,
+				ThinkingLevel: member.ThinkingLevel, SessionID: session.ID, NativeSessionID: session.NativeSessionID,
+				PromptCacheKey: string(session.ID), CWD: dir, Trust: domain.TrustedLocal})
 		}
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
