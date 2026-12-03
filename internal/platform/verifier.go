@@ -198,6 +198,16 @@ type verificationTarget struct {
 	policy     domain.Policy
 }
 
+func (s *Service) verifierProviderEligibility(status domain.ProviderStatus) error {
+	if !s.supportsMCPTools(status) {
+		return domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器未启用独立验证工具"}
+	}
+	if !readyProvider(status) {
+		return domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器账户尚不可用，请检查登录状态"}
+	}
+	return nil
+}
+
 func loadVerificationTarget(r domain.Reader, scope domain.Scope, taskID, subID domain.ID) (target verificationTarget, err error) {
 	target.task, err = r.Task(scope, taskID)
 	if err != nil {
@@ -239,7 +249,7 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 		page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
 			return !verifierEligibleForSubmission(target.task, target.submission, member) ||
 				verifierAuthoredArtifact(member.ID, versions) ||
-				!s.supportsMCPTools(s.providerStatus(member.ProviderID))
+				s.verifierProviderEligibility(s.providerStatus(member.ProviderID)) != nil
 		})
 		return page, nil
 	})
@@ -260,8 +270,8 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil {
 			return out, err
 		}
-		if !s.supportsMCPTools(s.providerStatus(member.ProviderID)) {
-			return out, domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器未启用独立验证工具"}
+		if err := s.verifierProviderEligibility(s.providerStatus(member.ProviderID)); err != nil {
+			return out, err
 		}
 		if _, err := checkVerifierEligibility(tx, submittedScope, task, sub, member); err != nil {
 			return out, err

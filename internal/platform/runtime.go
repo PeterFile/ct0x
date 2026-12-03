@@ -237,9 +237,6 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 			switch {
 			case verifying:
-				if !s.supportsMCPTools(s.providerStatus(member.ProviderID)) {
-					return suppressWake(tx, w)
-				}
 				if _, err := verificationForWake(tx, w, task, p, member); err != nil {
 					if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) {
 						return suppressWake(tx, w)
@@ -291,7 +288,15 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 			}
 		}
-		if !readyProvider(s.providerStatus(member.ProviderID)) {
+		status := s.providerStatus(member.ProviderID)
+		if verifying {
+			if err := s.verifierProviderEligibility(status); err != nil {
+				if !readyProvider(status) {
+					return domain.Conflict
+				}
+				return suppressWake(tx, w)
+			}
+		} else if !readyProvider(status) {
 			return domain.Unavailable
 		}
 		del, err := tx.Delivery(w.Scope, w.DeliveryID)
