@@ -34,7 +34,7 @@ func (s *Service) Start(ctx context.Context) error {
 	if _, err := s.ReprobeProviders(ctx); err != nil {
 		return err
 	}
-	if p, ok := s.provider.(interface{ LaunchBootID() (string, error) }); ok {
+	if p, ok := s.provider.(domain.GatedLaunchProvider); ok {
 		if boot, err := p.LaunchBootID(); err == nil {
 			s.launchBootID = boot
 		}
@@ -364,9 +364,13 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				return err
 			}
 		}
+		var process domain.ProcessIdentity
+		if p, ok := s.provider.(domain.GatedLaunchProvider); ok && s.launchBootID != "" && p.GatesLaunch(member.ProviderID) {
+			process.BootID = gatedLaunchBootPrefix + s.launchBootID
+		}
 		turn := domain.Turn{ID: newID(), Scope: w.Scope, SessionID: session.ID, MemberID: w.MemberID, DeliveryID: w.DeliveryID,
 			WakeupID: w.ID, ClaimToken: string(newID()) + string(newID()), State: domain.RunStarting,
-			Process: domain.ProcessIdentity{BootID: s.launchBootID}, CreatedAt: at, UpdatedAt: at}
+			Process: process, CreatedAt: at, UpdatedAt: at}
 		if err := tx.InsertTurn(turn); err != nil {
 			return err
 		}

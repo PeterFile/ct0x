@@ -107,6 +107,12 @@ type Provider interface {
 	Cancel(context.Context, ProcessIdentity, string) error
 }
 
+type GatedLaunchProvider interface {
+	Provider
+	LaunchBootID() (string, error)
+	GatesLaunch(providerID string) bool
+}
+
 type Service interface {
 	Events() EventBus
 	Workspace(context.Context) (Workspace, error)

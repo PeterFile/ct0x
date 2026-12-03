@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -11,8 +12,11 @@ import (
 	"agentworkspace/internal/workspacefs"
 )
 
+const gatedLaunchBootPrefix = "launch-gated:"
+
 func stoppedBeforeLaunch(t domain.Turn) bool {
-	return t.Process.BootID != "" && t.Process == (domain.ProcessIdentity{BootID: t.Process.BootID}) &&
+	bootID, gated := strings.CutPrefix(t.Process.BootID, gatedLaunchBootPrefix)
+	return gated && bootID != "" && t.Process == (domain.ProcessIdentity{BootID: t.Process.BootID}) &&
 		t.AcceptedAt == nil && t.Receipt == nil && (t.State == domain.RunStarting || t.State == domain.RunCancelRequested)
 }
 

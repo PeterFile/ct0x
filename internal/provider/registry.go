@@ -112,7 +112,7 @@ type adapterResult struct {
 	reason   string
 }
 
-var _ domain.Provider = (*Registry)(nil)
+var _ domain.GatedLaunchProvider = (*Registry)(nil)
 
 var errAdapterCancelRequested = errors.New("已请求取消提供方执行")
 
@@ -217,6 +217,14 @@ func (r *Registry) Compact(ctx context.Context, req domain.RunRequest) (domain.C
 
 func (r *Registry) LaunchBootID() (string, error) {
 	return bootIdentity()
+}
+
+func (r *Registry) GatesLaunch(id string) bool {
+	if _, registered := r.selected[id]; registered {
+		return true
+	}
+	base, ok := r.base.(domain.GatedLaunchProvider)
+	return ok && base.GatesLaunch(id)
 }
 
 func (r *Registry) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {

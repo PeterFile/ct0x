@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,7 +31,7 @@ type Provider struct {
 	closed                        bool
 }
 
-var _ domain.Provider = (*Provider)(nil)
+var _ domain.GatedLaunchProvider = (*Provider)(nil)
 
 func New(piPath, codexPath, runtimeDir string) *Provider {
 	return &Provider{piPath: piPath, codexPath: codexPath, runtimeDir: runtimeDir,
@@ -173,6 +174,10 @@ func identify(pid int) (domain.ProcessIdentity, error) {
 
 func (*Provider) LaunchBootID() (string, error) {
 	return bootIdentity()
+}
+
+func (*Provider) GatesLaunch(id string) bool {
+	return slices.ContainsFunc(nativeCLIs, func(c nativeCLI) bool { return c.id == id })
 }
 
 func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {

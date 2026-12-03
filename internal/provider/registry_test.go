@@ -48,3 +48,30 @@ func TestRegistryRejectsReservedProviderIDsWithoutProbing(t *testing.T) {
 		t.Fatalf("registry construction reached a fixture executable: %v", err)
 	}
 }
+
+func TestRegistryGatesLaunchForSelectedRoute(t *testing.T) {
+	root := t.TempDir()
+	native := New("", "", root)
+	acp := AdapterDescriptor{ID: "offline-acp", Path: filepath.Join(root, "acp"), Transport: TransportACP, Timeout: time.Second}
+	nonInteractive := AdapterDescriptor{ID: "offline-command", Path: filepath.Join(root, "command"), Transport: TransportNonInteractive, Timeout: time.Second}
+	for _, tc := range []struct {
+		name string
+		base domain.Provider
+	}{
+		{name: "native", base: native},
+		{name: "arbitrary", base: struct{ domain.Provider }{native}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry, err := NewRegistry(tc.base, acp, nonInteractive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"pi", "codex", "offline-acp", "offline-command", "unregistered"} {
+				want := id == acp.ID || id == nonInteractive.ID || (tc.name == "native" && (id == "pi" || id == "codex"))
+				if got := registry.GatesLaunch(id); got != want {
+					t.Errorf("GatesLaunch(%q) = %t, want %t", id, got, want)
+				}
+			}
+		})
+	}
+}

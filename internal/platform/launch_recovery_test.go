@@ -47,6 +47,8 @@ func (p *crashLaunchProvider) LaunchBootID() (string, error) {
 	return p.native.LaunchBootID()
 }
 
+func (*crashLaunchProvider) GatesLaunch(id string) bool { return id == "test" }
+
 func (p *crashLaunchProvider) Inspect(ctx context.Context, identity domain.ProcessIdentity) (domain.ProcessState, error) {
 	if p.replacementBoot != "" && identity.BootID != p.replacementBoot {
 		return domain.ProcessMismatch, nil
@@ -568,7 +570,8 @@ func assertFallbackLaunchFrozen(t *testing.T, db *store.Store, after, before dom
 		t.Fatalf("fallback work started before its process receipt: status=%s wakeup=%s claims=%d; want unknown, claimed and 1",
 			after.State, wake.State, len(claims))
 	}
-	if after.Process != before.Process || (after.Attempt.CancelRequestedAt == nil) != (before.Attempt.CancelRequestedAt == nil) {
+	if after.Process != before.Process || before.Attempt == nil ||
+		(after.Attempt.CancelRequestedAt == nil) != (before.Attempt.CancelRequestedAt == nil) {
 		t.Fatal("recovery did not preserve recorded process and cancellation evidence")
 	}
 }
