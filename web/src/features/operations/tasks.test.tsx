@@ -28,10 +28,10 @@ it.each([
 
   const submit = form.getByRole("button", { name: "创建任务" });
   expect(submit).toBeEnabled();
-  const pin = form.getByRole("checkbox", { name: "钉选上游成果版本" });
+  const pin = form.getByRole("checkbox", { name: /^钉选上游(提交|成果)版本$/ });
   fireEvent.click(pin);
-  expect(await form.findByText("此页没有可钉选的提交成果。")).toBeVisible();
   expect(submit).toBeDisabled();
+  if (!submissions.length) expect(await form.findByText("此页没有可钉选的提交成果。")).toBeVisible();
   fireEvent.click(pin);
   fireEvent.click(submit);
 
@@ -43,12 +43,16 @@ it.each([
   expect(body.dependencies).toStrictEqual([{ dependency_task_id: upstream.id, ready_when: "verified" }]);
 });
 
-it("从新建任务选择上游提交的固定成果版本", async () => {
+it.each([
+  { name: "成果版本", hasArtifact: true },
+  { name: "纯文字提交", hasArtifact: false },
+])("从新建任务钉选同频道的上游$name", async ({ hasArtifact }) => {
   const scope = { project_id: "project", channel_id: "channel" };
   const tasks = "/api/v1/projects/project/channels/channel/tasks";
   const upstream = { id: "upstream", title: "原始报告", status: "open" };
-  const first = { id: "submission-1", summary: "最初版本", task_revision: 1, artifacts: [{ artifact_id: "report", version_id: "v1" }] };
-  const second = { id: "submission-2", summary: "修改版", task_revision: 2, artifacts: [{ artifact_id: "report", version_id: "v2" }] };
+  const ref = { artifact_id: "report", version_id: "v1" };
+  const first = { id: "submission-1", summary: "最初版本", task_revision: 2, ...(hasArtifact && { artifacts: [ref] }) };
+  const second = { id: "submission-2", summary: "修改版", task_revision: 3, ...(hasArtifact && { artifacts: [{ ...ref, version_id: "v2" }] }) };
   const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method === "POST") return { id: "downstream" };
     if (path === tasks) return { items: [upstream], next_cursor: "older" };
@@ -65,25 +69,34 @@ it("从新建任务选择上游提交的固定成果版本", async () => {
   fireEvent.change(form.getByLabelText("上游任务"), { target: { value: (upstreamOption as HTMLOptionElement).value } });
   const submit = form.getByRole("button", { name: "创建任务" });
   expect(submit).toBeEnabled();
-  expect(form.queryByLabelText("上游成果版本")).toBeNull();
-  const pin = form.getByRole("checkbox", { name: "钉选上游成果版本" });
+  const versionLabel = /^上游(提交|成果)版本$/;
+  expect(form.queryByLabelText(versionLabel)).toBeNull();
+  const pin = form.getByRole("checkbox", { name: /^钉选上游(提交|成果)版本$/ });
   expect(pin).not.toBeChecked();
   fireEvent.click(pin);
   expect(submit).toBeDisabled();
-  const version = await form.findByRole("option", { name: /最初版本.*成果版本 v1/ });
-  fireEvent.change(form.getByLabelText("上游成果版本"), { target: { value: (version as HTMLOptionElement).value } });
+  const version = await form.findByRole<HTMLOptionElement>("option", {
+    name: `最初版本 · 任务版本 2 · ${hasArtifact ? "成果版本 v1" : "文字提交"}`,
+  });
+  expect(submit).toBeDisabled();
+  fireEvent.submit(submit.closest("form")!);
+  const select = form.getByLabelText(versionLabel);
+  fireEvent.change(select, { target: { value: version.value } });
   fireEvent.click(screen.getByRole("button", { name: "下一页" }));
   await screen.findByRole("button", { name: "旧任务 · 进行中" });
   expect(form.getByLabelText("上游任务")).toHaveValue("upstream");
+  expect(select).toHaveValue(version.value);
   fireEvent.change(form.getByLabelText("依赖就绪条件"), { target: { value: "submitted" } });
   fireEvent.click(submit);
   expect(await screen.findByText("任务已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(tasks, { method: "POST", body: expect.objectContaining({
-    dependencies: [{
-      dependency_task_id: "upstream", ready_when: "submitted",
-      pin: { task_revision: 1, submission_id: "submission-1", artifact_id: "report", version_id: "v1" },
-    }],
-  }) });
+  const writes = request.mock.calls.filter(([, options]) => options?.method === "POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toBe(tasks);
+  const body = writes[0][1]?.body as TaskInput;
+  expect(body.dependencies).toStrictEqual([{
+    dependency_task_id: "upstream", ready_when: "submitted",
+    pin: { task_revision: 2, submission_id: "submission-1", ...(hasArtifact && ref) },
+  }]);
 });
 
 it.each([

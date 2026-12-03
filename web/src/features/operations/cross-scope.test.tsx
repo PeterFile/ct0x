@@ -28,6 +28,8 @@ it.each([
   const upstream = { id: "upstream", title: "调研报告", status: "submitted" };
   const source = project + "/channels/notes/tasks";
   const submissions = source + "/upstream/submissions";
+  const textOnly = { id: "submission-3", summary: "仅文字报告", task_revision: 4 };
+  const latestArtifact = { ...submitted, id: "submission-2", task_revision: 3, artifacts: [{ artifact_id: "report", version_id: "v2" }] };
   const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
     if (path === tasks && options?.method === "POST") return { id: "downstream" };
     if (path === tasks) return { items: [local] };
@@ -36,7 +38,7 @@ it.each([
     if (path === project + "/channels") return { items: [{ id: "notes", project_id: projectID, name: "资料频道" }] };
     if (path === source) return { items: [], next_cursor: "older-tasks" };
     if (path === source + "?before=older-tasks") return { items: [upstream] };
-    if (path === submissions) return { items: [{ ...submitted, id: "submission-2", task_revision: 3, artifacts: [{ artifact_id: "report", version_id: "v2" }] }], next_cursor: "older-submissions" };
+    if (path === submissions) return { items: [textOnly, latestArtifact], next_cursor: "older-submissions" };
     if (path === submissions + "?before=older-submissions") return { items: [submitted] };
     if (path.startsWith(tasks + "/downstream")) return { id: "downstream", title: "核对调研", status: "open", items: [] };
     throw new Error(path);
@@ -56,6 +58,8 @@ it.each([
   const submit = form.getByRole("button", { name: "创建任务" });
   expect(submit).toBeDisabled();
   fireEvent.submit(submit.closest("form")!);
+  const versions = within(await form.findByLabelText("上游成果版本"));
+  expect(versions.queryByRole("option", { name: /仅文字报告/ })).toBeNull();
   fireEvent.click(await form.findByRole("button", { name: "下一页" }));
   await pick(form, "上游成果版本", /原始提交.*成果版本 v1/);
   expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
