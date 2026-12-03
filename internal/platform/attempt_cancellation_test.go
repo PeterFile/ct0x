@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
@@ -19,36 +20,37 @@ func TestCancelTaskWithOfflineAttemptBeforeTurn(t *testing.T) {
 	testCancelOfflineAttemptBeforeTurn(t, true)
 }
 
+func openOfflineAttemptFixture(t *testing.T, dir string, p *schedulerProbe) fixture {
+	t.Helper()
+	db, err := store.Open(filepath.Join(dir, "workspace.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return fixture{ctx: t.Context(), s: s, db: db, p: p.testProvider}
+}
+
 func testCancelOfflineAttemptBeforeTurn(t *testing.T, enclosingTask bool) {
 	t.Helper()
 	dir := t.TempDir()
 	p := &schedulerProbe{testProvider: &testProvider{runs: make(chan domain.RunRequest, 8)}}
-	open := func() fixture {
-		t.Helper()
-		db, err := store.Open(filepath.Join(dir, "workspace.db"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if err := db.Close(); err != nil {
-				t.Error(err)
-			}
-		})
-		s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if err := s.Close(); err != nil {
-				t.Error(err)
-			}
-		})
-		if err := s.Start(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		return fixture{ctx: t.Context(), s: s, db: db, p: p.testProvider}
-	}
-	f := open()
+	f := openOfflineAttemptFixture(t, dir, p)
 	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "取消离线执行"}, key("cancel project"))
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +152,7 @@ func testCancelOfflineAttemptBeforeTurn(t *testing.T, enclosingTask bool) {
 	if err := errors.Join(f.s.Close(), f.db.Close()); err != nil {
 		t.Fatal(err)
 	}
-	f = open()
+	f = openOfflineAttemptFixture(t, dir, p)
 	f.scope = scope
 	h = sliceRoutes(t, f)
 	t.Log("reopened the SQLite database and restarted the service with the provider still offline")
@@ -191,6 +193,166 @@ func testCancelOfflineAttemptBeforeTurn(t *testing.T, enclosingTask bool) {
 	if enclosingTask && (attempts.Items[0].ID != first.ID || attempts.Items[0].State != domain.RunAborted || attempts.Items[0].TurnID != "") {
 		t.Fatalf("original attempt after the provider became ready = %+v, want still aborted without a turn", attempts.Items[0])
 	}
+}
+
+func TestCancelOfflineChatAttemptBeforeTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		legacy bool
+	}{
+		{name: "cancel"},
+		{name: "previously_canceled", legacy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testCancelOfflineChatAttemptBeforeTurn(t, tc.legacy) })
+	}
+}
+
+func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, legacy bool) {
+	t.Helper()
+	dir := t.TempDir()
+	p := &schedulerProbe{testProvider: &testProvider{runs: make(chan domain.RunRequest, 8)}}
+	f := openOfflineAttemptFixture(t, dir, p)
+	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "取消聊天任务的执行"}, key("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := f.s.CreateChannel(f.ctx, project.ID, domain.ChannelInput{Name: "协作"}, key("channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
+	worker, err := f.s.SaveMember(f.ctx, scope, "", domain.MemberInput{Name: "离线成员", Role: "报告", ProviderID: "transitioning"}, key("worker"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, AllowAutoText: true}, key("policy")); err != nil {
+		t.Fatal(err)
+	}
+	h := sliceRoutes(t, f)
+	base := channelAPI(scope)
+	chat := func(content, requestKey string) domain.MessageResult {
+		t.Helper()
+		var sent domain.MessageResult
+		sliceRequest(t, h, http.MethodPost, base+"/messages", domain.MessageInput{Content: content}, requestKey, http.StatusCreated, &sent)
+		if sent.Task == nil || sent.Task.AssigneeMemberID != worker.ID {
+			t.Fatalf("chat was not admitted for the offline member: %+v", sent)
+		}
+		return sent
+	}
+	sent := chat("请写导出故障的报告", "admit")
+	other := chat("请写告警回顾的报告", "admit-other")
+	attemptsPath := base + "/tasks/" + string(sent.Task.ID) + "/attempts"
+	var first domain.Attempt
+	started := sliceRequest(t, h, http.MethodPost, attemptsPath, domain.AttemptInput{}, "start", http.StatusCreated, &first)
+	if first.State != domain.RunStarting || first.TurnID != "" {
+		t.Fatalf("offline execution = %+v, want starting without a turn", first)
+	}
+	var original, explicit domain.Wakeup
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		pending, err := r.WakeupQueue(10, domain.Wakeup{})
+		for _, w := range pending {
+			if w.TaskID != sent.Task.ID || w.AssignmentID != first.AssignmentID || w.MemberID != worker.ID {
+				continue
+			}
+			switch {
+			case w.Reason == "authorized_work" && w.AttemptID == "":
+				original = w
+			case w.Reason == "start_attempt" && w.AttemptID == first.ID:
+				explicit = w
+			}
+		}
+		return err
+	}); err != nil || original.ID == "" || explicit.ID == "" {
+		t.Fatalf("expected both pending wakeups for the offline assignment, got %q and %q, %v", original.ID, explicit.ID, err)
+	}
+	cancelPath := "/api/v1/projects/" + string(scope.ProjectID) + "/attempts/" + string(first.ID) + "/cancel"
+	var canceled domain.Attempt
+	var canceledReply string
+	if legacy {
+		at := time.Now().UTC()
+		canceled = first
+		canceled.State, canceled.CancelRequestedAt, canceled.UpdatedAt = domain.RunAborted, &at, at
+		explicit.State, explicit.UpdatedAt = domain.WakeupSuppressed, at
+		if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+			if err := tx.SaveAttempt(canceled); err != nil {
+				return err
+			}
+			return tx.SaveWakeup(explicit)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		canceledReply = sliceRequest(t, h, http.MethodPost, cancelPath, nil, "cancel", http.StatusAccepted, &canceled)
+		if canceled.ID != first.ID || canceled.State != domain.RunAborted || canceled.TurnID != "" || canceled.CancelRequestedAt == nil {
+			t.Fatalf("cancellation = %+v, want the original attempt aborted without a turn", canceled)
+		}
+		if err := f.db.View(f.ctx, func(r domain.Reader) error {
+			for _, id := range []domain.ID{original.ID, explicit.ID} {
+				w, err := r.Wakeup(id)
+				if err != nil {
+					return err
+				}
+				if w.State != domain.WakeupSuppressed {
+					t.Errorf("%s wakeup after cancel = %s, want suppressed", w.Reason, w.State)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(f.s.Close(), f.db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	f = openOfflineAttemptFixture(t, dir, p)
+	h = sliceRoutes(t, f)
+	if got := sliceRequest(t, h, http.MethodPost, attemptsPath, domain.AttemptInput{}, "start", http.StatusCreated, nil); got != started {
+		t.Fatalf("replayed start = %s, want %s", got, started)
+	}
+	if !legacy {
+		if got := sliceRequest(t, h, http.MethodPost, cancelPath, nil, "cancel", http.StatusAccepted, nil); got != canceledReply {
+			t.Fatalf("replayed cancel = %s, want %s", got, canceledReply)
+		}
+	}
+	var history domain.Page[domain.Message]
+	sliceRequest(t, h, http.MethodGet, base+"/messages?message_id="+string(sent.Message.ID), nil, "", http.StatusOK, &history)
+	if len(history.Items) != 1 || history.Items[0].ID != sent.Message.ID || history.Items[0].Content != sent.Message.Content {
+		t.Fatalf("original chat message after cancellation = %+v", history.Items)
+	}
+	p.ready.Store(true)
+	sliceRequest(t, h, http.MethodPost, "/api/v1/providers/reprobe", nil, "reprobe", http.StatusOK, nil)
+	otherAttempts := base + "/tasks/" + string(other.Task.ID) + "/attempts"
+	readAttempts := func(path string) []domain.Attempt {
+		t.Helper()
+		var attempts domain.Page[domain.Attempt]
+		sliceRequest(t, h, http.MethodGet, path, nil, "", http.StatusOK, &attempts)
+		return attempts.Items
+	}
+	waitFor(t, func() bool {
+		var wake domain.Wakeup
+		if err := f.db.View(f.ctx, func(r domain.Reader) (err error) {
+			wake, err = r.Wakeup(original.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		unrelated := readAttempts(otherAttempts)
+		return (wake.State == domain.WakeupSuppressed || wake.State == domain.WakeupSettled) &&
+			len(unrelated) == 1 && unrelated[0].State == domain.RunSucceeded
+	})
+	if got := readAttempts(attemptsPath); len(got) != 1 || got[0].ID != canceled.ID || got[0].State != domain.RunAborted ||
+		got[0].TurnID != "" || got[0].CancelRequestedAt == nil || !got[0].CancelRequestedAt.Equal(*canceled.CancelRequestedAt) {
+		t.Fatalf("provider recovery left these attempts for the canceled work: %+v; want only the original abort", got)
+	}
+	t.Log("provider recovery ran the unrelated task and kept the original abort receipt")
+	var replacement domain.Attempt
+	sliceRequest(t, h, http.MethodPost, attemptsPath, domain.AttemptInput{}, "restart", http.StatusCreated, &replacement)
+	waitFor(t, func() bool {
+		got := readAttempts(attemptsPath)
+		return len(got) == 2 && got[0].ID == replacement.ID && got[0].State == domain.RunSucceeded &&
+			got[1].ID == first.ID && got[1].State == domain.RunAborted
+	})
+	t.Log("a separately requested restart succeeded")
 }
 
 func TestCompletePendingCancellationWithoutTurn(t *testing.T) {
