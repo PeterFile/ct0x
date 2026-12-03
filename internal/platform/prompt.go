@@ -74,14 +74,15 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					continue
 				}
 				if dep.Pin.VersionID == "" {
-					sub, err := scopedTextSubmission(tx, scope, dep.Pin.SubmissionID)
+					sub, err := tx.SubmissionInThread(scope, dep.Pin.SubmissionID)
+					if errors.Is(err, domain.NotFound) {
+						continue
+					}
 					if err != nil {
 						return err
 					}
-					if sub.ID != "" {
-						input.TextDependencies = append(input.TextDependencies, contextpack.TextDependency{TaskID: sub.TaskID,
-							SubmissionID: sub.ID, TaskRevision: sub.TaskRevision, Summary: sub.Summary})
-					}
+					input.TextDependencies = append(input.TextDependencies, contextpack.TextDependency{TaskID: sub.TaskID,
+						SubmissionID: sub.ID, TaskRevision: sub.TaskRevision, Summary: sub.Summary})
 					continue
 				}
 				artifactRefs = append(artifactRefs, dep.Pin.ArtifactRef)
@@ -417,32 +418,6 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 		}
 		return instruction + "\n" + string(body), nil
 	})
-}
-
-func scopedTextSubmission(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Submission, error) {
-	sub, err := r.Submission(scope, id)
-	if errors.Is(err, domain.NotFound) {
-		return domain.Submission{}, nil
-	}
-	if err != nil {
-		return sub, err
-	}
-	attempt, err := r.Attempt(scope.ProjectID, sub.AttemptID)
-	if err != nil {
-		return domain.Submission{}, err
-	}
-	if attempt.TurnID != "" {
-		turn, err := r.Turn(attempt.TurnID)
-		if err != nil || turn.Scope != scope {
-			return domain.Submission{}, err
-		}
-		return sub, nil
-	}
-	task, err := r.Task(scope, sub.TaskID)
-	if err != nil || task.ThreadID != scope.ThreadID {
-		return domain.Submission{}, err
-	}
-	return sub, nil
 }
 
 func messageOrder(a, b domain.Message) int {

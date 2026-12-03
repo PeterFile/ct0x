@@ -211,6 +211,7 @@ type Reader interface {
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
 	Submission(Scope, ID) (Submission, error)
+	SubmissionInThread(Scope, ID) (Submission, error)
 	Verifications(Scope, ID, PageQuery) (Page[Verification], error)
 	Verification(Scope, ID) (Verification, error)
 	Reviews(Scope, ID, PageQuery) (Page[Review], error)

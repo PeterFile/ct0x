@@ -8,6 +8,11 @@ const submissionArtifacts = `COALESCE((SELECT json_group_array(json_object('arti
 const submissionSelect = `SELECT s.id,s.attempt_id,s.summary,s.task_id,s.task_revision,s.submitted_by,s.created_at,` + submissionArtifacts +
 	` FROM submissions s WHERE s.project_id=? AND s.channel_id=?`
 
+const submissionThread = `(SELECT CASE WHEN a.turn_id IS NULL THEN
+	(SELECT ` + taskOriginThread + ` FROM tasks t WHERE t.id=a.task_id)
+	ELSE run.thread_id END
+	FROM attempts a LEFT JOIN turns run ON run.id=a.turn_id WHERE a.id=s.attempt_id)`
+
 func scanSubmission(row scanner) (s domain.Submission, err error) {
 	err = row.Scan(&s.ID, &s.AttemptID, &s.Summary, &s.TaskID, &s.TaskRevision, &s.SubmittedBy, when(&s.CreatedAt), jsonInto(&s.Artifacts))
 	return
@@ -18,8 +23,17 @@ func (r repository) Submission(s domain.Scope, id domain.ID) (domain.Submission,
 	return readOne(r, scanSubmission, query, args...)
 }
 
+func (r repository) SubmissionInThread(s domain.Scope, id domain.ID) (domain.Submission, error) {
+	if s.ThreadID == "" {
+		return domain.Submission{}, domain.Invalid
+	}
+	query, args := taskThreadFilter(submissionSelect+` AND s.id=? AND `+submissionThread+`=?`, s, "s.task_id", s.ProjectID, s.ChannelID, id, s.ThreadID)
+	return readOne(r, scanSubmission, query, args...)
+}
+
 func (r repository) Submissions(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.Submission], error) {
 	query, args := taskThreadFilter(submissionSelect+` AND s.task_id=?`, s, "s.task_id", s.ProjectID, s.ChannelID, task)
+	query, args = scopedRead(query, s, submissionThread, args...)
 	return readPage(r, scanSubmission, q, func(s domain.Submission) []string { return timeKey(s.CreatedAt, s.ID) }, query, "s.created_at, s.id", args...)
 }
 
@@ -122,6 +136,7 @@ func (r repository) Reviews(s domain.Scope, task domain.ID, q domain.PageQuery) 
 		COALESCE((SELECT child_task_id FROM task_lineage WHERE parent_task_id=r.task_id AND kind='repair'
 		AND parent_review_id=r.id AND project_id=r.project_id AND channel_id=r.channel_id ORDER BY created_at,id LIMIT 1),''),
 		r.created_at FROM reviews r WHERE r.project_id=? AND r.channel_id=? AND r.task_id=?`, s, "r.task_id", s.ProjectID, s.ChannelID, task)
+	query, args = scopedRead(query, s, `(SELECT `+submissionThread+` FROM submissions s WHERE s.id=r.submission_id)`, args...)
 	return readPage(r, func(row scanner) (r domain.Review, err error) {
 		err = row.Scan(&r.ID, &r.SubmissionID, &r.Outcome, &r.Reason, &r.TaskID, &r.TaskRevision, &r.ReviewedBy, &r.RepairTaskID, when(&r.CreatedAt))
 		r.Repair = r.RepairTaskID != ""

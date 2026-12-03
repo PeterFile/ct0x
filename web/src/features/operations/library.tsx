@@ -343,7 +343,8 @@ function ExperienceMessages({ scope, context, retiring }: { scope: Scope; contex
   const [original, setOriginal] = useState<Message>();
   const [confirmed, setConfirmed] = useState<Message>();
   const messages = (history.data?.items ?? []).filter(message => message.project_id === scope.project_id &&
-    message.channel_id === scope.channel_id && (message.effective_thread_id ?? message.thread_id) === scope.thread_id);
+    message.channel_id === scope.channel_id && message.thread_id === scope.thread_id &&
+    (message.effective_thread_id ?? message.thread_id) === scope.thread_id);
   const policyReplies = new Map<string, Message>();
   for (const message of messages) {
     if (message.sender_id === "user" && message.source_kind === "local_user_policy" && message.reply_to_message_id) {

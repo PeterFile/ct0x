@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -20,12 +21,12 @@ func (s *Service) SaveExperience(ctx context.Context, project domain.ID, in doma
 
 func saveExperience(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, actor domain.ID, in domain.ExperienceInput) (domain.ProjectExperience, error) {
 	var out domain.ProjectExperience
-	original, err := tx.Message(scope, in.OriginalMessageID)
-	if err != nil {
-		return out, err
-	}
 	if scope.ThreadID == "" || in.Component == "" || in.Problem == "" || in.Decision == "" {
 		return out, domain.Invalid
+	}
+	original, err := experienceMessage(tx, scope, in.OriginalMessageID)
+	if err != nil {
+		return out, err
 	}
 	evidence, err := readExperienceEvidence(tx, scope, in.ConfirmationMessageID, in.ReviewID, in.SubmissionID, in.TaskID, in.Artifact)
 	if err != nil {
@@ -251,10 +252,24 @@ func humanExperienceAnswer(r domain.Reader, scope domain.Scope, m domain.Message
 	}
 }
 
+func experienceMessage(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {
+	m, err := r.Message(scope, id)
+	if errors.Is(err, domain.NotFound) {
+		return domain.Message{}, domain.Problem{Code: domain.NotFound, Message: "当前话题找不到这条来源消息。请选择当前话题中的消息。"}
+	}
+	if err != nil {
+		return domain.Message{}, err
+	}
+	if m.ThreadID != scope.ThreadID {
+		return domain.Message{}, domain.Problem{Code: domain.PreconditionFailed, Message: "这条消息最初发布在其他话题。请选择原本发布在当前话题的消息。"}
+	}
+	return m, nil
+}
+
 func readExperienceEvidence(r domain.Reader, scope domain.Scope, message, review, submission, task domain.ID, artifact *domain.ArtifactRef) (experienceEvidence, error) {
 	var evidence experienceEvidence
 	if message != "" {
-		m, err := r.Message(scope, message)
+		m, err := experienceMessage(r, scope, message)
 		if err != nil {
 			return evidence, err
 		}
@@ -268,7 +283,7 @@ func readExperienceEvidence(r domain.Reader, scope domain.Scope, message, review
 		if review == "" || submission == "" || task == "" {
 			return evidence, domain.Invalid
 		}
-		sub, err := r.Submission(scope, submission)
+		sub, err := r.SubmissionInThread(scope, submission)
 		if err != nil {
 			return evidence, err
 		}
