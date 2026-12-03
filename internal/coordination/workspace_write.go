@@ -16,8 +16,9 @@ const (
 	writeRequester       = `(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *`
 	writeDenial          = `(?:不要|别|不用|无需|禁止|严禁|不得|不许|不能|不允许|不准|不可|不|勿|切勿) *(?:(?:擅自|直接|实际) *)?`
 	writeObjectSuffix    = `(?: *的? *(?:内容|结构|配置|编码))?`
+	writeConjunction     = `(?:以及|并且|并)`
 
-	writeJoin       = ` *(?:以及|或者|并且|和|与|及|或|并|、) *`
+	writeJoin       = ` *(?:` + writeConjunction + `|或者|和|与|及|或|、) *`
 	writeEdit       = `(?:(?:(?:把|将) *(?:结果|改动|修改|变更|内容|代码) *)?(?:写入|写回|回写|保存到)|写入|写回|回写|写|保存|修改|改动|更改|改写|改|编辑|替换|更新|删除|创建|覆盖|实现)`
 	writeEditList   = writeEdit + `(?:` + writeJoin + writeEdit + `)*`
 	writeQuantifier = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部|其他)的?) *`
@@ -52,7 +53,17 @@ const (
 	writeElaboration = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
 		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
 		`|((?:以 *[^ 前后内外()（）]|来|用来|用于|为了|保持|保留|恢复|修复|避免|确保) *[^()（）]+)))?`
-	writeDeferral = `(?:(?:等(?:待)?|待)(?:我|大家|人工|审批|评审)?[^，,\n]{0,16}?(?:确认|同意|批准|回复|通过|审阅|拍板)|(?:我|人工)?(?:确认|同意|批准|通过)[^，,\n]{0,12}?[之以]?后|after (?:i |we )?(?:confirm|approve)\b)`
+
+	approvalAction      = `(?:动手|开工|开始(?:做|执行)|执行|落盘|写入|写回|` + writeMutation + `)`
+	approvalResult      = `(?:确认|同意|批准|回复|通过|审阅|拍板)`
+	approvalSequence    = `(?:再|就|才(?:能)?|方可) *(?:请 *)?`
+	approvalReceipt     = `(?:得到|获得|取得|经(?:过)?|等(?:待)?|待)`
+	approvalQualifier   = `(?:必须|务必|须|需(?:要)?|要|请|先) *`
+	approvalActorResult = `(?:我(?:们)?|人工|审批人|评审|负责人) *的? *` + approvalResult
+	approvalRequired    = `(?:` + approvalQualifier + `)*(?:` + approvalReceipt + ` *(?:` + approvalActorResult + `|批准|审批|同意)` +
+		`|(?:由 *|` + approvalQualifier + `)` + approvalActorResult + `)`
+	writeDeferral = `(?:(?:等(?:待)?|待)(?:我|大家|人工|审批|评审)?[^，,\n]{0,16}?` + approvalResult +
+		`|(?:我|人工)?(?:确认|同意|批准|通过)[^，,\n]{0,12}?[之以]?后|after (?:i |we )?(?:confirm|approve)\b)`
 )
 
 var (
@@ -76,10 +87,13 @@ var (
 		`(?:遇到|出现|提示)了? *(?:权限(?:不足|问题)|错误|异常|冲突)))`)
 	reportedSpeech      = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
 	leadingContrast     = regexp.MustCompile(`^` + contrastConnector + ` *`)
+	leadingConjunction  = regexp.MustCompile(`^` + writeConjunction + ` *`)
 	deferredWriteClause = regexp.MustCompile(`(?i)^` + writeDeferral)
 	writeApprovalHold   = regexp.MustCompile(`(?i)^(?:(?:请|先|暂时) *)*` + writeDeferral +
 		` *(?:(?:本次|这次)?(?:方案|计划|改动|变更))? *(?:[之以]?后)? *` +
-		`(?:(?:(?:再|就|才|才能|方可) *(?:请 *)?|请 *)(动手|开工|开始(?:做|执行)|执行|落盘|写入|写回|` + writeMutation + `))? *[.!！]?$`)
+		`(?:(?:` + approvalSequence + `|请 *)(` + approvalAction + `))? *[.!！]?$`)
+	writeApprovalWithAction = regexp.MustCompile(`(?i)^(?:(?:请 *)?(?:在 *)?` + approvalAction + ` *[之以]?前 *(?:` + approvalRequired + `|` + writeDeferral + `)|` +
+		approvalRequired + ` *(?:[之以]?后 *)?` + approvalSequence + approvalAction + `) *[.!！]?$`)
 	writeClause = regexp.MustCompile(`[^，,\n]+`)
 )
 
@@ -191,6 +205,9 @@ func (input writeText) intent(context writeContext) writeIntent {
 			takeGroupsBefore(start)
 			nested := takeGroupsBefore(end)
 			clause := strings.TrimSpace(input.outside[start:end])
+			if previousDirective {
+				clause = leadingConjunction.ReplaceAllString(clause, "")
+			}
 			plain := withoutExplanations(clause)
 			if !started && plain != "" {
 				activeRequest, started = false, true
@@ -472,10 +489,13 @@ func isConditionalWriteClause(head string) bool {
 }
 
 func waitsForWriteApproval(clause, rest string, requireAction bool) bool {
-	if strings.HasSuffix(clause, "后") {
+	if strings.HasSuffix(clause, "后") || strings.HasSuffix(clause, "前") {
 		if next := withoutExplanations(writeClause.FindString(rest)); next != "" {
 			clause += " " + next
 		}
+	}
+	if writeApprovalWithAction.MatchString(clause) {
+		return true
 	}
 	match := writeApprovalHold.FindStringSubmatch(clause)
 	return match != nil && (!requireAction || match[1] != "")
