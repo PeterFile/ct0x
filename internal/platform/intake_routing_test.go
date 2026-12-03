@@ -234,7 +234,7 @@ func TestZeroMemberPresetRequiresExplicitMutationGrants(t *testing.T) {
 	}
 	calls := []domain.MemberCall{
 		{Name: domain.ToolRecordExperience, PayloadSHA256: key("record").PayloadSHA256, Input: domain.ToolRecordExperienceInput{
-			ToolWrite: domain.ToolWrite{IdempotencyKey: "record"}, Problem: "旧版 CSV", Decision: "保留旧导出器", Component: "csv",
+			ToolWrite: domain.ToolWrite{IdempotencyKey: "record"}, Problem: "旧版 CSV", Decision: "适用旧导出器", Component: "csv",
 			ApplicableVersion: "v2", OriginalMessageID: origin.ID, ConfirmationMessageID: confirmation.ID}},
 		{Name: domain.ToolCreateSkillDraft, PayloadSHA256: key("draft").PayloadSHA256, Input: domain.ToolCreateSkillDraftInput{
 			ToolWrite: domain.ToolWrite{IdempotencyKey: "draft"}, Name: "preset-draft", Content: skillMarkdown("preset-draft", "复核旧版 CSV")}},
