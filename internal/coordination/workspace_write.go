@@ -2,6 +2,7 @@ package coordination
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -65,6 +66,7 @@ var (
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
 		`(?:遇到|出现|提示)了? *(?:权限(?:不足|问题)|错误|异常|冲突)))`)
 	reportedSpeech = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
+	writeClause    = regexp.MustCompile(`[^，,\n]+`)
 )
 
 type writeIntent int
@@ -73,13 +75,14 @@ const (
 	writeUnspecified writeIntent = iota
 	writeRequested
 	writeProhibited
+	writeUnclear
 )
 
 func WorkspaceWriteRequested(sources []string, constraints ...string) bool {
 	requested := false
 	for _, source := range sources {
-		switch workspaceWriteIntent(source, false) {
-		case writeProhibited:
+		switch workspaceWriteIntent(source, writeSource) {
+		case writeProhibited, writeUnclear:
 			return false
 		case writeRequested:
 			requested = true
@@ -97,41 +100,102 @@ func WorkspaceWriteRequested(sources []string, constraints ...string) bool {
 }
 
 func WorkspaceWriteProhibited(text string) bool {
-	return workspaceWriteIntent(text, true) == writeProhibited
+	return workspaceWriteIntent(text, writeConstraint) == writeProhibited
 }
 
-func workspaceWriteIntent(text string, constraint bool) writeIntent {
-	text = textOutsideQuotes(tokenizeWriteFiles(text), true)
-	if body, mode := constraintBody(strings.TrimSpace(text)); constraint || mode != NotConstraint {
-		if group, ok := groupedConstraint(body); ok {
-			text, constraint = group, true
+type writeContext int
+
+const (
+	writeSource writeContext = iota
+	writeConstraint
+	writeParenthetical
+)
+
+type writeText struct {
+	outside string
+	groups  []writeGroup
+}
+
+type writeGroup struct {
+	start, end int
+	offset     int
+	body       writeText
+}
+
+func workspaceWriteIntent(text string, context writeContext) writeIntent {
+	return groupWriteText(textOutsideQuotes(tokenizeWriteFiles(text), true)).intent(context)
+}
+
+func (input writeText) intent(context writeContext) writeIntent {
+	var markedConstraint bool
+	for {
+		body, mode := constraintBody(strings.TrimSpace(input.outside))
+		markedConstraint = mode != NotConstraint
+		if context == writeParenthetical && markedConstraint {
+			context = writeConstraint
 		}
+		if (context == writeSource && !markedConstraint) || len(input.groups) != 1 ||
+			strings.TrimRightFunc(strings.TrimSpace(body), func(r rune) bool {
+				return unicode.IsSpace(r) || strings.ContainsRune("。.!！；;", r)
+			}) != emptyExplanation {
+			break
+		}
+		if context == writeSource {
+			context = writeConstraint
+		}
+		input = input.groups[0].body
+	}
+
+	groups := input.groups
+	takeGroupsBefore := func(end int) []writeGroup {
+		i := 0
+		for i < len(groups) && groups[i].offset < end {
+			i++
+		}
+		taken := groups[:i]
+		groups = groups[i:]
+		return taken
 	}
 	intent := writeUnspecified
-	for _, statement := range intentStatement.FindAllString(maskExplanations(text), -1) {
-		statement = strings.TrimSpace(statement)
+	activeRequest, sawRequest := false, false
+	for _, span := range intentStatement.FindAllStringIndex(input.outside, -1) {
+		statement := strings.TrimLeftFunc(input.outside[span[0]:span[1]], unicode.IsSpace)
+		offset := span[1] - len(statement)
+		statement = strings.TrimRightFunc(statement, unicode.IsSpace)
 		question := strings.HasSuffix(statement, "？") || strings.HasSuffix(statement, "?")
 		if question {
 			lineBreak := strings.LastIndexByte(statement, '\n')
 			if lineBreak < 0 {
+				if context == writeParenthetical {
+					return writeUnspecified
+				}
+				activeRequest = false
 				continue
 			}
 			statement = statement[:lineBreak]
 		}
-		clauses := strings.FieldsFunc(statement, func(r rune) bool { return r == '，' || r == ',' || r == '\n' })
-		previousDirective := false
-		for i, clause := range clauses {
-			clause = strings.TrimSpace(clause)
+		clauses := writeClause.FindAllStringIndex(statement, -1)
+		previousDirective, started := false, false
+		for i, clauseSpan := range clauses {
+			start, end := offset+clauseSpan[0], offset+clauseSpan[1]
+			takeGroupsBefore(start)
+			nested := takeGroupsBefore(end)
+			clause := strings.TrimSpace(input.outside[start:end])
 			plain := withoutExplanations(clause)
-			if plain == "" {
-				continue
+			if !started && plain != "" {
+				activeRequest, started = false, true
 			}
-			body, _ := constraintBody(plain)
+			body, mode := constraintBody(plain)
 			body = strings.TrimSpace(body)
 			if report := reportedSpeech.FindStringIndex(body); report != nil {
+				if context == writeParenthetical {
+					return writeUnspecified
+				}
+				activeRequest = false
 				speech := strings.TrimSpace(body[report[1]:])
 				if speech == "" && i+1 < len(clauses) {
-					speech = withoutExplanations(clauses[i+1])
+					next := clauses[i+1]
+					speech = withoutExplanations(statement[next[0]:next[1]])
 				}
 				if speech != "\ufffc" && speech != inlineFileToken {
 					break
@@ -143,20 +207,47 @@ func workspaceWriteIntent(text string, constraint bool) writeIntent {
 				!attributeComplement.MatchString(hold[1]) && !pastRestriction.MatchString(hold[1]+hold[2]) {
 				return writeProhibited
 			}
-			if question || constraint {
-				continue
+			if context == writeParenthetical {
+				if plain == "" {
+					continue
+				}
+				return writeUnspecified
 			}
 			currentDirective := workRequest(clause)
+			activeRequest = activeRequest || currentDirective || startDirective.MatchString(plain)
 			match := writeDirective.FindStringSubmatchIndex(clause)
 			if match != nil {
 				complement := withoutExplanations(clause[match[1]:])
-				if (i == 0 || match[2] != match[3] || (previousDirective && !strings.HasPrefix(complement, "的"))) && !writeComplement.MatchString(complement) {
-					intent = writeRequested
+				if writeComplement.MatchString(complement) {
+					activeRequest = false
+				} else if i == 0 || match[2] != match[3] || (previousDirective && !strings.HasPrefix(complement, "的")) {
+					if !question && context == writeSource {
+						intent = writeRequested
+					}
+					activeRequest = true
 					currentDirective = true
 				}
 			}
-			previousDirective = currentDirective
+			sawRequest = sawRequest || activeRequest
+			if context == writeConstraint || markedConstraint || mode != NotConstraint || activeRequest {
+				prefix := start
+				for _, group := range nested {
+					if plain != "" && strings.TrimSpace(input.outside[prefix:group.offset]) == "" {
+						prefix = group.offset + len(emptyExplanation)
+						continue
+					}
+					if group.body.intent(writeParenthetical) == writeProhibited {
+						return writeProhibited
+					}
+				}
+			}
+			if plain != "" {
+				previousDirective = currentDirective
+			}
 		}
+	}
+	if context == writeSource && sawRequest && strings.ContainsAny(withoutExplanations(input.outside), "()（）") {
+		return writeUnclear
 	}
 	return intent
 }
@@ -240,32 +331,40 @@ func directiveText(text string, asciiSingleQuotes bool) string {
 	return maskExplanations(textOutsideQuotes(text, asciiSingleQuotes))
 }
 
-func groupedConstraint(text string) (string, bool) {
-	terminator := func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("。.!！；;", r) }
-	text = strings.TrimRightFunc(strings.TrimSpace(text), terminator)
-	leadingEnd := len(text) - len(strings.TrimLeftFunc(text, func(r rune) bool {
-		return r == '(' || r == '（' || unicode.IsSpace(r)
-	}))
-	if leadingEnd == 0 {
-		return "", false
-	}
-	trailingStart := len(strings.TrimRightFunc(text, func(r rune) bool {
-		return r == ')' || r == '）' || terminator(r)
-	}))
-	var groupStart, groupEnd int
-	whole := false
-	scanParentheses(text, func(start, end int, _ bool) {
-		if groupEnd == 0 && start < leadingEnd && end > trailingStart {
-			groupStart, groupEnd = start, end
+func groupWriteText(text string) writeText {
+	var roots, pending []writeGroup
+	scanParentheses(text, func(start, end int, outer bool) {
+		i := len(pending)
+		for i > 0 && pending[i-1].start > start {
+			i--
 		}
-		whole = whole || start == 0 && end == len(text)
+		_, openingWidth := utf8.DecodeRuneInString(text[start:])
+		_, closingWidth := utf8.DecodeLastRuneInString(text[:end])
+		body := maskWriteText(text, start+openingWidth, end-closingWidth, slices.Clone(pending[i:]))
+		pending = pending[:i]
+		group := writeGroup{start: start, end: end, body: body}
+		if outer {
+			roots = append(roots, group)
+		} else {
+			pending = append(pending, group)
+		}
 	})
-	if !whole {
-		return "", false
+	return maskWriteText(text, 0, len(text), roots)
+}
+
+func maskWriteText(text string, start, end int, groups []writeGroup) writeText {
+	if len(groups) == 0 {
+		return writeText{outside: text[start:end]}
 	}
-	_, openingWidth := utf8.DecodeRuneInString(text[groupStart:])
-	_, closingWidth := utf8.DecodeLastRuneInString(text[:groupEnd])
-	return text[groupStart+openingWidth : groupEnd-closingWidth], true
+	var outside strings.Builder
+	for i, group := range groups {
+		outside.WriteString(text[start:group.start])
+		groups[i].offset = outside.Len()
+		outside.WriteString(emptyExplanation)
+		start = group.end
+	}
+	outside.WriteString(text[start:end])
+	return writeText{outside: outside.String(), groups: groups}
 }
 
 func maskExplanations(text string) string {

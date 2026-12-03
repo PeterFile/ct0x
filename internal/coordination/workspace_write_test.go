@@ -17,6 +17,7 @@ func TestWorkspaceWriteProhibited(t *testing.T) {
 		{"约束：（禁止修改文件（包括本地配置），只提交方案）。", true},
 		{"约束：（(禁止修改文件 `导出 配置.json`)）。", true},
 		{"(不要修改文件，只提交方案)", true},
+		{"约束：　（逐项核对配置，不要修改文件）。", true},
 		{"输出用中文 (不要修改文件) 并逐项列出结果。", true},
 		{"约束：输出用中文（(不得更改 `settings.json` 及代码)）。", true},
 		{"约束：（输出用中文（(不得更改 `settings.json` 及代码)））。", true},
@@ -162,6 +163,8 @@ func TestWorkspaceWriteRequested(t *testing.T) {
 		{"请修改代码（先不要写入文件，等我确认后再写）", false},
 		{"请修改代码 (先不要写入文件) 恢复默认值。", false},
 		{"请修改代码，(先不要写入文件)，列出改动。", false},
+		{"请修改代码，先核对默认值 (先不要写入文件)。", false},
+		{"请修改代码。（先不要写入文件，等我确认后再写）", false},
 		{"请修改代码（先不要写入文件，等我确认后再写", false},
 		{"请修改文件恢复默认值（旧例。禁止修改任何文件。）。", true},
 		{"请修改文件恢复默认值（旧例（禁止修改任何文件）仅供核对）。", true},
@@ -227,6 +230,7 @@ func TestWorkspaceWriteRequestedWithGroupedSource(t *testing.T) {
 		{"请修改代码（先不要写入文件）吗？", true},
 		{"请调查目录（不要修改文件）。", false},
 		{"按刚才讨论的开始做（先不要写入文件）。", false},
+		{"按刚才讨论的开始做 （先不要写入文件", false},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			if got := coordination.WorkspaceWriteRequested([]string{"请修改代码。", tc.source}); got != tc.want {
