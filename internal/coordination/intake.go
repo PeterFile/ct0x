@@ -133,7 +133,7 @@ func restrictionBody(clause string) string {
 	return clause
 }
 
-func restrictionClauses(clause string) []string {
+func restrictionClauses(clause string, denial directoryDenial) []string {
 	parts := []string{clause}
 	firstEnd, start := 0, 0
 	for _, token := range restrictionToken.FindAllStringSubmatchIndex(clause, -1) {
@@ -158,7 +158,7 @@ func restrictionClauses(clause string) []string {
 	for _, part := range parts[1:] {
 		body := restrictionBody(part)
 		if workRequest(part) || writeDirective.MatchString(part) || investigationDirective.MatchString(part) ||
-			startDirective.MatchString(part) || writeHold.MatchString(body) || workspaceReadExclusion.MatchString(body) {
+			startDirective.MatchString(part) || writeHold.MatchString(body) || workspaceReadExclusion.MatchString(body) || denial.matches(body) {
 			return parts
 		}
 	}
@@ -276,7 +276,7 @@ const (
 	readTarget         = `(?:` + resourceQuantifier + `)?(?:(?:本地|项目) *的? *)?(?:` + readFile +
 		`|` + workspaceLocation + `(?: *(?:[里内中下] *(?:面 *)?)?的? *(?:` + resourceQuantifier + `)?(?:` + readFile + `|内容))?)`
 	englishReadTarget = `(?:(?:any|all|the) )?(?:local )?(?:` + workspaceSource + `|files?(?: (?:in|under|from) (?:the )?` + englishWorkspace + `)?)`
-	readDenial        = `(?:不要|不许|不得|禁止|不能|不允许|不可|不用|无需|暂不|别|勿|不) *`
+	readDenial        = directoryDenialMarker + ` *`
 	readAction        = `(?:读取|读|访问|查看|查阅|打开)`
 )
 
@@ -289,15 +289,30 @@ var (
 	workspaceReadExclusion = regexp.MustCompile(`(?i)^(?:(?:请(?:你)?|这次|本次|本轮|先|暂时|必须|务必) *)*` +
 		`(?:` + readDenial + readAction + ` *` + readTarget + `|` + readTarget + ` *(?:(?:都|也|均|一律|先|暂时) *)*` + readDenial + readAction +
 		`|(?:do not|don't) (?:read|access|open) ` + englishReadTarget + `)(?: *吧)? *$`)
+	workspaceReadDenial = directoryDenial{
+		actionAndTarget: regexp.MustCompile(`(?i)^` + readAction + ` *` + readTarget),
+		target:          regexp.MustCompile(`(?i)` + readTarget),
+		actionOnly:      regexp.MustCompile(`^` + readAction + ` *(?:吧 *)?[.!！]?$`),
+	}
 )
+
+func workspaceReadLimited(clause, next string, allowFragment bool) bool {
+	if chatEvidenceOnly.MatchString(clause) {
+		return true
+	}
+	return (workspaceReadExclusion.MatchString(clause) || allowFragment && workspaceReadDenial.matches(clause)) &&
+		!historicalDirectoryLimit(clause, next)
+}
 
 func WorkspaceReadProhibited(text string) bool {
 statements:
 	for _, statement := range investigationStatement.FindAllString(textOutsideQuotes(text, true), -1) {
 		statement, _ = beforeQuestion(strings.TrimSpace(statement))
-		for _, clause := range strings.FieldsFunc(statement, func(r rune) bool { return strings.ContainsRune("，,（）()", r) }) {
+		clauses := strings.FieldsFunc(statement, func(r rune) bool { return strings.ContainsRune("，,（）()", r) })
+		for i, clause := range clauses {
 			clause, _ = constraintBody(strings.TrimSpace(clause))
-			for _, part := range restrictionClauses(clause) {
+			parts := restrictionClauses(clause, workspaceReadDenial)
+			for j, part := range parts {
 				body := restrictionBody(part)
 				if body == "" {
 					continue
@@ -311,7 +326,11 @@ statements:
 					}
 					continue
 				}
-				if workspaceReadExclusion.MatchString(body) || chatEvidenceOnly.MatchString(body) {
+				var next string
+				if i+1 < len(clauses) {
+					next = clauses[i+1]
+				}
+				if workspaceReadLimited(body, next, len(parts) == 1 || j > 0) {
 					return true
 				}
 			}
