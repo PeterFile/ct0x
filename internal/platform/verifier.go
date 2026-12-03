@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
@@ -277,6 +278,68 @@ func verificationCandidates(r domain.Reader, scope domain.Scope, taskID, subID d
 	return page, err
 }
 
+const (
+	verifierCandidateConcurrency = 4
+	verifierCandidateBudget      = 5 * time.Second
+	verifierCandidateTimeout     = 3 * time.Second
+	verifierCandidateReadback    = time.Second
+)
+
+type verifierCandidateCheck struct {
+	account verifierAccount
+	err     error
+}
+
+func (s *Service) checkCandidateAccounts(ctx context.Context, accounts []verifierAccount, checked map[verifierAccount]bool) {
+	if len(accounts) == 0 {
+		return
+	}
+	deadline := time.Now().Add(verifierCandidateBudget)
+	if end, ok := ctx.Deadline(); ok && end.Add(-verifierCandidateReadback).Before(deadline) {
+		deadline = end.Add(-verifierCandidateReadback)
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	results := make(chan verifierCandidateCheck, len(accounts))
+	record := func(result verifierCandidateCheck) {
+		if !errors.Is(result.err, context.Canceled) && !errors.Is(result.err, context.DeadlineExceeded) {
+			checked[result.account] = result.err == nil
+		}
+	}
+	for next, running := 0, 0; ctx.Err() == nil && (next < len(accounts) || running != 0); {
+		var slot chan struct{}
+		if next < len(accounts) {
+			slot = s.verifierProbes
+		}
+		select {
+		case <-ctx.Done():
+		case slot <- struct{}{}:
+			account := accounts[next]
+			next++
+			running++
+			go func() {
+				defer func() { <-s.verifierProbes }()
+				probe, cancelProbe := context.WithTimeout(ctx, verifierCandidateTimeout)
+				defer cancelProbe()
+				err := probe.Err()
+				if err == nil {
+					err = s.checkVerifierAccount(probe, account)
+				}
+				if probe.Err() != nil {
+					err = probe.Err()
+				}
+				results <- verifierCandidateCheck{account: account, err: err}
+			}()
+		case result := <-results:
+			running--
+			record(result)
+		}
+	}
+	for len(results) != 0 {
+		record(<-results)
+	}
+}
+
 func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.Page[domain.Member], error) {
 	page, err := view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) {
 		return verificationCandidates(r, scope, taskID, subID, q)
@@ -285,18 +348,25 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 		return page, err
 	}
 	checked := make(map[verifierAccount]bool)
+	seen := make(map[verifierAccount]bool)
+	_, checkable := s.provider.(domain.ModelAccountChecker)
+	var defaultAccounts, explicitAccounts []verifierAccount
 	for _, member := range page.Items {
 		account, err := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
-		if err != nil {
+		if err != nil || seen[account] {
 			continue
 		}
-		if _, ok := checked[account]; !ok {
-			checked[account] = s.checkVerifierAccount(ctx, account) == nil
-			if ctx.Err() != nil {
-				return domain.Page[domain.Member]{}, ctx.Err()
-			}
+		seen[account] = true
+		switch {
+		case !checkable || account.selection.ID != "pi" || !account.selection.Bound():
+			checked[account] = true
+		case account.ref == "" || account.ref == account.defaultModel.Model || account.ref == account.defaultModel.Provider+"/"+account.defaultModel.Model:
+			defaultAccounts = append(defaultAccounts, account)
+		default:
+			explicitAccounts = append(explicitAccounts, account)
 		}
 	}
+	s.checkCandidateAccounts(ctx, append(defaultAccounts, explicitAccounts...), checked)
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) {
 		page, err := verificationCandidates(r, scope, taskID, subID, q)
 		if err == nil {

@@ -53,11 +53,13 @@ func (p *Provider) AlternateModelCandidate(selection domain.ProviderSelection) f
 
 func (b *executableBinding) verifierModel(ctx context.Context, ref string) (domain.PiModel, error) {
 	account := b.piAccount
-	if b.accountReady && (ref == "" || piModelMatches(account.model, ref) ||
-		(!strings.Contains(ref, "/") && (domain.PiModel{Provider: account.model.Provider, Model: ref}).Valid())) {
+	if b.accountReady && (ref == "" || piModelMatches(account.model, ref)) {
 		return domain.PiModel{}, nil
 	}
 	model := account.alternateModel(ref)
+	if b.accountReady && !strings.Contains(ref, "/") {
+		model = domain.PiModel{Provider: account.model.Provider, Model: ref}
+	}
 	if account.source == "" || !model.Valid() {
 		return domain.PiModel{}, piAccountUnavailable
 	}
