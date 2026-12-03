@@ -347,6 +347,47 @@ func TestFindToolsPiStandaloneRelease(t *testing.T) {
 
 }
 
+func TestFindToolsClaudeStandaloneReleases(t *testing.T) {
+	f := newDiscoveryFixture(t, runtime.GOOS)
+	f.probe = func(context.Context, string) (string, error) {
+		t.Fatal("Claude Code discovery must not probe the executable")
+		return "", nil
+	}
+	const versionDir = ".local/share/claude/versions"
+	store := filepath.Join(f.home, versionDir)
+	marker := filepath.Join(f.root, "claude-ran")
+	body := fmt.Sprintf("printf ran > '%s'", marker)
+	active := physicalPath(t, script(t, filepath.Join(store, "2.0.9"), body))
+	alternate := physicalPath(t, script(t, filepath.Join(store, "2.0.10"), body))
+	script(t, filepath.Join(store, "claude"), body)
+	put(t, filepath.Join(store, "2.0.11"), body, 0600)
+	mkdir(t, filepath.Join(store, "2.0.12"))
+	foreign := script(t, filepath.Join(f.root, "foreign", versionDir, "2.0.13"), body)
+	link(t, filepath.Join(store, "2.0.13"), foreign)
+
+	if got := f.findTools("claude"); len(got) != 2 || !slices.Contains(got, active) || !slices.Contains(got, alternate) {
+		t.Errorf("Claude Code candidates without a launcher = %v, want %s and %s", got, active, alternate)
+	}
+
+	launcher := link(t, filepath.Join(f.home, ".local", "bin", "claude"), active)
+	inherited := script(t, filepath.Join(f.bin, "claude"), body)
+	if got, want := f.findTools("claude"), []string{inherited, launcher, alternate}; !slices.Equal(got, want) {
+		t.Errorf("Claude Code candidates with PATH and launcher = %v, want %v", got, want)
+	}
+	for _, candidate := range []struct{ path, version string }{{launcher, "2.0.9"}, {alternate, "2.0.10"}} {
+		if got := f.version(context.Background(), "claude", candidate.path, MetadataOnly); got != candidate.version {
+			t.Errorf("Claude Code metadata version for %s = %q, want %q", candidate.path, got, candidate.version)
+		}
+	}
+
+	linkedStore := newDiscoveryFixture(t, runtime.GOOS)
+	link(t, filepath.Join(linkedStore.home, versionDir), store)
+	if got := linkedStore.findTools("claude"); len(got) != 0 {
+		t.Errorf("Claude Code candidates from a linked version directory = %v, want none", got)
+	}
+	missing(t, marker)
+}
+
 func physicalPath(t *testing.T, path string) string {
 	t.Helper()
 	real, err := filepath.EvalSymlinks(path)
