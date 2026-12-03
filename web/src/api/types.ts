@@ -968,9 +968,9 @@ export type REST = {
   & Record<`GET ${TaskPath}/work-inputs`, Paged<TaskWorkInput>>
   & Record<`POST ${TaskPath}/work-inputs`, Command<WorkInput, TaskWorkInput>>
   & Record<`GET ${TaskPath}/delegations`, Query<PageQuery & { thread_id?: ID }, Page<WorkDelegation>>>
-  & Record<`POST ${TaskPath}/delegations`, Command<DelegationInput, WorkDelegation>>
+  & Record<`POST ${TaskPath}/delegations`, Command<DelegationInput, WorkDelegation> & { query?: { thread_id?: ID } }>
   & Record<`GET ${TaskPath}/reports`, Query<PageQuery & { thread_id?: ID }, Page<WorkReport>>>
-  & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
+  & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport> & { query?: { thread_id?: ID } }>
   & Record<`GET ${TaskPath}/submissions`, Query<PageQuery & { thread_id?: ID }, Page<Submission>>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>
   & Record<`GET ${TaskPath}/verifications`, Paged<Verification>>

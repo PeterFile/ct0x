@@ -4,7 +4,7 @@ import type {
   AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  artifactRef, ArtifactFields, channelPath, Data, Facts, Field, Form, id, memberOptions, query, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
+  channelPath, Data, Facts, Field, Form, id, memberOptions, query, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
@@ -33,16 +33,11 @@ function versionNames(artifacts?: ArtifactRef[]) {
   return artifacts?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，");
 }
 
-function reportedArtifacts(data: FormData) {
-  const ref = artifactRef(data);
-  return ref ? [ref] : undefined;
-}
-
 function memberAllowsTool(member: Member, tool: MemberToolName) {
   return !member.tools?.length || member.tools.includes(tool);
 }
 
-function DelegationForm({ members, path, write }: { members: Member[]; path: string; write: Write }) {
+function DelegationForm({ members, path, threadID, write }: { members: Member[]; path: string; threadID: string; write: Write }) {
   const [memberID, setMemberID] = useState("");
   const [artifactID, setArtifactID] = useState("");
   const [versionID, setVersionID] = useState("");
@@ -55,7 +50,7 @@ function DelegationForm({ members, path, write }: { members: Member[]; path: str
   return <Form onSubmit={data => {
     if (!selected || incompletePin) return;
     const body: DelegationInput = { delegate_member_id: selected, question: value(data, "question"), artifacts: ref ? [ref] : undefined };
-    return write.send(path + "/delegations", "POST", body, "委派已登记。");
+    return write.send(query(path + "/delegations", { thread_id: threadID }), "POST", body, "委派已登记。");
   }}>
     <Select label="协作成员" name="member" options={memberOptions(candidates)} placeholder="选择本任务的协作成员"
       selected={selected} onChange={setMemberID} required />
@@ -67,6 +62,28 @@ function DelegationForm({ members, path, write }: { members: Member[]; path: str
     </details>
     {ref && !candidates.length && <p role="status">当前没有可读取成果并回交工作的协作成员。</p>}
     <Submit label="委派工作" busy={write.busy || incompletePin || Boolean(ref && !selected)} />
+  </Form>;
+}
+
+function HandbackForm({ path, threadID, write }: { path: string; threadID: string; write: Write }) {
+  const [artifactID, setArtifactID] = useState("");
+  const [versionID, setVersionID] = useState("");
+  const artifact_id = artifactID.trim();
+  const version_id = versionID.trim();
+  const ref = artifact_id && version_id ? { artifact_id, version_id } : undefined;
+  const incompletePin = !ref && Boolean(artifact_id || version_id);
+  return <Form onSubmit={data => {
+    if (incompletePin) return;
+    const body: HandbackInput = { report: value(data, "report"), artifacts: ref ? [ref] : undefined };
+    return write.send(query(path + "/handbacks", { thread_id: threadID }), "POST", body, "工作已回交。");
+  }}>
+    <Field label="回交说明" name="report" multiline required />
+    <details><summary>附上回交成果版本</summary>
+      <label>成果 ID<input name="artifact_id" value={artifactID} onChange={event => setArtifactID(event.currentTarget.value)} /></label>
+      <label>成果版本 ID<input name="version_id" value={versionID} onChange={event => setVersionID(event.currentTarget.value)} /></label>
+      {incompletePin && <p role="status">请同时填写成果 ID 和成果版本 ID。</p>}
+    </details>
+    <Submit label="回交协调员" busy={write.busy || incompletePin} />
   </Form>;
 }
 
@@ -97,7 +114,7 @@ export function TaskCollaboration({ context, write, path, task }: {
   const policy = useRead<Pick<Policy, "coordinator_member_id" | "enabled" | "allow_preparation" | "discussion_budget">>(context,
     hasOwnerTurn ? query(channelPath(task) + "/policy", { thread_id: executionThread }) : undefined);
   const coordinatorID = policy.data?.coordinator_member_id;
-  const canHandBack = !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
+  const canHandBack = hasOwnerTurn && !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
     member.id === coordinatorID && member.status === "active" && !member.task_id &&
     (!member.thread_id || member.thread_id === executionThread));
   const canDelegate = task.status === "open" && hasOwnerTurn && policy.data?.enabled === true &&
@@ -138,7 +155,8 @@ export function TaskCollaboration({ context, write, path, task }: {
           {delegations.controls}
         </Data>
         {canDelegate && providers.error && <p role="alert">{providers.error}</p>}
-        {delegateMembers.length > 0 && <DelegationForm members={delegateMembers} path={path} write={write} />}
+        {delegateMembers.length > 0 && executionThread &&
+          <DelegationForm key={executionThread} members={delegateMembers} path={path} threadID={executionThread} write={write} />}
       </section>
       <section aria-label="报告与回交">
         <h4>报告与回交</h4>
@@ -156,14 +174,7 @@ export function TaskCollaboration({ context, write, path, task }: {
           {reports.controls}
         </Data>
         {policy.error && <p role="alert">{policy.error}</p>}
-        {canHandBack && <Form onSubmit={data => {
-          const body: HandbackInput = { report: value(data, "report"), artifacts: reportedArtifacts(data) };
-          return write.send(path + "/handbacks", "POST", body, "工作已回交。");
-        }}>
-          <Field label="回交说明" name="report" multiline required />
-          <details><summary>附上回交成果版本</summary><ArtifactFields /></details>
-          <Submit label="回交协调员" busy={write.busy} />
-        </Form>}
+        {canHandBack && executionThread && <HandbackForm key={executionThread} path={path} threadID={executionThread} write={write} />}
       </section>
       <section aria-label="成员独立验证">
         <h4>成员独立验证</h4>
