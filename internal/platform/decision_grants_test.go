@@ -123,6 +123,106 @@ func TestConsolePersistedWorkspaceGrantAuthorizationRefresh(t *testing.T) {
 	}
 }
 
+func TestConsoleDirectoryAuthorizationRejectsLeftMemberOptions(t *testing.T) {
+	t.Run("sole_member_leaves", func(t *testing.T) {
+		f := newFixture(t)
+		member := f.member(t, "执行成员", domain.Permanent)
+		grant := writeGrant(t, f, member.ID, "member grant")
+		api, base := libraryAPI(t, f), channelAPI(f.scope)
+		req := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, base+"/messages", "request", "",
+			domain.MessageInput{Content: "请修改文件 LEAVE-101。", RecipientMemberIDs: []domain.ID{member.ID}}), http.StatusCreated)
+		if req.Decision == nil || req.Decision.OwnerMemberID != "" {
+			t.Fatalf("expected unscoped-owner directory decision, got %+v", req.Decision)
+		}
+		d := *req.Decision
+		authorizeIdx := grantDecisionChoice(t, &d, grant)
+		permanentIdx := slices.IndexFunc(d.Question.Options, func(o domain.DecisionOption) bool {
+			return o.GrantID == grant.ID && o.Effect == "authorize_permanent"
+		})
+		dismissIdx := slices.IndexFunc(d.Question.Options, func(o domain.DecisionOption) bool {
+			return o.Effect == "dismiss"
+		})
+		if permanentIdx < 0 || dismissIdx < 0 {
+			t.Fatalf("missing expected options: %+v", d.Question.Options)
+		}
+
+		events := consoleEvents(t, f, f.scope)
+		libraryResponse[domain.Member](t, libraryRequest(t, api, http.MethodDelete, base+"/members/"+string(member.ID), "leave", "", json.RawMessage("null")), http.StatusOK)
+		if !slices.ContainsFunc(drainConsoleEvents(events), func(e domain.Event) bool { return e.Type == domain.EventDecision }) {
+			t.Error("leaving member did not publish a decision refresh event")
+		}
+
+		pending := libraryResponse[domain.Page[domain.Decision]](t, libraryRequest(t, api, http.MethodGet, scopedDecisionList(d.Scope), "", "", nil), http.StatusOK)
+		if len(pending.Items) != 0 {
+			t.Fatalf("pending decisions after sole member left = %+v, want empty", pending.Items)
+		}
+		answerPath := "/api/v1/me/decisions/" + string(d.ID) + "/answer"
+		for _, idx := range []int{authorizeIdx, permanentIdx, dismissIdx} {
+			effect := d.Question.Options[idx].Effect
+			resp := libraryRequest(t, api, http.MethodPost, answerPath, "stale-"+effect, "", domain.AnswerInput{
+				Version: d.Version, OptionIndex: &idx,
+			})
+			if resp.Code != http.StatusPreconditionFailed {
+				t.Errorf("answering stale decision with %s after sole member left = HTTP %d (%s), want 412", effect, resp.Code, resp.Body.String())
+			}
+		}
+		answered := libraryResponse[domain.Page[domain.Decision]](t, libraryRequest(t, api, http.MethodGet, scopedDecisionList(d.Scope)+"&status=answered", "", "", nil), http.StatusOK)
+		if len(answered.Items) != 0 {
+			t.Fatalf("stale decision produced answered receipt: %+v", answered.Items)
+		}
+	})
+
+	t.Run("one_of_two_members_leaves", func(t *testing.T) {
+		f := newFixture(t)
+		leaving := f.member(t, "退场成员", domain.Permanent)
+		staying := f.member(t, "留任成员", domain.Permanent)
+		leavingGrant := writeGrant(t, f, leaving.ID, "leaving grant")
+		stayingGrant := writeGrant(t, f, staying.ID, "staying grant")
+		api, base := libraryAPI(t, f), channelAPI(f.scope)
+		req := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, base+"/messages", "request-two", "",
+			domain.MessageInput{Content: "请修改文件 LEAVE-102。"}), http.StatusCreated)
+		if req.Decision == nil {
+			t.Fatalf("expected directory decision, got %+v", req)
+		}
+		d := *req.Decision
+		leavingAuthorize := slices.IndexFunc(d.Question.Options, func(o domain.DecisionOption) bool {
+			return o.GrantID == leavingGrant.ID && o.Effect == "authorize"
+		})
+		leavingPermanent := slices.IndexFunc(d.Question.Options, func(o domain.DecisionOption) bool {
+			return o.GrantID == leavingGrant.ID && o.Effect == "authorize_permanent"
+		})
+		stayingAuthorize := slices.IndexFunc(d.Question.Options, func(o domain.DecisionOption) bool {
+			return o.GrantID == stayingGrant.ID && o.Effect == "authorize"
+		})
+		dismissIdx := slices.IndexFunc(d.Question.Options, func(o domain.DecisionOption) bool {
+			return o.Effect == "dismiss"
+		})
+		if leavingAuthorize < 0 || leavingPermanent < 0 || stayingAuthorize < 0 || dismissIdx < 0 {
+			t.Fatalf("missing options: %+v", d.Question.Options)
+		}
+
+		events := consoleEvents(t, f, f.scope)
+		libraryResponse[domain.Member](t, libraryRequest(t, api, http.MethodDelete, base+"/members/"+string(leaving.ID), "leave-one", "", json.RawMessage("null")), http.StatusOK)
+		if !slices.ContainsFunc(drainConsoleEvents(events), func(e domain.Event) bool { return e.Type == domain.EventDecision }) {
+			t.Error("leaving member did not publish a decision refresh event")
+		}
+
+		answerPath := "/api/v1/me/decisions/" + string(d.ID) + "/answer"
+		for _, idx := range []int{leavingAuthorize, leavingPermanent} {
+			effect := d.Question.Options[idx].Effect
+			resp := libraryRequest(t, api, http.MethodPost, answerPath, "left-"+effect, "", domain.AnswerInput{
+				Version: d.Version, OptionIndex: &idx,
+			})
+			if resp.Code != http.StatusPreconditionFailed {
+				t.Errorf("answering with left member %s = HTTP %d (%s), want 412", effect, resp.Code, resp.Body.String())
+			}
+		}
+		libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, answerPath, "staying-authorize", "", domain.AnswerInput{
+			Version: d.Version, OptionIndex: &stayingAuthorize,
+		}), http.StatusOK)
+	})
+}
+
 func TestConsoleScopedAuthorizationFiltersRevokedDirectory(t *testing.T) {
 	for _, tc := range []struct {
 		name, request, method, effect string
