@@ -676,3 +676,15 @@ it("已打开的策略面板跟随点击的授权来源，并保留手动选择�
     path: `${base}/me/decisions/${authorizationB.id}/answer`, body: { version: authorizationB.version, option_index: 0 },
   })]);
 });
+
+it("新增目录授权事件会刷新已打开策略面板的目录授权选项", async () => {
+  const { reads } = setup();
+  render(<App />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "策略" }));
+  const grantReads = () => reads.filter(path => path.startsWith(`${c("p1")}/workspace-grants`)).length;
+  await waitFor(() => expect(grantReads()).toBeGreaterThan(0));
+  const before = grantReads();
+  FakeSource.instances[0].send("grant", "grant-created", { project_id: "p1", channel_id: "c1", entity_id: "g-new" });
+  await waitFor(() => expect(grantReads()).toBeGreaterThan(before));
+});
