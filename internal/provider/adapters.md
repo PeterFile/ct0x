@@ -1,6 +1,6 @@
 # 通用 CLI 适配器契约
 
-控制器在本地用户选定程序后调用 `provider.NewRegistry(base, descriptors...)`，并将 `Registry` 作为 `domain.Provider` 交给平台。描述符包含 Provider ID、绝对可执行路径、固定参数、传输、协商选项及正数 `Timeout`。传输值为 `acp` 或 `non-interactive`。`Env` 为 `nil` 时继承运行环境，非 `nil` 时使用给定环境。所选 CLI 负责读取自己的账户凭据。
+控制器在本地用户选定程序后调用 `provider.NewRegistry(base, descriptors...)`，并将 `Registry` 作为 `domain.Provider` 交给平台。描述符包含 Provider ID、绝对可执行路径、固定参数、传输、协商选项及正数 `Timeout`。传输值为 `acp` 或 `non-interactive`。控制器通过 `Env` 指定子进程的环境。省略 `Env` 或传入空列表时，子进程以空环境启动。所选 CLI 负责读取自己的账户凭据。
 
 `Probe` 静态检查已注册的可执行文件，其他 ID 的状态由 `base` 提供。已注册程序的账户状态默认为 `unknown`。控制器可为无需账户的离线程序设置 `NoAccount: true`，声明独立于 `Version`。安装有效时，`Probe` 根据声明报告 `not_required`，无需运行认证探针。
 

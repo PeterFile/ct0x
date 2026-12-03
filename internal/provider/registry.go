@@ -338,6 +338,9 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	selection := d.selection()
 	cmd := exec.Command(d.Path, d.Args...)
 	cmd.Dir, cmd.Env = req.CWD, d.Env
+	if cmd.Env == nil {
+		cmd.Env = []string{}
+	}
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
 	w, err := startWire(ctx, cmd, func(e domain.ProviderEvent) error {
 		id := *e.Process
