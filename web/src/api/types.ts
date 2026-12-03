@@ -776,12 +776,22 @@ export interface WorkspaceRead {
   created_at: Timestamp;
 }
 
-export interface AgentRun extends Turn {
+export interface ArtifactRead extends ArtifactRef {
+  id: ID;
+  created_at: Timestamp;
+}
+
+export interface RunActivity {
+  messages?: Message[];
+  artifact_reads?: ArtifactRead[];
+  activity_next_cursor?: string;
+}
+
+export interface AgentRun extends Turn, RunActivity {
   member_name?: string;
   attempt?: Attempt;
   trigger?: Message;
   reply?: Message;
-  messages?: Message[];
   public_explanation?: string;
   public_explanation_at?: Timestamp;
   skills: SkillSnapshot[];
@@ -917,6 +927,7 @@ export type REST = {
   "GET /api/v1/me/unknown-attempts": Query<PageQuery & Partial<Scope>, Page<UnknownAttempt>>;
   "GET /api/v1/me/agent-runs": Query<PageQuery & Partial<Scope> & { member_id?: ID }, Page<AgentRun>>;
   "GET /api/v1/me/agent-runs/{run}": Response<AgentRun>;
+  "GET /api/v1/me/agent-runs/{run}/activity": Query<PageQuery, RunActivity>;
 } & Record<`GET ${ProjectPath}`, Response<Project>>
   & Record<`GET ${ProjectPath}/channels`, Paged<Channel>>
   & Record<`POST ${ProjectPath}/channels`, Command<ChannelInput, Channel>>

@@ -188,6 +188,7 @@ type Service interface {
 	UnknownAttempts(context.Context, Scope, PageQuery) (Page[UnknownAttempt], error)
 	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
 	AgentRun(context.Context, ID) (AgentRun, error)
+	AgentRunActivity(context.Context, ID, PageQuery) (RunActivity, error)
 	AuthenticateMember(context.Context, string) (ExecutionIdentity, error)
 	CallMemberTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
 	AuthenticateVerifier(context.Context, string) (ExecutionIdentity, error)

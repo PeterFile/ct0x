@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type {
   AgentRun, Attempt, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput,
-  ReconcileResult, Scope, Session, UnknownAttempt, Usage,
+  ReconcileResult, RunActivity, Scope, Session, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
   channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, scopedQuery,
@@ -162,13 +162,13 @@ const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "�
 
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
 const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
+const runsPath = "/api/v1/me/agent-runs";
 
 export function Runs({ context, write }: ViewProps) {
-  const path = "/api/v1/me/agent-runs";
   const [selected, setSelected] = useState<string>();
   const [filter, setFilter] = useState<{ member: string; options: Map<string, string> }>();
-  const runs = usePage<AgentRun>(context, query(path, { ...context.scope, member_id: filter?.member }));
-  const detail = useRead<AgentRun>(context, selected ? path + "/" + id(selected) : undefined);
+  const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
+  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected) : undefined);
   const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || member.id] as const));
   const groups = new Map<string, AgentRun[]>();
   for (const run of runs.data?.items ?? []) {
@@ -200,13 +200,13 @@ export function Runs({ context, write }: ViewProps) {
       </Data>
     </section>
     <section aria-label="运行详情">
-      {selected ? <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} run={detail.data} write={write} />}</Data> :
+      {selected ? <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data} write={write} />}</Data> :
         <p>选择一条运行记录查看回执。</p>}
     </section>
   </div>;
 }
 
-function RunDetails({ run, write }: { run: AgentRun; write: Write }) {
+function RunDetails({ run, context, write }: { run: AgentRun; context: PanelContext; write: Write }) {
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <Facts rows={[
@@ -224,7 +224,7 @@ function RunDetails({ run, write }: { run: AgentRun; write: Write }) {
     </details>}
     {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
       attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write} />}
-    <RunTimeline run={run} />
+    <RunTimeline run={run} context={context} />
     <article><h3>用量</h3>
       {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
       <h4>首次调用</h4>
@@ -248,13 +248,22 @@ function timelineTime(at?: string) {
   return `${seconds}.${fraction.padEnd(9, "0")}`;
 }
 
-function RunTimeline({ run }: { run: AgentRun }) {
+function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext }) {
+  const [cursors, setCursors] = useState<string[]>([]);
+  const before = cursors.at(-1);
+  const earlier = useRead<RunActivity>(context, before ? query(`${runsPath}/${id(run.id)}/activity`, { before, limit: "200" }) : undefined);
+  const activity = before ? earlier.data : run;
+  const next = activity?.activity_next_cursor;
   const entries: TimelineEntry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
   if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
   if (run.accepted_at) entries.push({ id: "accepted", title: "执行器已接受输入", at: run.accepted_at });
   if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
-  for (const message of run.messages ?? []) {
+  for (const message of [...(activity?.messages ?? [])].reverse()) {
     entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
+  }
+  for (const read of [...(activity?.artifact_reads ?? [])].reverse()) {
+    entries.push({ id: read.id, title: "读取成果", at: read.created_at, state: "已读取",
+      evidence: <Facts rows={[["成果 ID", read.artifact_id], ["版本 ID", read.version_id], ["审计 ID", read.id]]} /> });
   }
   for (const read of run.reads ?? []) {
     entries.push({ id: read.id, title: "读取文件", at: read.created_at, state: "已读取",
@@ -275,16 +284,24 @@ function RunTimeline({ run }: { run: AgentRun }) {
     entries.push({ id: "reconciled", title: "执行对账", at: run.updated_at, state: runStates[run.state], content: run.reason });
   }
   entries.sort((a, b) => timelineTime(a.at).localeCompare(timelineTime(b.at)));
-  return <ol aria-label="运行时间线" className="ops-timeline">
-    {entries.map(entry => <li key={entry.id}>
-      <div className="ops-timeline-meta">
-        {entry.at ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
-        {entry.state && <small>{entry.state}</small>}
-      </div>
-      {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}
-      {typeof entry.content === "string" ? <p>{entry.content}</p> : entry.content}
-    </li>)}
-  </ol>;
+  return <>
+    {(before || next) && <div className="button-row">
+      {before && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>较新的活动</button>}
+      {next && <button type="button" onClick={() => setCursors(previous => [...previous, next])}>更早的活动</button>}
+    </div>}
+    <Data data={activity} error={earlier.error}>
+      <ol aria-label="运行时间线" className="ops-timeline">
+        {entries.map(entry => <li key={entry.id}>
+          <div className="ops-timeline-meta">
+            {entry.at ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
+            {entry.state && <small>{entry.state}</small>}
+          </div>
+          {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}
+          {typeof entry.content === "string" ? <p>{entry.content}</p> : entry.content}
+        </li>)}
+      </ol>
+    </Data>
+  </>;
 }
 
 function UsageFacts({ usage }: { usage: Usage }) {

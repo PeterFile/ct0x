@@ -121,6 +121,10 @@ func (s *Service) AgentRun(ctx context.Context, id domain.ID) (domain.AgentRun, 
 	return view(ctx, s, func(r domain.Reader) (domain.AgentRun, error) { return r.AgentRun(id) })
 }
 
+func (s *Service) AgentRunActivity(ctx context.Context, id domain.ID, q domain.PageQuery) (domain.RunActivity, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.RunActivity, error) { return r.AgentRunActivity(id, q) })
+}
+
 func (s *Service) ThreadState(ctx context.Context, scope domain.Scope) ([]domain.ThreadFact, error) {
 	return view(ctx, s, func(r domain.Reader) ([]domain.ThreadFact, error) {
 		out := []domain.ThreadFact{}

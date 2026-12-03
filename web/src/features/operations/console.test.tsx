@@ -57,6 +57,55 @@ it("运行时间线按服务端时间交错展示触发、Agent 发言、动作�
   expect(within(entries[4]).getByText("update.txt")).toBeVisible();
 });
 
+it("运行时间线显示实际读取的成果版本，重新打开详情后仍可核对回执", async () => {
+  const detail = {
+    ...run,
+    artifact_reads: [{ id: "read-receipt", artifact_id: "opened-artifact", version_id: "opened-version", created_at: at(3) }],
+    receipt: { state: "succeeded", finished_at: at(4) },
+  };
+  const request = api({ ["GET " + runPath]: page(run), ["GET " + runPath + "/turn"]: detail });
+  const openReceipt = async () => {
+    const panel = render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+    fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
+    const timeline = within(await screen.findByRole("list", { name: "运行时间线" }));
+    const read = timeline.getByText("读取成果");
+    fireEvent.click(read);
+    const evidence = within(read.closest("li")!);
+    expect(evidence.getByText("已读取")).toBeVisible();
+    expect(evidence.getByText("opened-artifact")).toBeVisible();
+    expect(evidence.getByText("opened-version")).toBeVisible();
+    expect(evidence.getByText("read-receipt")).toBeVisible();
+    expect(timeline.getAllByRole("listitem").map(entry => entry.querySelector("time")?.dateTime)).toEqual([2, 3, 4].map(at));
+    panel.unmount();
+  };
+  await openReceipt();
+  await openReceipt();
+});
+
+it("第 201 条成员发言可沿同一运行时间线回看", async () => {
+  const messages = Array.from({ length: 201 }, (_, i) => ({
+    id: `message-${201 - i}`, content: `本轮记录 ${201 - i}`, created_at: at(4),
+  }));
+  const request = api({
+    ["GET " + runPath]: page(run),
+    ["GET " + runPath + "/turn"]: { ...run, messages: messages.slice(0, 200), activity_next_cursor: "earlier" },
+    ["GET " + runPath + "/turn/activity?before=earlier&limit=200"]: { messages: messages.slice(200) },
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
+  const current = within(await screen.findByRole("list", { name: "运行时间线" }));
+  expect(current.getAllByText("成员发言")).toHaveLength(200);
+  const older = screen.getByRole("button", { name: "更早的活动" });
+  expect(current.getAllByRole("listitem").map(entry => entry.querySelector("p")?.textContent).slice(1))
+    .toEqual(messages.slice(0, 200).reverse().map(message => message.content));
+  fireEvent.click(older);
+  expect(await screen.findByText("本轮记录 1")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "更早的活动" })).toBeNull();
+  expect(within(screen.getByRole("list", { name: "运行时间线" })).getAllByText("成员发言")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "较新的活动" }));
+  expect(await screen.findByText("本轮记录 201")).toBeVisible();
+});
+
 it("已请求取消的运行可以直接提交核验", async () => {
   const process = { pid: 18, pgid: 18, started_at: at(2), boot_id: "boot" };
   const cancelling = { ...run, state: "cancel_requested", cancel_requested_at: at(3), process };

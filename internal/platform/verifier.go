@@ -464,24 +464,7 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 		if !ok || ref.ArtifactID == "" || ref.VersionID == "" {
 			return nil, domain.Invalid
 		}
-		return view(ctx, s, func(r domain.Reader) (domain.ToolReadArtifactResult, error) {
-			var out domain.ToolReadArtifactResult
-			a, err := boundVerifierAccess(r, id)
-			if err != nil {
-				return out, err
-			}
-			work, err := currentVerificationWork(r, a)
-			if err != nil {
-				return out, err
-			}
-			version, ok := work.artifacts[ref]
-			if !ok {
-				return out, domain.Forbidden
-			}
-			content, err := s.blobs.ReadVersion(version)
-			out.ArtifactContent = &content
-			return out, err
-		})
+		return s.readVerifierArtifact(ctx, id, ref)
 	case domain.ToolRecordVerification:
 		in, ok := call.Input.(domain.ToolRecordVerificationInput)
 		if !ok || strings.TrimSpace(in.Evidence) == "" || len(in.Evidence) > 8192 {
@@ -512,4 +495,46 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 	default:
 		return nil, domain.Invalid
 	}
+}
+
+func (s *Service) readVerifierArtifact(ctx context.Context, id domain.ExecutionIdentity, ref domain.ArtifactRef) (domain.ToolReadArtifactResult, error) {
+	var out domain.ToolReadArtifactResult
+	authorizedVersion := func(r domain.Reader) (domain.ArtifactVersion, error) {
+		a, err := boundVerifierAccess(r, id)
+		if err != nil {
+			return domain.ArtifactVersion{}, err
+		}
+		work, err := currentVerificationWork(r, a)
+		if err != nil {
+			return domain.ArtifactVersion{}, err
+		}
+		version, ok := work.artifacts[ref]
+		if !ok {
+			return version, domain.Forbidden
+		}
+		return version, nil
+	}
+	version, err := view(ctx, s, authorizedVersion)
+	if err != nil {
+		return out, err
+	}
+	content, err := s.blobs.ReadVersion(version)
+	if err != nil {
+		return out, err
+	}
+	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		current, err := authorizedVersion(tx)
+		if err != nil {
+			return err
+		}
+		if current.BlobHash != version.BlobHash || current.Size != version.Size {
+			return domain.PreconditionFailed
+		}
+		actual := domain.ArtifactRef{ArtifactID: content.Version.ArtifactID, VersionID: content.Version.ID}
+		return auditTurnRead(tx, events, id, "artifact_read", actual)
+	})
+	if err != nil {
+		return out, err
+	}
+	return domain.ToolReadArtifactResult{ArtifactContent: &content}, nil
 }

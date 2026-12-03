@@ -2,6 +2,8 @@ package store
 
 import (
 	"errors"
+	"slices"
+	"strconv"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -133,13 +135,55 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 	if err != nil {
 		return run, err
 	}
-	run.Messages, err = readList(r, scanMessage, messageSelect+` JOIN audit_events a
-		ON a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.actor_id=m.sender_id
-		AND json_extract(a.payload_json,'$.message_id')=m.id
-		WHERE a.entity_type='turn' AND a.entity_id=? AND a.event_type='run_message'
-		AND m.project_id=? AND m.channel_id=? AND m.thread_id=? AND m.sender_id=? AND m.source_kind='member'
-		ORDER BY a.seq DESC LIMIT 200`, t.ID, t.ProjectID, t.ChannelID, t.ThreadID, t.MemberID)
+	run.RunActivity, err = r.runActivity(t, domain.PageQuery{Limit: maxLimit})
 	return run, err
+}
+
+const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`
+
+func (r repository) AgentRunActivity(id domain.ID, q domain.PageQuery) (domain.RunActivity, error) {
+	t, err := r.Turn(id)
+	if err != nil {
+		return domain.RunActivity{}, err
+	}
+	return r.runActivity(t, q)
+}
+
+func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunActivity, error) {
+	type auditEntry struct {
+		seq  int64
+		kind string
+	}
+	args := []any{t.ID, t.ProjectID, t.ChannelID, t.MemberID}
+	page, err := readPage(r, func(row scanner) (entry auditEntry, err error) {
+		err = row.Scan(&entry.seq, &entry.kind)
+		return
+	}, q, func(entry auditEntry) []string { return []string{strconv.FormatInt(entry.seq, 10)} },
+		`SELECT a.seq,a.event_type FROM audit_events a INDEXED BY idx_audit_events_entity WHERE `+runAuditScope+
+			` AND a.event_type IN ('run_message','artifact_read')`, "a.seq", args...)
+	out := domain.RunActivity{NextCursor: page.NextCursor}
+	if err != nil || len(page.Items) == 0 {
+		return out, err
+	}
+	window := append(args, page.Items[len(page.Items)-1].seq, page.Items[0].seq)
+	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "run_message" }) {
+		out.Messages, err = readList(r, scanMessage, messageSelect+` JOIN audit_events a INDEXED BY idx_audit_events_entity
+			ON a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.actor_id=m.sender_id
+			AND json_extract(a.payload_json,'$.message_id')=m.id
+			WHERE `+runAuditScope+` AND a.event_type='run_message' AND a.seq BETWEEN ? AND ?
+			AND m.thread_id=? AND m.source_kind='member' ORDER BY a.seq DESC`, append(window, t.ThreadID)...)
+		if err != nil {
+			return out, err
+		}
+	}
+	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "artifact_read" }) {
+		out.ArtifactReads, err = readList(r, func(row scanner) (read domain.ArtifactRead, err error) {
+			err = row.Scan(jsonInto(&read.ArtifactRef), &read.ID, when(&read.CreatedAt))
+			return
+		}, `SELECT a.payload_json,a.id,a.created_at FROM audit_events a INDEXED BY idx_audit_events_entity
+			WHERE `+runAuditScope+` AND a.event_type='artifact_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
+	}
+	return out, err
 }
 
 func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQuery) (domain.Page[domain.AgentRun], error) {

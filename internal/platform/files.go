@@ -106,18 +106,22 @@ func (s *Service) toolWorkspaceRead(ctx context.Context, id domain.ExecutionIden
 			return domain.PreconditionFailed
 		}
 		evidence := domain.WorkspaceRead{GrantID: g.ID, ResourceKey: g.ResourceKey, Path: in.Path, SHA256: snapshot.SHA256, Size: int64(len(snapshot.Text))}
-		event := domain.AuditEvent{ID: newID(), Scope: id.Scope, ActorID: id.MemberID, Type: "workspace_read", EntityType: "turn", EntityID: id.TurnID,
-			Payload: auditPayload(evidence), CreatedAt: now()}
-		if err := tx.InsertAudit(event); err != nil {
-			return err
-		}
-		emit(events, domain.EventTurn, id.Scope, id.TurnID)
-		return nil
+		return auditTurnRead(tx, events, id, "workspace_read", evidence)
 	})
 	if err != nil {
 		return out, err
 	}
 	return domain.ToolReadArtifactResult{Path: in.Path, Text: &snapshot.Text}, nil
+}
+
+func auditTurnRead(tx domain.Transaction, events *[]domain.Event, id domain.ExecutionIdentity, kind string, evidence any) error {
+	event := domain.AuditEvent{ID: newID(), Scope: id.Scope, ActorID: id.MemberID, Type: kind, EntityType: "turn", EntityID: id.TurnID,
+		Payload: auditPayload(evidence), CreatedAt: now()}
+	if err := tx.InsertAudit(event); err != nil {
+		return err
+	}
+	emit(events, domain.EventTurn, id.Scope, id.TurnID)
+	return nil
 }
 
 func (s *Service) toolReadArtifact(r domain.Reader, a access, in domain.ToolReadArtifactInput) (domain.ToolReadArtifactResult, error) {

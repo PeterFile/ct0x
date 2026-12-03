@@ -395,13 +395,25 @@ type WorkspaceRead struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type ArtifactRead struct {
+	ArtifactRef
+	ID        ID        `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type RunActivity struct {
+	Messages      []Message      `json:"messages,omitempty"`
+	ArtifactReads []ArtifactRead `json:"artifact_reads,omitempty"`
+	NextCursor    string         `json:"activity_next_cursor,omitempty"`
+}
+
 type AgentRun struct {
 	Turn
+	RunActivity
 	MemberName          string               `json:"member_name,omitempty"`
 	Attempt             *Attempt             `json:"attempt,omitempty"`
 	Trigger             *Message             `json:"trigger,omitempty"`
 	Reply               *Message             `json:"reply,omitempty"`
-	Messages            []Message            `json:"messages,omitempty"`
 	PublicExplanation   string               `json:"public_explanation,omitempty"`
 	PublicExplanationAt *time.Time           `json:"public_explanation_at,omitempty"`
 	Skills              []SkillSnapshot      `json:"skills"`
