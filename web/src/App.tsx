@@ -37,7 +37,7 @@ function subscribeLayout(onChange: () => void) {
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
-  policy: ["policy", "decision", "agent_profile"], grants: ["grant"],
+  policy: ["policy", "decision", "agent_profile", "grant"], grants: ["grant"],
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "thread", "task", "artifact"],
   runs: ["turn", "delivery", "workspace_operation", "session"], providers: ["provider"],
