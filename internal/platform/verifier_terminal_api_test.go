@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -180,6 +181,81 @@ func TestVerifierReconciliationSettlesOnlyWithEvidence(t *testing.T) {
 			f.checkRequest(t, requested, tc.after, id.TurnID, id.AttemptID, "")
 			if got := f.verifications(t); len(got) != i+1 {
 				t.Errorf("reconciliation fabricated or duplicated verification records: %+v", got)
+			}
+		})
+	}
+}
+
+func TestVerifierSuppressedBeforeAttempt(t *testing.T) {
+	for _, scenario := range []string{"member left", "tool route lost"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newVerifierRuntimeFixture(t)
+			f.reprobe(t, domain.AccountLoggedIn, true)
+			original := response[domain.Verification](t, f.verificationRequest("original"), http.StatusCreated)
+			f.checkRequest(t, original, "", "", "", "")
+			var wakeID domain.ID
+			if err := f.db.View(f.ctx, func(r domain.Reader) error {
+				queue, err := r.WakeupQueue(100, domain.Wakeup{}, "test")
+				for _, w := range queue {
+					if w.Reason == domain.VerifierWakeupPrefix+string(original.ID) {
+						wakeID = w.ID
+					}
+				}
+				return err
+			}); err != nil || wakeID == "" {
+				t.Fatalf("queued verifier wakeup = %q, %v", wakeID, err)
+			}
+			if scenario == "member left" {
+				response[domain.Member](t, f.request("DELETE", channelAPI(f.scope)+"/members/"+string(f.child.ID), "", "leave", ""), http.StatusOK)
+			} else {
+				f.reprobe(t, domain.AccountLoggedIn, false)
+			}
+			watch, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			changes, err := f.s.Events().Subscribe(watch, f.scope, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.start(t)
+			waitFor(t, func() bool {
+				var w domain.Wakeup
+				if err := f.db.View(f.ctx, func(r domain.Reader) (err error) { w, err = r.Wakeup(wakeID); return err }); err != nil {
+					t.Fatal(err)
+				}
+				return w.State == domain.WakeupSuppressed && w.AttemptID == ""
+			})
+			f.checkRequest(t, original, domain.RunNotStarted, "", "", "")
+			select {
+			case event := <-changes:
+				if event.Type != domain.EventTask || event.EntityID != f.task.ID {
+					t.Errorf("suppression must publish a task event, got %+v", event)
+				}
+			case <-time.After(2 * time.Second):
+				t.Error("suppression did not notify the task page")
+			}
+			f.restart(t)
+			f.checkRequest(t, original, domain.RunNotStarted, "", "", "")
+			if scenario == "member left" {
+				f.child = f.member(t, "替代验证成员", domain.Permanent)
+			} else {
+				f.reprobe(t, domain.AccountLoggedIn, true)
+				replay := response[domain.Verification](t, f.verificationRequest("original"), http.StatusCreated)
+				if replay.ID != original.ID {
+					t.Fatalf("old key created another request: %q", replay.ID)
+				}
+			}
+			replacement := response[domain.Verification](t, f.verificationRequest("new-verification"), http.StatusCreated)
+			run, id := f.nextVerification(t)
+			result := toolResponse[domain.Verification](t, f.tool(taskRun{request: run.request}, verifierMCP, "record_verification",
+				`{"idempotency_key":"new-verdict","outcome":"passed","evidence":"已核对固定提交"}`))
+			if replacement.ID == original.ID || result.RequestID != replacement.ID || result.TurnID != id.TurnID {
+				t.Fatalf("new request did not run with its own verifier execution: %+v", result)
+			}
+			run.receipt <- domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}
+			f.waitRunState(t, id.TurnID, domain.RunSucceeded)
+			f.checkRequest(t, original, domain.RunNotStarted, "", "", "")
+			if got := f.verifications(t); len(got) != 3 {
+				t.Errorf("expected two requests and one verdict, got %+v", got)
 			}
 		})
 	}

@@ -346,6 +346,12 @@ it("刷新任务详情后区分已安排、执行失败但尚无结论和已登�
   expect(collaboration.queryByText("验证失败")).not.toBeInTheDocument();
   expect(await collaboration.findByRole("button", { name: "安排独立验证" })).toBeEnabled();
 
+  const notStarted = { ...pending, id: "not-started", request_id: "not-started", execution_state: "not_started" };
+  records = [notStarted, failed];
+  rerender(panel(2));
+  expect(await collaboration.findByText("验证未启动，尚无验证结论")).toBeVisible();
+  expect(await review.findByText("验证未启动，尚无验证结论")).toBeVisible();
+
   records = [verdict, rescheduled, failed];
   unmount();
   render(panel(0));
