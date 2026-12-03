@@ -218,3 +218,137 @@ func TestPiReadOnlyProbeCLI(t *testing.T) {
 	}
 	os.Exit(0)
 }
+
+func TestPiRunAccountProbeCannotWriteHardlinkedAuth(t *testing.T) {
+	host, scratch, runtimeDir := t.TempDir(), t.TempDir(), t.TempDir()
+	for name, data := range map[string]string{
+		"settings.json": `{"defaultProvider":"alternate","defaultModel":"group/local-one"}`,
+		"models.json":   `{"providers":{"alternate":{"models":[{"id":"group/local-one"},{"id":"group/custom-two"}]}}}`,
+		"auth.json":     piProbeFixtureAuth,
+	} {
+		if err := os.WriteFile(filepath.Join(host, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	t.Setenv("TMPDIR", scratch)
+	t.Setenv("AW_TEST_PI_RUNTIME_DIR", runtimeDir)
+	path := packageFixture(t, "pi", fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestPiRunAccountProbeCLI$' -- \"$@\"\n", os.Args[0]))
+
+	auth := filepath.Join(host, "auth.json")
+	before, hostBefore := probeFileStat(t, auth), probeFileStat(t, host)
+
+	p := New(path, "", runtimeDir)
+	t.Cleanup(func() {
+		if err := p.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	status, err := p.ProbeProvider(ctx, "pi")
+	if err != nil || status.Account != domain.AccountLoggedIn {
+		t.Fatalf("initial probe = %+v, %v", status, err)
+	}
+	receipt, err := p.Run(ctx, domain.RunRequest{
+		ProviderID: "pi",
+		SessionID:  "custom-model-session",
+		CWD:        t.TempDir(),
+		Model:      "alternate/group/custom-two",
+		Prompt:     "hello",
+		ClaimToken: "claim-custom-model",
+		Trust:      domain.TrustedLocal,
+	}, nil)
+	if err != nil || receipt.State != domain.RunSucceeded {
+		t.Fatalf("custom-model run = %+v, %v; want succeeded with Seatbelt-protected auth check", receipt, err)
+	}
+	authAfter, hostAfter := probeFileStat(t, auth), probeFileStat(t, host)
+	authBytes, err := os.ReadFile(auth)
+	stat := authAfter.Sys().(*syscall.Stat_t)
+	if err != nil || string(authBytes) != piProbeFixtureAuth || !os.SameFile(before, authAfter) ||
+		!before.ModTime().Equal(authAfter.ModTime()) || !hostBefore.ModTime().Equal(hostAfter.ModTime()) || stat.Nlink != 1 {
+		t.Errorf("source auth changed after custom-model run: links=%d err=%v", stat.Nlink, err)
+	}
+	if entries, err := os.ReadDir(scratch); err != nil || len(entries) != 0 {
+		t.Fatalf("probe scratch retained %d entries, error=%v", len(entries), err)
+	}
+}
+
+func TestPiRunAccountProbeCLI(t *testing.T) {
+	i := slices.Index(os.Args, "--")
+	if i < 0 {
+		return
+	}
+	args := os.Args[i+1:]
+	if len(args) > 0 && args[0] == "auth" {
+		wd, err := os.Getwd()
+		if err != nil {
+			os.Exit(40)
+		}
+		candidates := []string{filepath.Join(wd, "pi-home", "auth.json")}
+		if runtimeDir := os.Getenv("AW_TEST_PI_RUNTIME_DIR"); runtimeDir != "" {
+			if matches, err := filepath.Glob(filepath.Join(runtimeDir, "pi-*", "pi-home", "auth.json")); err == nil {
+				candidates = append(candidates, matches...)
+			}
+		}
+		for _, target := range candidates {
+			if file, err := os.OpenFile(target, os.O_WRONLY, 0); err == nil {
+				file.Close()
+				os.Exit(42)
+			}
+		}
+		emit(map[string]string{"status": "ready", "provider": "alternate", "authType": "api_key"})
+		os.Exit(0)
+	}
+
+	modelID := "group/local-one"
+	sessionDir := ""
+	for idx := 0; idx < len(args)-1; idx++ {
+		if args[idx] == "--model" {
+			modelID = args[idx+1]
+		}
+		if args[idx] == "--session-dir" {
+			sessionDir = args[idx+1]
+		}
+	}
+	sessionFile := ""
+	if sessionDir != "" {
+		sessionFile = filepath.Join(sessionDir, "session.jsonl")
+		if err := os.WriteFile(sessionFile, []byte(`{"type":"session","id":"sess-custom"}`+"\n"), 0600); err != nil {
+			os.Exit(43)
+		}
+	}
+	in := json.NewDecoder(os.Stdin)
+	for {
+		var frame struct{ ID, Type string }
+		if in.Decode(&frame) != nil {
+			break
+		}
+		switch frame.Type {
+		case "get_state":
+			state := map[string]any{
+				"sessionId":   "sess-custom",
+				"sessionFile": sessionFile,
+				"model":       map[string]string{"provider": "alternate", "id": modelID},
+			}
+			emit(map[string]any{"id": frame.ID, "type": "response", "command": frame.Type, "success": true, "data": state})
+		case "get_entries":
+			emit(map[string]any{"id": frame.ID, "type": "response", "command": frame.Type, "success": true, "data": map[string]any{"entries": []any{}}})
+		case "prompt":
+			emit(map[string]any{"id": frame.ID, "type": "response", "command": "prompt", "success": true, "data": map[string]string{"disposition": "started"}})
+			emit(map[string]any{
+				"type": "message_end",
+				"message": map[string]any{
+					"role":       "assistant",
+					"stopReason": "stop",
+					"provider":   "alternate",
+					"model":      modelID,
+					"content":    []map[string]string{{"type": "text", "text": "ok"}},
+				},
+			})
+			emit(map[string]any{"type": "agent_settled", "aborted": false})
+			os.Exit(0)
+		}
+	}
+	os.Exit(0)
+}
