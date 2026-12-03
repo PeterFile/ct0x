@@ -776,7 +776,7 @@ export interface WorkspaceRead {
   created_at: Timestamp;
 }
 
-export interface ArtifactRead extends ArtifactRef {
+interface ArtifactRead extends ArtifactRef {
   id: ID;
   created_at: Timestamp;
 }
