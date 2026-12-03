@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { Member, Policy } from "../../api/types";
 import OperationsPanel from ".";
@@ -30,7 +30,8 @@ const provenance = { ...scope, task_id: task.id, task_revision: 1, assignment_id
 const ownerAttempt = { ...provenance, id: task.active_attempt_id, state: "starting" };
 const ownerTurn = { ...scope, id: "owner-turn", member_id: "owner", thread_id: "execution" };
 const executionPolicyPath = policyPath + "?thread_id=" + ownerTurn.thread_id;
-type CoordinatorPolicy = Pick<Policy, "coordinator_member_id">;
+type CollaborationPolicy = Pick<Policy, "coordinator_member_id" | "enabled" | "allow_preparation" | "discussion_budget">;
+const preparationPolicy: CollaborationPolicy = { enabled: true, allow_preparation: true, discussion_budget: 1 };
 const delegation = {
   ...provenance, id: "delegation", delegate_member_id: "worker", owner_member_id: "owner", author_id: "user",
   author_turn_id: "owner-turn", author_attempt_id: "owner-attempt", notice_message_id: "delegation-message",
@@ -53,7 +54,7 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
     if (endpoint === "/api/v1/providers") return providers;
     if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
-    if (endpoint === executionPolicyPath) return { coordinator_member_id: members[2].id };
+    if (endpoint === executionPolicyPath) return { ...preparationPolicy, coordinator_member_id: members[2].id };
     if (endpoint === path + "/delegations") return { items: [delegation] };
     if (endpoint === path + "/reports") return { items: [report, handback] };
     return { items: [] };
@@ -84,10 +85,10 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   });
 });
 
-it("当前执行排队时等待负责人轮次，确认协调员后才开放回交", async () => {
+it("当前执行排队时等待负责人轮次，确认策略后才开放委派和回交", async () => {
   let attempt: typeof ownerAttempt & { turn_id?: string } = ownerAttempt;
-  let resolvePolicy!: (policy: CoordinatorPolicy) => void;
-  const policy = new Promise<CoordinatorPolicy>(resolve => { resolvePolicy = resolve; });
+  let resolvePolicy!: (policy: CollaborationPolicy) => void;
+  const policy = new Promise<CollaborationPolicy>(resolve => { resolvePolicy = resolve; });
   const request = vi.fn(async (endpoint: string) => {
     if (endpoint === tasks) return { items: [task] };
     if (endpoint === path) return task;
@@ -114,9 +115,11 @@ it("当前执行排队时等待负责人轮次，确认协调员后才开放回�
 
   attempt = { ...ownerAttempt, state: "running", turn_id: ownerTurn.id };
   rerender(panel(1));
-  expect(await delegation.findByRole("button", { name: "委派工作" })).toBeEnabled();
+  await waitFor(() => expect(request).toHaveBeenCalledWith(executionPolicyPath, expect.anything()));
+  expect(delegation.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
   expect(handback.queryByRole("button", { name: "回交协调员" })).not.toBeInTheDocument();
-  await act(async () => resolvePolicy({ coordinator_member_id: members[2].id }));
+  await act(async () => resolvePolicy({ ...preparationPolicy, coordinator_member_id: members[2].id }));
+  expect(await delegation.findByRole("button", { name: "委派工作" })).toBeEnabled();
   expect(await handback.findByRole("button", { name: "回交协调员" })).toBeEnabled();
   expect(screen.queryByText("等待负责人开始执行。")).not.toBeInTheDocument();
 });
@@ -130,8 +133,8 @@ it.each<{ label: string; coordinator?: Member; coordinatorID?: string }>([
   { label: "协调员仅属于任务", coordinator: { ...members[2], task_id: task.id } },
 ])("$label 时隐藏回交表单并允许委派", async ({ coordinator, coordinatorID = coordinator?.id }) => {
   const linkedTask = { ...task, thread_id: "origin" };
-  let resolvePolicy!: (policy: CoordinatorPolicy) => void;
-  const policy = new Promise<CoordinatorPolicy>(resolve => { resolvePolicy = resolve; });
+  let resolvePolicy!: (policy: CollaborationPolicy) => void;
+  const policy = new Promise<CollaborationPolicy>(resolve => { resolvePolicy = resolve; });
   const request = vi.fn(async (endpoint: string) => {
     if (endpoint === tasks) return { items: [linkedTask] };
     if (endpoint === path) return linkedTask;
@@ -147,11 +150,40 @@ it.each<{ label: string; coordinator?: Member; coordinatorID?: string }>([
     members={channelMembers} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   fireEvent.click(within(await screen.findByRole("region", { name: "任务详情" })).getByText("任务内协作"));
+  await waitFor(() => expect(request).toHaveBeenCalledWith(executionPolicyPath, expect.anything()));
+  await act(async () => resolvePolicy({ ...preparationPolicy, coordinator_member_id: coordinatorID }));
   expect(await screen.findByRole("button", { name: "委派工作" })).toBeEnabled();
-  await act(async () => resolvePolicy({ coordinator_member_id: coordinatorID }));
   const handback = within(screen.getByRole("region", { name: "报告与回交" }));
   expect(handback.queryByRole("button", { name: "回交协调员" })).not.toBeInTheDocument();
   expect(handback.queryByLabelText("回交说明")).not.toBeInTheDocument();
+});
+
+it.each([
+  { label: "未启用", settings: { enabled: false } },
+  { label: "禁止准备工作", settings: { allow_preparation: false } },
+  { label: "讨论预算为零", settings: { discussion_budget: 0 } },
+])("关联任务的执行策略$label时隐藏委派并允许回交", async ({ settings }) => {
+  const linkedTask = { ...task, thread_id: "origin" };
+  const coordinator = { ...members[2], thread_id: ownerTurn.thread_id };
+  const request = vi.fn(async (endpoint: string) => {
+    if (endpoint === tasks) return { items: [linkedTask] };
+    if (endpoint === path) return linkedTask;
+    if (endpoint === "/api/v1/providers") return providers;
+    if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
+    if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
+    if (endpoint === policyPath || endpoint === policyPath + "?thread_id=origin") return preparationPolicy;
+    if (endpoint === executionPolicyPath) return { ...preparationPolicy, ...settings, coordinator_member_id: coordinator.id };
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={{ ...scope, thread_id: "origin" }} revision={0}
+    members={[members[0], members[1], coordinator]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
+  const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(taskDetails.getByText("任务内协作"));
+  expect(await taskDetails.findByRole("button", { name: "回交协调员" })).toBeEnabled();
+  const delegation = within(taskDetails.getByRole("region", { name: "任务委派" }));
+  expect(delegation.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
+  expect(delegation.queryByLabelText("委派问题")).not.toBeInTheDocument();
 });
 
 it("按负责人当前执行话题提供委派和回交", async () => {
@@ -177,7 +209,8 @@ it("按负责人当前执行话题提供委派和回交", async () => {
     ] };
     if (endpoint === "/api/v1/me/agent-runs/earlier-turn") return { thread_id: "origin" };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
-    if (endpoint === executionPolicyPath) return { thread_id: "execution", coordinator_member_id: executionMember.id };
+    if (endpoint === policyPath || endpoint === policyPath + "?thread_id=origin") return { ...preparationPolicy, allow_preparation: false };
+    if (endpoint === executionPolicyPath) return { ...preparationPolicy, thread_id: "execution", coordinator_member_id: executionMember.id };
     return { items: [] };
   });
   render(<OperationsPanel section="tasks" scope={{ ...scope, thread_id: "origin" }} revision={0} members={[...members, originMember, executionMember, ...unavailable]}
@@ -224,6 +257,7 @@ it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工
     }] };
     if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
+    if (endpoint === executionPolicyPath) return { ...preparationPolicy, allow_preparation: false };
     if (endpoint === path + "/verification-candidates?submission_id=submission&limit=100") return { items: [executionMember] };
     if (endpoint === "/api/v1/providers") return [
       { id: "native", transport: "rpc", verifier_tools: true, capabilities: { mcp: false } },
