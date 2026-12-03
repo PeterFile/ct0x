@@ -280,8 +280,18 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   if (run.reply) entries.push({ id: "reply", title: "已发送答复", at: run.reply.created_at, content: run.reply.content });
   if (run.receipt) entries.push({ id: "receipt", title: "执行回执", at: run.receipt.finished_at,
     state: runStates[run.receipt.state], content: run.receipt.text ? <pre>{run.receipt.text}</pre> : undefined });
-  if (run.state === "failed_reconciled" || run.state === "aborted_after_crash") {
-    entries.push({ id: "reconciled", title: "执行对账", at: run.updated_at, state: runStates[run.state], content: run.reason });
+  if (run.reconciliation) {
+    const modeLabel = run.reconciliation.mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对写入证据" : "一级对账 · 核验进程";
+    entries.push({
+      id: "reconciled", title: "执行对账", at: run.reconciliation.created_at, state: runStates[run.state], content: run.reason,
+      evidence: <Facts rows={[
+        ["审计 ID", run.reconciliation.audit_id], ["对账方式", modeLabel],
+        ["PID", run.reconciliation.process.pid], ["PGID", run.reconciliation.process.pgid],
+        ["Boot ID", run.reconciliation.process.boot_id],
+      ]} />,
+    });
+  } else if (run.state === "aborted_after_crash") {
+    entries.push({ id: "recovery", title: "重启恢复（未启动）", at: run.updated_at, state: runStates[run.state], content: run.reason });
   }
   entries.sort((a, b) => timelineTime(a.at).localeCompare(timelineTime(b.at)));
   return <>

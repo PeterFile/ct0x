@@ -787,6 +787,13 @@ export interface RunActivity {
   activity_next_cursor?: string;
 }
 
+interface RunReconciliation {
+  audit_id: ID;
+  mode: ReconcileMode;
+  process: ProcessIdentity;
+  created_at: Timestamp;
+}
+
 export interface AgentRun extends Turn, RunActivity {
   member_name?: string;
   attempt?: Attempt;
@@ -798,6 +805,7 @@ export interface AgentRun extends Turn, RunActivity {
   operations: WorkspaceOperation[];
   trust: ProviderTrust;
   reads?: WorkspaceRead[];
+  reconciliation?: RunReconciliation;
 }
 
 export interface SkillInput {

@@ -136,7 +136,29 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 		return run, err
 	}
 	run.RunActivity, err = r.runActivity(t, domain.PageQuery{Limit: maxLimit})
-	return run, err
+	if err != nil {
+		return run, err
+	}
+	if t.State == domain.RunFailedReconciled || t.State == domain.RunAbortedAfterCrash {
+		rec, recErr := readOne(r, func(row scanner) (out domain.RunReconciliation, err error) {
+			var payload struct {
+				Process domain.ProcessIdentity `json:"process"`
+				Mode    domain.ReconcileMode   `json:"mode"`
+			}
+			err = row.Scan(&out.AuditID, jsonInto(&payload), when(&out.CreatedAt))
+			out.Process, out.Mode = payload.Process, payload.Mode
+			return
+		}, `SELECT id,payload_json,created_at FROM audit_events INDEXED BY idx_audit_events_entity
+			WHERE entity_type='turn' AND entity_id=? AND event_type='execution_reconciled'
+			AND project_id=? AND channel_id=? ORDER BY seq DESC LIMIT 1`,
+			t.ID, t.ProjectID, t.ChannelID)
+		if recErr == nil {
+			run.Reconciliation = &rec
+		} else if !errors.Is(recErr, domain.NotFound) {
+			return run, recErr
+		}
+	}
+	return run, nil
 }
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`

@@ -407,6 +407,13 @@ type RunActivity struct {
 	NextCursor    string         `json:"activity_next_cursor,omitempty"`
 }
 
+type RunReconciliation struct {
+	AuditID   ID              `json:"audit_id"`
+	Mode      ReconcileMode   `json:"mode"`
+	Process   ProcessIdentity `json:"process"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
 type AgentRun struct {
 	Turn
 	RunActivity
@@ -420,4 +427,5 @@ type AgentRun struct {
 	Operations          []WorkspaceOperation `json:"operations"`
 	Trust               TrustLevel           `json:"trust"`
 	Reads               []WorkspaceRead      `json:"reads,omitempty"`
+	Reconciliation      *RunReconciliation   `json:"reconciliation,omitempty"`
 }
