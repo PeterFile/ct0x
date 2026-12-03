@@ -89,19 +89,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
-			facts, err := tx.ThreadState(scope, task.ID)
+			facts, err := taskPromptFacts(tx, scope, task)
 			if err != nil {
 				return err
-			}
-			origin := task.Mandate.OriginMessageID
-			if origin != "" && task.Mandate.ThreadID == scope.ThreadID && !slices.ContainsFunc(facts, func(f domain.ThreadFact) bool { return f.Kind == domain.ThreadGoal }) {
-				message, err := tx.Message(scope, origin)
-				if err != nil {
-					return err
-				}
-				facts = append(facts, domain.ThreadFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: 1,
-					Kind: domain.ThreadGoal, Content: task.Title + "\n" + task.Description + "\n验收条件：" + task.Acceptance, SourceMessageID: origin,
-					SourceSequence: message.Sequence, ConfirmedAt: task.Mandate.CreatedAt})
 			}
 			input.ThreadState = append(input.ThreadState, facts...)
 		}
@@ -286,6 +276,39 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		return err
 	})
 	return plan, err
+}
+
+func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetails) ([]domain.ThreadFact, error) {
+	facts, err := r.ThreadState(scope, task.ID)
+	if err != nil || scope.ThreadID != task.ThreadID {
+		return facts, err
+	}
+	goal := slices.IndexFunc(facts, func(f domain.ThreadFact) bool { return f.Kind == domain.ThreadGoal })
+	origin := task.Mandate.OriginMessageID
+	if goal < 0 && (origin == "" || task.Mandate.ThreadID != scope.ThreadID) {
+		return facts, nil
+	}
+	text, err := loadTaskPromptText(r, scope, task)
+	if err != nil {
+		return nil, err
+	}
+	if goal >= 0 {
+		if text.Title == "" {
+			return slices.Delete(facts, goal, goal+1), nil
+		}
+		facts[goal].Content = text.Title
+		return facts, nil
+	}
+	if text.Title == "" {
+		return facts, nil
+	}
+	message, err := r.Message(scope, origin)
+	if err != nil {
+		return nil, err
+	}
+	return append(facts, domain.ThreadFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: 1,
+		Kind: domain.ThreadGoal, Content: text.Title + "\n" + text.Description + "\n验收条件：" + text.Acceptance, SourceMessageID: origin,
+		SourceSequence: message.Sequence, ConfirmedAt: task.Mandate.CreatedAt}), nil
 }
 
 func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGrant) ([]string, *contextpack.WorktreeTarget, error) {
