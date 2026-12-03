@@ -40,26 +40,57 @@ type verificationEvidence struct {
 	PolicyID  domain.ID `json:"policy_id,omitempty"`
 }
 
-const verificationSelect = `SELECT v.id,v.submission_id,v.kind,v.outcome,v.evidence_json,v.task_id,v.verifier_id,v.created_at,
-	s.task_revision,` + submissionArtifacts + ` FROM verifications v
-	JOIN submissions s ON s.id=v.submission_id AND s.task_id=v.task_id AND s.project_id=v.project_id AND s.channel_id=v.channel_id
-	WHERE v.project_id=? AND v.channel_id=?`
+const verificationColumns = `SELECT v.id,v.submission_id,v.kind,v.outcome,v.evidence_json,v.task_id,v.verifier_id,v.created_at,
+	s.task_revision,` + submissionArtifacts
+
+const verificationTables = ` FROM verifications v
+	JOIN submissions s ON s.id=v.submission_id AND s.task_id=v.task_id AND s.project_id=v.project_id AND s.channel_id=v.channel_id`
+
+const verificationScope = ` WHERE v.project_id=? AND v.channel_id=?`
+
+const verificationHistory = `WITH verdicts AS MATERIALIZED (
+	SELECT id,submission_id,verifier_id,evidence_json->>'request_id' AS request_id
+	FROM verifications WHERE project_id=? AND channel_id=? AND task_id=? AND outcome<>'pending' AND id<>evidence_json->>'request_id'
+	)` + verificationColumns + `,COALESCE(run.state,''),COALESCE(run.id,''),COALESCE(attempt.id,''),COALESCE(verdict.id,'')` + verificationTables + `
+	LEFT JOIN attempts attempt ON attempt.id=(
+		SELECT a.id FROM attempts a
+		JOIN turns t ON t.id=a.turn_id AND t.member_id=a.actor_id
+		JOIN wakeups w ON w.id=t.wakeup_id AND w.attempt_id=a.id
+		WHERE v.outcome='pending' AND v.id=v.evidence_json->>'request_id'
+		AND a.task_id=v.task_id AND a.task_revision=s.task_revision AND a.project_id=v.project_id AND a.channel_id=v.channel_id
+		AND a.actor_id=v.verifier_id AND w.task_id=v.task_id AND w.reason='` + domain.VerifierWakeupPrefix + `' || v.id LIMIT 1
+	)
+	LEFT JOIN turns run ON run.id=attempt.turn_id
+	LEFT JOIN verdicts verdict ON v.outcome='pending' AND v.id=v.evidence_json->>'request_id'
+		AND verdict.request_id=v.id AND verdict.submission_id=v.submission_id AND verdict.verifier_id=v.verifier_id` + verificationScope
 
 func scanVerification(row scanner) (v domain.Verification, err error) {
-	var evidence verificationEvidence
-	err = row.Scan(&v.ID, &v.SubmissionID, &v.Kind, &v.Outcome, jsonInto(&evidence), &v.TaskID, &v.VerifierID, when(&v.CreatedAt),
-		&v.TaskRevision, jsonInto(&v.Artifacts))
-	v.Evidence, v.RequestID, v.TurnID, v.AttemptID, v.PolicyID = evidence.Evidence, evidence.RequestID, evidence.TurnID, evidence.AttemptID, evidence.PolicyID
+	err = scanVerificationColumns(row, &v)
 	return
 }
 
+func scanVerificationColumns(row scanner, v *domain.Verification, extra ...any) error {
+	var evidence verificationEvidence
+	err := row.Scan(append([]any{&v.ID, &v.SubmissionID, &v.Kind, &v.Outcome, jsonInto(&evidence), &v.TaskID, &v.VerifierID, when(&v.CreatedAt),
+		&v.TaskRevision, jsonInto(&v.Artifacts)}, extra...)...)
+	v.Evidence, v.RequestID, v.TurnID, v.AttemptID, v.PolicyID = evidence.Evidence, evidence.RequestID, evidence.TurnID, evidence.AttemptID, evidence.PolicyID
+	return err
+}
+
 func (r repository) Verifications(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.Verification], error) {
-	query, args := taskThreadFilter(verificationSelect+` AND v.task_id=?`, s, "v.task_id", s.ProjectID, s.ChannelID, task)
-	return readPage(r, scanVerification, q, func(v domain.Verification) []string { return timeKey(v.CreatedAt, v.ID) }, query, "v.created_at, v.id", args...)
+	query, args := taskThreadFilter(verificationHistory+` AND v.task_id=?`, s, "v.task_id", s.ProjectID, s.ChannelID, task, s.ProjectID, s.ChannelID, task)
+	return readPage(r, func(row scanner) (v domain.Verification, err error) {
+		var turnID, attemptID domain.ID
+		err = scanVerificationColumns(row, &v, &v.ExecutionState, &turnID, &attemptID, &v.VerdictID)
+		if v.ExecutionState != "" {
+			v.TurnID, v.AttemptID = turnID, attemptID
+		}
+		return
+	}, q, func(v domain.Verification) []string { return timeKey(v.CreatedAt, v.ID) }, query, "v.created_at, v.id", args...)
 }
 
 func (r repository) Verification(s domain.Scope, id domain.ID) (domain.Verification, error) {
-	query, args := taskThreadFilter(verificationSelect+` AND v.id=?`, s, "v.task_id", s.ProjectID, s.ChannelID, id)
+	query, args := taskThreadFilter(verificationColumns+verificationTables+verificationScope+` AND v.id=?`, s, "v.task_id", s.ProjectID, s.ChannelID, id)
 	return readOne(r, scanVerification, query, args...)
 }
 

@@ -10,7 +10,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const verifierPrefix = "verification:"
+const verifierPrefix = domain.VerifierWakeupPrefix
 const verifierKind = "成员独立验证"
 
 func (s *Service) verifierMCPURL() string {

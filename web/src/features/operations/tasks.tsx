@@ -8,7 +8,7 @@ import {
   projectPath, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
-import { TaskCollaboration } from "./task-collaboration";
+import { TaskCollaboration, verificationRequestStatus } from "./task-collaboration";
 
 export const runStates = {
   starting: "正在启动",
@@ -306,10 +306,13 @@ function Results({ context, write, path, task }: TaskProps) {
     </Form>}
     <h4>独立验证</h4>
     <Data {...checks}>
-      {checks.data?.items.length ? checks.data.items.map(check => <article key={check.id}><Facts rows={[
-        ["验证类型", check.kind], ["结论", outcomes.find(([key]) => key === check.outcome)?.[1]], ["证据", check.evidence],
-        ["验证人", check.verifier_id], ["对应提交", check.submission_id],
-      ]} /></article>) : <p>尚无验证记录。</p>}
+      {checks.data?.items.length ? checks.data.items.map(check => {
+        const status = verificationRequestStatus(check);
+        return <article key={check.id}><Facts rows={[
+          ["验证类型", check.kind], ["请求状态", status], ["结论", status ? undefined : outcomes.find(([key]) => key === check.outcome)?.[1]],
+          ["证据", check.evidence], ["验证人", check.verifier_id], ["对应提交", check.submission_id],
+        ]} /></article>;
+      }) : <p>尚无验证记录。</p>}
       {checks.controls}
     </Data>
     {requiresMemberVerification && !terminal && <p>在「任务内协作」中为当前提交安排成员独立验证。</p>}

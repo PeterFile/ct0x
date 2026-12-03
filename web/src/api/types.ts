@@ -419,6 +419,8 @@ export interface Verification extends VerificationInput {
   request_id?: ID;
   turn_id?: ID;
   attempt_id?: ID;
+  execution_state?: RunState;
+  verdict_id?: ID;
   artifacts?: ArtifactRef[];
   created_at: Timestamp;
 }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, Policy, ProviderStatus, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, Policy, ProviderStatus, RunState, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
   artifactRef, ArtifactFields, channelPath, Data, Facts, Field, Form, id, memberOptions, query, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
@@ -9,6 +9,25 @@ import {
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
 const verificationStates = { pending: "已安排", passed: "验证通过", failed: "验证失败", inconclusive: "结论不明" } as const;
+const verificationExecutionStates: Record<RunState, string> = {
+  starting: "验证正在启动",
+  running: "验证执行中",
+  cancel_requested: "已请求取消验证",
+  unknown: "验证执行结果未知",
+  not_started: "验证执行未启动",
+  succeeded: "验证轮次已结束",
+  failed: "验证执行失败",
+  aborted: "验证执行已终止",
+  truncated: "验证执行输出截断",
+  failed_reconciled: "验证执行经对账确认失败",
+  aborted_after_crash: "验证执行经对账确认终止",
+};
+
+export function verificationRequestStatus(check: Verification) {
+  if (check.id !== check.request_id || check.outcome !== "pending") return;
+  if (check.verdict_id) return "已收到验证结论";
+  return check.execution_state ? `${verificationExecutionStates[check.execution_state]}，尚无验证结论` : "已安排";
+}
 
 function versionNames(artifacts?: ArtifactRef[]) {
   return artifacts?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，");
@@ -126,11 +145,12 @@ export function TaskCollaboration({ context, write, path, task }: {
         <h4>成员独立验证</h4>
         <Data {...verifications}>
           {checks.length ? checks.map(item => <article key={item.id}>
-            <p>{verificationStates[item.outcome]}</p>
+            <p>{verificationRequestStatus(item) ?? verificationStates[item.outcome]}</p>
             {item.evidence && <p>{item.evidence}</p>}
             <Facts rows={[
               ["验证成员", memberName(item.verifier_id)], ["对应提交", item.submission_id], ["任务版本", item.task_revision],
               ["验证请求", item.request_id], ["验证轮次", item.turn_id], ["验证执行", item.attempt_id],
+              ["执行状态", item.verdict_id && item.execution_state ? verificationExecutionStates[item.execution_state] : undefined],
               ["成果版本", versionNames(item.artifacts)],
             ]} />
           </article>) : <p>没有成员独立验证记录。</p>}
