@@ -123,6 +123,13 @@ func (f *finder) findTools(name string) []string {
 			seen[key] = true
 		}
 	}
+	if name == "pi" {
+		for _, path := range f.piStandalonePaths() {
+			if !seen[path] {
+				paths = append(paths, path)
+			}
+		}
+	}
 	return paths
 }
 

@@ -74,6 +74,33 @@ func (f *finder) homebrewBins(tool string) []string {
 	return bins
 }
 
+func (f *finder) piStandalonePaths() []string {
+	home := f.envPath("HOME", "")
+	if home == "" {
+		return nil
+	}
+	home, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return nil
+	}
+	root := filepath.Join(home, piStandaloneDir)
+	if real, err := filepath.EvalSymlinks(root); err != nil || real != root {
+		return nil
+	}
+	entries, _ := os.ReadDir(root)
+	var paths []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(root, entry.Name(), "pi")
+		if version, _ := piStandaloneVersion(path); version != "" && executable(path) != nil {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
 func absoluteDirs(paths []string) []string {
 	var result []string
 	seen := make(map[string]bool, len(paths))

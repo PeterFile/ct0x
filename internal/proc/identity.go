@@ -135,10 +135,12 @@ func inspectTool(name, path string, explicit bool) (toolIdentity, bool) {
 	return id, !foreignLauncher(name, source) && (name != "copilot" || !editorLauncher(real))
 }
 
+const piStandaloneDir = ".local/share/pi"
+
 func piStandaloneVersion(path string) (string, string) {
 	dir := filepath.Dir(path)
 	version := filepath.Base(dir)
-	if filepath.Base(path) != "pi" || !strings.HasSuffix(filepath.Dir(dir), "/.local/share/pi") || normalizedVersion(version) != version {
+	if filepath.Base(path) != "pi" || !strings.HasSuffix(filepath.Dir(dir), "/"+piStandaloneDir) || normalizedVersion(version) != version {
 		return "", ""
 	}
 	manifest := filepath.Join(dir, "package.json")
