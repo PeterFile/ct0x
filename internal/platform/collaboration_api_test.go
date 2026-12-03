@@ -67,7 +67,6 @@ func collaborationSetupWithDescription(t *testing.T, workspaceWrite bool, descri
 	if err != nil {
 		t.Fatal(err)
 	}
-	decisions := make(chan domain.Decision, 1)
 	var runCount atomic.Int64
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
@@ -91,15 +90,6 @@ func collaborationSetupWithDescription(t *testing.T, workspaceWrite bool, descri
 				return receipt, err
 			}
 			run.identity = id
-			if id.TaskID == "" && id.MemberID == f.owner.ID {
-				ask := domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "ask"}, TaskID: f.task.ID, Question: "授权这项工作"}
-				result, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolProposeTaskDecision, Input: ask, PayloadSHA256: key("ask").PayloadSHA256})
-				if err != nil {
-					return receipt, err
-				}
-				decisions <- result.(domain.Decision)
-				return receipt, nil
-			}
 		}
 		f.running <- run
 		select {
@@ -113,15 +103,23 @@ func collaborationSetupWithDescription(t *testing.T, workspaceWrite bool, descri
 	}
 	f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{f.owner.ID},
 		Content: "讨论此草稿，先提请授权"}, key("discuss collaboration draft"))
-	select {
-	case d := <-decisions:
-		approve := 0
-		_, err = f.s.AnswerDecision(f.ctx, d.ID, domain.AnswerInput{Version: d.Version, OptionIndex: &approve}, key("authorize collaboration task"))
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(4 * time.Second):
-		t.Fatal("未收到任务授权请求")
+	discussion := f.next(t)
+	defer close(discussion.release)
+	if discussion.identity.MemberID != f.owner.ID || discussion.identity.TaskID != "" {
+		t.Fatalf("expected the owner's discussion run, got member %q task %q", discussion.identity.MemberID, discussion.identity.TaskID)
+	}
+	ask := domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "ask"}, TaskID: f.task.ID, Question: "授权这项工作"}
+	result, err := f.s.CallMemberTool(f.ctx, discussion.identity, domain.MemberCall{Name: domain.ToolProposeTaskDecision, Input: ask, PayloadSHA256: key("ask").PayloadSHA256})
+	if err != nil {
+		t.Fatalf("propose task authorization: %v", err)
+	}
+	decision, ok := result.(domain.Decision)
+	if !ok || decision.Kind != domain.AuthorizationDecision || decision.TaskID != f.task.ID || decision.Status != domain.DecisionOpen {
+		t.Fatalf("expected a pending authorization for task %q, got %+v", f.task.ID, result)
+	}
+	approve := 0
+	if _, err := f.s.AnswerDecision(f.ctx, decision.ID, domain.AnswerInput{Version: decision.Version, OptionIndex: &approve}, key("authorize collaboration task")); err != nil {
+		t.Fatal(err)
 	}
 	return f
 }
