@@ -50,6 +50,9 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 	if mode == "timeout" {
 		d.Timeout = 1500 * time.Millisecond
 	}
+	if strings.HasPrefix(mode, "tool-progress") {
+		d.Version = "1.0.0"
+	}
 	base := struct{ domain.Provider }{New("", "", t.TempDir())}
 	p, err := NewRegistry(base, d)
 	if err != nil {
@@ -141,6 +144,11 @@ func acpFixture(mode string) int {
 	reply := func(id json.RawMessage, result any) {
 		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "id": id, "result": result}) == nil)
 	}
+	notify := func(sessionField, session string, update map[string]any) {
+		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "method": "session/update", "params": map[string]any{
+			sessionField: session, "update": update,
+		}}) == nil)
+	}
 	update := func(session, kind, text string) {
 		sessionField, kindField, textField := "sessionId", "sessionUpdate", "text"
 		if session == fixtureSession && kind == "agent_message_chunk" {
@@ -153,9 +161,23 @@ func acpFixture(mode string) int {
 				textField = "TEXT"
 			}
 		}
-		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "method": "session/update", "params": map[string]any{
-			sessionField: session, "update": map[string]any{kindField: kind, "content": map[string]string{"type": "text", textField: text}},
-		}}) == nil)
+		notify(sessionField, session, map[string]any{kindField: kind, "content": map[string]string{"type": "text", textField: text}})
+	}
+	toolCall := func(status string, content []any) {
+		payload := map[string]any{
+			"sessionUpdate": "tool_call", "toolCallId": "fixture-progress", "title": "Read fixture data",
+			"kind": "read", "status": status,
+		}
+		if content != nil {
+			payload["content"] = content
+		}
+		notify("sessionId", fixtureSession, payload)
+	}
+	toolCallUpdate := func(status string) {
+		notify("sessionId", fixtureSession, map[string]any{
+			"sessionUpdate": "tool_call_update", "toolCallId": "fixture-progress", "status": status,
+			"content": json.RawMessage(`[{"type":"content","content":{"type":"text","text":"fixture tool output"}}]`),
+		})
 	}
 	permission := func(wantOutcome, wantOption string) {
 		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "id": "permission-1", "method": "session/request_permission", "params": map[string]any{
@@ -249,7 +271,27 @@ func acpFixture(mode string) int {
 	fixtureMark("input-received")
 	update("foreign-session", "agent_message_chunk", "foreign text")
 	update(fixtureSession, "agent_thought_chunk", "private thought")
-	if mode != "case-stop-reason-without-text" {
+	switch mode {
+	case "tool-progress", "tool-progress-only", "tool-progress-invalid-terminal":
+		toolCall("pending", []any{})
+		toolCallUpdate("completed")
+	case "cancelled":
+		toolCall("pending", nil)
+	case "trailing-update":
+		toolCall("completed", nil)
+	}
+	if mode == "tool-progress" {
+		notify("sessionId", "foreign-session", map[string]any{"sessionUpdate": "agent_message_chunk", "content": []any{}})
+	}
+	switch mode {
+	case "case-stop-reason-without-text", "tool-progress-only", "tool-progress-invalid-terminal":
+	case "malformed-message-content":
+		notify("sessionId", fixtureSession, map[string]any{"sessionUpdate": "agent_message_chunk", "content": []any{}})
+	case "malformed-message-text":
+		notify("sessionId", fixtureSession, map[string]any{
+			"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": nil},
+		})
+	default:
 		update(fixtureSession, "agent_message_chunk", "hello ")
 		update(fixtureSession, "agent_message_chunk", "world")
 	}
@@ -296,6 +338,9 @@ func acpFixture(mode string) int {
 		if mode == "cancel-lost" {
 			return 0
 		}
+		if mode == "cancelled" {
+			toolCallUpdate("failed")
+		}
 		update(fixtureSession, "agent_message_chunk", " after cancel")
 		stop = "cancelled"
 	}
@@ -303,7 +348,7 @@ func acpFixture(mode string) int {
 	switch mode {
 	case "case-envelope", "cancel-case-envelope":
 		rpcField = "JSONRPC"
-	case "case-stop-reason", "case-stop-reason-without-text", "cancel-case-stop-reason":
+	case "case-stop-reason", "case-stop-reason-without-text", "cancel-case-stop-reason", "tool-progress-invalid-terminal":
 		stopField = "STOPREASON"
 	}
 	result := map[string]any{stopField: stop}
@@ -321,6 +366,7 @@ func acpFixture(mode string) int {
 		}
 		switch mode {
 		case "trailing-update":
+			toolCallUpdate("completed")
 			update(fixtureSession, "agent_message_chunk", " after stop")
 		case "trailing-conflict":
 			reply(id, map[string]string{"stopReason": "refusal"})

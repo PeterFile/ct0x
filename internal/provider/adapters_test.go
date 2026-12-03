@@ -57,6 +57,11 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		wantErr         bool
 	}{
 		{"acp", "end", domain.RunSucceeded, "hello world", true, false},
+		{"acp", "tool-progress", domain.RunSucceeded, "hello world", true, false},
+		{"acp", "tool-progress-only", domain.RunSucceeded, "", true, false},
+		{"acp", "tool-progress-invalid-terminal", domain.RunUnknown, "", false, true},
+		{"acp", "malformed-message-content", domain.RunUnknown, "", false, true},
+		{"acp", "malformed-message-text", domain.RunUnknown, "", false, true},
 		{"acp", "mcp", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "mcp-verifier", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "permission-denied", domain.RunSucceeded, "hello world", true, false},
@@ -143,7 +148,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 				return nil
 			})
 			switch tc.mode {
-			case "duplicate-stop-reason", "duplicate-stop-reason-alias", "duplicate-result", "case-envelope", "case-stop-reason", "case-stop-reason-without-text", "extensions", "unsolicited-cancelled":
+			case "duplicate-stop-reason", "duplicate-stop-reason-alias", "duplicate-result", "case-envelope", "case-stop-reason", "case-stop-reason-without-text", "extensions", "unsolicited-cancelled", "tool-progress-invalid-terminal":
 				if _, err := os.Stat(filepath.Join(req.CWD, "prompt-result-written")); err != nil {
 					t.Fatal("fixture did not write its prompt result and receive EOF")
 				}
@@ -156,8 +161,16 @@ func TestGenericAdapterReceipts(t *testing.T) {
 			if got.State != tc.state || (err != nil) != tc.wantErr {
 				t.Fatalf("state=%s text=%q accepted=%t finished=%t error=%v, want state=%s error=%t", got.State, got.Text, got.AcceptedAt != nil, got.FinishedAt != nil, err, tc.state, tc.wantErr)
 			}
-			if got.Provider != nil {
-				t.Errorf("unversioned fixture produced provider evidence: %+v", got.Provider)
+			if strings.HasPrefix(tc.mode, "tool-progress") && tc.state == domain.RunSucceeded {
+				var outcome domain.ModelOutcome
+				if tc.text != "" {
+					outcome = domain.ModelResponse
+				}
+				if got.Provider == nil || !got.Provider.Selection.Bound() || got.Provider.Outcome != outcome {
+					t.Errorf("provider evidence=%+v, want bound selection and outcome=%q", got.Provider, outcome)
+				}
+			} else if got.Provider != nil {
+				t.Errorf("unexpected provider evidence: %+v", got.Provider)
 			}
 			if process.PID <= 1 || got.Process != process || process.PGID != process.PID || process.BootID == "" || process.StartedAt == "" {
 				t.Fatal("expected the bound process identity in the run receipt")
