@@ -404,7 +404,8 @@ function ProvenanceFields({ scope, context, retiring }: { scope: Scope; context:
     const submission = submissions.data?.items.find(item => item.id === review.submission_id);
     return submission ? [{ id: review.id, submission }] : [];
   });
-  const artifacts = usePage<Artifact>(context, opened && (!retiring || receipt) ? channel + "/artifacts" : "");
+  const hasSubmissionArtifacts = Boolean(receipt?.submission.artifacts?.length);
+  const artifacts = usePage<Artifact>(context, opened && (!retiring || hasSubmissionArtifacts) ? channel + "/artifacts" : "");
   const versions = usePage<ArtifactVersion>(context, artifact ? channel + "/artifacts/" + id(artifact.id) + "/versions" : "");
   const artifactOptions = (artifacts.data?.items ?? []).filter(item => !receipt ||
     receipt.submission.artifacts?.some(ref => ref.artifact_id === item.id));
@@ -422,8 +423,8 @@ function ProvenanceFields({ scope, context, retiring }: { scope: Scope; context:
         <input type="hidden" name="submission_id" value={receipt?.submission.id ?? ""} />
         {submissions.controls}{reviews.controls}
       </>}
-      {(!retiring || receipt) && <>
-        <SourceSelect name="artifact_id" label="来源成果" items={artifactOptions} selected={artifact} required={retiring}
+      {(!retiring || hasSubmissionArtifacts) && <>
+        <SourceSelect name="artifact_id" label="来源成果" items={artifactOptions} selected={artifact}
           onPick={item => { setArtifact(item); setVersion(undefined); }} describe={item => item.name} />
         {artifacts.controls}
         {artifact && <>
