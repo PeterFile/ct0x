@@ -303,3 +303,55 @@ it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工
     method: "POST", body: { verifier_member_id: executionMember.id, submission_id: "submission" },
   });
 });
+
+it("刷新任务详情后区分已安排、执行失败但尚无结论和已登记结论", async () => {
+  const submitted = { ...task, status: "submitted", current_submission_id: "submission", verification_required: true };
+  const pending = {
+    ...provenance, id: "request", request_id: "request", submission_id: "submission", verifier_id: members[1].id,
+    kind: "成员独立验证", outcome: "pending",
+  };
+  const failed = { ...pending, execution_state: "failed", turn_id: "failed-turn", attempt_id: "failed-attempt" };
+  const rescheduled = { ...pending, id: "retry", request_id: "retry", execution_state: "succeeded", verdict_id: "verdict" };
+  const verdict = { ...pending, id: "verdict", request_id: "retry", outcome: "failed", evidence: "固定版本缺少工作日样本" };
+  let records: object[] = [pending];
+  const request = vi.fn(async (endpoint: string) => {
+    if (endpoint === tasks) return { items: [submitted] };
+    if (endpoint === path) return submitted;
+    if (endpoint === path + "/verifications") return { items: records };
+    if (endpoint === path + "/verification-candidates?submission_id=submission&limit=100") return { items: [members[1]] };
+    if (endpoint === path + "/submissions") return { items: [{ ...provenance, id: "submission", submitted_by: "user", summary: "固定提交" }] };
+    return { items: [] };
+  });
+  const panel = (revision: number) => <OperationsPanel section="tasks" scope={scope} revision={revision} members={members} request={request as ApiRequest} />;
+  const openDetails = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 已提交" }));
+    const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+    const review = taskDetails.getByText("提交、验证与验收");
+    fireEvent.click(review);
+    fireEvent.click(taskDetails.getByText("任务内协作"));
+    return { collaboration: within(await taskDetails.findByRole("region", { name: "成员独立验证" })), review: within(review.closest("details")!) };
+  };
+  const { rerender, unmount } = render(panel(0));
+  const { collaboration, review } = await openDetails();
+  expect(await collaboration.findByText("已安排")).toBeVisible();
+  expect(collaboration.queryByText("验证执行失败，尚无验证结论")).not.toBeInTheDocument();
+
+  records = [failed];
+  rerender(panel(1));
+  expect(await collaboration.findByText("验证执行失败，尚无验证结论")).toBeVisible();
+  expect(await review.findByText("验证执行失败，尚无验证结论")).toBeVisible();
+  expect(collaboration.getByText("failed-turn")).toBeVisible();
+  expect(collaboration.getByText("failed-attempt")).toBeVisible();
+  expect(collaboration.queryByText("已安排")).not.toBeInTheDocument();
+  expect(collaboration.queryByText("验证失败")).not.toBeInTheDocument();
+  expect(await collaboration.findByRole("button", { name: "安排独立验证" })).toBeEnabled();
+
+  records = [verdict, rescheduled, failed];
+  unmount();
+  render(panel(0));
+  const refreshed = (await openDetails()).collaboration;
+  expect(await refreshed.findByText("验证执行失败，尚无验证结论")).toBeVisible();
+  expect(refreshed.getByText("已收到验证结论")).toBeVisible();
+  expect(refreshed.getByText("验证失败")).toBeVisible();
+  expect(refreshed.getByText("固定版本缺少工作日样本")).toBeVisible();
+});

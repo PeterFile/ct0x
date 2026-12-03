@@ -18,14 +18,16 @@ import (
 )
 
 type verifierExecution struct {
-	request domain.RunRequest
-	receipt chan domain.ExecutionReceipt
+	request  domain.RunRequest
+	receipt  chan domain.ExecutionReceipt
+	returned chan struct{}
 }
 
 type verifierProviderStub struct {
 	testProvider
-	status  atomic.Pointer[domain.ProviderStatus]
-	started chan verifierExecution
+	status      atomic.Pointer[domain.ProviderStatus]
+	failToStart atomic.Bool
+	started     chan verifierExecution
 }
 
 func (p *verifierProviderStub) Probe(context.Context) ([]domain.ProviderStatus, error) {
@@ -33,12 +35,17 @@ func (p *verifierProviderStub) Probe(context.Context) ([]domain.ProviderStatus, 
 }
 
 func (p *verifierProviderStub) Run(ctx context.Context, request domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+	if p.failToStart.Load() {
+		return domain.ExecutionReceipt{State: domain.RunNotStarted, Reason: "验证运行器未能启动"}, nil
+	}
 	at := time.Now().UTC()
 	if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "verifier-stub"}); err != nil {
 		return domain.ExecutionReceipt{State: domain.RunUnknown, Process: process}, err
 	}
 	receipt := make(chan domain.ExecutionReceipt, 1)
-	p.started <- verifierExecution{request: request, receipt: receipt}
+	returned := make(chan struct{})
+	defer close(returned)
+	p.started <- verifierExecution{request: request, receipt: receipt, returned: returned}
 	select {
 	case result := <-receipt:
 		return result, nil
