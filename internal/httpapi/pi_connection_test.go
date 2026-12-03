@@ -55,7 +55,8 @@ func TestRESTPiModelRunBinding(t *testing.T) {
 				t.Setenv("PI_CONNECTION_FIXTURE_OTHER_READY", "1")
 			}
 			changeVersion := tc.name == "version_changed_during_account_check"
-			if changeVersion {
+			needsAccountCheck := tc.resolved != connected
+			if needsAccountCheck {
 				t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK", "1")
 			}
 			server, _, _ := fixture.open(t, false)
@@ -85,10 +86,13 @@ func TestRESTPiModelRunBinding(t *testing.T) {
 			if len(sent.Deliveries) != 1 {
 				t.Fatalf("message delivery = %+v", sent.Deliveries)
 			}
-			if changeVersion {
-				fixture.changeVersionDuringAccountCheck(t)
+			if needsAccountCheck {
+				fixture.observeAccountCheck(t, tc.resolved, changeVersion)
 			}
 			run := waitPiConnectionRun(t, server, sent.Deliveries[0].ID)
+			if leftover, err := filepath.Glob(filepath.Join(fixture.tmp, "agent-workspace-probe-*")); err != nil || len(leftover) != 0 {
+				t.Errorf("isolated probe directories were not cleaned up: %v (%v)", leftover, err)
+			}
 			if run.State != tc.state || run.Receipt == nil {
 				t.Fatalf("member model %q ended in %s, want %s: %+v", tc.model, run.State, tc.state, run.Receipt)
 			}
@@ -523,13 +527,14 @@ func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
 }
 
 type piConnectionFixture struct {
-	root, host, executable, mcpURL string
+	root, host, tmp, executable, mcpURL string
 }
 
 func newPiConnectionFixture(t *testing.T, settings string) piConnectionFixture {
 	t.Helper()
-	root, host := t.TempDir(), t.TempDir()
+	root, host, tmp := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("HOME", root)
+	t.Setenv("TMPDIR", tmp)
 	t.Setenv("PI_CODING_AGENT_DIR", host)
 	t.Setenv("PI_CONNECTION_FIXTURE_SOURCE", host)
 	for name, body := range map[string]string{"settings.json": settings, "auth.json": piFixtureAuth} {
@@ -552,7 +557,7 @@ func newPiConnectionFixture(t *testing.T, settings string) piConnectionFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return piConnectionFixture{root, host, physical, "http://" + DefaultAddress + domain.MemberMCPPath}
+	return piConnectionFixture{root, host, tmp, physical, "http://" + DefaultAddress + domain.MemberMCPPath}
 }
 
 func (f piConnectionFixture) open(t *testing.T, useRegistry bool) (*http.Server, domain.Provider, func()) {
@@ -596,9 +601,9 @@ func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, conf
 	return serverFor(t, s, DefaultAddress), adapter, closeServer
 }
 
-func (f piConnectionFixture) changeVersionDuringAccountCheck(t *testing.T) {
+func (f piConnectionFixture) observeAccountCheck(t *testing.T, want domain.PiModel, changeVersion bool) {
 	t.Helper()
-	pattern := filepath.Join(f.root, "data", "providers", "pi-*", "fixture-account-check")
+	pattern := filepath.Join(f.tmp, "agent-workspace-probe-*", "fixture-account-check")
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		files, err := filepath.Glob(pattern)
@@ -606,14 +611,24 @@ func (f piConnectionFixture) changeVersionDuringAccountCheck(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(files) == 1 {
-			manifest := filepath.Join(filepath.Dir(f.executable), "package.json")
-			if err := os.WriteFile(manifest, []byte(`{"name":"@earendil-works/pi-coding-agent","version":"1.5.3","bin":"pi"}`), 0600); err != nil {
+			checked, err := os.ReadFile(files[0])
+			if err != nil {
 				t.Fatal(err)
+			}
+			expected := want.Provider + "/" + want.Model
+			if string(checked) != expected {
+				t.Fatalf("alternate-model account check observed %q, want %q", checked, expected)
+			}
+			if changeVersion {
+				manifest := filepath.Join(filepath.Dir(f.executable), "package.json")
+				if err := os.WriteFile(manifest, []byte(`{"name":"@earendil-works/pi-coding-agent","version":"1.5.3","bin":"pi"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				t.Log("changed fixture version 1.5.2 -> 1.5.3 while the alternate-model account check was active")
 			}
 			if err := os.WriteFile(files[0]+".release", nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-			t.Log("changed fixture version 1.5.2 -> 1.5.3 while the alternate-model account check was active")
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -726,7 +741,7 @@ func TestPiConnectionFixture(t *testing.T) {
 		if err := os.WriteFile(checkFile, []byte(vendor+"/"+model), 0600); err != nil {
 			os.Exit(17)
 		}
-		if model == piFixtureOtherModel && os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK") == "1" {
+		if (vendor != piFixtureVendor || model != piFixtureModel) && os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK") == "1" {
 			for {
 				if _, err := os.Stat(checkFile + ".release"); err == nil {
 					break
@@ -792,12 +807,6 @@ func TestPiConnectionFixture(t *testing.T) {
 				os.Exit(13)
 			}
 			if frame.Message == "/aw-member-rebind" {
-				if vendor != piFixtureVendor || model != piFixtureModel {
-					check, err := os.ReadFile(checkFile)
-					if err != nil || string(check) != vendor+"/"+model {
-						os.Exit(19)
-					}
-				}
 				digest := fmt.Sprintf("%x", sha256.Sum256(binding))
 				if err := os.WriteFile(filepath.Join(tmp, "member-binding.ack"), []byte(digest), 0600); err != nil {
 					os.Exit(20)
