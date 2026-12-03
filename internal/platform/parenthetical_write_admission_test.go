@@ -27,6 +27,7 @@ func TestParentheticalWorkspaceWriteAdmission(t *testing.T) {
 		{"reported rule", "请修改代码（值班人说：禁止修改任何文件是上次的规定）。", false},
 		{"reported rule after neutral clause", "请修改代码（逐项说明差异，值班人说，不要写入文件）。", false},
 		{"historical example", "请修改代码（旧例。禁止修改任何文件。）。", false},
+		{"current hold after historical example", "请修改代码（旧例。禁止修改任何文件。这次请不要写入文件）。", true},
 		{"historical rule after neutral clause", "请修改代码（逐项说明差异，不要写入文件是上次的规定）。", false},
 		{"quoted example after neutral clause", "请修改代码（逐项说明差异，“不要写入文件”只是群里的例句）。", false},
 		{"nested example", "请修改代码（逐项说明差异（仅举例：不要写入文件），再汇报）。", false},

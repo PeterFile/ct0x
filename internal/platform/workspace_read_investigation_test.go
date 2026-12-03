@@ -50,6 +50,7 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		{"file exclusion", "请调查工作区的导出异常。不要读取文件。", false},
 		{"quantified file exclusion", "请调查工作区的导出异常。不要读取任何文件。", false},
 		{"directory file exclusion", "请调查工作区的导出异常。不要读取目录下的文件。", false},
+		{"quantified directory content exclusion", "请调查工作区的导出异常。不要读取目录下的任意内容。", false},
 		{"file exclusion after neutral contrast", "请调查工作区的导出异常。先确认现象但不要读取文件。", false},
 		{"nested file quantity", "请调查工作区的导出异常。请勿打开仓库里的任何源文件。", false},
 		{"file exclusion with object first", "请调查工作区的导出异常。所有文件都不要读。", false},
