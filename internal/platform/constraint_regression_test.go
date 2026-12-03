@@ -17,19 +17,23 @@ import (
 )
 
 func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
-	const path, original, updated = "settings.json", "当前配置", "默认配置"
+	const original, updated = "当前配置", "默认配置"
 	const goal = "目标：修改文件恢复默认值"
 	const namedGoal = "目标：修改文件 settings.json 恢复默认值。"
+	const localPath = "导出 配置.json"
+	const localGoal = "目标：修改文件 `" + localPath + "` 恢复默认值。"
 	const deny = "约束：禁止修改任何文件"
 	const supplement = "补充约束：输出用中文"
 	for _, tc := range []struct {
-		name, objective string
-		old, current    []string
-		many, write     bool
+		name, objective, path string
+		old, current          []string
+		many, write           bool
 	}{
 		{name: "plain", objective: goal, current: []string{deny}},
 		{name: "named file", objective: namedGoal, current: []string{"约束：禁止修改文件 settings.json。"}},
 		{name: "inline filename and code", objective: namedGoal, current: []string{"约束：不得更改 `settings.json` 及代码。"}},
+		{name: "localized inline filename", objective: localGoal, path: localPath, current: []string{"约束：禁止修改文件 `" + localPath + "`。"}},
+		{name: "affirmative localized goal", objective: localGoal, path: localPath, write: true},
 		{name: "reported named prohibition", objective: namedGoal, current: []string{"约束：上次有人说，禁止修改文件 settings.json。"}, write: true},
 		{name: "conditional named prohibition", objective: namedGoal, current: []string{"约束：禁止修改文件 settings.json 时先找负责人。"}, write: true},
 		{name: "affirmative named goal", objective: namedGoal, write: true},
@@ -51,6 +55,10 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 			if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
 				AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("configuration policy")); err != nil {
 				t.Fatal(err)
+			}
+			path := tc.path
+			if path == "" {
+				path = "settings.json"
 			}
 			file := filepath.Join(grant.Root, path)
 			if err := os.WriteFile(file, []byte(original), 0600); err != nil {
