@@ -1,0 +1,249 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
+	const unavailableVendor = "offline-unauthenticated"
+	for _, tc := range []struct {
+		name, defaultVendor string
+		registry            bool
+		account             domain.AccountState
+		verifierModel       domain.PiModel
+	}{
+		{"unknown_default", unavailableVendor, false, domain.AccountUnknown, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
+		{"logged_out_default", unavailableVendor, true, domain.AccountLoggedOut, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
+		{"ready_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureOtherVendor, Model: "another-model"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, tc.defaultVendor, piFixtureModel)
+			fixture := newPiConnectionFixture(t, settings)
+			t.Setenv("PI_CONNECTION_FIXTURE_VERIFIER", "1")
+			t.Setenv("PI_CONNECTION_FIXTURE_OTHER_READY", "1")
+			server, _, closeServer := fixture.open(t, tc.registry)
+			if tc.account == domain.AccountLoggedOut {
+				body := fmt.Sprintf(`{"provider":%q,"model":%q}`, tc.defaultVendor, piFixtureModel)
+				piConnectionCall(t, server, http.MethodPost, "/api/v1/providers/pi/connection", body, "connect", 200, nil)
+			}
+			call := func(method, path, body, key string, status int, out any) {
+				t.Helper()
+				piConnectionCall(t, server, method, path, body, key, status, out)
+			}
+			var project domain.Project
+			call("POST", "/api/v1/projects", `{"name":"离线验证项目"}`, "project", 201, &project)
+			channelPrefix := "/api/v1/projects/" + string(project.ID) + "/channels"
+			var channel domain.Channel
+			call("POST", channelPrefix, `{"name":"交付频道"}`, "channel", 201, &channel)
+			channelURL := channelPrefix + "/" + string(channel.ID)
+			member := func(name, ref string) domain.Member {
+				t.Helper()
+				var result domain.Member
+				call("POST", channelURL+"/members", fmt.Sprintf(`{"name":%q,"provider_id":"pi","model":%q}`, name, ref), name, 201, &result)
+				return result
+			}
+			ownerModel := piFixtureVendor + "/" + piFixtureOtherModel
+			if tc.account == domain.AccountLoggedIn {
+				ownerModel = ""
+			}
+			owner := member("交付成员", ownerModel)
+			var goal, work domain.MessageResult
+			call("POST", channelURL+"/messages", `{"content":"目标：只讨论离线验证并提交样本","routing":"public"}`, "goal", 201, &goal)
+			call("POST", channelURL+"/messages", fmt.Sprintf(`{"content":"按刚才讨论的开始做","thread_id":%q,"recipient_member_ids":[%q]}`, goal.Message.ThreadID, owner.ID),
+				"start-work", 201, &work)
+			if work.Task == nil {
+				t.Fatal("the ordinary chat did not admit the owner's task")
+			}
+			ownerRun := waitPiConnectionRunMatch(t, server, func(run domain.AgentRun) bool {
+				return run.MemberID == owner.ID && run.Attempt != nil && run.Attempt.TaskID == work.Task.ID
+			})
+			if ownerRun.State != domain.RunSucceeded || ownerRun.AcceptedAt == nil {
+				t.Fatalf("the owner's ordinary Pi run failed: %+v", ownerRun)
+			}
+			taskURL := channelURL + "/tasks/" + string(work.Task.ID)
+			var artifact domain.ArtifactVersion
+			call("POST", channelURL+"/artifacts",
+				fmt.Sprintf(`{"name":"固定样本","content":"固定样本正文","task_id":%q}`, work.Task.ID), "publish", 201, &artifact)
+			var other domain.ArtifactVersion
+			call("POST", channelURL+"/artifacts",
+				fmt.Sprintf(`{"name":"未提交样本","content":"未提交样本正文","task_id":%q}`, work.Task.ID), "publish-other", 201, &other)
+			var sub domain.Submission
+			call("POST", taskURL+"/submissions", fmt.Sprintf(`{"attempt_id":%q,"summary":"样本已交付","artifacts":[{"artifact_id":%q,"version_id":%q}]}`,
+				ownerRun.Attempt.ID, artifact.ArtifactID, artifact.ID), "submit", 201, &sub)
+
+			defaultMember := member("默认成员", "")
+			defaultModelMember := member("默认裸型号成员", piFixtureModel)
+			model := tc.verifierModel.Provider + "/" + tc.verifierModel.Model
+			verifier := member("独立验证者", model)
+			twin := member("同型号的备选验证者", model)
+			missing := member("没有凭据的验证者", "offline-missing/another-model")
+			mismatched := member("凭据厂商不符的验证者", "offline-mismatched/another-model")
+			candidates := func(want ...domain.ID) {
+				t.Helper()
+				var page domain.Page[domain.Member]
+				call("GET", taskURL+"/verification-candidates?submission_id="+string(sub.ID), "", "", 200, &page)
+				var got []domain.ID
+				for _, record := range page.Items {
+					got = append(got, record.ID)
+				}
+				slices.Sort(got)
+				slices.Sort(want)
+				if !slices.Equal(got, want) {
+					t.Errorf("candidate members = %v, want %v", got, want)
+				}
+			}
+			request := func(id domain.ID, key string, status int, out any) {
+				t.Helper()
+				body := fmt.Sprintf(`{"submission_id":%q,"verifier_member_id":%q}`, sub.ID, id)
+				call("POST", taskURL+"/verification-requests", body, key, status, out)
+			}
+			auth := func(text string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(fixture.host, "auth.json"), []byte(text), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := piConnectionStatus(t, server, fixture.executable, tc.account)
+			want := []domain.ID{verifier.ID, twin.ID}
+			if tc.account == domain.AccountLoggedIn {
+				want = append(want, defaultMember.ID, defaultModelMember.ID)
+			}
+			candidates(want...)
+			request(owner.ID, "reject-owner", 403, nil)
+			request(missing.ID, "reject-missing-credentials", 403, nil)
+			request(mismatched.ID, "reject-other-vendor-credentials", 403, nil)
+			auth(`{}`)
+			request(verifier.ID, "verify", 403, nil)
+			auth(piFixtureAuth)
+			var pending domain.Verification
+			request(verifier.ID, "verify", 201, &pending)
+			if pending.Outcome != domain.VerificationPending || pending.VerifierID != verifier.ID || pending.SubmissionID != sub.ID {
+				t.Fatalf("verification request = %+v", pending)
+			}
+			prompt, headers, release := waitPiVerifierPrompt(t, fixture)
+			if !strings.Contains(prompt, "你负责独立验证此提交") || !strings.Contains(prompt, string(sub.ID)) ||
+				!strings.Contains(prompt, string(artifact.ID)) || strings.Contains(prompt, string(other.ID)) {
+				t.Fatalf("unbound verification prompt: %s", prompt)
+			}
+			listRequest := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+			w := callHTTP(t, server, "POST", domain.MemberMCPPath, listRequest, headers)
+			if w.Code != 401 {
+				t.Fatalf("verifier session accessed member tools: %d", w.Code)
+			}
+			w = callHTTP(t, server, "POST", domain.VerifierMCPPath, listRequest, headers)
+			var list struct {
+				Result struct {
+					Tools []struct{ Name string }
+				}
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || len(list.Result.Tools) != 2 ||
+				list.Result.Tools[0].Name != "read_artifact" || list.Result.Tools[1].Name != "record_verification" {
+				t.Fatalf("verifier tool catalog = %d %s", w.Code, w.Body)
+			}
+			tool := func(name, args, want string) {
+				t.Helper()
+				body := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, name, args)
+				w := callHTTP(t, server, "POST", domain.VerifierMCPPath, body, headers)
+				if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
+					t.Fatalf("verifier tool %s returned %d %s", name, w.Code, w.Body)
+				}
+			}
+			ref := func(v domain.ArtifactVersion) string {
+				return fmt.Sprintf(`{"artifact_id":%q,"version_id":%q}`, v.ArtifactID, v.ID)
+			}
+			tool("read_artifact", ref(artifact), "固定样本正文")
+			tool("read_artifact", ref(other), `"isError":true`)
+			tool("record_verification", `{"idempotency_key":"verdict","outcome":"passed","evidence":"核对了固定样本正文"}`, `"isError":false`)
+
+			var queued, replay domain.Verification
+			request(verifier.ID, "next-verification", 201, &queued)
+			auth(`{}`)
+			request(verifier.ID, "next-verification", 201, &replay)
+			if replay.ID != queued.ID {
+				t.Fatalf("verification replay = %s, want %s", replay.ID, queued.ID)
+			}
+			release()
+			deadline := time.Now().Add(8 * time.Second)
+			for {
+				var checks domain.Page[domain.Verification]
+				call("GET", taskURL+"/verifications", "", "", 200, &checks)
+				i := slices.IndexFunc(checks.Items, func(check domain.Verification) bool { return check.ID == queued.ID })
+				if i >= 0 && checks.Items[i].ExecutionState == domain.RunNotStarted {
+					if len(checks.Items) != 3 || checks.Items[i].VerdictID != "" {
+						t.Fatalf("credential loss changed verification verdicts: %+v", checks.Items)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("queued verifier's lost credentials did not block launch: %+v", checks.Items)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			success := waitPiConnectionRunMatch(t, server, func(run domain.AgentRun) bool {
+				return run.MemberID == verifier.ID && run.State == domain.RunSucceeded
+			})
+			refused := waitPiConnectionRunMatch(t, server, func(run domain.AgentRun) bool {
+				return run.MemberID == verifier.ID && run.ID != success.ID
+			})
+			if success.Receipt == nil || success.Receipt.Provider == nil || success.Receipt.Provider.PiModel != tc.verifierModel ||
+				success.Receipt.Provider.Selection != before.Selection() || success.Attempt == nil || success.Attempt.ID == ownerRun.Attempt.ID ||
+				refused.State != domain.RunNotStarted || refused.Process.PID != 0 || refused.AcceptedAt != nil || refused.Receipt == nil || refused.Receipt.Provider != nil {
+				t.Fatalf("verifier receipts after credential loss: success %+v, refusal %+v", success, refused)
+			}
+			after := piConnectionStatus(t, server, fixture.executable, tc.account)
+			if after.PiResolvedModel != before.PiResolvedModel || after.PiAccountProvider != before.PiAccountProvider ||
+				after.Connectivity != before.Connectivity {
+				t.Fatalf("verifier model changed default account evidence: before %+v, after %+v", before, after)
+			}
+
+			auth(piFixtureAuth)
+			closeServer()
+			fixture.mcpURL = ""
+			server, _, _ = fixture.open(t, tc.registry)
+			candidates()
+			request(verifier.ID, "without-mcp-context", 403, nil)
+		})
+	}
+}
+
+func waitPiVerifierPrompt(t *testing.T, fixture piConnectionFixture) (string, http.Header, func()) {
+	t.Helper()
+	pattern := filepath.Join(fixture.root, "data", "providers", "pi-sessions", "*", "fixture-verification.json")
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		files, err := filepath.Glob(pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) == 1 {
+			var proof struct{ Prompt, Binding string }
+			if data, err := os.ReadFile(files[0]); err == nil && json.Unmarshal(data, &proof) == nil {
+				token, err := os.ReadFile(proof.Binding)
+				if err != nil || len(token) != 64 {
+					t.Fatal("fixture did not receive the single-use verifier binding")
+				}
+				headers := http.Header{"Accept": {"application/json, text/event-stream"}, "Authorization": {"Bearer " + string(token)},
+					"Mcp-Protocol-Version": {domain.MemberMCPVersion}}
+				return proof.Prompt, headers, func() {
+					t.Helper()
+					if err := os.WriteFile(files[0]+".release", nil, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the offline Pi process did not receive a verifier prompt")
+	return "", nil, nil
+}

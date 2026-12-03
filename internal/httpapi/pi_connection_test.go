@@ -846,6 +846,7 @@ func TestPiConnectionFixture(t *testing.T) {
 			os.Exit(10)
 		}
 	}
+	verifierFixture := os.Getenv("PI_CONNECTION_FIXTURE_VERIFIER") == "1"
 	original := os.Getenv("PI_CONNECTION_FIXTURE_SOURCE")
 	home := os.Getenv("PI_CODING_AGENT_DIR")
 	vendor, model := arg("--provider"), arg("--model")
@@ -859,10 +860,11 @@ func TestPiConnectionFixture(t *testing.T) {
 			os.Exit(11)
 		}
 		data, err := os.ReadFile(filepath.Join(home, "auth.json"))
-		if err != nil || string(data) != piFixtureAuth {
+		revoked := verifierFixture && string(data) == "{}"
+		if err != nil || (string(data) != piFixtureAuth && !revoked) {
 			os.Exit(12)
 		}
-		if vendor == "offline-unauthenticated" || vendor == "offline-missing" {
+		if revoked || vendor == "offline-unauthenticated" || vendor == "offline-missing" {
 			emit(map[string]string{"status": "not_ready", "provider": vendor, "reason": "credentials_not_configured"})
 			os.Exit(1)
 		}
@@ -905,6 +907,9 @@ func TestPiConnectionFixture(t *testing.T) {
 	}
 	trace := piConnectionTrace{PID: os.Getpid(), SessionFile: sessionFile, Model: domain.PiModel{Provider: vendor, Model: model}}
 	tracePath := filepath.Join(sessionDir, "fixture-trace.json")
+	mcpURL := os.Getenv("AW_MEMBER_MCP_URL")
+	verifying := verifierFixture && mcpURL == "http://"+DefaultAddress+domain.VerifierMCPPath
+	verificationPath := filepath.Join(sessionDir, "fixture-verification.json")
 	writeTrace := func() {
 		data, err := json.Marshal(trace)
 		if err != nil || os.WriteFile(tracePath, data, 0600) != nil {
@@ -934,8 +939,7 @@ func TestPiConnectionFixture(t *testing.T) {
 			data = map[string]any{"commands": []any{map[string]string{"name": "aw-member-rebind", "source": "extension"}}}
 		case "prompt":
 			binding, err := os.ReadFile(os.Getenv(bindingEnv))
-			if sessionFile == "" ||
-				os.Getenv("AW_MEMBER_MCP_URL") != "http://"+DefaultAddress+domain.MemberMCPPath || err != nil || len(binding) == 0 {
+			if sessionFile == "" || (mcpURL != "http://"+DefaultAddress+domain.MemberMCPPath && !verifying) || err != nil || len(binding) == 0 {
 				os.Exit(13)
 			}
 			if frame.Message == "/aw-member-rebind" {
@@ -948,7 +952,7 @@ func TestPiConnectionFixture(t *testing.T) {
 				data = map[string]string{"disposition": "handled"}
 				break
 			}
-			if !trace.Bound || !strings.Contains(frame.Message, "只讨论离线验证") {
+			if !trace.Bound || (!verifying && !strings.Contains(frame.Message, "只讨论离线验证")) {
 				os.Exit(21)
 			}
 			trace.Prompt = true
@@ -962,6 +966,18 @@ func TestPiConnectionFixture(t *testing.T) {
 		}
 		emit(map[string]any{"id": frame.ID, "type": "response", "command": frame.Type, "success": true, "data": data})
 		if frame.Type == "prompt" && frame.Message != "/aw-member-rebind" {
+			if verifying {
+				proof, err := json.Marshal(map[string]string{"prompt": frame.Message, "binding": os.Getenv(bindingEnv)})
+				if err != nil || os.WriteFile(verificationPath, proof, 0600) != nil {
+					os.Exit(22)
+				}
+				for {
+					if _, err := os.Stat(verificationPath + ".release"); err == nil {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
 			reported := model
 			if model == "family/switched" {
 				reported = piFixtureModel
