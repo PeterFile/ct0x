@@ -57,18 +57,25 @@ const (
 		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
 		`|((?:以 *[^ 前后内外()（）]|来|用来|用于|为了|保持|保留|恢复|修复|避免|确保) *[^()（）]+)))?`
 
-	approvalAction      = writeModifier + `*(?:动手|开工|开始(?:做|执行)|执行|落盘|写入|写回|` + writeMutation + `)`
-	approvalResult      = `(?:确认|同意|批准|回复|通过|审阅|拍板)`
-	approvalSequence    = `(?:再|就|才(?:能)?|方可) *(?:请 *)?`
-	approvalReceipt     = `(?:得到|获得|取得|经(?:过)?|等(?:待)?|待)`
-	approvalQualifier   = `(?:必须|务必|须|需(?:要)?|要|请|先) *`
-	approvalActorResult = `(?:我(?:们)?|人工|审批人|评审|负责人) *的? *` + approvalResult
-	approvalRequired    = `(?:` + approvalQualifier + `)*(?:` + approvalReceipt + ` *(?:` + approvalActorResult + `|批准|审批|同意)` +
-		`|(?:由 *|` + approvalQualifier + `)` + approvalActorResult + `)`
-	writeDeferral = `(?:(?:等(?:待)?|待)(?:我|大家|人工|审批|评审)?[^，,\n]{0,16}?` + approvalResult +
-		`|(?:我|人工)?(?:确认|同意|批准|通过)[^，,\n]{0,12}?[之以]?后|after (?:i |we )?(?:confirm|approve)\b)`
-	previousTime    = `(?:上次|上一?轮|此前|先前|之前|以前|当时|原来|旧)`
-	restrictionKind = `(?:要求|规定|约定|指令|口径|限制|说明|规则)`
+	approvalIntro       = `(?:(?:请|暂时|` + currentWork + `) *)*`
+	approvalAction      = `(?:(?:实际|正式|直接|开始|着手) *|` + writeModifier + `)*(?:动手|开工|开始做|(?:执行|实施)(?:方案|计划|改动|修改)?|修改|改动|落盘|写入|写回|` + writeMutation + `)`
+	approvalResult      = `(?:(?:先|亲自|明确|正式|书面) *)*(?:确认|同意|批准|回复|通过|审[批核]通过|审阅|拍板|点头|授权|许可)`
+	approvalTopic       = `(?:(?:本次|这次|当前) *的? *)?(?:方案|计划|改动|变更|请求|操作)`
+	approvalActor       = `(?:我(?:们)?|人工|用户|本人|审批人|评审(?:人)?|(?:项目)?负责人)`
+	approvalOutcome     = `(?:` + approvalActor + ` *的? *` + approvalResult + `|确认|批准|同意|授权|审批(?:通过)?)`
+	approvalReceipt     = `(?:得到|获(?:得)?|取得|收到|经(?:过)?)`
+	approvalSignal      = `(?:(?:(?:由|让) *)?` + approvalActor + ` *` + approvalResult + ` *(?:了 *)?(?:` + approvalTopic + `)?|` + approvalReceipt + ` *` + approvalOutcome + `)`
+	approvalWait        = `(?:等(?:待|到)?|待) *[^，,\n]{0,16}?` + approvalResult + ` *(?:` + approvalTopic + `)?`
+	approvalRequired    = `(?:(?:(?:必须|务必|须|需(?:要)?|要) *)+(?:先 *)?|先 *)(?:` + approvalSignal + `|` + approvalWait + `)`
+	approvalMissing     = `(?:尚未|未|还?没(?:有)?)`
+	approvalIf          = `(?:如果|假如|若|要是)`
+	approvalAfter       = `(?:[之以]?后 *)`
+	approvalSequence    = `(?:再|就|才(?:能|可以|可|准许?|允许)?|方(?:可|能)|请) *`
+	approvalEnd         = ` *(?:吧 *)?[.!！]?$`
+	approvalWork        = `(?: *` + writeConjunction + ` *(?:请 *)?(?:运行|执行|测试|验证|检查|核对|提交|汇报|发布|` + writeMutation + `)[^，,\n]*)?`
+	previousTime        = `(?:上次|上一?轮|此前|先前|之前|以前|当时|原来|旧)`
+	restrictionKind     = `(?:要求|规定|约定|指令|口径|限制|说明|规则)`
+	pastRestrictionText = `(?:是|属于) *` + previousTime + ` *的? *` + restrictionKind
 )
 
 var (
@@ -84,7 +91,7 @@ var (
 		`|` + replyOnlyOutput +
 		`)(?: *吧)? *[.!！]?$`)
 	attributeComplement  = regexp.MustCompile(`^的 *(?:是|人|原因|话|做法|说法|方法|方式|规定|要求)|[时前后] *(?:先|要|才|再|请|就|须)`)
-	pastRestriction      = regexp.MustCompile(`(?:是|属于) *` + previousTime + ` *的? *` + restrictionKind)
+	pastRestriction      = regexp.MustCompile(pastRestrictionText)
 	parentheticalExample = regexp.MustCompile(`^(?:例如|比如|(?:(?:这是|以下是|此为) *)?` +
 		`(?:旧例|(?:仅|只)?举例|仅供(?:参考|对照|核对)|(?:` + previousTime + `|历史) *的? *(?:` + restrictionKind + `|例子|示例|记录))(?:[[:space:]，,：:。.!！；;]|$))`)
 	currentWriteScope = regexp.MustCompile(`^(?:` + writeRequester + `)?` + currentWork)
@@ -93,16 +100,29 @@ var (
 		writeObjectSuffix + ` *(?:(?:又|再次|仍(?:然)?|还是|刚才|刚刚) *)*(?:` +
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
 		`(?:遇到|出现|提示)了? *(?:权限(?:不足|问题)|错误|异常|冲突)))`)
-	reportedSpeech      = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
-	leadingContrast     = regexp.MustCompile(`^` + contrastConnector + ` *`)
-	leadingConjunction  = regexp.MustCompile(`^` + writeConjunction + ` *`)
-	deferredWriteClause = regexp.MustCompile(`(?i)^` + writeDeferral)
-	writeApprovalHold   = regexp.MustCompile(`(?i)^(?:(?:请|先|暂时) *)*` + writeDeferral +
-		` *(?:(?:本次|这次)?(?:方案|计划|改动|变更))? *(?:[之以]?后)? *` +
-		`(?:(?:` + approvalSequence + `|请 *)(` + approvalAction + `))? *[.!！]?$`)
-	writeApprovalWithAction = regexp.MustCompile(`(?i)^(?:(?:请 *)?(?:在 *)?` + approvalAction + ` *[之以]?前 *(?:` + approvalRequired + `|` + writeDeferral + `)|` +
-		approvalRequired + ` *(?:[之以]?后 *)?` + approvalSequence + approvalAction + `) *[.!！]?$`)
-	writeClause = regexp.MustCompile(`[^，,\n]+`)
+	reportedSpeech     = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
+	leadingContrast    = regexp.MustCompile(`^` + contrastConnector + ` *`)
+	leadingConjunction = regexp.MustCompile(`^` + writeConjunction + ` *`)
+	writeClause        = regexp.MustCompile(`[^，,\n]+`)
+
+	approvalThen        = regexp.MustCompile(`^` + approvalSequence)
+	approvalWrite       = regexp.MustCompile(`^(?:你(?:们)? *)?(?:` + approvalSequence + `)?(?:请 *)?` + approvalAction + approvalWork + approvalEnd)
+	approvalNoWrite     = regexp.MustCompile(`^(?:否则 *)?(?:你(?:们)? *)?(?:就 *)?` + writeDenial + approvalAction + approvalWork + approvalEnd)
+	pastApproval        = regexp.MustCompile(`^(?:这|那|此)? *(?:仅|只)? *` + pastRestrictionText)
+	writeBeforeApproval = regexp.MustCompile(`^` + approvalIntro + `(?:在 *)?` + approvalAction +
+		` *(?:[之以]?前 *(?:请 *)?(?:` + approvalRequired + `|` + approvalSignal + `|` + approvalWait + `)|` + approvalRequired + `)` + approvalEnd)
+	approvalGates = []struct {
+		condition, action *regexp.Regexp
+		implicitAction    bool
+	}{
+		{regexp.MustCompile(`(?i)^` + approvalIntro + `(?:(?:` + approvalRequired + `|` + approvalWait + `) *` + approvalAfter + `?|` +
+			approvalSignal + ` *` + approvalAfter + `|(?:我|人工)?` + approvalResult + `[^，,\n]{0,12}?` + approvalAfter + `|after (?:i |we )?(?:confirm|approve)\b *)`), approvalWrite, true},
+		{regexp.MustCompile(`^` + approvalIntro + `(?:只有(?:在)?|仅(?:限)?在|只在|` + approvalIf + `) *` + approvalSignal + ` *` + approvalAfter + `?`), approvalWrite, false},
+		{regexp.MustCompile(`^` + approvalIntro + `(?:除非 *` + approvalSignal +
+			`|(?:(?:在|` + approvalIf + `) *)?(?:` + approvalMissing + ` *(?:` + approvalReceipt + ` *)?` + approvalOutcome +
+			`|` + approvalActor + ` *(?:` + approvalMissing + `|不) *` + approvalResult + `) *(?:[之以]?前 *)?` +
+			`|(?:在 *)?` + approvalSignal + ` *[之以]?前 *)`), approvalNoWrite, false},
+	}
 )
 
 type writeIntent int
@@ -112,6 +132,14 @@ const (
 	writeRequested
 	writeProhibited
 	writeUnclear
+)
+
+type approvalEffect int
+
+const (
+	noApprovalEffect approvalEffect = iota
+	approvalConditional
+	approvalBlocksWrite
 )
 
 func WorkspaceWriteRequested(sources []string, constraints ...string) bool {
@@ -228,13 +256,10 @@ func (input writeText) intent(context writeContext) writeIntent {
 				inExample = false
 			}
 			if question && conditionalClause.MatchString(head) {
+				if workspaceWriteApproval(head, statement[clauseSpan[1]:], readExcluded) == approvalBlocksWrite {
+					return writeProhibited
+				}
 				break
-			}
-			approvalInScope := !conditional
-			if !question && isConditionalWriteClause(head) {
-				conditional = true
-				activeRequest = false
-				previousDirective = false
 			}
 			if report := reportedSpeech.FindStringIndex(body); report != nil {
 				activeRequest = false
@@ -250,12 +275,16 @@ func (input writeText) intent(context writeContext) writeIntent {
 				continue
 			}
 			parts := restrictionClauses(body)
-			for _, part := range parts {
-				if approvalInScope {
+			conditionAt := -1
+			for j, part := range parts {
+				if !conditional && conditionAt == -1 {
 					limitHead := conditionalHead(part)
-					approvalInScope = !conditionalClause.MatchString(limitHead)
-					if approvalInScope && waitsForWriteApproval(limitHead, statement[clauseSpan[1]:], readExcluded) {
+					approval := workspaceWriteApproval(limitHead, statement[clauseSpan[1]:], readExcluded)
+					if approval == approvalBlocksWrite {
 						return writeProhibited
+					}
+					if approval == approvalConditional || conditionalClause.MatchString(limitHead) {
+						conditionAt = j
 					}
 					readExcluded = readExcluded || workspaceReadExclusion.MatchString(limitHead) || chatEvidenceOnly.MatchString(limitHead)
 				}
@@ -267,6 +296,9 @@ func (input writeText) intent(context writeContext) writeIntent {
 				if !attributeComplement.MatchString(attributes+reply) && !pastRestriction.MatchString(attributes+purpose+reply) {
 					return writeProhibited
 				}
+			}
+			if !question && conditionAt == 0 {
+				conditional, activeRequest, previousDirective = true, false, false
 			}
 			currentDirective := !conditional && workRequest(clause)
 			if !conditional {
@@ -286,7 +318,7 @@ func (input writeText) intent(context writeContext) writeIntent {
 					currentDirective = true
 				}
 			}
-			if !question && !conditional && len(parts) > 1 && isConditionalWriteClause(conditionalHead(parts[len(parts)-1])) {
+			if !question && conditionAt > 0 {
 				conditional = true
 				activeRequest = false
 				currentDirective = false
@@ -487,19 +519,40 @@ func conditionalHead(body string) string {
 	return restrictionBody(strings.TrimSpace(leadingContrast.ReplaceAllString(body, "")))
 }
 
-func isConditionalWriteClause(head string) bool {
-	return conditionalClause.MatchString(head) || deferredWriteClause.MatchString(head)
+func workspaceWriteApproval(clause, rest string, requireAction bool) approvalEffect {
+	clause = strings.TrimSpace(strings.TrimRight(clause, ".!！"))
+	next, following := approvalFollowup(rest)
+	if pastRestriction.MatchString(clause) || pastApproval.MatchString(conditionalHead(next)) {
+		return noApprovalEffect
+	}
+	if writeBeforeApproval.MatchString(clause) ||
+		strings.HasSuffix(clause, "前") && writeBeforeApproval.MatchString(clause+" "+next) && !pastApproval.MatchString(conditionalHead(following)) {
+		return approvalBlocksWrite
+	}
+	for _, gate := range approvalGates {
+		match := gate.condition.FindStringIndex(clause)
+		if match == nil {
+			continue
+		}
+		action := strings.TrimSpace(clause[match[1]:])
+		if action == "" && (!gate.implicitAction || strings.HasSuffix(clause, "后") || approvalThen.MatchString(next) || gate.action.MatchString(next)) {
+			if pastApproval.MatchString(conditionalHead(following)) {
+				return noApprovalEffect
+			}
+			action = next
+		}
+		if gate.action.MatchString(action) || action == "" && gate.implicitAction && !requireAction {
+			return approvalBlocksWrite
+		}
+		return approvalConditional
+	}
+	return noApprovalEffect
 }
 
-func waitsForWriteApproval(clause, rest string, requireAction bool) bool {
-	if strings.HasSuffix(clause, "后") || strings.HasSuffix(clause, "前") {
-		if next := withoutExplanations(writeClause.FindString(rest)); next != "" {
-			clause += " " + next
-		}
+func approvalFollowup(rest string) (next, following string) {
+	if span := writeClause.FindStringIndex(rest); span != nil {
+		next = withoutExplanations(rest[span[0]:span[1]])
+		following = withoutExplanations(writeClause.FindString(rest[span[1]:]))
 	}
-	if writeApprovalWithAction.MatchString(clause) {
-		return true
-	}
-	match := writeApprovalHold.FindStringSubmatch(clause)
-	return match != nil && (!requireAction || match[1] != "")
+	return next, following
 }
