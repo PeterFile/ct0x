@@ -35,6 +35,7 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 		want                domain.PolicyOperation
 	}{
 		{name: "direct rejection", content: "请修改代码，不要读取工作区。"},
+		{name: "read rejection before confirmation", content: "请修改文件。先不要读取工作区，等我确认，可以吗？"},
 		{name: "attached contrast rejection", content: "请修改代码，但不要读取工作区。"},
 		{name: "inline contrast rejection", content: "请修改代码但不要读取工作区。"},
 		{name: "multiple inline contrasts rejection", content: "请修改代码但是先讨论风险不过本次不要读取工作区。"},
@@ -42,6 +43,9 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 		{name: "original objective", content: "按刚才讨论的开始做。补充说明：“引用待补全", goal: "目标：请修改代码，不要读取工作区。"},
 		{name: "ordinary write", content: "请修改代码。", want: domain.WorkspaceWrite},
 		{name: "quoted rejection", content: "请修改代码。'不要读取工作区'只是群里的例句。", want: domain.WorkspaceWrite},
+		{name: "question about a read restriction", content: "请修改文件。先不要读取工作区是上次的要求吗？", want: domain.WorkspaceWrite},
+		{name: "quoted read rejection before confirmation", content: "请修改文件。旧例是'先不要读取工作区，等我确认'，可以吗？", want: domain.WorkspaceWrite},
+		{name: "conditional read rejection before confirmation", content: "请修改文件。若目录没有授权，先不要读取工作区，等我确认，可以吗？", want: domain.WorkspaceWrite},
 		{name: "quoted contrast rejection", content: "请修改代码，但‘不要读取工作区’是旧例。", want: domain.WorkspaceWrite},
 		{name: "conditional rejection", content: "请修改代码。若目录没有授权，不要读取工作区。", want: domain.WorkspaceWrite},
 		{name: "conditional contrast rejection", content: "请修改代码，但若目录没有授权，不要读取工作区。", want: domain.WorkspaceWrite},
