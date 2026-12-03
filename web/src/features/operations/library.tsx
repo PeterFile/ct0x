@@ -1,6 +1,7 @@
 import { Fragment, useState } from "react";
+import { useCatalog } from "../../api/queries";
 import type {
-  Artifact, ArtifactContent, ArtifactDiff, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion,
+  Artifact, ArtifactContent, ArtifactDiff, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion, Decision,
   ExperienceInput, Member, Message, MessageResult, ProjectExperience, PublishInput, RetireExperienceInput,
   Review, Scope, ShareExperienceInput, SkillInput, SkillSnapshot, Submission, Task, Thread,
 } from "../../api/types";
@@ -341,8 +342,31 @@ function ExperienceMessages({ scope, context, retiring }: { scope: Scope; contex
   const history = usePage<Message>(context, query(channelPath(scope) + "/history", { thread_id: scope.thread_id }));
   const [original, setOriginal] = useState<Message>();
   const [confirmed, setConfirmed] = useState<Message>();
-  const messages = (history.data?.items ?? []).filter(item => item.thread_id === scope.thread_id);
-  const confirmations = messages.filter(item => item.sender_id === "user");
+  const messages = (history.data?.items ?? []).filter(message => message.project_id === scope.project_id &&
+    message.channel_id === scope.channel_id && (message.effective_thread_id ?? message.thread_id) === scope.thread_id);
+  const policyReplies = new Map<string, Message>();
+  for (const message of messages) {
+    if (message.sender_id === "user" && message.source_kind === "local_user_policy" && message.reply_to_message_id) {
+      policyReplies.set(message.id, message);
+    }
+  }
+  const receiptPath = scope.channel_id && scope.thread_id && policyReplies.size ? query("/api/v1/me/pending-decisions", {
+    status: "answered", project_id: scope.project_id, channel_id: scope.channel_id, thread_id: scope.thread_id,
+  }) : "";
+  const receipts = useCatalog<Decision>(receiptPath, context.revision, context.request);
+  const verifiedAnswers = new Set<string>();
+  for (const receipt of receipts.data ?? []) {
+    if (!receipt.answer_message_id) continue;
+    const message = policyReplies.get(receipt.answer_message_id);
+    if (message && receipt.status === "answered" && receipt.project_id === scope.project_id &&
+      receipt.channel_id === scope.channel_id && receipt.thread_id === scope.thread_id &&
+      receipt.source_message_id === message.reply_to_message_id && receipt.answer_text === message.content) {
+      verifiedAnswers.add(message.id);
+    }
+  }
+  const originals = messages.filter(message => message.source_kind !== "local_user_policy" || verifiedAnswers.has(message.id));
+  const confirmations = originals.filter(message => message.sender_id === "user" &&
+    (message.source_kind === "local_user_chat" || message.source_kind === "local_user_policy"));
   function describe(message: Message) {
     const author = message.sender_id === "user" ? "你" : context.members.find(member => member.id === message.sender_id)?.name ?? "系统或成员";
     const text = message.content.trim().replace(/\s+/g, " ").slice(0, 120);
@@ -352,11 +376,12 @@ function ExperienceMessages({ scope, context, retiring }: { scope: Scope; contex
     {retiring ?
       <SourceSelect name="retirement_message_id" label="停用决定消息" items={confirmations} selected={confirmed}
         onPick={setConfirmed} describe={describe} required /> : <>
-        <SourceSelect name="original_message_id" label="原始消息" items={messages} selected={original} onPick={setOriginal} describe={describe} required />
+        <SourceSelect name="original_message_id" label="原始消息" items={originals} selected={original} onPick={setOriginal} describe={describe} required />
         <SourceSelect name="confirmation_message_id" label="确认消息" items={confirmations} selected={confirmed} onPick={setConfirmed} describe={describe} />
       </>}
+    {receiptPath && <Data data={receipts.data} error={receipts.error}>{null}</Data>}
     <Data {...history}>
-      {!messages.length && <p>此页没有可选的来源消息。</p>}
+      {(!receiptPath || receipts.data) && !(retiring ? confirmations : originals).length && <p>此页没有可选的来源消息。</p>}
     </Data>
     {history.controls}
   </>;
