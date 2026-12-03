@@ -363,6 +363,31 @@ func TestRESTSelectedPiExecutableEarnsItsOwnEvidence(t *testing.T) {
 	assertRestored(b)
 }
 
+func TestRESTPiConnectionChecksIdempotencyBeforeModelValidation(t *testing.T) {
+	fixture := newPiConnectionFixture(t, `{}`)
+	server, _, _ := fixture.open(t, true)
+	const path = "/api/v1/providers/pi/connection"
+	const savedKey = "connect"
+	const incomplete = `{"provider":"offline-vendor"}`
+	want := domain.PiModel{Provider: piFixtureVendor, Model: piFixtureModel}
+	var saved domain.PiModel
+	piConnectionCall(t, server, http.MethodPost, path, piFixtureChoice, savedKey, http.StatusOK, &saved)
+	before := piConnectionStatus(t, server, fixture.executable, domain.AccountLoggedIn)
+	if saved != want || before.PiModel != want || before.CheckedAt.IsZero() {
+		t.Fatalf("initial connection did not commit and probe the model: saved=%+v status=%+v", saved, before)
+	}
+
+	piConnectionCall(t, server, http.MethodPost, path, incomplete, "new-key", http.StatusBadRequest, nil)
+	piConnectionCall(t, server, http.MethodPost, path, `{"provider":`, "malformed-json", http.StatusBadRequest, nil)
+	piConnectionCall(t, server, http.MethodPost, path, incomplete, savedKey, http.StatusConflict, nil)
+	var replay domain.PiModel
+	piConnectionCall(t, server, http.MethodPost, path, piFixtureChoice, savedKey, http.StatusOK, &replay)
+	after := piConnectionStatus(t, server, fixture.executable, domain.AccountLoggedIn)
+	if replay != saved || after.PiModel != before.PiModel || after.PiResolvedModel != before.PiResolvedModel || !after.CheckedAt.Equal(before.CheckedAt) {
+		t.Fatalf("rejected requests or replay changed the connection: replay=%+v before=%+v after=%+v", replay, before, after)
+	}
+}
+
 func TestRESTPiManualConnectionDispatchesWithOriginalAuth(t *testing.T) {
 	testRESTPiManualConnection(t, false)
 }

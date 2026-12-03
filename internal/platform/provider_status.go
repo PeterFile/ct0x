@@ -139,9 +139,6 @@ func (s *Service) SelectPiModel(ctx context.Context, choice domain.PiModel, m do
 	if !ok {
 		return domain.PiModel{}, domain.Unavailable
 	}
-	if choice != (domain.PiModel{}) && !choice.Valid() {
-		return domain.PiModel{}, domain.Problem{Code: domain.Invalid, Message: "请同时填写有效的 Pi 厂商和模型 ID"}
-	}
 	s.reprobeMu.Lock()
 	defer s.reprobeMu.Unlock()
 	prior := s.providerStatus("pi")
@@ -153,6 +150,9 @@ func (s *Service) SelectPiModel(ctx context.Context, choice domain.PiModel, m do
 	}
 	changed := false
 	out, err := mutate(ctx, s, "select_pi_model", domain.LocalUser, "pi", m, func(tx domain.Transaction, events *[]domain.Event) (domain.PiModel, error) {
+		if choice != (domain.PiModel{}) && !choice.Valid() {
+			return domain.PiModel{}, domain.Problem{Code: domain.Invalid, Message: "请同时填写有效的 Pi 厂商和模型 ID"}
+		}
 		if err := tx.SaveProviderObservation(unchecked); err != nil {
 			return domain.PiModel{}, err
 		}
