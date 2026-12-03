@@ -18,7 +18,7 @@ const (
 	writeObjectSuffix    = `(?: *的? *(?:内容|结构|配置|编码))?`
 
 	writeJoin       = ` *(?:以及|或者|并且|和|与|及|或|并|、) *`
-	writeEdit       = `(?:(?:把结果 *)?写入|写|修改|改动|更改|改写|改|编辑|替换|更新|删除|创建|覆盖|实现)`
+	writeEdit       = `(?:(?:(?:把|将) *(?:结果|改动|修改|变更|内容|代码) *)?(?:写入|写回|回写|保存到)|写入|写回|回写|写|保存|修改|改动|更改|改写|改|编辑|替换|更新|删除|创建|覆盖|实现)`
 	writeEditList   = writeEdit + `(?:` + writeJoin + writeEdit + `)*`
 	writeQuantifier = `(?:(?:任何|任意)(?:的|一[个份])?|(?:所有|全部|其他)的?) *`
 	writeAttribute  = `(?:内容|结构|(?:默认)?配置|编码|权限|名称|路径|格式|默认值)`
@@ -45,7 +45,7 @@ const (
 	writeTargets  = writeTarget + `(?:` + writeJoin + writeTarget + `)*`
 	writeMutation = `(?:(?:在工作区 *)?` + writeEditList + ` *` + writeTargets +
 		`|对 *` + writeTargets + ` *(?:进行|作|做)? *(?:任何|任意)? *` + writeEditList + `)`
-	writeRestriction = `(?:` + writeDenial + `(?:` + writeMutation + `(?:` + writeJoin + `(?:` + writeDenial + `)?` + writeMutation + `)*|写入|落盘|写盘|写入磁盘|保存到(?:磁盘|文件)|git worktree)` +
+	writeRestriction = `(?:` + writeDenial + `(?:` + writeMutation + `(?:` + writeJoin + `(?:` + writeDenial + `)?` + writeMutation + `)*|写入|写回|回写|落盘|写盘|存盘|写入磁盘|保存到(?:磁盘|本地|工作区|仓库|文件)|git worktree)` +
 		`|` + writeTargets + ` *(?:都|也|均|一律)? *` + writeDenial + writeEditList + `)`
 	writeOutputOnly  = `(?:只(?:能)?|仅(?:限|可|能)?) *`
 	replyOnlyOutput  = writeOutputOnly + `在 *(?:回复|答复|回答)(?:[里中内])? *(?:展示|显示|列出|贴出|给出|输出|提供) *(.*?)`
