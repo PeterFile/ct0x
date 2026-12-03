@@ -14,7 +14,7 @@ const verificationExecutionStates: Record<RunState, string> = {
   running: "验证执行中",
   cancel_requested: "已请求取消验证",
   unknown: "验证执行结果未知",
-  not_started: "验证执行未启动",
+  not_started: "验证未启动",
   succeeded: "验证轮次已结束",
   failed: "验证执行失败",
   aborted: "验证执行已终止",

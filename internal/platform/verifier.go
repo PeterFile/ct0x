@@ -284,12 +284,15 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil {
 			return out, err
 		}
-		if _, err := enqueue(tx, events, notice, in.VerifierMemberID, domain.Wakeup{TaskID: taskID, AssignmentID: task.Assignment.ID,
-			Reason: verifierPrefix + string(id)}); err != nil {
+		delivery, err := enqueue(tx, events, notice, in.VerifierMemberID, domain.Wakeup{TaskID: taskID, AssignmentID: task.Assignment.ID,
+			Reason: verifierPrefix + string(id)})
+		if err != nil {
 			return out, err
 		}
 		emit(events, domain.EventTask, submittedScope, taskID)
-		return out, tx.InsertVerification(submittedScope, out)
+		request := out
+		request.DeliveryID = delivery.ID
+		return out, tx.InsertVerification(submittedScope, request)
 	})
 }
 

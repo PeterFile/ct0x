@@ -33,11 +33,12 @@ func (r repository) InsertSubmission(s domain.Scope, x domain.Submission) error 
 }
 
 type verificationEvidence struct {
-	Evidence  string    `json:"evidence,omitempty"`
-	RequestID domain.ID `json:"request_id,omitempty"`
-	TurnID    domain.ID `json:"turn_id,omitempty"`
-	AttemptID domain.ID `json:"attempt_id,omitempty"`
-	PolicyID  domain.ID `json:"policy_id,omitempty"`
+	Evidence   string    `json:"evidence,omitempty"`
+	RequestID  domain.ID `json:"request_id,omitempty"`
+	TurnID     domain.ID `json:"turn_id,omitempty"`
+	AttemptID  domain.ID `json:"attempt_id,omitempty"`
+	PolicyID   domain.ID `json:"policy_id,omitempty"`
+	DeliveryID domain.ID `json:"delivery_id,omitempty"`
 }
 
 const verificationColumns = `SELECT v.id,v.submission_id,v.kind,v.outcome,v.evidence_json,v.task_id,v.verifier_id,v.created_at,
@@ -51,15 +52,22 @@ const verificationScope = ` WHERE v.project_id=? AND v.channel_id=?`
 const verificationHistory = `WITH verdicts AS MATERIALIZED (
 	SELECT id,submission_id,verifier_id,evidence_json->>'request_id' AS request_id
 	FROM verifications WHERE project_id=? AND channel_id=? AND task_id=? AND outcome<>'pending' AND id<>evidence_json->>'request_id'
-	)` + verificationColumns + `,COALESCE(run.state,''),COALESCE(run.id,''),COALESCE(attempt.id,''),COALESCE(verdict.id,'')` + verificationTables + `
-	LEFT JOIN attempts attempt ON attempt.id=(
+	)` + verificationColumns + `,
+	COALESCE(run.state,CASE WHEN request_wake.state='suppressed' THEN 'not_started' END,''),
+	COALESCE(run.id,''),COALESCE(attempt.id,''),COALESCE(verdict.id,'')` + verificationTables + `
+	LEFT JOIN wakeups request_wake ON request_wake.delivery_id=v.evidence_json->>'delivery_id'
+		AND v.outcome='pending' AND v.id=v.evidence_json->>'request_id'
+		AND request_wake.project_id=v.project_id AND request_wake.channel_id=v.channel_id
+		AND request_wake.task_id=v.task_id AND request_wake.member_id=v.verifier_id
+		AND request_wake.reason='` + domain.VerifierWakeupPrefix + `' || v.id
+	LEFT JOIN attempts attempt ON attempt.id=CASE WHEN request_wake.id IS NOT NULL THEN request_wake.attempt_id ELSE (
 		SELECT a.id FROM attempts a
 		JOIN turns t ON t.id=a.turn_id AND t.member_id=a.actor_id
 		JOIN wakeups w ON w.id=t.wakeup_id AND w.attempt_id=a.id
 		WHERE v.outcome='pending' AND v.id=v.evidence_json->>'request_id'
 		AND a.task_id=v.task_id AND a.task_revision=s.task_revision AND a.project_id=v.project_id AND a.channel_id=v.channel_id
 		AND a.actor_id=v.verifier_id AND w.task_id=v.task_id AND w.reason='` + domain.VerifierWakeupPrefix + `' || v.id LIMIT 1
-	)
+	) END
 	LEFT JOIN turns run ON run.id=attempt.turn_id
 	LEFT JOIN verdicts verdict ON v.outcome='pending' AND v.id=v.evidence_json->>'request_id'
 		AND verdict.request_id=v.id AND verdict.submission_id=v.submission_id AND verdict.verifier_id=v.verifier_id` + verificationScope
@@ -74,6 +82,7 @@ func scanVerificationColumns(row scanner, v *domain.Verification, extra ...any) 
 	err := row.Scan(append([]any{&v.ID, &v.SubmissionID, &v.Kind, &v.Outcome, jsonInto(&evidence), &v.TaskID, &v.VerifierID, when(&v.CreatedAt),
 		&v.TaskRevision, jsonInto(&v.Artifacts)}, extra...)...)
 	v.Evidence, v.RequestID, v.TurnID, v.AttemptID, v.PolicyID = evidence.Evidence, evidence.RequestID, evidence.TurnID, evidence.AttemptID, evidence.PolicyID
+	v.DeliveryID = evidence.DeliveryID
 	return err
 }
 
@@ -95,7 +104,7 @@ func (r repository) Verification(s domain.Scope, id domain.ID) (domain.Verificat
 }
 
 func (r repository) InsertVerification(s domain.Scope, v domain.Verification) error {
-	evidence := verificationEvidence{Evidence: v.Evidence, RequestID: v.RequestID, TurnID: v.TurnID, AttemptID: v.AttemptID, PolicyID: v.PolicyID}
+	evidence := verificationEvidence{Evidence: v.Evidence, RequestID: v.RequestID, TurnID: v.TurnID, AttemptID: v.AttemptID, PolicyID: v.PolicyID, DeliveryID: v.DeliveryID}
 	query := `INSERT INTO verifications(id,project_id,channel_id,task_id,submission_id,verifier_id,kind,outcome,evidence_json,created_at)
 		SELECT ?,project_id,channel_id,task_id,id,?,?,?,?,? FROM submissions s
 		WHERE id=? AND task_id=? AND project_id=? AND channel_id=?`

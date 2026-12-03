@@ -278,6 +278,7 @@ type Verification struct {
 	Artifacts      []ArtifactRef `json:"artifacts,omitempty"`
 	CreatedAt      time.Time     `json:"created_at"`
 	PolicyID       ID            `json:"-"`
+	DeliveryID     ID            `json:"-"`
 }
 
 type ReviewOutcome string

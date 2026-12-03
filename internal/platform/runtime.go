@@ -215,8 +215,14 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return err
 		}
 		verifying := strings.HasPrefix(w.Reason, verifierPrefix)
-		if !verifying && (member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != w.TaskID)) {
+		suppress := func() error {
+			if verifying {
+				emit(events, domain.EventTask, w.Scope, w.TaskID)
+			}
 			return suppressWake(tx, w)
+		}
+		if !verifying && (member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != w.TaskID)) {
+			return suppress()
 		}
 		var task domain.TaskDetails
 		var attempt domain.Attempt
@@ -227,11 +233,11 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 			if (!verifying && task.Status != domain.TaskOpen) || task.Assignment == nil || task.Mandate == nil ||
 				task.Assignment.ID != w.AssignmentID || task.Assignment.MandateID != task.Mandate.ID {
-				return suppressWake(tx, w)
+				return suppress()
 			}
 			p, err := taskAuthority(tx, w.Scope, task)
 			if errors.Is(err, domain.PreconditionFailed) {
-				return suppressWake(tx, w)
+				return suppress()
 			} else if err != nil {
 				return err
 			}
@@ -239,13 +245,13 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			case verifying:
 				if _, err := verificationForWake(tx, w, task, p, member); err != nil {
 					if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) {
-						return suppressWake(tx, w)
+						return suppress()
 					}
 					return err
 				}
 			case task.Assignment.MemberID != member.ID:
 				if _, err := delegatedWake(tx, w, task, p); err != nil || !s.supportsMCPTools(s.providerStatus(member.ProviderID)) {
-					return suppressWake(tx, w)
+					return suppress()
 				}
 			default:
 				for _, t := range active {
@@ -264,7 +270,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return err
 				}
 				if attempt.State != domain.RunStarting || attempt.TaskRevision != task.Revision || attempt.AssignmentID != task.Assignment.ID {
-					return suppressWake(tx, w)
+					return suppress()
 				}
 			}
 			if !verifying {
@@ -282,7 +288,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 				if scheduler.Active(attempt.State) {
 					if w.Reason == "authorized_work" && attempt.TurnID == "" {
-						return suppressWake(tx, w)
+						return suppress()
 					}
 					return domain.Conflict
 				}
@@ -294,7 +300,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				if !readyProvider(status) {
 					return domain.Conflict
 				}
-				return suppressWake(tx, w)
+				return suppress()
 			}
 		} else if !readyProvider(status) {
 			return domain.Unavailable
@@ -322,23 +328,23 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				q.Before = page.NextCursor
 			}
 			if !pending {
-				return suppressWake(tx, w)
+				return suppress()
 			}
 		}
 		if _, err := tx.Message(w.Scope, del.MessageID); errors.Is(err, domain.NotFound) {
-			return suppressWake(tx, w)
+			return suppress()
 		} else if err != nil {
 			return err
 		}
 		grants, err := taskGrants(tx, w.Scope, task, member.ID)
 		if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
-			return suppressWake(tx, w)
+			return suppress()
 		}
 		if err != nil {
 			return err
 		}
 		if task.WorkspaceWrite && task.Assignment.MemberID == member.ID && len(grants) == 0 {
-			return suppressWake(tx, w)
+			return suppress()
 		}
 		at := now()
 		session, err := tx.MemberSession(w.Scope, w.MemberID)
