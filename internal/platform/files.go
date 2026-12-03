@@ -275,10 +275,16 @@ func writableArtifact(r domain.Reader, a access, in domain.PublishInput) error {
 	if err != nil {
 		return err
 	}
-	if v.AuthorID == a.member.ID || (a.task.ID != "" && v.SourceTaskID == a.task.ID && a.delegation == nil) {
-		return nil
+	authored := v.AuthorID == a.member.ID
+	sameTask := taskArtifact(a.task, v)
+	allowed := authored || sameTask
+	if a.delegation != nil {
+		allowed = authored && sameTask
 	}
-	return domain.Forbidden
+	if !allowed {
+		return domain.Forbidden
+	}
+	return nil
 }
 
 func artifactText(ctx context.Context, a access, in domain.PublishInput) (string, error) {
