@@ -25,6 +25,7 @@ type taskRun struct {
 	request  domain.RunRequest
 	identity domain.ExecutionIdentity
 	release  chan struct{}
+	outcome  chan domain.RunState
 }
 
 type collaborationFixture struct {
@@ -83,7 +84,7 @@ func collaborationSetupWithDescription(t *testing.T, workspaceWrite bool, descri
 			return domain.ExecutionReceipt{}, err
 		}
 		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}
-		run := taskRun{request: req, release: make(chan struct{})}
+		run := taskRun{request: req, release: make(chan struct{}), outcome: make(chan domain.RunState, 1)}
 		if !verifying {
 			id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 			if err != nil {
@@ -93,6 +94,7 @@ func collaborationSetupWithDescription(t *testing.T, workspaceWrite bool, descri
 		}
 		f.running <- run
 		select {
+		case receipt.State = <-run.outcome:
 		case <-run.release:
 		case <-ctx.Done():
 		}

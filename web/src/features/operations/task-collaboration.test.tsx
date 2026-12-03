@@ -388,6 +388,54 @@ it.each(["unknown", "cancel_requested"] as const)("负责人执行处于 %s 冻�
   expect(taskDetails.queryByRole("button", { name: "回交协调员" })).not.toBeInTheDocument();
 });
 
+it.each([
+  ["aborted", "succeeded"],
+  ["aborted", undefined],
+  ["aborted_after_crash", "running"],
+  ["failed_reconciled", "succeeded"],
+  ["succeeded", "failed_reconciled"],
+] as const)("尝试为 %s 或轮次为 %s 时暂停新委派，新的执行可以继续委派", async (attemptState, turnState) => {
+  const previous = { ...ownerAttempt, state: attemptState, turn_id: turnState ? ownerTurn.id : undefined };
+  const next = { ...ownerAttempt, id: "next-attempt", state: "succeeded", turn_id: "next-turn" };
+  let current = task;
+  const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
+    if (options?.method === "POST") return { id: "receipt" };
+    if (endpoint === tasks) return { items: [current] };
+    if (endpoint === path) return current;
+    if (endpoint === "/api/v1/providers") return providers;
+    if (endpoint === path + "/attempts?limit=100") return { items: current === task ? [previous] : [next, previous] };
+    if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return { ...ownerTurn, state: turnState };
+    if (endpoint === "/api/v1/me/agent-runs/" + next.turn_id) return { ...ownerTurn, id: next.turn_id, state: next.state };
+    if (endpoint === executionPolicyPath) return { ...preparationPolicy, coordinator_member_id: members[2].id };
+    if (endpoint === path + "/delegations") return { items: [delegation] };
+    if (endpoint === path + "/reports") return { items: [report] };
+    return { items: [] };
+  });
+  const panel = (revision: number) => <OperationsPanel section="tasks" scope={scope} revision={revision} members={members} request={request as ApiRequest} />;
+  const { rerender } = render(panel(0));
+  fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
+  const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(taskDetails.getByText("任务内协作"));
+  const unavailable = /负责人当前执行已结束.*发起委派/;
+  expect(await taskDetails.findByText(unavailable)).toBeVisible();
+  expect(taskDetails.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
+  expect(taskDetails.queryByText("等待负责人开始执行。")).not.toBeInTheDocument();
+  expect(await taskDetails.findByText("核查周末样本")).toBeVisible();
+  expect(await taskDetails.findByText("样本的来源已核对")).toBeVisible();
+  if (turnState) expect(await taskDetails.findByRole("button", { name: "回交协调员" })).toBeEnabled();
+
+  current = { ...task, active_attempt_id: next.id };
+  rerender(panel(1));
+  fireEvent.change(await taskDetails.findByLabelText("协作成员"), { target: { value: "worker" } });
+  expect(taskDetails.queryByText(unavailable)).not.toBeInTheDocument();
+  fireEvent.change(taskDetails.getByLabelText("委派问题"), { target: { value: "核查新样本" } });
+  fireEvent.click(taskDetails.getByRole("button", { name: "委派工作" }));
+  expect(await screen.findByText("委派已登记。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
+    method: "POST", body: expect.objectContaining({ delegate_member_id: "worker", question: "核查新样本" }),
+  });
+});
+
 it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工具的提交话题成员", async submittedBy => {
   const submitted = { ...task, thread_id: "origin", status: "submitted", current_submission_id: "submission", verification_required: true };
   const originMember = { ...member("origin-only", "起源话题成员"), lifecycle: "temporary", thread_id: "origin", provider_id: "native" } as const;
