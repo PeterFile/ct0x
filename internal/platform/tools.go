@@ -388,7 +388,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			}
 			return s.toolWorkspaceRead(ctx, id, in)
 		}
-		return s.toolReadArtifact(ctx, id, in)
+		return s.toolReadArtifact(ctx, id, in, call.DeferReceipt)
 	case domain.ToolSearchSkills:
 		in, ok := call.Input.(domain.ToolSearchSkillsInput)
 		if !ok {

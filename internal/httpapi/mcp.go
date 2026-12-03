@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
@@ -103,7 +104,8 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 			}
 			return
 		}
-		observe := func() { s.ObserveMCP(context.WithoutCancel(r.Context()), identity) }
+		deliveryCtx := context.WithoutCancel(r.Context())
+		observe := func() { s.ObserveMCP(deliveryCtx, identity) }
 		switch call.Method {
 		case "initialize":
 			var params struct {
@@ -158,8 +160,20 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 					writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
 					return
 				}
-				result, err := callTool(s, r.Context(), identity, domain.MemberCall{Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input)})
-				writeToolResult(w, call.ID, result, err, observe)
+				var receipt domain.ToolResponseReceipt
+				result, err := callTool(s, r.Context(), identity, domain.MemberCall{
+					Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input),
+					DeferReceipt: func(record domain.ToolResponseReceipt) { receipt = record },
+				})
+				writeToolResult(w, call.ID, result, err, func() {
+					observe()
+					if receipt == nil {
+						return
+					}
+					if err := receipt(deliveryCtx); err != nil {
+						slog.Error("MCP 工具响应回执落盘失败", "turn_id", identity.TurnID, "tool", tool.Name, "error", err)
+					}
+				})
 				return
 			}
 			writeRPCError(w, 200, call.ID, -32602, "未定义此成员工具")

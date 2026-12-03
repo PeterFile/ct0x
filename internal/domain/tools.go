@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 type SkillSource string
 
@@ -311,10 +314,13 @@ type ToolCreateSkillDraftInput struct {
 	Content string `json:"content"`
 }
 
+type ToolResponseReceipt func(context.Context) error
+
 type MemberCall struct {
 	Name          ToolName
 	Input         any
 	PayloadSHA256 string
+	DeferReceipt  func(ToolResponseReceipt) `json:"-"`
 }
 
 type ExecutionIdentity struct {

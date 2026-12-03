@@ -465,7 +465,7 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 		if !ok || ref.ArtifactID == "" || ref.VersionID == "" {
 			return nil, domain.Invalid
 		}
-		return s.readVerifierArtifact(ctx, id, ref)
+		return s.readVerifierArtifact(ctx, id, ref, call.DeferReceipt)
 	case domain.ToolRecordVerification:
 		in, ok := call.Input.(domain.ToolRecordVerificationInput)
 		if !ok {
@@ -501,8 +501,8 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 	}
 }
 
-func (s *Service) readVerifierArtifact(ctx context.Context, id domain.ExecutionIdentity, ref domain.ArtifactRef) (domain.ToolReadArtifactResult, error) {
-	return s.readArtifactVersion(ctx, id, func(r domain.Reader) (domain.ArtifactVersion, error) {
+func (s *Service) readVerifierArtifact(ctx context.Context, id domain.ExecutionIdentity, ref domain.ArtifactRef, deferReceipt func(domain.ToolResponseReceipt)) (domain.ToolReadArtifactResult, error) {
+	return s.readArtifactVersion(ctx, id, deferReceipt, func(r domain.Reader) (domain.ArtifactVersion, error) {
 		a, err := boundVerifierAccess(r, id)
 		if err != nil {
 			return domain.ArtifactVersion{}, err

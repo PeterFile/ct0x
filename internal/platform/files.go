@@ -124,7 +124,7 @@ func auditTurnRead(tx domain.Transaction, events *[]domain.Event, id domain.Exec
 	return nil
 }
 
-func (s *Service) readArtifactVersion(ctx context.Context, id domain.ExecutionIdentity, authorize func(domain.Reader) (domain.ArtifactVersion, error)) (domain.ToolReadArtifactResult, error) {
+func (s *Service) readArtifactVersion(ctx context.Context, id domain.ExecutionIdentity, deferReceipt func(domain.ToolResponseReceipt), authorize func(domain.Reader) (domain.ArtifactVersion, error)) (domain.ToolReadArtifactResult, error) {
 	var out domain.ToolReadArtifactResult
 	version, err := view(ctx, s, authorize)
 	if err != nil {
@@ -134,25 +134,41 @@ func (s *Service) readArtifactVersion(ctx context.Context, id domain.ExecutionId
 	if err != nil {
 		return out, err
 	}
-	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		current, err := authorize(tx)
+	revalidate := func(r domain.Reader) error {
+		current, err := authorize(r)
 		if err != nil {
 			return err
 		}
 		if current.BlobHash != version.BlobHash || current.Size != version.Size {
 			return domain.PreconditionFailed
 		}
-		actual := domain.ArtifactRef{ArtifactID: content.Version.ArtifactID, VersionID: content.Version.ID}
+		return nil
+	}
+	actual := domain.ArtifactRef{ArtifactID: content.Version.ArtifactID, VersionID: content.Version.ID}
+	record := func(tx domain.Transaction, events *[]domain.Event) error {
 		return auditTurnRead(tx, events, id, "artifact_read", actual)
-	})
-	if err != nil {
-		return out, err
+	}
+	if deferReceipt != nil {
+		if err := s.db.View(ctx, revalidate); err != nil {
+			return out, err
+		}
+		deferReceipt(func(ctx context.Context) error { return s.update(ctx, record) })
+	} else {
+		err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+			if err := revalidate(tx); err != nil {
+				return err
+			}
+			return record(tx, events)
+		})
+		if err != nil {
+			return out, err
+		}
 	}
 	return domain.ToolReadArtifactResult{ArtifactContent: &content}, nil
 }
 
-func (s *Service) toolReadArtifact(ctx context.Context, id domain.ExecutionIdentity, in domain.ToolReadArtifactInput) (domain.ToolReadArtifactResult, error) {
-	return s.readArtifactVersion(ctx, id, func(r domain.Reader) (domain.ArtifactVersion, error) {
+func (s *Service) toolReadArtifact(ctx context.Context, id domain.ExecutionIdentity, in domain.ToolReadArtifactInput, deferReceipt func(domain.ToolResponseReceipt)) (domain.ToolReadArtifactResult, error) {
+	return s.readArtifactVersion(ctx, id, deferReceipt, func(r domain.Reader) (domain.ArtifactVersion, error) {
 		a, err := memberAccess(r, id, domain.ToolReadArtifact, false)
 		if err != nil {
 			return domain.ArtifactVersion{}, err
