@@ -73,13 +73,26 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"acp", "timeout", domain.RunUnknown, "", true, true},
 		{"non-interactive", "success", domain.RunSucceeded, "reply", true, false},
 		{"non-interactive", "failure", domain.RunFailed, "", true, false},
+		{"non-interactive", "escaped-status", domain.RunSucceeded, "reply", true, false},
+		{"non-interactive", "null-text", domain.RunSucceeded, "", true, false},
 		{"non-interactive", "exit-only", domain.RunUnknown, "", false, true},
 		{"non-interactive", "crash", domain.RunUnknown, "", false, true},
 		{"non-interactive", "bad-json", domain.RunUnknown, "", false, true},
 		{"non-interactive", "wrong-version", domain.RunUnknown, "", false, true},
+		{"non-interactive", "uppercase-status", domain.RunUnknown, "", false, true},
+		{"non-interactive", "mixed-case-version", domain.RunUnknown, "", false, true},
+		{"non-interactive", "uppercase-text", domain.RunUnknown, "", false, true},
+		{"non-interactive", "missing-version", domain.RunUnknown, "", false, true},
+		{"non-interactive", "missing-status", domain.RunUnknown, "", false, true},
+		{"non-interactive", "null-version", domain.RunUnknown, "", false, true},
+		{"non-interactive", "null-status", domain.RunUnknown, "", false, true},
+		{"non-interactive", "string-version", domain.RunUnknown, "", false, true},
+		{"non-interactive", "numeric-text", domain.RunUnknown, "", false, true},
 		{"non-interactive", "duplicate", domain.RunUnknown, "", false, true},
+		{"non-interactive", "duplicate-same-line", domain.RunUnknown, "", false, true},
 		{"non-interactive", "duplicate-status", domain.RunUnknown, "", false, true},
 		{"non-interactive", "duplicate-status-alias", domain.RunUnknown, "", false, true},
+		{"non-interactive", "duplicate-escaped-status", domain.RunUnknown, "", false, true},
 		{"non-interactive", "duplicate-version", domain.RunUnknown, "", false, true},
 		{"non-interactive", "duplicate-text", domain.RunUnknown, "", false, true},
 		{"non-interactive", "oversize-tail", domain.RunUnknown, "", false, true},
@@ -183,6 +196,8 @@ func TestGenericAdapterCancellationReceipts(t *testing.T) {
 		modes := []string{"cancelled", "cancel-lost"}
 		if transport == "acp" {
 			modes = append(modes, "cancel-conflict")
+		} else {
+			modes = append(modes, "cancel-uppercase-status")
 		}
 		for _, mode := range modes {
 			t.Run(transport+"/"+mode, func(t *testing.T) {
@@ -234,6 +249,9 @@ func TestGenericAdapterCancellationReceipts(t *testing.T) {
 				}
 				select {
 				case got := <-done:
+					if transport == "non-interactive" && (got.receipt.AcceptedAt != nil) != (mode == "cancelled") {
+						t.Errorf("unexpected input acceptance for %s: %t", mode, got.receipt.AcceptedAt != nil)
+					}
 					if mode == "cancel-conflict" {
 						if _, err := os.Stat(filepath.Join(req.CWD, "trailing-frames-written")); err != nil {
 							t.Fatal("fixture did not write the conflicting stop after stdin closed")

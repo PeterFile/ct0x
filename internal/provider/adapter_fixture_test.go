@@ -339,16 +339,42 @@ func nonInteractiveFixture(mode string) int {
 		output = success
 	case "failure":
 		output, exit = `{"version":1,"status":"failed"}`+"\n", 1
+	case "escaped-status":
+		output = `{"version":1,"statu\u0073":"succeeded","text":"reply"}` + "\n"
+	case "null-text":
+		output = `{"version":1,"status":"succeeded","text":null}` + "\n"
 	case "bad-json":
 		output = "human readable output\n"
 	case "wrong-version":
 		output = `{"version":2,"status":"succeeded","text":"reply"}` + "\n"
+	case "uppercase-status":
+		output = `{"version":1,"STATUS":"succeeded"}` + "\n"
+	case "mixed-case-version":
+		output, exit = `{"Version":1,"status":"failed"}`+"\n", 1
+	case "uppercase-text":
+		output = `{"version":1,"status":"succeeded","TEXT":"reply"}` + "\n"
+	case "missing-version":
+		output = `{"status":"succeeded"}` + "\n"
+	case "missing-status":
+		output = `{"version":1}` + "\n"
+	case "null-version":
+		output = `{"version":null,"status":"succeeded"}` + "\n"
+	case "null-status":
+		output = `{"version":1,"status":null}` + "\n"
+	case "string-version":
+		output = `{"version":"1","status":"succeeded"}` + "\n"
+	case "numeric-text":
+		output = `{"version":1,"status":"succeeded","text":1}` + "\n"
 	case "duplicate":
 		output = success + success
+	case "duplicate-same-line":
+		output = strings.TrimSpace(success) + " " + success
 	case "duplicate-status":
 		output = `{"version":1,"status":"failed","status":"succeeded","text":"reply"}` + "\n"
 	case "duplicate-status-alias":
 		output = `{"version":1,"status":"failed","Statu\u0073":"succeeded","text":"reply"}` + "\n"
+	case "duplicate-escaped-status":
+		output = `{"version":1,"status":"failed","statu\u0073":"succeeded"}` + "\n"
 	case "duplicate-version":
 		output = `{"version":null,"version":1,"status":"succeeded","text":"reply"}` + "\n"
 	case "duplicate-text":
@@ -369,12 +395,15 @@ func nonInteractiveFixture(mode string) int {
 		<-stop
 		fixtureMark("cancel-received")
 		return 2
-	case "cancelled", "cancel-lost":
+	case "cancelled", "cancel-lost", "cancel-uppercase-status":
 		<-stop
 		fixtureMark("cancel-received")
 		fixtureAwaitRelease()
-		if mode == "cancelled" {
+		switch mode {
+		case "cancelled":
 			output, exit = cancelled, 2
+		case "cancel-uppercase-status":
+			output, exit = `{"version":1,"STATUS":"cancelled"}`+"\n", 2
 		}
 	}
 	_, _ = io.WriteString(os.Stderr, "ignored synthetic diagnostic\n")
