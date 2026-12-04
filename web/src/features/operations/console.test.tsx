@@ -82,6 +82,44 @@ it("运行时间线显示实际读取的成果版本，重新打开详情后仍�
   await openReceipt();
 });
 
+it("运行时间线在失败回执旁保留已登记的独立验证结论", async () => {
+  const verification = {
+    id: "verdict", outcome: "passed", evidence: "固定提交与验收要求一致",
+    submission_id: "pinned-submission", request_id: "verification-request", created_at: at(4),
+    artifacts: [{ artifact_id: "artifact", version_id: "verified-version" }],
+  };
+  const detail = {
+    ...run, state: "failed", verification, activity_next_cursor: "earlier",
+    receipt: { state: "failed", finished_at: at(5) },
+  };
+  const request = api({
+    ["GET " + runPath]: page(detail),
+    ["GET " + runPath + "/turn"]: detail,
+    ["GET " + runPath + "/turn/activity?before=earlier&limit=200"]: {
+      verification, messages: [{ id: "progress", content: "核对固定成果", created_at: at(3) }],
+    },
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /^失败/ }));
+  const timeline = within(await screen.findByRole("list", { name: "运行时间线" }));
+  const heading = timeline.getByText("独立验证结论");
+  const entry = within(heading.closest("li")!);
+  expect(entry.getByText("验证通过")).toBeVisible();
+  expect(entry.getByText("固定提交与验收要求一致")).toBeVisible();
+  fireEvent.click(heading);
+  expect(entry.getByText("pinned-submission")).toBeVisible();
+  expect(entry.getByText("verification-request")).toBeVisible();
+  expect(entry.getByText("verified-version", { exact: false })).toBeVisible();
+  const receipt = within(timeline.getByText("执行回执").closest("li")!);
+  expect(receipt.getByText("失败")).toBeVisible();
+  expect(timeline.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 4, 5].map(at));
+  fireEvent.click(screen.getByRole("button", { name: "更早的活动" }));
+  expect(await screen.findByText("核对固定成果")).toBeVisible();
+  const earlier = within(screen.getByRole("list", { name: "运行时间线" }));
+  expect(earlier.getAllByText("独立验证结论")).toHaveLength(1);
+  expect(earlier.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 3, 4, 5].map(at));
+});
+
 it("第 201 条成员发言可沿同一运行时间线回看", async () => {
   const messages = Array.from({ length: 201 }, (_, i) => ({
     id: `message-${201 - i}`, content: `本轮记录 ${201 - i}`, created_at: at(4),

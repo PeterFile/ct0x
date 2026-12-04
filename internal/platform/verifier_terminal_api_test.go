@@ -100,6 +100,26 @@ func TestVerifierTerminalReceiptWithoutVerdict(t *testing.T) {
 		checks[0].RequestID != second.ID || checks[0].Evidence != "固定提交与验收要求一致" {
 		t.Fatalf("provider failure changed the recorded verdict: %+v", checks)
 	}
+	type runReadback struct {
+		State        domain.RunState      `json:"state"`
+		Verification *domain.Verification `json:"verification"`
+	}
+	const runPath = "/api/v1/me/agent-runs/"
+	for _, suffix := range []string{"", "/activity?limit=1"} {
+		run := response[runReadback](t, f.request("GET", runPath+string(secondID.TurnID)+suffix, "", "", ""), http.StatusOK)
+		if suffix == "" && run.State != domain.RunFailed {
+			t.Errorf("run detail state = %q, want failed", run.State)
+		}
+		check := run.Verification
+		if check == nil || check.ID != verdict.ID || check.Outcome != domain.VerificationPassed || check.Evidence != "固定提交与验收要求一致" ||
+			check.SubmissionID != f.submission.ID || check.TurnID != secondID.TurnID || check.RequestID != second.ID {
+			t.Errorf("run %q%s has verification %+v, want its durable verdict %+v", secondID.TurnID, suffix, check, verdict)
+		}
+		previous := response[runReadback](t, f.request("GET", runPath+string(id.TurnID)+suffix, "", "", ""), http.StatusOK)
+		if previous.Verification != nil {
+			t.Errorf("run %q%s exposed another execution's verification: %+v", id.TurnID, suffix, previous.Verification)
+		}
+	}
 	detail := response[domain.TaskDetails](t, f.request("GET", f.path(), "", "", ""), http.StatusOK)
 	if detail.Status != domain.TaskSubmitted || detail.CurrentSubmissionID != f.submission.ID || detail.ActiveAttemptID != f.submission.AttemptID {
 		t.Errorf("verifier affected the submission or original assignment: %+v", detail)
