@@ -1,0 +1,392 @@
+package workspacefs
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
+
+	"agentworkspace/internal/domain"
+)
+
+type WorktreeVolumeCheckout struct {
+	Volume       WorktreeVolume `json:"volume"`
+	WorktreePath string         `json:"worktree_path"`
+	MirrorPath   string         `json:"mirror_path"`
+	BaseCommit   string         `json:"base_commit"`
+	RootIdentity string         `json:"root_identity"`
+}
+
+type WorktreeVolumeSnapshot struct {
+	WorktreeVolumeCheckout
+	Head             string `json:"head"`
+	Tree             string `json:"tree"`
+	Patch            string `json:"patch"`
+	SnapshotIdentity string `json:"snapshot_identity"`
+}
+
+type volumeCheckoutJournal struct {
+	Source         string                `json:"source"`
+	SourceIdentity volumeBackingIdentity `json:"source_identity"`
+	Base           string                `json:"base"`
+	Root           volumeBackingIdentity `json:"root"`
+}
+
+func MaterializeWorktreeVolume(ctx context.Context, parent string, attemptID domain.ID, generation, source, base string) (WorktreeVolumeCheckout, error) {
+	if !commitID.MatchString(base) {
+		return WorktreeVolumeCheckout{}, ErrWorktreeReviewChanged
+	}
+	control, err := openVolumeControl(parent, attemptID, false, darwinWorktreeVolumeDriver{run: runWorktreeVolumeTool})
+	if err != nil {
+		return WorktreeVolumeCheckout{}, err
+	}
+	defer control.lock.Close()
+	volume, _, err := control.observe(ctx)
+	if err != nil {
+		return WorktreeVolumeCheckout{}, err
+	}
+	if volume.Generation != generation || volume.Phase != WorktreeVolumeWritable || volume.Mount != WorktreeVolumeWriteMount {
+		return WorktreeVolumeCheckout{}, ErrWorktreeVolumeChanged
+	}
+
+	gitBinary, err := volumeAppleGit(ctx, control.dir)
+	if err != nil {
+		return WorktreeVolumeCheckout{}, err
+	}
+	source, identity, format, err := volumeSource(ctx, gitBinary, source, base, control.dir)
+	if err != nil {
+		return WorktreeVolumeCheckout{}, err
+	}
+	if control.state.Checkout == nil {
+		control.state.Checkout = &volumeCheckoutJournal{Source: source, SourceIdentity: identity, Base: base}
+		if err := control.save(); err != nil {
+			return WorktreeVolumeCheckout{}, err
+		}
+	} else if existing := control.state.Checkout; existing.Source != source || existing.SourceIdentity != identity || existing.Base != base {
+		return WorktreeVolumeCheckout{}, ErrWorktreeVolumeChanged
+	}
+	destination := filepath.Join(volume.WritablePath, "checkout")
+	if _, err := os.Lstat(destination); errors.Is(err, os.ErrNotExist) {
+		if control.state.Checkout.Root != (volumeBackingIdentity{}) {
+			return WorktreeVolumeCheckout{}, ErrWorktreeVolumeChanged
+		}
+		if err := buildVolumeCheckout(ctx, gitBinary, control.dir, volume.WritablePath, source, base, format, destination); err != nil {
+			return WorktreeVolumeCheckout{}, err
+		}
+	} else if err != nil {
+		return WorktreeVolumeCheckout{}, err
+	}
+	checked, err := checkVolumeCheckout(ctx, volume, volume.WritablePath, control.dir, *control.state.Checkout)
+	if err != nil {
+		return WorktreeVolumeCheckout{}, err
+	}
+	if control.state.Checkout.Root == (volumeBackingIdentity{}) {
+		root, err := volumePathIdentity(checked.WorktreePath)
+		if err != nil {
+			return WorktreeVolumeCheckout{}, err
+		}
+		control.state.Checkout.Root = root
+		if err := control.save(); err != nil {
+			return WorktreeVolumeCheckout{}, err
+		}
+	}
+	return checked, nil
+}
+
+func InspectWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string) (WorktreeVolumeSnapshot, error) {
+	control, err := openVolumeControl(parent, attemptID, false, darwinWorktreeVolumeDriver{run: runWorktreeVolumeTool})
+	if err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	defer control.lock.Close()
+	volume, _, err := control.observe(ctx)
+	if err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	checkout := control.state.Checkout
+	if volume.Generation != generation || volume.Phase != WorktreeVolumeReview || volume.Mount != WorktreeVolumeReadMount ||
+		checkout == nil || checkout.Root == (volumeBackingIdentity{}) {
+		return WorktreeVolumeSnapshot{}, ErrWorktreeVolumeChanged
+	}
+	work, err := checkVolumeCheckout(ctx, volume, volume.ReviewPath, control.dir, *checkout)
+	if err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	snapshot, err := inspectVolumeGitSnapshot(ctx, work, control.dir)
+	if err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	confirmed, _, err := control.observe(ctx)
+	if err != nil || confirmed != volume {
+		return WorktreeVolumeSnapshot{}, errors.Join(ErrWorktreeVolumeChanged, err)
+	}
+	return snapshot, nil
+}
+
+func volumeSource(ctx context.Context, gitBinary, source, base, scratch string) (string, volumeBackingIdentity, string, error) {
+	source, _, _, err := ResolveRoot(source)
+	if err != nil {
+		return "", volumeBackingIdentity{}, "", err
+	}
+	common := filepath.Join(source, ".git")
+	if err := checkVolumeDirectory(common); err != nil {
+		return "", volumeBackingIdentity{}, "", errors.Join(ErrWorktreeUnavailable, err)
+	}
+	objects := filepath.Join(common, "objects")
+	if err := checkVolumeDirectory(objects); err != nil {
+		return "", volumeBackingIdentity{}, "", err
+	}
+	if _, err := os.Lstat(filepath.Join(objects, "info", "alternates")); !errors.Is(err, os.ErrNotExist) {
+		return "", volumeBackingIdentity{}, "", errors.Join(ErrWorktreeUnavailable, err)
+	}
+	sourceGit := func(args ...string) (string, error) {
+		return worktreeGitResult(volumeSourceGit(ctx, gitBinary, source, scratch, args...))
+	}
+	top, err := sourceGit("rev-parse", "--show-toplevel")
+	if err != nil || strings.TrimSpace(top) != source {
+		return "", volumeBackingIdentity{}, "", errors.Join(ErrWorktreeUnavailable, err)
+	}
+	actual, err := sourceGit("rev-parse", "--verify", base+"^{commit}")
+	if err != nil || strings.TrimSpace(actual) != base {
+		return "", volumeBackingIdentity{}, "", errors.Join(ErrWorktreeReviewChanged, err)
+	}
+	format, err := sourceGit("rev-parse", "--show-object-format")
+	format = strings.TrimSpace(format)
+	if err != nil || (format != "sha1" && format != "sha256") {
+		return "", volumeBackingIdentity{}, "", errors.Join(ErrWorktreeUnavailable, err)
+	}
+	identity, err := volumePathIdentity(source)
+	return source, identity, format, err
+}
+
+func buildVolumeCheckout(ctx context.Context, gitBinary, scratch, volume, source, base, format, destination string) error {
+	stage, err := os.MkdirTemp(volume, ".checkout-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	mirror := filepath.Join(stage, "mirror")
+	work, err := os.CreateTemp(scratch, "base-pack-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(work.Name())
+	defer work.Close()
+	if _, err := worktreeGitResult(volumeGit(ctx, stage, scratch, "init", "--bare", "--template=", "--object-format="+format, "--", mirror)); err != nil {
+		return err
+	}
+	pack := volumeSourceGit(ctx, gitBinary, source, scratch, "pack-objects", "--stdout", "--revs", "--quiet")
+	pack.Stdin = strings.NewReader(base + "\n")
+	if err := runWorktreeGit(pack, struct{ io.Writer }{work}); err != nil {
+		return err
+	}
+	if _, err := work.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	index := volumeGit(ctx, mirror, scratch, "index-pack", "--stdin", "--strict")
+	index.Stdin = work
+	if _, err := worktreeGitResult(index); err != nil {
+		return err
+	}
+	if err := checkWorktreeLFS(func(args ...string) *exec.Cmd {
+		return volumeGit(ctx, mirror, scratch, args...)
+	}, base); err != nil {
+		return err
+	}
+	if _, err := worktreeGitResult(volumeGit(ctx, mirror, scratch, "worktree", "add", "--relative-paths", "--detach",
+		"--", filepath.Join(stage, "worktree"), base)); err != nil {
+		return err
+	}
+	if err := os.Rename(stage, destination); err != nil {
+		return err
+	}
+	return syncVolumeDirectory(volume)
+}
+
+func checkVolumeCheckout(ctx context.Context, volume WorktreeVolume, mount, scratch string, expected volumeCheckoutJournal) (WorktreeVolumeCheckout, error) {
+	base := filepath.Join(mount, "checkout")
+	path, mirror := filepath.Join(base, "worktree"), filepath.Join(base, "mirror")
+	for _, directory := range []string{base, path, mirror, filepath.Join(mirror, "objects")} {
+		if err := checkVolumeDirectory(directory); err != nil {
+			return WorktreeVolumeCheckout{}, err
+		}
+	}
+	identity, err := volumePathIdentity(path)
+	if err != nil || (expected.Root != (volumeBackingIdentity{}) && identity != expected.Root) {
+		return WorktreeVolumeCheckout{}, errors.Join(ErrWorktreeVolumeChanged, err)
+	}
+	marker := filepath.Join(path, ".git")
+	info, err := os.Lstat(marker)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 1024 {
+		return WorktreeVolumeCheckout{}, errors.Join(ErrWorktreeVolumeChanged, err)
+	}
+	file, err := os.ReadFile(marker)
+	prefix, found := strings.CutPrefix(strings.TrimSpace(string(file)), "gitdir: ")
+	if err != nil || !found || filepath.IsAbs(prefix) ||
+		!strings.HasPrefix(filepath.Clean(filepath.Join(path, prefix)), mirror+string(os.PathSeparator)) {
+		return WorktreeVolumeCheckout{}, errors.Join(ErrWorktreeVolumeChanged, err)
+	}
+	details, err := worktreeGitResult(volumeGit(ctx, path, scratch, "rev-parse", "--path-format=absolute",
+		"--show-toplevel", "--git-common-dir", "HEAD", "--abbrev-ref", "HEAD"))
+	if err != nil || strings.TrimSpace(details) != strings.Join([]string{path, mirror, expected.Base, "HEAD"}, "\n") {
+		return WorktreeVolumeCheckout{}, errors.Join(ErrWorktreeReviewChanged, err)
+	}
+	registered, err := worktreeGitResult(volumeGit(ctx, mirror, scratch, "worktree", "list", "--porcelain", "-z"))
+	if err != nil || !strings.Contains("\x00"+registered, "\x00worktree "+path+"\x00") {
+		return WorktreeVolumeCheckout{}, errors.Join(ErrWorktreeVolumeChanged, err)
+	}
+	roots := struct {
+		Generation string
+		UUID       string
+		Identity   volumeBackingIdentity
+	}{volume.Generation, volume.VolumeUUID, identity}
+	fingerprint, err := json.Marshal(roots)
+	if err != nil {
+		return WorktreeVolumeCheckout{}, err
+	}
+	return WorktreeVolumeCheckout{Volume: volume, WorktreePath: path, MirrorPath: mirror,
+		BaseCommit: expected.Base, RootIdentity: fmt.Sprintf("%x", sha256.Sum256(fingerprint))}, nil
+}
+
+func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckout, scratch string) (WorktreeVolumeSnapshot, error) {
+	temp, err := os.MkdirTemp(scratch, "review-")
+	if err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	defer os.RemoveAll(temp)
+	objects := filepath.Join(temp, "objects")
+	if err := os.Mkdir(objects, 0700); err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	flags := gitIndexFlags{start: true}
+	if err := runWorktreeGit(volumeGit(ctx, checked.WorktreePath, scratch, "ls-files", "-v", "-z"), &flags); err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	if flags.hidden {
+		return WorktreeVolumeSnapshot{}, ErrWorktreeDirty
+	}
+	command := func(args ...string) *exec.Cmd {
+		cmd := volumeGit(ctx, checked.WorktreePath, scratch, args...)
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+filepath.Join(temp, "index"), "GIT_OBJECT_DIRECTORY="+objects,
+			"GIT_ALTERNATE_OBJECT_DIRECTORIES="+strconv.Quote(filepath.Join(checked.MirrorPath, "objects")))
+		return cmd
+	}
+	for _, args := range [][]string{{"read-tree", checked.BaseCommit}, {"add", "-A", "--", "."}} {
+		if _, err := worktreeGitResult(command(args...)); err != nil {
+			return WorktreeVolumeSnapshot{}, err
+		}
+	}
+	tree, err := worktreeGitResult(command("write-tree"))
+	tree = strings.TrimSpace(tree)
+	if err != nil || !commitID.MatchString(tree) {
+		return WorktreeVolumeSnapshot{}, errors.Join(ErrWorktreeReviewChanged, err)
+	}
+	if err := checkWorktreeLFS(command, tree); err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	raw, err := worktreeGitResult(command("diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv",
+		"--ignore-submodules=none", checked.BaseCommit, tree, "--"))
+	if err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	fields := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
+	for i := 0; raw != "" && i < len(fields); i += 2 {
+		summary := strings.Fields(fields[i])
+		if i+1 == len(fields) || len(summary) != 5 || summary[0] == ":160000" || summary[1] == "160000" {
+			return WorktreeVolumeSnapshot{}, ErrWorktreeReviewChanged
+		}
+	}
+	patch, err := worktreeGitResult(command("diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
+		"--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none", checked.BaseCommit, tree, "--"))
+	if err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	if !utf8.ValidString(patch) {
+		return WorktreeVolumeSnapshot{}, ErrUTF8
+	}
+	snapshotKey := fmt.Sprintf("%s:%s:%s", checked.RootIdentity, checked.BaseCommit, tree)
+	return WorktreeVolumeSnapshot{WorktreeVolumeCheckout: checked, Head: checked.BaseCommit, Tree: tree, Patch: patch,
+		SnapshotIdentity: fmt.Sprintf("%x", sha256.Sum256([]byte(snapshotKey)))}, nil
+}
+
+func volumePathIdentity(path string) (volumeBackingIdentity, error) {
+	var stat unix.Stat_t
+	if err := unix.Lstat(path, &stat); err != nil {
+		return volumeBackingIdentity{}, err
+	}
+	if stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Ino == 0 || stat.Btim.Sec <= 0 {
+		return volumeBackingIdentity{}, ErrWorktreeVolumeChanged
+	}
+	return volumeBackingIdentity{Inode: stat.Ino, Birth: stat.Btim.Sec, Nanos: stat.Btim.Nsec}, nil
+}
+
+func checkVolumeDirectory(path string) error {
+	_, err := volumePathIdentity(path)
+	return err
+}
+
+func volumeGit(ctx context.Context, path, scratch string, args ...string) *exec.Cmd {
+	prefix := []string{"--no-replace-objects", "-C", path,
+		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null",
+		"-c", "core.excludesFile=/dev/null", "-c", "core.autocrlf=false", "-c", "submodule.recurse=false",
+		"-c", "protocol.allow=never", "-c", "core.usereplacerefs=false"}
+	cmd := exec.CommandContext(ctx, "/usr/bin/git", append(prefix, args...)...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + scratch, "TMPDIR=" + scratch,
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1",
+		"GIT_TERMINAL_PROMPT=0", "GIT_GRAFT_FILE=/dev/null", "GIT_ATTR_NOSYSTEM=1", "GIT_ALLOW_PROTOCOL="}
+	return cmd
+}
+
+func volumeAppleGit(ctx context.Context, scratch string) (string, error) {
+	cmd := exec.CommandContext(ctx, "/usr/bin/xcrun", "--find", "git")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + scratch}
+	output, err := worktreeGitResult(cmd)
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimSpace(output)
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", ErrWorktreeUnavailable
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
+		return "", errors.Join(ErrWorktreeUnavailable, err)
+	}
+	return resolved, nil
+}
+
+func volumeSourceGit(ctx context.Context, binary, path, scratch string, args ...string) *exec.Cmd {
+	git := volumeGit(ctx, path, scratch, args...)
+	git.Args[0] = binary
+	profile := "(version 1)\n(allow default)\n(deny file-write*)\n(deny network*)\n(deny file-read*)\n" +
+		"(allow file-write* (literal \"/dev/null\"))\n"
+	for _, root := range []string{"/System", "/usr", "/private/etc", "/dev", path} {
+		profile += "(allow file-read* (subpath " + strconv.Quote(root) + "))\n"
+	}
+	for _, name := range []string{path, binary} {
+		for {
+			profile += "(allow file-read* (literal " + strconv.Quote(name) + "))\n"
+			if name == "/" {
+				break
+			}
+			name = filepath.Dir(name)
+		}
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-p", profile}, git.Args...)...)
+	cmd.Env = git.Env
+	return cmd
+}
