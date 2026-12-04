@@ -696,6 +696,7 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 				VerifierID: a.turn.MemberID, TurnID: a.turn.ID, AttemptID: a.wakeup.AttemptID, RequestID: work.request.ID, PolicyID: work.request.PolicyID, CreatedAt: at,
 				VerificationInput: domain.VerificationInput{SubmissionID: work.submission.ID, Kind: verifierKind, Outcome: in.Outcome, Evidence: in.Evidence}}
 			emit(events, domain.EventTask, a.turn.Scope, out.TaskID)
+			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
 			return out, tx.InsertVerification(a.turn.Scope, out)
 		})
 	default:

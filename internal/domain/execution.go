@@ -405,6 +405,7 @@ type RunActivity struct {
 	Messages      []Message       `json:"messages,omitempty"`
 	ArtifactReads []ArtifactRead  `json:"artifact_reads,omitempty"`
 	Reads         []WorkspaceRead `json:"reads,omitempty"`
+	Verification  *Verification   `json:"verification,omitempty"`
 	NextCursor    string          `json:"activity_next_cursor,omitempty"`
 }
 

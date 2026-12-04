@@ -7,6 +7,7 @@ import {
   channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, scopedQuery,
   Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { verificationStates, versionNames } from "./task-collaboration";
 import { runStates } from "./tasks";
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -268,6 +269,13 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   for (const read of [...(activity?.reads ?? [])].reverse()) {
     entries.push({ id: read.id, title: "读取文件", at: read.created_at, state: "已读取",
       evidence: <Facts rows={[["路径", read.path], ["SHA-256", read.sha256], ["字节数", read.size], ["授权 ID", read.grant_id]]} /> });
+  }
+  if (activity?.verification) {
+    const check = activity.verification;
+    entries.push({ id: check.id, title: "独立验证结论", at: check.created_at, state: verificationStates[check.outcome],
+      content: check.evidence, evidence: <Facts rows={[
+        ["对应提交", check.submission_id], ["验证请求", check.request_id], ["成果版本", versionNames(check.artifacts)],
+      ]} /> });
   }
   for (const operation of run.operations ?? []) {
     const title = operation.kind === "create" ? "创建文件" : operation.kind === "replace" ? "替换文件" : "工作区操作";

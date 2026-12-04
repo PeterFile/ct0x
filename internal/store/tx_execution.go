@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -175,6 +176,10 @@ func (r repository) AgentRunActivity(id domain.ID, q domain.PageQuery) (domain.R
 }
 
 func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunActivity, error) {
+	verification, err := r.runVerification(t)
+	if err != nil {
+		return domain.RunActivity{}, err
+	}
 	type auditEntry struct {
 		seq  int64
 		kind string
@@ -186,7 +191,7 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 	}, q, func(entry auditEntry) []string { return []string{strconv.FormatInt(entry.seq, 10)} },
 		`SELECT a.seq,a.event_type FROM audit_events a INDEXED BY idx_audit_events_entity WHERE `+runAuditScope+
 			` AND a.event_type IN ('run_message','artifact_read','workspace_read')`, "a.seq", args...)
-	out := domain.RunActivity{NextCursor: page.NextCursor}
+	out := domain.RunActivity{NextCursor: page.NextCursor, Verification: verification}
 	if err != nil || len(page.Items) == 0 {
 		return out, err
 	}
@@ -219,6 +224,28 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 			WHERE `+runAuditScope+` AND a.event_type='workspace_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
 	}
 	return out, err
+}
+
+func (r repository) runVerification(t domain.Turn) (*domain.Verification, error) {
+	wake, err := r.Wakeup(t.WakeupID)
+	if err != nil {
+		return nil, err
+	}
+	request, verifying := strings.CutPrefix(wake.Reason, domain.VerifierWakeupPrefix)
+	if !verifying {
+		return nil, nil
+	}
+	verdict, err := readOne(r, scanVerification, verificationColumns+verificationTables+verificationScope+
+		` AND v.task_id=? AND v.verifier_id=? AND v.outcome<>'pending'
+		AND v.evidence_json->>'request_id'=? AND v.evidence_json->>'turn_id'=?`,
+		t.ProjectID, t.ChannelID, wake.TaskID, t.MemberID, request, t.ID)
+	if errors.Is(err, domain.NotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &verdict, nil
 }
 
 func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQuery) (domain.Page[domain.AgentRun], error) {

@@ -785,6 +785,7 @@ export interface RunActivity {
   messages?: Message[];
   artifact_reads?: ArtifactRead[];
   reads?: WorkspaceRead[];
+  verification?: Verification;
   activity_next_cursor?: string;
 }
 

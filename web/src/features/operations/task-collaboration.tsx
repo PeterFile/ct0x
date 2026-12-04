@@ -8,7 +8,7 @@ import {
 } from "./shared";
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
-const verificationStates = { pending: "已安排", passed: "验证通过", failed: "验证失败", inconclusive: "结论不明" } as const;
+export const verificationStates = { pending: "已安排", passed: "验证通过", failed: "验证失败", inconclusive: "结论不明" } as const;
 const verificationExecutionStates: Record<RunState, string> = {
   starting: "验证正在启动",
   running: "验证执行中",
@@ -29,7 +29,7 @@ export function verificationRequestStatus(check: Verification) {
   return check.execution_state ? `${verificationExecutionStates[check.execution_state]}，尚无验证结论` : "已安排";
 }
 
-function versionNames(artifacts?: ArtifactRef[]) {
+export function versionNames(artifacts?: ArtifactRef[]) {
   return artifacts?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，");
 }
 
