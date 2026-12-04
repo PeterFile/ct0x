@@ -248,7 +248,7 @@ def main(output, pi, host_namespace):
                    "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-mcp",
                    "--no-session", "--no-approve", "--extension", str(HERE / "delegated-tools.ts")]
         env = {"PATH": "/usr/bin:/bin", "HOME": str(control_home), "TMPDIR": str(control_home),
-               "PI_CODING_AGENT_DIR": str(pi_home), "PI_OFFLINE": "1", "LC_ALL": "C",
+               "PI_CODING_AGENT_DIR": str(pi_home), "PI_OFFLINE": "1", "LC_ALL": "C", "DO_NOT_TRACK": "1",
                "FIXTURE_WORKER_URL": base_url + "/worker", "FIXTURE_WORKER_TOKEN": token}
         try:
             version = subprocess.check_output([*prefix, "--version"], cwd=checkout, env=env, timeout=12, text=True).strip()

@@ -3,11 +3,19 @@ umask 077
 
 sources=$(cd "$(dirname "$0")" && pwd)
 evidence=$(realpath -m "${1:-${RUNNER_TEMP:-/tmp}/pi-worker-linux-evidence}")
+case "${2:-}" in
+  "") driver=probe.py ;;
+  --startup-only) driver=startup.py ;;
+  *) exit 2 ;;
+esac
 mkdir "$evidence"
 stage=$(mktemp -d)
 copy_evidence() {
   for name in namespace.json receipt.json model-port.txt pi.stdin.jsonl pi.stdout.jsonl pi.stderr \
-    mock-requests.jsonl mock-responses.jsonl worker.jsonl worker.stderr; do
+    mock-requests.jsonl mock-responses.jsonl worker.jsonl worker.stderr startup.json \
+    outer-version.stdout outer-version.stderr outer-version.strace \
+    landlock-version.stdout landlock-version.stderr landlock-version.strace \
+    outer-version-traced.stdout outer-version-traced.stderr landlock-version-traced.stdout landlock-version-traced.stderr; do
     if test -f "$stage/fixture/$name"; then
       cp -- "$stage/fixture/$name" "$evidence/$name"
     fi
@@ -54,4 +62,4 @@ bwrap --unshare-user --unshare-ipc --unshare-pid --unshare-uts --unshare-net \
   --ro-bind "$stage/fixture/protected/auth.json" /probe/fixture/control/profile/auth.json \
   --chdir /probe/fixture --clearenv --setenv PATH /usr/bin:/bin \
   --setenv HOME /probe/fixture/launcher --setenv TMPDIR /probe/fixture/launcher --setenv LC_ALL C \
-  /usr/bin/python3 /probe/sources/probe.py /probe/fixture "$inside_binary" "$(readlink /proc/self/ns/net)"
+  /usr/bin/python3 "/probe/sources/$driver" /probe/fixture "$inside_binary" "$(readlink /proc/self/ns/net)"

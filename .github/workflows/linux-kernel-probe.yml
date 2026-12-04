@@ -28,8 +28,14 @@ jobs:
           go-version-file: go.mod
       - name: Verify native Codex worker with a synthetic model
         run: bash .github/codex-worker-linux/run.sh
-      - name: Verify native Pi tools through a separate worker
-        run: bash .github/pi-worker-linux/run.sh
+      - name: Install startup diagnostics if absent
+        run: |
+          if ! command -v strace; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends strace
+          fi
+      - name: Compare Pi starts within the private Linux namespace
+        run: bash .github/pi-worker-linux/run.sh "${RUNNER_TEMP}/pi-worker-linux-startup" --startup-only
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -39,6 +45,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pi-worker-linux-evidence
-          path: ${{ runner.temp }}/pi-worker-linux-evidence
+          name: pi-worker-linux-startup
+          path: ${{ runner.temp }}/pi-worker-linux-startup
           retention-days: 1
