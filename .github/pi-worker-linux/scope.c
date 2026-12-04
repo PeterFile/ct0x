@@ -78,6 +78,7 @@ int main(int argc, char **argv) {
     allow_path(fd, "/probe/fixture/checkout", read_tree | (control ? 0 : write_tree));
     if (control) {
         allow_path(fd, "/opt/pi", read_tree);
+        allow_path(fd, "/proc/self/cgroup", LANDLOCK_ACCESS_FS_READ_FILE);
         allow_path(fd, "/probe/sources", LANDLOCK_ACCESS_FS_READ_DIR);
         allow_path(fd, "/probe/sources/delegated-tools.ts", LANDLOCK_ACCESS_FS_READ_FILE);
         allow_path(fd, "/probe/fixture/control", read_tree | write_tree);
