@@ -283,11 +283,85 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 			t.Fatalf("process did not settle: %s, %v", state, err)
 		}
 	}
+	if proof := run.volumeLaunchStopped(ctx); proof != nil {
+		t.Fatalf("permitted run returned a stopped-launch proof: %+v", proof)
+	}
+	for _, stage := range []string{"worker-start-fails", "lease-rejected"} {
+		t.Run(stage, func(t *testing.T) {
+			assertDarwinStoppedLaunchFixture(t, ctx, scratch, selection, req, stage == "worker-start-fails")
+		})
+	}
 	sealed, err := workspacefs.SealWorktreeVolume(ctx, parents, "fixture", volume.Generation)
 	if err != nil || sealed.Fence != workspacefs.WorktreeVolumeOrdinaryDetach || sealed.Mount != workspacefs.WorktreeVolumeReadMount {
 		t.Fatalf("ordinary volume fence: %+v, %v", sealed, err)
 	}
 	t.Logf("real Codex %s, matching control and worker groups, shell plus patch, ordinary detach and readonly reattach", darwinNativeCodexVersion)
+}
+
+func assertDarwinStoppedLaunchFixture(t *testing.T, ctx context.Context, scratch string, selection domain.ProviderSelection,
+	req domain.RunRequest, failWorker bool) {
+	t.Helper()
+	req.MCPURL, req.MCPToken = "", ""
+	req.SessionID += "-stopped"
+	if failWorker {
+		req.SessionID += "-spawn"
+	}
+	runDir, err := os.MkdirTemp(scratch, "codex-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareDarwinCodex(ctx, selection, runDir, req, func(context.Context, string, string) (net.Conn, error) {
+		t.Error("provider contacted the model before a worker permit")
+		return nil, domain.Forbidden
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := prepared.(*darwinCodexRun)
+	defer run.close()
+	w, err := startWire(ctx, run.command(), func(e domain.ProviderEvent) error {
+		run.bindControl(*e.Process)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if w != nil {
+			w.close()
+		}
+	}()
+	if failWorker {
+		run.worker.Dir = filepath.Join(runDir, "absent")
+	}
+	var lease *domain.WorktreeVolumeLease
+	err = run.start(ctx, func(e domain.ProviderEvent) error {
+		lease = e.WorktreeVolumeLease
+		if lease == nil {
+			return domain.PreconditionFailed
+		}
+		for _, id := range []domain.ProcessIdentity{lease.Control, lease.Worker} {
+			if state, err := (&Provider{}).Inspect(ctx, id); err != nil || state != domain.ProcessMatching {
+				t.Fatalf("lease group did not match: %s, %v", state, err)
+			}
+		}
+		return domain.Conflict
+	})
+	if failWorker && (!os.IsNotExist(err) || lease != nil) || !failWorker && (!errors.Is(err, domain.Conflict) || lease == nil) {
+		t.Fatalf("unexpected start result: lease=%+v, err=%v", lease, err)
+	}
+	w.close()
+	w = nil
+	if _, err := run.close(); err != nil {
+		t.Fatal(err)
+	}
+	proof := run.volumeLaunchStopped(ctx)
+	if proof == nil || proof.Control != run.control || proof.Generation != req.WorktreeVolume.Generation ||
+		proof.ScopeHash != req.NativeScope.Fingerprint() || failWorker && proof.Worker != nil ||
+		!failWorker && (proof.Worker == nil || *proof.Worker != lease.Worker) {
+		t.Fatalf("unexpected stopped-launch proof: %+v", proof)
+	}
+	t.Logf("Codex stopped before worker permit: control=%d, worker_identity_recorded=%t", proof.Control.PID, proof.Worker != nil)
 }
 
 type darwinMCPFixture struct {
