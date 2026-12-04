@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,11 +131,11 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	run.claim = claim
 	p.runMu.Unlock()
 
-	contextTransportLost := false
+	retireAfterContextSample := false
 	defer func() {
 		p.runMu.Lock()
 		defer p.runMu.Unlock()
-		keep := reusable && err == nil && r.State == domain.RunSucceeded && !contextTransportLost && !run.cancelled && !p.closed
+		keep := reusable && err == nil && r.State == domain.RunSucceeded && !retireAfterContextSample && !run.cancelled && !p.closed
 		absent := false
 		if keep && os.Remove(run.bindingPath()) == nil {
 			run.native = r.NativeSessionID
@@ -144,8 +143,8 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		} else {
 			var clean bool
 			absent, clean = p.closePi(id, run)
-			settledBeforeDisconnect := contextTransportLost && absent && run.nativeCloseErr == nil
-			if !clean && (!absent || r.State != domain.RunNotStarted) && !settledBeforeDisconnect {
+			settledAndDrained := retireAfterContextSample && absent && run.nativeCloseErr == nil
+			if !clean && (!absent || r.State != domain.RunNotStarted) && !settledAndDrained {
 				r.State = domain.RunUnknown
 				r.Reason = "提供方进程组退出未获证实，需对账"
 			}
@@ -268,8 +267,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	if err == nil && !compact && (r.State == domain.RunSucceeded || r.State == domain.RunTruncated) {
 		var sampleErr error
 		r.ContextWindow, sampleErr = samplePiContextWindow(run.wire, state, req.ContextGeneration)
-		contextTransportLost = errors.Is(sampleErr, io.ErrUnexpectedEOF) || errors.Is(sampleErr, syscall.EPIPE) ||
-			errors.Is(sampleErr, os.ErrClosed) || errors.Is(sampleErr, domain.Unavailable)
+		retireAfterContextSample = sampleErr != nil && !errors.Is(sampleErr, piRejected)
 	}
 	return r, err
 }

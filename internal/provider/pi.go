@@ -363,7 +363,7 @@ func samplePiContextWindow(w *wire, state piState, generation string) (*domain.C
 	}
 	if current.IsStreaming || current.IsCompacting || current.SessionID != state.SessionID ||
 		current.SessionFile != state.SessionFile || current.model() != model {
-		return nil, nil
+		return nil, protocolError
 	}
 	return &domain.ContextWindowObservation{
 		NativeSessionID: state.SessionID, Generation: generation, Model: model.Provider + "/" + model.Model,

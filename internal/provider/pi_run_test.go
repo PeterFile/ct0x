@@ -25,6 +25,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 		{"pi-warm-uncertain", "first tools/call,second tools/list,second tools/call"},
 		{"pi-warm-control-started", "first tools/call,second tools/list"},
 		{"pi-warm-stats-disconnect", "first tools/call,second tools/call"},
+		{"pi-warm-stats-timeout", "first tools/call,second tools/call"},
 		{"pi-warm-stats-rejected", "first tools/call,second tools/list,second tools/call"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -62,7 +63,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			req := domain.RunRequest{ProviderID: "pi", SessionID: "warm-session", CWD: t.TempDir(),
 				Prompt: "only new input", MCPURL: srv.URL + "/api/v1/member-tools/mcp",
 				ClaimToken: "first", MCPToken: "first"}
-			if tc.mode == "pi-warm-stats-disconnect" || tc.mode == "pi-warm-stats-rejected" {
+			if strings.HasPrefix(tc.mode, "pi-warm-stats-") {
 				req.ContextGeneration = "context-generation"
 			}
 			fenced := func(claim string) {
@@ -88,7 +89,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			}
 			fenced("")
 			wantProcess := domain.ProcessMatching
-			if tc.mode == "pi-warm-stats-disconnect" {
+			if tc.mode == "pi-warm-stats-disconnect" || tc.mode == "pi-warm-stats-timeout" {
 				wantProcess = domain.ProcessAbsent
 			}
 			if state, err := p.Inspect(ctx, first.Process); err != nil || state != wantProcess {
@@ -156,7 +157,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 					len(bindings) != 2 || bindings[0] != first.Process || bindings[1] != second.Process {
 					t.Fatalf("missing rebind acknowledgement restarted incorrectly: %#v, bindings %#v: %v", second, bindings, err)
 				}
-			case "pi-warm-stats-disconnect", "pi-warm-stats-rejected":
+			case "pi-warm-stats-disconnect", "pi-warm-stats-timeout", "pi-warm-stats-rejected":
 				wantWarm := tc.mode == "pi-warm-stats-rejected"
 				if err != nil || second.State != domain.RunSucceeded || second.NativeSessionID != first.NativeSessionID ||
 					second.FinishedAt == nil || second.ContextWindow != nil || len(bindings) != 1 || bindings[0] != second.Process ||

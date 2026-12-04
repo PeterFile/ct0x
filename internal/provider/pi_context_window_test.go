@@ -75,6 +75,8 @@ func TestPiContextWindowAfterSettledTurn(t *testing.T) {
 				wantSampleErr = piRejected
 			case "no-response":
 				wantSampleErr = context.DeadlineExceeded
+			case "active-state", "changed-model":
+				wantSampleErr = domain.Unavailable
 			}
 			if !errors.Is(sampleErr, wantSampleErr) {
 				t.Fatalf("Pi sample error = %v, want %v", sampleErr, wantSampleErr)

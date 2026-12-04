@@ -296,6 +296,7 @@ func TestProviderFixture(t *testing.T) {
 			switch mode {
 			case "pi-warm-stats-disconnect":
 				os.Exit(15)
+			case "pi-warm-stats-timeout":
 			case "pi-warm-stats-rejected":
 				emit(map[string]any{"id": id, "type": "response", "command": method, "success": false})
 			default:
