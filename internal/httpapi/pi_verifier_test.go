@@ -34,6 +34,7 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 		{"ready_default_bare_slash", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"ready_default_bare", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureBareModel}},
 		{"candidate_budget", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
+		{"candidate_pages", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, tc.defaultVendor, piFixtureModel)
@@ -92,6 +93,11 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 
 			if tc.name == "candidate_budget" {
 				testPiVerifierCandidateBudget(t, fixture, server, channelURL, taskURL, sub.ID, member)
+				return
+			}
+
+			if tc.name == "candidate_pages" {
+				testPiVerifierCandidatePages(t, server, channelURL, taskURL, sub.ID, member)
 				return
 			}
 
@@ -341,7 +347,7 @@ func testPiVerifierCandidateBudget(t *testing.T, fixture piConnectionFixture, se
 	}
 	slices.SortFunc(slots, func(a, b domain.Member) int { return strings.Compare(string(b.ID), string(a.ID)) })
 	for i, slot := range slots {
-		ref := fmt.Sprintf("%sslow-%d", prefix, i)
+		ref := prefix + "slow"
 		if i == 1 || i == 2 {
 			ref = readyRef
 		}
@@ -420,4 +426,67 @@ func testPiVerifierCandidateBudget(t *testing.T, fixture piConnectionFixture, se
 			t.Fatal("candidate request could not complete after cancellation")
 		}
 	}
+}
+
+func testPiVerifierCandidatePages(t *testing.T, server *http.Server, channelURL, taskURL string,
+	submission domain.ID, member func(string, string) domain.Member) {
+	t.Helper()
+	const prefix = piFixtureVendor + "/budget-"
+	slots := make([]domain.Member, 9)
+	for i := range slots {
+		slots[i] = member(fmt.Sprintf("验证账户-%d", i), "")
+	}
+	slices.SortFunc(slots, func(a, b domain.Member) int { return strings.Compare(string(b.ID), string(a.ID)) })
+	healthy := slots[len(slots)-1].ID
+	for i, slot := range slots {
+		ref := fmt.Sprintf("%sslow-%d", prefix, i)
+		if slot.ID == healthy {
+			ref = piFixtureOtherVendor + "/another-model"
+		}
+		path := channelURL + "/members/" + string(slot.ID)
+		body := fmt.Sprintf(`{"name":%q,"model":%q,"provider_id":"pi"}`, slot.Name, ref)
+		piConnectionCall(t, server, http.MethodPatch, path, body, fmt.Sprintf("configure-%d", i), 200, nil)
+	}
+
+	t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK_PREFIX", prefix)
+	const deadline = 5 * time.Second
+	path := taskURL + "/verification-candidates?submission_id=" + string(submission)
+	before := ""
+	for i := range slots {
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+		pagePath := path
+		if before != "" {
+			pagePath += "&before=" + before
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://"+server.Addr+pagePath, nil)
+		w := httptest.NewRecorder()
+		server.Handler.ServeHTTP(w, req)
+		canceled := ctx.Err()
+		cancel()
+		if w.Code != http.StatusOK || canceled != nil {
+			t.Fatalf("a blocked account discarded candidate page %d: %d %s", i+1, w.Code, w.Body)
+		}
+		var page struct {
+			domain.Page[domain.Member]
+			ChecksIncomplete bool `json:"checks_incomplete"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && (!page.ChecksIncomplete || page.NextCursor == "") {
+			t.Fatalf("the first page did not offer navigation or disclose unfinished account checks: %s", w.Body)
+		}
+		for _, candidate := range page.Items {
+			if candidate.ID != healthy {
+				t.Fatalf("unchecked account appeared as eligible: %s", candidate.ID)
+			}
+			t.Logf("healthy later account was available on page %d", i+1)
+			return
+		}
+		if page.NextCursor == "" || page.NextCursor == before {
+			t.Fatal("the cursor did not reach the healthy later account")
+		}
+		before = page.NextCursor
+	}
+	t.Fatal("the cursor did not terminate")
 }

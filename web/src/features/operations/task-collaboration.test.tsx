@@ -556,3 +556,31 @@ it("刷新任务详情后区分已安排、执行失败但尚无结论和已登�
   expect(refreshed.getByText("验证失败")).toBeVisible();
   expect(refreshed.getByText("固定版本缺少工作日样本")).toBeVisible();
 });
+
+it("候选核验未完成时可以重试并翻到后续可用成员", async () => {
+  const submitted = { ...task, status: "submitted", current_submission_id: "submission" };
+  const candidatePath = path + "/verification-candidates?submission_id=submission";
+  const request = vi.fn(async (endpoint: string) => {
+    if (endpoint === tasks) return { items: [submitted] };
+    if (endpoint === path) return submitted;
+    if (endpoint.startsWith(candidatePath)) {
+      return endpoint.includes("before=later")
+        ? { items: [members[1]], next_cursor: "" }
+        : { items: [], checks_incomplete: true, next_cursor: "later" };
+    }
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 已提交" }));
+  const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(taskDetails.getByText("任务内协作"));
+  const verification = within(await taskDetails.findByRole("region", { name: "成员独立验证" }));
+  expect(await verification.findByText("本页部分成员尚未完成核验。")).toBeVisible();
+  expect(verification.queryByText("没有可用的独立验证成员。")).not.toBeInTheDocument();
+  fireEvent.click(verification.getByRole("button", { name: "重试核验" }));
+  await waitFor(() => expect(request.mock.calls.filter(([endpoint]) => endpoint === candidatePath)).toHaveLength(2));
+  fireEvent.click(verification.getByRole("button", { name: "下一页" }));
+  const selector = await verification.findByLabelText("独立验证成员");
+  expect(within(selector).getByRole("option", { name: members[1].name })).toBeInTheDocument();
+  expect(verification.queryByRole("button", { name: "重试核验" })).not.toBeInTheDocument();
+});
