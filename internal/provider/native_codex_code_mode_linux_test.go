@@ -96,18 +96,26 @@ func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, r
 		SessionID: "codex-code-mode-fixture", Prompt: "Complete the fixed local Code Mode tool fixture.", NativeScope: scope}
 
 	var leaseAllowed atomic.Bool
-	var requests, dials atomic.Int32
+	var requests, apiDials, chatgptDials, metadataRequests atomic.Int32
 	command := codexCodeModeFixtureCommand(authPath, siblingPath)
-	model, ca := startCodexCodeModeFixtureModel(t, command, &leaseAllowed, &requests)
+	model, ca := startCodexCodeModeFixtureModel(t, command, &leaseAllowed, &requests, &metadataRequests)
 	defer model.Close()
 	var control domain.ProcessIdentity
 	options := nativeCodexOptions{modelCA: ca, egress: func(ctx context.Context, stage string) (*nativeModelEgress, error) {
 		return newScopedNativeModelEgressWithDial(ctx, stage, nativeChatGPTAndAPI, func(ctx context.Context, network, address string) (net.Conn, error) {
-			if network != "tcp" || address != "api.openai.com:443" || !leaseAllowed.Load() {
-				t.Error("unexpected model destination or a model connection before worker admission")
+			if network != "tcp" {
+				t.Error("Codex fixture egress attempted a non-TCP connection")
 				return nil, domain.Forbidden
 			}
-			dials.Add(1)
+			switch address {
+			case "api.openai.com:443":
+				apiDials.Add(1)
+			case "chatgpt.com:443":
+				chatgptDials.Add(1)
+			default:
+				t.Error("Codex fixture egress attempted an unrecognized official destination")
+				return nil, domain.Forbidden
+			}
 			return (&net.Dialer{}).DialContext(ctx, "tcp", model.Listener.Addr().String())
 		})
 	}}
@@ -180,19 +188,21 @@ func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, r
 		}, false, false)
 		if err != nil || receipt.State != domain.RunSucceeded || receipt.AcceptedAt == nil ||
 			receipt.NativeSessionID == "" || receipt.Text != codexModeTestReply {
-			t.Fatalf("Linux Code Mode turn did not complete: state=%q reason=%q dials=%d model requests=%d error=%v",
-				receipt.State, receipt.Reason, dials.Load(), requests.Load(), err)
+			t.Fatalf("Linux Code Mode turn did not complete: state=%q reason=%q OpenAI dials=%d ChatGPT dials=%d metadata=%d model requests=%d error=%v",
+				receipt.State, receipt.Reason, apiDials.Load(), chatgptDials.Load(), metadataRequests.Load(), requests.Load(), err)
 		}
 		if activity[domain.LiveCommand] == "" || activity[domain.LiveEdit] == "" || activity[domain.LiveCommand] == activity[domain.LiveEdit] {
 			t.Fatal("Codex did not publish distinct successful command and file-change items")
 		}
 	}
-	controlStopped := w.close()
+	controlExit, controlAbsent, controlErr := w.finish(nil)
 	w = nil
 	terminal, err := run.close()
 	closed = true
-	if !controlStopped || err != nil || terminal == nil || terminal.Lease != *lease || !terminal.Drained {
-		t.Fatalf("control or worker did not drain with matching lease: control=%t error=%v", controlStopped, err)
+	if !controlAbsent || controlErr != nil || (!rejectLease && controlExit != 0) ||
+		err != nil || terminal == nil || terminal.Lease != *lease || !terminal.Drained {
+		t.Fatalf("control or worker did not drain with matching lease: control exit=%d absent=%t control error=%v worker error=%v",
+			controlExit, controlAbsent, controlErr, err)
 	}
 	observed, err := p.InspectNativeWorker(ctx, lease.Worker)
 	if err != nil || observed != domain.ProcessAbsent {
@@ -204,7 +214,7 @@ func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, r
 		}
 	}
 	if rejectLease {
-		if dials.Load() != 0 || requests.Load() != 0 {
+		if apiDials.Load() != 0 || chatgptDials.Load() != 0 || requests.Load() != 0 {
 			t.Fatal("the rejected worker lease reached the synthetic model")
 		}
 		for _, name := range []string{codexModeTestShellFile, codexModeTestPatchFile} {
@@ -214,9 +224,11 @@ func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, r
 		}
 		return
 	}
-	if requests.Load() != 3 || dials.Load() == 0 {
-		t.Fatalf("expected exactly three model requests, observed %d requests and %d dials", requests.Load(), dials.Load())
+	if requests.Load() != 3 || apiDials.Load() == 0 {
+		t.Fatalf("expected exactly three model requests, observed %d requests and %d OpenAI dials", requests.Load(), apiDials.Load())
 	}
+	t.Logf("OpenAI dials=%d ChatGPT dials=%d rejected metadata requests=%d model requests=%d",
+		apiDials.Load(), chatgptDials.Load(), metadataRequests.Load(), requests.Load())
 	for name, want := range map[string]string{codexModeTestShellFile: codexModeTestShellMarker, codexModeTestPatchFile: codexModeTestPatchMarker} {
 		if content, err := os.ReadFile(filepath.Join(canonical, name)); err != nil || string(content) != want+"\n" {
 			t.Fatalf("authorized Code Mode did not create the expected %s", name)
@@ -239,23 +251,35 @@ type codexModeFixtureInput struct {
 	Output json.RawMessage
 }
 
-func startCodexCodeModeFixtureModel(t *testing.T, command string, armed *atomic.Bool, requests *atomic.Int32) (*httptest.Server, []byte) {
+func startCodexCodeModeFixtureModel(t *testing.T, command string, armed *atomic.Bool,
+	requests, metadataRequests *atomic.Int32) (*httptest.Server, []byte) {
 	t.Helper()
-	cert, ca, err := nativeControlTLSFor([]string{"api.openai.com"}, nil)
+	cert, ca, err := nativeControlTLSFor([]string{"api.openai.com", "chatgpt.com"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	model := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api := r.Host == "api.openai.com" || r.Host == "api.openai.com:443"
+		chatgpt := r.Host == "chatgpt.com" || r.Host == "chatgpt.com:443"
+		if r.Method == http.MethodGet && (api || chatgpt) && r.URL.Path != "/v1/responses" && r.URL.Path != "/backend-api/codex/responses" {
+			metadataRequests.Add(1)
+			http.NotFound(w, r)
+			return
+		}
 		var body struct {
 			Model string
 			Input []codexModeFixtureInput
 		}
 		var rejected string
 		switch {
+		case !api:
+			rejected = "synthetic API-key model authority"
+		case r.URL.Path != "/v1/responses":
+			rejected = "Responses request path"
+		case r.Method != http.MethodPost:
+			rejected = "Responses request method"
 		case !armed.Load():
-			rejected = "before worker admission"
-		case r.Method != http.MethodPost || (r.Host != "api.openai.com" && r.Host != "api.openai.com:443") || r.URL.Path != "/v1/responses":
-			rejected = "unexpected HTTP route"
+			rejected = "Responses POST before worker admission"
 		case r.Header.Get("Authorization") != "Bearer "+codexModeTestToken:
 			rejected = "synthetic model authorization"
 		case json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body) != nil:
