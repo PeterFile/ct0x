@@ -121,6 +121,7 @@ func prepareOpenCodeLaunch(ctx context.Context, d registeredAdapter) (*openCodeL
 	if err != nil {
 		return nil, err
 	}
+	launch.command.Stderr = os.Stderr
 	launch.fence, err = localsandbox.Attach(launch.command)
 	if err != nil {
 		return nil, err
