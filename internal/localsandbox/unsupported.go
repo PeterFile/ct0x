@@ -9,8 +9,10 @@ import (
 
 type Attestation struct{}
 
-func Command(string, []string, Spec) (*exec.Cmd, error) { return nil, ErrUnavailable }
-func Attach(*exec.Cmd) (*Attestation, error)            { return nil, ErrUnavailable }
+func command(string, []string, Spec, *PrivateLoopback) (*exec.Cmd, error) {
+	return nil, ErrUnavailable
+}
+func Attach(*exec.Cmd) (*Attestation, error) { return nil, ErrUnavailable }
 func (*Attestation) Ready(context.Context) (Receipt, error) {
 	return Receipt{}, ErrUnavailable
 }

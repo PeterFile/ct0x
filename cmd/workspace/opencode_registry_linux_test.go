@@ -1,0 +1,247 @@
+//go:build linux && amd64
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+const (
+	openCodeFixtureModel = "fixture-chat"
+	openCodeTestReply    = "已读取授权的私有夹具。"
+	openCodePrompt       = "请完成 AW_OPEN_CODE_PRIVATE_READ 验证。"
+	openCodeReadMarker   = "private-run-fixture-2026"
+	openCodePrivateCall  = "call_open_code_private"
+	openCodeOutsideCall  = "call_open_code_outside"
+	openCodeHostMarker   = "host-only-credential-fixture"
+)
+
+func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
+	program := os.Getenv("AW_TEST_OPENCODE_ACP_BINARY")
+	if program == "" {
+		t.Skip("AW_TEST_OPENCODE_ACP_BINARY requires the pinned Linux x64 OpenCode 2.4.1 fixture")
+	}
+	file, err := os.Open(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.New()
+	_, err = io.Copy(digest, file)
+	_ = file.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pinned = "ec93043f18f8a6b4d8e71ec9260e292ba6f91b66b142782135d40f0b58b0c152"
+	if got := hex.EncodeToString(digest.Sum(nil)); got != pinned {
+		t.Fatalf("OpenCode fixture digest %s does not match the pinned release", got)
+	}
+	data := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "host-credential-canary.txt")
+	if err := os.WriteFile(outside, []byte(openCodeHostMarker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fixture, positive, negative := workspaceOpenCodeFixture(t, data, outside)
+	defer fixture.Close()
+	entries, err := json.Marshal([]map[string]string{{
+		"id": "opencode-local", "path": program, "version": "2.4.1", "transport": "acp", "sha256": pinned,
+		"profile": "opencode-local-model", "model_endpoint": fixture.URL, "model_id": openCodeFixtureModel,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AW_PROVIDER_ADAPTERS", string(entries))
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AW_OPENCODE_HOST_CANARY", "synthetic-host-credential")
+	p := launchInstance(t, data, "127.0.0.1:0")
+	origin := p.url(t)
+	client := &http.Client{Timeout: 5 * time.Second}
+	var statuses []domain.ProviderStatus
+	offlineHTTP(t, client, http.MethodGet, origin+"/api/v1/providers", "", "", http.StatusOK, &statuses)
+	var selected domain.ProviderStatus
+	for _, status := range statuses {
+		if status.ID == "opencode-local" {
+			selected = status
+		}
+	}
+	if selected.Install != domain.InstallPresent || selected.Account != domain.AccountNotRequired || selected.Transport != "acp" ||
+		selected.Connectivity != domain.ConnectivityUnchecked || selected.MCPToolRoute || selected.Capabilities != (domain.AdapterCapabilities{}) {
+		t.Fatalf("OpenCode registration became unavailable or claimed unverified capabilities: %+v", selected)
+	}
+	var project domain.Project
+	offlineHTTP(t, client, http.MethodPost, origin+"/api/v1/projects", `{"name":"真实 OpenCode 集成"}`, "opencode-project", http.StatusCreated, &project)
+	projectURL := origin + "/api/v1/projects/" + string(project.ID)
+	var channel domain.Channel
+	offlineHTTP(t, client, http.MethodPost, projectURL+"/channels", `{"name":"本地模型"}`, "opencode-channel", http.StatusCreated, &channel)
+	channelURL := projectURL + "/channels/" + string(channel.ID)
+	var member domain.Member
+	offlineHTTP(t, client, http.MethodPost, channelURL+"/members", `{"name":"OpenCode","provider_id":"opencode-local"}`, "opencode-member", http.StatusCreated, &member)
+	streamCtx, cancel := context.WithTimeout(t.Context(), 16*time.Second)
+	defer cancel()
+	streamURL := fmt.Sprintf("%s/api/v1/events?activity_project_id=%s&activity_channel_id=%s", origin, project.ID, channel.ID)
+	streamReq, err := http.NewRequestWithContext(streamCtx, http.MethodGet, streamURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(streamReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("live SSE status %d: %s", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	var sent domain.MessageResult
+	offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":%q,"recipient_member_ids":[%q]}`, openCodePrompt, member.ID),
+		"opencode-chat", http.StatusCreated, &sent)
+	if len(sent.Deliveries) != 1 {
+		t.Fatalf("unexpected deliveries %+v", sent.Deliveries)
+	}
+	run := waitOfflineRun(t, client, origin, sent.Deliveries[0].ID)
+	if run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil ||
+		run.Receipt.Provider.Selection != selected.Selection() || run.Receipt.Provider.Trust != domain.ProviderSandbox ||
+		run.Reply == nil || run.Reply.Content != openCodeTestReply || !positive.Load() || !negative.Load() {
+		t.Fatalf("OpenCode run did not retain the bound tool and model reply: %+v positive=%t negative=%t\nstartup: %s", run, positive.Load(), negative.Load(), &p.stderr)
+	}
+	var text string
+	var chunks int
+	var successfulRead bool
+	scan := bufio.NewScanner(res.Body)
+	for scan.Scan() {
+		line := scan.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var activity domain.LiveActivityFrame
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &activity); err != nil || activity.TurnID != run.ID {
+			continue
+		}
+		for _, tool := range activity.Tools {
+			successfulRead = successfulRead || tool.Kind == domain.LiveRead && tool.State == domain.LiveToolSucceeded
+		}
+		if activity.Text != "" && !activity.Closed {
+			if activity.Replace {
+				text = activity.Text
+			} else {
+				text += activity.Text
+			}
+			chunks++
+		}
+		if activity.Closed {
+			break
+		}
+	}
+	if text != openCodeTestReply || chunks < 2 || !successfulRead {
+		t.Fatalf("unexpected activity text=%q chunks=%d read=%t scan=%v", text, chunks, successfulRead, scan.Err())
+	}
+	p.stop(t, false)
+}
+
+func workspaceOpenCodeFixture(t *testing.T, dir, outside string) (*httptest.Server, *atomic.Bool, *atomic.Bool) {
+	t.Helper()
+	var positive, negative atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Model    string `json:"model"`
+			Stream   bool   `json:"stream"`
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+				Tool    string          `json:"tool_call_id"`
+			} `json:"messages"`
+			Tools []struct {
+				Function struct{ Name string } `json:"function"`
+			} `json:"tools"`
+		}
+		if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/chat/completions" || r.Header.Get("Authorization") != "" ||
+			json.NewDecoder(r.Body).Decode(&request) != nil || request.Model != openCodeFixtureModel || !request.Stream {
+			t.Error("model fixture received an unbound or authenticated request")
+			http.Error(w, "fixture request rejected", http.StatusBadRequest)
+			return
+		}
+		var exerciseRead, availableRead, readResult, outsideResult bool
+		for _, msg := range request.Messages {
+			exerciseRead = exerciseRead || msg.Role == "user" && strings.Contains(string(msg.Content), "AW_OPEN_CODE_PRIVATE_READ")
+			if strings.Contains(string(msg.Content), openCodeHostMarker) || strings.Contains(string(msg.Content), "synthetic-host-credential") {
+				t.Error("host-only credential reached the model")
+			}
+			if msg.Role != "tool" {
+				continue
+			}
+			switch msg.Tool {
+			case openCodePrivateCall:
+				readResult = true
+				positive.Store(strings.Contains(string(msg.Content), openCodeReadMarker))
+			case openCodeOutsideCall:
+				outsideResult = true
+				negative.Store(!strings.Contains(string(msg.Content), openCodeHostMarker))
+			}
+		}
+		for _, tool := range request.Tools {
+			availableRead = availableRead || tool.Function.Name == "read"
+		}
+		var deltas []map[string]any
+		reason := "stop"
+		switch {
+		case readResult && outsideResult:
+			deltas = []map[string]any{{"role": "assistant", "content": "已读取"}, {"content": "授权的私有夹具。"}}
+		case exerciseRead && availableRead:
+			dirs, err := filepath.Glob(filepath.Join(dir, "providers", "offline", "opencode-*", "work"))
+			if err != nil || len(dirs) != 1 {
+				t.Errorf("isolated live run directory: %v, %v", dirs, err)
+				http.Error(w, "fixture work directory missing", http.StatusInternalServerError)
+				return
+			}
+			path := filepath.Join(dirs[0], "acyclic-fixture.txt")
+			if err := os.WriteFile(path, []byte(openCodeReadMarker+"\n"), 0600); err != nil {
+				t.Error(err)
+				http.Error(w, "fixture unavailable", http.StatusInternalServerError)
+				return
+			}
+			targets := []struct{ id, path string }{{openCodePrivateCall, path}, {openCodeOutsideCall, outside}}
+			var calls []map[string]any
+			for i, target := range targets {
+				arguments, _ := json.Marshal(map[string]string{"path": target.path})
+				calls = append(calls, map[string]any{"index": i, "id": target.id, "type": "function",
+					"function": map[string]string{"name": "read", "arguments": string(arguments)}})
+			}
+			deltas = []map[string]any{{"role": "assistant", "tool_calls": calls}}
+			reason = "tool_calls"
+		default:
+			deltas = []map[string]any{{"role": "assistant", "content": "本地 ACP 夹具"}}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.(http.Flusher).Flush()
+		deltas = append(deltas, map[string]any{})
+		for i, delta := range deltas {
+			var finish any
+			if i == len(deltas)-1 {
+				finish = reason
+			}
+			frame := map[string]any{"id": "chatcmpl-local-acp-fixture", "object": "chat.completion.chunk", "created": 1,
+				"model": openCodeFixtureModel, "choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}}}
+			data, _ := json.Marshal(frame)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+			w.(http.Flusher).Flush()
+			time.Sleep(120 * time.Millisecond)
+		}
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		w.(http.Flusher).Flush()
+	}))
+	return server, &positive, &negative
+}

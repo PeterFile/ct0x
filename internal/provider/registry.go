@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -59,7 +60,7 @@ func (d registeredAdapter) install() domain.InstallState {
 	if errors.Is(err, os.ErrNotExist) {
 		return domain.InstallMissing
 	}
-	if err != nil || file != d.file || (d.production != nil && (!d.production.verified || !offlineSandboxAvailable() ||
+	if err != nil || file != d.file || (d.production != nil && (!d.production.verified || !d.production.available() ||
 		(d.Transport == TransportPTY && !terminalSandboxAvailable()))) {
 		return domain.InstallIncompatible
 	}
@@ -76,7 +77,9 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 	}
 	s.MCPToolRoute = d.hasMCPToolRoute()
 	s.Version, s.ExecutableIdentity = sel.Version, sel.ExecutableIdentity
-	if d.production != nil {
+	if d.production != nil && d.production.openCode != nil {
+		s.Evidence = "启动时登记的本地模型 OpenCode ACP，已核验程序摘要"
+	} else if d.production != nil {
 		s.Evidence = "启动时登记并绑定摘要的离线适配器"
 	} else if s.Version != "" {
 		s.Evidence = "控制器登记的离线版本"
@@ -88,12 +91,13 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 }
 
 type Registry struct {
-	base      domain.Provider
-	selection selectionController
-	selected  map[string]registeredAdapter
-	mu        sync.Mutex
-	active    map[domain.ProcessIdentity]*adapterExecution
-	closed    bool
+	base           domain.Provider
+	selection      selectionController
+	selected       map[string]registeredAdapter
+	productionRoot string
+	mu             sync.Mutex
+	active         map[domain.ProcessIdentity]*adapterExecution
+	closed         bool
 }
 
 type selectionController interface {
@@ -229,6 +233,12 @@ func (r *Registry) AlternateModelCandidate(selection domain.ProviderSelection) f
 }
 
 func (r *Registry) CheckModelAccount(ctx context.Context, selection domain.ProviderSelection, model string) error {
+	if d, ok := r.selected[selection.ID]; ok && d.production != nil && d.production.openCode != nil {
+		if selection != d.selection() || d.install() != domain.InstallPresent || !d.production.openCode.allows(model) {
+			return domain.Unavailable
+		}
+		return nil
+	}
 	if base, ok := r.base.(domain.ModelAccountChecker); ok {
 		return base.CheckModelAccount(ctx, selection, model)
 	}
@@ -288,7 +298,10 @@ func (r *Registry) InspectNativeWorker(ctx context.Context, identity domain.Nati
 func (r *Registry) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
 	state, err := r.base.Inspect(ctx, id)
 	if err == nil && state == domain.ProcessAbsent {
-		r.forget(id)
+		state, err = r.inspectOpenCode(ctx, id)
+		if err == nil && state == domain.ProcessAbsent {
+			r.forget(id)
+		}
 	}
 	return state, err
 }
@@ -356,6 +369,14 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		req.NativeSessionID != "" || req.NativeScope != nil || (req.Trust != "" && req.Trust != domain.TrustedLocal) {
 		return receipt, domain.Invalid
 	}
+	var openCodeModel string
+	if d.production != nil && d.production.openCode != nil {
+		modelID := d.production.openCode.id
+		openCodeModel = openCodeModelPrefix + modelID
+		if req.ThinkingLevel != "" || !d.production.openCode.allows(req.Model) {
+			return receipt, domain.Problem{Code: domain.Invalid, Message: "OpenCode ACP 仅使用登记的本地模型"}
+		}
+	}
 	var mcp *acpMCPServer
 	if d.hasMCPToolRoute() && (req.MCPURL != "" || req.MCPToken != "") {
 		var err error
@@ -380,9 +401,24 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return receipt, err
 	}
 	selection := d.selection()
-	cmd, cwd, cleanup, err := d.command(ctx, req)
-	if err != nil {
-		return receipt, err
+	var cmd *exec.Cmd
+	var cwd string
+	var cleanup func()
+	var launch *openCodeLaunch
+	var err error
+	if openCodeModel != "" {
+		launch, err = prepareOpenCodeLaunch(ctx, d)
+		if err != nil {
+			return receipt, err
+		}
+		defer launch.close()
+		cmd, cwd = launch.command, launch.work
+		cleanup = func() { launch.remove() }
+	} else {
+		cmd, cwd, cleanup, err = d.command(ctx, req)
+		if err != nil {
+			return receipt, err
+		}
 	}
 	released := false
 	defer func() {
@@ -394,6 +430,11 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
 	w, err := startWire(ctx, cmd, func(e domain.ProviderEvent) error {
 		id := *e.Process
+		if launch != nil {
+			if err := launch.stage(id); err != nil {
+				return err
+			}
+		}
 		r.mu.Lock()
 		if r.closed {
 			r.mu.Unlock()
@@ -422,13 +463,21 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return receipt, err
 	}
 	released = true
+	if launch != nil {
+		if err := launch.permit(ctx, receipt.Process); err != nil {
+			_ = launch.fence.Close()
+			_, _, _ = w.finish(nil)
+			receipt.State, receipt.Reason = domain.RunUnknown, "OpenCode 沙箱启动身份需要对账"
+			return receipt, err
+		}
+	}
 
 	var result adapterResult
 	var acp acpConnection
 	var onFrame func(json.RawMessage) error
 	if d.Transport == TransportACP {
 		acp = acpConnection{
-			w: w, cancel: run.cancel, accept: func() error { return acknowledge(&receipt, event) },
+			w: w, cancel: run.cancel, accept: func() error { return acknowledge(&receipt, event) }, openCodeModel: openCodeModel,
 			activity: activitySink{token: req.MCPToken, event: func(e domain.ProviderEvent) error {
 				e.Selection = selection
 				return event(e)
@@ -442,6 +491,10 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		result, err = runNonInteractive(w, req, run.cancel)
 	}
 	exitCode, absent, frameErr := w.finish(onFrame)
+	if launch != nil {
+		drained := launch.drained()
+		absent = absent && drained
+	}
 	if absent {
 		r.forget(receipt.Process)
 		cleanup()
@@ -458,6 +511,9 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	}
 	if frameErr != nil {
 		return receipt, frameErr
+	}
+	if launch != nil && result.state == domain.RunSucceeded && !launch.delivered.Load() {
+		return receipt, domain.Problem{Code: domain.Unavailable, Message: "OpenCode 未取得登记本地模型的完整流式回执"}
 	}
 	if result.accepted && receipt.AcceptedAt == nil {
 		if err := acknowledge(&receipt, event); err != nil {

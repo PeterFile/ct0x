@@ -23,6 +23,7 @@ const (
 	maxProductionAdapterConfig = 16 << 10
 	maxProductionAdapters      = 16
 	maxOfflineExecutable       = 64 << 20
+	maxOpenCodeExecutable      = 512 << 20
 	offlineAdapterTimeout      = 2 * time.Minute
 )
 
@@ -30,6 +31,28 @@ type productionAdapter struct {
 	root     string
 	hash     [sha256.Size]byte
 	verified bool
+	openCode *openCodeLocalModel
+}
+
+func (p productionAdapter) executableLimit() int64 {
+	if p.openCode != nil {
+		return maxOpenCodeExecutable
+	}
+	return maxOfflineExecutable
+}
+
+func (p productionAdapter) available() bool {
+	if p.openCode != nil {
+		return openCodeSandboxAvailable()
+	}
+	return offlineSandboxAvailable()
+}
+
+func (p productionAdapter) checkFormat(file *os.File) bool {
+	if p.openCode != nil {
+		return openCodeExecutableFormat(file)
+	}
+	return offlineExecutableFormat(file)
 }
 
 func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Registry, error) {
@@ -37,7 +60,11 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 		return nil, domain.Invalid
 	}
 	if config == "" {
-		return NewRegistry(base)
+		registry, err := NewRegistry(base)
+		if err == nil {
+			registry.productionRoot = runtimeDir
+		}
+		return registry, err
 	}
 	if len(config) > maxProductionAdapterConfig {
 		return nil, domain.Invalid
@@ -50,10 +77,11 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 	policies := make(map[string]productionAdapter, len(entries))
 	for _, raw := range entries {
 		var descriptor AdapterDescriptor
-		var checksum string
+		var checksum, profile, modelEndpoint, modelID string
 		if err := decodeExactJSONObject(raw, map[string]any{
 			"id": &descriptor.ID, "path": &descriptor.Path, "version": &descriptor.Version,
-			"transport": &descriptor.Transport, "sha256": &checksum,
+			"transport": &descriptor.Transport, "sha256": &checksum, "profile": &profile,
+			"model_endpoint": &modelEndpoint, "model_id": &modelID,
 		}, false); err != nil {
 			return nil, domain.Invalid
 		}
@@ -66,6 +94,23 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 			return nil, domain.Invalid
 		}
 		var policy productionAdapter
+		switch profile {
+		case "":
+			if modelEndpoint != "" || modelID != "" {
+				return nil, domain.Invalid
+			}
+		case openCodeProfile:
+			if descriptor.Version != openCodeVersion || descriptor.Transport != TransportACP {
+				return nil, domain.Invalid
+			}
+			var err error
+			policy.openCode, err = parseOpenCodeLocalModel(modelEndpoint, modelID)
+			if err != nil {
+				return nil, err
+			}
+		default:
+			return nil, domain.Invalid
+		}
 		if _, err := hex.Decode(policy.hash[:], []byte(checksum)); err != nil {
 			return nil, domain.Invalid
 		}
@@ -85,10 +130,11 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 	if err != nil {
 		return nil, err
 	}
+	r.productionRoot = runtimeDir
 	for id, policy := range policies {
 		d := r.selected[id]
-		if f, err := openOfflineExecutable(d.Path); err == nil {
-			policy.verified = verifyOfflineContents(f, io.Discard, policy.hash) == nil && offlineExecutableFormat(f)
+		if f, err := openAdapterExecutable(d.Path, policy.executableLimit()); err == nil {
+			policy.verified = verifyAdapterContents(f, io.Discard, policy.hash, policy.executableLimit()) == nil && policy.checkFormat(f)
 			_ = f.Close()
 		}
 		d.production = &policy
@@ -156,14 +202,14 @@ func (d registeredAdapter) stage(ctx context.Context) (offlineCapsule, error) {
 		capsule.cleanup()
 		return offlineCapsule{}, err
 	}
-	if err := stageOfflineExecutable(ctx, d.Path, capsule.executable, d.production.hash); err != nil {
+	if err := d.production.stageExecutable(ctx, d.Path, capsule.executable); err != nil {
 		capsule.cleanup()
 		return offlineCapsule{}, err
 	}
 	return capsule, nil
 }
 
-func openOfflineExecutable(path string) (*os.File, error) {
+func openAdapterExecutable(path string, limit int64) (*os.File, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
@@ -174,27 +220,28 @@ func openOfflineExecutable(path string) (*os.File, error) {
 		_ = f.Close()
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Size() <= 0 || info.Size() > maxOfflineExecutable {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Size() <= 0 || info.Size() > limit {
 		_ = f.Close()
-		return nil, domain.Problem{Code: domain.Invalid, Message: "离线适配器须为已核验的本机可执行程序"}
+		return nil, domain.Problem{Code: domain.Invalid, Message: "适配器须为已核验的本机可执行程序"}
 	}
 	return f, nil
 }
 
-func verifyOfflineContents(source io.Reader, target io.Writer, expected [sha256.Size]byte) error {
+func verifyAdapterContents(source io.Reader, target io.Writer, expected [sha256.Size]byte, limit int64) error {
 	digest := sha256.New()
-	size, err := io.Copy(io.MultiWriter(target, digest), io.LimitReader(source, maxOfflineExecutable+1))
+	size, err := io.Copy(io.MultiWriter(target, digest), io.LimitReader(source, limit+1))
 	if err != nil {
 		return err
 	}
-	if size > maxOfflineExecutable || [sha256.Size]byte(digest.Sum(nil)) != expected {
-		return domain.Problem{Code: domain.PreconditionFailed, Message: "离线适配器文件摘要与启动配置不一致"}
+	if size > limit || [sha256.Size]byte(digest.Sum(nil)) != expected {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "适配器文件摘要与启动配置不一致"}
 	}
 	return nil
 }
 
-func stageOfflineExecutable(ctx context.Context, source, target string, expected [sha256.Size]byte) error {
-	f, err := openOfflineExecutable(source)
+func (p productionAdapter) stageExecutable(ctx context.Context, source, target string) error {
+	limit := p.executableLimit()
+	f, err := openAdapterExecutable(source, limit)
 	if err != nil {
 		return err
 	}
@@ -203,7 +250,7 @@ func stageOfflineExecutable(ctx context.Context, source, target string, expected
 	if err != nil {
 		return err
 	}
-	err = verifyOfflineContents(f, out, expected)
+	err = verifyAdapterContents(f, out, p.hash, limit)
 	if err := errors.Join(err, out.Close()); err != nil {
 		return err
 	}
@@ -215,8 +262,8 @@ func stageOfflineExecutable(ctx context.Context, source, target string, expected
 		return err
 	}
 	defer staged.Close()
-	if !offlineExecutableFormat(staged) {
-		return domain.Problem{Code: domain.Invalid, Message: "离线适配器的本机可执行格式不受支持"}
+	if !p.checkFormat(staged) {
+		return domain.Problem{Code: domain.Invalid, Message: "适配器的本机可执行格式不受支持"}
 	}
 	return nil
 }
