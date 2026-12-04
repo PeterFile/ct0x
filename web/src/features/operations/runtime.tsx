@@ -241,7 +241,7 @@ function RunDetails({ run, context, write }: { run: AgentRun; context: PanelCont
   </>;
 }
 
-type TimelineEntry = { id: string; title: string; at?: string; state?: string; content?: ReactNode; evidence?: ReactNode };
+type TimelineEntry = { id: string; title: string; at?: string; sortAt?: string; state?: string; content?: ReactNode; evidence?: ReactNode };
 
 function timelineTime(at?: string) {
   if (!at) return "\uffff";
@@ -254,6 +254,8 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   const before = cursors.at(-1);
   const earlier = useRead<RunActivity>(context, before ? query(`${runsPath}/${id(run.id)}/activity`, { before, limit: "200" }) : undefined);
   const activity = before ? earlier.data : run;
+  const check = activity?.verification;
+  const verdictTime = timelineTime(check?.created_at);
   const next = activity?.activity_next_cursor;
   const entries: TimelineEntry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
   if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
@@ -263,15 +265,15 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
   }
   for (const read of [...(activity?.artifact_reads ?? [])].reverse()) {
-    entries.push({ id: read.id, title: "读取成果", at: read.created_at, state: "已读取",
+    const sortAt = read.supports_verdict && check && timelineTime(read.created_at) > verdictTime ? check.created_at : undefined;
+    entries.push({ id: read.id, title: "读取成果", at: read.created_at, sortAt, state: "已读取",
       evidence: <Facts rows={[["成果 ID", read.artifact_id], ["版本 ID", read.version_id], ["审计 ID", read.id]]} /> });
   }
   for (const read of [...(activity?.reads ?? [])].reverse()) {
     entries.push({ id: read.id, title: "读取文件", at: read.created_at, state: "已读取",
       evidence: <Facts rows={[["路径", read.path], ["SHA-256", read.sha256], ["字节数", read.size], ["授权 ID", read.grant_id]]} /> });
   }
-  if (activity?.verification) {
-    const check = activity.verification;
+  if (check) {
     entries.push({ id: check.id, title: "独立验证结论", at: check.created_at, state: verificationStates[check.outcome],
       content: check.evidence, evidence: <Facts rows={[
         ["对应提交", check.submission_id], ["验证请求", check.request_id], ["成果版本", versionNames(check.artifacts)],
@@ -301,7 +303,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   } else if (run.state === "aborted_after_crash") {
     entries.push({ id: "recovery", title: "重启恢复（未启动）", at: run.updated_at, state: runStates[run.state], content: run.reason });
   }
-  entries.sort((a, b) => timelineTime(a.at).localeCompare(timelineTime(b.at)));
+  entries.sort((a, b) => timelineTime(a.sortAt ?? a.at).localeCompare(timelineTime(b.sortAt ?? b.at)));
   return <>
     {(before || next) && <div className="button-row">
       {before && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>较新的活动</button>}

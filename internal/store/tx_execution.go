@@ -208,10 +208,21 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 		}
 	}
 	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "artifact_read" }) {
+		var proofSequence int64
+		var proofArtifacts map[domain.ArtifactRef]bool
+		if verification != nil && verification.Outcome == domain.VerificationPassed && verification.ArtifactReadSequence > 0 {
+			proofSequence = verification.ArtifactReadSequence
+			proofArtifacts = make(map[domain.ArtifactRef]bool, len(verification.Artifacts))
+			for _, ref := range verification.Artifacts {
+				proofArtifacts[ref] = true
+			}
+		}
 		out.ArtifactReads, err = readList(r, func(row scanner) (read domain.ArtifactRead, err error) {
-			err = row.Scan(jsonInto(&read.ArtifactRef), &read.ID, when(&read.CreatedAt))
+			var seq int64
+			err = row.Scan(jsonInto(&read.ArtifactRef), &read.ID, when(&read.CreatedAt), &seq)
+			read.SupportsVerdict = seq <= proofSequence && proofArtifacts[read.ArtifactRef]
 			return
-		}, `SELECT a.payload_json,a.id,a.created_at FROM audit_events a INDEXED BY idx_audit_events_entity
+		}, `SELECT a.payload_json,a.id,a.created_at,a.seq FROM audit_events a INDEXED BY idx_audit_events_entity
 			WHERE `+runAuditScope+` AND a.event_type='artifact_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
 		if err != nil {
 			return out, err

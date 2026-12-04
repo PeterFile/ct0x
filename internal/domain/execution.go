@@ -397,8 +397,9 @@ type WorkspaceRead struct {
 
 type ArtifactRead struct {
 	ArtifactRef
-	ID        ID        `json:"id"`
-	CreatedAt time.Time `json:"created_at"`
+	ID              ID        `json:"id"`
+	CreatedAt       time.Time `json:"created_at"`
+	SupportsVerdict bool      `json:"supports_verdict,omitempty"`
 }
 
 type RunActivity struct {

@@ -784,6 +784,7 @@ export interface WorkspaceRead {
 interface ArtifactRead extends ArtifactRef {
   id: ID;
   created_at: Timestamp;
+  supports_verdict?: boolean;
 }
 
 export interface RunActivity {
