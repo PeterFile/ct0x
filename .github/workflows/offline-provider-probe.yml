@@ -1,0 +1,63 @@
+name: Offline provider kernel probe
+
+on:
+  push:
+    branches: [codex/probe-offline-provider-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  offline-provider:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    env:
+      AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Exercise Linux kernel isolation and real workspace chat with synthetic fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          mkdir -p "$RUNNER_TEMP/offline-provider-evidence"
+          (
+            uname -srmo
+            go version
+            go test -race ./internal/provider ./cmd/workspace \
+              -run '^(TestProduction.*|TestWorkspaceRunsConfiguredOfflineTransports)$' -count=1 -v
+          ) 2>&1 | tee "$RUNNER_TEMP/offline-provider-evidence/kernel.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-provider-kernel-evidence
+          path: ${{ runner.temp }}/offline-provider-evidence
+          if-no-files-found: error
+
+  opencode-acp:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run pinned OpenCode against a synthetic model in a private Linux network
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/opencode-acp-evidence"
+          bash .github/probes/offline-provider/opencode-probe.sh "$RUNNER_TEMP/opencode-acp-evidence" \
+            2>&1 | tee "$RUNNER_TEMP/opencode-acp-evidence/namespace.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-provider-opencode-acp-evidence
+          path: ${{ runner.temp }}/opencode-acp-evidence
+          if-no-files-found: error
