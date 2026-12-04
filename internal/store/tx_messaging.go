@@ -301,8 +301,10 @@ func (r repository) SaveWakeup(w domain.Wakeup) error {
 	return r.change(`INSERT INTO wakeups(id,project_id,channel_id,thread_id,delivery_id,member_id,task_id,assignment_id,attempt_id,
 		use_worktree,worktree_base_commit,reason,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET state=excluded.state,attempt_id=excluded.attempt_id,assignment_id=excluded.assignment_id,
+		use_worktree=excluded.use_worktree,worktree_base_commit=excluded.worktree_base_commit,
 		updated_at=excluded.updated_at WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id
 		AND thread_id=excluded.thread_id AND member_id=excluded.member_id AND delivery_id=excluded.delivery_id
+		AND (worktree_base_commit='' OR worktree_base_commit=excluded.worktree_base_commit)
 		AND (state IN ('pending','claimed') OR state=excluded.state)`, domain.PreconditionFailed,
 		w.ID, w.ProjectID, w.ChannelID, w.ThreadID, w.DeliveryID, w.MemberID, nullZero(w.TaskID), nullZero(w.AssignmentID), nullZero(w.AttemptID),
 		w.UseWorktree, w.BaseCommit, w.Reason, w.State, stamp(w.CreatedAt), stamp(w.UpdatedAt))

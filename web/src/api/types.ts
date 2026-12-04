@@ -579,15 +579,26 @@ export interface Session extends Scope {
 }
 
 export interface Worktree {
-  path: string;
-  base_commit: string;
   state: "active" | "released";
+}
+
+export interface WorktreePreview {
+  branch: string;
+  revision: string;
+  patch: string;
+  apply_allowed: boolean;
+  apply_reason?: string;
+  applied: boolean;
+  reconcile_needed?: boolean;
+}
+
+export interface WorktreeApplyResult {
+  branch: string;
+  applied: boolean;
 }
 
 export interface AttemptInput {
   thread_id?: ID;
-  use_worktree?: boolean;
-  base_commit?: string;
 }
 
 export interface Attempt {

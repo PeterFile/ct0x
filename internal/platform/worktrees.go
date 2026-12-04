@@ -18,6 +18,7 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 	unlock := s.guardFiles("worktree:" + string(attemptID))
 	defer unlock()
 	var source string
+	var application domain.WorktreeApplication
 	err := s.db.View(ctx, func(r domain.Reader) error {
 		var err error
 		attempt, err = r.Attempt(projectID, attemptID)
@@ -28,14 +29,46 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 			return domain.PreconditionFailed
 		}
 		p, err := r.Project(projectID)
+		if err != nil {
+			return err
+		}
 		source = p.RootPath
+		application, err = r.WorktreeApplication(projectID, attemptID)
+		if errors.Is(err, domain.NotFound) {
+			err = nil
+		}
 		return err
 	})
 	if err != nil {
 		return attempt, err
 	}
 	if attempt.Worktree.State == domain.WorktreeActive {
-		if err := workspacefs.ReleaseWorktree(ctx, source, filepath.Join(s.cfg.DataDir, "worktrees"), attemptID, *attempt.Worktree); err != nil {
+		dir := filepath.Join(s.cfg.DataDir, "worktrees")
+		switch {
+		case application.State == domain.WorktreeApplicationApplied:
+			if err := checkWorktreeRoot(source, application.ResourceKey); err != nil {
+				return attempt, err
+			}
+			applied, checkErr := workspacefs.WorktreeCommitApplied(ctx, source, application.Branch, application.Commit)
+			if checkErr != nil {
+				return attempt, worktreeReviewError(checkErr)
+			}
+			if !applied {
+				return attempt, domain.Problem{Code: domain.Conflict, Message: "目标分支中找不到已合回的版本，工作树已保留"}
+			}
+			err = workspacefs.ReleaseAppliedWorktree(ctx, source, dir, attemptID, *attempt.Worktree, application.Commit)
+		case application.State == domain.WorktreeApplicationConfirmed:
+			return attempt, domain.Problem{Code: domain.Conflict, Message: "工作树已有待完成的合回，请先完成对账"}
+		default:
+			if application.State == domain.WorktreeApplicationUnapplied {
+				state := worktreeReviewState{attempt: attempt, root: source}
+				if err := dropWorktreeApplication(ctx, state, application); err != nil {
+					return attempt, worktreeReviewError(err)
+				}
+			}
+			err = workspacefs.ReleaseWorktree(ctx, source, dir, attemptID, *attempt.Worktree)
+		}
+		if err != nil {
 			switch {
 			case errors.Is(err, workspacefs.ErrWorktreeDirty):
 				return attempt, domain.Problem{Code: domain.Conflict, Message: workspacefs.ErrWorktreeDirty.Error()}

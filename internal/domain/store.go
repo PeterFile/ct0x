@@ -220,6 +220,9 @@ type Reader interface {
 	TasksByAssignee(Scope, ID) ([]Task, error)
 	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)
 	Attempt(ID, ID) (Attempt, error)
+	WorktreeRevision(ID, ID) (string, error)
+	SubmissionWorktreeRevision(ID, ID) (string, error)
+	WorktreeApplication(ID, ID) (WorktreeApplication, error)
 	TurnAttempt(ID) (Attempt, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
@@ -286,6 +289,7 @@ type Transaction interface {
 	UpdateTurn(Turn, string) error
 	RequeueUnstartedAttempt(Attempt, time.Time) error
 	InsertClaim(ResourceClaim) error
+	MoveStartingClaim(ResourceClaim, string) error
 	ReleaseClaims(ID) error
 	SaveOperation(WorkspaceOperation) (WorkspaceOperation, error)
 	SaveTask(Task) error

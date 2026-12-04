@@ -2,6 +2,8 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
+	"errors"
 
 	"agentworkspace/internal/domain"
 )
@@ -52,4 +54,39 @@ func (r repository) InsertAudit(a domain.AuditEvent) error {
 	return r.exec(`INSERT INTO audit_events(id,project_id,channel_id,actor_id,event_type,entity_type,entity_id,payload_json,created_at)
 		VALUES(?,?,?,?,?,?,?,?,?)`, a.ID, nullZero(a.ProjectID), nullZero(a.ChannelID), a.ActorID, a.Type, a.EntityType, a.EntityID,
 		string(a.Payload), stamp(a.CreatedAt))
+}
+
+func (r repository) WorktreeApplication(projectID, attemptID domain.ID) (domain.WorktreeApplication, error) {
+	var result domain.WorktreeApplication
+	var raw string
+	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_json FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type='worktree' AND entity_id=? AND project_id=? AND event_type='worktree_application'
+		ORDER BY seq DESC LIMIT 1`, attemptID, projectID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, domain.NotFound
+	}
+	if err != nil {
+		return result, dbError(err)
+	}
+	err = json.Unmarshal([]byte(raw), &result)
+	return result, err
+}
+
+func (r repository) WorktreeRevision(projectID, attemptID domain.ID) (string, error) {
+	return r.auditRevision(projectID, attemptID, "worktree", "worktree_seal")
+}
+
+func (r repository) SubmissionWorktreeRevision(projectID, submissionID domain.ID) (string, error) {
+	return r.auditRevision(projectID, submissionID, "submission", "submission_worktree")
+}
+
+func (r repository) auditRevision(projectID, entityID domain.ID, entityType, eventType string) (string, error) {
+	var revision string
+	err := r.tx.QueryRowContext(r.ctx, `SELECT json_extract(payload_json, '$.revision') FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type=? AND entity_id=? AND project_id=? AND event_type=?
+		ORDER BY seq DESC LIMIT 1`, entityType, entityID, projectID, eventType).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return revision, dbError(err)
 }

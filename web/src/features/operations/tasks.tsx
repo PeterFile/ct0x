@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type {
   Attempt, AttemptInput, Dependency, DependencyInput, Review, ReviewInput, Scope, Submission, SubmissionInput,
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, Verification, VerificationInput, WorkInput,
@@ -195,11 +195,12 @@ function TaskDetailsView(props: TaskProps) {
 }
 
 const activeAttemptStates = ["starting", "running", "cancel_requested", "unknown"];
+const WorktreeReviewDialog = lazy(() => import("./WorktreeReviewDialog"));
 
 function Attempts({ context, write, path, task }: TaskProps) {
   const endpoint = path + "/attempts";
   const attempts = usePage<Attempt>(context, endpoint);
-  const [worktree, setWorktree] = useState(false);
+  const [reviewAttempt, setReviewAttempt] = useState<string>();
   const current = attempts.data?.items.find(item => item.id === task.active_attempt_id);
   const canStart = !task.active_attempt_id || (current && !activeAttemptStates.includes(current.state));
   return <details><summary>执行记录与工作树</summary>
@@ -207,8 +208,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
       <Data {...attempts}>
         {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id}>
           <Facts rows={[
-            ["执行 ID", attempt.id], ["状态", runStates[attempt.state]], ["任务版本", attempt.task_revision],
-            ["Git 工作树", attempt.worktree?.path], ["基础提交", attempt.worktree?.base_commit],
+            ["状态", runStates[attempt.state]], ["任务版本", attempt.task_revision],
             ["工作树状态", attempt.worktree && (attempt.worktree.state === "released" ? "已释放" : activeAttemptStates.includes(attempt.state) ? "使用中" : "已保留")],
             ["取消请求时间", attempt.cancel_requested_at], ["更新时间", attempt.updated_at],
           ]} />
@@ -217,26 +217,27 @@ function Attempts({ context, write, path, task }: TaskProps) {
               "取消请求已提交，等待执行终态回执。")}>
             <Submit busy={write.busy} label="请求取消执行" />
           </Form>}
+          {attempt.worktree?.state === "active" && <div className="button-row">
+            <button type="button" onClick={() => setReviewAttempt(attempt.id)}>查看变更</button>
+          </div>}
           {attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) && <Form onSubmit={() =>
             write.send(projectPath(attempt) + "/attempts/" + id(attempt.id) + "/release-worktree", "POST", null,
               "工作树已释放。")}>
             <Submit busy={write.busy} label="安全释放工作树" />
           </Form>}
+          {attempt.worktree?.state === "active" && reviewAttempt === attempt.id &&
+            <Suspense fallback={<p role="status">正在打开差异…</p>}>
+              <WorktreeReviewDialog endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id)}
+                running={activeAttemptStates.includes(attempt.state)} context={context} write={write}
+                onClose={() => setReviewAttempt(undefined)} />
+            </Suspense>}
         </article>) : <p>没有执行记录。</p>}
         {attempts.controls}
       </Data>
-      {task.status === "open" && canStart && <Form onSubmit={data => {
-        const body: AttemptInput = { thread_id: task.thread_id, use_worktree: worktree, base_commit: worktree ? optional(data, "base_commit") : undefined };
+      {task.status === "open" && canStart && <Form onSubmit={() => {
+        const body: AttemptInput = { thread_id: task.thread_id };
         return write.send<Attempt>(endpoint, "POST", body, result => `执行状态：${runStates[result.state]}。`);
       }}>
-        {task.kind === "coding" && <>
-          <label className="ops-check">
-            <input type="checkbox" checked={worktree} onChange={event => setWorktree(event.target.checked)}
-              aria-describedby="ops-worktree-boundary" />使用 Git 工作树
-          </label>
-          <p id="ops-worktree-boundary">工作树分开存放文件，执行仍共享本机的操作系统权限。</p>
-        </>}
-        {task.kind === "coding" && worktree && <Field name="base_commit" label="基础提交" required />}
         <Submit busy={write.busy} label="启动任务执行" />
       </Form>}
     </section>

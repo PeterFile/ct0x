@@ -32,20 +32,21 @@ type Service struct {
 
 	verifierProbes chan struct{}
 
-	fileGuards   sync.Mutex
-	heldFiles    map[string]*fileGuard
-	commit       sync.Mutex
-	reprobeMu    sync.Mutex
-	probeMu      sync.Mutex
-	providers    []domain.ProviderStatus
-	providerRuns sync.Map
-	launchBootID string
-	lifecycle    sync.Mutex
-	runtime      context.Context
-	cancel       context.CancelFunc
-	closed       bool
-	wg           sync.WaitGroup
-	wake         chan struct{}
+	fileGuards         sync.Mutex
+	heldFiles          map[string]*fileGuard
+	commit             sync.Mutex
+	workspaceAdmission sync.Mutex
+	reprobeMu          sync.Mutex
+	probeMu            sync.Mutex
+	providers          []domain.ProviderStatus
+	providerRuns       sync.Map
+	launchBootID       string
+	lifecycle          sync.Mutex
+	runtime            context.Context
+	cancel             context.CancelFunc
+	closed             bool
+	wg                 sync.WaitGroup
+	wake               chan struct{}
 }
 
 func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error) {

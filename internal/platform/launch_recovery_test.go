@@ -143,6 +143,18 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	if err := os.Mkdir(root, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("AW_LAUNCH_CRASH_WORKTREE") == "1" {
+		for _, args := range [][]string{
+			{"init", "-q"},
+			{"-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base", "--allow-empty"},
+		} {
+			command := exec.Command("git", args...)
+			command.Dir = root
+			if output, err := command.CombinedOutput(); err != nil {
+				t.Fatalf("prepare worktree crash fixture: %v %s", err, output)
+			}
+		}
+	}
 	pr, err := s.CreateProject(ctx, domain.ProjectInput{Name: "启动恢复", RootPath: root}, key("project"))
 	if err != nil {
 		t.Fatal(err)
@@ -287,8 +299,10 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 		changedBoot  bool
 		cancel       bool
 		legacy       bool
+		worktree     bool
 	}{
 		{name: "before-provider", window: "before-provider"},
+		{name: "worktree-before-provider", window: "before-provider", worktree: true},
 		{name: "before-identity", window: "before-identity"},
 		{name: "after-identity", window: "after-identity"},
 		{name: "cross-boot-before-identity", window: "before-identity", changedBoot: true},
@@ -313,6 +327,9 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 				"AW_LAUNCH_CRASH_STUB_BOOT="+watcher.stubBoot)
 			if tc.cancel {
 				cmd.Env = append(cmd.Env, "AW_LAUNCH_CRASH_CANCEL=1")
+			}
+			if tc.worktree {
+				cmd.Env = append(cmd.Env, "AW_LAUNCH_CRASH_WORKTREE=1")
 			}
 			log, err := os.Create(filepath.Join(dir, "child.log"))
 			if err != nil {
@@ -474,6 +491,16 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 				replayed := assertRecoveredProviderRun(t, s, crash)
 				if replayed.DeliveryID != stored.DeliveryID {
 					t.Fatal("restart created a new delivery instead of replaying the original")
+				}
+				if tc.worktree {
+					if first.Attempt == nil || first.Attempt.Worktree == nil || replayed.Attempt == nil || replayed.Attempt.Worktree == nil ||
+						first.Attempt.ID == replayed.Attempt.ID || first.Attempt.Worktree.Path == replayed.Attempt.Worktree.Path ||
+						first.Attempt.Worktree.BaseCommit != replayed.Attempt.Worktree.BaseCommit {
+						t.Fatalf("unstarted worktree was not preserved and replayed from its pinned base: %+v %+v", first.Attempt, replayed.Attempt)
+					}
+					if _, err := s.ReleaseWorktree(ctx, first.Scope.ProjectID, first.Attempt.ID, key("release unstarted worktree")); err != nil {
+						t.Fatal(err)
+					}
 				}
 				t.Log("unstarted launch closed; original delivery received a new successful receipt")
 				return

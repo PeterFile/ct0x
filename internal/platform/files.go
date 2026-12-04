@@ -40,22 +40,19 @@ func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domai
 		if err != nil {
 			return g, err
 		}
-		if a.attempt.Worktree.State != domain.WorktreeActive || g.ResolvedRoot != project.RootPath {
-			if write {
-				return g, domain.Forbidden
-			}
-			return g, nil
-		}
-		g.ResolvedRoot = a.attempt.Worktree.Path
-		claims, err := r.Claims(a.turn.ID)
-		if err != nil {
-			return g, err
-		}
-		if len(claims) != 1 || claims[0].AttemptID != a.attempt.ID {
+		if a.attempt.Worktree.State != domain.WorktreeActive {
 			return g, domain.Forbidden
 		}
-		g.ResourceKey = claims[0].Key
-	} else if write {
+		if g.ResolvedRoot == project.RootPath {
+			path, key, _, err := workspacefs.ResolveRoot(a.attempt.Worktree.Path)
+			if err != nil || path != a.attempt.Worktree.Path {
+				return g, domain.PreconditionFailed
+			}
+			g.ResolvedRoot, g.ResourceKey = path, key
+			write = true
+		}
+	}
+	if write {
 		claims, err := r.Claims(a.turn.ID)
 		if err != nil {
 			return g, err

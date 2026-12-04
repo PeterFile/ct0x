@@ -151,6 +151,13 @@ func (r repository) ReleaseClaims(turn domain.ID) error {
 		OR (state NOT IN `+activeRunStates+` AND receipt_json<>'')))`, turn, turn)
 }
 
+func (r repository) MoveStartingClaim(c domain.ResourceClaim, previous string) error {
+	return r.change(`UPDATE resource_claims SET resource_key=?
+		WHERE resource_key=? AND turn_id=? AND attempt_id=? AND holder_member_id=? AND project_id=? AND channel_id=?
+		AND EXISTS(SELECT 1 FROM turns WHERE id=? AND thread_id=? AND state='starting')`, domain.PreconditionFailed,
+		c.Key, previous, c.TurnID, c.AttemptID, c.MemberID, c.ProjectID, c.ChannelID, c.TurnID, c.ThreadID)
+}
+
 const operationColumns = `id,sequence,project_id,channel_id,task_id,task_revision,assignment_id,attempt_id,turn_id,
 	member_id,resource_key,idempotency_key,relative_path,kind,expected_hash,after_hash,after_size,preimage_exists,
 	preimage_hash,preimage_size,outcome,observed_hash,observed_size,error_code,created_at,finished_at`

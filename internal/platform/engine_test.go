@@ -421,8 +421,44 @@ func (f fixture) authorizeWrite(t *testing.T, member domain.Member, root string)
 	return tasks.Items[0], g
 }
 
+type worktreeReceiptStore struct {
+	domain.Store
+	fail atomic.Bool
+}
+
+type worktreeReceiptTransaction struct {
+	domain.Transaction
+	fail *atomic.Bool
+}
+
+func (s *worktreeReceiptStore) Update(ctx context.Context, fn func(domain.Transaction) error) error {
+	return s.Store.Update(ctx, func(tx domain.Transaction) error {
+		return fn(worktreeReceiptTransaction{Transaction: tx, fail: &s.fail})
+	})
+}
+
+func (tx worktreeReceiptTransaction) InsertAudit(a domain.AuditEvent) error {
+	if a.Type == "worktree_application" && tx.fail.Load() {
+		var application domain.WorktreeApplication
+		if err := json.Unmarshal(a.Payload, &application); err != nil {
+			return err
+		}
+		if application.State == domain.WorktreeApplicationApplied && tx.fail.CompareAndSwap(true, false) {
+			return domain.Unavailable
+		}
+	}
+	return tx.Transaction.InsertAudit(a)
+}
+
 func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	f := newFixture(t)
+	receipts := &worktreeReceiptStore{Store: f.db}
+	service, err := platform.New(platform.Config{DataDir: t.TempDir(), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, receipts, f.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	f.s = service
 	repo := t.TempDir()
 	runGit := func(args ...string) string {
 		t.Helper()
@@ -444,14 +480,14 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch, err := f.s.CreateChannel(f.ctx, proj.ID, domain.ChannelInput{Name: "Git"}, key("git chat"))
+	ch, err := f.s.CreateChannel(f.ctx, proj.ID, domain.ChannelInput{Name: "代码联调"}, key("git chat"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.scope = domain.Scope{ProjectID: proj.ID, ChannelID: ch.ID}
 	worker := f.member(t, "编码", domain.Permanent)
 	task, g := f.authorizeWrite(t, worker, repo)
-	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{UseWorktree: true, BaseCommit: runGit("rev-parse", "HEAD")}, key("start worktree"))
+	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("start worktree"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,7 +556,81 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 		run.Reads[0].GrantID != g.ID || run.Reads[0].ResourceKey == g.ResourceKey {
 		t.Fatalf("workspace read evidence %+v %v", run.Reads, err)
 	}
+	live, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
+	if err != nil || live.ApplyAllowed || !strings.Contains(live.Patch, "+"+newText) {
+		t.Fatalf("live worktree review %+v %v", live, err)
+	}
 	close(release)
+	waitFor(t, func() bool {
+		result, err := f.s.AgentRun(f.ctx, id.TurnID)
+		return err == nil && result.Attempt != nil && result.Attempt.State == domain.RunSucceeded
+	})
+	submission, err := f.s.Submit(f.ctx, f.scope, task.ID, domain.SubmissionInput{AttemptID: a.ID,
+		Summary: "提交工作树改动", Artifacts: []domain.ArtifactRef{{ArtifactID: first.ArtifactID, VersionID: first.ID}}}, key("submit worktree"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}, key("accept worktree submission")); err != nil {
+		t.Fatal(err)
+	}
+	approved, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
+	if err != nil || !approved.ApplyAllowed || approved.Revision != live.Revision {
+		t.Fatalf("final worktree review %+v %v", approved, err)
+	}
+	input := domain.WorktreeApplyInput{Revision: approved.Revision}
+	name := filepath.Join(request.CWD, "note.txt")
+	if err := os.WriteFile(name, []byte("changed after execution"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key("apply stale worktree")); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("apply stale worktree = %v", err)
+	}
+	if err := os.WriteFile(name, []byte(newText), 0600); err != nil {
+		t.Fatal(err)
+	}
+	draft := filepath.Join(repo, "local draft.txt")
+	if err := os.WriteFile(draft, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key("apply reviewed worktree")); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("apply to dirty source = %v", err)
+	}
+	if text, err := os.ReadFile(draft); err != nil || string(text) != "keep" {
+		t.Fatalf("local draft changed: %q %v", text, err)
+	}
+	if err := os.Remove(draft); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("AW_RUN_WORKTREE_E2E") != "1" {
+		receipts.fail.Store(true)
+		if _, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key("apply reviewed worktree")); !errors.Is(err, domain.Unavailable) {
+			t.Fatalf("simulated loss of merge receipt: %v", err)
+		}
+		if _, err := f.s.RevokeGrant(f.ctx, f.scope, g.ID, key("revoke after Git merge before receipt")); err != nil {
+			t.Fatal(err)
+		}
+		pending, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
+		if err != nil || !pending.ReconcileNeeded || pending.ApplyAllowed || pending.Revision != approved.Revision {
+			t.Fatalf("lost merge receipt could not be reconciled: %+v %v", pending, err)
+		}
+	}
+	verifyWorktreeBrowser(t, f.s, proj.Name, ch.Name, task.Title, approved.Branch)
+	for _, attemptKey := range []string{"apply reviewed worktree", "apply reviewed worktree", "repeat applied worktree"} {
+		applied, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key(attemptKey))
+		if err != nil || !applied.Applied || applied.Branch != approved.Branch {
+			t.Fatalf("apply reviewed worktree %+v %v", applied, err)
+		}
+	}
+	if text, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(text) != newText || runGit("rev-list", "--count", "HEAD") != "2" {
+		t.Fatalf("merge did not apply exactly once: %q %v", text, err)
+	}
+	released, err := f.s.ReleaseWorktree(f.ctx, proj.ID, a.ID, key("release applied worktree"))
+	if err != nil || released.Worktree == nil || released.Worktree.State != domain.WorktreeReleased {
+		t.Fatalf("release applied worktree %+v %v", released, err)
+	}
+	if _, err := os.Stat(request.CWD); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("applied directory retained: %v", err)
+	}
 }
 
 func TestUnknownWriteUsesExactPreimageAndDiskEvidence(t *testing.T) {

@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -10,12 +11,31 @@ import (
 )
 
 func (s *Service) Submit(ctx context.Context, scope domain.Scope, id domain.ID, in domain.SubmissionInput, m domain.Mutation) (domain.Submission, error) {
+	var out domain.Submission
+	record := domain.IdempotencyRecord{Operation: "submit:" + string(id), ActorID: domain.LocalUser,
+		ScopeID: scopeID(scope), Key: m.Key, PayloadSHA256: m.PayloadSHA256}
+	if !validIdempotency(record) {
+		return out, domain.Invalid
+	}
+	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) { return r.Idempotency(record) })
+	if err != nil {
+		return out, err
+	}
+	if prior != nil {
+		err = json.Unmarshal(prior.Result, &out)
+		return out, err
+	}
+	seal, unlock, err := s.submissionWorktreeSeal(ctx, scope.ProjectID, id, in.AttemptID)
+	if err != nil {
+		return domain.Submission{}, err
+	}
+	defer unlock()
 	return mutate(ctx, s, "submit:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Submission, error) {
-		return submit(tx, events, scope, id, in, domain.LocalUser)
+		return submit(tx, events, scope, id, in, domain.LocalUser, seal)
 	})
 }
 
-func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, id domain.ID, in domain.SubmissionInput, actor domain.ID) (domain.Submission, error) {
+func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, id domain.ID, in domain.SubmissionInput, actor domain.ID, seal domain.WorktreeSeal) (domain.Submission, error) {
 	var out domain.Submission
 	t, err := tx.Task(scope, id)
 	if err != nil {
@@ -31,6 +51,9 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if attempt.TaskRevision != t.Revision || attempt.AssignmentID != t.Assignment.ID ||
 		(actor != domain.LocalUser && t.Assignment.MemberID != actor) {
 		return out, domain.PreconditionFailed
+	}
+	if attempt.Worktree != nil && (seal.Revision == "" || seal.BaseCommit != attempt.Worktree.BaseCommit) {
+		return out, domain.Problem{Code: domain.PreconditionFailed, Message: "工作树版本尚未确认，请重新提交"}
 	}
 	if err := requireCurrentDependencies(tx, t); err != nil {
 		return out, err
@@ -48,6 +71,12 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	}
 	if err := tx.InsertSubmission(scope, out); err != nil {
 		return out, err
+	}
+	if attempt.Worktree != nil {
+		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: actor, Type: "submission_worktree",
+			EntityType: "submission", EntityID: out.ID, Payload: auditPayload(seal), CreatedAt: out.CreatedAt}); err != nil {
+			return out, err
+		}
 	}
 	if len(grantIDs) != 0 {
 		proof := struct {
@@ -281,6 +310,11 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 			return out, domain.Problem{Code: domain.Conflict, Message: "请先完成当前提交版本的独立验证"}
 		}
 	}
+	if in.Outcome == domain.ReviewAccepted {
+		if err := reviewSubmittedWorktree(tx, scope.ProjectID, sub); err != nil {
+			return out, err
+		}
+	}
 	out = domain.Review{ID: newID(), ReviewInput: in, TaskID: id, TaskRevision: t.Revision, ReviewedBy: domain.LocalUser, CreatedAt: now()}
 	if err := tx.InsertReview(scope, out); err != nil {
 		return out, err
@@ -338,4 +372,26 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	}
 	emit(events, domain.EventTask, scope, id)
 	return out, nil
+}
+
+func reviewSubmittedWorktree(r domain.Reader, projectID domain.ID, submission domain.Submission) error {
+	a, err := r.Attempt(projectID, submission.AttemptID)
+	if err != nil || a.Worktree == nil {
+		return err
+	}
+	if a.State != domain.RunSucceeded {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "请等工作树执行成功后再验收提交"}
+	}
+	executed, err := r.WorktreeRevision(projectID, a.ID)
+	if err != nil {
+		return err
+	}
+	submitted, err := r.SubmissionWorktreeRevision(projectID, submission.ID)
+	if err != nil {
+		return err
+	}
+	if executed == "" || submitted != executed {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "提交版本与工作树终态不一致，请退回后重新提交"}
+	}
+	return nil
 }

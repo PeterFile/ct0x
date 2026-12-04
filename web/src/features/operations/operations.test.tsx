@@ -25,6 +25,24 @@ const investigationPolicy: Policy = {
 const investigationPath = channel + "/policy?thread_id=thread";
 const directoryPage = channel + "/workspace-grants?limit=100";
 const pendingInThread = "/api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel&thread_id=thread";
+const worktreePatch = `diff --git a/server.go b/server.go
+index 1111111..2222222 100644
+--- a/server.go
++++ b/server.go
+@@ -2 +2 @@
+-first removed line
++first visible change
+@@ -31 +31 @@
+-second removed line
++second visible change
+diff --git a/notes.txt b/notes.txt
+index 1111111..2222222 100644
+--- a/notes.txt
++++ b/notes.txt
+@@ -1 +1 @@
+-previous note
++updated note
+`;
 
 function investigationGrant(id: string, root: string, overrides: Partial<WorkspaceGrant> = {}): WorkspaceGrant {
   return { ...channelScope, id, root, resolved_root: root, resource_key: id, node_id: "local", created_at,
@@ -37,6 +55,32 @@ function stub(routes: Record<string, unknown | ((options?: Parameters<ApiRequest
     if (!(Object.prototype.hasOwnProperty.call(routes, (options?.method ?? "GET") + " " + path))) throw new Error(path);
     return typeof route === "function" ? route(options) : route;
   });
+}
+
+async function openWorktreeReview(preview: () => unknown, apply: (options?: Parameters<ApiRequest>[1]) => unknown) {
+  const tasks = channel + "/tasks";
+  const path = tasks + "/task";
+  const endpoint = project + "/attempts/attempt";
+  const task = { id: "task", title: "修复导出", kind: "coding", status: "accepted", revision: 3, thread_id: "thread" };
+  const attempt = { ...channelScope, id: "attempt", state: "succeeded", task_revision: 3,
+    worktree: { state: "active", path: "/private/worktrees/hidden", base_commit: "hidden-base-commit" } };
+  const request = stub({
+    ["GET " + tasks]: { ...empty, items: [task] },
+    ["GET " + path]: task,
+    ["GET " + path + "/attempts"]: { ...empty, items: [attempt] },
+    ["GET " + path + "/work-inputs"]: empty,
+    ["GET " + path + "/submissions"]: empty,
+    ["GET " + path + "/verifications"]: empty,
+    ["GET " + path + "/reviews"]: empty,
+    ["GET " + endpoint + "/worktree"]: preview,
+    ["POST " + endpoint + "/apply-worktree"]: apply,
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 已接纳" }));
+  fireEvent.click(await screen.findByText("执行记录与工作树"));
+  fireEvent.click(await screen.findByRole("button", { name: "查看变更" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "审阅工作树变更" }));
+  return { request, endpoint, dialog };
 }
 
 describe("运维面板出站请求", () => {
@@ -240,16 +284,93 @@ describe("运维面板出站请求", () => {
     render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} onClose={onClose} />);
     fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 进行中" }));
     fireEvent.click(await screen.findByText("执行记录与工作树"));
-    fireEvent.click(await screen.findByLabelText("使用 Git 工作树"));
-    fireEvent.change(screen.getByLabelText("基础提交"), { target: { value: "abcdef" } });
-    fireEvent.click(screen.getByRole("button", { name: "启动任务执行" }));
+    expect(screen.queryByLabelText("使用 Git 工作树")).toBeNull();
+    expect(screen.queryByLabelText("基础提交")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "启动任务执行" }));
     expect(await screen.findByText("执行状态：正在启动。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(path + "/attempts", {
-      method: "POST", body: { thread_id: "thread", use_worktree: true, base_commit: "abcdef" },
+      method: "POST", body: { thread_id: "thread" },
     });
     fireEvent.click(screen.getByRole("button", { name: "关闭任务" }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(request.mock.calls.some(([endpoint]) => endpoint.endsWith("/cancel"))).toBe(false);
+  });
+
+  it("在完整审阅界面展示多文件和多段差异，并提交实际确认的版本", async () => {
+    const confirmation = { revision: "opaque-preview-1" };
+    const preview = { branch: "master", ...confirmation, patch: worktreePatch, apply_allowed: true, applied: false };
+    const { request, endpoint, dialog } = await openWorktreeReview(() => preview, () => {
+      preview.applied = true;
+      return { branch: "master", applied: true };
+    });
+    await dialog.findByText("first visible change");
+    expect(dialog.getByText("second visible change")).toBeVisible();
+    expect(dialog.getByText("原行 2 · 新行 2")).toBeVisible();
+    expect(dialog.getByText("原行 31 · 新行 31")).toBeVisible();
+    expect(screen.queryByText("/private/worktrees/hidden")).toBeNull();
+    expect(screen.queryByText("hidden-base-commit")).toBeNull();
+    expect(dialog.queryByText(confirmation.revision)).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: /notes\.txt/ }));
+    expect(dialog.getByText("updated note")).toBeVisible();
+
+    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    expect(request.mock.calls.some(([path]) => path.endsWith("/apply-worktree"))).toBe(false);
+    fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
+    expect(await dialog.findByText("已合回 master。")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: confirmation });
+    expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
+  });
+
+  it("合回条件冲突后重新读差异并要求用户重新确认", async () => {
+    const preview = { branch: "master", revision: "previous-preview", patch: worktreePatch, apply_allowed: true, applied: false };
+    const { request, endpoint, dialog } = await openWorktreeReview(() => ({ ...preview }), options => {
+      if ((options?.body as { revision: string }).revision === "previous-preview") {
+        preview.revision = "updated-preview";
+        preview.patch = worktreePatch.replace("first visible change", "newly reviewed change");
+        throw { status: 409 };
+      }
+      preview.applied = true;
+      return { branch: "master", applied: true };
+    });
+    await dialog.findByText("first visible change");
+    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
+    expect(await dialog.findByText("合回条件已变化。请重新核对当前变更。")).toBeVisible();
+    expect(await dialog.findByText("newly reviewed change")).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
+    expect(await dialog.findByText("已合回 master。")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: { revision: "updated-preview" } });
+  });
+
+  it("展示服务端的合回条件，允许继续审阅当前差异", async () => {
+    const { dialog } = await openWorktreeReview(() => ({
+      branch: "master", revision: "preview", patch: worktreePatch, apply_allowed: false, applied: false,
+      apply_reason: "请先完成当前提交的人工验收。",
+    }), vi.fn());
+    expect(await dialog.findByText("请先完成当前提交的人工验收。")).toBeVisible();
+    expect(dialog.getByText("second visible change")).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
+  });
+
+  it("差异与新合回权限不可用时，按已确认版本对账并展示回执", async () => {
+    const revision = "opaque-saved-review";
+    const preview = { branch: "master", revision, patch: "", apply_allowed: false, applied: false, reconcile_needed: true };
+    const { request, endpoint, dialog } = await openWorktreeReview(() => ({ ...preview }), () => {
+      preview.applied = true;
+      preview.reconcile_needed = false;
+      return { branch: "master", applied: true };
+    });
+    expect(await dialog.findByText("已确认的合回尚无最终回执。对账会核实合回结果。")).toBeVisible();
+    expect(dialog.queryByText(revision)).toBeNull();
+    expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
+    expect(dialog.queryByText("当前没有文件变更。")).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "对账合回" }));
+    expect(await dialog.findByText("已合回 master。")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: { revision } });
+    expect(dialog.queryByRole("button", { name: "对账合回" })).toBeNull();
   });
 
   it("按实际版本取成果差异并发送固定版本的读取授权", async () => {

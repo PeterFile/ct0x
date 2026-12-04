@@ -43,7 +43,7 @@ func TestProductWorktreeReleaseKeepsUnsubmittedChanges(t *testing.T) {
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 	worker := f.member(t, "编码", domain.Permanent)
 	task, _ := f.authorizeWrite(t, worker, repo)
-	in := domain.AttemptInput{UseWorktree: true, BaseCommit: base}
+	in := domain.AttemptInput{}
 	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, in, key("first tree"))
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +94,9 @@ func TestProductWorktreeReleaseKeepsUnsubmittedChanges(t *testing.T) {
 		return domain.Attempt{}
 	}
 	waitFor(t, func() bool { return attempt().State == domain.RunSucceeded })
+	if attempt().Worktree == nil || attempt().Worktree.BaseCommit != base {
+		t.Fatalf("worktree did not select current Git HEAD: %+v", attempt().Worktree)
+	}
 	tree := attempt().Worktree.Path
 	draft := filepath.Join(tree, "unsubmitted.txt")
 	if err := os.WriteFile(draft, []byte("preserve me"), 0600); err != nil {
@@ -130,5 +133,70 @@ func TestProductWorktreeReleaseKeepsUnsubmittedChanges(t *testing.T) {
 	if _, err := os.Stat(tree); !os.IsNotExist(err) || attempt().Worktree.State != domain.WorktreeReleased ||
 		strings.Contains(git(repo, "worktree", "list", "--porcelain"), tree) {
 		t.Fatalf("worktree was not released: %+v %v", attempt().Worktree, err)
+	}
+}
+
+func TestAutomaticWorktreeRejectsReplacedGrantRoot(t *testing.T) {
+	f := newFixture(t)
+	parent := t.TempDir()
+	repo := filepath.Join(parent, "source")
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "core.hooksPath=/dev/null"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s %v", args, out, err)
+		}
+		return string(out)
+	}
+	makeRepo := func(content string) {
+		t.Helper()
+		if err := os.Mkdir(repo, 0700); err != nil {
+			t.Fatal(err)
+		}
+		git("init", "-q")
+		if err := os.WriteFile(filepath.Join(repo, "note.txt"), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "note.txt")
+		git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
+	}
+	makeRepo("authorized repository")
+	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "工作树项目", RootPath: repo}, key("replacement project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := f.s.CreateChannel(f.ctx, project.ID, domain.ChannelInput{Name: "工作树频道"}, key("replacement channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
+	worker := f.member(t, "编码", domain.Permanent)
+	task, _ := f.authorizeWrite(t, worker, repo)
+	if err := os.Rename(repo, filepath.Join(parent, "original")); err != nil {
+		t.Fatal(err)
+	}
+	makeRepo("replacement repository")
+	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("start replaced root"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		page, err := f.s.Attempts(f.ctx, f.scope, task.ID, domain.PageQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, attempt := range page.Items {
+			if attempt.ID == a.ID {
+				return attempt.State == domain.RunNotStarted && attempt.Worktree == nil
+			}
+		}
+		return false
+	})
+	if list := git("worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 || len(f.p.runs) != 0 {
+		t.Fatalf("replacement repository was used for execution: %q", list)
 	}
 }
