@@ -263,7 +263,7 @@ func workRequest(statement string) bool {
 	if writeComplement.MatchString(complement) {
 		return false
 	}
-	return match[2] != "" || leadingWriteOrder.MatchString(statement) && completeBareWrite(complement, false, true)
+	return match[2] != "" || writeOrderAtHead(statement) == openingWrite && completeBareWrite(complement, false, true)
 }
 
 type InvestigationScope int
