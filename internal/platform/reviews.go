@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -132,6 +133,10 @@ func checkIndependentVerification(sub domain.Submission, check domain.Verificati
 }
 
 func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Submission, task domain.TaskDetails) (bool, error) {
+	reportAuthors, err := tx.DeliveredWorkReportAuthors(scope, sub.TaskID, sub.TaskRevision)
+	if err != nil {
+		return false, err
+	}
 	var submittedScope domain.Scope
 	var currentPolicy *domain.Policy
 	for q := (domain.PageQuery{Limit: 100}); ; {
@@ -140,7 +145,7 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 			return false, err
 		}
 		for _, check := range page.Items {
-			if check.SubmissionID != sub.ID || check.Outcome != domain.VerificationPassed ||
+			if check.SubmissionID != sub.ID || check.Outcome != domain.VerificationPassed || slices.Contains(reportAuthors, check.VerifierID) ||
 				(task.VerificationRequired && checkIndependentVerification(sub, check) != nil) {
 				continue
 			}

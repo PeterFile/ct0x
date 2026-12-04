@@ -240,6 +240,7 @@ type Reader interface {
 	Delegation(Scope, ID) (WorkDelegation, error)
 	Delegations(Scope, ID, PageQuery) (Page[WorkDelegation], error)
 	WorkReports(Scope, ID, PageQuery) (Page[WorkReport], error)
+	DeliveredWorkReportAuthors(Scope, ID, int64) ([]ID, error)
 	Discussion(Scope, ID) (Discussion, error)
 }
 

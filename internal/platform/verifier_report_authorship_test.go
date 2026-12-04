@@ -95,7 +95,11 @@ func TestIndependentVerifierRechecksDeliveredReportAuthorship(t *testing.T) {
 	sub := f.submitForVerification(t, owner, []domain.ArtifactRef{})
 	pending := response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
 	verifier := f.next(t)
-	defer close(verifier.release)
+	defer func() {
+		if verifier.release != nil {
+			close(verifier.release)
+		}
+	}()
 	identity, err := f.s.AuthenticateVerifier(f.ctx, verifier.request.MCPToken)
 	if err != nil {
 		t.Fatal(err)
@@ -147,6 +151,9 @@ func TestIndependentVerifierRechecksDeliveredReportAuthorship(t *testing.T) {
 	}) {
 		t.Fatalf("stored author verdict unavailable in history: %+v", history.Items)
 	}
+	close(verifier.release)
+	verifier.release = nil
+	f.waitForSettled(t, identity.TurnID)
 	response[domain.Verification](t, f.requestVerifier(sub, f.coordinator.ID), http.StatusCreated)
 	independent := f.next(t)
 	defer close(independent.release)

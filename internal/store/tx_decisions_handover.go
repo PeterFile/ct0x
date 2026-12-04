@@ -279,6 +279,16 @@ func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQue
 	}, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) }, query, "created_at, id", args...)
 }
 
+func (r repository) DeliveredWorkReportAuthors(s domain.Scope, task domain.ID, revision int64) ([]domain.ID, error) {
+	return readList(r, func(row scanner) (member domain.ID, err error) {
+		err = row.Scan(&member)
+		return
+	}, `SELECT DISTINCT d.member_id FROM task_work_delegations d
+		WHERE d.project_id=? AND d.channel_id=? AND d.task_id=? AND d.task_revision=?
+		AND EXISTS(SELECT 1 FROM task_work_reports r WHERE r.delegation_id=d.id AND r.kind='delivered')`,
+		s.ProjectID, s.ChannelID, task, revision)
+}
+
 func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 	return r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,thread_id,task_id,task_revision,assignment_id,mandate_id,
 		authority_generation,owner_member_id,author_turn_id,author_attempt_id,member_id,question,artifact_versions_json,max_delegations,

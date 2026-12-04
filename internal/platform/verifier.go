@@ -280,10 +280,14 @@ func verificationCandidates(r domain.Reader, scope domain.Scope, taskID, subID d
 	if err != nil {
 		return domain.Page[domain.Member]{}, err
 	}
+	reportAuthors, err := r.DeliveredWorkReportAuthors(target.scope, target.submission.TaskID, target.submission.TaskRevision)
+	if err != nil {
+		return domain.Page[domain.Member]{}, err
+	}
 	page, err := r.Members(target.scope, q)
 	if err == nil {
 		page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
-			return !verifierEligibleForSubmission(target.task, target.submission, member) || verifierAuthoredArtifact(member.ID, versions)
+			return !verifierEligibleForSubmission(target.task, target.submission, member, reportAuthors) || verifierAuthoredArtifact(member.ID, versions)
 		})
 	}
 	return page, err
@@ -570,7 +574,11 @@ func submissionVerificationScope(r domain.Reader, task domain.Task, sub domain.S
 }
 
 func checkVerifierEligibility(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission, member domain.Member) (map[domain.ArtifactRef]domain.ArtifactVersion, error) {
-	if !verifierEligibleForSubmission(task, sub, member) {
+	reportAuthors, err := r.DeliveredWorkReportAuthors(scope, sub.TaskID, sub.TaskRevision)
+	if err != nil {
+		return nil, err
+	}
+	if !verifierEligibleForSubmission(task, sub, member, reportAuthors) {
 		return nil, domain.Forbidden
 	}
 	versions, err := submissionArtifactVersions(r, scope, sub)
@@ -583,8 +591,9 @@ func checkVerifierEligibility(r domain.Reader, scope domain.Scope, task domain.T
 	return versions, nil
 }
 
-func verifierEligibleForSubmission(task domain.TaskDetails, sub domain.Submission, member domain.Member) bool {
-	return member.ID != sub.SubmittedBy && member.ID != task.Assignment.MemberID && verifierMemberAllowed(member, task.ID)
+func verifierEligibleForSubmission(task domain.TaskDetails, sub domain.Submission, member domain.Member, reportAuthors []domain.ID) bool {
+	return member.ID != sub.SubmittedBy && member.ID != task.Assignment.MemberID &&
+		!slices.Contains(reportAuthors, member.ID) && verifierMemberAllowed(member, task.ID)
 }
 
 func verifierMemberAllowed(member domain.Member, taskID domain.ID) bool {
