@@ -1,0 +1,35 @@
+name: Scratch OpenCode ACP private network
+
+on:
+  push:
+    branches:
+      - codex/probe-opencode-acp-linux
+
+permissions:
+  contents: read
+
+jobs:
+  opencode_acp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare bubblewrap
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --unshare-user --unshare-net --ro-bind / / /bin/true
+      - name: Prove loopback ACP, private namespace and broker limits
+        run: bash .github/probes/opencode-acp/run-linux.sh "$RUNNER_TEMP/opencode-acp-evidence"
+      - name: Retain protocol frames and negative controls
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-broker-opencode-acp-evidence
+          path: ${{ runner.temp }}/opencode-acp-evidence/
+          if-no-files-found: warn
+          retention-days: 7
