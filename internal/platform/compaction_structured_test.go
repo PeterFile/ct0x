@@ -246,6 +246,16 @@ func TestRepeatedFallbackCompactionCarriesScopedSources(t *testing.T) {
 func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T) {
 	f := newFixture(t)
 	f.serviceConfig.MaxActive = 1
+	handle := newTestTerminalHandle()
+	terminalProvider := &terminalFixtureProvider{testProvider: f.p}
+	terminalProvider.open = func(ctx context.Context, _ domain.TerminalStart, callbacks domain.TerminalCallbacks) (domain.TerminalProcess, error) {
+		handle.ctx = ctx
+		if err := callbacks.Bind(fixtureTerminalLease); err != nil {
+			return nil, err
+		}
+		return handle, nil
+	}
+	f.executor = terminalProvider
 	member := f.member(t, "自动压缩成员", domain.Permanent)
 	var calls atomic.Int32
 	gatewayStarted := make(chan struct{})
@@ -311,6 +321,9 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 	if _, err := f.s.CompactSession(f.ctx, otherScope, other.SessionID, key("overlap across sessions")); !errors.Is(err, domain.Unavailable) {
 		t.Fatalf("cross-session compaction exceeded global capacity: %v", err)
 	}
+	if _, err := f.s.StartTerminal(f.ctx, f.scope, terminalStartRequest(), key("terminal while compacting")); !errors.Is(err, domain.Unavailable) {
+		t.Fatalf("terminal started while compaction owned the only slot: %v", err)
+	}
 	queued := f.message(t, domain.MessageInput{ThreadID: otherScope.ThreadID, Routing: domain.RouteDirect, Content: "压缩期间排队",
 		RecipientMemberIDs: []domain.ID{member.ID}}, key("queued across sessions")).Message
 	select {
@@ -325,6 +338,25 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 	if calls.Load() != 1 || successor.CompactionSummaryJSON == "" {
 		t.Fatalf("expected one successful durable summary, calls=%d", calls.Load())
 	}
+	terminal, err := f.s.StartTerminal(f.ctx, f.scope, terminalStartRequest(), key("terminal after compaction"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCapacityHeld := func(state domain.TerminalState) {
+		t.Helper()
+		waitTerminalState(t, f.s, f.scope, terminal.ID, state)
+		if _, err := f.s.CompactSession(f.ctx, otherScope, other.SessionID, key("compaction while terminal "+string(state))); !errors.Is(err, domain.Unavailable) {
+			t.Fatalf("terminal in state %s released the compaction slot: %v", state, err)
+		}
+	}
+	assertCapacityHeld(domain.TerminalRunning)
+	if _, err := f.s.CancelTerminal(f.ctx, f.scope, terminal.ID, key("request terminal cancellation")); err != nil {
+		t.Fatal(err)
+	}
+	terminalReceive(t, handle.cancels)
+	assertCapacityHeld(domain.TerminalCancelRequested)
+	handle.result <- domain.TerminalExit{}
+	assertCapacityHeld(domain.TerminalUnknown)
 }
 
 func TestStructuredCompactionRejectsLateScopeChange(t *testing.T) {

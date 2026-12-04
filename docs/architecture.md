@@ -115,7 +115,9 @@ macOS 通过 Seatbelt 隔离 Codex 0.172.0 控制进程与独立执行端。控�
   4. `ExecutionReceipt` 与 `turns.receipt_json` 统一采集并落盘 `input_tokens`、`cache_read_tokens`、`output_tokens`，在运行日志中可观测。
 - Go 内嵌 `pi_thin_mcp.mjs`，以 SHA-256 校验落盘至私有 `0700` 目录并以 `-e builtin:mcp` 加载。每次 Pi 运行前生成临时 `0700` `PI_CODING_AGENT_DIR`。宿主机认证保留在原处，由运行隔离层限制写入。macOS 在可用时使用同卷链接与 Seatbelt，Linux 使用只读绑定挂载与 Landlock。临时 `mcp.json` 使用空服务器目录。
 - **Codex AppServer 接入与显式压缩**：Codex 通过 AppServer（`turn/start`、`thread/resume`、`thread/compact/start` 与原生事件流）直连固定名 `aw_member` Loopback MCP。短间隔续接时保留同一会话的 AppServer，提交新一轮前轮换 bearer 并等待 MCP 就绪；空闲进程最多保留 8 个，单进程最多空闲 2 分钟，退出服务时回收。
-- 原生压缩完成须有绑定原生会话的真实回执，Provider 压缩能力随该回执的实际执行版本记录。平台后备压缩保留原会话，并在后继会话保存带覆盖锚点和来源的同话题摘要。原生终态缺失或错配时保留 `requested`，由显式恢复处理。
+- 平台用已确认终态的 Pi 或 Codex 同会话、同上下文代次窗口观测触发自动压缩。默认预留下轮所需的 30% 窗口空间，当前占用达到窗口的 65% 时触发。缺少可信窗口时不以累计用量推算占用。原生压缩和摘要请求与成员轮次、验证轮次及 PTY 共用 `--max-active`。
+- 原生压缩完成须有绑定原生会话的真实回执，Provider 压缩能力随该回执的实际执行版本记录。平台后备压缩保留原会话，将已确认投递且当前授权的同话题原文交给受保护的 Codex 模型端口。模型只返回结构化提案，Engine 重新验证原文、作用域和权限，再为后继会话记录覆盖锚点与可回查来源。
+- 压缩终态缺失或错配时保留 `requested`，由显式恢复处理。恢复可复用此前已验证且仍授权的摘要。同一会话的旧版摘要继续按来源核验后读取。
 - **进程组身份与防 PID 复用**：Unix 启动统一 `Setpgid`，落盘 `external_pid`、`external_pgid`、`external_process_started_at` 与 `external_boot_id` 供两级崩溃对账核验。
 - **技能版本钉选**：`SKILL.md` 采用“元数据 -> 正文 -> 附属资源”渐进披露，运行时快照登记至 `skill_snapshots` 并由 `turn_skill_bindings` 钉选至在途 Turn，技能更新仅对后续运行生效。
 
