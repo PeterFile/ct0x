@@ -163,6 +163,7 @@ type ExecutionReceipt struct {
 	FinishedAt                  *time.Time                   `json:"finished_at,omitempty"`
 	Provider                    *ProviderRunEvidence         `json:"provider,omitempty"`
 	NativeWorker                *NativeWorkerReceipt         `json:"native_worker,omitempty"`
+	DarwinVerification          *DarwinVerificationReceipt   `json:"darwin_verification,omitempty"`
 	WorktreeVolumeLease         *WorktreeVolumeLease         `json:"worktree_volume_lease,omitempty"`
 	WorktreeVolumeLaunchStopped *WorktreeVolumeLaunchStopped `json:"worktree_volume_launch_stopped,omitempty"`
 }
@@ -199,26 +200,28 @@ func (trust TrustLevel) Sandboxed() bool {
 }
 
 type RunRequest struct {
-	ProviderID      string
-	Model           string
-	ThinkingLevel   string
-	SessionID       ID
-	NativeSessionID string
-	SingleUse       bool
-	PromptCacheKey  string
-	SystemPrompt    string
-	Prompt          string
-	CWD             string
-	MCPURL          string
-	MCPToken        string
-	ClaimToken      string
-	Trust           TrustLevel
-	NativeScope     *NativeExecutionScope
-	WorktreeVolume  *WorktreeVolumeExecution
+	ProviderID         string
+	Model              string
+	ThinkingLevel      string
+	SessionID          ID
+	NativeSessionID    string
+	SingleUse          bool
+	PromptCacheKey     string
+	SystemPrompt       string
+	Prompt             string
+	CWD                string
+	MCPURL             string
+	MCPToken           string
+	ClaimToken         string
+	Trust              TrustLevel
+	NativeScope        *NativeExecutionScope
+	DarwinVerification *NativeVerificationTarget
+	WorktreeVolume     *WorktreeVolumeExecution
 }
 
 type ProviderEvent struct {
 	NativeWorker        *NativeWorkerLease
+	DarwinVerification  *DarwinVerificationLease
 	WorktreeVolumeLease *WorktreeVolumeLease
 	VerificationCommand *NativeVerificationCommand
 	Activity            *ProviderActivity

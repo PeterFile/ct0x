@@ -121,7 +121,7 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 const codexWorkerEnvironment = "workspace-worker"
 
 func (p *Provider) SupportsNativeVerification(id string) bool {
-	return id == "codex" && p.SupportsNativeExecution(id)
+	return id == "codex" && (p.SupportsNativeExecution(id) || p.SupportsDarwinVerification(id))
 }
 
 type codexEnvironment struct {

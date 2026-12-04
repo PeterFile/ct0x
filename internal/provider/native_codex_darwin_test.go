@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -166,7 +168,7 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 		"if printf bad >> ../mirror/HEAD 2>/dev/null; then exit 53; fi; " +
 		"if printf bad > " + mustQuote(filepath.Join(source, "foreign.txt")) + " 2>/dev/null; then exit 54; fi; " +
 		"printf worker-only > shell-proof.txt && printf controlled-shell-completed"
-	model, ca := darwinSyntheticCodexModel(t, command)
+	model, ca := darwinSyntheticCodexModel(t, command, nil)
 	defer model.Close()
 	dial := func(ctx context.Context, network, destination string) (net.Conn, error) {
 		if destination != "api.openai.com:443" && destination != "chatgpt.com:443" {
@@ -180,7 +182,7 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 	}
 	selection := domain.ProviderSelection{ID: "codex", Version: darwinNativeCodexVersion,
 		Path: executable, Transport: "app-server", ExecutableIdentity: "installed-synthetic-test"}
-	mcp, mcpURL := startDarwinNativeMCPFixture(t, dir)
+	mcp, mcpURL := startDarwinNativeMCPFixture(t, dir, domain.MemberMCPPath)
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "fixture", Prompt: "Execute the deterministic local fixture",
 		MCPURL: mcpURL, MCPToken: mcp.token, Model: "gpt-6.2-sol", CWD: project, NativeScope: &domain.NativeExecutionScope{WorkingDir: project, NodeID: "local",
 			Roots: []domain.NativeExecutionRoot{{GrantID: "test", ResourceKey: resource, Path: project, Writable: true}}},
@@ -367,6 +369,7 @@ func assertDarwinStoppedLaunchFixture(t *testing.T, ctx context.Context, scratch
 type darwinMCPFixture struct {
 	domain.Service
 	token    string
+	endpoint string
 	identity domain.ExecutionIdentity
 	observed atomic.Int32
 	mu       sync.Mutex
@@ -400,13 +403,17 @@ func (fixture *darwinMCPFixture) AuthenticateMember(_ context.Context, token str
 	return fixture.identity, nil
 }
 
+func (fixture *darwinMCPFixture) AuthenticateVerifier(ctx context.Context, token string) (domain.ExecutionIdentity, error) {
+	return fixture.AuthenticateMember(ctx, token)
+}
+
 func (fixture *darwinMCPFixture) ObserveMCP(_ context.Context, identity domain.ExecutionIdentity) {
 	if identity == fixture.identity {
 		fixture.observed.Add(1)
 	}
 }
 
-func startDarwinNativeMCPFixture(t *testing.T, dir string) (*darwinMCPFixture, string) {
+func startDarwinNativeMCPFixture(t *testing.T, dir, endpoint string) (*darwinMCPFixture, string) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -414,7 +421,7 @@ func startDarwinNativeMCPFixture(t *testing.T, dir string) (*darwinMCPFixture, s
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	host := listener.Addr().String()
-	fixture := &darwinMCPFixture{token: strings.Repeat("b", 64),
+	fixture := &darwinMCPFixture{token: strings.Repeat("b", 64), endpoint: endpoint,
 		identity: domain.ExecutionIdentity{Scope: domain.Scope{ProjectID: "synthetic", ChannelID: "peer"},
 			MemberID: "worker", SessionID: "fixture", TurnID: "turn", Generation: 1}}
 	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: host, DataDir: dir}, fixture, nil)
@@ -442,7 +449,7 @@ func startDarwinNativeMCPFixture(t *testing.T, dir string) (*darwinMCPFixture, s
 	})
 	t.Cleanup(func() { _ = server.Close() })
 	go func() { _ = server.Serve(listener) }()
-	return fixture, "http://" + host + domain.MemberMCPPath
+	return fixture, "http://" + host + endpoint
 }
 
 func (fixture *darwinMCPFixture) checkHandshake(t *testing.T) {
@@ -456,7 +463,7 @@ func (fixture *darwinMCPFixture) checkHandshake(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Logf("MCP %s", sanitized)
-		if request.Path != domain.MemberMCPPath || !request.AuthorityMatch || !request.TokenMatch {
+		if request.Path != fixture.endpoint || !request.AuthorityMatch || !request.TokenMatch {
 			t.Fatal("the fixed bridge did not preserve the route, upstream authority and execution bearer")
 		}
 		if request.Status == http.StatusOK {
@@ -464,25 +471,28 @@ func (fixture *darwinMCPFixture) checkHandshake(t *testing.T) {
 		}
 	}
 	if !accepted["initialize"] || !accepted["tools/list"] || fixture.observed.Load() < 2 {
-		t.Fatalf("the real Codex did not complete the member MCP handshake: %v, observations=%d", accepted, fixture.observed.Load())
+		t.Fatalf("the real Codex did not complete the MCP handshake at %s: %v, observations=%d", fixture.endpoint, accepted, fixture.observed.Load())
 	}
-	t.Logf("Codex connected to member MCP catalog with %d tools via fixed Darwin bridge", domain.MemberToolCount)
 }
 
-func darwinSyntheticCodexModel(t *testing.T, command string) (*httptest.Server, []byte) {
+func darwinSyntheticCodexModel(t *testing.T, command string, verifierOutput chan<- string) (*httptest.Server, []byte) {
 	t.Helper()
 	cert, ca, err := nativeControlTLSFor([]string{"api.openai.com", "chatgpt.com"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var count atomic.Int32
+	toolSession := regexp.MustCompile(`Process running with session ID (\d+)`)
 	model := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/responses") || r.Header.Get("Authorization") != "Bearer synthetic-local-test-key" {
 			http.NotFound(w, r)
 			return
 		}
 		var body struct {
-			Input []struct{ Type, CallID string }
+			Input []struct {
+				Type   string
+				Output json.RawMessage
+			}
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body); err != nil {
 			http.Error(w, "invalid synthetic input", http.StatusBadRequest)
@@ -490,16 +500,33 @@ func darwinSyntheticCodexModel(t *testing.T, command string) (*httptest.Server, 
 		}
 		n := count.Add(1)
 		var item map[string]any
-		switch n {
-		case 1:
+		switch {
+		case n == 1:
 			encoded, _ := json.Marshal(map[string]any{"cmd": command, "yield_time_ms": 10000})
 			item = map[string]any{"type": "function_call", "name": "exec_command", "call_id": "synthetic-shell", "arguments": string(encoded)}
-		case 2:
+		case n == 2 && verifierOutput == nil:
 			item = map[string]any{"type": "custom_tool_call", "name": "apply_patch", "call_id": "synthetic-patch",
 				"input": "*** Begin Patch\n*** Add File: native-patch.txt\n+patch via Seatbelt\n*** End Patch"}
 		default:
 			item = map[string]any{"type": "message", "role": "assistant", "id": "synthetic-message",
 				"content": []any{map[string]any{"type": "output_text", "text": "synthetic native completed"}}}
+			if verifierOutput != nil {
+				var latest string
+				for _, input := range body.Input {
+					if input.Type == "function_call_output" && len(input.Output) > 0 {
+						_ = json.Unmarshal(input.Output, &latest)
+					}
+				}
+				select {
+				case verifierOutput <- latest:
+				default:
+				}
+				if match := toolSession.FindStringSubmatch(latest); len(match) == 2 && n < 10 {
+					id, _ := strconv.Atoi(match[1])
+					encoded, _ := json.Marshal(map[string]any{"session_id": id, "chars": "", "yield_time_ms": 10000})
+					item = map[string]any{"type": "function_call", "name": "write_stdin", "call_id": fmt.Sprintf("synthetic-poll-%d", n), "arguments": string(encoded)}
+				}
+			}
 		}
 		responseID := fmt.Sprintf("synthetic-%d", n)
 		w.Header().Set("Content-Type", "text/event-stream")

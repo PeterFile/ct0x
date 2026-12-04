@@ -55,6 +55,7 @@ type darwinCodexRun struct {
 	control         domain.ProcessIdentity
 	workerID        domain.ProcessIdentity
 	lease           *domain.WorktreeVolumeLease
+	verification    *domain.DarwinVerificationLease
 	workerDone      chan struct{}
 	workerErr       error
 	relay           *darwinWorkerRelay
@@ -62,6 +63,7 @@ type darwinCodexRun struct {
 	mcp             *http.Server
 	profile         string
 	environments    string
+	scratch         string
 	request         domain.RunRequest
 	permitAttempted bool
 	closeOnce       sync.Once
@@ -77,7 +79,7 @@ func (*Provider) InspectNativeWorker(context.Context, domain.NativeWorkerIdentit
 
 func codexNativeReadiness(version string) *domain.NativeExecutionReadiness {
 	if strings.TrimPrefix(version, "codex-cli ") != darwinNativeCodexVersion {
-		return &domain.NativeExecutionReadiness{Reason: "工作树卷执行需要已检测的 Codex " + darwinNativeCodexVersion}
+		return &domain.NativeExecutionReadiness{Reason: "macOS 原生执行需要已检测的 Codex " + darwinNativeCodexVersion}
 	}
 	if _, err := os.Stat(darwinSandbox); err != nil {
 		return &domain.NativeExecutionReadiness{Reason: "找不到 macOS Seatbelt 启动器"}
@@ -97,7 +99,8 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if preflight := codexNativeReadiness(binary.Version); !preflight.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: preflight.Reason}
 	}
-	if err := verifyDarwinVolumeRequest(req, "codex"); err != nil {
+	readOnly := req.DarwinVerification != nil
+	if err := verifyDarwinCodexRequest(req, dir); err != nil {
 		return nil, err
 	}
 	realDir, err := filepath.EvalSymlinks(dir)
@@ -126,7 +129,11 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 			return nil, err
 		}
 	}
-	run := &darwinCodexRun{request: req, profile: codexHome(dir, req.SessionID), environments: filepath.Join(controlDir, "environments.toml")}
+	profilePath := codexHome(dir, req.SessionID)
+	if readOnly {
+		profilePath = filepath.Join(controlDir, "profile")
+	}
+	run := &darwinCodexRun{request: req, profile: profilePath, environments: filepath.Join(controlDir, "environments.toml"), scratch: dir}
 	defer func() {
 		if err != nil {
 			_, _ = run.close()
@@ -139,8 +146,10 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if err != nil || profile != run.profile {
 		return nil, domain.PreconditionFailed
 	}
-	if err := clearCodexVolumeEnvironment(dir, req.SessionID); err != nil {
-		return nil, err
+	if !readOnly {
+		if err := clearCodexVolumeEnvironment(dir, req.SessionID); err != nil {
+			return nil, err
+		}
 	}
 	authLink := filepath.Join(profile, "auth.json")
 	if err := darwinCodexLink(auth, authLink); err != nil {
@@ -168,6 +177,9 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	toolchains, path := darwinNativeToolchainRoots()
 	workerEnv := []string{"PATH=" + path, "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + workerDir,
 		"TMPDIR=" + filepath.Join(workerDir, "tmp"), "GIT_OPTIONAL_LOCKS=0", "GOTOOLCHAIN=local", "GOPROXY=off"}
+	if readOnly {
+		workerEnv = append(workerEnv, "GOCACHE="+filepath.Join(workerDir, "gocache"), "GOENV=off", "GOSUMDB=off")
+	}
 	config := darwinNativeCodexConfig + darwinWorkerShellConfig(workerEnv)
 	if req.MCPURL != "" {
 		server, endpoint, err := startDarwinNativeMCP(ctx, req.MCPURL)
@@ -218,10 +230,15 @@ initialize_timeout_sec = 8.0
 	if err != nil {
 		return nil, err
 	}
-	mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
-	workerPolicy := darwinNativeProfile{readTrees: append(toolchains, workerDir, mirror),
+	workerPolicy := darwinNativeProfile{readTrees: append(toolchains, workerDir),
 		readFiles:  []string{executable, filepath.Join(filepath.Dir(filepath.Dir(executable)), "codex-package.json")},
-		writeTrees: []string{req.CWD, workerDir}, denyWrites: []string{filepath.Join(req.CWD, ".git"), mirror, req.WorktreeVolume.ReviewRoot}}
+		writeTrees: []string{workerDir}, denyWrites: []string{req.CWD}}
+	if !readOnly {
+		mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
+		workerPolicy.readTrees = append(workerPolicy.readTrees, mirror)
+		workerPolicy.writeTrees = append(workerPolicy.writeTrees, req.CWD)
+		workerPolicy.denyWrites = []string{filepath.Join(req.CWD, ".git"), mirror, req.WorktreeVolume.ReviewRoot}
+	}
 	for _, root := range req.NativeScope.Roots {
 		workerPolicy.readTrees = append(workerPolicy.readTrees, root.Path)
 	}
@@ -231,6 +248,37 @@ initialize_timeout_sec = 8.0
 		return nil, err
 	}
 	return run, nil
+}
+
+func verifyDarwinCodexRequest(req domain.RunRequest, scratch string) error {
+	if req.DarwinVerification == nil {
+		return verifyDarwinVolumeRequest(req, "codex")
+	}
+	target, scope := *req.DarwinVerification, req.NativeScope
+	endpoint, err := url.Parse(req.MCPURL)
+	if err != nil || endpoint.Path != domain.VerifierMCPPath || req.MCPToken == "" || req.ProviderID != "codex" ||
+		req.WorktreeVolume != nil || req.NativeSessionID != "" || !validDarwinVerificationTarget(target) || scope == nil ||
+		scope.NodeID == "" || scope.WorkingDir != req.CWD || scope.GitControlFile != "" || len(scope.Roots) != 1 {
+		return domain.PreconditionFailed
+	}
+	root := scope.Roots[0]
+	if root.Writable || root.Path != req.CWD || root.GrantID != target.RequestID || darwinPathsOverlap(root.Path, scratch) {
+		return domain.PreconditionFailed
+	}
+	path, key, info, err := workspacefs.ResolveRoot(root.Path)
+	if err != nil || path != root.Path || key != root.ResourceKey || info.Mode().Perm()&0077 != 0 {
+		return domain.PreconditionFailed
+	}
+	protected, err := workspacefs.NativeHostCredentialPaths()
+	if err != nil {
+		return err
+	}
+	for _, private := range protected {
+		if darwinPathsOverlap(path, private) {
+			return domain.Forbidden
+		}
+	}
+	return nil
 }
 
 func darwinWorkerShellConfig(env []string) string {
@@ -399,6 +447,32 @@ func (run *darwinCodexRun) bindControl(process domain.ProcessIdentity) { run.con
 
 func (run *darwinCodexRun) volumeLease() *domain.WorktreeVolumeLease { return run.lease }
 
+func (run *darwinCodexRun) verificationStopped(ctx context.Context) (*domain.DarwinVerificationReceipt, bool) {
+	if !run.closed || run.closeErr != nil {
+		return nil, false
+	}
+	observer := &Provider{}
+	if run.verification != nil {
+		state, err := observer.InspectDarwinVerification(ctx, *run.verification)
+		if err != nil || state != domain.ProcessAbsent {
+			return nil, false
+		}
+		return &domain.DarwinVerificationReceipt{Lease: *run.verification}, true
+	}
+	if run.permitAttempted || (run.worker != nil && run.worker.Process != nil && run.workerID.PID == 0) {
+		return nil, false
+	}
+	for _, process := range []domain.ProcessIdentity{run.control, run.workerID} {
+		if process.PID == 0 {
+			continue
+		}
+		if state, err := observer.Inspect(ctx, process); err != nil || state != domain.ProcessAbsent {
+			return nil, false
+		}
+	}
+	return nil, true
+}
+
 func (run *darwinCodexRun) volumeLaunchStopped(ctx context.Context) *domain.WorktreeVolumeLaunchStopped {
 	if !run.closed || run.permitAttempted {
 		return nil
@@ -440,7 +514,7 @@ func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderE
 		run.control.StartedAt == "" {
 		return domain.PreconditionFailed
 	}
-	if err := verifyDarwinVolumeRequest(run.request, "codex"); err != nil {
+	if err := verifyDarwinCodexRequest(run.request, run.scratch); err != nil {
 		return err
 	}
 	run.worker.Stdin, run.worker.Stdout = run.relay.worker, run.relay.worker
@@ -467,9 +541,7 @@ func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderE
 		return protocolError
 	}
 	run.workerID = worker
-	run.lease = &domain.WorktreeVolumeLease{Generation: run.request.WorktreeVolume.Generation,
-		ScopeHash: run.request.NativeScope.Fingerprint(), Control: run.control, Worker: worker}
-	if err := emit(domain.ProviderEvent{WorktreeVolumeLease: run.lease}); err != nil {
+	if err := run.armWorker(emit); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -480,6 +552,23 @@ func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderE
 		return err
 	}
 	return run.requireWorker()
+}
+
+func (run *darwinCodexRun) armWorker(emit func(domain.ProviderEvent) error) error {
+	scopeHash := run.request.NativeScope.Fingerprint()
+	if target := run.request.DarwinVerification; target != nil {
+		path, key, info, err := workspacefs.ResolveRoot(run.scratch)
+		if err != nil || path != run.scratch || info.Mode().Perm()&0077 != 0 {
+			return errors.Join(domain.PreconditionFailed, err)
+		}
+		lease := domain.DarwinVerificationLease{Target: *target, ScopeHash: scopeHash, Control: run.control,
+			Worker: run.workerID, ScratchDir: path, ScratchKey: key}
+		run.verification = &lease
+		return emit(domain.ProviderEvent{DarwinVerification: &lease})
+	}
+	run.lease = &domain.WorktreeVolumeLease{Generation: run.request.WorktreeVolume.Generation,
+		ScopeHash: scopeHash, Control: run.control, Worker: run.workerID}
+	return emit(domain.ProviderEvent{WorktreeVolumeLease: run.lease})
 }
 
 func (run *darwinCodexRun) requireWorker() error {

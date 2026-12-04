@@ -25,6 +25,19 @@ type volumeFixtureProvider struct {
 	*testProvider
 	kernel        *provider.Provider
 	volumeSupport func() bool
+	verifier      bool
+}
+
+func (p *volumeFixtureProvider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
+	out, err := p.testProvider.Probe(ctx)
+	if err == nil && p.verifier {
+		out[0].NativeExecution = &domain.NativeExecutionReadiness{Ready: true}
+	}
+	return out, err
+}
+
+func (p *volumeFixtureProvider) SupportsNativeVerification(id string) bool {
+	return p.verifier && id == "test"
 }
 
 func (p *volumeFixtureProvider) SupportsWorktreeVolumeExecution(id string) bool {
@@ -60,16 +73,17 @@ func TestProductMacOSVolumeWorktree(t *testing.T) {
 	if os.Getenv("AW_TEST_DARWIN_VOLUME") != "1" {
 		t.Skip("set AW_TEST_DARWIN_VOLUME=1 to test a freshly created synthetic APFS image")
 	}
-	for _, scenario := range []string{"apply", "readiness-changed", "busy", "lfs", "no-image", "no-worker", "wrong-proof", "rejected-lease"} {
+	for _, scenario := range []string{"apply", "backfill", "readiness-changed", "busy", "lfs", "no-image", "no-worker", "wrong-proof", "rejected-lease"} {
 		t.Run(scenario, func(t *testing.T) { testProductMacOSVolumeWorktree(t, scenario) })
 	}
 }
 
 func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	busy := scenario == "busy"
+	backfill := scenario == "backfill"
 	f := newFixture(t)
 	kernel := provider.New("", "", t.TempDir())
-	adapter := &volumeFixtureProvider{testProvider: f.p, kernel: kernel}
+	adapter := &volumeFixtureProvider{testProvider: f.p, kernel: kernel, verifier: backfill}
 	if scenario == "readiness-changed" {
 		var observed atomic.Bool
 		observed.Store(true)
@@ -130,6 +144,12 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(data, "worktree-volumes")
+	packPath := filepath.Join(data, "verification-packs")
+	if backfill {
+		if err := os.WriteFile(packPath, []byte("prevent capture until request"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if scenario == "no-image" {
 		if err := os.Mkdir(dir, 0500); err != nil {
 			t.Fatal(err)
@@ -431,6 +451,60 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		t.Fatalf("expected sealed author submission: %+v, %v", rows, err)
 	}
 	submission := rows.Items[0]
+	if backfill {
+		err := f.db.View(f.ctx, func(r domain.Reader) error {
+			turn, err := r.Turn(result.runID)
+			if err != nil {
+				return err
+			}
+			_, err = r.NativeVerificationTree(turn.Scope, attempt.ID)
+			return err
+		})
+		if !errors.Is(err, domain.NotFound) {
+			t.Fatalf("expected historical author without a pack: %v", err)
+		}
+		if err := os.Remove(packPath); err != nil {
+			t.Fatal(err)
+		}
+		verifier := f.member(t, "独立验证者", domain.Permanent)
+		candidates, err := service.VerificationCandidates(f.ctx, f.scope, task.ID, submission.ID, domain.PageQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, entry := range candidates.Page.Items {
+			if entry.ID == verifier.ID {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("sealed APFS submission is missing a candidate before publication of the pack")
+		}
+		if _, err := service.RequestVerification(f.ctx, f.scope, task.ID, domain.VerificationRequestInput{SubmissionID: submission.ID, VerifierMemberID: verifier.ID}, key("verify pre-existing sealed author volume")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		turn, err := r.Turn(result.runID)
+		if err != nil {
+			return err
+		}
+		tree, err := r.NativeVerificationTree(turn.Scope, attempt.ID)
+		if err != nil {
+			return err
+		}
+		pin, err := r.NativeVerificationSubmission(turn.Scope, submission.ID)
+		if err != nil {
+			return err
+		}
+		if tree.AuthorVolume.Generation != record.Generation || tree.AuthorVolume.Snapshot != record.Snapshot || tree.Pack.Tree != record.Tree ||
+			pin.SubmissionID != submission.ID || pin.Revision != tree.Seal.Revision || pin.Pack != tree.Pack {
+			return errors.New("pending submission lost its sealed APFS verification pack")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := service.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted},
 		key("accept volume worktree")); err != nil {
 		t.Fatal(err)

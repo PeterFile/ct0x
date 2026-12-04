@@ -32,10 +32,17 @@ type nativeCodexRun interface {
 	close() (*domain.NativeWorkerReceipt, error)
 }
 
-type codexVolumeRun interface {
+type codexNativeController interface {
 	bindControl(domain.ProcessIdentity)
+}
+
+type codexVolumeRun interface {
 	volumeLease() *domain.WorktreeVolumeLease
 	volumeLaunchStopped(context.Context) *domain.WorktreeVolumeLaunchStopped
+}
+
+type codexDarwinVerificationRun interface {
+	verificationStopped(context.Context) (*domain.DarwinVerificationReceipt, bool)
 }
 
 type codexRun struct {
@@ -104,7 +111,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 			p.runMu.Unlock()
 			stopped, stopErr := native.close()
 			r.NativeWorker = stopped
-			if volume, ok := native.(codexVolumeRun); ok {
+			if volume, ok := native.(codexVolumeRun); ok && req.WorktreeVolume != nil {
 				r.WorktreeVolumeLease = volume.volumeLease()
 				if stopErr != nil {
 					r.State = domain.RunUnknown
@@ -115,7 +122,21 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 					}
 				}
 			}
-			if controlStopped && (stopped != nil && stopped.Drained || stopped == nil && stopErr == nil) {
+			removeScratch := controlStopped && (stopped != nil && stopped.Drained || stopped == nil && stopErr == nil)
+			if req.DarwinVerification != nil {
+				var proof *domain.DarwinVerificationReceipt
+				var confirmed bool
+				if verification, ok := native.(codexDarwinVerificationRun); ok && controlStopped {
+					proof, confirmed = verification.verificationStopped(context.WithoutCancel(ctx))
+				}
+				if !confirmed {
+					r.State = domain.RunUnknown
+				} else {
+					r.DarwinVerification = proof
+				}
+				removeScratch = confirmed && proof == nil
+			}
+			if removeScratch {
 				stopErr = errors.Join(stopErr, os.RemoveAll(run.dir))
 			} else {
 				_ = os.Remove(filepath.Join(run.dir, "control", "config.toml"))
@@ -188,10 +209,10 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 				cmd.Dir = req.CWD
 			}
 			controlBind := bind
-			if volume, ok := native.(codexVolumeRun); ok && bind != nil {
+			if controller, ok := native.(codexNativeController); ok && bind != nil {
 				controlBind = func(event domain.ProviderEvent) error {
 					if event.Process != nil {
-						volume.bindControl(*event.Process)
+						controller.bindControl(*event.Process)
 					}
 					return bind(event)
 				}

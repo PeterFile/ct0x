@@ -72,14 +72,24 @@ func mcpLoopback(host string) bool {
 
 func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	if req.WorktreeVolume != nil {
-		volume := domain.WorktreeVolumeExecutionProvider(p)
-		if compact || req.NativeScope == nil || event == nil || req.CWD != req.NativeScope.WorkingDir ||
-			!volume.SupportsWorktreeVolumeExecution(req.ProviderID) {
+	if req.NativeScope != nil || req.WorktreeVolume != nil || req.DarwinVerification != nil {
+		if compact || req.NativeScope == nil || event == nil || req.CWD != req.NativeScope.WorkingDir {
 			return r, domain.Invalid
 		}
-	} else if req.NativeScope != nil && (compact || !p.SupportsNativeExecution(req.ProviderID) || event == nil || req.CWD != req.NativeScope.WorkingDir) {
-		return r, domain.Invalid
+		switch {
+		case req.DarwinVerification != nil:
+			if req.WorktreeVolume != nil || req.NativeSessionID != "" || !p.SupportsDarwinVerification(req.ProviderID) {
+				return r, domain.Invalid
+			}
+		case req.WorktreeVolume != nil:
+			if !p.SupportsWorktreeVolumeExecution(req.ProviderID) {
+				return r, domain.Invalid
+			}
+		default:
+			if !p.SupportsNativeExecution(req.ProviderID) {
+				return r, domain.Invalid
+			}
+		}
 	}
 	if req.NativeSessionID != "" && !nativeID.MatchString(req.NativeSessionID) {
 		return r, domain.Invalid
@@ -94,6 +104,11 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			!mcpLoopback(endpoint.Hostname()) || req.MCPToken == "" || strings.ContainsAny(req.MCPToken, "\r\n\x00") {
 			return r, domain.Invalid
 		}
+		if req.DarwinVerification != nil && (endpoint.Path != domain.VerifierMCPPath || endpoint.RawPath != "" || endpoint.ForceQuery) {
+			return r, domain.Invalid
+		}
+	} else if req.DarwinVerification != nil {
+		return r, domain.Invalid
 	}
 	choice := p.choice(req.ProviderID)
 	path, e := p.executable(req.ProviderID, choice)

@@ -234,6 +234,7 @@ type Reader interface {
 	NativeVerificationTree(Scope, ID) (NativeVerificationTree, error)
 	NativeVerificationTarget(Scope, ID) (NativeVerificationTarget, error)
 	NativeVerificationSubmission(Scope, ID) (NativeVerificationTarget, error)
+	DarwinVerificationRecord(Scope, ID) (DarwinVerificationRecord, error)
 	SuccessfulNativeVerificationCommand(Scope, ID, ID) (bool, error)
 
 	UnknownAttempts(Scope, PageQuery) (Page[UnknownAttempt], error)
