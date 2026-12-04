@@ -19,10 +19,11 @@ import (
 )
 
 type Config struct {
-	DataDir       string
-	MaxActive     int
-	MCPURL        string
-	MessageRouter MessageRouter
+	DataDir        string
+	MaxActive      int
+	MCPURL         string
+	MessageRouter  MessageRouter
+	SummaryGateway SummaryGateway
 }
 
 type Service struct {

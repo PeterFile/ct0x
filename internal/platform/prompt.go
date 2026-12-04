@@ -22,6 +22,7 @@ type preparedRun struct {
 	sequence       int64
 	revision       string
 	workInputs     []domain.ID
+	delivered      deliveredContext
 }
 
 func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, err error) {
@@ -193,8 +194,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				input.Permissions = append(input.Permissions, "skill_snapshot:"+string(id))
 			}
 		}
-		input.Summary, input.SummaryEvidence, err = sessionSummary(tx, job.session)
-		if err != nil {
+		if err := loadSessionSummary(tx, job.session, assignment, &input); err != nil {
 			return err
 		}
 		serialized, err := json.Marshal(struct {
@@ -286,14 +286,22 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		packed, err := build(grantRevision + hash(string(serialized)))
 		var budget *contextpack.BudgetError
 		if input.Summary != nil && input.AfterSequence == 0 && errors.As(err, &budget) {
-			input.Summary, input.SummaryEvidence = nil, nil
+			input.Summary, input.SummaryEvidence, input.SummarySnapshot, input.SummaryManifest = nil, nil, nil, nil
 			packed, err = build(grantRevision + hash("without compaction summary\n"+string(serialized)))
 		}
 		if input.Summary != nil {
 			plan.sequence = max(plan.sequence, input.Summary.CoverageAnchor.Sequence)
 		}
+		if err != nil {
+			return err
+		}
+		plan.delivered, err = describeDeliveredContext(packed, job, input.TaskID, input.TaskRevision, assignment)
+		if err != nil {
+			return err
+		}
+		req.ContextGeneration = contextGeneration(job.session, plan.revision)
 		req.Prompt = string(packed)
-		return err
+		return nil
 	})
 	return plan, err
 }

@@ -43,7 +43,6 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := sliceRoutes(t, f)
 	ready, release := make(chan struct{}, 1), make(chan struct{})
 	var calls atomic.Int32
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -62,9 +61,8 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 		}
 		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, NativeSessionID: native}, nil
 	}
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
+	startStructuredFixture(t, &f, summaryGatewayFunc(fixtureSummary))
+	h := sliceRoutes(t, f)
 
 	const budget = 64 << 10
 	const largeRequest = 63 << 10
@@ -109,17 +107,10 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	}
 
 	initial, _, _ := run(scope, "生成讨论摘要", 0, true)
-	if old, err := f.s.CompactSession(f.ctx, scope, initial.SessionID, key("replace session")); err != nil || old.CompactionState != domain.CompactionReplaced {
-		t.Fatalf("fallback compaction state=%s err=%v", old.CompactionState, err)
-	}
-	var successor domain.Session
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		var err error
-		successor, err = r.MemberSession(scope, worker.ID)
-		return err
-	}); err != nil {
+	if _, err := f.s.CompactSession(f.ctx, scope, initial.SessionID, key("replace session")); err != nil {
 		t.Fatal(err)
 	}
+	successor := successorSession(t, f, scope, initial.SessionID)
 	if successor.ResumedFromID != initial.SessionID || !strings.Contains(successor.CompactionSummaryJSON, string(moved.ID)) ||
 		len(successor.CompactionSummaryJSON)+largeRequest <= budget {
 		t.Fatal("fixture did not persist a scoped summary large enough to exceed the budget with the pending input")
@@ -165,21 +156,21 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	if _, err := f.s.CorrectThread(f.ctx, scope, domain.ThreadCorrectionInput{MessageID: moved.ID, ThreadID: foreign.ThreadID}, key("move summary source")); err != nil {
 		t.Fatal(err)
 	}
-	corrected, correctedInput, _ := run(scope, "归属修订后的长输入", largeRequest, false)
+	corrected, correctedInput, correctedNative := run(scope, "归属修订后的长输入", largeRequest, false)
 	if corrected.NativeSessionID != "" || corrected.PromptCacheKey != first.PromptCacheKey || correctedInput.AfterSequence != 0 ||
 		correctedInput.Summary != nil || strings.Contains(corrected.Prompt, string(moved.ID)) {
 		t.Fatal("source correction did not reset the overbudget context or remove the moved source")
 	}
 	small, restored, restoredNative := run(scope, "预算恢复", 0, false)
-	if small.NativeSessionID != "" || restoredNative != "overflow-native-8" || small.PromptCacheKey != first.PromptCacheKey ||
-		restored.AfterSequence != 0 || restored.Summary == nil || restored.Summary.Scope != scope ||
+	if small.NativeSessionID != correctedNative || restoredNative != correctedNative || small.PromptCacheKey != first.PromptCacheKey ||
+		restored.AfterSequence != correctedInput.Pending[0].Sequence || restored.Summary != nil ||
 		strings.Contains(small.Prompt, string(moved.ID)) || strings.Contains(small.Prompt, foreign.Content) {
-		t.Fatal("budget recovery did not start a baseline with the currently scoped summary")
+		t.Fatal("budget recovery did not retain the reconciled native context after invalidating the revoked summary")
 	}
 	follow, tail, _ := run(scope, "继续普通讨论", 0, false)
 	if follow.NativeSessionID != restoredNative || follow.PromptCacheKey != first.PromptCacheKey ||
 		tail.AfterSequence != restored.Pending[0].Sequence || tail.Summary != nil || tail.Responsibility != "" {
 		t.Fatal("restored summary context did not resume with a delta")
 	}
-	t.Logf("revocation denied the version and reset to native=%q; scoped summary restored on native=%q", newNative, restoredNative)
+	t.Logf("revocation denied the version and reset to native=%q; corrected scope resumed on native=%q", newNative, restoredNative)
 }

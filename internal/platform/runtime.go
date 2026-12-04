@@ -883,6 +883,9 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 			if err := saveContextProgress(tx, t, e.NativeSessionID, plan.sequence, plan.revision, job.session.ContextRevision); err != nil {
 				return err
 			}
+			if err := recordDeliveredContext(tx, t, e.NativeSessionID, plan.delivered); err != nil {
+				return err
+			}
 			emit(events, domain.EventDelivery, t.Scope, t.DeliveryID)
 		}
 		t.UpdatedAt = now()
@@ -948,6 +951,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 	}
 	var finalState domain.RunState
+	var compact *sessionCompaction
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := tx.Turn(job.turn.ID)
 		if err != nil {
@@ -1011,6 +1015,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					return err
 				}
 				if err := saveContextProgress(tx, t, receipt.NativeSessionID, plan.sequence, plan.revision, job.session.ContextRevision); err != nil {
+					return err
+				}
+				if err := recordDeliveredContext(tx, t, receipt.NativeSessionID, plan.delivered); err != nil {
 					return err
 				}
 				emit(events, domain.EventDelivery, t.Scope, t.DeliveryID)
@@ -1108,6 +1115,10 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			if err := tx.ReleaseClaims(t.ID); err != nil {
 				return err
 			}
+			compact, err = s.automaticCompaction(tx, events, job, t, receipt, plan)
+			if err != nil {
+				return err
+			}
 		}
 		emit(events, domain.EventTurn, t.Scope, t.ID)
 		finalState = t.State
@@ -1115,6 +1126,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	})
 	if err == nil {
 		s.events.FinishLiveActivity(job.turn.ID, finalState)
+		if compact != nil {
+			s.startCompaction(*compact)
+		}
 	}
 	return err
 }

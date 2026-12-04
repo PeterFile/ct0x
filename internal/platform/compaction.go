@@ -2,13 +2,10 @@ package platform
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,58 +13,71 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+type SummaryModelRequest struct {
+	ID         domain.ID
+	ProviderID string
+	Model      string
+	Prompt     []byte
+}
+
+type SummaryModelReceipt struct {
+	RequestID  domain.ID
+	State      domain.CompactionState
+	ProviderID string
+	Model      string
+	Proposal   []byte
+	Accounting *domain.InferenceAccounting
+}
+
+type SummaryGateway interface {
+	Summarize(context.Context, SummaryModelRequest) (SummaryModelReceipt, error)
+}
+
+type sessionCompaction struct {
+	session     domain.Session
+	probeNative bool
+}
+
 func (s *Service) CompactSession(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.Session, error) {
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
 	if s.closed || s.runtime == nil {
 		return domain.Session{}, domain.Unavailable
 	}
-	var start bool
+	var queued *sessionCompaction
 	session, err := mutate(ctx, s, "compact_session:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Session, error) {
-		session, err := tx.Session(scope, id)
+		current, err := tx.Session(scope, id)
 		if err != nil {
-			return session, err
+			return current, err
 		}
-		latest, err := tx.MemberSession(session.Scope, session.MemberID)
-		if err != nil {
-			return session, err
+		if err := checkCompactionSession(tx, current); err != nil {
+			return current, err
 		}
-		if latest.ID != id || session.CompactionState == domain.CompactionRequested {
-			return session, domain.Conflict
+		if current.CompactionState == domain.CompactionRequested {
+			return current, domain.Conflict
 		}
-		active, err := tx.ActiveTurns()
-		if err != nil {
-			return session, err
-		}
-		for _, turn := range active {
-			if turn.MemberID == session.MemberID && turn.Scope == session.Scope {
-				return session, domain.Conflict
+		if current.NativeSessionID == "" && current.DeliveredThroughSequence == 0 && current.CompactionSummaryJSON == "" {
+			if err := replaceCompaction(tx, events, current, nil, "已建立独立会话并保留原记录"); err != nil {
+				return current, err
 			}
+			return tx.Session(scope, id)
 		}
-		at := now()
-		session.CompactionRequestedAt, session.UpdatedAt, session.CompactionState = &at, at, domain.CompactionRequested
-		session.CompactionCompletedAt, session.CompactionError = nil, ""
-		if session.NativeSessionID == "" {
-			return replaceCompaction(tx, events, session, "已建立独立会话并保留原记录")
+		if current.NativeSessionID == "" && s.cfg.SummaryGateway == nil {
+			return current, domain.Problem{Code: domain.Unavailable, Message: "结构化摘要服务尚未配置"}
 		}
-		if err := tx.SaveSession(session); err != nil {
-			return session, err
+		if err := requestCompaction(tx, events, &current); err != nil {
+			return current, err
 		}
-		start = true
-		emit(events, domain.EventSession, session.Scope, id)
-		return session, nil
+		queued = &sessionCompaction{session: current, probeNative: true}
+		return current, nil
 	})
 	if err != nil {
 		return session, err
 	}
-	if !start {
+	if queued == nil {
 		return view(ctx, s, func(r domain.Reader) (domain.Session, error) { return r.Session(scope, id) })
 	}
-	s.wg.Go(func() {
-		if err := s.compact(s.runtime, session); err != nil {
-			slog.Error("会话压缩回执落盘失败", "session_id", session.ID, "error", err)
-		}
-	})
+	s.startCompaction(*queued)
 	return session, nil
 }
 
@@ -80,214 +90,248 @@ func (s *Service) RecoverCompaction(ctx context.Context, scope domain.Scope, id 
 		if session.CompactionState != domain.CompactionRequested || session.CompactionError == "" {
 			return session, domain.PreconditionFailed
 		}
-		latest, err := tx.MemberSession(session.Scope, session.MemberID)
-		if err != nil {
+		if err := checkCompactionSession(tx, session); err != nil {
 			return session, err
 		}
-		if latest.ID != id {
-			return session, domain.PreconditionFailed
+		if err := replaceCompaction(tx, events, session, nil, "压缩终态未知，已建立独立会话并保留原记录"); err != nil {
+			return session, err
 		}
-		return replaceCompaction(tx, events, session, "原生压缩终态未知，已建立独立会话并保留原记录")
+		return tx.Session(scope, id)
 	})
 }
 
-func replaceCompaction(tx domain.Transaction, events *[]domain.Event, current domain.Session, reason string) (domain.Session, error) {
-	summary, err := replacementSummary(tx, current)
+func checkCompactionSession(r domain.Reader, session domain.Session) error {
+	latest, err := r.MemberSession(session.Scope, session.MemberID)
 	if err != nil {
-		return current, err
+		return err
 	}
+	if latest.ID != session.ID {
+		return domain.Conflict
+	}
+	active, err := r.ActiveTurns()
+	if err != nil {
+		return err
+	}
+	for _, turn := range active {
+		if turn.MemberID == session.MemberID && turn.Scope == session.Scope {
+			return domain.Conflict
+		}
+	}
+	return nil
+}
+
+func requestCompaction(tx domain.Transaction, events *[]domain.Event, session *domain.Session) error {
+	at := now()
+	session.CompactionRequestedAt, session.UpdatedAt, session.CompactionState = &at, at, domain.CompactionRequested
+	session.CompactionCompletedAt, session.CompactionError = nil, ""
+	if err := tx.SaveSession(*session); err != nil {
+		return err
+	}
+	emit(events, domain.EventSession, session.Scope, session.ID)
+	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: session.Scope, ActorID: domain.Platform,
+		Type: "session_compaction_requested", EntityType: "session", EntityID: session.ID,
+		Payload: auditPayload(compactionAudit{RequestID: compactionRequestID(*session), State: domain.CompactionRequested}), CreatedAt: at})
+}
+
+func replaceCompaction(tx domain.Transaction, events *[]domain.Event, current domain.Session, summary *contextpack.Summary, reason string) error {
 	at := now()
 	current.CompactionState, current.UpdatedAt, current.CompactionCompletedAt = domain.CompactionReplaced, at, &at
 	current.CompactionError = reason
 	replacement := domain.Session{ID: newID(), Scope: current.Scope, MemberID: current.MemberID, ProviderID: current.ProviderID,
 		ResumedFromID: current.ID, CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}
-	if summary != nil {
-		data, err := json.Marshal(summary)
-		if err != nil {
-			return current, err
-		}
-		replacement.CompactionSummaryJSON = string(data)
-		replacement.CompactedThroughSequence = summary.CoverageAnchor.Sequence
-		replacement.CompactedThroughMessageID = summary.CoverageAnchor.ID
+	if err := saveReplacementSummary(&replacement, summary); err != nil {
+		return err
 	}
 	if err := tx.SaveSession(replacement); err != nil {
-		return current, err
+		return err
 	}
 	if err := tx.SaveSession(current); err != nil {
-		return current, err
+		return err
 	}
 	emit(events, domain.EventSession, current.Scope, current.ID)
 	emit(events, domain.EventSession, current.Scope, replacement.ID)
+	return nil
+}
+
+func compactionRequestID(session domain.Session) domain.ID {
+	if session.CompactionRequestedAt == nil {
+		return ""
+	}
+	return domain.ID(hash(string(session.ID) + "\n" + session.CompactionRequestedAt.UTC().Format(time.RFC3339Nano)))
+}
+
+func currentCompaction(r domain.Reader, original domain.Session) (domain.Session, error) {
+	current, err := r.Session(original.Scope, original.ID)
+	if err != nil {
+		return current, err
+	}
+	if current.CompactionState != domain.CompactionRequested || current.CompactionError != "" ||
+		compactionRequestID(original) == "" || compactionRequestID(current) != compactionRequestID(original) {
+		return current, domain.PreconditionFailed
+	}
+	if err := checkCompactionSession(r, current); err != nil {
+		return current, err
+	}
 	return current, nil
 }
 
-func replacementSummary(r domain.Reader, session domain.Session) (*contextpack.Summary, error) {
-	prior, _, err := sessionSummary(r, session)
-	if err != nil || session.DeliveredThroughSequence == 0 {
-		return prior, err
-	}
-	const recentMessages = 8
-	page, err := r.History(session.Scope, domain.HistoryQuery{PageQuery: domain.PageQuery{
-		Limit: 2 * recentMessages, Before: strconv.FormatInt(session.DeliveredThroughSequence+1, 10),
-	}})
-	if err != nil || len(page.Items) == 0 {
-		return prior, err
-	}
-	covered := page.Items[min(recentMessages, len(page.Items)-1):]
-	if prior != nil {
-		for len(covered) > 0 && covered[len(covered)-1].Sequence <= prior.CoverageAnchor.Sequence {
-			covered = covered[:len(covered)-1]
-		}
-	}
-	if len(covered) == 0 {
-		return prior, nil
-	}
-	if _, err := sanitizePreparationMessages(r, session.Scope, covered); err != nil {
-		return nil, err
-	}
-	slices.Reverse(covered)
-	summary, err := contextpack.Summarize(session.Scope, prior, covered)
-	return &summary, err
+func sameCompactionContext(current, original domain.Session) bool {
+	return current.NativeSessionID == original.NativeSessionID && current.ContextRevision == original.ContextRevision
 }
 
-func sessionSummary(r domain.Reader, session domain.Session) (*contextpack.Summary, []domain.Message, error) {
-	if session.CompactionSummaryJSON == "" {
-		return nil, nil, nil
+func contextGeneration(session domain.Session, revision string) string {
+	var completed string
+	if session.CompactionCompletedAt != nil {
+		completed = session.CompactionCompletedAt.UTC().Format(time.RFC3339Nano)
 	}
-	var summary contextpack.Summary
-	if err := json.Unmarshal([]byte(session.CompactionSummaryJSON), &summary); err != nil {
-		return nil, nil, err
-	}
-	anchor := contextpack.Source{Scope: session.Scope, ID: session.CompactedThroughMessageID, Sequence: session.CompactedThroughSequence}
-	if summary.Scope != session.Scope || summary.CoverageAnchor != anchor {
-		return nil, nil, nil
-	}
-	verified := make(map[contextpack.Source]bool, len(summary.Statements))
-	evidence := make([]domain.Message, 0, len(summary.Statements))
-	kept := summary.Statements[:0]
-	var latest contextpack.Source
-statements:
-	for _, statement := range summary.Statements {
-		for _, source := range statement.Sources {
-			if source.Scope != session.Scope || source.Sequence > anchor.Sequence {
-				continue statements
-			}
-			if verified[source] {
-				continue
-			}
-			message, err := r.Message(session.Scope, source.ID)
-			if errors.Is(err, domain.NotFound) {
-				continue statements
-			}
-			if err != nil {
-				return nil, nil, err
-			}
-			if message.Sequence != source.Sequence {
-				continue statements
-			}
-			verified[source] = true
-			evidence = append(evidence, message)
-		}
-		for _, source := range statement.Sources {
-			if source.Sequence > latest.Sequence {
-				latest = source
-			}
-		}
-		kept = append(kept, statement)
-	}
-	if latest.ID == "" {
-		return nil, nil, nil
-	}
-	notices, err := sanitizePreparationMessages(r, session.Scope, evidence)
-	if err != nil {
-		return nil, nil, err
-	}
-	for i, statement := range kept {
-		for _, source := range statement.Sources {
-			n, ok := notices[source.ID]
-			if !ok {
-				continue
-			}
-			kept[i].Text = "历史消息原文见来源"
-			if len(statement.Sources) == 1 {
-				fresh, err := contextpack.Summarize(session.Scope, nil, []domain.Message{{ID: source.ID, Scope: source.Scope, Sequence: source.Sequence,
-					Content: preparationNoticeText(n.Title, n.Description, n.Acceptance)}})
-				if err != nil {
-					return nil, nil, err
-				}
-				kept[i].Text = fresh.Statements[0].Text
-			}
-			break
-		}
-	}
-	summary.Statements, summary.CoverageAnchor = kept, latest
-	return &summary, evidence, nil
+	return hash(string(session.ID) + "\n" + revision + "\n" + completed)
 }
 
-func (s *Service) compact(ctx context.Context, session domain.Session) error {
-	receipt := domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: session.NativeSessionID}
-	var member domain.Member
-	allowed, compactErr := view(ctx, s, func(r domain.Reader) (bool, error) {
-		var err error
-		member, err = r.Member(session.Scope, session.MemberID)
-		if err != nil {
-			return false, err
+func (s *Service) startCompaction(job sessionCompaction) {
+	s.wg.Go(func() {
+		if err := s.compact(s.runtime, job); err != nil && !errors.Is(err, domain.PreconditionFailed) {
+			slog.Error("会话压缩回执落盘失败", "session_id", job.session.ID, "error", err)
 		}
-		grantRevision, err := artifactGrantRevisionPrefix(r, session.Scope, session.MemberID)
-		return strings.HasPrefix(strings.TrimPrefix(session.ContextRevision, "compacted:"), grantRevision), err
 	})
-	if compactErr == nil && allowed {
-		dir := filepath.Join(s.cfg.DataDir, "execution", string(session.ID))
-		if err := os.MkdirAll(dir, 0700); err == nil {
-			receipt, compactErr = s.provider.Compact(ctx, domain.RunRequest{ProviderID: session.ProviderID, Model: member.Model,
-				ThinkingLevel: member.ThinkingLevel, SessionID: session.ID, NativeSessionID: session.NativeSessionID,
-				PromptCacheKey: string(session.ID), CWD: dir, Trust: domain.TrustedLocal})
-		}
-	}
+}
+
+type compactionAudit struct {
+	RequestID  domain.ID                   `json:"request_id"`
+	State      domain.CompactionState      `json:"state"`
+	Mode       string                      `json:"mode,omitempty"`
+	ProviderID string                      `json:"provider_id,omitempty"`
+	Model      string                      `json:"model,omitempty"`
+	Accounting *domain.InferenceAccounting `json:"accounting,omitempty"`
+}
+
+func (s *Service) recordCompaction(ctx context.Context, session domain.Session, result compactionAudit,
+	settle func(domain.Transaction, *[]domain.Event, domain.Session) error) error {
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	err := s.update(saveCtx, func(tx domain.Transaction, events *[]domain.Event) error {
-		current, err := tx.Session(session.Scope, session.ID)
+	return s.update(saveCtx, func(tx domain.Transaction, events *[]domain.Event) error {
+		current, err := currentCompaction(tx, session)
 		if err != nil {
 			return err
 		}
-		if current.CompactionState != domain.CompactionRequested || current.CompactionRequestedAt == nil ||
-			!current.CompactionRequestedAt.Equal(*session.CompactionRequestedAt) {
-			return domain.PreconditionFailed
-		}
-		if receipt.State == domain.CompactionFailed && receipt.NativeSessionID == current.NativeSessionID {
-			_, err := replaceCompaction(tx, events, current, "已建立独立会话并保留原记录")
+		if err := settle(tx, events, current); err != nil {
 			return err
 		}
-		if compactErr != nil || receipt.State != domain.CompactionCompleted || receipt.NativeSessionID != current.NativeSessionID {
-			current.CompactionError = "未收到可核验的原生压缩终态，可建立替代会话"
-			current.UpdatedAt = now()
-			emit(events, domain.EventSession, current.Scope, current.ID)
-			return tx.SaveSession(current)
+		result.RequestID = compactionRequestID(current)
+		return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: current.Scope, ActorID: domain.Platform,
+			Type: "session_compaction_result", EntityType: "session", EntityID: current.ID,
+			Payload: auditPayload(result), CreatedAt: now()})
+	})
+}
+
+func (s *Service) observeCompactionStop(ctx context.Context, session domain.Session, result compactionAudit, reason string) error {
+	return s.recordCompaction(ctx, session, result, func(tx domain.Transaction, events *[]domain.Event, current domain.Session) error {
+		current.CompactionState, current.UpdatedAt, current.CompactionError = result.State, now(), reason
+		emit(events, domain.EventSession, current.Scope, current.ID)
+		return tx.SaveSession(current)
+	})
+}
+
+func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
+	session := job.session
+	var member domain.Member
+	var prefix, nativePolicy string
+	err := s.db.View(ctx, func(r domain.Reader) error {
+		current, err := currentCompaction(r, session)
+		if err != nil {
+			return err
+		}
+		if !sameCompactionContext(current, session) {
+			return domain.PreconditionFailed
+		}
+		member, err = r.Member(session.Scope, session.MemberID)
+		if err != nil {
+			return err
+		}
+		if member.Status != domain.MemberActive || member.ProviderID != session.ProviderID {
+			return domain.Forbidden
+		}
+		prefix, err = artifactGrantRevisionPrefix(r, session.Scope, session.MemberID)
+		if err != nil {
+			return err
+		}
+		p, err := policy(r, session.Scope)
+		nativePolicy = hash(string(auditPayload(p)))
+		return err
+	})
+	if err != nil {
+		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionFailed}, "无法再次核验压缩授权")
+	}
+	if session.NativeSessionID == "" || !strings.HasPrefix(strings.TrimPrefix(session.ContextRevision, "compacted:"), prefix) ||
+		(!job.probeNative && !s.providerStatus(session.ProviderID).Capabilities.Compact) {
+		return s.compactWithSummary(ctx, session)
+	}
+	dir := filepath.Join(s.cfg.DataDir, "execution", string(session.ID))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionFailed}, "无法建立压缩运行目录")
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	receipt, compactErr := s.provider.Compact(callCtx, domain.RunRequest{ProviderID: session.ProviderID, Model: member.Model,
+		ThinkingLevel: member.ThinkingLevel, SessionID: session.ID, NativeSessionID: session.NativeSessionID,
+		ContextGeneration: string(compactionRequestID(session)), PromptCacheKey: string(session.ID), CWD: dir, Trust: domain.TrustedLocal})
+	cancel()
+	if receipt.State == domain.CompactionFailed && receipt.NativeSessionID == session.NativeSessionID {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		err := s.update(saveCtx, func(tx domain.Transaction, _ *[]domain.Event) error {
+			if _, err := currentCompaction(tx, session); err != nil {
+				return err
+			}
+			return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: session.Scope, ActorID: domain.Platform,
+				Type: "native_compaction_failed", EntityType: "session", EntityID: session.ID, CreatedAt: now(),
+				Payload: auditPayload(compactionAudit{RequestID: compactionRequestID(session), State: receipt.State, Mode: "native", Accounting: receipt.Accounting})})
+		})
+		if err != nil {
+			return err
+		}
+		return s.compactWithSummary(ctx, session)
+	}
+	if compactErr != nil || receipt.State != domain.CompactionCompleted || receipt.NativeSessionID != session.NativeSessionID {
+		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native"},
+			"未收到可核验的原生压缩终态，可建立替代会话")
+	}
+	return s.completeNativeCompaction(ctx, session, receipt, prefix, nativePolicy, member.Model)
+}
+
+func (s *Service) completeNativeCompaction(ctx context.Context, session domain.Session, receipt domain.CompactionReceipt, prefix, policyRevision, model string) error {
+	result := compactionAudit{State: domain.CompactionCompleted, Mode: "native", Accounting: receipt.Accounting}
+	err := s.recordCompaction(ctx, session, result, func(tx domain.Transaction, events *[]domain.Event, current domain.Session) error {
+		currentPrefix, err := artifactGrantRevisionPrefix(tx, current.Scope, current.MemberID)
+		if err != nil {
+			return err
+		}
+		member, err := tx.Member(current.Scope, current.MemberID)
+		if err != nil {
+			return err
+		}
+		p, err := policy(tx, current.Scope)
+		if err != nil {
+			return err
+		}
+		if !sameCompactionContext(current, session) || currentPrefix != prefix ||
+			member.Status != domain.MemberActive || member.ProviderID != current.ProviderID ||
+			member.Model != model || hash(string(auditPayload(p))) != policyRevision {
+			return domain.Forbidden
 		}
 		at := now()
 		current.CompactionState, current.UpdatedAt, current.CompactionCompletedAt = domain.CompactionCompleted, at, &at
 		current.ContextRevision = "compacted:" + strings.TrimPrefix(current.ContextRevision, "compacted:")
-		if current.CompactionSummaryJSON == "" && current.DeliveredThroughSequence > 0 {
-			sequence := current.DeliveredThroughSequence
-			msgs, err := tx.History(current.Scope, domain.HistoryQuery{
-				PageQuery: domain.PageQuery{Limit: 1, Before: strconv.FormatInt(sequence+1, 10)}, AfterSequence: sequence - 1,
-			})
-			if err != nil {
-				return err
-			}
-			if len(msgs.Items) > 0 && msgs.Items[0].Sequence == sequence {
-				current.CompactedThroughMessageID, current.CompactedThroughSequence = msgs.Items[0].ID, sequence
-			}
-		}
-		emit(events, domain.EventSession, current.Scope, current.ID)
 		if err := tx.SaveSession(current); err != nil {
 			return err
 		}
+		emit(events, domain.EventSession, current.Scope, current.ID)
 		if receipt.Provider != nil && receipt.Provider.Selection.ID == current.ProviderID {
 			return observeProvider(tx, events, *receipt.Provider, domain.AdapterCapabilities{Compact: true})
 		}
 		return nil
 	})
+	if errors.Is(err, domain.Forbidden) {
+		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native", Accounting: receipt.Accounting},
+			"原生压缩期间授权已变化，可建立替代会话")
+	}
 	return err
 }
