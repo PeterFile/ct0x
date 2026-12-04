@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
@@ -437,6 +439,14 @@ func loadVerificationRequest(r domain.Reader, scope domain.Scope, taskID domain.
 		return verificationAdmission{}, err
 	}
 	artifacts, err := checkVerifierEligibility(r, target.scope, target.task, target.submission, member)
+	if err == nil {
+		_, err = verificationPrompt(r, target.scope, target.task, target.submission)
+		var budget *contextpack.BudgetError
+		if errors.As(err, &budget) {
+			err = domain.Problem{Code: domain.PreconditionFailed, Message: fmt.Sprintf(
+				"摘要与任务上下文合计超过独立验证的 %d KiB 上限。请用简短摘要和完整的钉选成果重新提交。任务说明或约束过长时，请精简后重新提交。", budget.Limit>>10)}
+		}
+	}
 	return verificationAdmission{verificationTarget: target, member: member, artifacts: artifacts}, err
 }
 

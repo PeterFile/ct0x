@@ -373,59 +373,65 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 		if err != nil {
 			return "", err
 		}
-		var snapshot struct {
-			TaskID       domain.ID            `json:"task_id"`
-			TaskRevision int64                `json:"task_revision"`
-			DelegationID domain.ID            `json:"delegation_id,omitempty"`
-			Question     string               `json:"question,omitempty"`
-			SubmissionID domain.ID            `json:"submission_id,omitempty"`
-			Summary      string               `json:"summary,omitempty"`
-			Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
-			verificationContext
-		}
-		snapshot.TaskID, snapshot.TaskRevision = task.ID, task.Revision
 		member, err := r.Member(w.Scope, w.MemberID)
 		if err != nil {
 			return "", err
 		}
-		var instruction string
 		if verifying {
 			work, err := verificationForWake(r, w, task, p, member)
 			if err != nil {
 				return "", err
 			}
-			snapshot.verificationContext, err = loadVerificationContext(r, w.Scope, task, work.submission)
-			if err != nil {
-				return "", err
-			}
-			instruction = "你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照任务说明、验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。"
-			snapshot.SubmissionID = work.submission.ID
-			snapshot.Summary, snapshot.Artifacts = work.submission.Summary, work.submission.Artifacts
-		} else {
-			d, err := s.delegationForLaunch(r, w, task, p, member)
-			if err != nil {
-				return "", err
-			}
-			if task.Status != domain.TaskOpen || d.Status == "reported" {
-				return "", domain.PreconditionFailed
-			}
-			instruction = "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回负责人。"
-			text, err := loadTaskPromptText(r, w.Scope, task)
-			if err != nil {
-				return "", err
-			}
-			snapshot.Title = text.Title
-			snapshot.DelegationID, snapshot.Question, snapshot.Artifacts = d.ID, d.Question, d.Artifacts
+			return verificationPrompt(r, w.Scope, task, work.submission)
 		}
-		body, err := json.Marshal(snapshot)
+		d, err := s.delegationForLaunch(r, w, task, p, member)
 		if err != nil {
 			return "", err
 		}
-		if size := len(instruction) + 1 + len(body); size > maxPromptBytes {
-			return "", &contextpack.BudgetError{Required: size, Limit: maxPromptBytes}
+		if task.Status != domain.TaskOpen || d.Status == "reported" {
+			return "", domain.PreconditionFailed
 		}
-		return instruction + "\n" + string(body), nil
+		text, err := loadTaskPromptText(r, w.Scope, task)
+		if err != nil {
+			return "", err
+		}
+		snapshot := struct {
+			TaskID       domain.ID            `json:"task_id"`
+			TaskRevision int64                `json:"task_revision"`
+			DelegationID domain.ID            `json:"delegation_id,omitempty"`
+			Question     string               `json:"question,omitempty"`
+			Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
+			Title        string               `json:"title,omitempty"`
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Artifacts: d.Artifacts, Title: text.Title}
+		return renderTaskLocalPrompt("你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回负责人。", snapshot)
 	})
+}
+
+func verificationPrompt(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission) (string, error) {
+	input, err := loadVerificationContext(r, scope, task, sub)
+	if err != nil {
+		return "", err
+	}
+	snapshot := struct {
+		TaskID       domain.ID            `json:"task_id"`
+		TaskRevision int64                `json:"task_revision"`
+		SubmissionID domain.ID            `json:"submission_id,omitempty"`
+		Summary      string               `json:"summary,omitempty"`
+		Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
+		verificationContext
+	}{TaskID: task.ID, TaskRevision: task.Revision, SubmissionID: sub.ID, Summary: sub.Summary, Artifacts: sub.Artifacts, verificationContext: input}
+	return renderTaskLocalPrompt("你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照任务说明、验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。", snapshot)
+}
+
+func renderTaskLocalPrompt(instruction string, snapshot any) (string, error) {
+	body, err := json.Marshal(snapshot)
+	if err != nil {
+		return "", err
+	}
+	if size := len(instruction) + 1 + len(body); size > maxPromptBytes {
+		return "", &contextpack.BudgetError{Required: size, Limit: maxPromptBytes}
+	}
+	return instruction + "\n" + string(body), nil
 }
 
 func messageOrder(a, b domain.Message) int {

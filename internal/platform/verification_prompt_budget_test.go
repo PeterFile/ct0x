@@ -137,3 +137,37 @@ func TestVerificationPromptCanUseCompleteLongPinnedText(t *testing.T) {
 		SubmissionID: sub.ID, Outcome: domain.ReviewAccepted,
 	}, "accept-pinned-long-text", http.StatusCreated, nil)
 }
+
+func TestQueuedVerificationRechecksRenderedBudgetAtLaunch(t *testing.T) {
+	f := newVerifierRuntimeFixture(t)
+	f.reprobe(t, domain.AccountLoggedIn, true)
+	first := response[domain.Verification](t, f.verificationRequest("verify-before-expanded-context"), http.StatusCreated)
+	for i := range 13 {
+		content := fmt.Sprintf("补充约束：第 %d 项保留原始符号 %s", i+1, strings.Repeat("<", 900))
+		f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RoutePublic, Content: content}, key(content))
+	}
+	replay := response[domain.Verification](t, f.verificationRequest("verify-before-expanded-context"), http.StatusCreated)
+	if replay.ID != first.ID {
+		t.Fatalf("a queued request did not replay its original receipt: %+v, want %s", replay, first.ID)
+	}
+	f.start(t)
+	var stopped domain.ID
+	waitFor(t, func() bool {
+		for _, check := range f.verifications(t) {
+			if check.ID == first.ID && check.ExecutionState == domain.RunNotStarted {
+				stopped = check.TurnID
+				return true
+			}
+		}
+		return false
+	})
+	run, err := f.s.AgentRun(f.ctx, stopped)
+	if err != nil || run.Receipt == nil || !strings.Contains(run.Receipt.Reason, "上限 65536 字节") {
+		t.Fatalf("queued verification did not retain the budget failure: %+v, %v", run.Receipt, err)
+	}
+	select {
+	case <-f.provider.started:
+		t.Fatal("verification started a provider with an oversized prompt")
+	default:
+	}
+}

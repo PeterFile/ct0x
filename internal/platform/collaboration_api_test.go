@@ -1027,29 +1027,26 @@ func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
 			sliceRequest(t, h, "POST", path+"/submissions", domain.SubmissionInput{AttemptID: attempt.ID, Summary: "华北取样结果"},
 				"submit samples", 201, &sub)
 			later := workInput("封存后收到的补充", "later input")
-			if err := f.s.Start(f.ctx); err != nil {
-				t.Fatal(err)
-			}
-			sliceRequest(t, h, "POST", path+"/verification-requests", domain.VerificationRequestInput{SubmissionID: sub.ID,
-				VerifierMemberID: verifier.ID}, "request verification", 201, nil)
+			request := domain.VerificationRequestInput{SubmissionID: sub.ID, VerifierMemberID: verifier.ID}
 			if oversized {
-				var state domain.RunState
-				waitFor(t, func() bool {
-					var attempts domain.Page[domain.Attempt]
-					sliceRequest(t, h, "GET", path+"/attempts", nil, "", 200, &attempts)
-					for _, a := range attempts.Items {
-						if a.ActorID == verifier.ID {
-							state = a.State
-							return state == domain.RunNotStarted || state == domain.RunSucceeded
-						}
-					}
-					return false
-				})
-				if state != domain.RunNotStarted || len(f.p.runs) != 0 {
-					t.Fatalf("oversized verification reached provider: attempt %s, launches %d", state, len(f.p.runs))
+				var problem struct{ Error domain.Problem }
+				sliceRequest(t, h, "POST", path+"/verification-requests", request, "request verification", 412, &problem)
+				if problem.Error.Code != domain.PreconditionFailed || !strings.Contains(problem.Error.Message, "64 KiB") {
+					t.Fatalf("oversized verification was not rejected at admission: %+v", problem)
+				}
+				var checks domain.Page[domain.Verification]
+				sliceRequest(t, h, "GET", path+"/verifications", nil, "", 200, &checks)
+				var attempts domain.Page[domain.Attempt]
+				sliceRequest(t, h, "GET", path+"/attempts", nil, "", 200, &attempts)
+				if len(checks.Items) != 0 || slices.ContainsFunc(attempts.Items, func(a domain.Attempt) bool { return a.ActorID == verifier.ID }) {
+					t.Fatalf("oversized verification created a request or attempt: %+v / %+v", checks.Items, attempts.Items)
 				}
 				return
 			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			sliceRequest(t, h, "POST", path+"/verification-requests", request, "request verification", 201, nil)
 			var req domain.RunRequest
 			select {
 			case req = <-f.p.runs:
