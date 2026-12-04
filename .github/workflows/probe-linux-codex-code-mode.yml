@@ -33,3 +33,21 @@ jobs:
           name: linux-codex-code-mode-evidence
           path: ${{ runner.temp }}/luna-evidence
           retention-days: 2
+
+  arm64-release-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify official ARM64 release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/codex-arm64-release"
+          mkdir -p "$stage"
+          archive=codex-package-aarch64-unknown-linux-musl.tar.gz
+          curl -q --fail --silent --show-error --location --retry 2 --max-time 80 --connect-timeout 10 --proto '=https' --proto-redir '=https' \
+            "https://github.com/openai/codex/releases/download/rust-v0.172.0/$archive" --output "$stage/$archive"
+          printf 'faf17b8071927f33346a805dc8cb45de4e08c0d75cf0e5e68cecddca28b8861e  %s\n' "$stage/$archive" | sha256sum --check
+          tar -xf "$stage/$archive" -C "$stage" --no-same-owner --no-same-permissions
+          sha256sum "$stage/bin/codex" "$stage/bin/codex-code-mode-host"
+          file "$stage/bin/codex" "$stage/bin/codex-code-mode-host"
