@@ -116,7 +116,9 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 	if run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil ||
 		run.Receipt.Provider.Selection != selected.Selection() || run.Receipt.Provider.Trust != domain.ProviderSandbox ||
 		run.Reply == nil || run.Reply.Content != openCodeTestReply || !positive.Load() || !negative.Load() {
-		t.Fatalf("OpenCode run did not retain the bound tool and model reply: %+v positive=%t negative=%t\nstartup: %s", run, positive.Load(), negative.Load(), &p.stderr)
+		p.stop(t, false)
+		frozen, _ := json.Marshal(run)
+		t.Fatalf("OpenCode run did not retain the bound tool and model reply: %s positive=%t negative=%t\nstartup: %s", frozen, positive.Load(), negative.Load(), &p.stderr)
 	}
 	var text string
 	var chunks int

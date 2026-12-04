@@ -2,7 +2,14 @@
 
 package provider
 
-import "os"
+import (
+	"net"
+	"os"
+
+	"agentworkspace/internal/domain"
+)
 
 func openCodeSandboxAvailable() bool         { return false }
 func openCodeExecutableFormat(*os.File) bool { return false }
+
+func listenOpenCodeModelSocket(string) (*net.UnixListener, error) { return nil, domain.Unavailable }

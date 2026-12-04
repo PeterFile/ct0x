@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +19,7 @@ import (
 )
 
 const openCodeRelayPort = 31843
+const openCodeModelSocket = "model.sock"
 
 type openCodeLaunch struct {
 	command   *exec.Cmd
@@ -72,10 +72,11 @@ func prepareOpenCodeLaunch(ctx context.Context, d registeredAdapter) (*openCodeL
 	if err := p.stageExecutable(ctx, d.Path, binary); err != nil {
 		return nil, err
 	}
-	socket := filepath.Join(dir, "model.sock")
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	socket := filepath.Join(dir, openCodeModelSocket)
+	listener, err := listenOpenCodeModelSocket(dir)
 	if err != nil {
-		return nil, err
+		problem := domain.Problem{Code: domain.Unavailable, Message: "无法创建 OpenCode 私有模型通道"}
+		return nil, errors.Join(problem, err)
 	}
 	defer func() {
 		if !ready {
@@ -143,7 +144,7 @@ func (l *openCodeLaunch) stage(process domain.ProcessIdentity) error {
 	return err
 }
 
-func (l *openCodeLaunch) permit(ctx context.Context, process domain.ProcessIdentity) error {
+func (l *openCodeLaunch) arm(ctx context.Context, process domain.ProcessIdentity) error {
 	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	ready, err := l.fence.Ready(startup)
@@ -157,10 +158,7 @@ func (l *openCodeLaunch) permit(ctx context.Context, process domain.ProcessIdent
 	worker := domain.NativeWorkerIdentity{PID: ready.PID, StartedAt: start, BootID: process.BootID,
 		PIDNamespace: strconv.FormatUint(ready.PIDNamespace, 10), NetworkNamespace: strconv.FormatUint(ready.NetworkNamespace, 10),
 		LandlockABI: ready.LandlockABI}
-	if err := writeOpenCodeProcessMarker(l.root, process, openCodeProcessRecord{Process: process, Worker: &worker}); err != nil {
-		return err
-	}
-	return l.fence.Permit()
+	return writeOpenCodeProcessMarker(l.root, process, openCodeProcessRecord{Process: process, Worker: &worker})
 }
 
 func (l *openCodeLaunch) drained() bool {
