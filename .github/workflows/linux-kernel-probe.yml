@@ -80,3 +80,28 @@ jobs:
           name: linux-worker-ipc-evidence
           path: ${{ runner.temp }}/linux-worker-ipc
           retention-days: 1
+
+  codex-stdio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install bubblewrap if absent
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify Codex stdio worker and supervisor terminal evidence
+        run: bash .github/codex-stdio-linux/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: codex-stdio-linux-evidence
+          path: ${{ runner.temp }}/codex-stdio-linux-evidence
+          retention-days: 1
