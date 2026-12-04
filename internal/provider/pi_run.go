@@ -288,6 +288,9 @@ func (r *piRun) writeBinding(token string) error {
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.WriteString(token)
+	if err == nil {
+		err = tmp.Chmod(0400)
+	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
