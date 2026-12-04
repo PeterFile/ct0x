@@ -69,7 +69,7 @@ func testNativeVerifierTree(t *testing.T, earlySubmission bool) {
 	runGit("add", ".")
 	runGit("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "initial")
 	var verificationReady atomic.Bool
-	service, err := platform.New(platform.Config{DataDir: t.TempDir(), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, f.db,
+	service, err := platform.New(platform.Config{DataDir: t.TempDir(), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MessageRouter: testMessageRouter(fixtureDiscussion)}, f.db,
 		pinnedVerifierProvider{testProvider: f.p, verificationReady: &verificationReady})
 	if err != nil {
 		t.Fatal(err)
