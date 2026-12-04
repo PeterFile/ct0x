@@ -16,14 +16,15 @@ const acpJSONRPC = "2.0"
 var errACPRejected = errors.New("ACP 提供方拒绝请求")
 
 type acpConnection struct {
-	w        *wire
-	cancel   <-chan struct{}
-	session  string
-	id       int
-	text     strings.Builder
-	accept   func() error
-	accepted bool
-	activity activitySink
+	w             *wire
+	cancel        <-chan struct{}
+	session       string
+	id            int
+	text          strings.Builder
+	accept        func() error
+	accepted      bool
+	activity      activitySink
+	openCodeModel string
 }
 
 type acpRequest struct {
@@ -94,12 +95,16 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		ClientCapabilities struct{} `json:"clientCapabilities"`
 	}{ProtocolVersion: acpVersion}
 	var protocolVersion int
+	var agentName, agentVersion string
 	var httpMCP bool
 	init := acpFields{
 		"protocolVersion": &protocolVersion,
 		"agentCapabilities": &acpFields{
 			"mcpCapabilities": &acpFields{"http": &httpMCP},
 		},
+	}
+	if a.openCodeModel != "" {
+		init["agentInfo"] = &acpFields{"name": &agentName, "version": &agentVersion}
 	}
 	if err := a.call("initialize", params, init); err != nil {
 		return acpSetupError(err)
@@ -109,6 +114,9 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	}
 	if protocolVersion != acpVersion {
 		return adapterResult{state: domain.RunNotStarted, reason: "ACP 协议版本不兼容"}, domain.Unavailable
+	}
+	if a.openCodeModel != "" && (agentName != openCodeAdapterName || agentVersion != openCodeVersion) {
+		return acpConfigError("身份或版本与登记的 OpenCode 不一致")
 	}
 	setup := struct {
 		CWD        string         `json:"cwd"`
@@ -127,7 +135,12 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	if err := (acpFields{"sessionId": &a.session}).UnmarshalJSON(session); err != nil || a.session == "" {
 		return adapterResult{}, protocolError
 	}
-	if req.Model != "" || req.ThinkingLevel != "" {
+	if a.openCodeModel != "" {
+		options, err := readACPConfig(session, true)
+		if err != nil || selectACPConfig(options, "model").current != a.openCodeModel {
+			return acpConfigError("没有选中登记的本地模型")
+		}
+	} else if req.Model != "" || req.ThinkingLevel != "" {
 		if result, err := a.configure(req, session); result.state != "" || err != nil {
 			return result, err
 		}

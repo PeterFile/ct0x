@@ -12,7 +12,7 @@
 
 ## 合入 `master`
 
-`Protect master` 要求 PR 基于最新主干且 `go`、`web` 均通过。`go` 汇总 `go vet`、全部 race 分片、Linux 实机内核用例、真实 Pi 执行夹具和 PR 守卫。GitHub 仓库只开放 squash 合并。
+`Protect master` 要求 PR 基于最新主干且 `go`、`web` 均通过。`go` 汇总 `go vet`、全部 race 分片、Linux 实机内核用例、真实 Pi 与 OpenCode 执行夹具和 PR 守卫。GitHub 仓库只开放 squash 合并。
 
 PR 守卫按目标与源分支的合并基点统计 Git diff。文档、已知依赖锁文件、测试和测试桩的新增行分开统计，删除行和二进制文件单列。生产新增最多 5,000 行。超限 PR 须有 `pr-size-exception` 标签，并在正文 `## Scope` 小节填写 `Size waiver: <原因>`。编辑正文或变更标签会重跑守卫，守卫读取 GitHub 当前的 PR 元数据和合并配置。
 
@@ -65,4 +65,14 @@ CI 在同一个 Linux 内核工作中校验并安装 [Pi 1.5.2 官方 Linux x86-
 AW_TEST_NATIVE_PI_BINARY=/tmp/pi-fixture/.local/share/pi/1.5.2/pi \
   AW_REQUIRE_LINUX_SANDBOX=1 \
   go test -race -count=1 -v -timeout 5m -run '^TestPiNative' ./internal/provider
+```
+
+### Linux OpenCode ACP 实机验收
+
+工作台测试使用 [OpenCode 2.4.1 官方 Linux amd64 归档](https://github.com/anomalyco/opencode/releases/download/v2.4.1/opencode-linux-x64.tar.gz) 和无账号的合成回环模型。测试从 `cmd/workspace` 启动、登记成员并发消息，经实际 HTTP SSE 判断文本增量和读取工具回执，再核对持久终态及宿主凭据负对照。
+
+```sh
+fixture=$(bash .github/scripts/install_opencode_acp_fixture.sh /tmp/aw-opencode-acp-fixture)
+AW_TEST_OPENCODE_ACP_BINARY="$fixture" \
+  go test -race -count=1 -v -run '^TestWorkspaceRunsOpenCodeThroughPrivateModel$' ./cmd/workspace
 ```

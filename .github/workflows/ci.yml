@@ -96,7 +96,32 @@ jobs:
       - name: Verify kernel, provider, and durable reconciliation boundaries
         env:
           AW_REQUIRE_LINUX_SANDBOX: '1'
-        run: go test -race -count=1 -timeout 6m -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|LinuxPinnedVerifierReadOnly|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile|Verifier)|PiNative)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
+        run: go test -race -count=1 -timeout 6m -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|LinuxPrivateLoopbackScope|LinuxPinnedVerifierReadOnly|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile|Verifier)|PiNative)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
+
+  linux_opencode_acp:
+    name: Linux OpenCode ACP
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install bubblewrap if absent
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Start OpenCode through the production registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=$(bash .github/scripts/install_opencode_acp_fixture.sh "$RUNNER_TEMP/aw-opencode-acp")
+          export AW_TEST_OPENCODE_ACP_BINARY="$fixture"
+          go test -race -count=1 -timeout 5m -v -run '^TestWorkspaceRunsOpenCodeThroughPrivateModel$' ./cmd/workspace
 
   pr_policy:
     name: PR policy
@@ -118,7 +143,7 @@ jobs:
         run: python3 .github/scripts/pr_policy.py
 
   go:
-    needs: [go_vet, go_race, linux_native_boundaries, pr_policy]
+    needs: [go_vet, go_race, linux_native_boundaries, linux_opencode_acp, pr_policy]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -127,11 +152,13 @@ jobs:
           GO_VET: ${{ needs.go_vet.result }}
           GO_RACE: ${{ needs.go_race.result }}
           LINUX_NATIVE: ${{ needs.linux_native_boundaries.result }}
+          OPEN_CODE_ACP: ${{ needs.linux_opencode_acp.result }}
           PR_POLICY: ${{ needs.pr_policy.result }}
         run: |
           test "$GO_VET" = success
           test "$GO_RACE" = success
           test "$LINUX_NATIVE" = success
+          test "$OPEN_CODE_ACP" = success
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             test "$PR_POLICY" = success
           fi
