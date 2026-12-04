@@ -33,6 +33,7 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 		{"ready_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureOtherVendor, Model: "another-model"}},
 		{"ready_default_bare_slash", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"ready_default_bare", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureBareModel}},
+		{"candidate_default_aliases", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_budget", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_pages", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
 	} {
@@ -90,6 +91,11 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			var sub domain.Submission
 			call("POST", taskURL+"/submissions", fmt.Sprintf(`{"attempt_id":%q,"summary":"样本已交付","artifacts":[{"artifact_id":%q,"version_id":%q}]}`,
 				ownerRun.Attempt.ID, artifact.ArtifactID, artifact.ID), "submit", 201, &sub)
+
+			if tc.name == "candidate_default_aliases" {
+				testPiVerifierCandidateDefaultAliases(t, fixture, server, taskURL, sub.ID, member)
+				return
+			}
 
 			if tc.name == "candidate_budget" {
 				testPiVerifierCandidateBudget(t, fixture, server, channelURL, taskURL, sub.ID, member)
@@ -340,6 +346,85 @@ func piVerifierAccountCheckWhileMemberLeaves(t *testing.T, fixture piConnectionF
 		t.Fatal("verification request did not return after releasing the single account check")
 		return nil
 	}
+}
+
+func testPiVerifierCandidateDefaultAliases(t *testing.T, fixture piConnectionFixture, server *http.Server, taskURL string,
+	submission domain.ID, member func(string, string) domain.Member) {
+	t.Helper()
+	const defaultRef = piFixtureVendor + "/" + piFixtureModel
+	const sameVendorRef = piFixtureVendor + "/" + piFixtureOtherModel
+	const otherVendorRef = piFixtureOtherVendor + "/another-model"
+	members := []domain.ID{
+		member("默认型号", "").ID,
+		member("默认型号短名", piFixtureModel).ID,
+		member("默认型号全名", defaultRef).ID,
+	}
+	t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK_PREFIX", "offline-")
+	path := taskURL + "/verification-candidates?submission_id=" + string(submission)
+	pattern := filepath.Join(fixture.tmp, "agent-workspace-probe-*", "fixture-account-check")
+	check := func(wantProbes ...string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		result := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://"+server.Addr+path, nil)
+			w := httptest.NewRecorder()
+			server.Handler.ServeHTTP(w, req)
+			result <- w
+		}()
+		seen := make(map[string]bool)
+		var probes []string
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case w := <-result:
+				var page domain.VerificationCandidatePage
+				if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != http.StatusOK {
+					t.Fatalf("candidate list returned %d %s", w.Code, w.Body)
+				}
+				slices.Sort(probes)
+				slices.Sort(wantProbes)
+				if !slices.Equal(probes, wantProbes) {
+					t.Fatalf("candidate account checks = %v, want %v", probes, wantProbes)
+				}
+				var got []domain.ID
+				for _, record := range page.Items {
+					got = append(got, record.ID)
+				}
+				slices.Sort(got)
+				slices.Sort(members)
+				if page.ChecksIncomplete || page.NextCursor != "" || !slices.Equal(got, members) {
+					t.Fatalf("candidate page returned %v with continuation %t and incomplete checks %t, want %v on one page", got, page.NextCursor != "", page.ChecksIncomplete, members)
+				}
+				t.Logf("candidate account checks = %v, confirmed %d candidates on one page", probes, len(got))
+				return
+			case <-tick.C:
+				files, err := filepath.Glob(pattern)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, file := range files {
+					if seen[file] {
+						continue
+					}
+					if data, err := os.ReadFile(file); err == nil && len(data) != 0 {
+						seen[file] = true
+						probes = append(probes, string(data))
+						if err := os.WriteFile(file+".release", nil, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			case <-ctx.Done():
+				t.Fatal("candidate request did not return")
+			}
+		}
+	}
+	check(defaultRef)
+	members = append(members, member("同厂商的其他型号", piFixtureOtherModel).ID, member("其他厂商", otherVendorRef).ID)
+	check(defaultRef, sameVendorRef, otherVendorRef)
 }
 
 func testPiVerifierCandidateBudget(t *testing.T, fixture piConnectionFixture, server *http.Server, channelURL, taskURL string,
