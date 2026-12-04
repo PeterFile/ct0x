@@ -198,7 +198,7 @@ func TestSplitChildRechecksPermanentTopicApproval(t *testing.T) {
 			if parent.Task == nil || parent.Decision != nil || parent.Message.Scope != scope {
 				t.Fatal("permanent topic approval did not admit the parent")
 			}
-			destination := f.message(t, domain.MessageInput{Content: "新话题：其他事项", Routing: domain.RoutePublic}, key("other topic")).Message
+			destination := f.publicTopicMessage(t, "新话题：其他事项", "其他事项", "other topic").Message
 			moveOriginal := func() {
 				t.Helper()
 				if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: original.Message.ID,
@@ -322,7 +322,7 @@ func TestInvestigationRuleUsesOnlyTrustedScopedClue(t *testing.T) {
 			grant := writeGrant(t, f, worker.ID, "investigation grant")
 			_ = writeGrant(t, f, worker.ID, "unrelated directory")
 			const clue = "导出偶尔只有表头"
-			origin := f.message(t, domain.MessageInput{Content: "新话题：导出", Routing: domain.RoutePublic}, key("topic"))
+			origin := f.publicTopicMessage(t, "新话题：导出", "导出", "topic")
 			path := "/policy?thread_id=" + string(origin.Message.ThreadID)
 			body := fmt.Sprintf(`{"tier":"read_only_collab","enabled":true,"allow_preparation":true,"investigation":{"keywords":[%q],"member_id":%q,"read_grant_ids":[%q]}}`,
 				clue, worker.ID, grant.ID)
@@ -347,7 +347,7 @@ func TestInvestigationRuleUsesOnlyTrustedScopedClue(t *testing.T) {
 			if public.Task != nil || len(public.Deliveries) != 0 {
 				t.Fatal("public message triggered a policy task or a wakeup")
 			}
-			other := f.message(t, domain.MessageInput{Content: "新话题：独立讨论", Routing: domain.RoutePublic}, key("unrelated topic"))
+			other := f.publicTopicMessage(t, "新话题：独立讨论", "独立讨论", "unrelated topic")
 			fromTool := make(chan error, 2)
 			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}

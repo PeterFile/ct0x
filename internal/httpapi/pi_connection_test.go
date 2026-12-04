@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
 	"agentworkspace/internal/provider"
@@ -652,6 +653,43 @@ func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
 
 type piConnectionFixture struct {
 	root, host, tmp, executable, mcpURL string
+	router                              piFixtureRouter
+}
+
+type piFixtureRouter struct {
+	requestWork bool
+}
+
+func (fixture piFixtureRouter) ProposeMessageRoute(ctx context.Context, request routeproposal.Request) (routeproposal.Proposal, error) {
+	if err := ctx.Err(); err != nil {
+		return routeproposal.Proposal{}, err
+	}
+	intent, topicKind := routeproposal.Discuss, routeproposal.Timeline
+	var topicRef any
+	if fixture.requestWork {
+		var prompt struct {
+			Quote *struct {
+				TopicRef string `json:"topic_ref"`
+			} `json:"quoted_in_reply"`
+		}
+		if err := json.Unmarshal([]byte(request.Prompt()), &prompt); err != nil {
+			return routeproposal.Proposal{}, err
+		}
+		if prompt.Quote == nil || prompt.Quote.TopicRef == "" {
+			return routeproposal.Proposal{}, errors.New("验证器夹具缺少本次引用的话题")
+		}
+		intent, topicKind, topicRef = routeproposal.RequestWork, routeproposal.ExistingTopic, prompt.Quote.TopicRef
+	}
+	frame, err := json.Marshal(map[string]any{
+		"intent": intent, "topic": map[string]any{"kind": topicKind, "candidate_ref": topicRef, "new_title": nil},
+		"goal_summary": "处理离线测试请求", "speaker_refs": []string{},
+		"workspace_need": "none", "workspace_target": map[string]any{"kind": "none", "root_ref": nil},
+		"directory_limit": "unchanged", "clarification": nil,
+	})
+	if err != nil {
+		return routeproposal.Proposal{}, err
+	}
+	return request.Decode(strings.NewReader(string(frame)))
 }
 
 func newPiConnectionFixture(t *testing.T, settings string) piConnectionFixture {
@@ -681,7 +719,7 @@ func newPiConnectionFixture(t *testing.T, settings string) piConnectionFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return piConnectionFixture{root, host, tmp, physical, "http://" + DefaultAddress + domain.MemberMCPPath}
+	return piConnectionFixture{root: root, host: host, tmp: tmp, executable: physical, mcpURL: "http://" + DefaultAddress + domain.MemberMCPPath}
 }
 
 func (f piConnectionFixture) open(t *testing.T, useRegistry bool) (*http.Server, domain.Provider, func()) {
@@ -708,7 +746,7 @@ func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, conf
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := platform.New(platform.Config{DataDir: data, MCPURL: f.mcpURL}, db, adapter)
+	s, err := platform.New(platform.Config{DataDir: data, MCPURL: f.mcpURL, MessageRouter: f.router}, db, adapter)
 	if err != nil {
 		db.Close()
 		t.Fatal(err)

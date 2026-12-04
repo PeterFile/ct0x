@@ -102,12 +102,12 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	if scope.ThreadID != "" && in.ThreadID != "" && scope.ThreadID != in.ThreadID {
 		return out, domain.Forbidden
 	}
-	if in.ThreadID != "" {
-		scope.ThreadID = in.ThreadID
-	}
 	quote, err := loadRouteQuote(tx, scope, in.ReplyToMessageID)
 	if err != nil {
 		return out, err
+	}
+	if in.ThreadID != "" {
+		scope.ThreadID = in.ThreadID
 	}
 	if kind == domain.SourceMember && quote.SourceKind == domain.SourceMember {
 		sources := []domain.Message{quote}
@@ -252,9 +252,7 @@ func routeClarification(p routeproposal.Proposal) string {
 
 func resolveMessageRouteScope(tx domain.Transaction, channel domain.Scope, envelope messageRouteEnvelope, facts messageRouteFacts) (domain.Scope, domain.Message, error) {
 	threadID := envelope.Snapshot.ExplicitThread
-	quoteScope := channel
-	quoteScope.ThreadID = threadID
-	quote, err := loadRouteQuote(tx, quoteScope, envelope.Input.ReplyToMessageID)
+	quote, err := loadRouteQuote(tx, envelope.Scope, envelope.Input.ReplyToMessageID)
 	if err != nil && !(facts.Route.Status == domain.MessageRouteUnavailable && errors.Is(err, domain.NotFound)) {
 		return channel, quote, err
 	}

@@ -280,7 +280,7 @@ func TestChatStartHonorsCurrentPersistedWriteConstraint(t *testing.T) {
 				}
 				saved := f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: content, Routing: domain.RoutePublic}, key("constraint"))
 				if tc.correct {
-					other := f.message(t, domain.MessageInput{Content: "新话题：独立方案", Routing: domain.RoutePublic}, key("other topic")).Message
+					other := f.publicTopicMessage(t, "新话题：独立方案", "独立方案", "other topic").Message
 					if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: saved.Message.ID,
 						ThreadID: other.ThreadID}, key("move constraint")); err != nil {
 						t.Fatal(err)
@@ -661,7 +661,7 @@ func TestPolicyPreviewWithoutThreadUsesMainTopicOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	main := f.message(t, domain.MessageInput{Content: "群聊讨论", Routing: domain.RoutePublic}, key("main topic")).Message
-	other := f.message(t, domain.MessageInput{Content: "新话题：目录维护", Routing: domain.RoutePublic}, key("other topic")).Message
+	other := f.publicTopicMessage(t, "新话题：目录维护", "目录维护", "other topic").Message
 	override, err := f.s.SavePolicy(f.ctx, main.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
 		AllowPreparation: true}, key("main read-only policy"))
 	if err != nil {

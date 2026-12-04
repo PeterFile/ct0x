@@ -20,7 +20,7 @@ func TestDelegatedPromptUsesCurrentGoalScope(t *testing.T) {
 	const goalText = "按序归档白桦样本"
 	task, goal := delegationPromptChat(t, f, owner, goalText)
 	a := goal.Scope
-	b := f.message(t, domain.MessageInput{Content: "新话题：其他样本", Routing: domain.RoutePublic}, key("other sample topic")).Message.Scope
+	b := f.publicTopicMessage(t, "新话题：其他样本", "其他样本", "other sample topic").Message.Scope
 
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
@@ -196,7 +196,7 @@ func delegationPromptChat(t *testing.T, f fixture, owner domain.Member, text str
 		AllowPreparation: true, DiscussionBudget: 4}, key("delegation prompt policy")); err != nil {
 		t.Fatal(err)
 	}
-	topic := f.message(t, domain.MessageInput{Content: "新话题：样本整理", Routing: domain.RoutePublic}, key("sample topic")).Message
+	topic := f.publicTopicMessage(t, "新话题：样本整理", "样本整理", "sample topic").Message
 	goal := f.message(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: "目标：" + text, Routing: domain.RoutePublic}, key("sample goal")).Message
 	start := f.message(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: delegationStartRequest,
 		RecipientMemberIDs: []domain.ID{owner.ID}}, key("start sample task"))

@@ -104,9 +104,7 @@ func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.M
 		}
 		snap.ExplicitThread = in.ThreadID
 	}
-	quoteScope := scope
-	quoteScope.ThreadID = snap.ExplicitThread
-	snap.Quote, err = loadRouteQuote(r, quoteScope, in.ReplyToMessageID)
+	snap.Quote, err = loadRouteQuote(r, scope, in.ReplyToMessageID)
 	if err != nil {
 		return snap, err
 	}

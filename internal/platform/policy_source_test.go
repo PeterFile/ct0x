@@ -18,7 +18,7 @@ func TestAuthorizationCannotFollowSourceMovedToAnotherTopic(t *testing.T) {
 			f := newFixture(t)
 			worker := f.member(t, "执行成员", domain.Permanent)
 			_ = writeGrant(t, f, worker.ID, "work directory")
-			destination := f.message(t, domain.MessageInput{Content: "新话题：后续工作", Routing: domain.RoutePublic}, key("separate topic"))
+			destination := f.publicTopicMessage(t, "新话题：后续工作", "后续工作", "separate topic")
 			r := f.message(t, domain.MessageInput{Content: "请修改文件。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("original write"))
 			if r.Decision == nil {
 				t.Fatal("expected a scoped authorization preview")
@@ -106,7 +106,7 @@ func TestPermanentTopicGrantDependsOnItsOwnCurrentRequest(t *testing.T) {
 				t.Fatalf("explicitly authorized task missing: %v", err)
 			}
 			explicit := page.Items[i]
-			destination := f.message(t, domain.MessageInput{Content: "新话题：另一个请求", Routing: domain.RoutePublic}, key("separate topic"))
+			destination := f.publicTopicMessage(t, "新话题：另一个请求", "另一个请求", "separate topic")
 			if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: original.Message.ID,
 				ThreadID: destination.Message.ThreadID}, key("move original request")); err != nil {
 				t.Fatal(err)

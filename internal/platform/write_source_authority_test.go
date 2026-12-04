@@ -43,7 +43,7 @@ func TestQueuedWriteRequiresCurrentScopedObjective(t *testing.T) {
 				return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, path+"/messages", idem, "", input), http.StatusCreated)
 			}
 			goal := send("post-objective", domain.MessageInput{Content: "目标：修改文件", Routing: domain.RoutePublic}).Message
-			other := send("open-destination", domain.MessageInput{Content: "新话题：独立资料", Routing: domain.RoutePublic}).Message
+			other := send("open-destination", domain.MessageInput{Content: "新话题：独立资料", ThreadID: f.fixtureTopic(t, "独立资料", "write destination").ThreadID, Routing: domain.RoutePublic}).Message
 			requested := send("start-from-discussion", domain.MessageInput{ThreadID: goal.ThreadID, Content: tc.request})
 			if other.ThreadID == goal.ThreadID || requested.Message.Scope != goal.Scope {
 				t.Fatal("test did not create two distinct topics with the start request in the origin")
@@ -188,7 +188,7 @@ func TestTopicWriteApprovalRequiresCurrentScopedObjective(t *testing.T) {
 			worker := f.member(t, "目录写入成员", domain.Permanent)
 			grant := writeGrant(t, f, worker.ID, "approval directory")
 			goal := f.message(t, domain.MessageInput{Content: "目标：修改文件", Routing: domain.RoutePublic}, key("write goal")).Message
-			destination := f.message(t, domain.MessageInput{Content: "新话题：移动后的说明", Routing: domain.RoutePublic}, key("new topic")).Message
+			destination := f.publicTopicMessage(t, "新话题：移动后的说明", "移动后的说明", "new topic").Message
 			request := f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: "按刚才讨论的开始做"}, key("begin work"))
 			if request.Decision == nil || request.Task != nil || request.Decision.Question.PolicyOperation != domain.WorkspaceWrite {
 				t.Fatal("expected an approval preview for a write into the original topic")

@@ -224,7 +224,7 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 			f.s = boot(f.db)
 			fact := f.message(t, domain.MessageInput{Content: "约束：使用当前清册 ACTIVE-92。", Routing: domain.RoutePublic}, key("active fact")).Message
 			scope := fact.Scope
-			foreign := f.message(t, domain.MessageInput{Content: "新话题：其他话题 SECRET-92", Routing: domain.RoutePublic}, key("other thread")).Message
+			foreign := f.publicTopicMessage(t, "新话题：其他话题 SECRET-92", "其他话题 SECRET-92", "other thread").Message
 			oldText := "历史调查 ARCHIVE-92 " + strings.Repeat("详细资料", 125)
 			old := f.message(t, domain.MessageInput{Content: oldText, ThreadID: scope.ThreadID, Routing: domain.RoutePublic}, key("covered original")).Message
 			for i := range 7 {
@@ -401,7 +401,7 @@ func TestFallbackCompactionPreservesHistoryOutsideSummarySources(t *testing.T) {
 		scope = m.Scope
 		messages = append(messages, m)
 		if i == 16 {
-			f.message(t, domain.MessageInput{Content: "新话题：压缩范围外的消息 FOREIGN-73", Routing: domain.RoutePublic}, key("foreign"))
+			f.publicTopicMessage(t, "新话题：压缩范围外的消息 FOREIGN-73", "压缩范围外的消息 FOREIGN-73", "foreign")
 		}
 	}
 	prev := nextRun(t, f.p)
@@ -532,7 +532,7 @@ func TestRepeatedFallbackCompactionCarriesScopedSources(t *testing.T) {
 		messages = append(messages, m)
 		return m
 	}
-	foreign := f.message(t, domain.MessageInput{Content: "新话题：独立材料 FOREIGN-92", Routing: domain.RoutePublic}, key("standalone topic")).Message
+	foreign := f.publicTopicMessage(t, "新话题：独立材料 FOREIGN-92", "独立材料 FOREIGN-92", "standalone topic").Message
 	for n := 1; n < 30; n++ {
 		post(n, false)
 	}

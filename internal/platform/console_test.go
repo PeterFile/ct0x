@@ -409,7 +409,7 @@ func TestConsolePreviouslyCorrectedPolicyReplyIsAbsentFromPending(t *testing.T) 
 	worker := f.member(t, "执行成员", domain.Permanent)
 	_ = writeGrant(t, f, worker.ID, "policy reply grant")
 	first := f.message(t, domain.MessageInput{Content: "请修改文件 GAP-301。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("original policy request"))
-	other := f.message(t, domain.MessageInput{Content: "新话题：后续工作", Routing: domain.RoutePublic}, key("policy reply destination"))
+	other := f.publicTopicMessage(t, "新话题：后续工作", "后续工作", "policy reply destination")
 	if first.Decision == nil || first.Message.ThreadID == other.Message.ThreadID {
 		t.Fatal("expected an authorization request and another topic")
 	}

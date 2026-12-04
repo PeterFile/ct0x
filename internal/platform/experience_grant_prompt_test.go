@@ -13,8 +13,8 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 	author := f.member(t, "修复成员", domain.Permanent)
 	member := f.member(t, "接手成员", domain.Permanent)
 	other := f.member(t, "其他成员", domain.Permanent)
-	origin := f.message(t, domain.MessageInput{Content: "新话题：导出兼容故障。", Routing: domain.RoutePublic}, key("origin")).Message
-	otherThread := f.message(t, domain.MessageInput{Content: "新话题：无关告警。", Routing: domain.RoutePublic}, key("other-thread")).Message
+	origin := f.publicTopicMessage(t, "新话题：导出兼容故障。", "导出兼容故障。", "origin").Message
+	otherThread := f.publicTopicMessage(t, "新话题：无关告警。", "无关告警。", "other-thread").Message
 	confirmation := f.message(t, domain.MessageInput{
 		Content: "确认：临时采用旧版。", Routing: domain.RoutePublic, ReplyToMessageID: origin.ID,
 	}, key("confirmation")).Message

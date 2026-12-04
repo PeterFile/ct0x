@@ -56,7 +56,7 @@ func runInput(t *testing.T, req domain.RunRequest) string {
 func TestSchedulerPrioritizesHumanAndBlockerRepliesWithBoundedAging(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "调度测试成员", domain.Permanent)
-	scope := f.message(t, domain.MessageInput{Content: "新话题：调度验证", Routing: domain.RoutePublic}, key("scheduler topic")).Message.Scope
+	scope := f.publicTopicMessage(t, "新话题：调度验证", "调度验证", "scheduler topic").Message.Scope
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	persistQueuedInputs(t, f, scope, []queuedInput{
 		{worker.ID, "等待已久的后台工作", "background_dispatch", at.Add(-time.Minute)},
@@ -121,8 +121,8 @@ func TestSchedulerKeepsPriorityWhenTurnFinishesBetweenPages(t *testing.T) {
 	)
 	f := newFixture(t)
 	worker := f.member(t, "跨话题成员", domain.Permanent)
-	scope := f.message(t, domain.MessageInput{Content: "新话题：调度顺序", Routing: domain.RoutePublic}, key("wakeup order")).Message.Scope
-	other := f.message(t, domain.MessageInput{Content: "新话题：独立工作", Routing: domain.RoutePublic}, key("independent thread")).Message.Scope
+	scope := f.publicTopicMessage(t, "新话题：调度顺序", "调度顺序", "wakeup order").Message.Scope
+	other := f.publicTopicMessage(t, "新话题：独立工作", "独立工作", "independent thread").Message.Scope
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	inputs := []queuedInput{
 		{worker.ID, first, "background_dispatch", at.Add(-time.Minute)},
@@ -215,7 +215,7 @@ func TestSchedulerPrioritizesDefaultDispatchedUserDiscussion(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			worker := f.member(t, "讨论成员", domain.Permanent)
-			scope := f.message(t, domain.MessageInput{Content: "新话题：调度优先级", Routing: domain.RoutePublic}, key("scheduler topic")).Message.Scope
+			scope := f.publicTopicMessage(t, "新话题：调度优先级", "调度优先级", "scheduler topic").Message.Scope
 			persistQueuedInputs(t, f, scope, []queuedInput{{worker.ID, background, "discussion_invitation", time.Now().Add(-tc.age)}})
 			input := f.message(t, domain.MessageInput{Content: discussion, ThreadID: scope.ThreadID}, key("default user discussion"))
 			if input.Task != nil || input.Decision != nil || len(input.Deliveries) != 0 {

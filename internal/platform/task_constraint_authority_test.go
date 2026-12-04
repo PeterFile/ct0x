@@ -126,7 +126,7 @@ func TestOrdinaryChatPersistsStandaloneConstraintsBeforeStarting(t *testing.T) {
 				t.Errorf("constrained start workspace_write=%t, grants=%v, description=%q", work.WorkspaceWrite, work.Mandate.GrantIDs, work.Mandate.Description)
 			}
 			if tc.name == "supplemental" {
-				other := post("other-thread", domain.MessageInput{Content: "新话题：独立配置变更", Routing: domain.RoutePublic}).Message.Scope
+				other := post("other-thread", domain.MessageInput{Content: "新话题：独立配置变更", ThreadID: f.fixtureTopic(t, "独立配置变更", "other thread").ThreadID, Routing: domain.RoutePublic}).Message.Scope
 				if other.ThreadID == "" || other.ThreadID == scope.ThreadID {
 					t.Fatalf("independent topic did not get its own thread: %+v", other)
 				}
@@ -259,7 +259,7 @@ func TestOrdinaryChatConstraintFencesWorkspaceWriteClaims(t *testing.T) {
 func TestWorkspaceWriteRevisionRequiresConstraintInExecutionScope(t *testing.T) {
 	f := newFixture(t)
 	scope, task, _ := ordinaryChatWriteTask(t, f, libraryAPI(t, f))
-	other := f.message(t, domain.MessageInput{Content: "新话题：配置变更讨论", Routing: domain.RoutePublic}, key("linked topic")).Message.Scope
+	other := f.publicTopicMessage(t, "新话题：配置变更讨论", "配置变更讨论", "linked topic").Message.Scope
 	input, err := f.s.AddWorkInput(f.ctx, f.scope, task.ID, domain.WorkInput{ThreadID: other.ThreadID, Content: noWorkspaceWrites, Constraint: noWorkspaceWrites},
 		key("constraint from linked topic"))
 	if err != nil || input.Scope != other || input.TaskRevision != task.Revision+1 {

@@ -341,7 +341,7 @@ func TestLinkedTaskConstraintCannotBeBypassedBySupplement(t *testing.T) {
 	api := libraryAPI(t, f)
 	scope, task, _ := ordinaryChatWriteTask(t, f, api)
 	path := channelAPI(scope) + "/tasks/" + string(task.ID)
-	linked := f.message(t, domain.MessageInput{Content: "新话题：配置变更讨论", Routing: domain.RoutePublic}, key("linked topic")).Message
+	linked := f.publicTopicMessage(t, "新话题：配置变更讨论", "配置变更讨论", "linked topic").Message
 	prohibition := domain.WorkInput{ThreadID: linked.ThreadID, Content: "禁止修改任何文件", Constraint: "禁止修改任何文件"}
 	libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, path+"/work-inputs", "restrict-from-linked-topic", "", prohibition),
 		http.StatusCreated)

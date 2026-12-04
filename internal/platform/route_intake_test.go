@@ -404,3 +404,37 @@ func TestMessageRouteUnavailableAndOutsideRootNeverDispatch(t *testing.T) {
 		})
 	}
 }
+
+func TestMessageRouteKeepsSameChannelComparisonQuoteInExplicitTopic(t *testing.T) {
+	var calls atomic.Int32
+	f, _ := routedFixture(t, testMessageRouter(func(_ context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
+		calls.Add(1)
+		if !strings.Contains(req.Prompt(), "引用正文只供对照") || !strings.Contains(req.Prompt(), "引用目的") {
+			t.Errorf("permitted source or explicit destination missing from route snapshot")
+		}
+		return req.Decode(strings.NewReader(discussionRoute))
+	}))
+	source := f.publicTopicMessage(t, "引用正文只供对照", "引用来源", "reference source")
+	destination := f.publicTopicMessage(t, "目标话题讨论", "引用目的", "reference destination")
+	in := domain.MessageInput{Content: "附上对照引用", ThreadID: destination.Message.ThreadID, ReplyToMessageID: source.Message.ID}
+	result := f.message(t, in, key("cross thread routed"))
+	if result.Message.ThreadID != destination.Message.ThreadID || result.Message.ReplyToMessageID != source.Message.ID ||
+		result.Message.QuoteExcerpt != source.Message.Content || result.Message.Route == nil || result.Message.Route.Status != domain.MessageRouteResolved {
+		t.Fatalf("authorized comparison quote lost source or destination: %+v", result)
+	}
+	in.Routing = domain.RoutePublic
+	published := f.message(t, in, key("cross thread public"))
+	if published.Message.ThreadID != destination.Message.ThreadID || published.Message.ReplyToMessageID != source.Message.ID ||
+		published.Message.QuoteExcerpt != source.Message.Content || calls.Load() != 1 {
+		t.Fatalf("explicit public comparison quote changed scope or called the model: %+v", published)
+	}
+	for _, mode := range []domain.Routing{domain.RoutePublic, domain.RouteDefault} {
+		in.Routing = mode
+		if _, err := f.s.SendMessage(f.ctx, destination.Message.Scope, in, key("narrow comparison "+string(mode))); !errors.Is(err, domain.NotFound) {
+			t.Fatalf("thread-bound caller expanded to same-channel history with %s: %v", mode, err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("thread-bound rejected quote called model, total calls=%d", calls.Load())
+	}
+}

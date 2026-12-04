@@ -68,7 +68,7 @@ func experiencePath(f fixture) string {
 
 func experienceMessages(t *testing.T, f fixture) (domain.Message, domain.Message) {
 	t.Helper()
-	origin := f.message(t, domain.MessageInput{Content: "新话题：CSV-725 导出旧格式。", Routing: domain.RoutePublic}, key("library origin")).Message
+	origin := f.publicTopicMessage(t, "新话题：CSV-725 导出旧格式。", "CSV-725 导出旧格式。", "library origin").Message
 	confirmation := f.message(t, domain.MessageInput{Content: "确认：适用旧导出器。", ReplyToMessageID: origin.ID,
 		Routing: domain.RoutePublic}, key("library confirmation")).Message
 	return origin, confirmation
@@ -359,7 +359,7 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
-	other := f.message(t, domain.MessageInput{Content: "新话题：无关导出尝试。", Routing: domain.RoutePublic}, key("other topic")).Message
+	other := f.publicTopicMessage(t, "新话题：无关导出尝试。", "无关导出尝试。", "other topic").Message
 	libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "same", "", experienceInput(origin, confirmation, "同话题结论")), 201)
 	libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "other", "", experienceInput(other, other, "异话题内容")), 201)
 
@@ -680,7 +680,7 @@ func TestLibraryAPISharesExactlySelectedExperienceAcrossThreads(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
-	target := f.message(t, domain.MessageInput{Content: "新话题：下个版本交接。", Routing: domain.RoutePublic}, key("target topic")).Message
+	target := f.publicTopicMessage(t, "新话题：下个版本交接。", "下个版本交接。", "target topic").Message
 	unrelated := f.message(t, domain.MessageInput{Content: "同一来源话题的无关历史。", ReplyToMessageID: origin.ID,
 		Routing: domain.RoutePublic}, key("unrelated history")).Message
 	selected := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "shared", "", experienceInput(origin, confirmation, "要交接的旧版结论")), 201)

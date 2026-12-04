@@ -84,7 +84,7 @@ func TestCorrectedTaskFactStaysOutOfBoundPrompt(t *testing.T) {
 	f := newFixture(t)
 	api := libraryAPI(t, f)
 	scope, task, _ := ordinaryChatWriteTask(t, f, api)
-	b := f.message(t, domain.MessageInput{Content: "新话题：独立规则", Routing: domain.RoutePublic}, key("separate topic")).Message.Scope
+	b := f.publicTopicMessage(t, "新话题：独立规则", "独立规则", "separate topic").Message.Scope
 	path := channelAPI(scope) + "/tasks/" + string(task.ID)
 	libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, path+"/work-inputs", "link-topic", "",
 		domain.WorkInput{ThreadID: b.ThreadID, Content: "登记相关话题"}), http.StatusCreated)
@@ -124,9 +124,9 @@ func TestCorrectedReplacementKeepsOlderConstraintsSuperseded(t *testing.T) {
 				scope, task, _ = ordinaryChatWriteTask(t, f, libraryAPI(t, f))
 				taskID = task.ID
 			} else {
-				scope = f.message(t, domain.MessageInput{Content: "新话题：核对配置", Routing: domain.RoutePublic}, key("original topic")).Message.Scope
+				scope = f.publicTopicMessage(t, "新话题：核对配置", "核对配置", "original topic").Message.Scope
 			}
-			b := f.message(t, domain.MessageInput{Content: "新话题：其他要求", Routing: domain.RoutePublic}, key("destination topic")).Message.Scope
+			b := f.publicTopicMessage(t, "新话题：其他要求", "其他要求", "destination topic").Message.Scope
 			post := func(content string) domain.Message {
 				t.Helper()
 				in := domain.MessageInput{ThreadID: scope.ThreadID, Content: content}

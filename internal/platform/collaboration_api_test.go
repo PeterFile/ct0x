@@ -290,7 +290,7 @@ func TestLinkedDelegationRequiresOriginalAuthority(t *testing.T) {
 		t.Fatalf("expected a text mandate bound to the original topic and source: %+v", mandate)
 	}
 	var topic domain.MessageResult
-	sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "新话题：核查华北样本", Routing: domain.RoutePublic}, "linked-topic", 201, &topic)
+	sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "新话题：核查华北样本", ThreadID: f.fixtureTopic(t, "核查华北样本", "link topic").ThreadID, Routing: domain.RoutePublic}, "linked-topic", 201, &topic)
 	linkedScope := topic.Message.Scope
 	if linkedScope.ThreadID == mandate.ThreadID {
 		t.Fatal("expected separate origin and execution topics")

@@ -16,8 +16,8 @@ import (
 func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "协作成员", domain.Permanent)
-	scope := f.message(t, domain.MessageInput{Content: "新话题：讨论记录", Routing: domain.RoutePublic}, key("discussion")).Message.Scope
-	foreign := f.message(t, domain.MessageInput{Content: "新话题：外部话题专属记录", Routing: domain.RoutePublic}, key("other topic")).Message
+	scope := f.publicTopicMessage(t, "新话题：讨论记录", "讨论记录", "discussion").Message.Scope
+	foreign := f.publicTopicMessage(t, "新话题：外部话题专属记录", "外部话题专属记录", "other topic").Message
 	var moved domain.Message
 	for i := range 15 {
 		label := fmt.Sprintf("历史记录 %02d", i)

@@ -32,7 +32,7 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 			reporter := f.member(t, "原报告人", domain.Temporary)
 			worker := f.member(t, "调查人", domain.Permanent)
 			grant := writeGrant(t, f, worker.ID, "investigation grant")
-			scope := f.message(t, domain.MessageInput{Content: "新话题：导出", Routing: domain.RoutePublic}, key("topic")).Message.Scope
+			scope := f.publicTopicMessage(t, "新话题：导出", "导出", "topic").Message.Scope
 			p, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
 				MaxAdmissions: 1, Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue}, MemberID: worker.ID,
 					ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation rule"))
@@ -153,7 +153,7 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(grant.Root, "sample.csv"), []byte("name,amount\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			scope := f.message(t, domain.MessageInput{Content: "新话题：导出问题", Routing: domain.RoutePublic}, key("capacity topic")).Message.Scope
+			scope := f.publicTopicMessage(t, "新话题：导出问题", "导出问题", "capacity topic").Message.Scope
 			policy, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
 				AllowAutoText: true, MaxAdmissions: 1, Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue},
 					MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("capacity rule"))
@@ -324,8 +324,8 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			worker := f.member(t, "调查人", domain.Permanent)
 			grant := writeGrant(t, f, worker.ID, "replay directory")
 			_ = writeGrant(t, f, worker.ID, "different active directory")
-			scope := f.message(t, domain.MessageInput{Content: "新话题：导出检查", Routing: domain.RoutePublic}, key("replay topic")).Message.Scope
-			other := f.message(t, domain.MessageInput{Content: "新话题：其它问题", Routing: domain.RoutePublic}, key("other replay topic")).Message.Scope
+			scope := f.publicTopicMessage(t, "新话题：导出检查", "导出检查", "replay topic").Message.Scope
+			other := f.publicTopicMessage(t, "新话题：其它问题", "其它问题", "other replay topic").Message.Scope
 			in := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxAdmissions: 1,
 				Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue, secondClue}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}
 			savePolicy := func(label string) {
@@ -497,7 +497,7 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 			reporter := f.member(t, "报告人", domain.Permanent)
 			discussant := f.member(t, "讨论成员", domain.Permanent)
 			worker := f.member(t, "调查人", domain.Permanent)
-			scope := f.message(t, domain.MessageInput{Content: "新话题：导出检查", Routing: domain.RoutePublic}, key("topic")).Message.Scope
+			scope := f.publicTopicMessage(t, "新话题：导出检查", "导出检查", "topic").Message.Scope
 			grant, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: worker.ID, Root: t.TempDir(),
 				Scope: domain.ReadOnly}, key("investigation directory"))
 			if err != nil {

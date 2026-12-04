@@ -17,7 +17,7 @@ func TestBackgroundDispatchOwnerSelection(t *testing.T) {
 	}
 
 	topic := func(title string) domain.Scope {
-		return f.message(t, domain.MessageInput{Content: "新话题：" + title, Routing: domain.RoutePublic}, key(title)).Message.Scope
+		return f.publicTopicMessage(t, "新话题："+title, title, title).Message.Scope
 	}
 	assigned := func(scope domain.Scope, title string, worker domain.Member, submitted bool) domain.Task {
 		t.Helper()

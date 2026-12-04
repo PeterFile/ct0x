@@ -41,8 +41,8 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy boo
 		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channelAPI(f.scope)+"/messages",
 			idem, "", input), http.StatusCreated)
 	}
-	a := chat("topic-archive", domain.MessageInput{Content: "新话题：整理北区样本", Routing: domain.RoutePublic}).Message.Scope
-	b := chat("topic-other", domain.MessageInput{Content: "新话题：整理其他样本", Routing: domain.RoutePublic}).Message.Scope
+	a := chat("topic-archive", domain.MessageInput{Content: "新话题：整理北区样本", ThreadID: f.fixtureTopic(t, "整理北区样本", "archive topic").ThreadID, Routing: domain.RoutePublic}).Message.Scope
+	b := chat("topic-other", domain.MessageInput{Content: "新话题：整理其他样本", ThreadID: f.fixtureTopic(t, "整理其他样本", "other topic").ThreadID, Routing: domain.RoutePublic}).Message.Scope
 	post := func(idem, text string) domain.Message {
 		t.Helper()
 		return chat(idem, domain.MessageInput{ThreadID: a.ThreadID, Content: text, Routing: domain.RoutePublic}).Message

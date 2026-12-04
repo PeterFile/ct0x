@@ -212,8 +212,8 @@ func verifierSourceFixture(t *testing.T, auto bool) (fixture, domain.Member, dom
 		AllowPreparation: true}, key("verifier source policy")); err != nil {
 		t.Fatal(err)
 	}
-	a := f.message(t, domain.MessageInput{Content: "新话题：整理样本", Routing: domain.RoutePublic}, key("report topic")).Message.Scope
-	b := f.message(t, domain.MessageInput{Content: "新话题：其他样本", Routing: domain.RoutePublic}, key("other topic")).Message.Scope
+	a := f.publicTopicMessage(t, "新话题：整理样本", "整理样本", "report topic").Message.Scope
+	b := f.publicTopicMessage(t, "新话题：其他样本", "其他样本", "other topic").Message.Scope
 	return f, owner, verifier, a, b
 }
 

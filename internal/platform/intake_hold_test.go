@@ -90,7 +90,7 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				responder = f.member(t, "受邀讨论成员", domain.Permanent)
 			}
 			grant := writeGrant(t, f, worker.ID, "investigation directory")
-			topic := f.message(t, domain.MessageInput{Content: "新话题：导出表头", Routing: domain.RoutePublic}, key("hold topic")).Message
+			topic := f.publicTopicMessage(t, "新话题：导出表头", "导出表头", "hold topic").Message
 			if _, err := f.s.SavePolicy(f.ctx, topic.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxInviteHops: 1, DiscussionBudget: 1,
 				Investigation: &domain.InvestigationRule{Keywords: []string{"只有表头"}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation rule")); err != nil {
 				t.Fatal(err)

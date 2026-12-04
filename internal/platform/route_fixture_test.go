@@ -3,9 +3,12 @@ package platform_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
@@ -14,20 +17,57 @@ import (
 type fixtureRouteKey struct{}
 
 type fixtureRouteSpec struct {
-	Intent    routeproposal.Intent
-	Topic     routeproposal.TopicKind
-	Title     string
-	Goal      string
-	Need      routeproposal.WorkspaceNeed
-	Target    routeproposal.TargetKind
-	RootLabel string
-	Limit     routeproposal.DirectoryLimit
+	Intent       routeproposal.Intent
+	Topic        routeproposal.TopicKind
+	Title        string
+	Goal         string
+	Need         routeproposal.WorkspaceNeed
+	Target       routeproposal.TargetKind
+	RootLabel    string
+	SpeakerNames []string
+	Limit        routeproposal.DirectoryLimit
 }
 
 func (f fixture) routedMessage(t *testing.T, in domain.MessageInput, key domain.Mutation, spec fixtureRouteSpec) domain.MessageResult {
 	t.Helper()
 	f.ctx = context.WithValue(f.ctx, fixtureRouteKey{}, spec)
 	return f.message(t, in, key)
+}
+
+func routeFixtureHTTP(h http.Handler, spec fixtureRouteSpec) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), fixtureRouteKey{}, spec)))
+	})
+}
+
+func (f fixture) fixtureTopic(t *testing.T, title, key string) domain.Scope {
+	t.Helper()
+	scope := f.scope
+	id := sha256.Sum256([]byte(string(scope.ProjectID) + "/" + string(scope.ChannelID) + "/" + key))
+	scope.ThreadID = domain.ID(fmt.Sprintf("fixture-topic-%x", id[:12]))
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		return tx.SaveThread(domain.Thread{ID: scope.ThreadID, Scope: scope, TopicKey: string(scope.ThreadID), Title: title,
+			Status: domain.ThreadOpen, CreatedAt: time.Now().UTC()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return scope
+}
+
+func (f fixture) publicTopicMessage(t *testing.T, content, title, requestKey string) domain.MessageResult {
+	t.Helper()
+	scope := f.fixtureTopic(t, title, requestKey)
+	return f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: content, Routing: domain.RoutePublic}, key(requestKey))
+}
+
+func (f fixture) seedThreadFact(t *testing.T, source domain.Message, kind domain.ThreadFactKind, slot int) {
+	t.Helper()
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		return tx.InsertThreadFact(domain.ThreadFact{Scope: source.Scope, Revision: 1, Kind: kind, Content: source.Content, SourceMessageID: source.ID,
+			SourceSequence: source.Sequence, ConfirmedAt: source.CreatedAt, Slot: slot})
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
@@ -40,6 +80,10 @@ func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routepro
 			Ref   string
 			Title string
 		} `json:"visible_topics"`
+		Speakers []struct {
+			Ref  string
+			Name string
+		} `json:"visible_speakers"`
 		Roots []struct {
 			Ref   string
 			Label string
@@ -97,8 +141,22 @@ func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routepro
 	if spec.Intent == routeproposal.Clarify {
 		clarification = "请确认这条消息的目标"
 	}
+	speakers := []string{}
+	for _, name := range spec.SpeakerNames {
+		ref := ""
+		for _, speaker := range input.Speakers {
+			if speaker.Name == name {
+				ref = speaker.Ref
+				break
+			}
+		}
+		if ref == "" {
+			return routeproposal.Proposal{}, fmt.Errorf("test speaker %q missing from routing input", name)
+		}
+		speakers = append(speakers, ref)
+	}
 	raw, err := json.Marshal(map[string]any{
-		"intent": spec.Intent, "topic": topic, "goal_summary": spec.Goal, "speaker_refs": []string{},
+		"intent": spec.Intent, "topic": topic, "goal_summary": spec.Goal, "speaker_refs": speakers,
 		"workspace_need": spec.Need, "clarification": clarification, "workspace_target": target, "directory_limit": spec.Limit,
 	})
 	if err != nil {
