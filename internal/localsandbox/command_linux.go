@@ -35,6 +35,7 @@ type launchPlan struct {
 	Executable       bindRoot
 	WorkingDirectory bindRoot
 	Scratch          string
+	Terminal         *TerminalSize
 }
 
 var systemRoots = []string{"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/include", "/usr/share", "/usr/libexec", "/bin", "/sbin", "/lib", "/lib64"}
@@ -86,7 +87,7 @@ func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan := launchPlan{Executable: entry, WorkingDirectory: working, Scratch: tmpPath}
+	plan := launchPlan{Executable: entry, WorkingDirectory: working, Scratch: tmpPath, Terminal: spec.Terminal}
 	for system := range mounts {
 		if overlaps(system, private) {
 			return nil, fmt.Errorf("工作器私有目录与系统工具链重叠")

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { Scope } from "../../api/types";
 import { type PanelContext, useWrite } from "./shared";
 import { Grants, PolicySettings } from "./policy";
@@ -6,6 +6,8 @@ import { Tasks } from "./tasks";
 import { Artifacts, Experiences, Skills } from "./library";
 import { Providers, Reconcile, Runs, Sessions } from "./runtime";
 import "./operations.css";
+
+const TerminalRuns = lazy(() => import("./terminal").then(module => ({ default: module.TerminalRuns })));
 
 const sections = {
   policy: ["协作策略", PolicySettings, "channel"],
@@ -18,6 +20,7 @@ const sections = {
   providers: ["运行器状态", Providers, "global"],
   reconcile: ["执行对账", Reconcile, "global"],
   sessions: ["会话", Sessions, "channel"],
+  terminal: ["终端", TerminalRuns, "channel"],
 } as const;
 
 type Props = PanelContext & { section: keyof typeof sections; onClose?: () => void; closeLabel?: string };
@@ -33,12 +36,15 @@ function OperationsView({ section, onClose, closeLabel, ...context }: Props) {
   const [title, View, required] = sections[section];
   const missing = required !== "global" && !hasScope(context.scope, required);
   return <div className="ops">
-    <header className="ops-header"><h2>{title}</h2>
+    <header className="ops-header">
+      {context.terminalLocation ? <div><h2>{title}</h2><p className="muted">{context.terminalLocation}</p></div> : <h2>{title}</h2>}
       {onClose && <button type="button" onClick={onClose} aria-label={closeLabel ?? `关闭${title}`}>{closeLabel ?? "关闭"}</button>}
     </header>
     {section !== "artifacts" && write.feedback}
     {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :
-      <View context={{ ...context, revision: context.revision + localRevision }} write={write} />}
+      <Suspense fallback={<p role="status">正在载入…</p>}>
+        <View context={{ ...context, revision: context.revision + localRevision }} write={write} />
+      </Suspense>}
   </div>;
 }
 

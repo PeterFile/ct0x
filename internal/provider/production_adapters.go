@@ -81,7 +81,7 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 		policies[descriptor.ID] = policy
 		descriptors = append(descriptors, descriptor)
 	}
-	r, err := NewRegistry(base, descriptors...)
+	r, err := newRegistry(base, true, descriptors...)
 	if err != nil {
 		return nil, err
 	}
@@ -110,43 +110,57 @@ func (d registeredAdapter) command(ctx context.Context, req domain.RunRequest) (
 	if !offlineSandboxAvailable() {
 		return nil, "", nil, domain.Problem{Code: domain.Unavailable, Message: "此系统不支持已配置的离线适配器隔离"}
 	}
-	if err := os.MkdirAll(d.production.root, 0700); err != nil {
+	capsule, err := d.stage(ctx)
+	if err != nil {
 		return nil, "", nil, err
+	}
+	cmd, err := offlineSandboxCommand(capsule.root, capsule.work, capsule.executable)
+	if err != nil {
+		capsule.cleanup()
+		return nil, "", nil, err
+	}
+	cmd.Dir, cmd.Env = capsule.work, capsule.env(false)
+	return cmd, capsule.work, capsule.cleanup, nil
+}
+
+type offlineCapsule struct {
+	root, work, executable string
+}
+
+func (c offlineCapsule) cleanup() { _ = os.RemoveAll(c.root) }
+
+func (c offlineCapsule) env(terminal bool) []string {
+	values := []string{"HOME=" + c.work, "TMPDIR=" + c.work, "XDG_CONFIG_HOME=" + c.work, "XDG_DATA_HOME=" + c.work,
+		"XDG_CACHE_HOME=" + c.work, "LANG=C", "LC_ALL=C", "TZ=UTC"}
+	if terminal {
+		values = append(values, "TERM=xterm-256color")
+	}
+	return values
+}
+
+func (d registeredAdapter) stage(ctx context.Context) (offlineCapsule, error) {
+	if err := os.MkdirAll(d.production.root, 0700); err != nil {
+		return offlineCapsule{}, err
 	}
 	dir, err := os.MkdirTemp(d.production.root, "offline-")
 	if err != nil {
-		return nil, "", nil, err
+		return offlineCapsule{}, err
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
 	canonical, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		cleanup()
-		return nil, "", nil, err
+		_ = os.RemoveAll(dir)
+		return offlineCapsule{}, err
 	}
-	dir = canonical
-	prepared := false
-	defer func() {
-		if !prepared {
-			cleanup()
-		}
-	}()
-	work := filepath.Join(dir, "work")
-	if err := os.Mkdir(work, 0700); err != nil {
-		return nil, "", nil, err
+	capsule := offlineCapsule{root: canonical, work: filepath.Join(canonical, "work"), executable: filepath.Join(canonical, "adapter")}
+	if err := os.Mkdir(capsule.work, 0700); err != nil {
+		capsule.cleanup()
+		return offlineCapsule{}, err
 	}
-	binary := filepath.Join(dir, "adapter")
-	if err := stageOfflineExecutable(ctx, d.Path, binary, d.production.hash); err != nil {
-		return nil, "", nil, err
+	if err := stageOfflineExecutable(ctx, d.Path, capsule.executable, d.production.hash); err != nil {
+		capsule.cleanup()
+		return offlineCapsule{}, err
 	}
-	cmd, err := offlineSandboxCommand(dir, work, binary)
-	if err != nil {
-		return nil, "", nil, err
-	}
-	cmd.Dir = work
-	cmd.Env = []string{"HOME=" + work, "TMPDIR=" + work, "XDG_CONFIG_HOME=" + work, "XDG_DATA_HOME=" + work,
-		"XDG_CACHE_HOME=" + work, "LANG=C", "LC_ALL=C", "TZ=UTC"}
-	prepared = true
-	return cmd, work, cleanup, nil
+	return capsule, nil
 }
 
 func openOfflineExecutable(path string) (*os.File, error) {

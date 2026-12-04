@@ -1,0 +1,26 @@
+.terminal-layout {
+  display: grid;
+  grid-template-columns: minmax(11rem, 1fr) minmax(0, 4fr);
+  gap: var(--space-4);
+}
+.terminal-sidebar, .terminal-surface { display: grid; align-content: start; gap: var(--space-3); min-width: 0; }
+.terminal-list button { display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-2); }
+.terminal-list time { grid-column: 1 / -1; color: var(--color-muted); font-size: .85em; }
+.terminal-run-label { color: var(--color-muted); }
+.terminal-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.terminal-toolbar [role=status] { color: var(--color-muted); }
+.terminal-screen {
+  background: #171c23;
+  border: var(--border-rule);
+  border-radius: .5rem;
+  box-sizing: border-box;
+  height: clamp(18rem, 65dvh, 55rem);
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: normal;
+  padding: var(--space-2);
+}
+.terminal-screen .xterm { height: 100%; }
+.terminal-screen .xterm .xterm-viewport { background: transparent; }
+.terminal-screen .xterm-helper-textarea { min-height: 0; resize: none; }
+@container (max-width: 42rem) { .terminal-layout { grid-template-columns: minmax(0, 1fr); } }

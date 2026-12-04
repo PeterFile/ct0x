@@ -709,6 +709,27 @@ export interface ProviderStatus {
   trust_observed_at?: Timestamp;
 }
 
+export type TerminalState = "starting" | "running" | "cancel_requested" | "unknown" | "exited" | "failed" | "cancelled";
+
+export interface TerminalRun extends Scope {
+  id: ID;
+  provider_id: string;
+  state: TerminalState;
+  exit_code?: number;
+  reason?: string;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface TerminalFrame {
+  run: TerminalRun;
+  offset: number;
+  next: number;
+  gap?: boolean;
+  data?: string;
+  input_sequence: number;
+}
+
 export interface ProviderBinary {
   path: string;
   version?: string;
@@ -905,7 +926,7 @@ export interface ProjectExperience extends ExperienceInput {
 export type EventType =
   | "project" | "channel" | "message" | "delivery" | "member" | "policy" | "grant"
   | "thread" | "session" | "turn" | "task" | "decision" | "artifact" | "workspace_operation"
-  | "skill" | "experience" | "agent_profile" | "provider" | "reset";
+  | "skill" | "experience" | "agent_profile" | "provider" | "terminal" | "reset";
 
 export interface WorkspaceEvent extends Partial<Scope> {
   id: string;

@@ -45,6 +45,9 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 	}
 
 	routes := restRoutes(service)
+	if terminals, ok := service.(domain.TerminalService); ok {
+		routes = append(routes, terminalRoutes(terminals)...)
+	}
 	routes = append(routes,
 		directoryRoute(config.DataDir),
 		Route{http.MethodGet, "/healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -122,9 +125,11 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 			WriteError(w, http.StatusNotFound, "not_found", "接口不存在")
 			return
 		}
-		if r.URL.Path == eventsPath && r.Method == http.MethodGet {
-			mux.ServeHTTP(w, r)
-			return
+		if r.Method == http.MethodGet {
+			if _, pattern := mux.Handler(r); r.URL.Path == eventsPath || pattern == terminalEventsPath {
+				mux.ServeHTTP(w, r)
+				return
+			}
 		}
 		timeout := restRequestTimeout
 		if r.Method == http.MethodPost {

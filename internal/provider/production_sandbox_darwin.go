@@ -27,7 +27,11 @@ func offlineExecutableFormat(file *os.File) bool {
 }
 
 func offlineSandboxCommand(dir, work, binary string) (*exec.Cmd, error) {
-	profile := strings.Join([]string{
+	return offlineSeatbeltCommand(dir, work, binary, "")
+}
+
+func offlineSeatbeltCommand(dir, work, binary, terminal string) (*exec.Cmd, error) {
+	rules := []string{
 		"(version 1)",
 		"(deny default)",
 		"(allow process-exec (literal " + strconv.Quote(binary) + "))",
@@ -38,7 +42,11 @@ func offlineSandboxCommand(dir, work, binary string) (*exec.Cmd, error) {
 		`(allow file-read* (subpath "/System/Library") (subpath "/Library/Apple/System/Library") (subpath "/usr/lib")` +
 			` (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (subpath ` + strconv.Quote(dir) + "))",
 		`(allow file-write* (literal "/dev/null") (subpath ` + strconv.Quote(work) + "))",
-	}, "\n")
+	}
+	if terminal != "" {
+		rules = append(rules, "(allow file-ioctl (literal "+strconv.Quote(terminal)+"))")
+	}
+	profile := strings.Join(rules, "\n")
 	path := filepath.Join(dir, "policy.sb")
 	if err := os.WriteFile(path, []byte(profile), 0400); err != nil {
 		return nil, err
