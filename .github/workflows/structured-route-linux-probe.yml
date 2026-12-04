@@ -1,0 +1,56 @@
+name: Structured message route prototype gate
+
+on:
+  push:
+    branches: [codex/probe-structured-route-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Route probe (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: platform
+            packages: ./internal/platform
+          - name: http
+            packages: ./internal/httpapi
+          - name: persistence
+            packages: ./internal/store ./internal/coordination/...
+          - name: provider
+            packages: ./internal/provider ./cmd/workspace
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Linux sandbox if absent
+        if: matrix.name == 'provider'
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Reproduce fixtures on the integrated candidate
+        shell: bash
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 1721d313df1803ac86a09b7cbe520c85f5a5981c067f3b2228fa870484a71c3f internal/store/target_v1.sql | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/route-probe"
+          go test -json -count=1 -timeout 8m $PACKAGES | tee "$RUNNER_TEMP/route-probe/test.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: route-probe-${{ matrix.name }}
+          path: ${{ runner.temp }}/route-probe
+          retention-days: 2

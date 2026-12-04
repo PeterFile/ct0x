@@ -1,41 +1,18 @@
 package provider
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"golang.org/x/sys/unix"
-
 	"agentworkspace/internal/domain"
 )
 
 const routeSandbox = "/usr/bin/sandbox-exec"
-
-const routeControlConfig = `cli_auth_credentials_store = "file"
-web_search = "disabled"
-model_reasoning_effort = "low"
-analytics.enabled = false
-notify = []
-project_doc_max_bytes = 0
-
-[features]
-respect_system_proxy = false
-system_proxy_fallback = false
-shell_tool = false
-browser_use = false
-browser_use_external = false
-in_app_browser = false
-plugins = false
-hooks = false
-skill_search = false
-`
 
 type routeControl struct {
 	dir, home, cwd, tmp, profile, auth, alias string
@@ -43,39 +20,9 @@ type routeControl struct {
 }
 
 func (p *Provider) prepareMessageRoute(ctx context.Context) (routeLaunch, error) {
-	choice := p.choice("codex")
-	path, _, err := p.installation("codex", choice)
-	if err != nil || ctx.Err() != nil {
-		return routeLaunch{}, domain.Unavailable
-	}
-	binding := inspectExecutable("codex", path)
-	if choice.Path != "" {
-		binding, _ = p.observedExecutable("codex")
-		if binding == nil || binding.selection.Path != path || binding.contentSHA256 != choice.ContentSHA256 ||
-			binding.version() != choice.Version {
-			return routeLaunch{}, domain.Unavailable
-		}
-	}
-	if binding == nil || binding.version() != messageRouteVersion || !binding.current() {
-		return routeLaunch{}, domain.Unavailable
-	}
-
-	source := filepath.Join(hostDir("CODEX_HOME", ".codex"), "auth.json")
-	auth, err := filepath.EvalSymlinks(source)
-	if err != nil {
-		return routeLaunch{}, domain.Unavailable
-	}
-	identity, err := routeAuthIdentity(auth)
+	host, err := p.messageRouteHost(ctx)
 	if err != nil {
 		return routeLaunch{}, err
-	}
-	current := func() bool {
-		pinned, err := filepath.EvalSymlinks(source)
-		if err != nil || pinned != auth || p.choice("codex") != choice || !binding.current() {
-			return false
-		}
-		state, err := routeAuthIdentity(auth)
-		return err == nil && state == identity
 	}
 	dir, err := os.MkdirTemp("/private/tmp", "agent-workspace-route-")
 	if err != nil {
@@ -84,14 +31,14 @@ func (p *Provider) prepareMessageRoute(ctx context.Context) (routeLaunch, error)
 	remove := func() { _ = os.RemoveAll(dir) }
 	control := routeControl{
 		dir: dir, home: filepath.Join(dir, "home"), cwd: filepath.Join(dir, "cwd"), tmp: filepath.Join(dir, "tmp"),
-		profile: filepath.Join(dir, "codex"), auth: auth, alias: filepath.Join(dir, "codex", "auth.json"),
-		executable: binding,
+		profile: filepath.Join(dir, "codex"), auth: host.auth, alias: filepath.Join(dir, "codex", "auth.json"),
+		executable: host.executable,
 	}
 	if err := control.prepare(); err != nil {
 		remove()
 		return routeLaunch{}, err
 	}
-	if err := control.checkLogin(ctx); err != nil || !current() {
+	if err := control.checkLogin(ctx); err != nil || !host.current() {
 		remove()
 		return routeLaunch{}, domain.Unavailable
 	}
@@ -109,18 +56,7 @@ func (p *Provider) prepareMessageRoute(ctx context.Context) (routeLaunch, error)
 		clean()
 		return routeLaunch{}, err
 	}
-	return routeLaunch{command: cmd, dir: control.cwd, current: current, cleanup: clean}, nil
-}
-
-func routeAuthIdentity(path string) (executableFile, error) {
-	var stat unix.Stat_t
-	if err := unix.Stat(path, &stat); err != nil {
-		return executableFile{}, err
-	}
-	if stat.Mode&unix.S_IFMT != unix.S_IFREG || int(stat.Uid) != os.Getuid() {
-		return executableFile{}, domain.Unavailable
-	}
-	return executableFileFromStat(path, stat), nil
+	return routeLaunch{command: cmd, dir: control.cwd, current: host.current, cleanup: clean}, nil
 }
 
 func (c routeControl) prepare() error {
@@ -133,7 +69,7 @@ func (c routeControl) prepare() error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(c.profile, "environments.toml"),
-		[]byte("default = \"none\"\ninclude_local = false\n"), 0600); err != nil {
+		[]byte(routeControlEnvironments), 0600); err != nil {
 		return err
 	}
 	return os.Symlink(c.auth, c.alias)
@@ -207,19 +143,5 @@ func (c routeControl) checkLogin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var status boundedLoginResult
-	cmd.Stdout, cmd.Stderr = io.Discard, &status
-	if err := cmd.Run(); err != nil || !bytes.Contains(status.text.Bytes(), []byte("Logged in using ChatGPT")) {
-		return domain.Unavailable
-	}
-	return nil
-}
-
-type boundedLoginResult struct{ text bytes.Buffer }
-
-func (r *boundedLoginResult) Write(data []byte) (int, error) {
-	if left := 1024 - r.text.Len(); left > 0 {
-		_, _ = r.text.Write(data[:min(left, len(data))])
-	}
-	return len(data), nil
+	return checkRouteLogin(ctx, cmd)
 }

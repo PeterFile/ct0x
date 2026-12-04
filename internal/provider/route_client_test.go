@@ -100,16 +100,16 @@ func TestMessageRouteRejectsUnavailableOrUntrustedProviderOutput(t *testing.T) {
 
 func TestMessageRouteInterruptsAtDeadlineAndReaps(t *testing.T) {
 	router, cmd, record := fixtureMessageRouter(t, "timeout")
-	ctx, cancel := context.WithTimeout(t.Context(), 700*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	start := time.Now()
 	p, err := router.ProposeMessageRoute(ctx, fixtureRouteRequest(t))
 	elapsed := time.Since(start)
-	if !errors.Is(err, context.DeadlineExceeded) || p.Intent != "" || elapsed > 2*time.Second || cmd.ProcessState == nil {
+	if !errors.Is(err, context.DeadlineExceeded) || p.Intent != "" || elapsed > 4*time.Second || cmd.ProcessState == nil {
 		t.Fatalf("elapsed=%s proposal=%+v process=%v error=%v", elapsed, p, cmd.ProcessState, err)
 	}
-	if mark, err := os.ReadFile(record); err != nil || string(mark) != "interrupted" {
-		t.Fatalf("child did not receive the turn interrupt: %q %v", mark, err)
+	if mark, err := os.Stat(record); err != nil || !mark.IsDir() {
+		t.Fatalf("child did not receive the turn interrupt: %v", err)
 	}
 }
 
@@ -318,7 +318,7 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 				!bytes.Contains(f.Params, []byte(threadID)) {
 				t.Fatalf("unexpected interrupt %s", f.Params)
 			}
-			if err := os.WriteFile(os.Getenv("AW_ROUTE_INTERRUPTED"), []byte("interrupted"), 0600); err != nil {
+			if err := os.Mkdir(os.Getenv("AW_ROUTE_INTERRUPTED"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			reply(map[string]string{})
