@@ -1,0 +1,89 @@
+name: Linux pinned verifier probe
+
+on:
+  push:
+    branches: [codex/probe-pinned-verifier-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  kernel-read-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Prepare the real Linux sandbox
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          uname -sr
+          bwrap --version
+          go version
+      - name: Execute tests against a kernel read-only snapshot
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+        run: |
+          set -o pipefail
+          mkdir -p "${RUNNER_TEMP}/pinned-verifier-kernel"
+          go test -race -count=1 -v -timeout 5m -run '^TestPinnedVerifierKernelReadOnly$' ./internal/localsandbox | tee "${RUNNER_TEMP}/pinned-verifier-kernel/race.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinned-verifier-kernel
+          path: ${{ runner.temp }}/pinned-verifier-kernel
+          retention-days: 2
+
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify early and late submission paths
+        run: |
+          set -o pipefail
+          mkdir -p "${RUNNER_TEMP}/pinned-verifier-engine"
+          go test -race -count=1 -v -timeout 5m -run '^Test(NativeVerifierUsesOnlyMatchingTerminalTree|PinnedVerification|NativeVerificationAudit|CodexPinnedVerificationCommand)' ./internal/platform ./internal/provider ./internal/store ./internal/workspacefs | tee "${RUNNER_TEMP}/pinned-verifier-engine/race.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinned-verifier-engine
+          path: ${{ runner.temp }}/pinned-verifier-engine
+          retention-days: 2
+
+  installed-codex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Prepare the real Linux sandbox
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Run the installed Codex verifier with a loopback-only synthetic model
+        run: bash .github/pinned-verifier-linux/run.sh "${RUNNER_TEMP}/pinned-verifier-codex"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinned-verifier-codex
+          path: ${{ runner.temp }}/pinned-verifier-codex
+          retention-days: 2
