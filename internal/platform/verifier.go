@@ -650,8 +650,18 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 			if err != nil {
 				return domain.Verification{}, err
 			}
+			at := now()
+			if in.Outcome == domain.VerificationPassed && len(work.submission.Artifacts) != 0 {
+				read, err := tx.SubmissionArtifactsReadBefore(a.turn, work.submission.ID, at)
+				if err != nil {
+					return domain.Verification{}, err
+				}
+				if !read {
+					return domain.Verification{}, domain.PreconditionFailed
+				}
+			}
 			out := domain.Verification{ID: newID(), TaskID: work.submission.TaskID, TaskRevision: work.submission.TaskRevision, Artifacts: work.submission.Artifacts,
-				VerifierID: a.turn.MemberID, TurnID: a.turn.ID, AttemptID: a.wakeup.AttemptID, RequestID: work.request.ID, PolicyID: work.request.PolicyID, CreatedAt: now(),
+				VerifierID: a.turn.MemberID, TurnID: a.turn.ID, AttemptID: a.wakeup.AttemptID, RequestID: work.request.ID, PolicyID: work.request.PolicyID, CreatedAt: at,
 				VerificationInput: domain.VerificationInput{SubmissionID: work.submission.ID, Kind: verifierKind, Outcome: in.Outcome, Evidence: in.Evidence}}
 			emit(events, domain.EventTask, a.turn.Scope, out.TaskID)
 			return out, tx.InsertVerification(a.turn.Scope, out)

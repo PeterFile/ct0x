@@ -202,6 +202,7 @@ type Reader interface {
 	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
+	SubmissionArtifactsReadBefore(Turn, ID, time.Time) (bool, error)
 	UnknownAttempts(Scope, PageQuery) (Page[UnknownAttempt], error)
 	Claims(ID) ([]ResourceClaim, error)
 	Operations(ID) ([]WorkspaceOperation, error)

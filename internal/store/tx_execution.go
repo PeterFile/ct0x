@@ -153,6 +153,19 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`
 
+func (r repository) SubmissionArtifactsReadBefore(t domain.Turn, submission domain.ID, before time.Time) (bool, error) {
+	return readOne(r, func(row scanner) (read bool, err error) {
+		err = row.Scan(&read)
+		return
+	}, `SELECT NOT EXISTS(
+		SELECT artifact_id,version_id FROM submission_artifacts WHERE submission_id=?
+		EXCEPT
+		SELECT a.payload_json->>'artifact_id',a.payload_json->>'version_id'
+		FROM audit_events a INDEXED BY idx_audit_events_entity
+		WHERE `+runAuditScope+` AND a.event_type='artifact_read' AND a.created_at<?
+	)`, submission, t.ID, t.ProjectID, t.ChannelID, t.MemberID, stamp(before))
+}
+
 func (r repository) AgentRunActivity(id domain.ID, q domain.PageQuery) (domain.RunActivity, error) {
 	t, err := r.Turn(id)
 	if err != nil {

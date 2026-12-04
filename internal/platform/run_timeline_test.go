@@ -2,8 +2,10 @@ package platform_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -55,7 +57,7 @@ func TestVerifierTimelineRecordsOnlyOpenedArtifactVersion(t *testing.T) {
 		view := response[struct {
 			Reads []receipt `json:"artifact_reads"`
 		}](t, w, http.StatusOK)
-		for _, unwanted := range []string{openedBody, unopenedBody, newerBody, string(unopened.ID), string(newer.ID)} {
+		for _, unwanted := range []string{openedBody, unopenedBody, newerBody, string(newer.ID)} {
 			if strings.Contains(w.Body.String(), unwanted) {
 				t.Fatalf("run detail exposes data outside the opened reference: %q", unwanted)
 			}
@@ -65,6 +67,18 @@ func TestVerifierTimelineRecordsOnlyOpenedArtifactVersion(t *testing.T) {
 	read := func(v domain.ArtifactVersion) string {
 		return fmt.Sprintf(`{"artifact_id":%q,"version_id":%q}`, v.ArtifactID, v.ID)
 	}
+	pass := func() *httptest.ResponseRecorder {
+		return f.tool(verifier, verifierMCP, "record_verification",
+			`{"idempotency_key":"record","outcome":"passed","evidence":"已核对样本"}`)
+	}
+	requireRead := func() {
+		t.Helper()
+		problem := libraryToolPayload[domain.Problem](t, response[libraryRPCResult](t, pass(), http.StatusOK), true)
+		if problem.Code != domain.PreconditionFailed {
+			t.Fatalf("unread submitted versions returned %+v, want precondition_failed", problem)
+		}
+	}
+	requireRead()
 	denied := f.tool(verifier, verifierMCP, "read_artifact", read(newer))
 	if denied.Code != http.StatusOK || !strings.Contains(denied.Body.String(), "forbidden") || strings.Contains(denied.Body.String(), newerBody) {
 		t.Fatalf("unpinned version = %d %s", denied.Code, denied.Body.String())
@@ -83,10 +97,36 @@ func TestVerifierTimelineRecordsOnlyOpenedArtifactVersion(t *testing.T) {
 	if ownerReads := readRun("/api/v1/me/agent-runs/" + string(owner.identity.TurnID)); len(ownerReads) != 0 {
 		t.Fatalf("verifier reads attributed to owner = %+v", ownerReads)
 	}
-	toolResponse[domain.Verification](t, f.tool(verifier, verifierMCP, "record_verification",
-		`{"idempotency_key":"record","outcome":"passed","evidence":"已核对样本"}`))
-	response[domain.Review](t, f.request("POST", f.path()+"/reviews",
-		fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID), "accept", ""), http.StatusCreated)
+	requireRead()
+	failed := failingMCPResponseWriter{flushErr: errors.New("connection reset")}
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_artifact","arguments":%s}}`, read(unopened))
+	request := httptest.NewRequest(http.MethodPost, "http://"+f.server.Addr+verifierMCP, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Authorization", "Bearer "+verifier.request.MCPToken)
+	f.server.Handler.ServeHTTP(&failed, request)
+	if failed.status != http.StatusOK || !reflect.DeepEqual(readRun(runPath), reads) {
+		t.Fatalf("failed response changed the read receipts for %s", unopened.ID)
+	}
+	requireRead()
+	review := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
+	response[any](t, f.request("POST", f.path()+"/reviews", review, "accept", ""), http.StatusConflict)
+	content = toolResponse[domain.ToolReadArtifactResult](t, f.tool(verifier, verifierMCP, "read_artifact", read(unopened)))
+	if content.ArtifactContent == nil || content.Content != unopenedBody || content.Version.ID != unopened.ID {
+		t.Fatalf("second opened version = %+v", content)
+	}
+	reads = readRun(runPath)
+	if len(reads) != 2 || reads[0].ArtifactRef != ref(unopened) || reads[1].ArtifactRef != ref(opened) {
+		t.Fatalf("run detail after both verifier reads = %+v", reads)
+	}
+	recorded := toolResponse[domain.Verification](t, pass())
+	if !reflect.DeepEqual(recorded.Artifacts, sub.Artifacts) {
+		t.Fatalf("passing verification has unexpected artifact versions: %+v", recorded.Artifacts)
+	}
+	if replay := toolResponse[domain.Verification](t, pass()); replay.ID != recorded.ID {
+		t.Fatalf("passing verification replay = %+v, want %s", replay, recorded.ID)
+	}
+	response[domain.Review](t, f.request("POST", f.path()+"/reviews", review, "accept", ""), http.StatusCreated)
 	stale := f.tool(verifier, verifierMCP, "read_artifact", read(opened))
 	if stale.Code != http.StatusOK || !strings.Contains(stale.Body.String(), "precondition_failed") || strings.Contains(stale.Body.String(), openedBody) {
 		t.Fatalf("stale version = %d %s", stale.Code, stale.Body.String())
@@ -97,6 +137,85 @@ func TestVerifierTimelineRecordsOnlyOpenedArtifactVersion(t *testing.T) {
 	if refreshed := readRun(runPath); !reflect.DeepEqual(refreshed, reads) {
 		t.Fatalf("refreshed detail receipts = %+v, want %+v", refreshed, reads)
 	}
+}
+
+func TestLegacyVerifierVerdictNeedsReadsBeforePassing(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	defer close(owner.release)
+	version := slicePublish(t, f.server.Handler, f.fixture, f.task, "可复核的固定内容", domain.ArtifactVersion{})
+	ref := domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
+	sub := f.submitForVerification(t, owner, []domain.ArtifactRef{ref})
+	pending := response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
+	legacy := f.next(t)
+	legacyRelease := legacy.release
+	defer func() {
+		if legacyRelease != nil {
+			close(legacyRelease)
+		}
+	}()
+	identity, err := f.s.AuthenticateVerifier(f.ctx, legacy.request.MCPToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := pending
+	old.ID, old.Outcome, old.Evidence = "legacy-verdict", domain.VerificationPassed, "旧通过说明"
+	old.TurnID, old.AttemptID, old.CreatedAt = identity.TurnID, identity.AttemptID, time.Now().UTC()
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		request, err := tx.Verification(identity.Scope, pending.ID)
+		if err != nil {
+			return err
+		}
+		old.PolicyID = request.PolicyID
+		return tx.InsertVerification(identity.Scope, old)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	review := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
+	accept := func(status int) {
+		t.Helper()
+		response[any](t, f.request("POST", f.path()+"/reviews", review, "accept", ""), status)
+	}
+	read := func(run taskRun) {
+		t.Helper()
+		result := toolResponse[domain.ToolReadArtifactResult](t, f.tool(run, verifierMCP, "read_artifact",
+			fmt.Sprintf(`{"artifact_id":%q,"version_id":%q}`, ref.ArtifactID, ref.VersionID)))
+		if result.ArtifactContent == nil || result.Version.ID != ref.VersionID {
+			t.Fatalf("verifier did not read the pinned version: %+v", result)
+		}
+	}
+	accept(http.StatusConflict)
+	read(legacy)
+	accept(http.StatusConflict)
+	close(legacyRelease)
+	legacyRelease = nil
+	f.waitForSettled(t, identity.TurnID)
+
+	redo := response[domain.Verification](t, f.request("POST", f.path()+"/verification-requests",
+		fmt.Sprintf(`{"submission_id":%q,"verifier_member_id":%q}`, sub.ID, f.child.ID), "new-verification", ""), http.StatusCreated)
+	current := f.next(t)
+	defer close(current.release)
+	pass := func() *httptest.ResponseRecorder {
+		return f.tool(current, verifierMCP, "record_verification",
+			`{"idempotency_key":"new-verdict","outcome":"passed","evidence":"已核对本轮固定版本"}`)
+	}
+	problem := libraryToolPayload[domain.Problem](t, response[libraryRPCResult](t, pass(), http.StatusOK), true)
+	if problem.Code != domain.PreconditionFailed {
+		t.Fatalf("prior-turn read counted as current evidence: %+v", problem)
+	}
+	read(current)
+	verified := toolResponse[domain.Verification](t, pass())
+	if verified.RequestID != redo.ID || verified.TurnID == old.TurnID {
+		t.Fatalf("new verdict was not bound to a new verification turn: %+v", verified)
+	}
+	accept(http.StatusCreated)
+	history := response[domain.Page[domain.Verification]](t, f.request("GET", f.path()+"/verifications", "", "", ""), http.StatusOK)
+	for _, record := range history.Items {
+		if record.ID == old.ID && record.Outcome == old.Outcome && record.Evidence == old.Evidence {
+			return
+		}
+	}
+	t.Fatal("legacy verdict was changed or removed from history")
 }
 
 func TestRunTimelinePagesMemberSpeechAfterTwoHundred(t *testing.T) {

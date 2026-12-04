@@ -168,8 +168,17 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 			if err != nil {
 				return false, err
 			}
-			if turn.Scope != submittedScope {
+			if turn.Scope != submittedScope || turn.MemberID != check.VerifierID {
 				continue
+			}
+			if len(sub.Artifacts) != 0 {
+				read, err := tx.SubmissionArtifactsReadBefore(turn, sub.ID, check.CreatedAt)
+				if err != nil {
+					return false, err
+				}
+				if !read {
+					continue
+				}
 			}
 			if err := checkVerifierArtifactAuthors(tx, submittedScope, sub.Artifacts, check.VerifierID); err != nil {
 				if errors.Is(err, domain.Forbidden) {
