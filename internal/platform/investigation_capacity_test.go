@@ -586,13 +586,16 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 				if tc.paused {
 					spec.Intent = routeproposal.HoldWork
 					if tc.discussion {
+						if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+							t.Fatal(err)
+						}
 						spec.SpeakerNames = []string{discussant.Name}
 					}
 				}
 				sent := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: tc.content}, key("later user message"), spec)
 				if sent.Task != nil || sent.Decision != nil || sent.Message.Route == nil ||
 					sent.Message.Route.Status != domain.MessageRouteResolved || sent.Message.WorkHold != tc.paused {
-					t.Fatalf("message did not preserve the proposed discussion or pause without authorizing work: %+v", sent)
+					t.Fatalf("message did not preserve the proposed discussion or pause without authorizing work: route=%+v, result=%+v", sent.Message.Route, sent)
 				}
 				if len(spec.SpeakerNames) != len(sent.Deliveries) || (len(sent.Deliveries) == 1 && sent.Deliveries[0].RecipientMemberID != discussant.ID) {
 					t.Fatalf("unexpected delivery of the later discussion or pause: %+v", sent.Deliveries)

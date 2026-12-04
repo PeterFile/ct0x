@@ -141,12 +141,15 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 			in := domain.MessageInput{ThreadID: topic.ThreadID, Content: hold, Routing: domain.RouteDefault, RecipientMemberIDs: []domain.ID{reporter.ID}}
 			spec := fixtureRouteSpec{Intent: tc.intent}
 			if tc.modelSpeaker {
+				if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+					t.Fatal(err)
+				}
 				in.RecipientMemberIDs = nil
 				spec.SpeakerNames = []string{reporter.Name}
 			}
 			held := f.routedMessage(t, in, key("hold with discussion"), spec)
 			if held.Task != nil || held.Decision != nil || len(held.Deliveries) != 1 || held.Deliveries[0].RecipientMemberID != reporter.ID {
-				t.Fatalf("hold did not deliver a discussion to the selected member: %+v", held)
+				t.Fatalf("hold did not deliver a discussion to the selected member: route=%+v, result=%+v", held.Message.Route, held)
 			}
 			if tc.modelSpeaker {
 				reopenFixture(t, &f)
