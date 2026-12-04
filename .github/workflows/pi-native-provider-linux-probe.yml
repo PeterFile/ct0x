@@ -20,9 +20,9 @@ jobs:
           go-version-file: go.mod
       - name: Install bubblewrap if absent
         run: |
-          if ! command -v bwrap; then
+          if ! command -v bwrap || [[ ! -x /usr/bin/zstd ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends bubblewrap
+            sudo apt-get install -y --no-install-recommends bubblewrap zstd
           fi
       - name: Download and verify the exact Pi release
         shell: bash
