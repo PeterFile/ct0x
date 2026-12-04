@@ -7,9 +7,10 @@ import (
 )
 
 type NativeExecutionScope struct {
-	NodeID     string
-	WorkingDir string
-	Roots      []NativeExecutionRoot
+	NodeID         string
+	WorkingDir     string
+	Roots          []NativeExecutionRoot
+	GitControlFile string `json:"GitControlFile,omitempty"`
 }
 
 func (scope NativeExecutionScope) Fingerprint() string {
