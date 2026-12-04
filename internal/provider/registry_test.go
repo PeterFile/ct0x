@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -73,5 +74,21 @@ func TestRegistryGatesLaunchForSelectedRoute(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRegistryForwardsWorktreeVolumeExecution(t *testing.T) {
+	root := t.TempDir()
+	native := New("", "", root)
+	adapter := AdapterDescriptor{ID: "offline-acp", Path: filepath.Join(root, "acp"), Transport: TransportACP, Timeout: time.Second}
+	registry, err := NewRegistry(native, adapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"codex", "pi", "offline-acp", "unregistered"} {
+		want := runtime.GOOS == "darwin" && id == "codex"
+		if got := registry.SupportsWorktreeVolumeExecution(id); got != want {
+			t.Errorf("SupportsWorktreeVolumeExecution(%q) = %t, want %t", id, got, want)
+		}
 	}
 }
