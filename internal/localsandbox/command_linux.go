@@ -31,6 +31,7 @@ type bindRoot struct {
 type launchPlan struct {
 	Roots            []bindRoot
 	ReadFiles        []string
+	ReadOnlyFiles    []bindRoot
 	Executable       bindRoot
 	WorkingDirectory bindRoot
 	Scratch          string
@@ -144,6 +145,10 @@ func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
 		plan.Roots = append(plan.Roots, root)
 	}
 	slices.SortFunc(plan.Roots, func(a, b bindRoot) int { return strings.Compare(a.Path, b.Path) })
+	plan.ReadOnlyFiles, err = kernelReadOnlyFiles(spec, protected)
+	if err != nil {
+		return nil, err
+	}
 
 	if _, err := os.Stat(bwrapPath); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
@@ -168,6 +173,9 @@ func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
 			option = "--bind"
 		}
 		argv = append(argv, option, root.Path, root.Path)
+	}
+	for _, marker := range plan.ReadOnlyFiles {
+		argv = append(argv, "--ro-bind", marker.Path, marker.Path)
 	}
 	for _, pair := range aliases {
 		argv = append(argv, "--symlink", pair.target, pair.path)
@@ -198,6 +206,33 @@ func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
 	cmd := exec.Command(bwrapPath, argv...)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
 	return cmd, nil
+}
+
+func kernelReadOnlyFiles(spec Spec, protected []string) ([]bindRoot, error) {
+	files := slices.Clone(spec.ReadOnlyFiles)
+	slices.Sort(files)
+	mounts := make([]bindRoot, 0, len(files))
+	for _, path := range slices.Compact(files) {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return nil, fmt.Errorf("只读文件必须是规范绝对路径")
+		}
+		if err := exclude(path, protected); err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(spec.WritableRoots, func(root string) bool { return root != path && within(root, path) }) {
+			return nil, fmt.Errorf("只读文件必须属于已授权写入目录")
+		}
+		physical, err := filepath.EvalSymlinks(path)
+		if err != nil || physical != path {
+			return nil, fmt.Errorf("只读文件须使用实际绝对路径")
+		}
+		mount, err := identify(path, false)
+		if err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, mount)
+	}
+	return mounts, nil
 }
 
 type alias struct{ path, target string }

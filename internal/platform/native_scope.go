@@ -3,6 +3,7 @@ package platform
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"slices"
 
 	"agentworkspace/internal/domain"
@@ -131,6 +132,7 @@ func nativeExecutionRoots(project domain.Project, worktree *domain.Worktree, gra
 			root.Path, root.ResourceKey = path, key
 			if root.Writable {
 				preferred = path
+				scope.GitControlFile = filepath.Join(path, ".git")
 			}
 		} else if worktree != nil && root.Writable &&
 			(containsPath(root.Path, project.RootPath) || containsPath(project.RootPath, root.Path)) {

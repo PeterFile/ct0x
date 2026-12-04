@@ -143,6 +143,18 @@ func installLandlock(plan launchPlan) (int, error) {
 	if err := landlockRule(ruleset, plan.Scratch, directoryRead|directoryWrite); err != nil {
 		return 0, err
 	}
+	for _, marker := range plan.ReadOnlyFiles {
+		if err := marker.check(false); err != nil {
+			return 0, err
+		}
+		var mount unix.Statfs_t
+		if err := unix.Statfs(marker.Path, &mount); err != nil {
+			return 0, err
+		}
+		if mount.Flags&unix.ST_RDONLY == 0 {
+			return 0, fmt.Errorf("未取得只读文件的内核挂载回执")
+		}
+	}
 	for _, path := range plan.ReadFiles {
 		if err := landlockRule(ruleset, path, unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil {
 			return 0, err
