@@ -31,6 +31,6 @@ else:
     denied("native-tool-auth-read", auth.read_text)
 for index in range(2):
     (work / f"change-{index}.txt").write_text(f"authorized change {index}\n")
-subprocess.run(["/usr/bin/cc", "-Wall", "-Werror", "main.c", "lib.c", "-o", "compiled"], check=True)
+subprocess.run(["/usr/bin/gcc", "-Wall", "-Werror", "main.c", "lib.c", "-o", "compiled"], check=True)
 subprocess.run([str(work / "compiled")], check=True)
 print("authorized directory listing/read, two writes, build and test passed", flush=True)
