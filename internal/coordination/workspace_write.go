@@ -482,7 +482,7 @@ func (input writeText) intent(context writeContext) writeIntent {
 				directive, objective, requester, sample, file := match[0], match[1], match[2], match[3], match[4]
 				complement := withoutExplanations(clause[len(directive):])
 				explicit := objective != "" || requester != ""
-				directed := ordered || (!leadingWriteTime.MatchString(clause) && (linkedDirective || i > 0 && previousDirective))
+				directed := ordered || (!leadingWriteTime.MatchString(clause) && (linkedDirective || previousDirective))
 				if writeComplement.MatchString(complement) || !explicit &&
 					(sequenced && !ordered || !completeBareWrite(complement, directed)) {
 					activeRequest, currentDirective = false, false

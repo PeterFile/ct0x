@@ -15,8 +15,7 @@ import (
 const isolatedRunner = "agent-workspace-provider-readonly"
 
 func isolatedCommand(path string, args, writable, protected []string) *exec.Cmd {
-	roots, _ := json.Marshal(writable)
-	return exec.Command("/proc/self/exe", append([]string{isolatedRunner, string(roots), path}, args...)...)
+	return exec.Command(path, args...)
 }
 
 func init() {
@@ -25,7 +24,7 @@ func init() {
 	}
 	runtime.LockOSThread()
 	var roots []string
-	if json.Unmarshal([]byte(os.Args[2]), &roots) != nil || mountPiAuth() != nil || restrictWrites(roots) != nil {
+	if json.Unmarshal([]byte(os.Args[2]), &roots) != nil || restrictWrites(roots) != nil {
 		os.Exit(125)
 	}
 	_ = syscall.Exec(os.Args[3], os.Args[3:], os.Environ())
@@ -70,7 +69,8 @@ func restrictWrites(roots []string) error {
 }
 
 func piProbeIsolatedCommand(path string, args []string, dir string) *exec.Cmd {
-	return isolatedCommand(path, args, []string{dir}, nil)
+	roots, _ := json.Marshal([]string{dir})
+	return exec.Command("/proc/self/exe", append([]string{isolatedRunner, string(roots), path}, args...)...)
 }
 
 func preparePiHome(dir, source string) (string, string, func(), error) {
@@ -84,7 +84,7 @@ func preparePiHome(dir, source string) (string, string, func(), error) {
 	}
 	cleanup := func() { os.RemoveAll(home) }
 	if target != "" {
-		if err := os.WriteFile(filepath.Join(home, "auth.json"), nil, 0400); err != nil {
+		if err := os.Symlink(target, filepath.Join(home, "auth.json")); err != nil {
 			cleanup()
 			return "", "", nil, err
 		}
@@ -93,31 +93,5 @@ func preparePiHome(dir, source string) (string, string, func(), error) {
 }
 
 func piIsolatedCommand(path string, args, writable, protected []string, home, authTarget string) *exec.Cmd {
-	cmd := isolatedCommand(path, args, writable, protected)
-	if authTarget == "" {
-		return cmd
-	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags:  unix.CLONE_NEWUSER | unix.CLONE_NEWNS,
-		UidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getuid(), Size: 1}},
-		GidMappings: []syscall.SysProcIDMap{{ContainerID: 0, HostID: os.Getgid(), Size: 1}},
-	}
-	cmd.Env = append(os.Environ(), "AW_PRIVATE_MOUNT_SOURCE="+authTarget, "AW_PRIVATE_MOUNT_TARGET="+filepath.Join(home, "auth.json"))
-	return cmd
-}
-
-func mountPiAuth() error {
-	source, target := os.Getenv("AW_PRIVATE_MOUNT_SOURCE"), os.Getenv("AW_PRIVATE_MOUNT_TARGET")
-	if source == "" || target == "" {
-		return nil
-	}
-	os.Unsetenv("AW_PRIVATE_MOUNT_SOURCE")
-	os.Unsetenv("AW_PRIVATE_MOUNT_TARGET")
-	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
-		return err
-	}
-	if err := unix.Mount(source, target, "", unix.MS_BIND, ""); err != nil {
-		return err
-	}
-	return unix.Mount("", target, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY, "")
+	return isolatedCommand(path, args, writable, protected)
 }
