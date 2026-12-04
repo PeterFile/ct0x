@@ -2,18 +2,18 @@
 
 开发收敛期停用历史双模式迁移门禁、后台巡检流程、周期全量与发布机脚本，仓内只维护单一工作流 `.github/workflows/ci.yml`。
 
-## 本地与 CI 三项快检
+## 本地与 CI 检查
 
 各轨道在隔离工作树上检查所属包。集成分支与 CI 运行全仓检查。
 
 1. `go vet ./...` 检查全仓 Go 代码。
-2. `go test -race ./...` 检查全仓 Go 行为与数据竞态。
+2. `go test -race -p 1 -count=1 -timeout 40m ./...` 在本地串行检查全仓 Go 行为与数据竞态。CI 在独立 runner 上并行运行分片，每个分片保留原有 race 检测和包内执行顺序。`platform`、`httpapi` 和 `provider` 按顶层测试名分片并保留全部子测试。其余分片通过 `go list` 覆盖其他 Go 包，包括新增包。
 3. 在 `web` 运行 `npm run typecheck && npm test && npm run build`。打包本地进程前先构建前端，随后 `go build ./cmd/workspace` 会嵌入 `web/dist`。
 
-## 合入 `master` 时的受保护规则集处理
+## 合入 `master`
 
-仓库 `Protect master` 规则集将 `Merge gate` 列为合入 `master` 的必需状态检查，开发期严禁擅自修改远端 GitHub 规则集：
+`Protect master` 要求 PR 基于最新主干且 `go`、`web` 均通过。`go` 汇总 `go vet`、全部 race 分片和 PR 守卫。GitHub 仓库只开放 squash 合并。
 
-1. 并行开发与集成期只在隔离轨道分支与 `arch-convergence` 运行上述三项快检，不改动远端规则集。
-2. 集成门禁 M2（全仓 `-race`、跨轮缓存命中率验收与 6 条真实闭环）全部绿灯后，申请用户明确授权。
-3. 取得授权后，由用户决定将 `Protect master` 必需检查切换为新版 `ci.yml` 作业，或将最终门禁作业名对齐为 `Merge gate` 后合入 `master`。
+PR 守卫按目标与源分支的合并基点统计 Git diff。文档、已知依赖锁文件、测试和测试桩的新增行分开统计，删除行和二进制文件单列。生产新增最多 5,000 行。超限 PR 须有 `pr-size-exception` 标签，并在正文 `## Scope` 小节填写 `Size waiver: <原因>`。编辑正文或变更标签会重跑守卫，守卫读取 GitHub 当前的 PR 元数据和合并配置。
+
+用 `python3 .github/scripts/go_race.py matrix` 查看分片，用 `python3 .github/scripts/go_race.py test <分片>` 重跑指定分片。`TestChatComposesWorkspaceWriteLimits` 单独占用一个分片，防止大量写入边界场景拖慢同包测试。CI 性能以 GitHub Actions 创建 PR 运行至必需检查完成的耗时为准，目标在 10 分钟内完成。

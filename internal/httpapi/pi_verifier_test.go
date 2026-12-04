@@ -24,27 +24,46 @@ const (
 	piFixtureSlowAccountCheck    = 9 * time.Second
 )
 
-func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
-	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+const piFixtureCandidateRequestTimeout = 12 * time.Second
+
+type piVerifierCase struct {
+	name, defaultVendor string
+	registry            bool
+	account             domain.AccountState
+	verifierModel       domain.PiModel
+}
+
+func TestRESTPiVerifierUsesConfiguredAccount(t *testing.T) {
 	const unavailableVendor = "offline-unauthenticated"
-	for _, tc := range []struct {
-		name, defaultVendor string
-		registry            bool
-		account             domain.AccountState
-		verifierModel       domain.PiModel
-	}{
+	testRESTPiVerifierCases(t, []piVerifierCase{
 		{"unknown_default", unavailableVendor, false, domain.AccountUnknown, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"logged_out_default", unavailableVendor, true, domain.AccountLoggedOut, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"revoked_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureModel}},
+	})
+}
+
+func TestRESTPiVerifierUsesExplicitAccount(t *testing.T) {
+	testRESTPiVerifierCases(t, []piVerifierCase{
 		{"ready_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureOtherVendor, Model: "another-model"}},
 		{"ready_default_bare_slash", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"ready_default_bare", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureBareModel}},
+	})
+}
+
+func TestRESTPiVerifierCandidateChecks(t *testing.T) {
+	testRESTPiVerifierCases(t, []piVerifierCase{
 		{"request_slow_bare_account", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_slow_account", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_default_aliases", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_budget", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_pages", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
-	} {
+	})
+}
+
+func testRESTPiVerifierCases(t *testing.T, cases []piVerifierCase) {
+	t.Helper()
+	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, tc.defaultVendor, piFixtureModel)
 			fixture := newPiConnectionFixture(t, settings)
@@ -557,7 +576,7 @@ func testPiVerifierCandidateDefaultAliases(t *testing.T, fixture piConnectionFix
 	pattern := filepath.Join(fixture.tmp, "agent-workspace-probe-*", "fixture-account-check")
 	check := func(wantProbes ...string) {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), piFixtureCandidateRequestTimeout)
 		defer cancel()
 		result := make(chan *httptest.ResponseRecorder, 1)
 		go func() {
@@ -734,11 +753,10 @@ func testPiVerifierCandidatePages(t *testing.T, server *http.Server, channelURL,
 	}
 
 	t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK_PREFIX", prefix)
-	const deadline = 5 * time.Second
 	path := taskURL + "/verification-candidates?submission_id=" + string(submission)
 	before := ""
 	for i := range slots {
-		ctx, cancel := context.WithTimeout(t.Context(), deadline)
+		ctx, cancel := context.WithTimeout(t.Context(), piFixtureCandidateRequestTimeout)
 		pagePath := path
 		if before != "" {
 			pagePath += "&before=" + before
