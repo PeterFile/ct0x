@@ -19,7 +19,7 @@ type nativeWorker struct {
 }
 
 func startNativeWorker(ctx context.Context, request domain.RunRequest, executable string, args []string,
-	spec localsandbox.Spec, in, out, diagnostics *os.File, notify func(domain.ProviderEvent) error) (*nativeWorker, error) {
+	spec localsandbox.Spec, in, out, diagnostics *os.File, notify func(domain.ProviderEvent) error, inherited ...*os.File) (*nativeWorker, error) {
 	if request.NativeScope == nil || notify == nil {
 		return nil, domain.Invalid
 	}
@@ -47,6 +47,7 @@ func startNativeWorker(ctx context.Context, request domain.RunRequest, executabl
 	if err != nil {
 		return nil, err
 	}
+	cmd.ExtraFiles = append(cmd.ExtraFiles, inherited...)
 	if err := cmd.Start(); err != nil {
 		return nil, errors.Join(err, fence.Close())
 	}

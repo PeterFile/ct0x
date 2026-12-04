@@ -26,6 +26,9 @@ func init() {
 	if !filepath.IsAbs(os.Args[2]) {
 		os.Exit(125)
 	}
+	if os.Getenv("AW_CODEX_CODE_MODE_FD") == "3" {
+		_ = unix.Close(linuxCodexControlFD)
+	}
 	address := &net.UnixAddr{Name: os.Args[2], Net: "unix"}
 	conn, err := net.DialUnix("unix", nil, address)
 	if err != nil {

@@ -66,3 +66,15 @@ AW_TEST_NATIVE_PI_BINARY=/tmp/pi-fixture/.local/share/pi/1.5.2/pi \
   AW_REQUIRE_LINUX_SANDBOX=1 \
   go test -race -count=1 -v -timeout 5m -run '^TestPiNative' ./internal/provider
 ```
+
+### Linux Codex Code Mode 真实执行验收
+
+Linux 必需检查校验官方 Codex 0.172.0 Linux x86-64 musl 完整包，并用真实 Codex、官方工具宿主和本机合成模型核对授权 shell、补丁、凭据保护和拒绝运行后的清退。归档 SHA-256 为 `63e3b00065ed7f62166d0522e17f663cb866a31d80d03e63365482ed34a1d991`。 [Codex 官方归档](https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-x86_64-unknown-linux-musl.tar.gz)
+
+Linux ARM64 使用同版本官方 musl 完整包，归档 SHA-256 为 `faf17b8071927f33346a805dc8cb45de4e08c0d75cf0e5e68cecddca28b8861e`。本节命令可在 ARM64 主机上使用对应安装路径重放。 [Codex ARM64 官方归档](https://github.com/openai/codex/releases/download/rust-v0.172.0/codex-package-aarch64-unknown-linux-musl.tar.gz)
+
+```sh
+AW_NATIVE_CODEX_EXECUTABLE=/tmp/codex-fixture/bin/codex \
+  AW_REQUIRE_LINUX_SANDBOX=1 \
+  go test -race -count=1 -v -timeout 5m -run '^Test(LinuxSandboxIsolatedCompanion|NativeCodexInstalled)' ./internal/localsandbox ./internal/provider
+```

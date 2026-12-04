@@ -29,13 +29,15 @@ type bindRoot struct {
 }
 
 type launchPlan struct {
-	Roots            []bindRoot
-	ReadFiles        []string
-	ReadOnlyFiles    []bindRoot
-	Executable       bindRoot
-	WorkingDirectory bindRoot
-	Scratch          string
-	Terminal         *TerminalSize
+	Roots                []bindRoot
+	ReadFiles            []string
+	ReadOnlyFiles        []bindRoot
+	Executable           bindRoot
+	AuxiliaryExecutables []bindRoot
+	IsolateCompanion     bool
+	WorkingDirectory     bindRoot
+	Scratch              string
+	Terminal             *TerminalSize
 }
 
 var systemRoots = []string{"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/include", "/usr/share", "/usr/libexec", "/bin", "/sbin", "/lib", "/lib64"}
@@ -87,7 +89,8 @@ func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan := launchPlan{Executable: entry, WorkingDirectory: working, Scratch: tmpPath, Terminal: spec.Terminal}
+	plan := launchPlan{Executable: entry, WorkingDirectory: working, Scratch: tmpPath, Terminal: spec.Terminal,
+		IsolateCompanion: spec.IsolateCompanion}
 	for system := range mounts {
 		if overlaps(system, private) {
 			return nil, fmt.Errorf("工作器私有目录与系统工具链重叠")
@@ -150,6 +153,10 @@ func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
+	plan.AuxiliaryExecutables, err = kernelAuxiliaryExecutables(spec.AuxiliaryExecutables, plan.Roots, protected)
+	if err != nil {
+		return nil, err
+	}
 
 	if _, err := os.Stat(bwrapPath); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
@@ -177,6 +184,9 @@ func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
 	}
 	for _, marker := range plan.ReadOnlyFiles {
 		argv = append(argv, "--ro-bind", marker.Path, marker.Path)
+	}
+	for _, tool := range plan.AuxiliaryExecutables {
+		argv = append(argv, "--ro-bind", tool.Path, tool.Path)
 	}
 	for _, pair := range aliases {
 		argv = append(argv, "--symlink", pair.target, pair.path)
@@ -226,6 +236,31 @@ func kernelReadOnlyFiles(spec Spec, protected []string) ([]bindRoot, error) {
 		physical, err := filepath.EvalSymlinks(path)
 		if err != nil || physical != path {
 			return nil, fmt.Errorf("只读文件须使用实际绝对路径")
+		}
+		mount, err := identify(path, false)
+		if err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, mount)
+	}
+	return mounts, nil
+}
+
+func kernelAuxiliaryExecutables(paths []string, roots []bindRoot, protected []string) ([]bindRoot, error) {
+	files := slices.Clone(paths)
+	slices.Sort(files)
+	var mounts []bindRoot
+	for _, path := range slices.Compact(files) {
+		if _, err := canonicalRoot(path); err != nil {
+			return nil, fmt.Errorf("辅助程序必须使用实际绝对路径: %w", err)
+		}
+		if err := exclude(path, protected); err != nil {
+			return nil, err
+		}
+		for _, root := range roots {
+			if root.Write && overlaps(root.Path, path) {
+				return nil, fmt.Errorf("辅助程序与可写挂载重叠: %s", path)
+			}
 		}
 		mount, err := identify(path, false)
 		if err != nil {

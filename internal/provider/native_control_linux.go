@@ -53,6 +53,8 @@ const (
 type nativeCodexControlSpec struct {
 	Profile, ProjectDir, AuthPath, ConfigPath, EnvironmentsPath string
 	EgressSocket, MCPSocket, WorkerSocket                       string
+	CodeMode                                                    *linuxCodexMode
+	FixtureCA                                                   string
 	ModelOnly                                                   bool
 }
 
@@ -65,13 +67,16 @@ type nativeControlMount struct {
 }
 
 type nativeControlPlan struct {
-	Profile     string
-	Egress, MCP bool
-	ModelOnly   bool
-	PiStage     string
-	PiMCPPath   string
-	PiFixtureCA bool
-	Mounts      []nativeControlMount
+	Profile                 string
+	Egress, MCP             bool
+	ModelOnly               bool
+	PiStage                 string
+	PiMCPPath               string
+	PiFixtureCA             bool
+	CodeMode                bool
+	CodeModeMainFingerprint string
+	CodexFixtureCA          bool
+	Mounts                  []nativeControlMount
 }
 
 func nativeCodexControlCommand(executable string, args []string, spec nativeCodexControlSpec) (*exec.Cmd, error) {
@@ -82,7 +87,14 @@ func nativeCodexControlCommand(executable string, args []string, spec nativeCode
 	if err != nil {
 		return nil, err
 	}
-	return nativeControlCommand(executable, args, spec.ProjectDir, plan)
+	cmd, err := nativeControlCommand(executable, args, spec.ProjectDir, plan)
+	if err != nil {
+		return nil, err
+	}
+	if spec.CodeMode != nil {
+		cmd.ExtraFiles = []*os.File{spec.CodeMode.controlEnd}
+	}
+	return cmd, nil
 }
 
 func nativeControlCommand(executable string, args []string, cwd string, plan nativeControlPlan) (*exec.Cmd, error) {
@@ -119,6 +131,9 @@ func nativeControlCommand(executable string, args []string, cwd string, plan nat
 	if err != nil {
 		return nil, err
 	}
+	if plan.CodeMode {
+		program = linuxCodexModeProgram
+	}
 	data, err := json.Marshal(plan)
 	if err != nil {
 		return nil, err
@@ -131,8 +146,9 @@ func nativeControlCommand(executable string, args []string, cwd string, plan nat
 func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (nativeControlPlan, error) {
 	plan := nativeControlPlan{
 		Profile: spec.Profile, Egress: spec.EgressSocket != "", MCP: spec.MCPSocket != "", ModelOnly: spec.ModelOnly,
+		CodeMode: spec.CodeMode != nil, CodexFixtureCA: spec.FixtureCA != "",
 	}
-	if (plan.ModelOnly && (plan.MCP || spec.WorkerSocket != "")) ||
+	if (plan.ModelOnly && (plan.MCP || spec.WorkerSocket != "" || plan.CodeMode || plan.CodexFixtureCA)) ||
 		(!plan.ModelOnly && (!plan.Egress || spec.WorkerSocket == "")) {
 		return plan, domain.Forbidden
 	}
@@ -158,7 +174,7 @@ func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (n
 		}
 	}
 	for _, other := range []string{spec.Profile, spec.AuthPath, spec.ConfigPath, spec.EnvironmentsPath,
-		spec.EgressSocket, spec.MCPSocket, spec.WorkerSocket} {
+		spec.EgressSocket, spec.MCPSocket, spec.WorkerSocket, spec.FixtureCA} {
 		if other != "" && nativeControlOverlap(spec.ProjectDir, other) {
 			return plan, domain.Forbidden
 		}
@@ -230,8 +246,30 @@ func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (n
 	if !filepath.IsAbs(program) || nativeControlOverlap(program, spec.Profile) || nativeControlOverlap(program, spec.ProjectDir) {
 		return plan, domain.Forbidden
 	}
-	if err := plan.add(program, program, unix.S_IFREG, nativeControlFileExec, false); err != nil {
+	target := program
+	if spec.CodeMode != nil {
+		target = linuxCodexModeProgram
+		if err := plan.add(spec.CodeMode.launcher, linuxCodexModeTrampoline, unix.S_IFREG, nativeControlFileExec, false); err != nil {
+			return plan, err
+		}
+	}
+	if err := plan.add(program, target, unix.S_IFREG, nativeControlFileExec, false); err != nil {
 		return plan, err
+	}
+	if spec.CodeMode != nil {
+		entry := plan.Mounts[len(plan.Mounts)-1]
+		if entry.Device != spec.CodeMode.main.device || entry.Inode != spec.CodeMode.main.inode {
+			return plan, *executableChanged
+		}
+		plan.CodeModeMainFingerprint = spec.CodeMode.main.fingerprint()
+	}
+	if spec.FixtureCA != "" {
+		if err := nativeControlPrivate(spec.FixtureCA, unix.S_IFREG); err != nil {
+			return plan, err
+		}
+		if err := plan.add(spec.FixtureCA, linuxCodexFixtureCA, unix.S_IFREG, nativeControlFileRead, false); err != nil {
+			return plan, err
+		}
 	}
 	for _, path := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc/ssl/certs", "/etc/ld.so.cache", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf"} {
 		var st unix.Stat_t
@@ -354,6 +392,12 @@ func runNativeControl(plan nativeControlPlan) error {
 			return domain.Forbidden
 		}
 	}
+	if plan.CodeMode {
+		main, err := executableStat(linuxCodexModeProgram)
+		if err != nil || main.fingerprint() != plan.CodeModeMainFingerprint || plan.PiStage != "" || plan.ModelOnly {
+			return domain.Forbidden
+		}
+	}
 
 	cmd := exec.Command(nativeControlProgram, append([]string{nativeControlJailedArg}, os.Args[2:]...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -375,6 +419,13 @@ func runNativeControl(plan nativeControlPlan) error {
 				return domain.Forbidden
 			}
 			extra, err := os.ReadFile(nativePiModelCA)
+			if err != nil {
+				return err
+			}
+			ca = append(ca, extra...)
+		}
+		if plan.CodexFixtureCA {
+			extra, err := os.ReadFile(linuxCodexFixtureCA)
 			if err != nil {
 				return err
 			}
@@ -415,7 +466,19 @@ func runNativeControl(plan nativeControlPlan) error {
 		defer tools.Close()
 		cmd.Env = nativePiControlEnv(plan, certPath)
 	}
-	return cmd.Run()
+	if !plan.CodeMode {
+		return cmd.Run()
+	}
+	control := os.NewFile(linuxCodexControlFD, "codex-code-mode-control")
+	unix.CloseOnExec(linuxCodexControlFD)
+	cmd.ExtraFiles = []*os.File{control}
+	cmd.Env = append(cmd.Env, linuxCodexModeEnvironment)
+	err = cmd.Start()
+	_ = control.Close()
+	if err != nil {
+		return err
+	}
+	return cmd.Wait()
 }
 
 func nativeControlAddress(port int) string {

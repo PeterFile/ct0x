@@ -403,6 +403,85 @@ func requireLinuxSandbox(t *testing.T) {
 	t.Skip(detail)
 }
 
+func TestLinuxSandboxIsolatedCompanion(t *testing.T) {
+	requireLinuxSandbox(t)
+	root := t.TempDir()
+	work, private, tools := filepath.Join(root, "project"), filepath.Join(root, "private"), filepath.Join(root, "tools")
+	for _, dir := range []string{work, private, tools} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program := filepath.Join(tools, "companion")
+	neighbor := filepath.Join(tools, "neighbor")
+	if err := os.WriteFile(program, []byte("#!/bin/sh\nprintf 'companion ready'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(neighbor, []byte("ungranted fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{
+		WorkingDir: work, PrivateDir: private, WritableRoots: []string{work},
+		AuxiliaryExecutables: []string{program}, IsolateCompanion: true,
+	}
+	for name, change := range map[string]func(*Spec){
+		"protected": func(spec *Spec) { spec.ProtectedPaths = []string{tools} },
+		"workspace": func(spec *Spec) { spec.WritableRoots = []string{work, tools} },
+		"private":   func(spec *Spec) { spec.PrivateDir = tools },
+	} {
+		t.Run(name, func(t *testing.T) {
+			invalid := spec
+			change(&invalid)
+			if _, err := Command(exe, nil, invalid); err == nil {
+				t.Fatal("overlapping auxiliary executable was accepted")
+			}
+		})
+	}
+	cmd, attestation := startSandbox(t, exe, []string{"-test.run=^TestLinuxSandboxCompanionPayload$", "--", program, neighbor}, spec, nil)
+	if err := attestation.Permit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := attestation.Drained(ended); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLinuxSandboxCompanionPayload(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 2 {
+		t.Skip("runs only as a test sandbox payload")
+	}
+	program, neighbor := args[0], args[1]
+	if output, err := exec.Command(program).CombinedOutput(); err != nil || string(output) != "companion ready" {
+		t.Fatalf("auxiliary executable returned %q: %v", output, err)
+	}
+	if err := os.WriteFile(program, []byte("denied"), 0600); !errors.Is(err, unix.EACCES) && !errors.Is(err, unix.EROFS) {
+		t.Errorf("auxiliary executable write returned %v", err)
+	}
+	if _, err := os.ReadFile(neighbor); !notAccessible(err) {
+		t.Errorf("ungranted neighboring file read returned %v", err)
+	}
+	for _, call := range []struct {
+		number, firstArg uintptr
+	}{
+		{unix.SYS_PTRACE, unix.PTRACE_GETEVENTMSG}, {unix.SYS_PROCESS_VM_READV, 0},
+		{unix.SYS_PROCESS_VM_WRITEV, 0}, {unix.SYS_PIDFD_GETFD, 0},
+	} {
+		if _, _, errno := unix.Syscall6(call.number, call.firstArg, 0, 0, 0, 0, 0); errno != unix.EPERM {
+			t.Errorf("process access syscall %d returned %v", call.number, errno)
+		}
+	}
+}
+
 func TestLinuxLandlockDenyVisiblePaths(t *testing.T) {
 	requireLinuxSandbox(t)
 	root := t.TempDir()
