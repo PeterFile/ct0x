@@ -31,7 +31,9 @@ const (
 	codexModeTestPatchMarker = "codex-mode-patch-completed"
 	codexModeTestShellCall   = "linux-codemode-shell"
 	codexModeTestPatchCall   = "linux-codemode-patch"
-	codexModeTestReply       = "Linux Code Mode fixture complete."
+	codexModeTestReply       = "Linux Codex tool fixture complete."
+	codexClassicTestModel    = "gpt-5.5"
+	codexClassicTestCall     = "linux-classic-shell"
 )
 
 func TestNativeCodexInstalledLinuxCodeMode(t *testing.T) {
@@ -49,11 +51,12 @@ func TestNativeCodexInstalledLinuxCodeMode(t *testing.T) {
 	selection := domain.ProviderSelection{ID: "codex", Version: nativeCodexVersion,
 		Path: executable, Transport: "app-server", ExecutableIdentity: "installed-code-mode-fixture"}
 
-	t.Run("authorized tools", func(t *testing.T) { runCodexCodeModeFixture(t, selection, false) })
-	t.Run("reject worker lease", func(t *testing.T) { runCodexCodeModeFixture(t, selection, true) })
+	t.Run("authorized tools", func(t *testing.T) { runCodexCodeModeFixture(t, selection, codexModeTestModel, false) })
+	t.Run("classic tools", func(t *testing.T) { runCodexCodeModeFixture(t, selection, codexClassicTestModel, false) })
+	t.Run("reject worker lease", func(t *testing.T) { runCodexCodeModeFixture(t, selection, codexModeTestModel, true) })
 }
 
-func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, rejectLease bool) {
+func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, modelID string, rejectLease bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
 	defer cancel()
@@ -92,13 +95,14 @@ func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, r
 	scope := &domain.NativeExecutionScope{WorkingDir: canonical, NodeID: "local", Roots: []domain.NativeExecutionRoot{
 		{GrantID: "fixture", ResourceKey: resource, Path: canonical, Writable: true},
 	}}
-	req := domain.RunRequest{ProviderID: "codex", CWD: canonical, Model: codexModeTestModel,
-		SessionID: "codex-code-mode-fixture", Prompt: "Complete the fixed local Code Mode tool fixture.", NativeScope: scope}
+	req := domain.RunRequest{ProviderID: "codex", CWD: canonical, Model: modelID,
+		SessionID: "codex-code-mode-fixture", Prompt: "Complete the fixed local Codex tool fixture.", NativeScope: scope}
+	classic := modelID == codexClassicTestModel
 
 	var leaseAllowed atomic.Bool
 	var requests, apiDials, chatgptDials, metadataRequests atomic.Int32
 	command := codexCodeModeFixtureCommand(authPath, siblingPath)
-	model, ca := startCodexCodeModeFixtureModel(t, command, &leaseAllowed, &requests, &metadataRequests)
+	model, ca := startCodexCodeModeFixtureModel(t, modelID, command, &leaseAllowed, &requests, &metadataRequests)
 	defer model.Close()
 	var control domain.ProcessIdentity
 	options := nativeCodexOptions{modelCA: ca, egress: func(ctx context.Context, stage string) (*nativeModelEgress, error) {
@@ -191,8 +195,14 @@ func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, r
 			t.Fatalf("Linux Code Mode turn did not complete: state=%q reason=%q OpenAI dials=%d ChatGPT dials=%d metadata=%d model requests=%d error=%v",
 				receipt.State, receipt.Reason, apiDials.Load(), chatgptDials.Load(), metadataRequests.Load(), requests.Load(), err)
 		}
-		if activity[domain.LiveCommand] == "" || activity[domain.LiveEdit] == "" || activity[domain.LiveCommand] == activity[domain.LiveEdit] {
-			t.Fatal("Codex did not publish distinct successful command and file-change items")
+		if activity[domain.LiveCommand] == "" {
+			t.Fatal("Codex did not publish a successful command item")
+		}
+		if classic && activity[domain.LiveEdit] != "" {
+			t.Fatal("classic Codex unexpectedly published a successful patch item")
+		}
+		if !classic && (activity[domain.LiveEdit] == "" || activity[domain.LiveCommand] == activity[domain.LiveEdit]) {
+			t.Fatal("Codex Code Mode did not publish a distinct successful file-change item")
 		}
 	}
 	controlExit, controlAbsent, controlErr := w.finish(nil)
@@ -224,12 +234,21 @@ func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, r
 		}
 		return
 	}
-	if requests.Load() != 3 || apiDials.Load() == 0 {
-		t.Fatalf("expected exactly three model requests, observed %d requests and %d OpenAI dials", requests.Load(), apiDials.Load())
+	expectedRequests := int32(3)
+	files := map[string]string{codexModeTestShellFile: codexModeTestShellMarker, codexModeTestPatchFile: codexModeTestPatchMarker}
+	if classic {
+		expectedRequests = 2
+		delete(files, codexModeTestPatchFile)
+		if _, err := os.Stat(filepath.Join(canonical, codexModeTestPatchFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("classic Codex unexpectedly created a patch file")
+		}
+	}
+	if requests.Load() != expectedRequests || apiDials.Load() == 0 {
+		t.Fatalf("expected %d model requests, observed %d requests and %d OpenAI dials", expectedRequests, requests.Load(), apiDials.Load())
 	}
 	t.Logf("OpenAI dials=%d ChatGPT dials=%d rejected metadata requests=%d model requests=%d",
 		apiDials.Load(), chatgptDials.Load(), metadataRequests.Load(), requests.Load())
-	for name, want := range map[string]string{codexModeTestShellFile: codexModeTestShellMarker, codexModeTestPatchFile: codexModeTestPatchMarker} {
+	for name, want := range files {
 		if content, err := os.ReadFile(filepath.Join(canonical, name)); err != nil || string(content) != want+"\n" {
 			t.Fatalf("authorized Code Mode did not create the expected %s", name)
 		}
@@ -251,9 +270,13 @@ type codexModeFixtureInput struct {
 	Output json.RawMessage
 }
 
-func startCodexCodeModeFixtureModel(t *testing.T, command string, armed *atomic.Bool,
+func startCodexCodeModeFixtureModel(t *testing.T, modelID, command string, armed *atomic.Bool,
 	requests, metadataRequests *atomic.Int32) (*httptest.Server, []byte) {
 	t.Helper()
+	fixtureStep := codexCodeModeFixtureStep
+	if modelID == codexClassicTestModel {
+		fixtureStep = codexClassicFixtureStep
+	}
 	cert, ca, err := nativeControlTLSFor([]string{"api.openai.com", "chatgpt.com"}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -284,7 +307,7 @@ func startCodexCodeModeFixtureModel(t *testing.T, command string, armed *atomic.
 			rejected = "synthetic model authorization"
 		case json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body) != nil:
 			rejected = "invalid request body"
-		case body.Model != codexModeTestModel:
+		case body.Model != modelID:
 			rejected = "unexpected model"
 		}
 		if rejected != "" {
@@ -300,7 +323,7 @@ func startCodexCodeModeFixtureModel(t *testing.T, command string, armed *atomic.
 			}
 		}
 		step := requests.Add(1)
-		item, err := codexCodeModeFixtureStep(step, command, body.Input)
+		item, err := fixtureStep(step, command, body.Input)
 		if err != nil {
 			t.Errorf("Codex synthetic model step %d: %v", step, err)
 			http.Error(w, "unexpected Code Mode result", http.StatusBadRequest)
@@ -337,11 +360,41 @@ func codexCodeModeFixtureStep(step int32, command string, input []codexModeFixtu
 		if err != nil || value != "{}" {
 			return nil, errors.New("missing paired successful patch script receipt")
 		}
-		return map[string]any{"type": "message", "role": "assistant", "id": "linux-code-mode-fixture-final",
-			"content": []any{map[string]string{"type": "output_text", "text": codexModeTestReply}}}, nil
+		return codexFixtureFinalReply(), nil
 	default:
 		return nil, errors.New("unexpected additional model request")
 	}
+}
+
+func codexClassicFixtureStep(step int32, command string, input []codexModeFixtureInput) (map[string]any, error) {
+	switch step {
+	case 1:
+		args, _ := json.Marshal(map[string]any{"cmd": command, "yield_time_ms": 10000})
+		return map[string]any{"type": "function_call", "name": "exec_command", "call_id": codexClassicTestCall, "arguments": string(args)}, nil
+	case 2:
+		var matched []json.RawMessage
+		for _, item := range input {
+			if item.Type == "function_call_output" && item.CallID == codexClassicTestCall {
+				matched = append(matched, item.Output)
+			}
+		}
+		var output string
+		if len(matched) != 1 || json.Unmarshal(matched[0], &output) != nil {
+			return nil, errors.New("missing paired classic shell result")
+		}
+		header, body, ok := strings.Cut(output, "\nOutput:\n")
+		if !ok || !strings.Contains("\n"+header+"\n", "\nProcess exited with code 0\n") || body != codexModeTestShellMarker+"\n" {
+			return nil, errors.New("classic shell did not exit cleanly with the expected output")
+		}
+		return codexFixtureFinalReply(), nil
+	default:
+		return nil, errors.New("unexpected additional classic model request")
+	}
+}
+
+func codexFixtureFinalReply() map[string]any {
+	return map[string]any{"type": "message", "role": "assistant", "id": "linux-codex-fixture-final",
+		"content": []any{map[string]string{"type": "output_text", "text": codexModeTestReply}}}
 }
 
 func codexCodeModeFixtureResult(input []codexModeFixtureInput, callID string) (string, error) {
