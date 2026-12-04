@@ -281,7 +281,6 @@ func verificationCandidates(r domain.Reader, scope domain.Scope, taskID, subID d
 const (
 	verifierCandidateConcurrency = 4
 	verifierCandidateBudget      = 8 * time.Second
-	verifierCandidateTimeout     = 6 * time.Second
 	verifierCandidateReadback    = time.Second
 )
 
@@ -319,14 +318,12 @@ func (s *Service) checkCandidateAccounts(ctx context.Context, accounts []verifie
 			running++
 			go func() {
 				defer func() { <-s.verifierProbes }()
-				probe, cancelProbe := context.WithTimeout(ctx, verifierCandidateTimeout)
-				defer cancelProbe()
-				err := probe.Err()
+				err := ctx.Err()
 				if err == nil {
-					err = s.checkVerifierAccount(probe, account)
+					err = s.checkVerifierAccount(ctx, account)
 				}
-				if probe.Err() != nil {
-					err = probe.Err()
+				if ctx.Err() != nil {
+					err = ctx.Err()
 				}
 				results <- verifierCandidateCheck{account: account, err: err}
 			}()
@@ -340,18 +337,17 @@ func (s *Service) checkCandidateAccounts(ctx context.Context, accounts []verifie
 	}
 }
 
-func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.Page[domain.Member], error) {
-	page, err := view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) {
-		return verificationCandidates(r, scope, taskID, subID, q)
-	})
-	if err != nil {
-		return page, err
-	}
+type verifierCandidateBatch struct {
+	probes  []verifierAccount
+	checked map[verifierAccount]bool
+}
+
+func (s *Service) candidateAccounts(members []domain.Member) verifierCandidateBatch {
 	checked := make(map[verifierAccount]bool)
 	seen := make(map[verifierAccount]bool)
 	_, checkable := s.provider.(domain.ModelAccountChecker)
 	var defaultAccounts, explicitAccounts []verifierAccount
-	for _, member := range page.Items {
+	for _, member := range members {
 		account, err := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
 		if err != nil || seen[account] {
 			continue
@@ -366,16 +362,42 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 			explicitAccounts = append(explicitAccounts, account)
 		}
 	}
-	s.checkCandidateAccounts(ctx, append(defaultAccounts, explicitAccounts...), checked)
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) {
+	return verifierCandidateBatch{probes: append(defaultAccounts, explicitAccounts...), checked: checked}
+}
+
+func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.VerificationCandidatePage, error) {
+	batch, err := view(ctx, s, func(r domain.Reader) (verifierCandidateBatch, error) {
 		page, err := verificationCandidates(r, scope, taskID, subID, q)
+		if err != nil {
+			return verifierCandidateBatch{}, err
+		}
+		batch := s.candidateAccounts(page.Items)
+		if len(batch.probes) <= verifierCandidateConcurrency {
+			return batch, nil
+		}
+		q.Limit = verifierCandidateConcurrency
+		page, err = verificationCandidates(r, scope, taskID, subID, q)
+		return s.candidateAccounts(page.Items), err
+	})
+	if err != nil {
+		return domain.VerificationCandidatePage{}, err
+	}
+	s.checkCandidateAccounts(ctx, batch.probes, batch.checked)
+	return view(ctx, s, func(r domain.Reader) (domain.VerificationCandidatePage, error) {
+		page, err := verificationCandidates(r, scope, taskID, subID, q)
+		result := domain.VerificationCandidatePage{Page: page}
 		if err == nil {
-			page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
+			result.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
 				account, err := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
-				return err != nil || !checked[account]
+				if err != nil {
+					return true
+				}
+				ready, checked := batch.checked[account]
+				result.ChecksIncomplete = result.ChecksIncomplete || !checked
+				return !ready
 			})
 		}
-		return page, err
+		return result, err
 	})
 }
 

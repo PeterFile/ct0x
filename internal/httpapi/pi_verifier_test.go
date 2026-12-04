@@ -116,19 +116,26 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 				wrongModel = member("实际型号不符的验证者", piFixtureVendor+"/family/unmatched")
 				unknownBare = member("未知裸型号", "missing-model")
 			}
+			candidatePath := taskURL + "/verification-candidates?submission_id=" + string(sub.ID)
 			candidates := func() *httptest.ResponseRecorder {
 				t.Helper()
-				return callHTTP(t, server, "GET", taskURL+"/verification-candidates?submission_id="+string(sub.ID), "", nil)
+				return callHTTP(t, server, http.MethodGet, candidatePath, "", nil)
 			}
 			assertCandidates := func(w *httptest.ResponseRecorder, want ...domain.ID) {
 				t.Helper()
-				var page domain.Page[domain.Member]
-				if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != 200 {
-					t.Fatalf("candidate list returned %d %s", w.Code, w.Body)
-				}
 				var got []domain.ID
-				for _, record := range page.Items {
-					got = append(got, record.ID)
+				for {
+					var page domain.Page[domain.Member]
+					if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != 200 {
+						t.Fatalf("candidate list returned %d %s", w.Code, w.Body)
+					}
+					for _, record := range page.Items {
+						got = append(got, record.ID)
+					}
+					if page.NextCursor == "" {
+						break
+					}
+					w = callHTTP(t, server, http.MethodGet, candidatePath+"&before="+page.NextCursor, "", nil)
 				}
 				slices.Sort(got)
 				slices.Sort(want)

@@ -266,6 +266,11 @@ type VerificationInput struct {
 	Evidence     string              `json:"evidence,omitempty"`
 }
 
+type VerificationCandidatePage struct {
+	Page[Member]
+	ChecksIncomplete bool `json:"checks_incomplete,omitempty"`
+}
+
 type VerificationRequestInput struct {
 	SubmissionID     ID `json:"submission_id"`
 	VerifierMemberID ID `json:"verifier_member_id"`

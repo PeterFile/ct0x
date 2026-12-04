@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, Verification, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, Verification, VerificationCandidatePage, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
   channelPath, Data, Facts, Field, Form, id, memberOptions, query, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
@@ -99,8 +99,9 @@ export function TaskCollaboration({ context, write, path, task }: {
   const reports = usePage<WorkReport>(context, loaded ? path + "/reports" : "");
   const verifications = usePage<Verification>(context, loaded ? path + "/verifications" : "");
   const currentSubmission = task.status === "submitted" ? task.current_submission_id : undefined;
-  const candidates = useCatalog<Member>(loaded && currentSubmission ?
-    path + "/verification-candidates?submission_id=" + id(currentSubmission) : "", context.revision, context.request);
+  const [candidateRetry, setCandidateRetry] = useState(0);
+  const candidates = usePage<Member, VerificationCandidatePage>({ ...context, revision: context.revision + candidateRetry },
+    loaded && currentSubmission ? path + "/verification-candidates?submission_id=" + id(currentSubmission) : "");
   const providers = useRead<Pick<ProviderStatus, "id" | "verifier_tools">[]>(context,
     loaded && task.status === "open" ? "/api/v1/providers" : undefined);
   const attemptPath = loaded && task.active_attempt_id && task.mandate && task.assignment?.mandate_id === task.mandate.id &&
@@ -202,13 +203,16 @@ export function TaskCollaboration({ context, write, path, task }: {
           {verifications.controls}
         </Data>
         {currentSubmission && <Data error={candidates.error} data={candidates.error ? undefined : candidates.data}>
-          {candidates.data?.length ? <Form key={currentSubmission} onSubmit={data => {
+          {candidates.data?.checks_incomplete && <p role="status">本页部分成员尚未完成核验。</p>}
+          {candidates.data?.items.length ? <Form key={currentSubmission} onSubmit={data => {
             const body: VerificationRequestInput = { verifier_member_id: value(data, "verifier"), submission_id: currentSubmission };
             return write.send(path + "/verification-requests", "POST", body, "独立验证已排队。");
           }}>
-            <Select label="独立验证成员" name="verifier" options={memberOptions(candidates.data)} placeholder="选择当前提交的验证成员" required />
+            <Select label="独立验证成员" name="verifier" options={memberOptions(candidates.data.items)} placeholder="选择当前提交的验证成员" required />
             <Submit label="安排独立验证" busy={write.busy} />
-          </Form> : <p>没有可用的独立验证成员。</p>}
+          </Form> : !candidates.data?.checks_incomplete && <p>本页没有可用的独立验证成员。</p>}
+          {candidates.data?.checks_incomplete && <button type="button" onClick={() => setCandidateRetry(retry => retry + 1)}>重试核验</button>}
+          {candidates.controls}
         </Data>}
       </section>
     </>}

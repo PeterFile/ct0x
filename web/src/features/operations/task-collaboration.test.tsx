@@ -453,7 +453,7 @@ it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工
     if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
     if (endpoint === executionPolicyPath) return { ...preparationPolicy, allow_preparation: false };
-    if (endpoint === path + "/verification-candidates?submission_id=submission&limit=100") return { items: [executionMember] };
+    if (endpoint === path + "/verification-candidates?submission_id=submission") return { items: [executionMember] };
     if (endpoint === "/api/v1/providers") return [
       { id: "native", transport: "rpc", verifier_tools: true, capabilities: { mcp: false } },
       { id: "non-interactive", transport: "non-interactive", verifier_tools: false, capabilities: { mcp: false } },
@@ -513,7 +513,7 @@ it("刷新任务详情后区分已安排、执行失败但尚无结论和已登�
     if (endpoint === tasks) return { items: [submitted] };
     if (endpoint === path) return submitted;
     if (endpoint === path + "/verifications") return { items: records };
-    if (endpoint === path + "/verification-candidates?submission_id=submission&limit=100") return { items: [members[1]] };
+    if (endpoint === path + "/verification-candidates?submission_id=submission") return { items: [members[1]] };
     if (endpoint === path + "/submissions") return { items: [{ ...provenance, id: "submission", submitted_by: "user", summary: "固定提交" }] };
     return { items: [] };
   });
@@ -576,7 +576,7 @@ it("候选核验未完成时可以重试并翻到后续可用成员", async () =
   fireEvent.click(taskDetails.getByText("任务内协作"));
   const verification = within(await taskDetails.findByRole("region", { name: "成员独立验证" }));
   expect(await verification.findByText("本页部分成员尚未完成核验。")).toBeVisible();
-  expect(verification.queryByText("没有可用的独立验证成员。")).not.toBeInTheDocument();
+  expect(verification.queryByText(/没有可用的独立验证成员/)).not.toBeInTheDocument();
   fireEvent.click(verification.getByRole("button", { name: "重试核验" }));
   await waitFor(() => expect(request.mock.calls.filter(([endpoint]) => endpoint === candidatePath)).toHaveLength(2));
   fireEvent.click(verification.getByRole("button", { name: "下一页" }));

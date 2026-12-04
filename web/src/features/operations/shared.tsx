@@ -81,10 +81,10 @@ export function useRead<T>(context: PanelContext, path?: string) {
   return { data: result?.path === path ? result?.data : undefined, error: error?.path === path ? error?.text : undefined };
 }
 
-export function usePage<T>(context: PanelContext, path: string) {
+export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string) {
   const [page, setPage] = useState<{ path: string; before: string }>();
   const currentPath = page?.path === path ? path + (path.includes("?") ? "&" : "?") + "before=" + id(page.before) : path;
-  const result = useRead<Page<T>>(context, currentPath);
+  const result = useRead<Result>(context, currentPath);
   const cursor = result.data?.next_cursor !== page?.before ? result.data?.next_cursor : undefined;
   const data = result.data && { ...result.data, items: result.data.items ?? [] };
   const controls = cursor || currentPath !== path ? (

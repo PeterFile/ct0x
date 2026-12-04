@@ -425,6 +425,10 @@ export interface Verification extends VerificationInput {
   created_at: Timestamp;
 }
 
+export interface VerificationCandidatePage extends Page<Member> {
+  checks_incomplete?: boolean;
+}
+
 export interface VerificationRequestInput {
   submission_id: ID;
   verifier_member_id: ID;
@@ -976,6 +980,7 @@ export type REST = {
   & Record<`GET ${TaskPath}/submissions`, Query<PageQuery & { thread_id?: ID }, Page<Submission>>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>
   & Record<`GET ${TaskPath}/verifications`, Paged<Verification>>
+  & Record<`GET ${TaskPath}/verification-candidates`, Query<PageQuery & { submission_id: ID; thread_id?: ID }, VerificationCandidatePage>>
   & Record<`POST ${TaskPath}/verifications`, Command<VerificationInput, Verification>>
   & Record<`POST ${TaskPath}/verification-requests`, Command<VerificationRequestInput, Verification>>
   & Record<`GET ${TaskPath}/reviews`, Query<PageQuery & { thread_id?: ID }, Page<Review>>>
