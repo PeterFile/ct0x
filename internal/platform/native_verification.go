@@ -16,6 +16,7 @@ var nativeVerificationUnavailable = domain.Problem{Code: domain.PreconditionFail
 type preparedPinnedVerification struct {
 	target domain.NativeVerificationTarget
 	tree   *workspacefs.PinnedVerificationTree
+	darwin bool
 }
 
 func snapshotBinding(scope domain.Scope, taskID, attemptID domain.ID) workspacefs.PinnedVerificationBinding {
@@ -78,32 +79,8 @@ func (s *Service) captureAuthorVerificationTree(ctx context.Context, job run, re
 		if record.Scope.Fingerprint() != planned.Fingerprint() || !workerOwnsVerificationSource(record, job.attempt.Worktree.Path) {
 			return nativeVerificationUnavailable
 		}
-		task, err := r.Task(turn.Scope, job.attempt.TaskID)
-		if err != nil {
+		if err := checkVerificationAuthorGrant(r, turn, job.attempt, job.project.RootPath); err != nil {
 			return err
-		}
-		if task.Mandate == nil || task.ActiveAttemptID != job.attempt.ID || task.Revision != job.attempt.TaskRevision {
-			return nativeVerificationUnavailable
-		}
-		if _, err := taskAuthority(r, turn.Scope, task); err != nil {
-			return err
-		}
-		grants, err := taskGrants(r, turn.Scope, task, turn.MemberID)
-		if err != nil {
-			return err
-		}
-		var sourceAuthorized bool
-		for _, grant := range grants {
-			if grant.ResolvedRoot == job.project.RootPath && usableGrant(grant, turn.MemberID, true) {
-				if err := checkWorktreeSource(grant); err != nil {
-					return err
-				}
-				sourceAuthorized = true
-				break
-			}
-		}
-		if !sourceAuthorized {
-			return nativeVerificationUnavailable
 		}
 		for _, root := range record.Scope.Roots {
 			if root.Writable && root.Path == job.attempt.Worktree.Path {
@@ -127,6 +104,29 @@ func (s *Service) captureAuthorVerificationTree(ctx context.Context, job run, re
 	seal := domain.WorktreeSeal{Branch: preview.Branch, BaseCommit: preview.BaseCommit, Tree: preview.Tree, Revision: worktreeRevision(job.attempt.ID, preview)}
 	return domain.NativeVerificationTree{Scope: job.turn.Scope, TaskID: job.attempt.TaskID, TaskRevision: job.attempt.TaskRevision,
 		AttemptID: job.attempt.ID, AuthorTurnID: job.turn.ID, Seal: seal, Pack: domain.VerificationTreeRef(ref)}, nil
+}
+
+func checkVerificationAuthorGrant(r domain.Reader, turn domain.Turn, attempt domain.Attempt, source string) error {
+	task, err := r.Task(turn.Scope, attempt.TaskID)
+	if err != nil {
+		return err
+	}
+	if task.Mandate == nil || task.ActiveAttemptID != attempt.ID || task.Revision != attempt.TaskRevision {
+		return nativeVerificationUnavailable
+	}
+	if _, err := taskAuthority(r, turn.Scope, task); err != nil {
+		return err
+	}
+	grants, err := taskGrants(r, turn.Scope, task, turn.MemberID)
+	if err != nil {
+		return err
+	}
+	for _, grant := range grants {
+		if grant.ResolvedRoot == source && usableGrant(grant, turn.MemberID, true) {
+			return checkWorktreeSource(grant)
+		}
+	}
+	return nativeVerificationUnavailable
 }
 
 func workerOwnsVerificationSource(record domain.NativeWorkerRecord, worktree string) bool {
@@ -153,22 +153,33 @@ func nativeVerificationTreeForSubmission(r domain.Reader, scope domain.Scope, su
 	if turn.State != domain.RunSucceeded || turn.Scope != scope {
 		return nil, nativeVerificationUnavailable
 	}
-	record, err := matchedNativeWorker(r, turn, turn.Receipt)
-	if errors.Is(err, domain.NotFound) {
-		return nil, nativeVerificationUnavailable
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !workerOwnsVerificationSource(record, a.Worktree.Path) {
-		return nil, nativeVerificationUnavailable
-	}
 	tree, err := r.NativeVerificationTree(scope, a.ID)
 	if errors.Is(err, domain.NotFound) {
 		return nil, nativeVerificationUnavailable
 	}
 	if err != nil {
 		return nil, err
+	}
+	if tree.AuthorVolume != (domain.DarwinVerificationAuthor{}) {
+		volume, err := readWorktreeVolume(r, turn, a.ID)
+		if err != nil {
+			return nil, err
+		}
+		if volume == nil || !matchingDarwinAuthor(turn, a, *volume, turn.Receipt) || tree.AuthorVolume != darwinAuthorVolume(*volume) ||
+			tree.Seal != worktreeSealFromPreview(a.ID, workspacefs.WorktreePreview{Branch: volume.Branch, BaseCommit: volume.BaseCommit, Tree: volume.Tree}, volume) {
+			return nil, nativeVerificationUnavailable
+		}
+	} else {
+		record, err := matchedNativeWorker(r, turn, turn.Receipt)
+		if errors.Is(err, domain.NotFound) {
+			return nil, nativeVerificationUnavailable
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !workerOwnsVerificationSource(record, a.Worktree.Path) {
+			return nil, nativeVerificationUnavailable
+		}
 	}
 	submitted, err := r.SubmissionWorktreeRevision(scope.ProjectID, sub.ID)
 	if err != nil {
@@ -297,57 +308,69 @@ func verifiedNativeScope(node string, plan preparedPinnedVerification) *domain.N
 		Roots: []domain.NativeExecutionRoot{{GrantID: plan.target.RequestID, ResourceKey: plan.tree.ResourceKey, Path: plan.tree.Path}}}
 }
 
-func revalidatePinnedVerifier(r domain.Reader, job run, plan preparedPinnedVerification) (*domain.NativeExecutionScope, error) {
+func revalidatePinnedVerifier(r domain.Reader, job run, plan preparedPinnedVerification) (*domain.NativeExecutionScope, domain.DarwinVerificationAuthority, error) {
+	var empty domain.DarwinVerificationAuthority
 	t, err := r.Turn(job.turn.ID)
 	if err != nil {
-		return nil, err
+		return nil, empty, err
 	}
 	if t.ClaimToken != job.turn.ClaimToken || t.Scope != job.turn.Scope || t.MemberID != job.member.ID ||
 		t.WakeupID != job.wakeup.ID || (t.State != domain.RunStarting && t.State != domain.RunRunning) {
-		return nil, domain.PreconditionFailed
+		return nil, empty, domain.PreconditionFailed
 	}
 	w, err := r.Wakeup(t.WakeupID)
 	if err != nil {
-		return nil, err
+		return nil, empty, err
 	}
 	m, err := r.Member(t.Scope, t.MemberID)
 	if err != nil {
-		return nil, err
+		return nil, empty, err
 	}
 	if w.State != domain.WakeupClaimed || m.ProviderID != job.member.ProviderID {
-		return nil, domain.PreconditionFailed
+		return nil, empty, domain.PreconditionFailed
 	}
 	work, err := currentVerificationWork(r, access{turn: t, wakeup: w, member: m})
 	if err != nil {
-		return nil, err
+		return nil, empty, err
 	}
 	if work.tree == nil || makeNativeVerificationTarget(work.request.ID, work.submission.ID, *work.tree) != plan.target {
-		return nil, nativeVerificationUnavailable
+		return nil, empty, nativeVerificationUnavailable
 	}
 	p, err := r.Project(t.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, empty, err
 	}
 	if err := checkWorktreeRoot(plan.tree.Path, plan.tree.ResourceKey); err != nil {
-		return nil, err
+		return nil, empty, err
 	}
-	return verifiedNativeScope(p.NodeID, plan), nil
+	return verifiedNativeScope(p.NodeID, plan), darwinVerificationAuthority(t, work), nil
 }
 
 func recordNativeVerificationCommand(tx domain.Transaction, job run, planned *preparedPinnedVerification, command domain.NativeVerificationCommand) error {
 	if planned == nil || command.ItemID == "" || len(command.ItemID) > 128 || len(command.CommandSHA256) != 64 {
 		return domain.PreconditionFailed
 	}
-	scope, err := revalidatePinnedVerifier(tx, job, *planned)
+	scope, authority, err := revalidatePinnedVerifier(tx, job, *planned)
 	if err != nil {
 		return err
 	}
-	armed, err := tx.NativeWorkerRecord(job.turn.Scope, job.turn.ID)
-	if err != nil {
-		return err
-	}
-	if armed.Scope.Fingerprint() != scope.Fingerprint() || armed.Lease.ScopeHash != scope.Fingerprint() {
-		return nativeVerificationUnavailable
+	if planned.darwin {
+		record, err := tx.DarwinVerificationRecord(job.turn.Scope, job.turn.ID)
+		if err != nil {
+			return err
+		}
+		expected := domain.DarwinVerificationRecord{Target: planned.target, Scope: *scope, Authority: authority, Lease: record.Lease}
+		if record.Lease == nil || !sameDarwinVerificationRecord(record, expected) || !darwinVerificationLeaseMatches(record, *record.Lease) {
+			return nativeVerificationUnavailable
+		}
+	} else {
+		armed, err := tx.NativeWorkerRecord(job.turn.Scope, job.turn.ID)
+		if err != nil {
+			return err
+		}
+		if armed.Scope.Fingerprint() != scope.Fingerprint() || armed.Lease.ScopeHash != scope.Fingerprint() {
+			return nativeVerificationUnavailable
+		}
 	}
 	payload := struct {
 		ThreadID     domain.ID `json:"thread_id"`
@@ -364,27 +387,72 @@ func (s *Service) releasePinnedVerifier(ctx context.Context, turnID domain.ID, p
 		return
 	}
 	turn, err := view(ctx, s, func(r domain.Reader) (domain.Turn, error) { return r.Turn(turnID) })
-	if err == nil && scheduler.ProvenTerminal(turn.State) {
-		_ = plan.tree.Close()
-	} else {
+	if err != nil || !scheduler.ProvenTerminal(turn.State) {
 		_ = plan.tree.Retain()
+		return
 	}
+	if plan.darwin {
+		record, err := view(ctx, s, func(r domain.Reader) (domain.DarwinVerificationRecord, error) {
+			return r.DarwinVerificationRecord(turn.Scope, turnID)
+		})
+		if err == nil {
+			_ = plan.tree.Retain()
+			s.cleanupDarwinVerification(ctx, record)
+			return
+		}
+		if !errors.Is(err, domain.NotFound) {
+			_ = plan.tree.Retain()
+			return
+		}
+	}
+	_ = plan.tree.Close()
 }
 
 func nativeVerificationPassed(r domain.Reader, turn domain.Turn, check domain.Verification, tree domain.NativeVerificationTree) (bool, error) {
 	if turn.State != domain.RunSucceeded {
 		return false, nil
 	}
-	record, err := matchedNativeWorker(r, turn, turn.Receipt)
-	if errors.Is(err, domain.NotFound) || errors.Is(err, domain.PreconditionFailed) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if len(record.Scope.Roots) != 1 || record.Scope.Roots[0].Writable || record.Scope.Roots[0].GrantID != check.RequestID ||
-		record.Scope.Roots[0].Path != record.Scope.WorkingDir {
-		return false, nil
+	if turn.Receipt != nil && turn.Receipt.DarwinVerification != nil {
+		record, err := r.DarwinVerificationRecord(turn.Scope, turn.ID)
+		if errors.Is(err, domain.NotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !darwinVerificationTerminal(record, turn, turn.Receipt) || record.Target != makeNativeVerificationTarget(check.RequestID, check.SubmissionID, tree) || record.Authority.PolicyID != check.PolicyID {
+			return false, nil
+		}
+		wake, err := r.Wakeup(turn.WakeupID)
+		if err != nil {
+			return false, err
+		}
+		member, err := r.Member(turn.Scope, turn.MemberID)
+		if err != nil {
+			return false, err
+		}
+		work, err := currentVerificationWork(r, access{turn: turn, wakeup: wake, member: member})
+		if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if darwinVerificationAuthority(turn, work) != record.Authority {
+			return false, nil
+		}
+	} else {
+		record, err := matchedNativeWorker(r, turn, turn.Receipt)
+		if errors.Is(err, domain.NotFound) || errors.Is(err, domain.PreconditionFailed) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if len(record.Scope.Roots) != 1 || record.Scope.Roots[0].Writable || record.Scope.Roots[0].GrantID != check.RequestID ||
+			record.Scope.Roots[0].Path != record.Scope.WorkingDir {
+			return false, nil
+		}
 	}
 	pin, err := r.NativeVerificationTarget(turn.Scope, check.RequestID)
 	if errors.Is(err, domain.NotFound) || (err == nil && pin != makeNativeVerificationTarget(check.RequestID, check.SubmissionID, tree)) {

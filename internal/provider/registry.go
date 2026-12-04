@@ -278,6 +278,28 @@ func (r *Registry) SupportsNativeVerification(id string) bool {
 	return ok && base.SupportsNativeVerification(id)
 }
 
+func (r *Registry) SupportsDarwinVerification(id string) bool {
+	if _, registered := r.selected[id]; registered {
+		return false
+	}
+	base, ok := r.base.(domain.DarwinVerificationProvider)
+	return ok && base.SupportsDarwinVerification(id)
+}
+
+func (r *Registry) InspectDarwinVerification(ctx context.Context, lease domain.DarwinVerificationLease) (domain.ProcessState, error) {
+	if base, ok := r.base.(domain.DarwinVerificationProvider); ok {
+		return base.InspectDarwinVerification(ctx, lease)
+	}
+	return "", domain.Unavailable
+}
+
+func (r *Registry) CleanupDarwinVerification(ctx context.Context, lease domain.DarwinVerificationLease) error {
+	if base, ok := r.base.(domain.DarwinVerificationProvider); ok {
+		return base.CleanupDarwinVerification(ctx, lease)
+	}
+	return domain.Unavailable
+}
+
 func (r *Registry) InspectNativeWorker(ctx context.Context, identity domain.NativeWorkerIdentity) (domain.ProcessState, error) {
 	if base, ok := r.base.(domain.NativeExecutionProvider); ok {
 		return base.InspectNativeWorker(ctx, identity)
@@ -353,7 +375,8 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return receipt, domain.Problem{Code: domain.Unavailable, Message: "终端适配器只接受本地用户的人工终端操作"}
 	}
 	if req.SessionID == "" || req.ClaimToken == "" || req.Prompt == "" || event == nil || !filepath.IsAbs(req.CWD) ||
-		req.NativeSessionID != "" || req.NativeScope != nil || (req.Trust != "" && req.Trust != domain.TrustedLocal) {
+		req.NativeSessionID != "" || req.NativeScope != nil || req.WorktreeVolume != nil || req.DarwinVerification != nil ||
+		(req.Trust != "" && req.Trust != domain.TrustedLocal) {
 		return receipt, domain.Invalid
 	}
 	var mcp *acpMCPServer

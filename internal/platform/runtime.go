@@ -41,6 +41,7 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 	}
 	var recovery []domain.Turn
+	var unlaunchedDarwin []domain.DarwinVerificationRecord
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		active, err := tx.ActiveTurns()
 		if err != nil {
@@ -63,7 +64,14 @@ func (s *Service) Start(ctx context.Context) error {
 			if volumeErr != nil {
 				return volumeErr
 			}
-			if stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) && volume == nil {
+			darwin, darwinErr := tx.DarwinVerificationRecord(t.Scope, t.ID)
+			if darwinErr != nil && !errors.Is(darwinErr, domain.NotFound) {
+				return darwinErr
+			}
+			if stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) && volume == nil && (darwinErr != nil || darwin.Lease == nil) {
+				if darwinErr == nil {
+					unlaunchedDarwin = append(unlaunchedDarwin, darwin)
+				}
 				if err := requeueUnstartedTurn(tx, events, t); err != nil {
 					return err
 				}
@@ -85,6 +93,9 @@ func (s *Service) Start(ctx context.Context) error {
 		return tx.MarkInterruptedCompactions(now(), "服务重启时未收到压缩终态，可建立替代会话")
 	}); err != nil {
 		return err
+	}
+	for _, record := range unlaunchedDarwin {
+		s.cleanupDarwinVerification(ctx, record)
 	}
 	for _, t := range recovery {
 		s.events.PublishLiveActivity(t.Scope, t.ID, t.MemberID, domain.ProviderActivity{State: domain.RunStarting})
@@ -591,6 +602,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		if strings.HasPrefix(job.wakeup.Reason, verifierPrefix) {
 			plan.pinnedVerifier, plan.request.NativeScope, err = s.preparePinnedVerifier(ctx, job)
 			if plan.pinnedVerifier != nil {
+				plan.pinnedVerifier.darwin = s.supportsDarwinVerification(job.member.ProviderID)
 				privateRoot = plan.pinnedVerifier.tree.Path
 				defer func() {
 					cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -612,6 +624,12 @@ func (s *Service) execute(ctx context.Context, job run) {
 			plan.nativeBaseline, err = s.captureNativeBaseline(ctx, job.turn, scope)
 		}
 	}
+	if err == nil && plan.pinnedVerifier != nil && plan.pinnedVerifier.darwin {
+		err = s.prepareDarwinVerification(ctx, job, *plan.pinnedVerifier)
+		if err == nil {
+			plan.request.DarwinVerification = &plan.pinnedVerifier.target
+		}
+	}
 	if err == nil && plan.request.CWD == "" {
 		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
 		err = os.MkdirAll(plan.request.CWD, 0700)
@@ -619,7 +637,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	if err == nil {
 		receipt, err = s.provider.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
-				e.WorktreeVolumeLease == nil && e.VerificationCommand == nil {
+				e.WorktreeVolumeLease == nil && e.VerificationCommand == nil && e.DarwinVerification == nil {
 				s.publishProviderActivity(job, e)
 				return nil
 			}
@@ -652,7 +670,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 	finalizeTimeout := 10 * time.Second
 	if useVolume {
-		finalizeTimeout = 2 * time.Minute
+		finalizeTimeout = 2*time.Minute + 90*time.Second
 	} else if plan.request.NativeScope != nil && job.attempt.Worktree != nil && receipt.State == domain.RunSucceeded {
 		finalizeTimeout += 90 * time.Second
 	}
@@ -858,8 +876,16 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 		if err := acceptVolumeProviderEvent(tx, job, t, plan.request, e); err != nil {
 			return err
 		}
+		if e.DarwinVerification != nil {
+			if plan.request.DarwinVerification == nil || plan.pinnedVerifier == nil {
+				return domain.PreconditionFailed
+			}
+			if err := armDarwinVerification(tx, job, t, *plan.pinnedVerifier, *e.DarwinVerification); err != nil {
+				return err
+			}
+		}
 		if e.NativeWorker != nil {
-			if plan.request.WorktreeVolume != nil {
+			if plan.request.WorktreeVolume != nil || plan.request.DarwinVerification != nil {
 				return domain.PreconditionFailed
 			}
 			if err := armNativeWorker(tx, job, plan.request.NativeScope, *e.NativeWorker, plan.nativeBaseline, plan.pinnedVerifier); err != nil {
@@ -873,6 +899,15 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 			t.Process = *e.Process
 		}
 		if e.AcceptedAt != nil {
+			if plan.request.DarwinVerification != nil {
+				record, err := tx.DarwinVerificationRecord(t.Scope, t.ID)
+				if err != nil {
+					return err
+				}
+				if record.Lease == nil || record.Lease.Control != t.Process {
+					return domain.PreconditionFailed
+				}
+			}
 			t.AcceptedAt = e.AcceptedAt
 			if t.State != domain.RunCancelRequested {
 				t.State = domain.RunRunning
@@ -931,6 +966,10 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		switch {
 		case volume.sealed:
 			seal = volume.seal
+			authorTree, err = s.captureDarwinAuthorVerificationTree(ctx, job, receipt, volume)
+			if err != nil {
+				slog.Error("macOS 固定代码快照保存失败", "attempt_id", job.attempt.ID, "error", err)
+			}
 		case workerDrained:
 			if plan.request.NativeScope != nil {
 				authorTree, err = s.captureAuthorVerificationTree(ctx, job, receipt, plan.request.NativeScope)
@@ -956,7 +995,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		if t.ClaimToken != job.turn.ClaimToken || t.State == domain.RunUnknown || !scheduler.Active(t.State) {
 			return domain.PreconditionFailed
 		}
-		if volume.before == nil && receipt.Process != (domain.ProcessIdentity{}) {
+		if volume.before == nil && plan.request.DarwinVerification == nil && receipt.Process != (domain.ProcessIdentity{}) {
 			t.Process = receipt.Process
 		}
 		t.UpdatedAt, t.Reason = now(), receipt.Reason
@@ -979,6 +1018,17 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				receipt.Reason = volume.reason
 			}
 			if workerTerminal && volume.after.Lease != nil && receipt.Provider != nil {
+				receipt.Provider.Trust = domain.OSKernelSandbox
+			}
+		} else if plan.request.DarwinVerification != nil {
+			record, err := tx.DarwinVerificationRecord(t.Scope, t.ID)
+			if err != nil {
+				return err
+			}
+			workerTerminal = record.Target == *plan.request.DarwinVerification && darwinVerificationTerminal(record, t, &receipt)
+			if !workerTerminal {
+				receipt.Reason = "macOS 独立验证未确认全部进程退出，保留运行目录等待对账"
+			} else if record.Lease != nil && receipt.Provider != nil {
 				receipt.Provider.Trust = domain.OSKernelSandbox
 			}
 		} else {

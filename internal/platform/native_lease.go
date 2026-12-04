@@ -15,7 +15,7 @@ func armNativeWorker(tx domain.Transaction, job run, planned *domain.NativeExecu
 	var current *domain.NativeExecutionScope
 	var err error
 	if verifier != nil {
-		current, err = revalidatePinnedVerifier(tx, job, *verifier)
+		current, _, err = revalidatePinnedVerifier(tx, job, *verifier)
 	} else {
 		current, err = currentNativeExecutionScope(tx, job)
 	}
