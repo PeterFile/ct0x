@@ -16,7 +16,7 @@ const (
 	writeRequester       = `(?:请(?:帮我|你)?|帮我|麻烦(?:你)?) *`
 	writeManner          = `(?:按(?:照)?|依照|遵照|照|根据|依据) *(?:(?:原有|现有|已有|既有|既定|上述|此前|之前|双方|已经?|原) *的? *)*` +
 		`(?:(?:约定|定|商定|确定|确认|批准|通过) *的? *)?(?:约定|协议|方案|计划|要求|规则|规范|步骤|流程|顺序)`
-	currentWork       = `(?:现在|这次|本次|本轮)`
+	currentWork       = `(?:现在|这次|本次|这轮|本轮)`
 	writeModifier     = `(?:(?:` + currentWork + `|马上|先|暂时|然后|接着|随后|再|依次|逐项|` + writeManner + `) *)`
 	writeDenialTail   = ` *(?:(?:擅自|直接|实际) *|` + writeModifier + `)*`
 	writeDenial       = directoryDenialMarker + writeDenialTail
@@ -44,18 +44,26 @@ const (
 	writeExplicitFile   = `(?:` + writePathPrefix + `+` + writeFileName + `|` + writeDottedName + `|` + inlineFileToken + `)`
 	writeNamedFile      = `(?:` + writeExplicitFile + `|` + inlineBareNameToken + `)`
 
-	writeTarget = `(?:` + resourceQuantifier + `)?(?:(?:工作区|项目|本地) *(?:[内中里] *)?的? *)?` +
+	writeTarget = `(?:` + resourceQuantifier + `)?(?:(?:工作区|项目|本地|磁盘) *(?:[上内中里] *)?的? *)?` +
 		`(?:(?:源?文件|配置(?:文件)?)(?: *` + writeFileRef + `)?|源?代码|源码|目录|工作区|仓库|` + writeNamedFile + `)` +
 		`(?: *(?:[内中里] *)?的? *` + writeAttribute + `(?:` + writeJoin + writeAttribute + `)*)?`
-	writeTargets  = writeTarget + `(?:` + writeJoin + writeTarget + `)*`
-	writeMutation = `(?:(?:在工作区 *)?` + writeEditList + ` *` + writeTargets +
+	writeTargets     = writeTarget + `(?:` + writeJoin + writeTarget + `)*`
+	writeTargetScope = ` *(?:(?:都|也|均|一律) *|` + writeModifier + `)*`
+	writeMutation    = `(?:(?:在工作区 *)?` + writeEditList + ` *` + writeTargets +
 		`|对 *` + writeTargets + ` *(?:进行|作|做)? *(?:任何|任意)? *` + writeEditList + `)`
 	writeDiskAction  = `(?:落盘|写盘|存盘|写入磁盘|保存到(?:磁盘|本地|工作区|仓库|文件)|git worktree)`
 	writeTransfer    = `(?:写入|写回|回写)`
 	writeRestriction = `(?:` + writeDenial + `(?:` + writeMutation + `(?:` + writeJoin + `(?:` + writeDenial + `)?` + writeMutation + `)*|` + writeTransfer + `|` + writeDiskAction + `)` +
-		`|` + writeTargets + ` *(?:(?:都|也|均|一律) *|` + writeModifier + `)*` + writeDenial + writeEditList + `)`
-	writeOutputOnly  = `(?:只(?:能)?|仅(?:限|可|能)?) *`
-	replyOnlyOutput  = writeOutputOnly + `在 *(?:回复|答复|回答)(?:[里中内])? *(?:展示|显示|列出|贴出|给出|输出|提供) *(.*?)`
+		`|` + writeTargets + writeTargetScope + writeDenial + writeEditList + `)`
+	writePreserveAction = `(?:保持|维持) *`
+	writePreserveState  = `(?:原样|不变|现状)`
+	writePreservation   = `(?:` + writeTargets + writeTargetScope + writePreserveAction + writePreserveState +
+		`|` + writePreserveAction + writeTargets + ` *` + writePreserveState + `)`
+	writeOutputOnly   = `(?:只(?:能)?|仅(?:限|可|能)?) *`
+	writeOutputAction = `(?:展示|显示|列出|贴出|给出|输出|提供) *`
+	replyOnlyOutput   = writeOutputOnly + `在 *(?:回复|答复|回答)(?:[里中内])? *` + writeOutputAction + `(.*?)`
+	chatOnlyOutput    = writeOutputOnly + `在 *(?:聊天|对话)(?:[里中内])? *` + writeOutputAction +
+		`(?:(?:修改|改动|更新)后 *的? *)?(?:源?代码|补丁|diff|差异|代码改动|修改结果)`
 	writeElaboration = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
 		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
 		`|((?:以 *[^ 前后内外()（）]|来|用来|用于|为了|保持|保留|恢复|修复|避免|确保) *[^()（）]+)))?`
@@ -95,9 +103,10 @@ var (
 	writeDirective   = regexp.MustCompile(`(?i)^(?:(目标|计划)[：:] *)?` + writeModifier + `*(` + writeRequester + `)?` + writeModifier + `*` + writeAction)
 	writeHold        = regexp.MustCompile(`(?i)^(?:必须 *|` + writeModifier + `|` + writeRequester + `)*(?:` +
 		writeRestriction + writeElaboration +
+		`|` + writePreservation +
 		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
 		`|` + writeOutputOnly + `(?:交|提交|出|给出|提供|输出|讨论) *(?:变更|修改|实施|修复)? *(?:方案|计划)` +
-		`|` + replyOnlyOutput +
+		`|` + replyOnlyOutput + `|` + chatOnlyOutput +
 		`)(?: *吧)? *[.!！]?$`)
 	attributeComplement  = regexp.MustCompile(`^的 *(?:是|人|原因|话|做法|说法|方法|方式|规定|要求)|[时前后] *(?:先|要|才|再|请|就|须)`)
 	pastRestriction      = regexp.MustCompile(pastRestrictionText)
