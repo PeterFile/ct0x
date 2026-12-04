@@ -464,9 +464,35 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	}
 	released = true
 	if launch != nil {
-		if err := launch.permit(ctx, receipt.Process); err != nil {
+		err := launch.arm(ctx, receipt.Process)
+		if err == nil {
+			r.mu.Lock()
+			switch {
+			case cancelRequested(run.cancel):
+				err = errAdapterCancelRequested
+			case r.closed:
+				err = domain.Unavailable
+			default:
+				err = ctx.Err()
+				if err == nil {
+					err = launch.fence.Permit()
+				}
+			}
+			r.mu.Unlock()
+		}
+		if err != nil {
+			drained := launch.drained()
 			_ = launch.fence.Close()
-			_, _, _ = w.finish(nil)
+			_, absent, _ := w.finish(nil)
+			if drained && absent {
+				r.forget(receipt.Process)
+				cleanup()
+				if errors.Is(err, errAdapterCancelRequested) {
+					now := time.Now().UTC()
+					receipt.State, receipt.FinishedAt = domain.RunAborted, &now
+					return receipt, nil
+				}
+			}
 			receipt.State, receipt.Reason = domain.RunUnknown, "OpenCode 沙箱启动身份需要对账"
 			return receipt, err
 		}

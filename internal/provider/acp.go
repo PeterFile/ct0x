@@ -99,10 +99,12 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	var httpMCP bool
 	init := acpFields{
 		"protocolVersion": &protocolVersion,
-		"agentInfo":       &acpFields{"name": &agentName, "version": &agentVersion},
 		"agentCapabilities": &acpFields{
 			"mcpCapabilities": &acpFields{"http": &httpMCP},
 		},
+	}
+	if a.openCodeModel != "" {
+		init["agentInfo"] = &acpFields{"name": &agentName, "version": &agentVersion}
 	}
 	if err := a.call("initialize", params, init); err != nil {
 		return acpSetupError(err)
