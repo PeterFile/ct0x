@@ -42,11 +42,12 @@ const (
 	inlineBareNameToken = "\ufffa"
 	writeFilePath       = writePathPrefix + `*` + writeFileName
 	writeFileRef        = `(?:` + writeFilePath + `|` + inlineFileToken + `|` + inlineBareNameToken + `)`
+	writeFileRefs       = writeFileRef + `(?:` + writeJoin + writeFileRef + `)*`
 	writeExplicitFile   = `(?:` + writePathPrefix + `+` + writeFileName + `|` + writeDottedName + `|` + inlineFileToken + `)`
 	writeNamedFile      = `(?:` + writeExplicitFile + `|` + inlineBareNameToken + `)`
 
 	writeTarget = `(?:` + resourceQuantifier + `)?(?:(?:工作区|项目|本地|磁盘) *(?:[上内中里] *)?的? *)?` +
-		`(?:(?:源?文件|配置(?:文件)?)(?: *` + writeFileRef + `)?|源?代码|源码|目录|工作区|仓库|` + writeNamedFile + `)` +
+		`(?:(?:源?文件|配置(?:文件)?)(?: *` + writeFileRefs + `)?|源?代码|源码|目录|工作区|仓库|` + writeNamedFile + `)` +
 		`(?: *(?:[内中里] *)?的? *` + writeAttribute + `(?:` + writeJoin + writeAttribute + `)*)?`
 	writeTargets     = writeTarget + `(?:` + writeJoin + writeTarget + `)*`
 	writeTargetScope = ` *(?:(?:都|也|均|一律) *|` + writeModifier + `)*`
@@ -66,11 +67,16 @@ const (
 	replyOnlyOutput   = writeOutputOnly + `在 *(?:回复|答复|回答)(?:[里中内])? *` + writeOutputAction + `(.*?)`
 	chatOnlyOutput    = writeOutputOnly + `在 *(?:聊天|对话)(?:[里中内])? *` + writeOutputAction +
 		`(?:(?:修改|改动|更新)后 *的? *)?(?:源?代码|补丁|diff|差异|代码改动|修改结果)`
-	writePurposeLink = `(?:以 *[^ 前后内外及()（）]|来|用来|用于|为了)`
-	writePurposeVerb = `(?:保持|保留|恢复|修复|避免|确保)`
-	writeElaboration = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
+	writePurposeVerb     = `(?:保持|保留|恢复|修复|避免|确保)`
+	writePurposeAction   = `(?:` + writePurposeVerb + `|` + workInspection + `|解决|防止|提高|降低|减少|加快|优化|改善|保证|支持|兼容|完成|复核)`
+	writePurposeArgument = ` *[^ 了过()（）][^()（）]*`
+	bareWritePurpose     = writePurposeVerb + writePurposeArgument
+	writePurpose         = `(?:(?:以便|以免|以求|用来|用于|为了) *[^()（）]+|(?:以|来) *` + writePurposeAction + writePurposeArgument +
+		`|` + bareWritePurpose + `)`
+	restrictionPurpose = `(?:以 *[^ 前后内外及()（）]|来|用来|用于|为了|` + writePurposeVerb + `) *[^()（）]+`
+	writeElaboration   = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
 		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
-		`|((?:` + writePurposeLink + `|` + writePurposeVerb + `) *[^()（）]+)))?`
+		`|(` + restrictionPurpose + `)))?`
 
 	approvalIntro       = `(?:(?:请|暂时|` + currentWork + `) *)*`
 	approvalActionMode  = `(?:(?:实际|正式|直接|开始|着手) *|` + writeModifier + `)*`
@@ -98,6 +104,8 @@ const (
 	approvalActionStart = approvalActionLead + `(?:在 *)?` + approvalActionMode
 	approvalEnd         = ` *(?:吧 *)?[.!！]?$`
 	workInspection      = `(?:核对|检查|验证|测试|查看|读取)`
+	workCommunication   = `(?:通知|告知|告诉|提醒|汇报|通告|公告|回复|答复|说明|反馈|群消息|消息|邮件|发(?:送|出|布)?)`
+	workOtherAction     = `(?:` + workInspection + `|` + workCommunication + `|` + writeOutputAction + `|运行|提交|推送|` + approvalExecuteVerb + `)`
 	workTest            = `(?:(?:本地|前端|后端|单元|集成|回归|全量|端到端) *)*测试`
 	earlierTime         = `(?:上次|上一?轮|此前|先前|之前|以前|当时|原来)`
 	previousTime        = `(?:` + earlierTime + `|旧)`
@@ -111,9 +119,8 @@ var (
 	quotedWriteFile  = regexp.MustCompile(`^(?:(?:` + quotedPathPart + `)?/)*(?:` + quotedPathPart + `)?` + writeExtension + `$`)
 	bareBacktickFile = regexp.MustCompile(`^` + writePathPrefix + `*` + writeBareName + `$`)
 	writeDirective   = regexp.MustCompile(`(?i)^(?:(目标|计划)[：:] *)?` + writeModifier + `*(` + writeRequester + `)?` + writeModifier + `*` + writeAction)
-	bareWriteTail    = regexp.MustCompile(`(?i)^(?:` + writeFileRef + ` *)?` + writeObjectSuffix +
-		` *(?:` + writePurposeLink + ` *[^()（）]+|` + writePurposeVerb + ` *[^ 了过()（）][^()（）]*)? *(?:吧 *)?[.!！]?$`)
-	writeHold = regexp.MustCompile(`(?i)^(?:必须 *|` + writeModifier + `|` + writeRequester + `)*(?:` +
+	bareWriteTail    = regexp.MustCompile(`(?i)^(?:` + writeFileRefs + ` *)?` + writeObjectSuffix + ` *(?:` + writePurpose + `)?` + approvalEnd)
+	writeHold        = regexp.MustCompile(`(?i)^(?:必须 *|` + writeModifier + `|` + writeRequester + `)*(?:` +
 		writeRestriction + writeElaboration +
 		`|` + writePreservation +
 		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
@@ -125,7 +132,7 @@ var (
 	parentheticalExample = regexp.MustCompile(`^(?:例如|比如|(?:(?:这是|以下是|此为) *)?` +
 		`(?:旧例|(?:仅|只)?举例|仅供(?:参考|对照|核对)|(?:` + previousTime + `|历史) *的? *(?:` + restrictionKind + `|例子|示例|记录))(?:[[:space:]，,：:。.!！；;]|$))`)
 	currentWriteScope = regexp.MustCompile(`^(?:` + writeRequester + `)?` + currentWork)
-	writeComplement   = regexp.MustCompile(`^(?:(?:\x{fffc}|` + writeFileRef + `) *)?(?:` +
+	writeComplement   = regexp.MustCompile(`^(?:(?:\x{fffc}|` + writeFileRefs + `) *)?(?:` +
 		`的是|的人|的原因|这件事|一事|是|[以之]?[前后]|时|了|过|已|曾|` +
 		writeObjectSuffix + ` *(?:(?:又|再次|仍(?:然)?|还是|刚才|刚刚) *)*(?:` +
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
@@ -135,10 +142,11 @@ var (
 	leadingConjunction = regexp.MustCompile(`^` + writeConjunction + ` *`)
 	leadingWriteOrder  = regexp.MustCompile(`^` + writeModifier + `*` + writeSequencer)
 	writeClauseSpan    = regexp.MustCompile(`[^，,\n]+`)
-	workActionToken    = regexp.MustCompile(writePathPrefix + `+` + writeFileName + `|` + writeDottedName + `|(` + writeJoin + `)`)
+	workActionToken    = regexp.MustCompile(writeNamedFile + `|(` + writeJoin + `)`)
+	workActionHead     = regexp.MustCompile(approvalActionStart + `(?:` + approvalAction + `|` + writeDiskAction + `|` + workOtherAction + `|` + writePurposeVerb + `)`)
 	workJoinLead       = regexp.MustCompile(`^` + writeJoin)
 	workCompanion      = regexp.MustCompile(approvalActionStart + `(?:(?:运行|执行) *(?:` + workTest + `|\x{fffc})|` +
-		workInspection + `(?: *(?:` + writeTargets + `|结果|默认值|差异|日志|` + workTest + `))?)` + approvalEnd)
+		workInspection + `(?: *(?:` + writeTargets + `|结果|默认值|差异|日志|` + workTest + `))?|` + bareWritePurpose + `)` + approvalEnd)
 
 	workspaceWriteDenial = directoryDenial{
 		actionAndTarget: regexp.MustCompile(`(?i)^` + writeDenialTail + `(?:` + writeMutation + `|` + writeDiskAction +
@@ -151,8 +159,7 @@ var (
 	approvalWrite     = regexp.MustCompile(approvalActionStart + approvalAction + approvalEnd)
 	approvalWriteSpan = regexp.MustCompile(`(?i)` + approvalActionStart + `(?:(?:` + approvalExecuteVerb + ` *)?` + writeMutation +
 		`|(?:(?:把|将) *[^，,\n]{1,24}? *)?` + writeDiskAction + `)`)
-	approvalOtherAction = regexp.MustCompile(approvalActionStart +
-		`(?:` + workInspection + `|运行|提交|推送|通知|提醒|汇报|通告|公告|群消息|消息|邮件|发(?:送|出|布)?|` + approvalExecuteVerb + `)`)
+	approvalOtherAction = regexp.MustCompile(approvalActionStart + workOtherAction)
 	approvalInquiry     = regexp.MustCompile(`^(?:` + writeRequester + `)*(?:判断|核对|查明|分析|评估|询问|确认|说明)[^，,\n]*(?:是否|为何|为什么|能否)`)
 	approvalRuleName    = regexp.MustCompile(`(?:规定|约定|要求) *$`)
 	approvalAuthority   = regexp.MustCompile(`(?i)` + approvalSignal + `|` + approvalUnconfirmed + `|批准|审批|授权|许可|after (?:i |we )?(?:confirm|approve)\b`)
@@ -653,8 +660,15 @@ func workspaceWriteLimited(clause, next string, allowFragment bool) bool {
 func workActions(text string) []string {
 	var actions []string
 	start := 0
-	for _, token := range workActionToken.FindAllStringSubmatchIndex(text, -1) {
+	tokens := workActionToken.FindAllStringSubmatchIndex(text, -1)
+	for i, token := range tokens {
 		if token[2] < 0 {
+			continue
+		}
+		if i+1 < len(tokens) && tokens[i+1][0] == token[1] && tokens[i+1][2] < 0 {
+			continue
+		}
+		if !workActionHead.MatchString(text[token[1]:]) {
 			continue
 		}
 		actions = append(actions, strings.TrimSpace(text[start:token[0]]))
