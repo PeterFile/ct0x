@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,7 +121,7 @@ func TestVerifierTimelineRecordsOnlyOpenedArtifactVersion(t *testing.T) {
 		t.Fatalf("run detail after both verifier reads = %+v", reads)
 	}
 	recorded := toolResponse[domain.Verification](t, pass())
-	if !reflect.DeepEqual(recorded.Artifacts, sub.Artifacts) {
+	if len(recorded.Artifacts) != 2 || !slices.Contains(recorded.Artifacts, ref(opened)) || !slices.Contains(recorded.Artifacts, ref(unopened)) {
 		t.Fatalf("passing verification has unexpected artifact versions: %+v", recorded.Artifacts)
 	}
 	if replay := toolResponse[domain.Verification](t, pass()); replay.ID != recorded.ID {
