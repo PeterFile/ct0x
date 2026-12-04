@@ -109,16 +109,9 @@ func terminalEvents(s domain.TerminalService) http.HandlerFunc {
 		h.Set("Content-Type", "text/event-stream; charset=utf-8")
 		h.Set("Cache-Control", "no-cache, no-transform")
 		h.Set("X-Content-Type-Options", "nosniff")
-		ctrl := http.NewResponseController(w)
+		write := newSSEFrameWriter(w)
 		keepalive := time.NewTicker(10 * time.Second)
 		defer keepalive.Stop()
-		write := func(text string) bool {
-			if ctrl.SetWriteDeadline(time.Now().Add(5*time.Second)) != nil {
-				return false
-			}
-			_, err := fmt.Fprint(w, text)
-			return err == nil && ctrl.Flush() == nil
-		}
 		var prior domain.TerminalRun
 		var sequence uint64
 		for count := 0; count < 256; {
