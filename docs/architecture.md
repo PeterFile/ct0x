@@ -82,6 +82,15 @@ flowchart TD
   - **Tier 2**：存在 `pending`、`unknown` 或 `applied_sync_error` 写操作时，服务端返回 `428` 拦截一键释锁。用户逐项确认预像与当前磁盘的存在状态和 SHA-256，服务端再次核验两份证据（`secondary_write_hash_confirmed`）后方返回 `200`、追加不可变 `audit_events` 并释放 `resource_claims`。
 - **跨月噪音隔离与经验沉淀**：有效约束、目标与决定随版本与 `covered_through_sequence` 持久保存在 `thread_state_revisions`；闲聊与无关话题正文及摘要不进入本轮上下文组装。可复用结论与停用出处保存于 `project_experiences` 并受项目与频道权限边界约束。
 
+
+### 本机 Linux 原生 Coding 执行
+
+经授权的 Codex 0.172.0 Coding 轮次使用独立的控制进程和执行端。控制进程只读访问原 CLI 凭据和项目目录，通过固定本机 MCP 路径与工作台通信，通过受限代理连接模型服务。执行端不挂载凭据或控制端套接字，使用 bubblewrap 私有命名空间和 Landlock 约束目录访问。匿名标准流和匿名 IPC 可用，宿主命名服务不可达。
+
+Engine 按本次 Mandate、Policy、目录授权与有效写锁生成物理范围。平台先持久化原生写根的基线摘要，再核对 PIDFD 与内核启动回执。SQLite 提交本轮执行租约后才允许执行端运行。仅查到安装版本或收到模型终态不能升级运行信任等级。Linux 执行端使用相同启动代次内的命名空间排空证据。
+
+设备、目录、执行代次或基线无法核验时保留既有执行锁。原生写入的崩溃对账同样需要原进程身份，磁盘存在差异时须重新读取目录并确认同一次观察的证据。该确认不接纳任务成果，也不合回 Git 工作树。
+
 ## Prompt 结构、缓存命中率与双 CLI 提供方契约
 
 核心编排模块不判断 CLI 名称。首版支持按协议能力探测的 `Pi >= 1.5.2` 与 `Codex >= 0.172.0` 双主轨，本阶段仅支持本地执行节点（`node_id = 'local'`）。两套原生 CLI 统一实现 `domain.Provider`。

@@ -1,0 +1,247 @@
+package provider
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const nativeModelEgressMaxHandlers = 16
+
+type nativeModelDial func(context.Context, string, string) (net.Conn, error)
+
+type nativeModelTunnel struct {
+	client   net.Conn
+	upstream net.Conn
+}
+
+type nativeModelEgress struct {
+	SocketPath string
+	ctx        context.Context
+	cancel     context.CancelFunc
+	server     *http.Server
+	listener   *net.UnixListener
+	served     chan struct{}
+	dial       nativeModelDial
+	mu         sync.Mutex
+	closed     bool
+	pending    int
+	active     map[*nativeModelTunnel]struct{}
+	handlers   sync.WaitGroup
+	closeOnce  sync.Once
+	closeErr   error
+}
+
+func newNativeModelEgress(ctx context.Context, privateDir string) (*nativeModelEgress, error) {
+	dialer := net.Dialer{
+		Timeout: 10 * time.Second,
+		Control: func(_ string, address string, _ syscall.RawConn) error {
+			if !nativeModelPublicAddress(address) {
+				return errors.New("模型地址必须解析到公网")
+			}
+			return nil
+		},
+	}
+	return newNativeModelEgressWithDial(ctx, privateDir, dialer.DialContext)
+}
+
+func nativeModelPublicAddress(address string) bool {
+	endpoint, err := netip.ParseAddrPort(address)
+	if err != nil || endpoint.Port() != 443 {
+		return false
+	}
+	ip := endpoint.Addr().Unmap()
+	carrierGradeNAT := netip.PrefixFrom(netip.AddrFrom4([4]byte{100, 64, 0, 0}), 10)
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !carrierGradeNAT.Contains(ip)
+}
+
+func newNativeModelEgressWithDial(parent context.Context, privateDir string, dial nativeModelDial) (*nativeModelEgress, error) {
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(privateDir)
+	if err != nil {
+		return nil, err
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !filepath.IsAbs(privateDir) || !info.IsDir() || info.Mode().Perm()&0077 != 0 || owner.Uid != uint32(os.Geteuid()) {
+		return nil, errors.New("模型代理目录必须由当前用户独占")
+	}
+	dir, err := os.MkdirTemp(privateDir, "m-")
+	if err != nil {
+		return nil, err
+	}
+	socket := filepath.Join(dir, "model.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		return nil, errors.Join(err, os.Remove(dir))
+	}
+	if err := os.Chmod(socket, 0600); err != nil {
+		return nil, errors.Join(err, listener.Close(), os.Remove(dir))
+	}
+	ctx, cancel := context.WithCancel(parent)
+	egress := &nativeModelEgress{
+		SocketPath: socket,
+		ctx:        ctx,
+		cancel:     cancel,
+		listener:   listener,
+		served:     make(chan struct{}),
+		dial:       dial,
+		active:     make(map[*nativeModelTunnel]struct{}),
+	}
+	egress.server = &http.Server{
+		Handler:                      http.HandlerFunc(egress.connect),
+		ErrorLog:                     log.New(io.Discard, "", 0),
+		MaxHeaderBytes:               4096,
+		ReadHeaderTimeout:            5 * time.Second,
+		IdleTimeout:                  5 * time.Second,
+		DisableGeneralOptionsHandler: true,
+	}
+	go func() {
+		defer close(egress.served)
+		_ = egress.server.Serve(listener)
+	}()
+	context.AfterFunc(ctx, func() { _ = egress.Close() })
+	return egress, nil
+}
+
+func nativeModelDestination(req *http.Request) string {
+	if req.Method != http.MethodConnect || req.Proto != "HTTP/1.1" ||
+		req.ContentLength != 0 || len(req.TransferEncoding) != 0 ||
+		req.URL.Scheme != "" || req.URL.User != nil || req.URL.Path != "" ||
+		req.URL.RawQuery != "" || req.URL.ForceQuery || req.URL.Fragment != "" ||
+		req.Host != req.RequestURI || req.URL.Host != req.RequestURI {
+		return ""
+	}
+	switch req.RequestURI {
+	case "chatgpt.com:443":
+		return "chatgpt.com:443"
+	case "api.openai.com:443":
+		return "api.openai.com:443"
+	default:
+		return ""
+	}
+}
+
+func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Request) {
+	destination := nativeModelDestination(req)
+	if destination == "" {
+		http.Error(w, "模型出口未授权", http.StatusForbidden)
+		return
+	}
+	egress.mu.Lock()
+	if egress.closed || egress.pending == nativeModelEgressMaxHandlers {
+		egress.mu.Unlock()
+		http.Error(w, "模型出口暂不可用", http.StatusServiceUnavailable)
+		return
+	}
+	egress.pending++
+	egress.handlers.Add(1)
+	egress.mu.Unlock()
+	defer func() {
+		egress.mu.Lock()
+		egress.pending--
+		egress.mu.Unlock()
+		egress.handlers.Done()
+	}()
+
+	upstream, err := egress.dial(egress.ctx, "tcp", destination)
+	if err != nil {
+		http.Error(w, "无法连接模型服务", http.StatusBadGateway)
+		return
+	}
+	defer upstream.Close()
+	hijacker, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "模型出口暂不可用", http.StatusServiceUnavailable)
+		return
+	}
+	client, stream, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	defer client.Close()
+	tunnel := &nativeModelTunnel{client: client, upstream: upstream}
+	egress.mu.Lock()
+	if egress.closed {
+		egress.mu.Unlock()
+		return
+	}
+	egress.active[tunnel] = struct{}{}
+	egress.mu.Unlock()
+	defer func() {
+		egress.mu.Lock()
+		delete(egress.active, tunnel)
+		egress.mu.Unlock()
+	}()
+	if err := client.SetDeadline(time.Time{}); err != nil {
+		return
+	}
+	if _, err := stream.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+		return
+	}
+	if err := stream.Flush(); err != nil {
+		return
+	}
+	copyNativeModelTunnel(client, upstream, stream.Reader)
+}
+
+func copyNativeModelTunnel(client, upstream net.Conn, clientReader io.Reader) {
+	copyDirection := func(destination net.Conn, source io.Reader) {
+		if _, err := io.Copy(destination, source); err != nil {
+			_ = client.Close()
+			_ = upstream.Close()
+			return
+		}
+		if half, ok := destination.(interface{ CloseWrite() error }); ok {
+			_ = half.CloseWrite()
+		} else {
+			_ = destination.Close()
+		}
+	}
+	outgoing := make(chan struct{})
+	go func() {
+		copyDirection(upstream, clientReader)
+		close(outgoing)
+	}()
+	copyDirection(client, upstream)
+	<-outgoing
+}
+
+func (egress *nativeModelEgress) Close() error {
+	egress.closeOnce.Do(func() {
+		egress.mu.Lock()
+		egress.closed = true
+		for tunnel := range egress.active {
+			_ = tunnel.client.Close()
+			_ = tunnel.upstream.Close()
+		}
+		egress.mu.Unlock()
+		egress.cancel()
+		serverErr := egress.server.Close()
+		listenerErr := egress.listener.Close()
+		if errors.Is(serverErr, net.ErrClosed) {
+			serverErr = nil
+		}
+		if errors.Is(listenerErr, net.ErrClosed) {
+			listenerErr = nil
+		}
+		<-egress.served
+		egress.handlers.Wait()
+		removeErr := os.Remove(filepath.Dir(egress.SocketPath))
+		if os.IsNotExist(removeErr) {
+			removeErr = nil
+		}
+		egress.closeErr = errors.Join(listenerErr, serverErr, removeErr)
+	})
+	return egress.closeErr
+}

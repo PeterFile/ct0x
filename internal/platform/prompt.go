@@ -16,10 +16,11 @@ const systemPrompt = "你是 Agent Workspace 的协作成员。仅使用本轮�
 const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
-	request    domain.RunRequest
-	sequence   int64
-	revision   string
-	workInputs []domain.ID
+	request        domain.RunRequest
+	nativeBaseline domain.NativeInventoryReference
+	sequence       int64
+	revision       string
+	workInputs     []domain.ID
 }
 
 func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, err error) {

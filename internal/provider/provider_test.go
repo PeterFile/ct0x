@@ -138,6 +138,29 @@ func TestProviderFixture(t *testing.T) {
 			if method == "thread/resume" && params["threadId"] != "native-1" {
 				os.Exit(12)
 			}
+			if strings.HasPrefix(mode, "native-") {
+				if params["sandbox"] != nil || params["approvalPolicy"] != "never" {
+					os.Exit(23)
+				}
+				var environments []any
+				if method == "thread/start" {
+					var ok bool
+					environments, ok = params["environments"].([]any)
+					if !ok || len(environments) != 1 {
+						os.Exit(25)
+					}
+				} else {
+					roots, ok := params["runtimeWorkspaceRoots"].([]any)
+					if !ok || params["environments"] != nil {
+						os.Exit(26)
+					}
+					environments = []any{map[string]any{"environmentId": codexWorkerEnvironment, "cwd": params["cwd"], "runtimeWorkspaceRoots": roots}}
+				}
+				if mode == "native-wrong-environment" {
+					environments[0].(map[string]any)["environmentId"] = "local"
+				}
+				thread["thread"].(map[string]any)["environments"] = environments
+			}
 			result(thread)
 			if method == "thread/resume" {
 				resuming = true
@@ -178,7 +201,17 @@ func TestProviderFixture(t *testing.T) {
 			}
 			result(map[string]any{"data": []any{map[string]any{"name": "aw_member", "runtimeStatus": "connected", "tools": tools}}})
 		case "turn/start":
-			input := msg["params"].(map[string]any)["input"].([]any)
+			params := msg["params"].(map[string]any)
+			if strings.HasPrefix(mode, "native-") {
+				environments, ok := params["environments"].([]any)
+				sandbox, sandboxed := params["sandboxPolicy"].(map[string]any)
+				if !ok || len(environments) != 1 || environments[0].(map[string]any)["environmentId"] != codexWorkerEnvironment ||
+					!sandboxed || sandbox["type"] != "externalSandbox" || sandbox["networkAccess"] != "restricted" ||
+					params["approvalPolicy"] != "never" || os.WriteFile("turn-observed", []byte("remote-worker"), 0600) != nil {
+					os.Exit(24)
+				}
+			}
+			input := params["input"].([]any)
 			if len(input) != 1 || input[0].(map[string]any)["text"] != "only new input" {
 				os.Exit(14)
 			}

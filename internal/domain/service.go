@@ -43,9 +43,10 @@ func (c Code) Error() string {
 }
 
 type Problem struct {
-	Code    Code              `json:"code"`
-	Message string            `json:"message"`
-	Writes  []ReconcileDetail `json:"writes,omitempty"`
+	Code         Code                   `json:"code"`
+	Message      string                 `json:"message"`
+	Writes       []ReconcileDetail      `json:"writes,omitempty"`
+	NativeReview *NativeReconcileReview `json:"native_review,omitempty"`
 }
 
 func (p Problem) Error() string {
@@ -105,6 +106,12 @@ type Provider interface {
 	Compact(context.Context, RunRequest) (CompactionReceipt, error)
 	Inspect(context.Context, ProcessIdentity) (ProcessState, error)
 	Cancel(context.Context, ProcessIdentity, string) error
+}
+
+type NativeExecutionProvider interface {
+	Provider
+	SupportsNativeExecution(providerID string) bool
+	InspectNativeWorker(context.Context, NativeWorkerIdentity) (ProcessState, error)
 }
 
 type GatedLaunchProvider interface {

@@ -150,6 +150,9 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 			return
 		}
 		out.ExecutableIdentity = binding.identity(binding.contentSHA256)
+		if out.ID == "codex" {
+			out.NativeExecution = codexNativeReadiness(out.Version)
+		}
 		if ctx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume) {
 			if selected && binding.fromMetadata {
 				out.DiscoveredExecutableIdentity = binding.identity("")

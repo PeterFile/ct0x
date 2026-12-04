@@ -162,6 +162,7 @@ type ExecutionReceipt struct {
 	AcceptedAt      *time.Time           `json:"accepted_at,omitempty"`
 	FinishedAt      *time.Time           `json:"finished_at,omitempty"`
 	Provider        *ProviderRunEvidence `json:"provider,omitempty"`
+	NativeWorker    *NativeWorkerReceipt `json:"native_worker,omitempty"`
 }
 
 type Turn struct {
@@ -188,7 +189,12 @@ type TrustLevel string
 const (
 	TrustedLocal    TrustLevel = "trusted_local"
 	ProviderSandbox TrustLevel = "provider_sandbox"
+	OSKernelSandbox TrustLevel = "os_kernel_sandbox"
 )
+
+func (trust TrustLevel) Sandboxed() bool {
+	return trust == ProviderSandbox || trust == OSKernelSandbox
+}
 
 type RunRequest struct {
 	ProviderID      string
@@ -205,9 +211,11 @@ type RunRequest struct {
 	MCPToken        string
 	ClaimToken      string
 	Trust           TrustLevel
+	NativeScope     *NativeExecutionScope
 }
 
 type ProviderEvent struct {
+	NativeWorker    *NativeWorkerLease
 	Activity        *ProviderActivity
 	Process         *ProcessIdentity
 	AcceptedAt      *time.Time
@@ -280,6 +288,11 @@ type ProviderConnectivityEvidence struct {
 	ObservedAt time.Time    `json:"observed_at"`
 }
 
+type NativeExecutionReadiness struct {
+	Ready  bool   `json:"ready"`
+	Reason string `json:"reason,omitempty"`
+}
+
 type ProviderStatus struct {
 	ID                   string                        `json:"id"`
 	Name                 string                        `json:"name"`
@@ -294,6 +307,7 @@ type ProviderStatus struct {
 	Account              AccountState                  `json:"account"`
 	Connectivity         ConnectivityState             `json:"connectivity"`
 	Capabilities         AdapterCapabilities           `json:"capabilities"`
+	NativeExecution      *NativeExecutionReadiness     `json:"native_execution,omitempty"`
 	MCPToolRoute         bool                          `json:"verifier_tools"`
 	Evidence             string                        `json:"evidence,omitempty"`
 	CheckedAt            time.Time                     `json:"checked_at"`
@@ -356,9 +370,10 @@ const (
 )
 
 type ReconcileInput struct {
-	Process       ProcessIdentity `json:"process"`
-	Mode          ReconcileMode   `json:"mode"`
-	Confirmations []ReconcileHash `json:"confirmations,omitempty"`
+	Process        ProcessIdentity `json:"process"`
+	Mode           ReconcileMode   `json:"mode"`
+	Confirmations  []ReconcileHash `json:"confirmations,omitempty"`
+	NativeRevision string          `json:"native_revision,omitempty"`
 }
 
 type ReconcileHash struct {
@@ -376,6 +391,12 @@ type ReconcileDetail struct {
 	PreimageExists bool   `json:"preimage_exists"`
 	ObservedHash   string `json:"observed_hash"`
 	ObservedExists bool   `json:"observed_exists"`
+}
+
+type NativeReconcileReview struct {
+	Revision string   `json:"revision"`
+	Count    int      `json:"count"`
+	Paths    []string `json:"paths"`
 }
 
 type ReconcileResult struct {

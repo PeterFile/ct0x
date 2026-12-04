@@ -72,6 +72,22 @@ func (r repository) WorktreeApplication(projectID, attemptID domain.ID) (domain.
 	return result, err
 }
 
+func (r repository) NativeWorkerRecord(scope domain.Scope, turnID domain.ID) (domain.NativeWorkerRecord, error) {
+	var lease domain.NativeWorkerRecord
+	var raw string
+	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_json FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type='turn' AND entity_id=? AND project_id=? AND channel_id=? AND event_type='native_worker_armed'
+		ORDER BY seq DESC LIMIT 1`, turnID, scope.ProjectID, scope.ChannelID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return lease, domain.NotFound
+	}
+	if err != nil {
+		return lease, dbError(err)
+	}
+	err = json.Unmarshal([]byte(raw), &lease)
+	return lease, err
+}
+
 func (r repository) WorktreeRevision(projectID, attemptID domain.ID) (string, error) {
 	return r.auditRevision(projectID, attemptID, "worktree", "worktree_seal")
 }

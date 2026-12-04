@@ -1,0 +1,350 @@
+package localsandbox
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	bwrapPath  = "/usr/bin/bwrap"
+	helperPath = "/.agent-workspace/jail"
+	tmpPath    = "/.agent-workspace/tmp"
+	helperArg  = "agent-workspace-linux-jail"
+	pendingFD  = "unattached"
+)
+
+type bindRoot struct {
+	Path   string
+	Device uint64
+	Inode  uint64
+	Write  bool
+}
+
+type launchPlan struct {
+	Roots            []bindRoot
+	ReadFiles        []string
+	Executable       bindRoot
+	WorkingDirectory bindRoot
+	Scratch          string
+}
+
+var systemRoots = []string{"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/include", "/usr/share", "/usr/libexec", "/bin", "/sbin", "/lib", "/lib64"}
+var systemFiles = []string{"/etc/ld.so.cache", "/etc/localtime", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group"}
+
+func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
+	cwd, err := canonicalRoot(spec.WorkingDir)
+	if err != nil {
+		return nil, err
+	}
+	private, err := canonicalRoot(spec.PrivateDir)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, fmt.Errorf("工作程序路径必须是规范绝对路径")
+	}
+	executable, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := identify(executable, false)
+	if err != nil {
+		return nil, err
+	}
+
+	protected, err := protectedPaths(spec.ProtectedPaths)
+	if err != nil {
+		return nil, err
+	}
+	if err := exclude(executable, protected); err != nil {
+		return nil, err
+	}
+	if err := exclude(private, protected); err != nil {
+		return nil, err
+	}
+	var privateStat unix.Stat_t
+	if err := unix.Stat(private, &privateStat); err != nil {
+		return nil, err
+	}
+	if privateStat.Uid != uint32(os.Geteuid()) || privateStat.Mode&0077 != 0 {
+		return nil, fmt.Errorf("工作器私有目录必须由当前用户独占")
+	}
+	mounts, aliases, err := systemMounts(protected)
+	if err != nil {
+		return nil, err
+	}
+	working, err := identify(cwd, true)
+	if err != nil {
+		return nil, err
+	}
+	plan := launchPlan{Executable: entry, WorkingDirectory: working, Scratch: tmpPath}
+	for system := range mounts {
+		if overlaps(system, private) {
+			return nil, fmt.Errorf("工作器私有目录与系统工具链重叠")
+		}
+	}
+	if err := addDirectory(mounts, private, true); err != nil {
+		return nil, err
+	}
+	workdirGranted := false
+	for _, roots := range []struct {
+		paths     []string
+		write     bool
+		workspace bool
+	}{
+		{spec.ReadOnlyRoots, false, true}, {spec.WritableRoots, true, true}, {spec.ToolchainRoots, false, false},
+	} {
+		for _, path := range roots.paths {
+			root, err := canonicalRoot(path)
+			if err != nil {
+				return nil, err
+			}
+			if err := exclude(root, protected); err != nil {
+				return nil, err
+			}
+			if overlaps(root, private) {
+				return nil, fmt.Errorf("授权目录与工作器私有目录重叠")
+			}
+			if roots.workspace && within(root, cwd) {
+				workdirGranted = true
+			}
+			if roots.write {
+				for _, system := range systemRoots {
+					if overlaps(system, root) {
+						return nil, fmt.Errorf("写入目录与系统工具链重叠")
+					}
+				}
+			}
+			if err := addDirectory(mounts, root, roots.write); err != nil {
+				return nil, err
+			}
+			if want, ok := spec.ExpectedRootKeys[path]; ok {
+				actual := mounts[root]
+				if got := fmt.Sprintf("workspace:%d:%d", actual.Device, actual.Inode); want != got {
+					return nil, fmt.Errorf("授权目录已换位: %s", path)
+				}
+			}
+		}
+	}
+	if !workdirGranted {
+		return nil, fmt.Errorf("工作目录不在授权范围内")
+	}
+	for _, root := range mounts {
+		if root.Write && within(root.Path, executable) {
+			return nil, fmt.Errorf("工作程序必须置于只读工具范围")
+		}
+		plan.Roots = append(plan.Roots, root)
+	}
+	slices.SortFunc(plan.Roots, func(a, b bindRoot) int { return strings.Compare(a.Path, b.Path) })
+
+	if _, err := os.Stat(bwrapPath); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	hostExe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	hostExe, err = filepath.EvalSymlinks(hostExe)
+	if err != nil {
+		return nil, err
+	}
+	for _, root := range plan.Roots {
+		if root.Write && within(root.Path, hostExe) {
+			return nil, fmt.Errorf("工作树不可包含工作台程序")
+		}
+	}
+	argv := []string{"--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-uts", "--unshare-net", "--disable-userns", "--die-with-parent", "--new-session", "--clearenv", "--dev", "/dev", "--proc", "/proc", "--tmpfs", tmpPath}
+	for _, root := range plan.Roots {
+		option := "--ro-bind"
+		if root.Write {
+			option = "--bind"
+		}
+		argv = append(argv, option, root.Path, root.Path)
+	}
+	for _, pair := range aliases {
+		argv = append(argv, "--symlink", pair.target, pair.path)
+	}
+	for _, file := range systemFiles {
+		if err := exclude(file, protected); err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(file); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		argv = append(argv, "--ro-bind", file, file)
+		plan.ReadFiles = append(plan.ReadFiles, file)
+	}
+	searchPath := append([]string{"/usr/bin", "/bin"}, toolBins(spec.ToolchainRoots)...)
+	argv = append(argv, "--ro-bind", executable, executable, "--ro-bind", hostExe, helperPath,
+		"--setenv", "PATH", strings.Join(searchPath, ":"), "--setenv", "HOME", private,
+		"--setenv", "LC_ALL", "C", "--setenv", "TMPDIR", tmpPath,
+		"--chdir", cwd, "--", helperPath, helperArg, pendingFD)
+	data, err := json.Marshal(plan)
+	if err != nil {
+		return nil, err
+	}
+	argv = append(argv, string(data), executable)
+	argv = append(argv, args...)
+	cmd := exec.Command(bwrapPath, argv...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+	return cmd, nil
+}
+
+type alias struct{ path, target string }
+
+func systemMounts(protected []string) (map[string]bindRoot, []alias, error) {
+	roots := make(map[string]bindRoot)
+	var aliases []alias
+	for _, path := range systemRoots {
+		root, err := filepath.EvalSymlinks(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := exclude(root, protected); err != nil {
+			return nil, nil, err
+		}
+		if err := addDirectory(roots, root, false); err != nil {
+			return nil, nil, err
+		}
+		if path != root {
+			aliases = append(aliases, alias{path, root})
+		}
+	}
+	return roots, aliases, nil
+}
+
+func protectedPaths(paths []string) ([]string, error) {
+	result := make([]string, 0, len(paths)*2)
+	for _, path := range paths {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return nil, fmt.Errorf("保护路径必须是规范绝对路径")
+		}
+		result = append(result, path)
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			result = append(result, real)
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func canonicalRoot(path string) (string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", fmt.Errorf("目录必须是规范绝对路径")
+	}
+	root, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	if root != path {
+		return "", fmt.Errorf("授权目录必须使用实际路径: %s", root)
+	}
+	for _, reserved := range []string{"/.agent-workspace", "/proc", "/dev", "/sys", "/etc"} {
+		if overlaps(reserved, root) {
+			return "", fmt.Errorf("目录与沙箱入口或系统目录重叠")
+		}
+	}
+	return root, nil
+}
+
+func addDirectory(roots map[string]bindRoot, path string, write bool) error {
+	if existing, ok := roots[path]; ok {
+		if existing.Write != write {
+			return fmt.Errorf("同一目录同时标记为只读和可写: %s", path)
+		}
+		return nil
+	}
+	root, err := identify(path, true)
+	if err != nil {
+		return err
+	}
+	root.Write = write
+	roots[root.Path] = root
+	return nil
+}
+
+func identify(path string, directory bool) (bindRoot, error) {
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		return bindRoot{}, err
+	}
+	mode := uint32(unix.S_IFREG)
+	if directory {
+		mode = unix.S_IFDIR
+	}
+	if st.Mode&unix.S_IFMT != mode {
+		return bindRoot{}, fmt.Errorf("路径类型与执行范围不符: %s", path)
+	}
+	return bindRoot{Path: path, Device: uint64(st.Dev), Inode: st.Ino}, nil
+}
+
+func exclude(path string, protected []string) error {
+	for _, blocked := range protected {
+		if overlaps(path, blocked) {
+			return fmt.Errorf("内核沙箱无法挂载与保护路径重叠的目录或文件: %s", path)
+		}
+	}
+	return nil
+}
+
+func overlaps(a, b string) bool { return within(a, b) || within(b, a) }
+
+func within(root, path string) bool {
+	return root == "/" || root == path || strings.HasPrefix(path, root+"/")
+}
+
+func toolBins(roots []string) []string {
+	var bins []string
+	for _, root := range roots {
+		bins = append(bins, filepath.Join(root, "bin"))
+	}
+	return bins
+}
+
+func commandHelperIndex(cmd *exec.Cmd) (int, error) {
+	if cmd == nil || cmd.Path != bwrapPath || cmd.Process != nil || len(cmd.ExtraFiles) != 0 {
+		return 0, fmt.Errorf("工作器必须在启动及附加文件描述符之前绑定内核回执")
+	}
+	for i, arg := range cmd.Args {
+		if arg == "--" && i+4 < len(cmd.Args) && cmd.Args[i+1] == helperPath && cmd.Args[i+2] == helperArg && cmd.Args[i+3] == pendingFD {
+			return i + 3, nil
+		}
+	}
+	return 0, fmt.Errorf("无法为该命令绑定内核回执")
+}
+
+func (r bindRoot) check(directory bool) error {
+	actual, err := identify(r.Path, directory)
+	if err != nil {
+		return err
+	}
+	if r.Device != actual.Device || r.Inode != actual.Inode {
+		return fmt.Errorf("挂载身份与授权不符: %s", r.Path)
+	}
+	return nil
+}
+
+func helperDescriptor() (int, error) {
+	if len(os.Args) < 5 {
+		return -1, fmt.Errorf("工作器缺少放行凭据")
+	}
+	fd, err := strconv.Atoi(os.Args[2])
+	if err != nil || fd != 3 {
+		return -1, fmt.Errorf("工作器缺少放行凭据")
+	}
+	return fd, nil
+}
