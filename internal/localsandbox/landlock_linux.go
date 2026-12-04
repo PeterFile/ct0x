@@ -33,7 +33,7 @@ func init() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(127)
 	}
-	os.Exit(127)
+	os.Exit(0)
 }
 
 func runHelper() error {
