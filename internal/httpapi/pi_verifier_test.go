@@ -29,6 +29,7 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 	}{
 		{"unknown_default", unavailableVendor, false, domain.AccountUnknown, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"logged_out_default", unavailableVendor, true, domain.AccountLoggedOut, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
+		{"revoked_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureModel}},
 		{"ready_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureOtherVendor, Model: "another-model"}},
 		{"ready_default_bare_slash", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"ready_default_bare", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureBareModel}},
@@ -166,6 +167,9 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 				request(unknownBare.ID, "reject-unknown-bare", 403, nil)
 			}
 			auth(`{}`)
+			if tc.name == "revoked_default" {
+				assertCandidates(candidates())
+			}
 			request(verifier.ID, "verify", 403, nil)
 			auth(piFixtureAuth)
 			var pending domain.Verification
