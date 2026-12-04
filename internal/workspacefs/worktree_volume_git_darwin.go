@@ -87,6 +87,24 @@ func MaterializeWorktreeVolume(ctx context.Context, parent string, attemptID dom
 	return checked, nil
 }
 
+func InspectWritableWorktreeVolumeCheckout(ctx context.Context, parent string, attemptID domain.ID, generation string) (WorktreeVolumeCheckout, error) {
+	control, err := openVolumeControl(parent, attemptID, false, darwinWorktreeVolumeDriver{run: runWorktreeVolumeTool})
+	if err != nil {
+		return WorktreeVolumeCheckout{}, err
+	}
+	defer control.lock.Close()
+	volume, _, err := control.observe(ctx)
+	if err != nil {
+		return WorktreeVolumeCheckout{}, err
+	}
+	checkout := control.state.Checkout
+	if volume.Generation != generation || volume.Phase != WorktreeVolumeWritable || volume.Mount != WorktreeVolumeWriteMount ||
+		checkout == nil || checkout.Root == (volumeBackingIdentity{}) {
+		return WorktreeVolumeCheckout{}, ErrWorktreeVolumeChanged
+	}
+	return checkVolumeCheckout(ctx, volume, volume.WritablePath, control.dir, *checkout)
+}
+
 func InspectWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string) (WorktreeVolumeSnapshot, error) {
 	return withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, nil)
 }

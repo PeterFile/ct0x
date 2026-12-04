@@ -296,6 +296,13 @@ func TestDarwinWorktreeVolumeReal(t *testing.T) {
 	if err != nil || replay != checkout || checkout.RootIdentity == "" {
 		t.Fatalf("materialized retry: %+v, %v", replay, err)
 	}
+	writable, err := InspectWritableWorktreeVolumeCheckout(ctx, parent, "synthetic", volume.Generation)
+	if err != nil || writable != checkout {
+		t.Fatalf("writable checkout inspection: %+v, %v", writable, err)
+	}
+	if _, err := InspectWritableWorktreeVolumeCheckout(ctx, parent, "synthetic", "unrelated-generation"); !errors.Is(err, ErrWorktreeVolumeChanged) {
+		t.Fatalf("wrong writable generation: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(parent, "filter-executed")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("source filter ran: %v", err)
 	}
@@ -332,6 +339,9 @@ func TestDarwinWorktreeVolumeReal(t *testing.T) {
 	}
 	if _, err := os.OpenFile(file, os.O_WRONLY, 0); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("retired write path: %v", err)
+	}
+	if _, err := InspectWritableWorktreeVolumeCheckout(ctx, parent, "synthetic", volume.Generation); !errors.Is(err, ErrWorktreeVolumeChanged) {
+		t.Fatalf("sealed generation became writable: %v", err)
 	}
 	snapshot, err := InspectWorktreeVolumeSnapshot(ctx, parent, "synthetic", volume.Generation)
 	if err != nil || snapshot.Head != head || snapshot.RootIdentity != checkout.RootIdentity ||

@@ -135,12 +135,26 @@ func (s *Service) createVolumeCheckout(ctx context.Context, job run, source doma
 }
 
 func (s *Service) prepareWorktreeVolumeLaunch(ctx context.Context, job run, request *domain.RunRequest) error {
+	planned, err := view(ctx, s, func(r domain.Reader) (*domain.WorktreeVolumeRecord, error) {
+		return readWorktreeVolume(r, job.turn, job.attempt.ID)
+	})
+	if err != nil {
+		return err
+	}
+	if planned == nil || planned.Generation == "" || planned.LaunchInvoked || planned.Fence != "" || !stoppedBeforeLaunch(job.turn) {
+		return domain.PreconditionFailed
+	}
+	checkout, err := workspacefs.InspectWritableWorktreeVolumeCheckout(ctx, s.worktreeVolumesDir(), job.attempt.ID, planned.Generation)
+	if err != nil || checkout.Volume.VolumeUUID != planned.VolumeUUID || checkout.RootIdentity != planned.RootIdentity ||
+		checkout.WorktreePath != planned.WritableRoot || checkout.BaseCommit != planned.BaseCommit {
+		return worktreeReviewError(errors.Join(workspacefs.ErrWorktreeVolumeChanged, err))
+	}
 	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		record, err := readWorktreeVolume(tx, job.turn, job.attempt.ID)
 		if err != nil {
 			return err
 		}
-		if record == nil || record.Generation == "" || record.LaunchInvoked || record.Fence != "" || !stoppedBeforeLaunch(job.turn) {
+		if record == nil || !sameWorktreeVolume(*record, *planned) {
 			return domain.PreconditionFailed
 		}
 		scope, err := currentNativeExecutionScope(tx, job)
