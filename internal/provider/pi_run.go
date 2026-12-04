@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -17,6 +18,16 @@ import (
 
 const piRebindCommand = "aw-member-rebind"
 const piBindingAck = "member-binding.ack"
+const nativePiModelAPI = "openai-codex-responses"
+
+type nativePiRun interface {
+	command() *exec.Cmd
+	start(context.Context, func(domain.ProviderEvent) error) error
+	activate(*wire) error
+	requireWorker() error
+	oauthDenied() bool
+	close() (*domain.NativeWorkerReceipt, error)
+}
 
 type piRun struct {
 	wire            *wire
@@ -30,16 +41,32 @@ type piRun struct {
 	expires         time.Time
 	cancelled       bool
 	retired         bool
+	kernel          nativePiRun
+	nativeReceipt   *domain.NativeWorkerReceipt
+	nativeCloseErr  error
 }
 
-func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (domain.ExecutionReceipt, error) {
+	return p.executePiWithNativeOptions(ctx, binary, binding, req, event, compact, nativePiOptions{})
+}
+
+func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest,
+	event func(domain.ProviderEvent) error, compact bool, options nativePiOptions) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
 	if strings.HasPrefix(strings.TrimSpace(req.Model), "-") {
 		return r, domain.Invalid
 	}
+	if binding == nil {
+		return r, piAccountUnavailable
+	}
 	account := binding.piAccount
 	var model domain.PiModel
-	if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
+	if req.NativeScope != nil {
+		if compact || event == nil {
+			return r, domain.Invalid
+		}
+		account, err = nativePiAccount(binding, req)
+	} else if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
 		model, err = binding.verifierModel(ctx, req.Model)
 	} else if !binding.accountReady {
 		model = account.alternateModel(req.Model)
@@ -63,7 +90,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	}
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
-	reusable := !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
+	reusable := req.NativeScope == nil && !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	id := req.SessionID
 
 	p.runMu.Lock()
@@ -108,6 +135,16 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 			r.State = domain.RunUnknown
 			r.Reason = "提供方进程组退出未获证实，需对账"
 		}
+		if req.NativeScope != nil {
+			r.NativeWorker = run.nativeReceipt
+			if run.nativeCloseErr != nil {
+				err = errors.Join(err, run.nativeCloseErr)
+			}
+			if run.kernel != nil && run.kernel.oauthDenied() {
+				r.Reason = "Pi 登录凭据需要在原 CLI 中重新授权"
+				err = errors.Join(err, domain.Problem{Code: domain.Unavailable, Message: r.Reason})
+			}
+		}
 		if r.State == domain.RunUnknown && r.Reason == "" {
 			r.Reason = "提供方未返回可核验的终态，需对账"
 		}
@@ -134,7 +171,7 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	var state piState
 	for {
 		if !warm {
-			uncertain, startErr := p.startPi(ctx, run, req, account, event)
+			uncertain, startErr := p.startPi(ctx, run, req, account, event, options)
 			if startErr != nil {
 				if uncertain {
 					r.State = domain.RunUnknown
@@ -143,13 +180,21 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 			}
 			r.Process = run.identity
 		}
-		state, err = run.verifiedState(ctx, req, account.model, binding.accountReady && !model.Valid())
+		state, err = run.verifiedState(ctx, req, account.model, req.NativeScope == nil && binding.accountReady && !model.Valid())
 		if err != nil {
 			var problem domain.Problem
 			if errors.As(err, &problem) {
 				r.Reason = problem.Message
 			}
 			return r, err
+		}
+		if run.kernel != nil {
+			if state.Model.API != nativePiModelAPI {
+				return r, piModelMismatch
+			}
+			if err := run.kernel.activate(run.wire); err != nil {
+				return r, err
+			}
 		}
 		if req.MCPToken == "" {
 			break
@@ -183,6 +228,11 @@ func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelectio
 	}
 	if err = binding.check(); err != nil {
 		return r, err
+	}
+	if run.kernel != nil {
+		if err := run.kernel.requireWorker(); err != nil {
+			return r, err
+		}
 	}
 	err = runPi(run.wire, req, state, &r, event, compact)
 	return r, err
@@ -233,26 +283,35 @@ func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domai
 	return nil
 }
 
-func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, event func(domain.ProviderEvent) error) (bool, error) {
+func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, event func(domain.ProviderEvent) error,
+	options nativePiOptions) (bool, error) {
 	var err error
 	run.dir, err = os.MkdirTemp(p.runtimeDir, "pi-")
 	if err != nil {
 		return false, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
 	}
 	binding := ""
-	if req.MCPToken != "" {
+	if req.MCPToken != "" || req.NativeScope != nil {
 		run.bindingDir, err = os.MkdirTemp(p.runtimeDir, "pi-binding-")
 		if err != nil {
 			return false, err
 		}
 		binding = run.bindingPath()
 	}
-	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, account, binding)
-	run.cleanupHome = cleanup
-	if err != nil {
-		return false, err
+	var cmd *exec.Cmd
+	if req.NativeScope != nil {
+		run.kernel, err = prepareNativePi(ctx, p, run, req, account, options)
+		if err != nil {
+			return false, err
+		}
+		cmd = run.kernel.command()
+	} else {
+		cmd, run.cleanupHome, err = p.piCommand(run.scope.binary.Path, run.dir, req, account, binding)
+		if err != nil {
+			return false, err
+		}
+		cmd.Dir = req.CWD
 	}
-	cmd.Dir = req.CWD
 	forward := run.scope.binding.launchGate(event)
 	bind := forward
 	if forward != nil {
@@ -274,6 +333,11 @@ func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunReques
 	run.identity = w.identity
 	run.wire = w
 	p.runMu.Unlock()
+	if run.kernel != nil {
+		if err := run.kernel.start(ctx, forward); err != nil {
+			return false, err
+		}
+	}
 	return false, nil
 }
 
@@ -329,7 +393,11 @@ func (r *piRun) rebind(token string) (bool, error) {
 		return false, protocolError
 	}
 
-	ack := filepath.Join(r.dir, piBindingAck)
+	ackDir := r.dir
+	if r.kernel != nil {
+		ackDir = r.bindingDir
+	}
+	ack := filepath.Join(ackDir, piBindingAck)
 	if err := os.Remove(ack); err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
@@ -391,6 +459,11 @@ func (p *Provider) closePi(id domain.ID, run *piRun) (absent, clean bool) {
 		run.wire = nil
 	}
 	absent = run.identity.PGID == 0 || errors.Is(syscall.Kill(-run.identity.PGID, 0), syscall.ESRCH)
+	if run.kernel != nil {
+		run.nativeReceipt, run.nativeCloseErr = run.kernel.close()
+		absent = absent && (run.nativeReceipt == nil || run.nativeReceipt.Drained)
+		clean = clean && run.nativeCloseErr == nil
+	}
 	run.retired = true
 	if run.bindingDir != "" {
 		_ = os.RemoveAll(run.bindingDir)
