@@ -58,7 +58,7 @@ func (*Provider) SupportsNativeExecution(id string) bool {
 	return id == "codex" || id == "pi"
 }
 
-func codexNativeReadiness(version string) *domain.NativeExecutionReadiness {
+func codexNativeReadiness(version, _ string) *domain.NativeExecutionReadiness {
 	switch {
 	case strings.TrimPrefix(version, "codex-cli ") != nativeCodexVersion:
 		return &domain.NativeExecutionReadiness{Reason: "原生执行需要已检测的 Codex " + nativeCodexVersion}
@@ -78,7 +78,7 @@ func prepareNativeCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if !binary.Bound() {
 		return nil, *executableChanged
 	}
-	if preflight := codexNativeReadiness(binary.Version); !preflight.Ready {
+	if preflight := codexNativeReadiness(binary.Version, binary.Path); !preflight.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: preflight.Reason}
 	}
 	protected, err := workspacefs.NativeHostCredentialPaths()

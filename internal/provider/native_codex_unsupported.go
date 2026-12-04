@@ -16,7 +16,7 @@ func (*Provider) InspectNativeWorker(context.Context, domain.NativeWorkerIdentit
 	return "", domain.Unavailable
 }
 
-func codexNativeReadiness(string) *domain.NativeExecutionReadiness {
+func codexNativeReadiness(string, string) *domain.NativeExecutionReadiness {
 	return nil
 }
 

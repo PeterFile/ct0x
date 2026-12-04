@@ -293,6 +293,20 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 	if proof := run.volumeLaunchStopped(ctx); proof != nil {
 		t.Fatalf("permitted run returned a stopped-launch proof: %+v", proof)
 	}
+	t.Run("prepare-cancelled", func(t *testing.T) {
+		runDir, err := os.MkdirTemp(scratch, "codex-cancelled-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancelled, stop := context.WithCancel(ctx)
+		stop()
+		if _, err := prepareDarwinCodex(cancelled, selection, runDir, req, dial, ca); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled preparation returned %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(runDir, "control", "application")); !os.IsNotExist(err) {
+			t.Fatalf("cancelled preparation retained a staged executable: %v", err)
+		}
+	})
 	for _, stage := range []string{"worker-start-fails", "lease-rejected"} {
 		t.Run(stage, func(t *testing.T) {
 			assertDarwinStoppedLaunchFixture(t, ctx, scratch, selection, req, stage == "worker-start-fails")

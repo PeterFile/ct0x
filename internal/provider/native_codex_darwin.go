@@ -76,12 +76,19 @@ func (*Provider) InspectNativeWorker(context.Context, domain.NativeWorkerIdentit
 	return "", domain.Unavailable
 }
 
-func codexNativeReadiness(version string) *domain.NativeExecutionReadiness {
+func codexNativeReadiness(version, path string) *domain.NativeExecutionReadiness {
 	if strings.TrimPrefix(version, "codex-cli ") != darwinNativeCodexVersion {
 		return &domain.NativeExecutionReadiness{Reason: "工作树卷执行需要已检测的 Codex " + darwinNativeCodexVersion}
 	}
 	if _, err := os.Stat(darwinSandbox); err != nil {
 		return &domain.NativeExecutionReadiness{Reason: "找不到 macOS Seatbelt 启动器"}
+	}
+	executable, err := darwinNativeModelPath(path)
+	if err != nil {
+		return &domain.NativeExecutionReadiness{Reason: "无法核验 Codex 可执行文件"}
+	}
+	if _, err := darwinCodexHelperPath(executable); err != nil {
+		return &domain.NativeExecutionReadiness{Reason: err.Error()}
 	}
 	return &domain.NativeExecutionReadiness{Ready: true}
 }
@@ -95,7 +102,7 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if !binary.Bound() {
 		return nil, *executableChanged
 	}
-	if preflight := codexNativeReadiness(binary.Version); !preflight.Ready {
+	if preflight := codexNativeReadiness(binary.Version, binary.Path); !preflight.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: preflight.Reason}
 	}
 	if err := verifyDarwinVolumeRequest(req, "codex"); err != nil {
@@ -131,6 +138,7 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	defer func() {
 		if err != nil {
 			_, _ = run.close()
+			err = errors.Join(err, os.RemoveAll(filepath.Join(controlDir, "application")))
 		}
 	}()
 	run.helper, err = prepareDarwinCodexHelper(controlDir, launcher, executable)

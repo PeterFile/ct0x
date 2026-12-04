@@ -36,7 +36,7 @@ AW_RUN_WORKTREE_E2E=1 go test -count=1 -run '^TestWorktreeWriteUsesPrivateAttemp
 
 ## macOS 内核工作树验收
 
-在实机使用 Seatbelt、APFS 和支持相对路径工作树的系统 Git。夹具使用已安装的 Codex 0.172.0、私有回环合成模型和认证文件，可重放普通封卷、忙卷保锁、运行中 diff、无 worker 与租约拒绝两类启动收尾。
+在实机使用 Seatbelt、APFS 和支持相对路径工作树的系统 Git。夹具使用已安装的 Codex 0.172.0、私有回环合成模型和认证文件，可重放 Code Mode 调用原生 Shell 与补丁、普通封卷、忙卷保锁、运行中 diff、无 worker 与租约拒绝两类启动收尾。`TestDarwinNativeCodexHelperKernelBoundary` 使用同一生产 Seatbelt 规则与 Go 测试探针直接核验内核拒绝，不依赖 Codex 安装或额外 C 编译器。
 
 ```sh
 fixture=$(mktemp -d /private/tmp/aw-codex-volume.XXXXXX)

@@ -62,17 +62,25 @@ type darwinCodexHelper struct {
 	done           chan struct{}
 }
 
-func prepareDarwinCodexHelper(controlDir, launcher, codex string) (*darwinCodexHelper, error) {
+func darwinCodexHelperPath(codex string) (string, error) {
 	helper := filepath.Join(filepath.Dir(filepath.Dir(codex)), "codex-resources", darwinCodexHelperName)
 	if _, err := os.Lstat(helper); os.IsNotExist(err) {
 		helper = filepath.Join(filepath.Dir(codex), darwinCodexHelperName)
 	}
 	info, err := os.Lstat(helper)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || info.Mode().Perm()&0022 != 0 {
-		return nil, domain.Problem{Code: domain.Unavailable, Message: "无法核验此 Codex 安装附带的 Code Mode 工具宿主"}
+		return "", domain.Problem{Code: domain.Unavailable, Message: "无法核验此 Codex 安装附带的 Code Mode 工具宿主"}
 	}
 	if resolved, err := filepath.EvalSymlinks(helper); err != nil || resolved != helper {
-		return nil, domain.Problem{Code: domain.Unavailable, Message: "无法核验此 Codex 安装附带的 Code Mode 工具宿主"}
+		return "", domain.Problem{Code: domain.Unavailable, Message: "无法核验此 Codex 安装附带的 Code Mode 工具宿主"}
+	}
+	return helper, nil
+}
+
+func prepareDarwinCodexHelper(controlDir, launcher, codex string) (*darwinCodexHelper, error) {
+	helper, err := darwinCodexHelperPath(codex)
+	if err != nil {
+		return nil, err
 	}
 	bundle, scratch := filepath.Join(controlDir, "application"), filepath.Join(filepath.Dir(controlDir), "code-mode")
 	for _, path := range []string{bundle, scratch} {
@@ -87,11 +95,7 @@ func prepareDarwinCodexHelper(controlDir, launcher, codex string) (*darwinCodexH
 	if err := os.Symlink(launcher, trampoline); err != nil {
 		return nil, err
 	}
-	policy := darwinNativeProfile{readTrees: []string{scratch}, readFiles: []string{helper},
-		writeTrees: []string{scratch}, execFiles: []string{helper}}
-	cmd, err := policy.sandboxedCommand(filepath.Join(controlDir, "code-mode.sbpl"), helper, scratch,
-		[]string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + scratch, "TMPDIR=" + scratch, "CODEX_HOME=" + scratch},
-		[]string{"--listen", "grpc+stdio://"})
+	cmd, err := darwinCodexHelperCommand(filepath.Join(controlDir, "code-mode.sbpl"), helper, scratch, "--listen", "grpc+stdio://")
 	if err != nil {
 		return nil, err
 	}
@@ -108,6 +112,13 @@ func prepareDarwinCodexHelper(controlDir, launcher, codex string) (*darwinCodexH
 	return &darwinCodexHelper{controllerPath: entrypoint, trampolinePath: trampoline, cmd: cmd,
 		controllerEnd: os.NewFile(uintptr(fds[0]), "codex-code-mode-control"),
 		helperEnd:     os.NewFile(uintptr(fds[1]), "codex-code-mode-helper")}, nil
+}
+
+func darwinCodexHelperCommand(ruleFile, executable, scratch string, args ...string) (*exec.Cmd, error) {
+	policy := darwinNativeProfile{readTrees: []string{scratch}, readFiles: []string{executable},
+		writeTrees: []string{scratch}, execFiles: []string{executable}}
+	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + scratch, "TMPDIR=" + scratch, "CODEX_HOME=" + scratch}
+	return policy.sandboxedCommand(ruleFile, executable, scratch, env, args)
 }
 
 func cloneDarwinCodexExecutable(source, target string) error {
