@@ -158,13 +158,18 @@ func TestVerifierPassUsesArtifactReadOrderAfterClockRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readAt := time.Now().UTC().Add(time.Hour)
-	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		return tx.InsertAudit(domain.AuditEvent{ID: "read-before-clock-rollback", Scope: identity.Scope, ActorID: identity.MemberID,
-			Type: "artifact_read", EntityType: "turn", EntityID: identity.TurnID, Payload: payload, CreatedAt: readAt})
-	}); err != nil {
-		t.Fatal(err)
+	insertRead := func(id domain.ID, at time.Time) {
+		t.Helper()
+		if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+			return tx.InsertAudit(domain.AuditEvent{ID: id, Scope: identity.Scope, ActorID: identity.MemberID,
+				Type: "artifact_read", EntityType: "turn", EntityID: identity.TurnID, Payload: payload, CreatedAt: at})
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	readAt := time.Now().UTC().Add(time.Hour)
+	insertRead("read-before-clock-rollback", readAt)
+	toolResponse[domain.ToolReadArtifactResult](t, f.tool(verifier, verifierMCP, "read_artifact", string(payload)))
 	pass := func() domain.Verification {
 		t.Helper()
 		return toolResponse[domain.Verification](t, f.tool(verifier, verifierMCP, "record_verification",
@@ -175,6 +180,8 @@ func TestVerifierPassUsesArtifactReadOrderAfterClockRollback(t *testing.T) {
 		t.Fatalf("verdict %+v should cover %v and have an earlier wall time than %s", verdict, ref, readAt)
 	}
 	toolResponse[domain.ToolReadArtifactResult](t, f.tool(verifier, verifierMCP, "read_artifact", string(payload)))
+	lateAt := verdict.CreatedAt.Add(-time.Minute)
+	insertRead("read-after-clock-rollback", lateAt)
 	if replay := pass(); !reflect.DeepEqual(replay, verdict) {
 		t.Fatalf("verdict replay = %+v, want %+v", replay, verdict)
 	}
@@ -182,7 +189,9 @@ func TestVerifierPassUsesArtifactReadOrderAfterClockRollback(t *testing.T) {
 		domain.RunActivity
 		ArtifactReads []struct {
 			ID              domain.ID `json:"id"`
+			CreatedAt       time.Time `json:"created_at"`
 			SupportsVerdict bool      `json:"supports_verdict"`
+			VerdictPosition string    `json:"verdict_position"`
 		} `json:"artifact_reads"`
 	}
 	runPath := "/api/v1/me/agent-runs/" + string(identity.TurnID)
@@ -191,18 +200,22 @@ func TestVerifierPassUsesArtifactReadOrderAfterClockRollback(t *testing.T) {
 		return response[timeline](t, f.request("GET", path, "", "", ""), http.StatusOK)
 	}
 	detail := readActivity(runPath)
-	if len(detail.ArtifactReads) != 2 || detail.ArtifactReads[0].SupportsVerdict ||
-		detail.ArtifactReads[1].ID != "read-before-clock-rollback" || !detail.ArtifactReads[1].SupportsVerdict {
-		t.Fatalf("timeline must distinguish the proof read from the later read: %+v", detail.ArtifactReads)
+	if len(detail.ArtifactReads) != 4 || detail.ArtifactReads[0].ID != "read-after-clock-rollback" || !detail.ArtifactReads[0].CreatedAt.Equal(lateAt) ||
+		detail.ArtifactReads[3].ID != "read-before-clock-rollback" || !detail.ArtifactReads[3].CreatedAt.Equal(readAt) {
+		t.Fatalf("timeline lost a read receipt or changed its wall time: %+v", detail.ArtifactReads)
 	}
-	latest := readActivity(runPath + "/activity?limit=1")
-	if len(latest.ArtifactReads) != 1 || latest.ArtifactReads[0] != detail.ArtifactReads[0] || latest.NextCursor == "" {
-		t.Fatalf("latest activity page = %+v", latest)
-	}
-	earlier := readActivity(runPath + "/activity?limit=1&before=" + url.QueryEscape(latest.NextCursor))
-	if len(earlier.ArtifactReads) != 1 || earlier.ArtifactReads[0] != detail.ArtifactReads[1] || earlier.NextCursor != "" ||
-		earlier.Verification == nil || earlier.Verification.ID != verdict.ID {
-		t.Fatalf("earlier activity page = %+v", earlier)
+	query := url.Values{"limit": {"1"}}
+	positions := []string{"after", "after", "before", "before"}
+	for i, read := range detail.ArtifactReads {
+		if read.VerdictPosition != positions[i] || read.SupportsVerdict != (i == len(positions)-1) {
+			t.Fatalf("read %d = %+v, want verdict position %q", i, read, positions[i])
+		}
+		page := readActivity(runPath + "/activity?" + query.Encode())
+		if len(page.ArtifactReads) != 1 || page.ArtifactReads[0] != read || page.Verification == nil || page.Verification.ID != verdict.ID ||
+			(page.NextCursor == "") != (i == len(positions)-1) {
+			t.Fatalf("activity page %d = %+v, want read %+v and verdict %s", i, page, read, verdict.ID)
+		}
+		query.Set("before", page.NextCursor)
 	}
 	review := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
 	response[domain.Review](t, f.request("POST", f.path()+"/reviews", review, "accept-after-clock-rollback", ""), http.StatusCreated)

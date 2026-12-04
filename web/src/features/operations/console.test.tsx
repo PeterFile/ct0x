@@ -148,6 +148,36 @@ it("时钟回拨后运行时间线在裁决前展示验证依据，保留迟读�
   expect(earlier.getAllByRole("listitem").map(entry => entry.querySelector("time")?.dateTime)).toEqual([2, 8, 4].map(at));
 });
 
+it("时间线按登记顺序区分裁决前后的重读和证据读取", async () => {
+  const artifact = { artifact_id: "artifact", version_id: "pinned-version" };
+  const otherArtifact = { artifact_id: "other-artifact", version_id: "other-version" };
+  const verification = { id: "verdict", outcome: "passed", evidence: "固定版本已核对", created_at: at(4),
+    submission_id: "pinned-submission", artifacts: [artifact, otherArtifact] };
+  const reads = [
+    { ...artifact, id: "after-verdict", created_at: at(3), verdict_position: "after" },
+    { ...artifact, id: "reread-before-verdict", created_at: at(8), verdict_position: "before" },
+    { ...artifact, id: "proof-read", created_at: at(9), verdict_position: "before", supports_verdict: true },
+  ];
+  const request = api({
+    ["GET " + runPath]: page(run),
+    ["GET " + runPath + "/turn"]: { ...run, verification, artifact_reads: reads, activity_next_cursor: "older" },
+    ["GET " + runPath + "/turn/activity?before=older&limit=200"]: { verification, artifact_reads: [
+      { ...otherArtifact, id: "older-proof", created_at: at(7), verdict_position: "before", supports_verdict: true },
+    ] },
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
+  const timeline = () => within(screen.getByRole("list", { name: "运行时间线" }));
+  const displayedTimes = () => timeline().getAllByRole("listitem").map(entry => entry.querySelector("time")?.dateTime);
+  await screen.findByText("固定版本已核对");
+  expect(displayedTimes()).toEqual([2, 9, 8, 4, 3].map(at));
+  expect(timeline().getAllByRole("listitem")[3]).toHaveTextContent("独立验证结论");
+
+  fireEvent.click(screen.getByRole("button", { name: "更早的活动" }));
+  await screen.findByText("older-proof");
+  expect(displayedTimes()).toEqual([2, 7, 4].map(at));
+});
+
 it("第 201 条成员发言可沿同一运行时间线回看", async () => {
   const messages = Array.from({ length: 201 }, (_, i) => ({
     id: `message-${201 - i}`, content: `本轮记录 ${201 - i}`, created_at: at(4),
