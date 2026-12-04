@@ -33,3 +33,42 @@ jobs:
           path: ${{ runner.temp }}/opencode-acp-evidence/
           if-no-files-found: warn
           retention-days: 7
+
+  workspace_registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Prepare bubblewrap
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --unshare-user --unshare-net --ro-bind / / /bin/true
+      - name: Prove the production workspace registration with the pinned CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/opencode-workspace-evidence"
+          (
+            uname -srmo
+            bwrap --version
+            go version
+            fixture=$(bash .github/scripts/install_opencode_acp_fixture.sh "$RUNNER_TEMP/aw-opencode-acp")
+            export AW_TEST_OPENCODE_ACP_BINARY="$fixture"
+            go test -race -count=1 -timeout 5m -v -run '^Test(OpenCode|WorkspaceRunsOpenCodeThroughPrivateModel)' ./internal/provider ./cmd/workspace
+          ) 2>&1 | tee "$RUNNER_TEMP/opencode-workspace-evidence/go-race.log"
+      - name: Retain registration and integration output
+        uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: private-broker-opencode-workspace-evidence
+          path: ${{ runner.temp }}/opencode-workspace-evidence/
+          if-no-files-found: warn
+          retention-days: 7
