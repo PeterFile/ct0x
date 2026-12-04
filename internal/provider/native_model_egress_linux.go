@@ -19,6 +19,13 @@ const nativeModelEgressMaxHandlers = 16
 
 type nativeModelDial func(context.Context, string, string) (net.Conn, error)
 
+type nativeModelEgressScope uint8
+
+const (
+	nativeChatGPTOnly nativeModelEgressScope = iota
+	nativeChatGPTAndAPI
+)
+
 type nativeModelTunnel struct {
 	client   net.Conn
 	upstream net.Conn
@@ -32,6 +39,7 @@ type nativeModelEgress struct {
 	listener   *net.UnixListener
 	served     chan struct{}
 	dial       nativeModelDial
+	scope      nativeModelEgressScope
 	mu         sync.Mutex
 	closed     bool
 	pending    int
@@ -41,7 +49,7 @@ type nativeModelEgress struct {
 	closeErr   error
 }
 
-func newNativeModelEgress(ctx context.Context, privateDir string) (*nativeModelEgress, error) {
+func newNativeModelEgress(ctx context.Context, privateDir string, scope nativeModelEgressScope) (*nativeModelEgress, error) {
 	dialer := net.Dialer{
 		Timeout: 10 * time.Second,
 		Control: func(_ string, address string, _ syscall.RawConn) error {
@@ -51,7 +59,7 @@ func newNativeModelEgress(ctx context.Context, privateDir string) (*nativeModelE
 			return nil
 		},
 	}
-	return newNativeModelEgressWithDial(ctx, privateDir, dialer.DialContext)
+	return newNativeModelEgressWithDial(ctx, privateDir, scope, dialer.DialContext)
 }
 
 func nativeModelPublicAddress(address string) bool {
@@ -64,7 +72,7 @@ func nativeModelPublicAddress(address string) bool {
 	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !carrierGradeNAT.Contains(ip)
 }
 
-func newNativeModelEgressWithDial(parent context.Context, privateDir string, dial nativeModelDial) (*nativeModelEgress, error) {
+func newNativeModelEgressWithDial(parent context.Context, privateDir string, scope nativeModelEgressScope, dial nativeModelDial) (*nativeModelEgress, error) {
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
@@ -96,6 +104,7 @@ func newNativeModelEgressWithDial(parent context.Context, privateDir string, dia
 		listener:   listener,
 		served:     make(chan struct{}),
 		dial:       dial,
+		scope:      scope,
 		active:     make(map[*nativeModelTunnel]struct{}),
 	}
 	egress.server = &http.Server{
@@ -114,7 +123,7 @@ func newNativeModelEgressWithDial(parent context.Context, privateDir string, dia
 	return egress, nil
 }
 
-func nativeModelDestination(req *http.Request) string {
+func nativeModelDestination(req *http.Request, scope nativeModelEgressScope) string {
 	if req.Method != http.MethodConnect || req.Proto != "HTTP/1.1" ||
 		req.ContentLength != 0 || len(req.TransferEncoding) != 0 ||
 		req.URL.Scheme != "" || req.URL.User != nil || req.URL.Path != "" ||
@@ -124,16 +133,19 @@ func nativeModelDestination(req *http.Request) string {
 	}
 	switch req.RequestURI {
 	case "chatgpt.com:443":
-		return "chatgpt.com:443"
+		if scope == nativeChatGPTOnly || scope == nativeChatGPTAndAPI {
+			return req.RequestURI
+		}
 	case "api.openai.com:443":
-		return "api.openai.com:443"
-	default:
-		return ""
+		if scope == nativeChatGPTAndAPI {
+			return req.RequestURI
+		}
 	}
+	return ""
 }
 
 func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Request) {
-	destination := nativeModelDestination(req)
+	destination := nativeModelDestination(req, egress.scope)
 	if destination == "" {
 		http.Error(w, "模型出口未授权", http.StatusForbidden)
 		return
