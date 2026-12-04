@@ -83,8 +83,8 @@ func PrepareWorktreeCommit(ctx context.Context, source, privateParent string, at
 	if err := snapshot.promote(ctx, tree); err != nil {
 		return "", err
 	}
-	commit, err := git(ctx, path, "commit-tree", tree, "--no-gpg-sign", "-p", worktree.BaseCommit,
-		"-m", "Apply reviewed Agent Workspace changes")
+	commit, err := git(ctx, path, "-c", "user.name=Agent Workspace", "-c", "user.email=agent-workspace@localhost",
+		"commit-tree", tree, "--no-gpg-sign", "-p", worktree.BaseCommit, "-m", "Apply reviewed Agent Workspace changes")
 	if err != nil {
 		return "", err
 	}

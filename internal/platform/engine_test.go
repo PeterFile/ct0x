@@ -491,6 +491,9 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	}
 	runGit("add", "note.txt")
 	runGit("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "initial")
+	runGit("config", "--local", "user.useConfigOnly", "true")
+	runGit("config", "--local", "user.name", "")
+	runGit("config", "--local", "user.email", "")
 	proj, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "Git", RootPath: repo}, key("git project"))
 	if err != nil {
 		t.Fatal(err)
@@ -658,6 +661,12 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	}
 	if text, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(text) != newText || runGit("rev-list", "--count", "HEAD") != "2" {
 		t.Fatalf("merge did not apply exactly once: %q %v", text, err)
+	}
+	if identity := runGit("log", "-1", "--format=%an <%ae>/%cn <%ce>"); identity != "Agent Workspace <agent-workspace@localhost>/Agent Workspace <agent-workspace@localhost>" {
+		t.Fatalf("unexpected generated commit attribution: %q", identity)
+	}
+	if name, email := runGit("config", "--local", "--get", "user.name"), runGit("config", "--local", "--get", "user.email"); name != "" || email != "" {
+		t.Fatalf("generated commit altered source Git identity: %q <%s>", name, email)
 	}
 	released, err := f.s.ReleaseWorktree(f.ctx, proj.ID, a.ID, key("release applied worktree"))
 	if err != nil || released.Worktree == nil || released.Worktree.State != domain.WorktreeReleased {
