@@ -7,7 +7,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,6 +45,7 @@ type registeredAdapter struct {
 	AdapterDescriptor
 	file               executableFile
 	executableIdentity string
+	production         *productionAdapter
 }
 
 func (d registeredAdapter) selection() domain.ProviderSelection {
@@ -58,7 +58,7 @@ func (d registeredAdapter) install() domain.InstallState {
 	if errors.Is(err, os.ErrNotExist) {
 		return domain.InstallMissing
 	}
-	if err != nil || file != d.file {
+	if err != nil || file != d.file || (d.production != nil && (!d.production.verified || !offlineSandboxAvailable())) {
 		return domain.InstallIncompatible
 	}
 	return domain.InstallPresent
@@ -74,7 +74,9 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 	}
 	s.MCPToolRoute = d.hasMCPToolRoute()
 	s.Version, s.ExecutableIdentity = sel.Version, sel.ExecutableIdentity
-	if s.Version != "" {
+	if d.production != nil {
+		s.Evidence = "启动时登记并绑定摘要的离线适配器"
+	} else if s.Version != "" {
 		s.Evidence = "控制器登记的离线版本"
 	}
 	if d.NoAccount {
@@ -113,6 +115,7 @@ type adapterResult struct {
 }
 
 var _ domain.GatedLaunchProvider = (*Registry)(nil)
+var _ domain.NativeExecutionProvider = (*Registry)(nil)
 
 var errAdapterCancelRequested = errors.New("已请求取消提供方执行")
 
@@ -244,6 +247,21 @@ func (r *Registry) GatesLaunch(id string) bool {
 	return ok && base.GatesLaunch(id)
 }
 
+func (r *Registry) SupportsNativeExecution(id string) bool {
+	if _, registered := r.selected[id]; registered {
+		return false
+	}
+	base, ok := r.base.(domain.NativeExecutionProvider)
+	return ok && base.SupportsNativeExecution(id)
+}
+
+func (r *Registry) InspectNativeWorker(ctx context.Context, identity domain.NativeWorkerIdentity) (domain.ProcessState, error) {
+	if base, ok := r.base.(domain.NativeExecutionProvider); ok {
+		return base.InspectNativeWorker(ctx, identity)
+	}
+	return "", domain.Unavailable
+}
+
 func (r *Registry) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
 	state, err := r.base.Inspect(ctx, id)
 	if err == nil && state == domain.ProcessAbsent {
@@ -309,7 +327,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	}
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	if req.SessionID == "" || req.ClaimToken == "" || req.Prompt == "" || event == nil || !filepath.IsAbs(req.CWD) ||
-		req.NativeSessionID != "" || (req.Trust != "" && req.Trust != domain.TrustedLocal) {
+		req.NativeSessionID != "" || req.NativeScope != nil || (req.Trust != "" && req.Trust != domain.TrustedLocal) {
 		return receipt, domain.Invalid
 	}
 	var mcp *acpMCPServer
@@ -336,11 +354,17 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return receipt, err
 	}
 	selection := d.selection()
-	cmd := exec.Command(d.Path, d.Args...)
-	cmd.Dir, cmd.Env = req.CWD, d.Env
-	if cmd.Env == nil {
-		cmd.Env = []string{}
+	cmd, cwd, cleanup, err := d.command(ctx, req)
+	if err != nil {
+		return receipt, err
 	}
+	released := false
+	defer func() {
+		if !released {
+			cleanup()
+		}
+	}()
+	req.CWD = cwd
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
 	w, err := startWire(ctx, cmd, func(e domain.ProviderEvent) error {
 		id := *e.Process
@@ -371,6 +395,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		}
 		return receipt, err
 	}
+	released = true
 
 	var result adapterResult
 	var acp acpConnection
@@ -393,6 +418,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	exitCode, absent, frameErr := w.finish(onFrame)
 	if absent {
 		r.forget(receipt.Process)
+		cleanup()
 	}
 	receipt.State, receipt.Reason = domain.RunUnknown, "提供方未返回可核验的终态，需对账"
 	if ctx.Err() != nil {
@@ -420,7 +446,11 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		now := time.Now().UTC()
 		receipt.FinishedAt = &now
 		if err == nil && receipt.State == domain.RunSucceeded && selection.Bound() && d.install() == domain.InstallPresent {
-			receipt.Provider = &domain.ProviderRunEvidence{Selection: selection, Trust: domain.TrustedLocal, ObservedAt: now}
+			trust := domain.TrustedLocal
+			if d.production != nil {
+				trust = domain.ProviderSandbox
+			}
+			receipt.Provider = &domain.ProviderRunEvidence{Selection: selection, Trust: trust, ObservedAt: now}
 			if strings.TrimSpace(receipt.Text) != "" {
 				receipt.Provider.Outcome = domain.ModelResponse
 			}

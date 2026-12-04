@@ -48,7 +48,8 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 			"  --max-active 数量   最大并发执行数（默认 %d，范围 %d..%d）\n"+
 			"  --sqlite-sync 模式  SQLite 同步模式：full 或 normal（默认 full）\n"+
 			"  --pi-path 路径      Pi 可执行文件绝对路径（可选）\n"+
-			"  --codex-path 路径   Codex 可执行文件绝对路径（可选）\n",
+			"  --codex-path 路径   Codex 可执行文件绝对路径（可选）\n"+
+			"  AW_PROVIDER_ADAPTERS  启动时登记经摘要核验的离线适配器（可选 JSON 数组）\n",
 			defaultListenAddress, defaultMaxActive, minMaxActive, maxMaxActive)
 	}
 
