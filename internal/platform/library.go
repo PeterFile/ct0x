@@ -288,7 +288,7 @@ func (s *Service) scanProjectSkills(ctx context.Context) error {
 	parent := filepath.Join(s.cfg.DataDir, "project-skills")
 	info, err := os.Lstat(parent)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return s.reconcileMissingProjectDrafts(ctx, "")
 	}
 	if err != nil {
 		return err
@@ -309,7 +309,9 @@ func (s *Service) scanProjectSkills(ctx context.Context) error {
 			info, err := os.Lstat(root.Path)
 			if err == nil && info.IsDir() {
 				scanErr = errors.Join(scanErr, s.scanSkillRoots(ctx, scope, []skills.Root{root}))
-			} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			} else if errors.Is(err, os.ErrNotExist) {
+				scanErr = errors.Join(scanErr, s.reconcileMissingProjectDrafts(ctx, project.ID))
+			} else if err != nil {
 				scanErr = errors.Join(scanErr, err)
 			}
 		}
@@ -318,6 +320,12 @@ func (s *Service) scanProjectSkills(ctx context.Context) error {
 		}
 		q.Before = page.NextCursor
 	}
+}
+
+func (s *Service) reconcileMissingProjectDrafts(ctx context.Context, project domain.ID) error {
+	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+		return tx.ReconcileProjectDraftSources(project, nil, nil)
+	})
 }
 
 func (s *Service) scanSkills(ctx context.Context) error {
@@ -352,23 +360,29 @@ func (s *Service) scanSkillRoots(ctx context.Context, scope domain.Scope, roots 
 	if err != nil {
 		return err
 	}
+	var observed, uncertain []string
+	for _, problem := range listing.Problems {
+		if !errors.Is(problem.Err, os.ErrNotExist) {
+			uncertain = append(uncertain, scannedSkillURI(scope, problem.RootID, problem.Name))
+		}
+	}
 	var records []domain.SkillSnapshot
 	for _, entry := range listing.Entries {
+		uri := scannedSkillURI(scope, entry.ID.RootID, entry.ID.Name)
 		snapshot, err := catalog.SelectScope(scope, entry.ID)
 		if err != nil {
+			uncertain = append(uncertain, uri)
 			continue
 		}
 		record, err := s.saveArchive(snapshot)
 		if err != nil {
 			return err
 		}
-		record.SourceURI = entry.ID.RootID + "/" + entry.ID.Name + "/SKILL.md"
-		if record.ProjectID != "" {
-			record.SourceURI = string(record.ProjectID) + "/" + record.SourceURI
-		}
+		record.SourceURI = uri
 		records = append(records, record)
+		observed = append(observed, uri)
 	}
-	if len(records) == 0 {
+	if len(records) == 0 && scope.ProjectID == "" {
 		return nil
 	}
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -377,8 +391,19 @@ func (s *Service) scanSkillRoots(ctx context.Context, scope domain.Scope, roots 
 				return err
 			}
 		}
+		if scope.ProjectID != "" {
+			return tx.ReconcileProjectDraftSources(scope.ProjectID, observed, uncertain)
+		}
 		return nil
 	})
+}
+
+func scannedSkillURI(scope domain.Scope, root, name string) string {
+	uri := root + "/" + name + "/SKILL.md"
+	if scope.ProjectID != "" {
+		return string(scope.ProjectID) + "/" + uri
+	}
+	return uri
 }
 
 func (s *Service) loadArchive(record domain.SkillSnapshot, resource string) (domain.ToolLoadSkillResult, error) {

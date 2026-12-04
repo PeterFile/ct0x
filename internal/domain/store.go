@@ -306,6 +306,7 @@ type Transaction interface {
 	InsertSkill(SkillSnapshot) error
 	SkillSourceLatest(Scope, SkillSource, string) (ID, time.Time, error)
 	TouchSkill(Scope, ID, time.Time) error
+	ReconcileProjectDraftSources(ID, []string, []string) error
 	BindSkill(ID, ID, time.Time) error
 	InsertExplanation(Scope, ID, string, RunExplanation) error
 	SaveExperience(ProjectExperience) error

@@ -70,6 +70,7 @@ type skillMetadata struct {
 	Resources     []string `json:"resources"`
 	Content       string   `json:"content"`
 	ObservedAt    string   `json:"observed_at,omitempty"`
+	SourceMissing bool     `json:"source_missing,omitempty"`
 }
 
 const skillColumns = `s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s.name,s.source_kind,s.source_uri,
@@ -77,8 +78,12 @@ const skillColumns = `s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s
 
 const skillScope = `(project_id IS NULL OR project_id=?) AND (channel_id IS NULL OR channel_id=?)`
 
+const skillSourcePresent = `CASE WHEN source_kind='project_draft' AND channel_id IS NULL
+	THEN COALESCE(json_extract(metadata_json,'$.source_missing'),0)=0 ELSE 1 END`
+
 const scopedSkillSelect = `WITH conflicts AS (
-		SELECT name FROM (SELECT DISTINCT name,source_kind,source_uri FROM skill_snapshots s WHERE ` + skillScope + `)
+		SELECT name FROM (SELECT DISTINCT name,source_kind,source_uri FROM skill_snapshots s WHERE ` + skillScope + `
+			AND ` + skillSourcePresent + `)
 		GROUP BY name HAVING count(*)>1
 	)
 	SELECT ` + skillColumns + `,c.name IS NOT NULL FROM skill_snapshots s LEFT JOIN conflicts c ON c.name=s.name WHERE ` + skillScope
@@ -87,6 +92,8 @@ func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 	var m skillMetadata
 	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), &s.Conflict)
 	s.Description, s.Compatibility, s.Tools, s.Resources, s.Content = m.Description, m.Compatibility, m.Tools, m.Resources, m.Content
+	s.SourceMissing = m.SourceMissing
+	s.Conflict = s.Conflict && !s.SourceMissing
 	if err == nil && m.ObservedAt != "" {
 		s.ObservedAt, err = time.Parse(time.RFC3339Nano, m.ObservedAt)
 	}
@@ -106,6 +113,7 @@ func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (dom
 func (r repository) Skill(s domain.Scope, id domain.ID) (domain.SkillSnapshot, error) {
 	return readOne(r, scanSkill, `SELECT `+skillColumns+`,EXISTS(
 		SELECT 1 FROM skill_snapshots c WHERE c.name=s.name AND (c.source_kind<>s.source_kind OR c.source_uri<>s.source_uri)
+		AND `+skillSourcePresent+`
 		AND `+skillScope+`
 	) FROM skill_snapshots s WHERE `+skillScope+` AND s.id=?`, s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID, id)
 }
@@ -146,6 +154,21 @@ func (r repository) TouchSkill(s domain.Scope, id domain.ID, at time.Time) error
 	return r.change(`UPDATE skill_snapshots SET metadata_json=json_set(metadata_json,'$.observed_at',?)
 		WHERE project_id IS ? AND channel_id IS ? AND id=?`,
 		domain.NotFound, stamp(at), nullZero(s.ProjectID), nullZero(s.ChannelID), id)
+}
+
+func (r repository) ReconcileProjectDraftSources(project domain.ID, observed, uncertain []string) error {
+	return r.exec(`WITH changes AS (
+		SELECT id,source_uri NOT IN (SELECT value FROM json_each(?)) AS missing
+		FROM skill_snapshots
+		WHERE source_kind='project_draft' AND channel_id IS NULL AND (? IS NULL OR project_id=?)
+		AND instr(source_uri,project_id||'/project-draft/')=1
+		AND source_uri NOT IN (SELECT value FROM json_each(?))
+	)
+	UPDATE skill_snapshots AS s SET metadata_json=CASE WHEN changes.missing
+		THEN json_set(s.metadata_json,'$.source_missing',json('true'))
+		ELSE json_remove(s.metadata_json,'$.source_missing') END
+	FROM changes WHERE s.id=changes.id AND COALESCE(json_extract(s.metadata_json,'$.source_missing'),0)<>changes.missing`,
+		jsonArray(observed), nullZero(project), project, jsonArray(uncertain))
 }
 
 func (r repository) BindSkill(turn, id domain.ID, at time.Time) error {

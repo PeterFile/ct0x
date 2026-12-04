@@ -159,7 +159,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				for _, skill := range page.Items {
 					explicit := slices.Contains(job.member.Skills, string(skill.ID))
-					if !explicit && (!slices.Contains(job.member.Skills, skill.Name) || skill.Conflict) {
+					if !explicit && (skill.SourceMissing || skill.Conflict || !slices.Contains(job.member.Skills, skill.Name)) {
 						continue
 					}
 					key := skillSourceKey{source: skill.Source, uri: skill.SourceURI}
