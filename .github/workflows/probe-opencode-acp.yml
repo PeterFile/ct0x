@@ -46,15 +46,16 @@ jobs:
           go-version-file: go.mod
       - name: Prepare bubblewrap
         run: |
-          if ! command -v bwrap; then
+          if ! command -v bwrap || ! command -v strace; then
             sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends bubblewrap
+            sudo apt-get install -y --no-install-recommends bubblewrap strace
           fi
           bwrap --unshare-user --unshare-net --ro-bind / / /bin/true
       - name: Prove the production workspace registration with the pinned CLI
         shell: bash
         run: |
           set -euo pipefail
+          ulimit -c 0
           mkdir -p "$RUNNER_TEMP/opencode-workspace-evidence"
           (
             uname -srmo
@@ -62,7 +63,11 @@ jobs:
             go version
             fixture=$(bash .github/scripts/install_opencode_acp_fixture.sh "$RUNNER_TEMP/aw-opencode-acp")
             export AW_TEST_OPENCODE_ACP_BINARY="$fixture"
-            go test -race -count=1 -timeout 5m -v -run '^Test(OpenCode|WorkspaceRunsOpenCodeThroughPrivateModel)' ./internal/provider ./cmd/workspace
+            go test -race -count=1 -timeout 5m -v -run '^TestOpenCode' ./internal/provider
+            go test -race -c -o "$RUNNER_TEMP/opencode-workspace.test" ./cmd/workspace
+            strace -f --failed-only -e 'trace=%file,%network,%process,io_uring_setup,io_uring_enter,prctl,memfd_create' \
+              -o "$RUNNER_TEMP/opencode-workspace-evidence/syscalls.log" "$RUNNER_TEMP/opencode-workspace.test" \
+              -test.timeout=5m -test.v -test.run '^TestWorkspaceRunsOpenCodeThroughPrivateModel$'
           ) 2>&1 | tee "$RUNNER_TEMP/opencode-workspace-evidence/go-race.log"
       - name: Retain registration and integration output
         uses: actions/upload-artifact@v4
