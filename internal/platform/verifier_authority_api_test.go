@@ -3,20 +3,27 @@ package platform_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
 
 func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
-	for _, scenario := range []string{"revoked before submission", "revoked before verifier read", "recorded evidence", "human submission"} {
+	for _, scenario := range []string{"revoked before submission", "revoked before verifier read", "regrant after clock rollback",
+		"other original grant survives restart", "legacy submission without grant proof", "recorded evidence", "human submission"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := collaborationSetup(t, false)
 			owner := f.next(t)
-			defer close(owner.release)
+			defer func() {
+				if owner.release != nil {
+					close(owner.release)
+				}
+			}()
 			h := f.server.Handler
 			var topic domain.MessageResult
 			sliceRequest(t, h, "POST", channelAPI(f.scope)+"/messages", domain.MessageInput{Content: "话题：来源样本", Routing: domain.RoutePublic},
@@ -61,6 +68,12 @@ func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 			denied("ordinary member read under another thread's grant", read(owner, domain.MemberMCPPath, ref, wrongThread.ID), "not_found")
 			denied("ordinary member read under another member's grant", read(owner, domain.MemberMCPPath, ref, wrongMember.ID), "forbidden")
 			active := grant(f.task, f.owner, version, "exact grant")
+			if scenario == "other original grant survives restart" {
+				otherOriginal := grant(f.task, f.owner, version, "equivalent exact grant")
+				if otherOriginal.ID < active.ID {
+					active = otherOriginal
+				}
+			}
 			got := toolResponse[domain.ToolReadArtifactResult](t, read(owner, domain.MemberMCPPath, ref, active.ID))
 			if got.ArtifactContent == nil || got.Content != content {
 				t.Fatalf("exact ordinary read = %+v", got)
@@ -72,7 +85,9 @@ func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 				if revoked.Status != domain.GrantRevoked || revoked.RevokedAt == nil {
 					t.Fatalf("revoked grant = %+v", revoked)
 				}
-				denied("ordinary member read after revocation", read(owner, domain.MemberMCPPath, ref, active.ID), "not_found")
+				if owner.release != nil {
+					denied("ordinary member read after revocation", read(owner, domain.MemberMCPPath, ref, active.ID), "not_found")
+				}
 			}
 			if scenario == "revoked before submission" || scenario == "human submission" {
 				revoke()
@@ -88,16 +103,55 @@ func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 					t.Errorf("denied member submission persisted %d records", len(page.Items))
 				}
 				return
+			case "legacy submission without grant proof":
+				sub = domain.Submission{ID: "legacy-submission", TaskID: f.task.ID, TaskRevision: f.task.Revision,
+					SubmittedBy: f.owner.ID, CreatedAt: time.Now().UTC(), SubmissionInput: domain.SubmissionInput{
+						AttemptID: owner.identity.AttemptID, Summary: "保存原有交付", Artifacts: []domain.ArtifactRef{ref},
+					}}
+				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+					task, err := tx.Task(f.scope, f.task.ID)
+					if err != nil {
+						return err
+					}
+					if err := tx.InsertSubmission(f.scope, sub); err != nil {
+						return err
+					}
+					task.Status, task.CurrentSubmissionID = domain.TaskSubmitted, sub.ID
+					return tx.SaveTask(task.Task)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				problem := response[struct{ Error domain.Problem }](t, f.requestVerifier(sub, f.child.ID), http.StatusForbidden).Error
+				if !strings.Contains(problem.Message, "重新提交") {
+					t.Fatalf("legacy submission has no recovery guidance: %+v", problem)
+				}
+				page := response[domain.Page[domain.Submission]](t, f.request("GET", f.path()+"/submissions", "", "", ""), http.StatusOK)
+				if len(page.Items) != 1 || page.Items[0].ID != sub.ID || !slices.Equal(page.Items[0].Artifacts, []domain.ArtifactRef{ref}) {
+					t.Fatalf("historical submission = %+v", page.Items)
+				}
+				return
 			case "human submission":
 				sliceRequest(t, h, "POST", f.path()+"/submissions", domain.SubmissionInput{AttemptID: owner.identity.AttemptID,
 					Summary: "本地用户选择样本", Artifacts: []domain.ArtifactRef{ref}}, "human submit", 201, &sub)
 			default:
 				sub = f.submitForVerification(t, owner, []domain.ArtifactRef{ref})
 			}
+			if scenario == "other original grant survives restart" {
+				close(owner.release)
+				owner.release = nil
+				f.waitForSettled(t, owner.identity.TurnID)
+				reopenFixture(t, &f.fixture)
+				h = sliceRoutes(t, f.fixture)
+				f.server.Handler = h
+				revoke()
+				if err := f.s.Start(f.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
 			response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), 201)
 			verifier := f.next(t)
 			defer close(verifier.release)
-			if scenario == "revoked before verifier read" {
+			if scenario == "revoked before verifier read" || scenario == "regrant after clock rollback" {
 				revoke()
 				w := f.requestVerifier(sub, f.coordinator.ID)
 				if w.Code != 403 {
@@ -106,12 +160,29 @@ func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 				denied("verifier read after revocation", read(verifier, verifierMCP, ref, ""), "forbidden")
 				denied("new verifier evidence after revocation", f.tool(verifier, verifierMCP, "record_verification",
 					`{"idempotency_key":"unavailable","outcome":"passed","evidence":"样本已核对"}`), "forbidden")
-				replacement := grant(f.task, f.owner, version, "grant after submission")
+				var replacement domain.ArtifactReadGrant
+				if scenario == "regrant after clock rollback" {
+					replacement = active
+					replacement.ID = "new-grant-after-clock-rollback"
+					replacement.CreatedAt = sub.CreatedAt.Add(-time.Hour)
+					if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { return tx.InsertArtifactGrant(replacement) }); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					replacement = grant(f.task, f.owner, version, "grant after submission")
+				}
 				got = toolResponse[domain.ToolReadArtifactResult](t, read(owner, domain.MemberMCPPath, ref, replacement.ID))
 				if got.ArtifactContent == nil || got.Content != content {
 					t.Fatalf("ordinary member read under replacement grant = %+v", got)
 				}
 				denied("verifier read under grant created after submission", read(verifier, verifierMCP, ref, ""), "forbidden")
+				if scenario == "regrant after clock rollback" {
+					denied("new verdict after the clock rollback grant", f.tool(verifier, verifierMCP, "record_verification",
+						`{"idempotency_key":"after-clock-rollback","outcome":"passed","evidence":"记入后发授权"}`), "forbidden")
+					if w := f.requestVerifier(sub, f.coordinator.ID); w.Code != http.StatusForbidden {
+						t.Errorf("fresh request with only the rollback grant = %d %s, want 403", w.Code, w.Body.String())
+					}
+				}
 				page := response[domain.Page[domain.Submission]](t, f.request("GET", f.path()+"/submissions", "", "", ""), 200)
 				if len(page.Items) != 1 || page.Items[0].ID != sub.ID || !slices.Equal(page.Items[0].Artifacts, []domain.ArtifactRef{ref}) {
 					t.Fatalf("historical submission = %+v", page.Items)
