@@ -1,0 +1,458 @@
+package platform_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+type budgetedDiscussionRun struct {
+	id     domain.ExecutionIdentity
+	finish chan string
+}
+
+func budgetedDiscussionProvider(f fixture) <-chan budgetedDiscussionRun {
+	ready := make(chan budgetedDiscussionRun, 10)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		run := budgetedDiscussionRun{id: id, finish: make(chan string, 1)}
+		select {
+		case ready <- run:
+		case <-ctx.Done():
+			return domain.ExecutionReceipt{}, ctx.Err()
+		}
+		select {
+		case text := <-run.finish:
+			finished := time.Now().UTC()
+			return domain.ExecutionReceipt{
+				State: domain.RunSucceeded, Text: text, Process: process, AcceptedAt: &at, FinishedAt: &finished,
+			}, nil
+		case <-ctx.Done():
+			return domain.ExecutionReceipt{}, ctx.Err()
+		}
+	}
+	return ready
+}
+
+func takeBudgetedDiscussionRuns(t *testing.T, ready <-chan budgetedDiscussionRun, scope domain.Scope, members ...domain.Member) map[domain.ID]budgetedDiscussionRun {
+	t.Helper()
+	runs := make(map[domain.ID]budgetedDiscussionRun, len(members))
+	timer := time.NewTimer(4 * time.Second)
+	defer timer.Stop()
+	for len(runs) < len(members) {
+		select {
+		case run := <-ready:
+			if run.id.Scope != scope || run.id.TaskID != "" || !slices.ContainsFunc(members, func(member domain.Member) bool {
+				return member.ID == run.id.MemberID
+			}) {
+				t.Fatalf("unexpected discussion run: %+v", run.id)
+			}
+			if _, exists := runs[run.id.MemberID]; exists {
+				t.Fatalf("duplicate discussion run for %s", run.id.MemberID)
+			}
+			runs[run.id.MemberID] = run
+		case <-timer.C:
+			t.Fatalf("discussion started %d of %d expected runs", len(runs), len(members))
+		}
+	}
+	return runs
+}
+
+func budgetedDiscussionTopic(t *testing.T, f fixture, limit int, recipients ...domain.ID) domain.Scope {
+	t.Helper()
+	scope := f.fixtureTopic(t, "导出方案比较", "discussion topic")
+	in := domain.PolicyInput{
+		Tier: domain.ChatOnly, Enabled: true, MaxInviteHops: 2, DiscussionBudget: limit, AllowedWorkerIDs: recipients,
+	}
+	if _, err := f.s.SavePolicy(f.ctx, scope, in, key("discussion policy")); err != nil {
+		t.Fatal(err)
+	}
+	return scope
+}
+
+func budgetedDiscussionPost(f fixture, id domain.ExecutionIdentity, operation, content string, targets ...domain.ID) (domain.MessageResult, error) {
+	in := domain.ToolSendMessageInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: operation}, Content: content, RecipientMemberIDs: targets,
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return domain.MessageResult{}, err
+	}
+	out, err := f.s.CallMemberTool(f.ctx, id, domain.MemberCall{
+		Name: domain.ToolSendMessage, Input: in, PayloadSHA256: fmt.Sprintf("%x", sha256.Sum256(raw)),
+	})
+	if err != nil {
+		return domain.MessageResult{}, err
+	}
+	return out.(domain.MessageResult), nil
+}
+
+func mustBudgetedDiscussionPost(t *testing.T, f fixture, run budgetedDiscussionRun, operation, content string, targets ...domain.ID) domain.MessageResult {
+	t.Helper()
+	out, err := budgetedDiscussionPost(f, run.id, operation, content, targets...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func checkBudgetedDiscussionAudience(t *testing.T, out domain.MessageResult, audience ...domain.ID) {
+	t.Helper()
+	if out.Message.ID == "" || out.Task != nil || out.Decision != nil || len(out.Deliveries) != len(audience) {
+		t.Fatalf("discussion result = %+v, want %d deliveries without work admission", out, len(audience))
+	}
+	got := make([]domain.ID, 0, len(out.Deliveries))
+	for _, d := range out.Deliveries {
+		if d.Scope != out.Message.Scope || d.MessageID != out.Message.ID {
+			t.Fatalf("delivery is outside its message: %+v", d)
+		}
+		got = append(got, d.RecipientMemberID)
+	}
+	if !slices.Equal(got, audience) {
+		t.Fatalf("discussion recipients = %v, want %v", got, audience)
+	}
+}
+
+func awaitBudgetedDiscussionLedger(t *testing.T, f fixture, root domain.Message, expectedBudget int) {
+	t.Helper()
+	waitFor(t, func() bool {
+		var d domain.Discussion
+		if err := f.db.View(f.ctx, func(r domain.Reader) (err error) {
+			d, err = r.Discussion(root.Scope, root.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !d.Closed {
+			return false
+		}
+		if d.TargetedWakes != expectedBudget {
+			t.Fatalf("closed discussion consumed %d wakes, want %d", d.TargetedWakes, expectedBudget)
+		}
+		return true
+	})
+	tasks, err := f.s.Tasks(f.ctx, root.Scope, domain.PageQuery{})
+	if err != nil || len(tasks.Items) != 0 {
+		t.Fatalf("discussion left tasks: %+v, %v", tasks, err)
+	}
+	grants, err := f.s.Grants(f.ctx, root.Scope, domain.PageQuery{})
+	if err != nil || len(grants.Items) != 0 {
+		t.Fatalf("discussion left workspace grants: %+v, %v", grants, err)
+	}
+}
+
+func TestBudgetedDiscussionFanoutUsesCausalBranchDepth(t *testing.T) {
+	f := newFixture(t)
+	a := f.member(t, "发起成员", domain.Permanent)
+	b := f.member(t, "分支甲", domain.Permanent)
+	c := f.member(t, "分支乙", domain.Permanent)
+	d := f.member(t, "接力甲", domain.Permanent)
+	e := f.member(t, "接力乙", domain.Permanent)
+	tooDeep := f.member(t, "深度上限外的成员", domain.Permanent)
+	scope := budgetedDiscussionTopic(t, f, 5)
+	ready := budgetedDiscussionProvider(f)
+	f.message(t, domain.MessageInput{
+		ThreadID: scope.ThreadID, Content: "请聊聊各方案的差异", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{a.ID},
+	}, key("single member kickoff"))
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	rootRun := takeBudgetedDiscussionRuns(t, ready, scope, a)[a.ID]
+	root := mustBudgetedDiscussionPost(t, f, rootRun, "fanout", "分别说说你们的思路", b.ID, c.ID, b.ID)
+	checkBudgetedDiscussionAudience(t, root, b.ID, c.ID)
+	replayed := mustBudgetedDiscussionPost(t, f, rootRun, "fanout", "分别说说你们的思路", b.ID, c.ID, b.ID)
+	if !reflect.DeepEqual(replayed, root) {
+		t.Fatalf("same-key fanout returned %+v, want %+v", replayed, root)
+	}
+	secondSpeech := mustBudgetedDiscussionPost(t, f, rootRun, "second speech", "发起成员补充一条观察", tooDeep.ID)
+	checkBudgetedDiscussionAudience(t, secondSpeech)
+	rootRun.finish <- ""
+
+	branches := takeBudgetedDiscussionRuns(t, ready, scope, b, c)
+	branchB := mustBudgetedDiscussionPost(t, f, branches[b.ID], "relay B", "我想听一下回退方案", d.ID)
+	checkBudgetedDiscussionAudience(t, branchB, d.ID)
+	branchC := mustBudgetedDiscussionPost(t, f, branches[c.ID], "relay C", "我想听一下部署顺序", e.ID)
+	checkBudgetedDiscussionAudience(t, branchC, e.ID)
+	branches[b.ID].finish <- "我补充一下回退背景"
+	branches[c.ID].finish <- ""
+
+	leaves := takeBudgetedDiscussionRuns(t, ready, scope, d, e)
+	blocked := mustBudgetedDiscussionPost(t, f, leaves[d.ID], "third hop", "还想继续询问第三层成员", tooDeep.ID)
+	checkBudgetedDiscussionAudience(t, blocked)
+	leaves[d.ID].finish <- ""
+	leaves[e.ID].finish <- "部署顺序已经核对"
+	awaitBudgetedDiscussionLedger(t, f, root.Message, 4)
+
+	page, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: root.Message.Content})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != root.Message.ID {
+		t.Fatalf("fanout left duplicate visible speech: %+v, %v", page, err)
+	}
+}
+
+func TestBudgetedDiscussionRepeatedBranchesAndBudgetContention(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		deduplicate bool
+		budget      int
+	}{
+		{name: "normalized repeat has remaining budget", deduplicate: true, budget: 4},
+		{name: "two branches share the last wake", budget: 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newFixture(t)
+			b := f.member(t, "分支甲", domain.Permanent)
+			c := f.member(t, "分支乙", domain.Permanent)
+			d := f.member(t, "接力甲", domain.Permanent)
+			e := f.member(t, "接力乙", domain.Permanent)
+			scope := budgetedDiscussionTopic(t, f, test.budget)
+			ready := budgetedDiscussionProvider(f)
+			root := f.message(t, domain.MessageInput{
+				ThreadID: scope.ThreadID, Content: "讨论两个方案的差异", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{b.ID, c.ID},
+			}, key("user fanout"))
+			checkBudgetedDiscussionAudience(t, root, b.ID, c.ID)
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			branches := takeBudgetedDiscussionRuns(t, ready, scope, b, c)
+			winner := d
+			if test.deduplicate {
+				first := mustBudgetedDiscussionPost(t, f, branches[b.ID], "first relay", " 比较  TIMEOUT 参数 ", d.ID)
+				checkBudgetedDiscussionAudience(t, first, d.ID)
+				repeated := mustBudgetedDiscussionPost(t, f, branches[c.ID], "repeated relay", "比较 timeout 参数", d.ID)
+				checkBudgetedDiscussionAudience(t, repeated)
+			} else {
+				type result struct {
+					post domain.MessageResult
+					err  error
+				}
+				results := make(chan result, 2)
+				start := make(chan struct{})
+				for _, route := range []struct {
+					run    budgetedDiscussionRun
+					target domain.Member
+				}{{branches[b.ID], d}, {branches[c.ID], e}} {
+					go func() {
+						<-start
+						text := "请补充 " + route.target.Name + " 的观察"
+						post, err := budgetedDiscussionPost(f, route.run.id, route.target.Name, text, route.target.ID)
+						results <- result{post, err}
+					}()
+				}
+				close(start)
+				var delivered []domain.Delivery
+				for range 2 {
+					result := <-results
+					if result.err != nil || result.post.Message.ID == "" {
+						t.Fatalf("competing reply = %+v, %v", result.post, result.err)
+					}
+					delivered = append(delivered, result.post.Deliveries...)
+				}
+				if len(delivered) != 1 {
+					t.Fatalf("competing branches consumed %d of one available wake", len(delivered))
+				}
+				switch delivered[0].RecipientMemberID {
+				case d.ID:
+				case e.ID:
+					winner = e
+				default:
+					t.Fatalf("unexpected recipient won the last wake: %s", delivered[0].RecipientMemberID)
+				}
+			}
+			branches[b.ID].finish <- ""
+			branches[c.ID].finish <- ""
+			leaf := takeBudgetedDiscussionRuns(t, ready, scope, winner)[winner.ID]
+			leaf.finish <- "我已完成复核"
+			awaitBudgetedDiscussionLedger(t, f, root.Message, 3)
+		})
+	}
+}
+
+func TestBudgetedDiscussionExcludesOtherScopesAndRechecksQueuedWakes(t *testing.T) {
+	f := newFixture(t)
+	b := f.member(t, "稍后退出频道", domain.Permanent)
+	c := f.member(t, "稍后失去讨论权限", domain.Permanent)
+	excluded := f.member(t, "未列入讨论策略", domain.Permanent)
+	otherChannel, err := f.s.CreateChannel(f.ctx, f.scope.ProjectID, domain.ChannelInput{Name: "外部频道"}, key("outside channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside, err := f.s.SaveMember(f.ctx, domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: otherChannel.ID}, "",
+		domain.MemberInput{Name: "另一频道的成员", Role: "核查", ProviderID: "test", Lifecycle: domain.Permanent}, key("outside member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherProject, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "外部项目"}, key("outside project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectChannel, err := f.s.CreateChannel(f.ctx, otherProject.ID, domain.ChannelInput{Name: "外部项目群"}, key("outside project channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherProjectMember, err := f.s.SaveMember(f.ctx, domain.Scope{ProjectID: otherProject.ID, ChannelID: projectChannel.ID}, "",
+		domain.MemberInput{Name: "另一项目的成员", Role: "核查", ProviderID: "test", Lifecycle: domain.Permanent}, key("outside project member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := budgetedDiscussionTopic(t, f, 3, b.ID, c.ID)
+	for _, candidate := range []domain.Member{outside, otherProjectMember, excluded} {
+		content := "拒绝向 " + candidate.Name + " 发起讨论"
+		_, err := f.s.SendMessage(f.ctx, scope, domain.MessageInput{
+			ThreadID: scope.ThreadID, Content: content, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{b.ID, candidate.ID},
+		}, key(content))
+		if !errors.Is(err, domain.Forbidden) && !errors.Is(err, domain.NotFound) {
+			t.Fatalf("invalid recipient %s returned %v", candidate.ID, err)
+		}
+		page, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: content})
+		if err != nil || len(page.Items) != 0 {
+			t.Fatalf("failed fanout persisted a visible message: %+v, %v", page, err)
+		}
+	}
+	public := f.message(t, domain.MessageInput{
+		ThreadID: scope.ThreadID, Content: "群里只公开这条观察", Routing: domain.RoutePublic, RecipientMemberIDs: []domain.ID{b.ID, outside.ID},
+	}, key("public only"))
+	checkBudgetedDiscussionAudience(t, public)
+
+	queued := f.message(t, domain.MessageInput{
+		ThreadID: scope.ThreadID, Content: "请两位核对差异", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{b.ID, c.ID},
+	}, key("fanout before revocation"))
+	checkBudgetedDiscussionAudience(t, queued, b.ID, c.ID)
+	var oldWakes []domain.Wakeup
+	if err := f.db.View(f.ctx, func(r domain.Reader) (err error) {
+		oldWakes, err = r.WakeupQueue(10, domain.Wakeup{})
+		return err
+	}); err != nil || len(oldWakes) != 2 {
+		t.Fatalf("only the two admitted recipients may be queued: %+v, %v", oldWakes, err)
+	}
+	if _, err := f.s.LeaveMember(f.ctx, scope, b.ID, key("leave before claim")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{
+		Tier: domain.ChatOnly, Enabled: true, MaxInviteHops: 2, DiscussionBudget: 3, AllowedWorkerIDs: []domain.ID{excluded.ID},
+	}, key("revoke old fanout policy")); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{
+		ThreadID: scope.ThreadID, Content: "请说明目前的情况", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{excluded.ID},
+	}, key("eligible next input"))
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	runs := takeBudgetedDiscussionRuns(t, ready, scope, excluded)
+	runs[excluded.ID].finish <- ""
+	awaitBudgetedDiscussionLedger(t, f, queued.Message, 2)
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		for _, old := range oldWakes {
+			w, err := r.Wakeup(old.ID)
+			if err != nil {
+				return err
+			}
+			if w.State != domain.WakeupSuppressed {
+				return fmt.Errorf("revoked wake %s reached %s", w.ID, w.State)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBudgetedDiscussionTopicCorrectionDoesNotWakeParticipants(t *testing.T) {
+	f := newFixture(t)
+	b := f.member(t, "原话题分支甲", domain.Permanent)
+	c := f.member(t, "原话题分支乙", domain.Permanent)
+	control := f.member(t, "更正后的主动询问对象", domain.Permanent)
+	original := budgetedDiscussionTopic(t, f, 3)
+	destination := f.fixtureTopic(t, "目标范围", "corrected destination")
+	root := f.message(t, domain.MessageInput{
+		ThreadID: original.ThreadID, Content: "这个取舍有两个观点", Routing: domain.RouteDirect,
+		RecipientMemberIDs: []domain.ID{b.ID, c.ID},
+	}, key("fanout before correction"))
+	checkBudgetedDiscussionAudience(t, root, b.ID, c.ID)
+	var initial []domain.Wakeup
+	if err := f.db.View(f.ctx, func(r domain.Reader) (err error) {
+		initial, err = r.WakeupQueue(10, domain.Wakeup{})
+		return err
+	}); err != nil || len(initial) != 2 {
+		t.Fatalf("expected the two original wakes: %+v, %v", initial, err)
+	}
+
+	if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{
+		MessageID: root.Message.ID, ThreadID: destination.ThreadID,
+	}, key("correct discussion root")); err != nil {
+		t.Fatal(err)
+	}
+	history, err := f.s.History(f.ctx, destination, domain.HistoryQuery{MessageID: root.Message.ID})
+	if err != nil || len(history.Items) != 1 || history.Items[0].ID != root.Message.ID ||
+		history.Items[0].EffectiveThreadID != destination.ThreadID {
+		t.Fatalf("corrected topic did not display the original message: %+v, %v", history, err)
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		pending, err := r.WakeupQueue(10, domain.Wakeup{})
+		if err != nil {
+			return err
+		}
+		for _, w := range pending {
+			if w.Scope != original || !slices.ContainsFunc(initial, func(old domain.Wakeup) bool { return old.ID == w.ID }) {
+				return fmt.Errorf("topic correction produced a new wake: %+v", w)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.message(t, domain.MessageInput{
+		ThreadID: destination.ThreadID, Content: "请说明目前情况", Routing: domain.RouteDirect,
+		RecipientMemberIDs: []domain.ID{control.ID},
+	}, key("fresh delivery after correction"))
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := takeBudgetedDiscussionRuns(t, ready, destination, control)[control.ID]
+	run.finish <- ""
+	waitProviderRun(t, f, control.ID, domain.RunSucceeded)
+	awaitBudgetedDiscussionLedger(t, f, root.Message, 2)
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		for _, old := range initial {
+			w, err := r.Wakeup(old.ID)
+			if err != nil {
+				return err
+			}
+			if w.State != domain.WakeupSuppressed {
+				return fmt.Errorf("wake %s remained %s after topic correction", w.ID, w.State)
+			}
+		}
+		for _, member := range []domain.Member{b, c} {
+			page, err := r.AgentRuns(f.scope, member.ID, domain.PageQuery{})
+			if err != nil {
+				return err
+			}
+			if len(page.Items) != 0 {
+				return fmt.Errorf("topic correction started a run for %s", member.ID)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -83,7 +83,9 @@ type Discussion struct {
 	Step               int
 	InviteHops         int
 	TargetedWakes      int
+	PendingWakes       int
 	LatestInvitationID ID
+	Versioned          bool
 	Closed             bool
 	CreatedAt          time.Time
 }
@@ -108,7 +110,26 @@ type DiscussionEvent struct {
 	RelatedInvitationID ID
 	Kind                DiscussionEventKind
 	ExpectedReply       string
+	Route               *DiscussionRoute
 	CreatedAt           time.Time
+}
+
+type DiscussionRoute struct {
+	ParentDeliveryID ID     `json:"parent_delivery_id,omitempty"`
+	Depth            int    `json:"depth"`
+	PolicyID         ID     `json:"policy_id"`
+	PolicyRevision   int64  `json:"policy_revision"`
+	BodyFingerprint  string `json:"body_fingerprint,omitempty"`
+	Outcome          string `json:"outcome"`
+}
+
+type DiscussionBranch struct {
+	Discussion
+	MessageID      ID
+	ActorID        ID
+	Depth          int
+	PolicyID       ID
+	PolicyRevision int64
 }
 
 type ResourceClaim struct {
@@ -263,6 +284,9 @@ type Reader interface {
 	WorkReports(Scope, ID, PageQuery) (Page[WorkReport], error)
 	DeliveredWorkReportAuthors(Scope, ID, int64) ([]ID, error)
 	Discussion(Scope, ID) (Discussion, error)
+	DiscussionBranch(Scope, ID, ID) (DiscussionBranch, error)
+	DiscussionHasFollowup(Scope, ID) (bool, error)
+	DiscussionFingerprintSeen(Scope, ID, string) (bool, error)
 }
 
 type Transaction interface {

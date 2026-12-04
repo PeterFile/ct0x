@@ -138,6 +138,10 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	if err != nil {
 		return out, err
 	}
+	handled, err := beginUserDiscussion(tx, events, &out, recipients)
+	if handled || err != nil {
+		return out, err
+	}
 	for _, recipient := range recipients {
 		delivery, err := enqueue(tx, events, out.Message, recipient, domain.Wakeup{Reason: "message"})
 		if err != nil {
@@ -235,6 +239,10 @@ func (s *Service) commitRoutedMessage(tx domain.Transaction, events *[]domain.Ev
 	}
 	if proposal.Intent == routeproposal.HoldWork && len(recipients) == 0 {
 		return out, nil
+	}
+	handled, err := beginUserDiscussion(tx, events, &out, recipients)
+	if handled || err != nil {
+		return out, err
 	}
 	for _, recipient := range recipients {
 		d, err := enqueue(tx, events, out.Message, recipient, domain.Wakeup{Reason: "message"})

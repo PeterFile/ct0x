@@ -1,0 +1,266 @@
+package platform
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+const (
+	discussionInvitation = "discussion_invitation"
+	discussionReply      = "discussion_reply"
+)
+
+func isDiscussionWake(reason string) bool {
+	return reason == discussionInvitation || reason == discussionReply
+}
+
+func discussionEnabled(p domain.Policy) bool {
+	return p.Enabled && p.MaxInviteHops > 0 && p.DiscussionBudget > 0
+}
+
+func discussionMember(p domain.Policy, m domain.Member) bool {
+	return m.ID != "" && m.Status == domain.MemberActive && m.TaskID == "" && policyWorkerAllowed(p, m.ID)
+}
+
+func discussionRecipients(ids []domain.ID) []domain.ID {
+	out := make([]domain.ID, 0, len(ids))
+	seen := make(map[domain.ID]struct{}, len(ids))
+	for _, id := range ids {
+		if _, exists := seen[id]; !exists {
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func validateDiscussionRecipients(r domain.Reader, scope domain.Scope, p domain.Policy, actor domain.ID, recipients []domain.ID) error {
+	for _, id := range recipients {
+		if id == "" || id == actor {
+			return domain.Invalid
+		}
+		member, err := r.Member(scope, id)
+		if errors.Is(err, domain.NotFound) {
+			return domain.Forbidden
+		}
+		if err != nil {
+			return err
+		}
+		if !discussionMember(p, member) {
+			return domain.Forbidden
+		}
+	}
+	return nil
+}
+
+func beginUserDiscussion(tx domain.Transaction, events *[]domain.Event, sent *domain.MessageResult, recipients []domain.ID) (bool, error) {
+	recipients = discussionRecipients(recipients)
+	if len(recipients) < 2 {
+		return false, nil
+	}
+	m := sent.Message
+	p, err := policy(tx, m.Scope)
+	if err != nil || !discussionEnabled(p) {
+		return false, err
+	}
+	if err := validateDiscussionRecipients(tx, m.Scope, p, domain.LocalUser, recipients); err != nil {
+		return true, err
+	}
+	return true, startDiscussion(tx, events, sent, p, recipients, m.ID, "", recipients[0])
+}
+
+func startDiscussion(tx domain.Transaction, events *[]domain.Event, sent *domain.MessageResult, p domain.Policy, recipients []domain.ID, trigger, parent, anchor domain.ID) error {
+	m := sent.Message
+	d := domain.Discussion{Scope: m.Scope, OriginMessageID: m.ID, RootInviterID: anchor, MaxInviteHops: p.MaxInviteHops,
+		MaxTargetedWakes: p.DiscussionBudget, CreatedAt: m.CreatedAt}
+	if err := tx.InsertDiscussion(d); err != nil {
+		return err
+	}
+	event := discussionEvent(m, p, m.ID, parent, 1)
+	event.TriggerMessageID = trigger
+	return sendDiscussionEvent(tx, events, sent, event, recipients, p.DiscussionBudget, "", "")
+}
+
+func discussionEvent(m domain.Message, p domain.Policy, origin, parent domain.ID, depth int) domain.DiscussionEvent {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.Join(strings.Fields(m.Content), " "))))
+	return domain.DiscussionEvent{Scope: m.Scope, OriginMessageID: origin, MessageID: m.ID, SourceMessageID: m.ID,
+		ActorID: m.SenderID, CreatedAt: m.CreatedAt, Route: &domain.DiscussionRoute{ParentDeliveryID: parent,
+			Depth: depth, PolicyID: p.ID, PolicyRevision: p.Revision, BodyFingerprint: hex.EncodeToString(sum[:])}}
+}
+
+func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *domain.MessageResult, event domain.DiscussionEvent,
+	recipients []domain.ID, limit int, fallback domain.ID, outcome string) error {
+	if outcome != "" {
+		recipients = nil
+	} else {
+		outcome = "scheduled"
+		if len(recipients) > limit {
+			outcome = "wake_budget_partial"
+			recipients = recipients[:limit]
+		}
+	}
+	event.Route.Outcome = outcome
+	event.Kind, event.RecipientID = domain.DiscussionReply, fallback
+	for _, recipient := range recipients {
+		d, err := enqueue(tx, events, sent.Message, recipient, domain.Wakeup{Reason: discussionInvitation})
+		if err != nil {
+			return err
+		}
+		if event.DeliveryID == "" {
+			event.Kind, event.RecipientID, event.DeliveryID = domain.DiscussionInvite, recipient, d.ID
+		}
+		sent.Deliveries = append(sent.Deliveries, d)
+	}
+	return tx.InsertDiscussionEvent(event)
+}
+
+func routeDiscussionTurn(tx domain.Transaction, events *[]domain.Event, t domain.Turn, sent *domain.MessageResult, recipients []domain.ID) error {
+	scope := t.Scope
+	if sent.Message.Scope != scope || sent.Message.SenderID != t.MemberID {
+		return domain.Forbidden
+	}
+	w, err := tx.Wakeup(t.WakeupID)
+	if err != nil {
+		return err
+	}
+	if w.State != domain.WakeupClaimed || w.MemberID != t.MemberID || w.DeliveryID != t.DeliveryID || w.Scope != scope || w.TaskID != "" {
+		return domain.Forbidden
+	}
+	p, err := policy(tx, scope)
+	if err != nil {
+		return err
+	}
+	actor, err := tx.Member(scope, t.MemberID)
+	if err != nil {
+		return err
+	}
+	if len(recipients) != 0 {
+		if !discussionEnabled(p) || !discussionMember(p, actor) {
+			return domain.Forbidden
+		}
+		if err := validateDiscussionRecipients(tx, scope, p, actor.ID, recipients); err != nil {
+			return err
+		}
+	}
+	branch, err := tx.DiscussionBranch(scope, t.DeliveryID, t.MemberID)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	if errors.Is(err, domain.NotFound) {
+		if len(recipients) == 0 {
+			return nil
+		}
+		return beginMemberDiscussion(tx, events, t, w, sent, p, recipients)
+	}
+	seen, err := tx.DiscussionHasFollowup(scope, t.DeliveryID)
+	if err != nil || seen || branch.Closed || p.ID == "" {
+		return err
+	}
+
+	event := discussionEvent(sent.Message, p, branch.OriginMessageID, t.DeliveryID, branch.Depth+1)
+	event.RelatedInvitationID = branch.MessageID
+	remaining := min(branch.MaxTargetedWakes, p.DiscussionBudget) - branch.TargetedWakes
+	outcome := ""
+	switch {
+	case !discussionEnabled(p) || !discussionMember(p, actor) || !discussionPolicyMatches(branch, p):
+		outcome = "policy_changed"
+	case len(recipients) == 0:
+		outcome = "no_followup"
+	case event.Route.Depth > min(branch.MaxInviteHops, p.MaxInviteHops):
+		outcome = "hop_limit"
+	case remaining <= 0:
+		outcome = "wake_budget"
+	default:
+		repeated, err := tx.DiscussionFingerprintSeen(scope, branch.OriginMessageID, event.Route.BodyFingerprint)
+		if err != nil {
+			return err
+		}
+		if repeated {
+			outcome = "repeated"
+		}
+	}
+	fallback := branch.ActorID
+	if fallback == domain.LocalUser || fallback == domain.Platform || fallback == "" {
+		fallback = branch.RootInviterID
+	}
+	if err := sendDiscussionEvent(tx, events, sent, event, recipients, remaining, fallback, outcome); err != nil {
+		return err
+	}
+	if outcome != "hop_limit" && outcome != "wake_budget" {
+		return nil
+	}
+	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: domain.Platform, Type: "discussion_budget_exhausted",
+		EntityType: "turn", EntityID: t.ID, Payload: auditPayload(map[string]any{"discussion_origin": branch.OriginMessageID,
+			"targeted_wakes": branch.TargetedWakes, "reason": outcome}), CreatedAt: sent.Message.CreatedAt})
+}
+
+func beginMemberDiscussion(tx domain.Transaction, events *[]domain.Event, t domain.Turn, w domain.Wakeup, sent *domain.MessageResult, p domain.Policy, recipients []domain.ID) error {
+	if isDiscussionWake(w.Reason) {
+		return domain.Forbidden
+	}
+	delivery, err := tx.Delivery(t.Scope, t.DeliveryID)
+	if err != nil {
+		return err
+	}
+	if delivery.RecipientMemberID != t.MemberID {
+		return domain.Forbidden
+	}
+	trigger, err := tx.Message(t.Scope, delivery.MessageID)
+	if err != nil {
+		return err
+	}
+	if trigger.SourceKind != domain.SourceUser || trigger.SenderID != domain.LocalUser {
+		return domain.Forbidden
+	}
+	seen, err := tx.DiscussionHasFollowup(t.Scope, t.DeliveryID)
+	if err != nil || seen {
+		return err
+	}
+	return startDiscussion(tx, events, sent, p, recipients, trigger.ID, t.DeliveryID, t.MemberID)
+}
+
+func discussionPolicyMatches(branch domain.DiscussionBranch, p domain.Policy) bool {
+	return branch.PolicyID == "" || (branch.PolicyID == p.ID && branch.PolicyRevision == p.Revision)
+}
+
+func discussionWakeAllowed(r domain.Reader, w domain.Wakeup) (bool, error) {
+	if w.TaskID != "" {
+		return false, nil
+	}
+	member, err := r.Member(w.Scope, w.MemberID)
+	if errors.Is(err, domain.NotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p, err := policy(r, w.Scope)
+	if err != nil || !discussionEnabled(p) || !discussionMember(p, member) {
+		return false, err
+	}
+	branch, err := r.DiscussionBranch(w.Scope, w.DeliveryID, w.MemberID)
+	if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Invalid) || errors.Is(err, domain.PreconditionFailed) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !branch.Closed && discussionPolicyMatches(branch, p) &&
+		branch.Depth <= min(branch.MaxInviteHops, p.MaxInviteHops) &&
+		branch.TargetedWakes <= min(branch.MaxTargetedWakes, p.DiscussionBudget), nil
+}
+
+func checkDiscussionWake(r domain.Reader, w domain.Wakeup) error {
+	allowed, err := discussionWakeAllowed(r, w)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return domain.Problem{Code: domain.Forbidden, Message: "讨论成员、话题或策略已变化"}
+	}
+	return nil
+}

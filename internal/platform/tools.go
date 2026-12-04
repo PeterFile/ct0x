@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -634,151 +633,26 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 }
 
 func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolSendMessageInput) (domain.MessageResult, error) {
-	scope := a.turn.Scope
 	if strings.TrimSpace(in.Content) == "" {
 		return domain.MessageResult{}, domain.Invalid
 	}
-	if a.delegation != nil {
+	recipients := discussionRecipients(in.RecipientMemberIDs)
+	if a.delegation != nil || (a.task.ID != "" && len(recipients) != 0) {
 		return domain.MessageResult{}, domain.Forbidden
 	}
-	recipients := slices.Compact(slices.Clone(in.RecipientMemberIDs))
-	if len(recipients) > 1 || slices.Contains(recipients, a.member.ID) {
-		return domain.MessageResult{}, domain.Invalid
-	}
-	sent, err := sendMessage(tx, events, scope, domain.MessageInput{Content: in.Content, ReplyToMessageID: in.ReplyToMessageID, Routing: domain.RoutePublic},
+	sent, err := sendMessage(tx, events, a.turn.Scope, domain.MessageInput{Content: in.Content, ReplyToMessageID: in.ReplyToMessageID, Routing: domain.RoutePublic},
 		a.member.ID, domain.SourceMember)
 	if err != nil {
 		return sent, err
 	}
-	if len(recipients) == 0 && a.task.ID == "" {
+	if len(recipients) != 0 {
+		err := routeDiscussionTurn(tx, events, a.turn, &sent, recipients)
+		return sent, err
+	}
+	if a.task.ID == "" && !isDiscussionWake(a.wakeup.Reason) {
 		sent.Task, err = admitInvestigation(tx, events, a.turn, sent.Message)
-		if err != nil {
-			return sent, err
-		}
 	}
-	d, err := activeDiscussion(tx, a.turn, in.ReplyToMessageID)
-	if err != nil {
-		return sent, err
-	}
-	if len(recipients) == 0 {
-		if d.OriginMessageID == "" || d.Closed {
-			return sent, nil
-		}
-		err := relayDiscussion(tx, events, a.turn, d, sent.Message, &sent.Deliveries)
-		return sent, err
-	}
-	if a.task.ID != "" {
-		return sent, domain.Forbidden
-	}
-	p, err := policy(tx, scope)
-	if err != nil {
-		return sent, err
-	}
-	if !p.Enabled || p.DiscussionBudget == 0 || p.MaxInviteHops == 0 {
-		return sent, domain.Forbidden
-	}
-	if d.Closed {
-		return sent, nil
-	}
-	if d.OriginMessageID != "" && (d.TargetedWakes >= p.DiscussionBudget || d.InviteHops >= p.MaxInviteHops ||
-		d.TargetedWakes >= d.MaxTargetedWakes || d.InviteHops >= d.MaxInviteHops) {
-		return sent, stopDiscussion(tx, events, a.turn, d, sent.Message)
-	}
-	var trigger domain.ID
-	if d.OriginMessageID == "" {
-		delivery, err := tx.Delivery(scope, a.turn.DeliveryID)
-		if err != nil {
-			return sent, err
-		}
-		trigger = delivery.MessageID
-		d = domain.Discussion{Scope: scope, OriginMessageID: sent.Message.ID, RootInviterID: a.member.ID, MaxInviteHops: p.MaxInviteHops,
-			MaxTargetedWakes: p.DiscussionBudget, CreatedAt: sent.Message.CreatedAt}
-		if err := tx.InsertDiscussion(d); err != nil {
-			return sent, err
-		}
-	}
-	target, err := tx.Member(scope, recipients[0])
-	if err != nil {
-		return sent, err
-	}
-	if target.Status != domain.MemberActive || target.TaskID != "" {
-		return sent, domain.Forbidden
-	}
-	del, err := enqueue(tx, events, sent.Message, target.ID, domain.Wakeup{Reason: "discussion_invitation"})
-	if err != nil {
-		return sent, err
-	}
-	sent.Deliveries = append(sent.Deliveries, del)
-	err = tx.InsertDiscussionEvent(domain.DiscussionEvent{Scope: scope, OriginMessageID: d.OriginMessageID, MessageID: sent.Message.ID,
-		SourceMessageID: sent.Message.ID, TriggerMessageID: trigger, Kind: domain.DiscussionInvite, ActorID: a.member.ID, RecipientID: target.ID, DeliveryID: del.ID,
-		RelatedInvitationID: d.LatestInvitationID, CreatedAt: sent.Message.CreatedAt})
 	return sent, err
-}
-
-func activeDiscussion(r domain.Reader, t domain.Turn, quote domain.ID) (domain.Discussion, error) {
-	delivery, err := r.Delivery(t.Scope, t.DeliveryID)
-	if err != nil {
-		return domain.Discussion{}, err
-	}
-	d, err := r.Discussion(t.Scope, delivery.MessageID)
-	if err == nil {
-		return d, nil
-	}
-	if !errors.Is(err, domain.NotFound) {
-		return d, err
-	}
-	if quote == "" {
-		return domain.Discussion{}, nil
-	}
-	d, err = r.Discussion(t.Scope, quote)
-	if errors.Is(err, domain.NotFound) {
-		return domain.Discussion{}, nil
-	}
-	return d, err
-}
-
-func relayDiscussion(tx domain.Transaction, events *[]domain.Event, t domain.Turn, d domain.Discussion, m domain.Message, deliveries *[]domain.Delivery) error {
-	e := domain.DiscussionEvent{Scope: t.Scope, OriginMessageID: d.OriginMessageID, MessageID: m.ID, SourceMessageID: m.ID,
-		Kind: domain.DiscussionReply, ActorID: t.MemberID, RecipientID: d.RootInviterID, RelatedInvitationID: d.LatestInvitationID, CreatedAt: m.CreatedAt}
-	if t.MemberID == d.RootInviterID {
-		e.Kind, e.RecipientID = domain.DiscussionResolve, ""
-	}
-	if e.Kind == domain.DiscussionReply {
-		p, err := policy(tx, t.Scope)
-		if err != nil {
-			return err
-		}
-		if p.Enabled && d.TargetedWakes < min(p.DiscussionBudget, d.MaxTargetedWakes) {
-			owner, err := tx.Member(t.Scope, d.RootInviterID)
-			if err != nil && !errors.Is(err, domain.NotFound) {
-				return err
-			}
-			if owner.Status == domain.MemberActive {
-				delivery, err := enqueue(tx, events, m, owner.ID, domain.Wakeup{Reason: "discussion_reply"})
-				if err != nil {
-					return err
-				}
-				e.DeliveryID = delivery.ID
-				*deliveries = append(*deliveries, delivery)
-			}
-		}
-		if e.DeliveryID == "" {
-			return stopDiscussion(tx, events, t, d, m)
-		}
-	}
-	return tx.InsertDiscussionEvent(e)
-}
-
-func stopDiscussion(tx domain.Transaction, events *[]domain.Event, t domain.Turn, d domain.Discussion, m domain.Message) error {
-	e := domain.DiscussionEvent{Scope: t.Scope, OriginMessageID: d.OriginMessageID, MessageID: m.ID, SourceMessageID: m.ID,
-		Kind: domain.DiscussionResolve, ActorID: t.MemberID, RelatedInvitationID: d.LatestInvitationID, CreatedAt: m.CreatedAt}
-	if err := tx.InsertDiscussionEvent(e); err != nil {
-		return err
-	}
-	err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: t.Scope, ActorID: domain.Platform, Type: "discussion_budget_exhausted",
-		EntityType: "turn", EntityID: t.ID, Payload: auditPayload(map[string]any{"discussion_origin": d.OriginMessageID, "targeted_wakes": d.TargetedWakes}), CreatedAt: now()})
-	emit(events, domain.EventTurn, t.Scope, t.ID)
-	return err
 }
 
 func auditPayload(v any) json.RawMessage {
