@@ -16,7 +16,7 @@ import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { runs: "Agent 运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
-const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", grants: "目录授权", sessions: "会话", experiences: "项目经验", skills: "项目技能" } as const;
+const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", grants: "目录授权", sessions: "会话", terminal: "终端", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { members: "成员", history: "搜索历史", decisions: "频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
@@ -41,7 +41,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   policy: ["policy", "decision", "agent_profile", "grant"], grants: ["grant"],
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "thread", "task", "artifact"],
-  runs: ["turn", "delivery", "workspace_operation", "session"], providers: ["provider"],
+  runs: ["turn", "delivery", "workspace_operation", "session"], providers: ["provider"], terminal: ["terminal", "provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };
 
@@ -186,7 +186,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}`} section={operations}
-    scope={page ? undefined : scope && { ...scope, thread_id: operations === "policy" ? policyPreview?.thread_id : threadId }}
+    scope={page ? undefined : scope && { ...scope, thread_id: operations === "terminal" ? undefined : operations === "policy" ? policyPreview?.thread_id : threadId }}
+    terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers} threads={threads.data ?? emptyThreads} threadError={threads.error}
     focusedDecision={operations === "policy" ? policyPreview?.id : undefined}
     policyPreviewTicket={operations === "policy" ? policyPreview?.ticket : undefined}

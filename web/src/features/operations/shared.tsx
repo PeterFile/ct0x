@@ -12,6 +12,7 @@ export type ApiRequest = <T>(path: string, options?: {
 
 export interface PanelContext {
   scope?: Scope;
+  terminalLocation?: string;
   members: Member[];
   threads?: Thread[];
   threadError?: string;

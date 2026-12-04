@@ -133,7 +133,7 @@ func TestProductionAdapterConfigIsClosed(t *testing.T) {
 		"[" + strings.Replace(good, `"id":"local-test"`, `"id":"opencode"`, 1) + "]",
 		"[" + strings.Replace(good, `"path":"/missing-program"`, `"path":"../missing-program"`, 1) + "]",
 		"[" + strings.Replace(good, `"id":"local-test"`, `"id":"local-test","id":"another"`, 1) + "]",
-		"[" + strings.Replace(good, `"transport":"acp"`, `"transport":"pty"`, 1) + "]",
+		"[" + strings.Replace(good, `"transport":"acp"`, `"transport":"shell"`, 1) + "]",
 		"[" + strings.Replace(good, `"transport":"acp"`, `"transport":"acp","args":["-c","configuration"]`, 1) + "]",
 		"[" + strings.Replace(good, `"version":"1.0.0"`, `"version":"1.0.0","env":["KEY=fixture"]`, 1) + "]",
 		"[" + strings.Replace(good, sha, strings.Repeat("z", 64), 1) + "]",

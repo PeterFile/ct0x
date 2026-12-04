@@ -223,6 +223,10 @@ type Reader interface {
 	MemberSession(Scope, ID) (Session, error)
 	Turn(ID) (Turn, error)
 	ActiveTurns() ([]Turn, error)
+	Terminal(Scope, ID) (TerminalRun, error)
+	Terminals(Scope) ([]TerminalRun, error)
+	ActiveTerminals() ([]TerminalRun, error)
+	CountActiveTerminals() (int, error)
 	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
@@ -319,6 +323,8 @@ type Transaction interface {
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
 	UpdateTurn(Turn, string) error
+	InsertTerminal(TerminalRun) error
+	UpdateTerminal(TerminalRun, TerminalState, TerminalLease) error
 	RequeueUnstartedAttempt(Attempt, time.Time) error
 	InsertClaim(ResourceClaim) error
 	MoveStartingClaim(ResourceClaim, string) error
