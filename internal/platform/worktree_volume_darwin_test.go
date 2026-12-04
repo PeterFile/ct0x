@@ -73,7 +73,7 @@ func TestProductMacOSVolumeWorktree(t *testing.T) {
 	if os.Getenv("AW_TEST_DARWIN_VOLUME") != "1" {
 		t.Skip("set AW_TEST_DARWIN_VOLUME=1 to test a freshly created synthetic APFS image")
 	}
-	for _, scenario := range []string{"apply", "backfill", "readiness-changed", "busy", "lfs", "no-image", "no-worker", "wrong-proof", "rejected-lease"} {
+	for _, scenario := range []string{"apply", "native-edit", "backfill", "readiness-changed", "busy", "lfs", "no-image", "no-worker", "wrong-proof", "rejected-lease"} {
 		t.Run(scenario, func(t *testing.T) { testProductMacOSVolumeWorktree(t, scenario) })
 	}
 }
@@ -182,7 +182,6 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	})
 	type fixtureResult struct {
 		runID      domain.ID
-		output     domain.ArtifactVersion
 		hold       *os.File
 		control    domain.ProcessIdentity
 		stopWorker func()
@@ -249,15 +248,24 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		if err != nil {
 			return receipt, err
 		}
-		call := domain.MemberCall{Name: domain.ToolPublishArtifact, PayloadSHA256: key("write volume text").PayloadSHA256,
-			Input: domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, PublishInput: domain.PublishInput{
-				Name: "修复", Content: &next, WriteGrantID: grant.ID, WritePath: "fixture.txt", ExpectedHash: key(old).PayloadSHA256,
-			}}}
-		value, err := service.CallMemberTool(ctx, identity, call)
-		if err != nil {
-			return receipt, err
+		var artifacts []domain.ArtifactRef
+		if scenario == "native-edit" {
+			if err := os.WriteFile(filepath.Join(req.CWD, "fixture.txt"), []byte(next), 0600); err != nil {
+				return receipt, err
+			}
+		} else {
+			call := domain.MemberCall{Name: domain.ToolPublishArtifact, PayloadSHA256: key("write volume text").PayloadSHA256,
+				Input: domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "write"}, PublishInput: domain.PublishInput{
+					Name: "修复", Content: &next, WriteGrantID: grant.ID, WritePath: "fixture.txt", ExpectedHash: key(old).PayloadSHA256,
+				}}}
+			value, err := service.CallMemberTool(ctx, identity, call)
+			if err != nil {
+				return receipt, err
+			}
+			output := value.(domain.ArtifactVersion)
+			artifacts = []domain.ArtifactRef{{ArtifactID: output.ArtifactID, VersionID: output.ID}}
 		}
-		result.runID, result.output, result.control = identity.TurnID, value.(domain.ArtifactVersion), control
+		result.runID = identity.TurnID
 		if !busy {
 			live, err := service.WorktreeReview(ctx, project.ID, attempt.ID)
 			if err != nil || live.ApplyAllowed || live.Revision != "" || strings.Count(live.Patch, "\n@@ ") != 2 {
@@ -265,13 +273,40 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 			}
 			t.Log("live worktree reported two hunks before the execution fence")
 		}
-		call = domain.MemberCall{Name: domain.ToolSubmitResult, PayloadSHA256: key("submit volume worktree").PayloadSHA256,
-			Input: domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, TaskID: task.ID, Summary: "合成修复",
-				Artifacts: []domain.ArtifactRef{{ArtifactID: result.output.ArtifactID, VersionID: result.output.ID}}}}
-		for range 2 {
+		input := domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "合成修复", Artifacts: artifacts}
+		call := domain.MemberCall{Name: domain.ToolSubmitResult, PayloadSHA256: key("submit volume worktree").PayloadSHA256}
+		for _, assertion := range []*domain.ID{&task.ID, nil} {
+			input.TaskAssertion = assertion
+			call.Input = input
 			staged, err := service.CallMemberTool(ctx, identity, call)
-			if err != nil || !staged.(domain.Submission).Pending || staged.(domain.Submission).ID != "" {
+			entry, ok := staged.(domain.Submission)
+			if err != nil || !ok || !entry.Pending || entry.ID != "" || entry.TaskID != task.ID || entry.AttemptID != attempt.ID || entry.SubmittedBy != member.ID {
 				return receipt, fmt.Errorf("defer and replay submission until the worktree is sealed: %+v, %w", staged, err)
+			}
+		}
+		if scenario == "native-edit" {
+			for _, wrong := range []domain.ID{"other-task", ""} {
+				input.TaskAssertion = &wrong
+				call.Input = input
+				if _, err := service.CallMemberTool(ctx, identity, call); !errors.Is(err, domain.Forbidden) {
+					return receipt, fmt.Errorf("conflicting task assertion must be rejected before replay: %w", err)
+				}
+			}
+			input.TaskAssertion, input.Summary = nil, "改变原摘要"
+			call.Input = input
+			if _, err := service.CallMemberTool(ctx, identity, call); !errors.Is(err, domain.Conflict) {
+				return receipt, fmt.Errorf("changed request reused a submission idempotency key: %w", err)
+			}
+			legacyHash := key(fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"合成修复"}`, task.ID)).PayloadSHA256
+			if err := f.db.View(ctx, func(r domain.Reader) error {
+				prior, err := r.Idempotency(domain.IdempotencyRecord{Operation: "mcp:submit_result", ScopeID: identity.TurnID,
+					ActorID: member.ID, Key: "submit", PayloadSHA256: legacyHash})
+				if err != nil || prior == nil || len(prior.Result) == 0 {
+					return fmt.Errorf("stored submission cannot replay the legacy digest: %+v, %w", prior, err)
+				}
+				return nil
+			}); err != nil {
+				return receipt, err
 			}
 		}
 		if rows, err := service.Submissions(ctx, f.scope, task.ID, domain.PageQuery{}); err != nil || len(rows.Items) != 0 {
@@ -451,6 +486,9 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		t.Fatalf("expected sealed author submission: %+v, %v", rows, err)
 	}
 	submission := rows.Items[0]
+	if scenario == "native-edit" && len(submission.Artifacts) != 0 {
+		t.Fatalf("native-edit submission required a published artifact: %+v", submission.Artifacts)
+	}
 	if backfill {
 		err := f.db.View(f.ctx, func(r domain.Reader) error {
 			turn, err := r.Turn(result.runID)

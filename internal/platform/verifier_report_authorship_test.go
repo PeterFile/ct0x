@@ -49,7 +49,7 @@ func TestIndependentVerifierUsesDeliveredReportAuthorship(t *testing.T) {
 				owner = f.next(t)
 			}
 			sub := toolResponse[domain.Submission](t, f.tool(owner, domain.MemberMCPPath, "submit_result",
-				fmt.Sprintf(`{"idempotency_key":"submit-report","task_id":%q,"summary":"核查结论：所有样本均达标"}`, f.task.ID)))
+				`{"idempotency_key":"submit-report","summary":"核查结论：所有样本均达标"}`))
 			if sub.SubmittedBy != f.owner.ID || len(sub.Artifacts) != 0 || (sub.TaskRevision != delegation.TaskRevision) != scenario.revise {
 				t.Fatalf("submission provenance = %+v, delegation revision = %d", sub, delegation.TaskRevision)
 			}

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"strconv"
 	"strings"
@@ -41,6 +42,14 @@ func makeTool[T any](name domain.ToolName, description string) toolDefinition {
 		}
 		return input, true
 	}}
+}
+
+func memberSubmitTool() toolDefinition {
+	definition := makeTool[domain.ToolSubmitInput](domain.ToolSubmitResult, "提交当前任务尝试的结果，填写摘要和幂等键，可选附上已发布的成果版本。工作树变更随提交进入验收。")
+	advertised := maps.Clone(*definition.Schema.Properties)
+	delete(advertised, "task_id")
+	definition.Schema.Properties = &advertised
+	return definition
 }
 
 func schemaFor(t reflect.Type) toolSchema {
@@ -164,8 +173,8 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "提交待决问题"),
 	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派工作"),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "交回工作"),
-	makeTool[domain.ToolSubmitInput](domain.ToolSubmitResult, "提交任务结果"),
-	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "发布成果版本"),
+	memberSubmitTool(),
+	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "发布额外成果版本。来源只选工作树相对 path 或直接提供的 content 之一。工作树原生修改可直接通过 submit_result 提交。"),
 	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "读取获准的成果"),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),
 	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "加载指定技能或资源"),

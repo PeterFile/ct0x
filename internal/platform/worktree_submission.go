@@ -9,7 +9,7 @@ import (
 
 func queueWorktreeVolumeSubmission(tx domain.Transaction, a access, in domain.ToolSubmitInput) (domain.Submission, error) {
 	var out domain.Submission
-	if in.TaskID != a.task.ID || a.attempt.ID == "" || a.attempt.Worktree == nil ||
+	if a.task.ID == "" || a.attempt.ID == "" || a.attempt.Worktree == nil ||
 		a.task.ActiveAttemptID != a.attempt.ID || a.task.Status != domain.TaskOpen || strings.TrimSpace(in.Summary) == "" {
 		return out, domain.PreconditionFailed
 	}

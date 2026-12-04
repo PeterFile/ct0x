@@ -154,7 +154,7 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 	dataDir := filepath.Join(root, "data")
 	files := libraryFileHashes(t, dataDir)
 	submission := toolResponse[domain.Submission](t, memberReplayFixtureMCP(t, binding, domain.ToolSubmitResult,
-		map[string]any{"idempotency_key": "result", "task_id": work.Task.ID, "summary": "整理完成"}))
+		map[string]any{"idempotency_key": "result", "summary": "整理完成"}))
 	taskPath := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
 	libraryResponse[domain.Review](t, libraryRequest(t, server, http.MethodPost, taskPath+"/reviews", "accept", "",
 		domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)

@@ -2,7 +2,9 @@ package platform
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -240,6 +242,19 @@ func (s *Service) toolSubmit(ctx context.Context, id domain.ExecutionIdentity, c
 		if err != nil {
 			return nil, err
 		}
+		taskID := bound.wakeup.TaskID
+		if taskID == "" || (in.TaskAssertion != nil && *in.TaskAssertion != taskID) {
+			return nil, domain.Forbidden
+		}
+		payload := in
+		payload.TaskAssertion = &taskID
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		digest := sha256.Sum256(body)
+		call.PayloadSHA256 = hex.EncodeToString(digest[:])
+		record.PayloadSHA256 = call.PayloadSHA256
 		if prior, err := r.Idempotency(record); err != nil || prior != nil {
 			return prior, err
 		}
@@ -253,7 +268,8 @@ func (s *Service) toolSubmit(ctx context.Context, id domain.ExecutionIdentity, c
 		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
-	if in.TaskID != a.task.ID || a.attempt.ID == "" {
+	taskID, attemptID := a.task.ID, a.attempt.ID
+	if taskID == "" || attemptID == "" {
 		return out, domain.Forbidden
 	}
 	if a.attempt.Worktree != nil {
@@ -269,16 +285,17 @@ func (s *Service) toolSubmit(ctx context.Context, id domain.ExecutionIdentity, c
 			})
 		}
 	}
-	seal, unlock, err := s.submissionWorktreeSeal(ctx, a.turn.ProjectID, in.TaskID, a.attempt.ID)
+	seal, unlock, err := s.submissionWorktreeSeal(ctx, a.turn.ProjectID, taskID, attemptID)
 	if err != nil {
 		return out, err
 	}
 	defer unlock()
 	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Submission, error) {
-		if in.TaskID != a.task.ID || a.attempt.ID == "" {
+		if a.task.ID != taskID || a.attempt.ID != attemptID {
 			return domain.Submission{}, domain.Forbidden
 		}
-		return submit(tx, events, a.turn.Scope, in.TaskID, domain.SubmissionInput{AttemptID: a.attempt.ID, Summary: in.Summary, Artifacts: in.Artifacts}, a.member.ID, seal)
+		input := domain.SubmissionInput{AttemptID: a.attempt.ID, Summary: in.Summary, Artifacts: in.Artifacts}
+		return submit(tx, events, a.turn.Scope, a.task.ID, input, a.member.ID, seal)
 	})
 }
 

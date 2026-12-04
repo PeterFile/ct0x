@@ -213,10 +213,10 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 		t.Errorf("delegation provider session = %q, single-use = %t, want single-use session %q", child.request.SessionID, child.request.SingleUse, child.identity.TurnID)
 	}
 	args := fmt.Sprintf(`{"idempotency_key":"report","task_id":%q,"delegation_id":%q,"report":"样本无缺失"}`, f.task.ID, created.ID)
-	toolError := f.tool(child, domain.MemberMCPPath, "submit_result",
-		fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"越权提交"}`, f.task.ID))
-	if !strings.Contains(toolError.Body.String(), `"isError":true`) {
-		t.Fatalf("child submit = %d %s", toolError.Code, toolError.Body.String())
+	toolError := response[libraryRPCResult](t, f.tool(child, domain.MemberMCPPath, "submit_result",
+		`{"idempotency_key":"submit","summary":"越权提交"}`), http.StatusOK)
+	if problem := libraryToolPayload[domain.Problem](t, toolError, true); problem.Code != domain.Forbidden {
+		t.Fatalf("child submit returned %s, want forbidden", problem.Code)
 	}
 	report := toolResponse[domain.WorkReport](t, f.tool(child, domain.MemberMCPPath, "handback_work", args))
 	if report.ID == "" || report.DelegationID != created.ID || report.MemberID != f.child.ID || report.AuthorTurnID != child.identity.TurnID {
@@ -537,7 +537,7 @@ func TestIndependentVerifierMCP(t *testing.T) {
 		fmt.Sprintf(`{"name":"审查样本","content":%q,"task_id":%q}`, text, f.task.ID), "artifact", ""), 201)
 	ref := fmt.Sprintf(`{"artifact_id":%q,"version_id":%q}`, artifact.ArtifactID, artifact.ID)
 	sub := toolResponse[domain.Submission](t, f.tool(owner, domain.MemberMCPPath, "submit_result",
-		fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"已交付","artifacts":[%s]}`, f.task.ID, ref)))
+		fmt.Sprintf(`{"idempotency_key":"submit","summary":"已交付","artifacts":[%s]}`, ref)))
 	changed := response[domain.ArtifactVersion](t, f.request("POST", strings.Split(f.path(), "/tasks/")[0]+"/artifacts",
 		fmt.Sprintf(`{"name":"审查样本","content":"另一个版本","task_id":%q,"artifact_id":%q,"expected_version_id":%q}`, f.task.ID,
 			artifact.ArtifactID, artifact.ID), "next-artifact", ""), 201)
@@ -1304,7 +1304,7 @@ func (f collaborationFixture) submitForVerification(t *testing.T, owner taskRun,
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"已交付","artifacts":%s}`, f.task.ID, artifacts)
+	args := fmt.Sprintf(`{"idempotency_key":"submit","summary":"已交付","artifacts":%s}`, artifacts)
 	return toolResponse[domain.Submission](t, f.tool(owner, domain.MemberMCPPath, "submit_result", args))
 }
 

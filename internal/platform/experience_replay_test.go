@@ -91,7 +91,7 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 	t.Log("new experience was recorded in the active task's scope")
 
 	sub := toolResponse[domain.Submission](t, call(token, domain.ToolSubmitResult, domain.ToolSubmitInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, TaskID: work.Task.ID, Summary: "已核对旧版 CSV"}))
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "已核对旧版 CSV"}))
 	taskPath := channelAPI(f.scope) + "/tasks/" + string(work.Task.ID)
 	libraryResponse[domain.Review](t, libraryRequest(t, server, http.MethodPost, taskPath+"/reviews", "accept", "",
 		domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)

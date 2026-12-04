@@ -360,11 +360,19 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		},
 		tool: func(got domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
 			calls++
-			if !reflect.DeepEqual(got, identity) || call.Name != domain.ToolCreateTask || len(call.PayloadSHA256) != 64 {
+			if !reflect.DeepEqual(got, identity) || len(call.PayloadSHA256) != 64 {
 				t.Fatalf("call identity = %+v, call = %+v", got, call)
 			}
+			if call.Name == domain.ToolSubmitResult {
+				in, ok := call.Input.(domain.ToolSubmitInput)
+				if !ok || in.Summary != "已修复" || in.IdempotencyKey != "submit-1" || len(in.Artifacts) != 0 ||
+					(in.TaskAssertion != nil && *in.TaskAssertion != "bound-task") {
+					t.Fatalf("typed submission = %#v", call.Input)
+				}
+				return domain.Submission{ID: "submission"}, nil
+			}
 			in, ok := call.Input.(domain.ToolCreateTaskInput)
-			if !ok || in.Title != "题目" || in.IdempotencyKey != "write-1" {
+			if call.Name != domain.ToolCreateTask || !ok || in.Title != "题目" || in.IdempotencyKey != "write-1" {
 				t.Fatalf("typed args = %#v", call.Input)
 			}
 			return domain.Task{ID: "result"}, nil
@@ -390,6 +398,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 				Name        string
 				InputSchema struct {
 					AdditionalProperties *bool
+					Properties           map[string]json.RawMessage
 				}
 			}
 		}
@@ -403,6 +412,12 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			t.Fatalf("open or duplicate schema: %+v", tool)
 		}
 		names[tool.Name] = true
+		if tool.Name == string(domain.ToolSubmitResult) {
+			properties := tool.InputSchema.Properties
+			if len(properties) != 3 || properties["summary"] == nil || properties["idempotency_key"] == nil || properties["artifacts"] == nil {
+				t.Fatalf("submission schema exposes unexpected arguments: %v", properties)
+			}
+		}
 	}
 	parameters := `"idempotency_key":"write-1","title":"题目","acceptance":"标准"`
 	call := func(tool, args string) *httptest.ResponseRecorder {
@@ -432,6 +447,28 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 	ok := call("create_task", parameters)
 	if calls != 1 || ok.Code != 200 || !strings.Contains(ok.Body.String(), `"isError":false`) {
 		t.Fatalf("tool calls=%d: %d %s", calls, ok.Code, ok.Body.String())
+	}
+	submission := `"idempotency_key":"submit-1","summary":"已修复"`
+	for _, field := range []string{"attempt_id", "member_id", "owner_id", "project_id", "channel_id", "write_grant_id"} {
+		w := call("submit_result", submission+fmt.Sprintf(",%q:\"forged\"", field))
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"code":-32602`) {
+			t.Fatalf("submission with %s: %d %s", field, w.Code, w.Body.String())
+		}
+	}
+	for _, args := range []string{
+		`"idempotency_key":"ambiguous","name":"补丁","path":"fix.diff","content":"patch","write_grant_id":"grant"`,
+		`"idempotency_key":"no-source","name":"补丁"`,
+	} {
+		w := call("publish_artifact", args)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `"code":-32602`) || !strings.Contains(w.Body.String(), "path 和 content 必须且只能填写其中一项") {
+			t.Fatalf("ambiguous publication: %d %s", w.Code, w.Body.String())
+		}
+	}
+	if w := call("submit_result", submission); calls != 2 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
+		t.Fatalf("bound submission calls=%d: %d %s", calls, w.Code, w.Body.String())
+	}
+	if w := call("submit_result", submission+`,"task_id":"bound-task"`); calls != 3 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
+		t.Fatalf("cached submission schema calls=%d: %d %s", calls, w.Code, w.Body.String())
 	}
 	headers.Set("Authorization", "Bearer forged")
 	if w := post(`{"jsonrpc":"2.0","id":3,"method":"ping"}`); w.Code != 401 || w.Header().Get("WWW-Authenticate") == "" {

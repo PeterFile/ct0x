@@ -113,6 +113,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		Worktree      *struct {
 			Path         string    `json:"path"`
 			WriteGrantID domain.ID `json:"write_grant_id"`
+			Instruction  string    `json:"instruction"`
 		} `json:"worktree"`
 	}
 	prompt := func(run taskRun) providerPrompt {
@@ -183,6 +184,11 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		t.Fatalf("worktree path and effective write grant missing from provider input (native session %q, after_sequence %d): %s",
 			tree.request.NativeSessionID, treePrompt.AfterSequence, tree.request.Prompt)
 	}
+	for _, expected := range []string{"完成后直接调用 submit_result", "工作树变更会随提交进入验收", "已有原生修改无需重复调用 publish_artifact", "path 和 content 二选一"} {
+		if !strings.Contains(treePrompt.Worktree.Instruction, expected) {
+			t.Errorf("worktree prompt does not explain %q: %s", expected, treePrompt.Worktree.Instruction)
+		}
+	}
 	if tree.request.NativeSessionID != "" || treePrompt.AfterSequence != 0 || tree.request.PromptCacheKey != first.request.PromptCacheKey ||
 		strings.Contains(tree.request.Prompt, first.request.CWD) {
 		t.Fatalf("worktree run must receive a fresh baseline with the same cache key: native session %q, after_sequence %d",
@@ -200,7 +206,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	checkFile(checkout.Path, "worktree")
 	checkFile(repo, "new base")
 	checkFile(first.request.CWD, "first")
-	args := fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"此版本已经提交"}`, task.ID)
+	args := `{"idempotency_key":"submit","summary":"此版本已经提交"}`
 	submitted := toolResponse[domain.Submission](t, f.tool(tree, domain.MemberMCPPath, "submit_result", args))
 	if err := os.WriteFile(filepath.Join(checkout.Path, name), []byte("changed after submission"), 0600); err != nil {
 		t.Fatal(err)

@@ -93,8 +93,8 @@ func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 			var sub domain.Submission
 			switch scenario {
 			case "revoked before submission":
-				args := fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"已核对样本","artifacts":[{"artifact_id":%q,"version_id":%q}]}`,
-					f.task.ID, ref.ArtifactID, ref.VersionID)
+				args := fmt.Sprintf(`{"idempotency_key":"submit","summary":"已核对样本","artifacts":[{"artifact_id":%q,"version_id":%q}]}`,
+					ref.ArtifactID, ref.VersionID)
 				denied("member submission after revocation", f.tool(owner, domain.MemberMCPPath, "submit_result", args), "forbidden")
 				page := response[domain.Page[domain.Submission]](t, f.request("GET", f.path()+"/submissions", "", "", ""), 200)
 				if len(page.Items) != 0 {
