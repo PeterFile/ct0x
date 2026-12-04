@@ -50,7 +50,7 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 	if mode == "timeout" {
 		d.Timeout = 1500 * time.Millisecond
 	}
-	if strings.HasPrefix(mode, "tool-progress") {
+	if strings.HasPrefix(mode, "tool-progress") || strings.HasPrefix(mode, "malformed-message-") || mode == "trailing-missing-message-content" {
 		d.Version = "1.0.0"
 	}
 	base := struct{ domain.Provider }{New("", "", t.TempDir())}
@@ -285,6 +285,9 @@ func acpFixture(mode string) int {
 	}
 	if mode == "tool-progress" {
 		notify("sessionId", "foreign-session", map[string]any{"sessionUpdate": "agent_message_chunk", "content": []any{}})
+		notify("sessionId", fixtureSession, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{
+			"type": "resource_link", "uri": "file:///fixture/example.txt", "name": "Fixture example",
+		}})
 	}
 	switch mode {
 	case "case-stop-reason-without-text", "tool-progress-only", "tool-progress-invalid-terminal":
@@ -294,6 +297,16 @@ func acpFixture(mode string) int {
 		notify("sessionId", fixtureSession, map[string]any{
 			"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": nil},
 		})
+	case "malformed-message-missing-content", "malformed-message-null-content", "malformed-message-missing-type":
+		update(fixtureSession, "agent_message_chunk", "hello ")
+		message := map[string]any{"sessionUpdate": "agent_message_chunk"}
+		switch mode {
+		case "malformed-message-null-content":
+			message["content"] = nil
+		case "malformed-message-missing-type":
+			message["content"] = map[string]string{"text": "world"}
+		}
+		notify("sessionId", fixtureSession, message)
 	default:
 		update(fixtureSession, "agent_message_chunk", "hello ")
 		update(fixtureSession, "agent_message_chunk", "world")
@@ -371,6 +384,8 @@ func acpFixture(mode string) int {
 		case "trailing-update":
 			toolCallUpdate("completed")
 			update(fixtureSession, "agent_message_chunk", " after stop")
+		case "trailing-missing-message-content":
+			notify("sessionId", fixtureSession, map[string]any{"sessionUpdate": "agent_message_chunk"})
 		case "trailing-conflict":
 			reply(id, map[string]string{"stopReason": "refusal"})
 		case "trailing-error":

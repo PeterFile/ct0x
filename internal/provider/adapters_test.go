@@ -62,6 +62,9 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"acp", "tool-progress-invalid-terminal", domain.RunUnknown, "", false, true},
 		{"acp", "malformed-message-content", domain.RunUnknown, "", false, true},
 		{"acp", "malformed-message-text", domain.RunUnknown, "", false, true},
+		{"acp", "malformed-message-missing-content", domain.RunUnknown, "", true, true},
+		{"acp", "malformed-message-null-content", domain.RunUnknown, "", true, true},
+		{"acp", "malformed-message-missing-type", domain.RunUnknown, "", true, true},
 		{"acp", "mcp", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "mcp-verifier", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "permission-denied", domain.RunSucceeded, "hello world", true, false},
@@ -87,6 +90,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 		{"acp", "extensions", domain.RunSucceeded, "hello world", true, false},
 		{"acp", "unsolicited-cancelled", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-update", domain.RunSucceeded, "hello world after stop", true, false},
+		{"acp", "trailing-missing-message-content", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-conflict", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-error", domain.RunUnknown, "", true, true},
 		{"acp", "trailing-malformed", domain.RunUnknown, "", true, true},
@@ -148,7 +152,8 @@ func TestGenericAdapterReceipts(t *testing.T) {
 				return nil
 			})
 			switch tc.mode {
-			case "duplicate-stop-reason", "duplicate-stop-reason-alias", "duplicate-result", "case-envelope", "case-stop-reason", "case-stop-reason-without-text", "extensions", "unsolicited-cancelled", "tool-progress-invalid-terminal":
+			case "duplicate-stop-reason", "duplicate-stop-reason-alias", "duplicate-result", "case-envelope", "case-stop-reason", "case-stop-reason-without-text", "extensions", "unsolicited-cancelled", "tool-progress-invalid-terminal",
+				"malformed-message-missing-content", "malformed-message-null-content", "malformed-message-missing-type", "trailing-missing-message-content":
 				if _, err := os.Stat(filepath.Join(req.CWD, "prompt-result-written")); err != nil {
 					t.Fatal("fixture did not write its prompt result and receive EOF")
 				}
