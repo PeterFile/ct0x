@@ -48,8 +48,10 @@ func TestCleanupPinnedVerificationTreeRejectsReplacedStage(t *testing.T) {
 			label = "symlink"
 		}
 		t.Run(label, func(t *testing.T) {
-			parent, err := filepath.EvalSymlinks(t.TempDir())
+			root, err := filepath.EvalSymlinks(t.TempDir())
 			must(t, err)
+			parent := filepath.Join(root, "retained")
+			must(t, os.Mkdir(parent, 0700))
 			tree, stage, err := makePinnedVerificationTree(parent)
 			must(t, err)
 			must(t, tree.Retain())
