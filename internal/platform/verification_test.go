@@ -93,7 +93,7 @@ func submitForVerification(t *testing.T, required, byMember bool) (fixture, doma
 				}
 				authorized <- result.(domain.Decision)
 			} else if byMember {
-				tool := domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submitted"}, TaskID: task.ID, Summary: "交付固定结果"}
+				tool := domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submitted"}, Summary: "交付固定结果"}
 				result, err := f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: domain.ToolSubmitResult, Input: tool, PayloadSHA256: key("submitted").PayloadSHA256})
 				if err != nil {
 					return domain.ExecutionReceipt{}, err

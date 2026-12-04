@@ -1121,7 +1121,7 @@ export interface MemberTools {
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; options?: DecisionOption[]; recommended?: number }, Decision>;
   delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
   handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
-  submit_result: Command<ToolWrite & Omit<SubmissionInput, "attempt_id"> & { task_id: ID }, Submission>;
+  submit_result: Command<ToolWrite & Omit<SubmissionInput, "attempt_id">, Submission>;
   publish_artifact: Command<ToolWrite & PublishInput, ArtifactVersion>;
   read_artifact: Command<Partial<ArtifactRef> & { read_grant_id?: ID; path?: string }, Partial<ArtifactContent> & { path?: string; text?: string }>;
   search_skills: Command<PageQuery & { query?: string }, Page<SkillSnapshot>>;

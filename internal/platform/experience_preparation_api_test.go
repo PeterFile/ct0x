@@ -119,7 +119,7 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	t.Log("member saved the exact conclusion from the human chat confirmation")
 
 	sub := toolResponse[domain.Submission](t, turn.call(t, domain.ToolSubmitResult, domain.ToolSubmitInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, TaskID: task.ID, Summary: "旧 CSV 文件兼容已有列顺序"}, false))
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "旧 CSV 文件兼容已有列顺序"}, false))
 	review := libraryResponse[domain.Review](t, libraryRequest(t, api, http.MethodPost, taskPath+"/reviews", "accept", "",
 		domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)
 	turn.finish(t)

@@ -258,9 +258,9 @@ type ToolRecordVerificationInput struct {
 
 type ToolSubmitInput struct {
 	ToolWrite
-	TaskID    ID            `json:"task_id"`
-	Summary   string        `json:"summary"`
-	Artifacts []ArtifactRef `json:"artifacts,omitempty"`
+	TaskAssertion *ID           `json:"task_id,omitempty"`
+	Summary       string        `json:"summary"`
+	Artifacts     []ArtifactRef `json:"artifacts,omitempty"`
 }
 
 type ToolPublishInput struct {

@@ -221,7 +221,7 @@ func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, 
 		if prior, err := r.Idempotency(request); err != nil || prior != nil {
 			return prior, err
 		}
-		if (in.Content == nil) == (in.Path == "") || in.WritePath != "" || in.ExpectedHash != "" {
+		if !in.HasSingleSource() || in.WritePath != "" || in.ExpectedHash != "" {
 			return nil, domain.Invalid
 		}
 		a, err = currentMemberAccess(r, a, call.Name, true)
@@ -333,7 +333,7 @@ func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity
 		if prior, err = r.Idempotency(rec); err != nil || prior != nil {
 			return plan, err
 		}
-		if (in.Content == nil) == (in.Path == "") || in.WritePath == "" ||
+		if !in.HasSingleSource() || in.WritePath == "" ||
 			(in.ExpectedHash != "" && len(in.ExpectedHash) != 64) {
 			return plan, domain.Invalid
 		}

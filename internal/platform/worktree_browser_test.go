@@ -37,6 +37,13 @@ func verifyWorktreeBrowser(t *testing.T, service *platform.Service, project, cha
 	if evidence == "" {
 		evidence = t.TempDir()
 	}
+	evidence, err = filepath.Abs(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(evidence, 0700); err != nil {
+		t.Fatal(err)
+	}
 	script, err := filepath.Abs("../../web/e2e/worktree.sh")
 	if err != nil {
 		t.Fatal(err)

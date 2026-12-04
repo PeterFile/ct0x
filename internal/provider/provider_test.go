@@ -198,6 +198,14 @@ func TestProviderFixture(t *testing.T) {
 				for i := range 19 {
 					tools[fmt.Sprint(i)] = map[string]any{}
 				}
+				if mode == "warm-schema-changed" {
+					delete(tools, "0")
+					properties := map[string]any{"summary": map[string]any{"type": "string"}}
+					if authorization == "Bearer first-claim" {
+						properties["task_id"] = map[string]any{"type": "string"}
+					}
+					tools["submit_result"] = map[string]any{"inputSchema": map[string]any{"properties": properties}}
+				}
 			}
 			result(map[string]any{"data": []any{map[string]any{"name": "aw_member", "runtimeStatus": "connected", "tools": tools}}})
 		case "turn/start":
@@ -571,7 +579,7 @@ func fixtureMCP(endpoint, authorization, method string) bool {
 }
 
 func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
-	for _, mode := range []string{"warm", "warm-no-ready", "warm-uncertain"} {
+	for _, mode := range []string{"warm", "warm-no-ready", "warm-schema-changed", "warm-uncertain"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("CODEX_HOME", t.TempDir())
 			var mu sync.Mutex
@@ -648,14 +656,15 @@ func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
 			if mode == "warm" && (r.Process != first || len(bound) != 1) {
 				t.Fatalf("warm generation restarted: bindings %#v", bound)
 			}
-			if mode == "warm-no-ready" && (r.Process == first || len(bound) != 2 || bound[0] != first || bound[1] != r.Process) {
-				t.Fatalf("unconfirmed reload failed closed: bindings %#v", bound)
+			coldResume := mode == "warm-no-ready" || mode == "warm-schema-changed"
+			if coldResume && (r.Process == first || len(bound) != 2 || bound[0] != first || bound[1] != r.Process) {
+				t.Fatalf("unconfirmed or changed reload did not resume cold: bindings %#v", bound)
 			}
 			mu.Lock()
 			actual := strings.Join(received, ",")
 			mu.Unlock()
 			want := "first-claim initialize,first-claim tools/call,second-claim initialize,second-claim tools/call"
-			if mode == "warm-no-ready" {
+			if coldResume {
 				want = "first-claim initialize,first-claim tools/call,second-claim initialize,second-claim initialize,second-claim tools/call"
 			}
 			if actual != want {

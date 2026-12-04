@@ -357,7 +357,7 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 	var target *contextpack.WorktreeTarget
 	if tree := a.attempt.Worktree; tree != nil {
 		target = &contextpack.WorktreeTarget{Path: tree.Path,
-			Instruction: "本次尝试使用此 Git 工作树。若提供 write_grant_id，原项目根目录的授权在本轮指向此工作树。调用 publish_artifact 时使用该授权，并在 write_path 填写工作树内的相对路径。"}
+			Instruction: "本轮在此 Git 工作树内修改和验证。完成后直接调用 submit_result，填写摘要及幂等键即可提交当前任务，工作树变更会随提交进入验收。已有原生修改无需重复调用 publish_artifact。额外成果可选，发布时 path 和 content 二选一。需要通过 publish_artifact 写入文件时，使用 write_grant_id，并将 write_path 填为工作树内的相对路径。"}
 	}
 	for _, g := range grants {
 		if target != nil {

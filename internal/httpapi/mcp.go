@@ -165,6 +165,10 @@ func toolMCP(s domain.Service, name string, tools []toolDefinition,
 					Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input),
 					DeferReceipt: func(record domain.ToolResponseReceipt) { receipt = record },
 				})
+				if publication, ok := input.(domain.ToolPublishInput); ok && errors.Is(err, domain.Invalid) && !publication.HasSingleSource() {
+					writeRPCError(w, 200, call.ID, -32602, "发布成果时，path 和 content 必须且只能填写其中一项")
+					return
+				}
 				writeToolResult(w, call.ID, result, err, func() {
 					observe()
 					if receipt == nil {

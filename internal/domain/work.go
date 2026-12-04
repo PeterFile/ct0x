@@ -355,6 +355,10 @@ type PublishInput struct {
 	ExpectedHash      string  `json:"expected_hash,omitempty"`
 }
 
+func (in PublishInput) HasSingleSource() bool {
+	return (in.Content != nil) != (in.Path != "")
+}
+
 type Artifact struct {
 	ID               ID                `json:"id"`
 	ProjectID        ID                `json:"project_id"`
