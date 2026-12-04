@@ -214,7 +214,8 @@ export function Skills({ context, write }: ViewProps) {
       </Form>
       <Data {...skills}>
         <PickList items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-          render={item => `${item.name} · ${sources[item.source]}${item.conflict ? " · 名称冲突" : ""}`} empty="没有匹配的技能。" />
+          render={item => `${item.name} · ${sources[item.source]}${item.source_missing ? " · 已归档" : item.conflict ? " · 名称冲突" : ""}`}
+          empty="没有匹配的技能。" />
         {skills.controls}
       </Data>
       {context.scope?.channel_id && <button type="button" onClick={() => setSelected(undefined)}>新建技能草稿</button>}
@@ -222,8 +223,10 @@ export function Skills({ context, write }: ViewProps) {
     <section aria-label="技能详情">
       {selected ? <Data {...detail}>{skill && <>
         <h3>{skill.name}</h3><p>{skill.description}</p>
+        {skill.source_missing && <p>此版本需按快照 ID 加载。</p>}
         <Facts rows={[
           ["来源", sources[skill.source]], ["来源地址", skill.source_uri], ["SHA-256", skill.content_sha256],
+          ["快照 ID", skill.source_missing ? skill.id : undefined],
           ["项目", skill.project_id], ["频道", skill.channel_id], ["兼容环境", skill.compatibility],
           ["工具", skill.tools?.join("，")], ["资源", skill.resources?.join("，")],
         ]} />

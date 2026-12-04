@@ -78,8 +78,7 @@ const skillColumns = `s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s
 
 const skillScope = `(project_id IS NULL OR project_id=?) AND (channel_id IS NULL OR channel_id=?)`
 
-const skillSourcePresent = `CASE WHEN source_kind='project_draft' AND channel_id IS NULL
-	THEN COALESCE(json_extract(metadata_json,'$.source_missing'),0)=0 ELSE 1 END`
+const skillSourcePresent = `COALESCE(json_extract(metadata_json,'$.source_missing'),0)=0`
 
 const scopedSkillSelect = `WITH conflicts AS (
 		SELECT name FROM (SELECT DISTINCT name,source_kind,source_uri FROM skill_snapshots s WHERE ` + skillScope + `
@@ -156,19 +155,20 @@ func (r repository) TouchSkill(s domain.Scope, id domain.ID, at time.Time) error
 		domain.NotFound, stamp(at), nullZero(s.ProjectID), nullZero(s.ChannelID), id)
 }
 
-func (r repository) ReconcileProjectDraftSources(project domain.ID, observed, uncertain []string) error {
+func (r repository) ReconcileSkillSources(project domain.ID, source domain.SkillSource, root string, observed, uncertain []string) error {
+	allProjects := source == domain.ProjectDraftSkill && project == ""
 	return r.exec(`WITH changes AS (
 		SELECT id,source_uri NOT IN (SELECT value FROM json_each(?)) AS missing
 		FROM skill_snapshots
-		WHERE source_kind='project_draft' AND channel_id IS NULL AND (? IS NULL OR project_id=?)
-		AND instr(source_uri,project_id||'/project-draft/')=1
+		WHERE source_kind=? AND channel_id IS NULL AND (project_id IS ? OR (? AND project_id IS NOT NULL))
+		AND source_uri=COALESCE(project_id||'/','')||?||'/'||name||'/SKILL.md'
 		AND source_uri NOT IN (SELECT value FROM json_each(?))
 	)
 	UPDATE skill_snapshots AS s SET metadata_json=CASE WHEN changes.missing
 		THEN json_set(s.metadata_json,'$.source_missing',json('true'))
 		ELSE json_remove(s.metadata_json,'$.source_missing') END
 	FROM changes WHERE s.id=changes.id AND COALESCE(json_extract(s.metadata_json,'$.source_missing'),0)<>changes.missing`,
-		jsonArray(observed), nullZero(project), project, jsonArray(uncertain))
+		jsonArray(observed), source, nullZero(project), allProjects, root, jsonArray(uncertain))
 }
 
 func (r repository) BindSkill(turn, id domain.ID, at time.Time) error {

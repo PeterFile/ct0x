@@ -831,6 +831,7 @@ export interface SkillSnapshot {
   resources?: string[];
   content?: string;
   conflict?: boolean;
+  source_missing?: boolean;
   created_at: Timestamp;
 }
 

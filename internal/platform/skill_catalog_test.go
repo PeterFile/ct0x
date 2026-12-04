@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
@@ -25,7 +26,7 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := &testProvider{runs: make(chan domain.RunRequest, 1)}
-		s, err := platform.New(platform.Config{DataDir: dataDir}, db, p)
+		s, err := platform.New(platform.Config{DataDir: dataDir, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
 		if err != nil {
 			_ = db.Close()
 			t.Fatal(err)
@@ -178,7 +179,7 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 		}
 	}
 	restart(func(f fixture) { checkMissing(f, "删除草稿后") })
-	if err := os.RemoveAll(nativeDir); err != nil {
+	if err := os.Remove(nativeFile); err != nil {
 		t.Fatal(err)
 	}
 	replacement := filepath.Join(projectDir, nativeName, "SKILL.md")
@@ -188,20 +189,35 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 	if err := os.WriteFile(replacement, []byte(skillMarkdown(nativeName, "当前项目技能")), 0600); err != nil {
 		t.Fatal(err)
 	}
-	restart(func(f fixture) {
+	checkNativeMissing := func(f fixture, label string) {
+		t.Helper()
 		archived := read(f, native.ID)
 		if !archived.SourceMissing || archived.Conflict || archived.Content != native.Content {
-			t.Errorf("uninstalled native skill is not shown as a readable archive: %+v", archived)
+			t.Errorf("%s did not show the native skill as a readable archive: %+v", label, archived)
 		}
-		current := run(f, nativeName, "原生技能卸载后按名称加载")
+		current := run(f, nativeName, label+"按名称加载")
 		if len(current.Skills) != 1 || current.Skills[0].Source != domain.ProjectDraftSkill {
-			t.Errorf("name-based run after uninstall loaded %+v, want the new project draft", current.Skills)
+			t.Errorf("%s loaded %+v by name, want the new project draft", label, current.Skills)
 		}
-		explicit := run(f, string(native.ID), "加载历史原生技能")
+		explicit := run(f, string(native.ID), label+"加载历史原生技能")
 		if len(explicit.Skills) != 1 || explicit.Skills[0].ID != native.ID {
 			t.Errorf("explicit run loaded %+v, want archived native skill %s", explicit.Skills, native.ID)
 		}
+	}
+	restart(func(f fixture) { checkNativeMissing(f, "原生技能文件删除后") })
+	if err := os.WriteFile(nativeFile, []byte(skillMarkdown(nativeName, "原生技能")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restart(func(f fixture) {
+		restored := read(f, native.ID)
+		if restored.SourceMissing || !restored.Conflict {
+			t.Errorf("restored native skill did not reactivate its existing snapshot: %+v", restored)
+		}
 	})
+	if err := os.RemoveAll(nativeDir); err != nil {
+		t.Fatal(err)
+	}
+	restart(func(f fixture) { checkNativeMissing(f, "原生技能根目录移除后") })
 	if err := os.WriteFile(draftFile, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -250,4 +266,61 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	restart(func(f fixture) { checkMissing(f, "移除草稿根后") })
+
+	mcp, shutdown := open()
+	defer shutdown()
+	mcp.scope = scope
+	ready, stop := make(chan struct{}, 1), make(chan struct{})
+	defer close(stop)
+	mcp.p.run = func(ctx context.Context, _ domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		if err := events(domain.ProviderEvent{Process: &process}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		ready <- struct{}{}
+		select {
+		case <-stop:
+		case <-ctx.Done():
+		}
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}, nil
+	}
+	if err := mcp.s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	inspector, err := mcp.s.SaveMember(ctx, scope, "", domain.MemberInput{Name: "归档阅览", Role: "协作", ProviderID: "test",
+		Lifecycle: domain.Permanent, Tools: []domain.ToolName{domain.ToolSearchSkills, domain.ToolLoadSkill}}, key("archive inspector"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp.message(t, domain.MessageInput{Content: "讨论归档技能", RecipientMemberIDs: []domain.ID{inspector.ID}}, key("inspect archive"))
+	request := nextRun(t, mcp.p)
+	select {
+	case <-ready:
+	case <-time.After(4 * time.Second):
+		t.Fatal("the archive fixture did not expose an active MCP identity")
+	}
+	server := libraryAPI(t, mcp)
+	call := func(tool domain.ToolName, input any) libraryRPCResult {
+		t.Helper()
+		return libraryResponse[libraryRPCResult](t, libraryRequest(t, server, http.MethodPost, domain.MemberMCPPath, "", request.MCPToken,
+			map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+				"params": map[string]any{"name": tool, "arguments": input}}), http.StatusOK)
+	}
+	listed := libraryToolPayload[domain.Page[domain.SkillSnapshot]](t, call(domain.ToolSearchSkills, map[string]any{"query": name}), false)
+	skipped := true
+	for _, skill := range listed.Items {
+		if skill.ID == draft.ID {
+			skipped = false
+			if !skill.SourceMissing || skill.Content != "" {
+				t.Errorf("MCP skill search did not expose archive metadata only: %+v", skill)
+			}
+		}
+	}
+	if skipped {
+		t.Error("MCP skill search omitted the archived draft")
+	}
+	loaded := libraryToolPayload[domain.ToolLoadSkillResult](t,
+		call(domain.ToolLoadSkill, map[string]any{"snapshot_id": draft.ID}), false)
+	if !loaded.Skill.SourceMissing || loaded.Skill.ID != draft.ID || loaded.Content != draft.Content {
+		t.Errorf("MCP load by snapshot ID did not preserve the archived draft: %+v", loaded)
+	}
 }

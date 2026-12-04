@@ -285,13 +285,10 @@ func saveSkillRecord(tx domain.Transaction, events *[]domain.Event, r domain.Ski
 }
 
 func (s *Service) scanProjectSkills(ctx context.Context) error {
-	confirmedMissing := func(info os.FileInfo, err error) bool {
-		return errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode().IsRegular())
-	}
 	parent := filepath.Join(s.cfg.DataDir, "project-skills")
 	info, err := os.Lstat(parent)
-	if confirmedMissing(info, err) {
-		return s.reconcileMissingProjectDrafts(ctx, "")
+	if skillRootMissing(info, err) {
+		return s.reconcileMissingSkillRoots(ctx, []skills.Root{{ID: "project-draft", Source: domain.ProjectDraftSkill}})
 	}
 	if err != nil {
 		return err
@@ -312,8 +309,8 @@ func (s *Service) scanProjectSkills(ctx context.Context) error {
 			info, err := os.Lstat(root.Path)
 			if err == nil && info.IsDir() {
 				scanErr = errors.Join(scanErr, s.scanSkillRoots(ctx, scope, []skills.Root{root}))
-			} else if confirmedMissing(info, err) {
-				scanErr = errors.Join(scanErr, s.reconcileMissingProjectDrafts(ctx, project.ID))
+			} else if skillRootMissing(info, err) {
+				scanErr = errors.Join(scanErr, s.reconcileMissingSkillRoots(ctx, []skills.Root{root}))
 			} else if err != nil {
 				scanErr = errors.Join(scanErr, err)
 			}
@@ -325,10 +322,26 @@ func (s *Service) scanProjectSkills(ctx context.Context) error {
 	}
 }
 
-func (s *Service) reconcileMissingProjectDrafts(ctx context.Context, project domain.ID) error {
+func skillRootMissing(info os.FileInfo, err error) bool {
+	return errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode().IsRegular())
+}
+
+func (s *Service) reconcileMissingSkillRoots(ctx context.Context, roots []skills.Root) error {
+	if len(roots) == 0 {
+		return nil
+	}
 	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
-		return tx.ReconcileProjectDraftSources(project, nil, nil)
+		return reconcileSkillRoots(tx, roots, nil, nil)
 	})
+}
+
+func reconcileSkillRoots(tx domain.Transaction, roots []skills.Root, observed, uncertain []string) error {
+	for _, root := range roots {
+		if err := tx.ReconcileSkillSources(root.Scope.ProjectID, root.Source, root.ID, observed, uncertain); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) scanSkills(ctx context.Context) error {
@@ -341,13 +354,21 @@ func (s *Service) scanSkills(ctx context.Context) error {
 			skills.Root{ID: "codex", Path: filepath.Join(home, ".codex", "skills"), Source: domain.NativeSkill},
 			skills.Root{ID: "pi", Path: filepath.Join(home, ".pi", "agent", "skills"), Source: domain.NativeSkill})
 	}
-	roots := candidates[:0]
+	var roots, missing []skills.Root
 	for _, candidate := range candidates {
-		if fi, err := os.Stat(candidate.Path); err == nil && fi.IsDir() {
+		info, err := os.Lstat(candidate.Path)
+		if skillRootMissing(info, err) {
+			missing = append(missing, candidate)
+			continue
+		}
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(candidate.Path)
+		}
+		if err == nil && info.IsDir() {
 			roots = append(roots, candidate)
 		}
 	}
-	return s.scanSkillRoots(ctx, domain.Scope{}, roots)
+	return errors.Join(s.scanSkillRoots(ctx, domain.Scope{}, roots), s.reconcileMissingSkillRoots(ctx, missing))
 }
 
 func (s *Service) scanSkillRoots(ctx context.Context, scope domain.Scope, roots []skills.Root) error {
@@ -385,19 +406,13 @@ func (s *Service) scanSkillRoots(ctx context.Context, scope domain.Scope, roots 
 		records = append(records, record)
 		observed = append(observed, uri)
 	}
-	if len(records) == 0 && scope.ProjectID == "" {
-		return nil
-	}
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		for _, record := range records {
 			if _, err := saveSkillRecord(tx, events, record); err != nil {
 				return err
 			}
 		}
-		if scope.ProjectID != "" {
-			return tx.ReconcileProjectDraftSources(scope.ProjectID, observed, uncertain)
-		}
-		return nil
+		return reconcileSkillRoots(tx, roots, observed, uncertain)
 	})
 }
 
