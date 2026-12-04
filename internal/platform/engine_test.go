@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
 	"agentworkspace/internal/provider"
@@ -72,7 +73,15 @@ type fixture struct {
 
 func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {
 	t.Helper()
+	return newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), "", adapters...)
+}
+
+func newFixtureWithRouter(t *testing.T, router platform.MessageRouter, projectRoot string, adapters ...provider.AdapterDescriptor) fixture {
+	t.Helper()
 	dir := t.TempDir()
+	if projectRoot == "" {
+		projectRoot = dir
+	}
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +96,7 @@ func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {
 	if len(adapters) > 0 {
 		executor = newGenericEvidenceRegistry(t, p, adapters...)
 	}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, executor)
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MessageRouter: router}, db, executor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +106,7 @@ func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {
 		}
 	})
 	ctx := context.Background()
-	pr, err := s.CreateProject(ctx, domain.ProjectInput{Name: "测试", RootPath: dir}, key("project"))
+	pr, err := s.CreateProject(ctx, domain.ProjectInput{Name: "测试", RootPath: projectRoot}, key("project"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +252,8 @@ func TestCreateTaskGrantsNothingAndTemporaryLeaveHasHandover(t *testing.T) {
 	if _, err := f.s.StartAttempt(f.ctx, f.scope, unapproved.ID, domain.AttemptInput{}, key("illegal")); !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("start %+v", err)
 	}
-	result := f.message(t, domain.MessageInput{Content: "请写一份报告", RecipientMemberIDs: []domain.ID{one.ID}}, key("request"))
+	result := f.routedMessage(t, domain.MessageInput{Content: "请写一份报告", RecipientMemberIDs: []domain.ID{one.ID}}, key("request"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "写一份报告"})
 	if result.Decision == nil || result.Decision.Question.RequestedTask == nil {
 		t.Fatalf("request %+v", result)
 	}
@@ -406,7 +416,9 @@ func (f fixture) authorizeWrite(t *testing.T, member domain.Member, root string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := f.message(t, domain.MessageInput{Content: "请修改文件并发布结果", RecipientMemberIDs: []domain.ID{member.ID}}, key("write request"))
+	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件并发布结果", RecipientMemberIDs: []domain.ID{member.ID}}, key("write request"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "修改文件并发布结果", Need: routeproposal.WorkspaceWrite,
+			Target: routeproposal.CandidateRoot, RootLabel: filepath.Base(root)})
 	if r.Decision == nil || !r.Decision.Question.RequestedTask.WorkspaceWrite {
 		t.Fatalf("authorization %+v", r)
 	}
@@ -767,16 +779,23 @@ func TestUnknownWriteUsesExactPreimageAndDiskEvidence(t *testing.T) {
 func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "负责人", domain.Permanent)
-	first := f.message(t, domain.MessageInput{Content: "目标：EXPORT-42 核对旧版 CSV", Routing: domain.RoutePublic}, key("goal"))
-	f.message(t, domain.MessageInput{Content: "约束：EXPORT-42 必须兼容旧版 CSV", Routing: domain.RoutePublic}, key("constraint"))
+	first := f.routedMessage(t, domain.MessageInput{Content: "目标：EXPORT-42 核对旧版 CSV", RecipientMemberIDs: []domain.ID{owner.ID}}, key("goal"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Topic: routeproposal.NewTopic, Title: "EXPORT-42", Goal: "核对旧版 CSV"})
+	f.routedMessage(t, domain.MessageInput{Content: "约束：EXPORT-42 必须兼容旧版 CSV", ThreadID: first.Message.ThreadID}, key("constraint"),
+		fixtureRouteSpec{Intent: routeproposal.AddConstraint})
 	for i := 0; i < 200; i++ {
 		f.message(t, domain.MessageInput{Content: fmt.Sprintf("不相关的日常消息 %d", i), Routing: domain.RoutePublic}, key(fmt.Sprintf("noise:%d", i)))
 	}
-	begin := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做 EXPORT-42"}, key("begin"))
-	if begin.Task == nil || begin.Decision != nil || begin.Task.ThreadID != first.Message.ThreadID || begin.Task.AssigneeMemberID != owner.ID {
-		t.Fatalf("explicit work %+v", begin)
+	begin := f.routedMessage(t, domain.MessageInput{Content: "按刚才讨论的开始做 EXPORT-42", ReplyToMessageID: first.Message.ID, RecipientMemberIDs: []domain.ID{owner.ID}}, key("begin"),
+		fixtureRouteSpec{Intent: routeproposal.BeginWork, Topic: routeproposal.ExistingTopic, Title: "EXPORT-42", Goal: "核对旧版 CSV"})
+	if begin.Decision == nil || begin.Task != nil || begin.Message.ThreadID != first.Message.ThreadID {
+		t.Fatalf("work scope or authorization differs: %+v", begin)
 	}
-	detail, err := f.s.Task(f.ctx, first.Message.Scope, begin.Task.ID)
+	task := approveFixtureTask(t, f, begin, "authorize scoped work")
+	if task.ThreadID != first.Message.ThreadID || task.AssigneeMemberID != owner.ID {
+		t.Fatalf("authorized task scope differs: %+v", task)
+	}
+	detail, err := f.s.Task(f.ctx, first.Message.Scope, task.ID)
 	if err != nil || detail.Mandate == nil || detail.Assignment == nil {
 		t.Fatalf("task details %+v %v", detail, err)
 	}
@@ -792,16 +811,22 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 
 func TestFollowUpByTopicTitleWithIssueSuffix(t *testing.T) {
 	f := newFixture(t)
-	first := f.message(t, domain.MessageInput{Content: "新话题：导出 BUG EXPORT-42。", Routing: domain.RoutePublic}, key("topic with issue"))
-	other := f.message(t, domain.MessageInput{Content: "新话题：告警策略 ALERT-15。", Routing: domain.RoutePublic}, key("other topic"))
-	follow := f.message(t, domain.MessageInput{Content: "跟进那个导出 bug。", Routing: domain.RoutePublic}, key("follow topic"))
+	first := f.routedMessage(t, domain.MessageInput{Content: "新话题：导出 BUG EXPORT-42。"}, key("topic with issue"),
+		fixtureRouteSpec{Topic: routeproposal.NewTopic, Title: "导出 BUG EXPORT-42"})
+	other := f.routedMessage(t, domain.MessageInput{Content: "新话题：告警策略 ALERT-15。"}, key("other topic"),
+		fixtureRouteSpec{Topic: routeproposal.NewTopic, Title: "告警策略 ALERT-15"})
+	follow := f.routedMessage(t, domain.MessageInput{Content: "跟进那个导出 bug。"}, key("follow topic"),
+		fixtureRouteSpec{Topic: routeproposal.ExistingTopic, Title: "导出 BUG EXPORT-42"})
 	if first.Message.ThreadID == other.Message.ThreadID || follow.Message.ThreadID != first.Message.ThreadID {
 		t.Fatalf("follow-up thread %s, want %s", follow.Message.ThreadID, first.Message.ThreadID)
 	}
-	f.message(t, domain.MessageInput{Content: "新话题：导出 BUG EXPORT-43。", Routing: domain.RoutePublic}, key("duplicate title"))
-	ambiguous := f.message(t, domain.MessageInput{Content: "跟进那个导出 BUG。", Routing: domain.RoutePublic}, key("ambiguous topic"))
-	if ambiguous.Message.ThreadID == first.Message.ThreadID {
-		t.Fatalf("ambiguous follow-up attached to first issue %s", first.Message.ThreadID)
+	f.routedMessage(t, domain.MessageInput{Content: "新话题：导出 BUG EXPORT-43。"}, key("duplicate title"),
+		fixtureRouteSpec{Topic: routeproposal.NewTopic, Title: "导出 BUG EXPORT-43"})
+	ambiguous := f.routedMessage(t, domain.MessageInput{Content: "跟进那个导出 BUG。"}, key("ambiguous topic"),
+		fixtureRouteSpec{Intent: routeproposal.Clarify, Topic: routeproposal.UnclearTopic})
+	if ambiguous.Message.ThreadID == first.Message.ThreadID || ambiguous.Message.Route == nil ||
+		ambiguous.Message.Route.Status != domain.MessageRouteClarification || len(ambiguous.Deliveries) != 0 {
+		t.Fatalf("ambiguous follow-up attached to first issue or dispatched: %+v", ambiguous)
 	}
 }
 
@@ -866,12 +891,11 @@ func TestCompactionResumesBoundNativeSessionAfterEvidence(t *testing.T) {
 func TestConstraintInputIsConsumedOnlyBySuccessfulCurrentAttempt(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "负责人", domain.Permanent)
-	f.message(t, domain.MessageInput{Content: "目标：求出结果", Routing: domain.RoutePublic}, key("work goal"))
-	work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("start natural"))
-	if work.Task == nil {
-		t.Fatalf("work %+v", work)
-	}
-	updated, err := f.s.AddWorkInput(f.ctx, work.Message.Scope, work.Task.ID, domain.WorkInput{Content: "补充约束", Constraint: "覆盖旧版格式"}, key("new constraint"))
+	request := f.routedMessage(t, domain.MessageInput{Content: "请完成结果计算", RecipientMemberIDs: []domain.ID{worker.ID}}, key("start natural"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "求出结果"})
+	task := approveFixtureTask(t, f, request, "authorize constraint task")
+	updated, err := f.s.AddWorkInput(f.ctx, request.Message.Scope, task.ID,
+		domain.WorkInput{Content: "补充约束", Constraint: "覆盖旧版格式", ConstraintMode: domain.ReplaceWorkConstraint}, key("new constraint"))
 	if err != nil || updated.TaskRevision != 2 || updated.Status != "pending" {
 		t.Fatalf("input %+v %v", updated, err)
 	}
@@ -903,7 +927,7 @@ func TestConstraintInputIsConsumedOnlyBySuccessfulCurrentAttempt(t *testing.T) {
 		t.Fatal("provider did not accept input")
 	}
 	read := func() domain.TaskWorkInput {
-		p, err := f.s.WorkInputs(f.ctx, work.Message.Scope, work.Task.ID, domain.PageQuery{})
+		p, err := f.s.WorkInputs(f.ctx, request.Message.Scope, task.ID, domain.PageQuery{})
 		if err != nil || len(p.Items) != 1 {
 			t.Fatalf("work inputs %+v %v", p, err)
 		}
@@ -914,8 +938,27 @@ func TestConstraintInputIsConsumedOnlyBySuccessfulCurrentAttempt(t *testing.T) {
 	}
 	close(providerComplete)
 	waitFor(t, func() bool { return read().Status == "consumed" })
-	detail, err := f.s.Task(f.ctx, work.Message.Scope, work.Task.ID)
+	detail, err := f.s.Task(f.ctx, request.Message.Scope, task.ID)
 	if err != nil || detail.Revision != 2 || detail.Assignment.MemberID != worker.ID || len(detail.Impacts) == 0 {
 		t.Fatalf("constraints %+v %v", detail, err)
 	}
+}
+
+func approveFixtureTask(t *testing.T, f fixture, msg domain.MessageResult, mutation string) domain.Task {
+	t.Helper()
+	if msg.Task != nil {
+		return *msg.Task
+	}
+	if msg.Decision == nil {
+		t.Fatalf("expected task or authorization decision: %+v", msg)
+	}
+	choice := 0
+	if _, err := f.s.AnswerDecision(f.ctx, msg.Decision.ID, domain.AnswerInput{Version: msg.Decision.Version, OptionIndex: &choice}, key(mutation)); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := f.s.Tasks(f.ctx, msg.Message.Scope, domain.PageQuery{})
+	if err != nil || len(tasks.Items) != 1 {
+		t.Fatalf("expected exactly one authorized task in the fixture thread: %+v %v", tasks, err)
+	}
+	return tasks.Items[0]
 }

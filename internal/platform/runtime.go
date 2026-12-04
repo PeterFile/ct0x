@@ -81,6 +81,13 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.runtime = ctx
+	s.messageRouteRecovery.Store(true)
+	s.wg.Go(func() {
+		defer s.messageRouteRecovery.Store(false)
+		if err := s.recoverMessageRoutes(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("普通消息路由恢复失败", "error", err)
+		}
+	})
 	skillState := make(skillScanState)
 	if err := s.scanSkillCatalog(ctx, skillState); err != nil {
 		slog.Warn("技能目录读取失败", "error", err)

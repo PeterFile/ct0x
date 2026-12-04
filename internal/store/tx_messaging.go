@@ -46,6 +46,14 @@ const threadFactSource = `JOIN messages m ON m.sequence=f.source_sequence AND m.
 	AND (f.source_message_id IS NULL OR m.id=f.source_message_id)`
 
 func (r repository) ThreadState(s domain.Scope, task domain.ID) ([]domain.ThreadFact, error) {
+	return r.currentThreadFacts(s, task, "f.content", ` WHERE `+effectiveThread+`=?3`)
+}
+
+func (r repository) DirectoryConstraintSources(s domain.Scope, task domain.ID) ([]domain.ThreadFact, error) {
+	return r.currentThreadFacts(s, task, "''", " WHERE f.kind='constraint'")
+}
+
+func (r repository) currentThreadFacts(s domain.Scope, task domain.ID, textField, filter string) ([]domain.ThreadFact, error) {
 	return readList(r, func(row scanner) (f domain.ThreadFact, err error) {
 		err = row.Scan(&f.ProjectID, &f.ChannelID, &f.ThreadID, &f.TaskID, &f.TaskRevision, &f.Revision, &f.Kind, &f.Content,
 			&f.SourceMessageID, &f.SourceSequence, &f.CoveredThroughMessageID, &f.CoveredThroughSequence, when(&f.ConfirmedAt), &f.Slot)
@@ -77,10 +85,10 @@ func (r repository) ThreadState(s domain.Scope, task domain.ID) ([]domain.Thread
 		AND f.task_revision=CASE WHEN ?4='' THEN 0 ELSE 1 END AND f.revision>b.replacement AND f.revision<=b.initial_addition
 		WHERE f.slot=4 AND f.kind='constraint'
 	)
-	SELECT f.project_id,f.channel_id,f.thread_id,f.task_id,(SELECT task_revision FROM current_version),f.revision,f.kind,f.content,COALESCE(f.source_message_id,''),
+	SELECT f.project_id,f.channel_id,f.thread_id,f.task_id,(SELECT task_revision FROM current_version),f.revision,f.kind,`+textField+`,COALESCE(f.source_message_id,''),
 		f.source_sequence,COALESCE(f.covered_through_message_id,''),COALESCE(f.covered_through_sequence,0),f.confirmed_at,f.slot
 	FROM current_facts k CROSS JOIN thread_state_revisions f ON `+threadFactScope+` AND f.task_revision=k.task_revision AND f.revision=k.revision
-	`+threadFactSource+` WHERE `+effectiveThread+`=?3 ORDER BY f.revision DESC`,
+	`+threadFactSource+filter+` ORDER BY f.revision DESC`,
 		s.ProjectID, s.ChannelID, s.ThreadID, task)
 }
 
@@ -135,13 +143,16 @@ const effectiveThread = `COALESCE((SELECT c.effective_thread_id FROM thread_corr
 	AND c.previous_thread_id<>c.effective_thread_id ORDER BY c.sequence DESC LIMIT 1),m.thread_id)`
 
 const messageColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.thread_id,m.sender_id,m.source_kind,m.content,
-	COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,` + effectiveThread + `,m.created_at`
+	COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,` + effectiveThread + `,m.created_at,
+    COALESCE((SELECT a.payload_json->'route' FROM audit_events a INDEXED BY idx_audit_events_entity
+        WHERE a.entity_type='message_route' AND a.entity_id=m.id AND a.project_id=m.project_id
+          AND a.channel_id=m.channel_id AND a.event_type='chat_route_receipt' ORDER BY a.seq DESC LIMIT 1),'null')`
 
 const messageSelect = `SELECT ` + messageColumns + ` FROM messages m`
 
 func scanMessage(s scanner) (m domain.Message, err error) {
 	err = s.Scan(&m.ID, &m.Sequence, &m.ProjectID, &m.ChannelID, &m.ThreadID, &m.SenderID, &m.SourceKind, &m.Content,
-		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.EffectiveThreadID, when(&m.CreatedAt))
+		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.EffectiveThreadID, when(&m.CreatedAt), jsonInto(&m.Route))
 	return
 }
 

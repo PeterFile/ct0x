@@ -65,11 +65,12 @@ type TaskFactHead struct {
 }
 
 type TopicCandidate struct {
-	ThreadID ID
-	TopicKey string
-	Title    string
-	IssueID  string
-	Goal     string
+	ThreadID  ID
+	TopicKey  string
+	Title     string
+	IssueID   string
+	Goal      string
+	CreatedAt time.Time
 }
 
 type Discussion struct {
@@ -137,6 +138,12 @@ type IdempotencyRecord struct {
 
 const SubmissionArtifactGrantsEvent = "submission_artifact_grants"
 
+type PendingMessageRoute struct {
+	ProjectID ID
+	ChannelID ID
+	Record    IdempotencyRecord
+}
+
 type AuditEvent struct {
 	ID ID
 	Scope
@@ -184,7 +191,13 @@ type Reader interface {
 	Thread(Scope, ID) (Thread, error)
 	ThreadByKey(Scope, string) (Thread, error)
 	ThreadState(Scope, ID) ([]ThreadFact, error)
+	DirectoryConstraintSources(Scope, ID) ([]ThreadFact, error)
 	Message(Scope, ID) (Message, error)
+	MessageRouteEvents(Scope, ID) ([]AuditEvent, error)
+	MessageRouteCorrectionRevision(Scope, ID) (int64, error)
+	MessageRouteGrantGeneration(Scope) ([2]int64, error)
+	WorkInputDirectoryLimit(Scope, ID) (WorkDirectoryLimit, error)
+	PendingMessageRoutes(Scope, int) ([]PendingMessageRoute, error)
 	History(Scope, HistoryQuery) (Page[Message], error)
 	PreparationNotices(Scope, []ID) ([]PreparationNotice, error)
 	Delivery(Scope, ID) (Delivery, error)

@@ -360,19 +360,33 @@ type MessageInput struct {
 	Routing            Routing `json:"routing,omitempty"`
 }
 
+type MessageRouteStatus string
+
+const (
+	MessageRouteResolved      MessageRouteStatus = "resolved"
+	MessageRouteClarification MessageRouteStatus = "clarification"
+	MessageRouteUnavailable   MessageRouteStatus = "unavailable"
+)
+
+type MessageRouteReceipt struct {
+	Status MessageRouteStatus `json:"status"`
+	Detail string             `json:"detail,omitempty"`
+}
+
 type Message struct {
 	ID       ID    `json:"id"`
 	Sequence int64 `json:"sequence"`
 	Scope
-	SenderID          ID         `json:"sender_id"`
-	SourceKind        SourceKind `json:"source_kind"`
-	Content           string     `json:"content"`
-	ReplyToMessageID  ID         `json:"reply_to_message_id,omitempty"`
-	QuoteExcerpt      string     `json:"quote_excerpt,omitempty"`
-	QuotedSourceKind  SourceKind `json:"quoted_source_kind,omitempty"`
-	EffectiveThreadID ID         `json:"effective_thread_id,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	WorkHold          bool       `json:"-"`
+	SenderID          ID                   `json:"sender_id"`
+	SourceKind        SourceKind           `json:"source_kind"`
+	Content           string               `json:"content"`
+	ReplyToMessageID  ID                   `json:"reply_to_message_id,omitempty"`
+	QuoteExcerpt      string               `json:"quote_excerpt,omitempty"`
+	QuotedSourceKind  SourceKind           `json:"quoted_source_kind,omitempty"`
+	EffectiveThreadID ID                   `json:"effective_thread_id,omitempty"`
+	CreatedAt         time.Time            `json:"created_at"`
+	WorkHold          bool                 `json:"-"`
+	Route             *MessageRouteReceipt `json:"route,omitempty"`
 }
 
 type DeliveryState string

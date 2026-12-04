@@ -72,7 +72,7 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/threads/{thread}/state", "", func(q request) ([]domain.ThreadFact, error) {
 			return s.ThreadState(q.ctx, q.scope)
 		}),
-		read(channelPath+"/messages", pageFields+" "+"q"+" "+"thread_id"+" "+"message_id"+" "+"after_sequence", func(q request) (domain.Page[domain.Message], error) {
+		read(messagesPath, pageFields+" "+"q"+" "+"thread_id"+" "+"message_id"+" "+"after_sequence", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
 		}),
 		read(channelPath+"/history", pageFields+" "+"q"+" "+"thread_id"+" "+"message_id"+" "+"after_sequence", func(q request) (domain.Page[domain.Message], error) {
@@ -191,7 +191,7 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, channelPath+"/threads/corrections", "", http.StatusCreated, func(q request, body domain.ThreadCorrectionInput, mutation domain.Mutation) (domain.ThreadCorrection, error) {
 			return s.CorrectThread(q.ctx, q.scope, body, mutation)
 		}),
-		change(http.MethodPost, channelPath+"/messages", "", http.StatusCreated, func(q request, body domain.MessageInput, mutation domain.Mutation) (domain.MessageResult, error) {
+		change(http.MethodPost, messagesPath, "", http.StatusCreated, func(q request, body domain.MessageInput, mutation domain.Mutation) (domain.MessageResult, error) {
 			return s.SendMessage(q.ctx, q.scope, body, mutation)
 		}),
 		change(http.MethodPut, channelPath+"/policy", "thread_id", http.StatusOK, func(q request, body domain.PolicyInput, mutation domain.Mutation) (domain.Policy, error) {

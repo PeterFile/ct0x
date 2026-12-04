@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -25,9 +26,15 @@ func TestThreadWriteConstraintRecheckedAtApproval(t *testing.T) {
 		{"write guard with emphasis", "authorize_permanent", "约束：在任何情况下都不要写回配置文件。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
+			root := t.TempDir()
+			f := newFixtureWithRouter(t, directoryRouter(func(text string) directoryRoute {
+				if text == tc.constraint {
+					return directoryRoute{intent: routeproposal.AddConstraint, limit: routeproposal.ReadOnly}
+				}
+				return directoryRoute{operation: domain.WorkspaceWrite}
+			}), root)
 			worker := f.member(t, "配置负责人", domain.Permanent)
-			grant := writeGrant(t, f, worker.ID, "directory")
+			grant := grantDirectoryForRoute(t, f, worker.ID, root, "directory")
 			r := f.message(t, domain.MessageInput{Content: "请修改文件配置。"}, key("pending scoped write"))
 			grantDecisionChoice(t, r.Decision, grant)
 			choice := slices.IndexFunc(r.Decision.Question.Options, func(option domain.DecisionOption) bool {
@@ -36,7 +43,7 @@ func TestThreadWriteConstraintRecheckedAtApproval(t *testing.T) {
 			if choice < 0 {
 				t.Fatal("initial request did not offer scoped approval")
 			}
-			f.message(t, domain.MessageInput{ThreadID: r.Message.ThreadID, Content: tc.constraint, Routing: domain.RoutePublic}, key("new thread constraint"))
+			f.message(t, domain.MessageInput{ThreadID: r.Message.ThreadID, Content: tc.constraint}, key("new thread constraint"))
 			in := domain.AnswerInput{Version: r.Decision.Version, OptionIndex: &choice}
 			res := libraryRequest(t, libraryAPI(t, f), http.MethodPost, "/api/v1/me/decisions/"+string(r.Decision.ID)+"/answer", tc.effect, "", in)
 			t.Logf("%s returned HTTP %d after %q", tc.effect, res.Code, tc.constraint)
@@ -53,11 +60,17 @@ func TestThreadWriteConstraintRecheckedAtApproval(t *testing.T) {
 }
 
 func TestThreadWriteConstraintRecheckedBeforeClaim(t *testing.T) {
-	f := newFixture(t)
+	root := t.TempDir()
+	f := newFixtureWithRouter(t, directoryRouter(func(text string) directoryRoute {
+		if text == noWorkspaceWrites {
+			return directoryRoute{intent: routeproposal.AddConstraint, limit: routeproposal.ReadOnly}
+		}
+		return directoryRoute{operation: domain.WorkspaceWrite}
+	}), root)
 	worker := f.member(t, "配置负责人", domain.Permanent)
-	_ = writeGrant(t, f, worker.ID, "directory")
+	_ = grantDirectoryForRoute(t, f, worker.ID, root, "directory")
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
-		AllowWorkspaceChanges: true}, key("write policy")); err != nil {
+		AllowPreparation: true, AllowWorkspaceChanges: true}, key("write policy")); err != nil {
 		t.Fatal(err)
 	}
 	r := f.message(t, domain.MessageInput{Content: "请修改文件配置。"}, key("queued scoped write"))
@@ -74,7 +87,7 @@ func TestThreadWriteConstraintRecheckedBeforeClaim(t *testing.T) {
 	}); err != nil || queued.TaskID != r.Task.ID {
 		t.Fatalf("setup did not queue the authorized work: %v", err)
 	}
-	f.message(t, domain.MessageInput{ThreadID: r.Message.ThreadID, Content: noWorkspaceWrites, Routing: domain.RoutePublic}, key("new thread constraint"))
+	f.message(t, domain.MessageInput{ThreadID: r.Message.ThreadID, Content: noWorkspaceWrites}, key("new thread constraint"))
 	preview, err := f.s.PreviewPolicy(f.ctx, r.Message.Scope, domain.PolicyPreviewInput{Operation: domain.WorkspaceWrite})
 	if err != nil || preview.Eligible || len(preview.GrantIDs) != 0 {
 		t.Errorf("preview still offers workspace writes: %+v, %v", preview, err)
@@ -111,7 +124,7 @@ func TestMessageOnlyInvestigationAdmitsTextWork(t *testing.T) {
 		{"directory with a chat subject", "请调查本群上面三份答复的分歧。", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
+			f := newFixtureWithRouter(t, fixedDirectoryRouter(domain.TextWork), "")
 			if !tc.directory {
 				project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "群聊项目"}, key("chat project"))
 				if err != nil {
@@ -145,9 +158,15 @@ func TestMessageOnlyInvestigationAdmitsTextWork(t *testing.T) {
 }
 
 func TestCoordinatedWorkspaceWriteDirective(t *testing.T) {
-	f := newFixture(t)
+	root := t.TempDir()
+	f := newFixtureWithRouter(t, directoryRouter(func(text string) directoryRoute {
+		if text == "请分析现有配置，修改文件恢复默认值。" {
+			return directoryRoute{operation: domain.WorkspaceWrite}
+		}
+		return directoryRoute{operation: domain.TextWork}
+	}), root)
 	worker := f.member(t, "配置负责人", domain.Permanent)
-	grant := writeGrant(t, f, worker.ID, "directory")
+	grant := grantDirectoryForRoute(t, f, worker.ID, root, "directory")
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("write policy")); err != nil {
 		t.Fatal(err)
@@ -191,7 +210,9 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 		{"revoked selection", "只读调查导出目录", "读取样本并提交证据", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
+			f := newFixtureWithRouter(t, directoryRouter(func(string) directoryRoute {
+				return directoryRoute{intent: routeproposal.Discuss}
+			}), "")
 			worker := f.member(t, "调查负责人", domain.Permanent)
 			grant, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: worker.ID, Root: t.TempDir(), Scope: domain.ReadOnly}, key("read directory"))
 			if err != nil {
@@ -247,8 +268,12 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var operation domain.PolicyOperation
+			if tc.read {
+				operation = domain.ReadOnlyInvestigation
+			}
 			d, err := policyMCP[domain.Decision](t, api, discussion.MCPToken, domain.ToolProposeTaskDecision,
-				domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "proposal"}, TaskID: draft.ID, Question: "是否批准这个草稿？"})
+				domain.ToolProposeDecisionInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "proposal"}, TaskID: draft.ID, Question: "是否批准这个草稿？", PolicyOperation: operation})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -138,10 +138,27 @@ type Assignment struct {
 	EndedAt   *time.Time       `json:"ended_at,omitempty"`
 }
 
+type WorkConstraintMode string
+
+const (
+	AppendWorkConstraint  WorkConstraintMode = "append"
+	ReplaceWorkConstraint WorkConstraintMode = "replace"
+)
+
+type WorkDirectoryLimit string
+
+const (
+	WorkDirectoryUnchanged WorkDirectoryLimit = "unchanged"
+	WorkReadOnly           WorkDirectoryLimit = "read_only"
+	WorkNoDirectory        WorkDirectoryLimit = "no_access"
+)
+
 type WorkInput struct {
-	Content    string `json:"content"`
-	Constraint string `json:"constraint,omitempty"`
-	ThreadID   ID     `json:"thread_id,omitempty"`
+	Content        string             `json:"content"`
+	Constraint     string             `json:"constraint,omitempty"`
+	ConstraintMode WorkConstraintMode `json:"constraint_mode,omitempty"`
+	DirectoryLimit WorkDirectoryLimit `json:"directory_limit,omitempty"`
+	ThreadID       ID                 `json:"thread_id,omitempty"`
 }
 
 type TaskWorkInput struct {

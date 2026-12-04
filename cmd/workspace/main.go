@@ -89,9 +89,10 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	adapter := provider.New(cfg.piPath, cfg.codexPath, filepath.Join(cfg.dataDir, "providers"))
 	defer func() { err = errors.Join(err, adapter.Close()) }()
 	service, err := platform.New(platform.Config{
-		DataDir:   cfg.dataDir,
-		MaxActive: cfg.maxActive,
-		MCPURL:    baseURL + domain.MemberMCPPath,
+		DataDir:       cfg.dataDir,
+		MaxActive:     cfg.maxActive,
+		MCPURL:        baseURL + domain.MemberMCPPath,
+		MessageRouter: provider.NewMessageRouter(adapter),
 	}, db, adapter)
 	if err != nil {
 		return err

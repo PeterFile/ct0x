@@ -278,6 +278,9 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
             <header><strong>{label(message)}</strong><time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time></header>
             {message.reply_to_message_id && <button className="message-quote" onClick={() => requestJump(message.reply_to_message_id!)}>{message.quote_excerpt ? plainMessageExcerpt(message.quote_excerpt) : "查看原消息"}</button>}
             <MessageContent content={message.content} path={path} onPreview={setPreview} />
+            {message.route && message.route.status !== "resolved" && <p className="muted" aria-label="消息路由状态">
+              {message.route.detail ?? (message.route.status === "clarification" ? "请补充协作目标或范围。" : "路由服务暂不可用，已保存为公开消息。")}
+            </p>}
             <div className="message-actions">
               <button onClick={() => { storeDraft({ ...draft, quote: message }); textarea.current?.focus(); }}>回复</button>
               <button onClick={() => { setTopicMessage(message); onThread(threadId); }}>{thread?.title ?? "话题归属"}</button>

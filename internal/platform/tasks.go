@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/scheduler"
 )
@@ -113,7 +112,7 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 	if task.WorkspaceWrite && (member == "" || (auth.kind == domain.PolicyAuthority && !policyWriteAllowed(p, member, auth.grants))) {
 		return m, a, domain.Forbidden
 	}
-	if member != "" && (task.WorkspaceWrite || len(auth.grants) > 0 || (auth.grants == nil && p.Tier != domain.ChatOnly)) {
+	if member != "" && (task.WorkspaceWrite || len(auth.grants) > 0) {
 		hasWrite := false
 		for q := (domain.PageQuery{Limit: 100}); ; {
 			page, err := tx.Grants(scope, q)
@@ -121,7 +120,7 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 				return m, a, err
 			}
 			for _, g := range page.Items {
-				if !usableGrant(g, member, false) || ((auth.kind == domain.RepairAuthority || auth.grants != nil) && !slices.Contains(auth.grants, g.ID)) {
+				if !usableGrant(g, member, false) || !slices.Contains(auth.grants, g.ID) {
 					continue
 				}
 				if g.GrantInput.Scope == domain.ReadWrite {
@@ -134,7 +133,7 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 			}
 			q.Before = page.NextCursor
 		}
-		if task.WorkspaceWrite && !hasWrite {
+		if len(m.GrantIDs) != len(auth.grants) || (task.WorkspaceWrite && !hasWrite) {
 			return m, a, domain.Forbidden
 		}
 		if auth.kind != domain.PolicyAuthority && len(m.GrantIDs) > 0 {
@@ -582,12 +581,20 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	}
 	w = domain.TaskWorkInput{ID: newID(), Scope: scope, Content: in.Content, TaskID: id, TaskRevision: t.Revision, AssignmentID: t.Assignment.ID,
 		MandateID: t.Mandate.ID, WorkerMemberID: t.Assignment.MemberID, SourceMessageID: source.ID, Status: "pending", CreatedAt: now()}
-	change := coordination.ConstraintChange(in.Constraint)
-	if in.Constraint == "" {
-		change = coordination.ConstraintChange(in.Content)
-		if change != coordination.NotConstraint {
-			in.Constraint = in.Content
-		}
+	if in.Constraint == "" && (in.ConstraintMode != "" || in.DirectoryLimit != "") {
+		return w, domain.Invalid
+	}
+	if in.ConstraintMode == "" {
+		in.ConstraintMode = domain.AppendWorkConstraint
+	}
+	if in.ConstraintMode != domain.AppendWorkConstraint && in.ConstraintMode != domain.ReplaceWorkConstraint {
+		return w, domain.Invalid
+	}
+	if in.DirectoryLimit == "" {
+		in.DirectoryLimit = domain.WorkNoDirectory
+	}
+	if !validWorkDirectoryLimit(in.DirectoryLimit) {
+		return w, domain.Invalid
 	}
 	if in.Constraint != "" {
 		if len(in.Constraint) > 1024 {
@@ -597,7 +604,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		if err != nil {
 			return w, err
 		}
-		if change == coordination.AppendConstraint && t.Revision > 1 && head.TaskRevision != t.Revision {
+		if in.ConstraintMode == domain.AppendWorkConstraint && t.Revision > 1 && head.TaskRevision != t.Revision {
 			return w, domain.Problem{Code: domain.PreconditionFailed, Message: "请在当前任务约束所在的话题补充约束"}
 		}
 		t.Revision++
@@ -606,7 +613,13 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		w.AfterRevision, w.Constraint = w.BeforeRevision+1, in.Constraint
 		if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, TaskID: id, TaskRevision: t.Revision, Revision: head.Revision + 1,
 			Kind: domain.ThreadConstraint, Content: in.Constraint, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: now(),
-			Slot: constraintSlot(change)}); err != nil {
+			Slot: constraintSlot(in.ConstraintMode)}); err != nil {
+			return w, err
+		}
+		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: domain.Platform, Type: "work_input_directory_limit",
+			EntityType: "message", EntityID: source.ID, Payload: auditPayload(struct {
+				Limit domain.WorkDirectoryLimit `json:"directory_limit"`
+			}{in.DirectoryLimit}), CreatedAt: now()}); err != nil {
 			return w, err
 		}
 	}

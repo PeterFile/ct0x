@@ -156,37 +156,45 @@ type codexProtocol struct {
 }
 
 func (c *codexProtocol) call(method string, params any, consume func(codexFrame) error) (json.RawMessage, error) {
+	frame, err := c.callResponse(method, params, consume)
+	if err != nil {
+		return nil, err
+	}
+	if len(frame.Error) != 0 || len(frame.Result) == 0 {
+		return nil, protocolError
+	}
+	return frame.Result, nil
+}
+
+func (c *codexProtocol) callResponse(method string, params any, consume func(codexFrame) error) (codexFrame, error) {
 	if c.requireWorker != nil {
 		if err := c.requireWorker(); err != nil {
-			return nil, err
+			return codexFrame{}, err
 		}
 	}
 	c.id++
 	if err := c.w.send(map[string]any{"id": c.id, "method": method, "params": params}); err != nil {
-		return nil, err
+		return codexFrame{}, err
 	}
 	for {
 		var frame codexFrame
 		if err := c.w.read(&frame); err != nil {
-			return nil, err
+			return codexFrame{}, err
 		}
 		if frame.Method != "" {
 			if frame.ID != nil {
 				if err := c.w.send(map[string]any{"id": frame.ID, "error": map[string]any{"code": -32601, "message": "提供方客户端请求未获授权"}}); err != nil {
-					return nil, err
+					return codexFrame{}, err
 				}
 			} else if consume != nil {
 				if err := consume(frame); err != nil {
-					return nil, err
+					return codexFrame{}, err
 				}
 			}
 			continue
 		}
 		if frame.ID != nil && *frame.ID == c.id {
-			if len(frame.Error) != 0 || len(frame.Result) == 0 {
-				return nil, protocolError
-			}
-			return frame.Result, nil
+			return frame, nil
 		}
 	}
 }

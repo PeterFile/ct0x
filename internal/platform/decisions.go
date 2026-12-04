@@ -238,11 +238,6 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err != nil {
 				return d, err
 			}
-			if requiresGrant {
-				if err := checkDirectoryRequest(tx, d.Scope, source, op == domain.WorkspaceWrite); err != nil {
-					return d, err
-				}
-			}
 			request := *d.Question.RequestedTask
 			if worker == "" {
 				worker = request.AssigneeMemberID
@@ -271,6 +266,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 					return d, err
 				}
 				pinnedGrants = append(pinnedGrants, option.GrantID)
+				if err := checkDirectoryRequestGrants(tx, d.Scope, source, op == domain.WorkspaceWrite, pinnedGrants); err != nil {
+					return d, err
+				}
 			}
 			if option.Effect == "authorize_permanent" {
 				if len(pinnedGrants) != 0 {
@@ -332,6 +330,10 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if worker == "" || worker == d.OwnerMemberID || t.Mandate == nil {
 				return d, domain.Invalid
 			}
+			grants, err := handoverDirectoryGrants(tx, d.Scope, p, t, worker)
+			if err != nil {
+				return d, err
+			}
 			if err := tx.EndMandate(d.Scope, t.Mandate.ID, domain.MandateSuperseded, text, now()); err != nil {
 				return d, err
 			}
@@ -339,7 +341,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			if err := tx.SaveTask(t.Task); err != nil {
 				return d, err
 			}
-			_, a, err := assign(tx, d.Scope, t.Task, worker, p, answer.ID, domain.ExplicitAuthority, t.Mandate.AuthorityGeneration+1, nil)
+			_, a, err := assign(tx, d.Scope, t.Task, worker, p, answer.ID, domain.ExplicitAuthority, t.Mandate.AuthorityGeneration+1, grants)
 			if err != nil {
 				return d, err
 			}

@@ -1,0 +1,18 @@
+{
+  "exports": {
+    "title": "导出回归 EXPORT-442",
+    "goal": "修复 UTF-8 表头导致的客户下载回归"
+  },
+  "alerts": {
+    "title": "周末告警 ALERT-315",
+    "goal": "补充周末采样并核对延迟"
+  },
+  "billing": {
+    "title": "发票对账 BILLING-106",
+    "goal": "核对发票记录和两笔重复扣款"
+  },
+  "release": {
+    "title": "Release notes RELEASE-219",
+    "goal": "prepare the next release changelog"
+  }
+}

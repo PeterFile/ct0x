@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"agentworkspace/internal/contextpack"
-	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
@@ -148,7 +147,7 @@ func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDet
 }
 
 func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Message, sources domain.TaskTextSources) (taskPromptText, error) {
-	out := taskPromptText{Title: coordination.Title(request.Content), Description: request.Content, Acceptance: chatAcceptanceDefault,
+	out := taskPromptText{Title: taskRouteTitle(request.Content), Description: request.Content, Acceptance: chatAcceptanceDefault,
 		DescriptionSources: []domain.ID{request.ID}}
 	goal, err := verificationSource(r, scope, sources.ObjectiveMessageID)
 	if err != nil {
@@ -156,13 +155,13 @@ func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Mess
 	}
 	if (goal.SourceKind == domain.SourceUser && goal.SenderID == domain.LocalUser) ||
 		(goal.SourceKind == domain.SourceMember && goal.ID == request.ReplyToMessageID) {
-		out.Title = coordination.Title(goal.Content)
+		out.Title = taskRouteTitle(goal.Content)
 		out.Description += "\n" + goal.Content
 		out.DescriptionSources = append(out.DescriptionSources, goal.ID)
 	}
 	acceptance, err := verificationSource(r, scope, sources.AcceptanceMessageID)
-	if text := chatAcceptance(acceptance); text != "" {
-		out.Acceptance, out.AcceptanceSourceID = text, acceptance.ID
+	if acceptance.SourceKind == domain.SourceUser && acceptance.SenderID == domain.LocalUser && strings.TrimSpace(acceptance.Content) != "" {
+		out.Acceptance, out.AcceptanceSourceID = acceptance.Content, acceptance.ID
 	}
 	return out, err
 }

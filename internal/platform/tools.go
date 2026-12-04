@@ -546,13 +546,23 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 	if a.task.ID != "" {
 		d.Relay, d.AssignmentID, d.MandateID, d.AuthorityGeneration = "task_owner", a.task.Assignment.ID, a.task.Mandate.ID, a.task.Mandate.AuthorityGeneration
 	}
+	if draft == nil && in.PolicyOperation != "" {
+		return d, domain.Invalid
+	}
 	if draft != nil {
 		d.Kind, d.TaskID, d.TaskRevision = domain.AuthorizationDecision, draft.ID, draft.Revision
 		d.Question.Action, d.Question.RequestedTask = domain.AuthorizeWork, &draft.TaskInput
 		d.Question.Options = []domain.DecisionOption{{Label: "授权本次", Effect: "authorize", MemberID: a.member.ID}, {Label: "继续讨论", Effect: "dismiss"}}
-		op, err := taskOperation(tx, d.Scope, draft.TaskInput, false)
-		if err != nil {
-			return d, err
+		op := in.PolicyOperation
+		if op == "" {
+			op = domain.TextWork
+			if draft.WorkspaceWrite {
+				op = domain.WorkspaceWrite
+			}
+		}
+		if (op != domain.TextWork && op != domain.ReadOnlyInvestigation && op != domain.WorkspaceWrite) ||
+			(op == domain.WorkspaceWrite) != draft.WorkspaceWrite {
+			return d, domain.Invalid
 		}
 		if op != domain.TextWork {
 			directoryBlock, err := threadDirectoryRestriction(tx, d.Scope, op == domain.WorkspaceWrite)
@@ -560,7 +570,7 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 				return d, err
 			}
 			d.Question.PolicyOperation = op
-			d.Question.Text, d.Question.Options, err = authorizationOptions(tx, d.Scope, op, []domain.Member{a.member}, op == domain.WorkspaceWrite, directoryBlock)
+			d.Question.Text, d.Question.Options, err = authorizationOptions(tx, d.Scope, op, []domain.Member{a.member}, op == domain.WorkspaceWrite, directoryBlock, nil)
 			if err != nil {
 				return d, err
 			}
