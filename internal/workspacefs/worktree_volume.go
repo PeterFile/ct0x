@@ -34,8 +34,9 @@ const (
 type WorktreeVolumeFence string
 
 const (
-	WorktreeVolumeOrdinaryDetach   WorktreeVolumeFence = "ordinary_detach"
-	WorktreeVolumeObservedDetached WorktreeVolumeFence = "observed_detached"
+	WorktreeVolumeOrdinaryDetach     WorktreeVolumeFence = "ordinary_detach"
+	WorktreeVolumeObservedDetached   WorktreeVolumeFence = "observed_detached"
+	WorktreeVolumeUnexposedUnmounted WorktreeVolumeFence = "unexposed_unmounted"
 )
 
 type WorktreeVolume struct {

@@ -16,6 +16,10 @@ func InspectWorktreeVolume(context.Context, string, domain.ID) (WorktreeVolume, 
 	return WorktreeVolume{}, ErrWorktreeVolumeUnknown
 }
 
+func FenceUnlaunchedWorktreeVolume(context.Context, string, domain.ID) (WorktreeVolume, error) {
+	return WorktreeVolume{}, ErrWorktreeVolumeUnknown
+}
+
 func SealWorktreeVolume(context.Context, string, domain.ID, string) (WorktreeVolume, error) {
 	return WorktreeVolume{}, ErrWorktreeVolumeUnknown
 }

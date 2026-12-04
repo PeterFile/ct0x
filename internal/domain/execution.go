@@ -152,18 +152,19 @@ type Usage struct {
 }
 
 type ExecutionReceipt struct {
-	State               RunState             `json:"state"`
-	Process             ProcessIdentity      `json:"process"`
-	NativeSessionID     string               `json:"native_session_id,omitempty"`
-	Text                string               `json:"text,omitempty"`
-	Reason              string               `json:"reason,omitempty"`
-	Usage               *Usage               `json:"usage,omitempty"`
-	FirstCallUsage      *Usage               `json:"first_call_usage,omitempty"`
-	AcceptedAt          *time.Time           `json:"accepted_at,omitempty"`
-	FinishedAt          *time.Time           `json:"finished_at,omitempty"`
-	Provider            *ProviderRunEvidence `json:"provider,omitempty"`
-	NativeWorker        *NativeWorkerReceipt `json:"native_worker,omitempty"`
-	WorktreeVolumeLease *WorktreeVolumeLease `json:"worktree_volume_lease,omitempty"`
+	State                       RunState                     `json:"state"`
+	Process                     ProcessIdentity              `json:"process"`
+	NativeSessionID             string                       `json:"native_session_id,omitempty"`
+	Text                        string                       `json:"text,omitempty"`
+	Reason                      string                       `json:"reason,omitempty"`
+	Usage                       *Usage                       `json:"usage,omitempty"`
+	FirstCallUsage              *Usage                       `json:"first_call_usage,omitempty"`
+	AcceptedAt                  *time.Time                   `json:"accepted_at,omitempty"`
+	FinishedAt                  *time.Time                   `json:"finished_at,omitempty"`
+	Provider                    *ProviderRunEvidence         `json:"provider,omitempty"`
+	NativeWorker                *NativeWorkerReceipt         `json:"native_worker,omitempty"`
+	WorktreeVolumeLease         *WorktreeVolumeLease         `json:"worktree_volume_lease,omitempty"`
+	WorktreeVolumeLaunchStopped *WorktreeVolumeLaunchStopped `json:"worktree_volume_launch_stopped,omitempty"`
 }
 
 type Turn struct {

@@ -56,11 +56,13 @@ func TestProductMacOSVolumeWorktree(t *testing.T) {
 	if os.Getenv("AW_TEST_DARWIN_VOLUME") != "1" {
 		t.Skip("set AW_TEST_DARWIN_VOLUME=1 to test a freshly created synthetic APFS image")
 	}
-	t.Run("apply", func(t *testing.T) { testProductMacOSVolumeWorktree(t, false) })
-	t.Run("busy", func(t *testing.T) { testProductMacOSVolumeWorktree(t, true) })
+	for _, scenario := range []string{"apply", "busy", "lfs", "no-image", "no-worker", "wrong-proof", "rejected-lease"} {
+		t.Run(scenario, func(t *testing.T) { testProductMacOSVolumeWorktree(t, scenario) })
+	}
 }
 
-func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
+func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
+	busy := scenario == "busy"
 	f := newFixture(t)
 	kernel := provider.New("", "", t.TempDir())
 	adapter := &volumeFixtureProvider{testProvider: f.p, kernel: kernel}
@@ -95,6 +97,12 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 		t.Fatal(err)
 	}
 	git("add", "fixture.txt")
+	if scenario == "lfs" {
+		if err := os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("fixture.txt filter=lfs\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", ".gitattributes")
+	}
 	git("commit", "-qm", "fixture")
 	base := git("rev-parse", "HEAD")
 	project, err := service.CreateProject(f.ctx, domain.ProjectInput{RootPath: repo, Name: "合成卷项目"}, key("volume project"))
@@ -113,7 +121,20 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(data, "worktree-volumes")
+	if scenario == "no-image" {
+		if err := os.Mkdir(dir, 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 	t.Cleanup(func() {
+		if scenario == "no-image" {
+			return
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		volume, err := workspacefs.InspectWorktreeVolume(ctx, dir, attempt.ID)
@@ -159,6 +180,19 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 			return receipt, err
 		}
 		defer stopControl()
+		result.control = control
+		if err := emit(domain.ProviderEvent{Process: &control}); err != nil {
+			return receipt, fmt.Errorf("persist control: %w", err)
+		}
+		if scenario == "no-worker" || scenario == "wrong-proof" {
+			proof := &domain.WorktreeVolumeLaunchStopped{
+				Generation: req.WorktreeVolume.Generation, ScopeHash: req.NativeScope.Fingerprint(), Control: control,
+			}
+			if scenario == "wrong-proof" {
+				proof.ScopeHash = strings.Repeat("0", 64)
+			}
+			return domain.ExecutionReceipt{State: domain.RunNotStarted, Process: control, WorktreeVolumeLaunchStopped: proof}, nil
+		}
 		worker, stopWorker, err := sleepVolumePeer(ctx, boot)
 		if err != nil {
 			return receipt, err
@@ -168,11 +202,17 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 				stopWorker()
 			}
 		}()
-		if err := emit(domain.ProviderEvent{Process: &control}); err != nil {
-			return receipt, fmt.Errorf("persist control: %w", err)
-		}
 		at := time.Now().UTC()
 		lease := &domain.WorktreeVolumeLease{Generation: req.WorktreeVolume.Generation, ScopeHash: req.NativeScope.Fingerprint(), Control: control, Worker: worker}
+		if scenario == "rejected-lease" {
+			if _, err := service.CancelAttempt(ctx, project.ID, attempt.ID, key("cancel during worker admission")); err != nil {
+				return receipt, err
+			}
+			if err := emit(domain.ProviderEvent{WorktreeVolumeLease: lease}); !errors.Is(err, domain.PreconditionFailed) {
+				return receipt, fmt.Errorf("worker lease should be refused after cancellation: %v", err)
+			}
+			return domain.ExecutionReceipt{State: domain.RunUnknown, Process: control}, nil
+		}
 		if err := emit(domain.ProviderEvent{WorktreeVolumeLease: lease, AcceptedAt: &at, NativeSessionID: "volume-fixture"}); err != nil {
 			return receipt, fmt.Errorf("persist worker lease: %w", err)
 		}
@@ -214,6 +254,46 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 	if err := service.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
+	waitAttempt := func(state domain.RunState) domain.Attempt {
+		t.Helper()
+		deadline := time.Now().Add(35 * time.Second)
+		for {
+			var actual domain.Attempt
+			err := f.db.View(f.ctx, func(r domain.Reader) error {
+				var err error
+				actual, err = r.Attempt(project.ID, attempt.ID)
+				return err
+			})
+			if err == nil && actual.State == state {
+				return actual
+			}
+			if actual.State == domain.RunUnknown && state != domain.RunUnknown || time.Now().After(deadline) {
+				t.Fatalf("expected attempt state %s, observed %s: %v", state, actual.State, err)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	if scenario == "lfs" || scenario == "no-image" {
+		actual := waitAttempt(domain.RunNotStarted)
+		record, err := readFixtureVolumeRecord(f, attempt.ID)
+		if err != nil || record.LaunchInvoked || record.Lease != nil || record.ObservedLease != nil || actual.Worktree != nil {
+			t.Fatalf("unlaunched allocation state: %+v %+v %v", actual, record, err)
+		}
+		if scenario == "lfs" && (record.Generation == "" || record.Fence != string(workspacefs.WorktreeVolumeOrdinaryDetach)) {
+			t.Fatalf("failed checkout did not ordinarily detach its real APFS image: %+v", record)
+		}
+		if scenario == "no-image" && (record.Generation != "" || record.Fence != string(workspacefs.WorktreeVolumeUnexposedUnmounted)) {
+			t.Fatalf("pre-image failure did not prove allocation absence: %+v", record)
+		}
+		assertFixtureVolumeClaimCount(t, f, actual.TurnID, 0)
+		select {
+		case got := <-results:
+			t.Fatalf("provider ran before checkout was ready: %+v", got)
+		default:
+		}
+		t.Logf("allocation failed before provider launch, confirmed fence %s", record.Fence)
+		return
+	}
 	var result fixtureResult
 	select {
 	case result = <-results:
@@ -222,6 +302,35 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 		}
 	case <-time.After(35 * time.Second):
 		t.Fatal("worktree volume run did not enter the synthetic provider")
+	}
+	if scenario == "no-worker" || scenario == "wrong-proof" || scenario == "rejected-lease" {
+		if scenario == "no-worker" {
+			actual := waitAttempt(domain.RunNotStarted)
+			assertFixtureVolumeClaimCount(t, f, actual.TurnID, 0)
+			t.Log("verified stopped controller with no worker and retired its write grant")
+			return
+		}
+		actual := waitAttempt(domain.RunUnknown)
+		assertFixtureVolumeClaimCount(t, f, actual.TurnID, 1)
+		record, err := readFixtureVolumeRecord(f, attempt.ID)
+		if err != nil || record.Lease != nil || (record.ObservedLease != nil) != (scenario == "rejected-lease") {
+			t.Fatalf("wrong or rejected worker must remain unadmitted: %+v %v", record, err)
+		}
+		in := domain.ReconcileInput{Process: result.control, Mode: domain.ReconcileNoWriteOps}
+		reconciled, err := service.ReconcileAttempt(f.ctx, project.ID, attempt.ID, in, key("reconcile incomplete launch"))
+		if scenario == "wrong-proof" {
+			if !errors.Is(err, domain.PreconditionFailed) {
+				t.Fatalf("wrong scope unexpectedly authorized reconciliation: %v", err)
+			}
+			assertFixtureVolumeClaimCount(t, f, actual.TurnID, 1)
+			return
+		}
+		if err != nil || reconciled.Attempt.State != domain.RunAbortedAfterCrash {
+			t.Fatalf("observed worker should support independent reconciliation: %+v %v", reconciled, err)
+		}
+		assertFixtureVolumeClaimCount(t, f, actual.TurnID, 0)
+		t.Log("reconciled both observed process groups without granting worker admission")
+		return
 	}
 	if result.hold != nil {
 		defer result.hold.Close()
@@ -325,6 +434,19 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 		t.Fatalf("release sealed volume: %+v %v", released, err)
 	}
 	t.Logf("applied snapshot=%s tree=%s commit=%s", record.Snapshot, record.Tree, git("rev-parse", "HEAD"))
+}
+
+func assertFixtureVolumeClaimCount(t *testing.T, f fixture, turnID domain.ID, want int) {
+	t.Helper()
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		claims, err := r.Claims(turnID)
+		if len(claims) != want {
+			t.Errorf("expected %d volume claims, got %d", want, len(claims))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func readFixtureVolumeRecord(f fixture, attemptID domain.ID) (domain.WorktreeVolumeRecord, error) {

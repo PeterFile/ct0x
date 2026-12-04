@@ -803,6 +803,9 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 		if err := s.checkVolumeProcesses(ctx, lease, domain.ProcessMatching); err != nil {
 			return err
 		}
+		if err := s.observeWorktreeVolumeLease(ctx, job, e, lease); err != nil {
+			return err
+		}
 	}
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := tx.Turn(job.turn.ID)

@@ -168,6 +168,7 @@ func (s *Service) prepareWorktreeVolumeLaunch(ctx context.Context, job run, requ
 			return err
 		}
 		record.LaunchInvoked = true
+		record.LaunchScopeHash = scope.Fingerprint()
 		if err := insertWorktreeVolume(tx, job.turn, job.attempt.ID, *record); err != nil {
 			return err
 		}
@@ -199,6 +200,43 @@ func validVolumeProcess(p domain.ProcessIdentity, boot string) bool {
 func validVolumeLease(lease domain.WorktreeVolumeLease, boot string) bool {
 	return lease.Generation != "" && len(lease.ScopeHash) == 64 && lease.Control.PID != lease.Worker.PID &&
 		validVolumeProcess(lease.Control, boot) && validVolumeProcess(lease.Worker, boot)
+}
+
+func (s *Service) observeWorktreeVolumeLease(ctx context.Context, job run, event domain.ProviderEvent, lease domain.WorktreeVolumeLease) error {
+	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+		turn, err := tx.Turn(job.turn.ID)
+		if err != nil {
+			return err
+		}
+		if turn.ClaimToken != job.turn.ClaimToken || !scheduler.Active(turn.State) || turn.State == domain.RunUnknown {
+			return domain.PreconditionFailed
+		}
+		if turn.Process != lease.Control {
+			if !stoppedBeforeLaunch(turn) || event.Process == nil || *event.Process != lease.Control {
+				return domain.PreconditionFailed
+			}
+			turn.Process, turn.UpdatedAt = lease.Control, now()
+			if err := tx.UpdateTurn(turn, job.turn.ClaimToken); err != nil {
+				return err
+			}
+		}
+		record, err := readWorktreeVolume(tx, turn, job.attempt.ID)
+		if err != nil {
+			return err
+		}
+		if record == nil || !record.LaunchInvoked || record.Fence != "" ||
+			record.Generation != lease.Generation || record.LaunchScopeHash != lease.ScopeHash {
+			return domain.PreconditionFailed
+		}
+		if record.ObservedLease != nil {
+			if *record.ObservedLease != lease {
+				return domain.Conflict
+			}
+			return nil
+		}
+		record.ObservedLease = &lease
+		return insertWorktreeVolume(tx, turn, job.attempt.ID, *record)
+	})
 }
 
 func acceptVolumeProviderEvent(tx domain.Transaction, job run, turn domain.Turn, request domain.RunRequest, event domain.ProviderEvent) error {
@@ -233,7 +271,8 @@ func acceptVolumeProviderEvent(tx domain.Transaction, job run, turn domain.Turn,
 		return nil
 	}
 	lease := *event.WorktreeVolumeLease
-	if !validVolumeLease(lease, boot) || lease.Control != control || lease.Generation != record.Generation {
+	if !validVolumeLease(lease, boot) || lease.Control != control || lease.Generation != record.Generation ||
+		record.ObservedLease == nil || *record.ObservedLease != lease {
 		return domain.PreconditionFailed
 	}
 	if record.Lease != nil {
@@ -255,11 +294,42 @@ func acceptVolumeProviderEvent(tx domain.Transaction, job run, turn domain.Turn,
 }
 
 func (s *Service) inspectVolumeProcesses(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord) error {
-	if record.Lease == nil || record.Lease.Generation != record.Generation ||
-		!validVolumeLease(*record.Lease, turn.Process.BootID) || record.Lease.Control != turn.Process {
+	lease := record.Lease
+	if lease == nil {
+		lease = record.ObservedLease
+	}
+	if lease == nil || lease.Generation != record.Generation || lease.ScopeHash != record.LaunchScopeHash ||
+		!validVolumeLease(*lease, turn.Process.BootID) || lease.Control != turn.Process {
 		return domain.PreconditionFailed
 	}
-	return s.checkVolumeProcesses(ctx, *record.Lease, domain.ProcessAbsent)
+	return s.checkVolumeProcesses(ctx, *lease, domain.ProcessAbsent)
+}
+
+func (s *Service) inspectStoppedVolumeLaunch(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord, receipt domain.ExecutionReceipt) error {
+	proof := receipt.WorktreeVolumeLaunchStopped
+	if proof == nil || receipt.State != domain.RunNotStarted || !record.LaunchInvoked || record.Lease != nil ||
+		proof.Generation != record.Generation || proof.ScopeHash != record.LaunchScopeHash || len(proof.ScopeHash) != 64 ||
+		proof.Control != turn.Process || !validVolumeProcess(proof.Control, turn.Process.BootID) ||
+		(receipt.Process != (domain.ProcessIdentity{}) && receipt.Process != proof.Control) {
+		return domain.PreconditionFailed
+	}
+	if proof.Worker == nil {
+		if record.ObservedLease != nil || receipt.WorktreeVolumeLease != nil {
+			return domain.PreconditionFailed
+		}
+		state, err := s.provider.Inspect(ctx, proof.Control)
+		if err != nil || state != domain.ProcessAbsent {
+			return errors.Join(domain.PreconditionFailed, err)
+		}
+		return nil
+	}
+	lease := domain.WorktreeVolumeLease{Generation: proof.Generation, ScopeHash: proof.ScopeHash, Control: proof.Control, Worker: *proof.Worker}
+	if !validVolumeLease(lease, turn.Process.BootID) ||
+		(record.ObservedLease != nil && *record.ObservedLease != lease) ||
+		(receipt.WorktreeVolumeLease != nil && *receipt.WorktreeVolumeLease != lease) {
+		return domain.PreconditionFailed
+	}
+	return s.checkVolumeProcesses(ctx, lease, domain.ProcessAbsent)
 }
 
 func (s *Service) checkVolumeProcesses(ctx context.Context, lease domain.WorktreeVolumeLease, want domain.ProcessState) error {
@@ -273,8 +343,15 @@ func (s *Service) checkVolumeProcesses(ctx context.Context, lease domain.Worktre
 }
 
 func (s *Service) inspectVolumeReconciliation(ctx context.Context, attemptID domain.ID, turn domain.Turn, record domain.WorktreeVolumeRecord) (domain.WorktreeVolumeRecord, *domain.NativeReconcileReview, error) {
-	if !unlaunchedVolumeAttempt(turn, record) && s.inspectVolumeProcesses(ctx, turn, record) != nil {
-		return record, nil, domain.Problem{Code: domain.PreconditionFailed, Message: "尚未核验本次工作树卷的控制和执行进程均已停止"}
+	unlaunched := unlaunchedVolumeAttempt(turn, record)
+	if unlaunched && record.WritableRoot == "" {
+		sealed, err := s.fenceUnallocatedWorktreeVolume(ctx, attemptID, record)
+		return sealed, nil, worktreeReviewError(err)
+	}
+	if !unlaunched && s.inspectVolumeProcesses(ctx, turn, record) != nil {
+		if turn.Receipt == nil || s.inspectStoppedVolumeLaunch(ctx, turn, record, *turn.Receipt) != nil {
+			return record, nil, domain.Problem{Code: domain.PreconditionFailed, Message: "尚未核验本次工作树卷的控制和执行进程均已停止"}
+		}
 	}
 	record, snapshot, err := s.sealVolumeWorktree(ctx, attemptID, record, true)
 	if err != nil {
@@ -292,7 +369,21 @@ func unlaunchedVolumeAttempt(turn domain.Turn, record domain.WorktreeVolumeRecor
 	boot, gated := strings.CutPrefix(turn.Process.BootID, gatedLaunchBootPrefix)
 	return (turn.State == domain.RunUnknown || turn.State == domain.RunCancelRequested) && gated && boot != "" &&
 		turn.Process == (domain.ProcessIdentity{BootID: turn.Process.BootID}) && turn.AcceptedAt == nil &&
-		record.TurnID == turn.ID && record.Generation != "" && record.ResourceKey != "" && !record.LaunchInvoked && record.Lease == nil
+		record.TurnID == turn.ID && !record.LaunchInvoked && record.Lease == nil && record.ObservedLease == nil
+}
+
+func (s *Service) fenceUnallocatedWorktreeVolume(ctx context.Context, id domain.ID, record domain.WorktreeVolumeRecord) (domain.WorktreeVolumeRecord, error) {
+	if record.LaunchInvoked || record.Lease != nil || record.ObservedLease != nil || record.WritableRoot != "" || record.ResourceKey != "" {
+		return record, domain.PreconditionFailed
+	}
+	volume, err := workspacefs.FenceUnlaunchedWorktreeVolume(ctx, s.worktreeVolumesDir(), id)
+	if err != nil || volume.Mount != workspacefs.WorktreeVolumeNotMounted ||
+		(volume.Fence != workspacefs.WorktreeVolumeUnexposedUnmounted && volume.Fence != workspacefs.WorktreeVolumeOrdinaryDetach &&
+			volume.Fence != workspacefs.WorktreeVolumeObservedDetached) {
+		return record, errors.Join(workspacefs.ErrWorktreeVolumeUnknown, err)
+	}
+	record.Generation, record.VolumeUUID, record.Fence = volume.Generation, volume.VolumeUUID, string(volume.Fence)
+	return record, nil
 }
 
 func observeVolumeOperation(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord, op domain.WorkspaceOperation) (observation, error) {
@@ -383,8 +474,16 @@ func (s *Service) completeVolumeWorktree(ctx context.Context, job run, receipt d
 		return out, nil
 	}
 	if record.Lease == nil {
-		if receipt.State != domain.RunNotStarted || !stoppedBeforeLaunch(turn) ||
-			receipt.Process != (domain.ProcessIdentity{}) || receipt.WorktreeVolumeLease != nil {
+		unstarted := receipt.State == domain.RunNotStarted && stoppedBeforeLaunch(turn) && record.ObservedLease == nil &&
+			receipt.Process == (domain.ProcessIdentity{}) && receipt.WorktreeVolumeLease == nil && receipt.WorktreeVolumeLaunchStopped == nil
+		if !unstarted && s.inspectStoppedVolumeLaunch(ctx, turn, record, receipt) != nil {
+			return out, nil
+		}
+		if record.WritableRoot == "" && !record.LaunchInvoked {
+			sealed, err := s.fenceUnallocatedWorktreeVolume(ctx, job.attempt.ID, record)
+			if err == nil {
+				out.after, out.sealed = sealed, true
+			}
 			return out, nil
 		}
 	} else if receipt.WorktreeVolumeLease == nil || *receipt.WorktreeVolumeLease != *record.Lease ||
@@ -403,11 +502,16 @@ func (s *Service) completeVolumeWorktree(ctx context.Context, job run, receipt d
 }
 
 func sameWorktreeVolume(a, b domain.WorktreeVolumeRecord) bool {
-	if (a.Lease == nil) != (b.Lease == nil) || (a.Lease != nil && *a.Lease != *b.Lease) {
+	if !sameVolumeLease(a.Lease, b.Lease) || !sameVolumeLease(a.ObservedLease, b.ObservedLease) {
 		return false
 	}
 	a.Lease, b.Lease = nil, nil
+	a.ObservedLease, b.ObservedLease = nil, nil
 	return a == b
+}
+
+func sameVolumeLease(a, b *domain.WorktreeVolumeLease) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
 func saveVolumeCompletion(tx domain.Transaction, turn domain.Turn, attemptID domain.ID, completion volumeCompletion) error {

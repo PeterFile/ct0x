@@ -20,17 +20,26 @@ type WorktreeVolumeLease struct {
 	Worker     ProcessIdentity `json:"worker"`
 }
 
+type WorktreeVolumeLaunchStopped struct {
+	Generation string           `json:"generation"`
+	ScopeHash  string           `json:"scope_hash"`
+	Control    ProcessIdentity  `json:"control"`
+	Worker     *ProcessIdentity `json:"worker,omitempty"`
+}
+
 type WorktreeVolumeRecord struct {
 	WorktreeVolumeExecution
-	TurnID        ID                   `json:"turn_id"`
-	Source        string               `json:"source"`
-	ResourceKey   string               `json:"resource_key,omitempty"`
-	Branch        string               `json:"branch"`
-	BaseCommit    string               `json:"base_commit"`
-	LaunchInvoked bool                 `json:"launch_invoked,omitempty"`
-	Lease         *WorktreeVolumeLease `json:"lease,omitempty"`
-	Fence         string               `json:"fence,omitempty"`
-	Snapshot      string               `json:"snapshot,omitempty"`
-	Tree          string               `json:"tree,omitempty"`
-	HasChanges    bool                 `json:"has_changes,omitempty"`
+	TurnID          ID                   `json:"turn_id"`
+	Source          string               `json:"source"`
+	ResourceKey     string               `json:"resource_key,omitempty"`
+	Branch          string               `json:"branch"`
+	BaseCommit      string               `json:"base_commit"`
+	LaunchInvoked   bool                 `json:"launch_invoked,omitempty"`
+	LaunchScopeHash string               `json:"launch_scope_hash,omitempty"`
+	ObservedLease   *WorktreeVolumeLease `json:"observed_lease,omitempty"`
+	Lease           *WorktreeVolumeLease `json:"lease,omitempty"`
+	Fence           string               `json:"fence,omitempty"`
+	Snapshot        string               `json:"snapshot,omitempty"`
+	Tree            string               `json:"tree,omitempty"`
+	HasChanges      bool                 `json:"has_changes,omitempty"`
 }
