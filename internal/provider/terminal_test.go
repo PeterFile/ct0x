@@ -1,0 +1,151 @@
+//go:build darwin || linux
+
+package provider
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestRestrictedTerminalDriver(t *testing.T) {
+	if !terminalSandboxAvailable() {
+		if os.Getenv("AW_REQUIRE_OFFLINE_SANDBOX_TEST") == "1" {
+			t.Fatal("terminal kernel sandbox is required")
+		}
+		t.Skip("terminal kernel sandbox is unavailable")
+	}
+	source := filepath.Join(t.TempDir(), "terminal-fixture")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", source, "./testdata/terminaladapter")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build terminal fixture: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(data)
+	raw, err := json.Marshal([]map[string]string{{"id": "test-terminal", "path": source, "version": "1.0",
+		"sha256": hex.EncodeToString(digest[:]), "transport": domain.TerminalTransport}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := t.TempDir()
+	registry, err := NewProductionRegistry(New("", "", runtime), runtime, string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	status, err := registry.ProbeProvider(t.Context(), "test-terminal")
+	if err != nil || status.Install != domain.InstallPresent || status.Transport != domain.TerminalTransport || status.MCPToolRoute || status.Capabilities != (domain.AdapterCapabilities{}) {
+		t.Fatalf("terminal status = %+v, err = %v", status, err)
+	}
+	if receipt, err := registry.Run(t.Context(), domain.RunRequest{ProviderID: "test-terminal"}, nil); receipt.State != domain.RunNotStarted || !errors.Is(err, domain.Unavailable) {
+		t.Fatalf("terminal behaved as a message provider: %+v %v", receipt, err)
+	}
+	t.Setenv("AW_TERMINAL_HOST_ONLY", "synthetic")
+	canary := filepath.Join(t.TempDir(), "synthetic-credential")
+	if err := os.WriteFile(canary, []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	start := domain.TerminalStart{ProviderID: "test-terminal", TerminalSize: domain.TerminalSize{Rows: 24, Cols: 80}}
+	for _, test := range []string{"normal", "cancel", "unknown", "reject"} {
+		t.Run(test, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			output := make(chan string, 16)
+			ended := make(chan struct{}, 3)
+			var lease domain.TerminalLease
+			process, err := registry.OpenTerminal(ctx, start, domain.TerminalCallbacks{
+				Bind: func(value domain.TerminalLease) error {
+					lease = value
+					if test == "reject" {
+						return domain.Forbidden
+					}
+					return nil
+				},
+				Output:       func(data []byte) { output <- string(data) },
+				Disconnected: func() { ended <- struct{}{} },
+			})
+			if test == "reject" {
+				if process != nil || !lease.Bound() || !errors.Is(err, domain.Forbidden) || len(output) != 0 {
+					t.Fatalf("pre-permit rejection: process=%v lease=%+v err=%v", process, lease, err)
+				}
+				return
+			}
+			if err != nil || !lease.Bound() {
+				t.Fatalf("terminal start: %+v %v", lease, err)
+			}
+			settled := make(chan domain.TerminalExit, 1)
+			go func() { settled <- process.Wait() }()
+			await := func(text string) {
+				t.Helper()
+				var seen strings.Builder
+				for !strings.Contains(seen.String(), text) {
+					select {
+					case frame := <-output:
+						seen.WriteString(frame)
+					case <-ctx.Done():
+						t.Fatalf("terminal output missing %q in %q: %v", text, seen.String(), ctx.Err())
+					}
+				}
+			}
+			send := func(text string) {
+				t.Helper()
+				if err := process.Input(ctx, []byte(text+"\n")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			await("ready=24x80\n")
+			switch test {
+			case "normal":
+				if err := process.Resize(ctx, domain.TerminalSize{Rows: 42, Cols: 132}); err != nil {
+					t.Fatal(err)
+				}
+				await("size=42x132\n")
+				send("x\x1b[Aé")
+				await("input=781b5b41c3a9\n")
+				send("probe " + canary)
+				await("private=true read_denied=true fork_denied=true inherited=false\n")
+				send("finish")
+				await("TASK SUCCEEDED")
+			case "cancel":
+				if err := process.Cancel(ctx); err != nil {
+					t.Fatal(err)
+				}
+			case "unknown":
+				send("unknown")
+				select {
+				case <-ended:
+				case <-ctx.Done():
+					t.Fatal("PTY closure did not notify")
+				}
+				select {
+				case <-settled:
+					t.Fatal("PTY closure masqueraded as an OS receipt")
+				default:
+				}
+			}
+			select {
+			case exit := <-settled:
+				if !exit.Drained || test == "normal" && (exit.Code == nil || *exit.Code != 0) ||
+					test == "unknown" && (exit.Code == nil || *exit.Code != 7) || test == "cancel" && !exit.Cancelled {
+					t.Fatalf("unexpected terminal receipt %+v", exit)
+				}
+			case <-ctx.Done():
+				t.Fatal("terminal did not settle")
+			}
+		})
+	}
+}

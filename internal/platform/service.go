@@ -40,6 +40,9 @@ type Service struct {
 	probeMu            sync.Mutex
 	providers          []domain.ProviderStatus
 	providerRuns       sync.Map
+	terminalMu         sync.Mutex
+	terminals          map[domain.ID]*terminalRuntime
+	finishedTerminals  []domain.ID
 	launchBootID       string
 	lifecycle          sync.Mutex
 	runtime            context.Context
@@ -79,7 +82,8 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 		return nil, err
 	}
 	return &Service{cfg: cfg, db: db, provider: provider, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1),
-		heldFiles: make(map[string]*fileGuard), verifierProbes: make(chan struct{}, verifierCandidateConcurrency)}, nil
+		heldFiles: make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
+		verifierProbes: make(chan struct{}, verifierCandidateConcurrency)}, nil
 }
 
 func (s *Service) Events() domain.EventBus { return s.events }

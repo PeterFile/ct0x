@@ -29,7 +29,7 @@ func init() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(127)
 	}
-	os.Exit(127)
+	os.Exit(0)
 }
 
 func runHelper() error {
@@ -65,6 +65,9 @@ func runHelper() error {
 	if err := working.check(true); err != nil {
 		return err
 	}
+	if plan.Terminal != nil {
+		return runTerminalHelper(fd, pidfd, plan, Receipt{PIDNamespace: pidns, NetworkNamespace: netns})
+	}
 	abi, err := installLandlock(plan)
 	if err != nil {
 		return err
@@ -72,7 +75,14 @@ func runHelper() error {
 	if err := installWorkerIPC(); err != nil {
 		return err
 	}
-	data, err := json.Marshal(Receipt{PIDNamespace: pidns, NetworkNamespace: netns, LandlockABI: abi})
+	if err := authorizeHelper(fd, pidfd, Receipt{PIDNamespace: pidns, NetworkNamespace: netns, LandlockABI: abi}); err != nil {
+		return err
+	}
+	return unix.Exec(os.Args[4], os.Args[4:], os.Environ())
+}
+
+func authorizeHelper(fd, pidfd int, receipt Receipt) error {
+	data, err := json.Marshal(receipt)
 	if err != nil {
 		return err
 	}
@@ -87,7 +97,7 @@ func runHelper() error {
 	if n != 1 || permit[0] != permitByte {
 		return fmt.Errorf("内核沙箱启动前已撤回放行")
 	}
-	return unix.Exec(os.Args[4], os.Args[4:], os.Environ())
+	return nil
 }
 
 func installLandlock(plan launchPlan) (int, error) {

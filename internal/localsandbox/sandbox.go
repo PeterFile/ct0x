@@ -13,6 +13,7 @@ type Spec struct {
 	ProtectedPaths   []string
 	ToolchainRoots   []string
 	ExpectedRootKeys map[string]string
+	Terminal         *TerminalSize
 }
 
 type Receipt struct {

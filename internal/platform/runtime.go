@@ -71,6 +71,9 @@ func (s *Service) Start(ctx context.Context) error {
 			emit(events, domain.EventTurn, t.Scope, t.ID)
 			recovery = append(recovery, t)
 		}
+		if err := recoverTerminals(tx, events); err != nil {
+			return err
+		}
 		return tx.MarkInterruptedCompactions(now(), "服务重启时未收到压缩终态，可建立替代会话")
 	}); err != nil {
 		return err
@@ -214,8 +217,8 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err != nil {
 			return err
 		}
-		if len(active) >= s.cfg.MaxActive {
-			return domain.Unavailable
+		if err := s.checkRunCapacity(tx, len(active)); err != nil {
+			return err
 		}
 		w, err := tx.Wakeup(id)
 		if err != nil {

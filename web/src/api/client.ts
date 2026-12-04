@@ -77,6 +77,10 @@ async function fetchJSON<T>(path: string, options: RequestOptions): Promise<T> {
   }
 }
 
+export function sendTerminalControl(path: string, method: "POST" | "PUT", body: unknown, signal: AbortSignal) {
+  return fetchJSON<void>(path, { method, body, signal });
+}
+
 export const request: ApiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
   const { method = "GET", body, key, signal } = options;
   if (method === "GET") return fetchJSON<T>(path, options);

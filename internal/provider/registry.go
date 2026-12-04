@@ -23,6 +23,7 @@ type AdapterTransport string
 const (
 	TransportACP            AdapterTransport = "acp"
 	TransportNonInteractive AdapterTransport = "non-interactive"
+	TransportPTY            AdapterTransport = domain.TerminalTransport
 )
 
 type AdapterDescriptor struct {
@@ -58,7 +59,8 @@ func (d registeredAdapter) install() domain.InstallState {
 	if errors.Is(err, os.ErrNotExist) {
 		return domain.InstallMissing
 	}
-	if err != nil || file != d.file || (d.production != nil && (!d.production.verified || !offlineSandboxAvailable())) {
+	if err != nil || file != d.file || (d.production != nil && (!d.production.verified || !offlineSandboxAvailable() ||
+		(d.Transport == TransportPTY && !terminalSandboxAvailable()))) {
 		return domain.InstallIncompatible
 	}
 	return domain.InstallPresent
@@ -120,6 +122,10 @@ var _ domain.NativeExecutionProvider = (*Registry)(nil)
 var errAdapterCancelRequested = errors.New("已请求取消提供方执行")
 
 func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry, error) {
+	return newRegistry(base, false, selected...)
+}
+
+func newRegistry(base domain.Provider, terminal bool, selected ...AdapterDescriptor) (*Registry, error) {
 	if base == nil {
 		return nil, domain.Invalid
 	}
@@ -137,7 +143,7 @@ func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry
 		if exists || slices.Contains(reservedIDs, d.ID) || slices.ContainsFunc(nativeCLIs, func(cli nativeCLI) bool { return cli.id == d.ID }) {
 			return nil, domain.Conflict
 		}
-		if d.Transport != TransportACP && d.Transport != TransportNonInteractive {
+		if d.Transport != TransportACP && d.Transport != TransportNonInteractive && (d.Transport != TransportPTY || !terminal) {
 			return nil, domain.Invalid
 		}
 		allowed := domain.AdapterCapabilities{MCP: d.hasMCPToolRoute()}
@@ -326,6 +332,9 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return r.base.Run(ctx, req, event)
 	}
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
+	if d.Transport == TransportPTY {
+		return receipt, domain.Problem{Code: domain.Unavailable, Message: "终端适配器只接受本地用户的人工终端操作"}
+	}
 	if req.SessionID == "" || req.ClaimToken == "" || req.Prompt == "" || event == nil || !filepath.IsAbs(req.CWD) ||
 		req.NativeSessionID != "" || req.NativeScope != nil || (req.Trust != "" && req.Trust != domain.TrustedLocal) {
 		return receipt, domain.Invalid

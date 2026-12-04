@@ -10,10 +10,13 @@ import (
 )
 
 func readyProvider(status domain.ProviderStatus) bool {
-	return status.Install == domain.InstallPresent && (status.Account == domain.AccountLoggedIn || status.Account == domain.AccountNotRequired)
+	return status.Transport != domain.TerminalTransport && status.Install == domain.InstallPresent && (status.Account == domain.AccountLoggedIn || status.Account == domain.AccountNotRequired)
 }
 
 func (s *Service) alternateModelCandidate(status domain.ProviderStatus) func(string) bool {
+	if status.Transport == domain.TerminalTransport {
+		return nil
+	}
 	selection := status.Selection()
 	if p, ok := s.provider.(domain.ModelAccountProvider); ok && status.Install == domain.InstallPresent && selection.Bound() {
 		return p.AlternateModelCandidate(selection)

@@ -26,7 +26,7 @@ function Fields({ item, providers }: { item?: MemberInput | ProfileInput; provid
     <label>名称<input name="name" defaultValue={item?.name} /></label>
     <label>角色<textarea name="role" defaultValue={item?.role} rows={2} /></label>
     <label>运行器<input name="provider" defaultValue={item?.provider_id} list="member-providers" /></label>
-    <datalist id="member-providers">{providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</datalist>
+    <datalist id="member-providers">{providers.filter(provider => provider.transport !== "pty").map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</datalist>
     <label>模型<input name="model" defaultValue={item?.model} /></label>
     <label>推理级别<input name="thinking" defaultValue={item?.thinking_level} /></label>
     <label>技能（以逗号或换行分隔）<textarea name="skills" defaultValue={item?.skills?.join("\n")} rows={2} /></label>

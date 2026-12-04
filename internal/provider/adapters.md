@@ -2,7 +2,7 @@
 
 ## 本地工作台启动配置
 
-`workspace` 可以在 Pi 和 Codex 之外加载由本机操作者审核的独立离线适配器。启动前设置 `AW_PROVIDER_ADAPTERS` 为 JSON 数组，每项必须包含 `id`、绝对 `path`、`version`、小写十六进制 `sha256` 和 `transport`。`transport` 支持 `acp` 和 `non-interactive`。ID 必须唯一，且不能占用内置或仅用于发现的提供方 ID。以下配置中的文件路径、版本和摘要由操作者以实际值替换。
+`workspace` 可以在 Pi 和 Codex 之外加载由本机操作者审核的独立离线适配器。启动前设置 `AW_PROVIDER_ADAPTERS` 为 JSON 数组，每项必须包含 `id`、绝对 `path`、`version`、小写十六进制 `sha256` 和 `transport`。`transport` 支持 `acp`、`non-interactive` 和 `pty`。ID 必须唯一，且不能占用内置或仅用于发现的提供方 ID。以下配置中的文件路径、版本和摘要由操作者以实际值替换。
 
 ```sh
 export AW_PROVIDER_ADAPTERS='[{"id":"offline-review","path":"/absolute/path/to/approved-adapter","version":"1.0.0","sha256":"<64 lowercase hex characters>","transport":"acp"}]'
@@ -14,6 +14,14 @@ workspace
 每轮使用独立的工作目录，`HOME`、临时文件和 XDG 配置均指向同一受限目录。macOS 由 Seatbelt 执行隔离，Linux 要求非特权进程、Landlock ABI 6 和 seccomp。程序收到本轮提示和上下文文本，文件读取限于隔离目录和必要的系统运行文件，写入限于本轮私有目录。网络、派生进程和工作台 MCP 均关闭，工作台也不传递宿主环境、CLI 认证或项目工作目录。独立离线适配器可作为频道成员回复消息。核验通过的成功回执才记录 `provider_sandbox` 和连通性证据。`os_kernel_sandbox` 由平台在绑定项目工作目录的原生执行器完成终态核验后授予。
 
 常规 `opencode acp` 启动自带的临时回环服务，且其内置工具可在 ACP 客户端文件和权限处理之外执行。接入该类客户端需要隔离其子进程、文件和网络，将内部服务放在私有网络中，并独立验证模型访问和凭据边界。 [OpenCode 2.4.1 私有服务源码](https://github.com/anomalyco/opencode/blob/6f0514052a3c859894ad01bb14cc14dda1e44b96/packages/cli/src/services/standalone.ts#L14-L28)
+
+## 人工终端
+
+`pty` 登记的程序在频道「终端」页面由本地用户显式启动。程序收到键盘输入和窗口尺寸。同一授权只适用于当前运行，切换频道或关闭面板不会取消进程。页面可重新连接并恢复有界输出，输出截断时显示提示。运行状态包含启动、运行、取消、异常退出、退出与待对账。
+
+终端只使用每轮私有目录，不继承宿主环境、CLI 凭据、项目目录或 MCP 路由。macOS 的 Seatbelt 仅开放本轮分配的 slave 设备控制。Linux 使用 bubblewrap 私有命名空间和私有 devpts，在限制后的子进程上允许本轮 slave FD 的固定终端控制。Linux 需要 `/usr/bin/bwrap`、Landlock ABI 6 及 seccomp。未经隔离核验的程序不能启动。
+
+终端接入仅提供人工交互。普通消息和任务调度不使用 `pty` 运行器。终端内容和退出码不产生 Agent 回复、模型连通性事实或任务验收状态。取消请求及流中断会继续占用运行容量，确认进程或命名空间已结束后才释放。终端输入和滚动缓冲不写入持久事务日志，SQLite 保留经核验的运行状态与对账身份。
 
 ## 库调用
 

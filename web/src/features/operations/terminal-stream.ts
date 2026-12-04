@@ -1,0 +1,75 @@
+import type { TerminalFrame, TerminalRun } from "../../api/types";
+
+const frameLimit = 8192;
+export const terminalChunk = 4096;
+export const terminalStates = {
+  starting: "准备中",
+  running: "运行中",
+  cancel_requested: "取消中",
+  cancelled: "已取消",
+  exited: "已退出",
+  failed: "启动或运行失败",
+  unknown: "待对账",
+} as const;
+
+export function terminalFinished({ state }: TerminalRun) {
+  return state === "failed" || state === "cancelled" || state === "exited";
+}
+
+export function latestTerminal(current: TerminalRun, next: TerminalRun) {
+  const difference = Date.parse(next.updated_at) - Date.parse(current.updated_at);
+  const fraction = (date: string) => /\.(\d+)/.exec(date)?.[1].padEnd(9, "0") ?? "000000000";
+  return difference > 0 || (difference === 0 && fraction(next.updated_at) >= fraction(current.updated_at)) ? next : current;
+}
+
+function validOffset(offset: unknown): offset is number {
+  return typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0;
+}
+
+function parseTerminalFrame(payload: string, run: TerminalRun) {
+  const value = JSON.parse(payload) as TerminalFrame;
+  if (!value?.run || value.run.id !== run.id || value.run.project_id !== run.project_id ||
+      value.run.channel_id !== run.channel_id || !Object.hasOwn(terminalStates, value.run.state) ||
+      !validOffset(value.offset) || !validOffset(value.next) || !validOffset(value.input_sequence) ||
+      typeof value.run.updated_at !== "string" || (value.data !== undefined && typeof value.data !== "string")) {
+    throw new Error("终端数据不完整。");
+  }
+  const bytes = Uint8Array.from(atob(value.data ?? ""), byte => byte.charCodeAt(0));
+  if (bytes.length > terminalChunk || value.next !== value.offset + bytes.length) throw new Error("终端数据长度不一致。");
+  return { frame: value, bytes };
+}
+
+export async function readTerminal(
+  url: string, after: number, run: TerminalRun, signal: AbortSignal,
+  consume: (frame: TerminalFrame, bytes: Uint8Array) => Promise<void>,
+) {
+  const response = await fetch(`${url}/events?after=${after}`, {
+    signal, mode: "same-origin", redirect: "error", headers: { Accept: "text/event-stream" },
+  });
+  if (!response.ok || !response.body || !response.headers.get("Content-Type")?.startsWith("text/event-stream")) {
+    throw new Error("无法连接终端。");
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = "";
+  try {
+    while (!signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      pending += value;
+      let end: RegExpExecArray | null;
+      while ((end = /\r?\n\r?\n/.exec(pending)) !== null && !signal.aborted) {
+        if (end.index > frameLimit) throw new Error("终端数据帧超出大小限制。");
+        const lines = pending.slice(0, end.index).split(/\r?\n/);
+        pending = pending.slice(end.index + end[0].length);
+        if (!lines.includes("event: terminal")) continue;
+        const data = lines.filter(line => line.startsWith("data:")).map(line => line.slice(5).replace(/^ /, "")).join("\n");
+        const { frame, bytes } = parseTerminalFrame(data, run);
+        await consume(frame, bytes);
+      }
+      if (pending.length > frameLimit) throw new Error("终端数据帧超出大小限制。");
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
