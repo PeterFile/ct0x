@@ -1,0 +1,25 @@
+name: Linux kernel prototype
+
+on:
+  push:
+    branches: [codex/probe-linux-kernel]
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install bubblewrap if absent
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Verify kernel permissions on synthetic fixtures
+        run: bash .github/linux-kernel-prototype/test.sh
