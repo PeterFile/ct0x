@@ -361,6 +361,11 @@ func startSandbox(t *testing.T, path string, args []string, spec Spec, stream *o
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startSandboxCommand(t, cmd, stream)
+}
+
+func startSandboxCommand(t *testing.T, cmd *exec.Cmd, stream *os.File) (*exec.Cmd, *Attestation) {
+	t.Helper()
 	a, err := Attach(cmd)
 	if err != nil {
 		t.Fatal(err)
