@@ -4,8 +4,10 @@ import sys
 from pathlib import Path
 
 
+PLATFORM_PACKAGE = "internal/platform"
+PLATFORM_WRITE_LIMITS_TEST = "TestChatComposesWorkspaceWriteLimits"
 SPLIT_PACKAGES = {
-    "internal/platform": 5,
+    PLATFORM_PACKAGE: 6,
     "internal/httpapi": 4,
     "internal/provider": 2,
 }
@@ -13,7 +15,10 @@ TEST_FLAGS = ["-race", "-p", "1", "-count=1", "-timeout", "8m", "-v"]
 
 
 def shards():
-    result = {"remaining-packages": (None, 0, 1)}
+    result = {
+        "remaining-packages": (None, 0, 1),
+        "platform-write-limits": (PLATFORM_PACKAGE, None, 1),
+    }
     for package, count in SPLIT_PACKAGES.items():
         name = package.rsplit("/", 1)[-1]
         for index in range(count):
@@ -51,7 +56,12 @@ def run(shard):
             raise ValueError("there are no remaining Go packages to test")
         command = ["go", "test", *TEST_FLAGS, *packages]
     else:
-        selected = package_tests(package)[index::count]
+        tests = package_tests(package)
+        if index is None:
+            tests = [name for name in tests if name == PLATFORM_WRITE_LIMITS_TEST]
+        elif package == PLATFORM_PACKAGE:
+            tests = [name for name in tests if name != PLATFORM_WRITE_LIMITS_TEST]
+        selected = tests[index::count]
         if not selected:
             raise ValueError(f"Go race shard {shard} is empty")
         pattern = "^(" + "|".join(selected) + ")$"
