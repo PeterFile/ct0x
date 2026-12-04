@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           export AW_NATIVE_CODEX_EXECUTABLE="${RUNNER_TEMP}/native-codex/bin/codex"
           mkdir -p "${RUNNER_TEMP}/native-composition"
-          go test -race -count=1 -v -timeout 5m -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native(Codex|ExecutionScope|Inventory|Reconcile|ModelEgress))' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs | tee "${RUNNER_TEMP}/native-composition/native.log"
+          go test -race -count=1 -v -timeout 5m -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native(Codex|ExecutionScope|Inventory|Reconcile|ModelEgress)|PiNative(LinuxSandboxLifecycle|ProtocolRejects|Worker))' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs | tee "${RUNNER_TEMP}/native-composition/native.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
