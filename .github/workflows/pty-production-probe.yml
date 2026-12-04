@@ -1,0 +1,53 @@
+name: Restricted PTY production kernel probe
+
+on:
+  push:
+    branches: [codex/probe-restricted-pty-final-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  kernel:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 9
+    env:
+      AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
+      AW_REQUIRE_LINUX_SANDBOX: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install bubblewrap if absent
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Exercise the production terminal and ordinary providers on Linux
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          mkdir -p "$RUNNER_TEMP/pty-production-evidence"
+          (
+            uname -srmo
+            bwrap --version
+            go version
+            go test -p=1 -race ./internal/localsandbox ./internal/provider ./internal/platform ./internal/store ./cmd/workspace \
+              -run '^(TestLinuxSandboxScopeAndDrain|TestLinuxLandlockDenyVisiblePaths|TestRestrictedTerminalDriver|TestWorkspaceRestrictedTerminal|TestWorkspaceRunsConfiguredOfflineTransports|TestTerminalGatedLaunchScopedInputAndBoundedOutput|TestTerminalUnknownAndCancellationHoldSchedulerCapacity|TestTerminalRestartRetainsBoundLeaseForReconciliation|TestTerminalCancellationBeforeBindingWithdrawsPermit|TestTerminalLedgerOpensAnExistingR6AndFencesScopedRuns)$' \
+              -count=1 -v
+          ) 2>&1 | tee "$RUNNER_TEMP/pty-production-evidence/kernel.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pty-production-evidence
+          path: ${{ runner.temp }}/pty-production-evidence
+          if-no-files-found: error
