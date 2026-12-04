@@ -140,6 +140,48 @@ func TestVerifierTimelineRecordsOnlyOpenedArtifactVersion(t *testing.T) {
 	}
 }
 
+func TestVerifierPassUsesArtifactReadOrderAfterClockRollback(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	defer close(owner.release)
+	version := slicePublish(t, f.server.Handler, f.fixture, f.task, "已送达的钉选成果", domain.ArtifactVersion{})
+	ref := domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
+	sub := f.submitForVerification(t, owner, []domain.ArtifactRef{ref})
+	response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
+	verifier := f.next(t)
+	defer close(verifier.release)
+	identity, err := f.s.AuthenticateVerifier(f.ctx, verifier.request.MCPToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readAt := time.Now().UTC().Add(time.Hour)
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		return tx.InsertAudit(domain.AuditEvent{ID: "read-before-clock-rollback", Scope: identity.Scope, ActorID: identity.MemberID,
+			Type: "artifact_read", EntityType: "turn", EntityID: identity.TurnID, Payload: payload, CreatedAt: readAt})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pass := func() domain.Verification {
+		t.Helper()
+		return toolResponse[domain.Verification](t, f.tool(verifier, verifierMCP, "record_verification",
+			`{"idempotency_key":"pass-after-clock-rollback","outcome":"passed","evidence":"已复核固定成果"}`))
+	}
+	verdict := pass()
+	if !verdict.CreatedAt.Before(readAt) || !slices.Equal(verdict.Artifacts, []domain.ArtifactRef{ref}) {
+		t.Fatalf("verdict %+v should cover %v and have an earlier wall time than %s", verdict, ref, readAt)
+	}
+	toolResponse[domain.ToolReadArtifactResult](t, f.tool(verifier, verifierMCP, "read_artifact", string(payload)))
+	if replay := pass(); !reflect.DeepEqual(replay, verdict) {
+		t.Fatalf("verdict replay = %+v, want %+v", replay, verdict)
+	}
+	review := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
+	response[domain.Review](t, f.request("POST", f.path()+"/reviews", review, "accept-after-clock-rollback", ""), http.StatusCreated)
+}
+
 func TestLegacyVerifierVerdictNeedsReadsBeforePassing(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
