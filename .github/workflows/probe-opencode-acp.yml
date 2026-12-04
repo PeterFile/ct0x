@@ -64,6 +64,7 @@ jobs:
             fixture=$(bash .github/scripts/install_opencode_acp_fixture.sh "$RUNNER_TEMP/aw-opencode-acp")
             export AW_TEST_OPENCODE_ACP_BINARY="$fixture"
             go test -race -count=1 -timeout 5m -v -run '^TestOpenCode' ./internal/provider
+            AW_REQUIRE_LINUX_SANDBOX=1 go test -race -count=1 -timeout 5m -v -run '^TestLinuxPrivateLoopbackScope$' ./internal/localsandbox
             go test -race -c -o "$RUNNER_TEMP/opencode-workspace.test" ./cmd/workspace
             strace -f --failed-only -e 'trace=%file,%network,%process,io_uring_setup,io_uring_enter,prctl,memfd_create' \
               -o "$RUNNER_TEMP/opencode-workspace-evidence/syscalls.log" "$RUNNER_TEMP/opencode-workspace.test" \
