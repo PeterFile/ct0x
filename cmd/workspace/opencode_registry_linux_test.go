@@ -109,8 +109,9 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 	var sent domain.MessageResult
 	offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":%q,"recipient_member_ids":[%q],"routing":"direct"}`, openCodePrompt, member.ID),
 		"opencode-chat", http.StatusCreated, &sent)
-	if len(sent.Deliveries) != 1 {
-		t.Fatalf("unexpected delivery response: %+v", sent)
+	if len(sent.Deliveries) != 1 || sent.Deliveries[0].RecipientMemberID != member.ID ||
+		sent.Message.Route != nil || sent.Task != nil || sent.Decision != nil {
+		t.Fatalf("OpenCode discussion did not receive an explicit direct delivery: %+v", sent)
 	}
 	run := waitOfflineRun(t, client, origin, sent.Deliveries[0].ID)
 	if run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil ||
