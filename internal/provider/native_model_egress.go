@@ -53,10 +53,6 @@ type nativeModelEgress struct {
 	closeErr   error
 }
 
-func newNativeModelEgress(ctx context.Context, privateDir string) (*nativeModelEgress, error) {
-	return newScopedNativeModelEgress(ctx, privateDir, nativeChatGPTAndAPI)
-}
-
 func newScopedNativeModelEgress(ctx context.Context, privateDir string, scope nativeModelEgressScope) (*nativeModelEgress, error) {
 	return newScopedNativeModelEgressWithDial(ctx, privateDir, scope, nativeModelDialer())
 }
@@ -82,10 +78,6 @@ func nativeModelPublicAddress(address string) bool {
 	ip := endpoint.Addr().Unmap()
 	carrierGradeNAT := netip.PrefixFrom(netip.AddrFrom4([4]byte{100, 64, 0, 0}), 10)
 	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !carrierGradeNAT.Contains(ip)
-}
-
-func newNativeModelEgressWithDial(parent context.Context, privateDir string, dial nativeModelDial) (*nativeModelEgress, error) {
-	return newScopedNativeModelEgressWithDial(parent, privateDir, nativeChatGPTAndAPI, dial)
 }
 
 func newScopedNativeModelEgressWithDial(parent context.Context, privateDir string, scope nativeModelEgressScope, dial nativeModelDial) (*nativeModelEgress, error) {
@@ -141,10 +133,6 @@ func nativeModelEgressOnListener(parent context.Context, listener net.Listener, 
 	}()
 	context.AfterFunc(ctx, func() { _ = egress.Close() })
 	return egress
-}
-
-func nativeModelDestination(req *http.Request) string {
-	return nativeModelDestinationForScope(req, nativeChatGPTAndAPI)
 }
 
 func nativeModelTunnelAddress(req *http.Request) string {

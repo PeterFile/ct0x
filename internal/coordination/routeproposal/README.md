@@ -12,7 +12,7 @@
 | `Intent`、`GoalSummary` 和 `Clarification` | 仅为语义推断。绑定可信原话、当前 Policy、Mandate、成员和 grant 后由 Engine 决策。 |
 | `ObjectiveMessageID` 和 `Acceptance` | 目标来源仅用于开始已有工作。验收文字须逐字匹配本次用户原话。U0 指当前消息，其余仅指平台提供的历史原文候选。Engine 提交与后续审批时仍须核对项目、频道、实际话题、原作者和完整原文。 |
 
-平台应在对外调用前持久化原消息与幂等身份，并在最终事务内复核当前作用域、版本和候选。候选过期、模型不可用、输入过大或提案非法都要交由平台记录实际路由结果。不得将解码成功视为派工、权限批准或外部执行。包内不访问 Policy、数据库、文件系统或供应商。
+平台在对外调用前持久化待路由的原消息与幂等身份，并在最终事务内复核当前作用域、版本和候选。候选过期、模型不可用、输入过大或提案非法都要交由平台记录实际路由结果。不得将解码成功视为派工、权限批准或外部执行。包内不访问 Policy、数据库、文件系统或供应商。
 
 输入消息上限为 8 KiB，引用为 2 KiB，完整输入 JSON 为 24 KiB。候选为至多 12 个话题、12 个发言人、8 个目录和 6 条历史原文。每条历史原文与验收引用最多 1 KiB。输出最多 16 KiB，严格校验候选引用、枚举、必要键、嵌套对象和目录字段互斥关系。
 
@@ -23,4 +23,11 @@
 ```sh
 go test -race -run 'TestWorkspaceWriteLegacyCorpus|TestReplayMeasuredWorkspaceProposals' ./internal/coordination/routeproposal
 go test -race -run 'TestChatComposesWorkspaceWriteLimits|TestChatWriteAdmissionRespectsRequestedScope|TestRouteDirectoryAuthority|TestRouted' ./internal/platform
+```
+
+macOS 可以使用本机 Codex 0.172.0 重放实际 TLS 出口、严格 JSON Schema 和纯模型轮次。夹具使用合成账户，需要系统安装 `zstd`。
+
+```sh
+AW_ROUTE_CODEX_EXECUTABLE="$(command -v codex)" \
+  go test -race -run '^TestDarwinInstalledMessageRoute$' ./internal/provider
 ```
