@@ -43,6 +43,11 @@ respect_system_proxy = false
 system_proxy_fallback = false
 `
 
+type nativeCodexOptions struct {
+	egress  func(context.Context, string) (*nativeModelEgress, error)
+	modelCA []byte
+}
+
 type codexKernelRun struct {
 	cmd                *exec.Cmd
 	binary, workerHome string
@@ -50,6 +55,7 @@ type codexKernelRun struct {
 	request            domain.RunRequest
 	worker             *nativeWorker
 	relay              *nativeWorkerRelay
+	codeMode           *linuxCodexMode
 	egress             *nativeModelEgress
 	stopMCP            func() error
 }
@@ -74,7 +80,23 @@ func codexNativeReadiness(version, _ string) *domain.NativeExecutionReadiness {
 	}
 }
 
-func prepareNativeCodex(ctx context.Context, binary domain.ProviderSelection, dir string, req domain.RunRequest) (_ nativeCodexRun, err error) {
+func codexInstalledNativeReadiness(ctx context.Context, version, path string) *domain.NativeExecutionReadiness {
+	status := codexNativeReadiness(version, path)
+	if !status.Ready {
+		return status
+	}
+	if _, _, err := linuxCodexModeFiles(ctx, path); err != nil {
+		return &domain.NativeExecutionReadiness{Reason: linuxCodexModeUnavailable.Message}
+	}
+	return status
+}
+
+func prepareNativeCodex(ctx context.Context, binary domain.ProviderSelection, dir string, req domain.RunRequest) (nativeCodexRun, error) {
+	return prepareNativeCodexWithOptions(ctx, binary, dir, req, nativeCodexOptions{})
+}
+
+func prepareNativeCodexWithOptions(ctx context.Context, binary domain.ProviderSelection, dir string, req domain.RunRequest,
+	options nativeCodexOptions) (_ nativeCodexRun, err error) {
 	if !binary.Bound() {
 		return nil, *executableChanged
 	}
@@ -105,11 +127,21 @@ func prepareNativeCodex(ctx context.Context, binary domain.ProviderSelection, di
 			_, _ = run.close()
 		}
 	}()
+	run.codeMode, err = prepareLinuxCodexMode(ctx, binary.Path, worker)
+	if err != nil {
+		return nil, err
+	}
 	run.relay, err = newNativeWorkerRelay(stage)
 	if err != nil {
 		return nil, err
 	}
-	run.egress, err = newScopedNativeModelEgress(ctx, stage, nativeChatGPTAndAPI)
+	egress := options.egress
+	if egress == nil {
+		egress = func(ctx context.Context, stage string) (*nativeModelEgress, error) {
+			return newScopedNativeModelEgress(ctx, stage, nativeChatGPTAndAPI)
+		}
+	}
+	run.egress, err = egress(ctx, stage)
 	if err != nil {
 		return nil, err
 	}
@@ -117,11 +149,21 @@ func prepareNativeCodex(ctx context.Context, binary domain.ProviderSelection, di
 		Profile: codexHome(dir, req.SessionID), ProjectDir: req.CWD, AuthPath: auth,
 		ConfigPath: filepath.Join(stage, "config.toml"), EnvironmentsPath: filepath.Join(stage, "environments.toml"),
 		EgressSocket: run.egress.SocketPath, WorkerSocket: filepath.Join(stage, "executor.sock"),
+		CodeMode: run.codeMode,
+	}
+	if len(options.modelCA) != 0 {
+		if options.egress == nil {
+			return nil, domain.Invalid
+		}
+		control.FixtureCA = filepath.Join(stage, "fixture-ca.pem")
+		if err := os.WriteFile(control.FixtureCA, options.modelCA, 0400); err != nil {
+			return nil, err
+		}
 	}
 	if err := os.MkdirAll(control.Profile, 0700); err != nil {
 		return nil, err
 	}
-	config := nativeCodexConfig
+	config := nativeCodexConfig + fmt.Sprintf("\n[features.code_mode_host]\nenabled = %t\ndisable_in_process_fallback = true\n", run.codeMode != nil)
 	if req.MCPURL != "" {
 		mcp := req
 		mcp.MCPURL, err = nativeControlMCPURL(req.MCPURL)
@@ -170,17 +212,34 @@ func (run *codexKernelRun) start(ctx context.Context, event func(domain.Provider
 		spec.ToolchainRoots = []string{goToolchain}
 	}
 	var err error
-	run.worker, err = startNativeWorker(ctx, run.request, run.binary, []string{"exec-server", "--listen", "stdio"}, spec,
-		run.relay.worker, run.relay.worker, nil, event)
+	binary, args := run.binary, []string{"exec-server", "--listen", "stdio"}
+	var files []*os.File
+	if run.codeMode != nil {
+		_ = run.codeMode.controlEnd.Close()
+		binary, args, err = run.codeMode.workerCommand(&spec)
+		if err != nil {
+			return err
+		}
+		files = []*os.File{run.codeMode.workerEnd, run.codeMode.readyWriter}
+	}
+	run.worker, err = startNativeWorker(ctx, run.request, binary, args, spec, run.relay.worker, run.relay.worker, nil, event, files...)
 	_ = run.relay.worker.Close()
+	for _, file := range files {
+		_ = file.Close()
+	}
 	if err != nil {
 		return domain.Problem{Code: domain.Unavailable, Message: "无法启动并核验 Linux 内核执行端"}
+	}
+	if run.codeMode != nil {
+		if err := run.codeMode.waitReady(ctx); err != nil {
+			return err
+		}
 	}
 	return run.requireWorker()
 }
 
 func (run *codexKernelRun) requireWorker() error {
-	if run.worker != nil {
+	if run.worker != nil && (run.codeMode == nil || run.codeMode.ready.Load()) {
 		if alive, err := run.worker.attestation.Alive(); alive && err == nil {
 			return nil
 		}
@@ -192,6 +251,9 @@ func (run *codexKernelRun) close() (*domain.NativeWorkerReceipt, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	receipt, err := run.worker.stop(ctx)
+	if run.codeMode != nil {
+		run.codeMode.close()
+	}
 	if run.relay != nil {
 		run.relay.close()
 	}

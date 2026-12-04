@@ -5,15 +5,17 @@ import "errors"
 var ErrUnavailable = errors.New("Linux 内核沙箱不可用")
 
 type Spec struct {
-	WorkingDir       string
-	ReadOnlyRoots    []string
-	WritableRoots    []string
-	ReadOnlyFiles    []string
-	PrivateDir       string
-	ProtectedPaths   []string
-	ToolchainRoots   []string
-	ExpectedRootKeys map[string]string
-	Terminal         *TerminalSize
+	WorkingDir           string
+	ReadOnlyRoots        []string
+	WritableRoots        []string
+	ReadOnlyFiles        []string
+	PrivateDir           string
+	ProtectedPaths       []string
+	ToolchainRoots       []string
+	AuxiliaryExecutables []string
+	IsolateCompanion     bool
+	ExpectedRootKeys     map[string]string
+	Terminal             *TerminalSize
 }
 
 type Receipt struct {

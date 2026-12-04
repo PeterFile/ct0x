@@ -84,7 +84,7 @@ func runHelper() error {
 		}
 		defer relay.close()
 	}
-	if err := installWorkerIPC(plan.Relay != nil); err != nil {
+	if err := installWorkerIPC(workerIPCPolicy{privateLoopback: plan.Relay != nil, isolateCompanion: plan.IsolateCompanion}); err != nil {
 		return err
 	}
 	if err := authorizeHelper(fd, pidfd, Receipt{PIDNamespace: pidns, NetworkNamespace: netns, LandlockABI: abi}); err != nil {
@@ -175,19 +175,20 @@ func installLandlock(plan launchPlan) (int, error) {
 	if err := landlockRule(ruleset, plan.Executable.Path, fileRead); err != nil {
 		return 0, err
 	}
+	for _, tool := range plan.AuxiliaryExecutables {
+		if err := tool.checkReadOnly(); err != nil {
+			return 0, err
+		}
+		if err := landlockRule(ruleset, tool.Path, fileRead); err != nil {
+			return 0, err
+		}
+	}
 	if err := landlockRule(ruleset, plan.Scratch, directoryRead|directoryWrite); err != nil {
 		return 0, err
 	}
 	for _, marker := range plan.ReadOnlyFiles {
-		if err := marker.check(false); err != nil {
+		if err := marker.checkReadOnly(); err != nil {
 			return 0, err
-		}
-		var mount unix.Statfs_t
-		if err := unix.Statfs(marker.Path, &mount); err != nil {
-			return 0, err
-		}
-		if mount.Flags&unix.ST_RDONLY == 0 {
-			return 0, fmt.Errorf("未取得只读文件的内核挂载回执")
 		}
 	}
 	for _, path := range plan.ReadFiles {
@@ -224,6 +225,20 @@ func installLandlock(plan launchPlan) (int, error) {
 		return 0, errno
 	}
 	return int(version), nil
+}
+
+func (r bindRoot) checkReadOnly() error {
+	if err := r.check(false); err != nil {
+		return err
+	}
+	var mount unix.Statfs_t
+	if err := unix.Statfs(r.Path, &mount); err != nil {
+		return err
+	}
+	if mount.Flags&unix.ST_RDONLY == 0 {
+		return fmt.Errorf("未取得只读文件的内核挂载回执")
+	}
+	return nil
 }
 
 func landlockRule(ruleset uintptr, path string, access uint64) error {

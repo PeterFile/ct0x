@@ -16,7 +16,12 @@ const (
 	x32SyscallBit  = 0x40000000
 )
 
-func installWorkerIPC(privateLoopback bool) error {
+type workerIPCPolicy struct {
+	privateLoopback  bool
+	isolateCompanion bool
+}
+
+func installWorkerIPC(policy workerIPCPolicy) error {
 	var arch uint32
 	switch runtime.GOARCH {
 	case "amd64":
@@ -43,10 +48,14 @@ func installWorkerIPC(privateLoopback bool) error {
 		{Code: unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K, Jf: 1, K: x32SyscallBit},
 		kill,
 	}
-	for _, call := range []uint32{unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER} {
+	blocked := []uint32{unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER}
+	if policy.isolateCompanion {
+		blocked = append(blocked, unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV, unix.SYS_PIDFD_GETFD)
+	}
+	for _, call := range blocked {
 		filter = append(filter, unix.SockFilter{Code: jumpEqual, Jf: 1, K: call}, deny)
 	}
-	if privateLoopback {
+	if policy.privateLoopback {
 		filter = append(filter,
 			unix.SockFilter{Code: jumpEqual, Jf: 6, K: unix.SYS_SOCKET},
 			unix.SockFilter{Code: loadWord, K: seccompArg0},
