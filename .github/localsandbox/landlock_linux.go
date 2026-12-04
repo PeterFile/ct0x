@@ -17,7 +17,7 @@ const (
 	fileWrite          = unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_TRUNCATE
 	directoryWrite     = fileWrite | unix.LANDLOCK_ACCESS_FS_REMOVE_DIR | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
 		unix.LANDLOCK_ACCESS_FS_MAKE_DIR | unix.LANDLOCK_ACCESS_FS_MAKE_REG | unix.LANDLOCK_ACCESS_FS_MAKE_FIFO |
-		unix.LANDLOCK_ACCESS_FS_MAKE_SOCK | unix.LANDLOCK_ACCESS_FS_MAKE_SYM | unix.LANDLOCK_ACCESS_FS_REFER
+		unix.LANDLOCK_ACCESS_FS_MAKE_SYM | unix.LANDLOCK_ACCESS_FS_REFER
 )
 
 func init() {
@@ -69,6 +69,9 @@ func runHelper() error {
 	if err != nil {
 		return err
 	}
+	if err := installWorkerIPC(); err != nil {
+		return err
+	}
 	data, err := json.Marshal(Receipt{PIDNamespace: pidns, NetworkNamespace: netns, LandlockABI: abi})
 	if err != nil {
 		return err
@@ -96,7 +99,7 @@ func installLandlock(plan launchPlan) (int, error) {
 		return 0, fmt.Errorf("%w: Landlock ABI %d 低于 %d", ErrUnavailable, version, minimumLandlockABI)
 	}
 	attrs := unix.LandlockRulesetAttr{
-		Handled_access_fs:  directoryRead | directoryWrite | unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK | unix.LANDLOCK_ACCESS_FS_MAKE_CHAR,
+		Handled_access_fs:  directoryRead | directoryWrite | unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK | unix.LANDLOCK_ACCESS_FS_MAKE_CHAR | unix.LANDLOCK_ACCESS_FS_MAKE_SOCK,
 		Handled_access_net: unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP,
 	}
 	size := unsafe.Offsetof(attrs.Scoped)

@@ -29,6 +29,7 @@ const (
 
 var (
 	ErrNativeInventoryIncomplete  = errors.New("原生写入的目录证据不完整")
+	ErrNativeInventoryBootChanged = errors.New("主机已重启，无法验证原生写入目录的挂载身份")
 	ErrNativeInventoryLimit       = errors.New("原生写入的目录证据超过采集上限")
 	ErrNativeInventoryUnsupported = errors.New("此目录或文件系统无法证明原生写入对账范围")
 )
@@ -77,6 +78,7 @@ type NativeInventory struct {
 
 type nativeInventoryData struct {
 	Version int                    `json:"version"`
+	BootID  string                 `json:"boot_id"`
 	Binding NativeInventoryBinding `json:"binding"`
 	Roots   []nativeInventoryTree  `json:"roots"`
 }
@@ -100,9 +102,13 @@ func CaptureNativeInventory(ctx context.Context, binding NativeInventoryBinding,
 	ctx, cancel := context.WithTimeout(ctx, nativeInventoryTimeout)
 	defer cancel()
 
+	boot, err := nativeInventoryBootID()
+	if err != nil {
+		return NativeInventory{}, errors.Join(ErrNativeInventoryIncomplete, err)
+	}
 	roots = slices.Clone(roots)
 	slices.SortFunc(roots, func(a, b NativeInventoryRoot) int { return cmp.Compare(a.ResourceKey, b.ResourceKey) })
-	data := nativeInventoryData{Version: nativeInventoryVersion, Binding: binding}
+	data := nativeInventoryData{Version: nativeInventoryVersion, BootID: boot, Binding: binding}
 	var budget nativeInventoryBudget
 	for i, root := range roots {
 		if err := ctx.Err(); err != nil {
@@ -138,6 +144,12 @@ func CaptureNativeInventory(ctx context.Context, binding NativeInventoryBinding,
 func CompareNativeInventory(before, after NativeInventory) ([]NativeInventoryChange, error) {
 	if before.data == nil || after.data == nil || before.data.Binding != after.data.Binding || len(before.data.Roots) != len(after.data.Roots) {
 		return nil, ErrNativeInventoryIncomplete
+	}
+	if !validNativeInventoryBootID(before.data.BootID) || !validNativeInventoryBootID(after.data.BootID) {
+		return nil, ErrNativeInventoryIncomplete
+	}
+	if before.data.BootID != after.data.BootID {
+		return nil, errors.Join(ErrNativeInventoryIncomplete, ErrNativeInventoryBootChanged)
 	}
 	var changed []NativeInventoryChange
 	for i, prior := range before.data.Roots {
@@ -178,6 +190,15 @@ func compareNativeEntries(key string, before, after []NativeInventoryEntry) []Na
 func validNativeBinding(binding NativeInventoryBinding) bool {
 	return binding.TurnID != "" && len(binding.TurnID) <= 128 && utf8.ValidString(binding.TurnID) &&
 		nativeSHA256(binding.GenerationSHA256) && nativeSHA256(binding.ScopeSHA256)
+}
+
+func validNativeInventoryBootID(value string) bool {
+	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' ||
+		strings.ToLower(value) != value {
+		return false
+	}
+	raw, err := hex.DecodeString(strings.ReplaceAll(value, "-", ""))
+	return err == nil && len(raw) == 16 && value != "00000000-0000-0000-0000-000000000000"
 }
 
 func nativeSHA256(value string) bool {

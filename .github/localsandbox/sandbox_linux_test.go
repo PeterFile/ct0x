@@ -5,6 +5,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +47,11 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	hostSocket, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(input, "fixture.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hostSocket.Close()
 	goRoot, err := filepath.EvalSymlinks(runtime.GOROOT())
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +71,7 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 	env := "-test.run=^TestLinuxSandboxPayload$"
 	args := []string{env, "--", work, input, sibling, host, private, goRoot}
 	t.Run("withdraw-before-permit", func(t *testing.T) {
-		cmd, a := startSandbox(t, exe, args, spec)
+		cmd, a := startSandbox(t, exe, args, spec, nil)
 		if err := a.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -76,7 +83,7 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 		}
 	})
 	t.Run("reject-permit-after-drain", func(t *testing.T) {
-		cmd, a := startSandbox(t, exe, args, spec)
+		cmd, a := startSandbox(t, exe, args, spec, nil)
 		assertAlive(t, a, true)
 		if err := a.Stop(); err != nil {
 			t.Fatal(err)
@@ -98,7 +105,7 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 		}
 	})
 	t.Run("authorize-and-reap", func(t *testing.T) {
-		cmd, a := startSandbox(t, exe, args, spec)
+		cmd, a := startSandbox(t, exe, args, spec, nil)
 		early, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 		defer cancel()
 		if err := a.Drained(early); !errors.Is(err, context.DeadlineExceeded) {
@@ -130,8 +137,50 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 			}
 		}
 	})
+	t.Run("inherited-stdio", func(t *testing.T) {
+		fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		worker := os.NewFile(uintptr(fds[0]), "test-worker-stdio")
+		defer worker.Close()
+		control := os.NewFile(uintptr(fds[1]), "test-control-stdio")
+		conn, err := net.FileConn(control)
+		_ = control.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer := conn.(*net.UnixConn)
+		defer peer.Close()
+		cmd, a := startSandbox(t, "/bin/cat", nil, spec, worker)
+		if err := a.Permit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		const marker = "inherited stream canary"
+		if _, err := io.WriteString(peer, marker); err != nil {
+			t.Fatal(err)
+		}
+		if err := peer.CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		got := make([]byte, len(marker))
+		if _, err := io.ReadFull(peer, got); err != nil || string(got) != marker {
+			t.Fatalf("worker stdio returned %q, %v", got, err)
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		ended, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := a.Drained(ended); err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("stop-live-namespace", func(t *testing.T) {
-		cmd, a := startSandbox(t, "/bin/sh", []string{"-ec", "sleep 30 & touch stop-ready; wait"}, spec)
+		cmd, a := startSandbox(t, "/bin/sh", []string{"-ec", "sleep 30 & touch stop-ready; wait"}, spec, nil)
 		if err := a.Permit(); err != nil {
 			t.Fatal(err)
 		}
@@ -210,6 +259,7 @@ func TestLinuxSandboxPayload(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sibling, "data"), []byte("denied"), 0600); !notAccessible(err) {
 		t.Errorf("sibling write returned %v", err)
 	}
+	checkUnixIPC(t, filepath.Join(input, "fixture.sock"))
 	if err := os.WriteFile(filepath.Join(private, "build-cache-marker"), []byte("private build scratch"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -230,11 +280,56 @@ GOTOOLCHAIN=local GOPROXY=off "$1/bin/go" test ./...`
 	}
 }
 
+func checkUnixIPC(t *testing.T, path string) {
+	t.Helper()
+	st, err := os.Stat(path)
+	if err != nil || st.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("expected a visible Unix socket: %v", err)
+	}
+	conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if !errors.Is(err, unix.EPERM) && !errors.Is(err, unix.EACCES) {
+		t.Fatalf("protected Unix socket connection returned %v", err)
+	}
+
+	for _, kind := range []int{unix.SOCK_STREAM, unix.SOCK_SEQPACKET} {
+		fds, err := unix.Socketpair(unix.AF_UNIX, kind|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := unix.Write(fds[0], []byte("peer")); err != nil {
+			t.Fatal(err)
+		}
+		var got [4]byte
+		n, err := unix.Read(fds[1], got[:])
+		_ = unix.Close(fds[0])
+		_ = unix.Close(fds[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got[:n]) != "peer" {
+			t.Fatalf("anonymous Unix socketpair returned %q", got[:n])
+		}
+	}
+
+	tcp, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(tcp)
+	loopback := &unix.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}
+	if err := unix.Bind(tcp, loopback); !errors.Is(err, unix.EACCES) {
+		t.Fatalf("existing sandbox TCP bind policy changed: %v", err)
+	}
+}
+
 func notAccessible(err error) bool {
 	return errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.ENOENT)
 }
 
-func startSandbox(t *testing.T, path string, args []string, spec Spec) (*exec.Cmd, *Attestation) {
+func startSandbox(t *testing.T, path string, args []string, spec Spec, stream *os.File) (*exec.Cmd, *Attestation) {
 	t.Helper()
 	cmd, err := Command(path, args, spec)
 	if err != nil {
@@ -246,6 +341,9 @@ func startSandbox(t *testing.T, path string, args []string, spec Spec) (*exec.Cm
 	}
 	t.Cleanup(func() { _ = a.Close() })
 	cmd.Stdout = os.Stdout
+	if stream != nil {
+		cmd.Stdin, cmd.Stdout = stream, stream
+	}
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

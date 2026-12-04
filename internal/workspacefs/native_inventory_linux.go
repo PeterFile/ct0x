@@ -34,6 +34,20 @@ type nativeInventoryScanner struct {
 	attrs     []byte
 }
 
+func nativeInventoryBootID() (string, error) {
+	const bootIDPath = "/proc/sys/kernel/random/boot_id"
+	var proc unix.Statfs_t
+	if err := unix.Statfs(bootIDPath, &proc); err != nil || proc.Type != unix.PROC_SUPER_MAGIC {
+		return "", errors.Join(ErrNativeInventoryUnsupported, err)
+	}
+	raw, err := os.ReadFile(bootIDPath)
+	id := strings.TrimSpace(string(raw))
+	if err != nil || !validNativeInventoryBootID(id) {
+		return "", errors.Join(ErrNativeInventoryUnsupported, err)
+	}
+	return id, nil
+}
+
 func captureNativeInventoryRoot(ctx context.Context, root NativeInventoryRoot, budget *nativeInventoryBudget) (nativeInventoryTree, error) {
 	var empty nativeInventoryTree
 	dir, err := openNativeInventoryRoot(root)

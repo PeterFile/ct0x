@@ -29,7 +29,7 @@ func TestNativeInventoryDurableBindingAndCorruptReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := nativeTestRoot(t, t.TempDir())
-	data := nativeInventoryData{Version: nativeInventoryVersion, Binding: nativeTestBinding, Roots: []nativeInventoryTree{
+	data := nativeInventoryData{Version: nativeInventoryVersion, BootID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", Binding: nativeTestBinding, Roots: []nativeInventoryTree{
 		{Root: root, Mount: 1, Entries: []NativeInventoryEntry{
 			{Path: ".", Kind: "directory"}, {Path: "present", Kind: "protected"},
 		}},
@@ -57,6 +57,15 @@ func TestNativeInventoryDurableBindingAndCorruptReceipt(t *testing.T) {
 	other.Roots[0].Mount++
 	if _, err := CompareNativeInventory(before, NativeInventory{data: &other}); !errors.Is(err, ErrRootChanged) {
 		t.Fatalf("mount replacement compared as unchanged: %v", err)
+	}
+	other = data
+	other.BootID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+	if changes, err := CompareNativeInventory(before, NativeInventory{data: &other}); changes != nil || !errors.Is(err, ErrNativeInventoryBootChanged) {
+		t.Fatalf("reused mount ID after reboot compared as same mount: %+v, %v", changes, err)
+	}
+	other.BootID = ""
+	if changes, err := CompareNativeInventory(before, NativeInventory{data: &other}); changes != nil || !errors.Is(err, ErrNativeInventoryIncomplete) {
+		t.Fatalf("missing boot identity compared as complete: %+v, %v", changes, err)
 	}
 	other = data
 	other.Roots = slices.Clone(data.Roots)

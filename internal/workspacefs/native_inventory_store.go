@@ -15,7 +15,7 @@ import (
 )
 
 func StoreNativeInventory(ctx context.Context, privateDir string, inventory NativeInventory) (NativeInventoryRef, error) {
-	if inventory.data == nil || !validNativeBinding(inventory.data.Binding) {
+	if inventory.data == nil || !validNativeBinding(inventory.data.Binding) || !validNativeInventoryBootID(inventory.data.BootID) {
 		return NativeInventoryRef{}, ErrNativeInventoryIncomplete
 	}
 	dir, expected, err := openNativeInventoryStore(privateDir)
@@ -125,7 +125,7 @@ func nativeInventoryStoreUnchanged(path string, expected os.FileInfo) error {
 }
 
 func validNativeInventoryData(data nativeInventoryData) bool {
-	if len(data.Roots) == 0 || len(data.Roots) > nativeInventoryEntries {
+	if !validNativeInventoryBootID(data.BootID) || len(data.Roots) == 0 || len(data.Roots) > nativeInventoryEntries {
 		return false
 	}
 	var budget nativeInventoryBudget
