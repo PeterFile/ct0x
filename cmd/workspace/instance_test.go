@@ -52,7 +52,7 @@ type instanceOutput struct{ bytes.Buffer }
 
 func (output *instanceOutput) Write(body []byte) (int, error) {
 	n := len(body)
-	_, _ = output.Buffer.Write(body[:min(len(body), 4096-output.Len())])
+	_, _ = output.Buffer.Write(body[:min(len(body), 65536-output.Len())])
 	return n, nil
 }
 

@@ -3,7 +3,9 @@ package provider
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -192,6 +194,9 @@ func acpSetupError(err error) (adapterResult, error) {
 }
 
 func (a *acpConnection) call(method string, params any, result json.Unmarshaler) error {
+	if a.openCodeModel != "" {
+		fmt.Fprintln(os.Stderr, "OpenCode scratch: ACP sent", method)
+	}
 	if cancelRequested(a.cancel) {
 		return errAdapterCancelRequested
 	}
@@ -213,6 +218,9 @@ func (a *acpConnection) call(method string, params any, result json.Unmarshaler)
 			return err
 		}
 		frame, err := decodeACPFrame(raw)
+		if a.openCodeModel != "" {
+			fmt.Fprintln(os.Stderr, "OpenCode scratch: ACP frame", frame.Method, string(frame.ID), string(frame.Error))
+		}
 		if err != nil {
 			return err
 		}

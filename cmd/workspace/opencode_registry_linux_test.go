@@ -68,7 +68,13 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 	t.Setenv("AW_PROVIDER_ADAPTERS", string(entries))
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("AW_OPENCODE_HOST_CANARY", "synthetic-host-credential")
-	p := launchInstance(t, data, "127.0.0.1:0")
+	var p *instanceProcess
+	t.Cleanup(func() {
+		if t.Failed() && p != nil {
+			t.Logf("workspace private-fixture debug: %s", &p.stderr)
+		}
+	})
+	p = launchInstance(t, data, "127.0.0.1:0")
 	origin := p.url(t)
 	client := &http.Client{Timeout: 5 * time.Second}
 	var statuses []domain.ProviderStatus
@@ -170,6 +176,7 @@ func workspaceOpenCodeFixture(t *testing.T, dir, outside string) (*httptest.Serv
 				Function struct{ Name string } `json:"function"`
 			} `json:"tools"`
 		}
+		t.Logf("synthetic model got %s", r.URL.RequestURI())
 		if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/chat/completions" || r.Header.Get("Authorization") != "" ||
 			json.NewDecoder(r.Body).Decode(&request) != nil || request.Model != openCodeFixtureModel || !request.Stream {
 			t.Error("model fixture received an unbound or authenticated request")

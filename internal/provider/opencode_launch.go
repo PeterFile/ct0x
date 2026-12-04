@@ -115,7 +115,7 @@ func prepareOpenCodeLaunch(ctx context.Context, d registeredAdapter) (*openCodeL
 	if err := os.WriteFile(envFile, env, 0400); err != nil {
 		return nil, err
 	}
-	launch.command, err = localsandbox.CommandWithPrivateLoopback(binary, []string{"acp"}, localsandbox.Spec{
+	launch.command, err = localsandbox.CommandWithPrivateLoopback(binary, []string{"--print-logs", "acp"}, localsandbox.Spec{
 		WorkingDir: work, PrivateDir: profile, WritableRoots: []string{work},
 	}, localsandbox.PrivateLoopback{Socket: socket, Port: openCodeRelayPort, EnvFile: envFile})
 	if err != nil {
@@ -148,10 +148,12 @@ func (l *openCodeLaunch) stage(process domain.ProcessIdentity) error {
 func (l *openCodeLaunch) arm(ctx context.Context, process domain.ProcessIdentity) error {
 	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	_, _ = os.Stderr.WriteString("OpenCode scratch: waiting for kernel setup\n")
 	ready, err := l.fence.Ready(startup)
 	if err != nil {
 		return err
 	}
+	_, _ = os.Stderr.WriteString("OpenCode scratch: kernel setup confirmed\n")
 	start, err := processStart(ready.PID)
 	if err != nil {
 		return err
