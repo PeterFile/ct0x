@@ -46,18 +46,25 @@ func installWorkerIPC(privateLoopback bool) error {
 	for _, call := range []uint32{unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER} {
 		filter = append(filter, unix.SockFilter{Code: jumpEqual, Jf: 1, K: call}, deny)
 	}
-	socketFamilies := []uint32{unix.AF_UNIX}
 	if privateLoopback {
-		socketFamilies = append(socketFamilies, unix.AF_INET, unix.AF_INET6)
+		filter = append(filter,
+			unix.SockFilter{Code: jumpEqual, Jf: 6, K: unix.SYS_SOCKET},
+			unix.SockFilter{Code: loadWord, K: seccompArg0},
+			unix.SockFilter{Code: jumpEqual, Jt: 3, K: unix.AF_UNIX},
+			unix.SockFilter{Code: jumpEqual, Jt: 2, K: unix.AF_INET},
+			unix.SockFilter{Code: jumpEqual, Jt: 1, K: unix.AF_INET6},
+			deny,
+			allow,
+		)
+	} else {
+		filter = append(filter,
+			unix.SockFilter{Code: jumpEqual, Jf: 4, K: unix.SYS_SOCKET},
+			unix.SockFilter{Code: loadWord, K: seccompArg0},
+			unix.SockFilter{Code: jumpEqual, Jf: 1, K: unix.AF_UNIX},
+			deny,
+			allow,
+		)
 	}
-	filter = append(filter,
-		unix.SockFilter{Code: jumpEqual, Jf: uint8(len(socketFamilies) + 3), K: unix.SYS_SOCKET},
-		unix.SockFilter{Code: loadWord, K: seccompArg0},
-	)
-	for i, family := range socketFamilies {
-		filter = append(filter, unix.SockFilter{Code: jumpEqual, Jt: uint8(len(socketFamilies) - i), K: family})
-	}
-	filter = append(filter, deny, allow)
 	filter = append(filter,
 		unix.SockFilter{Code: jumpEqual, Jf: 8, K: unix.SYS_SOCKETPAIR},
 		unix.SockFilter{Code: loadWord, K: seccompArg0},
