@@ -1,0 +1,59 @@
+name: Linux Codex Code Mode production verification
+
+on:
+  push:
+    branches: [codex/probe-linux-codex-code-mode-production]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-codex-and-pi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install bubblewrap and zstd when absent
+        run: |
+          if ! command -v bwrap || [[ ! -x /usr/bin/zstd ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap zstd
+          fi
+      - name: Install pinned official Codex and Pi releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/native-release-probe"
+          mkdir -p "$stage/codex" "$stage/pi" "$stage/install/.local/share/pi"
+          codex=codex-package-x86_64-unknown-linux-musl.tar.gz
+          pi=pi-linux-x64.tar.gz
+          curl -q --fail --silent --show-error --location --retry 2 --max-time 80 --connect-timeout 10 --proto '=https' --proto-redir '=https' "https://github.com/openai/codex/releases/download/rust-v0.172.0/$codex" --output "$stage/$codex"
+          curl -q --fail --silent --show-error --location --retry 2 --max-time 30 --connect-timeout 8 --proto '=https' --proto-redir '=https' "https://github.com/earendil-works/pi/releases/download/v1.5.2/$pi" --output "$stage/$pi"
+          printf '63e3b00065ed7f62166d0522e17f663cb866a31d80d03e63365482ed34a1d991  %s\n' "$stage/$codex" | sha256sum --check
+          printf '811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5  %s\n' "$stage/$pi" | sha256sum --check
+          tar -xf "$stage/$codex" -C "$stage/codex" --no-same-owner --no-same-permissions
+          tar -xf "$stage/$pi" -C "$stage/pi" --no-same-owner --no-same-permissions
+          mv -- "$stage/pi/pi" "$stage/install/.local/share/pi/1.5.2"
+          sudo chown root:root "$stage/codex" "$stage/codex/bin" "$stage/codex/bin/codex" "$stage/codex/bin/codex-code-mode-host"
+          echo "AW_NATIVE_CODEX_EXECUTABLE=$stage/codex/bin/codex" >> "$GITHUB_ENV"
+          echo "AW_TEST_NATIVE_PI_BINARY=$stage/install/.local/share/pi/1.5.2/pi" >> "$GITHUB_ENV"
+      - name: Verify native helpers, Codex execution, and Pi
+        shell: bash
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/native-code-mode-evidence"
+          mkdir -p "$evidence"
+          go test -race -count=1 -v -timeout 5m -run '^Test(LinuxSandboxIsolatedCompanion|NativeCodexInstalled|PiNative)' ./internal/localsandbox ./internal/provider | tee "$evidence/native.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-codex-code-mode-production
+          path: ${{ runner.temp }}/native-code-mode-evidence
+          retention-days: 2
