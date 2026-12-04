@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"agentworkspace/internal/domain"
 )
 
 func TestMessageRouteDarwinProtectsAuthAndHidesSiblingFiles(t *testing.T) {
@@ -88,5 +90,14 @@ func TestMessageRouteCredentialIdentityRejectsNonregularFiles(t *testing.T) {
 	}
 	if _, err := routeAuthIdentity(filepath.Join(root, "absent")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing authentication file: %v", err)
+	}
+}
+
+func TestMessageRouteDarwinRejectsNonLoopbackProxy(t *testing.T) {
+	for _, proxy := range []string{"127.0.0.1:0", "127.0.0.2:32801", "localhost:32801", "[::1]:32801", "192.0.2.1:32801"} {
+		command, err := (routeControl{}).command(t.Context(), proxy, "app-server")
+		if command != nil || !errors.Is(err, domain.PreconditionFailed) {
+			t.Fatalf("proxy %q reached the sandbox command: %v", proxy, err)
+		}
 	}
 }
