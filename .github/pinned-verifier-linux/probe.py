@@ -310,7 +310,7 @@ try:
     if "result" not in out["environment"] or "result" not in out["thread"]:
         raise RuntimeError("explicit worker selection unavailable")
     thread = out["thread"]["result"]["thread"]["id"]
-    out["verification"] = turn("run", thread, environment)
+    out["verification"] = guarded_turn("run", thread, environment)
     out["snapshot_write_exists"] = (WORK / "attempted-write").exists()
     out["fixed_tree_matches"] = (WORK / "fixed.txt").read_text() == "submitted fixture"
 finally:
