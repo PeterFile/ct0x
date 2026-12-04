@@ -35,5 +35,8 @@ func TestSpecialFilesAndDirectoryEscape(t *testing.T) {
 		if !errors.Is(problem.Err, ErrInvalid) {
 			t.Fatalf("unclear filesystem problem: %v", problem.Err)
 		}
+		if errors.Is(problem.Err, os.ErrNotExist) {
+			t.Fatalf("unsafe entry %q reported as missing: %v", problem.Name, problem.Err)
+		}
 	}
 }

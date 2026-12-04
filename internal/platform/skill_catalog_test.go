@@ -91,8 +91,13 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 	}
 	const nativeName = "uninstalled-native"
 	nativeDir := filepath.Join(root, ".codex", "skills")
-	nativeFile := filepath.Join(nativeDir, nativeName, "SKILL.md")
-	if err := os.MkdirAll(filepath.Dir(nativeFile), 0700); err != nil {
+	nativeTargetPath := filepath.Join(".installed", nativeName)
+	nativeTargetDir := filepath.Join(nativeDir, nativeTargetPath)
+	nativeFile := filepath.Join(nativeTargetDir, "SKILL.md")
+	if err := os.MkdirAll(nativeTargetDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(nativeTargetPath, filepath.Join(nativeDir, nativeName)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(nativeFile, []byte(skillMarkdown(nativeName, "原生技能")), 0600); err != nil {
@@ -214,6 +219,15 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 		if restored.SourceMissing || !restored.Conflict {
 			t.Errorf("restored native skill did not reactivate its existing snapshot: %+v", restored)
 		}
+	}
+	restart(checkNativeCurrent)
+	entryBackup := filepath.Join(root, "saved-native-entry")
+	if err := os.Rename(nativeTargetDir, entryBackup); err != nil {
+		t.Fatal(err)
+	}
+	restart(func(f fixture) { checkNativeMissing(f, "原生技能入口链接失效后") })
+	if err := os.Rename(entryBackup, nativeTargetDir); err != nil {
+		t.Fatal(err)
 	}
 	restart(checkNativeCurrent)
 	linkedDir := filepath.Join(root, "native-skills")
