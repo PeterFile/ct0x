@@ -277,13 +277,13 @@ func (a *acpConnection) applyUpdate(frame acpFrame) error {
 	if fields.UnmarshalJSON(frame.Params) != nil || sessionID == "" || kind == "" {
 		return protocolError
 	}
-	if sessionID != a.session || kind != "agent_message_chunk" || content == nil {
+	if sessionID != a.session || kind != "agent_message_chunk" {
 		return nil
 	}
 	var contentType string
 	var chunk *string
 	contentFields := acpFields{"type": &contentType, "text": &chunk}
-	if contentFields.UnmarshalJSON(content) != nil {
+	if decodeExactJSONObject(content, contentFields, true) != nil || contentType == "" {
 		return protocolError
 	}
 	if contentType != "text" {
