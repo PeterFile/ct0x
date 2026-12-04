@@ -41,6 +41,7 @@ jobs:
             uname -srmo
             bwrap --version
             python3 --version
+            getconf GNU_LIBC_VERSION
             cc -static -std=gnu11 -O2 -Wall -Wextra -Werror -o "$build/fixture" "$probe/fixture.c"
             sha256sum "$build/fixture"
             timeout --signal=TERM --kill-after=5s 60s python3 "$probe/probe.py" --evidence "$evidence" --build "$build"

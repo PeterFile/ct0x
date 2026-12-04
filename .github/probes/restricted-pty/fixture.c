@@ -80,6 +80,9 @@ static int install_landlock(void) {
 #define ALLOW RET(SECCOMP_RET_ALLOW)
 #define DENY RET(SECCOMP_RET_ERRNO | EPERM)
 #define ALLOW_IF(value) EQ(value, 0, 1), ALLOW
+#define KERNEL_TERMIOS2_SIZE 44
+#define OWN_TCGETS2 _IOC(_IOC_READ, 'T', 0x2a, KERNEL_TERMIOS2_SIZE)
+#define OWN_TCSETS2 _IOC(_IOC_WRITE, 'T', 0x2b, KERNEL_TERMIOS2_SIZE)
 
 static int install_filter(void) {
     struct sock_filter filter[] = {
@@ -96,7 +99,8 @@ static int install_filter(void) {
         EQ(SYS_ioctl, 1, 0), DENY,
         LD(offsetof(struct seccomp_data, args[0])), EQ(0, 1, 0), DENY,
         LD(offsetof(struct seccomp_data, args[1])),
-        ALLOW_IF(TCGETS), ALLOW_IF(TCSETS), ALLOW_IF(TIOCGWINSZ), ALLOW_IF(TIOCGPGRP),
+        ALLOW_IF(TCGETS), ALLOW_IF(TCSETS), ALLOW_IF(OWN_TCGETS2), ALLOW_IF(OWN_TCSETS2),
+        ALLOW_IF(TIOCGWINSZ), ALLOW_IF(TIOCGPGRP),
         DENY,
     };
     struct sock_fprog program = {.len = (unsigned short)(sizeof(filter) / sizeof(filter[0])), .filter = filter};
