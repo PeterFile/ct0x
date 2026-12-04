@@ -7,7 +7,7 @@
 各轨道在隔离工作树上检查所属包。集成分支与 CI 运行全仓检查。
 
 1. `go vet ./...` 检查全仓 Go 代码。
-2. `go test -race -p 1 -count=1 ./...` 检查全仓 Go 行为与数据竞态。CI 在独立 runner 上并行运行分片，每个分片保留原有 race 检测和包内执行顺序。`platform`、`httpapi` 和 `provider` 按顶层测试名分片并保留全部子测试。其余分片通过 `go list` 覆盖其他 Go 包，包括新增包。
+2. `go test -race -p 1 -count=1 -timeout 40m ./...` 在本地串行检查全仓 Go 行为与数据竞态。CI 在独立 runner 上并行运行分片，每个分片保留原有 race 检测和包内执行顺序。`platform`、`httpapi` 和 `provider` 按顶层测试名分片并保留全部子测试。其余分片通过 `go list` 覆盖其他 Go 包，包括新增包。
 3. 在 `web` 运行 `npm run typecheck && npm test && npm run build`。打包本地进程前先构建前端，随后 `go build ./cmd/workspace` 会嵌入 `web/dist`。
 
 ## 合入 `master`
