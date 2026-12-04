@@ -48,7 +48,7 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 		d.Capabilities.MCP = true
 	}
 	if mode == "timeout" {
-		d.Timeout = 1500 * time.Millisecond
+		d.Timeout = 4 * time.Second
 	}
 	if strings.HasPrefix(mode, "tool-progress") || strings.HasPrefix(mode, "malformed-message-") || mode == "trailing-missing-message-content" {
 		d.Version = "1.0.0"
