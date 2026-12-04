@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,7 +18,11 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const piFixtureBareModel = "offline-bare"
+const (
+	piFixtureBareModel           = "offline-bare"
+	piFixtureSlowModelResolution = 7 * time.Second
+	piFixtureSlowAccountCheck    = 9 * time.Second
+)
 
 func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
@@ -33,6 +39,7 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 		{"ready_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureOtherVendor, Model: "another-model"}},
 		{"ready_default_bare_slash", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"ready_default_bare", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureBareModel}},
+		{"request_slow_bare_account", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_slow_account", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_default_aliases", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_budget", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
@@ -92,6 +99,11 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			var sub domain.Submission
 			call("POST", taskURL+"/submissions", fmt.Sprintf(`{"attempt_id":%q,"summary":"样本已交付","artifacts":[{"artifact_id":%q,"version_id":%q}]}`,
 				ownerRun.Attempt.ID, artifact.ArtifactID, artifact.ID), "submit", 201, &sub)
+
+			if tc.name == "request_slow_bare_account" {
+				testPiVerifierRequestSlowBareAccount(t, fixture, server, taskURL, sub.ID, member)
+				return
+			}
 
 			if tc.name == "candidate_slow_account" {
 				testPiVerifierCandidateSlowAccount(t, fixture, server, taskURL, sub.ID, member)
@@ -413,6 +425,120 @@ func testPiVerifierCandidateSlowAccount(t *testing.T, fixture piConnectionFixtur
 		t.Fatalf("candidate page after revocation returned %d %s", w.Code, w.Body)
 	}
 	piConnectionCall(t, server, http.MethodPost, taskURL+"/verification-requests", body, "revoked-verification", http.StatusForbidden, nil)
+}
+
+func testPiVerifierRequestSlowBareAccount(t *testing.T, fixture piConnectionFixture, server *http.Server, taskURL string, submission domain.ID,
+	member func(string, string) domain.Member) {
+	t.Helper()
+	fast := member("默认型号", "")
+	slow := member("核验较慢的裸型号", piFixtureBareModel)
+	bad := member("未知裸型号", "missing-model")
+	live := httptest.NewUnstartedServer(server.Handler)
+	live.Config = server
+	live.Start()
+	t.Cleanup(live.Close)
+	client := live.Client()
+	client.Timeout = 36 * time.Second
+	if server.WriteTimeout != 15*time.Second {
+		t.Fatalf("default response write timeout = %s, want 15s", server.WriteTimeout)
+	}
+
+	request := func(ctx context.Context, method, path, body, key string) *http.Request {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, live.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = server.Addr
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", key)
+		}
+		return req
+	}
+	verification := func(ctx context.Context, member domain.ID, key string) *http.Request {
+		body := fmt.Sprintf(`{"submission_id":%q,"verifier_member_id":%q}`, submission, member)
+		return request(ctx, http.MethodPost, taskURL+"/verification-requests", body, key)
+	}
+	call := func(req *http.Request, want int, out any) {
+		t.Helper()
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s failed: %v", req.Method, req.URL.Path, err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != want {
+			t.Fatalf("%s %s returned %d %s, want %d: %v", req.Method, req.URL.Path, resp.StatusCode, body, want, err)
+		}
+		if out != nil {
+			if err := json.Unmarshal(body, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	call(verification(t.Context(), bad.ID, "unknown-bare-account"), http.StatusForbidden, nil)
+
+	ref := domain.PiModel{Provider: piFixtureVendor, Model: piFixtureBareModel}
+	t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK", ref.Provider+"/"+ref.Model)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cancelled := make(chan error, 1)
+	post := verification(ctx, slow.ID, "cancel-slow-bare-account")
+	go func() {
+		resp, err := client.Do(post)
+		if resp != nil {
+			resp.Body.Close()
+		}
+		cancelled <- err
+	}()
+	checkFile := fixture.waitAccountCheck(t, ref)
+	cancel()
+	if err := <-cancelled; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled request = %v", err)
+	}
+	until := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(checkFile); errors.Is(err, os.ErrNotExist) {
+			break
+		} else if err != nil || time.Now().After(until) {
+			t.Fatalf("account check survived HTTP client cancellation: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var checks domain.Page[domain.Verification]
+	call(request(t.Context(), http.MethodGet, taskURL+"/verifications", "", ""), http.StatusOK, &checks)
+	if len(checks.Items) != 0 {
+		t.Fatal("the cancelled request queued a verification")
+	}
+	t.Log("client cancellation stopped the running account subprocess without queuing verification")
+	t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK", "")
+
+	t.Setenv("PI_CONNECTION_FIXTURE_SLOW_BARE_CHECK", slow.Model)
+	var candidates domain.VerificationCandidatePage
+	started := time.Now()
+	path := taskURL + "/verification-candidates?submission_id=" + string(submission)
+	call(request(t.Context(), http.MethodGet, path, "", ""), http.StatusOK, &candidates)
+	if elapsed := time.Since(started); elapsed >= 10*time.Second || len(candidates.Items) != 1 || candidates.Items[0].ID != fast.ID ||
+		!candidates.ChecksIncomplete || len(candidates.PendingItems) != 1 || candidates.PendingItems[0].ID != slow.ID {
+		t.Fatalf("candidate GET in %s returned %+v", elapsed, candidates)
+	}
+	t.Logf("GET listed the bare model as pending in %s", time.Since(started))
+
+	var admitted domain.Verification
+	started = time.Now()
+	call(verification(t.Context(), candidates.PendingItems[0].ID, "verify-slow-bare-account"), http.StatusCreated, &admitted)
+	if elapsed := time.Since(started); elapsed < piFixtureSlowModelResolution+piFixtureSlowAccountCheck || admitted.VerifierID != slow.ID ||
+		admitted.Outcome != domain.VerificationPending {
+		t.Fatalf("verification response in %s returned %+v", elapsed, admitted)
+	}
+	t.Logf("POST completed model resolution and fresh account validation in %s", time.Since(started))
+
+	t.Setenv("PI_CONNECTION_FIXTURE_SLOW_BARE_CHECK", "")
+	if err := os.WriteFile(filepath.Join(fixture.host, "auth.json"), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call(verification(t.Context(), slow.ID, "revoked-slow-bare-account"), http.StatusForbidden, nil)
 }
 
 func testPiVerifierCandidateDefaultAliases(t *testing.T, fixture piConnectionFixture, server *http.Server, taskURL string,

@@ -727,6 +727,24 @@ func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, conf
 
 func (f piConnectionFixture) observeAccountCheck(t *testing.T, want domain.PiModel, changeVersion bool, beforeRelease func()) {
 	t.Helper()
+	check := f.waitAccountCheck(t, want)
+	if beforeRelease != nil {
+		beforeRelease()
+	}
+	if changeVersion {
+		manifest := filepath.Join(filepath.Dir(f.executable), "package.json")
+		if err := os.WriteFile(manifest, []byte(`{"name":"@earendil-works/pi-coding-agent","version":"1.5.3","bin":"pi"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Log("changed fixture version 1.5.2 -> 1.5.3 while the alternate-model account check was active")
+	}
+	if err := os.WriteFile(check+".release", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f piConnectionFixture) waitAccountCheck(t *testing.T, want domain.PiModel) string {
+	t.Helper()
 	pattern := filepath.Join(f.tmp, "agent-workspace-probe-*", "fixture-account-check")
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -743,24 +761,12 @@ func (f piConnectionFixture) observeAccountCheck(t *testing.T, want domain.PiMod
 			if string(checked) != expected {
 				t.Fatalf("alternate-model account check observed %q, want %q", checked, expected)
 			}
-			if beforeRelease != nil {
-				beforeRelease()
-			}
-			if changeVersion {
-				manifest := filepath.Join(filepath.Dir(f.executable), "package.json")
-				if err := os.WriteFile(manifest, []byte(`{"name":"@earendil-works/pi-coding-agent","version":"1.5.3","bin":"pi"}`), 0600); err != nil {
-					t.Fatal(err)
-				}
-				t.Log("changed fixture version 1.5.2 -> 1.5.3 while the alternate-model account check was active")
-			}
-			if err := os.WriteFile(files[0]+".release", nil, 0600); err != nil {
-				t.Fatal(err)
-			}
-			return
+			return files[0]
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("alternate-model account check did not start")
+	return ""
 }
 
 func piConnectionCall(t *testing.T, server *http.Server, method, path, body, key string, want int, out any) {
@@ -850,6 +856,7 @@ func TestPiConnectionFixture(t *testing.T) {
 	original := os.Getenv("PI_CONNECTION_FIXTURE_SOURCE")
 	home := os.Getenv("PI_CODING_AGENT_DIR")
 	vendor, model := arg("--provider"), arg("--model")
+	slowBareCheck := verifierFixture && model != "" && model == os.Getenv("PI_CONNECTION_FIXTURE_SLOW_BARE_CHECK")
 	tmp := os.Getenv("TMPDIR")
 	checkFile := filepath.Join(tmp, "fixture-account-check")
 	const bindingEnv = "AW_MEMBER_MCP_BINDING_FILE"
@@ -894,8 +901,14 @@ func TestPiConnectionFixture(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 		}
+		if slowBareCheck {
+			time.Sleep(piFixtureSlowAccountCheck)
+		}
 		emit(map[string]string{"status": "ready", "provider": verified, "authType": "oauth"})
 		os.Exit(0)
+	}
+	if slowBareCheck && vendor == "" {
+		time.Sleep(piFixtureSlowModelResolution)
 	}
 	if model == "offline-one" {
 		model = piFixtureModel
