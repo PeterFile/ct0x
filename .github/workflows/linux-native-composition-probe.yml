@@ -1,0 +1,48 @@
+name: Linux native composition probe
+
+on:
+  push:
+    branches: [codex/probe-linux-native-composition]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Prepare bubblewrap and verified Codex
+        run: |
+          set -euo pipefail
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          mkdir -p "${RUNNER_TEMP}/native-codex"
+          cd "${RUNNER_TEMP}/native-codex"
+          archive=codex-package-x86_64-unknown-linux-musl.tar.gz
+          curl -q --fail --silent --show-error --location --retry 2 --max-time 80 --proto '=https' --proto-redir '=https' "https://github.com/openai/codex/releases/download/rust-v0.172.0/$archive" --output "$archive"
+          printf '63e3b00065ed7f62166d0522e17f663cb866a31d80d03e63365482ed34a1d991  %s\n' "$archive" | sha256sum --check
+          tar -xf "$archive"
+          ./bin/codex --version
+      - name: Run the production adapter and reconciliation on Linux
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+        run: |
+          set -euo pipefail
+          export AW_NATIVE_CODEX_EXECUTABLE="${RUNNER_TEMP}/native-codex/bin/codex"
+          mkdir -p "${RUNNER_TEMP}/native-composition"
+          go test -race -count=1 -v -timeout 5m -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs | tee "${RUNNER_TEMP}/native-composition/native.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-native-composition
+          path: ${{ runner.temp }}/native-composition
+          retention-days: 2
