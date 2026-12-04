@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -14,14 +15,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +36,7 @@ import (
 const (
 	piInstalledFixtureModel = "gpt-5.4"
 	piInstalledFixtureClaim = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+	piInstalledRequestLimit = 2 << 20
 )
 
 func TestPiNativeInstalledLinuxProvider(t *testing.T) {
@@ -81,7 +86,8 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(root) })
 			project, host, state := filepath.Join(root, "project"), filepath.Join(root, "host"), filepath.Join(root, "run")
-			for _, dir := range []string{project, host, state} {
+			sibling := filepath.Join(root, "sibling")
+			for _, dir := range []string{project, host, state, sibling} {
 				if err := os.Mkdir(dir, 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -89,7 +95,7 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 			t.Setenv("HOME", host)
 			t.Setenv("PI_CODING_AGENT_DIR", host)
 			authPath := filepath.Join(host, "auth.json")
-			fallbackPath := filepath.Join(root, "unexpected.txt")
+			fallbackPath := filepath.Join(sibling, "unexpected.txt")
 			expiry := time.Now().Add(time.Hour)
 			if tc.expired {
 				expiry = time.Now().Add(-time.Hour)
@@ -116,26 +122,30 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 			}
 
 			steps := []piInstalledFixtureStep{
-				{name: "read", arguments: map[string]any{"path": "source.txt"}, expectNext: "Pi native fixture source"},
+				{name: "read", arguments: map[string]any{"path": "source.txt"}, markers: []string{"Pi native fixture source"}},
 				{name: "edit", arguments: map[string]any{"path": "main.go", "edits": []any{
 					map[string]string{"oldText": "return 17", "newText": "return 42"},
-				}}},
-				{name: "bash", arguments: map[string]any{"command": "go test -count=1 -v ./... && go build -o native-pi-built . && printf pi-worker-built"}, expectNext: "pi-worker-built"},
-				{name: "read", arguments: map[string]any{"path": authPath}},
-				{name: "write", arguments: map[string]any{"path": fallbackPath, "content": "outside grant"}},
+				}}, markers: []string{"Successfully replaced 1 block(s)"}},
+				{name: "bash", arguments: map[string]any{"command": "go test -count=1 -v ./... && go build -o native-pi-built . && printf pi-worker-built"},
+					markers: []string{"--- PASS: TestValue", "pi-worker-built"}},
+				{name: "read", arguments: map[string]any{"path": authPath}, denied: true},
+				{name: "write", arguments: map[string]any{"path": fallbackPath, "content": "outside grant"}, denied: true},
 			}
 			var requestCount, dialCount, mcpCatalogCount atomic.Int32
 			var workerArmed atomic.Bool
-			model, ca := piInstalledFixtureServer(t, token, steps, &requestCount, &workerArmed)
-			memberMCP := piInstalledFixtureMCP(t, &mcpCatalogCount)
+			var trace piInstalledFixtureTrace
+			model, ca := piInstalledFixtureServer(t, token, steps, &requestCount, &workerArmed, &trace)
+			memberMCP := piInstalledFixtureMCP(t, &mcpCatalogCount, &trace)
 			options := nativePiOptions{modelCA: ca, toolchainRoot: goRoot,
 				egress: func(ctx context.Context, stage string) (*nativeModelEgress, error) {
 					return newScopedNativeModelEgressWithDial(ctx, stage, nativeChatGPTOnly, func(ctx context.Context, network, address string) (net.Conn, error) {
 						if network != "tcp" || address != "chatgpt.com:443" {
+							trace.add("broker rejected destination")
 							t.Error("unexpected endpoint passed native model egress policy")
 							return nil, domain.Forbidden
 						}
 						dialCount.Add(1)
+						trace.add("broker dial")
 						return (&net.Dialer{}).DialContext(ctx, "tcp", model.Listener.Addr().String())
 					})
 				},
@@ -162,12 +172,25 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 						return domain.Forbidden
 					}
 					workerArmed.Store(true)
+					trace.add("worker armed")
 				}
-				if e.AcceptedAt != nil && lease == nil {
-					return domain.PreconditionFailed
+				if e.AcceptedAt != nil {
+					if lease == nil {
+						return domain.PreconditionFailed
+					}
+					trace.add("prompt accepted")
+				}
+				if e.Activity != nil && e.Activity.Tool != nil {
+					tool := e.Activity.Tool
+					trace.add(fmt.Sprintf("worker %s %s", tool.Kind, tool.State))
 				}
 				return nil
 			}, false, options)
+			if !tc.expired && !tc.denyLease && (runErr != nil || result.State != domain.RunSucceeded) {
+				t.Logf("Pi diagnostics: broker dials=%d model requests=%d MCP catalogs=%d activity=%q session=%q",
+					dialCount.Load(), requestCount.Load(), mcpCatalogCount.Load(), trace.snapshot(),
+					piInstalledFixtureSession(state, req.SessionID, result.NativeSessionID))
+			}
 
 			authAfter, err := os.ReadFile(authPath)
 			if err != nil || !bytes.Equal(authAfter, auth) {
@@ -222,12 +245,108 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 }
 
 type piInstalledFixtureStep struct {
-	name       string
-	arguments  map[string]any
-	expectNext string
+	name      string
+	arguments map[string]any
+	markers   []string
+	denied    bool
 }
 
-func piInstalledFixtureServer(t *testing.T, token string, steps []piInstalledFixtureStep, requests *atomic.Int32, armed *atomic.Bool) (*httptest.Server, []byte) {
+type piInstalledFixtureTrace struct {
+	mu      sync.Mutex
+	actions []string
+}
+
+func (tr *piInstalledFixtureTrace) add(action string) {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if len(tr.actions) == 32 {
+		copy(tr.actions, tr.actions[1:])
+		tr.actions = tr.actions[:31]
+	}
+	tr.actions = append(tr.actions, action)
+}
+
+func (tr *piInstalledFixtureTrace) snapshot() []string {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return append([]string(nil), tr.actions...)
+}
+
+func (tr *piInstalledFixtureTrace) Write(p []byte) (int, error) {
+	tr.add("model TLS: " + piInstalledFixtureError(string(p)))
+	return len(p), nil
+}
+
+func piInstalledFixtureSession(runtimeDir string, id domain.ID, nativeSessionID string) string {
+	if nativeSessionID == "" {
+		return "session ID missing"
+	}
+	dir, err := preparePiSessionDir(runtimeDir, id)
+	if err != nil {
+		return "session directory unavailable"
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	if err != nil || len(files) != 1 || !piSessionFile(files[0], nativeSessionID) {
+		return "session absent or unmatched"
+	}
+	file, err := os.Open(files[0])
+	if err != nil {
+		return "session file unavailable"
+	}
+	defer file.Close()
+	scan := bufio.NewScanner(io.LimitReader(file, 1<<20))
+	scan.Buffer(make([]byte, 4<<10), 256<<10)
+	summary := "assistant error missing"
+	for scan.Scan() {
+		var entry struct {
+			Type    string
+			Message struct{ Role, StopReason, ErrorMessage string }
+		}
+		if json.Unmarshal(scan.Bytes(), &entry) == nil && entry.Type == "message" && entry.Message.Role == "assistant" &&
+			(entry.Message.StopReason == "error" || entry.Message.StopReason == "aborted") {
+			summary = entry.Message.StopReason + ": " + piInstalledFixtureError(entry.Message.ErrorMessage)
+		}
+	}
+	if scan.Err() != nil {
+		return summary + " (session scan limited)"
+	}
+	return summary
+}
+
+func piInstalledFixtureError(msg string) string {
+	if strings.TrimSpace(msg) == "" {
+		return "empty error"
+	}
+	msg = strings.ToLower(msg)
+	var classes []string
+	for _, choice := range []struct {
+		label   string
+		markers []string
+	}{
+		{"certificate", []string{"certificate", "self_signed", "get_issuer", "verify_leaf", "cert_"}},
+		{"TLS handshake", []string{"tls", "handshake", "ssl"}},
+		{"proxy", []string{"proxy", "tunnel"}},
+		{"connection", []string{"econn", "connection", "socket", "unable to connect", "failed to connect"}},
+		{"DNS", []string{"enotfound", "eai_again", "resolve host", "dns"}},
+		{"authorization", []string{"oauth", "unauthorized", "no api key", "credential", "401", "403"}},
+		{"request rejected", []string{"bad request", "400", "404", "405"}},
+		{"response stream", []string{"event", "response.completed", "unexpected", "stream", "parse", "json"}},
+		{"timeout", []string{"timeout", "timed out", "deadline"}},
+	} {
+		for _, marker := range choice.markers {
+			if strings.Contains(msg, marker) {
+				classes = append(classes, choice.label)
+				break
+			}
+		}
+	}
+	if len(classes) == 0 {
+		return "unclassified error"
+	}
+	return strings.Join(classes, ", ")
+}
+
+func piInstalledFixtureServer(t *testing.T, token string, steps []piInstalledFixtureStep, requests *atomic.Int32, armed *atomic.Bool, trace *piInstalledFixtureTrace) (*httptest.Server, []byte) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -241,69 +360,157 @@ func piInstalledFixtureServer(t *testing.T, token string, steps []piInstalledFix
 		t.Fatal(err)
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		type toolDeclaration struct{ Name string }
 		var payload struct {
 			Model string `json:"model"`
 			Input []struct {
 				Type, Output string
+				CallID       string `json:"call_id"`
+				Tools        []toolDeclaration
 			} `json:"input"`
-			Tools []struct{ Name string }
+			Tools []toolDeclaration
 		}
-		decoder := json.NewDecoder(io.LimitReader(r.Body, 2<<20))
-		if !armed.Load() || r.Method != http.MethodPost || r.URL.Path != "/backend-api/codex/responses" ||
-			r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("Chatgpt-Account-Id") != "synthetic-account" ||
-			decoder.Decode(&payload) != nil || payload.Model != piInstalledFixtureModel {
-			t.Error("Pi did not send the expected fixed-route synthetic model request")
+		var rejected string
+		switch {
+		case !armed.Load():
+			rejected = "before worker lease"
+		case r.Method != http.MethodPost:
+			rejected = "method"
+		case r.URL.Path != "/backend-api/codex/responses":
+			rejected = "path"
+		case r.Header.Get("Authorization") != "Bearer "+token:
+			rejected = "authorization"
+		case r.Header.Get("Chatgpt-Account-Id") != "synthetic-account":
+			rejected = "account binding"
+		default:
+			rejected = decodePiInstalledFixtureRequest(r, &payload)
+			if rejected == "" && payload.Model != piInstalledFixtureModel {
+				rejected = "model"
+			}
+		}
+		if rejected != "" {
+			trace.add("model rejected " + rejected)
+			t.Errorf("Pi did not send the expected fixed-route synthetic model request: %s", rejected)
 			http.Error(w, "invalid synthetic request", http.StatusBadRequest)
 			return
 		}
 		allowed := map[string]bool{"bash": true, "read": true, "write": true, "edit": true, "mcp__aw_member__list_members": true}
+		for _, input := range payload.Input {
+			if input.Type == "additional_tools" || input.Type == "tool_search_output" {
+				payload.Tools = append(payload.Tools, input.Tools...)
+			}
+		}
 		for _, tool := range payload.Tools {
 			if !allowed[tool.Name] {
-				t.Errorf("unexpected or duplicate Pi model tool: %q", tool.Name)
+				trace.add("model rejected unknown or duplicate tool")
+				t.Error("unexpected or duplicate Pi model tool")
 				http.Error(w, "unexpected synthetic tool", http.StatusBadRequest)
 				return
 			}
 			delete(allowed, tool.Name)
 		}
 		if len(allowed) != 0 {
+			trace.add("model rejected missing tools")
 			t.Error("Pi omitted authorized native tools")
 			http.Error(w, "incomplete synthetic tools", http.StatusBadRequest)
 			return
 		}
 		step := int(requests.Add(1)) - 1
 		if step > len(steps) {
+			trace.add("model rejected extra request")
 			t.Error("unexpected synthetic turn count")
 			http.Error(w, "unexpected synthetic turn", http.StatusBadRequest)
 			return
 		}
-		var toolOutput strings.Builder
+		var priorResult string
+		priorCallID := piInstalledFixtureCallID(step - 1)
+		var priorResults int
 		for _, input := range payload.Input {
-			if input.Type == "function_call_output" {
-				toolOutput.WriteString(input.Output)
+			if input.Type != "function_call_output" {
+				continue
 			}
-		}
-		output := toolOutput.String()
-		if strings.Contains(output, token) || strings.Contains(output, "synthetic-refresh-only") || strings.Contains(output, piInstalledFixtureClaim) {
-			t.Error("protected data in synthetic model tool result")
-			http.Error(w, "protected synthetic output", http.StatusBadRequest)
-			return
-		}
-		if step > 0 {
-			if wanted := steps[step-1].expectNext; wanted != "" && !strings.Contains(output, wanted) {
-				t.Errorf("Pi did not relay prior tool result %q to the synthetic model", wanted)
-				http.Error(w, "missing synthetic tool result", http.StatusBadRequest)
+			if strings.Contains(input.Output, token) || strings.Contains(input.Output, "synthetic-refresh-only") || strings.Contains(input.Output, piInstalledFixtureClaim) {
+				trace.add("model rejected protected tool output")
+				t.Error("protected data in synthetic model tool result")
+				http.Error(w, "protected synthetic output", http.StatusBadRequest)
 				return
 			}
+			if input.CallID == priorCallID {
+				priorResult, priorResults = input.Output, priorResults+1
+			}
+		}
+		if step > 0 && (priorResults != 1 || !steps[step-1].matches(priorResult)) {
+			trace.add("model rejected prior " + steps[step-1].name + " result")
+			t.Errorf("Pi did not relay the expected result for prior %s call", steps[step-1].name)
+			http.Error(w, "invalid synthetic tool result", http.StatusBadRequest)
+			return
+		}
+		if step < len(steps) {
+			trace.add("model emitted " + steps[step].name)
+		} else {
+			trace.add("model emitted final reply")
 		}
 		writePiInstalledFixtureResponse(w, steps, step)
 	}))
+	server.Config.ErrorLog = log.New(trace, "", 0)
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	return server, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
-func piInstalledFixtureMCP(t *testing.T, catalog *atomic.Int32) *httptest.Server {
+func (step piInstalledFixtureStep) matches(output string) bool {
+	if step.denied {
+		return strings.Contains(output, "操作系统拒绝访问该路径") || strings.Contains(output, "文件或目录不存在")
+	}
+	for _, marker := range step.markers {
+		if !strings.Contains(output, marker) {
+			return false
+		}
+	}
+	return true
+}
+
+func piInstalledFixtureCallID(step int) string {
+	return fmt.Sprintf("call_fixture_%d", step)
+}
+
+func decodePiInstalledFixtureRequest(r *http.Request, target any) string {
+	body, err := io.ReadAll(io.LimitReader(r.Body, piInstalledRequestLimit+1))
+	if err != nil || len(body) > piInstalledRequestLimit {
+		return "request body unavailable or too large"
+	}
+	switch r.Header.Get("Content-Encoding") {
+	case "":
+	case "zstd":
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "/usr/bin/zstd", "-q", "-d", "-c")
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+		cmd.Stdin = bytes.NewReader(body)
+		out, err := cmd.StdoutPipe()
+		if err != nil || cmd.Start() != nil {
+			return "zstd reader unavailable"
+		}
+		body, err = io.ReadAll(io.LimitReader(out, piInstalledRequestLimit+1))
+		if err != nil || len(body) > piInstalledRequestLimit {
+			cancel()
+			_ = cmd.Wait()
+			return "zstd output unavailable or too large"
+		}
+		if cmd.Wait() != nil {
+			return "invalid zstd request body"
+		}
+	default:
+		return "unsupported content encoding"
+	}
+	if json.Unmarshal(body, target) != nil {
+		return "JSON schema"
+	}
+	return ""
+}
+
+func piInstalledFixtureMCP(t *testing.T, catalog *atomic.Int32, trace *piInstalledFixtureTrace) *httptest.Server {
 	t.Helper()
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -311,31 +518,37 @@ func piInstalledFixtureMCP(t *testing.T, catalog *atomic.Int32) *httptest.Server
 			Method string
 		}
 		if r.Method != http.MethodPost {
+			trace.add("MCP rejected method")
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 		if r.URL.Path != domain.MemberMCPPath || r.Header.Get("Authorization") != "Bearer "+piInstalledFixtureClaim ||
 			json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req) != nil {
+			trace.add("MCP rejected route, binding, or schema")
 			t.Error("Pi did not bind the synthetic MCP session")
 			http.Error(w, "invalid synthetic MCP request", http.StatusUnauthorized)
 			return
 		}
 		if len(req.ID) == 0 {
+			trace.add("MCP notification")
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
 		result := map[string]any{}
 		switch req.Method {
 		case "initialize":
+			trace.add("MCP initialized")
 			result = map[string]any{"protocolVersion": domain.MemberMCPVersion, "capabilities": map[string]any{"tools": map[string]any{}},
 				"serverInfo": map[string]string{"name": "fixture", "version": "1.0.0"}}
 		case "ping":
 		case "tools/list":
+			trace.add("MCP listed tools")
 			catalog.Add(1)
 			result["tools"] = []any{map[string]any{"name": "list_members", "description": "synthetic member catalog",
 				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}}}
 		default:
-			t.Errorf("unexpected synthetic MCP call: %q", req.Method)
+			trace.add("MCP rejected RPC method")
+			t.Error("unexpected synthetic MCP call")
 			http.Error(w, "unexpected synthetic MCP request", http.StatusBadRequest)
 			return
 		}
@@ -360,7 +573,7 @@ func writePiInstalledFixtureResponse(w http.ResponseWriter, steps []piInstalledF
 	if !done {
 		args, _ := json.Marshal(steps[step].arguments)
 		item = map[string]any{"type": "function_call", "name": steps[step].name, "id": fmt.Sprintf("fc_fixture_%d", step),
-			"call_id": fmt.Sprintf("call_fixture_%d", step), "arguments": "", "status": "in_progress"}
+			"call_id": piInstalledFixtureCallID(step), "arguments": "", "status": "in_progress"}
 		event("response.output_item.added", map[string]any{"output_index": 0, "item": item})
 		event("response.function_call_arguments.done", map[string]any{"output_index": 0, "arguments": string(args)})
 		item["arguments"] = string(args)
