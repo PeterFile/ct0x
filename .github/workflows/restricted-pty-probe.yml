@@ -1,0 +1,60 @@
+name: Restricted Linux PTY probe
+
+on:
+  push:
+    branches: [codex/probe-restricted-pty-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  kernel-pty:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install bubblewrap if absent
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Exercise a private controlling terminal and kernel-backed receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          probe=.github/probes/restricted-pty
+          evidence="$RUNNER_TEMP/restricted-pty-evidence"
+          build="$RUNNER_TEMP/restricted-pty-build"
+          mkdir -p "$evidence" "$build"
+          (
+            uname -srmo
+            bwrap --version
+            python3 --version
+            cc -static -std=gnu11 -O2 -Wall -Wextra -Werror -o "$build/fixture" "$probe/fixture.c"
+            sha256sum "$build/fixture"
+            timeout --signal=TERM --kill-after=5s 60s python3 "$probe/probe.py" --evidence "$evidence" --build "$build"
+          ) 2>&1 | tee "$evidence/probe.log"
+      - name: Exercise the existing worker attestation baseline
+        shell: bash
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+        run: |
+          set -euo pipefail
+          go test ./internal/localsandbox -run '^(TestLinuxSandboxScopeAndDrain|TestLinuxLandlockDenyVisiblePaths)$' -count=1 -v             2>&1 | tee "$RUNNER_TEMP/restricted-pty-evidence/existing-worker.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: restricted-pty-evidence
+          path: ${{ runner.temp }}/restricted-pty-evidence
+          if-no-files-found: error
