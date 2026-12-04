@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -15,9 +16,10 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 	owner, other := f.member(t, "负责人", domain.Permanent), f.member(t, "旁听者", domain.Permanent)
 	goal := f.message(t, domain.MessageInput{Content: "目标：校验导出表头", Routing: domain.RoutePublic}, key("hold goal")).Message
 	content := "先不要执行。@旁听者 只是正文里的名字。"
-	in := domain.MessageInput{ThreadID: goal.ThreadID, Content: content, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{owner.ID, owner.ID}}
-	held := f.message(t, in, key("held with mention"))
-	retry := f.message(t, in, key("held with mention"))
+	in := domain.MessageInput{ThreadID: goal.ThreadID, Content: content, Routing: domain.RouteDefault, RecipientMemberIDs: []domain.ID{owner.ID, owner.ID}}
+	spec := fixtureRouteSpec{Intent: routeproposal.HoldWork, Goal: "暂停已讨论的工作"}
+	held := f.routedMessage(t, in, key("held with mention"), spec)
+	retry := f.routedMessage(t, in, key("held with mention"), spec)
 	if len(held.Deliveries) != 1 || len(retry.Deliveries) != 1 {
 		t.Fatalf("explicit and retried mention produced %d and %d deliveries, want one durable delivery", len(held.Deliveries), len(retry.Deliveries))
 	}
@@ -29,7 +31,7 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 		t.Error("a request to hold admitted work or opened a decision")
 	}
 	in.RecipientMemberIDs, in.Routing = nil, domain.RouteDefault
-	unaddressed := f.message(t, in, key("held without mention"))
+	unaddressed := f.routedMessage(t, in, key("held without mention"), spec)
 	in.RecipientMemberIDs, in.Routing = []domain.ID{owner.ID}, domain.RoutePublic
 	public := f.message(t, in, key("public with mention"))
 	for _, m := range []domain.MessageResult{unaddressed, public} {
@@ -72,14 +74,17 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 }
 
 func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
-	for _, tc := range []struct{ mode, hold string }{
-		{"member tool", "先不要执行。我们先讨论只有表头的现象。"},
-		{"provider receipt", "先不要执行。我们先讨论只有表头的现象。"},
-		{"discussion relay", "先不要执行。我们先讨论只有表头的现象。"},
-		{"member tool", "只讨论导出只有表头，先不要执行。"},
-		{"provider receipt", "只讨论导出只有表头。"},
-		{"discussion relay", "只讨论导出只有表头，先不要执行。"},
-		{"provider receipt", "请核对只有表头的描述，只引用群消息。"},
+	for _, tc := range []struct {
+		mode, hold string
+		intent     routeproposal.Intent
+	}{
+		{"member tool", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork},
+		{"provider receipt", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork},
+		{"discussion relay", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork},
+		{"member tool", "只讨论导出只有表头，先不要执行。", routeproposal.DiscussOnly},
+		{"provider receipt", "只讨论导出只有表头。", routeproposal.DiscussOnly},
+		{"discussion relay", "只讨论导出只有表头，先不要执行。", routeproposal.DiscussOnly},
+		{"provider receipt", "请核对只有表头的描述，只引用群消息。", routeproposal.DiscussOnly},
 	} {
 		t.Run(tc.mode+"/"+tc.hold, func(t *testing.T) {
 			mode, hold := tc.mode, tc.hold
@@ -131,8 +136,8 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				result <- err
 				return receipt, err
 			}
-			held := f.message(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: hold, Routing: domain.RouteDirect,
-				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("direct hold"))
+			held := f.routedMessage(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: hold, Routing: domain.RouteDefault,
+				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("direct hold"), fixtureRouteSpec{Intent: tc.intent})
 			if held.Task != nil || held.Decision != nil || len(held.Deliveries) != 1 || held.Deliveries[0].RecipientMemberID != reporter.ID {
 				t.Fatalf("explicit hold did not deliver a discussion to the selected member: %+v", held)
 			}

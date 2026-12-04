@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -17,9 +18,9 @@ func TestAuthorizationCannotFollowSourceMovedToAnotherTopic(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			worker := f.member(t, "执行成员", domain.Permanent)
-			_ = writeGrant(t, f, worker.ID, "work directory")
+			grant := writeGrant(t, f, worker.ID, "work directory")
 			destination := f.publicTopicMessage(t, "新话题：后续工作", "后续工作", "separate topic")
-			r := f.message(t, domain.MessageInput{Content: "请修改文件。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("original write"))
+			r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("original write"), policyDirectoryProposal(grant, routeproposal.WorkspaceWrite))
 			if r.Decision == nil {
 				t.Fatal("expected a scoped authorization preview")
 			}
@@ -69,8 +70,18 @@ func TestPermanentTopicGrantDependsOnItsOwnCurrentRequest(t *testing.T) {
 			if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{MaxAdmissions: 8}, key("admission limit")); err != nil {
 				t.Fatal(err)
 			}
+			topic := f.fixtureTopic(t, "AUTH-51", "permanent approvals")
 			request := func(text string, recipient domain.ID, idem string) domain.MessageResult {
-				return f.message(t, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{recipient}}, key(idem))
+				t.Helper()
+				target := grant
+				if recipient == other.ID {
+					target = otherGrant
+				}
+				need := routeproposal.WorkspaceRead
+				if text == write {
+					need = routeproposal.WorkspaceWrite
+				}
+				return f.routedMessage(t, domain.MessageInput{Content: text, ThreadID: topic.ThreadID, RecipientMemberIDs: []domain.ID{recipient}}, key(idem), policyDirectoryProposal(target, need))
 			}
 			answer := func(r domain.MessageResult, effect string, grant domain.WorkspaceGrant, idem string) {
 				t.Helper()

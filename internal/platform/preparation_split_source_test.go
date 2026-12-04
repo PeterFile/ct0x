@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentworkspace/internal/contextpack"
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -51,14 +52,28 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy boo
 	acceptance := post("parent-acceptance", "验收：能回查登记页")
 	kept := post("kept-constraint", "必须保留样本登记日期")
 	moved := post("moved-constraint", "补充约束：注明南区临时归档编号")
+	f.seedThreadFact(t, goal, domain.ThreadGoal, 0)
+	f.seedThreadFact(t, kept, domain.ThreadConstraint, 4)
+	f.seedThreadFact(t, moved, domain.ThreadConstraint, 4)
 	const start = "按刚才讨论的开始做"
-	admitted := chat("start-parent", domain.MessageInput{ThreadID: a.ThreadID, Content: start, RecipientMemberIDs: []domain.ID{owner.ID}})
-	if admitted.Task == nil || admitted.Decision != nil {
-		t.Fatalf("ordinary chat did not admit the parent task: %+v", admitted)
+	routed := routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.BeginWork, Goal: "归档白桦样本"})
+	admitted := libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, channelAPI(f.scope)+"/messages",
+		"start-parent", "", domain.MessageInput{ThreadID: a.ThreadID, Content: start, RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated)
+	if admitted.Task != nil || admitted.Decision == nil || admitted.Decision.Kind != domain.AuthorizationDecision {
+		t.Fatalf("the start proposal did not leave authorization to the user: %+v", admitted)
 	}
-	parent, err := f.s.Task(f.ctx, a, admitted.Task.ID)
+	choice := 0
+	approval, err := f.s.AnswerDecision(f.ctx, admitted.Decision.ID, domain.AnswerInput{Version: admitted.Decision.Version, OptionIndex: &choice}, key("approve parent preparation"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := f.s.Tasks(f.ctx, a, domain.PageQuery{})
+	if err != nil || len(tasks.Items) != 1 {
+		t.Fatalf("parent work was not created after approval: %+v %v", tasks, err)
+	}
+	parent, err := f.s.Task(f.ctx, a, tasks.Items[0].ID)
 	if err != nil || parent.Mandate == nil || parent.Assignment == nil || parent.Assignment.MemberID != owner.ID ||
-		parent.Mandate.PolicyRevision != policy.Revision || parent.Mandate.OriginMessageID != admitted.Message.ID ||
+		parent.Mandate.PolicyRevision != policy.Revision || parent.Mandate.OriginMessageID != approval.AnswerMessageID ||
 		!strings.Contains(parent.Description, moved.Content) || !strings.Contains(parent.Description, kept.Content) ||
 		!strings.Contains(parent.Mandate.Description, moved.Content) || !strings.Contains(parent.Mandate.Description, kept.Content) {
 		t.Fatalf("parent admission did not seal the original discussion and authority: %+v, %v", parent, err)

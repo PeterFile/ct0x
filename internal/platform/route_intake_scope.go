@@ -129,9 +129,6 @@ func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.M
 	if err != nil {
 		return snap, err
 	}
-	if in.Routing == domain.RouteDirect && len(snap.Recipients) == 0 {
-		return snap, domain.Invalid
-	}
 	mandatory := []domain.ID{snap.ExplicitThread, snap.Quote.EffectiveThreadID}
 	for i, id := range mandatory {
 		if id == "" || slices.Contains(mandatory[:i], id) {

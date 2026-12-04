@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/provider"
 )
@@ -136,11 +137,10 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 	member := owner.MemberInput
 	member.Tools = []domain.ToolName{domain.ToolCreateSkillDraft, domain.ToolSubmitResult}
 	libraryResponse[domain.Member](t, libraryRequest(t, server, http.MethodPatch, memberPath, "grant", "", member), http.StatusOK)
-	f.message(t, domain.MessageInput{Content: "目标：整理核对结果", Routing: domain.RoutePublic}, key("goal"))
-	work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("start"))
-	if work.Task == nil {
-		t.Fatal("chat did not admit the fixture task")
-	}
+	work := f.routedMessage(t, domain.MessageInput{Content: "请整理核对结果", RecipientMemberIDs: []domain.ID{owner.ID}}, key("start"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理核对结果"})
+	task := approveFixtureTask(t, f, work, "authorize skill draft task")
+	work.Task = &task
 	binding := awaitMemberReplayFixture(t, f, owner.ID, active)
 	var first libraryRPCResult
 	if err := json.Unmarshal([]byte(binding.Receipt), &first); err != nil {

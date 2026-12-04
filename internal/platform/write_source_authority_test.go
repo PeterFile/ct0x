@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -30,35 +31,41 @@ func TestQueuedWriteRequiresCurrentScopedObjective(t *testing.T) {
 			f := newFixture(t)
 			api := libraryAPI(t, f)
 			worker := f.member(t, "写入负责人", domain.Permanent)
-			grant := writeGrant(t, f, worker.ID, "isolated directory")
+			grant := fixtureProjectDirectoryGrant(t, f, worker.ID, domain.ReadWrite, "isolated directory")
+			path := channelAPI(f.scope)
+			send := func(idem string, input domain.MessageInput, spec fixtureRouteSpec) domain.MessageResult {
+				t.Helper()
+				return libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(api, spec), http.MethodPost, path+"/messages", idem, "", input), http.StatusCreated)
+			}
+			writeSpec := fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant)
+			proposed := send("post-objective", domain.MessageInput{Content: "目标：修改文件"}, writeSpec)
+			if proposed.Task != nil || proposed.Decision == nil {
+				t.Fatalf("initial objective must wait for authorization: %+v", proposed)
+			}
+			goal := proposed.Message
+			other := f.publicTopicMessage(t, "新话题：独立资料", "独立资料", "write destination").Message
 			if !tc.manual {
 				if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite,
 					Enabled: true, AllowWorkspaceChanges: true}, key("allow scoped writes")); err != nil {
 					t.Fatal(err)
 				}
 			}
-			path := channelAPI(f.scope)
-			send := func(idem string, input domain.MessageInput) domain.MessageResult {
-				t.Helper()
-				return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, path+"/messages", idem, "", input), http.StatusCreated)
+			input := domain.MessageInput{ThreadID: goal.ThreadID, Content: tc.request, ReplyToMessageID: goal.ID}
+			spec := fixtureRouteSpec{Intent: routeproposal.BeginWork}
+			if tc.request != begin {
+				input.ReplyToMessageID = ""
+				spec = writeSpec
 			}
-			goal := send("post-objective", domain.MessageInput{Content: "目标：修改文件", Routing: domain.RoutePublic}).Message
-			other := send("open-destination", domain.MessageInput{Content: "新话题：独立资料", ThreadID: f.fixtureTopic(t, "独立资料", "write destination").ThreadID, Routing: domain.RoutePublic}).Message
-			requested := send("start-from-discussion", domain.MessageInput{ThreadID: goal.ThreadID, Content: tc.request})
+			requested := send("start-from-discussion", input, spec)
 			if other.ThreadID == goal.ThreadID || requested.Message.Scope != goal.Scope {
 				t.Fatal("test did not create two distinct topics with the start request in the origin")
 			}
 			task := requested.Task
-			if tc.manual {
-				choice := grantDecisionChoice(t, requested.Decision, grant)
-				answer := domain.AnswerInput{Version: requested.Decision.Version, OptionIndex: &choice}
-				libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, "/api/v1/me/decisions/"+string(requested.Decision.ID)+"/answer",
-					"approve-scoped-write", "", answer), http.StatusOK)
-				tasks, err := f.s.Tasks(f.ctx, goal.Scope, domain.PageQuery{})
-				if err != nil || len(tasks.Items) != 1 {
-					t.Fatalf("manual approval produced %d tasks: %v", len(tasks.Items), err)
-				}
-				task = &tasks.Items[0]
+			if spec.Intent == routeproposal.BeginWork {
+				work, _ := approveDirectoryFixtureStart(t, api, requested, &grant, "approve-scoped-write")
+				task = &work.Task
+			} else if task == nil || requested.Decision != nil {
+				t.Fatalf("independently requested write did not use existing exact policy: %+v", requested)
 			}
 			if task == nil || !task.WorkspaceWrite || !strings.Contains(task.Title, "修改文件") {
 				t.Fatalf("initial request did not derive the write task from the discussion goal: %+v", task)
@@ -186,10 +193,11 @@ func TestTopicWriteApprovalRequiresCurrentScopedObjective(t *testing.T) {
 			f := newFixture(t)
 			api := libraryAPI(t, f)
 			worker := f.member(t, "目录写入成员", domain.Permanent)
-			grant := writeGrant(t, f, worker.ID, "approval directory")
-			goal := f.message(t, domain.MessageInput{Content: "目标：修改文件", Routing: domain.RoutePublic}, key("write goal")).Message
+			grant := fixtureProjectDirectoryGrant(t, f, worker.ID, domain.ReadWrite, "approval directory")
+			request := f.routedMessage(t, domain.MessageInput{Content: "目标：修改文件"}, key("write goal"),
+				fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant))
+			goal := request.Message
 			destination := f.publicTopicMessage(t, "新话题：移动后的说明", "移动后的说明", "new topic").Message
-			request := f.message(t, domain.MessageInput{ThreadID: goal.ThreadID, Content: "按刚才讨论的开始做"}, key("begin work"))
 			if request.Decision == nil || request.Task != nil || request.Decision.Question.PolicyOperation != domain.WorkspaceWrite {
 				t.Fatal("expected an approval preview for a write into the original topic")
 			}

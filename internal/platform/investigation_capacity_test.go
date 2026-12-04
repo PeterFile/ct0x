@@ -676,7 +676,7 @@ func reopenFixture(t *testing.T, f *fixture) {
 			t.Error(err)
 		}
 	})
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(project.RootPath, "data"), MaxActive: 2,
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(project.RootPath, "data"), MaxActive: 2, MessageRouter: testMessageRouter(fixtureDiscussion),
 		MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, f.p)
 	if err != nil {
 		t.Fatal(err)

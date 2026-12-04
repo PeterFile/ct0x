@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -29,6 +30,10 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 
 	scope := f.scope
 	scope.ThreadID = origin.ThreadID
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, AllowAutoText: true},
+		key("permit text repair")); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -54,10 +59,10 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 	goal := f.message(t, domain.MessageInput{
 		Content: "目标：修复旧版 CSV 导出兼容。", Routing: domain.RoutePublic, ReplyToMessageID: origin.ID,
 	}, key("repair goal")).Message
-	work := f.message(t, domain.MessageInput{
-		Content: "按刚才讨论的开始做。", Routing: domain.RouteDirect, ReplyToMessageID: goal.ID,
+	work := f.routedMessage(t, domain.MessageInput{
+		Content: "请完成现有兼容修复说明。", Routing: domain.RouteDefault, ReplyToMessageID: goal.ID,
 		RecipientMemberIDs: []domain.ID{author.ID},
-	}, key("repair start"))
+	}, key("repair start"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "完成现有兼容修复说明"})
 	if work.Task == nil {
 		t.Fatal("repair task was not opened")
 	}

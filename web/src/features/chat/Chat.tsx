@@ -145,7 +145,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   useEffect(() => {
     if (mention && mention.ticket !== handledMention.current) {
       handledMention.current = mention.ticket;
-      if (!draft.recipients.includes(mention.id)) storeDraft({ ...draft, recipients: [...draft.recipients, mention.id], routing: "default" });
+      if (!draft.recipients.includes(mention.id)) storeDraft({ ...draft, recipients: [...draft.recipients, mention.id], routing: draft.routing === "direct" ? "direct" : "default" });
       textarea.current?.focus();
     }
   }, [mention, draft, storeDraft]);
@@ -203,9 +203,14 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   function choose(member: Member) {
     const recipients = Array.from(new Set([...draft.recipients, member.id]));
     const content = picker ? draft.content.slice(0, picker.start) + draft.content.slice(picker.end) : draft.content;
-    storeDraft({ ...draft, recipients, content, routing: "default" });
+    storeDraft({ ...draft, recipients, content, routing: draft.routing === "direct" ? "direct" : "default" });
     setPicker(null);
     textarea.current?.focus();
+  }
+
+  function removeRecipient(id: string) {
+    const recipients = draft.recipients.filter(item => item !== id);
+    storeDraft({ ...draft, recipients, routing: !recipients.length && draft.routing === "direct" ? "default" : draft.routing });
   }
 
   function handleKey(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -295,7 +300,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
       {activity && <LiveActivity activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview} />}
       <form className="message-composer" onSubmit={send}>
         {draft.quote && <div className="composer-quote"><button type="button" className="message-quote" onClick={() => requestJump(draft.quote!.id)}>{label(draft.quote)} · {plainMessageExcerpt(draft.quote.content).slice(0, 160)}</button><button type="button" onClick={() => storeDraft({ ...draft, quote: undefined })}>取消引用</button></div>}
-        {!!draft.recipients.length && <div className="button-row" aria-label="指定成员">{draft.recipients.map(id => <button type="button" key={id} aria-label={`移除收件人 ${memberById.get(id)?.name ?? "成员"}`} onClick={() => storeDraft({ ...draft, recipients: draft.recipients.filter(item => item !== id) })}>@{memberById.get(id)?.name ?? "成员"} ×</button>)}</div>}
+        {!!draft.recipients.length && <div className="button-row" aria-label="指定成员">{draft.recipients.map(id => <button type="button" key={id} aria-label={`移除收件人 ${memberById.get(id)?.name ?? "成员"}`} onClick={() => removeRecipient(id)}>@{memberById.get(id)?.name ?? "成员"} ×</button>)}</div>}
         {picker && <div className="recipient-picker" aria-label="选择要提及的成员">
           {choices.map(member => <button key={member.id} type="button" onClick={() => choose(member)}>{member.name ?? "成员"}{member.role ? ` · ${member.role}` : ""}</button>)}
           {choices.length === 0 && <span className="muted">没有匹配的成员</span>}
@@ -319,6 +324,9 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
         <div className="composer-actions">
           <button type="button" aria-label="提及成员" onClick={() => setPicker({ start: draft.content.length, end: draft.content.length, filter: "" })}>@</button>
           <label><input type="checkbox" checked={draft.routing === "public"} onChange={event => storeDraft({ ...draft, routing: event.target.checked ? "public" : "default" })} /> 仅公开</label>
+          {draft.recipients.length > 0 && draft.routing !== "public" && <label>
+            <input type="checkbox" checked={draft.routing === "direct"} onChange={event => storeDraft({ ...draft, routing: event.target.checked ? "direct" : "default" })} /> 直接发给所选成员
+          </label>}
           <select aria-label="发送快捷键" value={shortcut} onChange={event => {
             const next = event.currentTarget.value as SendShortcut;
             writeLocal(shortcutKey, next);

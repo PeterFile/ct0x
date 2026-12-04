@@ -84,7 +84,7 @@ func validMessageInput(in domain.MessageInput) bool {
 }
 
 func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
-	if in.Routing != domain.RoutePublic {
+	if in.Routing != domain.RoutePublic && in.Routing != domain.RouteDirect {
 		return s.sendRoutedMessage(ctx, scope, in, m)
 	}
 	release := s.lockMessageRoute(scope)
@@ -96,7 +96,8 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 
 func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.MessageInput, actor domain.ID, kind domain.SourceKind) (domain.MessageResult, error) {
 	out := domain.MessageResult{Deliveries: []domain.Delivery{}}
-	if !validMessageInput(in) || in.Routing != domain.RoutePublic {
+	direct := in.Routing == domain.RouteDirect && kind == domain.SourceUser && actor == domain.LocalUser
+	if !validMessageInput(in) || (in.Routing != domain.RoutePublic && !direct) {
 		return out, domain.Invalid
 	}
 	if scope.ThreadID != "" && in.ThreadID != "" && scope.ThreadID != in.ThreadID {
@@ -123,8 +124,28 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	if err != nil {
 		return out, err
 	}
+	var recipients []domain.ID
+	if direct {
+		recipients, err = routeTrustedRecipients(tx, scope, in.RecipientMemberIDs, quote)
+		if err != nil {
+			return out, err
+		}
+		if len(recipients) == 0 {
+			return out, domain.Invalid
+		}
+	}
 	out.Message, err = insertChatMessage(tx, events, newID(), scope, actor, kind, in.Content, quote, false)
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	for _, recipient := range recipients {
+		delivery, err := enqueue(tx, events, out.Message, recipient, domain.Wakeup{Reason: "message"})
+		if err != nil {
+			return out, err
+		}
+		out.Deliveries = append(out.Deliveries, delivery)
+	}
+	return out, nil
 }
 
 func insertChatMessage(tx domain.Transaction, events *[]domain.Event, id domain.ID, scope domain.Scope, actor domain.ID, kind domain.SourceKind, content string,

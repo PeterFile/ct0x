@@ -428,7 +428,7 @@ func TestMessageRouteKeepsSameChannelComparisonQuoteInExplicitTopic(t *testing.T
 		published.Message.QuoteExcerpt != source.Message.Content || calls.Load() != 1 {
 		t.Fatalf("explicit public comparison quote changed scope or called the model: %+v", published)
 	}
-	for _, mode := range []domain.Routing{domain.RoutePublic, domain.RouteDefault} {
+	for _, mode := range []domain.Routing{domain.RoutePublic, domain.RouteDirect, domain.RouteDefault} {
 		in.Routing = mode
 		if _, err := f.s.SendMessage(f.ctx, destination.Message.Scope, in, key("narrow comparison "+string(mode))); !errors.Is(err, domain.NotFound) {
 			t.Fatalf("thread-bound caller expanded to same-channel history with %s: %v", mode, err)
@@ -436,5 +436,69 @@ func TestMessageRouteKeepsSameChannelComparisonQuoteInExplicitTopic(t *testing.T
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("thread-bound rejected quote called model, total calls=%d", calls.Load())
+	}
+}
+
+func TestMessageRouteExplicitDirectWorksOfflineWithoutWorkAuthority(t *testing.T) {
+	var calls atomic.Int32
+	f, _ := routedFixture(t, testMessageRouter(func(context.Context, routeproposal.Request) (routeproposal.Proposal, error) {
+		calls.Add(1)
+		return routeproposal.Proposal{}, domain.Unavailable
+	}))
+	member := f.member(t, "离线直接投递的收件人", domain.Permanent)
+	if _, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: member.ID, Root: t.TempDir(), Scope: domain.ReadWrite}, key("direct grants")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true, AllowAutoText: true, AllowWorkspaceChanges: true},
+		key("direct broad policy")); err != nil {
+		t.Fatal(err)
+	}
+	in := domain.MessageInput{Content: "现在开始修改文件并跑完测试。", RecipientMemberIDs: []domain.ID{member.ID, member.ID}, Routing: domain.RouteDirect}
+	first := f.message(t, in, key("offline direct"))
+	retry := f.message(t, in, key("offline direct"))
+	if calls.Load() != 0 || first.Message.ID != retry.Message.ID || first.Message.Content != in.Content || first.Task != nil || first.Decision != nil ||
+		first.Message.Route != nil || len(first.Deliveries) != 1 || len(retry.Deliveries) != 1 ||
+		first.Deliveries[0] != retry.Deliveries[0] || first.Deliveries[0].RecipientMemberID != member.ID {
+		t.Fatalf("direct conversation routed or authorized work: first=%+v retry=%+v calls=%d", first, retry, calls.Load())
+	}
+	var quote domain.Message
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		var err error
+		quote, err = tx.InsertMessage(domain.Message{ID: "member-source-for-offline-direct", Scope: first.Message.Scope, SenderID: member.ID,
+			SourceKind: domain.SourceMember, Content: "请回复我的这条消息。", CreatedAt: time.Now().UTC()})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reply := f.message(t, domain.MessageInput{Content: "同话题直接回复", Routing: domain.RouteDirect, ReplyToMessageID: quote.ID}, key("offline quote reply"))
+	if reply.Message.Scope != quote.Scope || reply.Message.ReplyToMessageID != quote.ID || len(reply.Deliveries) != 1 ||
+		reply.Deliveries[0].RecipientMemberID != member.ID || calls.Load() != 0 {
+		t.Fatalf("direct quoted reply was not delivered to its author: %+v", reply)
+	}
+	unknown := domain.MessageInput{Content: "未选择收件人", Routing: domain.RouteDirect, ReplyToMessageID: first.Message.ID}
+	if _, err := f.s.SendMessage(f.ctx, f.scope, unknown, key("offline invalid direct")); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("direct route accepted a quote without a member recipient: %v", err)
+	}
+	in.Routing = domain.RouteDefault
+	defaulted := f.message(t, in, key("default still requires model"))
+	if calls.Load() != 1 || defaulted.Message.Route == nil || defaulted.Message.Route.Status != domain.MessageRouteUnavailable ||
+		len(defaulted.Deliveries) != 0 || defaulted.Task != nil || defaulted.Decision != nil {
+		t.Fatalf("default member-targeted chat bypassed model or routed after failure: %+v", defaulted)
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		tasks, err := r.ThreadTasks(first.Message.Scope)
+		if err != nil {
+			return err
+		}
+		if len(tasks) != 0 {
+			t.Errorf("direct text created work despite typed message mode: %+v", tasks)
+		}
+		intents, err := r.DispatchQueue(10, 0)
+		if len(intents) != 0 {
+			t.Errorf("direct text created background dispatch: %+v", intents)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

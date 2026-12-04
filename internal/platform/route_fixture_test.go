@@ -40,6 +40,10 @@ func routeFixtureHTTP(h http.Handler, spec fixtureRouteSpec) http.Handler {
 	})
 }
 
+func routeFixtureAPI(s *http.Server, spec fixtureRouteSpec) *http.Server {
+	return &http.Server{Addr: s.Addr, Handler: routeFixtureHTTP(s.Handler, spec)}
+}
+
 func (f fixture) fixtureTopic(t *testing.T, title, key string) domain.Scope {
 	t.Helper()
 	scope := f.scope

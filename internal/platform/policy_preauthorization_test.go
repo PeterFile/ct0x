@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -132,7 +133,7 @@ func TestPreauthorizedSplitPinsParentAndRemainsBoundToAuthority(t *testing.T) {
 					t.Fatal("authorized child did not reach the offline provider")
 				}
 			case "constraint":
-				_, err = f.s.AddWorkInput(f.ctx, scope, parent.ID, domain.WorkInput{Content: "只使用当日样本", Constraint: "只使用当日样本"}, key("new parent constraint"))
+				_, err = f.s.AddWorkInput(f.ctx, scope, parent.ID, domain.WorkInput{Content: "只使用当日样本", Constraint: "只使用当日样本", DirectoryLimit: domain.WorkDirectoryUnchanged}, key("new parent constraint"))
 			case "cancel":
 				_, err = f.s.CancelTask(f.ctx, scope, parent.ID, "停止父任务", key("revoke parent"))
 			case "policy":
@@ -171,8 +172,13 @@ func TestSplitChildRechecksPermanentTopicApproval(t *testing.T) {
 				AllowPreparation: true}, key("read-only preparation")); err != nil {
 				t.Fatal(err)
 			}
+			need := routeproposal.WorkspaceWrite
+			if tc.queued {
+				need = routeproposal.WorkspaceRead
+			}
 			in := domain.MessageInput{Content: tc.request, RecipientMemberIDs: []domain.ID{worker.ID}}
-			original := f.message(t, in, key("original request"))
+			spec := policyDirectoryProposal(grant, need)
+			original := f.routedMessage(t, in, key("original request"), spec)
 			if original.Task != nil || original.Decision == nil {
 				t.Fatal("original request did not need a directory decision")
 			}
@@ -194,7 +200,8 @@ func TestSplitChildRechecksPermanentTopicApproval(t *testing.T) {
 			if _, err := f.s.CancelTask(f.ctx, scope, initial.Items[0].ID, "另行开工", key("cancel original task")); err != nil {
 				t.Fatal(err)
 			}
-			parent := f.message(t, in, key("start under permanent approval"))
+			in.ThreadID = scope.ThreadID
+			parent := f.routedMessage(t, in, key("start under permanent approval"), spec)
 			if parent.Task == nil || parent.Decision != nil || parent.Message.Scope != scope {
 				t.Fatal("permanent topic approval did not admit the parent")
 			}
