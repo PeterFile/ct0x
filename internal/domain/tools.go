@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
 
 type SkillSource string
 
@@ -34,6 +38,8 @@ type SkillSnapshot struct {
 	Content       string      `json:"content,omitempty"`
 	Conflict      bool        `json:"conflict,omitempty"`
 	CreatedAt     time.Time   `json:"created_at"`
+	ObservedAt    time.Time   `json:"-"`
+	SourceMissing bool        `json:"source_missing,omitempty"`
 }
 
 type ExperienceInput struct {
@@ -61,6 +67,11 @@ type RetireExperienceInput struct {
 	Artifact            *ArtifactRef `json:"artifact,omitempty"`
 }
 
+type ShareExperienceInput struct {
+	ThreadID          ID `json:"thread_id"`
+	RecipientMemberID ID `json:"recipient_member_id"`
+}
+
 type ProjectExperience struct {
 	ID        ID `json:"id"`
 	ProjectID ID `json:"project_id"`
@@ -74,6 +85,10 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
+const MemberToolCount = 19
+const VerifierMCPName = "aw_verifier"
+const VerifierMCPPath = "/api/v1/verifier-tools/mcp"
+const VerifierToolCount = 2
 
 type ToolName string
 
@@ -94,6 +109,10 @@ const (
 	ToolReadArtifact          ToolName = "read_artifact"
 	ToolSearchSkills          ToolName = "search_skills"
 	ToolLoadSkill             ToolName = "load_skill"
+	ToolSearchExperiences     ToolName = "search_project_experiences"
+	ToolRecordExperience      ToolName = "record_project_experience"
+	ToolCreateSkillDraft      ToolName = "create_skill_draft"
+	ToolRecordVerification    ToolName = "record_verification"
 )
 
 type ToolPage struct {
@@ -159,7 +178,11 @@ type ToolProposeDecisionInput struct {
 
 type ToolDelegateInput struct {
 	ToolWrite
-	TaskID           ID            `json:"task_id"`
+	TaskID ID `json:"task_id"`
+	DelegationInput
+}
+
+type DelegationInput struct {
 	DelegateMemberID ID            `json:"delegate_member_id"`
 	Question         string        `json:"question"`
 	Artifacts        []ArtifactRef `json:"artifacts,omitempty"`
@@ -174,6 +197,7 @@ type WorkDelegation struct {
 	MandateID           ID            `json:"mandate_id"`
 	AuthorityGeneration int64         `json:"authority_generation"`
 	OwnerMemberID       ID            `json:"owner_member_id"`
+	AuthorID            ID            `json:"author_id"`
 	AuthorTurnID        ID            `json:"author_turn_id"`
 	AuthorAttemptID     ID            `json:"author_attempt_id"`
 	DelegateMemberID    ID            `json:"delegate_member_id"`
@@ -182,16 +206,20 @@ type WorkDelegation struct {
 	NoticeMessageID     ID            `json:"notice_message_id,omitempty"`
 	Status              string        `json:"status"`
 	CreatedAt           time.Time     `json:"created_at"`
-	DeliveryID          ID            `json:"-"`
+	DeliveryID          ID            `json:"delivery_id,omitempty"`
 	MaxDelegations      int           `json:"-"`
 }
 
 type ToolHandbackInput struct {
 	ToolWrite
-	TaskID       ID            `json:"task_id"`
-	DelegationID ID            `json:"delegation_id,omitempty"`
-	Report       string        `json:"report"`
-	Artifacts    []ArtifactRef `json:"artifacts,omitempty"`
+	TaskID       ID `json:"task_id"`
+	DelegationID ID `json:"delegation_id,omitempty"`
+	HandbackInput
+}
+
+type HandbackInput struct {
+	Report    string        `json:"report"`
+	Artifacts []ArtifactRef `json:"artifacts,omitempty"`
 }
 
 type WorkReport struct {
@@ -203,15 +231,23 @@ type WorkReport struct {
 	AssignmentID        ID            `json:"assignment_id"`
 	MandateID           ID            `json:"mandate_id"`
 	MemberID            ID            `json:"member_id"`
+	AuthorID            ID            `json:"author_id"`
 	AuthorTurnID        ID            `json:"author_turn_id"`
-	AuthorAttemptID     ID            `json:"author_attempt_id"`
+	AuthorAttemptID     ID            `json:"author_attempt_id,omitempty"`
+	Kind                string        `json:"kind"`
 	Report              string        `json:"report"`
 	Artifacts           []ArtifactRef `json:"artifacts,omitempty"`
 	NoticeMessageID     ID            `json:"notice_message_id,omitempty"`
 	CreatedAt           time.Time     `json:"created_at"`
-	DeliveryID          ID            `json:"-"`
-	CoordinatorMemberID ID            `json:"-"`
-	AuthorityGeneration int64         `json:"-"`
+	DeliveryID          ID            `json:"delivery_id,omitempty"`
+	CoordinatorMemberID ID            `json:"coordinator_member_id,omitempty"`
+	AuthorityGeneration int64         `json:"authority_generation"`
+}
+
+type ToolRecordVerificationInput struct {
+	ToolWrite
+	Outcome  VerificationOutcome `json:"outcome"`
+	Evidence string              `json:"evidence"`
 }
 
 type ToolSubmitInput struct {
@@ -238,6 +274,16 @@ type ToolReadArtifactResult struct {
 	Text *string `json:"text,omitempty"`
 }
 
+const MaxMCPToolPayloadBytes = 1 << 20
+
+func MarshalMCPToolPayload(value any) ([]byte, error) {
+	body, err := json.Marshal(value)
+	if len(body) > MaxMCPToolPayloadBytes {
+		return nil, PreconditionFailed
+	}
+	return body, err
+}
+
 type ToolSearchSkillsInput struct {
 	ToolPage
 	Query string `json:"query,omitempty"`
@@ -254,10 +300,39 @@ type ToolLoadSkillResult struct {
 	Content  string        `json:"content"`
 }
 
+type ToolSearchExperiencesInput struct {
+	ToolPage
+	Query string `json:"query,omitempty"`
+}
+
+type ToolRecordExperienceInput struct {
+	ToolWrite
+	Problem               string       `json:"problem"`
+	Decision              string       `json:"decision"`
+	Component             string       `json:"component"`
+	ApplicableVersion     string       `json:"applicable_version"`
+	Conditions            string       `json:"conditions,omitempty"`
+	OriginalMessageID     ID           `json:"original_message_id"`
+	ConfirmationMessageID ID           `json:"confirmation_message_id,omitempty"`
+	ReviewID              ID           `json:"review_id,omitempty"`
+	SubmissionID          ID           `json:"submission_id,omitempty"`
+	TaskID                ID           `json:"task_id,omitempty"`
+	Artifact              *ArtifactRef `json:"artifact,omitempty"`
+}
+
+type ToolCreateSkillDraftInput struct {
+	ToolWrite
+	Name    string `json:"name"`
+	Content string `json:"content"`
+}
+
+type ToolResponseReceipt func(context.Context) error
+
 type MemberCall struct {
 	Name          ToolName
 	Input         any
 	PayloadSHA256 string
+	DeferReceipt  func(ToolResponseReceipt) `json:"-"`
 }
 
 type ExecutionIdentity struct {
@@ -270,4 +345,5 @@ type ExecutionIdentity struct {
 	AssignmentID ID
 	Generation   int64
 	ClaimToken   string
+	Process      ProcessIdentity
 }

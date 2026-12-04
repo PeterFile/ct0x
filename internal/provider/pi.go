@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
@@ -11,14 +12,107 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/proc"
 )
 
 //go:embed pi_thin_mcp.mjs
 var piExtension []byte
 
 var piRejected = errors.New("Pi 已拒绝执行请求")
+
+var piAccountUnavailable = domain.Problem{Code: domain.Unavailable, Message: "所选提供方的账户尚未就绪，请重新检测"}
+var piModelMismatch = domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 实际使用的厂商或模型与所选模型不一致，请核对模型 ID"}
+
+type piAccountBinding struct {
+	model, defaultModel domain.PiModel
+	source              string
+}
+
+func (a piAccountBinding) alternateModel(ref string) domain.PiModel {
+	vendor, model, qualified := strings.Cut(ref, "/")
+	alternate := domain.PiModel{Provider: vendor, Model: model}
+	if !qualified || !alternate.Valid() || piModelMatches(a.defaultModel, ref) {
+		return domain.PiModel{}
+	}
+	return alternate
+}
+
+func (p *Provider) AlternateModelCandidate(selection domain.ProviderSelection) func(string) bool {
+	if selection.ID != "pi" || !selection.Bound() {
+		return nil
+	}
+	binding, _ := p.observedExecutable(selection.ID)
+	if binding == nil || binding.selection != selection || binding.piAccount.source == "" {
+		return nil
+	}
+	return func(ref string) bool { return binding.piAccount.alternateModel(ref).Valid() }
+}
+
+func (b *executableBinding) verifierModel(ctx context.Context, ref string) (domain.PiModel, error) {
+	account := b.piAccount
+	if b.accountReady && (ref == "" || piModelMatches(account.model, ref)) {
+		return account.model, nil
+	}
+	model := account.alternateModel(ref)
+	if b.accountReady && !strings.Contains(ref, "/") {
+		model = domain.PiModel{Provider: account.model.Provider, Model: ref}
+	}
+	if account.source == "" || !model.Valid() {
+		return domain.PiModel{}, piAccountUnavailable
+	}
+	if !b.accountReady {
+		return model, nil
+	}
+	model, err := b.resolvePiModelReference(ctx, ref)
+	if err != nil {
+		return domain.PiModel{}, err
+	}
+	if !model.Valid() || !piModelMatches(model, ref) {
+		return domain.PiModel{}, piModelMismatch
+	}
+	return model, nil
+}
+
+func (p *Provider) CheckModelAccount(ctx context.Context, selection domain.ProviderSelection, ref string) error {
+	if selection.ID != "pi" || !selection.Bound() {
+		return domain.Unavailable
+	}
+	binding, _ := p.observedExecutable(selection.ID)
+	if binding == nil || binding.selection != selection {
+		return domain.Unavailable
+	}
+	model, err := binding.verifierModel(ctx, ref)
+	if err != nil {
+		return err
+	}
+	err = binding.checkPiModelAccount(ctx, model)
+	if current, _ := p.observedExecutable(selection.ID); current != binding {
+		return domain.Unavailable
+	}
+	return err
+}
+
+func (p *Provider) UsePiModel(model domain.PiModel) {
+	p.bindingMu.Lock()
+	defer p.bindingMu.Unlock()
+	if p.piModel == model {
+		return
+	}
+	p.piModel = model
+	if p.observed == nil {
+		p.observed = make(map[string]*executableBinding)
+	}
+	p.observed["pi"] = nil
+}
+
+func (p *Provider) piModelChoice() domain.PiModel {
+	p.bindingMu.Lock()
+	defer p.bindingMu.Unlock()
+	return p.piModel
+}
 
 func hostDir(env string, parts ...string) string {
 	if dir := os.Getenv(env); dir != "" {
@@ -49,9 +143,9 @@ func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
 	return protected, nil
 }
 
-func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool, binding string) (*exec.Cmd, func(), error) {
-	source := hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
-	home, authTarget, cleanup, err := preparePiHome(dir, source, probe)
+func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account piAccountBinding, binding string) (*exec.Cmd, func(), error) {
+	source := account.source
+	home, authTarget, cleanup, err := preparePiHome(dir, source)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -61,11 +155,7 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 			cleanup()
 		}
 	}()
-	names := []string{"models.json", "settings.json"}
-	if probe {
-		names = nil
-	}
-	protected, err := readOnlyLinks(source, home, names...)
+	protected, err := readOnlyLinks(source, home, "models.json", "settings.json")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -73,10 +163,8 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 		protected = append(protected, authTarget, filepath.Join(home, "auth.json"))
 	}
 	extension := filepath.Join(dir, "pi_thin_mcp.mjs")
-	token := req.MCPToken
 	if binding != "" {
 		protected = append(protected, filepath.Dir(binding), extension)
-		token = ""
 	}
 	if err := os.WriteFile(extension, piExtension, 0400); err != nil {
 		return nil, nil, err
@@ -121,18 +209,20 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, probe bool
 		}
 		args = append(args, "--system-prompt", system)
 	}
-	if req.Model != "" {
+	if req.Model != "" && !piModelMatches(account.model, req.Model) {
 		args = append(args, "--model", req.Model)
+	} else {
+		args = append(args, "--provider", account.model.Provider, "--model", account.model.Model)
 	}
 	if req.ThinkingLevel != "" {
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}
-	cmd := piIsolatedCommand(path, args, []string{dir, home, sessionDir}, protected, home, authTarget, probe)
+	cmd := piIsolatedCommand(path, args, []string{dir, home, sessionDir}, protected, home, authTarget)
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
-	cmd.Env = append(cmd.Env, "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
-		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN="+token, "AW_MEMBER_MCP_BINDING_FILE="+binding)
+	cmd.Env = append(cmd.Env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
+		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
 	success = true
 	return cmd, cleanup, nil
 }
@@ -181,22 +271,39 @@ func piResponse(w *wire, command string, params map[string]any) (json.RawMessage
 	}
 }
 
-func runPi(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
+type piState struct {
+	SessionID, SessionFile    string
+	IsStreaming, IsCompacting bool
+	Model                     struct{ Provider, ID, API string }
+}
+
+func piModelMatches(model domain.PiModel, ref string) bool {
+	return ref == model.Model || ref == model.Provider+"/"+model.Model
+}
+
+func (s piState) model() domain.PiModel {
+	model := domain.PiModel{Provider: s.Model.Provider, Model: s.Model.ID}
+	if s.Model.API == "pi-virtual" || !model.Valid() {
+		return domain.PiModel{}
+	}
+	return model
+}
+
+func readPiState(w *wire) (state piState, err error) {
 	data, err := piResponse(w, "get_state", map[string]any{})
 	if err != nil {
-		return err
+		return state, err
 	}
-	var state struct {
-		SessionID, SessionFile    string
-		IsStreaming, IsCompacting bool
-		Model                     *struct{ ID, Provider string }
+	if json.Unmarshal(data, &state) != nil || !nativeID.MatchString(state.SessionID) {
+		return state, protocolError
 	}
-	if json.Unmarshal(data, &state) != nil || !nativeID.MatchString(state.SessionID) ||
-		!filepath.IsAbs(state.SessionFile) || state.IsStreaming || state.IsCompacting || state.Model == nil ||
-		(req.NativeSessionID != "" && state.SessionID != req.NativeSessionID) {
-		return protocolError
-	}
+	return state, nil
+}
+
+func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
+	model := state.model()
 	r.NativeSessionID = state.SessionID
+	r.Provider = &domain.ProviderRunEvidence{PiModel: model, PiAccountProvider: model.Provider, ObservedAt: time.Now().UTC()}
 	r.State = domain.RunUnknown
 	if compact {
 		data, err := piResponse(w, "compact", map[string]any{})
@@ -239,15 +346,20 @@ func runPi(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event fun
 			}
 		case "message_end":
 			var msg struct {
-				Role, StopReason string
-				Content          json.RawMessage
-				Usage            *struct{ Input, CacheRead, CacheWrite, Output *int64 }
+				Role, StopReason, Provider, Model string
+				Content                           json.RawMessage
+				Usage                             *struct{ Input, CacheRead, CacheWrite, Output *int64 }
 			}
 			if json.Unmarshal(frame.Message, &msg) != nil {
 				return protocolError
 			}
 			if msg.Role != "assistant" {
 				continue
+			}
+			if msg.Provider != model.Provider || msg.Model != model.Model {
+				r.Provider = nil
+				r.Reason = "Pi 的模型回执与本轮核验不一致，需对账"
+				return protocolError
 			}
 			var content []struct{ Type, Text string }
 			if json.Unmarshal(msg.Content, &content) != nil {
@@ -295,6 +407,9 @@ func runPi(w *wire, req domain.RunRequest, r *domain.ExecutionReceipt, event fun
 		r.State = domain.RunTruncated
 	default:
 		return protocolError
+	}
+	if r.State == domain.RunSucceeded || r.State == domain.RunTruncated {
+		r.Provider.Outcome, r.Provider.ObservedAt = domain.ModelResponse, time.Now().UTC()
 	}
 	return nil
 }

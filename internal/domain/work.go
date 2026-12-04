@@ -39,6 +39,7 @@ type DependencyPin struct {
 }
 
 type DependencyInput struct {
+	SourceChannel
 	DependencyTaskID ID                  `json:"dependency_task_id"`
 	ReadyWhen        DependencyCondition `json:"ready_when"`
 	Pin              *DependencyPin      `json:"pin,omitempty"`
@@ -46,10 +47,11 @@ type DependencyInput struct {
 
 type Dependency struct {
 	DependencyInput
-	TaskID               ID         `json:"task_id"`
-	ReboundFromVersionID ID         `json:"rebound_from_version_id,omitempty"`
-	ReboundAt            *time.Time `json:"rebound_at,omitempty"`
-	CreatedAt            time.Time  `json:"created_at"`
+	CrossScopeAuthorizedBy ID         `json:"-"`
+	TaskID                 ID         `json:"task_id"`
+	ReboundFromVersionID   ID         `json:"rebound_from_version_id,omitempty"`
+	ReboundAt              *time.Time `json:"rebound_at,omitempty"`
+	CreatedAt              time.Time  `json:"created_at"`
 }
 
 type TaskInput struct {
@@ -103,6 +105,8 @@ type Mandate struct {
 	AuthorityKind       AuthorityKind `json:"authority_kind"`
 	PolicyRevision      int64         `json:"policy_revision"`
 	OriginMessageID     ID            `json:"origin_message_id,omitempty"`
+	ParentTaskID        ID            `json:"parent_task_id,omitempty"`
+	ParentMandateID     ID            `json:"parent_mandate_id,omitempty"`
 	Objective           string        `json:"objective"`
 	Description         string        `json:"description,omitempty"`
 	Acceptance          string        `json:"acceptance"`
@@ -171,6 +175,15 @@ type ConstraintImpact struct {
 	CreatedAt            time.Time `json:"created_at"`
 }
 
+type AffectedTaskPin struct {
+	Scope
+	TaskID              ID
+	TaskRevision        int64
+	SourceTaskID        ID
+	RefID               ID
+	CurrentSubmissionID ID
+}
+
 type TaskLineage struct {
 	ID ID `json:"id"`
 	Scope
@@ -194,6 +207,32 @@ type TaskDetails struct {
 	Pins       []Dependency       `json:"pins"`
 	Lineage    []TaskLineage      `json:"lineage"`
 	Impacts    []ConstraintImpact `json:"impacts"`
+}
+
+const TaskTextSourcesEvent = "task_text_sources"
+
+type TaskTextSources struct {
+	ObjectiveMessageID     ID     `json:"objective_message_id,omitempty"`
+	AcceptanceMessageID    ID     `json:"acceptance_message_id,omitempty"`
+	PreparationDescription string `json:"preparation_description,omitempty"`
+}
+
+type TaskTextOrigin struct {
+	MandateID     ID
+	AuthorityKind AuthorityKind
+	MessageID     ID
+	ApprovedDraft bool
+	Preparation   bool
+	ParentTaskID  ID
+	TaskTextSources
+}
+
+type PreparationNotice struct {
+	MessageID         ID
+	EffectiveThreadID ID
+	Title             string
+	Description       string
+	Acceptance        string
 }
 
 type SubmissionInput struct {
@@ -227,12 +266,35 @@ type VerificationInput struct {
 	Evidence     string              `json:"evidence,omitempty"`
 }
 
+type VerificationCandidatePage struct {
+	Page[Member]
+	PendingItems     []Member `json:"pending_items,omitempty"`
+	ChecksIncomplete bool     `json:"checks_incomplete,omitempty"`
+}
+
+type VerificationRequestInput struct {
+	SubmissionID     ID `json:"submission_id"`
+	VerifierMemberID ID `json:"verifier_member_id"`
+}
+
+const VerifierWakeupPrefix = "verification:"
+
 type Verification struct {
 	ID ID `json:"id"`
 	VerificationInput
-	TaskID     ID        `json:"task_id"`
-	VerifierID ID        `json:"verifier_id"`
-	CreatedAt  time.Time `json:"created_at"`
+	TaskID               ID            `json:"task_id"`
+	TaskRevision         int64         `json:"task_revision"`
+	VerifierID           ID            `json:"verifier_id"`
+	RequestID            ID            `json:"request_id,omitempty"`
+	TurnID               ID            `json:"turn_id,omitempty"`
+	AttemptID            ID            `json:"attempt_id,omitempty"`
+	ExecutionState       RunState      `json:"execution_state,omitempty"`
+	VerdictID            ID            `json:"verdict_id,omitempty"`
+	Artifacts            []ArtifactRef `json:"artifacts,omitempty"`
+	CreatedAt            time.Time     `json:"created_at"`
+	PolicyID             ID            `json:"-"`
+	DeliveryID           ID            `json:"-"`
+	ArtifactReadSequence int64         `json:"-"`
 }
 
 type ReviewOutcome string
@@ -349,10 +411,17 @@ type DecisionQuestion struct {
 	Recommended      *int             `json:"recommended,omitempty"`
 	Action           DecisionAction   `json:"action,omitempty"`
 	PolicyRevision   int64            `json:"policy_revision,omitempty"`
+	PolicyOperation  PolicyOperation  `json:"policy_operation,omitempty"`
 	RequestedTask    *TaskInput       `json:"requested_task,omitempty"`
 	SubmissionID     ID               `json:"submission_id,omitempty"`
 	DependencyTaskID ID               `json:"dependency_task_id,omitempty"`
 	Pin              *DependencyPin   `json:"pin,omitempty"`
+}
+
+type DecisionReviewReceipt struct {
+	Outcome ReviewOutcome `json:"outcome"`
+	Reason  string        `json:"reason,omitempty"`
+	Repair  bool          `json:"repair,omitempty"`
 }
 
 type Decision struct {
@@ -381,6 +450,22 @@ type Decision struct {
 	CreatedAt           time.Time        `json:"created_at"`
 	AnsweredAt          *time.Time       `json:"answered_at,omitempty"`
 	WithdrawnAt         *time.Time       `json:"withdrawn_at,omitempty"`
+
+	UnavailableOptionIndices []int                  `json:"unavailable_option_indices,omitempty"`
+	AnswerReview             *DecisionReviewReceipt `json:"answer_review,omitempty"`
+}
+
+type DecisionRef struct {
+	ID ID
+	Scope
+}
+
+type DecisionReport struct {
+	DecisionID      ID
+	DecisionVersion int64
+	MemberID        ID
+	TurnID          ID
+	SourceMessageID ID
 }
 
 type AnswerInput struct {

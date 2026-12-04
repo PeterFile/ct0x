@@ -52,6 +52,11 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
+			if tc.mode == "pi-warm" {
+				if status, err := p.ProbeProvider(ctx, "pi"); err != nil || status.Account != domain.AccountLoggedIn {
+					t.Fatalf("initial probe: %+v, %v", status, err)
+				}
+			}
 			req := domain.RunRequest{ProviderID: "pi", SessionID: "warm-session", CWD: t.TempDir(),
 				Prompt: "only new input", MCPURL: srv.URL + "/api/v1/member-tools/mcp",
 				ClaimToken: "first", MCPToken: "first"}
@@ -84,6 +89,11 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 				t.Fatalf("idle claim cancel: %v", err)
 			}
 			assertNoBinding()
+			if tc.mode == "pi-warm" {
+				if status, err := p.ProbeProvider(ctx, "pi"); err != nil || status.Account != domain.AccountLoggedIn {
+					t.Fatalf("probe before warm continuation: %+v, %v", status, err)
+				}
+			}
 
 			req.NativeSessionID = first.NativeSessionID
 			req.MCPToken, req.ClaimToken = "second", "second"

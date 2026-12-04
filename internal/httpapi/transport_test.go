@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -48,6 +49,7 @@ func (s apiStub) AuthenticateMember(_ context.Context, token string) (domain.Exe
 func (s apiStub) CallMemberTool(_ context.Context, identity domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
 	return s.tool(identity, call)
 }
+func (apiStub) ObserveMCP(context.Context, domain.ExecutionIdentity) {}
 
 func serverFor(t *testing.T, s domain.Service, addr string) *http.Server {
 	t.Helper()
@@ -144,6 +146,86 @@ func TestRESTMutationAndReconcileStatus(t *testing.T) {
 		if w.Code != tc.status || w.Header().Get("Access-Control-Allow-Origin") != "" {
 			t.Fatalf("%s %s: %d %s", tc.method, tc.target, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestRESTWrappedDomainErrors(t *testing.T) {
+	const privateDetail = "private SQLite detail"
+	const identityMessage = "工作树路径或 Git 登记已变化，记录已保留"
+	const confirmMessage = "请先核对当前磁盘上的文件"
+	writes := []domain.ReconcileDetail{{OperationID: "write-1", ObservedHash: "new", PreimageHash: "old"}}
+	internal := domain.Problem{Code: domain.Internal, Message: "内部错误"}
+	cases := []struct {
+		name   string
+		err    error
+		status int
+		want   domain.Problem
+	}{
+		{
+			name:   "value problem",
+			err:    domain.Problem{Code: domain.PreconditionFailed, Message: identityMessage},
+			status: http.StatusPreconditionFailed,
+			want:   domain.Problem{Code: domain.PreconditionFailed, Message: identityMessage},
+		},
+		{
+			name:   "pointer problem with writes",
+			err:    &domain.Problem{Code: domain.PreconditionRequired, Message: confirmMessage, Writes: writes},
+			status: http.StatusPreconditionRequired,
+			want:   domain.Problem{Code: domain.PreconditionRequired, Message: confirmMessage, Writes: writes},
+		},
+		{
+			name:   "default problem message",
+			err:    &domain.Problem{Code: domain.PreconditionRequired, Writes: writes},
+			status: http.StatusPreconditionRequired,
+			want:   domain.Problem{Code: domain.PreconditionRequired, Message: "请核对写入前后的文件哈希并再次确认", Writes: writes},
+		},
+		{
+			name:   "code",
+			err:    domain.Conflict,
+			status: http.StatusConflict,
+			want:   domain.Problem{Code: domain.Conflict, Message: "操作与当前状态冲突"},
+		},
+		{
+			name:   "deadline",
+			err:    context.DeadlineExceeded,
+			status: http.StatusServiceUnavailable,
+			want:   domain.Problem{Code: domain.Unavailable, Message: "服务暂时不可用"},
+		},
+		{
+			name:   "internal problem",
+			err:    domain.Problem{Code: domain.Internal, Message: privateDetail, Writes: writes},
+			status: http.StatusInternalServerError,
+			want:   internal,
+		},
+		{
+			name:   "unknown problem code",
+			err:    domain.Problem{Code: "unknown", Message: privateDetail, Writes: writes},
+			status: http.StatusInternalServerError,
+			want:   internal,
+		},
+		{
+			name:   "unexpected error",
+			err:    errors.New(privateDetail),
+			status: http.StatusInternalServerError,
+			want:   internal,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := serverFor(t, apiStub{reconcile: func(domain.ReconcileInput) (domain.ReconcileResult, error) {
+				return domain.ReconcileResult{}, fmt.Errorf("%s: %w", privateDetail, tc.err)
+			}}, DefaultAddress)
+			response := callHTTP(t, s, http.MethodPost, "/api/v1/projects/p/attempts/a/reconcile", `{"process":{"pid":2},"mode":"failed_reconciled"}`, nil)
+			var body struct {
+				Error domain.Problem `json:"error"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode response: %v", err)
+			}
+			if response.Code != tc.status || !reflect.DeepEqual(body.Error, tc.want) || strings.Contains(response.Body.String(), privateDetail) {
+				t.Fatalf("response = %d %s, want %d %+v", response.Code, response.Body.String(), tc.status, tc.want)
+			}
+		})
 	}
 }
 
@@ -253,6 +335,19 @@ func TestBoundedSSEPaginationCursorNotAckAndChineseErrors(t *testing.T) {
 	}
 }
 
+func TestVerifierMCPLoopbackBoundary(t *testing.T) {
+	server := serverFor(t, nil, DefaultAddress)
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	foreign := callHTTP(t, server, "POST", domain.VerifierMCPPath, body, http.Header{"Origin": {"http://localhost:5173"}})
+	if foreign.Code != http.StatusForbidden || foreign.Header().Get("WWW-Authenticate") != "" {
+		t.Fatalf("development origin reached verifier authentication: %d %s", foreign.Code, foreign.Body.String())
+	}
+	local := callHTTP(t, server, "POST", domain.VerifierMCPPath, body, http.Header{"Origin": {"http://" + server.Addr}})
+	if local.Code != http.StatusUnauthorized || local.Header().Get("WWW-Authenticate") != `Bearer realm="aw_verifier"` {
+		t.Fatalf("same-origin request did not reach verifier authentication: %d %s", local.Code, local.Body.String())
+	}
+}
+
 func TestMCPToolIdentityForgingRejected(t *testing.T) {
 	identity := domain.ExecutionIdentity{Scope: domain.Scope{ProjectID: "bound-project", ChannelID: "bound-channel", ThreadID: "bound-thread"}, MemberID: "bound-member", SessionID: "bound-session", Generation: 9}
 	var calls int
@@ -299,7 +394,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			}
 		}
 	}
-	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != 16 {
+	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != 19 {
 		t.Fatalf("tools/list: %d %s (%v)", list.Code, list.Body.String(), err)
 	}
 	names := make(map[string]bool)

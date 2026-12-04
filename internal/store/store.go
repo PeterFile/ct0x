@@ -176,12 +176,14 @@ func verifyExistingTargetDB(absPath string) error {
 		_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
 		_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
 	}
-	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily || rev != TargetSchemaRev {
+	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily || rev != TargetSchemaRev ||
+		!tableExists(probeDB, "provider_binary_choices") || !tableExists(probeDB, "provider_observations") ||
+		!hasProviderSnapshotSchema(probeDB) || !hasDecisionReporterSchema(probeDB) {
 		closeErr := probeDB.Close()
 		if closeErr != nil {
 			return storeError("关闭探测连接失败", closeErr)
 		}
-		return fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持全新 target_v1（user_version=100），已拒绝启动且未覆盖原文件", domain.Invalid, uv)
+		return fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持 target_v1 %s（user_version=%d），已拒绝启动且未覆盖原文件", domain.Invalid, uv, TargetSchemaRev, TargetUserVersion)
 	}
 	ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
 	closeErr := probeDB.Close()
@@ -247,6 +249,22 @@ func tableExists(db *sql.DB, name string) bool {
 	var cnt int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&cnt)
 	return cnt > 0
+}
+
+func hasProviderSnapshotSchema(db *sql.DB) bool {
+	var present bool
+	err := db.QueryRow(`SELECT EXISTS(
+		SELECT 1 FROM pragma_table_info('provider_status_snapshots') WHERE name='executable_identity' AND pk=5)`).Scan(&present)
+	return err == nil && present
+}
+
+func hasDecisionReporterSchema(db *sql.DB) bool {
+	var present bool
+	err := db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_reporters')
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_decision_reporters_current' AND tbl_name='decision_reporters')
+		AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='decision_reporters_supersede' AND tbl_name='decisions')`).Scan(&present)
+	return err == nil && present
 }
 
 func removeSQLiteFiles(base string) {

@@ -1,12 +1,14 @@
 import { useState } from "react";
 import type {
-  Attempt, AttemptInput, Dependency, DependencyInput, DependencyPin, Review, ReviewInput, Scope, Submission, SubmissionInput,
+  Attempt, AttemptInput, Dependency, DependencyInput, Review, ReviewInput, Scope, Submission, SubmissionInput,
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, Verification, VerificationInput, WorkInput,
 } from "../../api/types";
 import {
   artifactRef, ArtifactFields, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
   projectPath, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
+import { TaskCollaboration, verificationRequestStatus } from "./task-collaboration";
 
 export const runStates = {
   starting: "正在启动",
@@ -27,6 +29,19 @@ const taskStates: Record<TaskStatus, string> = {
 };
 const outcomes = [["pending", "待验证"], ["passed", "通过"], ["failed", "失败"], ["inconclusive", "结论不明"]] as const;
 const dependencyConditions = [["submitted", "已提交"], ["verified", "已验证"], ["accepted", "已接纳"]] as const;
+
+function submissionVersions(submissions: Submission[] = [], includeText = false) {
+  return submissions.flatMap(submission => {
+    const artifacts = submission.artifacts ?? [];
+    const textOnly = includeText && artifacts.length === 0;
+    const refs = textOnly ? [{ artifact_id: "", version_id: "" }] : artifacts;
+    return refs.map(ref => ({
+      key: JSON.stringify([submission.id, ref.artifact_id, ref.version_id]),
+      label: `${submission.summary} · 任务版本 ${submission.task_revision} · ${textOnly ? "文字提交" : `成果版本 ${ref.version_id}`}`,
+      pin: { ...ref, submission_id: submission.id, task_revision: submission.task_revision },
+    }));
+  });
+}
 
 type ViewProps = { context: PanelContext; write: Write };
 type TaskProps = ViewProps & { path: string; task: TaskDetails };
@@ -57,29 +72,51 @@ export function Tasks({ context, write }: ViewProps) {
 function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & {
   path: string; tasks: Task[]; onCreated: (id: string) => void;
 }) {
+  const scope = context.scope as Scope;
+  const [selection, setSelection] = useState<ChannelSelection>();
   const [upstream, setUpstream] = useState<Task>();
-  const upstreamOptions = upstream && !tasks.some(task => task.id === upstream.id) ? [upstream, ...tasks] : tasks;
-  const submissions = usePage<Submission>(context, upstream ? path + "/" + id(upstream.id) + "/submissions" : "");
-  const versions = submissions.data?.items.flatMap(submission => (submission.artifacts ?? []).map(ref => ({
-    key: JSON.stringify([submission.id, ref.version_id]),
-    label: `${submission.summary} · 任务版本 ${submission.task_revision} · 成果版本 ${ref.version_id}`,
-    pin: { ...ref, submission_id: submission.id, task_revision: submission.task_revision },
-  }))) ?? [];
+  const [pinVersion, setPinVersion] = useState(false);
+  const [versionKey, setVersionKey] = useState("");
+  const source = selectedChannelScope(scope, selection);
+  const sameScope = source?.project_id === scope.project_id && source.channel_id === scope.channel_id;
+  const sourcePath = source ? channelPath(source) + "/tasks" : "";
+  const sourceTasks = usePage<Task>(context, selection ? sourcePath : "");
+  const upstreamTasks = selection ? sourceTasks.data?.items ?? [] : tasks;
+  const upstreamOptions = upstream && !upstreamTasks.some(task => task.id === upstream.id) ? [upstream, ...upstreamTasks] : upstreamTasks;
+  const needsPin = !!selection || pinVersion;
+  const submissions = usePage<Submission>(context, needsPin && sourcePath && upstream ? sourcePath + "/" + id(upstream.id) + "/submissions" : "");
+  const versions = submissionVersions(submissions.data?.items, sameScope);
+  const version = versions.find(option => option.key === versionKey);
+  const canSubmit = !!source && (!needsPin || !!version);
+
+  function selectUpstream(task?: Task) {
+    setUpstream(task);
+    setPinVersion(false);
+    setVersionKey("");
+  }
+
+  const upstreamSelect = <Select name="dependency_task" label="上游任务" selected={upstream?.id ?? ""}
+    options={upstreamOptions.map(task => [task.id, task.title])} placeholder={selection ? "选择上游任务" : "无依赖"}
+    onChange={next => selectUpstream(upstreamOptions.find(task => task.id === next))} />;
+
   return <Form onSubmit={async data => {
-    const version = versions.find(option => option.key === value(data, "dependency_version"));
-    if (upstream && !version) return;
-    const body: TaskInput = {
+    if (!canSubmit) return;
+    const selectedPin = version?.pin;
+    const pin = selectedPin?.version_id === "" ?
+      { submission_id: selectedPin.submission_id, task_revision: selectedPin.task_revision } : selectedPin;
+    const body: Omit<TaskInput, "dependencies"> = {
       title: value(data, "title"), description: optional(data, "description"), acceptance: value(data, "acceptance"),
       kind: value(data, "kind") === "coding" ? "coding" : "general",
-      assignee_member_id: optional(data, "assignee_member_id"), thread_id: context.scope?.thread_id,
+      assignee_member_id: optional(data, "assignee_member_id"), thread_id: scope.thread_id,
       verification_required: data.has("verification"), workspace_write: data.has("workspace_write"),
-      dependencies: upstream && version ? [{
-        dependency_task_id: upstream.id,
-        ready_when: value(data, "dependency_condition") as DependencyInput["ready_when"],
-        pin: version.pin,
-      }] : undefined,
     };
-    const result = await write.send<Task>(path, "POST", body, "任务已登记。");
+    const dependencies = upstream ? [{
+      ...sourceChannelFields(source, scope),
+      dependency_task_id: upstream.id,
+      ready_when: value(data, "dependency_condition") as DependencyInput["ready_when"],
+      ...(pin && { pin }),
+    }] : undefined;
+    const result = await write.send<Task>(path, "POST", { ...body, dependencies }, "任务已登记。");
     if (result) onCreated(result.id);
   }}>
     <Field name="title" label="任务目标" required />
@@ -89,18 +126,28 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
     <Select name="assignee_member_id" label="负责成员" options={memberOptions(context.members)} placeholder="未指定" />
     <Check name="verification" label="要求独立验证" />
     <Check name="workspace_write" label="请求工作区写入" />
-    <label>上游任务<select value={upstream?.id ?? ""} onChange={event => setUpstream(upstreamOptions.find(task => task.id === event.target.value))}>
-      <option value="">无依赖</option>
-      {upstreamOptions.map(task => <option key={task.id} value={task.id}>{task.title}</option>)}
-    </select></label>
-    {upstream && <Data {...submissions}>
-      {versions.length ? <Select key={upstream.id} name="dependency_version" label="上游成果版本"
-        options={versions.map(version => [version.key, version.label])} placeholder="选择要钉选的版本" required /> :
-        <p>此页没有可钉选的提交成果。</p>}
-      {submissions.controls}
+    <ChannelScopePicker context={context} mode="source" selection={selection} onChange={next => {
+      setSelection(next);
+      selectUpstream();
+    }} />
+    {selection ? source && <Data {...sourceTasks}>{upstreamSelect}{sourceTasks.controls}</Data> : upstreamSelect}
+    {upstream && <>
       <Select name="dependency_condition" label="依赖就绪条件" options={dependencyConditions} initial="accepted" />
-    </Data>}
-    <Submit busy={write.busy || (!!upstream && versions.length === 0)} label="创建任务" />
+      {!selection && <label className="ops-check">
+        <input type="checkbox" checked={pinVersion} onChange={event => {
+          setPinVersion(event.currentTarget.checked);
+          setVersionKey("");
+        }} />钉选上游提交版本
+      </label>}
+      {needsPin && <Data {...submissions}>
+        {versions.length ? <Select name="dependency_version" label={sameScope ? "上游提交版本" : "上游成果版本"} selected={version?.key ?? ""} onChange={setVersionKey}
+          options={versions.map(version => [version.key, version.label])} placeholder="选择要钉选的版本" required /> :
+          <p>此页没有可钉选的提交成果。</p>}
+        {submissions.controls}
+      </Data>}
+    </>}
+    {selection && version && <p>开工前，请给负责成员授权读取所选成果版本。</p>}
+    <Submit busy={write.busy || !canSubmit} label="创建任务" />
   </Form>;
 }
 
@@ -128,6 +175,7 @@ function TaskDetailsView(props: TaskProps) {
     </details>}
     <Attempts {...props} />
     <Inputs {...props} />
+    <TaskCollaboration {...props} />
     <Results {...props} />
     <details><summary>依赖与版本钉选</summary>
       <section>
@@ -234,6 +282,9 @@ function Results({ context, write, path, task }: TaskProps) {
   const current = task.current_submission_id;
   const currentSubmission = submissions.data?.items.find(submission => submission.id === current);
   const terminal = task.status === "accepted" || task.status === "cancelled";
+  const requiresMemberVerification = task.verification_required && currentSubmission?.submitted_by === "user";
+  const canRecordVerification = current && !terminal && (!task.verification_required ||
+    (currentSubmission && !requiresMemberVerification));
   return <details><summary>提交、验证与验收</summary><section>
     <h4>提交记录</h4>
     <Data {...submissions}>
@@ -259,14 +310,17 @@ function Results({ context, write, path, task }: TaskProps) {
     </Form>}
     <h4>独立验证</h4>
     <Data {...checks}>
-      {checks.data?.items.length ? checks.data.items.map(check => <article key={check.id}><Facts rows={[
-        ["验证类型", check.kind], ["结论", outcomes.find(([key]) => key === check.outcome)?.[1]], ["证据", check.evidence],
-        ["验证人", check.verifier_id], ["对应提交", check.submission_id],
-      ]} /></article>) : <p>尚无验证记录。</p>}
+      {checks.data?.items.length ? checks.data.items.map(check => {
+        const status = verificationRequestStatus(check);
+        return <article key={check.id}><Facts rows={[
+          ["验证类型", check.kind], ["请求状态", status], ["结论", status ? undefined : outcomes.find(([key]) => key === check.outcome)?.[1]],
+          ["证据", check.evidence], ["验证人", check.verifier_id], ["对应提交", check.submission_id],
+        ]} /></article>;
+      }) : <p>尚无验证记录。</p>}
       {checks.controls}
     </Data>
-    {current && !terminal && (task.verification_required && currentSubmission?.submitted_by === "user" ?
-      <p>此结果由你提交。请拒收后由负责成员重新提交，再记录独立验证。</p> : <Form onSubmit={data => {
+    {requiresMemberVerification && !terminal && <p>在「任务内协作」中为当前提交安排成员独立验证。</p>}
+    {canRecordVerification && <Form onSubmit={data => {
       const body: VerificationInput = { submission_id: current, kind: value(data, "kind"),
         outcome: value(data, "outcome") as VerificationInput["outcome"], evidence: optional(data, "evidence") };
       return write.send(path + "/verifications", "POST", body, "独立验证已记录。");
@@ -276,7 +330,7 @@ function Results({ context, write, path, task }: TaskProps) {
       {task.verification_required && <p>记录验证结论时，请填写当前提交版本的证据。</p>}
       <Field name="evidence" label="验证证据" multiline />
       <Submit busy={write.busy} label="记录独立验证" />
-    </Form>)}
+    </Form>}
     <h4>人工验收</h4>
     <Data {...reviews}>
       {reviews.data?.items.length ? reviews.data.items.map(review => <article key={review.id}><Facts rows={[
@@ -307,25 +361,66 @@ function ReviewForm({ submission, path, write }: { submission: string; path: str
   </Form>;
 }
 
-function Pin({ pin, task, path, write }: TaskProps & { pin: Dependency }) {
+function Pin({ pin, ...props }: TaskProps & { pin: Dependency }) {
+  const [opened, setOpened] = useState(false);
+  const { task } = props;
   return <article>
     <Facts rows={[
       ["依赖任务", pin.dependency_task_id], ["就绪条件", dependencyConditions.find(([key]) => key === pin.ready_when)?.[1]],
+      ["来源项目", pin.source_project_id], ["来源频道", pin.source_channel_id],
       ["固定成果", pin.pin?.artifact_id], ["固定版本", pin.pin?.version_id], ["来源提交", pin.pin?.submission_id],
       ["来源任务版本", pin.pin?.task_revision], ["改绑前版本", pin.rebound_from_version_id], ["改绑时间", pin.rebound_at],
     ]} />
-    {task.status === "open" && <details><summary>改绑依赖版本</summary><Form onSubmit={data => {
-      const body: DependencyPin = {
-        artifact_id: value(data, "artifact_id"), version_id: value(data, "version_id"),
-        submission_id: value(data, "submission_id"), task_revision: Number(value(data, "task_revision")),
-      };
-      return write.send(path + "/dependencies/" + id(pin.dependency_task_id) + "/rebind", "POST", body, "依赖版本已改绑。");
+    {(task.status === "open" || task.status === "handover_pending") && <details onToggle={event => {
+      if (event.currentTarget.open) setOpened(true);
     }}>
-      <Field name="artifact_id" label="新成果 ID" required />
-      <Field name="version_id" label="新成果版本 ID" required />
-      <Field name="submission_id" label="来源提交 ID" required />
-      <label>来源任务版本<input name="task_revision" type="number" min="1" required /></label>
-      <Submit busy={write.busy} label="确认改绑" />
-    </Form></details>}
+      <summary>改绑依赖版本</summary>
+      {opened && <RebindForm key={pin.pin?.submission_id} dependency={pin} {...props} />}
+    </details>}
   </article>;
+}
+
+function RebindForm({ dependency, context, path, write }: TaskProps & { dependency: Dependency }) {
+  const scope = context.scope as Scope;
+  const sourceScope = {
+    project_id: dependency.source_project_id ?? scope.project_id,
+    channel_id: dependency.source_channel_id ?? scope.channel_id,
+  };
+  const sameScope = sourceScope.project_id === scope.project_id && sourceScope.channel_id === scope.channel_id;
+  const tasks = channelPath(sourceScope) + "/tasks";
+  const current = dependency.pin;
+  const upstreamID = dependency.dependency_task_id;
+  const upstream = useRead<TaskDetails>(context, tasks + "/" + id(upstreamID));
+  const [source, setSource] = useState(upstreamID);
+  const repairs = upstream.data?.lineage?.filter(link => link.parent_task_id === upstreamID &&
+    (current ? link.parent_submission_id === current.submission_id : sameScope && link.kind === "repair")) ?? [];
+  const sourceID = repairs.some(link => link.child_task_id === source) ? source : upstreamID;
+  const submissions = usePage<Submission>(context, tasks + "/" + id(sourceID) + "/submissions");
+  const versions = submissionVersions(submissions.data?.items, sameScope).filter(({ pin }) =>
+    !current || pin.submission_id !== current.submission_id || pin.artifact_id !== current.artifact_id || pin.version_id !== current.version_id);
+  const versionLabel = versions.some(({ pin }) => pin.version_id === "") ? "提交版本" : "成果版本";
+
+  return <Form onSubmit={data => {
+    const selection = versions.find(option => option.key === value(data, "dependency_version"));
+    if (!selection) return;
+    return write.send(path + "/dependencies/" + id(upstreamID) + "/rebind", "POST", selection.pin, "依赖版本已改绑。");
+  }}>
+    <label>版本来源任务<select value={sourceID} onChange={event => setSource(event.target.value)}>
+      <option value={upstreamID}>{upstream.data?.title ?? upstreamID}</option>
+      {repairs.map(link => <RepairOption key={link.id} context={context} path={tasks} taskID={link.child_task_id} />)}
+    </select></label>
+    {upstream.error && <p role="alert">{upstream.error}</p>}
+    <Data {...submissions}>
+      {versions.length ? <Select key={sourceID} label={`可改绑${versionLabel}`} name="dependency_version"
+        options={versions.map(version => [version.key, version.label])} placeholder={`选择${versionLabel}`} required /> :
+        <p>此页没有其他可选提交成果。</p>}
+      {submissions.controls}
+    </Data>
+    <Submit busy={write.busy || versions.length === 0} label="确认改绑" />
+  </Form>;
+}
+
+function RepairOption({ context, path, taskID }: { context: PanelContext; path: string; taskID: string }) {
+  const task = useRead<Task>(context, path + "/" + id(taskID));
+  return <option value={taskID} disabled={!!task.error}>{task.data?.title ?? `修复任务 · ${taskID}`}</option>;
 }

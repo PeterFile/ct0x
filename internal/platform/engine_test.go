@@ -16,6 +16,7 @@ import (
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
+	"agentworkspace/internal/provider"
 	"agentworkspace/internal/store"
 )
 
@@ -29,7 +30,7 @@ var process = domain.ProcessIdentity{PID: 422, PGID: 422, StartedAt: "test-time"
 
 func (p *testProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
 	return []domain.ProviderStatus{{ID: "test", Path: "/test", Version: "1", Install: domain.InstallPresent, Account: domain.AccountLoggedIn,
-		Connectivity: domain.ConnectivityUnchecked, Capabilities: domain.AdapterCapabilities{Resume: true}}}, nil
+		Connectivity: domain.ConnectivityUnchecked, Capabilities: domain.AdapterCapabilities{Resume: true}, MCPToolRoute: true}}, nil
 }
 func (p *testProvider) Run(ctx context.Context, r domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	p.runs <- r
@@ -69,7 +70,7 @@ type fixture struct {
 	scope domain.Scope
 }
 
-func newFixture(t *testing.T) fixture {
+func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {
 	t.Helper()
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
@@ -82,7 +83,11 @@ func newFixture(t *testing.T) fixture {
 		}
 	})
 	p := &testProvider{runs: make(chan domain.RunRequest, 30)}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
+	var executor domain.Provider = p
+	if len(adapters) > 0 {
+		executor = newGenericEvidenceRegistry(t, p, adapters...)
+	}
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, executor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +200,7 @@ func TestNativeDeltaAndAcceptedUsage(t *testing.T) {
 	in := domain.MessageInput{Content: "第一条", RecipientMemberIDs: []domain.ID{one.ID}}
 	f.message(t, in, key("first"))
 	first := nextRun(t, f.p)
-	if first.NativeSessionID != "" || !strings.Contains(first.Prompt, "第一条") {
+	if first.SingleUse || first.NativeSessionID != "" || !strings.Contains(first.Prompt, "第一条") {
 		t.Fatalf("first %+v", first)
 	}
 	waitFor(t, func() bool {
@@ -208,7 +213,7 @@ func TestNativeDeltaAndAcceptedUsage(t *testing.T) {
 	in.Content = "第二条"
 	f.message(t, in, key("second"))
 	second := nextRun(t, f.p)
-	if second.NativeSessionID != "native" || second.PromptCacheKey != first.PromptCacheKey || strings.Contains(second.Prompt, "第一条") || !strings.Contains(second.Prompt, "第二条") {
+	if second.SingleUse || second.NativeSessionID != "native" || second.PromptCacheKey != first.PromptCacheKey || strings.Contains(second.Prompt, "第一条") || !strings.Contains(second.Prompt, "第二条") {
 		t.Fatalf("delta %+v", second)
 	}
 	waitFor(t, func() bool {

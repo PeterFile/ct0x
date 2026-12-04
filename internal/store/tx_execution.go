@@ -2,6 +2,9 @@ package store
 
 import (
 	"errors"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -9,13 +12,14 @@ import (
 
 const sessionSelect = `SELECT id,project_id,channel_id,thread_id,member_id,provider_id,native_session_id,
 	COALESCE(resumed_from_session_id,''),delivered_through_sequence,context_revision,compaction_state,
-	COALESCE(compacted_through_sequence,0),COALESCE(compacted_through_message_id,''),compaction_requested_at,
+	COALESCE(compacted_through_sequence,0),COALESCE(compacted_through_message_id,''),COALESCE(compaction_summary_json,''),compaction_requested_at,
 	compaction_completed_at,compaction_error,created_at,updated_at FROM sessions WHERE project_id=? AND channel_id=?`
 
 func scanSession(s scanner) (x domain.Session, err error) {
 	err = s.Scan(&x.ID, &x.ProjectID, &x.ChannelID, &x.ThreadID, &x.MemberID, &x.ProviderID, &x.NativeSessionID, &x.ResumedFromID,
 		&x.DeliveredThroughSequence, &x.ContextRevision, &x.CompactionState, &x.CompactedThroughSequence, &x.CompactedThroughMessageID,
-		maybeWhen(&x.CompactionRequestedAt), maybeWhen(&x.CompactionCompletedAt), &x.CompactionError, when(&x.CreatedAt), when(&x.UpdatedAt))
+		&x.CompactionSummaryJSON, maybeWhen(&x.CompactionRequestedAt), maybeWhen(&x.CompactionCompletedAt),
+		&x.CompactionError, when(&x.CreatedAt), when(&x.UpdatedAt))
 	return
 }
 
@@ -37,11 +41,12 @@ func (r repository) MemberSession(s domain.Scope, member domain.ID) (domain.Sess
 func (r repository) SaveSession(s domain.Session) error {
 	return r.change(`INSERT INTO sessions(id,project_id,channel_id,thread_id,member_id,provider_id,native_session_id,
 		resumed_from_session_id,delivered_through_sequence,context_revision,compaction_state,compacted_through_sequence,
-		compacted_through_message_id,compaction_requested_at,compaction_completed_at,compaction_error,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+		compacted_through_message_id,compaction_summary_json,compaction_requested_at,compaction_completed_at,compaction_error,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
 		native_session_id=excluded.native_session_id,delivered_through_sequence=excluded.delivered_through_sequence,
 		context_revision=excluded.context_revision,compaction_state=excluded.compaction_state,
 		compacted_through_sequence=excluded.compacted_through_sequence,compacted_through_message_id=excluded.compacted_through_message_id,
+		compaction_summary_json=excluded.compaction_summary_json,
 		compaction_requested_at=excluded.compaction_requested_at,compaction_completed_at=excluded.compaction_completed_at,
 		compaction_error=excluded.compaction_error,updated_at=excluded.updated_at WHERE project_id=excluded.project_id
 		AND channel_id=excluded.channel_id AND thread_id=excluded.thread_id AND member_id=excluded.member_id
@@ -49,7 +54,8 @@ func (r repository) SaveSession(s domain.Session) error {
 		AND COALESCE(excluded.compacted_through_sequence,0)>=COALESCE(compacted_through_sequence,0)`,
 		domain.PreconditionFailed, s.ID, s.ProjectID, s.ChannelID, s.ThreadID, s.MemberID, s.ProviderID, s.NativeSessionID, nullZero(s.ResumedFromID),
 		s.DeliveredThroughSequence, s.ContextRevision, s.CompactionState, nullZero(s.CompactedThroughSequence), nullZero(s.CompactedThroughMessageID),
-		optionalTime(s.CompactionRequestedAt), optionalTime(s.CompactionCompletedAt), s.CompactionError, stamp(s.CreatedAt), stamp(s.UpdatedAt))
+		nullZero(s.CompactionSummaryJSON), optionalTime(s.CompactionRequestedAt), optionalTime(s.CompactionCompletedAt),
+		s.CompactionError, stamp(s.CreatedAt), stamp(s.UpdatedAt))
 }
 
 func (r repository) MarkInterruptedCompactions(at time.Time, reason string) error {
@@ -120,14 +126,150 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 	if err != nil {
 		return run, err
 	}
-	run.Reads, err = readList(r, func(row scanner) (read domain.WorkspaceRead, err error) {
-		err = row.Scan(jsonInto(&read), &read.ID, when(&read.CreatedAt))
+	run.RunActivity, err = r.runActivity(t, domain.PageQuery{Limit: maxLimit})
+	if err != nil {
+		return run, err
+	}
+	if t.State == domain.RunFailedReconciled || t.State == domain.RunAbortedAfterCrash {
+		rec, recErr := readOne(r, func(row scanner) (out domain.RunReconciliation, err error) {
+			var payload struct {
+				Process domain.ProcessIdentity `json:"process"`
+				Mode    domain.ReconcileMode   `json:"mode"`
+			}
+			err = row.Scan(&out.AuditID, jsonInto(&payload), when(&out.CreatedAt))
+			out.Process, out.Mode = payload.Process, payload.Mode
+			return
+		}, `SELECT id,payload_json,created_at FROM audit_events INDEXED BY idx_audit_events_entity
+			WHERE entity_type='turn' AND entity_id=? AND event_type='execution_reconciled'
+			AND project_id=? AND channel_id=? ORDER BY seq DESC LIMIT 1`,
+			t.ID, t.ProjectID, t.ChannelID)
+		if recErr == nil {
+			run.Reconciliation = &rec
+		} else if !errors.Is(recErr, domain.NotFound) {
+			return run, recErr
+		}
+	}
+	return run, nil
+}
+
+const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`
+
+func (r repository) SubmissionArtifactReadSequence(t domain.Turn, submission domain.ID) (int64, error) {
+	return readOne(r, func(row scanner) (seq int64, err error) {
+		err = row.Scan(&seq)
 		return
-	}, `SELECT payload_json,id,created_at FROM audit_events
-		WHERE entity_type='turn' AND entity_id=? AND event_type='workspace_read'
-		AND project_id=? AND channel_id=? AND actor_id=? ORDER BY seq DESC LIMIT 200`,
-		t.ID, t.ProjectID, t.ChannelID, t.MemberID)
-	return run, err
+	}, `WITH reads AS (
+		SELECT a.payload_json->>'artifact_id' AS artifact_id,a.payload_json->>'version_id' AS version_id,MIN(a.seq) AS first_seq
+		FROM audit_events a INDEXED BY idx_audit_events_entity
+		WHERE `+runAuditScope+` AND a.event_type='artifact_read' GROUP BY 1,2
+	)
+		SELECT COALESCE(CASE WHEN COUNT(*)=COUNT(r.first_seq) THEN MAX(r.first_seq) END,0)
+		FROM submission_artifacts s LEFT JOIN reads r ON r.artifact_id=s.artifact_id AND r.version_id=s.version_id
+		WHERE s.submission_id=?`, t.ID, t.ProjectID, t.ChannelID, t.MemberID, submission)
+}
+
+func (r repository) AgentRunActivity(id domain.ID, q domain.PageQuery) (domain.RunActivity, error) {
+	t, err := r.Turn(id)
+	if err != nil {
+		return domain.RunActivity{}, err
+	}
+	return r.runActivity(t, q)
+}
+
+func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunActivity, error) {
+	verification, verdictSequence, err := r.runVerification(t)
+	if err != nil {
+		return domain.RunActivity{}, err
+	}
+	type auditEntry struct {
+		seq  int64
+		kind string
+	}
+	args := []any{t.ID, t.ProjectID, t.ChannelID, t.MemberID}
+	page, err := readPage(r, func(row scanner) (entry auditEntry, err error) {
+		err = row.Scan(&entry.seq, &entry.kind)
+		return
+	}, q, func(entry auditEntry) []string { return []string{strconv.FormatInt(entry.seq, 10)} },
+		`SELECT a.seq,a.event_type FROM audit_events a INDEXED BY idx_audit_events_entity WHERE `+runAuditScope+
+			` AND a.event_type IN ('run_message','artifact_read','workspace_read')`, "a.seq", args...)
+	out := domain.RunActivity{NextCursor: page.NextCursor, Verification: verification}
+	if err != nil || len(page.Items) == 0 {
+		return out, err
+	}
+	window := append(args, page.Items[len(page.Items)-1].seq, page.Items[0].seq)
+	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "run_message" }) {
+		out.Messages, err = readList(r, scanMessage, messageSelect+` JOIN audit_events a INDEXED BY idx_audit_events_entity
+			ON a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.actor_id=m.sender_id
+			AND json_extract(a.payload_json,'$.message_id')=m.id
+			WHERE `+runAuditScope+` AND a.event_type='run_message' AND a.seq BETWEEN ? AND ?
+			AND m.thread_id=? AND m.source_kind='member' ORDER BY a.seq DESC`, append(window, t.ThreadID)...)
+		if err != nil {
+			return out, err
+		}
+	}
+	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "artifact_read" }) {
+		var proofSequence int64
+		var proofArtifacts map[domain.ArtifactRef]bool
+		if verification != nil && verification.Outcome == domain.VerificationPassed && verification.ArtifactReadSequence > 0 {
+			proofSequence = verification.ArtifactReadSequence
+			proofArtifacts = make(map[domain.ArtifactRef]bool, len(verification.Artifacts))
+			for _, ref := range verification.Artifacts {
+				proofArtifacts[ref] = true
+			}
+		}
+		out.ArtifactReads, err = readList(r, func(row scanner) (read domain.ArtifactRead, err error) {
+			var seq int64
+			err = row.Scan(jsonInto(&read.ArtifactRef), &read.ID, when(&read.CreatedAt), &seq)
+			read.SupportsVerdict = seq <= proofSequence && proofArtifacts[read.ArtifactRef]
+			if verdictSequence > 0 {
+				read.VerdictPosition = domain.BeforeVerdict
+				if seq > verdictSequence {
+					read.VerdictPosition = domain.AfterVerdict
+				}
+			}
+			return
+		}, `SELECT a.payload_json,a.id,a.created_at,a.seq FROM audit_events a INDEXED BY idx_audit_events_entity
+			WHERE `+runAuditScope+` AND a.event_type='artifact_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
+		if err != nil {
+			return out, err
+		}
+	}
+	if slices.ContainsFunc(page.Items, func(entry auditEntry) bool { return entry.kind == "workspace_read" }) {
+		out.Reads, err = readList(r, func(row scanner) (read domain.WorkspaceRead, err error) {
+			err = row.Scan(jsonInto(&read), &read.ID, when(&read.CreatedAt))
+			return
+		}, `SELECT a.payload_json,a.id,a.created_at FROM audit_events a INDEXED BY idx_audit_events_entity
+			WHERE `+runAuditScope+` AND a.event_type='workspace_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
+	}
+	return out, err
+}
+
+func (r repository) runVerification(t domain.Turn) (*domain.Verification, int64, error) {
+	wake, err := r.Wakeup(t.WakeupID)
+	if err != nil {
+		return nil, 0, err
+	}
+	request, verifying := strings.CutPrefix(wake.Reason, domain.VerifierWakeupPrefix)
+	if !verifying {
+		return nil, 0, nil
+	}
+	var seq int64
+	verdict, err := readOne(r, func(row scanner) (out domain.Verification, err error) {
+		err = scanVerificationColumns(row, &out, &seq)
+		return
+	}, verificationColumns+`,COALESCE((SELECT a.seq FROM audit_events a
+		WHERE a.id=v.id AND `+runAuditScope+` AND a.event_type=?),0)`+verificationTables+verificationScope+
+		` AND v.task_id=? AND v.verifier_id=? AND v.outcome<>'pending'
+		AND v.evidence_json->>'request_id'=? AND v.evidence_json->>'turn_id'=?`,
+		t.ID, t.ProjectID, t.ChannelID, t.MemberID, domain.VerificationRecordedEvent,
+		t.ProjectID, t.ChannelID, wake.TaskID, t.MemberID, request, t.ID)
+	if errors.Is(err, domain.NotFound) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	return &verdict, seq, nil
 }
 
 func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQuery) (domain.Page[domain.AgentRun], error) {
@@ -152,6 +294,10 @@ func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQue
 
 func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 	run := domain.AgentRun{Turn: t, Trust: domain.TrustedLocal}
+	if t.Receipt != nil && t.Receipt.Provider != nil && t.Receipt.Provider.Selection.Bound() &&
+		t.Receipt.Provider.Trust == domain.ProviderSandbox {
+		run.Trust = domain.ProviderSandbox
+	}
 	attempt, err := r.TurnAttempt(t.ID)
 	if err == nil {
 		run.Attempt = &attempt
@@ -175,9 +321,11 @@ func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 		}
 		run.Reply = &reply
 	}
-	if err := r.tx.QueryRowContext(r.ctx, `SELECT COALESCE((SELECT text FROM run_explanations WHERE turn_id=? AND project_id=?
-		AND channel_id=? AND thread_id=? AND member_id=?),'')`,
-		t.ID, t.ProjectID, t.ChannelID, t.ThreadID, t.MemberID).Scan(&run.PublicExplanation); err != nil {
+	if err := r.tx.QueryRowContext(r.ctx, `SELECT m.name,COALESCE(e.text,''),e.created_at FROM channel_members m
+		LEFT JOIN run_explanations e ON e.turn_id=? AND e.thread_id=? AND e.project_id=m.project_id
+		AND e.channel_id=m.channel_id AND e.member_id=m.id
+		WHERE m.project_id=? AND m.channel_id=? AND m.id=?`,
+		t.ID, t.ThreadID, t.ProjectID, t.ChannelID, t.MemberID).Scan(&run.MemberName, &run.PublicExplanation, maybeWhen(&run.PublicExplanationAt)); err != nil {
 		return run, dbError(err)
 	}
 	run.Skills, err = r.TurnSkills(t.ID)

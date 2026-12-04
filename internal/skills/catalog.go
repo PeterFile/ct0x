@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"agentworkspace/internal/domain"
 )
@@ -228,6 +229,14 @@ func (root Root) entry(id Identity, metadata Metadata) Entry {
 func (c *Catalog) inspect(root openedRoot, name string, remaining int64) (Metadata, string, int64, error) {
 	skill, err := root.handle.OpenRoot(name + "/.")
 	if err != nil {
+		if errors.Is(err, syscall.ENOTDIR) {
+			if info, statErr := root.handle.Stat(name); statErr == nil && !info.IsDir() {
+				err = os.ErrNotExist
+			}
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return Metadata{}, "", 0, fmt.Errorf("%w：%w", invalid("技能目录不存在"), os.ErrNotExist)
+		}
 		return Metadata{}, "", 0, invalid("技能目录越界或无法打开")
 	}
 	defer skill.Close()
@@ -262,6 +271,9 @@ func (c *Catalog) inspect(root openedRoot, name string, remaining int64) (Metada
 func openRegular(root *os.Root, name string, max int64) (*os.File, error) {
 	f, err := root.OpenFile(name, os.O_RDONLY|readFlags, 0)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w：%w", invalid("文件不存在"), os.ErrNotExist)
+		}
 		return nil, invalid("文件越界、链接循环或无法打开")
 	}
 	info, err := f.Stat()

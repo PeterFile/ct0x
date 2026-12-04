@@ -19,12 +19,14 @@ type wire struct {
 	input, output *os.File
 	incoming      chan json.RawMessage
 	done          chan struct{}
-	result        chan error
+	scanErr       error
 	identity      domain.ProcessIdentity
 	command       *exec.Cmd
 }
 
 var protocolError = domain.Problem{Code: domain.Unavailable, Message: "提供方协议回执不完整或不匹配"}
+
+const maxWireFrame = 16 << 20
 
 func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEvent) error) (*wire, error) {
 	stdin, input, err := os.Pipe()
@@ -62,7 +64,7 @@ func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEven
 		output.Close()
 		return nil, startErr
 	}
-	w := &wire{ctx: ctx, input: input, output: output, incoming: make(chan json.RawMessage, 16), done: make(chan struct{}), result: make(chan error, 1), command: cmd}
+	w := &wire{ctx: ctx, input: input, output: output, incoming: make(chan json.RawMessage, 16), done: make(chan struct{}), command: cmd}
 	w.identity, err = identify(cmd.Process.Pid)
 	if err != nil || w.identity.PGID != cmd.Process.Pid || w.identity.BootID == "" || w.identity.StartedAt == "" {
 		cmd.Process.Kill()
@@ -94,7 +96,7 @@ func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEven
 	go func() {
 		defer close(w.incoming)
 		scan := bufio.NewScanner(output)
-		scan.Buffer(make([]byte, 64<<10), 16<<20)
+		scan.Buffer(make([]byte, 64<<10), maxWireFrame)
 		for scan.Scan() {
 			frame := append(json.RawMessage(nil), scan.Bytes()...)
 			select {
@@ -103,6 +105,7 @@ func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEven
 				return
 			}
 		}
+		w.scanErr = scan.Err()
 	}()
 	return w, nil
 }
@@ -122,44 +125,87 @@ func (w *wire) send(value any) error {
 }
 
 func (w *wire) read(value any) error {
+	raw, err := w.next(nil)
+	if errors.Is(err, io.EOF) {
+		return io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, value); err != nil {
+		return protocolError
+	}
+	return nil
+}
+
+func (w *wire) next(cancel <-chan struct{}) (json.RawMessage, error) {
+	if err := w.ctx.Err(); err != nil {
+		return nil, err
+	}
 	select {
 	case <-w.ctx.Done():
-		return w.ctx.Err()
+		return nil, w.ctx.Err()
+	case <-cancel:
+		return nil, errAdapterCancelRequested
 	case raw, ok := <-w.incoming:
 		if !ok {
-			return io.ErrUnexpectedEOF
+			if w.scanErr != nil {
+				return nil, protocolError
+			}
+			return nil, io.EOF
 		}
-		if err := json.Unmarshal(raw, value); err != nil {
-			return protocolError
-		}
-		return nil
+		return raw, nil
 	}
 }
 
 func (w *wire) close() bool {
+	exit, absent, _ := w.finish(nil)
+	return exit == 0 && absent
+}
+
+func (w *wire) finish(onFrame func(json.RawMessage) error) (exit int, absent bool, frameErr error) {
 	w.input.Close()
-	go func() {
-		for range w.incoming {
-		}
-	}()
-	go func() { w.result <- w.command.Wait() }()
+	result := make(chan error, 1)
+	go func() { result <- w.command.Wait() }()
 	timer := time.NewTimer(3 * time.Second)
 	defer timer.Stop()
-	clean := false
-	select {
-	case err := <-w.result:
-		clean = err == nil
-	case <-timer.C:
-		live, err := identify(w.identity.PID)
-		if err == nil && live == w.identity {
-			_ = syscall.Kill(-w.identity.PGID, syscall.SIGKILL)
-		}
+	exit = -1
+	frames, wait := w.incoming, result
+drain:
+	for wait != nil || (onFrame != nil && frames != nil) {
 		select {
-		case <-w.result:
-		case <-time.After(time.Second):
+		case raw, ok := <-frames:
+			if !ok {
+				frames = nil
+				if onFrame != nil && frameErr == nil && w.scanErr != nil {
+					frameErr = protocolError
+				}
+			} else if onFrame != nil && frameErr == nil {
+				frameErr = onFrame(raw)
+			}
+		case err := <-wait:
+			wait = nil
+			if err == nil {
+				exit = 0
+			} else if failure, ok := err.(*exec.ExitError); ok {
+				exit = failure.ExitCode()
+			}
+		case <-timer.C:
+			exit = -1
+			if wait != nil {
+				live, err := identify(w.identity.PID)
+				if err == nil && live == w.identity {
+					_ = syscall.Kill(-w.identity.PGID, syscall.SIGKILL)
+				}
+				select {
+				case <-wait:
+				case <-time.After(time.Second):
+				}
+			}
+			break drain
 		}
 	}
 	close(w.done)
 	w.output.Close()
-	return clean && errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH)
+	return exit, errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH), frameErr
 }

@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
@@ -37,6 +39,16 @@ type rpcResult struct {
 }
 
 func memberMCP(s domain.Service) http.HandlerFunc {
+	return toolMCP(s, domain.MemberMCPName, memberTools[:], domain.Service.AuthenticateMember, domain.Service.CallMemberTool)
+}
+
+func verifierMCP(s domain.Service) http.HandlerFunc {
+	return toolMCP(s, domain.VerifierMCPName, verifierTools[:], domain.Service.AuthenticateVerifier, domain.Service.CallVerifierTool)
+}
+
+func toolMCP(s domain.Service, name string, tools []toolDefinition,
+	authenticate func(domain.Service, context.Context, string) (domain.ExecutionIdentity, error),
+	callTool func(domain.Service, context.Context, domain.ExecutionIdentity, domain.MemberCall) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, err := readRequest(r, ""); err != nil {
 			writeProblem(w, err)
@@ -44,18 +56,18 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 		}
 		auth := r.Header.Values("Authorization")
 		if len(auth) != 1 {
-			mcpUnauthorized(w)
+			mcpUnauthorized(w, name)
 			return
 		}
 		scheme, token, ok := strings.Cut(auth[0], " ")
 		if !ok || !strings.EqualFold(scheme, "bearer") || !validKey(token) {
-			mcpUnauthorized(w)
+			mcpUnauthorized(w, name)
 			return
 		}
-		identity, err := s.AuthenticateMember(r.Context(), token)
+		identity, err := authenticate(s, r.Context(), token)
 		if err != nil {
 			if errors.Is(err, domain.Unauthorized) {
-				mcpUnauthorized(w)
+				mcpUnauthorized(w, name)
 				return
 			}
 			writeProblem(w, err)
@@ -92,6 +104,8 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 			}
 			return
 		}
+		deliveryCtx := context.WithoutCancel(r.Context())
+		observe := func() { s.ObserveMCP(deliveryCtx, identity) }
 		switch call.Method {
 		case "initialize":
 			var params struct {
@@ -110,8 +124,8 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 			writeRPCResult(w, call.ID, map[string]any{
 				"protocolVersion": domain.MemberMCPVersion,
 				"capabilities":    map[string]any{"tools": struct{}{}},
-				"serverInfo":      map[string]string{"name": domain.MemberMCPName, "version": "1.0.0"},
-			})
+				"serverInfo":      map[string]string{"name": name, "version": "1.0.0"},
+			}, observe)
 		case "ping", "tools/list":
 			var params struct {
 				Meta map[string]json.RawMessage `json:"_meta"`
@@ -121,19 +135,19 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 				return
 			}
 			if call.Method == "ping" {
-				writeRPCResult(w, call.ID, struct{}{})
+				writeRPCResult(w, call.ID, struct{}{}, observe)
 				return
 			}
 			writeRPCResult(w, call.ID, struct {
-				Tools [16]toolDefinition `json:"tools"`
-			}{memberTools})
+				Tools []toolDefinition `json:"tools"`
+			}{tools}, observe)
 		case "tools/call":
 			var params toolParams
 			if !decodeObject(call.Params, &params, false) {
 				writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
 				return
 			}
-			for _, tool := range memberTools {
+			for _, tool := range tools {
 				if tool.Name != params.Name {
 					continue
 				}
@@ -146,8 +160,20 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 					writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
 					return
 				}
-				result, err := s.CallMemberTool(r.Context(), identity, domain.MemberCall{Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input)})
-				writeToolResult(w, call.ID, result, err)
+				var receipt domain.ToolResponseReceipt
+				result, err := callTool(s, r.Context(), identity, domain.MemberCall{
+					Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input),
+					DeferReceipt: func(record domain.ToolResponseReceipt) { receipt = record },
+				})
+				writeToolResult(w, call.ID, result, err, func() {
+					observe()
+					if receipt == nil {
+						return
+					}
+					if err := receipt(deliveryCtx); err != nil {
+						slog.Error("MCP 工具响应回执落盘失败", "turn_id", identity.TurnID, "tool", tool.Name, "error", err)
+					}
+				})
 				return
 			}
 			writeRPCError(w, 200, call.ID, -32602, "未定义此成员工具")
@@ -157,8 +183,8 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 	}
 }
 
-func mcpUnauthorized(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="aw_member"`)
+func mcpUnauthorized(w http.ResponseWriter, name string) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="`+name+`"`)
 	writeProblem(w, domain.Unauthorized)
 }
 
@@ -201,11 +227,13 @@ func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code i
 	WriteJSON(w, status, rpcResult{Version: "2.0", ID: id, Error: &rpcError{code, message}})
 }
 
-func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any) {
-	WriteJSON(w, http.StatusOK, rpcResult{Version: "2.0", ID: id, Result: result})
+func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any, observe func()) {
+	if writeJSON(w, http.StatusOK, rpcResult{Version: "2.0", ID: id, Result: result}) && observe != nil {
+		observe()
+	}
 }
 
-func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err error) {
+func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err error, observe func()) {
 	var code domain.Code
 	if err != nil {
 		if errors.Is(err, domain.Invalid) {
@@ -219,9 +247,10 @@ func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err 
 	var payload any = result
 	if err != nil {
 		payload = domain.Problem{Code: code, Message: code.Error()}
+		observe = nil
 	}
-	body, encodeErr := json.Marshal(payload)
-	if encodeErr != nil || len(body) > MaxJSONBodyBytes {
+	body, encodeErr := domain.MarshalMCPToolPayload(payload)
+	if encodeErr != nil {
 		writeRPCError(w, http.StatusOK, id, -32603, domain.Internal.Error())
 		return
 	}
@@ -232,5 +261,5 @@ func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err 
 	writeRPCResult(w, id, struct {
 		Content []content `json:"content"`
 		IsError bool      `json:"isError"`
-	}{[]content{{"text", string(body)}}, err != nil})
+	}{[]content{{"text", string(body)}}, err != nil}, observe)
 }

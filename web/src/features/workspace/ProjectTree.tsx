@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, errorText, projectPath, request } from "../../api/client";
 import type { Channel, ChannelInput, Project, ProjectInput } from "../../api/types";
+import { DirectoryField } from "../directories/DirectoryField";
 
 type Props = {
   workspace?: string;
@@ -17,6 +18,7 @@ type Props = {
 
 export function ProjectTree({ workspace, projects, channels, projectId, channelId, error, onProject, onChannel, onCreated }: Props) {
   const [form, setForm] = useState<"folder" | "project" | "channel" | null>(null);
+  const [rootPath, setRootPath] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -36,8 +38,8 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
         onCreated("channel");
         onChannel(projectId, channel.id);
       } else {
-        const root_path = String(data.get("root") ?? "").trim() || undefined;
-        if (form === "folder" && !root_path) return setFailure("请输入本机目录路径。");
+        const root_path = form === "folder" ? rootPath : undefined;
+        if (form === "folder" && !root_path) return setFailure("请选择本机目录。");
         const body: ProjectInput = { name, description, root_path, default_policy_tier: "chat_only" };
         const project = await request<Project>(`${api}/projects`, { method: "POST", body });
         onCreated("project");
@@ -53,13 +55,14 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
 
   function show(next: typeof form) {
     setFailure("");
+    setRootPath("");
     setForm(next);
   }
 
   return <>
     <header className="im-brand"><span className="brand-mark" aria-hidden="true" /><h1>{workspace ?? "协作工作台"}</h1></header>
     <div className="tree-actions">
-      <button onClick={() => show("folder")}>打开文件夹</button>
+      <button onClick={() => show("folder")}>打开已有文件夹</button>
       <button onClick={() => show("project")}>新建项目</button>
     </div>
     <div className="im-tree-body">
@@ -67,10 +70,10 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
       {form && <form className="ws-form" key={form} onSubmit={create}>
         <h2>{form === "channel" ? "新建频道" : form === "folder" ? "从文件夹新建项目" : "新建项目"}</h2>
         <label>名称<input name="name" required autoFocus /></label>
-        {form === "folder" && <label>本机目录路径<input name="root" required placeholder="/本机目录" /></label>}
+        {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} onSelect={setRootPath} />}
         <label>简介<input name="description" /></label>
         {form !== "channel" && <small>默认仅聊天，无目录读取或写入授权。</small>}
-        <div className="button-row"><button disabled={busy}>创建</button><button type="button" onClick={() => show(null)}>关闭</button></div>
+        <div className="button-row"><button disabled={busy || (form === "folder" && !rootPath)}>创建</button><button type="button" onClick={() => show(null)}>关闭</button></div>
         {failure && <p role="alert">{failure}</p>}
       </form>}
       <nav aria-label="项目与频道" className="project-tree">

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { FormEvent, KeyboardEvent } from "react";
 import { ApiError, errorText, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import { useQuery } from "../../api/queries";
-import type { Member, Message, MessageInput, MessageResult, Routing, Thread, ThreadCorrection, ThreadCorrectionInput, ThreadFact } from "../../api/types";
+import type { Decision, Member, Message, MessageInput, MessageResult, Routing, Thread, ThreadCorrection, ThreadCorrectionInput, ThreadFact } from "../../api/types";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { history, useFeed } from "./history";
 
@@ -37,11 +37,13 @@ type Props = {
   visible: boolean;
   jump?: { id: string; ticket: number };
   mention?: { id: string; ticket: number };
+  authorizations?: ReadonlyMap<string, Decision>;
+  onAuthorization: (decision: Decision) => void;
   onThread: (id?: string) => void;
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ path, members, threads, messageRevision, threadRevision, correctionId, visible, jump, mention, onThread, onSent }: Props) {
+export function Chat({ path, members, threads, messageRevision, threadRevision, correctionId, visible, jump, mention, authorizations, onAuthorization, onThread, onSent }: Props) {
   const draftKey = `aw:v1:draft:${path}`;
   const positionKey = `aw:v1:position:${path}`;
   const messagesPath = `${path}/messages`;
@@ -212,6 +214,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
         const threadId = message.effective_thread_id ?? message.thread_id;
         const thread = threadId ? threadById.get(threadId) : undefined;
         const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
+        const authorization = authorizations?.get(message.id);
         return <article key={message.id} className="message" data-message={message.id} data-located={located === message.id}>
           {sender ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
             <span className="member-avatar" aria-hidden="true">{label(message).slice(0, 1)}</span>}
@@ -222,6 +225,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
             <div className="message-actions">
               <button onClick={() => { storeDraft({ ...draft, quote: message }); textarea.current?.focus(); }}>回复</button>
               <button onClick={() => { setTopicMessage(message); onThread(threadId); }}>{thread?.title ?? "话题归属"}</button>
+              {authorization && <button onClick={() => onAuthorization(authorization)}>查看授权预览</button>}
             </div>
             {topicMessage?.id === message.id && <TopicEditor path={path} message={message} threads={threads} revision={threadRevision} onClose={() => { setTopicMessage(null); onThread(undefined); }} onCorrected={id => { void loadTarget(message.id); onThread(id); }} />}
           </div>

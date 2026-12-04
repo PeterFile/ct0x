@@ -1,6 +1,7 @@
 .ws-shell {
   display: grid;
   grid-template-columns: 5.5rem var(--column-side) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   height: 100svh;
   min-height: 0;
   overflow: hidden;
@@ -45,6 +46,18 @@
   font-size: var(--text-meta);
   text-align: center;
 }
+.ws-decision-notice {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-block-start: var(--border-accent);
+  background: var(--color-panel);
+}
 .ws-sidebar,
 .ws-shell :is(.im-chat, .im-context) {
   display: flex;
@@ -77,12 +90,6 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
-}
-.ws-shell .im-list-heading {
-  padding: var(--space-2) var(--space-5);
-  font: var(--weight-normal) var(--text-small)/var(--leading-body) var(--font-mono);
-  color: var(--color-muted);
-  border-block-end: var(--border-rule);
 }
 .ws-shell :is(.im-tree-body, .im-context-body) {
   flex: 1;
@@ -124,16 +131,8 @@
   font-size: var(--text-small);
   color: var(--color-muted);
 }
-.ws-shell .discussion-content {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.ws-shell :is(.discussion-scope:not([hidden]), .discussion-feed) {
-  height: 100%;
-  min-height: 0;
-}
 .ws-shell .discussion-feed {
+  height: 100%;
   grid-template-rows: minmax(0, 1fr) auto;
 }
 .ws-shell .message-history {

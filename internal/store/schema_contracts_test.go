@@ -205,7 +205,7 @@ func TestDDLContractTaskThreadM2NAndPinnedArtifactRebind(t *testing.T) {
 			`INSERT INTO submission_artifacts(submission_id, artifact_id, version_id, project_id, channel_id) VALUES('sub1','art1','ver1','p1','c1')`,
 			`INSERT INTO submission_artifacts(submission_id, artifact_id, version_id, project_id, channel_id) VALUES('sub2','art1','ver2','p1','c1')`,
 			`INSERT INTO decisions(id, project_id, channel_id, thread_id, task_id, assignment_id, kind, relay, recipient_id, source_message_id, version, question_json, author_member_id, author_turn_id, status, created_at) VALUES('dec_rebind','p1','c1','th1','tsk2',NULL,'decision','origin_thread','user','msg1',1,'{"question":"是否切换至 ver2？"}','m_coord','trn2','open','` + stamp + `')`,
-			`INSERT INTO task_dependencies(task_id, dependency_task_id, project_id, channel_id, ready_when, pinned_dependency_revision, pinned_submission_id, pinned_artifact_id, pinned_version_id, created_at) VALUES('tsk2','tsk1','p1','c1','accepted',1,'sub1','art1','ver1','` + stamp + `')`,
+			`INSERT INTO task_dependencies(task_id, dependency_task_id, project_id, channel_id, source_project_id, source_channel_id, ready_when, pinned_dependency_revision, pinned_submission_id, pinned_artifact_id, pinned_version_id, created_at) VALUES('tsk2','tsk1','p1','c1','p1','c1','accepted',1,'sub1','art1','ver1','` + stamp + `')`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
@@ -216,6 +216,37 @@ func TestDDLContractTaskThreadM2NAndPinnedArtifactRebind(t *testing.T) {
 		t.Fatalf("m2n/pin fixture commit failed: %v", err)
 	}
 
+	t.Run("cross-channel pin", func(t *testing.T) {
+		if _, err := st.writeDB.ExecContext(ctx,
+			`INSERT INTO tasks(id,project_id,channel_id,title,acceptance,status,revision,created_at)
+			VALUES('tsk_c2','p1','c2','Down Task','Use exact pin','open',1,?)`, stamp); err != nil {
+			t.Fatal(err)
+		}
+		const insert = `INSERT INTO task_dependencies(task_id,dependency_task_id,project_id,channel_id,source_project_id,source_channel_id,
+			cross_scope_authorized_by,pinned_dependency_revision,pinned_submission_id,pinned_artifact_id,pinned_version_id,created_at)
+			VALUES('tsk_c2','tsk1','p1','c2','p1',?,?,1,'sub1','art1',?,?)`
+		for _, invalid := range []struct {
+			source, version string
+			author          any
+		}{
+			{"c1", "ver1", nil},
+			{"c1", "ver1", "agent"},
+			{"c2", "ver1", "user"},
+			{"c1", "ver2", "user"},
+		} {
+			if _, err := st.writeDB.ExecContext(ctx, insert, invalid.source, invalid.author, invalid.version, stamp); err == nil {
+				t.Errorf("mismatched cross-channel pin was stored: %+v", invalid)
+			}
+		}
+		if _, err := st.writeDB.ExecContext(ctx, insert, "c1", "user", "ver1", stamp); err != nil {
+			t.Fatalf("exact authorized cross-channel pin was rejected: %v", err)
+		}
+	})
+
+	if _, err := st.writeDB.ExecContext(ctx,
+		`UPDATE task_dependencies SET pinned_dependency_revision=2, pinned_submission_id='sub2', pinned_version_id='ver2' WHERE task_id='tsk2' AND dependency_task_id='tsk1'`); err == nil {
+		t.Fatal("pinned dependency changed without a human rebind")
+	}
 	if _, err := st.writeDB.ExecContext(ctx,
 		`UPDATE task_dependencies SET pinned_dependency_revision=2, pinned_submission_id='sub2', pinned_version_id='ver2', rebound_from_version_id='ver1', rebound_by='m_coord', rebound_at=? WHERE task_id='tsk2' AND dependency_task_id='tsk1'`,
 		stamp); err == nil {
@@ -487,7 +518,7 @@ func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
 		for _, q := range []string{
 			`INSERT INTO artifacts(id, project_id, channel_id, name, current_version_id, created_at) VALUES('art1','p1','c1','a.md','ver1','` + stamp + `')`,
 			`INSERT INTO artifact_versions(id, artifact_id, project_id, channel_id, author_id, blob_hash, size, applied, created_at) VALUES('ver1','art1','p1','c1','m_temp','` + shaA + `',10,1,'` + stamp + `')`,
-			`INSERT INTO artifact_read_grants(id, project_id, channel_id, thread_id, delivery_id, message_id, recipient_member_id, artifact_id, version_id, created_at) VALUES('arg1','p1','c1','th1','del1','msg1','m_temp','art1','ver1','` + stamp + `')`,
+			`INSERT INTO artifact_read_grants(id, project_id, channel_id, thread_id, delivery_id, message_id, recipient_member_id, source_project_id, source_channel_id, artifact_id, version_id, created_at) VALUES('arg1','p1','c1','th1','del1','msg1','m_temp','p1','c1','art1','ver1','` + stamp + `')`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {
 				return err
@@ -523,6 +554,65 @@ func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
 	}
 }
 
+func TestDDLContractSkillAndPendingWakeupIndexes(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(targetSchemaSQL); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		table, index, query string
+		args                []any
+	}{
+		{
+			table: "skill_snapshots",
+			index: "idx_skill_snapshots_name_scope_source",
+			query: scopedSkillSelect + ` ORDER BY s.name DESC, s.id DESC LIMIT ?`,
+			args:  []any{"p", "c", "p", "c", 51},
+		},
+		{
+			table: "wakeups",
+			index: "idx_wakeups_pending_attempt",
+			query: wakeupSelect + ` WHERE project_id=? AND channel_id=? AND attempt_id=? AND state='pending'`,
+			args:  []any{"p", "c", "a"},
+		},
+	} {
+		t.Run(tc.index, func(t *testing.T) {
+			var ddl string
+			if err := db.QueryRow(`SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name=? AND name=?`,
+				tc.table, tc.index).Scan(&ddl); err != nil {
+				t.Errorf("read index %s on %s from shipped DDL: %v", tc.index, tc.table, err)
+			}
+
+			rows, err := db.Query(`EXPLAIN QUERY PLAN `+tc.query, tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var plan []string
+			for rows.Next() {
+				var detail string
+				if err := rows.Scan(new(int), new(int), new(int), &detail); err != nil {
+					t.Fatal(err)
+				}
+				plan = append(plan, detail)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(strings.Join(plan, "\n"), tc.index) {
+				t.Errorf("plan %q does not use %s", plan, tc.index)
+			}
+			t.Logf("DDL = %q, plan = %q", ddl, plan)
+		})
+	}
+}
+
 func TestRepositoryHotLookupsUseScopedIndexes(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "indexed.sqlite"))
 	if err != nil {
@@ -533,6 +623,7 @@ func TestRepositoryHotLookupsUseScopedIndexes(t *testing.T) {
 		{`SELECT id FROM messages WHERE project_id='p' AND channel_id='c' AND sequence<100 ORDER BY sequence DESC LIMIT 50`, "idx_messages_channel_seq"},
 		{`SELECT id FROM tasks WHERE project_id='p' AND channel_id='c' ORDER BY created_at DESC,id DESC LIMIT 50`, "idx_tasks_scope_created"},
 		{`SELECT task_id FROM attempts WHERE turn_id='turn'`, "idx_attempts_turn"},
+		{wakeupSelect + ` WHERE project_id='p' AND channel_id='c' AND attempt_id='a' AND state='pending'`, "idx_wakeups_pending_attempt"},
 		{`SELECT message_id FROM channel_dispatch_intents WHERE state='pending' ORDER BY sequence LIMIT 50`, "idx_channel_dispatch_sequence_pending"},
 	} {
 		var detail string

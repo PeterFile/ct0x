@@ -2,6 +2,8 @@ package platform
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -30,12 +32,33 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		(actor != domain.LocalUser && t.Assignment.MemberID != actor) {
 		return out, domain.PreconditionFailed
 	}
+	if err := requireCurrentDependencies(tx, t); err != nil {
+		return out, err
+	}
 	if scope.ThreadID == "" {
 		scope.ThreadID = t.ThreadID
 	}
 	out = domain.Submission{ID: newID(), SubmissionInput: in, TaskID: id, TaskRevision: t.Revision, SubmittedBy: actor, CreatedAt: now()}
+	var grantIDs []domain.ID
+	if actor != domain.LocalUser {
+		grantIDs, err = submissionArtifactGrantIDs(tx, scope, out)
+		if err != nil {
+			return domain.Submission{}, err
+		}
+	}
 	if err := tx.InsertSubmission(scope, out); err != nil {
 		return out, err
+	}
+	if len(grantIDs) != 0 {
+		proof := struct {
+			ThreadID domain.ID   `json:"thread_id"`
+			GrantIDs []domain.ID `json:"grant_ids"`
+		}{ThreadID: scope.ThreadID, GrantIDs: grantIDs}
+		if err := tx.InsertAudit(domain.AuditEvent{ID: out.ID, Scope: scope, ActorID: actor,
+			Type: domain.SubmissionArtifactGrantsEvent, EntityType: "submission", EntityID: out.ID,
+			Payload: auditPayload(proof), CreatedAt: out.CreatedAt}); err != nil {
+			return out, err
+		}
 	}
 	t.Status, t.CurrentSubmissionID = domain.TaskSubmitted, out.ID
 	if err := tx.SaveTask(t.Task); err != nil {
@@ -61,6 +84,61 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	return out, nil
 }
 
+func submissionArtifactGrantIDs(r domain.Reader, scope domain.Scope, sub domain.Submission) ([]domain.ID, error) {
+	_, required, err := loadSubmissionArtifactVersions(r, scope, sub)
+	if err != nil || len(required) == 0 {
+		return nil, err
+	}
+	grants, err := r.ActiveSubmissionArtifactGrants(scope, sub.SubmittedBy, required)
+	if err != nil {
+		return nil, err
+	}
+	covered := make(map[domain.ArtifactRef]bool, len(required))
+	grantIDs := make([]domain.ID, 0, len(grants))
+	for _, grant := range grants {
+		covered[grant.ArtifactRef] = true
+		grantIDs = append(grantIDs, grant.ReadGrantID)
+	}
+	if len(covered) != len(required) {
+		return nil, domain.Forbidden
+	}
+	return grantIDs, nil
+}
+
+func submissionArtifactVersions(r domain.Reader, scope domain.Scope, sub domain.Submission) (map[domain.ArtifactRef]domain.ArtifactVersion, error) {
+	versions, required, err := loadSubmissionArtifactVersions(r, scope, sub)
+	if err != nil || len(required) == 0 {
+		return versions, err
+	}
+	granted, err := r.SealedSubmissionArtifactGrants(scope, sub.SubmittedBy, sub.ID, required)
+	if err != nil {
+		return nil, err
+	}
+	if len(granted) != len(required) {
+		return nil, domain.Problem{Code: domain.Forbidden, Message: "无法确认当前提交仍有有效的原始成果读取授权。请拒收后确认授权并重新提交。"}
+	}
+	return versions, nil
+}
+
+func loadSubmissionArtifactVersions(r domain.Reader, scope domain.Scope, sub domain.Submission) (map[domain.ArtifactRef]domain.ArtifactVersion, []domain.ArtifactRef, error) {
+	versions := make(map[domain.ArtifactRef]domain.ArtifactVersion, len(sub.Artifacts))
+	var needsGrant []domain.ArtifactRef
+	for _, ref := range sub.Artifacts {
+		if _, ok := versions[ref]; ok {
+			continue
+		}
+		v, err := r.ArtifactVersion(scope, ref)
+		if err != nil {
+			return nil, nil, err
+		}
+		if sub.SubmittedBy != domain.LocalUser && !memberCanReadArtifact(v, sub.SubmittedBy, sub.TaskID) {
+			needsGrant = append(needsGrant, ref)
+		}
+		versions[ref] = v
+	}
+	return versions, needsGrant, nil
+}
+
 func (s *Service) Verify(ctx context.Context, scope domain.Scope, id domain.ID, in domain.VerificationInput, m domain.Mutation) (domain.Verification, error) {
 	return mutate(ctx, s, "verify:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
 		sub, err := tx.Submission(scope, in.SubmissionID)
@@ -70,7 +148,8 @@ func (s *Service) Verify(ctx context.Context, scope domain.Scope, id domain.ID, 
 		if sub.TaskID != id {
 			return domain.Verification{}, domain.NotFound
 		}
-		out := domain.Verification{ID: newID(), VerificationInput: in, TaskID: id, VerifierID: domain.LocalUser, CreatedAt: now()}
+		out := domain.Verification{ID: newID(), VerificationInput: in, TaskID: id, TaskRevision: sub.TaskRevision,
+			Artifacts: sub.Artifacts, VerifierID: domain.LocalUser, CreatedAt: now()}
 		task, err := tx.Task(scope, id)
 		if err != nil {
 			return domain.Verification{}, err
@@ -95,17 +174,69 @@ func checkIndependentVerification(sub domain.Submission, check domain.Verificati
 	return nil
 }
 
-func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Submission, independent bool) (bool, error) {
+func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Submission, task domain.TaskDetails) (bool, error) {
+	reportAuthors, err := tx.DeliveredWorkReportAuthors(scope, sub.TaskID, sub.TaskRevision)
+	if err != nil {
+		return false, err
+	}
+	var submittedScope domain.Scope
+	var currentPolicy *domain.Policy
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := tx.Verifications(scope, sub.TaskID, q)
 		if err != nil {
 			return false, err
 		}
 		for _, check := range page.Items {
-			if check.SubmissionID == sub.ID && check.Outcome == domain.VerificationPassed &&
-				(!independent || checkIndependentVerification(sub, check) == nil) {
+			if check.SubmissionID != sub.ID || check.Outcome != domain.VerificationPassed || slices.Contains(reportAuthors, check.VerifierID) ||
+				(task.VerificationRequired && checkIndependentVerification(sub, check) != nil) {
+				continue
+			}
+			if check.RequestID == "" {
 				return true, nil
 			}
+			if currentPolicy == nil {
+				submittedScope, err = submissionVerificationScope(tx, task.Task, sub)
+				if err != nil {
+					return false, err
+				}
+				p, err := policy(tx, submittedScope)
+				if err != nil {
+					return false, err
+				}
+				currentPolicy = &p
+			}
+			if check.PolicyID != currentPolicy.ID {
+				continue
+			}
+			turn, err := tx.Turn(check.TurnID)
+			if errors.Is(err, domain.NotFound) {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			if turn.Scope != submittedScope || turn.MemberID != check.VerifierID {
+				continue
+			}
+			if len(sub.Artifacts) != 0 {
+				if check.ArtifactReadSequence <= 0 {
+					continue
+				}
+				seq, err := tx.SubmissionArtifactReadSequence(turn, sub.ID)
+				if err != nil {
+					return false, err
+				}
+				if seq != check.ArtifactReadSequence {
+					continue
+				}
+			}
+			if err := checkVerifierArtifactAuthors(tx, submittedScope, sub.Artifacts, check.VerifierID); err != nil {
+				if errors.Is(err, domain.Forbidden) {
+					continue
+				}
+				return false, err
+			}
+			return true, nil
 		}
 		if page.NextCursor == "" {
 			return false, nil
@@ -116,32 +247,7 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 
 func (s *Service) Review(ctx context.Context, scope domain.Scope, id domain.ID, in domain.ReviewInput, m domain.Mutation) (domain.Review, error) {
 	return mutate(ctx, s, "review:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Review, error) {
-		out, err := review(tx, events, scope, id, in)
-		if err != nil {
-			return out, err
-		}
-		for q := (domain.PageQuery{Limit: 100}); ; {
-			page, err := tx.PendingDecisions(scope, q)
-			if err != nil {
-				return out, err
-			}
-			for _, d := range page.Items {
-				if d.TaskID != id || d.Question.Action != domain.ReviewSubmission || d.Question.SubmissionID != in.SubmissionID {
-					continue
-				}
-				at := now()
-				d.Status, d.WithdrawnAt = domain.DecisionWithdrawn, &at
-				if err := tx.SaveDecision(d); err != nil {
-					return out, err
-				}
-				emit(events, domain.EventDecision, d.Scope, d.ID)
-			}
-			if page.NextCursor == "" {
-				break
-			}
-			q.Before = page.NextCursor
-		}
-		return out, nil
+		return review(tx, events, scope, id, in)
 	})
 }
 
@@ -154,21 +260,26 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if t.Status != domain.TaskSubmitted || t.CurrentSubmissionID != in.SubmissionID || t.Mandate == nil || t.Assignment == nil {
 		return out, domain.PreconditionFailed
 	}
+	if in.Repair && in.Outcome != domain.ReviewRejected {
+		return out, domain.Invalid
+	}
+	if in.Outcome == domain.ReviewAccepted || in.Repair {
+		if err := requireCurrentDependencies(tx, t); err != nil {
+			return out, err
+		}
+	}
 	sub, err := tx.Submission(scope, in.SubmissionID)
 	if err != nil {
 		return out, err
 	}
 	if in.Outcome == domain.ReviewAccepted && t.VerificationRequired {
-		passed, err := hasPassingVerification(tx, scope, sub, true)
+		passed, err := hasPassingVerification(tx, scope, sub, t)
 		if err != nil {
 			return out, err
 		}
 		if !passed {
 			return out, domain.Problem{Code: domain.Conflict, Message: "请先完成当前提交版本的独立验证"}
 		}
-	}
-	if in.Repair && in.Outcome != domain.ReviewRejected {
-		return out, domain.Invalid
 	}
 	out = domain.Review{ID: newID(), ReviewInput: in, TaskID: id, TaskRevision: t.Revision, ReviewedBy: domain.LocalUser, CreatedAt: now()}
 	if err := tx.InsertReview(scope, out); err != nil {
@@ -199,7 +310,7 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		req := t.TaskInput
 		req.Title = "修复：" + req.Title
 		req.Description = req.Description + "\n拒收原因：" + in.Reason
-		child, err := createTask(tx, events, scope, req)
+		child, err := createTaskWithDependencies(tx, events, scope, req, domain.LocalUser)
 		if err != nil {
 			return out, err
 		}

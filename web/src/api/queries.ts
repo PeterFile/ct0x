@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorText, query, request } from "./client";
+import { errorText, query, request, type ApiRequest } from "./client";
 import type { Page } from "./types";
 
 type Result<T> = { path: string; revision: number; data?: T; error?: string };
@@ -20,11 +20,11 @@ export function useQuery<T>(path: string, revision: number) {
   return result.path === path ? result : { data: undefined, error: undefined };
 }
 
-export async function readPages<T>(path: string, signal: AbortSignal): Promise<T[]> {
+export async function readPages<T>(path: string, signal: AbortSignal, load: ApiRequest = request): Promise<T[]> {
   const items: T[] = [];
   let before = "";
   do {
-    const page = await request<Page<T>>(query(path, { limit: 100, before }), { signal });
+    const page = await load<Page<T>>(query(path, { limit: 100, before }), { signal });
     items.push(...(page.items ?? []));
     if (before === page.next_cursor) break;
     before = page.next_cursor;
@@ -32,17 +32,17 @@ export async function readPages<T>(path: string, signal: AbortSignal): Promise<T
   return items;
 }
 
-export function useCatalog<T>(path: string, revision: number) {
+export function useCatalog<T>(path: string, revision: number, load: ApiRequest = request) {
   const [result, setResult] = useState<Result<T[]>>({ path: "", revision });
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
-    readPages<T>(path, controller.signal).then(data => {
+    readPages<T>(path, controller.signal, load).then(data => {
       if (!controller.signal.aborted) setResult({ path, revision, data });
     }, error => {
       if (!controller.signal.aborted) setResult(previous => ({ path, revision, data: previous.path === path ? previous.data : undefined, error: errorText(error) }));
     });
     return () => controller.abort();
-  }, [path, revision]);
+  }, [path, revision, load]);
   return result.path === path ? result : { data: undefined, error: undefined };
 }

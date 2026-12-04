@@ -1,7 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { Decision, Member, Message } from "./api/types";
+import type { ArtifactReadGrant, Decision, Member, Message } from "./api/types";
+import { DecisionCard } from "./features/inbox/Inbox";
+import { stubDialogMethods } from "./test/dialog";
+
+stubDialogMethods();
 
 const base = "/api/v1";
 const p = (id: string) => `${base}/projects/${id}`;
@@ -43,7 +48,8 @@ function setup() {
   const roster = [author, duplicate];
   const items = [decision("p1", "d1"), decision("p2", "d2")];
   const feed = [message];
-  const options = { dropNextWrite: false, historyPaged: false, inspectTopics: false };
+  const artifactGrants: ArtifactReadGrant[] = [];
+  const options = { dropNextWrite: false, historyPaged: false, inspectTopics: false, authorizationOnSend: false };
   const profiles: unknown[] = [];
   const fetcher = vi.fn(async (source: string, init?: RequestInit) => {
     const url = new URL(source, "http://localhost");
@@ -60,11 +66,21 @@ function setup() {
       if (path.endsWith("/messages")) {
         const result = { ...message, ...body, id: "m-sent", sequence: 2, sender_id: "local-user", source_kind: "local_user_chat", quote_excerpt: body.reply_to_message_id ? message.content : undefined };
         feed.push(result);
+        if (options.authorizationOnSend) {
+          const preview: Decision = { ...decision("p1", "preview"), kind: "authorization", task_id: undefined, thread_id: "t1",
+            source_message_id: result.id, question: { text: "允许保存文件吗？", action: "authorize_work", options: [{ label: "授权本次", effect: "authorize" }] } };
+          items.push(preview);
+          return response({ message: result, deliveries: [], decision: preview });
+        }
         return response({ message: result, deliveries: [] });
       }
       if (path.endsWith("/answer")) {
         const item = items.find(decision => path.includes(`/${decision.id}/`))!;
-        Object.assign(item, { status: "answered", answer_text: body.text });
+        const answer = { ...message, id: item.id + "-answer", project_id: item.project_id, sequence: 3,
+          sender_id: "user", source_kind: "local_user_policy" as const, content: body.text ?? item.question.options?.[body.option_index]?.label ?? "" };
+        feed.push(answer);
+        Object.assign(item, { status: "answered", answer_text: answer.content, answer_option_index: body.option_index,
+          answered_at: now, answer_message_id: answer.id, answer_id: "receipt-" + item.id });
         return response(item);
       }
       if (path === `${base}/projects`) {
@@ -95,8 +111,19 @@ function setup() {
     }
     reads.push(path + search);
     if (path === `${base}/workspace`) return response({ id: "ws", name: "本机工作台" });
+    if (path === `${base}/fs/directories`) {
+      const directory = url.searchParams.get("path");
+      return response(directory ? {
+        node_id: "local", path: directory, parent_path: "/tmp", selectable: true, items: [], truncated: false,
+      } : {
+        node_id: "local", path: "/tmp", selectable: false, items: [{ name: "investigation", path: "/tmp/investigation" }], truncated: false,
+      });
+    }
     if (path === `${base}/projects`) return page(projects);
-    if (path === `${base}/me/pending-decisions`) return page(items.filter(item => item.status === "open"));
+    if (path === `${base}/me/pending-decisions`) return page(items.filter(item => item.status === (url.searchParams.get("status") ?? "open") &&
+      (!url.searchParams.get("project_id") || item.project_id === url.searchParams.get("project_id")) &&
+      (!url.searchParams.get("channel_id") || item.channel_id === url.searchParams.get("channel_id")) &&
+      (!url.searchParams.get("thread_id") || item.thread_id === url.searchParams.get("thread_id"))));
     if (path === `${base}/agent-profiles`) return page(profiles);
     if (path === `${base}/providers`) return response([]);
     if (path.endsWith("/channels")) {
@@ -106,6 +133,9 @@ function setup() {
     if (path.endsWith("/members")) return page(path.startsWith(c("p1")) ? roster : []);
     if (path.endsWith("/threads")) return page(options.inspectTopics ? [{ ...scope, ...stamp, id: "t1", topic_key: "tr", title: "延迟调查", status: "open" }] : []);
     if (path.endsWith("/threads/t1/state")) return response([{ ...scope, kind: "constraint", revision: 1, content: "只看工作日" }]);
+    if (path.endsWith("/policy")) return response({ ...scope, tier: "chat_only", revision: 0, id: "default-policy" });
+    if (path === `${c("p1")}/artifacts`) return page([]);
+    if (path === `${c("p1")}/artifact-read-grants`) return page(artifactGrants);
     if (path.endsWith("/messages")) {
       const after = Number(url.searchParams.get("after_sequence") ?? 0);
       if (path === `${c("p1")}/messages`) return page(feed.filter(item => item.sequence > after));
@@ -120,7 +150,7 @@ function setup() {
     throw Error(`Unexpected GET ${path}`);
   });
   vi.stubGlobal("fetch", fetcher);
-  return { writes, reads, feed, options };
+  return { writes, reads, feed, items, options, artifactGrants };
 }
 
 async function openChannel(project = "支付", channel = "告警") {
@@ -315,9 +345,17 @@ describe("原生工作台", () => {
     const { writes, reads, options } = setup();
     options.historyPaged = true;
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "打开文件夹" }));
+    fireEvent.click(screen.getByRole("button", { name: /打开(?:已有)?文件夹/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "调查" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "本机目录路径" }), { target: { value: "/tmp/investigation" } });
+    fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
+    const picker = screen.getByRole("dialog", { name: "选择本机目录" });
+    expect(within(picker).getByText("本地节点")).toBeVisible();
+    fireEvent.click(await within(picker).findByRole("button", { name: "investigation" }));
+    const select = within(picker).getByRole("button", { name: "选择当前目录" });
+    await waitFor(() => expect(select).toBeEnabled());
+    fireEvent.click(select);
+    await waitFor(() => expect(picker).not.toBeVisible());
+    expect(writes).toHaveLength(0);
     fireEvent.click(screen.getByRole("button", { name: "创建" }));
     expect(await screen.findByRole("button", { name: "调查" })).toBeVisible();
     expect(writes[0]).toMatchObject({ path: `${base}/projects`, body: { name: "调查", root_path: "/tmp/investigation", default_policy_tier: "chat_only" } });
@@ -330,4 +368,323 @@ describe("原生工作台", () => {
     expect(await screen.findByText("第二组搜索结果")).toBeVisible();
     expect(reads.some(path => path.includes("before=older"))).toBe(true);
   });
+});
+
+it("待决作答后从已答回执回到频道中的同一条答复", async () => {
+  const { reads } = setup();
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  const first = (await screen.findAllByRole("article")).find(card => card.textContent?.includes("支付"))!;
+  fireEvent.click(within(first).getByRole("radio", { name: /只看工作日/ }));
+  fireEvent.click(within(first).getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+  const receipts = screen.queryByRole("button", { name: "已答回执" });
+  expect(receipts).not.toBeNull();
+  fireEvent.click(receipts!);
+  const receipt = await screen.findByText("答复已保存 · 只看工作日");
+  expect(reads.some(path => path.includes("status=answered"))).toBe(true);
+  fireEvent.click(within(receipt.closest("article")!).getByRole("button", { name: "查看原频道答复" }));
+  await waitFor(() => expect(screen.getByText("只看工作日").closest("article")).toHaveAttribute("data-located", "true"));
+});
+
+it("业务决定的已答回执重新加载后仍显示所选方案和相同备注", async () => {
+  const { items } = setup();
+  const answers = [
+    { origin: "支付 / 告警", label: "使用方案甲" },
+    { origin: "结算 / 告警", label: "使用方案乙" },
+  ];
+  const question = { text: "这次使用哪套方案？", options: answers.map(({ label }) => ({ label })) };
+  for (const item of items) item.question = question;
+  const note = "周五前";
+  const expected = answers.map(({ label }) => `答复已保存 · ${label} · ${note}`);
+
+  async function readReceipts() {
+    fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
+    return Promise.all(answers.map(async ({ origin }) => {
+      const card = within((await screen.findByText(origin)).closest("article")!);
+      return card.getByText(/^答复已保存/).textContent;
+    }));
+  }
+
+  const { unmount } = render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  for (const { origin, label } of answers) {
+    const card = within((await screen.findByText(origin)).closest("article")!);
+    fireEvent.click(card.getByRole("radio", { name: label }));
+    fireEvent.change(card.getByRole("textbox", { name: "答复" }), { target: { value: note } });
+    fireEvent.click(card.getByRole("button", { name: "提交答复" }));
+    await waitFor(() => expect(screen.queryByText(origin)).not.toBeInTheDocument());
+  }
+  expect.soft(await readReceipts()).toEqual(expected);
+
+  unmount();
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  expect(await readReceipts()).toEqual(expected);
+});
+
+it("授权目录撤回后刷新待办，保留附言并用原始索引提交另一个目录", async () => {
+  const { items, writes } = setup();
+  const authorization: Decision = {
+    ...decision("p1", "directory-approval"), kind: "authorization",
+    question: { text: "选择调查目录", action: "authorize_work", options: [
+      { label: "授权本次调查目录甲", effect: "authorize" },
+      { label: "持续允许调查目录甲", effect: "authorize_permanent" },
+      { label: "授权本次调查目录乙", effect: "authorize" },
+      { label: "持续允许调查目录乙", effect: "authorize_permanent" },
+      { label: "继续讨论", effect: "dismiss" },
+    ] },
+  };
+  items.splice(0, items.length, authorization);
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "授权本次调查目录甲" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "答复" }), { target: { value: "先核对样本" } });
+
+  const refreshed = { ...authorization, unavailable_option_indices: [0, 1] };
+  items[0] = refreshed;
+  FakeSource.instances[0].send("decision", "grant-revoked", { ...scope, entity_id: "revoked-grant" });
+  await waitFor(() => expect(screen.queryAllByRole("radio", { name: /目录甲/ })).toHaveLength(0));
+  expect(screen.getByRole("textbox", { name: "答复" })).toHaveValue("先核对样本");
+  expect(screen.getByRole("button", { name: "提交答复" })).toBeDisabled();
+  expect(screen.getByRole("radio", { name: "继续讨论" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("radio", { name: "授权本次调查目录乙" }));
+  fireEvent.click(screen.getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(writes).toEqual([expect.objectContaining({
+    path: `${base}/me/decisions/${authorization.id}/answer`,
+    body: { version: authorization.version, option_index: 2, text: "先核对样本" },
+  })]));
+});
+
+it("服务端渲染待决卡片时只提供有效选项，并兼容没有选项状态的旧列表", () => {
+  const original: Decision = {
+    ...decision("p1", "server-rendered-authorization"), kind: "authorization",
+    question: { text: "选择目录", action: "authorize_work", options: [{ label: "目录甲" }, { label: "目录乙" }] },
+  };
+  const refreshed = { ...original, unavailable_option_indices: [0] };
+  vi.stubGlobal("localStorage", undefined);
+  try {
+    const markup = (item: Decision) => renderToStaticMarkup(<DecisionCard decision={item} onAnswer={vi.fn()} />);
+    const current = markup(refreshed);
+    expect(current).not.toContain("目录甲");
+    expect(current).toContain("目录乙");
+    expect(markup(original)).toContain("目录甲");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("已答回执从保存的选项和终审结果区分同样的答复文字", async () => {
+  const { items } = setup();
+  const answered = {
+    ...decision("p1", "saved"), status: "answered" as const, answered_at: now, answer_message_id: "internal-answer-id",
+    task_id: "internal-task-id", thread_id: "internal-thread-id",
+  };
+  const options = [{ label: "授权本次", effect: "authorize" }, { label: "持续允许此话题", effect: "authorize_permanent" }];
+  const authorizations = options.map((option, index) => ({
+    ...answered, id: `authorization-${index}`, answer_option_index: index, answer_text: "同意",
+    question: { text: option.label + "的申请", action: "authorize_work" as const, options },
+  }));
+  const review = {
+    ...answered, answer_text: "提交终审决定",
+    question: { text: "请验收交付", action: "review_submission" as const, submission_id: "internal-submission-id" },
+  };
+  const reviews = ([
+    { outcome: "accepted", reason: "相同的验收意见" },
+    { outcome: "rejected", reason: "相同的验收意见" },
+    { outcome: "rejected", reason: "相同的验收意见", repair: true },
+  ] as const).map((answer_review, index) => ({ ...review, id: `review-${index}`, answer_review }));
+  items.splice(0, items.length, ...authorizations, ...reviews, { ...review, id: "legacy-review" });
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
+  const cards = await screen.findAllByRole("article");
+  const summaries = [
+    "授权本次 · 同意", "持续允许此话题 · 同意", "接纳提交 · 相同的验收意见",
+    "拒收 · 相同的验收意见", "拒收并发起修复 · 相同的验收意见", "提交终审决定",
+  ];
+  expect(cards).toHaveLength(summaries.length);
+  for (const [i, summary] of summaries.entries()) {
+    expect.soft(cards[i]).toHaveTextContent(`答复已保存 · ${summary}`);
+    expect.soft(cards[i]).not.toHaveTextContent(/internal-(task|thread|submission|answer)-id/);
+  }
+});
+
+it("首次加载已有待决只显示数量，重新打开时仅提醒新增事项", async () => {
+  const { items } = setup();
+  const { unmount } = await act(async () => render(<App />));
+  expect(screen.getByRole("status", { name: "待我决定：2" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "待决提醒" })).toBeNull();
+
+  unmount();
+  const incoming = { ...decision("p2", "d3"), question: { text: "是否扩大采样？" } };
+  items.push(incoming);
+  render(<App />);
+  expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
+  expect(screen.getByRole("status", { name: "待我决定：3" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "查看新待决" }));
+  expect(screen.getByText(incoming.question.text).closest("article")).toHaveFocus();
+});
+
+it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", async () => {
+  const { items, reads } = setup();
+  const initial = items.splice(0);
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  expect(await screen.findByText("暂无待决事项")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "聊天" }));
+  await openChannel();
+  const source = FakeSource.instances[0];
+  items.push(...initial);
+  act(() => {
+    source.send("decision", "decision-a", { project_id: "p1", channel_id: "c1", entity_id: "d1" });
+    source.send("decision", "decision-b", { project_id: "p2", channel_id: "c1", entity_id: "d2" });
+  });
+  await waitFor(() => {
+    expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("2");
+    expect(screen.getAllByRole("button", { name: "查看新待决" })).toHaveLength(1);
+    expect(screen.getByText("有 2 项新的待决事项")).toBeVisible();
+  });
+  items[0].status = "withdrawn";
+  act(() => source.send("decision", "withdraw-a", { project_id: "p1", channel_id: "c1", entity_id: "d1" }));
+  expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "查看新待决" }));
+  const remaining = (await screen.findByText("是否纳入周末样本？")).closest("article");
+  expect(remaining).toHaveFocus();
+  expect(remaining).toHaveTextContent("结算");
+  expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "聊天" }));
+  const decisionReads = () => reads.filter(path => path.startsWith(`${base}/me/pending-decisions?`));
+  const count = decisionReads().length;
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      source.send("decision", "no-change", { project_id: "p2", channel_id: "c1", entity_id: "d2" });
+      await vi.runOnlyPendingTimersAsync();
+    });
+  } finally { vi.useRealTimers(); }
+  expect(decisionReads()).toHaveLength(count + 1);
+  expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("1");
+  expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
+});
+
+it("其他窗口授予或撤回成果读取权限时刷新已打开的成果面板", async () => {
+  const { artifactGrants, writes } = setup();
+  render(<App />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "成果" }));
+  const panel = within(screen.getByRole("complementary", { name: "频道详情" }));
+  fireEvent.click(panel.getByText("本频道的成果读取授权"));
+  await panel.findByText("此页没有显式读取授权。");
+  const grant: ArtifactReadGrant = {
+    ...scope, ...stamp, id: "read-grant", thread_id: "t1", recipient_member_id: author.id,
+    source_project_id: "p2", source_channel_id: "c2", artifact_id: "report", version_id: "v1", status: "active",
+  };
+  const source = FakeSource.instances[0];
+  const sendGrant = (id: string, channel_id: string) => act(async () => {
+    source.send("grant", id, { ...scope, channel_id, thread_id: grant.thread_id, entity_id: grant.id });
+    await vi.runOnlyPendingTimersAsync();
+  });
+
+  vi.useFakeTimers();
+  try {
+    artifactGrants.push(grant);
+    await sendGrant("other-channel-grant", "c2");
+    expect(panel.getByText("此页没有显式读取授权。")).toBeVisible();
+    await sendGrant("grant-created", scope.channel_id);
+    const row = within(panel.getByText(grant.version_id).closest("article")!);
+    expect(row.getByText("有效")).toBeVisible();
+    expect(row.getByRole("button", { name: "撤回读取授权" })).toBeVisible();
+
+    artifactGrants[0] = { ...grant, status: "revoked", revoked_at: now };
+    await sendGrant("grant-revoked", scope.channel_id);
+    expect(row.getByText("已撤回")).toBeVisible();
+    expect(row.queryByRole("button", { name: "撤回读取授权" })).toBeNull();
+  } finally { vi.useRealTimers(); }
+  expect(writes).toHaveLength(0);
+});
+
+it("聊天请求可打开同一话题的授权预览并保留后续草稿", async () => {
+  const { items, options, writes } = setup();
+  items.splice(0);
+  options.inspectTopics = true;
+  options.authorizationOnSend = true;
+  render(<App />);
+  const input = await openChannel();
+  fireEvent.change(input, { target: { value: "请修改目录中的文件" } });
+  fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  await screen.findByText("请修改目录中的文件");
+  fireEvent.change(input, { target: { value: "保留的后续说明" } });
+  fireEvent.click(await screen.findByRole("button", { name: "查看授权预览" }));
+  const context = screen.getByRole("complementary", { name: "频道详情" });
+  expect(await within(context).findByLabelText("策略适用话题")).toHaveValue("t1");
+  fireEvent.click(await within(context).findByRole("radio", { name: "授权本次" }));
+  fireEvent.click(within(context).getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(writes.at(-1)).toMatchObject({ path: `${base}/me/decisions/preview/answer`, body: { version: 4, option_index: 0 } }));
+  fireEvent.click(within(context).getByRole("button", { name: "关闭详情" }));
+  expect(input).toHaveValue("保留的后续说明");
+});
+
+it("已打开的策略面板跟随点击的授权来源，并保留手动选择直到再次打开预览", async () => {
+  const { feed, items, options, reads, writes } = setup();
+  options.inspectTopics = true;
+  const authorizationA: Decision = {
+    ...decision("p1", "preview-a"), kind: "authorization", task_id: undefined, thread_id: "t1", source_message_id: "source-a",
+    question: { text: "允许调查导出吗？", action: "authorize_work", options: [{ label: "授权本次", effect: "authorize" }] },
+  };
+  const authorizationB: Decision = {
+    ...authorizationA, id: "preview-b", version: 5, thread_id: "t2", source_message_id: "source-b",
+    question: { ...authorizationA.question, text: "允许调查告警吗？" },
+  };
+  feed.splice(0, feed.length,
+    { ...message, id: authorizationA.source_message_id, thread_id: authorizationA.thread_id, content: "请调查导出" },
+    { ...message, id: authorizationB.source_message_id, thread_id: authorizationB.thread_id, sequence: 2, content: "请调查告警" });
+  items.splice(0, items.length, authorizationA, authorizationB);
+  render(<App />);
+  await openChannel();
+  const sourceA = within((await screen.findByText("请调查导出")).closest("article")!);
+  const sourceB = within((await screen.findByText("请调查告警")).closest("article")!);
+  const openPreview = async (source: typeof sourceA) => fireEvent.click(await source.findByRole("button", { name: "查看授权预览" }));
+
+  await openPreview(sourceA);
+  const panel = within(screen.getByRole("complementary", { name: "频道详情" }));
+  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t1");
+  expect(await panel.findByRole("heading", { name: authorizationA.question.text })).toBeVisible();
+  await openPreview(sourceB);
+  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t2");
+  expect(await panel.findByRole("heading", { name: authorizationB.question.text })).toBeVisible();
+  expect(panel.queryByRole("heading", { name: authorizationA.question.text })).toBeNull();
+
+  fireEvent.change(panel.getByLabelText("策略适用话题"), { target: { value: "t1" } });
+  await panel.findByRole("heading", { name: authorizationA.question.text });
+  const policyReads = (thread: string) => reads.filter(path => path === `${c("p1")}/policy?thread_id=${thread}`).length;
+  const beforeRefresh = policyReads("t1");
+  FakeSource.instances[0].send("decision", "preview-refresh", { ...scope, entity_id: authorizationA.id });
+  await waitFor(() => expect(policyReads("t1")).toBeGreaterThan(beforeRefresh));
+  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t1");
+
+  const beforeReopen = policyReads("t2");
+  await openPreview(sourceB);
+  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t2");
+  expect(await panel.findByRole("heading", { name: authorizationB.question.text })).toBeVisible();
+  expect(panel.queryByRole("heading", { name: authorizationA.question.text })).toBeNull();
+  await waitFor(() => expect(policyReads("t2")).toBeGreaterThan(beforeReopen));
+  fireEvent.click(panel.getByRole("radio", { name: "授权本次" }));
+  fireEvent.click(panel.getByRole("button", { name: "提交答复" }));
+  expect(await panel.findByText("答复已保存 · 授权本次")).toBeVisible();
+  expect(writes).toEqual([expect.objectContaining({
+    path: `${base}/me/decisions/${authorizationB.id}/answer`, body: { version: authorizationB.version, option_index: 0 },
+  })]);
+});
+
+it("新增目录授权事件会刷新已打开策略面板的目录授权选项", async () => {
+  const { reads } = setup();
+  render(<App />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "策略" }));
+  const grantReads = () => reads.filter(path => path.startsWith(`${c("p1")}/workspace-grants`)).length;
+  await waitFor(() => expect(grantReads()).toBeGreaterThan(0));
+  const before = grantReads();
+  FakeSource.instances[0].send("grant", "grant-created", { project_id: "p1", channel_id: "c1", entity_id: "g-new" });
+  await waitFor(() => expect(grantReads()).toBeGreaterThan(before));
 });

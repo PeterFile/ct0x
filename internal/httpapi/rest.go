@@ -27,6 +27,8 @@ const (
 	scopeFields       = "project_id channel_id thread_id"
 )
 
+const verificationRequestsPath = taskPath + "/verification-requests"
+
 type request struct {
 	ctx     context.Context
 	r       *http.Request
@@ -60,7 +62,7 @@ func readRequest(r *http.Request, fields string) (request, error) {
 		return q, domain.Invalid
 	}
 	q.query = values
-	for _, name := range strings.Fields("project channel thread profile skill decision run member grant task dep attempt artifact version experience session name") {
+	for _, name := range strings.Fields("project channel thread profile provider skill decision run member grant task dep attempt artifact version experience session name") {
 		if !bounded(r.PathValue(name), 256) {
 			return q, domain.Invalid
 		}
@@ -96,7 +98,7 @@ func readRequest(r *http.Request, fields string) (request, error) {
 			return q, domain.Invalid
 		}
 	}
-	for _, name := range []string{"against", "member_id", "message_id"} {
+	for _, name := range []string{"against", "member_id", "message_id", "read_grant_id"} {
 		if !bounded(values.Get(name), 256) {
 			return q, domain.Invalid
 		}
@@ -197,11 +199,11 @@ func writeProblem(w http.ResponseWriter, err error) {
 		domain.Conflict: 409, domain.PreconditionFailed: 412, domain.PreconditionRequired: 428,
 		domain.Unavailable: 503, domain.Internal: 500,
 	}[problem.Code]
-	if status == 0 {
-		status = 500
+	if status == 0 || problem.Code == domain.Internal {
+		status = http.StatusInternalServerError
 		problem = domain.Problem{Code: domain.Internal}
 	}
-	problem.Message = problem.Code.Error()
+	problem.Message = problem.Error()
 	WriteJSON(w, status, struct {
 		Error domain.Problem `json:"error"`
 	}{problem})

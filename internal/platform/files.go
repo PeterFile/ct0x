@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 
 func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domain.WorkspaceGrant, error) {
 	var g domain.WorkspaceGrant
-	if id == "" || a.task.Mandate == nil || a.attempt.ID == "" {
+	if id == "" || a.task.Mandate == nil || a.attempt.ID == "" || (write && !a.task.WorkspaceWrite) {
 		return g, domain.Forbidden
 	}
 	allowed := false
@@ -26,20 +27,12 @@ func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domai
 	if !allowed {
 		return g, domain.Forbidden
 	}
-	p, err := policy(r, a.turn.Scope)
-	if err != nil {
-		return g, err
-	}
-	explicit := a.task.Mandate.AuthorityKind != domain.PolicyAuthority && a.task.Mandate.PolicyRevision == p.Revision
-	writeAllowed := a.task.WorkspaceWrite && (explicit || policyWriteAllowed(p, a.member.ID, a.task.Mandate.GrantIDs))
-	if (p.Tier == domain.ChatOnly || write) && !writeAllowed {
-		return g, domain.Forbidden
-	}
+	var err error
 	g, err = r.Grant(a.turn.Scope, id)
 	if err != nil {
 		return g, err
 	}
-	if g.Status != domain.GrantActive || g.MemberID != a.member.ID || (write && g.GrantInput.Scope != domain.ReadWrite) {
+	if !usableGrant(g, a.member.ID, write) {
 		return g, domain.Forbidden
 	}
 	if a.attempt.Worktree != nil {
@@ -113,13 +106,7 @@ func (s *Service) toolWorkspaceRead(ctx context.Context, id domain.ExecutionIden
 			return domain.PreconditionFailed
 		}
 		evidence := domain.WorkspaceRead{GrantID: g.ID, ResourceKey: g.ResourceKey, Path: in.Path, SHA256: snapshot.SHA256, Size: int64(len(snapshot.Text))}
-		event := domain.AuditEvent{ID: newID(), Scope: id.Scope, ActorID: id.MemberID, Type: "workspace_read", EntityType: "turn", EntityID: id.TurnID,
-			Payload: auditPayload(evidence), CreatedAt: now()}
-		if err := tx.InsertAudit(event); err != nil {
-			return err
-		}
-		emit(events, domain.EventTurn, id.Scope, id.TurnID)
-		return nil
+		return auditTurnRead(tx, events, id, "workspace_read", evidence)
 	})
 	if err != nil {
 		return out, err
@@ -127,47 +114,97 @@ func (s *Service) toolWorkspaceRead(ctx context.Context, id domain.ExecutionIden
 	return domain.ToolReadArtifactResult{Path: in.Path, Text: &snapshot.Text}, nil
 }
 
-func (s *Service) toolReadArtifact(r domain.Reader, a access, in domain.ToolReadArtifactInput) (domain.ToolReadArtifactResult, error) {
-	var out domain.ToolReadArtifactResult
-	if in.ArtifactID == "" || in.VersionID == "" {
-		return out, domain.Invalid
+func auditTurnRead(tx domain.Transaction, events *[]domain.Event, id domain.ExecutionIdentity, kind string, evidence any) error {
+	event := domain.AuditEvent{ID: newID(), Scope: id.Scope, ActorID: id.MemberID, Type: kind, EntityType: "turn", EntityID: id.TurnID,
+		Payload: auditPayload(evidence), CreatedAt: now()}
+	if err := tx.InsertAudit(event); err != nil {
+		return err
 	}
-	v, err := r.ArtifactVersion(a.turn.Scope, in.ArtifactRef)
+	emit(events, domain.EventTurn, id.Scope, id.TurnID)
+	return nil
+}
+
+func (s *Service) readArtifactVersion(ctx context.Context, id domain.ExecutionIdentity, deferReceipt func(domain.ToolResponseReceipt), authorize func(domain.Reader) (domain.ArtifactVersion, error)) (domain.ToolReadArtifactResult, error) {
+	var out domain.ToolReadArtifactResult
+	version, err := view(ctx, s, authorize)
 	if err != nil {
 		return out, err
 	}
-	allowed := v.AuthorID == a.member.ID || taskArtifact(a.task, v, in.ArtifactRef)
-	if a.delegation != nil {
-		allowed = false
-		for _, ref := range a.delegation.Artifacts {
-			if ref == in.ArtifactRef {
-				allowed = true
-				break
-			}
-		}
+	content, err := s.blobs.ReadVersion(version)
+	if err != nil {
+		return out, err
 	}
-	if in.ReadGrantID != "" {
-		g, err := r.ArtifactGrant(a.turn.Scope, in.ReadGrantID, in.ArtifactRef)
+	revalidate := func(r domain.Reader) error {
+		current, err := authorize(r)
+		if err != nil {
+			return err
+		}
+		if current.BlobHash != version.BlobHash || current.Size != version.Size {
+			return domain.PreconditionFailed
+		}
+		return nil
+	}
+	actual := domain.ArtifactRef{ArtifactID: content.Version.ArtifactID, VersionID: content.Version.ID}
+	record := func(tx domain.Transaction, events *[]domain.Event) error {
+		return auditTurnRead(tx, events, id, "artifact_read", actual)
+	}
+	if deferReceipt != nil {
+		if err := s.db.View(ctx, revalidate); err != nil {
+			return out, err
+		}
+		deferReceipt(func(ctx context.Context) error { return s.update(ctx, record) })
+	} else {
+		err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+			if err := revalidate(tx); err != nil {
+				return err
+			}
+			return record(tx, events)
+		})
 		if err != nil {
 			return out, err
 		}
-		if g.RecipientMemberID != a.member.ID {
-			return out, domain.Forbidden
+	}
+	return domain.ToolReadArtifactResult{ArtifactContent: &content}, nil
+}
+
+func (s *Service) toolReadArtifact(ctx context.Context, id domain.ExecutionIdentity, in domain.ToolReadArtifactInput, deferReceipt func(domain.ToolResponseReceipt)) (domain.ToolReadArtifactResult, error) {
+	return s.readArtifactVersion(ctx, id, deferReceipt, func(r domain.Reader) (domain.ArtifactVersion, error) {
+		a, err := memberAccess(r, id, domain.ToolReadArtifact, false)
+		if err != nil {
+			return domain.ArtifactVersion{}, err
 		}
-		allowed = true
-	}
-	if !allowed {
-		return out, domain.Forbidden
-	}
-	content, err := s.blobs.ReadVersion(v)
-	out.ArtifactContent = &content
-	return out, err
+		if in.ArtifactID == "" || in.VersionID == "" {
+			return domain.ArtifactVersion{}, domain.Invalid
+		}
+		if in.ReadGrantID != "" {
+			if a.delegation != nil {
+				return domain.ArtifactVersion{}, domain.Forbidden
+			}
+			return grantedArtifactVersion(r, a.turn.Scope, a.member.ID, in.ArtifactRef, in.ReadGrantID)
+		}
+		v, err := r.ArtifactVersion(a.turn.Scope, in.ArtifactRef)
+		if err != nil {
+			return domain.ArtifactVersion{}, err
+		}
+		allowed := memberCanReadArtifact(v, a.member.ID, a.task.ID)
+		if a.delegation != nil {
+			allowed = slices.Contains(a.delegation.Artifacts, in.ArtifactRef) || (v.AuthorID == a.member.ID && taskArtifact(a.task, v))
+		}
+		if !allowed {
+			return domain.ArtifactVersion{}, domain.Forbidden
+		}
+		return v, nil
+	})
+}
+
+func memberCanReadArtifact(v domain.ArtifactVersion, memberID, taskID domain.ID) bool {
+	return v.AuthorID == memberID || (taskID != "" && v.SourceTaskID == taskID)
 }
 
 func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolPublishInput) (domain.ArtifactVersion, error) {
 	var out domain.ArtifactVersion
-	if (in.Content == nil) == (in.Path == "") || ((in.WriteGrantID == "") != (in.WritePath == "")) ||
-		(in.ExpectedHash != "" && (in.WritePath == "" || len(in.ExpectedHash) != 64)) {
+	request := memberIdempotency(id, call, in.IdempotencyKey)
+	if !validIdempotency(request) {
 		return out, domain.Invalid
 	}
 	if in.ArtifactID != "" {
@@ -177,8 +214,30 @@ func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, 
 	if in.WriteGrantID != "" {
 		return s.writeArtifact(ctx, id, call, in)
 	}
-	a, err := view(ctx, s, func(r domain.Reader) (access, error) { return memberAccess(r, id, call.Name, true) })
+	var a access
+	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
+		var err error
+		a, err = boundMemberAccess(r, id, call.Name)
+		if err != nil {
+			return nil, err
+		}
+		if prior, err := r.Idempotency(request); err != nil || prior != nil {
+			return prior, err
+		}
+		if (in.Content == nil) == (in.Path == "") || in.WritePath != "" || in.ExpectedHash != "" {
+			return nil, domain.Invalid
+		}
+		a, err = currentMemberAccess(r, a, call.Name, true)
+		return nil, err
+	})
 	if err != nil {
+		return out, err
+	}
+	if prior != nil {
+		if len(prior.Result) == 0 {
+			return out, domain.PreconditionRequired
+		}
+		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
 	text, err := artifactText(ctx, a, in.PublishInput)
@@ -216,10 +275,16 @@ func writableArtifact(r domain.Reader, a access, in domain.PublishInput) error {
 	if err != nil {
 		return err
 	}
-	if v.AuthorID == a.member.ID || (a.task.ID != "" && v.SourceTaskID == a.task.ID && a.delegation == nil) {
-		return nil
+	authored := v.AuthorID == a.member.ID
+	sameTask := taskArtifact(a.task, v)
+	allowed := authored || sameTask
+	if a.delegation != nil {
+		allowed = authored && sameTask
 	}
-	return domain.Forbidden
+	if !allowed {
+		return domain.Forbidden
+	}
+	return nil
 }
 
 func artifactText(ctx context.Context, a access, in domain.PublishInput) (string, error) {
@@ -254,14 +319,28 @@ type writePlan struct {
 
 func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolPublishInput) (domain.ArtifactVersion, error) {
 	var out publicationResult
-	if in.IdempotencyKey == "" || len(call.PayloadSHA256) != 64 {
+	rec := memberIdempotency(id, call, in.IdempotencyKey)
+	if !validIdempotency(rec) {
 		return out.Version, domain.Invalid
 	}
+	rec.CreatedAt = now()
 	release := s.guardFiles("turn:" + string(id.TurnID))
 	defer release()
+	var prior *domain.IdempotencyRecord
 	plan, err := view(ctx, s, func(r domain.Reader) (writePlan, error) {
 		var plan writePlan
-		a, err := memberAccess(r, id, call.Name, false)
+		a, err := boundMemberAccess(r, id, call.Name)
+		if err != nil {
+			return plan, err
+		}
+		if prior, err = r.Idempotency(rec); err != nil || prior != nil {
+			return plan, err
+		}
+		if (in.Content == nil) == (in.Path == "") || in.WritePath == "" ||
+			(in.ExpectedHash != "" && len(in.ExpectedHash) != 64) {
+			return plan, domain.Invalid
+		}
+		a, err = currentMemberAccess(r, a, call.Name, false)
 		if err != nil {
 			return plan, err
 		}
@@ -271,6 +350,18 @@ func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity
 	})
 	if err != nil {
 		return out.Version, err
+	}
+	if prior != nil {
+		if len(prior.Result) == 0 {
+			return out.Version, domain.PreconditionRequired
+		}
+		if err := json.Unmarshal(prior.Result, &out); err != nil {
+			return out.Version, err
+		}
+		if out.Error != "" {
+			return out.Version, out.Error
+		}
+		return out.Version, nil
 	}
 	text, probeErr := artifactText(ctx, plan.access, in.PublishInput)
 	var root *workspacefs.Root
@@ -291,11 +382,9 @@ func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity
 	if in.ExpectedHash != "" {
 		kind = "replace"
 	}
-	rec := domain.IdempotencyRecord{Operation: "mcp:" + string(call.Name), ActorID: id.MemberID, ScopeID: id.TurnID, Key: in.IdempotencyKey,
-		PayloadSHA256: call.PayloadSHA256, CreatedAt: now()}
 	var op domain.WorkspaceOperation
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		a, err := memberAccess(tx, id, call.Name, false)
+		a, err := boundMemberAccess(tx, id, call.Name)
 		if err != nil {
 			return err
 		}
@@ -309,7 +398,8 @@ func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity
 			}
 			return json.Unmarshal(prior.Result, &out)
 		}
-		if _, err := memberAccess(tx, id, call.Name, true); err != nil {
+		a, err = currentMemberAccess(tx, a, call.Name, true)
+		if err != nil {
 			return err
 		}
 		if in.SourceTaskID != "" && in.SourceTaskID != a.task.ID {

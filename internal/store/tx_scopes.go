@@ -132,13 +132,17 @@ func (r repository) SaveMember(m domain.Member) error {
 }
 
 const currentPolicy = `cp.is_current=1 AND (
-	COALESCE(json_extract(cp.investigation_scope_json,'$.topic_write.inherits_channel'),0)=0
-	OR COALESCE(json_extract(cp.investigation_scope_json,'$.topic_write.channel_policy_id'),'')=COALESCE((
+	COALESCE(json_extract(cp.investigation_scope_json,'$.topic_write.inherits_channel'),
+		json_extract(cp.investigation_scope_json,'$.topic_read.inherits_channel'),0)=0
+	OR COALESCE(json_extract(cp.investigation_scope_json,'$.topic_write.channel_policy_id'),
+		json_extract(cp.investigation_scope_json,'$.topic_read.channel_policy_id'),'')=COALESCE((
 		SELECT base.id FROM channel_policies base WHERE base.project_id=cp.project_id AND base.channel_id=cp.channel_id
 		AND base.thread_id IS NULL AND base.is_current=1),''))`
 
 type policyRules struct {
-	TopicWrite *domain.TopicWriteAuthorization `json:"topic_write,omitempty"`
+	TopicWrite    *domain.TopicGrantAuthorization `json:"topic_write,omitempty"`
+	TopicRead     *domain.TopicGrantAuthorization `json:"topic_read,omitempty"`
+	Investigation *domain.InvestigationRule       `json:"investigation,omitempty"`
 }
 
 const policySelect = `SELECT cp.id, cp.project_id, cp.channel_id, COALESCE(cp.thread_id,''), cp.revision, cp.tier, cp.enabled, cp.allow_preparation,
@@ -154,13 +158,25 @@ func scanPolicy(s scanner) (p domain.Policy, err error) {
 		&p.AllowAutoText, &p.AllowWorkspaceChanges, &p.AllowZeroMemberPreset, &p.AllowZeroMemberCreate,
 		&p.PreferredProfileID, &p.DefaultProviderID, &p.DefaultModel, &p.CoordinatorMemberID, jsonInto(&p.AllowedWorkerIDs),
 		&p.MaxAdmissions, &p.MaxInviteHops, &p.MaxMembers, &p.DiscussionBudget, when(&p.CreatedAt), &p.OriginMessageID, jsonInto(&rules))
-	p.TopicWrite = rules.TopicWrite
+	p.TopicWrite, p.TopicRead, p.Investigation = rules.TopicWrite, rules.TopicRead, rules.Investigation
 	return
 }
 
 func (r repository) Policy(s domain.Scope) (domain.Policy, error) {
 	return readOne(r, scanPolicy, policySelect+` AND (cp.thread_id IS NULL OR cp.thread_id=?) ORDER BY cp.thread_id DESC LIMIT 1`,
 		s.ProjectID, s.ChannelID, nullZero(s.ThreadID))
+}
+
+func (r repository) TopicGrantAnswer(s domain.Scope, revision int64, op domain.PolicyOperation) (domain.ID, error) {
+	return readOne(r, func(row scanner) (id domain.ID, err error) {
+		err = row.Scan(&id)
+		return
+	}, `SELECT cp.preauthorization_message_id FROM channel_policies cp
+		JOIN decisions d ON d.answer_reply_message_id=cp.preauthorization_message_id AND d.project_id=cp.project_id
+			AND d.channel_id=cp.channel_id AND d.thread_id=cp.thread_id
+		WHERE cp.project_id=? AND cp.channel_id=? AND cp.thread_id=? AND cp.revision<=?
+			AND d.kind='authorization' AND d.answer_actor_id='user' AND d.question_json->>'policy_operation'=?
+		ORDER BY cp.revision DESC LIMIT 1`, s.ProjectID, s.ChannelID, s.ThreadID, revision, op)
 }
 
 func (r repository) NextPolicyRevision(s domain.Scope) (int64, error) {
@@ -183,5 +199,6 @@ func (r repository) InsertPolicy(p domain.Policy) error {
 		p.ID, p.ProjectID, p.ChannelID, nullZero(p.ThreadID), p.Revision, p.Tier, p.Enabled, p.AllowPreparation,
 		p.AllowAutoText, p.AllowWorkspaceChanges, p.AllowZeroMemberPreset, p.AllowZeroMemberCreate, nullZero(p.PreferredProfileID),
 		p.DefaultProviderID, p.DefaultModel, nullZero(p.CoordinatorMemberID), jsonArray(p.AllowedWorkerIDs), p.MaxAdmissions,
-		p.MaxInviteHops, p.MaxMembers, p.DiscussionBudget, stamp(p.CreatedAt), nullZero(p.OriginMessageID), asJSON(policyRules{TopicWrite: p.TopicWrite}))
+		p.MaxInviteHops, p.MaxMembers, p.DiscussionBudget, stamp(p.CreatedAt), nullZero(p.OriginMessageID),
+		asJSON(policyRules{TopicWrite: p.TopicWrite, TopicRead: p.TopicRead, Investigation: p.Investigation}))
 }

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/proc"
 )
 
 func codexHome(dir string, session domain.ID) string {
@@ -108,7 +109,7 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 	}
 	args = append(args, "app-server", "--listen", "stdio://")
 	cmd := isolatedCommand(path, args, []string{dir, home}, protected)
-	cmd.Env = append(os.Environ(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
+	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
 	return cmd, nil
 }
 
@@ -184,6 +185,7 @@ func (u *codexUsage) observation() *domain.Usage {
 type codexTurn struct {
 	ID, Status string
 	Items      []codexItem
+	Error      *struct{ CodexErrorInfo json.RawMessage }
 }
 type codexItem struct{ ID, Type, Text string }
 type codexTurnEvents struct {
@@ -367,7 +369,11 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	t.thread = c.thread
 	r.NativeSessionID = c.thread
 	if req.MCPURL != "" {
-		if err := c.ready(t.captureBaseline, warm); err != nil {
+		toolCount := domain.MemberToolCount
+		if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
+			toolCount = domain.VerifierToolCount
+		}
+		if err := c.ready(t.captureBaseline, warm, toolCount); err != nil {
 			return err
 		}
 	}
@@ -446,9 +452,15 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			}
 		}
 		r.State = domain.RunSucceeded
+		if !compact {
+			r.Provider = modelEvidence(domain.ModelResponse)
+		}
 	case "failed":
 		r.State = domain.RunFailed
 		r.Reason = "Codex 报告执行失败"
+		if !compact && t.terminal.Error != nil {
+			r.Provider = modelEvidence(codexModelFailure(t.terminal.Error.CodexErrorInfo))
+		}
 	case "interrupted":
 		r.State = domain.RunAborted
 	default:
@@ -457,7 +469,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	return nil
 }
 
-func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool) error {
+func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool, toolCount int) error {
 	starting, ready := false, false
 	observe := func(frame codexFrame) error {
 		if frame.Method == "mcpServer/startupStatus/updated" {
@@ -489,7 +501,7 @@ func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool) error 
 		}
 	}
 	if err != nil || json.Unmarshal(data, &result) != nil || len(result.Data) != 1 || result.Data[0].Name != "aw_member" ||
-		result.Data[0].RuntimeStatus != "connected" || len(result.Data[0].Tools) != 16 || (warm && !ready) {
+		result.Data[0].RuntimeStatus != "connected" || len(result.Data[0].Tools) != toolCount || (warm && !ready) {
 		return protocolError
 	}
 	catalog, err := json.Marshal(result.Data[0].Tools)

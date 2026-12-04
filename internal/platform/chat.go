@@ -33,6 +33,9 @@ func (s *Service) CorrectThread(ctx context.Context, scope domain.Scope, in doma
 			return domain.ThreadCorrection{}, err
 		}
 		c, err := tx.InsertCorrection(domain.ThreadCorrection{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, ThreadCorrectionInput: in, CreatedAt: command.CreatedAt}, command.ID)
+		if err != nil {
+			return c, err
+		}
 		affected := []domain.ID{destination.ThreadID}
 		if target.EffectiveThreadID != destination.ThreadID {
 			affected = append(affected, target.EffectiveThreadID)
@@ -63,8 +66,11 @@ func (s *Service) CorrectThread(ctx context.Context, scope domain.Scope, in doma
 			previous := destination
 			previous.ThreadID = target.EffectiveThreadID
 			emit(events, domain.EventThread, previous, target.ID)
+			if err := withdrawCorrectedAuthorizations(tx, events, previous, target.ID, c.CreatedAt); err != nil {
+				return c, err
+			}
 		}
-		return c, err
+		return c, nil
 	})
 }
 
@@ -111,21 +117,35 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 	if in.Routing == domain.RouteDirect && len(recipients) == 0 {
 		return out, domain.Invalid
 	}
+	if kind == domain.SourceMember && quote.SourceKind == domain.SourceMember {
+		sources := []domain.Message{quote}
+		if _, err := sanitizePreparationMessages(tx, scope, sources); err != nil {
+			return out, err
+		}
+		quote = sources[0]
+	}
 	text := []rune(quote.Content)
 	if len(text) > 240 {
 		text = text[:240]
 	}
+	var intent coordination.ParsedIntent
+	if kind == domain.SourceUser {
+		intent = coordination.ParseIntent(in.Content)
+	}
+	action := intent.Action
 	out.Message, err = tx.InsertMessage(domain.Message{ID: newID(), Scope: scope, SenderID: actor, SourceKind: kind, Content: in.Content,
-		ReplyToMessageID: quote.ID, QuoteExcerpt: string(text), QuotedSourceKind: quote.SourceKind, CreatedAt: now()})
+		ReplyToMessageID: quote.ID, QuoteExcerpt: string(text), QuotedSourceKind: quote.SourceKind, CreatedAt: now(),
+		WorkHold: kind == domain.SourceUser && actor == domain.LocalUser && intent.WorkHold})
 	if err != nil {
 		return out, err
 	}
 	emit(events, domain.EventMessage, scope, out.Message.ID)
 	if kind == domain.SourceUser && in.Routing != domain.RoutePublic {
-		action := coordination.Classify(in.Content)
 		switch action {
 		case coordination.HoldWork:
-			return out, nil
+			if len(in.RecipientMemberIDs) == 0 {
+				return out, nil
+			}
 		case coordination.RequestWork, coordination.BeginWork:
 			decision, task, err := admitChat(tx, events, out.Message, recipients, action == coordination.BeginWork)
 			out.Decision, out.Task = decision, task
@@ -150,8 +170,8 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 			}
 		}
 	}
-	if kind == domain.SourceUser && scope.ThreadID != "" {
-		if err := recordThreadStatement(tx, events, out.Message); err != nil {
+	if kind == domain.SourceUser && scope.ThreadID != "" && (action != coordination.HoldWork || in.Routing == domain.RoutePublic) {
+		if err := recordThreadStatement(tx, events, out.Message, intent.Constraint); err != nil {
 			return out, err
 		}
 	}
@@ -198,31 +218,37 @@ func enqueue(tx domain.Transaction, events *[]domain.Event, m domain.Message, me
 	return d, nil
 }
 
-func recordThreadStatement(tx domain.Transaction, events *[]domain.Event, m domain.Message) error {
-	fields := []struct {
-		prefix string
-		kind   domain.ThreadFactKind
-		slot   int
-	}{
-		{"目标：", domain.ThreadGoal, 0}, {"约束：", domain.ThreadConstraint, 1}, {"必须", domain.ThreadConstraint, 1},
-		{"决定：", domain.ThreadDecision, 2}, {"确认：", domain.ThreadDecision, 2}, {"计划：", domain.ThreadPlan, 3},
+func constraintSlot(mode coordination.ConstraintMode) int {
+	if mode == coordination.AppendConstraint {
+		return 4
 	}
-	for _, field := range fields {
-		if !strings.HasPrefix(strings.TrimSpace(m.Content), field.prefix) || len(m.Content) > 1024 {
-			continue
+	return 1
+}
+
+func recordThreadStatement(tx domain.Transaction, events *[]domain.Event, m domain.Message, constraint coordination.ConstraintMode) error {
+	if len(m.Content) > 1024 {
+		if constraint != coordination.NotConstraint {
+			return domain.Problem{Code: domain.Invalid, Message: "约束超过 1024 字节"}
 		}
-		facts, err := tx.ThreadState(m.Scope, "")
-		if err != nil {
-			return err
-		}
-		var revision int64 = 1
-		if len(facts) > 0 {
-			revision = facts[0].Revision + 1
-		}
-		err = tx.InsertThreadFact(domain.ThreadFact{Scope: m.Scope, Revision: revision, Kind: field.kind, Content: m.Content, SourceMessageID: m.ID,
-			SourceSequence: m.Sequence, ConfirmedAt: m.CreatedAt, Slot: field.slot})
-		emit(events, domain.EventThread, m.Scope, m.ID)
-		return err
+		return nil
 	}
-	return nil
+	var kind domain.ThreadFactKind
+	var slot int
+	text := strings.TrimSpace(m.Content)
+	switch {
+	case constraint != coordination.NotConstraint:
+		kind, slot = domain.ThreadConstraint, constraintSlot(constraint)
+	case strings.HasPrefix(text, "目标："):
+		kind, slot = domain.ThreadGoal, 0
+	case strings.HasPrefix(text, "决定："), strings.HasPrefix(text, "确认："):
+		kind, slot = domain.ThreadDecision, 2
+	case strings.HasPrefix(text, "计划："):
+		kind, slot = domain.ThreadPlan, 3
+	default:
+		return nil
+	}
+	err := tx.InsertThreadFact(domain.ThreadFact{Scope: m.Scope, Revision: 1, Kind: kind, Content: m.Content, SourceMessageID: m.ID,
+		SourceSequence: m.Sequence, ConfirmedAt: m.CreatedAt, Slot: slot})
+	emit(events, domain.EventThread, m.Scope, m.ID)
+	return err
 }

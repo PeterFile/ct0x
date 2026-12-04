@@ -73,7 +73,8 @@ func launchInstance(t *testing.T, dir, address string, args ...string) *instance
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	p := &instanceProcess{ready: make(chan string, 1), done: make(chan struct{})}
-	args = append([]string{"-test.run=^TestInstanceProcessHelper$", "--", "--data-dir", dir, "--listen", address}, args...)
+	args = append([]string{"-test.run=^TestInstanceProcessHelper$", "--", "--data-dir", dir, "--listen", address,
+		"--pi-path", filepath.Join(dir, "missing", "pi"), "--codex-path", filepath.Join(dir, "missing", "codex")}, args...)
 	p.cmd = exec.CommandContext(ctx, executable, args...)
 	p.cmd.Env = append(os.Environ(), "GORACE="+os.Getenv("GORACE")+" atexit_sleep_ms=0", "AGENT_WORKSPACE_F1_HELPER=1")
 	p.cmd.Stderr = &p.stderr

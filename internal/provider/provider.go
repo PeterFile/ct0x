@@ -7,9 +7,9 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,13 +20,18 @@ import (
 
 type Provider struct {
 	piPath, codexPath, runtimeDir string
+	bindingMu                     sync.Mutex
+	bindings                      map[executableKey]*executableBinding
+	observed                      map[string]*executableBinding
+	choices                       map[string]domain.ProviderChoice
+	piModel                       domain.PiModel
 	runMu                         sync.Mutex
 	codexRuns                     map[domain.ID]*codexRun
 	piRuns                        map[domain.ID]*piRun
 	closed                        bool
 }
 
-var _ domain.Provider = (*Provider)(nil)
+var _ domain.GatedLaunchProvider = (*Provider)(nil)
 
 func New(piPath, codexPath, runtimeDir string) *Provider {
 	return &Provider{piPath: piPath, codexPath: codexPath, runtimeDir: runtimeDir,
@@ -34,26 +39,6 @@ func New(piPath, codexPath, runtimeDir string) *Provider {
 }
 
 var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
-
-func (p *Provider) executable(id string) (string, error) {
-	var path string
-	switch id {
-	case "pi":
-		path = p.piPath
-	case "codex":
-		path = p.codexPath
-	default:
-		return "", domain.Invalid
-	}
-	if path == "" {
-		path = id
-	}
-	path, err := exec.LookPath(path)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Abs(path)
-}
 
 func (p *Provider) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
@@ -70,6 +55,7 @@ func (p *Provider) Compact(ctx context.Context, req domain.RunRequest) (domain.C
 	}
 	receipt, err := p.execute(ctx, req, nil, true)
 	out.Reason = receipt.Reason
+	out.Provider = receipt.Provider
 	switch receipt.State {
 	case domain.RunSucceeded:
 		out.State = domain.CompactionCompleted
@@ -95,14 +81,36 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	if req.MCPURL != "" || req.MCPToken != "" {
 		endpoint, e := url.Parse(req.MCPURL)
 		if e != nil || endpoint.Scheme != "http" || endpoint.User != nil || endpoint.Fragment != "" ||
-			endpoint.RawQuery != "" || endpoint.Path != "/api/v1/member-tools/mcp" ||
+			endpoint.RawQuery != "" || (endpoint.Path != domain.MemberMCPPath && endpoint.Path != domain.VerifierMCPPath) ||
 			!mcpLoopback(endpoint.Hostname()) || req.MCPToken == "" || strings.ContainsAny(req.MCPToken, "\r\n\x00") {
 			return r, domain.Invalid
 		}
 	}
-	path, e := p.executable(req.ProviderID)
+	choice := p.choice(req.ProviderID)
+	path, e := p.executable(req.ProviderID, choice)
 	if e != nil {
 		return r, domain.Problem{Code: domain.Unavailable, Message: "找不到提供方程序"}
+	}
+	binding, observed := p.observedExecutable(req.ProviderID)
+	if req.ProviderID == "pi" && !observed {
+		if _, err := p.ProbeProvider(ctx, req.ProviderID); err != nil {
+			return r, err
+		}
+		binding, observed = p.observedExecutable(req.ProviderID)
+	}
+	selection := domain.ProviderSelection{ID: req.ProviderID, Path: path}
+	if observed || choice.Path != "" {
+		if binding == nil || binding.selection.Path != path ||
+			(choice.Path != "" && (binding.contentSHA256 == "" || choice.ContentSHA256 != binding.contentSHA256 ||
+				choice.Version != binding.version())) || binding.check() != nil {
+			r.Reason = executableChanged.Message
+			return r, *executableChanged
+		}
+		if req.ProviderID != "pi" && req.MCPToken != "" && !binding.accountReady {
+			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
+			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
+		}
+		selection = binding.selection
 	}
 	if e := os.MkdirAll(p.runtimeDir, 0700); e != nil {
 		return r, domain.Problem{Code: domain.Internal, Message: "无法创建执行目录"}
@@ -112,10 +120,34 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	if ctx.Err() != nil {
 		return r, ctx.Err()
 	}
-	if req.ProviderID == "codex" {
-		return p.executeCodex(ctx, path, req, event, compact)
+	if event != nil && binding != nil {
+		forward := event
+		event = func(e domain.ProviderEvent) error {
+			e.Selection = selection
+			return forward(e)
+		}
 	}
-	return p.executePi(ctx, path, req, event, compact)
+	if req.ProviderID == "codex" {
+		r, err = p.executeCodex(ctx, selection, binding, req, event, compact)
+	} else {
+		r, err = p.executePi(ctx, selection, binding, req, event, compact)
+	}
+	if err == executableChanged {
+		r.Reason = executableChanged.Message
+		err = *executableChanged
+	}
+	if r.Process.PID <= 1 || r.NativeSessionID == "" || binding == nil {
+		r.Provider = nil
+	} else if req.ProviderID != "pi" || r.Provider != nil {
+		if r.Provider == nil {
+			r.Provider = &domain.ProviderRunEvidence{ObservedAt: time.Now().UTC()}
+		}
+		r.Provider.Selection = selection
+		if r.Provider.Trust == "" {
+			r.Provider.Trust = domain.TrustedLocal
+		}
+	}
+	return r, err
 }
 
 func acknowledge(r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error) error {
@@ -142,6 +174,10 @@ func identify(pid int) (domain.ProcessIdentity, error) {
 
 func (*Provider) LaunchBootID() (string, error) {
 	return bootIdentity()
+}
+
+func (*Provider) GatesLaunch(id string) bool {
+	return slices.ContainsFunc(nativeCLIs, func(c nativeCLI) bool { return c.id == id })
 }
 
 func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {

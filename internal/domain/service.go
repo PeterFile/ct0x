@@ -107,6 +107,20 @@ type Provider interface {
 	Cancel(context.Context, ProcessIdentity, string) error
 }
 
+type GatedLaunchProvider interface {
+	Provider
+	LaunchBootID() (string, error)
+	GatesLaunch(providerID string) bool
+}
+
+type ModelAccountProvider interface {
+	AlternateModelCandidate(ProviderSelection) func(model string) bool
+}
+
+type ModelAccountChecker interface {
+	CheckModelAccount(context.Context, ProviderSelection, string) error
+}
+
 type Service interface {
 	Events() EventBus
 	Workspace(context.Context) (Workspace, error)
@@ -129,11 +143,14 @@ type Service interface {
 	History(context.Context, Scope, HistoryQuery) (Page[Message], error)
 	SendMessage(context.Context, Scope, MessageInput, Mutation) (MessageResult, error)
 	Policy(context.Context, Scope) (Policy, error)
+	PreviewPolicy(context.Context, Scope, PolicyPreviewInput) (PolicyPreview, error)
 	SavePolicy(context.Context, Scope, PolicyInput, Mutation) (Policy, error)
 	Grants(context.Context, Scope, PageQuery) (Page[WorkspaceGrant], error)
 	SaveGrant(context.Context, Scope, ID, GrantInput, Mutation) (WorkspaceGrant, error)
 	RevokeGrant(context.Context, Scope, ID, Mutation) (WorkspaceGrant, error)
+	ArtifactGrants(context.Context, Scope, PageQuery) (Page[ArtifactReadGrant], error)
 	GrantArtifactRead(context.Context, Scope, ArtifactReadGrantInput, Mutation) (ArtifactReadGrant, error)
+	RevokeArtifactRead(context.Context, Scope, ID, Mutation) (ArtifactReadGrant, error)
 	Sessions(context.Context, Scope, PageQuery) (Page[Session], error)
 	CompactSession(context.Context, Scope, ID, Mutation) (Session, error)
 	RecoverCompaction(context.Context, Scope, ID, Mutation) (Session, error)
@@ -149,30 +166,46 @@ type Service interface {
 	ReconcileAttempt(context.Context, ID, ID, ReconcileInput, Mutation) (ReconcileResult, error)
 	WorkInputs(context.Context, Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	AddWorkInput(context.Context, Scope, ID, WorkInput, Mutation) (TaskWorkInput, error)
+	Delegations(context.Context, Scope, ID, PageQuery) (Page[WorkDelegation], error)
+	DelegateWork(context.Context, Scope, ID, DelegationInput, Mutation) (WorkDelegation, error)
+	WorkReports(context.Context, Scope, ID, PageQuery) (Page[WorkReport], error)
+	HandbackWork(context.Context, Scope, ID, HandbackInput, Mutation) (WorkReport, error)
 	Submissions(context.Context, Scope, ID, PageQuery) (Page[Submission], error)
 	Submit(context.Context, Scope, ID, SubmissionInput, Mutation) (Submission, error)
 	Verifications(context.Context, Scope, ID, PageQuery) (Page[Verification], error)
 	Verify(context.Context, Scope, ID, VerificationInput, Mutation) (Verification, error)
+	VerificationCandidates(context.Context, Scope, ID, ID, PageQuery) (VerificationCandidatePage, error)
+	RequestVerification(context.Context, Scope, ID, VerificationRequestInput, Mutation) (Verification, error)
 	Reviews(context.Context, Scope, ID, PageQuery) (Page[Review], error)
 	Review(context.Context, Scope, ID, ReviewInput, Mutation) (Review, error)
 	Artifacts(context.Context, Scope, PageQuery) (Page[Artifact], error)
 	PublishArtifact(context.Context, Scope, PublishInput, Mutation) (ArtifactVersion, error)
 	ArtifactVersions(context.Context, Scope, ID, PageQuery) (Page[ArtifactVersion], error)
 	ArtifactContent(context.Context, Scope, ArtifactRef) (ArtifactContent, error)
+	GrantedArtifactContent(context.Context, Scope, ArtifactRef, ID) (ArtifactContent, error)
 	ArtifactDiff(context.Context, Scope, ArtifactRef, ID) (ArtifactDiff, error)
 	Experiences(context.Context, Scope, string, PageQuery) (Page[ProjectExperience], error)
 	SaveExperience(context.Context, ID, ExperienceInput, Mutation) (ProjectExperience, error)
 	RetireExperience(context.Context, ID, ID, RetireExperienceInput, Mutation) (ProjectExperience, error)
+	ShareExperience(context.Context, ID, ID, ShareExperienceInput, Mutation) (MessageResult, error)
 	PendingDecisions(context.Context, Scope, PageQuery) (Page[Decision], error)
+	DecisionReceipts(context.Context, Scope, PageQuery) (Page[Decision], error)
 	AnswerDecision(context.Context, ID, AnswerInput, Mutation) (Decision, error)
 	Skills(context.Context, Scope, string, PageQuery) (Page[SkillSnapshot], error)
 	Skill(context.Context, Scope, ID) (SkillSnapshot, error)
 	SaveSkill(context.Context, SkillInput, Mutation) (SkillSnapshot, error)
 	Providers(context.Context) ([]ProviderStatus, error)
 	ReprobeProviders(context.Context) ([]ProviderStatus, error)
+	ProviderInstallations(context.Context) ([]ProviderInstallations, error)
+	SelectProviderBinary(context.Context, string, ProviderBinary, Mutation) (ProviderBinary, error)
+	SelectPiModel(context.Context, PiModel, Mutation) (PiModel, error)
 	UnknownAttempts(context.Context, Scope, PageQuery) (Page[UnknownAttempt], error)
 	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
 	AgentRun(context.Context, ID) (AgentRun, error)
+	AgentRunActivity(context.Context, ID, PageQuery) (RunActivity, error)
 	AuthenticateMember(context.Context, string) (ExecutionIdentity, error)
 	CallMemberTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
+	AuthenticateVerifier(context.Context, string) (ExecutionIdentity, error)
+	CallVerifierTool(context.Context, ExecutionIdentity, MemberCall) (any, error)
+	ObserveMCP(context.Context, ExecutionIdentity)
 }

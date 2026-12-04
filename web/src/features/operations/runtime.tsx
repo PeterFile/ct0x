@@ -1,19 +1,21 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type {
-  AgentRun, Attempt, ProcessIdentity, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput,
-  ReconcileResult, Scope, Session, UnknownAttempt, Usage,
+  AgentRun, Attempt, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput,
+  ReconcileResult, RunActivity, Scope, Session, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  channelPath, Check, Data, Facts, failure, Form, id, memberOptions, PickList, projectPath, scopedQuery,
-  Select, Submit, usePage, useRead, value, type PanelContext, type Write,
+  channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, scopedQuery,
+  Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { verificationStates, versionNames } from "./task-collaboration";
 import { runStates } from "./tasks";
 
 type ViewProps = { context: PanelContext; write: Write };
 
-const install = { missing: "未安装", installed: "已安装", incompatible: "不兼容" };
+const install = { unchecked: "待检测", missing: "未找到", installed: "已安装", incompatible: "不兼容" };
 const account = { unknown: "未知", logged_in: "已登录", logged_out: "未登录", not_required: "无需登录" };
 const connectivity = { unchecked: "未检测", available: "可用", unavailable: "不可用", limited: "受限" };
+const modelOutcomes = { model_response: "模型已响应", model_network_failure: "模型网络异常", model_rate_limited: "模型请求被限流" };
 const capabilities = [
   ["resume", "继续会话"], ["append_input", "追加输入"], ["mcp", "MCP"],
   ["compact", "压缩"], ["usage", "用量"], ["sandbox", "沙箱"],
@@ -21,20 +23,101 @@ const capabilities = [
 
 export function Providers({ context, write }: ViewProps) {
   const statuses = useRead<ProviderStatus[]>(context, "/api/v1/providers");
+  const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
+  const groups = new Map<string, { installation?: ProviderInstallations; status?: ProviderStatus }>(
+    installations.data?.map(installation => [installation.id, { installation }]),
+  );
+  for (const status of statuses.data ?? []) {
+    groups.set(status.id, { installation: groups.get(status.id)?.installation, status });
+  }
   return <>
     <div className="ops-actions"><button type="button" disabled={write.busy} onClick={() =>
-      void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机 Provider。")}>重新检测</button></div>
-    <Data {...statuses}>
-      {statuses.data?.length ? statuses.data.map(status => <article key={status.id}>
-        <h3>{status.name}</h3>
-        <Facts rows={[
-          ["安装", install[status.install]], ["账户", account[status.account]], ["连通性", connectivity[status.connectivity]],
-          ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
-          ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
-          ["检测证据", status.evidence], ["检测时间", status.checked_at],
-        ]} />
-      </article>) : <p>没有 Provider 检测记录。</p>}
+      void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机运行器。")}>重新检测</button></div>
+    <Data data={groups.size > 0 || statuses.data ? groups : undefined} error={installations.error ?? statuses.error}>
+      {groups.size ? Array.from(groups, ([providerID, { installation, status }]) => {
+        const observed = status?.connectivity_evidence;
+        const resolved = status?.pi_resolved_model;
+        return <article key={providerID}>
+          <h3>{installation?.name ?? status?.name}</h3>
+          {status ? <Facts rows={[
+            ["安装", install[status.install]], ["账户", account[status.account]], ["账户厂商", status.pi_account_provider],
+            ["当前模型", resolved && `${resolved.provider}/${resolved.model}`], ["连通性", connectivity[status.connectivity]],
+            ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
+            ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
+            ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
+            ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
+          ]} /> : !installation?.discovery_only && <p>等待运行器检测结果。</p>}
+          {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
+            <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
+          {installation?.discovery_only ? <>
+            <p>{status ? "本机发现的安装" : "仅发现"}</p>
+            {installation.candidates.map(candidate => <Facts key={candidate.path} rows={[
+              ["版本", candidate.version ?? "版本未知"], ["可执行路径", candidate.path],
+            ]} />)}
+          </> : installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
+        </article>;
+      }) : <p>没有运行器检测记录。</p>}
     </Data>
+  </>;
+}
+
+function PiConnection({ status, write }: { status: ProviderStatus; write: Write }) {
+  const path = "/api/v1/providers/pi/connection";
+  const choice = status.pi_model;
+  const disabled = write.busy || status.install !== "installed";
+  return <Form onSubmit={data => {
+    const provider = value(data, "provider"), model = value(data, "model");
+    if (disabled || !provider || !model) return;
+    return write.send(path, "POST", { provider, model }, "已保存 Pi 模型选择。请查看账户状态。");
+  }}>
+    <p className="muted">填写 Pi 中已有凭据的厂商和模型 ID。</p>
+    <Field label="Pi 厂商" name="provider" initial={choice?.provider} required disabled={disabled} />
+    <Field label="Pi 模型 ID" name="model" initial={choice?.model} required disabled={disabled} />
+    <div className="ops-actions">
+      <Submit label="检测并连接 Pi" busy={disabled} />
+      {choice && <button type="button" disabled={write.busy} onClick={() =>
+        void write.send(path, "POST", {}, "已恢复 Pi 自动选择。")}>恢复自动选择</button>}
+    </div>
+  </Form>;
+}
+
+function ProviderSelector({ group, write }: { group: ProviderInstallations; write: Write }) {
+  const { choice, candidates, configured_path } = group;
+  const selectable = (candidate: ProviderInstallations["candidates"][number]) =>
+    candidate.install === "installed" && !!candidate.version?.trim();
+  const saved = choice && candidates.find(candidate =>
+    candidate.path === choice.path && candidate.version === choice.version && candidate.install === "installed");
+  const current = choice ? saved?.path ?? "saved" : "";
+  const [draft, setDraft] = useState<string>();
+  const path = draft ?? current;
+  const picked = candidates.find(candidate => candidate.path === path && selectable(candidate));
+  const pathOnly = choice && !choice.version && candidates.some(candidate => candidate.path === choice.path && candidate.install === "installed");
+  const canSave = !write.busy && path !== current && (path === "" || !!picked);
+  return <>
+    <Facts rows={[
+      ["启动参数路径", configured_path],
+      ["已保存路径", current === "saved" ? choice?.path : undefined],
+    ]} />
+    <Form onSubmit={() => {
+      if (!canSave) return;
+      const binary = picked ? { path: picked.path, version: picked.version } : { path: "" };
+      return write.send(`/api/v1/providers/${id(group.id)}/selection`, "POST", binary,
+        picked ? "已保存。将在下一次执行时使用。" : "已恢复默认查找方式。");
+    }}>
+      <label>{group.name} 版本与路径
+        <select value={path} onChange={event => setDraft(event.target.value)} disabled={write.busy}>
+          <option value="">{configured_path ? "使用启动参数" : "自动查找"}</option>
+          {current === "saved" && <option value="saved" disabled>
+            {pathOnly ? "已固定路径" : `已保存的${choice?.version ? `版本 ${choice.version} ` : "路径"}不可用`}
+          </option>}
+          {candidates.map(candidate => <option key={candidate.path} value={candidate.path} disabled={!selectable(candidate)}>
+            {candidate.version?.trim() || "版本未知"} · {candidate.path}{candidate.install === "incompatible" ? "（不兼容）" : ""}
+          </option>)}
+        </select>
+      </label>
+      {picked && path !== current && <p>{picked.path}</p>}
+      <Submit label="保存选择" busy={!canSave} />
+    </Form>
   </>;
 }
 
@@ -73,45 +156,64 @@ export function Sessions({ context, write }: ViewProps) {
 }
 
 const operationStates = {
-  pending: "等待处理", unchanged: "未变更", done: "已完成",
+  pending: "待确认", unchanged: "未变更", done: "已完成",
   unknown: "结果未知", applied_sync_error: "已应用，同步失败",
 };
+const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "运行器沙箱" };
+
+const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
+const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
+const runsPath = "/api/v1/me/agent-runs";
 
 export function Runs({ context, write }: ViewProps) {
-  const path = "/api/v1/me/agent-runs";
   const [selected, setSelected] = useState<string>();
-  const [member, setMember] = useState("");
-  const endpoint = scopedQuery(path, context.scope);
-  const runs = usePage<AgentRun>(context, member ? endpoint + (endpoint.includes("?") ? "&" : "?") + "member_id=" + id(member) : endpoint);
-  const detail = useRead<AgentRun>(context, selected ? path + "/" + id(selected) : undefined);
-  const members = new Map(context.members.map(item => [item.id, item.name]));
+  const [filter, setFilter] = useState<{ member: string; options: Map<string, string> }>();
+  const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
+  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected) : undefined);
+  const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || member.id] as const));
+  const groups = new Map<string, AgentRun[]>();
+  for (const run of runs.data?.items ?? []) {
+    options.set(run.member_id, run.member_name || options.get(run.member_id) || run.member_id);
+    const group = groups.get(run.member_id);
+    if (group) group.push(run);
+    else groups.set(run.member_id, [run]);
+  }
+  const nameCounts = new Map<string, number>();
+  for (const name of options.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  const memberName = (key: string, name: string) => (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${key}` : name;
   return <div className="ops-split">
     <section aria-label="运行列表">
-      {context.members.length > 0 && <Form onSubmit={data => { setMember(value(data, "member_id")); setSelected(undefined); }}>
-        <Select label="按成员筛选" name="member_id" options={memberOptions(context.members)} placeholder="全部成员" />
-        <Submit label="筛选运行" busy={false} />
-      </Form>}
+      <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
+        const member = event.target.value;
+        setFilter(member ? { member, options } : undefined);
+        setSelected(undefined);
+      }}>
+        <option value="">全部成员</option>
+        {[...options].map(([key, name]) => <option key={key} value={key}>{memberName(key, name)}</option>)}
+      </select></label>
       <Data {...runs}>
-        <PickList items={runs.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-          render={item => `${members.get(item.member_id) || item.member_id} · ${runStates[item.state]} · ${item.created_at}`}
-          empty="没有运行记录。" />
+        {groups.size ? [...groups].map(([member, items]) => <section key={member}>
+          <h3>{memberName(member, options.get(member) ?? member)}</h3>
+          <PickList items={items} selected={selected} onPick={item => setSelected(item.id)}
+            render={item => `${runStates[item.state]} · ${runTime.format(new Date(item.created_at))}`} empty="没有运行记录。" />
+        </section>) : <p>没有运行记录。</p>}
         {runs.controls}
       </Data>
     </section>
     <section aria-label="运行详情">
-      {selected ? <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} run={detail.data} write={write} />}</Data> :
+      {selected ? <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data} write={write} />}</Data> :
         <p>选择一条运行记录查看回执。</p>}
     </section>
   </div>;
 }
 
-function RunDetails({ run, write }: { run: AgentRun; write: Write }) {
+function RunDetails({ run, context, write }: { run: AgentRun; context: PanelContext; write: Write }) {
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <Facts rows={[
       ["运行 ID", run.id], ["项目", run.project_id], ["频道", run.channel_id], ["话题", run.thread_id],
       ["状态", runStates[run.state]], ["会话", run.session_id], ["任务执行", run.attempt?.id],
-      ["信任边界", run.trust === "trusted_local" ? "受信本地执行" : "Provider 沙箱"],
+      ["信任边界", trustLabels[run.trust]],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
       ["回执状态", run.receipt && runStates[run.receipt.state]], ["终态回执时间", run.receipt?.finished_at],
       ["说明", run.receipt?.reason ?? run.reason],
@@ -121,12 +223,9 @@ function RunDetails({ run, write }: { run: AgentRun; write: Write }) {
         <Submit label="确认请求取消" busy={write.busy} />
       </Form>
     </details>}
-    {run.state === "unknown" && <ReconcileControls key={run.attempt?.id ?? run.id}
+    {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
       attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write} />}
-    {run.trigger && <article><h3>触发消息</h3><p>{run.trigger.content}</p></article>}
-    {run.reply && <article><h3>已发送答复</h3><p>{run.reply.content}</p></article>}
-    {run.receipt?.text && <article><h3>执行回执输出</h3><pre>{run.receipt.text}</pre></article>}
-    {run.public_explanation && <article><h3>可公开说明</h3><p>{run.public_explanation}</p></article>}
+    <RunTimeline run={run} context={context} />
     <article><h3>用量</h3>
       {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
       <h4>首次调用</h4>
@@ -139,19 +238,93 @@ function RunDetails({ run, write }: { run: AgentRun; write: Write }) {
         ]} />
       </article>) : <p>没有已记录的技能快照。</p>}
     </section></details>
-    <details><summary>工作区操作证据</summary><section>
-      {run.reads?.map(read => <article key={read.id}><h4>{read.path}</h4>
-        <Facts rows={[["类型", "读取"], ["SHA-256", read.sha256], ["字节数", read.size], ["回执时间", read.created_at]]} />
-      </article>)}
-      {run.operations?.map(operation => <article key={operation.id}><h4>{operation.path}</h4>
-        <Facts rows={[
-          ["操作 ID", operation.id], ["类型", operation.kind], ["状态", operationStates[operation.outcome]],
-          ["预期哈希", operation.expected_hash], ["预像哈希", operation.preimage_hash], ["结果哈希", operation.after_hash],
-          ["观测哈希", operation.observed_hash], ["错误码", operation.error_code], ["回执时间", operation.finished_at],
-        ]} />
-      </article>)}
-      {!run.operations?.length && !run.reads?.length && <p>没有已记录的工作区操作。</p>}
-    </section></details>
+  </>;
+}
+
+type TimelineEntry = { id: string; title: string; at?: string; sortAt?: string; state?: string; content?: ReactNode; evidence?: ReactNode };
+
+function timelineTime(at?: string) {
+  if (!at) return "\uffff";
+  const [seconds, fraction = ""] = at.slice(0, -1).split(".");
+  return `${seconds}.${fraction.padEnd(9, "0")}`;
+}
+
+function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext }) {
+  const [cursors, setCursors] = useState<string[]>([]);
+  const before = cursors.at(-1);
+  const earlier = useRead<RunActivity>(context, before ? query(`${runsPath}/${id(run.id)}/activity`, { before, limit: "200" }) : undefined);
+  const activity = before ? earlier.data : run;
+  const check = activity?.verification;
+  const verdictTime = timelineTime(check?.created_at);
+  const next = activity?.activity_next_cursor;
+  const entries: TimelineEntry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
+  const afterVerdictReads: TimelineEntry[] = [];
+  if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
+  if (run.accepted_at) entries.push({ id: "accepted", title: "执行器已接受输入", at: run.accepted_at });
+  if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
+  for (const message of [...(activity?.messages ?? [])].reverse()) {
+    entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
+  }
+  for (const read of [...(activity?.artifact_reads ?? [])].reverse()) {
+    const precedesByProof = read.supports_verdict && timelineTime(read.created_at) > verdictTime;
+    const sortAt = check && (read.verdict_position || precedesByProof) ? check.created_at : undefined;
+    const target = check && read.verdict_position === "after" ? afterVerdictReads : entries;
+    target.push({ id: read.id, title: "读取成果", at: read.created_at, sortAt, state: "已读取",
+      evidence: <Facts rows={[["成果 ID", read.artifact_id], ["版本 ID", read.version_id], ["审计 ID", read.id]]} /> });
+  }
+  for (const read of [...(activity?.reads ?? [])].reverse()) {
+    entries.push({ id: read.id, title: "读取文件", at: read.created_at, state: "已读取",
+      evidence: <Facts rows={[["路径", read.path], ["SHA-256", read.sha256], ["字节数", read.size], ["授权 ID", read.grant_id]]} /> });
+  }
+  if (check) {
+    entries.push({ id: check.id, title: "独立验证结论", at: check.created_at, state: verificationStates[check.outcome],
+      content: check.evidence, evidence: <Facts rows={[
+        ["对应提交", check.submission_id], ["验证请求", check.request_id], ["成果版本", versionNames(check.artifacts)],
+      ]} /> });
+    entries.push(...afterVerdictReads);
+  }
+  for (const operation of run.operations ?? []) {
+    const title = operation.kind === "create" ? "创建文件" : operation.kind === "replace" ? "替换文件" : "工作区操作";
+    entries.push({ id: operation.id, title, at: operation.created_at, state: operationStates[operation.outcome], evidence: <Facts rows={[
+      ["路径", operation.path], ["操作 ID", operation.id], ["预期哈希", operation.expected_hash], ["预像哈希", operation.preimage_hash],
+      ["结果哈希", operation.after_hash], ["观测哈希", operation.observed_hash], ["错误码", operation.error_code], ["回执时间", operation.finished_at],
+    ]} /> });
+  }
+  if (run.public_explanation) entries.push({ id: "explanation", title: "可公开说明", at: run.public_explanation_at, content: run.public_explanation });
+  if (run.reply) entries.push({ id: "reply", title: "已发送答复", at: run.reply.created_at, content: run.reply.content });
+  if (run.receipt) entries.push({ id: "receipt", title: "执行回执", at: run.receipt.finished_at,
+    state: runStates[run.receipt.state], content: run.receipt.text ? <pre>{run.receipt.text}</pre> : undefined });
+  if (run.reconciliation) {
+    const modeLabel = run.reconciliation.mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对写入证据" : "一级对账 · 核验进程";
+    entries.push({
+      id: "reconciled", title: "执行对账", at: run.reconciliation.created_at, state: runStates[run.state], content: run.reason,
+      evidence: <Facts rows={[
+        ["审计 ID", run.reconciliation.audit_id], ["对账方式", modeLabel],
+        ["PID", run.reconciliation.process.pid], ["PGID", run.reconciliation.process.pgid],
+        ["Boot ID", run.reconciliation.process.boot_id],
+      ]} />,
+    });
+  } else if (run.state === "aborted_after_crash") {
+    entries.push({ id: "recovery", title: "重启恢复（未启动）", at: run.updated_at, state: runStates[run.state], content: run.reason });
+  }
+  entries.sort((a, b) => timelineTime(a.sortAt ?? a.at).localeCompare(timelineTime(b.sortAt ?? b.at)));
+  return <>
+    {(before || next) && <div className="button-row">
+      {before && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>较新的活动</button>}
+      {next && <button type="button" onClick={() => setCursors(previous => [...previous, next])}>更早的活动</button>}
+    </div>}
+    <Data data={activity} error={earlier.error}>
+      <ol aria-label="运行时间线" className="ops-timeline">
+        {entries.map(entry => <li key={entry.id}>
+          <div className="ops-timeline-meta">
+            {entry.at ? <time dateTime={entry.at} title={entry.at}>{runTime.format(new Date(entry.at))}</time> : <small>未记录时间</small>}
+            {entry.state && <small>{entry.state}</small>}
+          </div>
+          {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}
+          {typeof entry.content === "string" ? <p>{entry.content}</p> : entry.content}
+        </li>)}
+      </ol>
+    </Data>
   </>;
 }
 
@@ -204,12 +377,13 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
   }
 
   if (completed) return <Facts rows={[["对账状态", runStates[completed.attempt.state]], ["审计 ID", completed.audit_id]]} />;
-  if (attempt.state !== "unknown" || !attempt.process) return null;
-  if (attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
+  if (!reconcilable(attempt.state)) return null;
+  if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
     return <p>缺少可核验的进程身份，已有执行锁会保留。</p>;
   }
 
-  return <details><summary>崩溃对账</summary><section>
+  return <details><summary>{attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账"}</summary><section>
+    {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <Facts rows={[
       ["进程 PID", attempt.process.pid], ["进程组 PGID", attempt.process.pgid],
       ["进程启动时间", attempt.process.started_at], ["启动标识", attempt.process.boot_id],

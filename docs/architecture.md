@@ -10,28 +10,28 @@
 
 - `internal/domain`（阶段 0 冻结）：共享领域值类型、显式状态枚举（5 态 `Task`、`unknown` `Turn`、`handover` `Decision`、`PolicyTier`、`AgentProfile`）、核心 `Store` / `Provider` / `Service` 端口接口与统一中文领域错误映射。
 - `internal/store`（轨道 A）：SQLite WAL 读写分离连接池、全新 `target_v1` 建库与旧库中文拒斥、单遍 `BEGIN IMMEDIATE` 事务读写、索引游标分页与持久化约束。
-- `internal/provider`（轨道 B）：零付费 CLI 发现（按协议能力探测 `Pi >= 1.5.2` 与 `Codex >= 0.172.0`）、`domain.Provider` 统一原生执行、临时只读 `0700` `PI_CODING_AGENT_DIR` 隔离、内嵌 24 行 `pi_thin_mcp.mjs`、Codex AppServer 传输与显式压缩、进程组与 `boot_id` 防 PID 复用采集，以及 `usage` / `cache_read_tokens` 回执解析。
-- `internal/contextpack`、`internal/skills`、`internal/workspacefs`、`internal/artifactfs`、`internal/preflight`（轨道 C）：稳定前缀与增量 delta 缓存友好上下文构建、跨月 200 噪音隔离、四源 `SKILL.md` 扫描与快照钉选、多目录限域读写、Coding 可选 Git worktree 管理与不可变成果存储。
+- `internal/provider` 与 `internal/proc`（轨道 B）提供只读安装查找、Pi 与 Codex 的零付费协议探测、`domain.Provider` 原生执行、内嵌 `pi_thin_mcp.mjs`、原生压缩、进程身份和用量回执。通用 ACP 与非交互传输由 `provider.NewRegistry` 接收显式选择的描述符。
+- `internal/contextpack`、`internal/skills`、`internal/workspacefs`、`internal/artifactfs`（轨道 C）负责稳定前缀与增量上下文、跨月噪音隔离、四源 `SKILL.md` 扫描与快照钉选、多目录限域读写、可选 Git worktree 与不可变成果存储。
 - `web`（轨道 D）：100% 原创自研极简 React IM 单壳（零第三方非商业衍生代码与双壳切换），对照冻结的 `web/src/api/types.ts` 一次性交付全部 `Project/Channel`、聊天与 SSE、成员与预设模板、策略与多目录授权、5 态任务、成果版本与 diff、全局“待我决定”、技能、项目经验、运行日志、Provider 四态及两级崩溃对账界面，同步删除旧群组页面、旧调试面板与轮询器。
-- `internal/httpapi`、`internal/webassets`、`cmd/workspace`（轨道 E）：回环 HTTP 与有界 SSE `/api/v1/events` 服务（`127.0.0.1:7310` 默认）、统一会话绑定 Loopback Streamable HTTP MCP 端点（静态名 `aw_member` 与固定 16 工具 Schema）、两级崩溃对账 API、8 参数默认启动入口，同步删除全部旧群组与旧非 MCP HTTP 工具路由。
+- `internal/httpapi`、`internal/webassets`、`cmd/workspace`（轨道 E）提供回环 HTTP、有界 SSE `/api/v1/events`、会话绑定的成员和验证者 MCP、两级崩溃对账 API 与 8 参数默认启动入口。默认监听 `127.0.0.1:7310`。
 - `internal/coordination`、`internal/scheduler`、`internal/platform`（轨道 F）：统一单遍事务性 Engine、单一上下文准备管线、版本化 Policy 门槛与影子预览、零成员后台调度、投递与唤醒队列、双层并发锁、两级崩溃对账与长会话压缩协调。
 
 ## 存储、全新 target_v1 启动与并发控制
 
 SQLite 运行在 `WAL` 模式，写连接池 `MaxOpenConns=1`（`_txlock=immediate`、`synchronous=FULL`、`fullfsync=0`、`foreign_keys=1`、`busy_timeout=5000`、`wal_autocheckpoint=1000`），只读连接池独立（`mode=ro`、`query_only=1`、`MaxOpenConns=4`），正常退出执行 `PRAGMA wal_checkpoint(TRUNCATE)`。运维可通过显式逃生参数 `--sqlite-sync=full|normal`（默认 `full`）在启动日志与 `GET /healthz` 中回显同步模式。
 
-`store.Open` 只支持全新 `target_v1`（`PRAGMA user_version = 100`）数据库：
+`store.Open` 支持 `target_v1` 的 `r6`。`PRAGMA user_version` 为 `100`，`schema_meta` 中的 `schema_family` 为 `target_v1`，`schema_revision` 为 `r6`。
 
 - 空路径、不存在路径或零字节文件时，按 `target_v1` DDL 直接建库并写入 `schema_meta`，校验 `integrity_check` 与 `foreign_key_check` 后返回可用实例。
-- 已存在非空数据库时，先以只读连接检查 `PRAGMA user_version`、`schema_meta` 中的 `schema_family` / `schema_revision` 与完整性。遇到 `user_version != 100` 或元数据不匹配的旧库时，立即以清晰中文错误拒绝启动且绝不静默覆盖或自动迁移。
+- 已存在非空数据库时，先以只读连接检查版本与完整性。`user_version` 或任一元数据值不匹配时，以中文错误拒绝启动并原样保留文件。同为 `user_version=100` 的 `target_v1 r5` 和缺少 Provider 表的早期 r6 数据库也会被拒绝。
 
 `target_v1` 域模型由 6 组 `STRICT` 表（含 `schema_meta`、工作空间级 `agent_profiles` 与只追加 `audit_events`）、核心单表防篡改/防反撤权触发器和部分唯一守卫索引组成（具体列定义以 [target_v1.sql](../internal/store/target_v1.sql) 为准，并在阶段 0 一次性补齐全部底座字段）：
 
 | 域分组 | 目标表与关键底座扩展 |
 | --- | --- |
-| 元数据、模板与顶层作用域 | `schema_meta`、`workspaces`、`agent_profiles`（工作空间级可复用预设模板一等表）、`projects`、`channels`、`channel_members`、`channel_policies`（引用预设模板与开关，不再把全局目录塞进单频道 JSON） |
+| 元数据、模板与顶层作用域 | `schema_meta`、`workspaces`、`provider_binary_choices`（规范路径、版本及可执行文件的 SHA-256）、`provider_observations`（最近检测）、`provider_status_snapshots`（绑定路径、版本与传输的证据）、`agent_profiles`（工作空间级可复用预设模板）、`projects`、`channels`、`channel_members`、`channel_policies`（引用预设模板与开关） |
 | 显式资源与成果授权 | `workspace_grants`、`artifact_read_grants` |
-| 话题、消息、讨论、技能与执行 | `threads`、`thread_state_revisions`、`thread_corrections`、`messages`、`deliveries`、`wakeups`、`channel_dispatch_intents`、`channel_discussions`、`channel_discussion_events`、`sessions`（含压缩状态与覆盖锚点字段）、`skill_snapshots`、`turns`（`receipt_json` 固化结构化 `usage` 与 `cache_read_tokens`）、`turn_skill_bindings`、`run_explanations` |
+| 话题、消息、讨论、技能与执行 | `threads`、`thread_state_revisions`、`thread_corrections`、`messages`、`deliveries`、`wakeups`、`channel_dispatch_intents`、`channel_discussions`、`channel_discussion_events`、`sessions`（含压缩状态、覆盖锚点与平台后备摘要）、`skill_snapshots`、`turns`（`receipt_json` 保存结构化 `usage` 与 `cache_read_tokens`）、`turn_skill_bindings`、`run_explanations` |
 | 任务、授权、依赖与协作 | `tasks`、`task_thread_links`、`mandates`、`task_dependencies`、`task_lineage`、`assignments`、`attempts`（含可选 Coding Git worktree 路径、基提交与状态字段）、`task_work_inputs`、`task_constraint_impacts`、`task_work_delegations`、`task_work_reports`、`task_work_handbacks`、`submissions`、`verifications`、`reviews` |
 | 成果与待决 | `artifacts`、`artifact_versions`、`submission_artifacts`、`decisions` |
 | 锁、写操作、经验、幂等与审计 | `resource_claims`、`workspace_operations`、`project_experiences`、`idempotency_keys`、`audit_events` |
@@ -71,7 +71,10 @@ flowchart TD
 - **持久化原子性、幂等与执行代次**：指定收件人的消息与 `Delivery`、或零成员后台调度意图在单一 `BEGIN IMMEDIATE` Go 事务内提交；文件 I/O、模型调用与进程启动均在提交后执行。`idempotency_keys`（按 `operation, actor_id, scope_id, idempotency_key` 与 `payload_sha256`）保证重放返回原结果、载荷冲突返回 `409`。`turns.claim_token` 与执行代次阻止过期回执覆盖新运行。
 - **成员退场交接**：成员退场不删除其历史消息、成果或执行证据。临时成员退场（`channel_members.status = 'left'`）时，原活跃 `assignments` 转为 `cancelled` 并保留历史，名下未完结任务冻结为 `tasks.status = 'handover_pending'`，并生成 `decisions(kind='handover')` 进入全局“待我决定”（已绑协调员时附一键转交建议；也可改派或取消任务至 `cancelled` 并不可恢复撤回 `Mandate`）。
 - **提交、验证、终审与依赖修复链**：`Submission`、`Verification` 与 local-user `Review` 各自独立；CLI `exit 0`、文字总结或独立验证通过均不能替代人类终审。人工停止持久撤回 `Mandate`，普通 followup、重试或重关联不得恢复原授权，恢复须经新的有效授权决定。`task_dependencies` 钉选精确 `(pinned_submission_id, pinned_artifact_id, pinned_version_id)` 元组，聊天消息不能解除依赖，改绑仅能由 local-user 批准执行（`rebound_by = 'user'`）。`artifact_versions` 保留全部历史版本，共享文档替换校验基版本并在冲突时保留双方结果；拒收修复与续办记录于 `task_lineage`。
+- 任务开工与队列认领各自在事务内核对当前授权和依赖就绪条件。同群依赖在上游只有一个成果时自动钉选，多成果时由用户选择。跨群或跨项目依赖须登记完整版本钉选，负责人还须拥有绑定接收频道、话题、成员和确切版本的成果授权。目录与成果授权撤回后立即约束后续读取和认领。
+- 只读准备规则按话题接收可信成员线索，沿用当前 Policy 与既有目录授权。任务内委派限定同任务的获准成果及固定版本。独立验证轮次绑定当前提交、任务版本、验证成员和执行代次，验证者只读取该提交的固定成果并登记证据。原负责人保有原执行关联与资源。
 - **安全差异约束**：不采纳参考原型中基于超时的槽位释放或自动重启中断任务；任何取消请求或暂停调度均不是终态回执。
+- 仅记录启动 `boot_id` 的轮次在无进程身份、受理证据及回执时可确认启动门未打开。即使重启后 `boot_id` 改变，未取消的投递也可重新排队。已请求取消的同类轮次关闭并抑制唤醒。已有进程身份的未决执行继续占用原资源，等待对账。
 - **两级崩溃对账协议**：`POST /api/v1/projects/{project}/attempts/{attempt}/cancel` 返回 `202` 并保持锁与槽位。`unknown` 或崩溃运行经 `POST /api/v1/projects/{project}/attempts/{attempt}/reconcile` 释锁，先核验 `external_pgid`、`external_process_started_at` 与 `external_boot_id` 防 OS PID 复用（不匹配返回 `412` 保持锁）：
   - **Tier 1**：无未决 `workspace_operations` 的纯文本或只读崩溃允许一键释锁（`one_click_no_write_ops` 返回 `200`）。
   - **Tier 2**：存在 `pending`、`unknown` 或 `applied_sync_error` 写操作时，服务端返回 `428` 拦截一键释锁。用户逐项确认预像与当前磁盘的存在状态和 SHA-256，服务端再次核验两份证据（`secondary_write_hash_confirmed`）后方返回 `200`、追加不可变 `audit_events` 并释放 `resource_claims`。
@@ -81,16 +84,19 @@ flowchart TD
 
 核心编排模块不判断 CLI 名称。首版支持按协议能力探测的 `Pi >= 1.5.2` 与 `Codex >= 0.172.0` 双主轨，本阶段仅支持本地执行节点（`node_id = 'local'`）。两套原生 CLI 统一实现 `domain.Provider`。
 
-- **零付费发现与四态分离**：启动探测仅执行有界本地命令与协议握手，严禁发起付费模型调用、自动登录、登出或改写宿主机配置。安装、账户、连通性与能力四态分别存储；`AdapterCapabilities` 默认全部不支持，必须绑定可执行文件路径、版本与实际握手证据。
-- **统一 Loopback MCP 与静态稳定契约**：所有平台成员工具通过单一端点 `POST /api/v1/member-tools/mcp`（Streamable HTTP MCP `2025-06-18`）暴露，覆盖消息/历史/成员类（`list_members`、`create_member`、`send_message`、`read_channel`、`search_history`、`read_history`、`publish_run_explanation`）、任务/协作/成果类（`create_task`、`propose_task_decision`、`delegate_work`、`handback_work`、`submit_result`、`publish_artifact`、`read_artifact`）与技能类（`search_skills`、`load_skill`）。MCP Server 名称固定为静态常量 `aw_member`（禁止每轮随机化击穿 `tools` 缓存前缀），工具 Schema 固定不变（禁止按条件动态变形），安全性由回环监听与每轮会话 bearer 令牌保障。
+- 安装、账户、连通性与能力分别保存。Pi 与 Codex 的探测限于有界本地命令和只读协议握手，原生 CLI 继续管理登录和凭据。能力从零值开始，以路径、版本、传输和实际证据为准。`internal/proc` 从 PATH、已知安装路径与包元数据查找候选并提取版本。查找 Claude Code、OpenCode、Gemini CLI 和 GitHub Copilot CLI 时只读静态安装证据，缺少版本证据时保留未知。默认启动只装配 Pi 与 Codex。控制器显式注册离线 ACP 或非交互适配器时，可通过 `Version` 提供用于绑定证据的静态版本。离线适配器的账户状态默认为 `unknown`。安装有效且控制器声明 `NoAccount: true` 时，状态为 `not_required`。`Registry.Probe` 合并静态安装状态与基础 Provider 的状态。更换可执行文件时，控制器须以能区分新旧文件的版本重新注册。平台按 Provider ID、可执行路径、版本和传输保存证据。连通性来自经校验的成功答复，MCP 能力来自成功终态所属轮次中通过认证且得到成功响应的成员 MCP 请求。
+- 没有静态版本元数据的独立原生程序，首次检测由运维人员通过 `--pi-path` 或 `--codex-path` 指定路径。每次保存选择时，服务端将可执行文件的规范绝对路径、版本及 SHA-256 一起写入 SQLite。REST 选择请求只接收 `path` 和 `version`。重启先核对文件摘要，再确认当前版本及协议握手。当前包元数据已经提供版本时，直接使用该版本。摘要缺失或文件内容变更时，即使包元数据仍匹配，原选择也会标记为不兼容。文件内容变更后可恢复原文件再重新检测。需要原地升级或重新保存缺少摘要的选择时，先核实当前文件和启动参数，再清除旧选择以重新检测并保存。也可直接选择另一处已验证的安装。
+- `aw_member` 通过 `POST /api/v1/member-tools/mcp` 提供 19 项固定工具。消息、历史和成员工具包括 `list_members`、`create_member`、`send_message`、`read_channel`、`search_history`、`read_history`、`publish_run_explanation`。任务、协作与成果工具包括 `create_task`、`propose_task_decision`、`delegate_work`、`handback_work`、`submit_result`、`publish_artifact`、`read_artifact`。技能和经验工具包括 `search_skills`、`load_skill`、`search_project_experiences`、`record_project_experience`、`create_skill_draft`。写入经验和技能草稿需要显式工具授权。
+- `aw_verifier` 通过 `POST /api/v1/verifier-tools/mcp` 提供 `read_artifact` 和 `record_verification`。两个端点均使用 Streamable HTTP MCP `2025-06-18`，依据服务端轮次令牌区分成员和验证者。
 - **会话硬绑定与防伪造**：MCP 入口由服务端执行会话令牌解析调用方、`project_id`、`channel_id`、`thread_id`、`session_id`、执行代次与 grants；模型参数试图选择或覆盖作用域、身份或权限时直接返回 JSON-RPC `-32602`；重放保护要求显式 session 级 `idempotency_key` 与 write-unknown 熔断。
 - **跨轮缓存友好上下文与增量续接**：淘汰碎片化多路准备器与 `map[string]json.RawMessage` 回写，统一使用单一确定性序列化管线。底层请求结构严格保持稳定前缀在前、易变载荷在后：
   1. 简洁静态平台 `SystemPrompt` 与固定 `aw_member` 工具定义位于最前部（Pi 不再附带无关本地文档索引与易变会话路径）。
   2. `ContextPack` 字段严格按 `scope`、`responsibility`（仅静态角色说明）、`permissions`、`thread_state`、`summary`、`history`（按持久 `messages.sequence` 稳定编号）、`overflow`、`pending`（本轮触发消息与引用元数据放末尾）顺序输出。
   3. 平台 Session 绑定稳定的原生会话。Pi 与 Codex 用同一原生会话生成稳定的 `prompt_cache_key`，后续轮次续接增量输入：仅在首轮、压缩/替换重建或约束版本变化时发送基线，后续轮只发送新增消息与变更提示，消除重复重发整份历史。
   4. `ExecutionReceipt` 与 `turns.receipt_json` 统一采集并落盘 `input_tokens`、`cache_read_tokens`、`output_tokens`，在运行日志中可观测。
-- **Pi 24 行薄壳与只读凭据隔离**：Go 通过 `//go:embed` 内嵌 24 行 `pi_thin_mcp.mjs`，以 SHA-256 校验落盘至私有 `0700` 目录并以 `-e builtin:mcp` 加载。每次 Pi 运行前生成临时 `0700` `PI_CODING_AGENT_DIR`。宿主机认证保留在原处，由运行隔离层限制写入。macOS 在可用时使用同卷链接与 Seatbelt，Linux 使用只读绑定挂载与 Landlock。临时目录中的空 `mcp.json`（`{"mcpServers":{}}`）阻止拉起宿主机其它 MCP，确保宿主机认证文件 `mtime` 与内容零修改。
+- Go 内嵌 `pi_thin_mcp.mjs`，以 SHA-256 校验落盘至私有 `0700` 目录并以 `-e builtin:mcp` 加载。每次 Pi 运行前生成临时 `0700` `PI_CODING_AGENT_DIR`。宿主机认证保留在原处，由运行隔离层限制写入。macOS 在可用时使用同卷链接与 Seatbelt，Linux 使用只读绑定挂载与 Landlock。临时 `mcp.json` 使用空服务器目录。
 - **Codex AppServer 接入与显式压缩**：Codex 通过 AppServer（`turn/start`、`thread/resume`、`thread/compact/start` 与原生事件流）直连固定名 `aw_member` Loopback MCP。短间隔续接时保留同一会话的 AppServer，提交新一轮前轮换 bearer 并等待 MCP 就绪；空闲进程最多保留 8 个，单进程最多空闲 2 分钟，退出服务时回收。
+- 原生压缩完成须有绑定原生会话的真实回执，Provider 压缩能力随该回执的实际执行版本记录。平台后备压缩保留原会话，并在后继会话保存带覆盖锚点和来源的同话题摘要。原生终态缺失或错配时保留 `requested`，由显式恢复处理。
 - **进程组身份与防 PID 复用**：Unix 启动统一 `Setpgid`，落盘 `external_pid`、`external_pgid`、`external_process_started_at` 与 `external_boot_id` 供两级崩溃对账核验。
 - **技能版本钉选**：`SKILL.md` 采用“元数据 -> 正文 -> 附属资源”渐进披露，运行时快照登记至 `skill_snapshots` 并由 `turn_skill_bindings` 钉选至在途 Turn，技能更新仅对后续运行生效。
 
@@ -102,15 +108,16 @@ flowchart TD
 
 | 领域 | 目标路由 |
 | --- | --- |
-| 系统、发现、技能、模板与 SSE | `GET /healthz`（回显 `sqlite_sync`）、`GET /api/v1/providers`、`POST /api/v1/providers/reprobe`、`GET/POST /api/v1/skills`、`GET/POST/PUT/DELETE /api/v1/agent-profiles`、`GET /api/v1/events` |
+| 系统、发现、技能、模板与 SSE | `GET /healthz`（回显 `sqlite_sync`）、`GET /api/v1/providers`、`POST /api/v1/providers/reprobe`、`GET/POST /api/v1/skills`、`GET/POST/PUT/DELETE /api/v1/agent-profiles`、`GET /api/v1/events`、同源 `GET /api/v1/fs/directories` |
 | 项目与频道 | `GET/POST /api/v1/projects`、`GET /api/v1/projects/{project}`、`GET/POST /api/v1/projects/{project}/channels`、`GET /.../channels/{channel}`、`GET /.../channels/by-name/{name}` |
 | 成员、话题、消息与历史 | `GET/POST/PATCH/DELETE /.../channels/{channel}/members`、`GET /.../threads`、`GET /.../threads/{thread}/state`、`POST /.../threads/corrections`、`GET/POST /.../messages`、`GET /.../history?q=...` |
-| 策略、显式授权与会话压缩 | `GET/PUT /.../channels/{channel}/policy`、`GET/POST/PATCH/DELETE /.../channels/{channel}/workspace-grants`、`POST /.../channels/{channel}/artifact-read-grants`、`POST /.../sessions/{session}/compact` |
+| 策略、显式授权与会话压缩 | `GET/PUT /.../channels/{channel}/policy`、只读 `POST /.../policy/preview`、`GET/POST/PATCH/DELETE /.../workspace-grants`、`GET/POST /.../artifact-read-grants`、`DELETE /.../artifact-read-grants/{grant}`、`POST /.../sessions/{session}/compact`、`POST /.../sessions/{session}/recover-compaction` |
 | 任务、依赖、验证与成果 | `GET/POST /.../channels/{channel}/tasks`、`POST /.../tasks/{task}/cancel`、`POST /.../tasks/{task}/dependencies/{dep}/rebind`、`GET/POST /.../tasks/{task}/{attempts,work-inputs,submissions,verifications,reviews}`、`GET/POST /.../artifacts`、`GET /.../artifacts/{artifact}/versions/{version}/content` |
+| 任务内协作与独立验证 | `GET/POST /.../tasks/{task}/delegations`、`GET /.../tasks/{task}/reports`、`POST /.../tasks/{task}/handbacks`、`POST /.../tasks/{task}/verification-requests` |
 | 取消与分级对账 | `POST /api/v1/projects/{project}/attempts/{attempt}/cancel`、`POST /api/v1/projects/{project}/attempts/{attempt}/reconcile` |
-| 项目经验 | `GET/POST /api/v1/projects/{project}/project-experiences`、`POST /.../project-experiences/{experience}/retire` |
+| 项目经验 | `GET/POST /api/v1/projects/{project}/project-experiences`、`POST /.../project-experiences/{experience}/retire`、`POST /.../project-experiences/{experience}/share` |
 | 全局待办与运行日志 | `GET /api/v1/me/pending-decisions`、`POST /api/v1/me/decisions/{decision}/answer`、`GET /api/v1/me/unknown-attempts`、`GET /api/v1/me/agent-runs`、`GET /api/v1/me/agent-runs/{run}` |
-| 统一成员工具 | `POST /api/v1/member-tools/mcp` |
+| 成员与验证者工具 | `POST /api/v1/member-tools/mcp`、`POST /api/v1/verifier-tools/mcp` |
 
 `cmd/workspace` 收敛至单一默认启动档案与 **8 个运维参数**（移除所有实验特性开关，运行时能力与授权完全由数据库中的 Project 模板与 `channel_policies` 控制）：
 

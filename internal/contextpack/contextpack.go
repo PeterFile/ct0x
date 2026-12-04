@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -29,10 +30,71 @@ type Summary struct {
 	Statements     []Statement  `json:"statements"`
 }
 
+func Summarize(scope domain.Scope, prior *Summary, messages []domain.Message) (Summary, error) {
+	summary := Summary{Scope: scope, Version: 1, Statements: []Statement{}}
+	if len(messages) == 0 {
+		return summary, ErrInvalid
+	}
+	if prior != nil {
+		summary = *prior
+		summary.Statements = slices.Clone(prior.Statements)
+	}
+	for _, m := range messages {
+		if effectiveScope(m) != scope || m.ID == "" || m.Sequence <= summary.CoverageAnchor.Sequence {
+			return summary, ErrInvalid
+		}
+		source := Source{Scope: scope, ID: m.ID, Sequence: m.Sequence}
+		summary.CoverageAnchor = source
+		text := "历史消息原文见来源"
+		excerpt := strings.TrimSpace(m.Content)
+		if validText(excerpt) {
+			const maxExcerptBytes = 256
+			if len(excerpt) > maxExcerptBytes {
+				cut := maxExcerptBytes
+				for !utf8.RuneStart(excerpt[cut]) {
+					cut--
+				}
+				excerpt = excerpt[:cut] + "…"
+			}
+			text = "历史消息摘录：" + excerpt
+		}
+		summary.Statements = append(summary.Statements, Statement{Kind: "observation", Text: text, Sources: []Source{source}})
+	}
+	const maxSummaryBytes = 16 << 10
+	data, err := json.Marshal(summary)
+	if err != nil {
+		return summary, err
+	}
+	size := len(data)
+	for size > maxSummaryBytes && len(summary.Statements) > 1 {
+		statement, _ := json.Marshal(summary.Statements[0])
+		size -= len(statement) + 1
+		summary.Statements = summary.Statements[1:]
+	}
+	if size > maxSummaryBytes {
+		return summary, &BudgetError{Required: size, Limit: maxSummaryBytes}
+	}
+	return summary, nil
+}
+
+type TextDependency struct {
+	TaskID       domain.ID `json:"task_id"`
+	SubmissionID domain.ID `json:"submission_id"`
+	TaskRevision int64     `json:"task_revision"`
+	Summary      string    `json:"summary"`
+}
+
+type WorktreeTarget struct {
+	Path         string    `json:"path"`
+	WriteGrantID domain.ID `json:"write_grant_id,omitempty"`
+	Instruction  string    `json:"instruction"`
+}
+
 type Input struct {
 	Scope            domain.Scope
 	Responsibility   string
 	Permissions      []string
+	Worktree         *WorktreeTarget
 	TaskID           domain.ID
 	TaskRevision     int64
 	ThreadState      []domain.ThreadFact
@@ -41,8 +103,11 @@ type Input struct {
 	Summary          *Summary
 	Experience       []domain.ProjectExperience
 	ArtifactReads    []domain.ArtifactReadReference
+	TextDependencies []TextDependency
 	AfterSequence    int64
 	MaxBytes         int
+
+	SharedExperienceID domain.ID
 }
 
 var ErrInvalid = errors.New("上下文输入无效")
@@ -57,9 +122,10 @@ func (e *BudgetError) Error() string {
 }
 
 type threadState struct {
-	Facts         []domain.ThreadFact            `json:"facts"`
-	Experience    []domain.ProjectExperience     `json:"experience,omitempty"`
-	ArtifactReads []domain.ArtifactReadReference `json:"artifact_reads,omitempty"`
+	Facts            []domain.ThreadFact            `json:"facts"`
+	Experience       []domain.ProjectExperience     `json:"experience,omitempty"`
+	ArtifactReads    []domain.ArtifactReadReference `json:"artifact_reads,omitempty"`
+	TextDependencies []TextDependency               `json:"text_dependencies,omitempty"`
 }
 
 type packet struct {
@@ -67,6 +133,7 @@ type packet struct {
 	Scope          domain.Scope     `json:"scope"`
 	Responsibility string           `json:"responsibility,omitempty"`
 	Permissions    *[]string        `json:"permissions,omitempty"`
+	Worktree       *WorktreeTarget  `json:"worktree,omitempty"`
 	ThreadState    *threadState     `json:"thread_state,omitempty"`
 	Summary        *Summary         `json:"summary,omitempty"`
 	History        []domain.Message `json:"history"`
@@ -82,6 +149,7 @@ func Build(in Input) ([]byte, error) {
 	p := packet{Scope: in.Scope, AfterSequence: in.AfterSequence, History: []domain.Message{},
 		Overflow: []Source{}, Pending: []domain.Message{}}
 	var covered int64
+	var summarized map[Source]bool
 	if in.AfterSequence == 0 {
 		if !validText(in.Responsibility) {
 			return nil, ErrInvalid
@@ -92,8 +160,8 @@ func Build(in Input) ([]byte, error) {
 				return nil, ErrInvalid
 			}
 		}
-		p.Responsibility, p.Permissions = in.Responsibility, &permissions
-		p.ThreadState = &threadState{Facts: []domain.ThreadFact{}, ArtifactReads: in.ArtifactReads}
+		p.Responsibility, p.Permissions, p.Worktree = in.Responsibility, &permissions, in.Worktree
+		p.ThreadState = &threadState{Facts: []domain.ThreadFact{}, ArtifactReads: in.ArtifactReads, TextDependencies: in.TextDependencies}
 		for _, f := range in.ThreadState {
 			if f.Scope != in.Scope || (f.TaskID != "" && (f.TaskID != in.TaskID || f.TaskRevision != in.TaskRevision)) {
 				continue
@@ -111,17 +179,18 @@ func Build(in Input) ([]byte, error) {
 			covered = max(covered, f.CoveredThroughSequence)
 		}
 		for _, experience := range in.Experience {
+			shared := in.SharedExperienceID != "" && experience.ID == in.SharedExperienceID
 			if experience.ProjectID == in.Scope.ProjectID && experience.ChannelID == in.Scope.ChannelID &&
-				(experience.RetiredAt == nil || experience.ThreadID == in.Scope.ThreadID || (in.TaskID != "" && experience.TaskID == in.TaskID)) {
+				(shared || experience.RetiredAt == nil || experience.ThreadID == in.Scope.ThreadID || (in.TaskID != "" && experience.TaskID == in.TaskID)) {
 				p.ThreadState.Experience = append(p.ThreadState.Experience, experience)
 			}
 		}
 		if in.Summary != nil {
-			if !validSummary(in) {
+			summarized = validatedSummarySources(in)
+			if summarized == nil {
 				return nil, ErrInvalid
 			}
 			p.Summary = in.Summary
-			covered = max(covered, in.Summary.CoverageAnchor.Sequence)
 		}
 	}
 	history := make([]domain.Message, 0, len(in.History))
@@ -141,7 +210,8 @@ func Build(in Input) ([]byte, error) {
 			previous, ids[m.ID], sequences[m.Sequence] = m.Sequence, true, true
 			if i == 1 {
 				p.Pending = append(p.Pending, m)
-			} else if m.Sequence > max(covered, in.AfterSequence) {
+			} else if m.Sequence > max(covered, in.AfterSequence) &&
+				!summarized[Source{Scope: in.Scope, ID: m.ID, Sequence: m.Sequence}] {
 				history = append(history, m)
 			}
 		}
@@ -203,7 +273,7 @@ func effectiveScope(m domain.Message) domain.Scope {
 	return scope
 }
 
-func validSummary(in Input) bool {
+func validatedSummarySources(in Input) map[Source]bool {
 	summary := in.Summary
 	sources := make(map[Source]bool)
 	for _, messages := range [][]domain.Message{in.History, in.Pending, in.SummaryEvidence} {
@@ -214,25 +284,27 @@ func validSummary(in Input) bool {
 		}
 	}
 	if summary.Scope != in.Scope || summary.Version <= 0 || !sources[summary.CoverageAnchor] {
-		return false
+		return nil
 	}
+	summarized := make(map[Source]bool)
 	for _, statement := range summary.Statements {
 		switch statement.Kind {
 		case "observation", "suggestion", "dispute":
 		default:
-			return false
+			return nil
 		}
 		if !validText(statement.Text) || len(statement.Sources) == 0 {
-			return false
+			return nil
 		}
 		var previous int64
 		for _, source := range statement.Sources {
 			if !sources[source] || source.Sequence <= previous || source.Sequence > summary.CoverageAnchor.Sequence ||
 				(source.Sequence == summary.CoverageAnchor.Sequence && source != summary.CoverageAnchor) {
-				return false
+				return nil
 			}
 			previous = source.Sequence
+			summarized[source] = true
 		}
 	}
-	return true
+	return summarized
 }

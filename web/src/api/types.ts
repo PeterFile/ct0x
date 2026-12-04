@@ -7,6 +7,11 @@ export interface Scope {
   thread_id?: ID;
 }
 
+export interface SourceChannel {
+  source_project_id?: ID;
+  source_channel_id?: ID;
+}
+
 export interface Page<T> {
   items: T[];
   next_cursor: string;
@@ -119,6 +124,11 @@ export interface PolicyInput {
   max_invite_hops: number;
   max_members: number;
   discussion_budget: number;
+  investigation?: {
+    keywords: string[];
+    member_id: ID;
+    read_grant_ids?: ID[];
+  };
 }
 
 export interface Policy extends PolicyInput, Scope {
@@ -148,7 +158,7 @@ export interface ArtifactRef {
   version_id: ID;
 }
 
-export interface ArtifactReadGrantInput extends ArtifactRef {
+export interface ArtifactReadGrantInput extends ArtifactRef, SourceChannel {
   thread_id: ID;
   recipient_member_id: ID;
 }
@@ -157,7 +167,9 @@ export interface ArtifactReadGrant extends ArtifactReadGrantInput {
   id: ID;
   project_id: ID;
   channel_id: ID;
+  status: "active" | "revoked";
   created_at: Timestamp;
+  revoked_at?: Timestamp;
 }
 
 export interface Thread extends Scope {
@@ -245,12 +257,12 @@ export interface HistoryQuery extends PageQuery {
 export type TaskStatus = "open" | "handover_pending" | "submitted" | "accepted" | "cancelled";
 export type TaskKind = "general" | "coding";
 
-export interface DependencyPin extends ArtifactRef {
+interface DependencyPin extends ArtifactRef {
   submission_id: ID;
   task_revision: number;
 }
 
-export interface DependencyInput {
+export interface DependencyInput extends SourceChannel {
   dependency_task_id: ID;
   ready_when: "submitted" | "verified" | "accepted";
   pin?: DependencyPin;
@@ -403,7 +415,24 @@ export interface Verification extends VerificationInput {
   id: ID;
   task_id: ID;
   verifier_id: ID;
+  task_revision: number;
+  request_id?: ID;
+  turn_id?: ID;
+  attempt_id?: ID;
+  execution_state?: RunState;
+  verdict_id?: ID;
+  artifacts?: ArtifactRef[];
   created_at: Timestamp;
+}
+
+export interface VerificationCandidatePage extends Page<Member> {
+  checks_incomplete?: boolean;
+  pending_items?: Member[];
+}
+
+export interface VerificationRequestInput {
+  submission_id: ID;
+  verifier_member_id: ID;
 }
 
 export interface ReviewInput {
@@ -509,9 +538,11 @@ export interface Decision extends Scope {
   author_turn_id?: ID;
   version: number;
   question: DecisionQuestion;
+  unavailable_option_indices?: number[];
   answer_id?: ID;
   answer_text?: string;
   answer_option_index?: number;
+  answer_review?: Omit<ReviewInput, "submission_id">;
   answer_message_id?: ID;
   created_at: Timestamp;
   answered_at?: Timestamp;
@@ -598,6 +629,7 @@ export interface ExecutionReceipt {
   first_call_usage?: Usage;
   accepted_at?: Timestamp;
   finished_at?: Timestamp;
+  provider?: ProviderRunEvidence;
 }
 
 export interface Turn extends Scope {
@@ -617,15 +649,36 @@ export interface Turn extends Scope {
   updated_at: Timestamp;
 }
 
+type ProviderModelOutcome = "model_response" | "model_network_failure" | "model_rate_limited";
+type ProviderTrust = "trusted_local" | "provider_sandbox";
+
+interface ProviderRunEvidence {
+  selection: { id: string; path: string; version: string; transport: string; executable_identity?: string };
+  pi_model?: PiModel;
+  outcome?: ProviderModelOutcome;
+  trust?: ProviderTrust;
+  observed_at: Timestamp;
+}
+
+export interface PiModel {
+  provider: string;
+  model: string;
+}
+
 export interface ProviderStatus {
   id: string;
   name: string;
   path?: string;
   version?: string;
   transport?: string;
-  install: "missing" | "installed" | "incompatible";
+  executable_identity?: string;
+  pi_model?: PiModel;
+  pi_resolved_model?: PiModel;
+  pi_account_provider?: string;
+  install: "unchecked" | "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
+  verifier_tools: boolean;
   capabilities: {
     resume: boolean;
     append_input: boolean;
@@ -636,6 +689,28 @@ export interface ProviderStatus {
   };
   evidence?: string;
   checked_at: Timestamp;
+  trust: ProviderTrust;
+  connectivity_evidence?: { outcome: ProviderModelOutcome; observed_at: Timestamp };
+  capability_observed_at?: Timestamp;
+  trust_observed_at?: Timestamp;
+}
+
+export interface ProviderBinary {
+  path: string;
+  version?: string;
+}
+
+interface ProviderCandidate extends ProviderBinary {
+  install: Exclude<ProviderStatus["install"], "unchecked">;
+}
+
+export interface ProviderInstallations {
+  id: string;
+  name: string;
+  discovery_only?: boolean;
+  configured_path?: string;
+  choice?: ProviderBinary;
+  candidates: ProviderCandidate[];
 }
 
 export type ReconcileMode = "one_click_no_write_ops" | "secondary_write_hash_confirmed";
@@ -706,15 +781,39 @@ export interface WorkspaceRead {
   created_at: Timestamp;
 }
 
-export interface AgentRun extends Turn {
+interface ArtifactRead extends ArtifactRef {
+  id: ID;
+  created_at: Timestamp;
+  supports_verdict?: boolean;
+  verdict_position?: "before" | "after";
+}
+
+export interface RunActivity {
+  messages?: Message[];
+  artifact_reads?: ArtifactRead[];
+  reads?: WorkspaceRead[];
+  verification?: Verification;
+  activity_next_cursor?: string;
+}
+
+interface RunReconciliation {
+  audit_id: ID;
+  mode: ReconcileMode;
+  process: ProcessIdentity;
+  created_at: Timestamp;
+}
+
+export interface AgentRun extends Turn, RunActivity {
+  member_name?: string;
   attempt?: Attempt;
   trigger?: Message;
   reply?: Message;
   public_explanation?: string;
+  public_explanation_at?: Timestamp;
   skills: SkillSnapshot[];
   operations: WorkspaceOperation[];
-  trust: "trusted_local" | "provider_sandbox";
-  reads?: WorkspaceRead[];
+  trust: ProviderTrust;
+  reconciliation?: RunReconciliation;
 }
 
 export interface SkillInput {
@@ -739,6 +838,7 @@ export interface SkillSnapshot {
   resources?: string[];
   content?: string;
   conflict?: boolean;
+  source_missing?: boolean;
   created_at: Timestamp;
 }
 
@@ -765,6 +865,11 @@ export interface RetireExperienceInput {
   submission_id?: ID;
   task_id?: ID;
   artifact?: ArtifactRef;
+}
+
+export interface ShareExperienceInput {
+  thread_id: ID;
+  recipient_member_id: ID;
 }
 
 export interface ProjectExperience extends ExperienceInput {
@@ -821,7 +926,10 @@ export type REST = {
   "GET /healthz": Response<Health>;
   "GET /api/v1/workspace": Response<Workspace>;
   "GET /api/v1/providers": Response<ProviderStatus[]>;
+  "GET /api/v1/providers/candidates": Response<ProviderInstallations[]>;
   "POST /api/v1/providers/reprobe": Command<null, ProviderStatus[]>;
+  "POST /api/v1/providers/{provider}/selection": Command<ProviderBinary, ProviderBinary>;
+  "POST /api/v1/providers/pi/connection": Command<PiModel | Record<string, never>, PiModel>;
   "GET /api/v1/skills": Query<PageQuery & Partial<Scope> & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills/{skill}": Query<Partial<Scope>, SkillSnapshot>;
   "POST /api/v1/skills": Command<SkillInput, SkillSnapshot>;
@@ -831,11 +939,12 @@ export type REST = {
   "DELETE /api/v1/agent-profiles/{profile}": Command<null, AgentProfile>;
   "GET /api/v1/projects": Paged<Project>;
   "POST /api/v1/projects": Command<ProjectInput, Project>;
-  "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope>, Page<Decision>>;
+  "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope> & { status?: "open" | "answered" }, Page<Decision>>;
   "POST /api/v1/me/decisions/{decision}/answer": Command<AnswerInput, Decision>;
   "GET /api/v1/me/unknown-attempts": Query<PageQuery & Partial<Scope>, Page<UnknownAttempt>>;
   "GET /api/v1/me/agent-runs": Query<PageQuery & Partial<Scope> & { member_id?: ID }, Page<AgentRun>>;
   "GET /api/v1/me/agent-runs/{run}": Response<AgentRun>;
+  "GET /api/v1/me/agent-runs/{run}/activity": Query<PageQuery, RunActivity>;
 } & Record<`GET ${ProjectPath}`, Response<Project>>
   & Record<`GET ${ProjectPath}/channels`, Paged<Channel>>
   & Record<`POST ${ProjectPath}/channels`, Command<ChannelInput, Channel>>
@@ -853,10 +962,12 @@ export type REST = {
   & Record<`GET ${ChannelPath}/workspace-grants`, Paged<WorkspaceGrant>>
   & Record<`POST ${ChannelPath}/workspace-grants` | `PATCH ${ChannelPath}/workspace-grants/{grant}`, Command<GrantInput, WorkspaceGrant>>
   & Record<`DELETE ${ChannelPath}/workspace-grants/{grant}`, Command<null, WorkspaceGrant>>
+  & Record<`GET ${ChannelPath}/artifact-read-grants`, Query<PageQuery & { thread_id?: ID }, Page<ArtifactReadGrant>>>
   & Record<`POST ${ChannelPath}/artifact-read-grants`, Command<ArtifactReadGrantInput, ArtifactReadGrant>>
+  & Record<`DELETE ${ChannelPath}/artifact-read-grants/{grant}`, Command<null, ArtifactReadGrant>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
   & Record<`POST ${ChannelPath}/sessions/{session}/compact`, Command<null, Session>>
-  & Record<`GET ${ChannelPath}/tasks`, Paged<Task>>
+  & Record<`GET ${ChannelPath}/tasks`, Query<PageQuery & { thread_id?: ID }, Page<Task>>>
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>
   & Record<`GET ${TaskPath}`, Response<TaskDetails>>
   & Record<`POST ${TaskPath}/cancel`, Command<{ reason?: string }, Task>>
@@ -865,11 +976,17 @@ export type REST = {
   & Record<`POST ${TaskPath}/attempts`, Command<AttemptInput, Attempt>>
   & Record<`GET ${TaskPath}/work-inputs`, Paged<TaskWorkInput>>
   & Record<`POST ${TaskPath}/work-inputs`, Command<WorkInput, TaskWorkInput>>
-  & Record<`GET ${TaskPath}/submissions`, Paged<Submission>>
+  & Record<`GET ${TaskPath}/delegations`, Query<PageQuery & { thread_id?: ID }, Page<WorkDelegation>>>
+  & Record<`POST ${TaskPath}/delegations`, Command<DelegationInput, WorkDelegation> & { query?: { thread_id?: ID } }>
+  & Record<`GET ${TaskPath}/reports`, Query<PageQuery & { thread_id?: ID }, Page<WorkReport>>>
+  & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport> & { query?: { thread_id?: ID } }>
+  & Record<`GET ${TaskPath}/submissions`, Query<PageQuery & { thread_id?: ID }, Page<Submission>>>
   & Record<`POST ${TaskPath}/submissions`, Command<SubmissionInput, Submission>>
   & Record<`GET ${TaskPath}/verifications`, Paged<Verification>>
+  & Record<`GET ${TaskPath}/verification-candidates`, Query<PageQuery & { submission_id: ID; thread_id?: ID }, VerificationCandidatePage>>
   & Record<`POST ${TaskPath}/verifications`, Command<VerificationInput, Verification>>
-  & Record<`GET ${TaskPath}/reviews`, Paged<Review>>
+  & Record<`POST ${TaskPath}/verification-requests`, Command<VerificationRequestInput, Verification>>
+  & Record<`GET ${TaskPath}/reviews`, Query<PageQuery & { thread_id?: ID }, Page<Review>>>
   & Record<`POST ${TaskPath}/reviews`, Command<ReviewInput, Review>>
   & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>
   & Record<`POST ${ChannelPath}/artifacts`, Command<PublishInput, ArtifactVersion>>
@@ -880,7 +997,8 @@ export type REST = {
   & Record<`POST ${AttemptPath}/reconcile`, Command<ReconcileInput, ReconcileResult>>
   & Record<`GET ${ProjectPath}/project-experiences`, Query<PageQuery & { q?: string; channel_id?: ID }, Page<ProjectExperience>>>
   & Record<`POST ${ProjectPath}/project-experiences`, Command<ExperienceInput, ProjectExperience>>
-  & Record<`POST ${ProjectPath}/project-experiences/{experience}/retire`, Command<RetireExperienceInput, ProjectExperience>>;
+  & Record<`POST ${ProjectPath}/project-experiences/{experience}/retire`, Command<RetireExperienceInput, ProjectExperience>>
+  & Record<`POST ${ProjectPath}/project-experiences/{experience}/share`, Command<ShareExperienceInput, MessageResult>>;
 
 export const eventsPath = "/api/v1/events";
 
@@ -898,7 +1016,13 @@ export const memberMCP = {
 
 type ToolWrite = { idempotency_key: string };
 
-export interface WorkDelegation extends Scope {
+export interface DelegationInput {
+  delegate_member_id: ID;
+  question: string;
+  artifacts?: ArtifactRef[];
+}
+
+export interface WorkDelegation extends Scope, DelegationInput {
   id: ID;
   task_id: ID;
   task_revision: number;
@@ -906,29 +1030,36 @@ export interface WorkDelegation extends Scope {
   mandate_id: ID;
   authority_generation: number;
   owner_member_id: ID;
+  author_id: ID;
   author_turn_id: ID;
   author_attempt_id: ID;
-  delegate_member_id: ID;
-  question: string;
-  artifacts?: ArtifactRef[];
   notice_message_id?: ID;
+  delivery_id?: ID;
   status: string;
   created_at: Timestamp;
 }
 
-export interface WorkReport extends Scope {
+export interface HandbackInput {
+  report: string;
+  artifacts?: ArtifactRef[];
+}
+
+export interface WorkReport extends Scope, HandbackInput {
   id: ID;
   task_id: ID;
   task_revision: number;
   delegation_id?: ID;
   assignment_id: ID;
   mandate_id: ID;
+  authority_generation: number;
   member_id: ID;
+  author_id: ID;
   author_turn_id: ID;
-  author_attempt_id: ID;
-  report: string;
-  artifacts?: ArtifactRef[];
+  author_attempt_id?: ID;
+  coordinator_member_id?: ID;
+  kind: "progress" | "question" | "blocked" | "delivered" | "handback";
   notice_message_id?: ID;
+  delivery_id?: ID;
   created_at: Timestamp;
 }
 
@@ -942,13 +1073,16 @@ export interface MemberTools {
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
   create_task: Command<ToolWrite & Pick<TaskInput, "title" | "description" | "acceptance">, Task>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; options?: DecisionOption[]; recommended?: number }, Decision>;
-  delegate_work: Command<ToolWrite & { task_id: ID; delegate_member_id: ID; question: string; artifacts?: ArtifactRef[] }, WorkDelegation>;
-  handback_work: Command<ToolWrite & { task_id: ID; delegation_id?: ID; report: string; artifacts?: ArtifactRef[] }, WorkReport>;
+  delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
+  handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
   submit_result: Command<ToolWrite & Omit<SubmissionInput, "attempt_id"> & { task_id: ID }, Submission>;
   publish_artifact: Command<ToolWrite & PublishInput, ArtifactVersion>;
   read_artifact: Command<Partial<ArtifactRef> & { read_grant_id?: ID; path?: string }, Partial<ArtifactContent> & { path?: string; text?: string }>;
   search_skills: Command<PageQuery & { query?: string }, Page<SkillSnapshot>>;
   load_skill: Command<{ snapshot_id: ID; resource?: string }, { skill: SkillSnapshot; resource?: string; content: string }>;
+  search_project_experiences: Command<PageQuery & { query?: string }, Page<ProjectExperience>>;
+  record_project_experience: Command<ToolWrite & Omit<ExperienceInput, "channel_id" | "thread_id">, ProjectExperience>;
+  create_skill_draft: Command<ToolWrite & Pick<SkillInput, "name" | "content">, SkillSnapshot>;
 }
 
 export type MemberToolName = keyof MemberTools;

@@ -1,0 +1,227 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestProbeDoesNotClaimAppendInputFromHistory(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())
+	got, err := p.Probe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range got {
+		if !status.Capabilities.Resume {
+			t.Fatalf("%s: local history handshake did not complete", status.ID)
+		}
+		if status.Capabilities.AppendInput || status.Connectivity != domain.ConnectivityUnchecked || status.Capabilities.Sandbox {
+			t.Errorf("%s: append_input=%t connectivity=%s sandbox=%t", status.ID, status.Capabilities.AppendInput, status.Connectivity, status.Capabilities.Sandbox)
+		}
+	}
+}
+
+func TestPiProbeAccountUsesActiveModel(t *testing.T) {
+	tests := []struct {
+		name, provider, model, response string
+		exit                            string
+		want                            domain.AccountState
+	}{
+		{"anthropic_ready", "anthropic", "claude-sonnet-4-6", `{"provider":"anthropic","status":"ready","authType":"api_key"}`, "0", domain.AccountLoggedIn},
+		{"google_no_credentials", "google", "gemini-2.5-pro", `{"provider":"google","status":"not_ready","reason":"credentials_not_configured"}`, "1", domain.AccountLoggedOut},
+		{"openai_oauth", "openai-codex", "gpt-5.4", `{"provider":"openai-codex","status":"ready","authType":"oauth"}`, "0", domain.AccountLoggedIn},
+		{"vendor_mismatch", "anthropic", "claude-sonnet-4-6", `{"provider":"openai-codex","status":"ready","authType":"oauth"}`, "0", domain.AccountUnknown},
+		{"expired", "google", "gemini-2.5-pro", `{"provider":"google","status":"not_ready","reason":"oauth_expired","authType":"oauth"}`, "1", domain.AccountUnknown},
+		{"invalid", "google", "gemini-2.5-pro", `{"provider":"google","status":"invalid","reason":"credentials_not_configured"}`, "2", domain.AccountUnknown},
+		{"not_ready_without_reason", "google", "gemini-2.5-pro", `{"provider":"google","status":"not_ready"}`, "1", domain.AccountUnknown},
+		{"unexpected_exit", "google", "gemini-2.5-pro", `{"provider":"google","status":"not_ready","reason":"credentials_not_configured"}`, "0", domain.AccountUnknown},
+		{"no_model", "unknown", "unknown", `{"provider":"openai-codex","status":"ready","authType":"oauth"}`, "0", domain.AccountUnknown},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+			root := t.TempDir()
+			t.Setenv("AW_PI_PROBE_PROVIDER", tc.provider)
+			t.Setenv("AW_PI_PROBE_MODEL", tc.model)
+			t.Setenv("AW_PI_PROBE_RESPONSE", tc.response)
+			t.Setenv("AW_PI_PROBE_EXIT", tc.exit)
+
+			script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestPiAccountProbeFixture$' -- \"$@\"\n", os.Args[0])
+			executable := packageFixture(t, "pi", script)
+			p := New(executable, filepath.Join(root, "no-codex"), t.TempDir())
+			got, err := p.Probe(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got[0].Account != tc.want || got[0].Connectivity != domain.ConnectivityUnchecked {
+				t.Errorf("account=%s connectivity=%s, want account=%s connectivity=unchecked", got[0].Account, got[0].Connectivity, tc.want)
+			}
+		})
+	}
+}
+
+func TestPiAccountProbeFixture(t *testing.T) {
+	i := slices.Index(os.Args, "--")
+	if i < 0 {
+		return
+	}
+	args := os.Args[i+1:]
+	switch args[0] {
+	case "--version":
+		fmt.Println("1.5.2")
+	case "auth":
+		provider, model := os.Getenv("AW_PI_PROBE_PROVIDER"), os.Getenv("AW_PI_PROBE_MODEL")
+		want := "auth check --provider " + provider + " --model " + model + " --json --no-refresh"
+		if provider != "unknown" && strings.Join(args, " ") != want {
+			os.Exit(10)
+		}
+		fmt.Println(os.Getenv("AW_PI_PROBE_RESPONSE"))
+		switch os.Getenv("AW_PI_PROBE_EXIT") {
+		case "1":
+			os.Exit(1)
+		case "2":
+			os.Exit(2)
+		}
+	default:
+		in := json.NewDecoder(os.Stdin)
+		for {
+			var frame struct{ ID, Type string }
+			if in.Decode(&frame) != nil {
+				break
+			}
+			state := map[string]any{"sessionId": "session", "model": map[string]string{
+				"provider": os.Getenv("AW_PI_PROBE_PROVIDER"), "id": os.Getenv("AW_PI_PROBE_MODEL")}}
+			if frame.Type == "get_entries" {
+				state = map[string]any{"entries": []any{}}
+			}
+			emit(map[string]any{"id": frame.ID, "type": "response", "command": frame.Type, "success": true, "data": state})
+		}
+	}
+	os.Exit(0)
+}
+
+func TestProviderEvidenceUsesLaunchedExecutableOnReprobe(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("CODEX_HOME", t.TempDir())
+	a, b := fixture(t, "codex", "ok"), fixture(t, "codex", "invalid")
+	root := t.TempDir()
+	selected := filepath.Join(root, "codex")
+	if err := os.Symlink(a, selected); err != nil {
+		t.Fatal(err)
+	}
+	p := New(filepath.Join(root, "no-pi"), selected, t.TempDir())
+	statuses, err := p.Probe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	physical, err := filepath.EvalSymlinks(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statuses[1].Path != physical {
+		t.Errorf("probe reported a symlink instead of the executable")
+	}
+	retargeted := false
+	r, err := p.Run(ctx, domain.RunRequest{ProviderID: "codex", SessionID: "run", CWD: t.TempDir(), Prompt: "only new input"},
+		func(event domain.ProviderEvent) error {
+			if event.Process == nil {
+				return nil
+			}
+			link := selected + ".new"
+			if err := os.Symlink(b, link); err != nil {
+				return err
+			}
+			if err := os.Rename(link, selected); err != nil {
+				return err
+			}
+			retargeted = true
+			_, err := p.Probe(ctx)
+			return err
+		})
+	if !retargeted || err != nil || r.State != domain.RunSucceeded {
+		t.Fatalf("run after retarget and reprobe: retargeted=%t state=%s err=%v", retargeted, r.State, err)
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Provider struct {
+			Selection struct{ ID, Path, Version, Transport string }
+			Outcome   string
+		}
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatal(err)
+	}
+	run := report.Provider
+	if run.Selection.ID != "codex" || run.Selection.Path != physical || run.Selection.Version != "codex-cli 0.172.0" ||
+		run.Selection.Transport != "app-server" || run.Outcome != "model_response" {
+		t.Fatalf("receipt lacked the executed selection or model response: id=%q version=%q transport=%q outcome=%q matching_path=%t",
+			run.Selection.ID, run.Selection.Version, run.Selection.Transport, run.Outcome, run.Selection.Path == physical)
+	}
+}
+
+func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	replacement := fixture(t, "codex", "ok")
+	script := fmt.Sprintf("#!/bin/sh\n/bin/mv %q \"$0\"\n", replacement)
+	current := packageFixture(t, "codex", script)
+	p := New(filepath.Join(t.TempDir(), "no-pi"), current, t.TempDir())
+	got, err := p.Probe(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[1].Install == domain.InstallPresent || got[1].Account != domain.AccountUnknown ||
+		got[1].Capabilities != (domain.AdapterCapabilities{}) {
+		t.Errorf("probe bound a replaced executable: install=%s account=%s resume=%t", got[1].Install, got[1].Account, got[1].Capabilities.Resume)
+	}
+}
+
+func TestProviderConnectivityUsesTypedCodexTerminalErrors(t *testing.T) {
+	for _, tc := range []struct{ mode, outcome string }{
+		{"typed-network", "model_network_failure"}, {"typed-rate", "model_rate_limited"}, {"typed-local", ""},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Setenv("CODEX_HOME", t.TempDir())
+			p := New(filepath.Join(t.TempDir(), "no-pi"), fixture(t, "codex", tc.mode), t.TempDir())
+			ctx := context.Background()
+			if _, err := p.Probe(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r, err := p.Run(ctx, domain.RunRequest{ProviderID: "codex", SessionID: "run", CWD: t.TempDir(), Prompt: "only new input"}, nil)
+			if err != nil || r.State != domain.RunFailed {
+				t.Fatalf("terminal receipt state=%s error=%v", r.State, err)
+			}
+			raw, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result struct {
+				Provider *struct {
+					Outcome string
+					Trust   domain.TrustLevel
+				}
+			}
+			if err := json.Unmarshal(raw, &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Provider == nil {
+				t.Fatalf("missing typed provider evidence, want outcome=%q", tc.outcome)
+			}
+			if result.Provider.Outcome != tc.outcome || result.Provider.Trust != domain.TrustedLocal {
+				t.Errorf("outcome=%q trust=%s, want %q and trusted_local", result.Provider.Outcome, result.Provider.Trust, tc.outcome)
+			}
+		})
+	}
+}

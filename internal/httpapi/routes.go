@@ -14,6 +14,9 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/providers", "", func(q request) ([]domain.ProviderStatus, error) {
 			return s.Providers(q.ctx)
 		}),
+		read("/api/v1/providers/candidates", "", func(q request) ([]domain.ProviderInstallations, error) {
+			return s.ProviderInstallations(q.ctx)
+		}),
 		read("/api/v1/skills", pageFields+" "+scopeFields+" "+"q", func(q request) (domain.Page[domain.SkillSnapshot], error) {
 			return s.Skills(q.ctx, q.scope, q.query.Get("q"), q.page)
 		}),
@@ -26,8 +29,15 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/projects", pageFields, func(q request) (domain.Page[domain.Project], error) {
 			return s.Projects(q.ctx, q.page)
 		}),
-		read("/api/v1/me/pending-decisions", pageFields+" "+scopeFields, func(q request) (domain.Page[domain.Decision], error) {
-			return s.PendingDecisions(q.ctx, q.scope, q.page)
+		read("/api/v1/me/pending-decisions", pageFields+" "+scopeFields+" status", func(q request) (domain.Page[domain.Decision], error) {
+			switch status := q.query.Get("status"); status {
+			case "", string(domain.DecisionOpen):
+				return s.PendingDecisions(q.ctx, q.scope, q.page)
+			case string(domain.DecisionAnswered):
+				return s.DecisionReceipts(q.ctx, q.scope, q.page)
+			default:
+				return domain.Page[domain.Decision]{}, domain.Invalid
+			}
 		}),
 		read("/api/v1/me/unknown-attempts", pageFields+" "+scopeFields, func(q request) (domain.Page[domain.UnknownAttempt], error) {
 			return s.UnknownAttempts(q.ctx, q.scope, q.page)
@@ -37,6 +47,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		read("/api/v1/me/agent-runs/{run}", "", func(q request) (domain.AgentRun, error) {
 			return s.AgentRun(q.ctx, q.id("run"))
+		}),
+		read("/api/v1/me/agent-runs/{run}/activity", pageFields, func(q request) (domain.RunActivity, error) {
+			return s.AgentRunActivity(q.ctx, q.id("run"), q.page)
 		}),
 		read(projectPath, "", func(q request) (domain.Project, error) {
 			return s.Project(q.ctx, q.id("project"))
@@ -71,10 +84,13 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/workspace-grants", pageFields, func(q request) (domain.Page[domain.WorkspaceGrant], error) {
 			return s.Grants(q.ctx, q.scope, q.page)
 		}),
+		read(channelPath+"/artifact-read-grants", pageFields+" thread_id", func(q request) (domain.Page[domain.ArtifactReadGrant], error) {
+			return s.ArtifactGrants(q.ctx, q.scope, q.page)
+		}),
 		read(channelPath+"/sessions", pageFields, func(q request) (domain.Page[domain.Session], error) {
 			return s.Sessions(q.ctx, q.scope, q.page)
 		}),
-		read(channelPath+"/tasks", pageFields, func(q request) (domain.Page[domain.Task], error) {
+		read(channelPath+"/tasks", pageFields+" thread_id", func(q request) (domain.Page[domain.Task], error) {
 			return s.Tasks(q.ctx, q.scope, q.page)
 		}),
 		read(taskPath, "", func(q request) (domain.TaskDetails, error) {
@@ -86,13 +102,26 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath+"/work-inputs", pageFields, func(q request) (domain.Page[domain.TaskWorkInput], error) {
 			return s.WorkInputs(q.ctx, q.scope, q.id("task"), q.page)
 		}),
-		read(taskPath+"/submissions", pageFields, func(q request) (domain.Page[domain.Submission], error) {
+		read(taskPath+"/delegations", pageFields+" thread_id", func(q request) (domain.Page[domain.WorkDelegation], error) {
+			return s.Delegations(q.ctx, q.scope, q.id("task"), q.page)
+		}),
+		read(taskPath+"/reports", pageFields+" thread_id", func(q request) (domain.Page[domain.WorkReport], error) {
+			return s.WorkReports(q.ctx, q.scope, q.id("task"), q.page)
+		}),
+		read(taskPath+"/submissions", pageFields+" thread_id", func(q request) (domain.Page[domain.Submission], error) {
 			return s.Submissions(q.ctx, q.scope, q.id("task"), q.page)
 		}),
 		read(taskPath+"/verifications", pageFields, func(q request) (domain.Page[domain.Verification], error) {
 			return s.Verifications(q.ctx, q.scope, q.id("task"), q.page)
 		}),
-		read(taskPath+"/reviews", pageFields, func(q request) (domain.Page[domain.Review], error) {
+		read(taskPath+"/verification-candidates", pageFields+" thread_id submission_id", func(q request) (domain.VerificationCandidatePage, error) {
+			submission := q.query.Get("submission_id")
+			if submission == "" || !bounded(submission, 256) {
+				return domain.VerificationCandidatePage{}, domain.Invalid
+			}
+			return s.VerificationCandidates(q.ctx, q.scope, q.id("task"), domain.ID(submission), q.page)
+		}),
+		read(taskPath+"/reviews", pageFields+" thread_id", func(q request) (domain.Page[domain.Review], error) {
 			return s.Reviews(q.ctx, q.scope, q.id("task"), q.page)
 		}),
 		read(channelPath+"/artifacts", pageFields, func(q request) (domain.Page[domain.Artifact], error) {
@@ -101,8 +130,15 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/artifacts/{artifact}/versions", pageFields, func(q request) (domain.Page[domain.ArtifactVersion], error) {
 			return s.ArtifactVersions(q.ctx, q.scope, q.id("artifact"), q.page)
 		}),
-		read(versionPath+"/content", "", func(q request) (domain.ArtifactContent, error) {
-			return s.ArtifactContent(q.ctx, q.scope, domain.ArtifactRef{ArtifactID: q.id("artifact"), VersionID: q.id("version")})
+		read(versionPath+"/content", "thread_id read_grant_id", func(q request) (domain.ArtifactContent, error) {
+			ref := domain.ArtifactRef{ArtifactID: q.id("artifact"), VersionID: q.id("version")}
+			if q.query.Has("read_grant_id") {
+				return s.GrantedArtifactContent(q.ctx, q.scope, ref, domain.ID(q.query.Get("read_grant_id")))
+			}
+			if q.scope.ThreadID != "" {
+				return domain.ArtifactContent{}, domain.Invalid
+			}
+			return s.ArtifactContent(q.ctx, q.scope, ref)
 		}),
 		read(versionPath+"/diff", "against", func(q request) (domain.ArtifactDiff, error) {
 			return s.ArtifactDiff(q.ctx, q.scope, domain.ArtifactRef{ArtifactID: q.id("artifact"), VersionID: q.id("version")}, domain.ID(q.query.Get("against")))
@@ -112,6 +148,12 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		change(http.MethodPost, "/api/v1/providers/reprobe", "", http.StatusOK, func(q request, _ noBody, _ domain.Mutation) ([]domain.ProviderStatus, error) {
 			return s.ReprobeProviders(q.ctx)
+		}),
+		change(http.MethodPost, "/api/v1/providers/{provider}/selection", "", http.StatusOK, func(q request, body domain.ProviderBinary, mutation domain.Mutation) (domain.ProviderBinary, error) {
+			return s.SelectProviderBinary(q.ctx, string(q.id("provider")), body, mutation)
+		}),
+		change(http.MethodPost, "/api/v1/providers/pi/connection", "", http.StatusOK, func(q request, body domain.PiModel, mutation domain.Mutation) (domain.PiModel, error) {
+			return s.SelectPiModel(q.ctx, body, mutation)
 		}),
 		change(http.MethodPost, "/api/v1/skills", "", http.StatusCreated, func(q request, body domain.SkillInput, mutation domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.SaveSkill(q.ctx, body, mutation)
@@ -152,6 +194,9 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPut, channelPath+"/policy", "thread_id", http.StatusOK, func(q request, body domain.PolicyInput, mutation domain.Mutation) (domain.Policy, error) {
 			return s.SavePolicy(q.ctx, q.scope, body, mutation)
 		}),
+		change(http.MethodPost, channelPath+"/policy/preview", "thread_id", http.StatusOK, func(q request, body domain.PolicyPreviewInput, _ domain.Mutation) (domain.PolicyPreview, error) {
+			return s.PreviewPolicy(q.ctx, q.scope, body)
+		}),
 		change(http.MethodPost, channelPath+"/workspace-grants", "", http.StatusCreated, func(q request, body domain.GrantInput, mutation domain.Mutation) (domain.WorkspaceGrant, error) {
 			return s.SaveGrant(q.ctx, q.scope, "", body, mutation)
 		}),
@@ -163,6 +208,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		change(http.MethodPost, channelPath+"/artifact-read-grants", "", http.StatusCreated, func(q request, body domain.ArtifactReadGrantInput, mutation domain.Mutation) (domain.ArtifactReadGrant, error) {
 			return s.GrantArtifactRead(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodDelete, channelPath+"/artifact-read-grants/{grant}", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.ArtifactReadGrant, error) {
+			return s.RevokeArtifactRead(q.ctx, q.scope, q.id("grant"), mutation)
 		}),
 		change(http.MethodPost, channelPath+"/sessions/{session}/compact", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Session, error) {
 			return s.CompactSession(q.ctx, q.scope, q.id("session"), mutation)
@@ -185,11 +233,20 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, taskPath+"/work-inputs", "", http.StatusCreated, func(q request, body domain.WorkInput, mutation domain.Mutation) (domain.TaskWorkInput, error) {
 			return s.AddWorkInput(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
+		change(http.MethodPost, taskPath+"/delegations", "thread_id", http.StatusCreated, func(q request, body domain.DelegationInput, mutation domain.Mutation) (domain.WorkDelegation, error) {
+			return s.DelegateWork(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/handbacks", "thread_id", http.StatusCreated, func(q request, body domain.HandbackInput, mutation domain.Mutation) (domain.WorkReport, error) {
+			return s.HandbackWork(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
 		change(http.MethodPost, taskPath+"/submissions", "", http.StatusCreated, func(q request, body domain.SubmissionInput, mutation domain.Mutation) (domain.Submission, error) {
 			return s.Submit(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, taskPath+"/verifications", "", http.StatusCreated, func(q request, body domain.VerificationInput, mutation domain.Mutation) (domain.Verification, error) {
 			return s.Verify(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, verificationRequestsPath, "", http.StatusCreated, func(q request, body domain.VerificationRequestInput, mutation domain.Mutation) (domain.Verification, error) {
+			return s.RequestVerification(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, taskPath+"/reviews", "", http.StatusCreated, func(q request, body domain.ReviewInput, mutation domain.Mutation) (domain.Review, error) {
 			return s.Review(q.ctx, q.scope, q.id("task"), body, mutation)
@@ -211,6 +268,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		change(http.MethodPost, projectPath+"/project-experiences/{experience}/retire", "", http.StatusOK, func(q request, body domain.RetireExperienceInput, mutation domain.Mutation) (domain.ProjectExperience, error) {
 			return s.RetireExperience(q.ctx, q.id("project"), q.id("experience"), body, mutation)
+		}),
+		change(http.MethodPost, projectPath+"/project-experiences/{experience}/share", "", http.StatusCreated, func(q request, body domain.ShareExperienceInput, mutation domain.Mutation) (domain.MessageResult, error) {
+			return s.ShareExperience(q.ctx, q.id("project"), q.id("experience"), body, mutation)
 		}),
 	}
 }

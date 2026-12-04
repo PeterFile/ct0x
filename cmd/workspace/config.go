@@ -84,7 +84,6 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			flags.Usage()
 			return cfg, err
 		}
 		return cfg, errors.New("命令行参数无效，请使用 --help 查看帮助")

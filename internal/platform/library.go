@@ -3,10 +3,12 @@ package platform
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/artifactfs"
 	"agentworkspace/internal/domain"
@@ -79,6 +81,30 @@ func (s *Service) ArtifactContent(ctx context.Context, scope domain.Scope, ref d
 	return s.blobs.ReadVersion(v)
 }
 
+func (s *Service) GrantedArtifactContent(ctx context.Context, scope domain.Scope, ref domain.ArtifactRef, grantID domain.ID) (domain.ArtifactContent, error) {
+	if scope.ThreadID == "" || grantID == "" {
+		return domain.ArtifactContent{}, domain.Invalid
+	}
+	v, err := view(ctx, s, func(r domain.Reader) (domain.ArtifactVersion, error) {
+		return grantedArtifactVersion(r, scope, "", ref, grantID)
+	})
+	if err != nil {
+		return domain.ArtifactContent{}, err
+	}
+	return s.blobs.ReadVersion(v)
+}
+
+func grantedArtifactVersion(r domain.Reader, scope domain.Scope, member domain.ID, ref domain.ArtifactRef, grantID domain.ID) (domain.ArtifactVersion, error) {
+	g, err := r.ArtifactGrant(scope, grantID, ref)
+	if err != nil {
+		return domain.ArtifactVersion{}, err
+	}
+	if member != "" && g.RecipientMemberID != member {
+		return domain.ArtifactVersion{}, domain.Forbidden
+	}
+	return r.ArtifactVersion(g.SourceChannel.Scope(), ref)
+}
+
 func (s *Service) ArtifactDiff(ctx context.Context, scope domain.Scope, ref domain.ArtifactRef, base domain.ID) (domain.ArtifactDiff, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.ArtifactDiff, error) {
 		next, err := r.ArtifactVersion(scope, ref)
@@ -119,46 +145,93 @@ func (s *Service) SaveSkill(ctx context.Context, in domain.SkillInput, m domain.
 		if scope.ProjectID != "" {
 			source = domain.ProjectDraftSkill
 		}
-		if in.Name == "" || filepath.Base(in.Name) != in.Name || in.Name == "." || in.Name == ".." || len(in.Content) > 2<<20 || (in.ChannelID != "" && in.ProjectID == "") {
-			return record, domain.Invalid
-		}
-		dir, err := os.MkdirTemp(s.cfg.DataDir, "skill-")
+		var err error
+		record, err = s.skillFromContent(scope, source, in.Name, in.Content)
 		if err != nil {
 			return record, err
 		}
-		defer os.RemoveAll(dir)
-		entry := filepath.Join(dir, in.Name)
-		if err := os.Mkdir(entry, 0700); err != nil {
-			return record, err
-		}
-		if err := os.WriteFile(filepath.Join(entry, "SKILL.md"), []byte(in.Content), 0600); err != nil {
-			return record, err
-		}
-		catalog, err := skills.Open([]skills.Root{{ID: "request", Path: dir, Source: source, Scope: scope}}, skills.DefaultLimits())
-		if err != nil {
-			return record, err
-		}
-		defer catalog.Close()
-		listing, err := catalog.ListScope(scope)
-		if err != nil {
-			return record, err
-		}
-		if len(listing.Entries) != 1 {
-			return record, domain.Invalid
-		}
-		snapshot, err := catalog.SelectScope(scope, listing.Entries[0].ID)
-		if err != nil {
-			return record, err
-		}
-		record, err = s.saveArchive(snapshot)
-		if err != nil {
-			return record, err
-		}
-		record.SourceURI = string(source) + "/" + string(scope.ProjectID) + "/" + string(scope.ChannelID) + "/" + in.Name
 	}
 	return mutate(ctx, s, "save_skill", domain.LocalUser, key, m, func(tx domain.Transaction, events *[]domain.Event) (domain.SkillSnapshot, error) {
 		return saveSkillRecord(tx, events, record)
 	})
+}
+
+func (s *Service) toolCreateSkillDraft(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolCreateSkillDraftInput) (domain.SkillSnapshot, error) {
+	var record domain.SkillSnapshot
+	request := memberIdempotency(id, call, in.IdempotencyKey)
+	if !validIdempotency(request) {
+		return record, domain.Invalid
+	}
+	release := s.guardFiles("idempotency:" + request.Operation + "\x00" + string(request.ActorID) + "\x00" + string(request.ScopeID) + "\x00" + request.Key)
+	defer release()
+	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
+		a, err := boundMemberAccess(r, id, call.Name)
+		if err != nil {
+			return nil, err
+		}
+		if prior, err := r.Idempotency(request); err != nil || prior != nil {
+			return prior, err
+		}
+		_, err = currentMemberAccess(r, a, call.Name, true)
+		return nil, err
+	})
+	if err != nil {
+		return record, err
+	}
+	if prior != nil {
+		err = json.Unmarshal(prior.Result, &record)
+		record.Content = ""
+		return record, err
+	}
+
+	scope := domain.Scope{ProjectID: id.ProjectID, ChannelID: id.ChannelID}
+	record, err = s.skillFromContent(scope, domain.ProjectDraftSkill, in.Name, in.Content)
+	if err != nil {
+		return record, err
+	}
+	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, _ access) (domain.SkillSnapshot, error) {
+		saved, err := saveSkillRecord(tx, events, record)
+		saved.Content = ""
+		return saved, err
+	})
+}
+
+func (s *Service) skillFromContent(scope domain.Scope, source domain.SkillSource, name, content string) (domain.SkillSnapshot, error) {
+	var record domain.SkillSnapshot
+	if name == "" || filepath.Base(name) != name || name == "." || name == ".." || len(content) > 2<<20 || (scope.ChannelID != "" && scope.ProjectID == "") {
+		return record, domain.Invalid
+	}
+	dir, err := os.MkdirTemp(s.cfg.DataDir, "skill-")
+	if err != nil {
+		return record, err
+	}
+	defer os.RemoveAll(dir)
+	entry := filepath.Join(dir, name)
+	if err := os.Mkdir(entry, 0700); err != nil {
+		return record, err
+	}
+	if err := os.WriteFile(filepath.Join(entry, "SKILL.md"), []byte(content), 0600); err != nil {
+		return record, err
+	}
+	catalog, err := skills.Open([]skills.Root{{ID: "request", Path: dir, Source: source, Scope: scope}}, skills.DefaultLimits())
+	if err != nil {
+		return record, err
+	}
+	defer catalog.Close()
+	listing, err := catalog.ListScope(scope)
+	if err != nil {
+		return record, err
+	}
+	if len(listing.Entries) != 1 {
+		return record, domain.Invalid
+	}
+	snapshot, err := catalog.SelectScope(scope, listing.Entries[0].ID)
+	if err != nil {
+		return record, err
+	}
+	record, err = s.saveArchive(snapshot)
+	record.SourceURI = string(source) + "/" + string(scope.ProjectID) + "/" + string(scope.ChannelID) + "/" + name
+	return record, err
 }
 
 func (s *Service) saveArchive(snapshot *skills.Snapshot) (domain.SkillSnapshot, error) {
@@ -180,39 +253,125 @@ func (s *Service) saveArchive(snapshot *skills.Snapshot) (domain.SkillSnapshot, 
 func saveSkillRecord(tx domain.Transaction, events *[]domain.Event, r domain.SkillSnapshot) (domain.SkillSnapshot, error) {
 	scope := domain.Scope{ProjectID: r.ProjectID, ChannelID: r.ChannelID}
 	r.ID = domain.ID(hash(string(r.Source) + "\x00" + r.SourceURI + "\x00" + r.ContentSHA256))
+	latestID, latestAt, err := tx.SkillSourceLatest(scope, r.Source, r.SourceURI)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return r, err
+	}
+	at := now()
+	if !latestAt.IsZero() && !at.After(latestAt) {
+		at = latestAt.Add(time.Nanosecond)
+	}
 	existing, err := tx.Skill(scope, r.ID)
 	if err == nil {
+		if latestID != existing.ID {
+			if err := tx.TouchSkill(scope, existing.ID, at); err != nil {
+				return existing, err
+			}
+			emit(events, domain.EventSkill, scope, existing.ID)
+			return tx.Skill(scope, existing.ID)
+		}
 		return existing, nil
 	}
 	if !errors.Is(err, domain.NotFound) {
 		return r, err
 	}
-	r.CreatedAt = now()
+	r.CreatedAt = at
+	r.ObservedAt = at
+	if err := tx.InsertSkill(r); err != nil {
+		return r, err
+	}
 	emit(events, domain.EventSkill, scope, r.ID)
-	return r, tx.InsertSkill(r)
+	return tx.Skill(scope, r.ID)
 }
 
-func (s *Service) scanSkills(ctx context.Context, scope domain.Scope) error {
-	home, err := os.UserHomeDir()
+func (s *Service) scanProjectSkills(ctx context.Context) error {
+	parent := filepath.Join(s.cfg.DataDir, "project-skills")
+	info, err := os.Lstat(parent)
+	if skillRootMissing(info, err) {
+		return s.reconcileMissingSkillRoots(ctx, []skills.Root{{ID: "project-draft", Source: domain.ProjectDraftSkill}})
+	}
 	if err != nil {
 		return err
 	}
+	if !info.IsDir() {
+		return domain.Invalid
+	}
+	var scanErr error
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := s.Projects(ctx, q)
+		if err != nil {
+			return errors.Join(scanErr, err)
+		}
+		for _, project := range page.Items {
+			scope := domain.Scope{ProjectID: project.ID}
+			root := skills.Root{ID: "project-draft", Path: filepath.Join(parent, string(project.ID)),
+				Source: domain.ProjectDraftSkill, Scope: scope}
+			info, err := os.Lstat(root.Path)
+			if err == nil && info.IsDir() {
+				scanErr = errors.Join(scanErr, s.scanSkillRoots(ctx, scope, []skills.Root{root}))
+			} else if skillRootMissing(info, err) {
+				scanErr = errors.Join(scanErr, s.reconcileMissingSkillRoots(ctx, []skills.Root{root}))
+			} else if err != nil {
+				scanErr = errors.Join(scanErr, err)
+			}
+		}
+		if page.NextCursor == "" {
+			return scanErr
+		}
+		q.Before = page.NextCursor
+	}
+}
+
+func skillRootMissing(info os.FileInfo, err error) bool {
+	return errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode().IsRegular())
+}
+
+func (s *Service) reconcileMissingSkillRoots(ctx context.Context, roots []skills.Root) error {
+	if len(roots) == 0 {
+		return nil
+	}
+	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+		return reconcileSkillRoots(tx, roots, nil, nil)
+	})
+}
+
+func reconcileSkillRoots(tx domain.Transaction, roots []skills.Root, observed, uncertain []string) error {
+	for _, root := range roots {
+		if err := tx.ReconcileSkillSources(root.Scope.ProjectID, root.Source, root.ID, observed, uncertain); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) scanSkills(ctx context.Context) error {
 	candidates := []skills.Root{
-		{ID: "builtin", Path: filepath.Join(s.cfg.DataDir, "builtin-skills"), Source: domain.BuiltinSkill, Priority: 10},
-		{ID: "user", Path: filepath.Join(s.cfg.DataDir, "skills"), Source: domain.UserSkill, Priority: 30},
-		{ID: "codex", Path: filepath.Join(home, ".codex", "skills"), Source: domain.NativeSkill, Priority: 20},
-		{ID: "pi", Path: filepath.Join(home, ".pi", "agent", "skills"), Source: domain.NativeSkill, Priority: 20},
+		{ID: "builtin", Path: filepath.Join(s.cfg.DataDir, "builtin-skills"), Source: domain.BuiltinSkill},
+		{ID: "user", Path: filepath.Join(s.cfg.DataDir, "skills"), Source: domain.UserSkill},
 	}
-	if scope.ProjectID != "" {
-		candidates = append(candidates, skills.Root{ID: "project-draft", Path: filepath.Join(s.cfg.DataDir, "project-skills", string(scope.ProjectID)),
-			Source: domain.ProjectDraftSkill, Scope: domain.Scope{ProjectID: scope.ProjectID}, Priority: 40})
+	if home, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates,
+			skills.Root{ID: "codex", Path: filepath.Join(home, ".codex", "skills"), Source: domain.NativeSkill},
+			skills.Root{ID: "pi", Path: filepath.Join(home, ".pi", "agent", "skills"), Source: domain.NativeSkill})
 	}
-	roots := candidates[:0]
+	var roots, missing []skills.Root
 	for _, candidate := range candidates {
-		if fi, err := os.Stat(candidate.Path); err == nil && fi.IsDir() {
+		info, err := os.Lstat(candidate.Path)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(candidate.Path)
+		}
+		if skillRootMissing(info, err) {
+			missing = append(missing, candidate)
+			continue
+		}
+		if err == nil && info.IsDir() {
 			roots = append(roots, candidate)
 		}
 	}
+	return errors.Join(s.scanSkillRoots(ctx, domain.Scope{}, roots), s.reconcileMissingSkillRoots(ctx, missing))
+}
+
+func (s *Service) scanSkillRoots(ctx context.Context, scope domain.Scope, roots []skills.Root) error {
 	if len(roots) == 0 {
 		return nil
 	}
@@ -225,25 +384,27 @@ func (s *Service) scanSkills(ctx context.Context, scope domain.Scope) error {
 	if err != nil {
 		return err
 	}
+	var observed, uncertain []string
+	for _, problem := range listing.Problems {
+		if !errors.Is(problem.Err, os.ErrNotExist) {
+			uncertain = append(uncertain, scannedSkillURI(scope, problem.RootID, problem.Name))
+		}
+	}
 	var records []domain.SkillSnapshot
 	for _, entry := range listing.Entries {
+		uri := scannedSkillURI(scope, entry.ID.RootID, entry.ID.Name)
 		snapshot, err := catalog.SelectScope(scope, entry.ID)
-		if errors.Is(err, skills.ErrChanged) {
-			continue
-		}
 		if err != nil {
+			uncertain = append(uncertain, uri)
 			continue
 		}
 		record, err := s.saveArchive(snapshot)
 		if err != nil {
 			return err
 		}
-		record.Conflict = entry.Conflict
-		record.SourceURI = entry.ID.RootID + "/" + entry.ID.Name + "/SKILL.md"
-		if record.ProjectID != "" {
-			record.SourceURI = string(record.ProjectID) + "/" + record.SourceURI
-		}
+		record.SourceURI = uri
 		records = append(records, record)
+		observed = append(observed, uri)
 	}
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		for _, record := range records {
@@ -251,8 +412,16 @@ func (s *Service) scanSkills(ctx context.Context, scope domain.Scope) error {
 				return err
 			}
 		}
-		return nil
+		return reconcileSkillRoots(tx, roots, observed, uncertain)
 	})
+}
+
+func scannedSkillURI(scope domain.Scope, root, name string) string {
+	uri := root + "/" + name + "/SKILL.md"
+	if scope.ProjectID != "" {
+		return string(scope.ProjectID) + "/" + uri
+	}
+	return uri
 }
 
 func (s *Service) loadArchive(record domain.SkillSnapshot, resource string) (domain.ToolLoadSkillResult, error) {

@@ -1,6 +1,11 @@
 package domain
 
-import "time"
+import (
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+)
 
 type RunState string
 
@@ -40,6 +45,7 @@ type Session struct {
 	CompactionState           CompactionState `json:"compaction_state"`
 	CompactedThroughSequence  int64           `json:"compacted_through_sequence,omitempty"`
 	CompactedThroughMessageID ID              `json:"compacted_through_message_id,omitempty"`
+	CompactionSummaryJSON     string          `json:"-"`
 	CompactionRequestedAt     *time.Time      `json:"compaction_requested_at,omitempty"`
 	CompactionCompletedAt     *time.Time      `json:"compaction_completed_at,omitempty"`
 	CompactionError           string          `json:"compaction_error,omitempty"`
@@ -104,15 +110,16 @@ type Usage struct {
 }
 
 type ExecutionReceipt struct {
-	State           RunState        `json:"state"`
-	Process         ProcessIdentity `json:"process"`
-	NativeSessionID string          `json:"native_session_id,omitempty"`
-	Text            string          `json:"text,omitempty"`
-	Reason          string          `json:"reason,omitempty"`
-	Usage           *Usage          `json:"usage,omitempty"`
-	FirstCallUsage  *Usage          `json:"first_call_usage,omitempty"`
-	AcceptedAt      *time.Time      `json:"accepted_at,omitempty"`
-	FinishedAt      *time.Time      `json:"finished_at,omitempty"`
+	State           RunState             `json:"state"`
+	Process         ProcessIdentity      `json:"process"`
+	NativeSessionID string               `json:"native_session_id,omitempty"`
+	Text            string               `json:"text,omitempty"`
+	Reason          string               `json:"reason,omitempty"`
+	Usage           *Usage               `json:"usage,omitempty"`
+	FirstCallUsage  *Usage               `json:"first_call_usage,omitempty"`
+	AcceptedAt      *time.Time           `json:"accepted_at,omitempty"`
+	FinishedAt      *time.Time           `json:"finished_at,omitempty"`
+	Provider        *ProviderRunEvidence `json:"provider,omitempty"`
 }
 
 type Turn struct {
@@ -147,6 +154,7 @@ type RunRequest struct {
 	ThinkingLevel   string
 	SessionID       ID
 	NativeSessionID string
+	SingleUse       bool
 	PromptCacheKey  string
 	SystemPrompt    string
 	Prompt          string
@@ -161,19 +169,23 @@ type ProviderEvent struct {
 	Process         *ProcessIdentity
 	AcceptedAt      *time.Time
 	NativeSessionID string
+	Selection       ProviderSelection
 }
 
 type CompactionReceipt struct {
 	State           CompactionState
 	NativeSessionID string
 	Reason          string
+	Provider        *ProviderRunEvidence
 }
 
 type InstallState string
 type AccountState string
 type ConnectivityState string
+type ModelOutcome string
 
 const (
+	InstallUnchecked        InstallState      = "unchecked"
 	InstallMissing          InstallState      = "missing"
 	InstallPresent          InstallState      = "installed"
 	InstallIncompatible     InstallState      = "incompatible"
@@ -185,6 +197,9 @@ const (
 	ConnectivityAvailable   ConnectivityState = "available"
 	ConnectivityUnavailable ConnectivityState = "unavailable"
 	ConnectivityLimited     ConnectivityState = "limited"
+	ModelResponse           ModelOutcome      = "model_response"
+	ModelNetworkFailure     ModelOutcome      = "model_network_failure"
+	ModelRateLimited        ModelOutcome      = "model_rate_limited"
 )
 
 type AdapterCapabilities struct {
@@ -196,18 +211,98 @@ type AdapterCapabilities struct {
 	Sandbox     bool `json:"sandbox"`
 }
 
+type ProviderSelection struct {
+	ID                 string `json:"id"`
+	Path               string `json:"path"`
+	Version            string `json:"version"`
+	Transport          string `json:"transport"`
+	ExecutableIdentity string `json:"executable_identity,omitempty"`
+}
+
+func (s ProviderSelection) Bound() bool {
+	return s.ID != "" && filepath.IsAbs(s.Path) && s.Version != "" && s.Transport != "" && s.ExecutableIdentity != ""
+}
+
+type ProviderRunEvidence struct {
+	Selection         ProviderSelection `json:"selection"`
+	PiModel           PiModel           `json:"pi_model,omitzero"`
+	PiAccountProvider string            `json:"pi_account_provider,omitempty"`
+	Outcome           ModelOutcome      `json:"outcome,omitempty"`
+	Trust             TrustLevel        `json:"trust,omitempty"`
+	ObservedAt        time.Time         `json:"observed_at"`
+}
+
+type ProviderConnectivityEvidence struct {
+	Outcome    ModelOutcome `json:"outcome"`
+	ObservedAt time.Time    `json:"observed_at"`
+}
+
 type ProviderStatus struct {
-	ID           string              `json:"id"`
-	Name         string              `json:"name"`
-	Path         string              `json:"path,omitempty"`
-	Version      string              `json:"version,omitempty"`
-	Transport    string              `json:"transport,omitempty"`
-	Install      InstallState        `json:"install"`
-	Account      AccountState        `json:"account"`
-	Connectivity ConnectivityState   `json:"connectivity"`
-	Capabilities AdapterCapabilities `json:"capabilities"`
-	Evidence     string              `json:"evidence,omitempty"`
-	CheckedAt    time.Time           `json:"checked_at"`
+	ID                   string                        `json:"id"`
+	Name                 string                        `json:"name"`
+	Path                 string                        `json:"path,omitempty"`
+	Version              string                        `json:"version,omitempty"`
+	Transport            string                        `json:"transport,omitempty"`
+	ExecutableIdentity   string                        `json:"executable_identity,omitempty"`
+	PiModel              PiModel                       `json:"pi_model,omitzero"`
+	PiResolvedModel      PiModel                       `json:"pi_resolved_model,omitzero"`
+	PiAccountProvider    string                        `json:"pi_account_provider,omitempty"`
+	Install              InstallState                  `json:"install"`
+	Account              AccountState                  `json:"account"`
+	Connectivity         ConnectivityState             `json:"connectivity"`
+	Capabilities         AdapterCapabilities           `json:"capabilities"`
+	MCPToolRoute         bool                          `json:"verifier_tools"`
+	Evidence             string                        `json:"evidence,omitempty"`
+	CheckedAt            time.Time                     `json:"checked_at"`
+	Trust                TrustLevel                    `json:"trust"`
+	ConnectivityEvidence *ProviderConnectivityEvidence `json:"connectivity_evidence,omitempty"`
+	CapabilityObservedAt *time.Time                    `json:"capability_observed_at,omitempty"`
+	TrustObservedAt      *time.Time                    `json:"trust_observed_at,omitempty"`
+
+	DiscoveredExecutableIdentity string `json:"-"`
+}
+
+func (s ProviderStatus) Selection() ProviderSelection {
+	return ProviderSelection{ID: s.ID, Path: s.Path, Version: s.Version, Transport: s.Transport, ExecutableIdentity: s.ExecutableIdentity}
+}
+
+type PiModel struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+func (m PiModel) Valid() bool {
+	for _, value := range []string{m.Provider, m.Model} {
+		if value == "" || value == "unknown" || len(value) > 256 || strings.HasPrefix(value, "-") ||
+			strings.TrimSpace(value) != value || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+type ProviderBinary struct {
+	Path    string `json:"path"`
+	Version string `json:"version,omitempty"`
+}
+
+type ProviderChoice struct {
+	ProviderBinary
+	ContentSHA256 string `json:"-"`
+}
+
+type ProviderCandidate struct {
+	ProviderBinary
+	Install InstallState `json:"install"`
+}
+
+type ProviderInstallations struct {
+	ID             string              `json:"id"`
+	Name           string              `json:"name"`
+	DiscoveryOnly  bool                `json:"discovery_only,omitempty"`
+	ConfiguredPath string              `json:"configured_path,omitempty"`
+	Choice         *ProviderBinary     `json:"choice,omitempty"`
+	Candidates     []ProviderCandidate `json:"candidates"`
 }
 
 type ReconcileMode string
@@ -300,14 +395,49 @@ type WorkspaceRead struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+const VerificationRecordedEvent = "verification_recorded"
+
+type VerdictPosition string
+
+const (
+	BeforeVerdict VerdictPosition = "before"
+	AfterVerdict  VerdictPosition = "after"
+)
+
+type ArtifactRead struct {
+	ArtifactRef
+	ID              ID              `json:"id"`
+	CreatedAt       time.Time       `json:"created_at"`
+	SupportsVerdict bool            `json:"supports_verdict,omitempty"`
+	VerdictPosition VerdictPosition `json:"verdict_position,omitempty"`
+}
+
+type RunActivity struct {
+	Messages      []Message       `json:"messages,omitempty"`
+	ArtifactReads []ArtifactRead  `json:"artifact_reads,omitempty"`
+	Reads         []WorkspaceRead `json:"reads,omitempty"`
+	Verification  *Verification   `json:"verification,omitempty"`
+	NextCursor    string          `json:"activity_next_cursor,omitempty"`
+}
+
+type RunReconciliation struct {
+	AuditID   ID              `json:"audit_id"`
+	Mode      ReconcileMode   `json:"mode"`
+	Process   ProcessIdentity `json:"process"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
 type AgentRun struct {
 	Turn
-	Attempt           *Attempt             `json:"attempt,omitempty"`
-	Trigger           *Message             `json:"trigger,omitempty"`
-	Reply             *Message             `json:"reply,omitempty"`
-	PublicExplanation string               `json:"public_explanation,omitempty"`
-	Skills            []SkillSnapshot      `json:"skills"`
-	Operations        []WorkspaceOperation `json:"operations"`
-	Trust             TrustLevel           `json:"trust"`
-	Reads             []WorkspaceRead      `json:"reads,omitempty"`
+	RunActivity
+	MemberName          string               `json:"member_name,omitempty"`
+	Attempt             *Attempt             `json:"attempt,omitempty"`
+	Trigger             *Message             `json:"trigger,omitempty"`
+	Reply               *Message             `json:"reply,omitempty"`
+	PublicExplanation   string               `json:"public_explanation,omitempty"`
+	PublicExplanationAt *time.Time           `json:"public_explanation_at,omitempty"`
+	Skills              []SkillSnapshot      `json:"skills"`
+	Operations          []WorkspaceOperation `json:"operations"`
+	Trust               TrustLevel           `json:"trust"`
+	Reconciliation      *RunReconciliation   `json:"reconciliation,omitempty"`
 }

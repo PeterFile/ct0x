@@ -1,0 +1,275 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import type { PiModel, ProviderBinary, ProviderInstallations, ProviderStatus } from "../../api/types";
+import OperationsPanel from ".";
+import type { ApiRequest } from "./shared";
+
+const codex: ProviderStatus = {
+  id: "codex", name: "Codex", install: "installed", account: "logged_in", connectivity: "unchecked",
+  path: "/local/codex", version: "0.173.0", transport: "app-server", trust: "trusted_local",
+  verifier_tools: true,
+  capabilities: { resume: false, append_input: false, mcp: false, compact: false, usage: false, sandbox: false },
+  evidence: "Codex 本地 App Server 已握手，模型服务未探测", checked_at: "2026-12-02T00:00:00Z",
+};
+
+it("安装候选接口成功返回空列表时仍显示 Registry 的运行器状态", async () => {
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/v1/providers") return [codex];
+    if (path === "/api/v1/providers/candidates") return [];
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
+  expect(card.getByText("已安装")).toBeVisible();
+  expect(card.getByText("已登录")).toBeVisible();
+  expect(card.getByText("未检测")).toBeVisible();
+  expect(card.queryByText("模型连通性事件")).toBeNull();
+  expect(card.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByText("没有运行器检测记录。")).toBeNull();
+});
+
+it.each([
+  ["unchecked", "待检测"], ["missing", "未找到"], ["installed", "已安装"], ["incompatible", "不兼容"],
+])("显示运行器安装状态 %s", async (install, label) => {
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/v1/providers") return [{ ...codex, install }];
+    if (path === "/api/v1/providers/candidates") return [];
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
+  expect(card.getByText("安装").nextElementSibling).toHaveTextContent(label);
+});
+
+it("原生候选与仅发现记录并存时显示已注册的适配器及其运行证据", async () => {
+  const pi: ProviderStatus = { ...codex, id: "pi", name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc" };
+  const acp: ProviderStatus = {
+    ...codex, id: "offline-acp", name: "offline-acp", path: "/local/acp", version: "1.0.0", transport: "acp",
+    account: "not_required", connectivity: "available", capabilities: { ...codex.capabilities, mcp: true },
+    connectivity_evidence: { outcome: "model_response", observed_at: "2026-12-02T00:05:30Z" },
+    evidence: "控制器登记的离线版本",
+  };
+  const command: ProviderStatus = {
+    ...acp, id: "claude", name: "claude", path: "/local/offline-command", transport: "non-interactive",
+    account: "unknown", capabilities: codex.capabilities,
+  };
+  const groups: ProviderInstallations[] = [
+    { id: pi.id, name: pi.name, candidates: [] },
+    { id: codex.id, name: codex.name, candidates: [] },
+    { id: "gemini", name: "Gemini CLI", discovery_only: true, candidates: [{ path: "/local/gemini", install: "installed" }] },
+    { id: "claude", name: "Claude Code", discovery_only: true, candidates: [{ path: "/local/claude", install: "installed" }] },
+  ];
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/v1/providers") return [pi, codex, acp, command];
+    if (path === "/api/v1/providers/candidates") return groups;
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  expect(await screen.findByRole("combobox", { name: "Codex 版本与路径" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Pi 版本与路径" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "检测并连接 Pi" })).toBeVisible();
+  const discovery = within(screen.getByRole("heading", { name: "Gemini CLI" }).closest("article")!);
+  expect(discovery.getByText("仅发现")).toBeVisible();
+  expect(discovery.getByText("/local/gemini")).toBeVisible();
+  expect(discovery.queryByRole("combobox")).toBeNull();
+  for (const [name, account, mcp] of [["offline-acp", "无需登录", "支持"], ["Claude Code", "未知", "未证实支持"]]) {
+    const card = within((await screen.findByRole("heading", { name })).closest("article")!);
+    expect(card.getByText(account)).toBeVisible();
+    expect(card.getByText("可用")).toBeVisible();
+    expect(card.getByText("模型已响应")).toBeVisible();
+    expect(card.getByText("能力").nextElementSibling).toHaveTextContent(`MCP：${mcp}`);
+    expect(card.queryByRole("combobox")).toBeNull();
+    expect(card.queryByRole("button", { name: "保存选择" })).toBeNull();
+  }
+  expect(screen.getByText("/local/offline-command")).toBeVisible();
+  expect(screen.getByText("/local/claude")).toBeVisible();
+});
+
+it.each([
+  { outcome: "model_response", connectivity: "available", state: "可用", event: "模型已响应" },
+  { outcome: "model_network_failure", connectivity: "unavailable", state: "不可用", event: "模型网络异常" },
+  { outcome: "model_rate_limited", connectivity: "limited", state: "受限", event: "模型请求被限流" },
+] as const)("分别展示本地探测和模型运行观测 $outcome", async ({ outcome, connectivity, state, event }) => {
+  const observed_at = "2026-12-02T00:05:30Z";
+  const status: ProviderStatus = { ...codex, connectivity, connectivity_evidence: { outcome, observed_at } };
+  const request = vi.fn(async (path: string) => {
+    if (path === "/api/v1/providers") return [status];
+    if (path === "/api/v1/providers/candidates") return [{ id: codex.id, name: codex.name, candidates: [] }];
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const card = within((await screen.findByRole("heading", { name: codex.name })).closest("article")!);
+  expect(await card.findByText(state)).toBeVisible();
+  expect(card.getByText("模型连通性事件").nextElementSibling).toHaveTextContent(event);
+  expect(card.getByText("模型观测时间").nextElementSibling).toHaveTextContent(observed_at);
+  expect(card.getByText("本地检测证据").nextElementSibling).toHaveTextContent(codex.evidence!);
+  expect(card.getByText("本地检测时间").nextElementSibling).toHaveTextContent(codex.checked_at);
+});
+
+it("显示本机运行器的可选版本和路径，并将第三方运行器标记为仅发现", async () => {
+  const active = { path: "/local/codex/0.173.0/codex", version: "0.173.0" };
+  const other = { path: "/local/codex/0.172.0/codex", version: "0.172.0" };
+  const candidates: ProviderInstallations[] = [{
+    id: "codex", name: "Codex", candidates: [
+      { ...active, install: "installed" }, { ...other, install: "installed" },
+    ],
+  }, {
+    id: "claude", name: "Claude Code", discovery_only: true,
+    candidates: [{ path: "/local/claude", install: "installed" }],
+  }];
+  const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
+    if (path === "/api/v1/providers") return [{
+      id: "codex", name: "Codex", install: "installed", account: "unknown", connectivity: "unchecked", capabilities: {},
+      ...active,
+    }];
+    if (path === "/api/v1/providers/candidates") return candidates;
+    if (path === "/api/v1/providers/codex/selection") {
+      candidates[0].choice = options?.body as ProviderBinary;
+      return options?.body;
+    }
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const select = await screen.findByRole("combobox", { name: "Codex 版本与路径" });
+  expect(within(select).getByRole("option", { name: "自动查找" })).toBeEnabled();
+  expect(screen.getByRole("option", { name: /0\.172\.0.*\/local\/codex\/0\.172\.0\/codex/ })).toBeVisible();
+  expect(screen.getByText("仅发现")).toBeVisible();
+  expect(screen.getByText("/local/claude")).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: /Claude/ })).toBeNull();
+  fireEvent.change(select, { target: { value: other.path } });
+  fireEvent.click(screen.getByRole("button", { name: "保存选择" }));
+  expect(await screen.findByText("已保存。将在下一次执行时使用。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith("/api/v1/providers/codex/selection", {
+    method: "POST", body: other,
+  });
+  expect(screen.getByRole("combobox", { name: "Codex 版本与路径" })).toHaveValue(other.path);
+});
+
+it.each([
+  ["缺少版本", undefined], ["空版本", ""], ["空白版本", " "],
+])("%s的已安装候选只读显示且不能保存", async (_kind, version) => {
+  const candidatePath = "/unknown/pi";
+  const selection = "/api/v1/providers/pi/selection";
+  const group: ProviderInstallations = {
+    id: "pi", name: "Pi", candidates: [{ path: candidatePath, version, install: "installed" }],
+  };
+  const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
+    if (path === "/api/v1/providers") return [];
+    if (path === "/api/v1/providers/candidates") return [group];
+    if (path === selection) return options?.body;
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const select = await screen.findByRole("combobox", { name: "Pi 版本与路径" });
+  const option = within(select).getByRole("option", { name: `版本未知 · ${candidatePath}` });
+  const save = screen.getByRole("button", { name: "保存选择" });
+  expect(option).toBeVisible();
+  fireEvent.change(select, { target: { value: candidatePath } });
+  expect(select).toHaveValue(candidatePath);
+  await act(async () => {
+    fireEvent.submit(save.closest("form")!);
+  });
+  expect(request).not.toHaveBeenCalledWith(selection, expect.objectContaining({ method: "POST" }));
+  expect(option).toBeDisabled();
+  expect(save).toBeDisabled();
+});
+
+it("显示已失效的版本并允许恢复启动参数", async () => {
+  const group: ProviderInstallations = {
+    id: "pi", name: "Pi", configured_path: "/custom/pi",
+    choice: { path: "/old/pi", version: "1.5.2" },
+    candidates: [
+      { path: "/new/pi", version: "1.5.3", install: "installed" },
+      { path: "/incompatible/pi", version: "1.4.0", install: "incompatible" },
+      { path: "/unknown/pi", install: "installed" },
+    ],
+  };
+  const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
+    if (path === "/api/v1/providers") return [];
+    if (path === "/api/v1/providers/candidates") return [group];
+    if (path === "/api/v1/providers/pi/selection") {
+      group.choice = undefined;
+      return options?.body;
+    }
+    throw new Error(path);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const select = await screen.findByRole("combobox", { name: "Pi 版本与路径" });
+  expect(select).toHaveDisplayValue("已保存的版本 1.5.2 不可用");
+  expect(within(select).getByRole("option", { name: "使用启动参数" })).toBeEnabled();
+  expect(screen.getByText("/old/pi")).toBeVisible();
+  expect(screen.getByText("/custom/pi")).toBeVisible();
+  expect(screen.getByRole("option", { name: "已保存的版本 1.5.2 不可用" })).toBeDisabled();
+  expect(screen.getByRole("option", { name: /1\.4\.0.*不兼容/ })).toBeDisabled();
+  expect(screen.getByRole("option", { name: /版本未知.*\/unknown\/pi/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "保存选择" })).toBeDisabled();
+  fireEvent.change(select, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存选择" }));
+  expect(await screen.findByText("已恢复默认查找方式。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith("/api/v1/providers/pi/selection", {
+    method: "POST", body: { path: "" },
+  });
+});
+
+it("手动连接 Pi 使用厂商和模型 ID，并显示服务端账户状态", async () => {
+  let status: ProviderStatus = { ...codex, name: "Pi", id: "pi", account: "unknown", path: "/local/pi", version: "1.5.2", transport: "rpc" };
+  const choice: PiModel = { provider: "offline-vendor", model: "family/offline-one" };
+  const path = "/api/v1/providers/pi/connection";
+  const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
+    if (target === "/api/v1/providers") return [status];
+    if (target === "/api/v1/providers/candidates") return [];
+    if (target === path) {
+      const selection = options?.body as Partial<PiModel>;
+      status = selection.provider && selection.model ?
+        { ...status, account: "logged_in", pi_model: selection as PiModel } :
+        { ...status, account: "unknown", pi_model: undefined };
+      return options?.body;
+    }
+    throw new Error(target);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.change(await screen.findByLabelText("Pi 厂商"), { target: { value: choice.provider } });
+  fireEvent.change(screen.getByLabelText("Pi 模型 ID"), { target: { value: choice.model } });
+  fireEvent.click(screen.getByRole("button", { name: "检测并连接 Pi" }));
+  expect(await screen.findByText("已登录")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path, { method: "POST", body: choice });
+  expect(screen.getByText("未检测")).toBeVisible();
+  expect(screen.getByLabelText("Pi 模型 ID")).toHaveValue(choice.model);
+  fireEvent.click(screen.getByRole("button", { name: "恢复自动选择" }));
+  expect(await screen.findByText("未知")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path, { method: "POST", body: {} });
+  expect(screen.getByLabelText("Pi 模型 ID")).toHaveValue("");
+});
+
+it("Pi 自动登录后显示实际厂商和模型，并允许显式选择", async () => {
+  const automatic: PiModel = { provider: "auto-vendor", model: "family/automatic" };
+  const choice: PiModel = { provider: "manual-vendor", model: "family/manual" };
+  const path = "/api/v1/providers/pi/connection";
+  let status = {
+    ...codex, id: "pi", name: "Pi", path: "/local/pi", version: "1.5.2", transport: "rpc",
+    pi_resolved_model: automatic, pi_account_provider: automatic.provider,
+  };
+  const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
+    if (target === "/api/v1/providers") return [status];
+    if (target === "/api/v1/providers/candidates") return [];
+    if (target === path) {
+      const selected = options?.body as PiModel;
+      status = { ...status, pi_model: selected, pi_resolved_model: selected, pi_account_provider: selected.provider };
+      return selected;
+    }
+    throw new Error(target);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  expect(await screen.findByText("已登录")).toBeVisible();
+  expect(screen.getByText("账户厂商").nextElementSibling).toHaveTextContent(automatic.provider);
+  expect(screen.getByText("当前模型").nextElementSibling).toHaveTextContent(`${automatic.provider}/${automatic.model}`);
+  const provider = screen.getByLabelText("Pi 厂商"), model = screen.getByLabelText("Pi 模型 ID");
+  expect(provider).toHaveValue("");
+  expect(model).toHaveValue("");
+  fireEvent.change(provider, { target: { value: choice.provider } });
+  fireEvent.change(model, { target: { value: choice.model } });
+  fireEvent.click(screen.getByRole("button", { name: "检测并连接 Pi" }));
+  expect(await screen.findByText("已保存 Pi 模型选择。请查看账户状态。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path, { method: "POST", body: choice });
+  expect(await screen.findByText(`${choice.provider}/${choice.model}`)).toBeVisible();
+});

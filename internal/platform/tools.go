@@ -18,6 +18,7 @@ type access struct {
 	wakeup     domain.Wakeup
 	member     domain.Member
 	task       domain.TaskDetails
+	policy     domain.Policy
 	attempt    domain.Attempt
 	delegation *domain.WorkDelegation
 }
@@ -27,13 +28,9 @@ func tokenGeneration(t domain.Turn) int64 {
 	return int64(value)
 }
 
-func executionIdentity(r domain.Reader, t domain.Turn) (domain.ExecutionIdentity, error) {
-	w, err := r.Wakeup(t.WakeupID)
-	if err != nil {
-		return domain.ExecutionIdentity{}, err
-	}
+func executionIdentity(t domain.Turn, w domain.Wakeup) domain.ExecutionIdentity {
 	return domain.ExecutionIdentity{Scope: t.Scope, MemberID: t.MemberID, SessionID: t.SessionID, TurnID: t.ID, TaskID: w.TaskID,
-		AttemptID: w.AttemptID, AssignmentID: w.AssignmentID, Generation: tokenGeneration(t), ClaimToken: t.ClaimToken}, nil
+		AttemptID: w.AttemptID, AssignmentID: w.AssignmentID, Generation: tokenGeneration(t), ClaimToken: t.ClaimToken, Process: t.Process}
 }
 
 func toolActive(t domain.Turn) bool {
@@ -41,62 +38,129 @@ func toolActive(t domain.Turn) bool {
 }
 
 func (s *Service) AuthenticateMember(ctx context.Context, token string) (domain.ExecutionIdentity, error) {
-	var provider string
-	id, err := view(ctx, s, func(r domain.Reader) (domain.ExecutionIdentity, error) {
+	return s.authenticateExecution(ctx, token, false)
+}
+
+func (s *Service) AuthenticateVerifier(ctx context.Context, token string) (domain.ExecutionIdentity, error) {
+	return s.authenticateExecution(ctx, token, true)
+}
+
+func (s *Service) authenticateExecution(ctx context.Context, token string, verifier bool) (domain.ExecutionIdentity, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.ExecutionIdentity, error) {
 		active, err := r.ActiveTurns()
 		if err != nil {
 			return domain.ExecutionIdentity{}, err
 		}
 		for _, t := range active {
 			if toolActive(t) && subtle.ConstantTimeCompare([]byte(t.ClaimToken), []byte(token)) == 1 {
-				session, err := r.Session(t.Scope, t.SessionID)
+				w, err := r.Wakeup(t.WakeupID)
 				if err != nil {
 					return domain.ExecutionIdentity{}, err
 				}
-				provider = session.ProviderID
-				return executionIdentity(r, t)
+				if strings.HasPrefix(w.Reason, verifierPrefix) != verifier {
+					return domain.ExecutionIdentity{}, domain.Unauthorized
+				}
+				if _, err := r.Session(t.Scope, t.SessionID); err != nil {
+					return domain.ExecutionIdentity{}, err
+				}
+				return executionIdentity(t, w), nil
 			}
 		}
 		return domain.ExecutionIdentity{}, domain.Unauthorized
 	})
-	if err == nil {
-		s.observeProvider(provider, func(status *domain.ProviderStatus) { status.Capabilities.MCP = true })
-	}
-	return id, err
 }
 
-func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName, write bool) (access, error) {
+func (s *Service) ObserveMCP(ctx context.Context, id domain.ExecutionIdentity) {
+	binding, ok := s.providerRuns.Load(id.ClaimToken)
+	if !ok {
+		return
+	}
+	run := binding.(*providerRunBinding)
+	if run.mcp.Load() {
+		return
+	}
+	if id.Process.PID > 1 && run.process == id.Process {
+		run.mcp.Store(true)
+		return
+	}
+	_ = s.db.View(ctx, func(r domain.Reader) error {
+		a, err := boundAccess(r, id)
+		if err != nil {
+			return err
+		}
+		if run.process == a.turn.Process {
+			run.mcp.Store(true)
+		}
+		return nil
+	})
+}
+
+func boundAccess(r domain.Reader, id domain.ExecutionIdentity) (access, error) {
 	var a access
 	t, err := r.Turn(id.TurnID)
 	if err != nil || !toolActive(t) {
 		return a, domain.Unauthorized
 	}
-	actual, err := executionIdentity(r, t)
+	w, err := r.Wakeup(t.WakeupID)
 	if err != nil {
 		return a, err
 	}
-	if subtle.ConstantTimeCompare([]byte(actual.ClaimToken), []byte(id.ClaimToken)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(t.ClaimToken), []byte(id.ClaimToken)) != 1 {
 		return a, domain.Unauthorized
 	}
+	actual := executionIdentity(t, w)
 	actual.ClaimToken, id.ClaimToken = "", ""
 	if actual != id {
 		return a, domain.Invalid
 	}
-	a.turn = t
-	a.wakeup, err = r.Wakeup(t.WakeupID)
+	a.turn, a.wakeup = t, w
+	return a, nil
+}
+
+func requiresExplicitToolGrant(tool domain.ToolName) bool {
+	return tool == domain.ToolRecordExperience || tool == domain.ToolCreateSkillDraft
+}
+
+func memberAllowsTool(member domain.Member, tool domain.ToolName) bool {
+	if len(member.Tools) == 0 {
+		return !requiresExplicitToolGrant(tool)
+	}
+	return slices.Contains(member.Tools, tool)
+}
+
+func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName, write bool) (access, error) {
+	a, err := boundMemberAccess(r, id, tool)
 	if err != nil {
 		return a, err
 	}
+	return currentMemberAccess(r, a, tool, write)
+}
+
+func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName) (access, error) {
+	a, err := boundAccess(r, id)
+	if err != nil {
+		return a, err
+	}
+	if strings.HasPrefix(a.wakeup.Reason, verifierPrefix) {
+		return a, domain.Unauthorized
+	}
+	t := a.turn
 	a.member, err = r.Member(t.Scope, t.MemberID)
 	if err != nil {
 		return a, err
 	}
 	if a.member.Status != domain.MemberActive ||
 		(a.member.TaskID != "" && a.member.TaskID != a.wakeup.TaskID) ||
-		(len(a.member.Tools) > 0 && !slices.Contains(a.member.Tools, tool)) {
+		!memberAllowsTool(a.member, tool) {
 		return a, domain.Forbidden
 	}
+	return a, nil
+}
+
+func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write bool) (access, error) {
+	t := a.turn
 	if a.wakeup.TaskID != "" {
+		var err error
 		a.task, err = r.Task(t.Scope, a.wakeup.TaskID)
 		if err != nil {
 			return a, err
@@ -105,23 +169,17 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 			a.task.Assignment.ID != a.wakeup.AssignmentID || a.task.Assignment.MandateID != a.task.Mandate.ID {
 			return a, domain.PreconditionFailed
 		}
-		p, err := policy(r, t.Scope)
+		a.policy, err = taskAuthority(r, t.Scope, a.task)
 		if err != nil {
 			return a, err
 		}
-		if !policyAuthorityCurrent(p, a.task) {
-			return a, domain.PreconditionFailed
-		}
-		if a.task.Mandate.OriginMessageID != "" && a.task.Mandate.ThreadID == t.ThreadID {
-			if _, err := r.Message(t.Scope, a.task.Mandate.OriginMessageID); err != nil {
-				return a, domain.PreconditionFailed
-			}
-		}
 		if a.task.Assignment.MemberID != a.member.ID {
-			if err := delegatedWake(r, a.wakeup, a.task); err != nil {
-				return a, err
+			switch tool {
+			case domain.ToolHandbackWork, domain.ToolReadArtifact, domain.ToolPublishArtifact:
+			default:
+				return a, domain.Forbidden
 			}
-			d, err := r.Delegation(t.Scope, domain.ID(strings.TrimPrefix(a.wakeup.Reason, "delegation:")))
+			d, err := delegatedWake(r, a.wakeup, a.task, a.policy)
 			if err != nil {
 				return a, err
 			}
@@ -131,7 +189,7 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 			if err != nil {
 				return a, err
 			}
-			if a.attempt.ID != id.AttemptID || a.attempt.TaskRevision != a.task.Revision || a.attempt.AssignmentID != a.task.Assignment.ID {
+			if a.attempt.ID != a.wakeup.AttemptID || a.attempt.TaskRevision != a.task.Revision || a.attempt.AssignmentID != a.task.Assignment.ID {
 				return a, domain.PreconditionFailed
 			}
 		}
@@ -150,14 +208,25 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 	return a, nil
 }
 
+func memberIdempotency(id domain.ExecutionIdentity, call domain.MemberCall, key string) domain.IdempotencyRecord {
+	return domain.IdempotencyRecord{Operation: "mcp:" + string(call.Name), ActorID: id.MemberID, ScopeID: id.TurnID, Key: key, PayloadSHA256: call.PayloadSHA256}
+}
+
 func memberMutation[T any](ctx context.Context, s *Service, id domain.ExecutionIdentity, call domain.MemberCall, key string, fn func(domain.Transaction, *[]domain.Event, access) (T, error)) (T, error) {
 	var a access
-	m := domain.Mutation{Key: key, PayloadSHA256: call.PayloadSHA256}
-	return guardedMutation(ctx, s, "mcp:"+string(call.Name), id.MemberID, id.TurnID, m, func(tx domain.Transaction) error {
-		verified, err := memberAccess(tx, id, call.Name, true)
-		a = verified
+	return commitMutation(ctx, s, memberIdempotency(id, call, key), func(tx domain.Transaction) error {
+		var err error
+		a, err = boundMemberAccess(tx, id, call.Name)
 		return err
-	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) { return fn(tx, events, a) })
+	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) {
+		var err error
+		a, err = currentMemberAccess(tx, a, call.Name, true)
+		if err != nil {
+			var out T
+			return out, err
+		}
+		return fn(tx, events, a)
+	})
 }
 
 func toolPage(q domain.ToolPage) domain.PageQuery {
@@ -185,7 +254,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return r.History(a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in)})
+			return modelHistory(r, a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in)})
 		})
 	case domain.ToolReadHistory:
 		in, ok := call.Input.(domain.ToolReadHistoryInput)
@@ -193,7 +262,18 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return r.History(a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), MessageID: in.MessageID})
+			scope := a.turn.Scope
+			if in.MessageID != "" {
+				item, err := sharedExperience(r, a.wakeup)
+				if err != nil {
+					return nil, err
+				}
+				if in.MessageID == item.OriginalMessageID || in.MessageID == item.ConfirmationMessageID ||
+					(item.Retirement != nil && in.MessageID == item.Retirement.RetirementMessageID) {
+					scope.ThreadID = ""
+				}
+			}
+			return modelHistory(r, scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), MessageID: in.MessageID})
 		})
 	case domain.ToolSearchHistory:
 		in, ok := call.Input.(domain.ToolSearchHistoryInput)
@@ -201,7 +281,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return r.History(a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), Text: in.Query})
+			return modelHistory(r, a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), Text: in.Query})
 		})
 	case domain.ToolSendMessage:
 		in, ok := call.Input.(domain.ToolSendMessageInput)
@@ -209,7 +289,13 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
-			return memberMessage(tx, events, a, in)
+			out, err := memberMessage(tx, events, a, in)
+			if err != nil {
+				return out, err
+			}
+			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
+			return out, tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: a.turn.Scope, ActorID: a.member.ID, Type: "run_message",
+				EntityType: "turn", EntityID: a.turn.ID, Payload: auditPayload(map[string]domain.ID{"message_id": out.Message.ID}), CreatedAt: out.Message.CreatedAt})
 		})
 	case domain.ToolCreateMember:
 		in, ok := call.Input.(domain.ToolCreateMemberInput)
@@ -221,10 +307,13 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		})
 	case domain.ToolPublishRunExplanation:
 		in, ok := call.Input.(domain.ToolExplanationInput)
-		if !ok || strings.TrimSpace(in.Text) == "" {
+		if !ok {
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.RunExplanation, error) {
+			if strings.TrimSpace(in.Text) == "" {
+				return domain.RunExplanation{}, domain.Invalid
+			}
 			out := domain.RunExplanation{TurnID: a.turn.ID, Text: in.Text, CreatedAt: now()}
 			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
 			return out, tx.InsertExplanation(a.turn.Scope, a.member.ID, in.IdempotencyKey, out)
@@ -235,10 +324,11 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
+			input := domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance}
 			if a.task.ID != "" {
-				return domain.Task{}, domain.Forbidden
+				return splitTask(tx, events, a, input)
 			}
-			return createTask(tx, events, a.turn.Scope, domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance})
+			return createTask(tx, events, a.turn.Scope, input)
 		})
 	case domain.ToolProposeTaskDecision:
 		in, ok := call.Input.(domain.ToolProposeDecisionInput)
@@ -254,7 +344,10 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.WorkDelegation, error) {
-			return delegateWork(tx, events, a, in)
+			if in.TaskID != a.task.ID {
+				return domain.WorkDelegation{}, domain.Forbidden
+			}
+			return s.delegateWork(tx, events, a, a.member.ID, in.DelegationInput)
 		})
 	case domain.ToolHandbackWork:
 		in, ok := call.Input.(domain.ToolHandbackInput)
@@ -262,7 +355,10 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.WorkReport, error) {
-			return handbackWork(tx, events, a, in)
+			if in.TaskID != a.task.ID {
+				return domain.WorkReport{}, domain.Forbidden
+			}
+			return handbackWork(tx, events, a, a.member.ID, in.DelegationID, in.HandbackInput)
 		})
 	case domain.ToolSubmitResult:
 		in, ok := call.Input.(domain.ToolSubmitInput)
@@ -292,7 +388,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			}
 			return s.toolWorkspaceRead(ctx, id, in)
 		}
-		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) { return s.toolReadArtifact(r, a, in) })
+		return s.toolReadArtifact(ctx, id, in, call.DeferReceipt)
 	case domain.ToolSearchSkills:
 		in, ok := call.Input.(domain.ToolSearchSkillsInput)
 		if !ok {
@@ -345,6 +441,28 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, err
 		}
 		return s.loadArchive(record, in.Resource)
+	case domain.ToolSearchExperiences:
+		in, ok := call.Input.(domain.ToolSearchExperiencesInput)
+		if !ok || len(in.Query) > 2048 {
+			return nil, domain.Invalid
+		}
+		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
+			return r.Experiences(a.turn.Scope, in.Query, toolPage(in.ToolPage))
+		})
+	case domain.ToolRecordExperience:
+		in, ok := call.Input.(domain.ToolRecordExperienceInput)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.ProjectExperience, error) {
+			return recordMemberExperience(tx, events, a, in)
+		})
+	case domain.ToolCreateSkillDraft:
+		in, ok := call.Input.(domain.ToolCreateSkillDraftInput)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		return s.toolCreateSkillDraft(ctx, id, call, in)
 	default:
 		return nil, domain.Invalid
 	}
@@ -383,13 +501,12 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 	if err != nil {
 		return d, err
 	}
-	source, err := recordMessage(tx, events, a.turn.Scope, a.member.ID, domain.SourceMember, in.Question)
-	if err != nil {
-		return d, err
-	}
 	d = domain.Decision{ID: newID(), Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision, OwnerMemberID: a.member.ID, Kind: domain.GeneralDecision,
-		Relay: "origin_thread", Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: a.member.ID, AuthorTurnID: a.turn.ID, Version: 1, CreatedAt: now(),
-		Question: domain.DecisionQuestion{Text: in.Question, Facts: in.Facts, Options: in.Options, Recommended: in.Recommended, PolicyRevision: p.Revision}}
+		Relay: "origin_thread", Status: domain.DecisionOpen, AuthorMemberID: a.member.ID, AuthorTurnID: a.turn.ID, Version: 1, CreatedAt: now(),
+		Question: domain.DecisionQuestion{Text: strings.TrimSpace(in.Question), Facts: strings.TrimSpace(in.Facts), Options: in.Options, Recommended: in.Recommended, PolicyRevision: p.Revision}}
+	if len(d.Question.Options) == 0 {
+		d.Question.Options = nil
+	}
 	if a.task.ID != "" {
 		d.Relay, d.AssignmentID, d.MandateID, d.AuthorityGeneration = "task_owner", a.task.Assignment.ID, a.task.Mandate.ID, a.task.Mandate.AuthorityGeneration
 	}
@@ -397,10 +514,24 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 		d.Kind, d.TaskID, d.TaskRevision = domain.AuthorizationDecision, draft.ID, draft.Revision
 		d.Question.Action, d.Question.RequestedTask = domain.AuthorizeWork, &draft.TaskInput
 		d.Question.Options = []domain.DecisionOption{{Label: "授权本次", Effect: "authorize", MemberID: a.member.ID}, {Label: "继续讨论", Effect: "dismiss"}}
+		op, err := taskOperation(tx, d.Scope, draft.TaskInput, false)
+		if err != nil {
+			return d, err
+		}
+		if op != domain.TextWork {
+			directoryBlock, err := threadDirectoryRestriction(tx, d.Scope, op == domain.WorkspaceWrite)
+			if err != nil {
+				return d, err
+			}
+			d.Question.PolicyOperation = op
+			d.Question.Text, d.Question.Options, err = authorizationOptions(tx, d.Scope, op, []domain.Member{a.member}, op == domain.WorkspaceWrite, directoryBlock)
+			if err != nil {
+				return d, err
+			}
+		}
 		d.Question.Recommended = nil
 	}
-	emit(events, domain.EventDecision, d.Scope, d.ID)
-	return d, tx.SaveDecision(d)
+	return saveProposedDecision(tx, events, d)
 }
 
 func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCreateMemberInput) (domain.Member, error) {
@@ -438,7 +569,9 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 		if profile.ArchivedAt != nil || len(profile.PermissionRequirements) != 0 {
 			return out, domain.Forbidden
 		}
-		fillProfile(&member, profile)
+		if err := fillProfile(&member, profile); err != nil {
+			return out, err
+		}
 	} else {
 		member.ProviderID, member.Model = p.DefaultProviderID, p.DefaultModel
 	}
@@ -471,6 +604,12 @@ func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in d
 	if err != nil {
 		return sent, err
 	}
+	if len(recipients) == 0 && a.task.ID == "" {
+		sent.Task, err = admitInvestigation(tx, events, a.turn, sent.Message)
+		if err != nil {
+			return sent, err
+		}
+	}
 	d, err := activeDiscussion(tx, a.turn, in.ReplyToMessageID)
 	if err != nil {
 		return sent, err
@@ -499,7 +638,13 @@ func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in d
 		d.TargetedWakes >= d.MaxTargetedWakes || d.InviteHops >= d.MaxInviteHops) {
 		return sent, stopDiscussion(tx, events, a.turn, d, sent.Message)
 	}
+	var trigger domain.ID
 	if d.OriginMessageID == "" {
+		delivery, err := tx.Delivery(scope, a.turn.DeliveryID)
+		if err != nil {
+			return sent, err
+		}
+		trigger = delivery.MessageID
 		d = domain.Discussion{Scope: scope, OriginMessageID: sent.Message.ID, RootInviterID: a.member.ID, MaxInviteHops: p.MaxInviteHops,
 			MaxTargetedWakes: p.DiscussionBudget, CreatedAt: sent.Message.CreatedAt}
 		if err := tx.InsertDiscussion(d); err != nil {
@@ -519,7 +664,7 @@ func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in d
 	}
 	sent.Deliveries = append(sent.Deliveries, del)
 	err = tx.InsertDiscussionEvent(domain.DiscussionEvent{Scope: scope, OriginMessageID: d.OriginMessageID, MessageID: sent.Message.ID,
-		SourceMessageID: sent.Message.ID, Kind: domain.DiscussionInvite, ActorID: a.member.ID, RecipientID: target.ID, DeliveryID: del.ID,
+		SourceMessageID: sent.Message.ID, TriggerMessageID: trigger, Kind: domain.DiscussionInvite, ActorID: a.member.ID, RecipientID: target.ID, DeliveryID: del.ID,
 		RelatedInvitationID: d.LatestInvitationID, CreatedAt: sent.Message.CreatedAt})
 	return sent, err
 }

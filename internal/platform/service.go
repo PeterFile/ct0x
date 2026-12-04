@@ -30,11 +30,15 @@ type Service struct {
 	events   *coordination.Events
 	blobs    *artifactfs.Store
 
+	verifierProbes chan struct{}
+
 	fileGuards   sync.Mutex
 	heldFiles    map[string]*fileGuard
 	commit       sync.Mutex
+	reprobeMu    sync.Mutex
 	probeMu      sync.Mutex
 	providers    []domain.ProviderStatus
+	providerRuns sync.Map
 	launchBootID string
 	lifecycle    sync.Mutex
 	runtime      context.Context
@@ -73,7 +77,8 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	if err != nil {
 		return nil, err
 	}
-	return &Service{cfg: cfg, db: db, provider: provider, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1), heldFiles: make(map[string]*fileGuard)}, nil
+	return &Service{cfg: cfg, db: db, provider: provider, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1),
+		heldFiles: make(map[string]*fileGuard), verifierProbes: make(chan struct{}, verifierCandidateConcurrency)}, nil
 }
 
 func (s *Service) Events() domain.EventBus { return s.events }
@@ -104,7 +109,12 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	var events []domain.Event
-	if err := s.db.Update(ctx, func(tx domain.Transaction) error { return fn(tx, &events) }); err != nil {
+	if err := s.db.Update(ctx, func(tx domain.Transaction) error {
+		if err := fn(tx, &events); err != nil {
+			return err
+		}
+		return reconcileStaleDecisions(tx, &events)
+	}); err != nil {
 		return err
 	}
 	for _, event := range events {
@@ -127,11 +137,20 @@ func mutate[T any](ctx context.Context, s *Service, op string, actor, scope doma
 	return guardedMutation(ctx, s, op, actor, scope, m, nil, change)
 }
 
-func guardedMutation[T any](ctx context.Context, s *Service, op string, actor, scope domain.ID, m domain.Mutation, guard func(domain.Transaction) error, change command[T]) (out T, err error) {
-	if m.Key == "" || len(m.PayloadSHA256) != 64 {
+func guardedMutation[T any](ctx context.Context, s *Service, op string, actor, scope domain.ID, m domain.Mutation, guard func(domain.Transaction) error, change command[T]) (T, error) {
+	record := domain.IdempotencyRecord{Operation: op, ActorID: actor, ScopeID: scope, Key: m.Key, PayloadSHA256: m.PayloadSHA256}
+	return commitMutation(ctx, s, record, guard, change)
+}
+
+func validIdempotency(record domain.IdempotencyRecord) bool {
+	return record.Key != "" && len(record.PayloadSHA256) == 64
+}
+
+func commitMutation[T any](ctx context.Context, s *Service, record domain.IdempotencyRecord, guard func(domain.Transaction) error, change command[T]) (out T, err error) {
+	if !validIdempotency(record) {
 		return out, domain.Invalid
 	}
-	record := domain.IdempotencyRecord{Operation: op, ActorID: actor, ScopeID: scope, Key: m.Key, PayloadSHA256: m.PayloadSHA256, CreatedAt: now()}
+	record.CreatedAt = now()
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		if guard != nil {
 			if err := guard(tx); err != nil {
@@ -166,34 +185,6 @@ func scopeID(scope domain.Scope) domain.ID {
 		return scope.ChannelID
 	}
 	return scope.ProjectID
-}
-
-func (s *Service) Providers(context.Context) ([]domain.ProviderStatus, error) {
-	s.probeMu.Lock()
-	defer s.probeMu.Unlock()
-	return append([]domain.ProviderStatus{}, s.providers...), nil
-}
-
-func (s *Service) ReprobeProviders(ctx context.Context) ([]domain.ProviderStatus, error) {
-	statuses, err := s.provider.Probe(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.probeMu.Lock()
-	defer s.probeMu.Unlock()
-	for i := range statuses {
-		for _, old := range s.providers {
-			if old.ID == statuses[i].ID && old.Path == statuses[i].Path && old.Version == statuses[i].Version && old.Transport == statuses[i].Transport {
-				statuses[i].Connectivity = old.Connectivity
-				statuses[i].Capabilities.MCP = statuses[i].Capabilities.MCP || old.Capabilities.MCP
-				statuses[i].Capabilities.Compact = statuses[i].Capabilities.Compact || old.Capabilities.Compact
-				statuses[i].Capabilities.Usage = statuses[i].Capabilities.Usage || old.Capabilities.Usage
-			}
-		}
-	}
-	s.providers = statuses
-	s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})
-	return append([]domain.ProviderStatus{}, statuses...), nil
 }
 
 func (s *Service) Close() error {
@@ -250,22 +241,5 @@ func (s *Service) guardFiles(key string) func() {
 			delete(s.heldFiles, key)
 		}
 		s.fileGuards.Unlock()
-	}
-}
-
-func (s *Service) observeProvider(id string, update func(*domain.ProviderStatus)) {
-	s.probeMu.Lock()
-	changed := false
-	for i := range s.providers {
-		if s.providers[i].ID == id {
-			before := s.providers[i]
-			update(&s.providers[i])
-			changed = before != s.providers[i]
-			break
-		}
-	}
-	s.probeMu.Unlock()
-	if changed {
-		s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})
 	}
 }

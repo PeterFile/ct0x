@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,11 +32,38 @@ type piRun struct {
 	retired         bool
 }
 
-func (p *Provider) executePi(ctx context.Context, path string, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
+func (p *Provider) executePi(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	scope := nativeScope{path, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
+	if strings.HasPrefix(strings.TrimSpace(req.Model), "-") {
+		return r, domain.Invalid
+	}
+	account := binding.piAccount
+	var model domain.PiModel
+	if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
+		model, err = binding.verifierModel(ctx, req.Model)
+	} else if !binding.accountReady {
+		model = account.alternateModel(req.Model)
+		if account.source == "" || !model.Valid() {
+			err = piAccountUnavailable
+		}
+	}
+	if err != nil {
+		var problem domain.Problem
+		if errors.As(err, &problem) {
+			r.Reason = problem.Message
+		}
+		return r, err
+	}
+	if model.Valid() {
+		if err := binding.checkPiModelAccount(ctx, model); err != nil {
+			r.Reason = err.Error()
+			return r, err
+		}
+		account.model = model
+	}
+	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
-	reusable := !compact && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
+	reusable := !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	id := req.SessionID
 
 	p.runMu.Lock()
@@ -76,7 +104,7 @@ func (p *Provider) executePi(ctx context.Context, path string, req domain.RunReq
 		if keep && os.Remove(run.bindingPath()) == nil {
 			run.native = r.NativeSessionID
 			p.keepPi(id, run)
-		} else if _, clean := p.closePi(id, run); !clean {
+		} else if absent, clean := p.closePi(id, run); !clean && (!absent || r.State != domain.RunNotStarted) {
 			r.State = domain.RunUnknown
 			r.Reason = "提供方进程组退出未获证实，需对账"
 		}
@@ -92,7 +120,7 @@ func (p *Provider) executePi(ctx context.Context, path string, req domain.RunReq
 	if warm {
 		identity := run.identity
 		r.Process = identity
-		if err = event(domain.ProviderEvent{Process: &identity}); err != nil {
+		if err = binding.launchGate(event)(domain.ProviderEvent{Process: &identity}); err != nil {
 			return r, err
 		}
 		p.runMu.Lock()
@@ -101,78 +129,145 @@ func (p *Provider) executePi(ctx context.Context, path string, req domain.RunReq
 		if cancelled || ctx.Err() != nil {
 			return r, domain.Unavailable
 		}
-
 		run.wire.ctx = ctx
+	}
+	var state piState
+	for {
+		if !warm {
+			uncertain, startErr := p.startPi(ctx, run, req, account, event)
+			if startErr != nil {
+				if uncertain {
+					r.State = domain.RunUnknown
+				}
+				return r, startErr
+			}
+			r.Process = run.identity
+		}
+		state, err = run.verifiedState(ctx, req, account.model, binding.accountReady && !model.Valid())
+		if err != nil {
+			var problem domain.Problem
+			if errors.As(err, &problem) {
+				r.Reason = problem.Message
+			}
+			return r, err
+		}
+		if req.MCPToken == "" {
+			break
+		}
 		uncertain, rebindErr := run.rebind(req.MCPToken)
+		if rebindErr == nil {
+			break
+		}
 		if uncertain {
 			r.State = domain.RunUnknown
 			return r, rebindErr
 		}
-		if rebindErr != nil {
-			p.runMu.Lock()
-			if run.cancelled || p.closed || ctx.Err() != nil {
-				p.runMu.Unlock()
-				return r, rebindErr
-			}
-			if absent, _ := p.closePi(id, run); !absent {
-				p.runMu.Unlock()
-				r.State = domain.RunUnknown
-				return r, rebindErr
-			}
-			run = &piRun{scope: scope, claim: claim}
-			p.piRuns[id] = run
+		if !warm || rebindErr == executableChanged {
+			return r, rebindErr
+		}
+		p.runMu.Lock()
+		if run.cancelled || p.closed || ctx.Err() != nil {
 			p.runMu.Unlock()
-			warm = false
+			return r, rebindErr
 		}
-	}
-	if !warm {
-		uncertain, startErr := p.startPi(ctx, run, req, event, reusable)
-		if startErr != nil {
-			if uncertain {
-				r.State = domain.RunUnknown
-			}
-			return r, startErr
+		if absent, _ := p.closePi(id, run); !absent {
+			p.runMu.Unlock()
+			r.State = domain.RunUnknown
+			return r, rebindErr
 		}
-		r.Process = run.identity
+		run = &piRun{scope: scope, claim: claim}
+		p.piRuns[id] = run
+		p.runMu.Unlock()
+		r.Process = domain.ProcessIdentity{}
+		warm = false
 	}
-	err = runPi(run.wire, req, &r, event, compact)
+	if err = binding.check(); err != nil {
+		return r, err
+	}
+	err = runPi(run.wire, req, state, &r, event, compact)
 	return r, err
 }
 
-func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, event func(domain.ProviderEvent) error, reusable bool) (bool, error) {
+func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checkedModel domain.PiModel, matchReference bool) (piState, error) {
+	state, err := readPiState(r.wire)
+	if err != nil {
+		return state, err
+	}
+	if !filepath.IsAbs(state.SessionFile) || state.IsStreaming || state.IsCompacting ||
+		(req.NativeSessionID != "" && state.SessionID != req.NativeSessionID) {
+		return state, protocolError
+	}
+	binding := r.scope.binding
+	model := state.model()
+	matches := model == checkedModel
+	if req.Model != "" && matchReference {
+		matches = piModelMatches(model, req.Model)
+	}
+	if !model.Valid() || !matches {
+		return state, piModelMismatch
+	}
+	if model == checkedModel {
+		return state, binding.check()
+	}
+	return state, binding.checkPiModelAccount(ctx, model)
+}
+
+func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domain.PiModel) error {
+	if err := b.check(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	probeDir, err := os.MkdirTemp("", "agent-workspace-probe-")
+	if err != nil {
+		return domain.Problem{Code: domain.Internal, Message: "无法创建独立探测目录"}
+	}
+	defer os.RemoveAll(probeDir)
+	status := probePiAccount(ctx, b.selection.Path, probeDir, b.piAccount.source, model)
+	if err := b.check(); err != nil {
+		return err
+	}
+	if status != domain.AccountLoggedIn {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "Pi 未确认所选厂商和模型的账户就绪，请核对 Pi 的登录状态和模型配置"}
+	}
+	return nil
+}
+
+func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, event func(domain.ProviderEvent) error) (bool, error) {
 	var err error
 	run.dir, err = os.MkdirTemp(p.runtimeDir, "pi-")
 	if err != nil {
 		return false, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
 	}
 	binding := ""
-	if reusable {
+	if req.MCPToken != "" {
 		run.bindingDir, err = os.MkdirTemp(p.runtimeDir, "pi-binding-")
 		if err != nil {
 			return false, err
 		}
 		binding = run.bindingPath()
-		if err := run.writeBinding(req.MCPToken); err != nil {
-			return false, err
-		}
 	}
-	cmd, cleanup, err := p.piCommand(run.scope.path, run.dir, req, false, binding)
+	cmd, cleanup, err := p.piCommand(run.scope.binary.Path, run.dir, req, account, binding)
 	run.cleanupHome = cleanup
 	if err != nil {
 		return false, err
 	}
 	cmd.Dir = req.CWD
-	bind := event
-	if event != nil {
+	forward := run.scope.binding.launchGate(event)
+	bind := forward
+	if forward != nil {
 		bind = func(e domain.ProviderEvent) error {
 			p.runMu.Lock()
 			run.identity = *e.Process
 			p.runMu.Unlock()
-			return event(e)
+			return forward(e)
 		}
 	}
 	w, err := startWire(ctx, cmd, bind)
 	if err != nil {
+		if err == executableChanged {
+			return false, err
+		}
 		return w != nil, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
 	}
 	p.runMu.Lock()
@@ -193,6 +288,9 @@ func (r *piRun) writeBinding(token string) error {
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.WriteString(token)
+	if err == nil {
+		err = tmp.Chmod(0400)
+	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
@@ -236,6 +334,9 @@ func (r *piRun) rebind(token string) (bool, error) {
 		return false, err
 	}
 	defer os.Remove(ack)
+	if err := r.scope.binding.check(); err != nil {
+		return false, err
+	}
 	if err := r.writeBinding(token); err != nil {
 		return false, err
 	}
@@ -248,7 +349,7 @@ func (r *piRun) rebind(token string) (bool, error) {
 		return true, protocolError
 	}
 	confirmed, err := os.ReadFile(ack)
-	if err != nil || string(confirmed) != fmt.Sprintf("%x", r.claim) {
+	if err != nil || string(confirmed) != fmt.Sprintf("%x", sha256.Sum256([]byte(token))) {
 		return false, protocolError
 	}
 	return false, nil

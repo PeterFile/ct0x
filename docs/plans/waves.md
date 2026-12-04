@@ -21,8 +21,8 @@ flowchart TD
     S0["阶段 0：共享契约冻结（单一短切片）<br/>target_v1.sql + internal/domain + 端口接口 + web/src/api/types.ts"]
 
     S0 --> TA["轨道 A：数据仓储<br/>internal/store/"]
-    S0 --> TB["轨道 B：双 CLI 提供方与缓存执行<br/>internal/provider/"]
-    S0 --> TC["轨道 C：上下文、技能与文件底座<br/>contextpack / skills / workspacefs / artifactfs / preflight"]
+    S0 --> TB["轨道 B：双 CLI 提供方与缓存执行<br/>internal/provider/ + internal/proc/"]
+    S0 --> TC["轨道 C：上下文、技能与文件底座<br/>contextpack / skills / workspacefs / artifactfs"]
     S0 --> TD["轨道 D：原创极简 IM 全量前端<br/>web/（按冻结契约并行，零等待后端）"]
     S0 --> TE["轨道 E：HTTP、SSE、统一 MCP 与启动入口<br/>internal/httpapi/ + internal/webassets/ + cmd/workspace/"]
 
@@ -44,7 +44,7 @@ flowchart TD
 - **一步到位交付物**：
   1. 在 `internal/store/target_v1.sql` 一次补齐 3 处结构缺口并清理注释漂移：新增工作空间级 `agent_profiles` 一等表（替换单频道内嵌 JSON 预设目录）、`sessions` 长会话压缩状态与覆盖锚点列、`attempts` 可选 Coding Git worktree 绑定列，并固化 `turns.receipt_json` 的 `usage` / `cache_read_tokens` 结构约定。
   2. 彻底删除 `internal/domain/` 下 28 个旧群组文件，替换为精简的 `target_v1` 值类型、状态枚举、错误码，以及供并行轨道解耦编译的核心 Go 端口接口（`Store`、`Provider`、`Service`、`EventBus`）。
-  3. 冻结 `web/src/api/types.ts`，明确全部 REST 路径、JSON `snake_case` 载荷、有界 SSE `/api/v1/events` 事件帧、以及静态名 `aw_member` 的 16 个 MCP 工具输入输出契约。
+  3. 冻结 `web/src/api/types.ts`，明确 REST 路径、JSON `snake_case` 载荷、有界 SSE `/api/v1/events` 事件帧与固定 MCP 工具目录。集成契约包含 `aw_member` 的 19 项工具和 `aw_verifier` 的 2 项工具。
 - **退出验证**：`go vet ./internal/domain/... ./internal/store/...`、`go test -race ./internal/domain/... ./internal/store/...`（含新 DDL 与旧库中文拒斥测试）与 `cd web && npm run typecheck` 全绿，快进合回 `arch-convergence`。
 
 ## 四、6 条文件完全互斥的并行轨道
@@ -56,10 +56,10 @@ flowchart TD
 | 轨道 | 分支命名 | 独占写路径（零重叠） | 同轨道必须物理删除的旧方案 | 一步到位交付物 | 独立验收门禁 |
 | --- | --- | --- | --- | --- | --- |
 | **轨道 A** 数据仓储 | `track/a-store` | `internal/store/` | 无残留旧群组/旧迁移逻辑，严禁复制与 SQLite 重复的 Go 防御校验 | 按领域拆分单遍 `BEGIN IMMEDIATE` 事务仓储（`tx_scopes.go`、`tx_messaging.go`、`tx_execution.go`、`tx_tasks.go`、`tx_grants_claims.go`、`tx_artifacts_skills.go`、`tx_decisions_handover.go`、`tx_idempotency.go`），完整实现 `domain.Store` 接口与索引游标分页 | `go test -race ./internal/store/...`（含 16 并发写零 `SQLITE_BUSY` 与全部 DB 不变量测试） |
-| **轨道 B** 双 CLI 提供方与缓存执行 | `track/b-provider` | `internal/provider/` | 移除废弃的执行入口及只覆盖这些入口的慢测 | 落地内嵌 24 行 `pi_thin_mcp.mjs` 加临时只读 `0700` `PI_CODING_AGENT_DIR`；Codex AppServer 接入固定静态名 `aw_member` MCP 与 `thread/compact/start`；默认稳定会话 `prompt_cache_key` 与原生增量续接；Unix `Setpgid` 与 `external_pgid`/`started_at`/`boot_id` 采集；解析并回传 `input_tokens`/`cache_read_tokens`/`output_tokens`；实现 `domain.Provider` | `go test -race ./internal/provider/...`（零付费探针、宿主机认证只读、四态隔离，单包耗时压至分钟级） |
-| **轨道 C** 上下文、技能与文件底座 | `track/c-core-libs` | `internal/contextpack/`、`internal/skills/`、`internal/workspacefs/`、`internal/artifactfs/`、`internal/preflight/` | 删除 `ContextPack` 局部重排逻辑与 `pending` 前置序列化 | 重写 `contextpack` 为稳定前缀在前、持久 `messages.sequence` 编号、增量 delta 模式与 200 噪音跨月隔离；补齐 `skills` 四源扫描、同名冲突解析与快照钉选；扩展 `workspacefs` 支持可选 Coding Git worktree 生命周期与诚实信任级别；完善 `artifactfs` 版本内容读取与基版本冲突双留 | `go test -race ./internal/contextpack/... ./internal/skills/... ./internal/workspacefs/... ./internal/artifactfs/... ./internal/preflight/...` |
+| **轨道 B** 双 CLI 提供方与缓存执行 | `track/b-provider` | `internal/provider/`、`internal/proc/` | 移除废弃的执行入口及只覆盖这些入口的慢测 | 内嵌 `pi_thin_mcp.mjs` 和临时只读认证隔离。Codex AppServer 与 Pi 接入固定 MCP 目录。原生执行使用稳定 `prompt_cache_key`，记录进程身份、用量与压缩回执。其他 CLI 使用静态元数据查找。显式选择的通用 ACP 与非交互传输复用启动门与终态回执 | `go test -race ./internal/provider/... ./internal/proc/...` 覆盖零付费探测、静态发现、启动门槛和终态真实性 |
+| **轨道 C** 上下文、技能与文件底座 | `track/c-core-libs` | `internal/contextpack/`、`internal/skills/`、`internal/workspacefs/`、`internal/artifactfs/` | 删除 `ContextPack` 局部重排逻辑与 `pending` 前置序列化 | `contextpack` 保持稳定前缀、持久 `messages.sequence`、增量上下文和跨月噪音隔离。`skills` 支持四源扫描、同名冲突与快照钉选。`workspacefs` 支持可选 Git worktree 和实际信任级别。`artifactfs` 支持版本读取与冲突双留 | `go test -race ./internal/contextpack/... ./internal/skills/... ./internal/workspacefs/... ./internal/artifactfs/...` |
 | **轨道 D** 原创极简 IM 全量前端 | `track/d-web` | `web/`（不改 `web/src/api/types.ts` 冻结签名） | 清理旧群导航、调试面板与定时轮询 | 基于 `AppShell` 与冻结 `api/types.ts`（配契约桩测试）一次交付完整中文界面：左侧 `Project/Channel` 树与打开文件夹、SSE 实时聊天（引用回复、结构化 `@member_id`、话题归属纠偏）、成员全生命周期与预设模板管理、三档策略与越级影子预览、多目录授权增查改撤、5 态任务详情（取消撤权、独立验证、依赖钉选改绑、修复链）、成果版本与 diff 面板、全局“待我决定”、技能库管理页、项目经验管理页、运行日志升级（技能快照、token 与缓存命中率、对账入口）、Provider 四态页、Tier 1/2 崩溃对账弹窗、会话压缩与 Coding worktree 控件 | `cd web && npm run typecheck && npm test && npm run build` 全绿，且源码只使用当前项目与频道路由 |
-| **轨道 E** HTTP、SSE、统一 MCP 与启动入口 | `track/e-http-mcp` | `internal/httpapi/`、`internal/webassets/`、`cmd/workspace/` | 清理旧会话路由与独立成员工具路由 | 对照 `domain.Service` 接口与 `web/src/api/types.ts` 一次落地全部 `/api/v1/projects/...` REST 路由、`/api/v1/agent-profiles`、`/api/v1/skills`、`/api/v1/providers`、有界 SSE `/api/v1/events`、统一静态 Schema 的 `POST /api/v1/member-tools/mcp`（全部 16 工具与 `-32602` 身份防伪造）、Tier 1/2 `/cancel` 与 `/reconcile` 接口，以及 8 参数 `cmd/workspace` 主入口装配 | `go test -race ./internal/httpapi/... ./internal/webassets/... ./cmd/workspace/...`（基于接口契约桩），且 HTTP 仅注册当前路由 |
+| **轨道 E** HTTP、SSE、统一 MCP 与启动入口 | `track/e-http-mcp` | `internal/httpapi/`、`internal/webassets/`、`cmd/workspace/` | 清理旧会话路由与独立成员工具路由 | 装配 [HTTP v1 路由](../architecture.md#http-v1sse-实时流与-8-参数启动档案)、有界 SSE、`/api/v1/member-tools/mcp`、`/api/v1/verifier-tools/mcp`、同源目录浏览与 8 参数默认启动入口。两个 MCP 端点均拒绝身份伪造 | `go test -race ./internal/httpapi/... ./internal/webassets/... ./cmd/workspace/...` 覆盖接口契约与权限隔离 |
 
 > **可选前端二次并行**：若同时投入 2 名 前端执行代理，轨道 D 可再无冲突拆分为 `D1`（`web/src/features/workspace/`、`chat/`、`members/`、`inbox/` 含 SSE 与预设模板）和 `D2`（`web/src/features/policy/`、`tasks/`、`artifacts/`、`skills/`、`experiences/`、`runs/`、`providers/`、`reconcile/`），只在 `App.tsx` 导航注册表做一次极小汇聚。
 
@@ -71,6 +71,8 @@ flowchart TD
 
 ## 五、两道实机集成门禁（零 Mock 收口）
 
+切片合入先用离线桩验证启动与取消回执、依赖就绪及版本授权、只读准备、独立验证、跨话题经验分享和同源目录浏览。安装发现对 Claude Code、OpenCode、Gemini CLI 和 GitHub Copilot CLI 只读静态证据，缺少证据时版本保留未知。通用 ACP 与非交互传输由显式选用接线。以下实机门禁另行验收。
+
 ### 集成门禁 M1：全仓编译绿灯与核心 IM 实机闭环
 
 - **触发条件**：轨道 A 至 F 全部合回 `arch-convergence`。
@@ -78,7 +80,7 @@ flowchart TD
 - **通过判据**：
   1. `go vet ./...`、`go test -race ./...`（`SQLITE_BUSY == 0`）与 `cd web && npm run typecheck && npm test && npm run build` 全部通过。
   2. 扫描全仓源码与前端产物，确认废弃的会话路由、执行入口和轮询实现均已清理。
-  3. 用旧库文件启动中文报错拒绝且原文件零字节修改；用新目录 8 参数默认启动访问 `http://127.0.0.1:7310` 首屏可用。
+  3. 已有旧库以中文报错拒绝且字节保持一致，覆盖 `user_version=100` 但 `schema_revision=r5` 的库。新目录以 `target_v1 r6` 启动并可访问 `http://127.0.0.1:7310` 首屏。
   4. 真实 Playwright + 真实 Pi/Codex 跑通核心 IM 冒烟：打开文件夹（默认 `chat_only`）、0 成员频道自动命中 `agent_profiles` 与获准创员入群、引用加 `@` 去重 1 次投递、SSE 实时同步、伪造 MCP 参数返回 `-32602`、以及 Tier 1 崩溃 `412`/`200` 释锁，宿主机 Pi 认证 `mtime` 与 SHA-256 零变动。
 
 ### 集成门禁 M2：6 条 PRD 真实闭环、缓存实测与发布准备
@@ -98,14 +100,14 @@ flowchart TD
 | 编号 | 归属轨道与门禁 | 项目名称 | 一步到位完成标准 | 对应不变量 |
 | --- | --- | --- | --- | --- |
 | `B01` | 阶段 0 / 轨道 A | `target_v1` 缺口补齐与单遍事务仓储 | 阶段 0 一次补齐表结构与 `domain`；轨道 A 交付全部单遍 `BEGIN IMMEDIATE` 事务与零 `SQLITE_BUSY` 并发测试 | `INV-01`, `INV-09`, `INV-15` |
-| `B02` | 轨道 B / C / E / F | Prompt 结构与跨轮缓存命中率重构 | 固定 `aw_member` 与 16 工具 Schema；稳定前缀 `ContextPack` + 持久序号；稳定 `prompt_cache_key` + 增量 delta 续接；落盘并展示 `input_tokens`/`cache_read_tokens`/`output_tokens` | `INV-05`, `INV-17`, `INV-18` |
-| `B03` | 轨道 B | `internal/provider` 原生执行与门禁耗时 | 清理废弃执行入口及相关慢测，使用 24 行 Pi 薄壳、只读 `PI_CODING_AGENT_DIR`、Codex AppServer 与 `Setpgid`/`boot_id`，`-race` 压至分钟级 | `INV-06`, `INV-07`, `INV-16` |
+| `B02` | 轨道 B / C / E / F | Prompt 结构与跨轮缓存命中率重构 | `aw_member` 的固定 19 项工具、稳定 `ContextPack` 前缀与持久序号、稳定 `prompt_cache_key` 与增量续接、用量与缓存回执落盘及展示 | `INV-05`, `INV-17`, `INV-18` |
+| `B03` | 轨道 B | `internal/provider` 原生执行与门禁耗时 | 使用 Pi MCP 扩展、只读 `PI_CODING_AGENT_DIR`、Codex AppServer 与 `Setpgid`、`boot_id`。以隔离的离线桩验证进程身份和终态 | `INV-06`, `INV-07`, `INV-16` |
 | `B04` | 轨道 D / E / F | 整块替换旧群组双轨与轮询 | 项目与频道路由、原生 MCP 和 SSE 单轨运行。 | `INV-01`, `INV-02`, `INV-18` |
 | `F01` | 轨道 A/D/E/F → M1 | `Project/Channel`、打开文件夹与 8 参数启动 | 完整 `Workspace -> Project -> Channel` 导航、打开已有文件夹（默认 `chat_only`）或无目录新建、跨项目隔离与 8 参数启动 | `INV-01`, `INV-02`, `INV-03` |
 | `F02` | 轨道 A/D/E/F → M1 | 成员全生命周期与临时成员退出交接 | 固定/临时成员增查改退全通；退出保历史成果；临时成员退出冻结任务至 `handover_pending` 并推送交接待决 | `INV-04`, `INV-09` |
 | `F03` | 轨道 A/D/E/F → M1 | 零成员群后台隐身调度与预设模板 | 基于 `agent_profiles` 与 `channel_dispatch_intents` 实现零成员自动选人/拉预设/获准创员，前端支持模板管理，后台隐身不扩权 | `INV-08`, `INV-09`, `INV-10` |
 | `F04` | 轨道 D/E/F → M1 | 原创单壳聊天与有界 SSE `/api/v1/events` | 上线有界 SSE `/api/v1/events` 与断线游标补齐；干净聊天支持引用回复（保草稿、跳原话）、结构化 `@member_id` 去重与话题纠偏 | `INV-08`, `INV-18`, `INV-19` |
-| `F05` | 轨道 B/E/F → M1 | 统一 Loopback MCP 与双 CLI 对等工具 | 唯一 `POST /api/v1/member-tools/mcp`（静态名 `aw_member`）覆盖全部 16 工具，Pi 与 Codex 对等调用，服务端绑定身份并对伪造返回 `-32602` | `INV-05`, `INV-06`, `INV-07` |
+| `F05` | 轨道 B/E/F → M1 | 回环 MCP 与双 CLI 对等工具 | `/api/v1/member-tools/mcp` 提供 19 项成员工具，`/api/v1/verifier-tools/mcp` 仅提供 2 项提交验证工具。Pi 与 Codex 使用服务端绑定的执行身份。伪造参数返回 `-32602` | `INV-05`, `INV-06`, `INV-07` |
 | `F06` | 轨道 A/B/D/E/F → M1 | 双层并发锁与 Tier 1 崩溃一键对账 | 会话单活与跨项目物理写互斥；`cancel` 返回 `202` 持锁；`/reconcile` 核验 `pgid`/`boot_id`（`412` 防复用），无写操作一键 `200` 释锁 | `INV-15`, `INV-16` |
 | `F07` | 轨道 A/D/E/F → M2 | 三档策略模板、频道覆盖与越级影子预览 | `chat_only`/`read_only_collab`/`authorized_write` 模板加频道/话题覆盖；越级操作弹出影子预览卡片支持单次或永久放行 | `INV-03`, `INV-11` |
 | `F08` | 轨道 A/C/D/E/F → M2 | 多目录授权增查改撤、限域读写与 Tier 2 写对账 | 多目录授权完整增查改撤与不可恢复撤权；跨项目同物理目录写互斥、只读并发；未决写崩溃返回 `428`，核对预像与磁盘 SHA-256 确认后 `200` 释锁 | `INV-02`, `INV-03`, `INV-15`, `INV-16` |

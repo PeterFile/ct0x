@@ -3,14 +3,17 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 )
 
 const systemPrompt = "你是 Agent Workspace 的协作成员。仅使用本轮授权的范围、资料和工具。以最新有效事实与任务约束为准。未经用户授权，不得开工或扩大权限。用户接纳前，交付和验证均不表示任务已完成。"
+const maxPromptBytes = 64 << 10
 
 type preparedRun struct {
 	request    domain.RunRequest
@@ -26,9 +29,23 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	if s.cfg.MCPURL != "" {
 		req.MCPURL, req.MCPToken = s.cfg.MCPURL, job.turn.ClaimToken
 	}
+	if usesTaskLocalContext(job.wakeup.Reason) {
+		req.SessionID = job.turn.ID
+		req.SingleUse = true
+		req.PromptCacheKey = string(job.wakeup.ID)
+		verifying := strings.HasPrefix(job.wakeup.Reason, verifierPrefix)
+		if verifying {
+			req.MCPURL = s.verifierMCPURL()
+			if req.MCPURL == "" {
+				return plan, domain.Unavailable
+			}
+		}
+		req.Prompt, err = s.collaborationPrompt(ctx, job.wakeup, verifying)
+		return plan, err
+	}
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		scope := job.turn.Scope
-		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: 64 << 10}
+		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: maxPromptBytes}
 		if strings.TrimSpace(input.Responsibility) == "" {
 			input.Responsibility = "频道协作成员"
 		}
@@ -36,17 +53,15 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		for _, g := range job.grants {
-			input.Permissions = append(input.Permissions, string(g.GrantInput.Scope)+":"+string(g.ID))
-		}
-		slices.Sort(input.Permissions)
 		input.ThreadState, err = tx.ThreadState(scope, "")
 		if err != nil {
 			return err
 		}
 		var assignment domain.ID
+		var artifactRefs, sharedDependencies []domain.ArtifactRef
+		var task domain.TaskDetails
 		if job.wakeup.TaskID != "" {
-			task, err := tx.Task(scope, job.wakeup.TaskID)
+			task, err = tx.Task(scope, job.wakeup.TaskID)
 			if err != nil {
 				return err
 			}
@@ -54,58 +69,104 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				(job.attempt.ID != "" && job.attempt.TaskRevision != task.Revision) {
 				return domain.PreconditionFailed
 			}
+			for _, dep := range task.Pins {
+				if dep.Pin == nil {
+					continue
+				}
+				if dep.Pin.VersionID == "" {
+					sub, err := tx.SubmissionInThread(scope, dep.Pin.SubmissionID)
+					if errors.Is(err, domain.NotFound) {
+						continue
+					}
+					if err != nil {
+						return err
+					}
+					input.TextDependencies = append(input.TextDependencies, contextpack.TextDependency{TaskID: sub.TaskID,
+						SubmissionID: sub.ID, TaskRevision: sub.TaskRevision, Summary: sub.Summary})
+					continue
+				}
+				artifactRefs = append(artifactRefs, dep.Pin.ArtifactRef)
+				if dep.SourceChannel.Crosses(scope) {
+					sharedDependencies = append(sharedDependencies, dep.Pin.ArtifactRef)
+				}
+			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
-			facts, err := tx.ThreadState(scope, task.ID)
+			facts, err := taskPromptFacts(tx, scope, task)
 			if err != nil {
 				return err
 			}
-			origin := task.Mandate.OriginMessageID
-			if origin != "" && task.Mandate.ThreadID == scope.ThreadID && !slices.ContainsFunc(facts, func(f domain.ThreadFact) bool { return f.Kind == domain.ThreadGoal }) {
-				message, err := tx.Message(scope, origin)
-				if err != nil {
-					return err
-				}
-				facts = append(facts, domain.ThreadFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: 1,
-					Kind: domain.ThreadGoal, Content: task.Title + "\n" + task.Description + "\n验收条件：" + task.Acceptance, SourceMessageID: origin,
-					SourceSequence: message.Sequence, ConfirmedAt: task.Mandate.CreatedAt})
-			}
 			input.ThreadState = append(input.ThreadState, facts...)
+		}
+		input.Permissions, input.Worktree, err = workspacePermissions(tx, access{turn: job.turn, member: job.member, task: task, attempt: job.attempt}, job.grants)
+		if err != nil {
+			return err
+		}
+		if input.Worktree != nil {
+			req.CWD = input.Worktree.Path
 		}
 		experiences, err := tx.Experiences(scope, "", domain.PageQuery{Limit: 12})
 		if err != nil {
 			return err
 		}
-		var artifactRefs []domain.ArtifactRef
-		for _, e := range experiences.Items {
-			if e.ThreadID == scope.ThreadID || (input.TaskID != "" && e.TaskID == input.TaskID) {
-				input.Experience = append(input.Experience, e)
-				if e.Artifact != nil {
-					artifactRefs = append(artifactRefs, *e.Artifact)
-				}
-				if e.Retirement != nil && e.Retirement.Artifact != nil {
-					artifactRefs = append(artifactRefs, *e.Retirement.Artifact)
-				}
+		input.Experience = experiences.Items
+		shared, err := sharedExperience(tx, job.wakeup)
+		if err != nil {
+			return err
+		}
+		if shared.ID != "" {
+			input.SharedExperienceID = shared.ID
+			input.Experience = append([]domain.ProjectExperience{shared}, input.Experience...)
+		}
+		for _, e := range input.Experience {
+			if e.Artifact != nil {
+				artifactRefs = append(artifactRefs, *e.Artifact)
+			}
+			if e.Retirement != nil && e.Retirement.Artifact != nil {
+				artifactRefs = append(artifactRefs, *e.Retirement.Artifact)
 			}
 		}
 		input.ArtifactReads, err = tx.ArtifactReadReferences(scope, job.member.ID, artifactRefs)
 		if err != nil {
 			return err
 		}
+		grantRevision, err := artifactGrantRevisionPrefix(tx, scope, job.member.ID)
+		if err != nil {
+			return err
+		}
+		if len(input.TextDependencies) != 0 {
+			text, err := json.Marshal(input.TextDependencies)
+			if err != nil {
+				return err
+			}
+			grantRevision += "text-dependencies:" + hash(string(text)) + ":"
+		}
+		for _, ref := range sharedDependencies {
+			if !slices.ContainsFunc(input.ArtifactReads, func(read domain.ArtifactReadReference) bool { return read.ArtifactRef == ref }) {
+				return domain.Forbidden
+			}
+		}
 		var skillIDs []domain.ID
 		if len(job.member.Skills) != 0 {
-			selected := make(map[string]domain.SkillSnapshot)
+			type skillSourceKey struct {
+				source domain.SkillSource
+				uri    string
+			}
+			selected := make(map[skillSourceKey]domain.SkillSnapshot)
 			for q := (domain.PageQuery{Limit: 100}); ; {
 				page, err := tx.Skills(scope, "", q)
 				if err != nil {
 					return err
 				}
 				for _, skill := range page.Items {
-					if !slices.Contains(job.member.Skills, string(skill.ID)) && (!slices.Contains(job.member.Skills, skill.Name) || skill.Conflict) {
+					explicit := slices.Contains(job.member.Skills, string(skill.ID))
+					if !explicit && (skill.SourceMissing || skill.Conflict || !slices.Contains(job.member.Skills, skill.Name)) {
 						continue
 					}
-					prev := selected[skill.SourceURI]
-					if prev.ID == "" || prev.CreatedAt.Before(skill.CreatedAt) || slices.Contains(job.member.Skills, string(skill.ID)) {
-						selected[skill.SourceURI] = skill
+					key := skillSourceKey{source: skill.Source, uri: skill.SourceURI}
+					prev := selected[key]
+					prevExplicit := prev.ID != "" && slices.Contains(job.member.Skills, string(prev.ID))
+					if prev.ID == "" || (explicit && !prevExplicit) || (explicit == prevExplicit && skillObservedAt(prev).Before(skillObservedAt(skill))) {
+						selected[key] = skill
 					}
 				}
 				if page.NextCursor == "" {
@@ -124,6 +185,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				input.Permissions = append(input.Permissions, "skill_snapshot:"+string(id))
 			}
 		}
+		input.Summary, input.SummaryEvidence, err = sessionSummary(tx, job.session)
+		if err != nil {
+			return err
+		}
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
 			Task          domain.ID
@@ -138,19 +203,11 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			Model         string
 			ThinkingLevel string
 			ArtifactReads []domain.ArtifactReadReference `json:"ArtifactReads,omitempty"`
-		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.ThreadState, input.Experience, skillIDs, req.Model, req.ThinkingLevel, input.ArtifactReads})
+			Summary       *contextpack.Summary           `json:"Summary,omitempty"`
+			Worktree      *contextpack.WorktreeTarget    `json:"Worktree,omitempty"`
+		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.ThreadState, input.Experience, skillIDs, req.Model, req.ThinkingLevel, input.ArtifactReads, input.Summary, input.Worktree})
 		if err != nil {
 			return err
-		}
-		plan.revision = hash(string(serialized))
-		if job.session.NativeSessionID != "" && s.providerStatus(job.member.ProviderID).Capabilities.Resume {
-			switch job.session.ContextRevision {
-			case plan.revision:
-				req.NativeSessionID = job.session.NativeSessionID
-				input.AfterSequence = job.session.DeliveredThroughSequence
-			case "compacted:" + plan.revision:
-				req.NativeSessionID = job.session.NativeSessionID
-			}
 		}
 		delivery, err := tx.Delivery(scope, job.turn.DeliveryID)
 		if err != nil {
@@ -161,7 +218,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		input.Pending = []domain.Message{trigger}
-		plan.sequence = max(trigger.Sequence, input.AfterSequence)
+		pendingThrough := trigger.Sequence
 		pending := map[domain.ID]bool{trigger.ID: true}
 		if input.TaskID != "" && job.attempt.ID != "" {
 			work, err := tx.WorkInputs(scope, input.TaskID, domain.PageQuery{Limit: 32})
@@ -182,7 +239,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				pending[m.ID] = true
 				input.Pending = append(input.Pending, m)
-				plan.sequence = max(plan.sequence, m.Sequence)
+				pendingThrough = max(pendingThrough, m.Sequence)
 			}
 		}
 		slices.SortFunc(input.Pending, messageOrder)
@@ -190,19 +247,191 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		for _, m := range page.Items {
-			if m.Sequence <= input.AfterSequence || pending[m.ID] {
-				continue
-			}
-			input.History = append(input.History, m)
-			plan.sequence = max(plan.sequence, m.Sequence)
+		if _, err := sanitizePreparationMessages(tx, scope, input.Pending, page.Items); err != nil {
+			return err
 		}
-		slices.Reverse(input.History)
-		packed, err := contextpack.Build(input)
+		resume := job.session.NativeSessionID != "" && s.providerStatus(job.member.ProviderID).Capabilities.Resume
+		build := func(revision string) ([]byte, error) {
+			plan.revision = revision
+			req.NativeSessionID, input.AfterSequence = "", 0
+			if resume {
+				switch job.session.ContextRevision {
+				case revision:
+					req.NativeSessionID = job.session.NativeSessionID
+					input.AfterSequence = job.session.DeliveredThroughSequence
+				case "compacted:" + revision:
+					req.NativeSessionID = job.session.NativeSessionID
+				}
+			}
+			plan.sequence = max(pendingThrough, input.AfterSequence)
+			input.History = input.History[:0]
+			for _, m := range page.Items {
+				if m.Sequence <= input.AfterSequence || pending[m.ID] {
+					continue
+				}
+				input.History = append(input.History, m)
+				plan.sequence = max(plan.sequence, m.Sequence)
+			}
+			slices.Reverse(input.History)
+			return contextpack.Build(input)
+		}
+		packed, err := build(grantRevision + hash(string(serialized)))
+		var budget *contextpack.BudgetError
+		if input.Summary != nil && input.AfterSequence == 0 && errors.As(err, &budget) {
+			input.Summary, input.SummaryEvidence = nil, nil
+			packed, err = build(grantRevision + hash("without compaction summary\n"+string(serialized)))
+		}
+		if input.Summary != nil {
+			plan.sequence = max(plan.sequence, input.Summary.CoverageAnchor.Sequence)
+		}
 		req.Prompt = string(packed)
 		return err
 	})
 	return plan, err
+}
+
+func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetails) ([]domain.ThreadFact, error) {
+	facts, err := r.ThreadState(scope, task.ID)
+	if err != nil || scope.ThreadID != task.ThreadID {
+		return facts, err
+	}
+	goal := slices.IndexFunc(facts, func(f domain.ThreadFact) bool { return f.Kind == domain.ThreadGoal })
+	origin := task.Mandate.OriginMessageID
+	if goal < 0 && (origin == "" || task.Mandate.ThreadID != scope.ThreadID) {
+		return facts, nil
+	}
+	text, err := loadTaskPromptText(r, scope, task)
+	if err != nil {
+		return nil, err
+	}
+	if goal >= 0 {
+		if text.Title == "" {
+			return slices.Delete(facts, goal, goal+1), nil
+		}
+		facts[goal].Content = text.Title
+		if text.parentTaskID != "" {
+			facts[goal].Content, err = preparationGoal(r, scope, text)
+			if err != nil {
+				return nil, err
+			}
+		} else if text.includeDescription && text.Description != "" {
+			facts[goal].Content = text.Title + "\n" + text.Description
+		}
+		return facts, nil
+	}
+	if text.Title == "" {
+		return facts, nil
+	}
+	message, err := r.Message(scope, origin)
+	if err != nil {
+		return nil, err
+	}
+	return append(facts, domain.ThreadFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: 1,
+		Kind: domain.ThreadGoal, Content: text.Title + "\n" + text.Description + "\n验收条件：" + text.Acceptance, SourceMessageID: origin,
+		SourceSequence: message.Sequence, ConfirmedAt: task.Mandate.CreatedAt}), nil
+}
+
+func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGrant) ([]string, *contextpack.WorktreeTarget, error) {
+	var permissions []string
+	var target *contextpack.WorktreeTarget
+	if tree := a.attempt.Worktree; tree != nil {
+		target = &contextpack.WorktreeTarget{Path: tree.Path,
+			Instruction: "本次尝试使用此 Git 工作树。若提供 write_grant_id，原项目根目录的授权在本轮指向此工作树。调用 publish_artifact 时使用该授权，并在 write_path 填写工作树内的相对路径。"}
+	}
+	for _, g := range grants {
+		if target != nil {
+			effective, err := authorizedGrant(r, a, g.ID, true)
+			if errors.Is(err, domain.Forbidden) {
+				effective, err = authorizedGrant(r, a, g.ID, false)
+				effective.GrantInput.Scope = domain.ReadOnly
+			}
+			if err != nil {
+				return nil, nil, err
+			}
+			g = effective
+			if g.GrantInput.Scope == domain.ReadWrite && (target.WriteGrantID == "" || g.ID < target.WriteGrantID) {
+				target.WriteGrantID = g.ID
+			}
+		}
+		permissions = append(permissions, string(g.GrantInput.Scope)+":"+string(g.ID))
+	}
+	slices.Sort(permissions)
+	return permissions, target, nil
+}
+
+func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, verifying bool) (string, error) {
+	return view(ctx, s, func(r domain.Reader) (string, error) {
+		task, err := r.Task(w.Scope, w.TaskID)
+		if err != nil {
+			return "", err
+		}
+		if task.Assignment == nil || task.Mandate == nil || task.Assignment.ID != w.AssignmentID ||
+			task.Assignment.MandateID != task.Mandate.ID {
+			return "", domain.PreconditionFailed
+		}
+		p, err := taskAuthority(r, w.Scope, task)
+		if err != nil {
+			return "", err
+		}
+		member, err := r.Member(w.Scope, w.MemberID)
+		if err != nil {
+			return "", err
+		}
+		if verifying {
+			work, err := verificationForWake(r, w, task, p, member)
+			if err != nil {
+				return "", err
+			}
+			return verificationPrompt(r, w.Scope, task, work.submission)
+		}
+		d, err := s.delegationForLaunch(r, w, task, p, member)
+		if err != nil {
+			return "", err
+		}
+		if task.Status != domain.TaskOpen || d.Status == "reported" {
+			return "", domain.PreconditionFailed
+		}
+		text, err := loadTaskPromptText(r, w.Scope, task)
+		if err != nil {
+			return "", err
+		}
+		snapshot := struct {
+			TaskID       domain.ID            `json:"task_id"`
+			TaskRevision int64                `json:"task_revision"`
+			DelegationID domain.ID            `json:"delegation_id,omitempty"`
+			Question     string               `json:"question,omitempty"`
+			Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
+			Title        string               `json:"title,omitempty"`
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Artifacts: d.Artifacts, Title: text.Title}
+		return renderTaskLocalPrompt("你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回负责人。", snapshot)
+	})
+}
+
+func verificationPrompt(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission) (string, error) {
+	input, err := loadVerificationContext(r, scope, task, sub)
+	if err != nil {
+		return "", err
+	}
+	snapshot := struct {
+		TaskID       domain.ID            `json:"task_id"`
+		TaskRevision int64                `json:"task_revision"`
+		SubmissionID domain.ID            `json:"submission_id,omitempty"`
+		Summary      string               `json:"summary,omitempty"`
+		Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
+		verificationContext
+	}{TaskID: task.ID, TaskRevision: task.Revision, SubmissionID: sub.ID, Summary: sub.Summary, Artifacts: sub.Artifacts, verificationContext: input}
+	return renderTaskLocalPrompt("你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照任务说明、验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。", snapshot)
+}
+
+func renderTaskLocalPrompt(instruction string, snapshot any) (string, error) {
+	body, err := json.Marshal(snapshot)
+	if err != nil {
+		return "", err
+	}
+	if size := len(instruction) + 1 + len(body); size > maxPromptBytes {
+		return "", &contextpack.BudgetError{Required: size, Limit: maxPromptBytes}
+	}
+	return instruction + "\n" + string(body), nil
 }
 
 func messageOrder(a, b domain.Message) int {
@@ -213,4 +442,19 @@ func messageOrder(a, b domain.Message) int {
 		return 1
 	}
 	return 0
+}
+
+func artifactGrantRevisionPrefix(r domain.Reader, scope domain.Scope, member domain.ID) (string, error) {
+	state, err := r.ArtifactGrantState(scope, member)
+	if err != nil {
+		return "", err
+	}
+	return "grants:" + hash(state) + ":", nil
+}
+
+func skillObservedAt(s domain.SkillSnapshot) time.Time {
+	if !s.ObservedAt.IsZero() {
+		return s.ObservedAt
+	}
+	return s.CreatedAt
 }

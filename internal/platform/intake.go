@@ -1,78 +1,30 @@
 package platform
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
-func topicForMessage(tx domain.Transaction, scope domain.Scope, in domain.MessageInput, previous domain.Message) (domain.Scope, error) {
-	if scope.ThreadID != "" || in.ThreadID != "" {
-		return threadScope(tx, scope, in.ThreadID)
-	}
-	title := coordination.ExplicitTopic(strings.TrimSpace(in.Content))
-	issue := coordination.Issue(in.Content)
-	if title != "" || issue != "" {
-		key := title
-		if issue != "" {
-			key = issue
-		}
-		t, err := tx.ThreadByKey(scope, key)
-		if errors.Is(err, domain.NotFound) {
-			if title == "" {
-				title = issue
-			}
-			t = domain.Thread{ID: newID(), Scope: scope, TopicKey: key, Title: title, IssueID: issue, Status: domain.ThreadOpen, CreatedAt: now()}
-			err = tx.SaveThread(t)
-		}
-		scope.ThreadID = t.ID
-		return scope, err
-	}
-	if previous.ID != "" {
-		return threadScope(tx, scope, previous.EffectiveThreadID)
-	}
-	content := strings.ToLower(in.Content)
-	var found domain.ID
-	for q := (domain.PageQuery{Limit: 100}); ; {
-		page, err := tx.Threads(scope, q)
-		if err != nil {
-			return scope, err
-		}
-		for _, t := range page.Items {
-			title := strings.ToLower(t.Title)
-			if t.IssueID != "" {
-				title = strings.Join(strings.Fields(strings.ReplaceAll(title, strings.ToLower(t.IssueID), "")), " ")
-			}
-			if t.Status != domain.ThreadOpen || t.TopicKey == "channel" || utf8.RuneCountInString(title) < 3 || !strings.Contains(content, title) {
-				continue
-			}
-			if found != "" {
-				return threadScope(tx, scope, "")
-			}
-			found = t.ID
-		}
-		if page.NextCursor == "" {
-			break
-		}
-		q.Before = page.NextCursor
-	}
-	return threadScope(tx, scope, found)
-}
+const chatAcceptanceDefault = "按讨论中的要求交付，供用户验收"
 
 func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, explicit bool) (*domain.Decision, *domain.Task, error) {
+	if source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser {
+		return nil, nil, domain.Forbidden
+	}
 	p, err := policy(tx, source.Scope)
 	if err != nil {
 		return nil, nil, err
 	}
-	in, known, err := extractTask(tx, source, explicit)
+	candidate, err := extractTask(tx, source, explicit)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !known {
+	if !candidate.known {
 		d := domain.Decision{ID: newID(), Scope: source.Scope, Kind: domain.ClarificationDecision, Relay: "origin_thread",
 			Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: domain.LocalUser, Version: 1, CreatedAt: now(),
 			Question: domain.DecisionQuestion{Text: "请说明这次工作要交付什么？", Facts: source.Content,
@@ -80,37 +32,20 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 		emit(events, domain.EventDecision, source.Scope, d.ID)
 		return &d, nil, tx.SaveDecision(d)
 	}
-	workers, err := availableWorkers(tx, source.Scope, p, recipients)
+	if err := recordTaskTextSources(tx, source, candidate.sources); err != nil {
+		return nil, nil, err
+	}
+	in := candidate.input
+	op, err := taskOperation(tx, source.Scope, in, p.Tier != domain.ChatOnly, candidate.investigationSources...)
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(workers) == 1 {
-		in.AssigneeMemberID = workers[0].ID
-	}
-	active, err := tx.ThreadTasks(source.Scope)
+	preview, workers, err := assessPolicy(tx, source.Scope, p, op, recipients, explicit, candidate.directoryBlock)
 	if err != nil {
 		return nil, nil, err
 	}
-	admissions := 0
-	for _, t := range active {
-		if t.Status == domain.TaskOpen || t.Status == domain.TaskSubmitted || t.Status == domain.TaskHandoverPending {
-			admissions++
-		}
-	}
-	enabled := p.Enabled && p.AllowPreparation && p.AllowAutoText
-	var pinnedGrants []domain.ID
-	if in.WorkspaceWrite && p.TopicWrite != nil && len(workers) == 1 && workers[0].ID == p.TopicWrite.MemberID {
-		grant, err := tx.Grant(source.Scope, p.TopicWrite.GrantID)
-		if err != nil && !errors.Is(err, domain.NotFound) {
-			return nil, nil, err
-		}
-		if validWriteGrant(grant, workers[0].ID) {
-			pinnedGrants = []domain.ID{grant.ID}
-		}
-	}
-	usesProjectDefault := p.ID == "" || (p.TopicWrite != nil && p.TopicWrite.InheritsChannel && p.TopicWrite.ChannelPolicyID == "")
-	textAllowed := !in.WorkspaceWrite && (enabled || (explicit && usesProjectDefault))
-	if len(workers) == 1 && admissions < admissionLimit(p) && (textAllowed || len(pinnedGrants) != 0) {
+	in.AssigneeMemberID = preview.MemberID
+	if preview.Eligible {
 		for q := (domain.PageQuery{Limit: 100}); ; {
 			page, err := tx.PendingDecisions(source.Scope, q)
 			if err != nil {
@@ -133,138 +68,263 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 			q.Before = page.NextCursor
 		}
 
-		t, err := createTask(tx, events, source.Scope, in)
-		if err != nil {
-			return nil, nil, err
-		}
 		authority := domain.ExplicitAuthority
-		if !explicit || len(pinnedGrants) != 0 {
+		if !explicit || op != domain.TextWork {
 			authority = domain.PolicyAuthority
 		}
-		_, a, err := assign(tx, source.Scope, t, in.AssigneeMemberID, p, source.ID, authority, 1, pinnedGrants)
+		t, err := admitTask(tx, events, p, in, source, admissionAuthority{source: source.ID, kind: authority, generation: 1, grants: preview.GrantIDs})
 		if err != nil {
-			return nil, nil, err
-		}
-		if err := seedTask(tx, events, source.Scope, t, a, source); err != nil {
 			return nil, nil, err
 		}
 		return nil, &t, nil
 	}
-	question := "是否授权执行此请求？"
-	facts := in.Description
-	options := []domain.DecisionOption{{Label: "授权本次", Effect: "authorize"}}
-	if !in.WorkspaceWrite {
-		options = append(options, domain.DecisionOption{Label: "持续允许文字工作", Effect: "authorize_permanent"})
-	} else if len(workers) == 1 {
-		grants, err := writeGrants(tx, source.Scope, workers[0].ID)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, g := range grants {
-			label := "持续允许此话题的获准写入"
-			if len(grants) > 1 {
-				label += " · " + g.Root
-			} else {
-				facts += "\n持续授权目录 " + g.Root
-			}
-			options = append(options, domain.DecisionOption{Label: label, Effect: "authorize_permanent", MemberID: workers[0].ID, GrantID: g.ID})
-		}
-		if len(grants) > 0 {
-			facts += "\n持续授权成员 " + workers[0].Name
-		}
-	}
-	options = append(options, domain.DecisionOption{Label: "继续讨论", Effect: "dismiss"})
-	if len(workers) > 1 {
-		question = "请确认这次工作的负责人"
-		options = options[:0]
-		for _, member := range workers[:min(len(workers), 6)] {
-			options = append(options, domain.DecisionOption{Label: "由 " + member.Name + " 执行", Effect: "authorize", MemberID: member.ID})
-		}
-		options = append(options, domain.DecisionOption{Label: "继续讨论", Effect: "dismiss"})
+	question, options, err := authorizationOptions(tx, source.Scope, op, workers, true, candidate.directoryBlock)
+	if err != nil {
+		return nil, nil, err
 	}
 	d := domain.Decision{ID: newID(), Scope: source.Scope, Kind: domain.AuthorizationDecision, Relay: "origin_thread",
 		Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: domain.LocalUser, Version: 1, CreatedAt: now(),
-		Question: domain.DecisionQuestion{Text: question, Facts: facts, Action: domain.AuthorizeWork, PolicyRevision: p.Revision,
-			RequestedTask: &in, Options: options}}
+		Question: domain.DecisionQuestion{Text: question, Facts: in.Description + "\n" + preview.Reason, Action: domain.AuthorizeWork, PolicyRevision: p.Revision,
+			PolicyOperation: op,
+			RequestedTask:   &in, Options: options}}
 	emit(events, domain.EventDecision, source.Scope, d.ID)
 	return &d, nil, tx.SaveDecision(d)
 }
 
-func extractTask(tx domain.Reader, source domain.Message, explicit bool) (domain.TaskInput, bool, error) {
-	in := domain.TaskInput{Title: coordination.Title(source.Content), Description: source.Content, Acceptance: "按讨论中的要求交付，供用户验收",
-		ThreadID: source.ThreadID}
-	known := !explicit
+func authorizationOptions(r domain.Reader, scope domain.Scope, op domain.PolicyOperation, workers []domain.Member, permanentDirectory bool, directoryBlock string) (string, []domain.DecisionOption, error) {
+	const workerLimit = 6
+	question := "是否授权执行此请求？"
+	options := []domain.DecisionOption{}
+	dismiss := domain.DecisionOption{Label: "继续讨论", Effect: "dismiss"}
+	if directoryBlock != "" {
+		return directoryBlock, []domain.DecisionOption{dismiss}, nil
+	}
+	if op == domain.TextWork {
+		if len(workers) <= 1 {
+			options = append(options, domain.DecisionOption{Label: "授权本次", Effect: "authorize"},
+				domain.DecisionOption{Label: "持续允许文字工作", Effect: "authorize_permanent"})
+		} else {
+			question = "请确认这次工作的负责人"
+			for _, worker := range workers[:min(len(workers), workerLimit)] {
+				options = append(options, domain.DecisionOption{Label: "由 " + worker.Name + " 执行", Effect: "authorize", MemberID: worker.ID})
+			}
+		}
+	} else {
+		question = "请确认这次工作的负责人和授权目录"
+		write := op == domain.WorkspaceWrite
+		action := "只读调查"
+		if write {
+			action = "写入"
+		}
+		grantsByWorker, err := directoryOptionGrants(r, scope, workers, write)
+		if err != nil {
+			return "", nil, err
+		}
+		shown := 0
+		for _, worker := range workers {
+			grants := grantsByWorker[worker.ID]
+			if len(grants) == 0 {
+				continue
+			}
+			for _, g := range grants {
+				target := " · " + worker.Name + " · " + g.Root
+				options = append(options, domain.DecisionOption{Label: "授权本次" + action + target, Effect: "authorize", MemberID: worker.ID, GrantID: g.ID})
+				if permanentDirectory {
+					options = append(options, domain.DecisionOption{Label: "持续允许此话题的" + action + target, Effect: "authorize_permanent", MemberID: worker.ID, GrantID: g.ID})
+				}
+			}
+			shown++
+			if shown == workerLimit {
+				break
+			}
+		}
+	}
+	return question, append(options, dismiss), nil
+}
+
+func directoryOptionGrants(r domain.Reader, scope domain.Scope, workers []domain.Member, write bool) (map[domain.ID][]domain.WorkspaceGrant, error) {
+	if len(workers) == 0 {
+		return nil, nil
+	}
+	grantsByWorker := make(map[domain.ID][]domain.WorkspaceGrant, len(workers))
+	for _, worker := range workers {
+		grantsByWorker[worker.ID] = nil
+	}
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := r.Grants(scope, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, grant := range page.Items {
+			if grants, eligible := grantsByWorker[grant.MemberID]; eligible && usableGrant(grant, grant.MemberID, write) {
+				grantsByWorker[grant.MemberID] = append(grants, grant)
+			}
+		}
+		if page.NextCursor == "" {
+			return grantsByWorker, nil
+		}
+		q.Before = page.NextCursor
+	}
+}
+
+func taskOperation(r domain.Reader, scope domain.Scope, in domain.TaskInput, inferDirectory bool, investigationSources ...string) (domain.PolicyOperation, error) {
+	if in.WorkspaceWrite {
+		return domain.WorkspaceWrite, nil
+	}
+	if len(investigationSources) == 0 {
+		investigationSources = []string{in.Title, in.Description, in.Acceptance}
+	}
+	switch coordination.InvestigationAccess(in.Title, investigationSources...) {
+	case coordination.DirectoryInvestigation:
+		return domain.ReadOnlyInvestigation, nil
+	case coordination.UnscopedInvestigation:
+		if inferDirectory {
+			project, err := r.Project(scope.ProjectID)
+			if err != nil {
+				return "", err
+			}
+			if project.RootPath != "" {
+				return domain.ReadOnlyInvestigation, nil
+			}
+		}
+	}
+	return domain.TextWork, nil
+}
+
+type chatTaskCandidate struct {
+	input                domain.TaskInput
+	sources              domain.TaskTextSources
+	investigationSources []string
+	directoryBlock       string
+	known                bool
+}
+
+func extractTask(tx domain.Reader, source domain.Message, explicit bool) (chatTaskCandidate, error) {
+	candidate := chatTaskCandidate{known: !explicit, input: domain.TaskInput{Title: coordination.Title(source.Content), Description: source.Content,
+		Acceptance: chatAcceptanceDefault, ThreadID: source.ThreadID}}
+	in := &candidate.input
+	workSources := []string{source.Content}
+	var writeLimits []string
+	var objective, acceptanceMessage domain.Message
+	var candidates []domain.Message
 	if explicit {
 		page, err := tx.History(source.Scope, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 12}})
 		if err != nil {
-			return in, false, err
+			return candidate, err
 		}
-		var objective domain.Message
-		var candidates []domain.Message
 		for _, m := range page.Items {
 			if m.Sequence >= source.Sequence {
 				continue
 			}
 			text := strings.TrimSpace(m.Content)
 			goal, hasGoal := strings.CutPrefix(text, "目标：")
-			request := m.SourceKind == domain.SourceUser && coordination.Classify(text) == coordination.RequestWork
+			user := m.SourceKind == domain.SourceUser && m.SenderID == domain.LocalUser
+			request := user && coordination.Classify(text) == coordination.RequestWork
 			plan, hasPlan := strings.CutPrefix(text, "计划：")
-			isObjective := m.SourceKind == domain.SourceUser && hasGoal && strings.TrimSpace(goal) != "" || request ||
+			isObjective := user && hasGoal && strings.TrimSpace(goal) != "" || request ||
 				m.ID == source.ReplyToMessageID && hasPlan && strings.TrimSpace(plan) != ""
 			acceptance, hasAcceptance := strings.CutPrefix(text, "验收：")
 			if isObjective && objective.ID == "" {
 				objective = m
 			}
-			if isObjective || m.SourceKind == domain.SourceUser && hasAcceptance && strings.TrimSpace(acceptance) != "" {
+			if isObjective || user && hasAcceptance && strings.TrimSpace(acceptance) != "" {
 				candidates = append(candidates, m)
 			}
 		}
-		if objective.ID == "" {
-			facts, err := tx.ThreadState(source.Scope, "")
-			if err != nil {
-				return in, false, err
-			}
-			for _, fact := range facts {
-				goal, ok := strings.CutPrefix(strings.TrimSpace(fact.Content), "目标：")
-				if fact.Kind != domain.ThreadGoal || !ok || strings.TrimSpace(goal) == "" {
-					continue
-				}
-				m, err := tx.Message(source.Scope, fact.SourceMessageID)
-				if errors.Is(err, domain.NotFound) {
-					continue
-				}
-				if err != nil {
-					return in, false, err
-				}
-				if m.SourceKind == domain.SourceUser && m.Sequence < source.Sequence {
-					objective = m
-					candidates = append(candidates, m)
-					break
-				}
+	}
+	goal, constraints, err := effectiveWork(tx, source.Scope, domain.Task{}, explicit && objective.ID == "")
+	if err != nil {
+		return candidate, err
+	}
+	if goal.ID != "" && goal.Sequence < source.Sequence {
+		objective = goal
+		candidates = append(candidates, goal)
+	}
+	if objective.ID != "" {
+		candidate.sources.ObjectiveMessageID = objective.ID
+		in.Title = coordination.Title(objective.Content)
+		workSources = append(workSources, objective.Content)
+		slices.Reverse(candidates)
+		for _, m := range candidates {
+			in.Description += "\n" + m.Content
+			if acceptance := chatAcceptance(m); acceptance != "" {
+				acceptanceMessage = m
+				candidate.sources.AcceptanceMessageID = m.ID
+				in.Acceptance = acceptance
+				writeLimits = append(writeLimits, "验收："+acceptance)
 			}
 		}
-		if objective.ID != "" {
-			in.Title = coordination.Title(objective.Content)
-			slices.Reverse(candidates)
-			for _, m := range candidates {
-				in.Description += "\n" + m.Content
-				if _, acceptance, ok := strings.Cut(m.Content, "验收："); ok && strings.TrimSpace(acceptance) != "" && m.SourceKind == domain.SourceUser {
-					in.Acceptance = acceptance
-				}
-			}
-			known = true
+		candidate.known = true
+	}
+	if len(constraints) > 0 {
+		in.Description += "\n" + strings.Join(constraints, "\n")
+		writeLimits = append(writeLimits, constraints...)
+	}
+	if coordination.WorkspaceWriteRequested(workSources, writeLimits...) {
+		in.Kind, in.WorkspaceWrite = domain.CodingTask, true
+		candidate.directoryBlock = originalDirectoryRestriction(source, objective, acceptanceMessage)
+		if candidate.directoryBlock == "" {
+			candidate.directoryBlock = directoryConstraintReason(constraints, false, "当前话题约束")
 		}
 	}
-	for _, marker := range []string{"修改文件", "写入文件", "替换文件", "更新工作区", "改代码", "修改代码", "改仓库", "实现代码", "git worktree"} {
-		if strings.Contains(strings.ToLower(in.Description), marker) {
-			in.Kind, in.WorkspaceWrite = domain.CodingTask, true
-			break
+	candidate.investigationSources = append(append(workSources, in.Acceptance), constraints...)
+	return candidate, nil
+}
+
+func chatAcceptance(m domain.Message) string {
+	if _, text, ok := strings.Cut(m.Content, "验收："); ok && strings.TrimSpace(text) != "" && m.SourceKind == domain.SourceUser && m.SenderID == domain.LocalUser {
+		return text
+	}
+	return ""
+}
+
+func recordTaskTextSources(tx domain.Transaction, source domain.Message, sources domain.TaskTextSources) error {
+	if sources == (domain.TaskTextSources{}) {
+		return nil
+	}
+	payload, err := json.Marshal(sources)
+	if err != nil {
+		return err
+	}
+	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: source.Scope, ActorID: domain.Platform, Type: domain.TaskTextSourcesEvent,
+		EntityType: "message", EntityID: source.ID, Payload: payload, CreatedAt: now()})
+}
+
+func effectiveWork(r domain.Reader, scope domain.Scope, task domain.Task, includeGoal bool) (domain.Message, []string, error) {
+	var goal domain.Message
+	var constraints []string
+	facts, err := r.ThreadState(scope, task.ID)
+	if err != nil {
+		return goal, nil, err
+	}
+	for _, fact := range facts {
+		if fact.TaskRevision != task.Revision || (fact.Kind != domain.ThreadConstraint && (!includeGoal || fact.Kind != domain.ThreadGoal)) {
+			continue
+		}
+		source, err := r.Message(scope, fact.SourceMessageID)
+		if errors.Is(err, domain.NotFound) {
+			continue
+		}
+		if err != nil {
+			return goal, nil, err
+		}
+		if source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser {
+			continue
+		}
+		if fact.Kind == domain.ThreadConstraint {
+			constraints = append(constraints, fact.Content)
+		} else if text, ok := strings.CutPrefix(strings.TrimSpace(fact.Content), "目标："); ok && strings.TrimSpace(text) != "" {
+			goal = source
 		}
 	}
-	return in, known, nil
+	return goal, constraints, nil
 }
 
 func availableWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipients []domain.ID) ([]domain.Member, error) {
+	return selectWorkers(tx, scope, p, recipients, p.CoordinatorMemberID)
+}
+
+func selectWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipients []domain.ID, preferred domain.ID) ([]domain.Member, error) {
 	var workers []domain.Member
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := tx.Members(scope, q)
@@ -272,11 +332,11 @@ func availableWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, rec
 			return nil, err
 		}
 		for _, member := range page.Items {
-			if member.TaskID != "" || (len(recipients) > 0 && !slices.Contains(recipients, member.ID)) ||
-				(len(p.AllowedWorkerIDs) > 0 && !slices.Contains(p.AllowedWorkerIDs, member.ID) && member.ID != p.CoordinatorMemberID) {
+			if member.TaskID != "" || (member.ThreadID != "" && member.ThreadID != scope.ThreadID) ||
+				(len(recipients) > 0 && !slices.Contains(recipients, member.ID)) || !policyWorkerAllowed(p, member.ID) {
 				continue
 			}
-			if len(recipients) == 0 && member.ID == p.CoordinatorMemberID {
+			if len(recipients) == 0 && member.ID == preferred {
 				return []domain.Member{member}, nil
 			}
 			workers = append(workers, member)

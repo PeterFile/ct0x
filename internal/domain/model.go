@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r5"
+const SchemaRevision = "r6"
 
 type ID string
 
@@ -15,6 +15,29 @@ type Scope struct {
 	ProjectID ID `json:"project_id"`
 	ChannelID ID `json:"channel_id,omitempty"`
 	ThreadID  ID `json:"thread_id,omitempty"`
+}
+
+type SourceChannel struct {
+	SourceProjectID ID `json:"source_project_id,omitempty"`
+	SourceChannelID ID `json:"source_channel_id,omitempty"`
+}
+
+func (s SourceChannel) Resolve(recipient Scope) (SourceChannel, error) {
+	if s.SourceProjectID == "" && s.SourceChannelID == "" {
+		return SourceChannel{SourceProjectID: recipient.ProjectID, SourceChannelID: recipient.ChannelID}, nil
+	}
+	if s.SourceProjectID == "" || s.SourceChannelID == "" {
+		return SourceChannel{}, Invalid
+	}
+	return s, nil
+}
+
+func (s SourceChannel) Scope() Scope {
+	return Scope{ProjectID: s.SourceProjectID, ChannelID: s.SourceChannelID}
+}
+
+func (s SourceChannel) Crosses(recipient Scope) bool {
+	return s.SourceProjectID != recipient.ProjectID || s.SourceChannelID != recipient.ChannelID
 }
 
 type PageQuery struct {
@@ -138,25 +161,32 @@ type Member struct {
 }
 
 type PolicyInput struct {
-	Tier                  PolicyTier `json:"tier"`
-	Enabled               bool       `json:"enabled"`
-	AllowPreparation      bool       `json:"allow_preparation"`
-	AllowAutoText         bool       `json:"allow_auto_text"`
-	AllowWorkspaceChanges bool       `json:"allow_workspace_changes"`
-	AllowZeroMemberPreset bool       `json:"allow_zero_member_preset"`
-	AllowZeroMemberCreate bool       `json:"allow_zero_member_create"`
-	PreferredProfileID    ID         `json:"preferred_profile_id,omitempty"`
-	DefaultProviderID     string     `json:"default_provider_id,omitempty"`
-	DefaultModel          string     `json:"default_model,omitempty"`
-	CoordinatorMemberID   ID         `json:"coordinator_member_id,omitempty"`
-	AllowedWorkerIDs      []ID       `json:"allowed_worker_ids,omitempty"`
-	MaxAdmissions         int        `json:"max_admissions"`
-	MaxInviteHops         int        `json:"max_invite_hops"`
-	MaxMembers            int        `json:"max_members"`
-	DiscussionBudget      int        `json:"discussion_budget"`
+	Tier                  PolicyTier         `json:"tier"`
+	Enabled               bool               `json:"enabled"`
+	AllowPreparation      bool               `json:"allow_preparation"`
+	AllowAutoText         bool               `json:"allow_auto_text"`
+	AllowWorkspaceChanges bool               `json:"allow_workspace_changes"`
+	AllowZeroMemberPreset bool               `json:"allow_zero_member_preset"`
+	AllowZeroMemberCreate bool               `json:"allow_zero_member_create"`
+	PreferredProfileID    ID                 `json:"preferred_profile_id,omitempty"`
+	DefaultProviderID     string             `json:"default_provider_id,omitempty"`
+	DefaultModel          string             `json:"default_model,omitempty"`
+	CoordinatorMemberID   ID                 `json:"coordinator_member_id,omitempty"`
+	AllowedWorkerIDs      []ID               `json:"allowed_worker_ids,omitempty"`
+	MaxAdmissions         int                `json:"max_admissions"`
+	MaxInviteHops         int                `json:"max_invite_hops"`
+	MaxMembers            int                `json:"max_members"`
+	DiscussionBudget      int                `json:"discussion_budget"`
+	Investigation         *InvestigationRule `json:"investigation,omitempty"`
 }
 
-type TopicWriteAuthorization struct {
+type InvestigationRule struct {
+	Keywords     []string `json:"keywords"`
+	MemberID     ID       `json:"member_id"`
+	ReadGrantIDs []ID     `json:"read_grant_ids,omitempty"`
+}
+
+type TopicGrantAuthorization struct {
 	MemberID        ID   `json:"member_id"`
 	GrantID         ID   `json:"grant_id"`
 	InheritsChannel bool `json:"inherits_channel,omitempty"`
@@ -170,7 +200,29 @@ type Policy struct {
 	Revision        int64                    `json:"revision"`
 	CreatedAt       time.Time                `json:"created_at"`
 	OriginMessageID ID                       `json:"origin_message_id,omitempty"`
-	TopicWrite      *TopicWriteAuthorization `json:"topic_write,omitempty"`
+	TopicWrite      *TopicGrantAuthorization `json:"topic_write,omitempty"`
+	TopicRead       *TopicGrantAuthorization `json:"topic_read,omitempty"`
+}
+
+type PolicyOperation string
+
+const (
+	TextWork              PolicyOperation = "text_work"
+	ReadOnlyInvestigation PolicyOperation = "read_only_investigation"
+	WorkspaceWrite        PolicyOperation = "workspace_write"
+)
+
+type PolicyPreviewInput struct {
+	Operation PolicyOperation `json:"operation"`
+	MemberID  ID              `json:"member_id,omitempty"`
+}
+
+type PolicyPreview struct {
+	Eligible       bool   `json:"eligible"`
+	PolicyRevision int64  `json:"policy_revision"`
+	MemberID       ID     `json:"member_id,omitempty"`
+	GrantIDs       []ID   `json:"grant_ids"`
+	Reason         string `json:"reason,omitempty"`
 }
 
 type GrantScope string
@@ -207,6 +259,7 @@ type WorkspaceGrant struct {
 }
 
 type ArtifactReadGrantInput struct {
+	SourceChannel
 	ThreadID          ID `json:"thread_id"`
 	RecipientMemberID ID `json:"recipient_member_id"`
 	ArtifactID        ID `json:"artifact_id"`
@@ -218,7 +271,9 @@ type ArtifactReadGrant struct {
 	ProjectID ID `json:"project_id"`
 	ChannelID ID `json:"channel_id"`
 	ArtifactReadGrantInput
-	CreatedAt time.Time `json:"created_at"`
+	Status    GrantStatus `json:"status"`
+	CreatedAt time.Time   `json:"created_at"`
+	RevokedAt *time.Time  `json:"revoked_at,omitempty"`
 }
 
 type Thread struct {
@@ -315,6 +370,7 @@ type Message struct {
 	QuotedSourceKind  SourceKind `json:"quoted_source_kind,omitempty"`
 	EffectiveThreadID ID         `json:"effective_thread_id,omitempty"`
 	CreatedAt         time.Time  `json:"created_at"`
+	WorkHold          bool       `json:"-"`
 }
 
 type DeliveryState string

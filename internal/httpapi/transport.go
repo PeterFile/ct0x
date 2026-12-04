@@ -15,6 +15,12 @@ import (
 
 const DefaultAddress = "127.0.0.1:7310"
 
+const (
+	restRequestTimeout         = 10 * time.Second
+	restWriteTimeout           = 15 * time.Second
+	verificationRequestTimeout = 30 * time.Second
+)
+
 // Route uses a path-only ServeMux pattern and one explicit method.
 // Handlers must keep GET, HEAD, and OPTIONS free of side effects.
 type Route struct {
@@ -40,6 +46,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 
 	routes := restRoutes(service)
 	routes = append(routes,
+		directoryRoute(config.DataDir),
 		Route{http.MethodGet, "/healthz", func(w http.ResponseWriter, r *http.Request) {
 			WriteJSON(w, http.StatusOK, struct {
 				Status      string `json:"status"`
@@ -49,6 +56,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		}},
 		Route{http.MethodGet, eventsPath, events(service)},
 		Route{http.MethodPost, domain.MemberMCPPath, memberMCP(service)},
+		Route{http.MethodPost, domain.VerifierMCPPath, verifierMCP(service)},
 	)
 	if assets != nil {
 		routes = append(routes, Route{http.MethodGet, "/", assets.ServeHTTP}, Route{http.MethodHead, "/", assets.ServeHTTP})
@@ -103,7 +111,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		browserOrigin := len(r.Header.Values("Origin")) != 0
 		write := r.Method != http.MethodGet && r.Method != http.MethodHead
 		origin := devOrigin
-		if r.URL.Path == domain.MemberMCPPath {
+		if r.URL.Path == domain.MemberMCPPath || r.URL.Path == domain.VerifierMCPPath {
 			origin = ""
 		}
 		if (write || browserOrigin) && !sameOrigin(r, authority, defaultAuthority, origin) {
@@ -118,8 +126,21 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 			mux.ServeHTTP(w, r)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		timeout := restRequestTimeout
+		if r.Method == http.MethodPost {
+			if _, pattern := mux.Handler(r); pattern == verificationRequestsPath {
+				timeout = verificationRequestTimeout
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
+		if timeout == verificationRequestTimeout {
+			deadline, _ := ctx.Deadline()
+			if err := http.NewResponseController(w).SetWriteDeadline(deadline.Add(restWriteTimeout - restRequestTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				writeProblem(w, err)
+				return
+			}
+		}
 		r = r.WithContext(ctx)
 		if _, pattern := channelNames.Handler(r); pattern != "" {
 			channelNames.ServeHTTP(w, r)
@@ -133,7 +154,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		DisableGeneralOptionsHandler: true,
 		ReadHeaderTimeout:            5 * time.Second,
 		ReadTimeout:                  10 * time.Second,
-		WriteTimeout:                 15 * time.Second,
+		WriteTimeout:                 restWriteTimeout,
 		IdleTimeout:                  60 * time.Second,
 		MaxHeaderBytes:               16 << 10,
 	}, nil
@@ -145,12 +166,7 @@ func sameOrigin(r *http.Request, authority, defaultAuthority, devOrigin string) 
 		// Only clients without browser Fetch Metadata may omit Origin. This is
 		// a browser CSRF boundary, not authentication: local software can forge
 		// these headers. Member tools need a separate run-bound capability.
-		for key := range r.Header {
-			if strings.HasPrefix(strings.ToLower(key), "sec-fetch-") {
-				return false
-			}
-		}
-		return true
+		return !hasFetchMetadata(r.Header)
 	}
 	development := devOrigin != "" && len(origins) == 1 && origins[0] == devOrigin
 	sites := r.Header.Values("Sec-Fetch-Site")
@@ -164,6 +180,15 @@ func sameOrigin(r *http.Request, authority, defaultAuthority, devOrigin string) 
 	return len(origins) == 1 && (development || origins[0] == "http://"+authority || origins[0] == "http://"+defaultAuthority)
 }
 
+func hasFetchMetadata(headers http.Header) bool {
+	for key := range headers {
+		if strings.HasPrefix(strings.ToLower(key), "sec-fetch-") {
+			return true
+		}
+	}
+	return false
+}
+
 func WriteError(w http.ResponseWriter, status int, code, message string) {
 	WriteJSON(w, status, struct {
 		Error domain.Problem `json:"error"`
@@ -171,6 +196,10 @@ func WriteError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func WriteJSON(w http.ResponseWriter, status int, value any) {
+	_ = writeJSON(w, status, value)
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) bool {
 	body, encodeErr := json.Marshal(value)
 	if encodeErr != nil {
 		status = http.StatusInternalServerError
@@ -180,5 +209,12 @@ func WriteJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	body = append(body, '\n')
-	_, _ = w.Write(body)
+	n, err := w.Write(body)
+	if encodeErr != nil || err != nil || n != len(body) {
+		return false
+	}
+	if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return false
+	}
+	return true
 }

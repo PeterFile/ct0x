@@ -23,8 +23,25 @@ import (
 
 func fixture(t *testing.T, provider, mode string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), provider)
 	command := fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestProviderFixture$' -- %s %s \"$@\"\n", os.Args[0], provider, mode)
+	return packageFixture(t, provider, command)
+}
+
+func packageFixture(t *testing.T, provider, command string) string {
+	t.Helper()
+	pkg, version := "@earendil-works/pi-coding-agent", "1.5.2"
+	if provider == "codex" {
+		pkg, version = "@openai/codex", "0.172.0"
+	}
+	root := filepath.Join(t.TempDir(), "node_modules", pkg)
+	path := filepath.Join(root, "bin", provider)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := fmt.Sprintf(`{"name":%q,"version":%q,"bin":%q}`, pkg, version, "bin/"+provider)
+	if err := os.WriteFile(filepath.Join(root, "package.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte(command), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +76,7 @@ func TestProviderFixture(t *testing.T) {
 		os.Exit(0)
 	}
 	if len(args) > 0 && args[0] == "auth" {
-		if strings.Join(args, " ") != "auth check --provider openai-codex --json --no-refresh" {
+		if strings.Join(args, " ") != "auth check --provider openai-codex --model fixture --json --no-refresh" {
 			os.Exit(8)
 		}
 		emit(map[string]string{"status": "ready", "provider": "openai-codex", "authType": "oauth"})
@@ -71,12 +88,10 @@ func TestProviderFixture(t *testing.T) {
 	}
 	resuming := false
 	turns := 0
-	var endpoint, authorization string
+	endpoint := os.Getenv("AW_MEMBER_MCP_URL")
+	var authorization string
 	piWarm := strings.HasPrefix(mode, "pi-warm")
 	binding := os.Getenv("AW_MEMBER_MCP_BINDING_FILE")
-	if piWarm {
-		endpoint = os.Getenv("AW_MEMBER_MCP_URL")
-	}
 	piBind := func() []byte {
 		value, err := os.ReadFile(binding)
 		if err != nil || len(value) == 0 || os.Getenv("AW_MEMBER_MCP_TOKEN") != "" || os.WriteFile(binding, []byte("untrusted"), 0600) == nil {
@@ -138,10 +153,6 @@ func TestProviderFixture(t *testing.T) {
 				event("mcpServer/startupStatus/updated", map[string]any{"name": "aw_member", "status": "ready"})
 			}
 		case "mcpServerStatus/list":
-			tools := map[string]any{}
-			for i := range 16 {
-				tools[fmt.Sprint(i)] = map[string]any{}
-			}
 			cfg, err := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml"))
 			if err != nil || os.Getenv("AW_MEMBER_MCP_TOKEN") != "" || !strings.Contains(string(cfg), "[mcp_servers.aw_member]") {
 				os.Exit(13)
@@ -157,6 +168,14 @@ func TestProviderFixture(t *testing.T) {
 			if strings.HasPrefix(mode, "warm") && !fixtureMCP(endpoint, authorization, "initialize") {
 				os.Exit(20)
 			}
+			tools := map[string]any{}
+			if strings.HasSuffix(endpoint, domain.VerifierMCPPath) {
+				tools["read_artifact"], tools["record_verification"] = map[string]any{}, map[string]any{}
+			} else {
+				for i := range 19 {
+					tools[fmt.Sprint(i)] = map[string]any{}
+				}
+			}
 			result(map[string]any{"data": []any{map[string]any{"name": "aw_member", "runtimeStatus": "connected", "tools": tools}}})
 		case "turn/start":
 			input := msg["params"].(map[string]any)["input"].([]any)
@@ -167,6 +186,20 @@ func TestProviderFixture(t *testing.T) {
 			turnID := fmt.Sprintf("turn-%d", turns)
 			start["turn"].(map[string]any)["id"] = turnID
 			result(start)
+			if strings.HasPrefix(mode, "typed-") {
+				var report any
+				switch mode {
+				case "typed-network":
+					report = map[string]any{"responseStreamConnectionFailed": map[string]any{"httpStatusCode": nil}}
+				case "typed-rate":
+					report = "usageLimitExceeded"
+				case "typed-local":
+					report = "sandboxError"
+				}
+				event("turn/completed", map[string]any{"turn": map[string]any{"id": turnID, "status": "failed",
+					"error": map[string]any{"message": "connection failed in model service", "codexErrorInfo": report}}})
+				continue
+			}
 			if mode == "lost" || (mode == "warm-uncertain" && turns == 2) {
 				os.Exit(0)
 			}
@@ -204,16 +237,20 @@ func TestProviderFixture(t *testing.T) {
 		case "get_commands":
 			piResult(map[string]any{"commands": []any{map[string]string{"name": piRebindCommand, "source": "extension"}}})
 		case "prompt":
-			if piWarm && msg["message"] == "/"+piRebindCommand {
+			if msg["message"] == "/"+piRebindCommand {
 				token := piBind()
-				if !fixtureMCP(endpoint, authorization, "tools/list") {
+				if mode == "verifier" && (endpoint != "http://127.0.0.1:7310"+domain.VerifierMCPPath || string(token) != "verifier-token") {
+					os.Exit(26)
+				}
+				warmRebind := piWarm && turns > 0
+				if warmRebind && !fixtureMCP(endpoint, authorization, "tools/list") {
 					os.Exit(23)
 				}
-				if mode == "pi-warm-control-started" {
+				if warmRebind && mode == "pi-warm-control-started" {
 					piResult(map[string]string{"disposition": "started"})
 					continue
 				}
-				if mode != "pi-warm-no-ready" {
+				if !warmRebind || mode != "pi-warm-no-ready" {
 					digest := fmt.Sprintf("%x", sha256.Sum256(token))
 					if os.WriteFile(filepath.Join(os.Getenv("TMPDIR"), piBindingAck), []byte(digest), 0600) != nil {
 						os.Exit(24)
@@ -228,9 +265,6 @@ func TestProviderFixture(t *testing.T) {
 			piResult(map[string]string{"disposition": "started"})
 			if piWarm {
 				turns++
-				if turns == 1 {
-					piBind()
-				}
 				if !fixtureMCP(endpoint, authorization, "tools/call") {
 					os.Exit(25)
 				}
@@ -247,7 +281,7 @@ func TestProviderFixture(t *testing.T) {
 				}
 			}
 			emit(map[string]any{"type": "message_end", "message": map[string]any{
-				"role": "assistant", "stopReason": "stop",
+				"role": "assistant", "stopReason": "stop", "provider": "openai-codex", "model": "fixture",
 				"content": []any{map[string]string{"type": "text", "text": "答复"}},
 				"usage":   map[string]int{"input": 25, "cacheRead": 75, "cacheWrite": 0, "output": 6},
 			}})
@@ -273,6 +307,9 @@ func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
 	if err := os.WriteFile(auth, []byte("scratch authentication file"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "settings.json"), []byte(`{"defaultProvider":"openai-codex","defaultModel":"fixture"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	before, err := os.Stat(auth)
 	if err != nil {
 		t.Fatal(err)
@@ -284,7 +321,7 @@ func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
 	}
 	for _, s := range out {
 		if s.Install != domain.InstallPresent || s.Account != domain.AccountLoggedIn ||
-			s.Connectivity != domain.ConnectivityUnchecked || !s.Capabilities.Resume {
+			s.Connectivity != domain.ConnectivityUnchecked || !s.Capabilities.Resume || s.Capabilities.MCP || !s.MCPToolRoute {
 			t.Fatalf("unexpected probe %#v", s)
 		}
 	}
@@ -305,7 +342,7 @@ func TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence(t *testing.T) {
 	}
 	for _, s := range out {
 		if s.Install != domain.InstallPresent || s.Account != domain.AccountUnknown ||
-			s.Connectivity != domain.ConnectivityUnchecked || s.Capabilities != (domain.AdapterCapabilities{}) {
+			s.Connectivity != domain.ConnectivityUnchecked || s.Capabilities != (domain.AdapterCapabilities{}) || s.MCPToolRoute {
 			t.Fatalf("invented evidence %#v", s)
 		}
 	}
@@ -341,6 +378,21 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 			r, err := p.Compact(ctx, req)
 			if err != nil || r.State != domain.CompactionCompleted || r.NativeSessionID != req.NativeSessionID {
 				t.Fatalf("compaction %#v: %v", r, err)
+			}
+		})
+	}
+}
+
+func TestVerifierMCPProviderProtocol(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	p := New(fixture(t, "pi", "verifier"), fixture(t, "codex", "verifier"), t.TempDir())
+	for _, id := range []string{"pi", "codex"} {
+		t.Run(id, func(t *testing.T) {
+			r, err := p.Run(context.Background(), domain.RunRequest{ProviderID: id, SessionID: "verifier", CWD: t.TempDir(),
+				Prompt: "only new input", MCPURL: "http://127.0.0.1:7310" + domain.VerifierMCPPath, MCPToken: "verifier-token"}, nil)
+			if err != nil || r.State != domain.RunSucceeded {
+				t.Fatalf("verifier receipt = %+v, %v", r, err)
 			}
 		})
 	}
@@ -451,6 +503,11 @@ func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
 				}
 			})
 			ctx := context.Background()
+			if mode == "warm" {
+				if status, err := p.ProbeProvider(ctx, "codex"); err != nil || status.Account != domain.AccountLoggedIn {
+					t.Fatalf("initial probe: %+v, %v", status, err)
+				}
+			}
 			req := domain.RunRequest{ProviderID: "codex", SessionID: "warm-session", CWD: t.TempDir(), Prompt: "only new input",
 				MCPURL: srv.URL + "/api/v1/member-tools/mcp", MCPToken: "first-claim", ClaimToken: "first-claim"}
 			r, err := p.Run(ctx, req, nil)
@@ -460,6 +517,11 @@ func TestCodexWarmClaimRotationAndShutdown(t *testing.T) {
 			first := r.Process
 			if state, err := p.Inspect(ctx, first); err != nil || state != domain.ProcessMatching {
 				t.Fatalf("expected idle process: %s %v", state, err)
+			}
+			if mode == "warm" {
+				if status, err := p.ProbeProvider(ctx, "codex"); err != nil || status.Account != domain.AccountLoggedIn {
+					t.Fatalf("probe before warm continuation: %+v, %v", status, err)
+				}
 			}
 			req.NativeSessionID = r.NativeSessionID
 			req.MCPToken, req.ClaimToken = "second-claim", "second-claim"

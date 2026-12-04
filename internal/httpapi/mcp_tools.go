@@ -141,7 +141,7 @@ func (s toolSchema) accepts(decoder *json.Decoder) bool {
 	}
 }
 
-var memberTools = [...]toolDefinition{
+var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolPage](domain.ToolListMembers, "列出当前频道成员"),
 	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember, "在当前频道创建成员"),
 	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage, "发出当前话题的消息"),
@@ -158,4 +158,12 @@ var memberTools = [...]toolDefinition{
 	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "读取获准的成果"),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),
 	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "加载指定技能或资源"),
+	makeTool[domain.ToolSearchExperiencesInput](domain.ToolSearchExperiences, "检索当前话题范围内的项目经验"),
+	makeTool[domain.ToolRecordExperienceInput](domain.ToolRecordExperience, "登记用户已确认的项目经验。结论须与用户明确确认的原话或已接纳提交的摘要一致。"),
+	makeTool[domain.ToolCreateSkillDraftInput](domain.ToolCreateSkillDraft, "在当前频道保存 SKILL.md 项目技能草稿"),
+}
+
+var verifierTools = [domain.VerifierToolCount]toolDefinition{
+	makeTool[domain.ArtifactRef](domain.ToolReadArtifact, "读取该提交钉选的成果版本"),
+	makeTool[domain.ToolRecordVerificationInput](domain.ToolRecordVerification, "登记该提交的独立验证结论和证据"),
 }

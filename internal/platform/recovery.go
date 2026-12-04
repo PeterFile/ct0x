@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -11,8 +12,11 @@ import (
 	"agentworkspace/internal/workspacefs"
 )
 
-func stoppedBeforeLaunch(t domain.Turn, boot string) bool {
-	return boot != "" && t.Process == (domain.ProcessIdentity{BootID: boot}) &&
+const gatedLaunchBootPrefix = "launch-gated:"
+
+func stoppedBeforeLaunch(t domain.Turn) bool {
+	bootID, gated := strings.CutPrefix(t.Process.BootID, gatedLaunchBootPrefix)
+	return gated && bootID != "" && t.Process == (domain.ProcessIdentity{BootID: t.Process.BootID}) &&
 		t.AcceptedAt == nil && t.Receipt == nil && (t.State == domain.RunStarting || t.State == domain.RunCancelRequested)
 }
 
@@ -24,7 +28,7 @@ func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domai
 	w.UpdatedAt = now()
 	t.UpdatedAt = w.UpdatedAt
 	if t.State == domain.RunCancelRequested {
-		t.State, t.Reason = domain.RunAborted, "已取消，提供方未启动"
+		t.State, t.Reason = domain.RunAbortedAfterCrash, "已取消，提供方未启动"
 		w.State = domain.WakeupSuppressed
 	} else {
 		t.State, t.Reason = domain.RunNotStarted, "重启前未启动，已重新排队"
@@ -80,11 +84,6 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 				return a, domain.Conflict
 			}
 		}
-		for _, dep := range t.Pins {
-			if err := pinReady(tx, scope, dep); err != nil {
-				return a, err
-			}
-		}
 		if in.UseWorktree && (t.Kind != domain.CodingTask || in.BaseCommit == "" || !t.WorkspaceWrite) {
 			return a, domain.Invalid
 		}
@@ -96,6 +95,15 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 			return a, err
 		}
 		if _, err := tx.Task(scope, id); err != nil {
+			return a, err
+		}
+		if _, err := taskAuthority(tx, scope, t); err != nil {
+			return a, err
+		}
+		if _, err := taskGrants(tx, scope, t, t.Assignment.MemberID); err != nil {
+			return a, err
+		}
+		if err := readyDependencies(tx, events, scope, t, t.Assignment.MemberID); err != nil {
 			return a, err
 		}
 		a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,
@@ -148,6 +156,34 @@ func execution(r domain.Reader, project, id domain.ID) (domain.Attempt, domain.T
 		CancelRequestedAt: t.CancelRequestedAt, CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt}, t, nil
 }
 
+func unclaimedAttempt(a domain.Attempt) bool {
+	return a.TurnID == "" && (a.State == domain.RunStarting || a.State == domain.RunCancelRequested)
+}
+
+func cancelUnclaimedAttempt(tx domain.Transaction, a *domain.Attempt, at time.Time) (domain.Scope, error) {
+	w, err := tx.PendingAttemptWakeup(*a)
+	if err != nil {
+		return w.Scope, err
+	}
+	duplicates, err := tx.PendingAuthorizedWorkWakeups(*a, w.MemberID)
+	if err != nil {
+		return w.Scope, err
+	}
+	if a.CancelRequestedAt == nil {
+		a.CancelRequestedAt = &at
+	}
+	a.State, a.UpdatedAt = domain.RunAborted, at
+	if err := tx.SaveAttempt(*a); err != nil {
+		return w.Scope, err
+	}
+	for _, pending := range append(duplicates, w) {
+		if err := suppressWake(tx, pending); err != nil {
+			return w.Scope, err
+		}
+	}
+	return w.Scope, nil
+}
+
 func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m domain.Mutation) (domain.Attempt, error) {
 	var signal domain.Turn
 	a, err := mutate(ctx, s, "cancel_attempt:"+string(id), domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
@@ -155,17 +191,25 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		if err != nil {
 			return a, err
 		}
-		if a.State == domain.RunCancelRequested {
+		if a.State == domain.RunCancelRequested && t.ID != "" {
 			return a, nil
 		}
 		if !scheduler.Active(a.State) || a.State == domain.RunUnknown {
 			return a, domain.PreconditionFailed
 		}
 		at := now()
-		a.State, a.CancelRequestedAt, a.UpdatedAt = domain.RunCancelRequested, &at, at
 		if t.ID == "" {
-			return a, tx.SaveAttempt(a)
+			if !unclaimedAttempt(a) {
+				return a, domain.PreconditionFailed
+			}
+			scope, err := cancelUnclaimedAttempt(tx, &a, at)
+			if err != nil {
+				return a, err
+			}
+			emit(events, domain.EventTask, scope, a.TaskID)
+			return a, nil
 		}
+		a.State, a.CancelRequestedAt, a.UpdatedAt = domain.RunCancelRequested, &at, at
 		t.State, t.CancelRequestedAt, t.UpdatedAt = a.State, &at, at
 		if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
 			return a, err
