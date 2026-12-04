@@ -291,7 +291,7 @@ func verificationCandidates(r domain.Reader, scope domain.Scope, taskID, subID d
 
 const (
 	verifierCandidateConcurrency = 4
-	verifierCandidateBudget      = 8 * time.Second
+	verifierCandidateBudget      = 10 * time.Second
 	verifierCandidateReadback    = time.Second
 )
 
@@ -304,12 +304,6 @@ func (s *Service) checkCandidateAccounts(ctx context.Context, accounts []verifie
 	if len(accounts) == 0 {
 		return
 	}
-	deadline := time.Now().Add(verifierCandidateBudget)
-	if end, ok := ctx.Deadline(); ok && end.Add(-verifierCandidateReadback).Before(deadline) {
-		deadline = end.Add(-verifierCandidateReadback)
-	}
-	ctx, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
 	results := make(chan verifierCandidateCheck, len(accounts))
 	record := func(result verifierCandidateCheck) {
 		if !errors.Is(result.err, context.Canceled) && !errors.Is(result.err, context.DeadlineExceeded) {
@@ -377,6 +371,8 @@ func (s *Service) candidateAccounts(members []domain.Member) verifierCandidateBa
 }
 
 func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.VerificationCandidatePage, error) {
+	ctx, cancel := context.WithTimeout(ctx, verifierCandidateBudget)
+	defer cancel()
 	batch, err := view(ctx, s, func(r domain.Reader) (verifierCandidateBatch, error) {
 		page, err := verificationCandidates(r, scope, taskID, subID, q)
 		if err != nil {
@@ -393,7 +389,10 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 	if err != nil {
 		return domain.VerificationCandidatePage{}, err
 	}
-	s.checkCandidateAccounts(ctx, batch.probes, batch.checked)
+	deadline, _ := ctx.Deadline()
+	probeCtx, cancelProbes := context.WithDeadline(ctx, deadline.Add(-verifierCandidateReadback))
+	s.checkCandidateAccounts(probeCtx, batch.probes, batch.checked)
+	cancelProbes()
 	return view(ctx, s, func(r domain.Reader) (domain.VerificationCandidatePage, error) {
 		page, err := verificationCandidates(r, scope, taskID, subID, q)
 		result := domain.VerificationCandidatePage{Page: page}
@@ -404,9 +403,12 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 					return true
 				}
 				ready, checked := batch.checked[account]
-				result.ChecksIncomplete = result.ChecksIncomplete || !checked
+				if !checked {
+					result.PendingItems = append(result.PendingItems, member)
+				}
 				return !ready
 			})
+			result.ChecksIncomplete = len(result.PendingItems) != 0
 		}
 		return result, err
 	})

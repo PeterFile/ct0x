@@ -268,7 +268,8 @@ type VerificationInput struct {
 
 type VerificationCandidatePage struct {
 	Page[Member]
-	ChecksIncomplete bool `json:"checks_incomplete,omitempty"`
+	PendingItems     []Member `json:"pending_items,omitempty"`
+	ChecksIncomplete bool     `json:"checks_incomplete,omitempty"`
 }
 
 type VerificationRequestInput struct {
