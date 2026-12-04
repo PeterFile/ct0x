@@ -77,7 +77,9 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 		return out
 	}
 	body := skillMarkdown(name, "项目草稿")
-	draftDir := filepath.Join(dataDir, "project-skills", string(project.ID), name)
+	projectsDir := filepath.Join(dataDir, "project-skills")
+	projectDir := filepath.Join(projectsDir, string(project.ID))
+	draftDir := filepath.Join(projectDir, name)
 	draftFile := filepath.Join(draftDir, "SKILL.md")
 	if err := os.MkdirAll(draftDir, 0700); err != nil {
 		t.Fatal(err)
@@ -137,15 +139,16 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 	if err := os.Remove(draftFile); err != nil {
 		t.Fatal(err)
 	}
-	restart(func(missing fixture) {
+	checkMissing := func(missing fixture, label string) {
+		t.Helper()
 		if read(missing, user.ID).Conflict {
-			t.Error("removed disk draft still conflicts with the existing user skill after restart")
+			t.Errorf("%s still conflicts with the existing user skill after restart", label)
 		}
-		next := run(missing, name, "删除后")
+		next := run(missing, name, label+"按名称加载")
 		if len(next.Skills) != 1 || next.Skills[0].ID != user.ID {
 			t.Errorf("name-based run loaded %+v, want the existing user skill %s", next.Skills, user.ID)
 		}
-		explicit := run(missing, string(draft.ID), "显式历史版本")
+		explicit := run(missing, string(draft.ID), label+"加载历史版本")
 		if len(explicit.Skills) != 1 || explicit.Skills[0].ID != draft.ID {
 			t.Errorf("explicit run loaded %+v, want archived draft %s", explicit.Skills, draft.ID)
 		}
@@ -153,7 +156,12 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 		if err != nil || len(pinned.Skills) != 1 || pinned.Skills[0].ID != draft.ID {
 			t.Fatalf("historical run lost pinned draft %s: %+v, %v", draft.ID, pinned.Skills, err)
 		}
-	})
+		stored := run(missing, savedName, label+"加载库内草稿")
+		if len(stored.Skills) != 1 || stored.Skills[0].ID != saved.ID {
+			t.Errorf("%s affected the saved draft: %+v", label, stored.Skills)
+		}
+	}
+	restart(func(f fixture) { checkMissing(f, "删除草稿后") })
 	if err := os.WriteFile(draftFile, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -163,16 +171,43 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 			t.Fatalf("restored draft did not reactivate its existing snapshot: %+v", returned)
 		}
 	})
-	if err := os.RemoveAll(filepath.Join(dataDir, "project-skills")); err != nil {
+	for _, target := range []struct{ dir, label string }{
+		{projectDir, "替换项目草稿根后"},
+		{projectsDir, "替换草稿根的父目录后"},
+	} {
+		backup := target.dir + "-saved"
+		if err := os.Rename(target.dir, backup); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(t.TempDir(), target.dir); err != nil {
+			t.Fatal(err)
+		}
+		restart(func(f fixture) {
+			if !read(f, user.ID).Conflict {
+				t.Errorf("following the symlink at %s discarded the last draft observation", target.dir)
+			}
+		})
+		if err := os.Remove(target.dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target.dir, []byte("普通文件"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		restart(func(f fixture) { checkMissing(f, target.label) })
+		if err := os.Remove(target.dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(backup, target.dir); err != nil {
+			t.Fatal(err)
+		}
+		restart(func(f fixture) {
+			if !read(f, draft.ID).Conflict || !read(f, user.ID).Conflict {
+				t.Errorf("restoring the directory at %s did not reactivate its draft", target.dir)
+			}
+		})
+	}
+	if err := os.RemoveAll(projectsDir); err != nil {
 		t.Fatal(err)
 	}
-	restart(func(f fixture) {
-		if read(f, user.ID).Conflict {
-			t.Error("the absent draft root still contributes a conflict")
-		}
-		stored := run(f, savedName, "库内草稿")
-		if len(stored.Skills) != 1 || stored.Skills[0].ID != saved.ID {
-			t.Errorf("the absent draft root affected the saved draft: %+v", stored.Skills)
-		}
-	})
+	restart(func(f fixture) { checkMissing(f, "移除草稿根后") })
 }
