@@ -1,0 +1,453 @@
+package platform
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/workspacefs"
+)
+
+type worktreeReviewState struct {
+	attempt     domain.Attempt
+	turn        domain.Turn
+	root        string
+	revision    string
+	application domain.WorktreeApplication
+}
+
+func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktreeReviewState, error) {
+	var state worktreeReviewState
+	a, err := r.Attempt(projectID, attemptID)
+	if err != nil {
+		return state, err
+	}
+	if a.Worktree == nil || a.TurnID == "" {
+		return state, domain.PreconditionFailed
+	}
+	state.attempt = a
+	state.turn, err = r.Turn(a.TurnID)
+	if err != nil {
+		return state, err
+	}
+	p, err := r.Project(projectID)
+	if err != nil {
+		return state, err
+	}
+	state.root = p.RootPath
+	state.revision, err = r.WorktreeRevision(projectID, attemptID)
+	if err != nil {
+		return state, err
+	}
+	state.application, err = r.WorktreeApplication(projectID, attemptID)
+	if errors.Is(err, domain.NotFound) {
+		err = nil
+	}
+	return state, err
+}
+
+func worktreeApplyGrant(r domain.Reader, state worktreeReviewState) (domain.WorkspaceGrant, error) {
+	var grant domain.WorkspaceGrant
+	a := state.attempt
+	if a.State != domain.RunSucceeded || state.turn.State != domain.RunSucceeded || a.Worktree.State != domain.WorktreeActive {
+		return grant, domain.PreconditionFailed
+	}
+	scope := state.turn.Scope
+	task, err := r.Task(scope, a.TaskID)
+	if err != nil {
+		return grant, err
+	}
+	if task.Status != domain.TaskAccepted || task.CurrentSubmissionID == "" || task.Revision != a.TaskRevision ||
+		task.Kind != domain.CodingTask || !task.WorkspaceWrite || task.Mandate == nil {
+		return grant, domain.Problem{Code: domain.PreconditionFailed, Message: "请先验收本次编码任务的提交"}
+	}
+	submission, err := r.Submission(scope, task.CurrentSubmissionID)
+	if err != nil {
+		return grant, err
+	}
+	if submission.AttemptID != a.ID {
+		return grant, domain.PreconditionFailed
+	}
+	approved, err := r.SubmissionWorktreeRevision(a.ProjectID, submission.ID)
+	if err != nil {
+		return grant, err
+	}
+	if approved == "" || approved != state.revision {
+		return grant, domain.Problem{Code: domain.PreconditionFailed, Message: "已验收的提交与本次工作树终态不一致"}
+	}
+	if _, err := taskAuthority(r, scope, task); err != nil {
+		return grant, err
+	}
+	grants, err := taskGrants(r, scope, task, state.turn.MemberID)
+	if err != nil {
+		return grant, err
+	}
+	for _, g := range grants {
+		if g.ResolvedRoot == state.root && usableGrant(g, state.turn.MemberID, true) {
+			return g, nil
+		}
+	}
+	return grant, domain.Forbidden
+}
+
+func worktreeReviewError(err error) error {
+	switch {
+	case errors.Is(err, workspacefs.ErrWorktreeReconcile):
+		return domain.Problem{Code: domain.PreconditionRequired, Message: "合回未取得完整回执，已保留当前状态，请重试对账"}
+	case errors.Is(err, workspacefs.ErrWorktreeLFS):
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "此工作树包含使用 Git LFS 的文件，无法在工作台内审阅和合回"}
+	case errors.Is(err, workspacefs.ErrWorktreeUnapplied):
+		return domain.Problem{Code: domain.Conflict, Message: "目标仓库已有变化，合回尚未写入，请核对后重试"}
+	case errors.Is(err, workspacefs.ErrWorktreeReviewChanged), errors.Is(err, workspacefs.ErrWorktreeDirty):
+		return domain.Problem{Code: domain.Conflict, Message: "工作树或目标分支已变化，请刷新后核对变更"}
+	case errors.Is(err, workspacefs.ErrWorktreePatchTooLarge):
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "工作树差异超过在线审阅上限"}
+	case errors.Is(err, workspacefs.ErrWorktreeFilters):
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "此仓库配置了外部 Git 文件过滤器，无法在工作台内审阅并合回"}
+	case errors.Is(err, workspacefs.ErrRootChanged):
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "工作树路径或 Git 登记已变化，记录已保留"}
+	default:
+		return err
+	}
+}
+
+func worktreeRevision(attemptID domain.ID, preview workspacefs.WorktreePreview) string {
+	return hash(strings.Join([]string{string(attemptID), preview.Branch, preview.BaseCommit, preview.Tree}, "\x00"))
+}
+
+func worktreeBranch(ref string) string {
+	return strings.TrimPrefix(ref, "refs/heads/")
+}
+
+func (s *Service) captureWorktreeSeal(ctx context.Context, job run) (domain.WorktreeSeal, error) {
+	return s.snapshotWorktree(ctx, job.attempt, job.project.RootPath)
+}
+
+func (s *Service) snapshotWorktree(ctx context.Context, a domain.Attempt, root string) (domain.WorktreeSeal, error) {
+	preview, err := workspacefs.PreviewWorktree(ctx, root, filepath.Join(s.cfg.DataDir, "worktrees"), a.ID, *a.Worktree)
+	if err != nil {
+		return domain.WorktreeSeal{}, err
+	}
+	return domain.WorktreeSeal{Branch: preview.Branch, BaseCommit: preview.BaseCommit, Tree: preview.Tree,
+		Revision: worktreeRevision(a.ID, preview)}, nil
+}
+
+func (s *Service) submissionWorktreeSeal(ctx context.Context, projectID, taskID, attemptID domain.ID) (domain.WorktreeSeal, func(), error) {
+	var seal domain.WorktreeSeal
+	if attemptID == "" {
+		return seal, func() {}, nil
+	}
+	a, err := view(ctx, s, func(r domain.Reader) (domain.Attempt, error) { return r.Attempt(projectID, attemptID) })
+	if errors.Is(err, domain.NotFound) {
+		return seal, func() {}, nil
+	}
+	if err != nil {
+		return seal, nil, err
+	}
+	if a.TaskID != taskID || a.Worktree == nil {
+		return seal, func() {}, nil
+	}
+	unlock := s.guardFiles("turn:" + string(a.TurnID))
+	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) { return readWorktreeReview(r, projectID, attemptID) })
+	if err == nil {
+		seal, err = s.snapshotWorktree(ctx, state.attempt, state.root)
+	}
+	if err != nil {
+		unlock()
+		return seal, nil, worktreeReviewError(err)
+	}
+	return seal, unlock, nil
+}
+
+func insertWorktreeSeal(tx domain.Transaction, turn domain.Turn, attemptID domain.ID, seal domain.WorktreeSeal) error {
+	raw, err := json.Marshal(seal)
+	if err != nil {
+		return err
+	}
+	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: turn.Scope, ActorID: turn.MemberID, Type: "worktree_seal",
+		EntityType: "worktree", EntityID: attemptID, Payload: raw, CreatedAt: now()})
+}
+
+func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domain.ID) (domain.WorktreeReview, error) {
+	var out domain.WorktreeReview
+	unlock := s.guardFiles("worktree:" + string(attemptID))
+	defer unlock()
+	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
+		return readWorktreeReview(r, projectID, attemptID)
+	})
+	if err != nil {
+		return out, err
+	}
+	if state.application.State == domain.WorktreeApplicationApplied {
+		return domain.WorktreeReview{Branch: worktreeBranch(state.application.Branch), Revision: state.application.Revision, Applied: true}, nil
+	}
+	if state.application.State == domain.WorktreeApplicationConfirmed {
+		return domain.WorktreeReview{Branch: worktreeBranch(state.application.Branch), Revision: state.application.Revision,
+			ReconcileNeeded: true, ApplyReason: "合回结果待核对。对账将先检查目标分支的实际状态。"}, nil
+	}
+	if state.attempt.Worktree.State != domain.WorktreeActive {
+		return out, domain.PreconditionFailed
+	}
+	preview, err := workspacefs.PreviewWorktree(ctx, state.root, filepath.Join(s.cfg.DataDir, "worktrees"), attemptID, *state.attempt.Worktree)
+	if err != nil {
+		return out, worktreeReviewError(err)
+	}
+	out = domain.WorktreeReview{Branch: worktreeBranch(preview.Branch), Revision: worktreeRevision(attemptID, preview), Patch: preview.Patch}
+	if preview.Patch == "" {
+		return out, nil
+	}
+	if state.attempt.State != domain.RunSucceeded {
+		out.ApplyReason = "请等本次工作树执行成功后再确认合回"
+		return out, nil
+	}
+	if state.revision == "" || state.revision != out.Revision {
+		out.ApplyReason = "当前差异与执行结束时的记录不一致，不能合回"
+		return out, nil
+	}
+	_, err = view(ctx, s, func(r domain.Reader) (domain.WorkspaceGrant, error) {
+		return worktreeApplyGrant(r, state)
+	})
+	if err != nil && !errors.Is(err, domain.PreconditionFailed) && !errors.Is(err, domain.Forbidden) && !errors.Is(err, domain.NotFound) {
+		return out, err
+	}
+	out.ApplyAllowed = err == nil
+	if !out.ApplyAllowed {
+		out.ApplyReason = "请先验收本次编码任务的提交并确认写入授权有效"
+		var problem domain.Problem
+		if errors.As(err, &problem) && problem.Message != "" {
+			out.ApplyReason = problem.Message
+		}
+	}
+	return out, nil
+}
+
+func (s *Service) checkWorktreeApplication(ctx context.Context, state worktreeReviewState) (string, error) {
+	grant, err := view(ctx, s, func(r domain.Reader) (domain.WorkspaceGrant, error) {
+		grant, err := worktreeApplyGrant(r, state)
+		if err != nil {
+			return grant, err
+		}
+		active, err := r.ActiveTurns()
+		if err != nil {
+			return grant, err
+		}
+		return grant, rejectOverlappingClaims(r, active, []domain.WorkspaceGrant{grant})
+	})
+	if err != nil {
+		return "", err
+	}
+	return grant.ResourceKey, checkWorktreeSource(grant)
+}
+
+func checkWorktreeSource(grant domain.WorkspaceGrant) error {
+	return checkWorktreeRoot(grant.ResolvedRoot, grant.ResourceKey)
+}
+
+func checkWorktreeRoot(path, expectedKey string) error {
+	root, key, _, err := workspacefs.ResolveRoot(path)
+	if err != nil || root != path || key != expectedKey {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "目标仓库的物理目录已有变化"}
+	}
+	return nil
+}
+
+func insertWorktreeApplication(tx domain.Transaction, state worktreeReviewState, application domain.WorktreeApplication) error {
+	raw, err := json.Marshal(application)
+	if err != nil {
+		return err
+	}
+	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: state.turn.Scope,
+		ActorID: domain.LocalUser, Type: "worktree_application", EntityType: "worktree",
+		EntityID: state.attempt.ID, Payload: raw, CreatedAt: now()})
+}
+
+func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain.ID, in domain.WorktreeApplyInput, m domain.Mutation) (domain.WorktreeApplyResult, error) {
+	var out domain.WorktreeApplyResult
+	record := domain.IdempotencyRecord{Operation: "apply_worktree:" + string(attemptID), ActorID: domain.LocalUser,
+		ScopeID: projectID, Key: m.Key, PayloadSHA256: m.PayloadSHA256, CreatedAt: now()}
+	if !validIdempotency(record) || len(in.Revision) != 64 {
+		return out, domain.Invalid
+	}
+	unlock := s.guardFiles("worktree:" + string(attemptID))
+	defer unlock()
+	s.workspaceAdmission.Lock()
+	defer s.workspaceAdmission.Unlock()
+	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
+		return r.Idempotency(record)
+	})
+	if err != nil {
+		return out, err
+	}
+	if prior != nil && len(prior.Result) != 0 {
+		err := json.Unmarshal(prior.Result, &out)
+		return out, err
+	}
+	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
+		return readWorktreeReview(r, projectID, attemptID)
+	})
+	if err != nil {
+		return out, err
+	}
+	if state.application.State == domain.WorktreeApplicationUnapplied {
+		if err := dropWorktreeApplication(ctx, state, state.application); err != nil {
+			return out, worktreeReviewError(err)
+		}
+		state.application = domain.WorktreeApplication{}
+	}
+	application := state.application
+	if application.State != "" && application.Revision != in.Revision {
+		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
+	}
+	if application.State == "" {
+		if state.revision == "" || state.revision != in.Revision {
+			return out, domain.Problem{Code: domain.Conflict, Message: "当前差异与执行结束时的记录不一致，不能合回"}
+		}
+		application, err = s.confirmWorktreeApplication(ctx, state, in.Revision)
+		if err != nil {
+			return out, err
+		}
+	}
+	if err := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+		if _, err := tx.ReserveIdempotency(record); err != nil {
+			return err
+		}
+		if state.application.State == "" {
+			return insertWorktreeApplication(tx, state, application)
+		}
+		return nil
+	}); err != nil {
+		return out, err
+	}
+	if application.State != domain.WorktreeApplicationApplied {
+		if application.Commit == "" {
+			application.Commit, err = s.publishWorktreeCommit(ctx, state, application)
+			if err == nil {
+				if err := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+					return insertWorktreeApplication(tx, state, application)
+				}); err != nil {
+					return out, err
+				}
+			}
+		}
+		if err == nil {
+			err = s.applyWorktreeCommit(ctx, state, application)
+		}
+		if err != nil {
+			if errors.Is(err, workspacefs.ErrWorktreeUnapplied) {
+				application.State = domain.WorktreeApplicationUnapplied
+				if saveErr := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+					return insertWorktreeApplication(tx, state, application)
+				}); saveErr != nil {
+					return out, saveErr
+				}
+				if dropErr := dropWorktreeApplication(ctx, state, application); dropErr != nil {
+					return out, worktreeReviewError(dropErr)
+				}
+			}
+			return out, worktreeReviewError(err)
+		}
+	}
+	out = domain.WorktreeApplyResult{Branch: worktreeBranch(application.Branch), Applied: true}
+	application.State = domain.WorktreeApplicationApplied
+	record.Result, err = json.Marshal(out)
+	if err != nil {
+		return out, err
+	}
+	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		if state.application.State != domain.WorktreeApplicationApplied {
+			if err := insertWorktreeApplication(tx, state, application); err != nil {
+				return err
+			}
+			emit(events, domain.EventTask, state.turn.Scope, state.attempt.TaskID)
+		}
+		return tx.CompleteIdempotency(record)
+	})
+	return out, err
+}
+
+func dropWorktreeApplication(ctx context.Context, state worktreeReviewState, application domain.WorktreeApplication) error {
+	if application.Commit == "" {
+		return nil
+	}
+	if err := checkWorktreeRoot(state.root, application.ResourceKey); err != nil {
+		return err
+	}
+	return workspacefs.DropPreparedWorktreeCommit(ctx, state.root, state.attempt.ID, application.Commit)
+}
+
+func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktreeReviewState, revision string) (domain.WorktreeApplication, error) {
+	var out domain.WorktreeApplication
+	a := state.attempt
+	dir := filepath.Join(s.cfg.DataDir, "worktrees")
+	preview, err := workspacefs.PreviewWorktree(ctx, state.root, dir, a.ID, *a.Worktree)
+	if err != nil {
+		return out, worktreeReviewError(err)
+	}
+	if preview.Patch == "" || revision != worktreeRevision(a.ID, preview) {
+		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
+	}
+	resourceKey, err := s.checkWorktreeApplication(ctx, state)
+	if err != nil {
+		return out, err
+	}
+	return domain.WorktreeApplication{Branch: preview.Branch, BaseCommit: preview.BaseCommit, Tree: preview.Tree,
+		Revision: revision, ResourceKey: resourceKey, State: domain.WorktreeApplicationConfirmed}, nil
+}
+
+func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeReviewState, application domain.WorktreeApplication) (string, error) {
+	if err := checkWorktreeRoot(state.root, application.ResourceKey); err != nil {
+		return "", errors.Join(workspacefs.ErrWorktreeReconcile, err)
+	}
+	s.commit.Lock()
+	defer s.commit.Unlock()
+	a := state.attempt
+	commit, err := workspacefs.FindPreparedWorktreeCommit(ctx, state.root, a.ID, application.BaseCommit, application.Tree)
+	if err != nil {
+		return "", errors.Join(workspacefs.ErrWorktreeReconcile, err)
+	}
+	if resourceKey, err := s.checkWorktreeApplication(ctx, state); err != nil || resourceKey != application.ResourceKey {
+		if err == nil || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) || errors.Is(err, domain.NotFound) {
+			return commit, errors.Join(workspacefs.ErrWorktreeUnapplied, err)
+		}
+		return "", err
+	}
+	if commit != "" {
+		return commit, nil
+	}
+	dir := filepath.Join(s.cfg.DataDir, "worktrees")
+	commit, err = workspacefs.PrepareWorktreeCommit(ctx, state.root, dir, a.ID, *a.Worktree, application.Branch, application.Tree)
+	if errors.Is(err, workspacefs.ErrWorktreeReviewChanged) || errors.Is(err, workspacefs.ErrWorktreeDirty) ||
+		errors.Is(err, workspacefs.ErrWorktreeFilters) {
+		return "", errors.Join(workspacefs.ErrWorktreeUnapplied, err)
+	}
+	return commit, err
+}
+
+func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewState, application domain.WorktreeApplication) error {
+	if err := checkWorktreeRoot(state.root, application.ResourceKey); err != nil {
+		return errors.Join(workspacefs.ErrWorktreeReconcile, err)
+	}
+	applied, err := workspacefs.WorktreeCommitApplied(ctx, state.root, application.Branch, application.Commit)
+	if err != nil {
+		return err
+	}
+	if applied {
+		return workspacefs.CleanupAppliedWorktreeTransaction(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
+	}
+	s.commit.Lock()
+	defer s.commit.Unlock()
+	if _, err := s.checkWorktreeApplication(ctx, state); err != nil {
+		if rootErr := checkWorktreeRoot(state.root, application.ResourceKey); rootErr != nil {
+			return errors.Join(workspacefs.ErrWorktreeReconcile, err, rootErr)
+		}
+		unstarted, proofErr := workspacefs.WorktreeApplyUnstarted(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
+		if unstarted && proofErr == nil {
+			return errors.Join(workspacefs.ErrWorktreeUnapplied, err)
+		}
+		return errors.Join(workspacefs.ErrWorktreeReconcile, err, proofErr)
+	}
+	return workspacefs.ApplyWorktreeCommit(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
+}

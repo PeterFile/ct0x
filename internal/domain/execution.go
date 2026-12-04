@@ -67,9 +67,51 @@ type Worktree struct {
 }
 
 type AttemptInput struct {
-	ThreadID    ID     `json:"thread_id,omitempty"`
-	UseWorktree bool   `json:"use_worktree,omitempty"`
-	BaseCommit  string `json:"base_commit,omitempty"`
+	ThreadID ID `json:"thread_id,omitempty"`
+}
+
+type WorktreeReview struct {
+	Branch          string `json:"branch"`
+	Revision        string `json:"revision"`
+	Patch           string `json:"patch"`
+	ApplyAllowed    bool   `json:"apply_allowed"`
+	ApplyReason     string `json:"apply_reason,omitempty"`
+	Applied         bool   `json:"applied"`
+	ReconcileNeeded bool   `json:"reconcile_needed,omitempty"`
+}
+
+type WorktreeApplyInput struct {
+	Revision string `json:"revision"`
+}
+
+type WorktreeApplyResult struct {
+	Branch  string `json:"branch"`
+	Applied bool   `json:"applied"`
+}
+
+type WorktreeApplication struct {
+	Branch      string                   `json:"branch"`
+	BaseCommit  string                   `json:"base_commit"`
+	Tree        string                   `json:"tree"`
+	Commit      string                   `json:"commit,omitempty"`
+	Revision    string                   `json:"revision"`
+	ResourceKey string                   `json:"resource_key"`
+	State       WorktreeApplicationState `json:"state"`
+}
+
+type WorktreeApplicationState string
+
+const (
+	WorktreeApplicationConfirmed WorktreeApplicationState = "confirmed"
+	WorktreeApplicationApplied   WorktreeApplicationState = "applied"
+	WorktreeApplicationUnapplied WorktreeApplicationState = "unapplied"
+)
+
+type WorktreeSeal struct {
+	Branch     string `json:"branch"`
+	BaseCommit string `json:"base_commit"`
+	Tree       string `json:"tree"`
+	Revision   string `json:"revision"`
 }
 
 type Attempt struct {

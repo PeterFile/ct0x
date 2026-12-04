@@ -84,9 +84,6 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 				return a, domain.Conflict
 			}
 		}
-		if in.UseWorktree && (t.Kind != domain.CodingTask || in.BaseCommit == "" || !t.WorkspaceWrite) {
-			return a, domain.Invalid
-		}
 		if in.ThreadID == "" {
 			in.ThreadID = t.ThreadID
 		}
@@ -120,7 +117,7 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 			return a, err
 		}
 		if _, err := enqueue(tx, events, message, t.Assignment.MemberID, domain.Wakeup{Reason: "start_attempt", TaskID: id,
-			AssignmentID: t.Assignment.ID, AttemptID: a.ID, UseWorktree: in.UseWorktree, BaseCommit: in.BaseCommit}); err != nil {
+			AssignmentID: t.Assignment.ID, AttemptID: a.ID}); err != nil {
 			return a, err
 		}
 		emit(events, domain.EventTask, scope, id)

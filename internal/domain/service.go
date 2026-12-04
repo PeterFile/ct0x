@@ -161,6 +161,8 @@ type Service interface {
 	RebindDependency(context.Context, Scope, ID, ID, DependencyPin, Mutation) (Dependency, error)
 	Attempts(context.Context, Scope, ID, PageQuery) (Page[Attempt], error)
 	StartAttempt(context.Context, Scope, ID, AttemptInput, Mutation) (Attempt, error)
+	WorktreeReview(context.Context, ID, ID) (WorktreeReview, error)
+	ApplyWorktree(context.Context, ID, ID, WorktreeApplyInput, Mutation) (WorktreeApplyResult, error)
 	ReleaseWorktree(context.Context, ID, ID, Mutation) (Attempt, error)
 	CancelAttempt(context.Context, ID, ID, Mutation) (Attempt, error)
 	ReconcileAttempt(context.Context, ID, ID, ReconcileInput, Mutation) (ReconcileResult, error)

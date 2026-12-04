@@ -3,8 +3,8 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -19,7 +19,7 @@ import (
 	"agentworkspace/internal/httpapi"
 )
 
-func TestProviderUsesCurrentWorktreeGrantBetweenSourceAttempts(t *testing.T) {
+func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	f := collaborationFixture{fixture: newFixture(t), running: make(chan taskRun, 1)}
 	repo := t.TempDir()
 	git := func(args ...string) string {
@@ -38,7 +38,6 @@ func TestProviderUsesCurrentWorktreeGrantBetweenSourceAttempts(t *testing.T) {
 	}
 	git("add", name)
 	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base")
-	base := git("rev-parse", "HEAD")
 	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "工作树项目", RootPath: repo}, key("worktree project"))
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +59,9 @@ func TestProviderUsesCurrentWorktreeGrantBetweenSourceAttempts(t *testing.T) {
 		return g
 	}
 	root, other := grant(repo, "root grant"), grant(t.TempDir(), "other grant")
+	if err := os.WriteFile(filepath.Join(other.ResolvedRoot, name), []byte("base"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.s.LeaveMember(f.ctx, f.scope, previous.ID, key("leave before starting")); err != nil {
 		t.Fatal(err)
 	}
@@ -132,9 +134,9 @@ func TestProviderUsesCurrentWorktreeGrantBetweenSourceAttempts(t *testing.T) {
 		close(run.release)
 		f.waitForSettled(t, run.identity.TurnID)
 	}
-	start := func(in domain.AttemptInput, label string) taskRun {
+	start := func(label string) taskRun {
 		t.Helper()
-		attempt, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, in, key(label))
+		attempt, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key(label))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,18 +146,24 @@ func TestProviderUsesCurrentWorktreeGrantBetweenSourceAttempts(t *testing.T) {
 		}
 		return run
 	}
-	source := f.next(t)
-	sourcePrompt := prompt(source)
+	first := f.next(t)
+	firstPrompt := prompt(first)
 	rootRW, otherRW := "read_write:"+string(root.ID), "read_write:"+string(other.ID)
-	if sourcePrompt.Worktree != nil || !slices.Contains(sourcePrompt.Permissions, rootRW) || !slices.Contains(sourcePrompt.Permissions, otherRW) {
-		t.Fatalf("source attempt permissions: %s", source.request.Prompt)
+	if firstPrompt.Worktree == nil || firstPrompt.Worktree.WriteGrantID != root.ID || !slices.Contains(firstPrompt.Permissions, rootRW) || !slices.Contains(firstPrompt.Permissions, otherRW) {
+		t.Fatalf("first attempt permissions: %s", first.request.Prompt)
 	}
-	toolResponse[domain.ArtifactVersion](t, write(source, root.ID, "source", "base"))
-	checkFile(repo, "source")
-	settle(source)
-	t.Log("first provider turn wrote to the source through its authorized grant")
+	toolResponse[domain.ArtifactVersion](t, write(first, root.ID, "first", "base"))
+	checkFile(first.request.CWD, "first")
+	checkFile(repo, "base")
+	settle(first)
+	if err := os.WriteFile(filepath.Join(repo, name), []byte("new base"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", name)
+	git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "new base")
+	base := git("rev-parse", "HEAD")
 
-	tree := start(domain.AttemptInput{UseWorktree: true, BaseCommit: base}, "start in worktree")
+	tree := start("start a new worktree")
 	current, err := f.s.AgentRun(f.ctx, tree.identity.TurnID)
 	if err != nil || current.Attempt == nil || current.Attempt.Worktree == nil {
 		t.Fatalf("missing persisted worktree: %+v %v", current.Attempt, err)
@@ -164,43 +172,42 @@ func TestProviderUsesCurrentWorktreeGrantBetweenSourceAttempts(t *testing.T) {
 	if checkout.State != domain.WorktreeActive || checkout.BaseCommit != base || checkout.Path == project.RootPath || tree.request.CWD != checkout.Path {
 		t.Fatalf("provider directory %q disagrees with Git worktree %+v", tree.request.CWD, checkout)
 	}
-	checkFile(checkout.Path, "base")
-	t.Log("second provider turn launched in the persisted independent worktree")
+	checkFile(checkout.Path, "new base")
 	treePrompt := prompt(tree)
 	if treePrompt.Worktree == nil || treePrompt.Worktree.Path != checkout.Path || treePrompt.Worktree.WriteGrantID != root.ID {
 		t.Fatalf("worktree path and effective write grant missing from provider input (native session %q, after_sequence %d): %s",
 			tree.request.NativeSessionID, treePrompt.AfterSequence, tree.request.Prompt)
 	}
-	if tree.request.NativeSessionID != "" || treePrompt.AfterSequence != 0 || tree.request.PromptCacheKey != source.request.PromptCacheKey {
+	if tree.request.NativeSessionID != "" || treePrompt.AfterSequence != 0 || tree.request.PromptCacheKey != first.request.PromptCacheKey ||
+		strings.Contains(tree.request.Prompt, first.request.CWD) {
 		t.Fatalf("worktree run must receive a fresh baseline with the same cache key: native session %q, after_sequence %d",
 			tree.request.NativeSessionID, treePrompt.AfterSequence)
 	}
-	if !slices.Contains(treePrompt.Permissions, rootRW) || !slices.Contains(treePrompt.Permissions, "read_only:"+string(other.ID)) || slices.Contains(treePrompt.Permissions, otherRW) {
+	if !slices.Contains(treePrompt.Permissions, rootRW) || !slices.Contains(treePrompt.Permissions, otherRW) {
 		t.Fatalf("worktree attempt permissions: %v", treePrompt.Permissions)
 	}
-	denied := response[struct {
-		Result struct {
-			IsError bool
-			Content []struct{ Text string }
-		}
-	}](t, write(tree, other.ID, "outside", "base"), http.StatusOK)
-	var problem domain.Problem
-	if !denied.Result.IsError || len(denied.Result.Content) != 1 || json.Unmarshal([]byte(denied.Result.Content[0].Text), &problem) != nil || problem.Code != domain.Forbidden {
-		t.Fatalf("MCP write to another authorized root: %+v", denied)
-	}
-	toolResponse[domain.ArtifactVersion](t, write(tree, treePrompt.Worktree.WriteGrantID, "worktree", "base"))
+	toolResponse[domain.ArtifactVersion](t, write(tree, other.ID, "outside", "base"))
+	toolResponse[domain.ArtifactVersion](t, write(tree, treePrompt.Worktree.WriteGrantID, "worktree", "new base"))
+	checkFile(other.ResolvedRoot, "outside")
 	checkFile(checkout.Path, "worktree")
-	checkFile(repo, "source")
+	checkFile(repo, "new base")
+	checkFile(first.request.CWD, "first")
+	args := fmt.Sprintf(`{"idempotency_key":"submit","task_id":%q,"summary":"此版本已经提交"}`, task.ID)
+	submitted := toolResponse[domain.Submission](t, f.tool(tree, domain.MemberMCPPath, "submit_result", args))
+	if err := os.WriteFile(filepath.Join(checkout.Path, name), []byte("changed after submission"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	settle(tree)
-
-	returned := start(domain.AttemptInput{}, "return to source")
-	returnedPrompt := prompt(returned)
-	if returned.request.CWD != source.request.CWD || returned.request.NativeSessionID != "" || returnedPrompt.AfterSequence != 0 ||
-		returnedPrompt.Worktree != nil || strings.Contains(returned.request.Prompt, checkout.Path) || !slices.Contains(returnedPrompt.Permissions, otherRW) {
-		t.Fatalf("return to source retained worktree context: %s", returned.request.Prompt)
+	if _, err := f.s.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: submitted.ID, Outcome: domain.ReviewAccepted}, key("accept submitted version")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("accepted an out-of-date worktree submission: %v", err)
 	}
-	toolResponse[domain.ArtifactVersion](t, write(returned, root.ID, "returned", "source"))
-	checkFile(repo, "returned")
-	checkFile(checkout.Path, "worktree")
-	settle(returned)
+	preview, err := f.s.WorktreeReview(f.ctx, project.ID, current.Attempt.ID)
+	if err != nil || preview.ApplyAllowed || !strings.Contains(preview.ApplyReason, "验收") {
+		t.Fatalf("changes after submission were eligible for merge: %+v %v", preview, err)
+	}
+	_, err = f.s.ApplyWorktree(f.ctx, project.ID, current.Attempt.ID, domain.WorktreeApplyInput{Revision: preview.Revision}, key("apply changed version"))
+	if !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("changes after submission were applied: %v", err)
+	}
+	checkFile(repo, "new base")
 }

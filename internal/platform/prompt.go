@@ -349,7 +349,7 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 				return nil, nil, err
 			}
 			g = effective
-			if g.GrantInput.Scope == domain.ReadWrite && (target.WriteGrantID == "" || g.ID < target.WriteGrantID) {
+			if g.ResolvedRoot == target.Path && g.GrantInput.Scope == domain.ReadWrite && (target.WriteGrantID == "" || g.ID < target.WriteGrantID) {
 				target.WriteGrantID = g.ID
 			}
 		}

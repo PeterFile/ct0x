@@ -16,13 +16,14 @@ import (
 )
 
 type run struct {
-	turn    domain.Turn
-	wakeup  domain.Wakeup
-	member  domain.Member
-	attempt domain.Attempt
-	session domain.Session
-	project domain.Project
-	grants  []domain.WorkspaceGrant
+	turn             domain.Turn
+	wakeup           domain.Wakeup
+	member           domain.Member
+	attempt          domain.Attempt
+	session          domain.Session
+	project          domain.Project
+	grants           []domain.WorkspaceGrant
+	worktreeEligible bool
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -193,6 +194,8 @@ func taskGrants(tx domain.Reader, scope domain.Scope, t domain.TaskDetails, memb
 }
 
 func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) {
+	s.workspaceAdmission.Lock()
+	defer s.workspaceAdmission.Unlock()
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		active, err := tx.ActiveTurns()
 		if err != nil {
@@ -401,7 +404,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 			}
 		}
-		if len(grants) > 0 && task.WorkspaceWrite && !w.UseWorktree {
+		if len(grants) > 0 && task.WorkspaceWrite {
 			var writes []domain.WorkspaceGrant
 			for _, g := range grants {
 				if g.GrantInput.Scope == domain.ReadWrite {
@@ -413,7 +416,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 		}
 		for _, g := range grants {
-			if g.GrantInput.Scope == domain.ReadWrite && task.WorkspaceWrite && !w.UseWorktree {
+			if g.GrantInput.Scope == domain.ReadWrite && task.WorkspaceWrite {
 				if err := tx.InsertClaim(domain.ResourceClaim{Key: g.ResourceKey, Scope: w.Scope, TurnID: turn.ID, AttemptID: attempt.ID, MemberID: w.MemberID, CreatedAt: at}); err != nil {
 					return err
 				}
@@ -428,7 +431,8 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return err
 		}
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
-		job = run{turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants}
+		job = run{turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants,
+			worktreeEligible: !verifying && task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		return nil
 	})
 	return job, err
@@ -457,7 +461,6 @@ func rejectOverlappingClaims(tx domain.Reader, active []domain.Turn, writes []do
 					return domain.Conflict
 				}
 			}
-			continue
 		}
 		for q := (domain.PageQuery{Limit: 100}); ; {
 			page, err := tx.Grants(turn.Scope, q)
@@ -521,7 +524,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	var plan preparedRun
 	var err error
-	if job.wakeup.UseWorktree {
+	if job.wakeup.UseWorktree || job.worktreeEligible {
 		job.attempt.Worktree, err = s.prepareWorktree(ctx, job)
 	}
 	if err == nil {
@@ -556,7 +559,12 @@ func (s *Service) execute(ctx context.Context, job run) {
 		})
 	}
 	if err != nil && receipt.Reason == "" {
-		receipt.Reason = "执行未完成，查看运行状态或对账"
+		var problem domain.Problem
+		if errors.As(err, &problem) && problem.Message != "" {
+			receipt.Reason = problem.Message
+		} else {
+			receipt.Reason = "执行未完成，查看运行状态或对账"
+		}
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
@@ -573,22 +581,45 @@ func (s *Service) prepareWorktree(ctx context.Context, job run) (*domain.Worktre
 	if job.attempt.ID == "" {
 		return nil, domain.Forbidden
 	}
-	var source string
+	var source domain.WorkspaceGrant
 	for _, g := range job.grants {
-		if g.ResolvedRoot == job.project.RootPath {
-			source = g.ResolvedRoot
+		if g.ResolvedRoot == job.project.RootPath && usableGrant(g, job.member.ID, true) {
+			source = g
 			break
 		}
 	}
-	if source == "" {
+	if source.ID == "" {
+		if !job.wakeup.UseWorktree {
+			return nil, nil
+		}
 		return nil, domain.Forbidden
+	}
+	if err := checkWorktreeSource(source); err != nil {
+		return nil, err
+	}
+	base := job.wakeup.BaseCommit
+	if base == "" {
+		var err error
+		base, err = workspacefs.ResolveWorktreeBase(ctx, source.ResolvedRoot)
+		if errors.Is(err, workspacefs.ErrWorktreeUnavailable) && !job.wakeup.UseWorktree {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	dir := filepath.Join(s.cfg.DataDir, "worktrees")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	tree, err := workspacefs.CreateWorktree(ctx, source, dir, job.attempt.ID, job.wakeup.BaseCommit)
+	if err := s.pinWorktreeBase(ctx, job, source, base, filepath.Join(dir, string(job.attempt.ID))); err != nil {
+		return nil, err
+	}
+	tree, err := s.createAuthorizedWorktree(ctx, job, source, dir, base)
 	if err != nil {
+		return nil, worktreeReviewError(err)
+	}
+	if err := checkWorktreeSource(source); err != nil {
 		return nil, err
 	}
 	path, key, _, err := workspacefs.ResolveRoot(tree.Path)
@@ -605,13 +636,76 @@ func (s *Service) prepareWorktree(ctx context.Context, job run) (*domain.Worktre
 		if err := tx.SaveAttempt(a); err != nil {
 			return err
 		}
-		return tx.InsertClaim(domain.ResourceClaim{Key: key, Scope: job.turn.Scope, TurnID: job.turn.ID,
-			AttemptID: a.ID, MemberID: job.member.ID, CreatedAt: a.UpdatedAt})
+		return tx.MoveStartingClaim(domain.ResourceClaim{Key: key, Scope: job.turn.Scope, TurnID: job.turn.ID,
+			AttemptID: a.ID, MemberID: job.member.ID}, source.ResourceKey)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &tree, nil
+}
+
+func (s *Service) pinWorktreeBase(ctx context.Context, job run, source domain.WorkspaceGrant, base, path string) error {
+	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+		if err := verifyWorktreeLaunch(tx, job, source); err != nil {
+			return err
+		}
+		w, err := tx.Wakeup(job.wakeup.ID)
+		if err != nil {
+			return err
+		}
+		w.UseWorktree, w.BaseCommit, w.UpdatedAt = true, base, now()
+		if err := tx.SaveWakeup(w); err != nil {
+			return err
+		}
+		a, err := tx.Attempt(job.turn.ProjectID, job.attempt.ID)
+		if err != nil {
+			return err
+		}
+		a.Worktree = &domain.Worktree{Path: path, BaseCommit: base, State: domain.WorktreeActive}
+		a.UpdatedAt = w.UpdatedAt
+		return tx.SaveAttempt(a)
+	})
+}
+
+func verifyWorktreeLaunch(r domain.Reader, job run, source domain.WorkspaceGrant) error {
+	turn, err := r.Turn(job.turn.ID)
+	if err != nil {
+		return err
+	}
+	if turn.State != domain.RunStarting || turn.ClaimToken != job.turn.ClaimToken {
+		return domain.PreconditionFailed
+	}
+	task, err := r.Task(turn.Scope, job.attempt.TaskID)
+	if err != nil {
+		return err
+	}
+	if task.Mandate == nil || task.Revision != job.attempt.TaskRevision || task.Mandate.AssigneeMemberID != job.member.ID {
+		return domain.Forbidden
+	}
+	if _, err := taskAuthority(r, turn.Scope, task); err != nil {
+		return err
+	}
+	grant, err := r.Grant(turn.Scope, source.ID)
+	if err != nil {
+		return err
+	}
+	if grant.ResourceKey != source.ResourceKey || !usableGrant(grant, job.member.ID, true) {
+		return domain.Forbidden
+	}
+	return nil
+}
+
+func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source domain.WorkspaceGrant, dir, base string) (domain.Worktree, error) {
+	s.commit.Lock()
+	defer s.commit.Unlock()
+	if err := s.db.View(ctx, func(r domain.Reader) error { return verifyWorktreeLaunch(r, job, source) }); err != nil {
+		return domain.Worktree{}, err
+	}
+	if err := checkWorktreeSource(source); err != nil {
+		return domain.Worktree{}, err
+	}
+	return workspacefs.CreateWorktree(ctx, source.ResolvedRoot, dir, job.attempt.ID, base)
 }
 
 func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.ProviderEvent, plan preparedRun) error {
@@ -671,6 +765,14 @@ func saveContextProgress(tx domain.Transaction, t domain.Turn, native string, se
 func (s *Service) finishRun(ctx context.Context, job run, receipt domain.ExecutionReceipt, plan preparedRun) error {
 	release := s.guardFiles("turn:" + string(job.turn.ID))
 	defer release()
+	var seal domain.WorktreeSeal
+	if receipt.State == domain.RunSucceeded && job.attempt.Worktree != nil {
+		var err error
+		seal, err = s.captureWorktreeSeal(ctx, job)
+		if err != nil {
+			slog.Error("工作树终态快照失败", "attempt_id", job.attempt.ID, "error", err)
+		}
+	}
 	err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := tx.Turn(job.turn.ID)
 		if err != nil {
@@ -756,6 +858,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		if terminal {
+			if receipt.State == domain.RunSucceeded && seal.Revision != "" {
+				if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {
+					return err
+				}
+			}
 			if receipt.State == domain.RunSucceeded && job.attempt.ID != "" && len(plan.workInputs) != 0 {
 				task, err := tx.Task(t.Scope, job.attempt.TaskID)
 				if err != nil {

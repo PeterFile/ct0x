@@ -3,9 +3,11 @@
 package workspacefs
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,12 +18,33 @@ import (
 )
 
 var (
-	ErrWorktreeDirty = errors.New("工作树含有变更或新提交，已保留")
-	worktreeID       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
-	commitID         = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+	ErrWorktreeDirty       = errors.New("工作树含有变更或新提交，已保留")
+	ErrWorktreeUnavailable = errors.New("授权目录不是 Git 仓库的工作树根目录")
+	worktreeID             = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+	commitID               = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
+func ResolveWorktreeBase(ctx context.Context, source string) (string, error) {
+	source, err := exactWorktreeRoot(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	base, err := git(ctx, source, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", err
+	}
+	base = strings.TrimSuffix(base, "\n")
+	if !commitID.MatchString(base) {
+		return "", ErrRootChanged
+	}
+	return base, nil
+}
+
 func CreateWorktree(ctx context.Context, source, privateParent string, attemptID domain.ID, baseCommit string) (domain.Worktree, error) {
+	source, err := exactWorktreeRoot(ctx, source)
+	if err != nil {
+		return domain.Worktree{}, err
+	}
 	source, path, err := worktreePath(ctx, source, privateParent, attemptID)
 	if err != nil {
 		return domain.Worktree{}, err
@@ -37,7 +60,13 @@ func CreateWorktree(ctx context.Context, source, privateParent string, attemptID
 	}
 	base = strings.TrimSpace(base)
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		if _, err := git(ctx, source, "worktree", "add", "--detach", "--", path, base); err != nil {
+		if err := checkWorktreeFilters(ctx, source); err != nil {
+			return domain.Worktree{}, err
+		}
+		if err := checkWorktreePathLFS(ctx, source, base); err != nil {
+			return domain.Worktree{}, err
+		}
+		if _, err := git(ctx, source, "worktree", "add", "--detach", "--no-checkout", "--", path, base); err != nil {
 			return domain.Worktree{}, err
 		}
 	} else if err != nil {
@@ -46,7 +75,42 @@ func CreateWorktree(ctx context.Context, source, privateParent string, attemptID
 	if err := checkWorktree(ctx, source, path, base); err != nil {
 		return domain.Worktree{}, err
 	}
+	if err := checkoutWorktree(ctx, path, base); err != nil {
+		return domain.Worktree{}, err
+	}
 	return domain.Worktree{Path: path, BaseCommit: base, State: domain.WorktreeActive}, nil
+}
+
+func checkoutWorktree(ctx context.Context, path, base string) error {
+	index, err := git(ctx, path, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(strings.TrimSuffix(index, "\n"))
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return ErrRootChanged
+		}
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 || entries[0].Name() != ".git" {
+		return ErrWorktreeDirty
+	}
+	if err := checkWorktreeFilters(ctx, path); err != nil {
+		return err
+	}
+	if err := checkWorktreePathLFS(ctx, path, base); err != nil {
+		return err
+	}
+	_, err = git(ctx, path, "checkout", "--detach", base)
+	return err
 }
 
 func ReleaseWorktree(ctx context.Context, source, privateParent string, attemptID domain.ID, worktree domain.Worktree) error {
@@ -72,6 +136,15 @@ func ReleaseWorktree(ctx context.Context, source, privateParent string, attemptI
 	if err := checkWorktree(ctx, source, path, worktree.BaseCommit); err != nil {
 		return err
 	}
+	if err := checkWorktreeFilters(ctx, path); err != nil {
+		return err
+	}
+	if err := checkWorktreePathLFS(ctx, path, ""); err != nil {
+		return err
+	}
+	if err := checkWorktreeIndex(ctx, path); err != nil {
+		return err
+	}
 	status, err := git(ctx, path, "status", "--porcelain=v1", "--untracked-files=all", "--ignored", "--ignore-submodules=none")
 	if err != nil {
 		return err
@@ -81,6 +154,35 @@ func ReleaseWorktree(ctx context.Context, source, privateParent string, attemptI
 	}
 	_, err = git(ctx, source, "worktree", "remove", "--", path)
 	return err
+}
+
+func exactWorktreeRoot(ctx context.Context, source string) (string, error) {
+	root, _, _, err := ResolveRoot(source)
+	if err != nil {
+		return "", err
+	}
+	marker, err := os.Lstat(filepath.Join(root, ".git"))
+	if errors.Is(err, os.ErrNotExist) {
+		gitDir, gitErr := git(ctx, root, "rev-parse", "--absolute-git-dir")
+		if gitErr == nil && strings.TrimSuffix(gitDir, "\n") == root {
+			return "", ErrPath
+		}
+		return "", ErrWorktreeUnavailable
+	}
+	if err != nil {
+		return "", err
+	}
+	if !marker.IsDir() && !marker.Mode().IsRegular() {
+		return "", ErrPath
+	}
+	top, err := git(ctx, root, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSuffix(top, "\n") != root {
+		return "", ErrRootChanged
+	}
+	return root, nil
 }
 
 func worktreePath(ctx context.Context, source, privateParent string, attemptID domain.ID) (string, string, error) {
@@ -114,37 +216,49 @@ func worktreePath(ctx context.Context, source, privateParent string, attemptID d
 }
 
 func checkWorktree(ctx context.Context, source, path, base string) error {
-	info, err := os.Lstat(path)
-	if err != nil || !info.IsDir() {
-		return errors.Join(ErrRootChanged, err)
-	}
-	marker, err := os.Lstat(filepath.Join(path, ".git"))
-	if err != nil || !marker.Mode().IsRegular() {
-		return errors.Join(ErrRootChanged, err)
-	}
-	registered, err := worktreeRegistered(ctx, source, path)
+	head, err := detachedWorktreeHead(ctx, source, path)
 	if err != nil {
 		return err
 	}
-	if !registered {
-		return ErrRootChanged
-	}
-	common, err := git(ctx, source, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return err
-	}
-	details, err := git(ctx, path, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "HEAD", "--abbrev-ref", "HEAD")
-	if err != nil {
-		return err
-	}
-	fields := strings.Split(strings.TrimSuffix(details, "\n"), "\n")
-	if len(fields) != 4 || fields[0] != path || fields[1] != strings.TrimSuffix(common, "\n") {
-		return ErrRootChanged
-	}
-	if fields[2] != base || fields[3] != "HEAD" {
+	if head != base {
 		return ErrWorktreeDirty
 	}
 	return nil
+}
+
+func detachedWorktreeHead(ctx context.Context, source, path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() {
+		return "", errors.Join(ErrRootChanged, err)
+	}
+	marker, err := os.Lstat(filepath.Join(path, ".git"))
+	if err != nil || !marker.Mode().IsRegular() {
+		return "", errors.Join(ErrRootChanged, err)
+	}
+	registered, err := worktreeRegistered(ctx, source, path)
+	if err != nil {
+		return "", err
+	}
+	if !registered {
+		return "", ErrRootChanged
+	}
+	common, err := git(ctx, source, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	details, err := git(ctx, path, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "HEAD", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	headAndBranch, ok := strings.CutPrefix(strings.TrimSuffix(details, "\n"), path+"\n"+common)
+	head, branch, hasBranch := strings.Cut(headAndBranch, "\n")
+	if !ok || !hasBranch || !commitID.MatchString(head) {
+		return "", ErrRootChanged
+	}
+	if branch != "HEAD" {
+		return "", ErrWorktreeDirty
+	}
+	return head, nil
 }
 
 func worktreeRegistered(ctx context.Context, source, path string) (bool, error) {
@@ -161,20 +275,65 @@ func worktreeRegistered(ctx context.Context, source, path string) (bool, error) 
 }
 
 func git(ctx context.Context, path string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", path, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
+	return gitWithIndex(ctx, path, "", args...)
+}
+
+func gitWithIndex(ctx context.Context, path, index string, args ...string) (string, error) {
+	return worktreeGitResult(worktreeGitCommand(ctx, path, index, args...))
+}
+
+func worktreeGitResult(cmd *exec.Cmd) (string, error) {
+	stdout := gitOutput{limit: 1024 * 1024}
+	if err := runWorktreeGit(cmd, &stdout); err != nil {
+		return "", err
+	}
+	if stdout.truncated {
+		return "", ErrWorktreePatchTooLarge
+	}
+	return stdout.buffer.String(), nil
+}
+
+func gitWithOutput(ctx context.Context, path, index string, stdout io.Writer, args ...string) error {
+	return runWorktreeGit(worktreeGitCommand(ctx, path, index, args...), stdout)
+}
+
+func runWorktreeGit(cmd *exec.Cmd, stdout io.Writer) error {
+	stderr := gitOutput{limit: 16 * 1024}
+	cmd.Stdout, cmd.Stderr = stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("Git 工作树操作失败：%s：%w", strings.TrimSpace(stderr.buffer.String()), err)
+	}
+	return nil
+}
+
+func worktreeGitCommand(ctx context.Context, path, index string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "-C", path,
+		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false",
+		"-c", "filter.lfs.clean=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false"}, args...)...)
 	for _, env := range os.Environ() {
 		if !strings.HasPrefix(env, "GIT_") {
 			cmd.Env = append(cmd.Env, env)
 		}
 	}
-	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return "", fmt.Errorf("Git 工作树操作失败：%s：%w", strings.TrimSpace(string(exit.Stderr)), err)
-		}
-		return "", fmt.Errorf("Git 工作树操作失败：%w", err)
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_GRAFT_FILE=/dev/null")
+	if index != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
 	}
-	return string(out), nil
+	return cmd
+}
+
+type gitOutput struct {
+	buffer    bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (o *gitOutput) Write(p []byte) (int, error) {
+	count := len(p)
+	if available := o.limit - o.buffer.Len(); count > available {
+		o.truncated = true
+		p = p[:available]
+	}
+	_, _ = o.buffer.Write(p)
+	return count, nil
 }

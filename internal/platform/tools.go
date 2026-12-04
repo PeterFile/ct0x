@@ -229,6 +229,47 @@ func memberMutation[T any](ctx context.Context, s *Service, id domain.ExecutionI
 	})
 }
 
+func (s *Service) toolSubmit(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolSubmitInput) (domain.Submission, error) {
+	var out domain.Submission
+	var a access
+	record := memberIdempotency(id, call, in.IdempotencyKey)
+	if !validIdempotency(record) {
+		return out, domain.Invalid
+	}
+	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
+		bound, err := boundMemberAccess(r, id, call.Name)
+		if err != nil {
+			return nil, err
+		}
+		if prior, err := r.Idempotency(record); err != nil || prior != nil {
+			return prior, err
+		}
+		a, err = currentMemberAccess(r, bound, call.Name, true)
+		return nil, err
+	})
+	if err != nil {
+		return out, err
+	}
+	if prior != nil {
+		err = json.Unmarshal(prior.Result, &out)
+		return out, err
+	}
+	if in.TaskID != a.task.ID || a.attempt.ID == "" {
+		return out, domain.Forbidden
+	}
+	seal, unlock, err := s.submissionWorktreeSeal(ctx, a.turn.ProjectID, in.TaskID, a.attempt.ID)
+	if err != nil {
+		return out, err
+	}
+	defer unlock()
+	return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Submission, error) {
+		if in.TaskID != a.task.ID || a.attempt.ID == "" {
+			return domain.Submission{}, domain.Forbidden
+		}
+		return submit(tx, events, a.turn.Scope, in.TaskID, domain.SubmissionInput{AttemptID: a.attempt.ID, Summary: in.Summary, Artifacts: in.Artifacts}, a.member.ID, seal)
+	})
+}
+
 func toolPage(q domain.ToolPage) domain.PageQuery {
 	return domain.PageQuery{Before: q.Before, Limit: q.Limit}
 }
@@ -365,12 +406,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Submission, error) {
-			if in.TaskID != a.task.ID || a.attempt.ID == "" {
-				return domain.Submission{}, domain.Forbidden
-			}
-			return submit(tx, events, a.turn.Scope, in.TaskID, domain.SubmissionInput{AttemptID: a.attempt.ID, Summary: in.Summary, Artifacts: in.Artifacts}, a.member.ID)
-		})
+		return s.toolSubmit(ctx, id, call, in)
 	case domain.ToolPublishArtifact:
 		in, ok := call.Input.(domain.ToolPublishInput)
 		if !ok {
