@@ -14,6 +14,68 @@ import (
 	"agentworkspace/internal/httpapi"
 )
 
+func TestVerificationRequestRequiresMCPReadableArtifactVersions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		char   string
+		status int
+	}{
+		{"text", "a", http.StatusCreated},
+		{"escaped_text", "<", http.StatusPreconditionFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := collaborationSetup(t, false)
+			owner := f.next(t)
+			defer close(owner.release)
+
+			publish := func(key, content string) domain.ArtifactRef {
+				t.Helper()
+				body := fmt.Sprintf(`{"name":"%s","task_id":%q,"content":%q}`, key, f.task.ID, content)
+				version := response[domain.ArtifactVersion](t, f.request("POST", channelAPI(f.scope)+"/artifacts", body, key, ""), http.StatusCreated)
+				return domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
+			}
+			content := strings.Repeat(tc.char, httpapi.MaxJSONBodyBytes/6+1)
+			refs := []domain.ArtifactRef{publish("sample", "可以完整交付的样本正文"), publish("long", content)}
+			submission := f.submitForVerification(t, owner, refs)
+			first := f.requestVerifier(submission, f.child.ID)
+
+			if tc.status == http.StatusPreconditionFailed {
+				for _, request := range []*httptest.ResponseRecorder{first, f.requestVerifier(submission, f.child.ID)} {
+					problem := response[domain.Problem](t, request, tc.status)
+					if problem.Code != domain.PreconditionFailed {
+						t.Fatalf("verification rejection = %+v", problem)
+					}
+				}
+				path := f.path() + "/verifications"
+				checks := response[domain.Page[domain.Verification]](t, f.request("GET", path, "", "", ""), http.StatusOK)
+				if len(checks.Items) != 0 {
+					t.Fatalf("verification requests created for an unreadable artifact: %+v", checks.Items)
+				}
+				scope := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID, ThreadID: f.task.ThreadID}
+				history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: "安排独立验证"})
+				if err != nil || len(history.Items) != 0 {
+					t.Fatalf("rejected verification left a notice: %+v, %v", history.Items, err)
+				}
+				return
+			}
+
+			request := response[domain.Verification](t, first, tc.status)
+			replay := response[domain.Verification](t, f.requestVerifier(submission, f.child.ID), tc.status)
+			if request.ID == "" || replay.ID != request.ID || request.Outcome != domain.VerificationPending {
+				t.Fatalf("verification request/replay = %+v / %+v", request, replay)
+			}
+			run := f.next(t)
+			defer close(run.release)
+			ref := refs[1]
+			args := fmt.Sprintf(`{"artifact_id":%q,"version_id":%q}`, ref.ArtifactID, ref.VersionID)
+			got := toolResponse[domain.ToolReadArtifactResult](t, f.tool(run, verifierMCP, "read_artifact", args))
+			if got.ArtifactContent == nil || got.Version.ID != ref.VersionID || got.Content != content {
+				t.Fatal("verifier did not receive the complete pinned version")
+			}
+		})
+	}
+}
+
 func TestMCPArtifactReadTimelineRequiresDelivery(t *testing.T) {
 	for _, role := range []string{"member", "verifier"} {
 		t.Run(role, func(t *testing.T) {
