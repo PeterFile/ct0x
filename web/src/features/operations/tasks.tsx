@@ -4,9 +4,10 @@ import type {
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, Verification, VerificationInput, WorkInput,
 } from "../../api/types";
 import {
-  artifactRef, ArtifactFields, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
+  artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
+  projectPath, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
 import { TaskCollaboration, verificationRequestStatus } from "./task-collaboration";
 
@@ -158,13 +159,16 @@ function TaskDetailsView(props: TaskProps) {
   return <>
     <h3>{task.title}</h3>
     <Facts rows={[
-      ["任务状态", taskStates[task.status]], ["任务版本", task.revision], ["任务 ID", task.id],
+      ["任务状态", taskStates[task.status]], ["任务版本", task.revision],
       ["说明", task.description], ["验收条件", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],
-      ["负责成员", context.members.find(member => member.id === task.assignee_member_id)?.name ?? task.assignee_member_id],
-      ["话题 ID", task.thread_id], ["当前执行", task.active_attempt_id], ["当前提交", task.current_submission_id],
-      ["授权状态", task.mandate && mandateStates[task.mandate.status]], ["授权代次", task.mandate?.authority_generation],
-      ["授权策略版本", task.mandate?.policy_revision], ["授权 ID", task.mandate?.id],
-      ["分派 ID", task.assignment?.id], ["取消原因", task.cancel_reason],
+      ["负责成员", task.assignee_member_id && (context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见")],
+      ["话题", context.threads?.find(thread => thread.id === task.thread_id)?.title],
+      ["授权状态", task.mandate && mandateStates[task.mandate.status]], ["取消原因", task.cancel_reason],
+    ]} />
+    <TechnicalFacts rows={[
+      ["任务 ID", task.id], ["话题 ID", task.thread_id], ["当前执行", task.active_attempt_id], ["当前提交", task.current_submission_id],
+      ["授权代次", task.mandate?.authority_generation], ["授权策略版本", task.mandate?.policy_revision],
+      ["授权 ID", task.mandate?.id], ["分派 ID", task.assignment?.id],
     ]} />
     {!done && <details><summary>取消任务并撤销授权</summary>
       <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
@@ -283,6 +287,7 @@ function Results({ context, write, path, task }: TaskProps) {
   const current = task.current_submission_id;
   const currentSubmission = submissions.data?.items.find(submission => submission.id === current);
   const terminal = task.status === "accepted" || task.status === "cancelled";
+  const [selection, setSelection] = useState<ArtifactVersionSelection>();
   const requiresMemberVerification = task.verification_required && currentSubmission?.submitted_by === "user";
   const canRecordVerification = current && !terminal && (!task.verification_required ||
     (currentSubmission && !requiresMemberVerification));
@@ -292,22 +297,29 @@ function Results({ context, write, path, task }: TaskProps) {
       {submissions.data?.items.length ? submissions.data.items.map(submission => <article key={submission.id}>
         <p>{submission.summary}</p>
         <Facts rows={[
-          ["提交 ID", submission.id], ["任务版本", submission.task_revision], ["执行 ID", submission.attempt_id],
-          ["提交人", submission.submitted_by], ["固定成果版本", submission.artifacts?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，")],
+          ["任务版本", submission.task_revision], ["提交时间", submission.created_at],
+          ["提交人", submission.submitted_by === "user" ? "本地用户" :
+            context.members.find(member => member.id === submission.submitted_by)?.name ?? "成员不可见"],
+          ["固定成果版本数", submission.artifacts?.length],
+        ]} />
+        <TechnicalFacts rows={[
+          ["提交 ID", submission.id], ["执行 ID", submission.attempt_id],
+          ["固定成果版本", submission.artifacts?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，")],
         ]} />
       </article>) : <p>尚无提交。</p>}
       {submissions.controls}
     </Data>
     {task.status === "open" && task.active_attempt_id && <Form onSubmit={data => {
       const artifact = artifactRef(data);
+      if (selection && !artifact) return;
       const body: SubmissionInput = {
         attempt_id: task.active_attempt_id as string, summary: value(data, "summary"), artifacts: artifact ? [artifact] : undefined,
       };
       return write.send(path + "/submissions", "POST", body, "结果已提交。");
     }}>
       <Field name="summary" label="提交摘要" multiline required />
-      <ArtifactFields />
-      <Submit busy={write.busy} label="提交任务结果" />
+      <ArtifactVersionPicker context={context} scope={task} summary="附上成果版本" selection={selection} onSelect={setSelection} />
+      <Submit busy={write.busy || Boolean(selection && !selection.version)} label="提交任务结果" />
     </Form>}
     <h4>独立验证</h4>
     <Data {...checks}>

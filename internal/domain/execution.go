@@ -208,6 +208,7 @@ type RunRequest struct {
 }
 
 type ProviderEvent struct {
+	Activity        *ProviderActivity
 	Process         *ProcessIdentity
 	AcceptedAt      *time.Time
 	NativeSessionID string

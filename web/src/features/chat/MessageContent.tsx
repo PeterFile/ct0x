@@ -1,0 +1,138 @@
+import { memo, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import rehypeHighlight from "rehype-highlight";
+import { errorText, request } from "../../api/client";
+import type { ArtifactContent } from "../../api/types";
+
+export type PreviewReference = { url: string; name: string };
+
+const remarkPlugins = [remarkGfm];
+const rehypePlugins = [rehypeHighlight];
+const artifactID = /^[A-Za-z0-9_-]{1,160}$/;
+const maximumText = 128_000;
+
+function artifactURL(path: string, url?: string) {
+  const prefix = `${path}/artifacts/`;
+  if (!url?.startsWith(prefix)) return;
+  const [artifact, relation, version, content, ...remainder] = url.slice(prefix.length).split("/");
+  if (relation === "versions" && content === "content" && remainder.length === 0 && artifactID.test(artifact) && artifactID.test(version)) return url;
+}
+
+export function plainMessageExcerpt(content: string) {
+  return content.replace(/(?:!?)\[((?:\\.|[^\[\]\\])*)\]\(\/api\/v1\/projects\/[^\s)]+\/?\)?/g,
+    (_reference, label: string) => label.replace(/\\([\\[\]])/g, "$1"));
+}
+
+function webURL(url?: string) {
+  if (!url || !/^https?:\/\//i.test(url)) return;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.username && !parsed.password) return parsed.href;
+  } catch {}
+}
+
+function PreviewButton({ url, name, children, onPreview }: PreviewReference & { children: ReactNode; onPreview: (reference: PreviewReference) => void }) {
+  return <button type="button" className="chat-preview-link" onClick={() => onPreview({ url, name })}>{children}</button>;
+}
+
+export const MessageContent = memo(function MessageContent({ content, path, onPreview }: {
+  content: string;
+  path: string;
+  onPreview: (reference: PreviewReference) => void;
+}) {
+  return <div className="chat-markdown">
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} skipHtml
+      urlTransform={(url, key) => artifactURL(path, url) ?? webURL(url) ?? (key === "href" && url.startsWith("#") ? url : "")}
+      components={{
+        a: ({ href, children }) => {
+          const preview = artifactURL(path, href);
+          if (preview) {
+            const name = typeof children === "string" && children !== href ? children : "附件";
+            return <PreviewButton url={preview} name={name} onPreview={onPreview}>{name}</PreviewButton>;
+          }
+          if (href?.startsWith("#")) return <a href={href}>{children}</a>;
+          return href ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>;
+        },
+        img: ({ src, alt }) => {
+          const name = alt || "图片";
+          const preview = artifactURL(path, typeof src === "string" ? src : undefined);
+          if (preview) return <PreviewButton url={preview} name={name} onPreview={onPreview}>{name}</PreviewButton>;
+          return <span>{name}</span>;
+        },
+        table: ({ children }) => <div className="chat-table"><table>{children}</table></div>,
+      }}>
+      {content}
+    </ReactMarkdown>
+  </div>;
+});
+
+type PreviewData = { url: string; text?: string; image: boolean; cropped: boolean };
+
+function imageType(bytes: Uint8Array) {
+  const ascii = (start: number, end: number) => String.fromCharCode(...bytes.subarray(start, end));
+  if (bytes[0] === 0x89 && ascii(1, 8) === "PNG\r\n\x1a\n") return "image/png";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a") return "image/gif";
+  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+  if (ascii(4, 12) === "ftypavif" || ascii(4, 12) === "ftypavis") return "image/avif";
+  return undefined;
+}
+
+function previewData(content: ArtifactContent): PreviewData {
+  if (content.encoding === "utf-8") {
+    const url = URL.createObjectURL(new Blob([content.content], { type: "text/plain; charset=utf-8" }));
+    return { url, text: content.content.slice(0, maximumText), image: false, cropped: content.content.length > maximumText };
+  }
+  if (content.encoding !== "base64") throw new Error("Invalid artifact encoding");
+  const binary = atob(content.content);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  const type = imageType(bytes);
+  return { url: URL.createObjectURL(new Blob([bytes], { type: type ?? "application/octet-stream" })), image: !!type, cropped: false };
+}
+
+export function ArtifactPreview({ reference, onClose }: { reference: PreviewReference; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [preview, setPreview] = useState<PreviewData>();
+  const [error, setError] = useState("");
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let objectURL: string | undefined;
+    void request<ArtifactContent>(reference.url, { signal: controller.signal }).then(content => {
+      if (controller.signal.aborted) return;
+      const data = previewData(content);
+      objectURL = data.url;
+      setPreview(data);
+    }).catch(failure => {
+      if (!controller.signal.aborted) setError(errorText(failure));
+    });
+    return () => {
+      controller.abort();
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [reference.url]);
+
+  return <dialog ref={dialog} className="chat-file-preview" aria-label={reference.name} onClose={onClose}>
+    <header>
+      <h2>{reference.name}</h2>
+      <button type="button" onClick={() => dialog.current?.close()}>关闭预览</button>
+    </header>
+    <div className="chat-file-content">
+      {error && <p role="alert">{error}</p>}
+      {!error && !preview && <p role="status">正在读取附件…</p>}
+      {preview?.image && !imageFailed && <img src={preview.url} alt={reference.name} onError={() => setImageFailed(true)} />}
+      {preview?.text !== undefined && <pre tabIndex={0}>{preview.text || "空文件"}</pre>}
+      {preview && (imageFailed || (!preview.image && preview.text === undefined)) && <p>下载附件以查看内容。</p>}
+      {preview?.cropped && <p>此处显示文件开头。可下载完整文件。</p>}
+    </div>
+    {preview && <a href={preview.url} download={reference.name}>下载附件</a>}
+  </dialog>;
+}

@@ -376,7 +376,13 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	var acp acpConnection
 	var onFrame func(json.RawMessage) error
 	if d.Transport == TransportACP {
-		acp = acpConnection{w: w, cancel: run.cancel, accept: func() error { return acknowledge(&receipt, event) }}
+		acp = acpConnection{
+			w: w, cancel: run.cancel, accept: func() error { return acknowledge(&receipt, event) },
+			activity: activitySink{token: req.MCPToken, event: func(e domain.ProviderEvent) error {
+				e.Selection = selection
+				return event(e)
+			}},
+		}
 		result, err = acp.run(req, mcp)
 		if result.accepted {
 			onFrame = acp.trailingFrame
@@ -391,6 +397,9 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	receipt.State, receipt.Reason = domain.RunUnknown, "提供方未返回可核验的终态，需对账"
 	if ctx.Err() != nil {
 		return receipt, ctx.Err()
+	}
+	if absent && acp.activity.err != nil {
+		return receipt, acp.activity.err
 	}
 	if !absent || result.state == "" || exitCode != result.exitCode {
 		return receipt, protocolError

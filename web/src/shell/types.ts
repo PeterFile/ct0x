@@ -10,6 +10,8 @@ export interface AppShellProps {
   pane: "list" | "chat";
   contextId?: string;
   pageId?: string;
+  pageLabel?: string;
+  narrow: boolean;
   navigation: readonly ShellNavigation[];
   notice?: ReactNode;
   onNavigate: (id: string) => void;

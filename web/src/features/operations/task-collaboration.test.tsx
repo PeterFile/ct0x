@@ -21,6 +21,11 @@ const providers = [
   { id: "acp-without-route", verifier_tools: false, capabilities: { mcp: true } },
 ];
 const artifact = { artifact_id: "report", version_id: "pinned-v1" };
+const artifactPath = channel + "/artifacts";
+const listedArtifact = { ...scope, id: artifact.artifact_id, name: "样本报告", current_version_id: artifact.version_id, created_at };
+const otherArtifact = { ...listedArtifact, id: "other-report", name: "交接摘要", current_version_id: "other-v1" };
+const listedVersion = { ...artifact, id: artifact.version_id, applied: true, created_at };
+const otherVersion = { artifact_id: otherArtifact.id, id: otherArtifact.current_version_id, applied: true, created_at };
 const task = {
   ...scope, id: "task", thread_id: "execution", title: "核查样本", status: "open", revision: 1, assignee_member_id: "owner", active_attempt_id: "owner-attempt",
   mandate: { id: "mandate", status: "active", authority_generation: 1 },
@@ -68,6 +73,8 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   expect(details.getByText("已回报")).toBeVisible();
   expect(details.getByText("样本的来源已核对")).toBeVisible();
   expect(details.getByText("后续范围请协调员确认")).toBeVisible();
+  expect(details.getByText("child-turn")).not.toBeVisible();
+  fireEvent.click(within(details.getByText("样本的来源已核对").closest("article")!).getByText("查看技术标识"));
   expect(details.getByText("child-turn")).toBeVisible();
   expect(details.getAllByText("report / pinned-v1")).toHaveLength(2);
   fireEvent.change(await details.findByLabelText("协作成员"), { target: { value: "worker" } });
@@ -97,6 +104,10 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
     if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
     if (endpoint === executionPolicyPath) return preparationPolicy;
+    if (endpoint === artifactPath) return { items: [listedArtifact, { ...otherArtifact, channel_id: "other-channel" }], next_cursor: "older" };
+    if (endpoint === artifactPath + "?before=older") return { items: [otherArtifact] };
+    if (endpoint === artifactPath + "/report/versions") return { items: [listedVersion] };
+    if (endpoint === artifactPath + "/other-report/versions") return { items: [otherVersion] };
     return { items: [] };
   });
   const panel = (channelMembers: Member[]) => <OperationsPanel section="tasks" scope={scope} revision={0}
@@ -104,7 +115,7 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
   const { rerender } = render(panel([members[0], handbackOnly, members[2], explicit, readOnly]));
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-  fireEvent.click(taskDetails.getByText("任务内协作"));
+  fireEvent.click(await taskDetails.findByText("任务内协作"));
   const delegation = within(await taskDetails.findByRole("region", { name: "任务委派" }));
   const selector = await delegation.findByLabelText("协作成员");
   const targetOptions = within(selector);
@@ -121,10 +132,14 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
   });
 
   fireEvent.click(delegation.getByText("附上委派成果版本"));
-  const artifactID = delegation.getByLabelText("成果 ID");
-  const versionID = delegation.getByLabelText("成果版本 ID");
+  const artifactID = await delegation.findByLabelText("成果");
+  expect(within(artifactID).getByRole("option", { name: "样本报告" })).toBeInTheDocument();
+  expect(within(artifactID).queryByRole("option", { name: "交接摘要" })).not.toBeInTheDocument();
   fireEvent.change(artifactID, { target: { value: artifact.artifact_id } });
   expect.soft(submit).toBeDisabled();
+  const versionID = await delegation.findByLabelText("固定版本");
+  expect(within(versionID).getByRole("option", { name: /^当前版本 · / })).toBeInTheDocument();
+  expect(within(versionID).queryByRole("option", { name: artifact.version_id })).not.toBeInTheDocument();
   fireEvent.change(versionID, { target: { value: artifact.version_id } });
   expect(targetOptions.queryByRole("option", { name: handbackOnly.name })).not.toBeInTheDocument();
   expect(targetOptions.getByRole("option", { name: explicit.name })).toBeInTheDocument();
@@ -142,8 +157,16 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
   rerender(panel([members[0], handbackOnly, readOnly]));
   expect(targetOptions.queryByRole("option", { name: handbackOnly.name })).not.toBeInTheDocument();
   expect(submit).toBeDisabled();
+  fireEvent.click(delegation.getByRole("button", { name: "下一页" }));
+  await within(artifactID).findByRole("option", { name: "交接摘要" });
+  expect(artifactID).toHaveValue(artifact.artifact_id);
+  fireEvent.change(artifactID, { target: { value: otherArtifact.id } });
+  expect(submit).toBeDisabled();
+  const replacement = await delegation.findByLabelText("固定版本");
+  expect(replacement).toHaveValue("");
+  expect(within(replacement).queryByRole("option", { name: artifact.version_id })).not.toBeInTheDocument();
   fireEvent.change(artifactID, { target: { value: "" } });
-  fireEvent.change(versionID, { target: { value: "" } });
+  expect(delegation.queryByLabelText("固定版本")).not.toBeInTheDocument();
   expect(targetOptions.getByRole("option", { name: handbackOnly.name })).toBeInTheDocument();
   expect(submit).toBeEnabled();
 });
@@ -242,7 +265,7 @@ it.each([
     members={[members[0], members[1], coordinator]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-  fireEvent.click(taskDetails.getByText("任务内协作"));
+  fireEvent.click(await taskDetails.findByText("任务内协作"));
   expect(await taskDetails.findByRole("button", { name: "回交协调员" })).toBeEnabled();
   const delegation = within(taskDetails.getByRole("region", { name: "任务委派" }));
   expect(delegation.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
@@ -280,7 +303,7 @@ it("按负责人当前执行话题提供委派和回交", async () => {
     request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-  fireEvent.click(taskDetails.getByText("任务内协作"));
+  fireEvent.click(await taskDetails.findByText("任务内协作"));
   const delegation = within(await taskDetails.findByRole("region", { name: "任务委派" }));
   const selector = await delegation.findByLabelText("协作成员");
   const options = within(selector);
@@ -320,13 +343,15 @@ it("回交表单阻止半填成果版本并拒绝已切换执行话题的陈旧�
     if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
     if (endpoint === executionPolicyPath) return { ...preparationPolicy, coordinator_member_id: members[2].id };
+    if (endpoint === artifactPath) return { items: [listedArtifact] };
+    if (endpoint === artifactPath + "/report/versions") return { items: [listedVersion] };
     return { items: [] };
   });
   render(<OperationsPanel section="tasks" scope={{ ...scope, thread_id: "origin" }} revision={0}
     members={members} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-  fireEvent.click(taskDetails.getByText("任务内协作"));
+  fireEvent.click(await taskDetails.findByText("任务内协作"));
   const handback = within(await taskDetails.findByRole("region", { name: "报告与回交" }));
   const reportInput = await handback.findByLabelText("回交说明");
   const submit = handback.getByRole("button", { name: "回交协调员" });
@@ -334,24 +359,17 @@ it("回交表单阻止半填成果版本并拒绝已切换执行话题的陈旧�
 
   fireEvent.change(reportInput, { target: { value: "交回工作" } });
   fireEvent.click(handback.getByText("附上回交成果版本"));
-  const artifactID = handback.getByLabelText("成果 ID");
-  const versionID = handback.getByLabelText("成果版本 ID");
+  const artifactID = await handback.findByLabelText("成果");
 
   fireEvent.change(artifactID, { target: { value: artifact.artifact_id } });
-  expect(handback.getByText("请同时填写成果 ID 和成果版本 ID。")).toBeVisible();
   expect(submit).toBeDisabled();
   fireEvent.submit(form);
   expect(request).not.toHaveBeenCalledWith(expect.stringContaining("/handbacks"), expect.anything());
 
-  fireEvent.change(artifactID, { target: { value: "" } });
+  const versionID = await handback.findByLabelText("固定版本");
+  expect(versionID).toBeRequired();
+  expect(versionID).toHaveValue("");
   fireEvent.change(versionID, { target: { value: artifact.version_id } });
-  expect(handback.getByText("请同时填写成果 ID 和成果版本 ID。")).toBeVisible();
-  expect(submit).toBeDisabled();
-  fireEvent.submit(form);
-  expect(request).not.toHaveBeenCalledWith(expect.stringContaining("/handbacks"), expect.anything());
-
-  fireEvent.change(artifactID, { target: { value: artifact.artifact_id } });
-  expect(handback.queryByText("请同时填写成果 ID 和成果版本 ID。")).not.toBeInTheDocument();
   expect(submit).toBeEnabled();
   fireEvent.click(submit);
   expect(await screen.findByText("工作已回交。")).toBeVisible();
@@ -360,7 +378,7 @@ it("回交表单阻止半填成果版本并拒绝已切换执行话题的陈旧�
   });
 
   fireEvent.change(artifactID, { target: { value: "" } });
-  fireEvent.change(versionID, { target: { value: "" } });
+  expect(handback.queryByLabelText("固定版本")).not.toBeInTheDocument();
   rejectStaleThread = true;
   fireEvent.click(submit);
   expect(await screen.findByRole("alert")).toHaveTextContent("执行话题已变化");
@@ -382,7 +400,7 @@ it.each(["unknown", "cancel_requested"] as const)("负责人执行处于 %s 冻�
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-  fireEvent.click(taskDetails.getByText("任务内协作"));
+  fireEvent.click(await taskDetails.findByText("任务内协作"));
   expect(await taskDetails.findByText(/待对账或取消中/)).toBeVisible();
   expect(taskDetails.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
   expect(taskDetails.queryByRole("button", { name: "回交协调员" })).not.toBeInTheDocument();
@@ -415,7 +433,7 @@ it.each([
   const { rerender } = render(panel(0));
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-  fireEvent.click(taskDetails.getByText("任务内协作"));
+  fireEvent.click(await taskDetails.findByText("任务内协作"));
   const unavailable = /负责人当前执行已结束.*发起委派/;
   expect(await taskDetails.findByText(unavailable)).toBeVisible();
   expect(taskDetails.queryByRole("button", { name: "委派工作" })).not.toBeInTheDocument();
@@ -480,6 +498,8 @@ it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工
   fireEvent.click(summary);
   const details = within(summary.closest("details")!);
   expect(await details.findByText("固定版本已对照验收条件")).toBeVisible();
+  expect(details.getByText("verifier-turn")).not.toBeVisible();
+  fireEvent.click(within(details.getByText("固定版本已对照验收条件").closest("article")!).getByText("查看技术标识"));
   expect(details.getByText("verifier-turn")).toBeVisible();
   expect(details.getByText("verifier-attempt")).toBeVisible();
   expect(details.getByText("report / pinned-v1")).toBeVisible();
@@ -523,7 +543,7 @@ it("刷新任务详情后区分已安排、执行失败但尚无结论和已登�
     const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
     const review = taskDetails.getByText("提交、验证与验收");
     fireEvent.click(review);
-    fireEvent.click(taskDetails.getByText("任务内协作"));
+    fireEvent.click(await taskDetails.findByText("任务内协作"));
     return { collaboration: within(await taskDetails.findByRole("region", { name: "成员独立验证" })), review: within(review.closest("details")!) };
   };
   const { rerender, unmount } = render(panel(0));
@@ -535,6 +555,8 @@ it("刷新任务详情后区分已安排、执行失败但尚无结论和已登�
   rerender(panel(1));
   expect(await collaboration.findByText("验证执行失败，尚无验证结论")).toBeVisible();
   expect(await review.findByText("验证执行失败，尚无验证结论")).toBeVisible();
+  expect(collaboration.getByText("failed-turn")).not.toBeVisible();
+  fireEvent.click(within(collaboration.getByText("验证执行失败，尚无验证结论").closest("article")!).getByText("查看技术标识"));
   expect(collaboration.getByText("failed-turn")).toBeVisible();
   expect(collaboration.getByText("failed-attempt")).toBeVisible();
   expect(collaboration.queryByText("已安排")).not.toBeInTheDocument();
@@ -574,7 +596,7 @@ it("候选核验未完成时可以安排指定成员、重试并翻页", async (
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 已提交" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-  fireEvent.click(taskDetails.getByText("任务内协作"));
+  fireEvent.click(await taskDetails.findByText("任务内协作"));
   const verification = within(await taskDetails.findByRole("region", { name: "成员独立验证" }));
   expect(await verification.findByText("本页部分成员尚未完成核验。")).toBeVisible();
   expect(verification.queryByText(/没有可用的独立验证成员/)).not.toBeInTheDocument();
@@ -617,7 +639,7 @@ it("换到同一任务的新提交时仍能翻到验证候选的下一页", asyn
   const { rerender } = render(panel(0));
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 已提交" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-  fireEvent.click(taskDetails.getByText("任务内协作"));
+  fireEvent.click(await taskDetails.findByText("任务内协作"));
   const verification = within(await taskDetails.findByRole("region", { name: "成员独立验证" }));
   fireEvent.click(await verification.findByRole("button", { name: "下一页" }));
   expect(await verification.findByRole("option", { name: secondPage.name })).toBeInTheDocument();

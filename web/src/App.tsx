@@ -17,9 +17,10 @@ import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { runs: "Agent 运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
 const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", grants: "目录授权", sessions: "会话", experiences: "项目经验", skills: "项目技能" } as const;
-const channelPanels = { members: "成员", history: "搜索历史", decisions: "频道待决", ...channelOperations };
+const contextPanels = { members: "成员", history: "搜索历史", decisions: "频道待决" } as const;
+const channelPanels = { ...contextPanels, ...channelOperations };
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
-type OperationsProps = PanelContext & { section: OperationsSection; onClose?: () => void };
+type OperationsProps = PanelContext & { section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type Panel = keyof typeof channelPanels;
 type GlobalPage = "inbox" | "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; channels: Record<string, string> };
@@ -51,6 +52,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [pane, setPane] = useState<"list" | "chat">(selection.projectId ? "chat" : "list");
   const [jump, setJump] = useState<Target>();
   const [mention, setMention] = useState<Target>();
+  const [attachment, setAttachment] = useState<{ path: string; ticket: number; markdown: string }>();
   const [threadId, setThreadId] = useState<string>();
   const [focusedDecision, setFocusedDecision] = useState<string>();
   const [inboxFocus, setInboxFocus] = useState<string>();
@@ -58,17 +60,21 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const ticket = useRef(0);
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [, updateJournal] = useReducer((current: number) => current + 1, 0);
-  const { changes, status } = useEvents();
   const mobile = useSyncExternalStore(subscribeLayout, isMobile);
   const projectId = selection.projectId;
+  const rememberedChannel = projectId ? selection.channels[projectId] : undefined;
+  const { changes, status, activity, activityFresh } = useEvents(projectId && rememberedChannel
+    ? { project_id: projectId, channel_id: rememberedChannel } : undefined);
   const projects = useCatalog<Project>(`${api}/projects`, revision("project"));
   const project = projects.data?.find(item => item.id === projectId);
   const channels = useCatalog<Channel>(projectId ? `${projectPath(projectId)}/channels` : "", revision("channel", { project_id: projectId }));
-  const rememberedChannel = projectId ? selection.channels[projectId] : undefined;
   const channel = channels.data?.find(item => item.id === rememberedChannel) ?? channels.data?.[0];
   const channelId = channels.data ? channel?.id : rememberedChannel;
   const scope: Scope | undefined = projectId ? { project_id: projectId, channel_id: channelId } : undefined;
   const path = scope?.channel_id ? channelPath(scope) : "";
+  const scopedPage = !page && path && panel && panel in channelOperations ? panel as keyof typeof channelOperations : undefined;
+  const contextPanel = !page && panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
+  const pageId = page ?? (scopedPage === "skills" ? "project-skills" : scopedPage);
   const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
   const members = useCatalog<Member>(path ? `${path}/members` : "", revision("member", scope));
   const threads = useCatalog<Thread>(path ? `${path}/threads` : "", revision("thread", scope));
@@ -95,6 +101,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   function revision(type: EventType, eventScope?: Partial<Scope>) {
     return (local.reset ?? 0) + (local[type] ?? 0) + changes.reset + (changes.events.get(eventKey(type, eventScope))?.revision ?? 0);
   }
+
+  useEffect(() => {
+    if (!projectId || !channelId || channelId === rememberedChannel) return;
+    setSelection(previous => previous.projectId === projectId
+      ? { ...previous, channels: { ...previous.channels, [projectId]: channelId } }
+      : previous);
+  }, [projectId, channelId, rememberedChannel]);
 
   useEffect(() => {
     window.addEventListener("aw:writes", updateJournal);
@@ -166,12 +179,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const globalItems: { id: GlobalPage; label: string; reminder?: string }[] = [
     { id: "inbox", label: "待我决定", reminder: unresolved?.length ? String(unresolved.length) : undefined },
-    { id: "profiles", label: "预设模板" },
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
+    { id: "profiles", label: "预设模板" },
     ...(queued || page === "journal" ? [{ id: "journal" as const, label: "待确认", reminder: queued ? String(queued) : undefined }] : []),
   ];
 
-  const operations = Operations && (page && page in globalOperations ? page as OperationsSection : !page && panel && panel in channelOperations ? panel as OperationsSection : undefined);
+  const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}`} section={operations}
     scope={page ? undefined : scope && { ...scope, thread_id: operations === "policy" ? policyPreview?.thread_id : threadId }}
     members={page ? emptyMembers : members.data ?? emptyMembers} threads={threads.data ?? emptyThreads} threadError={threads.error}
@@ -180,10 +193,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview.id) : undefined}
     onDecisionChange={refreshDecisions}
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), 0)}
-    request={request} onClose={page ? () => setPage(undefined) : undefined}
+    request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
+    onClose={() => { setPage(undefined); setPanel(undefined); }}
+    onAttachToChat={path && !page ? markdown => {
+      setAttachment({ path, ticket: ++ticket.current, markdown });
+      setPanel(undefined);
+      setPane("chat");
+    } : undefined}
     onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id)} /> : null;
 
-  return <AppShell pane={pane} navigation={globalItems} pageId={page} contextId={panel}
+  return <AppShell pane={pane} navigation={globalItems} narrow={mobile} pageId={pageId} contextId={contextPanel}
+    pageLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     onNavigate={id => { setInboxFocus(undefined); setPage(id as GlobalPage); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree workspace={workspace.data?.name} projects={projects.data} channels={channels.data}
       projectId={projectId} channelId={channelId} error={projects.error || channels.error || workspace.error}
@@ -202,13 +222,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     chat={<>
       <header className="im-chat-header">
         <div className="im-chat-summary">
-          <p title={project?.root_path}>{project?.name ?? "协作工作台"}</p>
+          <p>{project?.name ?? "协作工作台"}</p>
           <h2>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
         </div>
         {status === "offline" && <span className="muted" role="status">连接中断，正在重连</span>}
         {path && <nav className="button-row channel-nav" aria-label="频道工具">
           {Object.entries(channelPanels).filter(([key]) => Operations || !(key in channelOperations)).map(([key, label]) =>
-            <button key={key} aria-controls="channel-context" aria-expanded={panel === key} onClick={() => {
+            <button key={key} aria-controls={key in contextPanels ? "channel-context" : "workspace-page"}
+              aria-expanded={panel === key} onClick={() => {
               setPolicyPreview(undefined);
               setPanel(panel === key ? undefined : key as Panel);
               setPane("chat");
@@ -219,12 +240,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </header>
       {path ? <Chat key={path} path={path} members={members.data ?? emptyMembers} threads={threads.data ?? emptyThreads}
         messageRevision={revision("message", scope)} threadRevision={revision("thread", scope)} correctionId={correction}
-        visible={!page && (!mobile || (pane === "chat" && !panel))} jump={jump?.path === path ? jump : undefined} mention={mention?.path === path ? mention : undefined}
+        visible={!pageId && (!mobile || (pane === "chat" && !contextPanel))} jump={jump?.path === path ? jump : undefined}
+        mention={mention?.path === path ? mention : undefined} attachment={attachment?.path === path ? attachment : undefined}
+        onAttached={ticket => setAttachment(current => current?.ticket === ticket ? undefined : current)}
+        activity={activity} activityFresh={activityFresh}
         authorizations={Operations ? authorizations : undefined} onAuthorization={openAuthorization} onThread={setThreadId} onSent={sendResult} /> :
         <p className="channel-empty muted">{project ? "请在项目列表中新建频道。" : projects.data ? "请选择项目或新建项目。" : "正在加载工作台…"}</p>}
     </>}
-    context={panel && path && !page ? <>
-      <header className="im-context-header"><div><h2>{channelPanels[panel]}</h2><p>{channel?.name}</p></div><button onClick={() => setPanel(undefined)}>关闭详情</button></header>
+    context={contextPanel && path ? <>
+      <header className="im-context-header"><div><h2>{contextPanels[contextPanel]}</h2><p>{channel?.name}</p></div><button onClick={() => setPanel(undefined)}>关闭详情</button></header>
       <div className="im-context-body" key={`${path}:${panel}`}>
         {panel === "members" ? <Members path={path} members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
           providers={providers.data ?? []} onMention={id => {
@@ -235,7 +259,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             {decisions.error && <p role="alert">{decisions.error}</p>}
             {decisions.data && !channelDecisions.length && <p className="muted">本频道暂无待决事项</p>}
             {channelDecisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} members={members.data} focused={focusedDecision === decision.id} onAnswer={refreshDecisions} />)}
-          </div> : operationPanel}
+          </div> : null}
       </div>
     </> : undefined}
   />;

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { query, readLocal, writeLocal } from "./client";
+import { applyLiveActivity } from "./liveActivity";
 import { eventsPath } from "./types";
+import type { LiveRunActivity } from "./liveActivity";
 import type { EventType, Scope, WorkspaceEvent } from "./types";
 
 const eventTypes: readonly EventType[] = [
@@ -10,29 +12,44 @@ const eventTypes: readonly EventType[] = [
 ];
 const cursorKey = "aw:v1:event-cursor";
 const batchLimit = 128;
+const emptyActivity: ReadonlyMap<string, LiveRunActivity> = new Map();
 
 export type Changes = { revision: number; reset: number; events: ReadonlyMap<string, { event: WorkspaceEvent; revision: number }> };
 export const eventKey = (type: EventType, scope?: Partial<Scope>) => JSON.stringify([type, scope?.project_id ?? "", scope?.channel_id ?? ""]);
 
-export function useEvents() {
+export function useEvents(activityScope?: Pick<Scope, "project_id" | "channel_id">) {
+  const project = activityScope?.project_id ?? "";
+  const channel = activityScope?.channel_id ?? "";
+  const selection = JSON.stringify([project, channel]);
   const [changes, setChanges] = useState<Changes>({ revision: 0, reset: 0, events: new Map() });
   const [status, setStatus] = useState<"connecting" | "live" | "offline">("connecting");
+  const [activity, setActivity] = useState({ selection, runs: emptyActivity, fresh: false });
+  const [durable] = useState(() => ({
+    cursor: readLocal(cursorKey, ""),
+    events: new Map<string, WorkspaceEvent>(),
+    reset: false,
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+  }));
+
+  useEffect(() => () => {
+    clearTimeout(durable.timer);
+    durable.timer = undefined;
+  }, [durable]);
+
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
     let source: EventSource;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let flushTimer: ReturnType<typeof setTimeout> | undefined;
-    let cursor = readLocal(cursorKey, "");
+    let disposed = false;
     let delay = 500;
-    let events = new Map<string, WorkspaceEvent>();
-    let reset = false;
+
     function flush() {
-      flushTimer = undefined;
-      const batch = events;
-      const invalidated = reset;
-      try { writeLocal(cursorKey, cursor); } catch {}
-      events = new Map();
-      reset = false;
+      durable.timer = undefined;
+      const batch = durable.events;
+      const invalidated = durable.reset;
+      try { writeLocal(cursorKey, durable.cursor); } catch {}
+      durable.events = new Map();
+      durable.reset = false;
       setChanges(previous => {
         const revision = previous.revision + 1;
         const merged = invalidated ? new Map<string, { event: WorkspaceEvent; revision: number }>() : new Map(previous.events);
@@ -47,6 +64,7 @@ export function useEvents() {
         return { revision, reset: invalidated ? revision : previous.reset, events: merged };
       });
     }
+
     function receive(frame: MessageEvent<string>) {
       let event: WorkspaceEvent;
       try {
@@ -56,39 +74,62 @@ export function useEvents() {
       }
       if (!event || !eventTypes.includes(event.type)) return;
       const id = frame.lastEventId || event.id;
-      if (event.type !== "reset" && id && id === cursor) return;
-      if (id || event.type === "reset") cursor = id || "";
-      if (event.type === "reset" || events.size >= batchLimit) {
-        reset = true;
-        events.clear();
+      if (event.type !== "reset" && id && id === durable.cursor) return;
+      if (id || event.type === "reset") durable.cursor = id || "";
+      if (event.type === "reset" || durable.events.size >= batchLimit) {
+        durable.reset = true;
+        durable.events.clear();
       } else {
-        events.set(eventKey(event.type, event), event);
-        if (event.project_id || event.channel_id) events.set(eventKey(event.type), event);
-        if (event.project_id && event.channel_id) events.set(eventKey(event.type, { project_id: event.project_id }), event);
+        durable.events.set(eventKey(event.type, event), event);
+        if (event.project_id || event.channel_id) durable.events.set(eventKey(event.type), event);
+        if (event.project_id && event.channel_id) durable.events.set(eventKey(event.type, { project_id: event.project_id }), event);
       }
-      flushTimer ??= setTimeout(flush, 40);
+      durable.timer ??= setTimeout(flush, 40);
     }
+
     function connect() {
-      source = new EventSource(query(eventsPath, { after: cursor }));
-      source.onopen = () => {
+      const connection = new EventSource(query(eventsPath, {
+        after: durable.cursor,
+        activity_project_id: channel ? project : "",
+        activity_channel_id: project ? channel : "",
+      }));
+      source = connection;
+      let closed = false;
+      const active = () => !disposed && !closed && connection === source;
+      connection.onopen = () => {
+        if (!active()) return;
         delay = 500;
         setStatus("live");
+        setActivity({ selection, runs: emptyActivity, fresh: true });
       };
-      source.onmessage = receive;
-      for (const type of eventTypes) source.addEventListener(type, receive as EventListener);
-      source.onerror = () => {
-        source.close();
+      const receiveDurable = (frame: MessageEvent<string>) => { if (active()) receive(frame); };
+      connection.onmessage = receiveDurable;
+      for (const type of eventTypes) connection.addEventListener(type, receiveDurable as EventListener);
+      if (project && channel) connection.addEventListener("activity", ((frame: MessageEvent<string>) => {
+        if (!active()) return;
+        setActivity(previous => {
+          const prior = previous.selection === selection ? previous.runs : emptyActivity;
+          const runs = applyLiveActivity(prior, frame.data, project, channel);
+          return runs === prior ? previous : { selection, runs, fresh: true };
+        });
+      }) as EventListener);
+      connection.onerror = () => {
+        if (!active()) return;
+        closed = true;
+        connection.close();
         setStatus("offline");
+        setActivity(previous => previous.selection === selection ? { ...previous, fresh: false } : previous);
         retry = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 15_000);
       };
     }
+
     connect();
     return () => {
-      source?.close();
+      disposed = true;
+      source.close();
       clearTimeout(retry);
-      clearTimeout(flushTimer);
     };
-  }, []);
-  return { changes, status };
+  }, [project, channel, selection, durable]);
+  return { changes, status, activity: activity.selection === selection ? activity.runs : emptyActivity, activityFresh: activity.selection === selection && activity.fresh };
 }

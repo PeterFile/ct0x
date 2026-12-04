@@ -1,0 +1,115 @@
+package platform_test
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
+	"agentworkspace/internal/webassets"
+)
+
+func TestLiveChatBrowser(t *testing.T) {
+	if os.Getenv("AW_RUN_LIVE_CHAT_E2E") != "1" {
+		t.Skip("set AW_RUN_LIVE_CHAT_E2E=1 to run the local Chromium flow")
+	}
+	f := newFixture(t)
+	f.member(t, "导出开发", domain.Permanent)
+	content := "空导出应保留表头。"
+	artifact, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "导出说明.txt", Content: &content}, key("live export attachment"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachment := fmt.Sprintf("/api/v1/projects/%s/channels/%s/artifacts/%s/versions/%s/content",
+		f.scope.ProjectID, f.scope.ChannelID, artifact.ArtifactID, artifact.ID)
+	advance := make(chan struct{})
+	var advanced sync.Once
+	f.p.run = func(ctx context.Context, request domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		started := time.Now().UTC()
+		result := domain.ExecutionReceipt{State: domain.RunUnknown, Process: process, NativeSessionID: "fixture"}
+		tool := domain.ProviderToolActivity{Key: "fixture-tool-key", Kind: domain.LiveCommand, State: domain.LiveToolRunning}
+		for _, event := range []domain.ProviderEvent{
+			{Process: &process}, {NativeSessionID: "fixture", AcceptedAt: &started},
+			{Activity: &domain.ProviderActivity{Text: "先核对导出路径", Phase: domain.LiveThinking}},
+			{Activity: &domain.ProviderActivity{Tool: &tool, Phase: domain.LiveWorking}},
+		} {
+			if err := emit(event); err != nil {
+				return result, err
+			}
+		}
+		result.AcceptedAt = &started
+		if strings.Contains(request.Prompt, "本轮模拟故障") {
+			result.State = domain.RunFailed
+			result.Reason = "合成验证工具失败"
+		} else {
+			select {
+			case <-advance:
+			case <-ctx.Done():
+				return result, ctx.Err()
+			}
+			tool.State = domain.LiveToolSucceeded
+			if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{
+				Text: "，已经完成验证。", Phase: domain.LiveResponding, Tool: &tool,
+			}}); err != nil {
+				return result, err
+			}
+			result.State = domain.RunSucceeded
+			result.Text = "已完成 `go test`。 [导出说明.txt](" + attachment + ")"
+		}
+		end := time.Now().UTC()
+		result.FinishedAt = &end
+		return result, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	assets, err := webassets.Open("../../web/dist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = assets.Close() })
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: listener.Addr().String()}, f.s, assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", server.Handler)
+	mux.HandleFunc("POST /__fixture/advance", func(w http.ResponseWriter, _ *http.Request) {
+		advanced.Do(func() { close(advance) })
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server.Handler = mux
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	evidence := os.Getenv("AW_LIVE_CHAT_E2E_EVIDENCE")
+	if evidence == "" {
+		evidence = t.TempDir()
+	}
+	if err := os.MkdirAll(evidence, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.Abs("../../web/e2e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.CommandContext(t.Context(), "bash", filepath.Join(root, "live-chat.sh"), "http://"+listener.Addr().String(), root)
+	command.Dir = evidence
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("聊天浏览器验收失败：%v\n%s", err, output)
+	}
+	t.Logf("聊天浏览器验收通过，证据目录 %s", evidence)
+}

@@ -148,7 +148,7 @@ it("把所选历史成果版本授权给目标频道话题中的活跃成员", a
   });
   render(<OperationsPanel section="artifacts" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "成果报告" }));
-  fireEvent.click(await screen.findByRole("button", { name: /^v1 / }));
+  fireEvent.click(await screen.findByRole("button", { name: /^已发布/ }));
   await screen.findByText("历史版本正文");
   expect(request.mock.calls.some(([endpoint]) => [projects, main + "/threads", main + "/artifact-read-grants"].includes(endpoint))).toBe(false);
   fireEvent.click(screen.getByText("授权读取此版本"));
@@ -181,7 +181,7 @@ it("把所选历史成果版本授权给目标频道话题中的活跃成员", a
   await pick(form, "接收成员", worker.name);
   expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
   fireEvent.click(submit);
-  expect(await screen.findByText("已授权读取版本 v1。")).toBeVisible();
+  expect(await screen.findByText("已授权读取所选版本。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(target + "/artifact-read-grants", { method: "POST", body: {
     source_project_id: scope.project_id, source_channel_id: scope.channel_id,
     artifact_id: "report", version_id: "v1", thread_id: first.id, recipient_member_id: worker.id,

@@ -243,10 +243,13 @@ func piSessionFile(path, id string) bool {
 }
 
 type piFrame struct {
-	ID, Type, Command string
-	Success, Aborted  *bool
-	Data              json.RawMessage
-	Message           json.RawMessage
+	ID, Type, Command     string
+	Success, Aborted      *bool
+	Data                  json.RawMessage
+	Message               json.RawMessage
+	AssistantMessageEvent struct{ Type, Delta string }
+	ToolCallID, ToolName  string
+	IsError               *bool
 }
 
 func piResponse(w *wire, command string, params map[string]any) (json.RawMessage, error) {
@@ -326,6 +329,8 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 	var lastStop string
 	var settled *bool
 	accepted, sawAssistant := false, false
+	activity := activitySink{event: event, token: req.MCPToken}
+	var liveStarted, liveAssistant, newText bool
 	for !accepted || settled == nil {
 		var frame piFrame
 		if err := w.read(&frame); err != nil {
@@ -344,7 +349,47 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 			if err := acknowledge(r, event); err != nil {
 				return err
 			}
+		case "agent_start":
+			liveStarted = accepted
+		case "message_start":
+			if !liveStarted {
+				continue
+			}
+			var msg struct{ Role, Provider, Model string }
+			liveAssistant = json.Unmarshal(frame.Message, &msg) == nil && msg.Role == "assistant" &&
+				msg.Provider == model.Provider && msg.Model == model.Model
+			newText = liveAssistant
+		case "message_update":
+			if !liveAssistant {
+				continue
+			}
+			update := frame.AssistantMessageEvent
+			switch update.Type {
+			case "text_delta":
+				if update.Delta == "" {
+					continue
+				}
+				if err := activity.emit(domain.ProviderActivity{Text: update.Delta, ReplaceText: newText, Phase: domain.LiveResponding}); err != nil {
+					return err
+				}
+				newText = false
+			case "thinking_start", "thinking_delta", "thinking_end":
+				phase := domain.LiveThinking
+				if update.Type == "thinking_end" {
+					phase = domain.LiveWorking
+				}
+				if err := activity.emit(domain.ProviderActivity{Phase: phase}); err != nil {
+					return err
+				}
+			}
+		case "tool_execution_start", "tool_execution_update", "tool_execution_end":
+			if liveStarted {
+				if err := publishPiTool(&activity, frame); err != nil {
+					return err
+				}
+			}
 		case "message_end":
+			liveAssistant = false
 			var msg struct {
 				Role, StopReason, Provider, Model string
 				Content                           json.RawMessage
@@ -375,6 +420,11 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 				}
 			}
 			r.Text = text.String()
+			if liveStarted && r.Text != "" {
+				if err := activity.emit(domain.ProviderActivity{Text: r.Text, ReplaceText: true, Phase: domain.LiveResponding}); err != nil {
+					return err
+				}
+			}
 			if u := msg.Usage; u != nil && u.Input != nil && u.CacheRead != nil && u.CacheWrite != nil && u.Output != nil &&
 				*u.Input >= 0 && *u.CacheRead >= 0 && *u.CacheWrite >= 0 && *u.Output >= 0 {
 				usage := domain.Usage{InputTokens: *u.Input + *u.CacheRead + *u.CacheWrite, CacheReadTokens: *u.CacheRead, OutputTokens: *u.Output}
@@ -412,4 +462,31 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 		r.Provider.Outcome, r.Provider.ObservedAt = domain.ModelResponse, time.Now().UTC()
 	}
 	return nil
+}
+
+func publishPiTool(activity *activitySink, frame piFrame) error {
+	var kind domain.LiveToolKind
+	switch frame.ToolName {
+	case "read", "grep", "find", "ls":
+		kind = domain.LiveRead
+	case "write":
+		kind = domain.LiveWrite
+	case "edit":
+		kind = domain.LiveEdit
+	case "bash":
+		kind = domain.LiveCommand
+	default:
+		kind = domain.LiveTool
+	}
+	state := domain.LiveToolRunning
+	if frame.Type == "tool_execution_end" {
+		if frame.IsError == nil {
+			return nil
+		}
+		state = domain.LiveToolSucceeded
+		if *frame.IsError {
+			state = domain.LiveToolFailed
+		}
+	}
+	return activity.tool(frame.ToolCallID, kind, state)
 }

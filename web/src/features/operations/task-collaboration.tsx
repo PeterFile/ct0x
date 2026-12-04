@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type {
-  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, TaskDetails, Verification, VerificationCandidatePage, VerificationRequestInput, WorkDelegation, WorkReport,
+  AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, Scope, TaskDetails, Verification, VerificationCandidatePage, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  channelPath, Data, Facts, Field, Form, id, memberOptions, query, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
+  artifactRef, channelPath, Data, Facts, Field, Form, id, memberOptions, query, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
+import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 
 const reportKinds = { progress: "进度", question: "提问", blocked: "受阻", delivered: "委派报告", handback: "回交协调员" } as const;
 export const verificationStates = { pending: "已安排", passed: "验证通过", failed: "验证失败", inconclusive: "结论不明" } as const;
@@ -41,53 +42,40 @@ function terminatedDelegationOwnerState(state?: RunState) {
   return state === "aborted" || state === "aborted_after_crash" || state === "failed_reconciled";
 }
 
-function DelegationForm({ members, path, threadID, write }: { members: Member[]; path: string; threadID: string; write: Write }) {
+type CollaborationFormProps = { context: PanelContext; scope: Scope; path: string; threadID: string; write: Write };
+
+function DelegationForm({ context, scope, members, path, threadID, write }: CollaborationFormProps & { members: Member[] }) {
   const [memberID, setMemberID] = useState("");
-  const [artifactID, setArtifactID] = useState("");
-  const [versionID, setVersionID] = useState("");
-  const artifact_id = artifactID.trim();
-  const version_id = versionID.trim();
-  const ref = artifact_id && version_id ? { artifact_id, version_id } : undefined;
-  const incompletePin = !ref && Boolean(artifact_id || version_id);
-  const candidates = ref ? members.filter(member => memberAllowsTool(member, "read_artifact")) : members;
+  const [selection, setSelection] = useState<ArtifactVersionSelection>();
+  const incompletePin = !!selection && !selection.version;
+  const candidates = selection?.version ? members.filter(member => memberAllowsTool(member, "read_artifact")) : members;
   const selected = candidates.some(member => member.id === memberID) ? memberID : "";
   return <Form onSubmit={data => {
-    if (!selected || incompletePin) return;
+    const ref = artifactRef(data);
+    if (!selected || (selection && !ref)) return;
     const body: DelegationInput = { delegate_member_id: selected, question: value(data, "question"), artifacts: ref ? [ref] : undefined };
     return write.send(query(path + "/delegations", { thread_id: threadID }), "POST", body, "委派已登记。");
   }}>
     <Select label="协作成员" name="member" options={memberOptions(candidates)} placeholder="选择本任务的协作成员"
       selected={selected} onChange={setMemberID} required />
     <Field label="委派问题" name="question" multiline required />
-    <details><summary>附上委派成果版本</summary>
-      <label>成果 ID<input name="artifact_id" value={artifactID} onChange={event => setArtifactID(event.currentTarget.value)} /></label>
-      <label>成果版本 ID<input name="version_id" value={versionID} onChange={event => setVersionID(event.currentTarget.value)} /></label>
-      {incompletePin && <p role="status">请同时填写成果 ID 和成果版本 ID。</p>}
-    </details>
-    {ref && !candidates.length && <p role="status">当前没有可读取成果并回交工作的协作成员。</p>}
-    <Submit label="委派工作" busy={write.busy || incompletePin || Boolean(ref && !selected)} />
+    <ArtifactVersionPicker context={context} scope={scope} summary="附上委派成果版本" selection={selection} onSelect={setSelection} />
+    {selection?.version && !candidates.length && <p role="status">当前没有可读取成果并回交工作的协作成员。</p>}
+    <Submit label="委派工作" busy={write.busy || incompletePin || Boolean(selection?.version && !selected)} />
   </Form>;
 }
 
-function HandbackForm({ path, threadID, write }: { path: string; threadID: string; write: Write }) {
-  const [artifactID, setArtifactID] = useState("");
-  const [versionID, setVersionID] = useState("");
-  const artifact_id = artifactID.trim();
-  const version_id = versionID.trim();
-  const ref = artifact_id && version_id ? { artifact_id, version_id } : undefined;
-  const incompletePin = !ref && Boolean(artifact_id || version_id);
+function HandbackForm({ context, scope, path, threadID, write }: CollaborationFormProps) {
+  const [selection, setSelection] = useState<ArtifactVersionSelection>();
   return <Form onSubmit={data => {
-    if (incompletePin) return;
+    const ref = artifactRef(data);
+    if (selection && !ref) return;
     const body: HandbackInput = { report: value(data, "report"), artifacts: ref ? [ref] : undefined };
     return write.send(query(path + "/handbacks", { thread_id: threadID }), "POST", body, "工作已回交。");
   }}>
     <Field label="回交说明" name="report" multiline required />
-    <details><summary>附上回交成果版本</summary>
-      <label>成果 ID<input name="artifact_id" value={artifactID} onChange={event => setArtifactID(event.currentTarget.value)} /></label>
-      <label>成果版本 ID<input name="version_id" value={versionID} onChange={event => setVersionID(event.currentTarget.value)} /></label>
-      {incompletePin && <p role="status">请同时填写成果 ID 和成果版本 ID。</p>}
-    </details>
-    <Submit label="回交协调员" busy={write.busy || incompletePin} />
+    <ArtifactVersionPicker context={context} scope={scope} summary="附上回交成果版本" selection={selection} onSelect={setSelection} />
+    <Submit label="回交协调员" busy={write.busy || Boolean(selection && !selection.version)} />
   </Form>;
 }
 
@@ -141,7 +129,8 @@ export function TaskCollaboration({ context, write, path, task }: {
     (!member.task_id || member.task_id === task.id) && (!member.thread_id || member.thread_id === executionThread) &&
     memberAllowsTool(member, "handback_work")) : [];
   const checks = verifications.data?.items.filter(item => item.request_id) ?? [];
-  const memberName = (id?: string) => id === "user" ? "本地用户" : context.members.find(member => member.id === id)?.name ?? id;
+  const memberName = (id?: string) => id === "user" ? "本地用户" :
+    id && (context.members.find(member => member.id === id)?.name || "成员不可见");
 
   return <details onToggle={event => { if (event.currentTarget.open) setLoaded(true); }}>
     <summary>任务内协作</summary>
@@ -161,8 +150,10 @@ export function TaskCollaboration({ context, write, path, task }: {
             <Facts rows={[
               ["状态", item.status === "reported" ? "已回报" : "待回报"],
               ["协作成员", memberName(item.delegate_member_id)], ["负责人", memberName(item.owner_member_id)],
-              ["登记人", memberName(item.author_id)], ["委派 ID", item.id], ["任务版本", item.task_revision],
-              ["分派 ID", item.assignment_id], ["授权 ID", item.mandate_id], ["授权代次", item.authority_generation],
+              ["登记人", memberName(item.author_id)], ["任务版本", item.task_revision], ["固定成果版本数", item.artifacts?.length],
+            ]} />
+            <TechnicalFacts rows={[
+              ["委派 ID", item.id], ["分派 ID", item.assignment_id], ["授权 ID", item.mandate_id], ["授权代次", item.authority_generation],
               ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id], ["通知消息", item.notice_message_id],
               ["成果版本", versionNames(item.artifacts)],
             ]} />
@@ -171,7 +162,7 @@ export function TaskCollaboration({ context, write, path, task }: {
         </Data>
         {canDelegate && providers.error && <p role="alert">{providers.error}</p>}
         {delegateMembers.length > 0 && executionThread &&
-          <DelegationForm key={executionThread} members={delegateMembers} path={path} threadID={executionThread} write={write} />}
+          <DelegationForm key={executionThread} context={context} scope={task} members={delegateMembers} path={path} threadID={executionThread} write={write} />}
       </section>
       <section aria-label="报告与回交">
         <h4>报告与回交</h4>
@@ -180,16 +171,18 @@ export function TaskCollaboration({ context, write, path, task }: {
             <p>{item.report}</p>
             <Facts rows={[
               ["记录类型", reportKinds[item.kind]], ["登记人", memberName(item.author_id)], ["成员", memberName(item.member_id)],
-              ["接收协调员", memberName(item.coordinator_member_id)], ["关联委派", item.delegation_id], ["任务版本", item.task_revision],
-              ["分派 ID", item.assignment_id], ["授权 ID", item.mandate_id], ["授权代次", item.authority_generation],
-              ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id], ["通知消息", item.notice_message_id],
-              ["成果版本", versionNames(item.artifacts)],
+              ["接收协调员", memberName(item.coordinator_member_id)], ["任务版本", item.task_revision], ["固定成果版本数", item.artifacts?.length],
+            ]} />
+            <TechnicalFacts rows={[
+              ["关联委派", item.delegation_id], ["分派 ID", item.assignment_id], ["授权 ID", item.mandate_id],
+              ["授权代次", item.authority_generation], ["关联轮次", item.author_turn_id], ["关联执行", item.author_attempt_id],
+              ["通知消息", item.notice_message_id], ["成果版本", versionNames(item.artifacts)],
             ]} />
           </article>) : <p>没有报告或回交记录。</p>}
           {reports.controls}
         </Data>
         {policy.error && <p role="alert">{policy.error}</p>}
-        {canHandBack && executionThread && <HandbackForm key={executionThread} path={path} threadID={executionThread} write={write} />}
+        {canHandBack && executionThread && <HandbackForm key={executionThread} context={context} scope={task} path={path} threadID={executionThread} write={write} />}
       </section>
       <section aria-label="成员独立验证">
         <h4>成员独立验证</h4>
@@ -198,10 +191,13 @@ export function TaskCollaboration({ context, write, path, task }: {
             <p>{verificationRequestStatus(item) ?? verificationStates[item.outcome]}</p>
             {item.evidence && <p>{item.evidence}</p>}
             <Facts rows={[
-              ["验证成员", memberName(item.verifier_id)], ["对应提交", item.submission_id], ["任务版本", item.task_revision],
-              ["验证请求", item.request_id], ["验证轮次", item.turn_id], ["验证执行", item.attempt_id],
+              ["验证成员", memberName(item.verifier_id)], ["任务版本", item.task_revision],
               ["执行状态", item.verdict_id && item.execution_state ? verificationExecutionStates[item.execution_state] : undefined],
-              ["成果版本", versionNames(item.artifacts)],
+              ["固定成果版本数", item.artifacts?.length],
+            ]} />
+            <TechnicalFacts rows={[
+              ["对应提交", item.submission_id], ["验证请求", item.request_id], ["验证轮次", item.turn_id],
+              ["验证执行", item.attempt_id], ["成果版本", versionNames(item.artifacts)],
             ]} />
           </article>) : <p>没有成员独立验证记录。</p>}
           {verifications.controls}

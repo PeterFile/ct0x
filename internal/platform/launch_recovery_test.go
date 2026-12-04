@@ -443,6 +443,13 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if first.State == domain.RunUnknown {
+				frames := s.Events().(domain.LiveActivityBus).LiveActivityFrames(first.Scope, nil)
+				if len(frames) != 1 || frames[0].TurnID != first.ID || frames[0].State != domain.RunUnknown ||
+					!frames[0].Closed || frames[0].Text != "" {
+					t.Fatalf("restart lost the pending reconciliation status: %+v", frames)
+				}
+			}
 			if tc.window == fallbackLaunchWindow {
 				assertFallbackLaunchFrozen(t, db, first, stored)
 				if _, err := s.StartAttempt(ctx, first.Scope, first.Attempt.TaskID, domain.AttemptInput{}, key("retry unknown work")); !errors.Is(err, domain.Conflict) {

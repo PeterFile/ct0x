@@ -10,12 +10,20 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const eventsPath = "/api/v1/events"
+const (
+	eventsPath           = "/api/v1/events"
+	activityFrameSpacing = 40 * time.Millisecond
+)
 
 func events(s domain.Service) http.HandlerFunc {
 	slots := make(chan struct{}, 32)
 	return func(w http.ResponseWriter, r *http.Request) {
-		q, err := readRequest(r, "project_id channel_id after")
+		q, err := readRequest(r, "project_id channel_id after activity_project_id activity_channel_id")
+		if err != nil {
+			writeProblem(w, err)
+			return
+		}
+		activityScope, err := activityStreamScope(q)
 		if err != nil {
 			writeProblem(w, err)
 			return
@@ -41,10 +49,20 @@ func events(s domain.Service) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
-		stream, err := s.Events().Subscribe(ctx, q.scope, after)
+		bus := s.Events()
+		stream, err := bus.Subscribe(ctx, q.scope, after)
 		if err != nil {
 			writeProblem(w, err)
 			return
+		}
+		var updates <-chan struct{}
+		live, hasActivity := bus.(domain.LiveActivityBus)
+		if hasActivity && activityScope.ProjectID != "" {
+			updates, err = live.SubscribeLiveActivity(ctx, activityScope)
+			if err != nil {
+				writeProblem(w, err)
+				return
+			}
 		}
 		h := w.Header()
 		h.Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -65,6 +83,10 @@ func events(s domain.Service) http.HandlerFunc {
 		}
 		keepalive := time.NewTicker(10 * time.Second)
 		defer keepalive.Stop()
+		notices := updates
+		var timer *time.Timer
+		var activityReady <-chan time.Time
+		activityCursor := make(map[domain.ID]uint64)
 		for count := 0; count < 256; {
 			select {
 			case <-ctx.Done():
@@ -72,6 +94,34 @@ func events(s domain.Service) http.HandlerFunc {
 			case <-keepalive.C:
 				if !send(": keepalive\n\n") {
 					return
+				}
+			case _, ok := <-notices:
+				if !ok {
+					return
+				}
+				if timer == nil {
+					timer = time.NewTimer(activityFrameSpacing)
+					defer timer.Stop()
+				} else {
+					timer.Reset(activityFrameSpacing)
+				}
+				notices, activityReady = nil, timer.C
+			case <-activityReady:
+				select {
+				case <-updates:
+				default:
+				}
+				notices, activityReady = updates, nil
+				for _, update := range live.LiveActivityFrames(activityScope, activityCursor) {
+					data, err := json.Marshal(update)
+					if err != nil || len(data) > 4096 || !send(fmt.Sprintf("event: activity\ndata: %s\n\n", data)) {
+						return
+					}
+					if update.Closed && update.State == "" {
+						delete(activityCursor, update.TurnID)
+					} else {
+						activityCursor[update.TurnID] = update.Sequence
+					}
 				}
 			case event, ok := <-stream:
 				if !ok {
@@ -95,4 +145,20 @@ func events(s domain.Service) http.HandlerFunc {
 			}
 		}
 	}
+}
+
+func activityStreamScope(q request) (domain.Scope, error) {
+	if !q.query.Has("activity_project_id") && !q.query.Has("activity_channel_id") {
+		return domain.Scope{}, nil
+	}
+	project, channel := q.query.Get("activity_project_id"), q.query.Get("activity_channel_id")
+	if project == "" || channel == "" || !bounded(project, 256) || !bounded(channel, 256) {
+		return domain.Scope{}, domain.Invalid
+	}
+	scope := domain.Scope{ProjectID: domain.ID(project), ChannelID: domain.ID(channel), ThreadID: q.scope.ThreadID}
+	if (q.scope.ProjectID != "" && q.scope.ProjectID != scope.ProjectID) ||
+		(q.scope.ChannelID != "" && q.scope.ChannelID != scope.ChannelID) {
+		return domain.Scope{}, domain.Invalid
+	}
+	return scope, nil
 }

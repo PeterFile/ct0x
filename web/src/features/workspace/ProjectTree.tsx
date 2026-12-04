@@ -40,10 +40,11 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
       } else {
         const root_path = form === "folder" ? rootPath : undefined;
         if (form === "folder" && !root_path) return setFailure("请选择本机目录。");
-        const body: ProjectInput = { name, description, root_path, default_policy_tier: "chat_only" };
+        const body: ProjectInput = { name, description, root_path, default_policy_tier: "chat_only", create_default_channel: true };
         const project = await request<Project>(`${api}/projects`, { method: "POST", body });
         onCreated("project");
-        onProject(project.id);
+        if (project.default_channel_id) onChannel(project.id, project.default_channel_id);
+        else onProject(project.id);
       }
       setForm(null);
     } catch (error) {

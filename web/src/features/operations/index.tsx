@@ -20,21 +20,21 @@ const sections = {
   sessions: ["会话", Sessions, "channel"],
 } as const;
 
-type Props = PanelContext & { section: keyof typeof sections; onClose?: () => void };
+type Props = PanelContext & { section: keyof typeof sections; onClose?: () => void; closeLabel?: string };
 
 export default function OperationsPanel(props: Props) {
   const { section, scope } = props;
   return <OperationsView key={JSON.stringify([section, scope?.project_id, scope?.channel_id, scope?.thread_id, props.focusedDecision])} {...props} />;
 }
 
-function OperationsView({ section, onClose, ...context }: Props) {
+function OperationsView({ section, onClose, closeLabel, ...context }: Props) {
   const [localRevision, setLocalRevision] = useState(0);
   const write = useWrite(context.request, () => setLocalRevision(previous => previous + 1));
   const [title, View, required] = sections[section];
   const missing = required !== "global" && !hasScope(context.scope, required);
   return <div className="ops">
     <header className="ops-header"><h2>{title}</h2>
-      {onClose && <button type="button" onClick={onClose} aria-label={`关闭${title}`}>关闭</button>}
+      {onClose && <button type="button" onClick={onClose} aria-label={closeLabel ?? `关闭${title}`}>{closeLabel ?? "关闭"}</button>}
     </header>
     {section !== "artifacts" && write.feedback}
     {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :

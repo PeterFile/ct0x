@@ -23,6 +23,7 @@ type acpConnection struct {
 	text     strings.Builder
 	accept   func() error
 	accepted bool
+	activity activitySink
 }
 
 type acpRequest struct {
@@ -206,7 +207,7 @@ func (a *acpConnection) call(method string, params any, result json.Unmarshaler)
 			if frame.ID != nil {
 				err = a.replyToRequest(frame)
 			} else if method == "session/prompt" {
-				err = a.applyUpdate(frame)
+				err = a.applyUpdate(frame, true)
 			}
 			if err != nil {
 				return err
@@ -258,26 +259,44 @@ func (a *acpConnection) trailingFrame(raw json.RawMessage) error {
 	if frame.Method == "" {
 		return protocolError
 	}
-	return a.applyUpdate(frame)
+	return a.applyUpdate(frame, false)
 }
 
-func (a *acpConnection) applyUpdate(frame acpFrame) error {
+func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 	if frame.Method != "session/update" || frame.ID != nil || a.session == "" {
 		return nil
 	}
 	var sessionID, kind string
-	var content json.RawMessage
+	var content, toolID, toolKind, toolStatus json.RawMessage
 	fields := acpFields{
 		"sessionId": &sessionID,
 		"update": &acpFields{
 			"sessionUpdate": &kind,
 			"content":       &content,
+			"toolCallId":    &toolID,
+			"kind":          &toolKind,
+			"status":        &toolStatus,
 		},
 	}
 	if fields.UnmarshalJSON(frame.Params) != nil || sessionID == "" || kind == "" {
 		return protocolError
 	}
-	if sessionID != a.session || kind != "agent_message_chunk" {
+	if sessionID != a.session {
+		return nil
+	}
+	switch kind {
+	case "agent_thought_chunk":
+		if live {
+			return a.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking})
+		}
+		return nil
+	case "tool_call", "tool_call_update":
+		if live {
+			return a.publishTool(kind, toolID, toolKind, toolStatus)
+		}
+		return nil
+	case "agent_message_chunk":
+	default:
 		return nil
 	}
 	var contentType string
@@ -299,7 +318,52 @@ func (a *acpConnection) applyUpdate(frame acpFrame) error {
 		a.accepted = true
 	}
 	a.text.WriteString(*chunk)
+	if live && *chunk != "" {
+		return a.activity.emit(domain.ProviderActivity{Text: *chunk, Phase: domain.LiveResponding})
+	}
 	return nil
+}
+
+func (a *acpConnection) publishTool(updateKind string, rawID, rawKind, rawStatus json.RawMessage) error {
+	var id, kind, status string
+	if json.Unmarshal(rawID, &id) != nil || (rawStatus != nil && json.Unmarshal(rawStatus, &status) != nil) {
+		return nil
+	}
+	if rawKind != nil && json.Unmarshal(rawKind, &kind) != nil {
+		return nil
+	}
+	var tool domain.LiveToolKind
+	switch kind {
+	case "read", "search":
+		tool = domain.LiveRead
+	case "edit", "delete", "move":
+		tool = domain.LiveEdit
+	case "execute":
+		tool = domain.LiveCommand
+	case "":
+		if updateKind == "tool_call" {
+			tool = domain.LiveTool
+		}
+	default:
+		tool = domain.LiveTool
+	}
+	if status == "" && updateKind == "tool_call" {
+		status = "pending"
+	}
+	var state domain.LiveToolState
+	switch status {
+	case "pending":
+		state = domain.LiveToolPending
+	case "in_progress":
+		state = domain.LiveToolRunning
+	case "completed":
+		state = domain.LiveToolSucceeded
+	case "failed":
+		state = domain.LiveToolFailed
+	default:
+		return nil
+	}
+	return a.activity.tool(id, tool, state)
 }
 
 func (a *acpConnection) replyToRequest(frame acpFrame) error {
