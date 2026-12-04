@@ -96,7 +96,7 @@ func nativeCodexControlCommand(executable string, args []string, spec nativeCode
 
 	bwrap := []string{"--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-uts", "--unshare-net",
 		"--disable-userns", "--die-with-parent", "--new-session", "--clearenv", "--dev", "/dev", "--proc", "/proc",
-		"--tmpfs", nativeControlTmp, "--dir", plan.Profile}
+		"--tmpfs", nativeControlTmp, "--tmpfs", plan.Profile}
 	for _, mount := range plan.Mounts {
 		bind := "--ro-bind"
 		if mount.Write {
@@ -642,7 +642,7 @@ func restrictNativeControl(plan nativeControlPlan) error {
 		mask uint64
 	}{
 		{nativeControlProgram, nativeControlFileExec},
-		{plan.Profile, unix.LANDLOCK_ACCESS_FS_READ_DIR},
+		{plan.Profile, nativeControlDirRead | nativeControlDirWrite},
 		{nativeControlTmp, nativeControlDirRead | nativeControlDirWrite},
 		{"/dev/null", nativeControlFileRead | unix.LANDLOCK_ACCESS_FS_WRITE_FILE},
 		{"/dev/urandom", nativeControlFileRead},

@@ -37,7 +37,6 @@ hooks = false
 shell_tool = true
 unified_exec = true
 view_image = false
-multi_agent = false
 multi_agent_v2 = false
 code_mode = false
 respect_system_proxy = false

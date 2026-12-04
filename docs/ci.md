@@ -39,5 +39,5 @@ AW_RUN_WORKTREE_E2E=1 go test -count=1 -run '^TestWorktreeWriteUsesPrivateAttemp
 在 amd64 或 arm64 Linux 上使用 bubblewrap 和 Landlock ABI 4 或更高版本。CI 要求实际启用内核边界，测试凭据、模型回环服务与仓库都是合成夹具。
 
 ```sh
-AW_REQUIRE_LINUX_SANDBOX=1 go test -race -count=1 -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
+AW_REQUIRE_LINUX_SANDBOX=1 go test -race -count=1 -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile))' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
 ```
