@@ -97,10 +97,12 @@ type Workspace struct {
 }
 
 type Proposal struct {
-	Intent        Intent
-	Topic         Topic
-	GoalSummary   string
-	Speakers      []Speaker
-	Workspace     Workspace
-	Clarification string
+	Intent             Intent
+	Topic              Topic
+	GoalSummary        string
+	ObjectiveMessageID domain.ID
+	Acceptance         *AcceptanceCriterion
+	Speakers           []Speaker
+	Workspace          Workspace
+	Clarification      string
 }

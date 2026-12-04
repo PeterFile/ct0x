@@ -17,6 +17,8 @@ const (
 	MaxTopicCandidates   = 12
 	MaxSpeakerCandidates = 12
 	MaxRootCandidates    = 8
+	MaxTextSources       = 6
+	MaxTextSourceBytes   = 1024
 	maxSpeakerRefs       = 6
 	maxTitleRunes        = 120
 	maxGoalRunes         = 400
@@ -24,12 +26,13 @@ const (
 )
 
 type Input struct {
-	Message  string
-	Project  Project
-	Quote    *Quote
-	Topics   []TopicCandidate
-	Speakers []SpeakerCandidate
-	Roots    []RootCandidate
+	Message     string
+	Project     Project
+	Quote       *Quote
+	Topics      []TopicCandidate
+	Speakers    []SpeakerCandidate
+	Roots       []RootCandidate
+	TextSources []TextSourceCandidate
 }
 
 type Project struct {
@@ -60,20 +63,28 @@ type RootCandidate struct {
 	Label string
 }
 
+type TextSourceCandidate struct {
+	ID   domain.ID `json:"-"`
+	Text string
+}
+
 type Request struct {
 	prompt   string
 	topics   map[string]domain.ID
 	speakers map[string]Speaker
 	roots    map[string]domain.ID
+	sources  map[string]TextSourceCandidate
 }
 
 type routeInput struct {
-	Topics   []topicInput   `json:"visible_topics"`
-	Speakers []speakerInput `json:"visible_speakers"`
-	Message  string         `json:"message"`
-	Quote    *quoteInput    `json:"quoted_in_reply,omitempty"`
-	Project  Project        `json:"current_project"`
-	Roots    []rootInput    `json:"visible_root_candidates"`
+	Topics            []topicInput      `json:"visible_topics"`
+	Speakers          []speakerInput    `json:"visible_speakers"`
+	Message           string            `json:"message"`
+	CurrentMessageRef string            `json:"current_message_ref"`
+	Quote             *quoteInput       `json:"quoted_in_reply,omitempty"`
+	Project           Project           `json:"current_project"`
+	Roots             []rootInput       `json:"visible_root_candidates"`
+	TextSources       []textSourceInput `json:"text_sources"`
 }
 
 type topicInput struct {
@@ -98,9 +109,14 @@ type rootInput struct {
 	Label string `json:"label"`
 }
 
+type textSourceInput struct {
+	Ref  string `json:"ref"`
+	Text string `json:"text"`
+}
+
 func Build(in Input) (Request, error) {
 	if len(in.Message) > MaxMessageBytes || len(in.Topics) > MaxTopicCandidates ||
-		len(in.Speakers) > MaxSpeakerCandidates || len(in.Roots) > MaxRootCandidates ||
+		len(in.Speakers) > MaxSpeakerCandidates || len(in.Roots) > MaxRootCandidates || len(in.TextSources) > MaxTextSources ||
 		(in.Quote != nil && len(in.Quote.Message) > MaxQuoteBytes) {
 		return Request{}, ErrInputTooLarge
 	}
@@ -112,13 +128,17 @@ func Build(in Input) (Request, error) {
 		topics:   make(map[string]domain.ID, len(in.Topics)),
 		speakers: make(map[string]Speaker, len(in.Speakers)),
 		roots:    make(map[string]domain.ID, len(in.Roots)),
+		sources:  make(map[string]TextSourceCandidate, len(in.TextSources)+1),
 	}
+	request.sources[currentMessageRef] = TextSourceCandidate{Text: in.Message}
 	payload := routeInput{
-		Message:  in.Message,
-		Project:  in.Project,
-		Topics:   make([]topicInput, 0, len(in.Topics)),
-		Speakers: make([]speakerInput, 0, len(in.Speakers)),
-		Roots:    make([]rootInput, 0, len(in.Roots)),
+		Message:           in.Message,
+		CurrentMessageRef: currentMessageRef,
+		Project:           in.Project,
+		Topics:            make([]topicInput, 0, len(in.Topics)),
+		Speakers:          make([]speakerInput, 0, len(in.Speakers)),
+		Roots:             make([]rootInput, 0, len(in.Roots)),
+		TextSources:       make([]textSourceInput, 0, len(in.TextSources)),
 	}
 	seenTopics := make(map[domain.ID]string, len(in.Topics))
 	for i, topic := range in.Topics {
@@ -161,6 +181,18 @@ func Build(in Input) (Request, error) {
 		ref := "R" + strconv.Itoa(i+1)
 		seenRoots[root.ID], request.roots[ref] = struct{}{}, root.ID
 		payload.Roots = append(payload.Roots, rootInput{Ref: ref, Label: root.Label})
+	}
+	seenSources := make(map[domain.ID]bool, len(in.TextSources))
+	for i, source := range in.TextSources {
+		if len(source.Text) > MaxTextSourceBytes {
+			return Request{}, ErrInputTooLarge
+		}
+		if !validID(source.ID) || seenSources[source.ID] || !utf8.ValidString(source.Text) || strings.TrimSpace(source.Text) == "" {
+			return Request{}, fmt.Errorf("%w，原文候选无效或重复", ErrInvalidInput)
+		}
+		ref := "U" + strconv.Itoa(i+1)
+		seenSources[source.ID], request.sources[ref] = true, source
+		payload.TextSources = append(payload.TextSources, textSourceInput{Ref: ref, Text: source.Text})
 	}
 
 	raw, err := json.Marshal(payload)

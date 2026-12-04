@@ -684,7 +684,7 @@ func (fixture piFixtureRouter) ProposeMessageRoute(ctx context.Context, request 
 		"intent": intent, "topic": map[string]any{"kind": topicKind, "candidate_ref": topicRef, "new_title": nil},
 		"goal_summary": "处理离线测试请求", "speaker_refs": []string{},
 		"workspace_need": "none", "workspace_target": map[string]any{"kind": "none", "root_ref": nil},
-		"directory_limit": "unchanged", "clarification": nil,
+		"directory_limit": "unchanged", "clarification": nil, "objective_ref": nil, "acceptance_criterion": nil,
 	})
 	if err != nil {
 		return routeproposal.Proposal{}, err

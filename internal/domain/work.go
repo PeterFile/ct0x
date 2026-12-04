@@ -230,7 +230,11 @@ const TaskTextSourcesEvent = "task_text_sources"
 
 type TaskTextSources struct {
 	ObjectiveMessageID     ID     `json:"objective_message_id,omitempty"`
+	ObjectiveRevision      int64  `json:"objective_revision,omitempty"`
+	GoalSummary            string `json:"goal_summary,omitempty"`
 	AcceptanceMessageID    ID     `json:"acceptance_message_id,omitempty"`
+	AcceptanceRevision     int64  `json:"acceptance_revision,omitempty"`
+	AcceptanceQuote        string `json:"acceptance_quote,omitempty"`
 	PreparationDescription string `json:"preparation_description,omitempty"`
 }
 

@@ -12,7 +12,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const valid = `{"intent":"request_work","topic":{"kind":"existing","candidate_ref":"T1","new_title":null},"goal_summary":"修复","speaker_refs":["S1","S2"],"workspace_need":"read","clarification":null,"workspace_target":{"kind":"candidate_root","root_ref":"R1"},"directory_limit":"read_only"}`
+const valid = `{"intent":"request_work","topic":{"kind":"existing","candidate_ref":"T1","new_title":null},"goal_summary":"修复","objective_ref":null,"acceptance_criterion":null,"speaker_refs":["S1","S2"],"workspace_need":"read","clarification":null,"workspace_target":{"kind":"candidate_root","root_ref":"R1"},"directory_limit":"read_only"}`
 
 func input() routeproposal.Input {
 	return routeproposal.Input{
@@ -110,6 +110,15 @@ func TestBuildRejectsInvalidOrUnboundedInput(t *testing.T) {
 		{"oversized roots", func(i *routeproposal.Input) {
 			i.Roots = make([]routeproposal.RootCandidate, routeproposal.MaxRootCandidates+1)
 		}, routeproposal.ErrInputTooLarge},
+		{"oversized source list", func(i *routeproposal.Input) {
+			i.TextSources = make([]routeproposal.TextSourceCandidate, routeproposal.MaxTextSources+1)
+		}, routeproposal.ErrInputTooLarge},
+		{"oversized source text", func(i *routeproposal.Input) {
+			i.TextSources = []routeproposal.TextSourceCandidate{{ID: "candidate", Text: strings.Repeat("a", routeproposal.MaxTextSourceBytes+1)}}
+		}, routeproposal.ErrInputTooLarge},
+		{"duplicate source", func(i *routeproposal.Input) {
+			i.TextSources = []routeproposal.TextSourceCandidate{{ID: "candidate", Text: "甲"}, {ID: "candidate", Text: "乙"}}
+		}, routeproposal.ErrInvalidInput},
 		{"oversized encoded prompt", func(i *routeproposal.Input) { i.Message = strings.Repeat("<", routeproposal.MaxMessageBytes) }, routeproposal.ErrInputTooLarge},
 		{"missing project", func(i *routeproposal.Input) { i.Project.Name = "" }, routeproposal.ErrInvalidInput},
 		{"unknown quote topic", func(i *routeproposal.Input) { i.Quote.ThreadID = "another-thread" }, routeproposal.ErrInvalidInput},
@@ -186,7 +195,7 @@ func TestDecodeAcceptsValidUnicodeAndEmptyCandidateLists(t *testing.T) {
 		t.Fatalf("decoder did not preserve valid Unicode: %+v %v", p, err)
 	}
 
-	const textOnly = `{"intent":"discuss","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"goal_summary":"讨论","speaker_refs":[],"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
+	const textOnly = `{"intent":"discuss","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"goal_summary":"讨论","objective_ref":null,"acceptance_criterion":null,"speaker_refs":[],"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
 	r = build(t, routeproposal.Input{Message: "早。", Project: routeproposal.Project{Name: "空项目"}})
 	p, err = r.Decode(strings.NewReader(textOnly))
 	if err != nil || p.Topic.Kind != routeproposal.Timeline || p.Workspace != (routeproposal.Workspace{

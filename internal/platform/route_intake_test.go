@@ -23,7 +23,7 @@ func (r testMessageRouter) ProposeMessageRoute(ctx context.Context, request rout
 	return r(ctx, request)
 }
 
-const discussionRoute = `{"intent":"discuss","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"goal_summary":"交流情况",
+const discussionRoute = `{"intent":"discuss","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"objective_ref":null,"acceptance_criterion":null,"goal_summary":"交流情况",
 	"speaker_refs":[],"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"unchanged"}`
 
 func routedFixture(t *testing.T, router platform.MessageRouter, wrap ...func(*store.Store) domain.Store) (fixture, string) {
@@ -374,7 +374,7 @@ func TestMessageRouteUnavailableAndOutsideRootNeverDispatch(t *testing.T) {
 			return routeproposal.Proposal{}, routeproposal.ErrInvalidProposal
 		}, domain.MessageRouteUnavailable},
 		{"请求外部目录", func(_ context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
-			return req.Decode(strings.NewReader(`{"intent":"request_work","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"goal_summary":"修改其他目录",
+			return req.Decode(strings.NewReader(`{"intent":"request_work","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"objective_ref":null,"acceptance_criterion":null,"goal_summary":"修改其他目录",
                 "speaker_refs":["S1"],"workspace_need":"write","clarification":null,
                 "workspace_target":{"kind":"outside","root_ref":null},"directory_limit":"unchanged"}`))
 		}, domain.MessageRouteClarification},

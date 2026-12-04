@@ -7,6 +7,8 @@
     "intent",
     "topic",
     "goal_summary",
+    "objective_ref",
+    "acceptance_criterion",
     "speaker_refs",
     "workspace_need",
     "clarification",
@@ -61,6 +63,24 @@
     "goal_summary": {
       "type": "string",
       "maxLength": 400
+    },
+    "objective_ref": {
+      "enum": ["U1", "U2", "U3", "U4", "U5", "U6", null]
+    },
+    "acceptance_criterion": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["source_ref", "quote"],
+      "properties": {
+        "source_ref": {
+          "enum": ["U0", "U1", "U2", "U3", "U4", "U5", "U6"]
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      }
     },
     "speaker_refs": {
       "type": "array",

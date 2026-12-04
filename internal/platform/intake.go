@@ -61,7 +61,7 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 	if err != nil {
 		return nil, nil, err
 	}
-	if route.Intent == routeproposal.BeginWork && preview.Eligible {
+	if route.Intent == routeproposal.BeginWork && preview.Eligible && (op != domain.TextWork || route.ObjectiveMessageID == "") {
 		preview.Eligible = false
 		preview.Reason = "请确认这次开始的工作及执行范围"
 	}
@@ -208,10 +208,25 @@ func extractTask(r domain.Reader, source domain.Message) (chatTaskCandidate, err
 	if !candidate.known {
 		return candidate, nil
 	}
+	candidate.sources.GoalSummary = route.GoalSummary
 	if objective.ID != "" {
+		_, revision, err := currentTaskTextSource(r, source, objective.ID)
+		if err != nil {
+			return candidate, err
+		}
 		candidate.input.Title = taskRouteTitle(objective.Content)
 		candidate.input.Description += "\n" + objective.Content
-		candidate.sources.ObjectiveMessageID = objective.ID
+		candidate.sources.ObjectiveMessageID, candidate.sources.ObjectiveRevision = objective.ID, revision
+	}
+	candidate.input.Description += "\n目标摘要：" + route.GoalSummary
+	if route.Acceptance != nil {
+		acceptance, revision, err := currentRouteCriterion(r, source, *route.Acceptance)
+		if err != nil {
+			return candidate, err
+		}
+		candidate.input.Acceptance = route.Acceptance.Quote
+		candidate.sources.AcceptanceQuote = route.Acceptance.Quote
+		candidate.sources.AcceptanceMessageID, candidate.sources.AcceptanceRevision = acceptance.ID, revision
 	}
 	_, constraints, err := effectiveWork(r, source.Scope, domain.Task{}, false)
 	if err != nil {

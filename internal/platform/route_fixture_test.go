@@ -17,15 +17,18 @@ import (
 type fixtureRouteKey struct{}
 
 type fixtureRouteSpec struct {
-	Intent       routeproposal.Intent
-	Topic        routeproposal.TopicKind
-	Title        string
-	Goal         string
-	Need         routeproposal.WorkspaceNeed
-	Target       routeproposal.TargetKind
-	RootLabel    string
-	SpeakerNames []string
-	Limit        routeproposal.DirectoryLimit
+	Intent          routeproposal.Intent
+	Topic           routeproposal.TopicKind
+	Title           string
+	Goal            string
+	Need            routeproposal.WorkspaceNeed
+	Target          routeproposal.TargetKind
+	RootLabel       string
+	SpeakerNames    []string
+	Limit           routeproposal.DirectoryLimit
+	ObjectiveText   string
+	AcceptanceText  string
+	AcceptanceQuote string
 }
 
 func (f fixture) routedMessage(t *testing.T, in domain.MessageInput, key domain.Mutation, spec fixtureRouteSpec) domain.MessageResult {
@@ -110,6 +113,11 @@ func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routepro
 			Ref   string
 			Label string
 		} `json:"visible_root_candidates"`
+		CurrentMessageRef string `json:"current_message_ref"`
+		TextSources       []struct {
+			Ref  string
+			Text string
+		} `json:"text_sources"`
 	}
 	if err := json.Unmarshal([]byte(req.Prompt()), &input); err != nil {
 		return routeproposal.Proposal{}, err
@@ -177,9 +185,37 @@ func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routepro
 		}
 		speakers = append(speakers, ref)
 	}
+	textRef := func(text string) string {
+		for _, source := range input.TextSources {
+			if source.Text == text {
+				return source.Ref
+			}
+		}
+		return ""
+	}
+	var objective any
+	if spec.ObjectiveText != "" {
+		ref := textRef(spec.ObjectiveText)
+		if ref == "" {
+			return routeproposal.Proposal{}, fmt.Errorf("test objective %q missing from routing input", spec.ObjectiveText)
+		}
+		objective = ref
+	}
+	var criterion any
+	if spec.AcceptanceQuote != "" {
+		ref := input.CurrentMessageRef
+		if spec.AcceptanceText != "" {
+			ref = textRef(spec.AcceptanceText)
+		}
+		if ref == "" {
+			return routeproposal.Proposal{}, fmt.Errorf("test criterion %q missing from routing input", spec.AcceptanceText)
+		}
+		criterion = map[string]any{"source_ref": ref, "quote": spec.AcceptanceQuote}
+	}
 	raw, err := json.Marshal(map[string]any{
 		"intent": spec.Intent, "topic": topic, "goal_summary": spec.Goal, "speaker_refs": speakers,
 		"workspace_need": spec.Need, "clarification": clarification, "workspace_target": target, "directory_limit": spec.Limit,
+		"objective_ref": objective, "acceptance_criterion": criterion,
 	})
 	if err != nil {
 		return routeproposal.Proposal{}, err

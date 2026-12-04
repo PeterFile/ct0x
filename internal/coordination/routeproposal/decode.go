@@ -30,7 +30,8 @@ func (r Request) Decode(output io.Reader) (Proposal, error) {
 }
 
 func (r Request) decode(raw []byte) (Proposal, error) {
-	fields, err := exactObject(raw, "intent", "topic", "goal_summary", "speaker_refs", "workspace_need", "clarification", "workspace_target", "directory_limit")
+	fields, err := exactObject(raw, "intent", "topic", "goal_summary", "speaker_refs", "workspace_need", "clarification",
+		"workspace_target", "directory_limit", "objective_ref", "acceptance_criterion")
 	if err != nil {
 		return Proposal{}, err
 	}
@@ -46,8 +47,8 @@ func (r Request) decode(raw []byte) (Proposal, error) {
 		return p, errors.New("意图超出枚举范围")
 	}
 	p.GoalSummary, err = jsonText(fields["goal_summary"], maxGoalRunes)
-	if err != nil {
-		return p, err
+	if err != nil || strings.TrimSpace(p.GoalSummary) == "" {
+		return p, errors.New("目标摘要须为非空且有界的文本")
 	}
 	if p.Intent == Clarify {
 		p.Clarification, err = jsonText(fields["clarification"], maxClarifyRunes)
@@ -66,6 +67,14 @@ func (r Request) decode(raw []byte) (Proposal, error) {
 		return p, err
 	}
 	p.Workspace, err = r.decodeWorkspace(fields, p.Intent)
+	if err != nil {
+		return p, err
+	}
+	p.ObjectiveMessageID, err = r.decodeObjective(fields["objective_ref"], p.Intent)
+	if err != nil {
+		return p, err
+	}
+	p.Acceptance, err = r.decodeCriterion(fields["acceptance_criterion"], p.Intent)
 	return p, err
 }
 

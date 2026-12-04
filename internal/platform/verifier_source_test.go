@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -34,13 +35,18 @@ func TestIndependentVerifierUsesCurrentTaskSources(t *testing.T) {
 			}
 			sources := map[string]domain.Message{constraint: publish(constraint)}
 			kept := publish("补充约束：保留样本来源")
+			f.seedThreadFact(t, sources[constraint], domain.ThreadConstraint, 4)
+			f.seedThreadFact(t, kept, domain.ThreadConstraint, 4)
 			request := "请整理样本报告"
+			spec := fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理样本报告"}
 			if tc.explicit {
 				sources[goal] = publish("目标：" + goal)
 				sources[acceptance] = publish("验收：" + acceptance)
 				request = "按刚才讨论的开始做"
+				spec = fixtureRouteSpec{Intent: routeproposal.BeginWork, Goal: goal, ObjectiveText: sources[goal].Content,
+					AcceptanceText: sources[acceptance].Content, AcceptanceQuote: acceptance}
 			}
-			admitted := f.message(t, domain.MessageInput{ThreadID: a.ThreadID, Content: request, RecipientMemberIDs: []domain.ID{owner.ID}}, key("admit report"))
+			admitted := f.routedMessage(t, domain.MessageInput{ThreadID: a.ThreadID, Content: request, RecipientMemberIDs: []domain.ID{owner.ID}}, key("admit report"), spec)
 			task := admitted.Task
 			if tc.approval {
 				if admitted.Decision == nil || task != nil {
@@ -104,7 +110,10 @@ func TestIndependentVerifierUsesPreparationTaskSources(t *testing.T) {
 	f, owner, verifier, a, b := verifierSourceFixture(t, true)
 	kept := f.message(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "必须列出记录来源", Routing: domain.RoutePublic}, key("kept constraint")).Message
 	moved := f.message(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "补充约束：标记待归档的编号", Routing: domain.RoutePublic}, key("moved constraint")).Message
-	parent := f.message(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "请整理样本报告", RecipientMemberIDs: []domain.ID{owner.ID}}, key("parent report"))
+	f.seedThreadFact(t, kept, domain.ThreadConstraint, 4)
+	f.seedThreadFact(t, moved, domain.ThreadConstraint, 4)
+	parent := f.routedMessage(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "请整理样本报告", RecipientMemberIDs: []domain.ID{owner.ID}}, key("parent report"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理样本报告"})
 	if parent.Task == nil || !strings.Contains(parent.Task.Description, moved.Content) {
 		t.Fatalf("parent did not capture the original discussion: %+v", parent.Task)
 	}
@@ -172,7 +181,9 @@ func TestIndependentVerifierUsesRepairTaskSources(t *testing.T) {
 	moved := publish("目标：" + goal)
 	criterion := publish("验收：" + acceptance)
 	kept := publish("必须保留样本登记时间")
-	parent := f.message(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "按刚才讨论的开始做", RecipientMemberIDs: []domain.ID{owner.ID}}, key("parent report"))
+	f.seedThreadFact(t, kept, domain.ThreadConstraint, 4)
+	parent := f.routedMessage(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "按刚才讨论的开始做", RecipientMemberIDs: []domain.ID{owner.ID}}, key("parent report"),
+		fixtureRouteSpec{Intent: routeproposal.BeginWork, Goal: goal, ObjectiveText: moved.Content, AcceptanceText: criterion.Content, AcceptanceQuote: acceptance})
 	if parent.Task == nil || parent.Task.Acceptance != acceptance {
 		t.Fatalf("missing the original task acceptance: %+v", parent.Task)
 	}

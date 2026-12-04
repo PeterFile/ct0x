@@ -324,6 +324,11 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 		} else if text.includeDescription && text.Description != "" {
 			facts[goal].Content = text.Title + "\n" + text.Description
 		}
+		if text.AcceptanceSourceID != "" {
+			facts = append(facts, domain.ThreadFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: facts[goal].Revision,
+				Kind: domain.ThreadConstraint, Content: "验收条件：" + text.Acceptance, SourceMessageID: text.AcceptanceSourceID,
+				SourceSequence: text.acceptanceSequence, ConfirmedAt: facts[goal].ConfirmedAt})
+		}
 		return facts, nil
 	}
 	if text.Title == "" {

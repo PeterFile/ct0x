@@ -178,7 +178,7 @@ func (s *Service) evaluateMessageRoute(ctx context.Context, id domain.ID, state 
 	if err == nil {
 		err = routeCtx.Err()
 	}
-	if err == nil && !envelope.Snapshot.containsProposal(proposal) {
+	if err == nil && !envelope.Snapshot.containsProposal(proposal, envelope.Input.Content) {
 		err = routeproposal.ErrInvalidProposal
 	}
 	switch {
@@ -218,7 +218,7 @@ func (s *Service) finishMessageRoute(ctx context.Context, record domain.Idempote
 				if err != nil {
 					return err
 				}
-				if routeIdentity(snap) != routeIdentity(envelope.Snapshot) || !snap.containsProposal(*result.Proposal) {
+				if routeIdentity(snap) != routeIdentity(envelope.Snapshot) || !snap.containsProposal(*result.Proposal, envelope.Input.Content) {
 					return domain.PreconditionFailed
 				}
 			}
@@ -363,7 +363,7 @@ func messageRouteProposal(r domain.Reader, source domain.Message) (routeproposal
 	return *state.Facts.Proposal, true, nil
 }
 
-func (snap routeSnapshot) containsProposal(p routeproposal.Proposal) bool {
+func (snap routeSnapshot) containsProposal(p routeproposal.Proposal, content string) bool {
 	switch p.Intent {
 	case routeproposal.Discuss, routeproposal.DiscussOnly, routeproposal.RequestWork, routeproposal.BeginWork, routeproposal.AddConstraint, routeproposal.HoldWork, routeproposal.Clarify:
 	default:
@@ -387,6 +387,9 @@ func (snap routeSnapshot) containsProposal(p routeproposal.Proposal) bool {
 	}
 	if len(p.Speakers) > 6 || strings.TrimSpace(p.GoalSummary) == "" || len([]rune(p.GoalSummary)) > 400 || len([]rune(p.Clarification)) > 200 ||
 		(p.Intent == routeproposal.Clarify) != (strings.TrimSpace(p.Clarification) != "") {
+		return false
+	}
+	if !snap.matchesTaskText(p, content) {
 		return false
 	}
 	for i, c := range p.Speakers {

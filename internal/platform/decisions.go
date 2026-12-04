@@ -98,7 +98,10 @@ func withdrawCorrectedAuthorizations(tx domain.Transaction, events *[]domain.Eve
 		return err
 	}
 	for _, decision := range decisions {
-		_, err := authoritySourceCurrent(tx, decision.Scope, decision.SourceMessageID)
+		request, err := authoritySourceCurrent(tx, decision.Scope, decision.SourceMessageID)
+		if err == nil && decision.Question.RequestedTask != nil {
+			err = checkApprovedTaskText(tx, request, *decision.Question.RequestedTask)
+		}
 		if err == nil {
 			continue
 		}
@@ -239,6 +242,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, err
 			}
 			request := *d.Question.RequestedTask
+			if err := checkApprovedTaskText(tx, source, request); err != nil {
+				return d, err
+			}
 			if worker == "" {
 				worker = request.AssigneeMemberID
 			}

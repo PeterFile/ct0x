@@ -109,7 +109,7 @@ func routedWork(r domain.Reader, source domain.Message) (routeproposal.Proposal,
 	if route.Intent != routeproposal.BeginWork {
 		return route, domain.Message{}, "", nil
 	}
-	prior, err := routedObjective(r, source)
+	prior, err := routedObjective(r, source, route.ObjectiveMessageID)
 	if err != nil || prior.ID == "" {
 		return route, prior, "", err
 	}
@@ -117,7 +117,7 @@ func routedWork(r domain.Reader, source domain.Message) (routeproposal.Proposal,
 	if err != nil {
 		return route, prior, "", err
 	}
-	if !typed {
+	if !typed || earlier.Intent != routeproposal.RequestWork {
 		if route.Workspace.Need != routeproposal.NoWorkspaceNeed {
 			return route, prior, "原始目标缺少当前目录授权所需的结构化证据，请重新确认该请求", nil
 		}
@@ -133,18 +133,24 @@ func routedWork(r domain.Reader, source domain.Message) (routeproposal.Proposal,
 	return route, prior, "", nil
 }
 
-func routedObjective(r domain.Reader, source domain.Message) (domain.Message, error) {
+func routedObjective(r domain.Reader, source domain.Message, proposed domain.ID) (domain.Message, error) {
 	recorded, err := r.TaskTextSources(source.Scope, source.ID)
 	if err == nil && recorded.ObjectiveMessageID != "" {
-		previous, err := r.Message(source.Scope, recorded.ObjectiveMessageID)
-		if errors.Is(err, domain.NotFound) || (err == nil && (previous.SourceKind != domain.SourceUser ||
-			previous.SenderID != domain.LocalUser || previous.Scope != source.Scope || previous.Sequence >= source.Sequence)) {
-			return domain.Message{}, directoryPrecondition("原始确认目标已不属于此话题")
+		previous, revision, err := currentTaskTextSource(r, source, recorded.ObjectiveMessageID)
+		if err == nil && (previous.Sequence >= source.Sequence || (recorded.GoalSummary != "" && revision != recorded.ObjectiveRevision)) {
+			return domain.Message{}, taskTextStale
 		}
 		return previous, err
 	}
 	if err != nil && !errors.Is(err, domain.NotFound) {
 		return domain.Message{}, err
+	}
+	if proposed != "" {
+		previous, _, err := currentTaskTextSource(r, source, proposed)
+		if err == nil && previous.Sequence >= source.Sequence {
+			return domain.Message{}, taskTextStale
+		}
+		return previous, err
 	}
 	if source.ReplyToMessageID != "" {
 		original, err := r.Message(source.Scope, source.ReplyToMessageID)

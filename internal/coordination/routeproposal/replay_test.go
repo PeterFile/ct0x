@@ -101,9 +101,14 @@ func TestReplayMeasuredWorkspaceProposals(t *testing.T) {
 		replayed[id] = true
 		t.Run(id, func(t *testing.T) {
 			in.Message = cases[id]
-			p, err := build(t, in).Decode(bytes.NewReader(row.Output))
+			saved := bytes.TrimSpace(row.Output)
+			if len(saved) <= 2 || saved[0] != '{' || saved[len(saved)-1] != '}' {
+				t.Fatal("recorded proposal is not a JSON object")
+			}
+			replay := string(saved[:len(saved)-1]) + `,"objective_ref":null,"acceptance_criterion":null}`
+			p, err := build(t, in).Decode(strings.NewReader(replay))
 			if err != nil {
-				t.Fatalf("recorded model proposal rejected: %v", err)
+				t.Fatalf("replay with synthetic null task text fields rejected: %v", err)
 			}
 			if p.Workspace != (routeproposal.Workspace{
 				Need: gold.Need, Target: gold.Kind, Limit: gold.Limit,

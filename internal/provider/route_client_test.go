@@ -23,12 +23,12 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const routeFixtureProposal = `{"intent":"discuss","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"goal_summary":"只讨论","speaker_refs":[],"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
+const routeFixtureProposal = `{"intent":"discuss","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"goal_summary":"只讨论","objective_ref":null,"acceptance_criterion":{"source_ref":"U0","quote":"全部回归检查通过"},"speaker_refs":[],"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
 
 func fixtureRouteRequest(t *testing.T) routeproposal.Request {
 	t.Helper()
 	request, err := routeproposal.Build(routeproposal.Input{
-		Message: "只讨论下一步。", Project: routeproposal.Project{Name: "合成项目"},
+		Message: "只讨论下一步。验收条件：全部回归检查通过。", Project: routeproposal.Project{Name: "合成项目"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +54,7 @@ func TestMessageRouteRunsBoundedEphemeralTurn(t *testing.T) {
 			router, cmd, _ := fixtureMessageRouter(t, mode)
 			p, err := router.ProposeMessageRoute(t.Context(), fixtureRouteRequest(t))
 			if err != nil || p.Intent != routeproposal.Discuss || p.Workspace.Limit != routeproposal.NoAccess ||
+				p.Acceptance == nil || p.Acceptance.MessageID != "" || p.Acceptance.Quote != "全部回归检查通过" ||
 				cmd.ProcessState == nil || !cmd.ProcessState.Success() {
 				t.Fatalf("proposal=%+v, process=%v, error=%v", p, cmd.ProcessState, err)
 			}
@@ -269,7 +270,9 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 			if json.Unmarshal(f.Params, &args) != nil || args.ThreadID != threadID ||
 				args.Environments == nil || len(args.Environments) != 0 || len(args.Input) != 1 || args.Input[0].Type != "text" ||
 				!json.Valid([]byte(args.Input[0].Text)) || args.OutputSchema["$schema"] != nil ||
-				!bytes.Contains(args.OutputSchema["properties"], []byte("workspace_target")) {
+				!bytes.Contains(args.OutputSchema["properties"], []byte("workspace_target")) ||
+				!bytes.Contains(args.OutputSchema["required"], []byte(`"objective_ref"`)) ||
+				!bytes.Contains(args.OutputSchema["required"], []byte(`"acceptance_criterion"`)) {
 				t.Fatalf("unsafe turn/start %s", f.Params)
 			}
 			accept := func() { reply(map[string]any{"turn": map[string]string{"id": turnID, "status": "inProgress"}}) }
