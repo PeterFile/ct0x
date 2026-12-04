@@ -151,8 +151,25 @@ func (s *Service) submissionWorktreeSeal(ctx context.Context, projectID, taskID,
 		return seal, func() {}, nil
 	}
 	unlock := s.guardFiles("turn:" + string(a.TurnID))
-	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) { return readWorktreeReview(r, projectID, attemptID) })
-	if err == nil {
+	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
+		state, err := readWorktreeReview(r, projectID, attemptID)
+		if err != nil || state.turn.State != domain.RunSucceeded || state.attempt.State != domain.RunSucceeded ||
+			state.turn.Receipt == nil || state.turn.Receipt.NativeWorker == nil {
+			return state, err
+		}
+		tree, err := r.NativeVerificationTree(state.turn.Scope, state.attempt.ID)
+		if errors.Is(err, domain.NotFound) {
+			return state, nil
+		}
+		if err == nil {
+			if tree.AuthorTurnID != state.turn.ID || tree.AttemptID != state.attempt.ID || tree.Seal.Revision != state.revision {
+				return state, nativeVerificationUnavailable
+			}
+			seal = tree.Seal
+		}
+		return state, err
+	})
+	if err == nil && seal.Revision == "" {
 		seal, err = s.snapshotWorktree(ctx, state.attempt, state.root)
 	}
 	if err != nil {

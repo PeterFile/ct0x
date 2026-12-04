@@ -254,6 +254,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		var task domain.TaskDetails
 		var attempt domain.Attempt
+		var pinnedVerifier bool
 		if w.TaskID != "" {
 			task, err = tx.Task(w.Scope, w.TaskID)
 			if err != nil {
@@ -271,12 +272,14 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 			switch {
 			case verifying:
-				if _, err := verificationForWake(tx, w, task, p, member); err != nil {
+				work, err := verificationForWake(tx, w, task, p, member)
+				if err != nil {
 					if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) {
 						return suppress()
 					}
 					return err
 				}
+				pinnedVerifier = work.tree != nil
 			case task.Assignment.MemberID != member.ID:
 				if _, err := s.delegationForLaunch(tx, w, task, p, member); errors.Is(err, domain.Conflict) {
 					return domain.Conflict
@@ -335,6 +338,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		status := s.providerStatus(member.ProviderID)
 		if verifying {
+			if pinnedVerifier && !s.supportsPinnedVerifier(status) {
+				return suppress()
+			}
 			if _, err := s.verifierProviderAccount(status, member.Model); err != nil {
 				if !readyProvider(status) {
 					return domain.Conflict
@@ -557,17 +563,31 @@ func (s *Service) execute(ctx context.Context, job run) {
 			receipt.Reason = budget.Error()
 		}
 	}
+	var privateRoot string
+	if job.attempt.Worktree != nil {
+		privateRoot = job.attempt.Worktree.Path
+	}
 	if err == nil {
-		if native, ok := s.provider.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
-			plan.request.NativeScope, err = s.nativeExecutionScope(ctx, job)
-			if err == nil && plan.request.NativeScope != nil {
-				scope := *plan.request.NativeScope
-				plan.request.CWD = scope.WorkingDir
-				err = s.validateNativeScopeRoots(scope, job.attempt.Worktree)
-				if err == nil {
-					plan.nativeBaseline, err = s.captureNativeBaseline(ctx, job.turn, scope)
-				}
+		if strings.HasPrefix(job.wakeup.Reason, verifierPrefix) {
+			plan.pinnedVerifier, plan.request.NativeScope, err = s.preparePinnedVerifier(ctx, job)
+			if plan.pinnedVerifier != nil {
+				privateRoot = plan.pinnedVerifier.tree.Path
+				defer func() {
+					cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+					defer cancel()
+					s.releasePinnedVerifier(cleanup, job.turn.ID, plan.pinnedVerifier)
+				}()
 			}
+		} else if native, ok := s.provider.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
+			plan.request.NativeScope, err = s.nativeExecutionScope(ctx, job)
+		}
+	}
+	if err == nil && plan.request.NativeScope != nil {
+		scope := *plan.request.NativeScope
+		plan.request.CWD = scope.WorkingDir
+		err = s.validateNativeScopeRoots(scope, privateRoot)
+		if err == nil {
+			plan.nativeBaseline, err = s.captureNativeBaseline(ctx, job.turn, scope)
 		}
 	}
 	if err == nil && plan.request.CWD == "" {
@@ -576,7 +596,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 	if err == nil {
 		receipt, err = s.provider.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
-			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil {
+			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil && e.VerificationCommand == nil {
 				s.publishProviderActivity(job, e)
 				return nil
 			}
@@ -607,7 +627,11 @@ func (s *Service) execute(ctx context.Context, job run) {
 			receipt.Reason = "执行未完成，查看运行状态或对账"
 		}
 	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	saveTimeout := 10 * time.Second
+	if plan.request.NativeScope != nil && job.attempt.Worktree != nil && receipt.State == domain.RunSucceeded {
+		saveTimeout += 90 * time.Second
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
 	if err := s.finishRun(saveCtx, job, receipt, plan); err != nil {
 		slog.Error("执行回执落盘失败", "turn_id", job.turn.ID, "error", err)
@@ -784,9 +808,12 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 			}
 		}
 		if e.NativeWorker != nil {
-			if err := armNativeWorker(tx, job, plan.request.NativeScope, *e.NativeWorker, plan.nativeBaseline); err != nil {
+			if err := armNativeWorker(tx, job, plan.request.NativeScope, *e.NativeWorker, plan.nativeBaseline, plan.pinnedVerifier); err != nil {
 				return err
 			}
+		}
+		if e.VerificationCommand != nil {
+			return recordNativeVerificationCommand(tx, job, plan.pinnedVerifier, *e.VerificationCommand)
 		}
 		if e.Process != nil {
 			t.Process = *e.Process
@@ -837,12 +864,22 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	release := s.guardFiles("turn:" + string(job.turn.ID))
 	defer release()
 	var seal domain.WorktreeSeal
+	var authorTree domain.NativeVerificationTree
 	workerDrained := plan.request.NativeScope == nil || receipt.NativeWorker != nil && receipt.NativeWorker.Drained
 	if workerDrained && receipt.State == domain.RunSucceeded && job.attempt.Worktree != nil {
 		var err error
-		seal, err = s.captureWorktreeSeal(ctx, job)
-		if err != nil {
-			slog.Error("工作树终态快照失败", "attempt_id", job.attempt.ID, "error", err)
+		if plan.request.NativeScope != nil {
+			authorTree, err = s.captureAuthorVerificationTree(ctx, job, receipt, plan.request.NativeScope)
+			if err != nil {
+				slog.Error("固定代码快照保存失败", "attempt_id", job.attempt.ID, "error", err)
+			}
+		}
+		seal = authorTree.Seal
+		if seal.Revision == "" {
+			seal, err = s.captureWorktreeSeal(ctx, job)
+			if err != nil {
+				slog.Error("工作树终态快照失败", "attempt_id", job.attempt.ID, "error", err)
+			}
 		}
 	}
 	var finalState domain.RunState
@@ -955,6 +992,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			if receipt.State == domain.RunSucceeded && seal.Revision != "" {
 				if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {
 					return err
+				}
+				if authorTree.Pack.SHA256 != "" {
+					if err := writeTerminalNativeVerificationTree(tx, t.Scope, authorTree); err != nil {
+						return err
+					}
 				}
 			}
 			if receipt.State == domain.RunSucceeded && job.attempt.ID != "" && len(plan.workInputs) != 0 {

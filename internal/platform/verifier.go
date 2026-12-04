@@ -30,6 +30,7 @@ type verificationWork struct {
 	request    domain.Verification
 	submission domain.Submission
 	artifacts  map[domain.ArtifactRef]domain.ArtifactVersion
+	tree       *domain.NativeVerificationTree
 }
 
 type verificationContext struct {
@@ -215,6 +216,7 @@ type verificationTarget struct {
 	submission domain.Submission
 	scope      domain.Scope
 	policy     domain.Policy
+	tree       *domain.NativeVerificationTree
 }
 
 type verifierAccount struct {
@@ -282,10 +284,13 @@ func loadVerificationTarget(r domain.Reader, scope domain.Scope, taskID, subID d
 		return target, domain.NotFound
 	}
 	target.policy, err = taskAuthority(r, target.scope, task)
+	if err == nil {
+		target.tree, err = nativeVerificationTreeForSubmission(r, target.scope, target.submission)
+	}
 	return target, err
 }
 
-func verificationCandidates(r domain.Reader, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.Page[domain.Member], error) {
+func (s *Service) verificationCandidates(r domain.Reader, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.Page[domain.Member], error) {
 	target, err := loadVerificationTarget(r, scope, taskID, subID)
 	if err != nil {
 		return domain.Page[domain.Member]{}, err
@@ -301,7 +306,8 @@ func verificationCandidates(r domain.Reader, scope domain.Scope, taskID, subID d
 	page, err := r.Members(target.scope, q)
 	if err == nil {
 		page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
-			return !verifierEligibleForSubmission(target.task, target.submission, member, reportAuthors) || verifierAuthoredArtifact(member.ID, versions)
+			return !verifierEligibleForSubmission(target.task, target.submission, member, reportAuthors) ||
+				verifierAuthoredArtifact(member.ID, versions) || (target.tree != nil && !s.supportsPinnedVerifier(s.providerStatus(member.ProviderID)))
 		})
 	}
 	return page, err
@@ -392,7 +398,7 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 	ctx, cancel := context.WithTimeout(ctx, verifierCandidateBudget)
 	defer cancel()
 	batch, err := view(ctx, s, func(r domain.Reader) (verifierCandidateBatch, error) {
-		page, err := verificationCandidates(r, scope, taskID, subID, q)
+		page, err := s.verificationCandidates(r, scope, taskID, subID, q)
 		if err != nil {
 			return verifierCandidateBatch{}, err
 		}
@@ -401,7 +407,7 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 			return batch, nil
 		}
 		q.Limit = verifierCandidateConcurrency
-		page, err = verificationCandidates(r, scope, taskID, subID, q)
+		page, err = s.verificationCandidates(r, scope, taskID, subID, q)
 		return s.candidateAccounts(page.Items), err
 	})
 	if err != nil {
@@ -412,7 +418,7 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 	s.checkCandidateAccounts(probeCtx, batch.probes, batch.checked)
 	cancelProbes()
 	return view(ctx, s, func(r domain.Reader) (domain.VerificationCandidatePage, error) {
-		page, err := verificationCandidates(r, scope, taskID, subID, q)
+		page, err := s.verificationCandidates(r, scope, taskID, subID, q)
 		result := domain.VerificationCandidatePage{Page: page}
 		if err == nil {
 			result.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
@@ -452,7 +458,7 @@ func loadVerificationRequest(r domain.Reader, scope domain.Scope, taskID domain.
 	}
 	artifacts, err := checkVerifierEligibility(r, target.scope, target.task, target.submission, member)
 	if err == nil {
-		_, err = verificationPrompt(r, target.scope, target.task, target.submission)
+		_, err = verificationPrompt(r, target.scope, target.task, target.submission, target.tree != nil)
 		var budget *contextpack.BudgetError
 		if errors.As(err, &budget) {
 			err = domain.Problem{Code: domain.PreconditionFailed, Message: fmt.Sprintf(
@@ -506,7 +512,11 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
-	checked, checkErr := s.verifierProviderAccount(s.providerStatus(snapshot.member.ProviderID), snapshot.member.Model)
+	status := s.providerStatus(snapshot.member.ProviderID)
+	checked, checkErr := s.verifierProviderAccount(status, snapshot.member.Model)
+	if checkErr == nil && snapshot.tree != nil && !s.supportsPinnedVerifier(status) {
+		checkErr = domain.Problem{Code: domain.Unavailable, Message: "该验证成员没有就绪的只读内核运行器"}
+	}
 	if checkErr == nil {
 		checkErr = s.checkVerificationArtifactDelivery(ctx, snapshot.artifacts)
 	}
@@ -519,15 +529,20 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil {
 			return out, err
 		}
-		current, err := s.verifierProviderAccount(s.providerStatus(target.member.ProviderID), target.member.Model)
+		status := s.providerStatus(target.member.ProviderID)
+		current, err := s.verifierProviderAccount(status, target.member.Model)
 		if err != nil {
 			return out, err
 		}
-		if current != checked {
+		if current != checked || (target.tree == nil) != (snapshot.tree == nil) ||
+			(target.tree != nil && *target.tree != *snapshot.tree) {
 			return out, domain.PreconditionFailed
 		}
 		if checkErr != nil {
 			return out, checkErr
+		}
+		if target.tree != nil && !s.supportsPinnedVerifier(status) {
+			return out, domain.Problem{Code: domain.Unavailable, Message: "该验证成员没有就绪的只读内核运行器"}
 		}
 		task, sub, submittedScope := target.task, target.submission, target.scope
 		id := newID()
@@ -546,7 +561,16 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		emit(events, domain.EventTask, submittedScope, taskID)
 		request := out
 		request.DeliveryID = delivery.ID
-		return out, tx.InsertVerification(submittedScope, request)
+		if err := tx.InsertVerification(submittedScope, request); err != nil {
+			return out, err
+		}
+		if target.tree != nil {
+			pin := makeNativeVerificationTarget(request.ID, sub.ID, *target.tree)
+			if err := insertNativeVerificationAudit(tx, submittedScope, "verification", request.ID, domain.NativeVerificationTargetEvent, pin); err != nil {
+				return out, err
+			}
+		}
+		return out, nil
 	})
 }
 
@@ -670,6 +694,20 @@ func verificationForWake(r domain.Reader, w domain.Wakeup, task domain.TaskDetai
 		return work, domain.PreconditionFailed
 	}
 	work.artifacts, err = checkVerifierEligibility(r, scope, task, work.submission, member)
+	if err != nil {
+		return work, err
+	}
+	work.tree, err = nativeVerificationTreeForSubmission(r, scope, work.submission)
+	if err != nil || work.tree == nil {
+		return work, err
+	}
+	if work.request.DeliveryID != w.DeliveryID {
+		return work, nativeVerificationUnavailable
+	}
+	pin, err := r.NativeVerificationTarget(scope, work.request.ID)
+	if errors.Is(err, domain.NotFound) || err == nil && pin != makeNativeVerificationTarget(work.request.ID, work.submission.ID, *work.tree) {
+		return work, nativeVerificationUnavailable
+	}
 	return work, err
 }
 
@@ -747,6 +785,15 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 			work, err := currentVerificationWork(tx, a)
 			if err != nil {
 				return domain.Verification{}, err
+			}
+			if in.Outcome == domain.VerificationPassed && work.tree != nil {
+				proven, err := tx.SuccessfulNativeVerificationCommand(a.turn.Scope, a.turn.ID, work.request.ID)
+				if err != nil {
+					return domain.Verification{}, err
+				}
+				if !proven {
+					return domain.Verification{}, domain.Problem{Code: domain.PreconditionFailed, Message: "当前固定代码快照尚无完成并成功退出的验证命令"}
+				}
 			}
 			var artifactReadSequence int64
 			if in.Outcome == domain.VerificationPassed && len(work.submission.Artifacts) != 0 {

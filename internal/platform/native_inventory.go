@@ -31,13 +31,13 @@ func (s *Service) nativeInventoryDir() string {
 	return filepath.Join(s.cfg.DataDir, "native-inventories")
 }
 
-func (s *Service) validateNativeScopeRoots(scope domain.NativeExecutionScope, tree *domain.Worktree) error {
+func (s *Service) validateNativeScopeRoots(scope domain.NativeExecutionScope, privateRoot string) error {
 	blocked, err := workspacefs.NativeHostCredentialPaths()
 	if err != nil {
 		return err
 	}
 	for _, root := range scope.Roots {
-		isolatedTree := tree != nil && containsPath(tree.Path, root.Path)
+		isolatedTree := privateRoot != "" && containsPath(privateRoot, root.Path)
 		if containsPath(root.Path, s.cfg.DataDir) || (containsPath(s.cfg.DataDir, root.Path) && !isolatedTree) {
 			return domain.Problem{Code: domain.Forbidden, Message: "目录授权与工作台私有数据重叠"}
 		}

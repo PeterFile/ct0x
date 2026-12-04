@@ -247,6 +247,15 @@ func (t *PinnedVerificationTree) Close() error {
 	return err
 }
 
+func (t *PinnedVerificationTree) Retain() error {
+	if t.parent == nil {
+		return nil
+	}
+	err := t.parent.Close()
+	t.parent = nil
+	return err
+}
+
 func makePinnedVerificationTree(parentPath string) (*PinnedVerificationTree, string, error) {
 	parent, err := openPinnedVerificationPrivateRoot(parentPath)
 	if err != nil {
@@ -350,7 +359,8 @@ func openPinnedVerificationPrivateRoot(path string) (*os.Root, error) {
 func validPinnedVerificationBinding(b PinnedVerificationBinding) bool {
 	return worktreeID.MatchString(string(b.Scope.ProjectID)) && worktreeID.MatchString(string(b.Scope.ChannelID)) &&
 		worktreeID.MatchString(string(b.Scope.ThreadID)) &&
-		worktreeID.MatchString(string(b.TaskID)) && worktreeID.MatchString(string(b.AttemptID)) && worktreeID.MatchString(string(b.SubmissionID))
+		worktreeID.MatchString(string(b.TaskID)) && worktreeID.MatchString(string(b.AttemptID)) &&
+		(b.SubmissionID == "" || worktreeID.MatchString(string(b.SubmissionID)))
 }
 
 func pinnedVerificationObjectFormat(oid string) string {

@@ -215,12 +215,13 @@ type RunRequest struct {
 }
 
 type ProviderEvent struct {
-	NativeWorker    *NativeWorkerLease
-	Activity        *ProviderActivity
-	Process         *ProcessIdentity
-	AcceptedAt      *time.Time
-	NativeSessionID string
-	Selection       ProviderSelection
+	VerificationCommand *NativeVerificationCommand
+	NativeWorker        *NativeWorkerLease
+	Activity            *ProviderActivity
+	Process             *ProcessIdentity
+	AcceptedAt          *time.Time
+	NativeSessionID     string
+	Selection           ProviderSelection
 }
 
 type CompactionReceipt struct {
