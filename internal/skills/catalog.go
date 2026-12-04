@@ -228,6 +228,9 @@ func (root Root) entry(id Identity, metadata Metadata) Entry {
 func (c *Catalog) inspect(root openedRoot, name string, remaining int64) (Metadata, string, int64, error) {
 	skill, err := root.handle.OpenRoot(name + "/.")
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Metadata{}, "", 0, fmt.Errorf("%w：%w", invalid("技能目录不存在"), os.ErrNotExist)
+		}
 		return Metadata{}, "", 0, invalid("技能目录越界或无法打开")
 	}
 	defer skill.Close()
