@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,6 +20,14 @@ type queuedInput struct {
 
 func persistQueuedInputs(t *testing.T, f fixture, scope domain.Scope, inputs []queuedInput) {
 	t.Helper()
+	if slices.ContainsFunc(inputs, func(in queuedInput) bool {
+		return in.reason == "discussion_invitation" || in.reason == "discussion_reply"
+	}) {
+		_, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true, DiscussionBudget: 4, MaxInviteHops: 2}, key("scheduler discussion policy"))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		for _, in := range inputs {
 			msgID, deliveryID, wakeupID := domain.ID("message:"+in.text), domain.ID("delivery:"+in.text), domain.ID("wakeup:"+in.text)
@@ -33,6 +42,18 @@ func persistQueuedInputs(t *testing.T, f fixture, scope domain.Scope, inputs []q
 			if err := tx.SaveWakeup(domain.Wakeup{ID: wakeupID, Scope: scope, DeliveryID: deliveryID, MemberID: in.member,
 				Reason: in.reason, State: domain.WakeupPending, CreatedAt: in.at, UpdatedAt: in.at}); err != nil {
 				return err
+			}
+			if in.reason == "discussion_invitation" || in.reason == "discussion_reply" {
+				discussion := domain.Discussion{Scope: scope, OriginMessageID: msgID, RootInviterID: in.member,
+					MaxInviteHops: 2, MaxTargetedWakes: 4, CreatedAt: in.at}
+				if err := tx.InsertDiscussion(discussion); err != nil {
+					return err
+				}
+				event := domain.DiscussionEvent{Scope: scope, OriginMessageID: msgID, MessageID: msgID, SourceMessageID: msgID,
+					Kind: domain.DiscussionInvite, ActorID: domain.LocalUser, RecipientID: in.member, DeliveryID: deliveryID, CreatedAt: in.at}
+				if err := tx.InsertDiscussionEvent(event); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

@@ -144,7 +144,7 @@ func (s toolSchema) accepts(decoder *json.Decoder) bool {
 var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolPage](domain.ToolListMembers, "列出当前频道成员"),
 	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember, "在当前频道创建成员"),
-	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage, "发出当前话题的消息"),
+	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage, "发出当前话题的消息。讨论需要接力时，可用 list_members 取得多个成员 ID，再传入 recipient_member_ids"),
 	makeTool[domain.ToolPage](domain.ToolReadChannel, "读取当前频道"),
 	makeTool[domain.ToolSearchHistoryInput](domain.ToolSearchHistory, "检索当前频道的历史消息"),
 	makeTool[domain.ToolReadHistoryInput](domain.ToolReadHistory, "读取当前频道的历史消息"),

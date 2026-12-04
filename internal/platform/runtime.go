@@ -229,6 +229,15 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				return domain.Conflict
 			}
 		}
+		if isDiscussionWake(w.Reason) {
+			allowed, err := discussionWakeAllowed(tx, w)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return suppressWake(tx, w)
+			}
+		}
 		member, err := tx.Member(w.Scope, w.MemberID)
 		if err != nil {
 			return err
@@ -769,6 +778,11 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 		if t.ClaimToken != job.turn.ClaimToken || (t.State != domain.RunStarting && t.State != domain.RunRunning && t.State != domain.RunCancelRequested) {
 			return domain.PreconditionFailed
 		}
+		if isDiscussionWake(job.wakeup.Reason) && t.Process.PID == 0 && t.AcceptedAt == nil && (e.Process != nil || e.AcceptedAt != nil) {
+			if err := checkDiscussionWake(tx, job.wakeup); err != nil {
+				return err
+			}
+		}
 		if e.NativeWorker != nil {
 			if err := armNativeWorker(tx, job, plan.request.NativeScope, *e.NativeWorker, plan.nativeBaseline); err != nil {
 				return err
@@ -894,27 +908,38 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					}
 					current = task.Revision == job.attempt.TaskRevision && task.Status != domain.TaskCancelled && task.Status != domain.TaskHandoverPending
 				}
+				discussing := isDiscussionWake(job.wakeup.Reason)
+				if current && discussing {
+					member, err := tx.Member(t.Scope, t.MemberID)
+					if err != nil && !errors.Is(err, domain.NotFound) {
+						return err
+					}
+					current = member.Status == domain.MemberActive && member.TaskID == ""
+					if current {
+						_, err := tx.DiscussionBranch(t.Scope, t.DeliveryID, t.MemberID)
+						if err != nil && !errors.Is(err, domain.NotFound) && !errors.Is(err, domain.PreconditionFailed) {
+							return err
+						}
+						current = err == nil
+					}
+				}
 				if current {
 					message, err := recordMessage(tx, events, t.Scope, t.MemberID, domain.SourceMember, receipt.Text)
 					if err != nil {
 						return err
 					}
 					t.ReplyMessageID = message.ID
-					if job.wakeup.TaskID == "" {
+					if job.wakeup.TaskID == "" && !discussing {
 						if _, err := admitInvestigation(tx, events, t, message); err != nil {
 							return err
 						}
 					}
-					if job.wakeup.Reason == "discussion_invitation" || job.wakeup.Reason == "discussion_reply" {
-						d, err := activeDiscussion(tx, t, "")
-						if err != nil {
+					if discussing {
+						sent := domain.MessageResult{Message: message}
+						err := routeDiscussionTurn(tx, events, t, &sent, nil)
+						if err != nil && !errors.Is(err, domain.NotFound) && !errors.Is(err, domain.Invalid) &&
+							!errors.Is(err, domain.PreconditionFailed) && !errors.Is(err, domain.Forbidden) {
 							return err
-						}
-						if d.OriginMessageID != "" && !d.Closed {
-							var delivered []domain.Delivery
-							if err := relayDiscussion(tx, events, t, d, message, &delivered); err != nil {
-								return err
-							}
 						}
 					}
 				}
