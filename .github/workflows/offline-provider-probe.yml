@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   offline-provider:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
       AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
@@ -42,12 +42,18 @@ jobs:
           if-no-files-found: error
 
   opencode-acp:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Install bubblewrap if absent
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
       - name: Run pinned OpenCode against a synthetic model in a private Linux network
         shell: bash
         run: |
