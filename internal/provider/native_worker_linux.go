@@ -24,6 +24,9 @@ func startNativeWorker(ctx context.Context, request domain.RunRequest, executabl
 		return nil, domain.Invalid
 	}
 	spec.WorkingDir = request.NativeScope.WorkingDir
+	if path := request.NativeScope.GitControlFile; path != "" {
+		spec.ReadOnlyFiles = append(spec.ReadOnlyFiles, path)
+	}
 	spec.ReadOnlyRoots = nil
 	spec.WritableRoots = nil
 	spec.ExpectedRootKeys = make(map[string]string, len(request.NativeScope.Roots))

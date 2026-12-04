@@ -8,6 +8,7 @@ type Spec struct {
 	WorkingDir       string
 	ReadOnlyRoots    []string
 	WritableRoots    []string
+	ReadOnlyFiles    []string
 	PrivateDir       string
 	ProtectedPaths   []string
 	ToolchainRoots   []string
