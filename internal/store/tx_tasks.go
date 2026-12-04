@@ -200,10 +200,10 @@ func (r repository) SplitParentAuthority(s domain.Scope, id domain.ID) (domain.M
 	var workspaceWrite bool
 	parent, err := readOne(r, func(row scanner) (m domain.Mandate, err error) {
 		m.ID, m.Scope = id, s
-		err = row.Scan(&m.AuthorityKind, &m.PolicyRevision, &m.OriginMessageID, &m.AssigneeMemberID, jsonInto(&m.GrantIDs), &workspaceWrite)
+		err = row.Scan(&m.AuthorityKind, &m.PolicyRevision, &m.OriginMessageID, &m.AssigneeMemberID, jsonInto(&m.GrantIDs), &m.Status, &workspaceWrite)
 		return m, err
 	}, `SELECT m.authority_kind,CAST(m.policy_revision AS INTEGER),COALESCE(m.origin_message_id,''),
-		COALESCE(m.assignee_member_id,''),m.grant_ids_json,t.workspace_write FROM mandates m JOIN tasks t
+		COALESCE(m.assignee_member_id,''),m.grant_ids_json,m.status,t.workspace_write FROM mandates m JOIN tasks t
 		ON t.id=m.task_id AND t.project_id=m.project_id AND t.channel_id=m.channel_id
 		WHERE m.id=? AND m.project_id=? AND m.channel_id=? AND m.thread_id=?
 		AND m.status='active' AND t.status IN ('open','submitted','accepted') AND t.revision=m.task_revision_at_admission`,
