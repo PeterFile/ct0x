@@ -210,16 +210,27 @@ type verifierAccount struct {
 	ref          string
 }
 
+func (a verifierAccount) matchesDefaultRef() bool {
+	return a.ref == "" || a.ref == a.defaultModel.Model || a.ref == a.defaultModel.Provider+"/"+a.defaultModel.Model
+}
+
 var verifierAccountUnavailable = domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器账户尚不可用，请检查登录状态"}
 
 func (s *Service) verifierProviderAccount(status domain.ProviderStatus, ref string) (verifierAccount, error) {
 	if !s.supportsMCPTools(status) {
 		return verifierAccount{}, domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器未启用独立验证工具"}
 	}
-	if _, checkable := s.provider.(domain.ModelAccountChecker); !readyProvider(status) && (!checkable || !s.canScheduleMember(status, ref)) {
+	_, checkable := s.provider.(domain.ModelAccountChecker)
+	ready := readyProvider(status)
+	if !ready && (!checkable || !s.canScheduleMember(status, ref)) {
 		return verifierAccount{}, verifierAccountUnavailable
 	}
-	return verifierAccount{selection: status.Selection(), state: status.Account, defaultModel: status.PiResolvedModel, ref: ref}, nil
+	account := verifierAccount{selection: status.Selection(), state: status.Account, defaultModel: status.PiResolvedModel, ref: ref}
+	if checkable && ready && account.selection.ID == "pi" && account.selection.Bound() &&
+		account.defaultModel.Valid() && status.PiAccountProvider == account.defaultModel.Provider && account.matchesDefaultRef() {
+		account.ref = account.defaultModel.Provider + "/" + account.defaultModel.Model
+	}
+	return account, nil
 }
 
 func (s *Service) checkVerifierAccount(ctx context.Context, account verifierAccount) error {
@@ -356,7 +367,7 @@ func (s *Service) candidateAccounts(members []domain.Member) verifierCandidateBa
 		switch {
 		case !checkable || account.selection.ID != "pi" || !account.selection.Bound():
 			checked[account] = true
-		case account.ref == "" || account.ref == account.defaultModel.Model || account.ref == account.defaultModel.Provider+"/"+account.defaultModel.Model:
+		case account.matchesDefaultRef():
 			defaultAccounts = append(defaultAccounts, account)
 		default:
 			explicitAccounts = append(explicitAccounts, account)
