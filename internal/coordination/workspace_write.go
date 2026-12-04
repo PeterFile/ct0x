@@ -53,6 +53,7 @@ const (
 		`|对 *` + writeTargets + ` *(?:进行|作|做)? *(?:任何|任意)? *` + writeEditList + `)`
 	writeDiskAction  = `(?:落盘|写盘|存盘|写入磁盘|保存到(?:磁盘|本地|工作区|仓库|文件)|git worktree)`
 	writeTransfer    = `(?:写入|写回|回写)`
+	writeSave        = `保存(?: *(?:改动|更改|修改|变更))?`
 	writeRestriction = `(?:` + writeDenial + `(?:` + writeMutation + `(?:` + writeJoin + `(?:` + writeDenial + `)?` + writeMutation + `)*|` + writeTransfer + `|` + writeDiskAction + `)` +
 		`|` + writeTargets + writeTargetScope + writeDenial + writeEditList + `)`
 	writePreserveAction = `(?:保持|维持) *`
@@ -124,9 +125,10 @@ var (
 	writeClause        = regexp.MustCompile(`[^，,\n]+`)
 
 	workspaceWriteDenial = directoryDenial{
-		actionAndTarget: regexp.MustCompile(`(?i)^` + writeDenialTail + `(?:` + writeMutation + `|` + writeDiskAction + `|` + writeTransfer + ` *(?:吧 *)?[.!！]?$)`),
-		target:          regexp.MustCompile(`(?i)` + writeTargets),
-		actionOnly:      regexp.MustCompile(`(?i)^` + writeDenialTail + writeEditList + writeElaboration + ` *(?:吧 *)?[.!！]?$`),
+		actionAndTarget: regexp.MustCompile(`(?i)^` + writeDenialTail + `(?:` + writeMutation + `|` + writeDiskAction +
+			`|(?:` + writeTransfer + `|` + writeSave + `) *(?:吧 *)?[.!！]?$)`),
+		target:     regexp.MustCompile(`(?i)` + writeTargets),
+		actionOnly: regexp.MustCompile(`(?i)^` + writeDenialTail + writeEditList + writeElaboration + ` *(?:吧 *)?[.!！]?$`),
 	}
 
 	approvalThen        = regexp.MustCompile(`^` + approvalSequence)
