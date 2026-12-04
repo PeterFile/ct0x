@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,14 +28,7 @@ func codexConfig(dir string, req domain.RunRequest) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = fmt.Fprintf(tmp, `[mcp_servers.aw_member]
-url = %s
-required = true
-default_tools_approval_mode = "approve"
-omit_tools_from = ["deferred", "code_mode"]
-http_headers = { Authorization = %s }
-`,
-		strconv.Quote(req.MCPURL), strconv.Quote("Bearer "+req.MCPToken))
+	_, err = tmp.WriteString(codexMCPConfig(req))
 	closeErr := tmp.Close()
 	if err != nil {
 		return err
@@ -43,6 +37,17 @@ http_headers = { Authorization = %s }
 		return closeErr
 	}
 	return os.Rename(tmp.Name(), filepath.Join(dir, "config.toml"))
+}
+
+func codexMCPConfig(req domain.RunRequest) string {
+	return fmt.Sprintf(`[mcp_servers.aw_member]
+url = %s
+required = true
+default_tools_approval_mode = "approve"
+omit_tools_from = ["deferred", "code_mode"]
+http_headers = { Authorization = %s }
+`,
+		strconv.Quote(req.MCPURL), strconv.Quote("Bearer "+req.MCPToken))
 }
 
 func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
@@ -113,6 +118,28 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+const codexWorkerEnvironment = "workspace-worker"
+
+type codexEnvironment struct {
+	ID    string   `json:"environmentId"`
+	CWD   string   `json:"cwd"`
+	Roots []string `json:"runtimeWorkspaceRoots"`
+}
+
+func nativeCodexEnvironment(scope *domain.NativeExecutionScope) *codexEnvironment {
+	env := &codexEnvironment{ID: codexWorkerEnvironment, CWD: scope.WorkingDir, Roots: make([]string, 0, len(scope.Roots))}
+	for _, root := range scope.Roots {
+		if root.Writable {
+			env.Roots = append(env.Roots, root.Path)
+		}
+	}
+	return env
+}
+
+func (env codexEnvironment) matches(want codexEnvironment) bool {
+	return env.ID == want.ID && env.CWD == want.CWD && slices.Equal(env.Roots, want.Roots)
+}
+
 type codexFrame struct {
 	ID                    *int
 	Method                string
@@ -125,9 +152,15 @@ type codexProtocol struct {
 	thread, previousTurn string
 	total                *domain.Usage
 	catalog              [32]byte
+	requireWorker        func() error
 }
 
 func (c *codexProtocol) call(method string, params any, consume func(codexFrame) error) (json.RawMessage, error) {
+	if c.requireWorker != nil {
+		if err := c.requireWorker(); err != nil {
+			return nil, err
+		}
+	}
 	c.id++
 	if err := c.w.send(map[string]any{"id": c.id, "method": method, "params": params}); err != nil {
 		return nil, err
@@ -354,6 +387,16 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		}
 	}
 	args := map[string]any{"cwd": req.CWD, "sandbox": "read-only", "approvalPolicy": "never"}
+	var environment *codexEnvironment
+	if req.NativeScope != nil {
+		environment = nativeCodexEnvironment(req.NativeScope)
+		delete(args, "sandbox")
+		if req.NativeSessionID == "" {
+			args["environments"] = []codexEnvironment{*environment}
+		} else {
+			args["runtimeWorkspaceRoots"] = environment.Roots
+		}
+	}
 	if req.SystemPrompt != "" {
 		args["baseInstructions"] = req.SystemPrompt
 	}
@@ -391,14 +434,19 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		}
 		var started struct {
 			Thread struct {
-				ID, CWD   string
-				Ephemeral *bool
-				Status    struct{ Type string }
+				ID, CWD      string
+				Ephemeral    *bool
+				Status       struct{ Type string }
+				Environments []codexEnvironment
 			}
 		}
 		if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
 			started.Thread.Ephemeral == nil || *started.Thread.Ephemeral || started.Thread.Status.Type != "idle" ||
 			(req.NativeSessionID != "" && started.Thread.ID != req.NativeSessionID) {
+			return protocolError
+		}
+		if environment != nil && (len(started.Thread.Environments) != 1 ||
+			!started.Thread.Environments[0].matches(*environment)) {
 			return protocolError
 		}
 		c.thread = started.Thread.ID
@@ -423,6 +471,11 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		}
 	} else {
 		params := map[string]any{"threadId": c.thread, "input": []any{map[string]any{"type": "text", "text": req.Prompt, "text_elements": []any{}}}}
+		if environment != nil {
+			params["environments"] = []codexEnvironment{*environment}
+			params["approvalPolicy"] = "never"
+			params["sandboxPolicy"] = map[string]string{"type": "externalSandbox", "networkAccess": "restricted"}
+		}
 		if req.ThinkingLevel != "" && req.ThinkingLevel != "off" {
 			params["effort"] = req.ThinkingLevel
 		}
@@ -477,6 +530,11 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			continue
 		}
 		if err := t.consume(frame); err != nil {
+			return err
+		}
+	}
+	if c.requireWorker != nil {
+		if err := c.requireWorker(); err != nil {
 			return err
 		}
 	}

@@ -247,6 +247,7 @@ type reconciliation struct {
 	turn       domain.Turn
 	operations []domain.WorkspaceOperation
 	grants     []domain.WorkspaceGrant
+	native     *domain.NativeWorkerRecord
 }
 
 func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, in domain.ReconcileInput, m domain.Mutation) (domain.ReconcileResult, error) {
@@ -269,6 +270,12 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		snapshot.turn = t
 		if !reconcilable(t, in.Process) {
 			return snapshot, nil
+		}
+		worker, err := r.NativeWorkerRecord(t.Scope, t.ID)
+		if err == nil {
+			snapshot.native = &worker
+		} else if !errors.Is(err, domain.NotFound) {
+			return snapshot, err
 		}
 		ops, err := r.Operations(t.ID)
 		if err != nil {
@@ -322,14 +329,19 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 	var observed []observation
 	var details []domain.ReconcileDetail
 	var probeErr error
+	var nativeReview *domain.NativeReconcileReview
 	if reconcilable(snapshot.turn, in.Process) {
-		state, err := s.provider.Inspect(ctx, in.Process)
-		switch {
-		case err != nil:
-			probeErr = err
-		case state != domain.ProcessAbsent:
-			probeErr = domain.PreconditionFailed
-		default:
+		if snapshot.native != nil {
+			nativeReview, probeErr = s.inspectNativeReconciliation(ctx, snapshot.turn, *snapshot.native)
+		} else {
+			state, err := s.provider.Inspect(ctx, in.Process)
+			if err != nil {
+				probeErr = err
+			} else if state != domain.ProcessAbsent {
+				probeErr = domain.PreconditionFailed
+			}
+		}
+		if probeErr == nil {
 			for _, op := range snapshot.operations {
 				o, err := observeOperation(ctx, snapshot.grants, op)
 				if err != nil {
@@ -352,6 +364,16 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if probeErr != nil {
 			return out, probeErr
 		}
+		if snapshot.native != nil {
+			current, err := tx.NativeWorkerRecord(t.Scope, t.ID)
+			if err != nil {
+				return out, err
+			}
+			if current.Lease != snapshot.native.Lease || current.Baseline != snapshot.native.Baseline ||
+				current.Scope.Fingerprint() != snapshot.native.Scope.Fingerprint() {
+				return out, domain.PreconditionFailed
+			}
+		}
 		ops, err := tx.Operations(t.ID)
 		if err != nil {
 			return out, err
@@ -371,7 +393,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			}
 		}
 
-		if len(pending) > 0 {
+		if len(pending) > 0 || nativeReview != nil {
 			confirm := make(map[domain.ID]domain.ReconcileHash, len(in.Confirmations))
 			for _, c := range in.Confirmations {
 				confirm[c.OperationID] = c
@@ -384,10 +406,19 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 					valid = false
 				}
 			}
-			if !valid {
-				return out, domain.Problem{Code: domain.PreconditionRequired, Writes: details}
+			if nativeReview == nil {
+				valid = valid && in.NativeRevision == ""
+			} else {
+				valid = valid && in.NativeRevision == nativeReview.Revision
 			}
-		} else if in.Mode != domain.ReconcileNoWriteOps || len(in.Confirmations) != 0 {
+			if !valid {
+				problem := domain.Problem{Code: domain.PreconditionRequired, Writes: details, NativeReview: nativeReview}
+				if nativeReview != nil {
+					problem.Message = "请核对原生执行造成的目录变更并再次确认"
+				}
+				return out, problem
+			}
+		} else if in.Mode != domain.ReconcileNoWriteOps || len(in.Confirmations) != 0 || in.NativeRevision != "" {
 			return out, domain.Invalid
 		}
 		at := now()
@@ -409,10 +440,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			emit(events, domain.EventOperation, t.Scope, op.ID)
 		}
 		payload, err := json.Marshal(struct {
-			Process domain.ProcessIdentity   `json:"process"`
-			Mode    domain.ReconcileMode     `json:"mode"`
-			Writes  []domain.ReconcileDetail `json:"writes"`
-		}{in.Process, in.Mode, details})
+			Process domain.ProcessIdentity        `json:"process"`
+			Mode    domain.ReconcileMode          `json:"mode"`
+			Writes  []domain.ReconcileDetail      `json:"writes"`
+			Native  *domain.NativeReconcileReview `json:"native_review,omitempty"`
+		}{in.Process, in.Mode, details, nativeReview})
 		if err != nil {
 			return out, err
 		}

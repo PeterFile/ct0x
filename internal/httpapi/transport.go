@@ -16,9 +16,9 @@ import (
 const DefaultAddress = "127.0.0.1:7310"
 
 const (
-	restRequestTimeout         = 10 * time.Second
-	restWriteTimeout           = 15 * time.Second
-	verificationRequestTimeout = 30 * time.Second
+	restRequestTimeout  = 10 * time.Second
+	restWriteTimeout    = 15 * time.Second
+	longMutationTimeout = 30 * time.Second
 )
 
 // Route uses a path-only ServeMux pattern and one explicit method.
@@ -128,13 +128,13 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		}
 		timeout := restRequestTimeout
 		if r.Method == http.MethodPost {
-			if _, pattern := mux.Handler(r); pattern == verificationRequestsPath {
-				timeout = verificationRequestTimeout
+			if _, pattern := mux.Handler(r); pattern == verificationRequestsPath || pattern == attemptPath+"/reconcile" {
+				timeout = longMutationTimeout
 			}
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
-		if timeout == verificationRequestTimeout {
+		if timeout == longMutationTimeout {
 			deadline, _ := ctx.Deadline()
 			if err := http.NewResponseController(w).SetWriteDeadline(deadline.Add(restWriteTimeout - restRequestTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 				writeProblem(w, err)

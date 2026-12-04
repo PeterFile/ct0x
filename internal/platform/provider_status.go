@@ -288,7 +288,7 @@ func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, exec
 			status.Trust, status.TrustObservedAt = prior.Trust, prior.TrustObservedAt
 		}
 		status.Capabilities = mergeCapabilities(status.Capabilities, prior.Capabilities)
-		status.Capabilities.Sandbox = status.TrustObservedAt != nil && status.Trust == domain.ProviderSandbox
+		status.Capabilities.Sandbox = status.TrustObservedAt != nil && status.Trust.Sandboxed()
 		if prior.CapabilityObservedAt != nil && newerObservation(*prior.CapabilityObservedAt, status.CapabilityObservedAt) {
 			status.CapabilityObservedAt = prior.CapabilityObservedAt
 		}
@@ -365,11 +365,11 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 	}
 	sandboxObserved := false
 	switch evidence.Trust {
-	case domain.ProviderSandbox, domain.TrustedLocal:
+	case domain.ProviderSandbox, domain.OSKernelSandbox, domain.TrustedLocal:
 		if newerObservation(at, status.TrustObservedAt) {
 			status.Trust, status.TrustObservedAt = evidence.Trust, &at
-			sandboxObserved = status.Capabilities.Sandbox != (evidence.Trust == domain.ProviderSandbox)
-			status.Capabilities.Sandbox = evidence.Trust == domain.ProviderSandbox
+			sandboxObserved = status.Capabilities.Sandbox != evidence.Trust.Sandboxed()
+			status.Capabilities.Sandbox = evidence.Trust.Sandboxed()
 		}
 	}
 	if caps != (domain.AdapterCapabilities{}) || sandboxObserved {

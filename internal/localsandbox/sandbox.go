@@ -1,0 +1,22 @@
+package localsandbox
+
+import "errors"
+
+var ErrUnavailable = errors.New("Linux 内核沙箱不可用")
+
+type Spec struct {
+	WorkingDir       string
+	ReadOnlyRoots    []string
+	WritableRoots    []string
+	PrivateDir       string
+	ProtectedPaths   []string
+	ToolchainRoots   []string
+	ExpectedRootKeys map[string]string
+}
+
+type Receipt struct {
+	PID              int    `json:"pid"`
+	PIDNamespace     uint64 `json:"pid_namespace"`
+	NetworkNamespace uint64 `json:"network_namespace"`
+	LandlockABI      int    `json:"landlock_abi"`
+}

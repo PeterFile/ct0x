@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -20,6 +21,13 @@ type nativeScope struct {
 	binding                                            *executableBinding
 	cwd, model, effort, instructions, cacheKey, mcpURL string
 	trust                                              domain.TrustLevel
+}
+
+type nativeCodexRun interface {
+	command() *exec.Cmd
+	start(context.Context, func(domain.ProviderEvent) error) error
+	requireWorker() error
+	close() (*domain.NativeWorkerReceipt, error)
 }
 
 type codexRun struct {
@@ -39,7 +47,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	bind := binding.launchGate(event)
 	claim := sha256.Sum256([]byte(req.ClaimToken))
-	reusable := !compact && !req.SingleUse && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
+	reusable := req.NativeScope == nil && !compact && !req.SingleUse && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	p.runMu.Lock()
 	if p.closed {
 		p.runMu.Unlock()
@@ -77,17 +85,39 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	run.claim = claim
 	p.runMu.Unlock()
 
+	var native nativeCodexRun
 	defer func() {
 		p.runMu.Lock()
-		defer p.runMu.Unlock()
-		if reusable && r.State == domain.RunSucceeded && err == nil && !run.cancelled && !p.closed {
-			if e := os.Remove(filepath.Join(run.dir, "config.toml")); e == nil {
-				p.keepCodex(req.SessionID, run)
+		if native != nil {
+			controlStopped := p.closeCodex(req.SessionID, run)
+			if !controlStopped {
+				r.State = domain.RunUnknown
+			}
+			p.runMu.Unlock()
+			stopped, stopErr := native.close()
+			r.NativeWorker = stopped
+			if controlStopped && (stopped != nil && stopped.Drained || stopped == nil && stopErr == nil) {
+				stopErr = errors.Join(stopErr, os.RemoveAll(run.dir))
+			} else {
+				_ = os.Remove(filepath.Join(run.dir, "control", "config.toml"))
+			}
+			if stopErr != nil {
+				if stopped != nil && !stopped.Drained {
+					r.State = domain.RunUnknown
+				}
+				err = errors.Join(err, stopErr)
+			}
+		} else {
+			if reusable && r.State == domain.RunSucceeded && err == nil && !run.cancelled && !p.closed {
+				if e := os.Remove(filepath.Join(run.dir, "config.toml")); e == nil {
+					p.keepCodex(req.SessionID, run)
+				} else if !p.closeCodex(req.SessionID, run) {
+					r.State = domain.RunUnknown
+				}
 			} else if !p.closeCodex(req.SessionID, run) {
 				r.State = domain.RunUnknown
 			}
-		} else if !p.closeCodex(req.SessionID, run) {
-			r.State = domain.RunUnknown
+			p.runMu.Unlock()
 		}
 		switch r.State {
 		case domain.RunUnknown:
@@ -121,11 +151,20 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 				return r, e
 			}
 			run.dir = dir
-			cmd, e := codexCommand(binary.Path, dir, req)
-			if e != nil {
-				return r, e
+			var cmd *exec.Cmd
+			if req.NativeScope != nil {
+				native, e = prepareNativeCodex(ctx, binary, dir, req)
+				if e != nil {
+					return r, e
+				}
+				cmd = native.command()
+			} else {
+				cmd, e = codexCommand(binary.Path, dir, req)
+				if e != nil {
+					return r, e
+				}
+				cmd.Dir = req.CWD
 			}
-			cmd.Dir = req.CWD
 			w, e := startWire(ctx, cmd, bind)
 			if e != nil {
 				if w != nil {
@@ -140,6 +179,13 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 			p.runMu.Lock()
 			run.identity = w.identity
 			p.runMu.Unlock()
+			r.Process = run.identity
+			if native != nil {
+				if e := native.start(ctx, bind); e != nil {
+					return r, e
+				}
+				run.protocol.requireWorker = native.requireWorker
+			}
 		}
 
 		r.Process = run.identity

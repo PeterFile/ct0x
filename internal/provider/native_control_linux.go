@@ -1,0 +1,688 @@
+package provider
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"agentworkspace/internal/domain"
+	"golang.org/x/sys/unix"
+)
+
+const (
+	nativeControlProgram      = "/.agent-workspace/codex-control"
+	nativeControlTmp          = "/.agent-workspace/codex-tmp"
+	nativeControlState        = "/.agent-workspace/codex-state"
+	nativeControlWorkerSocket = "/.agent-workspace/codex-worker.sock"
+	nativeControlEgressSocket = "/.agent-workspace/codex-egress.sock"
+	nativeControlMCPSocket    = "/.agent-workspace/codex-mcp.sock"
+	nativeControlRunnerArg    = "agent-workspace-codex-control-runner"
+	nativeControlJailedArg    = "agent-workspace-codex-control-landlock"
+	nativeControlEgressPort   = 31801
+	nativeControlMCPPort      = 31802
+	nativeControlDeniedPort   = 31803
+	nativeControlNetRuleType  = 2
+
+	nativeControlFileRead = unix.LANDLOCK_ACCESS_FS_READ_FILE
+	nativeControlFileExec = nativeControlFileRead | unix.LANDLOCK_ACCESS_FS_EXECUTE
+	nativeControlDirRead  = nativeControlFileRead | unix.LANDLOCK_ACCESS_FS_READ_DIR
+	nativeControlDirExec  = nativeControlDirRead | unix.LANDLOCK_ACCESS_FS_EXECUTE
+	nativeControlDirWrite = unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_TRUNCATE |
+		unix.LANDLOCK_ACCESS_FS_REMOVE_DIR | unix.LANDLOCK_ACCESS_FS_REMOVE_FILE |
+		unix.LANDLOCK_ACCESS_FS_MAKE_DIR | unix.LANDLOCK_ACCESS_FS_MAKE_REG |
+		unix.LANDLOCK_ACCESS_FS_MAKE_SYM | unix.LANDLOCK_ACCESS_FS_MAKE_SOCK |
+		unix.LANDLOCK_ACCESS_FS_MAKE_FIFO | unix.LANDLOCK_ACCESS_FS_REFER
+)
+
+type nativeCodexControlSpec struct {
+	Profile, ProjectDir, AuthPath, ConfigPath, EnvironmentsPath string
+	EgressSocket, MCPSocket, WorkerSocket                       string
+}
+
+type nativeControlMount struct {
+	Source, Target string
+	Device, Inode  uint64
+	FileType       uint32
+	Access         uint64
+	Write          bool
+}
+
+type nativeControlPlan struct {
+	Profile string
+	MCP     bool
+	Mounts  []nativeControlMount
+}
+
+func nativeCodexControlCommand(executable string, args []string, spec nativeCodexControlSpec) (*exec.Cmd, error) {
+	if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
+		return nil, fmt.Errorf("缺少 Linux 控制进程所需的 bubblewrap: %w", err)
+	}
+	plan, err := prepareNativeControlPlan(executable, spec)
+	if err != nil {
+		return nil, err
+	}
+
+	launcher, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	launcher, err = filepath.EvalSymlinks(launcher)
+	if err != nil {
+		return nil, err
+	}
+
+	bwrap := []string{"--unshare-user", "--unshare-ipc", "--unshare-pid", "--unshare-uts", "--unshare-net",
+		"--disable-userns", "--die-with-parent", "--new-session", "--clearenv", "--dev", "/dev", "--proc", "/proc",
+		"--tmpfs", nativeControlTmp, "--dir", plan.Profile}
+	for _, mount := range plan.Mounts {
+		bind := "--ro-bind"
+		if mount.Write {
+			bind = "--bind"
+		}
+		bwrap = append(bwrap, bind, mount.Source, mount.Target)
+	}
+	for _, system := range []string{"/bin", "/sbin", "/lib", "/lib64"} {
+		if target, err := os.Readlink(system); err == nil {
+			bwrap = append(bwrap, "--symlink", target, system)
+		} else if !os.IsNotExist(err) && !errors.Is(err, unix.EINVAL) {
+			return nil, err
+		}
+	}
+	bwrap = append(bwrap, "--ro-bind", launcher, nativeControlProgram, "--chdir", spec.ProjectDir, "--",
+		nativeControlProgram, nativeControlRunnerArg)
+
+	program, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(plan)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command("/usr/bin/bwrap", append(append(bwrap, string(data), program), args...)...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+	return cmd, nil
+}
+
+func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (nativeControlPlan, error) {
+	plan := nativeControlPlan{Profile: spec.Profile, MCP: spec.MCPSocket != ""}
+	for _, path := range []string{spec.ProjectDir, spec.Profile} {
+		if err := nativeControlCheckCanonical(path); err != nil {
+			return plan, err
+		}
+		for _, reserved := range []string{"/.agent-workspace", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/dev", "/proc", "/sys"} {
+			if nativeControlOverlap(path, reserved) {
+				return plan, domain.Forbidden
+			}
+		}
+	}
+	if err := nativeControlPrivate(spec.Profile, unix.S_IFDIR); err != nil {
+		return plan, err
+	}
+	for _, other := range []string{spec.Profile, spec.AuthPath, spec.ConfigPath, spec.EnvironmentsPath,
+		spec.EgressSocket, spec.MCPSocket, spec.WorkerSocket} {
+		if other != "" && nativeControlOverlap(spec.ProjectDir, other) {
+			return plan, domain.Forbidden
+		}
+	}
+	for _, input := range []struct {
+		path, target string
+		kind         uint32
+	}{
+		{spec.AuthPath, filepath.Join(spec.Profile, "auth.json"), unix.S_IFREG},
+		{spec.ConfigPath, filepath.Join(spec.Profile, "config.toml"), unix.S_IFREG},
+		{spec.EnvironmentsPath, filepath.Join(spec.Profile, "environments.toml"), unix.S_IFREG},
+		{spec.EgressSocket, nativeControlEgressSocket, unix.S_IFSOCK},
+		{spec.WorkerSocket, nativeControlWorkerSocket, unix.S_IFSOCK},
+		{spec.MCPSocket, nativeControlMCPSocket, unix.S_IFSOCK},
+	} {
+		if input.target == nativeControlMCPSocket && !plan.MCP {
+			continue
+		}
+		if err := nativeControlPrivate(input.path, input.kind); err != nil {
+			return plan, err
+		}
+		if input.kind == unix.S_IFSOCK {
+			if err := nativeControlPrivate(filepath.Dir(input.path), unix.S_IFDIR); err != nil {
+				return plan, err
+			}
+		}
+		access := uint64(nativeControlFileRead)
+		if input.kind == unix.S_IFSOCK {
+			access = 0
+		}
+		if err := plan.add(input.path, input.target, input.kind, access, false); err != nil {
+			return plan, err
+		}
+	}
+	for _, path := range []string{spec.AuthPath, spec.ConfigPath, spec.EnvironmentsPath} {
+		if nativeControlOverlap(spec.Profile, path) {
+			return plan, domain.Forbidden
+		}
+	}
+	var auth unix.Stat_t
+	if err := unix.Lstat(spec.AuthPath, &auth); err != nil {
+		return plan, err
+	}
+	if auth.Nlink != 1 {
+		return plan, domain.Forbidden
+	}
+	if err := plan.add(spec.Profile, nativeControlState, unix.S_IFDIR, nativeControlDirRead|nativeControlDirWrite, true); err != nil {
+		return plan, err
+	}
+	for _, name := range []string{"sessions", "archived_sessions"} {
+		path := filepath.Join(spec.Profile, name)
+		if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+			return plan, err
+		}
+		if err := nativeControlPrivate(path, unix.S_IFDIR); err != nil {
+			return plan, err
+		}
+		if err := plan.add(path, path, unix.S_IFDIR, nativeControlDirRead|nativeControlDirWrite, true); err != nil {
+			return plan, err
+		}
+	}
+	if err := plan.add(spec.ProjectDir, spec.ProjectDir, unix.S_IFDIR, nativeControlDirRead, false); err != nil {
+		return plan, err
+	}
+	program, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		return plan, err
+	}
+	if !filepath.IsAbs(program) || nativeControlOverlap(program, spec.Profile) || nativeControlOverlap(program, spec.ProjectDir) {
+		return plan, domain.Forbidden
+	}
+	if err := plan.add(program, program, unix.S_IFREG, nativeControlFileExec, false); err != nil {
+		return plan, err
+	}
+	for _, path := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc/ssl/certs", "/etc/ld.so.cache", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf"} {
+		var st unix.Stat_t
+		err := unix.Lstat(path, &st)
+		if errors.Is(err, unix.ENOENT) || (err == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK) {
+			continue
+		}
+		if err != nil {
+			return plan, err
+		}
+		kind := st.Mode & unix.S_IFMT
+		access := uint64(nativeControlFileRead)
+		if kind == unix.S_IFDIR {
+			access = nativeControlDirExec
+		}
+		if kind != unix.S_IFDIR && kind != unix.S_IFREG {
+			return plan, domain.Forbidden
+		}
+		if err := plan.add(path, path, kind, access, false); err != nil {
+			return plan, err
+		}
+	}
+	return plan, nil
+}
+
+func (plan *nativeControlPlan) add(source, target string, fileType uint32, access uint64, write bool) error {
+	var st unix.Stat_t
+	if err := unix.Lstat(source, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT != fileType {
+		return domain.Forbidden
+	}
+	plan.Mounts = append(plan.Mounts, nativeControlMount{
+		Source: source, Target: target, Device: uint64(st.Dev), Inode: st.Ino, FileType: fileType,
+		Access: access, Write: write,
+	})
+	return nil
+}
+
+func nativeControlCheckCanonical(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return domain.Invalid
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	if resolved != path {
+		return domain.Forbidden
+	}
+	return nil
+}
+
+func nativeControlPrivate(path string, fileType uint32) error {
+	if err := nativeControlCheckCanonical(path); err != nil {
+		return err
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT != fileType || st.Mode&0077 != 0 || st.Uid != uint32(os.Geteuid()) {
+		return domain.Forbidden
+	}
+	return nil
+}
+
+func nativeControlOverlap(a, b string) bool {
+	return a == "/" || b == "/" || a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
+func init() {
+	if len(os.Args) < 4 || os.Args[0] != nativeControlProgram {
+		return
+	}
+	var plan nativeControlPlan
+	if json.Unmarshal([]byte(os.Args[2]), &plan) != nil || !filepath.IsAbs(os.Args[3]) {
+		os.Exit(125)
+	}
+	switch os.Args[1] {
+	case nativeControlRunnerArg:
+		if err := runNativeControl(plan); err != nil {
+			var commandExit *exec.ExitError
+			if errors.As(err, &commandExit) && commandExit.ExitCode() > 0 {
+				os.Exit(commandExit.ExitCode())
+			}
+			fmt.Fprintln(os.Stderr, "Linux Codex 控制进程启动失败")
+			os.Exit(125)
+		}
+		os.Exit(0)
+	case nativeControlJailedArg:
+		runtime.LockOSThread()
+		if err := restrictNativeControl(plan); err != nil {
+			fmt.Fprintln(os.Stderr, "Linux Codex 控制进程权限边界未验证")
+			os.Exit(125)
+		}
+		_ = unix.Exec(os.Args[3], os.Args[3:], os.Environ())
+		os.Exit(126)
+	}
+}
+
+func runNativeControl(plan nativeControlPlan) error {
+	if os.Getpid() <= 1 || os.Getppid() != 1 {
+		return domain.Forbidden
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil || len(interfaces) != 1 || interfaces[0].Flags&net.FlagLoopback == 0 {
+		return domain.Forbidden
+	}
+	for _, mount := range plan.Mounts {
+		var st unix.Stat_t
+		if err := unix.Lstat(mount.Target, &st); err != nil {
+			return err
+		}
+		if st.Mode&unix.S_IFMT != mount.FileType || uint64(st.Dev) != mount.Device || st.Ino != mount.Inode {
+			return domain.Forbidden
+		}
+	}
+
+	cert, ca, err := nativeControlTLS()
+	if err != nil {
+		return err
+	}
+	certPath := filepath.Join(nativeControlTmp, "proxy-ca.pem")
+	if err := os.WriteFile(certPath, ca, 0400); err != nil {
+		return err
+	}
+	egress, err := tls.Listen("tcp4", nativeControlAddress(nativeControlEgressPort), &tls.Config{
+		Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12,
+	})
+	if err != nil {
+		return err
+	}
+	proxy := newNativeControlBridge(context.Background(), egress, "unix", nativeControlEgressSocket)
+	defer proxy.Close()
+	if plan.MCP {
+		local, err := net.Listen("tcp4", nativeControlAddress(nativeControlMCPPort))
+		if err != nil {
+			return err
+		}
+		mcp := newNativeControlBridge(context.Background(), local, "unix", nativeControlMCPSocket)
+		defer mcp.Close()
+	}
+
+	cmd := exec.Command(nativeControlProgram, append([]string{nativeControlJailedArg}, os.Args[2:]...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	authDenied := "https://" + nativeControlAddress(nativeControlDeniedPort)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + nativeControlTmp,
+		"TMPDIR=" + nativeControlTmp, "CODEX_HOME=" + plan.Profile,
+		"CODEX_SQLITE_HOME=" + nativeControlState, "CODEX_CA_CERTIFICATE=" + certPath,
+		"HTTPS_PROXY=https://" + nativeControlAddress(nativeControlEgressPort), "NO_PROXY=127.0.0.1",
+		"CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + authDenied + "/oauth/token",
+		"CODEX_REVOKE_TOKEN_URL_OVERRIDE=" + authDenied + "/oauth/revoke",
+	}
+	return cmd.Run()
+}
+
+func nativeControlTLS() (tls.Certificate, []byte, error) {
+	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	now := time.Now()
+	root := &x509.Certificate{
+		SerialNumber: serial, Subject: pkix.Name{CommonName: "Agent Workspace local Codex proxy CA"},
+		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), BasicConstraintsValid: true, IsCA: true,
+		KeyUsage: x509.KeyUsageCertSign, MaxPathLenZero: true,
+	}
+	ca, err := x509.CreateCertificate(rand.Reader, root, root, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	leaf := &x509.Certificate{
+		SerialNumber: new(big.Int).Add(serial, big.NewInt(1)),
+		Subject:      pkix.Name{CommonName: "Agent Workspace local Codex proxy"},
+		NotBefore:    root.NotBefore, NotAfter: root.NotAfter, IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, root, &leafKey.PublicKey, rootKey)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: leafKey},
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca}), nil
+}
+
+func nativeControlAddress(port int) string {
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+func nativeControlMCPEndpoint(endpoint string) (*url.URL, error) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil || parsed.Scheme != "http" || parsed.User != nil || parsed.Fragment != "" ||
+		parsed.RawQuery != "" || parsed.ForceQuery || parsed.RawPath != "" ||
+		(parsed.Path != domain.MemberMCPPath && parsed.Path != domain.VerifierMCPPath) || !mcpLoopback(parsed.Hostname()) {
+		return nil, domain.Invalid
+	}
+	if port, err := strconv.ParseUint(parsed.Port(), 10, 16); err != nil || port == 0 {
+		return nil, domain.Invalid
+	}
+	return parsed, nil
+}
+
+func nativeControlMCPURL(endpoint string) (string, error) {
+	parsed, err := nativeControlMCPEndpoint(endpoint)
+	if err != nil {
+		return "", err
+	}
+	parsed.Host = nativeControlAddress(nativeControlMCPPort)
+	return parsed.String(), nil
+}
+
+type nativeControlMCPBridge struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error
+}
+
+func startNativeControlMCPBridge(ctx context.Context, socketPath, endpoint string) (*nativeControlMCPBridge, error) {
+	parsed, err := nativeControlMCPEndpoint(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(socketPath) || filepath.Clean(socketPath) != socketPath {
+		return nil, domain.Invalid
+	}
+	if err := nativeControlPrivate(filepath.Dir(socketPath), unix.S_IFDIR); err != nil {
+		return nil, err
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(socketPath, 0600); err != nil {
+		return nil, errors.Join(err, listener.Close())
+	}
+
+	target := &url.URL{Scheme: "http", Host: parsed.Host}
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp", target.Host)
+		},
+		DisableCompression:  true,
+		MaxConnsPerHost:     32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     30 * time.Second,
+	}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(request *httputil.ProxyRequest) {
+			request.SetURL(target)
+			request.Out.Host = target.Host
+		},
+		Transport:     transport,
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, "无法连接本地成员接口", http.StatusBadGateway)
+		},
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	server := &http.Server{
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != nativeControlAddress(nativeControlMCPPort) {
+				http.Error(w, "本地成员接口地址不匹配", http.StatusForbidden)
+				return
+			}
+			if r.RequestURI != parsed.Path || r.URL.Path != parsed.Path || r.URL.RawPath != "" || r.URL.IsAbs() {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Method != http.MethodPost || r.Header.Get("Upgrade") != "" {
+				http.Error(w, "本地成员接口仅接受 POST 请求", http.StatusMethodNotAllowed)
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		}),
+	}
+	bridge := &nativeControlMCPBridge{cancel: cancel, done: make(chan struct{})}
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		defer cancel()
+		_ = server.Serve(listener)
+	}()
+	go func() {
+		defer close(bridge.done)
+		<-ctx.Done()
+		bridge.err = server.Close()
+		transport.CloseIdleConnections()
+		<-serveDone
+	}()
+	return bridge, nil
+}
+
+func (bridge *nativeControlMCPBridge) Close() error {
+	bridge.cancel()
+	<-bridge.done
+	return bridge.err
+}
+
+type nativeControlBridge struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func newNativeControlBridge(ctx context.Context, listener net.Listener, network, address string) *nativeControlBridge {
+	ctx, cancel := context.WithCancel(ctx)
+	bridge := &nativeControlBridge{cancel: cancel, done: make(chan struct{})}
+	go bridge.serve(ctx, listener, network, address)
+	return bridge
+}
+
+func (bridge *nativeControlBridge) serve(ctx context.Context, listener net.Listener, network, address string) {
+	defer close(bridge.done)
+	var active sync.WaitGroup
+	defer active.Wait()
+	stopClosing := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stopClosing()
+	defer bridge.cancel()
+	defer listener.Close()
+	slots := make(chan struct{}, 32)
+	for {
+		client, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			active.Go(func() {
+				defer func() { <-slots }()
+				bridgeNativeControlStream(ctx, client, network, address)
+			})
+		default:
+			_ = client.Close()
+		}
+	}
+}
+
+func (bridge *nativeControlBridge) Close() error {
+	bridge.cancel()
+	<-bridge.done
+	return nil
+}
+
+func bridgeNativeControlStream(ctx context.Context, client net.Conn, network, address string) {
+	defer client.Close()
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	peer, err := dialer.DialContext(ctx, network, address)
+	if err != nil {
+		return
+	}
+	defer peer.Close()
+	defer context.AfterFunc(ctx, func() {
+		_ = client.Close()
+		_ = peer.Close()
+	})()
+	var delivery sync.WaitGroup
+	delivery.Go(func() {
+		_, _ = io.Copy(peer, client)
+		_ = peer.(interface{ CloseWrite() error }).CloseWrite()
+	})
+	_, _ = io.Copy(client, peer)
+	_ = client.Close()
+	_ = peer.Close()
+	delivery.Wait()
+}
+
+func restrictNativeControl(plan nativeControlPlan) error {
+	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 {
+		return errno
+	}
+	if abi < 4 {
+		return domain.Forbidden
+	}
+	attrs := unix.LandlockRulesetAttr{
+		Handled_access_fs: nativeControlDirExec | nativeControlDirWrite |
+			unix.LANDLOCK_ACCESS_FS_MAKE_CHAR | unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK,
+		Handled_access_net: unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP,
+	}
+	size := unsafe.Offsetof(attrs.Scoped)
+	if abi >= 6 {
+		attrs.Scoped = unix.LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | unix.LANDLOCK_SCOPE_SIGNAL
+		size += unsafe.Sizeof(attrs.Scoped)
+	}
+	if abi >= 9 {
+		attrs.Handled_access_fs |= unix.LANDLOCK_ACCESS_FS_RESOLVE_UNIX
+	}
+	if abi >= 10 {
+		attrs.Handled_access_net |= unix.LANDLOCK_ACCESS_NET_BIND_UDP | unix.LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP
+	}
+	ruleset, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attrs)), size, 0)
+	if errno != 0 {
+		return errno
+	}
+	defer unix.Close(int(ruleset))
+	for _, mount := range plan.Mounts {
+		access := mount.Access
+		if abi >= 9 && mount.Target == nativeControlWorkerSocket {
+			access |= unix.LANDLOCK_ACCESS_FS_RESOLVE_UNIX
+		}
+		if access != 0 {
+			if err := nativeControlFileRule(ruleset, mount.Target, access); err != nil {
+				return err
+			}
+		}
+	}
+	for _, rule := range []struct {
+		path string
+		mask uint64
+	}{
+		{nativeControlProgram, nativeControlFileExec},
+		{plan.Profile, unix.LANDLOCK_ACCESS_FS_READ_DIR},
+		{nativeControlTmp, nativeControlDirRead | nativeControlDirWrite},
+		{"/dev/null", nativeControlFileRead | unix.LANDLOCK_ACCESS_FS_WRITE_FILE},
+		{"/dev/urandom", nativeControlFileRead},
+		{"/dev/random", nativeControlFileRead},
+	} {
+		if err := nativeControlFileRule(ruleset, rule.path, rule.mask); err != nil {
+			return err
+		}
+	}
+
+	ports := []uint64{nativeControlEgressPort}
+	if plan.MCP {
+		ports = append(ports, nativeControlMCPPort)
+	}
+	for _, port := range ports {
+		rule := [2]uint64{unix.LANDLOCK_ACCESS_NET_CONNECT_TCP, port}
+		if _, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, ruleset, nativeControlNetRuleType,
+			uintptr(unsafe.Pointer(&rule)), 0, 0, 0); errno != 0 {
+			return errno
+		}
+	}
+	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
+		return err
+	}
+	if _, _, errno := unix.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, ruleset, 0, 0); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func nativeControlFileRule(ruleset uintptr, path string, access uint64) error {
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	rule := unix.LandlockPathBeneathAttr{Allowed_access: access, Parent_fd: int32(fd)}
+	if _, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, ruleset, unix.LANDLOCK_RULE_PATH_BENEATH,
+		uintptr(unsafe.Pointer(&rule)), 0, 0, 0); errno != 0 {
+		return errno
+	}
+	return nil
+}

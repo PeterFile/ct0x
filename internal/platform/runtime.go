@@ -51,7 +51,11 @@ func (s *Service) Start(ctx context.Context) error {
 				recovery = append(recovery, t)
 				continue
 			}
-			if stoppedBeforeLaunch(t) {
+			_, nativeErr := tx.NativeWorkerRecord(t.Scope, t.ID)
+			if nativeErr != nil && !errors.Is(nativeErr, domain.NotFound) {
+				return nativeErr
+			}
+			if stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) {
 				if err := requeueUnstartedTurn(tx, events, t); err != nil {
 					return err
 				}
@@ -542,13 +546,26 @@ func (s *Service) execute(ctx context.Context, job run) {
 			receipt.Reason = budget.Error()
 		}
 	}
+	if err == nil {
+		if native, ok := s.provider.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
+			plan.request.NativeScope, err = s.nativeExecutionScope(ctx, job)
+			if err == nil && plan.request.NativeScope != nil {
+				scope := *plan.request.NativeScope
+				plan.request.CWD = scope.WorkingDir
+				err = s.validateNativeScopeRoots(scope, job.attempt.Worktree)
+				if err == nil {
+					plan.nativeBaseline, err = s.captureNativeBaseline(ctx, job.turn, scope)
+				}
+			}
+		}
+	}
 	if err == nil && plan.request.CWD == "" {
 		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
 		err = os.MkdirAll(plan.request.CWD, 0700)
 	}
 	if err == nil {
 		receipt, err = s.provider.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
-			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil {
+			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil {
 				s.publishProviderActivity(job, e)
 				return nil
 			}
@@ -750,6 +767,11 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 		if t.ClaimToken != job.turn.ClaimToken || (t.State != domain.RunStarting && t.State != domain.RunRunning && t.State != domain.RunCancelRequested) {
 			return domain.PreconditionFailed
 		}
+		if e.NativeWorker != nil {
+			if err := armNativeWorker(tx, job, plan.request.NativeScope, *e.NativeWorker, plan.nativeBaseline); err != nil {
+				return err
+			}
+		}
 		if e.Process != nil {
 			t.Process = *e.Process
 		}
@@ -799,7 +821,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	release := s.guardFiles("turn:" + string(job.turn.ID))
 	defer release()
 	var seal domain.WorktreeSeal
-	if receipt.State == domain.RunSucceeded && job.attempt.Worktree != nil {
+	workerDrained := plan.request.NativeScope == nil || receipt.NativeWorker != nil && receipt.NativeWorker.Drained
+	if workerDrained && receipt.State == domain.RunSucceeded && job.attempt.Worktree != nil {
 		var err error
 		seal, err = s.captureWorktreeSeal(ctx, job)
 		if err != nil {
@@ -823,7 +846,17 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		if err != nil {
 			return err
 		}
-		terminal := scheduler.ProvenTerminal(receipt.State)
+		if receipt.Provider != nil && receipt.Provider.Trust == domain.OSKernelSandbox {
+			evidence := *receipt.Provider
+			evidence.Trust = domain.TrustedLocal
+			receipt.Provider = &evidence
+		}
+		workerTerminal, err := nativeTerminal(tx, t, plan.request.NativeScope, &receipt)
+		if err != nil {
+			return err
+		}
+		t.Reason = receipt.Reason
+		terminal := workerTerminal && scheduler.ProvenTerminal(receipt.State)
 		for _, op := range ops {
 			if scheduler.PendingWrite(op.Outcome) {
 				terminal = false

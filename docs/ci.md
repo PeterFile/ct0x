@@ -12,7 +12,7 @@
 
 ## 合入 `master`
 
-`Protect master` 要求 PR 基于最新主干且 `go`、`web` 均通过。`go` 汇总 `go vet`、全部 race 分片和 PR 守卫。GitHub 仓库只开放 squash 合并。
+`Protect master` 要求 PR 基于最新主干且 `go`、`web` 均通过。`go` 汇总 `go vet`、全部 race 分片、Linux 实机内核用例和 PR 守卫。GitHub 仓库只开放 squash 合并。
 
 PR 守卫按目标与源分支的合并基点统计 Git diff。文档、已知依赖锁文件、测试和测试桩的新增行分开统计，删除行和二进制文件单列。生产新增最多 5,000 行。超限 PR 须有 `pr-size-exception` 标签，并在正文 `## Scope` 小节填写 `Size waiver: <原因>`。编辑正文或变更标签会重跑守卫，守卫读取 GitHub 当前的 PR 元数据和合并配置。
 
@@ -32,3 +32,12 @@ AW_RUN_WORKTREE_E2E=1 go test -count=1 -run '^TestWorktreeWriteUsesPrivateAttemp
 ### 流式聊天浏览器验收
 
 先在 `web` 目录运行 `npm run build`，再从仓库根目录运行 `AW_RUN_LIVE_CHAT_E2E=1 go test -v -run '^TestLiveChatBrowser$' ./internal/platform`。测试使用真实 Go 服务、随机本机回环端口、真实 Chromium 和离线 Provider 夹具。使用 `AW_PLAYWRIGHT_CLI` 指定已安装的 Playwright CLI。使用 `AW_LIVE_CHAT_E2E_EVIDENCE` 保存桌面、窄屏及浏览器回执。
+
+
+## Linux 内核执行验收
+
+在 amd64 或 arm64 Linux 上使用 bubblewrap 和 Landlock ABI 4 或更高版本。CI 要求实际启用内核边界，测试凭据、模型回环服务与仓库都是合成夹具。
+
+```sh
+AW_REQUIRE_LINUX_SANDBOX=1 go test -race -count=1 -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
+```

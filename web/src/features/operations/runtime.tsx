@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type {
-  AgentRun, Attempt, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput,
+  AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput,
   ReconcileResult, RunActivity, Scope, Session, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
@@ -44,6 +44,7 @@ export function Providers({ context, write }: ViewProps) {
             ["当前模型", resolved && `${resolved.provider}/${resolved.model}`], ["连通性", connectivity[status.connectivity]],
             ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
             ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
+            ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
             ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport],
             ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
           ]} /> : !installation?.discovery_only && <p>等待运行器检测结果。</p>}
@@ -159,7 +160,7 @@ const operationStates = {
   pending: "待确认", unchanged: "未变更", done: "已完成",
   unknown: "结果未知", applied_sync_error: "已应用，同步失败",
 };
-const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "运行器沙箱" };
+const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "运行器沙箱", os_kernel_sandbox: "操作系统沙箱" };
 
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
 const runTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
@@ -351,7 +352,7 @@ export function Reconcile({ context, write }: ViewProps) {
   </Data>;
 }
 
-type WriteEvidence = { process: ProcessIdentity; writes: ReconcileDetail[]; version: number };
+type WriteEvidence = { process: ProcessIdentity; writes: ReconcileDetail[]; nativeReview?: NativeReconcileReview; version: number };
 
 function processKey(process: ProcessIdentity) {
   return JSON.stringify([process.pid, process.pgid, process.started_at, process.boot_id]);
@@ -368,8 +369,9 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
       receipt => `对账回执：${runStates[receipt.attempt.state]}，审计 ID ${receipt.audit_id}。`, error => {
         const { status, problem } = failure(error);
         if (status === 428) {
-          const writes = problem?.writes;
-          setEvidence(previous => writes?.length ? { process: body.process, writes, version: (previous?.version ?? 0) + 1 } : undefined);
+          const writes = problem?.writes ?? [];
+          const nativeReview = problem?.native_review;
+          setEvidence(previous => writes.length || nativeReview ? { process: body.process, writes, nativeReview, version: (previous?.version ?? 0) + 1 } : undefined);
         }
         if (status === 412) setEvidence(undefined);
       });
@@ -384,16 +386,22 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
 
   return <details><summary>{attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账"}</summary><section>
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
-    <Facts rows={[
+    <details><summary>进程诊断</summary><Facts rows={[
       ["进程 PID", attempt.process.pid], ["进程组 PGID", attempt.process.pgid],
       ["进程启动时间", attempt.process.started_at], ["启动标识", attempt.process.boot_id],
-    ]} />
+    ]} /></details>
     {current ? <Form key={current.version} onSubmit={data => {
       const confirmations: ReconcileHash[] = current.writes.map(({ path: _path, ...evidence }) => evidence);
-      if (!confirmations.every(item => data.has(item.operation_id))) return;
-      return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", confirmations });
+      if (!confirmations.every(item => data.has(item.operation_id)) || (current.nativeReview && !data.has("native-review"))) return;
+      return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", confirmations, native_revision: current.nativeReview?.revision });
     }}>
-      <h4>二级对账 · 逐项核对未决写入</h4>
+      <h4>二级对账 · 核对未决写入</h4>
+      {current.nativeReview && <section>
+        <h5>原生执行变更 · {current.nativeReview.count} 项</h5>
+        <ul>{current.nativeReview.paths.map((path, index) => <li key={index}>{path}</li>)}</ul>
+        {current.nativeReview.count > current.nativeReview.paths.length && <p>此处显示前 {current.nativeReview.paths.length} 项。可在项目工作树中查看完整变更。</p>}
+        <Check name="native-review" label="已复核原生执行变更，允许释放执行锁" required />
+      </section>}
       {current.writes.map(item => <article key={item.operation_id}>
         <h4>{item.path}</h4>
         <Facts rows={[

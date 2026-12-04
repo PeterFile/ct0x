@@ -663,7 +663,7 @@ export interface Turn extends Scope {
 }
 
 type ProviderModelOutcome = "model_response" | "model_network_failure" | "model_rate_limited";
-type ProviderTrust = "trusted_local" | "provider_sandbox";
+type ProviderTrust = "trusted_local" | "provider_sandbox" | "os_kernel_sandbox";
 
 interface ProviderRunEvidence {
   selection: { id: string; path: string; version: string; transport: string; executable_identity?: string };
@@ -692,6 +692,7 @@ export interface ProviderStatus {
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
   verifier_tools: boolean;
+  native_execution?: { ready: boolean; reason?: string };
   capabilities: {
     resume: boolean;
     append_input: boolean;
@@ -740,10 +741,17 @@ export interface ReconcileDetail extends ReconcileHash {
   path: string;
 }
 
+export interface NativeReconcileReview {
+  revision: string;
+  count: number;
+  paths: string[];
+}
+
 export interface ReconcileInput {
   process: ProcessIdentity;
   mode: ReconcileMode;
   confirmations?: ReconcileHash[];
+  native_revision?: string;
 }
 
 export interface ReconcileResult {
@@ -915,6 +923,7 @@ export interface ErrorResponse {
     code: ErrorCode;
     message: string;
     writes?: ReconcileDetail[];
+    native_review?: NativeReconcileReview;
   };
 }
 
