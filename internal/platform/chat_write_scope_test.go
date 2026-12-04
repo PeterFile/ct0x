@@ -45,6 +45,8 @@ func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
 		{"causal description of this round", "请分析原因。这轮修改代码导致启动变慢。", domain.TextWork},
 		{"causal description after a filename", "请分析原因。本轮修改文件 README.md 引发了启动回归。", domain.TextWork},
 		{"descriptive predicate after a timed edit", "请分析原因。这轮修改代码拖慢了启动。", domain.TextWork},
+		{"completed edit describes an earlier result", "请分析原因。这轮修改代码恢复了启动。", domain.TextWork},
+		{"coordinated edits as a causal subject", "请分析原因。这轮修改代码并修改配置导致启动变慢。", domain.TextWork},
 		{"explicit current edit with a purpose", "这轮请修改代码以恢复启动速度。", domain.WorkspaceWrite},
 		{"direct current edit with a purpose", "请分析原因。本轮修改代码以恢复启动速度。", domain.WorkspaceWrite},
 		{"pending gate after a task reference", "请修改文件，但这一步必须等我确认后才能执行。", domain.TextWork},
