@@ -599,6 +599,12 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	case "failed":
 		r.State = domain.RunFailed
 		r.Reason = "Codex 报告执行失败"
+		if t.terminal.Error != nil {
+			switch string(t.terminal.Error.CodexErrorInfo) {
+			case `"modelNotFound"`, `"model_not_found"`:
+				r.Reason = "当前 Codex 账户无法使用所选模型，请选择该账户支持的模型"
+			}
+		}
 		if !compact && t.terminal.Error != nil {
 			r.Provider = modelEvidence(codexModelFailure(t.terminal.Error.CodexErrorInfo))
 		}

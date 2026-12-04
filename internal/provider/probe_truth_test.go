@@ -189,8 +189,12 @@ func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.
 }
 
 func TestProviderConnectivityUsesTypedCodexTerminalErrors(t *testing.T) {
-	for _, tc := range []struct{ mode, outcome string }{
-		{"typed-network", "model_network_failure"}, {"typed-rate", "model_rate_limited"}, {"typed-local", ""},
+	for _, tc := range []struct{ mode, outcome, reason string }{
+		{"typed-network", "model_network_failure", "Codex 报告执行失败"},
+		{"typed-rate", "model_rate_limited", "Codex 报告执行失败"},
+		{"typed-local", "", "Codex 报告执行失败"},
+		{"typed-model", "", "当前 Codex 账户无法使用所选模型，请选择该账户支持的模型"},
+		{"typed-model-snake", "", "当前 Codex 账户无法使用所选模型，请选择该账户支持的模型"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			t.Setenv("CODEX_HOME", t.TempDir())
@@ -202,6 +206,9 @@ func TestProviderConnectivityUsesTypedCodexTerminalErrors(t *testing.T) {
 			r, err := p.Run(ctx, domain.RunRequest{ProviderID: "codex", SessionID: "run", CWD: t.TempDir(), Prompt: "only new input"}, nil)
 			if err != nil || r.State != domain.RunFailed {
 				t.Fatalf("terminal receipt state=%s error=%v", r.State, err)
+			}
+			if r.Reason != tc.reason {
+				t.Fatalf("terminal reason = %q, want %q", r.Reason, tc.reason)
 			}
 			raw, err := json.Marshal(r)
 			if err != nil {
