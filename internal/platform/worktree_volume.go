@@ -164,7 +164,7 @@ func (s *Service) prepareWorktreeVolumeLaunch(ctx context.Context, job run, requ
 		if !validVolumeScope(scope, *record) {
 			return domain.Problem{Code: domain.Forbidden, Message: "macOS 工作树执行只允许写入本次独立授权卷"}
 		}
-		if err := s.validateNativeScopeRoots(*scope, job.attempt.Worktree); err != nil {
+		if err := s.validateNativeScopeRoots(*scope, job.attempt.Worktree.Path); err != nil {
 			return err
 		}
 		record.LaunchInvoked = true

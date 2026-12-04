@@ -220,6 +220,7 @@ type RunRequest struct {
 type ProviderEvent struct {
 	NativeWorker        *NativeWorkerLease
 	WorktreeVolumeLease *WorktreeVolumeLease
+	VerificationCommand *NativeVerificationCommand
 	Activity            *ProviderActivity
 	Process             *ProcessIdentity
 	AcceptedAt          *time.Time

@@ -120,6 +120,10 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 
 const codexWorkerEnvironment = "workspace-worker"
 
+func (p *Provider) SupportsNativeVerification(id string) bool {
+	return id == "codex" && p.SupportsNativeExecution(id)
+}
+
 type codexEnvironment struct {
 	ID    string   `json:"environmentId"`
 	CWD   string   `json:"cwd"`
@@ -222,6 +226,7 @@ type codexTurn struct {
 }
 type codexItem struct {
 	ID, Type, Text, Status string
+	Command, Cwd           string
 	ExitCode               *int
 }
 type codexTurnEvents struct {
@@ -235,6 +240,9 @@ type codexTurnEvents struct {
 	responses           map[string]bool
 	activity            activitySink
 	agentItem           string
+	verifyCWD           string
+	verifyEvent         func(domain.ProviderEvent) error
+	verifiedCommands    map[string]bool
 }
 
 type codexEvent struct {
@@ -344,6 +352,9 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 		if t.terminal != nil {
 			return nil
 		}
+		if err := t.recordVerificationCommand(e.Item); err != nil {
+			return err
+		}
 		if e.Item.Type == "reasoning" {
 			return t.activity.emit(domain.ProviderActivity{Phase: domain.LiveWorking})
 		}
@@ -379,6 +390,20 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 	return nil
 }
 
+func (t *codexTurnEvents) recordVerificationCommand(item codexItem) error {
+	if t.verifyEvent == nil || item.Type != "commandExecution" || !nativeID.MatchString(item.ID) || item.Cwd != t.verifyCWD ||
+		item.Command == "" || len(item.Command) > 64<<10 || item.ExitCode == nil ||
+		(item.Status != "completed" && (item.Status != "failed" || *item.ExitCode == 0)) ||
+		len(t.verifiedCommands) >= 64 || t.verifiedCommands[item.ID] {
+		return nil
+	}
+	t.verifiedCommands[item.ID] = true
+	digest := sha256.Sum256([]byte(item.Command))
+	return t.verifyEvent(domain.ProviderEvent{VerificationCommand: &domain.NativeVerificationCommand{
+		ItemID: item.ID, CommandSHA256: fmt.Sprintf("%x", digest), ExitCode: *item.ExitCode,
+	}})
+}
+
 func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact, warm bool) error {
 	w := c.w
 	if !warm {
@@ -411,6 +436,9 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		args["experimentalRawEvents"] = true
 	}
 	t := codexTurnEvents{thread: req.NativeSessionID, items: make(map[string]string), responses: make(map[string]bool)}
+	if req.NativeScope != nil && strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
+		t.verifyCWD, t.verifyEvent, t.verifiedCommands = req.CWD, event, make(map[string]bool)
+	}
 	if req.NativeSessionID == "" {
 		t.baseline = &domain.Usage{}
 	}

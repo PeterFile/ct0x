@@ -7,12 +7,18 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func armNativeWorker(tx domain.Transaction, job run, planned *domain.NativeExecutionScope, lease domain.NativeWorkerLease, baseline domain.NativeInventoryReference) error {
+func armNativeWorker(tx domain.Transaction, job run, planned *domain.NativeExecutionScope, lease domain.NativeWorkerLease, baseline domain.NativeInventoryReference, verifier *preparedPinnedVerification) error {
 	if planned == nil || lease.Worker.PID <= 1 || lease.Worker.BootID == "" || lease.Worker.StartedAt == "" ||
 		lease.Worker.PIDNamespace == "" || lease.Worker.NetworkNamespace == "" || lease.Worker.LandlockABI < 4 {
 		return domain.PreconditionFailed
 	}
-	current, err := currentNativeExecutionScope(tx, job)
+	var current *domain.NativeExecutionScope
+	var err error
+	if verifier != nil {
+		current, err = revalidatePinnedVerifier(tx, job, *verifier)
+	} else {
+		current, err = currentNativeExecutionScope(tx, job)
+	}
 	if err != nil {
 		return err
 	}

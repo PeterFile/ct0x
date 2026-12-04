@@ -264,6 +264,14 @@ func (r *Registry) SupportsWorktreeVolumeExecution(id string) bool {
 	return ok && base.SupportsWorktreeVolumeExecution(id)
 }
 
+func (r *Registry) SupportsNativeVerification(id string) bool {
+	if _, registered := r.selected[id]; registered {
+		return false
+	}
+	base, ok := r.base.(domain.NativeVerificationProvider)
+	return ok && base.SupportsNativeVerification(id)
+}
+
 func (r *Registry) InspectNativeWorker(ctx context.Context, identity domain.NativeWorkerIdentity) (domain.ProcessState, error) {
 	if base, ok := r.base.(domain.NativeExecutionProvider); ok {
 		return base.InspectNativeWorker(ctx, identity)
