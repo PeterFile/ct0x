@@ -72,14 +72,15 @@ const (
 	approvalIntro       = `(?:(?:请|暂时|` + currentWork + `) *)*`
 	approvalActionMode  = `(?:(?:实际|正式|直接|开始|着手) *|` + writeModifier + `)*`
 	approvalExecution   = `(?:动手|开工|开始做|执行|实施)`
-	approvalAction      = approvalActionMode + `(?:动手|开工|开始做|(?:执行|实施)(?:方案|计划|改动|修改)?|修改|改动|落盘|写入|写回|` + writeMutation + `)`
+	approvalAction      = approvalActionMode + `(?:动手|开工|开始做|(?:执行|实施)(?:方案|计划|改动|修改)?|修改|改动|落盘|写入|写回|` + writeSave + `|` + writeMutation + `)`
 	approvalResult      = `(?:(?:先|亲自|明确|正式|书面) *)*(?:确认|同意|批准|回复|通过|审[批核]通过|审阅|拍板|点头|授权|许可)`
 	approvalTopic       = `(?:(?:本次|这次|当前) *的? *)?(?:方案|计划|改动|变更|请求|操作)`
+	approvalTopicOpt    = `(?: *` + approvalTopic + `)?`
 	approvalActor       = `(?:我(?:们)?|人工|用户|本人|审批人|评审(?:人)?|(?:项目)?负责人)`
 	approvalOutcome     = `(?:` + approvalActor + ` *的? *` + approvalResult + `|确认|批准|同意|授权|审批(?:通过)?)`
 	approvalReceipt     = `(?:得到|获(?:得)?|取得|收到|经(?:过)?)`
-	approvalSignal      = `(?:(?:(?:由|让) *)?` + approvalActor + ` *` + approvalResult + ` *(?:了 *)?(?:` + approvalTopic + `)?|` + approvalReceipt + ` *` + approvalOutcome + `)`
-	approvalWait        = `(?:等(?:待|到)?|待) *[^，,\n]{0,16}?` + approvalResult + ` *(?:` + approvalTopic + `)?`
+	approvalSignal      = `(?:(?:(?:由|让) *)?` + approvalActor + ` *` + approvalResult + ` *(?:了 *)?|` + approvalReceipt + ` *` + approvalOutcome + `)`
+	approvalWait        = `(?:等(?:待|到)?|待) *[^，,\n]{0,16}?` + approvalResult
 	approvalNeed        = `(?:必须|务必|须|需(?:要)?|要)`
 	approvalRequired    = `(?:(?:` + approvalNeed + ` *)+(?:先 *)?|先 *)(?:` + approvalSignal + `|` + approvalWait + `)`
 	approvalMissing     = `(?:尚未|未|还?没(?:有)?)`
@@ -135,33 +136,37 @@ var (
 	approvalWrite       = regexp.MustCompile(approvalActionLead + approvalAction + approvalWork + approvalEnd)
 	approvalLead        = regexp.MustCompile(approvalActionLead)
 	approvalWriteSpan   = regexp.MustCompile(`(?i)` + approvalActionMode + `(?:` + writeMutation + `|` + writeDiskAction + `|(` + approvalExecution + `))`)
-	approvalOtherAction = regexp.MustCompile(`^(?:核对|检查|验证|测试|查看|读取|通知|提醒|汇报|通告|公告|群消息|消息|邮件|发(?:送|出|布)?)`)
+	approvalOtherAction = regexp.MustCompile(approvalActionLead + `(?:在 *)?` + approvalActionMode +
+		`(?:核对|检查|验证|测试|运行|查看|读取|提交|推送|通知|提醒|汇报|通告|公告|群消息|消息|邮件|发(?:送|出|布)?)`)
 	approvalMention     = regexp.MustCompile(`(?:讨论|分析|解释|复述|引用|举例) *(?:为何|为什么|如何|能否|是否)? *$`)
 	approvalInquiry     = regexp.MustCompile(`^(?:` + writeRequester + `)*(?:判断|核对|查明|分析|评估|询问|确认|说明)[^，,\n]*(?:是否|为何|为什么|能否)`)
 	approvalRuleName    = regexp.MustCompile(`(?:规定|约定|要求) *$`)
 	approvalAuthority   = regexp.MustCompile(`(?i)` + approvalSignal + `|` + approvalUnconfirmed + `|批准|审批|授权|许可|after (?:i |we )?(?:confirm|approve)\b`)
-	approvalObjectEnd   = regexp.MustCompile(`^[^，,\n]{1,24}?` + approvalAfter)
+	approvalAfterMarker = regexp.MustCompile(approvalAfter)
+	approvalTopicOnly   = regexp.MustCompile(`^` + approvalTopic + `$`)
 	approvalCompleted   = regexp.MustCompile(`(?:已(?:经)?|业已|曾经?|无须|不需要|不必再|无需再|不用再) *$`)
 	approvalNeedStart   = regexp.MustCompile(`^` + approvalNeed)
 	approvalNoWrite     = regexp.MustCompile(`^(?:否则 *)?(?:你(?:们)? *)?(?:就 *)?` + writeDenial + approvalAction + approvalWork + approvalEnd)
 	pastApproval        = regexp.MustCompile(`^(?:这|那|此)? *(?:仅|只)? *` + pastRestrictionText)
 	writeBeforeApproval = regexp.MustCompile(approvalIntro + `(?:在 *)?` + approvalAction +
 		` *(?:[之以]?前 *(?:请 *)?(?:` + approvalRequired + `|` + approvalSignal + `|` + approvalWait + `)|` +
-		`(?:的 *)?前提 *是 *` + approvalSignal + `|` + approvalRequired + `)` + approvalEnd)
+		`(?:的 *)?前提 *是 *` + approvalSignal + `|` + approvalRequired + `)` + approvalTopicOpt + approvalEnd)
 	approvalGates = []struct {
 		condition      *regexp.Regexp
 		actionMatches  func(string) bool
 		implicitAction bool
+		requiresAfter  bool
 	}{
-		{regexp.MustCompile(`(?i)` + approvalIntro + `(?:(?:` + approvalRequired + `|` + approvalWait + `) *` + approvalAfter + `?|` +
-			approvalSignal + ` *` + approvalAfter + `|(?:我|人工)?` + approvalResult + `[^，,\n]{0,12}?` + approvalAfter + `|after (?:i |we )?(?:confirm|approve)\b *)`), approvalWriteAction, true},
-		{regexp.MustCompile(approvalIntro + `(?:只有(?:在)?|仅(?:限)?在|只在|` + approvalIf + `) *` + approvalSignal + ` *` + approvalAfter + `?`), approvalWriteAction, false},
+		{regexp.MustCompile(`(?i)` + approvalIntro + `(?:` + approvalRequired + `|` + approvalWait +
+			`|after (?:i |we )?(?:confirm|approve)\b *)`), approvalWriteAction, true, false},
+		{regexp.MustCompile(approvalIntro + `(?:只有(?:在)?|仅(?:限)?在|只在|` + approvalIf + `) *` + approvalSignal), approvalWriteAction, false, false},
 		{regexp.MustCompile(approvalIntro + `(?:除非 *` + approvalSignal +
 			`|(?:(?:在|` + approvalIf + `) *)?(?:` + approvalMissing + ` *(?:` + approvalReceipt + ` *)?` + approvalOutcome +
 			`|` + approvalUnconfirmed + `) *(?:[之以]?前 *)?` +
-			`|(?:在 *)?` + approvalSignal + ` *[之以]?前 *)`), func(action string) bool {
+			`|(?:在 *)?` + approvalSignal + approvalTopicOpt + ` *[之以]?前 *)`), func(action string) bool {
 			return approvalNoWrite.MatchString(action) || workspaceWriteDenial.matches(action)
-		}, false},
+		}, false, false},
+		{regexp.MustCompile(approvalIntro + `(?:` + approvalSignal + `|(?:我|人工)? *` + approvalResult + `)`), approvalWriteAction, true, true},
 	}
 )
 
@@ -605,6 +610,27 @@ func currentApprovalScope(clause, prefix string) bool {
 		!inactiveApproval(rule)
 }
 
+func approvalActionScope(action string, requiresAfter bool) (string, bool) {
+	if !requiresAfter && (approvalWrite.MatchString(action) || approvalNoWrite.MatchString(action) || approvalThen.MatchString(action)) {
+		return action, false
+	}
+	const maxApprovalObjectRunes = 24
+	for _, boundary := range approvalAfterMarker.FindAllStringIndex(action, maxApprovalObjectRunes+1) {
+		if utf8.RuneCountInString(action[:boundary[0]]) > maxApprovalObjectRunes {
+			break
+		}
+		tail := strings.TrimSpace(action[boundary[1]:])
+		if tail == "" || approvalThen.MatchString(tail) || approvalWrite.MatchString(tail) ||
+			approvalNoWrite.MatchString(tail) || approvalOtherAction.MatchString(tail) {
+			return tail, true
+		}
+	}
+	if approvalTopicOnly.MatchString(action) {
+		action = ""
+	}
+	return action, false
+}
+
 func workspaceWriteApproval(clause, rest string, requireAction bool) approvalEffect {
 	clause = strings.TrimSpace(strings.TrimRight(clause, ".!！"))
 	next, following := approvalFollowup(rest)
@@ -615,14 +641,21 @@ func workspaceWriteApproval(clause, rest string, requireAction bool) approvalEff
 	if strings.HasSuffix(clause, "前") && !pastApproval.MatchString(conditionalHead(following)) {
 		ordered += " " + next
 	}
-	if match := writeBeforeApproval.FindStringIndex(ordered); match != nil && currentApprovalScope(clause, ordered[:match[0]]) {
-		return approvalBlocksWrite
+	if match := writeBeforeApproval.FindStringIndex(ordered); match != nil {
+		prefix := strings.TrimSpace(ordered[:match[0]])
+		if !approvalOtherAction.MatchString(prefix) && currentApprovalScope(clause, prefix) {
+			return approvalBlocksWrite
+		}
 	}
 	firstMatch := len(clause)
 	effect := noApprovalEffect
 	for _, gate := range approvalGates {
 		match := gate.condition.FindStringIndex(clause)
 		if match == nil || match[0] >= firstMatch {
+			continue
+		}
+		action, afterApproval := approvalActionScope(strings.TrimSpace(clause[match[1]:]), gate.requiresAfter)
+		if gate.requiresAfter && !afterApproval {
 			continue
 		}
 		firstMatch = match[0]
@@ -633,13 +666,6 @@ func workspaceWriteApproval(clause, rest string, requireAction bool) approvalEff
 		if !currentApprovalScope(clause, prefix) || inactiveApproval(needInScope) || prefix != "" && !explicitAuthority {
 			effect = noApprovalEffect
 			continue
-		}
-		action := strings.TrimSpace(clause[match[1]:])
-		afterApproval := strings.HasSuffix(strings.TrimSpace(clause[:match[1]]), "后")
-		if explicitAuthority && !afterApproval && !approvalThen.MatchString(action) {
-			if object := approvalObjectEnd.FindStringIndex(action); object != nil {
-				action, afterApproval = strings.TrimSpace(action[object[1]:]), true
-			}
 		}
 		if action == "" && (!gate.implicitAction || afterApproval || approvalThen.MatchString(next) || gate.actionMatches(next)) {
 			if pastApproval.MatchString(conditionalHead(following)) {
