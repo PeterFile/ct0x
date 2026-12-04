@@ -83,9 +83,10 @@ export function useRead<T>(context: PanelContext, path?: string) {
 
 export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string) {
   const [page, setPage] = useState<{ path: string; before: string }>();
-  const currentPath = page?.path === path ? path + (path.includes("?") ? "&" : "?") + "before=" + id(page.before) : path;
+  const before = page?.path === path ? page.before : undefined;
+  const currentPath = before ? path + (path.includes("?") ? "&" : "?") + "before=" + id(before) : path;
   const result = useRead<Result>(context, currentPath);
-  const cursor = result.data?.next_cursor !== page?.before ? result.data?.next_cursor : undefined;
+  const cursor = result.data?.next_cursor !== before ? result.data?.next_cursor : undefined;
   const data = result.data && { ...result.data, items: result.data.items ?? [] };
   const controls = cursor || currentPath !== path ? (
     <div className="button-row">
