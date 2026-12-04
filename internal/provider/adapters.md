@@ -22,7 +22,7 @@ export AW_PROVIDER_ADAPTERS='[{"id":"opencode-local","path":"/absolute/path/to/o
 workspace
 ```
 
-OpenCode 的原生控制服务在每轮私有网络中分配回环端口。工作台只经本轮 Unix 通道向登记端口转发指定模型的流式请求。HTTP 方法、路径、租约和模型 ID 都须匹配。转发移除租约令牌，不使用宿主代理或 CLI 凭据，不跟随重定向。成员可留空模型，或填写已登记模型的 ID。会话握手须确认 OpenCode 版本与实际选中模型后才发送提示。原生读取工具可读取本轮私有文件，项目目录、MCP 以及工作台和宿主认证均不挂载。 [OpenCode 2.4.1 私有服务源码](https://github.com/anomalyco/opencode/blob/6f0514052a3c859894ad01bb14cc14dda1e44b96/packages/cli/src/services/standalone.ts#L313-L346)
+OpenCode 的原生控制服务在每轮私有网络中分配回环端口。工作台只经本轮 Unix 通道向登记端口转发指定模型的流式请求。HTTP 方法、路径、租约和模型 ID 都须匹配。转发移除租约令牌，不使用宿主代理或 CLI 凭据，不跟随重定向。成员可留空模型，或填写已登记模型的 ID。会话握手须确认 OpenCode 版本与实际选中模型后才发送提示。原生读取工具可读取本轮私有文件，进程信息通过只读的私有 PID 命名空间 procfs 提供。项目目录、MCP 以及工作台和宿主认证均不挂载。 [OpenCode 2.4.1 私有服务源码](https://github.com/anomalyco/opencode/blob/6f0514052a3c859894ad01bb14cc14dda1e44b96/packages/cli/src/services/standalone.ts#L313-L346)
 
 启动门闩先绑定工作台记录的进程，再持久写入已核验的 PID 命名空间身份，最后放行 CLI。成功回执须有完整模型流、ACP 终态和进程组与 PID 命名空间排空证据。重启对账在外层进程消失后还需核验持久记录的内层身份。
 
