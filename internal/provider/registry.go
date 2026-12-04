@@ -376,6 +376,9 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		if req.ThinkingLevel != "" || !d.production.openCode.allows(req.Model) {
 			return receipt, domain.Problem{Code: domain.Invalid, Message: "OpenCode ACP 仅使用登记的本地模型"}
 		}
+		if !d.production.available() {
+			return receipt, domain.Problem{Code: domain.Unavailable, Message: "本地 OpenCode 需要 Linux amd64、bubblewrap 与 Landlock"}
+		}
 	}
 	var mcp *acpMCPServer
 	if d.hasMCPToolRoute() && (req.MCPURL != "" || req.MCPToken != "") {

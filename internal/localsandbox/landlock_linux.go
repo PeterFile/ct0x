@@ -206,11 +206,15 @@ func installLandlock(plan launchPlan) (int, error) {
 				return 0, err
 			}
 		}
-		for _, path := range []string{"/proc/self/cgroup", "/proc/self/maps", "/proc/self/statm", "/proc/stat",
-			"/proc/sys/vm/mmap_min_addr", "/proc/sys/vm/overcommit_memory"} {
-			if err := landlockRule(ruleset, path, unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil {
-				return 0, err
-			}
+		var proc unix.Statfs_t
+		if err := unix.Statfs("/proc", &proc); err != nil {
+			return 0, err
+		}
+		if proc.Type != unix.PROC_SUPER_MAGIC || proc.Flags&unix.ST_RDONLY == 0 {
+			return 0, fmt.Errorf("私有回环要求只读 PID 命名空间 procfs")
+		}
+		if err := landlockRule(ruleset, "/proc", unix.LANDLOCK_ACCESS_FS_READ_DIR|unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil {
+			return 0, err
 		}
 	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {

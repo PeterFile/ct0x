@@ -98,11 +98,12 @@ macOS 通过 Seatbelt 隔离 Codex 0.172.0 控制进程与独立执行端。控�
 
 设备、目录、执行代次或基线无法核验时保留既有执行锁。原生写入的崩溃对账同样需要原进程身份，磁盘存在差异时须重新读取目录并确认同一次观察的证据。该确认不接纳任务成果，也不合回 Git 工作树。
 
-## Prompt 结构、缓存命中率与双 CLI 提供方契约
+## Prompt 结构、缓存命中率与 CLI 提供方契约
 
 核心编排模块不判断 CLI 名称。首版支持按协议能力探测的 `Pi >= 1.5.2` 与 `Codex >= 0.172.0` 双主轨，本阶段仅支持本地执行节点（`node_id = 'local'`）。两套原生 CLI 统一实现 `domain.Provider`。
 
 - 安装、账户、连通性与能力分别保存。Pi 与 Codex 的探测限于有界本地命令和只读协议握手，原生 CLI 继续管理登录和凭据。能力从零值开始，以路径、版本、传输和实际证据为准。`internal/proc` 从 PATH、已知安装路径与包元数据查找候选并提取版本。查找 Claude Code、OpenCode、Gemini CLI 和 GitHub Copilot CLI 时只读静态安装证据，缺少版本证据时保留未知。默认启动只装配 Pi 与 Codex。控制器显式注册离线 ACP 或非交互适配器时，可通过 `Version` 提供用于绑定证据的静态版本。离线适配器的账户状态默认为 `unknown`。安装有效且控制器声明 `NoAccount: true` 时，状态为 `not_required`。`Registry.Probe` 合并静态安装状态与基础 Provider 的状态。更换可执行文件时，控制器须以能区分新旧文件的版本重新注册。平台按 Provider ID、可执行路径、版本和传输保存证据。连通性来自经校验的成功答复，MCP 能力来自成功终态所属轮次中通过认证且得到成功响应的成员 MCP 请求。
+- Linux OpenCode ACP 可通过 [启动登记](../internal/provider/adapters.md) 接入一个无账号本机模型。每轮使用独立的文件、PID 和网络边界。ACP 私有服务保留自身随机回环端口，单独的 Unix 通道仅转发已绑定模型的流式请求。工作台持久记录 PID 命名空间身份，凭内核排空和 ACP 终态结算。设备凭据和项目根目录无须交给该适配器。
 - 没有静态版本元数据的独立原生程序，首次检测由运维人员通过 `--pi-path` 或 `--codex-path` 指定路径。每次保存选择时，服务端将可执行文件的规范绝对路径、版本及 SHA-256 一起写入 SQLite。REST 选择请求只接收 `path` 和 `version`。重启先核对文件摘要，再确认当前版本及协议握手。当前包元数据已经提供版本时，直接使用该版本。摘要缺失或文件内容变更时，即使包元数据仍匹配，原选择也会标记为不兼容。文件内容变更后可恢复原文件再重新检测。需要原地升级或重新保存缺少摘要的选择时，先核实当前文件和启动参数，再清除旧选择以重新检测并保存。也可直接选择另一处已验证的安装。
 - `aw_member` 通过 `POST /api/v1/member-tools/mcp` 提供 19 项固定工具。消息、历史和成员工具包括 `list_members`、`create_member`、`send_message`、`read_channel`、`search_history`、`read_history`、`publish_run_explanation`。任务、协作与成果工具包括 `create_task`、`propose_task_decision`、`delegate_work`、`handback_work`、`submit_result`、`publish_artifact`、`read_artifact`。技能和经验工具包括 `search_skills`、`load_skill`、`search_project_experiences`、`record_project_experience`、`create_skill_draft`。写入经验和技能草稿需要显式工具授权。
 - `aw_verifier` 通过 `POST /api/v1/verifier-tools/mcp` 提供 `read_artifact` 和 `record_verification`。两个端点均使用 Streamable HTTP MCP `2025-06-18`，依据服务端轮次令牌区分成员和验证者。

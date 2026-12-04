@@ -34,9 +34,6 @@ type openCodeLaunch struct {
 
 func prepareOpenCodeLaunch(ctx context.Context, d registeredAdapter) (*openCodeLaunch, error) {
 	p := d.production
-	if !openCodeSandboxAvailable() {
-		return nil, domain.Problem{Code: domain.Unavailable, Message: "本地 OpenCode 需要 Linux 私有网络和 Landlock"}
-	}
 	if err := os.MkdirAll(p.root, 0700); err != nil {
 		return nil, err
 	}
