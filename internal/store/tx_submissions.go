@@ -31,6 +31,20 @@ func (r repository) SubmissionInThread(s domain.Scope, id domain.ID) (domain.Sub
 	return readOne(r, scanSubmission, query, args...)
 }
 
+func (r repository) SubmissionSealSequence(s domain.Scope, submission domain.ID) (int64, error) {
+	return readOne(r, func(row scanner) (seq int64, err error) {
+		err = row.Scan(&seq)
+		return
+	}, `SELECT COALESCE(MIN(m.sequence),0) FROM submissions s
+		JOIN decisions d ON d.project_id=s.project_id AND d.channel_id=s.channel_id AND d.task_id=s.task_id
+			AND d.task_revision=s.task_revision AND d.question_json->>'submission_id'=s.id
+		JOIN messages m ON m.id=d.source_message_id AND m.project_id=d.project_id AND m.channel_id=d.channel_id
+			AND m.thread_id=d.thread_id AND m.sender_id=d.author_member_id
+		WHERE s.project_id=? AND s.channel_id=? AND s.id=? AND d.kind='decision' AND d.relay='task_owner'
+			AND d.question_json->>'action'=? AND d.author_member_id=? AND m.source_kind=?`,
+		s.ProjectID, s.ChannelID, submission, domain.ReviewSubmission, domain.Platform, domain.SourcePlatform)
+}
+
 func (r repository) Submissions(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.Submission], error) {
 	query, args := taskThreadFilter(submissionSelect+` AND s.task_id=?`, s, "s.task_id", s.ProjectID, s.ChannelID, task)
 	query, args = scopedRead(query, s, submissionThread, args...)

@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,24 +80,35 @@ func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.Ta
 			}
 		}
 	}
+	seal, err := r.SubmissionSealSequence(scope, sub.ID)
+	if err != nil {
+		return out, err
+	}
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		inputs, err := r.WorkInputs(scope, sub.TaskID, q)
 		if err != nil {
 			return out, err
 		}
 		for _, input := range inputs.Items {
-			if input.TaskRevision != sub.TaskRevision || input.AssignmentID != task.Assignment.ID || input.CreatedAt.After(sub.CreatedAt) {
+			if input.TaskRevision != sub.TaskRevision || input.AssignmentID != task.Assignment.ID {
 				continue
 			}
 			source, err := verificationUserSource(r, scope, input.SourceMessageID)
 			if err != nil {
 				return out, err
 			}
-			if source.ID != "" {
+			if source.ID == "" {
+				continue
+			}
+			if seal == 0 {
+				return out, domain.Problem{Code: domain.PreconditionFailed, Message: "无法确认此提交封存时的补充输入。请按当前要求重新提交后再安排独立验证。"}
+			}
+			if source.Sequence < seal {
 				out.WorkInputs = append(out.WorkInputs, verificationWorkInput{SourceMessageID: source.ID, SourceSequence: source.Sequence, Content: input.Content})
 			}
 		}
 		if inputs.NextCursor == "" {
+			slices.SortFunc(out.WorkInputs, func(a, b verificationWorkInput) int { return cmp.Compare(b.SourceSequence, a.SourceSequence) })
 			return out, nil
 		}
 		q.Before = inputs.NextCursor

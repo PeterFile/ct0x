@@ -222,6 +222,7 @@ type Reader interface {
 	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
 	Submission(Scope, ID) (Submission, error)
 	SubmissionInThread(Scope, ID) (Submission, error)
+	SubmissionSealSequence(Scope, ID) (int64, error)
 	Verifications(Scope, ID, PageQuery) (Page[Verification], error)
 	Verification(Scope, ID) (Verification, error)
 	Reviews(Scope, ID, PageQuery) (Page[Review], error)
