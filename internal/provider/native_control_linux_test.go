@@ -58,7 +58,7 @@ func TestNativeCodexControlMCPBridgeStopsActiveStream(t *testing.T) {
 			accepted <- peer
 		}
 	}()
-	path := filepath.Join(t.TempDir(), "m")
+	path := filepath.Join(nativeControlFixtureDir(t), "m")
 	bridge, err := startNativeControlMCPBridge(ctx, path, "http://"+upstream.Addr().String()+domain.MemberMCPPath)
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestNativeCodexControlKernelBoundary(t *testing.T) {
 		}
 		t.Skip("bubblewrap is unavailable")
 	}
-	root := t.TempDir()
+	root := nativeControlFixtureDir(t)
 	t.Setenv("AW_CONTROL_SECRET_CANARY", "fixture-only")
 	spec := nativeCodexControlSpec{Profile: filepath.Join(root, "p"), ProjectDir: filepath.Join(root, "project"),
 		AuthPath: filepath.Join(root, "auth"), ConfigPath: filepath.Join(root, "config"),
@@ -191,6 +191,15 @@ func TestNativeCodexControlKernelBoundary(t *testing.T) {
 		}
 	}
 	t.Log(strings.TrimSpace(output.String()))
+}
+
+func nativeControlFixtureDir(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return root
 }
 
 func nativeControlFixtureSocket(t *testing.T, path string, serve func(*net.UnixConn)) {
