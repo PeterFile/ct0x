@@ -37,6 +37,21 @@ async page => {
   await page.getByText("运行失败", { exact: true }).waitFor();
   await page.screenshot({ path: "failure-mobile.png" });
 
+  const disabled = await page.evaluate(() => fetch("/__fixture/route-unavailable", { method: "POST" }).then(response => response.ok));
+  if (!disabled) throw new Error("the fixture did not disable routing");
+  await input.fill("离线保存原消息");
+  await input.press("Enter");
+  await timeline.getByText("离线保存原消息", { exact: true }).waitFor();
+  await timeline.getByLabel("消息路由状态").waitFor();
+  await page.screenshot({ path: "routing-offline.png" });
+
+  await page.getByRole("button", { name: "提及成员" }).click();
+  await page.getByRole("button", { name: "导出开发 · 协作", exact: true }).click();
+  await page.getByLabel("直接发给所选成员").check();
+  await input.fill("离线直接投递");
+  await input.press("Enter");
+  await timeline.getByText("已收到明确发给我的消息", { exact: true }).waitFor();
+
   await page.getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
   await page.getByLabel("名称", { exact: true }).fill("浏览器新项目");
