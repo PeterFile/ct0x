@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -303,6 +304,29 @@ func addNativePiSystem(plan *nativeControlPlan) error {
 		if err := plan.add(path, path, kind, access, false); err != nil {
 			return err
 		}
+	}
+	loader, err := filepath.EvalSymlinks("/lib64/ld-linux-x86-64.so.2")
+	if err != nil {
+		return err
+	}
+	systemLoader := strings.HasPrefix(loader, "/usr/lib/") || strings.HasPrefix(loader, "/usr/lib64/") ||
+		strings.HasPrefix(loader, "/lib/") || strings.HasPrefix(loader, "/lib64/")
+	if !systemLoader || filepath.Base(loader) != "ld-linux-x86-64.so.2" {
+		return domain.Forbidden
+	}
+	var identity unix.Stat_t
+	if err := unix.Lstat(loader, &identity); err != nil {
+		return err
+	}
+	if identity.Uid != 0 || identity.Mode&0022 != 0 {
+		return domain.Forbidden
+	}
+	if err := plan.add(loader, loader, unix.S_IFREG, nativeControlFileExec, false); err != nil {
+		return err
+	}
+	added := plan.Mounts[len(plan.Mounts)-1]
+	if added.Device != uint64(identity.Dev) || added.Inode != identity.Ino {
+		return domain.Forbidden
 	}
 	return nil
 }
