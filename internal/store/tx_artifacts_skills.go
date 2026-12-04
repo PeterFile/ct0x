@@ -103,10 +103,28 @@ func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (dom
 	query := scopedSkillSelect
 	args := []any{s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID}
 	if text != "" {
+		if table, match := skillSearchMatch(text); table != "" {
+			if err := r.syncSearchIndex(); err != nil {
+				return domain.Page[domain.SkillSnapshot]{}, err
+			}
+			query += ` AND s.id IN (SELECT d.skill_id FROM ` + table +
+				` CROSS JOIN search_skill_documents d ON d.id=` + table + `.rowid WHERE ` + table + ` MATCH ?)`
+			args = append(args, match)
+		}
 		query += ` AND (instr(lower(s.name),lower(?))>0 OR instr(lower(COALESCE(json_extract(s.metadata_json,'$.description'),'')),lower(?))>0)`
 		args = append(args, text, text)
 	}
 	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return []string{s.Name, string(s.ID)} }, query, "s.name, s.id", args...)
+}
+
+func skillSearchMatch(text string) (table, match string) {
+	if phrase := trigramPhrase(text); phrase != "" {
+		return "search_skill_trigram", phrase
+	}
+	if term := shortHanPhrase(text); term != "" {
+		return "search_skill_han", term
+	}
+	return "", ""
 }
 
 func (r repository) Skill(s domain.Scope, id domain.ID) (domain.SkillSnapshot, error) {
@@ -128,10 +146,14 @@ func (r repository) InsertSkill(s domain.SkillSnapshot) error {
 	if !s.ObservedAt.IsZero() {
 		meta.ObservedAt = stamp(s.ObservedAt)
 	}
-	return r.change(`INSERT INTO skill_snapshots(id,project_id,channel_id,name,source_kind,source_uri,content_sha256,metadata_json,created_at)
+	err := r.change(`INSERT INTO skill_snapshots(id,project_id,channel_id,name,source_kind,source_uri,content_sha256,metadata_json,created_at)
 		SELECT ?,?,?,?,?,?,?,?,? WHERE ? IS NULL OR EXISTS(SELECT 1 FROM channels WHERE project_id=? AND id=?)`,
 		domain.Invalid, s.ID, nullZero(s.ProjectID), nullZero(s.ChannelID), s.Name, s.Source, s.SourceURI, s.ContentSHA256, asJSON(meta),
 		stamp(s.CreatedAt), nullZero(s.ChannelID), s.ProjectID, s.ChannelID)
+	if err == nil {
+		*r.searchDirty = true
+	}
+	return err
 }
 
 func (r repository) SkillSourceLatest(s domain.Scope, source domain.SkillSource, sourceURI string) (domain.ID, time.Time, error) {
@@ -155,9 +177,12 @@ func (r repository) TouchSkill(s domain.Scope, id domain.ID, at time.Time) error
 		domain.NotFound, stamp(at), nullZero(s.ProjectID), nullZero(s.ChannelID), id)
 }
 
-func (r repository) ReconcileSkillSources(project domain.ID, source domain.SkillSource, root string, observed, uncertain []string) error {
+func (r repository) ReconcileSkillSources(project domain.ID, source domain.SkillSource, root string, observed, uncertain []string) ([]domain.SkillSourceChange, error) {
 	allProjects := source == domain.ProjectDraftSkill && project == ""
-	return r.exec(`WITH changes AS (
+	return readList(r, func(row scanner) (out domain.SkillSourceChange, err error) {
+		err = row.Scan(&out.ID, &out.ProjectID)
+		return
+	}, `WITH changes AS (
 		SELECT id,source_uri NOT IN (SELECT value FROM json_each(?)) AS missing
 		FROM skill_snapshots
 		WHERE source_kind=? AND channel_id IS NULL AND (project_id IS ? OR (? AND project_id IS NOT NULL))
@@ -167,7 +192,8 @@ func (r repository) ReconcileSkillSources(project domain.ID, source domain.Skill
 	UPDATE skill_snapshots AS s SET metadata_json=CASE WHEN changes.missing
 		THEN json_set(s.metadata_json,'$.source_missing',json('true'))
 		ELSE json_remove(s.metadata_json,'$.source_missing') END
-	FROM changes WHERE s.id=changes.id AND COALESCE(json_extract(s.metadata_json,'$.source_missing'),0)<>changes.missing`,
+	FROM changes WHERE s.id=changes.id AND COALESCE(json_extract(s.metadata_json,'$.source_missing'),0)<>changes.missing
+	RETURNING id,COALESCE(project_id,'')`,
 		jsonArray(observed), source, nullZero(project), allProjects, root, jsonArray(uncertain))
 }
 

@@ -42,6 +42,11 @@ type SkillSnapshot struct {
 	SourceMissing bool        `json:"source_missing,omitempty"`
 }
 
+type SkillSourceChange struct {
+	ID        ID
+	ProjectID ID
+}
+
 type ExperienceInput struct {
 	ChannelID             ID           `json:"channel_id"`
 	ThreadID              ID           `json:"thread_id"`

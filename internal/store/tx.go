@@ -17,8 +17,9 @@ import (
 )
 
 type repository struct {
-	ctx context.Context
-	tx  *sql.Tx
+	ctx         context.Context
+	tx          *sql.Tx
+	searchDirty *bool
 }
 
 var _ domain.Store = (*Store)(nil)
@@ -39,7 +40,12 @@ func (s *Store) Update(ctx context.Context, fn func(domain.Transaction) error) e
 		return dbError(err)
 	}
 	defer tx.Rollback()
-	if err := fn(repository{ctx: ctx, tx: tx}); err != nil {
+	var searchDirty bool
+	r := repository{ctx: ctx, tx: tx, searchDirty: &searchDirty}
+	if err := fn(r); err != nil {
+		return err
+	}
+	if err := r.syncSearchIndex(); err != nil {
 		return err
 	}
 	return dbError(tx.Commit())

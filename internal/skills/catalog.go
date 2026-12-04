@@ -23,6 +23,7 @@ type Root struct {
 	Source   domain.SkillSource
 	Scope    domain.Scope
 	Priority int
+	Expected os.FileInfo
 }
 
 // Limits bound each operation. MaxEntries is per directory. Listing bounds
@@ -138,6 +139,14 @@ func Open(roots []Root, limits Limits) (*Catalog, error) {
 		if err != nil {
 			_ = c.Close()
 			return nil, invalid("无法打开技能根目录")
+		}
+		if spec.Expected != nil {
+			actual, err := handle.Stat(".")
+			if err != nil || !os.SameFile(spec.Expected, actual) {
+				_ = handle.Close()
+				_ = c.Close()
+				return nil, ErrChanged
+			}
 		}
 		spec.Path = absolute
 		c.roots = append(c.roots, openedRoot{Root: spec, handle: handle})

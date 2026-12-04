@@ -226,3 +226,28 @@ func BenchmarkCatalog32(b *testing.B) {
 		}
 	}
 }
+
+func TestCatalogRejectsReplacedExpectedRoot(t *testing.T) {
+	base := t.TempDir()
+	authorized := filepath.Join(base, "source")
+	other := filepath.Join(base, "other")
+	put(t, authorized, "demo/SKILL.md", skill("demo", "authorized"))
+	put(t, other, "demo/SKILL.md", skill("demo", "isolated"))
+	info, err := os.Stat(authorized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(authorized, authorized+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, authorized); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := Open([]Root{{ID: "source", Path: authorized, Expected: info}}, DefaultLimits())
+	if replaced != nil {
+		_ = replaced.Close()
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Fatalf("replaced directory = %v, want ErrChanged", err)
+	}
+}
