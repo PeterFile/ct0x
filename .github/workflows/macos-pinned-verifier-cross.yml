@@ -1,0 +1,42 @@
+name: macOS pinned verifier cross check
+
+on:
+  push:
+    branches: [codex/probe-macos-verifier-code-mode-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Prepare Linux kernel sandbox
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          uname -sr
+          bwrap --version
+          go version
+      - name: Exercise pinned submissions and both receipt paths
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/verification-cross"
+          go test -race -count=1 -v -timeout 5m -run '^Test(NativeVerifierUsesOnlyMatchingTerminalTree|DarwinVerifierUsesPinnedLinuxTree|LinuxPinnedVerifierReadOnly|NativeVerificationAuditRequiresExactScopeAndCommand|CodexPinnedVerificationCommandRequiresMatchingCompletion|PinnedVerification|CleanupPinnedVerificationTree)' ./internal/platform ./internal/localsandbox ./internal/provider ./internal/store ./internal/workspacefs | tee "$RUNNER_TEMP/verification-cross/race.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-cross
+          path: ${{ runner.temp }}/verification-cross
+          retention-days: 2
