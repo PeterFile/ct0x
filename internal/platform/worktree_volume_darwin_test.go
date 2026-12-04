@@ -189,6 +189,18 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 			return receipt, err
 		}
 		result.runID, result.output, result.control = identity.TurnID, value.(domain.ArtifactVersion), control
+		call = domain.MemberCall{Name: domain.ToolSubmitResult, PayloadSHA256: key("submit volume worktree").PayloadSHA256,
+			Input: domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, TaskID: task.ID, Summary: "合成修复",
+				Artifacts: []domain.ArtifactRef{{ArtifactID: result.output.ArtifactID, VersionID: result.output.ID}}}}
+		for range 2 {
+			staged, err := service.CallMemberTool(ctx, identity, call)
+			if err != nil || !staged.(domain.Submission).Pending || staged.(domain.Submission).ID != "" {
+				return receipt, fmt.Errorf("defer and replay submission until the worktree is sealed: %+v, %w", staged, err)
+			}
+		}
+		if rows, err := service.Submissions(ctx, f.scope, task.ID, domain.PageQuery{}); err != nil || len(rows.Items) != 0 {
+			return receipt, fmt.Errorf("unsealed worktree must not create a submission: %+v, %w", rows, err)
+		}
 		if busy {
 			result.stopWorker = stopWorker
 			result.hold, err = os.OpenFile(filepath.Join(req.CWD, "fixture.txt"), os.O_WRONLY, 0)
@@ -271,6 +283,9 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 		if err != nil || settled.Attempt.State != domain.RunFailedReconciled || claimCount() != 0 {
 			t.Fatalf("reconcile sealed volume: %+v %v", settled, err)
 		}
+		if rows, err := service.Submissions(f.ctx, f.scope, task.ID, domain.PageQuery{}); err != nil || len(rows.Items) != 0 {
+			t.Fatalf("unconfirmed run must not publish the pending submission: %+v, %v", rows, err)
+		}
 		t.Logf("busy write lease retained, then recovered snapshot %s", in.NativeRevision)
 		return
 	}
@@ -286,11 +301,11 @@ func testProductMacOSVolumeWorktree(t *testing.T, busy bool) {
 		}
 		t.Fatalf("file on review volume is writable: %v", err)
 	}
-	submission, err := service.Submit(f.ctx, f.scope, task.ID, domain.SubmissionInput{AttemptID: attempt.ID, Summary: "合成修复",
-		Artifacts: []domain.ArtifactRef{{ArtifactID: result.output.ArtifactID, VersionID: result.output.ID}}}, key("submit volume worktree"))
-	if err != nil {
-		t.Fatal(err)
+	rows, err := service.Submissions(f.ctx, f.scope, task.ID, domain.PageQuery{})
+	if err != nil || len(rows.Items) != 1 || rows.Items[0].Pending || rows.Items[0].SubmittedBy != member.ID || rows.Items[0].AttemptID != attempt.ID {
+		t.Fatalf("expected sealed author submission: %+v, %v", rows, err)
 	}
+	submission := rows.Items[0]
 	if _, err := service.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted},
 		key("accept volume worktree")); err != nil {
 		t.Fatal(err)

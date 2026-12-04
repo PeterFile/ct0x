@@ -1010,6 +1010,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 			}
 		}
+		if terminal && receipt.State == domain.RunSucceeded && volume.sealed && seal.Revision != "" {
+			if err := finishWorktreeVolumeSubmission(tx, events, job, t, volume.after, seal); err != nil {
+				return err
+			}
+		}
 		if err := tx.UpdateTurn(t, job.turn.ClaimToken); err != nil {
 			return err
 		}

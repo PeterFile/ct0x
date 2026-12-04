@@ -242,7 +242,8 @@ type SubmissionInput struct {
 }
 
 type Submission struct {
-	ID ID `json:"id"`
+	ID      ID   `json:"id"`
+	Pending bool `json:"pending,omitempty"`
 	SubmissionInput
 	TaskID       ID        `json:"task_id"`
 	TaskRevision int64     `json:"task_revision"`
