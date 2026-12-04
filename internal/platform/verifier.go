@@ -717,7 +717,7 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 			}
 			var artifactReadSequence int64
 			if in.Outcome == domain.VerificationPassed && len(work.submission.Artifacts) != 0 {
-				artifactReadSequence, err = tx.SubmissionArtifactReadSequence(a.turn, work.submission.ID, nil)
+				artifactReadSequence, err = tx.SubmissionArtifactReadSequence(a.turn, work.submission.ID)
 				if err != nil {
 					return domain.Verification{}, err
 				}

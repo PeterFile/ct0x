@@ -276,7 +276,7 @@ func TestTextVerifierVerdictCanBeAcceptedWithoutArtifactReads(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	defer close(owner.release)
-	sub := f.submitForVerification(t, owner, nil)
+	sub := f.submitForVerification(t, owner, []domain.ArtifactRef{})
 	request := response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
 	verifier := f.next(t)
 	defer close(verifier.release)
