@@ -24,18 +24,23 @@ type Statement struct {
 }
 
 type Summary struct {
-	Scope          domain.Scope `json:"scope"`
-	Version        int64        `json:"version"`
-	CoverageAnchor Source       `json:"coverage_anchor"`
-	Statements     []Statement  `json:"statements"`
+	Scope          domain.Scope    `json:"scope"`
+	Version        int64           `json:"version"`
+	CoverageAnchor Source          `json:"coverage_anchor"`
+	Statements     []Statement     `json:"statements"`
+	Binding        *SummaryBinding `json:"binding,omitempty"`
+	Retained       []Source        `json:"retained,omitempty"`
 }
 
 func Summarize(scope domain.Scope, prior *Summary, messages []domain.Message) (Summary, error) {
-	summary := Summary{Scope: scope, Version: 1, Statements: []Statement{}}
+	summary := Summary{Scope: scope, Version: LegacySummaryVersion, Statements: []Statement{}}
 	if len(messages) == 0 {
 		return summary, ErrInvalid
 	}
 	if prior != nil {
+		if prior.Version != LegacySummaryVersion || prior.Binding != nil || len(prior.Retained) != 0 {
+			return summary, ErrInvalid
+		}
 		summary = *prior
 		summary.Statements = slices.Clone(prior.Statements)
 	}
@@ -101,6 +106,9 @@ type Input struct {
 	History, Pending []domain.Message
 	SummaryEvidence  []domain.Message
 	Summary          *Summary
+	SummarySnapshot  *SummarySnapshot
+	SummaryManifest  []SummaryEvidence
+	ProtectedFacts   []ProtectedFact
 	Experience       []domain.ProjectExperience
 	ArtifactReads    []domain.ArtifactReadReference
 	TextDependencies []TextDependency
@@ -135,7 +143,9 @@ type packet struct {
 	Permissions    *[]string        `json:"permissions,omitempty"`
 	Worktree       *WorktreeTarget  `json:"worktree,omitempty"`
 	ThreadState    *threadState     `json:"thread_state,omitempty"`
+	ProtectedFacts []ProtectedFact  `json:"protected_facts,omitempty"`
 	Summary        *Summary         `json:"summary,omitempty"`
+	Retained       []domain.Message `json:"retained,omitempty"`
 	History        []domain.Message `json:"history"`
 	Overflow       []Source         `json:"overflow"`
 	Pending        []domain.Message `json:"pending"`
@@ -148,8 +158,14 @@ func Build(in Input) ([]byte, error) {
 	}
 	p := packet{Scope: in.Scope, AfterSequence: in.AfterSequence, History: []domain.Message{},
 		Overflow: []Source{}, Pending: []domain.Message{}}
+	protected, err := selectProtectedFacts(in)
+	if err != nil {
+		return nil, err
+	}
+	p.ProtectedFacts = protected
 	var covered int64
 	var summarized map[Source]bool
+	var retained []domain.Message
 	if in.AfterSequence == 0 {
 		if !validText(in.Responsibility) {
 			return nil, ErrInvalid
@@ -186,11 +202,10 @@ func Build(in Input) ([]byte, error) {
 			}
 		}
 		if in.Summary != nil {
-			summarized = validatedSummarySources(in)
-			if summarized == nil {
-				return nil, ErrInvalid
+			p.Summary, summarized, retained, err = summaryForPacket(in)
+			if err != nil {
+				return nil, err
 			}
-			p.Summary = in.Summary
 		}
 	}
 	history := make([]domain.Message, 0, len(in.History))
@@ -214,6 +229,11 @@ func Build(in Input) ([]byte, error) {
 				!summarized[Source{Scope: in.Scope, ID: m.ID, Sequence: m.Sequence}] {
 				history = append(history, m)
 			}
+		}
+	}
+	for _, message := range retained {
+		if !slices.ContainsFunc(p.Pending, func(pending domain.Message) bool { return pending.ID == message.ID }) {
+			p.Retained = append(p.Retained, message)
 		}
 	}
 	minimal, err := json.Marshal(p)
@@ -283,7 +303,8 @@ func validatedSummarySources(in Input) map[Source]bool {
 			}
 		}
 	}
-	if summary.Scope != in.Scope || summary.Version <= 0 || !sources[summary.CoverageAnchor] {
+	if summary.Scope != in.Scope || summary.Version != LegacySummaryVersion || summary.Binding != nil ||
+		len(summary.Retained) != 0 || !sources[summary.CoverageAnchor] {
 		return nil
 	}
 	summarized := make(map[Source]bool)
