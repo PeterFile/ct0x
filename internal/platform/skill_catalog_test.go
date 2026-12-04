@@ -1,0 +1,138 @@
+package platform_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
+	"agentworkspace/internal/store"
+)
+
+func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
+	const name = "draft-removal"
+	ctx := context.Background()
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	dataDir := filepath.Join(root, "data")
+	open := func() (fixture, func()) {
+		t.Helper()
+		db, err := store.Open(filepath.Join(root, "workspace.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &testProvider{runs: make(chan domain.RunRequest, 1)}
+		s, err := platform.New(platform.Config{DataDir: dataDir}, db, p)
+		if err != nil {
+			_ = db.Close()
+			t.Fatal(err)
+		}
+		close := func() {
+			if err := s.Close(); err != nil {
+				t.Error(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Error(err)
+			}
+		}
+		return fixture{ctx: ctx, s: s, p: p}, close
+	}
+	f, closeFirst := open()
+	defer func() {
+		if closeFirst != nil {
+			closeFirst()
+		}
+	}()
+	project, err := f.s.CreateProject(ctx, domain.ProjectInput{Name: "技能草稿项目"}, key("draft removal project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := f.s.CreateChannel(ctx, project.ID, domain.ChannelInput{Name: "协作"}, key("draft removal channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
+	scope := f.scope
+	run := func(f fixture, selectSkill, label string) domain.AgentRun {
+		t.Helper()
+		member, err := f.s.SaveMember(ctx, scope, "", domain.MemberInput{
+			Name: label, Role: "协作", ProviderID: "test", Lifecycle: domain.Permanent, Skills: []string{selectSkill},
+		}, key(label))
+		if err != nil {
+			t.Fatal(err)
+		}
+		trigger := f.message(t, domain.MessageInput{Content: "讨论 " + label, RecipientMemberIDs: []domain.ID{member.ID}}, key("message "+label)).Message
+		nextRun(t, f.p)
+		var out domain.AgentRun
+		waitFor(t, func() bool {
+			runs, err := f.s.AgentRuns(ctx, trigger.Scope, member.ID, domain.PageQuery{})
+			if err != nil || len(runs.Items) != 1 || runs.Items[0].State != domain.RunSucceeded {
+				return false
+			}
+			out, err = f.s.AgentRun(ctx, runs.Items[0].ID)
+			return err == nil
+		})
+		return out
+	}
+	body := skillMarkdown(name, "项目草稿")
+	draftDir := filepath.Join(dataDir, "project-skills", string(project.ID), name)
+	draftFile := filepath.Join(draftDir, "SKILL.md")
+	if err := os.MkdirAll(draftDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(draftFile, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	prior := run(f, name, "删除前")
+	if len(prior.Skills) != 1 || prior.Skills[0].Source != domain.ProjectDraftSkill {
+		t.Fatalf("initial run skills = %+v, want project draft", prior.Skills)
+	}
+	draft := prior.Skills[0]
+	user, err := f.s.SaveSkill(ctx, domain.SkillInput{Name: name, Content: skillMarkdown(name, "用户技能")}, key("same-name user skill"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(f fixture, id domain.ID) domain.SkillSnapshot {
+		t.Helper()
+		skill, err := f.s.Skill(ctx, scope, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return skill
+	}
+	if !read(f, user.ID).Conflict {
+		t.Fatal("the two current sources did not report a conflict")
+	}
+	closeFirst()
+	closeFirst = nil
+
+	if err := os.Remove(draftFile); err != nil {
+		t.Fatal(err)
+	}
+	missing, closeMissing := open()
+	defer closeMissing()
+	missing.scope = scope
+	if err := missing.s.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if read(missing, user.ID).Conflict {
+		t.Error("removed disk draft still conflicts with the existing user skill after restart")
+	}
+	next := run(missing, name, "删除后")
+	if len(next.Skills) != 1 || next.Skills[0].ID != user.ID {
+		t.Errorf("name-based run loaded %+v, want the existing user skill %s", next.Skills, user.ID)
+	}
+	explicit := run(missing, string(draft.ID), "显式历史版本")
+	if len(explicit.Skills) != 1 || explicit.Skills[0].ID != draft.ID {
+		t.Errorf("explicit run loaded %+v, want archived draft %s", explicit.Skills, draft.ID)
+	}
+	pinned, err := missing.s.AgentRun(ctx, prior.ID)
+	if err != nil || len(pinned.Skills) != 1 || pinned.Skills[0].ID != draft.ID {
+		t.Fatalf("historical run lost pinned draft %s: %+v, %v", draft.ID, pinned.Skills, err)
+	}
+}
