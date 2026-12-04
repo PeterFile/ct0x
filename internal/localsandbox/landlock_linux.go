@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"runtime"
 	"unsafe"
 
@@ -26,6 +27,9 @@ func init() {
 	}
 	runtime.LockOSThread()
 	if err := runHelper(); err != nil {
+		if failure, ok := err.(*exec.ExitError); ok && failure.ExitCode() > 0 {
+			os.Exit(failure.ExitCode())
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(127)
 	}
@@ -69,7 +73,15 @@ func runHelper() error {
 	if err != nil {
 		return err
 	}
-	if err := installWorkerIPC(); err != nil {
+	var relay *privateLoopbackServer
+	if plan.Relay != nil {
+		relay, err = startPrivateLoopback(*plan.Relay)
+		if err != nil {
+			return err
+		}
+		defer relay.close()
+	}
+	if err := installWorkerIPC(plan.Relay != nil); err != nil {
 		return err
 	}
 	data, err := json.Marshal(Receipt{PIDNamespace: pidns, NetworkNamespace: netns, LandlockABI: abi})
@@ -87,7 +99,17 @@ func runHelper() error {
 	if n != 1 || permit[0] != permitByte {
 		return fmt.Errorf("内核沙箱启动前已撤回放行")
 	}
-	return unix.Exec(os.Args[4], os.Args[4:], os.Environ())
+	if relay == nil {
+		return unix.Exec(os.Args[4], os.Args[4:], os.Environ())
+	}
+	cmd := exec.Command(os.Args[4], os.Args[5:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	env, err := privateLoopbackEnv(*plan.Relay)
+	if err != nil {
+		return err
+	}
+	cmd.Env = append(os.Environ(), env...)
+	return cmd.Run()
 }
 
 func installLandlock(plan launchPlan) (int, error) {
@@ -95,12 +117,15 @@ func installLandlock(plan launchPlan) (int, error) {
 	if errno != 0 {
 		return 0, fmt.Errorf("%w: Landlock: %w", ErrUnavailable, errno)
 	}
-	if version < minimumLandlockABI {
+	if version < minimumLandlockABI || plan.Relay != nil && version < 6 {
 		return 0, fmt.Errorf("%w: Landlock ABI %d 低于 %d", ErrUnavailable, version, minimumLandlockABI)
 	}
 	attrs := unix.LandlockRulesetAttr{
 		Handled_access_fs:  directoryRead | directoryWrite | unix.LANDLOCK_ACCESS_FS_MAKE_BLOCK | unix.LANDLOCK_ACCESS_FS_MAKE_CHAR | unix.LANDLOCK_ACCESS_FS_MAKE_SOCK,
 		Handled_access_net: unix.LANDLOCK_ACCESS_NET_BIND_TCP | unix.LANDLOCK_ACCESS_NET_CONNECT_TCP,
+	}
+	if plan.Relay != nil {
+		attrs.Handled_access_net = 0
 	}
 	size := unsafe.Offsetof(attrs.Scoped)
 	if version >= 5 {
@@ -113,7 +138,7 @@ func installLandlock(plan launchPlan) (int, error) {
 	if version >= 9 {
 		attrs.Handled_access_fs |= unix.LANDLOCK_ACCESS_FS_RESOLVE_UNIX
 	}
-	if version >= 10 {
+	if version >= 10 && plan.Relay == nil {
 		attrs.Handled_access_net |= unix.LANDLOCK_ACCESS_NET_BIND_UDP | unix.LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP
 	}
 	ruleset, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, uintptr(unsafe.Pointer(&attrs)), size, 0)
@@ -163,6 +188,19 @@ func installLandlock(plan launchPlan) (int, error) {
 	for _, path := range []string{"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom", "/dev/tty"} {
 		if err := landlockRule(ruleset, path, unix.LANDLOCK_ACCESS_FS_READ_FILE|fileWrite); err != nil {
 			return 0, err
+		}
+	}
+	if plan.Relay != nil {
+		if version >= 9 {
+			if err := landlockRule(ruleset, loopbackSocketPath, unix.LANDLOCK_ACCESS_FS_RESOLVE_UNIX); err != nil {
+				return 0, err
+			}
+		}
+		for _, path := range []string{"/proc/self/cgroup", "/proc/self/maps", "/proc/self/statm", "/proc/stat",
+			"/proc/sys/vm/mmap_min_addr", "/proc/sys/vm/overcommit_memory"} {
+			if err := landlockRule(ruleset, path, unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil {
+				return 0, err
+			}
 		}
 	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {

@@ -2,18 +2,29 @@
 
 ## 本地工作台启动配置
 
-`workspace` 可以在 Pi 和 Codex 之外加载由本机操作者审核的独立离线适配器。启动前设置 `AW_PROVIDER_ADAPTERS` 为 JSON 数组，每项必须包含 `id`、绝对 `path`、`version`、小写十六进制 `sha256` 和 `transport`。`transport` 支持 `acp` 和 `non-interactive`。ID 必须唯一，且不能占用内置或仅用于发现的提供方 ID。以下配置中的文件路径、版本和摘要由操作者以实际值替换。
+`workspace` 可以在 Pi 和 Codex 之外登记由本机操作者审核的适配器。启动前设置 `AW_PROVIDER_ADAPTERS` 为 JSON 数组，每项必须包含 `id`、绝对 `path`、`version`、小写十六进制 `sha256` 和 `transport`。`transport` 支持 `acp` 和 `non-interactive`。ID 必须唯一，且不能占用内置或仅用于发现的提供方 ID。以下配置中的文件路径、版本和摘要由操作者以实际值替换。
 
 ```sh
 export AW_PROVIDER_ADAPTERS='[{"id":"offline-review","path":"/absolute/path/to/approved-adapter","version":"1.0.0","sha256":"<64 lowercase hex characters>","transport":"acp"}]'
 workspace
 ```
 
-配置仅在启动时读取。程序必须自行以默认参数讲所声明的协议，macOS 接受本机 Mach-O 可执行文件，Linux amd64/arm64 接受不含动态解释器的本机 ELF。工作台在启动时核验文件并在每轮复制前重新核验摘要。安装检查缺失、文件更换、摘要不符或 OS 隔离不可用时，状态显示不可运行。操作者更新文件、版本或摘要后须重启工作台。
+离线适配器仅在启动时登记。程序必须自行以默认参数讲所声明的协议，macOS 接受本机 Mach-O 可执行文件，Linux amd64/arm64 接受不含动态解释器的本机 ELF。工作台在启动时核验文件并在每轮复制前重新核验摘要。安装检查缺失、文件更换、摘要不符或 OS 隔离不可用时，状态显示不可运行。操作者更新文件、版本或摘要后须重启工作台。
 
 每轮使用独立的工作目录，`HOME`、临时文件和 XDG 配置均指向同一受限目录。macOS 由 Seatbelt 执行隔离，Linux 要求非特权进程、Landlock ABI 6 和 seccomp。程序收到本轮提示和上下文文本，文件读取限于隔离目录和必要的系统运行文件，写入限于本轮私有目录。网络、派生进程和工作台 MCP 均关闭，工作台也不传递宿主环境、CLI 认证或项目工作目录。独立离线适配器可作为频道成员回复消息。核验通过的成功回执才记录 `provider_sandbox` 和连通性证据。`os_kernel_sandbox` 由平台在绑定项目工作目录的原生执行器完成终态核验后授予。
 
-常规 `opencode acp` 启动自带的临时回环服务，且其内置工具可在 ACP 客户端文件和权限处理之外执行。接入该类客户端需要隔离其子进程、文件和网络，将内部服务放在私有网络中，并独立验证模型访问和凭据边界。 [OpenCode 2.4.1 私有服务源码](https://github.com/anomalyco/opencode/blob/6f0514052a3c859894ad01bb14cc14dda1e44b96/packages/cli/src/services/standalone.ts#L14-L28)
+### Linux OpenCode ACP 与本地模型
+
+Linux amd64 上可登记 OpenCode 2.4.1。运行要求非特权进程、bubblewrap 和 Landlock ABI 6 或更高版本，操作者须提供已安装官方 CLI 的绝对路径、摘要和已就绪的本地模型。`model_endpoint` 必须是无路径的 `http://127.0.0.1:<port>`。服务应接收无认证的 OpenAI 兼容流式 `POST /v1/chat/completions`，并支持读取工具所需的 tool calls。macOS 上该配置显示不可运行。
+
+```sh
+export AW_PROVIDER_ADAPTERS='[{"id":"opencode-local","path":"/absolute/path/to/opencode","version":"2.4.1","sha256":"<64 lowercase hex characters>","transport":"acp","profile":"opencode-local-model","model_endpoint":"http://127.0.0.1:8371","model_id":"local-model-name"}]'
+workspace
+```
+
+OpenCode 的原生控制服务在每轮私有网络中分配回环端口。工作台只经本轮 Unix 通道向登记端口转发指定模型的流式请求。HTTP 方法、路径、租约和模型 ID 都须匹配。转发移除租约令牌，不使用宿主代理或 CLI 凭据，不跟随重定向。成员可留空模型，或填写已登记模型的 ID。会话握手须确认 OpenCode 版本与实际选中模型后才发送提示。原生读取工具可读取本轮私有文件，项目目录、MCP 以及工作台和宿主认证均不挂载。 [OpenCode 2.4.1 私有服务源码](https://github.com/anomalyco/opencode/blob/6f0514052a3c859894ad01bb14cc14dda1e44b96/packages/cli/src/services/standalone.ts#L313-L346)
+
+启动门闩先绑定工作台记录的进程，再持久写入已核验的 PID 命名空间身份，最后放行 CLI。成功回执须有完整模型流、ACP 终态和进程组与 PID 命名空间排空证据。重启对账在外层进程消失后还需核验持久记录的内层身份。
 
 ## 库调用
 

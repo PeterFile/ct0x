@@ -50,7 +50,7 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	base := provider.New(cfg.piPath, cfg.codexPath, providerDir)
 	adapter, err := provider.NewProductionRegistry(base, filepath.Join(providerDir, "offline"), os.Getenv("AW_PROVIDER_ADAPTERS"))
 	if err != nil {
-		return fmt.Errorf("离线适配器启动配置无效：%w", err)
+		return fmt.Errorf("适配器启动配置无效：%w", err)
 	}
 	if err := os.MkdirAll(cfg.dataDir, 0700); err != nil {
 		return fmt.Errorf("创建数据目录失败：%w", err)

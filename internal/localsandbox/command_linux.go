@@ -34,13 +34,14 @@ type launchPlan struct {
 	ReadOnlyFiles    []bindRoot
 	Executable       bindRoot
 	WorkingDirectory bindRoot
+	Relay            *loopbackPlan
 	Scratch          string
 }
 
 var systemRoots = []string{"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/include", "/usr/share", "/usr/libexec", "/bin", "/sbin", "/lib", "/lib64"}
 var systemFiles = []string{"/etc/ld.so.cache", "/etc/localtime", "/etc/nsswitch.conf", "/etc/passwd", "/etc/group"}
 
-func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
+func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*exec.Cmd, error) {
 	cwd, err := canonicalRoot(spec.WorkingDir)
 	if err != nil {
 		return nil, err
@@ -176,6 +177,13 @@ func Command(path string, args []string, spec Spec) (*exec.Cmd, error) {
 	}
 	for _, marker := range plan.ReadOnlyFiles {
 		argv = append(argv, "--ro-bind", marker.Path, marker.Path)
+	}
+	if relay != nil {
+		plan.Relay, err = preparePrivateLoopback(*relay, private, protected)
+		if err != nil {
+			return nil, err
+		}
+		argv = append(argv, "--ro-bind", relay.Socket, loopbackSocketPath)
 	}
 	for _, pair := range aliases {
 		argv = append(argv, "--symlink", pair.target, pair.path)
