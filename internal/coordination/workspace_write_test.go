@@ -12,6 +12,7 @@ func TestWorkspaceWriteProhibited(t *testing.T) {
 		want bool
 	}{
 		{"约束：禁止修改任何文件，只提交方案。", true},
+		{"补充约束：先别保存。", true},
 		{"约束：（不要修改文件，只提交方案）", true},
 		{"补充约束：(禁止修改任何代码，只提交方案)。", true},
 		{"约束：（禁止修改文件（包括本地配置），只提交方案）。", true},
