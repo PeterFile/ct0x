@@ -595,3 +595,39 @@ it("候选核验未完成时可以安排指定成员、重试并翻页", async (
   expect(within(selector).getByRole("option", { name: members[1].name })).toBeInTheDocument();
   expect(verification.queryByRole("button", { name: "重试核验" })).not.toBeInTheDocument();
 });
+
+it("换到同一任务的新提交时仍能翻到验证候选的下一页", async () => {
+  let submissionID = "first";
+  const firstPage = member("first-page", "首页候选");
+  const secondPage = member("second-page", "次页候选");
+  const candidatePath = path + "/verification-candidates?submission_id=";
+  const request = vi.fn(async (endpoint: string) => {
+    const submitted = { ...task, status: "submitted", current_submission_id: submissionID };
+    if (endpoint === tasks) return { items: [submitted] };
+    if (endpoint === path) return submitted;
+    if (endpoint.startsWith(candidatePath)) {
+      return endpoint.includes("before=next-member")
+        ? { items: [secondPage] }
+        : { items: [firstPage], next_cursor: "next-member" };
+    }
+    return { items: [] };
+  });
+  const panel = (revision: number) => <OperationsPanel section="tasks" scope={scope} revision={revision}
+    members={members} request={request as ApiRequest} />;
+  const { rerender } = render(panel(0));
+  fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 已提交" }));
+  const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
+  fireEvent.click(taskDetails.getByText("任务内协作"));
+  const verification = within(await taskDetails.findByRole("region", { name: "成员独立验证" }));
+  fireEvent.click(await verification.findByRole("button", { name: "下一页" }));
+  expect(await verification.findByRole("option", { name: secondPage.name })).toBeInTheDocument();
+  expect(request).toHaveBeenCalledWith(candidatePath + "first&before=next-member", expect.anything());
+
+  submissionID = "replacement";
+  rerender(panel(1));
+  expect(await verification.findByRole("option", { name: firstPage.name })).toBeInTheDocument();
+  expect(verification.queryByRole("button", { name: "回到第一页" })).not.toBeInTheDocument();
+  fireEvent.click(verification.getByRole("button", { name: "下一页" }));
+  expect(await verification.findByRole("option", { name: secondPage.name })).toBeInTheDocument();
+  expect(request).toHaveBeenCalledWith(candidatePath + "replacement&before=next-member", expect.anything());
+});
