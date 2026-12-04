@@ -19,6 +19,7 @@ import (
 const piFixtureBareModel = "offline-bare"
 
 func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
+	t.Setenv("GORACE", strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
 	const unavailableVendor = "offline-unauthenticated"
 	for _, tc := range []struct {
 		name, defaultVendor string

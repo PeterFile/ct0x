@@ -280,8 +280,8 @@ func verificationCandidates(r domain.Reader, scope domain.Scope, taskID, subID d
 
 const (
 	verifierCandidateConcurrency = 4
-	verifierCandidateBudget      = 5 * time.Second
-	verifierCandidateTimeout     = 3 * time.Second
+	verifierCandidateBudget      = 8 * time.Second
+	verifierCandidateTimeout     = 6 * time.Second
 	verifierCandidateReadback    = time.Second
 )
 
