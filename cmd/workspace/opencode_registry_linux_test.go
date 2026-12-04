@@ -25,7 +25,7 @@ import (
 const (
 	openCodeFixtureModel = "fixture-chat"
 	openCodeTestReply    = "已读取授权的私有夹具。"
-	openCodePrompt       = "请完成 AW_OPEN_CODE_PRIVATE_READ 验证。"
+	openCodePrompt       = "聊聊 AW_OPEN_CODE_PRIVATE_READ 的观察。"
 	openCodeReadMarker   = "private-run-fixture-2026"
 	openCodePrivateCall  = "call_open_code_private"
 	openCodeOutsideCall  = "call_open_code_outside"
@@ -107,10 +107,10 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 		t.Fatalf("live SSE status %d: %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 	var sent domain.MessageResult
-	offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":%q,"recipient_member_ids":[%q]}`, openCodePrompt, member.ID),
+	offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":%q,"recipient_member_ids":[%q],"routing":"direct"}`, openCodePrompt, member.ID),
 		"opencode-chat", http.StatusCreated, &sent)
 	if len(sent.Deliveries) != 1 {
-		t.Fatalf("unexpected deliveries %+v", sent.Deliveries)
+		t.Fatalf("unexpected delivery response: %+v", sent)
 	}
 	run := waitOfflineRun(t, client, origin, sent.Deliveries[0].ID)
 	if run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil ||
