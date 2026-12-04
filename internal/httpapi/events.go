@@ -68,16 +68,7 @@ func events(s domain.Service) http.HandlerFunc {
 		h.Set("Content-Type", "text/event-stream; charset=utf-8")
 		h.Set("Cache-Control", "no-cache, no-transform")
 		h.Set("X-Content-Type-Options", "nosniff")
-		controller := http.NewResponseController(w)
-		send := func(frame string) bool {
-			if err := controller.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
-				return false
-			}
-			if _, err := fmt.Fprint(w, frame); err != nil {
-				return false
-			}
-			return controller.Flush() == nil
-		}
+		send := newSSEFrameWriter(w)
 		if !send(": connected\n\n") {
 			return
 		}
@@ -144,6 +135,22 @@ func events(s domain.Service) http.HandlerFunc {
 				count++
 			}
 		}
+	}
+}
+
+func newSSEFrameWriter(w http.ResponseWriter) func(string) bool {
+	controller := http.NewResponseController(w)
+	return func(frame string) bool {
+		if err := controller.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return false
+		}
+		if _, err := fmt.Fprint(w, frame); err != nil {
+			return false
+		}
+		if err := controller.Flush(); err != nil {
+			return false
+		}
+		return controller.SetWriteDeadline(time.Time{}) == nil
 	}
 }
 
