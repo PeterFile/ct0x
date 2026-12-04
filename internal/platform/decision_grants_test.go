@@ -271,10 +271,10 @@ func TestConsoleScopedAuthorizationFiltersRevokedDirectory(t *testing.T) {
 				libraryResponse[domain.WorkspaceGrant](t, libraryRequest(t, api, http.MethodPost, base+"/workspace-grants", mutation, "",
 					domain.GrantInput{MemberID: member, Root: directory, Scope: tc.scope}), http.StatusCreated)
 			}
-			addGrant(first.ID, root, "grant first member")
-			addGrant(second.ID, root, "grant second member")
-			addGrant(unmentioned.ID, root, "grant unmentioned member")
-			addGrant(first.ID, t.TempDir(), "grant outside exact directory")
+			addGrant(first.ID, root, "grant-first-member")
+			addGrant(second.ID, root, "grant-second-member")
+			addGrant(unmentioned.ID, root, "grant-unmentioned-member")
+			addGrant(first.ID, t.TempDir(), "grant-outside-exact-directory")
 			routed := routeFixtureAPI(api, consoleProjectRootRoute(tc.need))
 			request := libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, base+"/messages", "request", "",
 				domain.MessageInput{Content: tc.request, RecipientMemberIDs: []domain.ID{first.ID, second.ID}}), http.StatusCreated)
@@ -311,7 +311,7 @@ func TestConsoleScopedAuthorizationFiltersRevokedDirectory(t *testing.T) {
 			}
 			libraryResponse[domain.WorkspaceGrant](t, libraryRequest(t, api, tc.method, base+"/workspace-grants/"+string(options[0].GrantID),
 				"change-first-directory", "", body), http.StatusOK)
-			addGrant(options[0].MemberID, root, "new grant for first option member")
+			addGrant(options[0].MemberID, root, "new-grant-for-first-option-member")
 			checkPending([]int{0, 1})
 			api = reopenDecisionREST(t, storage)
 			checkPending([]int{0, 1})

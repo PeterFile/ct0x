@@ -122,7 +122,8 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.message(t, domain.MessageInput{Content: "新话题：整理其他资料", RecipientMemberIDs: []domain.ID{other.ID},
+	otherTopic := f.fixtureTopic(t, "整理其他资料", "other experience topic")
+	f.message(t, domain.MessageInput{ThreadID: otherTopic.ThreadID, Content: "新话题：整理其他资料", RecipientMemberIDs: []domain.ID{other.ID},
 		Routing: domain.RouteDirect}, key("other experience turn"))
 	denied("replay from another member and thread", call(nextToken(), domain.ToolRecordExperience, args), domain.NotFound)
 

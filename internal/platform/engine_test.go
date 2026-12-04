@@ -422,14 +422,21 @@ func (f fixture) authorizeWrite(t *testing.T, member domain.Member, root string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件并发布结果", RecipientMemberIDs: []domain.ID{member.ID}}, key("write request"),
-		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "修改文件并发布结果", Need: routeproposal.WorkspaceWrite,
-			Target: routeproposal.CandidateRoot, RootLabel: filepath.Base(root)})
-	if r.Decision == nil || !r.Decision.Question.RequestedTask.WorkspaceWrite {
+	project, err := f.s.Project(f.ctx, f.scope.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, g)
+	spec.Goal = "修改文件并发布结果"
+	if project.RootPath == g.ResolvedRoot {
+		spec.Target, spec.RootLabel = routeproposal.CurrentProjectRoot, ""
+	}
+	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件并发布结果", RecipientMemberIDs: []domain.ID{member.ID}}, key("write request"), spec)
+	if r.Decision == nil || r.Decision.Question.RequestedTask == nil || !r.Decision.Question.RequestedTask.WorkspaceWrite {
 		t.Fatalf("authorization %+v", r)
 	}
-	choice := 0
-	if _, err := f.s.AnswerDecision(f.ctx, r.Decision.ID, domain.AnswerInput{Version: 1, OptionIndex: &choice}, key("allow write")); err != nil {
+	choice := grantDecisionChoice(t, r.Decision, g)
+	if _, err := f.s.AnswerDecision(f.ctx, r.Decision.ID, domain.AnswerInput{Version: r.Decision.Version, OptionIndex: &choice}, key("allow write")); err != nil {
 		t.Fatal(err)
 	}
 	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})

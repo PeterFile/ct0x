@@ -196,10 +196,24 @@ func TestTaskConstraintAppendsPersistEachFactOnce(t *testing.T) {
 	}
 	reopenFixture(t, &f)
 	facts, err := f.s.ThreadState(f.ctx, scope)
-	if err != nil || len(facts) != count+1 {
-		t.Fatalf("expected %d confirmed facts and one goal, got %d facts: %v", count, len(facts), err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	var taskFacts []domain.ThreadFact
+	topicGoals := 0
 	for _, fact := range facts {
+		if fact.TaskID == task.ID {
+			taskFacts = append(taskFacts, fact)
+		} else if fact.TaskID == "" && fact.Kind == domain.ThreadGoal && fact.Scope == scope {
+			topicGoals++
+		} else {
+			t.Fatalf("unexpected fact outside the task: %+v", fact)
+		}
+	}
+	if len(taskFacts) != count+1 || topicGoals != 1 {
+		t.Fatalf("expected %d task constraints, one task goal and one topic goal, got %d task facts and %d topic goals", count, len(taskFacts), topicGoals)
+	}
+	for _, fact := range taskFacts {
 		if fact.TaskID != task.ID || fact.TaskRevision != task.Revision+count || fact.Scope != scope || fact.SourceSequence == 0 {
 			t.Fatalf("fact lost current task version or source: %+v", fact)
 		}
@@ -228,7 +242,7 @@ func TestTaskConstraintAppendsPersistEachFactOnce(t *testing.T) {
 		scope.ProjectID, scope.ChannelID, task.ID).Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%d successful appends; %d active constraints; %d persisted constraint rows", count, len(facts)-1, rows)
+	t.Logf("%d successful appends; %d active constraints; %d persisted constraint rows", count, len(taskFacts)-1, rows)
 	if rows != count {
 		t.Errorf("persisted %d constraint rows for %d appends", rows, count)
 	}

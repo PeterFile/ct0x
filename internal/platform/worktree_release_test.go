@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -173,14 +174,14 @@ func TestAutomaticWorktreeRejectsReplacedGrantRoot(t *testing.T) {
 	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 	worker := f.member(t, "编码", domain.Permanent)
 	task, _ := f.authorizeWrite(t, worker, repo)
+	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("queue worktree before root replacement"))
+	if err != nil || a.State != domain.RunStarting || a.Worktree != nil {
+		t.Fatalf("could not queue an attempt against the original directory: %+v, %v", a, err)
+	}
 	if err := os.Rename(repo, filepath.Join(parent, "original")); err != nil {
 		t.Fatal(err)
 	}
 	makeRepo("replacement repository")
-	a, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("start replaced root"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -191,20 +192,14 @@ func TestAutomaticWorktreeRejectsReplacedGrantRoot(t *testing.T) {
 		}
 		for _, attempt := range page.Items {
 			if attempt.ID == a.ID {
-				return attempt.State == domain.RunNotStarted && attempt.Worktree == nil
+				return attempt.State == domain.RunNotStarted && attempt.Worktree == nil && attempt.TurnID == ""
 			}
 		}
 		return false
 	})
-	activity := f.s.Events().(domain.LiveActivityBus)
-	waitFor(t, func() bool {
-		for _, frame := range activity.LiveActivityFrames(f.scope, nil) {
-			if frame.AttemptID == a.ID {
-				return frame.Closed && frame.State == domain.RunNotStarted
-			}
-		}
-		return false
-	})
+	if retry, err := f.s.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("deny retry with replaced root")); !errors.Is(err, domain.PreconditionFailed) || retry.ID != "" {
+		t.Fatalf("retry re-used the replaced directory: %+v, %v", retry, err)
+	}
 	if list := git("worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 || len(f.p.runs) != 0 {
 		t.Fatalf("replacement repository was used for execution: %q", list)
 	}

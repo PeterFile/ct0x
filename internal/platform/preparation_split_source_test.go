@@ -48,15 +48,15 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy boo
 		t.Helper()
 		return chat(idem, domain.MessageInput{ThreadID: a.ThreadID, Content: text, Routing: domain.RoutePublic}).Message
 	}
-	goal := post("parent-goal", "目标：归档白桦样本")
+	goal := post("parent-goal", "目标：归档样本")
 	acceptance := post("parent-acceptance", "验收：能回查登记页")
 	kept := post("kept-constraint", "必须保留样本登记日期")
-	moved := post("moved-constraint", "补充约束：注明南区临时归档编号")
+	moved := post("moved-constraint", "补充约束：标临时编号")
 	f.seedThreadFact(t, goal, domain.ThreadGoal, 0)
 	f.seedThreadFact(t, kept, domain.ThreadConstraint, 4)
 	f.seedThreadFact(t, moved, domain.ThreadConstraint, 4)
-	const start = "按刚才讨论的开始做"
-	routed := routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.BeginWork, Goal: "归档白桦样本"})
+	const start = "这就开始吧"
+	routed := routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.BeginWork, Goal: "归档样本"})
 	admitted := libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, channelAPI(f.scope)+"/messages",
 		"start-parent", "", domain.MessageInput{ThreadID: a.ThreadID, Content: start, RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated)
 	if admitted.Task != nil || admitted.Decision == nil || admitted.Decision.Kind != domain.AuthorizationDecision {

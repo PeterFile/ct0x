@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -70,7 +71,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		t.Fatalf("handover decision: %+v %v", inbox, err)
 	}
 	handover := inbox.Items[0]
-	if _, err := f.s.AnswerDecision(f.ctx, handover.ID, domain.AnswerInput{Version: handover.Version, MemberID: worker.ID}, key("authorize both directories")); err != nil {
+	if _, err := f.s.AnswerDecision(f.ctx, handover.ID, domain.AnswerInput{Version: handover.Version, MemberID: worker.ID}, key("authorize replacement on the original directory")); err != nil {
 		t.Fatal(err)
 	}
 	f.server, err = httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress, UserVersion: 100}, f.s, nil)
@@ -149,7 +150,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	first := f.next(t)
 	firstPrompt := prompt(first)
 	rootRW, otherRW := "read_write:"+string(root.ID), "read_write:"+string(other.ID)
-	if firstPrompt.Worktree == nil || firstPrompt.Worktree.WriteGrantID != root.ID || !slices.Contains(firstPrompt.Permissions, rootRW) || !slices.Contains(firstPrompt.Permissions, otherRW) {
+	if firstPrompt.Worktree == nil || firstPrompt.Worktree.WriteGrantID != root.ID || !slices.Contains(firstPrompt.Permissions, rootRW) || slices.Contains(firstPrompt.Permissions, otherRW) {
 		t.Fatalf("first attempt permissions: %s", first.request.Prompt)
 	}
 	toolResponse[domain.ArtifactVersion](t, write(first, root.ID, "first", "base"))
@@ -183,12 +184,15 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 		t.Fatalf("worktree run must receive a fresh baseline with the same cache key: native session %q, after_sequence %d",
 			tree.request.NativeSessionID, treePrompt.AfterSequence)
 	}
-	if !slices.Contains(treePrompt.Permissions, rootRW) || !slices.Contains(treePrompt.Permissions, otherRW) {
+	if !slices.Contains(treePrompt.Permissions, rootRW) || slices.Contains(treePrompt.Permissions, otherRW) {
 		t.Fatalf("worktree attempt permissions: %v", treePrompt.Permissions)
 	}
-	toolResponse[domain.ArtifactVersion](t, write(tree, other.ID, "outside", "base"))
+	denied := write(tree, other.ID, "outside", "base")
+	if denied.Code != http.StatusOK || !strings.Contains(denied.Body.String(), `"isError":true`) || !strings.Contains(denied.Body.String(), "forbidden") {
+		t.Fatalf("replacement assignee could write outside the original directory: %d %s", denied.Code, denied.Body.String())
+	}
 	toolResponse[domain.ArtifactVersion](t, write(tree, treePrompt.Worktree.WriteGrantID, "worktree", "new base"))
-	checkFile(other.ResolvedRoot, "outside")
+	checkFile(other.ResolvedRoot, "base")
 	checkFile(checkout.Path, "worktree")
 	checkFile(repo, "new base")
 	checkFile(first.request.CWD, "first")

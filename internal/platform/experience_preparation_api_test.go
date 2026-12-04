@@ -282,12 +282,11 @@ func approvePreparationParent(t *testing.T, f fixture, api *http.Server) (domain
 	path := channelAPI(f.scope)
 	libraryResponse[domain.Policy](t, libraryRequest(t, api, http.MethodPut, path+"/policy", "preparation", "", domain.PolicyInput{
 		Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxAdmissions: 2}), http.StatusOK)
-	origin := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, path+"/messages", "goal", "",
-		domain.MessageInput{Content: "目标：核对旧版 CSV 导出", Routing: domain.RoutePublic}), http.StatusCreated).Message
-	f.seedThreadFact(t, origin, domain.ThreadGoal, 0)
-	workAPI := routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.BeginWork, Goal: "核对旧版 CSV 导出"})
+	const goal = "目标：核对旧版 CSV 导出"
+	workAPI := routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: goal})
 	work := libraryResponse[domain.MessageResult](t, libraryRequest(t, workAPI, http.MethodPost, path+"/messages", "start", "",
-		domain.MessageInput{Content: "按刚才讨论的开始做", ThreadID: origin.ThreadID}), http.StatusCreated)
+		domain.MessageInput{Content: goal}), http.StatusCreated)
+	origin := work.Message
 	if work.Decision == nil || work.Decision.Question.Action != domain.AuthorizeWork {
 		t.Fatalf("chat did not ask the user to authorize the task: %+v", work)
 	}

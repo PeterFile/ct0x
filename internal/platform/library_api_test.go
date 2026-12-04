@@ -262,6 +262,16 @@ func TestLibraryAPIExperienceSearchCombinesKeywords(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		thread, err := tx.Thread(origin.Scope, origin.ThreadID)
+		if err != nil {
+			return err
+		}
+		thread.IssueID = "CSV-725"
+		return tx.SaveThread(thread)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	want := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "first", "", experienceInput(origin, confirmation, "导出行数")), 201)
 	page := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, server, "GET",
 		path+"?q=CSV-725+%E5%AF%BC%E5%87%BA+q4", "", "", nil), 200)
