@@ -18,50 +18,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-var (
-	ErrWorktreeVolumeBusy    = errors.New("工作树卷仍在使用，已保留写入保护")
-	ErrWorktreeVolumeUnknown = errors.New("无法确认工作树卷状态，需保留写入保护")
-	ErrWorktreeVolumeChanged = errors.New("工作树卷身份不匹配")
-)
-
-type WorktreeVolumePhase string
-
-const (
-	WorktreeVolumeCreating WorktreeVolumePhase = "creating"
-	WorktreeVolumeDetached WorktreeVolumePhase = "detached"
-	WorktreeVolumeWritable WorktreeVolumePhase = "writable"
-	WorktreeVolumeSealing  WorktreeVolumePhase = "sealing"
-	WorktreeVolumeSealed   WorktreeVolumePhase = "sealed"
-	WorktreeVolumeReview   WorktreeVolumePhase = "review"
-)
-
-type WorktreeVolumeMount string
-
-const (
-	WorktreeVolumeNotMounted WorktreeVolumeMount = "unmounted"
-	WorktreeVolumeWriteMount WorktreeVolumeMount = "read_write"
-	WorktreeVolumeReadMount  WorktreeVolumeMount = "read_only"
-)
-
-type WorktreeVolumeFence string
-
-const (
-	WorktreeVolumeOrdinaryDetach   WorktreeVolumeFence = "ordinary_detach"
-	WorktreeVolumeObservedDetached WorktreeVolumeFence = "observed_detached"
-)
-
-type WorktreeVolume struct {
-	AttemptID    domain.ID           `json:"attempt_id"`
-	Generation   string              `json:"generation"`
-	VolumeUUID   string              `json:"volume_uuid,omitempty"`
-	ImagePath    string              `json:"image_path"`
-	WritablePath string              `json:"writable_path"`
-	ReviewPath   string              `json:"review_path"`
-	Phase        WorktreeVolumePhase `json:"phase"`
-	Mount        WorktreeVolumeMount `json:"mount,omitempty"`
-	Fence        WorktreeVolumeFence `json:"fence,omitempty"`
-}
-
 type volumeBackingIdentity struct {
 	Inode uint64 `json:"inode"`
 	Birth int64  `json:"birth_sec"`

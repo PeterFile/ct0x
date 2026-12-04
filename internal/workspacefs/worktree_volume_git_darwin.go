@@ -19,22 +19,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-type WorktreeVolumeCheckout struct {
-	Volume       WorktreeVolume `json:"volume"`
-	WorktreePath string         `json:"worktree_path"`
-	MirrorPath   string         `json:"mirror_path"`
-	BaseCommit   string         `json:"base_commit"`
-	RootIdentity string         `json:"root_identity"`
-}
-
-type WorktreeVolumeSnapshot struct {
-	WorktreeVolumeCheckout
-	Head             string `json:"head"`
-	Tree             string `json:"tree"`
-	Patch            string `json:"patch"`
-	SnapshotIdentity string `json:"snapshot_identity"`
-}
-
 type volumeCheckoutJournal struct {
 	Source         string                `json:"source"`
 	SourceIdentity volumeBackingIdentity `json:"source_identity"`
@@ -104,6 +88,12 @@ func MaterializeWorktreeVolume(ctx context.Context, parent string, attemptID dom
 }
 
 func InspectWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string) (WorktreeVolumeSnapshot, error) {
+	return withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, nil)
+}
+
+func withWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string,
+	consume func(WorktreeVolumeSnapshot, func(...string) *exec.Cmd, string, volumeCheckoutJournal) error,
+) (WorktreeVolumeSnapshot, error) {
 	control, err := openVolumeControl(parent, attemptID, false, darwinWorktreeVolumeDriver{run: runWorktreeVolumeTool})
 	if err != nil {
 		return WorktreeVolumeSnapshot{}, err
@@ -122,15 +112,92 @@ func InspectWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID
 	if err != nil {
 		return WorktreeVolumeSnapshot{}, err
 	}
-	snapshot, err := inspectVolumeGitSnapshot(ctx, work, control.dir)
+	return inspectVolumeGitSnapshot(ctx, work, control.dir, func(snapshot WorktreeVolumeSnapshot, command func(...string) *exec.Cmd, temp string) error {
+		confirmed, _, err := control.observe(ctx)
+		if err != nil || confirmed != volume {
+			return errors.Join(ErrWorktreeVolumeChanged, err)
+		}
+		if consume != nil {
+			return consume(snapshot, command, temp, *checkout)
+		}
+		return nil
+	})
+}
+
+func WorktreeVolumeSourceBranch(ctx context.Context, source string) (string, error) {
+	return worktreeBranch(ctx, source)
+}
+
+func PrepareWorktreeVolumeCommit(ctx context.Context, source, parent string, attemptID domain.ID, generation, branch, base, tree, snapshotID string) (string, error) {
+	if !commitID.MatchString(base) || !commitID.MatchString(tree) || len(snapshotID) != sha256.Size*2 {
+		return "", ErrWorktreeReviewChanged
+	}
+	source, err := exactWorktreeRoot(ctx, source)
 	if err != nil {
-		return WorktreeVolumeSnapshot{}, err
+		return "", err
 	}
-	confirmed, _, err := control.observe(ctx)
-	if err != nil || confirmed != volume {
-		return WorktreeVolumeSnapshot{}, errors.Join(ErrWorktreeVolumeChanged, err)
+	var commit string
+	_, err = withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, func(snapshot WorktreeVolumeSnapshot, command func(...string) *exec.Cmd, scratch string, bound volumeCheckoutJournal) error {
+		sourceIdentity, err := volumePathIdentity(source)
+		if err != nil || source != bound.Source || sourceIdentity != bound.SourceIdentity ||
+			snapshot.BaseCommit != base || snapshot.Tree != tree || snapshot.SnapshotIdentity != snapshotID {
+			return errors.Join(ErrWorktreeReviewChanged, err)
+		}
+		if _, err := checkApplyTarget(ctx, source, branch, base); err != nil {
+			return err
+		}
+		ref := reviewWorktreeRef(attemptID, tree)
+		commit, err = findPreparedWorktreeCommit(ctx, source, ref, base, tree)
+		if err != nil || commit != "" {
+			return err
+		}
+		if err := promoteVolumeObjects(ctx, source, command, scratch, tree); err != nil {
+			return err
+		}
+		raw, err := git(ctx, source, "-c", "user.name=Agent Workspace", "-c", "user.email=agent-workspace@localhost",
+			"commit-tree", tree, "--no-gpg-sign", "-p", base, "-m", "Apply reviewed Agent Workspace changes")
+		commit = strings.TrimSpace(raw)
+		if err != nil || !commitID.MatchString(commit) {
+			return errors.Join(ErrRootChanged, err)
+		}
+		return pinVolumeCommit(ctx, source, ref, base, tree, commit)
+	})
+	if err != nil {
+		return "", err
 	}
-	return snapshot, nil
+	return commit, nil
+}
+
+func pinVolumeCommit(ctx context.Context, source, ref, base, tree, commit string) error {
+	actual, err := preparedWorktreeTree(ctx, source, base, commit)
+	if err != nil || actual != tree {
+		return errors.Join(ErrWorktreeReviewChanged, err)
+	}
+	_, err = git(ctx, source, "update-ref", ref, commit, "")
+	return err
+}
+
+func promoteVolumeObjects(ctx context.Context, source string, command func(...string) *exec.Cmd, temp, tree string) error {
+	file, err := os.CreateTemp(temp, "approved.pack-")
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	pack := command("pack-objects", "--stdout", "--revs", "--local", "--no-sparse", "--quiet")
+	pack.Stdin = strings.NewReader(tree + "\n")
+	if err := runWorktreeGit(pack, struct{ io.Writer }{file}); err != nil {
+		return err
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	unpack := worktreeGitCommand(ctx, source, "", "unpack-objects", "-q", "--strict")
+	unpack.Stdin = file
+	if err := runWorktreeGit(unpack, io.Discard); err != nil {
+		return err
+	}
+	verify := worktreeGitCommand(ctx, source, "", "rev-list", "--quiet", "--objects", "--no-object-names", "--missing=error", tree)
+	return runWorktreeGit(verify, io.Discard)
 }
 
 func volumeSource(ctx context.Context, gitBinary, source, base, scratch string) (string, volumeBackingIdentity, string, error) {
@@ -258,7 +325,9 @@ func checkVolumeCheckout(ctx context.Context, volume WorktreeVolume, mount, scra
 		BaseCommit: expected.Base, RootIdentity: fmt.Sprintf("%x", sha256.Sum256(fingerprint))}, nil
 }
 
-func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckout, scratch string) (WorktreeVolumeSnapshot, error) {
+func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckout, scratch string,
+	consume func(WorktreeVolumeSnapshot, func(...string) *exec.Cmd, string) error,
+) (WorktreeVolumeSnapshot, error) {
 	temp, err := os.MkdirTemp(scratch, "review-")
 	if err != nil {
 		return WorktreeVolumeSnapshot{}, err
@@ -300,11 +369,13 @@ func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckou
 		return WorktreeVolumeSnapshot{}, err
 	}
 	fields := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
+	paths := make([]string, 0, len(fields)/2)
 	for i := 0; raw != "" && i < len(fields); i += 2 {
 		summary := strings.Fields(fields[i])
-		if i+1 == len(fields) || len(summary) != 5 || summary[0] == ":160000" || summary[1] == "160000" {
+		if i+1 == len(fields) || len(summary) != 5 || summary[0] == ":160000" || summary[1] == "160000" || !utf8.ValidString(fields[i+1]) {
 			return WorktreeVolumeSnapshot{}, ErrWorktreeReviewChanged
 		}
+		paths = append(paths, fields[i+1])
 	}
 	patch, err := worktreeGitResult(command("diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
 		"--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none", checked.BaseCommit, tree, "--"))
@@ -315,8 +386,12 @@ func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckou
 		return WorktreeVolumeSnapshot{}, ErrUTF8
 	}
 	snapshotKey := fmt.Sprintf("%s:%s:%s", checked.RootIdentity, checked.BaseCommit, tree)
-	return WorktreeVolumeSnapshot{WorktreeVolumeCheckout: checked, Head: checked.BaseCommit, Tree: tree, Patch: patch,
-		SnapshotIdentity: fmt.Sprintf("%x", sha256.Sum256([]byte(snapshotKey)))}, nil
+	snapshot := WorktreeVolumeSnapshot{WorktreeVolumeCheckout: checked, Head: checked.BaseCommit, Tree: tree, Patch: patch, Paths: paths,
+		SnapshotIdentity: fmt.Sprintf("%x", sha256.Sum256([]byte(snapshotKey)))}
+	if err := consume(snapshot, command, temp); err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	return snapshot, nil
 }
 
 func volumePathIdentity(path string) (volumeBackingIdentity, error) {

@@ -19,6 +19,7 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 	defer unlock()
 	var source string
 	var application domain.WorktreeApplication
+	var volume *domain.WorktreeVolumeRecord
 	err := s.db.View(ctx, func(r domain.Reader) error {
 		var err error
 		attempt, err = r.Attempt(projectID, attemptID)
@@ -33,6 +34,11 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 			return err
 		}
 		source = p.RootPath
+		turn := domain.Turn{ID: attempt.TurnID, Scope: domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}}
+		volume, err = readWorktreeVolume(r, turn, attempt.ID)
+		if err != nil {
+			return err
+		}
 		application, err = r.WorktreeApplication(projectID, attemptID)
 		if errors.Is(err, domain.NotFound) {
 			err = nil
@@ -56,10 +62,18 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 			if !applied {
 				return attempt, domain.Problem{Code: domain.Conflict, Message: "目标分支中找不到已合回的版本，工作树已保留"}
 			}
-			err = workspacefs.ReleaseAppliedWorktree(ctx, source, dir, attemptID, *attempt.Worktree, application.Commit)
+			if volume == nil {
+				err = workspacefs.ReleaseAppliedWorktree(ctx, source, dir, attemptID, *attempt.Worktree, application.Commit)
+			} else {
+				err = s.releaseVolumeWorktree(ctx, attempt, source, *volume, application)
+			}
 		case application.State == domain.WorktreeApplicationConfirmed:
 			return attempt, domain.Problem{Code: domain.Conflict, Message: "工作树已有待完成的合回，请先完成对账"}
 		default:
+			if volume != nil {
+				err = s.releaseVolumeWorktree(ctx, attempt, source, *volume, application)
+				break
+			}
 			if application.State == domain.WorktreeApplicationUnapplied {
 				state := worktreeReviewState{attempt: attempt, root: source}
 				if err := dropWorktreeApplication(ctx, state, application); err != nil {
@@ -77,7 +91,7 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 			case errors.Is(err, workspacefs.ErrRootChanged):
 				return attempt, domain.Problem{Code: domain.PreconditionFailed, Message: "工作树路径或 Git 登记已变化，记录已保留"}
 			default:
-				return attempt, err
+				return attempt, worktreeReviewError(err)
 			}
 		}
 	}

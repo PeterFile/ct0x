@@ -1,0 +1,45 @@
+//go:build !darwin
+
+package workspacefs
+
+import (
+	"context"
+
+	"agentworkspace/internal/domain"
+)
+
+func CreateWorktreeVolume(context.Context, string, domain.ID, int64) (WorktreeVolume, error) {
+	return WorktreeVolume{}, ErrWorktreeVolumeUnknown
+}
+
+func InspectWorktreeVolume(context.Context, string, domain.ID) (WorktreeVolume, error) {
+	return WorktreeVolume{}, ErrWorktreeVolumeUnknown
+}
+
+func SealWorktreeVolume(context.Context, string, domain.ID, string) (WorktreeVolume, error) {
+	return WorktreeVolume{}, ErrWorktreeVolumeUnknown
+}
+
+func RecoverWorktreeVolume(context.Context, string, domain.ID, string) (WorktreeVolume, error) {
+	return WorktreeVolume{}, ErrWorktreeVolumeUnknown
+}
+
+func UnmountWorktreeVolumeReview(context.Context, string, domain.ID, string) (WorktreeVolume, error) {
+	return WorktreeVolume{}, ErrWorktreeVolumeUnknown
+}
+
+func MaterializeWorktreeVolume(context.Context, string, domain.ID, string, string, string) (WorktreeVolumeCheckout, error) {
+	return WorktreeVolumeCheckout{}, ErrWorktreeVolumeUnknown
+}
+
+func InspectWorktreeVolumeSnapshot(context.Context, string, domain.ID, string) (WorktreeVolumeSnapshot, error) {
+	return WorktreeVolumeSnapshot{}, ErrWorktreeVolumeUnknown
+}
+
+func WorktreeVolumeSourceBranch(context.Context, string) (string, error) {
+	return "", ErrWorktreeVolumeUnknown
+}
+
+func PrepareWorktreeVolumeCommit(context.Context, string, string, domain.ID, string, string, string, string, string) (string, error) {
+	return "", ErrWorktreeVolumeUnknown
+}

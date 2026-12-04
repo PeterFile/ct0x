@@ -244,6 +244,7 @@ type Reader interface {
 	WorktreeRevision(ID, ID) (string, error)
 	SubmissionWorktreeRevision(ID, ID) (string, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
+	WorktreeVolumeRecord(ID, ID) (WorktreeVolumeRecord, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
 	TurnAttempt(ID) (Attempt, error)
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)

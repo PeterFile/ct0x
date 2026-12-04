@@ -341,7 +341,7 @@ func TestDarwinWorktreeVolumeReal(t *testing.T) {
 		t.Fatalf("review snapshot: %+v, %v", snapshot, err)
 	}
 	again, err := InspectWorktreeVolumeSnapshot(ctx, parent, "synthetic", volume.Generation)
-	if err != nil || again != snapshot {
+	if err != nil || again.SnapshotIdentity != snapshot.SnapshotIdentity || again.Patch != snapshot.Patch {
 		t.Fatalf("snapshot retry: %+v, %v", again, err)
 	}
 	if file, err := os.OpenFile(filepath.Join(snapshot.WorktreePath, "payload.txt"), os.O_WRONLY, 0); !errors.Is(err, unix.EROFS) {
@@ -367,5 +367,39 @@ func TestDarwinWorktreeVolumeReal(t *testing.T) {
 	if err != nil || remounted != sealed {
 		t.Fatalf("recovered review: %+v, %v", remounted, err)
 	}
+	git(source, "config", "--remove-section", "filter.fixture")
+	branch := git(source, "symbolic-ref", "HEAD")
+	if _, err := PrepareWorktreeVolumeCommit(ctx, source, parent, "synthetic", volume.Generation,
+		branch, head, snapshot.Tree, strings.Repeat("0", 64)); !errors.Is(err, ErrWorktreeReviewChanged) {
+		t.Fatalf("invalid snapshot identity: %v", err)
+	}
+	pinned, err := PrepareWorktreeVolumeCommit(ctx, source, parent, "synthetic", volume.Generation,
+		branch, head, snapshot.Tree, snapshot.SnapshotIdentity)
+	if err != nil || !commitID.MatchString(pinned) || git(source, "rev-parse", "HEAD") != head {
+		t.Fatalf("prepare compare-and-swap commit without touching the target ref: %s, %v", pinned, err)
+	}
+	pinnedRetry, err := PrepareWorktreeVolumeCommit(ctx, source, parent, "synthetic", volume.Generation,
+		branch, head, snapshot.Tree, snapshot.SnapshotIdentity)
+	if err != nil || pinnedRetry != pinned {
+		t.Fatalf("prepare retry: %s %v", pinnedRetry, err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "uncommitted.txt"), []byte("keep this uncommitted file\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyWorktreeCommit(ctx, source, branch, head, pinned); !errors.Is(err, ErrWorktreeUnapplied) ||
+		git(source, "rev-parse", "HEAD") != head {
+		t.Fatalf("dirty target should remain unchanged: %v", err)
+	}
+	if err := os.Remove(filepath.Join(source, "uncommitted.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyWorktreeCommit(ctx, source, branch, head, pinned); err != nil {
+		t.Fatalf("apply approved snapshot: %v", err)
+	}
+	if git(source, "rev-parse", "HEAD", "HEAD^{tree}", "HEAD^") != strings.Join([]string{pinned, snapshot.Tree, head}, "\n") ||
+		git(source, "status", "--porcelain") != "" {
+		t.Fatal("applied branch and checkout must exactly match the reviewed tree")
+	}
+	t.Logf("fixture application: commit=%s parent=%s tree=%s", pinned, head, snapshot.Tree)
 	t.Logf("fixture volume UUID %s, busy and read-only review round trip verified", sealed.VolumeUUID)
 }
