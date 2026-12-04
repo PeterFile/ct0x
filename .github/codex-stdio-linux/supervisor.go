@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,11 +10,49 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 const brokerPath = "/probe/broker/exec.sock"
+
+const (
+	workerStarting int32 = iota
+	workerReady
+	workerStopping
+	workerExited
+)
+
+func serveAdmission(listener *net.UnixListener, state *atomic.Int32, allowed, denied *atomic.Int32) {
+	for {
+		peer, err := listener.AcceptUnix()
+		if err != nil {
+			return
+		}
+		_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
+		method, err := bufio.NewReader(io.LimitReader(peer, 32)).ReadString('\n')
+		verdict := map[string]any{"allowed": false, "reason": "invalidAdmissionRequest"}
+		if err == nil && method == "turn/start\n" {
+			switch state.Load() {
+			case workerReady:
+				verdict = map[string]any{"allowed": true, "reason": "workerReady"}
+				allowed.Add(1)
+			case workerExited:
+				verdict["reason"] = "workerExited"
+				denied.Add(1)
+			case workerStopping:
+				verdict["reason"] = "workerStopping"
+				denied.Add(1)
+			default:
+				verdict["reason"] = "workerNotReady"
+				denied.Add(1)
+			}
+		}
+		_ = json.NewEncoder(peer).Encode(verdict)
+		_ = peer.Close()
+	}
+}
 
 func main() {
 	var err error
@@ -134,6 +173,17 @@ func supervise(stage, sources, goRoot string) (result error) {
 	if err := os.Chmod(addr.Name, 0600); err != nil {
 		return err
 	}
+	admissionAddr := &net.UnixAddr{Name: filepath.Join(stage, "broker", "admit.sock"), Net: "unix"}
+	admission, err := net.ListenUnix("unix", admissionAddr)
+	if err != nil {
+		return err
+	}
+	defer admission.Close()
+	if err := os.Chmod(admissionAddr.Name, 0600); err != nil {
+		return err
+	}
+	var workerState, admitted, denied atomic.Int32
+	go serveAdmission(admission, &workerState, &admitted, &denied)
 
 	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
@@ -162,7 +212,11 @@ func supervise(stage, sources, goRoot string) (result error) {
 	}
 	_ = workerDescriptor.Close()
 	workerDone := make(chan error, 1)
-	go func() { workerDone <- worker.Wait() }()
+	go func() {
+		err := worker.Wait()
+		workerState.Store(workerExited)
+		workerDone <- err
+	}()
 	receipt["worker_supervisor_pid"] = worker.Process.Pid
 
 	accepted := make(chan struct{})
@@ -173,6 +227,7 @@ func supervise(stage, sources, goRoot string) (result error) {
 		}
 		defer peer.Close()
 		_ = broker.Close()
+		workerState.CompareAndSwap(workerStarting, workerReady)
 		close(accepted)
 		go func() {
 			_, _ = io.Copy(link, peer)
@@ -220,6 +275,9 @@ func supervise(stage, sources, goRoot string) (result error) {
 			if !stopRequested {
 				if _, err := os.Stat(filepath.Join(fixture, "stop-worker")); err == nil {
 					stopRequested = true
+					if !workerState.CompareAndSwap(workerReady, workerStopping) {
+						workerState.CompareAndSwap(workerStarting, workerStopping)
+					}
 					receipt["lock_held_at_worker_stop"] = lockHeld(lockPath)
 					_ = link.CloseWrite()
 				}
@@ -240,6 +298,8 @@ func supervise(stage, sources, goRoot string) (result error) {
 	default:
 		receipt["broker_connections"] = 0
 	}
+	receipt["guarded_turns_admitted"] = admitted.Load()
+	receipt["guarded_turns_denied"] = denied.Load()
 	receipt["lock_held_after_both_reaped"] = lockHeld(lockPath)
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
 		return errors.Join(result, controlErr, workerErr, err)

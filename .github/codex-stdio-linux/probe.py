@@ -273,7 +273,19 @@ def request(method, params=None, notify=False):
         return wait(lambda f: f.get("id") == index)
 
 
-def turn(case, thread, environment):
+def guarded_turn(case, thread, environment):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as guard:
+        guard.settimeout(5)
+        guard.connect("/probe/broker/admit.sock")
+        guard.sendall(b"turn/start\n")
+        with guard.makefile("rb") as response:
+            verdict = json.load(response)
+    if not verdict["allowed"]:
+        return {"admission": verdict, "sent_to_app_server": False}
+    return {"admission": verdict, "sent_to_app_server": True, "turn": raw_turn(case, thread, environment)}
+
+
+def raw_turn(case, thread, environment):
     model.phase = case
     reply = request("turn/start", {"threadId": thread, "input": [{"type": "text", "text": f"Run fixture {case}"}],
                                    "environments": [environment], "approvalPolicy": "never", "sandboxPolicy": {"type": "externalSandbox", "networkAccess": "restricted"}})
@@ -313,11 +325,11 @@ try:
     thread = out["thread"]["result"]["thread"]["id"]
     out["local_file_interface"] = request("fs/readFile", {"path": str(WORK / "probe_test.go")})
     out["local_shell_interface"] = request("thread/shellCommand", {"threadId": thread, "command": "/bin/true"})
-    out["route_turn"] = turn("route", thread, environment)
+    out["route_turn"] = guarded_turn("route", thread, environment)
     out["route_written"] = (WORK / "route.txt").is_file()
     if not out["route_written"]:
         raise RuntimeError("native shell did not reach worker")
-    out["run_turn"] = turn("run", thread, environment)
+    out["run_turn"] = guarded_turn("run", thread, environment)
     out["files"] = {f: (WORK / f).read_text() if (WORK / f).is_file() else None for f in
                     ("shell-a.txt", "nested/shell-b.txt", "by-native-patch.txt")}
     (ROOT / "stop-worker").write_text("close worker input\n")
@@ -328,8 +340,15 @@ try:
         time.sleep(0.05)
     out["worker_exit_observed_before_retry"] = True
     out["model_requests_before_worker_stop_turn"] = model.requests
+    model.phase = "guarded-stop"
+    before_wire = current
+    out["guarded_after_worker_exit"] = guarded_turn("guarded-stop", thread, environment)
+    out["guarded_after_worker_exit"]["app_server_frame_delta"] = current - before_wire
+    out["guarded_after_worker_exit"]["model_request_delta"] = model.requests - out["model_requests_before_worker_stop_turn"]
+    if out["guarded_after_worker_exit"]["sent_to_app_server"]:
+        raise RuntimeError("the supervisor admitted a turn for a reaped worker")
     try:
-        out["after_worker_exit"] = turn("stop", thread, environment)
+        out["after_worker_exit"] = raw_turn("stop", thread, environment)
     except (queue.Empty, RuntimeError) as exc:
         out["after_worker_exit"] = {"result": "no terminal frame observed", "detail": repr(exc)}
     out["local_fallback_marker"] = (WORK / "after-worker-stop.txt").is_file()
