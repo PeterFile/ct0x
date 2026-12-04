@@ -79,6 +79,11 @@ int main(int argc, char **argv) {
     if (control) {
         allow_path(fd, "/opt/pi", read_tree);
         allow_path(fd, "/proc/self/cgroup", LANDLOCK_ACCESS_FS_READ_FILE);
+        allow_path(fd, "/proc/self/maps", LANDLOCK_ACCESS_FS_READ_FILE);
+        allow_path(fd, "/proc/self/statm", LANDLOCK_ACCESS_FS_READ_FILE);
+        allow_path(fd, "/proc/stat", LANDLOCK_ACCESS_FS_READ_FILE);
+        allow_path(fd, "/proc/sys/vm/mmap_min_addr", LANDLOCK_ACCESS_FS_READ_FILE);
+        allow_path(fd, "/proc/sys/vm/overcommit_memory", LANDLOCK_ACCESS_FS_READ_FILE);
         allow_path(fd, "/probe/sources", LANDLOCK_ACCESS_FS_READ_DIR);
         allow_path(fd, "/probe/sources/delegated-tools.ts", LANDLOCK_ACCESS_FS_READ_FILE);
         allow_path(fd, "/probe/fixture/control", read_tree | write_tree);

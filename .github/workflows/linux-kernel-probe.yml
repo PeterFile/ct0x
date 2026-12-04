@@ -56,3 +56,27 @@ jobs:
           name: pi-worker-linux-evidence
           path: ${{ runner.temp }}/pi-worker-linux-evidence
           retention-days: 1
+
+  peer-ipc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install bubblewrap if absent
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Verify IPC between private PID and network namespaces
+        run: |
+          mkdir -p "${RUNNER_TEMP}/linux-worker-ipc"
+          python3 .github/linux-worker-ipc/probe.py | tee "${RUNNER_TEMP}/linux-worker-ipc/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-worker-ipc-evidence
+          path: ${{ runner.temp }}/linux-worker-ipc
+          retention-days: 1
