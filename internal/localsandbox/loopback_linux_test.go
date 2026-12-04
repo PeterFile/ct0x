@@ -17,10 +17,10 @@ import (
 
 func TestLinuxPrivateLoopbackScope(t *testing.T) {
 	requireLinuxSandbox(t)
-	abi, _, err := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-	if err != 0 || abi < 6 {
+	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 || abi < 6 {
 		if os.Getenv("AW_REQUIRE_LINUX_SANDBOX") == "1" {
-			t.Fatalf("private loopback requires Landlock ABI 6, got %d: %v", abi, err)
+			t.Fatalf("private loopback requires Landlock ABI 6, got %d: %v", abi, errno)
 		}
 		t.Skip("private loopback requires Landlock ABI 6")
 	}
