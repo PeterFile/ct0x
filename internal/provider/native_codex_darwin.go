@@ -50,21 +50,23 @@ system_proxy_fallback = false
 `
 
 type darwinCodexRun struct {
-	controller   *exec.Cmd
-	worker       *exec.Cmd
-	control      domain.ProcessIdentity
-	workerID     domain.ProcessIdentity
-	lease        *domain.WorktreeVolumeLease
-	workerDone   chan struct{}
-	workerErr    error
-	relay        *darwinWorkerRelay
-	egress       *nativeModelEgress
-	mcp          *http.Server
-	profile      string
-	environments string
-	request      domain.RunRequest
-	closeOnce    sync.Once
-	closeErr     error
+	controller      *exec.Cmd
+	worker          *exec.Cmd
+	control         domain.ProcessIdentity
+	workerID        domain.ProcessIdentity
+	lease           *domain.WorktreeVolumeLease
+	workerDone      chan struct{}
+	workerErr       error
+	relay           *darwinWorkerRelay
+	egress          *nativeModelEgress
+	mcp             *http.Server
+	profile         string
+	environments    string
+	request         domain.RunRequest
+	permitAttempted bool
+	closeOnce       sync.Once
+	closed          bool
+	closeErr        error
 }
 
 func (*Provider) SupportsNativeExecution(string) bool { return false }
@@ -397,6 +399,34 @@ func (run *darwinCodexRun) bindControl(process domain.ProcessIdentity) { run.con
 
 func (run *darwinCodexRun) volumeLease() *domain.WorktreeVolumeLease { return run.lease }
 
+func (run *darwinCodexRun) volumeLaunchStopped(ctx context.Context) *domain.WorktreeVolumeLaunchStopped {
+	if !run.closed || run.permitAttempted || run.request.WorktreeVolume == nil || run.request.NativeScope == nil {
+		return nil
+	}
+	p := &Provider{}
+	if state, err := p.Inspect(ctx, run.control); err != nil || state != domain.ProcessAbsent {
+		return nil
+	}
+	proof := &domain.WorktreeVolumeLaunchStopped{Generation: run.request.WorktreeVolume.Generation,
+		ScopeHash: run.request.NativeScope.Fingerprint(), Control: run.control}
+	if run.worker != nil && run.worker.Process != nil {
+		select {
+		case <-run.workerDone:
+		default:
+			return nil
+		}
+		worker := run.workerID
+		if worker.PID != run.worker.Process.Pid || worker.PID == run.control.PID || worker.BootID != run.control.BootID {
+			return nil
+		}
+		if state, err := p.Inspect(ctx, worker); err != nil || state != domain.ProcessAbsent {
+			return nil
+		}
+		proof.Worker = &worker
+	}
+	return proof
+}
+
 func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderEvent) error) error {
 	if emit == nil || run.control.PID <= 1 || run.control.PGID != run.control.PID || run.control.BootID == "" ||
 		run.control.StartedAt == "" {
@@ -437,6 +467,7 @@ func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderE
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	run.permitAttempted = true
 	if _, err := permit.Write([]byte{1}); err != nil {
 		return err
 	}
@@ -472,6 +503,7 @@ func (run *darwinCodexRun) close() (*domain.NativeWorkerReceipt, error) {
 		if target, err := os.Readlink(link); err == nil && target == run.environments {
 			run.closeErr = errors.Join(run.closeErr, os.Remove(link))
 		}
+		run.closed = true
 	})
 	return nil, run.closeErr
 }

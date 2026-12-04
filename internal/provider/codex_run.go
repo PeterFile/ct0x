@@ -35,6 +35,7 @@ type nativeCodexRun interface {
 type codexVolumeRun interface {
 	bindControl(domain.ProcessIdentity)
 	volumeLease() *domain.WorktreeVolumeLease
+	volumeLaunchStopped(context.Context) *domain.WorktreeVolumeLaunchStopped
 }
 
 type codexRun struct {
@@ -107,6 +108,11 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 				r.WorktreeVolumeLease = volume.volumeLease()
 				if stopErr != nil {
 					r.State = domain.RunUnknown
+				} else if controlStopped && r.State == domain.RunNotStarted {
+					if proof := volume.volumeLaunchStopped(context.WithoutCancel(ctx)); proof != nil {
+						r.Process = proof.Control
+						r.WorktreeVolumeLaunchStopped = proof
+					}
 				}
 			}
 			if controlStopped && (stopped != nil && stopped.Drained || stopped == nil && stopErr == nil) {
@@ -181,7 +187,16 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 				}
 				cmd.Dir = req.CWD
 			}
-			w, e := startWire(ctx, cmd, bind)
+			controlBind := bind
+			if volume, ok := native.(codexVolumeRun); ok && bind != nil {
+				controlBind = func(event domain.ProviderEvent) error {
+					if event.Process != nil {
+						volume.bindControl(*event.Process)
+					}
+					return bind(event)
+				}
+			}
+			w, e := startWire(ctx, cmd, controlBind)
 			if e != nil {
 				if w != nil {
 					r.State = domain.RunUnknown
@@ -197,9 +212,6 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 			p.runMu.Unlock()
 			r.Process = run.identity
 			if native != nil {
-				if volume, ok := native.(codexVolumeRun); ok {
-					volume.bindControl(w.identity)
-				}
 				if e := native.start(ctx, bind); e != nil {
 					return r, e
 				}
