@@ -785,6 +785,7 @@ interface ArtifactRead extends ArtifactRef {
   id: ID;
   created_at: Timestamp;
   supports_verdict?: boolean;
+  verdict_position?: "before" | "after";
 }
 
 export interface RunActivity {

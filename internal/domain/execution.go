@@ -395,11 +395,21 @@ type WorkspaceRead struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+const VerificationRecordedEvent = "verification_recorded"
+
+type VerdictPosition string
+
+const (
+	BeforeVerdict VerdictPosition = "before"
+	AfterVerdict  VerdictPosition = "after"
+)
+
 type ArtifactRead struct {
 	ArtifactRef
-	ID              ID        `json:"id"`
-	CreatedAt       time.Time `json:"created_at"`
-	SupportsVerdict bool      `json:"supports_verdict,omitempty"`
+	ID              ID              `json:"id"`
+	CreatedAt       time.Time       `json:"created_at"`
+	SupportsVerdict bool            `json:"supports_verdict,omitempty"`
+	VerdictPosition VerdictPosition `json:"verdict_position,omitempty"`
 }
 
 type RunActivity struct {

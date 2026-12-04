@@ -750,9 +750,14 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 				VerifierID: a.turn.MemberID, TurnID: a.turn.ID, AttemptID: a.wakeup.AttemptID, RequestID: work.request.ID, PolicyID: work.request.PolicyID,
 				ArtifactReadSequence: artifactReadSequence, CreatedAt: now(),
 				VerificationInput: domain.VerificationInput{SubmissionID: work.submission.ID, Kind: verifierKind, Outcome: in.Outcome, Evidence: in.Evidence}}
+			if err := tx.InsertVerification(a.turn.Scope, out); err != nil {
+				return out, err
+			}
 			emit(events, domain.EventTask, a.turn.Scope, out.TaskID)
 			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
-			return out, tx.InsertVerification(a.turn.Scope, out)
+			return out, tx.InsertAudit(domain.AuditEvent{ID: out.ID, Scope: a.turn.Scope, ActorID: a.turn.MemberID,
+				Type: domain.VerificationRecordedEvent, EntityType: "turn", EntityID: a.turn.ID,
+				Payload: json.RawMessage(`{}`), CreatedAt: out.CreatedAt})
 		})
 	default:
 		return nil, domain.Invalid

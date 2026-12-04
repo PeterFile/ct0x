@@ -258,6 +258,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
   const verdictTime = timelineTime(check?.created_at);
   const next = activity?.activity_next_cursor;
   const entries: TimelineEntry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
+  const afterVerdictReads: TimelineEntry[] = [];
   if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
   if (run.accepted_at) entries.push({ id: "accepted", title: "执行器已接受输入", at: run.accepted_at });
   if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
@@ -265,8 +266,10 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
   }
   for (const read of [...(activity?.artifact_reads ?? [])].reverse()) {
-    const sortAt = read.supports_verdict && check && timelineTime(read.created_at) > verdictTime ? check.created_at : undefined;
-    entries.push({ id: read.id, title: "读取成果", at: read.created_at, sortAt, state: "已读取",
+    const precedesByProof = read.supports_verdict && timelineTime(read.created_at) > verdictTime;
+    const sortAt = check && (read.verdict_position || precedesByProof) ? check.created_at : undefined;
+    const target = check && read.verdict_position === "after" ? afterVerdictReads : entries;
+    target.push({ id: read.id, title: "读取成果", at: read.created_at, sortAt, state: "已读取",
       evidence: <Facts rows={[["成果 ID", read.artifact_id], ["版本 ID", read.version_id], ["审计 ID", read.id]]} /> });
   }
   for (const read of [...(activity?.reads ?? [])].reverse()) {
@@ -278,6 +281,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
       content: check.evidence, evidence: <Facts rows={[
         ["对应提交", check.submission_id], ["验证请求", check.request_id], ["成果版本", versionNames(check.artifacts)],
       ]} /> });
+    entries.push(...afterVerdictReads);
   }
   for (const operation of run.operations ?? []) {
     const title = operation.kind === "create" ? "创建文件" : operation.kind === "replace" ? "替换文件" : "工作区操作";

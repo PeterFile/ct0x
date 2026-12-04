@@ -177,7 +177,7 @@ func (r repository) AgentRunActivity(id domain.ID, q domain.PageQuery) (domain.R
 }
 
 func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunActivity, error) {
-	verification, err := r.runVerification(t)
+	verification, verdictSequence, err := r.runVerification(t)
 	if err != nil {
 		return domain.RunActivity{}, err
 	}
@@ -221,6 +221,12 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 			var seq int64
 			err = row.Scan(jsonInto(&read.ArtifactRef), &read.ID, when(&read.CreatedAt), &seq)
 			read.SupportsVerdict = seq <= proofSequence && proofArtifacts[read.ArtifactRef]
+			if verdictSequence > 0 {
+				read.VerdictPosition = domain.BeforeVerdict
+				if seq > verdictSequence {
+					read.VerdictPosition = domain.AfterVerdict
+				}
+			}
 			return
 		}, `SELECT a.payload_json,a.id,a.created_at,a.seq FROM audit_events a INDEXED BY idx_audit_events_entity
 			WHERE `+runAuditScope+` AND a.event_type='artifact_read' AND a.seq BETWEEN ? AND ? ORDER BY a.seq DESC`, window...)
@@ -238,26 +244,32 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 	return out, err
 }
 
-func (r repository) runVerification(t domain.Turn) (*domain.Verification, error) {
+func (r repository) runVerification(t domain.Turn) (*domain.Verification, int64, error) {
 	wake, err := r.Wakeup(t.WakeupID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	request, verifying := strings.CutPrefix(wake.Reason, domain.VerifierWakeupPrefix)
 	if !verifying {
-		return nil, nil
+		return nil, 0, nil
 	}
-	verdict, err := readOne(r, scanVerification, verificationColumns+verificationTables+verificationScope+
+	var seq int64
+	verdict, err := readOne(r, func(row scanner) (out domain.Verification, err error) {
+		err = scanVerificationColumns(row, &out, &seq)
+		return
+	}, verificationColumns+`,COALESCE((SELECT a.seq FROM audit_events a
+		WHERE a.id=v.id AND `+runAuditScope+` AND a.event_type=?),0)`+verificationTables+verificationScope+
 		` AND v.task_id=? AND v.verifier_id=? AND v.outcome<>'pending'
 		AND v.evidence_json->>'request_id'=? AND v.evidence_json->>'turn_id'=?`,
+		t.ID, t.ProjectID, t.ChannelID, t.MemberID, domain.VerificationRecordedEvent,
 		t.ProjectID, t.ChannelID, wake.TaskID, t.MemberID, request, t.ID)
 	if errors.Is(err, domain.NotFound) {
-		return nil, nil
+		return nil, 0, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return &verdict, nil
+	return &verdict, seq, nil
 }
 
 func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQuery) (domain.Page[domain.AgentRun], error) {
