@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -25,6 +26,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"agentworkspace/internal/domain"
 )
 
 func TestDarwinInstalledMessageRoute(t *testing.T) {
@@ -34,6 +37,13 @@ func TestDarwinInstalledMessageRoute(t *testing.T) {
 	}
 	if _, err := exec.LookPath("zstd"); err != nil {
 		t.Fatal("the installed CLI loopback fixture requires zstd")
+	}
+	mode := os.Getenv("AW_ROUTE_LOOPBACK_TRANSPORT")
+	if mode == "" {
+		mode = "sse-retry"
+	}
+	if mode != "sse-retry" && mode != "unauthorized" {
+		t.Fatal("AW_ROUTE_LOOPBACK_TRANSPORT must be sse-retry or unauthorized")
 	}
 	base := canonicalPath(t.TempDir())
 	authRoot := filepath.Join(base, "synthetic-host")
@@ -59,32 +69,54 @@ func TestDarwinInstalledMessageRoute(t *testing.T) {
 	if err := c.prepare(); err != nil {
 		t.Fatal(err)
 	}
-	proxy, model, caPath, connects, posts := darwinRouteModelFixture(t, ctx, zone, access, routeFixtureProposal)
+	model, syntheticCA, posts := darwinRouteModelFixture(t, access, routeFixtureProposal, mode)
 	defer model.Close()
-	defer proxy.Close()
+	var connects atomic.Int32
 	if err := c.checkLogin(ctx); err != nil {
 		t.Fatalf("offline synthetic account check: %v", err)
 	}
-	var stderr bytes.Buffer
 	router := &MessageRouteClient{prepare: func(ctx context.Context) (routeLaunch, error) {
-		cmd, err := c.command(ctx, strings.TrimPrefix(proxy.URL, "http://"), "app-server", "--strict-config", "--listen", "stdio://")
+		proxy, err := startDarwinModelEgress(ctx, c.proxyCAPath(), syntheticCA, nativeChatGPTOnly, func(ctx context.Context, network, dest string) (net.Conn, error) {
+			if network != "tcp" || dest != "chatgpt.com:443" {
+				t.Error("unexpected model destination")
+				return nil, errors.New("unexpected model destination")
+			}
+			connects.Add(1)
+			return (&net.Dialer{}).DialContext(ctx, "tcp4", model.Listener.Addr().String())
+		})
 		if err != nil {
 			return routeLaunch{}, err
 		}
-		cmd.Env = append(cmd.Env, "CODEX_CA_CERTIFICATE="+caPath)
-		cmd.Stderr = &stderr
-		return routeLaunch{command: cmd, dir: c.cwd, current: host.current, cleanup: func() {}}, nil
+		cmd, err := c.command(ctx, proxy.listener.Addr().String(), "app-server", "--strict-config", "--listen", "stdio://")
+		if err != nil {
+			_ = proxy.Close()
+			return routeLaunch{}, err
+		}
+		return routeLaunch{command: cmd, dir: c.cwd, current: host.current, cleanup: func() {
+			_ = proxy.Close()
+		}}, nil
 	}}
+
+	wantAttempts := int32(2)
 	proposal, err := router.ProposeMessageRoute(ctx, fixtureRouteRequest(t))
-	if err != nil || proposal.GoalSummary != "只讨论" || proposal.Acceptance == nil ||
-		proposal.Acceptance.Quote != "全部回归检查通过" || connects.Load() < 1 || posts.Load() != 1 {
-		t.Fatalf("proposal=%+v; %v; CONNECT=%d; POST=%d; stderr=%s", proposal, err, connects.Load(), posts.Load(), strings.ReplaceAll(stderr.String(), access, "<fixture>"))
+	if mode == "unauthorized" {
+		wantAttempts = 1
+		if !errors.Is(err, domain.Unavailable) || proposal.Intent != "" {
+			t.Fatal("rejected synthetic OAuth produced an accepted route")
+		}
+	} else if err != nil || proposal.GoalSummary != "只讨论" || proposal.Acceptance == nil ||
+		proposal.Acceptance.Quote != "全部回归检查通过" {
+		t.Fatalf("synthetic route proposal did not validate: %v", err)
 	}
+	if connects.Load() < 1 || posts.Load() != wantAttempts {
+		t.Fatalf("fixture transport CONNECT=%d model_attempts=%d, want attempts %d", connects.Load(), posts.Load(), wantAttempts)
+	}
+
 	after, err := os.ReadFile(host.auth)
 	if err != nil || !bytes.Equal(after, auth) {
 		t.Fatalf("synthetic original login changed: %v", err)
 	}
-	t.Logf("installed=%s production Seatbelt, CONNECT=%d model_posts=%d auth_unchanged=true",
+	t.Logf("installed=%s production Seatbelt, CONNECT=%d model_attempts=%d auth_unchanged=true",
 		host.executable.version(), connects.Load(), posts.Load())
 }
 
@@ -110,14 +142,10 @@ func createDarwinRouteOAuthFixture(t *testing.T, root string) ([]byte, string) {
 	return body, token
 }
 
-func darwinRouteModelFixture(t *testing.T, ctx context.Context, dir, access, proposal string) (*httptest.Server, *httptest.Server, string, *atomic.Int32, *atomic.Int32) {
+func darwinRouteModelFixture(t *testing.T, access, proposal, mode string) (*httptest.Server, []byte, *atomic.Int32) {
 	t.Helper()
 	cert, ca := darwinRouteFixtureTLS(t)
-	caPath := filepath.Join(dir, "fixture-ca.pem")
-	if err := os.WriteFile(caPath, ca, 0600); err != nil {
-		t.Fatal(err)
-	}
-	var connects, posts atomic.Int32
+	var posts atomic.Int32
 	model := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+access {
 			http.Error(w, "expected synthetic login", http.StatusUnauthorized)
@@ -158,52 +186,64 @@ func darwinRouteModelFixture(t *testing.T, ctx context.Context, dir, access, pro
 			http.Error(w, "invalid fixture request body", http.StatusBadRequest)
 			return
 		}
-		var request struct {
-			Tools []struct{ Type, Name string }
-			Text  struct {
-				Format struct {
-					Type   string
-					Strict bool
-					Schema struct {
-						Properties map[string]json.RawMessage
-					}
-				}
-			}
-		}
-		format := &request.Text.Format
-		if err := json.Unmarshal(body, &request); err != nil || len(request.Tools) != 0 || format.Type != "json_schema" || !format.Strict ||
-			format.Schema.Properties["acceptance_criterion"] == nil || format.Schema.Properties["objective_ref"] == nil {
-			t.Errorf("expected no tools and the strict route schema, got tools=%v schemaType=%q strict=%t parse=%v",
-				request.Tools, format.Type, format.Strict, err)
+		if !darwinRouteStrictModelRequest(t, body) {
 			http.Error(w, "unexpected fixture model request shape", http.StatusBadRequest)
 			return
 		}
-		t.Logf("synthetic model observed tools %v", request.Tools)
-		posts.Add(1)
+		n := posts.Add(1)
+		if mode == "unauthorized" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":{"message":"synthetic authorization rejected","code":"invalid_api_key"}}`)
+			return
+		}
 		t.Logf("synthetic HTTPS model received %s %s with structured response schema", r.Method, r.URL.Path)
 		w.Header().Set("Content-Type", "text/event-stream")
-		for _, frame := range []map[string]any{
-			{"type": "response.created", "response": map[string]any{"id": "local-fixture-route"}},
-			{"type": "response.output_item.done", "item": map[string]any{"type": "message", "role": "assistant", "id": "fixture-proposal",
-				"content": []map[string]string{{"type": "output_text", "text": proposal}}}},
-			{"type": "response.completed", "response": map[string]any{"id": "local-fixture-route",
-				"usage": map[string]any{"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}}},
-		} {
+		events := darwinRouteResponseEvents(fmt.Sprintf("synthetic-sse-%d", n), proposal)
+		if mode == "sse-retry" && n == 1 {
+			events = events[:1]
+			t.Log("synthetic SSE inference ended before completion")
+		}
+		for _, frame := range events {
 			data, _ := json.Marshal(frame)
 			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", frame["type"], data)
 		}
 	}))
 	model.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	model.StartTLS()
-	proxy := httptest.NewServer(routeProxyHandler(ctx, func(ctx context.Context, network, dest string) (net.Conn, error) {
-		if network != "tcp" || dest != "chatgpt.com:443" {
-			return nil, fmt.Errorf("unexpected model destination")
+	return model, ca, &posts
+}
+
+func darwinRouteStrictModelRequest(t *testing.T, raw []byte) bool {
+	t.Helper()
+	var request struct {
+		Tools []struct{ Type, Name string }
+		Text  struct {
+			Format struct {
+				Type   string
+				Strict bool
+				Schema struct{ Properties map[string]json.RawMessage }
+			}
 		}
-		connects.Add(1)
-		t.Log("permitted CONNECT chatgpt.com:443 redirected within fixture")
-		return (&net.Dialer{}).DialContext(ctx, network, model.Listener.Addr().String())
-	}))
-	return proxy, model, caPath, &connects, &posts
+	}
+	format := &request.Text.Format
+	if err := json.Unmarshal(raw, &request); err != nil || len(request.Tools) != 0 || format.Type != "json_schema" || !format.Strict ||
+		format.Schema.Properties["acceptance_criterion"] == nil || format.Schema.Properties["objective_ref"] == nil {
+		t.Errorf("expected no tools and strict fixture schema, got tools=%d schemaType=%q strict=%t parse=%v",
+			len(request.Tools), format.Type, format.Strict, err)
+		return false
+	}
+	return true
+}
+
+func darwinRouteResponseEvents(id, proposal string) []map[string]any {
+	return []map[string]any{
+		{"type": "response.created", "response": map[string]any{"id": id}},
+		{"type": "response.output_item.done", "item": map[string]any{"type": "message", "role": "assistant", "id": "fixture-proposal",
+			"content": []map[string]string{{"type": "output_text", "text": proposal}}}},
+		{"type": "response.completed", "response": map[string]any{"id": id,
+			"usage": map[string]any{"input_tokens": 5, "output_tokens": 2, "total_tokens": 7}}},
+	}
 }
 
 func darwinRouteFixtureTLS(t *testing.T) (tls.Certificate, []byte) {

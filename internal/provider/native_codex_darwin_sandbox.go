@@ -3,6 +3,8 @@
 package provider
 
 import (
+	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -157,6 +159,25 @@ func darwinNativeModelPath(path string) (string, error) {
 		return "", fmt.Errorf("Codex 可执行路径不可验证: %w", errors.Join(domain.PreconditionFailed, err))
 	}
 	return real, nil
+}
+
+func startDarwinModelEgress(ctx context.Context, caPath string, extraCA []byte, scope nativeModelEgressScope, dial nativeModelDial) (*nativeModelEgress, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cert, ca, err := nativeControlTLS()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(caPath, append(ca, extraCA...), 0400); err != nil {
+		return nil, err
+	}
+	bound, err := newDarwinLoopbackListener()
+	if err != nil {
+		return nil, err
+	}
+	listener := tls.NewListener(bound, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+	return nativeModelEgressOnListener(ctx, listener, "", scope, dial), nil
 }
 
 type darwinLoopbackListener struct {

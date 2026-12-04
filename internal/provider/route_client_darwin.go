@@ -43,16 +43,16 @@ func (p *Provider) prepareMessageRoute(ctx context.Context) (routeLaunch, error)
 		remove()
 		return routeLaunch{}, domain.Unavailable
 	}
-	proxy, err := startMessageRouteProxy(ctx)
+	proxy, err := startDarwinModelEgress(ctx, control.proxyCAPath(), nil, nativeChatGPTOnly, nativeModelDialer())
 	if err != nil {
 		remove()
 		return routeLaunch{}, err
 	}
 	clean := func() {
-		proxy.close()
+		_ = proxy.Close()
 		remove()
 	}
-	cmd, err := control.command(ctx, proxy.address, "app-server", "--strict-config", "--listen", "stdio://")
+	cmd, err := control.command(ctx, proxy.listener.Addr().String(), "app-server", "--strict-config", "--listen", "stdio://")
 	if err != nil {
 		clean()
 		return routeLaunch{}, err
@@ -74,6 +74,10 @@ func (c routeControl) prepare() error {
 		return err
 	}
 	return os.Symlink(c.auth, c.alias)
+}
+
+func (c routeControl) proxyCAPath() string {
+	return filepath.Join(c.dir, "proxy-ca.pem")
 }
 
 func (c routeControl) command(ctx context.Context, proxy string, args ...string) (*exec.Cmd, error) {
@@ -104,9 +108,8 @@ func (c routeControl) command(ctx context.Context, proxy string, args ...string)
 		"CODEX_REVOKE_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/unavailable",
 	}
 	if proxy != "" {
-		url := "http://" + proxy
-		cmd.Env = append(cmd.Env, "HTTPS_PROXY="+url, "HTTP_PROXY="+url,
-			"https_proxy="+url, "http_proxy="+url, "NO_PROXY=127.0.0.1,localhost")
+		cmd.Env = append(cmd.Env, "HTTPS_PROXY=https://"+proxy, "CODEX_CA_CERTIFICATE="+c.proxyCAPath(),
+			"NO_PROXY=127.0.0.1,localhost")
 	}
 	return cmd, nil
 }
@@ -140,8 +143,8 @@ func (c routeControl) sandboxProfile(proxy string) string {
 			}
 		}
 	}
-	fmt.Fprintf(&policy, " %s %s)\n(deny file-write*)\n(allow file-write* %s %s)\n(deny file-write* %s %s)\n(deny process-exec)\n(allow process-exec %s)\n",
-		literal(c.auth), literal("/tmp"), subpath(c.dir), literal("/dev/null"), literal(c.alias), literal(c.auth), literal(path))
+	fmt.Fprintf(&policy, " %s %s)\n(deny file-write*)\n(allow file-write* %s %s)\n(deny file-write* %s %s %s)\n(deny process-exec)\n(allow process-exec %s)\n",
+		literal(c.auth), literal("/tmp"), subpath(c.dir), literal("/dev/null"), literal(c.alias), literal(c.auth), literal(c.proxyCAPath()), literal(path))
 	if proxy != "" {
 		port := strings.TrimPrefix(proxy, "127.0.0.1:")
 		fmt.Fprintf(&policy, "(allow network-outbound (remote ip %s))\n", strconv.Quote("localhost:"+port))

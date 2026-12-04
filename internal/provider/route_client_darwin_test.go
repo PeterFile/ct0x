@@ -48,6 +48,7 @@ if (printf modified > "$2") 2>/dev/null; then exit 56; fi
 [ "$CODEX_REFRESH_TOKEN_URL_OVERRIDE" = "https://127.0.0.1:1/unavailable" ] || exit 57
 [ "$CODEX_REVOKE_TOKEN_URL_OVERRIDE" = "https://127.0.0.1:1/unavailable" ] || exit 58
 [ -z "$HTTPS_PROXY" ] || exit 59
+[ -z "$CODEX_CA_CERTIFICATE" ] || exit 60
 printf ok > "$3"
 `, "fixture", auth, sibling, mark)
 	if err != nil {
@@ -68,18 +69,29 @@ printf ok > "$3"
 		t.Fatalf("expected auth symlink: %v", err)
 	}
 
-	proxyCmd, err := control.command(t.Context(), "127.0.0.1:43210", "-c", "exit 0")
+	if err := os.WriteFile(control.proxyCAPath(), []byte("synthetic proxy root\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	proxyCmd, err := control.command(t.Context(), "127.0.0.1:43210", "-c", `
+IFS= read -r fixture < "$CODEX_CA_CERTIFICATE" || exit 61
+[ "$fixture" = "synthetic proxy root" ] || exit 62
+if (printf modified > "$CODEX_CA_CERTIFICATE") 2>/dev/null; then exit 63; fi
+`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"HTTPS_PROXY=http://127.0.0.1:43210", "NO_PROXY=127.0.0.1,localhost",
+		"HTTPS_PROXY=https://127.0.0.1:43210", "NO_PROXY=127.0.0.1,localhost",
+		"CODEX_CA_CERTIFICATE=" + control.proxyCAPath(),
 		"CODEX_REFRESH_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/unavailable",
 		"CODEX_REVOKE_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/unavailable",
 	} {
 		if !slices.Contains(proxyCmd.Env, want) {
 			t.Errorf("isolated command is missing %s", want)
 		}
+	}
+	if raw, err := proxyCmd.CombinedOutput(); err != nil {
+		t.Fatalf("proxy CA containment: %v: %s", err, raw)
 	}
 }
 

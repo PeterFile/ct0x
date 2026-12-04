@@ -7,15 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,90 +106,6 @@ func TestMessageRouteInterruptsAtDeadlineAndReaps(t *testing.T) {
 	}
 	if mark, err := os.Stat(record); err != nil || !mark.IsDir() {
 		t.Fatalf("child did not receive the turn interrupt: %v", err)
-	}
-}
-
-func TestMessageRouteProxyRejectsNonModelDestinationsBeforeDial(t *testing.T) {
-	var calls atomic.Int64
-	handle := routeProxyHandler(t.Context(), func(context.Context, string, string) (net.Conn, error) {
-		calls.Add(1)
-		return nil, errors.New("offline fixture")
-	})
-	do := func(method, url, host string) int {
-		r := httptest.NewRequest(method, url, nil)
-		if host != "" {
-			r.Host = host
-		}
-		w := httptest.NewRecorder()
-		handle.ServeHTTP(w, r)
-		return w.Code
-	}
-	for _, target := range []string{"auth.openai.com:443", "chatgpt.com:80", "127.0.0.1:1", "https://chatgpt.com:443/path"} {
-		if status := do(http.MethodConnect, target, ""); status != http.StatusForbidden {
-			t.Errorf("target %q returned %d", target, status)
-		}
-	}
-	if status := do(http.MethodGet, "https://chatgpt.com:443/", ""); status != http.StatusForbidden {
-		t.Errorf("direct GET returned %d", status)
-	}
-	if status := do(http.MethodConnect, routeModelAuthority, "auth.openai.com:443"); status != http.StatusForbidden {
-		t.Errorf("conflicting host returned %d", status)
-	}
-	if got := calls.Load(); got != 0 {
-		t.Fatalf("denied requests attempted %d dials", got)
-	}
-	if status := do(http.MethodConnect, routeModelAuthority, ""); status != http.StatusBadGateway || calls.Load() != 1 {
-		t.Fatalf("exact model CONNECT did not reach the single scoped dial, status=%d calls=%d", status, calls.Load())
-	}
-}
-
-func TestMessageRouteProxyForwardsOnlyExactFixtureTunnel(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	tunnel := make(chan net.Conn, 1)
-	httpServer := httptest.NewServer(routeProxyHandler(ctx, func(_ context.Context, network, address string) (net.Conn, error) {
-		if network != "tcp" || address != routeModelAuthority {
-			return nil, errors.New("wrong fixture tunnel destination")
-		}
-		proxy, backend := net.Pipe()
-		tunnel <- backend
-		return proxy, nil
-	}))
-	defer httpServer.Close()
-	actual := strings.TrimPrefix(httpServer.URL, "http://")
-	client, err := (&net.Dialer{}).DialContext(ctx, "tcp", actual)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-	deadline, _ := ctx.Deadline()
-	_ = client.SetDeadline(deadline)
-	if _, err := io.WriteString(client,
-		"CONNECT "+routeModelAuthority+" HTTP/1.1\r\nHost: "+routeModelAuthority+"\r\n\r\nsynthetic payload"); err != nil {
-		t.Fatal(err)
-	}
-	reader := bufio.NewReader(client)
-	resp, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("CONNECT response=%v, error=%v", resp, err)
-	}
-	select {
-	case backend := <-tunnel:
-		defer backend.Close()
-		_ = backend.SetDeadline(deadline)
-		data := make([]byte, len("synthetic payload"))
-		if _, err := io.ReadFull(backend, data); err != nil || string(data) != "synthetic payload" {
-			t.Fatalf("fixture upstream received %q, error=%v", data, err)
-		}
-		if _, err := io.WriteString(backend, "fixture"); err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	reply := make([]byte, len("fixture"))
-	if _, err := io.ReadFull(reader, reply); err != nil || string(reply) != "fixture" {
-		t.Fatalf("fixture downstream received %q, error=%v", reply, err)
 	}
 }
 
