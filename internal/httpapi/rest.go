@@ -27,6 +27,8 @@ const (
 	scopeFields       = "project_id channel_id thread_id"
 )
 
+const verificationRequestsPath = taskPath + "/verification-requests"
+
 type request struct {
 	ctx     context.Context
 	r       *http.Request

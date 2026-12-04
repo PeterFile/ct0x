@@ -15,6 +15,12 @@ import (
 
 const DefaultAddress = "127.0.0.1:7310"
 
+const (
+	restRequestTimeout         = 10 * time.Second
+	restWriteTimeout           = 15 * time.Second
+	verificationRequestTimeout = 30 * time.Second
+)
+
 // Route uses a path-only ServeMux pattern and one explicit method.
 // Handlers must keep GET, HEAD, and OPTIONS free of side effects.
 type Route struct {
@@ -120,8 +126,21 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 			mux.ServeHTTP(w, r)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		timeout := restRequestTimeout
+		if r.Method == http.MethodPost {
+			if _, pattern := mux.Handler(r); pattern == verificationRequestsPath {
+				timeout = verificationRequestTimeout
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
+		if timeout == verificationRequestTimeout {
+			deadline, _ := ctx.Deadline()
+			if err := http.NewResponseController(w).SetWriteDeadline(deadline.Add(restWriteTimeout - restRequestTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				writeProblem(w, err)
+				return
+			}
+		}
 		r = r.WithContext(ctx)
 		if _, pattern := channelNames.Handler(r); pattern != "" {
 			channelNames.ServeHTTP(w, r)
@@ -135,7 +154,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		DisableGeneralOptionsHandler: true,
 		ReadHeaderTimeout:            5 * time.Second,
 		ReadTimeout:                  10 * time.Second,
-		WriteTimeout:                 15 * time.Second,
+		WriteTimeout:                 restWriteTimeout,
 		IdleTimeout:                  60 * time.Second,
 		MaxHeaderBytes:               16 << 10,
 	}, nil

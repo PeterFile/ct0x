@@ -245,7 +245,7 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, taskPath+"/verifications", "", http.StatusCreated, func(q request, body domain.VerificationInput, mutation domain.Mutation) (domain.Verification, error) {
 			return s.Verify(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
-		change(http.MethodPost, taskPath+"/verification-requests", "", http.StatusCreated, func(q request, body domain.VerificationRequestInput, mutation domain.Mutation) (domain.Verification, error) {
+		change(http.MethodPost, verificationRequestsPath, "", http.StatusCreated, func(q request, body domain.VerificationRequestInput, mutation domain.Mutation) (domain.Verification, error) {
 			return s.RequestVerification(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, taskPath+"/reviews", "", http.StatusCreated, func(q request, body domain.ReviewInput, mutation domain.Mutation) (domain.Review, error) {
