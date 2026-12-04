@@ -182,7 +182,7 @@ func TestVerifierPassUsesArtifactReadOrderAfterClockRollback(t *testing.T) {
 	response[domain.Review](t, f.request("POST", f.path()+"/reviews", review, "accept-after-clock-rollback", ""), http.StatusCreated)
 }
 
-func TestLegacyVerifierVerdictNeedsReadsBeforePassing(t *testing.T) {
+func TestLegacyVerifierVerdictCannotUseLateReadsAfterClockRollback(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	defer close(owner.release)
@@ -203,7 +203,7 @@ func TestLegacyVerifierVerdictNeedsReadsBeforePassing(t *testing.T) {
 	}
 	old := pending
 	old.ID, old.Outcome, old.Evidence = "legacy-verdict", domain.VerificationPassed, "旧通过说明"
-	old.TurnID, old.AttemptID, old.CreatedAt = identity.TurnID, identity.AttemptID, time.Now().UTC()
+	old.TurnID, old.AttemptID, old.CreatedAt = identity.TurnID, identity.AttemptID, time.Now().UTC().Add(time.Hour)
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		request, err := tx.Verification(identity.Scope, pending.ID)
 		if err != nil {
@@ -215,9 +215,9 @@ func TestLegacyVerifierVerdictNeedsReadsBeforePassing(t *testing.T) {
 		t.Fatal(err)
 	}
 	review := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
-	accept := func(status int) {
+	accept := func(status int) domain.Review {
 		t.Helper()
-		response[any](t, f.request("POST", f.path()+"/reviews", review, "accept", ""), status)
+		return response[domain.Review](t, f.request("POST", f.path()+"/reviews", review, "accept", ""), status)
 	}
 	read := func(run taskRun) {
 		t.Helper()
@@ -229,6 +229,11 @@ func TestLegacyVerifierVerdictNeedsReadsBeforePassing(t *testing.T) {
 	}
 	accept(http.StatusConflict)
 	read(legacy)
+	runPath := "/api/v1/me/agent-runs/" + string(identity.TurnID)
+	activity := response[domain.AgentRun](t, f.request("GET", runPath, "", "", ""), http.StatusOK)
+	if len(activity.ArtifactReads) != 1 || !activity.ArtifactReads[0].CreatedAt.Before(old.CreatedAt) {
+		t.Fatalf("late read %+v should carry an earlier wall time than the old verdict at %s", activity.ArtifactReads, old.CreatedAt)
+	}
 	accept(http.StatusConflict)
 	close(legacyRelease)
 	legacyRelease = nil
@@ -251,7 +256,13 @@ func TestLegacyVerifierVerdictNeedsReadsBeforePassing(t *testing.T) {
 	if verified.RequestID != redo.ID || verified.TurnID == old.TurnID {
 		t.Fatalf("new verdict was not bound to a new verification turn: %+v", verified)
 	}
-	accept(http.StatusCreated)
+	accepted := accept(http.StatusCreated)
+	if replay := accept(http.StatusCreated); !reflect.DeepEqual(replay, accepted) {
+		t.Fatalf("review replay = %+v, want %+v", replay, accepted)
+	}
+	if replay := toolResponse[domain.Verification](t, pass()); !reflect.DeepEqual(replay, verified) {
+		t.Fatalf("verdict replay after acceptance = %+v, want %+v", replay, verified)
+	}
 	history := response[domain.Page[domain.Verification]](t, f.request("GET", f.path()+"/verifications", "", "", ""), http.StatusOK)
 	for _, record := range history.Items {
 		if record.ID == old.ID && record.Outcome == old.Outcome && record.Evidence == old.Evidence {
@@ -259,6 +270,23 @@ func TestLegacyVerifierVerdictNeedsReadsBeforePassing(t *testing.T) {
 		}
 	}
 	t.Fatal("legacy verdict was changed or removed from history")
+}
+
+func TestTextVerifierVerdictCanBeAcceptedWithoutArtifactReads(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	defer close(owner.release)
+	sub := f.submitForVerification(t, owner, nil)
+	request := response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
+	verifier := f.next(t)
+	defer close(verifier.release)
+	verdict := toolResponse[domain.Verification](t, f.tool(verifier, verifierMCP, "record_verification",
+		`{"idempotency_key":"text-verdict","outcome":"passed","evidence":"已核对文字交付"}`))
+	if verdict.RequestID != request.ID || len(verdict.Artifacts) != 0 {
+		t.Fatalf("text verdict = %+v", verdict)
+	}
+	review := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
+	response[domain.Review](t, f.request("POST", f.path()+"/reviews", review, "accept-text-verdict", ""), http.StatusCreated)
 }
 
 func TestRunTimelinePagesMemberSpeechAfterTwoHundred(t *testing.T) {
