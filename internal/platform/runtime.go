@@ -561,8 +561,10 @@ func (s *Service) execute(ctx context.Context, job run) {
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	var plan preparedRun
 	var err error
+	var useVolume bool
 	if job.wakeup.UseWorktree || job.worktreeEligible {
-		job.attempt.Worktree, err = s.prepareWorktree(ctx, job)
+		useVolume = s.supportsWorktreeVolume(job.member.ProviderID)
+		job.attempt.Worktree, err = s.prepareWorktree(ctx, job, useVolume)
 	}
 	if err == nil {
 		plan, err = s.prepareRun(ctx, job)
@@ -586,7 +588,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 					s.releasePinnedVerifier(cleanup, job.turn.ID, plan.pinnedVerifier)
 				}()
 			}
-		} else if job.attempt.Worktree != nil && s.supportsWorktreeVolume(job.member.ProviderID) {
+		} else if job.attempt.Worktree != nil && useVolume {
 			err = s.prepareWorktreeVolumeLaunch(ctx, job, &plan.request)
 		} else if native, ok := s.provider.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
 			plan.request.NativeScope, err = s.nativeExecutionScope(ctx, job)
@@ -639,7 +641,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	finalizeTimeout := 10 * time.Second
-	if s.supportsWorktreeVolume(job.member.ProviderID) && job.attempt.ID != "" {
+	if useVolume {
 		finalizeTimeout = 2 * time.Minute
 	} else if plan.request.NativeScope != nil && job.attempt.Worktree != nil && receipt.State == domain.RunSucceeded {
 		finalizeTimeout += 90 * time.Second
@@ -675,7 +677,7 @@ func (s *Service) publishProviderActivity(job run, event domain.ProviderEvent) {
 	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, update)
 }
 
-func (s *Service) prepareWorktree(ctx context.Context, job run) (*domain.Worktree, error) {
+func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) (*domain.Worktree, error) {
 	if job.attempt.ID == "" {
 		return nil, domain.Forbidden
 	}
@@ -706,7 +708,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job run) (*domain.Worktre
 			return nil, err
 		}
 	}
-	if s.supportsWorktreeVolume(job.member.ProviderID) {
+	if useVolume {
 		if !stoppedBeforeLaunch(job.turn) {
 			return nil, domain.PreconditionFailed
 		}

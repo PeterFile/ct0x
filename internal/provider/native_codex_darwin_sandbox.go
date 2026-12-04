@@ -22,8 +22,10 @@ const darwinSandbox = "/usr/bin/sandbox-exec"
 type darwinNativeProfile struct {
 	readTrees          []string
 	readFiles          []string
+	metadataTrees      []string
 	writeTrees         []string
 	denyWrites         []string
+	execFiles          []string
 	loopback           []string
 	workerRelay        string
 	managedPreferences bool
@@ -33,7 +35,9 @@ func (profile darwinNativeProfile) writeTo(path string) error {
 	read := []string{"/System", "/usr/lib", "/usr/bin", "/bin", "/private/etc", "/dev", "/usr/share/icu"}
 	read = append(read, profile.readTrees...)
 	files := append([]string{"/", "/etc", "/var", "/private/var/select", "/private/var/select/sh"}, profile.readFiles...)
-	for _, root := range append(slices.Clone(read), files...) {
+	ancestors := append(slices.Clone(read), files...)
+	ancestors = append(ancestors, profile.metadataTrees...)
+	for _, root := range ancestors {
 		for parent := filepath.Dir(root); parent != "/"; parent = filepath.Dir(parent) {
 			files = append(files, parent)
 		}
@@ -64,9 +68,14 @@ func (profile darwinNativeProfile) writeTo(path string) error {
 	}
 	builder.WriteString("(deny signal)(allow signal (target same-sandbox))\n")
 	builder.WriteString("(deny process-info*)(allow process-info* (target same-sandbox))\n")
+	if len(profile.execFiles) != 0 {
+		builder.WriteString("(deny process-exec)\n")
+		darwinFileRule(&builder, "allow", "process-exec", "literal", profile.execFiles)
+	}
 	builder.WriteString("(deny file-read*)\n")
 	darwinFileRule(&builder, "allow", "file-read*", "subpath", read)
 	darwinFileRule(&builder, "allow", "file-read*", "literal", files)
+	darwinFileRule(&builder, "allow", "file-read-metadata", "subpath", profile.metadataTrees)
 	builder.WriteString("(deny file-write*)\n")
 	darwinFileRule(&builder, "allow", "file-write*", "subpath", profile.writeTrees)
 	darwinFileRule(&builder, "allow", "file-write*", "literal", []string{"/dev/null"})
