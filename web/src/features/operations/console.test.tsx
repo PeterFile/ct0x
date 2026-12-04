@@ -120,6 +120,25 @@ it("运行时间线在失败回执旁保留已登记的独立验证结论", asyn
   expect(earlier.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 3, 4, 5].map(at));
 });
 
+it("时钟回拨后运行时间线在裁决前展示验证依据，保留迟读的显示位置", async () => {
+  const artifact = { artifact_id: "artifact", version_id: "pinned-version" };
+  const verification = { id: "verdict", outcome: "passed", evidence: "固定版本已核对", created_at: at(4),
+    submission_id: "pinned-submission", artifacts: [artifact] };
+  const detail = { ...run, verification, artifact_reads: [
+    { ...artifact, id: "late-read", created_at: at(5) },
+    { ...artifact, id: "proof-read", created_at: at(9), supports_verdict: true },
+  ] };
+  const request = api({ ["GET " + runPath]: page(run), ["GET " + runPath + "/turn"]: detail });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
+  const timeline = within(await screen.findByRole("list", { name: "运行时间线" }));
+  const entries = timeline.getAllByRole("listitem");
+  expect(entries.map(entry => entry.querySelector("time")?.dateTime)).toEqual([2, 9, 4, 5].map(at));
+  expect(within(entries[1]).getByText("读取成果")).toBeVisible();
+  expect(within(entries[2]).getByText("独立验证结论")).toBeVisible();
+  expect(within(entries[3]).getByText("读取成果")).toBeVisible();
+});
+
 it("第 201 条成员发言可沿同一运行时间线回看", async () => {
   const messages = Array.from({ length: 201 }, (_, i) => ({
     id: `message-${201 - i}`, content: `本轮记录 ${201 - i}`, created_at: at(4),
