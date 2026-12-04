@@ -28,9 +28,17 @@ jobs:
           go-version-file: go.mod
       - name: Verify native Codex worker with a synthetic model
         run: bash .github/codex-worker-linux/run.sh
+      - name: Verify native Pi tools through a separate worker
+        run: bash .github/pi-worker-linux/run.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: codex-worker-linux-evidence
           path: ${{ runner.temp }}/codex-worker-linux-evidence
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pi-worker-linux-evidence
+          path: ${{ runner.temp }}/pi-worker-linux-evidence
           retention-days: 1
