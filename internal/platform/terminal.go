@@ -145,6 +145,7 @@ func validTerminalLease(lease domain.TerminalLease) bool {
 
 func (s *Service) executeTerminal(ctx context.Context, driver domain.TerminalDriver, run domain.TerminalRun, start domain.TerminalStart, live *terminalRuntime) {
 	defer s.retainTerminal(run.ID, live)
+	disconnected := make(chan struct{}, 1)
 	process, err := driver.OpenTerminal(ctx, start, domain.TerminalCallbacks{
 		Bind: func(lease domain.TerminalLease) error {
 			if err := ctx.Err(); err != nil {
@@ -163,11 +164,11 @@ func (s *Service) executeTerminal(ctx context.Context, driver domain.TerminalDri
 		},
 		Output: live.output,
 		Disconnected: func() {
-			s.recordTerminal(ctx, run, live, func(current *domain.TerminalRun) {
-				if current.Lease.Bound() && current.State.Active() {
-					current.State, current.Reason = domain.TerminalUnknown, "终端连接中断，尚未确认执行结束"
-				}
-			})
+			live.closeControls()
+			select {
+			case disconnected <- struct{}{}:
+			default:
+			}
 		},
 	})
 	if err != nil || process == nil {
@@ -188,11 +189,12 @@ func (s *Service) executeTerminal(ctx context.Context, driver domain.TerminalDri
 	live.process, live.cancelOpening = process, nil
 	cancelRequested := live.wantCancel
 	live.mu.Unlock()
-	s.recordTerminal(ctx, run, live, func(current *domain.TerminalRun) {
-		if current.State == domain.TerminalStarting && current.Lease.Bound() {
-			current.State = domain.TerminalRunning
-		}
-	})
+	waited := make(chan domain.TerminalExit, 1)
+	go func() {
+		exit := process.Wait()
+		live.closeControls()
+		waited <- exit
+	}()
 	shutdownSignal := make(chan struct{})
 	stopCancel := context.AfterFunc(ctx, func() {
 		defer close(shutdownSignal)
@@ -201,7 +203,26 @@ func (s *Service) executeTerminal(ctx context.Context, driver domain.TerminalDri
 	if cancelRequested && ctx.Err() == nil {
 		_ = signalTerminalCancellation(ctx, live)
 	}
-	exit := process.Wait()
+	s.recordTerminal(ctx, run, live, func(current *domain.TerminalRun) {
+		if current.State == domain.TerminalStarting && current.Lease.Bound() && live.controlProcess() != nil {
+			current.State = domain.TerminalRunning
+		}
+	})
+	var exit domain.TerminalExit
+	select {
+	case exit = <-waited:
+	case <-disconnected:
+		select {
+		case exit = <-waited:
+		default:
+			s.recordTerminal(ctx, run, live, func(current *domain.TerminalRun) {
+				if current.Lease.Bound() {
+					current.State, current.Reason = domain.TerminalUnknown, "终端连接中断，尚未确认执行结束"
+				}
+			})
+			exit = <-waited
+		}
+	}
 	if !stopCancel() {
 		<-shutdownSignal
 	}
@@ -340,7 +361,9 @@ func (s *Service) ReconcileTerminal(ctx context.Context, scope domain.Scope, id 
 	}
 	var observed domain.ProcessState
 	var inspectErr error
-	if prior.Lease.Bound() && (prior.State == domain.TerminalUnknown || prior.State == domain.TerminalCancelRequested) {
+	live := s.terminalLive(id)
+	if (live == nil || !live.ownsExecution()) && prior.Lease.Bound() &&
+		(prior.State == domain.TerminalUnknown || prior.State == domain.TerminalCancelRequested) {
 		if driver, ok := s.provider.(domain.TerminalDriver); ok {
 			observed, inspectErr = driver.InspectTerminal(ctx, prior.Lease)
 		} else {
@@ -424,7 +447,7 @@ func (s *Service) controlTerminal(ctx context.Context, scope domain.Scope, id do
 	if live == nil || run.State != domain.TerminalRunning {
 		return domain.PreconditionFailed
 	}
-	process := live.getProcess()
+	process := live.controlProcess()
 	if process == nil {
 		return domain.PreconditionFailed
 	}

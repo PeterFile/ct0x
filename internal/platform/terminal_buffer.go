@@ -14,17 +14,18 @@ const (
 )
 
 type terminalRuntime struct {
-	mu            sync.Mutex
-	control       sync.Mutex
-	notify        chan struct{}
-	process       domain.TerminalProcess
-	cancelOpening context.CancelFunc
-	wantCancel    bool
-	lastInput     uint64
-	inputHash     [sha256.Size]byte
-	inputErr      error
-	buffer        [terminalBufferSize]byte
-	next          uint64
+	mu             sync.Mutex
+	control        sync.Mutex
+	notify         chan struct{}
+	process        domain.TerminalProcess
+	cancelOpening  context.CancelFunc
+	wantCancel     bool
+	controlsClosed bool
+	lastInput      uint64
+	inputHash      [sha256.Size]byte
+	inputErr       error
+	buffer         [terminalBufferSize]byte
+	next           uint64
 }
 
 func (live *terminalRuntime) signalLocked() {
@@ -81,6 +82,27 @@ func (live *terminalRuntime) frame(after uint64) (domain.TerminalFrame, error) {
 func (live *terminalRuntime) getProcess() domain.TerminalProcess {
 	live.mu.Lock()
 	defer live.mu.Unlock()
+	return live.process
+}
+
+func (live *terminalRuntime) ownsExecution() bool {
+	live.mu.Lock()
+	defer live.mu.Unlock()
+	return live.cancelOpening != nil || live.process != nil
+}
+
+func (live *terminalRuntime) closeControls() {
+	live.mu.Lock()
+	defer live.mu.Unlock()
+	live.controlsClosed = true
+}
+
+func (live *terminalRuntime) controlProcess() domain.TerminalProcess {
+	live.mu.Lock()
+	defer live.mu.Unlock()
+	if live.controlsClosed {
+		return nil
+	}
 	return live.process
 }
 

@@ -60,7 +60,7 @@ func TestRestrictedTerminalDriver(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := domain.TerminalStart{ProviderID: "test-terminal", TerminalSize: domain.TerminalSize{Rows: 24, Cols: 80}}
-	for _, test := range []string{"normal", "cancel", "unknown", "reject"} {
+	for _, test := range []string{"normal", "cancel", "unknown", "reject", "withdraw"} {
 		t.Run(test, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
@@ -73,14 +73,24 @@ func TestRestrictedTerminalDriver(t *testing.T) {
 					if test == "reject" {
 						return domain.Forbidden
 					}
+					if test == "withdraw" {
+						cancel()
+					}
 					return nil
 				},
 				Output:       func(data []byte) { output <- string(data) },
 				Disconnected: func() { ended <- struct{}{} },
 			})
-			if test == "reject" {
-				if process != nil || !lease.Bound() || !errors.Is(err, domain.Forbidden) || len(output) != 0 {
-					t.Fatalf("pre-permit rejection: process=%v lease=%+v err=%v", process, lease, err)
+			if test == "reject" || test == "withdraw" {
+				want := error(domain.Forbidden)
+				if test == "withdraw" {
+					want = context.Canceled
+				}
+				if process != nil || !lease.Bound() || !errors.Is(err, want) || len(output) != 0 {
+					t.Fatalf("pre-permit %s: process=%v lease=%+v err=%v", test, process, lease, err)
+				}
+				if entries, err := os.ReadDir(runtime); err != nil || len(entries) != 0 {
+					t.Fatalf("stopped launch retained its private directory: %v, %v", entries, err)
 				}
 				return
 			}

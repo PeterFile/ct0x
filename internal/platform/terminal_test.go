@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,13 +50,14 @@ func (p *terminalFixtureProvider) InspectTerminal(_ context.Context, lease domai
 type testTerminalHandle struct {
 	ctx     context.Context
 	result  chan domain.TerminalExit
+	waited  chan struct{}
 	inputs  chan []byte
 	sizes   chan domain.TerminalSize
 	cancels chan struct{}
 }
 
 func newTestTerminalHandle() *testTerminalHandle {
-	return &testTerminalHandle{result: make(chan domain.TerminalExit, 1), inputs: make(chan []byte, 4),
+	return &testTerminalHandle{result: make(chan domain.TerminalExit, 1), waited: make(chan struct{}), inputs: make(chan []byte, 4),
 		sizes: make(chan domain.TerminalSize, 4), cancels: make(chan struct{}, 4)}
 }
 
@@ -78,6 +80,7 @@ func (h *testTerminalHandle) Cancel(context.Context) error {
 }
 
 func (h *testTerminalHandle) Wait() domain.TerminalExit {
+	defer close(h.waited)
 	select {
 	case result := <-h.result:
 		return result
@@ -86,7 +89,7 @@ func (h *testTerminalHandle) Wait() domain.TerminalExit {
 	}
 }
 
-func startTerminalService(t *testing.T, maxActive int, p *terminalFixtureProvider) (*platform.Service, *store.Store, domain.Scope) {
+func startTerminalService(t *testing.T, maxActive int, p *terminalFixtureProvider, wrap ...func(domain.Store) domain.Store) (*platform.Service, *store.Store, domain.Scope) {
 	t.Helper()
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
@@ -94,7 +97,11 @@ func startTerminalService(t *testing.T, maxActive int, p *terminalFixtureProvide
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	service := reopenTerminalService(t, filepath.Join(dir, "data"), db, maxActive, p)
+	var ledger domain.Store = db
+	for _, decorate := range wrap {
+		ledger = decorate(ledger)
+	}
+	service := reopenTerminalService(t, filepath.Join(dir, "data"), ledger, maxActive, p)
 	project, err := service.CreateProject(t.Context(), domain.ProjectInput{Name: "终端项目"}, key("终端项目"))
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +113,7 @@ func startTerminalService(t *testing.T, maxActive int, p *terminalFixtureProvide
 	return service, db, domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
 }
 
-func reopenTerminalService(t *testing.T, dataDir string, db *store.Store, maxActive int, p *terminalFixtureProvider) *platform.Service {
+func reopenTerminalService(t *testing.T, dataDir string, db domain.Store, maxActive int, p *terminalFixtureProvider) *platform.Service {
 	t.Helper()
 	service, err := platform.New(platform.Config{DataDir: dataDir, MaxActive: maxActive}, db, p)
 	if err != nil {
@@ -155,6 +162,37 @@ func terminalStartRequest() domain.TerminalStart {
 	return domain.TerminalStart{ProviderID: terminalProviderID, TerminalSize: domain.TerminalSize{Rows: 24, Cols: 80}}
 }
 
+type gatedTerminalLedger struct {
+	domain.Store
+	enter  chan struct{}
+	resume <-chan struct{}
+	once   sync.Once
+}
+
+func (s *gatedTerminalLedger) Update(ctx context.Context, update func(domain.Transaction) error) error {
+	return s.Store.Update(ctx, func(tx domain.Transaction) error {
+		return update(gatedTerminalWrite{Transaction: tx, ctx: ctx, gate: s})
+	})
+}
+
+type gatedTerminalWrite struct {
+	domain.Transaction
+	ctx  context.Context
+	gate *gatedTerminalLedger
+}
+
+func (tx gatedTerminalWrite) UpdateTerminal(run domain.TerminalRun, state domain.TerminalState, lease domain.TerminalLease) error {
+	if run.State == domain.TerminalUnknown {
+		tx.gate.once.Do(func() { close(tx.gate.enter) })
+		select {
+		case <-tx.gate.resume:
+		case <-tx.ctx.Done():
+			return tx.ctx.Err()
+		}
+	}
+	return tx.Transaction.UpdateTerminal(run, state, lease)
+}
+
 func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 	bound := make(chan domain.TerminalCallbacks, 4)
 	permit, unblock := context.WithCancel(t.Context())
@@ -176,7 +214,14 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 			return nil, ctx.Err()
 		}
 	}
-	s, db, scope := startTerminalService(t, 2, p)
+	resume := make(chan struct{})
+	gate := &gatedTerminalLedger{enter: make(chan struct{}), resume: resume}
+	resumeOnce := sync.OnceFunc(func() { close(resume) })
+	defer resumeOnce()
+	s, db, scope := startTerminalService(t, 2, p, func(db domain.Store) domain.Store {
+		gate.Store = db
+		return gate
+	})
 	channel, err := s.CreateChannel(t.Context(), scope.ProjectID, domain.ChannelInput{Name: "其他频道"}, key("其他频道"))
 	if err != nil {
 		t.Fatal(err)
@@ -280,14 +325,40 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 	}
 	final := []byte("final buffered frame")
 	callbacks.Output(final)
+	callbackDone := make(chan struct{})
+	go func() {
+		callbacks.Disconnected()
+		close(callbackDone)
+	}()
+	terminalReceive(t, gate.enter)
+	select {
+	case <-callbackDone:
+	case <-time.After(time.Second):
+		t.Fatal("disconnection callback is blocked by the ledger")
+	}
+	if before, _, err := s.TerminalFrame(t.Context(), scope, run.ID, after); err != nil || before.Run.State != domain.TerminalRunning {
+		t.Fatalf("during ledger delay state must still be running: %+v, %v", before, err)
+	}
+	if err := s.TerminalInput(t.Context(), scope, run.ID, domain.TerminalInput{Sequence: 2, Data: data}); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("input admitted after disconnect and before full settlement: %v", err)
+	}
+	if err := s.ResizeTerminal(t.Context(), scope, run.ID, resized); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("resize admitted after disconnect and before full settlement: %v", err)
+	}
 	code := 0
 	handle.result <- domain.TerminalExit{Drained: true, Code: &code}
+	select {
+	case <-handle.waited:
+	case <-time.After(time.Second):
+		t.Fatal("trusted exit collection is blocked by the ledger")
+	}
+	resumeOnce()
 	exit := waitTerminalState(t, s, scope, run.ID, domain.TerminalExited).Run
 	if exit.Code == nil || *exit.Code != 0 {
 		t.Fatalf("observed exit = %+v", exit)
 	}
 	last, _, err := s.TerminalFrame(t.Context(), scope, run.ID, after)
-	if err != nil || last.Run.State != domain.TerminalExited || !bytes.Equal(last.Data, final) {
+	if err != nil || last.Run.State != domain.TerminalExited || last.InputSequence != 1 || !bytes.Equal(last.Data, final) {
 		t.Fatalf("terminal receipt lost its remaining output: %+v, %v", last, err)
 	}
 	history, err := s.History(t.Context(), scope, domain.HistoryQuery{})
@@ -333,6 +404,11 @@ func TestTerminalUnknownAndCancellationHoldSchedulerCapacity(t *testing.T) {
 
 	callbacks.Disconnected()
 	waitTerminalState(t, s, scope, run.ID, domain.TerminalUnknown)
+	p.inspect.Store(domain.ProcessAbsent)
+	if _, err := s.ReconcileTerminal(t.Context(), scope, run.ID, key("等待本地回执")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("reconciliation overtook the original driver's receipt: %v", err)
+	}
+	p.inspect.Store(domain.ProcessMatching)
 	handle.result <- domain.TerminalExit{}
 	if _, err := s.ReconcileTerminal(t.Context(), scope, run.ID, key("仍在运行的对账")); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("reconciled a matching process: %v", err)

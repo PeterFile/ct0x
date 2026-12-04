@@ -22,9 +22,9 @@ func terminalSandboxAvailable() bool {
 }
 
 func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.TerminalSize, callbacks domain.TerminalCallbacks) (domain.TerminalProcess, error) {
-	released := false
+	released, retainCapsule := false, false
 	defer func() {
-		if !released {
+		if !released && !retainCapsule {
 			capsule.cleanup()
 		}
 	}()
@@ -71,17 +71,25 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 	}
 	_ = childIn.Close()
 	_ = childOut.Close()
-	bound := false
+	var namespaceReady bool
 	defer func() {
-		if !released {
-			_ = fence.Close()
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			if bound {
-				released = true
-				_ = input.Close()
-				_ = output.Close()
-			}
+		if released {
+			return
+		}
+		if namespaceReady {
+			_ = fence.Stop()
+			drainCtx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+			retainCapsule = fence.Drained(drainCtx) != nil
+			stop()
+		}
+		_ = fence.Close()
+		_ = cmd.Process.Kill()
+		waited := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(waited) }()
+		select {
+		case <-waited:
+		case <-time.After(2 * time.Second):
+			retainCapsule = true
 		}
 	}()
 	readyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -90,6 +98,7 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 	if err != nil {
 		return nil, err
 	}
+	namespaceReady = true
 	identity, err := identify(ready.PID)
 	if err != nil {
 		return nil, err
@@ -102,7 +111,6 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 	if err := callbacks.Bind(lease); err != nil {
 		return nil, err
 	}
-	bound = true
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
