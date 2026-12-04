@@ -1,18 +1,35 @@
 # 通用 CLI 适配器契约
 
+## 本地工作台启动配置
+
+`workspace` 可以在 Pi 和 Codex 之外加载由本机操作者审核的独立离线适配器。启动前设置 `AW_PROVIDER_ADAPTERS` 为 JSON 数组，每项必须包含 `id`、绝对 `path`、`version`、小写十六进制 `sha256` 和 `transport`。`transport` 支持 `acp` 和 `non-interactive`。ID 必须唯一，且不能占用内置或仅用于发现的提供方 ID。以下配置中的文件路径、版本和摘要由操作者以实际值替换。
+
+```sh
+export AW_PROVIDER_ADAPTERS='[{"id":"offline-review","path":"/absolute/path/to/approved-adapter","version":"1.0.0","sha256":"<64 lowercase hex characters>","transport":"acp"}]'
+workspace
+```
+
+配置仅在启动时读取。程序必须自行以默认参数讲所声明的协议，macOS 接受本机 Mach-O 可执行文件，Linux amd64/arm64 接受不含动态解释器的本机 ELF。工作台在启动时核验文件并在每轮复制前重新核验摘要。安装检查缺失、文件更换、摘要不符或 OS 隔离不可用时，状态显示不可运行。操作者更新文件、版本或摘要后须重启工作台。
+
+每轮使用独立的工作目录，`HOME`、临时文件和 XDG 配置均指向同一受限目录。macOS 由 Seatbelt 执行隔离，Linux 要求非特权进程、Landlock ABI 6 和 seccomp。程序收到本轮提示和上下文文本，文件读取限于隔离目录和必要的系统运行文件，写入限于本轮私有目录。网络、派生进程和工作台 MCP 均关闭，工作台也不传递宿主环境、CLI 认证或项目工作目录。独立离线适配器可作为频道成员回复消息。核验通过的成功回执才记录 `provider_sandbox` 和连通性证据。`os_kernel_sandbox` 由平台在绑定项目工作目录的原生执行器完成终态核验后授予。
+
+常规 `opencode acp` 启动自带的临时回环服务，且其内置工具可在 ACP 客户端文件和权限处理之外执行。接入该类客户端需要隔离其子进程、文件和网络，将内部服务放在私有网络中，并独立验证模型访问和凭据边界。 [OpenCode 2.4.1 私有服务源码](https://github.com/anomalyco/opencode/blob/6f0514052a3c859894ad01bb14cc14dda1e44b96/packages/cli/src/services/standalone.ts#L14-L28)
+
+## 库调用
+
 控制器在本地用户选定程序后调用 `provider.NewRegistry(base, descriptors...)`，并将 `Registry` 作为 `domain.Provider` 交给平台。描述符包含 Provider ID、绝对可执行路径、固定参数、传输、协商选项及正数 `Timeout`。传输值为 `acp` 或 `non-interactive`。控制器通过 `Env` 指定子进程的环境。省略 `Env` 或传入空列表时，子进程以空环境启动。所选 CLI 负责读取自己的账户凭据。
 
 `Probe` 静态检查已注册的可执行文件，其他 ID 的状态由 `base` 提供。已注册程序的账户状态默认为 `unknown`。控制器可为无需账户的离线程序设置 `NoAccount: true`，声明独立于 `Version`。安装有效时，`Probe` 根据声明报告 `not_required`，无需运行认证探针。
 
-控制器可通过 `Version` 声明选定离线程序的安装版本，用于绑定证据。更换文件时须以能区分新旧文件的版本重新注册。版本未知的程序可通过 `Run` 直接执行。版本已知时，经校验的答复建立连通性，同轮通过认证且成功响应的成员 MCP 请求可建立 MCP 能力。平台按 Provider ID、路径、版本与传输保存这些证据。默认启动入口装配原生 Pi 和 Codex。
+控制器可通过 `Version` 声明选定离线程序的安装版本，用于绑定证据。更换文件时须以能区分新旧文件的版本重新注册。版本未知的程序可通过 `Run` 直接执行。版本已知时，经校验的答复建立连通性，同轮通过认证且成功响应的成员 MCP 请求可建立 MCP 能力。平台按 Provider ID、路径、版本与传输保存这些证据。
 
 ## 执行与取消
 
-两种传输每轮启动一个 `trusted_local` 子进程。`Run` 需要服务端 `SessionID`、当前 `ClaimToken`、绝对 `CWD` 和进程身份回调。启动门闩在回调成功后放行。取消依据原进程身份和执行代次，重复请求幂等。在放行检查时已收到取消，门闩保持关闭并返回 `aborted`。放行后的取消请求由传输处理，平台根据终态回执与写操作证据结算。
+通过 `NewRegistry` 登记的库程序每轮以 `trusted_local` 启动。`Run` 需要服务端 `SessionID`、当前 `ClaimToken`、绝对 `CWD` 和进程身份回调。启动门闩在回调成功后放行。取消依据原进程身份和执行代次，重复请求幂等。在放行检查时已收到取消，门闩保持关闭并返回 `aborted`。放行后的取消请求由传输处理，平台根据终态回执与写操作证据结算。
 
 进程身份包括 PID、PGID、启动时间和 `boot_id`。正常终态需要传输回执、匹配的退出码和进程组消失的证明。有可信回执之前发生崩溃、超时、回执畸形或退出证据冲突时，返回 `unknown`，记录已获得的进程身份并等待平台对账。执行窗口包含协议处理，退出流程沿用现有有界清理。
 
-两种传输均使用平台准备的上下文，每轮新建原生执行。能力默认全关，原生续接、追加输入、压缩、用量统计和 OS 沙箱没有接入。子进程 `stderr` 丢弃。回执描述本轮执行，提交、验证与 local-user 终审各自有独立记录。
+两种传输均使用平台准备的上下文，每轮新建原生执行。能力默认全关，两种传输均不支持原生续接、追加输入、原生压缩和用量统计。子进程 `stderr` 丢弃。回执描述本轮执行，提交、验证与 local-user 终审各自有独立记录。
 
 ## ACP v1
 

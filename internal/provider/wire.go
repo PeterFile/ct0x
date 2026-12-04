@@ -199,6 +199,7 @@ drain:
 				}
 				select {
 				case <-wait:
+					wait = nil
 				case <-time.After(time.Second):
 				}
 			}
@@ -207,5 +208,5 @@ drain:
 	}
 	close(w.done)
 	w.output.Close()
-	return exit, errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH), frameErr
+	return exit, wait == nil && errors.Is(syscall.Kill(-w.identity.PGID, 0), syscall.ESRCH), frameErr
 }

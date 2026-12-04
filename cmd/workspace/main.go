@@ -46,6 +46,12 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("启动已取消：%w", err)
 	}
+	providerDir := filepath.Join(cfg.dataDir, "providers")
+	base := provider.New(cfg.piPath, cfg.codexPath, providerDir)
+	adapter, err := provider.NewProductionRegistry(base, filepath.Join(providerDir, "offline"), os.Getenv("AW_PROVIDER_ADAPTERS"))
+	if err != nil {
+		return fmt.Errorf("离线适配器启动配置无效：%w", err)
+	}
 	if err := os.MkdirAll(cfg.dataDir, 0700); err != nil {
 		return fmt.Errorf("创建数据目录失败：%w", err)
 	}
@@ -86,7 +92,6 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 
 	address := listener.Addr().String()
 	baseURL := "http://" + address
-	adapter := provider.New(cfg.piPath, cfg.codexPath, filepath.Join(cfg.dataDir, "providers"))
 	defer func() { err = errors.Join(err, adapter.Close()) }()
 	service, err := platform.New(platform.Config{
 		DataDir:   cfg.dataDir,
