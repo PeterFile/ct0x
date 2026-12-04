@@ -148,6 +148,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, storeError("打开 WAL 连接池失败", err)
 	}
+	if err := initializeSearchIndex(writeDB); err != nil {
+		return nil, storeError("构建全文检索索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	return &Store{
 		writeDB:     writeDB,
 		readDB:      readDB,

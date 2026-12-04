@@ -134,8 +134,10 @@ const effectiveThread = `COALESCE((SELECT c.effective_thread_id FROM thread_corr
 	WHERE c.project_id=m.project_id AND c.channel_id=m.channel_id AND c.target_message_id=m.id
 	AND c.previous_thread_id<>c.effective_thread_id ORDER BY c.sequence DESC LIMIT 1),m.thread_id)`
 
-const messageSelect = `SELECT m.id,m.sequence,m.project_id,m.channel_id,m.thread_id,m.sender_id,m.source_kind,m.content,
-	COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,` + effectiveThread + `,m.created_at FROM messages m`
+const messageColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.thread_id,m.sender_id,m.source_kind,m.content,
+	COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,` + effectiveThread + `,m.created_at`
+
+const messageSelect = `SELECT ` + messageColumns + ` FROM messages m`
 
 func scanMessage(s scanner) (m domain.Message, err error) {
 	err = s.Scan(&m.ID, &m.Sequence, &m.ProjectID, &m.ChannelID, &m.ThreadID, &m.SenderID, &m.SourceKind, &m.Content,
@@ -149,8 +151,38 @@ func (r repository) Message(s domain.Scope, id domain.ID) (domain.Message, error
 }
 
 func (r repository) History(s domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
-	query := messageSelect + ` WHERE m.project_id=? AND m.channel_id=?`
+	query, args, err := historyStatement(s, q)
+	if err != nil {
+		return domain.Page[domain.Message]{}, err
+	}
+	if q.Text != "" {
+		if err := r.syncSearchIndex(); err != nil {
+			return domain.Page[domain.Message]{}, err
+		}
+	}
+	n := limit(q.Limit)
+	items, err := readList(r, scanMessage, query, args...)
+	page := domain.Page[domain.Message]{Items: items}
+	if len(items) > n {
+		page.Items = items[:n]
+		page.NextCursor = strconv.FormatInt(items[n-1].Sequence, 10)
+	}
+	return page, err
+}
+
+func historyStatement(s domain.Scope, q domain.HistoryQuery) (string, []any, error) {
+	table, match := historySearchMatch(s, q)
+	from, sequence := ` FROM messages m`, `m.sequence`
+	if table != "" {
+		sequence = table + ".rowid"
+		from = ` FROM ` + table + ` CROSS JOIN messages m ON m.sequence=` + sequence
+	}
+	query := `SELECT ` + messageColumns + from + ` WHERE m.project_id=? AND m.channel_id=?`
 	args := []any{s.ProjectID, s.ChannelID}
+	if table != "" {
+		query += ` AND ` + table + ` MATCH ?`
+		args = append(args, match)
+	}
 	if s.ThreadID != "" {
 		query += ` AND (m.thread_id=? OR m.id IN (SELECT target_message_id FROM thread_corrections
 			WHERE project_id=? AND channel_id=? AND effective_thread_id=? AND previous_thread_id<>effective_thread_id))
@@ -159,31 +191,37 @@ func (r repository) History(s domain.Scope, q domain.HistoryQuery) (domain.Page[
 	}
 	query, args = optionalFilter(query, "m.id", q.MessageID, args)
 	if q.Text != "" {
-		query += ` AND instr(lower(m.content), lower(?))>0`
+		query += ` AND instr(lower(m.content),lower(?))>0`
 		args = append(args, q.Text)
 	}
 	if q.Before != "" {
 		before, err := strconv.ParseInt(q.Before, 10, 64)
 		if err != nil || before <= 0 {
-			return domain.Page[domain.Message]{}, domain.Invalid
+			return "", nil, domain.Invalid
 		}
-		query += ` AND m.sequence<?`
+		query += ` AND ` + sequence + `<?`
 		args = append(args, before)
 	}
 	order := " DESC"
 	if q.AfterSequence > 0 {
-		query += ` AND m.sequence>?`
+		query += ` AND ` + sequence + `>?`
 		args = append(args, q.AfterSequence)
 		order = " ASC"
 	}
-	n := limit(q.Limit)
-	items, err := readList(r, scanMessage, query+` ORDER BY m.sequence`+order+` LIMIT ?`, append(args, n+1)...)
-	page := domain.Page[domain.Message]{Items: items}
-	if len(items) > n {
-		page.Items = items[:n]
-		page.NextCursor = strconv.FormatInt(items[n-1].Sequence, 10)
+	return query + ` ORDER BY ` + sequence + order + ` LIMIT ?`, append(args, limit(q.Limit)+1), nil
+}
+
+func historySearchMatch(s domain.Scope, q domain.HistoryQuery) (table, match string) {
+	if q.Text == "" || q.MessageID != "" {
+		return "", ""
 	}
-	return page, err
+	if phrase := trigramPhrase(q.Text); phrase != "" {
+		return "search_message_trigram", "body : " + phrase + ` AND scope : "` + trigramScopeTerm(searchScopeHash(s.ProjectID, s.ChannelID)) + `"`
+	}
+	if term := shortHanPhrase(q.Text); term != "" {
+		return "search_message_han", term + " AND " + shortScopeTerm(searchScopeHash(s.ProjectID, s.ChannelID))
+	}
+	return "", ""
 }
 
 func (r repository) PreparationNotices(s domain.Scope, ids []domain.ID) ([]domain.PreparationNotice, error) {
@@ -218,6 +256,9 @@ func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {
 		m.ID, m.ProjectID, m.ChannelID, m.ThreadID, m.SenderID, m.SourceKind, commandSourceID, m.Content, nullZero(m.ReplyToMessageID),
 		m.QuoteExcerpt, m.QuotedSourceKind, stamp(m.CreatedAt)).Scan(&m.Sequence)
 	m.EffectiveThreadID = m.ThreadID
+	if err == nil {
+		*r.searchDirty = true
+	}
 	return m, dbError(err)
 }
 
