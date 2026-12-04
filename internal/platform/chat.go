@@ -175,6 +175,12 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 			return out, err
 		}
 	}
+	if kind == domain.SourceUser {
+		handled, err := beginUserDiscussion(tx, events, &out, recipients)
+		if handled || err != nil {
+			return out, err
+		}
+	}
 	seen := make(map[domain.ID]struct{})
 	for _, id := range recipients {
 		if _, ok := seen[id]; ok {

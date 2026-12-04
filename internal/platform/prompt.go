@@ -54,6 +54,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
+		if isDiscussionWake(job.wakeup.Reason) {
+			if err := checkDiscussionWake(tx, job.wakeup); err != nil {
+				return err
+			}
+			req.SystemPrompt += " 当前回合用于讨论。需要其他成员继续时，用 list_members 获取成员 ID，再通过 send_message 的 recipient_member_ids 显式选择接力者。没有新的讨论问题时直接总结。"
+		}
 		input.ThreadState, err = tx.ThreadState(scope, "")
 		if err != nil {
 			return err
