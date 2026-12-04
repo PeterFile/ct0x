@@ -55,7 +55,7 @@ type codexKernelRun struct {
 }
 
 func (*Provider) SupportsNativeExecution(id string) bool {
-	return id == "codex"
+	return id == "codex" || id == "pi"
 }
 
 func codexNativeReadiness(version string) *domain.NativeExecutionReadiness {
