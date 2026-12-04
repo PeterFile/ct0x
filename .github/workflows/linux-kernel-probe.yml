@@ -130,3 +130,32 @@ jobs:
           name: codex-linux-model-egress-evidence
           path: ${{ runner.temp }}/codex-linux-model-egress-evidence
           retention-days: 1
+
+  launcher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install bubblewrap if absent
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify launch gate, kernel scope and namespace drain
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/linux-launcher-evidence"
+          go test -race -count=1 -v ./.github/localsandbox | tee "${RUNNER_TEMP}/linux-launcher-evidence/race.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-launcher-evidence
+          path: ${{ runner.temp }}/linux-launcher-evidence
+          retention-days: 1

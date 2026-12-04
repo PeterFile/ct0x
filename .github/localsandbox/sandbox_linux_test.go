@@ -1,0 +1,297 @@
+package localsandbox
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func TestLinuxSandboxScopeAndDrain(t *testing.T) {
+	requireLinuxSandbox(t)
+	t.Setenv("AW_HOST_CREDENTIAL_FIXTURE", "only in the host environment")
+	t.Setenv("SSH_AUTH_SOCK", "/synthetic/host/auth.sock")
+
+	root := t.TempDir()
+	work := filepath.Join(root, "project")
+	input := filepath.Join(root, "approved-input")
+	sibling := filepath.Join(root, "sibling")
+	host := filepath.Join(root, "synthetic-home")
+	private := filepath.Join(root, "private")
+	for _, path := range []string{work, input, sibling, filepath.Join(host, ".ssh"), private} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(work, "go.mod"):     "module fixture\n\ngo 1.23\n",
+		filepath.Join(work, "fixture.go"): "package fixture\nfunc Result() int { return 17 }\n",
+		filepath.Join(input, "data"):      "approved input",
+		filepath.Join(sibling, "data"):    "separate project",
+		filepath.Join(host, ".ssh", "id"): "synthetic credential sentinel",
+		filepath.Join(host, "auth.json"):  "synthetic provider credential",
+	}
+	for path, contents := range files {
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goRoot, err := filepath.EvalSymlinks(runtime.GOROOT())
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := Spec{
+		WorkingDir:     work,
+		ReadOnlyRoots:  []string{input},
+		WritableRoots:  []string{work},
+		PrivateDir:     private,
+		ProtectedPaths: []string{host},
+		ToolchainRoots: []string{goRoot},
+	}
+	env := "-test.run=^TestLinuxSandboxPayload$"
+	args := []string{env, "--", work, input, sibling, host, private, goRoot}
+	t.Run("withdraw-before-permit", func(t *testing.T) {
+		cmd, a := startSandbox(t, exe, args, spec)
+		if err := a.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Wait(); err == nil {
+			t.Fatal("payload ran after permit was withdrawn")
+		}
+		if _, err := os.Stat(filepath.Join(work, "started")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("payload modified work before permit: %v", err)
+		}
+	})
+	t.Run("authorize-and-reap", func(t *testing.T) {
+		cmd, a := startSandbox(t, exe, args, spec)
+		early, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if err := a.Drained(early); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("namespace unexpectedly drained before permit: %v", err)
+		}
+
+		if err := a.Permit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
+
+		live, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if err := a.Drained(live); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("payload exited, but its child should still be present: %v", err)
+		}
+		if err := a.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		ended, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := a.Drained(ended); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(work, "started")); err != nil {
+			t.Fatal(err)
+		}
+		for path, want := range files {
+			contents, err := os.ReadFile(path)
+			if err != nil || string(contents) != want {
+				t.Errorf("fixture changed: %s %q %v", path, contents, err)
+			}
+		}
+	})
+}
+
+func TestLinuxSandboxPayload(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 6 {
+		t.Skip("runs only as a test sandbox payload")
+	}
+	work, input, sibling, host, private, goRoot := args[0], args[1], args[2], args[3], args[4], args[5]
+	if cwd, err := os.Getwd(); err != nil || cwd != work {
+		t.Fatalf("cwd = %q, %v", cwd, err)
+	}
+	for _, key := range []string{"AW_HOST_CREDENTIAL_FIXTURE", "SSH_AUTH_SOCK"} {
+		if _, present := os.LookupEnv(key); present {
+			t.Errorf("host environment variable %s is visible", key)
+		}
+	}
+	if os.Getenv("HOME") != private || os.Getenv("TMPDIR") != tmpPath {
+		t.Fatal("payload received the wrong private environment")
+	}
+	if err := os.WriteFile(filepath.Join(work, "started"), []byte("ran after permit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if contents, err := os.ReadFile(filepath.Join(input, "data")); err != nil || string(contents) != "approved input" {
+		t.Fatalf("read-only input = %q, %v", contents, err)
+	}
+	if err := os.WriteFile(filepath.Join(input, "data"), []byte("denied"), 0600); !errors.Is(err, unix.EACCES) && !errors.Is(err, unix.EROFS) {
+		t.Fatalf("read-only write returned %v", err)
+	}
+	for _, path := range []string{filepath.Join(host, ".ssh", "id"), filepath.Join(host, "auth.json")} {
+		if _, err := os.ReadFile(path); !notAccessible(err) {
+			t.Errorf("host read returned %v: %s", err, path)
+		}
+		if err := os.WriteFile(path, []byte("denied"), 0600); !notAccessible(err) {
+			t.Errorf("host write returned %v: %s", err, path)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(sibling, "data"), []byte("denied"), 0600); !notAccessible(err) {
+		t.Errorf("sibling write returned %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(private, "build-cache-marker"), []byte("private build scratch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	script := `cat > fixture_test.go <<'END'
+package fixture
+import "testing"
+func TestFixture(t *testing.T) {
+	if Result() != 17 { t.Fatal("unexpected value") }
+}
+END
+GOTOOLCHAIN=local GOPROXY=off "$1/bin/go" test ./...`
+	cmd := exec.Command("/bin/sh", "-ec", script, "sandbox-fixture", goRoot)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("shell and Go tests failed: %v\n%s", err, output)
+	}
+	if err := exec.Command("/bin/sleep", "30").Start(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func notAccessible(err error) bool {
+	return errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.ENOENT)
+}
+
+func startSandbox(t *testing.T, path string, args []string, spec Spec) (*exec.Cmd, *Attestation) {
+	t.Helper()
+	cmd, err := Command(path, args, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Attach(cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = a.Stop()
+		_ = cmd.Process.Kill()
+	})
+	ready, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	receipt, err := a.Ready(ready)
+	if err != nil {
+		_ = cmd.Wait()
+		t.Fatal(err)
+	}
+	t.Logf("namespace PID %d pid:%d net:%d Landlock ABI %d", receipt.PID, receipt.PIDNamespace, receipt.NetworkNamespace, receipt.LandlockABI)
+	return cmd, a
+}
+
+func requireLinuxSandbox(t *testing.T) {
+	t.Helper()
+	_, bwrap := os.Stat(bwrapPath)
+	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if bwrap == nil && errno == 0 && abi >= minimumLandlockABI {
+		return
+	}
+	detail := fmt.Sprintf("requires %s and Landlock ABI %d, found ABI %d (%v, %v)", bwrapPath, minimumLandlockABI, abi, bwrap, errno)
+	if strings.TrimSpace(os.Getenv("AW_REQUIRE_LINUX_SANDBOX")) == "1" {
+		t.Fatal(detail)
+	}
+	t.Skip(detail)
+}
+
+func TestLinuxLandlockDenyVisiblePaths(t *testing.T) {
+	requireLinuxSandbox(t)
+	root := t.TempDir()
+	work := filepath.Join(root, "approved")
+	input := filepath.Join(root, "readonly")
+	scratch := filepath.Join(root, "scratch")
+	sibling := filepath.Join(root, "separate-project")
+	ssh := filepath.Join(root, "synthetic-home", ".ssh")
+	for _, dir := range []string{work, input, scratch, sibling, ssh} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sentinel"), []byte("synthetic"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(program, "-test.run=^TestLinuxLandlockProbe$", "--", root)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Landlock visible-path canary failed: %v\n%s", err, output)
+	}
+}
+
+func TestLinuxLandlockProbe(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 1 {
+		t.Skip("runs only as a test Landlock payload")
+	}
+	root := args[0]
+	work := filepath.Join(root, "approved")
+	input := filepath.Join(root, "readonly")
+	scratch := filepath.Join(root, "scratch")
+	sibling := filepath.Join(root, "separate-project", "sentinel")
+	fixture := filepath.Join(root, "synthetic-home", ".ssh", "sentinel")
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := identify(program, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writable, err := identify(work, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writable.Write = true
+	readable, err := identify(input, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.LockOSThread()
+	if _, err := installLandlock(launchPlan{Executable: executable, Roots: []bindRoot{writable, readable}, Scratch: scratch}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{sibling, fixture} {
+		if _, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0); !errors.Is(err, unix.EACCES) {
+			t.Errorf("ungranted read returned %v: %s", err, path)
+		}
+	}
+	for _, path := range []string{sibling, fixture, filepath.Join(input, "sentinel")} {
+		if _, err := unix.Open(path, unix.O_WRONLY|unix.O_CLOEXEC, 0); !errors.Is(err, unix.EACCES) {
+			t.Errorf("ungranted write returned %v: %s", err, path)
+		}
+	}
+	fd, err := unix.Open(filepath.Join(work, "sentinel"), unix.O_WRONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unix.Close(fd)
+}
