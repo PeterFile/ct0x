@@ -427,6 +427,7 @@ export interface Verification extends VerificationInput {
 
 export interface VerificationCandidatePage extends Page<Member> {
   checks_incomplete?: boolean;
+  pending_items?: Member[];
 }
 
 export interface VerificationRequestInput {
