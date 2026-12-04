@@ -277,6 +277,7 @@ func acpFixture(mode string) int {
 	switch mode {
 	case "tool-progress", "tool-progress-only", "tool-progress-invalid-terminal":
 		toolCall("pending", []any{})
+		toolCallUpdate("in_progress")
 		toolCallUpdate("completed")
 	case "cancelled":
 		toolCall("pending", nil)

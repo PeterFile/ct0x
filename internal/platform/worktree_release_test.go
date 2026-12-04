@@ -196,6 +196,15 @@ func TestAutomaticWorktreeRejectsReplacedGrantRoot(t *testing.T) {
 		}
 		return false
 	})
+	activity := f.s.Events().(domain.LiveActivityBus)
+	waitFor(t, func() bool {
+		for _, frame := range activity.LiveActivityFrames(f.scope, nil) {
+			if frame.AttemptID == a.ID {
+				return frame.Closed && frame.State == domain.RunNotStarted
+			}
+		}
+		return false
+	})
 	if list := git("worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 || len(f.p.runs) != 0 {
 		t.Fatalf("replacement repository was used for execution: %q", list)
 	}

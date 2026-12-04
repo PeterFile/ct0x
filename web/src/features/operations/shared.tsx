@@ -22,6 +22,7 @@ export interface PanelContext {
   revision: number;
   request: ApiRequest;
   onMessageJump?: (origin: MessageOrigin) => void;
+  onAttachToChat?: (markdown: string) => void;
 }
 
 type ApiError = { status?: number; problem?: ErrorResponse["error"] };
@@ -190,6 +191,10 @@ export function Facts({ rows }: { rows: ReadonlyArray<readonly [string, ReactNod
     <div key={label}><dt>{label}</dt><dd>{item}</dd></div>)}</dl>;
 }
 
+export function TechnicalFacts({ rows }: Parameters<typeof Facts>[0]) {
+  return <details><summary>查看技术标识</summary><Facts rows={rows} /></details>;
+}
+
 export function PickList<T extends { id: string }>({ items, selected, onPick, render, empty }: {
   items: T[]; selected?: string; onPick: (item: T) => void; render: (item: T) => ReactNode; empty: string;
 }) {
@@ -204,8 +209,4 @@ export function artifactRef(data: FormData): ArtifactRef | undefined {
   const artifact_id = value(data, "artifact_id");
   const version_id = value(data, "version_id");
   return artifact_id && version_id ? { artifact_id, version_id } : undefined;
-}
-
-export function ArtifactFields() {
-  return <><Field label="成果 ID" name="artifact_id" /><Field label="成果版本 ID" name="version_id" /></>;
 }

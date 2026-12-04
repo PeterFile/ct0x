@@ -132,6 +132,9 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 	} else {
 		r, err = p.executePi(ctx, selection, binding, req, event, compact)
 	}
+	if req.MCPToken != "" {
+		r.Text = strings.ReplaceAll(r.Text, req.MCPToken, "[已脱敏]")
+	}
 	if err == executableChanged {
 		r.Reason = executableChanged.Message
 		err = *executableChanged

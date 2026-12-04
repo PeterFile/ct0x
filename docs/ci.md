@@ -27,3 +27,8 @@ AW_RUN_WORKTREE_E2E=1 go test -count=1 -run '^TestWorktreeWriteUsesPrivateAttemp
 ```
 
 可用 `AW_WORKTREE_E2E_EVIDENCE` 指定截图和浏览器日志目录，也可用 `AW_PLAYWRIGHT_CLI` 指定已有 Playwright CLI 包装脚本。浏览器默认为 Chrome，通过 `AW_WORKTREE_BROWSER` 可选择其他浏览器通道。
+
+
+### 流式聊天浏览器验收
+
+先在 `web` 目录运行 `npm run build`，再从仓库根目录运行 `AW_RUN_LIVE_CHAT_E2E=1 go test -v -run '^TestLiveChatBrowser$' ./internal/platform`。测试使用真实 Go 服务、随机本机回环端口、真实 Chromium 和离线 Provider 夹具。使用 `AW_PLAYWRIGHT_CLI` 指定已安装的 Playwright CLI。使用 `AW_LIVE_CHAT_E2E_EVIDENCE` 保存桌面、窄屏及浏览器回执。

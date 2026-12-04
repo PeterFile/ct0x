@@ -29,14 +29,23 @@ type Events struct {
 	sequence    uint64
 	replay      [replayCapacity]domain.Event
 	subscribers map[*subscription]struct{}
+
+	liveMu            sync.Mutex
+	liveTurns         map[domain.ID]*liveTurn
+	closedLiveTurns   map[domain.ID]closedLiveTurn
+	liveOrder         uint64
+	liveSubscriptions map[*liveSubscription]struct{}
 }
 
 func NewEvents() *Events {
 	var epoch [16]byte
 	rand.Read(epoch[:])
 	return &Events{
-		epoch:       hex.EncodeToString(epoch[:]),
-		subscribers: make(map[*subscription]struct{}),
+		epoch:             hex.EncodeToString(epoch[:]),
+		subscribers:       make(map[*subscription]struct{}),
+		liveTurns:         make(map[domain.ID]*liveTurn),
+		closedLiveTurns:   make(map[domain.ID]closedLiveTurn),
+		liveSubscriptions: make(map[*liveSubscription]struct{}),
 	}
 }
 

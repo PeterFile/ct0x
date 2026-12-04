@@ -64,18 +64,20 @@ const (
 )
 
 type ProjectInput struct {
-	Name        string     `json:"name"`
-	Description string     `json:"description,omitempty"`
-	RootPath    string     `json:"root_path,omitempty"`
-	PolicyTier  PolicyTier `json:"default_policy_tier,omitempty"`
+	Name                 string     `json:"name"`
+	Description          string     `json:"description,omitempty"`
+	RootPath             string     `json:"root_path,omitempty"`
+	PolicyTier           PolicyTier `json:"default_policy_tier,omitempty"`
+	CreateDefaultChannel bool       `json:"create_default_channel,omitempty"`
 }
 
 type Project struct {
 	ID          ID `json:"id"`
 	WorkspaceID ID `json:"workspace_id"`
 	ProjectInput
-	NodeID    string    `json:"node_id"`
-	CreatedAt time.Time `json:"created_at"`
+	NodeID           string    `json:"node_id"`
+	CreatedAt        time.Time `json:"created_at"`
+	DefaultChannelID ID        `json:"default_channel_id,omitempty"`
 }
 
 type ChannelInput struct {

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Message, Page, Thread } from "../../api/types";
+import { plainMessageExcerpt } from "./MessageContent";
 
 export function HistorySearch({ path, revision, threads, onJump }: {
   path: string; revision: number; threads: Thread[]; onJump: (id: string) => void;
@@ -26,7 +27,7 @@ export function HistorySearch({ path, revision, threads, onJump }: {
     </form>
     {error && <p role="alert">{error}</p>}
     {data && <div className="ws-stack">
-      {(data.items ?? []).map(message => <button key={message.id} className="history-hit" onClick={() => onJump(message.id)}><time>{new Date(message.created_at).toLocaleString("zh-CN")}</time><span>{message.content}</span></button>)}
+      {(data.items ?? []).map(message => <button key={message.id} className="history-hit" onClick={() => onJump(message.id)}><time>{new Date(message.created_at).toLocaleString("zh-CN")}</time><span>{plainMessageExcerpt(message.content)}</span></button>)}
       {!data.items?.length && <p className="muted">没有匹配消息。</p>}
       <div className="button-row">
         {!!previous.length && <button onClick={() => { setBefore(previous.at(-1) ?? ""); setPrevious(previous.slice(0, -1)); }}>上一页</button>}

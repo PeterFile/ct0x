@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
 	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
@@ -295,18 +294,12 @@ func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.
 				return result, err
 			}
 			emit(events, domain.EventTurn, turn.Scope, turn.ID)
-			if turn.Process.PID > 1 {
-				signals = append(signals, turn)
-			}
+			signals = append(signals, turn)
 		}
 		return result, nil
 	})
-	if err == nil && len(signals) != 0 {
-		signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		for _, turn := range signals {
-			_ = s.provider.Cancel(signalCtx, turn.Process, turn.ClaimToken)
-		}
+	if err == nil {
+		s.signalCancellation(ctx, signals)
 	}
 	return out, err
 }

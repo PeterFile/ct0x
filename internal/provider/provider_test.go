@@ -185,7 +185,27 @@ func TestProviderFixture(t *testing.T) {
 			turns++
 			turnID := fmt.Sprintf("turn-%d", turns)
 			start["turn"].(map[string]any)["id"] = turnID
+			if mode == "stream" {
+				event("item/agentMessage/delta", map[string]any{"turnId": "old-turn", "itemId": "old-item", "delta": "stale turn"})
+				emit(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{
+					"threadId": "foreign-thread", "turnId": turnID, "itemId": "foreign-item", "delta": "foreign text",
+				}})
+				event("item/reasoning/summaryTextDelta", map[string]any{"turnId": turnID, "itemId": "reason-1", "delta": "private thought"})
+				event("item/agentMessage/delta", map[string]any{"turnId": turnID, "itemId": "item-1", "delta": "答"})
+			}
 			result(start)
+			if mode == "stream" {
+				event("item/started", map[string]any{"turnId": turnID, "item": map[string]any{
+					"id": "cmd-1", "type": "commandExecution", "status": "inProgress", "command": "restricted command content",
+				}})
+				event("item/commandExecution/outputDelta", map[string]any{
+					"turnId": turnID, "itemId": "cmd-1", "delta": "private output",
+				})
+				event("item/completed", map[string]any{"turnId": turnID, "item": map[string]any{
+					"id": "cmd-1", "type": "commandExecution", "status": "completed", "exitCode": 1,
+				}})
+				event("item/agentMessage/delta", map[string]any{"turnId": turnID, "itemId": "item-1", "delta": "复"})
+			}
 			if strings.HasPrefix(mode, "typed-") {
 				var report any
 				switch mode {
@@ -215,6 +235,9 @@ func TestProviderFixture(t *testing.T) {
 			}
 			event("thread/tokenUsage/updated", map[string]any{"turnId": turnID, "tokenUsage": map[string]any{"last": billing, "total": total}})
 			event("item/completed", map[string]any{"turnId": turnID, "item": map[string]string{"id": "item-1", "type": "agentMessage", "text": "答复"}})
+			if mode == "stream" {
+				event("item/agentMessage/delta", map[string]any{"turnId": turnID, "itemId": "item-1", "delta": "late delta"})
+			}
 			event("turn/completed", map[string]any{"turn": map[string]string{"id": turnID, "status": "completed"}})
 		case "thread/compact/start":
 			result(map[string]any{})
@@ -262,7 +285,28 @@ func TestProviderFixture(t *testing.T) {
 			if msg["message"] != "only new input" {
 				os.Exit(16)
 			}
+			if mode == "stream" {
+				emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]string{"type": "text_delta", "delta": "stale turn"}})
+			}
 			piResult(map[string]string{"disposition": "started"})
+			if mode == "stream" {
+				emit(map[string]any{"type": "agent_start"})
+				emit(map[string]any{"type": "message_start", "message": map[string]string{"role": "assistant", "provider": "wrong-provider", "model": "wrong-model"}})
+				emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]string{"type": "text_delta", "delta": "wrong model text"}})
+				emit(map[string]any{"type": "message_start", "message": map[string]string{"role": "assistant", "provider": "openai-codex", "model": "fixture"}})
+				emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "thinking_delta", "contentIndex": 0, "delta": "private thought",
+				}})
+				emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_delta", "contentIndex": 1, "delta": "答",
+				}})
+				emit(map[string]any{"type": "tool_execution_start", "toolCallId": "call-pi", "toolName": "bash", "args": map[string]string{"command": "restricted command content"}})
+				emit(map[string]any{"type": "tool_execution_update", "toolCallId": "call-pi", "toolName": "bash", "partialResult": "private output"})
+				emit(map[string]any{"type": "tool_execution_end", "toolCallId": "call-pi", "toolName": "bash", "isError": true, "result": "private result"})
+				emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{
+					"type": "text_delta", "contentIndex": 1, "delta": "复",
+				}})
+			}
 			if piWarm {
 				turns++
 				if !fixtureMCP(endpoint, authorization, "tools/call") {
@@ -359,7 +403,9 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 			for range 2 {
 				var events []domain.ProviderEvent
 				r, err := p.Run(context.Background(), req, func(e domain.ProviderEvent) error {
-					events = append(events, e)
+					if e.Activity == nil {
+						events = append(events, e)
+					}
 					return nil
 				})
 				want := domain.Usage{InputTokens: 100, CacheReadTokens: 75, OutputTokens: 6}

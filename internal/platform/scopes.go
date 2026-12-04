@@ -32,8 +32,18 @@ func (s *Service) CreateProject(ctx context.Context, in domain.ProjectInput, m d
 			return domain.Project{}, err
 		}
 		project := domain.Project{ID: newID(), WorkspaceID: workspace.ID, ProjectInput: in, NodeID: "local", CreatedAt: now()}
+		if err := tx.InsertProject(project); err != nil {
+			return project, err
+		}
 		emit(events, domain.EventProject, domain.Scope{ProjectID: project.ID}, project.ID)
-		return project, tx.InsertProject(project)
+		if in.CreateDefaultChannel {
+			channel, err := insertChannel(tx, events, project.ID, domain.ChannelInput{Name: "日常"})
+			if err != nil {
+				return project, err
+			}
+			project.DefaultChannelID = channel.ID
+		}
+		return project, nil
 	})
 }
 
@@ -43,10 +53,17 @@ func (s *Service) CreateChannel(ctx context.Context, project domain.ID, in domai
 		return domain.Channel{}, domain.Invalid
 	}
 	return mutate(ctx, s, "create_channel", domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
-		channel := domain.Channel{ID: newID(), ProjectID: project, ChannelInput: in, CreatedAt: now()}
-		emit(events, domain.EventChannel, domain.Scope{ProjectID: project, ChannelID: channel.ID}, channel.ID)
-		return channel, tx.InsertChannel(channel)
+		return insertChannel(tx, events, project, in)
 	})
+}
+
+func insertChannel(tx domain.Transaction, events *[]domain.Event, project domain.ID, in domain.ChannelInput) (domain.Channel, error) {
+	channel := domain.Channel{ID: newID(), ProjectID: project, ChannelInput: in, CreatedAt: now()}
+	if err := tx.InsertChannel(channel); err != nil {
+		return channel, err
+	}
+	emit(events, domain.EventChannel, domain.Scope{ProjectID: project, ChannelID: channel.ID}, channel.ID)
+	return channel, nil
 }
 
 func (s *Service) SaveProfile(ctx context.Context, id domain.ID, in domain.ProfileInput, m domain.Mutation) (domain.AgentProfile, error) {

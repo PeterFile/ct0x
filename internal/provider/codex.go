@@ -187,7 +187,10 @@ type codexTurn struct {
 	Items      []codexItem
 	Error      *struct{ CodexErrorInfo json.RawMessage }
 }
-type codexItem struct{ ID, Type, Text string }
+type codexItem struct {
+	ID, Type, Text, Status string
+	ExitCode               *int
+}
 type codexTurnEvents struct {
 	thread, turn        string
 	terminal            *codexTurn
@@ -197,10 +200,13 @@ type codexTurnEvents struct {
 	first, rawFirst     *domain.Usage
 	baseline, lastTotal *domain.Usage
 	responses           map[string]bool
+	activity            activitySink
+	agentItem           string
 }
 
 type codexEvent struct {
 	ThreadID, TurnID, ResponseID string
+	ItemID, Delta                string
 	Turn                         *codexTurn
 	Item                         codexItem
 	TokenUsage                   struct{ Total, Last *codexUsage }
@@ -237,13 +243,19 @@ func (t *codexTurnEvents) captureBaseline(frame codexFrame) error {
 }
 
 func (t *codexTurnEvents) consume(frame codexFrame) error {
+	transient := codexActivityFrame(frame.Method)
 	switch frame.Method {
 	case "turn/started", "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed":
 	default:
-		return nil
+		if !transient || t.activity.event == nil {
+			return nil
+		}
 	}
 	var e codexEvent
 	if json.Unmarshal(frame.Params, &e) != nil {
+		if transient {
+			return nil
+		}
 		return protocolError
 	}
 	if e.ThreadID != t.thread {
@@ -253,6 +265,9 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 		e.TurnID = e.Turn.ID
 	}
 	if !nativeID.MatchString(e.TurnID) {
+		if transient {
+			return nil
+		}
 		return protocolError
 	}
 	if frame.Method == "turn/started" {
@@ -272,6 +287,12 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 		}
 		return nil
 	}
+	if transient {
+		if t.terminal == nil {
+			return t.publishActivity(frame.Method, e)
+		}
+		return nil
+	}
 	switch frame.Method {
 	case "item/completed":
 		if e.Item.Type == "contextCompaction" {
@@ -280,6 +301,21 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 		if e.Item.Type == "agentMessage" && e.Item.ID != "" && e.Item.Text != "" && t.items[e.Item.ID] == "" {
 			t.items[e.Item.ID] = e.Item.Text
 			t.text = append(t.text, e.Item.Text)
+			if t.terminal == nil {
+				if err := t.activity.emit(domain.ProviderActivity{Text: e.Item.Text, ReplaceText: true, Phase: domain.LiveResponding}); err != nil {
+					return err
+				}
+				t.agentItem = e.Item.ID
+			}
+		}
+		if t.terminal != nil {
+			return nil
+		}
+		if e.Item.Type == "reasoning" {
+			return t.activity.emit(domain.ProviderActivity{Phase: domain.LiveWorking})
+		}
+		if kind, state := codexToolKind(e.Item.Type), codexCompletedToolState(e.Item); kind != "" && state != "" {
+			return t.activity.tool(e.Item.ID, kind, state)
 		}
 	case "turn/completed":
 		if e.Turn == nil || t.terminal != nil {
@@ -335,6 +371,9 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	if req.NativeSessionID == "" {
 		t.baseline = &domain.Usage{}
 	}
+	if !compact {
+		t.activity = activitySink{event: event, token: req.MCPToken}
+	}
 	defer func() {
 		r.Usage = usageDelta(t.lastTotal, t.baseline)
 		if t.lastTotal != nil {
@@ -388,16 +427,24 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			params["effort"] = req.ThinkingLevel
 		}
 		var early []codexFrame
-		var earlyBytes int
+		var durableFrames, durableBytes, activityFrames, activityBytes int
 		data, err := c.call("turn/start", params, func(frame codexFrame) error {
 			switch frame.Method {
 			case "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed":
-				earlyBytes += len(frame.Params)
-				if len(early) >= 256 || earlyBytes > 16<<20 {
+				durableFrames++
+				durableBytes += len(frame.Params)
+				if durableFrames > 256 || durableBytes > 16<<20 {
 					return protocolError
 				}
-				early = append(early, frame)
+			default:
+				if t.activity.event == nil || !codexActivityFrame(frame.Method) ||
+					activityFrames >= 256 || activityBytes+len(frame.Params) > 1<<20 {
+					return nil
+				}
+				activityFrames++
+				activityBytes += len(frame.Params)
 			}
+			early = append(early, frame)
 			return nil
 		})
 		var start struct{ Turn codexTurn }
@@ -409,13 +456,13 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			return protocolError
 		}
 		t.turn = start.Turn.ID
+		if err := acknowledge(r, event); err != nil {
+			return err
+		}
 		for _, frame := range early {
 			if err := t.consume(frame); err != nil {
 				return err
 			}
-		}
-		if err := acknowledge(r, event); err != nil {
-			return err
 		}
 	}
 	for t.terminal == nil {

@@ -40,6 +40,7 @@ func (s *Service) Start(ctx context.Context) error {
 			s.launchBootID = boot
 		}
 	}
+	var recovery []domain.Turn
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		active, err := tx.ActiveTurns()
 		if err != nil {
@@ -47,6 +48,7 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 		for _, t := range active {
 			if t.State == domain.RunUnknown {
+				recovery = append(recovery, t)
 				continue
 			}
 			if stoppedBeforeLaunch(t) {
@@ -63,10 +65,15 @@ func (s *Service) Start(ctx context.Context) error {
 				return err
 			}
 			emit(events, domain.EventTurn, t.Scope, t.ID)
+			recovery = append(recovery, t)
 		}
 		return tx.MarkInterruptedCompactions(now(), "服务重启时未收到压缩终态，可建立替代会话")
 	}); err != nil {
 		return err
+	}
+	for _, t := range recovery {
+		s.events.PublishLiveActivity(t.Scope, t.ID, t.MemberID, domain.ProviderActivity{State: domain.RunStarting})
+		s.events.FinishLiveActivity(t.ID, t.State)
 	}
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.runtime = ctx
@@ -521,6 +528,7 @@ func updateAttempt(tx domain.Transaction, t domain.Turn) error {
 
 func (s *Service) execute(ctx context.Context, job run) {
 	defer s.providerRuns.Delete(job.turn.ClaimToken)
+	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, domain.ProviderActivity{AttemptID: job.attempt.ID, State: domain.RunStarting})
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	var plan preparedRun
 	var err error
@@ -540,12 +548,17 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 	if err == nil {
 		receipt, err = s.provider.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
+			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil {
+				s.publishProviderActivity(job, e)
+				return nil
+			}
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			if err := s.acceptProviderEvent(saveCtx, job, e, plan); err != nil {
 				return err
 			}
 			s.bindProviderRun(job, e)
+			s.publishProviderActivity(job, e)
 			if e.Process != nil {
 				t, err := view(saveCtx, s, func(r domain.Reader) (domain.Turn, error) { return r.Turn(job.turn.ID) })
 				if err != nil {
@@ -573,8 +586,28 @@ func (s *Service) execute(ctx context.Context, job run) {
 		frozen := domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, Reason: "执行回执落盘失败，等待对账"}
 		if freezeErr := s.finishRun(saveCtx, job, frozen, plan); freezeErr != nil {
 			slog.Error("执行冻结落盘失败", "turn_id", job.turn.ID, "error", freezeErr)
+			s.events.FinishLiveActivity(job.turn.ID, "")
 		}
 	}
+}
+
+func (s *Service) publishProviderActivity(job run, event domain.ProviderEvent) {
+	if event.Activity == nil && event.AcceptedAt == nil {
+		return
+	}
+	var update domain.ProviderActivity
+	if event.Activity != nil {
+		update = *event.Activity
+	}
+	if usesTaskLocalContext(job.wakeup.Reason) {
+		update.Text = ""
+		update.ReplaceText = false
+	}
+	update.AttemptID, update.State = job.attempt.ID, ""
+	if event.AcceptedAt != nil {
+		update.State = domain.RunRunning
+	}
+	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, update)
 }
 
 func (s *Service) prepareWorktree(ctx context.Context, job run) (*domain.Worktree, error) {
@@ -773,6 +806,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			slog.Error("工作树终态快照失败", "attempt_id", job.attempt.ID, "error", err)
 		}
 	}
+	var finalState domain.RunState
 	err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := tx.Turn(job.turn.ID)
 		if err != nil {
@@ -890,7 +924,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			}
 		}
 		emit(events, domain.EventTurn, t.Scope, t.ID)
+		finalState = t.State
 		return s.observeProviderRun(tx, events, job, t.State, receipt, plan.request.NativeSessionID)
 	})
+	if err == nil {
+		s.events.FinishLiveActivity(job.turn.ID, finalState)
+	}
 	return err
 }

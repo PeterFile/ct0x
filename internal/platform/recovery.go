@@ -218,12 +218,24 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		emit(events, domain.EventTurn, t.Scope, t.ID)
 		return a, nil
 	})
-	if err == nil && signal.Process.PID > 1 {
-		signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		_ = s.provider.Cancel(signalCtx, signal.Process, signal.ClaimToken)
+	if err == nil && signal.ID != "" {
+		s.signalCancellation(ctx, []domain.Turn{signal})
 	}
 	return a, err
+}
+
+func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
+	if len(turns) == 0 {
+		return
+	}
+	signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	for _, turn := range turns {
+		s.events.PublishLiveActivity(turn.Scope, turn.ID, turn.MemberID, domain.ProviderActivity{State: domain.RunCancelRequested})
+		if turn.Process.PID > 1 {
+			_ = s.provider.Cancel(signalCtx, turn.Process, turn.ClaimToken)
+		}
+	}
 }
 
 type observation struct {
@@ -328,7 +340,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			}
 		}
 	}
-	return mutate(ctx, s, "reconcile_attempt:"+string(id), domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ReconcileResult, error) {
+	result, err := mutate(ctx, s, "reconcile_attempt:"+string(id), domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ReconcileResult, error) {
 		a, t, err := execution(tx, project, id)
 		if err != nil {
 			return out, err
@@ -433,6 +445,10 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		emit(events, domain.EventTurn, t.Scope, t.ID)
 		return domain.ReconcileResult{Attempt: a, Mode: in.Mode, AuditID: audit.ID}, nil
 	})
+	if err == nil {
+		s.events.FinishLiveActivity(first.ID, result.Attempt.State)
+	}
+	return result, err
 }
 
 func reconcilable(t domain.Turn, process domain.ProcessIdentity) bool {

@@ -51,7 +51,7 @@ it("保留打开编辑器时的成果基版，并以刷新后的版本开始下�
   versions = [remote, first];
   artifact.current_version_id = remote.id;
   rerender(panel(1));
-  expect(await detail.findByText(remote.id, { exact: true })).toBeVisible();
+  await waitFor(() => expect(request.mock.calls.some(([endpoint]) => endpoint.endsWith("/v2/content"))).toBe(true));
   open();
   open();
   expect(body()).toHaveValue("基于初稿的编辑");
@@ -60,8 +60,8 @@ it("保留打开编辑器时的成果基版，并以刷新后的版本开始下�
     method: "POST", body: { artifact_id: artifact.id, name: artifact.name, content: "基于初稿的编辑", expected_version_id: first.id },
   }));
   expect(await screen.findByText(/版本冲突/)).toBeVisible();
-  expect(await detail.findByRole("button", { name: /conflict.*冲突版本/ })).toBeVisible();
-  expect(detail.getByText(remote.id, { exact: true })).toBeVisible();
+  expect(await detail.findByRole("button", { name: /^冲突版本/ })).toBeVisible();
+  expect(detail.getByRole("button", { name: /^当前版本/ })).toBeVisible();
 
   open();
   expect(body()).toHaveValue("");
@@ -70,5 +70,5 @@ it("保留打开编辑器时的成果基版，并以刷新后的版本开始下�
   await waitFor(() => expect(request).toHaveBeenCalledWith(path, {
     method: "POST", body: { artifact_id: artifact.id, name: artifact.name, content: "基于乙版本的编辑", expected_version_id: remote.id },
   }));
-  expect(await detail.findByText(next.id, { exact: true })).toBeVisible();
+  await waitFor(() => expect(request.mock.calls.some(([endpoint]) => endpoint.endsWith("/v3/content"))).toBe(true));
 });

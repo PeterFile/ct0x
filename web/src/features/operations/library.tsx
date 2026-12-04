@@ -77,11 +77,10 @@ function ArtifactPublisher({ artifact, path, write }: { artifact?: Artifact; pat
       expected_version_id: draft?.base,
     };
     const result = await write.send<ArtifactVersion>(path, "POST", body, version => version.applied
-      ? `已发布成果版本 ${version.id}。`
-      : `版本冲突。已保留你的版本 ${version.id}，可在版本列表中查看和比较。`);
+      ? "已发布成果。"
+      : "版本冲突。已保留你的版本，可在版本列表中查看和比较。");
     if (result && draft) setDraft(undefined);
   }}>
-    {draft && <Facts rows={[["编辑基版", draft.base]]} />}
     <Field label="成果名称" name="name" initial={artifact?.name} disabled={write.busy} required />
     <Field label="成果正文" name="content" disabled={write.busy} multiline required />
     <Submit label={artifact ? "发布成果版本" : "发布成果"} busy={write.busy} />
@@ -94,6 +93,18 @@ function ArtifactPublisher({ artifact, path, write }: { artifact?: Artifact; pat
       : { base: artifact.current_version_id, expanded: true })}>发布新版本</button>
     {draft && <div hidden={!draft.expanded}>{form}</div>}
   </>;
+}
+
+function artifactChatLink(name: string, content: ArtifactContent, endpoint: string) {
+  const label = name.replace(/[\r\n]+/g, " ").replace(/[\\[\]]/g, character => "\\" + character);
+  const image = content.encoding === "base64" && /\.(?:png|jpe?g|gif|webp|avif)$/i.test(name);
+  return `${image ? "!" : ""}[${label}](${endpoint}/content)`;
+}
+
+function artifactVersionLabel(version: ArtifactVersion) {
+  const createdAt = new Date(version.created_at);
+  const created = Number.isFinite(createdAt.getTime()) ? createdAt.toLocaleString("zh-CN") : "";
+  return [version.applied ? "已发布" : "冲突版本", created].filter(Boolean).join(" · ");
 }
 
 function ArtifactVersions({ artifact, path, context, write }: ViewProps & { artifact: Artifact; path: string }) {
@@ -109,26 +120,32 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
     query(versionEndpoint + "/diff", { against: comparison.base }) : undefined);
   return <>
     <h3>{artifact.name}</h3>
-    <Facts rows={[["成果 ID", artifact.id], ["当前版本", artifact.current_version_id]]} />
     <Data {...versions}>
       <PickList items={versions.data?.items ?? []} selected={version} onPick={item => setSelected(item.id)}
-        render={item => `${item.id} · ${item.created_at}${item.applied ? "" : " · 冲突版本"}`} empty="尚无版本。" />
+        render={item => item.id === artifact.current_version_id ? `当前版本 · ${artifactVersionLabel(item)}` : artifactVersionLabel(item)}
+        empty="尚无版本。" />
       {versions.controls}
     </Data>
     {version && <Data {...content}>{content.data && <>
-      <Facts rows={[
-        ["编辑基版", content.data.version.expected_version_id],
-        ["发布时的当前版本", content.data.version.applied ? undefined : content.data.version.observed_version_id],
-        ["SHA-256", content.data.version.blob_hash], ["字节数", content.data.version.size],
-        ["作者", content.data.version.author_id], ["来源任务", content.data.version.task_id],
-        ["来源操作", content.data.version.source_operation_id],
-      ]} />
+      {versionEndpoint && context.onAttachToChat && <button type="button" onClick={() => {
+        if (content.data) context.onAttachToChat?.(artifactChatLink(artifact.name, content.data, versionEndpoint));
+      }}>引用到聊天</button>}
+      <details>
+        <summary>版本证据</summary>
+        <Facts rows={[
+          ["编辑基版", content.data.version.expected_version_id],
+          ["发布时的当前版本", content.data.version.applied ? undefined : content.data.version.observed_version_id],
+          ["SHA-256", content.data.version.blob_hash], ["字节数", content.data.version.size],
+          ["作者", content.data.version.author_id], ["来源任务", content.data.version.task_id],
+          ["来源操作", content.data.version.source_operation_id],
+        ]} />
+      </details>
       <h4>{content.data.encoding === "utf-8" ? "版本正文" : "版本正文（Base64）"}</h4>
       <pre>{content.data.content}</pre>
     </>}</Data>}
     {!!version && !!versions.data?.items.some(item => item.id !== version) && <Form key={version} onSubmit={data =>
       setComparison({ target: version, base: value(data, "against") })}>
-      <Select name="against" label="对比基准版本" options={versions.data.items.filter(item => item.id !== version).map(item => [item.id, item.id])} />
+      <Select name="against" label="对比基准版本" options={versions.data.items.filter(item => item.id !== version).map(item => [item.id, artifactVersionLabel(item)])} />
       <Submit label="查看版本差异" busy={false} />
     </Form>}
     {comparison?.target === version && <Data {...diff}>
@@ -171,10 +188,8 @@ function ShareArtifactVersion({ artifactId, version, context, write }: ViewProps
       ...sourceChannelFields(source, target), artifact_id: artifactId, version_id: version,
       thread_id: threadID, recipient_member_id: memberID,
     };
-    return write.send<ArtifactReadGrant>(path + "/artifact-read-grants", "POST", body,
-      result => `已授权读取版本 ${result.version_id}。`);
+    return write.send<ArtifactReadGrant>(path + "/artifact-read-grants", "POST", body, "已授权读取所选版本。");
   }}>
-    <Facts rows={[["授权版本", version]]} />
     <ChannelScopePicker context={context} mode="target" selection={selection} onChange={next => {
       setSelection(next);
       setThreadChoice(undefined);

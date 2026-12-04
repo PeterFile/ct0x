@@ -42,6 +42,7 @@ export interface ProjectInput {
   description?: string;
   root_path?: string;
   default_policy_tier?: PolicyTier;
+  create_default_channel?: boolean;
 }
 
 export interface Project extends ProjectInput {
@@ -49,6 +50,7 @@ export interface Project extends ProjectInput {
   workspace_id: ID;
   node_id: "local";
   created_at: Timestamp;
+  default_channel_id?: ID;
 }
 
 export interface ChannelInput {

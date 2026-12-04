@@ -8,7 +8,7 @@
   background: var(--color-canvas);
   color: var(--color-text);
 }
-.ws-shell[data-global="true"] {
+.ws-shell[data-projects="false"] {
   grid-template-columns: 5.5rem minmax(0, 1fr);
 }
 .ws-rail {
@@ -76,7 +76,7 @@
   min-height: 0;
   overflow: hidden;
 }
-.ws-shell[data-context="true"][data-global="false"] .ws-main {
+.ws-shell[data-context="true"] .ws-main {
   grid-template-columns: minmax(0, 1fr) clamp(16rem, 25vw, 22rem);
 }
 .ws-global {
@@ -161,27 +161,60 @@
 }
 @media (max-width: 56rem) {
   .ws-shell,
-  .ws-shell[data-global="true"] {
-    grid-template-columns: 4.5rem minmax(0, 1fr);
-  }
-  .ws-shell[data-pane="list"][data-global="false"] > .ws-main {
-    display: none;
-  }
-  .ws-shell[data-context="true"][data-global="false"] .ws-main {
+  .ws-shell[data-projects="false"] {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .ws-rail {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    padding: var(--space-2);
+    overflow: hidden;
+    border-inline-end: 0;
+    border-block-end: var(--border-rule);
+  }
+  .ws-rail-group {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  .ws-rail-pages {
+    overflow-x: auto;
+    padding: var(--space-1);
+    scrollbar-width: thin;
+  }
+  .ws-rail-item {
+    display: flex;
+    flex: none;
+    align-items: center;
+  }
+  .ws-rail-btn {
+    width: auto;
+    white-space: nowrap;
+    min-height: var(--target-min);
+    padding-inline: var(--space-2);
+  }
+  .ws-sidebar,
+  .ws-main {
+    grid-column: 1;
+    grid-row: 2;
   }
   .ws-sidebar {
     border-inline-end: 0;
   }
-  .ws-shell[data-pane="chat"] > .ws-sidebar,
-  .ws-shell[data-context="true"] .im-chat {
-    display: none;
+  .ws-shell[data-context="true"] .ws-main {
+    grid-template-columns: minmax(0, 1fr);
   }
   .ws-shell :is(.im-chat, .ws-global) {
     padding: var(--space-3);
   }
   .ws-shell .im-context {
     border-inline-start: 0;
+  }
+  .ws-decision-notice {
+    grid-row: 3;
   }
 }
 .ws-shell [hidden] {
