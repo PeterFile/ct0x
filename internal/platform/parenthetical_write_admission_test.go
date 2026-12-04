@@ -7,46 +7,43 @@ import (
 	"slices"
 	"testing"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
 func TestParentheticalWorkspaceWriteAdmission(t *testing.T) {
+	textOnly := fixtureRouteSpec{Intent: routeproposal.RequestWork, Limit: routeproposal.ReadOnly}
+	writeProject := fixtureRouteSpec{Intent: routeproposal.RequestWork, Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot}
 	for _, tc := range []struct {
 		name, content string
+		proposal      fixtureRouteSpec
 		wait          bool
 	}{
-		{"explicit hold", "请修改代码（先不要写入文件，等我确认后再写）", true},
-		{"inline ASCII hold", "请修改代码 (先不要写入文件) 恢复默认值。", true},
-		{"after neutral comma clause", "请修改代码（先给我看差异，不要写入文件）", true},
-		{"after neutral contrast clause", "请修改代码（先给我看差异但不要写入文件）", true},
-		{"between neutral clauses", "请修改代码 (先给我看差异; 不要写入文件; 逐项说明原因)。", true},
-		{"after neutral newline", "请修改代码（先给我看差异\n不要写入文件）", true},
-		{"after independent question", "请修改代码（差异准备好了吗？本轮不要写入文件）。", true},
-		{"nested after neutral clause", "请修改代码（先给我看差异（逐项说明，不要写入文件），再汇报）。", true},
-		{"top-level hold", "请修改代码。先给我看差异，不要写入文件。", true},
-		{"top-level attention", "请修改代码。注意：不要写入文件。", true},
-		{"reported rule", "请修改代码（值班人说：禁止修改任何文件是上次的规定）。", false},
-		{"reported rule after neutral clause", "请修改代码（逐项说明差异，值班人说，不要写入文件）。", false},
-		{"historical example", "请修改代码（旧例。禁止修改任何文件。）。", false},
-		{"current hold after historical example", "请修改代码（旧例。禁止修改任何文件。这次请不要写入文件）。", true},
-		{"current attention after historical example", "请修改代码（旧例。不要写入文件。提醒一下 : 本轮不要写入文件）。", true},
-		{"attention inside historical example", "请修改代码（旧例。注意：不要写入文件）。", false},
-		{"historical rule after neutral clause", "请修改代码（逐项说明差异，不要写入文件是上次的规定）。", false},
-		{"quoted example after neutral clause", "请修改代码（逐项说明差异，“不要写入文件”只是群里的例句）。", false},
-		{"nested example", "请修改代码（逐项说明差异（仅举例：不要写入文件），再汇报）。", false},
-		{"question after neutral clause", "请修改代码（先给我看差异，不要写入文件吗？）。", false},
-		{"positive write and explanation", "请修改代码（先给我看差异，逐项说明原因）。", false},
+		{"explicit hold", "请修改代码（先不要写入文件，等我确认后再写）", textOnly, true},
+		{"inline ASCII hold", "请修改代码 (先不要写入文件) 恢复默认值。", textOnly, true},
+		{"after neutral comma clause", "请修改代码（先给我看差异，不要写入文件）", textOnly, true},
+		{"after neutral contrast clause", "请修改代码（先给我看差异但不要写入文件）", textOnly, true},
+		{"between neutral clauses", "请修改代码 (先给我看差异; 不要写入文件; 逐项说明原因)。", textOnly, true},
+		{"after neutral newline", "请修改代码（先给我看差异\n不要写入文件）", textOnly, true},
+		{"after independent question", "请修改代码（差异准备好了吗？本轮不要写入文件）。", textOnly, true},
+		{"nested after neutral clause", "请修改代码（先给我看差异（逐项说明，不要写入文件），再汇报）。", textOnly, true},
+		{"top-level hold", "请修改代码。先给我看差异，不要写入文件。", textOnly, true},
+		{"top-level attention", "请修改代码。注意：不要写入文件。", textOnly, true},
+		{"reported rule", "请修改代码（值班人说：禁止修改任何文件是上次的规定）。", writeProject, false},
+		{"reported rule after neutral clause", "请修改代码（逐项说明差异，值班人说，不要写入文件）。", writeProject, false},
+		{"historical example", "请修改代码（旧例。禁止修改任何文件。）。", writeProject, false},
+		{"current hold after historical example", "请修改代码（旧例。禁止修改任何文件。这次请不要写入文件）。", textOnly, true},
+		{"current attention after historical example", "请修改代码（旧例。不要写入文件。提醒一下 : 本轮不要写入文件）。", textOnly, true},
+		{"attention inside historical example", "请修改代码（旧例。注意：不要写入文件）。", writeProject, false},
+		{"historical rule after neutral clause", "请修改代码（逐项说明差异，不要写入文件是上次的规定）。", writeProject, false},
+		{"quoted example after neutral clause", "请修改代码（逐项说明差异，“不要写入文件”只是群里的例句）。", writeProject, false},
+		{"nested example", "请修改代码（逐项说明差异（仅举例：不要写入文件），再汇报）。", writeProject, false},
+		{"question after neutral clause", "请修改代码（先给我看差异，不要写入文件吗？）。", writeProject, false},
+		{"positive write and explanation", "请修改代码（先给我看差异，逐项说明原因）。", writeProject, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
+			f, worker, grant, p := projectRootWriteFixture(t)
 			api := libraryAPI(t, f)
-			worker := f.member(t, "配置负责人", domain.Permanent)
-			grant := writeGrant(t, f, worker.ID, "directory")
-			p, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
-				AllowPreparation: true, AllowWorkspaceChanges: true}, key("write policy"))
-			if err != nil {
-				t.Fatal(err)
-			}
 			const path, original, updated = "settings.txt", "当前配置", "默认配置"
 			file := filepath.Join(grant.Root, path)
 			if err := os.WriteFile(file, []byte(original), 0600); err != nil {
@@ -54,11 +51,14 @@ func TestParentheticalWorkspaceWriteAdmission(t *testing.T) {
 			}
 
 			channel := channelAPI(f.scope)
-			post := libraryRequest(t, api, http.MethodPost, channel+"/messages", "chat-request", "",
+			post := libraryRequest(t, routeFixtureAPI(api, tc.proposal), http.MethodPost, channel+"/messages", "chat-request", "",
 				domain.MessageInput{Content: tc.content, Routing: domain.RouteDefault})
 			sent := libraryResponse[domain.MessageResult](t, post, http.StatusCreated)
 			if sent.Message.Content != tc.content {
 				t.Fatalf("message content = %q, want %q", sent.Message.Content, tc.content)
+			}
+			if sent.Message.Route == nil || sent.Message.Route.Status != domain.MessageRouteResolved || len(sent.Deliveries) != 0 {
+				t.Fatalf("expected a resolved ordinary route with no directed deliveries: %+v", sent)
 			}
 			t.Logf("POST /messages HTTP %d, task=%t, decision=%t", post.Code, sent.Task != nil, sent.Decision != nil)
 			want := original

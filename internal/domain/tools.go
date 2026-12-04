@@ -174,11 +174,12 @@ type ToolCreateTaskInput struct {
 
 type ToolProposeDecisionInput struct {
 	ToolWrite
-	TaskID      ID               `json:"task_id,omitempty"`
-	Question    string           `json:"question"`
-	Facts       string           `json:"facts,omitempty"`
-	Options     []DecisionOption `json:"options,omitempty"`
-	Recommended *int             `json:"recommended,omitempty"`
+	TaskID          ID               `json:"task_id,omitempty"`
+	Question        string           `json:"question"`
+	Facts           string           `json:"facts,omitempty"`
+	Options         []DecisionOption `json:"options,omitempty"`
+	Recommended     *int             `json:"recommended,omitempty"`
+	PolicyOperation PolicyOperation  `json:"policy_operation,omitempty"`
 }
 
 type ToolDelegateInput struct {

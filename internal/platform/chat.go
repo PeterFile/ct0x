@@ -5,8 +5,9 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
-	"agentworkspace/internal/coordination"
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -74,48 +75,40 @@ func (s *Service) CorrectThread(ctx context.Context, scope domain.Scope, in doma
 	})
 }
 
+const maxChatMessageBytes = 256 << 10
+
+func validMessageInput(in domain.MessageInput) bool {
+	return len(in.Content) <= maxChatMessageBytes && utf8.ValidString(in.Content) && strings.TrimSpace(in.Content) != "" &&
+		len(in.RecipientMemberIDs) <= 64 &&
+		(in.Routing == "" || in.Routing == domain.RouteDefault || in.Routing == domain.RoutePublic || in.Routing == domain.RouteDirect)
+}
+
 func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
-	return mutate(ctx, s, "send_message", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
+	if in.Routing != domain.RoutePublic && in.Routing != domain.RouteDirect {
+		return s.sendRoutedMessage(ctx, scope, in, m)
+	}
+	release := s.lockMessageRoute(scope)
+	defer release()
+	return mutate(ctx, s, messageRouteOperation, domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
 		return sendMessage(tx, events, scope, in, domain.LocalUser, domain.SourceUser)
 	})
 }
 
 func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.MessageInput, actor domain.ID, kind domain.SourceKind) (domain.MessageResult, error) {
 	out := domain.MessageResult{Deliveries: []domain.Delivery{}}
-	if strings.TrimSpace(in.Content) == "" || (in.Routing != "" && in.Routing != domain.RouteDefault && in.Routing != domain.RoutePublic && in.Routing != domain.RouteDirect) {
+	direct := in.Routing == domain.RouteDirect && kind == domain.SourceUser && actor == domain.LocalUser
+	if !validMessageInput(in) || (in.Routing != domain.RoutePublic && !direct) {
 		return out, domain.Invalid
 	}
-	var quote domain.Message
-	var err error
-	if in.ReplyToMessageID != "" {
-		quote, err = tx.Message(scope, in.ReplyToMessageID)
-		if err != nil {
-			return out, err
-		}
+	if scope.ThreadID != "" && in.ThreadID != "" && scope.ThreadID != in.ThreadID {
+		return out, domain.Forbidden
 	}
-	if kind == domain.SourceUser {
-		scope, err = topicForMessage(tx, scope, in, quote)
-	} else {
-		scope, err = threadScope(tx, scope, in.ThreadID)
-	}
+	quote, err := loadRouteQuote(tx, scope, in.ReplyToMessageID)
 	if err != nil {
 		return out, err
 	}
-	recipients := slices.Clone(in.RecipientMemberIDs)
-	if in.Routing == domain.RoutePublic {
-		recipients = nil
-	}
-	if len(recipients) == 0 && kind == domain.SourceUser && in.Routing != domain.RoutePublic && quote.SourceKind == domain.SourceMember {
-		member, err := tx.Member(scope, quote.SenderID)
-		if err == nil && member.Status == domain.MemberActive {
-			recipients = append(recipients, member.ID)
-		}
-		if err != nil && !errors.Is(err, domain.NotFound) {
-			return out, err
-		}
-	}
-	if in.Routing == domain.RouteDirect && len(recipients) == 0 {
-		return out, domain.Invalid
+	if in.ThreadID != "" {
+		scope.ThreadID = in.ThreadID
 	}
 	if kind == domain.SourceMember && quote.SourceKind == domain.SourceMember {
 		sources := []domain.Message{quote}
@@ -124,91 +117,230 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 		}
 		quote = sources[0]
 	}
-	text := []rune(quote.Content)
-	if len(text) > 240 {
-		text = text[:240]
+	if kind == domain.SourceUser && scope.ThreadID == "" {
+		scope.ThreadID = quote.EffectiveThreadID
 	}
-	var intent coordination.ParsedIntent
-	if kind == domain.SourceUser {
-		intent = coordination.ParseIntent(in.Content)
-	}
-	action := intent.Action
-	out.Message, err = tx.InsertMessage(domain.Message{ID: newID(), Scope: scope, SenderID: actor, SourceKind: kind, Content: in.Content,
-		ReplyToMessageID: quote.ID, QuoteExcerpt: string(text), QuotedSourceKind: quote.SourceKind, CreatedAt: now(),
-		WorkHold: kind == domain.SourceUser && actor == domain.LocalUser && intent.WorkHold})
+	scope, err = threadScope(tx, scope, scope.ThreadID)
 	if err != nil {
 		return out, err
 	}
-	emit(events, domain.EventMessage, scope, out.Message.ID)
-	if kind == domain.SourceUser && in.Routing != domain.RoutePublic {
-		switch action {
-		case coordination.HoldWork:
-			if len(in.RecipientMemberIDs) == 0 {
-				return out, nil
-			}
-		case coordination.RequestWork, coordination.BeginWork:
-			decision, task, err := admitChat(tx, events, out.Message, recipients, action == coordination.BeginWork)
-			out.Decision, out.Task = decision, task
-			if err != nil || task != nil || decision != nil {
-				return out, err
-			}
-		case coordination.AddConstraint:
-			tasks, err := tx.ThreadTasks(scope)
-			if err != nil {
-				return out, err
-			}
-			var eligible []domain.ID
-			for _, t := range tasks {
-				if (t.Status == domain.TaskOpen || t.Status == domain.TaskSubmitted) && t.AssigneeMemberID != "" &&
-					(len(recipients) == 0 || slices.Contains(recipients, t.AssigneeMemberID)) {
-					eligible = append(eligible, t.ID)
-				}
-			}
-			if len(eligible) == 1 {
-				_, err := addWorkInput(tx, events, scope, eligible[0], domain.WorkInput{Content: in.Content, Constraint: in.Content}, out.Message)
-				return out, err
-			}
-		}
-	}
-	if kind == domain.SourceUser && scope.ThreadID != "" && (action != coordination.HoldWork || in.Routing == domain.RoutePublic) {
-		if err := recordThreadStatement(tx, events, out.Message, intent.Constraint); err != nil {
-			return out, err
-		}
-	}
-	if kind == domain.SourceUser {
-		handled, err := beginUserDiscussion(tx, events, &out, recipients)
-		if handled || err != nil {
-			return out, err
-		}
-	}
-	seen := make(map[domain.ID]struct{})
-	for _, id := range recipients {
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		member, err := tx.Member(scope, id)
+	var recipients []domain.ID
+	if direct {
+		recipients, err = routeTrustedRecipients(tx, scope, in.RecipientMemberIDs, quote)
 		if err != nil {
 			return out, err
 		}
-		if member.Status != domain.MemberActive || member.TaskID != "" {
-			return out, domain.Conflict
+		if len(recipients) == 0 {
+			return out, domain.Invalid
 		}
-		d, err := enqueue(tx, events, out.Message, id, domain.Wakeup{Reason: "message"})
+	}
+	out.Message, err = insertChatMessage(tx, events, newID(), scope, actor, kind, in.Content, quote, false)
+	if err != nil {
+		return out, err
+	}
+	handled, err := beginUserDiscussion(tx, events, &out, recipients)
+	if handled || err != nil {
+		return out, err
+	}
+	for _, recipient := range recipients {
+		delivery, err := enqueue(tx, events, out.Message, recipient, domain.Wakeup{Reason: "message"})
+		if err != nil {
+			return out, err
+		}
+		out.Deliveries = append(out.Deliveries, delivery)
+	}
+	return out, nil
+}
+
+func insertChatMessage(tx domain.Transaction, events *[]domain.Event, id domain.ID, scope domain.Scope, actor domain.ID, kind domain.SourceKind, content string,
+	quote domain.Message, hold bool) (domain.Message, error) {
+	excerpt := []rune(quote.Content)
+	excerpt = excerpt[:min(len(excerpt), 240)]
+	m, err := tx.InsertMessage(domain.Message{ID: id, Scope: scope, SenderID: actor, SourceKind: kind, Content: content,
+		ReplyToMessageID: quote.ID, QuoteExcerpt: string(excerpt), QuotedSourceKind: quote.SourceKind, CreatedAt: now(), WorkHold: hold})
+	if err == nil {
+		emit(events, domain.EventMessage, scope, m.ID)
+	}
+	return m, err
+}
+
+func (s *Service) commitRoutedMessage(tx domain.Transaction, events *[]domain.Event, envelope messageRouteEnvelope, id domain.ID, result messageRouteEvaluation) (domain.MessageResult, error) {
+	out := domain.MessageResult{Deliveries: []domain.Delivery{}}
+	facts := messageRouteFacts{Proposal: result.Proposal, Route: domain.MessageRouteReceipt{Status: domain.MessageRouteResolved}}
+	if result.Proposal == nil {
+		facts.Route = domain.MessageRouteReceipt{Status: domain.MessageRouteUnavailable, Detail: result.Failure}
+	} else if detail := routeClarification(*result.Proposal); detail != "" {
+		facts.Route = domain.MessageRouteReceipt{Status: domain.MessageRouteClarification, Detail: detail}
+	}
+	channel := domain.Scope{ProjectID: envelope.Scope.ProjectID, ChannelID: envelope.Scope.ChannelID}
+	scope, quote, err := resolveMessageRouteScope(tx, channel, envelope, facts)
+	if err != nil {
+		return out, err
+	}
+	var constraintTask domain.ID
+	if facts.Route.Status == domain.MessageRouteResolved && result.Proposal.Intent == routeproposal.AddConstraint {
+		tasks, err := tx.ThreadTasks(scope)
+		if err != nil {
+			return out, err
+		}
+		var eligible []domain.ID
+		for _, t := range tasks {
+			if (t.Status == domain.TaskOpen || t.Status == domain.TaskSubmitted) && t.AssigneeMemberID != "" &&
+				(len(envelope.Snapshot.Recipients) == 0 || slices.Contains(envelope.Snapshot.Recipients, t.AssigneeMemberID)) {
+				eligible = append(eligible, t.ID)
+			}
+		}
+		switch {
+		case len(envelope.Input.Content) > 1024:
+			facts.Route = domain.MessageRouteReceipt{Status: domain.MessageRouteClarification, Detail: "请将补充约束控制在 1024 字节以内"}
+		case len(eligible) == 1:
+			constraintTask = eligible[0]
+		case len(eligible) > 1:
+			facts.Route.Detail = "约束已记在当前话题，请选择要更新的具体工作"
+		}
+	}
+	hold := facts.Route.Status == domain.MessageRouteResolved && result.Proposal.Intent == routeproposal.HoldWork
+	out.Message, err = insertChatMessage(tx, events, id, scope, domain.LocalUser, domain.SourceUser, envelope.Input.Content, quote, hold)
+	if err != nil {
+		return out, err
+	}
+	facts.Scope = scope
+	out.Message.Route = &facts.Route
+	if err := insertMessageRouteEvent(tx, scope, id, messageRouteReceipt, facts); err != nil {
+		return out, err
+	}
+	if facts.Route.Status != domain.MessageRouteResolved {
+		return out, nil
+	}
+	proposal := *result.Proposal
+	if proposal.Intent == routeproposal.AddConstraint {
+		if constraintTask != "" {
+			_, err := addWorkInput(tx, events, scope, constraintTask, domain.WorkInput{Content: envelope.Input.Content, Constraint: envelope.Input.Content,
+				ConstraintMode: domain.AppendWorkConstraint, DirectoryLimit: workDirectoryLimit(proposal.Workspace.Limit)}, out.Message)
+			return out, err
+		}
+		if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, Revision: 1, Kind: domain.ThreadConstraint,
+			Content: envelope.Input.Content, SourceMessageID: id, SourceSequence: out.Message.Sequence, ConfirmedAt: out.Message.CreatedAt,
+			Slot: constraintSlot(domain.AppendWorkConstraint)}); err != nil {
+			return out, err
+		}
+		emit(events, domain.EventThread, scope, id)
+		return out, nil
+	}
+	recipients, err := routeRecipients(tx, scope, envelope.Snapshot.Recipients, proposal.Speakers)
+	if err != nil {
+		return out, err
+	}
+	if routeRequestsWork(proposal) {
+		out.Decision, out.Task, err = admitChat(tx, events, out.Message, recipients)
+		if err != nil || out.Decision != nil || out.Task != nil {
+			return out, err
+		}
+	}
+	if proposal.Intent == routeproposal.HoldWork && len(recipients) == 0 {
+		return out, nil
+	}
+	handled, err := beginUserDiscussion(tx, events, &out, recipients)
+	if handled || err != nil {
+		return out, err
+	}
+	for _, recipient := range recipients {
+		d, err := enqueue(tx, events, out.Message, recipient, domain.Wakeup{Reason: "message"})
 		if err != nil {
 			return out, err
 		}
 		out.Deliveries = append(out.Deliveries, d)
 	}
-	if kind != domain.SourceUser || in.Routing == domain.RoutePublic {
-		return out, nil
-	}
-
-	if len(recipients) == 0 && out.Task == nil {
-		err = tx.SaveDispatch(domain.DispatchIntent{Sequence: out.Message.Sequence, SourceID: out.Message.ID, MessageID: out.Message.ID,
+	if len(recipients) == 0 {
+		err = tx.SaveDispatch(domain.DispatchIntent{Sequence: out.Message.Sequence, SourceID: id, MessageID: id,
 			Scope: scope, State: "pending", CreatedAt: out.Message.CreatedAt})
 	}
 	return out, err
+}
+
+func routeRequestsWork(p routeproposal.Proposal) bool {
+	return p.Intent == routeproposal.RequestWork || p.Intent == routeproposal.BeginWork ||
+		p.Intent == routeproposal.Discuss && p.Workspace.Need == routeproposal.WorkspaceRead
+}
+
+func routeClarification(p routeproposal.Proposal) string {
+	if p.Intent == routeproposal.Clarify && strings.TrimSpace(p.Clarification) != "" {
+		return p.Clarification
+	}
+	if p.Workspace.Target == routeproposal.OutsideRoot || p.Workspace.Target == routeproposal.UnclearRoot || p.Workspace.Need == routeproposal.UnclearNeed {
+		return "请确认这条消息涉及的目录与范围"
+	}
+	if p.Topic.Kind == routeproposal.UnclearTopic {
+		return "请确认这条消息属于哪个话题"
+	}
+	if p.Workspace.Need != routeproposal.NoWorkspaceNeed && !routeRequestsWork(p) {
+		return "请确认是否需要在获准的目录内执行工作"
+	}
+	return ""
+}
+
+func resolveMessageRouteScope(tx domain.Transaction, channel domain.Scope, envelope messageRouteEnvelope, facts messageRouteFacts) (domain.Scope, domain.Message, error) {
+	threadID := envelope.Snapshot.ExplicitThread
+	quote, err := loadRouteQuote(tx, envelope.Scope, envelope.Input.ReplyToMessageID)
+	if err != nil && !(facts.Route.Status == domain.MessageRouteUnavailable && errors.Is(err, domain.NotFound)) {
+		return channel, quote, err
+	}
+	if threadID == "" {
+		threadID = quote.EffectiveThreadID
+	}
+	if threadID == "" && facts.Route.Status == domain.MessageRouteResolved {
+		switch proposal := facts.Proposal.Topic; proposal.Kind {
+		case routeproposal.ExistingTopic:
+			threadID = proposal.ThreadID
+		case routeproposal.NewTopic:
+			title := strings.TrimSpace(proposal.NewTitle)
+			topicKey := "route-" + hash(strings.ToLower(title))
+			t, err := tx.ThreadByKey(channel, topicKey)
+			if errors.Is(err, domain.NotFound) {
+				t = domain.Thread{ID: newID(), Scope: channel, TopicKey: topicKey, Title: title, Status: domain.ThreadOpen, CreatedAt: now()}
+				err = tx.SaveThread(t)
+			}
+			if err != nil {
+				return channel, quote, err
+			}
+			if t.Status != domain.ThreadOpen {
+				return channel, quote, domain.PreconditionFailed
+			}
+			threadID = t.ID
+		}
+	}
+	scope, err := threadScope(tx, channel, threadID)
+	return scope, quote, err
+}
+
+func routeRecipients(r domain.Reader, scope domain.Scope, trusted []domain.ID, proposed []routeproposal.Speaker) ([]domain.ID, error) {
+	if len(trusted) != 0 {
+		return routeTrustedRecipients(r, scope, trusted, domain.Message{})
+	}
+	policy, err := policy(r, scope)
+	if err != nil {
+		return nil, err
+	}
+	out := []domain.ID{}
+	for _, c := range proposed {
+		if c.Kind != routeproposal.MemberSpeaker {
+			continue
+		}
+		if len(policy.AllowedWorkerIDs) != 0 && c.ID != policy.CoordinatorMemberID && !slices.Contains(policy.AllowedWorkerIDs, c.ID) {
+			continue
+		}
+		member, err := r.Member(scope, c.ID)
+		if errors.Is(err, domain.NotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if member.Status == domain.MemberActive && member.TaskID == "" {
+			out = append(out, c.ID)
+		}
+	}
+	return out, nil
 }
 
 func enqueue(tx domain.Transaction, events *[]domain.Event, m domain.Message, member domain.ID, w domain.Wakeup) (domain.Delivery, error) {
@@ -224,37 +356,9 @@ func enqueue(tx domain.Transaction, events *[]domain.Event, m domain.Message, me
 	return d, nil
 }
 
-func constraintSlot(mode coordination.ConstraintMode) int {
-	if mode == coordination.AppendConstraint {
+func constraintSlot(mode domain.WorkConstraintMode) int {
+	if mode == domain.AppendWorkConstraint {
 		return 4
 	}
 	return 1
-}
-
-func recordThreadStatement(tx domain.Transaction, events *[]domain.Event, m domain.Message, constraint coordination.ConstraintMode) error {
-	if len(m.Content) > 1024 {
-		if constraint != coordination.NotConstraint {
-			return domain.Problem{Code: domain.Invalid, Message: "约束超过 1024 字节"}
-		}
-		return nil
-	}
-	var kind domain.ThreadFactKind
-	var slot int
-	text := strings.TrimSpace(m.Content)
-	switch {
-	case constraint != coordination.NotConstraint:
-		kind, slot = domain.ThreadConstraint, constraintSlot(constraint)
-	case strings.HasPrefix(text, "目标："):
-		kind, slot = domain.ThreadGoal, 0
-	case strings.HasPrefix(text, "决定："), strings.HasPrefix(text, "确认："):
-		kind, slot = domain.ThreadDecision, 2
-	case strings.HasPrefix(text, "计划："):
-		kind, slot = domain.ThreadPlan, 3
-	default:
-		return nil
-	}
-	err := tx.InsertThreadFact(domain.ThreadFact{Scope: m.Scope, Revision: 1, Kind: kind, Content: m.Content, SourceMessageID: m.ID,
-		SourceSequence: m.Sequence, ConfirmedAt: m.CreatedAt, Slot: slot})
-	emit(events, domain.EventThread, m.Scope, m.ID)
-	return err
 }

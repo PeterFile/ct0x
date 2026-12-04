@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -391,8 +392,10 @@ func TestRunTimelinePagesMemberSpeechAfterTwoHundred(t *testing.T) {
 func TestRunTimelinePagesWorkspaceReads(t *testing.T) {
 	f, member, grant := readInvestigationFixture(t)
 	api := libraryAPI(t, f)
-	start := readInvestigationChat(t, api, f.scope, "workspace-reads", domain.MessageInput{Content: "请只读调查工作区里的导出样本。"})
-	if start.Task == nil {
+	routed := routeFixtureAPI(api, fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceRead, grant))
+	start := readInvestigationChat(t, routed, f.scope, "workspace-reads", domain.MessageInput{Content: "请只读调查工作区里的导出样本。",
+		RecipientMemberIDs: []domain.ID{member.ID}})
+	if start.Task == nil || start.Task.WorkspaceWrite || start.Decision != nil {
 		t.Fatal("the workspace investigation was not admitted")
 	}
 	run := startOfflineTask(t, f, start.Task.ID)

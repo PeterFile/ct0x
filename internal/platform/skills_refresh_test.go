@@ -39,7 +39,7 @@ func TestSkillCatalogRefreshChangesLaterTurnsAndPreservesPinnedResources(t *test
 		return domain.ExecutionReceipt{State: domain.RunSucceeded, Text: "已读取技能", Process: process}, nil
 	}
 	dataDir := filepath.Join(root, "data")
-	s, err := platform.New(platform.Config{DataDir: dataDir, MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, provider)
+	s, err := platform.New(platform.Config{DataDir: dataDir, MaxActive: 2, MessageRouter: testMessageRouter(fixtureDiscussion), MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, provider)
 	if err != nil {
 		t.Fatal(err)
 	}

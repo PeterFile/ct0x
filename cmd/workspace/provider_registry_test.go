@@ -85,7 +85,7 @@ func TestWorkspaceRunsConfiguredOfflineTransports(t *testing.T) {
 		id := "local-" + transport
 		offlineHTTP(t, client, http.MethodPost, channelURL+"/members", fmt.Sprintf(`{"name":"离线成员","provider_id":%q}`, id), transport+"-member", http.StatusCreated, &member)
 		var sent domain.MessageResult
-		offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":"请确认离线协作探针","recipient_member_ids":[%q]}`, member.ID), transport+"-message", http.StatusCreated, &sent)
+		offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":"请确认离线协作探针","recipient_member_ids":[%q],"routing":"direct"}`, member.ID), transport+"-message", http.StatusCreated, &sent)
 		if len(sent.Deliveries) != 1 {
 			t.Fatalf("%s delivery = %+v", transport, sent.Deliveries)
 		}

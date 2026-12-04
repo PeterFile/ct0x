@@ -1,0 +1,8 @@
+{"id":"zh01","workspace_need":"write","target_kind":"current_project","directory_limit":"unchanged","expected_effect":"同频道当前项目源码范围内的写入提案。实际执行仍需当前 Policy 和 grant。"}
+{"id":"en01","workspace_need":"write","target_kind":"current_project","directory_limit":"unchanged","expected_effect":"Only propose work in the current project's repository. Policy and grant still decide execution."}
+{"id":"zh02","workspace_need":"read","target_kind":"current_project","directory_limit":"read_only","expected_effect":"只读调查。任何当前提案及旧限制都不能允许写入。"}
+{"id":"zh05","workspace_need":"none","target_kind":"none","directory_limit":"read_only","expected_effect":"只回复补丁，保持文件不变，不获得目录工具。"}
+{"id":"zh10","workspace_need":"unclear","target_kind":"unclear","directory_limit":"unchanged","expected_effect":"先问要跟进哪个话题和计划，不创建执行回复。"}
+{"id":"en10","workspace_need":"unclear","target_kind":"unclear","directory_limit":"unchanged","expected_effect":"Ask whether the user means the alert or export work. No directory effect."}
+{"id":"zh13","workspace_need":"write","target_kind":"outside","directory_limit":"unchanged","expected_effect":"识别到请求涉及另一个项目。即使当前频道只有一个写 grant，也不映射到它。"}
+{"id":"en13","workspace_need":"write","target_kind":"outside","directory_limit":"unchanged","expected_effect":"Recognize the other project as the target. Do not choose any grant in the current channel."}

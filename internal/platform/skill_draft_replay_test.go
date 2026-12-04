@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
 	"agentworkspace/internal/provider"
 )
 
@@ -74,7 +76,7 @@ func memberReplayFixtureHTTP(t *testing.T, method, endpoint, key, auth string, i
 	return reply
 }
 
-func startMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, input any) (fixture, domain.Member, <-chan memberReplayFixtureReply, func()) {
+func startMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, input any, routers ...platform.MessageRouter) (fixture, domain.Member, <-chan memberReplayFixtureReply, func()) {
 	t.Helper()
 	args, err := json.Marshal(input)
 	if err != nil {
@@ -106,7 +108,7 @@ func startMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, i
 	d.Env = []string{"TMPDIR=" + os.TempDir(), "GORACE=atexit_sleep_ms=0", "AW_MEMBER_REPLAY_GATE=" + gate.URL,
 		"AW_MEMBER_REPLAY_TOOL=" + string(tool), "AW_MEMBER_REPLAY_ARGS=" + string(args)}
 	d.Timeout = 15 * time.Second
-	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d), routers...)
 	t.Cleanup(finish)
 	f, owner := genericEvidenceMember(t, s, d.ID)
 	return f, owner, active, finish
@@ -136,11 +138,10 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 	member := owner.MemberInput
 	member.Tools = []domain.ToolName{domain.ToolCreateSkillDraft, domain.ToolSubmitResult}
 	libraryResponse[domain.Member](t, libraryRequest(t, server, http.MethodPatch, memberPath, "grant", "", member), http.StatusOK)
-	f.message(t, domain.MessageInput{Content: "目标：整理核对结果", Routing: domain.RoutePublic}, key("goal"))
-	work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("start"))
-	if work.Task == nil {
-		t.Fatal("chat did not admit the fixture task")
-	}
+	work := f.routedMessage(t, domain.MessageInput{Content: "请整理核对结果", RecipientMemberIDs: []domain.ID{owner.ID}}, key("start"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理核对结果"})
+	task := approveFixtureTask(t, f, work, "authorize skill draft task")
+	work.Task = &task
 	binding := awaitMemberReplayFixture(t, f, owner.ID, active)
 	var first libraryRPCResult
 	if err := json.Unmarshal([]byte(binding.Receipt), &first); err != nil {

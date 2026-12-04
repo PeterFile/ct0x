@@ -141,7 +141,7 @@ func TestVerificationFindsLocalSubmissionSealFromLinkedAttempt(t *testing.T) {
 		}
 	}()
 	path := f.path()
-	linked := f.message(t, domain.MessageInput{Content: "新话题：在关联话题交付", Routing: domain.RoutePublic}, key("linked delivery topic")).Message
+	linked := f.publicTopicMessage(t, "新话题：在关联话题交付", "在关联话题交付", "linked delivery topic").Message
 	var selected domain.TaskWorkInput
 	sliceRequest(t, f.server.Handler, "POST", path+"/work-inputs", domain.WorkInput{
 		ThreadID: linked.ThreadID, Content: "本版必须保留抽样列表", Constraint: "仅用本话题的样本",

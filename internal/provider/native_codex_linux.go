@@ -109,7 +109,7 @@ func prepareNativeCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if err != nil {
 		return nil, err
 	}
-	run.egress, err = newNativeModelEgress(ctx, stage)
+	run.egress, err = newScopedNativeModelEgress(ctx, stage, nativeChatGPTAndAPI)
 	if err != nil {
 		return nil, err
 	}

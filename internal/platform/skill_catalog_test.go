@@ -26,7 +26,7 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := &testProvider{runs: make(chan domain.RunRequest, 1)}
-		s, err := platform.New(platform.Config{DataDir: dataDir, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
+		s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: dataDir, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
 		if err != nil {
 			_ = db.Close()
 			t.Fatal(err)

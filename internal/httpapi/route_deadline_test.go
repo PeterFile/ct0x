@@ -1,0 +1,76 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+type routeDeadlineService struct {
+	domain.Service
+	onRequest func(context.Context)
+}
+
+func (s routeDeadlineService) SendMessage(ctx context.Context, scope domain.Scope, _ domain.MessageInput, _ domain.Mutation) (domain.MessageResult, error) {
+	s.onRequest(ctx)
+	return domain.MessageResult{Message: domain.Message{ID: "saved", Scope: scope}}, nil
+}
+func (s routeDeadlineService) CreateProject(ctx context.Context, _ domain.ProjectInput, _ domain.Mutation) (domain.Project, error) {
+	s.onRequest(ctx)
+	return domain.Project{ID: "saved"}, nil
+}
+
+type routeDeadlineWriter struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (w *routeDeadlineWriter) SetWriteDeadline(d time.Time) error {
+	w.deadline = d
+	return nil
+}
+
+func TestMessageMutationHasDedicatedRequestAndWriteDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		body string
+		want time.Duration
+	}{
+		{"/api/v1/projects/example/channels/example/messages", `{"content":"fixture"}`, messageRequestTimeout},
+		{"/api/v1/projects", `{"name":"fixture"}`, restRequestTimeout},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			var observed time.Time
+			app := routeDeadlineService{onRequest: func(ctx context.Context) {
+				var ok bool
+				observed, ok = ctx.Deadline()
+				if !ok {
+					t.Fatal("mutation context has no deadline")
+				}
+			}}
+			server := serverFor(t, app, DefaultAddress)
+			request := httptest.NewRequest(http.MethodPost, "http://"+DefaultAddress+tc.path, strings.NewReader(tc.body))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Idempotency-Key", "test-deadline")
+			response := &routeDeadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+			start := time.Now()
+			server.Handler.ServeHTTP(response, request)
+			used := observed.Sub(start)
+			if response.Code != http.StatusCreated || used < tc.want-2*time.Second || used > tc.want+2*time.Second {
+				t.Fatalf("status %d with deadline %s, want %s", response.Code, used, tc.want)
+			}
+			if tc.want == messageRequestTimeout {
+				if response.deadline.Sub(observed) != restWriteTimeout-restRequestTimeout {
+					t.Fatalf("response deadline %s differed from request deadline %s", response.deadline, observed)
+				}
+			} else if !response.deadline.IsZero() {
+				t.Fatalf("ordinary route received extended deadline %s", response.deadline)
+			}
+		})
+	}
+}

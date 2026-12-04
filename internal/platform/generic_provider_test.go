@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
@@ -202,11 +203,7 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 		AllowPreparation: true, AllowAutoText: true, DiscussionBudget: 4}, key("allow task collaboration")); err != nil {
 		t.Fatal(err)
 	}
-	f.message(t, domain.MessageInput{Content: "目标：求出结果", Routing: domain.RoutePublic}, key("goal"))
-	work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("start"))
-	if work.Task == nil {
-		t.Fatal("chat did not admit the fixture task")
-	}
+	work := registryFixtureTextTask(t, f, owner)
 	waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
 	delegate, err := s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "协作者", ProviderID: d.ID,
 		Tools: []domain.ToolName{domain.ToolHandbackWork}}, key("delegate member"))
@@ -242,11 +239,7 @@ func TestGenericRegistryVerifierMCPDoesNotEstablishMemberCapability(t *testing.T
 	d.NoAccount = true
 	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
 	f, owner := genericEvidenceMember(t, s, d.ID)
-	f.message(t, domain.MessageInput{Content: "目标：求出结果", Routing: domain.RoutePublic}, key("goal"))
-	work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("start"))
-	if work.Task == nil {
-		t.Fatal("chat did not admit the fixture task")
-	}
+	work := registryFixtureTextTask(t, f, owner)
 	ownerRun := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
 	if ownerRun.Attempt == nil {
 		t.Fatal("fixture task did not create an attempt")
@@ -300,11 +293,7 @@ func TestVerificationRequestRejectsUnsupportedAdapterREST(t *testing.T) {
 			}
 			s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, descriptors...))
 			f, owner := genericEvidenceMember(t, s, descriptors[0].ID)
-			f.message(t, domain.MessageInput{Content: "目标：求出结果", Routing: domain.RoutePublic}, key("goal"))
-			work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("start"))
-			if work.Task == nil {
-				t.Fatal("chat did not admit the fixture task")
-			}
+			work := registryFixtureTextTask(t, f, owner)
 			ownerRun := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
 			if ownerRun.Attempt == nil {
 				t.Fatal("fixture task did not create an attempt")
@@ -326,6 +315,15 @@ func TestVerificationRequestRejectsUnsupportedAdapterREST(t *testing.T) {
 			}
 		})
 	}
+}
+
+func registryFixtureTextTask(t *testing.T, f fixture, owner domain.Member) domain.MessageResult {
+	t.Helper()
+	work := f.routedMessage(t, domain.MessageInput{Content: "请提交确定结果", RecipientMemberIDs: []domain.ID{owner.ID}}, key("start"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "提交确定结果"})
+	task := approveFixtureTask(t, f, work, "authorize registry task")
+	work.Task = &task
+	return work
 }
 
 func assertGenericEvidence(t *testing.T, got domain.ProviderStatus, connectivity domain.ConnectivityState, mcp bool) {
@@ -451,7 +449,7 @@ func genericEvidenceDescriptor(t *testing.T, root, mode string, transport provid
 		Capabilities: domain.AdapterCapabilities{MCP: transport == provider.TransportACP}}
 }
 
-func openGenericEvidenceService(t *testing.T, root string, registry *provider.Registry) (*platform.Service, func()) {
+func openGenericEvidenceService(t *testing.T, root string, registry *provider.Registry, routers ...platform.MessageRouter) (*platform.Service, func()) {
 	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
@@ -460,7 +458,11 @@ func openGenericEvidenceService(t *testing.T, root string, registry *provider.Re
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data"), MCPURL: "http://" + address + domain.MemberMCPPath}, db, registry)
+	var router platform.MessageRouter = testMessageRouter(fixtureDiscussion)
+	if len(routers) > 0 {
+		router = routers[0]
+	}
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data"), MessageRouter: router, MCPURL: "http://" + address + domain.MemberMCPPath}, db, registry)
 	if err != nil {
 		_ = db.Close()
 		t.Fatal(err)

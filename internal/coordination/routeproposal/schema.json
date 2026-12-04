@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Chat route proposal",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "intent",
+    "topic",
+    "goal_summary",
+    "objective_ref",
+    "acceptance_criterion",
+    "speaker_refs",
+    "workspace_need",
+    "clarification",
+    "workspace_target",
+    "directory_limit"
+  ],
+  "properties": {
+    "intent": {
+      "enum": [
+        "discuss",
+        "discuss_only",
+        "request_work",
+        "begin_work",
+        "add_constraint",
+        "hold_work",
+        "clarify"
+      ]
+    },
+    "topic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "candidate_ref",
+        "new_title"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "timeline",
+            "existing",
+            "new",
+            "unclear"
+          ]
+        },
+        "candidate_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 32
+        },
+        "new_title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 120
+        }
+      }
+    },
+    "goal_summary": {
+      "type": "string",
+      "maxLength": 400
+    },
+    "objective_ref": {
+      "enum": ["U1", "U2", "U3", "U4", "U5", "U6", null]
+    },
+    "acceptance_criterion": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["source_ref", "quote"],
+      "properties": {
+        "source_ref": {
+          "enum": ["U0", "U1", "U2", "U3", "U4", "U5", "U6"]
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      }
+    },
+    "speaker_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 32
+      },
+      "maxItems": 6
+    },
+    "workspace_need": {
+      "enum": [
+        "none",
+        "read",
+        "write",
+        "unclear"
+      ]
+    },
+    "clarification": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "workspace_target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "root_ref"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "none",
+            "current_project",
+            "candidate_root",
+            "outside",
+            "unclear"
+          ]
+        },
+        "root_ref": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 24
+        }
+      }
+    },
+    "directory_limit": {
+      "enum": [
+        "unchanged",
+        "read_only",
+        "no_access"
+      ]
+    }
+  }
+}

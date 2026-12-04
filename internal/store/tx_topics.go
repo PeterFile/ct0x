@@ -9,10 +9,10 @@ func (r repository) TopicCandidates(s domain.Scope, q domain.PageQuery) (domain.
 		AND f.task_id='' AND f.task_revision=0 AND f.is_head=1 AND f.kind='goal'
 		AND m.source_kind='local_user_chat' AND `+effectiveThread+`=t.id
 		ORDER BY f.revision DESC LIMIT 1
-	), '') FROM threads t WHERE t.project_id=? AND t.channel_id=? AND t.status='open' AND t.topic_key<>'channel'`,
+	), ''), t.created_at FROM threads t WHERE t.project_id=? AND t.channel_id=? AND t.status='open' AND t.topic_key<>'channel'`,
 		s, "t.id", s.ProjectID, s.ChannelID)
 	return readPage(r, func(row scanner) (t domain.TopicCandidate, err error) {
-		err = row.Scan(&t.ThreadID, &t.TopicKey, &t.Title, &t.IssueID, &t.Goal)
+		err = row.Scan(&t.ThreadID, &t.TopicKey, &t.Title, &t.IssueID, &t.Goal, when(&t.CreatedAt))
 		return
-	}, q, func(t domain.TopicCandidate) []string { return []string{t.TopicKey, string(t.ThreadID)} }, query, "t.topic_key, t.id", args...)
+	}, q, func(t domain.TopicCandidate) []string { return timeKey(t.CreatedAt, t.ThreadID) }, query, "t.created_at, t.id", args...)
 }

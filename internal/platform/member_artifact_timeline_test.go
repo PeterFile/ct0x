@@ -72,7 +72,7 @@ func TestMemberTimelineRecordsAuthorizedArtifactReads(t *testing.T) {
 		sliceRequest(t, h, "POST", grantPath, in, mutation, http.StatusCreated, &grant)
 		return grant
 	}
-	otherThread := f.message(t, domain.MessageInput{Content: "话题：其他样本核对", Routing: domain.RoutePublic}, key("other thread")).Message.ThreadID
+	otherThread := f.fixtureTopic(t, "其他样本核对", "other artifact grant thread").ThreadID
 	if otherThread == scope.ThreadID || otherThread == "" {
 		t.Fatal("the wrong-scope grant requires another existing thread")
 	}

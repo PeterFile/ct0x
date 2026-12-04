@@ -25,6 +25,7 @@ type toolSchema struct {
 	AdditionalProperties *bool                  `json:"additionalProperties,omitempty"`
 	Required             []string               `json:"required,omitempty"`
 	Items                *toolSchema            `json:"items,omitempty"`
+	Enum                 []string               `json:"enum,omitempty"`
 	Minimum              int                    `json:"minimum,omitempty"`
 	Maximum              int                    `json:"maximum,omitempty"`
 }
@@ -63,6 +64,16 @@ func schemaFor(t reflect.Type) toolSchema {
 				child.validate = func(value string) bool { return bounded(value, 2048) }
 			case "idempotency_key":
 				child.validate = validKey
+			case "policy_operation":
+				child.Enum = []string{string(domain.TextWork), string(domain.ReadOnlyInvestigation), string(domain.WorkspaceWrite)}
+				child.validate = func(value string) bool {
+					switch domain.PolicyOperation(value) {
+					case domain.TextWork, domain.ReadOnlyInvestigation, domain.WorkspaceWrite:
+						return true
+					default:
+						return false
+					}
+				}
 			}
 			fields[name] = child
 			if options != "omitempty" && t != reflect.TypeFor[domain.ToolReadArtifactInput]() {

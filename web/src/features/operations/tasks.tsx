@@ -178,7 +178,7 @@ function TaskDetailsView(props: TaskProps) {
       </Form>
     </details>}
     <Attempts {...props} />
-    <Inputs {...props} />
+    <Inputs key={props.task.id} {...props} />
     <TaskCollaboration {...props} />
     <Results {...props} />
     <details><summary>依赖与版本钉选</summary>
@@ -250,6 +250,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
 
 function Inputs({ context, write, path, task }: TaskProps) {
   const endpoint = path + "/work-inputs";
+  const [constraint, setConstraint] = useState("");
   const inputs = usePage<TaskWorkInput>(context, endpoint);
   return <details><summary>工作输入与约束版本</summary>
     <section>
@@ -269,11 +270,21 @@ function Inputs({ context, write, path, task }: TaskProps) {
         ["受影响提交", impact.affected_submission_id], ["通知消息", impact.notice_message_id],
       ]} /></article>)}
       {task.status === "open" && <Form onSubmit={data => {
-        const body: WorkInput = { content: value(data, "content"), constraint: optional(data, "constraint"), thread_id: task.thread_id };
+        const body: WorkInput = { content: value(data, "content"), thread_id: task.thread_id };
+        if (constraint.trim()) {
+          body.constraint = constraint.trim();
+          body.constraint_mode = value(data, "constraint_mode") === "replace" ? "replace" : "append";
+          const limit = value(data, "directory_limit");
+          body.directory_limit = limit === "read_only" || limit === "no_access" ? limit : "unchanged";
+        }
         return write.send(endpoint, "POST", body, "工作输入已记录。");
       }}>
         <Field name="content" label="补充输入" multiline required />
-        <Field name="constraint" label="更新后的约束" multiline />
+        <label>任务约束<textarea value={constraint} onChange={event => setConstraint(event.currentTarget.value)} /></label>
+        {constraint.trim() && <>
+          <Select name="constraint_mode" label="约束处理" options={[["append", "追加约束"], ["replace", "替换当前约束"]]} />
+          <Select name="directory_limit" label="目录限制" placeholder="选择目录限制" required options={[["unchanged", "不增加目录限制"], ["read_only", "仅允许读取获准目录"], ["no_access", "禁止访问目录"]]} />
+        </>}
         <Submit busy={write.busy} label="提交工作输入" />
       </Form>}
     </section>

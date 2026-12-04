@@ -10,17 +10,19 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
-func directoryAuthorityFixture(t *testing.T) (fixture, *http.Server, domain.WorkspaceGrant) {
+func directoryAuthorityFixture(t *testing.T, router directoryRouter) (fixture, *http.Server, domain.WorkspaceGrant) {
 	t.Helper()
-	f := newFixture(t)
+	root := t.TempDir()
+	f := newFixtureWithRouter(t, router, root)
 	worker := f.member(t, "执行成员", domain.Permanent)
 	api := libraryAPI(t, f)
 	path := channelAPI(f.scope)
 	grant := libraryResponse[domain.WorkspaceGrant](t, libraryRequest(t, api, http.MethodPost, path+"/workspace-grants", "directory", "",
-		domain.GrantInput{MemberID: worker.ID, Root: t.TempDir(), Scope: domain.ReadWrite}), http.StatusCreated)
+		domain.GrantInput{MemberID: worker.ID, Root: root, Scope: domain.ReadWrite}), http.StatusCreated)
 	if err := os.WriteFile(filepath.Join(grant.Root, "sample.txt"), []byte(investigationSample), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +59,15 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 		{name: "explicit read only", content: "请只读调查工作区，不要修改文件或写入工作区。", want: domain.ReadOnlyInvestigation},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, api, grant := directoryAuthorityFixture(t)
+			f, api, grant := directoryAuthorityFixture(t, directoryRouter(func(text string) directoryRoute {
+				if text != tc.content {
+					return directoryRoute{operation: domain.TextWork}
+				}
+				if tc.want == "" {
+					return directoryRoute{intent: routeproposal.Clarify, limit: routeproposal.NoAccess}
+				}
+				return directoryRoute{operation: tc.want}
+			}))
 			in := domain.MessageInput{Content: tc.content}
 			if tc.goal != "" {
 				goal := readInvestigationChat(t, api, f.scope, "goal", domain.MessageInput{Content: tc.goal, Routing: domain.RoutePublic})
@@ -66,9 +76,8 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 			request := readInvestigationChat(t, api, f.scope, "request", in)
 			scope := request.Message.Scope
 			if request.Task == nil {
-				if tc.want != "" || request.Decision == nil || request.Decision.Question.PolicyOperation != domain.WorkspaceWrite ||
-					len(request.Decision.Question.Options) != 1 || request.Decision.Question.Options[0].Effect != "dismiss" ||
-					request.Decision.Question.Options[0].GrantID != "" {
+				if tc.want != "" || request.Decision != nil || request.Message.Route == nil ||
+					request.Message.Route.Status != domain.MessageRouteClarification || len(request.Deliveries) != 0 {
 					t.Fatalf("unexpected directory admission response: task=%t, decision=%+v", request.Task != nil, request.Decision)
 				}
 				tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet,
@@ -76,7 +85,7 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 				if len(tasks.Items) != 0 {
 					t.Fatal("denied directory request persisted a task")
 				}
-				t.Log("HTTP 201 saved the request with a dismiss-only decision and no directory task")
+				t.Log("HTTP 201 saved the request as a clarification without directory authority")
 				follow := readInvestigationChat(t, api, scope, "follow-up", domain.MessageInput{ThreadID: scope.ThreadID,
 					Content: "请整理群消息，只提交文字摘要。"})
 				if follow.Task == nil || follow.Decision != nil {
@@ -157,44 +166,41 @@ func checkDirectoryRun(t *testing.T, f fixture, api *http.Server, task domain.ID
 func TestReadExclusionFencesDirectoryClaimAndResume(t *testing.T) {
 	for _, operation := range []struct {
 		name, request string
+		op            domain.PolicyOperation
 	}{
-		{"write", "请修改代码。"},
-		{"read", "请调查工作区的样本。"},
+		{"write", "请修改代码。", domain.WorkspaceWrite},
+		{"read", "请调查工作区的样本。", domain.ReadOnlyInvestigation},
 	} {
 		for _, routing := range []domain.Routing{domain.RoutePublic, domain.RouteDefault} {
 			t.Run(operation.name+"/"+string(routing), func(t *testing.T) {
-				f, api, grant := directoryAuthorityFixture(t)
+				const restriction = "约束：不要读取工作区。"
+				f, api, grant := directoryAuthorityFixture(t, directoryRouter(func(text string) directoryRoute {
+					if text == restriction {
+						return directoryRoute{intent: routeproposal.AddConstraint, limit: routeproposal.NoAccess}
+					}
+					return directoryRoute{operation: operation.op}
+				}))
 				admitted := readInvestigationChat(t, api, f.scope, "admit", domain.MessageInput{Content: operation.request})
 				if admitted.Task == nil || admitted.Decision != nil {
 					t.Fatal("fixture did not admit directory work before the constraint")
 				}
 				scope := admitted.Message.Scope
 				path := channelAPI(scope) + "/tasks/" + string(admitted.Task.ID)
-				const restriction = "约束：不要读取工作区。"
 				constraint := readInvestigationChat(t, api, scope, "constraint", domain.MessageInput{ThreadID: scope.ThreadID, Routing: routing, Content: restriction})
 				reopenFixture(t, &f)
 				api = libraryAPI(t, f)
 				if routing == domain.RoutePublic {
 					statePath := channelAPI(scope) + "/threads/" + string(scope.ThreadID) + "/state"
 					facts := libraryResponse[[]domain.ThreadFact](t, libraryRequest(t, api, http.MethodGet, statePath, "", "", nil), http.StatusOK)
-					if !slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool {
-						return fact.Kind == domain.ThreadConstraint && fact.SourceMessageID == constraint.Message.ID && fact.Content == restriction
-					}) {
-						t.Fatal("thread constraint did not persist")
+					if slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool { return fact.SourceMessageID == constraint.Message.ID }) {
+						t.Fatal("visibility-only message acquired constraint authority")
 					}
-					for _, op := range []domain.PolicyOperation{domain.ReadOnlyInvestigation, domain.WorkspaceWrite} {
-						previewPath := channelAPI(scope) + "/policy/preview?thread_id=" + string(scope.ThreadID)
-						preview := libraryResponse[domain.PolicyPreview](t, libraryRequest(t, api, http.MethodPost, previewPath, "", "",
-							domain.PolicyPreviewInput{Operation: op}), http.StatusOK)
-						if preview.Eligible || len(preview.GrantIDs) != 0 {
-							t.Errorf("preview still offered %s after the read exclusion", op)
-						}
-					}
-				} else {
-					inputs := libraryResponse[domain.Page[domain.TaskWorkInput]](t, libraryRequest(t, api, http.MethodGet, path+"/work-inputs", "", "", nil), http.StatusOK)
-					if len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != constraint.Message.ID || inputs.Items[0].Constraint != restriction || inputs.Items[0].TaskRevision <= admitted.Task.Revision {
-						t.Fatal("task constraint did not persist at the new revision")
-					}
+					checkDirectoryRun(t, f, api, admitted.Task.ID, grant, operation.op)
+					return
+				}
+				inputs := libraryResponse[domain.Page[domain.TaskWorkInput]](t, libraryRequest(t, api, http.MethodGet, path+"/work-inputs", "", "", nil), http.StatusOK)
+				if len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != constraint.Message.ID || inputs.Items[0].Constraint != restriction || inputs.Items[0].TaskRevision <= admitted.Task.Revision {
+					t.Fatal("task constraint did not persist at the new revision")
 				}
 				work := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, path, "", "", nil), http.StatusOK)
 				if work.Mandate == nil || !slices.Equal(work.Mandate.GrantIDs, []domain.ID{grant.ID}) {
@@ -242,7 +248,12 @@ func TestReadExclusionFencesPendingDirectoryDecision(t *testing.T) {
 		{domain.ReadOnlyInvestigation, "请调查工作区的样本。"},
 	} {
 		t.Run(string(tc.op), func(t *testing.T) {
-			f, api, grant := directoryAuthorityFixture(t)
+			f, api, grant := directoryAuthorityFixture(t, directoryRouter(func(text string) directoryRoute {
+				if text == tc.request {
+					return directoryRoute{operation: tc.op}
+				}
+				return directoryRoute{intent: routeproposal.AddConstraint, limit: routeproposal.NoAccess}
+			}))
 			libraryResponse[domain.Policy](t, libraryRequest(t, api, http.MethodPut, channelAPI(f.scope)+"/policy", "require-approval", "",
 				domain.PolicyInput{Tier: domain.AuthorizedWrite}), http.StatusOK)
 			pending := readInvestigationChat(t, api, f.scope, "pending", domain.MessageInput{Content: tc.request})
@@ -257,8 +268,7 @@ func TestReadExclusionFencesPendingDirectoryDecision(t *testing.T) {
 				t.Fatal("fixture did not offer a permanent directory choice")
 			}
 			scope := pending.Message.Scope
-			readInvestigationChat(t, api, scope, "constraint", domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RoutePublic,
-				Content: "约束：不要读取工作区。"})
+			readInvestigationChat(t, api, scope, "constraint", domain.MessageInput{ThreadID: scope.ThreadID, Content: "约束：不要读取工作区。"})
 			answerPath := "/api/v1/me/decisions/" + string(d.ID) + "/answer"
 			answer := libraryRequest(t, api, http.MethodPost, answerPath, "answer-stale-choice", "", domain.AnswerInput{Version: d.Version, OptionIndex: &choice})
 			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet,

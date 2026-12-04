@@ -396,7 +396,7 @@ func TestProviderReceivesExactTextDependency(t *testing.T) {
 	channel := channelAPI(f.scope)
 	upstream := sliceTask(t, h, f, "同话题文本来源", nil)
 	old := sliceSubmit(t, h, f, upstream)
-	otherThread := f.message(t, domain.MessageInput{Content: "话题：隔离的文本来源", Routing: domain.RoutePublic}, key("other topic")).Message.ThreadID
+	otherThread := f.publicTopicMessage(t, "话题：隔离的文本来源", "隔离的文本来源", "other topic").Message.ThreadID
 	if otherThread == upstream.ThreadID {
 		t.Fatal("source tasks must be in different threads")
 	}

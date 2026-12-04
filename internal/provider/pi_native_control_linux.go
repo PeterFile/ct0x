@@ -151,7 +151,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if err != nil {
 		return nil, err
 	}
-	plan := nativeControlPlan{Profile: profile, PiStage: run.dir, PiFixtureCA: len(options.modelCA) > 0}
+	plan := nativeControlPlan{Profile: profile, Egress: true, PiStage: run.dir, PiFixtureCA: len(options.modelCA) > 0}
 	if req.MCPURL != "" {
 		endpoint, err := nativeControlMCPEndpoint(req.MCPURL)
 		if err != nil {

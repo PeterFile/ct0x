@@ -276,7 +276,7 @@ func openProviderStatusService(t *testing.T, root string, p domain.Provider) (*p
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data"), MaxActive: 2,
+	s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: filepath.Join(root, "data"), MaxActive: 2,
 		MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
 	if err != nil {
 		db.Close()

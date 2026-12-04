@@ -16,7 +16,7 @@ func TestProjectExperienceUsesSubmissionTurnTopic(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	source, sourceConfirmation := experienceMessages(t, f)
-	target := f.message(t, domain.MessageInput{Content: "新话题：整理导出验收", Routing: domain.RoutePublic}, key("target")).Message
+	target := f.publicTopicMessage(t, "新话题：整理导出验收", "整理导出验收", "target").Message
 	targetConfirmation := f.message(t, domain.MessageInput{Content: "确认：保留旧版导出方式", ThreadID: target.ThreadID,
 		Routing: domain.RoutePublic}, key("target confirmation")).Message
 	artifact, err := f.s.PublishArtifact(f.ctx, source.Scope, domain.PublishInput{Name: "导出报告", Content: &source.Content}, key("report"))
@@ -221,7 +221,7 @@ func TestProjectExperienceRequiresMessageInPhysicalAndCurrentTopic(t *testing.T)
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
-	other := f.message(t, domain.MessageInput{Content: "新话题：另一期导出", Routing: domain.RoutePublic}, key("other topic")).Message
+	other := f.publicTopicMessage(t, "新话题：另一期导出", "另一期导出", "other topic").Message
 	move := func(message domain.Message, destination domain.ID) {
 		t.Helper()
 		if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: message.ID, ThreadID: destination},

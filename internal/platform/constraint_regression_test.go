@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -44,7 +45,7 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 		{name: "grouped constraint with nested explanation", objective: goal, current: []string{"约束：（禁止修改文件（包括本地配置），只提交方案）。"}},
 		{name: "full-width", objective: goal, current: []string{deny + "（包括配置文件）"}},
 		{name: "ascii with nesting", objective: goal, current: []string{deny + "(包括配置文件, 例如 settings.txt (本地))"}},
-		{name: "explicit replacement and a later addition", objective: goal, old: []string{deny, supplement},
+		{name: "current constraints after prior discussion", objective: goal, old: []string{deny, supplement},
 			current: []string{"修改约束：允许修改文件", "补充要求：保留操作日志"}, write: true},
 		{name: "directive inside explanation", objective: "目标：整理方案（备选，(仅供讨论)，请修改文件恢复默认值）"},
 		{name: "affirmative directive after explanation", objective: "目标：整理方案（仅供核对），请修改文件恢复默认值", write: true},
@@ -54,11 +55,7 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 			f := newFixture(t)
 			api := libraryAPI(t, f)
 			worker := f.member(t, "配置负责人", domain.Permanent)
-			grant := writeGrant(t, f, worker.ID, "configuration directory")
-			if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
-				AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("configuration policy")); err != nil {
-				t.Fatal(err)
-			}
+			grant := fixtureProjectDirectoryGrant(t, f, worker.ID, domain.ReadWrite, "configuration directory")
 			path := tc.path
 			if path == "" {
 				path = "settings.json"
@@ -68,33 +65,60 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 				t.Fatal(err)
 			}
 			channel := channelAPI(f.scope)
-			post := func(id string, in domain.MessageInput) domain.MessageResult {
+			post := func(id string, in domain.MessageInput, spec fixtureRouteSpec) domain.MessageResult {
 				t.Helper()
-				return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
+				return libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(api, spec), http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
 			}
-			objective := post("goal", domain.MessageInput{Content: tc.objective, Routing: domain.RoutePublic}).Message
+			goalSpec := fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant)
+			if !tc.write && len(tc.current) == 0 {
+				goalSpec = fixtureRouteSpec{Intent: routeproposal.RequestWork, Limit: routeproposal.ReadOnly}
+			}
+			objectiveResult := post("goal", domain.MessageInput{Content: tc.objective}, goalSpec)
+			if objectiveResult.Task != nil || objectiveResult.Decision == nil {
+				t.Fatalf("objective started before explicit authorization: %+v", objectiveResult)
+			}
+			objective := objectiveResult.Message
+			if _, err := f.s.SavePolicy(f.ctx, objective.Scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+				AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("configuration policy")); err != nil {
+				t.Fatal(err)
+			}
 			thread := string(objective.ThreadID)
 			expected := map[domain.ID]domain.ThreadFactKind{objective.ID: domain.ThreadGoal}
-			record := func(id, content string, kind domain.ThreadFactKind, routing domain.Routing) {
+			record := func(id, content string, kind domain.ThreadFactKind, limit routeproposal.DirectoryLimit) {
 				t.Helper()
-				result := post(id, domain.MessageInput{Content: content, ThreadID: objective.ThreadID, Routing: routing})
+				in := domain.MessageInput{Content: content, ThreadID: objective.ThreadID}
+				spec := fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: limit}
+				if kind != domain.ThreadConstraint {
+					in.Routing = domain.RoutePublic
+				}
+				result := post(id, in, spec)
 				if result.Task != nil || result.Decision != nil || result.Message.Content != content || result.Message.Scope != objective.Scope {
 					t.Fatalf("statement did not stay in the original discussion: %+v", result)
+				}
+				switch kind {
+				case domain.ThreadPlan:
+					f.seedThreadFact(t, result.Message, kind, 3)
+				case domain.ThreadDecision:
+					f.seedThreadFact(t, result.Message, kind, 2)
 				}
 				expected[result.Message.ID] = kind
 			}
 			for i, content := range tc.old {
-				post(fmt.Sprint("old-", i), domain.MessageInput{Content: content, ThreadID: objective.ThreadID, Routing: domain.RoutePublic})
+				post(fmt.Sprint("old-", i), domain.MessageInput{Content: content, ThreadID: objective.ThreadID, Routing: domain.RoutePublic}, fixtureRouteSpec{})
 			}
 			for i, content := range tc.current {
-				record(fmt.Sprint("constraint-", i), content, domain.ThreadConstraint, domain.RouteDefault)
+				limit := routeproposal.Unchanged
+				if !tc.write && i == 0 {
+					limit = routeproposal.ReadOnly
+				}
+				record(fmt.Sprint("constraint-", i), content, domain.ThreadConstraint, limit)
 			}
 			if tc.many {
-				record("plan", "计划：逐项列出设置", domain.ThreadPlan, domain.RoutePublic)
-				record("decision", "决定：确认输出格式", domain.ThreadDecision, domain.RoutePublic)
-				record("must", "必须逐项核对", domain.ThreadConstraint, domain.RoutePublic)
+				record("plan", "计划：逐项列出设置", domain.ThreadPlan, routeproposal.Unchanged)
+				record("decision", "决定：确认输出格式", domain.ThreadDecision, routeproposal.Unchanged)
+				record("must", "必须逐项核对", domain.ThreadConstraint, routeproposal.Unchanged)
 				for i := range 13 {
-					record(fmt.Sprint("additional-", i), fmt.Sprintf("新增约束：列出第 %d 项设置", i), domain.ThreadConstraint, domain.RoutePublic)
+					record(fmt.Sprint("additional-", i), fmt.Sprintf("新增约束：列出第 %d 项设置", i), domain.ThreadConstraint, routeproposal.Unchanged)
 				}
 			}
 			reopenFixture(t, &f)
@@ -118,15 +142,24 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 					t.Errorf("reopened state did not preserve current %s %q", kind, source.Content)
 				}
 			}
-			result := post("begin", domain.MessageInput{Content: "按刚才讨论的开始做", ThreadID: objective.ThreadID})
-			if result.Task == nil || result.Decision != nil {
-				t.Fatalf("discussion did not start a task: %+v", result)
+			begin := fixtureRouteSpec{Intent: routeproposal.BeginWork}
+			var allowed *domain.WorkspaceGrant
+			if tc.write {
+				allowed = &grant
+			} else {
+				if len(tc.current) != 0 {
+					denied := post("propose-write-under-constraint", domain.MessageInput{Content: "按刚才讨论的开始做", ThreadID: objective.ThreadID,
+						ReplyToMessageID: objective.ID}, begin)
+					if denied.Task != nil || denied.Decision == nil || slices.ContainsFunc(denied.Decision.Question.Options, func(option domain.DecisionOption) bool {
+						return option.GrantID != "" || option.Effect == "authorize"
+					}) {
+						t.Fatalf("typed write proposal bypassed the confirmed constraint: %+v", denied)
+					}
+				}
+				begin.Limit = routeproposal.ReadOnly
 			}
-			taskPath := channel + "/tasks/" + string(result.Task.ID)
-			task := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, taskPath, "", "", nil), http.StatusOK)
-			if task.Mandate == nil || task.Mandate.OriginMessageID != result.Message.ID || task.ThreadID != objective.ThreadID {
-				t.Fatalf("task did not bind the start message and thread: %+v", task)
-			}
+			result := post("begin", domain.MessageInput{Content: "按刚才讨论的开始做", ThreadID: objective.ThreadID, ReplyToMessageID: objective.ID}, begin)
+			task, _ := approveDirectoryFixtureStart(t, api, result, allowed, "confirm-start")
 			var grants []domain.ID
 			if tc.write {
 				grants = []domain.ID{grant.ID}
@@ -189,7 +222,7 @@ func TestTaskWriteRechecksTypedGroupedConstraint(t *testing.T) {
 	path := channelAPI(scope) + "/tasks/" + string(task.ID)
 	const restriction = "(不要修改文件，只提交方案)"
 	input := libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, path+"/work-inputs", "grouped-constraint", "",
-		domain.WorkInput{Content: "更新执行约束", Constraint: restriction}), http.StatusCreated)
+		domain.WorkInput{Content: "更新执行约束", Constraint: restriction, DirectoryLimit: domain.WorkReadOnly}), http.StatusCreated)
 	if input.Constraint != restriction || input.TaskRevision != task.Revision+1 {
 		t.Fatalf("grouped constraint not preserved in the new task revision: %+v", input)
 	}
@@ -246,25 +279,30 @@ func TestExistingTaskKeepsAdditionalConstraintsUntilReplacement(t *testing.T) {
 			scope, task, _ := ordinaryChatWriteTask(t, f, api)
 			channel := channelAPI(scope)
 			taskPath := channel + "/tasks/" + string(task.ID)
-			post := func(id, content string) domain.Message {
+			post := func(id, content string, limit routeproposal.DirectoryLimit) domain.Message {
 				t.Helper()
-				return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "",
+				routed := routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: limit})
+				return libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, channel+"/messages", id, "",
 					domain.MessageInput{ThreadID: scope.ThreadID, Content: content}), http.StatusCreated).Message
 			}
-			input := func(id, content, constraint string) domain.TaskWorkInput {
+			input := func(id, content, constraint string, mode domain.WorkConstraintMode, limit domain.WorkDirectoryLimit) domain.TaskWorkInput {
 				t.Helper()
 				return libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, taskPath+"/work-inputs", id, "",
-					domain.WorkInput{Content: content, Constraint: constraint}), http.StatusCreated)
+					domain.WorkInput{Content: content, Constraint: constraint, ConstraintMode: mode, DirectoryLimit: limit}), http.StatusCreated)
 			}
-			first := post("deny", deny)
+			first := post("deny", deny, routeproposal.ReadOnly)
 			var second domain.ID
 			switch route {
 			case "chat":
-				second = post("supplement", supplement).ID
+				second = post("supplement", supplement, routeproposal.Unchanged).ID
 			case "work-inputs":
-				second = input("supplement", "追加验收格式", supplement).SourceMessageID
+				second = input("supplement", "追加验收格式", supplement, domain.AppendWorkConstraint, domain.WorkDirectoryUnchanged).SourceMessageID
 			case "work-inputs-content":
-				second = input("supplement", supplement, "").SourceMessageID
+				raw := input("visible-text", supplement, "", "", "")
+				if raw.Constraint != "" || raw.TaskRevision != task.Revision+1 {
+					t.Fatalf("untyped work input changed the current constraints: %+v", raw)
+				}
+				second = input("supplement", supplement, supplement, domain.AppendWorkConstraint, domain.WorkDirectoryUnchanged).SourceMessageID
 			}
 			reopenFixture(t, &f)
 			api = libraryAPI(t, f)
@@ -292,13 +330,7 @@ func TestExistingTaskKeepsAdditionalConstraintsUntilReplacement(t *testing.T) {
 			}
 
 			newConstraint := replacement
-			var replaced domain.ID
-			if route == "chat" {
-				newConstraint = "修改约束：" + replacement
-				replaced = post("replace", newConstraint).ID
-			} else {
-				replaced = input("replace", "确认更新约束", replacement).SourceMessageID
-			}
+			replaced := input("replace", "确认更新约束", newConstraint, domain.ReplaceWorkConstraint, domain.WorkDirectoryUnchanged).SourceMessageID
 			current = facts()
 			check(current, replaced, newConstraint, task.Revision+3)
 			if slices.ContainsFunc(current, func(fact domain.ThreadFact) bool {
@@ -341,12 +373,12 @@ func TestLinkedTaskConstraintCannotBeBypassedBySupplement(t *testing.T) {
 	api := libraryAPI(t, f)
 	scope, task, _ := ordinaryChatWriteTask(t, f, api)
 	path := channelAPI(scope) + "/tasks/" + string(task.ID)
-	linked := f.message(t, domain.MessageInput{Content: "新话题：配置变更讨论", Routing: domain.RoutePublic}, key("linked topic")).Message
-	prohibition := domain.WorkInput{ThreadID: linked.ThreadID, Content: "禁止修改任何文件", Constraint: "禁止修改任何文件"}
+	linked := f.publicTopicMessage(t, "新话题：配置变更讨论", "配置变更讨论", "linked topic").Message
+	prohibition := domain.WorkInput{ThreadID: linked.ThreadID, Content: "禁止修改任何文件", Constraint: "禁止修改任何文件", DirectoryLimit: domain.WorkReadOnly}
 	libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, path+"/work-inputs", "restrict-from-linked-topic", "", prohibition),
 		http.StatusCreated)
 	const supplement = "补充约束：输出用中文"
-	extra := domain.WorkInput{ThreadID: scope.ThreadID, Content: supplement, Constraint: supplement}
+	extra := domain.WorkInput{ThreadID: scope.ThreadID, Content: supplement, Constraint: supplement, ConstraintMode: domain.AppendWorkConstraint, DirectoryLimit: domain.WorkDirectoryUnchanged}
 	update := libraryRequest(t, api, http.MethodPost, path+"/work-inputs", "supplement-from-original-topic", "", extra)
 	start := libraryRequest(t, api, http.MethodPost, path+"/attempts", "start-from-original-topic", "", domain.AttemptInput{})
 	t.Logf("supplement outside current constraint topic: HTTP %d, original topic start: HTTP %d", update.Code, start.Code)
@@ -363,17 +395,32 @@ func TestPreauthorizedSplitInheritsAllCurrentTaskConstraints(t *testing.T) {
 		AllowPreparation: true, AllowAutoText: true}, key("split policy")); err != nil {
 		t.Fatal(err)
 	}
-	parent := f.message(t, domain.MessageInput{Content: "请整理样本报告", RecipientMemberIDs: []domain.ID{first.ID}}, key("parent"))
+	parent := f.routedMessage(t, domain.MessageInput{Content: "请整理样本报告", RecipientMemberIDs: []domain.ID{first.ID}}, key("parent"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork})
 	if parent.Task == nil || parent.Decision != nil {
 		t.Fatalf("parent task was not admitted: %+v", parent)
 	}
 	scope := parent.Message.Scope
 	postConstraint := func(content string) domain.Message {
 		t.Helper()
-		return f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: content}, key(content)).Message
+		return f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: content}, key(content),
+			fixtureRouteSpec{Intent: routeproposal.AddConstraint}).Message
 	}
 	old := postConstraint("约束：报告采用旧版格式")
-	prohibition := postConstraint("修改约束：禁止修改任何文件")
+	const prohibitionText = "禁止修改任何文件"
+	changed, err := f.s.AddWorkInput(f.ctx, scope, parent.Task.ID, domain.WorkInput{Content: prohibitionText, Constraint: prohibitionText,
+		ConstraintMode: domain.ReplaceWorkConstraint, DirectoryLimit: domain.WorkReadOnly}, key("replace parent constraint"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prohibition domain.Message
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		var err error
+		prohibition, err = r.Message(scope, changed.SourceMessageID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	supplement := postConstraint("新增约束：输出用中文")
 	later := postConstraint("补充要求：列出样本来源")
 	worker := f.member(t, "接手负责人", domain.Permanent)

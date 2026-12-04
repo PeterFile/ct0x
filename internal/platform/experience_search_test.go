@@ -8,7 +8,7 @@ import (
 
 func TestExperienceSearchMatchesApplicableVersion(t *testing.T) {
 	f := newFixture(t)
-	origin := f.message(t, domain.MessageInput{Content: "新话题：导出行数校对。", Routing: domain.RoutePublic}, key("xp-origin")).Message
+	origin := f.publicTopicMessage(t, "新话题：导出行数校对。", "导出行数校对。", "xp-origin").Message
 	confirmation := f.message(t, domain.MessageInput{Content: "确认：校对导出行数。", Routing: domain.RoutePublic, ReplyToMessageID: origin.ID}, key("xp-confirm")).Message
 	experience, err := f.s.SaveExperience(f.ctx, f.scope.ProjectID, domain.ExperienceInput{
 		ChannelID: f.scope.ChannelID, ThreadID: origin.ThreadID,

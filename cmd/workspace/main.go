@@ -94,9 +94,10 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	baseURL := "http://" + address
 	defer func() { err = errors.Join(err, adapter.Close()) }()
 	service, err := platform.New(platform.Config{
-		DataDir:   cfg.dataDir,
-		MaxActive: cfg.maxActive,
-		MCPURL:    baseURL + domain.MemberMCPPath,
+		DataDir:       cfg.dataDir,
+		MaxActive:     cfg.maxActive,
+		MCPURL:        baseURL + domain.MemberMCPPath,
+		MessageRouter: provider.NewMessageRouter(base),
 	}, db, adapter)
 	if err != nil {
 		return err

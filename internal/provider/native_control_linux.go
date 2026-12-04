@@ -53,6 +53,7 @@ const (
 type nativeCodexControlSpec struct {
 	Profile, ProjectDir, AuthPath, ConfigPath, EnvironmentsPath string
 	EgressSocket, MCPSocket, WorkerSocket                       string
+	ModelOnly                                                   bool
 }
 
 type nativeControlMount struct {
@@ -65,7 +66,8 @@ type nativeControlMount struct {
 
 type nativeControlPlan struct {
 	Profile     string
-	MCP         bool
+	Egress, MCP bool
+	ModelOnly   bool
 	PiStage     string
 	PiMCPPath   string
 	PiFixtureCA bool
@@ -127,7 +129,13 @@ func nativeControlCommand(executable string, args []string, cwd string, plan nat
 }
 
 func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (nativeControlPlan, error) {
-	plan := nativeControlPlan{Profile: spec.Profile, MCP: spec.MCPSocket != ""}
+	plan := nativeControlPlan{
+		Profile: spec.Profile, Egress: spec.EgressSocket != "", MCP: spec.MCPSocket != "", ModelOnly: spec.ModelOnly,
+	}
+	if (plan.ModelOnly && (plan.MCP || spec.WorkerSocket != "")) ||
+		(!plan.ModelOnly && (!plan.Egress || spec.WorkerSocket == "")) {
+		return plan, domain.Forbidden
+	}
 	for _, path := range []string{spec.ProjectDir, spec.Profile} {
 		if err := nativeControlCheckCanonical(path); err != nil {
 			return plan, err
@@ -140,6 +148,14 @@ func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (n
 	}
 	if err := nativeControlPrivate(spec.Profile, unix.S_IFDIR); err != nil {
 		return plan, err
+	}
+	if plan.ModelOnly {
+		if err := nativeControlPrivate(spec.ProjectDir, unix.S_IFDIR); err != nil {
+			return plan, err
+		}
+		if contents, err := os.ReadDir(spec.ProjectDir); err != nil || len(contents) != 0 {
+			return plan, domain.Forbidden
+		}
 	}
 	for _, other := range []string{spec.Profile, spec.AuthPath, spec.ConfigPath, spec.EnvironmentsPath,
 		spec.EgressSocket, spec.MCPSocket, spec.WorkerSocket} {
@@ -158,7 +174,7 @@ func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (n
 		{spec.WorkerSocket, nativeControlWorkerSocket, unix.S_IFSOCK},
 		{spec.MCPSocket, nativeControlMCPSocket, unix.S_IFSOCK},
 	} {
-		if input.target == nativeControlMCPSocket && !plan.MCP {
+		if input.path == "" && input.kind == unix.S_IFSOCK {
 			continue
 		}
 		if err := nativeControlPrivate(input.path, input.kind); err != nil {
@@ -229,7 +245,10 @@ func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (n
 		kind := st.Mode & unix.S_IFMT
 		access := uint64(nativeControlFileRead)
 		if kind == unix.S_IFDIR {
-			access = nativeControlDirExec
+			access = nativeControlDirRead
+			if !plan.ModelOnly {
+				access = nativeControlDirExec
+			}
 		}
 		if kind != unix.S_IFDIR && kind != unix.S_IFREG {
 			return plan, domain.Forbidden
@@ -336,32 +355,45 @@ func runNativeControl(plan nativeControlPlan) error {
 		}
 	}
 
-	cert, ca, err := nativeControlTLS()
-	if err != nil {
-		return err
+	cmd := exec.Command(nativeControlProgram, append([]string{nativeControlJailedArg}, os.Args[2:]...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	authDenied := "https://" + nativeControlAddress(nativeControlDeniedPort)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + nativeControlTmp,
+		"TMPDIR=" + nativeControlTmp, "CODEX_HOME=" + plan.Profile,
+		"CODEX_SQLITE_HOME=" + nativeControlState, "NO_PROXY=127.0.0.1",
+		"CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + authDenied + "/oauth/token",
+		"CODEX_REVOKE_TOKEN_URL_OVERRIDE=" + authDenied + "/oauth/revoke",
 	}
 	certPath := filepath.Join(nativeControlTmp, "proxy-ca.pem")
-	if plan.PiFixtureCA {
-		if plan.PiStage == "" {
-			return domain.Forbidden
-		}
-		extra, err := os.ReadFile(nativePiModelCA)
+	if plan.Egress {
+		cert, ca, err := nativeControlTLS()
 		if err != nil {
 			return err
 		}
-		ca = append(ca, extra...)
+		if plan.PiFixtureCA {
+			if plan.PiStage == "" {
+				return domain.Forbidden
+			}
+			extra, err := os.ReadFile(nativePiModelCA)
+			if err != nil {
+				return err
+			}
+			ca = append(ca, extra...)
+		}
+		if err := os.WriteFile(certPath, ca, 0400); err != nil {
+			return err
+		}
+		egress, err := tls.Listen("tcp4", nativeControlAddress(nativeControlEgressPort), &tls.Config{
+			Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12,
+		})
+		if err != nil {
+			return err
+		}
+		proxy := newNativeControlBridge(context.Background(), egress, "unix", nativeControlEgressSocket)
+		defer proxy.Close()
+		cmd.Env = append(cmd.Env, "CODEX_CA_CERTIFICATE="+certPath,
+			"HTTPS_PROXY=https://"+nativeControlAddress(nativeControlEgressPort))
 	}
-	if err := os.WriteFile(certPath, ca, 0400); err != nil {
-		return err
-	}
-	egress, err := tls.Listen("tcp4", nativeControlAddress(nativeControlEgressPort), &tls.Config{
-		Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12,
-	})
-	if err != nil {
-		return err
-	}
-	proxy := newNativeControlBridge(context.Background(), egress, "unix", nativeControlEgressSocket)
-	defer proxy.Close()
 	if plan.MCP {
 		local, err := net.Listen("tcp4", nativeControlAddress(nativeControlMCPPort))
 		if err != nil {
@@ -372,25 +404,15 @@ func runNativeControl(plan nativeControlPlan) error {
 	}
 
 	if plan.PiStage != "" {
+		if !plan.Egress || plan.ModelOnly {
+			return domain.Forbidden
+		}
 		toolListener, err := net.Listen("tcp4", nativeControlAddress(nativePiToolsPort))
 		if err != nil {
 			return err
 		}
 		tools := newNativeControlBridge(context.Background(), toolListener, "unix", nativePiToolsSocket)
 		defer tools.Close()
-	}
-
-	cmd := exec.Command(nativeControlProgram, append([]string{nativeControlJailedArg}, os.Args[2:]...)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	authDenied := "https://" + nativeControlAddress(nativeControlDeniedPort)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + nativeControlTmp,
-		"TMPDIR=" + nativeControlTmp, "CODEX_HOME=" + plan.Profile,
-		"CODEX_SQLITE_HOME=" + nativeControlState, "CODEX_CA_CERTIFICATE=" + certPath,
-		"HTTPS_PROXY=https://" + nativeControlAddress(nativeControlEgressPort), "NO_PROXY=127.0.0.1",
-		"CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + authDenied + "/oauth/token",
-		"CODEX_REVOKE_TOKEN_URL_OVERRIDE=" + authDenied + "/oauth/revoke",
-	}
-	if plan.PiStage != "" {
 		cmd.Env = nativePiControlEnv(plan, certPath)
 	}
 	return cmd.Run()
@@ -625,7 +647,6 @@ func restrictNativeControl(plan nativeControlPlan) error {
 		path string
 		mask uint64
 	}{
-		{nativeControlProgram, nativeControlFileExec},
 		{plan.Profile, nativeControlDirRead | nativeControlDirWrite},
 		{nativeControlTmp, nativeControlDirRead | nativeControlDirWrite},
 		{"/dev/null", nativeControlFileRead | unix.LANDLOCK_ACCESS_FS_WRITE_FILE},
@@ -637,7 +658,15 @@ func restrictNativeControl(plan nativeControlPlan) error {
 		}
 	}
 
-	ports := []uint64{nativeControlEgressPort}
+	if !plan.ModelOnly {
+		if err := nativeControlFileRule(ruleset, nativeControlProgram, nativeControlFileExec); err != nil {
+			return err
+		}
+	}
+	var ports []uint64
+	if plan.Egress {
+		ports = append(ports, nativeControlEgressPort)
+	}
 	if plan.PiStage != "" {
 		ports = append(ports, nativePiToolsPort)
 		for _, path := range []string{"/proc/self/cgroup", "/proc/self/maps", "/proc/self/statm", "/proc/stat",

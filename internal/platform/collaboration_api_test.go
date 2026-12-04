@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/provider"
@@ -290,7 +291,7 @@ func TestLinkedDelegationRequiresOriginalAuthority(t *testing.T) {
 		t.Fatalf("expected a text mandate bound to the original topic and source: %+v", mandate)
 	}
 	var topic domain.MessageResult
-	sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "新话题：核查华北样本", Routing: domain.RoutePublic}, "linked-topic", 201, &topic)
+	sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "新话题：核查华北样本", ThreadID: f.fixtureTopic(t, "核查华北样本", "link topic").ThreadID, Routing: domain.RoutePublic}, "linked-topic", 201, &topic)
 	linkedScope := topic.Message.Scope
 	if linkedScope.ThreadID == mandate.ThreadID {
 		t.Fatal("expected separate origin and execution topics")
@@ -393,12 +394,15 @@ func TestLinkedAttemptRequiresOriginalPolicy(t *testing.T) {
 			policy := domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true, AllowPreparation: true, AllowAutoText: true}
 			sliceRequest(t, api, "PUT", channel+"/policy", policy, "allow-text", 200, nil)
 			var request, linked domain.MessageResult
-			sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "请写调查记录。"}, "text-work", 201, &request)
+			workAPI := routeFixtureHTTP(api, fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "写调查记录"})
+			sliceRequest(t, workAPI, "POST", channel+"/messages", domain.MessageInput{Content: "请写调查记录。"}, "text-work", 201, &request)
 			if request.Task == nil {
 				t.Fatal("expected the channel policy to authorize the text task")
 			}
 			path := channel + "/tasks/" + string(request.Task.ID)
-			sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "话题：核对调查记录", Routing: domain.RoutePublic}, "linked-topic", 201, &linked)
+			topic := f.fixtureTopic(t, "核对调查记录", "linked policy topic")
+			sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{ThreadID: topic.ThreadID,
+				Content: "话题：核对调查记录", Routing: domain.RoutePublic}, "linked-topic", 201, &linked)
 			sliceRequest(t, api, "POST", path+"/work-inputs", domain.WorkInput{ThreadID: linked.Message.ThreadID, Content: "在这条话题核对调查记录"}, "linked-work", 201, nil)
 			if tc.replaceOrigin {
 				sliceRequest(t, api, "PUT", channel+"/policy?thread_id="+string(request.Message.ThreadID), policy, "replace-origin-policy", 200, nil)
@@ -688,12 +692,18 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	decision := public(f.task.ThreadID, "确认：保留城市字段")
 	plan := public(f.task.ThreadID, "计划：未经确认的试验方案")
 	chat := public(f.task.ThreadID, "这是同话题闲聊")
-	otherThread := public("", "话题：另一个测试话题").ThreadID
+	otherThread := f.fixtureTopic(t, "另一个测试话题", "unrelated verifier scope").ThreadID
 	if otherThread == f.task.ThreadID {
 		t.Fatal("unrelated topic shares the task thread")
 	}
 	private := public(otherThread, "约束：其他话题的私有口径")
 	sameText := public(f.task.ThreadID, description)
+	f.seedThreadFact(t, previousDiscussion, domain.ThreadConstraint, 1)
+	f.seedThreadFact(t, discussion, domain.ThreadConstraint, 1)
+	f.seedThreadFact(t, decision, domain.ThreadDecision, 2)
+	f.seedThreadFact(t, plan, domain.ThreadPlan, 3)
+	f.seedThreadFact(t, private, domain.ThreadConstraint, 1)
+	f.seedThreadFact(t, sameText, domain.ThreadConstraint, 4)
 	correctFactSource(t, f.fixture, sameText, private.Scope)
 
 	publish := func(text string, previous domain.ArtifactRef) domain.ArtifactVersion {
@@ -734,7 +744,7 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	oldInput := response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs",
 		`{"content":"已被替换的任务输入","constraint":"选用华东样本"}`, "intermediate-constraint", ""), 201)
 	latest := response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs",
-		`{"content":"请核对北京和河北两行","constraint":"仅限华北样本"}`, "current-constraint", ""), 201)
+		`{"content":"请核对北京和河北两行","constraint":"仅限华北样本","constraint_mode":"replace"}`, "current-constraint", ""), 201)
 	if latest.TaskRevision != oldSub.TaskRevision+2 {
 		t.Fatalf("task revision after changes = %d, initial submission revision was %d", latest.TaskRevision, oldSub.TaskRevision)
 	}
@@ -832,7 +842,7 @@ func TestIndependentVerifierUsesSubmittedAttemptThread(t *testing.T) {
 	}
 	rootConstraint := public(a, "约束：起源话题只讨论华东样本")
 	rootChat := public(a, "起源话题的闲聊")
-	b := public("", "话题：华北样本交付").ThreadID
+	b := f.fixtureTopic(t, "华北样本交付", "northern sample submission").ThreadID
 	if b == a {
 		t.Fatal("the submitted revision must execute in a different topic")
 	}
@@ -845,10 +855,20 @@ func TestIndependentVerifierUsesSubmittedAttemptThread(t *testing.T) {
 	topicChat := public(b, "交付话题中无关的闲聊")
 	topicPlan := public(b, "计划：尚未确认的取样方案")
 	topicDecision := public(b, "确认：报告要保留城市列")
+	f.seedThreadFact(t, rootConstraint, domain.ThreadConstraint, 1)
+	f.seedThreadFact(t, topicPlan, domain.ThreadPlan, 3)
+	f.seedThreadFact(t, topicDecision, domain.ThreadDecision, 2)
 	addInput := func(thread domain.ID, content, constraint, k string) domain.TaskWorkInput {
 		t.Helper()
-		body := fmt.Sprintf(`{"thread_id":%q,"content":%q,"constraint":%q}`, thread, content, constraint)
-		return response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs", body, k, ""), 201)
+		input := domain.WorkInput{ThreadID: thread, Content: content, Constraint: constraint}
+		if constraint != "" {
+			input.ConstraintMode = domain.ReplaceWorkConstraint
+		}
+		body, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs", string(body), k, ""), 201)
 	}
 	request := func(sub domain.Submission, k string) domain.Verification {
 		t.Helper()
@@ -872,7 +892,7 @@ func TestIndependentVerifierUsesSubmittedAttemptThread(t *testing.T) {
 
 	superseded := addInput(b, "已被替换的旧任务输入", "先看天津样本", "superseded-input")
 	const constraint = "约束：只使用北京和河北的样本"
-	currentConstraint := f.message(t, domain.MessageInput{ThreadID: b, Content: constraint, Routing: domain.RouteDefault}, key("current linked constraint")).Message
+	currentConstraint := addInput(b, constraint, constraint, "current-linked-constraint")
 	selected := addInput(b, "本版补充输入：逐行核对北京和河北", "", "selected-input")
 	rootInput := addInput(a, "起源话题中未选入交付的工作输入", "", "root-input")
 	if selected.TaskRevision != first.TaskRevision+2 || selected.TaskRevision != rootInput.TaskRevision {
@@ -934,7 +954,7 @@ func TestIndependentVerifierUsesSubmittedAttemptThread(t *testing.T) {
 		packet.TaskRevision != selected.TaskRevision || packet.Summary != current.Summary {
 		t.Fatalf("work packet did not identify the saved submission: %s (%v)", body, err)
 	}
-	for _, want := range []string{constraint, string(currentConstraint.ID), selected.Content, string(selected.SourceMessageID),
+	for _, want := range []string{constraint, string(currentConstraint.SourceMessageID), selected.Content, string(selected.SourceMessageID),
 		topicDecision.Content, string(topicDecision.ID)} {
 		if !strings.Contains(body, want) {
 			t.Errorf("verifier packet missing linked work %q: %s", want, body)

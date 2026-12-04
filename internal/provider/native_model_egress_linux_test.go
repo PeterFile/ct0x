@@ -18,7 +18,7 @@ import (
 
 func TestNativeModelEgressRejectsUnknownAuthorities(t *testing.T) {
 	var attempted atomic.Int32
-	egress, err := newNativeModelEgressWithDial(t.Context(), nativeModelTestDir(t),
+	egress, err := newScopedNativeModelEgressWithDial(t.Context(), nativeModelTestDir(t), nativeChatGPTOnly,
 		func(context.Context, string, string) (net.Conn, error) {
 			attempted.Add(1)
 			return nil, fmt.Errorf("unexpected route")
@@ -29,6 +29,7 @@ func TestNativeModelEgressRejectsUnknownAuthorities(t *testing.T) {
 	t.Cleanup(func() { _ = egress.Close() })
 	for _, request := range []string{
 		"CONNECT auth.openai.com:443 HTTP/1.1\r\nHost: auth.openai.com:443\r\n\r\n",
+		"CONNECT api.openai.com:443 HTTP/1.1\r\nHost: api.openai.com:443\r\n\r\n",
 		"CONNECT chatgpt.com:444 HTTP/1.1\r\nHost: chatgpt.com:444\r\n\r\n",
 		"CONNECT us.chatgpt.com:443 HTTP/1.1\r\nHost: us.chatgpt.com:443\r\n\r\n",
 		"CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1:443\r\n\r\n",
@@ -75,7 +76,7 @@ func TestNativeModelEgressTunnelsTLSAndClosesActiveConnection(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	parent, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	egress, err := newNativeModelEgressWithDial(parent, nativeModelTestDir(t), func(ctx context.Context, network, address string) (net.Conn, error) {
+	egress, err := newScopedNativeModelEgressWithDial(parent, nativeModelTestDir(t), nativeChatGPTAndAPI, func(ctx context.Context, network, address string) (net.Conn, error) {
 		authority <- address
 		return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
 	})
@@ -159,11 +160,11 @@ func TestNativeModelEgressRejectsNonPrivateDirectoryAndClosesBeforeServing(t *te
 	if err := os.Chmod(directory, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if egress, err := newNativeModelEgress(t.Context(), directory); err == nil {
+	if egress, err := newScopedNativeModelEgress(t.Context(), directory, nativeChatGPTAndAPI); err == nil {
 		_ = egress.Close()
 		t.Fatal("opened on shared directory")
 	}
-	egress, err := newNativeModelEgress(t.Context(), nativeModelTestDir(t))
+	egress, err := newScopedNativeModelEgress(t.Context(), nativeModelTestDir(t), nativeChatGPTAndAPI)
 	if err != nil {
 		t.Fatal(err)
 	}

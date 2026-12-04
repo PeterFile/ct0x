@@ -25,11 +25,9 @@ func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 				}
 			}()
 			h := f.server.Handler
-			var topic domain.MessageResult
-			sliceRequest(t, h, "POST", channelAPI(f.scope)+"/messages", domain.MessageInput{Content: "话题：来源样本", Routing: domain.RoutePublic},
-				"source topic", 201, &topic)
+			topic := f.fixtureTopic(t, "来源样本", "verifier artifact source topic")
 			var source domain.Task
-			sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks", domain.TaskInput{Title: "来源任务", Acceptance: "核对样本", ThreadID: topic.Message.ThreadID},
+			sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks", domain.TaskInput{Title: "来源任务", Acceptance: "核对样本", ThreadID: topic.ThreadID},
 				"source task", 201, &source)
 			if source.ThreadID == "" || source.ThreadID == owner.identity.ThreadID {
 				t.Fatalf("source and receiving tasks must use different threads: %q and %q", source.ThreadID, owner.identity.ThreadID)

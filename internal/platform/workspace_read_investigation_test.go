@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -19,10 +20,7 @@ func readInvestigationFixture(t *testing.T) (fixture, domain.Member, domain.Work
 	t.Helper()
 	f := newFixture(t)
 	worker := f.member(t, "调查负责人", domain.Permanent)
-	grant, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: worker.ID, Root: t.TempDir(), Scope: domain.ReadOnly}, key("read directory"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	grant := fixtureProjectDirectoryGrant(t, f, worker.ID, domain.ReadOnly, "read directory")
 	if err := os.WriteFile(filepath.Join(grant.Root, "sample.txt"), []byte(investigationSample), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +86,13 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, worker, grant := readInvestigationFixture(t)
 			api := libraryAPI(t, f)
-			request := readInvestigationChat(t, api, f.scope, "investigation", domain.MessageInput{Content: tc.content, Routing: domain.RouteDefault})
+			spec := fixtureRouteSpec{Intent: routeproposal.RequestWork, Limit: routeproposal.NoAccess}
+			if tc.read {
+				spec = fixtureDirectoryRoute(routeproposal.Discuss, routeproposal.WorkspaceRead, grant)
+				spec.Limit = routeproposal.ReadOnly
+			}
+			request := readInvestigationChat(t, routeFixtureAPI(api, spec), f.scope, "investigation",
+				domain.MessageInput{Content: tc.content, Routing: domain.RouteDefault})
 			checkReadInvestigation(t, f, api, worker, grant, request, tc.read)
 		})
 	}
@@ -99,7 +103,9 @@ func TestChatWorkspaceReadExclusionUsesPersistedThreadConstraint(t *testing.T) {
 	api := libraryAPI(t, f)
 	goal := readInvestigationChat(t, api, f.scope, "goal", domain.MessageInput{Content: "目标：请调查工作区的导出样本。原消息：“引文尚未补全", Routing: domain.RoutePublic})
 	scope := goal.Message.Scope
-	constraint := readInvestigationChat(t, api, scope, "constraint", domain.MessageInput{Content: "补充约束：提醒一下 : 本轮不要读取工作区。", ThreadID: scope.ThreadID, Routing: domain.RoutePublic})
+	f.seedThreadFact(t, goal.Message, domain.ThreadGoal, 0)
+	constraint := readInvestigationChat(t, routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: routeproposal.NoAccess}),
+		scope, "constraint", domain.MessageInput{Content: "补充约束：提醒一下 : 本轮不要读取工作区。", ThreadID: scope.ThreadID})
 	reopenFixture(t, &f)
 	api = libraryAPI(t, f)
 	path := channelAPI(scope) + "/threads/" + string(scope.ThreadID) + "/state"
@@ -109,7 +115,8 @@ func TestChatWorkspaceReadExclusionUsesPersistedThreadConstraint(t *testing.T) {
 	}) {
 		t.Fatal("the read exclusion did not persist as a confirmed constraint")
 	}
-	request := readInvestigationChat(t, api, scope, "start", domain.MessageInput{Content: "按刚才讨论的开始做", ThreadID: scope.ThreadID})
+	request := readInvestigationChat(t, routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.BeginWork, Limit: routeproposal.NoAccess}),
+		scope, "start", domain.MessageInput{Content: "按刚才讨论的开始做", ThreadID: scope.ThreadID})
 	checkReadInvestigation(t, f, api, worker, grant, request, false)
 }
 
@@ -209,14 +216,28 @@ func TestWorkspaceReadConstraintFencesQueuedInvestigation(t *testing.T) {
 		{"read guard with emphasis", "约束：无论如何也别打开任何本地文件。", domain.RouteDefault},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, worker, _ := readInvestigationFixture(t)
+			f, worker, grant := readInvestigationFixture(t)
 			api := libraryAPI(t, f)
-			admitted := readInvestigationChat(t, api, f.scope, "read-directory", domain.MessageInput{Content: "请调查工作区里的导出样本。"})
+			readSpec := fixtureDirectoryRoute(routeproposal.Discuss, routeproposal.WorkspaceRead, grant)
+			readSpec.Limit = routeproposal.ReadOnly
+			admitted := readInvestigationChat(t, routeFixtureAPI(api, readSpec), f.scope, "read-directory",
+				domain.MessageInput{Content: "请调查工作区里的导出样本。"})
 			if admitted.Task == nil || admitted.Decision != nil {
 				t.Fatal("fixture did not admit directory work before the constraint")
 			}
 			scope, task := admitted.Message.Scope, admitted.Task.ID
-			constraint := readInvestigationChat(t, api, scope, "exclude-directory", domain.MessageInput{Content: tc.constraint, ThreadID: scope.ThreadID, Routing: tc.routing})
+			constraintSpec := fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: routeproposal.NoAccess}
+			if tc.routing == domain.RoutePublic {
+				published := readInvestigationChat(t, routeFixtureAPI(api, constraintSpec), scope, "public-exclusion",
+					domain.MessageInput{Content: tc.constraint, ThreadID: scope.ThreadID, Routing: domain.RoutePublic})
+				current, err := f.s.Task(f.ctx, scope, task)
+				if err != nil || published.Message.Route != nil || published.Message.Content != tc.constraint ||
+					current.Revision != admitted.Task.Revision {
+					t.Fatalf("only-public message changed the queued investigation: %+v, revision=%d, error=%v", published, current.Revision, err)
+				}
+			}
+			constraint := readInvestigationChat(t, routeFixtureAPI(api, constraintSpec), scope, "exclude-directory",
+				domain.MessageInput{Content: tc.constraint, ThreadID: scope.ThreadID})
 			if constraint.Task != nil || constraint.Decision != nil || constraint.Message.Scope != scope {
 				t.Fatalf("constraint did not stay in the investigation thread: %+v", constraint)
 			}
