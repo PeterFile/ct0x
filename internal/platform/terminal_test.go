@@ -390,8 +390,11 @@ func TestTerminalUnknownAndCancellationHoldSchedulerCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.SendMessage(t.Context(), scope, domain.MessageInput{Content: "请看看这条消息", RecipientMemberIDs: []domain.ID{member.ID}}, key("排队消息")); err != nil {
-		t.Fatal(err)
+	message, err := s.SendMessage(t.Context(), scope, domain.MessageInput{
+		Content: "请看看这条消息", RecipientMemberIDs: []domain.ID{member.ID}, Routing: domain.RouteDirect,
+	}, key("排队消息"))
+	if err != nil || len(message.Deliveries) != 1 {
+		t.Fatalf("queue the explicit response behind the terminal: %+v, %v", message, err)
 	}
 	cancelled, err := s.CancelTerminal(t.Context(), scope, run.ID, key("申请取消"))
 	if err != nil || cancelled.State != domain.TerminalCancelRequested {

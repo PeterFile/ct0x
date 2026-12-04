@@ -1,0 +1,112 @@
+package routeproposal
+
+import (
+	"bytes"
+	_ "embed"
+	"errors"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+const (
+	MaxProposalBytes = 16 * 1024
+	ModelTimeout     = 18 * time.Second
+)
+
+var (
+	ErrInvalidInput    = errors.New("模型路由输入无效")
+	ErrInvalidProposal = errors.New("模型路由返回无效的结构化提案")
+	ErrInputTooLarge   = errors.New("消息或候选超出模型路由输入上限")
+)
+
+//go:embed schema.json
+var responseSchema []byte
+
+func Schema() []byte {
+	return bytes.Clone(responseSchema)
+}
+
+type Intent string
+
+const (
+	Discuss       Intent = "discuss"
+	DiscussOnly   Intent = "discuss_only"
+	RequestWork   Intent = "request_work"
+	BeginWork     Intent = "begin_work"
+	AddConstraint Intent = "add_constraint"
+	HoldWork      Intent = "hold_work"
+	Clarify       Intent = "clarify"
+)
+
+type TopicKind string
+
+const (
+	Timeline      TopicKind = "timeline"
+	ExistingTopic TopicKind = "existing"
+	NewTopic      TopicKind = "new"
+	UnclearTopic  TopicKind = "unclear"
+)
+
+type Topic struct {
+	Kind     TopicKind
+	ThreadID domain.ID
+	NewTitle string
+}
+
+type SpeakerKind string
+
+const (
+	MemberSpeaker  SpeakerKind = "member"
+	ProfileSpeaker SpeakerKind = "profile"
+)
+
+type Speaker struct {
+	Kind SpeakerKind
+	ID   domain.ID
+}
+
+type WorkspaceNeed string
+
+const (
+	NoWorkspaceNeed WorkspaceNeed = "none"
+	WorkspaceRead   WorkspaceNeed = "read"
+	WorkspaceWrite  WorkspaceNeed = "write"
+	UnclearNeed     WorkspaceNeed = "unclear"
+)
+
+type TargetKind string
+
+const (
+	NoTarget           TargetKind = "none"
+	CurrentProjectRoot TargetKind = "current_project"
+	CandidateRoot      TargetKind = "candidate_root"
+	OutsideRoot        TargetKind = "outside"
+	UnclearRoot        TargetKind = "unclear"
+)
+
+type DirectoryLimit string
+
+const (
+	Unchanged DirectoryLimit = "unchanged"
+	ReadOnly  DirectoryLimit = "read_only"
+	NoAccess  DirectoryLimit = "no_access"
+)
+
+type Workspace struct {
+	Need   WorkspaceNeed
+	Target TargetKind
+	RootID domain.ID
+	Limit  DirectoryLimit
+}
+
+type Proposal struct {
+	Intent             Intent
+	Topic              Topic
+	GoalSummary        string
+	ObjectiveMessageID domain.ID
+	Acceptance         *AcceptanceCriterion
+	Speakers           []Speaker
+	Workspace          Workspace
+	Clarification      string
+}

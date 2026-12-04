@@ -5,7 +5,7 @@ import (
 	"errors"
 	"slices"
 
-	"agentworkspace/internal/coordination"
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -62,6 +62,14 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 		if intent.Investigation != nil {
 			return replayInvestigation(tx, events, intent, m)
 		}
+		proposal, routed, err := messageRouteProposal(tx, m)
+		if err != nil {
+			return err
+		}
+		if !routed || (proposal.Intent != routeproposal.Discuss && proposal.Intent != routeproposal.DiscussOnly) {
+			intent.State = "superseded"
+			return tx.SaveDispatch(intent)
+		}
 		p, err := policy(tx, intent.Scope)
 		if err != nil {
 			return err
@@ -72,6 +80,7 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 		}
 
 		memberID := domain.ID("")
+		bestRank := len(proposal.Speakers) + 3
 		count := 0
 		for q := (domain.PageQuery{Limit: 100}); ; {
 			page, err := tx.Members(ch, q)
@@ -85,8 +94,18 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 					!s.canScheduleMember(s.providerStatus(member.ProviderID), member.Model) {
 					continue
 				}
-				if memberID == "" || member.ID == owner || (memberID != owner && member.ID == p.CoordinatorMemberID) {
-					memberID = member.ID
+				rank := len(proposal.Speakers) + 2
+				index := slices.Index(proposal.Speakers, routeproposal.Speaker{ID: member.ID, Kind: routeproposal.MemberSpeaker})
+				switch {
+				case member.ID == owner:
+					rank = 0
+				case index >= 0:
+					rank = index + 1
+				case member.ID == p.CoordinatorMemberID:
+					rank--
+				}
+				if rank < bestRank {
+					memberID, bestRank = member.ID, rank
 				}
 			}
 			if page.NextCursor == "" {
@@ -100,7 +119,7 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 			var in domain.MemberInput
 			kind := domain.PresetJoin
 			if p.ID == "" || (p.Enabled && p.AllowZeroMemberPreset) {
-				profile, err := s.dispatchProfile(tx, p.PreferredProfileID, m.Content)
+				profile, err := s.dispatchProfile(tx, p.PreferredProfileID, proposal.Speakers)
 				if err != nil {
 					return err
 				}
@@ -168,13 +187,23 @@ func dispatchOwner(tx domain.Reader, scope domain.Scope) (domain.ID, error) {
 	return owners[0], nil
 }
 
-func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID, content string) (domain.AgentProfile, error) {
+func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID, speakers []routeproposal.Speaker) (domain.AgentProfile, error) {
 	usable := func(p domain.AgentProfile) bool {
 		_, toolsUsable := profileTools(p)
 		return p.ArchivedAt == nil && len(p.PermissionRequirements) == 0 && toolsUsable && readyProvider(s.providerStatus(p.ProviderID))
 	}
+
+	candidates := make([]domain.ID, 0, len(speakers)+1)
 	if preferred != "" {
-		profile, err := tx.Profile(preferred)
+		candidates = append(candidates, preferred)
+	}
+	for _, speaker := range speakers {
+		if speaker.Kind == routeproposal.ProfileSpeaker && speaker.ID != preferred {
+			candidates = append(candidates, speaker.ID)
+		}
+	}
+	for _, id := range candidates {
+		profile, err := tx.Profile(id)
 		if err == nil && usable(profile) {
 			return profile, nil
 		}
@@ -182,7 +211,7 @@ func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID, content
 			return profile, err
 		}
 	}
-	text := coordination.TopicText(content)
+
 	var fallback domain.AgentProfile
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := tx.Profiles(q)
@@ -192,9 +221,6 @@ func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID, content
 		for _, profile := range page.Items {
 			if !usable(profile) {
 				continue
-			}
-			if coordination.MatchesTopic(text, profile.Role) || coordination.MatchesTopic(text, profile.Name) {
-				return profile, nil
 			}
 			if fallback.ID == "" {
 				fallback = profile

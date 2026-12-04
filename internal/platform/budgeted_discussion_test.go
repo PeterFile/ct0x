@@ -75,14 +75,14 @@ func takeBudgetedDiscussionRuns(t *testing.T, ready <-chan budgetedDiscussionRun
 
 func budgetedDiscussionTopic(t *testing.T, f fixture, limit int, recipients ...domain.ID) domain.Scope {
 	t.Helper()
-	msg := f.message(t, domain.MessageInput{Content: "新话题：导出方案比较", Routing: domain.RoutePublic}, key("discussion topic"))
+	scope := f.fixtureTopic(t, "导出方案比较", "discussion topic")
 	in := domain.PolicyInput{
 		Tier: domain.ChatOnly, Enabled: true, MaxInviteHops: 2, DiscussionBudget: limit, AllowedWorkerIDs: recipients,
 	}
-	if _, err := f.s.SavePolicy(f.ctx, msg.Message.Scope, in, key("discussion policy")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, scope, in, key("discussion policy")); err != nil {
 		t.Fatal(err)
 	}
-	return msg.Message.Scope
+	return scope
 }
 
 func budgetedDiscussionPost(f fixture, id domain.ExecutionIdentity, operation, content string, targets ...domain.ID) (domain.MessageResult, error) {
@@ -381,9 +381,7 @@ func TestBudgetedDiscussionTopicCorrectionDoesNotWakeParticipants(t *testing.T) 
 	c := f.member(t, "原话题分支乙", domain.Permanent)
 	control := f.member(t, "更正后的主动询问对象", domain.Permanent)
 	original := budgetedDiscussionTopic(t, f, 3)
-	destination := f.message(t, domain.MessageInput{
-		Content: "新话题：目标范围", Routing: domain.RoutePublic,
-	}, key("corrected destination")).Message.Scope
+	destination := f.fixtureTopic(t, "目标范围", "corrected destination")
 	root := f.message(t, domain.MessageInput{
 		ThreadID: original.ThreadID, Content: "这个取舍有两个观点", Routing: domain.RouteDirect,
 		RecipientMemberIDs: []domain.ID{b.ID, c.ID},

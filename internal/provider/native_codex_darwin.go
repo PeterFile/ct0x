@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -150,21 +149,13 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if err != nil {
 		return nil, err
 	}
-	cert, ca, err := nativeControlTLS()
-	if err != nil {
-		return nil, err
-	}
 	caPath := filepath.Join(controlDir, "proxy-ca.pem")
-	if err := os.WriteFile(caPath, append(ca, extraCA...), 0400); err != nil {
-		return nil, err
-	}
-	bound, err := newDarwinLoopbackListener()
+	run.egress, err = startDarwinModelEgress(ctx, caPath, extraCA, nativeChatGPTAndAPI, dial)
 	if err != nil {
 		return nil, err
 	}
-	listener := tls.NewListener(bound, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
-	run.egress = nativeModelEgressOnListener(ctx, listener, "", nativeChatGPTAndAPI, dial)
-	loopback := []string{listener.Addr().String()}
+	proxyAddress := run.egress.listener.Addr().String()
+	loopback := []string{proxyAddress}
 	toolchains, path := darwinNativeToolchainRoots()
 	workerEnv := []string{"PATH=" + path, "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + workerDir,
 		"TMPDIR=" + filepath.Join(workerDir, "tmp"), "GIT_OPTIONAL_LOCKS=0", "GOTOOLCHAIN=local", "GOPROXY=off"}
@@ -210,7 +201,7 @@ initialize_timeout_sec = 8.0
 		loopback:   loopback, workerRelay: run.relay.socket, managedPreferences: true}
 	controlEnv := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + controlDir,
 		"TMPDIR=" + filepath.Join(controlDir, "tmp"), "CODEX_HOME=" + profile, "CODEX_CA_CERTIFICATE=" + caPath,
-		"HTTPS_PROXY=https://" + listener.Addr().String(), "NO_PROXY=127.0.0.1",
+		"HTTPS_PROXY=https://" + proxyAddress, "NO_PROXY=127.0.0.1",
 		"CODEX_REFRESH_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/oauth/token",
 		"CODEX_REVOKE_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/oauth/revoke"}
 	run.controller, err = controlPolicy.sandboxedCommand(filepath.Join(controlDir, "control.sbpl"), executable, req.CWD, controlEnv,

@@ -58,7 +58,7 @@ func TestArtifactGrantRevocationDropsNativeContext(t *testing.T) {
 				}
 				return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, NativeSessionID: native}, nil
 			}
-			s, err := platform.New(platform.Config{DataDir: t.TempDir(), MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, f.db, p)
+			s, err := platform.New(platform.Config{DataDir: t.TempDir(), MessageRouter: testMessageRouter(fixtureDiscussion), MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, f.db, p)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -240,7 +240,7 @@ func waitForContextRun(t *testing.T, f fixture, scope domain.Scope, member, mess
 func TestCompactionPassesMemberModelAndThinkingLevel(t *testing.T) {
 	f := newFixture(t)
 	p := artifactContextProvider{testProvider: f.p, compactions: make(chan domain.RunRequest, 1)}
-	s, err := platform.New(platform.Config{DataDir: t.TempDir()}, f.db, p)
+	s, err := platform.New(platform.Config{DataDir: t.TempDir(), MessageRouter: testMessageRouter(fixtureDiscussion)}, f.db, p)
 	if err != nil {
 		t.Fatal(err)
 	}

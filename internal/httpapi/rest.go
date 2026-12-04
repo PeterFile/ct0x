@@ -19,6 +19,7 @@ import (
 const (
 	projectPath       = "/api/v1/projects/{project}"
 	channelPath       = projectPath + "/channels/{channel}"
+	messagesPath      = channelPath + "/messages"
 	channelByNamePath = projectPath + "/channels/by-name/{name}"
 	taskPath          = channelPath + "/tasks/{task}"
 	versionPath       = channelPath + "/artifacts/{artifact}/versions/{version}"

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"agentworkspace/internal/contextpack"
-	"agentworkspace/internal/coordination"
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -45,6 +45,7 @@ type taskPromptText struct {
 	Acceptance         string      `json:"acceptance,omitempty"`
 	DescriptionSources []domain.ID `json:"description_sources,omitempty"`
 	AcceptanceSourceID domain.ID   `json:"acceptance_source_id,omitempty"`
+	acceptanceSequence int64
 	includeDescription bool
 	parentTaskID       domain.ID
 }
@@ -149,21 +150,43 @@ func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDet
 }
 
 func chatTaskPromptText(r domain.Reader, scope domain.Scope, request domain.Message, sources domain.TaskTextSources) (taskPromptText, error) {
-	out := taskPromptText{Title: coordination.Title(request.Content), Description: request.Content, Acceptance: chatAcceptanceDefault,
+	out := taskPromptText{Title: taskRouteTitle(request.Content), Description: request.Content, Acceptance: chatAcceptanceDefault,
 		DescriptionSources: []domain.ID{request.ID}}
 	goal, err := verificationSource(r, scope, sources.ObjectiveMessageID)
+	if err == nil && goal.ID != "" && sources.GoalSummary != "" {
+		var revision int64
+		goal, revision, err = currentTaskTextSource(r, request, goal.ID)
+		if errors.Is(err, domain.PreconditionFailed) || (err == nil && revision != sources.ObjectiveRevision) {
+			goal, err = domain.Message{}, nil
+		}
+	}
 	if err != nil {
 		return out, err
 	}
 	if (goal.SourceKind == domain.SourceUser && goal.SenderID == domain.LocalUser) ||
 		(goal.SourceKind == domain.SourceMember && goal.ID == request.ReplyToMessageID) {
-		out.Title = coordination.Title(goal.Content)
+		out.Title = taskRouteTitle(goal.Content)
 		out.Description += "\n" + goal.Content
 		out.DescriptionSources = append(out.DescriptionSources, goal.ID)
 	}
+	if sources.AcceptanceQuote != "" {
+		if sources.AcceptanceMessageID == "" {
+			return out, nil
+		}
+		acceptance, revision, err := currentRouteCriterion(r, request, routeproposal.AcceptanceCriterion{
+			MessageID: sources.AcceptanceMessageID, Quote: sources.AcceptanceQuote,
+		})
+		if errors.Is(err, domain.PreconditionFailed) || (err == nil && revision != sources.AcceptanceRevision) {
+			return out, nil
+		}
+		if err == nil {
+			out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = sources.AcceptanceQuote, acceptance.ID, acceptance.Sequence
+		}
+		return out, err
+	}
 	acceptance, err := verificationSource(r, scope, sources.AcceptanceMessageID)
-	if text := chatAcceptance(acceptance); text != "" {
-		out.Acceptance, out.AcceptanceSourceID = text, acceptance.ID
+	if acceptance.SourceKind == domain.SourceUser && acceptance.SenderID == domain.LocalUser && strings.TrimSpace(acceptance.Content) != "" {
+		out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = acceptance.Content, acceptance.ID, acceptance.Sequence
 	}
 	return out, err
 }
@@ -186,7 +209,7 @@ func repairTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskD
 			out.Description = text.Description + "\n" + out.Description
 			out.DescriptionSources = append(text.DescriptionSources, request.ID)
 		}
-		out.Acceptance, out.AcceptanceSourceID = text.Acceptance, text.AcceptanceSourceID
+		out.Acceptance, out.AcceptanceSourceID, out.acceptanceSequence = text.Acceptance, text.AcceptanceSourceID, text.acceptanceSequence
 		return out, err
 	}
 	return out, nil

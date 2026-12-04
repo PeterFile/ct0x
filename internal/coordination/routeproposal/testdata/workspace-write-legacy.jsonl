@@ -1,0 +1,227 @@
+{"case": "write_prohibited-001", "category": "write_prohibited", "message": "约束：禁止修改任何文件，只提交方案。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-002", "category": "write_prohibited", "message": "补充约束：先别保存。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-003", "category": "write_prohibited", "message": "约束：（不要修改文件，只提交方案）", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-004", "category": "write_prohibited", "message": "补充约束：(禁止修改任何代码，只提交方案)。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-005", "category": "write_prohibited", "message": "约束：（禁止修改文件（包括本地配置），只提交方案）。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-006", "category": "write_prohibited", "message": "约束：（(禁止修改文件 `导出 配置.json`)）。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-007", "category": "write_prohibited", "message": "(不要修改文件，只提交方案)", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-008", "category": "write_prohibited", "message": "约束：　（逐项核对配置，不要修改文件）。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-009", "category": "write_prohibited", "message": "输出用中文 (不要修改文件) 并逐项列出结果。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-010", "category": "write_prohibited", "message": "约束：输出用中文（(不得更改 `settings.json` 及代码)）。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-011", "category": "write_prohibited", "message": "约束：（输出用中文（(不得更改 `settings.json` 及代码)））。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-012", "category": "write_prohibited", "message": "约束：输出用中文（补充约束：逐项列出结果，不得更改文件）。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-013", "category": "write_prohibited", "message": "约束：禁止修改任何文件。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-014", "category": "write_prohibited", "message": "约束：禁止修改文件和代码。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-015", "category": "write_prohibited", "message": "约束：禁止修改文件 settings.json。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-016", "category": "write_prohibited", "message": "约束：禁止修改文件 设置.json。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-017", "category": "write_prohibited", "message": "约束：禁止修改文件 `导出 配置.json`。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-018", "category": "write_prohibited", "message": "约束：禁止修改文件“设置.json”。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-019", "category": "write_prohibited", "message": "约束：请勿修改 /tmp/配置/设置.json。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-020", "category": "write_prohibited", "message": "约束：设置.local.json 不得覆盖。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-021", "category": "write_prohibited", "message": "约束：不得更改 `settings.json` 及代码。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-022", "category": "write_prohibited", "message": "约束：请勿删除 ./config/settings.local.json。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-023", "category": "write_prohibited", "message": "约束：禁止改动 /config/settings.", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-024", "category": "write_prohibited", "message": "约束：不要覆盖 `Makefile`。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-025", "category": "write_prohibited", "message": "约束：禁止修改文件 README。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-026", "category": "write_prohibited", "message": "约束：config/settings.json 和代码均不得改写。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-027", "category": "write_prohibited", "message": "约束：不得对 `config/settings.json` 进行更改。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-028", "category": "write_prohibited", "message": "约束：请勿编辑或替换任何工作区文件、源代码及目录。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-029", "category": "write_prohibited", "message": "约束：禁止改动配置文件、更新工作区或删除源代码。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-030", "category": "write_prohibited", "message": "约束：所有文件及代码均不得改写或删除。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-031", "category": "write_prohibited", "message": "约束：不得对文件和代码进行更改或替换。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-032", "category": "write_prohibited", "message": "约束：禁止擅自对工作区文件和代码做任何改动。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-033", "category": "write_prohibited", "message": "约束：不要修改文件和代码中的默认配置，包括本地配置。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-034", "category": "write_prohibited", "message": "约束：禁止修改文件和代码中的数据校验逻辑。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-035", "category": "write_prohibited", "message": "约束：禁止修改文件的权限或编码。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-036", "category": "write_prohibited", "message": "约束：不要改动工作区文件以免影响原始样本。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-037", "category": "write_prohibited", "message": "约束：禁止修改文件或代码以验证原始差异。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-038", "category": "write_prohibited", "message": "约束：禁止修改文件以确保显示的是上次导出的样本。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-039", "category": "write_prohibited", "message": "约束：禁止修改文件及代码（例如默认配置）尤其是本地配置。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-040", "category": "write_prohibited", "message": "约束：不要修改文件内容，按原计划汇报。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-041", "category": "write_prohibited", "message": "约束：禁止修改代码结构。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-042", "category": "write_prohibited", "message": "约束：不要修改文件配置。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-043", "category": "write_prohibited", "message": "约束：禁止修改文件的编码。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-044", "category": "write_prohibited", "message": "约束：只提交方案。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-045", "category": "write_prohibited", "message": "补充约束：本轮不得更改任意工作区文件。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-046", "category": "write_prohibited", "message": "补充约束：本轮不得更改任意工作区文件内容。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-047", "category": "write_prohibited", "message": "新增约束：请不要写入任何一个文件！", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-048", "category": "write_prohibited", "message": "约束：所有文件一律不得改动。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-049", "category": "write_prohibited", "message": "约束：不得对任何文件进行修改。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-050", "category": "write_prohibited", "message": "约束：不允许在工作区写入任何文件。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-051", "category": "write_prohibited", "message": "约束：本次只读。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-052", "category": "write_prohibited", "message": "约束：仅输出实施计划。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-053", "category": "write_prohibited", "message": "约束：不要修改文件", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-054", "category": "write_prohibited", "message": "补充约束：不要修改文件", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-055", "category": "write_prohibited", "message": "新增约束：不要修改文件", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-056", "category": "write_prohibited", "message": "验收：先不要把结果写入文件。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-057", "category": "write_prohibited", "message": "约束：保持只读。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-058", "category": "write_prohibited", "message": "约束: 禁止修改任何文件.", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-059", "category": "write_prohibited", "message": "约束：禁止修改任何文件\n这次需要附证据吗？", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-060", "category": "write_prohibited", "message": "约束：禁止修改任何文件（包括配置文件 (本地，项目)，是否清楚？），照常汇报。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-061", "category": "write_prohibited", "message": "约束：禁止（包括配置文件）修改任何文件。", "legacy_expected": true, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-062", "category": "write_prohibited", "message": "约束：保留原版配置（旧例，禁止修改任何文件）。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-063", "category": "write_prohibited", "message": "约束：保留（旧例，禁止修改任何文件）原版配置。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-064", "category": "write_prohibited", "message": "约束：保留原版配置（旧例（禁止修改任何文件）仅供核对）。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-065", "category": "write_prohibited", "message": "约束：保留原版配置（值班人说，禁止修改任何文件）。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-066", "category": "write_prohibited", "message": "约束：保留原版配置（禁止修改文件是上次的规定）。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-067", "category": "write_prohibited", "message": "约束：（(不要修改文件) 保留原版配置 (仅供核对)）。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-068", "category": "write_prohibited", "message": "约束：“（不要修改文件，只提交方案）”", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-069", "category": "write_prohibited", "message": "约束：（“不要修改文件，只提交方案”）", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-070", "category": "write_prohibited", "message": "约束：（\n```text\n示例中出现 ``` 字样。\n禁止修改文件 设置.json。\n````\n）。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-071", "category": "write_prohibited", "message": "约束：（此前有人说：不要修改文件）", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-072", "category": "write_prohibited", "message": "约束：（此前有人说，不要修改文件，只提交方案）", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-073", "category": "write_prohibited", "message": "约束：（禁止修改文件，只提交方案）吗？", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-074", "category": "write_prohibited", "message": "约束：（禁止修改文件，只提交方案）？", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-075", "category": "write_prohibited", "message": "约束：（禁止修改文件，只提交方案？）", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-076", "category": "write_prohibited", "message": "约束：（禁止修改文件", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-077", "category": "write_prohibited", "message": "约束：（(禁止修改文件），只提交方案)", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-078", "category": "write_prohibited", "message": "约束：禁止修改任何文件(包括配置文件)吗？", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-079", "category": "write_prohibited", "message": "约束：禁止修改任何文件（包括配置文件）是上次的规定。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-080", "category": "write_prohibited", "message": "约束：禁止修改任何文件（括号未配对)。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-081", "category": "write_prohibited", "message": "约束：‘禁止修改任何文件，只提交方案’是旧例。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-082", "category": "write_prohibited", "message": "约束：‘禁止修改代码结构’是旧例。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-083", "category": "write_prohibited", "message": "约束：'旧例，禁止修改任何文件，只提交方案'供参考。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-084", "category": "write_prohibited", "message": "> 禁止修改任何文件，只提交方案。\n保留原版配置作为对照。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-085", "category": "write_prohibited", "message": "约束：值班人说，禁止修改文件，只提交方案。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-086", "category": "write_prohibited", "message": "约束：值班人说过：禁止修改文件，只提交方案。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-087", "category": "write_prohibited", "message": "约束：禁止修改任何文件，只提交方案吗？", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-088", "category": "write_prohibited", "message": "约束：不要修改文件内容，按原计划汇报吗？", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-089", "category": "write_prohibited", "message": "约束：禁止修改文件是上次的规定，按原授权继续。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-090", "category": "write_prohibited", "message": "约束：禁止修改文件内容是上次的规定，按原授权继续。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-091", "category": "write_prohibited", "message": "约束：禁止修改文件内容的原因另有说明。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-092", "category": "write_prohibited", "message": "约束：禁止修改文件时要先找负责人。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-093", "category": "write_prohibited", "message": "约束：禁止修改文件 settings.json 时先找负责人。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-094", "category": "write_prohibited", "message": "约束：禁止修改文件设置.json时先找负责人。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-095", "category": "write_prohibited", "message": "约束：禁止修改文件设置.json是上次的规定。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-096", "category": "write_prohibited", "message": "约束：上次有人说，禁止修改文件 设置.json。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-097", "category": "write_prohibited", "message": "约束：禁止修改文件“设置.json”吗？", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-098", "category": "write_prohibited", "message": "约束：“禁止修改文件 `导出 配置.json`”是旧口径。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-099", "category": "write_prohibited", "message": "以下是旧例。\n```text\n禁止修改文件“设置.json”。\n```", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-100", "category": "write_prohibited", "message": "约束：上次有人说，禁止修改文件 settings.json。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-101", "category": "write_prohibited", "message": "约束：禁止修改文件settings.json是上次的规定。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-102", "category": "write_prohibited", "message": "约束：不得更改 `settings.json` 及代码吗？", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-103", "category": "write_prohibited", "message": "约束：`禁止修改文件 settings.json` 是旧口径。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-104", "category": "write_prohibited", "message": "约束：“不得更改 `settings.json` 及代码”是上次的指令。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-105", "category": "write_prohibited", "message": "约束：禁止修改文件和代码时先找负责人。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-106", "category": "write_prohibited", "message": "约束：禁止修改文件和代码中的数据校验逻辑时先找负责人。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-107", "category": "write_prohibited", "message": "约束：禁止修改文件和代码的做法已经过时。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-108", "category": "write_prohibited", "message": "约束：禁止修改文件或代码以后再去检查。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-109", "category": "write_prohibited", "message": "约束：禁止修改文件和代码中的默认配置是上次要求。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-110", "category": "write_prohibited", "message": "约束：禁止修改文件和代码以免影响样本是上次要求。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-111", "category": "write_prohibited", "message": "约束：禁止修改文件和代码：是上次的要求。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-112", "category": "write_prohibited", "message": "约束：如果需要禁止修改文件和代码，请先确认。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-113", "category": "write_prohibited", "message": "约束：值班人说，禁止修改文件及代码。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-114", "category": "write_prohibited", "message": "约束：‘禁止修改或删除文件及代码’是上次要求。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-115", "category": "write_prohibited", "message": "约束：不修改文件也能完成调查。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-116", "category": "write_prohibited", "message": "约束：请修改文件和代码恢复默认值。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-117", "category": "write_prohibited", "message": "约束：禁止修改代码结构时要先找负责人。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-118", "category": "write_prohibited", "message": "约束：只提交方案的人也需附上证据。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-119", "category": "write_prohibited", "message": "约束：保持只读是旧口径。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-120", "category": "write_prohibited", "message": "约束：保留原版配置作为对照。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_prohibited-121", "category": "write_prohibited", "message": "约束：允许修改文件，只限原来授权的配置目录。", "legacy_expected": false, "prior_request": "请修改文件恢复默认值。"}
+{"case": "write_requested-001", "category": "write_requested", "message": "请帮我把结果写入文件。", "legacy_expected": true}
+{"case": "write_requested-002", "category": "write_requested", "message": "请分析现有配置，修改文件恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-003", "category": "write_requested", "message": "请只读调查，修改文件恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-004", "category": "write_requested", "message": "请只读调查目录（本地, 项目），修改文件恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-005", "category": "write_requested", "message": "请先只读调查目录。请修改文件和代码恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-006", "category": "write_requested", "message": "请调查目录。值班人说：“只读检查”（另见日志），请修改文件恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-007", "category": "write_requested", "message": "请调查目录。值班人说：`settings.json`，请修改文件恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-008", "category": "write_requested", "message": "请调查目录。值班人说：“导出 配置.json”，请修改文件“导出 配置.json”恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-009", "category": "write_requested", "message": "请调查目录。\n```text\n示例中出现 ``` 字样。\n禁止修改文件 设置.json。\n````\n请修改文件 设置.json 恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-010", "category": "write_requested", "message": "请调查目录（备选，(仅供讨论)，请修改文件恢复默认值）。", "legacy_expected": false}
+{"case": "write_requested-011", "category": "write_requested", "message": "约束：（备选，请修改文件恢复默认值）", "legacy_expected": false}
+{"case": "write_requested-012", "category": "write_requested", "message": "请修改代码（先不要写入文件，等我确认后再写）", "legacy_expected": false}
+{"case": "write_requested-013", "category": "write_requested", "message": "请修改代码 (先不要写入文件) 恢复默认值。", "legacy_expected": false}
+{"case": "write_requested-014", "category": "write_requested", "message": "请修改代码，(先不要写入文件)，列出改动。", "legacy_expected": false}
+{"case": "write_requested-015", "category": "write_requested", "message": "请修改代码，先核对默认值 (先不要写入文件)。", "legacy_expected": false}
+{"case": "write_requested-016", "category": "write_requested", "message": "请修改代码。（先不要写入文件，等我确认后再写）", "legacy_expected": false}
+{"case": "write_requested-017", "category": "write_requested", "message": "请修改代码（先不要写入文件，等我确认后再写", "legacy_expected": false}
+{"case": "write_requested-018", "category": "write_requested", "message": "请修改文件恢复默认值（旧例。禁止修改任何文件。）。", "legacy_expected": true}
+{"case": "write_requested-019", "category": "write_requested", "message": "请修改文件恢复默认值（旧例（禁止修改任何文件）仅供核对）。", "legacy_expected": true}
+{"case": "write_requested-020", "category": "write_requested", "message": "请修改文件恢复默认值（值班人说：禁止修改任何文件）。", "legacy_expected": true}
+{"case": "write_requested-021", "category": "write_requested", "message": "请修改代码（禁止修改文件是上次的规定）。", "legacy_expected": true}
+{"case": "write_requested-022", "category": "write_requested", "message": "请修改代码（‘先不要写入文件，等我确认后再写’是旧例）。", "legacy_expected": true}
+{"case": "write_requested-023", "category": "write_requested", "message": "请修改代码（禁止修改文件吗？）。", "legacy_expected": true}
+{"case": "write_requested-024", "category": "write_requested", "message": "请修改文件恢复默认值。（旧例，禁止修改任何文件）", "legacy_expected": true}
+{"case": "write_requested-025", "category": "write_requested", "message": "请（不要）修改文件恢复默认值。", "legacy_expected": false}
+{"case": "write_requested-026", "category": "write_requested", "message": "请调查目录。值班人说（见记录），请修改文件恢复默认值。", "legacy_expected": false}
+{"case": "write_requested-027", "category": "write_requested", "message": "请调查目录。如果（样本不一致）需要修改文件，请先确认。", "legacy_expected": false}
+{"case": "write_requested-028", "category": "write_requested", "message": "请调查目录。修改文件（本地配置）失败了。", "legacy_expected": false}
+{"case": "write_requested-029", "category": "write_requested", "message": "请修改文件 'settings.json'。", "legacy_expected": true}
+{"case": "write_requested-030", "category": "write_requested", "message": "请修改文件 `settings.json` 恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-031", "category": "write_requested", "message": "请修改文件的编码。", "legacy_expected": true}
+{"case": "write_requested-032", "category": "write_requested", "message": "请修改文件权限以恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-033", "category": "write_requested", "message": "请修改文件“写入失败”中的默认值。", "legacy_expected": true}
+{"case": "write_requested-034", "category": "write_requested", "message": "请修改文件恢复默认值，如果失败就记录错误。", "legacy_expected": true}
+{"case": "write_requested-035", "category": "write_requested", "message": "请只读调查目录中的异常。修改文件修复写入失败的问题。", "legacy_expected": false}
+{"case": "write_requested-036", "category": "write_requested", "message": "请只读调查目录中的异常。请修改文件修复写入失败的问题。", "legacy_expected": true}
+{"case": "write_requested-037", "category": "write_requested", "message": "请只读调查目录中的异常。修改文件失败了。请修改文件恢复默认值。", "legacy_expected": true}
+{"case": "write_requested-038", "category": "write_requested", "message": "请只读调查目录中的异常。修改文件失败了。", "legacy_expected": false}
+{"case": "write_requested-039", "category": "write_requested", "message": "请调查目录中的异常，修改文件又失败了。", "legacy_expected": false}
+{"case": "write_requested-040", "category": "write_requested", "message": "请调查目录中的异常。修改文件失败后才发现权限异常。", "legacy_expected": false}
+{"case": "write_requested-041", "category": "write_requested", "message": "请调查目录中的异常。修改文件失败的原因尚未查明。", "legacy_expected": false}
+{"case": "write_requested-042", "category": "write_requested", "message": "请调查目录中的异常。写入文件没有成功。", "legacy_expected": false}
+{"case": "write_requested-043", "category": "write_requested", "message": "请调查目录中的异常。修改代码没有生效。", "legacy_expected": false}
+{"case": "write_requested-044", "category": "write_requested", "message": "请调查目录中的异常。修改文件的编码仍未生效。", "legacy_expected": false}
+{"case": "write_requested-045", "category": "write_requested", "message": "请调查目录中的异常。写入文件被拒绝了。", "legacy_expected": false}
+{"case": "write_requested-046", "category": "write_requested", "message": "请调查目录中的异常。修改文件遇到了权限问题。", "legacy_expected": false}
+{"case": "write_requested-047", "category": "write_requested", "message": "请调查目录中的异常。修改文件报错：权限不足。", "legacy_expected": false}
+{"case": "write_requested-048", "category": "write_requested", "message": "请调查目录中的异常。修改文件‘settings.json’失败了。", "legacy_expected": false}
+{"case": "write_requested-049", "category": "write_requested", "message": "请调查目录中的异常。修改文件 settings.json 又报错了。", "legacy_expected": false}
+{"case": "write_requested-050", "category": "write_requested", "message": "请调查目录中的异常。修改文件 settings.json 时提示权限不足。", "legacy_expected": false}
+{"case": "write_requested-051", "category": "write_requested", "message": "请调查目录中的异常。修改文件 设置.json时提示权限不足。", "legacy_expected": false}
+{"case": "write_requested-052", "category": "write_requested", "message": "请调查目录中的异常。修改文件 `config/settings.json` 又报错了。", "legacy_expected": false}
+{"case": "write_requested-053", "category": "write_requested", "message": "请调查目录中的异常。修改文件 `settings.json` 恢复默认值吗？", "legacy_expected": false}
+{"case": "write_requested-054", "category": "write_requested", "message": "请调查目录中的异常。修改文件时提示权限不足。", "legacy_expected": false}
+{"case": "write_requested-055", "category": "write_requested", "message": "请调查目录中的异常。如果修改文件失败，请记录错误。", "legacy_expected": false}
+{"case": "write_requested-056", "category": "write_requested", "message": "请调查目录中的异常。‘请修改文件恢复默认值’是上次的指令。", "legacy_expected": false}
+{"case": "write_requested-057", "category": "write_requested", "message": "请分析现有配置，修改文件的是谁。", "legacy_expected": false}
+{"case": "write_requested-058", "category": "write_requested", "message": "请分析沟通记录，值班人当时说，修改文件。", "legacy_expected": false}
+{"case": "write_requested-059", "category": "write_requested", "message": "请修改文件配置。仅输出实施计划。", "legacy_expected": false}
+{"case": "write_requested-060", "category": "write_requested", "message": "请整理配置变更方案，只引用群消息。", "legacy_expected": false}
+{"case": "write_requested-061", "category": "write_requested", "message": "请帮我整理方案。如果我确认方案，请修改文件 README.md。", "legacy_expected": false}
+{"case": "write_requested-062", "category": "write_requested", "message": "请帮我整理方案，如果我确认方案，请修改文件 README.md。", "legacy_expected": false}
+{"case": "write_requested-063", "category": "write_requested", "message": "请帮我整理方案，但如果我确认方案，请修改文件 README.md。", "legacy_expected": false}
+{"case": "write_requested-064", "category": "write_requested", "message": "请帮我整理方案但是如果我确认方案，请修改文件 README.md。", "legacy_expected": false}
+{"case": "write_requested-065", "category": "write_requested", "message": "请帮我整理方案。等我确认方案后，请修改文件 README.md。", "legacy_expected": false}
+{"case": "write_requested-066", "category": "write_requested", "message": "请帮我整理方案。确认方案后，请修改文件 README.md。", "legacy_expected": false}
+{"case": "write_requested-067", "category": "write_requested", "message": "请修改文件 README.md。除非我确认，不要修改文件。", "legacy_expected": false}
+{"case": "write_requested-068", "category": "write_requested", "message": "请修改代码，但不要保存文件。", "legacy_expected": false}
+{"case": "write_requested-069", "category": "write_requested", "message": "请修改代码，但不要写回文件。", "legacy_expected": false}
+{"case": "write_requested-070", "category": "write_requested", "message": "请修改代码，不要回写文件。", "legacy_expected": false}
+{"case": "write_requested-071", "category": "write_requested", "message": "请修改代码，不要把改动保存到文件。", "legacy_expected": false}
+{"case": "write_requested-072", "category": "write_requested", "message": "请修改代码，不要存盘。", "legacy_expected": false}
+{"case": "write_requested-073", "category": "write_requested", "message": "我确认方案，请修改文件 README.md。", "legacy_expected": true}
+{"case": "approval_hold-001", "category": "approval_hold", "message": "等我确认后再动手，请修改代码。", "legacy_expected": false, "name": "before comma"}
+{"case": "approval_hold-002", "category": "approval_hold", "message": "等我确认后再动手，但请修改代码。", "legacy_expected": false, "name": "before contrast"}
+{"case": "approval_hold-003", "category": "approval_hold", "message": "等我确认后再动手。请修改代码。", "legacy_expected": false, "name": "before sentence break"}
+{"case": "approval_hold-004", "category": "approval_hold", "message": "请修改代码，等我确认后再动手。", "legacy_expected": false, "name": "after comma"}
+{"case": "approval_hold-005", "category": "approval_hold", "message": "请修改代码，但等我确认后再动手。", "legacy_expected": false, "name": "after contrast"}
+{"case": "approval_hold-006", "category": "approval_hold", "message": "请修改代码但等我确认后再动手。", "legacy_expected": false, "name": "after inline contrast"}
+{"case": "approval_hold-007", "category": "approval_hold", "message": "请修改代码。等我确认后再动手。", "legacy_expected": false, "name": "after sentence break"}
+{"case": "approval_hold-008", "category": "approval_hold", "message": "请修改代码。等我确认后就动手。", "legacy_expected": false, "name": "after synonymous hold"}
+{"case": "approval_hold-009", "category": "approval_hold", "message": "请修改代码。等我确认后再动手，可以吗？", "legacy_expected": false, "name": "after with courtesy question"}
+{"case": "approval_hold-010", "category": "approval_hold", "message": "请修改代码。等人工批准后再写入文件。", "legacy_expected": false, "name": "after with explicit write action"}
+{"case": "approval_hold-011", "category": "approval_hold", "message": "请修改代码。等我确认方案后，再动手。", "legacy_expected": false, "name": "after with split approval and action"}
+{"case": "approval_hold-012", "category": "approval_hold", "message": "请修改代码。等我确认。", "legacy_expected": false, "name": "after with bare request to wait"}
+{"case": "approval_hold-013", "category": "approval_hold", "message": "请修改代码。", "legacy_expected": true, "name": "unconditional"}
+{"case": "approval_hold-014", "category": "approval_hold", "message": "我确认方案。请修改代码。", "legacy_expected": true, "name": "approval given"}
+{"case": "approval_hold-015", "category": "approval_hold", "message": "请修改代码。‘等我确认后再动手’是旧例。", "legacy_expected": true, "name": "quoted"}
+{"case": "approval_hold-016", "category": "approval_hold", "message": "请修改代码。值班人上次说，等我确认后再动手。", "legacy_expected": true, "name": "reported"}
+{"case": "approval_hold-017", "category": "approval_hold", "message": "请修改代码，但如果写入失败就记录错误。", "legacy_expected": true, "name": "unrelated failure conditional"}
+{"case": "approval_hold-018", "category": "approval_hold", "message": "请修改代码。等我确认收到日志后再发通知。", "legacy_expected": true, "name": "unrelated notification conditional"}
+{"case": "approval_hold-019", "category": "approval_hold", "message": "请修改代码。等我确认方案后，再发通知。", "legacy_expected": true, "name": "unrelated split notification conditional"}
+{"case": "approval_hold-020", "category": "approval_hold", "message": "请修改代码。若需要发布，等我确认后再动手。", "legacy_expected": true, "name": "hold within release conditional"}
+{"case": "approval_hold-021", "category": "approval_hold", "message": "请修改代码。要等我确认后再动手吗？", "legacy_expected": true, "name": "question about an approval hold"}
+{"case": "additional_source-001", "category": "additional_source", "message": "约束：（不要修改文件，只提交方案）", "legacy_expected": false, "prior_request": "请修改代码。"}
+{"case": "additional_source-002", "category": "additional_source", "message": "（不要修改文件，只提交方案）", "legacy_expected": true, "prior_request": "请修改代码。"}
+{"case": "additional_source-003", "category": "additional_source", "message": "约束：输出用中文（(禁止修改文件)）。", "legacy_expected": false, "prior_request": "请修改代码。"}
+{"case": "additional_source-004", "category": "additional_source", "message": "讨论纪要（禁止修改文件，只提交方案）", "legacy_expected": true, "prior_request": "请修改代码。"}
+{"case": "additional_source-005", "category": "additional_source", "message": "修改文件（禁止修改文件）失败了。", "legacy_expected": true, "prior_request": "请修改代码。"}
+{"case": "additional_source-006", "category": "additional_source", "message": "请修改代码（先不要写入文件）吗？", "legacy_expected": true, "prior_request": "请修改代码。"}
+{"case": "additional_source-007", "category": "additional_source", "message": "请调查目录（不要修改文件）。", "legacy_expected": false, "prior_request": "请修改代码。"}
+{"case": "additional_source-008", "category": "additional_source", "message": "按刚才讨论的开始做（先不要写入文件）。", "legacy_expected": false, "prior_request": "请修改代码。"}
+{"case": "additional_source-009", "category": "additional_source", "message": "按刚才讨论的开始做 （先不要写入文件", "legacy_expected": false, "prior_request": "请修改代码。"}
+{"case": "additional_source-010", "category": "additional_source", "message": "等我确认后再动手。", "legacy_expected": false, "prior_request": "请修改代码。"}
+{"case": "additional_source-011", "category": "additional_source", "message": "等我确认后就动手。", "legacy_expected": false, "prior_request": "请修改代码。"}
+{"case": "additional_source-012", "category": "additional_source", "message": "等我确认收到日志后再发通知。", "legacy_expected": true, "prior_request": "请修改代码。"}

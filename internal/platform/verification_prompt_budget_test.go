@@ -90,7 +90,8 @@ func TestVerificationRequestBudgetUsesRenderedContextAndReplays(t *testing.T) {
 	f.waitForSettled(t, identity.TurnID)
 
 	constraint := "约束：" + strings.Repeat("<", 900)
-	f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RoutePublic, Content: constraint}, key("late confirmed constraint"))
+	confirmed := f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RoutePublic, Content: constraint}, key("late confirmed constraint")).Message
+	f.seedThreadFact(t, confirmed, domain.ThreadConstraint, 4)
 	replay := response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
 	if replay.ID != first.ID {
 		t.Fatalf("the previous key did not replay its verification: %+v, want %s", replay, first.ID)
@@ -144,7 +145,8 @@ func TestQueuedVerificationRechecksRenderedBudgetAtLaunch(t *testing.T) {
 	first := response[domain.Verification](t, f.verificationRequest("verify-before-expanded-context"), http.StatusCreated)
 	for i := range 13 {
 		content := fmt.Sprintf("补充约束：第 %d 项保留原始符号 %s", i+1, strings.Repeat("<", 900))
-		f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RoutePublic, Content: content}, key(content))
+		confirmed := f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RoutePublic, Content: content}, key(content)).Message
+		f.seedThreadFact(t, confirmed, domain.ThreadConstraint, 4)
 	}
 	replay := response[domain.Verification](t, f.verificationRequest("verify-before-expanded-context"), http.StatusCreated)
 	if replay.ID != first.ID {

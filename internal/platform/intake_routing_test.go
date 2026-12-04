@@ -8,44 +8,49 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
 func TestTopicCandidateRoutingAcrossNoise(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "接手研发", domain.Permanent)
-	public := func(content string) domain.Message {
-		return f.message(t, domain.MessageInput{Content: content, Routing: domain.RoutePublic}, key(content)).Message
-	}
-	timeline := public("今天是周一")
-	export := public("新话题：导出 BUG EXPORT-42")
-	alert := public("新话题：告警验证 ALERT-15")
-	plan := public("新话题：季度规划 PLAN-23")
-	f.message(t, domain.MessageInput{ThreadID: export.ThreadID, Content: "目标：校对旧版表头", Routing: domain.RoutePublic}, key("goal alias"))
-	f.message(t, domain.MessageInput{ThreadID: export.ThreadID, Content: "必须兼容旧版 CSV", Routing: domain.RoutePublic}, key("export constraint"))
+	timeline := f.message(t, domain.MessageInput{Content: "今天是周一", Routing: domain.RoutePublic}, key("timeline")).Message
+	export := f.publicTopicMessage(t, "新话题：导出 BUG EXPORT-42", "导出 BUG EXPORT-42", "export").Message
+	alert := f.publicTopicMessage(t, "新话题：告警验证 ALERT-15", "告警验证 ALERT-15", "alert").Message
+	plan := f.publicTopicMessage(t, "新话题：季度规划 PLAN-23", "季度规划 PLAN-23", "plan").Message
+	goal := f.message(t, domain.MessageInput{ThreadID: export.ThreadID, Content: "目标：校对旧版表头", Routing: domain.RoutePublic}, key("goal alias")).Message
+	f.seedThreadFact(t, goal, domain.ThreadGoal, 0)
+	constraint := f.message(t, domain.MessageInput{ThreadID: export.ThreadID, Content: "必须兼容旧版 CSV", Routing: domain.RoutePublic}, key("export constraint")).Message
+	f.seedThreadFact(t, constraint, domain.ThreadConstraint, 4)
 	for i := range 200 {
 		text, want := []string{"今天有谁值班", "告警 验证的周末样本", "季度／规划需要草案"}[i%3], []domain.ID{timeline.ThreadID, alert.ThreadID, plan.ThreadID}[i%3]
-		m := public(fmt.Sprintf("%s %d", text, i))
+		m := f.message(t, domain.MessageInput{ThreadID: want, Content: fmt.Sprintf("%s %d", text, i), Routing: domain.RoutePublic}, key(fmt.Sprintf("noise-%d", i))).Message
 		if m.ThreadID != want {
 			t.Errorf("noise %03d did not stay in its expected conversation", i)
 			break
 		}
 	}
 
-	for _, tc := range []struct {
-		name, text string
-		want       domain.ID
+	cases := []struct {
+		name, text, title string
+		want              domain.ID
 	}{
-		{"normalized title", "跟进那个导出／ＢＵＧ。", export.ThreadID},
-		{"persisted goal", "接着校对旧版表头。", export.ThreadID},
-		{"known identifier", "请跟进 export-42 的进度。", export.ThreadID},
-		{"multiple titles", "告警验证和季度规划都要看一下。", timeline.ThreadID},
-		{"multiple identifiers", "对照 EXPORT-42 和 ALERT-15。", timeline.ThreadID},
-		{"repeated identifier", "EXPORT-42 的回归情况补在 export-42。", export.ThreadID},
-		{"quoted mention as comparison", "说明“告警验证”这四个字的意思。", timeline.ThreadID},
-	} {
+		{"normalized title", "跟进那个导出／ＢＵＧ。", "导出 BUG EXPORT-42", export.ThreadID},
+		{"persisted goal", "接着校对旧版表头。", "导出 BUG EXPORT-42", export.ThreadID},
+		{"known identifier", "请跟进 export-42 的进度。", "导出 BUG EXPORT-42", export.ThreadID},
+		{"multiple titles", "告警验证和季度规划都要看一下。", "", timeline.ThreadID},
+		{"multiple identifiers", "对照 EXPORT-42 和 ALERT-15。", "", timeline.ThreadID},
+		{"repeated identifier", "EXPORT-42 的回归情况补在 export-42。", "导出 BUG EXPORT-42", export.ThreadID},
+		{"quoted mention as comparison", "说明“告警验证”这四个字的意思。", "", timeline.ThreadID},
+	}
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			m := public(tc.text)
+			spec := fixtureRouteSpec{Topic: routeproposal.Timeline}
+			if tc.title != "" {
+				spec.Topic, spec.Title = routeproposal.ExistingTopic, tc.title
+			}
+			m := f.routedMessage(t, domain.MessageInput{Content: tc.text}, key(tc.name), spec).Message
 			if m.ThreadID != tc.want {
 				t.Error("message did not stay in its expected conversation")
 			}
@@ -63,17 +68,27 @@ func TestTopicCandidateRoutingAcrossNoise(t *testing.T) {
 	if reply.Message.ThreadID != export.ThreadID {
 		t.Error("a reply did not use the quote's corrected conversation")
 	}
-	direct := f.message(t, domain.MessageInput{Content: "导出／ＢＵＧ现在怎么样？", RecipientMemberIDs: []domain.ID{worker.ID}}, key("export handoff"))
-	if len(direct.Deliveries) != 1 || direct.Deliveries[0].RecipientMemberID != worker.ID {
-		t.Fatal("handoff was not addressed only to the selected member")
+	const final = "导出／ＢＵＧ现在怎么样？"
+	direct := f.routedMessage(t, domain.MessageInput{Content: final, RecipientMemberIDs: []domain.ID{worker.ID}}, key("export handoff"),
+		fixtureRouteSpec{Topic: routeproposal.ExistingTopic, Title: "导出 BUG EXPORT-42"})
+	if len(direct.Deliveries) != 1 || direct.Deliveries[0].RecipientMemberID != worker.ID || direct.Message.ThreadID != export.ThreadID {
+		t.Fatal("handoff was not addressed only to the selected member in the export topic")
 	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	run := nextRun(t, f.p)
-	if !strings.Contains(run.Prompt, "必须兼容旧版 CSV") || strings.Contains(run.Prompt, "周末样本") || strings.Contains(run.Prompt, "需要草案") || strings.Contains(run.Prompt, "今天有谁值班") {
-		t.Error("handoff did not retain the export constraint and isolate the other conversations")
+	for range len(cases) + 1 {
+		run := nextRun(t, f.p)
+		if runInput(t, run) != final {
+			continue
+		}
+		if !strings.Contains(run.Prompt, "必须兼容旧版 CSV") || strings.Contains(run.Prompt, "周末样本") ||
+			strings.Contains(run.Prompt, "需要草案") || strings.Contains(run.Prompt, "今天有谁值班") {
+			t.Fatalf("handoff did not retain the export constraint and isolate the other conversations: %s", run.Prompt)
+		}
+		return
 	}
+	t.Fatal("final explicitly addressed export turn was not delivered")
 }
 
 func TestTopicFollowupsStayWithTheirAssignedWorkers(t *testing.T) {
@@ -87,10 +102,10 @@ func TestTopicFollowupsStayWithTheirAssignedWorkers(t *testing.T) {
 	}
 	titles := []string{"告警验证", "季度规划", "导出故障"}
 	for i, title := range titles {
-		topic := f.message(t, domain.MessageInput{Content: "新话题：" + title, Routing: domain.RoutePublic}, key(title)).Message
-		m := f.message(t, domain.MessageInput{
+		topic := f.publicTopicMessage(t, "新话题："+title, title, title).Message
+		m := f.routedMessage(t, domain.MessageInput{
 			ThreadID: topic.ThreadID, Content: "请写" + title + "的报告", RecipientMemberIDs: []domain.ID{workers[i].ID},
-		}, key("start "+title))
+		}, key("start "+title), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "完成" + title + "的报告"})
 		if m.Task == nil || m.Task.AssigneeMemberID != workers[i].ID {
 			t.Fatalf("%s did not start with its selected worker", title)
 		}
@@ -109,7 +124,8 @@ func TestTopicFollowupsStayWithTheirAssignedWorkers(t *testing.T) {
 	}
 	seen := make(map[string]int, len(titles))
 	for _, title := range titles {
-		f.message(t, domain.MessageInput{Content: title + "现在怎么样？"}, key("follow "+title))
+		f.routedMessage(t, domain.MessageInput{Content: title + "现在怎么样？"}, key("follow "+title),
+			fixtureRouteSpec{Topic: routeproposal.ExistingTopic, Title: title})
 	}
 	for range titles {
 		run := nextRun(t, f.p)
@@ -162,8 +178,15 @@ func TestZeroMemberSelectionReusesPermittedConfiguration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+				t.Fatal(err)
+			}
 			in := domain.MessageInput{Content: "导出故障应该从哪里查起？"}
-			first := f.message(t, in, key("first discussion"))
+			spec := fixtureRouteSpec{}
+			if tc.addSpecialist {
+				spec.SpeakerNames = []string{"AAA"}
+			}
+			first := f.routedMessage(t, in, key("first discussion"), spec)
 			before, err := f.s.Members(f.ctx, f.scope, domain.PageQuery{})
 			if err != nil || len(before.Items) != 0 {
 				t.Fatalf("members before dispatch=%d, error=%v", len(before.Items), err)

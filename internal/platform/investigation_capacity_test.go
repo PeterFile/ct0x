@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
@@ -20,6 +21,17 @@ import (
 )
 
 const capacityClue = "导出偶尔只有表头"
+
+func requestInvestigationReport(t *testing.T, f fixture, scope domain.Scope, reporter domain.ID, content, requestKey string) domain.Message {
+	t.Helper()
+	result := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: content, Routing: domain.RouteDefault,
+		RecipientMemberIDs: []domain.ID{reporter}}, key(requestKey), fixtureRouteSpec{Intent: routeproposal.Discuss})
+	if result.Message.Scope != scope || result.Message.Route == nil || result.Message.Route.Status != domain.MessageRouteResolved ||
+		result.Task != nil || result.Decision != nil || len(result.Deliveries) != 1 || result.Deliveries[0].RecipientMemberID != reporter {
+		t.Fatalf("report prompt did not route as a discussion for the specified reporter: %+v", result)
+	}
+	return result.Message
+}
 
 func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 	for _, tc := range []struct {
@@ -32,7 +44,7 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 			reporter := f.member(t, "原报告人", domain.Temporary)
 			worker := f.member(t, "调查人", domain.Permanent)
 			grant := writeGrant(t, f, worker.ID, "investigation grant")
-			scope := f.message(t, domain.MessageInput{Content: "新话题：导出", Routing: domain.RoutePublic}, key("topic")).Message.Scope
+			scope := f.publicTopicMessage(t, "新话题：导出", "导出", "topic").Message.Scope
 			p, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
 				MaxAdmissions: 1, Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue}, MemberID: worker.ID,
 					ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation rule"))
@@ -73,11 +85,7 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			trigger := func(member domain.ID, requestKey string) {
-				f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "记录这次观察。", Routing: domain.RouteDirect,
-					RecipientMemberIDs: []domain.ID{member}}, key(requestKey))
-			}
-			trigger(reporter.ID, "reporter prompt")
+			requestInvestigationReport(t, f, scope, reporter.ID, "记录这次观察。", "reporter prompt")
 			request := nextRun(t, f.p)
 			var identity domain.ExecutionIdentity
 			waitFor(t, func() bool {
@@ -120,7 +128,7 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			trigger(worker.ID, "active reporter prompt")
+			requestInvestigationReport(t, f, scope, worker.ID, "记录这次观察。", "active reporter prompt")
 			var investigation domain.AgentRun
 			waitFor(t, func() bool {
 				runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
@@ -153,7 +161,7 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(grant.Root, "sample.csv"), []byte("name,amount\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			scope := f.message(t, domain.MessageInput{Content: "新话题：导出问题", Routing: domain.RoutePublic}, key("capacity topic")).Message.Scope
+			scope := f.publicTopicMessage(t, "新话题：导出问题", "导出问题", "capacity topic").Message.Scope
 			policy, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
 				AllowAutoText: true, MaxAdmissions: 1, Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue},
 					MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("capacity rule"))
@@ -224,8 +232,8 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			request := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请整理历史样本，给出清单。",
-				RecipientMemberIDs: []domain.ID{blocker.ID}}, key("capacity blocker"))
+			request := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请整理历史样本，给出清单。",
+				RecipientMemberIDs: []domain.ID{blocker.ID}}, key("capacity blocker"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
 			if request.Task == nil || request.Decision != nil {
 				t.Fatal("the blocker did not enter the topic as authorized work")
 			}
@@ -233,8 +241,7 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 				logs := runs(blocker.ID)
 				return len(logs) == 1 && logs[0].State == domain.RunRunning && logs[0].Attempt != nil && logs[0].Attempt.TaskID == request.Task.ID
 			})
-			f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "把已知现象记在这里。", Routing: domain.RouteDirect,
-				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("capacity reporter prompt"))
+			requestInvestigationReport(t, f, scope, reporter.ID, "把已知现象记在这里。", "capacity reporter prompt")
 			waitFor(t, func() bool {
 				logs := runs(reporter.ID)
 				return len(logs) == 1 && logs[0].State == domain.RunSucceeded && logs[0].Receipt != nil && logs[0].Receipt.Reason == "offline reporter success receipt"
@@ -324,8 +331,8 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			worker := f.member(t, "调查人", domain.Permanent)
 			grant := writeGrant(t, f, worker.ID, "replay directory")
 			_ = writeGrant(t, f, worker.ID, "different active directory")
-			scope := f.message(t, domain.MessageInput{Content: "新话题：导出检查", Routing: domain.RoutePublic}, key("replay topic")).Message.Scope
-			other := f.message(t, domain.MessageInput{Content: "新话题：其它问题", Routing: domain.RoutePublic}, key("other replay topic")).Message.Scope
+			scope := f.publicTopicMessage(t, "新话题：导出检查", "导出检查", "replay topic").Message.Scope
+			other := f.publicTopicMessage(t, "新话题：其它问题", "其它问题", "other replay topic").Message.Scope
 			in := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxAdmissions: 1,
 				Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue, secondClue}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}
 			savePolicy := func(label string) {
@@ -366,8 +373,7 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			trigger := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "记录已知问题。", Routing: domain.RouteDirect,
-				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("replay trigger")).Message
+			trigger := requestInvestigationReport(t, f, scope, reporter.ID, "记录已知问题。", "replay trigger")
 			queue := func() (pending []domain.DispatchIntent) {
 				t.Helper()
 				if err := f.db.View(f.ctx, func(r domain.Reader) error {
@@ -394,7 +400,8 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			var want []domain.ID
 			switch scenario {
 			case "restart and FIFO":
-				f.message(t, domain.MessageInput{ThreadID: other.ThreadID, Content: "先不要执行。", Routing: domain.RoutePublic}, key("hold the other topic"))
+				f.routedMessage(t, domain.MessageInput{ThreadID: other.ThreadID, Content: "先不要执行。"}, key("hold the other topic"),
+					fixtureRouteSpec{Intent: routeproposal.HoldWork})
 				reopenFixture(t, &f)
 				if err := f.s.Start(f.ctx); err != nil {
 					t.Fatal(err)
@@ -419,7 +426,8 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 				in.DiscussionBudget = 2
 				savePolicy("replace the enabled policy with the same investigation grant")
 			case "later hold":
-				f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "先不要执行。", Routing: domain.RoutePublic}, key("hold pending investigation"))
+				f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "先不要执行。"}, key("hold pending investigation"),
+					fixtureRouteSpec{Intent: routeproposal.HoldWork})
 				f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "补记一下时间。", Routing: domain.RoutePublic}, key("ordinary comment after hold"))
 			case "worker left", "reporter left":
 				leaving := worker.ID
@@ -497,7 +505,7 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 			reporter := f.member(t, "报告人", domain.Permanent)
 			discussant := f.member(t, "讨论成员", domain.Permanent)
 			worker := f.member(t, "调查人", domain.Permanent)
-			scope := f.message(t, domain.MessageInput{Content: "新话题：导出检查", Routing: domain.RoutePublic}, key("topic")).Message.Scope
+			scope := f.publicTopicMessage(t, "新话题：导出检查", "导出检查", "topic").Message.Scope
 			grant, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: worker.ID, Root: t.TempDir(),
 				Scope: domain.ReadOnly}, key("investigation directory"))
 			if err != nil {
@@ -508,8 +516,8 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 					MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation policy")); err != nil {
 				t.Fatal(err)
 			}
-			request := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请整理已知情况，只引用群消息。",
-				Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{discussant.ID}}, key("fill capacity"))
+			request := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请整理已知情况，只引用群消息。",
+				RecipientMemberIDs: []domain.ID{discussant.ID}}, key("fill capacity"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
 			blocker := request.Task
 			if blocker == nil || blocker.Status != domain.TaskOpen {
 				t.Fatalf("admission capacity was not occupied by open work: %+v", request)
@@ -532,8 +540,7 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "记录已知现象。", Routing: domain.RouteDirect,
-				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("reporter prompt"))
+			requestInvestigationReport(t, f, scope, reporter.ID, "记录已知现象。", "reporter prompt")
 			queue := func() []domain.DispatchIntent {
 				t.Helper()
 				var items []domain.DispatchIntent
@@ -575,9 +582,23 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 				}
 				userMessageID = input.SourceMessageID
 			} else {
-				sent := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: tc.content, Routing: domain.RouteDefault}, key("later user message"))
-				if sent.Task != nil || sent.Decision != nil || len(sent.Deliveries) != 0 {
-					t.Fatalf("message acquired work or a synchronous delivery: %+v", sent)
+				spec := fixtureRouteSpec{Intent: routeproposal.DiscussOnly}
+				if tc.paused {
+					spec.Intent = routeproposal.HoldWork
+					if tc.discussion {
+						if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+							t.Fatal(err)
+						}
+						spec.SpeakerNames = []string{discussant.Name}
+					}
+				}
+				sent := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: tc.content}, key("later user message"), spec)
+				if sent.Task != nil || sent.Decision != nil || sent.Message.Route == nil ||
+					sent.Message.Route.Status != domain.MessageRouteResolved || sent.Message.WorkHold != tc.paused {
+					t.Fatalf("message did not preserve the proposed discussion or pause without authorizing work: route=%+v, result=%+v", sent.Message.Route, sent)
+				}
+				if len(spec.SpeakerNames) != len(sent.Deliveries) || (len(sent.Deliveries) == 1 && sent.Deliveries[0].RecipientMemberID != discussant.ID) {
+					t.Fatalf("unexpected delivery of the later discussion or pause: %+v", sent.Deliveries)
 				}
 				userMessageID = sent.Message.ID
 			}
@@ -657,17 +678,13 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 
 func reopenFixture(t *testing.T, f *fixture) {
 	t.Helper()
-	project, err := f.s.Project(f.ctx, f.scope.ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(project.RootPath, "workspace.db"))
+	db, err := store.Open(f.databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -676,8 +693,7 @@ func reopenFixture(t *testing.T, f *fixture) {
 			t.Error(err)
 		}
 	})
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(project.RootPath, "data"), MaxActive: 2,
-		MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, f.p)
+	s, err := platform.New(f.serviceConfig, db, f.executor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -712,7 +728,8 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 	}, key("inv-policy")); err != nil {
 		t.Fatal(err)
 	}
-	blockerMsg := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请帮我整理当前进度报告。", RecipientMemberIDs: []domain.ID{discussant.ID}}, key("inv-blocker"))
+	blockerMsg := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请帮我整理当前进度报告。",
+		RecipientMemberIDs: []domain.ID{discussant.ID}}, key("inv-blocker"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
 	if blockerMsg.Task == nil {
 		t.Fatal("expected blocking task to saturate admission capacity")
 	}
@@ -747,8 +764,7 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 	}
 	waitProviderRun(t, f, discussant.ID, domain.RunSucceeded)
 
-	f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请报告发现的现象。", Routing: domain.RouteDirect,
-		RecipientMemberIDs: []domain.ID{reporter.ID}}, key("ask-reporter"))
+	requestInvestigationReport(t, f, scope, reporter.ID, "请报告发现的现象。", "ask-reporter")
 	waitProviderRun(t, f, reporter.ID, domain.RunSucceeded)
 	waitFor(t, func() bool {
 		var queued int

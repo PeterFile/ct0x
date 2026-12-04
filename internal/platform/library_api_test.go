@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 )
@@ -68,7 +69,7 @@ func experiencePath(f fixture) string {
 
 func experienceMessages(t *testing.T, f fixture) (domain.Message, domain.Message) {
 	t.Helper()
-	origin := f.message(t, domain.MessageInput{Content: "新话题：CSV-725 导出旧格式。", Routing: domain.RoutePublic}, key("library origin")).Message
+	origin := f.publicTopicMessage(t, "新话题：CSV-725 导出旧格式。", "CSV-725 导出旧格式。", "library origin").Message
 	confirmation := f.message(t, domain.MessageInput{Content: "确认：适用旧导出器。", ReplyToMessageID: origin.ID,
 		Routing: domain.RoutePublic}, key("library confirmation")).Message
 	return origin, confirmation
@@ -122,11 +123,14 @@ func TestLibraryAPIRetireExperienceProvenanceBoundary(t *testing.T) {
 	retirement := f.message(t, domain.MessageInput{Content: "决定：停用旧版导出结论。", ReplyToMessageID: origin.ID,
 		Routing: domain.RoutePublic}, key("retire boundary decision")).Message
 
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true}, key("allow provenance text tasks")); err != nil {
+		t.Fatal(err)
+	}
 	completeTask := func(goalText, label string, artifacts []domain.ArtifactRef) (domain.ID, domain.Submission, domain.Review) {
 		t.Helper()
-		goal := f.message(t, domain.MessageInput{Content: "目标：" + goalText, Routing: domain.RoutePublic, ReplyToMessageID: origin.ID}, key(label+"-goal")).Message
-		work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做。", Routing: domain.RouteDirect, ReplyToMessageID: goal.ID,
-			RecipientMemberIDs: []domain.ID{member.ID}}, key(label+"-start"))
+		work := f.routedMessage(t, domain.MessageInput{Content: goalText, ThreadID: scope.ThreadID, ReplyToMessageID: origin.ID,
+			RecipientMemberIDs: []domain.ID{member.ID}}, key(label+"-start"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: goalText})
 		if work.Task == nil {
 			t.Fatalf("%s task was not opened", label)
 		}
@@ -258,6 +262,16 @@ func TestLibraryAPIExperienceSearchCombinesKeywords(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		thread, err := tx.Thread(origin.Scope, origin.ThreadID)
+		if err != nil {
+			return err
+		}
+		thread.IssueID = "CSV-725"
+		return tx.SaveThread(thread)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	want := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "first", "", experienceInput(origin, confirmation, "导出行数")), 201)
 	page := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, server, "GET",
 		path+"?q=CSV-725+%E5%AF%BC%E5%87%BA+q4", "", "", nil), 200)
@@ -359,7 +373,7 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
-	other := f.message(t, domain.MessageInput{Content: "新话题：无关导出尝试。", Routing: domain.RoutePublic}, key("other topic")).Message
+	other := f.publicTopicMessage(t, "新话题：无关导出尝试。", "无关导出尝试。", "other topic").Message
 	libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "same", "", experienceInput(origin, confirmation, "同话题结论")), 201)
 	libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "other", "", experienceInput(other, other, "异话题内容")), 201)
 
@@ -680,7 +694,7 @@ func TestLibraryAPISharesExactlySelectedExperienceAcrossThreads(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
-	target := f.message(t, domain.MessageInput{Content: "新话题：下个版本交接。", Routing: domain.RoutePublic}, key("target topic")).Message
+	target := f.publicTopicMessage(t, "新话题：下个版本交接。", "下个版本交接。", "target topic").Message
 	unrelated := f.message(t, domain.MessageInput{Content: "同一来源话题的无关历史。", ReplyToMessageID: origin.ID,
 		Routing: domain.RoutePublic}, key("unrelated history")).Message
 	selected := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "shared", "", experienceInput(origin, confirmation, "要交接的旧版结论")), 201)

@@ -198,7 +198,7 @@ func TestConsoleSharedGapWithdrawsWithoutEligibleReporter(t *testing.T) {
 			case "co-reporter left":
 				leaveGapReporter(t, api, remaining)
 			case "co-reporter moved out of scope":
-				other := api.message(t, domain.MessageInput{Content: "新话题：下季规划", Routing: domain.RoutePublic}, key("other topic")).Message.Scope
+				other := api.publicTopicMessage(t, "新话题：下季规划", "下季规划", "other topic").Message.Scope
 				member, err := api.s.SaveMember(api.ctx, other, remaining.identity.MemberID, domain.MemberInput{
 					Name: "限域复核成员", ProviderID: "test", Lifecycle: domain.Temporary,
 				}, key("scope reporter to other topic"))

@@ -229,6 +229,7 @@ export interface Message extends Scope {
   quote_excerpt?: string;
   quoted_source_kind?: SourceKind;
   effective_thread_id?: ID;
+  route?: { status: "resolved" | "clarification" | "unavailable"; detail?: string };
   created_at: Timestamp;
 }
 
@@ -372,6 +373,8 @@ export interface TaskDetails extends Task {
 export interface WorkInput {
   content: string;
   constraint?: string;
+  constraint_mode?: "append" | "replace";
+  directory_limit?: "unchanged" | "read_only" | "no_access";
   thread_id?: ID;
 }
 

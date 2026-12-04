@@ -1,0 +1,103 @@
+package routeproposal_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"agentworkspace/internal/coordination/routeproposal"
+	"agentworkspace/internal/domain"
+)
+
+func TestDecodeBindsTaskTextWithinTheRequest(t *testing.T) {
+	in := input()
+	in.Message = "按刚才讨论的开始做。验收：全部检查通过。"
+	in.TextSources = []routeproposal.TextSourceCandidate{
+		{ID: "trusted-original-goal", Text: "目标：核对报告中的件数。"},
+		{ID: "trusted-original-acceptance", Text: "验收：逐项核对乙区清册。\n保留原顺序。"},
+	}
+	request := build(t, in)
+	var prompt struct {
+		CurrentMessageRef string                       `json:"current_message_ref"`
+		TextSources       []struct{ Ref, Text string } `json:"text_sources"`
+	}
+	if err := json.Unmarshal([]byte(request.Prompt()), &prompt); err != nil {
+		t.Fatal(err)
+	}
+	if prompt.CurrentMessageRef != "U0" || len(prompt.TextSources) != 2 || prompt.TextSources[0].Ref != "U1" ||
+		prompt.TextSources[0].Text != in.TextSources[0].Text || prompt.TextSources[1].Ref != "U2" ||
+		prompt.TextSources[1].Text != in.TextSources[1].Text || strings.Contains(request.Prompt(), "trusted-original-") {
+		t.Fatalf("unexpected model source catalogue: %s", request.Prompt())
+	}
+	in.TextSources[0].ID, in.TextSources[1].Text = "another-goal", "验收：改用其他清册。"
+	anotherRequest := build(t, in)
+
+	for _, tc := range []struct {
+		name, ref, quote string
+		source           domain.ID
+	}{
+		{"current", "U0", "全部检查通过", ""},
+		{"previous", "U2", "逐项核对乙区清册。\n保留原顺序。", "trusted-original-acceptance"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := taskTextProposal(t, "begin_work", `"U1"`, tc.ref, tc.quote)
+			p, err := request.Decode(strings.NewReader(body))
+			if err != nil || p.ObjectiveMessageID != "trusted-original-goal" ||
+				p.Acceptance == nil || *p.Acceptance != (routeproposal.AcceptanceCriterion{MessageID: tc.source, Quote: tc.quote}) {
+				t.Fatalf("bound proposal = %+v, error = %v", p, err)
+			}
+			if tc.ref == "U2" {
+				reject(t, anotherRequest, strings.NewReader(body))
+			}
+		})
+	}
+}
+
+func TestDecodeRejectsInvalidTaskTextProvenance(t *testing.T) {
+	in := input()
+	long := strings.Repeat("甲", routeproposal.MaxCriterionBytes/3+1)
+	in.Message = "请开始，必须满足 " + long + "。"
+	in.Quote.Message = "引文里有别人写的条件"
+	in.TextSources = []routeproposal.TextSourceCandidate{
+		{ID: "local-source", Text: "验收：逐项核对乙区清册。字形：e\u0301。"},
+	}
+	r := build(t, in)
+	grounded := taskTextProposal(t, "begin_work", `"U1"`, "U1", "逐项核对乙区清册")
+	for name, raw := range map[string]string{
+		"unknown criterion source":    taskTextProposal(t, "begin_work", "null", "U2", "逐项核对乙区清册"),
+		"raw message id":              taskTextProposal(t, "begin_work", "null", "local-source", "逐项核对乙区清册"),
+		"paraphrased quote":           taskTextProposal(t, "begin_work", "null", "U1", "逐项核查乙区清册"),
+		"unicode-normalized quote":    taskTextProposal(t, "begin_work", "null", "U1", "é"),
+		"quoted reply only":           taskTextProposal(t, "begin_work", "null", "U0", in.Quote.Message),
+		"whitespace":                  taskTextProposal(t, "begin_work", "null", "U0", " "),
+		"multibyte criterion limit":   taskTextProposal(t, "begin_work", "null", "U0", long),
+		"hold criterion":              taskTextProposal(t, "hold_work", "null", "U1", "逐项核对乙区清册"),
+		"clarification criterion":     strings.Replace(taskTextProposal(t, "clarify", "null", "U1", "逐项核对乙区清册"), `"clarification":null`, `"clarification":"确认哪份清册？"`, 1),
+		"current message objective":   taskTextProposal(t, "begin_work", `"U0"`, "U1", "逐项核对乙区清册"),
+		"unknown objective source":    taskTextProposal(t, "begin_work", `"U2"`, "U1", "逐项核对乙区清册"),
+		"direct request objective":    taskTextProposal(t, "request_work", `"U1"`, "U1", "逐项核对乙区清册"),
+		"missing objective field":     strings.Replace(valid, `,"objective_ref":null`, "", 1),
+		"missing acceptance field":    strings.Replace(valid, `,"acceptance_criterion":null`, "", 1),
+		"extra criterion field":       strings.Replace(grounded, `"source_ref":"U1"`, `"source_ref":"U1","authorized":true`, 1),
+		"duplicate criterion field":   strings.Replace(grounded, `"source_ref":"U1"`, `"source_ref":"U1","source_ref":"U0"`, 1),
+		"criterion wrong JSON shape":  strings.Replace(valid, `"acceptance_criterion":null`, `"acceptance_criterion":[]`, 1),
+		"criterion missing source":    strings.Replace(grounded, `"source_ref":"U1",`, "", 1),
+		"criterion missing quotation": strings.Replace(grounded, `,"quote":"逐项核对乙区清册"`, "", 1),
+	} {
+		t.Run(name, func(t *testing.T) { reject(t, r, strings.NewReader(raw)) })
+	}
+}
+
+func taskTextProposal(t *testing.T, intent, objective, ref, quote string) string {
+	t.Helper()
+	criterion, err := json.Marshal(struct {
+		Ref   string `json:"source_ref"`
+		Quote string `json:"quote"`
+	}{Ref: ref, Quote: quote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := strings.Replace(valid, `"request_work"`, `"`+intent+`"`, 1)
+	raw = strings.Replace(raw, `"objective_ref":null`, `"objective_ref":`+objective, 1)
+	return strings.Replace(raw, `"acceptance_criterion":null`, `"acceptance_criterion":`+string(criterion), 1)
+}

@@ -67,6 +67,7 @@ func testRESTPiVerifierCases(t *testing.T, cases []piVerifierCase) {
 		t.Run(tc.name, func(t *testing.T) {
 			settings := fmt.Sprintf(`{"defaultProvider":%q,"defaultModel":%q}`, tc.defaultVendor, piFixtureModel)
 			fixture := newPiConnectionFixture(t, settings)
+			fixture.router = piFixtureRouter{requestWork: true}
 			t.Setenv("PI_CONNECTION_FIXTURE_VERIFIER", "1")
 			t.Setenv("PI_CONNECTION_FIXTURE_OTHER_READY", "1")
 			server, _, closeServer := fixture.open(t, tc.registry)
@@ -95,26 +96,46 @@ func testRESTPiVerifierCases(t *testing.T, cases []piVerifierCase) {
 				ownerModel = ""
 			}
 			owner := member("交付成员", ownerModel)
-			var goal, work domain.MessageResult
-			call("POST", channelURL+"/messages", `{"content":"目标：只讨论离线验证并提交样本","routing":"public"}`, "goal", 201, &goal)
-			call("POST", channelURL+"/messages", fmt.Sprintf(`{"content":"按刚才讨论的开始做","thread_id":%q,"recipient_member_ids":[%q]}`, goal.Message.ThreadID, owner.ID),
-				"start-work", 201, &work)
-			if work.Task == nil {
-				t.Fatal("the ordinary chat did not admit the owner's task")
+			var goal, requested domain.MessageResult
+			call("POST", channelURL+"/messages", `{"content":"准备固定样本，供独立验证","routing":"public"}`, "goal", 201, &goal)
+			if len(goal.Deliveries) != 0 || goal.Task != nil || goal.Decision != nil {
+				t.Fatalf("the public goal acquired an execution effect: %+v", goal)
 			}
+			call("POST", channelURL+"/messages", fmt.Sprintf(`{"content":"请只讨论离线验证并准备固定样本","thread_id":%q,"reply_to_message_id":%q,"recipient_member_ids":[%q]}`,
+				goal.Message.ThreadID, goal.Message.ID, owner.ID), "start-work", 201, &requested)
+			if requested.Task != nil || requested.Decision == nil || requested.Decision.Kind != domain.AuthorizationDecision ||
+				requested.Decision.Question.Action != domain.AuthorizeWork || requested.Message.Route == nil ||
+				requested.Message.Route.Status != domain.MessageRouteResolved ||
+				requested.Message.ReplyToMessageID != goal.Message.ID || requested.Message.ThreadID != goal.Message.ThreadID {
+				t.Fatalf("the routed work request was not bound to the authorized conversation: %+v", requested)
+			}
+			choice := slices.IndexFunc(requested.Decision.Question.Options, func(option domain.DecisionOption) bool {
+				return option.Effect == "authorize" && option.GrantID == ""
+			})
+			if choice == -1 {
+				t.Fatalf("the work request did not offer one-time text authority: %+v", requested.Decision)
+			}
+			call("POST", "/api/v1/me/decisions/"+string(requested.Decision.ID)+"/answer",
+				fmt.Sprintf(`{"version":%d,"option_index":%d,"member_id":%q}`, requested.Decision.Version, choice, owner.ID), "authorize-work", 200, nil)
+			var tasks domain.Page[domain.Task]
+			call("GET", channelURL+"/tasks?thread_id="+string(goal.Message.ThreadID), "", "", 200, &tasks)
+			if len(tasks.Items) != 1 || tasks.Items[0].AssigneeMemberID != owner.ID || tasks.Items[0].WorkspaceWrite {
+				t.Fatalf("the human decision did not authorize exactly the owner's text task: %+v", tasks)
+			}
+			task := tasks.Items[0]
 			ownerRun := waitPiConnectionRunMatch(t, server, func(run domain.AgentRun) bool {
-				return run.MemberID == owner.ID && run.Attempt != nil && run.Attempt.TaskID == work.Task.ID
+				return run.MemberID == owner.ID && run.Attempt != nil && run.Attempt.TaskID == task.ID
 			})
 			if ownerRun.State != domain.RunSucceeded || ownerRun.AcceptedAt == nil {
 				t.Fatalf("the owner's ordinary Pi run failed: %+v", ownerRun)
 			}
-			taskURL := channelURL + "/tasks/" + string(work.Task.ID)
+			taskURL := channelURL + "/tasks/" + string(task.ID)
 			var artifact domain.ArtifactVersion
 			call("POST", channelURL+"/artifacts",
-				fmt.Sprintf(`{"name":"固定样本","content":"固定样本正文","task_id":%q}`, work.Task.ID), "publish", 201, &artifact)
+				fmt.Sprintf(`{"name":"固定样本","content":"固定样本正文","task_id":%q}`, task.ID), "publish", 201, &artifact)
 			var other domain.ArtifactVersion
 			call("POST", channelURL+"/artifacts",
-				fmt.Sprintf(`{"name":"未提交样本","content":"未提交样本正文","task_id":%q}`, work.Task.ID), "publish-other", 201, &other)
+				fmt.Sprintf(`{"name":"未提交样本","content":"未提交样本正文","task_id":%q}`, task.ID), "publish-other", 201, &other)
 			var sub domain.Submission
 			call("POST", taskURL+"/submissions", fmt.Sprintf(`{"attempt_id":%q,"summary":"样本已交付","artifacts":[{"artifact_id":%q,"version_id":%q}]}`,
 				ownerRun.Attempt.ID, artifact.ArtifactID, artifact.ID), "submit", 201, &sub)

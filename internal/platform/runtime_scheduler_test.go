@@ -90,8 +90,8 @@ func TestSchedulerSkipsOfflineProviderBacklogUntilReprobe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := f.message(t, domain.MessageInput{Content: "新话题：离线积压", Routing: domain.RoutePublic}, key("offline backlog")).Message.Scope
-	other := f.message(t, domain.MessageInput{Content: "新话题：独立工作", Routing: domain.RoutePublic}, key("usable backlog")).Message.Scope
+	scope := f.publicTopicMessage(t, "新话题：离线积压", "离线积压", "offline backlog").Message.Scope
+	other := f.publicTopicMessage(t, "新话题：独立工作", "独立工作", "usable backlog").Message.Scope
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	inputs := []queuedInput{
 		{offline.ID, "仍在等待的后台输入", "background_dispatch", at},

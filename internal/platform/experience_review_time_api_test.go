@@ -18,13 +18,13 @@ func TestProjectExperienceFiltersLegacyEarlyReview(t *testing.T) {
 		t.Helper()
 		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", key, "", in), http.StatusCreated).Message
 	}
-	original := post("source", domain.MessageInput{Content: "新话题：核对旧版 CSV。", Routing: domain.RoutePublic})
+	original := post("source", domain.MessageInput{Content: "新话题：核对旧版 CSV。", ThreadID: f.fixtureTopic(t, "核对旧版 CSV", "review source").ThreadID, Routing: domain.RoutePublic})
 	task := libraryResponse[domain.Task](t, libraryRequest(t, api, http.MethodPost, channel+"/tasks", "task", "",
 		domain.TaskInput{Title: "核对旧版 CSV", Acceptance: "保持旧列顺序", ThreadID: original.ThreadID}), http.StatusCreated)
 	later := post("later", domain.MessageInput{Content: "讨论下一次导出的兼容性。", ThreadID: original.ThreadID, Routing: domain.RoutePublic})
 	confirmation := post("confirm", domain.MessageInput{Content: "确认：保持旧列顺序。", ReplyToMessageID: later.ID, Routing: domain.RoutePublic})
 	retirement := post("retire", domain.MessageInput{Content: "决定：停用错误收录。", ReplyToMessageID: later.ID, Routing: domain.RoutePublic})
-	target := post("target", domain.MessageInput{Content: "新话题：新版导出的排查。", Routing: domain.RoutePublic})
+	target := post("target", domain.MessageInput{Content: "新话题：新版导出的排查。", ThreadID: f.fixtureTopic(t, "新版导出的排查", "review target").ThreadID, Routing: domain.RoutePublic})
 	member := f.member(t, "接手成员", domain.Permanent)
 	reviewAt := later.CreatedAt.Add(-time.Nanosecond)
 	if !original.CreatedAt.Before(reviewAt) {

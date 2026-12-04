@@ -44,7 +44,7 @@ func (r nativeScopeReader) Grant(_ domain.Scope, id domain.ID) (domain.Workspace
 	return g, nil
 }
 func (r nativeScopeReader) Claims(domain.ID) ([]domain.ResourceClaim, error) { return r.claims, nil }
-func (r nativeScopeReader) ThreadState(domain.Scope, domain.ID) ([]domain.ThreadFact, error) {
+func (r nativeScopeReader) DirectoryConstraintSources(domain.Scope, domain.ID) ([]domain.ThreadFact, error) {
 	return nil, nil
 }
 

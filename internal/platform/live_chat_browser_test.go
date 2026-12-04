@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,6 +65,9 @@ func TestLiveChatBrowser(t *testing.T) {
 			}
 			result.State = domain.RunSucceeded
 			result.Text = "已完成 `go test`。 [导出说明.txt](" + attachment + ")"
+			if strings.Contains(request.Prompt, "离线直接投递") {
+				result.Text = "已收到明确发给我的消息"
+			}
 		}
 		end := time.Now().UTC()
 		result.FinishedAt = &end
@@ -87,9 +91,21 @@ func TestLiveChatBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/", server.Handler)
+	handler := server.Handler
+	var routeUnavailable atomic.Bool
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := "导出开发"
+		if routeUnavailable.Load() {
+			name = "未注册的测试成员"
+		}
+		routeFixtureHTTP(handler, fixtureRouteSpec{SpeakerNames: []string{name}}).ServeHTTP(w, r)
+	}))
 	mux.HandleFunc("POST /__fixture/advance", func(w http.ResponseWriter, _ *http.Request) {
 		advanced.Do(func() { close(advance) })
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /__fixture/route-unavailable", func(w http.ResponseWriter, _ *http.Request) {
+		routeUnavailable.Store(true)
 		w.WriteHeader(http.StatusNoContent)
 	})
 	server.Handler = mux

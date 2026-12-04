@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -132,7 +133,7 @@ func TestPreauthorizedSplitPinsParentAndRemainsBoundToAuthority(t *testing.T) {
 					t.Fatal("authorized child did not reach the offline provider")
 				}
 			case "constraint":
-				_, err = f.s.AddWorkInput(f.ctx, scope, parent.ID, domain.WorkInput{Content: "只使用当日样本", Constraint: "只使用当日样本"}, key("new parent constraint"))
+				_, err = f.s.AddWorkInput(f.ctx, scope, parent.ID, domain.WorkInput{Content: "只使用当日样本", Constraint: "只使用当日样本", DirectoryLimit: domain.WorkDirectoryUnchanged}, key("new parent constraint"))
 			case "cancel":
 				_, err = f.s.CancelTask(f.ctx, scope, parent.ID, "停止父任务", key("revoke parent"))
 			case "policy":
@@ -171,8 +172,13 @@ func TestSplitChildRechecksPermanentTopicApproval(t *testing.T) {
 				AllowPreparation: true}, key("read-only preparation")); err != nil {
 				t.Fatal(err)
 			}
+			need := routeproposal.WorkspaceWrite
+			if tc.queued {
+				need = routeproposal.WorkspaceRead
+			}
 			in := domain.MessageInput{Content: tc.request, RecipientMemberIDs: []domain.ID{worker.ID}}
-			original := f.message(t, in, key("original request"))
+			spec := policyDirectoryProposal(grant, need)
+			original := f.routedMessage(t, in, key("original request"), spec)
 			if original.Task != nil || original.Decision == nil {
 				t.Fatal("original request did not need a directory decision")
 			}
@@ -194,11 +200,12 @@ func TestSplitChildRechecksPermanentTopicApproval(t *testing.T) {
 			if _, err := f.s.CancelTask(f.ctx, scope, initial.Items[0].ID, "另行开工", key("cancel original task")); err != nil {
 				t.Fatal(err)
 			}
-			parent := f.message(t, in, key("start under permanent approval"))
+			in.ThreadID = scope.ThreadID
+			parent := f.routedMessage(t, in, key("start under permanent approval"), spec)
 			if parent.Task == nil || parent.Decision != nil || parent.Message.Scope != scope {
 				t.Fatal("permanent topic approval did not admit the parent")
 			}
-			destination := f.message(t, domain.MessageInput{Content: "新话题：其他事项", Routing: domain.RoutePublic}, key("other topic")).Message
+			destination := f.publicTopicMessage(t, "新话题：其他事项", "其他事项", "other topic").Message
 			moveOriginal := func() {
 				t.Helper()
 				if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: original.Message.ID,
@@ -322,7 +329,7 @@ func TestInvestigationRuleUsesOnlyTrustedScopedClue(t *testing.T) {
 			grant := writeGrant(t, f, worker.ID, "investigation grant")
 			_ = writeGrant(t, f, worker.ID, "unrelated directory")
 			const clue = "导出偶尔只有表头"
-			origin := f.message(t, domain.MessageInput{Content: "新话题：导出", Routing: domain.RoutePublic}, key("topic"))
+			origin := f.publicTopicMessage(t, "新话题：导出", "导出", "topic")
 			path := "/policy?thread_id=" + string(origin.Message.ThreadID)
 			body := fmt.Sprintf(`{"tier":"read_only_collab","enabled":true,"allow_preparation":true,"investigation":{"keywords":[%q],"member_id":%q,"read_grant_ids":[%q]}}`,
 				clue, worker.ID, grant.ID)
@@ -347,7 +354,7 @@ func TestInvestigationRuleUsesOnlyTrustedScopedClue(t *testing.T) {
 			if public.Task != nil || len(public.Deliveries) != 0 {
 				t.Fatal("public message triggered a policy task or a wakeup")
 			}
-			other := f.message(t, domain.MessageInput{Content: "新话题：独立讨论", Routing: domain.RoutePublic}, key("unrelated topic"))
+			other := f.publicTopicMessage(t, "新话题：独立讨论", "独立讨论", "unrelated topic")
 			fromTool := make(chan error, 2)
 			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}
@@ -377,10 +384,10 @@ func TestInvestigationRuleUsesOnlyTrustedScopedClue(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, thread := range []domain.MessageResult{other, origin} {
-				request := f.message(t, domain.MessageInput{ThreadID: thread.Message.ThreadID, Content: "请在此记录发现的现象。",
-					RecipientMemberIDs: []domain.ID{reporter.ID}, Routing: domain.RouteDirect}, key(thread.Message.Content))
-				if request.Task != nil || request.Decision != nil {
-					t.Fatal("discussion setup opened a task")
+				request := f.routedMessage(t, domain.MessageInput{ThreadID: thread.Message.ThreadID, Content: "请在此记录发现的现象。",
+					RecipientMemberIDs: []domain.ID{reporter.ID}}, key(thread.Message.Content), fixtureRouteSpec{Intent: routeproposal.Discuss})
+				if request.Task != nil || request.Decision != nil || len(request.Deliveries) != 1 || request.Deliveries[0].RecipientMemberID != reporter.ID {
+					t.Fatalf("discussion setup changed its routing or authority: %+v", request)
 				}
 				if mode == "member tool" {
 					select {

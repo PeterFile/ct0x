@@ -33,7 +33,7 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
 		}
 		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件恢复默认值", Routing: domain.RoutePublic}).Message.Scope
-		work := setupChat("start", domain.MessageInput{ThreadID: scope.ThreadID, Content: "按刚才讨论的开始做"})
+		work := authorizeReplayWriteTask(t, f, scope, owner, grant, "请按目标修改文件")
 		if scope.ThreadID == "" || work.Task == nil || !work.Task.WorkspaceWrite {
 			t.Fatalf("chat did not admit write task: %+v", work)
 		}
@@ -61,7 +61,7 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 		libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "deny-write",
 			domain.MessageInput{ThreadID: scope.ThreadID, Content: "约束：只提交方案", Routing: domain.RoutePublic}), http.StatusCreated)
 		libraryResponse[domain.TaskWorkInput](t, request(http.MethodPost, taskPath+"/work-inputs", "bump-revision",
-			domain.WorkInput{ThreadID: scope.ThreadID, Constraint: "仅输出核对说明", Content: "仅输出核对说明"}), http.StatusCreated)
+			domain.WorkInput{ThreadID: scope.ThreadID, Constraint: "仅输出核对说明", Content: "仅输出核对说明", DirectoryLimit: domain.WorkNoDirectory}), http.StatusCreated)
 
 		call := func(in domain.ToolPublishInput) *httptest.ResponseRecorder {
 			t.Helper()
@@ -120,7 +120,7 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
 		}
 		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件写入结果", Routing: domain.RoutePublic}).Message.Scope
-		work := setupChat("start", domain.MessageInput{ThreadID: scope.ThreadID, Content: "按刚才讨论的开始做"})
+		work := authorizeReplayWriteTask(t, f, scope, owner, grant, "请按目标修改文件")
 		if scope.ThreadID == "" || work.Task == nil || !work.Task.WorkspaceWrite {
 			t.Fatalf("chat did not admit write task: %+v", work)
 		}

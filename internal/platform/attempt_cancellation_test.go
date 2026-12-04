@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
 	"agentworkspace/internal/store"
@@ -31,7 +32,7 @@ func openOfflineAttemptFixture(t *testing.T, dir string, p *schedulerProbe) fixt
 			t.Error(err)
 		}
 	})
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, p)
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data"), MessageRouter: testMessageRouter(fixtureDiscussion)}, db, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +234,8 @@ func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, legacy bool) {
 	chat := func(content, requestKey string) domain.MessageResult {
 		t.Helper()
 		var sent domain.MessageResult
-		sliceRequest(t, h, http.MethodPost, base+"/messages", domain.MessageInput{Content: content}, requestKey, http.StatusCreated, &sent)
+		scripted := routeFixtureHTTP(h, fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: content})
+		sliceRequest(t, scripted, http.MethodPost, base+"/messages", domain.MessageInput{Content: content}, requestKey, http.StatusCreated, &sent)
 		if sent.Task == nil || sent.Task.AssigneeMemberID != worker.ID {
 			t.Fatalf("chat was not admitted for the offline member: %+v", sent)
 		}

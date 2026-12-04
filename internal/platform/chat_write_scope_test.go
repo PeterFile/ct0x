@@ -220,7 +220,15 @@ func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
 		{"reported limit", "请修改代码，但值班人说，这次只提交方案。", domain.WorkspaceWrite},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, api, grant := directoryAuthorityFixture(t)
+			root := t.TempDir()
+			f := newFixtureWithRouter(t, fixedDirectoryRouter(tc.operation), root)
+			worker := f.member(t, "执行成员", domain.Permanent)
+			grant := grantDirectoryForRoute(t, f, worker.ID, root, "current")
+			api := libraryAPI(t, f)
+			authorizeRoutePolicy(t, f)
+			if err := os.WriteFile(filepath.Join(root, "sample.txt"), []byte(investigationSample), 0600); err != nil {
+				t.Fatal(err)
+			}
 			result := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channelAPI(f.scope)+"/messages", "request", "",
 				domain.MessageInput{Content: tc.content}), http.StatusCreated)
 			if result.Task == nil || result.Decision != nil {
@@ -342,10 +350,15 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 		{"manner in a conditional request", "请整理交付说明，如果方案通过，再按约定修改文件 README.md。", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
+			operation := domain.TextWork
+			if tc.write {
+				operation = domain.WorkspaceWrite
+			}
+			root := t.TempDir()
+			f := newFixtureWithRouter(t, fixedDirectoryRouter(operation), root)
 			api := libraryAPI(t, f)
 			member := f.member(t, "配置负责人", domain.Permanent)
-			grant := writeGrant(t, f, member.ID, "directory")
+			grant := grantDirectoryForRoute(t, f, member.ID, root, "directory")
 			policy, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
 				AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("write policy"))
 			if err != nil {

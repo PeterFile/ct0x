@@ -76,7 +76,7 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		adapter.volumeSupport = func() bool { return observed.Swap(false) }
 	}
 	data := t.TempDir()
-	service, err := platform.New(platform.Config{DataDir: data, MaxActive: 1, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, f.db, adapter)
+	service, err := platform.New(platform.Config{DataDir: data, MaxActive: 1, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MessageRouter: testMessageRouter(fixtureDiscussion)}, f.db, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}

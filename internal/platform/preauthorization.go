@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"agentworkspace/internal/coordination"
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -158,8 +158,24 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 	if err != nil {
 		return nil, err
 	}
-	if trigger.SourceKind == domain.SourceUser && trigger.SenderID == domain.LocalUser && coordination.BlocksInvestigation(trigger.Content) {
+	route, hasRoute, err := messageRouteProposal(tx, trigger)
+	if err != nil {
+		return nil, err
+	}
+	if !hasRoute || route.Intent == routeproposal.DiscussOnly || route.Intent == routeproposal.HoldWork ||
+		route.Intent == routeproposal.Clarify || route.Workspace.Limit == routeproposal.NoAccess {
 		return nil, nil
+	}
+	var expectedDirectory *routedDirectory
+	if len(rule.ReadGrantIDs) > 0 && route.Workspace.Need != routeproposal.NoWorkspaceNeed {
+		exact, err := checkedRouteDirectory(tx, source.Scope, trigger, false)
+		if errors.Is(err, domain.PreconditionFailed) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		expectedDirectory = &exact
 	}
 	worker, err := tx.Member(source.Scope, rule.MemberID)
 	if errors.Is(err, domain.NotFound) {
@@ -180,7 +196,12 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 		if !usableGrant(g, worker.ID, false) {
 			return nil, nil
 		}
-		grants = append(grants, g.ID)
+		if expectedDirectory == nil || expectedDirectory.matches(g) {
+			grants = append(grants, g.ID)
+		}
+	}
+	if len(rule.ReadGrantIDs) > 0 && len(grants) != 1 {
+		return nil, nil
 	}
 	if pending != nil && (pending.Investigation.PolicyID != p.ID || pending.Investigation.KeywordIndex != index) {
 		return nil, nil
