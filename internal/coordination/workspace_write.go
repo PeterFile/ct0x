@@ -469,10 +469,11 @@ func (input writeText) intent(context writeContext) writeIntent {
 				complement := withoutExplanations(clause[len(directive):])
 				explicit := objective != "" || requester != ""
 				order := writeOrderAtHead(clause)
-				ordered := order == openingWrite || order == relativeWrite && previousDirective
+				sequenced := order != unorderedWrite
+				ordered := i == 0 && order == openingWrite || sequenced && previousDirective
 				timedOnly := !ordered && leadingWriteTime.MatchString(clause)
 				if writeComplement.MatchString(complement) || !explicit &&
-					(order == relativeWrite && !previousDirective || !completeBareWrite(complement, timedOnly, linkedDirective || ordered)) {
+					(sequenced && !ordered || !completeBareWrite(complement, timedOnly, linkedDirective || ordered)) {
 					activeRequest, currentDirective = false, false
 				} else if !conditional && (i == 0 || explicit || ordered || (previousDirective && !strings.HasPrefix(complement, "的"))) {
 					if !question && context == writeSource && (sample == "" || file != "") {

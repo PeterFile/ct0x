@@ -52,6 +52,7 @@ func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
 		{"historical continuation after a past rollback", "请整理事故复盘。我们昨天先回滚配置，然后修改代码。", domain.TextWork},
 		{"historical continuation across sentences", "请整理事故复盘。我们昨晚先回滚配置。随后修改代码。", domain.TextWork},
 		{"historical continuation before a nested start marker", "请整理事故复盘。昨天检查了配置，然后先修改代码。", domain.TextWork},
+		{"historical continuation cannot start mid sentence", "请整理事故复盘。我们昨天回滚配置，依次修改文件 README.md 和 CHANGELOG.md。", domain.TextWork},
 		{"historical continuation can become an explicit new request", "请整理事故复盘。我们昨天先回滚配置，然后请修改代码。", domain.WorkspaceWrite},
 		{"current continuation follows an explicit prior sentence", "请整理交付说明。接着修改文件 README.md。", domain.WorkspaceWrite},
 		{"timed edit states its repair purpose", "请整理交付说明。这轮修改代码以修复启动问题。", domain.WorkspaceWrite},
