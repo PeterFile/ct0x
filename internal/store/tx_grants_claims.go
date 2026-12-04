@@ -79,26 +79,38 @@ func (r repository) ArtifactGrantState(s domain.Scope, member domain.ID) (string
 		s.ProjectID, s.ChannelID, s.ThreadID, member)
 }
 
-func (r repository) ArtifactReadReferences(s domain.Scope, member domain.ID, refs []domain.ArtifactRef) ([]domain.ArtifactReadReference, error) {
-	return r.ArtifactReadReferencesBefore(s, member, refs, time.Time{})
+const artifactReadReferenceMatches = ` FROM artifact_read_grants g
+	JOIN json_each(?1) ref ON g.artifact_id=ref.value->>'artifact_id' AND g.version_id=ref.value->>'version_id'
+	WHERE g.project_id=?2 AND g.channel_id=?3 AND g.thread_id=?4 AND g.recipient_member_id=?5` + activeArtifactGrant
+
+const submissionArtifactGrantMatches = artifactReadReferenceMatches + ` AND g.source_project_id=g.project_id AND g.source_channel_id=g.channel_id`
+
+const groupArtifactReadReferences = ` GROUP BY g.artifact_id,g.version_id ORDER BY g.artifact_id,g.version_id`
+
+func scanArtifactReadReference(row scanner) (ref domain.ArtifactReadReference, err error) {
+	err = row.Scan(&ref.ArtifactID, &ref.VersionID, &ref.ReadGrantID)
+	return
 }
 
-func (r repository) ArtifactReadReferencesBefore(s domain.Scope, member domain.ID, refs []domain.ArtifactRef, before time.Time) ([]domain.ArtifactReadReference, error) {
+func (r repository) ArtifactReadReferences(s domain.Scope, member domain.ID, refs []domain.ArtifactRef) ([]domain.ArtifactReadReference, error) {
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	where := ` WHERE g.project_id=? AND g.channel_id=? AND g.thread_id=? AND g.recipient_member_id=?` + activeArtifactGrant
-	args := []any{jsonArray(refs), s.ProjectID, s.ChannelID, s.ThreadID, member}
-	if !before.IsZero() {
-		where += ` AND g.created_at<?`
-		args = append(args, stamp(before))
-	}
-	return readList(r, func(row scanner) (ref domain.ArtifactReadReference, err error) {
-		err = row.Scan(&ref.ArtifactID, &ref.VersionID, &ref.ReadGrantID)
-		return
-	}, `SELECT g.artifact_id,g.version_id,MIN(g.id) FROM artifact_read_grants g
-		JOIN json_each(?) ref ON g.artifact_id=ref.value->>'artifact_id' AND g.version_id=ref.value->>'version_id'`+where+
-		` GROUP BY g.artifact_id,g.version_id ORDER BY g.artifact_id,g.version_id`, args...)
+	return readList(r, scanArtifactReadReference, `SELECT g.artifact_id,g.version_id,MIN(g.id)`+artifactReadReferenceMatches+groupArtifactReadReferences,
+		jsonArray(refs), s.ProjectID, s.ChannelID, s.ThreadID, member)
+}
+
+func (r repository) ActiveSubmissionArtifactGrants(s domain.Scope, member domain.ID, refs []domain.ArtifactRef) ([]domain.ArtifactReadReference, error) {
+	return readList(r, scanArtifactReadReference, `SELECT g.artifact_id,g.version_id,g.id`+submissionArtifactGrantMatches+
+		` ORDER BY g.artifact_id,g.version_id,g.id`, jsonArray(refs), s.ProjectID, s.ChannelID, s.ThreadID, member)
+}
+
+func (r repository) SealedSubmissionArtifactGrants(s domain.Scope, member, submission domain.ID, refs []domain.ArtifactRef) ([]domain.ArtifactReadReference, error) {
+	return readList(r, scanArtifactReadReference, `SELECT g.artifact_id,g.version_id,MIN(g.id)`+submissionArtifactGrantMatches+`
+		AND g.id IN (SELECT original.value FROM audit_events a JOIN json_each(a.payload_json,'$.grant_ids') original
+			WHERE a.id=?6 AND a.entity_type='submission' AND a.entity_id=a.id AND a.event_type=?7
+			AND a.project_id=?2 AND a.channel_id=?3 AND a.actor_id=?5 AND a.payload_json->>'thread_id'=?4)`+groupArtifactReadReferences,
+		jsonArray(refs), s.ProjectID, s.ChannelID, s.ThreadID, member, submission, domain.SubmissionArtifactGrantsEvent)
 }
 
 func (r repository) InsertArtifactGrant(g domain.ArtifactReadGrant) error {

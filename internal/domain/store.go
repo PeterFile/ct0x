@@ -135,6 +135,8 @@ type IdempotencyRecord struct {
 	CreatedAt     time.Time
 }
 
+const SubmissionArtifactGrantsEvent = "submission_artifact_grants"
+
 type AuditEvent struct {
 	ID ID
 	Scope
@@ -175,7 +177,8 @@ type Reader interface {
 	ArtifactGrant(Scope, ID, ArtifactRef) (ArtifactReadGrant, error)
 	ArtifactGrantState(Scope, ID) (string, error)
 	ArtifactReadReferences(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
-	ArtifactReadReferencesBefore(Scope, ID, []ArtifactRef, time.Time) ([]ArtifactReadReference, error)
+	ActiveSubmissionArtifactGrants(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
+	SealedSubmissionArtifactGrants(scope Scope, submitter, submission ID, refs []ArtifactRef) ([]ArtifactReadReference, error)
 	Threads(Scope, PageQuery) (Page[Thread], error)
 	TopicCandidates(Scope, PageQuery) (Page[TopicCandidate], error)
 	Thread(Scope, ID) (Thread, error)

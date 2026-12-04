@@ -39,13 +39,26 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		scope.ThreadID = t.ThreadID
 	}
 	out = domain.Submission{ID: newID(), SubmissionInput: in, TaskID: id, TaskRevision: t.Revision, SubmittedBy: actor, CreatedAt: now()}
+	var grantIDs []domain.ID
 	if actor != domain.LocalUser {
-		if _, err := submissionArtifactVersions(tx, scope, out); err != nil {
+		grantIDs, err = submissionArtifactGrantIDs(tx, scope, out)
+		if err != nil {
 			return domain.Submission{}, err
 		}
 	}
 	if err := tx.InsertSubmission(scope, out); err != nil {
 		return out, err
+	}
+	if len(grantIDs) != 0 {
+		proof := struct {
+			ThreadID domain.ID   `json:"thread_id"`
+			GrantIDs []domain.ID `json:"grant_ids"`
+		}{ThreadID: scope.ThreadID, GrantIDs: grantIDs}
+		if err := tx.InsertAudit(domain.AuditEvent{ID: out.ID, Scope: scope, ActorID: actor,
+			Type: domain.SubmissionArtifactGrantsEvent, EntityType: "submission", EntityID: out.ID,
+			Payload: auditPayload(proof), CreatedAt: out.CreatedAt}); err != nil {
+			return out, err
+		}
 	}
 	t.Status, t.CurrentSubmissionID = domain.TaskSubmitted, out.ID
 	if err := tx.SaveTask(t.Task); err != nil {
@@ -71,7 +84,43 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	return out, nil
 }
 
+func submissionArtifactGrantIDs(r domain.Reader, scope domain.Scope, sub domain.Submission) ([]domain.ID, error) {
+	_, required, err := loadSubmissionArtifactVersions(r, scope, sub)
+	if err != nil || len(required) == 0 {
+		return nil, err
+	}
+	grants, err := r.ActiveSubmissionArtifactGrants(scope, sub.SubmittedBy, required)
+	if err != nil {
+		return nil, err
+	}
+	covered := make(map[domain.ArtifactRef]bool, len(required))
+	grantIDs := make([]domain.ID, 0, len(grants))
+	for _, grant := range grants {
+		covered[grant.ArtifactRef] = true
+		grantIDs = append(grantIDs, grant.ReadGrantID)
+	}
+	if len(covered) != len(required) {
+		return nil, domain.Forbidden
+	}
+	return grantIDs, nil
+}
+
 func submissionArtifactVersions(r domain.Reader, scope domain.Scope, sub domain.Submission) (map[domain.ArtifactRef]domain.ArtifactVersion, error) {
+	versions, required, err := loadSubmissionArtifactVersions(r, scope, sub)
+	if err != nil || len(required) == 0 {
+		return versions, err
+	}
+	granted, err := r.SealedSubmissionArtifactGrants(scope, sub.SubmittedBy, sub.ID, required)
+	if err != nil {
+		return nil, err
+	}
+	if len(granted) != len(required) {
+		return nil, domain.Problem{Code: domain.Forbidden, Message: "无法确认当前提交仍有有效的原始成果读取授权。请拒收后确认授权并重新提交。"}
+	}
+	return versions, nil
+}
+
+func loadSubmissionArtifactVersions(r domain.Reader, scope domain.Scope, sub domain.Submission) (map[domain.ArtifactRef]domain.ArtifactVersion, []domain.ArtifactRef, error) {
 	versions := make(map[domain.ArtifactRef]domain.ArtifactVersion, len(sub.Artifacts))
 	var needsGrant []domain.ArtifactRef
 	for _, ref := range sub.Artifacts {
@@ -80,21 +129,14 @@ func submissionArtifactVersions(r domain.Reader, scope domain.Scope, sub domain.
 		}
 		v, err := r.ArtifactVersion(scope, ref)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if sub.SubmittedBy != domain.LocalUser && !memberCanReadArtifact(v, sub.SubmittedBy, sub.TaskID) {
 			needsGrant = append(needsGrant, ref)
 		}
 		versions[ref] = v
 	}
-	granted, err := r.ArtifactReadReferencesBefore(scope, sub.SubmittedBy, needsGrant, sub.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	if len(granted) != len(needsGrant) {
-		return nil, domain.Forbidden
-	}
-	return versions, nil
+	return versions, needsGrant, nil
 }
 
 func (s *Service) Verify(ctx context.Context, scope domain.Scope, id domain.ID, in domain.VerificationInput, m domain.Mutation) (domain.Verification, error) {
