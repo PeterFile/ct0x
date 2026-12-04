@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package provider
 
 import (
@@ -37,7 +39,7 @@ type nativeModelEgress struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	server     *http.Server
-	listener   *net.UnixListener
+	listener   net.Listener
 	served     chan struct{}
 	dial       nativeModelDial
 	scope      nativeModelEgressScope
@@ -56,6 +58,10 @@ func newNativeModelEgress(ctx context.Context, privateDir string) (*nativeModelE
 }
 
 func newScopedNativeModelEgress(ctx context.Context, privateDir string, scope nativeModelEgressScope) (*nativeModelEgress, error) {
+	return newScopedNativeModelEgressWithDial(ctx, privateDir, scope, nativeModelDialer())
+}
+
+func nativeModelDialer() nativeModelDial {
 	dialer := net.Dialer{
 		Timeout: 10 * time.Second,
 		Control: func(_ string, address string, _ syscall.RawConn) error {
@@ -65,7 +71,7 @@ func newScopedNativeModelEgress(ctx context.Context, privateDir string, scope na
 			return nil
 		},
 	}
-	return newScopedNativeModelEgressWithDial(ctx, privateDir, scope, dialer.DialContext)
+	return dialer.DialContext
 }
 
 func nativeModelPublicAddress(address string) bool {
@@ -106,6 +112,10 @@ func newScopedNativeModelEgressWithDial(parent context.Context, privateDir strin
 	if err := os.Chmod(socket, 0600); err != nil {
 		return nil, errors.Join(err, listener.Close(), os.Remove(dir))
 	}
+	return nativeModelEgressOnListener(parent, listener, socket, scope, dial), nil
+}
+
+func nativeModelEgressOnListener(parent context.Context, listener net.Listener, socket string, scope nativeModelEgressScope, dial nativeModelDial) *nativeModelEgress {
 	ctx, cancel := context.WithCancel(parent)
 	egress := &nativeModelEgress{
 		SocketPath: socket,
@@ -130,7 +140,7 @@ func newScopedNativeModelEgressWithDial(parent context.Context, privateDir strin
 		_ = egress.server.Serve(listener)
 	}()
 	context.AfterFunc(ctx, func() { _ = egress.Close() })
-	return egress, nil
+	return egress
 }
 
 func nativeModelDestination(req *http.Request) string {
@@ -271,9 +281,12 @@ func (egress *nativeModelEgress) Close() error {
 		}
 		<-egress.served
 		egress.handlers.Wait()
-		removeErr := os.Remove(filepath.Dir(egress.SocketPath))
-		if os.IsNotExist(removeErr) {
-			removeErr = nil
+		var removeErr error
+		if egress.SocketPath != "" {
+			removeErr = os.Remove(filepath.Dir(egress.SocketPath))
+			if os.IsNotExist(removeErr) {
+				removeErr = nil
+			}
 		}
 		egress.closeErr = errors.Join(listenerErr, serverErr, removeErr)
 	})
