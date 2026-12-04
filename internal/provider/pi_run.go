@@ -131,10 +131,11 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	run.claim = claim
 	p.runMu.Unlock()
 
+	retireAfterContextSample := false
 	defer func() {
 		p.runMu.Lock()
 		defer p.runMu.Unlock()
-		keep := reusable && err == nil && r.State == domain.RunSucceeded && !run.cancelled && !p.closed
+		keep := reusable && err == nil && r.State == domain.RunSucceeded && !retireAfterContextSample && !run.cancelled && !p.closed
 		absent := false
 		if keep && os.Remove(run.bindingPath()) == nil {
 			run.native = r.NativeSessionID
@@ -142,7 +143,8 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		} else {
 			var clean bool
 			absent, clean = p.closePi(id, run)
-			if !clean && (!absent || r.State != domain.RunNotStarted) {
+			settledAndDrained := retireAfterContextSample && absent && run.nativeCloseErr == nil
+			if !clean && (!absent || r.State != domain.RunNotStarted) && !settledAndDrained {
 				r.State = domain.RunUnknown
 				r.Reason = "提供方进程组退出未获证实，需对账"
 			}
@@ -166,8 +168,11 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 				err = errors.Join(err, domain.Problem{Code: domain.Unavailable, Message: r.Reason})
 			}
 		}
-		if r.State == domain.RunUnknown && r.Reason == "" {
-			r.Reason = "提供方未返回可核验的终态，需对账"
+		if r.State == domain.RunUnknown {
+			r.ContextWindow = nil
+			if r.Reason == "" {
+				r.Reason = "提供方未返回可核验的终态，需对账"
+			}
 		}
 		if r.State != domain.RunUnknown && r.State != domain.RunNotStarted {
 			now := time.Now().UTC()
@@ -259,6 +264,11 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		}
 	}
 	err = runPi(run.wire, req, state, &r, event, compact)
+	if err == nil && !compact && (r.State == domain.RunSucceeded || r.State == domain.RunTruncated) {
+		var sampleErr error
+		r.ContextWindow, sampleErr = samplePiContextWindow(run.wire, state, req.ContextGeneration)
+		retireAfterContextSample = sampleErr != nil && !errors.Is(sampleErr, piRejected)
+	}
 	return r, err
 }
 

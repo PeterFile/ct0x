@@ -140,6 +140,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 		}
 		switch r.State {
 		case domain.RunUnknown:
+			r.ContextWindow = nil
 			r.Reason = "提供方未返回可核验的终态，需对账"
 		case domain.RunNotStarted:
 		default:

@@ -154,6 +154,7 @@ type codexProtocol struct {
 	w                    *wire
 	id                   int
 	thread, previousTurn string
+	model                string
 	total                *domain.Usage
 	catalog              [32]byte
 	requireWorker        func() error
@@ -217,6 +218,7 @@ func (c *codexProtocol) initialize() error {
 
 type codexUsage struct {
 	InputTokens, CachedInputTokens, OutputTokens *int64
+	CacheWriteInputTokens                        *int64
 }
 
 func (u *codexUsage) observation() *domain.Usage {
@@ -251,6 +253,8 @@ type codexTurnEvents struct {
 	verifyCWD           string
 	verifyEvent         func(domain.ProviderEvent) error
 	verifiedCommands    map[string]bool
+	window              codexContextWindow
+	modelRerouted       bool
 }
 
 type codexEvent struct {
@@ -258,7 +262,7 @@ type codexEvent struct {
 	ItemID, Delta                string
 	Turn                         *codexTurn
 	Item                         codexItem
-	TokenUsage                   struct{ Total, Last *codexUsage }
+	TokenUsage                   codexTokenUsage
 	Usage                        *codexUsage
 }
 
@@ -294,7 +298,7 @@ func (t *codexTurnEvents) captureBaseline(frame codexFrame) error {
 func (t *codexTurnEvents) consume(frame codexFrame) error {
 	transient := codexActivityFrame(frame.Method)
 	switch frame.Method {
-	case "turn/started", "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed":
+	case "turn/started", "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed", "model/rerouted":
 	default:
 		if !transient || t.activity.event == nil {
 			return nil
@@ -346,6 +350,7 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 	case "item/completed":
 		if e.Item.Type == "contextCompaction" {
 			t.compacted = true
+			t.window = codexContextWindow{}
 		}
 		if e.Item.Type == "agentMessage" && e.Item.ID != "" && e.Item.Text != "" && t.items[e.Item.ID] == "" {
 			t.items[e.Item.ID] = e.Item.Text
@@ -382,18 +387,23 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 			t.responses[e.ResponseID] = true
 		}
 	case "thread/tokenUsage/updated":
+		if e.Turn == nil {
+			t.window.record(e.TokenUsage)
+		}
 		total := e.TokenUsage.Total.observation()
 		if total == nil {
 			return nil
 		}
-		if t.lastTotal == nil {
-			delta, last := usageDelta(total, t.baseline), e.TokenUsage.Last.observation()
+		if t.lastTotal == nil && e.TokenUsage.Last != nil {
+			delta, last := usageDelta(total, t.baseline), e.TokenUsage.Last.codexUsage.observation()
 			if delta != nil && last != nil && *delta == *last {
 				t.first = last
 			}
 		}
 		t.lastTotal = total
 
+	case "model/rerouted":
+		t.modelRerouted = true
 	}
 	return nil
 }
@@ -469,11 +479,12 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			return err
 		}
 		var started struct {
+			Model  string
 			Thread struct {
-				ID, CWD      string
-				Ephemeral    *bool
-				Status       struct{ Type string }
-				Environments []codexEnvironment
+				ID, CWD, Model string
+				Ephemeral      *bool
+				Status         struct{ Type string }
+				Environments   []codexEnvironment
 			}
 		}
 		if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
@@ -486,6 +497,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			return protocolError
 		}
 		c.thread = started.Thread.ID
+		c.model = codexObservedModel(started.Model, started.Thread.Model)
 	} else {
 		t.baseline = c.total
 	}
@@ -519,7 +531,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		var durableFrames, durableBytes, activityFrames, activityBytes int
 		data, err := c.call("turn/start", params, func(frame codexFrame) error {
 			switch frame.Method {
-			case "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed":
+			case "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed", "model/rerouted":
 				durableFrames++
 				durableBytes += len(frame.Params)
 				if durableFrames > 256 || durableBytes > 16<<20 {
@@ -575,6 +587,9 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		}
 	}
 	c.previousTurn = t.terminal.ID
+	if t.modelRerouted {
+		c.model = ""
+	}
 	switch t.terminal.Status {
 	case "completed":
 		if compact {
@@ -595,6 +610,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		r.State = domain.RunSucceeded
 		if !compact {
 			r.Provider = modelEvidence(domain.ModelResponse)
+			r.ContextWindow = t.window.observation(t.thread, req.ContextGeneration, c.model)
 		}
 	case "failed":
 		r.State = domain.RunFailed

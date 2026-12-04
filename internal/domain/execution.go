@@ -159,6 +159,8 @@ type ExecutionReceipt struct {
 	Reason                      string                       `json:"reason,omitempty"`
 	Usage                       *Usage                       `json:"usage,omitempty"`
 	FirstCallUsage              *Usage                       `json:"first_call_usage,omitempty"`
+	ContextWindow               *ContextWindowObservation    `json:"context_window,omitempty"`
+	Accounting                  *InferenceAccounting         `json:"accounting,omitempty"`
 	AcceptedAt                  *time.Time                   `json:"accepted_at,omitempty"`
 	FinishedAt                  *time.Time                   `json:"finished_at,omitempty"`
 	Provider                    *ProviderRunEvidence         `json:"provider,omitempty"`
@@ -199,22 +201,23 @@ func (trust TrustLevel) Sandboxed() bool {
 }
 
 type RunRequest struct {
-	ProviderID      string
-	Model           string
-	ThinkingLevel   string
-	SessionID       ID
-	NativeSessionID string
-	SingleUse       bool
-	PromptCacheKey  string
-	SystemPrompt    string
-	Prompt          string
-	CWD             string
-	MCPURL          string
-	MCPToken        string
-	ClaimToken      string
-	Trust           TrustLevel
-	NativeScope     *NativeExecutionScope
-	WorktreeVolume  *WorktreeVolumeExecution
+	ProviderID        string
+	Model             string
+	ThinkingLevel     string
+	SessionID         ID
+	NativeSessionID   string
+	ContextGeneration string
+	SingleUse         bool
+	PromptCacheKey    string
+	SystemPrompt      string
+	Prompt            string
+	CWD               string
+	MCPURL            string
+	MCPToken          string
+	ClaimToken        string
+	Trust             TrustLevel
+	NativeScope       *NativeExecutionScope
+	WorktreeVolume    *WorktreeVolumeExecution
 }
 
 type ProviderEvent struct {
@@ -233,6 +236,7 @@ type CompactionReceipt struct {
 	NativeSessionID string
 	Reason          string
 	Provider        *ProviderRunEvidence
+	Accounting      *InferenceAccounting
 }
 
 type InstallState string

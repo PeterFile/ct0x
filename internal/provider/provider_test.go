@@ -292,6 +292,16 @@ func TestProviderFixture(t *testing.T) {
 				}
 			}
 			piResult(map[string]any{"sessionId": "native-1", "sessionFile": sessionFile, "model": map[string]string{"provider": "openai-codex", "id": "fixture"}})
+		case "get_session_stats":
+			switch mode {
+			case "pi-warm-stats-disconnect":
+				os.Exit(15)
+			case "pi-warm-stats-timeout":
+			case "pi-warm-stats-rejected":
+				emit(map[string]any{"id": id, "type": "response", "command": method, "success": false})
+			default:
+				os.Exit(18)
+			}
 		case "get_entries":
 			piResult(map[string]any{"entries": []any{}})
 		case "get_commands":

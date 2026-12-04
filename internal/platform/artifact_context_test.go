@@ -58,7 +58,8 @@ func TestArtifactGrantRevocationDropsNativeContext(t *testing.T) {
 				}
 				return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, NativeSessionID: native}, nil
 			}
-			s, err := platform.New(platform.Config{DataDir: t.TempDir(), MessageRouter: testMessageRouter(fixtureDiscussion), MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, f.db, p)
+			s, err := platform.New(platform.Config{DataDir: t.TempDir(), MessageRouter: testMessageRouter(fixtureDiscussion),
+				MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, SummaryGateway: summaryGatewayFunc(fixtureSummary)}, f.db, p)
 			if err != nil {
 				t.Fatal(err)
 			}

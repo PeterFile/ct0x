@@ -81,6 +81,8 @@ func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in doma
 	status := s.providerStatus(in.ProviderID)
 	s.terminalMu.Lock()
 	defer s.terminalMu.Unlock()
+	s.executionAdmission.Lock()
+	defer s.executionAdmission.Unlock()
 	var created bool
 	run, err := guardedMutation(ctx, s, "start_terminal", domain.LocalUser, scope.ChannelID, m, func(tx domain.Transaction) error {
 		return validateTerminalScope(tx, scope)
@@ -119,14 +121,15 @@ func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in doma
 }
 
 func (s *Service) checkRunCapacity(tx domain.Transaction, activeTurns int) error {
-	if activeTurns >= s.cfg.MaxActive {
+	active := activeTurns + s.activeCompactions
+	if active >= s.cfg.MaxActive {
 		return domain.Unavailable
 	}
 	activeTerminals, err := tx.CountActiveTerminals()
 	if err != nil {
 		return err
 	}
-	if activeTurns+activeTerminals >= s.cfg.MaxActive {
+	if active+activeTerminals >= s.cfg.MaxActive {
 		return domain.Unavailable
 	}
 	return nil

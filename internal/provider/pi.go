@@ -3,6 +3,7 @@ package provider
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
@@ -269,7 +270,11 @@ type piFrame struct {
 }
 
 func piResponse(w *wire, command string, params map[string]any) (json.RawMessage, error) {
-	params["id"], params["type"] = command, command
+	return piResponseWithID(w, command, command, params)
+}
+
+func piResponseWithID(w *wire, command, id string, params map[string]any) (json.RawMessage, error) {
+	params["id"], params["type"] = id, command
 	if err := w.send(params); err != nil {
 		return nil, err
 	}
@@ -278,7 +283,7 @@ func piResponse(w *wire, command string, params map[string]any) (json.RawMessage
 		if err := w.read(&frame); err != nil {
 			return nil, err
 		}
-		if frame.Type == "response" && frame.ID == command && frame.Command == command {
+		if frame.Type == "response" && frame.ID == id && frame.Command == command {
 			if frame.Success == nil {
 				return nil, protocolError
 			}
@@ -308,8 +313,12 @@ func (s piState) model() domain.PiModel {
 	return model
 }
 
-func readPiState(w *wire) (state piState, err error) {
-	data, err := piResponse(w, "get_state", map[string]any{})
+func readPiState(w *wire) (piState, error) {
+	return readPiStateWithID(w, "get_state")
+}
+
+func readPiStateWithID(w *wire, id string) (state piState, err error) {
+	data, err := piResponseWithID(w, "get_state", id, map[string]any{})
 	if err != nil {
 		return state, err
 	}
@@ -317,6 +326,49 @@ func readPiState(w *wire) (state piState, err error) {
 		return state, protocolError
 	}
 	return state, nil
+}
+
+func samplePiContextWindow(w *wire, state piState, generation string) (*domain.ContextWindowObservation, error) {
+	model := state.model()
+	if generation == "" || !model.Valid() {
+		return nil, nil
+	}
+	parent := w.ctx
+	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
+	defer cancel()
+	w.ctx = ctx
+	defer func() { w.ctx = parent }()
+
+	id := "context-" + rand.Text()
+	data, err := piResponseWithID(w, "get_session_stats", id, map[string]any{})
+	if err != nil {
+		return nil, err
+	}
+	var stats struct {
+		SessionID    string
+		ContextUsage *struct {
+			Tokens, ContextWindow *int64
+		}
+	}
+	if json.Unmarshal(data, &stats) != nil || stats.SessionID != state.SessionID {
+		return nil, nil
+	}
+	usage := stats.ContextUsage
+	if usage == nil || usage.Tokens == nil || *usage.Tokens < 0 || usage.ContextWindow == nil || *usage.ContextWindow <= 0 {
+		return nil, nil
+	}
+	current, err := readPiStateWithID(w, id+"-state")
+	if err != nil {
+		return nil, err
+	}
+	if current.IsStreaming || current.IsCompacting || current.SessionID != state.SessionID ||
+		current.SessionFile != state.SessionFile || current.model() != model {
+		return nil, protocolError
+	}
+	return &domain.ContextWindowObservation{
+		NativeSessionID: state.SessionID, Generation: generation, Model: model.Provider + "/" + model.Model,
+		Basis: domain.ContextWindowEstimated, WindowTokens: *usage.ContextWindow, LatestTokens: usage.Tokens, ObservedAt: time.Now().UTC(),
+	}, nil
 }
 
 func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
