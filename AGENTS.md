@@ -10,3 +10,10 @@
 - Provider credentials remain with the original CLI. Discovery must not run paid model probes or mutate authentication.
 - Tests for persistence, retry, cross-project/cross-channel isolation, resource locking, and unknown outcomes are release gates. Record benchmarks before changing proven performance behavior.
 - Product UI and errors should be Chinese; code, identifiers, and code comments should be English.
+
+## Pull requests
+
+- Open one PR per independently complete, verifiable task. Keep production additions within 5,000 lines. Let task boundaries determine PR size. For a larger indivisible change, apply `pr-size-exception` and explain the reason on a `Size waiver:` line under `## Scope`.
+- Use `type(scope): subject` for the title. Fill in `## Why`, `## What changed`, and `## Verification` in the body. Fix review findings on the affected PR and land it before starting a dependent slice.
+- Squash merge to `master` after the current PR head passes the required checks. CI must cover the full Go race suite and the web checks. Target completion within 10 minutes of the PR CI run being created.
+- Keep real-machine evidence under `.local/evidence/<slice>/`. Record the tested commit, OS and tool versions, exact commands, exit results, and paths to raw receipts, logs, and screenshots. Link to sanitized evidence in the PR when it can be shared. Keep credentials out of evidence and keep `.local/` out of Git.

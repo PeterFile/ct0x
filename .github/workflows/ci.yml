@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
+    branches: [master]
   pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -12,17 +15,88 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  go:
+  go_vet:
+    name: Go vet
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Go vet
         run: go vet ./...
+
+  go_race_matrix:
+    name: Plan Go race shards
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          matrix=$(python3 .github/scripts/go_race.py matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  go_race:
+    name: Go race (${{ matrix.shard }})
+    needs: go_race_matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.go_race_matrix.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Go test (-race)
-        run: go test -race -p 1 -timeout 40m ./...
+        env:
+          RACE_SHARD: ${{ matrix.shard }}
+        run: python3 .github/scripts/go_race.py test "$RACE_SHARD"
+
+  pr_policy:
+    name: PR policy
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify PR policy checks
+        run: python3 -m unittest discover -s .github/scripts -p test_pr_policy.py
+      - name: Check PR size, metadata and merge configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/pr_policy.py
+
+  go:
+    needs: [go_vet, go_race, pr_policy]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require Go and PR policy success
+        env:
+          GO_VET: ${{ needs.go_vet.result }}
+          GO_RACE: ${{ needs.go_race.result }}
+          PR_POLICY: ${{ needs.pr_policy.result }}
+        run: |
+          test "$GO_VET" = success
+          test "$GO_RACE" = success
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            test "$PR_POLICY" = success
+          fi
 
   web:
     runs-on: ubuntu-latest
@@ -31,6 +105,8 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
