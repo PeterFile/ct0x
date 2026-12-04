@@ -457,12 +457,12 @@ func seedLegacyPreparation(t *testing.T, f fixture, parent domain.TaskDetails, i
 			AssignmentID: assignment.ID, Reason: "authorized_work", State: state, CreatedAt: at, UpdatedAt: at}); err != nil || state != domain.WakeupPending {
 			return err
 		}
-		summary, err := contextpack.Summarize(scope, nil, []domain.Message{notice})
-		if err != nil {
-			return err
-		}
-		if !strings.Contains(summary.Statements[0].Text, moved.Content) {
-			t.Error("fixture summary did not include the moved r6 constraint")
+		source := contextpack.Source{Scope: scope, ID: notice.ID, Sequence: notice.Sequence}
+		summary := contextpack.Summary{
+			Scope: scope, Version: contextpack.LegacySummaryVersion, CoverageAnchor: source,
+			Statements: []contextpack.Statement{
+				{Kind: "observation", Text: "历史消息摘录：" + moved.Content, Sources: []contextpack.Source{source}},
+			},
 		}
 		data, err := json.Marshal(summary)
 		if err != nil {
