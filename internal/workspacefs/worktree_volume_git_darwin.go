@@ -426,7 +426,7 @@ func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckou
 
 func scopedVolumeSnapshotGit(ctx context.Context, binary string, checked WorktreeVolumeCheckout, temp string) func(...string) *exec.Cmd {
 	var profile strings.Builder
-	profile.WriteString("(version 1)\n(allow default)\n(deny network*)\n(deny process-exec)\n(deny file-read*)\n(deny file-write*)\n(allow file-read-metadata (literal \"/\"))\n")
+	profile.WriteString("(version 1)\n(allow default)\n(deny network*)\n(deny process-exec)\n(deny file-read*)\n(deny file-write*)\n(allow file-read* (literal \"/\"))\n")
 	fmt.Fprintf(&profile, "(allow process-exec (literal %q))\n", binary)
 	for _, path := range []string{"/System", "/usr/lib", "/private/etc", checked.WorktreePath, checked.MirrorPath, temp} {
 		fmt.Fprintf(&profile, "(allow file-read* (subpath %q))\n", path)
