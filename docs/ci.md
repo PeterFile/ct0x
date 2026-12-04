@@ -12,7 +12,7 @@
 
 ## 合入 `master`
 
-`Protect master` 要求 PR 基于最新主干且 `go`、`web` 均通过。`go` 汇总 `go vet`、全部 race 分片、Linux 实机内核用例和 PR 守卫。GitHub 仓库只开放 squash 合并。
+`Protect master` 要求 PR 基于最新主干且 `go`、`web` 均通过。`go` 汇总 `go vet`、全部 race 分片、Linux 实机内核用例、真实 Pi 执行夹具和 PR 守卫。GitHub 仓库只开放 squash 合并。
 
 PR 守卫按目标与源分支的合并基点统计 Git diff。文档、已知依赖锁文件、测试和测试桩的新增行分开统计，删除行和二进制文件单列。生产新增最多 5,000 行。超限 PR 须有 `pr-size-exception` 标签，并在正文 `## Scope` 小节填写 `Size waiver: <原因>`。编辑正文或变更标签会重跑守卫，守卫读取 GitHub 当前的 PR 元数据和合并配置。
 
@@ -40,4 +40,16 @@ AW_RUN_WORKTREE_E2E=1 go test -count=1 -run '^TestWorktreeWriteUsesPrivateAttemp
 
 ```sh
 AW_REQUIRE_LINUX_SANDBOX=1 go test -race -count=1 -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile))' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
+```
+
+### Linux Pi 真实执行验收
+
+CI 在同一个 Linux 内核工作中校验并安装 [Pi 1.5.2 官方 Linux x86-64 归档](https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-linux-x64.tar.gz)，随后运行真实 Pi 与合成模型的完整工具测试。归档 SHA-256 为 `811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5`。
+
+在 amd64 Linux 重放时，准备 bubblewrap、Landlock ABI 4 或更高版本及 `/usr/bin/zstd`，校验归档并将整个 `pi` 目录解包到临时安装的 `.local/share/pi/1.5.2` 后运行下列命令。夹具使用临时凭据和本机合成模型，覆盖授权目录读取、编辑、Go 测试与构建、越界访问拒绝，以及凭据过期和 worker 租约拒绝。
+
+```sh
+AW_TEST_NATIVE_PI_BINARY=/tmp/pi-fixture/.local/share/pi/1.5.2/pi \
+  AW_REQUIRE_LINUX_SANDBOX=1 \
+  go test -race -count=1 -v -timeout 5m -run '^TestPiNative' ./internal/provider
 ```

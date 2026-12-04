@@ -73,16 +73,30 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Install bubblewrap if absent
+      - name: Install kernel and Pi fixture tooling if absent
         run: |
-          if ! command -v bwrap; then
+          if ! command -v bwrap || [[ ! -x /usr/bin/zstd ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends bubblewrap
+            sudo apt-get install -y --no-install-recommends bubblewrap zstd
           fi
+      - name: Install the pinned standalone Pi fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/pi-native-package"
+          install="$RUNNER_TEMP/pi-native-install/.local/share/pi"
+          mkdir -p "$stage" "$install"
+          archive=pi-linux-x64.tar.gz
+          curl -q --fail --silent --show-error --location --retry 2 --retry-max-time 45 --max-time 30 --connect-timeout 8 --proto '=https' --proto-redir '=https' "https://github.com/earendil-works/pi/releases/download/v1.5.2/$archive" --output "$stage/$archive"
+          printf '811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5  %s\n' "$stage/$archive" | sha256sum --check
+          tar -xf "$stage/$archive" -C "$stage" --no-same-owner --no-same-permissions
+          mv -- "$stage/pi" "$install/1.5.2"
+          test -x "$install/1.5.2/pi"
+          echo "AW_TEST_NATIVE_PI_BINARY=$install/1.5.2/pi" >> "$GITHUB_ENV"
       - name: Verify kernel, provider, and durable reconciliation boundaries
         env:
           AW_REQUIRE_LINUX_SANDBOX: '1'
-        run: go test -race -count=1 -timeout 6m -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile))' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
+        run: go test -race -count=1 -timeout 6m -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile)|PiNative)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
 
   pr_policy:
     name: PR policy
