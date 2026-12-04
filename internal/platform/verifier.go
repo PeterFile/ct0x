@@ -704,18 +704,19 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 			if err != nil {
 				return domain.Verification{}, err
 			}
-			at := now()
+			var artifactReadSequence int64
 			if in.Outcome == domain.VerificationPassed && len(work.submission.Artifacts) != 0 {
-				read, err := tx.SubmissionArtifactsReadBefore(a.turn, work.submission.ID, at)
+				artifactReadSequence, err = tx.SubmissionArtifactReadSequence(a.turn, work.submission.ID, nil)
 				if err != nil {
 					return domain.Verification{}, err
 				}
-				if !read {
+				if artifactReadSequence <= 0 {
 					return domain.Verification{}, domain.PreconditionFailed
 				}
 			}
 			out := domain.Verification{ID: newID(), TaskID: work.submission.TaskID, TaskRevision: work.submission.TaskRevision, Artifacts: work.submission.Artifacts,
-				VerifierID: a.turn.MemberID, TurnID: a.turn.ID, AttemptID: a.wakeup.AttemptID, RequestID: work.request.ID, PolicyID: work.request.PolicyID, CreatedAt: at,
+				VerifierID: a.turn.MemberID, TurnID: a.turn.ID, AttemptID: a.wakeup.AttemptID, RequestID: work.request.ID, PolicyID: work.request.PolicyID,
+				ArtifactReadSequence: artifactReadSequence, CreatedAt: now(),
 				VerificationInput: domain.VerificationInput{SubmissionID: work.submission.ID, Kind: verifierKind, Outcome: in.Outcome, Evidence: in.Evidence}}
 			emit(events, domain.EventTask, a.turn.Scope, out.TaskID)
 			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)

@@ -281,18 +281,19 @@ const VerifierWakeupPrefix = "verification:"
 type Verification struct {
 	ID ID `json:"id"`
 	VerificationInput
-	TaskID         ID            `json:"task_id"`
-	TaskRevision   int64         `json:"task_revision"`
-	VerifierID     ID            `json:"verifier_id"`
-	RequestID      ID            `json:"request_id,omitempty"`
-	TurnID         ID            `json:"turn_id,omitempty"`
-	AttemptID      ID            `json:"attempt_id,omitempty"`
-	ExecutionState RunState      `json:"execution_state,omitempty"`
-	VerdictID      ID            `json:"verdict_id,omitempty"`
-	Artifacts      []ArtifactRef `json:"artifacts,omitempty"`
-	CreatedAt      time.Time     `json:"created_at"`
-	PolicyID       ID            `json:"-"`
-	DeliveryID     ID            `json:"-"`
+	TaskID               ID            `json:"task_id"`
+	TaskRevision         int64         `json:"task_revision"`
+	VerifierID           ID            `json:"verifier_id"`
+	RequestID            ID            `json:"request_id,omitempty"`
+	TurnID               ID            `json:"turn_id,omitempty"`
+	AttemptID            ID            `json:"attempt_id,omitempty"`
+	ExecutionState       RunState      `json:"execution_state,omitempty"`
+	VerdictID            ID            `json:"verdict_id,omitempty"`
+	Artifacts            []ArtifactRef `json:"artifacts,omitempty"`
+	CreatedAt            time.Time     `json:"created_at"`
+	PolicyID             ID            `json:"-"`
+	DeliveryID           ID            `json:"-"`
+	ArtifactReadSequence int64         `json:"-"`
 }
 
 type ReviewOutcome string

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -172,11 +173,15 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 				continue
 			}
 			if len(sub.Artifacts) != 0 {
-				read, err := tx.SubmissionArtifactsReadBefore(turn, sub.ID, check.CreatedAt)
+				var legacyBefore *time.Time
+				if check.ArtifactReadSequence == 0 {
+					legacyBefore = &check.CreatedAt
+				}
+				seq, err := tx.SubmissionArtifactReadSequence(turn, sub.ID, legacyBefore)
 				if err != nil {
 					return false, err
 				}
-				if !read {
+				if seq <= 0 || (legacyBefore == nil && seq != check.ArtifactReadSequence) {
 					continue
 				}
 			}

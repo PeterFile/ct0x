@@ -154,17 +154,22 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`
 
-func (r repository) SubmissionArtifactsReadBefore(t domain.Turn, submission domain.ID, before time.Time) (bool, error) {
-	return readOne(r, func(row scanner) (read bool, err error) {
-		err = row.Scan(&read)
-		return
-	}, `SELECT NOT EXISTS(
-		SELECT artifact_id,version_id FROM submission_artifacts WHERE submission_id=?
-		EXCEPT
-		SELECT a.payload_json->>'artifact_id',a.payload_json->>'version_id'
+func (r repository) SubmissionArtifactReadSequence(t domain.Turn, submission domain.ID, legacyBefore *time.Time) (int64, error) {
+	reads := `SELECT a.payload_json->>'artifact_id' AS artifact_id,a.payload_json->>'version_id' AS version_id,MIN(a.seq) AS first_seq
 		FROM audit_events a INDEXED BY idx_audit_events_entity
-		WHERE `+runAuditScope+` AND a.event_type='artifact_read' AND a.created_at<?
-	)`, submission, t.ID, t.ProjectID, t.ChannelID, t.MemberID, stamp(before))
+		WHERE ` + runAuditScope + ` AND a.event_type='artifact_read'`
+	args := []any{t.ID, t.ProjectID, t.ChannelID, t.MemberID}
+	if legacyBefore != nil {
+		reads += ` AND a.created_at<?`
+		args = append(args, stamp(*legacyBefore))
+	}
+	return readOne(r, func(row scanner) (seq int64, err error) {
+		err = row.Scan(&seq)
+		return
+	}, `WITH reads AS (`+reads+` GROUP BY 1,2)
+		SELECT COALESCE(CASE WHEN COUNT(*)=COUNT(r.first_seq) THEN MAX(r.first_seq) END,0)
+		FROM submission_artifacts s LEFT JOIN reads r ON r.artifact_id=s.artifact_id AND r.version_id=s.version_id
+		WHERE s.submission_id=?`, append(args, submission)...)
 }
 
 func (r repository) AgentRunActivity(id domain.ID, q domain.PageQuery) (domain.RunActivity, error) {
