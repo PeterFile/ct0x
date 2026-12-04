@@ -182,7 +182,7 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 		Path: executable, Transport: "app-server", ExecutableIdentity: "installed-synthetic-test"}
 	mcp, mcpURL := startDarwinNativeMCPFixture(t, dir)
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "fixture", Prompt: "Execute the deterministic local fixture",
-		MCPURL: mcpURL, MCPToken: mcp.token, Model: "gpt-6.2-sol", CWD: project, NativeScope: &domain.NativeExecutionScope{WorkingDir: project, NodeID: "local",
+		MCPURL: mcpURL, MCPToken: mcp.token, Model: "gpt-6-luna", CWD: project, NativeScope: &domain.NativeExecutionScope{WorkingDir: project, NodeID: "local",
 			Roots: []domain.NativeExecutionRoot{{GrantID: "test", ResourceKey: resource, Path: project, Writable: true}}},
 		WorktreeVolume: &domain.WorktreeVolumeExecution{Generation: volume.Generation, VolumeUUID: volume.VolumeUUID,
 			RootIdentity: checked.RootIdentity, WritableRoot: project, ReviewRoot: filepath.Join(volume.ReviewPath, "checkout", "worktree")}}
@@ -250,6 +250,10 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	identity, err := identify(run.helper.cmd.Process.Pid)
+	if err != nil || identity.PID == acceptedLease.Worker.PID || identity.PGID != acceptedLease.Worker.PGID {
+		t.Fatalf("Code Mode host outside tracked worker process group: %+v; %v", identity, err)
+	}
 	receipt := domain.ExecutionReceipt{Process: launched, State: domain.RunNotStarted}
 	protocol := codexProtocol{w: w, requireWorker: run.requireWorker}
 	if err := runCodex(&protocol, req, &receipt, func(e domain.ProviderEvent) error {
@@ -276,6 +280,9 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 	w = nil
 	if _, err := run.close(); err != nil || run.volumeLease() == nil || *run.volumeLease() != acceptedLease {
 		t.Fatalf("worker close or lease mismatch: %v", err)
+	}
+	if live, err := identify(identity.PID); err == nil && live == identity {
+		t.Fatal("Code Mode host survived completion")
 	}
 	for _, process := range []domain.ProcessIdentity{acceptedLease.Control, acceptedLease.Worker} {
 		state, err := p.Inspect(ctx, process)
@@ -482,21 +489,39 @@ func darwinSyntheticCodexModel(t *testing.T, command string) (*httptest.Server, 
 			return
 		}
 		var body struct {
-			Input []struct{ Type, CallID string }
+			Model string
+			Input []struct {
+				Type, CallID string
+				Output       json.RawMessage
+			}
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body); err != nil {
 			http.Error(w, "invalid synthetic input", http.StatusBadRequest)
 			return
 		}
 		n := count.Add(1)
+		if body.Model != "gpt-6-luna" {
+			t.Errorf("unexpected model %q", body.Model)
+		}
 		var item map[string]any
 		switch n {
 		case 1:
 			encoded, _ := json.Marshal(map[string]any{"cmd": command, "yield_time_ms": 10000})
-			item = map[string]any{"type": "function_call", "name": "exec_command", "call_id": "synthetic-shell", "arguments": string(encoded)}
+			item = map[string]any{"type": "custom_tool_call", "name": "exec", "call_id": "synthetic-shell",
+				"input": "text(JSON.stringify(await tools.exec_command(" + string(encoded) + ")));"}
 		case 2:
-			item = map[string]any{"type": "custom_tool_call", "name": "apply_patch", "call_id": "synthetic-patch",
-				"input": "*** Begin Patch\n*** Add File: native-patch.txt\n+patch via Seatbelt\n*** End Patch"}
+			shellDone := false
+			for _, input := range body.Input {
+				if input.Type == "custom_tool_call_output" && bytes.Contains(input.Output, []byte("controlled-shell-completed")) {
+					shellDone = true
+				}
+			}
+			if !shellDone {
+				t.Errorf("Code Mode output did not contain the nested shell success marker: %+v", body.Input)
+			}
+			patch, _ := json.Marshal("*** Begin Patch\n*** Add File: native-patch.txt\n+patch via Seatbelt\n*** End Patch")
+			item = map[string]any{"type": "custom_tool_call", "name": "exec", "call_id": "synthetic-patch",
+				"input": "text(await tools.apply_patch(" + string(patch) + "));"}
 		default:
 			item = map[string]any{"type": "message", "role": "assistant", "id": "synthetic-message",
 				"content": []any{map[string]any{"type": "output_text", "text": "synthetic native completed"}}}
