@@ -285,9 +285,12 @@ func saveSkillRecord(tx domain.Transaction, events *[]domain.Event, r domain.Ski
 }
 
 func (s *Service) scanProjectSkills(ctx context.Context) error {
+	confirmedMissing := func(info os.FileInfo, err error) bool {
+		return errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode().IsRegular())
+	}
 	parent := filepath.Join(s.cfg.DataDir, "project-skills")
 	info, err := os.Lstat(parent)
-	if errors.Is(err, os.ErrNotExist) {
+	if confirmedMissing(info, err) {
 		return s.reconcileMissingProjectDrafts(ctx, "")
 	}
 	if err != nil {
@@ -309,7 +312,7 @@ func (s *Service) scanProjectSkills(ctx context.Context) error {
 			info, err := os.Lstat(root.Path)
 			if err == nil && info.IsDir() {
 				scanErr = errors.Join(scanErr, s.scanSkillRoots(ctx, scope, []skills.Root{root}))
-			} else if errors.Is(err, os.ErrNotExist) {
+			} else if confirmedMissing(info, err) {
 				scanErr = errors.Join(scanErr, s.reconcileMissingProjectDrafts(ctx, project.ID))
 			} else if err != nil {
 				scanErr = errors.Join(scanErr, err)
