@@ -22,7 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestNativeControlMCPURL(t *testing.T) {
+func TestNativeCodexControlMCPURL(t *testing.T) {
 	for _, test := range []struct {
 		endpoint string
 		want     string
@@ -43,7 +43,7 @@ func TestNativeControlMCPURL(t *testing.T) {
 	}
 }
 
-func TestNativeControlMCPBridgeStopsActiveStream(t *testing.T) {
+func TestNativeCodexControlMCPBridgeStopsActiveStream(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	upstream, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -93,7 +93,7 @@ func TestNativeControlMCPBridgeStopsActiveStream(t *testing.T) {
 
 const nativeControlFixtureMarker = "agent-workspace-test-native-control"
 
-func TestNativeControlKernelBoundary(t *testing.T) {
+func TestNativeCodexControlKernelBoundary(t *testing.T) {
 	if len(os.Args) >= 3 && os.Args[len(os.Args)-2] == nativeControlFixtureMarker {
 		checkNativeControlKernelBoundary(t, os.Args[len(os.Args)-1])
 		return
@@ -161,7 +161,7 @@ func TestNativeControlKernelBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	command, err := nativeCodexControlCommand(executable,
-		[]string{"-test.run=^TestNativeControlKernelBoundary$", "--", nativeControlFixtureMarker, spec.AuthPath}, spec)
+		[]string{"-test.run=^TestNativeCodexControlKernelBoundary$", "--", nativeControlFixtureMarker, spec.AuthPath}, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
