@@ -236,8 +236,15 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	}
 }
 
-func (*Provider) SupportsWorktreeVolumeExecution(id string) bool {
-	return runtime.GOOS == "darwin" && id == "codex"
+func (p *Provider) SupportsWorktreeVolumeExecution(id string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	if id == "pi" {
+		binding, _ := p.observedExecutable(id)
+		return nativePiCandidate(binding)
+	}
+	return id == "codex"
 }
 
 func clearCodexVolumeEnvironment(dir string, session domain.ID) error {

@@ -29,6 +29,13 @@ type nativePiRun interface {
 	close() (*domain.NativeWorkerReceipt, error)
 }
 
+type nativePiVolumeRun interface {
+	bindControl(domain.ProcessIdentity)
+	volumeWorkerStopped() bool
+	volumeLease() *domain.WorktreeVolumeLease
+	volumeLaunchStopped(context.Context) *domain.WorktreeVolumeLaunchStopped
+}
+
 type piRun struct {
 	wire            *wire
 	scope           nativeScope
@@ -128,15 +135,29 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		p.runMu.Lock()
 		defer p.runMu.Unlock()
 		keep := reusable && err == nil && r.State == domain.RunSucceeded && !run.cancelled && !p.closed
+		absent := false
 		if keep && os.Remove(run.bindingPath()) == nil {
 			run.native = r.NativeSessionID
 			p.keepPi(id, run)
-		} else if absent, clean := p.closePi(id, run); !clean && (!absent || r.State != domain.RunNotStarted) {
-			r.State = domain.RunUnknown
-			r.Reason = "提供方进程组退出未获证实，需对账"
+		} else {
+			var clean bool
+			absent, clean = p.closePi(id, run)
+			if !clean && (!absent || r.State != domain.RunNotStarted) {
+				r.State = domain.RunUnknown
+				r.Reason = "提供方进程组退出未获证实，需对账"
+			}
 		}
 		if req.NativeScope != nil {
 			r.NativeWorker = run.nativeReceipt
+			if volume, ok := run.kernel.(nativePiVolumeRun); ok {
+				r.WorktreeVolumeLease = volume.volumeLease()
+				if r.State == domain.RunNotStarted && absent && run.nativeCloseErr == nil {
+					if proof := volume.volumeLaunchStopped(context.WithoutCancel(ctx)); proof != nil {
+						r.Process = proof.Control
+						r.WorktreeVolumeLaunchStopped = proof
+					}
+				}
+			}
 			if run.nativeCloseErr != nil {
 				err = errors.Join(err, run.nativeCloseErr)
 			}
@@ -173,6 +194,9 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		if !warm {
 			uncertain, startErr := p.startPi(ctx, run, req, account, event, options)
 			if startErr != nil {
+				if req.WorktreeVolume != nil {
+					r.Process = run.identity
+				}
 				if uncertain {
 					r.State = domain.RunUnknown
 				}
@@ -318,6 +342,9 @@ func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunReques
 		bind = func(e domain.ProviderEvent) error {
 			p.runMu.Lock()
 			run.identity = *e.Process
+			if volume, ok := run.kernel.(nativePiVolumeRun); ok {
+				volume.bindControl(*e.Process)
+			}
 			p.runMu.Unlock()
 			return forward(e)
 		}
@@ -462,6 +489,9 @@ func (p *Provider) closePi(id domain.ID, run *piRun) (absent, clean bool) {
 	if run.kernel != nil {
 		run.nativeReceipt, run.nativeCloseErr = run.kernel.close()
 		absent = absent && (run.nativeReceipt == nil || run.nativeReceipt.Drained)
+		if volume, ok := run.kernel.(nativePiVolumeRun); ok {
+			absent = absent && volume.volumeWorkerStopped()
+		}
 		clean = clean && run.nativeCloseErr == nil
 	}
 	run.retired = true

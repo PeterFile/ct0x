@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -22,12 +23,15 @@ import (
 
 type volumeFixtureProvider struct {
 	*testProvider
-	kernel *provider.Provider
+	kernel        *provider.Provider
+	volumeSupport func() bool
 }
 
-func (*volumeFixtureProvider) SupportsWorktreeVolumeExecution(id string) bool { return id == "test" }
-func (*volumeFixtureProvider) GatesLaunch(id string) bool                     { return id == "test" }
-func (p *volumeFixtureProvider) LaunchBootID() (string, error)                { return p.kernel.LaunchBootID() }
+func (p *volumeFixtureProvider) SupportsWorktreeVolumeExecution(id string) bool {
+	return id == "test" && (p.volumeSupport == nil || p.volumeSupport())
+}
+func (*volumeFixtureProvider) GatesLaunch(id string) bool      { return id == "test" }
+func (p *volumeFixtureProvider) LaunchBootID() (string, error) { return p.kernel.LaunchBootID() }
 func (p *volumeFixtureProvider) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
 	return p.kernel.Inspect(ctx, id)
 }
@@ -56,7 +60,7 @@ func TestProductMacOSVolumeWorktree(t *testing.T) {
 	if os.Getenv("AW_TEST_DARWIN_VOLUME") != "1" {
 		t.Skip("set AW_TEST_DARWIN_VOLUME=1 to test a freshly created synthetic APFS image")
 	}
-	for _, scenario := range []string{"apply", "busy", "lfs", "no-image", "no-worker", "wrong-proof", "rejected-lease"} {
+	for _, scenario := range []string{"apply", "readiness-changed", "busy", "lfs", "no-image", "no-worker", "wrong-proof", "rejected-lease"} {
 		t.Run(scenario, func(t *testing.T) { testProductMacOSVolumeWorktree(t, scenario) })
 	}
 }
@@ -66,6 +70,11 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	f := newFixture(t)
 	kernel := provider.New("", "", t.TempDir())
 	adapter := &volumeFixtureProvider{testProvider: f.p, kernel: kernel}
+	if scenario == "readiness-changed" {
+		var observed atomic.Bool
+		observed.Store(true)
+		adapter.volumeSupport = func() bool { return observed.Swap(false) }
+	}
 	data := t.TempDir()
 	service, err := platform.New(platform.Config{DataDir: data, MaxActive: 1, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, f.db, adapter)
 	if err != nil {

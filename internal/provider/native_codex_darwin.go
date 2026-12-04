@@ -97,7 +97,7 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if preflight := codexNativeReadiness(binary.Version); !preflight.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: preflight.Reason}
 	}
-	if err := verifyDarwinVolumeRequest(req); err != nil {
+	if err := verifyDarwinVolumeRequest(req, "codex"); err != nil {
 		return nil, err
 	}
 	realDir, err := filepath.EvalSymlinks(dir)
@@ -243,9 +243,9 @@ func darwinWorkerShellConfig(env []string) string {
 	return config.String()
 }
 
-func verifyDarwinVolumeRequest(req domain.RunRequest) error {
+func verifyDarwinVolumeRequest(req domain.RunRequest, providerID string) error {
 	volume := req.WorktreeVolume
-	if volume == nil || req.NativeScope == nil || req.ProviderID != "codex" ||
+	if volume == nil || req.NativeScope == nil || req.ProviderID != providerID ||
 		req.CWD != req.NativeScope.WorkingDir || req.CWD != volume.WritableRoot || volume.VolumeUUID == "" ||
 		!darwinHexField(volume.Generation, 16) || !darwinHexField(volume.RootIdentity, 32) ||
 		!filepath.IsAbs(volume.ReviewRoot) || filepath.Clean(volume.ReviewRoot) != volume.ReviewRoot || volume.ReviewRoot == req.CWD {
@@ -400,29 +400,37 @@ func (run *darwinCodexRun) bindControl(process domain.ProcessIdentity) { run.con
 func (run *darwinCodexRun) volumeLease() *domain.WorktreeVolumeLease { return run.lease }
 
 func (run *darwinCodexRun) volumeLaunchStopped(ctx context.Context) *domain.WorktreeVolumeLaunchStopped {
-	if !run.closed || run.permitAttempted || run.request.WorktreeVolume == nil || run.request.NativeScope == nil {
+	if !run.closed || run.permitAttempted {
+		return nil
+	}
+	return inspectDarwinVolumeLaunchStopped(ctx, run.request, run.control, run.worker, run.workerID, run.workerDone)
+}
+
+func inspectDarwinVolumeLaunchStopped(ctx context.Context, request domain.RunRequest, control domain.ProcessIdentity,
+	worker *exec.Cmd, workerID domain.ProcessIdentity, workerDone <-chan struct{},
+) *domain.WorktreeVolumeLaunchStopped {
+	if request.WorktreeVolume == nil || request.NativeScope == nil {
 		return nil
 	}
 	p := &Provider{}
-	if state, err := p.Inspect(ctx, run.control); err != nil || state != domain.ProcessAbsent {
+	if state, err := p.Inspect(ctx, control); err != nil || state != domain.ProcessAbsent {
 		return nil
 	}
-	proof := &domain.WorktreeVolumeLaunchStopped{Generation: run.request.WorktreeVolume.Generation,
-		ScopeHash: run.request.NativeScope.Fingerprint(), Control: run.control}
-	if run.worker != nil && run.worker.Process != nil {
+	proof := &domain.WorktreeVolumeLaunchStopped{Generation: request.WorktreeVolume.Generation,
+		ScopeHash: request.NativeScope.Fingerprint(), Control: control}
+	if worker != nil && worker.Process != nil {
 		select {
-		case <-run.workerDone:
+		case <-workerDone:
 		default:
 			return nil
 		}
-		worker := run.workerID
-		if worker.PID != run.worker.Process.Pid || worker.PID == run.control.PID || worker.BootID != run.control.BootID {
+		if workerID.PID != worker.Process.Pid || workerID.PID == control.PID || workerID.BootID != control.BootID {
 			return nil
 		}
-		if state, err := p.Inspect(ctx, worker); err != nil || state != domain.ProcessAbsent {
+		if state, err := p.Inspect(ctx, workerID); err != nil || state != domain.ProcessAbsent {
 			return nil
 		}
-		proof.Worker = &worker
+		proof.Worker = &workerID
 	}
 	return proof
 }
@@ -432,7 +440,7 @@ func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderE
 		run.control.StartedAt == "" {
 		return domain.PreconditionFailed
 	}
-	if err := verifyDarwinVolumeRequest(run.request); err != nil {
+	if err := verifyDarwinVolumeRequest(run.request, "codex"); err != nil {
 		return err
 	}
 	run.worker.Stdin, run.worker.Stdout = run.relay.worker, run.relay.worker
