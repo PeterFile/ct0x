@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -87,6 +88,15 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 	if err := os.WriteFile(draftFile, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
+	const nativeName = "uninstalled-native"
+	nativeDir := filepath.Join(root, ".codex", "skills")
+	nativeFile := filepath.Join(nativeDir, nativeName, "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(nativeFile), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nativeFile, []byte(skillMarkdown(nativeName, "原生技能")), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.s.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -95,17 +105,20 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 		t.Fatalf("initial run skills = %+v, want project draft", prior.Skills)
 	}
 	draft := prior.Skills[0]
+	priorNative := run(f, nativeName, "卸载原生技能前")
+	if len(priorNative.Skills) != 1 || priorNative.Skills[0].Source != domain.NativeSkill {
+		t.Fatalf("initial run skills = %+v, want native skill", priorNative.Skills)
+	}
+	native := priorNative.Skills[0]
 	user, err := f.s.SaveSkill(ctx, domain.SkillInput{Name: name, Content: skillMarkdown(name, "用户技能")}, key("same-name user skill"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	read := func(f fixture, id domain.ID) domain.SkillSnapshot {
 		t.Helper()
-		skill, err := f.s.Skill(ctx, scope, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return skill
+		path := "/api/v1/skills/" + string(id) + "?project_id=" + string(scope.ProjectID) + "&channel_id=" + string(scope.ChannelID)
+		return libraryResponse[domain.SkillSnapshot](t,
+			libraryRequest(t, libraryAPI(t, f), http.MethodGet, path, "", "", nil), http.StatusOK)
 	}
 	if !read(f, user.ID).Conflict {
 		t.Fatal("the two current sources did not report a conflict")
@@ -141,6 +154,9 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 	}
 	checkMissing := func(missing fixture, label string) {
 		t.Helper()
+		if archived := read(missing, draft.ID); !archived.SourceMissing || archived.Content == "" {
+			t.Errorf("%s hides the archived draft status or body over REST: %+v", label, archived)
+		}
 		if read(missing, user.ID).Conflict {
 			t.Errorf("%s still conflicts with the existing user skill after restart", label)
 		}
@@ -162,6 +178,30 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 		}
 	}
 	restart(func(f fixture) { checkMissing(f, "删除草稿后") })
+	if err := os.RemoveAll(nativeDir); err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(projectDir, nativeName, "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(replacement), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(replacement, []byte(skillMarkdown(nativeName, "当前项目技能")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restart(func(f fixture) {
+		archived := read(f, native.ID)
+		if !archived.SourceMissing || archived.Conflict || archived.Content != native.Content {
+			t.Errorf("uninstalled native skill is not shown as a readable archive: %+v", archived)
+		}
+		current := run(f, nativeName, "原生技能卸载后按名称加载")
+		if len(current.Skills) != 1 || current.Skills[0].Source != domain.ProjectDraftSkill {
+			t.Errorf("name-based run after uninstall loaded %+v, want the new project draft", current.Skills)
+		}
+		explicit := run(f, string(native.ID), "加载历史原生技能")
+		if len(explicit.Skills) != 1 || explicit.Skills[0].ID != native.ID {
+			t.Errorf("explicit run loaded %+v, want archived native skill %s", explicit.Skills, native.ID)
+		}
+	})
 	if err := os.WriteFile(draftFile, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
