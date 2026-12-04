@@ -230,6 +230,20 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	restart(checkNativeCurrent)
+	if err := os.Rename(nativeTargetDir, entryBackup); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nativeTargetDir, []byte("普通文件"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restart(func(f fixture) { checkNativeMissing(f, "原生技能入口链接指向普通文件后") })
+	if err := os.Remove(nativeTargetDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(entryBackup, nativeTargetDir); err != nil {
+		t.Fatal(err)
+	}
+	restart(checkNativeCurrent)
 	linkedDir := filepath.Join(root, "native-skills")
 	if err := os.Rename(nativeDir, linkedDir); err != nil {
 		t.Fatal(err)

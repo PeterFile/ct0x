@@ -69,6 +69,9 @@ func TestFIFOSymlinkTargetsRejectWithoutWriter(t *testing.T) {
 			if len(got.Entries) != 0 || len(got.Problems) != 1 || !errors.Is(got.Problems[0].Err, ErrInvalid) {
 				t.Fatalf("FIFO link accepted: %+v", got)
 			}
+			if missing := errors.Is(got.Problems[0].Err, os.ErrNotExist); missing != (target == "candidate directory") {
+				t.Fatalf("FIFO link reported missing=%v for %s: %v", missing, target, got.Problems[0].Err)
+			}
 			if s, err := c.Select(id); s != nil || !errors.Is(err, ErrInvalid) {
 				t.Fatalf("FIFO link selected: %v", err)
 			}
