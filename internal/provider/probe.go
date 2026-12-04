@@ -104,7 +104,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	}
 	version := binding.version()
 	selected := choice.Path != ""
-	if selected || (version == "" && allowNativeVersion) {
+	if selected || (version == "" && allowNativeVersion) || (s.ID == "pi" && nativePiCandidate(binding)) {
 		binding.contentSHA256 = binding.digest(ctx)
 		if binding.contentSHA256 == "" || !binding.current() {
 			return changedExecutable
@@ -159,6 +159,9 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 			}
 			binding.selection = out.Selection()
 			binding.accountReady = out.Account == domain.AccountLoggedIn || out.Account == domain.AccountNotRequired
+			if out.ID == "pi" {
+				out.NativeExecution = nativePiReadiness(binding)
+			}
 			p.rememberExecutable(binding)
 			remembered = true
 		}

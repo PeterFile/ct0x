@@ -176,31 +176,13 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account pi
 	if err := os.WriteFile(filepath.Join(home, "mcp.json"), []byte(`{"mcpServers":{},"autoEnableCodemode":false}`), 0400); err != nil {
 		return nil, nil, err
 	}
-	sessionDir := filepath.Join(p.runtimeDir, "pi-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(req.SessionID))))
-	if err := os.MkdirAll(sessionDir, 0700); err != nil {
+	sessionDir, err := preparePiSessionDir(p.runtimeDir, req.SessionID)
+	if err != nil {
 		return nil, nil, err
 	}
-	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-context-files",
-		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "--no-builtin-tools",
-		"--session-dir", sessionDir, "-e", "builtin:mcp", "-e", extension}
-	if req.NativeSessionID != "" {
-		files, err := filepath.Glob(filepath.Join(sessionDir, "*.jsonl"))
-		if err != nil {
-			return nil, nil, err
-		}
-		var match string
-		for _, file := range files {
-			if piSessionFile(file, req.NativeSessionID) {
-				if match != "" {
-					return nil, nil, protocolError
-				}
-				match = file
-			}
-		}
-		if match == "" {
-			return nil, nil, domain.Problem{Code: domain.PreconditionFailed, Message: "找不到待续接的 Pi 原生会话"}
-		}
-		args = append(args, "--session", match)
+	args, err := appendPiSessionArgs(piRPCArgs(sessionDir, extension), sessionDir, req.NativeSessionID)
+	if err != nil {
+		return nil, nil, err
 	}
 	if req.SystemPrompt != "" {
 		system := filepath.Join(dir, "instructions.md")
@@ -225,6 +207,40 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account pi
 		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
 	success = true
 	return cmd, cleanup, nil
+}
+
+func preparePiSessionDir(runtimeDir string, id domain.ID) (string, error) {
+	dir := filepath.Join(runtimeDir, "pi-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(id))))
+	return dir, os.MkdirAll(dir, 0700)
+}
+
+func piRPCArgs(sessionDir, extension string) []string {
+	return []string{"--mode", "rpc", "--offline", "--no-approve", "--no-context-files",
+		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "--no-builtin-tools",
+		"--session-dir", sessionDir, "-e", "builtin:mcp", "-e", extension}
+}
+
+func appendPiSessionArgs(args []string, directory, nativeID string) ([]string, error) {
+	if nativeID == "" {
+		return args, nil
+	}
+	files, err := filepath.Glob(filepath.Join(directory, "*.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	var match string
+	for _, file := range files {
+		if piSessionFile(file, nativeID) {
+			if match != "" {
+				return nil, protocolError
+			}
+			match = file
+		}
+	}
+	if match == "" {
+		return nil, domain.Problem{Code: domain.PreconditionFailed, Message: "找不到待续接的 Pi 原生会话"}
+	}
+	return append(args, "--session", match), nil
 }
 
 func piSessionFile(path, id string) bool {

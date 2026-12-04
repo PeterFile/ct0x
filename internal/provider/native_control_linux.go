@@ -71,9 +71,12 @@ type nativeControlMount struct {
 }
 
 type nativeControlPlan struct {
-	Profile string
-	MCP     bool
-	Mounts  []nativeControlMount
+	Profile     string
+	MCP         bool
+	PiStage     string
+	PiMCPPath   string
+	PiFixtureCA bool
+	Mounts      []nativeControlMount
 }
 
 func nativeCodexControlCommand(executable string, args []string, spec nativeCodexControlSpec) (*exec.Cmd, error) {
@@ -84,7 +87,10 @@ func nativeCodexControlCommand(executable string, args []string, spec nativeCode
 	if err != nil {
 		return nil, err
 	}
+	return nativeControlCommand(executable, args, spec.ProjectDir, plan)
+}
 
+func nativeControlCommand(executable string, args []string, cwd string, plan nativeControlPlan) (*exec.Cmd, error) {
 	launcher, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -111,7 +117,7 @@ func nativeCodexControlCommand(executable string, args []string, spec nativeCode
 			return nil, err
 		}
 	}
-	bwrap = append(bwrap, "--ro-bind", launcher, nativeControlProgram, "--chdir", spec.ProjectDir, "--",
+	bwrap = append(bwrap, "--ro-bind", launcher, nativeControlProgram, "--chdir", cwd, "--",
 		nativeControlProgram, nativeControlRunnerArg)
 
 	program, err := filepath.EvalSymlinks(executable)
@@ -342,6 +348,16 @@ func runNativeControl(plan nativeControlPlan) error {
 		return err
 	}
 	certPath := filepath.Join(nativeControlTmp, "proxy-ca.pem")
+	if plan.PiFixtureCA {
+		if plan.PiStage == "" {
+			return domain.Forbidden
+		}
+		extra, err := os.ReadFile(nativePiModelCA)
+		if err != nil {
+			return err
+		}
+		ca = append(ca, extra...)
+	}
 	if err := os.WriteFile(certPath, ca, 0400); err != nil {
 		return err
 	}
@@ -362,6 +378,15 @@ func runNativeControl(plan nativeControlPlan) error {
 		defer mcp.Close()
 	}
 
+	if plan.PiStage != "" {
+		toolListener, err := net.Listen("tcp4", nativeControlAddress(nativePiToolsPort))
+		if err != nil {
+			return err
+		}
+		tools := newNativeControlBridge(context.Background(), toolListener, "unix", nativePiToolsSocket)
+		defer tools.Close()
+	}
+
 	cmd := exec.Command(nativeControlProgram, append([]string{nativeControlJailedArg}, os.Args[2:]...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	authDenied := "https://" + nativeControlAddress(nativeControlDeniedPort)
@@ -371,6 +396,9 @@ func runNativeControl(plan nativeControlPlan) error {
 		"HTTPS_PROXY=https://" + nativeControlAddress(nativeControlEgressPort), "NO_PROXY=127.0.0.1",
 		"CODEX_REFRESH_TOKEN_URL_OVERRIDE=" + authDenied + "/oauth/token",
 		"CODEX_REVOKE_TOKEN_URL_OVERRIDE=" + authDenied + "/oauth/revoke",
+	}
+	if plan.PiStage != "" {
+		cmd.Env = nativePiControlEnv(plan, certPath)
 	}
 	return cmd.Run()
 }
@@ -654,6 +682,15 @@ func restrictNativeControl(plan nativeControlPlan) error {
 	}
 
 	ports := []uint64{nativeControlEgressPort}
+	if plan.PiStage != "" {
+		ports = append(ports, nativePiToolsPort)
+		for _, path := range []string{"/proc/self/cgroup", "/proc/self/maps", "/proc/self/statm", "/proc/stat",
+			"/proc/sys/vm/mmap_min_addr", "/proc/sys/vm/overcommit_memory"} {
+			if err := nativeControlFileRule(ruleset, path, nativeControlFileRead); err != nil {
+				return err
+			}
+		}
+	}
 	if plan.MCP {
 		ports = append(ports, nativeControlMCPPort)
 	}

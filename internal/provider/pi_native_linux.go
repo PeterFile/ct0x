@@ -35,6 +35,8 @@ type piNativeTools struct {
 	worker     *nativeWorker
 	requests   *os.File
 	responses  *os.File
+	workerIn   *os.File
+	workerOut  *os.File
 	decoder    *bufio.Scanner
 	server     *http.Server
 	listener   *net.UnixListener
@@ -50,8 +52,21 @@ type piNativeTools struct {
 }
 
 func startPiNativeTools(ctx context.Context, req domain.RunRequest, brokerDir string, spec localsandbox.Spec,
-	diagnostics *os.File, notify func(domain.ProviderEvent) error) (_ *piNativeTools, err error) {
-	if req.NativeScope == nil || req.CWD != req.NativeScope.WorkingDir || notify == nil || !filepath.IsAbs(brokerDir) {
+	diagnostics *os.File, notify func(domain.ProviderEvent) error) (*piNativeTools, error) {
+	tools, err := newPiNativeTools(brokerDir)
+	if err != nil {
+		return nil, err
+	}
+	err = tools.start(ctx, req, spec, diagnostics, notify)
+	if err != nil {
+		_, closeErr := tools.Close()
+		return tools, errors.Join(err, closeErr)
+	}
+	return tools, nil
+}
+
+func newPiNativeTools(brokerDir string) (_ *piNativeTools, err error) {
+	if !filepath.IsAbs(brokerDir) {
 		return nil, domain.Invalid
 	}
 	info, err := os.Lstat(brokerDir)
@@ -68,15 +83,13 @@ func startPiNativeTools(ctx context.Context, req domain.RunRequest, brokerDir st
 	if err != nil {
 		return nil, err
 	}
-	defer requestInput.Close()
 	responseInput, responseOutput, err := os.Pipe()
 	if err != nil {
-		return nil, errors.Join(err, requestOutput.Close())
+		return nil, errors.Join(err, requestInput.Close(), requestOutput.Close())
 	}
-	defer responseOutput.Close()
 	tools := &piNativeTools{SocketPath: filepath.Join(brokerDir, "pi-tools.sock"), Token: hex.EncodeToString(token[:]),
-		requests: requestOutput, responses: responseInput, decoder: bufio.NewScanner(responseInput),
-		slot: make(chan struct{}, 1), halted: make(chan struct{})}
+		requests: requestOutput, responses: responseInput, workerIn: requestInput, workerOut: responseOutput,
+		decoder: bufio.NewScanner(responseInput), slot: make(chan struct{}, 1), halted: make(chan struct{})}
 	defer func() {
 		if err != nil {
 			_, closeErr := tools.Close()
@@ -91,17 +104,27 @@ func startPiNativeTools(ctx context.Context, req domain.RunRequest, brokerDir st
 	if err := os.Chmod(tools.SocketPath, 0600); err != nil {
 		return nil, err
 	}
+	return tools, nil
+}
+
+func (tools *piNativeTools) start(ctx context.Context, req domain.RunRequest, spec localsandbox.Spec,
+	diagnostics *os.File, notify func(domain.ProviderEvent) error) error {
+	if req.NativeScope == nil || req.CWD != req.NativeScope.WorkingDir || notify == nil {
+		return domain.Invalid
+	}
 	binary, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	spec.ProtectedPaths = append(spec.ProtectedPaths, brokerDir)
-	tools.worker, err = startNativeWorker(ctx, req, binary, []string{piNativeWorkerArg}, spec, requestInput, responseOutput, diagnostics, notify)
+	spec.ProtectedPaths = append(spec.ProtectedPaths, filepath.Dir(tools.SocketPath))
+	tools.worker, err = startNativeWorker(ctx, req, binary, []string{piNativeWorkerArg}, spec, tools.workerIn, tools.workerOut, diagnostics, notify)
+	_ = tools.workerIn.Close()
+	_ = tools.workerOut.Close()
 	if err != nil {
-		return tools, err
+		return err
 	}
 	if err := tools.RequireWorker(); err != nil {
-		return tools, err
+		return err
 	}
 	tools.server = &http.Server{Handler: tools, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
@@ -117,7 +140,7 @@ func startPiNativeTools(ctx context.Context, req domain.RunRequest, brokerDir st
 		case <-tools.halted:
 		}
 	}()
-	return tools, nil
+	return nil
 }
 
 func fileHostOwner(info os.FileInfo) (uint32, bool) {
@@ -158,6 +181,8 @@ func (tools *piNativeTools) halt() {
 		}
 		_ = tools.requests.Close()
 		_ = tools.responses.Close()
+		_ = tools.workerIn.Close()
+		_ = tools.workerOut.Close()
 	})
 }
 

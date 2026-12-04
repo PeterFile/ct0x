@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import {
   createBashToolDefinition,
   createEditToolDefinition,
@@ -100,9 +101,13 @@ export default function (pi: ExtensionAPI) {
     description: "检查原生执行工具绑定",
     handler: async () => {
       const active = pi.getActiveTools();
-      if (!["read", "write", "edit", "bash"].every(name => active.includes(name))) {
-        throw new Error("Pi 原生工具目录不完整");
+      const expected = ["read", "write", "edit", "bash"];
+      if (active.length !== expected.length || !expected.every(name => active.includes(name))) {
+        throw new Error("Pi 原生工具目录不匹配");
       }
+      const ack = process.env.AW_PI_NATIVE_ACK_FILE;
+      if (!ack || !ack.startsWith("/")) throw new Error("缺少 Pi 原生执行核验文件");
+      writeFileSync(ack, createHash("sha256").update(token).digest("hex"), { mode: 0o600, flag: "wx" });
     },
   });
   pi.on("user_bash", () => ({ operations: bash }));
