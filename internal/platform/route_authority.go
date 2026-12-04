@@ -288,6 +288,26 @@ func validWorkDirectoryLimit(limit domain.WorkDirectoryLimit) bool {
 	}
 }
 
+func beginsApprovedTopicWork(r domain.Reader, p domain.Policy, source domain.Message, objective domain.ID, op domain.PolicyOperation) (bool, error) {
+	answer, err := r.TopicGrantAnswer(source.Scope, p.Revision, op)
+	if errors.Is(err, domain.NotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	original, err := authoritySourceCurrent(r, source.Scope, answer)
+	if errors.Is(err, domain.PreconditionFailed) {
+		return false, nil
+	}
+	if err != nil || original.ID != objective || original.Scope != source.Scope || original.Sequence >= source.Sequence ||
+		original.SourceKind != domain.SourceUser || original.SenderID != domain.LocalUser {
+		return false, err
+	}
+	blocked, err := r.InvestigationSourceBlocked(source.Scope, source.ID, original)
+	return err == nil && !blocked, err
+}
+
 func continueAuthorizedChatTask(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, route routeproposal.Proposal) (*domain.Task, error) {
 	tasks, err := tx.ThreadTasks(source.Scope)
 	if err != nil {
@@ -315,7 +335,20 @@ func continueAuthorizedChatTask(tx domain.Transaction, events *[]domain.Event, s
 		if err != nil {
 			return nil, err
 		}
-		if source.ReplyToMessageID != "" && source.ReplyToMessageID != origin.ID && source.ReplyToMessageID != m.OriginMessageID {
+		objectiveMatches := true
+		for _, anchor := range []domain.ID{source.ReplyToMessageID, route.ObjectiveMessageID} {
+			if anchor == "" || anchor == origin.ID || anchor == m.OriginMessageID {
+				continue
+			}
+			objectiveMatches, err = matchesRecordedTaskObjective(tx, source, origin, anchor)
+			if err != nil {
+				return nil, err
+			}
+			if !objectiveMatches {
+				break
+			}
+		}
+		if !objectiveMatches {
 			continue
 		}
 		_, err = taskAuthority(tx, source.Scope, task)
@@ -351,6 +384,21 @@ func continueAuthorizedChatTask(tx domain.Transaction, events *[]domain.Event, s
 	}
 	_, err = addWorkInput(tx, events, source.Scope, match.ID, domain.WorkInput{Content: source.Content}, source)
 	return &match.Task, err
+}
+
+func matchesRecordedTaskObjective(r domain.Reader, source, origin domain.Message, objective domain.ID) (bool, error) {
+	recorded, err := r.TaskTextSources(origin.Scope, origin.ID)
+	if errors.Is(err, domain.NotFound) {
+		return false, nil
+	}
+	if err != nil || recorded.ObjectiveMessageID != objective {
+		return false, err
+	}
+	_, revision, err := currentTaskTextSource(r, source, objective)
+	if errors.Is(err, domain.PreconditionFailed) {
+		return false, nil
+	}
+	return err == nil && revision == recorded.ObjectiveRevision, err
 }
 
 func preservesTaskDirectory(r domain.Reader, task domain.TaskDetails, scope domain.Scope, workspace routeproposal.Workspace) (bool, error) {

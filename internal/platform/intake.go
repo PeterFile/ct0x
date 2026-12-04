@@ -61,9 +61,21 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 	if err != nil {
 		return nil, nil, err
 	}
-	if route.Intent == routeproposal.BeginWork && preview.Eligible && (op != domain.TextWork || route.ObjectiveMessageID == "") {
-		preview.Eligible = false
-		preview.Reason = "请确认这次开始的工作及执行范围"
+	if route.Intent == routeproposal.BeginWork && preview.Eligible {
+		confirmed := op == domain.TextWork && route.ObjectiveMessageID != ""
+		if op != domain.TextWork && matchesTopicGrant(topicGrantRule(p, op), preview.MemberID, preview.GrantIDs) {
+			objective := candidate.sources.ObjectiveMessageID
+			if objective != "" && (objective == route.ObjectiveMessageID || objective == source.ReplyToMessageID) {
+				confirmed, err = beginsApprovedTopicWork(tx, p, source, objective, op)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		if !confirmed {
+			preview.Eligible = false
+			preview.Reason = "请确认这次开始的工作及执行范围"
+		}
 	}
 	in.AssigneeMemberID = preview.MemberID
 	if preview.Eligible {
