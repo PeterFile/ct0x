@@ -248,6 +248,7 @@ type reconciliation struct {
 	operations []domain.WorkspaceOperation
 	grants     []domain.WorkspaceGrant
 	native     *domain.NativeWorkerRecord
+	volume     *domain.WorktreeVolumeRecord
 }
 
 func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, in domain.ReconcileInput, m domain.Mutation) (domain.ReconcileResult, error) {
@@ -268,7 +269,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			return snapshot, err
 		}
 		snapshot.turn = t
-		if !reconcilable(t, in.Process) {
+		snapshot.volume, err = readWorktreeVolume(r, t, a.ID)
+		if err != nil {
+			return snapshot, err
+		}
+		if !reconcilableAttempt(t, in.Process, snapshot.volume) {
 			return snapshot, nil
 		}
 		worker, err := r.NativeWorkerRecord(t.Scope, t.ID)
@@ -276,6 +281,9 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			snapshot.native = &worker
 		} else if !errors.Is(err, domain.NotFound) {
 			return snapshot, err
+		}
+		if snapshot.native != nil && snapshot.volume != nil {
+			return snapshot, domain.PreconditionFailed
 		}
 		ops, err := r.Operations(t.ID)
 		if err != nil {
@@ -330,8 +338,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 	var details []domain.ReconcileDetail
 	var probeErr error
 	var nativeReview *domain.NativeReconcileReview
-	if reconcilable(snapshot.turn, in.Process) {
-		if snapshot.native != nil {
+	var fencedVolume domain.WorktreeVolumeRecord
+	if reconcilableAttempt(snapshot.turn, in.Process, snapshot.volume) {
+		if snapshot.volume != nil {
+			fencedVolume, nativeReview, probeErr = s.inspectVolumeReconciliation(ctx, id, snapshot.turn, *snapshot.volume)
+		} else if snapshot.native != nil {
 			nativeReview, probeErr = s.inspectNativeReconciliation(ctx, snapshot.turn, *snapshot.native)
 		} else {
 			state, err := s.provider.Inspect(ctx, in.Process)
@@ -343,7 +354,13 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		}
 		if probeErr == nil {
 			for _, op := range snapshot.operations {
-				o, err := observeOperation(ctx, snapshot.grants, op)
+				var o observation
+				var err error
+				if snapshot.volume != nil {
+					o, err = observeVolumeOperation(ctx, snapshot.turn, fencedVolume, op)
+				} else {
+					o, err = observeOperation(ctx, snapshot.grants, op)
+				}
 				if err != nil {
 					probeErr = err
 					break
@@ -357,7 +374,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if err != nil {
 			return out, err
 		}
-		if !reconcilable(t, in.Process) || snapshot.turn.State != t.State || snapshot.turn.ClaimToken != t.ClaimToken ||
+		if !reconcilableAttempt(t, in.Process, snapshot.volume) || snapshot.turn.State != t.State || snapshot.turn.ClaimToken != t.ClaimToken ||
 			!snapshot.turn.UpdatedAt.Equal(t.UpdatedAt) {
 			return out, domain.PreconditionFailed
 		}
@@ -372,6 +389,12 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			if current.Lease != snapshot.native.Lease || current.Baseline != snapshot.native.Baseline ||
 				current.Scope.Fingerprint() != snapshot.native.Scope.Fingerprint() {
 				return out, domain.PreconditionFailed
+			}
+		}
+		if snapshot.volume != nil {
+			completion := volumeCompletion{before: snapshot.volume, after: fencedVolume, sealed: true}
+			if err := saveVolumeCompletion(tx, t, id, completion); err != nil {
+				return out, err
 			}
 		}
 		ops, err := tx.Operations(t.ID)
@@ -486,6 +509,10 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 func reconcilable(t domain.Turn, process domain.ProcessIdentity) bool {
 	return t.ID != "" && (t.State == domain.RunUnknown || t.State == domain.RunCancelRequested) && t.Process == process &&
 		process.PID > 1 && process.PGID > 1 && process.StartedAt != "" && process.BootID != ""
+}
+
+func reconcilableAttempt(t domain.Turn, process domain.ProcessIdentity, volume *domain.WorktreeVolumeRecord) bool {
+	return reconcilable(t, process) || volume != nil && t.Process == process && unlaunchedVolumeAttempt(t, *volume)
 }
 
 func observeOperation(ctx context.Context, grants []domain.WorkspaceGrant, op domain.WorkspaceOperation) (observation, error) {

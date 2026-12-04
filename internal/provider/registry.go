@@ -115,6 +115,7 @@ type adapterResult struct {
 }
 
 var _ domain.GatedLaunchProvider = (*Registry)(nil)
+var _ domain.WorktreeVolumeExecutionProvider = (*Registry)(nil)
 var _ domain.NativeExecutionProvider = (*Registry)(nil)
 
 var errAdapterCancelRequested = errors.New("已请求取消提供方执行")
@@ -253,6 +254,14 @@ func (r *Registry) SupportsNativeExecution(id string) bool {
 	}
 	base, ok := r.base.(domain.NativeExecutionProvider)
 	return ok && base.SupportsNativeExecution(id)
+}
+
+func (r *Registry) SupportsWorktreeVolumeExecution(id string) bool {
+	if _, registered := r.selected[id]; registered {
+		return false
+	}
+	base, ok := r.base.(domain.WorktreeVolumeExecutionProvider)
+	return ok && base.SupportsWorktreeVolumeExecution(id)
 }
 
 func (r *Registry) InspectNativeWorker(ctx context.Context, identity domain.NativeWorkerIdentity) (domain.ProcessState, error) {

@@ -72,7 +72,13 @@ func mcpLoopback(host string) bool {
 
 func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	if req.NativeScope != nil && (compact || !p.SupportsNativeExecution(req.ProviderID) || event == nil || req.CWD != req.NativeScope.WorkingDir) {
+	if req.WorktreeVolume != nil {
+		volume := domain.WorktreeVolumeExecutionProvider(p)
+		if compact || req.NativeScope == nil || event == nil || req.CWD != req.NativeScope.WorkingDir ||
+			!volume.SupportsWorktreeVolumeExecution(req.ProviderID) {
+			return r, domain.Invalid
+		}
+	} else if req.NativeScope != nil && (compact || !p.SupportsNativeExecution(req.ProviderID) || event == nil || req.CWD != req.NativeScope.WorkingDir) {
 		return r, domain.Invalid
 	}
 	if req.NativeSessionID != "" && !nativeID.MatchString(req.NativeSessionID) {

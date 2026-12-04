@@ -256,6 +256,19 @@ func (s *Service) toolSubmit(ctx context.Context, id domain.ExecutionIdentity, c
 	if in.TaskID != a.task.ID || a.attempt.ID == "" {
 		return out, domain.Forbidden
 	}
+	if a.attempt.Worktree != nil {
+		volume, err := view(ctx, s, func(r domain.Reader) (*domain.WorktreeVolumeRecord, error) {
+			return readWorktreeVolume(r, a.turn, a.attempt.ID)
+		})
+		if err != nil {
+			return out, err
+		}
+		if volume != nil {
+			return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, _ *[]domain.Event, a access) (domain.Submission, error) {
+				return queueWorktreeVolumeSubmission(tx, a, in)
+			})
+		}
+	}
 	seal, unlock, err := s.submissionWorktreeSeal(ctx, a.turn.ProjectID, in.TaskID, a.attempt.ID)
 	if err != nil {
 		return out, err

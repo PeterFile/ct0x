@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
@@ -17,6 +18,7 @@ type worktreeReviewState struct {
 	root        string
 	revision    string
 	application domain.WorktreeApplication
+	volume      *domain.WorktreeVolumeRecord
 }
 
 func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktreeReviewState, error) {
@@ -38,6 +40,10 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 		return state, err
 	}
 	state.root = p.RootPath
+	state.volume, err = readWorktreeVolume(r, state.turn, a.ID)
+	if err != nil {
+		return state, err
+	}
 	state.revision, err = r.WorktreeRevision(projectID, attemptID)
 	if err != nil {
 		return state, err
@@ -97,6 +103,10 @@ func worktreeReviewError(err error) error {
 	switch {
 	case errors.Is(err, workspacefs.ErrWorktreeReconcile):
 		return domain.Problem{Code: domain.PreconditionRequired, Message: "合回未取得完整回执，已保留当前状态，请重试对账"}
+	case errors.Is(err, workspacefs.ErrWorktreeVolumeBusy), errors.Is(err, workspacefs.ErrWorktreeVolumeUnknown):
+		return domain.Problem{Code: domain.PreconditionRequired, Message: "工作树卷终态未确认，已保留当前状态，请对账"}
+	case errors.Is(err, workspacefs.ErrWorktreeVolumeChanged):
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "工作树卷或审阅版本已变化，记录已保留"}
 	case errors.Is(err, workspacefs.ErrWorktreeLFS):
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "此工作树包含使用 Git LFS 的文件，无法在工作台内审阅和合回"}
 	case errors.Is(err, workspacefs.ErrWorktreeUnapplied):
@@ -118,21 +128,36 @@ func worktreeRevision(attemptID domain.ID, preview workspacefs.WorktreePreview) 
 	return hash(strings.Join([]string{string(attemptID), preview.Branch, preview.BaseCommit, preview.Tree}, "\x00"))
 }
 
+func worktreeSealFromPreview(attemptID domain.ID, preview workspacefs.WorktreePreview, volume *domain.WorktreeVolumeRecord) domain.WorktreeSeal {
+	revision := worktreeRevision(attemptID, preview)
+	if volume != nil {
+		revision = hash(strings.Join([]string{revision, volume.Snapshot, volume.Fence}, "\x00"))
+	}
+	return domain.WorktreeSeal{Branch: preview.Branch, BaseCommit: preview.BaseCommit, Tree: preview.Tree, Revision: revision}
+}
+
 func worktreeBranch(ref string) string {
 	return strings.TrimPrefix(ref, "refs/heads/")
 }
 
 func (s *Service) captureWorktreeSeal(ctx context.Context, job run) (domain.WorktreeSeal, error) {
-	return s.snapshotWorktree(ctx, job.attempt, job.project.RootPath)
-}
-
-func (s *Service) snapshotWorktree(ctx context.Context, a domain.Attempt, root string) (domain.WorktreeSeal, error) {
-	preview, err := workspacefs.PreviewWorktree(ctx, root, filepath.Join(s.cfg.DataDir, "worktrees"), a.ID, *a.Worktree)
+	state := worktreeReviewState{attempt: job.attempt, root: job.project.RootPath}
+	preview, err := s.previewAttemptWorktree(ctx, state)
 	if err != nil {
 		return domain.WorktreeSeal{}, err
 	}
-	return domain.WorktreeSeal{Branch: preview.Branch, BaseCommit: preview.BaseCommit, Tree: preview.Tree,
-		Revision: worktreeRevision(a.ID, preview)}, nil
+	return worktreeSealFromPreview(state.attempt.ID, preview, nil), nil
+}
+
+func (s *Service) previewAttemptWorktree(ctx context.Context, state worktreeReviewState) (workspacefs.WorktreePreview, error) {
+	a := state.attempt
+	if state.volume != nil {
+		if a.Worktree.Path != state.volume.WritableRoot || a.Worktree.BaseCommit != state.volume.BaseCommit || state.root != state.volume.Source {
+			return workspacefs.WorktreePreview{}, workspacefs.ErrWorktreeVolumeChanged
+		}
+		return s.previewVolumeWorktree(ctx, a.ID, *state.volume)
+	}
+	return workspacefs.PreviewWorktree(ctx, state.root, filepath.Join(s.cfg.DataDir, "worktrees"), a.ID, *a.Worktree)
 }
 
 func (s *Service) submissionWorktreeSeal(ctx context.Context, projectID, taskID, attemptID domain.ID) (domain.WorktreeSeal, func(), error) {
@@ -153,7 +178,9 @@ func (s *Service) submissionWorktreeSeal(ctx context.Context, projectID, taskID,
 	unlock := s.guardFiles("turn:" + string(a.TurnID))
 	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) { return readWorktreeReview(r, projectID, attemptID) })
 	if err == nil {
-		seal, err = s.snapshotWorktree(ctx, state.attempt, state.root)
+		var preview workspacefs.WorktreePreview
+		preview, err = s.previewAttemptWorktree(ctx, state)
+		seal = worktreeSealFromPreview(attemptID, preview, state.volume)
 	}
 	if err != nil {
 		unlock()
@@ -191,11 +218,14 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 	if state.attempt.Worktree.State != domain.WorktreeActive {
 		return out, domain.PreconditionFailed
 	}
-	preview, err := workspacefs.PreviewWorktree(ctx, state.root, filepath.Join(s.cfg.DataDir, "worktrees"), attemptID, *state.attempt.Worktree)
+	if state.volume != nil && state.volume.Lease != nil && state.volume.Fence == "" && state.turn.State == domain.RunRunning {
+		return s.previewLiveVolumeWorktree(ctx, state)
+	}
+	preview, err := s.previewAttemptWorktree(ctx, state)
 	if err != nil {
 		return out, worktreeReviewError(err)
 	}
-	out = domain.WorktreeReview{Branch: worktreeBranch(preview.Branch), Revision: worktreeRevision(attemptID, preview), Patch: preview.Patch}
+	out = domain.WorktreeReview{Branch: worktreeBranch(preview.Branch), Revision: worktreeSealFromPreview(attemptID, preview, state.volume).Revision, Patch: preview.Patch}
 	if preview.Patch == "" {
 		return out, nil
 	}
@@ -222,6 +252,23 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 		}
 	}
 	return out, nil
+}
+
+func (s *Service) previewLiveVolumeWorktree(ctx context.Context, state worktreeReviewState) (domain.WorktreeReview, error) {
+	var out domain.WorktreeReview
+	record := state.volume
+	if state.attempt.Worktree.Path != record.WritableRoot || state.attempt.Worktree.BaseCommit != record.BaseCommit || state.root != record.Source {
+		return out, worktreeReviewError(workspacefs.ErrWorktreeVolumeChanged)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	snapshot, err := workspacefs.InspectWorktreeVolumeLiveSnapshot(ctx, s.worktreeVolumesDir(), state.attempt.ID, record.Generation)
+	if err != nil || snapshot.Volume.VolumeUUID != record.VolumeUUID || snapshot.RootIdentity != record.RootIdentity ||
+		snapshot.WorktreePath != record.WritableRoot || snapshot.BaseCommit != record.BaseCommit || snapshot.Head != record.BaseCommit {
+		return out, worktreeReviewError(errors.Join(workspacefs.ErrWorktreeVolumeChanged, err))
+	}
+	return domain.WorktreeReview{Branch: worktreeBranch(record.Branch), Patch: snapshot.Patch,
+		ApplyReason: "执行中显示当前差异，工作树封存和提交验收后可以合回"}, nil
 }
 
 func (s *Service) checkWorktreeApplication(ctx context.Context, state worktreeReviewState) (string, error) {
@@ -381,12 +428,11 @@ func dropWorktreeApplication(ctx context.Context, state worktreeReviewState, app
 func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktreeReviewState, revision string) (domain.WorktreeApplication, error) {
 	var out domain.WorktreeApplication
 	a := state.attempt
-	dir := filepath.Join(s.cfg.DataDir, "worktrees")
-	preview, err := workspacefs.PreviewWorktree(ctx, state.root, dir, a.ID, *a.Worktree)
+	preview, err := s.previewAttemptWorktree(ctx, state)
 	if err != nil {
 		return out, worktreeReviewError(err)
 	}
-	if preview.Patch == "" || revision != worktreeRevision(a.ID, preview) {
+	if preview.Patch == "" || revision != worktreeSealFromPreview(a.ID, preview, state.volume).Revision {
 		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
 	resourceKey, err := s.checkWorktreeApplication(ctx, state)
@@ -417,8 +463,13 @@ func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeRevie
 	if commit != "" {
 		return commit, nil
 	}
-	dir := filepath.Join(s.cfg.DataDir, "worktrees")
-	commit, err = workspacefs.PrepareWorktreeCommit(ctx, state.root, dir, a.ID, *a.Worktree, application.Branch, application.Tree)
+	if state.volume != nil {
+		commit, err = workspacefs.PrepareWorktreeVolumeCommit(ctx, state.root, s.worktreeVolumesDir(), a.ID,
+			state.volume.Generation, application.Branch, application.BaseCommit, application.Tree, state.volume.Snapshot)
+	} else {
+		dir := filepath.Join(s.cfg.DataDir, "worktrees")
+		commit, err = workspacefs.PrepareWorktreeCommit(ctx, state.root, dir, a.ID, *a.Worktree, application.Branch, application.Tree)
+	}
 	if errors.Is(err, workspacefs.ErrWorktreeReviewChanged) || errors.Is(err, workspacefs.ErrWorktreeDirty) ||
 		errors.Is(err, workspacefs.ErrWorktreeFilters) {
 		return "", errors.Join(workspacefs.ErrWorktreeUnapplied, err)

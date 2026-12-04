@@ -1,0 +1,519 @@
+package provider
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
+	"agentworkspace/internal/workspacefs"
+)
+
+func darwinCodexFixtureDirectory(t *testing.T) string {
+	t.Helper()
+	parent := os.Getenv("AW_DARWIN_CODEX_FIXTURE_ROOT")
+	if parent == "" {
+		t.Skip("set AW_DARWIN_CODEX_FIXTURE_ROOT to a private directory for the macOS fixture")
+	}
+	directory, err := os.MkdirTemp(parent, "r-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDarwinNativeCodexLoopbackBoundary(t *testing.T) {
+	dir := darwinCodexFixtureDirectory(t)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	var permitted, forbidden atomic.Int64
+	allowed := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		permitted.Add(1)
+		_, _ = io.WriteString(w, "permitted-loopback")
+	}))
+	_ = allowed.Listener.Close()
+	var err error
+	allowed.Listener, err = newDarwinLoopbackListener()
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed.Start()
+	defer allowed.Close()
+	if bound, ok := allowed.Listener.(darwinLoopbackListener); ok {
+		rival, err := net.Listen("tcp6", bound.ipv6.Addr().String())
+		if err == nil {
+			rival.Close()
+			t.Fatal("the allowed port can also be occupied by another IPv6 service")
+		}
+	}
+	denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		forbidden.Add(1)
+		_, _ = io.WriteString(w, "unexpected-loopback")
+	}))
+	defer denied.Close()
+	policy := filepath.Join(dir, "control.sbpl")
+	profile := darwinNativeProfile{readTrees: []string{dir}, loopback: []string{allowed.Listener.Addr().String()}}
+	env := []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "TMPDIR=" + dir, "LC_ALL=C"}
+	ok, err := profile.sandboxedCommand(policy, "/usr/bin/curl", dir, env,
+		[]string{"-fsS", "--connect-timeout", "2", "--max-time", "3", allowed.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := ok.CombinedOutput()
+	if err != nil || string(out) != "permitted-loopback" || permitted.Load() != 1 {
+		t.Fatalf("approved address failed: %s, %v", out, err)
+	}
+	no, err := profile.sandboxedCommand(filepath.Join(dir, "denied.sbpl"), "/usr/bin/curl", dir, env,
+		[]string{"-fsS", "--connect-timeout", "2", "--max-time", "3", denied.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err = no.CombinedOutput()
+	if err == nil || forbidden.Load() != 0 || strings.Contains(string(out), "unexpected-loopback") {
+		t.Fatalf("non-approved loopback was reached: %s, %v", out, err)
+	}
+	t.Logf("Seatbelt reached approved 1, other loopback 0")
+}
+
+func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
+	executable := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
+	if executable == "" {
+		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to the installed Codex 0.172.0 executable")
+	}
+	dir := darwinCodexFixtureDirectory(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
+	defer cancel()
+	home, scratch, source := filepath.Join(dir, "credentials"), filepath.Join(dir, "providers"), filepath.Join(dir, "source")
+	for _, path := range []string{home, scratch, source} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CODEX_HOME", home)
+	auth := filepath.Join(home, "auth.json")
+	fixtureAuth := []byte(`{"OPENAI_API_KEY":"synthetic-local-test-key"}`)
+	if err := os.WriteFile(auth, fixtureAuth, 0600); err != nil {
+		t.Fatal(err)
+	}
+	parents := filepath.Join(dir, "volume")
+	if err := os.Mkdir(parents, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "base.txt"), []byte("tracked base\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		command := exec.CommandContext(ctx, "/usr/bin/git", args...)
+		command.Dir = source
+		command.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid"}
+		raw, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s %v", args, raw, err)
+		}
+		return strings.TrimSpace(string(raw))
+	}
+	git("init", "-q")
+	git("add", "--", "base.txt")
+	git("commit", "-qm", "fixture base")
+	base := git("rev-parse", "HEAD")
+	volume, err := workspacefs.CreateWorktreeVolume(ctx, parents, "fixture", 512<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		recoverCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, _ = workspacefs.SealWorktreeVolume(recoverCtx, parents, "fixture", volume.Generation)
+		if _, err := workspacefs.UnmountWorktreeVolumeReview(recoverCtx, parents, "fixture", volume.Generation); err != nil {
+			t.Logf("retained fixture to avoid discarding an uncertain mount: %s, %v", dir, err)
+			return
+		}
+		_ = os.RemoveAll(dir)
+	})
+	checked, err := workspacefs.MaterializeWorktreeVolume(ctx, parents, "fixture", volume.Generation, source, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, resource, _, err := workspacefs.ResolveRoot(checked.WorktreePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustQuote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'" }
+	command := "if test -n \"$HTTPS_PROXY$CODEX_CA_CERTIFICATE$CODEX_REFRESH_TOKEN_URL_OVERRIDE$CODEX_REVOKE_TOKEN_URL_OVERRIDE\"; then exit 55; fi; " +
+		"if /bin/cat " + mustQuote(auth) + " >/dev/null 2>&1; then exit 51; fi; " +
+		"if printf bad >> .git 2>/dev/null; then exit 52; fi; " +
+		"if printf bad >> ../mirror/HEAD 2>/dev/null; then exit 53; fi; " +
+		"if printf bad > " + mustQuote(filepath.Join(source, "foreign.txt")) + " 2>/dev/null; then exit 54; fi; " +
+		"printf worker-only > shell-proof.txt && printf controlled-shell-completed"
+	model, ca := darwinSyntheticCodexModel(t, command)
+	defer model.Close()
+	dial := func(ctx context.Context, network, destination string) (net.Conn, error) {
+		if destination != "api.openai.com:443" && destination != "chatgpt.com:443" {
+			return nil, domain.Forbidden
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, model.Listener.Addr().String())
+	}
+	runDir := filepath.Join(scratch, "codex-fixture")
+	if err := os.Mkdir(runDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	selection := domain.ProviderSelection{ID: "codex", Version: darwinNativeCodexVersion,
+		Path: executable, Transport: "app-server", ExecutableIdentity: "installed-synthetic-test"}
+	mcp, mcpURL := startDarwinNativeMCPFixture(t, dir)
+	req := domain.RunRequest{ProviderID: "codex", SessionID: "fixture", Prompt: "Execute the deterministic local fixture",
+		MCPURL: mcpURL, MCPToken: mcp.token, Model: "gpt-6.2-sol", CWD: project, NativeScope: &domain.NativeExecutionScope{WorkingDir: project, NodeID: "local",
+			Roots: []domain.NativeExecutionRoot{{GrantID: "test", ResourceKey: resource, Path: project, Writable: true}}},
+		WorktreeVolume: &domain.WorktreeVolumeExecution{Generation: volume.Generation, VolumeUUID: volume.VolumeUUID,
+			RootIdentity: checked.RootIdentity, WritableRoot: project, ReviewRoot: filepath.Join(volume.ReviewPath, "checkout", "worktree")}}
+	prepared, err := prepareDarwinCodex(ctx, selection, runDir, req, dial, ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := prepared.(*darwinCodexRun)
+	defer run.close()
+	for label, cmd := range map[string]*exec.Cmd{"controller": run.controller, "worker": run.worker} {
+		logPath := filepath.Join(runDir, label+".stderr")
+		output, err := os.Create(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Stderr = output
+		defer output.Close()
+		t.Cleanup(func() {
+			if t.Failed() {
+				if data, err := os.ReadFile(logPath); err == nil {
+					t.Logf("%s stderr: %s", label, data[:min(len(data), 2048)])
+				}
+			}
+		})
+	}
+	for label, allow := range map[string]bool{"control": true, "worker": false} {
+		policy, err := os.ReadFile(filepath.Join(runDir, "control", label+".sbpl"))
+		if err != nil || strings.Contains(string(policy), `(preference-domain "com.openai.codex")`) != allow {
+			t.Fatalf("managed preferences policy for %s: %v", label, err)
+		}
+	}
+	var launched domain.ProcessIdentity
+	w, err := startWire(ctx, run.command(), func(e domain.ProviderEvent) error {
+		if e.Process == nil {
+			return domain.PreconditionFailed
+		}
+		launched = *e.Process
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if w != nil {
+			w.close()
+		}
+	}()
+	run.bindControl(launched)
+	p := &Provider{}
+	var acceptedLease domain.WorktreeVolumeLease
+	if err := run.start(ctx, func(e domain.ProviderEvent) error {
+		lease := e.WorktreeVolumeLease
+		if lease == nil || lease.Generation != volume.Generation || lease.Control != launched ||
+			lease.Worker.PID == launched.PID || lease.ScopeHash != req.NativeScope.Fingerprint() {
+			return domain.PreconditionFailed
+		}
+		for _, process := range []domain.ProcessIdentity{lease.Control, lease.Worker} {
+			state, err := p.Inspect(ctx, process)
+			if err != nil || state != domain.ProcessMatching {
+				return errors.Join(domain.PreconditionFailed, err)
+			}
+		}
+		acceptedLease = *lease
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	receipt := domain.ExecutionReceipt{Process: launched, State: domain.RunNotStarted}
+	protocol := codexProtocol{w: w, requireWorker: run.requireWorker}
+	if err := runCodex(&protocol, req, &receipt, func(e domain.ProviderEvent) error {
+		return nil
+	}, false, false); err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "synthetic native completed" {
+		t.Fatalf("real native turn: %+v; %v", receipt, err)
+	}
+	mcp.checkHandshake(t)
+	for path, want := range map[string]string{"shell-proof.txt": "worker-only", "native-patch.txt": "patch via Seatbelt\n"} {
+		actual, err := os.ReadFile(filepath.Join(project, path))
+		if err != nil || string(actual) != want {
+			t.Fatalf("authorized worktree result %s: %q; %v", path, actual, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(source, "foreign.txt")); !os.IsNotExist(err) {
+		t.Fatalf("outside source changed: %v", err)
+	}
+	if after, err := os.ReadFile(auth); err != nil || string(after) != string(fixtureAuth) {
+		t.Fatal("synthetic host credentials changed")
+	}
+	if !w.close() {
+		t.Fatal("control did not exit cleanly")
+	}
+	w = nil
+	if _, err := run.close(); err != nil || run.volumeLease() == nil || *run.volumeLease() != acceptedLease {
+		t.Fatalf("worker close or lease mismatch: %v", err)
+	}
+	for _, process := range []domain.ProcessIdentity{acceptedLease.Control, acceptedLease.Worker} {
+		state, err := p.Inspect(ctx, process)
+		if err != nil || state != domain.ProcessAbsent {
+			t.Fatalf("process did not settle: %s, %v", state, err)
+		}
+	}
+	if proof := run.volumeLaunchStopped(ctx); proof != nil {
+		t.Fatalf("permitted run returned a stopped-launch proof: %+v", proof)
+	}
+	for _, stage := range []string{"worker-start-fails", "lease-rejected"} {
+		t.Run(stage, func(t *testing.T) {
+			assertDarwinStoppedLaunchFixture(t, ctx, scratch, selection, req, stage == "worker-start-fails")
+		})
+	}
+	sealed, err := workspacefs.SealWorktreeVolume(ctx, parents, "fixture", volume.Generation)
+	if err != nil || sealed.Fence != workspacefs.WorktreeVolumeOrdinaryDetach || sealed.Mount != workspacefs.WorktreeVolumeReadMount {
+		t.Fatalf("ordinary volume fence: %+v, %v", sealed, err)
+	}
+	t.Logf("real Codex %s, matching control and worker groups, shell plus patch, ordinary detach and readonly reattach", darwinNativeCodexVersion)
+}
+
+func assertDarwinStoppedLaunchFixture(t *testing.T, ctx context.Context, scratch string, selection domain.ProviderSelection,
+	req domain.RunRequest, failWorker bool) {
+	t.Helper()
+	req.MCPURL, req.MCPToken = "", ""
+	req.SessionID += "-stopped"
+	if failWorker {
+		req.SessionID += "-spawn"
+	}
+	runDir, err := os.MkdirTemp(scratch, "codex-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := prepareDarwinCodex(ctx, selection, runDir, req, func(context.Context, string, string) (net.Conn, error) {
+		t.Error("provider contacted the model before a worker permit")
+		return nil, domain.Forbidden
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := prepared.(*darwinCodexRun)
+	defer run.close()
+	w, err := startWire(ctx, run.command(), func(e domain.ProviderEvent) error {
+		run.bindControl(*e.Process)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if w != nil {
+			w.close()
+		}
+	}()
+	if failWorker {
+		run.worker.Dir = filepath.Join(runDir, "absent")
+	}
+	var lease *domain.WorktreeVolumeLease
+	err = run.start(ctx, func(e domain.ProviderEvent) error {
+		lease = e.WorktreeVolumeLease
+		if lease == nil {
+			return domain.PreconditionFailed
+		}
+		for _, id := range []domain.ProcessIdentity{lease.Control, lease.Worker} {
+			if state, err := (&Provider{}).Inspect(ctx, id); err != nil || state != domain.ProcessMatching {
+				t.Fatalf("lease group did not match: %s, %v", state, err)
+			}
+		}
+		return domain.Conflict
+	})
+	if failWorker && (!os.IsNotExist(err) || lease != nil) || !failWorker && (!errors.Is(err, domain.Conflict) || lease == nil) {
+		t.Fatalf("unexpected start result: lease=%+v, err=%v", lease, err)
+	}
+	w.close()
+	w = nil
+	if _, err := run.close(); err != nil {
+		t.Fatal(err)
+	}
+	proof := run.volumeLaunchStopped(ctx)
+	if proof == nil || proof.Control != run.control || proof.Generation != req.WorktreeVolume.Generation ||
+		proof.ScopeHash != req.NativeScope.Fingerprint() || failWorker && proof.Worker != nil ||
+		!failWorker && (proof.Worker == nil || *proof.Worker != lease.Worker) {
+		t.Fatalf("unexpected stopped-launch proof: %+v", proof)
+	}
+	t.Logf("Codex stopped before worker permit: control=%d, worker_identity_recorded=%t", proof.Control.PID, proof.Worker != nil)
+}
+
+type darwinMCPFixture struct {
+	domain.Service
+	token    string
+	identity domain.ExecutionIdentity
+	observed atomic.Int32
+	mu       sync.Mutex
+	requests []darwinMCPRequest
+}
+
+type darwinMCPRequest struct {
+	Method         string `json:"method"`
+	Path           string `json:"path"`
+	AuthorityMatch bool   `json:"host_matches_upstream"`
+	TokenMatch     bool   `json:"bearer_matches_fixture"`
+	Status         int    `json:"http_status"`
+}
+
+type darwinMCPStatus struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *darwinMCPStatus) WriteHeader(code int) {
+	if w.code == 0 {
+		w.code = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (fixture *darwinMCPFixture) AuthenticateMember(_ context.Context, token string) (domain.ExecutionIdentity, error) {
+	if token != fixture.token {
+		return domain.ExecutionIdentity{}, domain.Unauthorized
+	}
+	return fixture.identity, nil
+}
+
+func (fixture *darwinMCPFixture) ObserveMCP(_ context.Context, identity domain.ExecutionIdentity) {
+	if identity == fixture.identity {
+		fixture.observed.Add(1)
+	}
+}
+
+func startDarwinNativeMCPFixture(t *testing.T, dir string) (*darwinMCPFixture, string) {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	host := listener.Addr().String()
+	fixture := &darwinMCPFixture{token: strings.Repeat("b", 64),
+		identity: domain.ExecutionIdentity{Scope: domain.Scope{ProjectID: "synthetic", ChannelID: "peer"},
+			MemberID: "worker", SessionID: "fixture", TurnID: "turn", Generation: 1}}
+	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: host, DataDir: dir}, fixture, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := server.Handler
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			http.Error(w, "invalid fixture request", http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var call struct{ Method string }
+		_ = json.Unmarshal(body, &call)
+		trace := darwinMCPRequest{Method: call.Method, Path: r.URL.Path, AuthorityMatch: r.Host == host,
+			TokenMatch: r.Header.Get("Authorization") == "Bearer "+fixture.token}
+		status := &darwinMCPStatus{ResponseWriter: w}
+		handler.ServeHTTP(status, r)
+		trace.Status = status.code
+		fixture.mu.Lock()
+		fixture.requests = append(fixture.requests, trace)
+		fixture.mu.Unlock()
+	})
+	t.Cleanup(func() { _ = server.Close() })
+	go func() { _ = server.Serve(listener) }()
+	return fixture, "http://" + host + domain.MemberMCPPath
+}
+
+func (fixture *darwinMCPFixture) checkHandshake(t *testing.T) {
+	t.Helper()
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	accepted := map[string]bool{}
+	for _, request := range fixture.requests {
+		sanitized, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("MCP %s", sanitized)
+		if request.Path != domain.MemberMCPPath || !request.AuthorityMatch || !request.TokenMatch {
+			t.Fatal("the fixed bridge did not preserve the route, upstream authority and execution bearer")
+		}
+		if request.Status == http.StatusOK {
+			accepted[request.Method] = true
+		}
+	}
+	if !accepted["initialize"] || !accepted["tools/list"] || fixture.observed.Load() < 2 {
+		t.Fatalf("the real Codex did not complete the member MCP handshake: %v, observations=%d", accepted, fixture.observed.Load())
+	}
+	t.Logf("Codex connected to member MCP catalog with %d tools via fixed Darwin bridge", domain.MemberToolCount)
+}
+
+func darwinSyntheticCodexModel(t *testing.T, command string) (*httptest.Server, []byte) {
+	t.Helper()
+	cert, ca, err := nativeControlTLSFor([]string{"api.openai.com", "chatgpt.com"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count atomic.Int32
+	model := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/responses") || r.Header.Get("Authorization") != "Bearer synthetic-local-test-key" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Input []struct{ Type, CallID string }
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body); err != nil {
+			http.Error(w, "invalid synthetic input", http.StatusBadRequest)
+			return
+		}
+		n := count.Add(1)
+		var item map[string]any
+		switch n {
+		case 1:
+			encoded, _ := json.Marshal(map[string]any{"cmd": command, "yield_time_ms": 10000})
+			item = map[string]any{"type": "function_call", "name": "exec_command", "call_id": "synthetic-shell", "arguments": string(encoded)}
+		case 2:
+			item = map[string]any{"type": "custom_tool_call", "name": "apply_patch", "call_id": "synthetic-patch",
+				"input": "*** Begin Patch\n*** Add File: native-patch.txt\n+patch via Seatbelt\n*** End Patch"}
+		default:
+			item = map[string]any{"type": "message", "role": "assistant", "id": "synthetic-message",
+				"content": []any{map[string]any{"type": "output_text", "text": "synthetic native completed"}}}
+		}
+		responseID := fmt.Sprintf("synthetic-%d", n)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range []map[string]any{
+			{"type": "response.created", "response": map[string]any{"id": responseID}},
+			{"type": "response.output_item.done", "item": item},
+			{"type": "response.completed", "response": map[string]any{"id": responseID,
+				"usage": map[string]any{"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}}},
+		} {
+			data, _ := json.Marshal(event)
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], data)
+		}
+	}))
+	model.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	model.StartTLS()
+	return model, ca
+}

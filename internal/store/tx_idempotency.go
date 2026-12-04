@@ -88,6 +88,36 @@ func (r repository) NativeWorkerRecord(scope domain.Scope, turnID domain.ID) (do
 	return lease, err
 }
 
+func (r repository) WorktreeVolumeRecord(projectID, attemptID domain.ID) (domain.WorktreeVolumeRecord, error) {
+	var record domain.WorktreeVolumeRecord
+	var raw string
+	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_json FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type='worktree' AND entity_id=? AND project_id=? AND event_type='worktree_volume'
+		ORDER BY seq DESC LIMIT 1`, attemptID, projectID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return record, domain.NotFound
+	}
+	if err != nil {
+		return record, dbError(err)
+	}
+	return record, json.Unmarshal([]byte(raw), &record)
+}
+
+func (r repository) WorktreeVolumeSubmission(scope domain.Scope, attemptID domain.ID) (domain.WorktreeVolumeSubmission, error) {
+	var submission domain.WorktreeVolumeSubmission
+	var raw string
+	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_json FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type='worktree' AND entity_id=? AND project_id=? AND channel_id=? AND event_type='worktree_volume_submission'
+		ORDER BY seq DESC LIMIT 1`, attemptID, scope.ProjectID, scope.ChannelID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return submission, domain.NotFound
+	}
+	if err != nil {
+		return submission, dbError(err)
+	}
+	return submission, json.Unmarshal([]byte(raw), &submission)
+}
+
 func (r repository) WorktreeRevision(projectID, attemptID domain.ID) (string, error) {
 	return r.auditRevision(projectID, attemptID, "worktree", "worktree_seal")
 }

@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,6 +30,12 @@ type nativeCodexRun interface {
 	start(context.Context, func(domain.ProviderEvent) error) error
 	requireWorker() error
 	close() (*domain.NativeWorkerReceipt, error)
+}
+
+type codexVolumeRun interface {
+	bindControl(domain.ProcessIdentity)
+	volumeLease() *domain.WorktreeVolumeLease
+	volumeLaunchStopped(context.Context) *domain.WorktreeVolumeLaunchStopped
 }
 
 type codexRun struct {
@@ -96,6 +104,17 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 			p.runMu.Unlock()
 			stopped, stopErr := native.close()
 			r.NativeWorker = stopped
+			if volume, ok := native.(codexVolumeRun); ok {
+				r.WorktreeVolumeLease = volume.volumeLease()
+				if stopErr != nil {
+					r.State = domain.RunUnknown
+				} else if controlStopped && r.State == domain.RunNotStarted {
+					if proof := volume.volumeLaunchStopped(context.WithoutCancel(ctx)); proof != nil {
+						r.Process = proof.Control
+						r.WorktreeVolumeLaunchStopped = proof
+					}
+				}
+			}
 			if controlStopped && (stopped != nil && stopped.Drained || stopped == nil && stopErr == nil) {
 				stopErr = errors.Join(stopErr, os.RemoveAll(run.dir))
 			} else {
@@ -159,13 +178,25 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 				}
 				cmd = native.command()
 			} else {
+				if e := clearCodexVolumeEnvironment(dir, req.SessionID); e != nil {
+					return r, e
+				}
 				cmd, e = codexCommand(binary.Path, dir, req)
 				if e != nil {
 					return r, e
 				}
 				cmd.Dir = req.CWD
 			}
-			w, e := startWire(ctx, cmd, bind)
+			controlBind := bind
+			if volume, ok := native.(codexVolumeRun); ok && bind != nil {
+				controlBind = func(event domain.ProviderEvent) error {
+					if event.Process != nil {
+						volume.bindControl(*event.Process)
+					}
+					return bind(event)
+				}
+			}
+			w, e := startWire(ctx, cmd, controlBind)
 			if e != nil {
 				if w != nil {
 					r.State = domain.RunUnknown
@@ -203,6 +234,32 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 		p.runMu.Unlock()
 		warm = false
 	}
+}
+
+func (*Provider) SupportsWorktreeVolumeExecution(id string) bool {
+	return runtime.GOOS == "darwin" && id == "codex"
+}
+
+func clearCodexVolumeEnvironment(dir string, session domain.ID) error {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	link := filepath.Join(codexHome(dir, session), "environments.toml")
+	stale, err := os.Readlink(link)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return protocolError
+	}
+	stage := filepath.Dir(stale)
+	prior := filepath.Dir(stage)
+	if !filepath.IsAbs(stale) || filepath.Clean(stale) != stale || filepath.Base(stale) != "environments.toml" ||
+		filepath.Base(stage) != "control" || !strings.HasPrefix(filepath.Base(prior), "codex-") ||
+		filepath.Dir(prior) != filepath.Dir(dir) {
+		return protocolError
+	}
+	return os.Remove(link)
 }
 
 func (p *Provider) keepCodex(id domain.ID, run *codexRun) {

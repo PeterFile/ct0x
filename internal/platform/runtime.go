@@ -55,7 +55,15 @@ func (s *Service) Start(ctx context.Context) error {
 			if nativeErr != nil && !errors.Is(nativeErr, domain.NotFound) {
 				return nativeErr
 			}
-			if stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) {
+			attempt, attemptErr := tx.TurnAttempt(t.ID)
+			if attemptErr != nil && !errors.Is(attemptErr, domain.NotFound) {
+				return attemptErr
+			}
+			volume, volumeErr := readWorktreeVolume(tx, t, attempt.ID)
+			if volumeErr != nil {
+				return volumeErr
+			}
+			if stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) && volume == nil {
 				if err := requeueUnstartedTurn(tx, events, t); err != nil {
 					return err
 				}
@@ -558,7 +566,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil {
-		if native, ok := s.provider.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
+		if job.attempt.Worktree != nil && s.supportsWorktreeVolume(job.member.ProviderID) {
+			err = s.prepareWorktreeVolumeLaunch(ctx, job, &plan.request)
+		} else if native, ok := s.provider.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
 			plan.request.NativeScope, err = s.nativeExecutionScope(ctx, job)
 			if err == nil && plan.request.NativeScope != nil {
 				scope := *plan.request.NativeScope
@@ -576,7 +586,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 	if err == nil {
 		receipt, err = s.provider.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
-			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil {
+			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil && e.WorktreeVolumeLease == nil {
 				s.publishProviderActivity(job, e)
 				return nil
 			}
@@ -607,7 +617,11 @@ func (s *Service) execute(ctx context.Context, job run) {
 			receipt.Reason = "执行未完成，查看运行状态或对账"
 		}
 	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	finalizeTimeout := 10 * time.Second
+	if s.supportsWorktreeVolume(job.member.ProviderID) && job.attempt.ID != "" {
+		finalizeTimeout = 2 * time.Minute
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
 	defer cancel()
 	if err := s.finishRun(saveCtx, job, receipt, plan); err != nil {
 		slog.Error("执行回执落盘失败", "turn_id", job.turn.ID, "error", err)
@@ -668,6 +682,12 @@ func (s *Service) prepareWorktree(ctx context.Context, job run) (*domain.Worktre
 		if err != nil {
 			return nil, err
 		}
+	}
+	if s.supportsWorktreeVolume(job.member.ProviderID) {
+		if !stoppedBeforeLaunch(job.turn) {
+			return nil, domain.PreconditionFailed
+		}
+		return s.prepareVolumeWorktree(ctx, job, source, base)
 	}
 	dir := filepath.Join(s.cfg.DataDir, "worktrees")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -770,6 +790,23 @@ func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source 
 }
 
 func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.ProviderEvent, plan preparedRun) error {
+	if e.WorktreeVolumeLease != nil {
+		if plan.request.WorktreeVolume == nil {
+			return domain.PreconditionFailed
+		}
+		boot, gated := strings.CutPrefix(job.turn.Process.BootID, gatedLaunchBootPrefix)
+		lease := *e.WorktreeVolumeLease
+		if !gated || !validVolumeLease(lease, boot) || lease.Generation != plan.request.WorktreeVolume.Generation ||
+			plan.request.NativeScope == nil || lease.ScopeHash != plan.request.NativeScope.Fingerprint() {
+			return domain.PreconditionFailed
+		}
+		if err := s.checkVolumeProcesses(ctx, lease, domain.ProcessMatching); err != nil {
+			return err
+		}
+		if err := s.observeWorktreeVolumeLease(ctx, job, e, lease); err != nil {
+			return err
+		}
+	}
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := tx.Turn(job.turn.ID)
 		if err != nil {
@@ -783,7 +820,13 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 				return err
 			}
 		}
+		if err := acceptVolumeProviderEvent(tx, job, t, plan.request, e); err != nil {
+			return err
+		}
 		if e.NativeWorker != nil {
+			if plan.request.WorktreeVolume != nil {
+				return domain.PreconditionFailed
+			}
 			if err := armNativeWorker(tx, job, plan.request.NativeScope, *e.NativeWorker, plan.nativeBaseline); err != nil {
 				return err
 			}
@@ -837,16 +880,27 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	release := s.guardFiles("turn:" + string(job.turn.ID))
 	defer release()
 	var seal domain.WorktreeSeal
-	workerDrained := plan.request.NativeScope == nil || receipt.NativeWorker != nil && receipt.NativeWorker.Drained
-	if workerDrained && receipt.State == domain.RunSucceeded && job.attempt.Worktree != nil {
-		var err error
-		seal, err = s.captureWorktreeSeal(ctx, job)
-		if err != nil {
-			slog.Error("工作树终态快照失败", "attempt_id", job.attempt.ID, "error", err)
+	volume, err := s.completeVolumeWorktree(ctx, job, receipt)
+	if err != nil {
+		return err
+	}
+	if plan.request.WorktreeVolume != nil && volume.before == nil {
+		return domain.PreconditionFailed
+	}
+	workerDrained := volume.before == nil && (plan.request.NativeScope == nil || receipt.NativeWorker != nil && receipt.NativeWorker.Drained)
+	if receipt.State == domain.RunSucceeded && job.attempt.Worktree != nil {
+		switch {
+		case volume.sealed:
+			seal = volume.seal
+		case workerDrained:
+			seal, err = s.captureWorktreeSeal(ctx, job)
+			if err != nil {
+				slog.Error("工作树终态快照失败", "attempt_id", job.attempt.ID, "error", err)
+			}
 		}
 	}
 	var finalState domain.RunState
-	err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := tx.Turn(job.turn.ID)
 		if err != nil {
 			return err
@@ -854,7 +908,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		if t.ClaimToken != job.turn.ClaimToken || t.State == domain.RunUnknown || !scheduler.Active(t.State) {
 			return domain.PreconditionFailed
 		}
-		if receipt.Process != (domain.ProcessIdentity{}) {
+		if volume.before == nil && receipt.Process != (domain.ProcessIdentity{}) {
 			t.Process = receipt.Process
 		}
 		t.UpdatedAt, t.Reason = now(), receipt.Reason
@@ -867,9 +921,23 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			evidence.Trust = domain.TrustedLocal
 			receipt.Provider = &evidence
 		}
-		workerTerminal, err := nativeTerminal(tx, t, plan.request.NativeScope, &receipt)
-		if err != nil {
-			return err
+		var workerTerminal bool
+		if volume.before != nil {
+			if err := saveVolumeCompletion(tx, t, job.attempt.ID, volume); err != nil {
+				return err
+			}
+			workerTerminal = volume.sealed
+			if !workerTerminal {
+				receipt.Reason = volume.reason
+			}
+			if workerTerminal && volume.after.Lease != nil && receipt.Provider != nil {
+				receipt.Provider.Trust = domain.OSKernelSandbox
+			}
+		} else {
+			workerTerminal, err = nativeTerminal(tx, t, plan.request.NativeScope, &receipt)
+			if err != nil {
+				return err
+			}
 		}
 		t.Reason = receipt.Reason
 		terminal := workerTerminal && scheduler.ProvenTerminal(receipt.State)
@@ -943,6 +1011,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						}
 					}
 				}
+			}
+		}
+		if terminal && receipt.State == domain.RunSucceeded && volume.sealed && seal.Revision != "" {
+			if err := finishWorktreeVolumeSubmission(tx, events, job, t, volume.after, seal); err != nil {
+				return err
 			}
 		}
 		if err := tx.UpdateTurn(t, job.turn.ClaimToken); err != nil {

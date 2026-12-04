@@ -34,6 +34,19 @@ AW_RUN_WORKTREE_E2E=1 go test -count=1 -run '^TestWorktreeWriteUsesPrivateAttemp
 先在 `web` 目录运行 `npm run build`，再从仓库根目录运行 `AW_RUN_LIVE_CHAT_E2E=1 go test -v -run '^TestLiveChatBrowser$' ./internal/platform`。测试使用真实 Go 服务、随机本机回环端口、真实 Chromium 和离线 Provider 夹具。使用 `AW_PLAYWRIGHT_CLI` 指定已安装的 Playwright CLI。使用 `AW_LIVE_CHAT_E2E_EVIDENCE` 保存桌面、窄屏及浏览器回执。
 
 
+## macOS 内核工作树验收
+
+在实机使用 Seatbelt、APFS 和支持相对路径工作树的系统 Git。夹具使用已安装的 Codex 0.172.0、私有回环合成模型和认证文件，可重放普通封卷、忙卷保锁、运行中 diff、无 worker 与租约拒绝两类启动收尾。
+
+```sh
+fixture=$(mktemp -d /private/tmp/aw-codex-volume.XXXXXX)
+AW_TEST_DARWIN_VOLUME=1 AW_DARWIN_CODEX_FIXTURE_ROOT="$fixture" \
+  AW_NATIVE_CODEX_EXECUTABLE="$(command -v codex)" \
+  go test -p=1 -count=1 -v \
+  -run '^(TestDarwinNativeCodex.*|TestDarwinWorktreeVolumeReal|TestProductMacOSVolume.*|TestRegistryForwardsWorktreeVolumeExecution)$' \
+  ./internal/workspacefs ./internal/platform ./internal/provider
+```
+
 ## Linux 内核执行验收
 
 在 amd64 或 arm64 Linux 上使用 bubblewrap 和 Landlock ABI 4 或更高版本。CI 要求实际启用内核边界，测试凭据、模型回环服务与仓库都是合成夹具。
