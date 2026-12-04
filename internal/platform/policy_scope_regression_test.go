@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,9 +88,17 @@ func TestThreadWriteConstraintRecheckedBeforeClaim(t *testing.T) {
 	}); err != nil || queued.TaskID != r.Task.ID {
 		t.Fatalf("setup did not queue the authorized work: %v", err)
 	}
-	f.message(t, domain.MessageInput{ThreadID: r.Message.ThreadID, Content: noWorkspaceWrites}, key("new thread constraint"))
-	preview, err := f.s.PreviewPolicy(f.ctx, r.Message.Scope, domain.PolicyPreviewInput{Operation: domain.WorkspaceWrite})
-	if err != nil || preview.Eligible || len(preview.GrantIDs) != 0 {
+	peer := f.member(t, "约束讨论成员", domain.Permanent)
+	constraint := f.message(t, domain.MessageInput{ThreadID: r.Message.ThreadID, Content: noWorkspaceWrites,
+		RecipientMemberIDs: []domain.ID{peer.ID}}, key("new thread constraint"))
+	facts, err := f.s.ThreadState(f.ctx, r.Message.Scope)
+	if err != nil || !slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool {
+		return fact.TaskID == "" && fact.Kind == domain.ThreadConstraint && fact.SourceMessageID == constraint.Message.ID
+	}) {
+		t.Fatalf("the new topic restriction was not recorded at topic scope: %+v, %v", facts, err)
+	}
+	preview, err := f.s.PreviewPolicy(f.ctx, r.Message.Scope, domain.PolicyPreviewInput{Operation: domain.WorkspaceWrite, MemberID: worker.ID})
+	if err != nil || preview.Eligible || len(preview.GrantIDs) != 0 || !strings.Contains(preview.Reason, "当前话题约束不允许修改工作区") {
 		t.Errorf("preview still offers workspace writes: %+v, %v", preview, err)
 	}
 	if err := f.s.Start(f.ctx); err != nil {

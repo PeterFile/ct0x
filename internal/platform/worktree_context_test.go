@@ -63,6 +63,10 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other.ResolvedRoot, name), []byte("base"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+		AllowPreparation: true, AllowWorkspaceChanges: true, AllowedWorkerIDs: []domain.ID{worker.ID}}, key("permit replacement under current policy")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.s.LeaveMember(f.ctx, f.scope, previous.ID, key("leave before starting")); err != nil {
 		t.Fatal(err)
 	}
