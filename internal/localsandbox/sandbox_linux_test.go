@@ -35,6 +35,7 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 		}
 	}
 	files := map[string]string{
+		filepath.Join(work, ".git"):       "gitdir: synthetic worktree registration",
 		filepath.Join(work, "go.mod"):     "module fixture\n\ngo 1.23\n",
 		filepath.Join(work, "fixture.go"): "package fixture\nfunc Result() int { return 17 }\n",
 		filepath.Join(input, "data"):      "approved input",
@@ -78,6 +79,7 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 		WorkingDir:     work,
 		ReadOnlyRoots:  []string{input},
 		WritableRoots:  []string{work},
+		ReadOnlyFiles:  []string{filepath.Join(work, ".git")},
 		PrivateDir:     private,
 		ProtectedPaths: []string{host},
 		ToolchainRoots: []string{goRoot},
@@ -261,6 +263,16 @@ func TestLinuxSandboxPayload(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(input, "data"), []byte("denied"), 0600); !errors.Is(err, unix.EACCES) && !errors.Is(err, unix.EROFS) {
 		t.Fatalf("read-only write returned %v", err)
+	}
+	marker := filepath.Join(work, ".git")
+	if contents, err := os.ReadFile(marker); err != nil || string(contents) != "gitdir: synthetic worktree registration" {
+		t.Fatalf("protected worktree registration = %q, %v", contents, err)
+	}
+	if err := os.WriteFile(marker, []byte("changed"), 0600); !errors.Is(err, unix.EROFS) && !errors.Is(err, unix.EACCES) {
+		t.Fatalf("protected worktree registration write returned %v", err)
+	}
+	if err := os.Remove(marker); !errors.Is(err, unix.EBUSY) && !errors.Is(err, unix.EROFS) && !errors.Is(err, unix.EACCES) {
+		t.Fatalf("protected worktree registration remove returned %v", err)
 	}
 	for _, path := range []string{filepath.Join(host, ".ssh", "id"), filepath.Join(host, "auth.json")} {
 		if _, err := os.ReadFile(path); !notAccessible(err) {
