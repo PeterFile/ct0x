@@ -12,7 +12,7 @@
 
 `MaterializeWorktreeVolume` 从受信本地源导入完整钉住提交。系统 Git 在只读、禁网的 Seatbelt 下流式打包源对象，并导入本卷的独立裸 mirror。新 mirror 无模板、源 Git 配置和对象硬链接。卷内 Git 相对拓扑为 `checkout/mirror/` 与 `checkout/worktree/`，通过 `git worktree add --relative-paths --detach` 创建。journal 将源根、钉住的 base 和实际 checkout inode/出生时间绑定到本卷代次。交接 native worker 后，调用者只把 checkout/worktree 中的授权路径授写，继续保护指向 Git 管理目录的 `.git` 文件。
 
-`InspectWorktreeVolumeSnapshot` 仅消费已经核验的只读审阅挂载。它检查同卷相对指针与 worktree 登记、脱离分支的 HEAD、卷身份和工作树 inode，在卷外私有临时索引和对象区生成 tree 和完整 Git diff。根身份绑定卷 UUID、执行代次和工作树 inode 身份，快照身份再绑定 base 和新 tree。审阅时禁用外部 diff、textconv、外部 filter 配置及 Git 网络。对卷外共享仓库修复或合回须走调用方独立授权的流程。
+`InspectWorktreeVolumeSnapshot` 仅消费已经核验的只读审阅挂载。它检查同卷相对指针与 worktree 登记、脱离分支的 HEAD、卷身份和工作树 inode，在卷外私有临时索引和对象区生成 tree 和完整 Git diff。根身份绑定卷 UUID、执行代次和工作树 inode 身份，快照身份再绑定 base 和新 tree。审阅时禁用外部 diff、textconv、外部 filter 配置及 Git 网络。对卷外共享仓库修复或合回须走调用方独立授权的流程。 运行中可经 `InspectWorktreeVolumeLiveSnapshot` 读取当前差异。Apple Git 同时受 Seatbelt 的文件和网络限制，只在独立临时索引及对象区写入。运行中预览无法授予合回。
 
 ## 验证
 
