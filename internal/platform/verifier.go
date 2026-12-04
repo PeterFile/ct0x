@@ -379,20 +379,50 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 	})
 }
 
-func loadVerificationRequest(r domain.Reader, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput) (verificationTarget, domain.Member, error) {
+type verificationAdmission struct {
+	verificationTarget
+	member    domain.Member
+	artifacts map[domain.ArtifactRef]domain.ArtifactVersion
+}
+
+func loadVerificationRequest(r domain.Reader, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput) (verificationAdmission, error) {
 	if in.SubmissionID == "" || in.VerifierMemberID == "" {
-		return verificationTarget{}, domain.Member{}, domain.Invalid
+		return verificationAdmission{}, domain.Invalid
 	}
 	target, err := loadVerificationTarget(r, scope, taskID, in.SubmissionID)
 	if err != nil {
-		return target, domain.Member{}, err
+		return verificationAdmission{}, err
 	}
 	member, err := r.Member(target.scope, in.VerifierMemberID)
 	if err != nil {
-		return target, member, err
+		return verificationAdmission{}, err
 	}
-	_, err = checkVerifierEligibility(r, target.scope, target.task, target.submission, member)
-	return target, member, err
+	artifacts, err := checkVerifierEligibility(r, target.scope, target.task, target.submission, member)
+	return verificationAdmission{verificationTarget: target, member: member, artifacts: artifacts}, err
+}
+
+var verificationArtifactTooLarge = domain.Problem{Code: domain.PreconditionFailed, Message: "有钉选成果超过独立验证的读取上限，请提交可以完整读取的版本"}
+
+func (s *Service) checkVerificationArtifactDelivery(ctx context.Context, artifacts map[domain.ArtifactRef]domain.ArtifactVersion) error {
+	for _, version := range artifacts {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if version.Size > domain.MaxMCPToolPayloadBytes {
+			return verificationArtifactTooLarge
+		}
+		content, err := s.blobs.ReadVersion(version)
+		if err != nil {
+			return err
+		}
+		if _, err := domain.MarshalMCPToolPayload(domain.ToolReadArtifactResult{ArtifactContent: &content}); err != nil {
+			if errors.Is(err, domain.PreconditionFailed) {
+				return verificationArtifactTooLarge
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput, m domain.Mutation) (out domain.Verification, err error) {
@@ -401,13 +431,12 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		return out, domain.Invalid
 	}
 	var prior *domain.IdempotencyRecord
-	member, err := view(ctx, s, func(r domain.Reader) (domain.Member, error) {
+	snapshot, err := view(ctx, s, func(r domain.Reader) (verificationAdmission, error) {
 		prior, err = r.Idempotency(record)
 		if err != nil || prior != nil {
-			return domain.Member{}, err
+			return verificationAdmission{}, err
 		}
-		_, member, err := loadVerificationRequest(r, scope, taskID, in)
-		return member, err
+		return loadVerificationRequest(r, scope, taskID, in)
 	})
 	if err != nil {
 		return out, err
@@ -416,25 +445,28 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
-	checked, accountErr := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
-	if accountErr == nil {
-		accountErr = s.checkVerifierAccount(ctx, checked)
+	checked, checkErr := s.verifierProviderAccount(s.providerStatus(snapshot.member.ProviderID), snapshot.member.Model)
+	if checkErr == nil {
+		checkErr = s.checkVerificationArtifactDelivery(ctx, snapshot.artifacts)
+	}
+	if checkErr == nil {
+		checkErr = s.checkVerifierAccount(ctx, checked)
 	}
 	return commitMutation(ctx, s, record, nil, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
 		var out domain.Verification
-		target, member, err := loadVerificationRequest(tx, scope, taskID, in)
+		target, err := loadVerificationRequest(tx, scope, taskID, in)
 		if err != nil {
 			return out, err
 		}
-		current, err := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
+		current, err := s.verifierProviderAccount(s.providerStatus(target.member.ProviderID), target.member.Model)
 		if err != nil {
 			return out, err
 		}
 		if current != checked {
 			return out, domain.PreconditionFailed
 		}
-		if accountErr != nil {
-			return out, accountErr
+		if checkErr != nil {
+			return out, checkErr
 		}
 		task, sub, submittedScope := target.task, target.submission, target.scope
 		id := newID()

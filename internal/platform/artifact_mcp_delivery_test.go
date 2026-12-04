@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/httpapi"
 )
 
 func TestVerificationRequestRequiresMCPReadableArtifactVersions(t *testing.T) {
@@ -34,16 +33,16 @@ func TestVerificationRequestRequiresMCPReadableArtifactVersions(t *testing.T) {
 				version := response[domain.ArtifactVersion](t, f.request("POST", channelAPI(f.scope)+"/artifacts", body, key, ""), http.StatusCreated)
 				return domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
 			}
-			content := strings.Repeat(tc.char, httpapi.MaxJSONBodyBytes/6+1)
+			content := strings.Repeat(tc.char, domain.MaxMCPToolPayloadBytes/6+1)
 			refs := []domain.ArtifactRef{publish("sample", "可以完整交付的样本正文"), publish("long", content)}
 			submission := f.submitForVerification(t, owner, refs)
 			first := f.requestVerifier(submission, f.child.ID)
 
 			if tc.status == http.StatusPreconditionFailed {
 				for _, request := range []*httptest.ResponseRecorder{first, f.requestVerifier(submission, f.child.ID)} {
-					problem := response[domain.Problem](t, request, tc.status)
-					if problem.Code != domain.PreconditionFailed {
-						t.Fatalf("verification rejection = %+v", problem)
+					problem := response[struct{ Error domain.Problem }](t, request, tc.status).Error
+					if problem.Code != domain.PreconditionFailed || !strings.Contains(problem.Message, "读取上限") {
+						t.Fatalf("verification rejection = %+v", request.Body.String())
 					}
 				}
 				path := f.path() + "/verifications"
@@ -90,15 +89,14 @@ func TestMCPArtifactReadTimelineRequiresDelivery(t *testing.T) {
 				return domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
 			}
 			const smallBody = "可以完整交付的样本正文"
-			largeBody := strings.Repeat("<", httpapi.MaxJSONBodyBytes/6+1)
 			small := publish(smallBody, "small-sample")
-			large := publish(largeBody, "large-sample")
 
 			endpoint, run, identity := domain.MemberMCPPath, owner, owner.identity
 			call := f.s.CallMemberTool
-			var directInput any = domain.ToolReadArtifactInput{ArtifactRef: large}
+			directRef, directBody := small, smallBody
+			var directInput any = small
 			if role == "verifier" {
-				submission := f.submitForVerification(t, owner, []domain.ArtifactRef{small, large})
+				submission := f.submitForVerification(t, owner, []domain.ArtifactRef{small})
 				response[domain.Verification](t, f.requestVerifier(submission, f.child.ID), http.StatusCreated)
 				run = f.next(t)
 				defer close(run.release)
@@ -107,7 +105,11 @@ func TestMCPArtifactReadTimelineRequiresDelivery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				endpoint, call, directInput = verifierMCP, f.s.CallVerifierTool, large
+				endpoint, call = verifierMCP, f.s.CallVerifierTool
+			} else {
+				directBody = strings.Repeat("<", domain.MaxMCPToolPayloadBytes/6+1)
+				directRef = publish(directBody, "large-sample")
+				directInput = domain.ToolReadArtifactInput{ArtifactRef: directRef}
 			}
 			read := func(w http.ResponseWriter, ref domain.ArtifactRef) {
 				body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_artifact","arguments":{"artifact_id":%q,"version_id":%q}}}`,
@@ -149,21 +151,23 @@ func TestMCPArtifactReadTimelineRequiresDelivery(t *testing.T) {
 				checkRead(t, toolResponse[domain.ToolReadArtifactResult](t, w), small, smallBody)
 				checkReceipt(t, before, small)
 			})
-			t.Run("over_limit", func(t *testing.T) {
-				before := timeline(t)
-				w := httptest.NewRecorder()
-				read(w, large)
-				got := response[struct {
-					Error  struct{ Code int }
-					Result json.RawMessage
-				}](t, w, http.StatusOK)
-				if got.Error.Code != -32603 || len(got.Result) != 0 {
-					t.Fatalf("oversized response = %d %s, want JSON-RPC error -32603 without a result", w.Code, w.Body.String())
-				}
-				if after := timeline(t); !slices.Equal(after, before) {
-					t.Errorf("oversized response changed artifact reads from %d to %d", len(before), len(after))
-				}
-			})
+			if role == "member" {
+				t.Run("over_limit", func(t *testing.T) {
+					before := timeline(t)
+					w := httptest.NewRecorder()
+					read(w, directRef)
+					got := response[struct {
+						Error  struct{ Code int }
+						Result json.RawMessage
+					}](t, w, http.StatusOK)
+					if got.Error.Code != -32603 || len(got.Result) != 0 {
+						t.Fatalf("oversized response = %d %s, want JSON-RPC error -32603 without a result", w.Code, w.Body.String())
+					}
+					if after := timeline(t); !slices.Equal(after, before) {
+						t.Errorf("oversized response changed artifact reads from %d to %d", len(before), len(after))
+					}
+				})
+			}
 			for _, failure := range []struct {
 				name   string
 				writer failingMCPResponseWriter
@@ -189,8 +193,8 @@ func TestMCPArtifactReadTimelineRequiresDelivery(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				checkRead(t, value.(domain.ToolReadArtifactResult), large, largeBody)
-				checkReceipt(t, before, large)
+				checkRead(t, value.(domain.ToolReadArtifactResult), directRef, directBody)
+				checkReceipt(t, before, directRef)
 			})
 		})
 	}

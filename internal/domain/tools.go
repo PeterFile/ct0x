@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -271,6 +272,16 @@ type ToolReadArtifactResult struct {
 	*ArtifactContent
 	Path string  `json:"path,omitempty"`
 	Text *string `json:"text,omitempty"`
+}
+
+const MaxMCPToolPayloadBytes = 1 << 20
+
+func MarshalMCPToolPayload(value any) ([]byte, error) {
+	body, err := json.Marshal(value)
+	if len(body) > MaxMCPToolPayloadBytes {
+		return nil, PreconditionFailed
+	}
+	return body, err
 }
 
 type ToolSearchSkillsInput struct {

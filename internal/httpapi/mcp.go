@@ -249,8 +249,8 @@ func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err 
 		payload = domain.Problem{Code: code, Message: code.Error()}
 		observe = nil
 	}
-	body, encodeErr := json.Marshal(payload)
-	if encodeErr != nil || len(body) > MaxJSONBodyBytes {
+	body, encodeErr := domain.MarshalMCPToolPayload(payload)
+	if encodeErr != nil {
 		writeRPCError(w, http.StatusOK, id, -32603, domain.Internal.Error())
 		return
 	}
