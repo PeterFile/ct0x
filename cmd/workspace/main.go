@@ -97,7 +97,7 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 		DataDir:       cfg.dataDir,
 		MaxActive:     cfg.maxActive,
 		MCPURL:        baseURL + domain.MemberMCPPath,
-		MessageRouter: provider.NewMessageRouter(adapter),
+		MessageRouter: provider.NewMessageRouter(base),
 	}, db, adapter)
 	if err != nil {
 		return err
