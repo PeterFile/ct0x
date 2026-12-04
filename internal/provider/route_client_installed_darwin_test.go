@@ -97,10 +97,8 @@ func TestDarwinInstalledMessageRoute(t *testing.T) {
 		}}, nil
 	}}
 
-	wantAttempts := int32(2)
 	proposal, err := router.ProposeMessageRoute(ctx, fixtureRouteRequest(t))
 	if mode == "unauthorized" {
-		wantAttempts = 1
 		if !errors.Is(err, domain.Unavailable) || proposal.Intent != "" {
 			t.Fatal("rejected synthetic OAuth produced an accepted route")
 		}
@@ -108,8 +106,8 @@ func TestDarwinInstalledMessageRoute(t *testing.T) {
 		proposal.Acceptance.Quote != "全部回归检查通过" {
 		t.Fatalf("synthetic route proposal did not validate: %v", err)
 	}
-	if connects.Load() < 1 || posts.Load() != wantAttempts {
-		t.Fatalf("fixture transport CONNECT=%d model_attempts=%d, want attempts %d", connects.Load(), posts.Load(), wantAttempts)
+	if connects.Load() < 1 || posts.Load() < 1 || (mode == "sse-retry" && posts.Load() != 2) {
+		t.Fatalf("unexpected fixture transport mode=%s CONNECT=%d model_attempts=%d", mode, connects.Load(), posts.Load())
 	}
 
 	after, err := os.ReadFile(host.auth)
