@@ -208,16 +208,39 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 	if err := os.WriteFile(nativeFile, []byte(skillMarkdown(nativeName, "原生技能")), 0600); err != nil {
 		t.Fatal(err)
 	}
-	restart(func(f fixture) {
+	checkNativeCurrent := func(f fixture) {
+		t.Helper()
 		restored := read(f, native.ID)
 		if restored.SourceMissing || !restored.Conflict {
 			t.Errorf("restored native skill did not reactivate its existing snapshot: %+v", restored)
 		}
-	})
-	if err := os.RemoveAll(nativeDir); err != nil {
+	}
+	restart(checkNativeCurrent)
+	linkedDir := filepath.Join(root, "native-skills")
+	if err := os.Rename(nativeDir, linkedDir); err != nil {
 		t.Fatal(err)
 	}
 	restart(func(f fixture) { checkNativeMissing(f, "原生技能根目录移除后") })
+	if err := os.Symlink(linkedDir, nativeDir); err != nil {
+		t.Fatal(err)
+	}
+	restart(checkNativeCurrent)
+	backupDir := linkedDir + "-saved"
+	if err := os.Rename(linkedDir, backupDir); err != nil {
+		t.Fatal(err)
+	}
+	restart(func(f fixture) { checkNativeMissing(f, "原生技能根链接失效后") })
+	if err := os.Rename(backupDir, linkedDir); err != nil {
+		t.Fatal(err)
+	}
+	restart(checkNativeCurrent)
+	if err := os.Rename(linkedDir, backupDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(linkedDir, []byte("普通文件"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restart(func(f fixture) { checkNativeMissing(f, "原生技能根链接指向普通文件后") })
 	if err := os.WriteFile(draftFile, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
