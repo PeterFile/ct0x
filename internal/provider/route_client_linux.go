@@ -8,7 +8,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (p *Provider) prepareMessageRoute(ctx context.Context) (_ routeLaunch, err error) {
+func (p *Provider) prepareProtectedModel(ctx context.Context, checkLogin bool) (_ routeLaunch, err error) {
 	host, err := p.messageRouteHost(ctx)
 	if err != nil {
 		return routeLaunch{}, err
@@ -50,11 +50,16 @@ func (p *Provider) prepareMessageRoute(ctx context.Context) (_ routeLaunch, err 
 	}
 
 	path := host.executable.selection.Path
-	login, err := nativeCodexControlCommand(path, []string{"login", "status"}, spec)
-	if err != nil {
-		return routeLaunch{}, err
+	if checkLogin {
+		login, err := nativeCodexControlCommand(path, []string{"login", "status"}, spec)
+		if err != nil {
+			return routeLaunch{}, err
+		}
+		if err := checkRouteLogin(ctx, login); err != nil {
+			return routeLaunch{}, err
+		}
 	}
-	if err := checkRouteLogin(ctx, login); err != nil || !host.current() {
+	if !host.current() {
 		return routeLaunch{}, domain.Unavailable
 	}
 	egress, err = newScopedNativeModelEgress(ctx, root, nativeChatGPTOnly)

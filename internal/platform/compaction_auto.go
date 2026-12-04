@@ -26,8 +26,15 @@ func (s *Service) automaticCompaction(tx domain.Transaction, events *[]domain.Ev
 		contextGeneration(current, plan.revision) != plan.request.ContextGeneration {
 		return nil, nil
 	}
-	if err := checkCompactionSession(tx, current); err != nil {
+	active, err := checkCompactionSession(tx, current)
+	if err != nil {
 		if errors.Is(err, domain.Conflict) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if err := s.checkRunCapacity(tx, active); err != nil {
+		if errors.Is(err, domain.Unavailable) {
 			return nil, nil
 		}
 		return nil, err

@@ -227,6 +227,8 @@ func taskGrants(tx domain.Reader, scope domain.Scope, t domain.TaskDetails, memb
 func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) {
 	s.workspaceAdmission.Lock()
 	defer s.workspaceAdmission.Unlock()
+	s.executionAdmission.Lock()
+	defer s.executionAdmission.Unlock()
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		active, err := tx.ActiveTurns()
 		if err != nil {
@@ -952,6 +954,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	}
 	var finalState domain.RunState
 	var compact *sessionCompaction
+	s.executionAdmission.Lock()
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		t, err := tx.Turn(job.turn.ID)
 		if err != nil {
@@ -1124,6 +1127,10 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		finalState = t.State
 		return s.observeProviderRun(tx, events, job, t.State, receipt, plan.request.NativeSessionID)
 	})
+	if err == nil && compact != nil {
+		s.activeCompactions++
+	}
+	s.executionAdmission.Unlock()
 	if err == nil {
 		s.events.FinishLiveActivity(job.turn.ID, finalState)
 		if compact != nil {

@@ -39,6 +39,8 @@ type Service struct {
 	heldFiles            map[string]*fileGuard
 	commit               sync.Mutex
 	workspaceAdmission   sync.Mutex
+	executionAdmission   sync.Mutex
+	activeCompactions    int
 	reprobeMu            sync.Mutex
 	probeMu              sync.Mutex
 	providers            []domain.ProviderStatus
@@ -129,11 +131,15 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 	for _, event := range events {
 		s.events.Publish(event)
 	}
+	s.wakeScheduler()
+	return nil
+}
+
+func (s *Service) wakeScheduler() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
-	return nil
 }
 
 func emit(events *[]domain.Event, kind domain.EventType, scope domain.Scope, id domain.ID) {

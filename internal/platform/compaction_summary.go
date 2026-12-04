@@ -239,6 +239,30 @@ func saveReplacementSummary(replacement *domain.Session, summary *contextpack.Su
 	return nil
 }
 
+func recoverySummary(r domain.Reader, session domain.Session) (*contextpack.Summary, error) {
+	prior, err := decodeSessionSummary(session)
+	if err != nil || prior == nil || prior.Version != contextpack.StructuredSummaryVersion {
+		return nil, err
+	}
+	binding := prior.Binding.Snapshot
+	var assignment domain.ID
+	if binding.TaskID != "" {
+		task, err := r.Task(session.Scope, binding.TaskID)
+		if errors.Is(err, domain.NotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if task.Assignment == nil {
+			return nil, nil
+		}
+		assignment = task.Assignment.ID
+	}
+	summary, _, _, err := readStructuredSummary(r, session, binding.TaskID, binding.TaskRevision, assignment)
+	return summary, err
+}
+
 func readStructuredSummary(r domain.Reader, session domain.Session, taskID domain.ID, taskRevision int64,
 	assignment domain.ID) (*contextpack.Summary, *contextpack.SummarySnapshot, []contextpack.SummaryEvidence, error) {
 	summary, err := decodeSessionSummary(session)
@@ -246,8 +270,21 @@ func readStructuredSummary(r domain.Reader, session domain.Session, taskID domai
 		return nil, nil, nil, err
 	}
 	binding := summary.Binding.Snapshot
-	if binding.TaskID != taskID || binding.TaskRevision != taskRevision || session.ResumedFromID != binding.SessionID {
+	if binding.TaskID != taskID || binding.TaskRevision != taskRevision || session.ResumedFromID == "" {
 		return nil, nil, nil, nil
+	}
+	if session.ResumedFromID != binding.SessionID {
+		parent, err := r.Session(session.Scope, session.ResumedFromID)
+		if errors.Is(err, domain.NotFound) {
+			return nil, nil, nil, nil
+		}
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if parent.CompactionState != domain.CompactionReplaced || parent.MemberID != session.MemberID ||
+			parent.ProviderID != session.ProviderID || parent.CompactionSummaryJSON != session.CompactionSummaryJSON {
+			return nil, nil, nil, nil
+		}
 	}
 	sourceSession, err := r.Session(session.Scope, binding.SessionID)
 	if errors.Is(err, domain.NotFound) {

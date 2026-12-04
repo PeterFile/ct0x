@@ -1,0 +1,359 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"agentworkspace/internal/domain"
+)
+
+const protectedModelInterrupt = 150 * time.Millisecond
+
+var errProtectedModelOutput = errors.New("受限模型未返回唯一有效文本")
+
+type routeLaunch struct {
+	command *exec.Cmd
+	dir     string
+	current func() bool
+	cleanup func()
+}
+
+type protectedModelRequest struct {
+	model, prompt, instructions, developer string
+	schema                                 json.RawMessage
+	maxOutput                              int
+	account                                bool
+}
+
+func executeProtectedModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), request protectedModelRequest) (string, protectedModelTurn, error) {
+	turn := protectedModelTurn{account: request.account}
+	if err := ctx.Err(); err != nil {
+		return "", turn, err
+	}
+	launcher, err := prepare(ctx)
+	if err != nil {
+		return "", turn, err
+	}
+	defer launcher.cleanup()
+	if !launcher.current() {
+		return "", turn, domain.Unavailable
+	}
+	wire, err := startWire(ctx, launcher.command, nil)
+	if err != nil {
+		return "", turn, err
+	}
+	protocol := &codexProtocol{w: wire}
+	defer func() {
+		if ctx.Err() != nil {
+			interruptProtectedModel(protocol, turn)
+			wire.close()
+			return
+		}
+		stop := context.AfterFunc(ctx, func() { killProtectedModelProcess(wire) })
+		defer stop()
+		wire.close()
+	}()
+	text, err := runProtectedModel(protocol, &turn, launcher.dir, request)
+	if err == nil && !launcher.current() {
+		err = domain.Unavailable
+	}
+	return text, turn, err
+}
+
+type protectedModelTurn struct {
+	thread, id           string
+	terminal             *codexTurn
+	dispatched, rejected bool
+	account              bool
+	usage                *domain.Usage
+	cacheWrite           *int64
+	usageIncomplete      bool
+	modelUnknown         bool
+	early                []protectedModelObservation
+}
+
+type protectedModelObservation struct {
+	turn       string
+	total      *domain.Usage
+	cacheWrite *int64
+	rerouted   bool
+}
+
+func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir string, request protectedModelRequest) (string, error) {
+	if err := protocol.initialize(); err != nil {
+		return "", err
+	}
+	if err := confirmRouteHasNoExecutionEnvironment(protocol); err != nil {
+		return "", err
+	}
+	data, err := protocol.call("thread/start", map[string]any{
+		"cwd": dir, "ephemeral": true, "model": request.model,
+		"environments": []any{}, "approvalPolicy": "never", "baseInstructions": request.instructions,
+		"developerInstructions": request.developer,
+	}, nil)
+	if err != nil {
+		return "", err
+	}
+	var started struct {
+		Model, ModelProvider, ApprovalPolicy string
+		Sandbox                              struct {
+			Type          string
+			NetworkAccess *bool
+		}
+		Thread struct {
+			ID, Model, CWD string
+			Ephemeral      *bool
+			Environments   *[]json.RawMessage
+			Status         struct{ Type string }
+		}
+	}
+	if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
+		started.Thread.Model != request.model || started.Model != request.model || started.ModelProvider != "openai" ||
+		started.Thread.Ephemeral == nil || !*started.Thread.Ephemeral || started.Thread.CWD != dir ||
+		started.Thread.Environments == nil || len(*started.Thread.Environments) != 0 || started.Thread.Status.Type != "idle" ||
+		started.Sandbox.Type != "readOnly" || started.Sandbox.NetworkAccess == nil || *started.Sandbox.NetworkAccess ||
+		started.ApprovalPolicy != "never" {
+		return "", protocolError
+	}
+	turn.thread = started.Thread.ID
+	var schema map[string]json.RawMessage
+	if json.Unmarshal(request.schema, &schema) != nil {
+		return "", protocolError
+	}
+	delete(schema, "$schema")
+	if err := protocol.w.ctx.Err(); err != nil {
+		return "", err
+	}
+	turn.dispatched = true
+	response, err := protocol.callResponse("turn/start", map[string]any{
+		"threadId": turn.thread, "input": []any{map[string]any{"type": "text", "text": request.prompt}},
+		"environments": []any{}, "approvalPolicy": "never", "outputSchema": schema,
+	}, turn.consume)
+	if err != nil {
+		return "", err
+	}
+	var accepted struct{ Turn codexTurn }
+	if len(response.Error) != 0 {
+		turn.rejected = turn.terminal == nil && len(turn.early) == 0 && knownModelRejection(response)
+		return "", protocolError
+	}
+	if json.Unmarshal(response.Result, &accepted) != nil || !nativeID.MatchString(accepted.Turn.ID) || accepted.Turn.Status != "inProgress" ||
+		(turn.terminal != nil && accepted.Turn.ID != turn.terminal.ID) {
+		return "", protocolError
+	}
+	turn.id = accepted.Turn.ID
+	turn.acceptedObservations()
+	for turn.terminal == nil {
+		var frame codexFrame
+		if err := protocol.w.read(&frame); err != nil {
+			return "", err
+		}
+		if frame.ID != nil && frame.Method != "" {
+			if err := protocol.w.send(map[string]any{"id": frame.ID, "error": map[string]any{
+				"code": -32601, "message": "受限模型不执行工具",
+			}}); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if err := turn.consume(frame); err != nil {
+			return "", err
+		}
+	}
+	return turn.output(request.maxOutput)
+}
+
+func confirmRouteHasNoExecutionEnvironment(protocol *codexProtocol) error {
+	frame, err := protocol.callResponse("environment/info", map[string]string{"environmentId": "local"}, nil)
+	if err != nil {
+		return err
+	}
+	var unavailable struct {
+		Code    int
+		Message string
+	}
+	if len(frame.Result) != 0 || json.Unmarshal(frame.Error, &unavailable) != nil ||
+		unavailable.Code != -32600 || unavailable.Message != "unknown environment id `local`" {
+		return protocolError
+	}
+	return nil
+}
+
+func (t *protectedModelTurn) consume(frame codexFrame) error {
+	switch frame.Method {
+	case "item/started", "item/completed", "turn/completed":
+	case "thread/tokenUsage/updated", "model/rerouted":
+		if !t.account {
+			return nil
+		}
+	default:
+		return nil
+	}
+	var e codexEvent
+	if !utf8.Valid(frame.Params) || json.Unmarshal(frame.Params, &e) != nil {
+		return protocolError
+	}
+	if e.ThreadID != t.thread {
+		return nil
+	}
+	switch frame.Method {
+	case "thread/tokenUsage/updated":
+		observation := protectedModelObservation{turn: e.TurnID}
+		if total := e.TokenUsage.Total; total != nil {
+			observation.total, observation.cacheWrite = total.observation(), total.CacheWriteInputTokens
+		}
+		t.recordObservation(observation)
+		return nil
+	case "model/rerouted":
+		t.recordObservation(protectedModelObservation{turn: e.TurnID, rerouted: true})
+		return nil
+	}
+	if frame.Method != "turn/completed" {
+		if !routeItemType(e.Item.Type) {
+			return protocolError
+		}
+		return nil
+	}
+	if e.Turn == nil || !nativeID.MatchString(e.Turn.ID) || t.terminal != nil ||
+		(e.TurnID != "" && e.TurnID != e.Turn.ID) || (t.id != "" && t.id != e.Turn.ID) {
+		return protocolError
+	}
+	t.terminal = e.Turn
+	return nil
+}
+
+func knownModelRejection(frame codexFrame) bool {
+	var failure struct{ Code int }
+	if len(frame.Result) != 0 || json.Unmarshal(frame.Error, &failure) != nil {
+		return false
+	}
+	switch failure.Code {
+	case -32600, -32601, -32602:
+		return true
+	}
+	return false
+}
+
+func (t *protectedModelTurn) finalStatus() string {
+	if t.terminal != nil && t.id != "" && t.terminal.ID == t.id {
+		return t.terminal.Status
+	}
+	return ""
+}
+
+func (t *protectedModelTurn) recordObservation(event protectedModelObservation) {
+	if !nativeID.MatchString(event.turn) {
+		return
+	}
+	if t.id == "" {
+		if len(t.early) < 32 {
+			t.early = append(t.early, event)
+		} else {
+			t.usageIncomplete, t.modelUnknown = true, true
+		}
+		return
+	}
+	if event.turn != t.id {
+		return
+	}
+	if event.rerouted {
+		t.modelUnknown = true
+		return
+	}
+	if event.total == nil {
+		t.usageIncomplete = true
+		return
+	}
+	if prior := t.usage; prior != nil && (event.total.InputTokens < prior.InputTokens ||
+		event.total.CacheReadTokens < prior.CacheReadTokens || event.total.OutputTokens < prior.OutputTokens) {
+		t.usageIncomplete = true
+		return
+	}
+	t.usage = event.total
+	if written := event.cacheWrite; written != nil && (*written < 0 || *written > t.usage.InputTokens ||
+		(t.cacheWrite != nil && *written < *t.cacheWrite)) {
+		t.cacheWrite = nil
+		t.usageIncomplete = true
+		return
+	}
+	t.cacheWrite = event.cacheWrite
+}
+
+func (t *protectedModelTurn) acceptedObservations() {
+	for _, event := range t.early {
+		t.recordObservation(event)
+	}
+	t.early = nil
+}
+
+func (t *protectedModelTurn) accounting() *domain.InferenceAccounting {
+	if t.usage == nil {
+		return nil
+	}
+	return &domain.InferenceAccounting{
+		Usage: t.usage, CacheWriteTokens: t.cacheWrite, Complete: t.finalStatus() == "completed" && !t.usageIncomplete,
+	}
+}
+
+func routeItemType(kind string) bool {
+	switch kind {
+	case "agentMessage", "reasoning", "userMessage":
+		return true
+	}
+	return false
+}
+
+func (t *protectedModelTurn) output(maxOutput int) (string, error) {
+	if t.finalStatus() != "completed" || t.terminal.Error != nil {
+		return "", domain.Unavailable
+	}
+	var text string
+	count := 0
+	for _, item := range t.terminal.Items {
+		if !routeItemType(item.Type) {
+			return "", protocolError
+		}
+		if item.Type == "agentMessage" {
+			text = item.Text
+			count++
+		}
+	}
+	if count != 1 || len(text) > maxOutput || strings.TrimSpace(text) == "" {
+		return "", errProtectedModelOutput
+	}
+	return text, nil
+}
+
+func interruptProtectedModel(protocol *codexProtocol, turn protectedModelTurn) {
+	if turn.thread != "" && turn.id != "" && turn.terminal == nil {
+		grace, cancel := context.WithTimeout(context.Background(), protectedModelInterrupt)
+		defer cancel()
+		protocol.w.ctx = grace
+		protocol.id++
+		if err := protocol.w.send(map[string]any{
+			"id": protocol.id, "method": "turn/interrupt",
+			"params": map[string]string{"threadId": turn.thread, "turnId": turn.id},
+		}); err == nil {
+			for {
+				var frame codexFrame
+				if err := protocol.w.read(&frame); err != nil || (frame.ID != nil && *frame.ID == protocol.id) {
+					break
+				}
+			}
+		}
+	}
+	killProtectedModelProcess(protocol.w)
+}
+
+func killProtectedModelProcess(w *wire) {
+	want := w.identity
+	if live, err := identify(want.PID); err == nil && live == want {
+		_ = syscall.Kill(-want.PGID, syscall.SIGKILL)
+	}
+}

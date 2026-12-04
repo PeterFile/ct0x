@@ -245,6 +245,7 @@ func TestRepeatedFallbackCompactionCarriesScopedSources(t *testing.T) {
 
 func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T) {
 	f := newFixture(t)
+	f.serviceConfig.MaxActive = 1
 	member := f.member(t, "自动压缩成员", domain.Permanent)
 	var calls atomic.Int32
 	gatewayStarted := make(chan struct{})
@@ -280,6 +281,9 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 		}
 		return fixtureSummary(ctx, req)
 	}))
+	otherScope := f.fixtureTopic(t, "另一个执行话题", "independent topic")
+	otherInputs, other := postCompactionHistory(t, f, otherScope, member.ID, "独立历史样本", 18, false)
+	otherScope = otherInputs[0].Scope
 	messages, first := postCompactionHistory(t, f, f.scope, member.ID, "低占用样本", 18, false)
 	scope := messages[0].Scope
 	if got := calls.Load(); got != 0 {
@@ -304,8 +308,20 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 	if _, err := f.s.CompactSession(f.ctx, scope, first.SessionID, key("overlap singleton")); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("overlapping explicit compaction: %v", err)
 	}
+	if _, err := f.s.CompactSession(f.ctx, otherScope, other.SessionID, key("overlap across sessions")); !errors.Is(err, domain.Unavailable) {
+		t.Fatalf("cross-session compaction exceeded global capacity: %v", err)
+	}
+	queued := f.message(t, domain.MessageInput{ThreadID: otherScope.ThreadID, Routing: domain.RouteDirect, Content: "压缩期间排队",
+		RecipientMemberIDs: []domain.ID{member.ID}}, key("queued across sessions")).Message
+	select {
+	case <-f.p.runs:
+		t.Fatal("queued work exceeded global capacity during compaction")
+	case <-time.After(650 * time.Millisecond):
+	}
 	close(release)
 	successor := successorSession(t, f, scope, first.SessionID)
+	nextRun(t, f.p)
+	waitForContextRun(t, f, otherScope, member.ID, queued.ID)
 	if calls.Load() != 1 || successor.CompactionSummaryJSON == "" {
 		t.Fatalf("expected one successful durable summary, calls=%d", calls.Load())
 	}
@@ -389,5 +405,55 @@ func TestStructuredCompactionDoesNotResendUnknownAfterRestart(t *testing.T) {
 	successor := successorSession(t, f, scope, before.SessionID)
 	if successor.CompactionSummaryJSON != "" || successor.CompactedThroughMessageID != "" || calls.Load() != 1 {
 		t.Fatalf("recovery claimed an unverified summary: %+v", successor)
+	}
+}
+
+func TestStructuredCompactionRecoveryCarriesProvenPriorSummary(t *testing.T) {
+	f := newFixture(t)
+	member := f.member(t, "承接摘要成员", domain.Permanent)
+	f.p.run = noNativeFixture
+	var calls atomic.Int32
+	startStructuredFixture(t, &f, summaryGatewayFunc(func(ctx context.Context, req platform.SummaryModelRequest) (platform.SummaryModelReceipt, error) {
+		if calls.Add(1) == 1 {
+			return fixtureSummary(ctx, req)
+		}
+		return platform.SummaryModelReceipt{RequestID: req.ID, State: domain.CompactionRequested}, context.DeadlineExceeded
+	}))
+	initial, first := postCompactionHistory(t, f, f.scope, member.ID, "已核验早期历史", 25, false)
+	scope := initial[0].Scope
+	if _, err := f.s.CompactSession(f.ctx, scope, first.SessionID, key("known earlier compaction")); err != nil {
+		t.Fatal(err)
+	}
+	prior := successorSession(t, f, scope, first.SessionID)
+	_, second := postCompactionHistory(t, f, scope, member.ID, "后续未核验历史", 55, false)
+	if prior.ID != second.SessionID || prior.CompactionSummaryJSON == "" {
+		t.Fatal("fixture has no proven prior summary")
+	}
+	if _, err := f.s.CompactSession(f.ctx, scope, second.SessionID, key("uncertain second compaction")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		var session domain.Session
+		err := f.db.View(f.ctx, func(r domain.Reader) (err error) {
+			session, err = r.Session(scope, second.SessionID)
+			return err
+		})
+		return err == nil && session.CompactionState == domain.CompactionRequested && session.CompactionError != ""
+	})
+	if _, err := f.s.RecoverCompaction(f.ctx, scope, second.SessionID, key("recover with proven prior")); err != nil {
+		t.Fatal(err)
+	}
+	replacement := successorSession(t, f, scope, second.SessionID)
+	if replacement.CompactionSummaryJSON != prior.CompactionSummaryJSON ||
+		replacement.CompactedThroughSequence != prior.CompactedThroughSequence ||
+		replacement.CompactedThroughMessageID != prior.CompactedThroughMessageID || calls.Load() != 2 {
+		t.Fatal("recovery changed previously proven coverage or sent the unknown request again")
+	}
+	f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RouteDirect, Content: "恢复后继续",
+		RecipientMemberIDs: []domain.ID{member.ID}}, key("use preserved summary"))
+	resumed := nextRun(t, f.p)
+	if resumed.SessionID != replacement.ID || !strings.Contains(resumed.Prompt, initial[0].Content) ||
+		!strings.Contains(resumed.Prompt, `"summary":`) {
+		t.Fatal("the resumed prompt did not use the proven summary from its source session")
 	}
 }

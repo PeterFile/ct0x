@@ -166,8 +166,11 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 				err = errors.Join(err, domain.Problem{Code: domain.Unavailable, Message: r.Reason})
 			}
 		}
-		if r.State == domain.RunUnknown && r.Reason == "" {
-			r.Reason = "提供方未返回可核验的终态，需对账"
+		if r.State == domain.RunUnknown {
+			r.ContextWindow = nil
+			if r.Reason == "" {
+				r.Reason = "提供方未返回可核验的终态，需对账"
+			}
 		}
 		if r.State != domain.RunUnknown && r.State != domain.RunNotStarted {
 			now := time.Now().UTC()

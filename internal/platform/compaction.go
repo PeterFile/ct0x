@@ -44,13 +44,16 @@ func (s *Service) CompactSession(ctx context.Context, scope domain.Scope, id dom
 	if s.closed || s.runtime == nil {
 		return domain.Session{}, domain.Unavailable
 	}
+	s.executionAdmission.Lock()
+	defer s.executionAdmission.Unlock()
 	var queued *sessionCompaction
 	session, err := mutate(ctx, s, "compact_session:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Session, error) {
 		current, err := tx.Session(scope, id)
 		if err != nil {
 			return current, err
 		}
-		if err := checkCompactionSession(tx, current); err != nil {
+		active, err := checkCompactionSession(tx, current)
+		if err != nil {
 			return current, err
 		}
 		if current.CompactionState == domain.CompactionRequested {
@@ -65,6 +68,12 @@ func (s *Service) CompactSession(ctx context.Context, scope domain.Scope, id dom
 		if current.NativeSessionID == "" && s.cfg.SummaryGateway == nil {
 			return current, domain.Problem{Code: domain.Unavailable, Message: "结构化摘要服务尚未配置"}
 		}
+		if err := s.checkRunCapacity(tx, active); err != nil {
+			if errors.Is(err, domain.Unavailable) {
+				err = domain.Problem{Code: domain.Unavailable, Message: "当前执行名额已满，暂不能压缩会话"}
+			}
+			return current, err
+		}
 		if err := requestCompaction(tx, events, &current); err != nil {
 			return current, err
 		}
@@ -77,6 +86,7 @@ func (s *Service) CompactSession(ctx context.Context, scope domain.Scope, id dom
 	if queued == nil {
 		return view(ctx, s, func(r domain.Reader) (domain.Session, error) { return r.Session(scope, id) })
 	}
+	s.activeCompactions++
 	s.startCompaction(*queued)
 	return session, nil
 }
@@ -90,34 +100,38 @@ func (s *Service) RecoverCompaction(ctx context.Context, scope domain.Scope, id 
 		if session.CompactionState != domain.CompactionRequested || session.CompactionError == "" {
 			return session, domain.PreconditionFailed
 		}
-		if err := checkCompactionSession(tx, session); err != nil {
+		if _, err := checkCompactionSession(tx, session); err != nil {
 			return session, err
 		}
-		if err := replaceCompaction(tx, events, session, nil, "压缩终态未知，已建立独立会话并保留原记录"); err != nil {
+		prior, err := recoverySummary(tx, session)
+		if err != nil {
+			return session, err
+		}
+		if err := replaceCompaction(tx, events, session, prior, "压缩终态未知，已建立独立会话并保留原记录"); err != nil {
 			return session, err
 		}
 		return tx.Session(scope, id)
 	})
 }
 
-func checkCompactionSession(r domain.Reader, session domain.Session) error {
+func checkCompactionSession(r domain.Reader, session domain.Session) (int, error) {
 	latest, err := r.MemberSession(session.Scope, session.MemberID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if latest.ID != session.ID {
-		return domain.Conflict
+		return 0, domain.Conflict
 	}
 	active, err := r.ActiveTurns()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, turn := range active {
 		if turn.MemberID == session.MemberID && turn.Scope == session.Scope {
-			return domain.Conflict
+			return 0, domain.Conflict
 		}
 	}
-	return nil
+	return len(active), nil
 }
 
 func requestCompaction(tx domain.Transaction, events *[]domain.Event, session *domain.Session) error {
@@ -169,7 +183,7 @@ func currentCompaction(r domain.Reader, original domain.Session) (domain.Session
 		compactionRequestID(original) == "" || compactionRequestID(current) != compactionRequestID(original) {
 		return current, domain.PreconditionFailed
 	}
-	if err := checkCompactionSession(r, current); err != nil {
+	if _, err := checkCompactionSession(r, current); err != nil {
 		return current, err
 	}
 	return current, nil
@@ -189,6 +203,12 @@ func contextGeneration(session domain.Session, revision string) string {
 
 func (s *Service) startCompaction(job sessionCompaction) {
 	s.wg.Go(func() {
+		defer func() {
+			s.executionAdmission.Lock()
+			s.activeCompactions--
+			s.executionAdmission.Unlock()
+			s.wakeScheduler()
+		}()
 		if err := s.compact(s.runtime, job); err != nil && !errors.Is(err, domain.PreconditionFailed) {
 			slog.Error("会话压缩回执落盘失败", "session_id", job.session.ID, "error", err)
 		}

@@ -20,7 +20,7 @@ type routeControl struct {
 	executable                                *executableBinding
 }
 
-func (p *Provider) prepareMessageRoute(ctx context.Context) (routeLaunch, error) {
+func (p *Provider) prepareProtectedModel(ctx context.Context, checkLogin bool) (routeLaunch, error) {
 	host, err := p.messageRouteHost(ctx)
 	if err != nil {
 		return routeLaunch{}, err
@@ -39,7 +39,7 @@ func (p *Provider) prepareMessageRoute(ctx context.Context) (routeLaunch, error)
 		remove()
 		return routeLaunch{}, err
 	}
-	if err := control.checkLogin(ctx); err != nil || !host.current() {
+	if (checkLogin && control.checkLogin(ctx) != nil) || !host.current() {
 		remove()
 		return routeLaunch{}, domain.Unavailable
 	}
