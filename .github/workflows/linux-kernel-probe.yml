@@ -10,7 +10,7 @@ permissions:
 jobs:
   kernel:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,3 +23,14 @@ jobs:
           fi
       - name: Verify kernel permissions on synthetic fixtures
         run: bash .github/linux-kernel-prototype/test.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify native Codex worker with a synthetic model
+        run: bash .github/codex-worker-linux/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: codex-worker-linux-evidence
+          path: ${{ runner.temp }}/codex-worker-linux-evidence
+          retention-days: 1
