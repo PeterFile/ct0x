@@ -22,6 +22,7 @@ const (
 	writeRelativeOrder = `(?:然后|接着|随后|再)`
 	writeSequencer     = `(?:` + writeOpeningOrder + `|` + writeRelativeOrder + `)`
 	writeModifier      = `(?:(?:` + writeTime + `|` + writeSequencer + `|` + writeManner + `) *)`
+	writeRequestLead   = writeModifier + `*(` + writeRequester + `)?` + writeModifier + `*`
 	writeDenialTail    = ` *(?:(?:擅自|直接|实际) *|` + writeModifier + `)*`
 	writeDenial        = directoryDenialMarker + writeDenialTail
 	writeObjectSuffix  = `(?: *的? *(?:内容|结构|配置|编码))?`
@@ -48,6 +49,7 @@ const (
 	writeFileRefs       = writeFileRef + `(?:` + writeJoin + writeFileRef + `)*`
 	writeExplicitFile   = `(?:` + writePathPrefix + `+` + writeFileName + `|` + writeDottedName + `|` + inlineFileToken + `)`
 	writeNamedFile      = `(?:` + writeExplicitFile + `|` + inlineBareNameToken + `)`
+	writeNamedFiles     = writeNamedFile + `(?:` + writeJoin + writeNamedFile + `)*`
 	writeSectionKind    = `(?:步骤|说明|章节|小节|段落|标题|表格|列表|示例|链接|条目|注释|` + writeAttribute + `)`
 	writeSectionLabel   = `(?:安装|部署|配置|使用|启动|运行|构建|升级|迁移|测试|核对|验收|排查|故障|接口|环境|参数)`
 	writeFileSection    = ` *[内中里](?:面)? *的? *(?:(?:\x{fffc}|` + inlineBareNameToken + `) *(?:` + writeSectionKind + `)?|` +
@@ -75,15 +77,20 @@ const (
 	replyOnlyOutput   = writeOutputOnly + `在 *(?:回复|答复|回答)(?:[里中内])? *` + writeOutputAction + `(.*?)`
 	chatOnlyOutput    = writeOutputOnly + `在 *(?:聊天|对话)(?:[里中内])? *` + writeOutputAction +
 		`(?:(?:修改|改动|更新)后 *的? *)?(?:源?代码|补丁|diff|差异|代码改动|修改结果)`
-	writePurposeVerb     = `(?:保持|保留|恢复|修复|避免|确保)`
-	writePurposeAction   = `(?:` + writePurposeVerb + `|` + workInspection + `|解决|防止|提高|降低|减少|加快|优化|改善|保证|支持|兼容|完成|复核)`
-	writePurposeArgument = ` *[^ 了过()（）][^()（）]*`
-	bareWritePurpose     = writePurposeVerb + writePurposeArgument
-	explicitWritePurpose = `(?:(?:以便|以免|以求|用来|用于|为了) *[^()（）]+|(?:以|来) *` + writePurposeAction + writePurposeArgument + `)`
-	writeTailObject      = `(?:` + writeFileRefs + ` *)?` + writeObjectSuffix + ` *`
-	writeSectionTail     = writeFileRefs + writeFileSection + ` *(?:` + explicitWritePurpose + `)?`
-	restrictionPurpose   = `(?:以 *[^ 前后内外及()（）]|来|用来|用于|为了|` + writePurposeVerb + `) *[^()（）]+`
-	writeElaboration     = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
+	writePurposeVerb      = `(?:保持|保留|恢复|修复|避免|确保)`
+	writePurposeAction    = `(?:` + writePurposeVerb + `|` + workInspection + `|解决|防止|提高|降低|减少|加快|优化|改善|保证|支持|兼容|完成|复核)`
+	writePurposeArgument  = ` *[^ 了过()（）][^()（）]*`
+	bareWritePurpose      = writePurposeVerb + writePurposeArgument
+	explicitWritePurpose  = `(?:(?:以便|以免|以求|用来|用于|为了) *[^()（）]+|(?:以|来) *` + writePurposeAction + writePurposeArgument + `)`
+	writeTailObject       = `(?:` + writeFileRefs + ` *)?` + writeObjectSuffix + ` *`
+	writeSectionTail      = writeFileRefs + writeFileSection + ` *(?:` + explicitWritePurpose + `)?`
+	directedPurposeObject = `(?:` + workCheckTarget + `|` + writeAttribute +
+		`|命令|原问题|现状|原样|样本|(?:` + writeSectionLabel + `) *(?:速度|性能|时间|流程|步骤|问题)?)`
+	directedBarePurpose = writePurposeVerb + ` *` + directedPurposeObject
+	directedPurpose     = `(?:以便|以免|以求|用来|用于|为了|以|来) *(?:` + writePurposeAction + ` *` + directedPurposeObject +
+		`|回归验证|` + workTest + `)`
+	restrictionPurpose = `(?:以 *[^ 前后内外及()（）]|来|用来|用于|为了|` + writePurposeVerb + `) *[^()（）]+`
+	writeElaboration   = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
 		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
 		`|(` + restrictionPurpose + `)))?`
 
@@ -116,6 +123,8 @@ const (
 	workCommunication   = `(?:通知|告知|告诉|提醒|汇报|通告|公告|回复|答复|说明|反馈|群消息|消息|邮件|发(?:送|出|布)?)`
 	workOtherAction     = `(?:` + workInspection + `|` + workCommunication + `|` + writeOutputAction + `|运行|提交|推送|` + approvalExecuteVerb + `)`
 	workTest            = `(?:(?:本地|前端|后端|单元|集成|回归|全量|端到端) *)*测试`
+	workRunTest         = `(?:运行|执行) *(?:` + workTest + `|\x{fffc})`
+	workCheckTarget     = `(?:` + writeTargets + `|结果|默认值|差异|日志|` + workTest + `)`
 	earlierTime         = `(?:上次|上一?轮|此前|先前|之前|以前|当时|原来)`
 	previousTime        = `(?:` + earlierTime + `|旧)`
 	restrictionKind     = `(?:要求|规定|约定|指令|口径|限制|说明|规则)`
@@ -125,12 +134,14 @@ const (
 var (
 	writeQuote = regexp.MustCompile("(?m:^[\\t\\p{Zs}]*>[^\\n]*)|(`+|" +
 		`“[^”\r\n]*”|‘[^’\r\n]*’|「[^」\r\n]*」|『[^』\r\n]*』|"[^"\r\n]*")`)
-	quotedWriteFile  = regexp.MustCompile(`^(?:(?:` + quotedPathPart + `)?/)*(?:` + quotedPathPart + `)?` + writeExtension + `$`)
-	bareBacktickFile = regexp.MustCompile(`^` + writePathPrefix + `*` + writeBareName + `$`)
-	writeDirective   = regexp.MustCompile(`(?i)^(?:(目标|计划)[：:] *)?` + writeModifier + `*(` + writeRequester + `)?` + writeModifier + `*` + writeAction)
-	bareWriteTail    = regexp.MustCompile(`(?i)^(?:` + writeTailObject + `(?:` + explicitWritePurpose + `|` + bareWritePurpose + `)?|` + writeSectionTail + `)` + approvalEnd)
-	timedWriteTail   = regexp.MustCompile(`(?i)^(?:` + writeTailObject + `(?:` + explicitWritePurpose + `)?|` + writeSectionTail + `)` + approvalEnd)
-	writeHold        = regexp.MustCompile(`(?i)^(?:必须 *|` + writeModifier + `|` + writeRequester + `)*(?:` +
+	quotedWriteFile   = regexp.MustCompile(`^(?:(?:` + quotedPathPart + `)?/)*(?:` + quotedPathPart + `)?` + writeExtension + `$`)
+	bareBacktickFile  = regexp.MustCompile(`^` + writePathPrefix + `*` + writeBareName + `$`)
+	writeDirective    = regexp.MustCompile(`(?i)^(?:(目标|计划)[：:] *)?` + writeRequestLead + writeAction)
+	bareWriteTail     = regexp.MustCompile(`(?i)^(?:` + writeTailObject + `(?:` + explicitWritePurpose + `|` + bareWritePurpose + `)?|` + writeSectionTail + `)` + approvalEnd)
+	closedWriteTail   = regexp.MustCompile(`(?i)^(?:` + writeNamedFiles + ` *)?` + writeObjectSuffix + approvalEnd)
+	directedWriteTail = regexp.MustCompile(`(?i)^(?:` + writeTailObject + `(?:` + directedPurpose + `|` + directedBarePurpose + `)?|` +
+		writeFileRefs + writeFileSection + ` *(?:` + directedPurpose + `)?)` + approvalEnd)
+	writeHold = regexp.MustCompile(`(?i)^(?:必须 *|` + writeModifier + `|` + writeRequester + `)*(?:` +
 		writeRestriction + writeElaboration +
 		`|` + writePreservation +
 		`|(?:(?:保持|仅限|全程) *)?只读(?:模式)?` +
@@ -147,20 +158,20 @@ var (
 		writeObjectSuffix + ` *(?:(?:又|再次|仍(?:然)?|还是|刚才|刚刚) *)*(?:` +
 		`(?:失败|出错|报错|被拒绝|(?:没(?:有|能)?|未(?:能)?|不)(?:成功|生效))(?:$|[ .!！:：]|了|后|时|过|并|但|的原因)|` +
 		`(?:遇到|出现|提示)了? *(?:权限(?:不足|问题)|错误|异常|冲突)))`)
-	reportedSpeech     = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
-	leadingContrast    = regexp.MustCompile(`^` + contrastConnector + ` *`)
-	leadingConjunction = regexp.MustCompile(`^` + writeConjunction + ` *`)
-	leadingWriteOrder  = regexp.MustCompile(`^(?:(?:` + writeTime + `|` + writeManner + `) *)*(?:(` + writeOpeningOrder + `)|` + writeRelativeOrder + `)`)
-	leadingWriteTime   = regexp.MustCompile(`^` + writeModifier + `*` + writeTime)
-	writeClauseSpan    = regexp.MustCompile(`[^，,\n]+`)
-	workActionToken    = regexp.MustCompile(writeNamedFile + `|(` + writeJoin + `)`)
-	fusedWorkJoin      = regexp.MustCompile(writeConjunction)
-	verbJoin           = regexp.MustCompile(`^并(?:且)?$`)
-	workActionHead     = regexp.MustCompile(approvalActionStart + `(?:` + approvalAction + `|` + writeDiskAction + `|` + workOtherAction + `|` + writePurposeVerb + `)`)
-	workExecution      = regexp.MustCompile(approvalActionStart + approvalExecuteVerb + ` *[` + writeNameChars + ` -]+` + approvalEnd)
-	workJoinLead       = regexp.MustCompile(`^` + writeJoin)
-	workCompanion      = regexp.MustCompile(approvalActionStart + `(?:(?:运行|执行) *(?:` + workTest + `|\x{fffc})|` +
-		workInspection + `(?: *(?:` + writeTargets + `|结果|默认值|差异|日志|` + workTest + `))?|` + bareWritePurpose + `)` + approvalEnd)
+	reportedSpeech        = regexp.MustCompile(`(?:说(?:过|了)?|(?:^|[^名简别俗对])称|提到|写道)(?: *[：:]|$)`)
+	leadingContrast       = regexp.MustCompile(`^` + contrastConnector + ` *`)
+	leadingConjunction    = regexp.MustCompile(`^` + writeConjunction + ` *`)
+	leadingWriteOrder     = regexp.MustCompile(`^(?:(?:` + writeTime + `|` + writeManner + `) *)*(?:(` + writeOpeningOrder + `)|` + writeRelativeOrder + `)`)
+	leadingWriteTime      = regexp.MustCompile(`^` + writeModifier + `*` + writeTime)
+	writeClauseSpan       = regexp.MustCompile(`[^，,\n]+`)
+	workActionToken       = regexp.MustCompile(writeNamedFile + `|(` + writeJoin + `)`)
+	fusedWorkJoin         = regexp.MustCompile(writeConjunction)
+	verbJoin              = regexp.MustCompile(`^并(?:且)?$`)
+	workActionHead        = regexp.MustCompile(approvalActionStart + `(?:` + approvalAction + `|` + writeDiskAction + `|` + workOtherAction + `|` + writePurposeVerb + `)`)
+	workExecution         = regexp.MustCompile(approvalActionStart + approvalExecuteVerb + ` *[` + writeNameChars + ` -]+` + approvalEnd)
+	workJoinLead          = regexp.MustCompile(`^` + writeJoin)
+	workCompanion         = regexp.MustCompile(approvalActionStart + `(?:` + workRunTest + `|` + workInspection + `(?: *` + workCheckTarget + `)?|` + bareWritePurpose + `)` + approvalEnd)
+	directedWorkCompanion = regexp.MustCompile(`(?i)^` + writeRequestLead + `(?:` + workRunTest + `|` + workInspection + ` *` + workCheckTarget + `|` + directedBarePurpose + `)` + approvalEnd)
 
 	workspaceWriteDenial = directoryDenial{
 		actionAndTarget: regexp.MustCompile(`(?i)^` + writeDenialTail + `(?:` + writeMutation + `|` + writeDiskAction +
@@ -461,19 +472,19 @@ func (input writeText) intent(context writeContext) writeIntent {
 			if !question && conditionAt == 0 {
 				conditional, activeRequest, previousDirective = true, false, false
 			}
-			currentDirective := !conditional && (workRequest(clause) || startDirective.MatchString(plain))
+			order := writeOrderAtHead(clause)
+			sequenced := order != unorderedWrite
+			ordered := i == 0 && order == openingWrite || sequenced && previousDirective
+			currentDirective := !conditional && (workRequestAt(clause, ordered) || startDirective.MatchString(plain))
 			activeRequest = activeRequest || currentDirective
 			match := writeDirective.FindStringSubmatch(clause)
 			if match != nil {
 				directive, objective, requester, sample, file := match[0], match[1], match[2], match[3], match[4]
 				complement := withoutExplanations(clause[len(directive):])
 				explicit := objective != "" || requester != ""
-				order := writeOrderAtHead(clause)
-				sequenced := order != unorderedWrite
-				ordered := i == 0 && order == openingWrite || sequenced && previousDirective
-				timedOnly := !ordered && leadingWriteTime.MatchString(clause)
+				directed := ordered || (!leadingWriteTime.MatchString(clause) && (linkedDirective || i > 0 && previousDirective))
 				if writeComplement.MatchString(complement) || !explicit &&
-					(sequenced && !ordered || !completeBareWrite(complement, timedOnly, linkedDirective || ordered)) {
+					(sequenced && !ordered || !completeBareWrite(complement, directed)) {
 					activeRequest, currentDirective = false, false
 				} else if !conditional && (i == 0 || explicit || ordered || (previousDirective && !strings.HasPrefix(complement, "的"))) {
 					if !question && context == writeSource && (sample == "" || file != "") {
@@ -744,23 +755,19 @@ func completeActionsAroundJoin(first, next string) bool {
 	return first == "" || singleApprovalWriteAction(first) || workCompanion.MatchString(first) || workExecution.MatchString(first)
 }
 
-func completeBareWrite(complement string, timedOnly, linkedDirective bool) bool {
-	tail := bareWriteTail
-	if timedOnly {
-		tail = timedWriteTail
+func completeBareWrite(complement string, directed bool) bool {
+	if !directed {
+		return closedWriteTail.MatchString(complement)
 	}
-	if tail.MatchString(complement) {
+	if directedWriteTail.MatchString(complement) {
 		return true
 	}
-	if !linkedDirective {
-		return false
-	}
 	actions := workActions(complement)
-	if len(actions) < 2 || !tail.MatchString(actions[0]) {
+	if len(actions) < 2 || !directedWriteTail.MatchString(actions[0]) {
 		return false
 	}
 	for _, action := range actions[1:] {
-		if !singleApprovalWriteAction(action) && !workCompanion.MatchString(action) {
+		if !completeWriteAction(action, directedWriteTail) && !directedWorkCompanion.MatchString(action) {
 			return false
 		}
 	}
@@ -772,6 +779,10 @@ func approvalWriteAction(action string) bool {
 }
 
 func singleApprovalWriteAction(action string) bool {
+	return completeWriteAction(action, bareWriteTail)
+}
+
+func completeWriteAction(action string, tail *regexp.Regexp) bool {
 	action = strings.TrimSpace(action)
 	if approvalWrite.MatchString(action) {
 		return true
@@ -781,7 +792,7 @@ func singleApprovalWriteAction(action string) bool {
 		return false
 	}
 	suffix := strings.TrimSpace(action[span[1]:])
-	return bareWriteTail.MatchString(suffix) && !writeComplement.MatchString(suffix)
+	return tail.MatchString(suffix) && !writeComplement.MatchString(suffix)
 }
 
 func approvalNoWriteAction(action string) bool {

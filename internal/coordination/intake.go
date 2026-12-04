@@ -249,11 +249,19 @@ func beforeQuestion(statement string) (string, bool) {
 }
 
 func workRequest(statement string) bool {
+	first := strings.TrimSpace(writeClauseSpan.FindString(statement))
+	return workRequestAt(first, writeOrderAtHead(first) == openingWrite)
+}
+
+func workRequestAt(statement string, ordered bool) bool {
 	statement = strings.ToLower(statement)
 	for _, prefix := range []string{"请帮我", "帮我", "请执行", "请完成", "请调查", "请只读调查", "请实现", "请修复", "请修改", "请写", "请整理", "请分析", "please implement ", "please write ", "please investigate ", "please fix "} {
 		if strings.HasPrefix(statement, prefix) {
 			return true
 		}
+	}
+	if match := directedWorkCompanion.FindStringSubmatch(statement); match != nil && (ordered || match[1] != "") {
+		return true
 	}
 	match := writeDirective.FindStringSubmatch(statement)
 	if match == nil {
@@ -263,7 +271,7 @@ func workRequest(statement string) bool {
 	if writeComplement.MatchString(complement) {
 		return false
 	}
-	return match[2] != "" || writeOrderAtHead(statement) == openingWrite && completeBareWrite(complement, false, true)
+	return match[2] != "" || ordered && completeBareWrite(complement, true)
 }
 
 type InvestigationScope int
