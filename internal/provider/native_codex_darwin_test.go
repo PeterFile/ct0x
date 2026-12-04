@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -14,11 +15,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/workspacefs"
 )
 
@@ -177,8 +180,9 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 	}
 	selection := domain.ProviderSelection{ID: "codex", Version: darwinNativeCodexVersion,
 		Path: executable, Transport: "app-server", ExecutableIdentity: "installed-synthetic-test"}
+	mcp, mcpURL := startDarwinNativeMCPFixture(t, dir)
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "fixture", Prompt: "Execute the deterministic local fixture",
-		Model: "gpt-6.2-sol", CWD: project, NativeScope: &domain.NativeExecutionScope{WorkingDir: project, NodeID: "local",
+		MCPURL: mcpURL, MCPToken: mcp.token, Model: "gpt-6.2-sol", CWD: project, NativeScope: &domain.NativeExecutionScope{WorkingDir: project, NodeID: "local",
 			Roots: []domain.NativeExecutionRoot{{GrantID: "test", ResourceKey: resource, Path: project, Writable: true}}},
 		WorktreeVolume: &domain.WorktreeVolumeExecution{Generation: volume.Generation, VolumeUUID: volume.VolumeUUID,
 			RootIdentity: checked.RootIdentity, WritableRoot: project, ReviewRoot: filepath.Join(volume.ReviewPath, "checkout", "worktree")}}
@@ -253,6 +257,7 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 	}, false, false); err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "synthetic native completed" {
 		t.Fatalf("real native turn: %+v; %v", receipt, err)
 	}
+	mcp.checkHandshake(t)
 	for path, want := range map[string]string{"shell-proof.txt": "worker-only", "native-patch.txt": "patch via Seatbelt\n"} {
 		actual, err := os.ReadFile(filepath.Join(project, path))
 		if err != nil || string(actual) != want {
@@ -283,6 +288,111 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 		t.Fatalf("ordinary volume fence: %+v, %v", sealed, err)
 	}
 	t.Logf("real Codex %s, matching control and worker groups, shell plus patch, ordinary detach and readonly reattach", darwinNativeCodexVersion)
+}
+
+type darwinMCPFixture struct {
+	domain.Service
+	token    string
+	identity domain.ExecutionIdentity
+	observed atomic.Int32
+	mu       sync.Mutex
+	requests []darwinMCPRequest
+}
+
+type darwinMCPRequest struct {
+	Method         string `json:"method"`
+	Path           string `json:"path"`
+	AuthorityMatch bool   `json:"host_matches_upstream"`
+	TokenMatch     bool   `json:"bearer_matches_fixture"`
+	Status         int    `json:"http_status"`
+}
+
+type darwinMCPStatus struct {
+	http.ResponseWriter
+	code int
+}
+
+func (w *darwinMCPStatus) WriteHeader(code int) {
+	if w.code == 0 {
+		w.code = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (fixture *darwinMCPFixture) AuthenticateMember(_ context.Context, token string) (domain.ExecutionIdentity, error) {
+	if token != fixture.token {
+		return domain.ExecutionIdentity{}, domain.Unauthorized
+	}
+	return fixture.identity, nil
+}
+
+func (fixture *darwinMCPFixture) ObserveMCP(_ context.Context, identity domain.ExecutionIdentity) {
+	if identity == fixture.identity {
+		fixture.observed.Add(1)
+	}
+}
+
+func startDarwinNativeMCPFixture(t *testing.T, dir string) (*darwinMCPFixture, string) {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	host := listener.Addr().String()
+	fixture := &darwinMCPFixture{token: strings.Repeat("b", 64),
+		identity: domain.ExecutionIdentity{Scope: domain.Scope{ProjectID: "synthetic", ChannelID: "peer"},
+			MemberID: "worker", SessionID: "fixture", TurnID: "turn", Generation: 1}}
+	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: host, DataDir: dir}, fixture, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := server.Handler
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			http.Error(w, "invalid fixture request", http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var call struct{ Method string }
+		_ = json.Unmarshal(body, &call)
+		trace := darwinMCPRequest{Method: call.Method, Path: r.URL.Path, AuthorityMatch: r.Host == host,
+			TokenMatch: r.Header.Get("Authorization") == "Bearer "+fixture.token}
+		status := &darwinMCPStatus{ResponseWriter: w}
+		handler.ServeHTTP(status, r)
+		trace.Status = status.code
+		fixture.mu.Lock()
+		fixture.requests = append(fixture.requests, trace)
+		fixture.mu.Unlock()
+	})
+	t.Cleanup(func() { _ = server.Close() })
+	go func() { _ = server.Serve(listener) }()
+	return fixture, "http://" + host + domain.MemberMCPPath
+}
+
+func (fixture *darwinMCPFixture) checkHandshake(t *testing.T) {
+	t.Helper()
+	fixture.mu.Lock()
+	defer fixture.mu.Unlock()
+	accepted := map[string]bool{}
+	for _, request := range fixture.requests {
+		sanitized, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("MCP %s", sanitized)
+		if request.Path != domain.MemberMCPPath || !request.AuthorityMatch || !request.TokenMatch {
+			t.Fatal("the fixed bridge did not preserve the route, upstream authority and execution bearer")
+		}
+		if request.Status == http.StatusOK {
+			accepted[request.Method] = true
+		}
+	}
+	if !accepted["initialize"] || !accepted["tools/list"] || fixture.observed.Load() < 2 {
+		t.Fatalf("the real Codex did not complete the member MCP handshake: %v, observations=%d", accepted, fixture.observed.Load())
+	}
+	t.Logf("Codex connected to member MCP catalog with %d tools via fixed Darwin bridge", domain.MemberToolCount)
 }
 
 func darwinSyntheticCodexModel(t *testing.T, command string) (*httptest.Server, []byte) {
