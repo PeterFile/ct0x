@@ -21,6 +21,7 @@ import (
 )
 
 const (
+	pinnedVerificationStagePrefix = ".verification-"
 	pinnedVerificationVersion     = 1
 	pinnedVerificationTimeout     = 90 * time.Second
 	pinnedVerificationPackBytes   = 256 << 20
@@ -106,40 +107,50 @@ func SealPinnedVerification(ctx context.Context, source, worktreeParent, packSto
 	if !utf8.ValidString(patch) {
 		return WorktreePreview{}, none, ErrUTF8
 	}
-	objectFormat := pinnedVerificationObjectFormat(tree)
-	if objectFormat == "" {
-		return WorktreePreview{}, none, ErrPinnedVerificationInvalid
-	}
 	command := func(args ...string) *exec.Cmd {
 		return stage.command(ctx, append([]string{"-c", "protocol.allow=never"}, args...)...)
 	}
-	if _, err := readPinnedVerificationEntries(command, tree); err != nil {
-		return WorktreePreview{}, none, err
-	}
-
-	manifest, err := savePinnedVerificationPack(ctx, store, stage, tree, command)
-	if err != nil {
-		return WorktreePreview{}, none, err
-	}
-	manifest.Version, manifest.Binding, manifest.ObjectFormat = pinnedVerificationVersion, binding, objectFormat
-	payload, err := json.Marshal(manifest)
-	if err != nil {
-		return WorktreePreview{}, none, err
-	}
-	if len(payload) > pinnedVerificationManifestMax {
-		return WorktreePreview{}, none, ErrPinnedVerificationLimit
-	}
-	blob, err := store.Put(bytes.NewReader(payload))
+	ref, err := storePinnedVerificationTree(ctx, store, stage.dir, tree, binding, command)
 	if err != nil {
 		return WorktreePreview{}, none, err
 	}
 	preview := WorktreePreview{Branch: branch, BaseCommit: worktree.BaseCommit, Tree: tree, Patch: patch}
-	return preview, PinnedVerificationRef{SHA256: blob.Hash, Size: blob.Size, Tree: tree}, nil
+	return preview, ref, nil
 }
 
-func savePinnedVerificationPack(ctx context.Context, store *artifactfs.Store, stage *worktreeObjectStage, tree string, command func(...string) *exec.Cmd) (pinnedVerificationManifest, error) {
+func storePinnedVerificationTree(ctx context.Context, store *artifactfs.Store, scratch, tree string, binding PinnedVerificationBinding,
+	command func(...string) *exec.Cmd,
+) (PinnedVerificationRef, error) {
+	var none PinnedVerificationRef
+	objectFormat := pinnedVerificationObjectFormat(tree)
+	if objectFormat == "" {
+		return none, ErrPinnedVerificationInvalid
+	}
+	if _, err := readPinnedVerificationEntries(command, tree); err != nil {
+		return none, err
+	}
+	manifest, err := savePinnedVerificationPack(ctx, store, scratch, tree, command)
+	if err != nil {
+		return none, err
+	}
+	manifest.Version, manifest.Binding, manifest.ObjectFormat = pinnedVerificationVersion, binding, objectFormat
+	payload, err := json.Marshal(manifest)
+	if err != nil {
+		return none, err
+	}
+	if len(payload) > pinnedVerificationManifestMax {
+		return none, ErrPinnedVerificationLimit
+	}
+	blob, err := store.Put(bytes.NewReader(payload))
+	if err != nil {
+		return none, err
+	}
+	return PinnedVerificationRef{SHA256: blob.Hash, Size: blob.Size, Tree: tree}, nil
+}
+
+func savePinnedVerificationPack(ctx context.Context, store *artifactfs.Store, scratch, tree string, command func(...string) *exec.Cmd) (pinnedVerificationManifest, error) {
 	var manifest pinnedVerificationManifest
-	file, err := os.CreateTemp(stage.dir, "verification-pack-")
+	file, err := os.CreateTemp(scratch, "verification-pack-")
 	if err != nil {
 		return manifest, err
 	}
@@ -261,7 +272,7 @@ func makePinnedVerificationTree(parentPath string) (*PinnedVerificationTree, str
 	if err != nil {
 		return nil, "", err
 	}
-	stage, err := os.MkdirTemp(parentPath, ".verification-")
+	stage, err := os.MkdirTemp(parentPath, pinnedVerificationStagePrefix)
 	if err != nil {
 		return nil, "", errors.Join(err, parent.Close())
 	}

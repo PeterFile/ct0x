@@ -27,6 +27,8 @@ func (s *Service) verifierMCPURL() string {
 }
 
 type verificationWork struct {
+	task       domain.TaskDetails
+	policy     domain.Policy
 	request    domain.Verification
 	submission domain.Submission
 	artifacts  map[domain.ArtifactRef]domain.ArtifactVersion
@@ -235,11 +237,12 @@ func verificationUserSource(r domain.Reader, scope domain.Scope, id domain.ID) (
 }
 
 type verificationTarget struct {
-	task       domain.TaskDetails
-	submission domain.Submission
-	scope      domain.Scope
-	policy     domain.Policy
-	tree       *domain.NativeVerificationTree
+	task         domain.TaskDetails
+	submission   domain.Submission
+	scope        domain.Scope
+	policy       domain.Policy
+	tree         *domain.NativeVerificationTree
+	sealedDarwin *sealedDarwinVerificationSource
 }
 
 type verifierAccount struct {
@@ -307,8 +310,19 @@ func loadVerificationTarget(r domain.Reader, scope domain.Scope, taskID, subID d
 		return target, domain.NotFound
 	}
 	target.policy, err = taskAuthority(r, target.scope, task)
-	if err == nil {
-		target.tree, err = nativeVerificationTreeForSubmission(r, target.scope, target.submission)
+	if err != nil {
+		return target, err
+	}
+	target.tree, err = nativeVerificationTreeForSubmission(r, target.scope, target.submission)
+	if errors.Is(err, domain.PreconditionFailed) {
+		sealed, sourceErr := existingDarwinVerificationSource(r, target.scope, target.submission)
+		if sourceErr != nil {
+			return target, sourceErr
+		}
+		if sealed != nil {
+			target.sealedDarwin = sealed
+			err = nil
+		}
 	}
 	return target, err
 }
@@ -330,7 +344,7 @@ func (s *Service) verificationCandidates(r domain.Reader, scope domain.Scope, ta
 	if err == nil {
 		page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
 			return !verifierEligibleForSubmission(target.task, target.submission, member, reportAuthors) ||
-				verifierAuthoredArtifact(member.ID, versions) || (target.tree != nil && !s.supportsPinnedVerifier(s.providerStatus(member.ProviderID)))
+				verifierAuthoredArtifact(member.ID, versions) || ((target.tree != nil || target.sealedDarwin != nil) && !s.supportsPinnedVerifier(s.providerStatus(member.ProviderID)))
 		})
 	}
 	return page, err
@@ -481,7 +495,7 @@ func loadVerificationRequest(r domain.Reader, scope domain.Scope, taskID domain.
 	}
 	artifacts, err := checkVerifierEligibility(r, target.scope, target.task, target.submission, member)
 	if err == nil {
-		_, err = verificationPrompt(r, target.scope, target.task, target.submission, target.tree != nil)
+		_, err = verificationPrompt(r, target.scope, target.task, target.submission, target.tree != nil || target.sealedDarwin != nil)
 		var budget *contextpack.BudgetError
 		if errors.As(err, &budget) {
 			err = domain.Problem{Code: domain.PreconditionFailed, Message: fmt.Sprintf(
@@ -537,7 +551,7 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 	}
 	status := s.providerStatus(snapshot.member.ProviderID)
 	checked, checkErr := s.verifierProviderAccount(status, snapshot.member.Model)
-	if checkErr == nil && snapshot.tree != nil && !s.supportsPinnedVerifier(status) {
+	if checkErr == nil && (snapshot.tree != nil || snapshot.sealedDarwin != nil) && !s.supportsPinnedVerifier(status) {
 		checkErr = domain.Problem{Code: domain.Unavailable, Message: "该验证成员没有就绪的只读内核运行器"}
 	}
 	if checkErr == nil {
@@ -545,6 +559,12 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 	}
 	if checkErr == nil {
 		checkErr = s.checkVerifierAccount(ctx, checked)
+	}
+	if checkErr == nil && snapshot.sealedDarwin != nil {
+		snapshot.tree, err = s.saveExistingDarwinVerificationTree(ctx, scope, taskID, in, *snapshot.sealedDarwin)
+		if err != nil {
+			return out, err
+		}
 	}
 	return commitMutation(ctx, s, record, nil, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
 		var out domain.Verification
@@ -557,7 +577,7 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil {
 			return out, err
 		}
-		if current != checked || (target.tree == nil) != (snapshot.tree == nil) ||
+		if current != checked || target.policy.ID != snapshot.policy.ID || target.policy.Revision != snapshot.policy.Revision || (target.tree == nil) != (snapshot.tree == nil) ||
 			(target.tree != nil && *target.tree != *snapshot.tree) {
 			return out, domain.PreconditionFailed
 		}
@@ -692,6 +712,7 @@ func checkVerifierArtifactAuthors(r domain.Reader, scope domain.Scope, refs []do
 }
 
 func verificationForWake(r domain.Reader, w domain.Wakeup, task domain.TaskDetails, p domain.Policy, member domain.Member) (work verificationWork, err error) {
+	work.task, work.policy = task, p
 	id, ok := strings.CutPrefix(w.Reason, verifierPrefix)
 	if !ok || id == "" || w.UseWorktree {
 		return work, domain.Forbidden

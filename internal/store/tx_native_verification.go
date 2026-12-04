@@ -26,6 +26,12 @@ func (r repository) NativeVerificationSubmission(scope domain.Scope, submissionI
 	return out, err
 }
 
+func (r repository) DarwinVerificationRecord(scope domain.Scope, turnID domain.ID) (domain.DarwinVerificationRecord, error) {
+	var out domain.DarwinVerificationRecord
+	err := r.readNativeVerificationAudit(scope, "turn", turnID, domain.DarwinVerificationRecordEvent, &out)
+	return out, err
+}
+
 func (r repository) readNativeVerificationAudit(scope domain.Scope, entity string, id domain.ID, kind string, out any) error {
 	var raw string
 	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_json->'data' FROM audit_events INDEXED BY idx_audit_events_entity

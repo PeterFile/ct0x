@@ -19,6 +19,9 @@ import (
 type pinnedVerifierProvider struct {
 	*testProvider
 	verificationReady *atomic.Bool
+	darwinMode        string
+	stopped           *atomic.Bool
+	cleaned           *atomic.Int32
 }
 
 func (p pinnedVerifierProvider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
@@ -37,6 +40,22 @@ func (pinnedVerifierProvider) InspectNativeWorker(context.Context, domain.Native
 	return domain.ProcessAbsent, nil
 }
 
+func (p pinnedVerifierProvider) SupportsDarwinVerification(id string) bool {
+	return p.darwinMode != "" && p.SupportsNativeVerification(id)
+}
+
+func (p pinnedVerifierProvider) InspectDarwinVerification(context.Context, domain.DarwinVerificationLease) (domain.ProcessState, error) {
+	if p.stopped.Load() {
+		return domain.ProcessAbsent, nil
+	}
+	return domain.ProcessMatching, nil
+}
+
+func (p pinnedVerifierProvider) CleanupDarwinVerification(context.Context, domain.DarwinVerificationLease) error {
+	p.cleaned.Add(1)
+	return nil
+}
+
 type pinnedVerifierRun struct {
 	request  domain.RunRequest
 	identity domain.ExecutionIdentity
@@ -46,12 +65,18 @@ type pinnedVerifierRun struct {
 func TestNativeVerifierUsesOnlyMatchingTerminalTree(t *testing.T) {
 	for _, earlySubmission := range []bool{true, false} {
 		t.Run(fmt.Sprintf("early_submission_%t", earlySubmission), func(t *testing.T) {
-			testNativeVerifierTree(t, earlySubmission)
+			testNativeVerifierTree(t, earlySubmission, "")
 		})
 	}
 }
 
-func testNativeVerifierTree(t *testing.T, earlySubmission bool) {
+func TestDarwinVerifierUsesPinnedLinuxTree(t *testing.T) {
+	for _, result := range []string{"succeeded", "unknown"} {
+		t.Run(result, func(t *testing.T) { testNativeVerifierTree(t, true, result) })
+	}
+}
+
+func testNativeVerifierTree(t *testing.T, earlySubmission bool, darwinMode string) {
 	f := newFixture(t)
 	repo := t.TempDir()
 	runGit := func(args ...string) {
@@ -68,9 +93,11 @@ func testNativeVerifierTree(t *testing.T, earlySubmission bool) {
 	}
 	runGit("add", ".")
 	runGit("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "initial")
-	var verificationReady atomic.Bool
+	var verificationReady, stopped atomic.Bool
+	var cleaned atomic.Int32
+	scratch := t.TempDir()
 	service, err := platform.New(platform.Config{DataDir: t.TempDir(), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MessageRouter: testMessageRouter(fixtureDiscussion)}, f.db,
-		pinnedVerifierProvider{testProvider: f.p, verificationReady: &verificationReady})
+		pinnedVerifierProvider{testProvider: f.p, verificationReady: &verificationReady, darwinMode: darwinMode, stopped: &stopped, cleaned: &cleaned})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,16 +140,35 @@ func testNativeVerifierTree(t *testing.T, earlySubmission bool) {
 			}
 			return receipt, event(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "native"})
 		}
-		lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
-			PID: 98, BootID: process.BootID, StartedAt: "worker", PIDNamespace: "3", NetworkNamespace: "4", LandlockABI: 6,
-		}}
-		if err := event(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
-			return receipt, err
+		if req.DarwinVerification != nil {
+			if !pinned || darwinMode == "" {
+				return receipt, errors.New("unexpected Darwin verification route")
+			}
+			lease := domain.DarwinVerificationLease{Target: *req.DarwinVerification, ScopeHash: req.NativeScope.Fingerprint(), Control: process,
+				Worker: domain.ProcessIdentity{PID: 98, PGID: 98, BootID: process.BootID, StartedAt: "darwin-worker"}, ScratchDir: scratch, ScratchKey: "synthetic-scratch"}
+			wrong := lease
+			wrong.Target.SubmissionID = "other-submission"
+			if err := event(domain.ProviderEvent{DarwinVerification: &wrong}); !errors.Is(err, domain.PreconditionFailed) {
+				return receipt, fmt.Errorf("wrong submission armed: %v", err)
+			}
+			if err := event(domain.ProviderEvent{DarwinVerification: &lease}); err != nil {
+				return receipt, err
+			}
+			if darwinMode == "succeeded" {
+				receipt.DarwinVerification = &domain.DarwinVerificationReceipt{Lease: lease}
+			}
+		} else {
+			lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
+				PID: 98, BootID: process.BootID, StartedAt: "worker", PIDNamespace: "3", NetworkNamespace: "4", LandlockABI: 6,
+			}}
+			if err := event(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
+				return receipt, err
+			}
+			receipt.NativeWorker = &domain.NativeWorkerReceipt{Lease: lease, Drained: true}
 		}
 		if err := event(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "native"}); err != nil {
 			return receipt, err
 		}
-		receipt.NativeWorker = &domain.NativeWorkerReceipt{Lease: lease, Drained: true}
 		if !pinned {
 			identity, err := service.AuthenticateMember(ctx, req.MCPToken)
 			if err == nil {
@@ -198,6 +244,28 @@ func testNativeVerifierTree(t *testing.T, earlySubmission bool) {
 		t.Fatalf("human accepted while verifier still active: %v", err)
 	}
 	close(verifierRelease)
+	if darwinMode == "unknown" {
+		waitPinnedVerifier(t, service, check.identity.TurnID, domain.RunUnknown)
+		if _, err := os.Stat(check.request.CWD); err != nil || cleaned.Load() != 0 {
+			t.Fatalf("unconfirmed verifier resources released: %v", err)
+		}
+		in := domain.ReconcileInput{Process: check.identity.Process, Mode: domain.ReconcileNoWriteOps}
+		if _, err := service.ReconcileAttempt(f.ctx, project.ID, check.identity.AttemptID, in, key("verifier still running")); !errors.Is(err, domain.PreconditionFailed) {
+			t.Fatalf("reconciled with a matching worker: %v", err)
+		}
+		stopped.Store(true)
+		settled, err := service.ReconcileAttempt(f.ctx, project.ID, check.identity.AttemptID, in, key("verifier groups absent"))
+		if err != nil || settled.Attempt.State != domain.RunFailedReconciled {
+			t.Fatalf("reconcile absent verifier groups: %+v %v", settled, err)
+		}
+		if _, err := os.Stat(check.request.CWD); !errors.Is(err, os.ErrNotExist) || cleaned.Load() == 0 {
+			t.Fatalf("reconciled verifier resources left open: %v", err)
+		}
+		if _, err := service.Review(f.ctx, f.scope, task.ID, review, key("reconciled verification not accepted")); !errors.Is(err, domain.Conflict) {
+			t.Fatalf("unknown run approved the submission: %v", err)
+		}
+		return
+	}
 	waitPinnedVerifierState(t, service, check.identity.TurnID)
 	if _, err := service.Review(f.ctx, f.scope, task.ID, review, key("pinned review")); err != nil {
 		t.Fatal(err)
@@ -244,12 +312,17 @@ func receivePinnedVerifierRun(t *testing.T, ready <-chan pinnedVerifierRun) pinn
 
 func waitPinnedVerifierState(t *testing.T, service *platform.Service, id domain.ID) {
 	t.Helper()
+	waitPinnedVerifier(t, service, id, domain.RunSucceeded)
+}
+
+func waitPinnedVerifier(t *testing.T, service *platform.Service, id domain.ID, state domain.RunState) {
+	t.Helper()
 	for deadline := time.Now().Add(12 * time.Second); time.Now().Before(deadline); {
 		run, err := service.AgentRun(context.Background(), id)
-		if err == nil && run.Turn.State == domain.RunSucceeded {
+		if err == nil && run.Turn.State == state {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatal("native successful terminal state did not settle")
+	t.Fatalf("native verifier did not reach %s", state)
 }
