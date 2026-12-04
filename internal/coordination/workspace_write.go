@@ -17,8 +17,9 @@ const (
 	writeManner          = `(?:按(?:照)?|依照|遵照|照|根据|依据) *(?:(?:原有|现有|已有|既有|既定|上述|此前|之前|双方|已经?|原) *的? *)*` +
 		`(?:(?:约定|定|商定|确定|确认|批准|通过) *的? *)?(?:约定|协议|方案|计划|要求|规则|规范|步骤|流程|顺序)`
 	currentWork       = `(?:现在|这次|本次|这轮|本轮)`
+	writeTime         = `(?:` + currentWork + `|马上|暂时)`
 	writeSequencer    = `(?:先|然后|接着|随后|再|依次|逐项)`
-	writeModifier     = `(?:(?:` + currentWork + `|马上|暂时|` + writeSequencer + `|` + writeManner + `) *)`
+	writeModifier     = `(?:(?:` + writeTime + `|` + writeSequencer + `|` + writeManner + `) *)`
 	writeDenialTail   = ` *(?:(?:擅自|直接|实际) *|` + writeModifier + `)*`
 	writeDenial       = directoryDenialMarker + writeDenialTail
 	writeObjectSuffix = `(?: *的? *(?:内容|结构|配置|编码))?`
@@ -71,10 +72,10 @@ const (
 	writePurposeAction   = `(?:` + writePurposeVerb + `|` + workInspection + `|解决|防止|提高|降低|减少|加快|优化|改善|保证|支持|兼容|完成|复核)`
 	writePurposeArgument = ` *[^ 了过()（）][^()（）]*`
 	bareWritePurpose     = writePurposeVerb + writePurposeArgument
-	writePurpose         = `(?:(?:以便|以免|以求|用来|用于|为了) *[^()（）]+|(?:以|来) *` + writePurposeAction + writePurposeArgument +
-		`|` + bareWritePurpose + `)`
-	restrictionPurpose = `(?:以 *[^ 前后内外及()（）]|来|用来|用于|为了|` + writePurposeVerb + `) *[^()（）]+`
-	writeElaboration   = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
+	explicitWritePurpose = `(?:(?:以便|以免|以求|用来|用于|为了) *[^()（）]+|(?:以|来) *` + writePurposeAction + writePurposeArgument + `)`
+	writeTailObject      = `(?i)^(?:` + writeFileRefs + ` *)?` + writeObjectSuffix + ` *`
+	restrictionPurpose   = `(?:以 *[^ 前后内外及()（）]|来|用来|用于|为了|` + writePurposeVerb + `) *[^()（）]+`
+	writeElaboration     = `(?: *等(?:内容|资源)?)?(?: *(?:(?:[：:]|包括|包含|尤其是|特别是|例如|比如) *` + writeTargets +
 		`|((?:[内中里] *(?:面 *)?的?|的) *[^()（）]+)` +
 		`|(` + restrictionPurpose + `)))?`
 
@@ -119,7 +120,8 @@ var (
 	quotedWriteFile  = regexp.MustCompile(`^(?:(?:` + quotedPathPart + `)?/)*(?:` + quotedPathPart + `)?` + writeExtension + `$`)
 	bareBacktickFile = regexp.MustCompile(`^` + writePathPrefix + `*` + writeBareName + `$`)
 	writeDirective   = regexp.MustCompile(`(?i)^(?:(目标|计划)[：:] *)?` + writeModifier + `*(` + writeRequester + `)?` + writeModifier + `*` + writeAction)
-	bareWriteTail    = regexp.MustCompile(`(?i)^(?:` + writeFileRefs + ` *)?` + writeObjectSuffix + ` *(?:` + writePurpose + `)?` + approvalEnd)
+	bareWriteTail    = regexp.MustCompile(writeTailObject + `(?:` + explicitWritePurpose + `|` + bareWritePurpose + `)?` + approvalEnd)
+	timedWriteTail   = regexp.MustCompile(writeTailObject + `(?:` + explicitWritePurpose + `)?` + approvalEnd)
 	writeHold        = regexp.MustCompile(`(?i)^(?:必须 *|` + writeModifier + `|` + writeRequester + `)*(?:` +
 		writeRestriction + writeElaboration +
 		`|` + writePreservation +
@@ -141,9 +143,13 @@ var (
 	leadingContrast    = regexp.MustCompile(`^` + contrastConnector + ` *`)
 	leadingConjunction = regexp.MustCompile(`^` + writeConjunction + ` *`)
 	leadingWriteOrder  = regexp.MustCompile(`^` + writeModifier + `*` + writeSequencer)
+	leadingWriteTime   = regexp.MustCompile(`^` + writeModifier + `*` + writeTime)
 	writeClauseSpan    = regexp.MustCompile(`[^，,\n]+`)
 	workActionToken    = regexp.MustCompile(writeNamedFile + `|(` + writeJoin + `)`)
+	fusedWorkJoin      = regexp.MustCompile(writeConjunction)
+	verbJoin           = regexp.MustCompile(`^并(?:且)?$`)
 	workActionHead     = regexp.MustCompile(approvalActionStart + `(?:` + approvalAction + `|` + writeDiskAction + `|` + workOtherAction + `|` + writePurposeVerb + `)`)
+	workExecution      = regexp.MustCompile(approvalActionStart + approvalExecuteVerb + ` *[` + writeNameChars + ` -]+` + approvalEnd)
 	workJoinLead       = regexp.MustCompile(`^` + writeJoin)
 	workCompanion      = regexp.MustCompile(approvalActionStart + `(?:(?:运行|执行) *(?:` + workTest + `|\x{fffc})|` +
 		workInspection + `(?: *(?:` + writeTargets + `|结果|默认值|差异|日志|` + workTest + `))?|` + bareWritePurpose + `)` + approvalEnd)
@@ -361,8 +367,6 @@ func (input writeText) intent(context writeContext) writeIntent {
 					clause = clause[join[1]:]
 					plain = withoutExplanations(clause)
 					linkedDirective = true
-				} else {
-					linkedDirective = leadingWriteOrder.MatchString(clause)
 				}
 			}
 			if !started && plain != "" {
@@ -435,9 +439,11 @@ func (input writeText) intent(context writeContext) writeIntent {
 				directive, objective, requester, sample, file := match[0], match[1], match[2], match[3], match[4]
 				complement := withoutExplanations(clause[len(directive):])
 				explicit := objective != "" || requester != ""
-				if writeComplement.MatchString(complement) || !explicit && !completeBareWrite(complement, linkedDirective) {
+				ordered := leadingWriteOrder.MatchString(clause)
+				timedOnly := !ordered && leadingWriteTime.MatchString(clause)
+				if writeComplement.MatchString(complement) || !explicit && !completeBareWrite(complement, timedOnly, linkedDirective || ordered) {
 					activeRequest = false
-				} else if !conditional && (i == 0 || explicit || (previousDirective && !strings.HasPrefix(complement, "的"))) {
+				} else if !conditional && (i == 0 || explicit || ordered || (previousDirective && !strings.HasPrefix(complement, "的"))) {
 					if !question && context == writeSource && (sample == "" || file != "") {
 						intent = writeRequested
 					}
@@ -663,12 +669,20 @@ func workActions(text string) []string {
 	tokens := workActionToken.FindAllStringSubmatchIndex(text, -1)
 	for i, token := range tokens {
 		if token[2] < 0 {
+			if strings.TrimSpace(text[start:token[0]]) == "" {
+				if join := workJoinWithinName(text[token[0]:token[1]]); join != nil {
+					actions = append(actions, strings.TrimSpace(text[start:token[0]+join[0]]))
+					start = token[0] + join[1]
+				}
+			}
 			continue
 		}
 		if i+1 < len(tokens) && tokens[i+1][0] == token[1] && tokens[i+1][2] < 0 {
-			continue
-		}
-		if !workActionHead.MatchString(text[token[1]:]) {
+			separator := strings.TrimSpace(text[token[0]:token[1]])
+			if !verbJoin.MatchString(separator) || !completeActionsAroundJoin(text[start:token[0]], text[token[1]:tokens[i+1][1]]) {
+				continue
+			}
+		} else if !workActionHead.MatchString(text[token[1]:]) {
 			continue
 		}
 		actions = append(actions, strings.TrimSpace(text[start:token[0]]))
@@ -677,15 +691,40 @@ func workActions(text string) []string {
 	return append(actions, strings.TrimSpace(text[start:]))
 }
 
-func completeBareWrite(complement string, linkedDirective bool) bool {
-	if bareWriteTail.MatchString(complement) {
+func workJoinWithinName(text string) []int {
+	if !workActionHead.MatchString(text) && !leadingConjunction.MatchString(text) {
+		return nil
+	}
+	for _, join := range slices.Backward(fusedWorkJoin.FindAllStringIndex(text, -1)) {
+		first := text[:join[0]]
+		if completeActionsAroundJoin(first, text[join[1]:]) && !strings.ContainsRune(first, '/') {
+			return join
+		}
+	}
+	return nil
+}
+
+func completeActionsAroundJoin(first, next string) bool {
+	if !singleApprovalWriteAction(next) {
+		return false
+	}
+	first = strings.TrimSpace(first)
+	return first == "" || singleApprovalWriteAction(first) || workCompanion.MatchString(first) || workExecution.MatchString(first)
+}
+
+func completeBareWrite(complement string, timedOnly, linkedDirective bool) bool {
+	tail := bareWriteTail
+	if timedOnly {
+		tail = timedWriteTail
+	}
+	if tail.MatchString(complement) {
 		return true
 	}
 	if !linkedDirective {
 		return false
 	}
 	actions := workActions(complement)
-	if len(actions) < 2 || !bareWriteTail.MatchString(actions[0]) {
+	if len(actions) < 2 || !tail.MatchString(actions[0]) {
 		return false
 	}
 	for _, action := range actions[1:] {

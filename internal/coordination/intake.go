@@ -256,7 +256,14 @@ func workRequest(statement string) bool {
 		}
 	}
 	match := writeDirective.FindStringSubmatch(statement)
-	return match != nil && match[2] != "" && !writeComplement.MatchString(withoutExplanations(statement[len(match[0]):]))
+	if match == nil {
+		return false
+	}
+	complement := withoutExplanations(statement[len(match[0]):])
+	if writeComplement.MatchString(complement) {
+		return false
+	}
+	return match[2] != "" || leadingWriteOrder.MatchString(statement) && completeBareWrite(complement, false, true)
 }
 
 type InvestigationScope int
