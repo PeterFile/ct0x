@@ -43,6 +43,14 @@ static void emit(const char *text) {
     if (write_all(1, text, strlen(text)) != 0) _exit(13);
 }
 
+static int startup_failure(int fd, const char *stage, int code) {
+    int cause = errno;
+    char output[128];
+    int bytes = snprintf(output, sizeof(output), "stage=%s errno=%d\n", stage, cause);
+    if (bytes > 0) (void)write_all(fd, output, (size_t)bytes);
+    return code;
+}
+
 static int install_landlock(void) {
     int abi = (int)syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
     if (abi < 6) return -1;
@@ -158,14 +166,15 @@ int main(int argc, char **argv) {
     int permit = atoi(argv[3]);
     int foreign = atoi(argv[4]);
     int abi = install_landlock();
-    if (abi < 6 || install_filter() != 0) return 12;
+    if (abi < 6) return startup_failure(ready, "landlock", 12);
+    if (install_filter() != 0) return startup_failure(ready, "seccomp", 12);
     struct termios setting;
-    if (tcgetattr(0, &setting) != 0) return 14;
+    if (tcgetattr(0, &setting) != 0) return startup_failure(ready, "tcgetattr", 14);
     cfmakeraw(&setting);
-    if (tcsetattr(0, TCSANOW, &setting) != 0) return 14;
+    if (tcsetattr(0, TCSANOW, &setting) != 0) return startup_failure(ready, "tcsetattr", 14);
     struct sigaction on_signal = {.sa_handler = on_winch};
     sigemptyset(&on_signal.sa_mask);
-    if (sigaction(SIGWINCH, &on_signal, NULL) != 0) return 14;
+    if (sigaction(SIGWINCH, &on_signal, NULL) != 0) return startup_failure(ready, "sigaction", 14);
     if (strcmp(argv[1], "unknown") == 0) signal(SIGHUP, SIG_IGN);
     char gate[48];
     int count = snprintf(gate, sizeof(gate), "landlock_abi=%d\n", abi);

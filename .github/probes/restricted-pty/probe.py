@@ -128,7 +128,13 @@ def inside(mode, generation, fence_fd):
     try:
         if not ready_fd(ready, 4000):
             raise TimeoutError("sandboxed child never reached permit gate")
-        abi = int(os.read(ready, 64).decode().strip().removeprefix("landlock_abi="))
+        message = os.read(ready, 128).decode().strip()
+        if not message.startswith("landlock_abi="):
+            status = proc.wait(timeout=2)
+            terminal = Terminal(master)
+            terminal.receive()
+            raise RuntimeError(f"worker startup failed ({status=}, {message=}, terminal={bytes(terminal.prefix)!r})")
+        abi = int(message.removeprefix("landlock_abi="))
         assert abi >= 6 and os.getsid(proc.pid) == os.getpgid(proc.pid) == proc.pid
         assert proc.poll() is None and not ready_fd(master, 100)
         terminal = Terminal(master)
@@ -239,7 +245,8 @@ def scenario(folder, build, mode, generation, credential, host_socket):
                 assert level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS
                 rights.frombytes(payload[:rights.itemsize])
             assert flags == 0 or flags == socket.MSG_CMSG_CLOEXEC
-            assert len(rights) == 1
+            if len(rights) != 1:
+                raise RuntimeError(f"kernel supervisor failed before readiness ({data=}, {flags=}); see {root / 'stderr.log'}")
             nsfd = rights[0]
             assert not ready_fd(nsfd, 0)
             received = record(json.loads(data))

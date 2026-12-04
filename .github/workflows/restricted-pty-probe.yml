@@ -46,6 +46,7 @@ jobs:
             timeout --signal=TERM --kill-after=5s 60s python3 "$probe/probe.py" --evidence "$evidence" --build "$build"
           ) 2>&1 | tee "$evidence/probe.log"
       - name: Exercise the existing worker attestation baseline
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           AW_REQUIRE_LINUX_SANDBOX: '1'
