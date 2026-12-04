@@ -363,6 +363,13 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			if !reflect.DeepEqual(got, identity) || len(call.PayloadSHA256) != 64 {
 				t.Fatalf("call identity = %+v, call = %+v", got, call)
 			}
+			if call.Name == domain.ToolPublishArtifact {
+				in, ok := call.Input.(domain.ToolPublishInput)
+				if !ok || in.HasSingleSource() {
+					t.Fatalf("expected invalid publication sources, got %#v", call.Input)
+				}
+				return nil, domain.Invalid
+			}
 			if call.Name == domain.ToolSubmitResult {
 				in, ok := call.Input.(domain.ToolSubmitInput)
 				if !ok || in.Summary != "已修复" || in.IdempotencyKey != "submit-1" || len(in.Artifacts) != 0 ||
@@ -464,10 +471,10 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			t.Fatalf("ambiguous publication: %d %s", w.Code, w.Body.String())
 		}
 	}
-	if w := call("submit_result", submission); calls != 2 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
+	if w := call("submit_result", submission); calls != 4 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
 		t.Fatalf("bound submission calls=%d: %d %s", calls, w.Code, w.Body.String())
 	}
-	if w := call("submit_result", submission+`,"task_id":"bound-task"`); calls != 3 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
+	if w := call("submit_result", submission+`,"task_id":"bound-task"`); calls != 5 || w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":false`) {
 		t.Fatalf("cached submission schema calls=%d: %d %s", calls, w.Code, w.Body.String())
 	}
 	headers.Set("Authorization", "Bearer forged")

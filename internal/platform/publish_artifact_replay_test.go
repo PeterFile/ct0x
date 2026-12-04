@@ -58,15 +58,23 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			t.Helper()
 			return memberReplayFixtureHTTP(t, method, base+path, id, "", in)
 		}
+		call := func(in domain.ToolPublishInput) *httptest.ResponseRecorder {
+			t.Helper()
+			return memberReplayFixtureMCP(t, binding, domain.ToolPublishArtifact, in)
+		}
+		ambiguous := args
+		ambiguous.IdempotencyKey = "publish-artifact-only-ambiguous"
+		ambiguous.Path = "plan.md"
+		fresh := call(ambiguous)
+		if result := libraryResponse[libraryRPCResult](t, fresh, http.StatusOK); result.Error.Code != -32602 ||
+			!strings.Contains(fresh.Body.String(), "path 和 content 必须且只能填写其中一项") {
+			t.Fatalf("ambiguous sources with a new key: %s", fresh.Body.String())
+		}
 		libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "deny-write",
 			domain.MessageInput{ThreadID: scope.ThreadID, Content: "约束：只提交方案", Routing: domain.RoutePublic}), http.StatusCreated)
 		libraryResponse[domain.TaskWorkInput](t, request(http.MethodPost, taskPath+"/work-inputs", "bump-revision",
 			domain.WorkInput{ThreadID: scope.ThreadID, Constraint: "仅输出核对说明", Content: "仅输出核对说明", DirectoryLimit: domain.WorkNoDirectory}), http.StatusCreated)
 
-		call := func(in domain.ToolPublishInput) *httptest.ResponseRecorder {
-			t.Helper()
-			return memberReplayFixtureMCP(t, binding, domain.ToolPublishArtifact, in)
-		}
 		if got := call(args); got.Code != binding.Status || got.Body.String() != binding.Receipt {
 			t.Errorf("same-key replay after constraint and revision bump = HTTP %d %s, want %s", got.Code, got.Body, binding.Receipt)
 		}
@@ -86,6 +94,8 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			PublishInput: domain.PublishInput{Name: "plan.md"},
 		}
 		expectCode("same key with invalid payload", invalidSameKey, domain.Conflict)
+		ambiguous.IdempotencyKey = args.IdempotencyKey
+		expectCode("same key with two sources", ambiguous, domain.Conflict)
 		newKey := args
 		newKey.IdempotencyKey = "publish-artifact-only-new"
 		expectCode("new key after revision bump", newKey, domain.PreconditionFailed)
@@ -95,6 +105,7 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 		disabled.Tools = []domain.ToolName{domain.ToolListMembers}
 		libraryResponse[domain.Member](t, request(http.MethodPatch, memberPath, "disable-publish", disabled), http.StatusOK)
 		expectCode("replay with tool disabled", args, domain.Forbidden)
+		expectCode("invalid replay with tool disabled", ambiguous, domain.Forbidden)
 		libraryResponse[domain.Member](t, request(http.MethodPatch, memberPath, "restore-publish", owner.MemberInput), http.StatusOK)
 		libraryResponse[domain.Member](t, request(http.MethodDelete, memberPath, "leave-member", nil), http.StatusOK)
 		expectCode("replay after member left", args, domain.Forbidden)
