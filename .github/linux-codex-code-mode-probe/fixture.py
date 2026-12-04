@@ -113,8 +113,9 @@ class SyntheticResponses(http.server.BaseHTTPRequestHandler):
             patch = "*** Begin Patch\n*** Add File: patch-output.txt\n+" + PATCH_MARKER + "\n*** End Patch"
             return code_mode_call(PATCH_CALL, f"text(await tools.apply_patch({encode(patch)}));")
         output = tool_value(body, PATCH_CALL)
-        require("Success." in output and "patch-output.txt" in output,
-                "paired Code Mode patch result lacks successful changed file")
+        summary, _, result = output.rstrip().rpartition("\n")
+        require(summary.startswith("Script completed\n") and result == "{}",
+                "paired Code Mode patch result lacks successful script receipt")
         self.server.patch_replayed = True
         return {"type": "message", "id": "linux-fixture-final", "role": "assistant",
                 "content": [{"type": "output_text", "text": FINAL}]}
@@ -199,9 +200,14 @@ def run_turn(app, project, receipt):
                           f["params"]["turn"]["id"] == turn_id, seconds=55)["params"]["turn"]
     receipt["turn_status"] = completion.get("status")
     require(receipt["turn_status"] == "completed", "Code Mode turn failed; see control stdout")
-    messages = [f["params"]["item"] for f in app.previous if f.get("method") == "item/completed" and
-                f["params"].get("turnId") == turn_id and f["params"]["item"].get("type") == "agentMessage"]
-    receipt["final_reply"] = any(message.get("text") == FINAL for message in messages)
+    items = [f["params"]["item"] for f in app.previous if f.get("method") == "item/completed" and
+             f["params"].get("threadId") == thread["id"] and f["params"].get("turnId") == turn_id]
+    changes = [item for item in items if item.get("type") == "fileChange"]
+    expected_change = {"path": str(project / "patch-output.txt"), "kind": {"type": "add"}, "diff": PATCH_MARKER + "\n"}
+    receipt["completed_patch_item"] = (len(changes) == 1 and changes[0].get("status") == "completed" and
+                                       changes[0].get("changes") == [expected_change])
+    require(receipt["completed_patch_item"], "Code Mode patch did not produce the expected completed file-change item")
+    receipt["final_reply"] = any(item.get("type") == "agentMessage" and item.get("text") == FINAL for item in items)
     require(receipt["final_reply"], "Code Mode final assistant reply was not observed")
 
 
