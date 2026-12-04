@@ -1,0 +1,54 @@
+name: Native Linux Pi production probe
+
+on:
+  push:
+    branches: [codex/probe-pi-native-provider-linux]
+
+permissions:
+  contents: read
+
+jobs:
+  linux-pi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install bubblewrap if absent
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Download and verify the exact Pi release
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/pi-native-package"
+          install="$RUNNER_TEMP/pi-native-install/.local/share/pi"
+          mkdir -p "$stage" "$install"
+          archive=pi-linux-x64.tar.gz
+          curl -q --fail --silent --show-error --location --retry 2 --max-time 80 --proto '=https' --proto-redir '=https' "https://github.com/earendil-works/pi/releases/download/v1.5.2/$archive" --output "$stage/$archive"
+          printf '811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5  %s\n' "$stage/$archive" | sha256sum --check
+          tar -xf "$stage/$archive" -C "$stage" --no-same-owner --no-same-permissions
+          mv -- "$stage/pi" "$install/1.5.2"
+          test -x "$install/1.5.2/pi"
+          echo "AW_TEST_NATIVE_PI_BINARY=$install/1.5.2/pi" >> "$GITHUB_ENV"
+      - name: Run real Pi against the production boundary and synthetic model
+        shell: bash
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/native-pi-evidence"
+          go test -race -count=1 -v -timeout 5m ./internal/provider -run '^TestPiNative' | tee "$RUNNER_TEMP/native-pi-evidence/native.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-pi-linux
+          path: ${{ runner.temp }}/native-pi-evidence
+          retention-days: 2
