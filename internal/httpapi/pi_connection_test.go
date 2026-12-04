@@ -873,6 +873,13 @@ func TestPiConnectionFixture(t *testing.T) {
 			verified = vendor
 		}
 		ref := vendor + "/" + model
+		if gates := os.Getenv("PI_CONNECTION_FIXTURE_ACCOUNT_CHECK_READY_AT"); gates != "" {
+			var readyAt map[string]time.Time
+			if json.Unmarshal([]byte(gates), &readyAt) != nil {
+				os.Exit(23)
+			}
+			time.Sleep(time.Until(readyAt[ref]))
+		}
 		hold := os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK")
 		prefix := os.Getenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK_PREFIX")
 		if hold == ref || (hold == "1" && (vendor != piFixtureVendor || model != piFixtureModel)) ||

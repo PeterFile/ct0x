@@ -33,6 +33,7 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 		{"ready_default", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureOtherVendor, Model: "another-model"}},
 		{"ready_default_bare_slash", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}},
 		{"ready_default_bare", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{Provider: piFixtureVendor, Model: piFixtureBareModel}},
+		{"candidate_slow_account", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_default_aliases", piFixtureVendor, true, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_budget", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
 		{"candidate_pages", piFixtureVendor, false, domain.AccountLoggedIn, domain.PiModel{}},
@@ -91,6 +92,11 @@ func TestRESTPiVerifierUsesMemberAccount(t *testing.T) {
 			var sub domain.Submission
 			call("POST", taskURL+"/submissions", fmt.Sprintf(`{"attempt_id":%q,"summary":"样本已交付","artifacts":[{"artifact_id":%q,"version_id":%q}]}`,
 				ownerRun.Attempt.ID, artifact.ArtifactID, artifact.ID), "submit", 201, &sub)
+
+			if tc.name == "candidate_slow_account" {
+				testPiVerifierCandidateSlowAccount(t, fixture, server, taskURL, sub.ID, member)
+				return
+			}
 
 			if tc.name == "candidate_default_aliases" {
 				testPiVerifierCandidateDefaultAliases(t, fixture, server, taskURL, sub.ID, member)
@@ -346,6 +352,67 @@ func piVerifierAccountCheckWhileMemberLeaves(t *testing.T, fixture piConnectionF
 		t.Fatal("verification request did not return after releasing the single account check")
 		return nil
 	}
+}
+
+func testPiVerifierCandidateSlowAccount(t *testing.T, fixture piConnectionFixture, server *http.Server, taskURL string, submission domain.ID,
+	member func(string, string) domain.Member) {
+	t.Helper()
+	fast := member("默认型号", "")
+	slow := member("核验较慢的其他厂商", piFixtureOtherVendor+"/another-model")
+	late := member("接近请求期限的成员", piFixtureOtherModel)
+	member("账户不可用的成员", "offline-missing/another-model")
+	setReadyTimes := func(started time.Time) {
+		data, err := json.Marshal(map[string]time.Time{
+			slow.Model: started.Add(8500 * time.Millisecond),
+			piFixtureVendor + "/" + piFixtureOtherModel: started.Add(9250 * time.Millisecond),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PI_CONNECTION_FIXTURE_ACCOUNT_CHECK_READY_AT", string(data))
+	}
+
+	var direct domain.Verification
+	body := fmt.Sprintf(`{"submission_id":%q,"verifier_member_id":%q}`, submission, late.ID)
+	started := time.Now()
+	setReadyTimes(started)
+	piConnectionCall(t, server, http.MethodPost, taskURL+"/verification-requests", body, "slow-verification", http.StatusCreated, &direct)
+	if direct.VerifierID != late.ID || direct.Outcome != domain.VerificationPending {
+		t.Fatalf("direct verification = %+v, want the late member's pending request", direct)
+	}
+	t.Logf("direct verification request accepted the late account in %s", time.Since(started))
+
+	started = time.Now()
+	setReadyTimes(started)
+	var page struct {
+		domain.Page[domain.Member]
+		ChecksIncomplete bool            `json:"checks_incomplete"`
+		PendingItems     []domain.Member `json:"pending_items"`
+	}
+	pageURL := taskURL + "/verification-candidates?submission_id=" + string(submission)
+	piConnectionCall(t, server, http.MethodGet, pageURL, "", "", http.StatusOK, &page)
+	contains := func(id domain.ID) bool {
+		return slices.ContainsFunc(page.Items, func(candidate domain.Member) bool { return candidate.ID == id })
+	}
+	if len(page.Items) != 2 || !contains(fast.ID) || !contains(slow.ID) || !page.ChecksIncomplete || page.NextCursor != "" {
+		t.Fatalf("candidate page after %s returned %d members (fast %t, slow %t, late %t), incomplete %t, cursor %q",
+			time.Since(started), len(page.Items), contains(fast.ID), contains(slow.ID), contains(late.ID), page.ChecksIncomplete, page.NextCursor)
+	}
+	if len(page.PendingItems) != 1 || page.PendingItems[0].ID != late.ID {
+		t.Fatalf("pending candidates = %+v, want just the late member %s", page.PendingItems, late.ID)
+	}
+	t.Logf("partial candidate page contained both confirmed accounts and the pending account in %s", time.Since(started))
+
+	if err := os.WriteFile(filepath.Join(fixture.host, "auth.json"), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w := callHTTP(t, server, http.MethodGet, pageURL, "", nil)
+	var revoked domain.Page[domain.Member]
+	if err := json.Unmarshal(w.Body.Bytes(), &revoked); err != nil || w.Code != http.StatusOK || len(revoked.Items) != 0 ||
+		strings.Contains(w.Body.String(), `"pending_items"`) || strings.Contains(w.Body.String(), `"checks_incomplete"`) {
+		t.Fatalf("candidate page after revocation returned %d %s", w.Code, w.Body)
+	}
+	piConnectionCall(t, server, http.MethodPost, taskURL+"/verification-requests", body, "revoked-verification", http.StatusForbidden, nil)
 }
 
 func testPiVerifierCandidateDefaultAliases(t *testing.T, fixture piConnectionFixture, server *http.Server, taskURL string,
