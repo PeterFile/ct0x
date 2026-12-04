@@ -15,6 +15,8 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -436,7 +438,13 @@ func nativeControlMCPURL(endpoint string) (string, error) {
 	return parsed.String(), nil
 }
 
-func startNativeControlMCPBridge(ctx context.Context, socketPath, endpoint string) (*nativeControlBridge, error) {
+type nativeControlMCPBridge struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+	err    error
+}
+
+func startNativeControlMCPBridge(ctx context.Context, socketPath, endpoint string) (*nativeControlMCPBridge, error) {
 	parsed, err := nativeControlMCPEndpoint(endpoint)
 	if err != nil {
 		return nil, err
@@ -454,7 +462,72 @@ func startNativeControlMCPBridge(ctx context.Context, socketPath, endpoint strin
 	if err := os.Chmod(socketPath, 0600); err != nil {
 		return nil, errors.Join(err, listener.Close())
 	}
-	return newNativeControlBridge(ctx, listener, "tcp", parsed.Host), nil
+
+	target := &url.URL{Scheme: "http", Host: parsed.Host}
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp", target.Host)
+		},
+		DisableCompression:  true,
+		MaxConnsPerHost:     32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     30 * time.Second,
+	}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(request *httputil.ProxyRequest) {
+			request.SetURL(target)
+			request.Out.Host = target.Host
+		},
+		Transport:     transport,
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			http.Error(w, "无法连接本地成员接口", http.StatusBadGateway)
+		},
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	server := &http.Server{
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != nativeControlAddress(nativeControlMCPPort) {
+				http.Error(w, "本地成员接口地址不匹配", http.StatusForbidden)
+				return
+			}
+			if r.RequestURI != parsed.Path || r.URL.Path != parsed.Path || r.URL.RawPath != "" || r.URL.IsAbs() {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Method != http.MethodPost || r.Header.Get("Upgrade") != "" {
+				http.Error(w, "本地成员接口仅接受 POST 请求", http.StatusMethodNotAllowed)
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		}),
+	}
+	bridge := &nativeControlMCPBridge{cancel: cancel, done: make(chan struct{})}
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		defer cancel()
+		_ = server.Serve(listener)
+	}()
+	go func() {
+		defer close(bridge.done)
+		<-ctx.Done()
+		bridge.err = server.Close()
+		transport.CloseIdleConnections()
+		<-serveDone
+	}()
+	return bridge, nil
+}
+
+func (bridge *nativeControlMCPBridge) Close() error {
+	bridge.cancel()
+	<-bridge.done
+	return bridge.err
 }
 
 type nativeControlBridge struct {

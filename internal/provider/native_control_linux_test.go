@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,55 +44,110 @@ func TestNativeCodexControlMCPURL(t *testing.T) {
 	}
 }
 
-func TestNativeCodexControlMCPBridgeStopsActiveStream(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+func TestNativeCodexControlMCPBridgeChecksTargetAndStopsStreams(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	upstream, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = upstream.Close() })
-	accepted := make(chan net.Conn, 1)
-	go func() {
-		peer, err := upstream.Accept()
-		if err == nil {
-			accepted <- peer
+	var upstreamCalls atomic.Int32
+	upstreamDone := make(chan struct{})
+	upstream := httptest.NewUnstartedServer(nil)
+	authority := upstream.Listener.Addr().String()
+	upstream.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		if r.Host != authority || r.URL.Path != domain.MemberMCPPath || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusForbidden)
+			return
 		}
-	}()
-	path := filepath.Join(nativeControlFixtureDir(t), "m")
-	bridge, err := startNativeControlMCPBridge(ctx, path, "http://"+upstream.Addr().String()+domain.MemberMCPPath)
+		if r.Header.Get("Origin") != "http://unchanged.fixture.invalid" ||
+			r.Header.Get("Authorization") != "Bearer synthetic" || r.Header.Get("X-Forwarded-Host") != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: fixture-mcp\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(upstreamDone)
+	})
+	upstream.Start()
+	t.Cleanup(upstream.Close)
+	socket := filepath.Join(nativeControlFixtureDir(t), "m")
+	bridge, err := startNativeControlMCPBridge(ctx, socket, upstream.URL+domain.MemberMCPPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = bridge.Close() })
-	client, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}}
+	for _, test := range []struct {
+		method, path, host string
+		status             int
+	}{
+		{http.MethodPost, domain.VerifierMCPPath, "", http.StatusNotFound},
+		{http.MethodPost, domain.MemberMCPPath + "?scope=other", "", http.StatusNotFound},
+		{http.MethodPost, domain.MemberMCPPath, "incorrect.fixture.invalid", http.StatusForbidden},
+		{http.MethodGet, domain.MemberMCPPath, "", http.StatusMethodNotAllowed},
+	} {
+		request, err := http.NewRequestWithContext(ctx, test.method,
+			"http://"+nativeControlAddress(nativeControlMCPPort)+test.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if test.host != "" {
+			request.Host = test.host
+		}
+		resp, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != test.status {
+			t.Fatalf("request %s %s: got %d; want %d", test.method, test.path, resp.StatusCode, test.status)
+		}
+	}
+	if got := upstreamCalls.Load(); got != 0 {
+		t.Fatalf("rejected requests reached the host: %d", got)
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		"http://"+nativeControlAddress(nativeControlMCPPort)+domain.MemberMCPPath, strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.Close()
-	var peer net.Conn
-	select {
-	case peer = <-accepted:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	defer peer.Close()
-
-	if err := bridge.Close(); err != nil {
+	request.Header.Set("Origin", "http://unchanged.fixture.invalid")
+	request.Header.Set("Authorization", "Bearer synthetic")
+	request.Header.Set("X-Forwarded-Host", "incorrect.fixture.invalid")
+	resp, err := client.Do(request)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
-	var buf [1]byte
-	if _, err := peer.Read(buf[:]); err != io.EOF {
-		t.Fatalf("host connection survived bridge close: %v", err)
+	defer resp.Body.Close()
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	if err != nil || resp.StatusCode != http.StatusOK || line != "data: fixture-mcp\n" {
+		t.Fatalf("fixed authority or flush failed: status %d, line %q, error %v", resp.StatusCode, line, err)
 	}
-	_ = client.SetReadDeadline(time.Now().Add(time.Second))
-	if _, err := client.Read(buf[:]); err != io.EOF {
-		t.Fatalf("client connection survived bridge close: %v", err)
+	closed := make(chan error, 2)
+	for range 2 {
+		go func() { closed <- bridge.Close() }()
+	}
+	for range 2 {
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("concurrent MCP bridge close did not complete")
+		}
+	}
+	select {
+	case <-upstreamDone:
+	case <-ctx.Done():
+		t.Fatal("host MCP stream survived bridge close")
 	}
 }
-
-const nativeControlFixtureMarker = "agent-workspace-test-native-control"
 
 func TestNativeCodexControlKernelBoundary(t *testing.T) {
 	if len(os.Args) >= 3 && os.Args[len(os.Args)-2] == nativeControlFixtureMarker {
@@ -143,13 +199,16 @@ func TestNativeCodexControlKernelBoundary(t *testing.T) {
 	nativeControlFixtureSocket(t, spec.WorkerSocket, func(client *net.UnixConn) {
 		_, _ = io.WriteString(client, "fixture-worker")
 	})
-	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != domain.MemberMCPPath {
-			w.WriteHeader(http.StatusNotFound)
+	mcp := httptest.NewUnstartedServer(nil)
+	mcpHost := mcp.Listener.Addr().String()
+	mcp.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != mcpHost || r.URL.Path != domain.MemberMCPPath || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		_, _ = io.WriteString(w, "fixture-mcp")
-	}))
+	})
+	mcp.Start()
 	t.Cleanup(mcp.Close)
 	bridge, err := startNativeControlMCPBridge(t.Context(), spec.MCPSocket, mcp.URL+domain.MemberMCPPath)
 	if err != nil {
@@ -284,7 +343,7 @@ func checkNativeControlKernelBoundary(t *testing.T, hostAuth string) {
 		t.Fatalf("TLS proxy did not reach the fixed host gate: %q, %v", line, err)
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://" + nativeControlAddress(nativeControlMCPPort) + domain.MemberMCPPath)
+	resp, err := client.Post("http://"+nativeControlAddress(nativeControlMCPPort)+domain.MemberMCPPath, "application/json", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
 	}
