@@ -99,17 +99,14 @@ func checkWorkerStdioSocket(fd int) error {
 	if kind != unix.SOCK_STREAM && kind != unix.SOCK_SEQPACKET {
 		return fmt.Errorf("标准流要求预连接的匿名 Unix 套接字")
 	}
-	address, err := unix.Getsockname(fd)
-	if err != nil {
-		return err
-	}
-	peer, err := unix.Getpeername(fd)
-	if err != nil {
-		return err
-	}
-	for _, endpoint := range []unix.Sockaddr{address, peer} {
-		local, ok := endpoint.(*unix.SockaddrUnix)
-		if !ok || (local.Name != "" && local.Name != "@") {
+	for _, call := range []uintptr{unix.SYS_GETSOCKNAME, unix.SYS_GETPEERNAME} {
+		var address unix.RawSockaddrUnix
+		addressSize := uint32(unix.SizeofSockaddrUnix)
+		_, _, errno := unix.Syscall(call, uintptr(fd), uintptr(unsafe.Pointer(&address)), uintptr(unsafe.Pointer(&addressSize)))
+		if errno != 0 {
+			return errno
+		}
+		if address.Family != unix.AF_UNIX || addressSize != uint32(unsafe.Offsetof(address.Path)) {
 			return fmt.Errorf("标准流要求预连接的匿名 Unix 套接字")
 		}
 	}

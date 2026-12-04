@@ -52,6 +52,20 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hostSocket.Close()
+	peer, err := net.DialUnix("unix", nil, hostSocket.Addr().(*net.UnixAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	namedStream, err := peer.File()
+	_ = peer.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = checkWorkerStdioSocket(int(namedStream.Fd()))
+	_ = namedStream.Close()
+	if err == nil {
+		t.Fatal("named peer was accepted as an anonymous standard stream")
+	}
 	goRoot, err := filepath.EvalSymlinks(runtime.GOROOT())
 	if err != nil {
 		t.Fatal(err)
