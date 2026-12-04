@@ -227,6 +227,11 @@ type Reader interface {
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
 	SubmissionArtifactReadSequence(Turn, ID) (int64, error)
+	NativeVerificationTree(Scope, ID) (NativeVerificationTree, error)
+	NativeVerificationTarget(Scope, ID) (NativeVerificationTarget, error)
+	NativeVerificationSubmission(Scope, ID) (NativeVerificationTarget, error)
+	SuccessfulNativeVerificationCommand(Scope, ID, ID) (bool, error)
+
 	UnknownAttempts(Scope, PageQuery) (Page[UnknownAttempt], error)
 	Claims(ID) ([]ResourceClaim, error)
 	Operations(ID) ([]WorkspaceOperation, error)

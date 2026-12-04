@@ -18,6 +18,7 @@ const maxPromptBytes = 64 << 10
 type preparedRun struct {
 	request        domain.RunRequest
 	nativeBaseline domain.NativeInventoryReference
+	pinnedVerifier *preparedPinnedVerification
 	sequence       int64
 	revision       string
 	workInputs     []domain.ID
@@ -389,7 +390,7 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 			if err != nil {
 				return "", err
 			}
-			return verificationPrompt(r, w.Scope, task, work.submission)
+			return verificationPrompt(r, w.Scope, task, work.submission, work.tree != nil)
 		}
 		d, err := s.delegationForLaunch(r, w, task, p, member)
 		if err != nil {
@@ -414,7 +415,7 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 	})
 }
 
-func verificationPrompt(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission) (string, error) {
+func verificationPrompt(r domain.Reader, scope domain.Scope, task domain.TaskDetails, sub domain.Submission, pinnedCode bool) (string, error) {
 	input, err := loadVerificationContext(r, scope, task, sub)
 	if err != nil {
 		return "", err
@@ -427,7 +428,11 @@ func verificationPrompt(r domain.Reader, scope domain.Scope, task domain.TaskDet
 		Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
 		verificationContext
 	}{TaskID: task.ID, TaskRevision: task.Revision, SubmissionID: sub.ID, Summary: sub.Summary, Artifacts: sub.Artifacts, verificationContext: input}
-	return renderTaskLocalPrompt("你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照任务说明、验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。", snapshot)
+	instruction := "你负责独立验证此提交。用 read_artifact 读取所列固定版本，对照任务说明、验收条件、已确认约束和本版任务补充输入，再用 record_verification 登记结论和证据。"
+	if pinnedCode {
+		instruction += "当前目录是只读的固定提交。请在该目录运行与验收条件对应的测试，把构建缓存和临时文件写入私有目录。登记通过前必须已取得成功退出的验证命令。依赖缺失或测试无法执行时，如实登记。"
+	}
+	return renderTaskLocalPrompt(instruction, snapshot)
 }
 
 func renderTaskLocalPrompt(instruction string, snapshot any) (string, error) {

@@ -114,6 +114,10 @@ type NativeExecutionProvider interface {
 	InspectNativeWorker(context.Context, NativeWorkerIdentity) (ProcessState, error)
 }
 
+type NativeVerificationProvider interface {
+	SupportsNativeVerification(providerID string) bool
+}
+
 type GatedLaunchProvider interface {
 	Provider
 	LaunchBootID() (string, error)

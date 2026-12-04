@@ -77,6 +77,9 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 			EntityType: "submission", EntityID: out.ID, Payload: auditPayload(seal), CreatedAt: out.CreatedAt}); err != nil {
 			return out, err
 		}
+		if err := attachNativeVerificationSubmission(tx, attempt, out); err != nil {
+			return out, err
+		}
 	}
 	if len(grantIDs) != 0 {
 		proof := struct {
@@ -246,6 +249,22 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 			}
 			if turn.Scope != submittedScope || turn.MemberID != check.VerifierID {
 				continue
+			}
+			tree, err := nativeVerificationTreeForSubmission(tx, submittedScope, sub)
+			if err != nil && !errors.Is(err, domain.PreconditionFailed) {
+				return false, err
+			}
+			if err != nil {
+				continue
+			}
+			if tree != nil {
+				proven, err := nativeVerificationPassed(tx, turn, check, *tree)
+				if err != nil {
+					return false, err
+				}
+				if !proven {
+					continue
+				}
 			}
 			if len(sub.Artifacts) != 0 {
 				if check.ArtifactReadSequence <= 0 {

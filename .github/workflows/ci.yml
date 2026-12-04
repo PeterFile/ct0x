@@ -96,7 +96,7 @@ jobs:
       - name: Verify kernel, provider, and durable reconciliation boundaries
         env:
           AW_REQUIRE_LINUX_SANDBOX: '1'
-        run: go test -race -count=1 -timeout 6m -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile)|PiNative)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
+        run: go test -race -count=1 -timeout 6m -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|LinuxPinnedVerifierReadOnly|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile|Verifier)|PiNative)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
 
   pr_policy:
     name: PR policy
