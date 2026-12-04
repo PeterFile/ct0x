@@ -159,3 +159,32 @@ jobs:
           name: linux-launcher-evidence
           path: ${{ runner.temp }}/linux-launcher-evidence
           retention-days: 1
+
+  production-boundaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install bubblewrap if absent
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify credentialed control boundary and inventory against the kernel
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/linux-production-boundaries"
+          go test -race -count=1 -v -run '^TestNative(CodexControl|Inventory)' ./internal/provider ./internal/workspacefs | tee "${RUNNER_TEMP}/linux-production-boundaries/race.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-production-boundaries
+          path: ${{ runner.temp }}/linux-production-boundaries
+          retention-days: 1
