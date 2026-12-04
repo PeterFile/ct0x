@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,7 +64,21 @@ func TestPiContextWindowAfterSettledTurn(t *testing.T) {
 			}
 			w := &wire{ctx: ctx, input: input, incoming: incoming}
 			var receipt domain.ExecutionReceipt
-			err = runPi(w, domain.RunRequest{Prompt: "上下文统计测试", ContextGeneration: generation}, state, &receipt, nil, false)
+			err = runPi(w, domain.RunRequest{Prompt: "上下文统计测试"}, state, &receipt, nil, false)
+			var observation *domain.ContextWindowObservation
+			var sampleErr, wantSampleErr error
+			if err == nil && (receipt.State == domain.RunSucceeded || receipt.State == domain.RunTruncated) {
+				observation, sampleErr = samplePiContextWindow(w, state, generation)
+			}
+			switch test.mode {
+			case "rejected":
+				wantSampleErr = piRejected
+			case "no-response":
+				wantSampleErr = context.DeadlineExceeded
+			}
+			if !errors.Is(sampleErr, wantSampleErr) {
+				t.Fatalf("Pi sample error = %v, want %v", sampleErr, wantSampleErr)
+			}
 			_ = input.Close()
 			replay := <-completed
 			if replay.err != nil || !slices.Equal(replay.commands, test.commands) {
@@ -75,7 +90,6 @@ func TestPiContextWindowAfterSettledTurn(t *testing.T) {
 			if receipt.Usage == nil || *receipt.Usage != (domain.Usage{InputTokens: 100, CacheReadTokens: 75, OutputTokens: 6}) {
 				t.Fatalf("billing usage changed: %+v", receipt.Usage)
 			}
-			observation := receipt.ContextWindow
 			if !test.wantContext {
 				if observation != nil {
 					t.Fatalf("unexpected window measurement: %+v", observation)

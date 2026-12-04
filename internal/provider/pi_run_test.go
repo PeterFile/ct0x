@@ -24,6 +24,8 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 		{"pi-warm-no-ready", "first tools/call,second tools/list,second tools/call"},
 		{"pi-warm-uncertain", "first tools/call,second tools/list,second tools/call"},
 		{"pi-warm-control-started", "first tools/call,second tools/list"},
+		{"pi-warm-stats-disconnect", "first tools/call,second tools/call"},
+		{"pi-warm-stats-rejected", "first tools/call,second tools/list,second tools/call"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
@@ -60,6 +62,9 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			req := domain.RunRequest{ProviderID: "pi", SessionID: "warm-session", CWD: t.TempDir(),
 				Prompt: "only new input", MCPURL: srv.URL + "/api/v1/member-tools/mcp",
 				ClaimToken: "first", MCPToken: "first"}
+			if tc.mode == "pi-warm-stats-disconnect" || tc.mode == "pi-warm-stats-rejected" {
+				req.ContextGeneration = "context-generation"
+			}
 			fenced := func(claim string) {
 				mu.Lock()
 				expected = claim
@@ -82,11 +87,20 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 				t.Fatalf("first receipt %#v: %v", first, err)
 			}
 			fenced("")
-			if state, err := p.Inspect(ctx, first.Process); err != nil || state != domain.ProcessMatching {
-				t.Fatalf("process did not remain available: %s %v", state, err)
+			wantProcess := domain.ProcessMatching
+			if tc.mode == "pi-warm-stats-disconnect" {
+				wantProcess = domain.ProcessAbsent
 			}
-			if err := p.Cancel(ctx, first.Process, "first"); !errors.Is(err, domain.PreconditionFailed) {
-				t.Fatalf("idle claim cancel: %v", err)
+			if state, err := p.Inspect(ctx, first.Process); err != nil || state != wantProcess {
+				t.Fatalf("process state = %s, want %s: %v", state, wantProcess, err)
+			}
+			if wantProcess == domain.ProcessMatching {
+				if err := p.Cancel(ctx, first.Process, "first"); !errors.Is(err, domain.PreconditionFailed) {
+					t.Fatalf("idle claim cancel: %v", err)
+				}
+			}
+			if req.ContextGeneration != "" && (first.ContextWindow != nil || first.AcceptedAt == nil || first.FinishedAt == nil) {
+				t.Fatalf("optional stats changed the settled receipt: %#v", first)
 			}
 			assertNoBinding()
 			if tc.mode == "pi-warm" {
@@ -141,6 +155,13 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 				if err != nil || second.State != domain.RunSucceeded || second.Process == first.Process ||
 					len(bindings) != 2 || bindings[0] != first.Process || bindings[1] != second.Process {
 					t.Fatalf("missing rebind acknowledgement restarted incorrectly: %#v, bindings %#v: %v", second, bindings, err)
+				}
+			case "pi-warm-stats-disconnect", "pi-warm-stats-rejected":
+				wantWarm := tc.mode == "pi-warm-stats-rejected"
+				if err != nil || second.State != domain.RunSucceeded || second.NativeSessionID != first.NativeSessionID ||
+					second.FinishedAt == nil || second.ContextWindow != nil || len(bindings) != 1 || bindings[0] != second.Process ||
+					(second.Process == first.Process) != wantWarm {
+					t.Fatalf("optional stats affected the next turn: %#v, bindings %#v: %v", second, bindings, err)
 				}
 			case "pi-warm":
 				if err != nil || second.State != domain.RunSucceeded || second.Process != first.Process ||

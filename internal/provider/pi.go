@@ -328,10 +328,10 @@ func readPiStateWithID(w *wire, id string) (state piState, err error) {
 	return state, nil
 }
 
-func samplePiContextWindow(w *wire, state piState, generation string) *domain.ContextWindowObservation {
+func samplePiContextWindow(w *wire, state piState, generation string) (*domain.ContextWindowObservation, error) {
 	model := state.model()
 	if generation == "" || !model.Valid() {
-		return nil
+		return nil, nil
 	}
 	parent := w.ctx
 	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
@@ -341,28 +341,34 @@ func samplePiContextWindow(w *wire, state piState, generation string) *domain.Co
 
 	id := "context-" + rand.Text()
 	data, err := piResponseWithID(w, "get_session_stats", id, map[string]any{})
+	if err != nil {
+		return nil, err
+	}
 	var stats struct {
 		SessionID    string
 		ContextUsage *struct {
 			Tokens, ContextWindow *int64
 		}
 	}
-	if err != nil || json.Unmarshal(data, &stats) != nil || stats.SessionID != state.SessionID {
-		return nil
+	if json.Unmarshal(data, &stats) != nil || stats.SessionID != state.SessionID {
+		return nil, nil
 	}
 	usage := stats.ContextUsage
 	if usage == nil || usage.Tokens == nil || *usage.Tokens < 0 || usage.ContextWindow == nil || *usage.ContextWindow <= 0 {
-		return nil
+		return nil, nil
 	}
 	current, err := readPiStateWithID(w, id+"-state")
-	if err != nil || current.IsStreaming || current.IsCompacting || current.SessionID != state.SessionID ||
+	if err != nil {
+		return nil, err
+	}
+	if current.IsStreaming || current.IsCompacting || current.SessionID != state.SessionID ||
 		current.SessionFile != state.SessionFile || current.model() != model {
-		return nil
+		return nil, nil
 	}
 	return &domain.ContextWindowObservation{
 		NativeSessionID: state.SessionID, Generation: generation, Model: model.Provider + "/" + model.Model,
 		Basis: domain.ContextWindowEstimated, WindowTokens: *usage.ContextWindow, LatestTokens: usage.Tokens, ObservedAt: time.Now().UTC(),
-	}
+	}, nil
 }
 
 func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
@@ -522,7 +528,6 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 	}
 	if r.State == domain.RunSucceeded || r.State == domain.RunTruncated {
 		r.Provider.Outcome, r.Provider.ObservedAt = domain.ModelResponse, time.Now().UTC()
-		r.ContextWindow = samplePiContextWindow(w, state, req.ContextGeneration)
 	}
 	return nil
 }

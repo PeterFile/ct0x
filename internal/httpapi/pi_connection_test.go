@@ -313,6 +313,11 @@ func TestRESTPinningDiscoveredPiRetainsObservedEvidence(t *testing.T) {
 			run.Receipt.Provider.Selection != selection || run.Receipt.Provider.Outcome != domain.ModelResponse {
 			t.Fatalf("temporary executable did not earn bound evidence: %+v", run)
 		}
+		observation := run.Receipt.ContextWindow
+		if observation == nil || observation.NativeSessionID != run.Receipt.NativeSessionID || observation.LatestTokens == nil ||
+			*observation.LatestTokens != 357 || observation.WindowTokens != 272000 {
+			t.Fatalf("temporary executable did not return a bound context window: %+v", observation)
+		}
 		observed := status()
 		if observed.Connectivity != domain.ConnectivityAvailable || observed.ConnectivityEvidence == nil ||
 			observed.ConnectivityEvidence.ObservedAt != run.Receipt.Provider.ObservedAt || !observed.Capabilities.Usage || observed.TrustObservedAt == nil {
@@ -997,6 +1002,8 @@ func TestPiConnectionFixture(t *testing.T) {
 			}
 			data = map[string]any{"sessionId": "fixture-native", "sessionFile": sessionFile,
 				"model": map[string]string{"provider": vendor, "id": model}}
+		case "get_session_stats":
+			data = map[string]any{"sessionId": "fixture-native", "contextUsage": map[string]int{"tokens": 357, "contextWindow": 272000}}
 		case "get_entries":
 			data = map[string]any{"entries": []any{}}
 		case "get_commands":
