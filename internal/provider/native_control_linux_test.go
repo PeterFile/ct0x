@@ -149,6 +149,8 @@ func TestNativeCodexControlMCPBridgeChecksTargetAndStopsStreams(t *testing.T) {
 	}
 }
 
+const nativeControlFixtureMarker = "agent-workspace-test-native-control"
+
 func TestNativeCodexControlKernelBoundary(t *testing.T) {
 	if len(os.Args) >= 3 && os.Args[len(os.Args)-2] == nativeControlFixtureMarker {
 		checkNativeControlKernelBoundary(t, os.Args[len(os.Args)-1])
