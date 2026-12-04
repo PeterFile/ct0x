@@ -8,14 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-
-	"golang.org/x/sys/unix"
 )
 
 func openCodeSandboxAvailable() bool {
 	_, err := os.Stat("/usr/bin/bwrap")
-	abi, _, denied := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-	return err == nil && denied == 0 && abi >= 6 && offlineUnprivileged()
+	return err == nil && offlineSandboxAvailable()
 }
 
 func openCodeExecutableFormat(file *os.File) bool {
