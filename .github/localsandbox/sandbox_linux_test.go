@@ -75,6 +75,28 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 			t.Fatalf("payload modified work before permit: %v", err)
 		}
 	})
+	t.Run("reject-permit-after-drain", func(t *testing.T) {
+		cmd, a := startSandbox(t, exe, args, spec)
+		assertAlive(t, a, true)
+		if err := a.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		ended, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := a.Drained(ended); err != nil {
+			t.Fatal(err)
+		}
+		assertAlive(t, a, false)
+		if err := a.Permit(); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("permit accepted an exited namespace: %v", err)
+		}
+		if err := cmd.Wait(); err == nil {
+			t.Fatal("stopped launch returned a successful wait")
+		}
+		if _, err := os.Stat(filepath.Join(work, "started")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("payload modified work before permit: %v", err)
+		}
+	})
 	t.Run("authorize-and-reap", func(t *testing.T) {
 		cmd, a := startSandbox(t, exe, args, spec)
 		early, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -90,11 +112,6 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		live, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		defer cancel()
-		if err := a.Drained(live); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("payload exited, but its child should still be present: %v", err)
-		}
 		if err := a.Stop(); err != nil {
 			t.Fatal(err)
 		}
@@ -113,6 +130,47 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 			}
 		}
 	})
+	t.Run("stop-live-namespace", func(t *testing.T) {
+		cmd, a := startSandbox(t, "/bin/sh", []string{"-ec", "sleep 30 & touch stop-ready; wait"}, spec)
+		if err := a.Permit(); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if _, err := os.Stat(filepath.Join(work, "stop-ready")); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("payload did not start its background command")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		assertAlive(t, a, true)
+		live, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		if err := a.Drained(live); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("running namespace reported as drained: %v", err)
+		}
+		if err := a.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		ended, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := a.Drained(ended); err != nil {
+			t.Fatal(err)
+		}
+		assertAlive(t, a, false)
+		if err := cmd.Wait(); err == nil {
+			t.Fatal("stopped payload returned a successful wait")
+		}
+	})
+}
+
+func assertAlive(t *testing.T, a *Attestation, want bool) {
+	t.Helper()
+	if got, err := a.Alive(); got != want || err != nil {
+		t.Fatalf("namespace alive = %t, %v, want %t", got, err, want)
+	}
 }
 
 func TestLinuxSandboxPayload(t *testing.T) {

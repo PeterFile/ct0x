@@ -108,6 +108,9 @@ func readReceipt(fd int) (Receipt, int, error) {
 	if err == nil {
 		err = validateNamespaces(receipt)
 	}
+	if err == nil {
+		err = requireLive(pidfd)
+	}
 	if err != nil {
 		_ = unix.Close(pidfd)
 		return receipt, -1, err
@@ -140,11 +143,7 @@ func validateNamespaces(receipt Receipt) error {
 		if err != nil {
 			return err
 		}
-		child, err := namespaceInode(fmt.Sprintf("/proc/%d/ns/%s", receipt.PID, kind))
-		if err != nil {
-			return err
-		}
-		if expected == 0 || expected == host || child != expected {
+		if expected == 0 || expected == host {
 			return fmt.Errorf("内核沙箱未获得独立的 %s 命名空间", kind)
 		}
 	}
@@ -164,14 +163,19 @@ func pidfdPID(pidfd int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	pid := 0
+	var levels []string
 	for _, line := range strings.Split(string(info), "\n") {
-		if pid, ok := strings.CutPrefix(line, "Pid:"); ok {
-			n, err := strconv.Atoi(strings.TrimSpace(pid))
-			if err == nil && n > 1 {
-				return n, nil
-			}
-			break
+		field, value, _ := strings.Cut(line, ":")
+		switch field {
+		case "Pid":
+			pid, _ = strconv.Atoi(strings.TrimSpace(value))
+		case "NSpid":
+			levels = strings.Fields(value)
 		}
+	}
+	if pid > 1 && len(levels) > 1 && levels[0] == strconv.Itoa(pid) && levels[len(levels)-1] == "1" {
+		return pid, nil
 	}
 	return 0, fmt.Errorf("内核回执未绑定存活的 PID 命名空间")
 }
@@ -182,11 +186,49 @@ func (a *Attestation) Permit() error {
 	if a.closed || !a.ready || a.permitted {
 		return fmt.Errorf("内核沙箱尚未就绪或已放行")
 	}
+	if err := requireLive(a.pidfd); err != nil {
+		return err
+	}
 	if _, err := unix.SendmsgN(int(a.socket.Fd()), []byte{permitByte}, nil, nil, unix.MSG_NOSIGNAL); err != nil {
 		return err
 	}
 	a.permitted = true
 	return nil
+}
+
+func (a *Attestation) Alive() (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed || !a.ready {
+		return false, fmt.Errorf("缺少可核验存活的 PID 命名空间句柄")
+	}
+	return pidfdAlive(a.pidfd)
+}
+
+func requireLive(fd int) error {
+	alive, err := pidfdAlive(fd)
+	if err != nil {
+		return err
+	}
+	if !alive {
+		return fmt.Errorf("%w: PID 命名空间已经结束", ErrUnavailable)
+	}
+	return nil
+}
+
+func pidfdAlive(fd int) (bool, error) {
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	if _, err := unix.Poll(fds, 0); err != nil {
+		return false, err
+	}
+	events := fds[0].Revents
+	if events&unix.POLLIN != 0 {
+		return false, nil
+	}
+	if events != 0 {
+		return false, fmt.Errorf("无法核验 PID 命名空间句柄状态：%d", events)
+	}
+	return true, nil
 }
 
 func (a *Attestation) Stop() error {
