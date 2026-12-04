@@ -40,6 +40,10 @@ func InspectWritableWorktreeVolumeCheckout(context.Context, string, domain.ID, s
 	return WorktreeVolumeCheckout{}, ErrWorktreeVolumeUnknown
 }
 
+func InspectWorktreeVolumeLiveSnapshot(context.Context, string, domain.ID, string) (WorktreeVolumeSnapshot, error) {
+	return WorktreeVolumeSnapshot{}, ErrWorktreeVolumeUnknown
+}
+
 func InspectWorktreeVolumeSnapshot(context.Context, string, domain.ID, string) (WorktreeVolumeSnapshot, error) {
 	return WorktreeVolumeSnapshot{}, ErrWorktreeVolumeUnknown
 }

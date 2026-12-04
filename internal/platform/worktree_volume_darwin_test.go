@@ -229,6 +229,13 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 			return receipt, err
 		}
 		result.runID, result.output, result.control = identity.TurnID, value.(domain.ArtifactVersion), control
+		if !busy {
+			live, err := service.WorktreeReview(ctx, project.ID, attempt.ID)
+			if err != nil || live.ApplyAllowed || live.Revision != "" || strings.Count(live.Patch, "\n@@ ") != 2 {
+				return receipt, fmt.Errorf("live worktree shows two hunks without a confirmed revision: %+v, %w", live, err)
+			}
+			t.Log("live worktree reported two hunks before the execution fence")
+		}
 		call = domain.MemberCall{Name: domain.ToolSubmitResult, PayloadSHA256: key("submit volume worktree").PayloadSHA256,
 			Input: domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, TaskID: task.ID, Summary: "合成修复",
 				Artifacts: []domain.ArtifactRef{{ArtifactID: result.output.ArtifactID, VersionID: result.output.ID}}}}

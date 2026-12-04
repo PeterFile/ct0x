@@ -106,10 +106,14 @@ func InspectWritableWorktreeVolumeCheckout(ctx context.Context, parent string, a
 }
 
 func InspectWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string) (WorktreeVolumeSnapshot, error) {
-	return withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, nil)
+	return withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, false, nil)
 }
 
-func withWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string,
+func InspectWorktreeVolumeLiveSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string) (WorktreeVolumeSnapshot, error) {
+	return withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, true, nil)
+}
+
+func withWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string, live bool,
 	consume func(WorktreeVolumeSnapshot, func(...string) *exec.Cmd, string, volumeCheckoutJournal) error,
 ) (WorktreeVolumeSnapshot, error) {
 	control, err := openVolumeControl(parent, attemptID, false, darwinWorktreeVolumeDriver{run: runWorktreeVolumeTool})
@@ -122,11 +126,14 @@ func withWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID do
 		return WorktreeVolumeSnapshot{}, err
 	}
 	checkout := control.state.Checkout
-	if volume.Generation != generation || volume.Phase != WorktreeVolumeReview || volume.Mount != WorktreeVolumeReadMount ||
-		checkout == nil || checkout.Root == (volumeBackingIdentity{}) {
+	phase, mount, path := WorktreeVolumeReview, WorktreeVolumeReadMount, volume.ReviewPath
+	if live {
+		phase, mount, path = WorktreeVolumeWritable, WorktreeVolumeWriteMount, volume.WritablePath
+	}
+	if volume.Generation != generation || volume.Phase != phase || volume.Mount != mount || checkout == nil || checkout.Root == (volumeBackingIdentity{}) {
 		return WorktreeVolumeSnapshot{}, ErrWorktreeVolumeChanged
 	}
-	work, err := checkVolumeCheckout(ctx, volume, volume.ReviewPath, control.dir, *checkout)
+	work, err := checkVolumeCheckout(ctx, volume, path, control.dir, *checkout)
 	if err != nil {
 		return WorktreeVolumeSnapshot{}, err
 	}
@@ -155,7 +162,7 @@ func PrepareWorktreeVolumeCommit(ctx context.Context, source, parent string, att
 		return "", err
 	}
 	var commit string
-	_, err = withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, func(snapshot WorktreeVolumeSnapshot, command func(...string) *exec.Cmd, scratch string, bound volumeCheckoutJournal) error {
+	_, err = withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, false, func(snapshot WorktreeVolumeSnapshot, command func(...string) *exec.Cmd, scratch string, bound volumeCheckoutJournal) error {
 		sourceIdentity, err := volumePathIdentity(source)
 		if err != nil || source != bound.Source || sourceIdentity != bound.SourceIdentity ||
 			snapshot.BaseCommit != base || snapshot.Tree != tree || snapshot.SnapshotIdentity != snapshotID {
@@ -355,15 +362,20 @@ func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckou
 	if err := os.Mkdir(objects, 0700); err != nil {
 		return WorktreeVolumeSnapshot{}, err
 	}
+	gitBinary, err := volumeAppleGit(ctx, scratch)
+	if err != nil {
+		return WorktreeVolumeSnapshot{}, err
+	}
+	snapshotGit := scopedVolumeSnapshotGit(ctx, gitBinary, checked, temp)
 	flags := gitIndexFlags{start: true}
-	if err := runWorktreeGit(volumeGit(ctx, checked.WorktreePath, scratch, "ls-files", "-v", "-z"), &flags); err != nil {
+	if err := runWorktreeGit(snapshotGit("ls-files", "-v", "-z"), &flags); err != nil {
 		return WorktreeVolumeSnapshot{}, err
 	}
 	if flags.hidden {
 		return WorktreeVolumeSnapshot{}, ErrWorktreeDirty
 	}
 	command := func(args ...string) *exec.Cmd {
-		cmd := volumeGit(ctx, checked.WorktreePath, scratch, args...)
+		cmd := snapshotGit(args...)
 		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+filepath.Join(temp, "index"), "GIT_OBJECT_DIRECTORY="+objects,
 			"GIT_ALTERNATE_OBJECT_DIRECTORIES="+strconv.Quote(filepath.Join(checked.MirrorPath, "objects")))
 		return cmd
@@ -410,6 +422,29 @@ func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckou
 		return WorktreeVolumeSnapshot{}, err
 	}
 	return snapshot, nil
+}
+
+func scopedVolumeSnapshotGit(ctx context.Context, binary string, checked WorktreeVolumeCheckout, temp string) func(...string) *exec.Cmd {
+	var profile strings.Builder
+	profile.WriteString("(version 1)\n(allow default)\n(deny network*)\n(deny process-exec)\n(deny file-read*)\n(deny file-write*)\n(allow file-read-metadata (literal \"/\"))\n")
+	fmt.Fprintf(&profile, "(allow process-exec (literal %q))\n", binary)
+	for _, path := range []string{"/System", "/usr/lib", "/private/etc", checked.WorktreePath, checked.MirrorPath, temp} {
+		fmt.Fprintf(&profile, "(allow file-read* (subpath %q))\n", path)
+	}
+	for _, path := range []string{binary, checked.WorktreePath, checked.MirrorPath, temp, "/dev/null", "/dev/urandom"} {
+		for path != "/" {
+			fmt.Fprintf(&profile, "(allow file-read-metadata (literal %q))\n", path)
+			path = filepath.Dir(path)
+		}
+	}
+	fmt.Fprintf(&profile, "(allow file-read* (literal %q) (literal \"/dev/null\") (literal \"/dev/urandom\"))\n", binary)
+	fmt.Fprintf(&profile, "(allow file-write* (subpath %q) (literal \"/dev/null\"))\n", temp)
+	return func(args ...string) *exec.Cmd {
+		git := volumeGit(ctx, checked.WorktreePath, temp, args...)
+		cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-p", profile.String(), binary}, git.Args[1:]...)...)
+		cmd.Env = git.Env
+		return cmd
+	}
 }
 
 func volumePathIdentity(path string) (volumeBackingIdentity, error) {

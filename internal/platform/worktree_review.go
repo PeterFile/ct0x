@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
@@ -217,6 +218,9 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 	if state.attempt.Worktree.State != domain.WorktreeActive {
 		return out, domain.PreconditionFailed
 	}
+	if state.volume != nil && state.volume.Lease != nil && state.volume.Fence == "" && state.turn.State == domain.RunRunning {
+		return s.previewLiveVolumeWorktree(ctx, state)
+	}
 	preview, err := s.previewAttemptWorktree(ctx, state)
 	if err != nil {
 		return out, worktreeReviewError(err)
@@ -248,6 +252,23 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 		}
 	}
 	return out, nil
+}
+
+func (s *Service) previewLiveVolumeWorktree(ctx context.Context, state worktreeReviewState) (domain.WorktreeReview, error) {
+	var out domain.WorktreeReview
+	record := state.volume
+	if state.attempt.Worktree.Path != record.WritableRoot || state.attempt.Worktree.BaseCommit != record.BaseCommit || state.root != record.Source {
+		return out, worktreeReviewError(workspacefs.ErrWorktreeVolumeChanged)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	snapshot, err := workspacefs.InspectWorktreeVolumeLiveSnapshot(ctx, s.worktreeVolumesDir(), state.attempt.ID, record.Generation)
+	if err != nil || snapshot.Volume.VolumeUUID != record.VolumeUUID || snapshot.RootIdentity != record.RootIdentity ||
+		snapshot.WorktreePath != record.WritableRoot || snapshot.BaseCommit != record.BaseCommit || snapshot.Head != record.BaseCommit {
+		return out, worktreeReviewError(errors.Join(workspacefs.ErrWorktreeVolumeChanged, err))
+	}
+	return domain.WorktreeReview{Branch: worktreeBranch(record.Branch), Patch: snapshot.Patch,
+		ApplyReason: "执行中显示当前差异，工作树封存和提交验收后可以合回"}, nil
 }
 
 func (s *Service) checkWorktreeApplication(ctx context.Context, state worktreeReviewState) (string, error) {
