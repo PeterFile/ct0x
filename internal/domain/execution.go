@@ -92,7 +92,8 @@ type WorktreeApplyResult struct {
 type WorktreeApplication struct {
 	Branch      string                   `json:"branch"`
 	BaseCommit  string                   `json:"base_commit"`
-	Commit      string                   `json:"commit"`
+	Tree        string                   `json:"tree"`
+	Commit      string                   `json:"commit,omitempty"`
 	Revision    string                   `json:"revision"`
 	ResourceKey string                   `json:"resource_key"`
 	State       WorktreeApplicationState `json:"state"`

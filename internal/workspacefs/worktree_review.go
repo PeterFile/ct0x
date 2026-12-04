@@ -77,15 +77,8 @@ func PrepareWorktreeCommit(ctx context.Context, source, privateParent string, at
 		return "", ErrWorktreeReviewChanged
 	}
 	ref := reviewWorktreeRef(attemptID, tree)
-	if commit, err := readWorktreeRef(ctx, source, ref); err != nil || commit != "" {
-		if err != nil {
-			return "", err
-		}
-		checked, err := preparedWorktreeTree(ctx, source, worktree.BaseCommit, commit)
-		if err != nil || checked != tree {
-			return "", errors.Join(ErrWorktreeReviewChanged, err)
-		}
-		return commit, nil
+	if commit, err := findPreparedWorktreeCommit(ctx, source, ref, worktree.BaseCommit, tree); err != nil || commit != "" {
+		return commit, err
 	}
 	if err := snapshot.promote(ctx, tree); err != nil {
 		return "", err
@@ -101,6 +94,39 @@ func PrepareWorktreeCommit(ctx context.Context, source, privateParent string, at
 	}
 	if _, err := git(ctx, source, "update-ref", ref, commit, ""); err != nil {
 		return "", err
+	}
+	return commit, nil
+}
+
+func FindPreparedWorktreeCommit(ctx context.Context, source string, attemptID domain.ID, base, tree string) (string, error) {
+	if !worktreeID.MatchString(string(attemptID)) {
+		return "", ErrPath
+	}
+	if !commitID.MatchString(base) || !commitID.MatchString(tree) {
+		return "", ErrWorktreeReviewChanged
+	}
+	source, err := exactWorktreeRoot(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	return findPreparedWorktreeCommit(ctx, source, reviewWorktreeRef(attemptID, tree), base, tree)
+}
+
+func findPreparedWorktreeCommit(ctx context.Context, source, ref, base, tree string) (string, error) {
+	if _, err := git(ctx, source, "show-ref", "--exists", ref); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 2 {
+			return "", nil
+		}
+		return "", errors.Join(ErrWorktreeReviewChanged, err)
+	}
+	commit, err := readWorktreeRef(ctx, source, ref)
+	if err != nil || commit == "" {
+		return "", errors.Join(ErrWorktreeReviewChanged, err)
+	}
+	checked, err := preparedWorktreeTree(ctx, source, base, commit)
+	if err != nil || checked != tree {
+		return "", errors.Join(ErrWorktreeReviewChanged, err)
 	}
 	return commit, nil
 }
@@ -294,6 +320,10 @@ func (s *worktreeObjectStage) capture(ctx context.Context, base string) (string,
 	if _, err := s.git(ctx, "read-tree", base); err != nil {
 		return "", err
 	}
+	command := func(args ...string) *exec.Cmd { return s.command(ctx, args...) }
+	if err := checkWorktreeLFS(command, ""); err != nil {
+		return "", err
+	}
 	if _, err := s.git(ctx, "add", "-A", "--", "."); err != nil {
 		return "", err
 	}
@@ -304,6 +334,9 @@ func (s *worktreeObjectStage) capture(ctx context.Context, base string) (string,
 	tree = strings.TrimSuffix(tree, "\n")
 	if !commitID.MatchString(tree) {
 		return "", ErrRootChanged
+	}
+	if err := checkWorktreeLFS(command, tree); err != nil {
+		return "", err
 	}
 	raw, err := s.git(ctx, "diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", base, tree, "--")
 	if err != nil {
@@ -335,6 +368,10 @@ func checkWorktreeFilters(ctx context.Context, path string) error {
 
 func hasWorktreeFilters(keys string) bool {
 	for key := range strings.SplitSeq(keys, "\x00") {
+		switch key {
+		case "filter.lfs.clean", "filter.lfs.smudge", "filter.lfs.process":
+			continue
+		}
 		if strings.HasPrefix(key, "filter.") && (strings.HasSuffix(key, ".clean") ||
 			strings.HasSuffix(key, ".smudge") || strings.HasSuffix(key, ".process")) {
 			return true

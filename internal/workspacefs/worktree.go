@@ -63,6 +63,9 @@ func CreateWorktree(ctx context.Context, source, privateParent string, attemptID
 		if err := checkWorktreeFilters(ctx, source); err != nil {
 			return domain.Worktree{}, err
 		}
+		if err := checkWorktreePathLFS(ctx, source, base); err != nil {
+			return domain.Worktree{}, err
+		}
 		if _, err := git(ctx, source, "worktree", "add", "--detach", "--no-checkout", "--", path, base); err != nil {
 			return domain.Worktree{}, err
 		}
@@ -103,6 +106,9 @@ func checkoutWorktree(ctx context.Context, path, base string) error {
 	if err := checkWorktreeFilters(ctx, path); err != nil {
 		return err
 	}
+	if err := checkWorktreePathLFS(ctx, path, base); err != nil {
+		return err
+	}
 	_, err = git(ctx, path, "checkout", "--detach", base)
 	return err
 }
@@ -131,6 +137,9 @@ func ReleaseWorktree(ctx context.Context, source, privateParent string, attemptI
 		return err
 	}
 	if err := checkWorktreeFilters(ctx, path); err != nil {
+		return err
+	}
+	if err := checkWorktreePathLFS(ctx, path, ""); err != nil {
 		return err
 	}
 	if err := checkWorktreeIndex(ctx, path); err != nil {
@@ -299,7 +308,8 @@ func runWorktreeGit(cmd *exec.Cmd, stdout io.Writer) error {
 
 func worktreeGitCommand(ctx context.Context, path, index string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "-C", path,
-		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false"}, args...)...)
+		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false",
+		"-c", "filter.lfs.clean=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false"}, args...)...)
 	for _, env := range os.Environ() {
 		if !strings.HasPrefix(env, "GIT_") {
 			cmd.Env = append(cmd.Env, env)

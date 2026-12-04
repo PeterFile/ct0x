@@ -104,6 +104,9 @@ func WorktreeApplyUnstarted(ctx context.Context, source, branch, base, commit st
 	if err := checkWorktreeFilters(ctx, source); err != nil {
 		return false, err
 	}
+	if err := checkWorktreePathLFS(ctx, source, ""); err != nil {
+		return false, err
+	}
 	if err := checkWorktreeIndex(ctx, source); err != nil {
 		if errors.Is(err, ErrWorktreeDirty) {
 			return false, nil
@@ -332,6 +335,12 @@ func (s *worktreeApplyLease) prepareIndex(ctx context.Context, base, commit, tre
 	if err := checkWorktreeFilters(ctx, s.source); err != nil {
 		return err
 	}
+	if err := checkWorktreePathLFS(ctx, s.source, ""); err != nil {
+		return err
+	}
+	if err := checkWorktreePathLFS(ctx, s.source, commit); err != nil {
+		return err
+	}
 	private := s.privateGitDir()
 	privateHead, err := os.ReadFile(filepath.Join(private, "HEAD"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -368,6 +377,9 @@ func (s *worktreeApplyLease) prepareIndex(ctx context.Context, base, commit, tre
 	}
 	if hasWorktreeFilters(config) {
 		return ErrWorktreeFilters
+	}
+	if err := s.checkLFS(ctx, commit); err != nil {
+		return err
 	}
 	if _, err := s.git(ctx, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", commit); err != nil {
 		status, statusErr := git(ctx, s.source, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
@@ -433,20 +445,23 @@ func (s *worktreeApplyLease) git(ctx context.Context, args ...string) (string, e
 	if err := s.verifyLock(); err != nil {
 		return "", err
 	}
+	return worktreeGitResult(s.command(ctx, args...))
+}
+
+func (s *worktreeApplyLease) command(ctx context.Context, args ...string) *exec.Cmd {
 	command := worktreeGitCommand(ctx, s.source, "", append([]string{
 		"--git-dir=" + s.privateGitDir(), "--work-tree=" + s.source,
 		"-c", "core.bare=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
 	}, args...)...)
 	command.ExtraFiles = []*os.File{s.owner}
-	stdout, stderr := gitOutput{limit: 1024 * 1024}, gitOutput{limit: 16 * 1024}
-	command.Stdout, command.Stderr = &stdout, &stderr
-	if err := command.Run(); err != nil {
-		return "", fmt.Errorf("Git 工作树操作失败：%s：%w", strings.TrimSpace(stderr.buffer.String()), err)
+	return command
+}
+
+func (s *worktreeApplyLease) checkLFS(ctx context.Context, tree string) error {
+	if err := s.verifyLock(); err != nil {
+		return err
 	}
-	if stdout.truncated {
-		return "", ErrWorktreePatchTooLarge
-	}
-	return stdout.buffer.String(), nil
+	return checkWorktreeLFS(func(args ...string) *exec.Cmd { return s.command(ctx, args...) }, tree)
 }
 
 func (s *worktreeApplyLease) verifyPreparedIndex(ctx context.Context, tree string) error {
@@ -456,6 +471,9 @@ func (s *worktreeApplyLease) verifyPreparedIndex(ctx context.Context, tree strin
 	}
 	if hasWorktreeFilters(config) {
 		return errors.Join(ErrWorktreeReconcile, ErrWorktreeFilters)
+	}
+	if err := s.checkLFS(ctx, ""); err != nil {
+		return errors.Join(ErrWorktreeReconcile, err)
 	}
 	indexTree, err := s.git(ctx, "rev-parse", "--verify", "HEAD^{tree}")
 	if err != nil || strings.TrimSuffix(indexTree, "\n") != tree {

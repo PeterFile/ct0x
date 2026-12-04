@@ -421,14 +421,20 @@ func (f fixture) authorizeWrite(t *testing.T, member domain.Member, root string)
 	return tasks.Items[0], g
 }
 
+const (
+	worktreeLostConfirmation int32 = iota + 1
+	worktreeLostPreparedCommit
+	worktreeLostAppliedReceipt
+)
+
 type worktreeReceiptStore struct {
 	domain.Store
-	fail atomic.Bool
+	fail atomic.Int32
 }
 
 type worktreeReceiptTransaction struct {
 	domain.Transaction
-	fail *atomic.Bool
+	fail *atomic.Int32
 }
 
 func (s *worktreeReceiptStore) Update(ctx context.Context, fn func(domain.Transaction) error) error {
@@ -438,12 +444,21 @@ func (s *worktreeReceiptStore) Update(ctx context.Context, fn func(domain.Transa
 }
 
 func (tx worktreeReceiptTransaction) InsertAudit(a domain.AuditEvent) error {
-	if a.Type == "worktree_application" && tx.fail.Load() {
+	if a.Type == "worktree_application" && tx.fail.Load() != 0 {
 		var application domain.WorktreeApplication
 		if err := json.Unmarshal(a.Payload, &application); err != nil {
 			return err
 		}
-		if application.State == domain.WorktreeApplicationApplied && tx.fail.CompareAndSwap(true, false) {
+		var point int32
+		switch {
+		case application.State == domain.WorktreeApplicationConfirmed && application.Commit == "":
+			point = worktreeLostConfirmation
+		case application.State == domain.WorktreeApplicationConfirmed:
+			point = worktreeLostPreparedCommit
+		case application.State == domain.WorktreeApplicationApplied:
+			point = worktreeLostAppliedReceipt
+		}
+		if point != 0 && tx.fail.CompareAndSwap(point, 0) {
 			return domain.Unavailable
 		}
 	}
@@ -602,15 +617,35 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if os.Getenv("AW_RUN_WORKTREE_E2E") != "1" {
-		receipts.fail.Store(true)
+		refs := func() string {
+			return runGit("for-each-ref", "--format=%(objectname)", "refs/agent-workspace/worktree-review/")
+		}
+		receipts.fail.Store(worktreeLostConfirmation)
+		if _, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key("apply reviewed worktree")); !errors.Is(err, domain.Unavailable) {
+			t.Fatalf("simulated loss of confirmation: %v", err)
+		}
+		if pins := refs(); pins != "" {
+			t.Fatalf("Git published refs before confirmation: %q", pins)
+		}
+		receipts.fail.Store(worktreeLostPreparedCommit)
+		if _, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key("apply reviewed worktree")); !errors.Is(err, domain.Unavailable) {
+			t.Fatalf("simulated loss of prepared commit: %v", err)
+		}
+		pin := refs()
+		pending, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
+		if err != nil || pin == "" || strings.Contains(pin, "\n") || runGit("rev-list", "--count", "HEAD") != "1" ||
+			!pending.ReconcileNeeded || pending.Revision != approved.Revision {
+			t.Fatalf("prepared Git ref could not be reconciled: pin=%q %+v %v", pin, pending, err)
+		}
+		receipts.fail.Store(worktreeLostAppliedReceipt)
 		if _, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key("apply reviewed worktree")); !errors.Is(err, domain.Unavailable) {
 			t.Fatalf("simulated loss of merge receipt: %v", err)
 		}
 		if _, err := f.s.RevokeGrant(f.ctx, f.scope, g.ID, key("revoke after Git merge before receipt")); err != nil {
 			t.Fatal(err)
 		}
-		pending, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
-		if err != nil || !pending.ReconcileNeeded || pending.ApplyAllowed || pending.Revision != approved.Revision {
+		pending, err = f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
+		if err != nil || !pending.ReconcileNeeded || pending.ApplyAllowed || pending.Revision != approved.Revision || runGit("rev-parse", "HEAD") != pin {
 			t.Fatalf("lost merge receipt could not be reconciled: %+v %v", pending, err)
 		}
 	}

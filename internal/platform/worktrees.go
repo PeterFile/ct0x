@@ -70,6 +70,8 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 		}
 		if err != nil {
 			switch {
+			case errors.Is(err, workspacefs.ErrWorktreeFilters):
+				return attempt, worktreeReviewError(err)
 			case errors.Is(err, workspacefs.ErrWorktreeDirty):
 				return attempt, domain.Problem{Code: domain.Conflict, Message: workspacefs.ErrWorktreeDirty.Error()}
 			case errors.Is(err, workspacefs.ErrRootChanged):

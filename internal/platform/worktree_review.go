@@ -97,6 +97,8 @@ func worktreeReviewError(err error) error {
 	switch {
 	case errors.Is(err, workspacefs.ErrWorktreeReconcile):
 		return domain.Problem{Code: domain.PreconditionRequired, Message: "合回未取得完整回执，已保留当前状态，请重试对账"}
+	case errors.Is(err, workspacefs.ErrWorktreeLFS):
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "此工作树包含使用 Git LFS 的文件，无法在工作台内审阅和合回"}
 	case errors.Is(err, workspacefs.ErrWorktreeUnapplied):
 		return domain.Problem{Code: domain.Conflict, Message: "目标仓库已有变化，合回尚未写入，请核对后重试"}
 	case errors.Is(err, workspacefs.ErrWorktreeReviewChanged), errors.Is(err, workspacefs.ErrWorktreeDirty):
@@ -296,14 +298,14 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 		state.application = domain.WorktreeApplication{}
 	}
 	application := state.application
-	if application.Commit != "" && application.Revision != in.Revision {
+	if application.State != "" && application.Revision != in.Revision {
 		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
-	if application.Commit == "" {
+	if application.State == "" {
 		if state.revision == "" || state.revision != in.Revision {
 			return out, domain.Problem{Code: domain.Conflict, Message: "当前差异与执行结束时的记录不一致，不能合回"}
 		}
-		application, err = s.prepareWorktreeApplication(ctx, state, in.Revision)
+		application, err = s.confirmWorktreeApplication(ctx, state, in.Revision)
 		if err != nil {
 			return out, err
 		}
@@ -312,7 +314,7 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 		if _, err := tx.ReserveIdempotency(record); err != nil {
 			return err
 		}
-		if state.application.Commit == "" {
+		if state.application.State == "" {
 			return insertWorktreeApplication(tx, state, application)
 		}
 		return nil
@@ -320,7 +322,20 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 		return out, err
 	}
 	if application.State != domain.WorktreeApplicationApplied {
-		if err := s.applyWorktreeCommit(ctx, state, application); err != nil {
+		if application.Commit == "" {
+			application.Commit, err = s.publishWorktreeCommit(ctx, state, application)
+			if err == nil {
+				if err := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+					return insertWorktreeApplication(tx, state, application)
+				}); err != nil {
+					return out, err
+				}
+			}
+		}
+		if err == nil {
+			err = s.applyWorktreeCommit(ctx, state, application)
+		}
+		if err != nil {
 			if errors.Is(err, workspacefs.ErrWorktreeUnapplied) {
 				application.State = domain.WorktreeApplicationUnapplied
 				if saveErr := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
@@ -354,13 +369,16 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 }
 
 func dropWorktreeApplication(ctx context.Context, state worktreeReviewState, application domain.WorktreeApplication) error {
+	if application.Commit == "" {
+		return nil
+	}
 	if err := checkWorktreeRoot(state.root, application.ResourceKey); err != nil {
 		return err
 	}
 	return workspacefs.DropPreparedWorktreeCommit(ctx, state.root, state.attempt.ID, application.Commit)
 }
 
-func (s *Service) prepareWorktreeApplication(ctx context.Context, state worktreeReviewState, revision string) (domain.WorktreeApplication, error) {
+func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktreeReviewState, revision string) (domain.WorktreeApplication, error) {
 	var out domain.WorktreeApplication
 	a := state.attempt
 	dir := filepath.Join(s.cfg.DataDir, "worktrees")
@@ -371,18 +389,41 @@ func (s *Service) prepareWorktreeApplication(ctx context.Context, state worktree
 	if preview.Patch == "" || revision != worktreeRevision(a.ID, preview) {
 		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
-	s.commit.Lock()
-	defer s.commit.Unlock()
 	resourceKey, err := s.checkWorktreeApplication(ctx, state)
 	if err != nil {
 		return out, err
 	}
-	commit, err := workspacefs.PrepareWorktreeCommit(ctx, state.root, dir, a.ID, *a.Worktree, preview.Branch, preview.Tree)
-	if err != nil {
-		return out, worktreeReviewError(err)
+	return domain.WorktreeApplication{Branch: preview.Branch, BaseCommit: preview.BaseCommit, Tree: preview.Tree,
+		Revision: revision, ResourceKey: resourceKey, State: domain.WorktreeApplicationConfirmed}, nil
+}
+
+func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeReviewState, application domain.WorktreeApplication) (string, error) {
+	if err := checkWorktreeRoot(state.root, application.ResourceKey); err != nil {
+		return "", errors.Join(workspacefs.ErrWorktreeReconcile, err)
 	}
-	return domain.WorktreeApplication{Branch: preview.Branch, BaseCommit: preview.BaseCommit, Commit: commit, Revision: revision,
-		ResourceKey: resourceKey, State: domain.WorktreeApplicationConfirmed}, nil
+	s.commit.Lock()
+	defer s.commit.Unlock()
+	a := state.attempt
+	commit, err := workspacefs.FindPreparedWorktreeCommit(ctx, state.root, a.ID, application.BaseCommit, application.Tree)
+	if err != nil {
+		return "", errors.Join(workspacefs.ErrWorktreeReconcile, err)
+	}
+	if resourceKey, err := s.checkWorktreeApplication(ctx, state); err != nil || resourceKey != application.ResourceKey {
+		if err == nil || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) || errors.Is(err, domain.NotFound) {
+			return commit, errors.Join(workspacefs.ErrWorktreeUnapplied, err)
+		}
+		return "", err
+	}
+	if commit != "" {
+		return commit, nil
+	}
+	dir := filepath.Join(s.cfg.DataDir, "worktrees")
+	commit, err = workspacefs.PrepareWorktreeCommit(ctx, state.root, dir, a.ID, *a.Worktree, application.Branch, application.Tree)
+	if errors.Is(err, workspacefs.ErrWorktreeReviewChanged) || errors.Is(err, workspacefs.ErrWorktreeDirty) ||
+		errors.Is(err, workspacefs.ErrWorktreeFilters) {
+		return "", errors.Join(workspacefs.ErrWorktreeUnapplied, err)
+	}
+	return commit, err
 }
 
 func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewState, application domain.WorktreeApplication) error {
@@ -399,9 +440,6 @@ func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewS
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	if _, err := s.checkWorktreeApplication(ctx, state); err != nil {
-		if state.application.Commit == "" {
-			return errors.Join(workspacefs.ErrWorktreeUnapplied, err)
-		}
 		if rootErr := checkWorktreeRoot(state.root, application.ResourceKey); rootErr != nil {
 			return errors.Join(workspacefs.ErrWorktreeReconcile, err, rootErr)
 		}

@@ -617,7 +617,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job run) (*domain.Worktre
 	}
 	tree, err := s.createAuthorizedWorktree(ctx, job, source, dir, base)
 	if err != nil {
-		return nil, err
+		return nil, worktreeReviewError(err)
 	}
 	if err := checkWorktreeSource(source); err != nil {
 		return nil, err

@@ -284,6 +284,43 @@ func assertMissingWorktreeObject(t *testing.T, path, oid string) {
 	}
 }
 
+func TestFindPreparedWorktreeCommitChecksExactTreeAndParent(t *testing.T) {
+	ctx := context.Background()
+	source, private := reviewRepository(t)
+	attempt, err := CreateWorktree(ctx, source, private, "attempt", "")
+	must(t, err)
+	writeWorktreeFile(t, attempt.Path, "reviewed.txt", "reviewed change\n")
+	preview, err := PreviewWorktree(ctx, source, private, "attempt", attempt)
+	must(t, err)
+	find := func() (string, error) {
+		return FindPreparedWorktreeCommit(ctx, source, "attempt", preview.BaseCommit, preview.Tree)
+	}
+	if got, err := find(); err != nil || got != "" {
+		t.Fatalf("missing pin = %q, %v", got, err)
+	}
+	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree)
+	must(t, err)
+	if got, err := find(); err != nil || got != commit {
+		t.Fatalf("valid pin = %q, %v; want %s", got, err, commit)
+	}
+	ref := reviewWorktreeRef("attempt", preview.Tree)
+	for _, c := range []struct{ name, tree, parent string }{
+		{"parent", preview.Tree, commit},
+		{"tree", preview.BaseCommit + "^{tree}", preview.BaseCommit},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			other := reviewGit(t, source, "commit-tree", c.tree, "-p", c.parent, "-m", "different content identity")
+			reviewGit(t, source, "update-ref", ref, other)
+			if got, err := find(); !errors.Is(err, ErrWorktreeReviewChanged) || got != "" {
+				t.Fatalf("mismatched pin = %q, %v", got, err)
+			}
+			if current := reviewGit(t, source, "rev-parse", ref); current != other {
+				t.Fatalf("lookup changed the mismatched ref: %s", current)
+			}
+		})
+	}
+}
+
 func reviewRepository(t *testing.T) (string, string) {
 	t.Helper()
 	source := t.TempDir()
