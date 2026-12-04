@@ -13,7 +13,7 @@ func (p *Provider) prepareMessageRoute(ctx context.Context) (_ routeLaunch, err 
 	if err != nil {
 		return routeLaunch{}, err
 	}
-	if !codexNativeReadiness(host.executable.version()).Ready {
+	if !codexNativeReadiness(host.executable.version(), host.executable.selection.Path).Ready {
 		return routeLaunch{}, domain.Unavailable
 	}
 	root, err := os.MkdirTemp("/tmp", "aw-route-")

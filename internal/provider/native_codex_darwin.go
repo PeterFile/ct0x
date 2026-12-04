@@ -44,6 +44,7 @@ unified_exec = true
 view_image = false
 multi_agent_v2 = false
 code_mode = false
+code_mode_host = true
 respect_system_proxy = false
 system_proxy_fallback = false
 `
@@ -56,6 +57,7 @@ type darwinCodexRun struct {
 	lease           *domain.WorktreeVolumeLease
 	workerDone      chan struct{}
 	workerErr       error
+	helper          *darwinCodexHelper
 	relay           *darwinWorkerRelay
 	egress          *nativeModelEgress
 	mcp             *http.Server
@@ -74,12 +76,19 @@ func (*Provider) InspectNativeWorker(context.Context, domain.NativeWorkerIdentit
 	return "", domain.Unavailable
 }
 
-func codexNativeReadiness(version string) *domain.NativeExecutionReadiness {
+func codexNativeReadiness(version, path string) *domain.NativeExecutionReadiness {
 	if strings.TrimPrefix(version, "codex-cli ") != darwinNativeCodexVersion {
 		return &domain.NativeExecutionReadiness{Reason: "工作树卷执行需要已检测的 Codex " + darwinNativeCodexVersion}
 	}
 	if _, err := os.Stat(darwinSandbox); err != nil {
 		return &domain.NativeExecutionReadiness{Reason: "找不到 macOS Seatbelt 启动器"}
+	}
+	executable, err := darwinNativeModelPath(path)
+	if err != nil {
+		return &domain.NativeExecutionReadiness{Reason: "无法核验 Codex 可执行文件"}
+	}
+	if _, err := darwinCodexHelperPath(executable); err != nil {
+		return &domain.NativeExecutionReadiness{Reason: err.Error()}
 	}
 	return &domain.NativeExecutionReadiness{Ready: true}
 }
@@ -93,7 +102,7 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if !binary.Bound() {
 		return nil, *executableChanged
 	}
-	if preflight := codexNativeReadiness(binary.Version); !preflight.Ready {
+	if preflight := codexNativeReadiness(binary.Version, binary.Path); !preflight.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: preflight.Reason}
 	}
 	if err := verifyDarwinVolumeRequest(req, "codex"); err != nil {
@@ -129,8 +138,13 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	defer func() {
 		if err != nil {
 			_, _ = run.close()
+			err = errors.Join(err, os.RemoveAll(filepath.Join(controlDir, "application")))
 		}
 	}()
+	run.helper, err = prepareDarwinCodexHelper(controlDir, launcher, executable)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(run.profile, 0700); err != nil {
 		return nil, err
 	}
@@ -195,7 +209,7 @@ initialize_timeout_sec = 8.0
 		return nil, err
 	}
 	controlPolicy := darwinNativeProfile{readTrees: []string{controlDir, profile, req.CWD},
-		readFiles:  []string{auth, configPath, launcher, executable, run.relay.socket, filepath.Join(filepath.Dir(filepath.Dir(executable)), "codex-package.json")},
+		readFiles:  []string{auth, configPath, launcher, run.helper.trampolinePath, run.relay.socket},
 		writeTrees: []string{profile, filepath.Join(controlDir, "tmp")},
 		denyWrites: []string{req.CWD, authLink, auth, filepath.Join(profile, "config.toml"), envLink, run.environments, configPath, caPath},
 		loopback:   loopback, workerRelay: run.relay.socket, managedPreferences: true}
@@ -204,11 +218,12 @@ initialize_timeout_sec = 8.0
 		"HTTPS_PROXY=https://" + proxyAddress, "NO_PROXY=127.0.0.1",
 		"CODEX_REFRESH_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/oauth/token",
 		"CODEX_REVOKE_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/oauth/revoke"}
-	run.controller, err = controlPolicy.sandboxedCommand(filepath.Join(controlDir, "control.sbpl"), executable, req.CWD, controlEnv,
+	run.controller, err = controlPolicy.sandboxedCommand(filepath.Join(controlDir, "control.sbpl"), run.helper.controllerPath, req.CWD, controlEnv,
 		[]string{"app-server", "--strict-config", "--listen", "stdio://"})
 	if err != nil {
 		return nil, err
 	}
+	run.helper.attachController(run.controller)
 	mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
 	workerPolicy := darwinNativeProfile{readTrees: append(toolchains, workerDir, mirror),
 		readFiles:  []string{executable, filepath.Join(filepath.Dir(filepath.Dir(executable)), "codex-package.json")},
@@ -458,6 +473,9 @@ func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderE
 		return protocolError
 	}
 	run.workerID = worker
+	if err := run.helper.start(worker); err != nil {
+		return err
+	}
 	run.lease = &domain.WorktreeVolumeLease{Generation: run.request.WorktreeVolume.Generation,
 		ScopeHash: run.request.NativeScope.Fingerprint(), Control: run.control, Worker: worker}
 	if err := emit(domain.ProviderEvent{WorktreeVolumeLease: run.lease}); err != nil {
@@ -483,14 +501,15 @@ func (run *darwinCodexRun) requireWorker() error {
 	if err != nil || live != run.workerID {
 		return domain.Problem{Code: domain.Unavailable, Message: "无法核验 macOS 工作树执行端"}
 	}
-	return nil
+	return run.helper.requireRunning()
 }
 
 func (run *darwinCodexRun) close() (*domain.NativeWorkerReceipt, error) {
 	run.closeOnce.Do(func() {
 		run.relay.close()
+		run.closeErr = run.helper.close()
 		if run.workerDone != nil {
-			run.closeErr = run.stopWorker()
+			run.closeErr = errors.Join(run.closeErr, run.stopWorker())
 		}
 		if run.mcp != nil {
 			run.closeErr = errors.Join(run.closeErr, run.mcp.Close())

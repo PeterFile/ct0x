@@ -248,6 +248,10 @@ func TestProviderFixture(t *testing.T) {
 					report = "usageLimitExceeded"
 				case "typed-local":
 					report = "sandboxError"
+				case "typed-model":
+					report = "modelNotFound"
+				case "typed-model-snake":
+					report = "model_not_found"
 				}
 				event("turn/completed", map[string]any{"turn": map[string]any{"id": turnID, "status": "failed",
 					"error": map[string]any{"message": "connection failed in model service", "codexErrorInfo": report}}})
