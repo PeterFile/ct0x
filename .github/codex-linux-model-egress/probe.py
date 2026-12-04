@@ -142,7 +142,8 @@ def make_fixture(stage):
         return f"Zml4dHVyZQ.{body}.Zml4dHVyZQ"
 
     token = fake_jwt(account | {"type": "access"})
-    fixture = {"auth_mode": "chatgpt", "tokens": {"id_token": fake_jwt(account), "access_token": token,
+    fixture = {"auth_mode": "chatgpt", "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               "tokens": {"id_token": fake_jwt(account), "access_token": token,
         "refresh_token": "synthetic-refresh-offline", "account_id": "fixture-account",
         "oauth_provenance": {"issuer": SYNTHETIC_DOMAIN, "client_id": "fixture-client"}}}
     (payer / "fixture/synthetic-host/auth.json").write_text(encoded(fixture) + "\n")
