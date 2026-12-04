@@ -557,16 +557,17 @@ it("刷新任务详情后区分已安排、执行失败但尚无结论和已登�
   expect(refreshed.getByText("固定版本缺少工作日样本")).toBeVisible();
 });
 
-it("候选核验未完成时可以重试并翻到后续可用成员", async () => {
+it("候选核验未完成时可以安排指定成员、重试并翻页", async () => {
   const submitted = { ...task, status: "submitted", current_submission_id: "submission" };
   const candidatePath = path + "/verification-candidates?submission_id=submission";
-  const request = vi.fn(async (endpoint: string) => {
+  const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
+    if (endpoint === path + "/verification-requests" && options?.method === "POST") return { id: "request" };
     if (endpoint === tasks) return { items: [submitted] };
     if (endpoint === path) return submitted;
     if (endpoint.startsWith(candidatePath)) {
       return endpoint.includes("before=later")
         ? { items: [members[1]], next_cursor: "" }
-        : { items: [], checks_incomplete: true, next_cursor: "later" };
+        : { items: [], pending_items: [members[2]], checks_incomplete: true, next_cursor: "later" };
     }
     return { items: [] };
   });
@@ -577,8 +578,18 @@ it("候选核验未完成时可以重试并翻到后续可用成员", async () =
   const verification = within(await taskDetails.findByRole("region", { name: "成员独立验证" }));
   expect(await verification.findByText("本页部分成员尚未完成核验。")).toBeVisible();
   expect(verification.queryByText(/没有可用的独立验证成员/)).not.toBeInTheDocument();
+  const pendingPicker = await verification.findByLabelText("独立验证成员");
+  expect(within(pendingPicker).getByRole("option", { name: members[2].name + "（安排时核验）" })).toBeInTheDocument();
+  expect(within(pendingPicker).queryByRole("option", { name: members[2].name })).not.toBeInTheDocument();
+  fireEvent.change(pendingPicker, { target: { value: members[2].id } });
+  fireEvent.click(verification.getByRole("button", { name: "安排独立验证" }));
+  expect(await screen.findByText("独立验证已排队。")).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path + "/verification-requests", {
+    method: "POST", body: { verifier_member_id: members[2].id, submission_id: "submission" },
+  });
+  const callsBeforeRetry = request.mock.calls.filter(([endpoint]) => endpoint === candidatePath).length;
   fireEvent.click(verification.getByRole("button", { name: "重试核验" }));
-  await waitFor(() => expect(request.mock.calls.filter(([endpoint]) => endpoint === candidatePath)).toHaveLength(2));
+  await waitFor(() => expect(request.mock.calls.filter(([endpoint]) => endpoint === candidatePath)).toHaveLength(callsBeforeRetry + 1));
   fireEvent.click(verification.getByRole("button", { name: "下一页" }));
   const selector = await verification.findByLabelText("独立验证成员");
   expect(within(selector).getByRole("option", { name: members[1].name })).toBeInTheDocument();
