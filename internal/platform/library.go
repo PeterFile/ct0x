@@ -357,12 +357,12 @@ func (s *Service) scanSkills(ctx context.Context) error {
 	var roots, missing []skills.Root
 	for _, candidate := range candidates {
 		info, err := os.Lstat(candidate.Path)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(candidate.Path)
+		}
 		if skillRootMissing(info, err) {
 			missing = append(missing, candidate)
 			continue
-		}
-		if err == nil && info.Mode()&os.ModeSymlink != 0 {
-			info, err = os.Stat(candidate.Path)
 		}
 		if err == nil && info.IsDir() {
 			roots = append(roots, candidate)
