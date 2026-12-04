@@ -35,7 +35,9 @@ func (p *nativeReconcileProvider) InspectNativeWorker(_ context.Context, worker 
 func TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims(t *testing.T) {
 	f := newFixture(t)
 	adapter := &nativeReconcileProvider{testProvider: f.p}
-	service, err := platform.New(platform.Config{DataDir: t.TempDir(), MaxActive: 1, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, f.db, adapter)
+	config := f.serviceConfig
+	config.DataDir, config.MaxActive = t.TempDir(), 1
+	service, err := platform.New(config, f.db, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}

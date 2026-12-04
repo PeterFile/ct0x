@@ -139,6 +139,10 @@ func TestOrdinaryChatPersistsStandaloneConstraintsBeforeStarting(t *testing.T) {
 			if objective.Task != nil || scope.ThreadID == "" {
 				t.Fatalf("goal proposed work before authorization: %+v", objective)
 			}
+			if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+				AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("configuration policy")); err != nil {
+				t.Fatal(err)
+			}
 			constraintSpec := fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: routeproposal.ReadOnly}
 			if tc.routing == domain.RoutePublic {
 				published := post("visible-constraint", domain.MessageInput{Content: tc.content, ThreadID: scope.ThreadID, Routing: domain.RoutePublic}, constraintSpec)

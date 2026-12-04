@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -52,38 +53,53 @@ func checkFactPrompt(t *testing.T, req domain.RunRequest, scope domain.Scope, ta
 func TestCorrectedThreadFactStaysOutOfBoundPrompt(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "配置负责人", domain.Permanent)
-	grant := writeGrant(t, f, worker.ID, "directory after correction")
+	grant := fixtureProjectDirectoryGrant(t, f, worker.ID, domain.ReadWrite, "directory after correction")
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("thread correction policy")); err != nil {
 		t.Fatal(err)
 	}
-	post := func(thread domain.ID, content string) domain.Message {
-		return f.message(t, domain.MessageInput{ThreadID: thread, Content: content, Routing: domain.RoutePublic}, key(content)).Message
+	a := f.fixtureTopic(t, "修改文件恢复默认值", "corrected originating topic")
+	b := f.fixtureTopic(t, "核对其他规则", "corrected destination topic")
+	post := func(content string, limit routeproposal.DirectoryLimit) domain.Message {
+		t.Helper()
+		return f.routedMessage(t, domain.MessageInput{ThreadID: a.ThreadID, Content: content}, key(content),
+			fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: limit}).Message
 	}
-	a := post("", "目标：修改文件恢复默认值").Scope
-	b := post("", "新话题：核对其他规则").Scope
-	moved := post(a.ThreadID, "必须禁止修改任何文件")
-	kept := post(a.ThreadID, "必须保留变更记录")
+	moved := post("必须禁止修改任何文件", routeproposal.ReadOnly)
+	kept := post("必须保留变更记录", routeproposal.Unchanged)
 	correctFactSource(t, f, moved, b)
 	f.message(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "请简述现况", RecipientMemberIDs: []domain.ID{worker.ID}}, key("ordinary bound turn"))
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	checkFactPrompt(t, nextRun(t, f.p), a, "", 0, kept, moved)
-	begin := f.message(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "按刚才讨论的开始做"}, key("begin after correction"))
-	if begin.Task == nil || !begin.Task.WorkspaceWrite || begin.Decision != nil {
-		t.Fatalf("corrected prohibition still prevented write admission: %+v", begin)
-	}
-	task, err := f.s.Task(f.ctx, a, begin.Task.ID)
-	if err != nil || task.Mandate == nil || !slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) || strings.Contains(task.Mandate.Description, moved.Content) {
-		t.Fatalf("admission lost its original grant or inherited the corrected constraint: %+v, %v", task.Mandate, err)
+	work := f.routedMessage(t, domain.MessageInput{ThreadID: a.ThreadID, Content: "请修改文件恢复默认值"}, key("request after correction"),
+		fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant))
+	if work.Task != nil || work.Decision == nil || len(work.Deliveries) != 0 || len(work.Decision.Question.Options) != 1 ||
+		work.Decision.Question.Options[0].Effect != "dismiss" || !strings.Contains(work.Decision.Question.Text, "重新确认目录限制") ||
+		strings.Contains(work.Decision.Question.Facts, moved.Content) {
+		t.Fatalf("correcting a source disclosed its text or loosened directory restrictions: %+v", work)
 	}
 }
 
 func TestCorrectedTaskFactStaysOutOfBoundPrompt(t *testing.T) {
 	f := newFixture(t)
 	api := libraryAPI(t, f)
-	scope, task, _ := ordinaryChatWriteTask(t, f, api)
+	worker := f.member(t, "变更记录负责人", domain.Permanent)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true}, key("task prompt policy")); err != nil {
+		t.Fatal(err)
+	}
+	request := f.routedMessage(t, domain.MessageInput{Content: "请整理配置的历史变更记录", RecipientMemberIDs: []domain.ID{worker.ID}},
+		key("task prompt request"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理配置的历史变更记录"})
+	if request.Task == nil || request.Decision != nil {
+		t.Fatalf("text task did not enter the authorized queue: %+v", request)
+	}
+	scope := request.Message.Scope
+	task, err := f.s.Task(f.ctx, scope, request.Task.ID)
+	if err != nil || task.WorkspaceWrite || task.Mandate == nil || len(task.Mandate.GrantIDs) != 0 {
+		t.Fatalf("expected text work without directory grants: %+v, %v", task, err)
+	}
 	b := f.publicTopicMessage(t, "新话题：独立规则", "独立规则", "separate topic").Message.Scope
 	path := channelAPI(scope) + "/tasks/" + string(task.ID)
 	libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, path+"/work-inputs", "link-topic", "",
@@ -127,18 +143,27 @@ func TestCorrectedReplacementKeepsOlderConstraintsSuperseded(t *testing.T) {
 				scope = f.publicTopicMessage(t, "新话题：核对配置", "核对配置", "original topic").Message.Scope
 			}
 			b := f.publicTopicMessage(t, "新话题：其他要求", "其他要求", "destination topic").Message.Scope
-			post := func(content string) domain.Message {
+			post := func(content string, mode domain.WorkConstraintMode, slot int) domain.Message {
 				t.Helper()
-				in := domain.MessageInput{ThreadID: scope.ThreadID, Content: content}
 				if !taskScoped {
-					in.Routing = domain.RoutePublic
+					message := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: content, Routing: domain.RoutePublic}, key(content)).Message
+					f.seedThreadFact(t, message, domain.ThreadConstraint, slot)
+					return message
 				}
-				return f.message(t, in, key(content)).Message
+				input, err := f.s.AddWorkInput(f.ctx, scope, taskID, domain.WorkInput{Content: content, Constraint: content, ConstraintMode: mode}, key(content))
+				if err != nil {
+					t.Fatal(err)
+				}
+				page, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: input.SourceMessageID})
+				if err != nil || len(page.Items) != 1 {
+					t.Fatalf("task input lost its source: %+v, %v", input, err)
+				}
+				return page.Items[0]
 			}
-			post("补充约束：禁止修改任何文件")
-			replacement := post("修改约束：允许调整配置")
+			post("补充约束：禁止修改任何文件", domain.AppendWorkConstraint, 4)
+			replacement := post("修改约束：允许调整配置", domain.ReplaceWorkConstraint, 1)
 			correctFactSource(t, f, replacement, b)
-			latest := post("补充约束：保留操作日志")
+			latest := post("补充约束：保留操作日志", domain.AppendWorkConstraint, 4)
 			facts, err := f.s.ThreadState(f.ctx, scope)
 			if err != nil {
 				t.Fatal(err)

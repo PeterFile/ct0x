@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 )
@@ -122,11 +123,14 @@ func TestLibraryAPIRetireExperienceProvenanceBoundary(t *testing.T) {
 	retirement := f.message(t, domain.MessageInput{Content: "决定：停用旧版导出结论。", ReplyToMessageID: origin.ID,
 		Routing: domain.RoutePublic}, key("retire boundary decision")).Message
 
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true}, key("allow provenance text tasks")); err != nil {
+		t.Fatal(err)
+	}
 	completeTask := func(goalText, label string, artifacts []domain.ArtifactRef) (domain.ID, domain.Submission, domain.Review) {
 		t.Helper()
-		goal := f.message(t, domain.MessageInput{Content: "目标：" + goalText, Routing: domain.RoutePublic, ReplyToMessageID: origin.ID}, key(label+"-goal")).Message
-		work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做。", Routing: domain.RouteDirect, ReplyToMessageID: goal.ID,
-			RecipientMemberIDs: []domain.ID{member.ID}}, key(label+"-start"))
+		work := f.routedMessage(t, domain.MessageInput{Content: goalText, ThreadID: scope.ThreadID, ReplyToMessageID: origin.ID,
+			RecipientMemberIDs: []domain.ID{member.ID}}, key(label+"-start"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: goalText})
 		if work.Task == nil {
 			t.Fatalf("%s task was not opened", label)
 		}

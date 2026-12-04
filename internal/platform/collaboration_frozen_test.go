@@ -70,6 +70,16 @@ func TestSchedulerDoesNotLaunchDelegationWhileOwnerIsFrozen(t *testing.T) {
 			t.Cleanup(func() { _ = db.Close() })
 			p := &testProvider{runs: make(chan domain.RunRequest, 16)}
 			running := make(chan taskRun, 8)
+			next := func(phase string) taskRun {
+				t.Helper()
+				select {
+				case run := <-running:
+					return run
+				case <-time.After(4 * time.Second):
+					t.Fatalf("no run for %s", phase)
+					return taskRun{}
+				}
+			}
 			var ownerUnknown atomic.Bool
 			var ownerTurnID atomic.Value
 			p.run = func(runCtx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -129,11 +139,12 @@ func TestSchedulerDoesNotLaunchDelegationWhileOwnerIsFrozen(t *testing.T) {
 			if err := s.Start(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.SendMessage(ctx, scope, domain.MessageInput{ThreadID: task.ThreadID, Routing: domain.RouteDirect,
-				RecipientMemberIDs: []domain.ID{owner.ID}, Content: "讨论后请求授权"}, key("discuss")); err != nil {
-				t.Fatal(err)
+			discussion, err := s.SendMessage(ctx, scope, domain.MessageInput{ThreadID: task.ThreadID, Routing: domain.RouteDirect,
+				RecipientMemberIDs: []domain.ID{owner.ID}, Content: "讨论后请求授权"}, key("discuss"))
+			if err != nil || len(discussion.Deliveries) != 1 {
+				t.Fatalf("send authorization discussion: %+v, %v", discussion, err)
 			}
-			discRun := <-running
+			discRun := next("authorization discussion")
 			discID, err := s.AuthenticateMember(ctx, discRun.request.MCPToken)
 			if err != nil {
 				t.Fatal(err)
@@ -152,18 +163,19 @@ func TestSchedulerDoesNotLaunchDelegationWhileOwnerIsFrozen(t *testing.T) {
 			if _, err := s.AnswerDecision(ctx, decision.ID, domain.AnswerInput{Version: decision.Version, OptionIndex: &approve}, key("approve")); err != nil {
 				t.Fatal(err)
 			}
-			ownerRun := <-running
+			ownerRun := next("authorized owner attempt")
 			ownerID, err := s.AuthenticateMember(ctx, ownerRun.request.MCPToken)
 			if err != nil {
 				t.Fatal(err)
 			}
 			ownerTurnID.Store(ownerRun.request.MCPToken)
 
-			if _, err := s.SendMessage(ctx, scope, domain.MessageInput{Routing: domain.RouteDirect,
-				RecipientMemberIDs: []domain.ID{blocker.ID}, Content: "占用第二个并发槽位"}, key("block-slot")); err != nil {
-				t.Fatal(err)
+			block, err := s.SendMessage(ctx, scope, domain.MessageInput{Routing: domain.RouteDirect,
+				RecipientMemberIDs: []domain.ID{blocker.ID}, Content: "占用第二个并发槽位"}, key("block-slot"))
+			if err != nil || len(block.Deliveries) != 1 {
+				t.Fatalf("send second-slot blocker: %+v, %v", block, err)
 			}
-			blockerRun := <-running
+			blockerRun := next("second-slot blocker")
 
 			delegated, err := s.DelegateWork(ctx, ownerID.Scope, task.ID, domain.DelegationInput{
 				DelegateMemberID: child.ID, Question: "排队中的委派任务",

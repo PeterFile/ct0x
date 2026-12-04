@@ -77,7 +77,7 @@ func TestUnknownCompactionCanResumeOriginalThread(t *testing.T) {
 			}}
 			disk := &crashableCompactionStore{Store: f.db}
 			boot := func() *platform.Service {
-				service, err := platform.New(platform.Config{DataDir: data}, disk, provider)
+				service, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: data}, disk, provider)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -90,6 +90,7 @@ func TestUnknownCompactionCanResumeOriginalThread(t *testing.T) {
 			f.s = boot()
 			first := f.message(t, domain.MessageInput{Content: "约束：只使用发布清册 ALPHA-92。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("durable fact"))
 			scope := first.Message.Scope
+			f.seedThreadFact(t, first.Message, domain.ThreadConstraint, 4)
 			nextRun(t, f.p)
 			waitFor(t, func() bool {
 				runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
@@ -211,7 +212,7 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 				}
 			}
 			boot := func(db domain.Store) *platform.Service {
-				s, err := platform.New(platform.Config{DataDir: data}, db, p)
+				s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: data}, db, p)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -223,6 +224,7 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 			}
 			f.s = boot(f.db)
 			fact := f.message(t, domain.MessageInput{Content: "约束：使用当前清册 ACTIVE-92。", Routing: domain.RoutePublic}, key("active fact")).Message
+			f.seedThreadFact(t, fact, domain.ThreadConstraint, 4)
 			scope := fact.Scope
 			foreign := f.publicTopicMessage(t, "新话题：其他话题 SECRET-92", "其他话题 SECRET-92", "other thread").Message
 			oldText := "历史调查 ARCHIVE-92 " + strings.Repeat("详细资料", 125)
@@ -701,7 +703,7 @@ func TestAmbiguousCompactionRequiresExplicitRecovery(t *testing.T) {
 			f := newFixture(t)
 			worker := f.member(t, "压缩成员", domain.Permanent)
 			p := compactionProvider{testProvider: f.p, err: tc.err, compact: func(context.Context) domain.CompactionReceipt { return tc.receipt }}
-			s, err := platform.New(platform.Config{DataDir: t.TempDir()}, f.db, p)
+			s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: t.TempDir()}, f.db, p)
 			if err != nil {
 				t.Fatal(err)
 			}

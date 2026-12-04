@@ -78,6 +78,10 @@ func TestChatStartsWithAllConfirmedConstraints(t *testing.T) {
 				t.Fatalf("objective started before explicit authorization: %+v", objectiveResult)
 			}
 			objective := objectiveResult.Message
+			if _, err := f.s.SavePolicy(f.ctx, objective.Scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
+				AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("configuration policy")); err != nil {
+				t.Fatal(err)
+			}
 			thread := string(objective.ThreadID)
 			expected := map[domain.ID]domain.ThreadFactKind{objective.ID: domain.ThreadGoal}
 			record := func(id, content string, kind domain.ThreadFactKind, limit routeproposal.DirectoryLimit) {

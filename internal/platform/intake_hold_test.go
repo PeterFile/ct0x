@@ -75,16 +75,18 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 
 func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 	for _, tc := range []struct {
-		mode, hold string
-		intent     routeproposal.Intent
+		mode, hold   string
+		intent       routeproposal.Intent
+		modelSpeaker bool
 	}{
-		{"member tool", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork},
-		{"provider receipt", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork},
-		{"discussion relay", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork},
-		{"member tool", "只讨论导出只有表头，先不要执行。", routeproposal.DiscussOnly},
-		{"provider receipt", "只讨论导出只有表头。", routeproposal.DiscussOnly},
-		{"discussion relay", "只讨论导出只有表头，先不要执行。", routeproposal.DiscussOnly},
-		{"provider receipt", "请核对只有表头的描述，只引用群消息。", routeproposal.DiscussOnly},
+		{"member tool", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork, false},
+		{"provider receipt", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork, false},
+		{"discussion relay", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork, false},
+		{"member tool", "只讨论导出只有表头，先不要执行。", routeproposal.DiscussOnly, false},
+		{"provider receipt", "只讨论导出只有表头。", routeproposal.DiscussOnly, false},
+		{"discussion relay", "只讨论导出只有表头，先不要执行。", routeproposal.DiscussOnly, false},
+		{"provider receipt", "请核对只有表头的描述，只引用群消息。", routeproposal.DiscussOnly, false},
+		{"provider receipt", "大家讨论下为什么只有表头，先别执行。", routeproposal.HoldWork, true},
 	} {
 		t.Run(tc.mode+"/"+tc.hold, func(t *testing.T) {
 			mode, hold := tc.mode, tc.hold
@@ -136,10 +138,27 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				result <- err
 				return receipt, err
 			}
-			held := f.routedMessage(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: hold, Routing: domain.RouteDefault,
-				RecipientMemberIDs: []domain.ID{reporter.ID}}, key("direct hold"), fixtureRouteSpec{Intent: tc.intent})
+			in := domain.MessageInput{ThreadID: topic.ThreadID, Content: hold, Routing: domain.RouteDefault, RecipientMemberIDs: []domain.ID{reporter.ID}}
+			spec := fixtureRouteSpec{Intent: tc.intent}
+			if tc.modelSpeaker {
+				in.RecipientMemberIDs = nil
+				spec.SpeakerNames = []string{reporter.Name}
+			}
+			held := f.routedMessage(t, in, key("hold with discussion"), spec)
 			if held.Task != nil || held.Decision != nil || len(held.Deliveries) != 1 || held.Deliveries[0].RecipientMemberID != reporter.ID {
-				t.Fatalf("explicit hold did not deliver a discussion to the selected member: %+v", held)
+				t.Fatalf("hold did not deliver a discussion to the selected member: %+v", held)
+			}
+			if tc.modelSpeaker {
+				reopenFixture(t, &f)
+			}
+			if err := f.db.View(f.ctx, func(r domain.Reader) error {
+				blocked, err := r.InvestigationSourceBlocked(topic.Scope, topic.ID, topic)
+				if err == nil && blocked != (tc.intent == routeproposal.HoldWork) {
+					t.Errorf("intent %s persisted investigation hold = %t", tc.intent, blocked)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
 			}
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)

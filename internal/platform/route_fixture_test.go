@@ -74,6 +74,24 @@ func (f fixture) seedThreadFact(t *testing.T, source domain.Message, kind domain
 	}
 }
 
+func scriptedFixtureRoutes(byMessage map[string]fixtureRouteSpec) testMessageRouter {
+	return func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
+		if _, ok := ctx.Value(fixtureRouteKey{}).(fixtureRouteSpec); ok {
+			return fixtureDiscussion(ctx, req)
+		}
+		var input struct {
+			Message string `json:"message"`
+		}
+		if err := json.Unmarshal([]byte(req.Prompt()), &input); err != nil {
+			return routeproposal.Proposal{}, err
+		}
+		if spec, ok := byMessage[input.Message]; ok {
+			ctx = context.WithValue(ctx, fixtureRouteKey{}, spec)
+		}
+		return fixtureDiscussion(ctx, req)
+	}
+}
+
 func fixtureDiscussion(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
 	spec, ok := ctx.Value(fixtureRouteKey{}).(fixtureRouteSpec)
 	if !ok {

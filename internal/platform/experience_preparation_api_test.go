@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/provider"
 )
@@ -283,7 +284,9 @@ func approvePreparationParent(t *testing.T, f fixture, api *http.Server) (domain
 		Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxAdmissions: 2}), http.StatusOK)
 	origin := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, path+"/messages", "goal", "",
 		domain.MessageInput{Content: "目标：核对旧版 CSV 导出", Routing: domain.RoutePublic}), http.StatusCreated).Message
-	work := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, path+"/messages", "start", "",
+	f.seedThreadFact(t, origin, domain.ThreadGoal, 0)
+	workAPI := routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.BeginWork, Goal: "核对旧版 CSV 导出"})
+	work := libraryResponse[domain.MessageResult](t, libraryRequest(t, workAPI, http.MethodPost, path+"/messages", "start", "",
 		domain.MessageInput{Content: "按刚才讨论的开始做", ThreadID: origin.ThreadID}), http.StatusCreated)
 	if work.Decision == nil || work.Decision.Question.Action != domain.AuthorizeWork {
 		t.Fatalf("chat did not ask the user to authorize the task: %+v", work)

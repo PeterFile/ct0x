@@ -16,6 +16,7 @@ import (
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
 	"agentworkspace/internal/provider"
 )
 
@@ -75,7 +76,7 @@ func memberReplayFixtureHTTP(t *testing.T, method, endpoint, key, auth string, i
 	return reply
 }
 
-func startMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, input any) (fixture, domain.Member, <-chan memberReplayFixtureReply, func()) {
+func startMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, input any, routers ...platform.MessageRouter) (fixture, domain.Member, <-chan memberReplayFixtureReply, func()) {
 	t.Helper()
 	args, err := json.Marshal(input)
 	if err != nil {
@@ -107,7 +108,7 @@ func startMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, i
 	d.Env = []string{"TMPDIR=" + os.TempDir(), "GORACE=atexit_sleep_ms=0", "AW_MEMBER_REPLAY_GATE=" + gate.URL,
 		"AW_MEMBER_REPLAY_TOOL=" + string(tool), "AW_MEMBER_REPLAY_ARGS=" + string(args)}
 	d.Timeout = 15 * time.Second
-	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d), routers...)
 	t.Cleanup(finish)
 	f, owner := genericEvidenceMember(t, s, d.ID)
 	return f, owner, active, finish

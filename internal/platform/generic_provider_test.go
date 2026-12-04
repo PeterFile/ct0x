@@ -449,7 +449,7 @@ func genericEvidenceDescriptor(t *testing.T, root, mode string, transport provid
 		Capabilities: domain.AdapterCapabilities{MCP: transport == provider.TransportACP}}
 }
 
-func openGenericEvidenceService(t *testing.T, root string, registry *provider.Registry) (*platform.Service, func()) {
+func openGenericEvidenceService(t *testing.T, root string, registry *provider.Registry, routers ...platform.MessageRouter) (*platform.Service, func()) {
 	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
@@ -458,7 +458,11 @@ func openGenericEvidenceService(t *testing.T, root string, registry *provider.Re
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data"), MessageRouter: testMessageRouter(fixtureDiscussion), MCPURL: "http://" + address + domain.MemberMCPPath}, db, registry)
+	var router platform.MessageRouter = testMessageRouter(fixtureDiscussion)
+	if len(routers) > 0 {
+		router = routers[0]
+	}
+	s, err := platform.New(platform.Config{DataDir: filepath.Join(root, "data"), MessageRouter: router, MCPURL: "http://" + address + domain.MemberMCPPath}, db, registry)
 	if err != nil {
 		_ = db.Close()
 		t.Fatal(err)

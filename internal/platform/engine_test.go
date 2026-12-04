@@ -64,11 +64,14 @@ func key(s string) domain.Mutation {
 }
 
 type fixture struct {
-	ctx   context.Context
-	s     *platform.Service
-	db    *store.Store
-	p     *testProvider
-	scope domain.Scope
+	ctx           context.Context
+	s             *platform.Service
+	db            *store.Store
+	p             *testProvider
+	scope         domain.Scope
+	databasePath  string
+	serviceConfig platform.Config
+	executor      domain.Provider
 }
 
 func newFixture(t *testing.T, adapters ...provider.AdapterDescriptor) fixture {
@@ -82,7 +85,8 @@ func newFixtureWithRouter(t *testing.T, router platform.MessageRouter, projectRo
 	if projectRoot == "" {
 		projectRoot = dir
 	}
-	db, err := store.Open(filepath.Join(dir, "workspace.db"))
+	databasePath := filepath.Join(dir, "workspace.db")
+	db, err := store.Open(databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +100,8 @@ func newFixtureWithRouter(t *testing.T, router platform.MessageRouter, projectRo
 	if len(adapters) > 0 {
 		executor = newGenericEvidenceRegistry(t, p, adapters...)
 	}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MessageRouter: router}, db, executor)
+	config := platform.Config{DataDir: filepath.Join(dir, "data"), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MessageRouter: router}
+	s, err := platform.New(config, db, executor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +122,8 @@ func newFixtureWithRouter(t *testing.T, router platform.MessageRouter, projectRo
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fixture{ctx: ctx, s: s, db: db, p: p, scope: domain.Scope{ProjectID: pr.ID, ChannelID: ch.ID}}
+	return fixture{ctx: ctx, s: s, db: db, p: p, scope: domain.Scope{ProjectID: pr.ID, ChannelID: ch.ID},
+		databasePath: databasePath, serviceConfig: config, executor: executor}
 }
 
 func (f fixture) member(t *testing.T, name string, lifecycle domain.MemberLifecycle) domain.Member {
@@ -480,7 +486,9 @@ func (tx worktreeReceiptTransaction) InsertAudit(a domain.AuditEvent) error {
 func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	f := newFixture(t)
 	receipts := &worktreeReceiptStore{Store: f.db}
-	service, err := platform.New(platform.Config{DataDir: t.TempDir(), MaxActive: 2, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, receipts, f.p)
+	config := f.serviceConfig
+	config.DataDir = t.TempDir()
+	service, err := platform.New(config, receipts, f.executor)
 	if err != nil {
 		t.Fatal(err)
 	}

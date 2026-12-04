@@ -134,7 +134,7 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	if window == fallbackLaunchWindow {
 		adapter = launchRecoveryRegistry(t, p, "offline-fixture")
 	}
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, adapter)
+	s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: filepath.Join(dir, "data")}, db, adapter)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,11 +340,15 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
+			exited := make(chan struct{})
+			var waitErr error
+			go func() {
+				waitErr = cmd.Wait()
+				close(exited)
+			}()
 			defer func() {
 				_ = cmd.Process.Kill()
-				if cmd.ProcessState == nil {
-					_ = cmd.Wait()
-				}
+				<-exited
 				if crash.Process.PGID > 1 {
 					if state, err := watcher.Inspect(context.Background(), crash.Process); err == nil && state == domain.ProcessMatching {
 						_ = syscall.Kill(-crash.Process.PGID, syscall.SIGKILL)
@@ -356,7 +360,12 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 				if json.Unmarshal(data, &crash) == nil && crash.TurnID != "" {
 					break
 				}
-				time.Sleep(15 * time.Millisecond)
+				select {
+				case <-exited:
+					output, _ := os.ReadFile(log.Name())
+					t.Fatalf("launch fixture exited before the boundary: %v\n%s", waitErr, output)
+				case <-time.After(15 * time.Millisecond):
+				}
 			}
 			if crash.TurnID == "" {
 				output, _ := os.ReadFile(log.Name())
@@ -375,7 +384,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 			if err := cmd.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
-			_ = cmd.Wait()
+			<-exited
 			db, err := store.Open(filepath.Join(dir, "workspace.db"))
 			if err != nil {
 				t.Fatal(err)
@@ -409,7 +418,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 					adapter = registryWithBootID{Registry: registry, bootID: launcher.replacementBoot}
 				}
 			}
-			s, err := platform.New(platform.Config{DataDir: filepath.Join(dir, "data")}, db, adapter)
+			s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: filepath.Join(dir, "data")}, db, adapter)
 			if err != nil {
 				t.Fatal(err)
 			}

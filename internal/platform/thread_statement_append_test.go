@@ -2,25 +2,28 @@ package platform_test
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"testing"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
 func TestThreadConstraintAppendsPreserveRevisionsAndSources(t *testing.T) {
 	f := newFixture(t)
-	post := func(thread domain.ID, content string) domain.Message {
+	scope := f.fixtureTopic(t, "核对清单", "checklist topic")
+	destination := f.fixtureTopic(t, "其他要求", "other requirements topic")
+	goal := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "目标：核对配置", Routing: domain.RoutePublic}, key("goal")).Message
+	f.seedThreadFact(t, goal, domain.ThreadGoal, 0)
+	addConstraint := fixtureRouteSpec{Intent: routeproposal.AddConstraint}
+	post := func(content string) domain.Message {
 		t.Helper()
-		in := domain.MessageInput{ThreadID: thread, Content: content, Routing: domain.RoutePublic}
-		return f.message(t, in, key(content)).Message
+		return f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: content}, key(content), addConstraint).Message
 	}
-	scope := post("", "新话题：核对清单").Scope
-	destination := post("", "新话题：其他要求").Scope
-	goal := post(scope.ThreadID, "目标：核对配置")
-	original := post(scope.ThreadID, "补充约束：保留原始配置")
-	moved := post(scope.ThreadID, "补充约束：核对旧配置")
+	original := post("补充约束：保留原始配置")
+	moved := post("补充约束：核对旧配置")
 	correctFactSource(t, f, moved, destination)
 
 	before, err := f.s.ThreadState(f.ctx, scope)
@@ -39,8 +42,9 @@ func TestThreadConstraintAppendsPreserveRevisionsAndSources(t *testing.T) {
 		go func() {
 			<-start
 			content := fmt.Sprintf("补充约束：核对第 %d 项", i+1)
-			in := domain.MessageInput{ThreadID: scope.ThreadID, Content: content, Routing: domain.RoutePublic}
-			result, err := f.s.SendMessage(f.ctx, f.scope, in, key(content))
+			in := domain.MessageInput{ThreadID: scope.ThreadID, Content: content}
+			ctx := context.WithValue(f.ctx, fixtureRouteKey{}, addConstraint)
+			result, err := f.s.SendMessage(ctx, f.scope, in, key(content))
 			results <- outcome{result.Message, err}
 		}()
 	}
@@ -59,7 +63,7 @@ func TestThreadConstraintAppendsPreserveRevisionsAndSources(t *testing.T) {
 	slices.SortFunc(appended, func(a, b domain.Message) int { return cmp.Compare(a.Sequence, b.Sequence) })
 
 	reopenFixture(t, &f)
-	replay := post(scope.ThreadID, original.Content)
+	replay := post(original.Content)
 	if replay.ID != original.ID || replay.Sequence != original.Sequence {
 		t.Fatalf("retry after reopening returned %+v, want original message %s at sequence %d", replay, original.ID, original.Sequence)
 	}

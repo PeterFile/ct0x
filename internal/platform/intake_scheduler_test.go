@@ -136,7 +136,7 @@ func TestSchedulerKeepsPriorityWhenTurnFinishesBetweenPages(t *testing.T) {
 	persistQueuedInputs(t, f, other, []queuedInput{{worker.ID, independent, "message", at.Add(2 * time.Second)}})
 
 	gate := wakeupPageGate{Store: f.db, reached: make(chan struct{}), resume: make(chan struct{})}
-	s, err := platform.New(platform.Config{DataDir: t.TempDir(), MaxActive: 3}, gate, f.p)
+	s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: t.TempDir(), MaxActive: 3}, gate, f.p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestSchedulerSkipsAFullBacklogBehindUnknownMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.p.run = nil
-	s, err := platform.New(platform.Config{DataDir: t.TempDir(), MaxActive: 2}, f.db, f.p)
+	s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: t.TempDir(), MaxActive: 2}, f.db, f.p)
 	if err != nil {
 		t.Fatal(err)
 	}

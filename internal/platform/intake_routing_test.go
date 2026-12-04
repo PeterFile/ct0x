@@ -79,7 +79,7 @@ func TestTopicCandidateRoutingAcrossNoise(t *testing.T) {
 	}
 	for range len(cases) + 1 {
 		run := nextRun(t, f.p)
-		if !strings.Contains(run.Prompt, final) {
+		if runInput(t, run) != final {
 			continue
 		}
 		if !strings.Contains(run.Prompt, "必须兼容旧版 CSV") || strings.Contains(run.Prompt, "周末样本") ||

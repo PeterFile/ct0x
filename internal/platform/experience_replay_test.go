@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -69,7 +70,12 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 	origin := f.message(t, domain.MessageInput{Content: "目标：核对旧版 CSV 导出", Routing: domain.RoutePublic}, key("experience goal")).Message
 	confirm := f.message(t, domain.MessageInput{Content: "确认：保留旧版导出器", ReplyToMessageID: origin.ID,
 		Routing: domain.RoutePublic}, key("experience confirmation")).Message
-	work := f.message(t, domain.MessageInput{Content: "按刚才讨论的开始做", ThreadID: origin.ThreadID}, key("experience start"))
+	if _, err := f.s.SavePolicy(f.ctx, origin.Scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true}, key("allow experience text task")); err != nil {
+		t.Fatal(err)
+	}
+	work := f.routedMessage(t, domain.MessageInput{Content: "请核对旧版 CSV 导出", ThreadID: origin.ThreadID,
+		RecipientMemberIDs: []domain.ID{owner.ID}}, key("experience start"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "核对旧版 CSV 导出"})
 	if work.Task == nil {
 		t.Fatal("chat did not admit the fixture task")
 	}

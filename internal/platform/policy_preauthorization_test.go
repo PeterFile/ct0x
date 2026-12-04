@@ -384,10 +384,10 @@ func TestInvestigationRuleUsesOnlyTrustedScopedClue(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, thread := range []domain.MessageResult{other, origin} {
-				request := f.message(t, domain.MessageInput{ThreadID: thread.Message.ThreadID, Content: "请在此记录发现的现象。",
-					RecipientMemberIDs: []domain.ID{reporter.ID}, Routing: domain.RouteDirect}, key(thread.Message.Content))
-				if request.Task != nil || request.Decision != nil {
-					t.Fatal("discussion setup opened a task")
+				request := f.routedMessage(t, domain.MessageInput{ThreadID: thread.Message.ThreadID, Content: "请在此记录发现的现象。",
+					RecipientMemberIDs: []domain.ID{reporter.ID}}, key(thread.Message.Content), fixtureRouteSpec{Intent: routeproposal.Discuss})
+				if request.Task != nil || request.Decision != nil || len(request.Deliveries) != 1 || request.Deliveries[0].RecipientMemberID != reporter.ID {
+					t.Fatalf("discussion setup changed its routing or authority: %+v", request)
 				}
 				if mode == "member tool" {
 					select {

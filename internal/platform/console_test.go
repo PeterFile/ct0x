@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
@@ -334,9 +335,11 @@ func TestConsoleQuestionsStaySeparateAcrossScopes(t *testing.T) {
 	f := newFixture(t)
 	one := f.member(t, "第一话题成员", domain.Permanent)
 	two := f.member(t, "第二话题成员", domain.Permanent)
-	oneTopic := f.message(t, domain.MessageInput{Content: "告警验证 GAP-101", Routing: domain.RouteDirect,
+	oneScope := f.fixtureTopic(t, "告警验证 GAP-101", "first gap scope")
+	twoScope := f.fixtureTopic(t, "告警验证 GAP-102", "second gap scope")
+	oneTopic := f.message(t, domain.MessageInput{ThreadID: oneScope.ThreadID, Content: "告警验证 GAP-101", Routing: domain.RouteDirect,
 		RecipientMemberIDs: []domain.ID{one.ID}}, key("first gap topic"))
-	twoTopic := f.message(t, domain.MessageInput{Content: "告警验证 GAP-102", Routing: domain.RouteDirect,
+	twoTopic := f.message(t, domain.MessageInput{ThreadID: twoScope.ThreadID, Content: "告警验证 GAP-102", Routing: domain.RouteDirect,
 		RecipientMemberIDs: []domain.ID{two.ID}}, key("second gap topic"))
 	if oneTopic.Message.ThreadID == twoTopic.Message.ThreadID {
 		t.Fatal("expected distinct topics")
@@ -353,9 +356,11 @@ func TestConsoleQuestionsStaySeparateAcrossScopes(t *testing.T) {
 func TestConsoleCorrectionWithdrawsPendingAuthorization(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "执行成员", domain.Permanent)
-	_ = writeGrant(t, f, worker.ID, "correction grant")
+	grant := writeGrant(t, f, worker.ID, "correction grant")
 	request := func(issue string) domain.MessageResult {
-		return f.message(t, domain.MessageInput{Content: "请修改文件 " + issue + "。", RecipientMemberIDs: []domain.ID{worker.ID}}, key(issue))
+		scope := f.fixtureTopic(t, issue, issue)
+		return f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请修改文件 " + issue + "。",
+			RecipientMemberIDs: []domain.ID{worker.ID}}, key(issue), policyDirectoryProposal(grant, routeproposal.WorkspaceWrite))
 	}
 	first, other := request("GAP-201"), request("GAP-202")
 	if first.Decision == nil || other.Decision == nil || first.Message.ThreadID == other.Message.ThreadID {
@@ -407,8 +412,9 @@ func TestConsoleCorrectionWithdrawsPendingAuthorization(t *testing.T) {
 func TestConsolePreviouslyCorrectedPolicyReplyIsAbsentFromPending(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "执行成员", domain.Permanent)
-	_ = writeGrant(t, f, worker.ID, "policy reply grant")
-	first := f.message(t, domain.MessageInput{Content: "请修改文件 GAP-301。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("original policy request"))
+	grant := writeGrant(t, f, worker.ID, "policy reply grant")
+	first := f.routedMessage(t, domain.MessageInput{Content: "请修改文件 GAP-301。", RecipientMemberIDs: []domain.ID{worker.ID}},
+		key("original policy request"), policyDirectoryProposal(grant, routeproposal.WorkspaceWrite))
 	other := f.publicTopicMessage(t, "新话题：后续工作", "后续工作", "policy reply destination")
 	if first.Decision == nil || first.Message.ThreadID == other.Message.ThreadID {
 		t.Fatal("expected an authorization request and another topic")
@@ -450,7 +456,8 @@ func TestConsoleManualReviewClosesOnlyItsSubmissionDecision(t *testing.T) {
 			f, task, sub := submitForVerification(t, false, false)
 			scope := f.scope
 			scope.ThreadID = task.ThreadID
-			other := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请写一份独立的规划记录。"}, key("unrelated review decision"))
+			other := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请写一份独立的规划记录。"},
+				key("unrelated review decision"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
 			pending, err := f.s.PendingDecisions(f.ctx, scope, domain.PageQuery{})
 			if err != nil || other.Decision == nil || len(pending.Items) != 2 {
 				t.Fatalf("expected submission and unrelated decisions: %d %v", len(pending.Items), err)

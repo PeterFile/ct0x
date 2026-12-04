@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -500,5 +501,52 @@ func TestMessageRouteExplicitDirectWorksOfflineWithoutWorkAuthority(t *testing.T
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMessageRouteRejectsAnOutAndBackQuoteCorrection(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	f, _ := routedFixture(t, testMessageRouter(func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
+		close(entered)
+		select {
+		case <-ctx.Done():
+			return routeproposal.Proposal{}, ctx.Err()
+		case <-release:
+			return req.Decode(strings.NewReader(discussionRoute))
+		}
+	}))
+	first := f.publicTopicMessage(t, "待引用文字", "最初话题", "correction source")
+	target := f.publicTopicMessage(t, "目的文本", "指明的接收话题", "correction destination")
+	worker := f.member(t, "接收引用的成员", domain.Permanent)
+	in := domain.MessageInput{Content: "请对照引文", ThreadID: target.Message.ThreadID, ReplyToMessageID: first.Message.ID,
+		RecipientMemberIDs: []domain.ID{worker.ID}}
+	type response struct {
+		result domain.MessageResult
+		err    error
+	}
+	done := make(chan response, 1)
+	go func() {
+		result, err := f.s.SendMessage(f.ctx, f.scope, in, key("pending comparison"))
+		done <- response{result, err}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(4 * time.Second):
+		t.Fatal("model was not called for the explicit destination and same-channel reference")
+	}
+	for i, thread := range []domain.ID{target.Message.ThreadID, first.Message.ThreadID} {
+		if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: first.Message.ID, ThreadID: thread},
+			key(fmt.Sprintf("move referenced message-%d", i))); err != nil {
+			close(release)
+			t.Fatal(err)
+		}
+	}
+	close(release)
+	got := <-done
+	if got.err != nil || got.result.Message.Route == nil || got.result.Message.Route.Status != domain.MessageRouteUnavailable ||
+		!strings.Contains(got.result.Message.Route.Detail, "范围已变化") ||
+		got.result.Message.ThreadID != target.Message.ThreadID || got.result.Message.ReplyToMessageID != first.Message.ID ||
+		len(got.result.Deliveries) != 0 || got.result.Task != nil || got.result.Decision != nil {
+		t.Fatalf("returned quote was treated as the original proposal generation: %+v", got)
 	}
 }

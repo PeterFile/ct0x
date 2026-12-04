@@ -233,7 +233,7 @@ func (s *Service) commitRoutedMessage(tx domain.Transaction, events *[]domain.Ev
 			return out, err
 		}
 	}
-	if proposal.Intent == routeproposal.HoldWork && len(envelope.Snapshot.Recipients) == 0 {
+	if proposal.Intent == routeproposal.HoldWork && len(recipients) == 0 {
 		return out, nil
 	}
 	for _, recipient := range recipients {
