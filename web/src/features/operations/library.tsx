@@ -10,6 +10,7 @@ import {
   projectPath, query, scopedQuery, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
+import { ArtifactPreview } from "../chat/MessageContent";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -112,6 +113,7 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
   const versions = usePage<ArtifactVersion>(context, versionPath);
   const [selected, setSelected] = useState<string>();
   const [comparison, setComparison] = useState<{ target: string; base: string }>();
+  const [previewVersion, setPreviewVersion] = useState<string>();
   const [sharing, setSharing] = useState(false);
   const version = selected ?? artifact.current_version_id;
   const versionEndpoint = version ? versionPath + "/" + id(version) : undefined;
@@ -140,8 +142,15 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
           ["来源操作", content.data.version.source_operation_id],
         ]} />
       </details>
-      <h4>{content.data.encoding === "utf-8" ? "版本正文" : "版本正文（Base64）"}</h4>
-      <pre>{content.data.content}</pre>
+      {content.data.encoding === "utf-8" ? <>
+        <h4>版本正文</h4>
+        <pre>{content.data.content}</pre>
+      </> : versionEndpoint && <>
+        <button type="button" onClick={() => setPreviewVersion(version)}>预览或下载</button>
+        {previewVersion === version && <ArtifactPreview key={version}
+          reference={{ url: versionEndpoint + "/content", name: artifact.name }}
+          content={content.data} onClose={() => setPreviewVersion(undefined)} />}
+      </>}
     </>}</Data>}
     {!!version && !!versions.data?.items.some(item => item.id !== version) && <Form key={version} onSubmit={data =>
       setComparison({ target: version, base: value(data, "against") })}>
