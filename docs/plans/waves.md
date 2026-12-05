@@ -44,7 +44,7 @@ flowchart TD
 - **一步到位交付物**：
   1. 在 `internal/store/target_v1.sql` 一次补齐 3 处结构缺口并清理注释漂移：新增工作空间级 `agent_profiles` 一等表（替换单频道内嵌 JSON 预设目录）、`sessions` 长会话压缩状态与覆盖锚点列、`attempts` 可选 Coding Git worktree 绑定列，并固化 `turns.receipt_json` 的 `usage` / `cache_read_tokens` 结构约定。
   2. 彻底删除 `internal/domain/` 下 28 个旧群组文件，替换为精简的 `target_v1` 值类型、状态枚举、错误码，以及供并行轨道解耦编译的核心 Go 端口接口（`Store`、`Provider`、`Service`、`EventBus`）。
-  3. 冻结 `web/src/api/types.ts`，明确 REST 路径、JSON `snake_case` 载荷、有界 SSE `/api/v1/events` 事件帧与固定 MCP 工具目录。集成契约包含 `aw_member` 的 19 项工具和 `aw_verifier` 的 2 项工具。
+  3. 冻结 `web/src/api/types.ts`，明确 REST 路径、JSON `snake_case` 载荷、有界 SSE `/api/v1/events` 事件帧与固定 MCP 工具目录。集成契约包含 `aw_member` 的 20 项工具和 `aw_verifier` 的 2 项工具。
 - **退出验证**：`go vet ./internal/domain/... ./internal/store/...`、`go test -race ./internal/domain/... ./internal/store/...`（含新 DDL 与旧库中文拒斥测试）与 `cd web && npm run typecheck` 全绿，快进合回 `arch-convergence`。
 
 ## 四、6 条文件完全互斥的并行轨道
@@ -100,14 +100,14 @@ flowchart TD
 | 编号 | 归属轨道与门禁 | 项目名称 | 一步到位完成标准 | 对应不变量 |
 | --- | --- | --- | --- | --- |
 | `B01` | 阶段 0 / 轨道 A | `target_v1` 缺口补齐与单遍事务仓储 | 阶段 0 一次补齐表结构与 `domain`；轨道 A 交付全部单遍 `BEGIN IMMEDIATE` 事务与零 `SQLITE_BUSY` 并发测试 | `INV-01`, `INV-09`, `INV-15` |
-| `B02` | 轨道 B / C / E / F | Prompt 结构与跨轮缓存命中率重构 | `aw_member` 的固定 19 项工具、稳定 `ContextPack` 前缀与持久序号、稳定 `prompt_cache_key` 与增量续接、用量与缓存回执落盘及展示 | `INV-05`, `INV-17`, `INV-18` |
+| `B02` | 轨道 B / C / E / F | Prompt 结构与跨轮缓存命中率重构 | `aw_member` 的固定 20 项工具、稳定 `ContextPack` 前缀与持久序号、稳定 `prompt_cache_key` 与增量续接、用量与缓存回执落盘及展示 | `INV-05`, `INV-17`, `INV-18` |
 | `B03` | 轨道 B | `internal/provider` 原生执行与门禁耗时 | 使用 Pi MCP 扩展、只读 `PI_CODING_AGENT_DIR`、Codex AppServer 与 `Setpgid`、`boot_id`。以隔离的离线桩验证进程身份和终态 | `INV-06`, `INV-07`, `INV-16` |
 | `B04` | 轨道 D / E / F | 整块替换旧群组双轨与轮询 | 项目与频道路由、原生 MCP 和 SSE 单轨运行。 | `INV-01`, `INV-02`, `INV-18` |
 | `F01` | 轨道 A/D/E/F → M1 | `Project/Channel`、打开文件夹与 8 参数启动 | 完整 `Workspace -> Project -> Channel` 导航、打开已有文件夹（默认 `chat_only`）或无目录新建、跨项目隔离与 8 参数启动 | `INV-01`, `INV-02`, `INV-03` |
 | `F02` | 轨道 A/D/E/F → M1 | 成员全生命周期与临时成员退出交接 | 固定/临时成员增查改退全通；退出保历史成果；临时成员退出冻结任务至 `handover_pending` 并推送交接待决 | `INV-04`, `INV-09` |
 | `F03` | 轨道 A/D/E/F → M1 | 零成员群后台隐身调度与预设模板 | 基于 `agent_profiles` 与 `channel_dispatch_intents` 实现零成员自动选人/拉预设/获准创员，前端支持模板管理，后台隐身不扩权 | `INV-08`, `INV-09`, `INV-10` |
 | `F04` | 轨道 D/E/F → M1 | 原创单壳聊天与有界 SSE `/api/v1/events` | 上线有界 SSE `/api/v1/events` 与断线游标补齐；干净聊天支持引用回复（保草稿、跳原话）、结构化 `@member_id` 去重与话题纠偏 | `INV-08`, `INV-18`, `INV-19` |
-| `F05` | 轨道 B/E/F → M1 | 回环 MCP 与双 CLI 对等工具 | `/api/v1/member-tools/mcp` 提供 19 项成员工具，`/api/v1/verifier-tools/mcp` 仅提供 2 项提交验证工具。Pi 与 Codex 使用服务端绑定的执行身份。伪造参数返回 `-32602` | `INV-05`, `INV-06`, `INV-07` |
+| `F05` | 轨道 B/E/F → M1 | 回环 MCP 与双 CLI 对等工具 | `/api/v1/member-tools/mcp` 提供 20 项成员工具，`/api/v1/verifier-tools/mcp` 仅提供 2 项提交验证工具。Pi 与 Codex 使用服务端绑定的执行身份。伪造参数返回 `-32602` | `INV-05`, `INV-06`, `INV-07` |
 | `F06` | 轨道 A/B/D/E/F → M1 | 双层并发锁与 Tier 1 崩溃一键对账 | 会话单活与跨项目物理写互斥；`cancel` 返回 `202` 持锁；`/reconcile` 核验 `pgid`/`boot_id`（`412` 防复用），无写操作一键 `200` 释锁 | `INV-15`, `INV-16` |
 | `F07` | 轨道 A/D/E/F → M2 | 三档策略模板、频道覆盖与越级影子预览 | `chat_only`/`read_only_collab`/`authorized_write` 模板加频道/话题覆盖；越级操作弹出影子预览卡片支持单次或永久放行 | `INV-03`, `INV-11` |
 | `F08` | 轨道 A/C/D/E/F → M2 | 多目录授权增查改撤、限域读写与 Tier 2 写对账 | 多目录授权完整增查改撤与不可恢复撤权；跨项目同物理目录写互斥、只读并发；未决写崩溃返回 `428`，核对预像与磁盘 SHA-256 确认后 `200` 释锁 | `INV-02`, `INV-03`, `INV-15`, `INV-16` |

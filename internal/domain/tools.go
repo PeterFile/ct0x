@@ -90,7 +90,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 19
+const MemberToolCount = 20
 const VerifierMCPName = "aw_verifier"
 const VerifierMCPPath = "/api/v1/verifier-tools/mcp"
 const VerifierToolCount = 2
@@ -98,26 +98,27 @@ const VerifierToolCount = 2
 type ToolName string
 
 const (
-	ToolListMembers           ToolName = "list_members"
-	ToolCreateMember          ToolName = "create_member"
-	ToolSendMessage           ToolName = "send_message"
-	ToolReadChannel           ToolName = "read_channel"
-	ToolSearchHistory         ToolName = "search_history"
-	ToolReadHistory           ToolName = "read_history"
-	ToolPublishRunExplanation ToolName = "publish_run_explanation"
-	ToolCreateTask            ToolName = "create_task"
-	ToolProposeTaskDecision   ToolName = "propose_task_decision"
-	ToolDelegateWork          ToolName = "delegate_work"
-	ToolHandbackWork          ToolName = "handback_work"
-	ToolSubmitResult          ToolName = "submit_result"
-	ToolPublishArtifact       ToolName = "publish_artifact"
-	ToolReadArtifact          ToolName = "read_artifact"
-	ToolSearchSkills          ToolName = "search_skills"
-	ToolLoadSkill             ToolName = "load_skill"
-	ToolSearchExperiences     ToolName = "search_project_experiences"
-	ToolRecordExperience      ToolName = "record_project_experience"
-	ToolCreateSkillDraft      ToolName = "create_skill_draft"
-	ToolRecordVerification    ToolName = "record_verification"
+	ToolListMembers            ToolName = "list_members"
+	ToolCreateMember           ToolName = "create_member"
+	ToolSendMessage            ToolName = "send_message"
+	ToolReadChannel            ToolName = "read_channel"
+	ToolSearchHistory          ToolName = "search_history"
+	ToolReadHistory            ToolName = "read_history"
+	ToolPublishRunExplanation  ToolName = "publish_run_explanation"
+	ToolCreateTask             ToolName = "create_task"
+	ToolProposeTaskDecision    ToolName = "propose_task_decision"
+	ToolDelegateWork           ToolName = "delegate_work"
+	ToolHandbackWork           ToolName = "handback_work"
+	ToolSubmitResult           ToolName = "submit_result"
+	ToolPublishArtifact        ToolName = "publish_artifact"
+	ToolReadArtifact           ToolName = "read_artifact"
+	ToolListWorkspaceDirectory ToolName = "list_workspace_directory"
+	ToolSearchSkills           ToolName = "search_skills"
+	ToolLoadSkill              ToolName = "load_skill"
+	ToolSearchExperiences      ToolName = "search_project_experiences"
+	ToolRecordExperience       ToolName = "record_project_experience"
+	ToolCreateSkillDraft       ToolName = "create_skill_draft"
+	ToolRecordVerification     ToolName = "record_verification"
 )
 
 type ToolPage struct {
@@ -272,12 +273,45 @@ type ToolReadArtifactInput struct {
 	ArtifactRef
 	ReadGrantID ID     `json:"read_grant_id,omitempty"`
 	Path        string `json:"path,omitempty"`
+	Offset      *int64 `json:"offset,omitempty"`
+	Length      int    `json:"length,omitempty"`
+	Encoding    string `json:"encoding,omitempty"`
+	Revision    string `json:"revision,omitempty"`
 }
 
 type ToolReadArtifactResult struct {
 	*ArtifactContent
-	Path string  `json:"path,omitempty"`
-	Text *string `json:"text,omitempty"`
+	Path          string  `json:"path,omitempty"`
+	Text          *string `json:"text,omitempty"`
+	Base64        *string `json:"base64,omitempty"`
+	ChunkEncoding string  `json:"chunk_encoding,omitempty"`
+	FileSize      *int64  `json:"file_size,omitempty"`
+	ChunkSHA256   string  `json:"chunk_sha256,omitempty"`
+	Revision      string  `json:"revision,omitempty"`
+	NextOffset    *int64  `json:"next_offset,omitempty"`
+}
+
+const MaxWorkspaceReadChunkBytes = 1 << 17
+
+type ToolListWorkspaceDirectoryInput struct {
+	ReadGrantID ID     `json:"read_grant_id"`
+	Path        string `json:"path,omitempty"`
+	Limit       int    `json:"limit,omitempty"`
+	After       string `json:"after,omitempty"`
+	Revision    string `json:"revision,omitempty"`
+}
+
+type WorkspaceDirectoryEntry struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	Size int64  `json:"size"`
+}
+
+type ToolListWorkspaceDirectoryResult struct {
+	Path      string                    `json:"path"`
+	Items     []WorkspaceDirectoryEntry `json:"items"`
+	NextAfter string                    `json:"next_after,omitempty"`
+	Revision  string                    `json:"revision"`
 }
 
 const MaxMCPToolPayloadBytes = 1 << 20

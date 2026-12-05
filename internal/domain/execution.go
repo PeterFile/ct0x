@@ -487,6 +487,8 @@ type WorkspaceRead struct {
 	GrantID     ID        `json:"grant_id"`
 	SHA256      string    `json:"sha256"`
 	Size        int64     `json:"size"`
+	Offset      int64     `json:"offset,omitempty"`
+	FileSize    int64     `json:"file_size,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 

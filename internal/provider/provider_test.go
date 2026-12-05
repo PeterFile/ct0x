@@ -195,7 +195,7 @@ func TestProviderFixture(t *testing.T) {
 			if strings.HasSuffix(endpoint, domain.VerifierMCPPath) {
 				tools["read_artifact"], tools["record_verification"] = map[string]any{}, map[string]any{}
 			} else {
-				for i := range 19 {
+				for i := range domain.MemberToolCount {
 					tools[fmt.Sprint(i)] = map[string]any{}
 				}
 				if mode == "warm-schema-changed" {

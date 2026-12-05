@@ -32,14 +32,14 @@ func TestStageCrossRootCannotAccessActivePayload(t *testing.T) {
 				must(t, err)
 				rel = filepath.ToSlash(rel)
 				top := strings.Split(rel, "/")[0]
-				entries, err := other.List(context.Background(), ".")
+				entries, err := other.List(context.Background(), ".", DirectoryQuery{})
 				must(t, err)
-				for _, entry := range entries {
+				for _, entry := range entries.Items {
 					if entry.Name == top {
 						t.Errorf("second Root listed active staging: %s", entry.Name)
 					}
 				}
-				if _, err := other.List(context.Background(), top); !errors.Is(err, ErrPath) {
+				if _, err := other.List(context.Background(), top, DirectoryQuery{}); !errors.Is(err, ErrPath) {
 					t.Errorf("second Root List(stage) = %v, want ErrPath", err)
 				}
 				if _, err := other.Read(context.Background(), rel); !errors.Is(err, ErrPath) {
@@ -153,10 +153,10 @@ func TestStageNamespaceIsReservedAndBounded(t *testing.T) {
 	for i := range MaxEntries {
 		must(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("file-%03d", i)), []byte("x"), 0600))
 	}
-	entries, err := r.List(context.Background(), ".")
+	entries, err := r.List(context.Background(), ".", DirectoryQuery{})
 	must(t, err)
-	if len(entries) != MaxEntries {
-		t.Fatalf("public list = %d entries, want %d", len(entries), MaxEntries)
+	if len(entries.Items) != MaxEntries {
+		t.Fatalf("public list = %d entries, want %d", len(entries.Items), MaxEntries)
 	}
 	if got := trustedInfo(t, private).Mode().Perm(); got != 0700 {
 		t.Fatalf("private namespace mode = %o", got)

@@ -67,50 +67,6 @@ func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domai
 	return g, nil
 }
 
-func (s *Service) toolWorkspaceRead(ctx context.Context, id domain.ExecutionIdentity, in domain.ToolReadArtifactInput) (domain.ToolReadArtifactResult, error) {
-	var out domain.ToolReadArtifactResult
-	release := s.guardFiles("turn:" + string(id.TurnID))
-	defer release()
-	g, err := view(ctx, s, func(r domain.Reader) (domain.WorkspaceGrant, error) {
-		a, err := memberAccess(r, id, domain.ToolReadArtifact, false)
-		if err != nil {
-			return domain.WorkspaceGrant{}, err
-		}
-		return authorizedGrant(r, a, in.ReadGrantID, false)
-	})
-	if err != nil {
-		return out, err
-	}
-	root, err := s.openGrant(g)
-	if err != nil {
-		return out, err
-	}
-	defer root.Close()
-	snapshot, err := root.Read(ctx, in.Path)
-	if err != nil {
-		return out, err
-	}
-	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		a, err := memberAccess(tx, id, domain.ToolReadArtifact, false)
-		if err != nil {
-			return err
-		}
-		current, err := authorizedGrant(tx, a, in.ReadGrantID, false)
-		if err != nil {
-			return err
-		}
-		if current.ResourceKey != g.ResourceKey || current.ResolvedRoot != g.ResolvedRoot {
-			return domain.PreconditionFailed
-		}
-		evidence := domain.WorkspaceRead{GrantID: g.ID, ResourceKey: g.ResourceKey, Path: in.Path, SHA256: snapshot.SHA256, Size: int64(len(snapshot.Text))}
-		return auditTurnRead(tx, events, id, "workspace_read", evidence)
-	})
-	if err != nil {
-		return out, err
-	}
-	return domain.ToolReadArtifactResult{Path: in.Path, Text: &snapshot.Text}, nil
-}
-
 func auditTurnRead(tx domain.Transaction, events *[]domain.Event, id domain.ExecutionIdentity, kind string, evidence any) error {
 	event := domain.AuditEvent{ID: newID(), Scope: id.Scope, ActorID: id.MemberID, Type: kind, EntityType: "turn", EntityID: id.TurnID,
 		Payload: auditPayload(evidence), CreatedAt: now()}

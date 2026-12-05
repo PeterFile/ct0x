@@ -453,7 +453,16 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			}
 			return s.toolWorkspaceRead(ctx, id, in)
 		}
+		if in.Offset != nil || in.Length != 0 || in.Encoding != "" || in.Revision != "" {
+			return nil, domain.Invalid
+		}
 		return s.toolReadArtifact(ctx, id, in, call.DeferReceipt)
+	case domain.ToolListWorkspaceDirectory:
+		in, ok := call.Input.(domain.ToolListWorkspaceDirectoryInput)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		return s.toolWorkspaceList(ctx, id, in)
 	case domain.ToolSearchSkills:
 		in, ok := call.Input.(domain.ToolSearchSkillsInput)
 		if !ok {

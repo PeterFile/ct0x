@@ -69,8 +69,13 @@ func schemaFor(t reflect.Type) toolSchema {
 			switch name {
 			case "limit":
 				child.Minimum, child.Maximum = 1, 200
-			case "before":
+			case "before", "after":
 				child.validate = func(value string) bool { return bounded(value, 2048) }
+			case "length":
+				child.Minimum, child.Maximum = 1, domain.MaxWorkspaceReadChunkBytes
+			case "encoding":
+				child.Enum = []string{"base64"}
+				child.validate = func(value string) bool { return value == "base64" }
 			case "idempotency_key":
 				child.validate = validKey
 			case "policy_operation":
@@ -93,7 +98,7 @@ func schemaFor(t reflect.Type) toolSchema {
 	case reflect.Slice:
 		child := schemaFor(t.Elem())
 		return toolSchema{Type: "array", Items: &child}
-	case reflect.Int:
+	case reflect.Int, reflect.Int64:
 		return toolSchema{Type: "integer"}
 	case reflect.Bool:
 		return toolSchema{Type: "boolean"}
@@ -148,8 +153,8 @@ func (s toolSchema) accepts(decoder *json.Decoder) bool {
 		if !ok {
 			return false
 		}
-		n, err := strconv.Atoi(string(number))
-		return err == nil && (s.Maximum == 0 || n >= s.Minimum && n <= s.Maximum)
+		n, err := strconv.ParseInt(string(number), 10, 64)
+		return err == nil && n >= int64(s.Minimum) && (s.Maximum == 0 || n <= int64(s.Maximum))
 	case "boolean":
 		_, ok := token.(bool)
 		return ok
@@ -175,7 +180,8 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "交回工作"),
 	memberSubmitTool(),
 	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "发布额外成果版本。来源只选工作树相对 path 或直接提供的 content 之一。工作树原生修改可直接通过 submit_result 提交。"),
-	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "读取获准的成果"),
+	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "读取获准的成果版本，或用 read_grant_id 和相对 path 读取获准的工作区文件。用 length 指定分块字节数。续读须传回 next_offset 作为 offset，并沿用 revision。按 chunk_encoding 处理 text 或 base64。需要统一取得 Base64 时填写 encoding=base64。"),
+	makeTool[domain.ToolListWorkspaceDirectoryInput](domain.ToolListWorkspaceDirectory, "按 read_grant_id 列出获准目录的直接子项。path 默认为根目录。续页须传回 next_after 作为 after，并沿用 revision。"),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),
 	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill, "加载指定技能或资源"),
 	makeTool[domain.ToolSearchExperiencesInput](domain.ToolSearchExperiences, "检索当前话题范围内的项目经验"),

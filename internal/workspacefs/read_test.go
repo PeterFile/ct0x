@@ -96,36 +96,47 @@ func TestReadRejectsPathsAndNonRegular(t *testing.T) {
 
 func TestListBoundedDirectory(t *testing.T) {
 	r, path := fixture(t)
-	entries, err := r.List(context.Background(), ".")
+	entries, err := r.List(context.Background(), ".", DirectoryQuery{})
 	must(t, err)
-	if len(entries) != 0 {
+	if len(entries.Items) != 0 {
 		t.Fatalf("empty directory = %v", entries)
 	}
 	for i := MaxEntries - 1; i >= 0; i-- {
 		must(t, os.WriteFile(filepath.Join(path, fmt.Sprintf("%03d", i)), []byte("x"), 0600))
 	}
-	entries, err = r.List(context.Background(), ".")
+	entries, err = r.List(context.Background(), ".", DirectoryQuery{})
 	must(t, err)
-	if len(entries) != MaxEntries {
-		t.Fatalf("list size = %d", len(entries))
+	if len(entries.Items) != MaxEntries {
+		t.Fatalf("list size = %d", len(entries.Items))
 	}
-	for i, entry := range entries {
+	for i, entry := range entries.Items {
 		if entry.Name != fmt.Sprintf("%03d", i) || !entry.Mode.IsRegular() || entry.Size != 1 {
 			t.Fatalf("entry %d = %+v", i, entry)
 		}
 	}
 	must(t, os.Mkdir(filepath.Join(path, "extra"), 0700))
-	if got, err := r.List(context.Background(), "."); !errors.Is(err, ErrTooManyEntries) || len(got) != 0 {
-		t.Fatalf("oversized list = %v, %v", got, err)
+	first, err := r.List(context.Background(), ".", DirectoryQuery{})
+	must(t, err)
+	if len(first.Items) != MaxEntries || first.NextAfter != "199" {
+		t.Fatalf("first page = %d items after %q", len(first.Items), first.NextAfter)
+	}
+	second, err := r.List(context.Background(), ".", DirectoryQuery{After: first.NextAfter, Revision: first.Revision})
+	must(t, err)
+	if len(second.Items) != 1 || second.Items[0].Name != "extra" || second.NextAfter != "" {
+		t.Fatalf("last page = %+v", second)
+	}
+	must(t, os.Mkdir(filepath.Join(path, "new"), 0700))
+	if _, err := r.List(context.Background(), ".", DirectoryQuery{After: first.NextAfter, Revision: first.Revision}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("continuation after directory mutation = %v", err)
 	}
 	must(t, os.Symlink(t.TempDir(), filepath.Join(path, "extra", "link")))
-	entries, err = r.List(context.Background(), "extra")
+	entries, err = r.List(context.Background(), "extra", DirectoryQuery{})
 	must(t, err)
-	if len(entries) != 1 || entries[0].Mode&os.ModeSymlink == 0 {
+	if len(entries.Items) != 1 || entries.Items[0].Mode&os.ModeSymlink == 0 {
 		t.Fatalf("list followed symlink: %+v", entries)
 	}
 	for _, name := range []string{"", "../", "extra/link"} {
-		if _, err := r.List(context.Background(), name); err == nil {
+		if _, err := r.List(context.Background(), name, DirectoryQuery{}); err == nil {
 			t.Fatalf("unsafe List(%q) accepted", name)
 		}
 	}
@@ -161,7 +172,7 @@ func TestReadRootIdentityAndCancellation(t *testing.T) {
 			if got, err := r.Read(ctx, "file"); !errors.Is(err, want) || got != (Snapshot{}) {
 				t.Errorf("Read = %+v, %v, want %v", got, err, want)
 			}
-			if got, err := r.List(ctx, "."); !errors.Is(err, want) || len(got) != 0 {
+			if got, err := r.List(ctx, ".", DirectoryQuery{}); !errors.Is(err, want) || len(got.Items) != 0 {
 				t.Errorf("List = %v, %v, want %v", got, err, want)
 			}
 		})
