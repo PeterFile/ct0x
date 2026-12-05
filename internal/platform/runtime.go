@@ -1130,11 +1130,17 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					}
 					current = member.Status == domain.MemberActive && member.TaskID == ""
 					if current {
-						_, err := tx.DiscussionBranch(t.Scope, t.DeliveryID, t.MemberID)
+						branch, err := tx.DiscussionBranch(t.Scope, t.DeliveryID, t.MemberID)
 						if err != nil && !errors.Is(err, domain.NotFound) && !errors.Is(err, domain.PreconditionFailed) {
 							return err
 						}
 						current = err == nil
+						if current {
+							current, err = discussionTaskCurrent(tx, branch.Discussion)
+							if err != nil {
+								return err
+							}
+						}
 					}
 				}
 				if current {

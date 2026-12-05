@@ -43,6 +43,9 @@ func validDiscussionRoute(route *domain.DiscussionRoute) bool {
 	if route == nil || route.Depth < 1 || route.Depth > 65 || route.PolicyID == "" || route.PolicyRevision < 1 || strings.TrimSpace(route.Outcome) == "" {
 		return false
 	}
+	if route.TaskTurnID != "" && (route.Depth != 1 || route.ParentDeliveryID == "") {
+		return false
+	}
 	if route.BodyFingerprint == "" {
 		return true
 	}
@@ -99,6 +102,9 @@ func (r repository) Discussion(scope domain.Scope, sourceMessageID domain.ID) (d
 		d.Step = e.step
 		if e.step == 1 {
 			d.TriggerMessageID = metadata.TriggerMessageID
+			if metadata.DiscussionRoute != nil {
+				d.TaskTurnID = metadata.TaskTurnID
+			}
 		}
 		if e.kind == domain.DiscussionInvite {
 			d.LatestInvitationID = e.id
@@ -300,6 +306,15 @@ func (r repository) validateDiscussionParent(e domain.DiscussionEvent) error {
 	}
 	if parent.RecipientMemberID != e.ActorID || parent.MessageID != e.TriggerMessageID {
 		return domain.PreconditionFailed
+	}
+	if e.Route.TaskTurnID != "" {
+		turn, err := r.Turn(e.Route.TaskTurnID)
+		if err != nil {
+			return err
+		}
+		if turn.Scope != e.Scope || turn.MemberID != e.ActorID || turn.DeliveryID != parent.ID {
+			return domain.PreconditionFailed
+		}
 	}
 	return nil
 }

@@ -680,8 +680,13 @@ func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in d
 		return domain.MessageResult{}, domain.Invalid
 	}
 	recipients := discussionRecipients(in.RecipientMemberIDs)
-	if a.delegation != nil || (a.task.ID != "" && len(recipients) != 0) {
+	if a.delegation != nil {
 		return domain.MessageResult{}, domain.Forbidden
+	}
+	if isDiscussionWake(a.wakeup.Reason) {
+		if err := checkDiscussionWake(tx, a.wakeup); err != nil {
+			return domain.MessageResult{}, err
+		}
 	}
 	sent, err := sendMessage(tx, events, a.turn.Scope, domain.MessageInput{Content: in.Content, ReplyToMessageID: in.ReplyToMessageID, Routing: domain.RoutePublic},
 		a.member.ID, domain.SourceMember)

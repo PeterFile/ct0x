@@ -70,18 +70,18 @@ func beginUserDiscussion(tx domain.Transaction, events *[]domain.Event, sent *do
 	if err := validateDiscussionRecipients(tx, m.Scope, p, domain.LocalUser, recipients); err != nil {
 		return true, err
 	}
-	return true, startDiscussion(tx, events, sent, p, recipients, m.ID, "", recipients[0])
+	event := discussionEvent(m, p, m.ID, "", 1)
+	event.TriggerMessageID = m.ID
+	return true, startDiscussion(tx, events, sent, p, recipients, event, recipients[0])
 }
 
-func startDiscussion(tx domain.Transaction, events *[]domain.Event, sent *domain.MessageResult, p domain.Policy, recipients []domain.ID, trigger, parent, anchor domain.ID) error {
+func startDiscussion(tx domain.Transaction, events *[]domain.Event, sent *domain.MessageResult, p domain.Policy, recipients []domain.ID, event domain.DiscussionEvent, anchor domain.ID) error {
 	m := sent.Message
 	d := domain.Discussion{Scope: m.Scope, OriginMessageID: m.ID, RootInviterID: anchor, MaxInviteHops: p.MaxInviteHops,
 		MaxTargetedWakes: p.DiscussionBudget, CreatedAt: m.CreatedAt}
 	if err := tx.InsertDiscussion(d); err != nil {
 		return err
 	}
-	event := discussionEvent(m, p, m.ID, parent, 1)
-	event.TriggerMessageID = trigger
 	return sendDiscussionEvent(tx, events, sent, event, recipients, p.DiscussionBudget, "", "")
 }
 
@@ -127,7 +127,7 @@ func routeDiscussionTurn(tx domain.Transaction, events *[]domain.Event, t domain
 	if err != nil {
 		return err
 	}
-	if w.State != domain.WakeupClaimed || w.MemberID != t.MemberID || w.DeliveryID != t.DeliveryID || w.Scope != scope || w.TaskID != "" {
+	if w.State != domain.WakeupClaimed || w.MemberID != t.MemberID || w.DeliveryID != t.DeliveryID || w.Scope != scope {
 		return domain.Forbidden
 	}
 	p, err := policy(tx, scope)
@@ -139,7 +139,8 @@ func routeDiscussionTurn(tx domain.Transaction, events *[]domain.Event, t domain
 		return err
 	}
 	if len(recipients) != 0 {
-		if !discussionEnabled(p) || !discussionMember(p, actor) {
+		if !discussionEnabled(p) || actor.Status != domain.MemberActive || !policyWorkerAllowed(p, actor.ID) ||
+			(actor.TaskID != "" && actor.TaskID != w.TaskID) {
 			return domain.Forbidden
 		}
 		if err := validateDiscussionRecipients(tx, scope, p, actor.ID, recipients); err != nil {
@@ -213,18 +214,61 @@ func beginMemberDiscussion(tx domain.Transaction, events *[]domain.Event, t doma
 	if err != nil {
 		return err
 	}
-	if trigger.SourceKind != domain.SourceUser || trigger.SenderID != domain.LocalUser {
+	var taskTurn domain.ID
+	if w.TaskID != "" {
+		if w.AttemptID == "" || w.AssignmentID == "" {
+			return domain.Forbidden
+		}
+		taskTurn = t.ID
+	} else if trigger.SourceKind != domain.SourceUser || trigger.SenderID != domain.LocalUser {
 		return domain.Forbidden
 	}
 	seen, err := tx.DiscussionHasFollowup(t.Scope, t.DeliveryID)
 	if err != nil || seen {
 		return err
 	}
-	return startDiscussion(tx, events, sent, p, recipients, trigger.ID, t.DeliveryID, t.MemberID)
+	event := discussionEvent(sent.Message, p, sent.Message.ID, t.DeliveryID, 1)
+	event.TriggerMessageID = trigger.ID
+	event.Route.TaskTurnID = taskTurn
+	return startDiscussion(tx, events, sent, p, recipients, event, t.MemberID)
 }
 
 func discussionPolicyMatches(branch domain.DiscussionBranch, p domain.Policy) bool {
 	return branch.PolicyID == "" || (branch.PolicyID == p.ID && branch.PolicyRevision == p.Revision)
+}
+
+func discussionTaskCurrent(r domain.Reader, d domain.Discussion) (bool, error) {
+	if d.TaskTurnID == "" {
+		return true, nil
+	}
+	attempt, err := r.TurnAttempt(d.TaskTurnID)
+	if errors.Is(err, domain.NotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if attempt.ProjectID != d.ProjectID || attempt.ChannelID != d.ChannelID ||
+		attempt.CancelRequestedAt != nil || attempt.State == domain.RunUnknown || attempt.State == domain.RunNotStarted {
+		return false, nil
+	}
+	task, err := r.Task(d.Scope, attempt.TaskID)
+	if errors.Is(err, domain.NotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if task.Revision != attempt.TaskRevision || (task.Status != domain.TaskOpen && task.Status != domain.TaskSubmitted) ||
+		task.Assignment == nil || task.Mandate == nil || task.Assignment.ID != attempt.AssignmentID ||
+		task.Assignment.MemberID != d.RootInviterID || task.Assignment.MandateID != task.Mandate.ID {
+		return false, nil
+	}
+	_, err = taskAuthority(r, d.Scope, task)
+	if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) || errors.Is(err, domain.PreconditionFailed) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func discussionWakeAllowed(r domain.Reader, w domain.Wakeup) (bool, error) {
@@ -249,9 +293,12 @@ func discussionWakeAllowed(r domain.Reader, w domain.Wakeup) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return !branch.Closed && discussionPolicyMatches(branch, p) &&
-		branch.Depth <= min(branch.MaxInviteHops, p.MaxInviteHops) &&
-		branch.TargetedWakes <= min(branch.MaxTargetedWakes, p.DiscussionBudget), nil
+	if branch.Closed || !discussionPolicyMatches(branch, p) ||
+		branch.Depth > min(branch.MaxInviteHops, p.MaxInviteHops) ||
+		branch.TargetedWakes > min(branch.MaxTargetedWakes, p.DiscussionBudget) {
+		return false, nil
+	}
+	return discussionTaskCurrent(r, branch.Discussion)
 }
 
 func checkDiscussionWake(r domain.Reader, w domain.Wakeup) error {
@@ -260,7 +307,7 @@ func checkDiscussionWake(r domain.Reader, w domain.Wakeup) error {
 		return err
 	}
 	if !allowed {
-		return domain.Problem{Code: domain.Forbidden, Message: "讨论成员、话题或策略已变化"}
+		return domain.Problem{Code: domain.Forbidden, Message: "讨论成员、话题、任务版本或策略已变化"}
 	}
 	return nil
 }

@@ -78,6 +78,7 @@ type Discussion struct {
 	OriginMessageID    ID
 	TriggerMessageID   ID
 	RootInviterID      ID
+	TaskTurnID         ID
 	MaxInviteHops      int
 	MaxTargetedWakes   int
 	Step               int
@@ -116,6 +117,7 @@ type DiscussionEvent struct {
 
 type DiscussionRoute struct {
 	ParentDeliveryID ID     `json:"parent_delivery_id,omitempty"`
+	TaskTurnID       ID     `json:"task_turn_id,omitempty"`
 	Depth            int    `json:"depth"`
 	PolicyID         ID     `json:"policy_id"`
 	PolicyRevision   int64  `json:"policy_revision"`
