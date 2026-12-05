@@ -491,6 +491,15 @@ func (tx worktreeReceiptTransaction) InsertAudit(a domain.AuditEvent) error {
 }
 
 func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
+	testReviewedWorktreeApplication(t, false)
+}
+
+func TestWorktreeApplyNewBranchKeepsSourceCheckout(t *testing.T) {
+	testReviewedWorktreeApplication(t, true)
+}
+
+func testReviewedWorktreeApplication(t *testing.T, newBranch bool) {
+	t.Helper()
 	f := newFixture(t)
 	receipts := &worktreeReceiptStore{Store: f.db}
 	config := f.serviceConfig
@@ -519,8 +528,8 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	runGit("add", "note.txt")
 	runGit("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "initial")
 	runGit("config", "--local", "user.useConfigOnly", "true")
-	runGit("config", "--local", "user.name", "")
-	runGit("config", "--local", "user.email", "")
+	runGit("config", "--local", "user.name", "源仓库作者")
+	runGit("config", "--local", "user.email", "source@example.invalid")
 	proj, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "Git", RootPath: repo}, key("git project"))
 	if err != nil {
 		t.Fatal(err)
@@ -638,8 +647,14 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 		t.Fatalf("accept via decision: %+v %v", receipt, err)
 	}
 	approved, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID, domain.WorktreeReviewQuery{})
-	if err != nil || !approved.ApplyAllowed || approved.Revision != live.Revision {
+	wantAuthor := domain.WorktreeAuthor{Name: "源仓库作者", Email: "source@example.invalid"}
+	if err != nil || !approved.ApplyAllowed || approved.Revision != live.Revision ||
+		approved.CommitMessage != task.Title || approved.CommitAuthor != wantAuthor {
 		t.Fatalf("final worktree review %+v %v", approved, err)
+	}
+	if newBranch {
+		verifyNewBranchApplication(t, f, receipts, proj, ch, task, a, repo, approved, runGit, newText)
+		return
 	}
 	input := domain.WorktreeApplyInput{Revision: approved.Revision}
 	name := filepath.Join(request.CWD, "note.txt")
@@ -706,7 +721,7 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 			t.Fatalf("lost merge receipt could not be reconciled: %+v %v", pending, err)
 		}
 	}
-	verifyWorktreeBrowser(t, f.s, proj.Name, ch.Name, task.Title, approved.Branch)
+	verifyWorktreeBrowser(t, f.s, proj.Name, ch.Name, task.Title, approved.Branch, "")
 	for _, attemptKey := range []string{"apply reviewed worktree", "apply reviewed worktree", "repeat applied worktree"} {
 		applied, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key(attemptKey))
 		if err != nil || !applied.Applied || applied.Branch != approved.Branch {
@@ -716,10 +731,13 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	if text, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(text) != newText || runGit("rev-list", "--count", "HEAD") != "2" {
 		t.Fatalf("merge did not apply exactly once: %q %v", text, err)
 	}
-	if identity := runGit("log", "-1", "--format=%an <%ae>/%cn <%ce>"); identity != "Agent Workspace <agent-workspace@localhost>/Agent Workspace <agent-workspace@localhost>" {
+	if identity := runGit("log", "-1", "--format=%an <%ae>/%cn <%ce>"); identity != "源仓库作者 <source@example.invalid>/源仓库作者 <source@example.invalid>" {
 		t.Fatalf("unexpected generated commit attribution: %q", identity)
 	}
-	if name, email := runGit("config", "--local", "--get", "user.name"), runGit("config", "--local", "--get", "user.email"); name != "" || email != "" {
+	if message := runGit("log", "-1", "--format=%B"); message != task.Title {
+		t.Fatalf("default commit message = %q, want task title %q", message, task.Title)
+	}
+	if name, email := runGit("config", "--local", "--get", "user.name"), runGit("config", "--local", "--get", "user.email"); name != "源仓库作者" || email != "source@example.invalid" {
 		t.Fatalf("generated commit altered source Git identity: %q <%s>", name, email)
 	}
 	released, err := f.s.ReleaseWorktree(f.ctx, proj.ID, a.ID, key("release applied worktree"))
@@ -1003,4 +1021,93 @@ func approveFixtureTask(t *testing.T, f fixture, msg domain.MessageResult, mutat
 		t.Fatalf("expected exactly one authorized task in the fixture thread: %+v %v", tasks, err)
 	}
 	return tasks.Items[0]
+}
+
+func verifyNewBranchApplication(t *testing.T, f fixture, receipts *worktreeReceiptStore, project domain.Project, channel domain.Channel,
+	task domain.Task, attempt domain.Attempt, repo string, approved domain.WorktreeReview, git func(...string) string, newText string,
+) {
+	t.Helper()
+	base := git("rev-parse", "HEAD")
+	git("commit", "--allow-empty", "-qm", "source advances")
+	sourceHead, sourceRef := git("rev-parse", "HEAD"), git("symbolic-ref", "HEAD")
+	draft := filepath.Join(repo, "user draft.txt")
+	if err := os.WriteFile(draft, []byte("keep local work"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	status := git("status", "--porcelain")
+	observed, err := f.s.WorktreeReview(f.ctx, project.ID, attempt.ID, domain.WorktreeReviewQuery{})
+	if err != nil || observed.Revision != approved.Revision || !observed.ApplyAllowed || observed.CurrentBlocked == "" || observed.SuggestedBranch == "" {
+		t.Fatalf("new branch was not offered for an advanced source: %+v %v", observed, err)
+	}
+	input := domain.WorktreeApplyInput{Revision: approved.Revision, Mode: domain.WorktreeApplyNewBranch,
+		NewBranch: "reviewed/fix-notes", Message: "编辑后的说明", Author: domain.WorktreeAuthor{Name: "提交作者", Email: "custom@example.invalid"}}
+	target := "refs/heads/" + input.NewBranch
+	if os.Getenv("AW_RUN_WORKTREE_E2E") == "1" {
+		verifyWorktreeBrowser(t, f.s, project.Name, channel.Name, task.Title, input.NewBranch, "new_branch")
+	} else {
+		invalidAuthor := input
+		invalidAuthor.Author.Name = `"提交作者"`
+		if _, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, invalidAuthor, key("reject Git-normalized identity")); !errors.Is(err, domain.Invalid) {
+			t.Fatalf("Git would change the requested author: %v", err)
+		}
+		git("branch", input.NewBranch)
+		if _, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, input, key("occupied branch")); !errors.Is(err, domain.Conflict) || git("rev-parse", target) != sourceHead {
+			t.Fatalf("existing branch was not preserved: %v", err)
+		}
+		git("branch", "-d", input.NewBranch)
+		git("branch", "reviewed")
+		if _, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, input, key("conflicting ref namespace")); !errors.Is(err, domain.Conflict) ||
+			git("rev-parse", "refs/heads/reviewed") != sourceHead {
+			t.Fatalf("a ref namespace collision must preserve the source ref and allow a fresh confirmation: %v", err)
+		}
+		git("branch", "-d", "reviewed")
+		receipts.fail.Store(worktreeLostPreparedCommit)
+		if _, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, input, key("publish new branch")); !errors.Is(err, domain.Unavailable) {
+			t.Fatalf("simulated lost preparation: %v", err)
+		}
+		git("config", "--local", "user.name", "changed after confirmation")
+		receipts.fail.Store(worktreeLostAppliedReceipt)
+		if _, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, input, key("publish new branch")); !errors.Is(err, domain.Unavailable) {
+			t.Fatalf("simulated lost new branch receipt: %v", err)
+		}
+		newHead := git("rev-parse", target)
+		git("update-ref", target, sourceHead, newHead)
+		reconcile := domain.WorktreeApplyInput{Revision: input.Revision}
+		if _, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, reconcile, key("reconcile after ref changed")); !errors.Is(err, domain.PreconditionRequired) ||
+			git("rev-parse", target) != sourceHead {
+			t.Fatalf("a prior write with a changed ref must stay unknown: %v", err)
+		}
+		pending, err := f.s.WorktreeReview(f.ctx, project.ID, attempt.ID, domain.WorktreeReviewQuery{})
+		if err != nil || !pending.ReconcileNeeded {
+			t.Fatalf("unknown branch write was not retained: %+v %v", pending, err)
+		}
+		git("update-ref", target, newHead, sourceHead)
+		replayed, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, domain.WorktreeApplyInput{Revision: input.Revision}, key("reconcile new branch"))
+		if err != nil || !replayed.Applied || replayed.Branch != input.NewBranch || git("rev-parse", target) != newHead {
+			t.Fatalf("new branch was not idempotent: %+v %v", replayed, err)
+		}
+		input.NewBranch = "different-target"
+		if _, err := f.s.ApplyWorktree(f.ctx, project.ID, attempt.ID, input, key("change confirmed branch")); !errors.Is(err, domain.Conflict) {
+			t.Fatalf("changed target was not rejected: %v", err)
+		}
+		if _, err := f.s.ReleaseWorktree(f.ctx, project.ID, attempt.ID, key("release new branch worktree")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if git("rev-parse", "HEAD") != sourceHead || git("symbolic-ref", "HEAD") != sourceRef || git("status", "--porcelain") != status {
+		t.Fatal("new branch changed the source ref, index or working tree")
+	}
+	if got, err := os.ReadFile(draft); err != nil || string(got) != "keep local work" {
+		t.Fatalf("untracked file was not preserved: %q %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(got) != "old" {
+		t.Fatalf("source checkout was changed: %q %v", got, err)
+	}
+	if git("rev-parse", target+"^") != base || git("show", target+":note.txt") != newText || git("log", "--format=%B", "-1", target) != input.Message {
+		t.Fatal("new branch did not contain the exact reviewed changes and edited message")
+	}
+	wantIdentity := "提交作者 <custom@example.invalid>/源仓库作者 <source@example.invalid>"
+	if identity := git("log", "-1", "--format=%an <%ae>/%cn <%ce>", target); identity != wantIdentity {
+		t.Fatalf("new branch identity = %q, want %q", identity, wantIdentity)
+	}
 }

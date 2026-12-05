@@ -386,16 +386,16 @@ func TestDarwinWorktreeVolumeReal(t *testing.T) {
 	git(source, "config", "--remove-section", "filter.fixture")
 	branch := git(source, "symbolic-ref", "HEAD")
 	if _, err := PrepareWorktreeVolumeCommit(ctx, source, parent, "synthetic", volume.Generation,
-		branch, head, snapshot.Tree, strings.Repeat("0", 64)); !errors.Is(err, ErrWorktreeReviewChanged) {
+		strings.Repeat("0", 64), reviewApplication(branch, head, snapshot.Tree)); !errors.Is(err, ErrWorktreeReviewChanged) {
 		t.Fatalf("invalid snapshot identity: %v", err)
 	}
 	pinned, err := PrepareWorktreeVolumeCommit(ctx, source, parent, "synthetic", volume.Generation,
-		branch, head, snapshot.Tree, snapshot.SnapshotIdentity)
+		snapshot.SnapshotIdentity, reviewApplication(branch, head, snapshot.Tree))
 	if err != nil || !commitID.MatchString(pinned) || git(source, "rev-parse", "HEAD") != head {
 		t.Fatalf("prepare compare-and-swap commit without touching the target ref: %s, %v", pinned, err)
 	}
 	pinnedRetry, err := PrepareWorktreeVolumeCommit(ctx, source, parent, "synthetic", volume.Generation,
-		branch, head, snapshot.Tree, snapshot.SnapshotIdentity)
+		snapshot.SnapshotIdentity, reviewApplication(branch, head, snapshot.Tree))
 	if err != nil || pinnedRetry != pinned {
 		t.Fatalf("prepare retry: %s %v", pinnedRetry, err)
 	}

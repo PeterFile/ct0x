@@ -294,6 +294,17 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 		if errors.As(err, &problem) && problem.Message != "" {
 			out.ApplyReason = problem.Message
 		}
+	} else {
+		out.CommitMessage, out.CommitAuthor, err = s.worktreeCommitDefaults(ctx, state)
+		if err != nil {
+			return out, err
+		}
+		out.CurrentBlocked, err = workspacefs.WorktreeCurrentBlock(ctx, state.root, preview.Branch, preview.BaseCommit)
+		if err != nil {
+			return out, worktreeReviewError(err)
+		}
+		suffix := string(attemptID)
+		out.SuggestedBranch = "worktree/" + suffix[:min(len(suffix), 12)]
 	}
 	return out, nil
 }
@@ -407,7 +418,9 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 	var out domain.WorktreeApplyResult
 	record := domain.IdempotencyRecord{Operation: "apply_worktree:" + string(attemptID), ActorID: domain.LocalUser,
 		ScopeID: projectID, Key: m.Key, PayloadSHA256: m.PayloadSHA256, CreatedAt: now()}
-	if !validIdempotency(record) || len(in.Revision) != 64 {
+	in.Message = strings.TrimSpace(strings.ReplaceAll(in.Message, "\r\n", "\n"))
+	in.NewBranch = worktreeBranch(strings.TrimSpace(in.NewBranch))
+	if !validIdempotency(record) || !validWorktreeApplyInput(in) {
 		return out, domain.Invalid
 	}
 	unlock := s.guardFiles("worktree:" + string(attemptID))
@@ -441,14 +454,14 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 		state.application = domain.WorktreeApplication{}
 	}
 	application := state.application
-	if application.State != "" && application.Revision != in.Revision {
+	if application.State != "" && !matchesWorktreeApplication(application, in) {
 		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
 	if application.State == "" {
 		if state.revision == "" || state.revision != in.Revision {
 			return out, domain.Problem{Code: domain.Conflict, Message: "当前差异与执行结束时的记录不一致，不能合回"}
 		}
-		application, err = s.confirmWorktreeApplication(ctx, state, in.Revision)
+		application, err = s.confirmWorktreeApplication(ctx, state, in)
 		if err != nil {
 			return out, err
 		}
@@ -476,10 +489,10 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 			}
 		}
 		if err == nil {
-			err = s.applyWorktreeCommit(ctx, state, application)
+			err = s.applyWorktreeCommit(ctx, state, &application)
 		}
 		if err != nil {
-			if errors.Is(err, workspacefs.ErrWorktreeUnapplied) {
+			if errors.Is(err, workspacefs.ErrWorktreeUnapplied) && !errors.Is(err, workspacefs.ErrWorktreeReconcile) {
 				application.State = domain.WorktreeApplicationUnapplied
 				if saveErr := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 					return insertWorktreeApplication(tx, state, application)
@@ -521,22 +534,41 @@ func dropWorktreeApplication(ctx context.Context, state worktreeReviewState, app
 	return workspacefs.DropPreparedWorktreeCommit(ctx, state.root, state.attempt.ID, application.Commit)
 }
 
-func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktreeReviewState, revision string) (domain.WorktreeApplication, error) {
+func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktreeReviewState, in domain.WorktreeApplyInput) (domain.WorktreeApplication, error) {
 	var out domain.WorktreeApplication
 	a := state.attempt
 	preview, err := s.previewAttemptWorktree(ctx, state)
 	if err != nil {
 		return out, worktreeReviewError(err)
 	}
-	if !preview.Changed || revision != worktreeSealFromPreview(a.ID, preview, state.volume).Revision {
+	if !preview.Changed || in.Revision != worktreeSealFromPreview(a.ID, preview, state.volume).Revision {
 		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
 	resourceKey, err := s.checkWorktreeApplication(ctx, state)
 	if err != nil {
 		return out, err
 	}
-	return domain.WorktreeApplication{Branch: preview.Branch, BaseCommit: preview.BaseCommit, Tree: preview.Tree,
-		Revision: revision, ResourceKey: resourceKey, State: domain.WorktreeApplicationConfirmed}, nil
+	branch, mode := preview.Branch, domain.WorktreeApplyCurrent
+	if in.Mode == domain.WorktreeApplyNewBranch {
+		branch, mode = "refs/heads/"+in.NewBranch, in.Mode
+		if err := workspacefs.CheckNewWorktreeBranch(ctx, state.root, branch); err != nil {
+			return out, err
+		}
+	} else {
+		reason, err := workspacefs.WorktreeCurrentBlock(ctx, state.root, branch, preview.BaseCommit)
+		if err != nil {
+			return out, worktreeReviewError(err)
+		}
+		if reason != "" {
+			return out, domain.Problem{Code: domain.Conflict, Message: reason}
+		}
+	}
+	commitInfo, err := s.worktreeCommitInfo(ctx, state, in)
+	if err != nil {
+		return out, err
+	}
+	return domain.WorktreeApplication{Branch: branch, BaseCommit: preview.BaseCommit, Tree: preview.Tree,
+		Revision: in.Revision, ResourceKey: resourceKey, State: domain.WorktreeApplicationConfirmed, Mode: mode, CommitInfo: &commitInfo}, nil
 }
 
 func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeReviewState, application domain.WorktreeApplication) (string, error) {
@@ -557,32 +589,45 @@ func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeRevie
 		return "", err
 	}
 	if commit != "" {
+		if application.CommitInfo != nil {
+			if err := workspacefs.CheckPreparedWorktreeCommitInfo(ctx, state.root, commit, *application.CommitInfo); err != nil {
+				return "", errors.Join(workspacefs.ErrWorktreeReconcile, err)
+			}
+		}
 		return commit, nil
+	}
+	if application.CommitInfo == nil {
+		return "", workspacefs.ErrWorktreeUnapplied
 	}
 	if state.volume != nil {
 		commit, err = workspacefs.PrepareWorktreeVolumeCommit(ctx, state.root, s.worktreeVolumesDir(), a.ID,
-			state.volume.Generation, application.Branch, application.BaseCommit, application.Tree, state.volume.Snapshot)
+			state.volume.Generation, state.volume.Snapshot, application)
 	} else {
 		dir := filepath.Join(s.cfg.DataDir, "worktrees")
-		commit, err = workspacefs.PrepareWorktreeCommit(ctx, state.root, dir, a.ID, *a.Worktree, application.Branch, application.Tree)
+		commit, err = workspacefs.PrepareWorktreeCommit(ctx, state.root, dir, a.ID, *a.Worktree, application)
 	}
 	if errors.Is(err, workspacefs.ErrWorktreeReviewChanged) || errors.Is(err, workspacefs.ErrWorktreeDirty) ||
-		errors.Is(err, workspacefs.ErrWorktreeFilters) {
+		errors.Is(err, workspacefs.ErrWorktreeFilters) || errors.Is(err, domain.Conflict) {
 		return "", errors.Join(workspacefs.ErrWorktreeUnapplied, err)
 	}
 	return commit, err
 }
 
-func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewState, application domain.WorktreeApplication) error {
+func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewState, application *domain.WorktreeApplication) error {
 	if err := checkWorktreeRoot(state.root, application.ResourceKey); err != nil {
 		return errors.Join(workspacefs.ErrWorktreeReconcile, err)
 	}
-	applied, err := workspacefs.WorktreeCommitApplied(ctx, state.root, application.Branch, application.Commit)
-	if err != nil {
-		return err
-	}
-	if applied {
-		return workspacefs.CleanupAppliedWorktreeTransaction(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
+	if application.Mode != domain.WorktreeApplyNewBranch || application.BranchWriteStarted {
+		applied, err := workspacefs.WorktreeCommitApplied(ctx, state.root, application.Branch, application.Commit)
+		if err != nil {
+			return errors.Join(workspacefs.ErrWorktreeReconcile, err)
+		}
+		if applied {
+			if application.Mode == domain.WorktreeApplyNewBranch {
+				return nil
+			}
+			return workspacefs.CleanupAppliedWorktreeTransaction(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
+		}
 	}
 	s.commit.Lock()
 	defer s.commit.Unlock()
@@ -590,9 +635,39 @@ func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewS
 		if rootErr := checkWorktreeRoot(state.root, application.ResourceKey); rootErr != nil {
 			return errors.Join(workspacefs.ErrWorktreeReconcile, err, rootErr)
 		}
+		if application.Mode == domain.WorktreeApplyNewBranch {
+			return errors.Join(workspacefs.ErrWorktreeReconcile, err)
+		}
 		unstarted, proofErr := workspacefs.WorktreeApplyUnstarted(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
 		if unstarted && proofErr == nil {
 			return errors.Join(workspacefs.ErrWorktreeUnapplied, err)
+		}
+		return errors.Join(workspacefs.ErrWorktreeReconcile, err, proofErr)
+	}
+	if application.Mode == domain.WorktreeApplyNewBranch {
+		err := workspacefs.CreateReviewedWorktreeBranch(ctx, state.root, application.Branch, application.Commit, func() error {
+			if application.BranchWriteStarted {
+				return nil
+			}
+			pending := *application
+			pending.BranchWriteStarted = true
+			if err := s.db.Update(ctx, func(tx domain.Transaction) error {
+				return insertWorktreeApplication(tx, state, pending)
+			}); err != nil {
+				return err
+			}
+			*application = pending
+			return nil
+		})
+		if err == nil {
+			return nil
+		}
+		if !application.BranchWriteStarted {
+			return err
+		}
+		applied, proofErr := workspacefs.WorktreeCommitApplied(ctx, state.root, application.Branch, application.Commit)
+		if applied && proofErr == nil {
+			return nil
 		}
 		return errors.Join(workspacefs.ErrWorktreeReconcile, err, proofErr)
 	}

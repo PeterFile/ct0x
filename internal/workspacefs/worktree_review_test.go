@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -52,13 +53,13 @@ func TestReviewWorktreePreviewAndReplay(t *testing.T) {
 		t.Fatal("preview changed the real worktree index")
 	}
 	writeWorktreeFile(t, attempt.Path, "added file.txt", "changed since review\n")
-	if _, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree); !errors.Is(err, ErrWorktreeReviewChanged) {
+	if _, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(preview.Branch, preview.BaseCommit, preview.Tree)); !errors.Is(err, ErrWorktreeReviewChanged) {
 		t.Fatalf("prepared changed worktree: %v", err)
 	}
 	writeWorktreeFile(t, attempt.Path, "added file.txt", "added\n")
-	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree)
+	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(preview.Branch, preview.BaseCommit, preview.Tree))
 	must(t, err)
-	retry, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree)
+	retry, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(preview.Branch, preview.BaseCommit, preview.Tree))
 	must(t, err)
 	if commit != retry || reviewGit(t, source, "rev-parse", "HEAD") != base || reviewGit(t, source, "rev-parse", commit+"^{tree}") != preview.Tree {
 		t.Fatalf("prepare retry=%q, commit=%q", retry, commit)
@@ -130,7 +131,7 @@ func TestApplyWorktreeCommitPreservesIgnoredCollision(t *testing.T) {
 	writeWorktreeFile(t, attempt.Path, "collision.txt", "reviewed contents\n")
 	preview, err := PreviewWorktree(ctx, source, private, "attempt", attempt)
 	must(t, err)
-	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree)
+	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(preview.Branch, preview.BaseCommit, preview.Tree))
 	must(t, err)
 	writeWorktreeFile(t, source, ".git/info/exclude", "collision.txt\n")
 	writeWorktreeFile(t, source, "collision.txt", "ignored user contents\n")
@@ -153,7 +154,7 @@ func TestReleaseAppliedWorktreeRepairsInterruptedRemoval(t *testing.T) {
 	writeWorktreeFile(t, attempt.Path, "reviewed.txt", "approved\n")
 	preview, err := PreviewWorktree(ctx, source, private, "attempt", attempt)
 	must(t, err)
-	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree)
+	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(preview.Branch, preview.BaseCommit, preview.Tree))
 	must(t, err)
 	must(t, ApplyWorktreeCommit(ctx, source, preview.Branch, attempt.BaseCommit, commit))
 	reviewGit(t, attempt.Path, "reset", "--mixed", commit)
@@ -349,12 +350,12 @@ func TestReadOnlyWorktreePreviewDoesNotPublishObjects(t *testing.T) {
 	assertMissingWorktreeObject(t, source, preview.Tree)
 	writeWorktreeFile(t, attempt.Path, "fresh.txt", "unique stale content\n")
 	staleBlob := reviewGit(t, attempt.Path, "hash-object", file)
-	if _, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree); !errors.Is(err, ErrWorktreeReviewChanged) {
+	if _, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(preview.Branch, preview.BaseCommit, preview.Tree)); !errors.Is(err, ErrWorktreeReviewChanged) {
 		t.Fatalf("stale preparation: %v", err)
 	}
 	assertMissingWorktreeObject(t, source, staleBlob)
 	writeWorktreeFile(t, attempt.Path, "fresh.txt", approved)
-	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree)
+	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(preview.Branch, preview.BaseCommit, preview.Tree))
 	must(t, err)
 	if got := reviewGit(t, source, "cat-file", "blob", approvedBlob); got != strings.TrimSpace(approved) {
 		t.Fatalf("approved blob contents = %q", got)
@@ -396,7 +397,7 @@ func TestFindPreparedWorktreeCommitChecksExactTreeAndParent(t *testing.T) {
 	if got, err := find(); err != nil || got != "" {
 		t.Fatalf("missing pin = %q, %v", got, err)
 	}
-	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree)
+	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(preview.Branch, preview.BaseCommit, preview.Tree))
 	must(t, err)
 	if got, err := find(); err != nil || got != commit {
 		t.Fatalf("valid pin = %q, %v; want %s", got, err, commit)
@@ -416,6 +417,14 @@ func TestFindPreparedWorktreeCommitChecksExactTreeAndParent(t *testing.T) {
 				t.Fatalf("lookup changed the mismatched ref: %s", current)
 			}
 		})
+	}
+}
+
+func reviewApplication(branch, base, tree string) domain.WorktreeApplication {
+	identity := domain.WorktreeAuthor{Name: "Fixture", Email: "fixture@example.invalid"}
+	return domain.WorktreeApplication{
+		Branch: branch, BaseCommit: base, Tree: tree, Mode: domain.WorktreeApplyCurrent,
+		CommitInfo: &domain.WorktreeCommitInfo{Message: "reviewed changes", Author: identity, Committer: identity, Date: time.Unix(1770000000, 0).UTC()},
 	}
 }
 

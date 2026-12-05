@@ -58,6 +58,8 @@ function stub(routes: Record<string, unknown | ((options?: Parameters<ApiRequest
 }
 
 type WorktreeFixture = { revision: string; patch: string };
+const reviewerAuthor = { name: "仓库作者", email: "repo@example.invalid" };
+const reviewDefaults = { commit_message: "修复导出", commit_author: reviewerAuthor, suggested_branch: "worktree/attempt" };
 
 async function openWorktreeReview(preview: () => WorktreeFixture, apply: (options?: Parameters<ApiRequest>[1]) => unknown) {
   const tasks = channel + "/tasks";
@@ -79,7 +81,7 @@ async function openWorktreeReview(preview: () => WorktreeFixture, apply: (option
   const request = vi.fn(async (uri: string, options?: Parameters<ApiRequest>[1]) => {
     if (uri === endpoint + "/worktree") {
       const { patch, ...metadata } = preview();
-      return { ...metadata, files: patch ? [
+      return { ...reviewDefaults, ...metadata, files: patch ? [
         { key: "server-key", path: "server.go", type: "modify" },
         { key: "notes-key", path: "notes.txt", type: "modify" },
       ] : [] };
@@ -317,7 +319,7 @@ describe("运维面板出站请求", () => {
   });
 
   it("在完整审阅界面展示多文件和多段差异，并提交实际确认的版本", async () => {
-    const confirmation = { revision: "opaque-preview-1" };
+    const confirmation = { revision: "opaque-preview-1", mode: "current", new_branch: undefined, message: "修复导出", author: reviewerAuthor };
     const preview = { branch: "master", ...confirmation, patch: worktreePatch, apply_allowed: true, applied: false };
     const { request, endpoint, dialog } = await openWorktreeReview(() => preview, () => {
       preview.applied = true;
@@ -366,7 +368,35 @@ describe("运维面板出站请求", () => {
     fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
-    expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: { revision: "updated-preview" } });
+    expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", {
+      method: "POST", body: { revision: "updated-preview", mode: "current", new_branch: undefined, message: "修复导出", author: reviewerAuthor },
+    });
+  });
+
+  it("源分支变化后推荐新分支并发送编辑后的作者和提交说明", async () => {
+    const preview = {
+      branch: "master", revision: "reviewed-revision", patch: worktreePatch, apply_allowed: true, applied: false,
+      current_blocked: "源分支或当前检出版本已变化，可以合入新分支。",
+    };
+    const { request, endpoint, dialog } = await openWorktreeReview(() => preview, () => {
+      preview.applied = true;
+      return { branch: "reviewed/fix", applied: true };
+    });
+    await dialog.findByText("first visible change");
+    fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+    expect(dialog.getByLabelText("合入方式")).toHaveValue("new_branch");
+    expect(dialog.getByLabelText("提交作者")).toHaveValue("仓库作者");
+    expect(dialog.getByLabelText("提交说明")).toHaveValue("修复导出");
+    fireEvent.change(dialog.getByLabelText("新分支名称"), { target: { value: "reviewed/fix" } });
+    fireEvent.change(dialog.getByLabelText("提交作者"), { target: { value: "修复作者" } });
+    fireEvent.change(dialog.getByLabelText("作者邮箱"), { target: { value: "author@example.invalid" } });
+    fireEvent.change(dialog.getByLabelText("提交说明"), { target: { value: "复核后的修复" } });
+    fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
+    expect(await dialog.findByText("已合回 reviewed/fix。")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: {
+      revision: "reviewed-revision", mode: "new_branch", new_branch: "reviewed/fix", message: "复核后的修复",
+      author: { name: "修复作者", email: "author@example.invalid" },
+    } });
   });
 
   it("展示服务端的合回条件，允许继续审阅当前差异", async () => {

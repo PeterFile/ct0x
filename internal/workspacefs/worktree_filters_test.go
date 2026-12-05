@@ -36,7 +36,7 @@ func TestWorktreeGlobalLFSOnlyRefusesSelectedPaths(t *testing.T) {
 		writeWorktreeFile(t, attempt.Path, "accepted file.txt", "regular Git content\n")
 		preview, err := PreviewWorktree(ctx, source, private, "attempt", attempt)
 		must(t, err)
-		commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, preview.Branch, preview.Tree)
+		commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(preview.Branch, preview.BaseCommit, preview.Tree))
 		must(t, err)
 		must(t, ApplyWorktreeCommit(ctx, source, preview.Branch, preview.BaseCommit, commit))
 		must(t, ReleaseAppliedWorktree(ctx, source, private, "attempt", attempt, commit))

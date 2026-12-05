@@ -6,6 +6,7 @@ channel=$3
 task=$4
 branch=$5
 evidence=$6
+mode=${7:-current}
 session="workspace-worktree-$$"
 
 browser() {
@@ -80,6 +81,20 @@ snapshot
 rg -q 'region "文件差异"' "$evidence/current.yml"
 browser screenshot --filename="$evidence/worktree-review-mobile.png"
 click 'button "合回分支"'
+if [[ "$mode" == "new_branch" ]]; then
+  browser run-code 'async page => {
+    const review = page.getByRole("dialog", { name: "审阅工作树变更" });
+    const mode = await review.getByLabel("合入方式").inputValue();
+    const defaultAuthor = await review.getByLabel("提交作者").inputValue();
+    const defaultMessage = await review.getByLabel("提交说明").inputValue();
+    if (mode !== "new_branch" || defaultAuthor !== "源仓库作者" || !defaultMessage) throw new Error("incorrect merge defaults");
+    await review.getByLabel("新分支名称").fill("reviewed/fix-notes");
+    await review.getByLabel("提交说明").fill("编辑后的说明");
+    await review.getByLabel("提交作者").fill("提交作者");
+    await review.getByLabel("作者邮箱").fill("custom@example.invalid");
+    await page.screenshot({ path: "new-branch-confirmation.png" });
+  }' > "$evidence/worktree-new-branch-receipt.txt"
+fi
 click 'button "确认合回"'
 for _ in {1..8}; do
   snapshot

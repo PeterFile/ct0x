@@ -79,6 +79,10 @@ type WorktreeReview struct {
 	ApplyReason     string             `json:"apply_reason,omitempty"`
 	Applied         bool               `json:"applied"`
 	ReconcileNeeded bool               `json:"reconcile_needed,omitempty"`
+	CurrentBlocked  string             `json:"current_blocked,omitempty"`
+	SuggestedBranch string             `json:"suggested_branch,omitempty"`
+	CommitMessage   string             `json:"commit_message,omitempty"`
+	CommitAuthor    WorktreeAuthor     `json:"commit_author,omitzero"`
 }
 
 type WorktreeReviewQuery struct {
@@ -99,8 +103,31 @@ type WorktreeDiffPage struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+type WorktreeApplyMode string
+
+const (
+	WorktreeApplyCurrent   WorktreeApplyMode = "current"
+	WorktreeApplyNewBranch WorktreeApplyMode = "new_branch"
+)
+
+type WorktreeAuthor struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+type WorktreeCommitInfo struct {
+	Message   string         `json:"message"`
+	Author    WorktreeAuthor `json:"author"`
+	Committer WorktreeAuthor `json:"committer"`
+	Date      time.Time      `json:"date"`
+}
+
 type WorktreeApplyInput struct {
-	Revision string `json:"revision"`
+	Revision  string            `json:"revision"`
+	Mode      WorktreeApplyMode `json:"mode,omitempty"`
+	NewBranch string            `json:"new_branch,omitempty"`
+	Message   string            `json:"message,omitempty"`
+	Author    WorktreeAuthor    `json:"author,omitzero"`
 }
 
 type WorktreeApplyResult struct {
@@ -109,13 +136,16 @@ type WorktreeApplyResult struct {
 }
 
 type WorktreeApplication struct {
-	Branch      string                   `json:"branch"`
-	BaseCommit  string                   `json:"base_commit"`
-	Tree        string                   `json:"tree"`
-	Commit      string                   `json:"commit,omitempty"`
-	Revision    string                   `json:"revision"`
-	ResourceKey string                   `json:"resource_key"`
-	State       WorktreeApplicationState `json:"state"`
+	Mode               WorktreeApplyMode        `json:"mode,omitempty"`
+	CommitInfo         *WorktreeCommitInfo      `json:"commit_info,omitempty"`
+	BranchWriteStarted bool                     `json:"branch_write_started,omitempty"`
+	Branch             string                   `json:"branch"`
+	BaseCommit         string                   `json:"base_commit"`
+	Tree               string                   `json:"tree"`
+	Commit             string                   `json:"commit,omitempty"`
+	Revision           string                   `json:"revision"`
+	ResourceKey        string                   `json:"resource_key"`
+	State              WorktreeApplicationState `json:"state"`
 }
 
 type WorktreeApplicationState string

@@ -12,7 +12,7 @@ import (
 	"agentworkspace/internal/webassets"
 )
 
-func verifyWorktreeBrowser(t *testing.T, service *platform.Service, project, channel, title, branch string) {
+func verifyWorktreeBrowser(t *testing.T, service *platform.Service, project, channel, title, branch, mode string) {
 	t.Helper()
 	if os.Getenv("AW_RUN_WORKTREE_E2E") != "1" {
 		return
@@ -48,7 +48,7 @@ func verifyWorktreeBrowser(t *testing.T, service *platform.Service, project, cha
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "bash", script, "http://"+listener.Addr().String(), project, channel, title, branch, evidence)
+	command := exec.CommandContext(t.Context(), "bash", script, "http://"+listener.Addr().String(), project, channel, title, branch, evidence, mode)
 	command.Dir = evidence
 	output, err := command.CombinedOutput()
 	if err != nil {
