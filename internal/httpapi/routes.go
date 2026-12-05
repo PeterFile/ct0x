@@ -121,6 +121,24 @@ func restRoutes(s domain.Service) []Route {
 			}
 			return s.WorktreeDiffFile(q.ctx, q.id("project"), q.id("attempt"), revision, fileKey, offset, digest)
 		}),
+		read(worktreeThreeWayPath, "revision", func(q request) (domain.WorktreeMergePlan, error) {
+			revision := q.query.Get("revision")
+			if !worktreeDigest(revision) {
+				return domain.WorktreeMergePlan{}, domain.Invalid
+			}
+			return s.WorktreeThreeWay(q.ctx, q.id("project"), q.id("attempt"), revision)
+		}),
+		read(worktreeThreeWayDiffPath, "revision version file cursor", func(q request) (domain.WorktreeDiffPage, error) {
+			revision, version, file := q.query.Get("revision"), q.query.Get("version"), q.query.Get("file")
+			if !worktreeDigest(revision) || !worktreeDigest(version) || !worktreeDigest(file) {
+				return domain.WorktreeDiffPage{}, domain.Invalid
+			}
+			offset, digest, err := worktreeDiffCursor(q.query.Get("cursor"))
+			if err != nil {
+				return domain.WorktreeDiffPage{}, err
+			}
+			return s.WorktreeThreeWayDiff(q.ctx, q.id("project"), q.id("attempt"), revision, version, file, offset, digest)
+		}),
 		{http.MethodGet, worktreePatchPath, downloadWorktreePatch(s)},
 		read(taskPath+"/work-inputs", pageFields, func(q request) (domain.Page[domain.TaskWorkInput], error) {
 			return s.WorkInputs(q.ctx, q.scope, q.id("task"), q.page)

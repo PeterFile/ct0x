@@ -620,9 +620,26 @@ export interface WorktreePreview {
   commit_author?: { name: string; email: string };
 }
 
+export interface WorktreeThreeWayPath {
+  path: string;
+  key: string;
+  type: string;
+}
+
+export interface WorktreeThreeWayPlan {
+  version: string;
+  base_commit: string;
+  target_commit: string;
+  branch: string;
+  state: "ready" | "conflict" | "dirty" | "unchanged";
+  paths: WorktreeThreeWayPath[] | null;
+  message?: string;
+}
+
 export type WorktreeApplyInput = {
   revision: string;
-  mode?: "current" | "new_branch";
+  mode?: "current" | "new_branch" | "three_way";
+  merge_version?: string;
   new_branch?: string;
   message?: string;
   author?: { name: string; email: string };

@@ -491,14 +491,14 @@ func (tx worktreeReceiptTransaction) InsertAudit(a domain.AuditEvent) error {
 }
 
 func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
-	testReviewedWorktreeApplication(t, false)
+	testReviewedWorktreeApplication(t, "current")
 }
 
 func TestWorktreeApplyNewBranchKeepsSourceCheckout(t *testing.T) {
-	testReviewedWorktreeApplication(t, true)
+	testReviewedWorktreeApplication(t, "new_branch")
 }
 
-func testReviewedWorktreeApplication(t *testing.T, newBranch bool) {
+func testReviewedWorktreeApplication(t *testing.T, mode string) {
 	t.Helper()
 	f := newFixture(t)
 	receipts := &worktreeReceiptStore{Store: f.db}
@@ -652,8 +652,12 @@ func testReviewedWorktreeApplication(t *testing.T, newBranch bool) {
 		approved.CommitMessage != task.Title || approved.CommitAuthor != wantAuthor {
 		t.Fatalf("final worktree review %+v %v", approved, err)
 	}
-	if newBranch {
+	if mode == "new_branch" {
 		verifyNewBranchApplication(t, f, receipts, proj, ch, task, a, repo, approved, runGit, newText)
+		return
+	}
+	if mode == "three_way" || mode == "three_way_conflict" {
+		verifyThreeWayApplication(t, f, receipts, proj, ch, task, a, repo, approved, runGit, newText, mode == "three_way_conflict")
 		return
 	}
 	input := domain.WorktreeApplyInput{Revision: approved.Revision}
