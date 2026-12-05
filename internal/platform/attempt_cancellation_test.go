@@ -96,6 +96,10 @@ func testCancelOfflineAttemptBeforeTurn(t *testing.T, enclosingTask bool) {
 		t.Fatalf("expected one pending wakeup for the original attempt, got %+v, %v", wakeups, err)
 	}
 	cancelPath := "/api/v1/projects/" + string(project.ID) + "/attempts/" + string(first.ID) + "/cancel"
+	scopePath := channelAPI(scope)
+	sliceRequest(t, h, http.MethodPatch, scopePath, map[string]bool{"archived": true}, "archive", http.StatusOK, nil)
+	sliceRequest(t, h, http.MethodPost, cancelPath, nil, "archive-cancel", http.StatusConflict, nil)
+	sliceRequest(t, h, http.MethodPatch, scopePath, map[string]bool{"archived": false}, "restore", http.StatusOK, nil)
 	var cancelBody any
 	var cancelReply string
 	if enclosingTask {

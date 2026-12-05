@@ -196,6 +196,9 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		}
 		at := now()
 		if t.ID == "" {
+			if err := requireActiveScope(tx, domain.Scope{ProjectID: project, ChannelID: a.ChannelID}); err != nil {
+				return a, err
+			}
 			if !unclaimedAttempt(a) {
 				return a, domain.PreconditionFailed
 			}
