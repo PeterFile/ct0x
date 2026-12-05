@@ -93,7 +93,7 @@ it("starts an installed terminal and restricts playback to the selected channel 
   expect(JSON.parse(String(start?.body))).toEqual({ provider_id: "pty-installed", rows: 24, cols: 80 });
   act(() => source.frame(running, 0, "fixture output"));
   expect(await screen.findByText("fixture output")).toBeVisible();
-  expect(screen.getByText("运行中", { selector: "[role=status]" })).toBeVisible();
+  expect(await screen.findByText("运行中", { selector: "[role=status]" })).toBeVisible();
   expect(screen.queryByText(startingRun.id)).toBeNull();
 
   view.rerender(panel("channel-b"));

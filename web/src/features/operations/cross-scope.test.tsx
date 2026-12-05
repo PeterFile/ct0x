@@ -61,7 +61,7 @@ it.each([
   const versions = within(await form.findByLabelText("上游成果版本"));
   expect(versions.queryByRole("option", { name: /仅文字报告/ })).toBeNull();
   fireEvent.click(await form.findByRole("button", { name: "下一页" }));
-  await pick(form, "上游成果版本", /原始提交.*成果版本 v1/);
+  await pick(form, "上游成果版本", /原始提交.*成果版本/);
   expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
   fireEvent.click(submit);
   expect(await screen.findByText("任务已登记。")).toBeVisible();
@@ -214,6 +214,8 @@ it("目标频道没有自有成果时仍可分页查看并撤回收到的显式�
   fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
   const row = within((await screen.findByText(member.name!)).closest("article")!);
   expect(row.getByText(thread.title)).toBeVisible();
+  expect(row.getByText("v1")).not.toBeVisible();
+  fireEvent.click(row.getByText("查看技术标识"));
   expect(row.getByText("v1")).toBeVisible();
   expect(row.getByText("有效")).toBeVisible();
   fireEvent.click(row.getByRole("button", { name: "撤回读取授权" }));

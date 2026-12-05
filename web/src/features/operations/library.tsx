@@ -7,7 +7,7 @@ import type {
 } from "../../api/types";
 import {
   artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, query, scopedQuery, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
+  projectPath, query, scopedQuery, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
 import { ArtifactPreview } from "../chat/MessageContent";
@@ -52,12 +52,15 @@ function ArtifactReadGrants({ context, write }: ViewProps) {
     {opened && <section><Data {...grants}>
       {grants.data?.items.length ? grants.data.items.map(grant => <article key={grant.id}>
         <Facts rows={[
-          ["来源项目 ID", grant.source_project_id], ["来源频道 ID", grant.source_channel_id],
-          ["成果 ID", grant.artifact_id], ["固定版本", grant.version_id],
-          ["接收话题", context.threads?.find(thread => thread.id === grant.thread_id)?.title ?? grant.thread_id],
-          ["接收成员", context.members.find(member => member.id === grant.recipient_member_id)?.name ?? grant.recipient_member_id],
+          ["接收话题", context.threads?.find(thread => thread.id === grant.thread_id)?.title],
+          ["接收成员", context.members.find(member => member.id === grant.recipient_member_id)?.name],
           ["授权状态", grant.status === "active" ? "有效" : "已撤回"],
           ["授权时间", grant.created_at], ["撤回时间", grant.revoked_at],
+        ]} />
+        <TechnicalFacts rows={[
+          ["授权 ID", grant.id], ["来源项目 ID", grant.source_project_id], ["来源频道 ID", grant.source_channel_id],
+          ["成果 ID", grant.artifact_id], ["固定版本", grant.version_id],
+          ["接收话题 ID", grant.thread_id], ["接收成员 ID", grant.recipient_member_id],
         ]} />
         {grant.status === "active" && <div className="ops-actions">
           <button type="button" disabled={write.busy} onClick={() => void write.send<ArtifactReadGrant>(
@@ -249,10 +252,12 @@ export function Skills({ context, write }: ViewProps) {
         <h3>{skill.name}</h3><p>{skill.description}</p>
         {skill.source_missing && <p>此版本需按快照 ID 加载。</p>}
         <Facts rows={[
-          ["来源", sources[skill.source]], ["来源地址", skill.source_uri], ["SHA-256", skill.content_sha256],
-          ["快照 ID", skill.source_missing ? skill.id : undefined],
-          ["项目", skill.project_id], ["频道", skill.channel_id], ["兼容环境", skill.compatibility],
+          ["来源", sources[skill.source]], ["兼容环境", skill.compatibility],
           ["工具", skill.tools?.join("，")], ["资源", skill.resources?.join("，")],
+        ]} />
+        <TechnicalFacts rows={[
+          ["快照 ID", skill.id], ["SHA-256", skill.content_sha256], ["来源地址", skill.source_uri],
+          ["项目 ID", skill.project_id], ["频道 ID", skill.channel_id],
         ]} />
         {skill.content !== undefined && <pre>{skill.content}</pre>}
         {skill.source === "project_draft" && skill.content !== undefined && <details><summary>提升为全局技能</summary>
@@ -487,9 +492,13 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
       ["适用组件", item.component], ["适用版本", item.applicable_version], ["适用条件", item.conditions],
       ["原始消息", sourceMessage("查看原始消息", item.original_message_id)],
       ["确认消息", sourceMessage("查看确认消息", item.confirmation_message_id)], ["确认时间", item.confirmed_at], ["收录时间", item.selected_at],
+      ["停用时间", item.retired_at], ["停用消息", sourceMessage("查看停用消息", retired?.retirement_message_id)], ["替代版本", retired?.replacement_version],
+    ]} />
+    <TechnicalFacts rows={[
+      ["经验 ID", item.id], ["项目 ID", item.project_id], ["频道 ID", item.channel_id], ["话题 ID", item.thread_id],
+      ["原始消息 ID", item.original_message_id], ["确认消息 ID", item.confirmation_message_id],
       ["来源任务", item.task_id], ["来源提交", item.submission_id], ["来源验收", item.review_id],
       ["来源成果", item.artifact?.artifact_id], ["来源成果版本", item.artifact?.version_id],
-      ["停用时间", item.retired_at], ["停用消息", sourceMessage("查看停用消息", retired?.retirement_message_id)], ["替代版本", retired?.replacement_version],
       ["停用任务", retired?.task_id], ["停用提交", retired?.submission_id], ["停用验收", retired?.review_id],
       ["替代成果", retired?.artifact?.artifact_id], ["替代成果版本", retired?.artifact?.version_id],
     ]} />

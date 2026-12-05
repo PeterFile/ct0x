@@ -177,10 +177,15 @@ describe("原生工作台", () => {
     await screen.findByText("发送结果未知。可重试原消息。");
     fireEvent.change(input, { target: { value: "另一条后续草稿" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "任务" }));
+    const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
+    expect(tools.getByRole("button", { name: "成员" })).toBeVisible();
+    expect(tools.getByText("任务", { selector: "button" })).not.toBeVisible();
+    fireEvent.click(tools.getByText("更多"));
+    fireEvent.click(tools.getByRole("button", { name: "任务" }));
     await screen.findByText("操作详情");
     fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
     expect(writes).toHaveLength(1);
+    expect(tools.getByText("任务", { selector: "button" })).not.toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "规划" }));
     const other = await screen.findByRole("textbox", { name: "消息" });
     expect(other).toHaveValue("");
@@ -572,6 +577,7 @@ it("其他窗口授予或撤回成果读取权限时刷新已打开的成果面�
   const { artifactGrants, writes } = setup();
   render(<App />);
   await openChannel();
+  fireEvent.click(within(screen.getByRole("navigation", { name: "频道工具" })).getByText("更多"));
   fireEvent.click(screen.getByRole("button", { name: "成果" }));
   const panel = within(screen.getByRole("region", { name: "成果" }));
   fireEvent.click(panel.getByText("本频道的成果读取授权"));
@@ -594,6 +600,9 @@ it("其他窗口授予或撤回成果读取权限时刷新已打开的成果面�
     await sendGrant("grant-created", scope.channel_id);
     const row = within(panel.getByText(grant.version_id).closest("article")!);
     expect(row.getByText("有效")).toBeVisible();
+    expect(row.getByText(grant.version_id)).not.toBeVisible();
+    fireEvent.click(row.getByText("查看技术标识"));
+    expect(row.getByText(grant.version_id)).toBeVisible();
     expect(row.getByRole("button", { name: "撤回读取授权" })).toBeVisible();
 
     artifactGrants[0] = { ...grant, status: "revoked", revoked_at: now };
@@ -683,6 +692,7 @@ it("新增目录授权事件会刷新已打开策略面板的目录授权选项"
   const { reads } = setup();
   render(<App />);
   await openChannel();
+  fireEvent.click(within(screen.getByRole("navigation", { name: "频道工具" })).getByText("更多"));
   fireEvent.click(screen.getByRole("button", { name: "策略" }));
   const grantReads = () => reads.filter(path => path.startsWith(`${c("p1")}/workspace-grants`)).length;
   await waitFor(() => expect(grantReads()).toBeGreaterThan(0));

@@ -36,9 +36,9 @@ function submissionVersions(submissions: Submission[] = [], includeText = false)
     const artifacts = submission.artifacts ?? [];
     const textOnly = includeText && artifacts.length === 0;
     const refs = textOnly ? [{ artifact_id: "", version_id: "" }] : artifacts;
-    return refs.map(ref => ({
+    return refs.map((ref, index) => ({
       key: JSON.stringify([submission.id, ref.artifact_id, ref.version_id]),
-      label: `${submission.summary} · 任务版本 ${submission.task_revision} · ${textOnly ? "文字提交" : `成果版本 ${ref.version_id}`}`,
+      label: `${submission.summary} · 任务版本 ${submission.task_revision} · ${textOnly ? "文字提交" : refs.length > 1 ? `成果版本 ${index + 1}` : "成果版本"}`,
       pin: { ...ref, submission_id: submission.id, task_revision: submission.task_revision },
     }));
   });
@@ -258,17 +258,20 @@ function Inputs({ context, write, path, task }: TaskProps) {
         {inputs.data?.items.length ? inputs.data.items.map(input => <article key={input.id}>
           <p>{input.content}</p>
           <Facts rows={[
-            ["来源消息", input.source_message_id], ["原约束", input.before_constraint], ["新约束", input.constraint],
+            ["原约束", input.before_constraint], ["新约束", input.constraint],
             ["原版本", input.before_revision], ["新版本", input.after_revision], ["任务版本", input.task_revision],
             ["记录时间", input.created_at],
           ]} />
+          <TechnicalFacts rows={[["输入 ID", input.id], ["来源消息 ID", input.source_message_id]]} />
         </article>) : <p>尚无补充输入。</p>}
         {inputs.controls}
       </Data>
-      {task.impacts?.map(impact => <article key={impact.id}><h4>约束变更影响</h4><Facts rows={[
-        ["受影响任务", impact.task_id], ["受影响版本", impact.task_revision],
-        ["受影响提交", impact.affected_submission_id], ["通知消息", impact.notice_message_id],
-      ]} /></article>)}
+      {task.impacts?.map(impact => <article key={impact.id}><h4>约束变更影响</h4>
+        <Facts rows={[["受影响版本", impact.task_revision]]} />
+        <TechnicalFacts rows={[
+          ["受影响任务", impact.task_id], ["受影响提交", impact.affected_submission_id], ["通知消息", impact.notice_message_id],
+        ]} />
+      </article>)}
       {task.status === "open" && <Form onSubmit={data => {
         const body: WorkInput = { content: value(data, "content"), thread_id: task.thread_id };
         if (constraint.trim()) {
@@ -336,10 +339,13 @@ function Results({ context, write, path, task }: TaskProps) {
     <Data {...checks}>
       {checks.data?.items.length ? checks.data.items.map(check => {
         const status = verificationRequestStatus(check);
-        return <article key={check.id}><Facts rows={[
-          ["验证类型", check.kind], ["请求状态", status], ["结论", status ? undefined : outcomes.find(([key]) => key === check.outcome)?.[1]],
-          ["证据", check.evidence], ["验证人", check.verifier_id], ["对应提交", check.submission_id],
-        ]} /></article>;
+        return <article key={check.id}>
+          <Facts rows={[
+            ["验证类型", check.kind], ["请求状态", status], ["结论", status ? undefined : outcomes.find(([key]) => key === check.outcome)?.[1]],
+            ["证据", check.evidence], ["验证人", check.verifier_id === "user" ? "本地用户" : context.members.find(member => member.id === check.verifier_id)?.name],
+          ]} />
+          <TechnicalFacts rows={[["验证 ID", check.id], ["验证人 ID", check.verifier_id], ["对应提交", check.submission_id]]} />
+        </article>;
       }) : <p>尚无验证记录。</p>}
       {checks.controls}
     </Data>
@@ -357,11 +363,17 @@ function Results({ context, write, path, task }: TaskProps) {
     </Form>}
     <h4>人工验收</h4>
     <Data {...reviews}>
-      {reviews.data?.items.length ? reviews.data.items.map(review => <article key={review.id}><Facts rows={[
-        ["验收结论", review.outcome === "accepted" ? "接纳" : "拒收"], ["验收意见", review.reason],
-        ["验收人", review.reviewed_by], ["对应提交", review.submission_id],
-        ["任务版本", review.task_revision], ["关联修复任务", review.repair_task_id],
-      ]} /></article>) : <p>尚无人工验收。</p>}
+      {reviews.data?.items.length ? reviews.data.items.map(review => <article key={review.id}>
+        <Facts rows={[
+          ["验收结论", review.outcome === "accepted" ? "接纳" : "拒收"], ["验收意见", review.reason],
+          ["验收人", review.reviewed_by === "user" ? "本地用户" : context.members.find(member => member.id === review.reviewed_by)?.name],
+          ["任务版本", review.task_revision], ["修复任务", review.repair_task_id ? "已创建" : undefined],
+        ]} />
+        <TechnicalFacts rows={[
+          ["验收 ID", review.id], ["验收人 ID", review.reviewed_by],
+          ["对应提交", review.submission_id], ["关联修复任务", review.repair_task_id],
+        ]} />
+      </article>) : <p>尚无人工验收。</p>}
       {reviews.controls}
     </Data>
     {current && task.status === "submitted" && <ReviewForm key={current} submission={current} path={path} write={write} />}
@@ -374,7 +386,7 @@ function ReviewForm({ submission, path, write }: { submission: string; path: str
     const body: ReviewInput = { submission_id: submission, outcome: rejected ? "rejected" : "accepted",
       reason: optional(data, "reason"), repair: rejected && data.has("repair") };
     return write.send<Review>(path + "/reviews", "POST", body, result => result.repair_task_id ?
-      `验收已记录，修复任务 ${result.repair_task_id} 已创建。` : "人工验收已记录。");
+      "验收已记录，修复任务已创建。" : "人工验收已记录。");
   }}>
     <label>人工决定<select value={rejected ? "rejected" : "accepted"} onChange={event => setRejected(event.target.value === "rejected")}>
       <option value="accepted">接纳当前提交</option><option value="rejected">拒收当前提交</option>
@@ -390,10 +402,14 @@ function Pin({ pin, ...props }: TaskProps & { pin: Dependency }) {
   const { task } = props;
   return <article>
     <Facts rows={[
-      ["依赖任务", pin.dependency_task_id], ["就绪条件", dependencyConditions.find(([key]) => key === pin.ready_when)?.[1]],
-      ["来源项目", pin.source_project_id], ["来源频道", pin.source_channel_id],
-      ["固定成果", pin.pin?.artifact_id], ["固定版本", pin.pin?.version_id], ["来源提交", pin.pin?.submission_id],
-      ["来源任务版本", pin.pin?.task_revision], ["改绑前版本", pin.rebound_from_version_id], ["改绑时间", pin.rebound_at],
+      ["就绪条件", dependencyConditions.find(([key]) => key === pin.ready_when)?.[1]],
+      ["固定版本", pin.pin?.version_id ? "成果版本" : pin.pin?.submission_id ? "文字提交" : undefined],
+      ["来源任务版本", pin.pin?.task_revision], ["改绑时间", pin.rebound_at],
+    ]} />
+    <TechnicalFacts rows={[
+      ["依赖任务 ID", pin.dependency_task_id], ["来源项目 ID", pin.source_project_id], ["来源频道 ID", pin.source_channel_id],
+      ["固定成果 ID", pin.pin?.artifact_id], ["固定版本 ID", pin.pin?.version_id], ["来源提交 ID", pin.pin?.submission_id],
+      ["改绑前版本 ID", pin.rebound_from_version_id],
     ]} />
     {(task.status === "open" || task.status === "handover_pending") && <details onToggle={event => {
       if (event.currentTarget.open) setOpened(true);
@@ -430,7 +446,7 @@ function RebindForm({ dependency, context, path, write }: TaskProps & { dependen
     return write.send(path + "/dependencies/" + id(upstreamID) + "/rebind", "POST", selection.pin, "依赖版本已改绑。");
   }}>
     <label>版本来源任务<select value={sourceID} onChange={event => setSource(event.target.value)}>
-      <option value={upstreamID}>{upstream.data?.title ?? upstreamID}</option>
+      <option value={upstreamID}>{upstream.data?.title ?? "原依赖任务"}</option>
       {repairs.map(link => <RepairOption key={link.id} context={context} path={tasks} taskID={link.child_task_id} />)}
     </select></label>
     {upstream.error && <p role="alert">{upstream.error}</p>}
@@ -446,5 +462,5 @@ function RebindForm({ dependency, context, path, write }: TaskProps & { dependen
 
 function RepairOption({ context, path, taskID }: { context: PanelContext; path: string; taskID: string }) {
   const task = useRead<Task>(context, path + "/" + id(taskID));
-  return <option value={taskID} disabled={!!task.error}>{task.data?.title ?? `修复任务 · ${taskID}`}</option>;
+  return <option value={taskID} disabled={!!task.error}>{task.data?.title ?? "修复任务"}</option>;
 }

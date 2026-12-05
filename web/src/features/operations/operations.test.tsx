@@ -452,7 +452,11 @@ describe("运维面板出站请求", () => {
     fireEvent.click(first);
     fireEvent.click(confirm);
     expect(request.mock.calls.filter(([endpoint]) => endpoint === path)).toHaveLength(1);
-    expect(within(first.closest("article") as HTMLElement).getByText("on-disk")).toBeVisible();
+    const evidence = within(first.closest("article") as HTMLElement);
+    expect(evidence.getByText("哈希不同")).toBeVisible();
+    expect(evidence.getByText("on-disk")).not.toBeVisible();
+    fireEvent.click(evidence.getByText("查看技术标识"));
+    expect(evidence.getByText("on-disk")).toBeVisible();
     fireEvent.click(second);
     fireEvent.click(confirm);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("进程身份或写入证据已变化"));

@@ -193,7 +193,7 @@ export function Facts({ rows }: { rows: ReadonlyArray<readonly [string, ReactNod
 }
 
 export function TechnicalFacts({ rows }: Parameters<typeof Facts>[0]) {
-  return <details><summary>查看技术标识</summary><Facts rows={rows} /></details>;
+  return <details className="technical-facts"><summary>查看技术标识</summary><Facts rows={rows} /></details>;
 }
 
 export function PickList<T extends { id: string }>({ items, selected, onPick, render, empty }: {

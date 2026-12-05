@@ -264,7 +264,10 @@ it("已请求取消的运行可以直接提交核验", async () => {
   expect(reconcile).not.toBeNull();
   fireEvent.click(reconcile!);
   fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
-  expect(await screen.findByText("receipt")).toBeVisible();
+  const audit = await screen.findByText("receipt");
+  expect(audit).not.toBeVisible();
+  fireEvent.click(within(audit.closest("details")!).getByText("查看技术标识"));
+  expect(audit).toBeVisible();
   expect(request).toHaveBeenCalledWith(resolve, { method: "POST", body: { process, mode: "one_click_no_write_ops" } });
 });
 
