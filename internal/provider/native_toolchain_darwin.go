@@ -35,8 +35,9 @@ func installDarwinWorkerTools(ctx context.Context, worker, goRoot string, profil
 		return "", err
 	}
 	paths := filepath.SplitList(proc.UserPath())
+	developerRoot := darwinToolTree(darwinDeveloperCommand(ctx, worker, "/usr/bin/xcode-select", "-p"))
 	tools := []darwinWorkerTool{
-		darwinGitTool(ctx, paths, worker),
+		darwinGitTool(ctx, paths, worker, developerRoot),
 		darwinGoTool(paths, goRoot),
 		darwinPythonTool(paths),
 		{name: "rg", executable: darwinToolPath(proc.ToolIn("rg", paths))},
@@ -63,7 +64,7 @@ func installDarwinWorkerTools(ctx context.Context, worker, goRoot string, profil
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	for _, tree := range darwinDeveloperTools(ctx, worker) {
+	for _, tree := range darwinDeveloperTools(developerRoot) {
 		if darwinToolReadable(tree, protected) {
 			profile.readTrees = append(profile.readTrees, tree)
 			profile.denyWrites = append(profile.denyWrites, tree)
@@ -142,8 +143,7 @@ func darwinDeveloperCommand(ctx context.Context, scratch, executable string, arg
 	return path
 }
 
-func darwinDeveloperTools(ctx context.Context, scratch string) []string {
-	prefix := darwinToolTree(darwinDeveloperCommand(ctx, scratch, "/usr/bin/xcode-select", "-p"))
+func darwinDeveloperTools(prefix string) []string {
 	if prefix == "" || darwinToolPath(filepath.Join(prefix, "usr", "bin", "git")) == "" {
 		return nil
 	}
@@ -156,10 +156,13 @@ func darwinDeveloperTools(ctx context.Context, scratch string) []string {
 	return trees
 }
 
-func darwinGitTool(ctx context.Context, paths []string, scratch string) darwinWorkerTool {
+func darwinGitTool(ctx context.Context, paths []string, scratch, developerRoot string) darwinWorkerTool {
 	tool := darwinWorkerTool{name: "git", executable: darwinToolPath(proc.ToolIn("git", paths))}
 	if tool.executable == "/usr/bin/git" {
-		tool.executable = darwinToolPath(darwinDeveloperCommand(ctx, scratch, "/usr/bin/xcrun", "--find", "git"))
+		tool.executable = darwinToolPath(filepath.Join(developerRoot, "usr", "bin", "git"))
+		if tool.executable == "" {
+			tool.executable = darwinToolPath(darwinDeveloperCommand(ctx, scratch, "/usr/bin/xcrun", "--find", "git"))
+		}
 	}
 	if tool.executable == "" {
 		return tool
