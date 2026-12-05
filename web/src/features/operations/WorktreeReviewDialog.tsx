@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Decoration, Diff, Hunk, parseDiff, type FileData } from "react-diff-view";
 import { query } from "../../api/client";
-import type { WorktreeApplyResult, WorktreeDiffFile, WorktreeDiffPage, WorktreePreview } from "../../api/types";
+import type { WorktreeApplyInput, WorktreeApplyResult, WorktreeDiffFile, WorktreeDiffPage, WorktreePreview } from "../../api/types";
 import { errorText, failure, useRead, type PanelContext, type Write } from "./shared";
 import "react-diff-view/style/index.css";
 import "./worktree-review.css";
@@ -55,7 +55,15 @@ function FileDiff({ endpoint, revision, file, context }: {
 
 type Props = { endpoint: string; running: boolean; expectedRevision?: string; context: PanelContext; write: Write; onClose: () => void };
 type Preview = { data?: WorktreePreview; error?: string };
-type Confirmation = Pick<WorktreePreview, "branch" | "revision">;
+type Confirmation = {
+  source: string;
+  revision: string;
+  mode: NonNullable<WorktreeApplyInput["mode"]>;
+  branch: string;
+  message: string;
+  name: string;
+  email: string;
+};
 
 export default function WorktreeReviewDialog({ endpoint, running, expectedRevision, context, write, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -108,7 +116,9 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
 
   const reconcileNeeded = current?.reconcile_needed && !applied;
   const reconcileRevision = reconcileNeeded && !preview.error ? current.revision : undefined;
-  const matches = !!confirming && confirming.revision === current?.revision && confirming.branch === current.branch;
+  const matches = !!confirming && confirming.revision === current?.revision && confirming.source === current.branch;
+  const validConfirmation = confirming && confirming.message.trim() && confirming.name.trim() && confirming.email.trim() &&
+    (confirming.mode === "new_branch" ? confirming.branch.trim() : !current?.current_blocked);
   const canApply = current?.apply_allowed && !!current.branch && !!current.revision && !!files.length &&
     !preview.error && !applied && !reconcileNeeded;
 
@@ -150,16 +160,27 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
   }
 
   async function apply(mode: "confirm" | "reconcile") {
-    const confirmedRevision = canApply && matches ? confirming?.revision : undefined;
-    const applyRevision = mode === "reconcile" ? reconcileRevision : confirmedRevision;
-    if (!applyRevision || write.busy) return;
+    let body: WorktreeApplyInput;
+    if (mode === "reconcile" && reconcileRevision) {
+      body = { revision: reconcileRevision };
+    } else if (mode === "confirm" && canApply && matches && confirming && validConfirmation) {
+      body = {
+        revision: confirming.revision, mode: confirming.mode,
+        new_branch: confirming.mode === "new_branch" ? confirming.branch.trim() : undefined,
+        message: confirming.message.trim(),
+        author: { name: confirming.name.trim(), email: confirming.email.trim() },
+      };
+    } else {
+      return;
+    }
+    if (write.busy) return;
     setApplyError(undefined);
     const result = await write.send<WorktreeApplyResult>(endpoint + "/apply-worktree", "POST",
-      { revision: applyRevision }, result => result.applied ? "工作树变更已合回。" : "正在等待合回回执。", error => {
-        const status = failure(error).status;
+      body, result => result.applied ? "工作树变更已合回。" : "正在等待合回回执。", error => {
+        const { status, problem } = failure(error);
         if (status === 409 || status === 412) {
           setConfirming(undefined);
-          setApplyError(mode === "reconcile" ? "合回状态已变化，正在重新读取回执。" : "合回条件已变化。请重新核对当前变更。");
+          setApplyError(problem?.message || (mode === "reconcile" ? "合回状态已变化，正在重新读取回执。" : "合回条件已变化。请重新核对当前变更。"));
           reload();
         } else {
           setApplyError(errorText(error));
@@ -176,7 +197,7 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
       <header className="worktree-review-header">
         <div>
           <h2 id={title}>审阅工作树变更</h2>
-          {current?.branch && <p>目标分支 <code>{branchName(current.branch)}</code></p>}
+          {current?.branch && <p>{applied ? "合入分支" : "源分支"} <code>{branchName(appliedBranch ?? current.branch)}</code></p>}
         </div>
         <button type="button" onClick={() => dialog.current?.close()}>关闭审阅</button>
       </header>
@@ -216,7 +237,23 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
           <p role="status">变更已更新。请核对当前差异后重新确认。</p>}
         {applied && <p role="status">已合回 {branchName(appliedBranch ?? current?.branch ?? "目标分支")}。</p>}
         {reconcileNeeded && <p role="status">已确认的合回尚无最终回执。对账会核实合回结果。</p>}
-        {canApply && confirming && matches && <p>将当前审阅版本合回 <code>{branchName(confirming.branch)}</code>。</p>}
+        {canApply && current?.current_blocked && <p role="status">{current.current_blocked}</p>}
+        {canApply && confirming && matches && <div className="worktree-confirmation">
+          <label>合入方式
+            <select value={confirming.mode} onChange={event => setConfirming({ ...confirming, mode: event.currentTarget.value === "new_branch" ? "new_branch" : "current" })}>
+              <option value="current" disabled={!!current?.current_blocked}>合入当前分支</option>
+              <option value="new_branch">合入新分支{current?.current_blocked ? "（推荐）" : ""}</option>
+            </select>
+          </label>
+          {confirming.mode === "new_branch" ? <label>新分支名称<input value={confirming.branch}
+            onChange={event => setConfirming({ ...confirming, branch: event.currentTarget.value })} /></label>
+            : <p>将当前审阅版本合回 <code>{branchName(confirming.source)}</code>。</p>}
+          {confirming.mode === "new_branch" && <p className="worktree-commit-message">新分支从审阅基线创建，源工作区保持原状。</p>}
+          <label>提交作者<input value={confirming.name} onChange={event => setConfirming({ ...confirming, name: event.currentTarget.value })} /></label>
+          <label>作者邮箱<input type="email" value={confirming.email} onChange={event => setConfirming({ ...confirming, email: event.currentTarget.value })} /></label>
+          <label className="worktree-commit-message">提交说明<textarea rows={2} value={confirming.message}
+            onChange={event => setConfirming({ ...confirming, message: event.currentTarget.value })} /></label>
+        </div>}
         {current && !canApply && !applied && !reconcileNeeded && (current.apply_reason || !!files.length) && !preview.error &&
           <p>{current.apply_reason || (running ? "执行结束后可确认是否合回。" : "当前变更暂不能合回。")}</p>}
         <div className="button-row">
@@ -230,12 +267,16 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
           </button>}
           {canApply && confirming && matches ? <>
             <button type="button" onClick={() => setConfirming(undefined)} disabled={write.busy}>返回审阅</button>
-            <button type="button" className="primary" onClick={() => void apply("confirm")} disabled={write.busy}>
+            <button type="button" className="primary" onClick={() => void apply("confirm")} disabled={write.busy || !validConfirmation}>
               {write.busy ? "正在合回…" : "确认合回"}
             </button>
           </> : canApply && current && <button type="button" className="primary" disabled={write.busy} onClick={() => {
             setApplyError(undefined);
-            setConfirming({ branch: current.branch, revision: current.revision });
+            setConfirming({
+              source: current.branch, revision: current.revision,
+              mode: current.current_blocked ? "new_branch" : "current", branch: current.suggested_branch ?? "",
+              message: current.commit_message ?? "", name: current.commit_author?.name ?? "", email: current.commit_author?.email ?? "",
+            });
           }}>合回分支</button>}
         </div>
       </footer>

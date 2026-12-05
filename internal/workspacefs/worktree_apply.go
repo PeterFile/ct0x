@@ -562,6 +562,10 @@ func prepareReviewedWorktreeRef(ctx context.Context, lease *worktreeApplyLease, 
 func prepareWorktreeRef(ctx context.Context, lease *worktreeApplyLease, base, commit string) (*worktreeRefTransaction, error) {
 	cmd := worktreeGitCommand(ctx, lease.source, "", "update-ref", "--stdin")
 	cmd.ExtraFiles = []*os.File{lease.owner}
+	return prepareWorktreeRefTransaction(cmd, "update HEAD "+commit+" "+base+"\n")
+}
+
+func prepareWorktreeRefTransaction(cmd *exec.Cmd, update string) (*worktreeRefTransaction, error) {
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -580,7 +584,7 @@ func prepareWorktreeRef(ctx context.Context, lease *worktreeApplyLease, base, co
 		stdout.Close()
 		return nil, err
 	}
-	if err := tx.exchange("start\nupdate HEAD "+commit+" "+base+"\nprepare\n", "start: ok\nprepare: ok\n"); err != nil {
+	if err := tx.exchange("start\n"+update+"prepare\n", "start: ok\nprepare: ok\n"); err != nil {
 		return nil, errors.Join(ErrWorktreeReviewChanged, err, tx.wait())
 	}
 	return tx, nil

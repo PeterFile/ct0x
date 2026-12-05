@@ -56,15 +56,12 @@ func VisitWorktreeDiff(ctx context.Context, source, privateParent string, attemp
 	return preview, err
 }
 
-func PrepareWorktreeCommit(ctx context.Context, source, privateParent string, attemptID domain.ID, worktree domain.Worktree, branch, expectedTree string) (string, error) {
-	if !commitID.MatchString(expectedTree) {
+func PrepareWorktreeCommit(ctx context.Context, source, privateParent string, attemptID domain.ID, worktree domain.Worktree, application domain.WorktreeApplication) (string, error) {
+	if worktree.BaseCommit != application.BaseCommit || !commitID.MatchString(application.Tree) {
 		return "", ErrWorktreeReviewChanged
 	}
 	source, path, err := reviewWorktreePath(ctx, source, privateParent, attemptID, worktree)
 	if err != nil {
-		return "", err
-	}
-	if _, err := checkApplyTarget(ctx, source, branch, worktree.BaseCommit); err != nil {
 		return "", err
 	}
 	if err := checkWorktree(ctx, source, path, worktree.BaseCommit); err != nil {
@@ -75,29 +72,12 @@ func PrepareWorktreeCommit(ctx context.Context, source, privateParent string, at
 		return "", err
 	}
 	defer snapshot.close()
-	if tree != expectedTree {
+	if tree != application.Tree {
 		return "", ErrWorktreeReviewChanged
 	}
-	ref := reviewWorktreeRef(attemptID, tree)
-	if commit, err := findPreparedWorktreeCommit(ctx, source, ref, worktree.BaseCommit, tree); err != nil || commit != "" {
-		return commit, err
-	}
-	if err := snapshot.promote(ctx, tree); err != nil {
-		return "", err
-	}
-	commit, err := git(ctx, path, "-c", "user.name=Agent Workspace", "-c", "user.email=agent-workspace@localhost",
-		"commit-tree", tree, "--no-gpg-sign", "-p", worktree.BaseCommit, "-m", "Apply reviewed Agent Workspace changes")
-	if err != nil {
-		return "", err
-	}
-	commit = strings.TrimSuffix(commit, "\n")
-	if !commitID.MatchString(commit) {
-		return "", ErrRootChanged
-	}
-	if _, err := git(ctx, source, "update-ref", ref, commit, ""); err != nil {
-		return "", err
-	}
-	return commit, nil
+	return prepareReviewedWorktreeCommit(ctx, source, attemptID, application, func() error {
+		return snapshot.promote(ctx, tree)
+	})
 }
 
 func FindPreparedWorktreeCommit(ctx context.Context, source string, attemptID domain.ID, base, tree string) (string, error) {
@@ -155,6 +135,14 @@ func WorktreeCommitApplied(ctx context.Context, source, branch, commit string) (
 	}
 	if _, err := git(ctx, source, "check-ref-format", branch); err != nil {
 		return false, errors.Join(ErrWorktreeReviewChanged, err)
+	}
+	if _, err := git(ctx, source, "symbolic-ref", "--quiet", "--no-recurse", branch); err == nil {
+		return false, ErrWorktreeReviewChanged
+	} else {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			return false, err
+		}
 	}
 	tip, err := readWorktreeRef(ctx, source, branch)
 	if err != nil || tip == "" {

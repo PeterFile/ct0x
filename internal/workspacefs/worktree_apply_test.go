@@ -189,7 +189,7 @@ func reviewedApplyFixture(t *testing.T) (string, WorktreePreview, string) {
 	writeWorktreeFile(t, attempt.Path, "reviewed.txt", "approved\n")
 	review, err := PreviewWorktree(ctx, source, private, "attempt", attempt)
 	must(t, err)
-	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, review.Branch, review.Tree)
+	commit, err := PrepareWorktreeCommit(ctx, source, private, "attempt", attempt, reviewApplication(review.Branch, review.BaseCommit, review.Tree))
 	must(t, err)
 	return source, review, commit
 }

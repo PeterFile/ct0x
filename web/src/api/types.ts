@@ -605,7 +605,19 @@ export interface WorktreePreview {
   apply_reason?: string;
   applied: boolean;
   reconcile_needed?: boolean;
+  current_blocked?: string;
+  suggested_branch?: string;
+  commit_message?: string;
+  commit_author?: { name: string; email: string };
 }
+
+export type WorktreeApplyInput = {
+  revision: string;
+  mode?: "current" | "new_branch";
+  new_branch?: string;
+  message?: string;
+  author?: { name: string; email: string };
+};
 
 export interface WorktreeDiffFile {
   key: string;

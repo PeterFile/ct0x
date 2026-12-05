@@ -52,6 +52,6 @@ func WorktreeVolumeSourceBranch(context.Context, string) (string, error) {
 	return "", ErrWorktreeVolumeUnknown
 }
 
-func PrepareWorktreeVolumeCommit(context.Context, string, string, domain.ID, string, string, string, string, string) (string, error) {
+func PrepareWorktreeVolumeCommit(context.Context, string, string, domain.ID, string, string, domain.WorktreeApplication) (string, error) {
 	return "", ErrWorktreeVolumeUnknown
 }

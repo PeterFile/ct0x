@@ -158,8 +158,8 @@ func WorktreeVolumeSourceBranch(ctx context.Context, source string) (string, err
 	return worktreeBranch(ctx, source)
 }
 
-func PrepareWorktreeVolumeCommit(ctx context.Context, source, parent string, attemptID domain.ID, generation, branch, base, tree, snapshotID string) (string, error) {
-	if !commitID.MatchString(base) || !commitID.MatchString(tree) || len(snapshotID) != sha256.Size*2 {
+func PrepareWorktreeVolumeCommit(ctx context.Context, source, parent string, attemptID domain.ID, generation, snapshotID string, application domain.WorktreeApplication) (string, error) {
+	if !commitID.MatchString(application.BaseCommit) || !commitID.MatchString(application.Tree) || len(snapshotID) != sha256.Size*2 {
 		return "", ErrWorktreeReviewChanged
 	}
 	source, err := exactWorktreeRoot(ctx, source)
@@ -170,41 +170,18 @@ func PrepareWorktreeVolumeCommit(ctx context.Context, source, parent string, att
 	_, err = withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, false, func(snapshot WorktreeVolumeSnapshot, command func(...string) *exec.Cmd, scratch string, bound volumeCheckoutJournal) error {
 		sourceIdentity, err := volumePathIdentity(source)
 		if err != nil || source != bound.Source || sourceIdentity != bound.SourceIdentity ||
-			snapshot.BaseCommit != base || snapshot.Tree != tree || snapshot.SnapshotIdentity != snapshotID {
+			snapshot.BaseCommit != application.BaseCommit || snapshot.Tree != application.Tree || snapshot.SnapshotIdentity != snapshotID {
 			return errors.Join(ErrWorktreeReviewChanged, err)
 		}
-		if _, err := checkApplyTarget(ctx, source, branch, base); err != nil {
-			return err
-		}
-		ref := reviewWorktreeRef(attemptID, tree)
-		commit, err = findPreparedWorktreeCommit(ctx, source, ref, base, tree)
-		if err != nil || commit != "" {
-			return err
-		}
-		if err := promoteVolumeObjects(ctx, source, command, scratch, tree); err != nil {
-			return err
-		}
-		raw, err := git(ctx, source, "-c", "user.name=Agent Workspace", "-c", "user.email=agent-workspace@localhost",
-			"commit-tree", tree, "--no-gpg-sign", "-p", base, "-m", "Apply reviewed Agent Workspace changes")
-		commit = strings.TrimSpace(raw)
-		if err != nil || !commitID.MatchString(commit) {
-			return errors.Join(ErrRootChanged, err)
-		}
-		return pinVolumeCommit(ctx, source, ref, base, tree, commit)
+		commit, err = prepareReviewedWorktreeCommit(ctx, source, attemptID, application, func() error {
+			return promoteVolumeObjects(ctx, source, command, scratch, application.Tree)
+		})
+		return err
 	})
 	if err != nil {
 		return "", err
 	}
 	return commit, nil
-}
-
-func pinVolumeCommit(ctx context.Context, source, ref, base, tree, commit string) error {
-	actual, err := preparedWorktreeTree(ctx, source, base, commit)
-	if err != nil || actual != tree {
-		return errors.Join(ErrWorktreeReviewChanged, err)
-	}
-	_, err = git(ctx, source, "update-ref", ref, commit, "")
-	return err
 }
 
 func promoteVolumeObjects(ctx context.Context, source string, command func(...string) *exec.Cmd, temp, tree string) error {
