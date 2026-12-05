@@ -103,11 +103,44 @@ type WorktreeDiffPage struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+type WorktreeMergeState string
+
+const (
+	WorktreeMergeReady     WorktreeMergeState = "ready"
+	WorktreeMergeConflict  WorktreeMergeState = "conflict"
+	WorktreeMergeDirty     WorktreeMergeState = "dirty"
+	WorktreeMergeUnchanged WorktreeMergeState = "unchanged"
+)
+
+type WorktreeMergePath struct {
+	Key  string `json:"key"`
+	Path string `json:"path"`
+	Type string `json:"type"`
+}
+
+type WorktreeMergePlan struct {
+	Version      string              `json:"version"`
+	Branch       string              `json:"branch"`
+	BaseCommit   string              `json:"base_commit"`
+	TargetCommit string              `json:"target_commit"`
+	State        WorktreeMergeState  `json:"state"`
+	Paths        []WorktreeMergePath `json:"paths"`
+	Message      string              `json:"message,omitempty"`
+}
+
+type WorktreeMergeBinding struct {
+	Repository string `json:"repository"`
+	Version    string `json:"version"`
+	Parent     string `json:"parent"`
+	Tree       string `json:"tree"`
+}
+
 type WorktreeApplyMode string
 
 const (
 	WorktreeApplyCurrent   WorktreeApplyMode = "current"
 	WorktreeApplyNewBranch WorktreeApplyMode = "new_branch"
+	WorktreeApplyThreeWay  WorktreeApplyMode = "three_way"
 )
 
 type WorktreeAuthor struct {
@@ -123,11 +156,12 @@ type WorktreeCommitInfo struct {
 }
 
 type WorktreeApplyInput struct {
-	Revision  string            `json:"revision"`
-	Mode      WorktreeApplyMode `json:"mode,omitempty"`
-	NewBranch string            `json:"new_branch,omitempty"`
-	Message   string            `json:"message,omitempty"`
-	Author    WorktreeAuthor    `json:"author,omitzero"`
+	Revision     string            `json:"revision"`
+	Mode         WorktreeApplyMode `json:"mode,omitempty"`
+	NewBranch    string            `json:"new_branch,omitempty"`
+	MergeVersion string            `json:"merge_version,omitempty"`
+	Message      string            `json:"message,omitempty"`
+	Author       WorktreeAuthor    `json:"author,omitzero"`
 }
 
 type WorktreeApplyResult struct {
@@ -136,6 +170,7 @@ type WorktreeApplyResult struct {
 }
 
 type WorktreeApplication struct {
+	Merge              *WorktreeMergeBinding    `json:"merge,omitempty"`
 	Mode               WorktreeApplyMode        `json:"mode,omitempty"`
 	CommitInfo         *WorktreeCommitInfo      `json:"commit_info,omitempty"`
 	BranchWriteStarted bool                     `json:"branch_write_started,omitempty"`
@@ -146,6 +181,20 @@ type WorktreeApplication struct {
 	Revision           string                   `json:"revision"`
 	ResourceKey        string                   `json:"resource_key"`
 	State              WorktreeApplicationState `json:"state"`
+}
+
+func (a WorktreeApplication) ApplyBase() string {
+	if a.Merge != nil {
+		return a.Merge.Parent
+	}
+	return a.BaseCommit
+}
+
+func (a WorktreeApplication) ApplyTree() string {
+	if a.Merge != nil {
+		return a.Merge.Tree
+	}
+	return a.Tree
 }
 
 type WorktreeApplicationState string

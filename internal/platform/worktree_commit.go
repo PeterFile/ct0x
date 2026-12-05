@@ -18,9 +18,19 @@ func validWorktreeApplyInput(in domain.WorktreeApplyInput) bool {
 	if _, err := hex.DecodeString(in.Revision); err != nil {
 		return false
 	}
+	if (in.Mode == domain.WorktreeApplyThreeWay) != (in.MergeVersion != "") {
+		return false
+	}
 	switch in.Mode {
 	case "", domain.WorktreeApplyCurrent:
 		if in.NewBranch != "" {
+			return false
+		}
+	case domain.WorktreeApplyThreeWay:
+		if in.NewBranch != "" || len(in.MergeVersion) != 64 {
+			return false
+		}
+		if _, err := hex.DecodeString(in.MergeVersion); err != nil {
 			return false
 		}
 	case domain.WorktreeApplyNewBranch:
@@ -54,6 +64,9 @@ func matchesWorktreeApplication(application domain.WorktreeApplication, in domai
 	}
 	if application.Revision != in.Revision || (in.Mode != "" && in.Mode != mode) ||
 		(in.NewBranch != "" && application.Branch != "refs/heads/"+in.NewBranch) {
+		return false
+	}
+	if in.MergeVersion != "" && (application.Merge == nil || application.Merge.Version != in.MergeVersion) {
 		return false
 	}
 	if in.Message == "" && in.Author == (domain.WorktreeAuthor{}) {

@@ -1,12 +1,29 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Decoration, Diff, Hunk, parseDiff, type FileData } from "react-diff-view";
 import { query } from "../../api/client";
-import type { WorktreeApplyInput, WorktreeApplyResult, WorktreeDiffFile, WorktreeDiffPage, WorktreePreview } from "../../api/types";
+import type { WorktreeApplyInput, WorktreeApplyResult, WorktreeDiffFile, WorktreeDiffPage, WorktreePreview, WorktreeThreeWayPlan } from "../../api/types";
 import { errorText, failure, useRead, type PanelContext, type Write } from "./shared";
 import "react-diff-view/style/index.css";
 import "./worktree-review.css";
 
 const changeLabels = { add: "新增", delete: "删除", modify: "修改", rename: "重命名", copy: "复制" };
+const conflictLabels: Record<string, string> = {
+  content: "内容冲突",
+  binary: "二进制冲突",
+  modify_delete: "修改与删除冲突",
+  rename_delete: "重命名与删除冲突",
+  rename_rename: "重命名冲突",
+  directory_rename: "目录重命名冲突",
+  file_directory: "文件与目录冲突",
+  submodule: "子模块冲突",
+  mode: "文件模式冲突",
+};
+const mergeNotices = {
+  ready: "可以将审阅变更三方合并到当前分支。",
+  conflict: "三方合并有冲突。请检查冲突片段，或改选合入新分支、导出补丁。",
+  dirty: "源工作区有未提交的改动。请整理后重新预览，或改选合入新分支、导出补丁。",
+  unchanged: "当前分支已包含等效变更。可改选合入新分支或导出补丁。",
+};
 const previewInterval = 2000;
 
 function branchName(branch: string) {
@@ -21,28 +38,30 @@ function readDiff(patch: string): FileData | undefined {
   }
 }
 
-function FileDiff({ endpoint, revision, file, context }: {
-  endpoint: string; revision: string; file: WorktreeDiffFile; context: PanelContext;
+function FileDiff({ path, file, context, conflict = false }: {
+  path: string; file: Pick<WorktreeDiffFile, "path" | "old_path">; context: PanelContext; conflict?: boolean;
 }) {
   const [cursors, setCursors] = useState([""]);
   const cursor = cursors.at(-1);
-  const { data, error } = useRead<WorktreeDiffPage>({ ...context, revision: 0 }, query(endpoint, { revision, key: file.key, cursor }));
+  const { data, error } = useRead<WorktreeDiffPage>({ ...context, revision: 0 }, query(path, { cursor }));
   const parsed = useMemo(() => data && !data.partial ? readDiff(data.patch) : undefined, [data]);
 
-  return <div className="worktree-review-diff" role="region" aria-label="文件差异" tabIndex={0}>
+  const label = conflict ? "冲突差异" : "文件差异";
+  return <div className="worktree-review-diff" role="region" aria-label={label} tabIndex={0}>
     <h3>{file.path}</h3>
     {file.old_path && <p>原文件 <code>{file.old_path}</code></p>}
     {error && <p role="alert">{error}</p>}
-    {!data && !error && <p role="status">正在读取文件差异…</p>}
-    {data && (data.partial || !parsed) && <pre className="worktree-review-patch">{data.patch}</pre>}
-    {parsed && (parsed.hunks.length ? <Diff viewType="unified" diffType={parsed.type} hunks={parsed.hunks}>
+    {!data && !error && <p role="status">正在读取{label}…</p>}
+    {data?.patch && (data.partial || !parsed) && <pre className="worktree-review-patch">{data.patch}</pre>}
+    {data && (!data.patch || (parsed && !parsed.hunks.length)) && <p className="muted">此文件没有可显示的文本差异。</p>}
+    {!!parsed?.hunks.length && <Diff viewType="unified" diffType={parsed.type} hunks={parsed.hunks}>
       {hunks => hunks.flatMap(hunk => [
         <Decoration key={`range:${hunk.content}`} contentClassName="worktree-review-range">
           <span>原行 {hunk.oldStart || "—"} · 新行 {hunk.newStart || "—"}</span>
         </Decoration>,
         <Hunk key={hunk.content} hunk={hunk} />,
       ])}
-    </Diff> : <p className="muted">此文件没有可显示的文本差异。</p>)}
+    </Diff>}
     {(cursors.length > 1 || data?.next_cursor) && <div className="worktree-review-pages button-row">
       {cursors.length > 1 && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>上一段差异</button>}
       {data?.next_cursor ? <button type="button" onClick={() => {
@@ -55,6 +74,7 @@ function FileDiff({ endpoint, revision, file, context }: {
 
 type Props = { endpoint: string; running: boolean; expectedRevision?: string; context: PanelContext; write: Write; onClose: () => void };
 type Preview = { data?: WorktreePreview; error?: string };
+type MergePreview = { path: string; data: WorktreeThreeWayPlan; error?: never } | { path: string; data?: never; error: string };
 type Confirmation = {
   source: string;
   revision: string;
@@ -78,6 +98,8 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
   const [confirming, setConfirming] = useState<Confirmation>();
   const [applyError, setApplyError] = useState<string>();
   const [appliedBranch, setAppliedBranch] = useState<string>();
+  const [mergePreview, setMergePreview] = useState<MergePreview>();
+  const [chosenConflict, setChosenConflict] = useState<string>();
   const { request, revision } = context;
   const fileStart = fileStarts.at(-1) ?? 0;
 
@@ -117,13 +139,41 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
   const reconcileNeeded = current?.reconcile_needed && !applied;
   const reconcileRevision = reconcileNeeded && !preview.error ? current.revision : undefined;
   const matches = !!confirming && confirming.revision === current?.revision && confirming.source === current.branch;
-  const validConfirmation = confirming && confirming.message.trim() && confirming.name.trim() && confirming.email.trim() &&
-    (confirming.mode === "new_branch" ? confirming.branch.trim() : !current?.current_blocked);
   const canApply = current?.apply_allowed && !!current.branch && !!current.revision && !!files.length &&
     !preview.error && !applied && !reconcileNeeded;
+  const mergePath = canApply && matches && confirming.mode === "three_way"
+    ? query(endpoint + "/worktree/three-way", { revision: confirming.revision }) : undefined;
+  const merge = mergePath && mergePreview?.path === mergePath ? mergePreview.data : undefined;
+  const mergeError = mergePath && mergePreview?.path === mergePath ? mergePreview.error : undefined;
+  const mergeVersion = merge?.state === "ready" && current?.branch && branchName(merge.branch) === branchName(current.branch) ? merge.version : undefined;
+  const conflicts = merge?.paths ?? [];
+  const selectedConflict = conflicts.find(file => file.key === chosenConflict) ?? conflicts[0];
+  const validConfirmation = confirming && confirming.message.trim() && confirming.name.trim() && confirming.email.trim() && {
+    current: !current?.current_blocked,
+    new_branch: !!confirming.branch.trim(),
+    three_way: !!mergeVersion,
+  }[confirming.mode];
+
+  useEffect(() => {
+    if (!mergePath) return;
+    const controller = new AbortController();
+    request<WorktreeThreeWayPlan>(mergePath, { signal: controller.signal }).then(
+      data => { if (!controller.signal.aborted) setMergePreview({ path: mergePath, data }); },
+      cause => { if (!controller.signal.aborted) setMergePreview({ path: mergePath, error: errorText(cause) }); },
+    );
+    return () => controller.abort();
+  }, [mergePath, request]);
+
+  function changeMode(confirmation: Confirmation, mode: Confirmation["mode"]) {
+    setMergePreview(undefined);
+    setChosenConflict(undefined);
+    setConfirming({ ...confirmation, mode });
+  }
 
   function reload() {
     setPreview({});
+    setMergePreview(undefined);
+    setChosenConflict(undefined);
     setCopyState("");
     setFileStarts([0]);
     setRefresh(value => value + 1);
@@ -167,6 +217,7 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
       body = {
         revision: confirming.revision, mode: confirming.mode,
         new_branch: confirming.mode === "new_branch" ? confirming.branch.trim() : undefined,
+        ...(confirming.mode === "three_way" ? { merge_version: mergeVersion } : {}),
         message: confirming.message.trim(),
         author: { name: confirming.name.trim(), email: confirming.email.trim() },
       };
@@ -202,7 +253,20 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
         <button type="button" onClick={() => dialog.current?.close()}>关闭审阅</button>
       </header>
       <div className="worktree-review-body">
-        {current && !applied && !reconcileNeeded && (files.length > 0 || fileStarts.length > 1) && <>
+        {current && merge && selectedConflict ? <>
+          <nav aria-label="冲突文件" className="worktree-review-files">
+            <ul>
+              {conflicts.map(file => <li key={file.key}>
+                <button type="button" aria-pressed={file === selectedConflict} onClick={() => setChosenConflict(file.key)}>
+                  <span>{file.path}</span>{" "}
+                  <small>{conflictLabels[file.type] ?? "冲突"}</small>
+                </button>
+              </li>)}
+            </ul>
+          </nav>
+          <FileDiff key={`${merge.version}:${selectedConflict.key}`} file={selectedConflict} context={context} conflict
+            path={query(endpoint + "/worktree/three-way/diff", { revision: current.revision, version: merge.version, file: selectedConflict.key })} />
+        </> : current && !applied && !reconcileNeeded && (files.length > 0 || fileStarts.length > 1) && <>
           <nav aria-label="变更文件" className="worktree-review-files">
             <ul>
               {files.map(file => <li key={file.key}>
@@ -222,8 +286,8 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
               if (next !== undefined) setFileStarts(previous => [...previous, next]);
             }}>下一页文件</button> : null}
           </nav>
-          {selected && <FileDiff key={`${current.revision}:${selected.key}`} endpoint={endpoint + "/worktree/file"}
-            revision={current.revision} file={selected} context={context} />}
+          {selected && <FileDiff key={`${current.revision}:${selected.key}`} file={selected} context={context}
+            path={query(endpoint + "/worktree/file", { revision: current.revision, key: selected.key })} />}
         </>}
         {!current && !preview.error && <p className="worktree-review-notice" role="status">正在读取工作树变更…</p>}
         {current && files.length === 0 && !preview.error && !reconcileNeeded && !applied &&
@@ -238,21 +302,30 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
         {applied && <p role="status">已合回 {branchName(appliedBranch ?? current?.branch ?? "目标分支")}。</p>}
         {reconcileNeeded && <p role="status">已确认的合回尚无最终回执。对账会核实合回结果。</p>}
         {canApply && current?.current_blocked && <p role="status">{current.current_blocked}</p>}
+        {mergePath && !merge && !mergeError && <p role="status">正在预览三方合并…</p>}
+        {mergeError && <p role="alert">{mergeError}</p>}
+        {merge && <p role="status">{merge.message || mergeNotices[merge.state]}</p>}
         {canApply && confirming && matches && <div className="worktree-confirmation">
-          <label>合入方式
-            <select value={confirming.mode} onChange={event => setConfirming({ ...confirming, mode: event.currentTarget.value === "new_branch" ? "new_branch" : "current" })}>
+          <label className={confirming.mode === "three_way" ? "worktree-merge-mode" : undefined}>合入方式
+            <select value={confirming.mode} disabled={write.busy} onChange={event => {
+              const mode = event.currentTarget.value;
+              if (mode === "current" || mode === "new_branch" || mode === "three_way") changeMode(confirming, mode);
+            }}>
               <option value="current" disabled={!!current?.current_blocked}>合入当前分支</option>
               <option value="new_branch">合入新分支{current?.current_blocked ? "（推荐）" : ""}</option>
+              <option value="three_way">尝试三方合并</option>
             </select>
           </label>
           {confirming.mode === "new_branch" ? <label>新分支名称<input value={confirming.branch}
             onChange={event => setConfirming({ ...confirming, branch: event.currentTarget.value })} /></label>
-            : <p>将当前审阅版本合回 <code>{branchName(confirming.source)}</code>。</p>}
+            : confirming.mode === "current" ? <p>将当前审阅版本合回 <code>{branchName(confirming.source)}</code>。</p> : null}
           {confirming.mode === "new_branch" && <p className="worktree-commit-message">新分支从审阅基线创建，源工作区保持原状。</p>}
-          <label>提交作者<input value={confirming.name} onChange={event => setConfirming({ ...confirming, name: event.currentTarget.value })} /></label>
-          <label>作者邮箱<input type="email" value={confirming.email} onChange={event => setConfirming({ ...confirming, email: event.currentTarget.value })} /></label>
-          <label className="worktree-commit-message">提交说明<textarea rows={2} value={confirming.message}
-            onChange={event => setConfirming({ ...confirming, message: event.currentTarget.value })} /></label>
+          {(confirming.mode !== "three_way" || mergeVersion) && <>
+            <label>提交作者<input value={confirming.name} onChange={event => setConfirming({ ...confirming, name: event.currentTarget.value })} /></label>
+            <label>作者邮箱<input type="email" value={confirming.email} onChange={event => setConfirming({ ...confirming, email: event.currentTarget.value })} /></label>
+            <label className="worktree-commit-message">提交说明<textarea rows={2} value={confirming.message}
+              onChange={event => setConfirming({ ...confirming, message: event.currentTarget.value })} /></label>
+          </>}
         </div>}
         {current && !canApply && !applied && !reconcileNeeded && (current.apply_reason || !!files.length) && !preview.error &&
           <p>{current.apply_reason || (running ? "执行结束后可确认是否合回。" : "当前变更暂不能合回。")}</p>}

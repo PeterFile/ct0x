@@ -122,7 +122,7 @@ func ApplyWorktreeCommit(ctx context.Context, source, branch, base, commit strin
 	if err != nil {
 		return err
 	}
-	return applyWorktreeTransaction(ctx, source, branch, base, commit, tree)
+	return applyWorktreeTransaction(ctx, source, branch, base, commit, tree, "")
 }
 
 func WorktreeCommitApplied(ctx context.Context, source, branch, commit string) (bool, error) {
@@ -177,6 +177,11 @@ func ReleaseAppliedWorktree(ctx context.Context, source, privateParent string, a
 	if err != nil || branches == "" {
 		return errors.Join(ErrWorktreeReviewChanged, err)
 	}
+	return releaseAppliedWorktreeTree(ctx, source, privateParent, attemptID, worktree, path, tree, commit,
+		reviewWorktreeRef(attemptID, tree))
+}
+
+func releaseAppliedWorktreeTree(ctx context.Context, source, privateParent string, attemptID domain.ID, worktree domain.Worktree, path, tree, commit, ref string) error {
 	if _, err := os.Lstat(path); err == nil {
 		head, err := detachedWorktreeHead(ctx, source, path)
 		if err != nil {
@@ -197,7 +202,7 @@ func ReleaseAppliedWorktree(ctx context.Context, source, privateParent string, a
 	if err := ReleaseWorktree(ctx, source, privateParent, attemptID, worktree); err != nil {
 		return err
 	}
-	return dropWorktreeRef(ctx, source, reviewWorktreeRef(attemptID, tree), commit)
+	return dropWorktreeRef(ctx, source, ref, commit)
 }
 
 func removeMissingAppliedWorktree(ctx context.Context, source, path, commit string) error {
