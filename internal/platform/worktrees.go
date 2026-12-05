@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 
@@ -17,13 +18,30 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 	}
 	unlock := s.guardFiles("worktree:" + string(attemptID))
 	defer unlock()
+	s.workspaceAdmission.Lock()
+	defer s.workspaceAdmission.Unlock()
+	op := "release_worktree:" + string(attemptID)
+	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
+		return r.Idempotency(domain.IdempotencyRecord{Operation: op, ActorID: domain.LocalUser, ScopeID: projectID,
+			Key: m.Key, PayloadSHA256: m.PayloadSHA256})
+	})
+	if err != nil {
+		return attempt, err
+	}
+	if prior != nil {
+		err := json.Unmarshal(prior.Result, &attempt)
+		return attempt, err
+	}
 	var source string
 	var application domain.WorktreeApplication
 	var volume *domain.WorktreeVolumeRecord
-	err := s.db.View(ctx, func(r domain.Reader) error {
+	err = s.db.View(ctx, func(r domain.Reader) error {
 		var err error
 		attempt, err = r.Attempt(projectID, attemptID)
 		if err != nil {
+			return err
+		}
+		if err := requireActiveScope(r, domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}); err != nil {
 			return err
 		}
 		if attempt.Worktree == nil || scheduler.Active(attempt.State) {
@@ -95,7 +113,7 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 			}
 		}
 	}
-	return mutate(ctx, s, "release_worktree:"+string(attemptID), domain.LocalUser, projectID, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
+	return mutate(ctx, s, op, domain.LocalUser, projectID, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
 		if attempt.Worktree.State == domain.WorktreeReleased {
 			return attempt, nil
 		}

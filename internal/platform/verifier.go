@@ -540,6 +540,9 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil || prior != nil {
 			return verificationAdmission{}, err
 		}
+		if err := requireActiveScope(r, scope); err != nil {
+			return verificationAdmission{}, err
+		}
 		return loadVerificationRequest(r, scope, taskID, in)
 	})
 	if err != nil {
@@ -568,6 +571,9 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 	}
 	return commitMutation(ctx, s, record, nil, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
 		var out domain.Verification
+		if err := requireActiveScope(tx, scope); err != nil {
+			return out, err
+		}
 		target, err := loadVerificationRequest(tx, scope, taskID, in)
 		if err != nil {
 			return out, err

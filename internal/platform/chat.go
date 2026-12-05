@@ -12,7 +12,7 @@ import (
 )
 
 func (s *Service) CorrectThread(ctx context.Context, scope domain.Scope, in domain.ThreadCorrectionInput, m domain.Mutation) (domain.ThreadCorrection, error) {
-	return mutate(ctx, s, "correct_thread", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ThreadCorrection, error) {
+	return mutateScope(ctx, s, "correct_thread", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ThreadCorrection, error) {
 		target, err := tx.Message(scope, in.MessageID)
 		if err != nil {
 			return domain.ThreadCorrection{}, err
@@ -89,7 +89,7 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 	}
 	release := s.lockMessageRoute(scope)
 	defer release()
-	return mutate(ctx, s, messageRouteOperation, domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
+	return mutateScope(ctx, s, messageRouteOperation, domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
 		return sendMessage(tx, events, scope, in, domain.LocalUser, domain.SourceUser)
 	})
 }

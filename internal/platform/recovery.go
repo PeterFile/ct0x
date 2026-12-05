@@ -66,7 +66,7 @@ func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domai
 }
 
 func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domain.ID, in domain.AttemptInput, m domain.Mutation) (domain.Attempt, error) {
-	return mutate(ctx, s, "start_attempt:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
+	return mutateScope(ctx, s, "start_attempt:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
 		var a domain.Attempt
 		t, err := tx.Task(scope, id)
 		if err != nil {
@@ -196,6 +196,9 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		}
 		at := now()
 		if t.ID == "" {
+			if err := requireActiveScope(tx, domain.Scope{ProjectID: project, ChannelID: a.ChannelID}); err != nil {
+				return a, err
+			}
 			if !unclaimedAttempt(a) {
 				return a, domain.PreconditionFailed
 			}

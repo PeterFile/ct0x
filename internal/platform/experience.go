@@ -15,6 +15,9 @@ const experienceWakePrefix = "experience:"
 func (s *Service) SaveExperience(ctx context.Context, project domain.ID, in domain.ExperienceInput, m domain.Mutation) (domain.ProjectExperience, error) {
 	scope := domain.Scope{ProjectID: project, ChannelID: in.ChannelID, ThreadID: in.ThreadID}
 	return mutate(ctx, s, "save_experience", domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ProjectExperience, error) {
+		if err := requireActiveScope(tx, scope); err != nil {
+			return domain.ProjectExperience{}, err
+		}
 		return saveExperience(tx, events, scope, domain.LocalUser, in)
 	})
 }
@@ -96,6 +99,9 @@ func (s *Service) RetireExperience(ctx context.Context, project, id domain.ID, i
 			return out, domain.Conflict
 		}
 		scope := domain.Scope{ProjectID: project, ChannelID: out.ChannelID, ThreadID: out.ThreadID}
+		if err := requireActiveScope(tx, scope); err != nil {
+			return out, err
+		}
 		if in.RetirementMessageID == "" {
 			return out, domain.Invalid
 		}
@@ -141,6 +147,9 @@ func (s *Service) ShareExperience(ctx context.Context, project, id domain.ID, in
 			return out, domain.Invalid
 		}
 		scope := domain.Scope{ProjectID: project, ChannelID: item.ChannelID, ThreadID: in.ThreadID}
+		if err := requireActiveScope(tx, scope); err != nil {
+			return out, err
+		}
 		if _, err := tx.Thread(scope, scope.ThreadID); err != nil {
 			return out, err
 		}

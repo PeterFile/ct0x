@@ -147,7 +147,7 @@ func (s *Service) schedule(ctx context.Context) {
 				if routeAfter > routeThrough {
 					break
 				}
-				if err := s.dispatch(ctx, intent); err != nil && !errors.Is(err, domain.Unavailable) && ctx.Err() == nil {
+				if err := s.dispatch(ctx, intent); err != nil && !errors.Is(err, domain.Unavailable) && !errors.Is(err, domain.Conflict) && ctx.Err() == nil {
 					slog.Warn("频道路由失败", "message_id", intent.MessageID, "error", err)
 				}
 			}
@@ -254,6 +254,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		if w.State != domain.WakeupPending {
 			return domain.Conflict
+		}
+		if err := requireActiveScope(tx, w.Scope); err != nil {
+			return err
 		}
 		for _, turn := range active {
 			if turn.Scope == w.Scope && turn.MemberID == w.MemberID {

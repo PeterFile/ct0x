@@ -73,6 +73,7 @@
   overflow-wrap: anywhere;
 }
 
+.channel-read-only { margin: var(--space-3); }
 .chat-markdown p { white-space: pre-wrap; }
 .chat-markdown > :first-child { margin-block-start: 0; }
 .chat-markdown > :last-child { margin-block-end: 0; }

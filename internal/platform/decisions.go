@@ -156,6 +156,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if err != nil {
 			return d, err
 		}
+		if err := requireActiveScope(tx, d.Scope); err != nil {
+			return d, err
+		}
 		if d.Status != domain.DecisionOpen || d.Version != in.Version {
 			return d, domain.PreconditionFailed
 		}

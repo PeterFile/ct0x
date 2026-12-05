@@ -47,7 +47,7 @@ func (s *Service) CompactSession(ctx context.Context, scope domain.Scope, id dom
 	s.executionAdmission.Lock()
 	defer s.executionAdmission.Unlock()
 	var queued *sessionCompaction
-	session, err := mutate(ctx, s, "compact_session:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Session, error) {
+	session, err := mutateScope(ctx, s, "compact_session:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Session, error) {
 		current, err := tx.Session(scope, id)
 		if err != nil {
 			return current, err

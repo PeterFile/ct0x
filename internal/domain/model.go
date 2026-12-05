@@ -75,9 +75,10 @@ type Project struct {
 	ID          ID `json:"id"`
 	WorkspaceID ID `json:"workspace_id"`
 	ProjectInput
-	NodeID           string    `json:"node_id"`
-	CreatedAt        time.Time `json:"created_at"`
-	DefaultChannelID ID        `json:"default_channel_id,omitempty"`
+	NodeID           string     `json:"node_id"`
+	CreatedAt        time.Time  `json:"created_at"`
+	DefaultChannelID ID         `json:"default_channel_id,omitempty"`
+	ArchivedAt       *time.Time `json:"archived_at,omitempty"`
 }
 
 type ChannelInput struct {
@@ -89,7 +90,14 @@ type Channel struct {
 	ID        ID `json:"id"`
 	ProjectID ID `json:"project_id"`
 	ChannelInput
-	CreatedAt time.Time `json:"created_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+}
+
+type ScopeUpdate struct {
+	Name        *string `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+	Archived    *bool   `json:"archived,omitempty"`
 }
 
 type ProfileInput struct {

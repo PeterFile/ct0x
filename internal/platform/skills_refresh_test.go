@@ -224,6 +224,27 @@ func TestSkillCatalogRefreshChangesLaterTurnsAndPreservesPinnedResources(t *test
 	if err != nil || retained.SourceMissing || !retained.ObservedAt.Equal(restored.ObservedAt) {
 		t.Fatalf("uncertain source changed its last observation: %+v, %v", retained, err)
 	}
+	archivedProject := true
+	if _, err := s.UpdateProject(ctx, scope.ProjectID, domain.ScopeUpdate{Archived: &archivedProject}, key("archive skills project")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dataDir, "project-skills"), filepath.Join(root, "previous-project-skills")); err != nil {
+		t.Fatal(err)
+	}
+	waitForSkillRefreshEvent(t, isolated, func(event domain.Event) bool { return event.EntityID == otherID })
+	archivedSnapshot, err := s.Skill(ctx, scope, updatedID)
+	if err != nil || archivedSnapshot.SourceMissing || !archivedSnapshot.ObservedAt.Equal(retained.ObservedAt) {
+		t.Fatalf("scan changed archived project's skill: %+v, %v", archivedSnapshot, err)
+	}
+	archivedProject = false
+	if _, err := s.UpdateProject(ctx, scope.ProjectID, domain.ScopeUpdate{Archived: &archivedProject}, key("restore skills project")); err != nil {
+		t.Fatal(err)
+	}
+	waitForSkillRefreshEvent(t, changes, func(event domain.Event) bool { return event.EntityID == updatedID })
+	restoredSnapshot, err := s.Skill(ctx, scope, updatedID)
+	if err != nil || !restoredSnapshot.SourceMissing {
+		t.Fatalf("restored project was not reconciled: %+v, %v", restoredSnapshot, err)
+	}
 }
 
 func waitForSkillRefreshEvent(t *testing.T, events <-chan domain.Event, accept func(domain.Event) bool) domain.ID {

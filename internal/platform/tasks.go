@@ -78,7 +78,7 @@ func createTaskWithDependencies(tx domain.Transaction, events *[]domain.Event, s
 }
 
 func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.TaskInput, m domain.Mutation) (domain.Task, error) {
-	return mutate(ctx, s, "create_task", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
+	return mutateScope(ctx, s, "create_task", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
 		return createTaskWithDependencies(tx, events, scope, in, domain.LocalUser)
 	})
 }
@@ -260,7 +260,7 @@ func cancelTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 
 func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.ID, reason string, m domain.Mutation) (domain.Task, error) {
 	var signals []domain.Turn
-	out, err := mutate(ctx, s, "cancel_task:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
+	out, err := mutateScope(ctx, s, "cancel_task:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
 		t, err := tx.Task(scope, id)
 		if err != nil {
 			return t.Task, err
@@ -304,7 +304,7 @@ func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.
 }
 
 func (s *Service) RebindDependency(ctx context.Context, scope domain.Scope, id, dep domain.ID, pin domain.DependencyPin, m domain.Mutation) (domain.Dependency, error) {
-	return mutate(ctx, s, "rebind:"+string(id)+":"+string(dep), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Dependency, error) {
+	return mutateScope(ctx, s, "rebind:"+string(id)+":"+string(dep), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Dependency, error) {
 		return rebind(tx, events, scope, id, dep, pin)
 	})
 }
@@ -552,7 +552,7 @@ func (r *dependencyReadiness) checkPins(task domain.TaskDetails) error {
 }
 
 func (s *Service) AddWorkInput(ctx context.Context, scope domain.Scope, id domain.ID, in domain.WorkInput, m domain.Mutation) (domain.TaskWorkInput, error) {
-	return mutate(ctx, s, "add_work_input:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.TaskWorkInput, error) {
+	return mutateScope(ctx, s, "add_work_input:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.TaskWorkInput, error) {
 		return addWorkInput(tx, events, scope, id, in, domain.Message{})
 	})
 }

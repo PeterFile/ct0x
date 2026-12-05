@@ -48,6 +48,7 @@ type Props = {
   threadRevision: number;
   correctionId?: string;
   visible: boolean;
+  readOnly?: boolean;
   jump?: { id: string; ticket: number };
   mention?: { id: string; ticket: number };
   authorizations?: ReadonlyMap<string, Decision>;
@@ -60,7 +61,7 @@ type Props = {
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ path, members, threads, messageRevision, threadRevision, correctionId, visible, jump, mention, authorizations, activity, activityFresh = false, attachment, onAttached, onAuthorization, onThread, onSent }: Props) {
+export function Chat({ path, members, threads, messageRevision, threadRevision, correctionId, visible, readOnly = false, jump, mention, authorizations, activity, activityFresh = false, attachment, onAttached, onAuthorization, onThread, onSent }: Props) {
   const draftKey = `aw:v1:draft:${path}`;
   const positionKey = `aw:v1:position:${path}`;
   const messagesPath = `${path}/messages`;
@@ -143,21 +144,21 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
     }
   }, [jump, feed.items, feed.ready, loadTarget]);
   useEffect(() => {
-    if (mention && mention.ticket !== handledMention.current) {
+    if (!readOnly && mention && mention.ticket !== handledMention.current) {
       handledMention.current = mention.ticket;
       if (!draft.recipients.includes(mention.id)) storeDraft({ ...draft, recipients: [...draft.recipients, mention.id], routing: draft.routing === "direct" ? "direct" : "default" });
       textarea.current?.focus();
     }
-  }, [mention, draft, storeDraft]);
+  }, [mention, readOnly, draft, storeDraft]);
 
   useEffect(() => {
-    if (!attachment || attachment.ticket === handledAttachment.current) return;
+    if (readOnly || !attachment || attachment.ticket === handledAttachment.current) return;
     handledAttachment.current = attachment.ticket;
     const attachments = draft.attachments ?? [];
     if (!attachments.includes(attachment.markdown)) storeDraft({ ...draft, attachments: [...attachments, attachment.markdown] });
     onAttached?.(attachment.ticket);
     textarea.current?.focus();
-  }, [attachment, draft, onAttached, storeDraft]);
+  }, [attachment, readOnly, draft, onAttached, storeDraft]);
 
   function rememberScroll() {
     const list = timeline.current;
@@ -231,7 +232,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending.current || composing.current) return;
+    if (readOnly || sending.current || composing.current) return;
     const body: MessageInput = pending ? pending.body as MessageInput : {
       content: draftContent(draft),
       reply_to_message_id: draft.quote?.id,
@@ -277,7 +278,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
         const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
         const authorization = authorizations?.get(message.id);
         return <article key={message.id} className="message" data-message={message.id} data-located={located === message.id}>
-          {sender ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
+          {sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
             <span className="member-avatar" aria-hidden="true">{label(message).slice(0, 1)}</span>}
           <div className="message-body">
             <header><strong>{label(message)}</strong><time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time></header>
@@ -286,19 +287,19 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
             {message.route && message.route.status !== "resolved" && <p className="muted" aria-label="消息路由状态">
               {message.route.detail ?? (message.route.status === "clarification" ? "请补充协作目标或范围。" : "路由服务暂不可用，已保存为公开消息。")}
             </p>}
-            <div className="message-actions">
+            {!readOnly && <div className="message-actions">
               <button onClick={() => { storeDraft({ ...draft, quote: message }); textarea.current?.focus(); }}>回复</button>
               <button onClick={() => { setTopicMessage(message); onThread(threadId); }}>{thread?.title ?? "话题归属"}</button>
               {authorization && <button onClick={() => onAuthorization(authorization)}>查看授权预览</button>}
-            </div>
-            {topicMessage?.id === message.id && <TopicEditor path={path} message={message} threads={threads} revision={threadRevision} onClose={() => { setTopicMessage(null); onThread(undefined); }} onCorrected={id => { void loadTarget(message.id); onThread(id); }} />}
+            </div>}
+            {!readOnly && topicMessage?.id === message.id && <TopicEditor path={path} message={message} threads={threads} revision={threadRevision} onClose={() => { setTopicMessage(null); onThread(undefined); }} onCorrected={id => { void loadTarget(message.id); onThread(id); }} />}
           </div>
         </article>;
       })}
     </div>
     <div className="discussion-composer">
       {activity && <LiveActivity activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview} />}
-      <form className="message-composer" onSubmit={send}>
+      {readOnly ? <p className="muted channel-read-only" role="status">已归档，历史只读。恢复后可继续协作。</p> : <form className="message-composer" onSubmit={send}>
         {draft.quote && <div className="composer-quote"><button type="button" className="message-quote" onClick={() => requestJump(draft.quote!.id)}>{label(draft.quote)} · {plainMessageExcerpt(draft.quote.content).slice(0, 160)}</button><button type="button" onClick={() => storeDraft({ ...draft, quote: undefined })}>取消引用</button></div>}
         {!!draft.recipients.length && <div className="button-row" aria-label="指定成员">{draft.recipients.map(id => <button type="button" key={id} aria-label={`移除收件人 ${memberById.get(id)?.name ?? "成员"}`} onClick={() => removeRecipient(id)}>@{memberById.get(id)?.name ?? "成员"} ×</button>)}</div>}
         {picker && <div className="recipient-picker" aria-label="选择要提及的成员">
@@ -338,7 +339,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
           <button className="primary" disabled={writing || (!pending && !draft.content.trim() && !draft.attachments?.length)}>{pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送"}</button>
         </div>
         {failure && <p role="alert">{failure}</p>}
-      </form>
+      </form>}
     </div>
     {preview && <ArtifactPreview reference={preview} onClose={() => setPreview(undefined)} />}
   </div>;

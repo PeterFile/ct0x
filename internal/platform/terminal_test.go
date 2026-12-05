@@ -365,6 +365,17 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 	if err != nil || len(history.Items) != 0 {
 		t.Fatalf("manual terminal emitted a chat message: %+v, %v", history.Items, err)
 	}
+	archived := true
+	if _, err := s.UpdateChannel(t.Context(), scope, domain.ScopeUpdate{Archived: &archived}, key("archive terminal channel")); err != nil {
+		t.Fatal(err)
+	}
+	replay, err = s.StartTerminal(t.Context(), scope, terminalStartRequest(), idem)
+	if err != nil || replay.ID != run.ID || opened.Load() != 1 {
+		t.Fatalf("archived terminal start replay = %+v, %v, opened = %d", replay, err, opened.Load())
+	}
+	if _, err := s.StartTerminal(t.Context(), scope, terminalStartRequest(), key("archived terminal launch")); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("archived new launch = %v", err)
+	}
 }
 
 func TestTerminalUnknownAndCancellationHoldSchedulerCapacity(t *testing.T) {

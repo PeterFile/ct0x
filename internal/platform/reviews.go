@@ -30,7 +30,7 @@ func (s *Service) Submit(ctx context.Context, scope domain.Scope, id domain.ID, 
 		return domain.Submission{}, err
 	}
 	defer unlock()
-	return mutate(ctx, s, "submit:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Submission, error) {
+	return mutateScope(ctx, s, "submit:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Submission, error) {
 		return submit(tx, events, scope, id, in, domain.LocalUser, seal)
 	})
 }
@@ -172,7 +172,7 @@ func loadSubmissionArtifactVersions(r domain.Reader, scope domain.Scope, sub dom
 }
 
 func (s *Service) Verify(ctx context.Context, scope domain.Scope, id domain.ID, in domain.VerificationInput, m domain.Mutation) (domain.Verification, error) {
-	return mutate(ctx, s, "verify:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
+	return mutateScope(ctx, s, "verify:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
 		sub, err := tx.Submission(scope, in.SubmissionID)
 		if err != nil {
 			return domain.Verification{}, err
@@ -294,7 +294,7 @@ func hasPassingVerification(tx domain.Reader, scope domain.Scope, sub domain.Sub
 }
 
 func (s *Service) Review(ctx context.Context, scope domain.Scope, id domain.ID, in domain.ReviewInput, m domain.Mutation) (domain.Review, error) {
-	return mutate(ctx, s, "review:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Review, error) {
+	return mutateScope(ctx, s, "review:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Review, error) {
 		return review(tx, events, scope, id, in)
 	})
 }

@@ -27,7 +27,7 @@ func (s *Service) PublishArtifact(ctx context.Context, scope domain.Scope, in do
 	if err != nil {
 		return domain.ArtifactVersion{}, err
 	}
-	return mutate(ctx, s, "publish_artifact", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactVersion, error) {
+	return mutateScope(ctx, s, "publish_artifact", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactVersion, error) {
 		return publishArtifact(tx, events, scope, in, blob, domain.LocalUser, "")
 	})
 }
@@ -152,6 +152,11 @@ func (s *Service) SaveSkill(ctx context.Context, in domain.SkillInput, m domain.
 		}
 	}
 	return mutate(ctx, s, "save_skill", domain.LocalUser, key, m, func(tx domain.Transaction, events *[]domain.Event) (domain.SkillSnapshot, error) {
+		if scope.ProjectID != "" {
+			if err := requireActiveScope(tx, scope); err != nil {
+				return domain.SkillSnapshot{}, err
+			}
+		}
 		return saveSkillRecord(tx, events, record)
 	})
 }

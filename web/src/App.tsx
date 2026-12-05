@@ -68,7 +68,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const projects = useCatalog<Project>(`${api}/projects`, revision("project"));
   const project = projects.data?.find(item => item.id === projectId);
   const channels = useCatalog<Channel>(projectId ? `${projectPath(projectId)}/channels` : "", revision("channel", { project_id: projectId }));
-  const channel = channels.data?.find(item => item.id === rememberedChannel) ?? channels.data?.[0];
+  const channel = channels.data?.find(item => item.id === rememberedChannel) ?? channels.data?.find(item => !item.archived_at) ?? channels.data?.[0];
+  const scopeArchived = Boolean(project?.archived_at || channel?.archived_at);
   const channelId = channels.data ? channel?.id : rememberedChannel;
   const scope: Scope | undefined = projectId ? { project_id: projectId, channel_id: channelId } : undefined;
   const path = scope?.channel_id ? channelPath(scope) : "";
@@ -196,7 +197,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), 0)}
     request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
     onClose={() => { setPage(undefined); setPanel(undefined); }}
-    onAttachToChat={path && !page ? markdown => {
+    onAttachToChat={path && !page && !scopeArchived ? markdown => {
       setAttachment({ path, ticket: ++ticket.current, markdown });
       setPanel(undefined);
       setPane("chat");
@@ -208,7 +209,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onNavigate={id => { setInboxFocus(undefined); setPage(id as GlobalPage); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree workspace={workspace.data?.name} projects={projects.data} channels={channels.data}
       projectId={projectId} channelId={channelId} error={projects.error || channels.error || workspace.error}
-      onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onCreated={invalidate} />}
+      onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} />}
     page={page === "inbox" ? <Inbox items={unresolved} error={decisions.error} revision={decisionRevision}
       focused={inboxFocus} onOrigin={reopenDecision} onAnswer={refreshDecisions} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
@@ -239,7 +240,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             </button>)}
         </nav>}
       </header>
-      {path ? <Chat key={path} path={path} members={members.data ?? emptyMembers} threads={threads.data ?? emptyThreads}
+      {path ? <Chat key={path} path={path} readOnly={scopeArchived} members={members.data ?? emptyMembers} threads={threads.data ?? emptyThreads}
         messageRevision={revision("message", scope)} threadRevision={revision("thread", scope)} correctionId={correction}
         visible={!pageId && (!mobile || (pane === "chat" && !contextPanel))} jump={jump?.path === path ? jump : undefined}
         mention={mention?.path === path ? mention : undefined} attachment={attachment?.path === path ? attachment : undefined}

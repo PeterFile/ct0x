@@ -16,6 +16,8 @@ import (
 
 const skillRefreshInterval = 2 * time.Second
 
+var errArchivedSkillScan = errors.New("项目已归档")
+
 type skillRootKey struct {
 	project domain.ID
 	source  domain.SkillSource
@@ -75,32 +77,26 @@ func (s *Service) scanSkillCatalog(ctx context.Context, state skillScanState) er
 func (s *Service) scanProjectSkills(ctx context.Context, state skillScanState) error {
 	path := filepath.Join(s.cfg.DataDir, "project-skills")
 	root := skills.Root{ID: "project-draft", Path: path, Source: domain.ProjectDraftSkill}
-	parent, err := os.Lstat(path)
-	if skillRootMissing(parent, err) {
-		if err := s.scanSkillRoot(ctx, state, root, parent, err); err != nil {
+	parent, parentErr := os.Lstat(path)
+	var anchor *os.Root
+	if !skillRootMissing(parent, parentErr) {
+		if parentErr != nil {
+			return parentErr
+		}
+		if !parent.IsDir() {
+			return domain.Invalid
+		}
+		var err error
+		anchor, err = os.OpenRoot(path + string(os.PathSeparator) + ".")
+		if err != nil {
 			return err
 		}
-		maps.DeleteFunc(state, func(key skillRootKey, _ skillScan) bool {
-			return key.source == root.Source && key.id == root.ID && key.project != ""
-		})
-		return nil
+		defer anchor.Close()
+		pinned, err := anchor.Stat(".")
+		if err != nil || !os.SameFile(parent, pinned) {
+			return skills.ErrChanged
+		}
 	}
-	if err != nil {
-		return err
-	}
-	if !parent.IsDir() {
-		return domain.Invalid
-	}
-	anchor, err := os.OpenRoot(path + string(os.PathSeparator) + ".")
-	if err != nil {
-		return err
-	}
-	defer anchor.Close()
-	pinned, err := anchor.Stat(".")
-	if err != nil || !os.SameFile(parent, pinned) {
-		return skills.ErrChanged
-	}
-	delete(state, skillRootKey{source: root.Source, id: root.ID})
 
 	var scanErr error
 	for q := (domain.PageQuery{Limit: 100}); ; {
@@ -112,15 +108,22 @@ func (s *Service) scanProjectSkills(ctx context.Context, state skillScanState) e
 			if err := ctx.Err(); err != nil {
 				return errors.Join(scanErr, err)
 			}
+			if project.ArchivedAt != nil {
+				continue
+			}
 			name := string(project.ID)
 			if !filepath.IsLocal(name) || filepath.Base(name) != name || name == "." {
 				scanErr = errors.Join(scanErr, domain.Invalid)
 				continue
 			}
-			projectRoot := skills.Root{ID: root.ID, Path: filepath.Join(path, name), Source: root.Source,
-				Scope: domain.Scope{ProjectID: project.ID}}
-			info, err := anchor.Lstat(name)
-			scanErr = errors.Join(scanErr, s.scanSkillRoot(ctx, state, projectRoot, info, err))
+			projectRoot := root
+			projectRoot.Scope.ProjectID = project.ID
+			info, observedErr := parent, parentErr
+			if anchor != nil {
+				projectRoot.Path = filepath.Join(path, name)
+				info, observedErr = anchor.Lstat(name)
+			}
+			scanErr = errors.Join(scanErr, s.scanSkillRoot(ctx, state, projectRoot, info, observedErr))
 		}
 		if page.NextCursor == "" {
 			return scanErr
@@ -149,7 +152,7 @@ func (s *Service) scanSkillRoot(ctx context.Context, state skillScanState, root 
 		if !skillRootMissing(latest, err) {
 			return skills.ErrChanged
 		}
-		if err := s.commitSkillScan(ctx, root, skillScan{missing: true}, nil); err != nil {
+		if committed, err := s.commitSkillScan(ctx, root, skillScan{missing: true}, nil); !committed || err != nil {
 			return err
 		}
 		state[key] = skillScan{missing: true}
@@ -174,7 +177,7 @@ func (s *Service) scanSkillRoot(ctx context.Context, state skillScanState, root 
 	if err != nil || !os.SameFile(info, latest) {
 		return skills.ErrChanged
 	}
-	if err := s.commitSkillScan(ctx, root, current, records); err != nil {
+	if committed, err := s.commitSkillScan(ctx, root, current, records); !committed || err != nil {
 		return err
 	}
 	state[key] = current
@@ -222,10 +225,19 @@ func (s *Service) readSkillRoot(ctx context.Context, root skills.Root, prior map
 	return current, records, nil
 }
 
-func (s *Service) commitSkillScan(ctx context.Context, root skills.Root, scan skillScan, records []domain.SkillSnapshot) error {
+func (s *Service) commitSkillScan(ctx context.Context, root skills.Root, scan skillScan, records []domain.SkillSnapshot) (bool, error) {
 	observed := slices.Sorted(maps.Keys(scan.versions))
 	uncertain := slices.Sorted(maps.Keys(scan.uncertain))
-	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+	err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		if root.Scope.ProjectID != "" {
+			project, err := tx.Project(root.Scope.ProjectID)
+			if err != nil {
+				return err
+			}
+			if project.ArchivedAt != nil {
+				return errArchivedSkillScan
+			}
+		}
 		changes, err := tx.ReconcileSkillSources(root.Scope.ProjectID, root.Source, root.ID, observed, uncertain)
 		if err != nil {
 			return err
@@ -248,6 +260,10 @@ func (s *Service) commitSkillScan(ctx context.Context, root skills.Root, scan sk
 		}
 		return nil
 	})
+	if errors.Is(err, errArchivedSkillScan) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func scannedSkillURI(scope domain.Scope, root, name string) string {

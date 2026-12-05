@@ -31,10 +31,16 @@ const readyWakeupScopes = ` AND (project_id,channel_id,member_id) IN (
 
 const modelWakeupScopes = ` OR (model <> '' AND provider_id IN (SELECT value FROM json_each(?)))`
 
-const wakeupLaneTail = ` AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.state IN ` + activeRunStates + `
+var wakeupLaneTail = ` AND ` + activeQueueScope("wakeups") + ` AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.state IN ` + activeRunStates + `
 	AND (t.project_id,t.channel_id,t.thread_id,t.member_id) =
 		(wakeups.project_id,wakeups.channel_id,wakeups.thread_id,wakeups.member_id))
 	ORDER BY created_at,id LIMIT ?`
+
+func activeQueueScope(table string) string {
+	return `EXISTS(SELECT 1 FROM projects p JOIN channels c ON c.project_id=p.id
+		WHERE c.project_id=` + table + `.project_id AND c.id=` + table + `.channel_id
+		AND p.archived_at IS NULL AND c.archived_at IS NULL)`
+}
 
 func wakeupOrderTime(w domain.Wakeup) time.Time {
 	if slices.Contains(interactiveWakeupReasons, w.Reason) {

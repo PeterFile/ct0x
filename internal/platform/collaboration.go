@@ -34,7 +34,7 @@ func (s *Service) WorkReports(ctx context.Context, scope domain.Scope, id domain
 }
 
 func (s *Service) DelegateWork(ctx context.Context, scope domain.Scope, id domain.ID, in domain.DelegationInput, m domain.Mutation) (domain.WorkDelegation, error) {
-	return mutate(ctx, s, "delegate:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkDelegation, error) {
+	return mutateScope(ctx, s, "delegate:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkDelegation, error) {
 		a, err := localCollaboration(tx, scope, id)
 		if err != nil {
 			return domain.WorkDelegation{}, err
@@ -44,7 +44,7 @@ func (s *Service) DelegateWork(ctx context.Context, scope domain.Scope, id domai
 }
 
 func (s *Service) HandbackWork(ctx context.Context, scope domain.Scope, id domain.ID, in domain.HandbackInput, m domain.Mutation) (domain.WorkReport, error) {
-	return mutate(ctx, s, "handback:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkReport, error) {
+	return mutateScope(ctx, s, "handback:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkReport, error) {
 		a, err := localCollaboration(tx, scope, id)
 		if err != nil {
 			return domain.WorkReport{}, err
