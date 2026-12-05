@@ -52,7 +52,7 @@ func (s *Service) CreateChannel(ctx context.Context, project domain.ID, in domai
 	if in.Name == "" {
 		return domain.Channel{}, domain.Invalid
 	}
-	return mutate(ctx, s, "create_channel", domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
+	return mutateScope(ctx, s, "create_channel", domain.LocalUser, domain.Scope{ProjectID: project}, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
 		return insertChannel(tx, events, project, in)
 	})
 }
@@ -200,7 +200,7 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 }
 
 func (s *Service) SaveMember(ctx context.Context, scope domain.Scope, id domain.ID, in domain.MemberInput, m domain.Mutation) (domain.Member, error) {
-	return mutate(ctx, s, "save_member:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Member, error) {
+	return mutateScope(ctx, s, "save_member:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Member, error) {
 		kind := domain.ManualJoin
 		if in.ProfileID != "" {
 			kind = domain.PresetJoin
@@ -212,7 +212,7 @@ func (s *Service) SaveMember(ctx context.Context, scope domain.Scope, id domain.
 }
 
 func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.Member, error) {
-	return mutate(ctx, s, "leave_member:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Member, error) {
+	return mutateScope(ctx, s, "leave_member:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Member, error) {
 		member, err := tx.Member(scope, id)
 		if err != nil || member.Status == domain.MemberLeft {
 			return member, err
@@ -234,7 +234,7 @@ func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain
 
 func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.PolicyInput, m domain.Mutation) (domain.Policy, error) {
 	defaultPolicyLimits(&in)
-	return mutate(ctx, s, "save_policy", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.Policy, error) {
+	return mutateScope(ctx, s, "save_policy", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Policy, error) {
 		var p domain.Policy
 		if err := validatePolicyScope(tx, scope); err != nil {
 			return p, err
@@ -261,7 +261,7 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 }
 
 func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.ID, in domain.GrantInput, m domain.Mutation) (domain.WorkspaceGrant, error) {
-	return mutate(ctx, s, "save_grant:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
+	return mutateScope(ctx, s, "save_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
 		var g domain.WorkspaceGrant
 		root, key, _, err := workspacefs.ResolveRoot(in.Root)
 		if err != nil {
@@ -284,7 +284,7 @@ func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.I
 }
 
 func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.WorkspaceGrant, error) {
-	return mutate(ctx, s, "revoke_grant:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
+	return mutateScope(ctx, s, "revoke_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
 		g, err := tx.Grant(scope, id)
 		if err != nil || g.Status == domain.GrantRevoked {
 			return g, err
@@ -301,7 +301,7 @@ func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain
 }
 
 func (s *Service) GrantArtifactRead(ctx context.Context, scope domain.Scope, in domain.ArtifactReadGrantInput, m domain.Mutation) (domain.ArtifactReadGrant, error) {
-	return mutate(ctx, s, "grant_artifact", domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
+	return mutateScope(ctx, s, "grant_artifact", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
 		var g domain.ArtifactReadGrant
 		if in.ThreadID == "" || in.RecipientMemberID == "" || in.ArtifactID == "" || in.VersionID == "" {
 			return g, domain.Invalid
@@ -342,7 +342,7 @@ func (s *Service) ArtifactGrants(ctx context.Context, scope domain.Scope, q doma
 }
 
 func (s *Service) RevokeArtifactRead(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.ArtifactReadGrant, error) {
-	return mutate(ctx, s, "revoke_artifact_grant:"+string(id), domain.LocalUser, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
+	return mutateScope(ctx, s, "revoke_artifact_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
 		g, err := tx.ArtifactGrantRecord(scope, id)
 		if err != nil || g.Status == domain.GrantRevoked {
 			return g, err

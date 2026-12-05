@@ -51,6 +51,7 @@ export interface Project extends ProjectInput {
   node_id: "local";
   created_at: Timestamp;
   default_channel_id?: ID;
+  archived_at?: Timestamp;
 }
 
 export interface ChannelInput {
@@ -62,6 +63,13 @@ export interface Channel extends ChannelInput {
   id: ID;
   project_id: ID;
   created_at: Timestamp;
+  archived_at?: Timestamp;
+}
+
+export interface ScopeUpdate {
+  name?: string;
+  description?: string;
+  archived?: boolean;
 }
 
 export interface ProfileInput {
@@ -1007,6 +1015,8 @@ export type REST = {
   "GET /api/v1/me/agent-runs/{run}": Response<AgentRun>;
   "GET /api/v1/me/agent-runs/{run}/activity": Query<PageQuery, RunActivity>;
 } & Record<`GET ${ProjectPath}`, Response<Project>>
+  & Record<`PATCH ${ProjectPath}`, Command<ScopeUpdate, Project>>
+  & Record<`PATCH ${ChannelPath}`, Command<ScopeUpdate, Channel>>
   & Record<`GET ${ProjectPath}/channels`, Paged<Channel>>
   & Record<`POST ${ProjectPath}/channels`, Command<ChannelInput, Channel>>
   & Record<`GET ${ChannelPath}` | `GET ${ProjectPath}/channels/by-name/{name}`, Response<Channel>>

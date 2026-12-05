@@ -401,7 +401,7 @@ func (r repository) DispatchQueue(n int, after int64) ([]domain.DispatchIntent, 
 		return
 	}, `SELECT sequence,source_id,message_id,project_id,channel_id,thread_id,state,COALESCE(delivery_id,''),COALESCE(recipient_member_id,''),
 		COALESCE(route_kind,''),COALESCE(join_notice_message_id,''),completed_at,created_at FROM channel_dispatch_intents
-		WHERE state='pending' AND sequence>? ORDER BY sequence LIMIT ?`, after, limit(n))
+		WHERE state='pending' AND sequence>? AND `+activeQueueScope("channel_dispatch_intents")+` ORDER BY sequence LIMIT ?`, after, limit(n))
 }
 
 func (r repository) EarlierInvestigations(d domain.DispatchIntent) (bool, bool, error) {

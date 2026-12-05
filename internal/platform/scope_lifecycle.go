@@ -1,0 +1,152 @@
+package platform
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+var archivedScope = domain.Problem{Code: domain.Conflict, Message: "项目或频道已归档，恢复后才能修改或安排执行"}
+
+func requireActiveScope(r domain.Reader, scope domain.Scope) error {
+	project, err := r.Project(scope.ProjectID)
+	if err != nil {
+		return err
+	}
+	var channel domain.Channel
+	if scope.ChannelID != "" {
+		channel, err = r.Channel(scope)
+		if err != nil {
+			return err
+		}
+	}
+	if project.ArchivedAt != nil || channel.ArchivedAt != nil {
+		return archivedScope
+	}
+	return nil
+}
+
+func mutateScope[T any](ctx context.Context, s *Service, op string, actor domain.ID, scope domain.Scope, m domain.Mutation, change command[T]) (T, error) {
+	return mutate(ctx, s, op, actor, scopeID(scope), m, func(tx domain.Transaction, events *[]domain.Event) (T, error) {
+		if err := requireActiveScope(tx, scope); err != nil {
+			var empty T
+			return empty, err
+		}
+		return change(tx, events)
+	})
+}
+
+type scopeMetadata struct {
+	Name        string     `json:"name"`
+	Description string     `json:"description"`
+	ArchivedAt  *time.Time `json:"archived_at"`
+}
+
+func changeScopeMetadata(tx domain.Transaction, scope domain.Scope, before scopeMetadata, in domain.ScopeUpdate) (scopeMetadata, string, error) {
+	after := before
+	if in.Archived != nil {
+		if in.Name != nil || in.Description != nil {
+			return before, "", domain.Invalid
+		}
+		if *in.Archived == (before.ArchivedAt != nil) {
+			return before, "", nil
+		}
+		if !*in.Archived {
+			after.ArchivedAt = nil
+			return after, "restored", nil
+		}
+		busy, err := tx.ScopeBusy(scope)
+		if err != nil {
+			return before, "", err
+		}
+		if busy {
+			return before, "", domain.Problem{Code: domain.Conflict, Message: "仍有活跃运行或未完成的对账，处理后再归档"}
+		}
+		at := now()
+		after.ArchivedAt = &at
+		return after, "archived", nil
+	}
+	if in.Name == nil && in.Description == nil {
+		return before, "", domain.Invalid
+	}
+	if before.ArchivedAt != nil {
+		return before, "", archivedScope
+	}
+	if in.Name != nil {
+		after.Name = strings.TrimSpace(*in.Name)
+		if after.Name == "" {
+			return before, "", domain.Invalid
+		}
+	}
+	if in.Description != nil {
+		after.Description = *in.Description
+	}
+	if after == before {
+		return before, "", nil
+	}
+	return after, "edited", nil
+}
+
+func recordScopeChange(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, kind domain.EventType, id domain.ID, action string, before, after scopeMetadata) error {
+	emit(events, kind, scope, id)
+	return tx.InsertAudit(domain.AuditEvent{
+		ID: newID(), Scope: scope, ActorID: domain.LocalUser, Type: string(kind) + "_" + action,
+		EntityType: string(kind), EntityID: id, CreatedAt: now(),
+		Payload: auditPayload(map[string]scopeMetadata{"before": before, "after": after}),
+	})
+}
+
+func (s *Service) UpdateProject(ctx context.Context, id domain.ID, in domain.ScopeUpdate, m domain.Mutation) (domain.Project, error) {
+	if in.Archived != nil {
+		s.workspaceAdmission.Lock()
+		defer s.workspaceAdmission.Unlock()
+	}
+	scope := domain.Scope{ProjectID: id}
+	return mutate(ctx, s, "update_project", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Project, error) {
+		p, err := tx.Project(id)
+		if err != nil {
+			return p, err
+		}
+		before := scopeMetadata{p.Name, p.Description, p.ArchivedAt}
+		after, action, err := changeScopeMetadata(tx, scope, before, in)
+		if err != nil || action == "" {
+			return p, err
+		}
+		p.Name, p.Description, p.ArchivedAt = after.Name, after.Description, after.ArchivedAt
+		if err := tx.SaveProjectMetadata(p); err != nil {
+			return p, err
+		}
+		return p, recordScopeChange(tx, events, scope, domain.EventProject, p.ID, action, before, after)
+	})
+}
+
+func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in domain.ScopeUpdate, m domain.Mutation) (domain.Channel, error) {
+	if in.Archived != nil {
+		s.workspaceAdmission.Lock()
+		defer s.workspaceAdmission.Unlock()
+	}
+	if scope.ThreadID != "" {
+		return domain.Channel{}, domain.Invalid
+	}
+	return mutate(ctx, s, "update_channel", domain.LocalUser, scope.ChannelID, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
+		c, err := tx.Channel(scope)
+		if err != nil {
+			return c, err
+		}
+		if err := requireActiveScope(tx, domain.Scope{ProjectID: scope.ProjectID}); err != nil {
+			return c, err
+		}
+		before := scopeMetadata{c.Name, c.Description, c.ArchivedAt}
+		after, action, err := changeScopeMetadata(tx, scope, before, in)
+		if err != nil || action == "" {
+			return c, err
+		}
+		c.Name, c.Description, c.ArchivedAt = after.Name, after.Description, after.ArchivedAt
+		if err := tx.SaveChannelMetadata(c); err != nil {
+			return c, err
+		}
+		return c, recordScopeChange(tx, events, scope, domain.EventChannel, c.ID, action, before, after)
+	})
+}

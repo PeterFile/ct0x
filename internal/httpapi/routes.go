@@ -193,6 +193,12 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, "/api/v1/projects", "", http.StatusCreated, func(q request, body domain.ProjectInput, mutation domain.Mutation) (domain.Project, error) {
 			return s.CreateProject(q.ctx, body, mutation)
 		}),
+		change(http.MethodPatch, projectPath, "", http.StatusOK, func(q request, body domain.ScopeUpdate, mutation domain.Mutation) (domain.Project, error) {
+			return s.UpdateProject(q.ctx, q.id("project"), body, mutation)
+		}),
+		change(http.MethodPatch, channelPath, "", http.StatusOK, func(q request, body domain.ScopeUpdate, mutation domain.Mutation) (domain.Channel, error) {
+			return s.UpdateChannel(q.ctx, q.scope, body, mutation)
+		}),
 		change(http.MethodPost, "/api/v1/me/decisions/{decision}/answer", "", http.StatusOK, func(q request, body domain.AnswerInput, mutation domain.Mutation) (domain.Decision, error) {
 			return s.AnswerDecision(q.ctx, q.id("decision"), body, mutation)
 		}),

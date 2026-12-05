@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { api, errorText, projectPath, request } from "../../api/client";
-import type { Channel, ChannelInput, Project, ProjectInput } from "../../api/types";
+import { api, channelPath, errorText, projectPath, request } from "../../api/client";
+import type { Channel, ChannelInput, Project, ProjectInput, ScopeUpdate } from "../../api/types";
 import { DirectoryField } from "../directories/DirectoryField";
 
 type Props = {
@@ -13,11 +13,14 @@ type Props = {
   error?: string;
   onProject: (id: string) => void;
   onChannel: (projectId: string, channelId: string) => void;
-  onCreated: (type: "project" | "channel") => void;
+  onMutation: (type: "project" | "channel") => void;
 };
 
-export function ProjectTree({ workspace, projects, channels, projectId, channelId, error, onProject, onChannel, onCreated }: Props) {
+type Settings = { type: "project" | "channel"; target: Project | Channel; path: string };
+
+export function ProjectTree({ workspace, projects, channels, projectId, channelId, error, onProject, onChannel, onMutation }: Props) {
   const [form, setForm] = useState<"folder" | "project" | "channel" | null>(null);
+  const [settings, setSettings] = useState<Settings>();
   const [rootPath, setRootPath] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,14 +38,14 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
       if (form === "channel" && projectId) {
         const body: ChannelInput = { name, description };
         const channel = await request<Channel>(`${projectPath(projectId)}/channels`, { method: "POST", body });
-        onCreated("channel");
+        onMutation("channel");
         onChannel(projectId, channel.id);
       } else {
         const root_path = form === "folder" ? rootPath : undefined;
         if (form === "folder" && !root_path) return setFailure("请选择本机目录。");
         const body: ProjectInput = { name, description, root_path, default_policy_tier: "chat_only", create_default_channel: true };
         const project = await request<Project>(`${api}/projects`, { method: "POST", body });
-        onCreated("project");
+        onMutation("project");
         if (project.default_channel_id) onChannel(project.id, project.default_channel_id);
         else onProject(project.id);
       }
@@ -57,9 +60,74 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
   function show(next: typeof form) {
     setFailure("");
     setRootPath("");
+    setSettings(undefined);
     setForm(next);
   }
 
+  function manage(type: Settings["type"], target: Project | Channel, path: string) {
+    show(null);
+    setSettings({ type, target, path });
+  }
+
+  async function update(body: ScopeUpdate) {
+    if (!settings || busy) return;
+    setBusy(true);
+    setFailure("");
+    try {
+      await request<Project | Channel>(settings.path, { method: "PATCH", body });
+      onMutation(settings.type);
+      setSettings(undefined);
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!settings) return;
+    const data = new FormData(event.currentTarget);
+    const name = String(data.get("name") ?? "").trim();
+    const description = String(data.get("description") ?? "");
+    if (!name) return setFailure("请输入名称。");
+    const body: ScopeUpdate = {};
+    if (name !== settings.target.name) body.name = name;
+    if (description !== (settings.target.description ?? "")) body.description = description;
+    if (Object.keys(body).length === 0) setSettings(undefined);
+    else void update(body);
+  }
+
+  function renderChannel(project: Project, channel: Channel) {
+    return <div className="tree-scope-row" key={channel.id}>
+      <button className="tree-channel" aria-current={channel.id === channelId ? "page" : undefined}
+        onClick={() => onChannel(project.id, channel.id)}><span aria-hidden="true"># </span>{channel.name}</button>
+      {!project.archived_at && <button type="button" className="tree-scope-actions" disabled={busy} aria-label={`管理频道 ${channel.name}`}
+        onClick={() => manage("channel", channel, channelPath({ project_id: project.id, channel_id: channel.id }))}>设置</button>}
+    </div>;
+  }
+
+  function renderProject(project: Project) {
+    const expanded = project.id === projectId;
+    const archivedChannels = expanded && channels?.filter(channel => channel.archived_at);
+    return <div key={project.id} className="project-branch">
+      <div className="tree-scope-row">
+        <button className="tree-project" aria-expanded={expanded} onClick={() => onProject(project.id)}>{project.name}</button>
+        <button type="button" className="tree-scope-actions" disabled={busy} aria-label={`管理项目 ${project.name}`}
+          onClick={() => manage("project", project, projectPath(project.id))}>设置</button>
+      </div>
+      {expanded && <div className="tree-channels">
+        {channels?.filter(channel => !channel.archived_at).map(channel => renderChannel(project, channel))}
+        {!!archivedChannels && archivedChannels.length > 0 && <details className="tree-archive" open={archivedChannels.some(channel => channel.id === channelId)}>
+          <summary>已归档频道</summary>
+          <div className="tree-archive-content">{archivedChannels.map(channel => renderChannel(project, channel))}</div>
+        </details>}
+        {!project.archived_at && <button className="tree-add" onClick={() => show("channel")}>＋ 新建频道</button>}
+      </div>}
+    </div>;
+  }
+
+  const archivedProjects = projects?.filter(project => project.archived_at) ?? [];
   return <>
     <header className="im-brand"><span className="brand-mark" aria-hidden="true" /><h1>{workspace ?? "协作工作台"}</h1></header>
     <div className="tree-actions">
@@ -77,14 +145,27 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
         <div className="button-row"><button disabled={busy || (form === "folder" && !rootPath)}>创建</button><button type="button" onClick={() => show(null)}>关闭</button></div>
         {failure && <p role="alert">{failure}</p>}
       </form>}
+      {settings && <form className="ws-form" key={settings.path} onSubmit={save}>
+        <h2>{settings.type === "project" ? "项目设置" : "频道设置"}</h2>
+        {settings.target.archived_at ? <p className="muted">{settings.target.name}已归档，恢复后可继续协作。</p> : <>
+          <label>名称<input name="name" required defaultValue={settings.target.name} autoFocus /></label>
+          <label>简介<input name="description" defaultValue={settings.target.description} /></label>
+        </>}
+        <div className="button-row">
+          {!settings.target.archived_at && <button disabled={busy}>保存</button>}
+          <button type="button" disabled={busy} onClick={() => void update({ archived: !settings.target.archived_at })}>
+            {settings.target.archived_at ? "恢复" : "归档"}
+          </button>
+          <button type="button" disabled={busy} onClick={() => show(null)}>关闭</button>
+        </div>
+        {failure && <p role="alert">{failure}</p>}
+      </form>}
       <nav aria-label="项目与频道" className="project-tree">
-        {projects?.map(project => <div key={project.id} className="project-branch">
-          <button className="tree-project" aria-expanded={project.id === projectId} onClick={() => onProject(project.id)}>{project.name}</button>
-          {project.id === projectId && <div className="tree-channels">
-            {channels?.map(channel => <button key={channel.id} className="tree-channel" aria-current={channel.id === channelId ? "page" : undefined} onClick={() => onChannel(project.id, channel.id)}><span aria-hidden="true"># </span>{channel.name}</button>)}
-            <button className="tree-add" onClick={() => show("channel")}>＋ 新建频道</button>
-          </div>}
-        </div>)}
+        {projects?.filter(project => !project.archived_at).map(renderProject)}
+        {archivedProjects.length > 0 && <details className="tree-archive" open={archivedProjects.some(project => project.id === projectId)}>
+          <summary>已归档项目</summary>
+          <div className="tree-archive-content">{archivedProjects.map(renderProject)}</div>
+        </details>}
         {projects?.length === 0 && !form && <p className="muted">暂无项目</p>}
       </nav>
     </div>

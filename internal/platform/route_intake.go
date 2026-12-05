@@ -84,6 +84,9 @@ func (s *Service) sendRoutedMessage(ctx context.Context, scope domain.Scope, in 
 			record = *prior
 			return nil
 		}
+		if err := requireActiveScope(tx, scope); err != nil {
+			return err
+		}
 		snapshot, err := s.routeSnapshot(tx, scope, in)
 		if err != nil {
 			return err

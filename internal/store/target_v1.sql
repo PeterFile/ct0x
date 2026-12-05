@@ -98,7 +98,8 @@ CREATE TABLE projects (
     -- Decision 2C: default policy template is `chat_only` ("opening a folder != granting permissions").
     default_policy_tier TEXT NOT NULL DEFAULT 'chat_only'
         CHECK(default_policy_tier IN ('chat_only', 'read_only_collab', 'authorized_write')),
-    created_at TEXT NOT NULL CHECK(created_at <> '')
+    created_at TEXT NOT NULL CHECK(created_at <> ''),
+    archived_at TEXT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE channels (
@@ -107,6 +108,7 @@ CREATE TABLE channels (
     name TEXT NOT NULL CHECK(trim(name) <> ''),
     description TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL CHECK(created_at <> ''),
+    archived_at TEXT,
     UNIQUE(project_id, name),
     UNIQUE(id, project_id)
 ) STRICT, WITHOUT ROWID;

@@ -308,6 +308,9 @@ type Transaction interface {
 	SaveProviderChoice(string, ProviderChoice) error
 	InsertProject(Project) error
 	InsertChannel(Channel) error
+	SaveProjectMetadata(Project) error
+	SaveChannelMetadata(Channel) error
+	ScopeBusy(Scope) (bool, error)
 	SaveProfile(AgentProfile) error
 	SaveMember(Member) error
 	NextPolicyRevision(Scope) (int64, error)

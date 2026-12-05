@@ -405,7 +405,11 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 		return out, err
 	}
 	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
-		return readWorktreeReview(r, projectID, attemptID)
+		state, err := readWorktreeReview(r, projectID, attemptID)
+		if err != nil {
+			return state, err
+		}
+		return state, requireActiveScope(r, state.turn.Scope)
 	})
 	if err != nil {
 		return out, err

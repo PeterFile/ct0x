@@ -85,7 +85,10 @@ func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in doma
 	defer s.executionAdmission.Unlock()
 	var created bool
 	run, err := guardedMutation(ctx, s, "start_terminal", domain.LocalUser, scope.ChannelID, m, func(tx domain.Transaction) error {
-		return validateTerminalScope(tx, scope)
+		if scope.ProjectID == "" || scope.ChannelID == "" || scope.ThreadID != "" {
+			return domain.Invalid
+		}
+		return requireActiveScope(tx, scope)
 	}, func(tx domain.Transaction, events *[]domain.Event) (domain.TerminalRun, error) {
 		if status.Transport != domain.TerminalTransport || status.Install != domain.InstallPresent {
 			return domain.TerminalRun{}, domain.Unavailable

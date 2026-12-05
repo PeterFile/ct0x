@@ -49,6 +49,9 @@ func (s *Service) providerStatus(id string) domain.ProviderStatus {
 func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) error {
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		ch := domain.Scope{ProjectID: intent.ProjectID, ChannelID: intent.ChannelID}
+		if err := requireActiveScope(tx, ch); err != nil {
+			return err
+		}
 		m, err := tx.Message(ch, intent.MessageID)
 		if err != nil {
 			return err

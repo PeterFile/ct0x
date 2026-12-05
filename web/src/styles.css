@@ -71,6 +71,11 @@ small, time { font-size: var(--text-small); color: var(--color-muted); }
 .tree-channels { margin-inline-start: var(--space-3); border-inline-start: var(--border-rule); padding-inline-start: var(--space-2); }
 .tree-project, .tree-channel, .tree-add { text-align: start; overflow-wrap: anywhere; }
 .tree-project { font-weight: var(--weight-medium); }
+.tree-scope-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1); }
+.tree-scope-row > :only-child { grid-column: 1 / -1; }
+.tree-scope-actions, .tree-archive summary { font-size: var(--text-small); }
+.tree-archive summary { cursor: pointer; color: var(--color-muted); padding: var(--space-1); }
+.tree-archive-content { display: grid; gap: var(--space-1); }
 .tree-channel, .tree-add { font-size: var(--text-small); }
 .tree-channel span, .tree-add { color: var(--color-muted); }
 .ws-form {

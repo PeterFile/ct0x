@@ -17,6 +17,8 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 	}
 	unlock := s.guardFiles("worktree:" + string(attemptID))
 	defer unlock()
+	s.workspaceAdmission.Lock()
+	defer s.workspaceAdmission.Unlock()
 	var source string
 	var application domain.WorktreeApplication
 	var volume *domain.WorktreeVolumeRecord
@@ -24,6 +26,9 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 		var err error
 		attempt, err = r.Attempt(projectID, attemptID)
 		if err != nil {
+			return err
+		}
+		if err := requireActiveScope(r, domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}); err != nil {
 			return err
 		}
 		if attempt.Worktree == nil || scheduler.Active(attempt.State) {

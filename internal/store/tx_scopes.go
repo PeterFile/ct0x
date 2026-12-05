@@ -9,11 +9,11 @@ func (r repository) Workspace() (domain.Workspace, error) {
 	}, `SELECT id, name FROM workspaces WHERE id = ? AND is_default = 1`, defaultWorkspaceID)
 }
 
-const projectSelect = `SELECT id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at
+const projectSelect = `SELECT id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at, archived_at
 	FROM projects WHERE workspace_id = ?`
 
 func scanProject(s scanner) (p domain.Project, err error) {
-	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Description, &p.RootPath, &p.NodeID, &p.PolicyTier, when(&p.CreatedAt))
+	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Description, &p.RootPath, &p.NodeID, &p.PolicyTier, when(&p.CreatedAt), maybeWhen(&p.ArchivedAt))
 	return
 }
 
@@ -31,10 +31,10 @@ func (r repository) InsertProject(p domain.Project) error {
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.WorkspaceID, p.Name, p.Description, p.RootPath, p.NodeID, p.PolicyTier, stamp(p.CreatedAt))
 }
 
-const channelSelect = `SELECT id, project_id, name, description, created_at FROM channels WHERE project_id = ?`
+const channelSelect = `SELECT id, project_id, name, description, created_at, archived_at FROM channels WHERE project_id = ?`
 
 func scanChannel(s scanner) (c domain.Channel, err error) {
-	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Description, when(&c.CreatedAt))
+	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Description, when(&c.CreatedAt), maybeWhen(&c.ArchivedAt))
 	return
 }
 
