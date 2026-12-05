@@ -115,6 +115,28 @@ async page => {
   await tree.getByRole("button", { name: "管理项目 归档验证项目", exact: true }).click();
   await page.getByRole("button", { name: "恢复", exact: true }).click();
   await input.waitFor();
+
+  await tree.getByRole("button", { name: "管理频道 归档验证频道", exact: true }).click();
+  await page.getByRole("button", { name: "永久删除", exact: true }).click();
+  const confirm = page.getByRole("textbox", { name: "输入名称 归档验证频道 确认" });
+  const purge = page.getByRole("button", { name: "确认永久删除", exact: true });
+  await confirm.fill("归档验证频道 ");
+  if (await purge.isEnabled()) throw new Error("a different confirmation matched");
+  await page.screenshot({ path: "delete-channel-confirmation.png" });
+  await confirm.fill("归档验证频道");
+  await purge.click();
+  await page.getByText("归档验证频道已永久删除。", { exact: true }).waitFor();
+  await tree.getByRole("button", { name: "归档验证频道", exact: true }).waitFor({ state: "detached" });
+  await tree.getByRole("button", { name: "管理项目 归档验证项目", exact: true }).click();
+  await page.getByRole("button", { name: "永久删除", exact: true }).click();
+  await page.getByRole("textbox", { name: "输入名称 归档验证项目 确认" }).fill("归档验证项目");
+  await purge.click();
+  await page.getByText("归档验证项目已永久删除。", { exact: true }).waitFor();
+  await tree.getByRole("button", { name: "归档验证项目", exact: true }).waitFor({ state: "detached" });
+  await tree.getByRole("button", { name: "测试", exact: true }).waitFor();
+  await tree.getByRole("button", { name: "测试", exact: true }).click();
+  await tree.getByRole("button", { name: "群", exact: true }).click();
+  await input.waitFor();
   const terminal = channelTools.getByRole("button", { name: "终端", exact: true });
   if (await terminal.isVisible()) throw new Error("secondary tool was visible in the header");
   for (const width of [1440, 390]) {

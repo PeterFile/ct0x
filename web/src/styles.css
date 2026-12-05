@@ -114,6 +114,7 @@ small, time { font-size: var(--text-small); color: var(--color-muted); }
 }
 .ws-form > label { font-size: var(--text-small); }
 .ws-form > button { justify-self: start; }
+.scope-confirm-name { white-space: pre-wrap; overflow-wrap: anywhere; }
 .project-tree + p, .channel-empty { padding: var(--space-3); }
 .discussion-feed { display: grid; flex: 1; min-height: 0; gap: var(--space-3); }
 .message-history {

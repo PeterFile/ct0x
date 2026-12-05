@@ -91,7 +91,7 @@ func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, erro
 	out.Pins, err = readList(r, scanDependency, `SELECT task_id,dependency_task_id,source_project_id,source_channel_id,
 		COALESCE(cross_scope_authorized_by,''),ready_when,COALESCE(pinned_dependency_revision,0),
 		COALESCE(pinned_submission_id,''),COALESCE(pinned_artifact_id,''),COALESCE(pinned_version_id,''),
-		COALESCE(rebound_from_version_id,''),rebound_at,created_at FROM task_dependencies
+		COALESCE(rebound_from_version_id,''),rebound_at,COALESCE(source_loss_receipt,''),created_at FROM task_dependencies
 		WHERE project_id=? AND channel_id=? AND task_id=? ORDER BY dependency_task_id`, s.ProjectID, s.ChannelID, id)
 	if err != nil {
 		return out, err
@@ -235,7 +235,7 @@ func scanDependency(s scanner) (d domain.Dependency, err error) {
 	var pin domain.DependencyPin
 	err = s.Scan(&d.TaskID, &d.DependencyTaskID, &d.SourceProjectID, &d.SourceChannelID, &d.CrossScopeAuthorizedBy,
 		&d.ReadyWhen, &pin.TaskRevision, &pin.SubmissionID, &pin.ArtifactID, &pin.VersionID,
-		&d.ReboundFromVersionID, maybeWhen(&d.ReboundAt), when(&d.CreatedAt))
+		&d.ReboundFromVersionID, maybeWhen(&d.ReboundAt), &d.SourceLossReceipt, when(&d.CreatedAt))
 	if pin.SubmissionID != "" {
 		d.Pin = &pin
 	}

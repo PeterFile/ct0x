@@ -150,3 +150,29 @@ func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in doma
 		return c, recordScopeChange(tx, events, scope, domain.EventChannel, c.ID, action, before, after)
 	})
 }
+
+func (s *Service) DeleteScope(ctx context.Context, scope domain.Scope, in domain.ScopeDeleteInput, m domain.Mutation) (domain.ScopeDeleteReceipt, error) {
+	if scope.ProjectID == "" || scope.ThreadID != "" || in.ConfirmName == "" {
+		return domain.ScopeDeleteReceipt{}, domain.Invalid
+	}
+	s.workspaceAdmission.Lock()
+	defer s.workspaceAdmission.Unlock()
+	entity := domain.EventProject
+	if scope.ChannelID != "" {
+		entity = domain.EventChannel
+	}
+	id := scopeID(scope)
+	return mutate(ctx, s, "hard_delete_scope:"+string(scope.ProjectID), domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ScopeDeleteReceipt, error) {
+		receipt := domain.ScopeDeleteReceipt{Scope: scope, AuditID: newID()}
+		err := tx.PurgeScope(domain.AuditEvent{
+			ID: receipt.AuditID, Scope: scope, ActorID: domain.LocalUser, Type: "scope_hard_deleted",
+			EntityType: string(entity), EntityID: id, CreatedAt: now(),
+			Payload: auditPayload(map[string]string{"confirmed_name": in.ConfirmName}),
+		}, in.ConfirmName)
+		if err != nil {
+			return domain.ScopeDeleteReceipt{}, err
+		}
+		emit(events, entity, scope, id)
+		return receipt, nil
+	})
+}

@@ -315,6 +315,7 @@ type Transaction interface {
 	InsertChannel(Channel) error
 	SaveProjectMetadata(Project) error
 	SaveChannelMetadata(Channel) error
+	PurgeScope(AuditEvent, string) error
 	ScopeBusy(Scope) (bool, error)
 	SaveProfile(AgentProfile) error
 	SaveMember(Member) error

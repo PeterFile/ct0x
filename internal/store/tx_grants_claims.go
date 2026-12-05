@@ -181,7 +181,7 @@ func (r repository) SaveOperation(o domain.WorkspaceOperation) (domain.Workspace
 	return readOne(r, scanOperation, `INSERT INTO workspace_operations(sequence,id,project_id,channel_id,task_id,task_revision,assignment_id,
 		attempt_id,turn_id,member_id,resource_key,idempotency_key,relative_path,kind,expected_hash,after_hash,after_size,
 		preimage_exists,preimage_hash,preimage_size,outcome,observed_hash,observed_size,error_code,created_at,finished_at)
-		VALUES((SELECT COALESCE(MAX(sequence),0)+1 FROM workspace_operations),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		VALUES((SELECT value+1 FROM sequence_high_water WHERE name='workspace_operations'),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET outcome=excluded.outcome,observed_hash=excluded.observed_hash,observed_size=excluded.observed_size,
 		error_code=excluded.error_code,finished_at=excluded.finished_at WHERE project_id=excluded.project_id
 		AND channel_id=excluded.channel_id AND attempt_id=excluded.attempt_id AND turn_id=excluded.turn_id

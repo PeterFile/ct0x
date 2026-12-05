@@ -144,9 +144,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		if revision == legacyNodeSchemaRevision {
-			if err := migrateExecutionNodes(abs, mode); err != nil {
-				return nil, storeError("迁移执行节点失败", err)
+		if revision != TargetSchemaRev {
+			if err := migrateTargetLayout(abs, mode); err != nil {
+				return nil, storeError("迁移工作台数据库失败", err)
 			}
 		}
 	}
@@ -211,11 +211,13 @@ func inspectTargetSchema(db schemaQueries) (string, error) {
 		_ = db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
 	}
 	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily ||
-		(rev != TargetSchemaRev && rev != legacyNodeSchemaRevision) ||
+		(rev != TargetSchemaRev && rev != scopeDeleteSourceRevision && rev != legacyNodeSchemaRevision) ||
 		!tableExists(db, "provider_binary_choices") || !tableExists(db, "provider_observations") ||
-		!hasProviderSnapshotSchema(db) || !hasDecisionReporterSchema(db) || !hasExecutionNodeLayout(db, rev) {
-		return "", fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持 target_v1 %s 或可迁移的 %s（user_version=%d），已拒绝启动且未覆盖原文件",
-			domain.Invalid, uv, TargetSchemaRev, legacyNodeSchemaRevision, TargetUserVersion)
+		!hasProviderSnapshotSchema(db) || !hasDecisionReporterSchema(db) || !hasExecutionNodeLayout(db, rev) ||
+		(rev == TargetSchemaRev && !hasScopeDeletionLayout(db)) ||
+		(rev != TargetSchemaRev && tableExists(db, "scope_purge_permits")) {
+		return "", fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持 target_v1 %s 或可迁移的 %s、%s（user_version=%d），已拒绝启动且未覆盖原文件",
+			domain.Invalid, uv, TargetSchemaRev, legacyNodeSchemaRevision, scopeDeleteSourceRevision, TargetUserVersion)
 	}
 	return rev, nil
 }
@@ -409,6 +411,9 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) error {
 		return errors.Join(err, db.Close())
 	}
 	if _, err := tx.ExecContext(ctx, targetSchemaSQL); err != nil {
+		return errors.Join(err, tx.Rollback(), db.Close())
+	}
+	if err := upgradeScopeDeletionLayout(tx); err != nil {
 		return errors.Join(err, tx.Rollback(), db.Close())
 	}
 	for k, v := range map[string]string{

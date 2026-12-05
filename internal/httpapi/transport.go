@@ -150,6 +150,13 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 				timeout = messageRequestTimeout
 			}
 		}
+		if r.Method == http.MethodDelete {
+			_, pattern := mux.Handler(r)
+			switch pattern {
+			case projectPath, channelPath:
+				timeout = longMutationTimeout
+			}
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		if timeout > restRequestTimeout {

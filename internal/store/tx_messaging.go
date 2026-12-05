@@ -267,7 +267,7 @@ func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {
 	}
 	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,thread_id,sender_id,source_kind,
 		command_source_id,content,reply_to_message_id,quote_excerpt,quoted_source_kind,created_at)
-		VALUES((SELECT COALESCE(MAX(sequence),0)+1 FROM messages),?,?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
+		VALUES((SELECT value+1 FROM sequence_high_water WHERE name='messages'),?,?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
 		m.ID, m.ProjectID, m.ChannelID, m.ThreadID, m.SenderID, m.SourceKind, commandSourceID, m.Content, nullZero(m.ReplyToMessageID),
 		m.QuoteExcerpt, m.QuotedSourceKind, stamp(m.CreatedAt)).Scan(&m.Sequence)
 	m.EffectiveThreadID = m.ThreadID
@@ -291,9 +291,9 @@ func (r repository) InvestigationSourceBlocked(s domain.Scope, source domain.ID,
 }
 
 func (r repository) InsertCorrection(c domain.ThreadCorrection, command domain.ID) (domain.ThreadCorrection, error) {
-	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO thread_corrections(id,project_id,channel_id,command_message_id,target_message_id,
+	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO thread_corrections(sequence,id,project_id,channel_id,command_message_id,target_message_id,
 		original_thread_id,previous_thread_id,effective_thread_id,question,created_at)
-		SELECT ?,m.project_id,m.channel_id,?,m.id,m.thread_id,`+effectiveThread+`,?,'',?
+		SELECT (SELECT value+1 FROM sequence_high_water WHERE name='thread_corrections'),?,m.project_id,m.channel_id,?,m.id,m.thread_id,`+effectiveThread+`,?,'',?
 		FROM messages m WHERE m.id=? AND m.project_id=? AND m.channel_id=?
 		RETURNING sequence,previous_thread_id`, command, command, c.ThreadID, stamp(c.CreatedAt),
 		c.MessageID, c.ProjectID, c.ChannelID).Scan(&c.ID, &c.PreviousThreadID)

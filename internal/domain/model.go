@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r7"
+const SchemaRevision = "r8"
 
 type ExecutionNodeID string
 
@@ -100,6 +100,15 @@ type ScopeUpdate struct {
 	Name        *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Archived    *bool   `json:"archived,omitempty"`
+}
+
+type ScopeDeleteInput struct {
+	ConfirmName string `json:"confirm_name"`
+}
+
+type ScopeDeleteReceipt struct {
+	Scope   Scope `json:"scope"`
+	AuditID ID    `json:"audit_id"`
 }
 
 type ProfileInput struct {

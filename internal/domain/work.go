@@ -51,6 +51,7 @@ type Dependency struct {
 	TaskID                 ID         `json:"task_id"`
 	ReboundFromVersionID   ID         `json:"rebound_from_version_id,omitempty"`
 	ReboundAt              *time.Time `json:"rebound_at,omitempty"`
+	SourceLossReceipt      ID         `json:"source_loss_receipt,omitempty"`
 	CreatedAt              time.Time  `json:"created_at"`
 }
 
