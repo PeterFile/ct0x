@@ -293,7 +293,7 @@ func (*Provider) InspectNativeWorker(ctx context.Context, want domain.NativeWork
 	if err == nil && start != want.StartedAt {
 		return domain.ProcessAbsent, nil
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, unix.ESRCH) {
 		return "", err
 	}
 	fds := []unix.PollFd{{Fd: int32(pidfd), Events: unix.POLLIN}}
