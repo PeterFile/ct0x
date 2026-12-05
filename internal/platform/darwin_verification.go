@@ -77,7 +77,7 @@ func darwinVerificationAuthority(turn domain.Turn, work verificationWork) domain
 }
 
 func (s *Service) prepareDarwinVerification(ctx context.Context, job run, plan preparedPinnedVerification) error {
-	return s.db.Update(ctx, func(tx domain.Transaction) error {
+	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		scope, authority, err := revalidatePinnedVerifier(tx, job, plan)
 		if err != nil {
 			return err
@@ -293,7 +293,7 @@ func (s *Service) saveExistingDarwinVerificationTree(ctx context.Context, scope 
 	if err != nil {
 		return nil, worktreeReviewError(err)
 	}
-	err = s.db.Update(ctx, func(tx domain.Transaction) error {
+	err = s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		latest, err := load(tx)
 		if err != nil {
 			return err
