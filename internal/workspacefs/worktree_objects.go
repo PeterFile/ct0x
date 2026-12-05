@@ -16,6 +16,7 @@ type worktreeObjectStage struct {
 	path      string
 	dir       string
 	alternate string
+	changed   bool
 }
 
 var gitAlternatePathEscapes = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`)

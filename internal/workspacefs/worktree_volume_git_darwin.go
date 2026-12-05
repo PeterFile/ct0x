@@ -109,8 +109,13 @@ func InspectWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID
 	return withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, false, nil)
 }
 
-func InspectWorktreeVolumeLiveSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string) (WorktreeVolumeSnapshot, error) {
-	return withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, true, nil)
+func VisitWorktreeVolumeDiff(ctx context.Context, parent string, attemptID domain.ID, generation string, live bool,
+	inspect func(WorktreeVolumeSnapshot, WorktreeDiff) error,
+) (WorktreeVolumeSnapshot, error) {
+	return withWorktreeVolumeSnapshot(ctx, parent, attemptID, generation, live,
+		func(snapshot WorktreeVolumeSnapshot, command func(...string) *exec.Cmd, _ string, _ volumeCheckoutJournal) error {
+			return inspect(snapshot, WorktreeDiff{base: snapshot.BaseCommit, tree: snapshot.Tree, command: command})
+		})
 }
 
 func withWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID domain.ID, generation string, live bool,
@@ -393,30 +398,20 @@ func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckou
 	if err := checkWorktreeLFS(command, tree); err != nil {
 		return WorktreeVolumeSnapshot{}, err
 	}
-	raw, err := worktreeGitResult(command("diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv",
-		"--ignore-submodules=none", checked.BaseCommit, tree, "--"))
-	if err != nil {
+	var paths []string
+	diff := WorktreeDiff{base: checked.BaseCommit, tree: tree, command: command}
+	validPaths := true
+	if err := diff.walkChanges(false, func(change worktreeChange) {
+		validPaths = validPaths && utf8.ValidString(change.path)
+		paths = append(paths, change.path)
+	}); err != nil {
 		return WorktreeVolumeSnapshot{}, err
 	}
-	fields := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
-	paths := make([]string, 0, len(fields)/2)
-	for i := 0; raw != "" && i < len(fields); i += 2 {
-		summary := strings.Fields(fields[i])
-		if i+1 == len(fields) || len(summary) != 5 || summary[0] == ":160000" || summary[1] == "160000" || !utf8.ValidString(fields[i+1]) {
-			return WorktreeVolumeSnapshot{}, ErrWorktreeReviewChanged
-		}
-		paths = append(paths, fields[i+1])
-	}
-	patch, err := worktreeGitResult(command("diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
-		"--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none", checked.BaseCommit, tree, "--"))
-	if err != nil {
-		return WorktreeVolumeSnapshot{}, err
-	}
-	if !utf8.ValidString(patch) {
-		return WorktreeVolumeSnapshot{}, ErrUTF8
+	if !validPaths {
+		return WorktreeVolumeSnapshot{}, ErrWorktreeReviewChanged
 	}
 	snapshotKey := fmt.Sprintf("%s:%s:%s", checked.RootIdentity, checked.BaseCommit, tree)
-	snapshot := WorktreeVolumeSnapshot{WorktreeVolumeCheckout: checked, Head: checked.BaseCommit, Tree: tree, Patch: patch, Paths: paths,
+	snapshot := WorktreeVolumeSnapshot{WorktreeVolumeCheckout: checked, Head: checked.BaseCommit, Tree: tree, Paths: paths,
 		SnapshotIdentity: fmt.Sprintf("%x", sha256.Sum256([]byte(snapshotKey)))}
 	if err := consume(snapshot, command, temp); err != nil {
 		return WorktreeVolumeSnapshot{}, err

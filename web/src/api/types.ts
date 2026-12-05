@@ -526,6 +526,7 @@ export interface DecisionQuestion {
 }
 
 export interface Decision extends Scope {
+  worktree?: { attempt_id: ID; revision: string };
   id: ID;
   project_name?: string;
   channel_name?: string;
@@ -590,11 +591,25 @@ export interface Worktree {
 export interface WorktreePreview {
   branch: string;
   revision: string;
-  patch: string;
+  files: WorktreeDiffFile[] | null;
+  next_file?: number;
   apply_allowed: boolean;
   apply_reason?: string;
   applied: boolean;
   reconcile_needed?: boolean;
+}
+
+export interface WorktreeDiffFile {
+  key: string;
+  type: "add" | "delete" | "modify" | "rename" | "copy";
+  path: string;
+  old_path?: string;
+}
+
+export interface WorktreeDiffPage {
+  patch: string;
+  partial?: boolean;
+  next_cursor?: string;
 }
 
 export interface WorktreeApplyResult {

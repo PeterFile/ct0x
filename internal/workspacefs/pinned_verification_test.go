@@ -81,7 +81,7 @@ func (f pinnedVerificationFixture) seal(t *testing.T) (WorktreePreview, PinnedVe
 	preview, ref, err := SealPinnedVerification(context.Background(), f.source, f.worktrees, f.store, f.binding, f.worktree)
 	must(t, err)
 	if preview.Branch != "refs/heads/master" || preview.BaseCommit != f.worktree.BaseCommit ||
-		preview.Tree != ref.Tree || !strings.Contains(preview.Patch, "return 7") {
+		preview.Tree != ref.Tree || !preview.Changed {
 		t.Fatalf("inconsistent verification seal: %+v %+v", preview, ref)
 	}
 	return preview, ref

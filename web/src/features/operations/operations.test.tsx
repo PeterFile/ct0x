@@ -57,14 +57,16 @@ function stub(routes: Record<string, unknown | ((options?: Parameters<ApiRequest
   });
 }
 
-async function openWorktreeReview(preview: () => unknown, apply: (options?: Parameters<ApiRequest>[1]) => unknown) {
+type WorktreeFixture = { revision: string; patch: string };
+
+async function openWorktreeReview(preview: () => WorktreeFixture, apply: (options?: Parameters<ApiRequest>[1]) => unknown) {
   const tasks = channel + "/tasks";
   const path = tasks + "/task";
   const endpoint = project + "/attempts/attempt";
   const task = { id: "task", title: "修复导出", kind: "coding", status: "accepted", revision: 3, thread_id: "thread" };
   const attempt = { ...channelScope, id: "attempt", state: "succeeded", task_revision: 3,
     worktree: { state: "active", path: "/private/worktrees/hidden", base_commit: "hidden-base-commit" } };
-  const request = stub({
+  const paneRequest = stub({
     ["GET " + tasks]: { ...empty, items: [task] },
     ["GET " + path]: task,
     ["GET " + path + "/attempts"]: { ...empty, items: [attempt] },
@@ -72,8 +74,26 @@ async function openWorktreeReview(preview: () => unknown, apply: (options?: Para
     ["GET " + path + "/submissions"]: empty,
     ["GET " + path + "/verifications"]: empty,
     ["GET " + path + "/reviews"]: empty,
-    ["GET " + endpoint + "/worktree"]: preview,
     ["POST " + endpoint + "/apply-worktree"]: apply,
+  });
+  const request = vi.fn(async (uri: string, options?: Parameters<ApiRequest>[1]) => {
+    if (uri === endpoint + "/worktree") {
+      const { patch, ...metadata } = preview();
+      return { ...metadata, files: patch ? [
+        { key: "server-key", path: "server.go", type: "modify" },
+        { key: "notes-key", path: "notes.txt", type: "modify" },
+      ] : [] };
+    }
+    if (uri.startsWith(endpoint + "/worktree/file?")) {
+      const { revision, patch } = preview();
+      if (uri === endpoint + `/worktree/file?revision=${revision}&key=server-key`) {
+        return { patch: patch.slice(0, patch.indexOf("diff --git a/notes.txt")) };
+      }
+      if (uri === endpoint + `/worktree/file?revision=${revision}&key=notes-key`) {
+        return { patch: patch.slice(patch.indexOf("diff --git a/notes.txt")) };
+      }
+    }
+    return paneRequest(uri, options);
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 已接纳" }));
@@ -310,14 +330,19 @@ describe("运维面板出站请求", () => {
     expect(screen.queryByText("/private/worktrees/hidden")).toBeNull();
     expect(screen.queryByText("hidden-base-commit")).toBeNull();
     expect(dialog.queryByText(confirmation.revision)).toBeNull();
+    expect(request.mock.calls.some(([path]) => path.includes("key=notes-key"))).toBe(false);
     fireEvent.click(dialog.getByRole("button", { name: /notes\.txt/ }));
-    expect(dialog.getByText("updated note")).toBeVisible();
+    expect(await dialog.findByText("updated note")).toBeVisible();
+    expect(dialog.getByRole("link", { name: "导出 .patch" })).toHaveAttribute("href", endpoint + "/worktree/patch?revision=opaque-preview-1");
+    const fileReads = () => request.mock.calls.filter(([path]) => path.includes("/worktree/file?")).length;
+    const readsBeforeApply = fileReads();
 
     fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
     expect(request.mock.calls.some(([path]) => path.endsWith("/apply-worktree"))).toBe(false);
     fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
     expect(await dialog.findByText("已合回 master。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: confirmation });
+    expect(fileReads()).toBe(readsBeforeApply);
     expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
   });
 
@@ -350,7 +375,7 @@ describe("运维面板出站请求", () => {
       apply_reason: "请先完成当前提交的人工验收。",
     }), vi.fn());
     expect(await dialog.findByText("请先完成当前提交的人工验收。")).toBeVisible();
-    expect(dialog.getByText("second visible change")).toBeVisible();
+    expect(await dialog.findByText("second visible change")).toBeVisible();
     expect(dialog.queryByRole("button", { name: "合回分支" })).toBeNull();
   });
 

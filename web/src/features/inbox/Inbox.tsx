@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { ApiError, api, channelPath, errorText, pendingWrites, readLocal, request, writeLocal, type ApiRequest } from "../../api/client";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { ApiError, api, channelPath, errorText, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, Member, ReviewInput } from "../../api/types";
-import { Data, usePage } from "../operations/shared";
+import { Data, usePage, useWrite } from "../operations/shared";
 
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
 const effects: Record<string, string> = {
@@ -12,6 +12,7 @@ const effects: Record<string, string> = {
 const reviewLabels = { accepted: "接纳提交", rejected: "拒收", repair: "拒收并发起修复" };
 const initial = { text: "", option: "", member: "", permanent: false };
 const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
+const WorktreeReviewDialog = lazy(() => import("../operations/WorktreeReviewDialog"));
 const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
 
 function receiptSummary(decision: Decision) {
@@ -38,6 +39,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
   const [failure, setFailure] = useState("");
   const [choosing, setChoosing] = useState(false);
   const [saved, setSaved] = useState<Decision>();
+  const [reviewingWorktree, setReviewingWorktree] = useState(false);
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
     if (focused) card.current?.focus();
@@ -120,6 +122,13 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
       {question.submission_id && <p className="muted">提交版本 {question.submission_id}</p>}
     </>}
     {onOrigin && <button onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
+    {review && decision.worktree && <>
+      <button type="button" onClick={() => setReviewingWorktree(true)}>查看工作树变更</button>
+      {reviewingWorktree && <Suspense fallback={<p role="status">正在打开差异…</p>}>
+        <InboxWorktreeReview decision={decision} worktree={decision.worktree} request={send}
+          onWrite={onAnswer} onClose={() => setReviewingWorktree(false)} />
+      </Suspense>}
+    </>}
     {receipt.status === "open" && <form className="ws-form" onSubmit={event => { event.preventDefault(); void answer(); }}>
       {!review && !!question.options?.length && <fieldset><legend>选项</legend>
         {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
@@ -151,6 +160,15 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
     {receipt.status === "withdrawn" && <p>事项已撤回</p>}
     {failure && <p role="alert">{failure}</p>}
   </article>;
+}
+
+function InboxWorktreeReview({ decision, worktree, request, onWrite, onClose }: {
+  decision: Decision; worktree: NonNullable<Decision["worktree"]>; request: ApiRequest; onWrite: () => void; onClose: () => void;
+}) {
+  const write = useWrite(request, onWrite);
+  const endpoint = projectPath(decision.project_id) + "/attempts/" + encodeURIComponent(worktree.attempt_id);
+  return <WorktreeReviewDialog endpoint={endpoint} running={false} expectedRevision={worktree.revision}
+    context={{ request, revision: decision.version, members: [] }} write={write} onClose={onClose} />;
 }
 
 export function Inbox({ items, error, revision, focused, onOrigin, onAnswer }: {

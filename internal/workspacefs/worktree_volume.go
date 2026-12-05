@@ -63,7 +63,6 @@ type WorktreeVolumeSnapshot struct {
 	WorktreeVolumeCheckout
 	Head             string   `json:"head"`
 	Tree             string   `json:"tree"`
-	Patch            string   `json:"patch"`
 	Paths            []string `json:"paths"`
 	SnapshotIdentity string   `json:"snapshot_identity"`
 }

@@ -343,15 +343,21 @@ func TestDarwinWorktreeVolumeReal(t *testing.T) {
 	if _, err := InspectWritableWorktreeVolumeCheckout(ctx, parent, "synthetic", volume.Generation); !errors.Is(err, ErrWorktreeVolumeChanged) {
 		t.Fatalf("sealed generation became writable: %v", err)
 	}
-	snapshot, err := InspectWorktreeVolumeSnapshot(ctx, parent, "synthetic", volume.Generation)
+	var patch strings.Builder
+	snapshot, err := VisitWorktreeVolumeDiff(ctx, parent, "synthetic", volume.Generation, false, func(_ WorktreeVolumeSnapshot, diff WorktreeDiff) error {
+		return diff.WritePatch(&patch)
+	})
 	if err != nil || snapshot.Head != head || snapshot.RootIdentity != checkout.RootIdentity ||
 		snapshot.WorktreePath == checkout.WorktreePath || !commitID.MatchString(snapshot.Tree) ||
-		snapshot.SnapshotIdentity == "" || strings.Count(snapshot.Patch, "\n@@ ") != 2 ||
-		!strings.Contains(snapshot.Patch, "synthetic edit while busy") || !strings.Contains(snapshot.Patch, "changed near the start") {
+		snapshot.SnapshotIdentity == "" || strings.Count(patch.String(), "\n@@ ") != 2 ||
+		!strings.Contains(patch.String(), "synthetic edit while busy") || !strings.Contains(patch.String(), "changed near the start") {
 		t.Fatalf("review snapshot: %+v, %v", snapshot, err)
 	}
-	again, err := InspectWorktreeVolumeSnapshot(ctx, parent, "synthetic", volume.Generation)
-	if err != nil || again.SnapshotIdentity != snapshot.SnapshotIdentity || again.Patch != snapshot.Patch {
+	var againPatch strings.Builder
+	again, err := VisitWorktreeVolumeDiff(ctx, parent, "synthetic", volume.Generation, false, func(_ WorktreeVolumeSnapshot, diff WorktreeDiff) error {
+		return diff.WritePatch(&againPatch)
+	})
+	if err != nil || again.SnapshotIdentity != snapshot.SnapshotIdentity || againPatch.String() != patch.String() {
 		t.Fatalf("snapshot retry: %+v, %v", again, err)
 	}
 	if file, err := os.OpenFile(filepath.Join(snapshot.WorktreePath, "payload.txt"), os.O_WRONLY, 0); !errors.Is(err, unix.EROFS) {
@@ -364,7 +370,7 @@ func TestDarwinWorktreeVolumeReal(t *testing.T) {
 		t.Fatalf("reattached worktree registry: %s", list)
 	}
 	t.Logf("fixture snapshot: uuid=%s root=%s base=%s tree=%s snapshot=%s hunks=%d",
-		sealed.VolumeUUID, snapshot.RootIdentity, snapshot.Head, snapshot.Tree, snapshot.SnapshotIdentity, strings.Count(snapshot.Patch, "\n@@ "))
+		sealed.VolumeUUID, snapshot.RootIdentity, snapshot.Head, snapshot.Tree, snapshot.SnapshotIdentity, strings.Count(patch.String(), "\n@@ "))
 	resolved, err := InspectWorktreeVolume(ctx, parent, "synthetic")
 	if err != nil || resolved != sealed {
 		t.Fatalf("review inspection: %+v, %v", resolved, err)

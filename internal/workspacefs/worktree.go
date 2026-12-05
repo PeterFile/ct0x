@@ -288,7 +288,7 @@ func worktreeGitResult(cmd *exec.Cmd) (string, error) {
 		return "", err
 	}
 	if stdout.truncated {
-		return "", ErrWorktreePatchTooLarge
+		return "", ErrWorktreeGitOutput
 	}
 	return stdout.buffer.String(), nil
 }

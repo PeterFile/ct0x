@@ -99,9 +99,29 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath+"/attempts", pageFields, func(q request) (domain.Page[domain.Attempt], error) {
 			return s.Attempts(q.ctx, q.scope, q.id("task"), q.page)
 		}),
-		read(attemptPath+"/worktree", "", func(q request) (domain.WorktreeReview, error) {
-			return s.WorktreeReview(q.ctx, q.id("project"), q.id("attempt"))
+		read(attemptPath+"/worktree", "start revision", func(q request) (domain.WorktreeReview, error) {
+			start, err := worktreeStart(q.query.Get("start"))
+			if err != nil {
+				return domain.WorktreeReview{}, err
+			}
+			revision := q.query.Get("revision")
+			if q.query.Has("revision") && !worktreeDigest(revision) {
+				return domain.WorktreeReview{}, domain.Invalid
+			}
+			return s.WorktreeReview(q.ctx, q.id("project"), q.id("attempt"), domain.WorktreeReviewQuery{Start: start, Revision: revision})
 		}),
+		read(attemptPath+"/worktree/file", "revision key cursor", func(q request) (domain.WorktreeDiffPage, error) {
+			revision, fileKey := q.query.Get("revision"), q.query.Get("key")
+			if !worktreeDigest(revision) || !worktreeDigest(fileKey) {
+				return domain.WorktreeDiffPage{}, domain.Invalid
+			}
+			offset, digest, err := worktreeDiffCursor(q.query.Get("cursor"))
+			if err != nil {
+				return domain.WorktreeDiffPage{}, err
+			}
+			return s.WorktreeDiffFile(q.ctx, q.id("project"), q.id("attempt"), revision, fileKey, offset, digest)
+		}),
+		{http.MethodGet, worktreePatchPath, downloadWorktreePatch(s)},
 		read(taskPath+"/work-inputs", pageFields, func(q request) (domain.Page[domain.TaskWorkInput], error) {
 			return s.WorkInputs(q.ctx, q.scope, q.id("task"), q.page)
 		}),

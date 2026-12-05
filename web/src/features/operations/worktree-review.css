@@ -61,3 +61,18 @@
   .worktree-review-diff .diff-gutter-col { inline-size: 5ch; }
   .worktree-review-diff .diff-gutter { padding-inline: 0.5ch; }
 }
+
+.worktree-review-patch {
+  padding: var(--space-2) var(--space-4);
+  font: var(--text-small)/var(--leading-body) var(--font-mono);
+  white-space: pre;
+}
+.worktree-review-pages { padding: var(--space-3) var(--space-4); }
+.worktree-patch-download {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text);
+  border: var(--border-rule);
+}
+.worktree-patch-download:hover { border-color: var(--color-accent); }

@@ -5,11 +5,15 @@ package workspacefs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"agentworkspace/internal/domain"
 )
 
 func TestReviewWorktreePreviewAndReplay(t *testing.T) {
@@ -34,14 +38,14 @@ func TestReviewWorktreePreviewAndReplay(t *testing.T) {
 	must(t, os.Remove(filepath.Join(attempt.Path, "removed.txt")))
 	reviewGit(t, source, "config", "diff.noprefix", "true")
 
-	preview, err := PreviewWorktree(ctx, source, private, "attempt", attempt)
+	preview, patch, err := testWorktreePatch(ctx, source, private, "attempt", attempt)
 	must(t, err)
-	if preview.Branch != "refs/heads/source" || preview.BaseCommit != base || strings.Count(preview.Patch, "\n@@ ") != 4 {
+	if preview.Branch != "refs/heads/source" || preview.BaseCommit != base || strings.Count(patch, "\n@@ ") != 4 {
 		t.Fatalf("preview = %+v", preview)
 	}
 	for _, text := range []string{"+beginning", "+ending", "+added", "deleted file mode", "--- a/document.txt", "+++ b/document.txt"} {
-		if !strings.Contains(preview.Patch, text) {
-			t.Fatalf("patch missing %s: %s", text, preview.Patch)
+		if !strings.Contains(patch, text) {
+			t.Fatalf("patch missing %s: %s", text, patch)
 		}
 	}
 	if reviewGit(t, attempt.Path, "ls-files", "-s") != initialIndex {
@@ -220,15 +224,109 @@ func TestCreateWorktreeHydratesRegisteredCheckoutAfterCheckingLocalConfig(t *tes
 	}
 }
 
-func TestPreviewWorktreeCapsPatchSize(t *testing.T) {
+func TestPreviewWorktreePagesLargePatch(t *testing.T) {
 	ctx := context.Background()
 	source, private := reviewRepository(t)
 	attempt, err := CreateWorktree(ctx, source, private, "attempt", "")
 	must(t, err)
-	writeWorktreeFile(t, attempt.Path, "large.txt", strings.Repeat("line\n", 250000))
-	if _, err := PreviewWorktree(ctx, source, private, "attempt", attempt); !errors.Is(err, ErrWorktreePatchTooLarge) {
-		t.Fatalf("oversized preview error = %v", err)
+	writeWorktreeFile(t, attempt.Path, "large.txt", strings.Repeat("很长的行\n", 140000))
+	for i := 0; i < 45; i++ {
+		writeWorktreeFile(t, attempt.Path, fmt.Sprintf("notes-%02d.txt", i), "new note\n")
 	}
+	var full, pages strings.Builder
+	preview, err := VisitWorktreeDiff(ctx, source, private, "attempt", attempt, func(_ WorktreePreview, diff WorktreeDiff) error {
+		first, next, err := diff.Files(0)
+		must(t, err)
+		if len(first) != 40 || first[0].Path != "large.txt" || next != 40 {
+			t.Fatalf("first page = %+v, next = %d", first, next)
+		}
+		second, next, err := diff.Files(next)
+		must(t, err)
+		if len(second) != 6 || second[0].Path != "notes-39.txt" || next != 0 {
+			t.Fatalf("second page = %+v, next = %d", second, next)
+		}
+		if _, err := diff.File(first[0].Key, 256*1024, strings.Repeat("0", 64)); !errors.Is(err, ErrWorktreeReviewChanged) {
+			t.Fatalf("mismatched patch cursor was accepted: %v", err)
+		}
+		offset, digest := int64(0), ""
+		for {
+			page, err := diff.File(first[0].Key, offset, digest)
+			must(t, err)
+			if !page.Partial || len(page.Patch) > 256*1024 || strings.ContainsRune(page.Patch, '�') {
+				t.Fatal("a large-file page lost its bounds or split a Unicode character")
+			}
+			pages.WriteString(page.Patch)
+			if page.NextCursor == "" {
+				break
+			}
+			start, nextDigest, ok := strings.Cut(page.NextCursor, ":")
+			nextOffset, err := strconv.ParseInt(start, 10, 64)
+			if !ok || err != nil || nextOffset <= offset || len(nextDigest) != 64 {
+				t.Fatal("patch cursor did not advance")
+			}
+			offset, digest = nextOffset, nextDigest
+		}
+		return diff.WritePatch(&full)
+	})
+	must(t, err)
+	if !preview.Changed || pages.Len() <= 1024*1024 || strings.Count(pages.String(), "+很长的行\n") != 140000 || strings.Contains(pages.String(), "notes-") {
+		t.Fatalf("large file review lost content: %d bytes", pages.Len())
+	}
+	exported := filepath.Join(t.TempDir(), "worktree.patch")
+	must(t, os.WriteFile(exported, []byte(full.String()), 0600))
+	reviewGit(t, source, "apply", "--check", exported)
+}
+
+func TestWorktreeDiffKeepsExactFileAcrossOrderingChanges(t *testing.T) {
+	ctx := context.Background()
+	source, private := reviewRepository(t)
+	for _, path := range []string{"x!", "z\\", "中文", ":(glob)*"} {
+		writeWorktreeFile(t, source, path, "old contents\n")
+	}
+	reviewGit(t, source, "add", ".")
+	reviewGit(t, source, "commit", "-m", "unusual names")
+	attempt, err := CreateWorktree(ctx, source, private, "attempt", "")
+	must(t, err)
+	must(t, os.Remove(filepath.Join(attempt.Path, "x!")))
+	must(t, os.Mkdir(filepath.Join(attempt.Path, "x!"), 0700))
+	writeWorktreeFile(t, attempt.Path, "x!/nested", "nested contents\n")
+	for _, path := range []string{"z\\", "中文", ":(glob)*"} {
+		writeWorktreeFile(t, attempt.Path, path, "new contents\n")
+	}
+	_, err = VisitWorktreeDiff(ctx, source, private, "attempt", attempt, func(_ WorktreePreview, diff WorktreeDiff) error {
+		files, _, err := diff.Files(0)
+		must(t, err)
+		if len(files) != 5 {
+			t.Fatalf("unexpected file list: %+v", files)
+		}
+		order := filepath.Join(t.TempDir(), "order")
+		must(t, os.WriteFile(order, []byte("x!/nested\nx!\n中文\n"), 0600))
+		reviewGit(t, source, "config", "diff.orderFile", order)
+		for _, item := range files {
+			page, err := diff.File(item.Key, 0, "")
+			must(t, err)
+			want := "+new contents"
+			switch item.Path {
+			case "x!":
+				want = "-old contents"
+			case "x!/nested":
+				want = "+nested contents"
+			}
+			if !strings.Contains(page.Patch, want) || strings.Count(page.Patch, "diff --git ") != 1 {
+				t.Fatalf("file %q resolved to a different patch: %s", item.Path, page.Patch)
+			}
+		}
+		return nil
+	})
+	must(t, err)
+}
+
+func testWorktreePatch(ctx context.Context, source, private string, attemptID domain.ID, worktree domain.Worktree) (WorktreePreview, string, error) {
+	var patch strings.Builder
+	preview, err := VisitWorktreeDiff(ctx, source, private, attemptID, worktree, func(_ WorktreePreview, diff WorktreeDiff) error {
+		return diff.WritePatch(&patch)
+	})
+	return preview, patch.String(), err
 }
 
 func TestReadOnlyWorktreePreviewDoesNotPublishObjects(t *testing.T) {
@@ -242,10 +340,10 @@ func TestReadOnlyWorktreePreviewDoesNotPublishObjects(t *testing.T) {
 	approved := "unique approved content\n"
 	writeWorktreeFile(t, attempt.Path, "fresh.txt", approved)
 	approvedBlob := reviewGit(t, attempt.Path, "hash-object", file)
-	preview, err := PreviewWorktree(ctx, source, private, "attempt", attempt)
+	preview, patch, err := testWorktreePatch(ctx, source, private, "attempt", attempt)
 	must(t, err)
-	if !strings.Contains(preview.Patch, "+unique approved content") {
-		t.Fatalf("preview omitted the temporary blob: %s", preview.Patch)
+	if !strings.Contains(patch, "+unique approved content") {
+		t.Fatalf("preview omitted the temporary blob: %s", patch)
 	}
 	assertMissingWorktreeObject(t, source, approvedBlob)
 	assertMissingWorktreeObject(t, source, preview.Tree)

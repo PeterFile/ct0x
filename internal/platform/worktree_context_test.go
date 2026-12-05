@@ -215,7 +215,7 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 	if _, err := f.s.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: submitted.ID, Outcome: domain.ReviewAccepted}, key("accept submitted version")); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("accepted an out-of-date worktree submission: %v", err)
 	}
-	preview, err := f.s.WorktreeReview(f.ctx, project.ID, current.Attempt.ID)
+	preview, err := f.s.WorktreeReview(f.ctx, project.ID, current.Attempt.ID, domain.WorktreeReviewQuery{})
 	if err != nil || preview.ApplyAllowed || !strings.Contains(preview.ApplyReason, "验收") {
 		t.Fatalf("changes after submission were eligible for merge: %+v %v", preview, err)
 	}

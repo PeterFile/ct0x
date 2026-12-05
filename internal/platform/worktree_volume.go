@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/scheduler"
@@ -528,15 +529,38 @@ func saveVolumeCompletion(tx domain.Transaction, turn domain.Turn, attemptID dom
 	return insertWorktreeVolume(tx, turn, attemptID, completion.after)
 }
 
-func (s *Service) previewVolumeWorktree(ctx context.Context, attemptID domain.ID, record domain.WorktreeVolumeRecord) (workspacefs.WorktreePreview, error) {
-	if record.Fence == "" || record.Snapshot == "" {
-		return workspacefs.WorktreePreview{}, workspacefs.ErrWorktreeVolumeUnknown
+func (s *Service) visitVolumeWorktree(ctx context.Context, attempt domain.Attempt, source string, record domain.WorktreeVolumeRecord, live bool,
+	visit func(workspacefs.WorktreePreview, workspacefs.WorktreeDiff) error,
+) (workspacefs.WorktreePreview, error) {
+	var preview workspacefs.WorktreePreview
+	if attempt.Worktree.Path != record.WritableRoot || attempt.Worktree.BaseCommit != record.BaseCommit || source != record.Source {
+		return preview, workspacefs.ErrWorktreeVolumeChanged
 	}
-	snapshot, err := workspacefs.InspectWorktreeVolumeSnapshot(ctx, s.worktreeVolumesDir(), attemptID, record.Generation)
-	if err != nil || !exactVolumeSnapshot(snapshot, record) {
-		return workspacefs.WorktreePreview{}, errors.Join(workspacefs.ErrWorktreeVolumeChanged, err)
+	if !live && (record.Fence == "" || record.Snapshot == "") {
+		return preview, workspacefs.ErrWorktreeVolumeUnknown
 	}
-	return workspacefs.WorktreePreview{Branch: record.Branch, BaseCommit: record.BaseCommit, Tree: snapshot.Tree, Patch: snapshot.Patch}, nil
+	if live {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+	}
+	_, err := workspacefs.VisitWorktreeVolumeDiff(ctx, s.worktreeVolumesDir(), attempt.ID, record.Generation, live,
+		func(snapshot workspacefs.WorktreeVolumeSnapshot, diff workspacefs.WorktreeDiff) error {
+			if live {
+				if snapshot.Volume.VolumeUUID != record.VolumeUUID || snapshot.RootIdentity != record.RootIdentity ||
+					snapshot.WorktreePath != record.WritableRoot || snapshot.BaseCommit != record.BaseCommit || snapshot.Head != record.BaseCommit {
+					return workspacefs.ErrWorktreeVolumeChanged
+				}
+			} else if !exactVolumeSnapshot(snapshot, record) {
+				return workspacefs.ErrWorktreeVolumeChanged
+			}
+			preview = workspacefs.WorktreePreview{Branch: record.Branch, BaseCommit: record.BaseCommit, Tree: snapshot.Tree, Changed: len(snapshot.Paths) != 0}
+			if visit != nil {
+				return visit(preview, diff)
+			}
+			return nil
+		})
+	return preview, err
 }
 
 func (s *Service) releaseVolumeWorktree(ctx context.Context, attempt domain.Attempt, source string, record domain.WorktreeVolumeRecord, application domain.WorktreeApplication) error {

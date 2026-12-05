@@ -601,9 +601,13 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 		run.Reads[0].GrantID != g.ID || run.Reads[0].ResourceKey == g.ResourceKey {
 		t.Fatalf("workspace read evidence %+v %v", run.Reads, err)
 	}
-	live, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
-	if err != nil || live.ApplyAllowed || !strings.Contains(live.Patch, "+"+newText) {
+	live, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID, domain.WorktreeReviewQuery{})
+	if err != nil || live.ApplyAllowed || len(live.Files) != 1 || live.Files[0].Path != "note.txt" {
 		t.Fatalf("live worktree review %+v %v", live, err)
+	}
+	diff, err := f.s.WorktreeDiffFile(f.ctx, proj.ID, a.ID, live.Revision, live.Files[0].Key, 0, "")
+	if err != nil || !strings.Contains(diff.Patch, "+"+newText) {
+		t.Fatalf("live file diff %+v %v", diff, err)
 	}
 	close(release)
 	waitFor(t, func() bool {
@@ -615,10 +619,25 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}, key("accept worktree submission")); err != nil {
+	decisions, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{Limit: 20})
+	if err != nil {
 		t.Fatal(err)
 	}
-	approved, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
+	var reviewDecision domain.Decision
+	for _, decision := range decisions.Items {
+		if decision.Question.Action == domain.ReviewSubmission && decision.Question.SubmissionID == submission.ID {
+			reviewDecision = decision
+		}
+	}
+	if reviewDecision.Worktree == nil || reviewDecision.Worktree.AttemptID != a.ID || reviewDecision.Worktree.Revision != live.Revision {
+		t.Fatalf("review decision did not point to its exact worktree: %+v", reviewDecision.Worktree)
+	}
+	accept := domain.AnswerInput{Version: reviewDecision.Version,
+		Review: &domain.ReviewInput{SubmissionID: submission.ID, Outcome: domain.ReviewAccepted}}
+	if receipt, err := f.s.AnswerDecision(f.ctx, reviewDecision.ID, accept, key("accept worktree submission")); err != nil || receipt.Status != domain.DecisionAnswered {
+		t.Fatalf("accept via decision: %+v %v", receipt, err)
+	}
+	approved, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID, domain.WorktreeReviewQuery{})
 	if err != nil || !approved.ApplyAllowed || approved.Revision != live.Revision {
 		t.Fatalf("final worktree review %+v %v", approved, err)
 	}
@@ -626,6 +645,14 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 	name := filepath.Join(request.CWD, "note.txt")
 	if err := os.WriteFile(name, []byte("changed after execution"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	pinned := domain.WorktreeReviewQuery{Revision: reviewDecision.Worktree.Revision}
+	if _, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID, pinned); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("review decision loaded a different version: %v", err)
+	}
+	var exported strings.Builder
+	if err := f.s.WriteWorktreePatch(f.ctx, proj.ID, a.ID, approved.Revision, &exported); !errors.Is(err, domain.Conflict) || exported.Len() != 0 {
+		t.Fatalf("stale review wrote patch bytes: %d %v", exported.Len(), err)
 	}
 	if _, err := f.s.ApplyWorktree(f.ctx, proj.ID, a.ID, input, key("apply stale worktree")); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("apply stale worktree = %v", err)
@@ -662,7 +689,7 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 			t.Fatalf("simulated loss of prepared commit: %v", err)
 		}
 		pin := refs()
-		pending, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
+		pending, err := f.s.WorktreeReview(f.ctx, proj.ID, a.ID, domain.WorktreeReviewQuery{})
 		if err != nil || pin == "" || strings.Contains(pin, "\n") || runGit("rev-list", "--count", "HEAD") != "1" ||
 			!pending.ReconcileNeeded || pending.Revision != approved.Revision {
 			t.Fatalf("prepared Git ref could not be reconciled: pin=%q %+v %v", pin, pending, err)
@@ -674,7 +701,7 @@ func TestWorktreeWriteUsesPrivateAttemptRoot(t *testing.T) {
 		if _, err := f.s.RevokeGrant(f.ctx, f.scope, g.ID, key("revoke after Git merge before receipt")); err != nil {
 			t.Fatal(err)
 		}
-		pending, err = f.s.WorktreeReview(f.ctx, proj.ID, a.ID)
+		pending, err = f.s.WorktreeReview(f.ctx, proj.ID, a.ID, domain.WorktreeReviewQuery{})
 		if err != nil || !pending.ReconcileNeeded || pending.ApplyAllowed || pending.Revision != approved.Revision || runGit("rev-parse", "HEAD") != pin {
 			t.Fatalf("lost merge receipt could not be reconciled: %+v %v", pending, err)
 		}

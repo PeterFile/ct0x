@@ -4,9 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
@@ -113,8 +114,8 @@ func worktreeReviewError(err error) error {
 		return domain.Problem{Code: domain.Conflict, Message: "目标仓库已有变化，合回尚未写入，请核对后重试"}
 	case errors.Is(err, workspacefs.ErrWorktreeReviewChanged), errors.Is(err, workspacefs.ErrWorktreeDirty):
 		return domain.Problem{Code: domain.Conflict, Message: "工作树或目标分支已变化，请刷新后核对变更"}
-	case errors.Is(err, workspacefs.ErrWorktreePatchTooLarge):
-		return domain.Problem{Code: domain.PreconditionFailed, Message: "工作树差异超过在线审阅上限"}
+	case errors.Is(err, workspacefs.ErrWorktreeSubmodule), errors.Is(err, workspacefs.ErrWorktreeGitOutput):
+		return domain.Problem{Code: domain.PreconditionFailed, Message: err.Error()}
 	case errors.Is(err, workspacefs.ErrWorktreeFilters):
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "此仓库配置了外部 Git 文件过滤器，无法在工作台内审阅并合回"}
 	case errors.Is(err, workspacefs.ErrRootChanged):
@@ -150,14 +151,15 @@ func (s *Service) captureWorktreeSeal(ctx context.Context, job run) (domain.Work
 }
 
 func (s *Service) previewAttemptWorktree(ctx context.Context, state worktreeReviewState) (workspacefs.WorktreePreview, error) {
+	return s.visitAttemptWorktree(ctx, state, false, nil)
+}
+
+func (s *Service) visitAttemptWorktree(ctx context.Context, state worktreeReviewState, live bool, visit func(workspacefs.WorktreePreview, workspacefs.WorktreeDiff) error) (workspacefs.WorktreePreview, error) {
 	a := state.attempt
 	if state.volume != nil {
-		if a.Worktree.Path != state.volume.WritableRoot || a.Worktree.BaseCommit != state.volume.BaseCommit || state.root != state.volume.Source {
-			return workspacefs.WorktreePreview{}, workspacefs.ErrWorktreeVolumeChanged
-		}
-		return s.previewVolumeWorktree(ctx, a.ID, *state.volume)
+		return s.visitVolumeWorktree(ctx, a, state.root, *state.volume, live, visit)
 	}
-	return workspacefs.PreviewWorktree(ctx, state.root, filepath.Join(s.cfg.DataDir, "worktrees"), a.ID, *a.Worktree)
+	return workspacefs.VisitWorktreeDiff(ctx, state.root, filepath.Join(s.cfg.DataDir, "worktrees"), a.ID, *a.Worktree, visit)
 }
 
 func (s *Service) submissionWorktreeSeal(ctx context.Context, projectID, taskID, attemptID domain.ID) (domain.WorktreeSeal, func(), error) {
@@ -215,7 +217,7 @@ func insertWorktreeSeal(tx domain.Transaction, turn domain.Turn, attemptID domai
 		EntityType: "worktree", EntityID: attemptID, Payload: raw, CreatedAt: now()})
 }
 
-func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domain.ID) (domain.WorktreeReview, error) {
+func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domain.ID, q domain.WorktreeReviewQuery) (domain.WorktreeReview, error) {
 	var out domain.WorktreeReview
 	unlock := s.guardFiles("worktree:" + string(attemptID))
 	defer unlock()
@@ -224,6 +226,9 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 	})
 	if err != nil {
 		return out, err
+	}
+	if q.Revision != "" && state.application.Revision != "" && state.application.Revision != q.Revision {
+		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
 	if state.application.State == domain.WorktreeApplicationApplied {
 		return domain.WorktreeReview{Branch: worktreeBranch(state.application.Branch), Revision: state.application.Revision, Applied: true}, nil
@@ -235,15 +240,25 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 	if state.attempt.Worktree.State != domain.WorktreeActive {
 		return out, domain.PreconditionFailed
 	}
-	if state.volume != nil && state.volume.Lease != nil && state.volume.Fence == "" && state.turn.State == domain.RunRunning {
-		return s.previewLiveVolumeWorktree(ctx, state)
-	}
-	preview, err := s.previewAttemptWorktree(ctx, state)
+	live := liveWorktreeVolume(state)
+	preview, err := s.visitAttemptWorktree(ctx, state, live, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
+		out.Revision = worktreeSealFromPreview(attemptID, preview, state.volume).Revision
+		if q.Revision != "" && q.Revision != out.Revision {
+			return workspacefs.ErrWorktreeReviewChanged
+		}
+		var err error
+		out.Files, out.NextFile, err = diff.Files(q.Start)
+		return err
+	})
 	if err != nil {
 		return out, worktreeReviewError(err)
 	}
-	out = domain.WorktreeReview{Branch: worktreeBranch(preview.Branch), Revision: worktreeSealFromPreview(attemptID, preview, state.volume).Revision, Patch: preview.Patch}
-	if preview.Patch == "" {
+	out.Branch = worktreeBranch(preview.Branch)
+	if !preview.Changed {
+		return out, nil
+	}
+	if live {
+		out.ApplyReason = "执行中显示当前差异，工作树封存和提交验收后可以合回"
 		return out, nil
 	}
 	if state.attempt.State != domain.RunSucceeded {
@@ -271,21 +286,61 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 	return out, nil
 }
 
-func (s *Service) previewLiveVolumeWorktree(ctx context.Context, state worktreeReviewState) (domain.WorktreeReview, error) {
-	var out domain.WorktreeReview
-	record := state.volume
-	if state.attempt.Worktree.Path != record.WritableRoot || state.attempt.Worktree.BaseCommit != record.BaseCommit || state.root != record.Source {
-		return out, worktreeReviewError(workspacefs.ErrWorktreeVolumeChanged)
+func liveWorktreeVolume(state worktreeReviewState) bool {
+	return state.volume != nil && state.volume.Lease != nil && state.volume.Fence == "" && state.turn.State == domain.RunRunning
+}
+
+func (s *Service) WorktreeDiffFile(ctx context.Context, projectID, attemptID domain.ID, revision, fileKey string, offset int64, digest string) (domain.WorktreeDiffPage, error) {
+	var page domain.WorktreeDiffPage
+	err := s.visitReviewedDiff(ctx, projectID, attemptID, revision, func(diff workspacefs.WorktreeDiff) error {
+		var err error
+		page, err = diff.File(fileKey, offset, digest)
+		return err
+	})
+	return page, err
+}
+
+func (s *Service) WriteWorktreePatch(ctx context.Context, projectID, attemptID domain.ID, revision string, out io.Writer) error {
+	patch, err := os.CreateTemp(s.cfg.DataDir, ".worktree-*.patch")
+	if err != nil {
+		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	snapshot, err := workspacefs.InspectWorktreeVolumeLiveSnapshot(ctx, s.worktreeVolumesDir(), state.attempt.ID, record.Generation)
-	if err != nil || snapshot.Volume.VolumeUUID != record.VolumeUUID || snapshot.RootIdentity != record.RootIdentity ||
-		snapshot.WorktreePath != record.WritableRoot || snapshot.BaseCommit != record.BaseCommit || snapshot.Head != record.BaseCommit {
-		return out, worktreeReviewError(errors.Join(workspacefs.ErrWorktreeVolumeChanged, err))
+	defer patch.Close()
+	if err := os.Remove(patch.Name()); err != nil {
+		return err
 	}
-	return domain.WorktreeReview{Branch: worktreeBranch(record.Branch), Patch: snapshot.Patch,
-		ApplyReason: "执行中显示当前差异，工作树封存和提交验收后可以合回"}, nil
+	if err := s.visitReviewedDiff(ctx, projectID, attemptID, revision, func(diff workspacefs.WorktreeDiff) error {
+		return diff.WritePatch(patch)
+	}); err != nil {
+		return err
+	}
+	if _, err := patch.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	_, err = io.Copy(out, patch)
+	return err
+}
+
+func (s *Service) visitReviewedDiff(ctx context.Context, projectID, attemptID domain.ID, revision string, visit func(workspacefs.WorktreeDiff) error) error {
+	unlock := s.guardFiles("worktree:" + string(attemptID))
+	defer unlock()
+	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
+		return readWorktreeReview(r, projectID, attemptID)
+	})
+	if err != nil {
+		return err
+	}
+	if state.attempt.Worktree.State != domain.WorktreeActive ||
+		state.application.State == domain.WorktreeApplicationConfirmed || state.application.State == domain.WorktreeApplicationApplied {
+		return domain.PreconditionFailed
+	}
+	_, err = s.visitAttemptWorktree(ctx, state, liveWorktreeVolume(state), func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
+		if worktreeSealFromPreview(attemptID, preview, state.volume).Revision != revision {
+			return workspacefs.ErrWorktreeReviewChanged
+		}
+		return visit(diff)
+	})
+	return worktreeReviewError(err)
 }
 
 func (s *Service) checkWorktreeApplication(ctx context.Context, state worktreeReviewState) (string, error) {
@@ -449,7 +504,7 @@ func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktree
 	if err != nil {
 		return out, worktreeReviewError(err)
 	}
-	if preview.Patch == "" || revision != worktreeSealFromPreview(a.ID, preview, state.volume).Revision {
+	if !preview.Changed || revision != worktreeSealFromPreview(a.ID, preview, state.volume).Revision {
 		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
 	resourceKey, err := s.checkWorktreeApplication(ctx, state)

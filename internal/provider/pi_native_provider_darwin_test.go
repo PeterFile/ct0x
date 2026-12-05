@@ -287,8 +287,12 @@ func testPiNativeInstalledDarwinProvider(t *testing.T, rejectLease bool) {
 	if _, err := os.Stat(project); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the original writable checkout still exists: %v", err)
 	}
-	snapshot, err := workspacefs.InspectWorktreeVolumeSnapshot(ctx, images, attempt, volume.Generation)
-	if err != nil || snapshot.WorktreePath != reviewRoot || snapshot.BaseCommit != base || !strings.Contains(snapshot.Patch, "+func value() int { return 42 }") {
+	var patch strings.Builder
+	snapshot, err := workspacefs.VisitWorktreeVolumeDiff(ctx, images, attempt, volume.Generation, false,
+		func(_ workspacefs.WorktreeVolumeSnapshot, diff workspacefs.WorktreeDiff) error {
+			return diff.WritePatch(&patch)
+		})
+	if err != nil || snapshot.WorktreePath != reviewRoot || snapshot.BaseCommit != base || !strings.Contains(patch.String(), "+func value() int { return 42 }") {
 		t.Fatalf("sealed Git review did not contain the observed Pi edit: %v", err)
 	}
 	if proof, err := os.ReadFile(filepath.Join(reviewRoot, "test-proof.txt")); err != nil || string(proof) != "pi-worker-tested" {

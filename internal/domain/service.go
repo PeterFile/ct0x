@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -172,7 +173,9 @@ type Service interface {
 	RebindDependency(context.Context, Scope, ID, ID, DependencyPin, Mutation) (Dependency, error)
 	Attempts(context.Context, Scope, ID, PageQuery) (Page[Attempt], error)
 	StartAttempt(context.Context, Scope, ID, AttemptInput, Mutation) (Attempt, error)
-	WorktreeReview(context.Context, ID, ID) (WorktreeReview, error)
+	WorktreeReview(context.Context, ID, ID, WorktreeReviewQuery) (WorktreeReview, error)
+	WorktreeDiffFile(context.Context, ID, ID, string, string, int64, string) (WorktreeDiffPage, error)
+	WriteWorktreePatch(context.Context, ID, ID, string, io.Writer) error
 	ApplyWorktree(context.Context, ID, ID, WorktreeApplyInput, Mutation) (WorktreeApplyResult, error)
 	ReleaseWorktree(context.Context, ID, ID, Mutation) (Attempt, error)
 	CancelAttempt(context.Context, ID, ID, Mutation) (Attempt, error)

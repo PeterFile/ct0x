@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
 )
@@ -16,17 +15,22 @@ import (
 var (
 	ErrWorktreeReviewChanged = errors.New("已审查的工作树版本或目标分支已变化")
 	ErrWorktreeFilters       = errors.New("Git 仓库配置了外部过滤器，无法安全处理工作树")
-	ErrWorktreePatchTooLarge = errors.New("工作树差异超过预览大小限制")
+	ErrWorktreeGitOutput     = errors.New("Git 元数据超过读取上限")
+	ErrWorktreeSubmodule     = errors.New("工作树差异包含子模块引用，无法审查该变更")
 )
 
 type WorktreePreview struct {
 	Branch     string
 	BaseCommit string
 	Tree       string
-	Patch      string
+	Changed    bool
 }
 
 func PreviewWorktree(ctx context.Context, source, privateParent string, attemptID domain.ID, worktree domain.Worktree) (WorktreePreview, error) {
+	return VisitWorktreeDiff(ctx, source, privateParent, attemptID, worktree, nil)
+}
+
+func VisitWorktreeDiff(ctx context.Context, source, privateParent string, attemptID domain.ID, worktree domain.Worktree, inspect func(WorktreePreview, WorktreeDiff) error) (WorktreePreview, error) {
 	source, path, err := reviewWorktreePath(ctx, source, privateParent, attemptID, worktree)
 	if err != nil {
 		return WorktreePreview{}, err
@@ -43,15 +47,13 @@ func PreviewWorktree(ctx context.Context, source, privateParent string, attemptI
 		return WorktreePreview{}, err
 	}
 	defer snapshot.close()
-	patch, err := snapshot.git(ctx, "diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
-		"--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none", worktree.BaseCommit, tree, "--")
-	if err != nil {
-		return WorktreePreview{}, err
+	preview := WorktreePreview{Branch: branch, BaseCommit: worktree.BaseCommit, Tree: tree, Changed: snapshot.changed}
+	if inspect != nil {
+		err = inspect(preview, WorktreeDiff{base: worktree.BaseCommit, tree: tree, command: func(args ...string) *exec.Cmd {
+			return snapshot.command(ctx, args...)
+		}})
 	}
-	if !utf8.ValidString(patch) {
-		return WorktreePreview{}, ErrUTF8
-	}
-	return WorktreePreview{Branch: branch, BaseCommit: worktree.BaseCommit, Tree: tree, Patch: patch}, nil
+	return preview, err
 }
 
 func PrepareWorktreeCommit(ctx context.Context, source, privateParent string, attemptID domain.ID, worktree domain.Worktree, branch, expectedTree string) (string, error) {
@@ -338,19 +340,9 @@ func (s *worktreeObjectStage) capture(ctx context.Context, base string) (string,
 	if err := checkWorktreeLFS(command, tree); err != nil {
 		return "", err
 	}
-	raw, err := s.git(ctx, "diff", "--raw", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", base, tree, "--")
-	if err != nil {
+	diff := WorktreeDiff{base: base, tree: tree, command: command}
+	if err := diff.walkChanges(false, func(worktreeChange) { s.changed = true }); err != nil {
 		return "", err
-	}
-	records := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
-	for i := 0; raw != "" && i < len(records); i += 2 {
-		fields := strings.Fields(records[i])
-		if len(fields) != 5 || i+1 == len(records) {
-			return "", ErrRootChanged
-		}
-		if fields[0] == ":160000" || fields[1] == "160000" {
-			return "", errors.New("工作树差异包含子模块引用，无法审查该变更")
-		}
 	}
 	return tree, nil
 }
