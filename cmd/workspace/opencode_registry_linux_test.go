@@ -24,7 +24,9 @@ import (
 
 const (
 	openCodeFixtureModel = "fixture-chat"
-	openCodeTestReply    = "已读取授权的私有夹具。"
+	openCodeFirstReply   = "已读取"
+	openCodeRestOfReply  = "授权的私有夹具。"
+	openCodeTestReply    = openCodeFirstReply + openCodeRestOfReply
 	openCodePrompt       = "聊聊 AW_OPEN_CODE_PRIVATE_READ 的观察。"
 	openCodeReadMarker   = "private-run-fixture-2026"
 	openCodePrivateCall  = "call_open_code_private"
@@ -56,8 +58,9 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 	if err := os.WriteFile(outside, []byte(openCodeHostMarker), 0600); err != nil {
 		t.Fatal(err)
 	}
-	fixture, positive, negative := workspaceOpenCodeFixture(t, data, outside)
-	defer fixture.Close()
+	seen := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	fixture, positive, negative := workspaceOpenCodeFixture(t, data, outside, seen)
+	t.Cleanup(fixture.Close)
 	entries, err := json.Marshal([]map[string]string{{
 		"id": "opencode-local", "path": program, "version": "2.4.1", "transport": "acp", "sha256": pinned,
 		"profile": "opencode-local-model", "model_endpoint": fixture.URL, "model_id": openCodeFixtureModel,
@@ -113,25 +116,30 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 		sent.Message.Route != nil || sent.Task != nil || sent.Decision != nil {
 		t.Fatalf("OpenCode discussion did not receive an explicit direct delivery: %+v", sent)
 	}
-	run := waitOfflineRun(t, client, origin, sent.Deliveries[0].ID)
-	if run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil ||
-		run.Receipt.Provider.Selection != selected.Selection() || run.Receipt.Provider.Trust != domain.ProviderSandbox ||
-		run.Reply == nil || run.Reply.Content != openCodeTestReply || !positive.Load() || !negative.Load() {
-		p.stop(t, false)
-		frozen, _ := json.Marshal(run)
-		t.Fatalf("OpenCode run did not retain the bound tool and model reply: %s positive=%t negative=%t\nstartup: %s", frozen, positive.Load(), negative.Load(), &p.stderr)
-	}
-	var text string
-	var chunks int
-	var successfulRead bool
+	turn := waitOpenCodeActiveTurn(t, streamCtx, client, origin, sent.Deliveries[0].ID)
+	want := [2]string{openCodeFirstReply, openCodeTestReply}
+	var event, text string
+	var chunks, confirmed int
+	var successfulRead, closed bool
 	scan := bufio.NewScanner(res.Body)
 	for scan.Scan() {
 		line := scan.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		if line == "" {
+			event = ""
+		}
+		if name, ok := strings.CutPrefix(line, "event: "); ok {
+			event = name
+			continue
+		}
+		payload, ok := strings.CutPrefix(line, "data: ")
+		if !ok || event != "activity" {
 			continue
 		}
 		var activity domain.LiveActivityFrame
-		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &activity); err != nil || activity.TurnID != run.ID {
+		if err := json.Unmarshal([]byte(payload), &activity); err != nil {
+			t.Fatalf("invalid live activity frame: %v", err)
+		}
+		if activity.TurnID != turn || activity.ProjectID != project.ID || activity.ChannelID != channel.ID || activity.MemberID != member.ID {
 			continue
 		}
 		for _, tool := range activity.Tools {
@@ -144,18 +152,55 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 				text += activity.Text
 			}
 			chunks++
+			if confirmed < len(want) && text == want[confirmed] {
+				close(seen[confirmed])
+				confirmed++
+			}
 		}
 		if activity.Closed {
+			closed = true
 			break
 		}
 	}
-	if text != openCodeTestReply || chunks < 2 || !successfulRead {
-		t.Fatalf("unexpected activity text=%q chunks=%d read=%t scan=%v", text, chunks, successfulRead, scan.Err())
+	if err := scan.Err(); err != nil || text != openCodeTestReply || chunks < len(want) || confirmed != len(want) || !successfulRead || !closed {
+		t.Fatalf("unexpected activity text=%q chunks=%d confirmed=%d read=%t closed=%t scan=%v", text, chunks, confirmed, successfulRead, closed, err)
+	}
+	run := waitOfflineRun(t, client, origin, sent.Deliveries[0].ID)
+	if run.ID != turn || run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil ||
+		run.Receipt.Provider.Selection != selected.Selection() || run.Receipt.Provider.Trust != domain.ProviderSandbox ||
+		run.Reply == nil || run.Reply.Content != openCodeTestReply || !positive.Load() || !negative.Load() {
+		p.stop(t, false)
+		frozen, _ := json.Marshal(run)
+		t.Fatalf("OpenCode run did not retain the bound tool and model reply: %s positive=%t negative=%t\nstartup: %s", frozen, positive.Load(), negative.Load(), &p.stderr)
 	}
 	p.stop(t, false)
 }
 
-func workspaceOpenCodeFixture(t *testing.T, dir, outside string) (*httptest.Server, *atomic.Bool, *atomic.Bool) {
+func waitOpenCodeActiveTurn(t *testing.T, ctx context.Context, client *http.Client, endpoint string, delivery domain.ID) domain.ID {
+	t.Helper()
+	poll := time.NewTicker(25 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		var runs domain.Page[domain.AgentRun]
+		offlineHTTP(t, client, http.MethodGet, endpoint+"/api/v1/me/agent-runs", "", "", http.StatusOK, &runs)
+		for _, run := range runs.Items {
+			if run.DeliveryID != delivery {
+				continue
+			}
+			if run.State != domain.RunStarting && run.State != domain.RunRunning {
+				t.Fatalf("OpenCode delivery reached %s before its first live update", run.State)
+			}
+			return run.ID
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("OpenCode delivery did not start: %v", ctx.Err())
+		case <-poll.C:
+		}
+	}
+}
+
+func workspaceOpenCodeFixture(t *testing.T, dir, outside string, seen [2]chan struct{}) (*httptest.Server, *atomic.Bool, *atomic.Bool) {
 	t.Helper()
 	var positive, negative atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -200,9 +245,10 @@ func workspaceOpenCodeFixture(t *testing.T, dir, outside string) (*httptest.Serv
 		}
 		var deltas []map[string]any
 		reason := "stop"
+		reply := readResult && outsideResult
 		switch {
-		case readResult && outsideResult:
-			deltas = []map[string]any{{"role": "assistant", "content": "已读取"}, {"content": "授权的私有夹具。"}}
+		case reply:
+			deltas = []map[string]any{{"role": "assistant", "content": openCodeFirstReply}, {"content": openCodeRestOfReply}}
 		case exerciseRead && availableRead:
 			dirs, err := filepath.Glob(filepath.Join(dir, "providers", "offline", "opencode-*", "work"))
 			if err != nil || len(dirs) != 1 {
@@ -239,9 +285,19 @@ func workspaceOpenCodeFixture(t *testing.T, dir, outside string) (*httptest.Serv
 			frame := map[string]any{"id": "chatcmpl-local-acp-fixture", "object": "chat.completion.chunk", "created": 1,
 				"model": openCodeFixtureModel, "choices": []map[string]any{{"index": 0, "delta": delta, "finish_reason": finish}}}
 			data, _ := json.Marshal(frame)
-			_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+				return
+			}
 			w.(http.Flusher).Flush()
-			time.Sleep(120 * time.Millisecond)
+			if reply && i < len(seen) {
+				select {
+				case <-seen[i]:
+				case <-r.Context().Done():
+					return
+				case <-t.Context().Done():
+					return
+				}
+			}
 		}
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 		w.(http.Flusher).Flush()
