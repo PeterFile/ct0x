@@ -531,22 +531,31 @@ func dropWorktreeApplication(ctx context.Context, state worktreeReviewState, app
 	if err := checkWorktreeRoot(state.root, application.ResourceKey); err != nil {
 		return err
 	}
+	if application.Merge != nil {
+		return workspacefs.DropPreparedThreeWayWorktreeCommit(ctx, state.root, state.attempt.ID, application)
+	}
 	return workspacefs.DropPreparedWorktreeCommit(ctx, state.root, state.attempt.ID, application.Commit)
 }
 
 func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktreeReviewState, in domain.WorktreeApplyInput) (domain.WorktreeApplication, error) {
 	var out domain.WorktreeApplication
 	a := state.attempt
-	preview, err := s.previewAttemptWorktree(ctx, state)
+	resourceKey, err := s.checkWorktreeApplication(ctx, state)
+	if err != nil {
+		return out, err
+	}
+	var preview workspacefs.WorktreePreview
+	var merge *domain.WorktreeMergeBinding
+	if in.Mode == domain.WorktreeApplyThreeWay {
+		preview, merge, err = s.confirmThreeWayApplication(ctx, state, resourceKey, in.MergeVersion)
+	} else {
+		preview, err = s.previewAttemptWorktree(ctx, state)
+	}
 	if err != nil {
 		return out, worktreeReviewError(err)
 	}
 	if !preview.Changed || in.Revision != worktreeSealFromPreview(a.ID, preview, state.volume).Revision {
 		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
-	}
-	resourceKey, err := s.checkWorktreeApplication(ctx, state)
-	if err != nil {
-		return out, err
 	}
 	branch, mode := preview.Branch, domain.WorktreeApplyCurrent
 	if in.Mode == domain.WorktreeApplyNewBranch {
@@ -554,6 +563,8 @@ func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktree
 		if err := workspacefs.CheckNewWorktreeBranch(ctx, state.root, branch); err != nil {
 			return out, err
 		}
+	} else if merge != nil {
+		mode = domain.WorktreeApplyThreeWay
 	} else {
 		reason, err := workspacefs.WorktreeCurrentBlock(ctx, state.root, branch, preview.BaseCommit)
 		if err != nil {
@@ -568,7 +579,7 @@ func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktree
 		return out, err
 	}
 	return domain.WorktreeApplication{Branch: branch, BaseCommit: preview.BaseCommit, Tree: preview.Tree,
-		Revision: in.Revision, ResourceKey: resourceKey, State: domain.WorktreeApplicationConfirmed, Mode: mode, CommitInfo: &commitInfo}, nil
+		Revision: in.Revision, ResourceKey: resourceKey, State: domain.WorktreeApplicationConfirmed, Mode: mode, CommitInfo: &commitInfo, Merge: merge}, nil
 }
 
 func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeReviewState, application domain.WorktreeApplication) (string, error) {
@@ -578,7 +589,13 @@ func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeRevie
 	s.commit.Lock()
 	defer s.commit.Unlock()
 	a := state.attempt
-	commit, err := workspacefs.FindPreparedWorktreeCommit(ctx, state.root, a.ID, application.BaseCommit, application.Tree)
+	var commit string
+	var err error
+	if application.Merge != nil {
+		commit, err = workspacefs.FindPreparedThreeWayWorktreeCommit(ctx, state.root, a.ID, application)
+	} else {
+		commit, err = workspacefs.FindPreparedWorktreeCommit(ctx, state.root, a.ID, application.BaseCommit, application.Tree)
+	}
 	if err != nil {
 		return "", errors.Join(workspacefs.ErrWorktreeReconcile, err)
 	}
@@ -599,7 +616,9 @@ func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeRevie
 	if application.CommitInfo == nil {
 		return "", workspacefs.ErrWorktreeUnapplied
 	}
-	if state.volume != nil {
+	if application.Merge != nil {
+		commit, err = s.prepareThreeWayApplication(ctx, state, application)
+	} else if state.volume != nil {
 		commit, err = workspacefs.PrepareWorktreeVolumeCommit(ctx, state.root, s.worktreeVolumesDir(), a.ID,
 			state.volume.Generation, state.volume.Snapshot, application)
 	} else {
@@ -617,6 +636,12 @@ func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewS
 	if err := checkWorktreeRoot(state.root, application.ResourceKey); err != nil {
 		return errors.Join(workspacefs.ErrWorktreeReconcile, err)
 	}
+	if application.Merge != nil {
+		repository, err := workspacefs.WorktreeMergeRepository(ctx, state.root)
+		if err != nil || repository != application.Merge.Repository {
+			return errors.Join(workspacefs.ErrWorktreeReconcile, workspacefs.ErrWorktreeReviewChanged, err)
+		}
+	}
 	if application.Mode != domain.WorktreeApplyNewBranch || application.BranchWriteStarted {
 		applied, err := workspacefs.WorktreeCommitApplied(ctx, state.root, application.Branch, application.Commit)
 		if err != nil {
@@ -626,7 +651,7 @@ func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewS
 			if application.Mode == domain.WorktreeApplyNewBranch {
 				return nil
 			}
-			return workspacefs.CleanupAppliedWorktreeTransaction(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
+			return workspacefs.CleanupAppliedWorktreeTransaction(ctx, state.root, application.Branch, application.ApplyBase(), application.Commit)
 		}
 	}
 	s.commit.Lock()
@@ -638,7 +663,7 @@ func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewS
 		if application.Mode == domain.WorktreeApplyNewBranch {
 			return errors.Join(workspacefs.ErrWorktreeReconcile, err)
 		}
-		unstarted, proofErr := workspacefs.WorktreeApplyUnstarted(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
+		unstarted, proofErr := workspacefs.WorktreeApplyUnstarted(ctx, state.root, application.Branch, application.ApplyBase(), application.Commit)
 		if unstarted && proofErr == nil {
 			return errors.Join(workspacefs.ErrWorktreeUnapplied, err)
 		}
@@ -670,6 +695,9 @@ func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewS
 			return nil
 		}
 		return errors.Join(workspacefs.ErrWorktreeReconcile, err, proofErr)
+	}
+	if application.Merge != nil {
+		return workspacefs.ApplyThreeWayWorktreeCommit(ctx, state.root, *application)
 	}
 	return workspacefs.ApplyWorktreeCommit(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
 }

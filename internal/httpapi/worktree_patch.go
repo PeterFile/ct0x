@@ -9,7 +9,11 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const worktreePatchPath = attemptPath + "/worktree/patch"
+const (
+	worktreePatchPath        = attemptPath + "/worktree/patch"
+	worktreeThreeWayPath     = attemptPath + "/worktree/three-way"
+	worktreeThreeWayDiffPath = worktreeThreeWayPath + "/diff"
+)
 
 func worktreeStart(value string) (int, error) {
 	if value == "" {

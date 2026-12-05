@@ -79,4 +79,4 @@
 
 .worktree-confirmation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 .worktree-confirmation label { display: grid; gap: var(--space-1); }
-.worktree-commit-message { grid-column: 1 / -1; }
+.worktree-commit-message, .worktree-merge-mode { grid-column: 1 / -1; }

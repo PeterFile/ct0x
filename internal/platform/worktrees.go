@@ -80,7 +80,9 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 			if !applied {
 				return attempt, domain.Problem{Code: domain.Conflict, Message: "目标分支中找不到已合回的版本，工作树已保留"}
 			}
-			if volume == nil {
+			if volume == nil && application.Merge != nil {
+				err = workspacefs.ReleaseThreeWayWorktree(ctx, source, dir, attemptID, *attempt.Worktree, application)
+			} else if volume == nil {
 				err = workspacefs.ReleaseAppliedWorktree(ctx, source, dir, attemptID, *attempt.Worktree, application.Commit)
 			} else {
 				err = s.releaseVolumeWorktree(ctx, attempt, source, *volume, application)

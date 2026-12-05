@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Member, Policy, PolicyInput, Scope, WorkspaceGrant } from "../../api/types";
+import type { Member, Policy, PolicyInput, Scope, WorktreeThreeWayPlan, WorkspaceGrant } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
@@ -61,7 +61,11 @@ type WorktreeFixture = { revision: string; patch: string };
 const reviewerAuthor = { name: "仓库作者", email: "repo@example.invalid" };
 const reviewDefaults = { commit_message: "修复导出", commit_author: reviewerAuthor, suggested_branch: "worktree/attempt" };
 
-async function openWorktreeReview(preview: () => WorktreeFixture, apply: (options?: Parameters<ApiRequest>[1]) => unknown) {
+async function openWorktreeReview(
+  preview: () => WorktreeFixture,
+  apply: (options?: Parameters<ApiRequest>[1]) => unknown,
+  mergeReads?: Record<string, unknown>,
+) {
   const tasks = channel + "/tasks";
   const path = tasks + "/task";
   const endpoint = project + "/attempts/attempt";
@@ -77,6 +81,7 @@ async function openWorktreeReview(preview: () => WorktreeFixture, apply: (option
     ["GET " + path + "/verifications"]: empty,
     ["GET " + path + "/reviews"]: empty,
     ["POST " + endpoint + "/apply-worktree"]: apply,
+    ...Object.fromEntries(Object.entries(mergeReads ?? {}).map(([path, result]) => ["GET " + endpoint + "/worktree/three-way" + path, result])),
   });
   const request = vi.fn(async (uri: string, options?: Parameters<ApiRequest>[1]) => {
     if (uri === endpoint + "/worktree") {
@@ -103,6 +108,21 @@ async function openWorktreeReview(preview: () => WorktreeFixture, apply: (option
   fireEvent.click(await screen.findByRole("button", { name: "查看变更" }));
   const dialog = within(await screen.findByRole("dialog", { name: "审阅工作树变更" }));
   return { request, endpoint, dialog };
+}
+
+const advancedPreview = {
+  branch: "master", revision: "reviewed-revision", patch: worktreePatch, apply_allowed: true, applied: false,
+  current_blocked: "源分支已前进。",
+};
+const readyMerge = {
+  state: "ready", version: "merge-version-1", branch: "refs/heads/master", base_commit: "base", target_commit: "target", paths: [],
+} satisfies WorktreeThreeWayPlan;
+const mergeQuery = "?revision=reviewed-revision";
+
+function previewThreeWay(dialog: ReturnType<typeof within>) {
+  fireEvent.click(dialog.getByRole("button", { name: "合回分支" }));
+  expect(dialog.getByLabelText("合入方式")).toHaveValue("new_branch");
+  fireEvent.change(dialog.getByLabelText("合入方式"), { target: { value: "three_way" } });
 }
 
 describe("运维面板出站请求", () => {
@@ -397,6 +417,110 @@ describe("运维面板出站请求", () => {
       revision: "reviewed-revision", mode: "new_branch", new_branch: "reviewed/fix", message: "复核后的修复",
       author: { name: "修复作者", email: "author@example.invalid" },
     } });
+  });
+
+  it("按审阅版本预演三方合并，将可合并计划和编辑后的说明一并提交", async () => {
+    const preview = { ...advancedPreview };
+    const { request, endpoint, dialog } = await openWorktreeReview(() => preview, () => {
+      preview.applied = true;
+      return { branch: "master", applied: true };
+    }, { [mergeQuery]: readyMerge });
+    await dialog.findByText(advancedPreview.current_blocked);
+    expect(request.mock.calls.some(([path]) => path.includes("/three-way"))).toBe(false);
+    previewThreeWay(dialog);
+    const confirm = dialog.getByRole("button", { name: "确认合回" });
+    expect(confirm).toBeDisabled();
+    expect(await dialog.findByText("可以将审阅变更三方合并到当前分支。")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(endpoint + "/worktree/three-way" + mergeQuery, { signal: expect.any(AbortSignal) });
+    expect(request.mock.calls.some(([path]) => path.endsWith("/apply-worktree"))).toBe(false);
+    fireEvent.change(dialog.getByLabelText("提交说明"), { target: { value: "合并后的说明" } });
+    fireEvent.click(confirm);
+    expect(await dialog.findByText("已合回 master。")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: {
+      revision: "reviewed-revision", mode: "three_way", merge_version: "merge-version-1", new_branch: undefined,
+      message: "合并后的说明", author: reviewerAuthor,
+    } });
+  });
+
+  it("按需加载及翻阅冲突片段，保留合入新分支和补丁导出", async () => {
+    function conflictPatch(line: number, text: string) {
+      return `diff --git a/server.go b/server.go\nindex 1111111..2222222 100644\n--- a/server.go\n+++ b/server.go\n@@ -${line} +${line},3 @@\n existing line\n+<<<<<<< 目标分支\n+${text}\n`;
+    }
+    const paths = [
+      { key: "source-key", path: "server.go", type: "content" },
+      { key: "asset-key", path: "image.bin", type: "binary" },
+    ];
+    const apply = vi.fn(() => ({ branch: "worktree/attempt", applied: true }));
+    const conflictPath = "/diff?revision=reviewed-revision&version=merge-version-1&file=";
+    const { dialog, request, endpoint } = await openWorktreeReview(() => advancedPreview, apply, {
+      [mergeQuery]: { ...readyMerge, state: "conflict", paths },
+      [conflictPath + "source-key"]: { patch: conflictPatch(4, "目标分支改动"), next_cursor: "next" },
+      [conflictPath + "source-key&cursor=next"]: { patch: conflictPatch(15, "任务工作树改动") },
+      [conflictPath + "asset-key"]: { patch: "" },
+    });
+    await dialog.findByText(advancedPreview.current_blocked);
+    previewThreeWay(dialog);
+    const files = within(await dialog.findByRole("navigation", { name: "冲突文件" }));
+    const diff = within(dialog.getByRole("region", { name: "冲突差异" }));
+    expect(await diff.findByText("目标分支改动")).toBeVisible();
+    expect(diff.getByText("<<<<<<< 目标分支")).toBeVisible();
+    expect(dialog.getByRole("button", { name: "确认合回" })).toBeDisabled();
+    expect(dialog.queryByLabelText("提交说明")).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+    expect(request.mock.calls.some(([path]) => path.includes("file=asset-key"))).toBe(false);
+    fireEvent.click(diff.getByRole("button", { name: "下一段差异" }));
+    expect(await diff.findByText("任务工作树改动")).toBeVisible();
+    fireEvent.click(files.getByRole("button", { name: "image.bin 二进制冲突" }));
+    expect(await dialog.findByText("此文件没有可显示的文本差异。")).toBeVisible();
+    expect(dialog.getByRole("link", { name: "导出 .patch" })).toHaveAttribute("href", endpoint + "/worktree/patch" + mergeQuery);
+    fireEvent.change(dialog.getByLabelText("合入方式"), { target: { value: "new_branch" } });
+    fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
+    expect(await dialog.findByText("已合回 worktree/attempt。")).toBeVisible();
+    expect(apply).toHaveBeenCalledWith({ method: "POST", body: {
+      revision: "reviewed-revision", mode: "new_branch", new_branch: "worktree/attempt", message: "修复导出", author: reviewerAuthor,
+    } });
+  });
+
+  it("三方合并计划失效后要求重新预览和确认", async () => {
+    const preview = { ...advancedPreview };
+    let plan = { ...readyMerge };
+    const { dialog, request, endpoint } = await openWorktreeReview(() => preview, options => {
+      if ((options?.body as { merge_version: string }).merge_version === readyMerge.version) {
+        plan = { ...plan, version: "merge-version-2", target_commit: "new-target" };
+        throw { status: 409 };
+      }
+      preview.applied = true;
+      return { branch: "master", applied: true };
+    }, { [mergeQuery]: () => plan });
+    await dialog.findByText(advancedPreview.current_blocked);
+    previewThreeWay(dialog);
+    await dialog.findByText("可以将审阅变更三方合并到当前分支。");
+    fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
+    expect(await dialog.findByText("合回条件已变化。请重新核对当前变更。")).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "确认合回" })).toBeNull();
+    await dialog.findByText(advancedPreview.current_blocked);
+    previewThreeWay(dialog);
+    expect(dialog.getByRole("button", { name: "确认合回" })).toBeDisabled();
+    await dialog.findByText("可以将审阅变更三方合并到当前分支。");
+    fireEvent.click(dialog.getByRole("button", { name: "确认合回" }));
+    expect(await dialog.findByText("已合回 master。")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(endpoint + "/apply-worktree", { method: "POST", body: expect.objectContaining({
+      revision: "reviewed-revision", merge_version: "merge-version-2",
+    }) });
+  });
+
+  it.each(["dirty", "unchanged"] as const)("三方预览为 %s 时保留导出，不确认合回", async state => {
+    const apply = vi.fn();
+    const message = state === "dirty" ? "源工作区有未跟踪文件。" : "当前分支已包含相同变更。";
+    const { dialog } = await openWorktreeReview(() => advancedPreview, apply, {
+      [mergeQuery]: { ...readyMerge, state, message },
+    });
+    await dialog.findByText(advancedPreview.current_blocked);
+    previewThreeWay(dialog);
+    expect(await dialog.findByText(message)).toBeVisible();
+    expect(dialog.getByRole("button", { name: "确认合回" })).toBeDisabled();
+    expect(dialog.getByRole("link", { name: "导出 .patch" })).toBeVisible();
+    expect(apply).not.toHaveBeenCalled();
   });
 
   it("展示服务端的合回条件，允许继续审阅当前差异", async () => {
