@@ -1,0 +1,142 @@
+package platform_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestTaskOwnerCanStartBoundedDiscussionWithoutSharingGrant(t *testing.T) {
+	f := newFixture(t)
+	api := libraryAPI(t, f)
+	owner := f.member(t, "导出任务负责人", domain.Permanent)
+	first := f.member(t, "检查样例的成员", domain.Permanent)
+	second := f.member(t, "检查兼容性的成员", domain.Permanent)
+	third := f.member(t, "第三位成员", domain.Permanent)
+	outside, err := f.s.CreateChannel(f.ctx, f.scope.ProjectID, domain.ChannelInput{Name: "其他频道"}, key("outside discussion channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := f.s.SaveMember(f.ctx, domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: outside.ID}, "",
+		domain.MemberInput{Name: "其他频道成员", Role: "协作", ProviderID: "test", Lifecycle: domain.Permanent}, key("outside discussion member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{
+		Tier: domain.AuthorizedWrite, Enabled: true, MaxInviteHops: 2, DiscussionBudget: 2,
+	}, key("task discussion policy")); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	const file, secret = "authorized.txt", "仅任务负责人可读的文件内容"
+	if err := os.WriteFile(filepath.Join(root, file), []byte(secret), 0600); err != nil {
+		t.Fatal(err)
+	}
+	task, grant := f.authorizeWrite(t, owner, root)
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := nextRun(t, f.p)
+	var ownerRun budgetedDiscussionRun
+	select {
+	case ownerRun = <-ready:
+	case <-time.After(4 * time.Second):
+		t.Fatal("the task owner never authenticated")
+	}
+	scope := ownerRun.id.Scope
+	if ownerRun.id.TaskID != task.ID || ownerRun.id.MemberID != owner.ID || ownerRun.id.AttemptID == "" {
+		t.Fatalf("expected the task owner to run with an attempt, got member=%s task=%s", ownerRun.id.MemberID, ownerRun.id.TaskID)
+	}
+	post := func(token, id, text string, audience ...domain.ID) (domain.MessageResult, error) {
+		return policyMCP[domain.MessageResult](t, api, token, domain.ToolSendMessage, domain.ToolSendMessageInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: id}, Content: text, RecipientMemberIDs: audience,
+		})
+	}
+	if _, err := post(run.MCPToken, "invalid-recipient", "这条越界邀请不应保存", foreign.ID); !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("cross-channel recipient: %v", err)
+	}
+	read := func(token string) (domain.ToolReadArtifactResult, error) {
+		return policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact, domain.ToolReadArtifactInput{
+			ReadGrantID: grant.ID, Path: file,
+		})
+	}
+	if value, err := read(run.MCPToken); err != nil || value.Text == nil || *value.Text != secret {
+		t.Fatalf("owner could not use the task grant: %v", err)
+	}
+	const message = "请对照导出样例和预期行为"
+	invite, err := post(run.MCPToken, "owner-invitation", message, first.ID)
+	if err != nil {
+		t.Fatalf("task owner could not invite another member: %v", err)
+	}
+	checkBudgetedDiscussionAudience(t, invite, first.ID)
+	if invite.Message.Scope != scope || invite.Message.SenderID != owner.ID {
+		t.Fatalf("unbound invitation: %+v", invite.Message)
+	}
+	retry, err := post(run.MCPToken, "owner-invitation", message, first.ID)
+	if err != nil || retry.Message.ID != invite.Message.ID || len(retry.Deliveries) != 1 || retry.Deliveries[0].ID != invite.Deliveries[0].ID {
+		t.Fatalf("retry changed the invitation: %+v, %v", retry, err)
+	}
+	duplicate, err := post(run.MCPToken, "new-invitation-key", "负责人补充说明", third.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBudgetedDiscussionAudience(t, duplicate)
+
+	firstRequest := nextRun(t, f.p)
+	firstRun := takeBudgetedDiscussionRuns(t, ready, scope, first)[first.ID]
+	if _, err := read(firstRequest.MCPToken); !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("discussion participant could access the owner's workspace grant: %v", err)
+	}
+	relay, err := post(firstRequest.MCPToken, "first-relay", "请继续核对兼容行为", second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBudgetedDiscussionAudience(t, relay, second.ID)
+	firstRun.finish <- ""
+
+	secondRequest := nextRun(t, f.p)
+	secondRun := takeBudgetedDiscussionRuns(t, ready, scope, second)[second.ID]
+	exhausted, err := post(secondRequest.MCPToken, "over-discussion-bounds", "该发言可见，讨论到达上限", third.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBudgetedDiscussionAudience(t, exhausted)
+	current, err := f.s.Task(f.ctx, scope, task.ID)
+	if err != nil || current.ActiveAttemptID != ownerRun.id.AttemptID || current.Status != domain.TaskOpen {
+		t.Fatalf("discussion changed the task execution: %+v, %v", current.Task, err)
+	}
+	const stale = "旧任务讨论的执行轮次不应再发言"
+	if _, err := f.s.AddWorkInput(f.ctx, scope, task.ID, domain.WorkInput{
+		Content: "改用更新后的验收样例", Constraint: "只比较当前样例",
+		DirectoryLimit: domain.WorkDirectoryUnchanged,
+	}, key("revise task during discussion")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := post(secondRequest.MCPToken, "stale-discussion-reply", stale); !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("stale task discussion could still post: %v", err)
+	}
+	secondRun.finish <- stale
+	awaitDiscussionLedger(t, f, invite.Message, 2)
+	stalePage, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: stale})
+	if err != nil || len(stalePage.Items) != 0 {
+		t.Fatalf("stale discussion reply was persisted: %+v, %v", stalePage, err)
+	}
+	page, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: "这条越界邀请不应保存"})
+	if err != nil || len(page.Items) != 0 {
+		t.Fatalf("rejected cross-channel invitation was persisted: %+v, %v", page, err)
+	}
+	tasks, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
+	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].ID != task.ID {
+		t.Fatalf("discussion produced another task: %+v, %v", tasks, err)
+	}
+	grants, err := f.s.Grants(f.ctx, scope, domain.PageQuery{})
+	if err != nil || len(grants.Items) != 1 || grants.Items[0].ID != grant.ID {
+		t.Fatalf("discussion changed the workspace grants: %+v, %v", grants, err)
+	}
+	ownerRun.finish <- ""
+}

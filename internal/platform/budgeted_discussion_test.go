@@ -128,7 +128,7 @@ func checkBudgetedDiscussionAudience(t *testing.T, out domain.MessageResult, aud
 	}
 }
 
-func awaitBudgetedDiscussionLedger(t *testing.T, f fixture, root domain.Message, expectedBudget int) {
+func awaitDiscussionLedger(t *testing.T, f fixture, root domain.Message, expectedBudget int) {
 	t.Helper()
 	waitFor(t, func() bool {
 		var d domain.Discussion
@@ -146,6 +146,11 @@ func awaitBudgetedDiscussionLedger(t *testing.T, f fixture, root domain.Message,
 		}
 		return true
 	})
+}
+
+func awaitBudgetedDiscussionLedger(t *testing.T, f fixture, root domain.Message, expectedBudget int) {
+	t.Helper()
+	awaitDiscussionLedger(t, f, root, expectedBudget)
 	tasks, err := f.s.Tasks(f.ctx, root.Scope, domain.PageQuery{})
 	if err != nil || len(tasks.Items) != 0 {
 		t.Fatalf("discussion left tasks: %+v, %v", tasks, err)
