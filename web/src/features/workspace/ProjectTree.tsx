@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, request } from "../../api/client";
-import type { Channel, ChannelInput, Project, ProjectInput, ScopeUpdate } from "../../api/types";
+import type { Channel, ChannelInput, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { DirectoryField } from "../directories/DirectoryField";
 
 type Props = {
@@ -14,16 +14,19 @@ type Props = {
   onProject: (id: string) => void;
   onChannel: (projectId: string, channelId: string) => void;
   onMutation: (type: "project" | "channel") => void;
+  onDeleted: (scope: Scope) => void;
 };
 
-type Settings = { type: "project" | "channel"; target: Project | Channel; path: string };
+type Settings = { type: "project" | "channel"; target: Project | Channel; path: string; parentArchived?: boolean };
 
-export function ProjectTree({ workspace, projects, channels, projectId, channelId, error, onProject, onChannel, onMutation }: Props) {
+export function ProjectTree({ workspace, projects, channels, projectId, channelId, error, onProject, onChannel, onMutation, onDeleted }: Props) {
   const [form, setForm] = useState<"folder" | "project" | "channel" | null>(null);
   const [settings, setSettings] = useState<Settings>();
   const [rootPath, setRootPath] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmation, setConfirmation] = useState<string>();
+  const [notice, setNotice] = useState("");
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -61,12 +64,32 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
     setFailure("");
     setRootPath("");
     setSettings(undefined);
+    setConfirmation(undefined);
+    setNotice("");
     setForm(next);
   }
 
-  function manage(type: Settings["type"], target: Project | Channel, path: string) {
+  function manage(type: Settings["type"], target: Project | Channel, path: string, parentArchived?: boolean) {
     show(null);
-    setSettings({ type, target, path });
+    setSettings({ type, target, path, parentArchived });
+  }
+
+  async function remove(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!settings || busy || confirmation !== settings.target.name) return;
+    setBusy(true);
+    setFailure("");
+    try {
+      const body: ScopeDeleteInput = { confirm_name: confirmation };
+      const result = await request<ScopeDeleteReceipt>(settings.path, { method: "DELETE", body });
+      show(null);
+      setNotice(`${settings.target.name}已永久删除。`);
+      onDeleted(result.scope);
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function update(body: ScopeUpdate) {
@@ -102,8 +125,8 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
     return <div className="tree-scope-row" key={channel.id}>
       <button className="tree-channel" aria-current={channel.id === channelId ? "page" : undefined}
         onClick={() => onChannel(project.id, channel.id)}><span aria-hidden="true"># </span>{channel.name}</button>
-      {!project.archived_at && <button type="button" className="tree-scope-actions" disabled={busy} aria-label={`管理频道 ${channel.name}`}
-        onClick={() => manage("channel", channel, channelPath({ project_id: project.id, channel_id: channel.id }))}>设置</button>}
+      <button type="button" className="tree-scope-actions" disabled={busy} aria-label={`管理频道 ${channel.name}`}
+        onClick={() => manage("channel", channel, channelPath({ project_id: project.id, channel_id: channel.id }), !!project.archived_at)}>设置</button>
     </div>;
   }
 
@@ -136,6 +159,7 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
     </div>
     <div className="im-tree-body">
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       {form && <form className="ws-form" key={form} onSubmit={create}>
         <h2>{form === "channel" ? "新建频道" : form === "folder" ? "从文件夹新建项目" : "新建项目"}</h2>
         <label>名称<input name="name" required autoFocus /></label>
@@ -145,19 +169,34 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
         <div className="button-row"><button disabled={busy || (form === "folder" && !rootPath)}>创建</button><button type="button" onClick={() => show(null)}>关闭</button></div>
         {failure && <p role="alert">{failure}</p>}
       </form>}
-      {settings && <form className="ws-form" key={settings.path} onSubmit={save}>
+      {settings && confirmation !== undefined && <form className="ws-form" key={`delete:${settings.path}`} onSubmit={remove}>
+        <h2>{settings.type === "project" ? "永久删除项目" : "永久删除频道"}</h2>
+        <p>{settings.type === "project" ? "项目、频道和其中的消息、任务及成果记录将永久删除。" : "频道中的消息、任务和成果记录将永久删除。"}</p>
+        <p className="muted">审计记录与本机项目目录会保留。</p>
+        <label>输入名称 <strong className="scope-confirm-name">{settings.target.name}</strong> 确认
+          <textarea name="confirm_name" rows={1} value={confirmation} onChange={event => setConfirmation(event.target.value)} required autoFocus />
+        </label>
+        <div className="button-row">
+          <button type="button" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回</button>
+          <button disabled={busy || confirmation !== settings.target.name}>确认永久删除</button>
+        </div>
+        {failure && <p role="alert">{failure}</p>}
+      </form>}
+      {settings && confirmation === undefined && <form className="ws-form" key={settings.path} onSubmit={save}>
         <h2>{settings.type === "project" ? "项目设置" : "频道设置"}</h2>
-        {settings.target.archived_at ? <p className="muted">{settings.target.name}已归档，恢复后可继续协作。</p> : <>
+        {settings.parentArchived ? <p className="muted">所属项目已归档，恢复项目后可编辑频道。</p> :
+          settings.target.archived_at ? <p className="muted">{settings.target.name}已归档，恢复后可继续协作。</p> : <>
           <label>名称<input name="name" required defaultValue={settings.target.name} autoFocus /></label>
           <label>简介<input name="description" defaultValue={settings.target.description} /></label>
         </>}
         <div className="button-row">
-          {!settings.target.archived_at && <button disabled={busy}>保存</button>}
-          <button type="button" disabled={busy} onClick={() => void update({ archived: !settings.target.archived_at })}>
+          {!settings.parentArchived && !settings.target.archived_at && <button disabled={busy}>保存</button>}
+          {!settings.parentArchived && <button type="button" disabled={busy} onClick={() => void update({ archived: !settings.target.archived_at })}>
             {settings.target.archived_at ? "恢复" : "归档"}
-          </button>
+          </button>}
           <button type="button" disabled={busy} onClick={() => show(null)}>关闭</button>
         </div>
+        <button type="button" className="tree-scope-actions" disabled={busy} onClick={() => { setFailure(""); setConfirmation(""); }}>永久删除</button>
         {failure && <p role="alert">{failure}</p>}
       </form>}
       <nav aria-label="项目与频道" className="project-tree">

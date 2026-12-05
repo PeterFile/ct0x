@@ -25,9 +25,10 @@ func (r repository) ReserveIdempotency(x domain.IdempotencyRecord) (*domain.Idem
 func (r repository) Idempotency(x domain.IdempotencyRecord) (*domain.IdempotencyRecord, error) {
 	prior := x
 	var raw string
-	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_sha256,record_id,COALESCE(result_json,''),created_at
+	var erased bool
+	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_sha256,record_id,COALESCE(result_json,''),created_at,erased_by IS NOT NULL
 		FROM idempotency_keys WHERE operation=? AND actor_id=? AND scope_id=? AND idempotency_key=?`,
-		x.Operation, x.ActorID, x.ScopeID, x.Key).Scan(&prior.PayloadSHA256, &prior.RecordID, &raw, when(&prior.CreatedAt))
+		x.Operation, x.ActorID, x.ScopeID, x.Key).Scan(&prior.PayloadSHA256, &prior.RecordID, &raw, when(&prior.CreatedAt), &erased)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -36,6 +37,9 @@ func (r repository) Idempotency(x domain.IdempotencyRecord) (*domain.Idempotency
 	}
 	if prior.PayloadSHA256 != x.PayloadSHA256 {
 		return nil, domain.Problem{Code: domain.Conflict, Message: "幂等键对应的请求内容冲突"}
+	}
+	if erased {
+		return nil, domain.Problem{Code: domain.NotFound, Message: "该请求的原始结果已随项目或频道永久删除"}
 	}
 	prior.Result = nil
 	if raw != "" {
@@ -46,7 +50,8 @@ func (r repository) Idempotency(x domain.IdempotencyRecord) (*domain.Idempotency
 
 func (r repository) CompleteIdempotency(x domain.IdempotencyRecord) error {
 	return r.change(`UPDATE idempotency_keys SET result_json=?,record_id=?
-		WHERE operation=? AND actor_id=? AND scope_id=? AND idempotency_key=? AND payload_sha256=? AND result_json IS NULL`,
+		WHERE operation=? AND actor_id=? AND scope_id=? AND idempotency_key=?
+		AND payload_sha256=? AND result_json IS NULL AND erased_by IS NULL`,
 		domain.PreconditionFailed, string(x.Result), x.RecordID, x.Operation, x.ActorID, x.ScopeID, x.Key, x.PayloadSHA256)
 }
 

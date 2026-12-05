@@ -327,6 +327,9 @@ func rebind(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if out.TaskID == "" {
 		return out, domain.NotFound
 	}
+	if out.SourceLossReceipt != "" {
+		return out, dependencySourceDeleted
+	}
 	previous := out.Pin
 	out.Pin = &pin
 	source := out.SourceChannel.Scope()
@@ -411,11 +414,20 @@ type dependencyReadiness struct {
 	checked map[domain.ID]bool
 }
 
+var dependencySourceDeleted = domain.Problem{Code: domain.Conflict, Message: "任务依赖的来源已永久删除，请取消此任务并重新选择有效依赖"}
+
 func requireCurrentDependencies(tx domain.Reader, task domain.TaskDetails) error {
 	readiness := dependencyReadiness{tx: tx}
 	err := readiness.checkPins(task)
 	if !errors.Is(err, domain.Conflict) {
 		return err
+	}
+	if errors.Is(err, dependencySourceDeleted) {
+		message := dependencySourceDeleted.Message
+		if task.Status == domain.TaskSubmitted {
+			message = "任务依赖的来源已永久删除，请先拒收当前提交，再取消任务"
+		}
+		return domain.Problem{Code: domain.PreconditionFailed, Message: message}
 	}
 	message := "任务依赖已失效，请改绑后重新执行"
 	if task.Status == domain.TaskSubmitted {
@@ -454,6 +466,9 @@ func readyDependencies(tx domain.Transaction, events *[]domain.Event, scope doma
 }
 
 func (r *dependencyReadiness) readyPin(dep domain.Dependency) (*domain.DependencyPin, error) {
+	if dep.SourceLossReceipt != "" {
+		return nil, dependencySourceDeleted
+	}
 	source := dep.SourceChannel.Scope()
 	upstream, err := r.tx.Task(source, dep.DependencyTaskID)
 	if err != nil {

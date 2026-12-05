@@ -72,6 +72,15 @@ export interface ScopeUpdate {
   archived?: boolean;
 }
 
+export interface ScopeDeleteInput {
+  confirm_name: string;
+}
+
+export interface ScopeDeleteReceipt {
+  scope: Scope;
+  audit_id: ID;
+}
+
 export interface ProfileInput {
   name: string;
   role: string;
@@ -1029,6 +1038,7 @@ export type REST = {
 } & Record<`GET ${ProjectPath}`, Response<Project>>
   & Record<`PATCH ${ProjectPath}`, Command<ScopeUpdate, Project>>
   & Record<`PATCH ${ChannelPath}`, Command<ScopeUpdate, Channel>>
+  & Record<`DELETE ${ProjectPath}` | `DELETE ${ChannelPath}`, Command<ScopeDeleteInput, ScopeDeleteReceipt>>
   & Record<`GET ${ProjectPath}/channels`, Paged<Channel>>
   & Record<`POST ${ProjectPath}/channels`, Command<ChannelInput, Channel>>
   & Record<`GET ${ChannelPath}` | `GET ${ProjectPath}/channels/by-name/{name}`, Response<Channel>>

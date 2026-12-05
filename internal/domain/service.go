@@ -149,6 +149,7 @@ type Service interface {
 	ChannelByName(context.Context, ID, string) (Channel, error)
 	CreateChannel(context.Context, ID, ChannelInput, Mutation) (Channel, error)
 	UpdateChannel(context.Context, Scope, ScopeUpdate, Mutation) (Channel, error)
+	DeleteScope(context.Context, Scope, ScopeDeleteInput, Mutation) (ScopeDeleteReceipt, error)
 	Profiles(context.Context, PageQuery) (Page[AgentProfile], error)
 	SaveProfile(context.Context, ID, ProfileInput, Mutation) (AgentProfile, error)
 	ArchiveProfile(context.Context, ID, Mutation) (AgentProfile, error)

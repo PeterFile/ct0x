@@ -115,7 +115,7 @@ func nodeTableColumns(db schemaQueries, name string) ([]string, error) {
 	return columns, rows.Err()
 }
 
-func migrateExecutionNodes(absPath string, syncMode SQLiteSyncMode) (err error) {
+func migrateTargetLayout(absPath string, syncMode SQLiteSyncMode) (err error) {
 	syncPragma, err := syncMode.pragmaValue()
 	if err != nil {
 		return err
@@ -156,19 +156,24 @@ func migrateExecutionNodes(absPath string, syncMode SQLiteSyncMode) (err error) 
 	if revision == TargetSchemaRev {
 		return nil
 	}
-	if err := upgradeExecutionNodeLayout(tx); err != nil {
-		return err
+	if revision == legacyNodeSchemaRevision {
+		if err := upgradeExecutionNodeLayout(tx); err != nil {
+			return fmt.Errorf("迁移执行节点失败：%w", err)
+		}
+	}
+	if err := upgradeScopeDeletionLayout(tx); err != nil {
+		return fmt.Errorf("迁移范围删除失败：%w", err)
 	}
 	ic, fkCount, err := checkIntegrityAndFK(tx)
 	if err != nil || ic != "ok" || fkCount != 0 {
-		return fmt.Errorf("执行节点迁移完整性校验失败（ic=%s fk=%d）：%v", ic, fkCount, err)
+		return fmt.Errorf("数据库迁移完整性校验失败（ic=%s fk=%d）：%v", ic, fkCount, err)
 	}
-	res, err := tx.Exec(`UPDATE schema_meta SET value=? WHERE key='schema_revision' AND value=?`, TargetSchemaRev, legacyNodeSchemaRevision)
+	res, err := tx.Exec(`UPDATE schema_meta SET value=? WHERE key='schema_revision' AND value=?`, TargetSchemaRev, revision)
 	if err != nil {
 		return err
 	}
 	if count, err := res.RowsAffected(); err != nil || count != 1 {
-		return fmt.Errorf("执行节点迁移未更新数据库版本（记录数=%d）：%v", count, err)
+		return fmt.Errorf("迁移未更新数据库版本（记录数=%d）：%v", count, err)
 	}
 	if _, err := inspectTargetSchema(tx); err != nil {
 		return err

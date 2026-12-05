@@ -4,7 +4,7 @@ import { api, channelPath, pendingWrites, projectPath, readLocal, request, write
 import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
-import type { AgentProfile, Channel, Decision, EventType, Member, MessageResult, Project, ProviderStatus, Scope, Thread, Workspace } from "./api/types";
+import type { AgentProfile, Channel, Decision, EventType, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Thread, Workspace } from "./api/types";
 import { AppShell } from "./shell/AppShell";
 import { Chat, clearSentDraft } from "./features/chat/Chat";
 import { HistorySearch } from "./features/chat/HistorySearch";
@@ -61,6 +61,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [focusedDecision, setFocusedDecision] = useState<string>();
   const [inboxFocus, setInboxFocus] = useState<string>();
   const [policyPreview, setPolicyPreview] = useState<{ id: string; thread_id?: string; ticket: number }>();
+  const [removedScopes, markRemoved] = useReducer((current: ReadonlySet<string>, path: string) => new Set(current).add(path), new Set<string>());
   const ticket = useRef(0);
   const moreTools = useRef<HTMLDetailsElement>(null);
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
@@ -71,9 +72,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const { changes, status, activity, activityFresh } = useEvents(projectId && rememberedChannel
     ? { project_id: projectId, channel_id: rememberedChannel } : undefined);
   const projects = useCatalog<Project>(`${api}/projects`, revision("project"));
-  const project = projects.data?.find(item => item.id === projectId);
+  const availableProjects = useMemo(() => projects.data?.filter(item => !removedScopes.has(projectPath(item.id))), [projects.data, removedScopes]);
+  const project = availableProjects?.find(item => item.id === projectId);
   const channels = useCatalog<Channel>(projectId ? `${projectPath(projectId)}/channels` : "", revision("channel", { project_id: projectId }));
-  const channel = channels.data?.find(item => item.id === rememberedChannel) ?? channels.data?.find(item => !item.archived_at) ?? channels.data?.[0];
+  const availableChannels = useMemo(() => channels.data?.filter(item => !removedScopes.has(channelPath({
+    project_id: item.project_id, channel_id: item.id,
+  }))), [channels.data, removedScopes]);
+  const channel = availableChannels?.find(item => item.id === rememberedChannel) ?? availableChannels?.find(item => !item.archived_at) ?? availableChannels?.[0];
   const scopeArchived = Boolean(project?.archived_at || channel?.archived_at);
   const channelId = channels.data ? channel?.id : rememberedChannel;
   const scope: Scope | undefined = projectId ? { project_id: projectId, channel_id: channelId } : undefined;
@@ -124,8 +129,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     };
   }, []);
 
-  function navigate(project_id: string, channel_id?: string, origin?: string) {
-    const next = { projectId: project_id, channels: channel_id ? { ...selection.channels, [project_id]: channel_id } : selection.channels };
+  function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels) {
+    const next = { projectId: project_id, channels: project_id && channel_id ? { ...channelsByProject, [project_id]: channel_id } : channelsByProject };
     writeLocal(selectionKey, next);
     setSelection(next);
     setPage(undefined);
@@ -134,8 +139,30 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setFocusedDecision(undefined);
     setPolicyPreview(undefined);
     setMention(undefined);
-    setJump(channel_id && origin ? { path: channelPath({ project_id, channel_id }), id: origin, ticket: ++ticket.current } : undefined);
+    setJump(project_id && channel_id && origin ? { path: channelPath({ project_id, channel_id }), id: origin, ticket: ++ticket.current } : undefined);
     setPane(channel_id ? "chat" : "list");
+  }
+
+  function scopeDeleted(deleted: Scope) {
+    markRemoved(deleted.channel_id ? channelPath(deleted) : projectPath(deleted.project_id));
+    invalidate("reset");
+    const channelsByProject = { ...selection.channels };
+    if (!deleted.channel_id || channelsByProject[deleted.project_id] === deleted.channel_id) delete channelsByProject[deleted.project_id];
+    if (deleted.project_id === projectId && !deleted.channel_id) {
+      const next = availableProjects?.find(item => item.id !== deleted.project_id && !item.archived_at)
+        ?? availableProjects?.find(item => item.id !== deleted.project_id);
+      navigate(next?.id, undefined, undefined, channelsByProject);
+      return;
+    }
+    if (deleted.project_id === projectId && deleted.channel_id === channelId) {
+      const next = availableChannels?.find(item => item.id !== deleted.channel_id && !item.archived_at)
+        ?? availableChannels?.find(item => item.id !== deleted.channel_id);
+      navigate(projectId, next?.id, undefined, channelsByProject);
+      return;
+    }
+    const next = { ...selection, channels: channelsByProject };
+    writeLocal(selectionKey, next);
+    setSelection(next);
   }
 
   function showWorkspace(next: typeof pane) {
@@ -180,6 +207,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   function onRecovered(write: Write, result: unknown) {
     if (write.path.endsWith("/messages") && result) clearSentDraft(write.path, write.body);
+    if (write.method === "DELETE" && /^\/api\/v1\/projects\/[^/]+(?:\/channels\/[^/]+)?$/.test(write.path) && result) {
+      scopeDeleted((result as ScopeDeleteReceipt).scope);
+      return;
+    }
     invalidate("reset");
   }
 
@@ -224,9 +255,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   return <AppShell pane={pane} navigation={globalItems} narrow={mobile} pageId={pageId} contextId={contextPanel}
     pageLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     onNavigate={id => { setInboxFocus(undefined); setPage(id as GlobalPage); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
-    projects={<ProjectTree workspace={workspace.data?.name} projects={projects.data} channels={channels.data}
+    projects={<ProjectTree workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       projectId={projectId} channelId={channelId} error={projects.error || channels.error || workspace.error}
-      onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} />}
+      onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     page={page === "inbox" ? <Inbox items={unresolved} error={decisions.error} revision={decisionRevision}
       focused={inboxFocus} onOrigin={reopenDecision} onAnswer={refreshDecisions} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
