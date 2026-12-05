@@ -121,7 +121,11 @@ function previewData(content: ArtifactContent): PreviewData {
   return { url: URL.createObjectURL(new Blob([bytes], { type: type ?? "application/octet-stream" })), image: !!type, cropped: false };
 }
 
-export function ArtifactPreview({ reference, onClose }: { reference: PreviewReference; onClose: () => void }) {
+export function ArtifactPreview({ reference, content, onClose }: {
+  reference: PreviewReference;
+  content?: ArtifactContent;
+  onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<PreviewData>();
   const [error, setError] = useState("");
@@ -134,9 +138,10 @@ export function ArtifactPreview({ reference, onClose }: { reference: PreviewRefe
   useEffect(() => {
     const controller = new AbortController();
     let objectURL: string | undefined;
-    void request<ArtifactContent>(reference.url, { signal: controller.signal }).then(content => {
+    const load = content ? Promise.resolve(content) : request<ArtifactContent>(reference.url, { signal: controller.signal });
+    void load.then(artifact => {
       if (controller.signal.aborted) return;
-      const data = previewData(content);
+      const data = previewData(artifact);
       objectURL = data.url;
       setPreview(data);
     }).catch(failure => {
@@ -146,7 +151,7 @@ export function ArtifactPreview({ reference, onClose }: { reference: PreviewRefe
       controller.abort();
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [reference.url]);
+  }, [content, reference.url]);
 
   return <dialog ref={dialog} className="chat-file-preview" aria-label={reference.name} onClose={onClose}>
     <header>

@@ -38,6 +38,23 @@ async page => {
   await page.getByRole("dialog").getByText("空导出应保留表头。").waitFor();
   await page.keyboard.press("Escape");
 
+  await page.getByRole("button", { name: "成果", exact: true }).click();
+  const library = page.getByRole("region", { name: "成果" });
+  await library.getByRole("button", { name: "导出截图.png", exact: true }).click();
+  if (await library.getByText("版本正文（Base64）").count()) throw new Error("the image was shown as Base64");
+  await library.getByRole("button", { name: "预览或下载" }).click();
+  const imagePreview = page.getByRole("dialog", { name: "导出截图.png" });
+  const image = imagePreview.getByRole("img", { name: "导出截图.png" });
+  await image.waitFor();
+  if (await image.evaluate(async element => { await element.decode(); return element.naturalWidth; }) !== 3) {
+    throw new Error("the file preview did not recover the PNG");
+  }
+  const downloadEvent = page.waitForEvent("download");
+  await imagePreview.getByRole("link", { name: "下载附件" }).click();
+  if ((await downloadEvent).suggestedFilename() !== "导出截图.png") throw new Error("wrong downloaded filename");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "聊天", exact: true }).click();
+
   await input.fill("请回复，本轮模拟故障");
   await input.press("Enter");
   await page.getByText("运行失败", { exact: true }).waitFor();

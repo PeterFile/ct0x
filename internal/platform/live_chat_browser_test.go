@@ -1,8 +1,11 @@
 package platform_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/png"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +31,14 @@ func TestLiveChatBrowser(t *testing.T) {
 	content := "空导出应保留表头。"
 	artifact, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "导出说明.txt", Content: &content}, key("live export attachment"))
 	if err != nil {
+		t.Fatal(err)
+	}
+	var imageBuffer bytes.Buffer
+	if err := png.Encode(&imageBuffer, image.NewRGBA(image.Rect(0, 0, 3, 2))); err != nil {
+		t.Fatal(err)
+	}
+	imageContent := imageBuffer.String()
+	if _, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "导出截图.png", Content: &imageContent}, key("live export image")); err != nil {
 		t.Fatal(err)
 	}
 	attachment := fmt.Sprintf("/api/v1/projects/%s/channels/%s/artifacts/%s/versions/%s/content",
