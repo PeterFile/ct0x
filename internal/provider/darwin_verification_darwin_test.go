@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -154,15 +155,7 @@ func TestFixed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	toolchains, _ := darwinNativeToolchainRoots()
-	var goExec string
-	for _, root := range toolchains {
-		candidate := filepath.Join(root, "bin", "go")
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-			goExec = candidate
-			break
-		}
-	}
+	goExec := darwinGoTool(filepath.SplitList(os.Getenv("PATH")), runtime.GOROOT()).executable
 	if goExec == "" {
 		t.Skip("could not find Go in the verifier toolchain roots")
 	}

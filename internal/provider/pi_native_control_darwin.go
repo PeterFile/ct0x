@@ -244,18 +244,17 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if err != nil {
 		return nil, err
 	}
-	toolchains, shellPath := darwinNativeToolchainRoots()
-	if opts.toolchainRoot != "" {
-		toolchains = append(toolchains, opts.toolchainRoot)
-		shellPath += ":" + filepath.Join(opts.toolchainRoot, "bin")
-	}
 	mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
 	workerProfile := darwinNativeProfile{
-		readTrees: append(toolchains, worker, mirror), readFiles: []string{self},
+		readTrees: []string{worker, mirror}, readFiles: []string{self},
 		writeTrees: []string{req.CWD, worker}, denyWrites: []string{filepath.Join(req.CWD, ".git"), mirror, req.WorktreeVolume.ReviewRoot},
 	}
 	for _, root := range req.NativeScope.Roots {
 		workerProfile.readTrees = append(workerProfile.readTrees, root.Path)
+	}
+	shellPath, err := installDarwinWorkerTools(ctx, worker, opts.toolchainRoot, &workerProfile)
+	if err != nil {
+		return nil, err
 	}
 	workerEnv := []string{"PATH=" + shellPath, "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + worker,
 		"TMPDIR=" + filepath.Join(worker, "tmp"), "GOCACHE=" + filepath.Join(worker, "go-cache"),
