@@ -189,11 +189,17 @@ func (a *Attestation) Permit() error {
 	if err := requireLive(a.pidfd); err != nil {
 		return err
 	}
-	if _, err := unix.SendmsgN(int(a.socket.Fd()), []byte{permitByte}, nil, nil, unix.MSG_NOSIGNAL); err != nil {
-		return err
+	for {
+		_, err := unix.SendmsgN(int(a.socket.Fd()), []byte{permitByte}, nil, nil, unix.MSG_NOSIGNAL)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		a.permitted = true
+		return nil
 	}
-	a.permitted = true
-	return nil
 }
 
 func (a *Attestation) Alive() (bool, error) {
@@ -218,8 +224,15 @@ func requireLive(fd int) error {
 
 func pidfdAlive(fd int) (bool, error) {
 	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
-	if _, err := unix.Poll(fds, 0); err != nil {
-		return false, err
+	for {
+		_, err := unix.Poll(fds, 0)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		break
 	}
 	events := fds[0].Revents
 	if events&unix.POLLIN != 0 {
