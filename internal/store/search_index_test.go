@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,7 +18,7 @@ func TestSearchIndexMigrationRollbackAndOfflineWrites(t *testing.T) {
 	seedHistorySearch(t, path, 1_500)
 	writeDB, readDB, err := openWALPools(path, SyncFull)
 	requireOK(t, err)
-	_, err = writeDB.ExecContext(ctx, "CREATE TABLE search_skill_han(owned_test_value TEXT)")
+	_, err = writeDB.ExecContext(ctx, "CREATE TABLE search_skill_short(owned_test_value TEXT)")
 	requireOK(t, err)
 	requireOK(t, readDB.Close())
 	requireOK(t, writeDB.Close())
@@ -38,7 +39,7 @@ func TestSearchIndexMigrationRollbackAndOfflineWrites(t *testing.T) {
 	if count != 0 {
 		t.Fatal("rollback published a completion marker")
 	}
-	_, err = writeDB.ExecContext(ctx, "DROP TABLE search_skill_han")
+	_, err = writeDB.ExecContext(ctx, "DROP TABLE search_skill_short")
 	requireOK(t, err)
 	requireOK(t, readDB.Close())
 	requireOK(t, writeDB.Close())
@@ -84,40 +85,34 @@ func TestSearchIndexMigrationRollbackAndOfflineWrites(t *testing.T) {
 	}
 }
 
-func TestSearchIndexRebuildsAfterUnicodeVersionChange(t *testing.T) {
-	f := newFixture(t)
-	f.seed(t)
-	message := f.message("unicode-version")
-	message.Content = "重建短词索引 稽核"
-	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		_, err := tx.InsertMessage(message)
-		return err
-	}))
-
-	var path string
-	requireOK(t, f.db.writeDB.QueryRowContext(f.ctx, `SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&path))
-	_, err := f.db.writeDB.ExecContext(f.ctx, `UPDATE schema_meta SET value='1/0.0.0' WHERE key='search_index_revision';
-		INSERT INTO search_message_han(search_message_han) VALUES('delete-all');`)
+func TestSearchIndexRebuildsLegacyDerivedIndex(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy-index.sqlite")
+	seedHistorySearch(t, path, 1_500)
+	sql, err := os.ReadFile("testdata/search_index_v1.sql")
 	requireOK(t, err)
-	q := domain.HistoryQuery{Text: "稽核"}
-	page, err := queryHistorySearch(f.db, f.scope, q, repository.History)
+	writeDB, readDB, err := openWALPools(path, SyncFull)
 	requireOK(t, err)
-	if len(page.Items) != 0 {
-		t.Fatalf("fixture unexpectedly retained derived term: %+v", page)
-	}
-	requireOK(t, f.db.Close())
+	_, err = writeDB.ExecContext(ctx, string(sql))
+	requireOK(t, err)
+	_, err = writeDB.ExecContext(ctx, "INSERT INTO schema_meta(key,value) VALUES('search_index_revision','1/15.0.0')")
+	requireOK(t, err)
+	requireOK(t, readDB.Close())
+	requireOK(t, writeDB.Close())
 
 	reopened, err := Open(path)
 	requireOK(t, err)
 	t.Cleanup(func() { requireOK(t, reopened.Close()) })
 	var version string
-	requireOK(t, reopened.readDB.QueryRowContext(f.ctx, `SELECT value FROM schema_meta WHERE key='search_index_revision'`).Scan(&version))
+	requireOK(t, reopened.readDB.QueryRowContext(ctx, "SELECT value FROM schema_meta WHERE key='search_index_revision'").Scan(&version))
 	if version != searchIndexVersion {
 		t.Fatalf("version after reindex = %q", version)
 	}
-	page = checkHistorySearchResult(t, reopened, f.scope, q)
-	if len(page.Items) != 1 || page.Items[0].ID != message.ID {
-		t.Fatalf("reopened results %+v", page)
+	for _, text := range []string{"闩锁", "RE", "迁移闩锁"} {
+		page := checkHistorySearchResult(t, reopened, historySearchBenchmarkScope, domain.HistoryQuery{Text: text})
+		if len(page.Items) == 0 {
+			t.Fatalf("rebuilt index lost matches for %q", text)
+		}
 	}
 }
 
@@ -133,6 +128,10 @@ func TestSearchIndexLiteralsRollbackAndReadYourWrites(t *testing.T) {
 		{"a\xffc", "a\xffc"},
 		{"a literal \"FINDER\" after", "\"finder\""},
 		{"ÉCOLE unicode case", "ÉCOLE"},
+		{"ÉCOLE unicode case", "ÉC"},
+		{"qZ非纯汉字 🪲", "QZ"},
+		{"检索测Z的方法", "测z"},
+		{"\"Emoji\" 🪲", "🪲"},
 		{"école differs", "ÉCOLE"},
 		{"case-substring %_* punctuation", "%_*"},
 		{"prefix" + strings.Repeat("页", 683) + "超长末尾", strings.Repeat("页", 682)},
@@ -181,7 +180,7 @@ func TestSearchIndexLiteralsRollbackAndReadYourWrites(t *testing.T) {
 func TestSkillSearchScopedLiteralAndPinnedSnapshot(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
-	globalSkill := domain.SkillSnapshot{ID: "global-remedy", Name: "围栏使用", Description: "局部锦囊",
+	globalSkill := domain.SkillSnapshot{ID: "global-remedy", Name: "围栏使用", Description: "局部锦囊 测Z 🪲",
 		Source: domain.UserSkill, SourceURI: "user/draft", ContentSHA256: strings.Repeat("a", 64), CreatedAt: f.at}
 	channelSkill := domain.SkillSnapshot{ID: "channel-remedy", Name: "执行密盒", Description: "说明中有围栏与短词锦囊",
 		ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID, Source: domain.UserSkill, SourceURI: "user/channel",
@@ -213,6 +212,8 @@ func TestSkillSearchScopedLiteralAndPinnedSnapshot(t *testing.T) {
 			{f.scope, `列出"所有"`, nil},
 			{f.scope, "锦囊", []domain.ID{"channel-remedy", "global-remedy"}},
 			{f.scope, "錦", nil},
+			{f.scope, "测z", []domain.ID{"global-remedy"}},
+			{f.scope, "🪲", []domain.ID{"global-remedy"}},
 			{domain.Scope{ProjectID: "p", ChannelID: "c2"}, "锦囊", []domain.ID{"global-remedy"}},
 			{domain.Scope{ProjectID: "other", ChannelID: "oc"}, "锦囊", []domain.ID{"global-remedy", "other-remedy"}},
 		} {

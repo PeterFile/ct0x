@@ -117,7 +117,8 @@ func TestHistorySearchPlans(t *testing.T) {
 
 	for _, tc := range []struct{ text, table string }{
 		{"迁移闩锁", "search_message_trigram"},
-		{"闩锁", "search_message_han"},
+		{"闩锁", "search_message_short"},
+		{"RE", "search_message_short"},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			q := domain.HistoryQuery{Text: tc.text, PageQuery: domain.PageQuery{Limit: 1}}
@@ -149,7 +150,7 @@ func TestHistorySearchPlans(t *testing.T) {
 					nextQuery.Before = first.NextCursor
 				}
 				next := checkHistorySearchResult(t, db, historySearchBenchmarkScope, nextQuery)
-				if len(next.Items) != 1 || next.NextCursor != "" || next.Items[0].ID == first.Items[0].ID {
+				if len(next.Items) != 1 || next.Items[0].ID == first.Items[0].ID || (tc.text != "RE" && next.NextCursor != "") {
 					t.Fatalf("unexpected next page for %s: %+v", cursor.name, next)
 				}
 			}
@@ -178,8 +179,6 @@ func TestHistorySearchPlans(t *testing.T) {
 		})
 	}
 	for _, q := range []domain.HistoryQuery{
-		{Text: "RE"},
-		{Text: "验r"},
 		{Text: "迁移闩锁", MessageID: "search-message-211"},
 	} {
 		query, args, err := historyStatement(historySearchBenchmarkScope, q)

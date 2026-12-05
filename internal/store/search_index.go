@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
@@ -20,20 +19,27 @@ import (
 //go:embed search_index.sql
 var searchIndexSQL string
 
-const searchIndexRevision = "1/"
-const searchIndexVersion = searchIndexRevision + unicode.Version
+const searchIndexVersion = "2"
 const searchIndexBatch = 256
 
 const enqueueSearchSources = `
 	INSERT OR IGNORE INTO search_pending_messages(sequence) SELECT sequence FROM messages;
 	INSERT OR IGNORE INTO search_pending_skills(skill_id) SELECT id FROM skill_snapshots;
+	INSERT OR IGNORE INTO search_pending_experiences(experience_id) SELECT id FROM project_experiences;
 `
 
-const resetSearchIndex = `
-	INSERT INTO search_message_trigram(search_message_trigram) VALUES('delete-all');
-	INSERT INTO search_message_han(search_message_han) VALUES('delete-all');
-	INSERT INTO search_skill_trigram(search_skill_trigram) VALUES('delete-all');
-	INSERT INTO search_skill_han(search_skill_han) VALUES('delete-all');
+const dropSearchIndexV1 = `
+	DROP TRIGGER search_message_insert;
+	DROP TRIGGER search_skill_insert;
+	DROP TRIGGER search_skill_terms_update;
+	DROP TRIGGER search_skill_delete;
+	DROP TABLE search_pending_messages;
+	DROP TABLE search_pending_skills;
+	DROP TABLE search_skill_documents;
+	DROP TABLE search_message_trigram;
+	DROP TABLE search_message_han;
+	DROP TABLE search_skill_trigram;
+	DROP TABLE search_skill_han;
 `
 
 func initializeSearchIndex(db *sql.DB) error {
@@ -48,20 +54,20 @@ func initializeSearchIndex(db *sql.DB) error {
 	err = tx.QueryRowContext(ctx, "SELECT value FROM schema_meta WHERE key='search_index_revision'").Scan(&version)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		if _, err := tx.ExecContext(ctx, searchIndexSQL); err != nil {
-			return err
-		}
 	case err != nil:
 		return err
 	case version == searchIndexVersion:
-	case strings.HasPrefix(version, searchIndexRevision):
-		if _, err := tx.ExecContext(ctx, resetSearchIndex); err != nil {
+	case strings.HasPrefix(version, "1/"):
+		if _, err := tx.ExecContext(ctx, dropSearchIndexV1); err != nil {
 			return err
 		}
 	default:
 		return fmt.Errorf("%w：未知的检索索引版本 %q", domain.Invalid, version)
 	}
 	if version != searchIndexVersion {
+		if _, err := tx.ExecContext(ctx, searchIndexSQL); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, enqueueSearchSources); err != nil {
 			return err
 		}
@@ -91,6 +97,13 @@ type skillSearchDocument struct {
 	present           bool
 }
 
+type experienceSearchDocument struct {
+	id               domain.ID
+	project, channel domain.ID
+	fields           [7]string
+	present          bool
+}
+
 func (r repository) syncSearchIndex() error {
 	if r.searchDirty == nil || !*r.searchDirty {
 		return nil
@@ -106,7 +119,10 @@ func (r repository) refreshSearchIndex() error {
 	if err := r.indexPendingMessages(); err != nil {
 		return err
 	}
-	return r.indexPendingSkills()
+	if err := r.indexPendingSkills(); err != nil {
+		return err
+	}
+	return r.indexPendingExperiences()
 }
 
 func (r repository) indexPendingMessages() error {
@@ -125,7 +141,7 @@ func (r repository) indexPendingMessages() error {
 			if err := r.exec(`INSERT OR REPLACE INTO search_message_trigram(rowid,body,scope) VALUES(?,lower(?),?)`, d.sequence, d.body, trigramScopeTerm(scope)); err != nil {
 				return err
 			}
-			if err := r.exec(`INSERT OR REPLACE INTO search_message_han(rowid,terms) VALUES(?,?)`, d.sequence, shortScopeTerm(scope)+hanSearchTerms(d.body)); err != nil {
+			if err := r.exec(`INSERT OR REPLACE INTO search_message_short(rowid,terms) VALUES(?,?)`, d.sequence, shortScopeTerm(scope)+shortSearchTerms(d.body)); err != nil {
 				return err
 			}
 		}
@@ -159,22 +175,79 @@ func (r repository) indexPendingSkills() error {
 
 func (r repository) indexSkillDocument(d skillSearchDocument) error {
 	if !d.present {
-		for _, table := range []string{"search_skill_trigram", "search_skill_han"} {
-			if err := r.exec("DELETE FROM "+table+" WHERE rowid=(SELECT id FROM search_skill_documents WHERE skill_id=?)", d.id); err != nil {
-				return err
-			}
-		}
-		return r.exec("DELETE FROM search_skill_documents WHERE skill_id=?", d.id)
+		return r.deleteSearchDocument("search_skill_documents", "skill_id", "search_skill_trigram", "search_skill_short", d.id)
 	}
-	var rowID int64
-	if err := r.tx.QueryRowContext(r.ctx, `INSERT INTO search_skill_documents(skill_id) VALUES(?)
-		ON CONFLICT(skill_id) DO UPDATE SET skill_id=excluded.skill_id RETURNING id`, d.id).Scan(&rowID); err != nil {
-		return dbError(err)
+	rowID, err := r.searchDocumentID("search_skill_documents", "skill_id", d.id)
+	if err != nil {
+		return err
 	}
 	if err := r.exec(`INSERT OR REPLACE INTO search_skill_trigram(rowid,name,description) VALUES(?,lower(?),lower(?))`, rowID, d.name, d.description); err != nil {
 		return err
 	}
-	return r.exec(`INSERT OR REPLACE INTO search_skill_han(rowid,terms) VALUES(?,?)`, rowID, hanSearchTerms(d.name, d.description))
+	return r.exec(`INSERT OR REPLACE INTO search_skill_short(rowid,terms) VALUES(?,?)`, rowID, shortSearchTerms(d.name, d.description))
+}
+
+func (r repository) indexPendingExperiences() error {
+	for {
+		batch, err := readList(r, func(row scanner) (d experienceSearchDocument, err error) {
+			err = row.Scan(&d.id, &d.project, &d.channel, &d.fields[0], &d.fields[1], &d.fields[2],
+				&d.fields[3], &d.fields[4], &d.fields[5], &d.fields[6], &d.present)
+			return
+		}, `SELECT p.experience_id,COALESCE(e.project_id,''),COALESCE(e.channel_id,''),
+			COALESCE(e.problem,''),COALESCE(e.decision,''),COALESCE(e.component,''),
+			COALESCE(e.applicable_version,''),COALESCE(e.conditions,''),COALESCE(e.replacement_version,''),
+			COALESCE(t.issue_id,''),e.id IS NOT NULL
+			FROM search_pending_experiences p LEFT JOIN project_experiences e ON e.id=p.experience_id
+			LEFT JOIN threads t ON t.id=e.thread_id
+			ORDER BY p.experience_id LIMIT ?`, searchIndexBatch)
+		if err != nil || len(batch) == 0 {
+			return err
+		}
+		for _, d := range batch {
+			if err := r.indexExperienceDocument(d); err != nil {
+				return err
+			}
+		}
+		if err := r.exec("DELETE FROM search_pending_experiences WHERE experience_id<=?", batch[len(batch)-1].id); err != nil {
+			return err
+		}
+	}
+}
+
+func (r repository) indexExperienceDocument(d experienceSearchDocument) error {
+	if !d.present {
+		return r.deleteSearchDocument("search_experience_documents", "experience_id", "search_experience_trigram", "search_experience_short", d.id)
+	}
+	rowID, err := r.searchDocumentID("search_experience_documents", "experience_id", d.id)
+	if err != nil {
+		return err
+	}
+	project, channel := searchScopeHash(d.project, ""), searchScopeHash(d.project, d.channel)
+	scope := trigramScopeTerm(project) + " " + trigramScopeTerm(channel)
+	if err := r.exec(`INSERT OR REPLACE INTO search_experience_trigram
+		(rowid,problem,decision,component,applicable_version,conditions,replacement_version,issue_id,scope)
+		VALUES(?,lower(?),lower(?),lower(?),lower(?),lower(?),lower(?),lower(?),?)`, rowID,
+		d.fields[0], d.fields[1], d.fields[2], d.fields[3], d.fields[4], d.fields[5], d.fields[6], scope); err != nil {
+		return err
+	}
+	terms := shortScopeTerm(project) + " " + shortScopeTerm(channel) + shortSearchTerms(d.fields[:]...)
+	return r.exec(`INSERT OR REPLACE INTO search_experience_short(rowid,terms) VALUES(?,?)`, rowID, terms)
+}
+
+func (r repository) searchDocumentID(table, key string, id domain.ID) (int64, error) {
+	var rowID int64
+	err := r.tx.QueryRowContext(r.ctx, "INSERT INTO "+table+"("+key+") VALUES(?) ON CONFLICT("+key+
+		") DO UPDATE SET "+key+"=excluded."+key+" RETURNING id", id).Scan(&rowID)
+	return rowID, dbError(err)
+}
+
+func (r repository) deleteSearchDocument(documents, key, trigram, short string, id domain.ID) error {
+	for _, table := range []string{trigram, short} {
+		if err := r.exec("DELETE FROM "+table+" WHERE rowid=(SELECT id FROM "+documents+" WHERE "+key+"=?)", id); err != nil {
+			return err
+		}
+	}
+	return r.exec("DELETE FROM "+documents+" WHERE "+key+"=?", id)
 }
 
 func searchScopeHash(project, channel domain.ID) [32]byte {
@@ -195,66 +268,72 @@ func shortScopeTerm(scope [32]byte) string {
 	return "s" + hex.EncodeToString(scope[:8])
 }
 
+func searchLower(r rune) rune {
+	if r >= 'A' && r <= 'Z' {
+		return r + ('a' - 'A')
+	}
+	return r
+}
+
 func trigramPhrase(text string) string {
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) || utf8.RuneCountInString(text) < 3 {
 		return ""
 	}
-	return `"` + strings.ReplaceAll(strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
-		}
-		return r
-	}, text), `"`, `""`) + `"`
+	return `"` + strings.ReplaceAll(strings.Map(searchLower, text), `"`, `""`) + `"`
 }
 
-func hanSearchTerm(first, second rune) string {
+func shortSearchGram(first, second rune) uint64 {
+	return uint64(first+1)<<21 | uint64(second+1)
+}
+
+func shortSearchToken(gram uint64) string {
 	var buf [16]byte
-	term := strconv.AppendInt(append(buf[:0], 'h'), int64(first), 16)
-	if second != 0 {
-		term = strconv.AppendInt(append(term, 'x'), int64(second), 16)
-	}
-	return string(term)
+	return string(strconv.AppendUint(append(buf[:0], 'g'), gram, 16))
 }
 
-func hanSearchTerms(parts ...string) string {
-	terms := make(map[string]struct{})
+func shortSearchTerms(parts ...string) string {
+	terms := make(map[uint64]struct{})
 	for _, part := range parts {
-		var previous rune
+		previous := rune(-1)
 		for _, r := range part {
-			if !unicode.Is(unicode.Han, r) {
-				previous = 0
-				continue
-			}
-			terms[hanSearchTerm(r, 0)] = struct{}{}
-			if previous != 0 {
-				terms[hanSearchTerm(previous, r)] = struct{}{}
+			r = searchLower(r)
+			terms[shortSearchGram(r, -1)] = struct{}{}
+			if previous >= 0 {
+				terms[shortSearchGram(previous, r)] = struct{}{}
 			}
 			previous = r
 		}
 	}
-	sorted := make([]string, 0, len(terms))
+	sorted := make([]uint64, 0, len(terms))
 	for term := range terms {
 		sorted = append(sorted, term)
 	}
 	slices.Sort(sorted)
-	if len(sorted) == 0 {
-		return ""
+	var tokens strings.Builder
+	var buf [16]byte
+	for _, term := range sorted {
+		tokens.WriteString(" g")
+		tokens.Write(strconv.AppendUint(buf[:0], term, 16))
 	}
-	return " " + strings.Join(sorted, " ")
+	return tokens.String()
 }
 
-func shortHanPhrase(text string) string {
-	if text == "" || utf8.RuneCountInString(text) > 2 {
+func shortSearchPhrase(text string) string {
+	if !utf8.ValidString(text) || utf8.RuneCountInString(text) > 2 {
 		return ""
 	}
-	var chars [2]rune
-	var n int
-	for _, r := range text {
-		if !unicode.Is(unicode.Han, r) {
-			return ""
-		}
-		chars[n] = r
-		n++
+	return shortSearchPrefix(text)
+}
+
+func shortSearchPrefix(text string) string {
+	if text == "" {
+		return ""
 	}
-	return hanSearchTerm(chars[0], chars[1])
+	first, width := utf8.DecodeRuneInString(text)
+	second := rune(-1)
+	if width < len(text) {
+		next, _ := utf8.DecodeRuneInString(text[width:])
+		second = searchLower(next)
+	}
+	return shortSearchToken(shortSearchGram(searchLower(first), second))
 }
