@@ -34,10 +34,14 @@ func (r repository) ThreadByKey(s domain.Scope, key string) (domain.Thread, erro
 }
 
 func (r repository) SaveThread(t domain.Thread) error {
-	return r.change(`INSERT INTO threads(id,project_id,channel_id,topic_key,title,issue_id,status,origin_message_id,created_at)
+	err := r.change(`INSERT INTO threads(id,project_id,channel_id,topic_key,title,issue_id,status,origin_message_id,created_at)
 		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET topic_key=excluded.topic_key,title=excluded.title,
 		issue_id=excluded.issue_id,status=excluded.status WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id`,
 		domain.NotFound, t.ID, t.ProjectID, t.ChannelID, t.TopicKey, t.Title, t.IssueID, t.Status, nullZero(t.OriginMessageID), stamp(t.CreatedAt))
+	if err == nil {
+		*r.searchDirty = true
+	}
+	return err
 }
 
 const threadFactScope = `f.project_id=?1 AND f.channel_id=?2 AND f.thread_id=?3 AND f.task_id=?4`
@@ -229,8 +233,8 @@ func historySearchMatch(s domain.Scope, q domain.HistoryQuery) (table, match str
 	if phrase := trigramPhrase(q.Text); phrase != "" {
 		return "search_message_trigram", "body : " + phrase + ` AND scope : "` + trigramScopeTerm(searchScopeHash(s.ProjectID, s.ChannelID)) + `"`
 	}
-	if term := shortHanPhrase(q.Text); term != "" {
-		return "search_message_han", term + " AND " + shortScopeTerm(searchScopeHash(s.ProjectID, s.ChannelID))
+	if term := shortSearchPhrase(q.Text); term != "" {
+		return "search_message_short", term + " AND " + shortScopeTerm(searchScopeHash(s.ProjectID, s.ChannelID))
 	}
 	return "", ""
 }

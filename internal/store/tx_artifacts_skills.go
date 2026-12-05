@@ -80,12 +80,13 @@ const skillScope = `(project_id IS NULL OR project_id=?) AND (channel_id IS NULL
 
 const skillSourcePresent = `COALESCE(json_extract(metadata_json,'$.source_missing'),0)=0`
 
-const scopedSkillSelect = `WITH conflicts AS (
-		SELECT name FROM (SELECT DISTINCT name,source_kind,source_uri FROM skill_snapshots s WHERE ` + skillScope + `
-			AND ` + skillSourcePresent + `)
-		GROUP BY name HAVING count(*)>1
-	)
-	SELECT ` + skillColumns + `,c.name IS NOT NULL FROM skill_snapshots s LEFT JOIN conflicts c ON c.name=s.name WHERE ` + skillScope
+const scopedSkillProjection = `SELECT ` + skillColumns + `,EXISTS(
+	SELECT 1 FROM skill_snapshots c WHERE c.name=s.name AND (c.source_kind<>s.source_kind OR c.source_uri<>s.source_uri)
+	AND ` + skillSourcePresent + `
+	AND ` + skillScope + `
+)`
+
+const scopedSkillSelect = scopedSkillProjection + ` FROM skill_snapshots s WHERE ` + skillScope
 
 func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 	var m skillMetadata
@@ -100,13 +101,27 @@ func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 }
 
 func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
+	if text != "" {
+		if err := r.syncSearchIndex(); err != nil {
+			return domain.Page[domain.SkillSnapshot]{}, err
+		}
+	}
+	ordered, err := r.preferSearchPageOrder("search_skill_short_vocab", "search_skill_documents", text, q)
+	if err != nil {
+		return domain.Page[domain.SkillSnapshot]{}, err
+	}
+	query, args := skillsStatement(s, text, ordered)
+	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return []string{s.Name, string(s.ID)} }, query, "s.name, s.id", args...)
+}
+
+func skillsStatement(s domain.Scope, text string, ordered bool) (string, []any) {
 	query := scopedSkillSelect
+	if ordered {
+		query = scopedSkillProjection + ` FROM skill_snapshots s INDEXED BY search_skill_page WHERE ` + skillScope
+	}
 	args := []any{s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID}
 	if text != "" {
 		if table, match := skillSearchMatch(text); table != "" {
-			if err := r.syncSearchIndex(); err != nil {
-				return domain.Page[domain.SkillSnapshot]{}, err
-			}
 			query += ` AND s.id IN (SELECT d.skill_id FROM ` + table +
 				` CROSS JOIN search_skill_documents d ON d.id=` + table + `.rowid WHERE ` + table + ` MATCH ?)`
 			args = append(args, match)
@@ -114,25 +129,21 @@ func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (dom
 		query += ` AND (instr(lower(s.name),lower(?))>0 OR instr(lower(COALESCE(json_extract(s.metadata_json,'$.description'),'')),lower(?))>0)`
 		args = append(args, text, text)
 	}
-	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return []string{s.Name, string(s.ID)} }, query, "s.name, s.id", args...)
+	return query, args
 }
 
 func skillSearchMatch(text string) (table, match string) {
 	if phrase := trigramPhrase(text); phrase != "" {
 		return "search_skill_trigram", phrase
 	}
-	if term := shortHanPhrase(text); term != "" {
-		return "search_skill_han", term
+	if term := shortSearchPhrase(text); term != "" {
+		return "search_skill_short", term
 	}
 	return "", ""
 }
 
 func (r repository) Skill(s domain.Scope, id domain.ID) (domain.SkillSnapshot, error) {
-	return readOne(r, scanSkill, `SELECT `+skillColumns+`,EXISTS(
-		SELECT 1 FROM skill_snapshots c WHERE c.name=s.name AND (c.source_kind<>s.source_kind OR c.source_uri<>s.source_uri)
-		AND `+skillSourcePresent+`
-		AND `+skillScope+`
-	) FROM skill_snapshots s WHERE `+skillScope+` AND s.id=?`, s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID, id)
+	return readOne(r, scanSkill, scopedSkillSelect+` AND s.id=?`, s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID, id)
 }
 
 func (r repository) TurnSkills(turn domain.ID) ([]domain.SkillSnapshot, error) {
@@ -203,12 +214,14 @@ func (r repository) BindSkill(turn, id domain.ID, at time.Time) error {
 		ON CONFLICT(turn_id,skill_snapshot_id) DO NOTHING`, domain.PreconditionFailed, stamp(at), id, turn)
 }
 
-const experienceSelect = `SELECT id,project_id,channel_id,thread_id,problem,decision,component,applicable_version,conditions,
-	original_message_id,COALESCE(confirmation_message_id,''),COALESCE(review_id,''),COALESCE(submission_id,''),
-	COALESCE(task_id,''),COALESCE(artifact_id,''),COALESCE(version_id,''),confirmed_at,selected_at,retired_at,
-	COALESCE(retirement_message_id,''),replacement_version,COALESCE(retirement_review_id,''),
-	COALESCE(retirement_submission_id,''),COALESCE(retirement_task_id,''),COALESCE(retirement_artifact_id,''),
-	COALESCE(retirement_version_id,'') FROM project_experiences WHERE project_id=?`
+const experienceColumns = `e.id,e.project_id,e.channel_id,e.thread_id,e.problem,e.decision,e.component,e.applicable_version,e.conditions,
+	e.original_message_id,COALESCE(e.confirmation_message_id,''),COALESCE(e.review_id,''),COALESCE(e.submission_id,''),
+	COALESCE(e.task_id,''),COALESCE(e.artifact_id,''),COALESCE(e.version_id,''),e.confirmed_at,e.selected_at,e.retired_at,
+	COALESCE(e.retirement_message_id,''),e.replacement_version,COALESCE(e.retirement_review_id,''),
+	COALESCE(e.retirement_submission_id,''),COALESCE(e.retirement_task_id,''),COALESCE(e.retirement_artifact_id,''),
+	COALESCE(e.retirement_version_id,'')`
+
+const experienceSelect = `SELECT ` + experienceColumns + ` FROM project_experiences e WHERE e.project_id=?`
 
 func scanExperience(row scanner) (x domain.ProjectExperience, err error) {
 	var artifact, retiredArtifact domain.ArtifactRef
@@ -230,27 +243,78 @@ func scanExperience(row scanner) (x domain.ProjectExperience, err error) {
 }
 
 func (r repository) Experiences(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
-	query, args := optionalFilter(experienceSelect+` AND (review_id IS NULL OR confirmation_message_id IS NOT NULL OR confirmed_at=selected_at
-		OR NOT EXISTS(SELECT 1 FROM messages m WHERE m.id=project_experiences.original_message_id
-		AND m.created_at>project_experiences.confirmed_at))`, "channel_id", s.ChannelID, []any{s.ProjectID})
-	query, args = scopedRead(query, s, "thread_id", args...)
-	if terms := strings.Fields(text); len(terms) != 0 {
-		query += ` AND NOT EXISTS(SELECT 1 FROM json_each(?) term
-			WHERE instr(lower(component),lower(term.value))=0
-			AND instr(lower(problem),lower(term.value))=0
-			AND instr(lower(decision),lower(term.value))=0
-			AND instr(lower(applicable_version),lower(term.value))=0
-			AND instr(lower(conditions),lower(term.value))=0
-			AND instr(lower(replacement_version),lower(term.value))=0
-			AND NOT EXISTS(SELECT 1 FROM threads t WHERE t.id=project_experiences.thread_id AND instr(lower(t.issue_id),lower(term.value))>0))`
+	terms := strings.Fields(text)
+	if len(terms) != 0 {
+		if err := r.syncSearchIndex(); err != nil {
+			return domain.Page[domain.ProjectExperience]{}, err
+		}
+	}
+	ordered := false
+	if len(terms) == 1 && s.ChannelID != "" {
+		var err error
+		ordered, err = r.preferSearchPageOrder("search_experience_short_vocab", "search_experience_documents", terms[0], q)
+		if err != nil {
+			return domain.Page[domain.ProjectExperience]{}, err
+		}
+	}
+	query, args := experiencesStatement(s, terms, ordered)
+	return readPage(r, scanExperience, q, func(x domain.ProjectExperience) []string { return timeKey(x.ConfirmedAt, x.ID) },
+		query, "e.confirmed_at, e.id", args...)
+}
+
+const experienceVisible = ` AND (e.review_id IS NULL OR e.confirmation_message_id IS NOT NULL OR e.confirmed_at=e.selected_at
+	OR NOT EXISTS(SELECT 1 FROM messages m WHERE m.id=e.original_message_id AND m.created_at>e.confirmed_at))`
+
+const experienceLiteral = ` AND NOT EXISTS(SELECT 1 FROM json_each(?) term
+	WHERE instr(lower(e.component),lower(term.value))=0
+	AND instr(lower(e.problem),lower(term.value))=0
+	AND instr(lower(e.decision),lower(term.value))=0
+	AND instr(lower(e.applicable_version),lower(term.value))=0
+	AND instr(lower(e.conditions),lower(term.value))=0
+	AND instr(lower(e.replacement_version),lower(term.value))=0
+	AND instr(lower(COALESCE(t.issue_id,'')),lower(term.value))=0)`
+
+func experiencesStatement(s domain.Scope, terms []string, ordered bool) (string, []any) {
+	query, args := experienceSelect, []any{s.ProjectID}
+	if len(terms) != 0 {
+		table, match := experienceSearchMatch(s, terms)
+		query = `SELECT ` + experienceColumns + ` FROM ` + table + `
+			CROSS JOIN search_experience_documents d ON d.id=` + table + `.rowid
+			CROSS JOIN project_experiences e ON e.id=d.experience_id
+			LEFT JOIN threads t ON t.id=e.thread_id WHERE ` + table + ` MATCH ? AND e.project_id=?`
+		if ordered {
+			query = `SELECT ` + experienceColumns + ` FROM project_experiences e INDEXED BY search_experience_page_scope
+				LEFT JOIN threads t ON t.id=e.thread_id WHERE e.id IN (
+					SELECT d.experience_id FROM ` + table + ` CROSS JOIN search_experience_documents d ON d.id=` + table + `.rowid
+					WHERE ` + table + ` MATCH ?) AND e.project_id=?`
+		}
+		args = []any{match, s.ProjectID}
+	}
+	query, args = optionalFilter(query+experienceVisible, "e.channel_id", s.ChannelID, args)
+	query, args = scopedRead(query, s, "e.thread_id", args...)
+	if len(terms) != 0 {
+		query += experienceLiteral
 		args = append(args, jsonArray(terms))
 	}
-	return readPage(r, scanExperience, q, func(x domain.ProjectExperience) []string { return timeKey(x.ConfirmedAt, x.ID) },
-		query, "confirmed_at, id", args...)
+	return query, args
+}
+
+func experienceSearchMatch(s domain.Scope, terms []string) (table, match string) {
+	scope := searchScopeHash(s.ProjectID, s.ChannelID)
+	var longest string
+	for _, term := range terms {
+		if len(term) > len(longest) && trigramPhrase(term) != "" {
+			longest = term
+		}
+	}
+	if longest != "" {
+		return "search_experience_trigram", "-scope : " + trigramPhrase(longest) + ` AND scope : "` + trigramScopeTerm(scope) + `"`
+	}
+	return "search_experience_short", shortSearchPrefix(string([]rune(terms[0]))) + " AND " + shortScopeTerm(scope)
 }
 
 func (r repository) Experience(project, id domain.ID) (domain.ProjectExperience, error) {
-	return readOne(r, scanExperience, experienceSelect+` AND id=?`, project, id)
+	return readOne(r, scanExperience, experienceSelect+` AND e.id=?`, project, id)
 }
 
 func (r repository) SaveExperience(x domain.ProjectExperience) error {
@@ -267,7 +331,7 @@ func (r repository) SaveExperience(x domain.ProjectExperience) error {
 			retiredArtifact = *retirement.Artifact
 		}
 	}
-	return r.change(`INSERT INTO project_experiences(id,workspace_id,project_id,channel_id,thread_id,problem,decision,component,
+	err := r.change(`INSERT INTO project_experiences(id,workspace_id,project_id,channel_id,thread_id,problem,decision,component,
 		applicable_version,conditions,original_message_id,confirmation_message_id,review_id,submission_id,task_id,artifact_id,version_id,
 		confirmed_at,selected_at,retirement_id,retired_at,retirement_message_id,replacement_version,retirement_review_id,
 		retirement_submission_id,retirement_task_id,retirement_artifact_id,retirement_version_id)
@@ -288,4 +352,8 @@ func (r repository) SaveExperience(x domain.ProjectExperience) error {
 		nullZero(retirement.SubmissionID), nullZero(retirement.TaskID), nullZero(retiredArtifact.ArtifactID), nullZero(retiredArtifact.VersionID),
 		x.ProjectID, nullZero(x.SubmissionID), x.SubmissionID, x.ChannelID, nullZero(retirement.SubmissionID), retirement.SubmissionID, x.ChannelID,
 		nullZero(artifact.VersionID), artifact.VersionID, artifact.ArtifactID, x.ChannelID)
+	if err == nil {
+		*r.searchDirty = true
+	}
+	return err
 }
