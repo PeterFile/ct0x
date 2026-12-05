@@ -94,7 +94,11 @@ func (s *Service) captureNativeBaseline(ctx context.Context, turn domain.Turn, s
 }
 
 func (s *Service) inspectNativeReconciliation(ctx context.Context, turn domain.Turn, record domain.NativeWorkerRecord) (*domain.NativeReconcileReview, error) {
-	native, ok := s.provider.(domain.NativeExecutionProvider)
+	node, err := s.scopedExecutionNode(ctx, turn.ProjectID)
+	if err != nil || node.ID != record.Scope.NodeID {
+		return nil, domain.PreconditionFailed
+	}
+	native, ok := node.Transport.(domain.NativeExecutionProvider)
 	if !ok || record.Scope.Fingerprint() != record.Lease.ScopeHash || turn.Process.BootID != record.Lease.Worker.BootID {
 		return nil, domain.PreconditionFailed
 	}
@@ -102,7 +106,7 @@ func (s *Service) inspectNativeReconciliation(ctx context.Context, turn domain.T
 	if err != nil || state != domain.ProcessAbsent {
 		return nil, domain.Problem{Code: domain.PreconditionFailed, Message: "尚未核验内核执行端已经停止"}
 	}
-	gated, ok := s.provider.(domain.GatedLaunchProvider)
+	gated, ok := node.Transport.(domain.GatedLaunchProvider)
 	if !ok {
 		return nil, domain.PreconditionFailed
 	}
@@ -113,7 +117,7 @@ func (s *Service) inspectNativeReconciliation(ctx context.Context, turn domain.T
 	if boot != turn.Process.BootID {
 		return nil, domain.Problem{Code: domain.PreconditionFailed, Message: "系统启动代次已改变，当前证据无法核验原执行和写入目录"}
 	}
-	state, err = s.provider.Inspect(ctx, turn.Process)
+	state, err = node.Transport.Inspect(ctx, turn.Process)
 	if err != nil {
 		return nil, err
 	}

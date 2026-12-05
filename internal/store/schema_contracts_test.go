@@ -19,7 +19,7 @@ func seedContractFixture(t *testing.T, dbPath string) *Store {
 	stmts := []string{
 		`INSERT INTO workspaces(id, name, is_default) VALUES('ws1','WS',0)`,
 		`INSERT INTO agent_profiles(id, workspace_id, name, role, provider_id, created_at, updated_at) VALUES('researcher','ws1','Researcher','researcher','pi','` + stamp + `','` + stamp + `'),('preset-general-collaborator','ws1','Analyst','researcher','pi','` + stamp + `','` + stamp + `')`,
-		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at) VALUES('p1','ws1','P1','','/tmp/p1','local','chat_only','` + stamp + `')`,
+		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at) VALUES('p1','ws1','P1','','/tmp/p1',(SELECT id FROM execution_nodes WHERE is_default=1),'chat_only','` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c1','p1','general','','` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c2','p1','ops','','` + stamp + `')`,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, created_at) VALUES('m_temp','p1','c1','Temp Worker','worker','temporary','active','` + stamp + `')`,
@@ -485,17 +485,17 @@ func TestDDLContractMultiDirGrantsAndDecisionsCheck(t *testing.T) {
 
 	// Multi-directory workspace_grants allowed for same member + scope; duplicate same directory rejected.
 	if _, err := st.writeDB.ExecContext(ctx,
-		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, created_at) VALUES('wg1','p1','c1','m_temp','/tmp/d1','/tmp/d1','workspace:/tmp/d1','read_write',?)`,
+		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, node_id, created_at) VALUES('wg1','p1','c1','m_temp','/tmp/d1','/tmp/d1','workspace:/tmp/d1','read_write',(SELECT node_id FROM projects WHERE id='p1'),?)`,
 		stamp); err != nil {
 		t.Fatalf("insert wg1 failed: %v", err)
 	}
 	if _, err := st.writeDB.ExecContext(ctx,
-		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, created_at) VALUES('wg2','p1','c1','m_temp','/tmp/d2','/tmp/d2','workspace:/tmp/d2','read_write',?)`,
+		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, node_id, created_at) VALUES('wg2','p1','c1','m_temp','/tmp/d2','/tmp/d2','workspace:/tmp/d2','read_write',(SELECT node_id FROM projects WHERE id='p1'),?)`,
 		stamp); err != nil {
 		t.Fatalf("multi-directory grant wg2 failed: %v", err)
 	}
 	if _, err := st.writeDB.ExecContext(ctx,
-		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, created_at) VALUES('wg_dup','p1','c1','m_temp','/tmp/d1','/tmp/d1','workspace:/tmp/d1','read_write',?)`,
+		`INSERT INTO workspace_grants(id, project_id, channel_id, member_id, root, resolved_root, resource_key, scope, node_id, created_at) VALUES('wg_dup','p1','c1','m_temp','/tmp/d1','/tmp/d1','workspace:/tmp/d1','read_write',(SELECT node_id FROM projects WHERE id='p1'),?)`,
 		stamp); err == nil {
 		t.Fatalf("expected duplicate active grant on same directory+scope to fail")
 	}

@@ -298,7 +298,7 @@ func seedHistorySearch(t testing.TB, path string, count int) {
 		{ProjectID: "search-project-b", ChannelID: "search-channel-e", ThreadID: "search-thread-e"},
 	}
 	for _, id := range []domain.ID{channels[0].ProjectID, channels[2].ProjectID} {
-		_, err := tx.ExecContext(ctx, `INSERT INTO projects(id,workspace_id,name,created_at) VALUES(?,?,?,?)`, id, defaultWorkspaceID, id, at)
+		_, err := tx.ExecContext(ctx, `INSERT INTO projects(id,workspace_id,name,created_at,node_id) VALUES(?,?,?,?,(SELECT id FROM execution_nodes WHERE is_default=1))`, id, defaultWorkspaceID, id, at)
 		checkHistorySearch(t, err)
 	}
 	for _, c := range channels {

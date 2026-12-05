@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	_ "embed"
 	"errors"
@@ -139,8 +140,14 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 			return nil, storeError("初始化目标数据库失败", err)
 		}
 	} else {
-		if err := verifyExistingTargetDB(abs); err != nil {
+		revision, err := verifyExistingTargetDB(abs)
+		if err != nil {
 			return nil, err
+		}
+		if revision == legacyNodeSchemaRevision {
+			if err := migrateExecutionNodes(abs, mode); err != nil {
+				return nil, storeError("迁移执行节点失败", err)
+			}
 		}
 	}
 
@@ -165,41 +172,52 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	}, nil
 }
 
-func verifyExistingTargetDB(absPath string) error {
+func verifyExistingTargetDB(absPath string) (string, error) {
 	probePath, query, cleanup, err := probeLocation(absPath)
 	if err != nil {
-		return storeError("准备只读探测失败", err)
+		return "", storeError("准备只读探测失败", err)
 	}
 	defer cleanup()
 	probeDB, err := openReadOnlySQLite(probePath, query)
 	if err != nil {
-		return storeError("只读探测数据库失败", err)
+		return "", storeError("只读探测数据库失败", err)
 	}
-	var uv int
-	if err := probeDB.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil {
-		return storeError("读取数据库版本失败", errors.Join(err, probeDB.Close()))
-	}
-	var family, rev string
-	hasMeta := tableExists(probeDB, "schema_meta")
-	if hasMeta {
-		_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
-		_ = probeDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
-	}
-	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily || rev != TargetSchemaRev ||
-		!tableExists(probeDB, "provider_binary_choices") || !tableExists(probeDB, "provider_observations") ||
-		!hasProviderSnapshotSchema(probeDB) || !hasDecisionReporterSchema(probeDB) {
-		closeErr := probeDB.Close()
-		if closeErr != nil {
-			return storeError("关闭探测连接失败", closeErr)
-		}
-		return fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持 target_v1 %s（user_version=%d），已拒绝启动且未覆盖原文件", domain.Invalid, uv, TargetSchemaRev, TargetUserVersion)
+	revision, err := inspectTargetSchema(probeDB)
+	if err != nil {
+		return "", errors.Join(err, probeDB.Close())
 	}
 	ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
 	closeErr := probeDB.Close()
 	if chkErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 {
-		return fmt.Errorf("%w：既有目标数据库完整性校验失败（ic=%s fk=%d err=%v close=%v）", domain.Invalid, ic, fkCount, chkErr, closeErr)
+		return "", fmt.Errorf("%w：既有目标数据库完整性校验失败（ic=%s fk=%d err=%v close=%v）", domain.Invalid, ic, fkCount, chkErr, closeErr)
 	}
-	return nil
+	return revision, nil
+}
+
+type schemaQueries interface {
+	QueryRow(string, ...any) *sql.Row
+	Query(string, ...any) (*sql.Rows, error)
+}
+
+func inspectTargetSchema(db schemaQueries) (string, error) {
+	var uv int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil {
+		return "", storeError("读取数据库版本失败", err)
+	}
+	var family, rev string
+	hasMeta := tableExists(db, "schema_meta")
+	if hasMeta {
+		_ = db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
+		_ = db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
+	}
+	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily ||
+		(rev != TargetSchemaRev && rev != legacyNodeSchemaRevision) ||
+		!tableExists(db, "provider_binary_choices") || !tableExists(db, "provider_observations") ||
+		!hasProviderSnapshotSchema(db) || !hasDecisionReporterSchema(db) || !hasExecutionNodeLayout(db, rev) {
+		return "", fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持 target_v1 %s 或可迁移的 %s（user_version=%d），已拒绝启动且未覆盖原文件",
+			domain.Invalid, uv, TargetSchemaRev, legacyNodeSchemaRevision, TargetUserVersion)
+	}
+	return rev, nil
 }
 
 func probeLocation(path string) (string, string, func(), error) {
@@ -254,20 +272,20 @@ func openReadOnlySQLite(absPath, query string) (*sql.DB, error) {
 	return db, nil
 }
 
-func tableExists(db *sql.DB, name string) bool {
+func tableExists(db schemaQueries, name string) bool {
 	var cnt int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&cnt)
 	return cnt > 0
 }
 
-func hasProviderSnapshotSchema(db *sql.DB) bool {
+func hasProviderSnapshotSchema(db schemaQueries) bool {
 	var present bool
 	err := db.QueryRow(`SELECT EXISTS(
 		SELECT 1 FROM pragma_table_info('provider_status_snapshots') WHERE name='executable_identity' AND pk=5)`).Scan(&present)
 	return err == nil && present
 }
 
-func hasDecisionReporterSchema(db *sql.DB) bool {
+func hasDecisionReporterSchema(db schemaQueries) bool {
 	var present bool
 	err := db.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='decision_reporters')
@@ -286,6 +304,10 @@ func removeSQLiteFiles(base string) {
 }
 
 func CheckIntegrityAndFK(db *sql.DB) (string, int, error) {
+	return checkIntegrityAndFK(db)
+}
+
+func checkIntegrityAndFK(db schemaQueries) (string, int, error) {
 	var ic string
 	if err := db.QueryRow(`PRAGMA integrity_check`).Scan(&ic); err != nil {
 		return "", 0, err
@@ -400,6 +422,9 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO workspaces(id,name,is_default) VALUES(?, '默认工作空间', 1)`, defaultWorkspaceID); err != nil {
+		return errors.Join(err, tx.Rollback(), db.Close())
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO execution_nodes(id,is_default) VALUES(?,1)`, rand.Text()); err != nil {
 		return errors.Join(err, tx.Rollback(), db.Close())
 	}
 	if err := tx.Commit(); err != nil {

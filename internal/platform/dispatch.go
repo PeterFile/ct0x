@@ -14,24 +14,32 @@ func readyProvider(status domain.ProviderStatus) bool {
 }
 
 func (s *Service) alternateModelCandidate(status domain.ProviderStatus) func(string) bool {
+	return alternateModelCandidateFor(s.provider, status)
+}
+
+func alternateModelCandidateFor(transport domain.Provider, status domain.ProviderStatus) func(string) bool {
 	if status.Transport == domain.TerminalTransport {
 		return nil
 	}
 	selection := status.Selection()
-	if p, ok := s.provider.(domain.ModelAccountProvider); ok && status.Install == domain.InstallPresent && selection.Bound() {
+	if p, ok := transport.(domain.ModelAccountProvider); ok && status.Install == domain.InstallPresent && selection.Bound() {
 		return p.AlternateModelCandidate(selection)
 	}
 	return nil
 }
 
 func (s *Service) canScheduleMember(status domain.ProviderStatus, model string) bool {
+	return canScheduleMemberOn(s.provider, status, model)
+}
+
+func canScheduleMemberOn(transport domain.Provider, status domain.ProviderStatus, model string) bool {
 	if readyProvider(status) {
 		return true
 	}
 	if model == "" {
 		return false
 	}
-	candidate := s.alternateModelCandidate(status)
+	candidate := alternateModelCandidateFor(transport, status)
 	return candidate != nil && candidate(model)
 }
 
@@ -65,6 +73,10 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 		if intent.Investigation != nil {
 			return replayInvestigation(tx, events, intent, m)
 		}
+		node, err := s.projectExecutionNode(tx, intent.ProjectID)
+		if err != nil {
+			return err
+		}
 		proposal, routed, err := messageRouteProposal(tx, m)
 		if err != nil {
 			return err
@@ -94,7 +106,7 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 			for _, member := range page.Items {
 				if member.TaskID != "" || (member.ThreadID != "" && member.ThreadID != intent.ThreadID) ||
 					(len(p.AllowedWorkerIDs) != 0 && member.ID != p.CoordinatorMemberID && !slices.Contains(p.AllowedWorkerIDs, member.ID)) ||
-					!s.canScheduleMember(s.providerStatus(member.ProviderID), member.Model) {
+					!canScheduleMemberOn(node.Transport, s.nodeProviderStatus(node, member.ProviderID), member.Model) {
 					continue
 				}
 				rank := len(proposal.Speakers) + 2
@@ -122,13 +134,13 @@ func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) er
 			var in domain.MemberInput
 			kind := domain.PresetJoin
 			if p.ID == "" || (p.Enabled && p.AllowZeroMemberPreset) {
-				profile, err := s.dispatchProfile(tx, p.PreferredProfileID, proposal.Speakers)
+				profile, err := s.dispatchProfile(tx, node, p.PreferredProfileID, proposal.Speakers)
 				if err != nil {
 					return err
 				}
 				in.ProfileID = profile.ID
 			}
-			if in.ProfileID == "" && p.Enabled && p.AllowZeroMemberCreate && readyProvider(s.providerStatus(p.DefaultProviderID)) {
+			if in.ProfileID == "" && p.Enabled && p.AllowZeroMemberCreate && readyProvider(s.nodeProviderStatus(node, p.DefaultProviderID)) {
 				kind = domain.CreatedJoin
 				in.Name, in.Role, in.ProviderID, in.Model = "协作成员", "讨论与澄清", p.DefaultProviderID, p.DefaultModel
 			}
@@ -190,10 +202,10 @@ func dispatchOwner(tx domain.Reader, scope domain.Scope) (domain.ID, error) {
 	return owners[0], nil
 }
 
-func (s *Service) dispatchProfile(tx domain.Reader, preferred domain.ID, speakers []routeproposal.Speaker) (domain.AgentProfile, error) {
+func (s *Service) dispatchProfile(tx domain.Reader, node *executionNode, preferred domain.ID, speakers []routeproposal.Speaker) (domain.AgentProfile, error) {
 	usable := func(p domain.AgentProfile) bool {
 		_, toolsUsable := profileTools(p)
-		return p.ArchivedAt == nil && len(p.PermissionRequirements) == 0 && toolsUsable && readyProvider(s.providerStatus(p.ProviderID))
+		return p.ArchivedAt == nil && len(p.PermissionRequirements) == 0 && toolsUsable && readyProvider(s.nodeProviderStatus(node, p.ProviderID))
 	}
 
 	candidates := make([]domain.ID, 0, len(speakers)+1)

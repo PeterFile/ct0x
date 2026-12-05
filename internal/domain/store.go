@@ -133,7 +133,8 @@ type DiscussionBranch struct {
 }
 
 type ResourceClaim struct {
-	Key string
+	Key    string
+	NodeID ExecutionNodeID
 	Scope
 	TurnID    ID
 	AttemptID ID
@@ -182,6 +183,7 @@ type Store interface {
 }
 
 type Reader interface {
+	DefaultExecutionNode() (ExecutionNodeID, error)
 	Workspace() (Workspace, error)
 	Idempotency(IdempotencyRecord) (*IdempotencyRecord, error)
 	ProviderSnapshot(ProviderSelection) (ProviderStatus, error)
@@ -302,6 +304,7 @@ type Reader interface {
 }
 
 type Transaction interface {
+	InsertExecutionNode(ExecutionNodeID) error
 	Reader
 	SaveProviderSnapshot(ProviderStatus) error
 	SaveProviderObservation(ProviderStatus) error

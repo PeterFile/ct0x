@@ -84,7 +84,7 @@ func (s *Service) ObserveMCP(ctx context.Context, id domain.ExecutionIdentity) {
 		run.mcp.Store(true)
 		return
 	}
-	_ = s.db.View(ctx, func(r domain.Reader) error {
+	_ = s.read(ctx, func(r domain.Reader) error {
 		a, err := boundAccess(r, id)
 		if err != nil {
 			return err

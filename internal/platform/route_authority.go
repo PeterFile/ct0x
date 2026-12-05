@@ -7,12 +7,11 @@ import (
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/workspacefs"
 )
 
 type routedDirectory struct {
 	grantID      domain.ID
-	nodeID       string
+	nodeID       domain.ExecutionNodeID
 	path         string
 	key          string
 	projectBound bool
@@ -62,11 +61,11 @@ func directoryTarget(r domain.Reader, scope domain.Scope, work routeproposal.Wor
 		}
 		target = routedDirectory{nodeID: project.NodeID, path: project.RootPath}
 	}
-	path, key, _, err := workspacefs.ResolveRoot(target.path)
-	if err != nil || path != target.path || (target.key != "" && target.key != key) {
+	root, err := resolveExecutionRoot(r, target.nodeID, target.path)
+	if err != nil || root.Path != target.path || (target.key != "" && target.key != root.ResourceKey) {
 		return routedDirectory{}, "目录不存在或物理身份已变化，请重新确认", nil
 	}
-	target.key = key
+	target.key = root.ResourceKey
 	target.projectBound = project.RootPath != "" && containsPath(project.RootPath, target.path)
 	return target, "", nil
 }

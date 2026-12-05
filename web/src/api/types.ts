@@ -48,7 +48,7 @@ export interface ProjectInput {
 export interface Project extends ProjectInput {
   id: ID;
   workspace_id: ID;
-  node_id: "local";
+  node_id: string;
   created_at: Timestamp;
   default_channel_id?: ID;
   archived_at?: Timestamp;
@@ -157,7 +157,7 @@ export interface WorkspaceGrant extends GrantInput, Scope {
   id: ID;
   resolved_root: string;
   resource_key: string;
-  node_id: "local";
+  node_id: string;
   status: "active" | "revoked";
   created_at: Timestamp;
   revoked_at?: Timestamp;

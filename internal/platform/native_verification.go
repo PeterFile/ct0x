@@ -64,7 +64,7 @@ func (s *Service) captureAuthorVerificationTree(ctx context.Context, job run, re
 		receipt.NativeWorker == nil || !receipt.NativeWorker.Drained {
 		return empty, nil
 	}
-	err := s.db.View(ctx, func(r domain.Reader) error {
+	err := s.read(ctx, func(r domain.Reader) error {
 		turn, err := r.Turn(job.turn.ID)
 		if err != nil {
 			return err
@@ -303,7 +303,7 @@ func (s *Service) preparePinnedVerifier(ctx context.Context, job run) (*prepared
 	return prepared, verifiedNativeScope(job.project.NodeID, *prepared), nil
 }
 
-func verifiedNativeScope(node string, plan preparedPinnedVerification) *domain.NativeExecutionScope {
+func verifiedNativeScope(node domain.ExecutionNodeID, plan preparedPinnedVerification) *domain.NativeExecutionScope {
 	return &domain.NativeExecutionScope{NodeID: node, WorkingDir: plan.tree.Path,
 		Roots: []domain.NativeExecutionRoot{{GrantID: plan.target.RequestID, ResourceKey: plan.tree.ResourceKey, Path: plan.tree.Path}}}
 }

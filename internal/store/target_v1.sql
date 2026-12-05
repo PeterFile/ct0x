@@ -67,6 +67,14 @@ CREATE TABLE workspaces (
     is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1))
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE execution_nodes (
+    id TEXT PRIMARY KEY NOT NULL CHECK(trim(id) <> ''),
+    is_default INTEGER NOT NULL CHECK(is_default IN (0, 1))
+) STRICT, WITHOUT ROWID;
+
+CREATE UNIQUE INDEX idx_execution_nodes_default
+    ON execution_nodes(is_default) WHERE is_default = 1;
+
 CREATE TABLE agent_profiles (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
@@ -94,12 +102,14 @@ CREATE TABLE projects (
     description TEXT NOT NULL DEFAULT '',
     -- Deliberately NOT UNIQUE: multiple distinct projects may target the exact same directory.
     root_path TEXT NOT NULL DEFAULT '',
-    node_id TEXT NOT NULL DEFAULT 'local' CHECK(node_id = 'local'),
+    node_id TEXT NOT NULL,
     -- Decision 2C: default policy template is `chat_only` ("opening a folder != granting permissions").
     default_policy_tier TEXT NOT NULL DEFAULT 'chat_only'
         CHECK(default_policy_tier IN ('chat_only', 'read_only_collab', 'authorized_write')),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
-    archived_at TEXT
+    archived_at TEXT,
+    UNIQUE(id, node_id),
+    FOREIGN KEY(node_id) REFERENCES execution_nodes(id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE channels (
@@ -199,7 +209,7 @@ CREATE TABLE workspace_grants (
     resolved_root TEXT NOT NULL CHECK(resolved_root <> ''),
     resource_key TEXT NOT NULL CHECK(resource_key LIKE 'workspace:%'),
     scope TEXT NOT NULL CHECK(scope IN ('read_only', 'read_write')),
-    node_id TEXT NOT NULL DEFAULT 'local' CHECK(node_id = 'local'),
+    node_id TEXT NOT NULL,
     authorized_by TEXT NOT NULL DEFAULT 'user' CHECK(authorized_by = 'user'),
     status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'revoked')),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
@@ -207,7 +217,8 @@ CREATE TABLE workspace_grants (
     revoked_by TEXT,
     CHECK((status = 'revoked') = (revoked_at IS NOT NULL)),
     FOREIGN KEY(member_id, project_id, channel_id)
-        REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
+        REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT,
+    FOREIGN KEY(project_id, node_id) REFERENCES projects(id, node_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 -- Explicit artifact-version read grants (cross-thread/delivery artifact disclosure never implicit).
@@ -993,7 +1004,8 @@ END;
 
 -- Exclusive execution resource locks (held across active & unknown states; released only on terminal receipt or formal reconciliation).
 CREATE TABLE resource_claims (
-    resource_key TEXT PRIMARY KEY NOT NULL CHECK(resource_key <> ''),
+    node_id TEXT NOT NULL,
+    resource_key TEXT NOT NULL CHECK(resource_key <> ''),
     project_id TEXT NOT NULL,
     channel_id TEXT NOT NULL,
     turn_id TEXT NOT NULL,
@@ -1003,7 +1015,9 @@ CREATE TABLE resource_claims (
     FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
     FOREIGN KEY(turn_id, project_id, channel_id) REFERENCES turns(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(attempt_id, project_id, channel_id) REFERENCES attempts(id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(holder_member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
+    FOREIGN KEY(holder_member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT,
+    PRIMARY KEY(node_id, resource_key),
+    FOREIGN KEY(project_id, node_id) REFERENCES projects(id, node_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
 -- Converged workspace write operations + terminal/unknown receipts.
@@ -1263,6 +1277,10 @@ WHEN OLD.status IN ('revoked', 'superseded')
   OR NEW.grant_ids_json <> OLD.grant_ids_json
   OR NEW.created_at <> OLD.created_at
 BEGIN SELECT RAISE(ABORT, 'mandates core terms are immutable and revoked/superseded mandates cannot mutate'); END;
+
+CREATE TRIGGER project_execution_node_immutable BEFORE UPDATE OF node_id ON projects
+WHEN NEW.node_id <> OLD.node_id
+BEGIN SELECT RAISE(ABORT, 'project execution node is immutable'); END;
 
 CREATE TRIGGER workspace_grants_no_delete BEFORE DELETE ON workspace_grants
 BEGIN SELECT RAISE(ABORT, 'workspace_grants cannot be deleted'); END;

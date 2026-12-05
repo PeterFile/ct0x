@@ -47,11 +47,14 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 	}
 
 	routes := restRoutes(service)
+	if nodes, ok := service.(interface{ DefaultExecutionNode() domain.ExecutionNodeID }); ok {
+		config.ExecutionNodeID = nodes.DefaultExecutionNode()
+	}
 	if terminals, ok := service.(domain.TerminalService); ok {
 		routes = append(routes, terminalRoutes(terminals)...)
 	}
 	routes = append(routes,
-		directoryRoute(config.DataDir),
+		directoryRoute(config.DataDir, config.ExecutionNodeID),
 		Route{http.MethodGet, "/healthz", func(w http.ResponseWriter, r *http.Request) {
 			WriteJSON(w, http.StatusOK, struct {
 				Status      string `json:"status"`

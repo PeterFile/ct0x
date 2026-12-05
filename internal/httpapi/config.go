@@ -5,14 +5,17 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"agentworkspace/internal/domain"
 )
 
 type Config struct {
-	Address     string
-	DevOrigin   string
-	DataDir     string
-	SQLiteSync  string
-	UserVersion int
+	Address         string
+	DevOrigin       string
+	DataDir         string
+	SQLiteSync      string
+	UserVersion     int
+	ExecutionNodeID domain.ExecutionNodeID
 }
 
 func ValidateDevOrigin(origin string) error {

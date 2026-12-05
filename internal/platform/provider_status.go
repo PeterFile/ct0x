@@ -321,6 +321,9 @@ func (s *Service) bindProviderRun(job run, e domain.ProviderEvent) {
 }
 
 func (s *Service) observeProviderRun(tx domain.Transaction, events *[]domain.Event, job run, settledState domain.RunState, receipt domain.ExecutionReceipt, native string) error {
+	if job.node != nil && job.node.ID != s.defaultNode {
+		return nil
+	}
 	if receipt.Process.PID <= 1 || receipt.Provider == nil || receipt.Provider.Selection.ID != job.member.ProviderID {
 		return nil
 	}

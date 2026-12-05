@@ -24,7 +24,11 @@ func TestTerminalLedgerOpensAnExistingR6AndFencesScopedRuns(t *testing.T) {
 	run := domain.TerminalRun{ID: "run", Scope: scope, ProviderID: "terminal-demo", State: domain.TerminalStarting,
 		CreatedAt: at, UpdatedAt: at}
 	err = db.Update(t.Context(), func(tx domain.Transaction) error {
-		project := domain.Project{ID: scope.ProjectID, WorkspaceID: defaultWorkspaceID, NodeID: "local",
+		node, err := tx.DefaultExecutionNode()
+		if err != nil {
+			return err
+		}
+		project := domain.Project{ID: scope.ProjectID, WorkspaceID: defaultWorkspaceID, NodeID: node,
 			ProjectInput: domain.ProjectInput{Name: "原项目", PolicyTier: domain.ChatOnly}, CreatedAt: at}
 		if err := tx.InsertProject(project); err != nil {
 			return err

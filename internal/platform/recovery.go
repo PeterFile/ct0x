@@ -236,7 +236,9 @@ func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
 	for _, turn := range turns {
 		s.events.PublishLiveActivity(turn.Scope, turn.ID, turn.MemberID, domain.ProviderActivity{State: domain.RunCancelRequested})
 		if turn.Process.PID > 1 {
-			_ = s.provider.Cancel(signalCtx, turn.Process, turn.ClaimToken)
+			if node, err := s.scopedExecutionNode(signalCtx, turn.ProjectID); err == nil {
+				_ = node.Transport.Cancel(signalCtx, turn.Process, turn.ClaimToken)
+			}
 		}
 	}
 }
@@ -248,6 +250,7 @@ type observation struct {
 
 type reconciliation struct {
 	turn       domain.Turn
+	node       *executionNode
 	operations []domain.WorkspaceOperation
 	grants     []domain.WorkspaceGrant
 	native     *domain.NativeWorkerRecord
@@ -286,6 +289,10 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if !reconcilableVerificationAttempt(t, in.Process, snapshot.volume, snapshot.darwin) {
 			return snapshot, nil
 		}
+		snapshot.node, err = s.projectExecutionNode(r, t.ProjectID)
+		if err != nil {
+			return snapshot, domain.Problem{Code: domain.PreconditionFailed, Message: "原执行节点不可用，无法核验进程和写入证据"}
+		}
 		worker, err := r.NativeWorkerRecord(t.Scope, t.ID)
 		if err == nil {
 			snapshot.native = &worker
@@ -312,7 +319,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				return snapshot, err
 			}
 			for _, grant := range page.Items {
-				if keys[grant.ResourceKey] != grant.MemberID {
+				if grant.NodeID != snapshot.node.ID || keys[grant.ResourceKey] != grant.MemberID {
 					continue
 				}
 				delete(keys, grant.ResourceKey)
@@ -329,11 +336,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				return snapshot, err
 			}
 			for _, claim := range claims {
-				if keys[claim.Key] != claim.MemberID || claim.AttemptID != a.ID {
+				if claim.NodeID != snapshot.node.ID || keys[claim.Key] != claim.MemberID || claim.AttemptID != a.ID {
 					continue
 				}
 				delete(keys, claim.Key)
-				snapshot.grants = append(snapshot.grants, domain.WorkspaceGrant{GrantInput: domain.GrantInput{MemberID: claim.MemberID}, ResourceKey: claim.Key, ResolvedRoot: a.Worktree.Path})
+				snapshot.grants = append(snapshot.grants, domain.WorkspaceGrant{GrantInput: domain.GrantInput{MemberID: claim.MemberID}, ResourceKey: claim.Key, ResolvedRoot: a.Worktree.Path, NodeID: claim.NodeID})
 			}
 		}
 		if len(keys) > 0 {
@@ -357,7 +364,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		} else if snapshot.darwin != nil {
 			probeErr = s.inspectDarwinVerificationReconciliation(ctx, snapshot.turn, *snapshot.darwin)
 		} else {
-			state, err := s.provider.Inspect(ctx, in.Process)
+			state, err := snapshot.node.Transport.Inspect(ctx, in.Process)
 			if err != nil {
 				probeErr = err
 			} else if state != domain.ProcessAbsent {
@@ -371,7 +378,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				if snapshot.volume != nil {
 					o, err = observeVolumeOperation(ctx, snapshot.turn, fencedVolume, op)
 				} else {
-					o, err = observeOperation(ctx, snapshot.grants, op)
+					o, err = s.observeOperation(ctx, snapshot.grants, op)
 				}
 				if err != nil {
 					probeErr = err
@@ -550,13 +557,13 @@ func reconcilableAttempt(t domain.Turn, process domain.ProcessIdentity, volume *
 	return reconcilable(t, process) || volume != nil && t.Process == process && unlaunchedVolumeAttempt(t, *volume)
 }
 
-func observeOperation(ctx context.Context, grants []domain.WorkspaceGrant, op domain.WorkspaceOperation) (observation, error) {
+func (s *Service) observeOperation(ctx context.Context, grants []domain.WorkspaceGrant, op domain.WorkspaceOperation) (observation, error) {
 	out := observation{detail: domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash, PreimageExists: op.PreimageExists}}
 	for _, grant := range grants {
 		if grant.ResourceKey != op.ResourceKey || grant.MemberID != op.MemberID {
 			continue
 		}
-		root, err := openGrant(grant)
+		root, err := s.openGrant(grant)
 		if err != nil {
 			return out, err
 		}
@@ -568,10 +575,14 @@ func observeOperation(ctx context.Context, grants []domain.WorkspaceGrant, op do
 	return out, domain.PreconditionFailed
 }
 
-func openGrant(g domain.WorkspaceGrant) (*workspacefs.Root, error) {
-	path, key, identity, err := workspacefs.ResolveRoot(g.ResolvedRoot)
-	if err != nil || key != g.ResourceKey || path != g.ResolvedRoot {
+func (s *Service) openGrant(g domain.WorkspaceGrant) (*workspacefs.Root, error) {
+	node, err := s.executionNode(g.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	directory, err := node.ResolveRoot(g.ResolvedRoot)
+	if err != nil || directory.ResourceKey != g.ResourceKey || directory.Path != g.ResolvedRoot {
 		return nil, domain.PreconditionFailed
 	}
-	return workspacefs.Open(path, identity)
+	return workspacefs.Open(directory.LocalPath, directory.Identity)
 }
