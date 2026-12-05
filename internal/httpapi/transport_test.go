@@ -410,7 +410,7 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 			}
 		}
 	}
-	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != 19 {
+	if err := json.Unmarshal(list.Body.Bytes(), &definitions); err != nil || list.Code != 200 || len(definitions.Result.Tools) != domain.MemberToolCount {
 		t.Fatalf("tools/list: %d %s (%v)", list.Code, list.Body.String(), err)
 	}
 	names := make(map[string]bool)
@@ -425,6 +425,9 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 				t.Fatalf("submission schema exposes unexpected arguments: %v", properties)
 			}
 		}
+	}
+	if !names[string(domain.ToolReadArtifact)] || !names[string(domain.ToolListWorkspaceDirectory)] {
+		t.Fatalf("workspace read and list tools must both be advertised: %v", names)
 	}
 	parameters := `"idempotency_key":"write-1","title":"题目","acceptance":"标准"`
 	call := func(tool, args string) *httptest.ResponseRecorder {
@@ -443,6 +446,10 @@ func TestMCPToolIdentityForgingRejected(t *testing.T) {
 		{"list_members", `"limit":1,"limit":2`},
 		{"list_members", `"limit":null`},
 		{"list_members", `"Limit":1`},
+		{"list_workspace_directory", `"read_grant_id":"grant","project_id":"forged"`},
+		{"list_workspace_directory", `"path":"."`},
+		{"read_artifact", `"read_grant_id":"grant","path":"data","caller_id":"forged"`},
+		{"read_artifact", `"read_grant_id":"grant","path":"data","offset":-1`},
 		{"create_task", `"title":"题目","acceptance":"标准"`},
 		{"unknown", ``},
 	} {
