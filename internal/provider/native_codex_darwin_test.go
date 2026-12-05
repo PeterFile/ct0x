@@ -606,7 +606,7 @@ func darwinSyntheticCodeModeOutput(raw json.RawMessage) (string, int) {
 	return output.String(), sessionID
 }
 
-func TestDarwinCodexWorkerGitUsesPublicToolchain(t *testing.T) {
+func TestDarwinCodexWorkerGitUsesDiscoveredToolchain(t *testing.T) {
 	root := darwinCodexFixtureDirectory(t)
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	worktree, worker := filepath.Join(root, "worktree"), filepath.Join(root, "worker")
@@ -615,24 +615,28 @@ func TestDarwinCodexWorkerGitUsesPublicToolchain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	toolchains, basePath := darwinNativeToolchainRoots()
 	profile := darwinNativeProfile{
-		readTrees:  append(toolchains, worker, worktree),
+		readTrees:  []string{worker, worktree},
 		writeTrees: []string{worker, worktree},
 		denyWrites: []string{filepath.Join(worktree, ".git")},
 	}
-	path, err := darwinCodexWorkerGitPath(worker, basePath, &profile)
+	path, err := installDarwinWorkerTools(t.Context(), worker, "", &profile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path == basePath {
-		t.Skip("Apple Command Line Tools Git is unavailable")
+	launcher := filepath.Join(worker, "tool-bin", "git")
+	gitExec, err := filepath.EvalSymlinks(launcher)
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("a local Git toolchain is unavailable")
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 	env := []string{"PATH=" + path, "HOME=" + worker, "TMPDIR=" + worker, "LC_ALL=C",
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0"}
 	git := func(args ...string) {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), darwinCommandLineToolsGit, args...)
+		cmd := exec.CommandContext(t.Context(), gitExec, args...)
 		cmd.Dir, cmd.Env = worktree, env
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("fixture Git failed: %v\n%s", err, out)
@@ -650,7 +654,6 @@ func TestDarwinCodexWorkerGitUsesPublicToolchain(t *testing.T) {
 	git("-c", "user.name=Synthetic Author", "-c", "user.email=synthetic@example.invalid", "commit", "-m", "Initial")
 	write("after\n")
 
-	launcher := filepath.Join(worker, "git-bin", "git")
 	cmd, err := profile.sandboxedCommand(filepath.Join(root, "worker.sbpl"), "/bin/sh", worktree, env, []string{"-ec", `
 command -v git
 git --exec-path
@@ -665,7 +668,7 @@ if /bin/chmod u+w "$1" 2>/dev/null; then exit 1; fi
 		t.Fatalf("sandboxed read-only Git failed: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		launcher, "/Library/Developer/CommandLineTools/usr/libexec/git-core", "-before\n+after\n",
+		launcher, "-before\n+after\n",
 	} {
 		if !bytes.Contains(out, []byte(want)) {
 			t.Fatalf("sandboxed Git output missing %q:\n%s", want, out)

@@ -24,7 +24,6 @@ import (
 )
 
 const darwinNativeCodexVersion = "0.172.0"
-const darwinCommandLineToolsGit = "/Library/Developer/CommandLineTools/usr/bin/git"
 
 const darwinNativeCodexConfig = `approval_policy = "never"
 check_for_update_on_startup = false
@@ -180,8 +179,7 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	}
 	proxyAddress := run.egress.listener.Addr().String()
 	loopback := []string{proxyAddress}
-	toolchains, path := darwinNativeToolchainRoots()
-	workerPolicy := darwinNativeProfile{readTrees: append(toolchains, workerDir),
+	workerPolicy := darwinNativeProfile{readTrees: []string{workerDir},
 		readFiles:  []string{executable, filepath.Join(filepath.Dir(filepath.Dir(executable)), "codex-package.json")},
 		writeTrees: []string{workerDir}, denyWrites: []string{req.CWD}}
 	if !readOnly {
@@ -193,7 +191,7 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	for _, root := range req.NativeScope.Roots {
 		workerPolicy.readTrees = append(workerPolicy.readTrees, root.Path)
 	}
-	path, err = darwinCodexWorkerGitPath(workerDir, path, &workerPolicy)
+	path, err := installDarwinWorkerTools(ctx, workerDir, "", &workerPolicy)
 	if err != nil {
 		return nil, err
 	}
@@ -290,29 +288,6 @@ func verifyDarwinCodexRequest(req domain.RunRequest, scratch string) error {
 		}
 	}
 	return nil
-}
-
-func darwinCodexWorkerGitPath(workerDir, path string, profile *darwinNativeProfile) (string, error) {
-	info, err := os.Lstat(darwinCommandLineToolsGit)
-	if errors.Is(err, os.ErrNotExist) {
-		return path, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return path, nil
-	}
-	bin := filepath.Join(workerDir, "git-bin")
-	if err := os.Mkdir(bin, 0700); err != nil {
-		return "", err
-	}
-	launcher := "#!/bin/sh\nexec " + darwinCommandLineToolsGit + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(launcher), 0500); err != nil {
-		return "", err
-	}
-	profile.denyWrites = append(profile.denyWrites, bin)
-	return bin + ":" + path, nil
 }
 
 func darwinWorkerShellConfig(env []string) string {

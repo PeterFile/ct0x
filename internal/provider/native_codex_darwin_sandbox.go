@@ -114,29 +114,6 @@ func darwinFileRule(writer *strings.Builder, verdict, operation, filter string, 
 	writer.WriteString(")\n")
 }
 
-func darwinNativeToolchainRoots() ([]string, string) {
-	roots := make([]string, 0, 4)
-	path := []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
-	for _, candidate := range []string{"/usr/local/bin/go", "/opt/homebrew/bin/go", "/usr/local/go/bin/go"} {
-		real, err := filepath.EvalSymlinks(candidate)
-		if err != nil || filepath.Base(real) != "go" || filepath.Base(filepath.Dir(real)) != "bin" {
-			continue
-		}
-		root := filepath.Dir(filepath.Dir(real))
-		for _, expected := range []string{"/usr/local/Cellar/go/", "/opt/homebrew/Cellar/go/", "/usr/local/go"} {
-			if root == expected || strings.HasPrefix(root, expected) {
-				roots = append(roots, root)
-				path = append(path, filepath.Join(root, "bin"))
-				break
-			}
-		}
-	}
-	if info, err := os.Stat("/Library/Developer/CommandLineTools"); err == nil && info.IsDir() {
-		roots = append(roots, "/Library/Developer/CommandLineTools")
-	}
-	return roots, strings.Join(path, ":")
-}
-
 func (profile darwinNativeProfile) sandboxedCommand(policy, binary, directory string, env, args []string) (*exec.Cmd, error) {
 	if _, err := os.Stat(darwinSandbox); err != nil {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: "macOS 原生执行需要系统 Seatbelt 启动器"}
