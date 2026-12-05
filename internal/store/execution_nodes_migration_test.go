@@ -11,6 +11,29 @@ import (
 
 func TestExecutionNodeLayoutMigratesR6AndPreservesArchivedProject(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
+	raw := legacyExecutionNodeFixture(t, path)
+	_, err := raw.Exec(`
+		INSERT INTO projects(id,workspace_id,name,root_path,created_at,archived_at)
+		VALUES('original-project','workspace-default','旧项目','/repo','2026-12-04T00:00:00Z','2026-12-05T00:00:00Z');
+		INSERT INTO channels(id,project_id,name,created_at,archived_at)
+		VALUES('original-channel','original-project','旧频道','2026-12-04T00:00:00Z','2026-12-06T00:00:00Z');
+		CREATE INDEX idx_fixture_archived_projects ON projects(archived_at);
+	`)
+	requireOK(t, err)
+	reopened, err := Open(path)
+	requireOK(t, err)
+	nodeBefore := checkMigratedNodeProjection(t, reopened)
+	requireOK(t, reopened.Close())
+	reopened, err = Open(path)
+	requireOK(t, err)
+	t.Cleanup(func() { requireOK(t, reopened.Close()) })
+	if nodeAfter := checkMigratedNodeProjection(t, reopened); nodeAfter != nodeBefore {
+		t.Fatalf("重开后节点变化，原=%q 现=%q", nodeBefore, nodeAfter)
+	}
+}
+
+func legacyExecutionNodeFixture(t *testing.T, path string) *sql.DB {
+	t.Helper()
 	raw, err := sql.Open("sqlite", path)
 	requireOK(t, err)
 	t.Cleanup(func() { requireOK(t, raw.Close()) })
@@ -40,30 +63,18 @@ func TestExecutionNodeLayoutMigratesR6AndPreservesArchivedProject(t *testing.T) 
 	_, err = raw.Exec(`
 		INSERT INTO schema_meta(key,value) VALUES('schema_family','target_v1'),('schema_revision','r6');
 		INSERT INTO workspaces(id,name,is_default) VALUES('workspace-default','原工作区',1);
-		ALTER TABLE projects ADD COLUMN archived_at TEXT;
-		INSERT INTO projects(id,workspace_id,name,root_path,created_at,archived_at)
-		VALUES('original-project','workspace-default','旧项目','/repo','2026-12-04T00:00:00Z','2026-12-05T00:00:00Z');
-		CREATE INDEX idx_fixture_archived_projects ON projects(archived_at);
 	`)
 	requireOK(t, err)
-	reopened, err := Open(path)
-	requireOK(t, err)
-	nodeBefore := checkMigratedNodeProjection(t, reopened)
-	requireOK(t, reopened.Close())
-	reopened, err = Open(path)
-	requireOK(t, err)
-	t.Cleanup(func() { requireOK(t, reopened.Close()) })
-	if nodeAfter := checkMigratedNodeProjection(t, reopened); nodeAfter != nodeBefore {
-		t.Fatalf("重开后节点变化，原=%q 现=%q", nodeBefore, nodeAfter)
-	}
+	return raw
 }
 
 func checkMigratedNodeProjection(t *testing.T, db *Store) domain.ExecutionNodeID {
 	t.Helper()
-	var revision, archived, index string
+	var revision, projectArchived, channelArchived, index string
 	var result domain.ExecutionNodeID
 	requireOK(t, db.readDB.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&revision))
-	requireOK(t, db.readDB.QueryRow(`SELECT archived_at FROM projects WHERE id='original-project'`).Scan(&archived))
+	requireOK(t, db.readDB.QueryRow(`SELECT archived_at FROM projects WHERE id='original-project'`).Scan(&projectArchived))
+	requireOK(t, db.readDB.QueryRow(`SELECT archived_at FROM channels WHERE id='original-channel'`).Scan(&channelArchived))
 	requireOK(t, db.readDB.QueryRow(`SELECT name FROM sqlite_schema WHERE name='idx_fixture_archived_projects'`).Scan(&index))
 	requireOK(t, db.View(t.Context(), func(r domain.Reader) error {
 		var err error
@@ -77,8 +88,8 @@ func checkMigratedNodeProjection(t *testing.T, db *Store) domain.ExecutionNodeID
 		}
 		return err
 	}))
-	if revision != TargetSchemaRev || result != "local" || archived != "2026-12-05T00:00:00Z" || index != "idx_fixture_archived_projects" {
-		t.Fatalf("迁移版次或原绑定异常，版=%s 节点=%s 归档=%s 索引=%s", revision, result, archived, index)
+	if revision != TargetSchemaRev || result != "local" || projectArchived != "2026-12-05T00:00:00Z" || channelArchived != "2026-12-06T00:00:00Z" || index != "idx_fixture_archived_projects" {
+		t.Fatalf("迁移版次或原绑定异常，版=%s 节点=%s 项目归档=%s 频道归档=%s 索引=%s", revision, result, projectArchived, channelArchived, index)
 	}
 	return result
 }
