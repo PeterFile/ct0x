@@ -21,6 +21,8 @@ CREATE TABLE search_experience_documents (
 ) STRICT;
 
 CREATE INDEX search_experience_thread ON project_experiences(thread_id, id);
+CREATE INDEX search_experience_page_scope ON project_experiences(project_id, channel_id, confirmed_at, id);
+CREATE INDEX search_skill_page ON skill_snapshots(name, id);
 
 CREATE VIRTUAL TABLE search_message_trigram USING fts5(
     body, scope, tokenize='trigram case_sensitive 1', content='', contentless_delete=1
@@ -42,6 +44,9 @@ CREATE VIRTUAL TABLE search_experience_trigram USING fts5(
 CREATE VIRTUAL TABLE search_experience_short USING fts5(
     terms, tokenize='ascii', content='', contentless_delete=1, detail=none
 );
+
+CREATE VIRTUAL TABLE search_skill_short_vocab USING fts5vocab(search_skill_short, 'row');
+CREATE VIRTUAL TABLE search_experience_short_vocab USING fts5vocab(search_experience_short, 'row');
 
 CREATE TRIGGER search_message_insert AFTER INSERT ON messages
 BEGIN

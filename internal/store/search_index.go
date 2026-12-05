@@ -282,6 +282,21 @@ func trigramPhrase(text string) string {
 	return `"` + strings.ReplaceAll(strings.Map(searchLower, text), `"`, `""`) + `"`
 }
 
+func (r repository) preferSearchPageOrder(vocab, documents, text string, q domain.PageQuery) (bool, error) {
+	term := shortSearchPhrase(text)
+	if term == "" {
+		return false, nil
+	}
+	var matches, lastDocumentID int64
+	err := r.tx.QueryRowContext(r.ctx, "SELECT COALESCE((SELECT doc FROM "+vocab+
+		" WHERE term=?),0), COALESCE((SELECT max(id) FROM "+documents+"),0)", term).Scan(&matches, &lastDocumentID)
+	if err != nil {
+		return false, dbError(err)
+	}
+	hits := float64(matches)
+	return hits*hits > float64(limit(q.Limit)+1)*float64(lastDocumentID), nil
+}
+
 func shortSearchGram(first, second rune) uint64 {
 	return uint64(first+1)<<21 | uint64(second+1)
 }

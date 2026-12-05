@@ -87,21 +87,23 @@ func seedSkillAndExperienceSearch(t *testing.T, path string) {
 }
 
 const legacyConflicts = `WITH conflicts AS (
-	SELECT name FROM (SELECT DISTINCT name,source_kind,source_uri FROM skill_snapshots s WHERE ` + skillScope + `
+	SELECT name FROM (SELECT DISTINCT name,source_kind,source_uri FROM skill_snapshots s
+		INDEXED BY idx_skill_snapshots_name_scope_source WHERE ` + skillScope + `
 		AND ` + skillSourcePresent + `)
 	GROUP BY name HAVING count(*)>1
 )`
 
 func skillSearchLegacyShort(r repository, s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
 	query := legacyConflicts + ` SELECT ` + skillColumns + `,c.name IS NOT NULL
-		FROM skill_snapshots s LEFT JOIN conflicts c ON c.name=s.name WHERE ` + skillScope + `
+		FROM skill_snapshots s INDEXED BY idx_skill_snapshots_name_scope_source LEFT JOIN conflicts c ON c.name=s.name WHERE ` + skillScope + `
 		AND (instr(lower(s.name),lower(?))>0 OR instr(lower(COALESCE(json_extract(s.metadata_json,'$.description'),'')),lower(?))>0)`
 	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return []string{s.Name, string(s.ID)} },
 		query, "s.name, s.id", s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID, text, text)
 }
 
 func experienceSearchLiteral(r repository, s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
-	query := experienceSelect + experienceVisible + ` AND e.channel_id=? AND NOT EXISTS(SELECT 1 FROM json_each(?) term
+	query := `SELECT ` + experienceColumns + ` FROM project_experiences e INDEXED BY idx_project_experiences_scope
+		WHERE e.project_id=?` + experienceVisible + ` AND e.channel_id=? AND NOT EXISTS(SELECT 1 FROM json_each(?) term
 		WHERE instr(lower(e.component),lower(term.value))=0
 		AND instr(lower(e.problem),lower(term.value))=0
 		AND instr(lower(e.decision),lower(term.value))=0

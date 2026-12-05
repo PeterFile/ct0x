@@ -80,11 +80,13 @@ const skillScope = `(project_id IS NULL OR project_id=?) AND (channel_id IS NULL
 
 const skillSourcePresent = `COALESCE(json_extract(metadata_json,'$.source_missing'),0)=0`
 
-const scopedSkillSelect = `SELECT ` + skillColumns + `,EXISTS(
+const scopedSkillProjection = `SELECT ` + skillColumns + `,EXISTS(
 	SELECT 1 FROM skill_snapshots c WHERE c.name=s.name AND (c.source_kind<>s.source_kind OR c.source_uri<>s.source_uri)
 	AND ` + skillSourcePresent + `
 	AND ` + skillScope + `
-) FROM skill_snapshots s WHERE ` + skillScope
+)`
+
+const scopedSkillSelect = scopedSkillProjection + ` FROM skill_snapshots s WHERE ` + skillScope
 
 func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 	var m skillMetadata
@@ -104,12 +106,19 @@ func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (dom
 			return domain.Page[domain.SkillSnapshot]{}, err
 		}
 	}
-	query, args := skillsStatement(s, text)
+	ordered, err := r.preferSearchPageOrder("search_skill_short_vocab", "search_skill_documents", text, q)
+	if err != nil {
+		return domain.Page[domain.SkillSnapshot]{}, err
+	}
+	query, args := skillsStatement(s, text, ordered)
 	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return []string{s.Name, string(s.ID)} }, query, "s.name, s.id", args...)
 }
 
-func skillsStatement(s domain.Scope, text string) (string, []any) {
+func skillsStatement(s domain.Scope, text string, ordered bool) (string, []any) {
 	query := scopedSkillSelect
+	if ordered {
+		query = scopedSkillProjection + ` FROM skill_snapshots s INDEXED BY search_skill_page WHERE ` + skillScope
+	}
 	args := []any{s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID}
 	if text != "" {
 		if table, match := skillSearchMatch(text); table != "" {
@@ -234,12 +243,21 @@ func scanExperience(row scanner) (x domain.ProjectExperience, err error) {
 }
 
 func (r repository) Experiences(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
-	if text != "" {
+	terms := strings.Fields(text)
+	if len(terms) != 0 {
 		if err := r.syncSearchIndex(); err != nil {
 			return domain.Page[domain.ProjectExperience]{}, err
 		}
 	}
-	query, args := experiencesStatement(s, text)
+	ordered := false
+	if len(terms) == 1 && s.ChannelID != "" {
+		var err error
+		ordered, err = r.preferSearchPageOrder("search_experience_short_vocab", "search_experience_documents", terms[0], q)
+		if err != nil {
+			return domain.Page[domain.ProjectExperience]{}, err
+		}
+	}
+	query, args := experiencesStatement(s, terms, ordered)
 	return readPage(r, scanExperience, q, func(x domain.ProjectExperience) []string { return timeKey(x.ConfirmedAt, x.ID) },
 		query, "e.confirmed_at, e.id", args...)
 }
@@ -256,15 +274,20 @@ const experienceLiteral = ` AND NOT EXISTS(SELECT 1 FROM json_each(?) term
 	AND instr(lower(e.replacement_version),lower(term.value))=0
 	AND instr(lower(COALESCE(t.issue_id,'')),lower(term.value))=0)`
 
-func experiencesStatement(s domain.Scope, text string) (string, []any) {
+func experiencesStatement(s domain.Scope, terms []string, ordered bool) (string, []any) {
 	query, args := experienceSelect, []any{s.ProjectID}
-	terms := strings.Fields(text)
 	if len(terms) != 0 {
 		table, match := experienceSearchMatch(s, terms)
 		query = `SELECT ` + experienceColumns + ` FROM ` + table + `
 			CROSS JOIN search_experience_documents d ON d.id=` + table + `.rowid
 			CROSS JOIN project_experiences e ON e.id=d.experience_id
 			LEFT JOIN threads t ON t.id=e.thread_id WHERE ` + table + ` MATCH ? AND e.project_id=?`
+		if ordered {
+			query = `SELECT ` + experienceColumns + ` FROM project_experiences e INDEXED BY search_experience_page_scope
+				LEFT JOIN threads t ON t.id=e.thread_id WHERE e.id IN (
+					SELECT d.experience_id FROM ` + table + ` CROSS JOIN search_experience_documents d ON d.id=` + table + `.rowid
+					WHERE ` + table + ` MATCH ?) AND e.project_id=?`
+		}
 		args = []any{match, s.ProjectID}
 	}
 	query, args = optionalFilter(query+experienceVisible, "e.channel_id", s.ChannelID, args)

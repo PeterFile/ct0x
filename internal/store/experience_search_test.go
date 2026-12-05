@@ -51,12 +51,12 @@ func TestExperienceSearchScopesAndRefresh(t *testing.T) {
 		assert(tx, f.scope, "ticket-zqx9")
 		assert(tx, project, "RC7", "record-t2", "record-sibling-topic", "record-t")
 
-		page, err := tx.Experiences(channel, "测z rc7", domain.PageQuery{Limit: 1})
+		page, err := tx.Experiences(channel, "e", domain.PageQuery{Limit: 1})
 		requireOK(t, err)
 		if len(page.Items) != 1 || page.Items[0].ID != "record-sibling-topic" || page.NextCursor == "" {
 			t.Fatalf("first page %+v", page)
 		}
-		page, err = tx.Experiences(channel, "测z rc7", domain.PageQuery{Limit: 1, Before: page.NextCursor})
+		page, err = tx.Experiences(channel, "e", domain.PageQuery{Limit: 1, Before: page.NextCursor})
 		requireOK(t, err)
 		if len(page.Items) != 1 || page.Items[0].ID != "record-t" || page.NextCursor != "" {
 			t.Fatalf("second page %+v", page)
@@ -103,21 +103,30 @@ func TestExperienceSearchScopesAndRefresh(t *testing.T) {
 func TestSkillAndExperienceSearchPlans(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
+	skills := func(s domain.Scope, text string, ordered bool) (string, []any) {
+		return skillsStatement(s, text, ordered)
+	}
+	experiences := func(s domain.Scope, text string, ordered bool) (string, []any) {
+		return experiencesStatement(s, strings.Fields(text), ordered)
+	}
 	for _, tc := range []struct {
-		makeQuery func(domain.Scope, string) (string, []any)
+		makeQuery func(domain.Scope, string, bool) (string, []any)
 		text      string
 		table     string
 		lookup    string
 		order     string
+		ordered   bool
 	}{
-		{skillsStatement, "特效", "search_skill_short", "SEARCH s", "s.name DESC,s.id DESC"},
-		{skillsStatement, "mX", "search_skill_short", "SEARCH s", "s.name DESC,s.id DESC"},
-		{skillsStatement, "字段验证", "search_skill_trigram", "SEARCH s", "s.name DESC,s.id DESC"},
-		{experiencesStatement, "特效", "search_experience_short", "SEARCH e", "e.confirmed_at DESC,e.id DESC"},
-		{experiencesStatement, "mX", "search_experience_short", "SEARCH e", "e.confirmed_at DESC,e.id DESC"},
-		{experiencesStatement, "字段验证", "search_experience_trigram", "SEARCH e", "e.confirmed_at DESC,e.id DESC"},
+		{skills, "特效", "search_skill_short", "SEARCH s", "s.name DESC,s.id DESC", false},
+		{skills, "mX", "search_skill_short", "SEARCH s", "s.name DESC,s.id DESC", false},
+		{skills, "字段验证", "search_skill_trigram", "SEARCH s", "s.name DESC,s.id DESC", false},
+		{skills, "e", "search_skill_short", "USING INDEX search_skill_page", "s.name DESC,s.id DESC", true},
+		{experiences, "特效", "search_experience_short", "SEARCH e", "e.confirmed_at DESC,e.id DESC", false},
+		{experiences, "mX", "search_experience_short", "SEARCH e", "e.confirmed_at DESC,e.id DESC", false},
+		{experiences, "字段验证", "search_experience_trigram", "SEARCH e", "e.confirmed_at DESC,e.id DESC", false},
+		{experiences, "e", "search_experience_short", "USING INDEX search_experience_page_scope", "e.confirmed_at DESC,e.id DESC", true},
 	} {
-		query, args := tc.makeQuery(f.scope, tc.text)
+		query, args := tc.makeQuery(f.scope, tc.text, tc.ordered)
 		plan := explainHistorySearch(t, f.db, query+" ORDER BY "+tc.order+" LIMIT 51", args)
 		t.Logf("%s %q plan = %s", tc.table, tc.text, plan)
 		if !strings.Contains(query, tc.table) || !strings.Contains(plan, "VIRTUAL TABLE INDEX") || !strings.Contains(plan, tc.lookup) {
