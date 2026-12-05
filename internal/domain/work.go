@@ -450,32 +450,38 @@ type DecisionReviewReceipt struct {
 	Repair  bool          `json:"repair,omitempty"`
 }
 
+type DecisionWorktree struct {
+	AttemptID ID     `json:"attempt_id"`
+	Revision  string `json:"revision"`
+}
+
 type Decision struct {
 	ID ID `json:"id"`
 	Scope
-	ProjectName         string           `json:"project_name,omitempty"`
-	ChannelName         string           `json:"channel_name,omitempty"`
-	TaskID              ID               `json:"task_id,omitempty"`
-	TaskRevision        int64            `json:"task_revision,omitempty"`
-	AssignmentID        ID               `json:"assignment_id,omitempty"`
-	MandateID           ID               `json:"mandate_id,omitempty"`
-	AuthorityGeneration int64            `json:"authority_generation,omitempty"`
-	OwnerMemberID       ID               `json:"owner_member_id,omitempty"`
-	Kind                DecisionKind     `json:"kind"`
-	Relay               string           `json:"relay"`
-	Status              DecisionStatus   `json:"status"`
-	SourceMessageID     ID               `json:"source_message_id"`
-	AuthorMemberID      ID               `json:"author_member_id"`
-	AuthorTurnID        ID               `json:"author_turn_id,omitempty"`
-	Version             int64            `json:"version"`
-	Question            DecisionQuestion `json:"question"`
-	AnswerID            ID               `json:"answer_id,omitempty"`
-	AnswerText          string           `json:"answer_text,omitempty"`
-	AnswerOptionIndex   *int             `json:"answer_option_index,omitempty"`
-	AnswerMessageID     ID               `json:"answer_message_id,omitempty"`
-	CreatedAt           time.Time        `json:"created_at"`
-	AnsweredAt          *time.Time       `json:"answered_at,omitempty"`
-	WithdrawnAt         *time.Time       `json:"withdrawn_at,omitempty"`
+	ProjectName         string            `json:"project_name,omitempty"`
+	ChannelName         string            `json:"channel_name,omitempty"`
+	TaskID              ID                `json:"task_id,omitempty"`
+	TaskRevision        int64             `json:"task_revision,omitempty"`
+	Worktree            *DecisionWorktree `json:"worktree,omitempty"`
+	AssignmentID        ID                `json:"assignment_id,omitempty"`
+	MandateID           ID                `json:"mandate_id,omitempty"`
+	AuthorityGeneration int64             `json:"authority_generation,omitempty"`
+	OwnerMemberID       ID                `json:"owner_member_id,omitempty"`
+	Kind                DecisionKind      `json:"kind"`
+	Relay               string            `json:"relay"`
+	Status              DecisionStatus    `json:"status"`
+	SourceMessageID     ID                `json:"source_message_id"`
+	AuthorMemberID      ID                `json:"author_member_id"`
+	AuthorTurnID        ID                `json:"author_turn_id,omitempty"`
+	Version             int64             `json:"version"`
+	Question            DecisionQuestion  `json:"question"`
+	AnswerID            ID                `json:"answer_id,omitempty"`
+	AnswerText          string            `json:"answer_text,omitempty"`
+	AnswerOptionIndex   *int              `json:"answer_option_index,omitempty"`
+	AnswerMessageID     ID                `json:"answer_message_id,omitempty"`
+	CreatedAt           time.Time         `json:"created_at"`
+	AnsweredAt          *time.Time        `json:"answered_at,omitempty"`
+	WithdrawnAt         *time.Time        `json:"withdrawn_at,omitempty"`
 
 	UnavailableOptionIndices []int                  `json:"unavailable_option_indices,omitempty"`
 	AnswerReview             *DecisionReviewReceipt `json:"answer_review,omitempty"`

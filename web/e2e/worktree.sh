@@ -39,10 +39,35 @@ trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
 click "button \"$project\""
 click "button \"$channel\""
+click 'button "待我决定"'
+click 'button "已答回执"'
+click 'button "查看工作树变更"'
+browser run-code 'async page => {
+  const review = page.getByRole("dialog", { name: "审阅工作树变更" });
+  await review.getByText("new contents", { exact: true }).waitFor();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await review.getByRole("button", { name: "复制补丁" }).click();
+  await review.getByText("补丁已复制。", { exact: true }).waitFor();
+  const copy = await page.evaluate(() => navigator.clipboard.readText());
+  if (!copy.includes("+new contents")) throw new Error("clipboard does not contain the reviewed patch");
+  const downloadEvent = page.waitForEvent("download");
+  await review.getByRole("link", { name: "导出 .patch" }).click();
+  const download = await downloadEvent;
+  if (download.suggestedFilename() !== "worktree.patch") throw new Error("unexpected downloaded patch filename");
+  await download.saveAs("inbox-worktree.patch");
+  await review.getByRole("button", { name: "关闭审阅" }).click();
+  return "inbox worktree patch passed";
+}' > "$evidence/inbox-worktree-receipt.txt"
+rg -q 'inbox worktree patch passed' "$evidence/inbox-worktree-receipt.txt"
+rg -q '^\+new contents' "$evidence/inbox-worktree.patch"
+click 'button "聊天"'
 click 'button "任务"'
 click "button \"${task} · 已接纳\""
 click 'generic "执行记录与工作树"'
 click 'button "查看变更"'
+browser run-code 'async page => {
+  await page.getByRole("dialog", { name: "审阅工作树变更" }).getByText("new contents", { exact: true }).waitFor();
+}' > /dev/null
 snapshot
 rg -q 'dialog "审阅工作树变更"' "$evidence/current.yml"
 rg -q 'note.txt' "$evidence/current.yml"
@@ -76,3 +101,4 @@ done
 rg -q --fixed-strings '工作树已释放。' "$evidence/current.yml"
 cp "$evidence/current.yml" "$evidence/worktree-released.yml"
 browser console error > "$evidence/browser-console.log"
+rg -q "Errors: 0" "$evidence/browser-console.log"

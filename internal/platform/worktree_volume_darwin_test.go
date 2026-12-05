@@ -267,9 +267,13 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		}
 		result.runID = identity.TurnID
 		if !busy {
-			live, err := service.WorktreeReview(ctx, project.ID, attempt.ID)
-			if err != nil || live.ApplyAllowed || live.Revision != "" || strings.Count(live.Patch, "\n@@ ") != 2 {
-				return receipt, fmt.Errorf("live worktree shows two hunks without a confirmed revision: %+v, %w", live, err)
+			live, err := service.WorktreeReview(ctx, project.ID, attempt.ID, domain.WorktreeReviewQuery{})
+			if err != nil || live.ApplyAllowed || live.Revision == "" || len(live.Files) != 1 {
+				return receipt, fmt.Errorf("live worktree must expose a file with a read revision and no apply permission: %+v, %w", live, err)
+			}
+			diff, err := service.WorktreeDiffFile(ctx, project.ID, attempt.ID, live.Revision, live.Files[0].Key, 0, "")
+			if err != nil || strings.Count(diff.Patch, "\n@@ ") != 2 {
+				return receipt, fmt.Errorf("live worktree must show both hunks: %w", err)
 			}
 			t.Log("live worktree reported two hunks before the execution fence")
 		}
@@ -547,9 +551,13 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 		key("accept volume worktree")); err != nil {
 		t.Fatal(err)
 	}
-	review, err := service.WorktreeReview(f.ctx, project.ID, attempt.ID)
-	if err != nil || !review.ApplyAllowed || strings.Count(review.Patch, "\n@@ ") != 2 {
+	review, err := service.WorktreeReview(f.ctx, project.ID, attempt.ID, domain.WorktreeReviewQuery{})
+	if err != nil || !review.ApplyAllowed || len(review.Files) != 1 {
 		t.Fatalf("review sealed volume: %+v %v", review, err)
+	}
+	diff, err := service.WorktreeDiffFile(f.ctx, project.ID, attempt.ID, review.Revision, review.Files[0].Key, 0, "")
+	if err != nil || strings.Count(diff.Patch, "\n@@ ") != 2 {
+		t.Fatalf("review sealed volume hunks: %+v %v", diff, err)
 	}
 	applied, err := service.ApplyWorktree(f.ctx, project.ID, attempt.ID, domain.WorktreeApplyInput{Revision: review.Revision}, key("apply volume worktree"))
 	if err != nil || !applied.Applied || git("rev-parse", "HEAD^{tree}") != record.Tree || git("rev-parse", "HEAD^") != base {

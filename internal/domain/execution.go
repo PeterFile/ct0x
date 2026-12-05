@@ -71,13 +71,32 @@ type AttemptInput struct {
 }
 
 type WorktreeReview struct {
-	Branch          string `json:"branch"`
-	Revision        string `json:"revision"`
-	Patch           string `json:"patch"`
-	ApplyAllowed    bool   `json:"apply_allowed"`
-	ApplyReason     string `json:"apply_reason,omitempty"`
-	Applied         bool   `json:"applied"`
-	ReconcileNeeded bool   `json:"reconcile_needed,omitempty"`
+	Branch          string             `json:"branch"`
+	Revision        string             `json:"revision"`
+	Files           []WorktreeDiffFile `json:"files"`
+	NextFile        int                `json:"next_file,omitempty"`
+	ApplyAllowed    bool               `json:"apply_allowed"`
+	ApplyReason     string             `json:"apply_reason,omitempty"`
+	Applied         bool               `json:"applied"`
+	ReconcileNeeded bool               `json:"reconcile_needed,omitempty"`
+}
+
+type WorktreeReviewQuery struct {
+	Start    int
+	Revision string
+}
+
+type WorktreeDiffFile struct {
+	Key     string `json:"key"`
+	Type    string `json:"type"`
+	Path    string `json:"path"`
+	OldPath string `json:"old_path,omitempty"`
+}
+
+type WorktreeDiffPage struct {
+	Patch      string `json:"patch"`
+	Partial    bool   `json:"partial,omitempty"`
+	NextCursor string `json:"next_cursor,omitempty"`
 }
 
 type WorktreeApplyInput struct {

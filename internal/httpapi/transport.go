@@ -20,6 +20,7 @@ const (
 	restWriteTimeout      = 15 * time.Second
 	longMutationTimeout   = 30 * time.Second
 	messageRequestTimeout = 25 * time.Second
+	worktreePatchTimeout  = 90 * time.Second
 )
 
 // Route uses a path-only ServeMux pattern and one explicit method.
@@ -126,13 +127,17 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 			WriteError(w, http.StatusNotFound, "not_found", "接口不存在")
 			return
 		}
+		timeout := restRequestTimeout
 		if r.Method == http.MethodGet {
-			if _, pattern := mux.Handler(r); r.URL.Path == eventsPath || pattern == terminalEventsPath {
+			_, pattern := mux.Handler(r)
+			if r.URL.Path == eventsPath || pattern == terminalEventsPath {
 				mux.ServeHTTP(w, r)
 				return
 			}
+			if pattern == worktreePatchPath {
+				timeout = worktreePatchTimeout
+			}
 		}
-		timeout := restRequestTimeout
 		if r.Method == http.MethodPost {
 			_, pattern := mux.Handler(r)
 			switch pattern {

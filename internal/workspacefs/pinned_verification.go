@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"agentworkspace/internal/artifactfs"
 	"agentworkspace/internal/domain"
@@ -99,14 +98,6 @@ func SealPinnedVerification(ctx context.Context, source, worktreeParent, packSto
 	}
 	defer stage.close()
 
-	patch, err := stage.git(ctx, "diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-color",
-		"--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none", worktree.BaseCommit, tree, "--")
-	if err != nil {
-		return WorktreePreview{}, none, err
-	}
-	if !utf8.ValidString(patch) {
-		return WorktreePreview{}, none, ErrUTF8
-	}
 	command := func(args ...string) *exec.Cmd {
 		return stage.command(ctx, append([]string{"-c", "protocol.allow=never"}, args...)...)
 	}
@@ -114,7 +105,7 @@ func SealPinnedVerification(ctx context.Context, source, worktreeParent, packSto
 	if err != nil {
 		return WorktreePreview{}, none, err
 	}
-	preview := WorktreePreview{Branch: branch, BaseCommit: worktree.BaseCommit, Tree: tree, Patch: patch}
+	preview := WorktreePreview{Branch: branch, BaseCommit: worktree.BaseCommit, Tree: tree, Changed: stage.changed}
 	return preview, ref, nil
 }
 

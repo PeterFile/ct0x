@@ -10,7 +10,15 @@ const decisionColumns = `d.id,d.project_id,d.channel_id,d.thread_id,p.name,c.nam
 	COALESCE(d.task_revision,0),COALESCE(d.assignment_id,''),COALESCE(d.mandate_id,''),COALESCE(d.authority_generation,0),
 	COALESCE(d.owner_member_id,''),d.kind,d.relay,d.status,d.source_message_id,d.author_member_id,COALESCE(d.author_turn_id,''),
 	d.version,d.question_json,COALESCE(d.answer_id,''),COALESCE(d.answer_text,''),d.answer_option_index,COALESCE(d.answer_reply_message_id,''),
-	d.created_at,d.answered_at,d.withdrawn_at`
+	d.created_at,d.answered_at,d.withdrawn_at,
+	(SELECT json_object('attempt_id',a.id,'revision',seal.payload_json->>'revision')
+		FROM submissions sub JOIN attempts a ON a.id=sub.attempt_id
+		JOIN audit_events seal ON seal.project_id=sub.project_id AND seal.channel_id=sub.channel_id AND seal.entity_id=sub.id
+			AND seal.entity_type='submission' AND seal.event_type='submission_worktree'
+		WHERE d.question_json->>'action'='review_submission' AND sub.id=d.question_json->>'submission_id'
+		AND sub.project_id=d.project_id AND sub.channel_id=d.channel_id AND sub.task_id=d.task_id
+		AND sub.task_revision=d.task_revision AND a.worktree_state='active'
+		ORDER BY seal.seq DESC LIMIT 1)`
 
 const decisionFrom = ` FROM decisions d
 	JOIN projects p ON p.id=d.project_id JOIN channels c ON c.id=d.channel_id AND c.project_id=d.project_id`
@@ -21,7 +29,7 @@ func scanDecision(row scanner) (d domain.Decision, err error) {
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.ProjectName, &d.ChannelName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
 		&d.MandateID, &d.AuthorityGeneration, &d.OwnerMemberID, &d.Kind, &d.Relay, &d.Status, &d.SourceMessageID, &d.AuthorMemberID,
 		&d.AuthorTurnID, &d.Version, jsonInto(&d.Question), &d.AnswerID, &d.AnswerText, &d.AnswerOptionIndex, &d.AnswerMessageID,
-		when(&d.CreatedAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), jsonInto(&d.UnavailableOptionIndices), jsonInto(&d.AnswerReview))
+		when(&d.CreatedAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), jsonInto(&d.Worktree), jsonInto(&d.UnavailableOptionIndices), jsonInto(&d.AnswerReview))
 	return
 }
 
