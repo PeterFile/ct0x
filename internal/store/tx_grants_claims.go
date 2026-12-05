@@ -132,16 +132,17 @@ func (r repository) RevokeArtifactGrant(s domain.Scope, id domain.ID, at time.Ti
 
 func (r repository) Claims(turn domain.ID) ([]domain.ResourceClaim, error) {
 	return readList(r, func(row scanner) (c domain.ResourceClaim, err error) {
-		err = row.Scan(&c.Key, &c.TurnID, &c.AttemptID, &c.ProjectID, &c.ChannelID, &c.ThreadID, &c.MemberID, when(&c.CreatedAt))
+		err = row.Scan(&c.Key, &c.NodeID, &c.TurnID, &c.AttemptID, &c.ProjectID, &c.ChannelID, &c.ThreadID, &c.MemberID, when(&c.CreatedAt))
 		return
-	}, `SELECT c.resource_key,c.turn_id,COALESCE(c.attempt_id,''),c.project_id,c.channel_id,t.thread_id,c.holder_member_id,c.acquired_at
+	}, `SELECT c.resource_key,c.node_id,c.turn_id,COALESCE(c.attempt_id,''),c.project_id,c.channel_id,t.thread_id,c.holder_member_id,c.acquired_at
 		FROM resource_claims c JOIN turns t ON t.id=c.turn_id WHERE c.turn_id=? ORDER BY c.resource_key`, turn)
 }
 
 func (r repository) InsertClaim(c domain.ResourceClaim) error {
-	return r.change(`INSERT INTO resource_claims(resource_key,project_id,channel_id,turn_id,attempt_id,holder_member_id,acquired_at)
-		SELECT ?,project_id,channel_id,id,?,?,? FROM turns WHERE id=? AND project_id=? AND channel_id=? AND thread_id=?
-		AND member_id=? AND state IN `+activeRunStates, domain.PreconditionFailed, c.Key, nullZero(c.AttemptID), c.MemberID,
+	return r.change(`INSERT INTO resource_claims(resource_key,node_id,project_id,channel_id,turn_id,attempt_id,holder_member_id,acquired_at)
+		SELECT ?,p.node_id,t.project_id,t.channel_id,t.id,?,?,? FROM turns t JOIN projects p ON p.id=t.project_id
+		WHERE t.id=? AND t.project_id=? AND t.channel_id=? AND t.thread_id=?
+		AND t.member_id=? AND t.state IN `+activeRunStates, domain.PreconditionFailed, c.Key, nullZero(c.AttemptID), c.MemberID,
 		stamp(c.CreatedAt), c.TurnID, c.ProjectID, c.ChannelID, c.ThreadID, c.MemberID)
 }
 
@@ -154,8 +155,9 @@ func (r repository) ReleaseClaims(turn domain.ID) error {
 func (r repository) MoveStartingClaim(c domain.ResourceClaim, previous string) error {
 	return r.change(`UPDATE resource_claims SET resource_key=?
 		WHERE resource_key=? AND turn_id=? AND attempt_id=? AND holder_member_id=? AND project_id=? AND channel_id=?
+		AND node_id=(SELECT node_id FROM projects WHERE id=?)
 		AND EXISTS(SELECT 1 FROM turns WHERE id=? AND thread_id=? AND state='starting')`, domain.PreconditionFailed,
-		c.Key, previous, c.TurnID, c.AttemptID, c.MemberID, c.ProjectID, c.ChannelID, c.TurnID, c.ThreadID)
+		c.Key, previous, c.TurnID, c.AttemptID, c.MemberID, c.ProjectID, c.ChannelID, c.ProjectID, c.TurnID, c.ThreadID)
 }
 
 const operationColumns = `id,sequence,project_id,channel_id,task_id,task_revision,assignment_id,attempt_id,turn_id,

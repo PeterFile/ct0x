@@ -32,23 +32,24 @@ type directoryItem struct {
 }
 
 type directoryPage struct {
-	NodeID     string          `json:"node_id"`
-	Path       string          `json:"path"`
-	ParentPath string          `json:"parent_path,omitempty"`
-	Selectable bool            `json:"selectable"`
-	Items      []directoryItem `json:"items"`
-	Truncated  bool            `json:"truncated"`
+	NodeID     domain.ExecutionNodeID `json:"node_id"`
+	Path       string                 `json:"path"`
+	ParentPath string                 `json:"parent_path,omitempty"`
+	Selectable bool                   `json:"selectable"`
+	Items      []directoryItem        `json:"items"`
+	Truncated  bool                   `json:"truncated"`
 }
 
 type directoryBrowser struct {
+	node           domain.ExecutionNodeID
 	home           string
 	protectedRoots []string
 }
 
-func directoryRoute(dataDir string) Route {
+func directoryRoute(dataDir string, node domain.ExecutionNodeID) Route {
 	home, _ := os.UserHomeDir()
 	config, _ := os.UserConfigDir()
-	browser := directoryBrowser{home: resolveDirectorySetting(home), protectedRoots: append([]string{}, systemDirectories...)}
+	browser := directoryBrowser{node: node, home: resolveDirectorySetting(home), protectedRoots: append([]string{}, systemDirectories...)}
 	for _, path := range []string{dataDir, config, os.Getenv("CODEX_HOME"), os.Getenv("PI_CODING_AGENT_DIR")} {
 		if root := resolveDirectorySetting(path); root != "" {
 			browser.protectedRoots = append(browser.protectedRoots, strings.ToLower(root))
@@ -137,6 +138,9 @@ func validDirectoryPath(path string) bool {
 }
 
 func (b directoryBrowser) list(q request) (directoryPage, error) {
+	if b.node == "" {
+		return directoryPage{}, domain.Unavailable
+	}
 	path := b.home
 	if q.query.Has("path") {
 		path = q.query.Get("path")
@@ -173,7 +177,7 @@ func (b directoryBrowser) list(q request) (directoryPage, error) {
 	}
 	parent := filepath.Dir(path)
 	result := directoryPage{
-		NodeID: "local", Path: path, Items: make([]directoryItem, 0, min(len(entries), maxDirectories)),
+		NodeID: b.node, Path: path, Items: make([]directoryItem, 0, min(len(entries), maxDirectories)),
 		Selectable: b.selectable(path), Truncated: len(entries) > maxDirectoryScan,
 	}
 	if path != b.home && !b.protected(parent) {

@@ -21,8 +21,8 @@ func (s *Service) worktreeVolumesDir() string {
 	return filepath.Join(s.cfg.DataDir, "worktree-volumes")
 }
 
-func (s *Service) supportsWorktreeVolume(providerID string) bool {
-	provider, ok := s.provider.(domain.WorktreeVolumeExecutionProvider)
+func supportsWorktreeVolume(transport domain.Provider, providerID string) bool {
+	provider, ok := transport.(domain.WorktreeVolumeExecutionProvider)
 	return runtime.GOOS == "darwin" && ok && provider.SupportsWorktreeVolumeExecution(providerID) && provider.GatesLaunch(providerID)
 }
 
@@ -53,11 +53,15 @@ func readWorktreeVolume(r domain.Reader, t domain.Turn, attemptID domain.ID) (*d
 }
 
 func (s *Service) prepareVolumeWorktree(ctx context.Context, job run, source domain.WorkspaceGrant, base string) (*domain.Worktree, error) {
-	branch, err := workspacefs.WorktreeVolumeSourceBranch(ctx, source.ResolvedRoot)
+	directory, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
+	if err != nil {
+		return nil, err
+	}
+	branch, err := workspacefs.WorktreeVolumeSourceBranch(ctx, directory.LocalPath)
 	if err != nil {
 		return nil, worktreeReviewError(err)
 	}
-	record := domain.WorktreeVolumeRecord{TurnID: job.turn.ID, Branch: branch, Source: source.ResolvedRoot, BaseCommit: base}
+	record := domain.WorktreeVolumeRecord{TurnID: job.turn.ID, Branch: branch, Source: directory.LocalPath, BaseCommit: base}
 	if err := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		if err := verifyWorktreeLaunch(tx, job, source); err != nil {
 			return err
@@ -118,10 +122,11 @@ func (s *Service) prepareVolumeWorktree(ctx context.Context, job run, source dom
 func (s *Service) createVolumeCheckout(ctx context.Context, job run, source domain.WorkspaceGrant, base string) (workspacefs.WorktreeVolumeCheckout, error) {
 	s.commit.Lock()
 	defer s.commit.Unlock()
-	if err := s.db.View(ctx, func(r domain.Reader) error { return verifyWorktreeLaunch(r, job, source) }); err != nil {
+	if err := s.read(ctx, func(r domain.Reader) error { return verifyWorktreeLaunch(r, job, source) }); err != nil {
 		return workspacefs.WorktreeVolumeCheckout{}, err
 	}
-	if err := checkWorktreeSource(source); err != nil {
+	root, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
+	if err != nil {
 		return workspacefs.WorktreeVolumeCheckout{}, err
 	}
 	dir := s.worktreeVolumesDir()
@@ -132,7 +137,7 @@ func (s *Service) createVolumeCheckout(ctx context.Context, job run, source doma
 	if err != nil {
 		return workspacefs.WorktreeVolumeCheckout{}, err
 	}
-	return workspacefs.MaterializeWorktreeVolume(ctx, dir, job.attempt.ID, volume.Generation, source.ResolvedRoot, base)
+	return workspacefs.MaterializeWorktreeVolume(ctx, dir, job.attempt.ID, volume.Generation, root.LocalPath, base)
 }
 
 func (s *Service) prepareWorktreeVolumeLaunch(ctx context.Context, job run, request *domain.RunRequest) error {
@@ -295,6 +300,10 @@ func acceptVolumeProviderEvent(tx domain.Transaction, job run, turn domain.Turn,
 }
 
 func (s *Service) inspectVolumeProcesses(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord) error {
+	node, err := s.scopedExecutionNode(ctx, turn.ProjectID)
+	if err != nil {
+		return domain.PreconditionFailed
+	}
 	lease := record.Lease
 	if lease == nil {
 		lease = record.ObservedLease
@@ -303,10 +312,14 @@ func (s *Service) inspectVolumeProcesses(ctx context.Context, turn domain.Turn, 
 		!validVolumeLease(*lease, turn.Process.BootID) || lease.Control != turn.Process {
 		return domain.PreconditionFailed
 	}
-	return s.checkVolumeProcesses(ctx, *lease, domain.ProcessAbsent)
+	return checkVolumeProcesses(ctx, node.Transport, *lease, domain.ProcessAbsent)
 }
 
 func (s *Service) inspectStoppedVolumeLaunch(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord, receipt domain.ExecutionReceipt) error {
+	node, err := s.scopedExecutionNode(ctx, turn.ProjectID)
+	if err != nil {
+		return domain.PreconditionFailed
+	}
 	proof := receipt.WorktreeVolumeLaunchStopped
 	if proof == nil || receipt.State != domain.RunNotStarted || !record.LaunchInvoked || record.Lease != nil ||
 		proof.Generation != record.Generation || proof.ScopeHash != record.LaunchScopeHash || len(proof.ScopeHash) != 64 ||
@@ -318,7 +331,7 @@ func (s *Service) inspectStoppedVolumeLaunch(ctx context.Context, turn domain.Tu
 		if record.ObservedLease != nil || receipt.WorktreeVolumeLease != nil {
 			return domain.PreconditionFailed
 		}
-		state, err := s.provider.Inspect(ctx, proof.Control)
+		state, err := node.Transport.Inspect(ctx, proof.Control)
 		if err != nil || state != domain.ProcessAbsent {
 			return errors.Join(domain.PreconditionFailed, err)
 		}
@@ -330,12 +343,12 @@ func (s *Service) inspectStoppedVolumeLaunch(ctx context.Context, turn domain.Tu
 		(receipt.WorktreeVolumeLease != nil && *receipt.WorktreeVolumeLease != lease) {
 		return domain.PreconditionFailed
 	}
-	return s.checkVolumeProcesses(ctx, lease, domain.ProcessAbsent)
+	return checkVolumeProcesses(ctx, node.Transport, lease, domain.ProcessAbsent)
 }
 
-func (s *Service) checkVolumeProcesses(ctx context.Context, lease domain.WorktreeVolumeLease, want domain.ProcessState) error {
+func checkVolumeProcesses(ctx context.Context, transport domain.ExecutionTransport, lease domain.WorktreeVolumeLease, want domain.ProcessState) error {
 	for _, identity := range []domain.ProcessIdentity{lease.Control, lease.Worker} {
-		state, err := s.provider.Inspect(ctx, identity)
+		state, err := transport.Inspect(ctx, identity)
 		if err != nil || state != want {
 			return errors.Join(domain.PreconditionFailed, err)
 		}

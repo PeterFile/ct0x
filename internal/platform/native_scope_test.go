@@ -21,6 +21,7 @@ type nativeScopeReader struct {
 	policy  domain.Policy
 	grants  map[domain.ID]domain.WorkspaceGrant
 	claims  []domain.ResourceClaim
+	resolve func(string) (NodeRoot, error)
 }
 
 func (r nativeScopeReader) Turn(domain.ID) (domain.Turn, error) { return r.turn, nil }
@@ -44,6 +45,15 @@ func (r nativeScopeReader) Grant(_ domain.Scope, id domain.ID) (domain.Workspace
 	return g, nil
 }
 func (r nativeScopeReader) Claims(domain.ID) ([]domain.ResourceClaim, error) { return r.claims, nil }
+func (r nativeScopeReader) resolveExecutionRoot(node domain.ExecutionNodeID, path string) (NodeRoot, error) {
+	if node != r.project.NodeID {
+		return NodeRoot{}, domain.Forbidden
+	}
+	if r.resolve != nil {
+		return r.resolve(path)
+	}
+	return localNodeRoot(path)
+}
 func (r nativeScopeReader) DirectoryConstraintSources(domain.Scope, domain.ID) ([]domain.ThreadFact, error) {
 	return nil, nil
 }
@@ -84,7 +94,7 @@ func newNativeScopeReader(t *testing.T) (nativeScopeReader, run) {
 		"input": {ID: "input", ResolvedRoot: input, ResourceKey: inputKey, NodeID: project.NodeID, Status: domain.GrantActive,
 			GrantInput: domain.GrantInput{MemberID: member.ID, Scope: domain.ReadOnly}},
 	}
-	claim := domain.ResourceClaim{Key: checkoutKey, Scope: scope, AttemptID: attempt.ID, TurnID: turn.ID, MemberID: member.ID}
+	claim := domain.ResourceClaim{Key: checkoutKey, NodeID: project.NodeID, Scope: scope, AttemptID: attempt.ID, TurnID: turn.ID, MemberID: member.ID}
 	return nativeScopeReader{
 		turn: turn, wakeup: wake, member: member, task: task, attempt: attempt, project: project, grants: grants,
 		policy: domain.Policy{Scope: scope, Revision: 3, PolicyInput: domain.PolicyInput{
@@ -110,6 +120,25 @@ func TestNativeExecutionScopeRemapsOnlyAuthorizedWorktree(t *testing.T) {
 	r.claims[0].Key = r.grants["source"].ResourceKey
 	if scope, err := currentNativeExecutionScope(r, job); scope != nil || !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("claim on original repository authorized worktree: %+v %v", scope, err)
+	}
+}
+
+func TestNativeExecutionScopeResolvesMappedRootOnItsNode(t *testing.T) {
+	r, _ := newNativeScopeReader(t)
+	source := r.grants["source"]
+	physical := source.ResolvedRoot
+	r.project.RootPath, source.ResolvedRoot = "/repo", "/repo"
+	r.resolve = func(path string) (NodeRoot, error) {
+		if path != "/repo" {
+			return NodeRoot{}, domain.Invalid
+		}
+		root, err := localNodeRoot(physical)
+		root.Path = path
+		return root, err
+	}
+	got, err := nativeExecutionRoots(r, r.project, nil, []domain.WorkspaceGrant{source}, map[string]bool{source.ResourceKey: true}, true)
+	if err != nil || len(got.Roots) != 1 || got.Roots[0].Path != physical || got.WorkingDir != physical {
+		t.Fatalf("mapped scope: %+v, %v", got, err)
 	}
 }
 

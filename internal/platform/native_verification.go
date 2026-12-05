@@ -64,7 +64,11 @@ func (s *Service) captureAuthorVerificationTree(ctx context.Context, job run, re
 		receipt.NativeWorker == nil || !receipt.NativeWorker.Drained {
 		return empty, nil
 	}
-	err := s.db.View(ctx, func(r domain.Reader) error {
+	source, err := job.node.ResolveRoot(job.project.RootPath)
+	if err != nil {
+		return empty, err
+	}
+	err = s.read(ctx, func(r domain.Reader) error {
 		turn, err := r.Turn(job.turn.ID)
 		if err != nil {
 			return err
@@ -97,7 +101,7 @@ func (s *Service) captureAuthorVerificationTree(ctx context.Context, job run, re
 		return empty, err
 	}
 	pin := snapshotBinding(job.turn.Scope, job.attempt.TaskID, job.attempt.ID)
-	preview, ref, err := workspacefs.SealPinnedVerification(ctx, job.project.RootPath, filepath.Join(s.cfg.DataDir, "worktrees"), store, pin, *job.attempt.Worktree)
+	preview, ref, err := workspacefs.SealPinnedVerification(ctx, source.LocalPath, filepath.Join(s.cfg.DataDir, "worktrees"), store, pin, *job.attempt.Worktree)
 	if err != nil {
 		return empty, err
 	}
@@ -123,7 +127,8 @@ func checkVerificationAuthorGrant(r domain.Reader, turn domain.Turn, attempt dom
 	}
 	for _, grant := range grants {
 		if grant.ResolvedRoot == source && usableGrant(grant, turn.MemberID, true) {
-			return checkWorktreeSource(grant)
+			_, err := checkedGrantRoot(r, grant)
+			return err
 		}
 	}
 	return nativeVerificationUnavailable
@@ -267,8 +272,8 @@ func makeNativeVerificationTarget(requestID, submissionID domain.ID, tree domain
 	return domain.NativeVerificationTarget{RequestID: requestID, SubmissionID: submissionID, Revision: tree.Seal.Revision, Pack: tree.Pack}
 }
 
-func (s *Service) supportsPinnedVerifier(status domain.ProviderStatus) bool {
-	provider, ok := s.provider.(domain.NativeVerificationProvider)
+func supportsPinnedVerifier(transport domain.Provider, status domain.ProviderStatus) bool {
+	provider, ok := transport.(domain.NativeVerificationProvider)
 	return ok && provider.SupportsNativeVerification(status.ID) && status.NativeExecution != nil && status.NativeExecution.Ready
 }
 
@@ -286,7 +291,7 @@ func (s *Service) preparePinnedVerifier(ctx context.Context, job run) (*prepared
 	if err != nil || work.tree == nil {
 		return nil, nil, err
 	}
-	if !s.supportsPinnedVerifier(s.providerStatus(job.member.ProviderID)) {
+	if !supportsPinnedVerifier(job.node.Transport, s.nodeProviderStatus(job.node, job.member.ProviderID)) {
 		return nil, nil, domain.Problem{Code: domain.Unavailable, Message: "该验证成员没有就绪的只读内核运行器"}
 	}
 	dir := s.verifierMaterializeDir()
@@ -303,7 +308,7 @@ func (s *Service) preparePinnedVerifier(ctx context.Context, job run) (*prepared
 	return prepared, verifiedNativeScope(job.project.NodeID, *prepared), nil
 }
 
-func verifiedNativeScope(node string, plan preparedPinnedVerification) *domain.NativeExecutionScope {
+func verifiedNativeScope(node domain.ExecutionNodeID, plan preparedPinnedVerification) *domain.NativeExecutionScope {
 	return &domain.NativeExecutionScope{NodeID: node, WorkingDir: plan.tree.Path,
 		Roots: []domain.NativeExecutionRoot{{GrantID: plan.target.RequestID, ResourceKey: plan.tree.ResourceKey, Path: plan.tree.Path}}}
 }

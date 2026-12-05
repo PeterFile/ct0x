@@ -102,29 +102,33 @@ func currentNativeExecutionScope(r domain.Reader, job run) (*domain.NativeExecut
 	}
 	writable := make(map[string]bool, len(claims))
 	for _, claim := range claims {
-		if claim.TurnID != turn.ID || claim.Scope != turn.Scope || claim.AttemptID != attempt.ID || claim.MemberID != member.ID {
+		if claim.NodeID != project.NodeID || claim.TurnID != turn.ID || claim.Scope != turn.Scope || claim.AttemptID != attempt.ID || claim.MemberID != member.ID {
 			return nil, domain.PreconditionFailed
 		}
 		writable[claim.Key] = true
 	}
-	return nativeExecutionRoots(project, attempt.Worktree, grants, writable, task.WorkspaceWrite)
+	return nativeExecutionRoots(r, project, attempt.Worktree, grants, writable, task.WorkspaceWrite)
 }
 
-func nativeExecutionRoots(project domain.Project, worktree *domain.Worktree, grants []domain.WorkspaceGrant, claimed map[string]bool, wantWrite bool) (*domain.NativeExecutionScope, error) {
+func nativeExecutionRoots(r domain.Reader, project domain.Project, worktree *domain.Worktree, grants []domain.WorkspaceGrant, claimed map[string]bool, wantWrite bool) (*domain.NativeExecutionScope, error) {
 	scope := domain.NativeExecutionScope{NodeID: project.NodeID}
-	preferred := project.RootPath
+	var preferred string
 	usedClaims := make(map[string]bool, len(claimed))
 	roots := make(map[string]domain.NativeExecutionRoot, len(grants))
 	for _, grant := range grants {
 		if grant.NodeID != project.NodeID || (grant.GrantInput.Scope != domain.ReadWrite && grant.GrantInput.Scope != domain.ReadOnly) {
 			return nil, domain.Forbidden
 		}
-		root := domain.NativeExecutionRoot{GrantID: grant.ID, ResourceKey: grant.ResourceKey, Path: grant.ResolvedRoot,
-			Writable: wantWrite && grant.GrantInput.Scope == domain.ReadWrite}
-		if err := checkWorktreeRoot(root.Path, root.ResourceKey); err != nil {
+		directory, err := checkedGrantRoot(r, grant)
+		if err != nil {
 			return nil, err
 		}
-		if worktree != nil && root.Path == project.RootPath {
+		root := domain.NativeExecutionRoot{GrantID: grant.ID, ResourceKey: grant.ResourceKey, Path: directory.LocalPath,
+			Writable: wantWrite && grant.GrantInput.Scope == domain.ReadWrite}
+		if worktree == nil && grant.ResolvedRoot == project.RootPath {
+			preferred = root.Path
+		}
+		if worktree != nil && grant.ResolvedRoot == project.RootPath {
 			path, key, _, err := workspacefs.ResolveRoot(worktree.Path)
 			if err != nil || path != worktree.Path || key == root.ResourceKey {
 				return nil, domain.PreconditionFailed
@@ -135,7 +139,7 @@ func nativeExecutionRoots(project domain.Project, worktree *domain.Worktree, gra
 				scope.GitControlFile = filepath.Join(path, ".git")
 			}
 		} else if worktree != nil && root.Writable &&
-			(containsPath(root.Path, project.RootPath) || containsPath(project.RootPath, root.Path)) {
+			(containsPath(grant.ResolvedRoot, project.RootPath) || containsPath(project.RootPath, grant.ResolvedRoot)) {
 			return nil, domain.Problem{Code: domain.PreconditionFailed, Message: "同时授权的写入目录与源仓库重叠，无法启动独立工作树执行"}
 		}
 		if root.Writable {
@@ -153,7 +157,7 @@ func nativeExecutionRoots(project domain.Project, worktree *domain.Worktree, gra
 		}
 	}
 	if len(roots) == 0 || (wantWrite && len(usedClaims) == 0) || len(usedClaims) != len(claimed) ||
-		(worktree != nil && preferred == project.RootPath) {
+		(worktree != nil && preferred == "") {
 		return nil, domain.Forbidden
 	}
 	for _, root := range roots {

@@ -20,10 +20,10 @@
 
 SQLite 运行在 `WAL` 模式，写连接池 `MaxOpenConns=1`（`_txlock=immediate`、`synchronous=FULL`、`fullfsync=0`、`foreign_keys=1`、`busy_timeout=5000`、`wal_autocheckpoint=1000`），只读连接池独立（`mode=ro`、`query_only=1`、`MaxOpenConns=4`），正常退出执行 `PRAGMA wal_checkpoint(TRUNCATE)`。运维可通过显式逃生参数 `--sqlite-sync=full|normal`（默认 `full`）在启动日志与 `GET /healthz` 中回显同步模式。
 
-`store.Open` 支持 `target_v1` 的 `r6`。`PRAGMA user_version` 为 `100`，`schema_meta` 中的 `schema_family` 为 `target_v1`，`schema_revision` 为 `r6`。
+`store.Open` 使用 `target_v1` 的 `r7` 布局。`PRAGMA user_version` 为 `100`，`schema_meta` 中的 `schema_family` 为 `target_v1`。
 
-- 空路径、不存在路径或零字节文件时，按 `target_v1` DDL 直接建库并写入 `schema_meta`，校验 `integrity_check` 与 `foreign_key_check` 后返回可用实例。
-- 已存在非空数据库时，先以只读连接检查版本与完整性。`user_version` 或任一元数据值不匹配时，以中文错误拒绝启动并原样保留文件。同为 `user_version=100` 的 `target_v1 r5` 和缺少 Provider 表的早期 r6 数据库也会被拒绝。
+- 不存在路径或零字节文件按 `target_v1` DDL 直接建库，在同一事务写入 `schema_meta` 和默认本机执行节点，校验 `integrity_check` 与 `foreign_key_check` 后返回可用实例。
+- 已存在非空数据库时，先以只读连接检查版本与完整性。合法 r6 在单一写入事务中迁移到 r7，保留原有的节点身份、项目归档字段和未结执行证据。旧 r5、缺少必要表的早期 r6 和未知布局以中文错误拒绝启动并原样保留文件。
 
 `target_v1` 域模型由 6 组 `STRICT` 表（含 `schema_meta`、工作空间级 `agent_profiles` 与只追加 `audit_events`）、核心单表防篡改/防反撤权触发器和部分唯一守卫索引组成（具体列定义以 [target_v1.sql](../internal/store/target_v1.sql) 为准，并在阶段 0 一次性补齐全部底座字段）：
 
@@ -102,7 +102,7 @@ macOS 通过 Seatbelt 隔离 Codex 0.172.0 控制进程与独立执行端。控�
 
 ## Prompt 结构、缓存命中率与 CLI 提供方契约
 
-核心编排模块不判断 CLI 名称。首版支持按协议能力探测的 `Pi >= 1.5.2` 与 `Codex >= 0.172.0` 双主轨，本阶段仅支持本地执行节点（`node_id = 'local'`）。两套原生 CLI 统一实现 `domain.Provider`。
+核心编排模块不判断 CLI 名称。首版支持按协议能力探测的 `Pi >= 1.5.2` 与 `Codex >= 0.172.0` 双主轨。两套原生 CLI 统一实现 `domain.Provider`。应用启动时将持久化的默认本机执行节点绑定到本机传输，项目沿用其创建时的节点绑定。资源锁按节点和物理目录键索引，逻辑目录的包含关系也在同一节点内比较。多个本机映射落到同一物理目录时仍需互斥。启动、取消、压缩、终端与对账从原项目绑定选择传输，模型参数无法选择执行节点。
 
 - 安装、账户、连通性与能力分别保存。Pi 与 Codex 的探测限于有界本地命令和只读协议握手，原生 CLI 继续管理登录和凭据。能力从零值开始，以路径、版本、传输和实际证据为准。`internal/proc` 从 PATH、已知安装路径与包元数据查找候选并提取版本。查找 Claude Code、OpenCode、Gemini CLI 和 GitHub Copilot CLI 时只读静态安装证据，缺少版本证据时保留未知。默认启动只装配 Pi 与 Codex。控制器显式注册离线 ACP 或非交互适配器时，可通过 `Version` 提供用于绑定证据的静态版本。离线适配器的账户状态默认为 `unknown`。安装有效且控制器声明 `NoAccount: true` 时，状态为 `not_required`。`Registry.Probe` 合并静态安装状态与基础 Provider 的状态。更换可执行文件时，控制器须以能区分新旧文件的版本重新注册。平台按 Provider ID、可执行路径、版本和传输保存证据。连通性来自经校验的成功答复，MCP 能力来自成功终态所属轮次中通过认证且得到成功响应的成员 MCP 请求。
 - Linux OpenCode ACP 可通过 [启动登记](../internal/provider/adapters.md) 接入一个无账号本机模型。每轮使用独立的文件、PID 和网络边界。ACP 私有服务保留自身随机回环端口，单独的 Unix 通道仅转发已绑定模型的流式请求。工作台持久记录 PID 命名空间身份，凭内核排空和 ACP 终态结算。设备凭据和项目根目录无须交给该适配器。

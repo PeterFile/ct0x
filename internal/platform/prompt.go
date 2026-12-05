@@ -258,7 +258,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if _, err := sanitizePreparationMessages(tx, scope, input.Pending, page.Items); err != nil {
 			return err
 		}
-		resume := job.session.NativeSessionID != "" && s.providerStatus(job.member.ProviderID).Capabilities.Resume
+		resume := job.session.NativeSessionID != "" && s.nodeProviderStatus(job.node, job.member.ProviderID).Capabilities.Resume
 		build := func(revision string) ([]byte, error) {
 			plan.revision = revision
 			req.NativeSessionID, input.AfterSequence = "", 0

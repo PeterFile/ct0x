@@ -101,12 +101,16 @@ type EventBus interface {
 	Subscribe(ctx context.Context, scope Scope, after string) (<-chan Event, error)
 }
 
-type Provider interface {
-	Probe(context.Context) ([]ProviderStatus, error)
+type ExecutionTransport interface {
 	Run(context.Context, RunRequest, func(ProviderEvent) error) (ExecutionReceipt, error)
 	Compact(context.Context, RunRequest) (CompactionReceipt, error)
 	Inspect(context.Context, ProcessIdentity) (ProcessState, error)
 	Cancel(context.Context, ProcessIdentity, string) error
+}
+
+type Provider interface {
+	ExecutionTransport
+	Probe(context.Context) ([]ProviderStatus, error)
 }
 
 type NativeExecutionProvider interface {

@@ -87,7 +87,7 @@ func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.M
 		return snap, err
 	}
 	snap.Project = routeproposal.Project{Name: clipRouteText(project.Name, 0, 120)}
-	snap.ProjectRoot = routeIdentity([2]string{project.RootPath, project.NodeID})
+	snap.ProjectRoot = routeIdentity([2]string{project.RootPath, string(project.NodeID)})
 	if project.RootPath != "" {
 		snap.Project.DefaultRootLabel = "当前项目目录"
 	}
@@ -269,6 +269,10 @@ func (snap *routeSnapshot) addTopic(r domain.Reader, channel domain.Scope, t dom
 }
 
 func (s *Service) loadRouteSpeakers(r domain.Reader, channel domain.Scope, project domain.Project, p domain.Policy, snap *routeSnapshot) error {
+	node, err := s.executionNode(project.NodeID)
+	if err != nil {
+		return nil
+	}
 	members, err := r.Members(channel, domain.PageQuery{Limit: 48})
 	if err != nil {
 		return err
@@ -281,14 +285,15 @@ func (s *Service) loadRouteSpeakers(r domain.Reader, channel domain.Scope, proje
 			!slices.ContainsFunc(snap.Topics, func(t routeTopic) bool { return t.ID == m.ThreadID })) {
 			return
 		}
-		if !explicit && !s.canScheduleMember(s.providerStatus(m.ProviderID), m.Model) {
+		status := s.nodeProviderStatus(node, m.ProviderID)
+		if !explicit && !canScheduleMemberOn(node.Transport, status, m.Model) {
 			return
 		}
 		snap.Speakers = append(snap.Speakers, routeSpeaker{ID: m.ID, Kind: routeproposal.MemberSpeaker, Name: clipRouteText(m.Name, 0, 120),
 			Role: clipRouteText(m.Role, 0, 400), ThreadID: m.ThreadID, Identity: routeIdentity(struct {
 				Member   domain.Member
 				Provider domain.ProviderSelection
-			}{m, s.providerStatus(m.ProviderID).Selection()})})
+			}{m, status.Selection()})})
 	}
 	for _, id := range snap.Recipients {
 		m, err := r.Member(channel, id)
@@ -309,15 +314,16 @@ func (s *Service) loadRouteSpeakers(r domain.Reader, channel domain.Scope, proje
 	}
 	for _, profile := range profiles.Items {
 		_, toolsUsable := profileTools(profile)
+		status := s.nodeProviderStatus(node, profile.ProviderID)
 		if profile.WorkspaceID != project.WorkspaceID || profile.ArchivedAt != nil || len(profile.PermissionRequirements) != 0 || !toolsUsable ||
-			!readyProvider(s.providerStatus(profile.ProviderID)) {
+			!readyProvider(status) {
 			continue
 		}
 		snap.Speakers = append(snap.Speakers, routeSpeaker{ID: profile.ID, Kind: routeproposal.ProfileSpeaker, Name: clipRouteText(profile.Name, 0, 120),
 			Role: clipRouteText(profile.Role, 0, 400), Identity: routeIdentity(struct {
 				Profile  domain.AgentProfile
 				Provider domain.ProviderSelection
-			}{profile, s.providerStatus(profile.ProviderID).Selection()})})
+			}{profile, status.Selection()})})
 		if len(snap.Speakers) == routeproposal.MaxSpeakerCandidates {
 			break
 		}

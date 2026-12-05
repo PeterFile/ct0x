@@ -92,13 +92,13 @@ func TestDirectoryBrowserListsOnlyCanonicalDirectories(t *testing.T) {
 	server := serverFor(t, nil, DefaultAddress)
 	t.Run("home is a navigation starting point", func(t *testing.T) {
 		got := listing(t, callHTTP(t, server, "GET", directoryEndpoint, "", nil))
-		if got.NodeID != "local" || got.Path != home || got.ParentPath != "" || got.Selectable || len(got.Items) != 1 || got.Items[0].Path != parent {
+		if got.NodeID != "fixture-node" || got.Path != home || got.ParentPath != "" || got.Selectable || len(got.Items) != 1 || got.Items[0].Path != parent {
 			t.Fatal("home should list its directories without allowing home selection")
 		}
 	})
 	t.Run("only named visible directories", func(t *testing.T) {
 		got := listing(t, callHTTP(t, server, "GET", directoryURL(parent), "", nil))
-		if got.NodeID != "local" || got.Path != parent || got.ParentPath != home || !got.Selectable || got.Truncated {
+		if got.NodeID != "fixture-node" || got.Path != parent || got.ParentPath != home || !got.Selectable || got.Truncated {
 			t.Fatal("a project directory must be browseable and selectable")
 		}
 		var names, paths []string
@@ -279,7 +279,7 @@ func TestDirectoryBrowserProtectsConfiguredPrivateRoots(t *testing.T) {
 	}
 	t.Setenv("CODEX_HOME", filepath.Dir(codex))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Dir(pi))
-	server, err := NewServerWithConfig(Config{Address: DefaultAddress, DataDir: alias}, nil, nil)
+	server, err := NewServerWithConfig(Config{Address: DefaultAddress, DataDir: alias, ExecutionNodeID: "fixture-node"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,27 +11,15 @@ import (
 func TestScopeMetadataPreservesAcceptedR6Rows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "r6.db")
 	now := time.Now().UTC()
-	st, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	legacy := legacyExecutionNodeFixture(t, path)
 	scope := domain.Scope{ProjectID: "p1", ChannelID: "c1"}
-	err = st.Update(t.Context(), func(tx domain.Transaction) error {
-		err := tx.InsertProject(domain.Project{ID: scope.ProjectID, WorkspaceID: defaultWorkspaceID,
-			ProjectInput: domain.ProjectInput{Name: "原项目", PolicyTier: domain.ChatOnly}, NodeID: "local", CreatedAt: now})
-		if err != nil {
-			return err
-		}
-		return tx.InsertChannel(domain.Channel{ID: scope.ChannelID, ProjectID: scope.ProjectID,
-			ChannelInput: domain.ChannelInput{Name: "原频道"}, CreatedAt: now})
-	})
+	_, err := legacy.ExecContext(t.Context(), `INSERT INTO projects(id,workspace_id,name,created_at) VALUES(?,?,?,?)`,
+		scope.ProjectID, defaultWorkspaceID, "原项目", stamp(now))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	legacy, err := sql.Open("sqlite", path)
+	_, err = legacy.ExecContext(t.Context(), `INSERT INTO channels(id,project_id,name,created_at) VALUES(?,?,?,?)`,
+		scope.ChannelID, scope.ProjectID, "原频道", stamp(now))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +31,7 @@ func TestScopeMetadataPreservesAcceptedR6Rows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		st, err = Open(path)
+		st, err := Open(path)
 		if err != nil {
 			t.Fatal(err)
 		}

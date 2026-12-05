@@ -255,7 +255,7 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	session := job.session
 	var member domain.Member
 	var prefix, nativePolicy string
-	err := s.db.View(ctx, func(r domain.Reader) error {
+	err := s.read(ctx, func(r domain.Reader) error {
 		current, err := currentCompaction(r, session)
 		if err != nil {
 			return err
@@ -281,8 +281,12 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	if err != nil {
 		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionFailed}, "无法再次核验压缩授权")
 	}
+	node, err := s.scopedExecutionNode(ctx, session.ProjectID)
+	if err != nil {
+		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionFailed}, "原执行节点不可用")
+	}
 	if session.NativeSessionID == "" || !strings.HasPrefix(strings.TrimPrefix(session.ContextRevision, "compacted:"), prefix) ||
-		(!job.probeNative && !s.providerStatus(session.ProviderID).Capabilities.Compact) {
+		(!job.probeNative && !s.nodeProviderStatus(node, session.ProviderID).Capabilities.Compact) {
 		return s.compactWithSummary(ctx, session)
 	}
 	dir := filepath.Join(s.cfg.DataDir, "execution", string(session.ID))
@@ -290,7 +294,7 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionFailed}, "无法建立压缩运行目录")
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	receipt, compactErr := s.provider.Compact(callCtx, domain.RunRequest{ProviderID: session.ProviderID, Model: member.Model,
+	receipt, compactErr := node.Transport.Compact(callCtx, domain.RunRequest{ProviderID: session.ProviderID, Model: member.Model,
 		ThinkingLevel: member.ThinkingLevel, SessionID: session.ID, NativeSessionID: session.NativeSessionID,
 		ContextGeneration: string(compactionRequestID(session)), PromptCacheKey: string(session.ID), CWD: dir, Trust: domain.TrustedLocal})
 	cancel()

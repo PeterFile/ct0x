@@ -22,6 +22,7 @@ type run struct {
 	attempt          domain.Attempt
 	session          domain.Session
 	project          domain.Project
+	node             *executionNode
 	grants           []domain.WorkspaceGrant
 	worktreeEligible bool
 }
@@ -35,10 +36,8 @@ func (s *Service) Start(ctx context.Context) error {
 	if _, err := s.ReprobeProviders(ctx); err != nil {
 		return err
 	}
-	if p, ok := s.provider.(domain.GatedLaunchProvider); ok {
-		if boot, err := p.LaunchBootID(); err == nil {
-			s.launchBootID = boot
-		}
+	if err := s.initializeExecutionNodes(ctx); err != nil {
+		return err
 	}
 	var recovery []domain.Turn
 	var unlaunchedDarwin []domain.DarwinVerificationRecord
@@ -68,7 +67,8 @@ func (s *Service) Start(ctx context.Context) error {
 			if darwinErr != nil && !errors.Is(darwinErr, domain.NotFound) {
 				return darwinErr
 			}
-			if stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) && volume == nil && (darwinErr != nil || darwin.Lease == nil) {
+			_, nodeErr := s.projectExecutionNode(tx, t.ProjectID)
+			if nodeErr == nil && stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) && volume == nil && (darwinErr != nil || darwin.Lease == nil) {
 				if darwinErr == nil {
 					unlaunchedDarwin = append(unlaunchedDarwin, darwin)
 				}
@@ -161,15 +161,25 @@ func (s *Service) schedule(ctx context.Context) {
 
 func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 	s.probeMu.Lock()
-	var providers []domain.WakeupProvider
-	for _, status := range s.providers {
-		if readyProvider(status) {
-			providers = append(providers, domain.WakeupProvider{ID: status.ID})
-		} else if s.alternateModelCandidate(status) != nil {
-			providers = append(providers, domain.WakeupProvider{ID: status.ID, RequiresModel: true})
+	ready := make(map[string]bool)
+	for _, node := range s.nodes {
+		statuses := node.statuses
+		if node.ID == s.defaultNode {
+			statuses = s.providers
+		}
+		for _, status := range statuses {
+			if readyProvider(status) {
+				ready[status.ID] = false
+			} else if _, seen := ready[status.ID]; !seen && alternateModelCandidateFor(node.Transport, status) != nil {
+				ready[status.ID] = true
+			}
 		}
 	}
 	s.probeMu.Unlock()
+	providers := make([]domain.WakeupProvider, 0, len(ready))
+	for id, requiresModel := range ready {
+		providers = append(providers, domain.WakeupProvider{ID: id, RequiresModel: requiresModel})
+	}
 	if len(providers) == 0 {
 		return
 	}
@@ -257,6 +267,14 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		if err := requireActiveScope(tx, w.Scope); err != nil {
 			return err
+		}
+		project, err := tx.Project(w.ProjectID)
+		if err != nil {
+			return err
+		}
+		node, err := s.executionNode(project.NodeID)
+		if err != nil {
+			return domain.Conflict
 		}
 		for _, turn := range active {
 			if turn.Scope == w.Scope && turn.MemberID == w.MemberID {
@@ -370,18 +388,18 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 			}
 		}
-		status := s.providerStatus(member.ProviderID)
+		status := s.nodeProviderStatus(node, member.ProviderID)
 		if verifying {
-			if pinnedVerifier && !s.supportsPinnedVerifier(status) {
+			if pinnedVerifier && !supportsPinnedVerifier(node.Transport, status) {
 				return suppress()
 			}
-			if _, err := s.verifierProviderAccount(status, member.Model); err != nil {
+			if _, err := s.verifierProviderAccount(node, status, member.Model); err != nil {
 				if !readyProvider(status) {
 					return domain.Conflict
 				}
 				return suppress()
 			}
-		} else if !s.canScheduleMember(status, member.Model) {
+		} else if !canScheduleMemberOn(node.Transport, status, member.Model) {
 			return domain.Conflict
 		}
 		del, err := tx.Delivery(w.Scope, w.DeliveryID)
@@ -441,8 +459,10 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 		}
 		var process domain.ProcessIdentity
-		if p, ok := s.provider.(domain.GatedLaunchProvider); ok && s.launchBootID != "" && p.GatesLaunch(member.ProviderID) {
-			process.BootID = gatedLaunchBootPrefix + s.launchBootID
+		if p, ok := node.Transport.(domain.GatedLaunchProvider); ok && p.GatesLaunch(member.ProviderID) {
+			if bootID := s.nodeLaunchBootID(node); bootID != "" {
+				process.BootID = gatedLaunchBootPrefix + bootID
+			}
 		}
 		turn := domain.Turn{ID: newID(), Scope: w.Scope, SessionID: session.ID, MemberID: w.MemberID, DeliveryID: w.DeliveryID,
 			WakeupID: w.ID, ClaimToken: string(newID()) + string(newID()), State: domain.RunStarting,
@@ -488,12 +508,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err := tx.SaveWakeup(w); err != nil {
 			return err
 		}
-		project, err := tx.Project(w.ProjectID)
-		if err != nil {
-			return err
-		}
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
 		job = run{turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants,
+			node:             node,
 			worktreeEligible: !verifying && task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		return nil
 	})
@@ -509,9 +526,11 @@ func rejectOverlappingClaims(tx domain.Reader, active []domain.Turn, writes []do
 		if len(claims) == 0 {
 			continue
 		}
-		roots := make(map[string]struct{}, len(claims))
+		roots := make(map[string]domain.ExecutionNodeID, len(claims))
+		nodes := make(map[domain.ExecutionNodeID]bool)
 		for _, claim := range claims {
-			roots[claim.Key] = struct{}{}
+			roots[claim.Key] = claim.NodeID
+			nodes[claim.NodeID] = true
 		}
 		a, err := tx.TurnAttempt(turn.ID)
 		if err != nil && !errors.Is(err, domain.NotFound) {
@@ -519,7 +538,7 @@ func rejectOverlappingClaims(tx domain.Reader, active []domain.Turn, writes []do
 		}
 		if a.Worktree != nil {
 			for _, g := range writes {
-				if containsPath(g.ResolvedRoot, a.Worktree.Path) || containsPath(a.Worktree.Path, g.ResolvedRoot) {
+				if nodes[g.NodeID] && (containsPath(g.ResolvedRoot, a.Worktree.Path) || containsPath(a.Worktree.Path, g.ResolvedRoot)) {
 					return domain.Conflict
 				}
 			}
@@ -530,12 +549,26 @@ func rejectOverlappingClaims(tx domain.Reader, active []domain.Turn, writes []do
 				return err
 			}
 			for _, held := range page.Items {
-				if _, owned := roots[held.ResourceKey]; !owned {
+				if owner, owned := roots[held.ResourceKey]; !owned || owner != held.NodeID {
 					continue
 				}
 				for _, g := range writes {
-					if g.ResourceKey == held.ResourceKey || containsPath(g.ResolvedRoot, held.ResolvedRoot) || containsPath(held.ResolvedRoot, g.ResolvedRoot) {
+					if g.NodeID == held.NodeID && (g.ResourceKey == held.ResourceKey || containsPath(g.ResolvedRoot, held.ResolvedRoot) || containsPath(held.ResolvedRoot, g.ResolvedRoot)) {
 						return domain.Conflict
+					}
+					if g.NodeID != held.NodeID {
+						left, err := checkedGrantRoot(tx, g)
+						if err != nil {
+							return err
+						}
+						right, err := checkedGrantRoot(tx, held)
+						if err != nil {
+							return err
+						}
+						if os.SameFile(left.Identity, right.Identity) ||
+							containsPath(left.LocalPath, right.LocalPath) || containsPath(right.LocalPath, left.LocalPath) {
+							return domain.Conflict
+						}
 					}
 				}
 			}
@@ -589,7 +622,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	var err error
 	var useVolume bool
 	if job.wakeup.UseWorktree || job.worktreeEligible {
-		useVolume = s.supportsWorktreeVolume(job.member.ProviderID)
+		useVolume = supportsWorktreeVolume(job.node.Transport, job.member.ProviderID)
 		job.attempt.Worktree, err = s.prepareWorktree(ctx, job, useVolume)
 	}
 	if err == nil {
@@ -607,7 +640,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		if strings.HasPrefix(job.wakeup.Reason, verifierPrefix) {
 			plan.pinnedVerifier, plan.request.NativeScope, err = s.preparePinnedVerifier(ctx, job)
 			if plan.pinnedVerifier != nil {
-				plan.pinnedVerifier.darwin = s.supportsDarwinVerification(job.member.ProviderID)
+				plan.pinnedVerifier.darwin = supportsDarwinVerification(job.node.Transport, job.member.ProviderID)
 				privateRoot = plan.pinnedVerifier.tree.Path
 				defer func() {
 					cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -617,7 +650,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 			}
 		} else if job.attempt.Worktree != nil && useVolume {
 			err = s.prepareWorktreeVolumeLaunch(ctx, job, &plan.request)
-		} else if native, ok := s.provider.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
+		} else if native, ok := job.node.Transport.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
 			plan.request.NativeScope, err = s.nativeExecutionScope(ctx, job)
 		}
 	}
@@ -640,7 +673,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		err = os.MkdirAll(plan.request.CWD, 0700)
 	}
 	if err == nil {
-		receipt, err = s.provider.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
+		receipt, err = job.node.Transport.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
 				e.WorktreeVolumeLease == nil && e.VerificationCommand == nil && e.DarwinVerification == nil {
 				s.publishProviderActivity(job, e)
@@ -659,7 +692,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 					return err
 				}
 				if t.State == domain.RunCancelRequested {
-					_ = s.provider.Cancel(saveCtx, t.Process, t.ClaimToken)
+					_ = job.node.Transport.Cancel(saveCtx, t.Process, t.ClaimToken)
 				}
 			}
 			return nil
@@ -727,13 +760,14 @@ func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) 
 		}
 		return nil, domain.Forbidden
 	}
-	if err := checkWorktreeSource(source); err != nil {
+	resolved, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
+	if err != nil {
 		return nil, err
 	}
 	base := job.wakeup.BaseCommit
 	if base == "" {
 		var err error
-		base, err = workspacefs.ResolveWorktreeBase(ctx, source.ResolvedRoot)
+		base, err = workspacefs.ResolveWorktreeBase(ctx, resolved.LocalPath)
 		if errors.Is(err, workspacefs.ErrWorktreeUnavailable) && !job.wakeup.UseWorktree {
 			return nil, nil
 		}
@@ -758,7 +792,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) 
 	if err != nil {
 		return nil, worktreeReviewError(err)
 	}
-	if err := checkWorktreeSource(source); err != nil {
+	if _, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey); err != nil {
 		return nil, err
 	}
 	path, key, _, err := workspacefs.ResolveRoot(tree.Path)
@@ -838,13 +872,14 @@ func verifyWorktreeLaunch(r domain.Reader, job run, source domain.WorkspaceGrant
 func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source domain.WorkspaceGrant, dir, base string) (domain.Worktree, error) {
 	s.commit.Lock()
 	defer s.commit.Unlock()
-	if err := s.db.View(ctx, func(r domain.Reader) error { return verifyWorktreeLaunch(r, job, source) }); err != nil {
+	if err := s.read(ctx, func(r domain.Reader) error { return verifyWorktreeLaunch(r, job, source) }); err != nil {
 		return domain.Worktree{}, err
 	}
-	if err := checkWorktreeSource(source); err != nil {
+	resolved, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
+	if err != nil {
 		return domain.Worktree{}, err
 	}
-	return workspacefs.CreateWorktree(ctx, source.ResolvedRoot, dir, job.attempt.ID, base)
+	return workspacefs.CreateWorktree(ctx, resolved.LocalPath, dir, job.attempt.ID, base)
 }
 
 func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.ProviderEvent, plan preparedRun) error {
@@ -858,7 +893,7 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 			plan.request.NativeScope == nil || lease.ScopeHash != plan.request.NativeScope.Fingerprint() {
 			return domain.PreconditionFailed
 		}
-		if err := s.checkVolumeProcesses(ctx, lease, domain.ProcessMatching); err != nil {
+		if err := checkVolumeProcesses(ctx, job.node.Transport, lease, domain.ProcessMatching); err != nil {
 			return err
 		}
 		if err := s.observeWorktreeVolumeLease(ctx, job, e, lease); err != nil {

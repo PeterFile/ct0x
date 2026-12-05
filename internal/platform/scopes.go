@@ -8,10 +8,17 @@ import (
 	"strings"
 
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/workspacefs"
 )
 
 func (s *Service) CreateProject(ctx context.Context, in domain.ProjectInput, m domain.Mutation) (domain.Project, error) {
+	return s.createProjectOn(ctx, s.defaultNode, in, m)
+}
+
+func (s *Service) createProjectOn(ctx context.Context, target domain.ExecutionNodeID, in domain.ProjectInput, m domain.Mutation) (domain.Project, error) {
+	node, err := s.executionNode(target)
+	if err != nil {
+		return domain.Project{}, err
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
 		return domain.Project{}, domain.Invalid
@@ -20,18 +27,18 @@ func (s *Service) CreateProject(ctx context.Context, in domain.ProjectInput, m d
 		in.PolicyTier = domain.ChatOnly
 	}
 	if in.RootPath != "" {
-		path, _, _, err := workspacefs.ResolveRoot(in.RootPath)
+		root, err := node.ResolveRoot(in.RootPath)
 		if err != nil {
 			return domain.Project{}, domain.Problem{Code: domain.Invalid, Message: "项目目录无法解析"}
 		}
-		in.RootPath = path
+		in.RootPath = root.Path
 	}
 	return mutate(ctx, s, "create_project", domain.LocalUser, "workspace", m, func(tx domain.Transaction, events *[]domain.Event) (domain.Project, error) {
 		workspace, err := tx.Workspace()
 		if err != nil {
 			return domain.Project{}, err
 		}
-		project := domain.Project{ID: newID(), WorkspaceID: workspace.ID, ProjectInput: in, NodeID: "local", CreatedAt: now()}
+		project := domain.Project{ID: newID(), WorkspaceID: workspace.ID, ProjectInput: in, NodeID: node.ID, CreatedAt: now()}
 		if err := tx.InsertProject(project); err != nil {
 			return project, err
 		}
@@ -263,15 +270,19 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.ID, in domain.GrantInput, m domain.Mutation) (domain.WorkspaceGrant, error) {
 	return mutateScope(ctx, s, "save_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
 		var g domain.WorkspaceGrant
-		root, key, _, err := workspacefs.ResolveRoot(in.Root)
+		node, err := s.projectExecutionNode(tx, scope.ProjectID)
+		if err != nil {
+			return g, err
+		}
+		root, err := node.ResolveRoot(in.Root)
 		if err != nil {
 			return g, domain.Problem{Code: domain.Invalid, Message: "授权目录无法解析"}
 		}
-		if containsPath(root, s.cfg.DataDir) || containsPath(s.cfg.DataDir, root) {
+		if containsPath(root.LocalPath, s.cfg.DataDir) || containsPath(s.cfg.DataDir, root.LocalPath) {
 			return g, domain.Forbidden
 		}
 		g = domain.WorkspaceGrant{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, GrantInput: in,
-			ResolvedRoot: root, ResourceKey: key, NodeID: "local", Status: domain.GrantActive, CreatedAt: now()}
+			ResolvedRoot: root.Path, ResourceKey: root.ResourceKey, NodeID: node.ID, Status: domain.GrantActive, CreatedAt: now()}
 		if id != "" {
 			if err := tx.RevokeGrant(scope, id, g.CreatedAt); err != nil {
 				return g, err

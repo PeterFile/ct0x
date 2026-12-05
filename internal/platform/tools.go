@@ -84,7 +84,7 @@ func (s *Service) ObserveMCP(ctx context.Context, id domain.ExecutionIdentity) {
 		run.mcp.Store(true)
 		return
 	}
-	_ = s.db.View(ctx, func(r domain.Reader) error {
+	_ = s.read(ctx, func(r domain.Reader) error {
 		a, err := boundAccess(r, id)
 		if err != nil {
 			return err
@@ -650,7 +650,11 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 	} else {
 		member.ProviderID, member.Model = p.DefaultProviderID, p.DefaultModel
 	}
-	if !readyProvider(s.providerStatus(member.ProviderID)) {
+	node, err := s.projectExecutionNode(tx, a.turn.ProjectID)
+	if err != nil {
+		return out, err
+	}
+	if !readyProvider(s.nodeProviderStatus(node, member.ProviderID)) {
 		return out, domain.Unavailable
 	}
 	delivery, err := tx.Delivery(a.turn.Scope, a.turn.DeliveryID)

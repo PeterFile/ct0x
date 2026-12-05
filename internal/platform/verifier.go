@@ -246,6 +246,7 @@ type verificationTarget struct {
 }
 
 type verifierAccount struct {
+	node         domain.ExecutionNodeID
 	selection    domain.ProviderSelection
 	state        domain.AccountState
 	defaultModel domain.PiModel
@@ -258,16 +259,16 @@ func (a verifierAccount) matchesDefaultRef() bool {
 
 var verifierAccountUnavailable = domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器账户尚不可用，请检查登录状态"}
 
-func (s *Service) verifierProviderAccount(status domain.ProviderStatus, ref string) (verifierAccount, error) {
+func (s *Service) verifierProviderAccount(node *executionNode, status domain.ProviderStatus, ref string) (verifierAccount, error) {
 	if !s.supportsMCPTools(status) {
 		return verifierAccount{}, domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器未启用独立验证工具"}
 	}
-	_, checkable := s.provider.(domain.ModelAccountChecker)
+	_, checkable := node.Transport.(domain.ModelAccountChecker)
 	ready := readyProvider(status)
-	if !ready && (!checkable || !s.canScheduleMember(status, ref)) {
+	if !ready && (!checkable || !canScheduleMemberOn(node.Transport, status, ref)) {
 		return verifierAccount{}, verifierAccountUnavailable
 	}
-	account := verifierAccount{selection: status.Selection(), state: status.Account, defaultModel: status.PiResolvedModel, ref: ref}
+	account := verifierAccount{node: node.ID, selection: status.Selection(), state: status.Account, defaultModel: status.PiResolvedModel, ref: ref}
 	if checkable && ready && account.selection.ID == "pi" && account.selection.Bound() &&
 		account.defaultModel.Valid() && status.PiAccountProvider == account.defaultModel.Provider && account.matchesDefaultRef() {
 		account.ref = account.defaultModel.Provider + "/" + account.defaultModel.Model
@@ -276,7 +277,11 @@ func (s *Service) verifierProviderAccount(status domain.ProviderStatus, ref stri
 }
 
 func (s *Service) checkVerifierAccount(ctx context.Context, account verifierAccount) error {
-	p, ok := s.provider.(domain.ModelAccountChecker)
+	node, err := s.executionNode(account.node)
+	if err != nil {
+		return err
+	}
+	p, ok := node.Transport.(domain.ModelAccountChecker)
 	if !ok || account.selection.ID != "pi" || !account.selection.Bound() {
 		return nil
 	}
@@ -340,11 +345,15 @@ func (s *Service) verificationCandidates(r domain.Reader, scope domain.Scope, ta
 	if err != nil {
 		return domain.Page[domain.Member]{}, err
 	}
+	node, err := s.projectExecutionNode(r, target.scope.ProjectID)
+	if err != nil {
+		return domain.Page[domain.Member]{}, err
+	}
 	page, err := r.Members(target.scope, q)
 	if err == nil {
 		page.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
 			return !verifierEligibleForSubmission(target.task, target.submission, member, reportAuthors) ||
-				verifierAuthoredArtifact(member.ID, versions) || ((target.tree != nil || target.sealedDarwin != nil) && !s.supportsPinnedVerifier(s.providerStatus(member.ProviderID)))
+				verifierAuthoredArtifact(member.ID, versions) || ((target.tree != nil || target.sealedDarwin != nil) && !supportsPinnedVerifier(node.Transport, s.nodeProviderStatus(node, member.ProviderID)))
 		})
 	}
 	return page, err
@@ -408,13 +417,13 @@ type verifierCandidateBatch struct {
 	checked map[verifierAccount]bool
 }
 
-func (s *Service) candidateAccounts(members []domain.Member) verifierCandidateBatch {
+func (s *Service) candidateAccounts(node *executionNode, members []domain.Member) verifierCandidateBatch {
 	checked := make(map[verifierAccount]bool)
 	seen := make(map[verifierAccount]bool)
-	_, checkable := s.provider.(domain.ModelAccountChecker)
+	_, checkable := node.Transport.(domain.ModelAccountChecker)
 	var defaultAccounts, explicitAccounts []verifierAccount
 	for _, member := range members {
-		account, err := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
+		account, err := s.verifierProviderAccount(node, s.nodeProviderStatus(node, member.ProviderID), member.Model)
 		if err != nil || seen[account] {
 			continue
 		}
@@ -434,18 +443,22 @@ func (s *Service) candidateAccounts(members []domain.Member) verifierCandidateBa
 func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope, taskID, subID domain.ID, q domain.PageQuery) (domain.VerificationCandidatePage, error) {
 	ctx, cancel := context.WithTimeout(ctx, verifierCandidateBudget)
 	defer cancel()
+	node, err := s.scopedExecutionNode(ctx, scope.ProjectID)
+	if err != nil {
+		return domain.VerificationCandidatePage{}, err
+	}
 	batch, err := view(ctx, s, func(r domain.Reader) (verifierCandidateBatch, error) {
 		page, err := s.verificationCandidates(r, scope, taskID, subID, q)
 		if err != nil {
 			return verifierCandidateBatch{}, err
 		}
-		batch := s.candidateAccounts(page.Items)
+		batch := s.candidateAccounts(node, page.Items)
 		if len(batch.probes) <= verifierCandidateConcurrency {
 			return batch, nil
 		}
 		q.Limit = verifierCandidateConcurrency
 		page, err = s.verificationCandidates(r, scope, taskID, subID, q)
-		return s.candidateAccounts(page.Items), err
+		return s.candidateAccounts(node, page.Items), err
 	})
 	if err != nil {
 		return domain.VerificationCandidatePage{}, err
@@ -459,7 +472,7 @@ func (s *Service) VerificationCandidates(ctx context.Context, scope domain.Scope
 		result := domain.VerificationCandidatePage{Page: page}
 		if err == nil {
 			result.Items = slices.DeleteFunc(page.Items, func(member domain.Member) bool {
-				account, err := s.verifierProviderAccount(s.providerStatus(member.ProviderID), member.Model)
+				account, err := s.verifierProviderAccount(node, s.nodeProviderStatus(node, member.ProviderID), member.Model)
 				if err != nil {
 					return true
 				}
@@ -552,9 +565,13 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
-	status := s.providerStatus(snapshot.member.ProviderID)
-	checked, checkErr := s.verifierProviderAccount(status, snapshot.member.Model)
-	if checkErr == nil && (snapshot.tree != nil || snapshot.sealedDarwin != nil) && !s.supportsPinnedVerifier(status) {
+	node, err := s.scopedExecutionNode(ctx, snapshot.scope.ProjectID)
+	if err != nil {
+		return out, err
+	}
+	status := s.nodeProviderStatus(node, snapshot.member.ProviderID)
+	checked, checkErr := s.verifierProviderAccount(node, status, snapshot.member.Model)
+	if checkErr == nil && (snapshot.tree != nil || snapshot.sealedDarwin != nil) && !supportsPinnedVerifier(node.Transport, status) {
 		checkErr = domain.Problem{Code: domain.Unavailable, Message: "该验证成员没有就绪的只读内核运行器"}
 	}
 	if checkErr == nil {
@@ -578,8 +595,8 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil {
 			return out, err
 		}
-		status := s.providerStatus(target.member.ProviderID)
-		current, err := s.verifierProviderAccount(status, target.member.Model)
+		status := s.nodeProviderStatus(node, target.member.ProviderID)
+		current, err := s.verifierProviderAccount(node, status, target.member.Model)
 		if err != nil {
 			return out, err
 		}
@@ -590,7 +607,7 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if checkErr != nil {
 			return out, checkErr
 		}
-		if target.tree != nil && !s.supportsPinnedVerifier(status) {
+		if target.tree != nil && !supportsPinnedVerifier(node.Transport, status) {
 			return out, domain.Problem{Code: domain.Unavailable, Message: "该验证成员没有就绪的只读内核运行器"}
 		}
 		task, sub, submittedScope := target.task, target.submission, target.scope

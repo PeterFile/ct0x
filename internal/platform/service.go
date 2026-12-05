@@ -24,14 +24,17 @@ type Config struct {
 	MCPURL         string
 	MessageRouter  MessageRouter
 	SummaryGateway SummaryGateway
+	ExecutionNodes []ExecutionNode
 }
 
 type Service struct {
-	cfg      Config
-	db       domain.Store
-	provider domain.Provider
-	events   *coordination.Events
-	blobs    *artifactfs.Store
+	cfg         Config
+	db          domain.Store
+	provider    domain.Provider
+	defaultNode domain.ExecutionNodeID
+	nodes       map[domain.ExecutionNodeID]*executionNode
+	events      *coordination.Events
+	blobs       *artifactfs.Store
 
 	verifierProbes chan struct{}
 
@@ -49,7 +52,6 @@ type Service struct {
 	terminalMu           sync.Mutex
 	terminals            map[domain.ID]*terminalRuntime
 	finishedTerminals    []domain.ID
-	launchBootID         string
 	lifecycle            sync.Mutex
 	runtime              context.Context
 	cancel               context.CancelFunc
@@ -64,6 +66,10 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	}
 	if cfg.MaxActive <= 0 {
 		cfg.MaxActive = 1
+	}
+	defaultNode, nodes, err := loadExecutionNodes(context.Background(), db, provider, cfg.ExecutionNodes)
+	if err != nil {
+		return nil, err
 	}
 	absolute, err := filepath.Abs(cfg.DataDir)
 	if err != nil {
@@ -87,7 +93,7 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	if err != nil {
 		return nil, err
 	}
-	return &Service{cfg: cfg, db: db, provider: provider, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1),
+	return &Service{cfg: cfg, db: db, provider: provider, defaultNode: defaultNode, nodes: nodes, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1),
 		heldFiles: make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
 		verifierProbes: make(chan struct{}, verifierCandidateConcurrency)}, nil
 }
@@ -108,7 +114,7 @@ func hash(str string) string {
 }
 
 func view[T any](ctx context.Context, s *Service, read func(domain.Reader) (T, error)) (out T, err error) {
-	err = s.db.View(ctx, func(r domain.Reader) error {
+	err = s.read(ctx, func(r domain.Reader) error {
 		var err error
 		out, err = read(r)
 		return err
@@ -121,7 +127,7 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 	defer s.commit.Unlock()
 	var events []domain.Event
 	if err := s.db.Update(ctx, func(tx domain.Transaction) error {
-		if err := fn(tx, &events); err != nil {
+		if err := fn(executionTransaction{Transaction: tx, executionRoots: executionRoots{service: s}}, &events); err != nil {
 			return err
 		}
 		return reconcileStaleDecisions(tx, &events)

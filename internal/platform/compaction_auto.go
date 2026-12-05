@@ -14,7 +14,7 @@ func (s *Service) automaticCompaction(tx domain.Transaction, events *[]domain.Ev
 		contextpack.EvaluateCompaction(receipt.ContextWindow, receipt.NativeSessionID, plan.request.ContextGeneration, nil).State != contextpack.CompactionPressureDue {
 		return nil, nil
 	}
-	if !s.providerStatus(job.member.ProviderID).Capabilities.Compact && s.cfg.SummaryGateway == nil {
+	if !s.nodeProviderStatus(job.node, job.member.ProviderID).Capabilities.Compact && s.cfg.SummaryGateway == nil {
 		return nil, nil
 	}
 	current, err := tx.Session(turn.Scope, turn.SessionID)

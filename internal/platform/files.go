@@ -44,11 +44,11 @@ func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domai
 			return g, domain.Forbidden
 		}
 		if g.ResolvedRoot == project.RootPath {
-			path, key, _, err := workspacefs.ResolveRoot(a.attempt.Worktree.Path)
-			if err != nil || path != a.attempt.Worktree.Path {
+			root, err := resolveExecutionRoot(r, project.NodeID, a.attempt.Worktree.Path)
+			if err != nil || root.Path != a.attempt.Worktree.Path {
 				return g, domain.PreconditionFailed
 			}
-			g.ResolvedRoot, g.ResourceKey = path, key
+			g.ResolvedRoot, g.ResourceKey = root.Path, root.ResourceKey
 			write = true
 		}
 	}
@@ -58,7 +58,7 @@ func authorizedGrant(r domain.Reader, a access, id domain.ID, write bool) (domai
 			return g, err
 		}
 		for _, claim := range claims {
-			if claim.Key == g.ResourceKey && claim.AttemptID == a.attempt.ID {
+			if claim.NodeID == g.NodeID && claim.Key == g.ResourceKey && claim.AttemptID == a.attempt.ID {
 				return g, nil
 			}
 		}
@@ -81,7 +81,7 @@ func (s *Service) toolWorkspaceRead(ctx context.Context, id domain.ExecutionIden
 	if err != nil {
 		return out, err
 	}
-	root, err := openGrant(g)
+	root, err := s.openGrant(g)
 	if err != nil {
 		return out, err
 	}
@@ -146,7 +146,7 @@ func (s *Service) readArtifactVersion(ctx context.Context, id domain.ExecutionId
 		return auditTurnRead(tx, events, id, "artifact_read", actual)
 	}
 	if deferReceipt != nil {
-		if err := s.db.View(ctx, revalidate); err != nil {
+		if err := s.read(ctx, revalidate); err != nil {
 			return out, err
 		}
 		deferReceipt(func(ctx context.Context) error { return s.update(ctx, record) })
@@ -369,7 +369,7 @@ func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity
 		blob, probeErr = s.blobs.Put(strings.NewReader(text))
 	}
 	if probeErr == nil {
-		root, probeErr = openGrant(plan.grant)
+		root, probeErr = s.openGrant(plan.grant)
 	}
 	if root != nil {
 		defer root.Close()

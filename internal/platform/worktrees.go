@@ -35,7 +35,7 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 	var source string
 	var application domain.WorktreeApplication
 	var volume *domain.WorktreeVolumeRecord
-	err = s.db.View(ctx, func(r domain.Reader) error {
+	err = s.read(ctx, func(r domain.Reader) error {
 		var err error
 		attempt, err = r.Attempt(projectID, attemptID)
 		if err != nil {

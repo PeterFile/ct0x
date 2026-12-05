@@ -1,7 +1,7 @@
 import { api, query } from "./client";
 
 export type DirectoryPage = {
-  node_id: "local";
+  node_id: string;
   path: string;
   parent_path?: string;
   selectable: boolean;

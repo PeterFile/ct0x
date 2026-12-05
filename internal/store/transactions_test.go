@@ -43,9 +43,11 @@ func (f testFixture) seed(t *testing.T) {
 		if w.ID == "" || w.Name == "" {
 			t.Fatalf("workspace = %+v", w)
 		}
+		node, err := tx.DefaultExecutionNode()
+		requireOK(t, err)
 		for _, id := range []domain.ID{f.scope.ProjectID, "other"} {
 			requireOK(t, tx.InsertProject(domain.Project{ID: id, WorkspaceID: w.ID, ProjectInput: domain.ProjectInput{Name: string(id), PolicyTier: domain.ChatOnly},
-				NodeID: "local", CreatedAt: f.at}))
+				NodeID: node, CreatedAt: f.at}))
 		}
 		for _, s := range []domain.Scope{f.scope, {ProjectID: "p", ChannelID: "c2", ThreadID: "t2"}, {ProjectID: "other", ChannelID: "oc", ThreadID: "ot"}} {
 			requireOK(t, tx.InsertChannel(domain.Channel{ID: s.ChannelID, ProjectID: s.ProjectID, ChannelInput: domain.ChannelInput{Name: string(s.ChannelID)}, CreatedAt: f.at}))
@@ -255,7 +257,7 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		SubmissionInput: domain.SubmissionInput{AttemptID: attempt.ID, Summary: "证据", Artifacts: []domain.ArtifactRef{ref}}}
 	grant := domain.WorkspaceGrant{ID: "grant", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
 		GrantInput:   domain.GrantInput{MemberID: "owner", Root: "/tmp/work", Scope: domain.ReadWrite},
-		ResolvedRoot: "/tmp/work", ResourceKey: "workspace:physical", NodeID: "local", Status: domain.GrantActive, CreatedAt: at}
+		ResolvedRoot: "/tmp/work", ResourceKey: "workspace:physical", Status: domain.GrantActive, CreatedAt: at}
 	report := domain.WorkReport{ID: "report", Scope: s, TaskID: task.ID, TaskRevision: 1, AssignmentID: assignment.ID, MandateID: mandate.ID,
 		MemberID: "owner", AuthorTurnID: turn.ID, AuthorAttemptID: attempt.ID, Report: "回交", Artifacts: []domain.ArtifactRef{ref},
 		NoticeMessageID: "report-notice", CreatedAt: at, CoordinatorMemberID: "worker", AuthorityGeneration: 1}
@@ -283,6 +285,9 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		requireOK(t, tx.InsertSkill(domain.SkillSnapshot{ID: "skill", ProjectID: s.ProjectID, ChannelID: s.ChannelID, Name: "skill",
 			Source: "project_draft", SourceURI: "skills/one", ContentSHA256: strings.Repeat("a", 64), Content: "技能", CreatedAt: at}))
 		requireOK(t, tx.BindSkill(turn.ID, "skill", at))
+		node, err := tx.DefaultExecutionNode()
+		requireOK(t, err)
+		grant.NodeID = node
 		requireOK(t, tx.InsertGrant(grant))
 		requireOK(t, tx.SaveTask(task))
 		requireOK(t, tx.LinkTask(s, task.ID, at))

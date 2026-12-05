@@ -2,7 +2,9 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r6"
+const SchemaRevision = "r7"
+
+type ExecutionNodeID string
 
 type ID string
 
@@ -75,10 +77,10 @@ type Project struct {
 	ID          ID `json:"id"`
 	WorkspaceID ID `json:"workspace_id"`
 	ProjectInput
-	NodeID           string     `json:"node_id"`
-	CreatedAt        time.Time  `json:"created_at"`
-	DefaultChannelID ID         `json:"default_channel_id,omitempty"`
-	ArchivedAt       *time.Time `json:"archived_at,omitempty"`
+	NodeID           ExecutionNodeID `json:"node_id"`
+	CreatedAt        time.Time       `json:"created_at"`
+	DefaultChannelID ID              `json:"default_channel_id,omitempty"`
+	ArchivedAt       *time.Time      `json:"archived_at,omitempty"`
 }
 
 type ChannelInput struct {
@@ -260,12 +262,12 @@ type WorkspaceGrant struct {
 	ProjectID ID `json:"project_id"`
 	ChannelID ID `json:"channel_id"`
 	GrantInput
-	ResolvedRoot string      `json:"resolved_root"`
-	ResourceKey  string      `json:"resource_key"`
-	NodeID       string      `json:"node_id"`
-	Status       GrantStatus `json:"status"`
-	CreatedAt    time.Time   `json:"created_at"`
-	RevokedAt    *time.Time  `json:"revoked_at,omitempty"`
+	ResolvedRoot string          `json:"resolved_root"`
+	ResourceKey  string          `json:"resource_key"`
+	NodeID       ExecutionNodeID `json:"node_id"`
+	Status       GrantStatus     `json:"status"`
+	CreatedAt    time.Time       `json:"created_at"`
+	RevokedAt    *time.Time      `json:"revoked_at,omitempty"`
 }
 
 type ArtifactReadGrantInput struct {

@@ -53,7 +53,7 @@ func (apiStub) ObserveMCP(context.Context, domain.ExecutionIdentity) {}
 
 func serverFor(t *testing.T, s domain.Service, addr string) *http.Server {
 	t.Helper()
-	server, err := NewServerWithConfig(Config{Address: addr, DevOrigin: "http://localhost:5173", SQLiteSync: "normal", UserVersion: 100}, s, nil)
+	server, err := NewServerWithConfig(Config{Address: addr, DevOrigin: "http://localhost:5173", SQLiteSync: "normal", UserVersion: 100, ExecutionNodeID: "fixture-node"}, s, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

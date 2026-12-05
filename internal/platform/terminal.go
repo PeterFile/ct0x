@@ -71,14 +71,18 @@ func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in doma
 	if in.ProviderID == "" || !in.TerminalSize.Valid() {
 		return domain.TerminalRun{}, domain.Invalid
 	}
-	driver, supported := s.provider.(domain.TerminalDriver)
+	node, err := s.scopedExecutionNode(ctx, scope.ProjectID)
+	if err != nil {
+		return domain.TerminalRun{}, err
+	}
+	driver, supported := node.Transport.(domain.TerminalDriver)
 	s.lifecycle.Lock()
 	defer s.lifecycle.Unlock()
 	if !supported || s.closed || s.runtime == nil || s.runtime.Err() != nil {
 		return domain.TerminalRun{}, domain.Unavailable
 	}
 
-	status := s.providerStatus(in.ProviderID)
+	status := s.nodeProviderStatus(node, in.ProviderID)
 	s.terminalMu.Lock()
 	defer s.terminalMu.Unlock()
 	s.executionAdmission.Lock()
@@ -370,7 +374,11 @@ func (s *Service) ReconcileTerminal(ctx context.Context, scope domain.Scope, id 
 	live := s.terminalLive(id)
 	if (live == nil || !live.ownsExecution()) && prior.Lease.Bound() &&
 		(prior.State == domain.TerminalUnknown || prior.State == domain.TerminalCancelRequested) {
-		if driver, ok := s.provider.(domain.TerminalDriver); ok {
+		node, err := s.scopedExecutionNode(ctx, prior.ProjectID)
+		if err != nil {
+			return domain.TerminalRun{}, domain.PreconditionFailed
+		}
+		if driver, ok := node.Transport.(domain.TerminalDriver); ok {
 			observed, inspectErr = driver.InspectTerminal(ctx, prior.Lease)
 		} else {
 			inspectErr = domain.Unavailable

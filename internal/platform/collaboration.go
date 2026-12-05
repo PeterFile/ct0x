@@ -95,7 +95,7 @@ func preparationAllowed(p domain.Policy) bool {
 	return p.Enabled && p.AllowPreparation && p.DiscussionBudget > 0
 }
 
-func (s *Service) delegationEligibility(member domain.Member, taskID domain.ID, artifacts []domain.ArtifactRef) error {
+func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, taskID domain.ID, artifacts []domain.ArtifactRef) error {
 	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != taskID) ||
 		!memberAllowsTool(member, domain.ToolHandbackWork) {
 		return domain.Forbidden
@@ -103,7 +103,11 @@ func (s *Service) delegationEligibility(member domain.Member, taskID domain.ID, 
 	if len(artifacts) > 0 && !memberAllowsTool(member, domain.ToolReadArtifact) {
 		return domain.Problem{Code: domain.Forbidden, Message: "带成果版本的委派需要协作成员有读取成果权限"}
 	}
-	if !s.supportsMCPTools(s.providerStatus(member.ProviderID)) {
+	node, err := s.projectExecutionNode(r, member.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !s.supportsMCPTools(s.nodeProviderStatus(node, member.ProviderID)) {
 		return domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器没有可用的报告回交工具通道"}
 	}
 	return nil
@@ -127,7 +131,7 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if err != nil {
 		return out, err
 	}
-	if err := s.delegationEligibility(target, a.task.ID, in.Artifacts); err != nil {
+	if err := s.delegationEligibility(tx, target, a.task.ID, in.Artifacts); err != nil {
 		return out, err
 	}
 	if err := collaborationArtifacts(tx, a, in.Artifacts); err != nil {
@@ -321,7 +325,7 @@ func (s *Service) delegationForLaunch(r domain.Reader, w domain.Wakeup, task dom
 	if err := delegationOwnerReady(r, task, d); err != nil {
 		return d, err
 	}
-	return d, s.delegationEligibility(member, task.ID, d.Artifacts)
+	return d, s.delegationEligibility(r, member, task.ID, d.Artifacts)
 }
 
 func taskArtifact(task domain.TaskDetails, v domain.ArtifactVersion) bool {

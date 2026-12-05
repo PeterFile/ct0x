@@ -28,7 +28,7 @@ func (s *Service) captureDarwinAuthorVerificationTree(ctx context.Context, job r
 	if !volume.sealed || receipt.WorktreeVolumeLease == nil || volume.after.Source != job.project.RootPath {
 		return empty, nil
 	}
-	err := s.db.View(ctx, func(r domain.Reader) error {
+	err := s.read(ctx, func(r domain.Reader) error {
 		turn, err := r.Turn(job.turn.ID)
 		if err != nil {
 			return err
@@ -62,8 +62,8 @@ func (s *Service) sealDarwinAuthorVerificationTree(ctx context.Context, turn dom
 		AuthorTurnID: turn.ID, Seal: seal, Pack: domain.VerificationTreeRef(ref), AuthorVolume: darwinAuthorVolume(volume)}, nil
 }
 
-func (s *Service) supportsDarwinVerification(providerID string) bool {
-	p, ok := s.provider.(domain.DarwinVerificationProvider)
+func supportsDarwinVerification(transport domain.Provider, providerID string) bool {
+	p, ok := transport.(domain.DarwinVerificationProvider)
 	return ok && p.SupportsDarwinVerification(providerID)
 }
 
@@ -77,7 +77,7 @@ func darwinVerificationAuthority(turn domain.Turn, work verificationWork) domain
 }
 
 func (s *Service) prepareDarwinVerification(ctx context.Context, job run, plan preparedPinnedVerification) error {
-	return s.db.Update(ctx, func(tx domain.Transaction) error {
+	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		scope, authority, err := revalidatePinnedVerifier(tx, job, plan)
 		if err != nil {
 			return err
@@ -151,6 +151,10 @@ func darwinUnlaunchedVerification(turn domain.Turn, record *domain.DarwinVerific
 }
 
 func (s *Service) inspectDarwinVerificationReconciliation(ctx context.Context, turn domain.Turn, record domain.DarwinVerificationRecord) error {
+	node, err := s.scopedExecutionNode(ctx, turn.ProjectID)
+	if err != nil || node.ID != record.Scope.NodeID {
+		return domain.PreconditionFailed
+	}
 	if darwinUnlaunchedVerification(turn, &record) {
 		return nil
 	}
@@ -158,7 +162,7 @@ func (s *Service) inspectDarwinVerificationReconciliation(ctx context.Context, t
 		if turn.Process.PID <= 1 {
 			return domain.PreconditionFailed
 		}
-		state, err := s.provider.Inspect(ctx, turn.Process)
+		state, err := node.Transport.Inspect(ctx, turn.Process)
 		if err != nil {
 			return err
 		}
@@ -170,7 +174,7 @@ func (s *Service) inspectDarwinVerificationReconciliation(ctx context.Context, t
 	if record.Lease.Control != turn.Process || !darwinVerificationLeaseMatches(record, *record.Lease) {
 		return domain.PreconditionFailed
 	}
-	p, ok := s.provider.(domain.DarwinVerificationProvider)
+	p, ok := node.Transport.(domain.DarwinVerificationProvider)
 	if !ok {
 		return domain.Unavailable
 	}
@@ -185,8 +189,12 @@ func (s *Service) inspectDarwinVerificationReconciliation(ctx context.Context, t
 }
 
 func (s *Service) cleanupDarwinVerification(ctx context.Context, record domain.DarwinVerificationRecord) {
+	node, err := s.executionNode(record.Scope.NodeID)
+	if err != nil {
+		return
+	}
 	if record.Lease != nil {
-		p, ok := s.provider.(domain.DarwinVerificationProvider)
+		p, ok := node.Transport.(domain.DarwinVerificationProvider)
 		if !ok {
 			return
 		}
@@ -285,7 +293,7 @@ func (s *Service) saveExistingDarwinVerificationTree(ctx context.Context, scope 
 	if err != nil {
 		return nil, worktreeReviewError(err)
 	}
-	err = s.db.Update(ctx, func(tx domain.Transaction) error {
+	err = s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		latest, err := load(tx)
 		if err != nil {
 			return err

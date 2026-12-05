@@ -2,6 +2,17 @@ package store
 
 import "agentworkspace/internal/domain"
 
+func (r repository) DefaultExecutionNode() (domain.ExecutionNodeID, error) {
+	return readOne(r, func(s scanner) (node domain.ExecutionNodeID, err error) {
+		err = s.Scan(&node)
+		return
+	}, `SELECT id FROM execution_nodes WHERE is_default=1`)
+}
+
+func (r repository) InsertExecutionNode(node domain.ExecutionNodeID) error {
+	return r.exec(`INSERT INTO execution_nodes(id, is_default) VALUES(?,0)`, node)
+}
+
 func (r repository) Workspace() (domain.Workspace, error) {
 	return readOne(r, func(s scanner) (w domain.Workspace, err error) {
 		err = s.Scan(&w.ID, &w.Name)
