@@ -1,9 +1,10 @@
 # workspacefs（Unix）
 
-仅提供真实目录的有界文本 IO，不是用户授权、执行器或 Artifact 版本库。
+此包在可信根句柄内读取文件、列出目录和发布暂存文件。授权由平台处理。
 
 - 可信 server 调用 `Open(absolutePath, expectedFileInfo)`；物理身份取自可信 caller 的实际目录观察，不能由模型选择根、用户、群或 grants。每次操作核对当前根路径与持有句柄的物理身份；句柄由本包持有，`Close` 等待同实例操作完成。
-- `List(ctx, relativeDir)` 非递归、按名称排序，最多 200 个公开项（含 symlink/特殊项）；保留暂存目录的同 parent 物理等价项及保守 simple-fold 别名隐藏且不计入公开项上限。最多读取 203 个原始目录项（包括确认尾部的一项）；公开项超限，或隐藏别名过多而无法在该扫描预算内确认完整时，整体返回 `ErrTooManyEntries`，绝不返回假完整的部分列表。根目录用 `.`，列表不是一致性快照。
+- `List(ctx, relativeDir, query)` 按名称分页列出直接子项。根目录用 `.`。每页最多 200 项，续页使用返回的 `NextAfter` 和 `Revision`。目录项发生变化时，续页返回 `ErrConflict`。列表隐藏私有暂存项，保留可公开的符号链接类型。
+- `ReadChunk(ctx, relativeFile, offset, length, revision)` 读取指定字节范围的普通文件。续读使用初次读取返回的版本。inode、大小、权限或变更时间与版本不符时返回 `ErrConflict`。
 - `Read(ctx, relativeFile)` 返回 `Snapshot{Text, SHA256, Mode}`；只读取普通文件、有效 UTF-8，最多 64 KiB（按字节，包含边界），SHA256 为实际字节的小写十六进制。Snapshot 是观察，不是授权或 OS snapshot。
 - `Replace(ctx, relativeFile, expectedSHA256, text)` 检查实际 preimage，staging 后重新检查字节、inode、大小、mtime、mode，再以同一父目录下私有暂存区的 `Root.Rename` 发布完整的新 inode。保留普通权限位 `0777`；不承诺保留 owner/group、ACL、xattr、特殊权限位、时间或 hardlink 关系。
 - `Create(ctx, relativeFile, text)` 以私有暂存区内独占 staging + `Root.Link` 原子发布完整文本，目标存在则不覆盖（包括 symlink/目录），新文件权限为 `0600`。不递归建目标目录，不提供任意删除、重命名或命令功能。发布前观察到已存在返回 unchanged；发布尝试后任何错误（包括 `EEXIST`）均保守 unknown。
@@ -38,4 +39,4 @@
 
 同一 `Root` 的 mutex 只串行本实例。平台必须按真实节点/目录/资源身份跨句柄、跨项目持有资源锁，并在同一锁内读取及保存实际 preimage blob、持久 intent，再调用写入、保存结果。最终复核与 rename 之间没有 inode/hash CAS；外进程仍可能在该窗口写入，禁止声称对外原子 CAS 或 filesystem+SQLite exactly-once。
 
-业务权限、Engine/SQLite/run 绑定、持久幂等与未知门禁均由紧接着的可信封装负责。任何 `EffectUnknown` 或带 error 的 `EffectApplied` 都须保留原 Turn/resource gate 并对账，不能通过重试、补偿队列或另起执行绕过。本包未接 Model/MemberTools/Artifact/UI，不构成已有用户目录的产品验收。
+业务权限、Engine/SQLite/run 绑定、持久幂等与未知门禁均由紧接着的可信封装负责。任何 `EffectUnknown` 或带 error 的 `EffectApplied` 都须保留原 Turn/resource gate 并对账，不能通过重试、补偿队列或另起执行绕过。MCP 调用进入本包前绑定执行会话与目录授权，并在返回结果前复核。

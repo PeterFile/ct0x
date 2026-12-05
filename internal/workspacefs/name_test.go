@@ -53,7 +53,7 @@ func TestStageNameCompatibilityPublicAccess(t *testing.T) {
 			if receipt, err := r.Replace(ctx, path.Join(prefix, "payload"), digest("private"), "foreign"); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
 				t.Errorf("Replace via physical namespace alias = %+v, %v", receipt, err)
 			}
-			if entries, err := r.List(ctx, prefix); !errors.Is(err, ErrPath) || len(entries) != 0 {
+			if entries, err := r.List(ctx, prefix, DirectoryQuery{}); !errors.Is(err, ErrPath) || len(entries.Items) != 0 {
 				t.Errorf("List via physical namespace alias = %v, %v", entries, err)
 			}
 			if _, err := r.Read(ctx, prefix); !errors.Is(err, ErrPath) {
@@ -105,26 +105,33 @@ func TestStageNameCompatibilityHiddenAndBounded(t *testing.T) {
 			if same {
 				want = 1
 			}
-			entries, err := r.List(context.Background(), ".")
+			entries, err := r.List(context.Background(), ".", DirectoryQuery{})
 			must(t, err)
-			if len(entries) != want {
+			if len(entries.Items) != want {
 				t.Errorf("preexisting physical namespace visibility: %+v, want %d public entries", entries, want)
 			}
 			for i := range MaxEntries - want {
 				must(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("file-%03d", i)), []byte("x"), 0600))
 			}
-			entries, err = r.List(context.Background(), ".")
-			if err != nil || len(entries) != MaxEntries {
-				t.Errorf("200 public entries = %d, %v", len(entries), err)
+			entries, err = r.List(context.Background(), ".", DirectoryQuery{})
+			if err != nil || len(entries.Items) != MaxEntries {
+				t.Errorf("200 public entries = %d, %v", len(entries.Items), err)
 			}
-			for _, entry := range entries {
+			for _, entry := range entries.Items {
 				if os.SameFile(canonical, trustedInfo(t, filepath.Join(dir, entry.Name))) {
 					t.Errorf("physical namespace leaked: %q", entry.Name)
 				}
 			}
 			must(t, os.WriteFile(filepath.Join(dir, "extra"), []byte("x"), 0600))
-			if partial, err := r.List(context.Background(), "."); !errors.Is(err, ErrTooManyEntries) || len(partial) != 0 {
-				t.Errorf("oversized list returned partial data: %d, %v", len(partial), err)
+			first, err := r.List(context.Background(), ".", DirectoryQuery{})
+			must(t, err)
+			if len(first.Items) != MaxEntries || first.NextAfter == "" {
+				t.Fatalf("first page = %d items, continuation %q", len(first.Items), first.NextAfter)
+			}
+			last, err := r.List(context.Background(), ".", DirectoryQuery{After: first.NextAfter, Revision: first.Revision})
+			must(t, err)
+			if len(last.Items) != 1 || last.Items[0].Name != "public" || last.NextAfter != "" {
+				t.Fatalf("namespace alias changed final page: %+v", last)
 			}
 		})
 	}
@@ -147,7 +154,7 @@ func TestStageNameCompatibilityBlockedAfterFinalCheck(t *testing.T) {
 					return publish(parent, staged, target, create)
 				}
 				alias := path.Join(aliasDir, path.Base(staged))
-				if entries, err := other.List(ctx, aliasDir); !errors.Is(err, ErrPath) || len(entries) != 0 {
+				if entries, err := other.List(ctx, aliasDir, DirectoryQuery{}); !errors.Is(err, ErrPath) || len(entries.Items) != 0 {
 					t.Errorf("second Root List after final check = %v, %v", entries, err)
 				}
 				if handle, err := Open(filepath.Join(dir, aliasDir), info); !errors.Is(err, ErrPath) {

@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"sort"
 	"strings"
 	"syscall"
 	"unicode/utf8"
@@ -23,13 +22,12 @@ const (
 )
 
 var (
-	ErrPath           = errors.New("工作目录相对路径无效")
-	ErrTooLarge       = errors.New("文本超过大小上限")
-	ErrUTF8           = errors.New("文本不是有效的 UTF-8")
-	ErrTooManyEntries = errors.New("目录项超过列表上限")
-	ErrNotRegular     = errors.New("目标不是普通文件或是符号链接")
-	ErrNotDirectory   = errors.New("路径祖先不是普通目录或是符号链接")
-	ErrConflict       = errors.New("文件内容或物理身份已改变")
+	ErrPath         = errors.New("工作目录相对路径无效")
+	ErrTooLarge     = errors.New("文本超过大小上限")
+	ErrUTF8         = errors.New("文本不是有效的 UTF-8")
+	ErrNotRegular   = errors.New("目标不是普通文件或是符号链接")
+	ErrNotDirectory = errors.New("路径祖先不是普通目录或是符号链接")
+	ErrConflict     = errors.New("文件内容或物理身份已改变")
 )
 
 // Snapshot describes observed bytes and ordinary permission bits, not authority
@@ -264,82 +262,4 @@ func (r *Root) Observe(ctx context.Context, name string) (snapshot Snapshot, exi
 		}
 	}
 	return observed, err == nil, ctx.Err()
-}
-
-// List returns at most MaxEntries sorted public entries, or ErrTooManyEntries
-// and no partial list. Lexical and physical namespace aliases are hidden.
-// At most MaxEntries+3 raw entries are scanned; exceeding that budget without
-// confirming EOF also fails, even if hidden aliases consume the budget.
-// It is nonrecursive, accepts ".", and is not a point-in-time view.
-func (r *Root) List(ctx context.Context, name string) (entries []Entry, err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	defer func() {
-		if err != nil {
-			err = fmt.Errorf("列出工作目录失败: %w", err)
-		}
-	}()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !validPath(name, true) {
-		return nil, ErrPath
-	}
-	if err := r.checkRoot(); err != nil {
-		return nil, err
-	}
-	dir, err := r.openDir(name)
-	if err != nil {
-		return nil, err
-	}
-	defer dir.Close()
-	file, err := dir.Open(".")
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	namespace, err := namespaceInfo(dir, ".")
-	if err != nil {
-		return nil, err
-	}
-	items, err := file.ReadDir(MaxEntries + 2)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
-	}
-	if len(items) == MaxEntries+2 {
-		// Case-sensitive volumes may have multiple hidden aliases. A full batch
-		// cannot establish completeness from its public entry count alone.
-		extra, err := file.ReadDir(1)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
-		}
-		if len(extra) != 0 || !errors.Is(err, io.EOF) {
-			return nil, ErrTooManyEntries
-		}
-	}
-	result := make([]Entry, 0, len(items))
-	for _, item := range items {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		info, err := item.Info()
-		if err != nil {
-			return nil, err
-		}
-		if reservedEntry(item.Name(), info, namespace) {
-			continue
-		}
-		if len(result) == MaxEntries {
-			return nil, ErrTooManyEntries
-		}
-		if !validPath(item.Name(), false) {
-			return nil, ErrPath
-		}
-		result = append(result, Entry{Name: item.Name(), Mode: info.Mode(), Size: info.Size()})
-	}
-	if err := r.verifyDir(name, dir); err != nil {
-		return nil, err
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Name < result[j].Name })
-	return result, nil
 }

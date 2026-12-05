@@ -44,7 +44,7 @@ func TestStageCaseAliasRejectedSingleRoot(t *testing.T) {
 		if receipt, err := r.Replace(ctx, name, digest("private"), "foreign"); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
 			t.Errorf("Replace via %q = %+v, %v, want unchanged/ErrPath", alias, receipt, err)
 		}
-		if entries, err := r.List(ctx, alias); !errors.Is(err, ErrPath) || len(entries) != 0 {
+		if entries, err := r.List(ctx, alias, DirectoryQuery{}); !errors.Is(err, ErrPath) || len(entries.Items) != 0 {
 			t.Errorf("List via %q = %v, %v, want ErrPath", alias, entries, err)
 		}
 		if handle, err := Open(filepath.Join(dir, alias), info); !errors.Is(err, ErrPath) {
@@ -71,28 +71,33 @@ func TestStageExistingCaseAliasHiddenAndBounded(t *testing.T) {
 	_, err := r.Create(context.Background(), "public", "ok")
 	must(t, err)
 	stageAliasInfo(t, dir, alias)
-	entries, err := r.List(context.Background(), ".")
+	entries, err := r.List(context.Background(), ".", DirectoryQuery{})
 	must(t, err)
-	if len(entries) != 1 || entries[0].Name != "public" {
+	if len(entries.Items) != 1 || entries.Items[0].Name != "public" {
 		t.Errorf("preexisting case alias is visible: %+v", entries)
 	}
 	for i := range MaxEntries - 1 {
 		must(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("file-%03d", i)), []byte("x"), 0600))
 	}
-	entries, err = r.List(context.Background(), ".")
-	if err != nil || len(entries) != MaxEntries {
-		t.Errorf("200 public entries plus hidden aliases = %d entries, %v", len(entries), err)
+	entries, err = r.List(context.Background(), ".", DirectoryQuery{})
+	if err != nil || len(entries.Items) != MaxEntries {
+		t.Errorf("200 public entries plus hidden aliases = %d entries, %v", len(entries.Items), err)
 	}
-	for _, entry := range entries {
+	for _, entry := range entries.Items {
 		if strings.EqualFold(entry.Name, stagingDirName) {
 			t.Errorf("case alias leaked in bounded list: %q", entry.Name)
 		}
 	}
-	for _, name := range []string{"extra", "beyond-scan"} {
-		must(t, os.WriteFile(filepath.Join(dir, name), []byte("x"), 0600))
-		if partial, err := r.List(context.Background(), "."); !errors.Is(err, ErrTooManyEntries) || len(partial) != 0 {
-			t.Errorf("oversized listing after %q returned a partial success: %d entries, %v", name, len(partial), err)
-		}
+	must(t, os.WriteFile(filepath.Join(dir, "extra"), nil, 0600))
+	first, err := r.List(context.Background(), ".", DirectoryQuery{})
+	must(t, err)
+	if len(first.Items) != MaxEntries || first.NextAfter == "" {
+		t.Fatalf("first page = %d items, continuation %q", len(first.Items), first.NextAfter)
+	}
+	last, err := r.List(context.Background(), ".", DirectoryQuery{After: first.NextAfter, Revision: first.Revision})
+	must(t, err)
+	if len(last.Items) != 1 || last.Items[0].Name != "public" || last.NextAfter != "" {
+		t.Fatalf("case alias changed final page: %+v", last)
 	}
 }
 
@@ -112,7 +117,7 @@ func TestStageCaseAliasBlockedAfterFinalCheck(t *testing.T) {
 		aliasDir := strings.ToUpper(stagingDirName)
 		alias := path.Join(aliasDir, path.Base(staged))
 		info := stageAliasInfo(t, dir, aliasDir)
-		if entries, err := other.List(ctx, aliasDir); !errors.Is(err, ErrPath) || len(entries) != 0 {
+		if entries, err := other.List(ctx, aliasDir, DirectoryQuery{}); !errors.Is(err, ErrPath) || len(entries.Items) != 0 {
 			t.Errorf("second Root List after final check = %v, %v, want ErrPath", entries, err)
 		}
 		if handle, err := Open(filepath.Join(dir, aliasDir), info); !errors.Is(err, ErrPath) {
