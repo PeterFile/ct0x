@@ -135,6 +135,16 @@ func TestProductWorktreeReleaseKeepsUnsubmittedChanges(t *testing.T) {
 		strings.Contains(git(repo, "worktree", "list", "--porcelain"), tree) {
 		t.Fatalf("worktree was not released: %+v %v", attempt().Worktree, err)
 	}
+	archived := true
+	if _, err := f.s.UpdateProject(f.ctx, project.ID, domain.ScopeUpdate{Archived: &archived}, key("archive released project")); err != nil {
+		t.Fatal(err)
+	}
+	if response := productPost(t, f.s, path, "clean"); response.Code != http.StatusOK {
+		t.Fatalf("archived release replay: %d %s", response.Code, response.Body)
+	}
+	if response := productPost(t, f.s, path, "archive-new-key"); response.Code != http.StatusConflict {
+		t.Fatalf("archived fresh release: %d %s", response.Code, response.Body)
+	}
 }
 
 func TestAutomaticWorktreeRejectsReplacedGrantRoot(t *testing.T) {

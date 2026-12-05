@@ -47,6 +47,14 @@ func (r repository) ScopeBusy(s domain.Scope) (bool, error) {
 		OR EXISTS(SELECT 1 FROM terminal_runs WHERE `+scope+` AND state IN `+activeRunStates+`)
 		OR EXISTS(SELECT 1 FROM workspace_operations WHERE `+scope+` AND outcome IN ('pending','unknown','applied_sync_error'))
 		OR EXISTS(SELECT 1 FROM sessions WHERE `+scope+` AND compaction_state='requested')
+		OR EXISTS(SELECT 1 FROM audit_events a
+			WHERE a.project_id=?1 AND (?2='' OR a.channel_id=?2)
+			AND a.entity_type='worktree' AND a.event_type='worktree_application'
+			AND json_extract(a.payload_json,'$.state')='confirmed' AND a.seq=(
+				SELECT latest.seq FROM audit_events latest
+				WHERE latest.entity_type=a.entity_type AND latest.entity_id=a.entity_id
+				AND latest.project_id=a.project_id AND latest.channel_id=a.channel_id AND latest.event_type=a.event_type
+				ORDER BY latest.seq DESC LIMIT 1))
 		OR EXISTS(SELECT 1 FROM audit_events a JOIN idempotency_keys i ON a.entity_id=i.record_id
 			WHERE a.project_id=?1 AND (?2='' OR a.channel_id=?2) AND a.entity_type='message_route'
 			AND a.event_type='chat_route_reserved' AND i.operation='send_message' AND i.actor_id='user' AND i.result_json IS NULL)`, s.ProjectID, s.ChannelID)

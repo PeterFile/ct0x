@@ -178,14 +178,13 @@ func (r repository) TouchSkill(s domain.Scope, id domain.ID, at time.Time) error
 }
 
 func (r repository) ReconcileSkillSources(project domain.ID, source domain.SkillSource, root string, observed, uncertain []string) ([]domain.SkillSourceChange, error) {
-	allProjects := source == domain.ProjectDraftSkill && project == ""
 	return readList(r, func(row scanner) (out domain.SkillSourceChange, err error) {
 		err = row.Scan(&out.ID, &out.ProjectID)
 		return
 	}, `WITH changes AS (
 		SELECT id,source_uri NOT IN (SELECT value FROM json_each(?)) AS missing
 		FROM skill_snapshots
-		WHERE source_kind=? AND channel_id IS NULL AND (project_id IS ? OR (? AND project_id IS NOT NULL))
+		WHERE source_kind=? AND channel_id IS NULL AND project_id IS ?
 		AND source_uri=COALESCE(project_id||'/','')||?||'/'||name||'/SKILL.md'
 		AND source_uri NOT IN (SELECT value FROM json_each(?))
 	)
@@ -194,7 +193,7 @@ func (r repository) ReconcileSkillSources(project domain.ID, source domain.Skill
 		ELSE json_remove(s.metadata_json,'$.source_missing') END
 	FROM changes WHERE s.id=changes.id AND COALESCE(json_extract(s.metadata_json,'$.source_missing'),0)<>changes.missing
 	RETURNING id,COALESCE(project_id,'')`,
-		jsonArray(observed), source, nullZero(project), allProjects, root, jsonArray(uncertain))
+		jsonArray(observed), source, nullZero(project), root, jsonArray(uncertain))
 }
 
 func (r repository) BindSkill(turn, id domain.ID, at time.Time) error {

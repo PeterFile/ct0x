@@ -120,6 +120,30 @@ func TestScopeArchiveRejectsActiveRunAndLeavesSiblingAvailable(t *testing.T) {
 	}
 }
 
+func TestScopeArchivePreservesUnreconciledWorktreeApplication(t *testing.T) {
+	f := newFixture(t)
+	record := func(state domain.WorktreeApplicationState) {
+		t.Helper()
+		err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+			return tx.InsertAudit(domain.AuditEvent{ID: domain.ID(state), Scope: f.scope, ActorID: domain.LocalUser,
+				Type: "worktree_application", EntityType: "worktree", EntityID: "attempt", CreatedAt: time.Now().UTC(),
+				Payload: []byte(`{"state":"` + string(state) + `"}`)})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(domain.WorktreeApplicationConfirmed)
+	h := sliceRoutes(t, f)
+	project := "/api/v1/projects/" + string(f.scope.ProjectID)
+	channel := channelAPI(f.scope)
+	body := map[string]bool{"archived": true}
+	sliceRequest(t, h, http.MethodPatch, project, body, "deny-unsettled-project", http.StatusConflict, nil)
+	sliceRequest(t, h, http.MethodPatch, channel, body, "deny-unsettled-channel", http.StatusConflict, nil)
+	record(domain.WorktreeApplicationApplied)
+	sliceRequest(t, h, http.MethodPatch, channel, body, "archive-settled-channel", http.StatusOK, nil)
+}
+
 func TestInheritedScopeArchiveSuspendsPendingWakeup(t *testing.T) {
 	f := newFixture(t)
 	member := f.member(t, "待派工成员", domain.Permanent)
