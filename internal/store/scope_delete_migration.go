@@ -60,7 +60,8 @@ func upgradeScopeDeletionLayout(tx *sql.Tx) error {
 	}
 	for _, statement := range []string{
 		scopePurgePermits, auditActiveScopeGuard,
-		`ALTER TABLE idempotency_keys ADD COLUMN erased_by TEXT REFERENCES audit_events(id) ON DELETE RESTRICT`,
+		`ALTER TABLE idempotency_keys ADD COLUMN erased_by TEXT REFERENCES audit_events(id) ON DELETE RESTRICT
+			CHECK(erased_by IS NULL OR result_json IS 'null')`,
 	} {
 		if _, err := tx.Exec(statement); err != nil {
 			return err

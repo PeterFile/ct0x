@@ -126,7 +126,7 @@ func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) err
 		UNION ALL SELECT id FROM decisions WHERE `+purgeScope+`
 		UNION ALL SELECT ?1 WHERE ?2=''
 	)
-	UPDATE idempotency_keys SET result_json=NULL,erased_by=?3
+	UPDATE idempotency_keys SET result_json='null',erased_by=?3
 	WHERE erased_by IS NULL AND instr(operation,'hard_delete_scope:')<>1 AND (
 		scope_id IN (SELECT id FROM scoped_ids)
 		OR (scope_id='workspace' AND operation='create_project' AND ?2='' AND json_extract(result_json,'$.id')=?1)

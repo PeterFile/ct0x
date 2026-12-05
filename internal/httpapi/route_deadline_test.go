@@ -25,6 +25,11 @@ func (s routeDeadlineService) CreateProject(ctx context.Context, _ domain.Projec
 	return domain.Project{ID: "saved"}, nil
 }
 
+func (s routeDeadlineService) DeleteScope(ctx context.Context, scope domain.Scope, _ domain.ScopeDeleteInput, _ domain.Mutation) (domain.ScopeDeleteReceipt, error) {
+	s.onRequest(ctx)
+	return domain.ScopeDeleteReceipt{Scope: scope, AuditID: "deleted"}, nil
+}
+
 type routeDeadlineWriter struct {
 	*httptest.ResponseRecorder
 	deadline time.Time
@@ -70,6 +75,35 @@ func TestMessageMutationHasDedicatedRequestAndWriteDeadline(t *testing.T) {
 				}
 			} else if !response.deadline.IsZero() {
 				t.Fatalf("ordinary route received extended deadline %s", response.deadline)
+			}
+		})
+	}
+}
+
+func TestDeleteScopeHasDedicatedRequestAndWriteDeadline(t *testing.T) {
+	for _, path := range []string{"/api/v1/projects/example", "/api/v1/projects/example/channels/example"} {
+		t.Run(path, func(t *testing.T) {
+			var observed time.Time
+			app := routeDeadlineService{onRequest: func(ctx context.Context) {
+				var ok bool
+				observed, ok = ctx.Deadline()
+				if !ok {
+					t.Fatal("delete context has no deadline")
+				}
+			}}
+			server := serverFor(t, app, DefaultAddress)
+			request := httptest.NewRequest(http.MethodDelete, "http://"+DefaultAddress+path, strings.NewReader(`{"confirm_name":"fixture"}`))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Idempotency-Key", "delete-deadline")
+			response := &routeDeadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+			start := time.Now()
+			server.Handler.ServeHTTP(response, request)
+			used := observed.Sub(start)
+			if response.Code != http.StatusOK || used < longMutationTimeout-2*time.Second || used > longMutationTimeout+2*time.Second {
+				t.Fatalf("status %d with deadline %s, want %s", response.Code, used, longMutationTimeout)
+			}
+			if response.deadline.Sub(observed) != restWriteTimeout-restRequestTimeout {
+				t.Fatalf("response deadline %s differed from request deadline %s", response.deadline, observed)
 			}
 		})
 	}

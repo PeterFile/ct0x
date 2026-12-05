@@ -2,7 +2,9 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,7 +38,13 @@ func TestHardDeleteMigrationRetainsR7WALAndAuditIdentity(t *testing.T) {
 			VALUES(90,'old-message','old-project','old-channel','topic','user','local_user_chat','original','2026-12-04T00:00:00Z');
 		INSERT INTO audit_events(seq,id,project_id,channel_id,actor_id,event_type,entity_type,entity_id,payload_json,created_at)
 			VALUES(931,'original-audit','old-project','old-channel','user','old-event','message','old-message','{ "value" : "原值" }','2026-12-04T00:00:00Z');
+		INSERT INTO audit_events(id,project_id,channel_id,actor_id,event_type,entity_type,entity_id,payload_json,created_at)
+			VALUES('original-route','old-project','old-channel','platform','chat_route_reserved','message_route','old-message','{}','2026-12-04T00:00:00Z');
 	`)
+	requireOK(t, err)
+	_, err = seed.Exec(`INSERT INTO idempotency_keys(operation,actor_id,scope_id,idempotency_key,payload_sha256,record_id,result_json,created_at)
+			VALUES('send_message','user','old-channel','old-key',?,'old-message','{"message":{"content":"old-content"}}','2026-12-04T00:00:00Z');
+	`, strings.Repeat("a", 64))
 	requireOK(t, err)
 	requireOK(t, seed.Commit())
 	db, err := Open(path)
@@ -48,6 +56,24 @@ func TestHardDeleteMigrationRetainsR7WALAndAuditIdentity(t *testing.T) {
 		EntityType: "channel", EntityID: scope.ChannelID, Payload: []byte(`{}`), CreatedAt: time.Now().UTC(),
 	}
 	requireOK(t, db.Update(t.Context(), func(tx domain.Transaction) error { return tx.PurgeScope(event, "原频道") }))
+	requireOK(t, db.Update(t.Context(), func(r domain.Transaction) error {
+		pending, err := r.PendingMessageRoutes(domain.Scope{}, 10)
+		if err != nil || len(pending) != 0 {
+			t.Fatalf("a completed r7 route was scheduled after deletion: %+v, %v", pending, err)
+		}
+		busy, err := r.ScopeBusy(domain.Scope{ProjectID: scope.ProjectID})
+		if err != nil || busy {
+			t.Fatalf("deleting the old channel left its project busy: %v, %v", busy, err)
+		}
+		prior, err := r.Idempotency(domain.IdempotencyRecord{
+			Operation: "send_message", ActorID: domain.LocalUser, ScopeID: scope.ChannelID,
+			Key: "old-key", PayloadSHA256: strings.Repeat("a", 64),
+		})
+		if prior != nil || !errors.Is(err, domain.NotFound) {
+			t.Fatalf("an erased r7 result could be replayed: %+v, %v", prior, err)
+		}
+		return nil
+	}))
 	var revision, payload, node string
 	var seq, ceiling int
 	requireOK(t, db.readDB.QueryRow(`SELECT
