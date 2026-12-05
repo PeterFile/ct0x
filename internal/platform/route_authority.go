@@ -468,7 +468,7 @@ func handoverDirectoryGrants(r domain.Reader, scope domain.Scope, p domain.Polic
 		if match == "" {
 			return nil, directoryPrecondition("新负责人缺少原任务目录的授权")
 		}
-		if err := checkWorktreeSource(previous); err != nil {
+		if _, err := checkedGrantRoot(r, previous); err != nil {
 			return nil, err
 		}
 		grants = append(grants, match)

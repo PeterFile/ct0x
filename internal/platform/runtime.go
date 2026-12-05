@@ -390,10 +390,10 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		status := s.nodeProviderStatus(node, member.ProviderID)
 		if verifying {
-			if pinnedVerifier && !s.supportsPinnedVerifier(status) {
+			if pinnedVerifier && !supportsPinnedVerifier(node.Transport, status) {
 				return suppress()
 			}
-			if _, err := s.verifierProviderAccount(status, member.Model); err != nil {
+			if _, err := s.verifierProviderAccount(node, status, member.Model); err != nil {
 				if !readyProvider(status) {
 					return domain.Conflict
 				}
@@ -555,6 +555,20 @@ func rejectOverlappingClaims(tx domain.Reader, active []domain.Turn, writes []do
 				for _, g := range writes {
 					if g.NodeID == held.NodeID && (g.ResourceKey == held.ResourceKey || containsPath(g.ResolvedRoot, held.ResolvedRoot) || containsPath(held.ResolvedRoot, g.ResolvedRoot)) {
 						return domain.Conflict
+					}
+					if g.NodeID != held.NodeID {
+						left, err := checkedGrantRoot(tx, g)
+						if err != nil {
+							return err
+						}
+						right, err := checkedGrantRoot(tx, held)
+						if err != nil {
+							return err
+						}
+						if os.SameFile(left.Identity, right.Identity) ||
+							containsPath(left.LocalPath, right.LocalPath) || containsPath(right.LocalPath, left.LocalPath) {
+							return domain.Conflict
+						}
 					}
 				}
 			}
@@ -746,13 +760,14 @@ func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) 
 		}
 		return nil, domain.Forbidden
 	}
-	if err := checkWorktreeSource(source); err != nil {
+	resolved, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
+	if err != nil {
 		return nil, err
 	}
 	base := job.wakeup.BaseCommit
 	if base == "" {
 		var err error
-		base, err = workspacefs.ResolveWorktreeBase(ctx, source.ResolvedRoot)
+		base, err = workspacefs.ResolveWorktreeBase(ctx, resolved.LocalPath)
 		if errors.Is(err, workspacefs.ErrWorktreeUnavailable) && !job.wakeup.UseWorktree {
 			return nil, nil
 		}
@@ -777,7 +792,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) 
 	if err != nil {
 		return nil, worktreeReviewError(err)
 	}
-	if err := checkWorktreeSource(source); err != nil {
+	if _, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey); err != nil {
 		return nil, err
 	}
 	path, key, _, err := workspacefs.ResolveRoot(tree.Path)
@@ -860,10 +875,11 @@ func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source 
 	if err := s.read(ctx, func(r domain.Reader) error { return verifyWorktreeLaunch(r, job, source) }); err != nil {
 		return domain.Worktree{}, err
 	}
-	if err := checkWorktreeSource(source); err != nil {
+	resolved, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
+	if err != nil {
 		return domain.Worktree{}, err
 	}
-	return workspacefs.CreateWorktree(ctx, source.ResolvedRoot, dir, job.attempt.ID, base)
+	return workspacefs.CreateWorktree(ctx, resolved.LocalPath, dir, job.attempt.ID, base)
 }
 
 func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.ProviderEvent, plan preparedRun) error {

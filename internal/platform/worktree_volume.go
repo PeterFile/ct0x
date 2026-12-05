@@ -53,11 +53,15 @@ func readWorktreeVolume(r domain.Reader, t domain.Turn, attemptID domain.ID) (*d
 }
 
 func (s *Service) prepareVolumeWorktree(ctx context.Context, job run, source domain.WorkspaceGrant, base string) (*domain.Worktree, error) {
-	branch, err := workspacefs.WorktreeVolumeSourceBranch(ctx, source.ResolvedRoot)
+	directory, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
+	if err != nil {
+		return nil, err
+	}
+	branch, err := workspacefs.WorktreeVolumeSourceBranch(ctx, directory.LocalPath)
 	if err != nil {
 		return nil, worktreeReviewError(err)
 	}
-	record := domain.WorktreeVolumeRecord{TurnID: job.turn.ID, Branch: branch, Source: source.ResolvedRoot, BaseCommit: base}
+	record := domain.WorktreeVolumeRecord{TurnID: job.turn.ID, Branch: branch, Source: directory.LocalPath, BaseCommit: base}
 	if err := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		if err := verifyWorktreeLaunch(tx, job, source); err != nil {
 			return err
@@ -121,7 +125,8 @@ func (s *Service) createVolumeCheckout(ctx context.Context, job run, source doma
 	if err := s.read(ctx, func(r domain.Reader) error { return verifyWorktreeLaunch(r, job, source) }); err != nil {
 		return workspacefs.WorktreeVolumeCheckout{}, err
 	}
-	if err := checkWorktreeSource(source); err != nil {
+	root, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
+	if err != nil {
 		return workspacefs.WorktreeVolumeCheckout{}, err
 	}
 	dir := s.worktreeVolumesDir()
@@ -132,7 +137,7 @@ func (s *Service) createVolumeCheckout(ctx context.Context, job run, source doma
 	if err != nil {
 		return workspacefs.WorktreeVolumeCheckout{}, err
 	}
-	return workspacefs.MaterializeWorktreeVolume(ctx, dir, job.attempt.ID, volume.Generation, source.ResolvedRoot, base)
+	return workspacefs.MaterializeWorktreeVolume(ctx, dir, job.attempt.ID, volume.Generation, root.LocalPath, base)
 }
 
 func (s *Service) prepareWorktreeVolumeLaunch(ctx context.Context, job run, request *domain.RunRequest) error {

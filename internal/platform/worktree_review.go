@@ -17,6 +17,7 @@ type worktreeReviewState struct {
 	attempt     domain.Attempt
 	turn        domain.Turn
 	root        string
+	nodeRoot    string
 	revision    string
 	application domain.WorktreeApplication
 	volume      *domain.WorktreeVolumeRecord
@@ -40,7 +41,14 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	if err != nil {
 		return state, err
 	}
-	state.root = p.RootPath
+	state.nodeRoot = p.RootPath
+	if p.RootPath != "" {
+		directory, err := resolveExecutionRoot(r, p.NodeID, p.RootPath)
+		if err != nil || directory.Path != p.RootPath {
+			return state, domain.PreconditionFailed
+		}
+		state.root = directory.LocalPath
+	}
 	state.volume, err = readWorktreeVolume(r, state.turn, a.ID)
 	if err != nil {
 		return state, err
@@ -93,7 +101,7 @@ func worktreeApplyGrant(r domain.Reader, state worktreeReviewState) (domain.Work
 		return grant, err
 	}
 	for _, g := range grants {
-		if g.ResolvedRoot == state.root && usableGrant(g, state.turn.MemberID, true) {
+		if g.ResolvedRoot == state.nodeRoot && usableGrant(g, state.turn.MemberID, true) {
 			return g, nil
 		}
 	}
@@ -142,7 +150,11 @@ func worktreeBranch(ref string) string {
 }
 
 func (s *Service) captureWorktreeSeal(ctx context.Context, job run) (domain.WorktreeSeal, error) {
-	state := worktreeReviewState{attempt: job.attempt, root: job.project.RootPath}
+	directory, err := job.node.ResolveRoot(job.project.RootPath)
+	if err != nil {
+		return domain.WorktreeSeal{}, err
+	}
+	state := worktreeReviewState{attempt: job.attempt, root: directory.LocalPath}
 	preview, err := s.previewAttemptWorktree(ctx, state)
 	if err != nil {
 		return domain.WorktreeSeal{}, err
@@ -358,11 +370,19 @@ func (s *Service) checkWorktreeApplication(ctx context.Context, state worktreeRe
 	if err != nil {
 		return "", err
 	}
-	return grant.ResourceKey, checkWorktreeSource(grant)
-}
-
-func checkWorktreeSource(grant domain.WorkspaceGrant) error {
-	return checkWorktreeRoot(grant.ResolvedRoot, grant.ResourceKey)
+	node, err := s.executionNode(grant.NodeID)
+	if err != nil {
+		return "", err
+	}
+	root, err := checkedNodeRoot(node.ResolveRoot, grant.ResolvedRoot, grant.ResourceKey)
+	if err != nil {
+		return "", err
+	}
+	if root.LocalPath != state.root {
+		return "", domain.PreconditionFailed
+	}
+	_, key, _, err := workspacefs.ResolveRoot(state.root)
+	return key, err
 }
 
 func checkWorktreeRoot(path, expectedKey string) error {

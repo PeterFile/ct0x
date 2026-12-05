@@ -140,12 +140,14 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 			t.Error(err)
 		}
 	})
-	const nodeA, nodeB domain.ExecutionNodeID = "fixture-execution-a", "fixture-execution-b"
+	const nodeA, nodeB, aliasNode domain.ExecutionNodeID = "fixture-execution-a", "fixture-execution-b", "fixture-shared-physical-node"
 	if err := db.Update(ctx, func(tx domain.Transaction) error {
-		if err := tx.InsertExecutionNode(nodeA); err != nil {
-			return err
+		for _, node := range []domain.ExecutionNodeID{nodeA, nodeB, aliasNode} {
+			if err := tx.InsertExecutionNode(node); err != nil {
+				return err
+			}
 		}
-		return tx.InsertExecutionNode(nodeB)
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -160,6 +162,7 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 		ExecutionNodes: []platform.ExecutionNode{
 			{ID: nodeA, Transport: providerA, ResolveRoot: resolveA},
 			{ID: nodeB, Transport: providerB, ResolveRoot: resolveB},
+			{ID: aliasNode, Transport: defaultProvider, ResolveRoot: resolveA},
 		},
 	}, db, defaultProvider)
 	if err != nil {
@@ -173,9 +176,11 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 	a := nodeBehaviorProject(t, db, s, nodeA, "node-project-a", "a")
 	b := nodeBehaviorProject(t, db, s, nodeB, "node-project-b", "b")
 	alias := nodeBehaviorProject(t, db, s, nodeA, "node-project-alias", "alias")
+	shared := nodeBehaviorProject(t, db, s, aliasNode, "node-project-shared", "shared")
 	memberA := a.member(t, "执行甲", domain.Permanent)
 	memberB := b.member(t, "执行乙", domain.Permanent)
 	memberAlias := alias.member(t, "别名执行", domain.Permanent)
+	memberShared := shared.member(t, "物理别名执行", domain.Permanent)
 	_, grantA := a.authorizeWrite(t, memberA, "/repo")
 	if grantA.NodeID != nodeA || grantA.ResolvedRoot != "/repo" || grantA.ResourceKey != nodeBehaviorResourceKey {
 		t.Fatalf("node A grant: %+v", grantA)
@@ -227,6 +232,7 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 	}
 	idA := awaitNodeBehaviorUnknown(t, a, startedA)
 	aliasTask, aliasGrant := alias.authorizeWrite(t, memberAlias, "/alias")
+	sharedTask, _ := shared.authorizeWrite(t, memberShared, "/repo")
 	_, grantB := b.authorizeWrite(t, memberB, "/repo")
 	if aliasGrant.Root != "/alias" || aliasGrant.ResolvedRoot != grantA.ResolvedRoot || aliasGrant.NodeID != grantA.NodeID ||
 		aliasGrant.ResourceKey != grantA.ResourceKey || grantB.NodeID != nodeB || grantB.ResolvedRoot != grantA.ResolvedRoot ||
@@ -239,6 +245,10 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 	queuedAlias, err := s.Task(ctx, alias.scope, aliasTask.ID)
 	if err != nil || queuedAlias.ActiveAttemptID != "" {
 		t.Fatalf("same-node alias started before release: %+v, %v", queuedAlias, err)
+	}
+	queuedShared, err := s.Task(ctx, shared.scope, sharedTask.ID)
+	if err != nil || queuedShared.ActiveAttemptID != "" {
+		t.Fatalf("different node claiming the same physical directory started before release: %+v, %v", queuedShared, err)
 	}
 
 	in := domain.ReconcileInput{Process: process, Mode: domain.ReconcileNoWriteOps}

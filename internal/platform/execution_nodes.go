@@ -70,6 +70,20 @@ func localNodeRoot(path string) (NodeRoot, error) {
 	return NodeRoot{Path: canonical, LocalPath: canonical, ResourceKey: key, Identity: identity}, err
 }
 
+func checkedNodeRoot(resolve func(string) (NodeRoot, error), path, key string) (NodeRoot, error) {
+	root, err := resolve(path)
+	if err != nil || root.Path != path || root.ResourceKey != key || root.LocalPath == "" || root.Identity == nil {
+		return NodeRoot{}, domain.Problem{Code: domain.PreconditionFailed, Message: "目标目录的物理身份已有变化"}
+	}
+	return root, nil
+}
+
+func checkedGrantRoot(reader domain.Reader, grant domain.WorkspaceGrant) (NodeRoot, error) {
+	return checkedNodeRoot(func(path string) (NodeRoot, error) {
+		return resolveExecutionRoot(reader, grant.NodeID, path)
+	}, grant.ResolvedRoot, grant.ResourceKey)
+}
+
 func loadExecutionNodes(ctx context.Context, db domain.Store, provider domain.Provider, configured []ExecutionNode) (domain.ExecutionNodeID, map[domain.ExecutionNodeID]*executionNode, error) {
 	var defaultID domain.ExecutionNodeID
 	if err := db.View(ctx, func(r domain.Reader) error {

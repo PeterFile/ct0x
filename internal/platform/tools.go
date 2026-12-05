@@ -650,7 +650,11 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 	} else {
 		member.ProviderID, member.Model = p.DefaultProviderID, p.DefaultModel
 	}
-	if !readyProvider(s.providerStatus(member.ProviderID)) {
+	node, err := s.projectExecutionNode(tx, a.turn.ProjectID)
+	if err != nil {
+		return out, err
+	}
+	if !readyProvider(s.nodeProviderStatus(node, member.ProviderID)) {
 		return out, domain.Unavailable
 	}
 	delivery, err := tx.Delivery(a.turn.Scope, a.turn.DeliveryID)
