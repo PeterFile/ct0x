@@ -92,6 +92,14 @@
   background: var(--color-canvas);
 }
 
+.chat-code-block > button {
+  display: block;
+  margin: 0 0 var(--space-1) auto;
+  padding: var(--space-1) var(--space-2);
+  min-height: 0;
+  font-size: var(--text-small);
+}
+
 .chat-markdown :not(pre) > code {
   background: var(--color-panel);
   color: var(--color-accent);

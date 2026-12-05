@@ -64,7 +64,7 @@ func TestLiveChatBrowser(t *testing.T) {
 				return result, err
 			}
 			result.State = domain.RunSucceeded
-			result.Text = "已完成 `go test`。 [导出说明.txt](" + attachment + ")"
+			result.Text = "已完成 `go test`。 [导出说明.txt](" + attachment + ")\n\n```bash\ngo test ./...\n```"
 			if strings.Contains(request.Prompt, "离线直接投递") {
 				result.Text = "已收到明确发给我的消息"
 			}

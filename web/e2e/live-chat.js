@@ -28,6 +28,12 @@ async page => {
   const timeline = page.getByRole("region", { name: "消息时间线" });
   await timeline.getByText("go test", { exact: true }).waitFor();
   if (await timeline.getByText("go test", { exact: true }).count() !== 1) throw new Error("final reply appeared more than once");
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await timeline.getByRole("button", { name: "复制代码", exact: true }).press("Enter");
+  await timeline.getByRole("button", { name: "已复制", exact: true }).waitFor();
+  if (await page.evaluate(() => navigator.clipboard.readText()) !== "go test ./...\n") {
+    throw new Error("copied code did not match the message");
+  }
   await timeline.getByRole("button", { name: /导出说明\.txt/ }).click();
   await page.getByRole("dialog").getByText("空导出应保留表头。").waitFor();
   await page.keyboard.press("Escape");

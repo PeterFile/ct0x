@@ -37,6 +37,33 @@ function PreviewButton({ url, name, children, onPreview }: PreviewReference & { 
   return <button type="button" className="chat-preview-link" onClick={() => onPreview({ url, name })}>{children}</button>;
 }
 
+function CopyableCodeBlock({ children }: { children?: ReactNode }) {
+  const block = useRef<HTMLPreElement>(null);
+  const [feedback, setFeedback] = useState<{ text: string; label: string }>();
+
+  useEffect(() => {
+    const text = block.current?.textContent;
+    setFeedback(current => current?.text === text ? current : undefined);
+  }, [children]);
+
+  async function copy() {
+    const text = block.current?.textContent;
+    if (typeof text !== "string") return;
+    let label = "已复制";
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      label = "复制失败，重试";
+    }
+    if (block.current?.textContent === text) setFeedback({ text, label });
+  }
+
+  return <div className="chat-code-block">
+    <button type="button" onClick={() => void copy()} aria-live="polite">{feedback?.label ?? "复制代码"}</button>
+    <pre ref={block}>{children}</pre>
+  </div>;
+}
+
 export const MessageContent = memo(function MessageContent({ content, path, onPreview }: {
   content: string;
   path: string;
@@ -61,6 +88,7 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
           if (preview) return <PreviewButton url={preview} name={name} onPreview={onPreview}>{name}</PreviewButton>;
           return <span>{name}</span>;
         },
+        pre: CopyableCodeBlock,
         table: ({ children }) => <div className="chat-table"><table>{children}</table></div>,
       }}>
       {content}
