@@ -189,7 +189,7 @@ it("当前执行排队时等待负责人轮次，确认策略后才开放委派�
   const panel = (revision: number) => <OperationsPanel section="tasks" scope={scope} revision={revision} members={members} request={request as ApiRequest} />;
   const { rerender } = render(panel(0));
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
-  fireEvent.click(within(await screen.findByRole("region", { name: "任务详情" })).getByText("任务内协作"));
+  fireEvent.click(await within(await screen.findByRole("region", { name: "任务详情" })).findByText("任务内协作"));
   const delegation = within(await screen.findByRole("region", { name: "任务委派" }));
   const handback = within(screen.getByRole("region", { name: "报告与回交" }));
   await delegation.findByText("没有委派记录。");
@@ -235,7 +235,7 @@ it.each<{ label: string; coordinator?: Member; coordinatorID?: string }>([
   render(<OperationsPanel section="tasks" scope={{ ...scope, thread_id: "origin" }} revision={0}
     members={channelMembers} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
-  fireEvent.click(within(await screen.findByRole("region", { name: "任务详情" })).getByText("任务内协作"));
+  fireEvent.click(await within(await screen.findByRole("region", { name: "任务详情" })).findByText("任务内协作"));
   await waitFor(() => expect(request).toHaveBeenCalledWith(executionPolicyPath, expect.anything()));
   await act(async () => resolvePolicy({ ...preparationPolicy, coordinator_member_id: coordinatorID }));
   expect(await screen.findByRole("button", { name: "委派工作" })).toBeEnabled();
@@ -603,15 +603,17 @@ it("候选核验未完成时可以安排指定成员、重试并翻页", async (
   const pendingPicker = await verification.findByLabelText("独立验证成员");
   expect(within(pendingPicker).getByRole("option", { name: members[2].name + "（安排时核验）" })).toBeInTheDocument();
   expect(within(pendingPicker).queryByRole("option", { name: members[2].name })).not.toBeInTheDocument();
+  const candidateReads = () => request.mock.calls.filter(([endpoint]) => endpoint === candidatePath).length;
+  const callsBeforeSchedule = candidateReads();
   fireEvent.change(pendingPicker, { target: { value: members[2].id } });
   fireEvent.click(verification.getByRole("button", { name: "安排独立验证" }));
   expect(await screen.findByText("独立验证已排队。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path + "/verification-requests", {
     method: "POST", body: { verifier_member_id: members[2].id, submission_id: "submission" },
   });
-  const callsBeforeRetry = request.mock.calls.filter(([endpoint]) => endpoint === candidatePath).length;
+  await waitFor(() => expect(candidateReads()).toBe(callsBeforeSchedule + 1));
   fireEvent.click(verification.getByRole("button", { name: "重试核验" }));
-  await waitFor(() => expect(request.mock.calls.filter(([endpoint]) => endpoint === candidatePath)).toHaveLength(callsBeforeRetry + 1));
+  await waitFor(() => expect(candidateReads()).toBe(callsBeforeSchedule + 2));
   fireEvent.click(verification.getByRole("button", { name: "下一页" }));
   const selector = await verification.findByLabelText("独立验证成员");
   expect(within(selector).getByRole("option", { name: members[1].name })).toBeInTheDocument();

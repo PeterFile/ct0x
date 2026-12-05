@@ -38,7 +38,10 @@ async page => {
   await page.getByRole("dialog").getByText("空导出应保留表头。").waitFor();
   await page.keyboard.press("Escape");
 
-  await page.getByRole("button", { name: "成果", exact: true }).click();
+  const channelTools = page.getByRole("navigation", { name: "频道工具" });
+  const more = channelTools.getByText("更多", { exact: true });
+  await more.click();
+  await channelTools.getByRole("button", { name: "成果", exact: true }).click();
   const library = page.getByRole("region", { name: "成果" });
   await library.getByRole("button", { name: "导出截图.png", exact: true }).click();
   if (await library.getByText("版本正文（Base64）").count()) throw new Error("the image was shown as Base64");
@@ -112,5 +115,36 @@ async page => {
   await tree.getByRole("button", { name: "管理项目 归档验证项目", exact: true }).click();
   await page.getByRole("button", { name: "恢复", exact: true }).click();
   await input.waitFor();
+  const terminal = channelTools.getByRole("button", { name: "终端", exact: true });
+  if (await terminal.isVisible()) throw new Error("secondary tool was visible in the header");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await more.press("Enter");
+    await terminal.waitFor();
+    const toolsBox = await channelTools.getByRole("region", { name: "频道运维" }).boundingBox();
+    if (!toolsBox || toolsBox.x < 0 || toolsBox.x + toolsBox.width > width) throw new Error("channel tools overflow the viewport");
+    await page.screenshot({ path: `channel-tools-${width}.png` });
+    await terminal.press("Escape");
+    await terminal.waitFor({ state: "hidden" });
+    if (!(await more.evaluate(element => document.activeElement === element))) throw new Error("closing channel tools lost keyboard focus");
+  }
+  await more.click();
+  await channelTools.getByRole("button", { name: "任务", exact: true }).click();
+  await page.getByRole("region", { name: "任务", exact: true }).waitFor();
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+  await input.waitFor();
+  if (await terminal.isVisible()) throw new Error("channel tools stayed open after navigation");
+
+  await page.getByRole("button", { name: "Agent 运行日志" }).click();
+  const runs = page.getByRole("region", { name: "运行列表" });
+  await runs.getByRole("button", { name: /^已完成/ }).first().click();
+  const runDetails = page.getByRole("region", { name: "运行详情" });
+  const technical = runDetails.getByText("查看技术标识", { exact: true }).first();
+  const runId = runDetails.getByText("运行 ID", { exact: true });
+  await technical.waitFor();
+  if (await runId.isVisible()) throw new Error("run ID was visible before expanding technical details");
+  await technical.press("Enter");
+  await runId.waitFor();
+  await page.screenshot({ path: "run-technical-evidence.png" });
   return "live-chat-e2e passed";
 }

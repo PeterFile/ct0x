@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ApiError, api, channelPath, errorText, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, Member, ReviewInput } from "../../api/types";
-import { Data, usePage, useWrite } from "../operations/shared";
+import { Data, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
 const effects: Record<string, string> = {
@@ -60,8 +60,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
   const text = draft.text.trim();
   const canAnswer = authorization ? !!selectedOption : !!(text || selectedOption || chosenMember);
   const answered = receipt.status === "answered";
-  const origin = (answered ? [receipt.project_name, receipt.channel_name]
-    : [decision.project_name || decision.project_id, decision.channel_name || decision.channel_id]).filter(Boolean).join(" / ");
+  const origin = [receipt.project_name ?? decision.project_name, receipt.channel_name ?? decision.channel_name].filter(Boolean).join(" / ");
 
   function update(next: typeof draft) {
     setDraft(next);
@@ -116,10 +115,12 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
       {question.requested_task.workspace_write && <><dt>目录写入</dt><dd>申请目录写入</dd></>}
     </dl>}
     {!answered && <>
-      {decision.task_id && <p className="muted">任务 {decision.task_id}{decision.task_revision !== undefined ? ` · 版本 ${decision.task_revision}` : ""}</p>}
-      {decision.thread_id && !decision.task_id && <p className="muted">话题 {decision.thread_id}</p>}
-      {question.pin && <p className="muted">目标成果版本 {question.pin.version_id}</p>}
-      {question.submission_id && <p className="muted">提交版本 {question.submission_id}</p>}
+      {decision.task_revision !== undefined && <p className="muted">任务版本 {decision.task_revision}</p>}
+      <TechnicalFacts rows={[
+        ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id],
+        ["任务 ID", decision.task_id], ["话题 ID", decision.thread_id],
+        ["目标成果版本", question.pin?.version_id], ["提交版本", question.submission_id],
+      ]} />
     </>}
     {onOrigin && <button onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
     {review && decision.worktree && <>
@@ -142,7 +143,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
       {handover && <div className="button-row">
         {!available && !choosing && decision.channel_id && <button type="button" onClick={() => setChoosing(true)}>从原频道选择成员</button>}
         {choices.error && <p role="alert">{choices.error}</p>}
-        {available && <label>改派给<select value={draft.member} onChange={event => update({ ...draft, member: event.target.value, option: "" })}><option value="">选择成员</option>{available.map(member => <option key={member.id} value={member.id}>{member.name ?? member.id}</option>)}</select></label>}
+        {available && <label>改派给<select value={draft.member} onChange={event => update({ ...draft, member: event.target.value, option: "" })}><option value="">选择成员</option>{available.map(member => <option key={member.id} value={member.id}>{member.name || "未命名成员"}</option>)}</select></label>}
         {chosenMember && <label><input type="checkbox" checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /> 转为固定成员</label>}
       </div>}
       <label>{review ? "验收意见" : "答复"}<textarea value={draft.text} onChange={event => update({ ...draft, text: event.target.value })} rows={2} /></label>

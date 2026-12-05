@@ -19,7 +19,10 @@ it("在技能列表和详情区分归档版本，并显示可用于加载的快�
     revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "csv-check · 项目草稿 · 已归档" }));
   expect(await screen.findByText("此版本需按快照 ID 加载。")).toBeVisible();
+  expect(screen.getByText(archived.id)).not.toBeVisible();
+  fireEvent.click(screen.getByText("查看技术标识"));
   expect(screen.getByText(archived.id)).toBeVisible();
+  expect(screen.getByText(archived.content_sha256)).toBeVisible();
   expect(screen.getByText(archived.content)).toBeVisible();
 });
 
@@ -53,5 +56,8 @@ it("将所选频道草稿的范围和版本 ID 发给全局技能提升入口", 
   fireEvent.click(screen.getByLabelText("确认允许在全局技能库复用此正文"));
   fireEvent.click(screen.getByRole("button", { name: "确认提升" }));
   expect(await screen.findByText("已保存为全局复用技能。")).toBeVisible();
-  expect(await screen.findByText(promoted.source_uri)).toBeVisible();
+  const source = await screen.findByText(promoted.source_uri);
+  expect(source).not.toBeVisible();
+  fireEvent.click(screen.getByText("查看技术标识"));
+  expect(source).toBeVisible();
 });

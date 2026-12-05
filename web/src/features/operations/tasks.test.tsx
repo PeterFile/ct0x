@@ -76,7 +76,7 @@ it.each([
   fireEvent.click(pin);
   expect(submit).toBeDisabled();
   const version = await form.findByRole<HTMLOptionElement>("option", {
-    name: `最初版本 · 任务版本 2 · ${hasArtifact ? "成果版本 v1" : "文字提交"}`,
+    name: `最初版本 · 任务版本 2 · ${hasArtifact ? "成果版本" : "文字提交"}`,
   });
   expect(submit).toBeDisabled();
   fireEvent.submit(submit.closest("form")!);
@@ -143,7 +143,7 @@ it.each([
   const select = await screen.findByLabelText("版本来源任务");
   await within(select).findByRole("option", { name: "修复报告" });
   fireEvent.change(select, { target: { value: "repair" } });
-  const version = await screen.findByRole("option", { name: /复验报告.*成果版本 v3/ });
+  const version = await screen.findByRole("option", { name: /复验报告.*成果版本/ });
   fireEvent.change(screen.getByLabelText("可改绑成果版本"), { target: { value: (version as HTMLOptionElement).value } });
   fireEvent.click(screen.getByRole("button", { name: "确认改绑" }));
   expect(await screen.findByText("依赖版本已改绑。")).toBeVisible();
@@ -192,7 +192,7 @@ it.each([
   expect(choices.queryByRole("option", { name: /^原提交/ })).not.toBeInTheDocument();
   if (!allowsText) expect(choices.queryByRole("option", { name: /修订文字报告/ })).not.toBeInTheDocument();
   const choice = choices.getByRole<HTMLOptionElement>("option", {
-    name: allowsText ? "修订文字报告 · 任务版本 2 · 文字提交" : "修订成果报告 · 任务版本 3 · 成果版本 v3",
+    name: allowsText ? "修订文字报告 · 任务版本 2 · 文字提交" : "修订成果报告 · 任务版本 3 · 成果版本",
   });
   expect(choice).toBeVisible();
   fireEvent.change(select, { target: { value: choice.value } });

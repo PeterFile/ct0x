@@ -19,6 +19,10 @@ const globalOperations = { runs: "Agent 运行日志", skills: "技能库", prov
 const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", grants: "目录授权", sessions: "会话", terminal: "终端", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { members: "成员", history: "搜索历史", decisions: "频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
+const channelToolGroups = [
+  { label: "协作", tools: ["tasks", "artifacts", "experiences", "skills"] },
+  { label: "频道运维", tools: ["policy", "grants", "sessions", "terminal"] },
+] as const satisfies ReadonlyArray<{ label: string; tools: ReadonlyArray<keyof typeof channelOperations> }>;
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type Panel = keyof typeof channelPanels;
@@ -58,6 +62,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [inboxFocus, setInboxFocus] = useState<string>();
   const [policyPreview, setPolicyPreview] = useState<{ id: string; thread_id?: string; ticket: number }>();
   const ticket = useRef(0);
+  const moreTools = useRef<HTMLDetailsElement>(null);
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [, updateJournal] = useReducer((current: number) => current + 1, 0);
   const mobile = useSyncExternalStore(subscribeLayout, isMobile);
@@ -178,6 +183,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     invalidate("reset");
   }
 
+  function channelTool(key: Panel) {
+    return <button key={key} type="button" aria-controls={key in contextPanels ? "channel-context" : "workspace-page"}
+      aria-expanded={panel === key} onClick={() => {
+        if (moreTools.current) moreTools.current.open = false;
+        setPolicyPreview(undefined);
+        setPanel(panel === key ? undefined : key);
+        setPane("chat");
+      }}>
+      {channelPanels[key]}{key === "decisions" && channelDecisions.length ? ` ${channelDecisions.length}` : ""}
+    </button>;
+  }
+
   const globalItems: { id: GlobalPage; label: string; reminder?: string }[] = [
     { id: "inbox", label: "待我决定", reminder: unresolved?.length ? String(unresolved.length) : undefined },
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
@@ -229,15 +246,23 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         </div>
         {status === "offline" && <span className="muted" role="status">连接中断，正在重连</span>}
         {path && <nav className="button-row channel-nav" aria-label="频道工具">
-          {Object.entries(channelPanels).filter(([key]) => Operations || !(key in channelOperations)).map(([key, label]) =>
-            <button key={key} aria-controls={key in contextPanels ? "channel-context" : "workspace-page"}
-              aria-expanded={panel === key} onClick={() => {
-              setPolicyPreview(undefined);
-              setPanel(panel === key ? undefined : key as Panel);
-              setPane("chat");
-            }}>
-              {label}{key === "decisions" && channelDecisions.length ? ` ${channelDecisions.length}` : ""}
-            </button>)}
+          {(Object.keys(contextPanels) as Array<keyof typeof contextPanels>).map(channelTool)}
+          {Operations && <details className="channel-more" ref={moreTools} onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+          }} onKeyDown={event => {
+            if (event.key !== "Escape" || !event.currentTarget.open) return;
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }}>
+            <summary>更多</summary>
+            <div className="channel-tool-groups">
+              {channelToolGroups.map(group => <section key={group.label} aria-label={group.label}>
+                <h3>{group.label}</h3>
+                <div>{group.tools.map(channelTool)}</div>
+              </section>)}
+            </div>
+          </details>}
         </nav>}
       </header>
       {path ? <Chat key={path} path={path} readOnly={scopeArchived} members={members.data ?? emptyMembers} threads={threads.data ?? emptyThreads}

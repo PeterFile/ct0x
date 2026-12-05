@@ -5,7 +5,7 @@ import type {
 } from "../../api/types";
 import {
   channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, scopedQuery,
-  Submit, usePage, useRead, value, type PanelContext, type Write,
+  Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { verificationStates, versionNames } from "./task-collaboration";
 import { runStates } from "./tasks";
@@ -130,14 +130,17 @@ export function Sessions({ context, write }: ViewProps) {
   const members = new Map(context.members.map(member => [member.id, member.name]));
   return <Data {...sessions}>
     {sessions.data?.items.length ? sessions.data.items.map(session => <article key={session.id}>
-      <h3>{members.get(session.member_id) || session.member_id} · {session.provider_id}</h3>
+      <h3>{members.get(session.member_id) || "成员不可见"} · {session.provider_id}</h3>
       <Facts rows={[
-        ["会话 ID", session.id], ["话题", session.thread_id], ["原生会话 ID", session.native_session_id],
-        ["延续自", session.resumed_from_session_id], ["上下文版本", session.context_revision],
+        ["话题", context.threads?.find(thread => thread.id === session.thread_id)?.title], ["上下文版本", session.context_revision],
         ["已交付到消息序号", session.delivered_through_sequence],
-        ["压缩状态", session.compaction_state === "requested" && session.compaction_error ? "终态未知" : compactionStates[session.compaction_state]], ["压缩覆盖消息", session.compacted_through_message_id],
+        ["压缩状态", session.compaction_state === "requested" && session.compaction_error ? "终态未知" : compactionStates[session.compaction_state]],
         ["压缩覆盖序号", session.compacted_through_sequence], ["请求时间", session.compaction_requested_at],
         [session.compaction_state === "replaced" ? "替代时间" : "完成时间", session.compaction_completed_at], ["错误", session.compaction_error],
+      ]} />
+      <TechnicalFacts rows={[
+        ["成员 ID", session.member_id], ["会话 ID", session.id], ["话题 ID", session.thread_id],
+        ["原生会话 ID", session.native_session_id], ["延续自", session.resumed_from_session_id], ["压缩覆盖消息 ID", session.compacted_through_message_id],
       ]} />
       {session.compaction_state === "requested" && session.compaction_error && <div className="ops-actions">
         <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
@@ -171,17 +174,23 @@ export function Runs({ context, write }: ViewProps) {
   const [filter, setFilter] = useState<{ member: string; options: Map<string, string> }>();
   const runs = usePage<AgentRun>(context, query(runsPath, { ...context.scope, member_id: filter?.member }));
   const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected) : undefined);
-  const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || member.id] as const));
+  const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
   const groups = new Map<string, AgentRun[]>();
   for (const run of runs.data?.items ?? []) {
-    options.set(run.member_id, run.member_name || options.get(run.member_id) || run.member_id);
+    options.set(run.member_id, run.member_name || options.get(run.member_id) || "成员不可见");
     const group = groups.get(run.member_id);
     if (group) group.push(run);
     else groups.set(run.member_id, [run]);
   }
   const nameCounts = new Map<string, number>();
   for (const name of options.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
-  const memberName = (key: string, name: string) => (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${key}` : name;
+  const memberLabels = new Map<string, string>();
+  const nameSequence = new Map<string, number>();
+  for (const [id, name] of options) {
+    const sequence = (nameSequence.get(name) ?? 0) + 1;
+    nameSequence.set(name, sequence);
+    memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${sequence}` : name);
+  }
   return <div className="ops-split">
     <section aria-label="运行列表">
       <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
@@ -190,11 +199,11 @@ export function Runs({ context, write }: ViewProps) {
         setSelected(undefined);
       }}>
         <option value="">全部成员</option>
-        {[...options].map(([key, name]) => <option key={key} value={key}>{memberName(key, name)}</option>)}
+        {[...memberLabels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
       </select></label>
       <Data {...runs}>
         {groups.size ? [...groups].map(([member, items]) => <section key={member}>
-          <h3>{memberName(member, options.get(member) ?? member)}</h3>
+          <h3>{memberLabels.get(member)}</h3>
           <PickList items={items} selected={selected} onPick={item => setSelected(item.id)}
             render={item => `${runStates[item.state]} · ${runTime.format(new Date(item.created_at))}`} empty="没有运行记录。" />
         </section>) : <p>没有运行记录。</p>}
@@ -212,12 +221,15 @@ function RunDetails({ run, context, write }: { run: AgentRun; context: PanelCont
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <Facts rows={[
-      ["运行 ID", run.id], ["项目", run.project_id], ["频道", run.channel_id], ["话题", run.thread_id],
-      ["状态", runStates[run.state]], ["会话", run.session_id], ["任务执行", run.attempt?.id],
+      ["状态", runStates[run.state]], ["话题", context.threads?.find(thread => thread.id === run.thread_id)?.title],
       ["信任边界", trustLabels[run.trust]],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
       ["回执状态", run.receipt && runStates[run.receipt.state]], ["终态回执时间", run.receipt?.finished_at],
       ["说明", run.receipt?.reason ?? run.reason],
+    ]} />
+    <TechnicalFacts rows={[
+      ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
+      ["话题 ID", run.thread_id], ["会话 ID", run.session_id], ["任务执行 ID", run.attempt?.id],
     ]} />
     {(run.state === "running" || run.state === "starting") && <details><summary>取消运行</summary>
       <Form onSubmit={() => write.send<Attempt>(cancelPath, "POST", null, "取消请求已提交，等待执行终态回执。")}>
@@ -341,10 +353,10 @@ export function Reconcile({ context, write }: ViewProps) {
   const attempts = usePage<UnknownAttempt>(context, scopedQuery("/api/v1/me/unknown-attempts", context.scope));
   return <Data {...attempts}>
     {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id}>
-      <h3>执行 {attempt.id}</h3>
-      <Facts rows={[
-        ["项目", attempt.project_id], ["频道", attempt.channel_id], ["任务", attempt.task_id],
-        ["状态", runStates[attempt.state]], ["更新时间", attempt.updated_at],
+      <h3>{runStates[attempt.state]}</h3>
+      <Facts rows={[["更新时间", attempt.updated_at]]} />
+      <TechnicalFacts rows={[
+        ["执行 ID", attempt.id], ["项目 ID", attempt.project_id], ["频道 ID", attempt.channel_id], ["任务 ID", attempt.task_id],
       ]} />
       <ReconcileControls attempt={attempt} write={write} />
     </article>) : <p>没有待对账的执行。</p>}
@@ -366,7 +378,7 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
 
   async function reconcile(body: ReconcileInput) {
     const result = await write.send<ReconcileResult>(path, "POST", body,
-      receipt => `对账回执：${runStates[receipt.attempt.state]}，审计 ID ${receipt.audit_id}。`, error => {
+      receipt => `对账回执：${runStates[receipt.attempt.state]}。`, error => {
         const { status, problem } = failure(error);
         if (status === 428) {
           const writes = problem?.writes ?? [];
@@ -378,7 +390,10 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
     if (result) { setEvidence(undefined); setCompleted(result); }
   }
 
-  if (completed) return <Facts rows={[["对账状态", runStates[completed.attempt.state]], ["审计 ID", completed.audit_id]]} />;
+  if (completed) return <>
+    <Facts rows={[["对账状态", runStates[completed.attempt.state]]]} />
+    <TechnicalFacts rows={[["审计 ID", completed.audit_id]]} />
+  </>;
   if (!reconcilable(attempt.state)) return null;
   if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
     return <p>缺少可核验的进程身份，已有执行锁会保留。</p>;
@@ -405,9 +420,13 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
       {current.writes.map(item => <article key={item.operation_id}>
         <h4>{item.path}</h4>
         <Facts rows={[
-          ["操作 ID", item.operation_id], ["写入前", item.preimage_exists ? "文件存在" : "文件不存在"],
-          ["写入前 SHA-256", item.preimage_hash], ["磁盘观测", item.observed_exists ? "文件存在" : "文件不存在"],
-          ["磁盘 SHA-256", item.observed_hash],
+          ["写入前", item.preimage_exists ? "文件存在" : "文件不存在"],
+          ["磁盘观测", item.observed_exists ? "文件存在" : "文件不存在"],
+          ["哈希核验", item.preimage_exists && item.observed_exists ?
+            (item.preimage_hash === item.observed_hash ? "哈希一致" : "哈希不同") : undefined],
+        ]} />
+        <TechnicalFacts rows={[
+          ["操作 ID", item.operation_id], ["写入前 SHA-256", item.preimage_hash], ["磁盘 SHA-256", item.observed_hash],
         ]} />
         <Check name={item.operation_id} label={`已核对 ${item.path} 的存在状态及哈希`} required />
       </article>)}
