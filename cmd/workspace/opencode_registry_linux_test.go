@@ -173,6 +173,22 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 		frozen, _ := json.Marshal(run)
 		t.Fatalf("OpenCode run did not retain the bound tool and model reply: %s positive=%t negative=%t\nstartup: %s", frozen, positive.Load(), negative.Load(), &p.stderr)
 	}
+	window := run.Receipt.ContextWindow
+	if window == nil || window.NativeSessionID == "" || window.NativeSessionID != run.Receipt.NativeSessionID ||
+		window.Generation == "" || window.Model != "local/"+openCodeFixtureModel || window.Basis != domain.ContextWindowSampled ||
+		window.LatestTokens == nil || *window.LatestTokens != 42 || window.WindowTokens != 16_000 || run.Receipt.Usage != nil {
+		t.Fatalf("OpenCode run did not retain its current context window: %+v", window)
+	}
+	offlineHTTP(t, client, http.MethodGet, origin+"/api/v1/providers", "", "", http.StatusOK, &statuses)
+	for _, status := range statuses {
+		if status.Selection() == selected.Selection() {
+			selected = status
+			break
+		}
+	}
+	if !selected.Capabilities.ContextWindow || selected.Capabilities.Resume || selected.Capabilities.Usage {
+		t.Fatalf("OpenCode observed capabilities do not match its context window evidence: %+v", selected)
+	}
 	p.stop(t, false)
 }
 
@@ -299,6 +315,9 @@ func workspaceOpenCodeFixture(t *testing.T, dir, outside string, seen [2]chan st
 				}
 			}
 		}
+		usage, _ := json.Marshal(map[string]any{"id": "chatcmpl-local-acp-fixture", "object": "chat.completion.chunk", "created": 1,
+			"model": openCodeFixtureModel, "choices": []any{}, "usage": map[string]int{"prompt_tokens": 37, "completion_tokens": 5, "total_tokens": 42}})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", usage)
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 		w.(http.Flusher).Flush()
 	}))

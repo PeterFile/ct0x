@@ -19,6 +19,9 @@ type acpConnection struct {
 	w             *wire
 	cancel        <-chan struct{}
 	session       string
+	model         string
+	generation    string
+	contextWindow *domain.ContextWindowObservation
 	id            int
 	text          strings.Builder
 	accept        func() error
@@ -90,6 +93,7 @@ func acpLoopbackMCP(req domain.RunRequest) (*acpMCPServer, error) {
 }
 
 func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterResult, error) {
+	a.generation = req.ContextGeneration
 	params := struct {
 		ProtocolVersion    int      `json:"protocolVersion"`
 		ClientCapabilities struct{} `json:"clientCapabilities"`
@@ -140,10 +144,13 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		if err != nil || selectACPConfig(options, "model").current != a.openCodeModel {
 			return acpConfigError("没有选中登记的本地模型")
 		}
+		a.model = a.openCodeModel
 	} else if req.Model != "" || req.ThinkingLevel != "" {
 		if result, err := a.configure(req, session); result.state != "" || err != nil {
 			return result, err
 		}
+	} else if a.generation != "" {
+		a.observeModelConfig(session)
 	}
 	prompt := struct {
 		SessionID string    `json:"sessionId"`
@@ -280,27 +287,40 @@ func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 		return nil
 	}
 	var sessionID, kind string
-	var content, toolID, toolName, toolKind, toolStatus, toolLocations, toolInput json.RawMessage
+	var content, toolID, toolName, toolKind, toolStatus, toolLocations, toolInput, update, envelopeMeta, updateMeta json.RawMessage
 	fields := acpFields{
 		"sessionId": &sessionID,
-		"update": &acpFields{
-			"sessionUpdate": &kind,
-			"content":       &content,
-			"toolCallId":    &toolID,
-			"name":          &toolName,
-			"kind":          &toolKind,
-			"status":        &toolStatus,
-			"locations":     &toolLocations,
-			"rawInput":      &toolInput,
-		},
+		"update":    &update,
+		"_meta":     &envelopeMeta,
 	}
-	if fields.UnmarshalJSON(frame.Params) != nil || sessionID == "" || kind == "" {
+	updateFields := acpFields{
+		"sessionUpdate": &kind,
+		"content":       &content,
+		"toolCallId":    &toolID,
+		"name":          &toolName,
+		"kind":          &toolKind,
+		"status":        &toolStatus,
+		"locations":     &toolLocations,
+		"rawInput":      &toolInput,
+		"_meta":         &updateMeta,
+	}
+	if fields.UnmarshalJSON(frame.Params) != nil || sessionID == "" ||
+		updateFields.UnmarshalJSON(update) != nil || kind == "" {
 		return protocolError
 	}
 	if sessionID != a.session {
 		return nil
 	}
 	switch kind {
+	case "usage_update", "config_option_update":
+		if a.generation != "" && acpParentMetadata(envelopeMeta) && acpParentMetadata(updateMeta) {
+			if kind == "usage_update" {
+				a.observeContextWindow(update)
+			} else {
+				a.observeModelConfig(update)
+			}
+		}
+		return nil
 	case "agent_thought_chunk":
 		if live {
 			return a.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking})

@@ -531,9 +531,16 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	var result adapterResult
 	var acp acpConnection
 	var onFrame func(json.RawMessage) error
+	hasClaim := func(value string) bool { return req.ClaimToken != "" && strings.Contains(value, req.ClaimToken) }
+	accept := func() error {
+		if nativeID.MatchString(acp.session) && !hasClaim(acp.session) {
+			receipt.NativeSessionID = acp.session
+		}
+		return acknowledge(&receipt, event)
+	}
 	if d.Transport == TransportACP {
 		acp = acpConnection{
-			w: w, cancel: run.cancel, accept: func() error { return acknowledge(&receipt, event) }, openCodeModel: openCodeModel,
+			w: w, cancel: run.cancel, accept: accept, openCodeModel: openCodeModel,
 			activity: &activity,
 		}
 		result, err = acp.run(req, mcp)
@@ -569,13 +576,17 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return receipt, domain.Problem{Code: domain.Unavailable, Message: "OpenCode 未取得登记本地模型的完整流式回执"}
 	}
 	if result.accepted && receipt.AcceptedAt == nil {
-		if err := acknowledge(&receipt, event); err != nil {
+		if err := accept(); err != nil {
 			return receipt, err
 		}
 	}
 	receipt.State, receipt.Text, receipt.Reason = result.state, result.text, result.reason
 	if onFrame != nil {
 		receipt.Text = acp.text.String()
+		if window := acp.contextWindow; result.state == domain.RunSucceeded && window != nil &&
+			window.NativeSessionID == receipt.NativeSessionID && !hasClaim(window.Model) {
+			receipt.ContextWindow = window
+		}
 	}
 	if receipt.State != domain.RunNotStarted {
 		now := time.Now().UTC()
