@@ -76,6 +76,7 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 		return s
 	}
 	s.MCPToolRoute = d.hasMCPToolRoute()
+	s.PTYAgent = d.production != nil && d.production.ptyAgent
 	s.Version, s.ExecutableIdentity = sel.Version, sel.ExecutableIdentity
 	if d.production != nil && d.production.openCode != nil {
 		s.Evidence = "启动时登记的本地模型 OpenCode ACP，已核验程序摘要"
@@ -320,7 +321,10 @@ func (r *Registry) InspectNativeWorker(ctx context.Context, identity domain.Nati
 func (r *Registry) Inspect(ctx context.Context, id domain.ProcessIdentity) (domain.ProcessState, error) {
 	state, err := r.base.Inspect(ctx, id)
 	if err == nil && state == domain.ProcessAbsent {
-		state, err = r.inspectOpenCode(ctx, id)
+		state, err = r.inspectSandboxProcess(ctx, id, "opencode")
+		if err == nil && state == domain.ProcessAbsent {
+			state, err = r.inspectSandboxProcess(ctx, id, "pty")
+		}
 		if err == nil && state == domain.ProcessAbsent {
 			r.forget(id)
 		}
@@ -384,13 +388,16 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		return r.base.Run(ctx, req, event)
 	}
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
-	if d.Transport == TransportPTY {
+	if d.Transport == TransportPTY && (d.production == nil || !d.production.ptyAgent) {
 		return receipt, domain.Problem{Code: domain.Unavailable, Message: "终端适配器只接受本地用户的人工终端操作"}
 	}
 	if req.SessionID == "" || req.ClaimToken == "" || req.Prompt == "" || event == nil || !filepath.IsAbs(req.CWD) ||
 		req.NativeSessionID != "" || req.NativeScope != nil || req.WorktreeVolume != nil || req.DarwinVerification != nil ||
 		(req.Trust != "" && req.Trust != domain.TrustedLocal) {
 		return receipt, domain.Invalid
+	}
+	if d.Transport == TransportPTY {
+		return r.runPTYAgent(ctx, d, req, event)
 	}
 	var openCodeModel string
 	if d.production != nil && d.production.openCode != nil {

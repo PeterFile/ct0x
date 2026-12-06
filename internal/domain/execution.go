@@ -452,6 +452,7 @@ type ProviderStatus struct {
 	Capabilities         AdapterCapabilities           `json:"capabilities"`
 	NativeExecution      *NativeExecutionReadiness     `json:"native_execution,omitempty"`
 	MCPToolRoute         bool                          `json:"verifier_tools"`
+	PTYAgent             bool                          `json:"pty_agent,omitempty"`
 	Evidence             string                        `json:"evidence,omitempty"`
 	CheckedAt            time.Time                     `json:"checked_at"`
 	Trust                TrustLevel                    `json:"trust"`

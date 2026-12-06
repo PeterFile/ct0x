@@ -55,6 +55,14 @@ AW_TEST_DARWIN_VOLUME=1 AW_DARWIN_CODEX_FIXTURE_ROOT="$fixture" \
 AW_REQUIRE_LINUX_SANDBOX=1 go test -race -count=1 -run '^Test(LinuxSandboxScopeAndDrain|LinuxLandlockDenyVisiblePaths|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile))' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs
 ```
 
+### Linux PTY Agent 内核验收
+
+准备 bubblewrap 和 Landlock ABI 6 或更高版本。夹具验证实际 PTY 输入输出、启动许可、越权拒绝和受控取消，并从工作台 HTTP 入口调度成员直至保存回复。
+
+```sh
+AW_REQUIRE_OFFLINE_SANDBOX_TEST=1 go test -race -count=1 -v -run '^Test(RestrictedPTYAgent|RestrictedTerminalDriver|WorkspaceSchedulesRestrictedPTYAgent)$' ./internal/provider ./cmd/workspace
+```
+
 ### Linux Pi 真实执行验收
 
 CI 在同一个 Linux 内核工作中校验并安装 [Pi 1.5.2 官方 Linux x86-64 归档](https://github.com/earendil-works/pi/releases/download/v1.5.2/pi-linux-x64.tar.gz)，随后运行真实 Pi 与合成模型的完整工具测试。归档 SHA-256 为 `811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5`。

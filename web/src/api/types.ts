@@ -771,6 +771,7 @@ export interface ProviderStatus {
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
   verifier_tools: boolean;
+  pty_agent?: boolean;
   native_execution?: { ready: boolean; reason?: string };
   capabilities: {
     resume: boolean;

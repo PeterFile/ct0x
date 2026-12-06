@@ -45,7 +45,7 @@ export function Providers({ context, write }: ViewProps) {
             ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
             ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
             ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
-            ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport === "pty" ? "终端（人工控制）" : status.transport],
+            ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
             ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
           ]} /> : !installation?.discovery_only && <p>等待运行器检测结果。</p>}
           {status?.id === "pi" && (status.pi_model || status.install === "installed") &&

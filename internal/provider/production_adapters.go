@@ -32,6 +32,7 @@ type productionAdapter struct {
 	hash     [sha256.Size]byte
 	verified bool
 	openCode *openCodeLocalModel
+	ptyAgent bool
 }
 
 func (p productionAdapter) executableLimit() int64 {
@@ -108,6 +109,11 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 			if err != nil {
 				return nil, err
 			}
+		case ptyAgentProfile:
+			if descriptor.Transport != TransportPTY || modelEndpoint != "" || modelID != "" {
+				return nil, domain.Invalid
+			}
+			policy.ptyAgent = true
 		default:
 			return nil, domain.Invalid
 		}

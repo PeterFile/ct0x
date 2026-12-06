@@ -183,8 +183,8 @@ func superviseTerminal(master *os.File, child *exec.Cmd) error {
 	}()
 	output := make(chan struct{})
 	go func() {
-		_ = localpty.Output(master, func(data []byte) { _ = send(TerminalEvent{Kind: "output", Data: data}) })
-		_ = send(TerminalEvent{Kind: "stream_closed"})
+		err := localpty.Output(master, func(data []byte) { _ = send(TerminalEvent{Kind: "output", Data: data}) })
+		_ = send(TerminalEvent{Kind: "stream_closed", Failed: err != nil})
 		close(output)
 	}()
 	_ = child.Wait()

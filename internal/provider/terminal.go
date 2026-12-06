@@ -8,6 +8,18 @@ import (
 
 var _ domain.TerminalDriver = (*Registry)(nil)
 
+type terminalLaunchCallbacks struct {
+	domain.TerminalCallbacks
+	bindAgent func(int, domain.TerminalLease) error
+}
+
+func (c terminalLaunchCallbacks) bind(pid int, lease domain.TerminalLease) error {
+	if c.bindAgent != nil {
+		return c.bindAgent(pid, lease)
+	}
+	return c.Bind(lease)
+}
+
 func (r *Registry) OpenTerminal(ctx context.Context, start domain.TerminalStart, callbacks domain.TerminalCallbacks) (domain.TerminalProcess, error) {
 	if !start.TerminalSize.Valid() || callbacks.Bind == nil || callbacks.Output == nil || callbacks.Disconnected == nil {
 		return nil, domain.Invalid
@@ -23,7 +35,7 @@ func (r *Registry) OpenTerminal(ctx context.Context, start domain.TerminalStart,
 	if err != nil {
 		return nil, err
 	}
-	return launchTerminal(ctx, capsule, start.TerminalSize, callbacks)
+	return launchTerminal(ctx, capsule, start.TerminalSize, terminalLaunchCallbacks{TerminalCallbacks: callbacks})
 }
 
 func (r *Registry) InspectTerminal(ctx context.Context, lease domain.TerminalLease) (domain.ProcessState, error) {

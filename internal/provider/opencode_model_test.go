@@ -125,16 +125,16 @@ func TestOpenCodeReconciliationRetainsUnverifiedNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	process := domain.ProcessIdentity{PID: 2, PGID: 2, StartedAt: "synthetic", BootID: "test"}
-	if err := writeOpenCodeProcessMarker(dir, process, openCodeProcessRecord{Process: process}); err != nil {
+	if err := writeSandboxProcessMarker(dir, "opencode", sandboxProcessRecord{Process: process}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.inspectOpenCode(t.Context(), process); got != domain.ProcessAbsent || err != nil {
+	if got, err := r.inspectSandboxProcess(t.Context(), process, "opencode"); got != domain.ProcessAbsent || err != nil {
 		t.Fatalf("restart before model permit = %s, %v", got, err)
 	}
-	if err := writeOpenCodeProcessMarker(dir, process, openCodeProcessRecord{Process: process, Worker: &domain.NativeWorkerIdentity{}}); err != nil {
+	if err := writeSandboxProcessMarker(dir, "opencode", sandboxProcessRecord{Process: process, Worker: &domain.NativeWorkerIdentity{}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := r.inspectOpenCode(t.Context(), process); got == domain.ProcessAbsent {
+	if got, err := r.inspectSandboxProcess(t.Context(), process, "opencode"); got == domain.ProcessAbsent {
 		t.Fatalf("restart released an unverified namespace: %s, %v", got, err)
 	}
 }
