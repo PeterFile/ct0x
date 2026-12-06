@@ -300,6 +300,16 @@ type VerificationRequestInput struct {
 	VerifierMemberID ID `json:"verifier_member_id"`
 }
 
+type AutomaticVerification struct {
+	Scope
+	VerificationRequestInput
+	NodeID         ExecutionNodeID
+	Sequence       int64
+	TaskID         ID
+	PolicyID       ID
+	PolicyRevision int64
+}
+
 const VerifierWakeupPrefix = "verification:"
 
 type Verification struct {
@@ -318,6 +328,7 @@ type Verification struct {
 	PolicyID             ID            `json:"-"`
 	DeliveryID           ID            `json:"-"`
 	ArtifactReadSequence int64         `json:"-"`
+	Automatic            bool          `json:"-"`
 }
 
 type ReviewOutcome string

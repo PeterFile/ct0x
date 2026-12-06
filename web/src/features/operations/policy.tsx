@@ -118,6 +118,7 @@ function PolicyForm({ policy, context, path, write, topic, profiles, profilesErr
       default_provider_id: optional(data, "default_provider_id"),
       default_model: optional(data, "default_model"),
       coordinator_member_id: optional(data, "coordinator_member_id"),
+      auto_verifier_member_id: optional(data, "auto_verifier_member_id"),
       allowed_worker_ids: data.getAll("allowed_worker_ids").map(String),
       max_admissions: Number(value(data, "max_admissions")),
       max_invite_hops: Number(value(data, "max_invite_hops")),
@@ -137,6 +138,10 @@ function PolicyForm({ policy, context, path, write, topic, profiles, profilesErr
   const listed = new Set(members.map(([key]) => key));
   const coordinatorOptions = coordinator && !listed.has(coordinator) ? [...members, [coordinator, coordinator] as const] : members;
   const workers = [...members, ...workerIds.filter(key => !listed.has(key)).map(key => [key, key] as const)];
+  const verifier = policy.auto_verifier_member_id;
+  const verifiers = verifier && !investigationMembers.some(([key]) => key === verifier)
+    ? [...investigationMembers, [verifier, "原验证成员不可用"] as const]
+    : investigationMembers;
   const preferred = policy.preferred_profile_id;
   const presets = profileOptions(profiles);
   if (preferred && !presets.some(([key]) => key === preferred)) {
@@ -145,6 +150,7 @@ function PolicyForm({ policy, context, path, write, topic, profiles, profilesErr
   return <Form onSubmit={save}>
     <Select label="策略层级" name="tier" options={tiers} initial={policy.tier} />
     <div className="ops-actions">{allowed.map(([key, title]) => <Check key={key} name={key} label={title} initial={policy[key]} />)}</div>
+    <Select label="提交后自动验证成员" name="auto_verifier_member_id" options={verifiers} initial={verifier} placeholder="关闭自动验证" />
     <details><summary>默认配置与容量</summary>
       <Select label="首选预设" name="preferred_profile_id" options={presets} initial={preferred} placeholder="未指定" />
       {profilesError && <p role="alert">{profilesError}</p>}

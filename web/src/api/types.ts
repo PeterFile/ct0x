@@ -138,6 +138,7 @@ export interface PolicyInput {
   default_provider_id?: string;
   default_model?: string;
   coordinator_member_id?: ID;
+  auto_verifier_member_id?: ID;
   allowed_worker_ids?: ID[];
   max_admissions: number;
   max_invite_hops: number;

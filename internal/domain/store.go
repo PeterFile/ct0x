@@ -284,6 +284,9 @@ type Reader interface {
 	SubmissionSealSequence(Scope, ID) (int64, error)
 	Verifications(Scope, ID, PageQuery) (Page[Verification], error)
 	Verification(Scope, ID) (Verification, error)
+	AutomaticVerificationQueue(after int64, limit int) ([]AutomaticVerification, error)
+	HasVerificationRequest(AutomaticVerification) (bool, error)
+	InProgressAutomaticVerification(Scope, ExecutionNodeID, ID, ID, VerificationRequestInput) (Verification, error)
 	Reviews(Scope, ID, PageQuery) (Page[Review], error)
 	Artifacts(Scope, PageQuery) (Page[Artifact], error)
 	Artifact(Scope, ID) (Artifact, error)
@@ -371,6 +374,8 @@ type Transaction interface {
 	InsertConstraintImpact(Scope, ConstraintImpact) error
 	InsertSubmission(Scope, Submission) error
 	InsertVerification(Scope, Verification) error
+	EnqueueAutomaticVerification(AutomaticVerification) error
+	FinishAutomaticVerification(AutomaticVerification) error
 	InsertReview(Scope, Review) error
 	SaveArtifact(Artifact) error
 	InsertArtifactVersion(Scope, ArtifactVersion) error
