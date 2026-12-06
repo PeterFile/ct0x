@@ -296,6 +296,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 					p.Enabled, p.AllowPreparation, p.AllowAutoText = true, true, true
 				}
 				p.Scope, p.ID, p.CreatedAt, p.OriginMessageID = d.Scope, newID(), answer.CreatedAt, answer.ID
+				if p.ThreadID != "" {
+					p.NetworkMode = nil
+				}
 				if p.Revision, err = tx.NextPolicyRevision(d.Scope); err != nil {
 					return d, err
 				}

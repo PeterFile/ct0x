@@ -345,6 +345,7 @@ type RunRequest struct {
 	MCPToken           string
 	ClaimToken         string
 	Trust              TrustLevel
+	NetworkMode        NetworkMode
 	NativeScope        *NativeExecutionScope
 	DarwinVerification *NativeVerificationTarget
 	WorktreeVolume     *WorktreeVolumeExecution

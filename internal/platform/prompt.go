@@ -43,7 +43,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return plan, domain.Unavailable
 			}
 		}
-		req.Prompt, err = s.collaborationPrompt(ctx, job.wakeup, verifying)
+		err = s.prepareCollaborationRun(ctx, job.wakeup, req, verifying)
 		return plan, err
 	}
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -53,6 +53,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			input.Responsibility = "频道协作成员"
 		}
 		p, err := policy(tx, scope)
+		if err != nil {
+			return err
+		}
+		req.NetworkMode, err = policyNetworkMode(tx, p)
 		if err != nil {
 			return err
 		}
@@ -380,41 +384,46 @@ func workspacePermissions(r domain.Reader, a access, grants []domain.WorkspaceGr
 	return permissions, target, nil
 }
 
-func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, verifying bool) (string, error) {
-	return view(ctx, s, func(r domain.Reader) (string, error) {
+func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, req *domain.RunRequest, verifying bool) error {
+	return s.read(ctx, func(r domain.Reader) error {
 		task, err := r.Task(w.Scope, w.TaskID)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if task.Assignment == nil || task.Mandate == nil || task.Assignment.ID != w.AssignmentID ||
 			task.Assignment.MandateID != task.Mandate.ID {
-			return "", domain.PreconditionFailed
+			return domain.PreconditionFailed
 		}
 		p, err := taskAuthority(r, w.Scope, task)
 		if err != nil {
-			return "", err
+			return err
+		}
+		req.NetworkMode, err = policyNetworkMode(r, p)
+		if err != nil {
+			return err
 		}
 		member, err := r.Member(w.Scope, w.MemberID)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if verifying {
 			work, err := verificationForWake(r, w, task, p, member)
 			if err != nil {
-				return "", err
+				return err
 			}
-			return verificationPrompt(r, w.Scope, task, work.submission, work.tree != nil)
+			req.Prompt, err = verificationPrompt(r, w.Scope, task, work.submission, work.tree != nil)
+			return err
 		}
 		d, err := s.delegationForLaunch(r, w, task, p, member)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if task.Status != domain.TaskOpen || d.Status == "reported" {
-			return "", domain.PreconditionFailed
+			return domain.PreconditionFailed
 		}
 		text, err := loadTaskPromptText(r, w.Scope, task)
 		if err != nil {
-			return "", err
+			return err
 		}
 		type directoryContext struct {
 			ReadGrantID domain.ID `json:"read_grant_id"`
@@ -434,7 +443,8 @@ func (s *Service) collaborationPrompt(ctx context.Context, w domain.Wakeup, veri
 			snapshot.Directory = &directoryContext{ReadGrantID: d.ID, Path: "."}
 			instruction += "要查看获准的只读目录，在 list_workspace_directory 或 read_artifact 中使用 directory_read 的 read_grant_id，路径从该目录起算。"
 		}
-		return renderTaskLocalPrompt(instruction, snapshot)
+		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
+		return err
 	})
 }
 

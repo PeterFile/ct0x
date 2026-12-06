@@ -65,6 +65,17 @@ const (
 	AuthorizedWrite PolicyTier = "authorized_write"
 )
 
+type NetworkMode string
+
+const (
+	NetworkOffline      NetworkMode = "offline"
+	NetworkPublicEgress NetworkMode = "public_egress"
+)
+
+func (m NetworkMode) Valid() bool {
+	return m == NetworkOffline || m == NetworkPublicEgress
+}
+
 type ProjectInput struct {
 	Name                 string     `json:"name"`
 	Description          string     `json:"description,omitempty"`
@@ -183,6 +194,7 @@ type Member struct {
 
 type PolicyInput struct {
 	Tier                  PolicyTier         `json:"tier"`
+	NetworkMode           *NetworkMode       `json:"network_mode,omitempty"`
 	Enabled               bool               `json:"enabled"`
 	AllowPreparation      bool               `json:"allow_preparation"`
 	AllowAutoText         bool               `json:"allow_auto_text"`
@@ -219,11 +231,12 @@ type Policy struct {
 	ID ID `json:"id"`
 	Scope
 	PolicyInput
-	Revision        int64                    `json:"revision"`
-	CreatedAt       time.Time                `json:"created_at"`
-	OriginMessageID ID                       `json:"origin_message_id,omitempty"`
-	TopicWrite      *TopicGrantAuthorization `json:"topic_write,omitempty"`
-	TopicRead       *TopicGrantAuthorization `json:"topic_read,omitempty"`
+	EffectiveNetworkMode NetworkMode              `json:"effective_network_mode,omitempty"`
+	Revision             int64                    `json:"revision"`
+	CreatedAt            time.Time                `json:"created_at"`
+	OriginMessageID      ID                       `json:"origin_message_id,omitempty"`
+	TopicWrite           *TopicGrantAuthorization `json:"topic_write,omitempty"`
+	TopicRead            *TopicGrantAuthorization `json:"topic_read,omitempty"`
 }
 
 type PolicyOperation string

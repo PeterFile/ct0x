@@ -212,6 +212,9 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 	response[any](t, f.request("POST", path+"/delegations", strings.TrimSuffix(body, "}")+`,"owner_member_id":"forged"}`, "forge", ""), 400)
 
 	child := f.next(t)
+	if child.request.NetworkMode != domain.NetworkOffline {
+		t.Fatalf("delegation network mode = %q", child.request.NetworkMode)
+	}
 	if child.identity.MemberID != f.child.ID || child.identity.TaskID != f.task.ID || child.identity.AttemptID != "" {
 		t.Fatalf("child run = %+v", child.identity)
 	}
