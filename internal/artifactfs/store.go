@@ -6,6 +6,7 @@
 package artifactfs
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -175,7 +176,7 @@ func (s *Store) put(in io.Reader) (blob Blob, err error) {
 	digest := fmt.Sprintf("%x", hash.Sum(nil))
 	if err = s.root.Link(stage, digest); errors.Is(err, os.ErrExist) {
 		var existing *os.File
-		existing, err = s.openVerified(digest)
+		existing, err = s.openVerified(context.Background(), digest, nil)
 		if err == nil {
 			err = existing.Close()
 		}
@@ -192,6 +193,14 @@ func (s *Store) put(in io.Reader) (blob Blob, err error) {
 // missing entries match os.ErrNotExist. Private-root mutation after verification
 // is outside the trust contract. The caller must close every successful reader.
 func (s *Store) Open(hash string) (io.ReadCloser, error) {
+	file, err := s.openBlob(context.Background(), hash, nil)
+	if err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+func (s *Store) openBlob(ctx context.Context, hash string, observer io.Writer) (*os.File, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
@@ -205,14 +214,13 @@ func (s *Store) Open(hash string) (io.ReadCloser, error) {
 			return nil, ErrHash
 		}
 	}
-	file, err := s.openVerified(hash)
-	if err != nil {
-		return nil, err
-	}
-	return file, nil
+	return s.openVerified(ctx, hash, observer)
 }
 
-func (s *Store) openVerified(hash string) (*os.File, error) {
+func (s *Store) openVerified(ctx context.Context, hash string, observer io.Writer) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	info, err := s.root.Lstat(hash)
 	if err != nil {
 		return nil, fmt.Errorf("读取成果失败: %w", err)
@@ -227,8 +235,15 @@ func (s *Store) openVerified(hash string) (*os.File, error) {
 	info, statErr := file.Stat()
 	if statErr == nil && info.Mode().IsRegular() {
 		digest := sha256.New()
+		var output io.Writer = digest
+		if observer != nil {
+			output = io.MultiWriter(digest, observer)
+		}
 		var size int64
-		size, err = io.Copy(digest, io.LimitReader(file, s.maxBytes+1))
+		size, err = io.Copy(output, io.LimitReader(blobReader{ctx, file}, s.maxBytes+1))
+		if canceled := ctx.Err(); canceled != nil {
+			return nil, errors.Join(canceled, file.Close())
+		}
 		if err == nil && size <= s.maxBytes && fmt.Sprintf("%x", digest.Sum(nil)) == hash {
 			if _, err = file.Seek(0, io.SeekStart); err == nil {
 				return file, nil
@@ -236,6 +251,18 @@ func (s *Store) openVerified(hash string) (*os.File, error) {
 		}
 	}
 	return nil, errors.Join(ErrCorrupt, err, statErr, file.Close())
+}
+
+type blobReader struct {
+	ctx  context.Context
+	file *os.File
+}
+
+func (r blobReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.file.Read(p)
 }
 
 // Close waits for in-flight operations and is idempotent. Already opened readers

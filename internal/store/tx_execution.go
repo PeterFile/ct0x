@@ -154,6 +154,34 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`
 
+func (r repository) ArtifactReadCompleted(id domain.ExecutionIdentity, ref domain.ArtifactRef, hash string, size int64) (bool, error) {
+	return readOne(r, func(row scanner) (complete bool, err error) {
+		err = row.Scan(&complete)
+		return
+	}, `WITH reads AS (
+		SELECT a.event_type,a.payload_json
+		FROM audit_events a INDEXED BY idx_audit_events_entity
+		WHERE `+runAuditScope+` AND a.event_type IN ('artifact_read','artifact_read_chunk')
+		AND a.payload_json->>'artifact_id'=? AND a.payload_json->>'version_id'=?
+	), ranges AS (
+		SELECT CASE WHEN json_type(payload_json,'$.start')='integer' THEN payload_json->>'start' END AS chunk_start,
+			CASE WHEN json_type(payload_json,'$.end')='integer' THEN payload_json->>'end' END AS chunk_end
+		FROM reads
+		WHERE event_type='artifact_read_chunk' AND payload_json->>'blob_hash'=?
+		AND NOT EXISTS (SELECT 1 FROM reads WHERE event_type='artifact_read')
+	), coverage AS (
+		SELECT chunk_start,chunk_end,COALESCE(MAX(chunk_end) OVER (
+			ORDER BY chunk_start,chunk_end ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+		),0) AS prior_end
+		FROM ranges
+	)
+		SELECT COALESCE(MAX(chunk_end)=? AND COUNT(*) FILTER (
+			WHERE typeof(chunk_start)<>'integer' OR typeof(chunk_end)<>'integer'
+			OR chunk_start<0 OR chunk_end<chunk_start OR chunk_start>prior_end
+		)=0,0)
+		FROM coverage`, id.TurnID, id.ProjectID, id.ChannelID, id.MemberID, ref.ArtifactID, ref.VersionID, hash, size)
+}
+
 func (r repository) SubmissionArtifactReadSequence(t domain.Turn, submission domain.ID) (int64, error) {
 	return readOne(r, func(row scanner) (seq int64, err error) {
 		err = row.Scan(&seq)

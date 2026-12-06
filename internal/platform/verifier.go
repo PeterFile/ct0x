@@ -518,24 +518,9 @@ func loadVerificationRequest(r domain.Reader, scope domain.Scope, taskID domain.
 	return verificationAdmission{verificationTarget: target, member: member, artifacts: artifacts}, err
 }
 
-var verificationArtifactTooLarge = domain.Problem{Code: domain.PreconditionFailed, Message: "有钉选成果超过独立验证的读取上限，请提交可以完整读取的版本"}
-
-func (s *Service) checkVerificationArtifactDelivery(ctx context.Context, artifacts map[domain.ArtifactRef]domain.ArtifactVersion) error {
+func (s *Service) checkVerificationArtifacts(ctx context.Context, artifacts map[domain.ArtifactRef]domain.ArtifactVersion) error {
 	for _, version := range artifacts {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if version.Size > domain.MaxMCPToolPayloadBytes {
-			return verificationArtifactTooLarge
-		}
-		content, err := s.blobs.ReadVersion(version)
-		if err != nil {
-			return err
-		}
-		if _, err := domain.MarshalMCPToolPayload(domain.ToolReadArtifactResult{ArtifactContent: &content}); err != nil {
-			if errors.Is(err, domain.PreconditionFailed) {
-				return verificationArtifactTooLarge
-			}
+		if err := s.blobs.ValidateVersion(ctx, version); err != nil {
 			return err
 		}
 	}
@@ -575,7 +560,7 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		checkErr = domain.Problem{Code: domain.Unavailable, Message: "该验证成员没有就绪的只读内核运行器"}
 	}
 	if checkErr == nil {
-		checkErr = s.checkVerificationArtifactDelivery(ctx, snapshot.artifacts)
+		checkErr = s.checkVerificationArtifacts(ctx, snapshot.artifacts)
 	}
 	if checkErr == nil {
 		checkErr = s.checkVerifierAccount(ctx, checked)
@@ -824,11 +809,11 @@ func currentVerificationWork(r domain.Reader, a access) (work verificationWork, 
 func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall) (any, error) {
 	switch call.Name {
 	case domain.ToolReadArtifact:
-		ref, ok := call.Input.(domain.ArtifactRef)
-		if !ok || ref.ArtifactID == "" || ref.VersionID == "" {
+		in, ok := call.Input.(domain.ToolVerifierReadArtifactInput)
+		if !ok || !validVerifierArtifactRead(in) {
 			return nil, domain.Invalid
 		}
-		return s.readVerifierArtifact(ctx, id, ref, call.DeferReceipt)
+		return s.readVerifierArtifact(ctx, id, in, call.DeferReceipt)
 	case domain.ToolRecordVerification:
 		in, ok := call.Input.(domain.ToolRecordVerificationInput)
 		if !ok {
@@ -890,8 +875,8 @@ func (s *Service) CallVerifierTool(ctx context.Context, id domain.ExecutionIdent
 	}
 }
 
-func (s *Service) readVerifierArtifact(ctx context.Context, id domain.ExecutionIdentity, ref domain.ArtifactRef, deferReceipt func(domain.ToolResponseReceipt)) (domain.ToolReadArtifactResult, error) {
-	return s.readArtifactVersion(ctx, id, deferReceipt, func(r domain.Reader) (domain.ArtifactVersion, error) {
+func (s *Service) readVerifierArtifact(ctx context.Context, id domain.ExecutionIdentity, in domain.ToolVerifierReadArtifactInput, deferReceipt func(domain.ToolResponseReceipt)) (domain.ToolReadArtifactResult, error) {
+	return s.readArtifactVersion(ctx, id, &in, deferReceipt, func(r domain.Reader) (domain.ArtifactVersion, error) {
 		a, err := boundVerifierAccess(r, id)
 		if err != nil {
 			return domain.ArtifactVersion{}, err
@@ -900,7 +885,7 @@ func (s *Service) readVerifierArtifact(ctx context.Context, id domain.ExecutionI
 		if err != nil {
 			return domain.ArtifactVersion{}, err
 		}
-		version, ok := work.artifacts[ref]
+		version, ok := work.artifacts[in.ArtifactRef]
 		if !ok {
 			return version, domain.Forbidden
 		}
