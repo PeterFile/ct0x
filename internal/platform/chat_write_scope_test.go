@@ -11,11 +11,13 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+type writeLimitCase struct {
+	name, content string
+	operation     domain.PolicyOperation
+}
+
 func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
-	for _, tc := range []struct {
-		name, content string
-		operation     domain.PolicyOperation
-	}{
+	runChatComposesWorkspaceWriteLimits(t, []writeLimitCase{
 		{"juxtaposed", "请修改代码，这次只提交方案。", domain.TextWork},
 		{"attached contrast", "请修改代码，但这次只提交方案。", domain.TextWork},
 		{"standalone contrast", "请修改代码，但是，这次只提交方案。", domain.TextWork},
@@ -117,6 +119,11 @@ func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
 		{"pending gate explicitly lifted", "请修改代码。此项变更无需等我确认后再执行。", domain.WorkspaceWrite},
 		{"pending gate asked as a question", "请修改代码。具体改动必须等我确认后才能执行吗？", domain.WorkspaceWrite},
 		{"pending gate under a release conditional", "请修改代码。若需要发公告，这一步必须等我确认后才能执行。", domain.WorkspaceWrite},
+	})
+}
+
+func TestChatComposesWorkspaceWriteLimitsApprovalsAndCoordination(t *testing.T) {
+	runChatComposesWorkspaceWriteLimits(t, []writeLimitCase{
 		{"write guard after contrast", "请修改代码，但千万不要写入文件。", domain.TextWork},
 		{"write guard before request", "无论如何也别触碰任何本地文件。请修改代码。", domain.TextWork},
 		{"write guard with the object first", "请修改代码。工作区里的配置文件就算出错也不得改动。", domain.TextWork},
@@ -218,7 +225,12 @@ func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
 		{"affirmative contrast", "请修改代码，但先核对默认值。", domain.WorkspaceWrite},
 		{"quoted limit", "请修改代码，但‘这次只提交方案’是旧例。", domain.WorkspaceWrite},
 		{"reported limit", "请修改代码，但值班人说，这次只提交方案。", domain.WorkspaceWrite},
-	} {
+	})
+}
+
+func runChatComposesWorkspaceWriteLimits(t *testing.T, cases []writeLimitCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			f := newFixtureWithRouter(t, fixedDirectoryRouter(tc.operation), root)
