@@ -85,6 +85,36 @@ type WorktreeReview struct {
 	CommitAuthor    WorktreeAuthor     `json:"commit_author,omitzero"`
 }
 
+type WorktreeDiscardTarget struct {
+	Identity  string `json:"identity"`
+	SHA256    string `json:"sha256"`
+	RootKey   string `json:"root_key,omitempty"`
+	SourceKey string `json:"source_key,omitempty"`
+	AdminPath string `json:"admin_path,omitempty"`
+	AdminKey  string `json:"admin_key,omitempty"`
+}
+
+type WorktreeDiscardPreview struct {
+	Revision     string   `json:"revision"`
+	TaskTitle    string   `json:"task_title"`
+	Confirmation string   `json:"confirmation"`
+	FileCount    int      `json:"file_count"`
+	Paths        []string `json:"paths"`
+	Pending      bool     `json:"pending,omitempty"`
+}
+
+type WorktreeDiscardInput struct {
+	Revision     string `json:"revision"`
+	Confirmation string `json:"confirmation"`
+}
+
+type WorktreeDiscardRecord struct {
+	WorktreeDiscardPreview
+	Target WorktreeDiscardTarget `json:"target"`
+	NodeID string                `json:"node_id"`
+	Ready  bool                  `json:"ready,omitempty"`
+}
+
 type WorktreeReviewQuery struct {
 	Start    int
 	Revision string

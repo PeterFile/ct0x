@@ -183,6 +183,8 @@ type Service interface {
 	WorktreeReview(context.Context, ID, ID, WorktreeReviewQuery) (WorktreeReview, error)
 	WorktreeThreeWay(context.Context, ID, ID, string) (WorktreeMergePlan, error)
 	WorktreeThreeWayDiff(context.Context, ID, ID, string, string, string, int64, string) (WorktreeDiffPage, error)
+	WorktreeDiscardPreview(context.Context, ID, ID) (WorktreeDiscardPreview, error)
+	DiscardWorktree(context.Context, ID, ID, WorktreeDiscardInput, Mutation) (Attempt, error)
 	WorktreeDiffFile(context.Context, ID, ID, string, string, int64, string) (WorktreeDiffPage, error)
 	WriteWorktreePatch(context.Context, ID, ID, string, io.Writer) error
 	ApplyWorktree(context.Context, ID, ID, WorktreeApplyInput, Mutation) (WorktreeApplyResult, error)

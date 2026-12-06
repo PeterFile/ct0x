@@ -6,6 +6,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+const worktreeDiscardPath = attemptPath + "/worktree/discard"
+
 func restRoutes(s domain.Service) []Route {
 	return []Route{
 		read("/api/v1/workspace", "", func(q request) (domain.Workspace, error) {
@@ -98,6 +100,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		read(taskPath+"/attempts", pageFields, func(q request) (domain.Page[domain.Attempt], error) {
 			return s.Attempts(q.ctx, q.scope, q.id("task"), q.page)
+		}),
+		read(worktreeDiscardPath, "", func(q request) (domain.WorktreeDiscardPreview, error) {
+			return s.WorktreeDiscardPreview(q.ctx, q.id("project"), q.id("attempt"))
 		}),
 		read(attemptPath+"/worktree", "start revision", func(q request) (domain.WorktreeReview, error) {
 			start, err := worktreeStart(q.query.Get("start"))
@@ -308,6 +313,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.PublishArtifact(q.ctx, q.scope, body, mutation)
 		}),
 		artifactUploadRoute(s),
+		change(http.MethodPost, worktreeDiscardPath, "", http.StatusOK, func(q request, body domain.WorktreeDiscardInput, mutation domain.Mutation) (domain.Attempt, error) {
+			return s.DiscardWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)
+		}),
 		change(http.MethodPost, attemptPath+"/release-worktree", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.ReleaseWorktree(q.ctx, q.id("project"), q.id("attempt"), mutation)
 		}),

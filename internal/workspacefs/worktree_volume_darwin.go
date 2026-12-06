@@ -35,6 +35,7 @@ type volumeJournal struct {
 	Backing    volumeBackingIdentity  `json:"backing"`
 	Fence      WorktreeVolumeFence    `json:"fence,omitempty"`
 	Checkout   *volumeCheckoutJournal `json:"checkout,omitempty"`
+	Discard    *WorktreeDiscardTarget `json:"discard,omitempty"`
 }
 
 type worktreeVolumeDriver interface {
@@ -463,7 +464,16 @@ func (state volumeJournal) valid(dir string, attemptID domain.ID) bool {
 			return false
 		}
 	}
-	if volumeIsFenced(state.Phase) {
+	discard := state.Phase == worktreeVolumeDiscarding || state.Phase == worktreeVolumeDiscarded
+	if discard {
+		if state.Discard == nil || !validVolumeDiscardTarget(*state.Discard) ||
+			state.Checkout == nil || state.Checkout.Root == (volumeBackingIdentity{}) {
+			return false
+		}
+	} else if state.Discard != nil {
+		return false
+	}
+	if volumeIsFenced(state.Phase) || discard {
 		if state.Fence != WorktreeVolumeOrdinaryDetach && state.Fence != WorktreeVolumeObservedDetached {
 			return false
 		}
@@ -475,7 +485,8 @@ func (state volumeJournal) valid(dir string, attemptID domain.ID) bool {
 		return state.Backing == (volumeBackingIdentity{}) && state.UUID == ""
 	case WorktreeVolumeDetached:
 		return state.Backing.Inode != 0 && state.Backing.Birth > 0 && state.UUID == ""
-	case WorktreeVolumeWritable, WorktreeVolumeSealing, WorktreeVolumeSealed, WorktreeVolumeReview:
+	case WorktreeVolumeWritable, WorktreeVolumeSealing, WorktreeVolumeSealed, WorktreeVolumeReview,
+		worktreeVolumeDiscarding, worktreeVolumeDiscarded:
 		return state.Backing.Inode != 0 && state.Backing.Birth > 0 && validAPFSVolumeUUID(state.UUID)
 	default:
 		return false

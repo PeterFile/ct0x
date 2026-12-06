@@ -47,6 +47,9 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 		if attempt.Worktree == nil || scheduler.Active(attempt.State) {
 			return domain.PreconditionFailed
 		}
+		if err := requireNoPendingWorktreeDiscard(r, projectID, attemptID); err != nil {
+			return err
+		}
 		p, err := r.Project(projectID)
 		if err != nil {
 			return err
