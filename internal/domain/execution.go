@@ -529,12 +529,13 @@ type ReconcileHash struct {
 }
 
 type ReconcileDetail struct {
-	OperationID    ID     `json:"operation_id"`
-	Path           string `json:"path"`
-	PreimageHash   string `json:"preimage_hash"`
-	PreimageExists bool   `json:"preimage_exists"`
-	ObservedHash   string `json:"observed_hash"`
-	ObservedExists bool   `json:"observed_exists"`
+	OperationID        ID     `json:"operation_id"`
+	Path               string `json:"path"`
+	PreimageHash       string `json:"preimage_hash"`
+	PreimageExists     bool   `json:"preimage_exists"`
+	ObservedHash       string `json:"observed_hash"`
+	ObservedExists     bool   `json:"observed_exists"`
+	PreimageUnverified bool   `json:"preimage_unverified,omitempty"`
 }
 
 type NativeReconcileReview struct {

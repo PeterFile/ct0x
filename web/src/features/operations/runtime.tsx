@@ -406,7 +406,13 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
       ["进程启动时间", attempt.process.started_at], ["启动标识", attempt.process.boot_id],
     ]} /></details>
     {current ? <Form key={current.version} onSubmit={data => {
-      const confirmations: ReconcileHash[] = current.writes.map(({ path: _path, ...evidence }) => evidence);
+      const confirmations: ReconcileHash[] = current.writes.map(item => ({
+        operation_id: item.operation_id,
+        observed_exists: item.observed_exists,
+        observed_hash: item.observed_hash,
+        preimage_exists: item.preimage_exists,
+        preimage_hash: item.preimage_hash,
+      }));
       if (!confirmations.every(item => data.has(item.operation_id)) || (current.nativeReview && !data.has("native-review"))) return;
       return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", confirmations, native_revision: current.nativeReview?.revision });
     }}>
@@ -428,6 +434,7 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
         <TechnicalFacts rows={[
           ["操作 ID", item.operation_id], ["写入前 SHA-256", item.preimage_hash], ["磁盘 SHA-256", item.observed_hash],
         ]} />
+        {item.preimage_unverified && <p>原文件版本缺少核验回执，确认后将保留未知结果记录。</p>}
         <Check name={item.operation_id} label={`已核对 ${item.path} 的存在状态及哈希`} required />
       </article>)}
       <Submit label="确认二级对账" busy={write.busy} />

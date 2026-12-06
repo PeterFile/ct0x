@@ -100,15 +100,15 @@ func TestPhysicalRootKeyAndPresence(t *testing.T) {
 	if canonical != dir || direct != key || !os.SameFile(identity, trustedInfo(t, dir)) {
 		t.Fatalf("physical root=%q %q, direct=%q", canonical, key, direct)
 	}
-	if _, present, err := r.Observe(context.Background(), "missing"); err != nil || present {
+	if _, present, err := r.ObserveBytes(context.Background(), "missing", fixtureByteBudget); err != nil || present {
 		t.Fatalf("missing=%v, %v", present, err)
 	}
 	must(t, os.WriteFile(filepath.Join(dir, "empty"), nil, 0600))
-	if snapshot, present, err := r.Observe(context.Background(), "empty"); err != nil || !present || snapshot.SHA256 != digest("") {
+	if snapshot, present, err := r.ObserveBytes(context.Background(), "empty", fixtureByteBudget); err != nil || !present || snapshot.SHA256 != digest("") {
 		t.Fatalf("empty=%+v %v, %v", snapshot, present, err)
 	}
 	must(t, os.Symlink("missing", filepath.Join(dir, "broken")))
-	if _, present, err := r.Observe(context.Background(), "broken"); err == nil || present {
+	if _, present, err := r.ObserveBytes(context.Background(), "broken", fixtureByteBudget); err == nil || present {
 		t.Fatalf("broken link=%v,%v", present, err)
 	}
 }

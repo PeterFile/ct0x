@@ -29,19 +29,19 @@ func stageAliasInfo(t testing.TB, dir, alias string) os.FileInfo {
 func TestStageCaseAliasRejectedSingleRoot(t *testing.T) {
 	r, dir := fixture(t)
 	ctx := context.Background()
-	_, err := r.Create(ctx, "public", "base")
+	_, err := r.WriteBytes(ctx, "public", "", []byte("base"), fixtureByteBudget)
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(dir, stagingDirName, "payload"), []byte("private"), 0600))
 	for _, alias := range []string{".WORKSPACEFS-STAGING", ".worKspacefs-staging", ".workſpacefs-staging"} {
 		info := stageAliasInfo(t, dir, alias)
 		name := path.Join(alias, "payload")
-		if receipt, err := r.Create(ctx, path.Join(alias, "new"), "foreign"); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
+		if receipt, err := r.WriteBytes(ctx, path.Join(alias, "new"), "", []byte("foreign"), fixtureByteBudget); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
 			t.Errorf("Create via %q = %+v, %v, want unchanged/ErrPath", alias, receipt, err)
 		}
-		if snapshot, err := r.Read(ctx, name); !errors.Is(err, ErrPath) || snapshot != (Snapshot{}) {
+		if snapshot, err := readFixtureBytes(ctx, r, name); !errors.Is(err, ErrPath) || snapshot.Data != nil {
 			t.Errorf("Read via %q = %+v, %v, want ErrPath", alias, snapshot, err)
 		}
-		if receipt, err := r.Replace(ctx, name, digest("private"), "foreign"); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
+		if receipt, err := r.WriteBytes(ctx, name, digest("private"), []byte("foreign"), fixtureByteBudget); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
 			t.Errorf("Replace via %q = %+v, %v, want unchanged/ErrPath", alias, receipt, err)
 		}
 		if entries, err := r.List(ctx, alias, DirectoryQuery{}); !errors.Is(err, ErrPath) || len(entries.Items) != 0 {
@@ -53,7 +53,7 @@ func TestStageCaseAliasRejectedSingleRoot(t *testing.T) {
 			}
 			t.Errorf("Open via %q = %v, want ErrPath", alias, err)
 		}
-		if _, err := r.Create(ctx, path.Join("missing", alias, "new"), "x"); !errors.Is(err, ErrPath) {
+		if _, err := r.WriteBytes(ctx, path.Join("missing", alias, "new"), "", []byte("x"), fixtureByteBudget); !errors.Is(err, ErrPath) {
 			t.Errorf("nested reserved alias %q = %v, want ErrPath", alias, err)
 		}
 	}
@@ -68,7 +68,7 @@ func TestStageExistingCaseAliasHiddenAndBounded(t *testing.T) {
 	r, dir := fixture(t)
 	alias := strings.ToUpper(stagingDirName)
 	must(t, os.Mkdir(filepath.Join(dir, alias), 0700))
-	_, err := r.Create(context.Background(), "public", "ok")
+	_, err := r.WriteBytes(context.Background(), "public", "", []byte("ok"), fixtureByteBudget)
 	must(t, err)
 	stageAliasInfo(t, dir, alias)
 	entries, err := r.List(context.Background(), ".", DirectoryQuery{})
@@ -126,17 +126,17 @@ func TestStageCaseAliasBlockedAfterFinalCheck(t *testing.T) {
 			}
 			t.Errorf("second Root Open after final check = %v, want ErrPath", err)
 		}
-		if snapshot, err := other.Read(ctx, alias); !errors.Is(err, ErrPath) || snapshot != (Snapshot{}) {
+		if snapshot, err := readFixtureBytes(ctx, other, alias); !errors.Is(err, ErrPath) || snapshot.Data != nil {
 			t.Errorf("second Root Read after final check = %+v, %v, want ErrPath", snapshot, err)
 		}
-		second, err := other.Replace(ctx, alias, digest("requested"), "foreign")
+		second, err := other.WriteBytes(ctx, alias, digest("requested"), []byte("foreign"), fixtureByteBudget)
 		if !errors.Is(err, ErrPath) || second.Effect != EffectUnchanged {
 			t.Errorf("second Root Replace after final check = %+v, %v, want unchanged/ErrPath", second, err)
 		}
 		// The first call still performs the real publication, not a mock result.
 		return publish(parent, staged, target, create)
 	}
-	receipt, err := r.Replace(ctx, "target", digest("old"), "requested")
+	receipt, err := r.WriteBytes(ctx, "target", digest("old"), []byte("requested"), fixtureByteBudget)
 	must(t, err)
 	data, err := os.ReadFile(filepath.Join(dir, "target"))
 	must(t, err)

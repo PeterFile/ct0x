@@ -400,7 +400,7 @@ func (s *Service) fenceUnallocatedWorktreeVolume(ctx context.Context, id domain.
 	return record, nil
 }
 
-func observeVolumeOperation(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord, op domain.WorkspaceOperation) (observation, error) {
+func (s *Service) observeVolumeOperation(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord, op domain.WorkspaceOperation) (observation, error) {
 	var out observation
 	if op.ResourceKey != record.ResourceKey || op.MemberID != turn.MemberID {
 		return out, domain.PreconditionFailed
@@ -414,10 +414,10 @@ func observeVolumeOperation(ctx context.Context, turn domain.Turn, record domain
 		return out, err
 	}
 	defer root.Close()
-	snapshot, exists, err := root.Observe(ctx, op.Path)
+	snapshot, exists, err := root.ObserveBytes(ctx, op.Path, s.blobs.MaxBytes())
 	out.detail = domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash,
-		PreimageExists: op.PreimageExists, ObservedHash: snapshot.SHA256, ObservedExists: exists}
-	out.size = int64(len(snapshot.Text))
+		PreimageExists: op.PreimageExists, PreimageUnverified: exchangePreimageUnverified(op.ErrorCode), ObservedHash: snapshot.SHA256, ObservedExists: exists}
+	out.size = int64(len(snapshot.Data))
 	return out, err
 }
 

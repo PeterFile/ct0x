@@ -18,7 +18,7 @@ func TestStageNameCompatibilityPublicAccess(t *testing.T) {
 			r, dir := fixture(t)
 			ctx := context.Background()
 			must(t, os.Mkdir(filepath.Join(dir, "sub"), 0700))
-			_, err := r.Create(ctx, "sub/public", "base")
+			_, err := r.WriteBytes(ctx, "sub/public", "", []byte("base"), fixtureByteBudget)
 			must(t, err)
 			parent := filepath.Join(dir, "sub")
 			info := stageAliasInfo(t, parent, alias)
@@ -27,14 +27,14 @@ func TestStageNameCompatibilityPublicAccess(t *testing.T) {
 			if !os.SameFile(info, canonical) {
 				// A distinct directory is public on a filesystem without this name
 				// equivalence. Do not turn observed spellings into a blacklist.
-				_, err := r.Create(ctx, path.Join(prefix, "payload"), "public")
+				_, err := r.WriteBytes(ctx, path.Join(prefix, "payload"), "", []byte("public"), fixtureByteBudget)
 				must(t, err)
-				observed, err := r.Read(ctx, path.Join(prefix, "payload"))
+				observed, err := readFixtureBytes(ctx, r, path.Join(prefix, "payload"))
 				must(t, err)
-				if observed.Text != "public" {
+				if string(observed.Data) != "public" {
 					t.Fatalf("distinct public directory read = %+v", observed)
 				}
-				_, err = r.Replace(ctx, path.Join(prefix, "payload"), observed.SHA256, "updated")
+				_, err = r.WriteBytes(ctx, path.Join(prefix, "payload"), observed.SHA256, []byte("updated"), fixtureByteBudget)
 				must(t, err)
 				handle, err := Open(filepath.Join(parent, alias), info)
 				must(t, err)
@@ -44,25 +44,25 @@ func TestStageNameCompatibilityPublicAccess(t *testing.T) {
 			private := filepath.Join(parent, stagingDirName)
 			must(t, os.WriteFile(filepath.Join(private, "payload"), []byte("private"), 0600))
 			must(t, os.Mkdir(filepath.Join(private, "child"), 0700))
-			if snapshot, err := r.Read(ctx, path.Join(prefix, "payload")); !errors.Is(err, ErrPath) || snapshot != (Snapshot{}) {
+			if snapshot, err := readFixtureBytes(ctx, r, path.Join(prefix, "payload")); !errors.Is(err, ErrPath) || snapshot.Data != nil {
 				t.Errorf("Read via physical namespace alias = %+v, %v", snapshot, err)
 			}
-			if receipt, err := r.Create(ctx, path.Join(prefix, "new"), "foreign"); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
+			if receipt, err := r.WriteBytes(ctx, path.Join(prefix, "new"), "", []byte("foreign"), fixtureByteBudget); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
 				t.Errorf("Create via physical namespace alias = %+v, %v", receipt, err)
 			}
-			if receipt, err := r.Replace(ctx, path.Join(prefix, "payload"), digest("private"), "foreign"); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
+			if receipt, err := r.WriteBytes(ctx, path.Join(prefix, "payload"), digest("private"), []byte("foreign"), fixtureByteBudget); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
 				t.Errorf("Replace via physical namespace alias = %+v, %v", receipt, err)
 			}
 			if entries, err := r.List(ctx, prefix, DirectoryQuery{}); !errors.Is(err, ErrPath) || len(entries.Items) != 0 {
 				t.Errorf("List via physical namespace alias = %v, %v", entries, err)
 			}
-			if _, err := r.Read(ctx, prefix); !errors.Is(err, ErrPath) {
+			if _, err := readFixtureBytes(ctx, r, prefix); !errors.Is(err, ErrPath) {
 				t.Errorf("Read namespace as final component = %v", err)
 			}
-			if receipt, err := r.Create(ctx, prefix, "foreign"); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
+			if receipt, err := r.WriteBytes(ctx, prefix, "", []byte("foreign"), fixtureByteBudget); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
 				t.Errorf("Create namespace as final component = %+v, %v", receipt, err)
 			}
-			if receipt, err := r.Replace(ctx, prefix, digest("private"), "foreign"); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
+			if receipt, err := r.WriteBytes(ctx, prefix, digest("private"), []byte("foreign"), fixtureByteBudget); !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
 				t.Errorf("Replace namespace as final component = %+v, %v", receipt, err)
 			}
 			for _, rootPath := range []string{filepath.Join(parent, alias), filepath.Join(parent, alias, "child")} {
@@ -96,7 +96,7 @@ func TestStageNameCompatibilityHiddenAndBounded(t *testing.T) {
 		t.Run(alias, func(t *testing.T) {
 			r, dir := fixture(t)
 			must(t, os.Mkdir(filepath.Join(dir, alias), 0700))
-			_, err := r.Create(context.Background(), "public", "ok")
+			_, err := r.WriteBytes(context.Background(), "public", "", []byte("ok"), fixtureByteBudget)
 			must(t, err)
 			canonical := trustedInfo(t, filepath.Join(dir, stagingDirName))
 			same := os.SameFile(canonical, trustedInfo(t, filepath.Join(dir, alias)))
@@ -163,16 +163,16 @@ func TestStageNameCompatibilityBlockedAfterFinalCheck(t *testing.T) {
 					}
 					t.Errorf("second Root Open after final check = %v", err)
 				}
-				if snapshot, err := other.Read(ctx, alias); !errors.Is(err, ErrPath) || snapshot != (Snapshot{}) {
+				if snapshot, err := readFixtureBytes(ctx, other, alias); !errors.Is(err, ErrPath) || snapshot.Data != nil {
 					t.Errorf("second Root Read after final check = %+v, %v", snapshot, err)
 				}
-				second, err := other.Replace(ctx, alias, digest("requested"), "foreign")
+				second, err := other.WriteBytes(ctx, alias, digest("requested"), []byte("foreign"), fixtureByteBudget)
 				if !errors.Is(err, ErrPath) || second.Effect != EffectUnchanged {
 					t.Errorf("second Root Replace after final check = %+v, %v", second, err)
 				}
 				return publish(parent, staged, target, create)
 			}
-			receipt, err := r.Replace(ctx, "target", digest("old"), "requested")
+			receipt, err := r.WriteBytes(ctx, "target", digest("old"), []byte("requested"), fixtureByteBudget)
 			must(t, err)
 			data, err := os.ReadFile(filepath.Join(dir, "target"))
 			must(t, err)
@@ -191,7 +191,7 @@ func TestStageNameCompatibilityCreateBeforeNamespace(t *testing.T) {
 		calls++
 		return publish(parent, staged, target, create)
 	}
-	receipt, err := r.Create(context.Background(), alias, "public")
+	receipt, err := r.WriteBytes(context.Background(), alias, "", []byte("public"), fixtureByteBudget)
 	canonical := trustedInfo(t, filepath.Join(dir, stagingDirName))
 	created := trustedInfo(t, filepath.Join(dir, alias))
 	if os.SameFile(canonical, created) {
@@ -219,9 +219,9 @@ func TestRootKeepsTrustedPublicAncestorSymlink(t *testing.T) {
 	r, err := Open(rootPath, trustedInfo(t, rootPath))
 	must(t, err)
 	defer r.Close()
-	observed, err := r.Read(context.Background(), "text")
+	observed, err := readFixtureBytes(context.Background(), r, "text")
 	must(t, err)
-	if observed.Text != "public" {
+	if string(observed.Data) != "public" {
 		t.Fatalf("trusted ancestor compatibility read = %+v", observed)
 	}
 }

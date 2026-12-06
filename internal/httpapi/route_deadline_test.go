@@ -30,6 +30,15 @@ func (s routeDeadlineService) DeleteScope(ctx context.Context, scope domain.Scop
 	return domain.ScopeDeleteReceipt{Scope: scope, AuditID: "deleted"}, nil
 }
 
+func (s routeDeadlineService) AuthenticateMember(context.Context, string) (domain.ExecutionIdentity, error) {
+	return domain.ExecutionIdentity{}, nil
+}
+
+func (s routeDeadlineService) CallMemberTool(ctx context.Context, _ domain.ExecutionIdentity, _ domain.MemberCall) (any, error) {
+	s.onRequest(ctx)
+	return nil, domain.Conflict
+}
+
 type routeDeadlineWriter struct {
 	*httptest.ResponseRecorder
 	deadline time.Time
@@ -106,5 +115,28 @@ func TestDeleteScopeHasDedicatedRequestAndWriteDeadline(t *testing.T) {
 				t.Fatalf("response deadline %s differed from request deadline %s", response.deadline, observed)
 			}
 		})
+	}
+}
+
+func TestMemberMCPFileMutationReceivesLongerRequestAndWriteDeadline(t *testing.T) {
+	var observed time.Time
+	app := routeDeadlineService{onRequest: func(ctx context.Context) {
+		observed, _ = ctx.Deadline()
+	}}
+	server := serverFor(t, app, DefaultAddress)
+	request := httptest.NewRequest(http.MethodPost, "http://"+DefaultAddress+domain.MemberMCPPath, strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"edit_workspace_file","arguments":{"idempotency_key":"fixture","write_grant_id":"grant","path":"file.bin","base64":"AA=="}}}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Authorization", "Bearer bound-member")
+	response := &routeDeadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+	start := time.Now()
+	server.Handler.ServeHTTP(response, request)
+	used := observed.Sub(start)
+	if response.Code != http.StatusOK || used < longMutationTimeout-2*time.Second || used > longMutationTimeout+2*time.Second {
+		t.Fatalf("member file mutation status %d with deadline %s, want %s", response.Code, used, longMutationTimeout)
+	}
+	if response.deadline.Sub(observed) != restWriteTimeout-restRequestTimeout {
+		t.Fatalf("response deadline %s differed from request deadline %s", response.deadline, observed)
 	}
 }

@@ -180,6 +180,7 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "交回工作"),
 	memberSubmitTool(),
 	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "发布额外成果版本。来源只选工作树相对 path 或直接提供的 content 之一。工作树原生修改可直接通过 submit_result 提交。"),
+	makeTool[domain.ToolEditWorkspaceFileInput](domain.ToolEditWorkspaceFile, "修改获准工作区中的普通文件。传入 read_artifact 返回的 revision 或整文件 expected_hash，以 base64 提供替换字节，offset 和 delete_bytes 按字节计算。不传版本时仅新建不存在的文件。父目录须已存在。"),
 	makeTool[domain.ToolReadArtifactInput](domain.ToolReadArtifact, "读取获准的成果版本，或用 read_grant_id 和相对 path 读取获准的工作区文件。用 length 指定分块字节数。续读须传回 next_offset 作为 offset，并沿用 revision。按 chunk_encoding 处理 text 或 base64。需要统一取得 Base64 时填写 encoding=base64。"),
 	makeTool[domain.ToolListWorkspaceDirectoryInput](domain.ToolListWorkspaceDirectory, "按 read_grant_id 列出获准目录的直接子项。path 默认为根目录。续页须传回 next_after 作为 after，并沿用 revision。"),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills, "检索可用技能"),

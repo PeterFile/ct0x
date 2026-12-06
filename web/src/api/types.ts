@@ -841,6 +841,7 @@ export interface ReconcileHash {
 
 export interface ReconcileDetail extends ReconcileHash {
   path: string;
+  preimage_unverified?: boolean;
 }
 
 export interface NativeReconcileReview {

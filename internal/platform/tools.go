@@ -442,6 +442,12 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.toolPublish(ctx, id, call, in)
+	case domain.ToolEditWorkspaceFile:
+		in, ok := call.Input.(domain.ToolEditWorkspaceFileInput)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		return s.toolEditWorkspaceFile(ctx, id, call, in)
 	case domain.ToolReadArtifact:
 		in, ok := call.Input.(domain.ToolReadArtifactInput)
 		if !ok {

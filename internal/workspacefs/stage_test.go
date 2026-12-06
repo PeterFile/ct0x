@@ -42,14 +42,14 @@ func TestStageCrossRootCannotAccessActivePayload(t *testing.T) {
 				if _, err := other.List(context.Background(), top, DirectoryQuery{}); !errors.Is(err, ErrPath) {
 					t.Errorf("second Root List(stage) = %v, want ErrPath", err)
 				}
-				if _, err := other.Read(context.Background(), rel); !errors.Is(err, ErrPath) {
+				if _, err := readFixtureBytes(context.Background(), other, rel); !errors.Is(err, ErrPath) {
 					t.Errorf("second Root Read(stage) = %v, want ErrPath", err)
 				}
-				receipt, err := other.Replace(context.Background(), rel, digest("requested"), "foreign")
+				receipt, err := other.WriteBytes(context.Background(), rel, digest("requested"), []byte("foreign"), fixtureByteBudget)
 				if !errors.Is(err, ErrPath) || receipt.Effect != EffectUnchanged {
 					t.Errorf("second Root Replace(stage) = %+v, %v, want unchanged/ErrPath", receipt, err)
 				}
-				if _, err := other.Create(context.Background(), rel, "foreign"); !errors.Is(err, ErrPath) {
+				if _, err := other.WriteBytes(context.Background(), rel, "", []byte("foreign"), fixtureByteBudget); !errors.Is(err, ErrPath) {
 					t.Errorf("second Root Create(stage) = %v, want ErrPath", err)
 				}
 				if failSync {
@@ -57,7 +57,7 @@ func TestStageCrossRootCannotAccessActivePayload(t *testing.T) {
 				}
 				return nil
 			}
-			receipt, err := r.Replace(context.Background(), "target", digest("old"), "requested")
+			receipt, err := r.WriteBytes(context.Background(), "target", digest("old"), []byte("requested"), fixtureByteBudget)
 			if failSync {
 				if !errors.Is(err, syscall.EIO) || receipt.Effect != EffectUnchanged {
 					t.Fatalf("staging failure = %+v, %v", receipt, err)
@@ -91,7 +91,7 @@ func TestStagePayloadSwapIsNotPublishedOrDeleted(t *testing.T) {
 		must(t, os.Rename(substituted, substituted+"-detached"))
 		return os.WriteFile(substituted, []byte("foreign"), 0600)
 	}
-	receipt, err := r.Replace(context.Background(), "target", digest("old"), "requested")
+	receipt, err := r.WriteBytes(context.Background(), "target", digest("old"), []byte("requested"), fixtureByteBudget)
 	if err == nil || receipt.Effect != EffectUnchanged {
 		t.Errorf("observed staging substitution = %+v, %v, want unchanged error", receipt, err)
 	}
@@ -121,7 +121,7 @@ func TestStageCleanupKeepsPublicReplacement(t *testing.T) {
 		foreign = trustedInfo(t, publicName)
 		return syscall.EIO
 	}
-	receipt, err := r.Replace(context.Background(), "target", digest("old"), "requested")
+	receipt, err := r.WriteBytes(context.Background(), "target", digest("old"), []byte("requested"), fixtureByteBudget)
 	if !errors.Is(err, syscall.EIO) || receipt.Effect != EffectUnchanged {
 		t.Fatalf("staging failure = %+v, %v", receipt, err)
 	}
@@ -146,7 +146,7 @@ func TestStageNamespaceIsReservedAndBounded(t *testing.T) {
 		t.Errorf("Open(private namespace) = %v, want ErrPath", err)
 	}
 	for _, name := range []string{".workspacefs-staging", ".workspacefs-staging/payload", "sub/.workspacefs-staging/payload"} {
-		if _, err := r.Create(context.Background(), name, "x"); !errors.Is(err, ErrPath) {
+		if _, err := r.WriteBytes(context.Background(), name, "", []byte("x"), fixtureByteBudget); !errors.Is(err, ErrPath) {
 			t.Errorf("Create(%q) = %v, want ErrPath", name, err)
 		}
 	}
@@ -168,7 +168,7 @@ func TestStageRejectsNonPrivateNamespace(t *testing.T) {
 	private := filepath.Join(dir, ".workspacefs-staging")
 	must(t, os.Mkdir(private, 0755))
 	must(t, os.Chmod(private, 0755))
-	receipt, err := r.Create(context.Background(), "target", "requested")
+	receipt, err := r.WriteBytes(context.Background(), "target", "", []byte("requested"), fixtureByteBudget)
 	if err == nil || receipt.Effect != EffectUnchanged {
 		t.Errorf("non-private namespace accepted: %+v, %v", receipt, err)
 	}
@@ -188,7 +188,7 @@ func TestCreateEEXISTAfterActualPublishIsUnknown(t *testing.T) {
 		must(t, publish(parent, staged, name, create))
 		return os.ErrExist
 	}
-	receipt, err := r.Create(context.Background(), "target", "requested")
+	receipt, err := r.WriteBytes(context.Background(), "target", "", []byte("requested"), fixtureByteBudget)
 	if !errors.Is(err, os.ErrExist) || receipt.Stage != StagePublish || receipt.Effect != EffectUnknown {
 		t.Errorf("actual Link then injected EEXIST = %+v, %v, want publish/unknown", receipt, err)
 	}

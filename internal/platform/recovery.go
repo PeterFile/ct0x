@@ -376,7 +376,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				var o observation
 				var err error
 				if snapshot.volume != nil {
-					o, err = observeVolumeOperation(ctx, snapshot.turn, fencedVolume, op)
+					o, err = s.observeVolumeOperation(ctx, snapshot.turn, fencedVolume, op)
 				} else {
 					o, err = s.observeOperation(ctx, snapshot.grants, op)
 				}
@@ -468,6 +468,12 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				if nativeReview != nil {
 					problem.Message = "请核对原生执行造成的目录变更并再次确认"
 				}
+				for _, detail := range details {
+					if detail.PreimageUnverified {
+						problem.Message = "换出的文件预像尚未核实，请核对磁盘和暂存证据后再次确认"
+						break
+					}
+				}
 				return out, problem
 			}
 		} else if in.Mode != domain.ReconcileNoWriteOps || len(in.Confirmations) != 0 || in.NativeRevision != "" {
@@ -478,7 +484,9 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			o := observed[i]
 			op.ObservedHash, op.ObservedSize, op.FinishedAt = o.detail.ObservedHash, o.size, &at
 			switch {
-			case o.detail.ObservedExists && o.detail.ObservedHash == op.AfterHash:
+			case op.ErrorCode == workspaceExchangedWrongPreimage:
+				op.Outcome = domain.OperationUnknown
+			case o.detail.ObservedExists && o.detail.ObservedHash == op.AfterHash && !exchangePreimageUnverified(op.ErrorCode):
 				op.Outcome = domain.OperationDone
 			case o.detail.ObservedExists == op.PreimageExists && o.detail.ObservedHash == op.PreimageHash:
 				op.Outcome = domain.OperationUnchanged
@@ -559,7 +567,7 @@ func reconcilableAttempt(t domain.Turn, process domain.ProcessIdentity, volume *
 }
 
 func (s *Service) observeOperation(ctx context.Context, grants []domain.WorkspaceGrant, op domain.WorkspaceOperation) (observation, error) {
-	out := observation{detail: domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash, PreimageExists: op.PreimageExists}}
+	out := observation{detail: domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash, PreimageExists: op.PreimageExists, PreimageUnverified: exchangePreimageUnverified(op.ErrorCode)}}
 	for _, grant := range grants {
 		if grant.ResourceKey != op.ResourceKey || grant.MemberID != op.MemberID {
 			continue
@@ -569,8 +577,8 @@ func (s *Service) observeOperation(ctx context.Context, grants []domain.Workspac
 			return out, err
 		}
 		defer root.Close()
-		snap, exists, err := root.Observe(ctx, op.Path)
-		out.detail.ObservedHash, out.detail.ObservedExists, out.size = snap.SHA256, exists, int64(len(snap.Text))
+		snap, exists, err := root.ObserveBytes(ctx, op.Path, s.blobs.MaxBytes())
+		out.detail.ObservedHash, out.detail.ObservedExists, out.size = snap.SHA256, exists, int64(len(snap.Data))
 		return out, err
 	}
 	return out, domain.PreconditionFailed

@@ -1,13 +1,12 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"slices"
 	"strings"
-	"time"
 
-	"agentworkspace/internal/artifactfs"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
 )
@@ -210,11 +209,11 @@ func (s *Service) toolPublish(ctx context.Context, id domain.ExecutionIdentity, 
 		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
-	text, err := artifactText(ctx, a, in.PublishInput)
+	data, err := s.artifactBytes(ctx, a, in.PublishInput)
 	if err != nil {
 		return out, err
 	}
-	blob, err := s.blobs.Put(strings.NewReader(text))
+	blob, err := s.blobs.Put(bytes.NewReader(data))
 	if err != nil {
 		return out, err
 	}
@@ -257,230 +256,29 @@ func writableArtifact(r domain.Reader, a access, in domain.PublishInput) error {
 	return nil
 }
 
-func artifactText(ctx context.Context, a access, in domain.PublishInput) (string, error) {
+func (s *Service) artifactBytes(ctx context.Context, a access, in domain.PublishInput) ([]byte, error) {
 	if in.Content != nil {
-		return *in.Content, nil
+		return []byte(*in.Content), nil
 	}
 	if a.attempt.Worktree == nil || a.attempt.Worktree.State != domain.WorktreeActive {
-		return "", domain.Forbidden
+		return nil, domain.Forbidden
 	}
-	path, _, info, err := workspacefs.ResolveRoot(a.attempt.Worktree.Path)
-	if err != nil || path != a.attempt.Worktree.Path {
-		return "", domain.PreconditionFailed
-	}
-	root, err := workspacefs.Open(path, info)
+	node, err := s.scopedExecutionNode(ctx, a.turn.ProjectID)
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	directory, err := node.ResolveRoot(a.attempt.Worktree.Path)
+	if err != nil || directory.Path != a.attempt.Worktree.Path {
+		return nil, domain.PreconditionFailed
+	}
+	root, err := workspacefs.Open(directory.LocalPath, directory.Identity)
+	if err != nil {
+		return nil, err
 	}
 	defer root.Close()
-	snapshot, err := root.Read(ctx, in.Path)
-	return snapshot.Text, err
-}
-
-type publicationResult struct {
-	Version domain.ArtifactVersion
-	Error   domain.Code
-}
-
-type writePlan struct {
-	access access
-	grant  domain.WorkspaceGrant
-}
-
-func (s *Service) writeArtifact(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, in domain.ToolPublishInput) (domain.ArtifactVersion, error) {
-	var out publicationResult
-	rec := memberIdempotency(id, call, in.IdempotencyKey)
-	if !validIdempotency(rec) {
-		return out.Version, domain.Invalid
+	snapshot, exists, err := root.ObserveBytes(ctx, in.Path, s.blobs.MaxBytes())
+	if err == nil && !exists {
+		return nil, domain.NotFound
 	}
-	rec.CreatedAt = now()
-	release := s.guardFiles("turn:" + string(id.TurnID))
-	defer release()
-	var prior *domain.IdempotencyRecord
-	plan, err := view(ctx, s, func(r domain.Reader) (writePlan, error) {
-		var plan writePlan
-		a, err := boundMemberAccess(r, id, call.Name)
-		if err != nil {
-			return plan, err
-		}
-		if prior, err = r.Idempotency(rec); err != nil || prior != nil {
-			return plan, err
-		}
-		if !in.HasSingleSource() || in.WritePath == "" ||
-			(in.ExpectedHash != "" && len(in.ExpectedHash) != 64) {
-			return plan, domain.Invalid
-		}
-		a, err = currentMemberAccess(r, a, call.Name, false)
-		if err != nil {
-			return plan, err
-		}
-		plan.access = a
-		plan.grant, err = authorizedGrant(r, a, in.WriteGrantID, true)
-		return plan, err
-	})
-	if err != nil {
-		return out.Version, err
-	}
-	if prior != nil {
-		if len(prior.Result) == 0 {
-			return out.Version, domain.PreconditionRequired
-		}
-		if err := json.Unmarshal(prior.Result, &out); err != nil {
-			return out.Version, err
-		}
-		if out.Error != "" {
-			return out.Version, out.Error
-		}
-		return out.Version, nil
-	}
-	text, probeErr := artifactText(ctx, plan.access, in.PublishInput)
-	var root *workspacefs.Root
-	var blob artifactfs.Blob
-	var before workspacefs.Snapshot
-	var exists bool
-	if probeErr == nil {
-		blob, probeErr = s.blobs.Put(strings.NewReader(text))
-	}
-	if probeErr == nil {
-		root, probeErr = s.openGrant(plan.grant)
-	}
-	if root != nil {
-		defer root.Close()
-		before, exists, probeErr = root.Observe(ctx, in.WritePath)
-	}
-	kind := "create"
-	if in.ExpectedHash != "" {
-		kind = "replace"
-	}
-	var op domain.WorkspaceOperation
-	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		a, err := boundMemberAccess(tx, id, call.Name)
-		if err != nil {
-			return err
-		}
-		prior, err := tx.ReserveIdempotency(rec)
-		if err != nil {
-			return err
-		}
-		if prior != nil {
-			if len(prior.Result) == 0 {
-				return domain.PreconditionRequired
-			}
-			return json.Unmarshal(prior.Result, &out)
-		}
-		a, err = currentMemberAccess(tx, a, call.Name, true)
-		if err != nil {
-			return err
-		}
-		if in.SourceTaskID != "" && in.SourceTaskID != a.task.ID {
-			return domain.Forbidden
-		}
-		in.SourceTaskID = a.task.ID
-		if err := writableArtifact(tx, a, in.PublishInput); err != nil {
-			return err
-		}
-		g, err := authorizedGrant(tx, a, in.WriteGrantID, true)
-		if err != nil {
-			return err
-		}
-		if g.ID != plan.grant.ID || g.ResourceKey != plan.grant.ResourceKey || g.ResolvedRoot != plan.grant.ResolvedRoot ||
-			a.task.Revision != plan.access.task.Revision || a.task.Mandate.ID != plan.access.task.Mandate.ID {
-			return domain.PreconditionFailed
-		}
-		if probeErr != nil {
-			return probeErr
-		}
-		if in.ArtifactID != "" {
-			artifact, err := tx.Artifact(id.Scope, in.ArtifactID)
-			if err != nil {
-				return err
-			}
-			if artifact.CurrentVersionID != in.ExpectedVersionID {
-				out.Version, err = publishArtifact(tx, events, id.Scope, in.PublishInput, blob, a.member.ID, "")
-				if err != nil {
-					return err
-				}
-				rec.Result = auditPayload(out)
-				return tx.CompleteIdempotency(rec)
-			}
-		}
-		if (kind == "replace" && (!exists || before.SHA256 != in.ExpectedHash)) || (kind == "create" && exists) {
-			return domain.PreconditionFailed
-		}
-		op = domain.WorkspaceOperation{ID: newID(), ProjectID: id.ProjectID, ChannelID: id.ChannelID, TaskID: id.TaskID,
-			TaskRevision: a.task.Revision, AssignmentID: id.AssignmentID, AttemptID: id.AttemptID, TurnID: id.TurnID, MemberID: id.MemberID,
-			ResourceKey: g.ResourceKey, IdempotencyKey: string(id.TurnID) + ":" + in.IdempotencyKey, Path: in.WritePath, Kind: kind,
-			ExpectedHash: in.ExpectedHash, AfterHash: blob.Hash, AfterSize: blob.Size, PreimageExists: exists, PreimageHash: before.SHA256,
-			PreimageSize: int64(len(before.Text)), Outcome: domain.OperationPending, CreatedAt: now()}
-		op, err = tx.SaveOperation(op)
-		emit(events, domain.EventOperation, id.Scope, op.ID)
-		return err
-	})
-	if err != nil {
-		return out.Version, err
-	}
-	if op.ID == "" {
-		if out.Error != "" {
-			return out.Version, out.Error
-		}
-		return out.Version, nil
-	}
-
-	var receipt workspacefs.WriteReceipt
-	if op.Kind == "create" {
-		receipt, err = root.Create(ctx, op.Path, text)
-	} else {
-		receipt, err = root.Replace(ctx, op.Path, op.ExpectedHash, text)
-	}
-	switch {
-	case err == nil && receipt.Stage == workspacefs.StageDone:
-		op.Outcome, op.ObservedHash, op.ObservedSize = domain.OperationDone, op.AfterHash, op.AfterSize
-	case receipt.Effect == workspacefs.EffectApplied:
-		op.Outcome, op.ObservedHash, op.ObservedSize = domain.OperationSyncError, op.AfterHash, op.AfterSize
-	case receipt.Effect == workspacefs.EffectUnchanged:
-		op.Outcome = domain.OperationUnchanged
-	default:
-		op.Outcome = domain.OperationUnknown
-	}
-	finished := now()
-	op.FinishedAt = &finished
-	if err != nil {
-		op.ErrorCode = string(receipt.Stage)
-	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	saveErr := s.update(saveCtx, func(tx domain.Transaction, events *[]domain.Event) error {
-		t, err := tx.Turn(id.TurnID)
-		if err != nil {
-			return err
-		}
-		if t.Scope != id.Scope || t.ClaimToken != id.ClaimToken {
-			return domain.PreconditionFailed
-		}
-		if _, err := tx.SaveOperation(op); err != nil {
-			return err
-		}
-		emit(events, domain.EventOperation, id.Scope, op.ID)
-		switch op.Outcome {
-		case domain.OperationDone:
-			out.Version, err = publishArtifact(tx, events, id.Scope, in.PublishInput, blob, id.MemberID, op.ID)
-			if err != nil {
-				return err
-			}
-		case domain.OperationUnchanged:
-			out.Error = domain.PreconditionFailed
-		default:
-			out.Error = domain.PreconditionRequired
-			return nil
-		}
-		rec.Result = auditPayload(out)
-		return tx.CompleteIdempotency(rec)
-	})
-	if saveErr != nil {
-		return out.Version, saveErr
-	}
-	if out.Error != "" {
-		return out.Version, out.Error
-	}
-	return out.Version, nil
+	return snapshot.Data, workspaceFileError(err)
 }

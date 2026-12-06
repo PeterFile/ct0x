@@ -1,6 +1,6 @@
 //go:build unix
 
-// Package workspacefs provides bounded UTF-8 directory IO under a trusted root.
+// Package workspacefs provides bounded byte IO under a trusted root.
 // Root identities and snapshots are observations, not business authorization.
 // See README.md for the stable-ancestor, external-writer and unknown-result contract.
 package workspacefs
