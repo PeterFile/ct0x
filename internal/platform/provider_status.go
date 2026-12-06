@@ -234,6 +234,7 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 			status.Connectivity, status.ConnectivityEvidence = domain.ConnectivityUnchecked, nil
 			status.Trust, status.TrustObservedAt = domain.TrustedLocal, nil
 			status.Capabilities.Sandbox = false
+			status.Capabilities.PromptCacheKey = false
 			if status.Capabilities != (domain.AdapterCapabilities{}) {
 				status.CapabilityObservedAt = &status.CheckedAt
 			}
@@ -288,6 +289,11 @@ func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, exec
 			status.Trust, status.TrustObservedAt = prior.Trust, prior.TrustObservedAt
 		}
 		status.Capabilities = mergeCapabilities(status.Capabilities, prior.Capabilities)
+		if status.ID == "pi" && (status.ExecutableIdentity == "" || status.ExecutableIdentity == identity) &&
+			status.PiResolvedModel.Valid() && status.PiResolvedModel == prior.PiResolvedModel &&
+			status.PiAccountProvider == prior.PiAccountProvider {
+			status.Capabilities.PromptCacheKey = prior.Capabilities.PromptCacheKey
+		}
 		status.Capabilities.Sandbox = status.TrustObservedAt != nil && status.Trust.Sandboxed()
 		if prior.CapabilityObservedAt != nil && newerObservation(*prior.CapabilityObservedAt, status.CapabilityObservedAt) {
 			status.CapabilityObservedAt = prior.CapabilityObservedAt
@@ -299,7 +305,7 @@ func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, exec
 func mergeCapabilities(a, b domain.AdapterCapabilities) domain.AdapterCapabilities {
 	return domain.AdapterCapabilities{
 		Resume: a.Resume || b.Resume, AppendInput: a.AppendInput || b.AppendInput, MCP: a.MCP || b.MCP,
-		Compact: a.Compact || b.Compact, Usage: a.Usage || b.Usage, ContextWindow: a.ContextWindow || b.ContextWindow, Sandbox: a.Sandbox,
+		Compact: a.Compact || b.Compact, Usage: a.Usage || b.Usage, ContextWindow: a.ContextWindow || b.ContextWindow, Sandbox: a.Sandbox, PromptCacheKey: a.PromptCacheKey,
 	}
 }
 
@@ -352,6 +358,8 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 	}
 	at := evidence.ObservedAt
 	before := status
+	modelMatches := status.PiResolvedModel == evidence.PiModel && status.PiAccountProvider == evidence.PiAccountProvider
+	verifiedPiModel := status.ID == "pi" && modelMatches && evidence.PiModel.Valid() && evidence.PiAccountProvider == evidence.PiModel.Provider
 	var connectivity domain.ConnectivityState
 	switch evidence.Outcome {
 	case domain.ModelResponse:
@@ -361,8 +369,7 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 	case domain.ModelRateLimited:
 		connectivity = domain.ConnectivityLimited
 	}
-	if connectivity != "" && status.PiResolvedModel == evidence.PiModel && status.PiAccountProvider == evidence.PiAccountProvider &&
-		(status.ID != "pi" || evidence.PiModel.Valid() && evidence.PiAccountProvider == evidence.PiModel.Provider) &&
+	if connectivity != "" && modelMatches && (status.ID != "pi" || verifiedPiModel) &&
 		(status.ConnectivityEvidence == nil || at.After(status.ConnectivityEvidence.ObservedAt)) {
 		status.Connectivity = connectivity
 		status.ConnectivityEvidence = &domain.ProviderConnectivityEvidence{Outcome: evidence.Outcome, ObservedAt: at}
@@ -376,7 +383,11 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 			status.Capabilities.Sandbox = evidence.Trust.Sandboxed()
 		}
 	}
-	if caps != (domain.AdapterCapabilities{}) || sandboxObserved {
+	cacheObserved := verifiedPiModel && evidence.PromptCacheKeyApplied != nil && newerObservation(at, status.CapabilityObservedAt)
+	if cacheObserved {
+		status.Capabilities.PromptCacheKey = *evidence.PromptCacheKeyApplied
+	}
+	if caps != (domain.AdapterCapabilities{}) || sandboxObserved || cacheObserved {
 		status.Capabilities = mergeCapabilities(status.Capabilities, caps)
 		if newerObservation(at, status.CapabilityObservedAt) {
 			status.CapabilityObservedAt = &at

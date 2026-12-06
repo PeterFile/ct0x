@@ -394,13 +394,14 @@ const (
 )
 
 type AdapterCapabilities struct {
-	Resume        bool `json:"resume"`
-	AppendInput   bool `json:"append_input"`
-	MCP           bool `json:"mcp"`
-	Compact       bool `json:"compact"`
-	Usage         bool `json:"usage"`
-	ContextWindow bool `json:"context_window,omitempty"`
-	Sandbox       bool `json:"sandbox"`
+	Resume         bool `json:"resume"`
+	AppendInput    bool `json:"append_input"`
+	MCP            bool `json:"mcp"`
+	Compact        bool `json:"compact"`
+	Usage          bool `json:"usage"`
+	ContextWindow  bool `json:"context_window,omitempty"`
+	Sandbox        bool `json:"sandbox"`
+	PromptCacheKey bool `json:"prompt_cache_key"`
 }
 
 type ProviderSelection struct {
@@ -416,12 +417,13 @@ func (s ProviderSelection) Bound() bool {
 }
 
 type ProviderRunEvidence struct {
-	Selection         ProviderSelection `json:"selection"`
-	PiModel           PiModel           `json:"pi_model,omitzero"`
-	PiAccountProvider string            `json:"pi_account_provider,omitempty"`
-	Outcome           ModelOutcome      `json:"outcome,omitempty"`
-	Trust             TrustLevel        `json:"trust,omitempty"`
-	ObservedAt        time.Time         `json:"observed_at"`
+	Selection             ProviderSelection `json:"selection"`
+	PiModel               PiModel           `json:"pi_model,omitzero"`
+	PiAccountProvider     string            `json:"pi_account_provider,omitempty"`
+	Outcome               ModelOutcome      `json:"outcome,omitempty"`
+	Trust                 TrustLevel        `json:"trust,omitempty"`
+	ObservedAt            time.Time         `json:"observed_at"`
+	PromptCacheKeyApplied *bool             `json:"prompt_cache_key_applied,omitempty"`
 }
 
 type ProviderConnectivityEvidence struct {

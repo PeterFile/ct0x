@@ -131,6 +131,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 	} {
 		t.Run(tc.transport+"/"+tc.mode, func(t *testing.T) {
 			p, req := genericFixture(t, tc.transport, tc.mode)
+			req.PromptCacheKey = fixturePromptCacheKey
 			if tc.mode == "mcp-verifier" {
 				req.MCPURL = fixtureVerifierMCPURL
 			}
@@ -163,7 +164,7 @@ func TestGenericAdapterReceipts(t *testing.T) {
 					t.Fatal("fixture did not write its trailing frames after stdin closed")
 				}
 			}
-			if got.State != tc.state || (err != nil) != tc.wantErr {
+			if got.State != tc.state || (err != nil) != tc.wantErr || (got.Provider != nil && got.Provider.PromptCacheKeyApplied != nil) {
 				t.Fatalf("state=%s text=%q accepted=%t finished=%t error=%v, want state=%s error=%t", got.State, got.Text, got.AcceptedAt != nil, got.FinishedAt != nil, err, tc.state, tc.wantErr)
 			}
 			if strings.HasPrefix(tc.mode, "tool-progress") && tc.state == domain.RunSucceeded {
