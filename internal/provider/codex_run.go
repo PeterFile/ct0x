@@ -18,6 +18,8 @@ import (
 const nativeIdleLimit = 8
 const nativeIdleTime = 2 * time.Minute
 
+var ordinaryCodexUnavailable = domain.Problem{Code: domain.Unavailable, Message: "无法在内核沙箱启动普通 Codex 会话"}
+
 type nativeScope struct {
 	binary                                             domain.ProviderSelection
 	binding                                            *executableBinding
@@ -45,6 +47,12 @@ type codexDarwinVerificationRun interface {
 	verificationStopped(context.Context) (*domain.DarwinVerificationReceipt, bool)
 }
 
+type ordinaryCodexLaunch struct {
+	command *exec.Cmd
+	current func() bool
+	close   func(bool) error
+}
+
 type codexRun struct {
 	protocol  codexProtocol
 	dir       string
@@ -59,10 +67,13 @@ type codexRun struct {
 
 func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
+	if req.OrdinaryKernel && (req.NativeScope != nil || binding == nil || (event == nil && !compact) || !binary.Bound()) {
+		return r, ordinaryCodexUnavailable
+	}
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
 	bind := binding.launchGate(event)
 	claim := sha256.Sum256([]byte(req.ClaimToken))
-	reusable := req.NativeScope == nil && !compact && !req.SingleUse && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
+	reusable := !req.OrdinaryKernel && req.NativeScope == nil && !compact && !req.SingleUse && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	p.runMu.Lock()
 	if p.closed {
 		p.runMu.Unlock()
@@ -101,9 +112,17 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	p.runMu.Unlock()
 
 	var native nativeCodexRun
+	var ordinary *ordinaryCodexLaunch
 	defer func() {
 		p.runMu.Lock()
-		if native != nil {
+		if ordinary != nil {
+			stopped := p.closeCodex(req.SessionID, run)
+			if !stopped {
+				r.State = domain.RunUnknown
+			}
+			err = errors.Join(err, ordinary.close(stopped))
+			p.runMu.Unlock()
+		} else if native != nil {
 			controlStopped := p.closeCodex(req.SessionID, run)
 			if !controlStopped {
 				r.State = domain.RunUnknown
@@ -156,6 +175,8 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 				}
 			} else if !p.closeCodex(req.SessionID, run) {
 				r.State = domain.RunUnknown
+			} else if req.OrdinaryKernel && run.dir != "" {
+				err = errors.Join(err, os.RemoveAll(run.dir))
 			}
 			p.runMu.Unlock()
 		}
@@ -199,6 +220,13 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 					return r, e
 				}
 				cmd = native.command()
+			} else if req.OrdinaryKernel {
+				ordinary, e = prepareOrdinaryCodex(ctx, binding, dir, req)
+				if e != nil {
+					return r, e
+				}
+				cmd = ordinary.command
+				req.CWD = cmd.Dir
 			} else {
 				if e := clearCodexVolumeEnvironment(dir, req.SessionID); e != nil {
 					return r, e
@@ -210,6 +238,20 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 				cmd.Dir = req.CWD
 			}
 			controlBind := bind
+			if ordinary != nil {
+				controlBind = func(event domain.ProviderEvent) error {
+					if !ordinary.current() {
+						return executableChanged
+					}
+					if err := bind(event); err != nil {
+						return err
+					}
+					if !ordinary.current() {
+						return executableChanged
+					}
+					return nil
+				}
+			}
 			if controller, ok := native.(codexNativeController); ok && bind != nil {
 				controlBind = func(event domain.ProviderEvent) error {
 					if event.Process != nil {
@@ -243,6 +285,9 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 
 		r.Process = run.identity
 		err = runCodex(&run.protocol, req, &r, event, compact, warm)
+		if ordinary != nil && err != nil && r.NativeSessionID == "" && r.State == domain.RunNotStarted {
+			err = ordinaryCodexUnavailable
+		}
 		if !warm || err == nil || r.State != domain.RunNotStarted {
 			return r, err
 		}

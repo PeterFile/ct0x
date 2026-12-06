@@ -673,6 +673,11 @@ func (s *Service) execute(ctx context.Context, job run) {
 		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
 		err = os.MkdirAll(plan.request.CWD, 0700)
 	}
+	if err == nil && plan.request.NativeScope == nil {
+		if kernel, ok := job.node.Transport.(domain.OrdinaryKernelProvider); ok {
+			plan.request.OrdinaryKernel = kernel.OrdinaryKernelRun(plan.request.ProviderID)
+		}
+	}
 	if err == nil {
 		receipt, err = job.node.Transport.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
@@ -685,7 +690,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 			if err := s.acceptProviderEvent(saveCtx, job, e, plan); err != nil {
 				return err
 			}
-			s.bindProviderRun(job, e)
+			s.bindProviderRun(job, e, plan.request.OrdinaryKernel)
 			s.publishProviderActivity(job, e)
 			if e.Process != nil {
 				t, err := view(saveCtx, s, func(r domain.Reader) (domain.Turn, error) { return r.Turn(job.turn.ID) })
@@ -911,6 +916,11 @@ func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source 
 }
 
 func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.ProviderEvent, plan preparedRun) error {
+	if plan.request.OrdinaryKernel && e.Process != nil {
+		if err := s.checkOrdinaryProcess(ctx, job, e); err != nil {
+			return err
+		}
+	}
 	if e.WorktreeVolumeLease != nil {
 		if plan.request.WorktreeVolume == nil {
 			return domain.PreconditionFailed
@@ -964,6 +974,9 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 			return recordNativeVerificationCommand(tx, job, plan.pinnedVerifier, *e.VerificationCommand)
 		}
 		if e.Process != nil {
+			if plan.request.OrdinaryKernel && t.Process != *e.Process && !stoppedBeforeLaunch(t) {
+				return domain.PreconditionFailed
+			}
 			t.Process = *e.Process
 		}
 		if e.AcceptedAt != nil {
@@ -1057,6 +1070,13 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			}
 		}
 	}
+	var ordinary ordinaryKernelExit
+	if plan.request.OrdinaryKernel {
+		ordinary, err = s.observeOrdinaryExit(ctx, job)
+		if err != nil {
+			return err
+		}
+	}
 	var finalState domain.RunState
 	var finalReason string
 	var compact *sessionCompaction
@@ -1069,7 +1089,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		if t.ClaimToken != job.turn.ClaimToken || t.State == domain.RunUnknown || !scheduler.Active(t.State) {
 			return domain.PreconditionFailed
 		}
-		if volume.before == nil && plan.request.DarwinVerification == nil && receipt.Process != (domain.ProcessIdentity{}) {
+		if !plan.request.OrdinaryKernel && volume.before == nil && plan.request.DarwinVerification == nil && receipt.Process != (domain.ProcessIdentity{}) {
 			t.Process = receipt.Process
 		}
 		t.UpdatedAt, t.Reason = now(), receipt.Reason
@@ -1083,7 +1103,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			receipt.Provider = &evidence
 		}
 		var workerTerminal bool
-		if volume.before != nil {
+		if plan.request.OrdinaryKernel {
+			workerTerminal = s.settleOrdinaryExit(job, t, ordinary, &receipt)
+		} else if volume.before != nil {
 			if err := saveVolumeCompletion(tx, t, job.attempt.ID, volume); err != nil {
 				return err
 			}

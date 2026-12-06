@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -56,6 +57,11 @@ type nativeCodexControlSpec struct {
 	CodeMode                                                    *linuxCodexMode
 	FixtureCA                                                   string
 	ModelOnly                                                   bool
+	Session                                                     *nativeControlSession
+}
+
+type nativeControlSession struct {
+	ExecutableFingerprint, AuthFingerprint string
 }
 
 type nativeControlMount struct {
@@ -76,6 +82,7 @@ type nativeControlPlan struct {
 	CodeMode                bool
 	CodeModeMainFingerprint string
 	CodexFixtureCA          bool
+	CodexSession            *nativeControlSession
 	Mounts                  []nativeControlMount
 }
 
@@ -147,9 +154,14 @@ func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (n
 	plan := nativeControlPlan{
 		Profile: spec.Profile, Egress: spec.EgressSocket != "", MCP: spec.MCPSocket != "", ModelOnly: spec.ModelOnly,
 		CodeMode: spec.CodeMode != nil, CodexFixtureCA: spec.FixtureCA != "",
+		CodexSession: spec.Session,
 	}
-	if (plan.ModelOnly && (plan.MCP || spec.WorkerSocket != "" || plan.CodeMode || plan.CodexFixtureCA)) ||
+	if (plan.ModelOnly && (spec.WorkerSocket != "" || plan.CodeMode || (!plan.Egress && (plan.MCP || plan.CodexFixtureCA)))) ||
 		(!plan.ModelOnly && (!plan.Egress || spec.WorkerSocket == "")) {
+		return plan, domain.Forbidden
+	}
+	if spec.Session != nil && (!plan.ModelOnly || !plan.Egress ||
+		spec.Session.ExecutableFingerprint == "" || spec.Session.AuthFingerprint == "") {
 		return plan, domain.Forbidden
 	}
 	for _, path := range []string{spec.ProjectDir, spec.Profile} {
@@ -271,7 +283,11 @@ func prepareNativeControlPlan(executable string, spec nativeCodexControlSpec) (n
 			return plan, err
 		}
 	}
-	for _, path := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc/ssl/certs", "/etc/ld.so.cache", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf"} {
+	systemDirs := []string{"/usr", "/bin", "/sbin", "/lib", "/lib64"}
+	if spec.Session != nil {
+		systemDirs = []string{"/usr/lib", "/usr/lib64", "/lib", "/lib64"}
+	}
+	for _, path := range append(systemDirs, "/etc/ssl/certs", "/etc/ld.so.cache", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf") {
 		var st unix.Stat_t
 		err := unix.Lstat(path, &st)
 		if errors.Is(err, unix.ENOENT) || (err == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK) {
@@ -391,11 +407,31 @@ func runNativeControl(plan nativeControlPlan) error {
 		if st.Mode&unix.S_IFMT != mount.FileType || uint64(st.Dev) != mount.Device || st.Ino != mount.Inode {
 			return domain.Forbidden
 		}
+		if plan.CodexSession != nil && mount.FileType == unix.S_IFREG && nativeControlOverlap(plan.Profile, mount.Target) {
+			var fs unix.Statfs_t
+			if err := unix.Statfs(mount.Target, &fs); err != nil {
+				return err
+			}
+			if mount.Write || fs.Flags&unix.ST_RDONLY == 0 {
+				return domain.Forbidden
+			}
+		}
 	}
 	if plan.CodeMode {
 		main, err := executableStat(linuxCodexModeProgram)
 		if err != nil || main.fingerprint() != plan.CodeModeMainFingerprint || plan.PiStage != "" || plan.ModelOnly {
 			return domain.Forbidden
+		}
+	}
+	if session := plan.CodexSession; session != nil {
+		for _, binding := range []struct{ path, fingerprint string }{
+			{os.Args[3], session.ExecutableFingerprint},
+			{filepath.Join(plan.Profile, "auth.json"), session.AuthFingerprint},
+		} {
+			current, err := executableStat(binding.path)
+			if err != nil || current.fingerprint() != binding.fingerprint {
+				return domain.Forbidden
+			}
 		}
 	}
 
@@ -514,6 +550,10 @@ type nativeControlMCPBridge struct {
 }
 
 func startNativeControlMCPBridge(ctx context.Context, socketPath, endpoint string) (*nativeControlMCPBridge, error) {
+	return startNativeControlSessionMCPBridge(ctx, socketPath, endpoint, "")
+}
+
+func startNativeControlSessionMCPBridge(ctx context.Context, socketPath, endpoint, token string) (*nativeControlMCPBridge, error) {
 	parsed, err := nativeControlMCPEndpoint(endpoint)
 	if err != nil {
 		return nil, err
@@ -572,6 +612,13 @@ func startNativeControlMCPBridge(ctx context.Context, socketPath, endpoint strin
 			if r.Method != http.MethodPost || r.Header.Get("Upgrade") != "" {
 				http.Error(w, "本地成员接口仅接受 POST 请求", http.StatusMethodNotAllowed)
 				return
+			}
+			if token != "" {
+				auth := r.Header.Values("Authorization")
+				if len(auth) != 1 || subtle.ConstantTimeCompare([]byte(auth[0]), []byte("Bearer "+token)) != 1 {
+					http.Error(w, "本地成员接口仅接受当前会话授权", http.StatusForbidden)
+					return
+				}
 			}
 			proxy.ServeHTTP(w, r)
 		}),

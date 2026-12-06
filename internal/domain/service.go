@@ -119,6 +119,10 @@ type NativeExecutionProvider interface {
 	InspectNativeWorker(context.Context, NativeWorkerIdentity) (ProcessState, error)
 }
 
+type OrdinaryKernelProvider interface {
+	OrdinaryKernelRun(providerID string) bool
+}
+
 type NativeVerificationProvider interface {
 	SupportsNativeVerification(providerID string) bool
 }
