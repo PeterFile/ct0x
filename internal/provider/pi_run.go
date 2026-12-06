@@ -136,11 +136,11 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	run.claim = claim
 	p.runMu.Unlock()
 
-	retireAfterContextSample := false
+	retireAfterRun := false
 	defer func() {
 		p.runMu.Lock()
 		defer p.runMu.Unlock()
-		keep := reusable && err == nil && r.State == domain.RunSucceeded && !retireAfterContextSample && !run.cancelled && !p.closed
+		keep := reusable && err == nil && r.State == domain.RunSucceeded && !retireAfterRun && !run.cancelled && !p.closed
 		absent := false
 		if keep && os.Remove(run.bindingPath()) == nil {
 			run.native = r.NativeSessionID
@@ -148,7 +148,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		} else {
 			var clean bool
 			absent, clean = p.closePi(id, run)
-			settledAndDrained := retireAfterContextSample && absent && run.nativeCloseErr == nil
+			settledAndDrained := retireAfterRun && absent && run.nativeCloseErr == nil
 			if !clean && (!absent || r.State != domain.RunNotStarted) && !settledAndDrained {
 				r.State = domain.RunUnknown
 				r.Reason = "提供方进程组退出未获证实，需对账"
@@ -277,11 +277,17 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			return r, err
 		}
 	}
+	cache := run.armPromptCache(req.PromptCacheKey)
 	err = runPi(run.wire, req, state, &r, event, compact)
+	applied, clean := cache.finish()
+	retireAfterRun = !clean
+	if r.Provider != nil && (r.Provider.Outcome == domain.ModelResponse || compact && r.State == domain.RunSucceeded) {
+		r.Provider.PromptCacheKeyApplied = applied
+	}
 	if err == nil && !compact && (r.State == domain.RunSucceeded || r.State == domain.RunTruncated) {
 		var sampleErr error
 		r.ContextWindow, sampleErr = samplePiContextWindow(run.wire, state, req.ContextGeneration)
-		retireAfterContextSample = sampleErr != nil && !errors.Is(sampleErr, piRejected)
+		retireAfterRun = retireAfterRun || (sampleErr != nil && !errors.Is(sampleErr, piRejected))
 	}
 	return r, err
 }

@@ -20,6 +20,7 @@ const fixtureClaim = "synthetic-adapter-claim"
 const fixtureMCPURL = "http://127.0.0.1:7310/api/v1/member-tools/mcp"
 const fixtureVerifierMCPURL = "http://127.0.0.1:7310/api/v1/verifier-tools/mcp"
 const fixtureSession = "acp-fixture-session"
+const fixturePromptCacheKey = "server-session-key"
 
 func genericFixture(t *testing.T, transport, mode string) (domain.Provider, domain.RunRequest) {
 	t.Helper()
@@ -138,6 +139,11 @@ func acpFixture(mode string) int {
 			return nil
 		}
 		fixtureCheck(err == nil && msg.JSONRPC == version && msg.Method == method && (msg.ID != nil) == hasID)
+		if method == "session/prompt" {
+			for _, value := range []string{`"promptCacheKey"`, `"prompt_cache_key"`, fixturePromptCacheKey} {
+				fixtureCheck(!strings.Contains(string(msg.Params), value))
+			}
+		}
 		fixtureCheck(json.Unmarshal(msg.Params, params) == nil)
 		return msg.ID
 	}

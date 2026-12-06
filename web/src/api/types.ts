@@ -779,6 +779,7 @@ export interface ProviderStatus {
     compact: boolean;
     usage: boolean;
     sandbox: boolean;
+    prompt_cache_key?: boolean;
   };
   evidence?: string;
   checked_at: Timestamp;

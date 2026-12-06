@@ -114,7 +114,7 @@ macOS 通过 Seatbelt 隔离 Codex 0.172.0 控制进程与独立执行端。控�
 - **跨轮缓存友好上下文与增量续接**：淘汰碎片化多路准备器与 `map[string]json.RawMessage` 回写，统一使用单一确定性序列化管线。底层请求结构严格保持稳定前缀在前、易变载荷在后：
   1. 简洁静态平台 `SystemPrompt` 与固定 `aw_member` 工具定义位于最前部（Pi 不再附带无关本地文档索引与易变会话路径）。
   2. `ContextPack` 字段严格按 `scope`、`responsibility`（仅静态角色说明）、`permissions`、`thread_state`、`summary`、`history`（按持久 `messages.sequence` 稳定编号）、`overflow`、`pending`（本轮触发消息与引用元数据放末尾）顺序输出。
-  3. 平台 Session 绑定稳定的原生会话。Pi 与 Codex 用同一原生会话生成稳定的 `prompt_cache_key`，后续轮次续接增量输入：仅在首轮、压缩/替换重建或约束版本变化时发送基线，后续轮只发送新增消息与变更提示，消除重复重发整份历史。
+  3. 平台 Session 绑定稳定的原生会话。平台为 Pi 生成会话级缓存键，单次唤醒使用自己的键。Pi 扩展仅在原生请求已包含字符串 `prompt_cache_key` 时替换该字段，运行回执记录本轮是否应用。Codex 和 ACP 沿用 CLI 自己的缓存策略。仅在首轮、压缩或替换重建、约束版本变化时发送基线，续接轮次只发送新增消息与变更提示。
   4. `ExecutionReceipt` 与 `turns.receipt_json` 统一采集并落盘 `input_tokens`、`cache_read_tokens`、`output_tokens`，在运行日志中可观测。
 - Go 内嵌 `pi_thin_mcp.mjs`，以 SHA-256 校验落盘至私有 `0700` 目录并以 `-e builtin:mcp` 加载。每次 Pi 运行前生成临时 `0700` `PI_CODING_AGENT_DIR`。宿主机认证保留在原处，由运行隔离层限制写入。macOS 在可用时使用同卷链接与 Seatbelt，Linux 使用只读绑定挂载与 Landlock。临时 `mcp.json` 使用空服务器目录。
 - **Codex AppServer 接入与显式压缩**：Codex 通过 AppServer（`turn/start`、`thread/resume`、`thread/compact/start` 与原生事件流）直连固定名 `aw_member` Loopback MCP。短间隔续接时保留同一会话的 AppServer，提交新一轮前轮换 bearer 并等待 MCP 就绪；空闲进程最多保留 8 个，单进程最多空闲 2 分钟，退出服务时回收。

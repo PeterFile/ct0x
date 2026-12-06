@@ -135,6 +135,9 @@ func TestProviderFixture(t *testing.T) {
 			result(map[string]any{"data": []any{}})
 		case "thread/start", "thread/resume":
 			params := msg["params"].(map[string]any)
+			if params["promptCacheKey"] != nil || params["prompt_cache_key"] != nil {
+				os.Exit(12)
+			}
 			if method == "thread/resume" && params["threadId"] != "native-1" {
 				os.Exit(12)
 			}
@@ -210,6 +213,9 @@ func TestProviderFixture(t *testing.T) {
 			result(map[string]any{"data": []any{map[string]any{"name": "aw_member", "runtimeStatus": "connected", "tools": tools}}})
 		case "turn/start":
 			params := msg["params"].(map[string]any)
+			if params["promptCacheKey"] != nil || params["prompt_cache_key"] != nil {
+				os.Exit(12)
+			}
 			if strings.HasPrefix(mode, "native-") {
 				environments, ok := params["environments"].([]any)
 				sandbox, sandboxed := params["sandboxPolicy"].(map[string]any)
@@ -454,7 +460,7 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 	for _, id := range []string{"pi", "codex"} {
 		t.Run(id, func(t *testing.T) {
 			req := domain.RunRequest{ProviderID: id, SessionID: "s-1", Prompt: "only new input", CWD: t.TempDir(),
-				MCPURL: "http://127.0.0.1:7310/api/v1/member-tools/mcp", MCPToken: "session-secret"}
+				PromptCacheKey: fixturePromptCacheKey, MCPURL: "http://127.0.0.1:7310/api/v1/member-tools/mcp", MCPToken: "session-secret"}
 			for range 2 {
 				var events []domain.ProviderEvent
 				r, err := p.Run(context.Background(), req, func(e domain.ProviderEvent) error {
@@ -468,7 +474,7 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 					r.AcceptedAt == nil || r.FinishedAt == nil || r.Usage == nil || *r.Usage != want ||
 					r.FirstCallUsage == nil || *r.FirstCallUsage != want || len(events) != 2 ||
 					events[0].Process == nil || *events[0].Process != r.Process || events[1].NativeSessionID != "native-1" ||
-					events[1].AcceptedAt == nil {
+					events[1].AcceptedAt == nil || (r.Provider != nil && r.Provider.PromptCacheKeyApplied != nil) {
 					t.Fatalf("receipt %#v, events %#v: %v", r, events, err)
 				}
 				req.NativeSessionID = r.NativeSessionID

@@ -2,6 +2,30 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
 export default function (pi) {
+  const applyPromptCache = (event) => {
+    let binding;
+    try {
+      binding = JSON.parse(readFileSync(new URL("./prompt-cache-binding.json", import.meta.url), "utf8"));
+    } catch {
+      return;
+    }
+    if (typeof binding?.key !== "string" || !binding.key || typeof binding.nonce !== "string" || !binding.nonce) {
+      return;
+    }
+    const payload = event.payload;
+    const next = payload && typeof payload === "object" && !Array.isArray(payload) &&
+      Object.hasOwn(payload, "prompt_cache_key") && typeof payload.prompt_cache_key === "string"
+      ? { ...payload, prompt_cache_key: binding.key }
+      : undefined;
+    try {
+      const proof = next ? "./prompt-cache-applied" : "./prompt-cache-unchanged";
+      writeFileSync(new URL(proof, import.meta.url), binding.nonce, { mode: 0o600, flag: "wx" });
+    } catch {}
+    return next;
+  };
+  try {
+    pi.on("before_provider_request", applyPromptCache);
+  } catch {}
   const url = process.env.AW_MEMBER_MCP_URL;
   const binding = process.env.AW_MEMBER_MCP_BINDING_FILE;
   if (!url && !binding) {
