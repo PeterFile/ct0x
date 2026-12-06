@@ -167,6 +167,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err := initializeAutomaticVerificationQueue(writeDB); err != nil {
 		return nil, storeError("初始化自动验证队列失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if err := initializeDelegationDirectories(writeDB); err != nil {
+		return nil, storeError("初始化委派目录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	return &Store{
 		writeDB:     writeDB,
 		readDB:      readDB,

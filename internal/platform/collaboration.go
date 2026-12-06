@@ -95,13 +95,16 @@ func preparationAllowed(p domain.Policy) bool {
 	return p.Enabled && p.AllowPreparation && p.DiscussionBudget > 0
 }
 
-func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, taskID domain.ID, artifacts []domain.ArtifactRef) error {
+func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, taskID domain.ID, artifacts []domain.ArtifactRef, directoryRead bool) error {
 	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != taskID) ||
 		!memberAllowsTool(member, domain.ToolHandbackWork) {
 		return domain.Forbidden
 	}
 	if len(artifacts) > 0 && !memberAllowsTool(member, domain.ToolReadArtifact) {
 		return domain.Problem{Code: domain.Forbidden, Message: "带成果版本的委派需要协作成员有读取成果权限"}
+	}
+	if directoryRead && (!memberAllowsTool(member, domain.ToolReadArtifact) || !memberAllowsTool(member, domain.ToolListWorkspaceDirectory)) {
+		return domain.Problem{Code: domain.Forbidden, Message: "目录委派需要协作成员有读取文件和列目录权限"}
 	}
 	node, err := s.projectExecutionNode(r, member.ProjectID)
 	if err != nil {
@@ -131,11 +134,19 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if err != nil {
 		return out, err
 	}
-	if err := s.delegationEligibility(tx, target, a.task.ID, in.Artifacts); err != nil {
+	if err := s.delegationEligibility(tx, target, a.task.ID, in.Artifacts, in.DirectoryRead != nil); err != nil {
 		return out, err
 	}
 	if err := collaborationArtifacts(tx, a, in.Artifacts); err != nil {
 		return out, err
+	}
+	var directoryRead *domain.DelegationDirectoryRead
+	if in.DirectoryRead != nil {
+		root, _, _, err := bindDelegationDirectory(tx, a, *in.DirectoryRead)
+		if err != nil {
+			return out, err
+		}
+		directoryRead = &root
 	}
 	notice, err := collaborationMessage(tx, events, a.turn.Scope, author, in.Question)
 	if err != nil {
@@ -144,7 +155,7 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	out = domain.WorkDelegation{ID: newID(), Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision,
 		AssignmentID: a.task.Assignment.ID, MandateID: a.task.Mandate.ID, AuthorityGeneration: a.task.Mandate.AuthorityGeneration,
 		OwnerMemberID: a.member.ID, AuthorID: author, AuthorTurnID: a.turn.ID, AuthorAttemptID: a.attempt.ID, DelegateMemberID: target.ID, Question: in.Question,
-		Artifacts: in.Artifacts, NoticeMessageID: notice.ID, Status: "active", CreatedAt: now(), MaxDelegations: min(4, a.policy.DiscussionBudget)}
+		Artifacts: in.Artifacts, DirectoryRead: directoryRead, NoticeMessageID: notice.ID, Status: "active", CreatedAt: now(), MaxDelegations: min(4, a.policy.DiscussionBudget)}
 	d, err := enqueue(tx, events, notice, target.ID, domain.Wakeup{TaskID: a.task.ID, AssignmentID: a.task.Assignment.ID, Reason: delegationPrefix + string(out.ID)})
 	if err != nil {
 		return out, err
@@ -322,10 +333,14 @@ func (s *Service) delegationForLaunch(r domain.Reader, w domain.Wakeup, task dom
 	if err != nil {
 		return d, err
 	}
-	if err := delegationOwnerReady(r, task, d); err != nil {
+	if d.DirectoryRead != nil {
+		if _, _, err := activeDelegationDirectory(r, task, d); err != nil {
+			return d, err
+		}
+	} else if err := delegationOwnerReady(r, task, d); err != nil {
 		return d, err
 	}
-	return d, s.delegationEligibility(r, member, task.ID, d.Artifacts)
+	return d, s.delegationEligibility(r, member, task.ID, d.Artifacts, d.DirectoryRead != nil)
 }
 
 func taskArtifact(task domain.TaskDetails, v domain.ArtifactVersion) bool {

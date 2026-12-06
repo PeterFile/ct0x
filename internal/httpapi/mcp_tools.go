@@ -176,7 +176,7 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation, "发布本轮的运行说明"),
 	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "提出任务"),
 	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "提交待决问题"),
-	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派工作"),
+	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派工作。directory_read 可将本次任务获准目录中的一个相对目录以只读方式提供给受托成员。"),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "交回工作"),
 	memberSubmitTool(),
 	makeTool[domain.ToolPublishInput](domain.ToolPublishArtifact, "发布额外成果版本。来源只选工作树相对 path 或直接提供的 content 之一。工作树原生修改可直接通过 submit_result 提交。"),

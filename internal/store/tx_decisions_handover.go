@@ -243,15 +243,22 @@ func (r repository) SaveDecision(d domain.Decision) error {
 const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.thread_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
 		d.authority_generation,d.owner_member_id,notice.sender_id,d.author_turn_id,d.author_attempt_id,d.member_id,d.question,d.artifact_versions_json,
 		delivery.message_id,d.delivery_id,d.max_delegations,CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
-		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported' ELSE 'active' END,d.created_at
+		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported' ELSE 'active' END,d.created_at,
+		COALESCE(dr.grant_id,''),COALESCE(dr.relative_path,''),COALESCE(dr.parent_root,''),COALESCE(dr.parent_key,''),COALESCE(dr.root_key,'')
 		FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id
 		JOIN messages notice ON notice.id=delivery.message_id
+		LEFT JOIN task_delegation_directory_reads dr ON dr.delegation_id=d.id
 		WHERE d.project_id=? AND d.channel_id=?`
 
 func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
+	var read domain.DelegationDirectoryRead
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
 		&d.AuthorityGeneration, &d.OwnerMemberID, &d.AuthorID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
-		jsonInto(&d.Artifacts), &d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt))
+		jsonInto(&d.Artifacts), &d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt),
+		&read.GrantID, &read.Path, &read.ParentRoot, &read.ParentKey, &read.RootKey)
+	if err == nil && read.GrantID != "" {
+		d.DirectoryRead = &read
+	}
 	return
 }
 
@@ -303,7 +310,7 @@ func (r repository) DeliveredWorkReportAuthors(s domain.Scope, task domain.ID, r
 }
 
 func (r repository) InsertDelegation(d domain.WorkDelegation) error {
-	return r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,thread_id,task_id,task_revision,assignment_id,mandate_id,
+	if err := r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,thread_id,task_id,task_revision,assignment_id,mandate_id,
 		authority_generation,owner_member_id,author_turn_id,author_attempt_id,member_id,question,artifact_versions_json,max_delegations,
 		ordinal,delivery_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
 		(SELECT COALESCE(MAX(ordinal),0)+1 FROM task_work_delegations WHERE project_id=? AND channel_id=? AND task_id=?),dl.id,?
@@ -315,7 +322,17 @@ func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 		d.ThreadID, d.TaskID, d.TaskRevision, d.AssignmentID, d.MandateID, d.AuthorityGeneration, d.OwnerMemberID, d.AuthorTurnID,
 		d.AuthorAttemptID, d.DelegateMemberID, d.Question, jsonArray(d.Artifacts), d.MaxDelegations, d.ProjectID, d.ChannelID, d.TaskID,
 		stamp(d.CreatedAt), d.DeliveryID, d.ProjectID, d.ChannelID, d.ThreadID, d.DelegateMemberID,
-		nullZero(d.NoticeMessageID), d.NoticeMessageID, jsonArray(d.Artifacts))
+		nullZero(d.NoticeMessageID), d.NoticeMessageID, jsonArray(d.Artifacts)); err != nil {
+		return err
+	}
+	if d.DirectoryRead == nil {
+		return nil
+	}
+	read := d.DirectoryRead
+	return r.change(`INSERT INTO task_delegation_directory_reads
+		SELECT d.id,g.id,?,?,?,? FROM task_work_delegations d JOIN workspace_grants g ON g.id=?
+		AND d.project_id=g.project_id AND d.channel_id=g.channel_id AND d.owner_member_id=g.member_id
+		WHERE d.id=? AND g.status='active'`, domain.PreconditionFailed, read.Path, read.ParentRoot, read.ParentKey, read.RootKey, read.GrantID, d.ID)
 }
 
 func (r repository) InsertWorkReport(w domain.WorkReport) error {

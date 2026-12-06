@@ -35,6 +35,7 @@ type collaborationFixture struct {
 	owner, child, coordinator domain.Member
 	task                      domain.Task
 	running                   chan taskRun
+	wait                      time.Duration
 }
 
 func collaborationSetup(t *testing.T, workspaceWrite bool, adapters ...provider.AdapterDescriptor) collaborationFixture {
@@ -44,7 +45,12 @@ func collaborationSetup(t *testing.T, workspaceWrite bool, adapters ...provider.
 
 func collaborationSetupWithDescription(t *testing.T, workspaceWrite bool, description string, adapters ...provider.AdapterDescriptor) collaborationFixture {
 	t.Helper()
-	f := collaborationFixture{fixture: newFixture(t, adapters...), running: make(chan taskRun, 8)}
+	return collaborationSetupWithWait(t, workspaceWrite, description, 0, adapters...)
+}
+
+func collaborationSetupWithWait(t *testing.T, workspaceWrite bool, description string, wait time.Duration, adapters ...provider.AdapterDescriptor) collaborationFixture {
+	t.Helper()
+	f := collaborationFixture{fixture: newFixture(t, adapters...), running: make(chan taskRun, 8), wait: wait}
 	f.owner = f.member(t, "任务负责人", domain.Permanent)
 	f.child = f.member(t, "协作成员", domain.Permanent)
 	f.coordinator = f.member(t, "协调员", domain.Permanent)
@@ -132,7 +138,7 @@ func (f collaborationFixture) next(t *testing.T) taskRun {
 	select {
 	case run := <-f.running:
 		return run
-	case <-time.After(4 * time.Second):
+	case <-time.After(max(4*time.Second, f.wait)):
 		t.Fatal("未启动预期的执行轮次")
 		return taskRun{}
 	}
