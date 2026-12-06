@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	bwrapPath  = "/usr/bin/bwrap"
-	helperPath = "/.agent-workspace/jail"
-	tmpPath    = "/.agent-workspace/tmp"
-	helperArg  = "agent-workspace-linux-jail"
-	pendingFD  = "unattached"
+	bwrapPath      = "/usr/bin/bwrap"
+	helperPath     = "/.agent-workspace/jail"
+	tmpPath        = "/.agent-workspace/tmp"
+	worktreeGitBin = "/.agent-workspace/git-bin"
+	helperArg      = "agent-workspace-linux-jail"
+	pendingFD      = "unattached"
 )
 
 type bindRoot struct {
@@ -39,6 +40,12 @@ type launchPlan struct {
 	Relay                *loopbackPlan
 	Scratch              string
 	Terminal             *TerminalSize
+	WorktreeGit          *worktreeGitMounts
+}
+
+type worktreeGitMounts struct {
+	Directory bindRoot
+	Marker    bindRoot
 }
 
 var systemRoots = []string{"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/include", "/usr/share", "/usr/libexec", "/bin", "/sbin", "/lib", "/lib64"}
@@ -65,7 +72,15 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 		return nil, err
 	}
 
-	protected, err := protectedPaths(spec.ProtectedPaths)
+	protectedInput := spec.ProtectedPaths
+	if spec.WorktreeGit != nil {
+		common, err := canonicalRoot(spec.WorktreeGit.CommonDir)
+		if err != nil {
+			return nil, err
+		}
+		protectedInput = append(slices.Clone(protectedInput), common)
+	}
+	protected, err := protectedPaths(protectedInput)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +169,17 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 	if err != nil {
 		return nil, err
 	}
-	plan.AuxiliaryExecutables, err = kernelAuxiliaryExecutables(spec.AuxiliaryExecutables, plan.Roots, protected)
+	if spec.WorktreeGit != nil {
+		plan.WorktreeGit, err = kernelWorktreeGit(*spec.WorktreeGit, cwd, private, spec.WritableRoots, plan.Roots, protected)
+		if err != nil {
+			return nil, err
+		}
+	}
+	auxiliary := spec.AuxiliaryExecutables
+	if spec.WorktreeGit != nil {
+		auxiliary = append(slices.Clone(auxiliary), spec.WorktreeGit.Git)
+	}
+	plan.AuxiliaryExecutables, err = kernelAuxiliaryExecutables(auxiliary, plan.Roots, protected)
 	if err != nil {
 		return nil, err
 	}
@@ -185,6 +210,11 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 	}
 	for _, marker := range plan.ReadOnlyFiles {
 		argv = append(argv, "--ro-bind", marker.Path, marker.Path)
+	}
+	if view := plan.WorktreeGit; view != nil {
+		argv = append(argv, "--ro-bind", view.Directory.Path, view.Directory.Path,
+			"--ro-bind", spec.WorktreeGit.Marker, view.Marker.Path,
+			"--dir", worktreeGitBin, "--symlink", spec.WorktreeGit.Git, filepath.Join(worktreeGitBin, "git"))
 	}
 	for _, tool := range plan.AuxiliaryExecutables {
 		argv = append(argv, "--ro-bind", tool.Path, tool.Path)
@@ -221,6 +251,9 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 		plan.ReadFiles = append(plan.ReadFiles, file)
 	}
 	searchPath := append([]string{"/usr/bin", "/bin"}, toolBins(spec.ToolchainRoots)...)
+	if spec.WorktreeGit != nil {
+		searchPath = append([]string{worktreeGitBin}, searchPath...)
+	}
 	argv = append(argv, "--ro-bind", executable, executable, "--ro-bind", hostExe, helperPath,
 		"--setenv", "PATH", strings.Join(searchPath, ":"), "--setenv", "HOME", private,
 		"--setenv", "LC_ALL", "C", "--setenv", "TMPDIR", tmpPath,

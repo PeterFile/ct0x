@@ -176,7 +176,7 @@ func installLandlock(plan launchPlan) (int, error) {
 		return 0, err
 	}
 	for _, tool := range plan.AuxiliaryExecutables {
-		if err := tool.checkReadOnly(); err != nil {
+		if err := tool.checkReadOnly(false); err != nil {
 			return 0, err
 		}
 		if err := landlockRule(ruleset, tool.Path, fileRead); err != nil {
@@ -187,7 +187,18 @@ func installLandlock(plan launchPlan) (int, error) {
 		return 0, err
 	}
 	for _, marker := range plan.ReadOnlyFiles {
-		if err := marker.checkReadOnly(); err != nil {
+		if err := marker.checkReadOnly(false); err != nil {
+			return 0, err
+		}
+	}
+	if view := plan.WorktreeGit; view != nil {
+		if err := view.Directory.checkReadOnly(true); err != nil {
+			return 0, err
+		}
+		if err := view.Marker.checkReadOnly(false); err != nil {
+			return 0, err
+		}
+		if err := landlockRule(ruleset, view.Directory.Path, unix.LANDLOCK_ACCESS_FS_READ_DIR|unix.LANDLOCK_ACCESS_FS_READ_FILE); err != nil {
 			return 0, err
 		}
 	}
@@ -227,8 +238,8 @@ func installLandlock(plan launchPlan) (int, error) {
 	return int(version), nil
 }
 
-func (r bindRoot) checkReadOnly() error {
-	if err := r.check(false); err != nil {
+func (r bindRoot) checkReadOnly(directory bool) error {
+	if err := r.check(directory); err != nil {
 		return err
 	}
 	var mount unix.Statfs_t
@@ -236,7 +247,7 @@ func (r bindRoot) checkReadOnly() error {
 		return err
 	}
 	if mount.Flags&unix.ST_RDONLY == 0 {
-		return fmt.Errorf("未取得只读文件的内核挂载回执")
+		return fmt.Errorf("未取得只读路径的内核挂载回执")
 	}
 	return nil
 }

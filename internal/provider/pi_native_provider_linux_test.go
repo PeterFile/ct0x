@@ -101,12 +101,17 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 				}
 			}
 
+			var gitBinding *domain.NativeWorktreeGit
+			var olderCommit string
+			if !tc.expired && !tc.denyLease {
+				project, gitBinding, olderCommit = nativeLinkedGitFixture(t, project, "sha256")
+			}
 			steps := []piInstalledFixtureStep{
 				{name: "read", arguments: map[string]any{"path": "source.txt"}, markers: []string{"Pi native fixture source"}},
 				{name: "edit", arguments: map[string]any{"path": "main.go", "edits": []any{
 					map[string]string{"oldText": "return 17", "newText": "return 42"},
 				}}, markers: []string{"Successfully replaced 1 block(s)"}},
-				{name: "bash", arguments: map[string]any{"command": "go test -count=1 -v ./... && go build -o native-pi-built . && printf pi-worker-built"},
+				{name: "bash", arguments: map[string]any{"command": nativeWorktreeGitChecks(gitBinding, olderCommit) + "go test -count=1 -v ./... && go build -o native-pi-built . && printf pi-worker-built"},
 					markers: []string{"--- PASS: TestValue", "pi-worker-built"}},
 				{name: "read", arguments: map[string]any{"path": authPath}, denied: true},
 				{name: "write", arguments: map[string]any{"path": fallbackPath, "content": "outside grant"}, denied: true},
@@ -132,7 +137,10 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 			}
 			scope := &domain.NativeExecutionScope{NodeID: "local", WorkingDir: project, Roots: []domain.NativeExecutionRoot{
 				{GrantID: "fixture", Path: project, ResourceKey: piNativeTestRootKey(t, project), Writable: true},
-			}}
+			}, WorktreeGit: gitBinding}
+			if gitBinding != nil {
+				scope.GitControlFile = filepath.Join(project, ".git")
+			}
 			req := domain.RunRequest{ProviderID: "pi", Model: piInstalledFixtureModel, CWD: project, SessionID: "installed-linux-fixture",
 				ClaimToken: piInstalledFixtureClaim, MCPToken: piInstalledFixtureClaim, MCPURL: memberMCP.URL + domain.MemberMCPPath,
 				Prompt: "Complete the deterministic synthetic test instructions.", NativeScope: scope}
