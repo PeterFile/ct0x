@@ -1100,6 +1100,7 @@ export type REST = {
   & Record<`POST ${TaskPath}/reviews`, Command<ReviewInput, Review>>
   & Record<`GET ${ChannelPath}/artifacts`, Paged<Artifact>>
   & Record<`POST ${ChannelPath}/artifacts`, Command<PublishInput, ArtifactVersion>>
+  & Record<`POST ${ChannelPath}/artifacts/uploads`, Command<Blob, ArtifactVersion> & { query: { name: string } }>
   & Record<`GET ${ChannelPath}/artifacts/{artifact}/versions`, Paged<ArtifactVersion>>
   & Record<`GET ${VersionPath}/content`, Response<ArtifactContent>>
   & Record<`GET ${VersionPath}/diff`, Query<{ against: ID }, ArtifactDiff>>

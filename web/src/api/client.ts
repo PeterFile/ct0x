@@ -1,4 +1,4 @@
-import type { ErrorResponse, Scope } from "./types";
+import type { ArtifactVersion, ErrorResponse, Scope } from "./types";
 
 export type RequestOptions = { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; key?: string; signal?: AbortSignal };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
@@ -49,18 +49,18 @@ function record(write: Write, remove = false) {
   window.dispatchEvent(new Event("aw:writes"));
 }
 
-async function fetchJSON<T>(path: string, options: RequestOptions): Promise<T> {
-  const { method = "GET", body, key, signal } = options;
+async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
+  const { method = "GET", body, contentType, key, signal } = options;
   let response: Response;
   try {
     response = await fetch(path, {
       method, signal, mode: "same-origin", redirect: "error",
       headers: {
         Accept: "application/json",
-        ...(body === undefined || body === null ? {} : { "Content-Type": "application/json" }),
+        ...(contentType ? { "Content-Type": contentType } : {}),
         ...(key ? { "Idempotency-Key": key } : {}),
       },
-      body: body === undefined || body === null ? undefined : JSON.stringify(body),
+      body,
     });
   } catch {
     throw new ApiError(0, { code: "unavailable", message: method === "GET" ? "无法连接服务。" : "写入结果未知。可使用原请求重试。" });
@@ -75,6 +75,16 @@ async function fetchJSON<T>(path: string, options: RequestOptions): Promise<T> {
   } catch {
     throw new ApiError(0, { code: "unavailable", message: method === "GET" ? "服务返回了无法读取的结果。" : "写入结果未知。可使用原请求重试。" });
   }
+}
+
+function fetchJSON<T>(path: string, { body, ...options }: RequestOptions): Promise<T> {
+  return sendJSON<T>(path, body == null ? options : { ...options, body: JSON.stringify(body), contentType: "application/json" });
+}
+
+export function uploadChatArtifact(path: string, file: File, key: string) {
+  return sendJSON<ArtifactVersion>(query(path + "/artifacts/uploads", { name: file.name }), {
+    method: "POST", body: file, contentType: "application/octet-stream", key,
+  });
 }
 
 export function sendTerminalControl(path: string, method: "POST" | "PUT", body: unknown, signal: AbortSignal) {

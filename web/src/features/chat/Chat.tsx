@@ -3,37 +3,20 @@ import type { FormEvent, KeyboardEvent } from "react";
 import { ApiError, errorText, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { Decision, Member, Message, MessageInput, MessageResult, Routing, Thread, ThreadCorrection, ThreadCorrectionInput, ThreadFact } from "../../api/types";
+import type { Decision, Member, Message, MessageInput, MessageResult, Thread, ThreadCorrection, ThreadCorrectionInput, ThreadFact } from "../../api/types";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { history, useFeed } from "./history";
 import { LiveActivity } from "./LiveActivity";
 import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
+import { appendDraftAttachment, clearSentDraft, draftChanged, draftContent, draftStorageKey, emptyDraft } from "./draft";
+import type { Draft, Quote } from "./draft";
+import type { ChatUpload } from "./uploads";
 import "./chat.css";
 
-type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind">;
-type Draft = { content: string; quote?: Quote; recipients: string[]; routing: Routing; attachments?: string[] };
 type Position = { message: string; offset: number } | "latest";
 const shortcutKey = "aw:v1:composer-shortcut";
 type SendShortcut = "enter" | "modifier";
-
-const emptyDraft: Draft = { content: "", recipients: [], routing: "default" };
-
-function draftContent(draft: Draft) {
-  return [draft.content.trim(), ...(draft.attachments ?? [])].filter(Boolean).join("\n\n");
-}
-
-export function clearSentDraft(path: string, input: unknown) {
-  const body = input as MessageInput;
-  const key = `aw:v1:draft:${path.slice(0, -"/messages".length)}`;
-  const draft = readLocal(key, emptyDraft);
-  if (draftContent(draft) !== body.content || draft.quote?.id !== body.reply_to_message_id ||
-      JSON.stringify(draft.routing === "public" ? [] : draft.recipients) !== JSON.stringify(body.recipient_member_ids ?? []) ||
-      draft.routing !== body.routing) return false;
-  localStorage.removeItem(key);
-  window.dispatchEvent(new Event("aw:draft-cleared"));
-  return true;
-}
 
 const sourceLabels: Record<Message["source_kind"], string> = {
   local_user_chat: "你", local_user_policy: "用户策略", member: "成员", platform: "平台", unknown: "来源未知",
@@ -56,13 +39,17 @@ type Props = {
   activityFresh?: boolean;
   attachment?: { ticket: number; markdown: string };
   onAttached?: (ticket: number) => void;
+  uploads: readonly ChatUpload[];
+  onUpload: (files: FileList) => void;
+  onRetryUpload: (entry: ChatUpload) => void;
+  onRemoveUpload: (key: string) => void;
   onAuthorization: (decision: Decision) => void;
   onThread: (id?: string) => void;
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ path, members, threads, messageRevision, threadRevision, correctionId, visible, readOnly = false, jump, mention, authorizations, activity, activityFresh = false, attachment, onAttached, onAuthorization, onThread, onSent }: Props) {
-  const draftKey = `aw:v1:draft:${path}`;
+export function Chat({ path, members, threads, messageRevision, threadRevision, correctionId, visible, readOnly = false, jump, mention, authorizations, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onAuthorization, onThread, onSent }: Props) {
+  const draftKey = draftStorageKey(path);
   const positionKey = `aw:v1:position:${path}`;
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
@@ -77,6 +64,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   const feed = useFeed(path, messageRevision, threadRevision, correctionId);
   const { add } = feed;
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const handledJump = useRef(0);
   const handledMention = useRef(0);
@@ -87,6 +75,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   const alive = useRef(true);
   const position = useRef<Position>(readLocal(positionKey, "latest"));
   const [pending, setPending] = useState(() => pendingWrites().find(write => write.path === messagesPath && write.method === "POST"));
+  const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const threadById = useMemo(() => new Map(threads.map(thread => [thread.id, thread])), [threads]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
@@ -118,12 +107,12 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
     alive.current = true;
     const refresh = () => setDraft(readLocal(draftKey, emptyDraft));
     const refreshPending = () => setPending(pendingWrites().find(write => write.path === messagesPath && write.method === "POST"));
-    window.addEventListener("aw:draft-cleared", refresh);
+    window.addEventListener(draftChanged, refresh);
     window.addEventListener("aw:writes", refreshPending);
     window.addEventListener("storage", refreshPending);
     return () => {
       alive.current = false;
-      window.removeEventListener("aw:draft-cleared", refresh);
+      window.removeEventListener(draftChanged, refresh);
       window.removeEventListener("aw:writes", refreshPending);
       window.removeEventListener("storage", refreshPending);
     };
@@ -154,11 +143,10 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   useEffect(() => {
     if (readOnly || !attachment || attachment.ticket === handledAttachment.current) return;
     handledAttachment.current = attachment.ticket;
-    const attachments = draft.attachments ?? [];
-    if (!attachments.includes(attachment.markdown)) storeDraft({ ...draft, attachments: [...attachments, attachment.markdown] });
+    appendDraftAttachment(path, attachment.markdown);
     onAttached?.(attachment.ticket);
     textarea.current?.focus();
-  }, [attachment, readOnly, draft, onAttached, storeDraft]);
+  }, [attachment, onAttached, path, readOnly]);
 
   function rememberScroll() {
     const list = timeline.current;
@@ -232,7 +220,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (readOnly || sending.current || composing.current) return;
+    if (readOnly || sending.current || composing.current || uploadBlocked) return;
     const body: MessageInput = pending ? pending.body as MessageInput : {
       content: draftContent(draft),
       reply_to_message_id: draft.quote?.id,
@@ -299,7 +287,15 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
     </div>
     <div className="discussion-composer">
       {activity && <LiveActivity activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview} />}
-      {readOnly ? <p className="muted channel-read-only" role="status">已归档，历史只读。恢复后可继续协作。</p> : <form className="message-composer" onSubmit={send}>
+      {readOnly ? <p className="muted channel-read-only" role="status">已归档，历史只读。恢复后可继续协作。</p> : <form className="message-composer" onSubmit={send} onDragOver={event => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }} onDrop={event => {
+        if (!event.dataTransfer.files.length) return;
+        event.preventDefault();
+        onUpload(event.dataTransfer.files);
+      }}>
         {draft.quote && <div className="composer-quote"><button type="button" className="message-quote" onClick={() => requestJump(draft.quote!.id)}>{label(draft.quote)} · {plainMessageExcerpt(draft.quote.content).slice(0, 160)}</button><button type="button" onClick={() => storeDraft({ ...draft, quote: undefined })}>取消引用</button></div>}
         {!!draft.recipients.length && <div className="button-row" aria-label="指定成员">{draft.recipients.map(id => <button type="button" key={id} aria-label={`移除收件人 ${memberById.get(id)?.name ?? "成员"}`} onClick={() => removeRecipient(id)}>@{memberById.get(id)?.name ?? "成员"} ×</button>)}</div>}
         {picker && <div className="recipient-picker" aria-label="选择要提及的成员">
@@ -313,8 +309,23 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
             <button type="button" onClick={() => storeDraft({ ...draft, attachments: draft.attachments?.filter(item => item !== markdown) })}>移除附件</button>
           </li>)}
         </ul>}
+        {!!uploads.length && <ul className="chat-attachments" aria-label="附件上传">
+          {uploads.map(entry => <li key={entry.key}>
+            <span>{entry.file.name}</span>
+            {entry.error ? <>
+              <span role="alert">{entry.error}</span>
+              <button type="button" onClick={() => onRetryUpload(entry)}>重试上传</button>
+              <button type="button" onClick={() => onRemoveUpload(entry.key)}>移除</button>
+            </> : <span role="status">上传中…</span>}
+          </li>)}
+        </ul>}
         {pending && <div className="pending-message"><strong>待确认的原消息</strong><MessageContent content={(pending.body as MessageInput).content} path={path} onPreview={setPreview} /></div>}
         <textarea ref={textarea} aria-label="消息" value={draft.content} rows={3} onKeyDown={handleKey}
+          onPaste={event => {
+            if (!event.clipboardData.files.length) return;
+            if (!event.clipboardData.getData("text/plain") && !event.clipboardData.getData("text/html")) event.preventDefault();
+            onUpload(event.clipboardData.files);
+          }}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onChange={event => {
           const content = event.target.value;
           const end = event.target.selectionStart;
@@ -324,6 +335,12 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
         }} />
         <div className="composer-actions">
           <button type="button" aria-label="提及成员" onClick={() => setPicker({ start: draft.content.length, end: draft.content.length, filter: "" })}>@</button>
+          <button type="button" onClick={() => fileInput.current?.click()}>添加附件</button>
+          <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
+            const input = event.currentTarget;
+            if (input.files?.length) onUpload(input.files);
+            input.value = "";
+          }} />
           <label><input type="checkbox" checked={draft.routing === "public"} onChange={event => storeDraft({ ...draft, routing: event.target.checked ? "public" : "default" })} /> 仅公开</label>
           {draft.recipients.length > 0 && draft.routing !== "public" && <label>
             <input type="checkbox" checked={draft.routing === "direct"} onChange={event => storeDraft({ ...draft, routing: event.target.checked ? "direct" : "default" })} /> 直接发给所选成员
@@ -336,7 +353,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
             <option value="enter">Enter 发送</option>
             <option value="modifier">⌘ / Ctrl + Enter 发送</option>
           </select>
-          <button className="primary" disabled={writing || (!pending && !draft.content.trim() && !draft.attachments?.length)}>{pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送"}</button>
+          <button className="primary" disabled={writing || uploadBlocked || (!pending && !draft.content.trim() && !draft.attachments?.length)}>{pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送"}</button>
         </div>
         {failure && <p role="alert">{failure}</p>}
       </form>}

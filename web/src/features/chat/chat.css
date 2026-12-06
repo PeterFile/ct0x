@@ -194,3 +194,4 @@
 }
 
 .chat-attachments li button { font-size: var(--text-small); }
+.chat-attachments li span { overflow-wrap: anywhere; }
