@@ -46,7 +46,7 @@ func TestWriteReplaceActualBytesAndMode(t *testing.T) {
 	old, err := os.Open(file)
 	must(t, err)
 	defer old.Close()
-	receipt, err := r.Replace(context.Background(), "sub/file", digest("old\n"), "新内容\n")
+	receipt, err := r.WriteBytes(context.Background(), "sub/file", digest("old\n"), []byte("新内容\n"), fixtureByteBudget)
 	must(t, err)
 	want := WriteReceipt{Stage: StageDone, Effect: EffectApplied, BeforeSHA256: digest("old\n"), AfterSHA256: digest("新内容\n")}
 	if receipt != want {
@@ -61,9 +61,9 @@ func TestWriteReplaceActualBytesAndMode(t *testing.T) {
 	if string(preimage) != "old\n" {
 		t.Fatalf("old descriptor lost preimage: %q", preimage)
 	}
-	got, err := r.Read(context.Background(), "sub/file")
+	got, err := readFixtureBytes(context.Background(), r, "sub/file")
 	must(t, err)
-	if got.SHA256 != receipt.AfterSHA256 || got.Text != "新内容\n" || got.Mode != 0750 {
+	if got.SHA256 != receipt.AfterSHA256 || string(got.Data) != "新内容\n" || got.Mode != 0750 {
 		t.Fatalf("read-after-write = %+v", got)
 	}
 	assertNoStage(t, filepath.Dir(file))
@@ -72,14 +72,14 @@ func TestWriteReplaceActualBytesAndMode(t *testing.T) {
 func TestWriteCreateNoOverwrite(t *testing.T) {
 	r, path := fixture(t)
 	file := filepath.Join(path, "new")
-	receipt, err := r.Create(context.Background(), "new", "created")
+	receipt, err := r.WriteBytes(context.Background(), "new", "", []byte("created"), fixtureByteBudget)
 	must(t, err)
 	if receipt.Stage != StageDone || receipt.Effect != EffectApplied || receipt.BeforeSHA256 != "" || receipt.AfterSHA256 != digest("created") {
 		t.Fatalf("create receipt = %+v", receipt)
 	}
 	assertDisk(t, file, "created", 0600)
 	before := trustedInfo(t, file)
-	receipt, err = r.Create(context.Background(), "new", "overwrite")
+	receipt, err = r.WriteBytes(context.Background(), "new", "", []byte("overwrite"), fixtureByteBudget)
 	if !errors.Is(err, os.ErrExist) || receipt.Effect != EffectUnchanged {
 		t.Fatalf("duplicate create = %+v, %v", receipt, err)
 	}
@@ -87,7 +87,7 @@ func TestWriteCreateNoOverwrite(t *testing.T) {
 	if !os.SameFile(before, trustedInfo(t, file)) {
 		t.Fatal("duplicate create replaced the inode")
 	}
-	if receipt, err := r.Create(context.Background(), "missing/new", "x"); !errors.Is(err, os.ErrNotExist) || receipt.Effect != EffectUnchanged {
+	if receipt, err := r.WriteBytes(context.Background(), "missing/new", "", []byte("x"), fixtureByteBudget); !errors.Is(err, os.ErrNotExist) || receipt.Effect != EffectUnchanged {
 		t.Fatalf("implicit mkdir = %+v, %v", receipt, err)
 	}
 	assertNoStage(t, path)
@@ -103,12 +103,12 @@ func TestWriteExpectedHashConflict(t *testing.T) {
 		want error
 	}{
 		{digest("old"), ErrConflict},
-		{"", ErrHash},
+		{"", os.ErrExist},
 		{strings.Repeat("A", 64), ErrHash},
 		{strings.Repeat("g", 64), ErrHash},
 		{strings.Repeat("a", 63), ErrHash},
 	} {
-		receipt, err := r.Replace(context.Background(), "file", tc.hash, "new")
+		receipt, err := r.WriteBytes(context.Background(), "file", tc.hash, []byte("new"), fixtureByteBudget)
 		if !errors.Is(err, tc.want) || receipt.Effect != EffectUnchanged {
 			t.Fatalf("Replace(%q) = %+v, %v", tc.hash, receipt, err)
 		}
@@ -132,16 +132,15 @@ func TestWriteBoundsAndUnsafeTargets(t *testing.T) {
 		{"../file", "x", ErrPath},
 		{"a/../file", "x", ErrPath},
 		{"/file", "x", ErrPath},
-		{"file", "\xff", ErrUTF8},
-		{"file", strings.Repeat("x", MaxTextBytes+1), ErrTooLarge},
+		{"file", strings.Repeat("x", fixtureByteBudget+1), ErrTooLarge},
 	} {
 		for _, create := range []bool{false, true} {
 			var receipt WriteReceipt
 			var err error
 			if create {
-				receipt, err = r.Create(context.Background(), tc.name, tc.text)
+				receipt, err = r.WriteBytes(context.Background(), tc.name, "", []byte(tc.text), fixtureByteBudget)
 			} else {
-				receipt, err = r.Replace(context.Background(), tc.name, digest("old"), tc.text)
+				receipt, err = r.WriteBytes(context.Background(), tc.name, digest("old"), []byte(tc.text), fixtureByteBudget)
 			}
 			if !errors.Is(err, tc.want) || receipt.Effect != EffectUnchanged {
 				t.Fatalf("write %q create=%v = %+v, %v", tc.name, create, receipt, err)
@@ -157,30 +156,30 @@ func TestWriteBoundsAndUnsafeTargets(t *testing.T) {
 	must(t, os.Symlink("file", filepath.Join(path, "inside-link")))
 	for _, name := range []string{"dir", "pipe", "link", "inside-link", "escape/file"} {
 		before := trustedInfo(t, filepath.Join(path, name))
-		receipt, err := r.Replace(context.Background(), name, digest("old"), "new")
+		receipt, err := r.WriteBytes(context.Background(), name, digest("old"), []byte("new"), fixtureByteBudget)
 		if err == nil || receipt.Effect != EffectUnchanged {
 			t.Fatalf("unsafe replace %s = %+v, %v", name, receipt, err)
 		}
 		if !os.SameFile(before, trustedInfo(t, filepath.Join(path, name))) {
 			t.Fatalf("unsafe target changed: %s", name)
 		}
-		if receipt, err := r.Create(context.Background(), name, "new"); err == nil || receipt.Effect != EffectUnchanged {
+		if receipt, err := r.WriteBytes(context.Background(), name, "", []byte("new"), fixtureByteBudget); err == nil || receipt.Effect != EffectUnchanged {
 			t.Fatalf("unsafe create %s = %+v, %v", name, receipt, err)
 		}
 	}
 	assertDisk(t, filepath.Join(path, "file"), "old", 0600)
 	assertDisk(t, filepath.Join(outside, "file"), "outside", 0600)
-	if _, err := r.Create(context.Background(), "escape/new", "x"); err == nil {
+	if _, err := r.WriteBytes(context.Background(), "escape/new", "", []byte("x"), fixtureByteBudget); err == nil {
 		t.Fatal("created through external symlink")
 	}
 	if _, err := os.Lstat(filepath.Join(outside, "new")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("outside target = %v", err)
 	}
-	for _, text := range []string{strings.Repeat("x", MaxTextBytes), ""} {
-		receipt, err := r.Replace(context.Background(), "file", digest("old"), text)
+	for _, text := range []string{strings.Repeat("x", fixtureByteBudget), ""} {
+		receipt, err := r.WriteBytes(context.Background(), "file", digest("old"), []byte(text), fixtureByteBudget)
 		must(t, err)
 		assertDisk(t, filepath.Join(path, "file"), text, 0600)
-		_, err = r.Replace(context.Background(), "file", receipt.AfterSHA256, "old")
+		_, err = r.WriteBytes(context.Background(), "file", receipt.AfterSHA256, []byte("old"), fixtureByteBudget)
 		must(t, err)
 	}
 	assertNoStage(t, path)
@@ -203,7 +202,7 @@ func TestWriteRechecksPreimage(t *testing.T) {
 				must(t, os.WriteFile(replacement, []byte("old"), 0600))
 				return os.Rename(replacement, file)
 			}
-			receipt, err := r.Replace(context.Background(), "file", digest("old"), "new")
+			receipt, err := r.WriteBytes(context.Background(), "file", digest("old"), []byte("new"), fixtureByteBudget)
 			if !errors.Is(err, ErrConflict) || receipt.Effect != EffectUnchanged {
 				t.Fatalf("raced replace = %+v, %v", receipt, err)
 			}
@@ -219,7 +218,7 @@ func TestWriteCreateRaceNoOverwrite(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(path, "new"), []byte("competitor"), 0600))
 		return publish(parent, staged, name, create)
 	}
-	receipt, err := r.Create(context.Background(), "new", "ours")
+	receipt, err := r.WriteBytes(context.Background(), "new", "", []byte("ours"), fixtureByteBudget)
 	if !errors.Is(err, os.ErrExist) || receipt.Effect != EffectUnknown || receipt.Stage != StagePublish {
 		t.Fatalf("create race = %+v, %v", receipt, err)
 	}
@@ -258,7 +257,7 @@ func TestWriteIdentityChanges(t *testing.T) {
 					return nil
 				}
 			}
-			receipt, err := r.Replace(context.Background(), "sub/file", digest("old"), "new")
+			receipt, err := r.WriteBytes(context.Background(), "sub/file", digest("old"), []byte("new"), fixtureByteBudget)
 			if !errors.Is(err, want) || receipt.Effect != EffectUnchanged {
 				t.Fatalf("identity change = %+v, %v, want %v", receipt, err, want)
 			}
@@ -299,7 +298,7 @@ func TestWriteCancellationBoundary(t *testing.T) {
 					return err
 				}
 			}
-			receipt, err := r.Replace(ctx, "file", digest("old"), "new")
+			receipt, err := r.WriteBytes(ctx, "file", digest("old"), []byte("new"), fixtureByteBudget)
 			if when == "published" {
 				must(t, err)
 				if receipt.Effect != EffectApplied || receipt.Stage != StageDone {
@@ -351,7 +350,7 @@ func TestWriteErrorEffects(t *testing.T) {
 					return nil
 				}
 			}
-			receipt, err := r.Replace(context.Background(), "file", digest("old"), "new")
+			receipt, err := r.WriteBytes(context.Background(), "file", digest("old"), []byte("new"), fixtureByteBudget)
 			if !errors.Is(err, syscall.EIO) || receipt.Effect != wantEffect || receipt.Stage != wantStage {
 				t.Fatalf("write error = %+v, %v, want %s/%s", receipt, err, wantStage, wantEffect)
 			}
@@ -374,7 +373,7 @@ func TestWriteSerializesOneRoot(t *testing.T) {
 	for _, text := range []string{"first", "second"} {
 		go func() {
 			<-start
-			_, err := r.Replace(context.Background(), "file", digest("old"), text)
+			_, err := r.WriteBytes(context.Background(), "file", digest("old"), []byte(text), fixtureByteBudget)
 			results <- err
 		}()
 	}
@@ -393,10 +392,10 @@ func TestWriteSerializesOneRoot(t *testing.T) {
 	if succeeded != 1 || conflicted != 1 {
 		t.Fatalf("success=%d conflict=%d", succeeded, conflicted)
 	}
-	got, err := r.Read(context.Background(), "file")
+	got, err := readFixtureBytes(context.Background(), r, "file")
 	must(t, err)
-	if got.Text != "first" && got.Text != "second" {
-		t.Fatalf("unexpected final bytes: %q", got.Text)
+	if string(got.Data) != "first" && string(got.Data) != "second" {
+		t.Fatalf("unexpected final bytes: %q", string(got.Data))
 	}
 	assertNoStage(t, path)
 }

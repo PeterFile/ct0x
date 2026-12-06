@@ -2,13 +2,21 @@ package workspacefs
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 )
 
 func NativeHostCredentialPaths() ([]string, error) {
 	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) {
+	if err != nil {
+		account, lookupErr := user.Current()
+		if lookupErr != nil {
+			return nil, ErrRootChanged
+		}
+		home = account.HomeDir
+	}
+	if !filepath.IsAbs(home) {
 		return nil, ErrRootChanged
 	}
 	roots := make([]string, 0, 20)

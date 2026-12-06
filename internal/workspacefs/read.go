@@ -9,34 +9,25 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"strings"
-	"syscall"
-	"unicode/utf8"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
-	MaxTextBytes = 64 * 1024
-	MaxEntries   = 200
+	MaxEntries = 200
 )
 
 var (
 	ErrPath         = errors.New("工作目录相对路径无效")
-	ErrTooLarge     = errors.New("文本超过大小上限")
-	ErrUTF8         = errors.New("文本不是有效的 UTF-8")
+	ErrTooLarge     = errors.New("文件超过大小上限")
 	ErrNotRegular   = errors.New("目标不是普通文件或是符号链接")
 	ErrNotDirectory = errors.New("路径祖先不是普通目录或是符号链接")
 	ErrConflict     = errors.New("文件内容或物理身份已改变")
 )
-
-// Snapshot describes observed bytes and ordinary permission bits, not authority
-// or a filesystem snapshot. SHA256 is canonical lowercase hex over Text's bytes.
-type Snapshot struct {
-	Text   string
-	SHA256 string
-	Mode   os.FileMode
-}
 
 // Entry describes one directory entry without following a final symlink.
 type Entry struct {
@@ -156,109 +147,139 @@ func sameFileState(a, b os.FileInfo) bool {
 	return os.SameFile(a, b) && a.Size() == b.Size() && a.Mode() == b.Mode() && a.ModTime().Equal(b.ModTime())
 }
 
-func textHash(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+func textHash(text string) string { return byteHash([]byte(text)) }
 
-func readText(ctx context.Context, parent *os.Root, name string) (Snapshot, os.FileInfo, error) {
+func byteHash(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+type ByteSnapshot struct {
+	Data     []byte
+	SHA256   string
+	Mode     os.FileMode
+	Revision string
+}
+
+func validByteLimit(maxBytes int64) bool { return maxBytes >= 0 && maxBytes < math.MaxInt64 }
+
+func openByteFile(ctx context.Context, parent *os.Root, dir *os.File, name string) (*os.File, os.FileInfo, error) {
 	if err := ctx.Err(); err != nil {
-		return Snapshot{}, nil, err
+		return nil, nil, err
 	}
 	before, err := parent.Lstat(name)
 	if err != nil {
-		return Snapshot{}, nil, err
+		return nil, nil, err
 	}
 	if !before.Mode().IsRegular() {
-		return Snapshot{}, nil, ErrNotRegular
+		return nil, nil, ErrNotRegular
 	}
-	// Nonblocking open prevents a raced-in FIFO from hanging before fstat.
-	file, err := parent.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return Snapshot{}, nil, errors.Join(ErrConflict, err)
+		return nil, nil, errors.Join(ErrConflict, err)
 	}
-	defer file.Close()
+	file := os.NewFile(uintptr(fd), name)
 	info, err := file.Stat()
+	if err != nil || !sameFileState(info, before) {
+		return nil, nil, errors.Join(ErrConflict, err, file.Close())
+	}
+	if err := checkHostCredentialTarget(parent, name, info); err != nil {
+		return nil, nil, errors.Join(err, file.Close())
+	}
+	return file, info, nil
+}
+
+func readHeldBytes(ctx context.Context, file, dir *os.File, name string, maxBytes int64) (ByteSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return ByteSnapshot{}, err
+	}
+	fd := int(file.Fd())
+	var opened, named unix.Stat_t
+	if err := unix.Fstat(fd, &opened); err != nil {
+		return ByteSnapshot{}, err
+	}
+	revision := fileRevision(opened)
+	if err := unix.Fstatat(int(dir.Fd()), name, &named, unix.AT_SYMLINK_NOFOLLOW); err != nil || fileRevision(named) != revision {
+		return ByteSnapshot{}, errors.Join(ErrConflict, err)
+	}
+	if opened.Size > maxBytes {
+		return ByteSnapshot{}, ErrTooLarge
+	}
+	data, err := io.ReadAll(io.NewSectionReader(file, 0, maxBytes+1))
 	if err != nil {
-		return Snapshot{}, nil, err
+		return ByteSnapshot{}, err
 	}
-	if !info.Mode().IsRegular() {
-		return Snapshot{}, nil, ErrNotRegular
+	if int64(len(data)) > maxBytes {
+		return ByteSnapshot{}, ErrTooLarge
 	}
-	if !sameFileState(before, info) {
-		return Snapshot{}, nil, ErrConflict
-	}
-	if info.Size() > MaxTextBytes {
-		return Snapshot{}, nil, ErrTooLarge
-	}
-	data, err := io.ReadAll(io.LimitReader(file, MaxTextBytes+1))
-	if err != nil {
-		return Snapshot{}, nil, err
-	}
-	if len(data) > MaxTextBytes {
-		return Snapshot{}, nil, ErrTooLarge
-	}
-	if !utf8.Valid(data) {
-		return Snapshot{}, nil, ErrUTF8
-	}
-	after, statErr := file.Stat()
-	named, nameErr := parent.Lstat(name)
+	var held unix.Stat_t
+	statErr := unix.Fstat(fd, &held)
+	nameErr := unix.Fstatat(int(dir.Fd()), name, &named, unix.AT_SYMLINK_NOFOLLOW)
 	if statErr != nil || nameErr != nil {
-		return Snapshot{}, nil, errors.Join(ErrConflict, statErr, nameErr)
+		return ByteSnapshot{}, errors.Join(ErrConflict, statErr, nameErr)
 	}
-	if !sameFileState(info, after) || !sameFileState(info, named) || int64(len(data)) != info.Size() {
-		return Snapshot{}, nil, ErrConflict
+	if fileRevision(held) != revision || fileRevision(named) != revision || int64(len(data)) != opened.Size {
+		return ByteSnapshot{}, ErrConflict
 	}
 	if err := ctx.Err(); err != nil {
-		return Snapshot{}, nil, err
+		return ByteSnapshot{}, err
 	}
-	text := string(data)
-	return Snapshot{Text: text, SHA256: textHash(text), Mode: info.Mode().Perm()}, info, nil
+	return ByteSnapshot{Data: data, SHA256: byteHash(data), Mode: os.FileMode(opened.Mode).Perm(), Revision: revision}, nil
 }
 
-// Read observes at most MaxTextBytes of valid UTF-8 in a regular file.
-// Paths are canonical slash-separated relative paths with no symlink components.
-func (r *Root) Read(ctx context.Context, name string) (Snapshot, error) {
-	snapshot, exists, err := r.Observe(ctx, name)
-	if err == nil && !exists {
-		err = os.ErrNotExist
+func readBytesAt(ctx context.Context, parent *os.Root, name string, maxBytes int64) (ByteSnapshot, error) {
+	dir, err := parent.Open(".")
+	if err != nil {
+		return ByteSnapshot{}, err
 	}
-	return snapshot, err
+	defer dir.Close()
+	file, _, err := openByteFile(ctx, parent, dir, name)
+	if err != nil {
+		return ByteSnapshot{}, err
+	}
+	defer file.Close()
+	return readHeldBytes(ctx, file, dir, name, maxBytes)
 }
 
-func (r *Root) Observe(ctx context.Context, name string) (snapshot Snapshot, exists bool, err error) {
+func (r *Root) ObserveBytes(ctx context.Context, name string, maxBytes int64) (snapshot ByteSnapshot, exists bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("读取工作目录文本失败: %w", err)
+			err = fmt.Errorf("读取工作目录文件失败: %w", err)
 		}
 	}()
 	if err := ctx.Err(); err != nil {
-		return Snapshot{}, false, err
+		return ByteSnapshot{}, false, err
 	}
 	if !validPath(name, false) {
-		return Snapshot{}, false, ErrPath
+		return ByteSnapshot{}, false, ErrPath
+	}
+	if !validByteLimit(maxBytes) {
+		return ByteSnapshot{}, false, ErrRange
 	}
 	if err := r.checkRoot(); err != nil {
-		return Snapshot{}, false, err
+		return ByteSnapshot{}, false, err
 	}
-	dirName := path.Dir(name)
+	dirName, leaf := path.Dir(name), path.Base(name)
 	parent, err := r.openDir(dirName)
 	if err != nil {
-		return Snapshot{}, false, err
+		return ByteSnapshot{}, false, err
 	}
 	defer parent.Close()
-	if err := checkReservedTarget(parent, path.Base(name)); err != nil {
-		return Snapshot{}, false, err
+	if err := checkReservedTarget(parent, leaf); err != nil {
+		return ByteSnapshot{}, false, err
 	}
-	observed, _, err := readText(ctx, parent, path.Base(name))
+	if err := checkHostCredentialTarget(parent, leaf, nil); err != nil {
+		return ByteSnapshot{}, false, err
+	}
+	observed, err := readBytesAt(ctx, parent, leaf, maxBytes)
 	if err != nil && (!errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrConflict)) {
-		return Snapshot{}, false, err
+		return ByteSnapshot{}, false, err
 	}
 	if err := r.verifyDir(dirName, parent); err != nil {
-		return Snapshot{}, false, err
+		return ByteSnapshot{}, false, err
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		if _, err := parent.Lstat(path.Base(name)); !errors.Is(err, os.ErrNotExist) {
-			return Snapshot{}, false, errors.Join(ErrConflict, err)
+		if _, err := parent.Lstat(leaf); !errors.Is(err, os.ErrNotExist) {
+			return ByteSnapshot{}, false, errors.Join(ErrConflict, err)
 		}
 	}
 	return observed, err == nil, ctx.Err()

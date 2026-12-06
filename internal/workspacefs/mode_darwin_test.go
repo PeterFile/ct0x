@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestWriteReplaceReadableACLZeroMode(t *testing.T) {
@@ -38,12 +39,20 @@ func TestWriteReplaceReadableACLZeroMode(t *testing.T) {
 		t.Fatalf("fixture read ACL: %v: %s", err, output)
 	}
 	ctx := context.Background()
-	before, err := r.Read(ctx, "source")
+	var before ByteSnapshot
+	for range 5 {
+		before, err = readFixtureBytes(ctx, r, "source")
+		if !errors.Is(err, os.ErrPermission) {
+			break
+		}
+		t.Logf("synthetic ACL read is not effective yet: %v", err)
+		time.Sleep(20 * time.Millisecond)
+	}
 	must(t, err)
-	if before.Text != "old" || before.Mode != 0 || before.SHA256 != digest("old") {
+	if string(before.Data) != "old" || before.Mode != 0 || before.SHA256 != digest("old") {
 		t.Fatalf("ACL precondition = %+v", before)
 	}
-	t.Logf("actual preimage: euid=%d go=%s text=%q mode=%04o sha256=%s", os.Geteuid(), runtime.Version(), before.Text, before.Mode, before.SHA256)
+	t.Logf("actual preimage: euid=%d go=%s text=%q mode=%04o sha256=%s", os.Geteuid(), runtime.Version(), string(before.Data), before.Mode, before.SHA256)
 	original := trustedInfo(t, file)
 	old, err := os.Open(file)
 	must(t, err)
@@ -76,7 +85,7 @@ func TestWriteReplaceReadableACLZeroMode(t *testing.T) {
 		}
 		return out.Sync()
 	}
-	receipt, err := r.Replace(ctx, "source", before.SHA256, "new")
+	receipt, err := r.WriteBytes(ctx, "source", before.SHA256, []byte("new"), fixtureByteBudget)
 	t.Logf("Replace: receipt=%+v error=%v", receipt, err)
 	if staged == nil || stageSyncs != 1 {
 		t.Fatalf("stage sync count = %d", stageSyncs)
@@ -85,9 +94,9 @@ func TestWriteReplaceReadableACLZeroMode(t *testing.T) {
 		t.Errorf("production stage descriptor was not closed: %v", closeErr)
 	}
 	if err != nil {
-		after, readErr := r.Read(ctx, "source")
+		after, readErr := readFixtureBytes(ctx, r, "source")
 		t.Logf("after failure: snapshot=%+v error=%v", after, readErr)
-		if readErr != nil || after != before || !os.SameFile(original, trustedInfo(t, file)) {
+		if readErr != nil || string(after.Data) != string(before.Data) || after.SHA256 != before.SHA256 || after.Mode != before.Mode || after.Revision != before.Revision || !os.SameFile(original, trustedInfo(t, file)) {
 			t.Error("failed preparation changed original bytes or inode")
 		}
 		assertNoStage(t, dir)
@@ -99,7 +108,7 @@ func TestWriteReplaceReadableACLZeroMode(t *testing.T) {
 	final := trustedInfo(t, file)
 	observed, err := held.Stat()
 	must(t, err)
-	data, err := io.ReadAll(io.NewSectionReader(held, 0, MaxTextBytes+1))
+	data, err := io.ReadAll(io.NewSectionReader(held, 0, fixtureByteBudget+1))
 	must(t, err)
 	if os.SameFile(original, final) || !os.SameFile(observed, final) || final.Mode().Perm() != 0 || string(data) != "new" || digest(string(data)) != receipt.AfterSHA256 {
 		t.Fatalf("published inode observation: text=%q mode=%04o receipt=%+v", data, final.Mode().Perm(), receipt)
@@ -110,7 +119,7 @@ func TestWriteReplaceReadableACLZeroMode(t *testing.T) {
 		t.Fatalf("old inode changed: %q", preimage)
 	}
 	// Preserving ordinary mode is not ACL preservation or successful readback.
-	if after, err := r.Read(ctx, "source"); !errors.Is(err, os.ErrPermission) || after != (Snapshot{}) {
+	if after, err := readFixtureBytes(ctx, r, "source"); !errors.Is(err, os.ErrPermission) || after.Data != nil {
 		t.Fatalf("post-publication path read must remain honest: %+v, %v", after, err)
 	} else {
 		t.Logf("actual post-publication Read: %v", err)
@@ -138,7 +147,7 @@ func TestWriteHeldStageValidation(t *testing.T) {
 				}
 				return out.Sync()
 			}
-			receipt, err := r.Replace(context.Background(), "target", digest("old"), "new")
+			receipt, err := r.WriteBytes(context.Background(), "target", digest("old"), []byte("new"), fixtureByteBudget)
 			if !errors.Is(err, ErrStage) || receipt.Stage != StagePrepare || receipt.Effect != EffectUnchanged {
 				t.Fatalf("changed stage accepted: %+v, %v", receipt, err)
 			}

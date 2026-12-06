@@ -90,7 +90,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 20
+const MemberToolCount = 21
 const VerifierMCPName = "aw_verifier"
 const VerifierMCPPath = "/api/v1/verifier-tools/mcp"
 const VerifierToolCount = 2
@@ -111,6 +111,7 @@ const (
 	ToolHandbackWork           ToolName = "handback_work"
 	ToolSubmitResult           ToolName = "submit_result"
 	ToolPublishArtifact        ToolName = "publish_artifact"
+	ToolEditWorkspaceFile      ToolName = "edit_workspace_file"
 	ToolReadArtifact           ToolName = "read_artifact"
 	ToolListWorkspaceDirectory ToolName = "list_workspace_directory"
 	ToolSearchSkills           ToolName = "search_skills"
@@ -267,6 +268,24 @@ type ToolSubmitInput struct {
 type ToolPublishInput struct {
 	ToolWrite
 	PublishInput
+}
+
+type ToolEditWorkspaceFileInput struct {
+	ToolWrite
+	WriteGrantID ID     `json:"write_grant_id"`
+	Path         string `json:"path"`
+	ExpectedHash string `json:"expected_hash,omitempty"`
+	Revision     string `json:"revision,omitempty"`
+	Base64       string `json:"base64"`
+	Offset       int64  `json:"offset,omitempty"`
+	DeleteBytes  int64  `json:"delete_bytes,omitempty"`
+}
+
+type ToolEditWorkspaceFileResult struct {
+	OperationID ID     `json:"operation_id"`
+	Path        string `json:"path"`
+	SHA256      string `json:"sha256"`
+	Size        int64  `json:"size"`
 }
 
 type ToolReadArtifactInput struct {

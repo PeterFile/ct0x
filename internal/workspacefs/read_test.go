@@ -14,6 +14,16 @@ import (
 	"testing"
 )
 
+const fixtureByteBudget = 64 * 1024
+
+func readFixtureBytes(ctx context.Context, root *Root, name string) (ByteSnapshot, error) {
+	snapshot, exists, err := root.ObserveBytes(ctx, name, fixtureByteBudget)
+	if !exists && err == nil {
+		err = os.ErrNotExist
+	}
+	return snapshot, err
+}
+
 func digest(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 
 func assertDisk(t testing.TB, path, text string, mode os.FileMode) {
@@ -34,36 +44,36 @@ func TestReadObservation(t *testing.T) {
 	file := filepath.Join(path, "sub", "文档.txt")
 	must(t, os.WriteFile(file, []byte("hello 世界\n"), 0640))
 	must(t, os.Chmod(file, 0640))
-	got, err := r.Read(context.Background(), "sub/文档.txt")
+	got, err := readFixtureBytes(context.Background(), r, "sub/文档.txt")
 	must(t, err)
-	want := Snapshot{Text: "hello 世界\n", SHA256: digest("hello 世界\n"), Mode: 0640}
-	if got != want {
-		t.Fatalf("Read = %+v, want %+v", got, want)
+	const want = "hello 世界\n"
+	if string(got.Data) != want || got.SHA256 != digest(want) || got.Mode != 0640 || got.Revision == "" {
+		t.Fatalf("observation = %+v", got)
 	}
-	assertDisk(t, file, want.Text, want.Mode)
+	assertDisk(t, file, want, 0640)
 }
 
-func TestReadTextBounds(t *testing.T) {
+func TestReadByteBounds(t *testing.T) {
 	r, path := fixture(t)
 	for _, tc := range []struct {
 		name, text string
 		want       error
 	}{
 		{"empty", "", nil},
-		{"exact", strings.Repeat("界", MaxTextBytes/3) + "a", nil},
-		{"over", strings.Repeat("x", MaxTextBytes+1), ErrTooLarge},
-		{"invalid_utf8", "\xff", ErrUTF8},
+		{"exact", strings.Repeat("界", fixtureByteBudget/3) + "a", nil},
+		{"over", strings.Repeat("x", fixtureByteBudget+1), ErrTooLarge},
+		{"binary", "\xff", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			must(t, os.WriteFile(filepath.Join(path, tc.name), []byte(tc.text), 0600))
-			got, err := r.Read(context.Background(), tc.name)
+			got, err := readFixtureBytes(context.Background(), r, tc.name)
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("Read = %v, want %v", err, tc.want)
 			}
-			if tc.want == nil && (got.Text != tc.text || got.SHA256 != digest(tc.text)) {
+			if tc.want == nil && (string(got.Data) != tc.text || got.SHA256 != digest(tc.text)) {
 				t.Fatalf("incorrect observation: %+v", got)
 			}
-			if tc.want != nil && got != (Snapshot{}) {
+			if tc.want != nil && got.Data != nil {
 				t.Fatal("failed read exposed a partial observation")
 			}
 		})
@@ -74,7 +84,7 @@ func TestReadRejectsPathsAndNonRegular(t *testing.T) {
 	r, path := fixture(t)
 	must(t, os.WriteFile(filepath.Join(path, "ok"), []byte("ok"), 0600))
 	for _, name := range []string{"", ".", "../ok", "a/../ok", "/ok", "./ok", "a//ok", "ok/", "a\\ok", "a\x00b", "\xff"} {
-		if _, err := r.Read(context.Background(), name); !errors.Is(err, ErrPath) {
+		if _, err := readFixtureBytes(context.Background(), r, name); !errors.Is(err, ErrPath) {
 			t.Errorf("Read(%q) = %v, want ErrPath", name, err)
 		}
 	}
@@ -85,11 +95,11 @@ func TestReadRejectsPathsAndNonRegular(t *testing.T) {
 	must(t, os.Symlink(outside, filepath.Join(path, "escape")))
 	must(t, os.Symlink("ok", filepath.Join(path, "alias")))
 	for _, name := range []string{"dir", "pipe", "alias", "escape/secret"} {
-		if got, err := r.Read(context.Background(), name); err == nil || got != (Snapshot{}) {
+		if got, err := readFixtureBytes(context.Background(), r, name); err == nil || got.Data != nil {
 			t.Errorf("unsafe Read(%q) = %+v, %v", name, got, err)
 		}
 	}
-	if _, err := r.Read(context.Background(), "missing"); !errors.Is(err, os.ErrNotExist) {
+	if _, err := readFixtureBytes(context.Background(), r, "missing"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing read = %v", err)
 	}
 }
@@ -169,7 +179,7 @@ func TestReadRootIdentityAndCancellation(t *testing.T) {
 				cancel()
 				want = context.Canceled
 			}
-			if got, err := r.Read(ctx, "file"); !errors.Is(err, want) || got != (Snapshot{}) {
+			if got, err := readFixtureBytes(ctx, r, "file"); !errors.Is(err, want) || got.Data != nil {
 				t.Errorf("Read = %+v, %v, want %v", got, err, want)
 			}
 			if got, err := r.List(ctx, ".", DirectoryQuery{}); !errors.Is(err, want) || len(got.Items) != 0 {

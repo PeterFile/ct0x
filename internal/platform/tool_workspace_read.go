@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"errors"
 	"io/fs"
-	"os"
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
@@ -19,21 +17,12 @@ func workspaceRead[T any](ctx context.Context, s *Service, id domain.ExecutionId
 	var zero T
 	release := s.guardFiles("turn:" + string(id.TurnID))
 	defer release()
-	type binding struct {
-		grant domain.WorkspaceGrant
-		root  NodeRoot
-	}
-	authorize := func(r domain.Reader) (binding, error) {
+	authorize := func(r domain.Reader) (workspaceBinding, error) {
 		a, err := memberAccess(r, id, tool, false)
 		if err != nil {
-			return binding{}, err
+			return workspaceBinding{}, err
 		}
-		grant, err := authorizedGrant(r, a, grantID, false)
-		if err != nil {
-			return binding{}, err
-		}
-		root, err := checkedGrantRoot(r, grant)
-		return binding{grant: grant, root: root}, err
+		return bindWorkspace(r, a, grantID, false)
 	}
 	bound, err := view(ctx, s, authorize)
 	if err != nil {
@@ -46,27 +35,14 @@ func workspaceRead[T any](ctx context.Context, s *Service, id domain.ExecutionId
 	defer root.Close()
 	result, evidence, err := read(root, bound.grant)
 	if err != nil {
-		switch {
-		case errors.Is(err, workspacefs.ErrConflict), errors.Is(err, workspacefs.ErrRootChanged):
-			return zero, domain.Conflict
-		case errors.Is(err, workspacefs.ErrPath), errors.Is(err, workspacefs.ErrRange):
-			return zero, domain.Invalid
-		case errors.Is(err, workspacefs.ErrNotDirectory), errors.Is(err, workspacefs.ErrNotRegular), errors.Is(err, fs.ErrPermission):
-			return zero, domain.Forbidden
-		case errors.Is(err, fs.ErrNotExist):
-			return zero, domain.NotFound
-		default:
-			return zero, err
-		}
+		return zero, workspaceFileError(err)
 	}
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		current, err := authorize(tx)
 		if err != nil {
 			return err
 		}
-		if current.grant.NodeID != bound.grant.NodeID || current.root.Path != bound.root.Path ||
-			current.root.ResourceKey != bound.root.ResourceKey || current.root.LocalPath != bound.root.LocalPath ||
-			!os.SameFile(current.root.Identity, bound.root.Identity) {
+		if !bound.matches(current) {
 			return domain.PreconditionFailed
 		}
 		return auditTurnRead(tx, events, id, eventType, evidence)

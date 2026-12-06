@@ -59,6 +59,9 @@ func (r *Root) ReadChunk(ctx context.Context, name string, offset int64, length 
 	if !before.Mode().IsRegular() {
 		return FileChunk{}, ErrNotRegular
 	}
+	if err := checkHostCredentialTarget(parent, leaf, before); err != nil {
+		return FileChunk{}, err
+	}
 	dir, err := parent.Open(".")
 	if err != nil {
 		return FileChunk{}, err
@@ -147,6 +150,9 @@ func (r *Root) List(ctx context.Context, name string, page DirectoryQuery) (Dire
 		return DirectoryPage{}, err
 	}
 	defer dir.Close()
+	if err := checkHostCredentialTarget(dir, ".", nil); err != nil {
+		return DirectoryPage{}, err
+	}
 	file, err := dir.Open(".")
 	if err != nil {
 		return DirectoryPage{}, err

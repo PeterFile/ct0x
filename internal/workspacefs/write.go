@@ -12,14 +12,14 @@ import (
 	"os"
 	"path"
 	"syscall"
-	"unicode/utf8"
 )
 
 const stagingDirName = ".workspacefs-staging"
 
 var (
-	ErrHash  = errors.New("预期 SHA256 必须是小写十六进制")
-	ErrStage = errors.New("私有暂存目录或文件身份无效或已改变")
+	ErrHash              = errors.New("预期 SHA256 必须是小写十六进制")
+	ErrStage             = errors.New("私有暂存目录或文件身份无效或已改变")
+	ErrDisplacedPreimage = errors.New("原位交换换出的文件与已确认预像不符")
 )
 
 type WriteStage string
@@ -51,6 +51,7 @@ type WriteReceipt struct {
 	Effect       WriteEffect
 	BeforeSHA256 string
 	AfterSHA256  string
+	RecoveryPath string
 }
 
 // These two syscall boundaries are private, per-instance fault-injection seams.
@@ -65,7 +66,12 @@ func publish(parent *os.Root, staged, name string, create bool) error {
 		// Link publishes complete staged bytes atomically without overwriting.
 		return parent.Link(staged, name)
 	}
-	return parent.Rename(staged, name)
+	dir, err := parent.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return exchangeEntries(int(dir.Fd()), staged, name)
 }
 
 func validHash(hash string) bool {
@@ -144,7 +150,7 @@ func verifyStaging(parent, root *os.Root) error {
 // verifyStage reads the actual inode through the pre-held readable descriptor.
 // Final permission bits may forbid a new path open; they do not revoke this fd.
 // Path and metadata checks remain observations, not protection from excluded writers.
-func verifyStage(ctx context.Context, root *os.Root, name string, file *os.File, owned os.FileInfo, hash string, mode os.FileMode) error {
+func verifyStage(ctx context.Context, root *os.Root, name string, file *os.File, owned os.FileInfo, hash string, mode os.FileMode, maxBytes int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -162,55 +168,52 @@ func verifyStage(ctx context.Context, root *os.Root, name string, file *os.File,
 	if !os.SameFile(owned, info) || !sameFileState(before, info) || info.Mode().Perm() != mode {
 		return ErrStage
 	}
-	if info.Size() > MaxTextBytes {
+	if info.Size() > maxBytes {
 		return ErrTooLarge
 	}
-	data, err := io.ReadAll(io.NewSectionReader(file, 0, MaxTextBytes+1))
+	digest := sha256.New()
+	n, err := io.Copy(digest, io.NewSectionReader(file, 0, maxBytes+1))
 	if err != nil {
 		return err
 	}
-	if len(data) > MaxTextBytes {
+	if n > maxBytes {
 		return ErrTooLarge
-	}
-	if !utf8.Valid(data) {
-		return ErrUTF8
 	}
 	after, statErr := file.Stat()
 	named, nameErr := root.Lstat(name)
 	if statErr != nil || nameErr != nil {
 		return errors.Join(ErrStage, statErr, nameErr)
 	}
-	if !sameFileState(info, after) || !sameFileState(info, named) || int64(len(data)) != info.Size() || textHash(string(data)) != hash {
+	if !sameFileState(info, after) || !sameFileState(info, named) || n != info.Size() || fmt.Sprintf("%x", digest.Sum(nil)) != hash {
 		return ErrStage
 	}
 	return ctx.Err()
 }
 
-// Replace checks the actual preimage against expectedSHA256, then publishes a
-// synced replacement inode, preserving its ordinary permission bits (0777).
-// It rechecks bytes, inode and metadata immediately before publication. The
-// private staging namespace must remain exclusive to this protocol (see Open).
-// Neither staging checks nor target Rename provide inode/hash CAS; external
-// writers in the final gap are excluded by that contract, not by observations.
-func (r *Root) Replace(ctx context.Context, name, expectedSHA256, text string) (WriteReceipt, error) {
-	return r.write(ctx, name, expectedSHA256, text, false)
+func (r *Root) WriteBytes(ctx context.Context, name, expectedHash string, data []byte, maxBytes int64) (WriteReceipt, error) {
+	return r.write(ctx, name, writeExpectation{hash: expectedHash, create: expectedHash == ""}, data, maxBytes)
 }
 
-// Create atomically publishes complete text with mode 0600 only if name is absent.
-// Every error after a publication attempt, including EEXIST, remains unknown.
-// Neither method creates parents. Once publication is attempted, cancellation is
-// not used to interrupt finishing sync or to replace the actual operation result.
-func (r *Root) Create(ctx context.Context, name, text string) (WriteReceipt, error) {
-	return r.write(ctx, name, "", text, true)
+func (r *Root) WriteObservedBytes(ctx context.Context, name string, before ByteSnapshot, data []byte, maxBytes int64) (WriteReceipt, error) {
+	if !validHash(before.Revision) {
+		return WriteReceipt{Stage: StageValidate, Effect: EffectUnchanged}, ErrConflict
+	}
+	return r.write(ctx, name, writeExpectation{hash: before.SHA256, revision: before.Revision}, data, maxBytes)
 }
 
-func (r *Root) write(ctx context.Context, name, expected, text string, create bool) (receipt WriteReceipt, err error) {
+type writeExpectation struct {
+	hash     string
+	revision string
+	create   bool
+}
+
+func (r *Root) write(ctx context.Context, name string, expected writeExpectation, data []byte, maxBytes int64) (receipt WriteReceipt, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	receipt = WriteReceipt{Stage: StageValidate, Effect: EffectUnchanged}
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("写入工作目录文本失败（阶段 %s，效果 %s）: %w", receipt.Stage, receipt.Effect, err)
+			err = fmt.Errorf("写入工作目录文件失败（阶段 %s，效果 %s）: %w", receipt.Stage, receipt.Effect, err)
 		}
 	}()
 	if err := ctx.Err(); err != nil {
@@ -219,16 +222,16 @@ func (r *Root) write(ctx context.Context, name, expected, text string, create bo
 	if !validPath(name, false) {
 		return receipt, ErrPath
 	}
-	if !create && !validHash(expected) {
+	if !expected.create && !validHash(expected.hash) {
 		return receipt, ErrHash
 	}
-	if len(text) > MaxTextBytes {
+	if !validByteLimit(maxBytes) {
+		return receipt, ErrRange
+	}
+	if int64(len(data)) > maxBytes {
 		return receipt, ErrTooLarge
 	}
-	if !utf8.ValidString(text) {
-		return receipt, ErrUTF8
-	}
-	receipt.AfterSHA256 = textHash(text)
+	receipt.AfterSHA256 = byteHash(data)
 	if err := r.checkRoot(); err != nil {
 		return receipt, err
 	}
@@ -241,29 +244,38 @@ func (r *Root) write(ctx context.Context, name, expected, text string, create bo
 	if err := checkReservedTarget(parent, leaf); err != nil {
 		return receipt, err
 	}
-	var before os.FileInfo
-	mode := os.FileMode(0600)
-	if create {
-		if err := absent(parent, leaf); err != nil {
-			return receipt, err
-		}
-	} else {
-		var observed Snapshot
-		observed, before, err = readText(ctx, parent, leaf)
-		if err != nil {
-			return receipt, err
-		}
-		receipt.BeforeSHA256 = observed.SHA256
-		if observed.SHA256 != expected {
-			return receipt, ErrConflict
-		}
-		mode = observed.Mode
+	if err := checkHostCredentialTarget(parent, leaf, nil); err != nil {
+		return receipt, err
 	}
 	dir, err := parent.Open(".")
 	if err != nil {
 		return receipt, err
 	}
 	defer dir.Close()
+	var preimage *os.File
+	var before os.FileInfo
+	var beforeRevision string
+	mode := os.FileMode(0600)
+	if expected.create {
+		if err := absent(parent, leaf); err != nil {
+			return receipt, err
+		}
+	} else {
+		preimage, before, err = openByteFile(ctx, parent, dir, leaf)
+		if err != nil {
+			return receipt, err
+		}
+		defer preimage.Close()
+		observed, err := readHeldBytes(ctx, preimage, dir, leaf, maxBytes)
+		if err != nil {
+			return receipt, err
+		}
+		receipt.BeforeSHA256 = observed.SHA256
+		if observed.SHA256 != expected.hash || (expected.revision != "" && observed.Revision != expected.revision) {
+			return receipt, ErrConflict
+		}
+		mode, beforeRevision = observed.Mode, observed.Revision
+	}
 
 	receipt.Stage = StagePrepare
 	private, err := openStaging(parent)
@@ -294,11 +306,11 @@ func (r *Root) write(ctx context.Context, name, expected, text string, create bo
 	if statErr != nil {
 		return receipt, statErr
 	}
-	n, err := io.WriteString(out, text)
+	n, err := out.Write(data)
 	if err != nil {
 		return receipt, err
 	}
-	if n != len(text) {
+	if n != len(data) {
 		return receipt, io.ErrShortWrite
 	}
 	if err := out.Chmod(mode); err != nil {
@@ -314,26 +326,24 @@ func (r *Root) write(ctx context.Context, name, expected, text string, create bo
 	if err := checkReservedTarget(parent, leaf); err != nil {
 		return receipt, err
 	}
-	if create {
+	if err := checkHostCredentialTarget(parent, leaf, nil); err != nil {
+		return receipt, err
+	}
+	if expected.create {
 		if err := absent(parent, leaf); err != nil {
 			return receipt, err
 		}
 	} else {
-		current, info, err := readText(ctx, parent, leaf)
+		current, err := readHeldBytes(ctx, preimage, dir, leaf, maxBytes)
 		if err != nil {
 			return receipt, errors.Join(ErrConflict, err)
 		}
-		if current.SHA256 != expected || !sameFileState(before, info) {
+		if current.SHA256 != expected.hash || current.Revision != beforeRevision {
 			return receipt, ErrConflict
 		}
 	}
-	if err := verifyStage(ctx, private, stage, out, owned, receipt.AfterSHA256, mode); err != nil {
+	if err := verifyStage(ctx, private, stage, out, owned, receipt.AfterSHA256, mode, maxBytes); err != nil {
 		return receipt, errors.Join(ErrStage, err)
-	}
-	err = out.Close()
-	out = nil
-	if err != nil {
-		return receipt, err
 	}
 	if err := verifyStaging(parent, private); err != nil {
 		return receipt, err
@@ -342,19 +352,49 @@ func (r *Root) write(ctx context.Context, name, expected, text string, create bo
 		return receipt, err
 	}
 
+	stagedPath := path.Join(stagingDirName, stage)
 	receipt.Stage, receipt.Effect = StagePublish, EffectUnknown
-	if err := r.io.publish(parent, path.Join(stagingDirName, stage), leaf, create); err != nil {
-		return receipt, err
+	publishErr := r.io.publish(parent, stagedPath, leaf, expected.create)
+	if publishErr != nil {
+		remaining, statErr := private.Lstat(stage)
+		if expected.create || statErr != nil || os.SameFile(owned, remaining) {
+			return receipt, publishErr
+		}
+	}
+	stageLive = false
+	finishing := context.WithoutCancel(ctx)
+	unknown := func(err error) (WriteReceipt, error) {
+		receipt.RecoveryPath = path.Join(dirName, stagedPath)
+		return receipt, errors.Join(publishErr, err, privateDir.Sync(), r.io.sync(dir))
+	}
+	retired := owned
+	if !expected.create {
+		retired, err = private.Lstat(stage)
+		if err != nil || !os.SameFile(before, retired) {
+			return unknown(errors.Join(ErrDisplacedPreimage, ErrConflict, err))
+		}
+		previous, err := readHeldBytes(finishing, preimage, privateDir, stage, maxBytes)
+		if err != nil || !sameFileState(before, retired) || previous.SHA256 != expected.hash {
+			return unknown(errors.Join(ErrDisplacedPreimage, ErrConflict, err))
+		}
+	}
+	if err := verifyStage(finishing, parent, leaf, out, owned, receipt.AfterSHA256, mode, maxBytes); err != nil {
+		return unknown(errors.Join(ErrConflict, err))
+	}
+
+	cleanupErr := removeStage(private, stage, retired)
+	if publishErr != nil {
+		return receipt, errors.Join(publishErr, cleanupErr, privateDir.Sync(), r.io.sync(dir))
 	}
 	receipt.Stage, receipt.Effect = StageSync, EffectApplied
-	stageLive = false
-	var cleanupErr error
-	if create {
-		cleanupErr = removeStage(private, stage, owned)
-	}
 	// Cross-directory publication needs both directories synced. Even a canceled
 	// caller receives the real post-publication outcome, never a rollback claim.
 	if err := errors.Join(cleanupErr, privateDir.Sync(), r.io.sync(dir), r.verifyDir(dirName, parent), verifyStaging(parent, private)); err != nil {
+		return receipt, err
+	}
+	err = out.Close()
+	out = nil
+	if err != nil {
 		return receipt, err
 	}
 	receipt.Stage = StageDone

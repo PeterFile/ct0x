@@ -159,6 +159,9 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 		}
 		firstResp := call(args)
 		firstResult := libraryResponse[libraryRPCResult](t, firstResp, http.StatusOK)
+		if firstResult.Result.IsError {
+			t.Fatalf("initial workspace publication failed: %s", firstResp.Body)
+		}
 		version := libraryToolPayload[domain.ArtifactVersion](t, firstResult, false)
 		if version.ArtifactID == "" || version.ID == "" || !version.Applied {
 			t.Fatalf("initial workspace publish_artifact did not commit: %+v", version)
