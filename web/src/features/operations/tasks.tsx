@@ -200,11 +200,14 @@ function TaskDetailsView(props: TaskProps) {
 
 const activeAttemptStates = ["starting", "running", "cancel_requested", "unknown"];
 const WorktreeReviewDialog = lazy(() => import("./WorktreeReviewDialog"));
+const WorktreeDiscardDialog = lazy(() => import("./WorktreeDiscardDialog"));
+
+type OpenWorktreeDialog = { attempt: string; kind: "review" | "discard" };
 
 function Attempts({ context, write, path, task }: TaskProps) {
   const endpoint = path + "/attempts";
   const attempts = usePage<Attempt>(context, endpoint);
-  const [reviewAttempt, setReviewAttempt] = useState<string>();
+  const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
   const current = attempts.data?.items.find(item => item.id === task.active_attempt_id);
   const canStart = !task.active_attempt_id || (current && !activeAttemptStates.includes(current.state));
   return <details><summary>执行记录与工作树</summary>
@@ -222,18 +225,28 @@ function Attempts({ context, write, path, task }: TaskProps) {
             <Submit busy={write.busy} label="请求取消执行" />
           </Form>}
           {attempt.worktree?.state === "active" && <div className="button-row">
-            <button type="button" onClick={() => setReviewAttempt(attempt.id)}>查看变更</button>
+            <button type="button" onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "review" })}>查看变更</button>
           </div>}
-          {attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) && <Form onSubmit={() =>
-            write.send(projectPath(attempt) + "/attempts/" + id(attempt.id) + "/release-worktree", "POST", null,
-              "工作树已释放。")}>
-            <Submit busy={write.busy} label="安全释放工作树" />
-          </Form>}
-          {attempt.worktree?.state === "active" && reviewAttempt === attempt.id &&
+          {attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) && <div className="button-row">
+            <Form onSubmit={() =>
+              write.send(projectPath(attempt) + "/attempts/" + id(attempt.id) + "/release-worktree", "POST", null,
+                "工作树已释放。")}>
+              <Submit busy={write.busy} label="安全释放工作树" />
+            </Form>
+            <button type="button" disabled={write.busy}
+              onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "discard" })}>丢弃工作树</button>
+          </div>}
+          {attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
             <Suspense fallback={<p role="status">正在打开差异…</p>}>
               <WorktreeReviewDialog endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id)}
                 running={activeAttemptStates.includes(attempt.state)} context={context} write={write}
-                onClose={() => setReviewAttempt(undefined)} />
+                onClose={() => setWorktreeDialog(undefined)} />
+            </Suspense>}
+          {attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
+            worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "discard" &&
+            <Suspense fallback={<p role="status">正在打开丢弃确认…</p>}>
+              <WorktreeDiscardDialog endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
+                context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />
             </Suspense>}
         </article>) : <p>没有执行记录。</p>}
         {attempts.controls}

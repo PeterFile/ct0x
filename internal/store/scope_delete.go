@@ -132,7 +132,7 @@ func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) err
 		OR (scope_id='workspace' AND operation='create_project' AND ?2='' AND json_extract(result_json,'$.id')=?1)
 		OR (scope_id=?1 AND operation='create_channel' AND json_extract(result_json,'$.id')=?2)
 		OR (scope_id=?1 AND substr(operation,1,instr(operation,':')-1) IN
-			('cancel_attempt','apply_worktree','release_worktree','reconcile_attempt')
+			('cancel_attempt','apply_worktree','release_worktree','discard_worktree','reconcile_attempt')
 			AND substr(operation,instr(operation,':')+1) IN (SELECT id FROM attempts WHERE `+purgeScope+`))
 		OR (json_extract(result_json,'$.project_id')=?1 AND (?2='' OR json_extract(result_json,'$.channel_id')=?2))
 		OR (json_extract(result_json,'$.scope.project_id')=?1 AND (?2='' OR json_extract(result_json,'$.scope.channel_id')=?2))

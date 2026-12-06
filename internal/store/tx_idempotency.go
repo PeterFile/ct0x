@@ -77,6 +77,21 @@ func (r repository) WorktreeApplication(projectID, attemptID domain.ID) (domain.
 	return result, err
 }
 
+func (r repository) WorktreeDiscard(projectID, attemptID domain.ID) (domain.WorktreeDiscardRecord, error) {
+	var result domain.WorktreeDiscardRecord
+	var raw string
+	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_json FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type='worktree' AND entity_id=? AND project_id=? AND event_type='worktree_discard'
+		ORDER BY seq DESC LIMIT 1`, attemptID, projectID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return result, domain.NotFound
+	}
+	if err != nil {
+		return result, dbError(err)
+	}
+	return result, json.Unmarshal([]byte(raw), &result)
+}
+
 func (r repository) NativeWorkerRecord(scope domain.Scope, turnID domain.ID) (domain.NativeWorkerRecord, error) {
 	var lease domain.NativeWorkerRecord
 	var raw string

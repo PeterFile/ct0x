@@ -271,6 +271,7 @@ type Reader interface {
 	WorktreeRevision(ID, ID) (string, error)
 	SubmissionWorktreeRevision(ID, ID) (string, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
+	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
 	WorktreeVolumeRecord(ID, ID) (WorktreeVolumeRecord, error)
 	WorktreeVolumeSubmission(Scope, ID) (WorktreeVolumeSubmission, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)

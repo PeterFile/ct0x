@@ -70,6 +70,9 @@ func worktreeApplyGrant(r domain.Reader, state worktreeReviewState) (domain.Work
 	if a.State != domain.RunSucceeded || state.turn.State != domain.RunSucceeded || a.Worktree.State != domain.WorktreeActive {
 		return grant, domain.PreconditionFailed
 	}
+	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, a.ID); err != nil {
+		return grant, err
+	}
 	scope := state.turn.Scope
 	task, err := r.Task(scope, a.TaskID)
 	if err != nil {

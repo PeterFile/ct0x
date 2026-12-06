@@ -645,6 +645,20 @@ export type WorktreeApplyInput = {
   author?: { name: string; email: string };
 };
 
+export interface WorktreeDiscardPreview {
+  revision: string;
+  task_title: string;
+  confirmation: string;
+  file_count: number;
+  paths?: string[] | null;
+  pending?: boolean;
+}
+
+export interface WorktreeDiscardInput {
+  revision: string;
+  confirmation: string;
+}
+
 export interface WorktreeDiffFile {
   key: string;
   type: "add" | "delete" | "modify" | "rename" | "copy";

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { Member, Policy, PolicyInput, Scope, WorktreeThreeWayPlan, WorkspaceGrant } from "../../api/types";
+import type { Attempt, Member, Policy, PolicyInput, Scope, WorktreeDiscardPreview, WorktreeThreeWayPlan, WorkspaceGrant } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
@@ -125,6 +125,119 @@ function previewThreeWay(dialog: ReturnType<typeof within>) {
   fireEvent.change(dialog.getByLabelText("合入方式"), { target: { value: "three_way" } });
 }
 
+const discardEndpoint = project + "/attempts/discard-attempt/worktree/discard";
+const discardPreview: WorktreeDiscardPreview = {
+  revision: "discard-revision-1", task_title: "修复导出", confirmation: "丢弃 修复导出", file_count: 3,
+  paths: ["output/new.txt", ".cache/ignored.txt"],
+};
+
+function discardAttempt(state: Attempt["state"] = "succeeded"): Attempt {
+  return {
+    ...channelScope, id: "discard-attempt", task_id: "task", task_revision: 3, actor_id: member.id, state,
+    worktree: { state: "active" }, created_at, updated_at: created_at,
+  };
+}
+
+async function showDiscardAttempts(attempts: Attempt[], routes: Parameters<typeof stub>[0] = {}) {
+  const tasks = channel + "/tasks";
+  const path = tasks + "/task";
+  const task = { id: "task", title: "修复导出", kind: "coding", status: "accepted", revision: 3, thread_id: "thread" };
+  const request = stub({
+    ["GET " + tasks]: { ...empty, items: [task] },
+    ["GET " + path]: task,
+    ["GET " + path + "/attempts"]: () => ({ ...empty, items: attempts }),
+    ["GET " + path + "/work-inputs"]: empty,
+    ["GET " + path + "/submissions"]: empty,
+    ["GET " + path + "/verifications"]: empty,
+    ["GET " + path + "/reviews"]: empty,
+    ...routes,
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "修复导出 · 已接纳" }));
+  fireEvent.click(await screen.findByText("执行记录与工作树"));
+  return request;
+}
+
+async function openDiscardDialog() {
+  fireEvent.click(await screen.findByRole("button", { name: "丢弃工作树" }));
+  return within(await screen.findByRole("dialog", { name: "丢弃工作树" }));
+}
+
+describe("工作树丢弃", () => {
+  it("保护正在执行、等待取消和结果未知的工作树", async () => {
+    const states = ["starting", "running", "cancel_requested", "unknown"] as const;
+    const attempts = states.map(state => ({ ...discardAttempt(state), id: state }));
+    const request = await showDiscardAttempts(attempts);
+
+    expect(await screen.findAllByRole("button", { name: "查看变更" })).toHaveLength(states.length);
+    expect(screen.queryByRole("button", { name: "丢弃工作树" })).toBeNull();
+    expect(request.mock.calls.some(([path]) => path.endsWith("/worktree/discard"))).toBe(false);
+  });
+
+  it("显示丢弃范围，收到确切的确认文字和释放回执才完成", async () => {
+    const attempts = [discardAttempt()];
+    const request = await showDiscardAttempts(attempts, {
+      ["GET " + discardEndpoint]: discardPreview,
+      ["POST " + discardEndpoint]: () => {
+        const released = { ...attempts[0], worktree: { state: "released" as const } };
+        attempts[0] = released;
+        return released;
+      },
+    });
+    const dialog = await openDiscardDialog();
+
+    expect(await dialog.findByText("output/new.txt")).toBeVisible();
+    expect(dialog.getByText(".cache/ignored.txt")).toBeVisible();
+    expect(dialog.getByText("共 3 项。此处预览 2 项。")).toBeVisible();
+    expect(dialog.queryByText(discardPreview.revision)).toBeNull();
+    expect(dialog.queryByText(attempts[0].id)).toBeNull();
+    const confirmation = dialog.getByRole("textbox", { name: "确认文字" });
+    const submit = dialog.getByRole("button", { name: "确认丢弃" });
+    expect(submit).toBeDisabled();
+    fireEvent.change(confirmation, { target: { value: discardPreview.confirmation + " " } });
+    fireEvent.click(submit);
+    expect(submit).toBeDisabled();
+    expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(false);
+
+    fireEvent.change(confirmation, { target: { value: discardPreview.confirmation } });
+    fireEvent.click(submit);
+    expect(await screen.findByText("工作树已丢弃。")).toBeVisible();
+    expect(request).toHaveBeenCalledWith(discardEndpoint, {
+      method: "POST", body: { revision: discardPreview.revision, confirmation: discardPreview.confirmation },
+    });
+    expect(await screen.findByText("已释放")).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "丢弃工作树" })).toBeNull();
+  });
+
+  it("收到范围变更后要求重新阅读并输入确认文字", async () => {
+    let preview = discardPreview;
+    const request = await showDiscardAttempts([discardAttempt()], {
+      ["GET " + discardEndpoint]: () => preview,
+      ["POST " + discardEndpoint]: () => {
+        preview = { ...preview, revision: "discard-revision-2", paths: ["new-file.txt"], file_count: 1 };
+        throw { status: 409, problem: { message: "工作树内容已变化，请重新读取范围。" } };
+      },
+    });
+    const dialog = await openDiscardDialog();
+    await dialog.findByText("output/new.txt");
+    fireEvent.change(dialog.getByRole("textbox", { name: "确认文字" }), { target: { value: discardPreview.confirmation } });
+    fireEvent.click(dialog.getByRole("button", { name: "确认丢弃" }));
+
+    expect(await dialog.findByRole("alert")).toHaveTextContent("工作树内容已变化，请重新读取范围。");
+    expect(dialog.getByRole("button", { name: "确认丢弃" })).toBeDisabled();
+    fireEvent.click(dialog.getByRole("button", { name: "重新读取范围" }));
+    expect(await dialog.findByText("new-file.txt")).toBeVisible();
+    const confirmation = dialog.getByRole("textbox", { name: "确认文字" });
+    expect(confirmation).toHaveValue("");
+    expect(dialog.getByRole("button", { name: "确认丢弃" })).toBeDisabled();
+
+    fireEvent.change(confirmation, { target: { value: discardPreview.confirmation } });
+    fireEvent.click(dialog.getByRole("button", { name: "确认丢弃" }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith(discardEndpoint, {
+      method: "POST", body: { revision: "discard-revision-2", confirmation: discardPreview.confirmation },
+    }));
+  });
+});
 describe("运维面板出站请求", () => {
   it("读取话题策略和频道版本，并以话题覆盖保存策略", async () => {
     const endpoint = channel + "/policy";

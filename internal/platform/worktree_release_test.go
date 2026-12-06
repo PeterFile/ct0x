@@ -15,7 +15,20 @@ import (
 )
 
 func TestProductWorktreeReleaseKeepsUnsubmittedChanges(t *testing.T) {
+	testProductWorktreeCleanup(t, false)
+}
+
+func TestProductWorktreeDiscardRetainsSourceAndRecoversReceipt(t *testing.T) {
+	testProductWorktreeCleanup(t, true)
+}
+
+func testProductWorktreeCleanup(t *testing.T, discard bool) {
+	t.Helper()
 	f := newFixture(t)
+	var receipts *discardReceiptStore
+	if discard {
+		receipts = installDiscardReceiptStore(t, &f)
+	}
 	repo := t.TempDir()
 	git := func(dir string, args ...string) string {
 		t.Helper()
@@ -79,6 +92,11 @@ func TestProductWorktreeReleaseKeepsUnsubmittedChanges(t *testing.T) {
 	if response := productPost(t, f.s, path, "release-in-flight"); response.Code != http.StatusPreconditionFailed {
 		t.Errorf("in-flight release: %d %s", response.Code, response.Body.String())
 	}
+	if discard {
+		if _, err := f.s.WorktreeDiscardPreview(f.ctx, project.ID, a.ID); !errors.Is(err, domain.PreconditionFailed) {
+			t.Errorf("in-flight discard preview: %v", err)
+		}
+	}
 	close(done)
 	attempt := func() domain.Attempt {
 		t.Helper()
@@ -108,6 +126,10 @@ func TestProductWorktreeReleaseKeepsUnsubmittedChanges(t *testing.T) {
 	}
 	if content, err := os.ReadFile(draft); err != nil || string(content) != "preserve me" || attempt().Worktree.State != domain.WorktreeActive {
 		t.Fatalf("unsubmitted changes were not retained: %q %v", content, err)
+	}
+	if discard {
+		verifyProductWorktreeDiscard(t, f, receipts, project, channel, task, attempt(), repo, base, git)
+		return
 	}
 	moved := tree + "-moved"
 	if err := os.Rename(tree, moved); err != nil {

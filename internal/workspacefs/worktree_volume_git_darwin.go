@@ -126,6 +126,12 @@ func withWorktreeVolumeSnapshot(ctx context.Context, parent string, attemptID do
 		return WorktreeVolumeSnapshot{}, err
 	}
 	defer control.lock.Close()
+	return control.withSnapshot(ctx, generation, live, consume)
+}
+
+func (control *volumeControl) withSnapshot(ctx context.Context, generation string, live bool,
+	consume func(WorktreeVolumeSnapshot, func(...string) *exec.Cmd, string, volumeCheckoutJournal) error,
+) (WorktreeVolumeSnapshot, error) {
 	volume, _, err := control.observe(ctx)
 	if err != nil {
 		return WorktreeVolumeSnapshot{}, err
