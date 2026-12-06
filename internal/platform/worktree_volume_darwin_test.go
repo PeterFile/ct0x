@@ -78,6 +78,13 @@ func TestProductMacOSVolumeWorktree(t *testing.T) {
 	}
 }
 
+func TestProductMacOSVolumeThreeWay(t *testing.T) {
+	if os.Getenv("AW_TEST_DARWIN_VOLUME") != "1" {
+		t.Skip("set AW_TEST_DARWIN_VOLUME=1 to test a freshly created synthetic APFS image")
+	}
+	testProductMacOSVolumeWorktree(t, "three-way")
+}
+
 func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	busy := scenario == "busy"
 	backfill := scenario == "backfill"
@@ -559,11 +566,30 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	if err != nil || strings.Count(diff.Patch, "\n@@ ") != 2 {
 		t.Fatalf("review sealed volume hunks: %+v %v", diff, err)
 	}
-	applied, err := service.ApplyWorktree(f.ctx, project.ID, attempt.ID, domain.WorktreeApplyInput{Revision: review.Revision}, key("apply volume worktree"))
-	if err != nil || !applied.Applied || git("rev-parse", "HEAD^{tree}") != record.Tree || git("rev-parse", "HEAD^") != base {
-		t.Fatalf("merge must use sealed tree: %+v %v", applied, err)
+	input := domain.WorktreeApplyInput{Revision: review.Revision}
+	target, expected := base, next
+	if scenario == "three-way" {
+		change := strings.ReplaceAll(old, "line 20", "source advance")
+		if err := os.WriteFile(filepath.Join(repo, "fixture.txt"), []byte(change), 0600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "fixture.txt")
+		git("commit", "-qm", "advance source independently")
+		target = git("rev-parse", "HEAD")
+		plan, err := service.WorktreeThreeWay(f.ctx, project.ID, attempt.ID, review.Revision)
+		if err != nil || plan.State != domain.WorktreeMergeReady || plan.TargetCommit != target || plan.BaseCommit != base ||
+			git("rev-parse", "HEAD") != target || git("status", "--porcelain") != "" {
+			t.Fatalf("read-only three-way plan for sealed volume: %+v %v", plan, err)
+		}
+		input.Mode, input.MergeVersion = domain.WorktreeApplyThreeWay, plan.Version
+		expected = strings.ReplaceAll(next, "line 20", "source advance")
 	}
-	if got, err := os.ReadFile(filepath.Join(repo, "fixture.txt")); err != nil || string(got) != next {
+	applied, err := service.ApplyWorktree(f.ctx, project.ID, attempt.ID, input, key("apply volume worktree"))
+	tree := git("rev-parse", "HEAD^{tree}")
+	if err != nil || !applied.Applied || ((tree == record.Tree) != (scenario != "three-way")) || git("rev-parse", "HEAD^") != target {
+		t.Fatalf("merge must use the reviewed volume and exact target parent: %+v %v", applied, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(repo, "fixture.txt")); err != nil || string(got) != expected {
 		t.Fatalf("target file: %q %v", got, err)
 	}
 	if released, err := service.ReleaseWorktree(f.ctx, project.ID, attempt.ID, key("release volume")); err != nil || released.Worktree.State != domain.WorktreeReleased {

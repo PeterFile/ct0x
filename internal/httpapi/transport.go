@@ -137,7 +137,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 				mux.ServeHTTP(w, r)
 				return
 			}
-			if pattern == worktreePatchPath {
+			if pattern == worktreePatchPath || pattern == worktreeThreeWayPath || pattern == worktreeThreeWayDiffPath {
 				timeout = worktreePatchTimeout
 			}
 		}
@@ -146,6 +146,8 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 			switch pattern {
 			case verificationRequestsPath, attemptPath + "/reconcile":
 				timeout = longMutationTimeout
+			case attemptPath + "/apply-worktree":
+				timeout = worktreePatchTimeout
 			case messagesPath:
 				timeout = messageRequestTimeout
 			}

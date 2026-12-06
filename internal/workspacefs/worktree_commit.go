@@ -44,8 +44,11 @@ func parseWorktreeGitIdentity(cmd *exec.Cmd) (domain.WorktreeAuthor, error) {
 }
 
 func prepareReviewedWorktreeCommit(ctx context.Context, source string, attemptID domain.ID, application domain.WorktreeApplication, promote func() error) (string, error) {
-	base, tree := application.BaseCommit, application.Tree
-	ref := reviewWorktreeRef(attemptID, tree)
+	return prepareWorktreeCommitAtRef(ctx, source, reviewWorktreeRef(attemptID, application.Tree), application, promote)
+}
+
+func prepareWorktreeCommitAtRef(ctx context.Context, source, ref string, application domain.WorktreeApplication, promote func() error) (string, error) {
+	base, tree := application.ApplyBase(), application.ApplyTree()
 	if prepared, err := findPreparedWorktreeCommit(ctx, source, ref, base, tree); err != nil || prepared != "" {
 		if err == nil && application.CommitInfo != nil {
 			err = CheckPreparedWorktreeCommitInfo(ctx, source, prepared, *application.CommitInfo)
@@ -96,7 +99,7 @@ func CheckWorktreeCommitInfo(ctx context.Context, source string, info domain.Wor
 }
 
 func CheckPreparedWorktreeCommitInfo(ctx context.Context, source, commit string, info domain.WorktreeCommitInfo) error {
-	raw, err := git(ctx, source, "show", "--no-patch", "--no-show-signature", "--format=format:%an%x00%ae%x00%cn%x00%ce%x00%at%x00%ct%x00%B", commit)
+	raw, err := git(ctx, source, "-c", "i18n.logOutputEncoding=UTF-8", "show", "--no-patch", "--no-show-signature", "--format=format:%an%x00%ae%x00%cn%x00%ce%x00%at%x00%ct%x00%B", commit)
 	if err != nil {
 		return err
 	}

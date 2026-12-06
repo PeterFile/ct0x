@@ -23,11 +23,12 @@ var (
 )
 
 type worktreeApplyLease struct {
-	source  string
-	stage   string
-	index   string
-	owner   *os.File
-	resumed bool
+	source    string
+	stage     string
+	index     string
+	owner     *os.File
+	resumed   bool
+	untracked string
 }
 
 func CleanupAppliedWorktreeTransaction(ctx context.Context, source, branch, base, commit string) error {
@@ -154,7 +155,7 @@ func worktreeOperationPaths(gitDir string) []string {
 	return markers
 }
 
-func applyWorktreeTransaction(ctx context.Context, source, branch, base, commit, tree string) (result error) {
+func applyWorktreeTransaction(ctx context.Context, source, branch, base, commit, tree, repository string) (result error) {
 	stage, index, err := worktreeApplyPaths(ctx, source, branch, base, commit)
 	if err != nil {
 		return err
@@ -203,6 +204,13 @@ func applyWorktreeTransaction(ctx context.Context, source, branch, base, commit,
 		return err
 	}
 	defer transaction.abort()
+	if repository != "" {
+		actual, err := WorktreeMergeRepository(ctx, source)
+		if err != nil || actual != repository {
+			return errors.Join(ErrWorktreeReviewChanged, err)
+		}
+		lease.untracked = "--untracked-files=no"
+	}
 	if err := lease.prepareIndex(ctx, base, commit, tree); err != nil {
 		return err
 	}
@@ -253,7 +261,7 @@ func lockWorktreeIndex(source, stage, index string) (*worktreeApplyLease, error)
 		}
 		return nil, err
 	}
-	lease := &worktreeApplyLease{source: source, stage: stage, index: index, owner: owner, resumed: mkdirErr != nil}
+	lease := &worktreeApplyLease{source: source, stage: stage, index: index, owner: owner, resumed: mkdirErr != nil, untracked: "--untracked-files=all"}
 	linkErr := os.Link(filepath.Join(stage, "owner"), index+".lock")
 	if linkErr != nil && !errors.Is(linkErr, os.ErrExist) {
 		err := discardUnusedWorktreeApply(stage, lease.resumed, linkErr)
@@ -358,7 +366,7 @@ func (s *worktreeApplyLease) prepareIndex(ctx context.Context, base, commit, tre
 	if err := checkWorktreeIndex(ctx, s.source); err != nil {
 		return err
 	}
-	status, err := git(ctx, s.source, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+	status, err := git(ctx, s.source, "status", "--porcelain=v1", "-z", s.untracked, "--ignore-submodules=none")
 	if err != nil {
 		return err
 	}
@@ -382,7 +390,7 @@ func (s *worktreeApplyLease) prepareIndex(ctx context.Context, base, commit, tre
 		return err
 	}
 	if _, err := s.git(ctx, "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", "--no-edit", commit); err != nil {
-		status, statusErr := git(ctx, s.source, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+		status, statusErr := git(ctx, s.source, "status", "--porcelain=v1", "-z", s.untracked, "--ignore-submodules=none")
 		if statusErr != nil || status != "" {
 			return errors.Join(ErrWorktreeReconcile, err, statusErr)
 		}
@@ -479,7 +487,7 @@ func (s *worktreeApplyLease) verifyPreparedIndex(ctx context.Context, tree strin
 	if err != nil || strings.TrimSuffix(indexTree, "\n") != tree {
 		return errors.Join(ErrWorktreeReconcile, err)
 	}
-	status, err := s.git(ctx, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+	status, err := s.git(ctx, "status", "--porcelain=v1", "-z", s.untracked, "--ignore-submodules=none")
 	if err != nil || status != "" {
 		return errors.Join(ErrWorktreeReconcile, err)
 	}
