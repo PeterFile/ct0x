@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,29 @@ func (s *Service) PublishArtifact(ctx context.Context, scope domain.Scope, in do
 	}
 	return mutateScope(ctx, s, "publish_artifact", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactVersion, error) {
 		return publishArtifact(tx, events, scope, in, blob, domain.LocalUser, "")
+	})
+}
+
+func (s *Service) UploadArtifact(ctx context.Context, scope domain.Scope, name string, body io.Reader, key string) (domain.ArtifactVersion, error) {
+	if _, err := s.Channel(ctx, scope); err != nil {
+		return domain.ArtifactVersion{}, err
+	}
+	blob, err := s.blobs.Put(body)
+	if errors.Is(err, artifactfs.ErrTooLarge) {
+		return domain.ArtifactVersion{}, domain.Problem{Code: domain.Invalid, Message: artifactfs.ErrTooLarge.Error()}
+	}
+	if err != nil {
+		return domain.ArtifactVersion{}, err
+	}
+	mutation := domain.Mutation{Key: key, PayloadSHA256: hash(name + "\x00" + blob.Hash)}
+	return guardedMutation(ctx, s, "upload_artifact", domain.LocalUser, scopeID(scope), mutation, func(tx domain.Transaction) error {
+		_, err := tx.Channel(scope)
+		return err
+	}, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactVersion, error) {
+		if err := requireActiveScope(tx, scope); err != nil {
+			return domain.ArtifactVersion{}, err
+		}
+		return publishArtifact(tx, events, scope, domain.PublishInput{Name: name}, blob, domain.LocalUser, "")
 	})
 }
 

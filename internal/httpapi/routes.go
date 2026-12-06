@@ -307,6 +307,7 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, channelPath+"/artifacts", "", http.StatusCreated, func(q request, body domain.PublishInput, mutation domain.Mutation) (domain.ArtifactVersion, error) {
 			return s.PublishArtifact(q.ctx, q.scope, body, mutation)
 		}),
+		artifactUploadRoute(s),
 		change(http.MethodPost, attemptPath+"/release-worktree", "", http.StatusOK, func(q request, _ noBody, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.ReleaseWorktree(q.ctx, q.id("project"), q.id("attempt"), mutation)
 		}),

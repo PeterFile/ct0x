@@ -205,6 +205,7 @@ type Service interface {
 	Review(context.Context, Scope, ID, ReviewInput, Mutation) (Review, error)
 	Artifacts(context.Context, Scope, PageQuery) (Page[Artifact], error)
 	PublishArtifact(context.Context, Scope, PublishInput, Mutation) (ArtifactVersion, error)
+	UploadArtifact(context.Context, Scope, string, io.Reader, string) (ArtifactVersion, error)
 	ArtifactVersions(context.Context, Scope, ID, PageQuery) (Page[ArtifactVersion], error)
 	ArtifactContent(context.Context, Scope, ArtifactRef) (ArtifactContent, error)
 	GrantedArtifactContent(context.Context, Scope, ArtifactRef, ID) (ArtifactContent, error)

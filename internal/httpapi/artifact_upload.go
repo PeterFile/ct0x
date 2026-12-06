@@ -1,0 +1,31 @@
+package httpapi
+
+import (
+	"net/http"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+func artifactUploadRoute(s domain.Service) Route {
+	return Route{http.MethodPost, channelPath + "/artifacts/uploads", func(w http.ResponseWriter, r *http.Request) {
+		q, err := readRequest(r, "name")
+		if err != nil {
+			writeProblem(w, err)
+			return
+		}
+		name := q.query.Get("name")
+		keys := r.Header.Values("Idempotency-Key")
+		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "/\\") || len(keys) != 1 || !validKey(keys[0]) {
+			writeProblem(w, domain.Invalid)
+			return
+		}
+		types := r.Header.Values("Content-Type")
+		if len(types) != 1 || !strings.EqualFold(types[0], "application/octet-stream") {
+			WriteError(w, http.StatusUnsupportedMediaType, "invalid", "上传附件需要使用 application/octet-stream 内容类型")
+			return
+		}
+		version, err := s.UploadArtifact(q.ctx, q.scope, name, r.Body, keys[0])
+		respond(w, http.StatusCreated, version, err)
+	}}
+}

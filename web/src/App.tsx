@@ -6,7 +6,9 @@ import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, Channel, Decision, EventType, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Thread, Workspace } from "./api/types";
 import { AppShell } from "./shell/AppShell";
-import { Chat, clearSentDraft } from "./features/chat/Chat";
+import { Chat } from "./features/chat/Chat";
+import { clearSentDraft } from "./features/chat/draft";
+import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch } from "./features/chat/HistorySearch";
 import { DecisionCard, Inbox, useDecisionReminders } from "./features/inbox/Inbox";
 import { Members, Profiles } from "./features/members/People";
@@ -57,6 +59,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [jump, setJump] = useState<Target>();
   const [mention, setMention] = useState<Target>();
   const [attachment, setAttachment] = useState<{ path: string; ticket: number; markdown: string }>();
+  const chatUploads = useChatUploads();
   const [threadId, setThreadId] = useState<string>();
   const [focusedDecision, setFocusedDecision] = useState<string>();
   const [inboxFocus, setInboxFocus] = useState<string>();
@@ -301,6 +304,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         visible={!pageId && (!mobile || (pane === "chat" && !contextPanel))} jump={jump?.path === path ? jump : undefined}
         mention={mention?.path === path ? mention : undefined} attachment={attachment?.path === path ? attachment : undefined}
         onAttached={ticket => setAttachment(current => current?.ticket === ticket ? undefined : current)}
+        uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
+        onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh}
         authorizations={Operations ? authorizations : undefined} onAuthorization={openAuthorization} onThread={setThreadId} onSent={sendResult} /> :
         <p className="channel-empty muted">{project ? "请在项目列表中新建频道。" : projects.data ? "请选择项目或新建项目。" : "正在加载工作台…"}</p>}

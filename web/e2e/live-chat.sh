@@ -2,6 +2,7 @@ set -euo pipefail
 
 address=$1
 scripts=$2
+flow=${3:-live-chat}
 session="workspace-chat-$$"
 
 browser() {
@@ -14,7 +15,7 @@ browser() {
 
 trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
-browser run-code "$(cat "$scripts/live-chat.js")" > browser-receipt.txt
+browser run-code "$(cat "$scripts/$flow.js")" > browser-receipt.txt
 browser console error > browser-console.log
-rg -q 'live-chat-e2e passed' browser-receipt.txt
+rg -q "$flow-e2e passed" browser-receipt.txt
 rg -q "Errors: 0" browser-console.log
