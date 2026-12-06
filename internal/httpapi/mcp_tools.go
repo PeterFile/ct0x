@@ -190,6 +190,6 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 }
 
 var verifierTools = [domain.VerifierToolCount]toolDefinition{
-	makeTool[domain.ArtifactRef](domain.ToolReadArtifact, "读取该提交钉选的成果版本"),
+	makeTool[domain.ToolVerifierReadArtifactInput](domain.ToolReadArtifact, "读取此提交钉选的成果版本。可用 length 指定分块字节数。返回 next_offset 时，用它作为 offset，并传回 revision 继续读。按 encoding 解码每一页的 content。需要统一取得 Base64 时填写 encoding=base64。"),
 	makeTool[domain.ToolRecordVerificationInput](domain.ToolRecordVerification, "登记该提交的独立验证结论和证据"),
 }

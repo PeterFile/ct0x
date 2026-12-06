@@ -279,6 +279,14 @@ type ToolReadArtifactInput struct {
 	Revision    string `json:"revision,omitempty"`
 }
 
+type ToolVerifierReadArtifactInput struct {
+	ArtifactRef
+	Offset   *int64 `json:"offset,omitempty"`
+	Length   int    `json:"length,omitempty"`
+	Encoding string `json:"encoding,omitempty"`
+	Revision string `json:"revision,omitempty"`
+}
+
 type ToolReadArtifactResult struct {
 	*ArtifactContent
 	Path          string  `json:"path,omitempty"`
@@ -288,6 +296,7 @@ type ToolReadArtifactResult struct {
 	FileSize      *int64  `json:"file_size,omitempty"`
 	ChunkSHA256   string  `json:"chunk_sha256,omitempty"`
 	Revision      string  `json:"revision,omitempty"`
+	Offset        *int64  `json:"offset,omitempty"`
 	NextOffset    *int64  `json:"next_offset,omitempty"`
 }
 

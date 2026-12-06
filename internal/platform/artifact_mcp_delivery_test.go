@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,70 +10,231 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
 )
 
-func TestVerificationRequestRequiresMCPReadableArtifactVersions(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		char   string
-		status int
-	}{
-		{"text", "a", http.StatusCreated},
-		{"escaped_text", "<", http.StatusPreconditionFailed},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := collaborationSetup(t, false)
-			owner := f.next(t)
-			defer close(owner.release)
+func TestVerificationRequestPagesPinnedArtifactVersions(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	defer close(owner.release)
 
-			publish := func(key, content string) domain.ArtifactRef {
-				t.Helper()
-				body := fmt.Sprintf(`{"name":"%s","task_id":%q,"content":%q}`, key, f.task.ID, content)
-				version := response[domain.ArtifactVersion](t, f.request("POST", channelAPI(f.scope)+"/artifacts", body, key, ""), http.StatusCreated)
-				return domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
-			}
-			content := strings.Repeat(tc.char, domain.MaxMCPToolPayloadBytes/6+1)
-			refs := []domain.ArtifactRef{publish("sample", "可以完整交付的样本正文"), publish("long", content)}
-			submission := f.submitForVerification(t, owner, refs)
-			first := f.requestVerifier(submission, f.child.ID)
-
-			if tc.status == http.StatusPreconditionFailed {
-				for _, request := range []*httptest.ResponseRecorder{first, f.requestVerifier(submission, f.child.ID)} {
-					problem := response[struct{ Error domain.Problem }](t, request, tc.status).Error
-					if problem.Code != domain.PreconditionFailed || !strings.Contains(problem.Message, "读取上限") {
-						t.Fatalf("verification rejection = %+v", request.Body.String())
-					}
-				}
-				path := f.path() + "/verifications"
-				checks := response[domain.Page[domain.Verification]](t, f.request("GET", path, "", "", ""), http.StatusOK)
-				if len(checks.Items) != 0 {
-					t.Fatalf("verification requests created for an unreadable artifact: %+v", checks.Items)
-				}
-				scope := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID, ThreadID: f.task.ThreadID}
-				history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: "安排独立验证"})
-				if err != nil || len(history.Items) != 0 {
-					t.Fatalf("rejected verification left a notice: %+v, %v", history.Items, err)
-				}
-				return
-			}
-
-			request := response[domain.Verification](t, first, tc.status)
-			replay := response[domain.Verification](t, f.requestVerifier(submission, f.child.ID), tc.status)
-			if request.ID == "" || replay.ID != request.ID || request.Outcome != domain.VerificationPending {
-				t.Fatalf("verification request/replay = %+v / %+v", request, replay)
-			}
-			run := f.next(t)
-			defer close(run.release)
-			ref := refs[1]
-			args := fmt.Sprintf(`{"artifact_id":%q,"version_id":%q}`, ref.ArtifactID, ref.VersionID)
-			got := toolResponse[domain.ToolReadArtifactResult](t, f.tool(run, verifierMCP, "read_artifact", args))
-			if got.ArtifactContent == nil || got.Version.ID != ref.VersionID || got.Content != content {
-				t.Fatal("verifier did not receive the complete pinned version")
-			}
-		})
+	publish := func(name, content string, prior domain.ArtifactRef) domain.ArtifactVersion {
+		t.Helper()
+		version, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{
+			Name: name, SourceTaskID: f.task.ID, Content: &content,
+			ArtifactID: prior.ArtifactID, ExpectedVersionID: prior.VersionID,
+		}, key(name))
+		if err != nil || !version.Applied {
+			t.Fatalf("publish fixture %q: %+v %v", name, version, err)
+		}
+		return version
 	}
+	const step = domain.MaxWorkspaceReadChunkBytes
+	oldText := strings.Repeat("a", step-1) + "🧪" + strings.Repeat("审阅", 190000)
+	binary := strings.Repeat("\x00\xff\x5a\x80\x12", 251111)
+	escaped := strings.Repeat("<", domain.MaxMCPToolPayloadBytes/6+1)
+	text := publish("large text", oldText, domain.ArtifactRef{})
+	blob := publish("large binary", binary, domain.ArtifactRef{})
+	html := publish("escaped text", escaped, domain.ArtifactRef{})
+	submission := f.submitForVerification(t, owner, []domain.ArtifactRef{artifactRef(text), artifactRef(blob), artifactRef(html)})
+	updated := publish("new unpinned version", "替换后的当前版本", artifactRef(text))
+	request := response[domain.Verification](t, f.requestVerifier(submission, f.child.ID), http.StatusCreated)
+	replay := response[domain.Verification](t, f.requestVerifier(submission, f.child.ID), http.StatusCreated)
+	if request.ID == "" || replay.ID != request.ID || request.Outcome != domain.VerificationPending {
+		t.Fatalf("admission replay changed the request: %+v / %+v", request, replay)
+	}
+	run := f.next(t)
+	defer close(run.release)
+	id, err := f.s.AuthenticateVerifier(f.ctx, run.request.MCPToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arguments := func(version domain.ArtifactVersion, offset *int64, revision string) string {
+		t.Helper()
+		payload, err := json.Marshal(domain.ToolVerifierReadArtifactInput{ArtifactRef: artifactRef(version), Offset: offset, Revision: revision})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(payload)
+	}
+	tool := func(name, args string) *httptest.ResponseRecorder {
+		return f.tool(run, verifierMCP, name, args)
+	}
+	requireProblem := func(name, args string, code domain.Code) {
+		t.Helper()
+		result := response[libraryRPCResult](t, tool(name, args), http.StatusOK)
+		if problem := libraryToolPayload[domain.Problem](t, result, true); problem.Code != code {
+			t.Fatalf("%s returned %s, want %s", name, problem.Code, code)
+		}
+	}
+	const read = "read_artifact"
+	const verdict = "record_verification"
+	verdictArgs := func(id string) string {
+		return fmt.Sprintf(`{"idempotency_key":%q,"outcome":"passed","evidence":"比对已交付的全部原始字节"}`, id)
+	}
+	runPath := "/api/v1/me/agent-runs/" + string(id.TurnID)
+	timeline := func() []domain.ArtifactRead {
+		return response[domain.AgentRun](t, f.request("GET", runPath, "", "", ""), http.StatusOK).ArtifactReads
+	}
+	requireProblem(read, arguments(updated, nil, ""), domain.Forbidden)
+	requireProblem(read, arguments(text, nil, blob.BlobHash), domain.Conflict)
+	for _, invalid := range []string{
+		strings.TrimSuffix(arguments(text, nil, ""), "}") + `,"read_grant_id":"foreign"}`,
+		strings.TrimSuffix(arguments(text, nil, ""), "}") + `,"path":"source.txt"}`,
+		arguments(blob, new(blob.Size+1), blob.BlobHash),
+		arguments(blob, new(int64(1)), ""),
+	} {
+		if got := response[libraryRPCResult](t, tool(read, invalid), http.StatusOK); got.Error.Code != -32602 {
+			t.Fatalf("invalid verifier read inputs exposed a result: %+v", got)
+		}
+	}
+	if got := f.tool(owner, verifierMCP, read, arguments(text, nil, "")); got.Code != http.StatusUnauthorized {
+		t.Fatalf("owner token reached verifier artifact pages: %d", got.Code)
+	}
+
+	readPage := func(version domain.ArtifactVersion, offset *int64, encoding string) (domain.ToolReadArtifactResult, []byte) {
+		t.Helper()
+		revision := ""
+		if offset != nil {
+			revision = version.BlobHash
+		}
+		page := toolResponse[domain.ToolReadArtifactResult](t, tool(read, arguments(version, offset, revision)))
+		wantOffset := int64(0)
+		if offset != nil {
+			wantOffset = *offset
+		}
+		if page.ArtifactContent == nil || artifactRef(page.Version) != artifactRef(version) || page.Version.Size != version.Size ||
+			page.Version.BlobHash != version.BlobHash || page.Offset == nil || *page.Offset != wantOffset ||
+			page.Revision != version.BlobHash || page.Encoding != encoding {
+			t.Fatalf("page did not identify the pinned artifact, offset and encoding: %+v", page)
+		}
+		raw := []byte(page.Content)
+		if encoding == "base64" {
+			var err error
+			raw, err = base64.StdEncoding.DecodeString(page.Content)
+			if err != nil {
+				t.Fatal(err)
+			}
+		} else if !utf8.Valid(raw) {
+			t.Fatal("text page split a UTF-8 character")
+		}
+		if len(raw) == 0 || len(raw) > step || page.ChunkSHA256 != key(string(raw)).PayloadSHA256 {
+			t.Fatalf("invalid page length or SHA-256: %d %q", len(raw), page.ChunkSHA256)
+		}
+		end := wantOffset + int64(len(raw))
+		if (end != version.Size && (page.NextOffset == nil || *page.NextOffset != end)) || (end == version.Size && page.NextOffset != nil) {
+			t.Fatalf("incorrect continuation at %d, next=%v", end, page.NextOffset)
+		}
+		return page, raw
+	}
+	tail := blob.Size - 4
+	_, last := readPage(blob, &tail, "base64")
+	if string(last) != binary[tail:] || len(timeline()) != 0 {
+		t.Fatal("tail page fabricated a complete read")
+	}
+	requireProblem(verdict, verdictArgs("tail-alone"), domain.PreconditionFailed)
+
+	var reconstructed strings.Builder
+	for _, item := range []struct {
+		version domain.ArtifactVersion
+		content string
+	}{
+		{text, oldText}, {html, escaped},
+	} {
+		reconstructed.Reset()
+		var offset *int64
+		for {
+			page, raw := readPage(item.version, offset, "utf-8")
+			if item.version.ID == text.ID && offset == nil && len(raw) != step-1 {
+				t.Fatalf("initial UTF-8 page returned %d bytes, want %d", len(raw), step-1)
+			}
+			reconstructed.Write(raw)
+			offset = page.NextOffset
+			if offset == nil {
+				break
+			}
+		}
+		if reconstructed.String() != item.content || key(reconstructed.String()).PayloadSHA256 != item.version.BlobHash {
+			t.Fatal("text pages changed the pinned bytes")
+		}
+	}
+
+	missing := int64(step)
+	failedWriter := &failingMCPResponseWriter{flushErr: errors.New("connection reset")}
+	failBody := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_artifact","arguments":%s}}`, arguments(blob, &missing, blob.BlobHash))
+	failedRequest := httptest.NewRequest(http.MethodPost, "http://"+f.server.Addr+verifierMCP, strings.NewReader(failBody))
+	failedRequest.Header.Set("Content-Type", "application/json")
+	failedRequest.Header.Set("Accept", "application/json, text/event-stream")
+	failedRequest.Header.Set("Authorization", "Bearer "+run.request.MCPToken)
+	f.server.Handler.ServeHTTP(failedWriter, failedRequest)
+	if failedWriter.status != http.StatusOK {
+		t.Fatalf("setup did not fail a successful chunk response flush: %d", failedWriter.status)
+	}
+
+	gotBinary := make([]byte, len(binary))
+	first, raw := readPage(blob, nil, "base64")
+	copy(gotBinary, raw)
+	if first.NextOffset == nil || *first.NextOffset != missing {
+		t.Fatal("unexpected binary page length")
+	}
+	for offset := new(int64(2 * step)); offset != nil; {
+		page, raw := readPage(blob, offset, "base64")
+		copy(gotBinary[*offset:], raw)
+		offset = page.NextOffset
+	}
+	requireProblem(verdict, verdictArgs("page-gap"), domain.PreconditionFailed)
+	if len(timeline()) != 2 {
+		t.Fatal("a failed binary response closed the missing range")
+	}
+	_, raw = readPage(blob, &missing, "base64")
+	copy(gotBinary[missing:], raw)
+	readPage(blob, &missing, "base64")
+	if string(gotBinary) != binary || key(string(gotBinary)).PayloadSHA256 != blob.BlobHash || len(timeline()) != 3 {
+		t.Fatal("out-of-order delivery or duplicate receipts changed the pinned result")
+	}
+
+	passed := toolResponse[domain.Verification](t, tool(verdict, verdictArgs("passed")))
+	if passed.Outcome != domain.VerificationPassed || passed.SubmissionID != submission.ID {
+		t.Fatalf("fully delivered artifacts did not authorize the verdict: %+v", passed)
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		turn, err := r.Turn(id.TurnID)
+		if err != nil {
+			return err
+		}
+		sequence, err := r.SubmissionArtifactReadSequence(turn, submission.ID)
+		if err != nil {
+			return err
+		}
+		results, err := r.Verifications(id.Scope, f.task.ID, domain.PageQuery{})
+		if err != nil {
+			return err
+		}
+		for _, item := range results.Items {
+			if item.ID == passed.ID && item.ArtifactReadSequence > 0 && item.ArtifactReadSequence == sequence {
+				return nil
+			}
+		}
+		return errors.New("stored verdict lacks the complete SQLite artifact read sequence")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	accept := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, submission.ID)
+	response[domain.Review](t, f.request("POST", f.path()+"/reviews", accept, "accept-reviewed-pages", ""), http.StatusCreated)
+	run.outcome <- domain.RunSucceeded
+	waitFor(t, func() bool {
+		finished, err := f.s.AgentRun(f.ctx, id.TurnID)
+		return err == nil && finished.State == domain.RunSucceeded
+	})
+	if closed := tool(read, arguments(blob, &missing, blob.BlobHash)); closed.Code != http.StatusUnauthorized {
+		t.Fatalf("closed verifier session still accepted a continuation: %d", closed.Code)
+	}
+}
+
+func artifactRef(version domain.ArtifactVersion) domain.ArtifactRef {
+	return domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
 }
 
 func TestMCPArtifactReadTimelineRequiresDelivery(t *testing.T) {
@@ -106,6 +268,7 @@ func TestMCPArtifactReadTimelineRequiresDelivery(t *testing.T) {
 					t.Fatal(err)
 				}
 				endpoint, call = verifierMCP, f.s.CallVerifierTool
+				directInput = domain.ToolVerifierReadArtifactInput{ArtifactRef: directRef}
 			} else {
 				directBody = strings.Repeat("<", domain.MaxMCPToolPayloadBytes/6+1)
 				directRef = publish(directBody, "large-sample")
