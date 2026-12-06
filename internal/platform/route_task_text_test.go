@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -84,8 +85,16 @@ func TestRoutedTaskTextExcludesOtherTopicAndAgentSources(t *testing.T) {
 	const memberQuote = "Agent 提议使用的验收策略"
 	var selected domain.Message
 	f := newFixtureWithRouter(t, testMessageRouter(func(_ context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
-		if strings.Contains(req.Prompt(), quote) || strings.Contains(req.Prompt(), memberQuote) {
-			t.Errorf("router received a source outside of its local-user topic boundary: %s", req.Prompt())
+		var input struct {
+			TextSources   json.RawMessage `json:"text_sources"`
+			RecentContext json.RawMessage `json:"recent_context"`
+		}
+		if err := json.Unmarshal([]byte(req.Prompt()), &input); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(req.Prompt(), quote) || strings.Contains(string(input.TextSources), memberQuote) ||
+			!strings.Contains(string(input.RecentContext), memberQuote) {
+			t.Errorf("router did not separate semantic context from local-user sources: %s", req.Prompt())
 		}
 		return routeproposal.Proposal{
 			Intent: routeproposal.RequestWork, GoalSummary: "生成本话题报表", Topic: routeproposal.Topic{Kind: routeproposal.Timeline},

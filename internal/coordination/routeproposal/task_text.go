@@ -36,7 +36,7 @@ func (r Request) decodeObjective(raw []byte, intent Intent) (domain.ID, error) {
 	if jsonNull(raw) {
 		return "", nil
 	}
-	ref, err := jsonText(raw, 2)
+	ref, err := jsonText(raw, len(historyReference(len(r.sources))))
 	source := r.sources[ref]
 	if intent != BeginWork || err != nil || source.ID == "" {
 		return "", errors.New("只有开始工作能引用本次可见的历史目标原话")
@@ -55,7 +55,7 @@ func (r Request) decodeCriterion(raw []byte, intent Intent) (*AcceptanceCriterio
 	if err != nil {
 		return nil, err
 	}
-	ref, err := jsonText(fields["source_ref"], 2)
+	ref, err := jsonText(fields["source_ref"], len(historyReference(len(r.sources))))
 	source, known := r.sources[ref]
 	if err != nil || !known {
 		return nil, errors.New("验收条件须引用本次可见的用户原话")

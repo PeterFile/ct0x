@@ -2,6 +2,7 @@ package routeproposal_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -100,4 +101,22 @@ func taskTextProposal(t *testing.T, intent, objective, ref, quote string) string
 	raw := strings.Replace(valid, `"request_work"`, `"`+intent+`"`, 1)
 	raw = strings.Replace(raw, `"objective_ref":null`, `"objective_ref":`+objective, 1)
 	return strings.Replace(raw, `"acceptance_criterion":null`, `"acceptance_criterion":`+string(criterion), 1)
+}
+
+func TestDecodeBindsDynamicHistoryReferences(t *testing.T) {
+	in := input()
+	for i := 1; i <= 10; i++ {
+		text := fmt.Sprintf("历史目的 %d", i)
+		if i == 10 {
+			text = strings.Repeat("甲", 400) + "核对第十条原话"
+		}
+		in.TextSources = append(in.TextSources, routeproposal.TextSourceCandidate{ID: domain.ID(fmt.Sprintf("user-%d", i)), Text: text})
+	}
+	request := build(t, in)
+	valid := taskTextProposal(t, "begin_work", `"U10"`, "U10", "核对第十条原话")
+	got, err := request.Decode(strings.NewReader(valid))
+	if err != nil || got.ObjectiveMessageID != "user-10" || got.Acceptance == nil || got.Acceptance.MessageID != "user-10" {
+		t.Fatalf("dynamic history reference did not bind to its source: %+v, %v", got, err)
+	}
+	reject(t, request, strings.NewReader(strings.ReplaceAll(valid, "U10", "U11")))
 }

@@ -17,8 +17,6 @@ const (
 	MaxTopicCandidates   = 12
 	MaxSpeakerCandidates = 12
 	MaxRootCandidates    = 8
-	MaxTextSources       = 6
-	MaxTextSourceBytes   = 1024
 	maxSpeakerRefs       = 6
 	maxTitleRunes        = 120
 	maxGoalRunes         = 400
@@ -26,13 +24,14 @@ const (
 )
 
 type Input struct {
-	Message     string
-	Project     Project
-	Quote       *Quote
-	Topics      []TopicCandidate
-	Speakers    []SpeakerCandidate
-	Roots       []RootCandidate
-	TextSources []TextSourceCandidate
+	Message       string
+	Project       Project
+	Quote         *Quote
+	Topics        []TopicCandidate
+	Speakers      []SpeakerCandidate
+	Roots         []RootCandidate
+	TextSources   []TextSourceCandidate
+	RecentContext []ContextCandidate
 }
 
 type Project struct {
@@ -68,6 +67,12 @@ type TextSourceCandidate struct {
 	Text string
 }
 
+type ContextCandidate struct {
+	TopicID domain.ID
+	Kind    domain.SourceKind
+	Text    string
+}
+
 type Request struct {
 	prompt   string
 	topics   map[string]domain.ID
@@ -85,6 +90,7 @@ type routeInput struct {
 	Project           Project           `json:"current_project"`
 	Roots             []rootInput       `json:"visible_root_candidates"`
 	TextSources       []textSourceInput `json:"text_sources"`
+	RecentContext     []contextInput    `json:"recent_context,omitempty"`
 }
 
 type topicInput struct {
@@ -114,9 +120,15 @@ type textSourceInput struct {
 	Text string `json:"text"`
 }
 
+type contextInput struct {
+	TopicRef string `json:"topic_ref,omitempty"`
+	Author   string `json:"author"`
+	Text     string `json:"text"`
+}
+
 func Build(in Input) (Request, error) {
 	if len(in.Message) > MaxMessageBytes || len(in.Topics) > MaxTopicCandidates ||
-		len(in.Speakers) > MaxSpeakerCandidates || len(in.Roots) > MaxRootCandidates || len(in.TextSources) > MaxTextSources ||
+		len(in.Speakers) > MaxSpeakerCandidates || len(in.Roots) > MaxRootCandidates ||
 		(in.Quote != nil && len(in.Quote.Message) > MaxQuoteBytes) {
 		return Request{}, ErrInputTooLarge
 	}
@@ -184,15 +196,29 @@ func Build(in Input) (Request, error) {
 	}
 	seenSources := make(map[domain.ID]bool, len(in.TextSources))
 	for i, source := range in.TextSources {
-		if len(source.Text) > MaxTextSourceBytes {
-			return Request{}, ErrInputTooLarge
-		}
 		if !validID(source.ID) || seenSources[source.ID] || !utf8.ValidString(source.Text) || strings.TrimSpace(source.Text) == "" {
 			return Request{}, fmt.Errorf("%w，原文候选无效或重复", ErrInvalidInput)
 		}
-		ref := "U" + strconv.Itoa(i+1)
+		ref := historyReference(i + 1)
 		seenSources[source.ID], request.sources[ref] = true, source
 		payload.TextSources = append(payload.TextSources, textSourceInput{Ref: ref, Text: source.Text})
+	}
+
+	for _, entry := range in.RecentContext {
+		ref := seenTopics[entry.TopicID]
+		if (entry.TopicID != "" && ref == "") || !utf8.ValidString(entry.Text) || strings.TrimSpace(entry.Text) == "" {
+			return Request{}, fmt.Errorf("%w，近期对话上下文无效", ErrInvalidInput)
+		}
+		var author string
+		switch entry.Kind {
+		case domain.SourceUser:
+			author = "local_user"
+		case domain.SourceMember:
+			author = "member"
+		default:
+			return Request{}, fmt.Errorf("%w，近期对话来源无效", ErrInvalidInput)
+		}
+		payload.RecentContext = append(payload.RecentContext, contextInput{TopicRef: ref, Author: author, Text: entry.Text})
 	}
 
 	raw, err := json.Marshal(payload)
@@ -208,6 +234,22 @@ func Build(in Input) (Request, error) {
 
 func (r Request) Prompt() string {
 	return r.prompt
+}
+
+func (r Request) EstimatedInputTokens() int {
+	var ascii, unicode int
+	for _, ch := range r.prompt {
+		if ch < utf8.RuneSelf {
+			ascii++
+		} else {
+			unicode++
+		}
+	}
+	return (ascii+2)/3 + 2*unicode
+}
+
+func historyReference(number int) string {
+	return "U" + strconv.Itoa(number)
 }
 
 func validLabel(value string, required bool, maxRunes int) bool {

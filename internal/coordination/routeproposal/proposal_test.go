@@ -110,12 +110,15 @@ func TestBuildRejectsInvalidOrUnboundedInput(t *testing.T) {
 		{"oversized roots", func(i *routeproposal.Input) {
 			i.Roots = make([]routeproposal.RootCandidate, routeproposal.MaxRootCandidates+1)
 		}, routeproposal.ErrInputTooLarge},
-		{"oversized source list", func(i *routeproposal.Input) {
-			i.TextSources = make([]routeproposal.TextSourceCandidate, routeproposal.MaxTextSources+1)
+		{"oversized source history", func(i *routeproposal.Input) {
+			i.TextSources = []routeproposal.TextSourceCandidate{{ID: "candidate", Text: strings.Repeat("a", routeproposal.MaxInputBytes)}}
 		}, routeproposal.ErrInputTooLarge},
-		{"oversized source text", func(i *routeproposal.Input) {
-			i.TextSources = []routeproposal.TextSourceCandidate{{ID: "candidate", Text: strings.Repeat("a", routeproposal.MaxTextSourceBytes+1)}}
-		}, routeproposal.ErrInputTooLarge},
+		{"unknown history topic", func(i *routeproposal.Input) {
+			i.RecentContext = []routeproposal.ContextCandidate{{TopicID: "foreign-topic", Kind: domain.SourceUser, Text: "可见文本"}}
+		}, routeproposal.ErrInvalidInput},
+		{"unsupported context source", func(i *routeproposal.Input) {
+			i.RecentContext = []routeproposal.ContextCandidate{{Kind: domain.SourcePlatform, Text: "平台活动"}}
+		}, routeproposal.ErrInvalidInput},
 		{"duplicate source", func(i *routeproposal.Input) {
 			i.TextSources = []routeproposal.TextSourceCandidate{{ID: "candidate", Text: "甲"}, {ID: "candidate", Text: "乙"}}
 		}, routeproposal.ErrInvalidInput},
@@ -213,14 +216,36 @@ func reject(t *testing.T, r routeproposal.Request, raw io.Reader) {
 	}
 }
 
-func TestSchemaIsFixedAndCallersCannotMutateIt(t *testing.T) {
-	wire := routeproposal.Schema()
-	if !json.Valid(wire) {
-		t.Fatal("schema is not JSON")
+func TestSchemaBindsOnlyRequestSources(t *testing.T) {
+	in := input()
+	in.TextSources = []routeproposal.TextSourceCandidate{{ID: "available", Text: "历史目标"}}
+	in.RecentContext = []routeproposal.ContextCandidate{{TopicID: in.Topics[0].ID, Kind: domain.SourceMember, Text: "成员近况"}}
+	request := build(t, in)
+	wire := request.Schema()
+	var schema struct {
+		Properties struct {
+			Objective struct {
+				Enum []any
+			} `json:"objective_ref"`
+			Acceptance struct {
+				Properties struct {
+					Source struct {
+						Enum []string
+					} `json:"source_ref"`
+				}
+			} `json:"acceptance_criterion"`
+		}
+	}
+	if err := json.Unmarshal(wire, &schema); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(schema.Properties.Objective.Enum, []any{nil, "U1"}) ||
+		!reflect.DeepEqual(schema.Properties.Acceptance.Properties.Source.Enum, []string{"U0", "U1"}) {
+		t.Fatalf("schema offered an unknown objective or acceptance source: %s", wire)
 	}
 	wire[0] = '!'
-	if schema := routeproposal.Schema(); schema[0] != '{' || !json.Valid(schema) {
-		t.Fatal("schema changed across calls")
+	if schema := request.Schema(); !json.Valid(schema) {
+		t.Fatal("altering one schema changed subsequent requests")
 	}
 }
 

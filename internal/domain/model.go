@@ -440,4 +440,5 @@ type HistoryQuery struct {
 	Text          string
 	AfterSequence int64
 	MessageID     ID
+	SourceKinds   []SourceKind
 }

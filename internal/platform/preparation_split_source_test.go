@@ -28,7 +28,21 @@ func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
 
 func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy bool, preparation string) {
 	t.Helper()
-	f := newFixture(t)
+	const routeProbe = "复核准备通知的可见内容"
+	var hidden, visible string
+	var routeCalls int
+	f := newFixtureWithRouter(t, testMessageRouter(func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
+		if !strings.Contains(req.Prompt(), routeProbe) {
+			return fixtureDiscussion(ctx, req)
+		}
+		routeCalls++
+		childVisible := strings.Contains(req.Prompt(), visible)
+		movedVisible := strings.Contains(req.Prompt(), hidden)
+		if !childVisible || movedVisible {
+			t.Errorf("route prompt child title visible=%t, moved parent text visible=%t", childVisible, movedVisible)
+		}
+		return req.Decode(strings.NewReader(discussionRoute))
+	}), "")
 	api := libraryAPI(t, f)
 	owner := f.member(t, "归档任务负责人", domain.Permanent)
 	policy, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{
@@ -301,6 +315,16 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy boo
 		if err != nil || len(matches.Items) != 0 {
 			t.Fatalf("model history search exposed the moved r6 constraint: %+v, %v", matches, err)
 		}
+		hidden, visible = moved.Content, childTitle
+		for _, reply := range []domain.ID{"", notice.Items[0].ID} {
+			out := chat("route-preparation-notice"+string(reply), domain.MessageInput{ThreadID: a.ThreadID, ReplyToMessageID: reply, Content: routeProbe})
+			if out.Message.Route == nil || out.Message.Route.Status != domain.MessageRouteResolved {
+				t.Fatalf("route failed to interpret the reconstructed notice: %+v", out)
+			}
+		}
+		if routeCalls != 2 {
+			t.Fatalf("tested %d route prompts, want 2", routeCalls)
+		}
 		if preparation != "" {
 			checkPreparationSearchPages(t, f, api, childRun, parent, input, parentRequirements, moved, kept, packet.Pending[0])
 		}
@@ -311,7 +335,7 @@ func checkPreparationSplitSources(t *testing.T, correctionAfterSplit, legacy boo
 			t.Fatalf("model reply receipt exposed the original r6 quote: %+v, %v", sent, err)
 		}
 		if !t.Failed() {
-			t.Log("r6 retained the user-visible notice and gave the model only child-specific text in the trigger, quote, and summary")
+			t.Log("r6 retained the user-visible notice and limited model-facing history, quote, and summary to child-specific text")
 		}
 	}
 	t.Logf("notice sequence %d retained its delivery and receipt", notice.Items[0].Sequence)
