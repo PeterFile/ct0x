@@ -143,6 +143,10 @@ func (p *Provider) BindProviderChoice(ctx context.Context, id string, input doma
 			if binding.contentSHA256 == "" || !binding.matchesMetadata(ctx) || !binding.current() {
 				return domain.ProviderChoice{}, domain.Conflict
 			}
+			checked := *binding
+			if !verifyCLICompatibility(ctx, cli, &checked) {
+				return domain.ProviderChoice{}, domain.Conflict
+			}
 			return domain.ProviderChoice{ProviderBinary: candidate.ProviderBinary, ContentSHA256: binding.contentSHA256}, ctx.Err()
 		}
 		return domain.ProviderChoice{}, domain.NotFound
@@ -176,6 +180,15 @@ func (p *Provider) nativeCandidates(ctx context.Context, cli nativeCLI, choice d
 	candidates := p.candidates(ctx, cli.id, paths, true, choice)
 	for i := range candidates {
 		if version := candidates[i].Version; version != "" && !supported(version, cli.minimum) {
+			if cli.id == "pi" && versionPattern.MatchString(version) {
+				binding := candidates[i].binding
+				if binding == nil {
+					binding = inspectExecutable(cli.id, candidates[i].Path)
+				}
+				if nativePiCandidate(binding) {
+					continue
+				}
+			}
 			candidates[i].Install = domain.InstallIncompatible
 		}
 	}

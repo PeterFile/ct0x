@@ -6,39 +6,15 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"syscall"
 
 	"agentworkspace/internal/domain"
-
-	"golang.org/x/sys/unix"
 )
-
-var darwinPiReleases = map[string]struct {
-	binaryHash string
-	platform   string
-	digest     string
-}{
-	"amd64": {
-		"8b77c6dc77e0700be1c4fd7588e59ffdad1b5a032ed521c1a07a3db6ef370b3b", "darwin-x64",
-		"7ec59a02fff9562f6354274ad070ba35f8e0998b3b111eb27ad3de579ffb6c65",
-	},
-	"arm64": {
-		"a9e9d1f07b9a36f40948e67cd242952d0dea40a625167996b72b13db810b4cdc", "darwin-arm64",
-		"36e909adf35c2734a2a52b3d65b7dbfb83f2278f306d51b7e32c5045516dfb7f",
-	},
-}
-
-type darwinPiArtifact struct {
-	name   string
-	digest string
-}
 
 type nativePiOptions struct {
 	dial          nativeModelDial
@@ -70,15 +46,10 @@ type darwinPiRun struct {
 	closeErr       error
 }
 
-func nativePiCandidate(binding *executableBinding) bool {
-	_, supportedArch := darwinPiReleases[runtime.GOARCH]
-	return supportedArch && binding != nil && binding.fromMetadata && binding.selection.Version == nativePiVersion
-}
-
 func nativePiReadiness(binding *executableBinding) *domain.NativeExecutionReadiness {
 	switch {
-	case !nativePiCandidate(binding) || binding.contentSHA256 != darwinPiReleases[runtime.GOARCH].binaryHash || !binding.current():
-		return &domain.NativeExecutionReadiness{Reason: "Pi 原生工作树需要已验证的 macOS Pi " + nativePiVersion}
+	case !nativePiCandidate(binding) || binding.contentSHA256 == "" || !binding.piNative.ready || !binding.current():
+		return &domain.NativeExecutionReadiness{Reason: "当前 Pi 安装尚未通过 macOS 原生控制握手"}
 	case !binding.accountReady || binding.piAccount.model.Provider != nativePiProvider:
 		return &domain.NativeExecutionReadiness{Reason: "Pi 原生工作树需要已检测的 OpenAI Codex 登录配置"}
 	case !offlineSandboxAvailable():
@@ -116,11 +87,17 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	} else if err := verifyDarwinVolumeRequest(req, "pi"); err != nil {
 		return nil, err
 	}
-	executable, err := darwinNativeModelPath(run.scope.binary.Path)
-	if err != nil {
-		return nil, err
+	executable := run.scope.binding.selection.Path
+	installation := filepath.Dir(executable)
+	if darwinPathsOverlap(installation, req.CWD) {
+		return nil, domain.Forbidden
 	}
-	resources, err := checkedDarwinPiArtifacts(executable)
+	for _, root := range req.NativeScope.Roots {
+		if root.Writable && darwinPathsOverlap(installation, root.Path) {
+			return nil, domain.Forbidden
+		}
+	}
+	resources, err := checkedDarwinPiArtifacts(ctx, run.scope.binding)
 	if err != nil {
 		return nil, err
 	}
@@ -287,38 +264,17 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	return native, nil
 }
 
-func checkedDarwinPiArtifacts(executable string) ([]string, error) {
-	release := darwinPiReleases[runtime.GOARCH]
-	artifacts := []darwinPiArtifact{
-		{"package.json", "18b422b7d80f2caa2551d253c0a8409e1caa54b954bfb7d18252e507bb8a0318"},
-		{"photon_rs_bg.wasm", "10468181565c56004c867f3a4af96f89a0ef5a63a72f2b5fb12c1f1992a3615c"},
-		{filepath.Join("native/darwin/prebuilds", release.platform, "darwin-platform.node"), release.digest},
-	}
-	files := make([]string, 0, len(artifacts))
-	for _, artifact := range artifacts {
-		path := filepath.Join(filepath.Dir(executable), artifact.name)
-		if canonical, err := filepath.EvalSymlinks(path); err != nil || canonical != path {
-			return nil, *executableChanged
+func checkedDarwinPiArtifacts(ctx context.Context, binding *executableBinding) ([]string, error) {
+	files := make([]string, 0, len(binding.piNative.assets))
+	for _, asset := range binding.piNative.assets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		data, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-		if err != nil {
-			return nil, *executableChanged
+		current, _, err := readDarwinPiAsset(asset.file.path)
+		if err != nil || current != asset {
+			return nil, executableChanged
 		}
-		before, statErr := data.Stat()
-		if statErr != nil || !before.Mode().IsRegular() || before.Size() > 8<<20 {
-			_ = data.Close()
-			return nil, *executableChanged
-		}
-		hash := sha256.New()
-		_, readErr := io.CopyN(hash, data, before.Size())
-		closeErr := data.Close()
-		after, currentErr := os.Lstat(path)
-		if readErr != nil || closeErr != nil || currentErr != nil ||
-			!os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) ||
-			hex.EncodeToString(hash.Sum(nil)) != artifact.digest {
-			return nil, *executableChanged
-		}
-		files = append(files, path)
+		files = append(files, asset.file.path)
 	}
 	return files, nil
 }

@@ -44,6 +44,10 @@ func TestPiNativeInstalledDarwinVerification(t *testing.T) {
 		t.Fatal("could not fingerprint the installed Pi")
 	}
 	binding.selection.Transport = "rpc"
+	probeNativePiControl(t.Context(), binding)
+	if !binding.piNative.ready {
+		t.Fatal("the verifier fixture did not pass the no-account Darwin controller probe")
+	}
 	binding.selection.ExecutableIdentity = binding.identity(binding.contentSHA256)
 	binding.accountReady = true
 	binding.piAccount.model = domain.PiModel{Provider: "openai-codex", Model: piInstalledFixtureModel}
