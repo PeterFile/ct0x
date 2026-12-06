@@ -39,7 +39,7 @@ func decodeNonInteractiveReceipt(raw json.RawMessage) (nonInteractiveReceipt, er
 	return receipt, nil
 }
 
-func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (adapterResult, error) {
+func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, activity *activitySink) (adapterResult, error) {
 	inputSent := false
 	if !cancelRequested(cancel) {
 		input := nonInteractiveInput{Version: nonInteractiveVersion, Prompt: req.Prompt, SystemPrompt: req.SystemPrompt,
@@ -50,6 +50,11 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (
 		inputSent = true
 	}
 	_ = w.input.Close()
+	if inputSent {
+		if err := activity.emit(domain.ProviderActivity{Phase: domain.LiveAwaitingReceipt}); err != nil {
+			return adapterResult{}, err
+		}
+	}
 	signalled := false
 	read := func() (json.RawMessage, error) {
 		raw, err := w.next(cancel)
@@ -72,6 +77,11 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}) (
 	receipt, err := decodeNonInteractiveReceipt(raw)
 	if err != nil {
 		return adapterResult{}, err
+	}
+	if inputSent {
+		if err := activity.emit(domain.ProviderActivity{Phase: domain.LiveCheckingReceipt}); err != nil {
+			return adapterResult{}, err
+		}
 	}
 	if _, err := read(); !errors.Is(err, io.EOF) {
 		return adapterResult{}, protocolError

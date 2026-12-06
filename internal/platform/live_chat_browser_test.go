@@ -48,7 +48,8 @@ func TestLiveChatBrowser(t *testing.T) {
 	f.p.run = func(ctx context.Context, request domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		started := time.Now().UTC()
 		result := domain.ExecutionReceipt{State: domain.RunUnknown, Process: process, NativeSessionID: "fixture"}
-		tool := domain.ProviderToolActivity{Key: "fixture-tool-key", Kind: domain.LiveCommand, State: domain.LiveToolRunning}
+		tool := domain.ProviderToolActivity{Key: "fixture-tool-key", Kind: domain.LiveCommand, State: domain.LiveToolRunning,
+			LiveToolDetails: domain.LiveToolDetails{Name: "bash", Summary: "go test"}}
 		for _, event := range []domain.ProviderEvent{
 			{Process: &process}, {NativeSessionID: "fixture", AcceptedAt: &started},
 			{Activity: &domain.ProviderActivity{Text: "先核对导出路径", Phase: domain.LiveThinking}},
@@ -62,6 +63,9 @@ func TestLiveChatBrowser(t *testing.T) {
 		if strings.Contains(request.Prompt, "本轮模拟故障") {
 			result.State = domain.RunFailed
 			result.Reason = "合成验证工具失败"
+			if strings.Contains(request.Prompt, "隐藏技术诊断") {
+				result.Reason = "无法访问 /private/host/synthetic-secret"
+			}
 		} else {
 			select {
 			case <-advance:

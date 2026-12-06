@@ -127,18 +127,22 @@ func TestActivityTransitionsAndReconciledTerminal(t *testing.T) {
 	if err != nil || strings.Contains(string(body), nativeKey) {
 		t.Fatalf("provider tool key present in browser frame: %v", err)
 	}
-	bus.FinishLiveActivity(turn, domain.RunUnknown)
+	bus.FinishLiveActivity(turn, domain.RunUnknown, "待核对执行结果")
 	closed := singleActivity(t, bus, scope, nil)
-	if !closed.Closed || closed.State != domain.RunUnknown || closed.AttemptID != "attempt" || closed.Sequence <= active.Sequence {
+	if !closed.Closed || closed.State != domain.RunUnknown || closed.AttemptID != "attempt" || closed.Reason != "待核对执行结果" || closed.Sequence <= active.Sequence {
 		t.Fatalf("unknown activity on reconnect %+v", closed)
 	}
 	bus.PublishLiveActivity(scope, turn, member, domain.ProviderActivity{Text: "late"})
-	bus.FinishLiveActivity(turn, domain.RunFailedReconciled)
+	bus.FinishLiveActivity(turn, domain.RunFailedReconciled, "已核对进程与文件证据")
 	if frames := bus.LiveActivityFrames(scope, nil); len(frames) != 0 {
 		t.Fatalf("reconciled state was restored in new connection %+v", frames)
 	}
 	reconciled := singleActivity(t, bus, scope, map[domain.ID]uint64{turn: closed.Sequence})
-	if !reconciled.Closed || reconciled.State != domain.RunFailedReconciled || reconciled.Sequence <= closed.Sequence {
+	if !reconciled.Closed || reconciled.State != domain.RunFailedReconciled || reconciled.Reason != "已核对进程与文件证据" || reconciled.Sequence <= closed.Sequence {
 		t.Fatalf("reconciled transition %+v", reconciled)
+	}
+	bus.FinishLiveActivity(turn, domain.RunUnknown, "旧运行回执")
+	if frames := bus.LiveActivityFrames(scope, map[domain.ID]uint64{turn: reconciled.Sequence}); len(frames) != 0 {
+		t.Fatalf("late receipt displaced the reconciled terminal: %+v", frames)
 	}
 }

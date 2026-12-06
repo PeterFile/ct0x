@@ -19,7 +19,13 @@ const statuses = {
   aborted_after_crash: "已停止",
 };
 
-const phases = { thinking: "正在思考", responding: "正在回复", working: "正在执行" };
+const phases = {
+  thinking: "正在思考",
+  responding: "正在回复",
+  working: "正在执行",
+  awaiting_receipt: "执行中，等待提供方回执",
+  checking_receipt: "正在核对执行回执",
+};
 const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
 const toolStatus = { pending: "等待执行", running: "进行中", succeeded: "已完成", failed: "失败" };
 
@@ -59,9 +65,10 @@ function RunCard({ run, path, member, fresh, onPreview }: {
   const [error, setError] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
   const ongoing = !run.closed && (run.state === "starting" || run.state === "running");
+  const checkingReceipt = run.phase === "awaiting_receipt" || run.phase === "checking_receipt";
+  const showPhase = !run.state || run.state === "running" || (run.state === "starting" && checkingReceipt);
   const status = ongoing && acknowledged ? statuses.cancel_requested :
-    run.state === "running" && run.phase ? phases[run.phase] :
-    run.state ? statuses[run.state] : run.phase ? phases[run.phase] : "等待进度";
+    showPhase && run.phase ? phases[run.phase] : run.state ? statuses[run.state] : "等待进度";
 
   async function stop() {
     const project = path.slice(0, path.lastIndexOf("/channels/"));
@@ -85,11 +92,18 @@ function RunCard({ run, path, member, fresh, onPreview }: {
         {stopping ? "正在请求停止…" : "停止运行"}
       </button>}
     </header>
+    {run.reason && <p className="chat-run-reason">{run.reason}</p>}
     {run.cropped && <p className="muted">显示最新片段</p>}
     {run.text && <div className="chat-run-text"><MessageContent content={run.text} path={path} onPreview={onPreview} /></div>}
     {!!run.tools.length && <details>
       <summary>工具进度 <span>{run.tools.filter(tool => tool.state === "succeeded" || tool.state === "failed").length}/{run.tools.length}</span></summary>
-      <ul>{run.tools.map(tool => <li key={tool.index}><span>{actions[tool.kind]}</span><span>{toolStatus[tool.state]}</span></li>)}</ul>
+      <ul>{run.tools.map(tool => <li key={tool.index}>
+        <div className="chat-tool-description">
+          <span>{tool.name || actions[tool.kind]}</span>
+          {tool.summary && <span className="chat-tool-summary">{tool.summary}</span>}
+        </div>
+        <span>{toolStatus[tool.state]}</span>
+      </li>)}</ul>
     </details>}
     {error && <p role="alert">{error}</p>}
   </article>;

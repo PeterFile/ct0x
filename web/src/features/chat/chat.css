@@ -62,6 +62,23 @@
   gap: var(--space-2);
 }
 
+.chat-run-reason {
+  color: var(--color-muted);
+  font-size: var(--text-small);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-tool-description {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-tool-summary { color: var(--color-text); }
+
 .chat-run .chat-stop {
   margin-inline-start: auto;
   font-size: var(--text-small);

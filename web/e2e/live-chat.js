@@ -9,7 +9,8 @@ async page => {
   const running = page.getByRole("region", { name: "当前运行" });
   await running.getByText("先核对导出路径").waitFor();
   await running.getByText("工具进度").click();
-  await running.getByText("运行命令").waitFor();
+  await running.getByText("bash", { exact: true }).waitFor();
+  await running.getByText("go test", { exact: true }).waitFor();
   if (await running.getByText("fixture-tool-key").count()) throw new Error("native tool ID was rendered");
   await page.screenshot({ path: "live-desktop.png" });
 
@@ -61,7 +62,13 @@ async page => {
   await input.fill("请回复，本轮模拟故障");
   await input.press("Enter");
   await page.getByText("运行失败", { exact: true }).waitFor();
+  await running.getByText("合成验证工具失败", { exact: true }).waitFor();
   await page.screenshot({ path: "failure-mobile.png" });
+
+  await input.fill("请回复，本轮模拟故障，隐藏技术诊断");
+  await input.press("Enter");
+  await running.getByText("提供方报告执行失败，请查看运行日志。", { exact: true }).waitFor();
+  if (await running.getByText("synthetic-secret", { exact: false }).count()) throw new Error("private diagnostic was rendered");
 
   const disabled = await page.evaluate(() => fetch("/__fixture/route-unavailable", { method: "POST" }).then(response => response.ok));
   if (!disabled) throw new Error("the fixture did not disable routing");

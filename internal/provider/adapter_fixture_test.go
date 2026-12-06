@@ -165,8 +165,9 @@ func acpFixture(mode string) int {
 	}
 	toolCall := func(status string, content []any) {
 		payload := map[string]any{
-			"sessionUpdate": "tool_call", "toolCallId": "fixture-progress", "title": "Read fixture data",
-			"kind": "read", "status": status,
+			"sessionUpdate": "tool_call", "toolCallId": "fixture-progress", "name": "read_file", "title": "Read /private/host/secret",
+			"locations": []map[string]string{{"path": filepath.Join(os.Getenv("HOME"), "docs/fixture.md")}},
+			"kind":      "read", "status": status,
 		}
 		if content != nil {
 			payload["content"] = content
@@ -459,6 +460,9 @@ func nonInteractiveFixture(mode string) int {
 	exit := 0
 	switch mode {
 	case "success", "empty-prompt":
+		output = success
+	case "progress":
+		fixtureAwaitRelease()
 		output = success
 	case "failure":
 		output, exit = `{"version":1,"status":"failed"}`+"\n", 1

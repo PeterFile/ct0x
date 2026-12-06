@@ -1,6 +1,6 @@
 import type { RunState } from "./types";
 
-const phases = ["thinking", "responding", "working"] as const;
+const phases = ["thinking", "responding", "working", "awaiting_receipt", "checking_receipt"] as const;
 const toolKinds = ["read", "write", "edit", "command", "connector", "tool"] as const;
 const toolStates = ["pending", "running", "succeeded", "failed"] as const;
 const runStates: readonly RunState[] = [
@@ -8,7 +8,13 @@ const runStates: readonly RunState[] = [
   "failed_reconciled", "aborted_after_crash",
 ];
 
-type LiveTool = { index: number; kind: typeof toolKinds[number]; state: typeof toolStates[number] };
+type LiveTool = {
+  index: number;
+  kind: typeof toolKinds[number];
+  state: typeof toolStates[number];
+  name?: string;
+  summary?: string;
+};
 type LivePhase = typeof phases[number];
 
 export type LiveRunActivity = {
@@ -21,6 +27,7 @@ export type LiveRunActivity = {
   phase?: LivePhase;
   tools: LiveTool[];
   state?: RunState;
+  reason?: string;
   closed: boolean;
 };
 
@@ -49,9 +56,12 @@ export function applyLiveActivity(runs: ReadonlyMap<string, LiveRunActivity>, da
       (frame.cropped !== undefined && typeof frame.cropped !== "boolean") ||
       (frame.text !== undefined && typeof frame.text !== "string") ||
       (frame.state !== undefined && !runStates.includes(frame.state)) ||
+      (frame.reason !== undefined && typeof frame.reason !== "string") ||
       (frame.phase !== undefined && !phases.includes(frame.phase)) ||
       (frame.tools !== undefined && (!Array.isArray(frame.tools) || frame.tools.length > 32 ||
-        frame.tools.some(tool => !tool || !Number.isSafeInteger(tool.index) || !toolKinds.includes(tool.kind) || !toolStates.includes(tool.state))))) return runs;
+        frame.tools.some(tool => !tool || !Number.isSafeInteger(tool.index) || !toolKinds.includes(tool.kind) || !toolStates.includes(tool.state) ||
+          (tool.name !== undefined && typeof tool.name !== "string") ||
+          (tool.summary !== undefined && typeof tool.summary !== "string"))))) return runs;
   const previous = runs.get(frame.turn_id);
   if (previous && (frame.sequence <= previous.sequence || (previous.closed && !frame.closed))) return runs;
   if (!frame.closed && !frame.replace && frame.base_sequence !== (previous?.sequence ?? 0)) return runs;
@@ -68,6 +78,7 @@ export function applyLiveActivity(runs: ReadonlyMap<string, LiveRunActivity>, da
     phase: frame.phase ?? previous?.phase,
     tools: frame.closed ? [] : frame.tools ?? [],
     state: frame.closed ? frame.state : frame.state ?? previous?.state,
+    reason: frame.closed ? frame.reason : undefined,
     closed: frame.closed === true,
   });
   if (result.size > 64) {

@@ -355,7 +355,7 @@ func TestNonInteractiveInputDelivery(t *testing.T) {
 				stop = make(chan struct{})
 				close(stop)
 			}
-			got, err := runNonInteractive(w, req, stop)
+			got, err := runNonInteractive(w, req, stop, &activitySink{})
 			if got.state != tc.state || got.accepted != tc.accepted || got.text != tc.text || !errors.Is(err, tc.wantErr) {
 				t.Fatalf("state=%q text=%q accepted=%t err=%v, want state=%q text=%q accepted=%t err=%v",
 					got.state, got.text, got.accepted, err, tc.state, tc.text, tc.accepted, tc.wantErr)
@@ -397,7 +397,7 @@ func TestNonInteractiveCancellationAfterReceipt(t *testing.T) {
 
 	req := domain.RunRequest{Prompt: "fixture input", SystemPrompt: "trusted system instructions"}
 	adapter := &wire{ctx: ctx, input: w.input, incoming: terminal, identity: w.identity}
-	got, err := runNonInteractive(adapter, req, stop)
+	got, err := runNonInteractive(adapter, req, stop, &activitySink{})
 	if eof := <-relayDone; !errors.Is(eof, io.EOF) {
 		t.Fatalf("fixture did not close stdout after the late cancel request: %v", eof)
 	}

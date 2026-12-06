@@ -2,6 +2,8 @@ import { act, fireEvent, render, renderHook, screen } from "@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { eventKey, useEvents } from "../../api/events";
 import { MessageContent } from "./MessageContent";
+import { LiveActivity } from "./LiveActivity";
+import { applyLiveActivity } from "../../api/liveActivity";
 
 class BrowserStream extends EventTarget {
   static connections: BrowserStream[] = [];
@@ -84,4 +86,25 @@ it("renders markdown and only offers preview for the selected channel's artifact
   expect(screen.queryByRole("img")).toBeNull();
   expect(screen.queryByRole("link", { name: "危险协议" })).toBeNull();
   expect(screen.getByRole("link", { name: "参考" })).toHaveAttribute("rel", "noopener noreferrer");
+});
+
+it("shows non-interactive receipt checks and the terminal reason in chat", () => {
+  const frame = { project_id: "p1", channel_id: "c1", turn_id: "t1", member_id: "m1", state: "starting", replace: true };
+  let activity = applyLiveActivity(new Map(), JSON.stringify({ ...frame, phase: "awaiting_receipt", sequence: 1 }), "p1", "c1");
+  const props = { fresh: true, path: "/api/v1/projects/p1/channels/c1", names: new Map(), onPreview: vi.fn() };
+  const { rerender } = render(<LiveActivity activity={activity} {...props} />);
+  expect(screen.getByRole("status")).toHaveTextContent("执行中，等待提供方回执");
+  expect(screen.getByRole("button", { name: "停止运行" })).toBeEnabled();
+
+  activity = applyLiveActivity(activity, JSON.stringify({ ...frame, phase: "checking_receipt", sequence: 2 }), "p1", "c1");
+  rerender(<LiveActivity activity={activity} {...props} />);
+  expect(screen.getByRole("status")).toHaveTextContent("正在核对执行回执");
+
+  activity = applyLiveActivity(activity, JSON.stringify({
+    ...frame, state: "failed", closed: true, sequence: 3, reason: "提供方报告执行失败",
+  }), "p1", "c1");
+  rerender(<LiveActivity activity={activity} {...props} />);
+  expect(screen.getByRole("status")).toHaveTextContent("运行失败");
+  expect(screen.getByText("提供方报告执行失败")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
 });

@@ -34,16 +34,31 @@ func (t *codexTurnEvents) publishActivity(method string, event codexEvent) error
 			return t.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking})
 		}
 		if kind := codexToolKind(event.Item.Type); kind != "" {
-			return t.activity.tool(event.Item.ID, kind, domain.LiveToolRunning)
+			return t.activity.tool(event.Item.ID, kind, domain.LiveToolRunning, t.activity.codexDetails(event.Item))
 		}
 	case "item/commandExecution/outputDelta":
-		return t.activity.tool(event.ItemID, domain.LiveCommand, domain.LiveToolRunning)
+		return t.activity.tool(event.ItemID, domain.LiveCommand, domain.LiveToolRunning, domain.LiveToolDetails{Name: "commandExecution"})
 	case "item/mcpToolCall/progress":
-		return t.activity.tool(event.ItemID, domain.LiveConnector, domain.LiveToolRunning)
+		return t.activity.tool(event.ItemID, domain.LiveConnector, domain.LiveToolRunning, domain.LiveToolDetails{})
 	case "item/fileChange/patchUpdated":
-		return t.activity.tool(event.ItemID, domain.LiveEdit, domain.LiveToolRunning)
+		return t.activity.tool(event.ItemID, domain.LiveEdit, domain.LiveToolRunning, domain.LiveToolDetails{Name: "fileChange"})
 	}
 	return nil
+}
+
+func (s *activitySink) codexDetails(item codexItem) domain.LiveToolDetails {
+	details := domain.LiveToolDetails{Name: item.Type}
+	switch item.Type {
+	case "commandExecution":
+		details.Summary = commandActivitySummary(item.Command)
+	case "fileChange":
+		if len(item.Changes) == 1 {
+			details.Summary = s.fileSummary(item.Changes[0].Path)
+		}
+	case "mcpToolCall", "dynamicToolCall", "collabAgentToolCall":
+		details.Name = item.Tool
+	}
+	return details
 }
 
 func codexToolKind(itemType string) domain.LiveToolKind {

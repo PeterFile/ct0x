@@ -3,8 +3,11 @@ package provider
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -14,8 +17,8 @@ func TestNativeProviderLiveActivityAndReceipt(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	p := New(fixture(t, "pi", "stream"), fixture(t, "codex", "stream"), t.TempDir())
 	for _, tc := range []struct {
-		provider, toolKey string
-	}{{"pi", "call-pi"}, {"codex", "cmd-1"}} {
+		provider, toolKey, name, summary string
+	}{{"pi", "call-pi", "bash", "go test"}, {"codex", "cmd-1", "commandExecution", "git diff"}} {
 		t.Run(tc.provider, func(t *testing.T) {
 			req := domain.RunRequest{ProviderID: tc.provider, SessionID: "native-progress-test", Prompt: "only new input", CWD: t.TempDir()}
 			accepted := false
@@ -32,17 +35,18 @@ func TestNativeProviderLiveActivityAndReceipt(t *testing.T) {
 				}
 				return nil
 			})
-			tool := func(state domain.LiveToolState) domain.ProviderActivity {
+			tool := func(state domain.LiveToolState, summary string) domain.ProviderActivity {
 				return domain.ProviderActivity{Phase: domain.LiveWorking, Tool: &domain.ProviderToolActivity{
 					Key: tc.toolKey, Kind: domain.LiveCommand, State: state,
+					LiveToolDetails: domain.LiveToolDetails{Name: tc.name, Summary: summary},
 				}}
 			}
 			want := []domain.ProviderActivity{
 				{Phase: domain.LiveThinking},
 				{Phase: domain.LiveResponding, Text: "答", ReplaceText: true},
-				tool(domain.LiveToolRunning),
-				tool(domain.LiveToolRunning),
-				tool(domain.LiveToolFailed),
+				tool(domain.LiveToolRunning, tc.summary),
+				tool(domain.LiveToolRunning, ""),
+				tool(domain.LiveToolFailed, ""),
 				{Phase: domain.LiveResponding, Text: "复"},
 				{Phase: domain.LiveResponding, Text: "答复", ReplaceText: true},
 			}
@@ -77,11 +81,13 @@ func TestACPLiveActivityAndReceipt(t *testing.T) {
 		})
 		tool := func(kind domain.LiveToolKind, state domain.LiveToolState) domain.ProviderActivity {
 			phase := domain.LiveWorking
+			var details domain.LiveToolDetails
 			if state == domain.LiveToolPending {
 				phase = ""
+				details = domain.LiveToolDetails{Name: "read_file", Summary: "docs/fixture.md"}
 			}
 			return domain.ProviderActivity{Phase: phase, Tool: &domain.ProviderToolActivity{
-				Key: "fixture-progress", Kind: kind, State: state,
+				Key: "fixture-progress", Kind: kind, State: state, LiveToolDetails: details,
 			}}
 		}
 		want := []domain.ProviderActivity{
@@ -152,5 +158,39 @@ func TestLiveActivityDoesNotLeakMCPTokenAcrossChunks(t *testing.T) {
 	}
 	if streamed != "最终[已脱敏]" {
 		t.Fatalf("replacement text = %q", streamed)
+	}
+}
+
+func TestNonInteractiveProgressPrecedesAcceptance(t *testing.T) {
+	p, req := genericFixture(t, "non-interactive", "progress")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var stages []domain.LivePhase
+	accepted := false
+	receipt, err := p.Run(ctx, req, func(event domain.ProviderEvent) error {
+		if event.AcceptedAt != nil {
+			accepted = true
+		}
+		if event.Activity == nil {
+			return nil
+		}
+		if accepted {
+			t.Error("delivery accepted before non-interactive receipt verification")
+		}
+		stage := event.Activity.Phase
+		stages = append(stages, stage)
+		if stage == domain.LiveAwaitingReceipt {
+			if !awaitFixture(ctx, req.CWD, "input-received") {
+				return errors.New("fixture did not receive input")
+			}
+			return os.WriteFile(filepath.Join(req.CWD, "release"), nil, 0600)
+		}
+		return nil
+	})
+	if want := []domain.LivePhase{domain.LiveAwaitingReceipt, domain.LiveCheckingReceipt}; !reflect.DeepEqual(stages, want) {
+		t.Fatalf("live stages = %v, want %v", stages, want)
+	}
+	if err != nil || !accepted || receipt.AcceptedAt == nil || receipt.State != domain.RunSucceeded || receipt.Text != "reply" {
+		t.Fatalf("terminal receipt = %+v, err = %v", receipt, err)
 	}
 }

@@ -237,7 +237,7 @@ func TestProviderFixture(t *testing.T) {
 			result(start)
 			if mode == "stream" {
 				event("item/started", map[string]any{"turnId": turnID, "item": map[string]any{
-					"id": "cmd-1", "type": "commandExecution", "status": "inProgress", "command": "restricted command content",
+					"id": "cmd-1", "type": "commandExecution", "status": "inProgress", "command": "/usr/bin/git diff -- synthetic-secret",
 				}})
 				event("item/commandExecution/outputDelta", map[string]any{
 					"turnId": turnID, "itemId": "cmd-1", "delta": "private output",
@@ -355,7 +355,7 @@ func TestProviderFixture(t *testing.T) {
 				emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{
 					"type": "text_delta", "contentIndex": 1, "delta": "答",
 				}})
-				emit(map[string]any{"type": "tool_execution_start", "toolCallId": "call-pi", "toolName": "bash", "args": map[string]string{"command": "restricted command content"}})
+				emit(map[string]any{"type": "tool_execution_start", "toolCallId": "call-pi", "toolName": "bash", "args": map[string]string{"command": "go test ./... --token=synthetic-secret"}})
 				emit(map[string]any{"type": "tool_execution_update", "toolCallId": "call-pi", "toolName": "bash", "partialResult": "private output"})
 				emit(map[string]any{"type": "tool_execution_end", "toolCallId": "call-pi", "toolName": "bash", "isError": true, "result": "private result"})
 				emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{

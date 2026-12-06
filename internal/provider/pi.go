@@ -266,6 +266,7 @@ type piFrame struct {
 	Message               json.RawMessage
 	AssistantMessageEvent struct{ Type, Delta string }
 	ToolCallID, ToolName  string
+	Args                  json.RawMessage
 	IsError               *bool
 }
 
@@ -397,7 +398,7 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 	var lastStop string
 	var settled *bool
 	accepted, sawAssistant := false, false
-	activity := activitySink{event: event, token: req.MCPToken}
+	activity := activitySink{event: event, token: req.MCPToken, cwd: req.CWD}
 	var liveStarted, liveAssistant, newText bool
 	for !accepted || settled == nil {
 		var frame piFrame
@@ -556,5 +557,15 @@ func publishPiTool(activity *activitySink, frame piFrame) error {
 			state = domain.LiveToolFailed
 		}
 	}
-	return activity.tool(frame.ToolCallID, kind, state)
+	details := domain.LiveToolDetails{Name: frame.ToolName}
+	var args struct{ Path, Command string }
+	if len(frame.Args) <= 4096 && json.Unmarshal(frame.Args, &args) == nil {
+		switch kind {
+		case domain.LiveCommand:
+			details.Summary = commandActivitySummary(args.Command)
+		case domain.LiveRead, domain.LiveWrite, domain.LiveEdit:
+			details.Summary = activity.fileSummary(args.Path)
+		}
+	}
+	return activity.tool(frame.ToolCallID, kind, state, details)
 }

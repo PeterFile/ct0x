@@ -99,7 +99,7 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	for _, t := range recovery {
 		s.events.PublishLiveActivity(t.Scope, t.ID, t.MemberID, domain.ProviderActivity{State: domain.RunStarting})
-		s.events.FinishLiveActivity(t.ID, t.State)
+		s.events.FinishLiveActivity(t.ID, t.State, t.Reason)
 	}
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.runtime = ctx
@@ -719,7 +719,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 		frozen := domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, Reason: "执行回执落盘失败，等待对账"}
 		if freezeErr := s.finishRun(saveCtx, job, frozen, plan); freezeErr != nil {
 			slog.Error("执行冻结落盘失败", "turn_id", job.turn.ID, "error", freezeErr)
-			s.events.FinishLiveActivity(job.turn.ID, "")
+			s.events.FinishLiveActivity(job.turn.ID, "", "")
 		}
 	}
 }
@@ -735,12 +735,39 @@ func (s *Service) publishProviderActivity(job run, event domain.ProviderEvent) {
 	if usesTaskLocalContext(job.wakeup.Reason) {
 		update.Text = ""
 		update.ReplaceText = false
+		if update.Tool != nil {
+			tool := *update.Tool
+			tool.LiveToolDetails = domain.LiveToolDetails{}
+			update.Tool = &tool
+		}
 	}
 	update.AttemptID, update.State = job.attempt.ID, ""
 	if event.AcceptedAt != nil {
 		update.State = domain.RunRunning
 	}
 	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, update)
+}
+
+func liveRunReason(turn domain.Turn, wakeupReason, token string) string {
+	var fallback string
+	switch turn.State {
+	case domain.RunUnknown:
+		fallback = "执行结果待核对，请查看运行日志。"
+	case domain.RunNotStarted:
+		fallback = "提供方未能启动，请查看运行日志。"
+	case domain.RunFailed:
+		fallback = "提供方报告执行失败，请查看运行日志。"
+	case domain.RunTruncated:
+		fallback = "提供方未完成本轮回复，请查看运行日志。"
+	default:
+		return ""
+	}
+	reason := turn.Reason
+	if usesTaskLocalContext(wakeupReason) || reason == "" || strings.ContainsAny(reason, "/\\\r\n\x00") ||
+		(token != "" && strings.Contains(reason, token)) {
+		return fallback
+	}
+	return reason
 }
 
 func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) (*domain.Worktree, error) {
@@ -1030,6 +1057,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 	}
 	var finalState domain.RunState
+	var finalReason string
 	var compact *sessionCompaction
 	s.executionAdmission.Lock()
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -1219,6 +1247,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		emit(events, domain.EventTurn, t.Scope, t.ID)
 		finalState = t.State
+		finalReason = liveRunReason(t, job.wakeup.Reason, plan.request.MCPToken)
 		return s.observeProviderRun(tx, events, job, t.State, receipt, plan.request.NativeSessionID)
 	})
 	if err == nil && compact != nil {
@@ -1226,7 +1255,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	}
 	s.executionAdmission.Unlock()
 	if err == nil {
-		s.events.FinishLiveActivity(job.turn.ID, finalState)
+		s.events.FinishLiveActivity(job.turn.ID, finalState, finalReason)
 		if compact != nil {
 			s.startCompaction(*compact)
 		}

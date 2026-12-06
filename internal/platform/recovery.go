@@ -388,6 +388,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			}
 		}
 	}
+	const reason = "已核对进程与文件证据"
 	result, err := mutate(ctx, s, "reconcile_attempt:"+string(id), domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ReconcileResult, error) {
 		a, t, err := execution(tx, project, id)
 		if err != nil {
@@ -508,7 +509,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if err := tx.InsertAudit(audit); err != nil {
 			return out, err
 		}
-		t.State, t.UpdatedAt, t.Reason = domain.RunFailedReconciled, at, "已核对进程与文件证据"
+		t.State, t.UpdatedAt, t.Reason = domain.RunFailedReconciled, at, reason
 		if a.CancelRequestedAt != nil {
 			t.State = domain.RunAbortedAfterCrash
 		}
@@ -534,7 +535,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		return domain.ReconcileResult{Attempt: a, Mode: in.Mode, AuditID: audit.ID}, nil
 	})
 	if err == nil {
-		s.events.FinishLiveActivity(first.ID, result.Attempt.State)
+		s.events.FinishLiveActivity(first.ID, result.Attempt.State, reason)
 		if snapshot.darwin != nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
