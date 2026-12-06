@@ -137,6 +137,7 @@ func nativeExecutionRoots(r domain.Reader, project domain.Project, worktree *dom
 			if root.Writable {
 				preferred = path
 				scope.GitControlFile = filepath.Join(path, ".git")
+				scope.WorktreeGit = &domain.NativeWorktreeGit{SourceRoot: project.RootPath, BaseCommit: worktree.BaseCommit}
 			}
 		} else if worktree != nil && root.Writable &&
 			(containsPath(grant.ResolvedRoot, project.RootPath) || containsPath(project.RootPath, grant.ResolvedRoot)) {

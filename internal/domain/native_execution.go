@@ -10,7 +10,13 @@ type NativeExecutionScope struct {
 	NodeID         ExecutionNodeID
 	WorkingDir     string
 	Roots          []NativeExecutionRoot
-	GitControlFile string `json:"GitControlFile,omitempty"`
+	GitControlFile string             `json:"GitControlFile,omitempty"`
+	WorktreeGit    *NativeWorktreeGit `json:"WorktreeGit,omitempty"`
+}
+
+type NativeWorktreeGit struct {
+	SourceRoot string
+	BaseCommit string
 }
 
 func (scope NativeExecutionScope) Fingerprint() string {

@@ -16,6 +16,14 @@ type Spec struct {
 	IsolateCompanion     bool
 	ExpectedRootKeys     map[string]string
 	Terminal             *TerminalSize
+	WorktreeGit          *WorktreeGitView
+}
+
+type WorktreeGitView struct {
+	Directory string
+	Marker    string
+	CommonDir string
+	Git       string
 }
 
 type Receipt struct {

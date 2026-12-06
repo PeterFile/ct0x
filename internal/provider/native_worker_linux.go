@@ -5,27 +5,43 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/localsandbox"
+	"agentworkspace/internal/workspacefs"
 )
 
 type nativeWorker struct {
 	cmd         *exec.Cmd
 	attestation *localsandbox.Attestation
 	lease       *domain.NativeWorkerLease
+	gitView     *workspacefs.NativeWorktreeGitView
 }
 
 func startNativeWorker(ctx context.Context, request domain.RunRequest, executable string, args []string,
-	spec localsandbox.Spec, in, out, diagnostics *os.File, notify func(domain.ProviderEvent) error, inherited ...*os.File) (*nativeWorker, error) {
+	spec localsandbox.Spec, in, out, diagnostics *os.File, notify func(domain.ProviderEvent) error, inherited ...*os.File) (worker *nativeWorker, err error) {
 	if request.NativeScope == nil || notify == nil {
 		return nil, domain.Invalid
 	}
 	spec.WorkingDir = request.NativeScope.WorkingDir
-	if path := request.NativeScope.GitControlFile; path != "" {
-		spec.ReadOnlyFiles = append(spec.ReadOnlyFiles, path)
+	var gitView *workspacefs.NativeWorktreeGitView
+	defer func() {
+		if gitView != nil && worker == nil {
+			err = errors.Join(err, gitView.Close())
+		}
+	}()
+	if binding := request.NativeScope.WorktreeGit; binding != nil || request.NativeScope.GitControlFile != "" {
+		if binding == nil || request.NativeScope.GitControlFile != filepath.Join(spec.WorkingDir, ".git") {
+			return nil, domain.PreconditionFailed
+		}
+		gitView, err = workspacefs.PrepareNativeWorktreeGit(ctx, binding.SourceRoot, spec.WorkingDir, binding.BaseCommit, filepath.Dir(spec.PrivateDir))
+		if err != nil {
+			return nil, err
+		}
+		spec.WorktreeGit = &localsandbox.WorktreeGitView{Directory: gitView.Directory, Marker: gitView.Marker, CommonDir: gitView.CommonDir, Git: gitView.Git}
 	}
 	spec.ReadOnlyRoots = nil
 	spec.WritableRoots = nil
@@ -51,7 +67,7 @@ func startNativeWorker(ctx context.Context, request domain.RunRequest, executabl
 	if err := cmd.Start(); err != nil {
 		return nil, errors.Join(err, fence.Close())
 	}
-	worker := &nativeWorker{cmd: cmd, attestation: fence}
+	worker = &nativeWorker{cmd: cmd, attestation: fence, gitView: gitView}
 	readyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	ready, err := fence.Ready(readyCtx)
@@ -95,6 +111,10 @@ func (worker *nativeWorker) stop(ctx context.Context) (*domain.NativeWorkerRecei
 		if !errors.As(err, &stopped) {
 			waited = err
 		}
+	}
+	if worker.gitView != nil && (drained || worker.lease == nil) {
+		closeErr = errors.Join(closeErr, worker.gitView.Close())
+		worker.gitView = nil
 	}
 	if worker.lease == nil {
 		return nil, errors.Join(closeErr, waited)

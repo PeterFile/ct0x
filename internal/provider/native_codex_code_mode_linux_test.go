@@ -88,20 +88,28 @@ func runCodexCodeModeFixture(t *testing.T, selection domain.ProviderSelection, m
 			t.Fatal(err)
 		}
 	}
+	var gitBinding *domain.NativeWorktreeGit
+	var olderCommit string
+	if !rejectLease {
+		project, gitBinding, olderCommit = nativeLinkedGitFixture(t, project, "sha1")
+	}
 	canonical, resource, _, err := workspacefs.ResolveRoot(project)
 	if err != nil {
 		t.Fatal(err)
 	}
 	scope := &domain.NativeExecutionScope{WorkingDir: canonical, NodeID: "local", Roots: []domain.NativeExecutionRoot{
 		{GrantID: "fixture", ResourceKey: resource, Path: canonical, Writable: true},
-	}}
+	}, WorktreeGit: gitBinding}
+	if gitBinding != nil {
+		scope.GitControlFile = filepath.Join(canonical, ".git")
+	}
 	req := domain.RunRequest{ProviderID: "codex", CWD: canonical, Model: modelID,
 		SessionID: "codex-code-mode-fixture", Prompt: "Complete the fixed local Codex tool fixture.", NativeScope: scope}
 	classic := modelID == codexClassicTestModel
 
 	var leaseAllowed atomic.Bool
 	var requests, apiDials, chatgptDials, metadataRequests atomic.Int32
-	command := codexCodeModeFixtureCommand(authPath, siblingPath)
+	command := nativeWorktreeGitChecks(gitBinding, olderCommit) + codexCodeModeFixtureCommand(authPath, siblingPath)
 	model, ca := startCodexCodeModeFixtureModel(t, modelID, command, &leaseAllowed, &requests, &metadataRequests)
 	defer model.Close()
 	var control domain.ProcessIdentity

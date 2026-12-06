@@ -86,6 +86,17 @@ func TestLinuxSandboxScopeAndDrain(t *testing.T) {
 	}
 	env := "-test.run=^TestLinuxSandboxPayload$"
 	args := []string{env, "--", work, input, sibling, host, private, goRoot}
+	t.Run("reject-read-only-parent-of-real-git-common", func(t *testing.T) {
+		common := filepath.Join(input, "source", ".git")
+		if err := os.MkdirAll(common, 0700); err != nil {
+			t.Fatal(err)
+		}
+		withGit := spec
+		withGit.WorktreeGit = &WorktreeGitView{CommonDir: common}
+		if _, err := Command(exe, args, withGit); err == nil || !strings.Contains(err.Error(), "与保护路径重叠") {
+			t.Fatalf("read grant exposing the source Git common directory was accepted: %v", err)
+		}
+	})
 	t.Run("withdraw-before-permit", func(t *testing.T) {
 		cmd, a := startSandbox(t, exe, args, spec, nil)
 		if err := a.Close(); err != nil {
