@@ -5,9 +5,11 @@ import "context"
 type LivePhase string
 
 const (
-	LiveThinking   LivePhase = "thinking"
-	LiveResponding LivePhase = "responding"
-	LiveWorking    LivePhase = "working"
+	LiveThinking        LivePhase = "thinking"
+	LiveResponding      LivePhase = "responding"
+	LiveWorking         LivePhase = "working"
+	LiveAwaitingReceipt LivePhase = "awaiting_receipt"
+	LiveCheckingReceipt LivePhase = "checking_receipt"
 )
 
 type LiveToolKind string
@@ -39,13 +41,20 @@ type ProviderActivity struct {
 	Tool        *ProviderToolActivity
 }
 
+type LiveToolDetails struct {
+	Name    string `json:"name,omitempty"`
+	Summary string `json:"summary,omitempty"`
+}
+
 type ProviderToolActivity struct {
 	Key   string
 	Kind  LiveToolKind
 	State LiveToolState
+	LiveToolDetails
 }
 
 type LiveToolActivity struct {
+	LiveToolDetails
 	Index int           `json:"index"`
 	Kind  LiveToolKind  `json:"kind"`
 	State LiveToolState `json:"state"`
@@ -54,6 +63,7 @@ type LiveToolActivity struct {
 type LiveActivityFrame struct {
 	Scope
 	State        RunState           `json:"state,omitempty"`
+	Reason       string             `json:"reason,omitempty"`
 	TurnID       ID                 `json:"turn_id"`
 	AttemptID    ID                 `json:"attempt_id,omitempty"`
 	MemberID     ID                 `json:"member_id,omitempty"`

@@ -23,7 +23,7 @@ type acpConnection struct {
 	text          strings.Builder
 	accept        func() error
 	accepted      bool
-	activity      activitySink
+	activity      *activitySink
 	openCodeModel string
 }
 
@@ -280,15 +280,18 @@ func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 		return nil
 	}
 	var sessionID, kind string
-	var content, toolID, toolKind, toolStatus json.RawMessage
+	var content, toolID, toolName, toolKind, toolStatus, toolLocations, toolInput json.RawMessage
 	fields := acpFields{
 		"sessionId": &sessionID,
 		"update": &acpFields{
 			"sessionUpdate": &kind,
 			"content":       &content,
 			"toolCallId":    &toolID,
+			"name":          &toolName,
 			"kind":          &toolKind,
 			"status":        &toolStatus,
+			"locations":     &toolLocations,
+			"rawInput":      &toolInput,
 		},
 	}
 	if fields.UnmarshalJSON(frame.Params) != nil || sessionID == "" || kind == "" {
@@ -305,7 +308,7 @@ func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 		return nil
 	case "tool_call", "tool_call_update":
 		if live {
-			return a.publishTool(kind, toolID, toolKind, toolStatus)
+			return a.publishTool(kind, toolID, toolName, toolKind, toolStatus, toolLocations, toolInput)
 		}
 		return nil
 	case "agent_message_chunk":
@@ -337,7 +340,7 @@ func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 	return nil
 }
 
-func (a *acpConnection) publishTool(updateKind string, rawID, rawKind, rawStatus json.RawMessage) error {
+func (a *acpConnection) publishTool(updateKind string, rawID, rawName, rawKind, rawStatus, rawLocations, rawInput json.RawMessage) error {
 	var id, kind, status string
 	if json.Unmarshal(rawID, &id) != nil || (rawStatus != nil && json.Unmarshal(rawStatus, &status) != nil) {
 		return nil
@@ -376,7 +379,22 @@ func (a *acpConnection) publishTool(updateKind string, rawID, rawKind, rawStatus
 	default:
 		return nil
 	}
-	return a.activity.tool(id, tool, state)
+	var details domain.LiveToolDetails
+	if rawName != nil {
+		_ = json.Unmarshal(rawName, &details.Name)
+	}
+	if tool == domain.LiveCommand {
+		var input struct{ Command string }
+		if len(rawInput) <= 4096 && json.Unmarshal(rawInput, &input) == nil {
+			details.Summary = commandActivitySummary(input.Command)
+		}
+	} else if tool == domain.LiveRead || tool == domain.LiveEdit {
+		var locations []struct{ Path string }
+		if len(rawLocations) <= 4096 && json.Unmarshal(rawLocations, &locations) == nil && len(locations) == 1 {
+			details.Summary = a.activity.fileSummary(locations[0].Path)
+		}
+	}
+	return a.activity.tool(id, tool, state, details)
 }
 
 func (a *acpConnection) replyToRequest(frame acpFrame) error {

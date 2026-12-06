@@ -524,23 +524,24 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		}
 	}
 
+	activity := activitySink{token: req.MCPToken, cwd: req.CWD, event: func(e domain.ProviderEvent) error {
+		e.Selection = selection
+		return event(e)
+	}}
 	var result adapterResult
 	var acp acpConnection
 	var onFrame func(json.RawMessage) error
 	if d.Transport == TransportACP {
 		acp = acpConnection{
 			w: w, cancel: run.cancel, accept: func() error { return acknowledge(&receipt, event) }, openCodeModel: openCodeModel,
-			activity: activitySink{token: req.MCPToken, event: func(e domain.ProviderEvent) error {
-				e.Selection = selection
-				return event(e)
-			}},
+			activity: &activity,
 		}
 		result, err = acp.run(req, mcp)
 		if result.accepted {
 			onFrame = acp.trailingFrame
 		}
 	} else {
-		result, err = runNonInteractive(w, req, run.cancel)
+		result, err = runNonInteractive(w, req, run.cancel, &activity)
 	}
 	exitCode, absent, frameErr := w.finish(onFrame)
 	if launch != nil {
@@ -555,8 +556,8 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	if ctx.Err() != nil {
 		return receipt, ctx.Err()
 	}
-	if absent && acp.activity.err != nil {
-		return receipt, acp.activity.err
+	if absent && activity.err != nil {
+		return receipt, activity.err
 	}
 	if !absent || result.state == "" || exitCode != result.exitCode {
 		return receipt, protocolError

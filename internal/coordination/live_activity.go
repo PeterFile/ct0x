@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
@@ -109,7 +110,7 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 		}
 	}
 	switch update.Phase {
-	case domain.LiveThinking, domain.LiveResponding, domain.LiveWorking:
+	case domain.LiveThinking, domain.LiveResponding, domain.LiveWorking, domain.LiveAwaitingReceipt, domain.LiveCheckingReceipt:
 		changed = changed || r.phase != update.Phase
 		r.phase = update.Phase
 	}
@@ -145,6 +146,10 @@ func (r *liveTurn) updateTool(update domain.ProviderToolActivity) bool {
 	default:
 		kind = ""
 	}
+	details := domain.LiveToolDetails{
+		Name:    liveLabel(update.Name, 40),
+		Summary: liveLabel(update.Summary, 96),
+	}
 	for i := range r.tools {
 		tool := &r.tools[i]
 		if tool.key != update.Key {
@@ -159,10 +164,16 @@ func (r *liveTurn) updateTool(update domain.ProviderToolActivity) bool {
 		if kind == "" {
 			kind = tool.row.Kind
 		}
-		if tool.row.State == update.State && tool.row.Kind == kind {
+		if details.Name == "" {
+			details.Name = tool.row.Name
+		}
+		if details.Summary == "" {
+			details.Summary = tool.row.Summary
+		}
+		if tool.row.State == update.State && tool.row.Kind == kind && tool.row.LiveToolDetails == details {
 			return false
 		}
-		tool.row.State, tool.row.Kind = update.State, kind
+		tool.row.State, tool.row.Kind, tool.row.LiveToolDetails = update.State, kind, details
 		return true
 	}
 	if kind == "" {
@@ -179,22 +190,33 @@ func (r *liveTurn) updateTool(update domain.ProviderToolActivity) bool {
 	}
 	r.toolIndex++
 	r.tools = append(r.tools, liveTool{key: strings.Clone(update.Key), row: domain.LiveToolActivity{
-		Index: r.toolIndex, Kind: kind, State: update.State,
+		Index: r.toolIndex, Kind: kind, State: update.State, LiveToolDetails: details,
 	}})
 	return true
 }
 
-func (b *Events) FinishLiveActivity(turnID domain.ID, state domain.RunState) {
+func liveLabel(label string, maxBytes int) string {
+	if label == "" || len(label) > maxBytes || strings.ContainsFunc(label, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune(" -._/()", r)
+	}) {
+		return ""
+	}
+	return strings.Clone(label)
+}
+
+func (b *Events) FinishLiveActivity(turnID domain.ID, state domain.RunState, reason string) {
+	reason = liveReason(reason)
 	b.liveMu.Lock()
 	defer b.liveMu.Unlock()
 	run := b.liveTurns[turnID]
 	if run == nil {
 		closed, found := b.closedLiveTurns[turnID]
-		if !found || closed.frame.State == state {
+		if !found || closed.frame.State != domain.RunUnknown ||
+			(state != domain.RunFailedReconciled && state != domain.RunAbortedAfterCrash) {
 			return
 		}
 		closed.frame.Sequence++
-		closed.frame.State = state
+		closed.frame.State, closed.frame.Reason = state, reason
 		b.closedLiveTurns[turnID] = closed
 		b.notifyActivity(closed.frame.Scope)
 		return
@@ -220,9 +242,17 @@ func (b *Events) FinishLiveActivity(turnID domain.ID, state domain.RunState) {
 	b.liveOrder++
 	b.closedLiveTurns[turnID] = closedLiveTurn{order: b.liveOrder, frame: domain.LiveActivityFrame{
 		Scope: run.scope, TurnID: turnID, MemberID: run.memberID, AttemptID: run.attemptID,
-		Sequence: run.sequence + 1, State: state, Closed: true,
+		Sequence: run.sequence + 1, State: state, Reason: reason, Closed: true,
 	}}
 	b.notifyActivity(run.scope)
+}
+
+func liveReason(reason string) string {
+	const maxReasonBytes = 384
+	if len(reason) > maxReasonBytes || !utf8.ValidString(reason) || strings.ContainsFunc(reason, unicode.IsControl) {
+		return ""
+	}
+	return strings.Clone(reason)
 }
 
 func retainedActivityState(state domain.RunState) bool {

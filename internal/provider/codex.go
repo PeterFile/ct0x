@@ -237,6 +237,8 @@ type codexTurn struct {
 type codexItem struct {
 	ID, Type, Text, Status string
 	Command, Cwd           string
+	Tool                   string
+	Changes                []struct{ Path string }
 	ExitCode               *int
 }
 type codexTurnEvents struct {
@@ -372,7 +374,7 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 			return t.activity.emit(domain.ProviderActivity{Phase: domain.LiveWorking})
 		}
 		if kind, state := codexToolKind(e.Item.Type), codexCompletedToolState(e.Item); kind != "" && state != "" {
-			return t.activity.tool(e.Item.ID, kind, state)
+			return t.activity.tool(e.Item.ID, kind, state, t.activity.codexDetails(e.Item))
 		}
 	case "turn/completed":
 		if e.Turn == nil || t.terminal != nil {
@@ -461,7 +463,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		t.baseline = &domain.Usage{}
 	}
 	if !compact {
-		t.activity = activitySink{event: event, token: req.MCPToken}
+		t.activity = activitySink{event: event, token: req.MCPToken, cwd: req.CWD}
 	}
 	defer func() {
 		r.Usage = usageDelta(t.lastTotal, t.baseline)

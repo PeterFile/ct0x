@@ -134,7 +134,7 @@ func TestLiveActivitySSESharesFactsAndResumesSelectedChannel(t *testing.T) {
 			tail.TurnID, tail.Replace, tail.Cropped, tail.Sequence, len(tail.Text))
 	}
 
-	bus.FinishLiveActivity("run", domain.RunSucceeded)
+	bus.FinishLiveActivity("run", domain.RunSucceeded, "")
 	closed := readLiveActivity(t, readLiveSSEFrame(t, scanner))
 	if closed.TurnID != "run" || !closed.Closed || closed.State != domain.RunSucceeded || closed.Sequence <= tail.Sequence {
 		t.Fatalf("completed run did not clear: %+v", closed)
@@ -142,9 +142,9 @@ func TestLiveActivitySSESharesFactsAndResumesSelectedChannel(t *testing.T) {
 	_ = res.Body.Close()
 
 	bus.PublishLiveActivity(selected, "failed-run", "member", domain.ProviderActivity{State: domain.RunRunning})
-	bus.FinishLiveActivity("failed-run", domain.RunFailed)
+	bus.FinishLiveActivity("failed-run", domain.RunFailed, "本频道执行失败")
 	bus.PublishLiveActivity(otherChannel, "foreign-channel-run", "another-member", domain.ProviderActivity{State: domain.RunRunning})
-	bus.FinishLiveActivity("foreign-channel-run", domain.RunFailed)
+	bus.FinishLiveActivity("foreign-channel-run", domain.RunFailed, "其它频道执行失败")
 	bus.Publish(domain.Event{Type: domain.EventMessage, Scope: otherProject, EntityID: "missed-fact"})
 	_, scanner = open(fact.id)
 	gotFailure, gotReplay := false, false
@@ -153,7 +153,7 @@ func TestLiveActivitySSESharesFactsAndResumesSelectedChannel(t *testing.T) {
 		switch frame.kind {
 		case "activity":
 			activity := readLiveActivity(t, frame)
-			if gotFailure || activity.TurnID != "failed-run" || activity.Scope != selected || !activity.Closed || activity.State != domain.RunFailed {
+			if gotFailure || activity.TurnID != "failed-run" || activity.Scope != selected || !activity.Closed || activity.State != domain.RunFailed || activity.Reason != "本频道执行失败" {
 				t.Fatalf("reconnected activity: %+v", activity)
 			}
 			gotFailure = true
