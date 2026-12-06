@@ -24,6 +24,7 @@ type executableKey struct {
 type executableBinding struct {
 	selection     domain.ProviderSelection
 	piAccount     piAccountBinding
+	piNative      piNativeBinding
 	files         []executableFile
 	contentSHA256 string
 	fromMetadata  bool
@@ -36,6 +37,31 @@ type executableFile struct {
 	mode              uint32
 	size              int64
 	modified, changed unix.Timespec
+}
+
+type piNativeAsset struct {
+	file   executableFile
+	digest [32]byte
+}
+
+type piNativeBinding struct {
+	assets    [3]piNativeAsset
+	candidate bool
+	ready     bool
+}
+
+func (p *piNativeBinding) bound() bool {
+	return p.assets[0].file.path != ""
+}
+
+func (a piNativeAsset) current() bool {
+	path := a.file.path
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || real != path {
+		return false
+	}
+	current, err := executableStat(path)
+	return err == nil && current == a.file
 }
 
 func executableStat(path string) (executableFile, error) {
@@ -66,6 +92,13 @@ func (b *executableBinding) identity(contentSHA256 string) string {
 	}
 	for _, file := range b.files[1:] {
 		identity += "/" + file.fingerprint()
+	}
+	if b.piNative.bound() {
+		digest := sha256.New()
+		for _, asset := range b.piNative.assets {
+			fmt.Fprintln(digest, asset.file.path, asset.file.fingerprint(), hex.EncodeToString(asset.digest[:]))
+		}
+		identity += "/pi-assets:" + hex.EncodeToString(digest.Sum(nil))
 	}
 	return identity
 }
@@ -104,6 +137,13 @@ func (b *executableBinding) current() bool {
 		file, err := executableStat(prior.path)
 		if err != nil || file != prior {
 			return false
+		}
+	}
+	if b.piNative.bound() {
+		for _, asset := range b.piNative.assets {
+			if !asset.current() {
+				return false
+			}
 		}
 	}
 	return true
@@ -186,6 +226,7 @@ func (p *Provider) rememberExecutable(binding *executableBinding) {
 	}
 	key := executableKey{binding.selection.ID, binding.selection.Path}
 	if prior := p.bindings[key]; prior != nil && prior.selection == binding.selection && prior.piAccount == binding.piAccount && prior.accountReady == binding.accountReady &&
+		prior.piNative == binding.piNative &&
 		prior.contentSHA256 == binding.contentSHA256 && slices.Equal(prior.files, binding.files) {
 		binding = prior
 	}

@@ -38,6 +38,20 @@ func supported(version string, min [3]int) bool {
 	return match[4] == ""
 }
 
+func verifyCLICompatibility(ctx context.Context, cli nativeCLI, binding *executableBinding) bool {
+	version := binding.version()
+	if supported(version, cli.minimum) {
+		return true
+	}
+	if cli.id != "pi" || !versionPattern.MatchString(version) {
+		return false
+	}
+	if !binding.piNative.ready {
+		probeNativePiControl(ctx, binding)
+	}
+	return binding.piNative.ready && binding.current()
+}
+
 func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -63,6 +77,7 @@ func (p *Provider) ProbeProvider(ctx context.Context, id string) (domain.Provide
 }
 
 func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.ProviderStatus) {
+	parent := ctx
 	s := domain.ProviderStatus{ID: cli.id, Name: cli.name, Transport: cli.transport}
 	if s.ID == "pi" {
 		s.PiModel = p.piModelChoice()
@@ -134,7 +149,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		s.Evidence = "所选版本已变化或无法确认，请重新选择"
 		return s
 	}
-	if !supported(version, cli.minimum) {
+	if !verifyCLICompatibility(ctx, cli, binding) {
 		s.Evidence = "无法确认程序版本兼容"
 		return s
 	}
@@ -149,11 +164,21 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		if out.Install != domain.InstallPresent {
 			return
 		}
+		remember := ctx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume)
+		if remember && out.ID == "pi" {
+			if !binding.piNative.ready {
+				probeNativePiControl(parent, binding)
+			}
+			if !binding.current() {
+				out = changedExecutable
+				return
+			}
+		}
 		out.ExecutableIdentity = binding.identity(binding.contentSHA256)
 		if out.ID == "codex" {
 			out.NativeExecution = codexInstalledNativeReadiness(ctx, out.Version, path)
 		}
-		if ctx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume) {
+		if remember {
 			if selected && binding.fromMetadata {
 				out.DiscoveredExecutableIdentity = binding.identity("")
 			}
