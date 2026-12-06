@@ -191,31 +191,45 @@ type ToolDelegateInput struct {
 }
 
 type DelegationInput struct {
-	DelegateMemberID ID            `json:"delegate_member_id"`
-	Question         string        `json:"question"`
-	Artifacts        []ArtifactRef `json:"artifacts,omitempty"`
+	DelegateMemberID ID                        `json:"delegate_member_id"`
+	Question         string                    `json:"question"`
+	Artifacts        []ArtifactRef             `json:"artifacts,omitempty"`
+	DirectoryRead    *DelegationDirectoryInput `json:"directory_read,omitempty"`
+}
+
+type DelegationDirectoryInput struct {
+	GrantID ID     `json:"grant_id"`
+	Path    string `json:"path"`
+}
+
+type DelegationDirectoryRead struct {
+	DelegationDirectoryInput
+	ParentRoot string `json:"-"`
+	ParentKey  string `json:"-"`
+	RootKey    string `json:"-"`
 }
 
 type WorkDelegation struct {
 	ID ID `json:"id"`
 	Scope
-	TaskID              ID            `json:"task_id"`
-	TaskRevision        int64         `json:"task_revision"`
-	AssignmentID        ID            `json:"assignment_id"`
-	MandateID           ID            `json:"mandate_id"`
-	AuthorityGeneration int64         `json:"authority_generation"`
-	OwnerMemberID       ID            `json:"owner_member_id"`
-	AuthorID            ID            `json:"author_id"`
-	AuthorTurnID        ID            `json:"author_turn_id"`
-	AuthorAttemptID     ID            `json:"author_attempt_id"`
-	DelegateMemberID    ID            `json:"delegate_member_id"`
-	Question            string        `json:"question"`
-	Artifacts           []ArtifactRef `json:"artifacts,omitempty"`
-	NoticeMessageID     ID            `json:"notice_message_id,omitempty"`
-	Status              string        `json:"status"`
-	CreatedAt           time.Time     `json:"created_at"`
-	DeliveryID          ID            `json:"delivery_id,omitempty"`
-	MaxDelegations      int           `json:"-"`
+	TaskID              ID                       `json:"task_id"`
+	TaskRevision        int64                    `json:"task_revision"`
+	AssignmentID        ID                       `json:"assignment_id"`
+	MandateID           ID                       `json:"mandate_id"`
+	AuthorityGeneration int64                    `json:"authority_generation"`
+	OwnerMemberID       ID                       `json:"owner_member_id"`
+	AuthorID            ID                       `json:"author_id"`
+	AuthorTurnID        ID                       `json:"author_turn_id"`
+	AuthorAttemptID     ID                       `json:"author_attempt_id"`
+	DelegateMemberID    ID                       `json:"delegate_member_id"`
+	Question            string                   `json:"question"`
+	Artifacts           []ArtifactRef            `json:"artifacts,omitempty"`
+	DirectoryRead       *DelegationDirectoryRead `json:"directory_read,omitempty"`
+	NoticeMessageID     ID                       `json:"notice_message_id,omitempty"`
+	Status              string                   `json:"status"`
+	CreatedAt           time.Time                `json:"created_at"`
+	DeliveryID          ID                       `json:"delivery_id,omitempty"`
+	MaxDelegations      int                      `json:"-"`
 }
 
 type ToolHandbackInput struct {

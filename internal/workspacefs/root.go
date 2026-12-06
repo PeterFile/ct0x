@@ -120,9 +120,39 @@ func ResolveRoot(path string) (canonical, resourceKey string, identity os.FileIn
 	if err != nil || !identity.IsDir() {
 		return "", "", nil, errors.Join(ErrRootChanged, err)
 	}
+	resourceKey, err = directoryResourceKey(identity)
+	return canonical, resourceKey, identity, err
+}
+
+func (r *Root) ResolveDirectory(name string) (localPath, resourceKey string, identity os.FileInfo, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !validPath(name, true) {
+		return "", "", nil, ErrPath
+	}
+	if err := r.checkRoot(); err != nil {
+		return "", "", nil, err
+	}
+	child, err := r.openDir(name)
+	if err != nil {
+		return "", "", nil, err
+	}
+	defer child.Close()
+	identity, err = child.Stat(".")
+	if err != nil {
+		return "", "", nil, err
+	}
+	if err := r.verifyDir(name, child); err != nil {
+		return "", "", nil, err
+	}
+	resourceKey, err = directoryResourceKey(identity)
+	return filepath.Join(r.path, filepath.FromSlash(name)), resourceKey, identity, err
+}
+
+func directoryResourceKey(identity os.FileInfo) (string, error) {
 	stat, ok := identity.Sys().(*syscall.Stat_t)
 	if !ok {
-		return "", "", nil, ErrRootChanged
+		return "", ErrRootChanged
 	}
-	return canonical, fmt.Sprintf("workspace:%d:%d", stat.Dev, stat.Ino), identity, nil
+	return fmt.Sprintf("workspace:%d:%d", stat.Dev, stat.Ino), nil
 }

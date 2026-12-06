@@ -176,7 +176,7 @@ func currentMemberAccess(r domain.Reader, a access, tool domain.ToolName, write 
 		}
 		if a.task.Assignment.MemberID != a.member.ID {
 			switch tool {
-			case domain.ToolHandbackWork, domain.ToolReadArtifact, domain.ToolPublishArtifact:
+			case domain.ToolHandbackWork, domain.ToolReadArtifact, domain.ToolPublishArtifact, domain.ToolListWorkspaceDirectory:
 			default:
 				return a, domain.Forbidden
 			}

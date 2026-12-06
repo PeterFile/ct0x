@@ -143,6 +143,7 @@ func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) err
 
 func (r repository) deleteScopeRows(scope domain.Scope) error {
 	for _, statement := range []string{
+		`DELETE FROM task_delegation_directory_reads WHERE delegation_id IN (SELECT id FROM task_work_delegations WHERE ` + purgeScope + `) OR grant_id IN (SELECT id FROM workspace_grants WHERE ` + purgeScope + `)`,
 		`DELETE FROM search_pending_messages WHERE sequence IN (SELECT sequence FROM messages WHERE ` + purgeScope + `)`,
 		`DELETE FROM search_message_trigram WHERE rowid IN (SELECT sequence FROM messages WHERE ` + purgeScope + `)`,
 		`DELETE FROM search_message_short WHERE rowid IN (SELECT sequence FROM messages WHERE ` + purgeScope + `)`,
