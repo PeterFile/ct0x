@@ -3,6 +3,7 @@ package routeproposal
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -23,8 +24,18 @@ var (
 //go:embed schema.json
 var responseSchema []byte
 
-func Schema() []byte {
-	return bytes.Clone(responseSchema)
+func (r Request) Schema() []byte {
+	objectives := []any{nil}
+	criteria := []string{currentMessageRef}
+	for i := 1; i < len(r.sources); i++ {
+		ref := historyReference(i)
+		objectives = append(objectives, ref)
+		criteria = append(criteria, ref)
+	}
+	objectiveJSON, _ := json.Marshal(objectives)
+	criterionJSON, _ := json.Marshal(criteria)
+	schema := bytes.ReplaceAll(responseSchema, []byte(`["$objectives"]`), objectiveJSON)
+	return bytes.ReplaceAll(schema, []byte(`["$criteria"]`), criterionJSON)
 }
 
 type Intent string

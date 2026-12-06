@@ -18,6 +18,8 @@ intent 可选值
 topic 形状为 {"kind":"timeline|existing|new|unclear","candidate_ref":null,"new_title":null}。
 existing 时填给定候选的 ref，new 时填新标题，其余情况下两个值均用 null。旧工单、引文或对照资料里的话题可能只是参考。话题以当前实际讨论的对象为准。没有确切话题用 timeline，有实质歧义用 unclear。
 
+recent_context 是带来源的话题近况，仅用来理解讨论和话题。成员的回复或其他话题的原话不能确认执行、目标或验收。
+
 goal_summary 用一句话保留当前目标和限制。speaker_refs 是给定候选 ref 的数组，最多六项，按相关性排序，可为空。
 仅当 intent=begin_work 且 text_sources 中有本人明确说明本次目标的历史原话时，objective_ref 填对应的 U 引用，否则用 null。不要把验收条件、假设或其他工作的原话当成本次目标。
 acceptance_criterion 的形状为 {"source_ref":"U0","quote":"逐字原文"}。只在 discuss、discuss_only、request_work、begin_work 或 add_constraint 中引用本人明确要求的交付验收条件。当前消息用 current_message_ref，历史原话用 text_sources 对应的 U 引用。quote 只取原文连续片段，保留标点、空白和换行，不改写、不拼接。没有明确的条件或无法绑定原话时用 null。不要从建议、引用中转述的他人意见、标题或话题摘要推断验收条件。目标和验收提案不授予执行权限。

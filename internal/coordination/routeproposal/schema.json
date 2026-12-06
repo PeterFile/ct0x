@@ -65,7 +65,7 @@
       "maxLength": 400
     },
     "objective_ref": {
-      "enum": ["U1", "U2", "U3", "U4", "U5", "U6", null]
+      "enum": ["$objectives"]
     },
     "acceptance_criterion": {
       "type": ["object", "null"],
@@ -73,7 +73,7 @@
       "required": ["source_ref", "quote"],
       "properties": {
         "source_ref": {
-          "enum": ["U0", "U1", "U2", "U3", "U4", "U5", "U6"]
+          "enum": ["$criteria"]
         },
         "quote": {
           "type": "string",

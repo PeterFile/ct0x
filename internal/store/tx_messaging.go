@@ -204,6 +204,12 @@ func historyStatement(s domain.Scope, q domain.HistoryQuery) (string, []any, err
 			AND ` + effectiveThread + `=?`
 		args = append(args, s.ThreadID, s.ProjectID, s.ChannelID, s.ThreadID, s.ThreadID)
 	}
+	if len(q.SourceKinds) != 0 {
+		query += ` AND m.source_kind IN (` + placeholders(len(q.SourceKinds)) + `)`
+		for _, kind := range q.SourceKinds {
+			args = append(args, kind)
+		}
+	}
 	query, args = optionalFilter(query, "m.id", q.MessageID, args)
 	if q.Text != "" {
 		query += ` AND instr(lower(m.content),lower(?))>0`

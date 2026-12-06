@@ -87,7 +87,7 @@ func (s *Service) sendRoutedMessage(ctx context.Context, scope domain.Scope, in 
 		if err := requireActiveScope(tx, scope); err != nil {
 			return err
 		}
-		snapshot, err := s.routeSnapshot(tx, scope, in)
+		snapshot, err := s.routeSnapshot(tx, scope, in, "")
 		if err != nil {
 			return err
 		}
@@ -156,7 +156,7 @@ func (s *Service) evaluateMessageRoute(ctx context.Context, id domain.ID, state 
 		return &messageRouteEvaluation{Failure: "消息或上下文超出模型路由范围，这条消息未安排执行"}, nil
 	}
 	err = s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
-		current, err := s.routeSnapshot(tx, envelope.Scope, envelope.Input)
+		current, err := s.routeSnapshot(tx, envelope.Scope, envelope.Input, envelope.Snapshot.ContextBefore)
 		if err != nil {
 			return err
 		}
@@ -216,7 +216,7 @@ func (s *Service) finishMessageRoute(ctx context.Context, record domain.Idempote
 				return json.Unmarshal(current.Result, &out)
 			}
 			if result.Proposal != nil {
-				snap, err := s.routeSnapshot(tx, envelope.Scope, envelope.Input)
+				snap, err := s.routeSnapshot(tx, envelope.Scope, envelope.Input, envelope.Snapshot.ContextBefore)
 				if err != nil {
 					return err
 				}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -40,6 +41,12 @@ type routeTextSource struct {
 	Revision int64
 }
 
+type routeContextSource struct {
+	routeTextSource
+	TopicID domain.ID
+	Kind    domain.SourceKind
+}
+
 type routeSnapshot struct {
 	Project         routeproposal.Project
 	ProjectRoot     string
@@ -55,6 +62,8 @@ type routeSnapshot struct {
 	Roots           []routeRoot
 	TextThread      domain.ID
 	TextSources     []routeTextSource
+	ContextBefore   string               `json:",omitempty"`
+	RecentContext   []routeContextSource `json:",omitempty"`
 }
 
 func routeIdentity(input any) string {
@@ -73,7 +82,7 @@ func loadRouteQuote(r domain.Reader, scope domain.Scope, id domain.ID) (domain.M
 	return m, nil
 }
 
-func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.MessageInput) (snap routeSnapshot, err error) {
+func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.MessageInput, contextBefore string) (snap routeSnapshot, err error) {
 	channel := domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}
 	if _, err := r.Channel(channel); err != nil {
 		return snap, err
@@ -116,7 +125,13 @@ func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.M
 	if err != nil {
 		return snap, err
 	}
+	var quotedSource domain.Message
 	if snap.Quote.ID != "" {
+		quoted := []domain.Message{snap.Quote}
+		if _, err := sanitizePreparationMessages(r, scope, quoted); err != nil {
+			return snap, err
+		}
+		quotedSource, snap.Quote = quoted[0], quoted[0]
 		snap.Quote.Content = clipRouteText(snap.Quote.Content, routeproposal.MaxQuoteBytes, 0)
 		snap.Quote.Route = nil
 		snap.QuoteRevision, err = r.MessageRouteCorrectionRevision(channel, snap.Quote.ID)
@@ -137,9 +152,7 @@ func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.M
 	if textScope.ThreadID == "" {
 		textScope.ThreadID = timeline.ID
 	}
-	if err := snap.loadTextSources(r, textScope); err != nil {
-		return snap, err
-	}
+	snap.TextThread = textScope.ThreadID
 	snap.Recipients, err = routeTrustedRecipients(r, candidateScope, in.RecipientMemberIDs, snap.Quote)
 	if err != nil {
 		return snap, err
@@ -207,51 +220,21 @@ func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.M
 			break
 		}
 	}
-	for len(snap.TextSources) != 0 {
-		if _, err := snap.modelRequest(in.Content); !errors.Is(err, routeproposal.ErrInputTooLarge) {
-			break
+	snap.ContextBefore = contextBefore
+	if snap.ContextBefore == "" {
+		page, err := r.History(channel, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 1}})
+		if err != nil {
+			return snap, err
 		}
-		snap.TextSources = snap.TextSources[:len(snap.TextSources)-1]
+		snap.ContextBefore = "1"
+		if len(page.Items) != 0 {
+			snap.ContextBefore = strconv.FormatInt(page.Items[0].Sequence+1, 10)
+		}
+	}
+	if err := snap.loadRecentContext(r, textScope, in.Content, quotedSource); err != nil {
+		return snap, err
 	}
 	return snap, nil
-}
-
-func (snap *routeSnapshot) loadTextSources(r domain.Reader, scope domain.Scope) error {
-	if scope.ThreadID == "" {
-		return nil
-	}
-	snap.TextThread = scope.ThreadID
-	appendSource := func(m domain.Message) error {
-		if !localRouteTextInScope(scope, m) || slices.ContainsFunc(snap.TextSources, func(s routeTextSource) bool { return s.ID == m.ID }) {
-			return nil
-		}
-		text := clipRouteText(m.Content, routeproposal.MaxTextSourceBytes, 0)
-		if text == "" {
-			return nil
-		}
-		revision, err := r.MessageRouteCorrectionRevision(scope, m.ID)
-		if err != nil {
-			return err
-		}
-		snap.TextSources = append(snap.TextSources, routeTextSource{ID: m.ID, Text: text, Revision: revision})
-		return nil
-	}
-	if err := appendSource(snap.Quote); err != nil {
-		return err
-	}
-	page, err := r.History(scope, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 24}})
-	if err != nil {
-		return err
-	}
-	for _, m := range page.Items {
-		if len(snap.TextSources) == routeproposal.MaxTextSources {
-			break
-		}
-		if err := appendSource(m); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (snap *routeSnapshot) addTopic(r domain.Reader, channel domain.Scope, t domain.Thread, goal string) error {
@@ -374,6 +357,9 @@ func (snap routeSnapshot) modelRequest(content string) (routeproposal.Request, e
 	}
 	for _, source := range snap.TextSources {
 		in.TextSources = append(in.TextSources, routeproposal.TextSourceCandidate{ID: source.ID, Text: source.Text})
+	}
+	for _, source := range snap.RecentContext {
+		in.RecentContext = append(in.RecentContext, routeproposal.ContextCandidate{TopicID: source.TopicID, Kind: source.Kind, Text: source.Text})
 	}
 	if snap.Quote.ID != "" {
 		in.Quote = &routeproposal.Quote{ThreadID: snap.Quote.EffectiveThreadID, Message: snap.Quote.Content}

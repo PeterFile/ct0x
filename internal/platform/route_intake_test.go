@@ -407,15 +407,20 @@ func TestMessageRouteUnavailableAndOutsideRootNeverDispatch(t *testing.T) {
 }
 
 func TestMessageRouteKeepsSameChannelComparisonQuoteInExplicitTopic(t *testing.T) {
+	const unquoted = "来源话题中未明确引用的正文"
 	var calls atomic.Int32
 	f, _ := routedFixture(t, testMessageRouter(func(_ context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
 		calls.Add(1)
 		if !strings.Contains(req.Prompt(), "引用正文只供对照") || !strings.Contains(req.Prompt(), "引用目的") {
-			t.Errorf("permitted source or explicit destination missing from route snapshot")
+			t.Error("permitted source or explicit destination missing from route snapshot")
+		}
+		if strings.Contains(req.Prompt(), unquoted) {
+			t.Error("explicit cross-topic quote introduced unrelated source history")
 		}
 		return req.Decode(strings.NewReader(discussionRoute))
 	}))
 	source := f.publicTopicMessage(t, "引用正文只供对照", "引用来源", "reference source")
+	f.message(t, domain.MessageInput{ThreadID: source.Message.ThreadID, Content: unquoted, Routing: domain.RoutePublic}, key("unquoted comparison text"))
 	destination := f.publicTopicMessage(t, "目标话题讨论", "引用目的", "reference destination")
 	in := domain.MessageInput{Content: "附上对照引用", ThreadID: destination.Message.ThreadID, ReplyToMessageID: source.Message.ID}
 	result := f.message(t, in, key("cross thread routed"))
