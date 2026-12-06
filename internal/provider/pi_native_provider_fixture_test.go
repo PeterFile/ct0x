@@ -141,6 +141,12 @@ func piInstalledFixtureError(msg string) string {
 
 func piInstalledFixtureServer(t *testing.T, token string, steps []piInstalledFixtureStep, requests *atomic.Int32, armed *atomic.Bool, trace *piInstalledFixtureTrace, zstd string) (*httptest.Server, []byte) {
 	t.Helper()
+	tools := []string{"bash", "read", "write", "edit", "mcp__aw_member__list_members"}
+	return piInstalledFixtureServerWithTools(t, token, steps, requests, armed, trace, zstd, tools)
+}
+
+func piInstalledFixtureServerWithTools(t *testing.T, token string, steps []piInstalledFixtureStep, requests *atomic.Int32, armed *atomic.Bool, trace *piInstalledFixtureTrace, zstd string, tools []string) (*httptest.Server, []byte) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +193,10 @@ func piInstalledFixtureServer(t *testing.T, token string, steps []piInstalledFix
 			http.Error(w, "invalid synthetic request", http.StatusBadRequest)
 			return
 		}
-		allowed := map[string]bool{"bash": true, "read": true, "write": true, "edit": true, "mcp__aw_member__list_members": true}
+		allowed := make(map[string]bool, len(tools))
+		for _, tool := range tools {
+			allowed[tool] = true
+		}
 		for _, input := range payload.Input {
 			if input.Type == "additional_tools" || input.Type == "tool_search_output" {
 				payload.Tools = append(payload.Tools, input.Tools...)

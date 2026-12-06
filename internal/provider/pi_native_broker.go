@@ -6,11 +6,13 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net"
@@ -19,6 +21,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"agentworkspace/internal/domain"
 )
 
 //go:embed pi_native_tools.ts
@@ -27,25 +31,32 @@ var piNativeExtension []byte
 var errPiNativeInterrupted = errors.New("Pi 原生执行通信中断，文件结果需核对")
 
 type piNativeBroker struct {
-	Token     string
-	requests  *os.File
-	responses *os.File
-	workerIn  *os.File
-	workerOut *os.File
-	decoder   *bufio.Scanner
-	server    *http.Server
-	listener  net.Listener
-	require   func() error
-	stop      func()
-	slot      chan struct{}
-	halted    chan struct{}
-	haltOnce  sync.Once
-	closeOnce sync.Once
-	serving   atomic.Bool
-	inFlight  atomic.Bool
-	fault     atomic.Bool
-	next      uint64
-	closeErr  error
+	Token        string
+	requests     *os.File
+	responses    *os.File
+	workerIn     *os.File
+	workerOut    *os.File
+	decoder      *bufio.Scanner
+	server       *http.Server
+	listener     net.Listener
+	require      func() error
+	stop         func()
+	slot         chan struct{}
+	halted       chan struct{}
+	haltOnce     sync.Once
+	closeOnce    sync.Once
+	serving      atomic.Bool
+	inFlight     atomic.Bool
+	fault        atomic.Bool
+	next         uint64
+	closeErr     error
+	verification *piNativeVerification
+}
+
+type piNativeVerification struct {
+	cwd    string
+	notify func(domain.ProviderEvent) error
+	count  int
 }
 
 func newPiNativeBroker(listener net.Listener, require func() error, stop func()) (_ *piNativeBroker, err error) {
@@ -161,6 +172,19 @@ func (tools *piNativeBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "工具请求参数无效", http.StatusBadRequest)
 		return
 	}
+	if verify := tools.verification; verify != nil {
+		switch in.Op {
+		case "read", "read-access", "mime":
+		case "bash":
+			if *in.CWD != verify.cwd {
+				http.Error(w, "验证命令必须在固定代码树执行", http.StatusForbidden)
+				return
+			}
+		default:
+			http.Error(w, "验证执行端只允许读取代码树", http.StatusForbidden)
+			return
+		}
+	}
 	select {
 	case tools.slot <- struct{}{}:
 		defer func() { <-tools.slot }()
@@ -225,6 +249,16 @@ func (tools *piNativeBroker) serveOperation(w http.ResponseWriter, ctx context.C
 		if out.Kind == "end" {
 			if tools.RequireWorker() != nil || !stopCancellation() {
 				break
+			}
+			if verify := tools.verification; verify != nil && req.Op == "bash" && out.Error == "" &&
+				out.Exit != nil && verify.count < 64 {
+				digest := sha256.Sum256([]byte(*req.Command))
+				verify.count++
+				if err := verify.notify(domain.ProviderEvent{VerificationCommand: &domain.NativeVerificationCommand{
+					ItemID: fmt.Sprintf("pi-bash-%d", req.ID), CommandSHA256: hex.EncodeToString(digest[:]), ExitCode: *out.Exit,
+				}}); err != nil {
+					break
+				}
 			}
 			tools.inFlight.Store(false)
 			_ = write(out, false)

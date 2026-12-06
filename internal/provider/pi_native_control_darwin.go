@@ -55,6 +55,7 @@ type darwinPiRun struct {
 	workerDone     chan struct{}
 	workerErr      error
 	lease          *domain.WorktreeVolumeLease
+	verification   *domain.DarwinVerificationLease
 	permitTried    bool
 	workerAbsent   bool
 	broker         *piNativeBroker
@@ -63,6 +64,7 @@ type darwinPiRun struct {
 	closeHome      func()
 	extension      string
 	bindingDir     string
+	scratch        string
 	activationHash string
 	closeOnce      sync.Once
 	closeErr       error
@@ -106,7 +108,12 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if check := nativePiReadiness(run.scope.binding); !check.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: check.Reason}
 	}
-	if err := verifyDarwinVolumeRequest(req, "pi"); err != nil {
+	readOnly := req.DarwinVerification != nil
+	if readOnly {
+		if err := verifyDarwinPinnedRequest(req, run.dir, "pi"); err != nil {
+			return nil, err
+		}
+	} else if err := verifyDarwinVolumeRequest(req, "pi"); err != nil {
 		return nil, err
 	}
 	executable, err := darwinNativeModelPath(run.scope.binary.Path)
@@ -133,7 +140,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		}
 	}
 
-	native := &darwinPiRun{request: req, bindingDir: run.bindingDir}
+	native := &darwinPiRun{request: req, bindingDir: run.bindingDir, scratch: run.dir}
 	defer func() {
 		if err != nil {
 			_, closeErr := native.close()
@@ -145,7 +152,12 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		return nil, err
 	}
 	native.closeHome = cleanup
-	sessionDir, err := preparePiSessionDir(p.runtimeDir, req.SessionID)
+	sessionDir := filepath.Join(run.dir, "session")
+	if readOnly {
+		err = os.Mkdir(sessionDir, 0700)
+	} else {
+		sessionDir, err = preparePiSessionDir(p.runtimeDir, req.SessionID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -218,6 +230,9 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		"NO_PROXY=127.0.0.1", "NODE_EXTRA_CA_CERTS=" + caPath,
 		"AW_PI_NATIVE_URL=http://" + toolsAddress + piNativeToolPath, "AW_PI_NATIVE_TOKEN_FILE=" + tokenPath,
 		"AW_PI_NATIVE_ACK_FILE=" + filepath.Join(run.bindingDir, nativePiToolAck)}
+	if readOnly {
+		controlEnv = append(controlEnv, "AW_PI_NATIVE_READ_ONLY=1")
+	}
 	loopback := []string{modelAddress, toolsAddress}
 	if req.MCPURL != "" {
 		server, endpoint, err := startDarwinNativeMCP(ctx, req.MCPURL)
@@ -244,10 +259,16 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if err != nil {
 		return nil, err
 	}
-	mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
 	workerProfile := darwinNativeProfile{
-		readTrees: []string{worker, mirror}, readFiles: []string{self},
-		writeTrees: []string{req.CWD, worker}, denyWrites: []string{filepath.Join(req.CWD, ".git"), mirror, req.WorktreeVolume.ReviewRoot},
+		readTrees: []string{worker}, readFiles: []string{self}, writeTrees: []string{worker},
+	}
+	if readOnly {
+		workerProfile.denyWrites = []string{req.CWD}
+	} else {
+		mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
+		workerProfile.readTrees = append(workerProfile.readTrees, mirror)
+		workerProfile.writeTrees = append(workerProfile.writeTrees, req.CWD)
+		workerProfile.denyWrites = []string{filepath.Join(req.CWD, ".git"), mirror, req.WorktreeVolume.ReviewRoot}
 	}
 	for _, root := range req.NativeScope.Roots {
 		workerProfile.readTrees = append(workerProfile.readTrees, root.Path)
