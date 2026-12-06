@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"agentworkspace/internal/domain"
 )
 
 const nativeModelEgressMaxHandlers = 16
@@ -35,22 +37,23 @@ type nativeModelTunnel struct {
 }
 
 type nativeModelEgress struct {
-	SocketPath string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	server     *http.Server
-	listener   net.Listener
-	served     chan struct{}
-	dial       nativeModelDial
-	scope      nativeModelEgressScope
-	oauthBlock atomic.Bool
-	mu         sync.Mutex
-	closed     bool
-	pending    int
-	active     map[*nativeModelTunnel]struct{}
-	handlers   sync.WaitGroup
-	closeOnce  sync.Once
-	closeErr   error
+	SocketPath  string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	server      *http.Server
+	listener    net.Listener
+	served      chan struct{}
+	dial        nativeModelDial
+	destination func(*http.Request) string
+	modelOnly   bool
+	oauthBlock  atomic.Bool
+	mu          sync.Mutex
+	closed      bool
+	pending     int
+	active      map[*nativeModelTunnel]struct{}
+	handlers    sync.WaitGroup
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 func newScopedNativeModelEgress(ctx context.Context, privateDir string, scope nativeModelEgressScope) (*nativeModelEgress, error) {
@@ -108,16 +111,23 @@ func newScopedNativeModelEgressWithDial(parent context.Context, privateDir strin
 }
 
 func nativeModelEgressOnListener(parent context.Context, listener net.Listener, socket string, scope nativeModelEgressScope, dial nativeModelDial) *nativeModelEgress {
+	return nativeEgressOnListener(parent, listener, socket, func(req *http.Request) string {
+		return nativeModelDestinationForScope(req, scope)
+	}, dial, true)
+}
+
+func nativeEgressOnListener(parent context.Context, listener net.Listener, socket string, destination func(*http.Request) string, dial nativeModelDial, modelOnly bool) *nativeModelEgress {
 	ctx, cancel := context.WithCancel(parent)
 	egress := &nativeModelEgress{
-		SocketPath: socket,
-		ctx:        ctx,
-		cancel:     cancel,
-		listener:   listener,
-		served:     make(chan struct{}),
-		dial:       dial,
-		scope:      scope,
-		active:     make(map[*nativeModelTunnel]struct{}),
+		SocketPath:  socket,
+		ctx:         ctx,
+		cancel:      cancel,
+		listener:    listener,
+		served:      make(chan struct{}),
+		dial:        dial,
+		destination: destination,
+		modelOnly:   modelOnly,
+		active:      make(map[*nativeModelTunnel]struct{}),
 	}
 	egress.server = &http.Server{
 		Handler:                      http.HandlerFunc(egress.connect),
@@ -162,18 +172,18 @@ func nativeModelDestinationForScope(req *http.Request, scope nativeModelEgressSc
 }
 
 func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Request) {
-	destination := nativeModelDestinationForScope(req, egress.scope)
+	destination := egress.destination(req)
 	if destination == "" {
-		if nativeModelTunnelAddress(req) == "auth.openai.com:443" {
+		if egress.modelOnly && nativeModelTunnelAddress(req) == "auth.openai.com:443" {
 			egress.oauthBlock.Store(true)
 		}
-		http.Error(w, "模型出口未授权", http.StatusForbidden)
+		http.Error(w, "代理出口未授权", http.StatusForbidden)
 		return
 	}
 	egress.mu.Lock()
 	if egress.closed || egress.pending == nativeModelEgressMaxHandlers {
 		egress.mu.Unlock()
-		http.Error(w, "模型出口暂不可用", http.StatusServiceUnavailable)
+		http.Error(w, "代理出口暂不可用", http.StatusServiceUnavailable)
 		return
 	}
 	egress.pending++
@@ -188,13 +198,17 @@ func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Reques
 
 	upstream, err := egress.dial(egress.ctx, "tcp", destination)
 	if err != nil {
-		http.Error(w, "无法连接模型服务", http.StatusBadGateway)
+		if errors.Is(err, domain.Forbidden) {
+			http.Error(w, "代理目的地未授权", http.StatusForbidden)
+			return
+		}
+		http.Error(w, "无法连接上游服务", http.StatusBadGateway)
 		return
 	}
 	defer upstream.Close()
 	hijacker, ok := w.(http.Hijacker)
 	if !ok {
-		http.Error(w, "模型出口暂不可用", http.StatusServiceUnavailable)
+		http.Error(w, "代理出口暂不可用", http.StatusServiceUnavailable)
 		return
 	}
 	client, stream, err := hijacker.Hijack()
@@ -251,13 +265,7 @@ func copyNativeModelTunnel(client, upstream net.Conn, clientReader io.Reader) {
 
 func (egress *nativeModelEgress) Close() error {
 	egress.closeOnce.Do(func() {
-		egress.mu.Lock()
-		egress.closed = true
-		for tunnel := range egress.active {
-			_ = tunnel.client.Close()
-			_ = tunnel.upstream.Close()
-		}
-		egress.mu.Unlock()
+		egress.quiesce()
 		egress.cancel()
 		serverErr := egress.server.Close()
 		listenerErr := egress.listener.Close()
@@ -279,4 +287,14 @@ func (egress *nativeModelEgress) Close() error {
 		egress.closeErr = errors.Join(listenerErr, serverErr, removeErr)
 	})
 	return egress.closeErr
+}
+
+func (egress *nativeModelEgress) quiesce() {
+	egress.mu.Lock()
+	defer egress.mu.Unlock()
+	egress.closed = true
+	for tunnel := range egress.active {
+		_ = tunnel.client.Close()
+		_ = tunnel.upstream.Close()
+	}
 }

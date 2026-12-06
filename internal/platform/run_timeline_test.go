@@ -41,6 +41,9 @@ func TestVerifierTimelineRecordsOnlyOpenedArtifactVersion(t *testing.T) {
 	newer := publish(newerBody, "newer", opened)
 	response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
 	verifier := f.next(t)
+	if verifier.request.NetworkMode != domain.NetworkOffline {
+		t.Fatalf("verification network mode = %q", verifier.request.NetworkMode)
+	}
 	release := verifier.release
 	defer func() {
 		if release != nil {

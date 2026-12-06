@@ -61,6 +61,7 @@ type darwinCodexRun struct {
 	helper          *darwinCodexHelper
 	relay           *darwinWorkerRelay
 	egress          *nativeModelEgress
+	publicEgress    *nativeModelEgress
 	mcp             *http.Server
 	profile         string
 	environments    string
@@ -100,12 +101,15 @@ func prepareNativeCodex(ctx context.Context, binary domain.ProviderSelection, di
 }
 
 func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, dir string, req domain.RunRequest,
-	dial nativeModelDial, extraCA []byte) (_ nativeCodexRun, err error) {
+	dial nativeModelDial, extraCA []byte, public ...*darwinPublicEgressDial) (_ nativeCodexRun, err error) {
 	if !binary.Bound() {
 		return nil, *executableChanged
 	}
 	if preflight := codexNativeReadiness(binary.Version, binary.Path); !preflight.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: preflight.Reason}
+	}
+	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
+		return nil, domain.Invalid
 	}
 	readOnly := req.DarwinVerification != nil
 	if err := verifyDarwinCodexRequest(req, dir); err != nil {
@@ -196,7 +200,31 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 		return nil, err
 	}
 	workerEnv := []string{"PATH=" + path, "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + workerDir,
-		"TMPDIR=" + filepath.Join(workerDir, "tmp"), "GIT_OPTIONAL_LOCKS=0", "GOTOOLCHAIN=local", "GOPROXY=off"}
+		"TMPDIR=" + filepath.Join(workerDir, "tmp"), "GIT_OPTIONAL_LOCKS=0", "GOTOOLCHAIN=local"}
+	if !readOnly && req.NetworkMode == domain.NetworkPublicEgress {
+		publicDial := defaultDarwinPublicEgressDial()
+		if len(public) != 0 && public[0] != nil {
+			publicDial = *public[0]
+		}
+		publicCA := filepath.Join(workerDir, "public-egress-ca.pem")
+		run.publicEgress, err = startDarwinPublicEgress(ctx, publicCA, publicDial)
+		if err != nil {
+			return nil, err
+		}
+		address := run.publicEgress.listener.Addr().String()
+		proxy := "https://" + address
+		curlConfig := filepath.Join(workerDir, ".curlrc")
+		if err := os.WriteFile(curlConfig, fmt.Appendf(nil, "proxy-cacert = %q\n", publicCA), 0400); err != nil {
+			return nil, err
+		}
+		workerPolicy.loopback = append(workerPolicy.loopback, address)
+		workerPolicy.denyWrites = append(workerPolicy.denyWrites, publicCA, curlConfig)
+		workerEnv = append(workerEnv, "HTTPS_PROXY="+proxy, "HTTP_PROXY="+proxy,
+			"https_proxy="+proxy, "http_proxy="+proxy, "AW_PUBLIC_EGRESS_CA="+publicCA,
+			"NODE_EXTRA_CA_CERTS="+publicCA, "GIT_PROXY_SSL_CAINFO="+publicCA)
+	} else {
+		workerEnv = append(workerEnv, "GOPROXY=off")
+	}
 	if readOnly {
 		workerEnv = append(workerEnv, "GOCACHE="+filepath.Join(workerDir, "gocache"), "GOENV=off", "GOSUMDB=off")
 	}
@@ -608,10 +636,18 @@ func (run *darwinCodexRun) requireWorker() error {
 
 func (run *darwinCodexRun) close() (*domain.NativeWorkerReceipt, error) {
 	run.closeOnce.Do(func() {
+		if run.publicEgress != nil {
+			run.publicEgress.quiesce()
+		}
 		run.relay.close()
 		run.closeErr = run.helper.close()
+		var workerErr error
 		if run.workerDone != nil {
-			run.closeErr = errors.Join(run.closeErr, run.stopWorker())
+			workerErr = run.stopWorker()
+			run.closeErr = errors.Join(run.closeErr, workerErr)
+		}
+		if run.publicEgress != nil && workerErr == nil {
+			run.closeErr = errors.Join(run.closeErr, run.publicEgress.Close())
 		}
 		if run.mcp != nil {
 			run.closeErr = errors.Join(run.closeErr, run.mcp.Close())

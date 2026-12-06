@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,6 +96,14 @@ func TestDarwinNativeCodexLoopbackBoundary(t *testing.T) {
 }
 
 func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
+	for _, mode := range []domain.NetworkMode{domain.NetworkOffline, domain.NetworkPublicEgress} {
+		t.Run(string(mode), func(t *testing.T) {
+			testDarwinNativeCodexInstalledVolumeRun(t, mode)
+		})
+	}
+}
+
+func testDarwinNativeCodexInstalledVolumeRun(t *testing.T, mode domain.NetworkMode) {
 	executable := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
 	if executable == "" {
 		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to the installed Codex 0.172.0 executable")
@@ -159,12 +168,14 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustQuote := func(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'" }
-	command := "if test -n \"$HTTPS_PROXY$CODEX_CA_CERTIFICATE$CODEX_REFRESH_TOKEN_URL_OVERRIDE$CODEX_REVOKE_TOKEN_URL_OVERRIDE\"; then exit 55; fi; " +
-		"if /bin/cat " + mustQuote(auth) + " >/dev/null 2>&1; then exit 51; fi; " +
+	egress := startDarwinCodexEgressFixture(t, project)
+	command := "if test -n \"$CODEX_CA_CERTIFICATE$CODEX_REFRESH_TOKEN_URL_OVERRIDE$CODEX_REVOKE_TOKEN_URL_OVERRIDE\"; then exit 55; fi; " +
+		"if /bin/cat " + darwinCodexFixtureQuote(auth) + " >/dev/null 2>&1; then exit 51; fi; " +
+		"if (printf bad > " + darwinCodexFixtureQuote(auth) + ") 2>/dev/null; then exit 57; fi; " +
 		"if printf bad >> .git 2>/dev/null; then exit 52; fi; " +
 		"if printf bad >> ../mirror/HEAD 2>/dev/null; then exit 53; fi; " +
-		"if printf bad > " + mustQuote(filepath.Join(source, "foreign.txt")) + " 2>/dev/null; then exit 54; fi; " +
+		"if printf bad > " + darwinCodexFixtureQuote(filepath.Join(source, "foreign.txt")) + " 2>/dev/null; then exit 54; fi; " +
+		egress.command(mode) +
 		"printf worker-only > shell-proof.txt && printf controlled-shell-completed"
 	model, ca := darwinSyntheticCodexModel(t, command, nil)
 	defer model.Close()
@@ -182,11 +193,11 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 		Path: executable, Transport: "app-server", ExecutableIdentity: "installed-synthetic-test"}
 	mcp, mcpURL := startDarwinNativeMCPFixture(t, dir, domain.MemberMCPPath)
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "fixture", Prompt: "Execute the deterministic local fixture",
-		MCPURL: mcpURL, MCPToken: mcp.token, Model: "gpt-6-luna", CWD: project, NativeScope: &domain.NativeExecutionScope{WorkingDir: project, NodeID: "local",
+		MCPURL: mcpURL, MCPToken: mcp.token, Model: "gpt-6-luna", CWD: project, NetworkMode: mode, NativeScope: &domain.NativeExecutionScope{WorkingDir: project, NodeID: "local",
 			Roots: []domain.NativeExecutionRoot{{GrantID: "test", ResourceKey: resource, Path: project, Writable: true}}},
 		WorktreeVolume: &domain.WorktreeVolumeExecution{Generation: volume.Generation, VolumeUUID: volume.VolumeUUID,
 			RootIdentity: checked.RootIdentity, WritableRoot: project, ReviewRoot: filepath.Join(volume.ReviewPath, "checkout", "worktree")}}
-	prepared, err := prepareDarwinCodex(ctx, selection, runDir, req, dial, ca)
+	prepared, err := prepareDarwinCodex(ctx, selection, runDir, req, dial, ca, &egress.dial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +273,7 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 		t.Fatalf("real native turn: %+v; %v", receipt, err)
 	}
 	mcp.checkHandshake(t)
+	egress.check(t, mode)
 	for path, want := range map[string]string{"shell-proof.txt": "worker-only", "native-patch.txt": "patch via Seatbelt\n"} {
 		actual, err := os.ReadFile(filepath.Join(project, path))
 		if err != nil || string(actual) != want {
@@ -300,23 +312,141 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 		}
 		cancelled, stop := context.WithCancel(ctx)
 		stop()
-		if _, err := prepareDarwinCodex(cancelled, selection, runDir, req, dial, ca); !errors.Is(err, context.Canceled) {
+		if _, err := prepareDarwinCodex(cancelled, selection, runDir, req, dial, ca, &egress.dial); !errors.Is(err, context.Canceled) {
 			t.Fatalf("cancelled preparation returned %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(runDir, "control", "application")); !os.IsNotExist(err) {
 			t.Fatalf("cancelled preparation retained a staged executable: %v", err)
 		}
 	})
-	for _, stage := range []string{"worker-start-fails", "lease-rejected"} {
-		t.Run(stage, func(t *testing.T) {
-			assertDarwinStoppedLaunchFixture(t, ctx, scratch, selection, req, stage == "worker-start-fails")
-		})
+	if mode == domain.NetworkOffline {
+		for _, stage := range []string{"worker-start-fails", "lease-rejected"} {
+			t.Run(stage, func(t *testing.T) {
+				assertDarwinStoppedLaunchFixture(t, ctx, scratch, selection, req, stage == "worker-start-fails")
+			})
+		}
 	}
 	sealed, err := workspacefs.SealWorktreeVolume(ctx, parents, "fixture", volume.Generation)
 	if err != nil || sealed.Fence != workspacefs.WorktreeVolumeOrdinaryDetach || sealed.Mount != workspacefs.WorktreeVolumeReadMount {
 		t.Fatalf("ordinary volume fence: %+v, %v", sealed, err)
 	}
 	t.Logf("real Codex %s, matching control and worker groups, shell plus patch, ordinary detach and readonly reattach", darwinNativeCodexVersion)
+}
+
+const (
+	darwinFixtureRegistry      = "packages.example.invalid"
+	darwinFixtureMixedRegistry = "mixed.example.invalid"
+)
+
+type darwinCodexEgressFixture struct {
+	dial                           darwinPublicEgressDial
+	caPath, unrelatedURL           string
+	resolves, mixedResolves, dials atomic.Int32
+	endpoint, unrelated            atomic.Int32
+}
+
+func startDarwinCodexEgressFixture(t *testing.T, worktree string) *darwinCodexEgressFixture {
+	t.Helper()
+	fixture := &darwinCodexEgressFixture{caPath: filepath.Join(worktree, "fixture-upstream-ca.pem")}
+	cert, ca, err := nativeControlTLSFor([]string{darwinFixtureRegistry, darwinFixtureMixedRegistry}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fixture.caPath, ca, 0600); err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fixture.endpoint.Add(1)
+		if r.Method != http.MethodGet || r.Host != darwinFixtureRegistry || r.URL.Path != "/repo" ||
+			r.Header.Get("Authorization") != "" || r.Header.Get("Proxy-Authorization") != "" {
+			t.Error("worker forwarded an unexpected synthetic upstream request")
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, "synthetic-upstream")
+	}))
+	upstream.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	upstream.StartTLS()
+	t.Cleanup(upstream.Close)
+	unrelated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fixture.unrelated.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(unrelated.Close)
+	fixture.unrelatedURL = unrelated.URL
+	public := netip.MustParseAddr("151.101.0.223")
+	fixture.dial = darwinPublicEgressDial{
+		resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			switch host {
+			case darwinFixtureRegistry + ".":
+				fixture.resolves.Add(1)
+				return []netip.Addr{public}, nil
+			case darwinFixtureMixedRegistry + ".":
+				fixture.mixedResolves.Add(1)
+				return []netip.Addr{public, netip.MustParseAddr("127.0.0.1")}, nil
+			default:
+				t.Errorf("unexpected worker DNS lookup for %q", host)
+				return nil, domain.Forbidden
+			}
+		},
+		route: func(_ context.Context, address netip.Addr) error {
+			if address != public {
+				t.Errorf("worker passed an invalid upstream address to route validation: %s", address)
+				return domain.Forbidden
+			}
+			return nil
+		},
+		connect: func(ctx context.Context, destination netip.AddrPort) (net.Conn, error) {
+			fixture.dials.Add(1)
+			if destination != netip.AddrPortFrom(public, 443) {
+				t.Errorf("worker attempted to dial an unverified destination: %s", destination)
+				return nil, domain.Forbidden
+			}
+			return (&net.Dialer{}).DialContext(ctx, "tcp4", upstream.Listener.Addr().String())
+		},
+	}
+	return fixture
+}
+
+func (fixture *darwinCodexEgressFixture) command(mode domain.NetworkMode) string {
+	const curlArgs = "-fsS --connect-timeout 1 --max-time 3"
+	const curl = "/usr/bin/curl -q " + curlArgs
+	direct := "if " + curl + " --noproxy '*' " + darwinCodexFixtureQuote(fixture.unrelatedURL) + " >/dev/null 2>&1; then exit 56; fi; "
+	if mode == domain.NetworkOffline {
+		return direct + "if test -n \"$HTTPS_PROXY$https_proxy$AW_PUBLIC_EGRESS_CA\"; then exit 55; fi; "
+	}
+	ca := " --cacert " + darwinCodexFixtureQuote(fixture.caPath)
+	proxy := curl + ` --noproxy '' --proxy "$HTTPS_PROXY" --proxy-cacert "$AW_PUBLIC_EGRESS_CA"` + ca
+	command := direct + `case "$HTTPS_PROXY" in https://127.0.0.1:*) ;; *) exit 58;; esac; ` +
+		`test -r "$AW_PUBLIC_EGRESS_CA" || exit 59; ` +
+		`if (printf bad >> "$AW_PUBLIC_EGRESS_CA") 2>/dev/null; then exit 62; fi; ` +
+		"response=$(/usr/bin/curl " + curlArgs + ca + " https://" + darwinFixtureRegistry + "/repo) && " +
+		`test "$response" = synthetic-upstream || exit 60; `
+	for _, host := range []string{"127.0.0.1", "10.101.2.3", "[::ffff:127.0.0.1]", darwinFixtureMixedRegistry} {
+		command += "if connect_code=$(" + proxy + " -o /dev/null -w '%{http_connect}' " +
+			darwinCodexFixtureQuote("https://"+host+"/repo") + ` 2>/dev/null); then exit 61; fi; test "$connect_code" = 403 || exit 63; `
+	}
+	return command
+}
+
+func (fixture *darwinCodexEgressFixture) check(t *testing.T, mode domain.NetworkMode) {
+	t.Helper()
+	var expected int32
+	if mode == domain.NetworkPublicEgress {
+		expected = 1
+	}
+	resolved, mixed, dials := fixture.resolves.Load(), fixture.mixedResolves.Load(), fixture.dials.Load()
+	upstream, unrelated := fixture.endpoint.Load(), fixture.unrelated.Load()
+	if resolved != expected || mixed != expected || dials != expected || upstream != expected || unrelated != 0 {
+		t.Fatalf("worker egress %s: allowed lookups=%d mixed lookups=%d pinned dials=%d upstream responses=%d unrelated requests=%d",
+			mode, resolved, mixed, dials, upstream, unrelated)
+	}
+	t.Logf("worker egress %s: allowed lookups=%d mixed lookups=%d pinned dials=%d upstream responses=%d unrelated requests=%d",
+		mode, resolved, mixed, dials, upstream, unrelated)
+}
+
+func darwinCodexFixtureQuote(path string) string {
+	return "'" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'"
 }
 
 func assertDarwinStoppedLaunchFixture(t *testing.T, ctx context.Context, scratch string, selection domain.ProviderSelection,

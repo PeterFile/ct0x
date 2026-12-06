@@ -240,6 +240,14 @@ func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain
 }
 
 func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.PolicyInput, m domain.Mutation) (domain.Policy, error) {
+	if in.NetworkMode != nil {
+		if scope.ThreadID != "" {
+			return domain.Policy{}, domain.Problem{Code: domain.Invalid, Message: "主题沿用项目或频道的网络模式"}
+		}
+		if err := validateNetworkMode(*in.NetworkMode); err != nil {
+			return domain.Policy{}, err
+		}
+	}
 	defaultPolicyLimits(&in)
 	return mutateScope(ctx, s, "save_policy", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Policy, error) {
 		var p domain.Policy
@@ -253,6 +261,18 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 		p = domain.Policy{ID: newID(), Scope: scope, PolicyInput: in, CreatedAt: now()}
 		if p.Tier == "" {
 			p.Tier = previous.Tier
+		}
+		if scope.ThreadID == "" {
+			switch {
+			case p.NetworkMode == nil:
+				p.NetworkMode = previous.NetworkMode
+			case *p.NetworkMode == "":
+				p.NetworkMode = nil
+			}
+		}
+		p.EffectiveNetworkMode, err = policyNetworkMode(tx, p)
+		if err != nil {
+			return p, err
 		}
 		if err := validateInvestigationRule(tx, scope, p); err != nil {
 			return p, err

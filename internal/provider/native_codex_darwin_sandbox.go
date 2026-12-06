@@ -89,7 +89,7 @@ func (profile darwinNativeProfile) writeTo(path string) error {
 			if err != nil || host != "127.0.0.1" || port == "" || port == "0" {
 				return domain.PreconditionFailed
 			}
-			builder.WriteString(" (remote ip " + strconv.Quote("localhost:"+port) + ")")
+			builder.WriteString(" (require-all (remote tcp " + strconv.Quote("localhost:"+port) + ") (socket-domain AF_INET))")
 		}
 		builder.WriteString(")\n")
 	}
@@ -139,6 +139,14 @@ func darwinNativeModelPath(path string) (string, error) {
 }
 
 func startDarwinModelEgress(ctx context.Context, caPath string, extraCA []byte, scope nativeModelEgressScope, dial nativeModelDial) (*nativeModelEgress, error) {
+	listener, err := newDarwinTLSLoopback(ctx, caPath, extraCA)
+	if err != nil {
+		return nil, err
+	}
+	return nativeModelEgressOnListener(ctx, listener, "", scope, dial), nil
+}
+
+func newDarwinTLSLoopback(ctx context.Context, caPath string, extraCA []byte) (net.Listener, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -153,8 +161,7 @@ func startDarwinModelEgress(ctx context.Context, caPath string, extraCA []byte, 
 	if err != nil {
 		return nil, err
 	}
-	listener := tls.NewListener(bound, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
-	return nativeModelEgressOnListener(ctx, listener, "", scope, dial), nil
+	return tls.NewListener(bound, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}), nil
 }
 
 type darwinLoopbackListener struct {

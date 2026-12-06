@@ -177,6 +177,11 @@ func (s *Service) Policy(ctx context.Context, scope domain.Scope) (domain.Policy
 		if err := validatePolicyScope(r, scope); err != nil {
 			return domain.Policy{}, err
 		}
-		return policy(r, scope)
+		p, err := policy(r, scope)
+		if err != nil {
+			return p, err
+		}
+		p.EffectiveNetworkMode, err = policyNetworkMode(r, p)
+		return p, err
 	})
 }
