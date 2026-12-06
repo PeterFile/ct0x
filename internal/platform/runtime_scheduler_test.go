@@ -36,7 +36,6 @@ type wakeupCycleStore struct {
 
 func (s *wakeupCycleStore) View(ctx context.Context, fn func(domain.Reader) error) error {
 	return s.Store.View(ctx, func(r domain.Reader) error {
-		s.reads.Add(1)
 		return fn(wakeupCycleReader{Reader: r, ctx: ctx, store: s})
 	})
 }
@@ -53,8 +52,13 @@ type wakeupCycleReader struct {
 	store *wakeupCycleStore
 }
 
+func (r wakeupCycleReader) WakeupQueue(n int, after domain.Wakeup, providers ...domain.WakeupProvider) ([]domain.Wakeup, error) {
+	r.store.reads.Add(1)
+	return r.Reader.WakeupQueue(n, after, providers...)
+}
+
 func (r wakeupCycleReader) DispatchQueue(n int, after int64) ([]domain.DispatchIntent, error) {
-	counts := wakeupCycleCounts{reads: r.store.reads.Load() - 1, claims: r.store.claims.Load()}
+	counts := wakeupCycleCounts{reads: r.store.reads.Load(), claims: r.store.claims.Load()}
 	select {
 	case r.store.boundary <- counts:
 	case <-r.ctx.Done():

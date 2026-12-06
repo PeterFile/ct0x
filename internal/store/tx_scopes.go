@@ -151,9 +151,10 @@ const currentPolicy = `cp.is_current=1 AND (
 		AND base.thread_id IS NULL AND base.is_current=1),''))`
 
 type policyRules struct {
-	TopicWrite    *domain.TopicGrantAuthorization `json:"topic_write,omitempty"`
-	TopicRead     *domain.TopicGrantAuthorization `json:"topic_read,omitempty"`
-	Investigation *domain.InvestigationRule       `json:"investigation,omitempty"`
+	TopicWrite           *domain.TopicGrantAuthorization `json:"topic_write,omitempty"`
+	TopicRead            *domain.TopicGrantAuthorization `json:"topic_read,omitempty"`
+	Investigation        *domain.InvestigationRule       `json:"investigation,omitempty"`
+	AutoVerifierMemberID domain.ID                       `json:"auto_verifier_member_id,omitempty"`
 }
 
 const policySelect = `SELECT cp.id, cp.project_id, cp.channel_id, COALESCE(cp.thread_id,''), cp.revision, cp.tier, cp.enabled, cp.allow_preparation,
@@ -170,6 +171,7 @@ func scanPolicy(s scanner) (p domain.Policy, err error) {
 		&p.PreferredProfileID, &p.DefaultProviderID, &p.DefaultModel, &p.CoordinatorMemberID, jsonInto(&p.AllowedWorkerIDs),
 		&p.MaxAdmissions, &p.MaxInviteHops, &p.MaxMembers, &p.DiscussionBudget, when(&p.CreatedAt), &p.OriginMessageID, jsonInto(&rules))
 	p.TopicWrite, p.TopicRead, p.Investigation = rules.TopicWrite, rules.TopicRead, rules.Investigation
+	p.AutoVerifierMemberID = rules.AutoVerifierMemberID
 	return
 }
 
@@ -211,5 +213,5 @@ func (r repository) InsertPolicy(p domain.Policy) error {
 		p.AllowAutoText, p.AllowWorkspaceChanges, p.AllowZeroMemberPreset, p.AllowZeroMemberCreate, nullZero(p.PreferredProfileID),
 		p.DefaultProviderID, p.DefaultModel, nullZero(p.CoordinatorMemberID), jsonArray(p.AllowedWorkerIDs), p.MaxAdmissions,
 		p.MaxInviteHops, p.MaxMembers, p.DiscussionBudget, stamp(p.CreatedAt), nullZero(p.OriginMessageID),
-		asJSON(policyRules{TopicWrite: p.TopicWrite, TopicRead: p.TopicRead, Investigation: p.Investigation}))
+		asJSON(policyRules{TopicWrite: p.TopicWrite, TopicRead: p.TopicRead, Investigation: p.Investigation, AutoVerifierMemberID: p.AutoVerifierMemberID}))
 }

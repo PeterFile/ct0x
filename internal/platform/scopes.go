@@ -257,6 +257,11 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 		if err := validateInvestigationRule(tx, scope, p); err != nil {
 			return p, err
 		}
+		if p.AutoVerifierMemberID != "" && (p.Enabled || p.AutoVerifierMemberID != previous.AutoVerifierMemberID) {
+			if err := validateAutomaticVerifier(tx, scope, p); err != nil {
+				return p, err
+			}
+		}
 		if p.Revision, err = tx.NextPolicyRevision(scope); err != nil {
 			return p, err
 		}

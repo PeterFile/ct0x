@@ -164,6 +164,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err := initializeTerminalLedger(writeDB); err != nil {
 		return nil, storeError("初始化终端账本失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if err := initializeAutomaticVerificationQueue(writeDB); err != nil {
+		return nil, storeError("初始化自动验证队列失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	return &Store{
 		writeDB:     writeDB,
 		readDB:      readDB,

@@ -68,6 +68,7 @@ type verificationEvidence struct {
 	PolicyID             domain.ID `json:"policy_id,omitempty"`
 	DeliveryID           domain.ID `json:"delivery_id,omitempty"`
 	ArtifactReadSequence int64     `json:"artifact_read_sequence,omitempty"`
+	Automatic            bool      `json:"automatic,omitempty"`
 }
 
 const verificationColumns = `SELECT v.id,v.submission_id,v.kind,v.outcome,v.evidence_json,v.task_id,v.verifier_id,v.created_at,
@@ -112,6 +113,7 @@ func scanVerificationColumns(row scanner, v *domain.Verification, extra ...any) 
 		&v.TaskRevision, jsonInto(&v.Artifacts)}, extra...)...)
 	v.Evidence, v.RequestID, v.TurnID, v.AttemptID, v.PolicyID = evidence.Evidence, evidence.RequestID, evidence.TurnID, evidence.AttemptID, evidence.PolicyID
 	v.DeliveryID, v.ArtifactReadSequence = evidence.DeliveryID, evidence.ArtifactReadSequence
+	v.Automatic = evidence.Automatic
 	return err
 }
 
@@ -134,7 +136,7 @@ func (r repository) Verification(s domain.Scope, id domain.ID) (domain.Verificat
 
 func (r repository) InsertVerification(s domain.Scope, v domain.Verification) error {
 	evidence := verificationEvidence{Evidence: v.Evidence, RequestID: v.RequestID, TurnID: v.TurnID, AttemptID: v.AttemptID,
-		PolicyID: v.PolicyID, DeliveryID: v.DeliveryID, ArtifactReadSequence: v.ArtifactReadSequence}
+		PolicyID: v.PolicyID, DeliveryID: v.DeliveryID, ArtifactReadSequence: v.ArtifactReadSequence, Automatic: v.Automatic}
 	query := `INSERT INTO verifications(id,project_id,channel_id,task_id,submission_id,verifier_id,kind,outcome,evidence_json,created_at)
 		SELECT ?,project_id,channel_id,task_id,id,?,?,?,?,? FROM submissions s
 		WHERE id=? AND task_id=? AND project_id=? AND channel_id=?`

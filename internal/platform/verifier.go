@@ -494,7 +494,17 @@ type verificationAdmission struct {
 	artifacts map[domain.ArtifactRef]domain.ArtifactVersion
 }
 
-func loadVerificationRequest(r domain.Reader, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput) (verificationAdmission, error) {
+func loadVerificationRequest(r domain.Reader, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput,
+	automatic *domain.AutomaticVerification,
+) (verificationAdmission, error) {
+	if err := requireActiveScope(r, scope); err != nil {
+		return verificationAdmission{}, err
+	}
+	if automatic != nil {
+		if err := checkAutomaticVerification(r, *automatic); err != nil {
+			return verificationAdmission{}, err
+		}
+	}
 	if in.SubmissionID == "" || in.VerifierMemberID == "" {
 		return verificationAdmission{}, domain.Invalid
 	}
@@ -527,10 +537,18 @@ func (s *Service) checkVerificationArtifacts(ctx context.Context, artifacts map[
 	return nil
 }
 
-func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput, m domain.Mutation) (out domain.Verification, err error) {
+func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput, m domain.Mutation) (domain.Verification, error) {
 	record := domain.IdempotencyRecord{Operation: "request_verification:" + string(taskID), ActorID: domain.LocalUser, ScopeID: scopeID(scope), Key: m.Key, PayloadSHA256: m.PayloadSHA256}
+	return s.requestVerification(ctx, scope, taskID, in, record, nil)
+}
+
+func (s *Service) requestVerification(ctx context.Context, scope domain.Scope, taskID domain.ID, in domain.VerificationRequestInput,
+	record domain.IdempotencyRecord, automatic *domain.AutomaticVerification) (out domain.Verification, err error) {
 	if !validIdempotency(record) {
 		return out, domain.Invalid
+	}
+	load := func(r domain.Reader) (verificationAdmission, error) {
+		return loadVerificationRequest(r, scope, taskID, in, automatic)
 	}
 	var prior *domain.IdempotencyRecord
 	snapshot, err := view(ctx, s, func(r domain.Reader) (verificationAdmission, error) {
@@ -538,10 +556,7 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if err != nil || prior != nil {
 			return verificationAdmission{}, err
 		}
-		if err := requireActiveScope(r, scope); err != nil {
-			return verificationAdmission{}, err
-		}
-		return loadVerificationRequest(r, scope, taskID, in)
+		return load(r)
 	})
 	if err != nil {
 		return out, err
@@ -555,6 +570,9 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		return out, err
 	}
 	status := s.nodeProviderStatus(node, snapshot.member.ProviderID)
+	if automatic != nil && !canScheduleMemberOn(node.Transport, status, snapshot.member.Model) {
+		return out, errAutomaticVerificationWaiting
+	}
 	checked, checkErr := s.verifierProviderAccount(node, status, snapshot.member.Model)
 	if checkErr == nil && (snapshot.tree != nil || snapshot.sealedDarwin != nil) && !supportsPinnedVerifier(node.Transport, status) {
 		checkErr = domain.Problem{Code: domain.Unavailable, Message: "该验证成员没有就绪的只读内核运行器"}
@@ -566,22 +584,29 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		checkErr = s.checkVerifierAccount(ctx, checked)
 	}
 	if checkErr == nil && snapshot.sealedDarwin != nil {
-		snapshot.tree, err = s.saveExistingDarwinVerificationTree(ctx, scope, taskID, in, *snapshot.sealedDarwin)
+		snapshot.tree, err = s.saveExistingDarwinVerificationTree(ctx, scope, taskID, in, *snapshot.sealedDarwin, automatic)
 		if err != nil {
 			return out, err
 		}
 	}
 	return commitMutation(ctx, s, record, nil, func(tx domain.Transaction, events *[]domain.Event) (domain.Verification, error) {
 		var out domain.Verification
-		if err := requireActiveScope(tx, scope); err != nil {
-			return out, err
-		}
-		target, err := loadVerificationRequest(tx, scope, taskID, in)
+		target, err := load(tx)
 		if err != nil {
 			return out, err
 		}
-		status := s.nodeProviderStatus(node, target.member.ProviderID)
-		current, err := s.verifierProviderAccount(node, status, target.member.Model)
+		currentNode, err := s.projectExecutionNode(tx, target.scope.ProjectID)
+		if err != nil {
+			return out, err
+		}
+		if currentNode.ID != node.ID {
+			return out, domain.PreconditionFailed
+		}
+		status := s.nodeProviderStatus(currentNode, target.member.ProviderID)
+		if automatic != nil && !canScheduleMemberOn(currentNode.Transport, status, target.member.Model) {
+			return out, errAutomaticVerificationWaiting
+		}
+		current, err := s.verifierProviderAccount(currentNode, status, target.member.Model)
 		if err != nil {
 			return out, err
 		}
@@ -592,15 +617,31 @@ func (s *Service) RequestVerification(ctx context.Context, scope domain.Scope, t
 		if checkErr != nil {
 			return out, checkErr
 		}
-		if target.tree != nil && !supportsPinnedVerifier(node.Transport, status) {
+		if target.tree != nil && !supportsPinnedVerifier(currentNode.Transport, status) {
 			return out, domain.Problem{Code: domain.Unavailable, Message: "该验证成员没有就绪的只读内核运行器"}
+		}
+		sender, noticeText := domain.LocalUser, "安排独立验证"
+		if automatic != nil {
+			exists, err := tx.HasVerificationRequest(*automatic)
+			if err != nil {
+				return out, err
+			}
+			if err := tx.FinishAutomaticVerification(*automatic); err != nil || exists {
+				return out, err
+			}
+			sender, noticeText = domain.Platform, "策略已安排独立验证"
+		} else {
+			existing, err := tx.InProgressAutomaticVerification(target.scope, currentNode.ID, taskID, target.policy.ID, in)
+			if !errors.Is(err, domain.NotFound) {
+				return existing, err
+			}
 		}
 		task, sub, submittedScope := target.task, target.submission, target.scope
 		id := newID()
 		out = domain.Verification{ID: id, RequestID: id, TaskID: taskID, TaskRevision: sub.TaskRevision, VerifierID: in.VerifierMemberID,
-			Artifacts: sub.Artifacts, PolicyID: target.policy.ID, CreatedAt: now(),
+			Artifacts: sub.Artifacts, PolicyID: target.policy.ID, Automatic: automatic != nil, CreatedAt: now(),
 			VerificationInput: domain.VerificationInput{SubmissionID: sub.ID, Kind: verifierKind, Outcome: domain.VerificationPending}}
-		notice, err := recordMessage(tx, events, submittedScope, domain.LocalUser, domain.SourcePolicy, "安排独立验证")
+		notice, err := recordMessage(tx, events, submittedScope, sender, domain.SourcePolicy, noticeText)
 		if err != nil {
 			return out, err
 		}

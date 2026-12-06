@@ -8,7 +8,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-var archivedScope = domain.Problem{Code: domain.Conflict, Message: "项目或频道已归档，恢复后才能修改或安排执行"}
+var archivedScope = &domain.Problem{Code: domain.Conflict, Message: "项目或频道已归档，恢复后才能修改或安排执行"}
 
 func requireActiveScope(r domain.Reader, scope domain.Scope) error {
 	project, err := r.Project(scope.ProjectID)

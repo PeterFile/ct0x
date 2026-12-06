@@ -111,6 +111,9 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if err := tx.SaveDecision(d); err != nil {
 		return out, err
 	}
+	if err := queueAutomaticVerification(tx, t.Task, out); err != nil {
+		return out, err
+	}
 	emit(events, domain.EventTask, scope, id)
 	emit(events, domain.EventDecision, scope, d.ID)
 	return out, nil

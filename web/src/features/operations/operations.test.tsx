@@ -254,11 +254,12 @@ describe("运维面板出站请求", () => {
     });
     render(<OperationsPanel section="policy" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
     fireEvent.change(await screen.findByLabelText("策略层级"), { target: { value: "chat_only" } });
+    fireEvent.change(screen.getByLabelText("提交后自动验证成员"), { target: { value: member.id } });
     fireEvent.click(screen.getByRole("button", { name: "保存话题覆盖" }));
     expect(await screen.findByText("已保存策略版本 6。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint, expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(request).toHaveBeenCalledWith(endpoint + "?thread_id=thread", {
-      method: "PUT", body: { ...draft, tier: "chat_only", allowed_worker_ids: [] },
+      method: "PUT", body: { ...draft, tier: "chat_only", auto_verifier_member_id: member.id, allowed_worker_ids: [] },
     });
   });
 
