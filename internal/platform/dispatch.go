@@ -10,7 +10,8 @@ import (
 )
 
 func readyProvider(status domain.ProviderStatus) bool {
-	return status.Transport != domain.TerminalTransport && status.Install == domain.InstallPresent && (status.Account == domain.AccountLoggedIn || status.Account == domain.AccountNotRequired)
+	return (status.Transport != domain.TerminalTransport || status.PTYAgent) &&
+		status.Install == domain.InstallPresent && (status.Account == domain.AccountLoggedIn || status.Account == domain.AccountNotRequired)
 }
 
 func (s *Service) alternateModelCandidate(status domain.ProviderStatus) func(string) bool {

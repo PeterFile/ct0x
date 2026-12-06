@@ -10,6 +10,6 @@ import (
 
 func terminalSandboxAvailable() bool { return false }
 
-func launchTerminal(context.Context, offlineCapsule, domain.TerminalSize, domain.TerminalCallbacks) (domain.TerminalProcess, error) {
+func launchTerminal(context.Context, offlineCapsule, domain.TerminalSize, terminalLaunchCallbacks) (domain.TerminalProcess, error) {
 	return nil, domain.Unavailable
 }

@@ -15,7 +15,7 @@ import (
 
 func terminalSandboxAvailable() bool { return offlineSandboxAvailable() }
 
-func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.TerminalSize, callbacks domain.TerminalCallbacks) (domain.TerminalProcess, error) {
+func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.TerminalSize, callbacks terminalLaunchCallbacks) (domain.TerminalProcess, error) {
 	released := false
 	defer func() {
 		if !released {
@@ -64,7 +64,7 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 	if err != nil || id.PGID != cmd.Process.Pid || id.StartedAt == "" || id.BootID == "" {
 		return nil, domain.Unavailable
 	}
-	if err := callbacks.Bind(domain.TerminalLease{Process: id}); err != nil {
+	if err := callbacks.bind(cmd.Process.Pid, domain.TerminalLease{Process: id}); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -75,7 +75,7 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 	}
 	released = true
 	child := &darwinTerminal{master: master, cmd: cmd, identity: id, done: make(chan struct{}), stopping: make(chan struct{})}
-	go child.run(ctx, capsule, callbacks)
+	go child.run(ctx, capsule, callbacks.TerminalCallbacks)
 	return child, nil
 }
 
@@ -133,9 +133,10 @@ func (t *darwinTerminal) run(ctx context.Context, capsule offlineCapsule, callba
 	defer t.master.Close()
 	waited := make(chan error, 1)
 	go func() { waited <- t.cmd.Wait() }()
-	output := make(chan struct{})
-	go func() { _ = localpty.Output(t.master, callbacks.Output); close(output) }()
+	output := make(chan error, 1)
+	go func() { output <- localpty.Output(t.master, callbacks.Output) }()
 	stop, shutdown := t.stopping, ctx.Done()
+	var outputComplete bool
 	var kill, abort <-chan time.Time
 	var timer *time.Timer
 	defer func() {
@@ -148,13 +149,15 @@ func (t *darwinTerminal) run(ctx context.Context, capsule offlineCapsule, callba
 		case waitErr := <-waited:
 			if output != nil {
 				select {
-				case <-output:
+				case err := <-output:
+					outputComplete = err == nil
 				case <-time.After(time.Second):
 				}
 			}
 			if errors.Is(syscall.Kill(-t.identity.PGID, 0), syscall.ESRCH) {
 				t.output = terminalExit(t.cmd, waitErr)
 				t.output.Drained = true
+				t.output.OutputComplete = outputComplete
 				select {
 				case <-t.stopping:
 					t.output.Cancelled = t.output.Signal == int(syscall.SIGTERM) || t.output.Signal == int(syscall.SIGKILL)
@@ -163,7 +166,8 @@ func (t *darwinTerminal) run(ctx context.Context, capsule offlineCapsule, callba
 				capsule.cleanup()
 			}
 			return
-		case <-output:
+		case err := <-output:
+			outputComplete = err == nil
 			output = nil
 			callbacks.Disconnected()
 		case <-shutdown:

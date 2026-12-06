@@ -79,11 +79,12 @@ type TerminalFrame struct {
 }
 
 type TerminalExit struct {
-	Drained   bool
-	Cancelled bool
-	Code      *int
-	Signal    int
-	Reason    string
+	Drained        bool
+	Cancelled      bool
+	OutputComplete bool
+	Code           *int
+	Signal         int
+	Reason         string
 }
 
 type TerminalCallbacks struct {

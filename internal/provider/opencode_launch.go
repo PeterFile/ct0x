@@ -134,9 +134,9 @@ func (l *openCodeLaunch) stage(process domain.ProcessIdentity) error {
 	if err := syncOpenCodeDirectory(filepath.Dir(l.root)); err != nil {
 		return err
 	}
-	err := writeOpenCodeProcessMarker(l.root, process, openCodeProcessRecord{Process: process})
+	err := writeSandboxProcessMarker(l.root, "opencode", sandboxProcessRecord{Process: process})
 	if err == nil {
-		l.marker = openCodeProcessMarker(l.root, process)
+		l.marker = sandboxProcessMarker(l.root, "opencode", process)
 	}
 	return err
 }
@@ -155,7 +155,7 @@ func (l *openCodeLaunch) arm(ctx context.Context, process domain.ProcessIdentity
 	worker := domain.NativeWorkerIdentity{PID: ready.PID, StartedAt: start, BootID: process.BootID,
 		PIDNamespace: strconv.FormatUint(ready.PIDNamespace, 10), NetworkNamespace: strconv.FormatUint(ready.NetworkNamespace, 10),
 		LandlockABI: ready.LandlockABI}
-	return writeOpenCodeProcessMarker(l.root, process, openCodeProcessRecord{Process: process, Worker: &worker})
+	return writeSandboxProcessMarker(l.root, "opencode", sandboxProcessRecord{Process: process, Worker: &worker})
 }
 
 func (l *openCodeLaunch) drained() bool {
@@ -183,19 +183,19 @@ func (l *openCodeLaunch) remove() {
 	_ = os.RemoveAll(l.dir)
 }
 
-type openCodeProcessRecord struct {
+type sandboxProcessRecord struct {
 	Process domain.ProcessIdentity       `json:"process"`
 	Worker  *domain.NativeWorkerIdentity `json:"worker,omitempty"`
 }
 
-func openCodeProcessMarker(root string, process domain.ProcessIdentity) string {
+func sandboxProcessMarker(root, transport string, process domain.ProcessIdentity) string {
 	data, _ := json.Marshal(process)
 	hash := sha256.Sum256(data)
-	return filepath.Join(root, "opencode-process-"+hex.EncodeToString(hash[:])+".json")
+	return filepath.Join(root, transport+"-process-"+hex.EncodeToString(hash[:])+".json")
 }
 
-func writeOpenCodeProcessMarker(root string, process domain.ProcessIdentity, record openCodeProcessRecord) error {
-	file, err := os.CreateTemp(root, ".opencode-process-")
+func writeSandboxProcessMarker(root, transport string, record sandboxProcessRecord) error {
+	file, err := os.CreateTemp(root, "."+transport+"-process-")
 	if err != nil {
 		return err
 	}
@@ -207,7 +207,7 @@ func writeOpenCodeProcessMarker(root string, process domain.ProcessIdentity, rec
 	if err := errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(file.Name(), openCodeProcessMarker(root, process)); err != nil {
+	if err := os.Rename(file.Name(), sandboxProcessMarker(root, transport, record.Process)); err != nil {
 		return err
 	}
 	return syncOpenCodeDirectory(root)
@@ -221,11 +221,11 @@ func syncOpenCodeDirectory(path string) error {
 	return errors.Join(dir.Sync(), dir.Close())
 }
 
-func (r *Registry) inspectOpenCode(ctx context.Context, process domain.ProcessIdentity) (domain.ProcessState, error) {
+func (r *Registry) inspectSandboxProcess(ctx context.Context, process domain.ProcessIdentity, transport string) (domain.ProcessState, error) {
 	if r.productionRoot == "" {
 		return domain.ProcessAbsent, nil
 	}
-	path := openCodeProcessMarker(r.productionRoot, process)
+	path := sandboxProcessMarker(r.productionRoot, transport, process)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return domain.ProcessAbsent, nil
@@ -233,7 +233,7 @@ func (r *Registry) inspectOpenCode(ctx context.Context, process domain.ProcessId
 	if err != nil {
 		return "", err
 	}
-	var record openCodeProcessRecord
+	var record sandboxProcessRecord
 	if json.Unmarshal(data, &record) != nil || record.Process != process {
 		return domain.ProcessMismatch, nil
 	}

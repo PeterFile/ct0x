@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -21,7 +22,7 @@ func terminalSandboxAvailable() bool {
 	return err == nil && offlineSandboxAvailable()
 }
 
-func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.TerminalSize, callbacks domain.TerminalCallbacks) (domain.TerminalProcess, error) {
+func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.TerminalSize, callbacks terminalLaunchCallbacks) (domain.TerminalProcess, error) {
 	released, retainCapsule := false, false
 	defer func() {
 		if !released && !retainCapsule {
@@ -57,6 +58,9 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 		}
 	}()
 	cmd.Stdin, cmd.Stdout = childIn, childOut
+	if callbacks.bindAgent != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	}
 	fence, err := localsandbox.Attach(cmd)
 	if err != nil {
 		return nil, err
@@ -108,7 +112,7 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 		PIDNamespace: strconv.FormatUint(ready.PIDNamespace, 10), NetworkNamespace: strconv.FormatUint(ready.NetworkNamespace, 10),
 		LandlockABI: ready.LandlockABI,
 	}}
-	if err := callbacks.Bind(lease); err != nil {
+	if err := callbacks.bind(cmd.Process.Pid, lease); err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -120,7 +124,7 @@ func launchTerminal(ctx context.Context, capsule offlineCapsule, size domain.Ter
 	released = true
 	terminal := &linuxTerminal{input: input, output: output, cmd: cmd, fence: fence, done: make(chan struct{}),
 		stopping: make(chan struct{}), acks: make(chan localsandbox.TerminalEvent, 1)}
-	go terminal.run(ctx, capsule, callbacks)
+	go terminal.run(ctx, capsule, callbacks.TerminalCallbacks)
 	return terminal, nil
 }
 
@@ -189,6 +193,13 @@ func (t *linuxTerminal) send(ctx context.Context, command localsandbox.TerminalC
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-t.done:
+			select {
+			case ack := <-t.acks:
+				if ack.Sequence == command.Sequence && !ack.Failed {
+					return nil
+				}
+			default:
+			}
 			return domain.PreconditionFailed
 		case ack := <-t.acks:
 			if ack.Sequence == command.Sequence {
@@ -204,6 +215,7 @@ func (t *linuxTerminal) send(ctx context.Context, command localsandbox.TerminalC
 func (t *linuxTerminal) receive(callbacks domain.TerminalCallbacks) domain.TerminalExit {
 	defer callbacks.Disconnected()
 	var exit domain.TerminalExit
+	var outputComplete bool
 	frames := localsandbox.TerminalFrames(t.output)
 	for frames.Scan() {
 		var frame localsandbox.TerminalEvent
@@ -230,6 +242,7 @@ func (t *linuxTerminal) receive(callbacks domain.TerminalCallbacks) domain.Termi
 				}
 			}
 		case "stream_closed":
+			outputComplete = !frame.Failed
 			callbacks.Disconnected()
 		case "exit":
 			if frame.Signal <= 0 && (frame.Code == nil || *frame.Code < 0) || frame.Signal > 0 && frame.Code != nil {
@@ -240,6 +253,7 @@ func (t *linuxTerminal) receive(callbacks domain.TerminalCallbacks) domain.Termi
 			return domain.TerminalExit{}
 		}
 	}
+	exit.OutputComplete = outputComplete && frames.Err() == nil
 	return exit
 }
 
