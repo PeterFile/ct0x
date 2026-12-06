@@ -263,9 +263,16 @@ func verifyDarwinCodexRequest(req domain.RunRequest, scratch string) error {
 	if req.DarwinVerification == nil {
 		return verifyDarwinVolumeRequest(req, "codex")
 	}
+	return verifyDarwinPinnedRequest(req, scratch, "codex")
+}
+
+func verifyDarwinPinnedRequest(req domain.RunRequest, scratch, providerID string) error {
+	if req.DarwinVerification == nil {
+		return domain.PreconditionFailed
+	}
 	target, scope := *req.DarwinVerification, req.NativeScope
 	endpoint, err := url.Parse(req.MCPURL)
-	if err != nil || endpoint.Path != domain.VerifierMCPPath || req.MCPToken == "" || req.ProviderID != "codex" ||
+	if err != nil || endpoint.Path != domain.VerifierMCPPath || req.MCPToken == "" || req.ProviderID != providerID ||
 		req.WorktreeVolume != nil || req.NativeSessionID != "" || !validDarwinVerificationTarget(target) || scope == nil ||
 		scope.NodeID == "" || scope.WorkingDir != req.CWD || scope.GitControlFile != "" || len(scope.Roots) != 1 {
 		return domain.PreconditionFailed

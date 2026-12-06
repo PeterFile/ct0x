@@ -17,6 +17,8 @@ import (
 var _ domain.DarwinVerificationProvider = (*Provider)(nil)
 var _ domain.DarwinVerificationProvider = (*Registry)(nil)
 
+const darwinPiVerifierScratchPrefix = "pi-verifier-"
+
 func (*Provider) SupportsDarwinVerification(id string) bool {
 	return runtime.GOOS == "darwin" && id == "codex"
 }
@@ -45,8 +47,10 @@ func (p *Provider) InspectDarwinVerification(ctx context.Context, lease domain.D
 func (p *Provider) CleanupDarwinVerification(ctx context.Context, lease domain.DarwinVerificationLease) error {
 	dir := lease.ScratchDir
 	parent, name := filepath.Dir(dir), filepath.Base(dir)
+	validName := strings.HasPrefix(name, "codex-") && name != "codex-" ||
+		strings.HasPrefix(name, darwinPiVerifierScratchPrefix) && name != darwinPiVerifierScratchPrefix
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || parent != filepath.Clean(p.runtimeDir) ||
-		!strings.HasPrefix(name, "codex-") || name == "codex-" {
+		!validName {
 		return domain.PreconditionFailed
 	}
 	state, err := p.InspectDarwinVerification(ctx, lease)

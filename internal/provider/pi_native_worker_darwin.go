@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/workspacefs"
 )
 
 const piNativeWorkerArg = "agent-workspace-pi-native-worker"
@@ -32,7 +33,11 @@ func (run *darwinPiRun) start(ctx context.Context, notify func(domain.ProviderEv
 		run.controlID.StartedAt == "" || run.controlID.BootID == "" {
 		return domain.PreconditionFailed
 	}
-	if err := verifyDarwinVolumeRequest(run.request, "pi"); err != nil {
+	if run.request.DarwinVerification != nil {
+		if err := verifyDarwinPinnedRequest(run.request, run.scratch, "pi"); err != nil {
+			return err
+		}
+	} else if err := verifyDarwinVolumeRequest(run.request, "pi"); err != nil {
 		return err
 	}
 	run.worker.Stdin, run.worker.Stdout = run.broker.workerIn, run.broker.workerOut
@@ -60,11 +65,7 @@ func (run *darwinPiRun) start(ctx context.Context, notify func(domain.ProviderEv
 		return protocolError
 	}
 	run.workerID = worker
-	run.lease = &domain.WorktreeVolumeLease{
-		Generation: run.request.WorktreeVolume.Generation,
-		ScopeHash:  run.request.NativeScope.Fingerprint(), Control: run.controlID, Worker: worker,
-	}
-	if err := notify(domain.ProviderEvent{WorktreeVolumeLease: run.lease}); err != nil {
+	if err := run.armWorker(notify); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -77,6 +78,26 @@ func (run *darwinPiRun) start(ctx context.Context, notify func(domain.ProviderEv
 	}
 	run.broker.serve(ctx)
 	return run.requireWorker()
+}
+
+func (run *darwinPiRun) armWorker(notify func(domain.ProviderEvent) error) error {
+	hash := run.request.NativeScope.Fingerprint()
+	if target := run.request.DarwinVerification; target != nil {
+		path, key, info, err := workspacefs.ResolveRoot(run.scratch)
+		if err != nil || path != run.scratch || info.Mode().Perm()&0077 != 0 {
+			return errors.Join(domain.PreconditionFailed, err)
+		}
+		run.verification = &domain.DarwinVerificationLease{Target: *target, ScopeHash: hash,
+			Control: run.controlID, Worker: run.workerID, ScratchDir: path, ScratchKey: key}
+		if err := notify(domain.ProviderEvent{DarwinVerification: run.verification}); err != nil {
+			return err
+		}
+		run.broker.verification = &piNativeVerification{cwd: run.request.CWD, notify: notify}
+		return nil
+	}
+	run.lease = &domain.WorktreeVolumeLease{Generation: run.request.WorktreeVolume.Generation,
+		ScopeHash: hash, Control: run.controlID, Worker: run.workerID}
+	return notify(domain.ProviderEvent{WorktreeVolumeLease: run.lease})
 }
 
 func (run *darwinPiRun) inspectWorker() error {
@@ -153,6 +174,19 @@ func (run *darwinPiRun) close() (*domain.NativeWorkerReceipt, error) {
 func (run *darwinPiRun) volumeWorkerStopped() bool { return run.workerAbsent }
 
 func (run *darwinPiRun) volumeLease() *domain.WorktreeVolumeLease { return run.lease }
+
+func (run *darwinPiRun) verificationLease() *domain.DarwinVerificationLease { return run.verification }
+
+func (run *darwinPiRun) verificationStopped(ctx context.Context) (*domain.DarwinVerificationReceipt, bool) {
+	if run.closeErr != nil || !run.workerAbsent || run.verification == nil {
+		return nil, false
+	}
+	state, err := (&Provider{}).InspectDarwinVerification(ctx, *run.verification)
+	if err != nil || state != domain.ProcessAbsent {
+		return nil, false
+	}
+	return &domain.DarwinVerificationReceipt{Lease: *run.verification}, true
+}
 
 func (run *darwinPiRun) volumeLaunchStopped(ctx context.Context) *domain.WorktreeVolumeLaunchStopped {
 	if run.permitTried || !run.workerAbsent {

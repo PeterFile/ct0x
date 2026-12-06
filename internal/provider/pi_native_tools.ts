@@ -87,21 +87,24 @@ export default function (pi: ExtensionAPI) {
     },
   };
   const cwd = process.cwd();
+  const readOnly = process.env.AW_PI_NATIVE_READ_ONLY === "1";
   pi.registerTool(createReadToolDefinition(cwd, {
     operations: { readFile, access: readAccess, detectImageMimeType: async (path) => (await invoke("mime", { path })).mime },
   }));
-  pi.registerTool(createEditToolDefinition(cwd, {
-    operations: { readFile, writeFile, access: async (path) => { await invoke("edit-access", { path }); } },
-  }));
-  pi.registerTool(createWriteToolDefinition(cwd, {
-    operations: { writeFile, mkdir: async (path) => { await invoke("mkdir", { path }); } },
-  }));
+  if (!readOnly) {
+    pi.registerTool(createEditToolDefinition(cwd, {
+      operations: { readFile, writeFile, access: async (path) => { await invoke("edit-access", { path }); } },
+    }));
+    pi.registerTool(createWriteToolDefinition(cwd, {
+      operations: { writeFile, mkdir: async (path) => { await invoke("mkdir", { path }); } },
+    }));
+  }
   pi.registerTool(createBashToolDefinition(cwd, { operations: bash, exposeSessionEnvironment: false }));
   pi.registerCommand("aw-pi-native-tools", {
     description: "检查原生执行工具绑定",
     handler: async () => {
       const active = pi.getActiveTools();
-      const expected = ["read", "write", "edit", "bash"];
+      const expected = readOnly ? ["read", "bash"] : ["read", "write", "edit", "bash"];
       if (active.length !== expected.length || !expected.every(name => active.includes(name))) {
         throw new Error("Pi 原生工具目录不匹配");
       }

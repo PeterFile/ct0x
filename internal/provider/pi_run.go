@@ -36,6 +36,11 @@ type nativePiVolumeRun interface {
 	volumeLaunchStopped(context.Context) *domain.WorktreeVolumeLaunchStopped
 }
 
+type nativePiDarwinVerifier interface {
+	verificationLease() *domain.DarwinVerificationLease
+	verificationStopped(context.Context) (*domain.DarwinVerificationReceipt, bool)
+}
+
 type piRun struct {
 	wire            *wire
 	scope           nativeScope
@@ -151,7 +156,16 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		}
 		if req.NativeScope != nil {
 			r.NativeWorker = run.nativeReceipt
-			if volume, ok := run.kernel.(nativePiVolumeRun); ok {
+			if req.DarwinVerification != nil {
+				if verifier, ok := run.kernel.(nativePiDarwinVerifier); ok && verifier.verificationLease() != nil {
+					var stopped bool
+					r.DarwinVerification, stopped = verifier.verificationStopped(context.WithoutCancel(ctx))
+					if !stopped {
+						r.State = domain.RunUnknown
+						r.Reason = "macOS 验证进程组退出未获证实，需对账"
+					}
+				}
+			} else if volume, ok := run.kernel.(nativePiVolumeRun); ok {
 				r.WorktreeVolumeLease = volume.volumeLease()
 				if r.State == domain.RunNotStarted && absent && run.nativeCloseErr == nil {
 					if proof := volume.volumeLaunchStopped(context.WithoutCancel(ctx)); proof != nil {
@@ -199,7 +213,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		if !warm {
 			uncertain, startErr := p.startPi(ctx, run, req, account, event, options)
 			if startErr != nil {
-				if req.WorktreeVolume != nil {
+				if req.WorktreeVolume != nil || req.DarwinVerification != nil {
 					r.Process = run.identity
 				}
 				if uncertain {
@@ -320,13 +334,22 @@ func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domai
 func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, event func(domain.ProviderEvent) error,
 	options nativePiOptions) (bool, error) {
 	var err error
-	run.dir, err = os.MkdirTemp(p.runtimeDir, "pi-")
+	prefix := "pi-"
+	if req.DarwinVerification != nil {
+		prefix = darwinPiVerifierScratchPrefix
+	}
+	run.dir, err = os.MkdirTemp(p.runtimeDir, prefix)
 	if err != nil {
 		return false, domain.Problem{Code: domain.Internal, Message: "无法创建执行记录目录"}
 	}
 	binding := ""
 	if req.MCPToken != "" || req.NativeScope != nil {
-		run.bindingDir, err = os.MkdirTemp(p.runtimeDir, "pi-binding-")
+		if req.DarwinVerification != nil {
+			run.bindingDir = filepath.Join(run.dir, "binding")
+			err = os.Mkdir(run.bindingDir, 0700)
+		} else {
+			run.bindingDir, err = os.MkdirTemp(p.runtimeDir, "pi-binding-")
+		}
 		if err != nil {
 			return false, err
 		}
@@ -505,14 +528,18 @@ func (p *Provider) closePi(id domain.ID, run *piRun) (absent, clean bool) {
 		clean = clean && run.nativeCloseErr == nil
 	}
 	run.retired = true
-	if run.bindingDir != "" {
+	verifier, verifying := run.kernel.(nativePiDarwinVerifier)
+	retainScratch := verifying && verifier.verificationLease() != nil
+	if !retainScratch && run.bindingDir != "" {
 		_ = os.RemoveAll(run.bindingDir)
 	}
 	if absent {
 		if run.cleanupHome != nil {
 			run.cleanupHome()
 		}
-		_ = os.RemoveAll(run.dir)
+		if !retainScratch {
+			_ = os.RemoveAll(run.dir)
+		}
 		delete(p.piRuns, id)
 	}
 	return absent, clean && absent

@@ -175,6 +175,9 @@ func piNativeBash(req piNativeRequest, writer *json.Encoder) piNativeEvent {
 	cmd.Dir = *req.CWD
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR"),
 		"LC_ALL=C", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off"}
+	if cache := os.Getenv("GOCACHE"); cache != "" {
+		cmd.Env = append(cmd.Env, "GOCACHE="+cache)
+	}
 	output := &piNativeShellWriter{encoder: writer, id: req.ID, sequence: 0, remaining: piNativeShellOutputLimit}
 	cmd.Stdout, cmd.Stderr = output, output
 	err := cmd.Run()
