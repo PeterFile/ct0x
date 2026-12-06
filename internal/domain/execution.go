@@ -394,12 +394,13 @@ const (
 )
 
 type AdapterCapabilities struct {
-	Resume      bool `json:"resume"`
-	AppendInput bool `json:"append_input"`
-	MCP         bool `json:"mcp"`
-	Compact     bool `json:"compact"`
-	Usage       bool `json:"usage"`
-	Sandbox     bool `json:"sandbox"`
+	Resume        bool `json:"resume"`
+	AppendInput   bool `json:"append_input"`
+	MCP           bool `json:"mcp"`
+	Compact       bool `json:"compact"`
+	Usage         bool `json:"usage"`
+	ContextWindow bool `json:"context_window,omitempty"`
+	Sandbox       bool `json:"sandbox"`
 }
 
 type ProviderSelection struct {

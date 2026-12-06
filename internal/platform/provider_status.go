@@ -299,7 +299,7 @@ func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, exec
 func mergeCapabilities(a, b domain.AdapterCapabilities) domain.AdapterCapabilities {
 	return domain.AdapterCapabilities{
 		Resume: a.Resume || b.Resume, AppendInput: a.AppendInput || b.AppendInput, MCP: a.MCP || b.MCP,
-		Compact: a.Compact || b.Compact, Usage: a.Usage || b.Usage, Sandbox: a.Sandbox,
+		Compact: a.Compact || b.Compact, Usage: a.Usage || b.Usage, ContextWindow: a.ContextWindow || b.ContextWindow, Sandbox: a.Sandbox,
 	}
 }
 
@@ -328,8 +328,9 @@ func (s *Service) observeProviderRun(tx domain.Transaction, events *[]domain.Eve
 		return nil
 	}
 	caps := domain.AdapterCapabilities{
-		Usage:  receipt.Usage != nil || receipt.FirstCallUsage != nil,
-		Resume: receipt.State == domain.RunSucceeded && native != "" && receipt.NativeSessionID == native,
+		Usage:         receipt.Usage != nil || receipt.FirstCallUsage != nil,
+		ContextWindow: settledState == domain.RunSucceeded && receipt.ContextWindow != nil,
+		Resume:        receipt.State == domain.RunSucceeded && native != "" && receipt.NativeSessionID == native,
 	}
 	if binding, found := s.providerRuns.Load(job.turn.ClaimToken); found && settledState == domain.RunSucceeded {
 		bound := binding.(*providerRunBinding)

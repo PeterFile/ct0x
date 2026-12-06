@@ -260,7 +260,21 @@ func acpFixture(mode string) int {
 	if mode == "case-session-id" {
 		sessionField = "SESSIONID"
 	}
-	reply(id, map[string]string{sessionField: fixtureSession})
+	session := map[string]any{sessionField: fixtureSession}
+	modelConfig := func(model string) []map[string]any {
+		return []map[string]any{{
+			"id": "active-model", "type": "select", "category": "model", "currentValue": model,
+			"options": []map[string]string{{"value": model}},
+		}}
+	}
+	if strings.HasPrefix(mode, "context-") && mode != "context-no-model" {
+		model := "fixture-model"
+		if mode == "context-claim-model" {
+			model = fixtureClaim
+		}
+		session["configOptions"] = modelConfig(model)
+	}
+	reply(id, session)
 	var prompt struct {
 		SessionID string                        `json:"sessionId"`
 		Prompt    []struct{ Type, Text string } `json:"prompt"`
@@ -313,6 +327,42 @@ func acpFixture(mode string) int {
 		update(fixtureSession, "agent_message_chunk", "hello ")
 		update(fixtureSession, "agent_message_chunk", "world")
 	}
+	usageUpdate := func(session string, used, size any, metadata ...map[string]any) {
+		payload := map[string]any{"sessionUpdate": "usage_update", "used": used, "size": size}
+		if len(metadata) != 0 {
+			payload["_meta"] = metadata[0]
+		}
+		notify("sessionId", session, payload)
+	}
+	child := map[string]any{"opencode/child-session": map[string]any{"id": "child", "parentID": fixtureSession}}
+	switch mode {
+	case "context-current", "context-no-model", "context-claim-model", "context-no-generation", "context-unclean-exit", "context-refusal":
+		usageUpdate(fixtureSession, 9_000, 16_000)
+		usageUpdate(fixtureSession, 12_001, 16_000)
+		usageUpdate("foreign-session", 1, 16_000)
+		usageUpdate(fixtureSession, 1, 16_000, child)
+	case "context-foreign":
+		usageUpdate("foreign-session", 12_001, 16_000)
+		usageUpdate(fixtureSession, 12_001, 16_000, child)
+		fixtureCheck(out.Encode(map[string]any{"jsonrpc": version, "method": "session/update", "params": map[string]any{
+			"sessionId": fixtureSession, "_meta": child, "update": map[string]any{
+				"sessionUpdate": "usage_update", "used": 12_001, "size": 16_000,
+			},
+		}}) == nil)
+	case "context-model-switched":
+		usageUpdate(fixtureSession, 12_001, 16_000)
+		notify("sessionId", fixtureSession, map[string]any{
+			"sessionUpdate": "config_option_update", "configOptions": modelConfig("alternate-model"),
+		})
+	case "context-malformed-after":
+		usageUpdate(fixtureSession, 12_001, 16_000)
+		fallthrough
+	case "context-malformed":
+		usageUpdate(fixtureSession, "12001", 16_000)
+		usageUpdate(fixtureSession, -1, 16_000)
+		usageUpdate(fixtureSession, 12_001, 0)
+		usageUpdate(fixtureSession, 12_001, nil)
+	}
 	if mode == "crash" {
 		return 7
 	}
@@ -342,6 +392,8 @@ func acpFixture(mode string) int {
 		id = json.RawMessage(`999`)
 	case "invalid-stop", "max_tokens", "max_turn_requests", "refusal":
 		stop = mode
+	case "context-refusal":
+		stop = "refusal"
 	case "unsolicited-cancelled":
 		stop = "cancelled"
 	case "cancelled", "cancel-lost", "cancel-conflict", "cancel-case-envelope", "cancel-case-stop-reason":
@@ -378,6 +430,12 @@ func acpFixture(mode string) int {
 	fixtureCheck(out.Encode(frame) == nil)
 	fixtureCheck(in.Decode(new(any)) == io.EOF)
 	fixtureMark("prompt-result-written")
+	if mode == "context-trailing" {
+		usageUpdate(fixtureSession, 12_001, 16_000)
+	}
+	if mode == "context-unclean-exit" {
+		return 6
+	}
 	if strings.HasPrefix(mode, "trailing-") || mode == "cancel-conflict" {
 		for range 24 {
 			update("foreign-session", "agent_message_chunk", "foreign tail")

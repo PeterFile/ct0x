@@ -63,6 +63,7 @@ func (a *acpConnection) configure(req domain.RunRequest, session json.RawMessage
 			}
 		}
 	}
+	a.model = selectACPConfig(options, "model").current
 	return adapterResult{}, nil
 }
 
