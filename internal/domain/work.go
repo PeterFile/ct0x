@@ -428,11 +428,12 @@ const (
 type DecisionAction string
 
 const (
-	ContinueWork     DecisionAction = "continue_work"
-	AuthorizeWork    DecisionAction = "authorize_work"
-	RebindDependency DecisionAction = "rebind_dependency"
-	ReviewSubmission DecisionAction = "review_submission"
-	HandoverTask     DecisionAction = "handover_task"
+	ContinueWork      DecisionAction = "continue_work"
+	AuthorizeWork     DecisionAction = "authorize_work"
+	RebindDependency  DecisionAction = "rebind_dependency"
+	ReviewSubmission  DecisionAction = "review_submission"
+	ConfirmExperience DecisionAction = "confirm_experience"
+	HandoverTask      DecisionAction = "handover_task"
 )
 
 type DecisionOption struct {
@@ -443,17 +444,25 @@ type DecisionOption struct {
 }
 
 type DecisionQuestion struct {
-	Text             string           `json:"text"`
-	Facts            string           `json:"facts,omitempty"`
-	Options          []DecisionOption `json:"options,omitempty"`
-	Recommended      *int             `json:"recommended,omitempty"`
-	Action           DecisionAction   `json:"action,omitempty"`
-	PolicyRevision   int64            `json:"policy_revision,omitempty"`
-	PolicyOperation  PolicyOperation  `json:"policy_operation,omitempty"`
-	RequestedTask    *TaskInput       `json:"requested_task,omitempty"`
-	SubmissionID     ID               `json:"submission_id,omitempty"`
-	DependencyTaskID ID               `json:"dependency_task_id,omitempty"`
-	Pin              *DependencyPin   `json:"pin,omitempty"`
+	Text             string                  `json:"text"`
+	Facts            string                  `json:"facts,omitempty"`
+	Options          []DecisionOption        `json:"options,omitempty"`
+	Recommended      *int                    `json:"recommended,omitempty"`
+	Action           DecisionAction          `json:"action,omitempty"`
+	PolicyRevision   int64                   `json:"policy_revision,omitempty"`
+	PolicyOperation  PolicyOperation         `json:"policy_operation,omitempty"`
+	RequestedTask    *TaskInput              `json:"requested_task,omitempty"`
+	SubmissionID     ID                      `json:"submission_id,omitempty"`
+	DependencyTaskID ID                      `json:"dependency_task_id,omitempty"`
+	Pin              *DependencyPin          `json:"pin,omitempty"`
+	Experience       *ExperienceConfirmation `json:"experience,omitempty"`
+}
+
+type ExperienceConfirmation struct {
+	Candidate        ExperienceInput `json:"candidate"`
+	SourceCorrection int64           `json:"source_correction"`
+	PolicyID         ID              `json:"policy_id,omitempty"`
+	TaskRevision     int64           `json:"task_revision,omitempty"`
 }
 
 type DecisionReviewReceipt struct {

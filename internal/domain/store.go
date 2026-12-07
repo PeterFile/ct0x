@@ -332,7 +332,7 @@ type Transaction interface {
 	WithdrawStalePolicyDecisions(Scope, time.Time) error
 	WithdrawStaleTaskDecisions(Scope, ID, time.Time) (bool, error)
 	ReconcileMemberDecisions(Scope, ID, time.Time) ([]DecisionRef, error)
-	OpenAuthorizationsForSource(Scope, ID) ([]Decision, error)
+	OpenDecisionsForCorrectedSource(Scope, ID) ([]Decision, error)
 	MatchingPendingDecision(Decision) (Decision, error)
 	CurrentDecisionReport(ID, ID) (DecisionReport, error)
 	InsertDecisionReport(DecisionReport) error

@@ -5,6 +5,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,8 +70,6 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 	}
 
 	origin := f.message(t, domain.MessageInput{Content: "目标：核对旧版 CSV 导出", Routing: domain.RoutePublic}, key("experience goal")).Message
-	confirm := f.message(t, domain.MessageInput{Content: "确认：保留旧版导出器", ReplyToMessageID: origin.ID,
-		Routing: domain.RoutePublic}, key("experience confirmation")).Message
 	if _, err := f.s.SavePolicy(f.ctx, origin.Scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true}, key("allow experience text task")); err != nil {
 		t.Fatal(err)
@@ -80,15 +80,57 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 		t.Fatal("chat did not admit the fixture task")
 	}
 	token := nextToken()
-	args := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "record"}, Problem: "旧版 CSV 导出",
-		Decision: "保留旧版导出器", Component: "csv", ApplicableVersion: "v2", OriginalMessageID: origin.ID, ConfirmationMessageID: confirm.ID}
+	args := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "request-confirmation"}, Problem: "旧版 CSV 导出",
+		Decision: "保留旧版导出器", Component: "csv", ApplicableVersion: "v2", OriginalMessageID: origin.ID}
+
+	staleSource := f.message(t, domain.MessageInput{Content: "旧导出器仍供旧版工具使用", ThreadID: origin.ThreadID,
+		Routing: domain.RoutePublic}, key("experience source to correct")).Message
+	staleArgs := args
+	staleArgs.IdempotencyKey, staleArgs.OriginalMessageID = "request-before-correction", staleSource.ID
+	stale := pendingExperienceConfirmation(t, call(token, domain.ToolRecordExperience, staleArgs), staleSource, staleArgs)
+	const inboxPath = "/api/v1/me/pending-decisions"
+	pendingInbox := func() domain.Page[domain.Decision] {
+		return libraryResponse[domain.Page[domain.Decision]](t,
+			libraryRequest(t, server, http.MethodGet, inboxPath, "", "", nil), http.StatusOK)
+	}
+	if !slices.ContainsFunc(pendingInbox().Items, func(d domain.Decision) bool {
+		return d.ID == stale.ID && strings.Contains(d.Question.Facts, staleSource.Content)
+	}) {
+		t.Fatal("local user could not see the original message on the pending confirmation")
+	}
+	destination := f.fixtureTopic(t, "另一期导出", "experience correction topic")
+	for _, thread := range []domain.ID{destination.ThreadID, origin.ThreadID} {
+		if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: staleSource.ID, ThreadID: thread},
+			key("correct experience source "+string(thread))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	staleAnswer := libraryRequest(t, server, http.MethodPost, experienceConfirmationAnswerPath(stale.ID), "confirm-after-correction", "",
+		domain.AnswerInput{Version: stale.Version, OptionIndex: new(int)})
+	if staleAnswer.Code != http.StatusPreconditionFailed {
+		t.Fatalf("confirmation after moving the source out and back returned HTTP %d: %s", staleAnswer.Code, staleAnswer.Body.String())
+	}
+	if slices.ContainsFunc(pendingInbox().Items, func(d domain.Decision) bool { return d.ID == stale.ID }) {
+		t.Fatal("moving the original message out and back restored the stale pending confirmation")
+	}
+
+	request := call(token, domain.ToolRecordExperience, args)
+	pending := pendingExperienceConfirmation(t, request, origin, args)
+	if replay := call(token, domain.ToolRecordExperience, args); replay.Code != request.Code || !bytes.Equal(replay.Body.Bytes(), request.Body.Bytes()) {
+		t.Fatalf("proposal replay = HTTP %d %s, want the original pending decision %s", replay.Code, replay.Body, request.Body)
+	}
+	confirmation := libraryResponse[domain.Decision](t, libraryRequest(t, server, http.MethodPost, experienceConfirmationAnswerPath(pending.ID),
+		"confirm-experience", "", domain.AnswerInput{Version: pending.Version, OptionIndex: new(int)}), http.StatusOK)
+	if confirmation.Status != domain.DecisionAnswered || confirmation.AnswerMessageID == "" {
+		t.Fatalf("experience was not confirmed by an explicit decision: %+v", confirmation)
+	}
+	args.IdempotencyKey, args.ConfirmationMessageID = "record", confirmation.AnswerMessageID
 	first := call(token, domain.ToolRecordExperience, args)
 	item := toolResponse[domain.ProjectExperience](t, first)
-	if item.ID == "" || item.ProjectID != f.scope.ProjectID || item.ChannelID != f.scope.ChannelID || item.ThreadID != origin.ThreadID ||
-		item.TaskID != work.Task.ID || item.ConfirmationMessageID != confirm.ID {
-		t.Fatalf("new experience lost the active task's scope or evidence: %+v", item)
+	if item.ID != pending.ID || item.ProjectID != f.scope.ProjectID || item.ChannelID != f.scope.ChannelID || item.ThreadID != origin.ThreadID ||
+		item.TaskID != work.Task.ID || item.ConfirmationMessageID != confirmation.AnswerMessageID {
+		t.Fatalf("confirmed experience lost the active task's scope or evidence: %+v", item)
 	}
-	t.Log("new experience was recorded in the active task's scope")
 
 	sub := toolResponse[domain.Submission](t, call(token, domain.ToolSubmitResult, domain.ToolSubmitInput{
 		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "已核对旧版 CSV"}))

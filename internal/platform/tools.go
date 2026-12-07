@@ -540,7 +540,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.ProjectExperience, error) {
+		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.ToolRecordExperienceResult, error) {
 			return recordMemberExperience(tx, events, a, in)
 		})
 	case domain.ToolCreateSkillDraft:

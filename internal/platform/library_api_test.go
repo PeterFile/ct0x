@@ -413,7 +413,7 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 	allowed := start("允许写入", "search_project_experiences", "record_project_experience", "create_skill_draft", "load_skill")
 	ungranted := start("默认工具")
 	original := map[string]any{"idempotency_key": "record", "problem": "人工确认的经验", "decision": "适用旧导出器",
-		"component": "csv", "applicable_version": "v3", "original_message_id": origin.ID, "confirmation_message_id": confirmation.ID}
+		"component": "csv", "applicable_version": "v3", "original_message_id": origin.ID}
 	draftContent := skillMarkdown("agent-draft", "成员生成草稿")
 	draft := map[string]any{"idempotency_key": "draft", "name": "agent-draft", "content": draftContent}
 	call := func(token, name string, args any) libraryRPCResult {
@@ -431,10 +431,27 @@ func TestLibraryMCPUsesBoundScopeAndExplicitWriteGrants(t *testing.T) {
 	})
 	t.Run("record", func(t *testing.T) {
 		tool := "record_project_experience"
-		result := libraryToolPayload[domain.ProjectExperience](t, call(allowed, tool, original), false)
-		replay := libraryToolPayload[domain.ProjectExperience](t, call(allowed, tool, original), false)
-		if result.ID == "" || result.ID != replay.ID || result.ProjectID != origin.ProjectID || result.ChannelID != origin.ChannelID ||
-			result.ThreadID != origin.ThreadID || result.ConfirmationMessageID != confirmation.ID {
+		proposed := libraryToolPayload[domain.ToolRecordExperienceResult](t, call(allowed, tool, original), false)
+		proposedReplay := libraryToolPayload[domain.ToolRecordExperienceResult](t, call(allowed, tool, original), false)
+		if proposed.ProjectExperience != nil || proposed.PendingConfirmation == nil || proposed.PendingConfirmation.ID == "" ||
+			proposedReplay.PendingConfirmation == nil || proposed.PendingConfirmation.ID != proposedReplay.PendingConfirmation.ID ||
+			proposed.PendingConfirmation.Scope != origin.Scope {
+			t.Fatalf("propose record lost confirmation or replay identity: %+v / %+v", proposed, proposedReplay)
+		}
+		confirmed, err := f.s.AnswerDecision(f.ctx, proposed.PendingConfirmation.ID,
+			domain.AnswerInput{Version: proposed.PendingConfirmation.Version, OptionIndex: new(int)}, key("approve mcp experience"))
+		if err != nil || confirmed.AnswerMessageID == "" {
+			t.Fatalf("approve mcp experience = %+v %v", confirmed, err)
+		}
+		confirmedArgs := map[string]any{}
+		for k, v := range original {
+			confirmedArgs[k] = v
+		}
+		confirmedArgs["idempotency_key"], confirmedArgs["confirmation_message_id"] = "record-confirmed", confirmed.AnswerMessageID
+		result := libraryToolPayload[domain.ProjectExperience](t, call(allowed, tool, confirmedArgs), false)
+		replay := libraryToolPayload[domain.ProjectExperience](t, call(allowed, tool, confirmedArgs), false)
+		if result.ID != proposed.PendingConfirmation.ID || result.ID != replay.ID || result.ProjectID != origin.ProjectID ||
+			result.ChannelID != origin.ChannelID || result.ThreadID != origin.ThreadID || result.ConfirmationMessageID != confirmed.AnswerMessageID {
 			t.Fatal("record lost scope, confirmation, or replay identity")
 		}
 		denied := libraryToolPayload[domain.Problem](t, call(ungranted, tool, original), true)

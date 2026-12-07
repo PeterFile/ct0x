@@ -221,7 +221,7 @@ func TestZeroMemberSelectionReusesPermittedConfiguration(t *testing.T) {
 
 func TestZeroMemberPresetRequiresExplicitMutationGrants(t *testing.T) {
 	f := newFixture(t)
-	origin, confirmation := experienceMessages(t, f)
+	origin, _ := experienceMessages(t, f)
 	tools := []domain.ToolName{domain.ToolReadChannel, domain.ToolRecordExperience, domain.ToolCreateSkillDraft}
 	profile, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "导出顾问", Role: "CSV 导出", ProviderID: "test", Tools: tools}, key("global preset"))
 	if err != nil {
@@ -258,7 +258,7 @@ func TestZeroMemberPresetRequiresExplicitMutationGrants(t *testing.T) {
 	calls := []domain.MemberCall{
 		{Name: domain.ToolRecordExperience, PayloadSHA256: key("record").PayloadSHA256, Input: domain.ToolRecordExperienceInput{
 			ToolWrite: domain.ToolWrite{IdempotencyKey: "record"}, Problem: "旧版 CSV", Decision: "适用旧导出器", Component: "csv",
-			ApplicableVersion: "v2", OriginalMessageID: origin.ID, ConfirmationMessageID: confirmation.ID}},
+			ApplicableVersion: "v2", OriginalMessageID: origin.ID}},
 		{Name: domain.ToolCreateSkillDraft, PayloadSHA256: key("draft").PayloadSHA256, Input: domain.ToolCreateSkillDraftInput{
 			ToolWrite: domain.ToolWrite{IdempotencyKey: "draft"}, Name: "preset-draft", Content: skillMarkdown("preset-draft", "复核旧版 CSV")}},
 	}
@@ -276,8 +276,16 @@ func TestZeroMemberPresetRequiresExplicitMutationGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, call := range calls {
-		if _, err := f.s.CallMemberTool(f.ctx, id, call); err != nil {
+		res, err := f.s.CallMemberTool(f.ctx, id, call)
+		if err != nil {
 			t.Errorf("explicit member configuration did not authorize %s: %v", call.Name, err)
+			continue
+		}
+		if call.Name == domain.ToolRecordExperience {
+			recorded, ok := res.(domain.ToolRecordExperienceResult)
+			if !ok || recorded.PendingConfirmation == nil || recorded.PendingConfirmation.ID == "" {
+				t.Errorf("expected pending confirmation from %s, got %#v", call.Name, res)
+			}
 		}
 	}
 }

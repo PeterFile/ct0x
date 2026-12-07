@@ -109,15 +109,16 @@ func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
 }
 
-func (r repository) OpenAuthorizationsForSource(s domain.Scope, id domain.ID) ([]domain.Decision, error) {
+func (r repository) OpenDecisionsForCorrectedSource(s domain.Scope, id domain.ID) ([]domain.Decision, error) {
 	return readList(r, scanDecision, decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
-		AND d.project_id=? AND d.channel_id=? AND d.thread_id=? AND d.question_json->>'action'='authorize_work'
-		AND EXISTS(`+decisionSource+` AND (? IN (source.id,`+authorityQuoteID+`) OR EXISTS (
+		AND d.project_id=? AND d.channel_id=? AND d.thread_id=?
+		AND ((d.question_json->>'action'='confirm_experience' AND d.source_message_id=?)
+		OR (d.question_json->>'action'='authorize_work' AND EXISTS(`+decisionSource+` AND (? IN (source.id,`+authorityQuoteID+`) OR EXISTS (
 			SELECT 1 FROM audit_events a
 			WHERE a.project_id=d.project_id AND a.channel_id=d.channel_id AND a.actor_id='platform'
 				AND a.entity_type='message' AND a.event_type=? AND a.entity_id=source.id
 				AND ? IN (a.payload_json->>'objective_message_id', a.payload_json->>'acceptance_message_id')
-		)))`, s.ProjectID, s.ChannelID, s.ThreadID, id, domain.TaskTextSourcesEvent, id)
+		)))))`, s.ProjectID, s.ChannelID, s.ThreadID, id, id, domain.TaskTextSourcesEvent, id)
 }
 
 func (r repository) DecisionReceipts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {

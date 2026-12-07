@@ -419,6 +419,11 @@ type ToolRecordExperienceInput struct {
 	Artifact              *ArtifactRef `json:"artifact,omitempty"`
 }
 
+type ToolRecordExperienceResult struct {
+	*ProjectExperience
+	PendingConfirmation *Decision `json:"pending_confirmation,omitempty"`
+}
+
 type ToolCreateSkillDraftInput struct {
 	ToolWrite
 	Name    string `json:"name"`
