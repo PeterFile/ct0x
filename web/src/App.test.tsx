@@ -461,6 +461,35 @@ it("授权目录撤回后刷新待办，保留附言并用原始索引提交另�
   })]));
 });
 
+it("展示确切的经验候选，只提交用户选择和待办版本", async () => {
+  const { items, writes } = setup();
+  const confirmation: Decision = {
+    ...decision("p1", "experience-confirmation"),
+    question: {
+      text: "收录这条项目经验？", action: "confirm_experience",
+      experience: { candidate: {
+        channel_id: "c1", thread_id: "t1", original_message_id: "original",
+        problem: "旧客户端导出异常", decision: "保留旧版列顺序", component: "CSV",
+        applicable_version: "v2", conditions: "用于旧客户端",
+      } },
+      options: [{ label: "采用该结论", effect: "confirm_experience" }, { label: "继续讨论", effect: "dismiss" }],
+    },
+  };
+  items.splice(0, items.length, confirmation);
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  expect(await screen.findByText("保留旧版列顺序")).toBeVisible();
+  expect(screen.getByText("用于旧客户端")).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "答复" })).toBeNull();
+  expect(screen.getByRole("button", { name: "提交答复" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("radio", { name: "采用该结论" }));
+  fireEvent.click(screen.getByRole("button", { name: "提交答复" }));
+  await waitFor(() => expect(writes).toEqual([expect.objectContaining({
+    path: `${base}/me/decisions/${confirmation.id}/answer`,
+    body: { version: confirmation.version, option_index: 0 },
+  })]));
+});
+
 it("服务端渲染待决卡片时只提供有效选项，并兼容没有选项状态的旧列表", () => {
   const original: Decision = {
     ...decision("p1", "server-rendered-authorization"), kind: "authorization",

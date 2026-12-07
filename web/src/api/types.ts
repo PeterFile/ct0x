@@ -535,12 +535,13 @@ export interface DecisionQuestion {
   facts?: string;
   options?: DecisionOption[];
   recommended?: number;
-  action?: "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task";
+  action?: "continue_work" | "authorize_work" | "rebind_dependency" | "review_submission" | "handover_task" | "confirm_experience";
   policy_revision?: number;
   requested_task?: TaskInput;
   submission_id?: ID;
   dependency_task_id?: ID;
   pin?: DependencyPin;
+  experience?: { candidate: ExperienceInput };
 }
 
 export interface Decision extends Scope {

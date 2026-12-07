@@ -67,7 +67,7 @@ func (s *Service) CorrectThread(ctx context.Context, scope domain.Scope, in doma
 			previous := destination
 			previous.ThreadID = target.EffectiveThreadID
 			emit(events, domain.EventThread, previous, target.ID)
-			if err := withdrawCorrectedAuthorizations(tx, events, previous, target.ID, c.CreatedAt); err != nil {
+			if err := withdrawCorrectedSourceDecisions(tx, events, previous, target.ID, c.CreatedAt); err != nil {
 				return c, err
 			}
 		}

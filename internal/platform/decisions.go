@@ -92,21 +92,23 @@ func reconcileStaleDecisions(tx domain.Transaction, events *[]domain.Event) erro
 	return nil
 }
 
-func withdrawCorrectedAuthorizations(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, source domain.ID, at time.Time) error {
-	decisions, err := tx.OpenAuthorizationsForSource(scope, source)
+func withdrawCorrectedSourceDecisions(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, source domain.ID, at time.Time) error {
+	decisions, err := tx.OpenDecisionsForCorrectedSource(scope, source)
 	if err != nil {
 		return err
 	}
 	for _, decision := range decisions {
-		request, err := authoritySourceCurrent(tx, decision.Scope, decision.SourceMessageID)
-		if err == nil && decision.Question.RequestedTask != nil {
-			err = checkApprovedTaskText(tx, request, *decision.Question.RequestedTask)
-		}
-		if err == nil {
-			continue
-		}
-		if !errors.Is(err, domain.PreconditionFailed) {
-			return err
+		if decision.Question.Action != domain.ConfirmExperience {
+			request, err := authoritySourceCurrent(tx, decision.Scope, decision.SourceMessageID)
+			if err == nil && decision.Question.RequestedTask != nil {
+				err = checkApprovedTaskText(tx, request, *decision.Question.RequestedTask)
+			}
+			if err == nil {
+				continue
+			}
+			if !errors.Is(err, domain.PreconditionFailed) {
+				return err
+			}
 		}
 		decision.Status, decision.WithdrawnAt = domain.DecisionWithdrawn, &at
 		if err := tx.SaveDecision(decision); err != nil {
@@ -380,6 +382,10 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, domain.Invalid
 			}
 			if _, err := rebind(tx, events, d.Scope, d.TaskID, d.Question.DependencyTaskID, *d.Question.Pin); err != nil {
+				return d, err
+			}
+		case domain.ConfirmExperience:
+			if err := answerExperienceConfirmation(tx, events, d, p, t, option, in, answer); err != nil {
 				return d, err
 			}
 		case domain.ReviewSubmission:

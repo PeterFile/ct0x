@@ -53,12 +53,14 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
   const handover = decision.kind === "handover";
   const review = question.action === "review_submission";
   const authorization = question.action === "authorize_work";
+  const experienceConfirmation = question.action === "confirm_experience";
+  const experience = experienceConfirmation ? question.experience?.candidate : undefined;
   const unavailable = new Set(decision.unavailable_option_indices);
   const optionIndex = draft.option === "" ? -1 : Number(draft.option);
   const selectedOption = unavailable.has(optionIndex) ? undefined : question.options?.[optionIndex];
   const chosenMember = handover ? draft.member || selectedOption?.member_id : undefined;
   const text = draft.text.trim();
-  const canAnswer = authorization ? !!selectedOption : !!(text || selectedOption || chosenMember);
+  const canAnswer = authorization || experienceConfirmation ? !!selectedOption : !!(text || selectedOption || chosenMember);
   const answered = receipt.status === "answered";
   const origin = [receipt.project_name ?? decision.project_name, receipt.channel_name ?? decision.channel_name].filter(Boolean).join(" / ");
 
@@ -76,7 +78,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
         body.review = { submission_id: question.submission_id, outcome, reason: text || undefined, repair };
       } else {
         if (!canAnswer) return;
-        if (text) body.text = text;
+        if (text && !experienceConfirmation) body.text = text;
         if (selectedOption) body.option_index = optionIndex;
         if (chosenMember) {
           body.member_id = chosenMember;
@@ -107,6 +109,13 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
       {origin && <span className="muted">{origin}</span>}
     </header>
     <h3>{question.text}</h3>
+    {experience && <dl>
+      <dt>问题</dt><dd>{experience.problem}</dd>
+      <dt>结论</dt><dd>{experience.decision}</dd>
+      <dt>组件</dt><dd>{experience.component}</dd>
+      {experience.applicable_version && <><dt>适用版本</dt><dd>{experience.applicable_version}</dd></>}
+      {experience.conditions && <><dt>适用条件</dt><dd>{experience.conditions}</dd></>}
+    </dl>}
     {question.facts && <p className="decision-facts">{question.facts}</p>}
     {question.requested_task && <dl>
       <dt>申请任务</dt><dd>{question.requested_task.title}</dd>
@@ -114,7 +123,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
       <dt>验收条件</dt><dd>{question.requested_task.acceptance}</dd>
       {question.requested_task.workspace_write && <><dt>目录写入</dt><dd>申请目录写入</dd></>}
     </dl>}
-    {!answered && <>
+    {!answered && !experienceConfirmation && <>
       {decision.task_revision !== undefined && <p className="muted">任务版本 {decision.task_revision}</p>}
       <TechnicalFacts rows={[
         ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id],
@@ -135,7 +144,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
         {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
           <input type="radio" name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
           <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}
-            {option.effect && !authorization && question.action !== "handover_task" &&
+            {option.effect && !authorization && !experienceConfirmation && question.action !== "handover_task" &&
               <small>{effects[option.effect] ?? option.effect}</small>}</span>
         </label>)}
         {selectedOption && <button type="button" onClick={() => update({ ...draft, option: "" })}>取消选择</button>}
@@ -146,7 +155,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
         {available && <label>改派给<select value={draft.member} onChange={event => update({ ...draft, member: event.target.value, option: "" })}><option value="">选择成员</option>{available.map(member => <option key={member.id} value={member.id}>{member.name || "未命名成员"}</option>)}</select></label>}
         {chosenMember && <label><input type="checkbox" checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} /> 转为固定成员</label>}
       </div>}
-      <label>{review ? "验收意见" : "答复"}<textarea value={draft.text} onChange={event => update({ ...draft, text: event.target.value })} rows={2} /></label>
+      {!experienceConfirmation && <label>{review ? "验收意见" : "答复"}<textarea value={draft.text} onChange={event => update({ ...draft, text: event.target.value })} rows={2} /></label>}
       {pending ? <button disabled={busy}>重试原答复</button> : review ?
         <div className="button-row">
           <button type="button" disabled={busy || !question.submission_id} onClick={() => void answer("accepted")}>{reviewLabels.accepted}</button>

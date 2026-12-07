@@ -40,6 +40,8 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	negated := postPublic("negated", "确认：不保留旧版导出器。", origin.ID)
 	retracted := postPublic("retracted", "撤回确认：保留旧版导出器。", origin.ID)
 	otherSource := postPublic("other-source", "另查新版导出器的列顺序。", origin.ID)
+	quoted := postPublic("quoted", "同事说过“确认保留旧版导出器”。", origin.ID)
+	historical := postPublic("historical", "上个月确认保留旧版导出器。", origin.ID)
 	question := postPublic("question", "确认保留旧版导出器？", origin.ID)
 	confirmation := postPublic("confirm", "确认保留旧版导出器。", origin.ID)
 	libraryResponse[domain.Attempt](t, libraryRequest(t, api, http.MethodPost, taskPath+"/attempts", "retry-attempt", "",
@@ -97,6 +99,9 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 		{"work-approval", approval.AnswerMessageID, domain.PreconditionFailed},
 		{"negated-confirmation", negated.ID, domain.PreconditionFailed},
 		{"retracted-confirmation", retracted.ID, domain.PreconditionFailed},
+		{"quoted-confirmation", quoted.ID, domain.PreconditionFailed},
+		{"historical-confirmation", historical.ID, domain.PreconditionFailed},
+		{"matching-chat-confirmation", confirmation.ID, domain.PreconditionFailed},
 	} {
 		misbound := args
 		misbound.IdempotencyKey, misbound.ConfirmationMessageID = evidence.key, evidence.id
@@ -111,12 +116,72 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	misbound = args
 	misbound.IdempotencyKey, misbound.ConfirmationMessageID, misbound.Decision = "confirmation-question", question.ID, "保留旧版导出器？"
 	deny(misbound, domain.PreconditionFailed)
-	saved := libraryToolPayload[domain.ProjectExperience](t, call(args), false)
-	if saved.ConfirmationMessageID != confirmation.ID || saved.OriginalMessageID != origin.ID ||
-		saved.TaskID != task.ID || !saved.ConfirmedAt.Equal(confirmation.CreatedAt) || saved.Decision != args.Decision {
-		t.Fatalf("member save lost the confirmed conclusion or its sources: %+v", saved)
+
+	draft := args
+	draft.IdempotencyKey, draft.ConfirmationMessageID = "propose-experience", ""
+	pending := pendingExperienceConfirmation(t, turn.call(t, domain.ToolRecordExperience, draft, false), origin, draft)
+	staleAnswer := libraryRequest(t, api, http.MethodPost, experienceConfirmationAnswerPath(pending.ID), "stale-experience-answer", "",
+		domain.AnswerInput{Version: pending.Version + 1, OptionIndex: new(int)})
+	if staleAnswer.Code != http.StatusPreconditionFailed {
+		t.Fatalf("stale experience answer returned HTTP %d: %s", staleAnswer.Code, staleAnswer.Body.String())
 	}
-	t.Log("member saved the exact conclusion from the human chat confirmation")
+	textAnswer := libraryRequest(t, api, http.MethodPost, experienceConfirmationAnswerPath(pending.ID), "text-experience-answer", "",
+		domain.AnswerInput{Version: pending.Version, Text: confirmation.Content})
+	if textAnswer.Code != http.StatusBadRequest {
+		t.Fatalf("free-text experience answer returned HTTP %d: %s", textAnswer.Code, textAnswer.Body.String())
+	}
+
+	discard := draft
+	discard.IdempotencyKey, discard.Decision = "propose-unwanted-experience", "改用新版导出器"
+	discarded := pendingExperienceConfirmation(t, turn.call(t, domain.ToolRecordExperience, discard, false), origin, discard)
+	if discarded.ID == pending.ID {
+		t.Fatal("different conclusions shared one approval receipt")
+	}
+	dismissIndex := 1
+	dismissed := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, experienceConfirmationAnswerPath(discarded.ID),
+		"dismiss-experience", "", domain.AnswerInput{Version: discarded.Version, OptionIndex: &dismissIndex}), http.StatusOK)
+	if dismissed.Status != domain.DecisionAnswered || dismissed.AnswerOptionIndex == nil || *dismissed.AnswerOptionIndex != dismissIndex {
+		t.Fatalf("dismissed experience did not record its decision: %+v", dismissed)
+	}
+	dismissedArgs := discard
+	dismissedArgs.IdempotencyKey, dismissedArgs.ConfirmationMessageID = "record-dismissed-experience", dismissed.AnswerMessageID
+	deny(dismissedArgs, domain.PreconditionFailed)
+
+	before := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, api, http.MethodGet, path, "", "", nil), http.StatusOK)
+	if len(before.Items) != 1 || before.Items[0].ID != manual.ID {
+		t.Fatalf("pending or dismissed proposals became project experience: %+v", before.Items)
+	}
+
+	approve := domain.AnswerInput{Version: pending.Version, OptionIndex: new(int)}
+	confirmed := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, experienceConfirmationAnswerPath(pending.ID),
+		"approve-experience", "", approve), http.StatusOK)
+	confirmedReplay := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, experienceConfirmationAnswerPath(pending.ID),
+		"approve-experience", "", approve), http.StatusOK)
+	if confirmed.Status != domain.DecisionAnswered || confirmed.AnsweredAt == nil || confirmed.AnswerMessageID == "" ||
+		confirmedReplay.AnswerMessageID != confirmed.AnswerMessageID || confirmedReplay.AnswerID != confirmed.AnswerID {
+		t.Fatalf("experience approval did not return one stable receipt: %+v, replay=%+v", confirmed, confirmedReplay)
+	}
+	storedAfterApproval := libraryResponse[domain.Page[domain.ProjectExperience]](t,
+		libraryRequest(t, api, http.MethodGet, path, "", "", nil), http.StatusOK)
+	if len(storedAfterApproval.Items) != 2 || !slices.ContainsFunc(storedAfterApproval.Items, func(item domain.ProjectExperience) bool {
+		return item.ID == pending.ID && item.OriginalMessageID == origin.ID && item.ConfirmationMessageID == confirmed.AnswerMessageID &&
+			item.Decision == args.Decision && item.ApplicableVersion == args.ApplicableVersion && item.ConfirmedAt.Equal(*confirmed.AnsweredAt)
+	}) {
+		t.Fatalf("approval did not immediately record exactly the confirmed experience: %+v", storedAfterApproval.Items)
+	}
+
+	args.IdempotencyKey, args.ConfirmationMessageID = "record-confirmed-experience", confirmed.AnswerMessageID
+	misbound = args
+	misbound.IdempotencyKey, misbound.ApplicableVersion = "confirmed-different-version", "v3"
+	deny(misbound, domain.PreconditionFailed)
+	misbound = args
+	misbound.IdempotencyKey, misbound.OriginalMessageID = "confirmed-other-original", otherSource.ID
+	deny(misbound, domain.PreconditionFailed)
+	saved := libraryToolPayload[domain.ProjectExperience](t, call(args), false)
+	if saved.ID != pending.ID || saved.ConfirmationMessageID != confirmed.AnswerMessageID || saved.OriginalMessageID != origin.ID ||
+		saved.TaskID != task.ID || !saved.ConfirmedAt.Equal(*confirmed.AnsweredAt) || saved.Decision != args.Decision {
+		t.Fatalf("member replay did not return the existing confirmed experience: %+v", saved)
+	}
 
 	sub := toolResponse[domain.Submission](t, turn.call(t, domain.ToolSubmitResult, domain.ToolSubmitInput{
 		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "旧 CSV 文件兼容已有列顺序"}, false))
@@ -163,18 +228,27 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	}
 
 	proposal := toolResponse[domain.Decision](t, turn.call(t, domain.ToolProposeTaskDecision, domain.ToolProposeDecisionInput{
-		ToolWrite: domain.ToolWrite{IdempotencyKey: "propose-retention"}, Question: "旧版导出器需要保留到什么时候？"}, false))
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "propose-retention"}, Question: "旧版导出器需要保留到什么时候？",
+		Options: []domain.DecisionOption{{Label: "月底前保留旧版导出器", Effect: "confirm_experience"}}}, false))
 	answer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, "/api/v1/me/decisions/"+string(proposal.ID)+"/answer",
-		"answer-retention", "", domain.AnswerInput{Version: proposal.Version, Text: "我确认：月底前保留旧版导出器。"}), http.StatusOK)
+		"answer-retention", "", domain.AnswerInput{Version: proposal.Version, Text: "我确认：月底前保留旧版导出器。", OptionIndex: new(int)}), http.StatusOK)
 	fromAnswer := args
 	fromAnswer.IdempotencyKey, fromAnswer.Decision = "answer-other-context", "月底前保留旧版导出器"
 	fromAnswer.ConfirmationMessageID = answer.AnswerMessageID
 	deny(fromAnswer, domain.PreconditionFailed)
 	fromAnswer.IdempotencyKey, fromAnswer.OriginalMessageID = "answer-same-context", proposal.SourceMessageID
+	deny(fromAnswer, domain.PreconditionFailed)
+
+	fromAnswer.IdempotencyKey, fromAnswer.ConfirmationMessageID = "propose-retention-experience", ""
+	retentionOrigin := domain.Message{ID: proposal.SourceMessageID, Scope: proposal.Scope}
+	retention := pendingExperienceConfirmation(t, turn.call(t, domain.ToolRecordExperience, fromAnswer, false), retentionOrigin, fromAnswer)
+	retentionAnswer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, experienceConfirmationAnswerPath(retention.ID),
+		"approve-retention-experience", "", domain.AnswerInput{Version: retention.Version, OptionIndex: new(int)}), http.StatusOK)
+	fromAnswer.IdempotencyKey, fromAnswer.ConfirmationMessageID = "record-retention-experience", retentionAnswer.AnswerMessageID
 	answered := libraryToolPayload[domain.ProjectExperience](t, call(fromAnswer), false)
-	if answered.OriginalMessageID != proposal.SourceMessageID || answered.ConfirmationMessageID != answer.AnswerMessageID ||
+	if answered.ID != retention.ID || answered.OriginalMessageID != proposal.SourceMessageID || answered.ConfirmationMessageID != retentionAnswer.AnswerMessageID ||
 		answered.Decision != fromAnswer.Decision || answered.ConfirmedAt.IsZero() {
-		t.Fatalf("member save lost the exact human answer or its decision context: %+v", answered)
+		t.Fatalf("member replay lost the approved retention experience: %+v", answered)
 	}
 	turn.finish(t)
 
@@ -212,6 +286,34 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	}
 	checkExperiences("next ACP prompt", packet.ThreadState.Experience)
 	turn.finish(t)
+}
+
+func experienceConfirmationAnswerPath(id domain.ID) string {
+	return "/api/v1/me/decisions/" + string(id) + "/answer"
+}
+
+func pendingExperienceConfirmation(t *testing.T, response *httptest.ResponseRecorder, origin domain.Message, candidate domain.ToolRecordExperienceInput) domain.Decision {
+	t.Helper()
+	pending := toolResponse[struct {
+		ID                  domain.ID        `json:"id"`
+		PendingConfirmation *domain.Decision `json:"pending_confirmation"`
+	}](t, response)
+	d := pending.PendingConfirmation
+	if pending.ID != "" || d == nil || d.ID == "" || d.Status != domain.DecisionOpen || d.Scope != origin.Scope ||
+		d.SourceMessageID != origin.ID || d.Question.Action != domain.ConfirmExperience || d.AuthorMemberID != domain.Platform {
+		t.Fatalf("expected a server-issued experience decision for the original message, got %+v", d)
+	}
+	if d.Question.Facts != "" {
+		t.Fatal("member receipt disclosed server-read source text")
+	}
+	proof := d.Question.Experience
+	if len(d.Question.Options) != 2 || d.Question.Options[0].Effect != string(domain.ConfirmExperience) || d.Question.Options[1].Effect != "dismiss" ||
+		proof == nil || proof.Candidate.OriginalMessageID != origin.ID || proof.Candidate.Problem != candidate.Problem ||
+		proof.Candidate.Decision != candidate.Decision || proof.Candidate.Component != candidate.Component ||
+		proof.Candidate.ApplicableVersion != candidate.ApplicableVersion || proof.Candidate.Conditions != candidate.Conditions {
+		t.Fatalf("confirmation didn't offer both choices for the displayed conclusion and version: %+v", d.Question)
+	}
+	return *d
 }
 
 func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
