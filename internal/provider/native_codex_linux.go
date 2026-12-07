@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -17,8 +17,6 @@ import (
 
 	"golang.org/x/sys/unix"
 )
-
-const nativeCodexVersion = "0.172.0"
 
 const nativeCodexConfig = `approval_policy = "never"
 check_for_update_on_startup = false
@@ -49,25 +47,22 @@ type nativeCodexOptions struct {
 }
 
 type codexKernelRun struct {
-	cmd                *exec.Cmd
-	binary, workerHome string
-	protection         []string
-	request            domain.RunRequest
-	worker             *nativeWorker
-	relay              *nativeWorkerRelay
-	codeMode           *linuxCodexMode
-	egress             *nativeModelEgress
-	stopMCP            func() error
+	cmd        *exec.Cmd
+	workerHome string
+	protection []string
+	request    domain.RunRequest
+	worker     *nativeWorker
+	relay      *nativeWorkerRelay
+	codeMode   *linuxCodexMode
+	egress     *nativeModelEgress
+	stopMCP    func() error
 }
 
 func (*Provider) SupportsNativeExecution(id string) bool {
 	return id == "codex" || id == "pi"
 }
 
-func codexNativeReadiness(version, _ string) *domain.NativeExecutionReadiness {
-	if strings.TrimPrefix(version, "codex-cli ") != nativeCodexVersion {
-		return &domain.NativeExecutionReadiness{Reason: "原生执行需要已检测的 Codex " + nativeCodexVersion}
-	}
+func codexNativeReadiness(_, _ string) *domain.NativeExecutionReadiness {
 	return linuxCodexKernelReadiness()
 }
 
@@ -83,12 +78,16 @@ func linuxCodexKernelReadiness() *domain.NativeExecutionReadiness {
 }
 
 func codexInstalledNativeReadiness(ctx context.Context, version, path string) *domain.NativeExecutionReadiness {
-	status := codexNativeReadiness(version, path)
+	status := linuxCodexKernelReadiness()
 	if !status.Ready {
 		return status
 	}
-	if _, _, err := linuxCodexModeFiles(ctx, path); err != nil {
+	installation, err := linuxCodexModeFiles(ctx, path, version)
+	if err != nil {
 		return &domain.NativeExecutionReadiness{Reason: linuxCodexModeUnavailable.Message}
+	}
+	if err := probeLinuxCodexInstallation(ctx, installation); err != nil {
+		return &domain.NativeExecutionReadiness{Reason: "Codex 工具宿主未在 Linux 内核隔离中完成离线协议核验"}
 	}
 	return status
 }
@@ -102,7 +101,7 @@ func prepareNativeCodexWithOptions(ctx context.Context, binary domain.ProviderSe
 	if !binary.Bound() {
 		return nil, *executableChanged
 	}
-	if preflight := codexNativeReadiness(binary.Version, binary.Path); !preflight.Ready {
+	if preflight := linuxCodexKernelReadiness(); !preflight.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: preflight.Reason}
 	}
 	protected, err := workspacefs.NativeHostCredentialPaths()
@@ -116,20 +115,22 @@ func prepareNativeCodexWithOptions(ctx context.Context, binary domain.ProviderSe
 	}
 	stage := filepath.Join(dir, "control")
 	worker := filepath.Join(dir, "worker")
+	installDir := filepath.Join(dir, "install")
 	if err := os.Mkdir(stage, 0700); err != nil {
 		return nil, err
 	}
 	if err := os.Mkdir(worker, 0700); err != nil {
 		return nil, err
 	}
-	run := &codexKernelRun{binary: binary.Path, workerHome: worker, request: req}
+	run := &codexKernelRun{workerHome: worker, request: req}
 	run.protection = append(protected, stage)
 	defer func() {
 		if err != nil {
 			_, _ = run.close()
+			_ = os.RemoveAll(installDir)
 		}
 	}()
-	run.codeMode, err = prepareLinuxCodexMode(ctx, binary.Path, worker)
+	run.codeMode, err = prepareLinuxCodexMode(ctx, binary, worker, installDir, run.protection)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +140,15 @@ func prepareNativeCodexWithOptions(ctx context.Context, binary domain.ProviderSe
 	}
 	egress := options.egress
 	if egress == nil {
+		dial := nativeModelDialer()
 		egress = func(ctx context.Context, stage string) (*nativeModelEgress, error) {
-			return newScopedNativeModelEgress(ctx, stage, nativeChatGPTAndAPI)
+			return newScopedNativeModelEgressWithDial(ctx, stage, nativeChatGPTAndAPI,
+				func(ctx context.Context, network, address string) (net.Conn, error) {
+					if !run.codeMode.ready.Load() || run.requireWorker() != nil {
+						return nil, linuxCodexModeUnavailable
+					}
+					return dial(ctx, network, address)
+				})
 		}
 	}
 	run.egress, err = egress(ctx, stage)
@@ -165,7 +173,7 @@ func prepareNativeCodexWithOptions(ctx context.Context, binary domain.ProviderSe
 	if err := os.MkdirAll(control.Profile, 0700); err != nil {
 		return nil, err
 	}
-	config := nativeCodexConfig + fmt.Sprintf("\n[features.code_mode_host]\nenabled = %t\ndisable_in_process_fallback = true\n", run.codeMode != nil)
+	config := nativeCodexConfig + "\n[features.code_mode_host]\nenabled = true\ndisable_in_process_fallback = true\n"
 	if req.MCPURL != "" {
 		mcp := req
 		mcp.MCPURL, err = nativeControlMCPURL(req.MCPURL)
@@ -196,7 +204,7 @@ initialize_timeout_sec = 8.0
 	if err := os.WriteFile(control.EnvironmentsPath, []byte(environments), 0600); err != nil {
 		return nil, err
 	}
-	run.cmd, err = nativeCodexControlCommand(binary.Path, []string{"app-server", "--strict-config", "--listen", "stdio://"}, control)
+	run.cmd, err = nativeCodexControlCommand(run.codeMode.main.path, []string{"app-server", "--strict-config", "--listen", "stdio://"}, control)
 	if err != nil {
 		return nil, err
 	}
@@ -208,22 +216,20 @@ func (run *codexKernelRun) command() *exec.Cmd {
 }
 
 func (run *codexKernelRun) start(ctx context.Context, event func(domain.ProviderEvent) error) error {
+	if run.codeMode == nil {
+		return linuxCodexModeUnavailable
+	}
 	spec := localsandbox.Spec{PrivateDir: run.workerHome, ProtectedPaths: run.protection}
 	goToolchain := "/usr/local/go"
 	if info, err := os.Stat(filepath.Join(goToolchain, "bin", "go")); err == nil && info.Mode().IsRegular() {
 		spec.ToolchainRoots = []string{goToolchain}
 	}
-	var err error
-	binary, args := run.binary, []string{"exec-server", "--listen", "stdio"}
-	var files []*os.File
-	if run.codeMode != nil {
-		_ = run.codeMode.controlEnd.Close()
-		binary, args, err = run.codeMode.workerCommand(&spec)
-		if err != nil {
-			return err
-		}
-		files = []*os.File{run.codeMode.workerEnd, run.codeMode.readyWriter}
+	_ = run.codeMode.controlEnd.Close()
+	binary, args, err := run.codeMode.workerCommand(&spec)
+	if err != nil {
+		return err
 	}
+	files := []*os.File{run.codeMode.workerEnd, run.codeMode.readyWriter}
 	run.worker, err = startNativeWorker(ctx, run.request, binary, args, spec, run.relay.worker, run.relay.worker, nil, event, files...)
 	_ = run.relay.worker.Close()
 	for _, file := range files {
@@ -232,16 +238,14 @@ func (run *codexKernelRun) start(ctx context.Context, event func(domain.Provider
 	if err != nil {
 		return domain.Problem{Code: domain.Unavailable, Message: "无法启动并核验 Linux 内核执行端"}
 	}
-	if run.codeMode != nil {
-		if err := run.codeMode.waitReady(ctx); err != nil {
-			return err
-		}
+	if err := run.codeMode.waitReady(ctx); err != nil {
+		return err
 	}
 	return run.requireWorker()
 }
 
 func (run *codexKernelRun) requireWorker() error {
-	if run.worker != nil && (run.codeMode == nil || run.codeMode.ready.Load()) {
+	if run.worker != nil && run.codeMode != nil && run.codeMode.ready.Load() {
 		if alive, err := run.worker.attestation.Alive(); alive && err == nil {
 			return nil
 		}

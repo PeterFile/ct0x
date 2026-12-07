@@ -2,9 +2,7 @@ package provider
 
 import (
 	"context"
-	"debug/elf"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -29,6 +27,7 @@ const (
 	linuxCodexModeEnvironment = "AW_CODEX_CODE_MODE_FD=3"
 	linuxCodexModeWorkerArg   = "agent-workspace-codex-worker-with-code-mode"
 	linuxCodexModeHelperArg   = "agent-workspace-codex-code-mode-worker"
+	linuxCodexModeProbeArg    = "agent-workspace-codex-code-mode-probe"
 	linuxCodexControlFD       = 3
 	linuxCodexWorkerFD        = 4
 	linuxCodexWorkerReadyFD   = 5
@@ -36,29 +35,18 @@ const (
 )
 
 var linuxCodexModeUnavailable = domain.Problem{
-	Code: domain.Unavailable, Message: "Linux 原生 Codex 需要同版本安装自带的 Code Mode 工具宿主",
-}
-
-var linuxCodexModeDigests = map[string][2]string{
-	"amd64": {
-		"ad83b94c093f0cdd8176a6bc8005a461bdf23a759863e157d40f562b8a9d664d",
-		"1800682c85429ff546b23a1aa96b5c1405fe74ac6743690d89d6dc5cfaf3b4f1",
-	},
-	"arm64": {
-		"28c24ad7fb3bf29c95cd66a12e72d2219f06170efefae8b02002ceb50e2866b9",
-		"1d3fe18a94191af82b5d58af3441b04016f8256501f309388f2a05a011b90bd7",
-	},
+	Code: domain.Unavailable, Message: "Linux 原生 Codex 安装或配套 Code Mode 工具宿主未通过核验",
 }
 
 type linuxCodexMode struct {
-	main, helper executableFile
-	launcher     string
-	scratch      string
-	controlEnd   *os.File
-	workerEnd    *os.File
-	readyReader  *os.File
-	readyWriter  *os.File
-	ready        atomic.Bool
+	linuxCodexInstallation
+	launcher    string
+	scratch     string
+	controlEnd  *os.File
+	workerEnd   *os.File
+	readyReader *os.File
+	readyWriter *os.File
+	ready       atomic.Bool
 }
 
 type linuxCodexModeWorkerPlan struct {
@@ -66,8 +54,12 @@ type linuxCodexModeWorkerPlan struct {
 	ProgramFingerprint, HelperFingerprint string
 }
 
-func prepareLinuxCodexMode(ctx context.Context, binary, workerHome string) (*linuxCodexMode, error) {
-	main, helper, err := linuxCodexModeFiles(ctx, binary)
+func prepareLinuxCodexMode(ctx context.Context, binary domain.ProviderSelection, workerHome, installDir string, protected []string) (*linuxCodexMode, error) {
+	installation, err := linuxCodexModeFiles(ctx, binary.Path, binary.Version)
+	if err != nil {
+		return nil, err
+	}
+	installation, err = installation.stage(ctx, installDir, protected)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +80,7 @@ func prepareLinuxCodexMode(ctx context.Context, binary, workerHome string) (*lin
 		return nil, err
 	}
 	mode := &linuxCodexMode{
-		main: main, helper: helper, launcher: launcher, scratch: scratch,
+		linuxCodexInstallation: installation, launcher: launcher, scratch: scratch,
 		controlEnd: os.NewFile(uintptr(fds[0]), "codex-code-mode-control"),
 		workerEnd:  os.NewFile(uintptr(fds[1]), "codex-code-mode-worker"),
 	}
@@ -100,83 +92,21 @@ func prepareLinuxCodexMode(ctx context.Context, binary, workerHome string) (*lin
 	return mode, nil
 }
 
-func linuxCodexModeFiles(ctx context.Context, binary string) (executableFile, executableFile, error) {
-	var none executableFile
-	digests, known := linuxCodexModeDigests[runtime.GOARCH]
-	if !known {
-		return none, none, linuxCodexModeUnavailable
-	}
-	main, err := linuxCodexModeExecutable(binary)
-	if err != nil {
-		return none, none, linuxCodexModeUnavailable
-	}
-	bin := filepath.Dir(binary)
-	bundle := filepath.Dir(bin)
-	helperPath := filepath.Join(bundle, "codex-resources", linuxCodexModeName)
-	if _, err := os.Lstat(helperPath); errors.Is(err, os.ErrNotExist) {
-		helperPath = filepath.Join(bin, linuxCodexModeName)
-	}
-	helper, err := linuxCodexModeExecutable(helperPath)
-	if err != nil {
-		return none, none, linuxCodexModeUnavailable
-	}
-	for _, path := range []string{bundle, bin, filepath.Dir(helperPath)} {
-		var stat unix.Stat_t
-		if err := unix.Lstat(path, &stat); err != nil || stat.Mode&unix.S_IFMT != unix.S_IFDIR ||
-			stat.Mode&0022 != 0 || (stat.Uid != 0 && stat.Uid != uint32(os.Geteuid())) {
-			return none, none, linuxCodexModeUnavailable
-		}
-	}
-	if !linuxCodexModeELF(main.path) || !linuxCodexModeELF(helper.path) {
-		return none, none, linuxCodexModeUnavailable
-	}
-	for index, file := range [2]executableFile{main, helper} {
-		binding := executableBinding{files: []executableFile{file}}
-		if binding.digest(ctx) != digests[index] {
-			return none, none, linuxCodexModeUnavailable
-		}
-	}
-	return main, helper, nil
-}
-
-func linuxCodexModeELF(path string) bool {
-	machine := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[runtime.GOARCH]
-	file, err := elf.Open(path)
-	if err != nil {
-		return false
-	}
-	defer file.Close()
-	if machine == elf.EM_NONE || file.Machine != machine || file.Class != elf.ELFCLASS64 {
-		return false
-	}
-	for _, program := range file.Progs {
-		if program.Type == elf.PT_INTERP {
-			return false
-		}
-	}
-	return true
-}
-
-func linuxCodexModeExecutable(path string) (executableFile, error) {
-	if err := nativeControlCheckCanonical(path); err != nil {
-		return executableFile{}, err
-	}
-	var st unix.Stat_t
-	if err := unix.Lstat(path, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG ||
-		st.Mode&0111 == 0 || st.Mode&0022 != 0 || (st.Uid != 0 && st.Uid != uint32(os.Geteuid())) {
-		return executableFile{}, linuxCodexModeUnavailable
-	}
-	return executableFileFromStat(path, st), nil
-}
-
 func (mode *linuxCodexMode) workerCommand(spec *localsandbox.Spec) (string, []string, error) {
-	spec.AuxiliaryExecutables = []string{mode.main.path, mode.helper.path}
-	spec.IsolateCompanion = true
-	data, err := json.Marshal(linuxCodexModeWorkerPlan{
-		Program: mode.main.path, Helper: mode.helper.path, Scratch: mode.scratch,
-		ProgramFingerprint: mode.main.fingerprint(), HelperFingerprint: mode.helper.fingerprint(),
-	})
+	if !mode.current() {
+		return "", nil, executableChanged
+	}
+	data, err := mode.workerPlan(spec, mode.scratch)
 	return mode.launcher, []string{linuxCodexModeWorkerArg, string(data)}, err
+}
+
+func (install linuxCodexInstallation) workerPlan(spec *localsandbox.Spec, scratch string) ([]byte, error) {
+	spec.AuxiliaryExecutables = []string{install.main.path, install.helper.path}
+	spec.IsolateCompanion = true
+	return json.Marshal(linuxCodexModeWorkerPlan{
+		Program: install.main.path, Helper: install.helper.path, Scratch: scratch,
+		ProgramFingerprint: install.main.fingerprint(), HelperFingerprint: install.helper.fingerprint(),
+	})
 }
 
 func (mode *linuxCodexMode) waitReady(ctx context.Context) error {
@@ -204,7 +134,8 @@ func init() {
 		}
 		os.Exit(0)
 	}
-	if len(os.Args) != 3 || (os.Args[1] != linuxCodexModeWorkerArg && os.Args[1] != linuxCodexModeHelperArg) {
+	if len(os.Args) != 3 || (os.Args[1] != linuxCodexModeWorkerArg && os.Args[1] != linuxCodexModeHelperArg &&
+		os.Args[1] != linuxCodexModeProbeArg) {
 		return
 	}
 	var plan linuxCodexModeWorkerPlan
@@ -212,9 +143,12 @@ func init() {
 		os.Exit(125)
 	}
 	var err error
-	if os.Args[1] == linuxCodexModeWorkerArg {
+	switch os.Args[1] {
+	case linuxCodexModeWorkerArg:
 		err = runLinuxCodexModeWorker(plan)
-	} else {
+	case linuxCodexModeProbeArg:
+		err = runLinuxCodexModeProbe(plan)
+	default:
 		err = runLinuxCodexModeHelper(plan)
 	}
 	if err != nil {
@@ -249,7 +183,7 @@ func relayLinuxCodexMode() error {
 	return err
 }
 
-func runLinuxCodexModeWorker(plan linuxCodexModeWorkerPlan) error {
+func checkLinuxCodexModeWorker(plan linuxCodexModeWorkerPlan) error {
 	nnp, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0)
 	if os.Getppid() != 1 || err != nil || nnp != 1 {
 		return domain.Forbidden
@@ -262,6 +196,33 @@ func runLinuxCodexModeWorker(plan linuxCodexModeWorkerPlan) error {
 			return *executableChanged
 		}
 	}
+	return nil
+}
+
+func linuxCodexModeHelperCommand(launcher, scratch string, peer, ready *os.File) *exec.Cmd {
+	helper := exec.Command(launcher, linuxCodexModeHelperArg, os.Args[2])
+	helper.Dir = scratch
+	helper.Env = []string{"PATH=", "LC_ALL=C", "HOME=" + scratch, "TMPDIR=" + scratch, "CODEX_HOME=" + scratch}
+	helper.Stdin, helper.Stdout, helper.Stderr = peer, peer, os.Stderr
+	helper.ExtraFiles = []*os.File{ready}
+	return helper
+}
+
+func awaitLinuxCodexModeHelper(ctx context.Context, helper *exec.Cmd, ready *os.File, plan linuxCodexModeWorkerPlan) error {
+	if err := readLinuxCodexModeReady(ctx, ready); err != nil {
+		return err
+	}
+	program, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", helper.Process.Pid))
+	if err != nil || program != plan.Helper {
+		return linuxCodexModeUnavailable
+	}
+	return nil
+}
+
+func runLinuxCodexModeWorker(plan linuxCodexModeWorkerPlan) error {
+	if err := checkLinuxCodexModeWorker(plan); err != nil {
+		return err
+	}
 	workerReady := os.NewFile(linuxCodexWorkerReadyFD, "codex-worker-ready")
 	unix.CloseOnExec(linuxCodexWorkerReadyFD)
 	defer workerReady.Close()
@@ -273,17 +234,18 @@ func runLinuxCodexModeWorker(plan linuxCodexModeWorkerPlan) error {
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	if err := probeLinuxCodexModeHelper(ctx, launcher, plan); err != nil {
+		return err
+	}
 	readyRead, readyWrite, err := os.Pipe()
 	if err != nil {
 		return err
 	}
 	defer readyRead.Close()
 	defer readyWrite.Close()
-	helper := exec.Command(launcher, linuxCodexModeHelperArg, os.Args[2])
-	helper.Dir = plan.Scratch
-	helper.Env = []string{"PATH=", "LC_ALL=C", "HOME=" + plan.Scratch, "TMPDIR=" + plan.Scratch, "CODEX_HOME=" + plan.Scratch}
-	helper.Stdin, helper.Stdout, helper.Stderr = peer, peer, os.Stderr
-	helper.ExtraFiles = []*os.File{readyWrite}
+	helper := linuxCodexModeHelperCommand(launcher, plan.Scratch, peer, readyWrite)
 	if err := helper.Start(); err != nil {
 		return err
 	}
@@ -293,14 +255,8 @@ func runLinuxCodexModeWorker(plan linuxCodexModeWorkerPlan) error {
 	go func() { helperDone <- helper.Wait() }()
 	defer helper.Process.Kill()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	if err := readLinuxCodexModeReady(ctx, readyRead); err != nil {
+	if err := awaitLinuxCodexModeHelper(ctx, helper, readyRead, plan); err != nil {
 		return err
-	}
-	program, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", helper.Process.Pid))
-	if err != nil || program != plan.Helper {
-		return linuxCodexModeUnavailable
 	}
 	worker := exec.Command(plan.Program, "exec-server", "--listen", "stdio")
 	worker.Stdin, worker.Stdout, worker.Stderr = os.Stdin, os.Stdout, os.Stderr
