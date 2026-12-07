@@ -23,9 +23,9 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 	executable := os.Getenv("AW_TEST_NATIVE_PI_BINARY")
 	if executable == "" {
 		if os.Getenv("AW_REQUIRE_LINUX_SANDBOX") == "1" {
-			t.Fatal("AW_TEST_NATIVE_PI_BINARY must name the installed Pi 1.5.2 release binary")
+			t.Fatal("AW_TEST_NATIVE_PI_BINARY must name the installed standalone Pi binary")
 		}
-		t.Skip("set AW_TEST_NATIVE_PI_BINARY to the official Pi 1.5.2 release binary")
+		t.Skip("set AW_TEST_NATIVE_PI_BINARY to the standalone Pi binary")
 	}
 	binaryPath, err := filepath.EvalSymlinks(executable)
 	if err != nil {
@@ -36,14 +36,18 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding := inspectExecutable("pi", binaryPath)
-	if binding == nil || binding.selection.Version != "1.5.2" {
-		t.Fatal("Pi fixture must use the official standalone install layout")
+	if binding == nil || !binding.fromMetadata {
+		t.Fatal("Pi fixture must use the standalone install layout")
 	}
 	binding.contentSHA256 = binding.digest(t.Context())
 	if binding.contentSHA256 == "" {
 		t.Fatal("failed to fingerprint the Pi fixture executable")
 	}
 	binding.selection.Transport = "rpc"
+	probeNativePiControl(t.Context(), binding)
+	if !binding.piNative.ready {
+		t.Fatal("Pi fixture did not pass the empty-profile Linux controller handshake")
+	}
 	binding.selection.ExecutableIdentity = binding.identity(binding.contentSHA256)
 	binding.accountReady = true
 	binding.piAccount.model = domain.PiModel{Provider: "openai-codex", Model: piInstalledFixtureModel}
@@ -122,17 +126,15 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 			model, ca := piInstalledFixtureServer(t, token, steps, &requestCount, &workerArmed, &trace, "/usr/bin/zstd")
 			memberMCP := piInstalledFixtureMCP(t, &mcpCatalogCount, &trace)
 			options := nativePiOptions{modelCA: ca, toolchainRoot: goRoot,
-				egress: func(ctx context.Context, stage string) (*nativeModelEgress, error) {
-					return newScopedNativeModelEgressWithDial(ctx, stage, nativeChatGPTOnly, func(ctx context.Context, network, address string) (net.Conn, error) {
-						if network != "tcp" || address != "chatgpt.com:443" {
-							trace.add("broker rejected destination")
-							t.Error("unexpected endpoint passed native model egress policy")
-							return nil, domain.Forbidden
-						}
-						dialCount.Add(1)
-						trace.add("broker dial")
-						return (&net.Dialer{}).DialContext(ctx, "tcp", model.Listener.Addr().String())
-					})
+				dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+					if network != "tcp" || address != "chatgpt.com:443" {
+						trace.add("broker rejected destination")
+						t.Error("unexpected endpoint passed native model egress policy")
+						return nil, domain.Forbidden
+					}
+					dialCount.Add(1)
+					trace.add("broker dial")
+					return (&net.Dialer{}).DialContext(ctx, "tcp", model.Listener.Addr().String())
 				},
 			}
 			scope := &domain.NativeExecutionScope{NodeID: "local", WorkingDir: project, Roots: []domain.NativeExecutionRoot{

@@ -299,7 +299,7 @@ func piResponseWithID(w *wire, command, id string, params map[string]any) (json.
 type piState struct {
 	SessionID, SessionFile    string
 	IsStreaming, IsCompacting bool
-	Model                     struct{ Provider, ID, API string }
+	Model                     struct{ Provider, ID, API, BaseURL string }
 }
 
 func piModelMatches(model domain.PiModel, ref string) bool {

@@ -54,10 +54,13 @@ func TestDarwinInstalledPiControlProbe(t *testing.T) {
 				t.Fatalf("the verified installation was not selectable: %v", err)
 			}
 			synthetic := *binding
-			synthetic.piAccount.model = domain.PiModel{Provider: nativePiProvider, Model: "synthetic"}
+			synthetic.piAccount.model = domain.PiModel{Provider: "anthropic", Model: "synthetic"}
 			synthetic.accountReady = true
 			if ready := nativePiReadiness(&synthetic); !ready.Ready {
-				t.Fatalf("the verified control handshake did not arm a ready binding: %+v", ready)
+				t.Fatalf("the verified control handshake did not arm a ready multi-provider binding: %+v", ready)
+			}
+			if !p.SupportsNativeVerification("pi") || !p.SupportsDarwinVerification("pi") {
+				t.Fatal("Pi did not expose native and Darwin verification support")
 			}
 			versions[binding.version()] = true
 		})

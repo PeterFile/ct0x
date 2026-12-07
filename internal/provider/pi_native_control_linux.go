@@ -5,11 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -25,17 +23,8 @@ const (
 	nativePiProfile     = "/.agent-workspace/pi-profile"
 )
 
-var nativePiArtifacts = []struct {
-	name, checksum string
-	access         uint64
-}{
-	{"pi", "6a2ac1c5b0d08b91ce6095591c1960b469d0665c7fc5f32812960a4a17ca0c57", nativeControlFileExec},
-	{"package.json", "18b422b7d80f2caa2551d253c0a8409e1caa54b954bfb7d18252e507bb8a0318", nativeControlFileRead},
-	{"photon_rs_bg.wasm", "10468181565c56004c867f3a4af96f89a0ef5a63a72f2b5fb12c1f1992a3615c", nativeControlFileRead},
-	{"native/linux/prebuilds/linux-x64/linux-platform-x11.node", "522d2550f7fa5d0d5bd204f45983f786ce2be9cf80f27f00179640d31d0689d6", nativeControlFileRead},
-}
-
 type nativePiOptions struct {
+	dial          nativeModelDial
 	egress        func(context.Context, string) (*nativeModelEgress, error)
 	modelCA       []byte
 	toolchainRoot string
@@ -46,6 +35,7 @@ type piKernelRun struct {
 	req               domain.RunRequest
 	tools             *piNativeTools
 	egress            *nativeModelEgress
+	modelTarget       *piModelTarget
 	mcp               *nativeControlMCPBridge
 	spec              localsandbox.Spec
 	stage, bindingDir string
@@ -60,30 +50,25 @@ func nativePiAccount(binding *executableBinding, req domain.RunRequest) (piAccou
 	if !binding.accountReady || account.source == "" {
 		return piAccountBinding{}, piAccountUnavailable
 	}
-	if !account.model.Valid() || account.model.Provider != nativePiProvider ||
-		(req.Model != "" && !piModelMatches(account.model, req.Model)) {
-		return piAccountBinding{}, domain.Problem{Code: domain.Unavailable, Message: "Pi 原生执行仅支持已核验的 OpenAI Codex 登录模型"}
+	if !account.model.Valid() || (req.Model != "" && !piModelMatches(account.model, req.Model)) {
+		return piAccountBinding{}, domain.Problem{Code: domain.Unavailable, Message: "Pi 原生执行需要已核验的可用登录模型"}
 	}
 	return account, nil
 }
 
-func nativePiCandidate(binding *executableBinding) bool {
-	return runtime.GOARCH == "amd64" && binding != nil && binding.fromMetadata && binding.selection.Version == nativePiVersion
-}
-
 func piKernelStatus(binding *executableBinding) *domain.NativeExecutionReadiness {
-	if !nativePiCandidate(binding) || binding.contentSHA256 != nativePiArtifacts[0].checksum || !binding.current() {
-		return &domain.NativeExecutionReadiness{Reason: "Pi 原生执行需要已检测的官方 Linux x86-64 Pi " + nativePiVersion}
-	}
-	if !binding.accountReady || binding.piAccount.model.Provider != nativePiProvider {
-		return &domain.NativeExecutionReadiness{Reason: "Pi 原生执行需要已检测的 OpenAI Codex 登录配置"}
-	}
 	if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
 		return &domain.NativeExecutionReadiness{Reason: "Pi 原生执行需要 bubblewrap"}
 	}
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	if errno != 0 || abi < 4 {
 		return &domain.NativeExecutionReadiness{Reason: "Pi 原生执行需要 Landlock ABI 4 或更新版本"}
+	}
+	if !nativePiCandidate(binding) || binding.contentSHA256 == "" || !binding.piNative.ready || !binding.current() {
+		return &domain.NativeExecutionReadiness{Reason: "当前 Pi 安装尚未通过 Linux 原生控制握手"}
+	}
+	if !binding.accountReady || !binding.piAccount.model.Valid() {
+		return &domain.NativeExecutionReadiness{Reason: "Pi 原生执行需要已检测的可用登录配置"}
 	}
 	return &domain.NativeExecutionReadiness{Ready: true}
 }
@@ -119,6 +104,13 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 			return nil, domain.Forbidden
 		}
 	}
+	modelsPath, err := piOptionalModelsJSON(account.source)
+	if err != nil {
+		return nil, err
+	}
+	if modelsPath != "" && nativeControlOverlap(req.CWD, modelsPath) {
+		return nil, domain.Forbidden
+	}
 	stage := filepath.Join(run.dir, "control")
 	profile := nativePiProfile
 	emptyCWD := filepath.Join(stage, "cwd")
@@ -128,7 +120,8 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 			return nil, err
 		}
 	}
-	ker := &piKernelRun{req: req, stage: stage, bindingDir: run.bindingDir}
+	target := &piModelTarget{}
+	ker := &piKernelRun{req: req, stage: stage, bindingDir: run.bindingDir, modelTarget: target}
 	defer func() {
 		if err != nil {
 			_, closeErr := ker.close()
@@ -143,15 +136,20 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	ker.activationHash = hex.EncodeToString(token[:])
 	makeEgress := options.egress
 	if makeEgress == nil {
+		dial := options.dial
+		if dial == nil {
+			dial = nativeModelDialer()
+		}
 		makeEgress = func(ctx context.Context, stage string) (*nativeModelEgress, error) {
-			return newScopedNativeModelEgress(ctx, stage, nativeChatGPTOnly)
+			return newNativeModelEgressWithDial(ctx, stage, target.destination, dial)
 		}
 	}
 	ker.egress, err = makeEgress(ctx, stage)
 	if err != nil {
 		return nil, err
 	}
-	plan := nativeControlPlan{Profile: profile, Egress: true, PiStage: run.dir, PiFixtureCA: len(options.modelCA) > 0}
+	readOnly := !hasWritableNativeRoot(req.NativeScope)
+	plan := nativeControlPlan{Profile: profile, Egress: true, PiReadOnly: readOnly, PiStage: run.dir, PiFixtureCA: len(options.modelCA) > 0}
 	if req.MCPURL != "" {
 		endpoint, err := nativeControlMCPEndpoint(req.MCPURL)
 		if err != nil {
@@ -168,7 +166,12 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		}
 	}
 
-	sessionDir, err := preparePiSessionDir(p.runtimeDir, req.SessionID)
+	sessionDir := filepath.Join(run.dir, "session")
+	if readOnly {
+		err = os.Mkdir(sessionDir, 0700)
+	} else {
+		sessionDir, err = preparePiSessionDir(p.runtimeDir, req.SessionID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -195,13 +198,15 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 			return nil, err
 		}
 	}
-	for _, part := range nativePiArtifacts {
-		file := filepath.Join(installation, part.name)
-		if err := addPinnedNativePiFile(&plan, file, part.checksum, part.access); err != nil {
+	if modelsPath != "" {
+		if err := plan.add(modelsPath, filepath.Join(profile, "models.json"), unix.S_IFREG, nativeControlFileRead, false); err != nil {
 			return nil, err
 		}
 	}
-	if err := addNativePiSystem(&plan); err != nil {
+	if err := addNativePiSystemFiles(&plan); err != nil {
+		return nil, err
+	}
+	if err := addLinuxPiExecutableAndLoader(ctx, &plan, run.scope.binding); err != nil {
 		return nil, err
 	}
 	toolExtension := filepath.Join(run.dir, nativePiToolExtension)
@@ -241,7 +246,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		}
 		args = append(args, "--system-prompt", promptPath)
 	}
-	args = append(args, "--provider", nativePiProvider, "--model", account.model.Model)
+	args = append(args, "--provider", account.model.Provider, "--model", account.model.Model)
 	if req.ThinkingLevel != "" {
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}
@@ -254,15 +259,14 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if err != nil {
 		return nil, err
 	}
-	ker.spec = localsandbox.Spec{PrivateDir: workerHome, ProtectedPaths: append(protected, stage, run.bindingDir, sessionDir, auth, installation)}
-	goRoot := options.toolchainRoot
-	if goRoot == "" {
-		if info, err := os.Stat("/usr/local/go/bin/go"); err == nil && info.Mode().IsRegular() {
-			goRoot = "/usr/local/go"
-		}
+	protected = append(protected, stage, run.bindingDir, sessionDir, auth, installation)
+	if modelsPath != "" {
+		protected = append(protected, modelsPath)
 	}
-	if goRoot != "" {
-		ker.spec.ToolchainRoots = []string{goRoot}
+	ker.spec = localsandbox.Spec{
+		PrivateDir:     workerHome,
+		ProtectedPaths: protected,
+		ToolchainRoots: discoverLinuxToolchainRoots(options.toolchainRoot, protected),
 	}
 	return ker, nil
 }
@@ -274,13 +278,6 @@ func nativePiMountRoot(path string) bool {
 		}
 	}
 	return true
-}
-
-func addNativePiSystem(plan *nativeControlPlan) error {
-	if err := addNativePiSystemFiles(plan); err != nil {
-		return err
-	}
-	return addNativePiLoader(plan, "/lib64/ld-linux-x86-64.so.2")
 }
 
 func addNativePiSystemFiles(plan *nativeControlPlan) error {
@@ -334,35 +331,6 @@ func addNativePiLoader(plan *nativeControlPlan, interpreter string) error {
 	return nil
 }
 
-func addPinnedNativePiFile(plan *nativeControlPlan, path, checksum string, access uint64) error {
-	if err := nativeControlCheckCanonical(path); err != nil {
-		return err
-	}
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return err
-	}
-	file := os.NewFile(uintptr(fd), path)
-	defer file.Close()
-	var before, after unix.Stat_t
-	if err := unix.Fstat(fd, &before); err != nil || before.Mode&unix.S_IFMT != unix.S_IFREG {
-		return domain.Forbidden
-	}
-	hash := sha256.New()
-	if _, err := io.CopyN(hash, file, before.Size); err != nil || hex.EncodeToString(hash.Sum(nil)) != checksum ||
-		unix.Fstat(fd, &after) != nil || executableFileFromStat(path, before) != executableFileFromStat(path, after) {
-		return *executableChanged
-	}
-	if err := plan.add(path, path, unix.S_IFREG, access, false); err != nil {
-		return err
-	}
-	mount := plan.Mounts[len(plan.Mounts)-1]
-	if mount.Device != uint64(before.Dev) || mount.Inode != before.Ino {
-		return *executableChanged
-	}
-	return nil
-}
-
 func stageNativePiFile(plan *nativeControlPlan, stage, name, target string, data []byte) error {
 	file := filepath.Join(stage, name)
 	if err := os.WriteFile(file, data, 0400); err != nil {
@@ -379,11 +347,20 @@ func nativePiControlEnv(plan nativeControlPlan, cert string) []string {
 		"AW_PI_NATIVE_URL=http://" + nativeControlAddress(nativePiToolsPort) + piNativeToolPath,
 		"AW_PI_NATIVE_TOKEN_FILE=" + filepath.Join(plan.PiStage, nativePiToolToken),
 		"AW_PI_NATIVE_ACK_FILE=" + filepath.Join(plan.PiStage, nativePiToolAck)}
+	if plan.PiReadOnly {
+		env = append(env, "AW_PI_NATIVE_READ_ONLY=1")
+	}
 	if plan.MCP {
 		env = append(env, "AW_MEMBER_MCP_URL=http://"+nativeControlAddress(nativeControlMCPPort)+plan.PiMCPPath,
 			"AW_MEMBER_MCP_BINDING_FILE="+filepath.Join(plan.PiStage, "member-binding"))
 	}
 	return env
+}
+
+func (r *piKernelRun) allowModelDestination(dest string) {
+	if r.modelTarget != nil {
+		r.modelTarget.allow(dest)
+	}
 }
 
 func (r *piKernelRun) command() *exec.Cmd { return r.cmd }

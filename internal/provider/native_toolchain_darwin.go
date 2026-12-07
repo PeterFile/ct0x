@@ -43,6 +43,7 @@ func installDarwinWorkerTools(ctx context.Context, worker, goRoot string, profil
 		{name: "rg", executable: darwinToolPath(proc.ToolIn("rg", paths))},
 	}
 	tools = append(tools, darwinNodeTools(paths)...)
+	tools = append(tools, darwinRustTools(ctx, paths, worker, protected)...)
 	for _, tool := range tools {
 		if tool.executable == "" || !darwinToolReadable(tool.executable, protected) {
 			continue
@@ -76,6 +77,13 @@ func installDarwinWorkerTools(ctx context.Context, worker, goRoot string, profil
 
 func darwinToolReadable(path string, protected []string) bool {
 	home, _ := os.UserHomeDir()
+	cargoHome := os.Getenv("CARGO_HOME")
+	if cargoHome == "" && home != "" {
+		cargoHome = filepath.Join(home, ".cargo")
+	}
+	if cargoHome != "" && darwinPathsOverlap(path, cargoHome) {
+		return false
+	}
 	config := filepath.Join(home, ".config")
 	for _, target := range protected {
 		if target == config && strings.HasPrefix(path, config+string(filepath.Separator)) {
@@ -218,7 +226,91 @@ func darwinNodeTools(paths []string) []darwinWorkerTool {
 	if npmRoot != "" && strings.HasPrefix(npm, npmRoot+string(filepath.Separator)) {
 		tools = append(tools, darwinWorkerTool{name: "npm", executable: npm, trees: []string{npmRoot}})
 	}
+	if pnpm := darwinToolPath(proc.ToolIn("pnpm", paths)); pnpm != "" {
+		tool := darwinWorkerTool{name: "pnpm", executable: pnpm}
+		if pkg := darwinNodePackageTree(pnpm); pkg != "" {
+			tool.trees = []string{pkg}
+		} else if filepath.Base(filepath.Dir(pnpm)) == "bin" {
+			prefix := filepath.Dir(filepath.Dir(pnpm))
+			if tree := darwinToolTree(filepath.Join(prefix, "lib", "node_modules", "pnpm")); tree != "" {
+				tool.trees = []string{tree}
+			}
+		}
+		tools = append(tools, tool)
+	}
 	return tools
+}
+
+func darwinNodePackageTree(executable string) string {
+	marker := string(filepath.Separator) + "node_modules" + string(filepath.Separator)
+	idx := strings.LastIndex(executable, marker)
+	if idx < 0 {
+		return ""
+	}
+	after := executable[idx+len(marker):]
+	name, _, ok := strings.Cut(after, string(filepath.Separator))
+	if !ok || name == "" {
+		return ""
+	}
+	if strings.HasPrefix(name, "@") {
+		scope, rest, scoped := strings.Cut(after, string(filepath.Separator))
+		pkg, _, hasPkg := strings.Cut(rest, string(filepath.Separator))
+		if !scoped || !hasPkg || pkg == "" {
+			return ""
+		}
+		name = filepath.Join(scope, pkg)
+	}
+	return darwinToolTree(filepath.Join(executable[:idx], "node_modules", name))
+}
+
+func darwinRustTools(ctx context.Context, paths []string, scratch string, protected []string) []darwinWorkerTool {
+	rustc := darwinToolPath(proc.ToolIn("rustc", paths))
+	if rustc == "" {
+		return nil
+	}
+	sysroot := darwinRustSysroot(ctx, scratch, rustc)
+	sysroot = darwinToolTree(sysroot)
+	if sysroot == "" || !darwinToolReadable(sysroot, protected) {
+		return nil
+	}
+	var tools []darwinWorkerTool
+	for _, name := range []string{"rustc", "cargo"} {
+		bin := darwinToolPath(filepath.Join(sysroot, "bin", name))
+		if bin == "" || !strings.HasPrefix(bin, sysroot+string(filepath.Separator)) {
+			continue
+		}
+		tools = append(tools, darwinWorkerTool{name: name, executable: bin, trees: []string{sysroot}})
+	}
+	return tools
+}
+
+func darwinRustSysroot(ctx context.Context, scratch, rustc string) string {
+	lookup, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(lookup, rustc, "--print", "sysroot")
+	cmd.WaitDelay = 500 * time.Millisecond
+	cmd.Dir = scratch
+	env := []string{"PATH=" + proc.UserPath(), "LC_ALL=C"}
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		env = append(env, "HOME="+home)
+	} else {
+		env = append(env, "HOME="+scratch)
+	}
+	for _, key := range []string{"RUSTUP_HOME", "RUSTUP_TOOLCHAIN"} {
+		if val := os.Getenv(key); val != "" {
+			env = append(env, key+"="+val)
+		}
+	}
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	path := strings.TrimSpace(string(out))
+	if !filepath.IsAbs(path) {
+		return ""
+	}
+	return path
 }
 
 func darwinPythonTool(paths []string) darwinWorkerTool {

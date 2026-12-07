@@ -219,10 +219,10 @@ func (run *codexKernelRun) start(ctx context.Context, event func(domain.Provider
 	if run.codeMode == nil {
 		return linuxCodexModeUnavailable
 	}
-	spec := localsandbox.Spec{PrivateDir: run.workerHome, ProtectedPaths: run.protection}
-	goToolchain := "/usr/local/go"
-	if info, err := os.Stat(filepath.Join(goToolchain, "bin", "go")); err == nil && info.Mode().IsRegular() {
-		spec.ToolchainRoots = []string{goToolchain}
+	spec := localsandbox.Spec{
+		PrivateDir:     run.workerHome,
+		ProtectedPaths: run.protection,
+		ToolchainRoots: discoverLinuxToolchainRoots("", run.protection),
 	}
 	_ = run.codeMode.controlEnd.Close()
 	binary, args, err := run.codeMode.workerCommand(&spec)

@@ -36,8 +36,8 @@ func TestPiNativeInstalledDarwinVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding := inspectExecutable("pi", binaryPath)
-	if binding == nil || binding.selection.Version != "1.5.2" {
-		t.Fatal("the verifier fixture requires the installed Pi 1.5.2")
+	if binding == nil || !binding.fromMetadata {
+		t.Fatal("the verifier fixture requires the installed Pi")
 	}
 	binding.contentSHA256 = binding.digest(t.Context())
 	if binding.contentSHA256 == "" {

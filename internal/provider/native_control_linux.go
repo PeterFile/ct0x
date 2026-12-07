@@ -77,6 +77,8 @@ type nativeControlPlan struct {
 	Egress, MCP             bool
 	ModelOnly               bool
 	PiMachine               bool
+	PiProbe                 bool
+	PiReadOnly              bool
 	PiStage                 string
 	PiMCPPath               string
 	PiFixtureCA             bool
@@ -495,16 +497,27 @@ func runNativeControl(plan nativeControlPlan) error {
 	}
 
 	if plan.PiStage != "" {
-		if !plan.Egress || plan.ModelOnly {
-			return domain.Forbidden
+		if plan.PiProbe {
+			if plan.Egress || plan.MCP || plan.ModelOnly {
+				return domain.Forbidden
+			}
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + nativeControlTmp, "TMPDIR=" + nativeControlTmp,
+				"PI_CODING_AGENT_DIR=" + plan.Profile, "PI_OFFLINE=1", "DO_NOT_TRACK=1",
+				"AW_PI_NATIVE_URL=http://127.0.0.1:9" + piNativeToolPath,
+				"AW_PI_NATIVE_TOKEN_FILE=" + filepath.Join(plan.PiStage, nativePiToolToken),
+				"AW_PI_NATIVE_ACK_FILE=" + filepath.Join(plan.PiStage, nativePiToolAck)}
+		} else {
+			if !plan.Egress || plan.ModelOnly {
+				return domain.Forbidden
+			}
+			toolListener, err := net.Listen("tcp4", nativeControlAddress(nativePiToolsPort))
+			if err != nil {
+				return err
+			}
+			tools := newNativeControlBridge(context.Background(), toolListener, "unix", nativePiToolsSocket)
+			defer tools.Close()
+			cmd.Env = nativePiControlEnv(plan, certPath)
 		}
-		toolListener, err := net.Listen("tcp4", nativeControlAddress(nativePiToolsPort))
-		if err != nil {
-			return err
-		}
-		tools := newNativeControlBridge(context.Background(), toolListener, "unix", nativePiToolsSocket)
-		defer tools.Close()
-		cmd.Env = nativePiControlEnv(plan, certPath)
 	}
 	if plan.PiMachine {
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + nativeControlTmp, "TMPDIR=" + nativeControlTmp,
@@ -789,7 +802,7 @@ func restrictNativeControl(plan nativeControlPlan) error {
 	if plan.Egress {
 		ports = append(ports, nativeControlEgressPort)
 	}
-	if plan.PiStage != "" {
+	if plan.PiStage != "" && !plan.PiProbe {
 		ports = append(ports, nativePiToolsPort)
 	}
 	if plan.PiStage != "" || plan.PiMachine {

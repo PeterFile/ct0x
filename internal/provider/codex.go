@@ -131,7 +131,7 @@ func setCodexSessionConfig(dir, home string, req domain.RunRequest) error {
 const codexWorkerEnvironment = "workspace-worker"
 
 func (p *Provider) SupportsNativeVerification(id string) bool {
-	return id == "codex" && (p.SupportsNativeExecution(id) || p.SupportsDarwinVerification(id))
+	return (id == "codex" || id == "pi") && (p.SupportsNativeExecution(id) || p.SupportsDarwinVerification(id))
 }
 
 type codexEnvironment struct {

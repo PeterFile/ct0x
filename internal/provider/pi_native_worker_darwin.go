@@ -131,6 +131,12 @@ func (run *darwinPiRun) activate(w *wire) error {
 	return activatePiNativeTools(w, run.extension, run.bindingDir, run.activationHash, run.requireWorker)
 }
 
+func (run *darwinPiRun) allowModelDestination(dest string) {
+	if run.modelTarget != nil {
+		run.modelTarget.allow(dest)
+	}
+}
+
 func (run *darwinPiRun) oauthDenied() bool { return run.egress != nil && run.egress.oauthBlock.Load() }
 
 func (run *darwinPiRun) close() (*domain.NativeWorkerReceipt, error) {

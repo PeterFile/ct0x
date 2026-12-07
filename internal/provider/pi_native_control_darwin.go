@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 
 	"agentworkspace/internal/domain"
+	"golang.org/x/sys/unix"
 )
 
 type nativePiOptions struct {
@@ -36,6 +38,7 @@ type darwinPiRun struct {
 	workerAbsent   bool
 	broker         *piNativeBroker
 	egress         *nativeModelEgress
+	modelTarget    *piModelTarget
 	mcp            *http.Server
 	closeHome      func()
 	extension      string
@@ -50,8 +53,8 @@ func nativePiReadiness(binding *executableBinding) *domain.NativeExecutionReadin
 	switch {
 	case !nativePiCandidate(binding) || binding.contentSHA256 == "" || !binding.piNative.ready || !binding.current():
 		return &domain.NativeExecutionReadiness{Reason: "当前 Pi 安装尚未通过 macOS 原生控制握手"}
-	case !binding.accountReady || binding.piAccount.model.Provider != nativePiProvider:
-		return &domain.NativeExecutionReadiness{Reason: "Pi 原生工作树需要已检测的 OpenAI Codex 登录配置"}
+	case !binding.accountReady || !binding.piAccount.model.Valid():
+		return &domain.NativeExecutionReadiness{Reason: "Pi 原生工作树需要已检测的可用登录配置"}
 	case !offlineSandboxAvailable():
 		return &domain.NativeExecutionReadiness{Reason: "找不到 macOS Seatbelt 启动器"}
 	default:
@@ -67,9 +70,8 @@ func nativePiAccount(binding *executableBinding, req domain.RunRequest) (piAccou
 	if !binding.accountReady || account.source == "" {
 		return piAccountBinding{}, piAccountUnavailable
 	}
-	if !account.model.Valid() || account.model.Provider != nativePiProvider ||
-		(req.Model != "" && !piModelMatches(account.model, req.Model)) {
-		return piAccountBinding{}, domain.Problem{Code: domain.Unavailable, Message: "Pi 原生执行仅支持已核验的 OpenAI Codex 登录模型"}
+	if !account.model.Valid() || (req.Model != "" && !piModelMatches(account.model, req.Model)) {
+		return piAccountBinding{}, domain.Problem{Code: domain.Unavailable, Message: "Pi 原生执行需要已核验的可用登录模型"}
 	}
 	return account, nil
 }
@@ -117,7 +119,12 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		}
 	}
 
-	native := &darwinPiRun{request: req, bindingDir: run.bindingDir, scratch: run.dir}
+	modelsPath, err := piOptionalModelsJSON(account.source)
+	if err != nil {
+		return nil, err
+	}
+	target := &piModelTarget{}
+	native := &darwinPiRun{request: req, bindingDir: run.bindingDir, scratch: run.dir, modelTarget: target}
 	defer func() {
 		if err != nil {
 			_, closeErr := native.close()
@@ -163,22 +170,35 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if dial == nil {
 		dial = nativeModelDialer()
 	}
-	native.egress = nativeModelEgressOnListener(ctx, tls.NewListener(modelListener, &tls.Config{
+	native.egress = modelEgressOnListener(ctx, tls.NewListener(modelListener, &tls.Config{
 		Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12,
-	}), "", nativeChatGPTOnly, dial)
+	}), "", target.destination, dial)
 
 	native.extension = filepath.Join(control, nativePiToolExtension)
 	thin := filepath.Join(run.bindingDir, "pi_thin_mcp.mjs")
 	settings, mcpConfig := filepath.Join(home, "settings.json"), filepath.Join(home, "mcp.json")
 	tokenPath, caPath := filepath.Join(control, nativePiToolToken), filepath.Join(control, "proxy-ca.pem")
-	for _, file := range []struct {
+	files := []struct {
 		path string
 		data []byte
 	}{
 		{native.extension, piNativeExtension}, {thin, piExtension}, {tokenPath, []byte(native.broker.Token)},
 		{settings, []byte(`{"transport":"sse","retry":{"enabled":false}}`)},
 		{mcpConfig, []byte(`{"mcpServers":{},"autoEnableCodemode":false}`)}, {caPath, append(ca, opts.modelCA...)},
-	} {
+	}
+	var modelsCopy string
+	if modelsPath != "" {
+		raw, err := readDarwinPiModelsJSON(modelsPath)
+		if err != nil {
+			return nil, err
+		}
+		modelsCopy = filepath.Join(home, "models.json")
+		files = append(files, struct {
+			path string
+			data []byte
+		}{modelsCopy, raw})
+	}
+	for _, file := range files {
 		if err := os.WriteFile(file.path, file.data, 0400); err != nil {
 			return nil, err
 		}
@@ -196,7 +216,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		}
 		args = append(args, "--system-prompt", prompt)
 	}
-	args = append(args, "--provider", nativePiProvider, "--model", account.model.Model)
+	args = append(args, "--provider", account.model.Provider, "--model", account.model.Model)
 	if req.ThinkingLevel != "" {
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}
@@ -220,11 +240,15 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		controlEnv = append(controlEnv, "AW_MEMBER_MCP_URL="+endpoint.String(), "AW_MEMBER_MCP_BINDING_FILE="+run.bindingPath())
 		loopback = append(loopback, endpoint.Host)
 	}
+	denyWrites := []string{auth, alias, settings, mcpConfig, thin}
+	if modelsCopy != "" {
+		denyWrites = append(denyWrites, modelsCopy)
+	}
 	controlProfile := darwinNativeProfile{
 		readTrees:  []string{home, control, run.bindingDir, sessionDir, req.CWD},
 		readFiles:  append([]string{executable, auth}, resources...),
 		writeTrees: []string{home, filepath.Join(control, "tmp"), run.bindingDir, sessionDir},
-		denyWrites: []string{auth, alias, settings, mcpConfig, thin},
+		denyWrites: denyWrites,
 		execFiles:  []string{executable}, loopback: loopback,
 	}
 	for _, root := range req.NativeScope.Roots {
@@ -309,4 +333,26 @@ func privateDarwinPiAuth(info os.FileInfo) bool {
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	return ok && stat.Uid == uint32(os.Geteuid())
+}
+
+func readDarwinPiModelsJSON(path string) ([]byte, error) {
+	const maxModelsJSONBytes = 4 << 20
+	handle, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, domain.Unavailable
+	}
+	file := os.NewFile(uintptr(handle), path)
+	defer file.Close()
+	var before, after unix.Stat_t
+	if unix.Fstat(handle, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFREG ||
+		before.Mode&0077 != 0 || before.Nlink != 1 || before.Uid != uint32(os.Geteuid()) ||
+		before.Size < 0 || before.Size > maxModelsJSONBytes {
+		return nil, domain.Forbidden
+	}
+	data, err := io.ReadAll(io.LimitReader(file, before.Size+1))
+	if err != nil || int64(len(data)) != before.Size || unix.Fstat(handle, &after) != nil ||
+		executableFileFromStat(path, after) != executableFileFromStat(path, before) {
+		return nil, domain.Unavailable
+	}
+	return data, nil
 }
