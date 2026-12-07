@@ -33,12 +33,19 @@ func (run *darwinPiRun) start(ctx context.Context, notify func(domain.ProviderEv
 		run.controlID.StartedAt == "" || run.controlID.BootID == "" {
 		return domain.PreconditionFailed
 	}
-	if run.request.DarwinVerification != nil {
+	switch {
+	case run.request.DarwinVerification != nil:
 		if err := verifyDarwinPinnedRequest(run.request, run.scratch, "pi"); err != nil {
 			return err
 		}
-	} else if err := verifyDarwinVolumeRequest(run.request, "pi"); err != nil {
-		return err
+	case run.request.WorktreeVolume != nil:
+		if err := verifyDarwinVolumeRequest(run.request, "pi"); err != nil {
+			return err
+		}
+	default:
+		if err := verifyDarwinNativeScopeRequest(run.request, run.scratch, "pi"); err != nil {
+			return err
+		}
 	}
 	run.worker.Stdin, run.worker.Stdout = run.broker.workerIn, run.broker.workerOut
 	run.worker.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -95,9 +102,24 @@ func (run *darwinPiRun) armWorker(notify func(domain.ProviderEvent) error) error
 		run.broker.verification = &piNativeVerification{cwd: run.request.CWD, notify: notify}
 		return nil
 	}
-	run.lease = &domain.WorktreeVolumeLease{Generation: run.request.WorktreeVolume.Generation,
-		ScopeHash: hash, Control: run.controlID, Worker: run.workerID}
-	return notify(domain.ProviderEvent{WorktreeVolumeLease: run.lease})
+	if run.request.WorktreeVolume != nil {
+		run.lease = &domain.WorktreeVolumeLease{Generation: run.request.WorktreeVolume.Generation,
+			ScopeHash: hash, Control: run.controlID, Worker: run.workerID}
+		return notify(domain.ProviderEvent{WorktreeVolumeLease: run.lease})
+	}
+	lease := domain.NativeWorkerLease{
+		ScopeHash: hash,
+		Worker: domain.NativeWorkerIdentity{
+			PID: run.workerID.PID, PGID: run.workerID.PGID,
+			StartedAt: run.workerID.StartedAt, BootID: run.workerID.BootID,
+			Sandbox: "darwin-seatbelt",
+		},
+	}
+	if err := notify(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
+		return err
+	}
+	run.nativeLease = &lease
+	return nil
 }
 
 func (run *darwinPiRun) inspectWorker() error {
@@ -141,6 +163,9 @@ func (run *darwinPiRun) oauthDenied() bool { return run.egress != nil && run.egr
 
 func (run *darwinPiRun) close() (*domain.NativeWorkerReceipt, error) {
 	run.closeOnce.Do(func() {
+		if run.publicEgress != nil {
+			run.publicEgress.quiesce()
+		}
 		if run.broker != nil {
 			run.closeErr = run.broker.Close()
 		}
@@ -164,6 +189,9 @@ func (run *darwinPiRun) close() (*domain.NativeWorkerReceipt, error) {
 		if run.broker != nil && run.broker.fault.Load() && !errors.Is(run.closeErr, errPiNativeInterrupted) {
 			run.closeErr = errors.Join(run.closeErr, errPiNativeInterrupted)
 		}
+		if run.publicEgress != nil && run.workerAbsent {
+			run.closeErr = errors.Join(run.closeErr, run.publicEgress.Close())
+		}
 		if run.mcp != nil {
 			run.closeErr = errors.Join(run.closeErr, run.mcp.Close())
 		}
@@ -174,6 +202,9 @@ func (run *darwinPiRun) close() (*domain.NativeWorkerReceipt, error) {
 			run.closeHome()
 		}
 	})
+	if run.nativeLease != nil {
+		return &domain.NativeWorkerReceipt{Lease: *run.nativeLease, Drained: run.workerAbsent && run.closeErr == nil}, run.closeErr
+	}
 	return nil, run.closeErr
 }
 

@@ -34,11 +34,27 @@ type NativeExecutionRoot struct {
 
 type NativeWorkerIdentity struct {
 	PID              int    `json:"pid"`
+	PGID             int    `json:"pgid,omitempty"`
 	StartedAt        string `json:"started_at"`
 	BootID           string `json:"boot_id"`
 	PIDNamespace     string `json:"pid_namespace"`
 	NetworkNamespace string `json:"network_namespace"`
 	LandlockABI      int    `json:"landlock_abi"`
+	Sandbox          string `json:"sandbox,omitempty"`
+}
+
+func (w NativeWorkerIdentity) Valid() bool {
+	if w.PID <= 1 || w.BootID == "" || w.StartedAt == "" {
+		return false
+	}
+	switch w.Sandbox {
+	case "":
+		return w.PGID == 0 && w.PIDNamespace != "" && w.NetworkNamespace != "" && w.LandlockABI >= 4
+	case "darwin-seatbelt":
+		return w.PGID == w.PID && w.PIDNamespace == "" && w.NetworkNamespace == "" && w.LandlockABI == 0
+	default:
+		return false
+	}
 }
 
 type NativeWorkerLease struct {

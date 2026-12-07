@@ -23,39 +23,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const darwinNativeCodexConfig = `approval_policy = "never"
-check_for_update_on_startup = false
-cli_auth_credentials_store = "file"
-web_search = "disabled"
-notify = []
-project_doc_max_bytes = 0
-[agents]
-enabled = false
-[analytics]
-enabled = false
-[features]
-plugins = false
-apps = false
-hooks = false
-shell_tool = true
-unified_exec = true
-view_image = false
-multi_agent_v2 = false
-code_mode = false
-code_mode_host = true
-respect_system_proxy = false
-system_proxy_fallback = false
-`
-
 type darwinCodexRun struct {
 	controller      *exec.Cmd
 	worker          *exec.Cmd
 	control         domain.ProcessIdentity
 	workerID        domain.ProcessIdentity
 	lease           *domain.WorktreeVolumeLease
+	nativeLease     *domain.NativeWorkerLease
 	verification    *domain.DarwinVerificationLease
 	workerDone      chan struct{}
 	workerErr       error
+	workerAbsent    bool
 	helper          *darwinCodexHelper
 	relay           *darwinWorkerRelay
 	egress          *nativeModelEgress
@@ -71,10 +49,16 @@ type darwinCodexRun struct {
 	closeErr        error
 }
 
-func (*Provider) SupportsNativeExecution(string) bool { return false }
+func (*Provider) SupportsNativeExecution(id string) bool { return id == "codex" || id == "pi" }
 
-func (*Provider) InspectNativeWorker(context.Context, domain.NativeWorkerIdentity) (domain.ProcessState, error) {
-	return "", domain.Unavailable
+func (p *Provider) InspectNativeWorker(ctx context.Context, want domain.NativeWorkerIdentity) (domain.ProcessState, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if !want.Valid() || want.Sandbox != "darwin-seatbelt" {
+		return domain.ProcessMismatch, nil
+	}
+	return p.Inspect(ctx, domain.ProcessIdentity{PID: want.PID, PGID: want.PGID, BootID: want.BootID, StartedAt: want.StartedAt})
 }
 
 func prepareNativeCodex(ctx context.Context, binary domain.ProviderSelection, dir string, req domain.RunRequest) (nativeCodexRun, error) {
@@ -115,10 +99,13 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 
 func prepareDarwinCodexStage(ctx context.Context, proof *darwinCodexProof, dir string, req domain.RunRequest,
 	auth string, dial nativeModelDial, extraCA []byte, public ...*darwinPublicEgressDial) (_ *darwinCodexRun, err error) {
-	readOnly := req.DarwinVerification != nil || req.WorktreeVolume == nil
+	readOnly := req.DarwinVerification != nil || !hasWritableNativeRoot(req.NativeScope)
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil || realDir != dir {
 		return nil, domain.PreconditionFailed
+	}
+	if err := checkDarwinInstallationOverlap(filepath.Dir(proof.key.binary.path), req); err != nil {
+		return nil, err
 	}
 	launcher, err := os.Executable()
 	if err != nil {
@@ -156,6 +143,11 @@ func prepareDarwinCodexStage(ctx context.Context, proof *darwinCodexProof, dir s
 	if err != nil || profile != run.profile {
 		return nil, domain.PreconditionFailed
 	}
+	for _, root := range req.NativeScope.Roots {
+		if darwinPathsOverlap(profile, root.Path) {
+			return nil, domain.PreconditionFailed
+		}
+	}
 	if !readOnly {
 		if err := clearCodexVolumeEnvironment(dir, req.SessionID); err != nil {
 			return nil, err
@@ -182,19 +174,11 @@ func prepareDarwinCodexStage(ctx context.Context, proof *darwinCodexProof, dir s
 	}
 	workerPolicy := darwinNativeProfile{readTrees: []string{workerDir},
 		readFiles:  []string{run.helper.controllerPath},
-		writeTrees: []string{workerDir}, denyWrites: []string{req.CWD}}
+		writeTrees: []string{workerDir}}
 	if run.helper.manifestPath != "" {
 		workerPolicy.readFiles = append(workerPolicy.readFiles, run.helper.manifestPath)
 	}
-	if !readOnly {
-		mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
-		workerPolicy.readTrees = append(workerPolicy.readTrees, mirror)
-		workerPolicy.writeTrees = append(workerPolicy.writeTrees, req.CWD)
-		workerPolicy.denyWrites = []string{filepath.Join(req.CWD, ".git"), mirror, req.WorktreeVolume.ReviewRoot}
-	}
-	for _, root := range req.NativeScope.Roots {
-		workerPolicy.readTrees = append(workerPolicy.readTrees, root.Path)
-	}
+	applyDarwinWorkerRoots(&workerPolicy, req, readOnly)
 	path := darwinSystemPath
 	if auth != "" {
 		path, err = installDarwinWorkerTools(ctx, workerDir, "", &workerPolicy)
@@ -204,7 +188,7 @@ func prepareDarwinCodexStage(ctx context.Context, proof *darwinCodexProof, dir s
 	}
 	workerEnv := []string{"PATH=" + path, "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + workerDir,
 		"TMPDIR=" + filepath.Join(workerDir, "tmp"), "GIT_OPTIONAL_LOCKS=0", "GOTOOLCHAIN=local"}
-	if auth != "" && !readOnly && req.NetworkMode == domain.NetworkPublicEgress {
+	if auth != "" && allowPublicEgress(req) {
 		publicDial := defaultDarwinPublicEgressDial()
 		if len(public) != 0 && public[0] != nil {
 			publicDial = *public[0]
@@ -222,16 +206,14 @@ func prepareDarwinCodexStage(ctx context.Context, proof *darwinCodexProof, dir s
 		}
 		workerPolicy.loopback = append(workerPolicy.loopback, address)
 		workerPolicy.denyWrites = append(workerPolicy.denyWrites, publicCA, curlConfig)
-		workerEnv = append(workerEnv, "HTTPS_PROXY="+proxy, "HTTP_PROXY="+proxy,
-			"https_proxy="+proxy, "http_proxy="+proxy, "AW_PUBLIC_EGRESS_CA="+publicCA,
-			"NODE_EXTRA_CA_CERTS="+publicCA, "GIT_PROXY_SSL_CAINFO="+publicCA)
+		workerEnv = append(workerEnv, publicEgressEnv(proxy, publicCA)...)
 	} else {
-		workerEnv = append(workerEnv, "GOPROXY=off")
+		workerEnv = append(workerEnv, "GOPROXY=off", "GOSUMDB=off")
 	}
 	if readOnly {
-		workerEnv = append(workerEnv, "GOCACHE="+filepath.Join(workerDir, "gocache"), "GOENV=off", "GOSUMDB=off")
+		workerEnv = append(workerEnv, "GOCACHE="+filepath.Join(workerDir, "gocache"), "GOENV=off")
 	}
-	config := darwinNativeCodexConfig + darwinWorkerShellConfig(workerEnv)
+	config := nativeCodexTOMLConfig(req, "code_mode_host = true\n", "") + codexWorkerShellConfig("none", workerEnv)
 	if req.MCPURL != "" {
 		server, endpoint, err := startDarwinNativeMCP(ctx, req.MCPURL)
 		if err != nil {
@@ -271,6 +253,11 @@ initialize_timeout_sec = 8.0
 		writeTrees: []string{profile, filepath.Join(controlDir, "tmp")},
 		denyWrites: []string{req.CWD, authLink, filepath.Join(profile, "config.toml"), envLink, run.environments, configPath},
 		loopback:   loopback, workerRelay: run.relay.socket, managedPreferences: true}
+	for _, root := range req.NativeScope.Roots {
+		if root.Path != req.CWD {
+			controlPolicy.metadataTrees = append(controlPolicy.metadataTrees, root.Path)
+		}
+	}
 	controlEnv := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + controlDir,
 		"TMPDIR=" + filepath.Join(controlDir, "tmp"), "CODEX_HOME=" + profile}
 	if auth != "" {
@@ -295,10 +282,99 @@ initialize_timeout_sec = 8.0
 }
 
 func verifyDarwinCodexRequest(req domain.RunRequest, scratch string) error {
-	if req.DarwinVerification == nil {
+	switch {
+	case req.DarwinVerification != nil:
+		return verifyDarwinPinnedRequest(req, scratch, "codex")
+	case req.WorktreeVolume != nil:
 		return verifyDarwinVolumeRequest(req, "codex")
+	default:
+		return verifyDarwinNativeScopeRequest(req, scratch, "codex")
 	}
-	return verifyDarwinPinnedRequest(req, scratch, "codex")
+}
+
+func checkDarwinInstallationOverlap(installDir string, req domain.RunRequest) error {
+	if darwinPathsOverlap(installDir, req.CWD) {
+		return domain.Forbidden
+	}
+	for _, root := range req.NativeScope.Roots {
+		if root.Writable && darwinPathsOverlap(installDir, root.Path) {
+			return domain.Forbidden
+		}
+	}
+	return nil
+}
+
+func applyDarwinWorkerRoots(profile *darwinNativeProfile, req domain.RunRequest, readOnly bool) {
+	if req.WorktreeVolume != nil {
+		mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
+		profile.readTrees = append(profile.readTrees, mirror)
+		profile.writeTrees = append(profile.writeTrees, req.CWD)
+		profile.denyWrites = append(profile.denyWrites, filepath.Join(req.CWD, ".git"), mirror, req.WorktreeVolume.ReviewRoot)
+		for _, root := range req.NativeScope.Roots {
+			if !root.Writable {
+				profile.denyWrites = append(profile.denyWrites, root.Path)
+			}
+		}
+	} else {
+		if readOnly {
+			profile.denyWrites = append(profile.denyWrites, req.CWD)
+		}
+		for _, root := range req.NativeScope.Roots {
+			if !readOnly && root.Writable {
+				profile.writeTrees = append(profile.writeTrees, root.Path)
+			} else {
+				profile.denyWrites = append(profile.denyWrites, root.Path)
+			}
+		}
+	}
+	for _, root := range req.NativeScope.Roots {
+		profile.readTrees = append(profile.readTrees, root.Path)
+	}
+}
+
+func verifyDarwinNativeScopeRequest(req domain.RunRequest, scratch, providerID string) error {
+	scope := req.NativeScope
+	if scope == nil || req.ProviderID != providerID || req.DarwinVerification != nil || req.WorktreeVolume != nil ||
+		scope.NodeID == "" || scope.WorkingDir != req.CWD || len(scope.Roots) == 0 ||
+		scope.WorktreeGit != nil || scope.GitControlFile != "" {
+		return domain.PreconditionFailed
+	}
+	cwdPath, _, _, err := workspacefs.ResolveRoot(req.CWD)
+	if err != nil || cwdPath != req.CWD {
+		return domain.PreconditionFailed
+	}
+	protected, err := workspacefs.NativeHostCredentialPaths()
+	if err != nil {
+		return err
+	}
+	protected = append(protected, "/System", "/usr", "/bin", "/sbin", "/private/etc", "/private/var/db", "/dev")
+	seen := make(map[string]bool, len(scope.Roots))
+	cwdGranted := false
+	for _, root := range scope.Roots {
+		path, key, _, err := workspacefs.ResolveRoot(root.Path)
+		if err != nil || path != root.Path || key == "" || key != root.ResourceKey {
+			return domain.PreconditionFailed
+		}
+		if seen[key] {
+			return domain.PreconditionFailed
+		}
+		seen[key] = true
+		if scratch != "" && darwinPathsOverlap(path, scratch) {
+			return domain.PreconditionFailed
+		}
+		for _, private := range protected {
+			if darwinPathsOverlap(path, private) {
+				return domain.Forbidden
+			}
+		}
+		if path == req.CWD || strings.HasPrefix(req.CWD, path+"/") {
+			cwdGranted = true
+		}
+	}
+	if !cwdGranted {
+		return domain.PreconditionFailed
+	}
+	return nil
 }
 
 func verifyDarwinPinnedRequest(req domain.RunRequest, scratch, providerID string) error {
@@ -330,16 +406,6 @@ func verifyDarwinPinnedRequest(req domain.RunRequest, scratch, providerID string
 		}
 	}
 	return nil
-}
-
-func darwinWorkerShellConfig(env []string) string {
-	var config strings.Builder
-	config.WriteString("\n[shell_environment_policy]\ninherit = \"none\"\n[shell_environment_policy.set]\n")
-	for _, pair := range env {
-		key, value, _ := strings.Cut(pair, "=")
-		fmt.Fprintf(&config, "%s = %q\n", key, value)
-	}
-	return config.String()
 }
 
 func verifyDarwinVolumeRequest(req domain.RunRequest, providerID string) error {
@@ -627,9 +693,24 @@ func (run *darwinCodexRun) armWorker(emit func(domain.ProviderEvent) error) erro
 		run.verification = &lease
 		return nil
 	}
-	run.lease = &domain.WorktreeVolumeLease{Generation: run.request.WorktreeVolume.Generation,
-		ScopeHash: scopeHash, Control: run.control, Worker: run.workerID}
-	return emit(domain.ProviderEvent{WorktreeVolumeLease: run.lease})
+	if run.request.WorktreeVolume != nil {
+		run.lease = &domain.WorktreeVolumeLease{Generation: run.request.WorktreeVolume.Generation,
+			ScopeHash: scopeHash, Control: run.control, Worker: run.workerID}
+		return emit(domain.ProviderEvent{WorktreeVolumeLease: run.lease})
+	}
+	lease := domain.NativeWorkerLease{
+		ScopeHash: scopeHash,
+		Worker: domain.NativeWorkerIdentity{
+			PID: run.workerID.PID, PGID: run.workerID.PGID,
+			StartedAt: run.workerID.StartedAt, BootID: run.workerID.BootID,
+			Sandbox: "darwin-seatbelt",
+		},
+	}
+	if err := emit(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
+		return err
+	}
+	run.nativeLease = &lease
+	return nil
 }
 
 func (run *darwinCodexRun) requireWorker() error {
@@ -652,9 +733,11 @@ func (run *darwinCodexRun) close() (*domain.NativeWorkerReceipt, error) {
 		}
 		run.relay.close()
 		run.closeErr = run.helper.close()
+		run.workerAbsent = run.workerDone == nil
 		var workerErr error
 		if run.workerDone != nil {
 			workerErr = run.stopWorker()
+			run.workerAbsent = workerErr == nil
 			run.closeErr = errors.Join(run.closeErr, workerErr)
 		}
 		if run.publicEgress != nil && workerErr == nil {
@@ -672,6 +755,9 @@ func (run *darwinCodexRun) close() (*domain.NativeWorkerReceipt, error) {
 		}
 		run.closed = true
 	})
+	if run.nativeLease != nil {
+		return &domain.NativeWorkerReceipt{Lease: *run.nativeLease, Drained: run.workerAbsent && run.closeErr == nil}, run.closeErr
+	}
 	return nil, run.closeErr
 }
 

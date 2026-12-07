@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 
 type nativePiOptions struct {
 	dial          nativeModelDial
+	publicDial    *darwinPublicEgressDial
 	modelCA       []byte
 	toolchainRoot string
 }
@@ -33,11 +35,13 @@ type darwinPiRun struct {
 	workerDone     chan struct{}
 	workerErr      error
 	lease          *domain.WorktreeVolumeLease
+	nativeLease    *domain.NativeWorkerLease
 	verification   *domain.DarwinVerificationLease
 	permitTried    bool
 	workerAbsent   bool
 	broker         *piNativeBroker
 	egress         *nativeModelEgress
+	publicEgress   *nativeModelEgress
 	modelTarget    *piModelTarget
 	mcp            *http.Server
 	closeHome      func()
@@ -81,23 +85,27 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if check := nativePiReadiness(run.scope.binding); !check.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: check.Reason}
 	}
-	readOnly := req.DarwinVerification != nil
-	if readOnly {
+	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
+		return nil, domain.Invalid
+	}
+	readOnly := req.DarwinVerification != nil || !hasWritableNativeRoot(req.NativeScope)
+	switch {
+	case req.DarwinVerification != nil:
 		if err := verifyDarwinPinnedRequest(req, run.dir, "pi"); err != nil {
 			return nil, err
 		}
-	} else if err := verifyDarwinVolumeRequest(req, "pi"); err != nil {
-		return nil, err
+	case req.WorktreeVolume != nil:
+		if err := verifyDarwinVolumeRequest(req, "pi"); err != nil {
+			return nil, err
+		}
+	default:
+		if err := verifyDarwinNativeScopeRequest(req, run.dir, "pi"); err != nil {
+			return nil, err
+		}
 	}
 	executable := run.scope.binding.selection.Path
-	installation := filepath.Dir(executable)
-	if darwinPathsOverlap(installation, req.CWD) {
-		return nil, domain.Forbidden
-	}
-	for _, root := range req.NativeScope.Roots {
-		if root.Writable && darwinPathsOverlap(installation, root.Path) {
-			return nil, domain.Forbidden
-		}
+	if err := checkDarwinInstallationOverlap(filepath.Dir(executable), req); err != nil {
+		return nil, err
 	}
 	resources, err := checkedDarwinPiArtifacts(ctx, run.scope.binding)
 	if err != nil {
@@ -146,8 +154,14 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		return nil, err
 	}
 	for _, directory := range []string{run.dir, run.bindingDir, home, sessionDir} {
-		if actual, err := filepath.EvalSymlinks(directory); err != nil || actual != directory || darwinPathsOverlap(directory, req.CWD) {
+		actual, err := filepath.EvalSymlinks(directory)
+		if err != nil || actual != directory || darwinPathsOverlap(directory, req.CWD) {
 			return nil, domain.PreconditionFailed
+		}
+		for _, root := range req.NativeScope.Roots {
+			if darwinPathsOverlap(directory, root.Path) {
+				return nil, domain.PreconditionFailed
+			}
 		}
 	}
 	toolsListener, err := newDarwinLoopbackListener()
@@ -263,24 +277,36 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	workerProfile := darwinNativeProfile{
 		readTrees: []string{worker}, readFiles: []string{self}, writeTrees: []string{worker},
 	}
-	if readOnly {
-		workerProfile.denyWrites = []string{req.CWD}
-	} else {
-		mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
-		workerProfile.readTrees = append(workerProfile.readTrees, mirror)
-		workerProfile.writeTrees = append(workerProfile.writeTrees, req.CWD)
-		workerProfile.denyWrites = []string{filepath.Join(req.CWD, ".git"), mirror, req.WorktreeVolume.ReviewRoot}
-	}
-	for _, root := range req.NativeScope.Roots {
-		workerProfile.readTrees = append(workerProfile.readTrees, root.Path)
-	}
+	applyDarwinWorkerRoots(&workerProfile, req, readOnly)
 	shellPath, err := installDarwinWorkerTools(ctx, worker, opts.toolchainRoot, &workerProfile)
 	if err != nil {
 		return nil, err
 	}
 	workerEnv := []string{"PATH=" + shellPath, "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + worker,
 		"TMPDIR=" + filepath.Join(worker, "tmp"), "GOCACHE=" + filepath.Join(worker, "go-cache"),
-		"GIT_OPTIONAL_LOCKS=0", "GOTOOLCHAIN=local", "GOPROXY=off"}
+		"GIT_OPTIONAL_LOCKS=0", "GOTOOLCHAIN=local"}
+	if allowPublicEgress(req) {
+		publicDial := defaultDarwinPublicEgressDial()
+		if opts.publicDial != nil {
+			publicDial = *opts.publicDial
+		}
+		publicCA := filepath.Join(worker, "public-egress-ca.pem")
+		native.publicEgress, err = startDarwinPublicEgress(ctx, publicCA, publicDial)
+		if err != nil {
+			return nil, err
+		}
+		address := native.publicEgress.listener.Addr().String()
+		proxy := "https://" + address
+		curlConfig := filepath.Join(worker, ".curlrc")
+		if err := os.WriteFile(curlConfig, fmt.Appendf(nil, "proxy-cacert = %q\n", publicCA), 0400); err != nil {
+			return nil, err
+		}
+		workerProfile.loopback = append(workerProfile.loopback, address)
+		workerProfile.denyWrites = append(workerProfile.denyWrites, publicCA, curlConfig)
+		workerEnv = append(workerEnv, publicEgressEnv(proxy, publicCA)...)
+	} else {
+		workerEnv = append(workerEnv, "GOPROXY=off", "GOSUMDB=off")
+	}
 	native.worker, err = workerProfile.sandboxedCommand(filepath.Join(control, "worker.sbpl"), self, req.CWD, workerEnv, []string{piNativeWorkerArg})
 	if err != nil {
 		return nil, err

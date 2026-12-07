@@ -26,6 +26,15 @@ export default function (pi) {
   try {
     pi.on("before_provider_request", applyPromptCache);
   } catch {}
+  if (!process.env.AW_PI_NATIVE_URL) {
+    const restrictToMemberMCP = () => {
+      pi.setActiveTools(pi.getActiveTools().filter(name => name.startsWith("mcp__aw_member__")));
+    };
+    try {
+      pi.on("session_start", restrictToMemberMCP);
+    } catch {}
+    pi.registerCommand("aw-member-rebind-restrict", { description: "internal", handler: async () => { restrictToMemberMCP(); } });
+  }
   const url = process.env.AW_MEMBER_MCP_URL;
   const binding = process.env.AW_MEMBER_MCP_BINDING_FILE;
   if (!url && !binding) {
@@ -69,6 +78,12 @@ export default function (pi) {
       await awaitCatalog(false);
       const current = register();
       await awaitCatalog(true);
+      if (!process.env.AW_PI_NATIVE_URL) {
+        pi.setActiveTools(pi.getActiveTools().filter(name => name.startsWith("mcp__aw_member__")));
+        if (!pi.getActiveTools().every(name => name.startsWith("mcp__aw_member__"))) {
+          throw new Error("普通会话不能暴露本地内置工具");
+        }
+      }
       writeFileSync(new URL("./member-binding.ack", import.meta.url),
         createHash("sha256").update(current).digest("hex"), { mode: 0o600, flag: "wx" });
     },

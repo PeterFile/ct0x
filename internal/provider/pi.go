@@ -205,7 +205,7 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account pi
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
-		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
+		"AW_PI_NATIVE_URL=", "AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
 	success = true
 	return cmd, cleanup, nil
 }
@@ -217,7 +217,7 @@ func preparePiSessionDir(runtimeDir string, id domain.ID) (string, error) {
 
 func piRPCArgs(sessionDir, extension string) []string {
 	return []string{"--mode", "rpc", "--offline", "--no-approve", "--no-context-files",
-		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions", "--no-builtin-tools",
+		"--no-skills", "--no-prompt-templates", "--no-themes", "--no-extensions",
 		"--session-dir", sessionDir, "-e", "builtin:mcp", "-e", extension}
 }
 

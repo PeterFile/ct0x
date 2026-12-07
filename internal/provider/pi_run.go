@@ -100,7 +100,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		}
 		account.model = model
 	}
-	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
+	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.NetworkMode, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
 	reusable := req.NativeScope == nil && !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	id := req.SessionID

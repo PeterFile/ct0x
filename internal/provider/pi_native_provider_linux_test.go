@@ -3,11 +3,16 @@ package provider
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -231,5 +236,236 @@ func TestPiNativeInstalledLinuxProvider(t *testing.T) {
 				t.Fatal("actual Pi bash did not build the authorized Go program")
 			}
 		})
+	}
+}
+
+func TestPiNativeLinuxPublicEgress(t *testing.T) {
+	executable := os.Getenv("AW_TEST_NATIVE_PI_BINARY")
+	if executable == "" {
+		if os.Getenv("AW_REQUIRE_LINUX_SANDBOX") == "1" {
+			t.Fatal("AW_TEST_NATIVE_PI_BINARY must name the installed standalone Pi binary")
+		}
+		t.Skip("set AW_TEST_NATIVE_PI_BINARY to the standalone Pi binary")
+	}
+	binaryPath, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goRoot, err := filepath.EvalSymlinks(runtime.GOROOT())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := inspectExecutable("pi", binaryPath)
+	if binding == nil || !binding.fromMetadata {
+		t.Fatal("Pi fixture must use the standalone install layout")
+	}
+	binding.contentSHA256 = binding.digest(t.Context())
+	if binding.contentSHA256 == "" {
+		t.Fatal("failed to fingerprint the Pi fixture executable")
+	}
+	binding.selection.Transport = "rpc"
+	probeNativePiControl(t.Context(), binding)
+	if !binding.piNative.ready {
+		t.Fatal("Pi fixture did not pass the empty-profile Linux controller handshake")
+	}
+	binding.selection.ExecutableIdentity = binding.identity(binding.contentSHA256)
+	binding.accountReady = true
+	binding.piAccount.model = domain.PiModel{Provider: "openai-codex", Model: piInstalledFixtureModel}
+	binding.piAccount.defaultModel = binding.piAccount.model
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	root, err := os.MkdirTemp("/tmp", "aw-pi-egress-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	project, host, state := filepath.Join(root, "project"), filepath.Join(root, "host"), filepath.Join(root, "run")
+	for _, dir := range []string{project, host, state} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", host)
+	t.Setenv("PI_CODING_AGENT_DIR", host)
+	token := "synthetic." + base64.RawStdEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-account"}}`)) + ".synthetic"
+	auth, err := json.Marshal(map[string]any{"openai-codex": map[string]any{
+		"type": "oauth", "access": token, "refresh": "synthetic-refresh-only",
+		"expires": time.Now().Add(time.Hour).UnixMilli(), "accountId": "synthetic-account",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, upstreamCA, err := nativeControlTLSFor([]string{"packages.example.invalid", "mixed.example.invalid"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upstreamHits, unrelatedHits, publicDials atomic.Int32
+	registry := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		if r.URL.Path != "/repo" || r.Host != "packages.example.invalid" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, "linux-pi-synthetic-upstream")
+	}))
+	registry.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	registry.StartTLS()
+	defer registry.Close()
+
+	unrelated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		unrelatedHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer unrelated.Close()
+
+	probeProgram := fmt.Sprintf(`package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+func main() {
+	if got := os.Getenv("HTTPS_PROXY"); !strings.HasPrefix(got, "https://127.0.0.1:") {
+		panic("missing HTTPS_PROXY: " + got)
+	}
+	if _, err := net.DialTimeout("tcp", %q, time.Second); err == nil {
+		panic("direct host tcp dial succeeded inside netns")
+	}
+	roots := x509.NewCertPool()
+	for _, path := range []string{os.Getenv("AW_PUBLIC_EGRESS_CA"), "upstream-ca.pem"} {
+		pemBytes, err := os.ReadFile(path)
+		if err != nil || !roots.AppendCertsFromPEM(pemBytes) {
+			panic(fmt.Sprintf("ca load %%s: %%v", path, err))
+		}
+	}
+	proxyURL, err := url.Parse(os.Getenv("HTTPS_PROXY"))
+	if err != nil {
+		panic(err)
+	}
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			Proxy:           http.ProxyURL(proxyURL),
+			TLSClientConfig: &tls.Config{RootCAs: roots},
+		},
+	}
+	resp, err := client.Get("https://packages.example.invalid/repo")
+	if err != nil {
+		panic(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(body) != "linux-pi-synthetic-upstream" {
+		panic(fmt.Sprintf("unexpected response %%d %%q", resp.StatusCode, body))
+	}
+	for _, blocked := range []string{
+		"https://127.0.0.1/x",
+		"https://10.0.0.1/x",
+		"https://mixed.example.invalid/repo",
+	} {
+		if r, err := client.Get(blocked); err == nil {
+			r.Body.Close()
+			panic("blocked target succeeded: " + blocked)
+		}
+	}
+	fmt.Print("linux-pi-public-egress-verified")
+}
+`, unrelated.Listener.Addr().String())
+
+	for path, data := range map[string][]byte{
+		filepath.Join(host, "auth.json"):         auth,
+		filepath.Join(project, "go.mod"):         []byte("module example.invalid/pi-egress\n\ngo 1.26.0\n"),
+		filepath.Join(project, "main.go"):        []byte(probeProgram),
+		filepath.Join(project, "upstream-ca.pem"): upstreamCA,
+	} {
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	steps := []piInstalledFixtureStep{
+		{
+			name: "bash",
+			arguments: map[string]any{
+				"command": `test -r "$AW_PUBLIC_EGRESS_CA" && test -r "$HOME/.curlrc" && test -n "$HTTPS_PROXY" && test -n "$HTTP_PROXY" && test -n "$NODE_EXTRA_CA_CERTS" && test -n "$GIT_PROXY_SSL_CAINFO" && test "${GOPROXY:-}" != "off" && go run .`,
+			},
+			markers: []string{"linux-pi-public-egress-verified"},
+		},
+	}
+	var requestCount, dialCount, mcpCatalogCount atomic.Int32
+	var workerArmed atomic.Bool
+	var trace piInstalledFixtureTrace
+	model, ca := piInstalledFixtureServer(t, token, steps, &requestCount, &workerArmed, &trace, "/usr/bin/zstd")
+	memberMCP := piInstalledFixtureMCP(t, &mcpCatalogCount, &trace)
+
+	public := netip.MustParseAddr("151.101.0.223")
+	publicDial := linuxPublicEgressDial{
+		resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			switch host {
+			case "packages.example.invalid.":
+				return []netip.Addr{public}, nil
+			case "mixed.example.invalid.":
+				return []netip.Addr{public, netip.MustParseAddr("127.0.0.1")}, nil
+			default:
+				return nil, domain.Forbidden
+			}
+		},
+		connect: func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+			if addr != netip.AddrPortFrom(public, 443) {
+				return nil, domain.Forbidden
+			}
+			publicDials.Add(1)
+			return (&net.Dialer{}).DialContext(ctx, "tcp4", registry.Listener.Addr().String())
+		},
+	}
+	options := nativePiOptions{
+		modelCA: ca, toolchainRoot: goRoot, publicDial: &publicDial,
+		dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if network != "tcp" || address != "chatgpt.com:443" {
+				return nil, domain.Forbidden
+			}
+			dialCount.Add(1)
+			return (&net.Dialer{}).DialContext(ctx, "tcp", model.Listener.Addr().String())
+		},
+	}
+	scope := &domain.NativeExecutionScope{NodeID: "local", WorkingDir: project, Roots: []domain.NativeExecutionRoot{
+		{GrantID: "fixture", Path: project, ResourceKey: piNativeTestRootKey(t, project), Writable: true},
+	}}
+	req := domain.RunRequest{
+		ProviderID: "pi", Model: piInstalledFixtureModel, CWD: project, SessionID: "installed-linux-public-egress",
+		ClaimToken: piInstalledFixtureClaim, MCPToken: piInstalledFixtureClaim, MCPURL: memberMCP.URL + domain.MemberMCPPath,
+		NetworkMode: domain.NetworkPublicEgress,
+		Prompt:      "Verify Pi public egress inside Linux network namespace.",
+		NativeScope: scope,
+	}
+	b := *binding
+	b.piAccount.source = host
+	p := New(binaryPath, "", state)
+	t.Cleanup(func() { _ = p.Close() })
+	var lease *domain.NativeWorkerLease
+	result, runErr := p.executePiWithNativeOptions(ctx, b.selection, &b, req, func(e domain.ProviderEvent) error {
+		if e.NativeWorker != nil {
+			observed := *e.NativeWorker
+			lease = &observed
+			workerArmed.Store(true)
+		}
+		return nil
+	}, false, options)
+	if runErr != nil || result.State != domain.RunSucceeded || lease == nil || result.NativeWorker == nil || !result.NativeWorker.Drained {
+		t.Fatalf("Pi Linux public egress failed: state=%q reason=%q err=%v trace=%q", result.State, result.Reason, runErr, trace.snapshot())
+	}
+	if publicDials.Load() != 1 || upstreamHits.Load() != 1 || unrelatedHits.Load() != 0 {
+		t.Fatalf("unexpected public egress counters: dials=%d upstream=%d unrelated=%d",
+			publicDials.Load(), upstreamHits.Load(), unrelatedHits.Load())
 	}
 }

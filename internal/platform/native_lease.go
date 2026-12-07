@@ -8,8 +8,7 @@ import (
 )
 
 func armNativeWorker(tx domain.Transaction, job run, planned *domain.NativeExecutionScope, lease domain.NativeWorkerLease, baseline domain.NativeInventoryReference, verifier *preparedPinnedVerification) error {
-	if planned == nil || lease.Worker.PID <= 1 || lease.Worker.BootID == "" || lease.Worker.StartedAt == "" ||
-		lease.Worker.PIDNamespace == "" || lease.Worker.NetworkNamespace == "" || lease.Worker.LandlockABI < 4 {
+	if planned == nil || !lease.Worker.Valid() {
 		return domain.PreconditionFailed
 	}
 	var current *domain.NativeExecutionScope

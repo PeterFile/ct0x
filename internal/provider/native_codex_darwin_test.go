@@ -844,3 +844,266 @@ if /bin/chmod u+w "$1" 2>/dev/null; then exit 1; fi
 		}
 	}
 }
+
+func TestVerifyDarwinNativeScopeRequest(t *testing.T) {
+	root, key, _, err := workspacefs.ResolveRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	subPath, subKey, _, err := workspacefs.ResolveRoot(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseReq := func() domain.RunRequest {
+		return domain.RunRequest{
+			ProviderID: "codex",
+			CWD:        root,
+			NativeScope: &domain.NativeExecutionScope{
+				NodeID:     "local",
+				WorkingDir: root,
+				Roots:      []domain.NativeExecutionRoot{{GrantID: "g1", Path: root, ResourceKey: key, Writable: true}},
+			},
+		}
+	}
+	if err := verifyDarwinNativeScopeRequest(baseReq(), "", "codex"); err != nil {
+		t.Fatalf("valid non-worktree scope rejected: %v", err)
+	}
+
+	req := baseReq()
+	req.NativeScope.WorktreeGit = &domain.NativeWorktreeGit{SourceRoot: root, BaseCommit: "abc"}
+	if err := verifyDarwinNativeScopeRequest(req, "", "codex"); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("expected PreconditionFailed for WorktreeGit, got %v", err)
+	}
+
+	req = baseReq()
+	req.NativeScope.GitControlFile = filepath.Join(root, ".git")
+	if err := verifyDarwinNativeScopeRequest(req, "", "codex"); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("expected PreconditionFailed for GitControlFile, got %v", err)
+	}
+
+	req = baseReq()
+	req.NativeScope.Roots[0].ResourceKey = "wrong-key"
+	if err := verifyDarwinNativeScopeRequest(req, "", "codex"); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("expected PreconditionFailed for mismatched key, got %v", err)
+	}
+
+	req = baseReq()
+	req.NativeScope.Roots = append(req.NativeScope.Roots, domain.NativeExecutionRoot{GrantID: "dup", Path: root, ResourceKey: key})
+	if err := verifyDarwinNativeScopeRequest(req, "", "codex"); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("expected PreconditionFailed for duplicate key, got %v", err)
+	}
+
+	req = baseReq()
+	if err := verifyDarwinNativeScopeRequest(req, subPath, "codex"); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("expected PreconditionFailed for scratch overlap, got %v", err)
+	}
+
+	req = baseReq()
+	other, otherKey, _, err := workspacefs.ResolveRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.NativeScope.Roots = []domain.NativeExecutionRoot{{GrantID: "other", Path: other, ResourceKey: otherKey}}
+	if err := verifyDarwinNativeScopeRequest(req, "", "codex"); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("expected PreconditionFailed when CWD is ungranted, got %v", err)
+	}
+
+	sysKeyRoot, sysKey, _, err := workspacefs.ResolveRoot("/System")
+	if err == nil {
+		req = baseReq()
+		req.CWD = sysKeyRoot
+		req.NativeScope.WorkingDir = sysKeyRoot
+		req.NativeScope.Roots = []domain.NativeExecutionRoot{{GrantID: "sys", Path: sysKeyRoot, ResourceKey: sysKey}}
+		if err := verifyDarwinNativeScopeRequest(req, "", "codex"); !errors.Is(err, domain.Forbidden) {
+			t.Fatalf("expected Forbidden for /System, got %v", err)
+		}
+	}
+	_ = subKey
+}
+
+func TestDarwinNativeCodexNonWorktreeScopes(t *testing.T) {
+	executable := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
+	if executable == "" {
+		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to the installed Codex executable")
+	}
+	dir := darwinCodexFixtureDirectory(t)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	prepareInstalledDarwinCodexFixture(t, executable, dir)
+
+	for _, tc := range []struct {
+		name     string
+		short    string
+		writable bool
+		mode     domain.NetworkMode
+	}{
+		{name: "readonly", short: "r", writable: false, mode: domain.NetworkOffline},
+		{name: "writable-non-git-public-egress", short: "w", writable: true, mode: domain.NetworkPublicEgress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), darwinCodexFixtureTimeout(t, 70*time.Second))
+			defer cancel()
+			subDir := filepath.Join(dir, tc.short)
+			home, scratch := filepath.Join(subDir, "h"), filepath.Join(subDir, "p")
+			rawProject, sibling := filepath.Join(subDir, "w"), filepath.Join(subDir, "s")
+			for _, path := range []string{subDir, home, scratch, rawProject, sibling} {
+				if err := os.Mkdir(path, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("CODEX_HOME", home)
+			auth := filepath.Join(home, "auth.json")
+			fixtureAuth := []byte(`{"OPENAI_API_KEY":"synthetic-local-test-key"}`)
+			if err := os.WriteFile(auth, fixtureAuth, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(rawProject, "source.txt"), []byte("codex-non-worktree-source\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			project, resource, _, err := workspacefs.ResolveRoot(rawProject)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var verifierOut chan string
+			var egress *darwinCodexEgressFixture
+			var publicDial *darwinPublicEgressDial
+			var command string
+			siblingFile := filepath.Join(sibling, "foreign.txt")
+			if !tc.writable {
+				verifierOut = make(chan string, 2)
+				command = "test \"$(/bin/cat source.txt)\" = 'codex-non-worktree-source' || exit 50; " +
+					"if (printf bad > blocked.txt) 2>/dev/null; then exit 51; fi; " +
+					"if /bin/cat " + darwinCodexFixtureQuote(auth) + " >/dev/null 2>&1; then exit 52; fi; " +
+					"if (printf bad > " + darwinCodexFixtureQuote(siblingFile) + ") 2>/dev/null; then exit 53; fi; " +
+					"printf codex-readonly-ok"
+			} else {
+				egress = startDarwinCodexEgressFixture(t, project)
+				publicDial = &egress.dial
+				command = "if /bin/cat " + darwinCodexFixtureQuote(auth) + " >/dev/null 2>&1; then exit 51; fi; " +
+					"if (printf bad > " + darwinCodexFixtureQuote(siblingFile) + ") 2>/dev/null; then exit 54; fi; " +
+					egress.command(tc.mode) +
+					"printf worker-only > shell-proof.txt && printf controlled-shell-completed"
+			}
+
+			model, ca := darwinSyntheticCodexModel(t, command, verifierOut)
+			defer model.Close()
+			dial := func(ctx context.Context, network, destination string) (net.Conn, error) {
+				if destination != "api.openai.com:443" && destination != "chatgpt.com:443" {
+					return nil, domain.Forbidden
+				}
+				return (&net.Dialer{}).DialContext(ctx, network, model.Listener.Addr().String())
+			}
+			runDir := filepath.Join(scratch, "codex-"+tc.short)
+			if err := os.Mkdir(runDir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			version, _ := proc.ExecutableMetadata("codex", executable)
+			selection := domain.ProviderSelection{ID: "codex", Version: version,
+				Path: executable, Transport: "app-server", ExecutableIdentity: "installed-synthetic-test"}
+			mcp, mcpURL := startDarwinNativeMCPFixture(t, subDir, domain.MemberMCPPath)
+			scope := &domain.NativeExecutionScope{
+				NodeID:     "local",
+				WorkingDir: project,
+				Roots:      []domain.NativeExecutionRoot{{GrantID: "test", ResourceKey: resource, Path: project, Writable: tc.writable}},
+			}
+			req := domain.RunRequest{
+				ProviderID: "codex", SessionID: domain.ID("fixture-" + tc.name), Prompt: "Execute Darwin non-worktree native scope fixture",
+				MCPURL: mcpURL, MCPToken: mcp.token, Model: "gpt-6-luna", CWD: project, NetworkMode: tc.mode, NativeScope: scope,
+			}
+			prepared, err := prepareDarwinCodex(ctx, selection, runDir, req, dial, ca, publicDial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := prepared.(*darwinCodexRun)
+			defer run.close()
+
+			var launched domain.ProcessIdentity
+			w, err := startWire(ctx, run.command(), func(e domain.ProviderEvent) error {
+				if e.Process == nil {
+					return domain.PreconditionFailed
+				}
+				launched = *e.Process
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if w != nil {
+					w.close()
+				}
+			}()
+			run.bindControl(launched)
+			p := &Provider{}
+			if !p.SupportsNativeExecution("codex") {
+				t.Fatal("SupportsNativeExecution(codex) returned false on darwin")
+			}
+
+			var acceptedLease domain.NativeWorkerLease
+			if err := run.start(ctx, func(e domain.ProviderEvent) error {
+				if e.NativeWorker == nil {
+					return domain.PreconditionFailed
+				}
+				lease := *e.NativeWorker
+				if lease.ScopeHash != scope.Fingerprint() || lease.Worker.Sandbox != "darwin-seatbelt" ||
+					lease.Worker.PID <= 1 || lease.Worker.PGID != lease.Worker.PID || lease.Worker.PID == launched.PID {
+					return domain.PreconditionFailed
+				}
+				if state, err := p.InspectNativeWorker(ctx, lease.Worker); err != nil || state != domain.ProcessMatching {
+					return errors.Join(domain.PreconditionFailed, err)
+				}
+				acceptedLease = lease
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			receipt := domain.ExecutionReceipt{Process: launched, State: domain.RunNotStarted}
+			protocol := codexProtocol{w: w, requireWorker: run.requireWorker}
+			if err := runCodex(&protocol, req, &receipt, func(domain.ProviderEvent) error { return nil }, false, false); err != nil ||
+				receipt.State != domain.RunSucceeded || receipt.Text != "synthetic native completed" {
+				t.Fatalf("real Codex non-worktree turn: %+v; %v", receipt, err)
+			}
+			mcp.checkHandshake(t)
+			if !tc.writable {
+				select {
+				case out := <-verifierOut:
+					if !strings.Contains(out, "codex-readonly-ok") {
+						t.Fatalf("readonly shell output missing marker: %q", out)
+					}
+				default:
+					t.Fatal("missing readonly shell output")
+				}
+				if _, err := os.Stat(filepath.Join(project, "blocked.txt")); !os.IsNotExist(err) {
+					t.Fatalf("readonly worker wrote blocked.txt: %v", err)
+				}
+			} else {
+				egress.check(t, tc.mode)
+				for path, want := range map[string]string{"shell-proof.txt": "worker-only", "native-patch.txt": "patch via Seatbelt\n"} {
+					actual, err := os.ReadFile(filepath.Join(project, path))
+					if err != nil || string(actual) != want {
+						t.Fatalf("writable result %s: %q; %v", path, actual, err)
+					}
+				}
+			}
+			if _, err := os.Stat(siblingFile); !os.IsNotExist(err) {
+				t.Fatalf("outside sibling file created: %v", err)
+			}
+			if !w.close() {
+				t.Fatal("control did not exit cleanly")
+			}
+			w = nil
+			nativeReceipt, err := run.close()
+			if err != nil || nativeReceipt == nil || !nativeReceipt.Drained || nativeReceipt.Lease != acceptedLease {
+				t.Fatalf("native receipt mismatch: %+v, err=%v", nativeReceipt, err)
+			}
+			if state, err := p.InspectNativeWorker(ctx, acceptedLease.Worker); err != nil || state != domain.ProcessAbsent {
+				t.Fatalf("worker still present after close: %q, %v", state, err)
+			}
+		})
+	}
+}

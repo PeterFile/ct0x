@@ -100,13 +100,24 @@ export default function (pi: ExtensionAPI) {
     }));
   }
   pi.registerTool(createBashToolDefinition(cwd, { operations: bash, exposeSessionEnvironment: false }));
+  const applyNativeActiveTools = () => {
+    if (!readOnly) return;
+    const allowed = new Set(["read", "bash"]);
+    pi.setActiveTools(pi.getActiveTools().filter(name => allowed.has(name) || name.startsWith("mcp__aw_member__")));
+  };
+  pi.on("session_start", applyNativeActiveTools);
   pi.registerCommand("aw-pi-native-tools", {
     description: "检查原生执行工具绑定",
     handler: async () => {
-      const active = pi.getActiveTools();
+      applyNativeActiveTools();
+      const active = pi.getActiveTools().filter(name => !name.startsWith("mcp__aw_member__"));
       const expected = readOnly ? ["read", "bash"] : ["read", "write", "edit", "bash"];
       if (active.length !== expected.length || !expected.every(name => active.includes(name))) {
         throw new Error("Pi 原生工具目录不匹配");
+      }
+      const sources = new Map(pi.getAllTools().map(tool => [tool.name, tool.sourceInfo?.source]));
+      if (!active.every(name => sources.get(name) === "cli")) {
+        throw new Error("Pi 原生工具未全部绑定隔离执行端");
       }
       const ack = process.env.AW_PI_NATIVE_ACK_FILE;
       if (!ack || !ack.startsWith("/")) throw new Error("缺少 Pi 原生执行核验文件");

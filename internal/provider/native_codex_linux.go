@@ -18,44 +18,26 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const nativeCodexConfig = `approval_policy = "never"
-check_for_update_on_startup = false
-cli_auth_credentials_store = "file"
-web_search = "disabled"
-notify = []
-project_doc_max_bytes = 0
-[agents]
-enabled = false
-[analytics]
-enabled = false
-[features]
-plugins = false
-apps = false
-hooks = false
-shell_tool = true
-unified_exec = true
-view_image = false
-multi_agent_v2 = false
-code_mode = false
-respect_system_proxy = false
-system_proxy_fallback = false
-`
+const linuxCodexPublicProxyPort = 31808
 
 type nativeCodexOptions struct {
-	egress  func(context.Context, string) (*nativeModelEgress, error)
-	modelCA []byte
+	egress     func(context.Context, string) (*nativeModelEgress, error)
+	publicDial *linuxPublicEgressDial
+	modelCA    []byte
 }
 
 type codexKernelRun struct {
-	cmd        *exec.Cmd
-	workerHome string
-	protection []string
-	request    domain.RunRequest
-	worker     *nativeWorker
-	relay      *nativeWorkerRelay
-	codeMode   *linuxCodexMode
-	egress     *nativeModelEgress
-	stopMCP    func() error
+	cmd          *exec.Cmd
+	workerHome   string
+	protection   []string
+	request      domain.RunRequest
+	worker       *nativeWorker
+	relay        *nativeWorkerRelay
+	codeMode     *linuxCodexMode
+	egress       *nativeModelEgress
+	publicEgress *nativeModelEgress
+	publicRelay  *localsandbox.PrivateLoopback
+	stopMCP      func() error
 }
 
 func (*Provider) SupportsNativeExecution(id string) bool {
@@ -100,6 +82,9 @@ func prepareNativeCodexWithOptions(ctx context.Context, binary domain.ProviderSe
 	options nativeCodexOptions) (_ nativeCodexRun, err error) {
 	if !binary.Bound() {
 		return nil, *executableChanged
+	}
+	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
+		return nil, domain.Invalid
 	}
 	if preflight := linuxCodexKernelReadiness(); !preflight.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: preflight.Reason}
@@ -173,7 +158,18 @@ func prepareNativeCodexWithOptions(ctx context.Context, binary domain.ProviderSe
 	if err := os.MkdirAll(control.Profile, 0700); err != nil {
 		return nil, err
 	}
-	config := nativeCodexConfig + "\n[features.code_mode_host]\nenabled = true\ndisable_in_process_fallback = true\n"
+	shellEnv := []string{"GOTOOLCHAIN=local", "GIT_OPTIONAL_LOCKS=0"}
+	if allowPublicEgress(req) {
+		run.publicEgress, run.publicRelay, err = prepareLinuxWorkerPublicEgress(ctx, filepath.Join(dir, "public-egress"), worker, linuxCodexPublicProxyPort, options.publicDial)
+		if err != nil {
+			return nil, err
+		}
+		shellEnv = append(shellEnv, publicEgressEnv("https://"+nativeControlAddress(linuxCodexPublicProxyPort), "/.agent-workspace/public-egress-ca.pem")...)
+	} else {
+		shellEnv = append(shellEnv, "GOPROXY=off", "GOSUMDB=off")
+	}
+	config := nativeCodexTOMLConfig(req, "", "\n[features.code_mode_host]\nenabled = true\ndisable_in_process_fallback = true\n") +
+		codexWorkerShellConfig("all", shellEnv)
 	if req.MCPURL != "" {
 		mcp := req
 		mcp.MCPURL, err = nativeControlMCPURL(req.MCPURL)
@@ -230,7 +226,7 @@ func (run *codexKernelRun) start(ctx context.Context, event func(domain.Provider
 		return err
 	}
 	files := []*os.File{run.codeMode.workerEnd, run.codeMode.readyWriter}
-	run.worker, err = startNativeWorker(ctx, run.request, binary, args, spec, run.relay.worker, run.relay.worker, nil, event, files...)
+	run.worker, err = startNativeWorkerWithRelay(ctx, run.request, binary, args, spec, run.publicRelay, run.relay.worker, run.relay.worker, nil, event, files...)
 	_ = run.relay.worker.Close()
 	for _, file := range files {
 		_ = file.Close()
@@ -254,9 +250,15 @@ func (run *codexKernelRun) requireWorker() error {
 }
 
 func (run *codexKernelRun) close() (*domain.NativeWorkerReceipt, error) {
+	if run.publicEgress != nil {
+		run.publicEgress.quiesce()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	receipt, err := run.worker.stop(ctx)
+	if run.publicEgress != nil {
+		err = errors.Join(err, run.publicEgress.Close())
+	}
 	if run.codeMode != nil {
 		run.codeMode.close()
 	}

@@ -18,6 +18,7 @@ import (
 
 const (
 	nativePiToolsPort   = 31804
+	nativePiPublicPort  = 31809
 	nativePiToolsSocket = "/.agent-workspace/pi-tools.sock"
 	nativePiModelCA     = "/.agent-workspace/pi-test-ca.pem"
 	nativePiProfile     = "/.agent-workspace/pi-profile"
@@ -26,6 +27,7 @@ const (
 type nativePiOptions struct {
 	dial          nativeModelDial
 	egress        func(context.Context, string) (*nativeModelEgress, error)
+	publicDial    *linuxPublicEgressDial
 	modelCA       []byte
 	toolchainRoot string
 }
@@ -35,6 +37,8 @@ type piKernelRun struct {
 	req               domain.RunRequest
 	tools             *piNativeTools
 	egress            *nativeModelEgress
+	publicEgress      *nativeModelEgress
+	publicRelay       *localsandbox.PrivateLoopback
 	modelTarget       *piModelTarget
 	mcp               *nativeControlMCPBridge
 	spec              localsandbox.Spec
@@ -81,6 +85,9 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	options nativePiOptions) (_ nativePiRun, err error) {
 	if check := piKernelStatus(run.scope.binding); !check.Ready {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: check.Reason}
+	}
+	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
+		return nil, domain.Invalid
 	}
 	auth, err := filepath.EvalSymlinks(filepath.Join(account.source, "auth.json"))
 	if err != nil || nativeControlPrivate(auth, unix.S_IFREG) != nil {
@@ -263,6 +270,12 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if modelsPath != "" {
 		protected = append(protected, modelsPath)
 	}
+	if allowPublicEgress(req) {
+		ker.publicEgress, ker.publicRelay, err = prepareLinuxWorkerPublicEgress(ctx, filepath.Join(run.dir, "public-egress"), workerHome, nativePiPublicPort, options.publicDial)
+		if err != nil {
+			return nil, err
+		}
+	}
 	ker.spec = localsandbox.Spec{
 		PrivateDir:     workerHome,
 		ProtectedPaths: protected,
@@ -366,7 +379,7 @@ func (r *piKernelRun) allowModelDestination(dest string) {
 func (r *piKernelRun) command() *exec.Cmd { return r.cmd }
 
 func (r *piKernelRun) start(ctx context.Context, notify func(domain.ProviderEvent) error) error {
-	return r.tools.start(ctx, r.req, r.spec, nil, notify)
+	return r.tools.startWithRelay(ctx, r.req, r.spec, r.publicRelay, nil, notify)
 }
 
 func (r *piKernelRun) requireWorker() error { return r.tools.RequireWorker() }
@@ -380,8 +393,14 @@ func (r *piKernelRun) oauthDenied() bool { return r.egress != nil && r.egress.oa
 func (r *piKernelRun) close() (*domain.NativeWorkerReceipt, error) {
 	var receipt *domain.NativeWorkerReceipt
 	var err error
+	if r.publicEgress != nil {
+		r.publicEgress.quiesce()
+	}
 	if r.tools != nil {
 		receipt, err = r.tools.Close()
+	}
+	if r.publicEgress != nil {
+		err = errors.Join(err, r.publicEgress.Close())
 	}
 	if r.egress != nil {
 		err = errors.Join(err, r.egress.Close())

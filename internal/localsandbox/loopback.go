@@ -6,6 +6,8 @@ type PrivateLoopback struct {
 	Socket  string
 	Port    uint16
 	EnvFile string
+	Tunnel  bool
+	CAFile  string
 }
 
 func CommandWithPrivateLoopback(path string, args []string, spec Spec, relay PrivateLoopback) (*exec.Cmd, error) {
