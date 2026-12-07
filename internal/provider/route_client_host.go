@@ -3,14 +3,14 @@ package provider
 import (
 	"bytes"
 	"context"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"agentworkspace/internal/domain"
 	"golang.org/x/sys/unix"
 )
+
+const messageRouteVersion = "0.172.0"
 
 const routeControlConfig = `cli_auth_credentials_store = "file"
 web_search = "disabled"
@@ -87,21 +87,6 @@ func routeAuthIdentity(path string) (executableFile, error) {
 		return executableFile{}, domain.Unavailable
 	}
 	return executableFileFromStat(path, stat), nil
-}
-
-func checkRouteLogin(ctx context.Context, command *exec.Cmd) error {
-	var status boundedLoginResult
-	command.Stdout, command.Stderr = io.Discard, &status
-	if err := command.Start(); err != nil {
-		return domain.Unavailable
-	}
-	stop := context.AfterFunc(ctx, func() { _ = command.Process.Kill() })
-	defer stop()
-	if err := command.Wait(); err != nil || ctx.Err() != nil ||
-		!bytes.Contains(status.text.Bytes(), []byte("Logged in using ChatGPT")) {
-		return domain.Unavailable
-	}
-	return nil
 }
 
 type boundedLoginResult struct{ text bytes.Buffer }

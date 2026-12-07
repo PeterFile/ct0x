@@ -116,6 +116,10 @@ func nativeModelEgressOnListener(parent context.Context, listener net.Listener, 
 	}, dial, true)
 }
 
+func modelEgressOnListener(parent context.Context, listener net.Listener, socket string, destination func(*http.Request) string, dial nativeModelDial) *nativeModelEgress {
+	return nativeEgressOnListener(parent, listener, socket, destination, dial, true)
+}
+
 func nativeEgressOnListener(parent context.Context, listener net.Listener, socket string, destination func(*http.Request) string, dial nativeModelDial, modelOnly bool) *nativeModelEgress {
 	ctx, cancel := context.WithCancel(parent)
 	egress := &nativeModelEgress{

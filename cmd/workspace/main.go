@@ -92,13 +92,14 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 
 	address := listener.Addr().String()
 	baseURL := "http://" + address
+	models := adapter.MachineModels()
 	defer func() { err = errors.Join(err, adapter.Close()) }()
 	service, err := platform.New(platform.Config{
 		DataDir:        cfg.dataDir,
 		MaxActive:      cfg.maxActive,
 		MCPURL:         baseURL + domain.MemberMCPPath,
-		MessageRouter:  provider.NewMessageRouter(base),
-		SummaryGateway: summaryGateway{model: provider.NewSummaryModel(base)},
+		MessageRouter:  provider.NewMessageRouter(models),
+		SummaryGateway: summaryGateway{model: provider.NewSummaryModel(models)},
 	}, db, adapter)
 	if err != nil {
 		return err

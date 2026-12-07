@@ -8,7 +8,9 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (p *Provider) prepareProtectedModel(ctx context.Context, checkLogin bool) (_ routeLaunch, err error) {
+func (*Provider) piMachineModel(domain.PiModel, piMachineOptions) machineModelRun { return nil }
+
+func (p *Provider) prepareProtectedModel(ctx context.Context) (_ routeLaunch, err error) {
 	host, err := p.messageRouteHost(ctx)
 	if err != nil {
 		return routeLaunch{}, err
@@ -50,15 +52,6 @@ func (p *Provider) prepareProtectedModel(ctx context.Context, checkLogin bool) (
 	}
 
 	path := host.executable.selection.Path
-	if checkLogin {
-		login, err := nativeCodexControlCommand(path, []string{"login", "status"}, spec)
-		if err != nil {
-			return routeLaunch{}, err
-		}
-		if err := checkRouteLogin(ctx, login); err != nil {
-			return routeLaunch{}, err
-		}
-	}
 	if !host.current() {
 		return routeLaunch{}, domain.Unavailable
 	}

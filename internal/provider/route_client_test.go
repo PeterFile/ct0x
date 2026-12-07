@@ -20,6 +20,12 @@ import (
 
 const routeFixtureProposal = `{"intent":"discuss","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"goal_summary":"只讨论","objective_ref":null,"acceptance_criterion":{"source_ref":"U0","quote":"全部回归检查通过"},"speaker_refs":[],"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
 
+func fixtureCodexMachineModels(prepare func(context.Context) (routeLaunch, error)) *MachineModelGateway {
+	return &MachineModelGateway{run: func(ctx context.Context, request protectedModelRequest) (machineModelReply, error) {
+		return runCodexMachineModel(ctx, prepare, request)
+	}}
+}
+
 func fixtureRouteRequest(t *testing.T) routeproposal.Request {
 	t.Helper()
 	request, err := routeproposal.Build(routeproposal.Input{
@@ -38,9 +44,9 @@ func fixtureMessageRouter(t *testing.T, mode string) (*MessageRouteClient, *exec
 	cmd := exec.Command(os.Args[0], "-test.run", "^TestMessageRouteFixtureProcess$")
 	cmd.Env = append(os.Environ(), "AW_ROUTE_FIXTURE="+mode, "AW_ROUTE_CWD="+root, "AW_ROUTE_INTERRUPTED="+record)
 	cmd.Stderr = os.Stderr
-	return &MessageRouteClient{prepare: func(context.Context) (routeLaunch, error) {
+	return NewMessageRouter(fixtureCodexMachineModels(func(context.Context) (routeLaunch, error) {
 		return routeLaunch{command: cmd, dir: root, cleanup: func() {}, current: func() bool { return true }}, nil
-	}}, cmd, record
+	})), cmd, record
 }
 
 func TestMessageRouteRunsBoundedEphemeralTurn(t *testing.T) {
@@ -66,7 +72,13 @@ func TestMessageRouteRejectsUnavailableOrUntrustedProviderOutput(t *testing.T) {
 		{"login_drift", domain.Unavailable},
 		{"local_environment", domain.Unavailable},
 		{"thread_environment", domain.Unavailable},
+		{"account_logged_out", domain.Unavailable},
+		{"account_api_key", domain.Unavailable},
+		{"account_not_required", domain.Unavailable},
+		{"account_unknown", domain.Unavailable},
 		{"wrong_model", domain.Unavailable},
+		{"missing_model", domain.Unavailable},
+		{"wrong_provider", domain.Unavailable},
 		{"foreign_turn", domain.Unavailable},
 		{"tool_item", domain.Unavailable},
 		{"provider_failed", domain.Unavailable},
@@ -82,12 +94,19 @@ func TestMessageRouteRejectsUnavailableOrUntrustedProviderOutput(t *testing.T) {
 			if tc.mode == "offline" && strings.Contains(fmt.Sprint(err), "synthetic secret") {
 				t.Fatal("provider error message escaped")
 			}
+			switch tc.mode {
+			case "account_logged_out", "account_api_key", "account_not_required", "account_unknown",
+				"wrong_model", "missing_model", "wrong_provider":
+				if !cmd.ProcessState.Success() {
+					t.Fatalf("fixture observed a request after rejecting the account or model: %v", cmd.ProcessState)
+				}
+			}
 		})
 	}
 
-	router := &MessageRouteClient{prepare: func(context.Context) (routeLaunch, error) {
+	router := NewMessageRouter(fixtureCodexMachineModels(func(context.Context) (routeLaunch, error) {
 		return routeLaunch{}, errors.New("synthetic secret")
-	}}
+	}))
 	p, err := router.ProposeMessageRoute(t.Context(), fixtureRouteRequest(t))
 	if !errors.Is(err, domain.Unavailable) || p.Intent != "" || strings.Contains(fmt.Sprint(err), "synthetic secret") {
 		t.Fatalf("launcher failure=%+v, %v", p, err)
@@ -141,9 +160,29 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 			} else {
 				send(map[string]any{"id": f.ID, "error": map[string]any{"code": -32600, "message": "unknown environment id `local`"}})
 			}
+		case "account/read":
+			if string(f.Params) != `{"refreshToken":false}` {
+				t.Fatalf("unexpected account request %s", f.Params)
+			}
+			response := map[string]any{"account": map[string]any{"type": "chatgpt"}, "requiresOpenaiAuth": true}
+			switch mode {
+			case "account_logged_out":
+				response["account"] = nil
+			case "account_api_key":
+				response["account"] = map[string]any{"type": "apiKey"}
+			case "account_not_required":
+				response["requiresOpenaiAuth"] = false
+			case "account_unknown":
+				send(map[string]any{"id": f.ID, "error": map[string]any{"code": -32603, "message": "synthetic account unavailable"}})
+				continue
+			}
+			reply(response)
 		case "thread/start":
+			if strings.HasPrefix(mode, "account_") {
+				t.Fatal("an unverified account reached thread/start")
+			}
 			var args map[string]json.RawMessage
-			if json.Unmarshal(f.Params, &args) != nil || string(args["model"]) != `"gpt-6-luna"` ||
+			if json.Unmarshal(f.Params, &args) != nil || args["model"] != nil ||
 				string(args["environments"]) != "[]" || string(args["ephemeral"]) != "true" ||
 				string(args["approvalPolicy"]) != `"never"` || !bytes.Contains(args["baseInstructions"], []byte("workspace_target")) ||
 				bytes.Contains(f.Params, []byte("mcpServers")) {
@@ -153,21 +192,30 @@ func TestMessageRouteFixtureProcess(t *testing.T) {
 			if mode == "thread_environment" {
 				envs = append(envs, "local")
 			}
-			model := messageRouteModel
+			model, threadModel, provider := "fixture-route-native-default", "fixture-route-native-default", "openai"
 			if mode == "wrong_model" {
-				model = "synthetic-other"
+				threadModel = "synthetic-other"
+			}
+			if mode == "missing_model" {
+				model, threadModel = "", ""
+			}
+			if mode == "wrong_provider" {
+				provider = "synthetic-provider"
 			}
 			approval := "never"
 			if mode == "login_drift" {
 				approval = "on-request"
 			}
 			reply(map[string]any{
-				"model": model, "modelProvider": "openai", "approvalPolicy": approval,
+				"model": model, "modelProvider": provider, "approvalPolicy": approval,
 				"sandbox": map[string]any{"type": "readOnly", "networkAccess": false},
-				"thread": map[string]any{"id": threadID, "model": model, "cwd": os.Getenv("AW_ROUTE_CWD"), "ephemeral": true,
+				"thread": map[string]any{"id": threadID, "model": threadModel, "cwd": os.Getenv("AW_ROUTE_CWD"), "ephemeral": true,
 					"environments": envs, "status": map[string]string{"type": "idle"}},
 			})
 		case "turn/start":
+			if mode == "wrong_model" || mode == "missing_model" || mode == "wrong_provider" {
+				t.Fatal("an unbound model reached turn/start")
+			}
 			if mode == "offline" {
 				send(map[string]any{"id": f.ID, "error": map[string]string{"message": "synthetic secret"}})
 				continue

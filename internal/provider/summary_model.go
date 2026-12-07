@@ -21,13 +21,11 @@ type SummaryModelResult struct {
 }
 
 type SummaryModelClient struct {
-	prepare func(context.Context) (routeLaunch, error)
+	models *MachineModelGateway
 }
 
-func NewSummaryModel(native *Provider) *SummaryModelClient {
-	return &SummaryModelClient{prepare: func(ctx context.Context) (routeLaunch, error) {
-		return native.prepareProtectedModel(ctx, false)
-	}}
+func NewSummaryModel(models *MachineModelGateway) *SummaryModelClient {
+	return &SummaryModelClient{models: models}
 }
 
 func (c *SummaryModelClient) Summarize(ctx context.Context, prompt []byte) (SummaryModelResult, error) {
@@ -35,32 +33,20 @@ func (c *SummaryModelClient) Summarize(ctx context.Context, prompt []byte) (Summ
 	if err := contextpack.ValidateSummaryModelPrompt(prompt); err != nil {
 		return result, domain.Invalid
 	}
-	text, turn, err := executeProtectedModel(ctx, c.prepare, protectedModelRequest{
-		model: messageRouteModel, prompt: string(prompt), schema: contextpack.SummaryModelSchema(),
+	reply, err := c.models.run(ctx, protectedModelRequest{
+		prompt: string(prompt), schema: contextpack.SummaryModelSchema(),
 		instructions: summaryInstructions, maxOutput: contextpack.MaxSummaryModelOutputBytes, account: true,
 		developer: "The next message is the source manifest. Follow the summary contract and use the supplied evidence only.",
 	})
-	if turn.dispatched {
-		result.ProviderID = "codex"
-	}
-	if turn.id != "" && !turn.modelUnknown {
-		result.Model = messageRouteModel
-	}
-	result.Accounting = turn.accounting()
+	result.ProviderID, result.Model, result.Accounting = reply.provider, reply.model, reply.accounting
 	if err != nil {
-		switch turn.finalStatus() {
-		case "completed", "failed", "interrupted":
-		default:
-			if turn.dispatched && !turn.rejected {
-				result.State = domain.CompactionRequested
-			}
-		}
+		result.State = reply.state
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
 		return result, domain.Problem{Code: domain.Unavailable, Message: "受保护的会话摘要服务未完成请求"}
 	}
-	raw := []byte(text)
+	raw := []byte(reply.text)
 	if err := contextpack.ValidateSummaryModelOutput(raw); err != nil {
 		return result, domain.Problem{Code: domain.Invalid, Message: "模型摘要格式不符合约定"}
 	}
