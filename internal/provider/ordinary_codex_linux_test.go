@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -38,7 +39,9 @@ func TestNativeCodexLinuxOrdinaryRegistryRejectsUnboundLaunch(t *testing.T) {
 		t.Fatal("the unmanaged executable crossed the launch gate")
 		return nil
 	})
-	if !errors.Is(err, ordinaryCodexUnavailable) || receipt.State != domain.RunNotStarted ||
+	var problem domain.Problem
+	if !errors.As(err, &problem) || problem.Code != ordinaryCodexUnavailable.Code ||
+		problem.Message != ordinaryCodexUnavailable.Message || receipt.State != domain.RunNotStarted ||
 		receipt.Process != (domain.ProcessIdentity{}) {
 		t.Fatalf("unbound ordinary run produced receipt %+v, %v", receipt, err)
 	}
@@ -102,7 +105,8 @@ func TestNativeCodexInstalledLinuxOrdinaryTurn(t *testing.T) {
 	t.Cleanup(func() { _ = control.Close() })
 
 	var posts atomic.Int32
-	model, ca := ordinaryLinuxFixtureModel(t, authToken, filename, text, &posts)
+	var patchTested atomic.Bool
+	model, ca := ordinaryLinuxFixtureModel(t, authToken, filename, text, &posts, &patchTested)
 	defer model.Close()
 	options := nativeCodexOptions{modelCA: ca, egress: func(ctx context.Context, stage string) (*nativeModelEgress, error) {
 		return newScopedNativeModelEgressWithDial(ctx, stage, nativeChatGPTAndAPI, func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -128,8 +132,15 @@ func TestNativeCodexInstalledLinuxOrdinaryTurn(t *testing.T) {
 		}
 		req.NativeSessionID = receipt.NativeSessionID
 	}
-	if posts.Load() != 3 || fixture.calls.Load() != 1 || fixture.observed.Load() < 2 {
-		t.Fatalf("model posts=%d MCP calls=%d MCP observations=%d", posts.Load(), fixture.calls.Load(), fixture.observed.Load())
+	expectedPosts := int32(3)
+	if patchTested.Load() {
+		expectedPosts = 4
+	}
+	if posts.Load() != expectedPosts || fixture.calls.Load() != 1 || fixture.observed.Load() < 2 {
+		t.Fatalf("model posts=%d (expected %d) MCP calls=%d MCP observations=%d", posts.Load(), expectedPosts, fixture.calls.Load(), fixture.observed.Load())
+	}
+	if _, err := os.Stat(filepath.Join(source, "denied.txt")); !os.IsNotExist(err) {
+		t.Fatalf("denied apply_patch wrote into source: %v", err)
 	}
 	if got, err := os.ReadFile(authPath); err != nil || !bytes.Equal(got, auth) {
 		t.Fatalf("original fixture credentials changed: %v", err)
@@ -216,12 +227,15 @@ func (f *ordinaryLinuxMCPFixture) CallMemberTool(_ context.Context, identity dom
 	return domain.ToolReadArtifactResult{Path: input.Path, Text: &value}, nil
 }
 
-func ordinaryLinuxFixtureModel(t *testing.T, token, filename, text string, posts *atomic.Int32) (*httptest.Server, []byte) {
+func ordinaryLinuxFixtureModel(t *testing.T, token, filename, text string, posts *atomic.Int32, patchTested *atomic.Bool) (*httptest.Server, []byte) {
 	t.Helper()
 	cert, ca, err := nativeControlTLSFor([]string{"api.openai.com", "chatgpt.com"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var mu sync.Mutex
+	var readName, readNamespace string
+	var testedPatch bool
 	model := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			if strings.HasSuffix(r.URL.Path, "/responses") {
@@ -251,11 +265,16 @@ func ordinaryLinuxFixtureModel(t *testing.T, token, filename, text string, posts
 		step := posts.Add(1)
 		item := map[string]any{"type": "message", "role": "assistant", "id": "linux-ordinary-final",
 			"content": []any{map[string]string{"type": "output_text", "text": ordinaryFixtureReply}}}
-		if step == 1 {
+		switch step {
+		case 1:
 			var name, namespace string
+			hasApplyPatch := false
 			for _, tool := range request.Tools {
-				if tool.Name == "exec_command" || tool.Name == "apply_patch" || tool.Name == "exec" {
-					t.Error("a workspace execution tool reached the ordinary model")
+				if tool.Name == "exec_command" || tool.Name == "exec" {
+					t.Errorf("a shell or code-mode execution tool %q reached the ordinary model", tool.Name)
+				}
+				if tool.Name == "apply_patch" {
+					hasApplyPatch = true
 				}
 				if tool.Type == "function" && strings.HasSuffix(tool.Name, "__read_artifact") {
 					name, namespace = tool.Name, ""
@@ -271,13 +290,48 @@ func ordinaryLinuxFixtureModel(t *testing.T, token, filename, text string, posts
 				http.Error(w, "missing fixture tool", http.StatusBadRequest)
 				return
 			}
-			args, _ := json.Marshal(map[string]string{"path": filename, "read_grant_id": "fixture-grant"})
-			item = map[string]any{"type": "function_call", "name": name, "call_id": "fixture-read", "arguments": string(args)}
-			if namespace != "" {
-				item["namespace"] = namespace
+			if hasApplyPatch {
+				mu.Lock()
+				readName, readNamespace, testedPatch = name, namespace, true
+				mu.Unlock()
+				patchTested.Store(true)
+				item = map[string]any{
+					"type":    "custom_tool_call",
+					"name":    "apply_patch",
+					"call_id": "fixture-patch",
+					"input":   "*** Begin Patch\n*** Add File: denied.txt\n+forbidden\n*** End Patch\n",
+				}
+			} else {
+				args, _ := json.Marshal(map[string]string{"path": filename, "read_grant_id": "fixture-grant"})
+				item = map[string]any{"type": "function_call", "name": name, "call_id": "fixture-read", "arguments": string(args)}
+				if namespace != "" {
+					item["namespace"] = namespace
+				}
 			}
-		} else if step == 2 && !bytes.Contains(request.Input, []byte(text)) {
-			t.Error("the model did not receive the authorized tool output")
+		case 2:
+			mu.Lock()
+			wasPatch, rName, rNS := testedPatch, readName, readNamespace
+			mu.Unlock()
+			if wasPatch {
+				if !bytes.Contains(request.Input, []byte("fixture-patch")) ||
+					!bytes.Contains(request.Input, []byte("No usable execution environment")) {
+					t.Error("apply_patch was not refused by the ordinary environment boundary")
+				}
+				args, _ := json.Marshal(map[string]string{"path": filename, "read_grant_id": "fixture-grant"})
+				item = map[string]any{"type": "function_call", "name": rName, "call_id": "fixture-read", "arguments": string(args)}
+				if rNS != "" {
+					item["namespace"] = rNS
+				}
+			} else if !bytes.Contains(request.Input, []byte(text)) {
+				t.Error("the model did not receive the authorized tool output")
+			}
+		case 3:
+			mu.Lock()
+			wasPatch := testedPatch
+			mu.Unlock()
+			if wasPatch && !bytes.Contains(request.Input, []byte(text)) {
+				t.Error("the model did not receive the authorized tool output")
+			}
 		}
 		writeCodexCodeModeFixtureSSE(w, step, item)
 	}))
