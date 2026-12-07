@@ -8,10 +8,11 @@ PLATFORM_PACKAGE = "internal/platform"
 PLATFORM_WRITE_LIMITS_SHARDS = {
     "platform-write-limits-1": "TestChatComposesWorkspaceWriteLimits",
     "platform-write-limits-2": "TestChatComposesWorkspaceWriteLimitsApprovalsAndCoordination",
+    "platform-write-admission": "TestChatWriteAdmissionRespectsRequestedScope",
 }
 SPLIT_PACKAGES = {
-    PLATFORM_PACKAGE: 7,
-    "internal/httpapi": 4,
+    PLATFORM_PACKAGE: 9,
+    "internal/httpapi": 3,
     "internal/provider": 2,
 }
 TEST_FLAGS = ["-race", "-p", "1", "-count=1", "-timeout", "8m", "-v"]
