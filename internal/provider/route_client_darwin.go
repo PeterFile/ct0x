@@ -119,14 +119,15 @@ func (c routeControl) sandboxProfile(proxy string) string {
 	subpath := func(path string) string { return "(subpath " + strconv.Quote(path) + ")" }
 	var policy strings.Builder
 	path := c.executable.selection.Path
-	policy.WriteString("(version 1)\n(allow default)\n(deny network*)\n")
-	policy.WriteString("(deny mach-lookup mach-register appleevent-send job-creation)\n")
-	policy.WriteString("(deny user-preference-read user-preference-write)\n")
+	policy.WriteString("(version 1)\n(deny default)\n")
+	policy.WriteString("(allow sysctl-read)\n(allow process-fork)\n(allow file-read-metadata)\n")
+	policy.WriteString("(allow process-info* (target same-sandbox))\n(allow signal (target same-sandbox))\n")
 	policy.WriteString("(allow mach-lookup (global-name \"com.apple.cfprefsd.daemon\") " +
 		"(global-name \"com.apple.cfprefsd.agent\") (local-name \"com.apple.cfprefsd.agent\"))\n")
+	policy.WriteString("(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n")
 	policy.WriteString("(allow user-preference-read (preference-domain \"com.openai.codex\"))\n")
-	policy.WriteString("(deny file-read*)\n(allow file-read*")
-	for _, system := range []string{"/System", "/usr/lib", "/usr/bin", "/bin", "/Library/Apple/System/Library", "/private/etc", "/etc", "/dev", c.dir} {
+	policy.WriteString("(allow file-read*")
+	for _, system := range []string{"/System", "/usr/lib", "/usr/bin", "/bin", "/Library/Apple/System/Library", "/usr/share/icu", "/private/etc", "/etc", "/dev", c.dir} {
 		policy.WriteByte(' ')
 		policy.WriteString(subpath(system))
 	}
@@ -143,10 +144,12 @@ func (c routeControl) sandboxProfile(proxy string) string {
 			}
 		}
 	}
-	fmt.Fprintf(&policy, " %s %s)\n(deny file-write*)\n(allow file-write* %s %s)\n(deny file-write* %s %s %s)\n(deny process-exec)\n(allow process-exec %s)\n",
-		literal(c.auth), literal("/tmp"), subpath(c.dir), literal("/dev/null"), literal(c.alias), literal(c.auth), literal(c.proxyCAPath()), literal(path))
+	fmt.Fprintf(&policy, " %s %s %s)\n(allow file-write* %s %s)\n(deny file-write* %s %s %s)\n(allow process-exec %s)\n",
+		literal(c.auth), literal("/tmp"), literal("/System/Volumes/Data"), subpath(c.dir), literal("/dev/null"),
+		literal(c.alias), literal(c.auth), literal(c.proxyCAPath()), literal(path))
 	if proxy != "" {
 		port := strings.TrimPrefix(proxy, "127.0.0.1:")
+		policy.WriteString("(allow system-socket (socket-domain AF_INET))\n")
 		fmt.Fprintf(&policy, "(allow network-outbound (remote ip %s))\n", strconv.Quote("localhost:"+port))
 	}
 	return policy.String()

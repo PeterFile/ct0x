@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -174,11 +175,47 @@ func TestProviderEvidenceUsesLaunchedExecutableOnReprobe(t *testing.T) {
 
 func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
+	scratch := t.TempDir()
+	t.Setenv("TMPDIR", scratch)
 	replacement := fixture(t, "codex", "ok")
-	script := fmt.Sprintf("#!/bin/sh\n/bin/mv %q \"$0\"\n", replacement)
+	script := fmt.Sprintf("#!/bin/sh\n: > \"$TMPDIR/handshake-started\"\ni=0\nwhile [ ! -e \"$TMPDIR/replaced\" ] && [ \"$i\" -lt 200 ]; do\n\tsleep 0.01\n\ti=$((i + 1))\ndone\nexec %q -test.run '^TestProviderFixture$' -- codex ok \"$@\"\n", os.Args[0])
 	current := packageFixture(t, "codex", script)
 	p := New(filepath.Join(t.TempDir(), "no-pi"), current, t.TempDir())
+
+	done := make(chan struct{})
+	errCh := make(chan error, 1)
+	go func() {
+		defer close(done)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			matches, err := filepath.Glob(filepath.Join(scratch, "agent-workspace-probe-*", "run", "handshake-started"))
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if len(matches) > 0 {
+				if err := os.Rename(replacement, current); err != nil {
+					errCh <- err
+					return
+				}
+				if err := os.WriteFile(filepath.Join(filepath.Dir(matches[0]), "replaced"), nil, 0600); err != nil {
+					errCh <- err
+					return
+				}
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		errCh <- fmt.Errorf("timed out waiting for probe handshake marker")
+	}()
+
 	got, err := p.Probe(context.Background())
+	<-done
+	select {
+	case replErr := <-errCh:
+		t.Fatal(replErr)
+	default:
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

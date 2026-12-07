@@ -101,7 +101,7 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 				return nil, domain.Invalid
 			}
 		case openCodeProfile:
-			if descriptor.Version != openCodeVersion || descriptor.Transport != TransportACP {
+			if descriptor.Transport != TransportACP {
 				return nil, domain.Invalid
 			}
 			var err error

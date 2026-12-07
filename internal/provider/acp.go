@@ -26,8 +26,9 @@ type acpConnection struct {
 	text          strings.Builder
 	accept        func() error
 	accepted      bool
-	activity      *activitySink
-	openCodeModel string
+	activity        *activitySink
+	openCodeModel   string
+	expectedVersion string
 }
 
 type acpRequest struct {
@@ -119,7 +120,7 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	if protocolVersion != acpVersion {
 		return adapterResult{state: domain.RunNotStarted, reason: "ACP 协议版本不兼容"}, domain.Unavailable
 	}
-	if a.openCodeModel != "" && (agentName != openCodeAdapterName || agentVersion != openCodeVersion) {
+	if a.openCodeModel != "" && (agentName != openCodeAdapterName || a.expectedVersion == "" || agentVersion != a.expectedVersion) {
 		return acpConfigError("身份或版本与登记的 OpenCode 不一致")
 	}
 	setup := struct {

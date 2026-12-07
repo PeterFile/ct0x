@@ -1,10 +1,14 @@
 package provider
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -83,7 +87,7 @@ func TestOpenCodeProductionConfig(t *testing.T) {
 	dir := t.TempDir()
 	entry := map[string]string{
 		"id": "opencode-local", "path": filepath.Join(dir, "missing"), "transport": string(TransportACP),
-		"version": openCodeVersion, "sha256": strings.Repeat("1", 64),
+		"version": "3.1.0-future", "sha256": strings.Repeat("1", 64),
 		"profile": openCodeProfile, "model_endpoint": "http://127.0.0.1:8371", "model_id": "fixture-chat",
 	}
 	base := New("", "", dir)
@@ -99,7 +103,7 @@ func TestOpenCodeProductionConfig(t *testing.T) {
 		t.Fatalf("valid OpenCode registration: %v", err)
 	}
 	for _, invalid := range []struct{ key, value string }{
-		{"profile", ""}, {"profile", "generic-account"}, {"version", "2.4.0"}, {"transport", "non-interactive"},
+		{"profile", ""}, {"profile", "generic-account"}, {"version", ""}, {"version", " 3.1.0"}, {"transport", "non-interactive"},
 		{"model_id", ""}, {"model_id", "external/model"}, {"model_endpoint", "http://127.0.0.1:8341/"},
 		{"model_endpoint", "http://user:token@127.0.0.1:8341"}, {"model_endpoint", "http://localhost:8341"},
 		{"model_endpoint", "http://[::1]:8341"}, {"model_endpoint", "http://127.0.0.2:8341"},
@@ -137,4 +141,100 @@ func TestOpenCodeReconciliationRetainsUnverifiedNamespace(t *testing.T) {
 	if got, err := r.inspectSandboxProcess(t.Context(), process, "opencode"); got == domain.ProcessAbsent {
 		t.Fatalf("restart released an unverified namespace: %s, %v", got, err)
 	}
+}
+
+func TestOpenCodeACPExpectedVersionHandshake(t *testing.T) {
+	ctx := context.Background()
+	modelID := openCodeModelPrefix + "fixture-chat"
+	for _, tc := range []struct {
+		name            string
+		reportedVersion string
+		expectedVersion string
+		wantState       domain.RunState
+	}{
+		{name: "matches registered future version", reportedVersion: "3.1.0-future", expectedVersion: "3.1.0-future", wantState: domain.RunSucceeded},
+		{name: "rejects mismatched version", reportedVersion: "3.1.0-future", expectedVersion: "3.2.0-future", wantState: domain.RunNotStarted},
+		{name: "rejects empty expected version", reportedVersion: "3.1.0-future", expectedVersion: "", wantState: domain.RunNotStarted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			program, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(program, "-test.run=^TestOpenCodeACPVersionFixtureProcess$")
+			cmd.Dir = t.TempDir()
+			cmd.Env = []string{
+				"GORACE=atexit_sleep_ms=0",
+				"AW_OPENCODE_VERSION_FIXTURE=" + tc.reportedVersion,
+				"AW_OPENCODE_MODEL_FIXTURE=" + modelID,
+			}
+			w, err := startWire(ctx, cmd, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.close()
+			conn := acpConnection{
+				w: w, cancel: make(chan struct{}),
+				openCodeModel: modelID, expectedVersion: tc.expectedVersion,
+				accept:   func() error { return nil },
+				activity: &activitySink{cwd: cmd.Dir, event: func(domain.ProviderEvent) error { return nil }},
+			}
+			result, err := conn.run(domain.RunRequest{CWD: cmd.Dir, Prompt: "hello"}, nil)
+			if result.state != tc.wantState || (tc.wantState == domain.RunSucceeded) != (err == nil) {
+				t.Fatalf("got state=%q err=%v, want state=%q", result.state, err, tc.wantState)
+			}
+		})
+	}
+}
+
+func TestOpenCodeACPVersionFixtureProcess(t *testing.T) {
+	version := os.Getenv("AW_OPENCODE_VERSION_FIXTURE")
+	if version == "" {
+		return
+	}
+	modelID := os.Getenv("AW_OPENCODE_MODEL_FIXTURE")
+	scan := bufio.NewScanner(os.Stdin)
+	for scan.Scan() {
+		var req struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+		}
+		if json.Unmarshal(scan.Bytes(), &req) != nil {
+			os.Exit(2)
+		}
+		var result any
+		switch req.Method {
+		case "initialize":
+			result = map[string]any{
+				"protocolVersion":   acpVersion,
+				"agentCapabilities": map[string]any{"mcpCapabilities": map[string]any{"http": false}},
+				"agentInfo":         map[string]any{"name": openCodeAdapterName, "version": version},
+			}
+		case "session/new":
+			result = map[string]any{
+				"sessionId": "oc-sess-1",
+				"configOptions": []any{
+					map[string]any{
+						"id": "model", "type": "select", "currentValue": modelID,
+						"options": []any{map[string]any{"value": modelID}},
+					},
+				},
+			}
+		case "session/prompt":
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+				"jsonrpc": acpJSONRPC,
+				"method":  "session/update",
+				"params": map[string]any{
+					"sessionId": "oc-sess-1",
+					"update": map[string]any{
+						"sessionUpdate": "agent_message_chunk",
+						"content":       map[string]any{"type": "text", "text": "ok"},
+					},
+				},
+			})
+			result = map[string]any{"stopReason": "end_turn"}
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": acpJSONRPC, "id": req.ID, "result": result})
+	}
+	os.Exit(0)
 }

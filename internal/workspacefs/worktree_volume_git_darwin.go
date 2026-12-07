@@ -404,9 +404,9 @@ func inspectVolumeGitSnapshot(ctx context.Context, checked WorktreeVolumeCheckou
 
 func scopedVolumeSnapshotGit(ctx context.Context, binary string, checked WorktreeVolumeCheckout, temp string) func(...string) *exec.Cmd {
 	var profile strings.Builder
-	profile.WriteString("(version 1)\n(allow default)\n(deny network*)\n(deny process-exec)\n(deny file-read*)\n(deny file-write*)\n(allow file-read* (literal \"/\"))\n")
+	profile.WriteString("(version 1)\n(deny default)\n(allow sysctl-read)\n(allow process-fork)\n(allow process-info* (target same-sandbox))\n(allow signal (target same-sandbox))\n(allow file-read-metadata)\n(allow file-read* (literal \"/\") (literal \"/System/Volumes/Data\"))\n")
 	fmt.Fprintf(&profile, "(allow process-exec (literal %q))\n", binary)
-	for _, path := range []string{"/System", "/usr/lib", "/private/etc", checked.WorktreePath, checked.MirrorPath, temp} {
+	for _, path := range []string{"/System", "/Library/Apple/System/Library", "/usr/lib", "/usr/share/icu", "/private/etc", checked.WorktreePath, checked.MirrorPath, temp} {
 		fmt.Fprintf(&profile, "(allow file-read* (subpath %q))\n", path)
 	}
 	for _, path := range []string{binary, checked.WorktreePath, checked.MirrorPath, temp, "/dev/null", "/dev/urandom"} {
@@ -478,9 +478,23 @@ func volumeAppleGit(ctx context.Context, scratch string) (string, error) {
 func volumeSourceGit(ctx context.Context, binary, path, scratch string, args ...string) *exec.Cmd {
 	git := volumeGit(ctx, path, scratch, args...)
 	git.Args[0] = binary
-	profile := "(version 1)\n(allow default)\n(deny file-write*)\n(deny network*)\n(deny file-read*)\n" +
-		"(allow file-write* (literal \"/dev/null\"))\n"
-	for _, root := range []string{"/System", "/usr", "/private/etc", "/dev", path} {
+	profile := "(version 1)\n(deny default)\n(allow sysctl-read)\n(allow process-fork)\n(allow process-info* (target same-sandbox))\n(allow signal (target same-sandbox))\n(allow file-read-metadata)\n" +
+		"(allow file-write* (literal \"/dev/null\"))\n" +
+		"(allow file-read* (literal \"/System/Volumes/Data\"))\n" +
+		"(allow process-exec (literal " + strconv.Quote(binary) + ") (subpath \"/usr/bin\") (subpath \"/bin\"))\n"
+	binDir := filepath.Dir(binary)
+	if binDir != "/" && binDir != "/usr/bin" && binDir != "/bin" {
+		profile += "(allow file-read* (subpath " + strconv.Quote(binDir) + "))\n"
+		profile += "(allow process-exec (subpath " + strconv.Quote(binDir) + "))\n"
+		if filepath.Base(binDir) == "bin" {
+			toolRoot := filepath.Dir(binDir)
+			if toolRoot != "/" && toolRoot != "/usr" && toolRoot != "/usr/local" {
+				profile += "(allow file-read* (subpath " + strconv.Quote(toolRoot) + "))\n"
+				profile += "(allow process-exec (subpath " + strconv.Quote(toolRoot) + "))\n"
+			}
+		}
+	}
+	for _, root := range []string{"/System", "/Library/Apple/System/Library", "/usr", "/private/etc", "/dev", path} {
 		profile += "(allow file-read* (subpath " + strconv.Quote(root) + "))\n"
 	}
 	for _, name := range []string{path, binary} {

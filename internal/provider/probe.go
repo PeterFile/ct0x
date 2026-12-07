@@ -363,7 +363,7 @@ func piProbeCommand(path, dir, source string, modelArgs ...string) (*exec.Cmd, e
 	}
 	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-session", "--no-context-files", "--no-skills",
 		"--no-prompt-templates", "--no-themes", "--no-extensions", "--no-tools", "--no-mcp"}
-	cmd := piProbeIsolatedCommand(path, append(args, modelArgs...), dir)
+	cmd := piProbeIsolatedCommand(path, append(args, modelArgs...), dir, source)
 	cmd.Env = piProbeEnvironment(home, dir)
 	return cmd, nil
 }
@@ -374,7 +374,7 @@ func piProbeEnvironment(home, dir string) []string {
 }
 
 func probePiAccount(ctx context.Context, path, dir, source string, model domain.PiModel) domain.AccountState {
-	isolated := piProbeIsolatedCommand(path, []string{"auth", "check", "--provider", model.Provider, "--model", model.Model, "--json", "--no-refresh"}, dir)
+	isolated := piProbeIsolatedCommand(path, []string{"auth", "check", "--provider", model.Provider, "--model", model.Model, "--json", "--no-refresh"}, dir, source)
 	cmd := exec.CommandContext(ctx, isolated.Path, isolated.Args[1:]...)
 	cmd.Env = piProbeEnvironment(source, dir)
 	cmd.Dir, cmd.WaitDelay = dir, time.Second

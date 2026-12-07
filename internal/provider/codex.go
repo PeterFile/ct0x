@@ -57,6 +57,10 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 	}
 	source := hostDir("CODEX_HOME", ".codex")
 	protected := []string{source}
+	var readOnly []string
+	if req.CWD != "" {
+		readOnly = append(readOnly, req.CWD)
+	}
 	auth := filepath.Join(home, "auth.json")
 	if target, err := filepath.EvalSymlinks(filepath.Join(source, "auth.json")); err == nil {
 		if err := os.Symlink(target, auth); err != nil && !os.IsExist(err) {
@@ -66,12 +70,13 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 		if err != nil || link != target {
 			return nil, protocolError
 		}
+		readOnly = append(readOnly, target)
 		protected = append(protected, target, auth)
 	}
 	if err := setCodexSessionConfig(dir, home, req); err != nil {
 		return nil, err
 	}
-	cmd := isolatedCommand(path, codexAppServerArgs(req), []string{dir, home}, protected)
+	cmd := isolatedCommand(path, codexAppServerArgs(req), readOnly, []string{dir, home}, protected)
 	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
 	return cmd, nil
 }

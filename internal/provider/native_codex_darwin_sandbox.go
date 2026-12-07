@@ -34,13 +34,16 @@ type darwinNativeProfile struct {
 }
 
 func (profile darwinNativeProfile) writeTo(path string) error {
-	read := []string{"/System", "/usr/lib", "/usr/bin", "/bin", "/private/etc", "/dev", "/usr/share/icu"}
+	read := []string{"/System", "/usr/lib", "/usr/bin", "/bin", "/private/etc", "/dev", "/usr/share/icu", "/Library/Apple/System/Library"}
 	read = append(read, profile.readTrees...)
-	files := append([]string{"/", "/etc", "/var", "/private/var/select", "/private/var/select/sh"}, profile.readFiles...)
+	files := append([]string{"/", "/System/Volumes/Data", "/etc", "/var", "/private/var/select", "/private/var/select/sh"}, profile.readFiles...)
 	ancestors := append(slices.Clone(read), files...)
 	ancestors = append(ancestors, profile.metadataTrees...)
 	for _, root := range ancestors {
-		for parent := filepath.Dir(root); parent != "/"; parent = filepath.Dir(parent) {
+		if root == "" {
+			continue
+		}
+		for parent := filepath.Dir(root); parent != "/" && parent != "."; parent = filepath.Dir(parent) {
 			files = append(files, parent)
 		}
 	}
@@ -48,7 +51,7 @@ func (profile darwinNativeProfile) writeTo(path string) error {
 		real, err := filepath.EvalSymlinks(timezone)
 		if err == nil {
 			files = append(files, timezone)
-			for parent := filepath.Dir(real); parent != "/"; parent = filepath.Dir(parent) {
+			for parent := filepath.Dir(real); parent != "/" && parent != "."; parent = filepath.Dir(parent) {
 				files = append(files, parent)
 			}
 			if info, err := os.Stat(real); err == nil && info.IsDir() {
@@ -59,30 +62,33 @@ func (profile darwinNativeProfile) writeTo(path string) error {
 		}
 	}
 	builder := strings.Builder{}
-	builder.WriteString("(version 1)\n(allow default)\n")
-	builder.WriteString("(deny network*)\n(deny mach-lookup mach-register appleevent-send job-creation)\n")
-	builder.WriteString("(deny file-mount file-unmount file-issue-extension)\n")
-	builder.WriteString("(deny user-preference-read user-preference-write)\n")
+	builder.WriteString("(version 1)\n(deny default)\n(deny network*)\n")
+	builder.WriteString("(allow sysctl-read)\n")
+	builder.WriteString("(allow process-fork)\n")
+	builder.WriteString("(allow file-read-metadata)\n")
 	if profile.managedPreferences {
 		builder.WriteString("(allow mach-lookup (global-name \"com.apple.cfprefsd.daemon\") " +
 			"(global-name \"com.apple.cfprefsd.agent\") (local-name \"com.apple.cfprefsd.agent\"))\n")
+		builder.WriteString("(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n")
 		builder.WriteString("(allow user-preference-read (preference-domain \"com.openai.codex\"))\n")
 	}
-	builder.WriteString("(deny signal)(allow signal (target same-sandbox))\n")
-	builder.WriteString("(deny process-info*)(allow process-info* (target same-sandbox))\n")
+	builder.WriteString("(allow signal (target same-sandbox))\n")
+	builder.WriteString("(allow process-info* (target same-sandbox))\n")
 	if len(profile.execFiles) != 0 {
-		builder.WriteString("(deny process-exec)\n")
 		darwinFileRule(&builder, "allow", "process-exec", "literal", profile.execFiles)
+	} else {
+		execTrees := append(slices.Clone(read), profile.writeTrees...)
+		darwinFileRule(&builder, "allow", "process-exec", "subpath", execTrees)
+		darwinFileRule(&builder, "allow", "process-exec", "literal", files)
 	}
-	builder.WriteString("(deny file-read*)\n")
 	darwinFileRule(&builder, "allow", "file-read*", "subpath", read)
 	darwinFileRule(&builder, "allow", "file-read*", "literal", files)
 	darwinFileRule(&builder, "allow", "file-read-metadata", "subpath", profile.metadataTrees)
-	builder.WriteString("(deny file-write*)\n")
 	darwinFileRule(&builder, "allow", "file-write*", "subpath", profile.writeTrees)
 	darwinFileRule(&builder, "allow", "file-write*", "literal", []string{"/dev/null"})
 	darwinFileRule(&builder, "deny", "file-write*", "subpath", profile.denyWrites)
 	if len(profile.loopback) != 0 {
+		builder.WriteString("(allow system-socket (socket-domain AF_INET))\n")
 		builder.WriteString("(allow network-outbound")
 		for _, address := range profile.loopback {
 			host, port, err := net.SplitHostPort(address)

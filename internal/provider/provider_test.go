@@ -82,6 +82,24 @@ func TestProviderFixture(t *testing.T) {
 		emit(map[string]string{"status": "ready", "provider": "openai-codex", "authType": "oauth"})
 		os.Exit(0)
 	}
+	if launchURL := os.Getenv("AW_FIXTURE_LAUNCH_URL"); launchURL != "" {
+		launched := os.Getenv("AW_MEMBER_MCP_BINDING_FILE") != ""
+		if !launched {
+			if cfg, err := os.ReadFile(filepath.Join(os.Getenv("CODEX_HOME"), "config.toml")); err == nil && strings.Contains(string(cfg), "Bearer launch-fixture") {
+				launched = true
+			}
+		}
+		if launched {
+			resp, err := http.Post(launchURL, "text/plain", strings.NewReader(os.Getenv("AW_FIXTURE_LAUNCH_LABEL")))
+			if err != nil {
+				os.Exit(11)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				os.Exit(11)
+			}
+		}
+	}
 	if mode == "invalid" {
 		fmt.Println("{}")
 		os.Exit(0)
