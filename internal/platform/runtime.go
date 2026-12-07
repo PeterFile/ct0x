@@ -125,6 +125,7 @@ func (s *Service) schedule(ctx context.Context) {
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
 	var routeAfter, routeThrough int64
+	nativePreparations := make(map[string]nativeCapabilityPreparation)
 	for {
 		select {
 		case <-ctx.Done():
@@ -132,6 +133,7 @@ func (s *Service) schedule(ctx context.Context) {
 		case <-tick.C:
 		case <-s.wake:
 		}
+		s.scheduleNativeCapabilityPreparations(ctx, nativePreparations)
 		intents, err := view(ctx, s, func(tx domain.Reader) ([]domain.DispatchIntent, error) {
 			if routeAfter == 0 {
 				tail, err := tx.DispatchQueueTail()

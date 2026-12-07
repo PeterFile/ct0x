@@ -224,6 +224,16 @@ func (r *Registry) ProbeProvider(ctx context.Context, id string) (domain.Provide
 	return r.selection.ProbeProvider(ctx, id)
 }
 
+func (r *Registry) PrepareNativeCapability(ctx context.Context, selection domain.ProviderSelection) (*domain.NativeExecutionReadiness, error) {
+	if _, registered := r.selected[selection.ID]; registered {
+		return nil, nil
+	}
+	if base, ok := r.base.(domain.NativeCapabilityPreparer); ok {
+		return base.PrepareNativeCapability(ctx, selection)
+	}
+	return nil, nil
+}
+
 func (r *Registry) AlternateModelCandidate(selection domain.ProviderSelection) func(string) bool {
 	if _, registered := r.selected[selection.ID]; registered {
 		return nil

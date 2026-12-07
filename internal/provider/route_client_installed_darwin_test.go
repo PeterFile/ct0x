@@ -119,7 +119,7 @@ func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode s
 	t.Helper()
 	executable := os.Getenv("AW_ROUTE_CODEX_EXECUTABLE")
 	if executable == "" {
-		t.Skip("set AW_ROUTE_CODEX_EXECUTABLE to the installed Codex 0.172.0")
+		t.Skip("set AW_ROUTE_CODEX_EXECUTABLE to the installed Codex executable")
 	}
 	if _, err := exec.LookPath("zstd"); err != nil {
 		t.Fatal("the installed CLI loopback fixture requires zstd")

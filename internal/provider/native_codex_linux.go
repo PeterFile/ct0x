@@ -77,7 +77,7 @@ func linuxCodexKernelReadiness() *domain.NativeExecutionReadiness {
 	return &domain.NativeExecutionReadiness{Ready: true}
 }
 
-func codexInstalledNativeReadiness(ctx context.Context, version, path string) *domain.NativeExecutionReadiness {
+func codexInstalledNativeReadiness(ctx context.Context, version, path, _ string) *domain.NativeExecutionReadiness {
 	status := linuxCodexKernelReadiness()
 	if !status.Ready {
 		return status

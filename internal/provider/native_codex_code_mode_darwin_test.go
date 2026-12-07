@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -20,20 +21,36 @@ type darwinCodexHelperCanaries struct {
 }
 
 func TestDarwinNativeCodexReadinessRequiresBundledHelper(t *testing.T) {
-	dir := t.TempDir()
-	executable := filepath.Join(dir, "codex")
-	if err := os.WriteFile(executable, []byte("synthetic executable"), 0500); err != nil {
+	dir, err := os.MkdirTemp(os.TempDir(), "cdx-")
+	if err != nil {
 		t.Fatal(err)
 	}
-	version := "codex-cli " + darwinNativeCodexVersion
-	if readiness := codexNativeReadiness(version, executable); readiness.Ready || !strings.Contains(readiness.Reason, "Code Mode") {
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	executable := filepath.Join(bin, "codex")
+	if err := os.WriteFile(executable, []byte("#!/bin/sh\nexit 0\n"), 0500); err != nil {
+		t.Fatal(err)
+	}
+	if readiness := codexInstalledNativeReadiness(context.Background(), "ignored", executable, root); readiness.Ready || !strings.Contains(readiness.Reason, "Code Mode") {
 		t.Fatalf("missing tool host reported ready: %+v", readiness)
 	}
-	if err := os.WriteFile(filepath.Join(dir, darwinCodexHelperName), []byte("synthetic executable"), 0500); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, darwinCodexHelperName), []byte("#!/bin/sh\nexit 0\n"), 0500); err != nil {
 		t.Fatal(err)
 	}
-	if readiness := codexNativeReadiness(version, executable); !readiness.Ready {
-		t.Fatalf("bundled tool host not discovered: %+v", readiness)
+	if err := os.WriteFile(filepath.Join(root, "codex-package.json"), []byte("{}"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := checkDarwinCodexCapability(ctx, executable, root); err == nil || !strings.Contains(darwinCodexCapabilityError(err).Message, "暂存") {
+		t.Fatalf("same-name process without a helper handshake reported ready: %v", err)
 	}
 }
 

@@ -64,7 +64,7 @@ func TestNativeCodexInstalledLinuxCapabilityRejectsIncompatibleCompanion(t *test
 			t.Fatal(err)
 		}
 	}
-	if readiness := codexInstalledNativeReadiness(ctx, selection.Version, program); !readiness.Ready {
+	if readiness := codexInstalledNativeReadiness(ctx, selection.Version, program, ""); !readiness.Ready {
 		t.Fatalf("native package below the credential root did not negotiate: %s", readiness.Reason)
 	}
 	source := filepath.Join(root, "incompatible.go")
@@ -96,7 +96,7 @@ func main() {
 	if _, err := linuxCodexModeFiles(ctx, program, selection.Version); err != nil {
 		t.Fatalf("the negative control must reach the protected protocol: %v", err)
 	}
-	if readiness := codexInstalledNativeReadiness(ctx, selection.Version, program); readiness.Ready {
+	if readiness := codexInstalledNativeReadiness(ctx, selection.Version, program, ""); readiness.Ready {
 		t.Fatal("a same-name executable without the helper protocol passed")
 	}
 }

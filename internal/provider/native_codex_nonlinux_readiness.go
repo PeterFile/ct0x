@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin
 
 package provider
 
@@ -8,6 +8,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func codexInstalledNativeReadiness(_ context.Context, version, path string) *domain.NativeExecutionReadiness {
+func codexInstalledNativeReadiness(_ context.Context, version, path, _ string) *domain.NativeExecutionReadiness {
 	return codexNativeReadiness(version, path)
 }

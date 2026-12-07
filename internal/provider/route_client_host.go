@@ -10,8 +10,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const messageRouteVersion = "0.172.0"
-
 const routeControlConfig = `cli_auth_credentials_store = "file"
 web_search = "disabled"
 model_reasoning_effort = "low"
@@ -54,7 +52,7 @@ func (p *Provider) messageRouteHost(ctx context.Context) (routeHost, error) {
 			return routeHost{}, domain.Unavailable
 		}
 	}
-	if binding == nil || binding.version() != messageRouteVersion || !binding.current() {
+	if binding == nil || !binding.current() {
 		return routeHost{}, domain.Unavailable
 	}
 
