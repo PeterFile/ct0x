@@ -23,8 +23,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const darwinNativeCodexVersion = "0.172.0"
-
 const darwinNativeCodexConfig = `approval_policy = "never"
 check_for_update_on_startup = false
 cli_auth_credentials_store = "file"
@@ -79,23 +77,6 @@ func (*Provider) InspectNativeWorker(context.Context, domain.NativeWorkerIdentit
 	return "", domain.Unavailable
 }
 
-func codexNativeReadiness(version, path string) *domain.NativeExecutionReadiness {
-	if strings.TrimPrefix(version, "codex-cli ") != darwinNativeCodexVersion {
-		return &domain.NativeExecutionReadiness{Reason: "macOS 原生执行需要已检测的 Codex " + darwinNativeCodexVersion}
-	}
-	if _, err := os.Stat(darwinSandbox); err != nil {
-		return &domain.NativeExecutionReadiness{Reason: "找不到 macOS Seatbelt 启动器"}
-	}
-	executable, err := darwinNativeModelPath(path)
-	if err != nil {
-		return &domain.NativeExecutionReadiness{Reason: "无法核验 Codex 可执行文件"}
-	}
-	if _, err := darwinCodexHelperPath(executable); err != nil {
-		return &domain.NativeExecutionReadiness{Reason: err.Error()}
-	}
-	return &domain.NativeExecutionReadiness{Ready: true}
-}
-
 func prepareNativeCodex(ctx context.Context, binary domain.ProviderSelection, dir string, req domain.RunRequest) (nativeCodexRun, error) {
 	return prepareDarwinCodex(ctx, binary, dir, req, nativeModelDialer(), nil)
 }
@@ -105,33 +86,45 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	if !binary.Bound() {
 		return nil, *executableChanged
 	}
-	if preflight := codexNativeReadiness(binary.Version, binary.Path); !preflight.Ready {
-		return nil, domain.Problem{Code: domain.Unavailable, Message: preflight.Reason}
-	}
 	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
 		return nil, domain.Invalid
 	}
-	readOnly := req.DarwinVerification != nil
 	if err := verifyDarwinCodexRequest(req, dir); err != nil {
 		return nil, err
 	}
+	proof, err := requireDarwinCodexCapability(ctx, binary.Path, filepath.Dir(dir))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, darwinCodexCapabilityError(err)
+	}
+	if proof.binarySHA == "" || proof.helperSHA == "" || (proof.key.manifest.mode != 0 && proof.manifestSHA == "") {
+		return nil, domain.PreconditionFailed
+	}
+	auth, err := darwinCodexAuth()
+	if err != nil {
+		return nil, err
+	}
+	run, err := prepareDarwinCodexStage(ctx, &proof, dir, req, auth, dial, extraCA, public...)
+	if errors.Is(err, executableChanged) {
+		return nil, *executableChanged
+	}
+	return run, err
+}
+
+func prepareDarwinCodexStage(ctx context.Context, proof *darwinCodexProof, dir string, req domain.RunRequest,
+	auth string, dial nativeModelDial, extraCA []byte, public ...*darwinPublicEgressDial) (_ *darwinCodexRun, err error) {
+	readOnly := req.DarwinVerification != nil || req.WorktreeVolume == nil
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil || realDir != dir {
 		return nil, domain.PreconditionFailed
-	}
-	executable, err := darwinNativeModelPath(binary.Path)
-	if err != nil {
-		return nil, err
 	}
 	launcher, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	launcher, err = darwinNativeModelPath(launcher)
-	if err != nil {
-		return nil, err
-	}
-	auth, err := darwinCodexAuth()
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +145,7 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 			err = errors.Join(err, os.RemoveAll(filepath.Join(controlDir, "application")))
 		}
 	}()
-	run.helper, err = prepareDarwinCodexHelper(controlDir, launcher, executable)
+	run.helper, err = prepareDarwinCodexHelper(ctx, controlDir, launcher, proof)
 	if err != nil {
 		return nil, err
 	}
@@ -169,23 +162,30 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 		}
 	}
 	authLink := filepath.Join(profile, "auth.json")
-	if err := darwinCodexLink(auth, authLink); err != nil {
-		return nil, err
-	}
-	run.relay, err = newDarwinWorkerRelay(dir)
+	run.relay, err = newDarwinWorkerRelay(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	caPath := filepath.Join(controlDir, "proxy-ca.pem")
-	run.egress, err = startDarwinModelEgress(ctx, caPath, extraCA, nativeChatGPTAndAPI, dial)
-	if err != nil {
-		return nil, err
+	var caPath, proxyAddress string
+	var loopback []string
+	if auth != "" {
+		if err := darwinCodexLink(auth, authLink); err != nil {
+			return nil, err
+		}
+		caPath = filepath.Join(controlDir, "proxy-ca.pem")
+		run.egress, err = startDarwinModelEgress(ctx, caPath, extraCA, nativeChatGPTAndAPI, dial)
+		if err != nil {
+			return nil, err
+		}
+		proxyAddress = run.egress.listener.Addr().String()
+		loopback = append(loopback, proxyAddress)
 	}
-	proxyAddress := run.egress.listener.Addr().String()
-	loopback := []string{proxyAddress}
 	workerPolicy := darwinNativeProfile{readTrees: []string{workerDir},
-		readFiles:  []string{executable, filepath.Join(filepath.Dir(filepath.Dir(executable)), "codex-package.json")},
+		readFiles:  []string{run.helper.controllerPath},
 		writeTrees: []string{workerDir}, denyWrites: []string{req.CWD}}
+	if run.helper.manifestPath != "" {
+		workerPolicy.readFiles = append(workerPolicy.readFiles, run.helper.manifestPath)
+	}
 	if !readOnly {
 		mirror := filepath.Join(filepath.Dir(req.CWD), "mirror")
 		workerPolicy.readTrees = append(workerPolicy.readTrees, mirror)
@@ -195,13 +195,16 @@ func prepareDarwinCodex(ctx context.Context, binary domain.ProviderSelection, di
 	for _, root := range req.NativeScope.Roots {
 		workerPolicy.readTrees = append(workerPolicy.readTrees, root.Path)
 	}
-	path, err := installDarwinWorkerTools(ctx, workerDir, "", &workerPolicy)
-	if err != nil {
-		return nil, err
+	path := darwinSystemPath
+	if auth != "" {
+		path, err = installDarwinWorkerTools(ctx, workerDir, "", &workerPolicy)
+		if err != nil {
+			return nil, err
+		}
 	}
 	workerEnv := []string{"PATH=" + path, "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + workerDir,
 		"TMPDIR=" + filepath.Join(workerDir, "tmp"), "GIT_OPTIONAL_LOCKS=0", "GOTOOLCHAIN=local"}
-	if !readOnly && req.NetworkMode == domain.NetworkPublicEgress {
+	if auth != "" && !readOnly && req.NetworkMode == domain.NetworkPublicEgress {
 		publicDial := defaultDarwinPublicEgressDial()
 		if len(public) != 0 && public[0] != nil {
 			publicDial = *public[0]
@@ -264,22 +267,26 @@ initialize_timeout_sec = 8.0
 		return nil, err
 	}
 	controlPolicy := darwinNativeProfile{readTrees: []string{controlDir, profile, req.CWD},
-		readFiles:  []string{auth, configPath, launcher, run.helper.trampolinePath, run.relay.socket},
+		readFiles:  []string{configPath, launcher, run.helper.trampolinePath, run.relay.socket},
 		writeTrees: []string{profile, filepath.Join(controlDir, "tmp")},
-		denyWrites: []string{req.CWD, authLink, auth, filepath.Join(profile, "config.toml"), envLink, run.environments, configPath, caPath},
+		denyWrites: []string{req.CWD, authLink, filepath.Join(profile, "config.toml"), envLink, run.environments, configPath},
 		loopback:   loopback, workerRelay: run.relay.socket, managedPreferences: true}
 	controlEnv := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "SHELL=/bin/bash", "HOME=" + controlDir,
-		"TMPDIR=" + filepath.Join(controlDir, "tmp"), "CODEX_HOME=" + profile, "CODEX_CA_CERTIFICATE=" + caPath,
-		"HTTPS_PROXY=https://" + proxyAddress, "NO_PROXY=127.0.0.1",
-		"CODEX_REFRESH_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/oauth/token",
-		"CODEX_REVOKE_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/oauth/revoke"}
+		"TMPDIR=" + filepath.Join(controlDir, "tmp"), "CODEX_HOME=" + profile}
+	if auth != "" {
+		controlPolicy.readFiles = append(controlPolicy.readFiles, auth)
+		controlPolicy.denyWrites = append(controlPolicy.denyWrites, auth, caPath)
+		controlEnv = append(controlEnv, "CODEX_CA_CERTIFICATE="+caPath, "HTTPS_PROXY=https://"+proxyAddress, "NO_PROXY=127.0.0.1",
+			"CODEX_REFRESH_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/oauth/token",
+			"CODEX_REVOKE_TOKEN_URL_OVERRIDE=https://127.0.0.1:1/oauth/revoke")
+	}
 	run.controller, err = controlPolicy.sandboxedCommand(filepath.Join(controlDir, "control.sbpl"), run.helper.controllerPath, req.CWD, controlEnv,
 		[]string{"app-server", "--strict-config", "--listen", "stdio://"})
 	if err != nil {
 		return nil, err
 	}
 	run.helper.attachController(run.controller)
-	run.worker, err = workerPolicy.sandboxedCommand(filepath.Join(controlDir, "worker.sbpl"), executable, req.CWD, append(workerEnv, "CODEX_HOME="+workerDir),
+	run.worker, err = workerPolicy.sandboxedCommand(filepath.Join(controlDir, "worker.sbpl"), run.helper.controllerPath, req.CWD, append(workerEnv, "CODEX_HOME="+workerDir),
 		[]string{"exec-server", "--listen", "stdio"})
 	if err != nil {
 		return nil, err
@@ -561,6 +568,10 @@ func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderE
 	if err := verifyDarwinCodexRequest(run.request, run.scratch); err != nil {
 		return err
 	}
+	return run.launchWorker(ctx, func() error { return run.armWorker(emit) })
+}
+
+func (run *darwinCodexRun) launchWorker(ctx context.Context, arm func() error) error {
 	run.worker.Stdin, run.worker.Stdout = run.relay.worker, run.relay.worker
 	run.worker.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	gate, permit, err := prepareLaunchGate(run.worker)
@@ -585,7 +596,7 @@ func (run *darwinCodexRun) start(ctx context.Context, emit func(domain.ProviderE
 		return protocolError
 	}
 	run.workerID = worker
-	if err := run.armWorker(emit); err != nil {
+	if err := arm(); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {

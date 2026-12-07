@@ -263,6 +263,7 @@ func (s *Service) reprobeProviders(ctx context.Context, id string) ([]domain.Pro
 	}
 	s.probeMu.Unlock()
 	s.events.Publish(domain.Event{Type: domain.EventProvider, At: now()})
+	s.wakeScheduler()
 	return s.Providers(ctx)
 }
 

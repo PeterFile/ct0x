@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -55,6 +56,10 @@ func init() {
 
 type darwinCodexHelper struct {
 	controllerPath string
+	manifestPath   string
+	executablePath string
+	probePolicy    string
+	scratch        string
 	trampolinePath string
 	controllerEnd  *os.File
 	helperEnd      *os.File
@@ -77,11 +82,7 @@ func darwinCodexHelperPath(codex string) (string, error) {
 	return helper, nil
 }
 
-func prepareDarwinCodexHelper(controlDir, launcher, codex string) (*darwinCodexHelper, error) {
-	helper, err := darwinCodexHelperPath(codex)
-	if err != nil {
-		return nil, err
-	}
+func prepareDarwinCodexHelper(ctx context.Context, controlDir, launcher string, proof *darwinCodexProof) (*darwinCodexHelper, error) {
 	bundle, scratch := filepath.Join(controlDir, "application"), filepath.Join(filepath.Dir(controlDir), "code-mode")
 	for _, path := range []string{bundle, scratch} {
 		if err := os.Mkdir(path, 0700); err != nil {
@@ -89,8 +90,25 @@ func prepareDarwinCodexHelper(controlDir, launcher, codex string) (*darwinCodexH
 		}
 	}
 	entrypoint, trampoline := filepath.Join(bundle, "codex"), filepath.Join(bundle, darwinCodexHelperName)
-	if err := cloneDarwinCodexExecutable(codex, entrypoint); err != nil {
-		return nil, err
+	helper := filepath.Join(scratch, darwinCodexHelperName)
+	var manifest string
+	for _, artifact := range []struct {
+		source executableFile
+		dest   string
+		digest *string
+	}{
+		{proof.key.binary, entrypoint, &proof.binarySHA},
+		{proof.key.helper, helper, &proof.helperSHA},
+	} {
+		if err := stageDarwinCodexArtifact(ctx, artifact.source, artifact.dest, artifact.digest); err != nil {
+			return nil, err
+		}
+	}
+	if proof.key.manifest.mode != 0 {
+		manifest = filepath.Join(controlDir, "codex-package.json")
+		if err := stageDarwinCodexArtifact(ctx, proof.key.manifest, manifest, &proof.manifestSHA); err != nil {
+			return nil, err
+		}
 	}
 	if err := os.Symlink(launcher, trampoline); err != nil {
 		return nil, err
@@ -109,35 +127,17 @@ func prepareDarwinCodexHelper(controlDir, launcher, codex string) (*darwinCodexH
 	if err != nil {
 		return nil, err
 	}
-	return &darwinCodexHelper{controllerPath: entrypoint, trampolinePath: trampoline, cmd: cmd,
+	return &darwinCodexHelper{controllerPath: entrypoint, manifestPath: manifest, trampolinePath: trampoline, cmd: cmd,
+		executablePath: helper, scratch: scratch, probePolicy: filepath.Join(controlDir, "code-mode-probe.sbpl"),
 		controllerEnd: os.NewFile(uintptr(fds[0]), "codex-code-mode-control"),
 		helperEnd:     os.NewFile(uintptr(fds[1]), "codex-code-mode-helper")}, nil
 }
 
 func darwinCodexHelperCommand(ruleFile, executable, scratch string, args ...string) (*exec.Cmd, error) {
 	policy := darwinNativeProfile{readTrees: []string{scratch}, readFiles: []string{executable},
-		writeTrees: []string{scratch}, execFiles: []string{executable}}
+		writeTrees: []string{scratch}, denyWrites: []string{executable}, execFiles: []string{executable}}
 	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + scratch, "TMPDIR=" + scratch, "CODEX_HOME=" + scratch}
 	return policy.sandboxedCommand(ruleFile, executable, scratch, env, args)
-}
-
-func cloneDarwinCodexExecutable(source, target string) error {
-	if err := unix.Clonefile(source, target, unix.CLONE_NOFOLLOW); err == nil {
-		return os.Chmod(target, 0500)
-	} else if !errors.Is(err, unix.EXDEV) && !errors.Is(err, unix.ENOTSUP) {
-		return err
-	}
-	input, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-	output, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0500)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(output, input)
-	return errors.Join(err, output.Close())
 }
 
 func (helper *darwinCodexHelper) attachController(cmd *exec.Cmd) {

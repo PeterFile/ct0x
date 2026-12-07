@@ -23,6 +23,7 @@ import (
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
+	"agentworkspace/internal/proc"
 	"agentworkspace/internal/workspacefs"
 )
 
@@ -41,6 +42,28 @@ func darwinCodexFixtureDirectory(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func prepareInstalledDarwinCodexFixture(t *testing.T, executable, root string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), darwinCodexColdProbeLimit)
+	defer cancel()
+	if _, err := checkDarwinCodexCapability(ctx, executable, root); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func darwinCodexFixtureTimeout(t *testing.T, limit time.Duration) time.Duration {
+	t.Helper()
+	raw := os.Getenv("AW_DARWIN_CODEX_FIXTURE_TIMEOUT")
+	if raw == "" {
+		return limit
+	}
+	timeout, err := time.ParseDuration(raw)
+	if err != nil || timeout <= 0 {
+		t.Fatalf("invalid AW_DARWIN_CODEX_FIXTURE_TIMEOUT: %q", raw)
+	}
+	return timeout
 }
 
 func TestDarwinNativeCodexLoopbackBoundary(t *testing.T) {
@@ -106,10 +129,11 @@ func TestDarwinNativeCodexInstalledVolumeRun(t *testing.T) {
 func testDarwinNativeCodexInstalledVolumeRun(t *testing.T, mode domain.NetworkMode) {
 	executable := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
 	if executable == "" {
-		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to the installed Codex 0.172.0 executable")
+		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to the installed Codex executable")
 	}
 	dir := darwinCodexFixtureDirectory(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
+	prepareInstalledDarwinCodexFixture(t, executable, dir)
+	ctx, cancel := context.WithTimeout(context.Background(), darwinCodexFixtureTimeout(t, 70*time.Second))
 	defer cancel()
 	home, scratch, source := filepath.Join(dir, "credentials"), filepath.Join(dir, "providers"), filepath.Join(dir, "source")
 	for _, path := range []string{home, scratch, source} {
@@ -124,7 +148,18 @@ func testDarwinNativeCodexInstalledVolumeRun(t *testing.T, mode domain.NetworkMo
 		t.Fatal(err)
 	}
 	parents := filepath.Join(dir, "volume")
-	if err := os.Mkdir(parents, 0700); err != nil {
+	volumeRoot := os.Getenv("AW_DARWIN_CODEX_FIXTURE_VOLUME_ROOT")
+	if volumeRoot != "" {
+		if !filepath.IsAbs(volumeRoot) {
+			t.Fatalf("fixture volume root must be absolute: %q", volumeRoot)
+		}
+		var err error
+		parents, err = os.MkdirTemp(volumeRoot, "codex-volume-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("fixture APFS parent: %s", parents)
+	} else if err := os.Mkdir(parents, 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(source, "base.txt"), []byte("tracked base\n"), 0600); err != nil {
@@ -155,8 +190,11 @@ func testDarwinNativeCodexInstalledVolumeRun(t *testing.T, mode domain.NetworkMo
 		defer cancel()
 		_, _ = workspacefs.SealWorktreeVolume(recoverCtx, parents, "fixture", volume.Generation)
 		if _, err := workspacefs.UnmountWorktreeVolumeReview(recoverCtx, parents, "fixture", volume.Generation); err != nil {
-			t.Logf("retained fixture to avoid discarding an uncertain mount: %s, %v", dir, err)
+			t.Logf("retained fixture to avoid discarding an uncertain mount: %s, volume parent %s, %v", dir, parents, err)
 			return
+		}
+		if volumeRoot != "" {
+			_ = os.RemoveAll(parents)
 		}
 		_ = os.RemoveAll(dir)
 	})
@@ -189,7 +227,8 @@ func testDarwinNativeCodexInstalledVolumeRun(t *testing.T, mode domain.NetworkMo
 	if err := os.Mkdir(runDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	selection := domain.ProviderSelection{ID: "codex", Version: darwinNativeCodexVersion,
+	version, _ := proc.ExecutableMetadata("codex", executable)
+	selection := domain.ProviderSelection{ID: "codex", Version: version,
 		Path: executable, Transport: "app-server", ExecutableIdentity: "installed-synthetic-test"}
 	mcp, mcpURL := startDarwinNativeMCPFixture(t, dir, domain.MemberMCPPath)
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "fixture", Prompt: "Execute the deterministic local fixture",
@@ -330,7 +369,7 @@ func testDarwinNativeCodexInstalledVolumeRun(t *testing.T, mode domain.NetworkMo
 	if err != nil || sealed.Fence != workspacefs.WorktreeVolumeOrdinaryDetach || sealed.Mount != workspacefs.WorktreeVolumeReadMount {
 		t.Fatalf("ordinary volume fence: %+v, %v", sealed, err)
 	}
-	t.Logf("real Codex %s, matching control and worker groups, shell plus patch, ordinary detach and readonly reattach", darwinNativeCodexVersion)
+	t.Logf("real Codex %s, matching control and worker groups, shell plus patch, ordinary detach and readonly reattach", version)
 }
 
 const (

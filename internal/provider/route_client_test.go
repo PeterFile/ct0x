@@ -128,6 +128,67 @@ func TestMessageRouteInterruptsAtDeadlineAndReaps(t *testing.T) {
 	}
 }
 
+func TestMessageRouteHostAcceptsArbitraryVersionAndRejectsDrift(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(root, "bin")
+	authDir := filepath.Join(root, "codex-home")
+	for _, dir := range []string{binDir, authDir} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := filepath.Join(binDir, "codex")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho codex-cli 9.9.9\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(authDir, "auth.json"), []byte(`{"OPENAI_API_KEY":"synthetic"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", authDir)
+
+	p := New("", bin, root)
+	host, err := p.messageRouteHost(t.Context())
+	if err != nil || host.executable == nil || !host.current() {
+		t.Fatalf("unpinned messageRouteHost failed = %+v %v", host, err)
+	}
+
+	binding := inspectExecutable("codex", bin)
+	binding.selection.Version = "codex-cli 9.9.9"
+	binding.contentSHA256 = binding.digest(t.Context())
+	if binding.contentSHA256 == "" {
+		t.Fatal("missing executable digest")
+	}
+	p.beginExecutableProbe("codex")
+	p.rememberExecutable(binding)
+	choice := domain.ProviderChoice{
+		ProviderBinary: domain.ProviderBinary{Path: bin, Version: "9.9.9"},
+		ContentSHA256:  binding.contentSHA256,
+	}
+	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": choice})
+	pinnedHost, err := p.messageRouteHost(t.Context())
+	if err != nil || pinnedHost.executable == nil || !pinnedHost.current() {
+		t.Fatalf("pinned messageRouteHost failed = %+v %v", pinnedHost, err)
+	}
+
+	mismatch := choice
+	mismatch.Version = "9.9.8"
+	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": mismatch})
+	if _, err := p.messageRouteHost(t.Context()); !errors.Is(err, domain.Unavailable) {
+		t.Fatalf("version mismatch error = %v, want unavailable", err)
+	}
+
+	p.UseProviderChoices(map[string]domain.ProviderChoice{"codex": choice})
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho codex-cli 9.9.9 modified\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if pinnedHost.current() {
+		t.Fatal("modified executable still reported current")
+	}
+}
+
 func TestMessageRouteFixtureProcess(t *testing.T) {
 	mode := os.Getenv("AW_ROUTE_FIXTURE")
 	if mode == "" {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/proc"
 	"agentworkspace/internal/workspacefs"
 )
 
@@ -113,9 +114,10 @@ func TestDarwinVerificationCleanupRequiresBothGroupsAndExactScratch(t *testing.T
 func TestDarwinNativeCodexInstalledVerification(t *testing.T) {
 	executable := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
 	if executable == "" {
-		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to installed Codex 0.172.0")
+		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to an installed Codex executable")
 	}
 	dir := darwinCodexFixtureDirectory(t)
+	prepareInstalledDarwinCodexFixture(t, executable, dir)
 	stopped := false
 	t.Cleanup(func() {
 		if stopped {
@@ -180,7 +182,8 @@ func TestFixed(t *testing.T) {
 		Roots: []domain.NativeExecutionRoot{{GrantID: target.RequestID, ResourceKey: key, Path: tree}}}
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "fixture", Prompt: "Execute the fixed verification command",
 		MCPURL: url, MCPToken: mcp.token, Model: "gpt-6-luna", CWD: tree, NativeScope: scope, DarwinVerification: &target}
-	choice := domain.ProviderSelection{ID: "codex", Version: darwinNativeCodexVersion, Path: executable,
+	version, _ := proc.ExecutableMetadata("codex", executable)
+	choice := domain.ProviderSelection{ID: "codex", Version: version, Path: executable,
 		Transport: "app-server", ExecutableIdentity: "installed-synthetic-verifier"}
 
 	scope.Roots[0].Writable = true
@@ -190,7 +193,16 @@ func TestFixed(t *testing.T) {
 	scope.Roots[0].Writable = false
 
 	warmCtx, cancelWarm := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancelWarm()
 	cache := filepath.Join(dir, "fixture-cache")
+	if seed := os.Getenv("AW_DARWIN_CODEX_FIXTURE_GO_CACHE"); seed != "" {
+		if !filepath.IsAbs(seed) {
+			t.Fatalf("fixture Go cache path must be absolute: %q", seed)
+		}
+		if output, err := exec.CommandContext(warmCtx, "/bin/cp", "-cR", seed, cache).CombinedOutput(); err != nil {
+			t.Fatalf("clone fixture Go cache: %s, %v", output, err)
+		}
+	}
 	warm := exec.CommandContext(warmCtx, goExec, "test", "-run", "^$", "-buildvcs=false", "-mod=readonly", "./...")
 	warm.Dir = tree
 	warm.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0", "GOENV=off", "GOWORK=off", "GOCACHE="+cache)
@@ -200,7 +212,7 @@ func TestFixed(t *testing.T) {
 		t.Fatalf("warm verifier fixture cache: %s, %v", warmed, err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), darwinCodexFixtureTimeout(t, 100*time.Second))
 	defer cancel()
 	prepared, err := prepareDarwinCodex(ctx, choice, scratch, req, dial, ca)
 	if err != nil {

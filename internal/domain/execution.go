@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -435,8 +436,13 @@ type ProviderConnectivityEvidence struct {
 }
 
 type NativeExecutionReadiness struct {
-	Ready  bool   `json:"ready"`
-	Reason string `json:"reason,omitempty"`
+	Ready   bool   `json:"ready"`
+	Pending bool   `json:"pending,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+type NativeCapabilityPreparer interface {
+	PrepareNativeCapability(context.Context, ProviderSelection) (*NativeExecutionReadiness, error)
 }
 
 type ProviderStatus struct {

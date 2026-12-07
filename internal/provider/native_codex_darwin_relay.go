@@ -3,13 +3,13 @@
 package provider
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -47,7 +47,7 @@ func init() {
 	os.Exit(0)
 }
 
-func newDarwinWorkerRelay(dir string) (*darwinWorkerRelay, error) {
+func newDarwinWorkerRelay(ctx context.Context, dir string) (*darwinWorkerRelay, error) {
 	socket := filepath.Join(dir, "w.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
@@ -55,6 +55,11 @@ func newDarwinWorkerRelay(dir string) (*darwinWorkerRelay, error) {
 	}
 	if err := os.Chmod(socket, 0600); err != nil {
 		return nil, errors.Join(err, listener.Close())
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := listener.SetDeadline(deadline); err != nil {
+			return nil, errors.Join(err, listener.Close())
+		}
 	}
 	syscall.ForkLock.RLock()
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
@@ -82,7 +87,6 @@ func newDarwinWorkerRelay(dir string) (*darwinWorkerRelay, error) {
 func (relay *darwinWorkerRelay) serve() {
 	defer close(relay.done)
 	defer relay.peer.Close()
-	_ = relay.listener.SetDeadline(time.Now().Add(15 * time.Second))
 	control, err := relay.listener.AcceptUnix()
 	_ = relay.listener.Close()
 	if err != nil {

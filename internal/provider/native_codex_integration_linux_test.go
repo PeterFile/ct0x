@@ -45,7 +45,7 @@ func TestNativeCodexInstalledControllerAndWorker(t *testing.T) {
 		{GrantID: "fixture", ResourceKey: fmt.Sprintf("workspace:%d:%d", st.Dev, st.Ino), Path: project, Writable: true},
 	}}
 	request := domain.RunRequest{ProviderID: "codex", CWD: project, SessionID: "fixture", NativeScope: scope}
-	if readiness := codexInstalledNativeReadiness(ctx, selection.Version, selection.Path); !readiness.Ready {
+	if readiness := codexInstalledNativeReadiness(ctx, selection.Version, selection.Path, ""); !readiness.Ready {
 		t.Fatal(readiness.Reason)
 	}
 	run, err := prepareNativeCodex(ctx, selection, dir, request)
