@@ -184,7 +184,7 @@ func nativeModelDestinationForScope(req *http.Request, scope nativeModelEgressSc
 func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Request) {
 	destination := egress.destination(req)
 	if destination == "" {
-		if egress.modelOnly && nativeModelTunnelAddress(req) == "auth.openai.com:443" {
+		if addr := nativeModelTunnelAddress(req); egress.modelOnly && (addr == "auth.openai.com:443" || addr == "oauth2.googleapis.com:443") {
 			egress.oauthBlock.Store(true)
 		}
 		http.Error(w, "代理出口未授权", http.StatusForbidden)

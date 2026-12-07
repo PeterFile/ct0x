@@ -56,6 +56,9 @@ func (p *piNativeBinding) bound() bool {
 
 func (a piNativeAsset) current() bool {
 	path := a.file.path
+	if path == "" {
+		return true
+	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil || real != path {
 		return false

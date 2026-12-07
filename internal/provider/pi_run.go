@@ -18,12 +18,12 @@ import (
 
 const piRebindCommand = "aw-member-rebind"
 const piBindingAck = "member-binding.ack"
-const nativePiModelAPI = "openai-codex-responses"
 
 type nativePiRun interface {
 	command() *exec.Cmd
 	start(context.Context, func(domain.ProviderEvent) error) error
 	activate(*wire) error
+	allowModelDestination(string)
 	requireWorker() error
 	oauthDenied() bool
 	close() (*domain.NativeWorkerReceipt, error)
@@ -232,9 +232,14 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			return r, err
 		}
 		if run.kernel != nil {
-			if state.Model.API != nativePiModelAPI {
+			if !state.model().Valid() {
 				return r, piModelMismatch
 			}
+			dest, destErr := piModelEgressDestination(state.Model.BaseURL)
+			if destErr != nil {
+				return r, piModelMismatch
+			}
+			run.kernel.allowModelDestination(dest)
 			if err := run.kernel.activate(run.wire); err != nil {
 				return r, err
 			}

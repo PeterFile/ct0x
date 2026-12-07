@@ -102,7 +102,10 @@ func TestDarwinWorkerToolsRunInstalledLanguageCommands(t *testing.T) {
 		{"go", "go version", []string{"version"}},
 		{"node", "workspace fixture", []string{"-e", "console.log(require('fs').readFileSync('probe', 'utf8'))"}},
 		{"npm", "workspace fixture", []string{"test", "--offline"}},
+		{"pnpm", "", []string{"--version"}},
 		{"python3", "workspace fixture", []string{"-I", "-S", "-c", "from pathlib import Path; print(Path('probe').read_text())"}},
+		{"rustc", "rustc", []string{"--version"}},
+		{"cargo", "cargo", []string{"--version"}},
 		{"rg", "workspace fixture", []string{"workspace fixture", "probe"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -112,16 +115,77 @@ func TestDarwinWorkerToolsRunInstalledLanguageCommands(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
+			if test.name == "pnpm" {
+				if actual, err := filepath.EvalSymlinks(launcher); err == nil && strings.Contains(actual, "corepack") {
+					t.Skip("local pnpm is an online Corepack shim")
+				}
+			}
 			cmd, err := profile.sandboxedCommand(filepath.Join(root, test.name+".sbpl"), launcher, project,
 				[]string{"PATH=" + path, "HOME=" + worker, "GOTOOLCHAIN=local", "GOENV=off", "GOPROXY=off"}, test.args)
 			if err != nil {
 				t.Fatal(err)
 			}
 			out, err := cmd.CombinedOutput()
-			if err != nil || !strings.Contains(string(out), test.output) {
+			if err != nil || (test.output != "" && !strings.Contains(string(out), test.output)) {
 				t.Fatalf("isolated tool failed: %v\n%s", err, out)
 			}
 		})
+	}
+}
+
+func TestDarwinRustToolchainExcludesCargoCredentials(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "home")
+	cargo := filepath.Join(home, ".cargo")
+	cargoBin := filepath.Join(cargo, "bin")
+	sysroot := filepath.Join(home, ".rustup", "toolchains", "stable")
+	sysrootBin := filepath.Join(sysroot, "bin")
+	worker := filepath.Join(root, "worker")
+	project := filepath.Join(root, "project")
+	for _, dir := range []string{cargoBin, sysrootBin, filepath.Join(sysroot, "lib"), worker, project} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	creds := filepath.Join(cargo, "credentials.toml")
+	if err := os.WriteFile(creds, []byte("token = \"synthetic-crates-token\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	shimScript := "#!/bin/sh\nif [ \"$1\" = \"--print\" ] && [ \"$2\" = \"sysroot\" ]; then printf '%s\\n' '" + sysroot + "'; exit 0; fi\nprintf 'fixture-rustc\\n'\n"
+	for path, body := range map[string]string{
+		filepath.Join(cargoBin, "rustc"):   shimScript,
+		filepath.Join(cargoBin, "cargo"):   "#!/bin/sh\nexit 1\n",
+		filepath.Join(sysrootBin, "rustc"): shimScript,
+		filepath.Join(sysrootBin, "cargo"): "#!/bin/sh\nprintf 'fixture-cargo\\n'\n",
+	} {
+		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("CARGO_HOME", cargo)
+	t.Setenv("PATH", cargoBin)
+	profile := darwinNativeProfile{readTrees: []string{worker, project}, writeTrees: []string{worker}}
+	path, err := installDarwinWorkerTools(t.Context(), worker, "", &profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := profile.sandboxedCommand(filepath.Join(root, "rust.sbpl"), "/bin/sh", project,
+		[]string{"PATH=" + path, "HOME=" + worker}, []string{"-ec", `
+rustc --version
+cargo --version
+if /bin/cat "$1" 2>/dev/null; then exit 11; fi
+if [ -d "$2" ] && /bin/ls "$2" >/dev/null 2>&1; then exit 12; fi
+`, "fixture", creds, cargo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "fixture-rustc") || !strings.Contains(string(out), "fixture-cargo") {
+		t.Fatalf("rust sysroot sandbox failed: %v\n%s", err, out)
 	}
 }
 

@@ -53,8 +53,8 @@ func testPiNativeInstalledDarwinProvider(t *testing.T, rejectLease bool) {
 		t.Fatal("the installed Pi fixture needs zstd to inspect compressed synthetic model requests")
 	}
 	binding := inspectExecutable("pi", binaryPath)
-	if binding == nil || binding.selection.Version != "1.5.2" {
-		t.Fatal("the fixture needs the official standalone Pi 1.5.2 install")
+	if binding == nil || !binding.fromMetadata {
+		t.Fatal("the fixture needs the standalone Pi install")
 	}
 	binding.contentSHA256 = binding.digest(t.Context())
 	if binding.contentSHA256 == "" {

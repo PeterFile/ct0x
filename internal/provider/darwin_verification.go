@@ -20,11 +20,11 @@ var _ domain.DarwinVerificationProvider = (*Registry)(nil)
 const darwinPiVerifierScratchPrefix = "pi-verifier-"
 
 func (*Provider) SupportsDarwinVerification(id string) bool {
-	return runtime.GOOS == "darwin" && id == "codex"
+	return runtime.GOOS == "darwin" && (id == "codex" || id == "pi")
 }
 
 func (p *Provider) InspectDarwinVerification(ctx context.Context, lease domain.DarwinVerificationLease) (domain.ProcessState, error) {
-	if !p.SupportsDarwinVerification("codex") {
+	if runtime.GOOS != "darwin" {
 		return "", domain.Unavailable
 	}
 	if !validDarwinVerificationTarget(lease.Target) || !verificationDigest(lease.ScopeHash, 32) || lease.ScratchKey == "" ||
