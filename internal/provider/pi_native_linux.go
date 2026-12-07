@@ -25,11 +25,16 @@ type piNativeTools struct {
 
 func startPiNativeTools(ctx context.Context, req domain.RunRequest, brokerDir string, spec localsandbox.Spec,
 	diagnostics *os.File, notify func(domain.ProviderEvent) error) (*piNativeTools, error) {
+	return startPiNativeToolsWithRelay(ctx, req, brokerDir, spec, nil, diagnostics, notify)
+}
+
+func startPiNativeToolsWithRelay(ctx context.Context, req domain.RunRequest, brokerDir string, spec localsandbox.Spec,
+	relay *localsandbox.PrivateLoopback, diagnostics *os.File, notify func(domain.ProviderEvent) error) (*piNativeTools, error) {
 	tools, err := newPiNativeTools(brokerDir)
 	if err != nil {
 		return nil, err
 	}
-	err = tools.start(ctx, req, spec, diagnostics, notify)
+	err = tools.startWithRelay(ctx, req, spec, relay, diagnostics, notify)
 	if err != nil {
 		_, closeErr := tools.Close()
 		return tools, errors.Join(err, closeErr)
@@ -66,7 +71,7 @@ func newPiNativeTools(brokerDir string) (*piNativeTools, error) {
 	return tools, nil
 }
 
-func (tools *piNativeTools) start(ctx context.Context, req domain.RunRequest, spec localsandbox.Spec,
+func (tools *piNativeTools) startWithRelay(ctx context.Context, req domain.RunRequest, spec localsandbox.Spec, relay *localsandbox.PrivateLoopback,
 	diagnostics *os.File, notify func(domain.ProviderEvent) error) error {
 	if req.NativeScope == nil || req.CWD != req.NativeScope.WorkingDir || notify == nil {
 		return domain.Invalid
@@ -76,7 +81,7 @@ func (tools *piNativeTools) start(ctx context.Context, req domain.RunRequest, sp
 		return err
 	}
 	spec.ProtectedPaths = append(spec.ProtectedPaths, filepath.Dir(tools.SocketPath))
-	tools.worker, err = startNativeWorker(ctx, req, binary, []string{piNativeWorkerArg}, spec, tools.workerIn, tools.workerOut, diagnostics, notify)
+	tools.worker, err = startNativeWorkerWithRelay(ctx, req, binary, []string{piNativeWorkerArg}, spec, relay, tools.workerIn, tools.workerOut, diagnostics, notify)
 	_ = tools.workerIn.Close()
 	_ = tools.workerOut.Close()
 	if err != nil {

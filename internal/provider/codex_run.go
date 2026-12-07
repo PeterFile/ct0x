@@ -24,6 +24,7 @@ type nativeScope struct {
 	binary                                             domain.ProviderSelection
 	binding                                            *executableBinding
 	cwd, model, effort, instructions, cacheKey, mcpURL string
+	networkMode                                        domain.NetworkMode
 	trust                                              domain.TrustLevel
 }
 
@@ -70,7 +71,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	if req.OrdinaryKernel && (req.NativeScope != nil || binding == nil || (event == nil && !compact) || !binary.Bound()) {
 		return r, ordinaryCodexUnavailable
 	}
-	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.Trust}
+	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.NetworkMode, req.Trust}
 	bind := binding.launchGate(event)
 	claim := sha256.Sum256([]byte(req.ClaimToken))
 	reusable := !req.OrdinaryKernel && req.NativeScope == nil && !compact && !req.SingleUse && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""

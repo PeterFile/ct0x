@@ -1,6 +1,7 @@
 package localsandbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,6 +104,109 @@ func TestLinuxPrivateLoopbackScope(t *testing.T) {
 		if err != nil || string(got) != "untouched synthetic fixture" {
 			t.Fatalf("host fixture changed: %q %v", got, err)
 		}
+	}
+
+	t.Run("tunnel", func(t *testing.T) {
+		tunnelSocket := filepath.Join(root, "tunnel.sock")
+		tunnelBroker, err := net.ListenUnix("unix", &net.UnixAddr{Name: tunnelSocket, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tunnelBroker.Close()
+		if err := os.Chmod(tunnelSocket, 0600); err != nil {
+			t.Fatal(err)
+		}
+		caFile := filepath.Join(root, "public-ca.pem")
+		if err := os.WriteFile(caFile, []byte("SYNTHETIC-PUBLIC-EGRESS-CA\n"), 0400); err != nil {
+			t.Fatal(err)
+		}
+		tunnelEnv := filepath.Join(profile, "tunnel-env.json")
+		if err := os.WriteFile(tunnelEnv, []byte(`[]`), 0400); err != nil {
+			t.Fatal(err)
+		}
+		serverErr := make(chan error, 1)
+		go func() {
+			conn, err := tunnelBroker.Accept()
+			if err != nil {
+				serverErr <- err
+				return
+			}
+			defer conn.Close()
+			got, err := io.ReadAll(conn)
+			if err != nil {
+				serverErr <- err
+				return
+			}
+			if string(got) != "ping-via-tunnel\n" {
+				serverErr <- fmt.Errorf("unexpected tunnel request %q", got)
+				return
+			}
+			if _, err := io.WriteString(conn, "pong-via-tunnel\n"); err != nil {
+				serverErr <- err
+				return
+			}
+			serverErr <- nil
+		}()
+
+		tunnelPort := port + 1
+		if addr.Port == int(tunnelPort) {
+			tunnelPort++
+		}
+		tunnelCmd, err := CommandWithPrivateLoopback(exe,
+			[]string{"-test.run=^TestLinuxPrivateLoopbackTunnelPayload$", "--", fmt.Sprintf("127.0.0.1:%d", tunnelPort)},
+			Spec{WorkingDir: work, PrivateDir: profile, WritableRoots: []string{work}},
+			PrivateLoopback{Socket: tunnelSocket, Port: tunnelPort, EnvFile: tunnelEnv, Tunnel: true, CAFile: caFile})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tunnelCmd, tunnelAttest := startSandboxCommand(t, tunnelCmd, nil)
+		if err := tunnelAttest.Permit(); err != nil {
+			t.Fatal(err)
+		}
+		if err := tunnelCmd.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		tunnelEnded, tunnelCancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer tunnelCancel()
+		if err := tunnelAttest.Drained(tunnelEnded); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-serverErr; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestLinuxPrivateLoopbackTunnelPayload(t *testing.T) {
+	args := flag.Args()
+	if len(args) != 1 {
+		t.Skip("runs only as a private loopback tunnel payload")
+	}
+	ca, err := os.ReadFile("/.agent-workspace/public-egress-ca.pem")
+	if err != nil || !bytes.Equal(ca, []byte("SYNTHETIC-PUBLIC-EGRESS-CA\n")) {
+		t.Fatalf("public-egress-ca mismatch: %q %v", ca, err)
+	}
+	if err := os.WriteFile("/.agent-workspace/public-egress-ca.pem", []byte("tamper"), 0600); !errors.Is(err, syscall.EROFS) && !notAccessible(err) {
+		t.Fatalf("public-egress-ca is writable: %v", err)
+	}
+	conn, err := net.DialTimeout("tcp4", args[0], 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn, "ping-via-tunnel\n"); err != nil {
+		t.Fatal(err)
+	}
+	tcpConn, ok := conn.(*net.TCPConn)
+	if !ok {
+		t.Fatalf("expected *net.TCPConn, got %T", conn)
+	}
+	if err := tcpConn.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := io.ReadAll(conn)
+	if err != nil || string(reply) != "pong-via-tunnel\n" {
+		t.Fatalf("tunnel reply = %q, err=%v", reply, err)
 	}
 }
 

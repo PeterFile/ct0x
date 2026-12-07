@@ -78,7 +78,7 @@ func (dial darwinPublicEgressDial) tunnel(ctx context.Context, _, destination st
 	if literal, err := netip.ParseAddr(host); err == nil {
 		addresses = []netip.Addr{literal}
 	} else {
-		name, ok := darwinPublicDNSName(host)
+		name, ok := publicEgressDNSName(host)
 		if !ok {
 			return nil, domain.Forbidden
 		}
@@ -91,7 +91,7 @@ func (dial darwinPublicEgressDial) tunnel(ctx context.Context, _, destination st
 		return nil, domain.Forbidden
 	}
 	for _, address := range addresses {
-		if !darwinPublicAddress(address) {
+		if !publicEgressAddress(address) {
 			return nil, domain.Forbidden
 		}
 	}
@@ -117,77 +117,14 @@ func (dial darwinPublicEgressDial) tunnel(ctx context.Context, _, destination st
 	return nil, domain.Unavailable
 }
 
-func darwinPublicDNSName(host string) (string, bool) {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	labels := strings.Split(host, ".")
-	if len(labels) < 2 || len(host) > 253 {
-		return "", false
-	}
-	for _, suffix := range []string{".localhost", ".local", ".home.arpa", ".internal", ".in-addr.arpa", ".ip6.arpa"} {
-		if strings.HasSuffix(host, suffix) {
-			return "", false
-		}
-	}
-	for _, label := range labels {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return "", false
-		}
-		for _, c := range label {
-			if c != '-' && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') {
-				return "", false
-			}
-		}
-	}
-	tld := labels[len(labels)-1]
-	if tld[0] < 'a' || tld[0] > 'z' {
-		return "", false
-	}
-	return host + ".", true
-}
-
-var darwinPublicIPv6 = netip.MustParsePrefix("2000::/3")
-
-var darwinNonPublicRanges = [...]netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("192.88.99.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001::/23"),
-	netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2002::/16"),
-	netip.MustParsePrefix("3fff::/20"),
-}
-
-func darwinPublicAddress(address netip.Addr) bool {
-	if !address.IsGlobalUnicast() || address.IsPrivate() || address.Is4In6() || address.Zone() != "" ||
-		(address.Is6() && !darwinPublicIPv6.Contains(address)) {
-		return false
-	}
-	for _, prefix := range darwinNonPublicRanges {
-		if prefix.Contains(address) {
-			return false
-		}
-	}
-	return true
-}
-
 type darwinEgressRoute struct {
 	iface   string
 	gateway string
 }
 
 func darwinPublicInterface(ctx context.Context, address netip.Addr) (*net.Interface, error) {
-	addresses, err := net.InterfaceAddrs()
-	if err != nil {
+	if contained, err := hostInterfaceContains(address); err != nil || contained {
 		return nil, domain.Forbidden
-	}
-	for _, local := range addresses {
-		prefix, err := netip.ParsePrefix(local.String())
-		if err != nil {
-			return nil, domain.Forbidden
-		}
-		if prefix.Contains(address) {
-			return nil, domain.Forbidden
-		}
 	}
 	family := "-inet"
 	if address.Is6() {

@@ -174,9 +174,18 @@ func piNativeBash(req piNativeRequest, writer *json.Encoder) piNativeEvent {
 	cmd := exec.Command(shell, "-c", *req.Command)
 	cmd.Dir = *req.CWD
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR"),
-		"LC_ALL=C", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off"}
+		"LC_ALL=C", "GOTOOLCHAIN=local", "GIT_OPTIONAL_LOCKS=0"}
 	if cache := os.Getenv("GOCACHE"); cache != "" {
 		cmd.Env = append(cmd.Env, "GOCACHE="+cache)
+	}
+	if os.Getenv("HTTPS_PROXY") != "" {
+		for _, key := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "AW_PUBLIC_EGRESS_CA", "NODE_EXTRA_CA_CERTS", "GIT_PROXY_SSL_CAINFO"} {
+			if value := os.Getenv(key); value != "" {
+				cmd.Env = append(cmd.Env, key+"="+value)
+			}
+		}
+	} else {
+		cmd.Env = append(cmd.Env, "GOPROXY=off", "GOSUMDB=off")
 	}
 	output := &piNativeShellWriter{encoder: writer, id: req.ID, sequence: 0, remaining: piNativeShellOutputLimit}
 	cmd.Stdout, cmd.Stderr = output, output

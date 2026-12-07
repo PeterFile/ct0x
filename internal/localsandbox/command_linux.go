@@ -158,6 +158,22 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 	if !workdirGranted {
 		return nil, fmt.Errorf("工作目录不在授权范围内")
 	}
+	if relay != nil && relay.Tunnel {
+		const sslCertsDir = "/etc/ssl/certs"
+		if resolvedCerts, certErr := filepath.EvalSymlinks(sslCertsDir); certErr == nil {
+			if err := exclude(resolvedCerts, protected); err != nil {
+				return nil, err
+			}
+			if err := addDirectory(mounts, resolvedCerts, false); err != nil {
+				return nil, err
+			}
+			if resolvedCerts != sslCertsDir {
+				aliases = append(aliases, alias{sslCertsDir, resolvedCerts})
+			}
+		} else if !os.IsNotExist(certErr) {
+			return nil, certErr
+		}
+	}
 	for _, root := range mounts {
 		if root.Write && within(root.Path, executable) {
 			return nil, fmt.Errorf("工作程序必须置于只读工具范围")
@@ -225,6 +241,10 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 			return nil, err
 		}
 		argv = append(argv, "--ro-bind", relay.Socket, loopbackSocketPath)
+		if plan.Relay.CA != nil {
+			argv = append(argv, "--ro-bind", plan.Relay.CA.Path, loopbackCAPath)
+			plan.ReadFiles = append(plan.ReadFiles, loopbackCAPath)
+		}
 		for _, path := range []string{"/proc/kcore", "/proc/kmsg", "/proc/keys", "/proc/sysrq-trigger", "/proc/timer_list",
 			"/proc/iomem", "/proc/ioports", "/proc/kallsyms", "/proc/sched_debug"} {
 			if _, err := os.Lstat(path); err == nil {

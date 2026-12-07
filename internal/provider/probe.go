@@ -362,7 +362,7 @@ func piProbeCommand(path, dir, source string, modelArgs ...string) (*exec.Cmd, e
 		return nil, err
 	}
 	args := []string{"--mode", "rpc", "--offline", "--no-approve", "--no-session", "--no-context-files", "--no-skills",
-		"--no-prompt-templates", "--no-themes", "--no-extensions", "--no-builtin-tools", "--no-mcp"}
+		"--no-prompt-templates", "--no-themes", "--no-extensions", "--no-tools", "--no-mcp"}
 	cmd := piProbeIsolatedCommand(path, append(args, modelArgs...), dir)
 	cmd.Env = piProbeEnvironment(home, dir)
 	return cmd, nil

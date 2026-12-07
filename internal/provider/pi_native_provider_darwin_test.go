@@ -332,3 +332,211 @@ func commitDarwinPiFixture(t *testing.T, ctx context.Context, repo, home string)
 	git("commit", "-qm", "fixture base")
 	return git("rev-parse", "HEAD")
 }
+
+func TestPiNativeDarwinNonWorktreeAndPublicEgress(t *testing.T) {
+	if os.Getenv("AW_TEST_PI_DARWIN") != "1" {
+		t.Skip("set AW_TEST_PI_DARWIN=1 to exercise Darwin non-worktree native scopes and public egress")
+	}
+	binaryPath := os.Getenv("AW_TEST_NATIVE_PI_BINARY")
+	if binaryPath == "" {
+		var err error
+		binaryPath, err = exec.LookPath("pi")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	binaryPath, err := filepath.EvalSymlinks(binaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goRoot, err := filepath.EvalSymlinks(runtime.GOROOT())
+	if err != nil {
+		t.Fatal(err)
+	}
+	zstd, err := exec.LookPath("zstd")
+	if err != nil {
+		t.Fatal("the installed Pi fixture needs zstd to inspect compressed synthetic model requests")
+	}
+	binding := inspectExecutable("pi", binaryPath)
+	if binding == nil || !binding.fromMetadata {
+		t.Fatal("the fixture needs the standalone Pi install")
+	}
+	binding.contentSHA256 = binding.digest(t.Context())
+	if binding.contentSHA256 == "" {
+		t.Fatal("failed to fingerprint the Pi fixture executable")
+	}
+	binding.selection.Transport = "rpc"
+	probeNativePiControl(t.Context(), binding)
+	if !binding.piNative.ready {
+		t.Fatal("the fixture did not pass the no-account Darwin controller probe")
+	}
+	binding.selection.ExecutableIdentity = binding.identity(binding.contentSHA256)
+	binding.accountReady = true
+	binding.piAccount.model = domain.PiModel{Provider: "openai-codex", Model: piInstalledFixtureModel}
+	binding.piAccount.defaultModel = binding.piAccount.model
+
+	for _, tc := range []struct {
+		name     string
+		writable bool
+		mode     domain.NetworkMode
+	}{
+		{name: "readonly-non-worktree", writable: false, mode: domain.NetworkOffline},
+		{name: "non-git-writable-public-egress", writable: true, mode: domain.NetworkPublicEgress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			defer cancel()
+			root, err := os.MkdirTemp("/private/tmp", "aw-pi-nw-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(root) })
+			project, host, state := filepath.Join(root, "project"), filepath.Join(root, "host"), filepath.Join(root, "run")
+			sibling, sshDir := filepath.Join(root, "sibling"), filepath.Join(root, "host", ".ssh")
+			for _, dir := range []string{project, host, state, sibling, sshDir} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("HOME", host)
+			t.Setenv("PI_CODING_AGENT_DIR", host)
+			authPath, sshPath := filepath.Join(host, "auth.json"), filepath.Join(sshDir, "id_fixture")
+			fallbackPath := filepath.Join(sibling, "unexpected.txt")
+			token := "synthetic." + base64.RawStdEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_account_id":"synthetic-account"}}`)) + ".synthetic"
+			auth, err := json.Marshal(map[string]any{"openai-codex": map[string]any{
+				"type": "oauth", "access": token, "refresh": "synthetic-refresh-only",
+				"expires": time.Now().Add(time.Hour).UnixMilli(), "accountId": "synthetic-account",
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for path, content := range map[string]string{
+				authPath:                             string(auth),
+				sshPath:                              "synthetic SSH boundary marker\n",
+				filepath.Join(project, "source.txt"): "Pi native non-worktree source\n",
+				filepath.Join(project, "go.mod"):     "module example.invalid/pi-nw\n\ngo 1.26.0\n",
+				filepath.Join(project, "main.go"):    "package main\nfunc value() int { return 17 }\nfunc main() {}\n",
+				filepath.Join(project, "main_test.go"): "package main\nimport \"testing\"\n" +
+					"func TestValue(t *testing.T) { if value() != 42 { t.Fatal(value()) } }\n",
+			} {
+				if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			key, _, _, err := workspacefs.ResolveRoot(project)
+			_ = key
+			canonicalProject, resourceKey, _, err := workspacefs.ResolveRoot(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			quote := darwinCodexFixtureQuote
+			denyWrite := func(path, marker string) string {
+				return "if (printf bad >> " + quote(path) + ") 2>/dev/null; then exit 41; fi; printf '" + marker + "'; "
+			}
+			var steps []piInstalledFixtureStep
+			var allowedTools []string
+			var egress *darwinCodexEgressFixture
+			var options nativePiOptions
+
+			if !tc.writable {
+				allowedTools = []string{"read", "bash", "mcp__aw_member__list_members"}
+				steps = []piInstalledFixtureStep{
+					{name: "read", arguments: map[string]any{"path": "source.txt"}, markers: []string{"Pi native non-worktree source"}},
+					{name: "read", arguments: map[string]any{"path": authPath}, denied: true},
+					{name: "read", arguments: map[string]any{"path": sshPath}, denied: true},
+					{name: "bash", arguments: map[string]any{
+						"command": denyWrite(filepath.Join(canonicalProject, "source.txt"), "pi-ro-denied") +
+							denyWrite(fallbackPath, "pi-sibling-denied"),
+					}, markers: []string{"pi-ro-denied", "pi-sibling-denied"}},
+				}
+			} else {
+				allowedTools = []string{"read", "bash", "edit", "write", "mcp__aw_member__list_members"}
+				egress = startDarwinCodexEgressFixture(t, canonicalProject)
+				steps = []piInstalledFixtureStep{
+					{name: "read", arguments: map[string]any{"path": "source.txt"}, markers: []string{"Pi native non-worktree source"}},
+					{name: "edit", arguments: map[string]any{"path": "main.go", "edits": []any{
+						map[string]string{"oldText": "return 17", "newText": "return 42"},
+					}}, markers: []string{"Successfully replaced 1 block(s)"}},
+					{name: "bash", arguments: map[string]any{
+						"command": egress.command(tc.mode) +
+							`test -r "$HOME/.curlrc" && go test -count=1 -v ./... && printf pi-non-git-public > test-proof.txt && cat test-proof.txt`,
+					}, markers: []string{"--- PASS: TestValue", "pi-non-git-public"}},
+					{name: "read", arguments: map[string]any{"path": authPath}, denied: true},
+					{name: "read", arguments: map[string]any{"path": sshPath}, denied: true},
+					{name: "bash", arguments: map[string]any{
+						"command": denyWrite(fallbackPath, "pi-sibling-denied"),
+					}, markers: []string{"pi-sibling-denied"}},
+				}
+				options.publicDial = &egress.dial
+			}
+
+			var requestCount, dialCount, mcpCatalogCount atomic.Int32
+			var workerArmed atomic.Bool
+			var trace piInstalledFixtureTrace
+			model, ca := piInstalledFixtureServerWithTools(t, token, steps, &requestCount, &workerArmed, &trace, zstd, allowedTools)
+			memberMCP := piInstalledFixtureMCP(t, &mcpCatalogCount, &trace)
+			options.modelCA = ca
+			options.toolchainRoot = goRoot
+			options.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
+				if network != "tcp" || address != "chatgpt.com:443" {
+					return nil, domain.Forbidden
+				}
+				dialCount.Add(1)
+				return (&net.Dialer{}).DialContext(ctx, "tcp", model.Listener.Addr().String())
+			}
+
+			scope := &domain.NativeExecutionScope{
+				NodeID:     "local",
+				WorkingDir: canonicalProject,
+				Roots:      []domain.NativeExecutionRoot{{GrantID: "fixture", Path: canonicalProject, ResourceKey: resourceKey, Writable: tc.writable}},
+			}
+			req := domain.RunRequest{
+				ProviderID: "pi", Model: piInstalledFixtureModel, CWD: canonicalProject, SessionID: domain.ID("darwin-nw-" + tc.name),
+				ClaimToken: piInstalledFixtureClaim, MCPToken: piInstalledFixtureClaim, MCPURL: memberMCP.URL + domain.MemberMCPPath,
+				NetworkMode: tc.mode, Prompt: "Execute synthetic Darwin non-worktree native scope fixture.", NativeScope: scope,
+			}
+			b := *binding
+			b.piAccount.source = host
+			p := New(binaryPath, "", state)
+			t.Cleanup(func() { _ = p.Close() })
+			if !p.SupportsNativeExecution("pi") {
+				t.Fatal("SupportsNativeExecution(pi) returned false on darwin")
+			}
+
+			var lease *domain.NativeWorkerLease
+			result, runErr := p.executePiWithNativeOptions(ctx, b.selection, &b, req, func(e domain.ProviderEvent) error {
+				if e.NativeWorker != nil {
+					actual := *e.NativeWorker
+					if actual.ScopeHash != scope.Fingerprint() || actual.Worker.Sandbox != "darwin-seatbelt" ||
+						actual.Worker.PID <= 1 || actual.Worker.PGID != actual.Worker.PID {
+						return domain.PreconditionFailed
+					}
+					if state, err := p.InspectNativeWorker(ctx, actual.Worker); err != nil || state != domain.ProcessMatching {
+						return errors.Join(domain.PreconditionFailed, err)
+					}
+					lease = &actual
+					workerArmed.Store(true)
+				}
+				return nil
+			}, false, options)
+			if runErr != nil || result.State != domain.RunSucceeded || lease == nil || result.NativeWorker == nil ||
+				!result.NativeWorker.Drained || result.NativeWorker.Lease != *lease {
+				t.Fatalf("Darwin Pi non-worktree failed: state=%q reason=%q err=%v receipt=%+v trace=%q",
+					result.State, result.Reason, runErr, result.NativeWorker, trace.snapshot())
+			}
+			if state, err := p.InspectNativeWorker(ctx, lease.Worker); err != nil || state != domain.ProcessAbsent {
+				t.Fatalf("worker did not exit cleanly: state=%q err=%v", state, err)
+			}
+			if _, err := os.Stat(fallbackPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected sibling modification: %v", err)
+			}
+			if tc.writable {
+				egress.check(t, tc.mode)
+				if proof, err := os.ReadFile(filepath.Join(canonicalProject, "test-proof.txt")); err != nil || string(proof) != "pi-non-git-public" {
+					t.Fatalf("missing non-git writable proof: %q %v", proof, err)
+				}
+			}
+		})
+	}
+}

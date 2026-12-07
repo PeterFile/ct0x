@@ -3,16 +3,38 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/localsandbox"
 	"agentworkspace/internal/workspacefs"
+	"golang.org/x/sys/unix"
 )
+
+func linuxWorkerInPrivateSandbox() bool {
+	noNewPrivs, nnpErr := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0)
+	if nnpErr != nil || noNewPrivs != 1 {
+		return false
+	}
+	ppid := os.Getppid()
+	if ppid == 1 {
+		return true
+	}
+	if ppid <= 1 {
+		return false
+	}
+	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", ppid))
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(string(cmdline), "/.agent-workspace/jail\x00agent-workspace-linux-jail\x00")
+}
 
 type nativeWorker struct {
 	cmd         *exec.Cmd
@@ -22,7 +44,12 @@ type nativeWorker struct {
 }
 
 func startNativeWorker(ctx context.Context, request domain.RunRequest, executable string, args []string,
-	spec localsandbox.Spec, in, out, diagnostics *os.File, notify func(domain.ProviderEvent) error, inherited ...*os.File) (worker *nativeWorker, err error) {
+	spec localsandbox.Spec, in, out, diagnostics *os.File, notify func(domain.ProviderEvent) error, inherited ...*os.File) (*nativeWorker, error) {
+	return startNativeWorkerWithRelay(ctx, request, executable, args, spec, nil, in, out, diagnostics, notify, inherited...)
+}
+
+func startNativeWorkerWithRelay(ctx context.Context, request domain.RunRequest, executable string, args []string,
+	spec localsandbox.Spec, relay *localsandbox.PrivateLoopback, in, out, diagnostics *os.File, notify func(domain.ProviderEvent) error, inherited ...*os.File) (worker *nativeWorker, err error) {
 	if request.NativeScope == nil || notify == nil {
 		return nil, domain.Invalid
 	}
@@ -54,7 +81,14 @@ func startNativeWorker(ctx context.Context, request domain.RunRequest, executabl
 			spec.ReadOnlyRoots = append(spec.ReadOnlyRoots, root.Path)
 		}
 	}
-	cmd, err := localsandbox.Command(executable, args, spec)
+	var cmd *exec.Cmd
+	if relay != nil {
+		configured := *relay
+		configured.InheritedFDs = len(inherited)
+		cmd, err = localsandbox.CommandWithPrivateLoopback(executable, args, spec, configured)
+	} else {
+		cmd, err = localsandbox.Command(executable, args, spec)
+	}
 	if err != nil {
 		return nil, err
 	}

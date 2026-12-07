@@ -71,19 +71,30 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 	if err := setCodexSessionConfig(dir, home, req); err != nil {
 		return nil, err
 	}
-	cmd := isolatedCommand(path, codexAppServerArgs(), []string{dir, home}, protected)
+	cmd := isolatedCommand(path, codexAppServerArgs(req), []string{dir, home}, protected)
 	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
 	return cmd, nil
 }
 
-func codexAppServerArgs() []string {
+func allowPublicEgress(req domain.RunRequest) bool {
+	return req.NetworkMode == domain.NetworkPublicEgress && req.DarwinVerification == nil &&
+		!strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath)
+}
+
+func codexAppServerArgs(req domain.RunRequest) []string {
 	args := []string{}
-	for _, feature := range strings.Fields("plugins apps hooks shell_tool view_image unified_exec multi_agent multi_agent_v2 code_mode code_mode_only code_mode_only_strict_3p_tools code_mode_host tool_suggest") {
+	for _, feature := range strings.Fields("apps hooks shell_tool unified_exec multi_agent multi_agent_v2 code_mode code_mode_only code_mode_only_strict_3p_tools code_mode_host tool_suggest") {
 		args = append(args, "-c", "features."+feature+"=false")
 	}
+	pluginsFlag, webSearch := "features.plugins=false", `web_search="disabled"`
+	if allowPublicEgress(req) {
+		pluginsFlag, webSearch = "features.plugins=true", `web_search="live"`
+	}
 	args = append(args,
+		"-c", pluginsFlag,
+		"-c", "features.view_image=true",
 		"-c", "agents.enabled=false",
-		"-c", `web_search="disabled"`,
+		"-c", webSearch,
 		"-c", `cli_auth_credentials_store="file"`,
 		"-c", "analytics.enabled=false",
 		"-c", "notify=[]",
@@ -91,6 +102,45 @@ func codexAppServerArgs() []string {
 		"-c", `approval_policy="never"`,
 		"-c", `sandbox_mode="read-only"`)
 	return append(args, "app-server", "--listen", "stdio://")
+}
+
+func nativeCodexTOMLConfig(req domain.RunRequest, extraFeatures, extraSections string) string {
+	webSearch, plugins := `"disabled"`, "false"
+	if allowPublicEgress(req) {
+		webSearch, plugins = `"live"`, "true"
+	}
+	return fmt.Sprintf(`approval_policy = "never"
+check_for_update_on_startup = false
+cli_auth_credentials_store = "file"
+web_search = %s
+notify = []
+project_doc_max_bytes = 0
+[agents]
+enabled = false
+[analytics]
+enabled = false
+[features]
+plugins = %s
+apps = false
+hooks = false
+shell_tool = true
+unified_exec = true
+view_image = true
+multi_agent_v2 = false
+code_mode = false
+%srespect_system_proxy = false
+system_proxy_fallback = false
+%s`, webSearch, plugins, extraFeatures, extraSections)
+}
+
+func codexWorkerShellConfig(inherit string, env []string) string {
+	var config strings.Builder
+	fmt.Fprintf(&config, "\n[shell_environment_policy]\ninherit = %q\n[shell_environment_policy.set]\n", inherit)
+	for _, pair := range env {
+		key, value, _ := strings.Cut(pair, "=")
+		fmt.Fprintf(&config, "%s = %q\n", key, value)
+	}
+	return config.String()
 }
 
 func setCodexSessionConfig(dir, home string, req domain.RunRequest) error {

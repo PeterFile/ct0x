@@ -118,7 +118,7 @@ func prepareLinuxOrdinaryCodex(ctx context.Context, binding *executableBinding, 
 		return nil, err
 	}
 	args := []string{"-c", "check_for_update_on_startup=false", "-c", "features.respect_system_proxy=false", "-c", "features.system_proxy_fallback=false"}
-	args = append(args, codexAppServerArgs()...)
+	args = append(args, codexAppServerArgs(req)...)
 	cmd, err := nativeCodexControlCommand(binding.selection.Path, append(args, "--strict-config"), spec)
 	if err != nil {
 		return nil, err
