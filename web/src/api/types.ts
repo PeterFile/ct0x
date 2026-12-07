@@ -857,6 +857,7 @@ export interface ReconcileDetail extends ReconcileHash {
   path: string;
   preimage_unverified?: boolean;
   effects?: WorkspaceOperationEffect[];
+  effects_incomplete?: boolean;
 }
 
 export interface NativeReconcileReview {
@@ -908,6 +909,7 @@ export interface WorkspaceOperation {
   error_code?: string;
   created_at: Timestamp;
   finished_at?: Timestamp;
+  effects?: WorkspaceOperationEffect[];
 }
 
 export interface WorkspaceRead {

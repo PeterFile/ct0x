@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"time"
@@ -541,6 +542,7 @@ type ReconcileDetail struct {
 	PreimageUnverified bool                       `json:"preimage_unverified,omitempty"`
 	Effects            []WorkspaceOperationEffect `json:"effects,omitempty"`
 	EffectsRevision    string                     `json:"effects_revision,omitempty"`
+	EffectsIncomplete  bool                       `json:"effects_incomplete,omitempty"`
 }
 
 type NativeReconcileReview struct {
@@ -598,6 +600,7 @@ type WorkspaceOperation struct {
 	CreatedAt      time.Time                  `json:"created_at"`
 	FinishedAt     *time.Time                 `json:"finished_at,omitempty"`
 	Effects        []WorkspaceOperationEffect `json:"effects,omitempty"`
+	FileMovePlan   json.RawMessage            `json:"-"`
 }
 
 type WorkspacePathState struct {

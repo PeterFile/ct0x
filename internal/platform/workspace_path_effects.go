@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 
 	"agentworkspace/internal/domain"
@@ -19,9 +20,12 @@ func workspacePathStatesMatch(want, got domain.WorkspacePathState) bool {
 		slices.Equal(want.Entries, got.Entries)
 }
 
-func observeWorkspaceOperation(ctx context.Context, root *workspacefs.Root, op domain.WorkspaceOperation, limit int64) (observation, error) {
+func observeWorkspaceOperation(ctx context.Context, root *workspacefs.Root, op domain.WorkspaceOperation, limit int64, confirmed bool) (observation, error) {
 	if len(op.Effects) == 0 {
 		return observation{}, domain.PreconditionFailed
+	}
+	if op.Kind == "rename" {
+		return observeWorkspaceMove(ctx, root, op, limit, confirmed)
 	}
 	out := observation{detail: domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash,
 		PreimageExists: op.PreimageExists, PreimageUnverified: exchangePreimageUnverified(op.ErrorCode)}}
@@ -44,5 +48,49 @@ func observeWorkspaceOperation(ctx context.Context, root *workspacefs.Root, op d
 		out.detail.Effects = out.effects
 		out.detail.EffectsRevision = hash(string(auditPayload(out.effects)))
 	}
+	return out, nil
+}
+
+func observeWorkspaceMove(ctx context.Context, root *workspacefs.Root,
+	op domain.WorkspaceOperation, limit int64, confirmed bool) (observation, error) {
+	var plan workspacefs.FileMutationPlan
+	if err := json.Unmarshal(op.FileMovePlan, &plan); err != nil || plan.SourceBefore.Path != op.Path ||
+		op.PreimageHash != plan.SourceBefore.SHA256 || op.PreimageSize != plan.SourceBefore.Size || len(op.Effects) != 2 {
+		return observation{}, domain.PreconditionFailed
+	}
+	actual, err := root.ObserveFileMutation(ctx, plan, limit)
+	if err != nil {
+		return observation{}, domain.Problem{Code: domain.PreconditionFailed, Message: "无法核验路径操作的原文件或目标，执行锁仍保留"}
+	}
+	before, after := actual.MatchesBefore(plan), actual.MatchesAfter(plan)
+	complete := (before || after) && op.ErrorCode != workspaceMoveDisplaced
+	if confirmed && complete && after {
+		actual, err = root.VerifyFileMutation(ctx, plan, limit)
+		if err != nil {
+			return observation{}, domain.Problem{Code: domain.PreconditionFailed, Message: "无法同步并复核路径操作，执行锁仍保留"}
+		}
+		before, after = actual.MatchesBefore(plan), actual.MatchesAfter(plan)
+		complete = after
+	}
+	out := observation{sameBefore: before, sameAfter: after, detail: domain.ReconcileDetail{
+		OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash, PreimageExists: op.PreimageExists,
+		ObservedHash: actual.Source.SHA256, ObservedExists: actual.Source.Kind != "absent",
+		EffectsRevision: hash(string(auditPayload(actual))), EffectsIncomplete: !complete,
+	}, size: actual.Source.Size}
+	for _, effect := range op.Effects {
+		var observed workspacefs.CreateTreeEffect
+		switch {
+		case effect.Path == plan.SourceBefore.Path:
+			observed = actual.Source
+		case effect.Path == plan.Destination:
+			observed = actual.Destination
+		default:
+			return observation{}, domain.PreconditionFailed
+		}
+		state := createTreePathState(observed)
+		effect.Observed = &state
+		out.effects = append(out.effects, effect)
+	}
+	out.detail.Effects = out.effects
 	return out, nil
 }

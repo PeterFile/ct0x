@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -378,10 +379,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			for _, op := range snapshot.operations {
 				var o observation
 				var err error
+				confirmed := in.Mode == domain.ReconcileConfirmedWrite
 				if snapshot.volume != nil {
-					o, err = s.observeVolumeOperation(ctx, snapshot.turn, fencedVolume, op)
+					o, err = s.observeVolumeOperation(ctx, snapshot.turn, fencedVolume, op, confirmed)
 				} else {
-					o, err = s.observeOperation(ctx, snapshot.grants, op)
+					o, err = s.observeOperation(ctx, snapshot.grants, op, confirmed)
 				}
 				if err != nil {
 					probeErr = err
@@ -443,7 +445,8 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			return out, domain.PreconditionFailed
 		}
 		for i, op := range pending {
-			if string(auditPayload(op)) != string(auditPayload(snapshot.operations[i])) {
+			if string(auditPayload(op)) != string(auditPayload(snapshot.operations[i])) ||
+				!bytes.Equal(op.FileMovePlan, snapshot.operations[i].FileMovePlan) {
 				return out, domain.PreconditionFailed
 			}
 		}
@@ -456,7 +459,7 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			valid := in.Mode == domain.ReconcileConfirmedWrite && len(confirm) == len(pending) && len(confirm) == len(in.Confirmations)
 			for _, d := range details {
 				e, ok := confirm[d.OperationID]
-				if !ok || e.PreimageHash != d.PreimageHash || e.PreimageExists != d.PreimageExists ||
+				if !ok || d.EffectsIncomplete || e.PreimageHash != d.PreimageHash || e.PreimageExists != d.PreimageExists ||
 					e.ObservedHash != d.ObservedHash || e.ObservedExists != d.ObservedExists ||
 					e.EffectsRevision != d.EffectsRevision {
 					valid = false
@@ -473,6 +476,10 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 					problem.Message = "请核对原生执行造成的目录变更并再次确认"
 				}
 				for _, detail := range details {
+					if detail.EffectsIncomplete {
+						problem.Message = "路径操作的预像或目标未得到完整核验，执行锁仍保留"
+						break
+					}
 					if detail.PreimageUnverified {
 						problem.Message = "换出的文件预像尚未核实，请核对磁盘和暂存证据后再次确认"
 						break
@@ -571,7 +578,7 @@ func reconcilableAttempt(t domain.Turn, process domain.ProcessIdentity, volume *
 	return reconcilable(t, process) || volume != nil && t.Process == process && unlaunchedVolumeAttempt(t, *volume)
 }
 
-func (s *Service) observeOperation(ctx context.Context, grants []domain.WorkspaceGrant, op domain.WorkspaceOperation) (observation, error) {
+func (s *Service) observeOperation(ctx context.Context, grants []domain.WorkspaceGrant, op domain.WorkspaceOperation, confirmed bool) (observation, error) {
 	out := observation{detail: domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash, PreimageExists: op.PreimageExists, PreimageUnverified: exchangePreimageUnverified(op.ErrorCode)}}
 	for _, grant := range grants {
 		if grant.ResourceKey != op.ResourceKey || grant.MemberID != op.MemberID {
@@ -582,7 +589,7 @@ func (s *Service) observeOperation(ctx context.Context, grants []domain.Workspac
 			return out, err
 		}
 		defer root.Close()
-		return observeWorkspaceOperation(ctx, root, op, s.blobs.MaxBytes())
+		return observeWorkspaceOperation(ctx, root, op, s.blobs.MaxBytes(), confirmed)
 	}
 	return out, domain.PreconditionFailed
 }

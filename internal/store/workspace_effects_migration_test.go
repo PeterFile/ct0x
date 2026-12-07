@@ -8,6 +8,15 @@ import (
 )
 
 func TestWorkspaceEffectsMigrationRetainsR8OperationAndArtifactLink(t *testing.T) {
+	checkWorkspaceOperationMigration(t, workspaceEffectsSourceRevision)
+}
+
+func TestWorkspaceMoveMigrationRetainsR9OperationAndArtifactLink(t *testing.T) {
+	checkWorkspaceOperationMigration(t, workspaceMoveSourceRevision)
+}
+
+func checkWorkspaceOperationMigration(t *testing.T, revision string) {
+	t.Helper()
 	f := newFixture(t)
 	f.seed(t)
 	var databasePath string
@@ -42,20 +51,28 @@ func TestWorkspaceEffectsMigrationRetainsR8OperationAndArtifactLink(t *testing.T
 			ResourceKey: "workspace:physical", IdempotencyKey: "old-replace", Path: "replace.bin", Kind: "replace",
 			ExpectedHash: before, AfterHash: after, AfterSize: 9, PreimageExists: true, PreimageHash: before, PreimageSize: 7,
 			ObservedHash: before, ObservedSize: 7, Outcome: domain.OperationUnknown, ErrorCode: "exchange_pending", CreatedAt: at}
+		preimage := domain.WorkspacePathState{Kind: "file", SHA256: before, Size: 7}
+		modified := domain.WorkspacePathState{Kind: "file", SHA256: after, Size: 9}
+		pending.Effects = []domain.WorkspaceOperationEffect{{Path: pending.Path, Before: preimage, After: modified, Observed: &preimage}}
 		_, err = tx.SaveOperation(pending)
 		requireOK(t, err)
 		created := pending
 		created.ID, created.IdempotencyKey, created.Path, created.Kind = "create", "old-create", "create.bin", "create"
 		created.ExpectedHash, created.PreimageHash, created.PreimageSize, created.PreimageExists = "", "", 0, false
 		created.ObservedHash, created.ObservedSize, created.Outcome, created.ErrorCode = after, 9, domain.OperationDone, ""
+		created.Effects = []domain.WorkspaceOperationEffect{{Path: created.Path, Before: domain.WorkspacePathState{Kind: "absent"},
+			After: modified, Observed: &modified}}
 		_, err = tx.SaveOperation(created)
 		requireOK(t, err)
 		requireOK(t, tx.SaveArtifact(domain.Artifact{ID: "artifact", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
 			Name: "成果", CurrentVersionID: "version", CreatedAt: at}))
 		requireOK(t, tx.InsertArtifactVersion(s, domain.ArtifactVersion{ID: "version", ArtifactID: "artifact", AuthorID: "owner",
 			SourceTaskID: "task", SourceOperationID: "create", BlobHash: after, Size: 9, Applied: true, CreatedAt: at}))
-		requireOK(t, r.exec(`DROP TABLE workspace_operation_effects`))
-		return r.exec(`UPDATE schema_meta SET value=? WHERE key='schema_revision'`, workspaceEffectsSourceRevision)
+		if revision == workspaceEffectsSourceRevision {
+			requireOK(t, r.exec(`DROP TABLE workspace_operation_effects`))
+		}
+		requireOK(t, r.exec(`ALTER TABLE workspace_operations DROP COLUMN file_move_plan`))
+		return r.exec(`UPDATE schema_meta SET value=? WHERE key='schema_revision'`, revision)
 	}))
 	requireOK(t, f.db.Close())
 	reopened, err := Open(databasePath)
@@ -78,11 +95,11 @@ func TestWorkspaceEffectsMigrationRetainsR8OperationAndArtifactLink(t *testing.T
 		}
 		return nil
 	}))
-	var revision, op, version string
+	var migratedRevision, op, version string
 	requireOK(t, reopened.readDB.QueryRow(`SELECT (SELECT value FROM schema_meta WHERE key='schema_revision'),
 		o.id,v.id FROM artifact_versions v JOIN workspace_operations o ON o.id=v.source_operation_id
-		AND o.project_id=v.project_id AND o.channel_id=v.channel_id`).Scan(&revision, &op, &version))
-	if revision != TargetSchemaRev || op != "create" || version != "version" {
-		t.Fatalf("migration changed artifact provenance: %s %s %s", revision, op, version)
+		AND o.project_id=v.project_id AND o.channel_id=v.channel_id`).Scan(&migratedRevision, &op, &version))
+	if migratedRevision != TargetSchemaRev || op != "create" || version != "version" {
+		t.Fatalf("migration changed artifact provenance: %s %s %s", migratedRevision, op, version)
 	}
 }

@@ -68,7 +68,7 @@ func (b workspaceBinding) matches(current workspaceBinding) bool {
 
 func workspaceFileError(err error) error {
 	switch {
-	case errors.Is(err, workspacefs.ErrConflict), errors.Is(err, workspacefs.ErrRootChanged):
+	case errors.Is(err, workspacefs.ErrConflict), errors.Is(err, workspacefs.ErrRootChanged), errors.Is(err, fs.ErrExist):
 		return domain.Conflict
 	case errors.Is(err, workspacefs.ErrPath), errors.Is(err, workspacefs.ErrRange), errors.Is(err, workspacefs.ErrHash), errors.Is(err, workspacefs.ErrTooLarge):
 		return domain.Invalid
@@ -119,6 +119,23 @@ type workspaceWritePlan struct {
 	binding workspaceBinding
 }
 
+func planWorkspaceMutation(r domain.Reader, id domain.ExecutionIdentity, a access, tool domain.ToolName, grantID domain.ID) (workspaceWritePlan, error) {
+	if err := requireActiveScope(r, id.Scope); err != nil {
+		return workspaceWritePlan{}, err
+	}
+	a, err := currentMemberAccess(r, a, tool, true)
+	if err != nil {
+		return workspaceWritePlan{}, err
+	}
+	root, err := bindWorkspace(r, a, grantID, true)
+	return workspaceWritePlan{access: a, binding: root}, err
+}
+
+func (p workspaceWritePlan) matches(current workspaceWritePlan) bool {
+	return p.binding.matches(current.binding) && p.access.task.Revision == current.access.task.Revision &&
+		p.access.task.Mandate.ID == current.access.task.Mandate.ID
+}
+
 func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall, idempotencyKey string, in workspaceWriteInput) (workspaceWriteResult, error) {
 	var out workspaceWriteResult
 	rec := memberIdempotency(id, call, idempotencyKey)
@@ -130,17 +147,6 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 	defer release()
 
 	var prior *domain.IdempotencyRecord
-	bind := func(r domain.Reader, a access) (workspaceWritePlan, error) {
-		if err := requireActiveScope(r, id.Scope); err != nil {
-			return workspaceWritePlan{}, err
-		}
-		a, err := currentMemberAccess(r, a, call.Name, true)
-		if err != nil {
-			return workspaceWritePlan{}, err
-		}
-		root, err := bindWorkspace(r, a, in.grantID, true)
-		return workspaceWritePlan{access: a, binding: root}, err
-	}
 	plan, err := view(ctx, s, func(r domain.Reader) (workspaceWritePlan, error) {
 		a, err := boundMemberAccess(r, id, call.Name)
 		if err != nil {
@@ -152,7 +158,7 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 		if in.invalid {
 			return workspaceWritePlan{}, domain.Invalid
 		}
-		return bind(r, a)
+		return planWorkspaceMutation(r, id, a, call.Name, in.grantID)
 	})
 	if err != nil {
 		return out, err
@@ -219,12 +225,11 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 		if prior != nil {
 			return loadWorkspaceWriteResult(prior, &out)
 		}
-		current, err := bind(tx, a)
+		current, err := planWorkspaceMutation(tx, id, a, call.Name, in.grantID)
 		if err != nil {
 			return err
 		}
-		if !plan.binding.matches(current.binding) || current.access.task.Revision != plan.access.task.Revision ||
-			current.access.task.Mandate.ID != plan.access.task.Mandate.ID {
+		if !plan.matches(current) {
 			return domain.PreconditionFailed
 		}
 		if in.artifact != nil {

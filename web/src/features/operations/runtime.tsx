@@ -297,9 +297,11 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     entries.push(...afterVerdictReads);
   }
   for (const operation of run.operations ?? []) {
-    const title = operation.kind === "create" ? "创建文件" : operation.kind === "replace" ? "替换文件" : "工作区操作";
+    const names: Record<string, string> = { create: "创建文件", replace: "替换文件", rename: "重命名文件" };
+    const title = names[operation.kind] ?? "工作区操作";
+    const destination = operation.kind === "rename" ? operation.effects?.find(effect => effect.path !== operation.path)?.path : undefined;
     entries.push({ id: operation.id, title, at: operation.created_at, state: operationStates[operation.outcome], evidence: <Facts rows={[
-      ["路径", operation.path], ["操作 ID", operation.id], ["预期哈希", operation.expected_hash], ["预像哈希", operation.preimage_hash],
+      ["路径", operation.path], ["目标路径", destination], ["操作 ID", operation.id], ["预期哈希", operation.expected_hash], ["预像哈希", operation.preimage_hash],
       ["结果哈希", operation.after_hash], ["观测哈希", operation.observed_hash], ["错误码", operation.error_code], ["回执时间", operation.finished_at],
     ]} /> });
   }
@@ -449,9 +451,10 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
           <h5>{effect.path}</h5>
           <Facts rows={[["写入前", pathEvidence(effect.before)], ["预期结果", pathEvidence(effect.after)], ["磁盘观测", pathEvidence(effect.observed)]]} />
         </section>)}
-        <Check name={item.operation_id} label={item.effects?.length ? "已核对以上所有路径的预期及磁盘观测" : `已核对 ${item.path} 的存在状态及哈希`} required />
+        {item.effects_incomplete ? <p>路径证据未核验完整，执行锁仍保留。</p> :
+          <Check name={item.operation_id} label={item.effects?.length ? "已核对以上所有路径的预期及磁盘观测" : `已核对 ${item.path} 的存在状态及哈希`} required />}
       </article>)}
-      <Submit label="确认二级对账" busy={write.busy} />
+      {!current.writes.some(item => item.effects_incomplete) && <Submit label="确认二级对账" busy={write.busy} />}
       <button type="button" disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</button>
     </Form> : <Form onSubmit={() => reconcile({ process: attempt.process, mode: "one_click_no_write_ops" })}>
       <Submit label="一级对账 · 核验进程" busy={write.busy} />
