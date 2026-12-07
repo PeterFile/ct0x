@@ -8,8 +8,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (*Provider) piMachineModel(domain.PiModel, piMachineOptions) machineModelRun { return nil }
-
 func (p *Provider) prepareProtectedModel(ctx context.Context) (_ routeLaunch, err error) {
 	host, err := p.messageRouteHost(ctx)
 	if err != nil {

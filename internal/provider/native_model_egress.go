@@ -84,6 +84,12 @@ func nativeModelPublicAddress(address string) bool {
 }
 
 func newScopedNativeModelEgressWithDial(parent context.Context, privateDir string, scope nativeModelEgressScope, dial nativeModelDial) (*nativeModelEgress, error) {
+	return newNativeModelEgressWithDial(parent, privateDir, func(req *http.Request) string {
+		return nativeModelDestinationForScope(req, scope)
+	}, dial)
+}
+
+func newNativeModelEgressWithDial(parent context.Context, privateDir string, destination func(*http.Request) string, dial nativeModelDial) (*nativeModelEgress, error) {
 	if err := parent.Err(); err != nil {
 		return nil, err
 	}
@@ -107,7 +113,7 @@ func newScopedNativeModelEgressWithDial(parent context.Context, privateDir strin
 	if err := os.Chmod(socket, 0600); err != nil {
 		return nil, errors.Join(err, listener.Close(), os.Remove(dir))
 	}
-	return nativeModelEgressOnListener(parent, listener, socket, scope, dial), nil
+	return modelEgressOnListener(parent, listener, socket, destination, dial), nil
 }
 
 func nativeModelEgressOnListener(parent context.Context, listener net.Listener, socket string, scope nativeModelEgressScope, dial nativeModelDial) *nativeModelEgress {

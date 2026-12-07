@@ -277,6 +277,13 @@ func nativePiMountRoot(path string) bool {
 }
 
 func addNativePiSystem(plan *nativeControlPlan) error {
+	if err := addNativePiSystemFiles(plan); err != nil {
+		return err
+	}
+	return addNativePiLoader(plan, "/lib64/ld-linux-x86-64.so.2")
+}
+
+func addNativePiSystemFiles(plan *nativeControlPlan) error {
 	for _, path := range []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc/ssl/certs", "/etc/ld.so.cache", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf"} {
 		var st unix.Stat_t
 		err := unix.Lstat(path, &st)
@@ -297,13 +304,17 @@ func addNativePiSystem(plan *nativeControlPlan) error {
 			return err
 		}
 	}
-	loader, err := filepath.EvalSymlinks("/lib64/ld-linux-x86-64.so.2")
+	return nil
+}
+
+func addNativePiLoader(plan *nativeControlPlan, interpreter string) error {
+	loader, err := filepath.EvalSymlinks(interpreter)
 	if err != nil {
 		return err
 	}
 	systemLoader := strings.HasPrefix(loader, "/usr/lib/") || strings.HasPrefix(loader, "/usr/lib64/") ||
 		strings.HasPrefix(loader, "/lib/") || strings.HasPrefix(loader, "/lib64/")
-	if !systemLoader || filepath.Base(loader) != "ld-linux-x86-64.so.2" {
+	if !systemLoader || filepath.Base(loader) != filepath.Base(interpreter) {
 		return domain.Forbidden
 	}
 	var identity unix.Stat_t
