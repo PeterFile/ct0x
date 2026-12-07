@@ -16,7 +16,7 @@
 
 PR 守卫按目标与源分支的合并基点统计 Git diff。文档、已知依赖锁文件、测试和测试桩的新增行分开统计，删除行和二进制文件单列。生产新增最多 5,000 行。超限 PR 须有 `pr-size-exception` 标签，并在正文 `## Scope` 小节填写 `Size waiver: <原因>`。编辑正文或变更标签会重跑守卫，守卫读取 GitHub 当前的 PR 元数据和合并配置。
 
-用 `python3 .github/scripts/go_race.py matrix` 查看分片，用 `python3 .github/scripts/go_race.py test <分片>` 重跑指定分片。`TestChatComposesWorkspaceWriteLimits` 和 `TestChatComposesWorkspaceWriteLimitsApprovalsAndCoordination` 分别占用 `platform-write-limits-1` 与 `platform-write-limits-2` 两个专用分片，防止大量写入边界场景拖慢同包测试。CI 性能以 GitHub Actions 创建 PR 运行至必需检查完成的耗时为准，目标在 10 分钟内完成。
+用 `python3 .github/scripts/go_race.py matrix` 查看分片，用 `python3 .github/scripts/go_race.py test <分片>` 重跑指定分片。`TestChatComposesWorkspaceWriteLimits`、`TestChatComposesWorkspaceWriteLimitsApprovalsAndCoordination`、写准入用例组（`TestChatWriteAdmissionRespectsRequestedScope`、`TestParentheticalWorkspaceWriteAdmission`）与读排除用例组（`TestChatWorkspaceReadExclusion`、`TestChatReadExclusionFencesReadWriteGrant`）分别占用 `platform-write-limits-1`、`platform-write-limits-2`、`platform-write-admission` 与 `platform-read-exclusion` 四个专用分片，防止高耗时场景拖慢同包测试。CI 性能以 GitHub Actions 创建 PR 运行至必需检查完成的耗时为准，目标在 10 分钟内完成。
 
 ## 工作树浏览器验收
 
