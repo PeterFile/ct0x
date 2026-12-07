@@ -5,14 +5,21 @@ from pathlib import Path
 
 
 PLATFORM_PACKAGE = "internal/platform"
-PLATFORM_WRITE_LIMITS_SHARDS = {
-    "platform-write-limits-1": "TestChatComposesWorkspaceWriteLimits",
-    "platform-write-limits-2": "TestChatComposesWorkspaceWriteLimitsApprovalsAndCoordination",
-    "platform-write-admission": "TestChatWriteAdmissionRespectsRequestedScope",
+PLATFORM_DEDICATED_SHARDS = {
+    "platform-write-limits-1": ("TestChatComposesWorkspaceWriteLimits",),
+    "platform-write-limits-2": ("TestChatComposesWorkspaceWriteLimitsApprovalsAndCoordination",),
+    "platform-write-admission": (
+        "TestChatWriteAdmissionRespectsRequestedScope",
+        "TestParentheticalWorkspaceWriteAdmission",
+    ),
+    "platform-read-exclusion": (
+        "TestChatWorkspaceReadExclusion",
+        "TestChatReadExclusionFencesReadWriteGrant",
+    ),
 }
 SPLIT_PACKAGES = {
     PLATFORM_PACKAGE: 9,
-    "internal/httpapi": 3,
+    "internal/httpapi": 2,
     "internal/provider": 2,
 }
 TEST_FLAGS = ["-race", "-p", "1", "-count=1", "-timeout", "8m", "-v"]
@@ -22,8 +29,8 @@ def shards():
     result = {
         "remaining-packages": (None, 0, 1),
     }
-    for shard, test_name in PLATFORM_WRITE_LIMITS_SHARDS.items():
-        result[shard] = (PLATFORM_PACKAGE, test_name, 1)
+    for shard, test_names in PLATFORM_DEDICATED_SHARDS.items():
+        result[shard] = (PLATFORM_PACKAGE, test_names, 1)
     for package, count in SPLIT_PACKAGES.items():
         name = package.rsplit("/", 1)[-1]
         for index in range(count):
@@ -62,13 +69,15 @@ def run(shard):
         command = ["go", "test", *TEST_FLAGS, *packages]
     else:
         tests = package_tests(package)
-        if isinstance(index, str):
-            selected = [name for name in tests if name == index]
-            if not selected:
-                raise ValueError(f"Go race shard {shard} test {index} is missing")
+        if isinstance(index, tuple):
+            present = set(tests)
+            missing = [name for name in index if name not in present]
+            if missing:
+                raise ValueError(f"Go race shard {shard} tests are missing: {', '.join(missing)}")
+            selected = list(index)
         else:
             if package == PLATFORM_PACKAGE:
-                excluded = set(PLATFORM_WRITE_LIMITS_SHARDS.values())
+                excluded = {name for names in PLATFORM_DEDICATED_SHARDS.values() for name in names}
                 tests = [name for name in tests if name not in excluded]
             selected = tests[index::count]
         if not selected:
