@@ -184,8 +184,7 @@ func relayLinuxCodexMode() error {
 }
 
 func checkLinuxCodexModeWorker(plan linuxCodexModeWorkerPlan) error {
-	nnp, err := unix.PrctlRetInt(unix.PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0)
-	if os.Getppid() != 1 || err != nil || nnp != 1 {
+	if !linuxWorkerInPrivateSandbox() {
 		return domain.Forbidden
 	}
 	for _, entry := range []struct{ path, fingerprint string }{

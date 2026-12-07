@@ -29,11 +29,12 @@ type loopbackPlan struct {
 	EnvFile       string
 	Tunnel        bool
 	CA            *bindRoot
+	InheritedFDs  int
 }
 
 func preparePrivateLoopback(relay PrivateLoopback, private string, protected []string) (*loopbackPlan, error) {
 	path, err := filepath.EvalSymlinks(relay.Socket)
-	if err != nil || path != relay.Socket || !filepath.IsAbs(path) || relay.Port == 0 {
+	if err != nil || path != relay.Socket || !filepath.IsAbs(path) || relay.Port == 0 || relay.InheritedFDs < 0 {
 		return nil, ErrUnavailable
 	}
 	if filepath.Dir(relay.EnvFile) != private {
@@ -49,7 +50,7 @@ func preparePrivateLoopback(relay PrivateLoopback, private string, protected []s
 	if st.Mode&unix.S_IFMT != unix.S_IFSOCK || st.Mode&0077 != 0 || st.Uid != uint32(os.Geteuid()) {
 		return nil, fmt.Errorf("私有回环代理要求当前用户独占的 Unix 套接字")
 	}
-	plan := &loopbackPlan{Device: uint64(st.Dev), Inode: st.Ino, Port: relay.Port, EnvFile: relay.EnvFile, Tunnel: relay.Tunnel}
+	plan := &loopbackPlan{Device: uint64(st.Dev), Inode: st.Ino, Port: relay.Port, EnvFile: relay.EnvFile, Tunnel: relay.Tunnel, InheritedFDs: relay.InheritedFDs}
 	if relay.CAFile != "" {
 		if !filepath.IsAbs(relay.CAFile) || filepath.Clean(relay.CAFile) != relay.CAFile {
 			return nil, ErrUnavailable

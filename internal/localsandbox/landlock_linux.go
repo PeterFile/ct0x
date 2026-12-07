@@ -100,7 +100,25 @@ func runHelper() error {
 	cmd := exec.Command(os.Args[4], os.Args[5:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(), env...)
-	return cmd.Run()
+	if count := plan.Relay.InheritedFDs; count > 0 {
+		nullFile, openErr := os.Open(os.DevNull)
+		if openErr != nil {
+			return openErr
+		}
+		cmd.ExtraFiles = make([]*os.File, 0, count+1)
+		cmd.ExtraFiles = append(cmd.ExtraFiles, nullFile)
+		for i := 0; i < count; i++ {
+			cmd.ExtraFiles = append(cmd.ExtraFiles, os.NewFile(uintptr(4+i), "inherited-fd"))
+		}
+	}
+	startErr := cmd.Start()
+	for _, f := range cmd.ExtraFiles {
+		_ = f.Close()
+	}
+	if startErr != nil {
+		return startErr
+	}
+	return cmd.Wait()
 }
 
 func authorizeHelper(fd, pidfd int, receipt Receipt) error {

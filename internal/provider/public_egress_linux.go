@@ -99,7 +99,11 @@ func startLinuxPublicEgress(ctx context.Context, egressDir string, dial linuxPub
 	if err := os.WriteFile(caPath, ca, 0400); err != nil {
 		return nil, "", "", err
 	}
-	socketPath := filepath.Join(egressDir, "egress.sock")
+	sockDir := filepath.Join(egressDir, "sock")
+	if err := os.Mkdir(sockDir, 0700); err != nil {
+		return nil, "", "", err
+	}
+	socketPath := filepath.Join(sockDir, "egress.sock")
 	unixListener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socketPath, Net: "unix"})
 	if err != nil {
 		return nil, "", "", err
