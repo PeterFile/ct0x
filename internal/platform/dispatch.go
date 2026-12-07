@@ -182,9 +182,15 @@ func replayInvestigation(tx domain.Transaction, events *[]domain.Event, intent d
 		return err
 	}
 	if err == nil {
-		task, err := evaluateInvestigation(tx, events, turn, source, &intent)
-		if err != nil || task != nil {
+		state, err := readInvestigationState(tx, intent.Scope, source.ID)
+		if err != nil {
 			return err
+		}
+		if state.evaluation != nil && state.evaluation.Outcome == "classified" {
+			task, err := evaluateInvestigation(tx, events, turn, source, intent, *state.evaluation)
+			if err != nil || task != nil {
+				return err
+			}
 		}
 	}
 	intent.State = "superseded"

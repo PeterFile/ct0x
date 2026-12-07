@@ -148,6 +148,10 @@ func (s *Service) schedule(ctx context.Context) {
 				if routeAfter > routeThrough {
 					break
 				}
+				if intent.Investigation != nil && intent.Investigation.Condition == domain.InvestigationUnclassified {
+					s.scheduleInvestigationEvaluation(ctx, intent)
+					continue
+				}
 				if err := s.dispatch(ctx, intent); err != nil && !errors.Is(err, domain.Unavailable) && !errors.Is(err, domain.Conflict) && ctx.Err() == nil {
 					slog.Warn("频道路由失败", "message_id", intent.MessageID, "error", err)
 				}
@@ -1200,8 +1204,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						return err
 					}
 					t.ReplyMessageID = message.ID
-					if job.wakeup.TaskID == "" && !discussing {
-						if _, err := admitInvestigation(tx, events, t, message); err != nil {
+					if job.wakeup.TaskID == "" && !discussing && s.cfg.InvestigationClassifier != nil {
+						if err := reserveInvestigation(tx, t, message); err != nil {
 							return err
 						}
 					}

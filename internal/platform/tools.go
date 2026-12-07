@@ -359,7 +359,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
-			out, err := memberMessage(tx, events, a, in)
+			out, err := s.memberMessage(tx, events, a, in)
 			if err != nil {
 				return out, err
 			}
@@ -681,7 +681,7 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 	return out, err
 }
 
-func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolSendMessageInput) (domain.MessageResult, error) {
+func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolSendMessageInput) (domain.MessageResult, error) {
 	if strings.TrimSpace(in.Content) == "" {
 		return domain.MessageResult{}, domain.Invalid
 	}
@@ -703,8 +703,8 @@ func memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in d
 		err := routeDiscussionTurn(tx, events, a.turn, &sent, recipients)
 		return sent, err
 	}
-	if a.task.ID == "" && !isDiscussionWake(a.wakeup.Reason) {
-		sent.Task, err = admitInvestigation(tx, events, a.turn, sent.Message)
+	if a.task.ID == "" && !isDiscussionWake(a.wakeup.Reason) && s.cfg.InvestigationClassifier != nil {
+		err = reserveInvestigation(tx, a.turn, sent.Message)
 	}
 	return sent, err
 }

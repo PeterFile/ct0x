@@ -167,7 +167,7 @@ function PolicyForm({ policy, context, path, write, topic, profiles, profilesErr
       setInvestigation(previous => ({ ...previous, configured }));
     }} />配置只读调查规则</label>
     {investigation.configured && <>
-      <label>调查关键词（每行一个）<textarea required value={investigation.keywords ?? policy.investigation?.keywords.join("\n") ?? ""}
+      <label>调查条件（每行一个）<textarea required value={investigation.keywords ?? policy.investigation?.keywords.join("\n") ?? ""}
         onChange={event => {
           const keywords = event.currentTarget.value;
           setInvestigation(previous => ({ ...previous, keywords }));

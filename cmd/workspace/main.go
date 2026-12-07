@@ -97,9 +97,10 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	service, err := platform.New(platform.Config{
 		DataDir:        cfg.dataDir,
 		MaxActive:      cfg.maxActive,
-		MCPURL:         baseURL + domain.MemberMCPPath,
-		MessageRouter:  provider.NewMessageRouter(models),
-		SummaryGateway: summaryGateway{model: provider.NewSummaryModel(models)},
+		MCPURL:                  baseURL + domain.MemberMCPPath,
+		MessageRouter:           provider.NewMessageRouter(models),
+		InvestigationClassifier: models,
+		SummaryGateway:          summaryGateway{model: provider.NewSummaryModel(models)},
 	}, db, adapter)
 	if err != nil {
 		return err
