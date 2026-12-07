@@ -1,21 +1,32 @@
+//go:build darwin || linux
+
 package provider
 
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/coordination/routeproposal"
@@ -23,10 +34,32 @@ import (
 )
 
 func TestDarwinInstalledPiMachineRouteAndSummary(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the installed macOS Pi test requires Seatbelt")
+	}
 	executable := os.Getenv("AW_MACHINE_PI_EXECUTABLE")
 	if executable == "" {
 		t.Skip("set AW_MACHINE_PI_EXECUTABLE to an installed Pi binary")
 	}
+	testInstalledPiMachineRouteAndSummary(t, executable)
+}
+
+func TestPiNativeInstalledLinuxMachineRouteAndSummary(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the installed Linux Pi test requires the kernel sandbox")
+	}
+	executable := os.Getenv("AW_TEST_NATIVE_PI_BINARY")
+	if executable == "" {
+		if os.Getenv("AW_REQUIRE_LINUX_SANDBOX") == "1" {
+			t.Fatal("AW_TEST_NATIVE_PI_BINARY must name the installed Pi fixture")
+		}
+		t.Skip("set AW_TEST_NATIVE_PI_BINARY to the installed Pi fixture")
+	}
+	testInstalledPiMachineRouteAndSummary(t, executable)
+}
+
+func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
+	t.Helper()
 	resolved, err := filepath.EvalSymlinks(executable)
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +97,13 @@ func TestDarwinInstalledPiMachineRouteAndSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	var posts atomic.Int32
-	cert, ca := darwinRouteFixtureTLS(t)
+	unfinished := make(chan struct{})
+	cert, ca := piMachineFixtureTLS(t)
+	chain, rest := pem.Decode(ca)
+	if chain == nil || chain.Type != "CERTIFICATE" || len(rest) != 0 {
+		t.Fatal("synthetic upstream CA is malformed")
+	}
+	cert.Certificate = append(cert.Certificate, chain.Bytes)
 	model := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		defer req.Body.Close()
 		var body struct {
@@ -111,6 +150,13 @@ func TestDarwinInstalledPiMachineRouteAndSummary(t *testing.T) {
 			t.Error("the wrong purpose-specific schema was used")
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		if x == 4 {
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			close(unfinished)
+			<-req.Context().Done()
+			return
+		}
 		for _, choice := range []any{
 			map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": reply}},
 			map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"},
@@ -169,8 +215,32 @@ func TestDarwinInstalledPiMachineRouteAndSummary(t *testing.T) {
 	if err != nil || bound.CoverageAnchor.ID != sources[0].Message.ID {
 		t.Fatalf("Pi summary did not bind to the original sources: %+v, %v", bound, err)
 	}
-	if posts.Load() != 3 {
-		t.Fatalf("machine inference performed %d model requests, want 3", posts.Load())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type result struct {
+		receipt SummaryModelResult
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		receipt, err := summary.Summarize(ctx, manifest.ModelInput())
+		done <- result{receipt, err}
+	}()
+	select {
+	case <-unfinished:
+	case early := <-done:
+		t.Fatalf("inference settled before the synthetic interruption: %+v, %v", early.receipt, early.err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("the interrupt fixture did not receive a model request")
+	}
+	cancel()
+	outcome := <-done
+	if outcome.receipt.State != domain.CompactionRequested || outcome.receipt.ProviderID != "pi" ||
+		len(outcome.receipt.Proposal) != 0 || !errors.Is(outcome.err, context.Canceled) {
+		t.Fatalf("interrupted Pi turn did not remain unknown: %+v, %v", outcome.receipt, outcome.err)
+	}
+	if posts.Load() != 4 {
+		t.Fatalf("machine inference performed %d model requests, want 4", posts.Load())
 	}
 	if after, err := os.ReadFile(authPath); err != nil || !bytes.Equal(after, auth) {
 		t.Fatal("the original Pi credentials changed")
@@ -181,4 +251,36 @@ func TestDarwinInstalledPiMachineRouteAndSummary(t *testing.T) {
 	if _, err := os.Lstat(authPath + ".lock"); !os.IsNotExist(err) {
 		t.Fatal("Pi tried to lock the original credential path")
 	}
+}
+
+func piMachineFixtureTLS(t *testing.T) (tls.Certificate, []byte) {
+	t.Helper()
+	generate := func() *ecdsa.PrivateKey {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	rootKey, leafKey := generate(), generate()
+	now := time.Now()
+	root := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Offline Pi machine fixture CA"},
+		NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), BasicConstraintsValid: true,
+		IsCA: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	ca, err := x509.CreateCertificate(rand.Reader, root, root, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "chatgpt.com"}, DNSNames: []string{"chatgpt.com"},
+		NotBefore: root.NotBefore, NotAfter: root.NotAfter,
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, root, &leafKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: leafKey}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca})
 }

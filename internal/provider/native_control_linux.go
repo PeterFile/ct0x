@@ -76,6 +76,7 @@ type nativeControlPlan struct {
 	Profile                 string
 	Egress, MCP             bool
 	ModelOnly               bool
+	PiMachine               bool
 	PiStage                 string
 	PiMCPPath               string
 	PiFixtureCA             bool
@@ -392,6 +393,9 @@ func init() {
 }
 
 func runNativeControl(plan nativeControlPlan) error {
+	if plan.PiMachine && (!plan.ModelOnly || plan.PiStage != "" || plan.MCP || plan.CodeMode || plan.CodexFixtureCA || plan.CodexSession != nil) {
+		return domain.Forbidden
+	}
 	if os.Getpid() <= 1 || os.Getppid() != 1 {
 		return domain.Forbidden
 	}
@@ -451,7 +455,7 @@ func runNativeControl(plan nativeControlPlan) error {
 			return err
 		}
 		if plan.PiFixtureCA {
-			if plan.PiStage == "" {
+			if plan.PiStage == "" && !plan.PiMachine {
 				return domain.Forbidden
 			}
 			extra, err := os.ReadFile(nativePiModelCA)
@@ -501,6 +505,14 @@ func runNativeControl(plan nativeControlPlan) error {
 		tools := newNativeControlBridge(context.Background(), toolListener, "unix", nativePiToolsSocket)
 		defer tools.Close()
 		cmd.Env = nativePiControlEnv(plan, certPath)
+	}
+	if plan.PiMachine {
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + nativeControlTmp, "TMPDIR=" + nativeControlTmp,
+			"PI_CODING_AGENT_DIR=" + plan.Profile, "PI_OFFLINE=1", "DO_NOT_TRACK=1"}
+		if plan.Egress {
+			proxyURL := "https://" + nativeControlAddress(nativeControlEgressPort)
+			cmd.Env = append(cmd.Env, "HTTP_PROXY="+proxyURL, "HTTPS_PROXY="+proxyURL, "NODE_EXTRA_CA_CERTS="+certPath)
+		}
 	}
 	if !plan.CodeMode {
 		return cmd.Run()
@@ -779,6 +791,8 @@ func restrictNativeControl(plan nativeControlPlan) error {
 	}
 	if plan.PiStage != "" {
 		ports = append(ports, nativePiToolsPort)
+	}
+	if plan.PiStage != "" || plan.PiMachine {
 		for _, path := range []string{"/proc/self/cgroup", "/proc/self/maps", "/proc/self/statm", "/proc/stat",
 			"/proc/sys/vm/mmap_min_addr", "/proc/sys/vm/overcommit_memory"} {
 			if err := nativeControlFileRule(ruleset, path, nativeControlFileRead); err != nil {
