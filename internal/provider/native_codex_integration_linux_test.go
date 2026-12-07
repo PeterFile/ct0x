@@ -15,10 +15,7 @@ import (
 )
 
 func TestNativeCodexInstalledControllerAndWorker(t *testing.T) {
-	executable := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
-	if executable == "" {
-		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to an installed Codex 0.172.0 binary")
-	}
+	selection := linuxInstalledCodexFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	stage, err := os.MkdirTemp("/tmp", "aw-codex-")
@@ -48,8 +45,9 @@ func TestNativeCodexInstalledControllerAndWorker(t *testing.T) {
 		{GrantID: "fixture", ResourceKey: fmt.Sprintf("workspace:%d:%d", st.Dev, st.Ino), Path: project, Writable: true},
 	}}
 	request := domain.RunRequest{ProviderID: "codex", CWD: project, SessionID: "fixture", NativeScope: scope}
-	selection := domain.ProviderSelection{ID: "codex", Version: nativeCodexVersion, Path: executable,
-		Transport: "app-server", ExecutableIdentity: "installed-test"}
+	if readiness := codexInstalledNativeReadiness(ctx, selection.Version, selection.Path); !readiness.Ready {
+		t.Fatal(readiness.Reason)
+	}
 	run, err := prepareNativeCodex(ctx, selection, dir, request)
 	if err != nil {
 		t.Fatal(err)

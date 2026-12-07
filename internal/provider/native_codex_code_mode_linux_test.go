@@ -37,20 +37,7 @@ const (
 )
 
 func TestNativeCodexInstalledLinuxCodeMode(t *testing.T) {
-	path := os.Getenv("AW_NATIVE_CODEX_EXECUTABLE")
-	if path == "" {
-		t.Skip("set AW_NATIVE_CODEX_EXECUTABLE to the installed Codex 0.172.0 package binary")
-	}
-	if !filepath.IsAbs(path) {
-		t.Fatal("AW_NATIVE_CODEX_EXECUTABLE must be absolute")
-	}
-	executable, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	selection := domain.ProviderSelection{ID: "codex", Version: nativeCodexVersion,
-		Path: executable, Transport: "app-server", ExecutableIdentity: "installed-code-mode-fixture"}
-
+	selection := linuxInstalledCodexFixture(t)
 	t.Run("authorized tools", func(t *testing.T) { runCodexCodeModeFixture(t, selection, codexModeTestModel, false) })
 	t.Run("classic tools", func(t *testing.T) { runCodexCodeModeFixture(t, selection, codexClassicTestModel, false) })
 	t.Run("reject worker lease", func(t *testing.T) { runCodexCodeModeFixture(t, selection, codexModeTestModel, true) })
