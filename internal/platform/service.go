@@ -19,12 +19,13 @@ import (
 )
 
 type Config struct {
-	DataDir        string
-	MaxActive      int
-	MCPURL         string
-	MessageRouter  MessageRouter
-	SummaryGateway SummaryGateway
-	ExecutionNodes []ExecutionNode
+	DataDir                 string
+	MaxActive               int
+	MCPURL                  string
+	MessageRouter           MessageRouter
+	InvestigationClassifier InvestigationClassifier
+	SummaryGateway          SummaryGateway
+	ExecutionNodes          []ExecutionNode
 }
 
 type Service struct {
@@ -49,6 +50,7 @@ type Service struct {
 	providers            []domain.ProviderStatus
 	providerRuns         sync.Map
 	messageRouteRecovery atomic.Bool
+	investigationActive  atomic.Bool
 	terminalMu           sync.Mutex
 	terminals            map[domain.ID]*terminalRuntime
 	finishedTerminals    []domain.ID

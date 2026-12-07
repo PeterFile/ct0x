@@ -404,7 +404,11 @@ func TestInvestigationRuleUsesOnlyTrustedScopedClue(t *testing.T) {
 					return err == nil && slices.ContainsFunc(page.Items, func(m domain.Message) bool { return m.SenderID == reporter.ID })
 				})
 			}
-			page, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+			var page domain.Page[domain.Task]
+			waitFor(t, func() bool {
+				page, err = f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+				return err == nil && len(page.Items) == 1
+			})
 			if err != nil || len(page.Items) != 1 || page.Items[0].ThreadID != origin.Message.ThreadID {
 				t.Fatalf("rule created %d tasks across its scope and control scope, want 1: %v", len(page.Items), err)
 			}

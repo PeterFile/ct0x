@@ -158,17 +158,25 @@ func (r repository) auditRevision(projectID, entityID domain.ID, entityType, eve
 }
 
 func (r repository) MessageRouteEvents(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {
+	return r.scopedAuditEvents(scope, "message_route", id)
+}
+
+func (r repository) InvestigationEvents(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {
+	return r.scopedAuditEvents(scope, "investigation_evaluation", id)
+}
+
+func (r repository) scopedAuditEvents(scope domain.Scope, entity string, id domain.ID) ([]domain.AuditEvent, error) {
 	return readList(r, func(row scanner) (a domain.AuditEvent, err error) {
 		a.Scope = domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}
-		a.EntityType, a.EntityID = "message_route", id
+		a.EntityType, a.EntityID = entity, id
 		var raw string
 		err = row.Scan(&a.ID, &a.Type, &a.ActorID, &raw, when(&a.CreatedAt))
 		a.Payload = json.RawMessage(raw)
 		return
 	}, `SELECT id,event_type,actor_id,payload_json,created_at
         FROM audit_events INDEXED BY idx_audit_events_entity
-        WHERE entity_type='message_route' AND entity_id=? AND project_id=? AND channel_id=?
-        ORDER BY seq LIMIT 5`, id, scope.ProjectID, scope.ChannelID)
+        WHERE entity_type=? AND entity_id=? AND project_id=? AND channel_id=?
+        ORDER BY seq LIMIT 5`, entity, id, scope.ProjectID, scope.ChannelID)
 }
 
 func (r repository) PendingMessageRoutes(scope domain.Scope, limit int) ([]domain.PendingMessageRoute, error) {

@@ -319,7 +319,7 @@ describe("运维面板出站请求", () => {
       .toEqual(["选择调查成员", "频道成员"]);
     fireEvent.change(screen.getByLabelText("策略适用话题"), { target: { value: "thread" } });
     fireEvent.click(await screen.findByRole("checkbox", { name: "配置只读调查规则" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "调查关键词（每行一个）" }), { target: { value: " 导出异常 \n\n只有表头" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "调查条件（每行一个）" }), { target: { value: " 导出异常 \n\n只有表头" } });
     const members = screen.getByRole("combobox", { name: "调查成员" });
     expect(within(members).getAllByRole("option").map(option => option.textContent)).toEqual(["选择调查成员", "话题调查员", "频道成员"]);
     fireEvent.change(members, { target: { value: investigator.id } });
@@ -384,7 +384,7 @@ describe("运维面板出站请求", () => {
     within(picker).getByRole<HTMLOptionElement>("option", { name: "/replacement · 只读" }).selected = true;
     fireEvent.change(picker);
     expect(screen.queryByText("规则引用了失效的目录授权。")).toBeNull();
-    fireEvent.change(screen.getByRole("textbox", { name: "调查关键词（每行一个）" }), { target: { value: "只有表头\n文件为空" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "调查条件（每行一个）" }), { target: { value: "只有表头\n文件为空" } });
     fireEvent.click(screen.getByRole("button", { name: "保存话题覆盖" }));
 
     expect(await screen.findByText("已保存策略版本 6。")).toBeVisible();

@@ -389,7 +389,12 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 				runs, err := f.s.AgentRuns(f.ctx, scope, reporter.ID, domain.PageQuery{})
 				return err == nil && len(runs.Items) == 1 && runs.Items[0].State == domain.RunSucceeded
 			})
-			pending := queue()
+			var pending []domain.DispatchIntent
+			waitFor(t, func() bool {
+				pending = queue()
+				return len(pending) == 2 && pending[0].Investigation != nil && pending[1].Investigation != nil &&
+					pending[0].Investigation.Condition >= 0 && pending[1].Investigation.Condition >= 0
+			})
 			if len(pending) != 2 {
 				t.Fatalf("want two distinct pending clues after the report, got %d", len(pending))
 			}

@@ -108,6 +108,9 @@ func investigationTrigger(r domain.Reader, turn domain.Turn) (domain.Message, er
 	if err != nil {
 		return domain.Message{}, err
 	}
+	if delivery.Scope != turn.Scope || delivery.RecipientMemberID != turn.MemberID {
+		return domain.Message{}, domain.NotFound
+	}
 	trigger, err := r.Message(turn.Scope, delivery.MessageID)
 	if err != nil || trigger.SourceKind != domain.SourceMember {
 		return trigger, err
@@ -122,15 +125,21 @@ func investigationTrigger(r domain.Reader, turn domain.Turn) (domain.Message, er
 	return r.Message(turn.Scope, discussion.TriggerMessageID)
 }
 
-func admitInvestigation(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, source domain.Message) (*domain.Task, error) {
-	return evaluateInvestigation(tx, events, turn, source, nil)
+type investigationReady struct {
+	policy     domain.Policy
+	worker     domain.Member
+	grantIDs   []domain.ID
+	reportText string
+	request    routeproposal.InvestigationRequest
+	snapshot   string
 }
 
-func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, source domain.Message, pending *domain.DispatchIntent) (*domain.Task, error) {
-	if source.SourceKind != domain.SourceMember || source.SenderID != turn.MemberID || source.Scope != turn.Scope || turn.CancelRequestedAt != nil {
+func inspectInvestigation(r domain.Reader, turn domain.Turn, source domain.Message) (*investigationReady, error) {
+	if source.SourceKind != domain.SourceMember || source.SenderID != turn.MemberID || source.Scope != turn.Scope || source.EffectiveThreadID != turn.ThreadID ||
+		turn.CancelRequestedAt != nil || (turn.State != domain.RunStarting && turn.State != domain.RunRunning && turn.State != domain.RunSucceeded) {
 		return nil, nil
 	}
-	p, err := policy(tx, source.Scope)
+	p, err := policy(r, source.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -138,27 +147,24 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 	if rule == nil || !readPreparationAllowed(p) || !policyWorkerAllowed(p, rule.MemberID) {
 		return nil, nil
 	}
-	index := slices.IndexFunc(rule.Keywords, func(keyword string) bool {
-		return strings.Contains(source.Content, strings.TrimSpace(keyword))
-	})
-	if index < 0 {
-		return nil, nil
-	}
-	reporter, err := tx.Member(turn.Scope, turn.MemberID)
+	reporter, err := r.Member(turn.Scope, turn.MemberID)
 	if errors.Is(err, domain.NotFound) {
 		return nil, nil
 	}
 	if err != nil || reporter.Status != domain.MemberActive || reporter.TaskID != "" {
 		return nil, err
 	}
-	trigger, err := investigationTrigger(tx, turn)
+	trigger, err := investigationTrigger(r, turn)
 	if errors.Is(err, domain.NotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	route, hasRoute, err := messageRouteProposal(tx, trigger)
+	if trigger.Scope != turn.Scope {
+		return nil, nil
+	}
+	route, hasRoute, err := messageRouteProposal(r, trigger)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +174,7 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 	}
 	var expectedDirectory *routedDirectory
 	if len(rule.ReadGrantIDs) > 0 && route.Workspace.Need != routeproposal.NoWorkspaceNeed {
-		exact, err := checkedRouteDirectory(tx, source.Scope, trigger, false)
+		exact, err := checkedRouteDirectory(r, source.Scope, trigger, false)
 		if errors.Is(err, domain.PreconditionFailed) {
 			return nil, nil
 		}
@@ -177,7 +183,7 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 		}
 		expectedDirectory = &exact
 	}
-	worker, err := tx.Member(source.Scope, rule.MemberID)
+	worker, err := r.Member(source.Scope, rule.MemberID)
 	if errors.Is(err, domain.NotFound) {
 		return nil, nil
 	}
@@ -188,8 +194,9 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 		return nil, nil
 	}
 	grants := []domain.ID{}
+	var selectedGrant domain.WorkspaceGrant
 	for _, id := range rule.ReadGrantIDs {
-		g, err := tx.Grant(source.Scope, id)
+		g, err := r.Grant(source.Scope, id)
 		if err != nil && !errors.Is(err, domain.NotFound) {
 			return nil, err
 		}
@@ -198,44 +205,83 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 		}
 		if expectedDirectory == nil || expectedDirectory.matches(g) {
 			grants = append(grants, g.ID)
+			selectedGrant = g
 		}
 	}
 	if len(rule.ReadGrantIDs) > 0 && len(grants) != 1 {
 		return nil, nil
 	}
-	if pending != nil && (pending.Investigation.PolicyID != p.ID || pending.Investigation.KeywordIndex != index) {
-		return nil, nil
-	}
-	blocked, err := tx.InvestigationSourceBlocked(source.Scope, source.ID, trigger)
+	blocked, err := r.InvestigationSourceBlocked(source.Scope, source.ID, trigger)
 	if err != nil || blocked {
 		return nil, err
 	}
 	if len(grants) > 0 {
-		reason, err := threadDirectoryRestriction(tx, source.Scope, false)
+		reason, err := threadDirectoryRestriction(r, source.Scope, false)
 		if err != nil || reason != "" {
 			return nil, err
 		}
 	}
+	messages := []domain.Message{trigger, source}
+	if _, err := sanitizePreparationMessages(r, source.Scope, messages); err != nil {
+		return nil, err
+	}
+	request, err := routeproposal.BuildInvestigation(messages[0].Content, messages[1].Content, rule.Keywords)
+	if errors.Is(err, routeproposal.ErrInvalidInput) || errors.Is(err, routeproposal.ErrInputTooLarge) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	reportRevision, err := r.MessageRouteCorrectionRevision(source.Scope, source.ID)
+	if err != nil {
+		return nil, err
+	}
+	triggerRevision, err := r.MessageRouteCorrectionRevision(source.Scope, trigger.ID)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := routeIdentity(struct {
+		Scope                           domain.Scope
+		Report, Trigger, Turn, Member   domain.ID
+		Policy                          domain.Policy
+		ReportRevision, TriggerRevision int64
+		Grant                           domain.WorkspaceGrant
+		Lease, Prompt                   string
+	}{source.Scope, source.ID, trigger.ID, turn.ID, turn.MemberID, p, reportRevision, triggerRevision, selectedGrant,
+		hash(turn.ClaimToken), request.Prompt()})
+	return &investigationReady{policy: p, worker: worker, grantIDs: grants, reportText: messages[1].Content, request: request, snapshot: snapshot}, nil
+}
+
+func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, source domain.Message, pending domain.DispatchIntent,
+	proof investigationEvaluation) (*domain.Task, error) {
+	if turn.State != domain.RunSucceeded {
+		return nil, nil
+	}
+	ready, err := inspectInvestigation(tx, turn, source)
+	if err != nil || ready == nil {
+		return nil, err
+	}
+	p, worker := ready.policy, ready.worker
+	if proof.Snapshot != ready.snapshot || proof.Proposal == nil || !ready.request.Binds(*proof.Proposal) ||
+		pending.Investigation.PolicyID != p.ID || pending.Investigation.Condition != proof.Proposal.Condition {
+		return nil, nil
+	}
+	index := proof.Proposal.Condition
+	rule := p.Investigation
 	title := "只读调查：" + strings.TrimSpace(rule.Keywords[index])
 	active, err := tx.ActiveTopicTasks(source.Scope)
 	if err != nil || slices.ContainsFunc(active, func(t domain.Task) bool { return t.Title == title }) {
 		return nil, err
 	}
-	intent := domain.DispatchIntent{Sequence: source.Sequence, SourceID: source.ID, MessageID: source.ID, Scope: source.Scope,
-		State: "pending", CreatedAt: source.CreatedAt,
-		Investigation: &domain.InvestigationDispatch{TurnID: turn.ID, PolicyID: p.ID, KeywordIndex: index}}
-	earlier, duplicate, err := tx.EarlierInvestigations(intent)
+	earlier, duplicate, err := tx.EarlierInvestigations(pending)
 	if err != nil || duplicate {
 		return nil, err
 	}
 	if len(active) >= admissionLimit(p) || earlier {
-		if pending != nil {
-			return nil, domain.Unavailable
-		}
-		return nil, tx.SaveDispatch(intent)
+		return nil, domain.Unavailable
 	}
 	const acceptance = "提交调查发现、证据来源和仍需核实的问题"
-	quote := []rune(source.Content)
+	quote := []rune(ready.reportText)
 	notice, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: source.Scope, SenderID: domain.Platform, SourceKind: domain.SourcePlatform,
 		Content: title + "\n" + acceptance, ReplyToMessageID: source.ID, QuoteExcerpt: string(quote[:min(len(quote), 240)]),
 		QuotedSourceKind: source.SourceKind, CreatedAt: now()})
@@ -243,13 +289,10 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 		return nil, err
 	}
 	emit(events, domain.EventMessage, notice.Scope, notice.ID)
-	in := domain.TaskInput{Title: title, Description: source.Content, Acceptance: acceptance, ThreadID: source.ThreadID, AssigneeMemberID: worker.ID}
-	task, err := admitTask(tx, events, p, in, notice, admissionAuthority{source: source.ID, kind: domain.PolicyAuthority, generation: 1, grants: grants})
+	in := domain.TaskInput{Title: title, Description: ready.reportText, Acceptance: acceptance, ThreadID: source.ThreadID, AssigneeMemberID: worker.ID}
+	task, err := admitTask(tx, events, p, in, notice, admissionAuthority{source: source.ID, kind: domain.PolicyAuthority, generation: 1, grants: ready.grantIDs})
 	if err != nil {
 		return nil, err
 	}
-	if pending != nil {
-		return &task, tx.RouteInvestigation(*pending, notice.ID, worker.ID, now())
-	}
-	return &task, nil
+	return &task, tx.RouteInvestigation(pending, notice.ID, worker.ID, now())
 }

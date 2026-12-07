@@ -375,7 +375,7 @@ func (r repository) SaveWakeup(w domain.Wakeup) error {
 const investigationDispatchPrefix = "investigation:"
 
 func investigationDispatchKey(i *domain.InvestigationDispatch) string {
-	return investigationDispatchPrefix + string(i.PolicyID) + ":" + strconv.Itoa(i.KeywordIndex) + ":"
+	return investigationDispatchPrefix + string(i.PolicyID) + ":" + strconv.Itoa(i.Condition) + ":"
 }
 
 func dispatchSourceKey(d domain.DispatchIntent) string {
@@ -402,11 +402,11 @@ func (r repository) DispatchQueue(n int, after int64) ([]domain.DispatchIntent, 
 				return d, domain.Invalid
 			}
 			index, err := strconv.Atoi(parts[1])
-			if err != nil || index < 0 {
+			if err != nil || index < domain.InvestigationUnclassified {
 				return d, domain.Invalid
 			}
 			d.SourceID = d.MessageID
-			d.Investigation = &domain.InvestigationDispatch{PolicyID: domain.ID(parts[0]), TurnID: domain.ID(parts[2]), KeywordIndex: index}
+			d.Investigation = &domain.InvestigationDispatch{PolicyID: domain.ID(parts[0]), TurnID: domain.ID(parts[2]), Condition: index}
 		}
 		return
 	}, `SELECT sequence,source_id,message_id,project_id,channel_id,thread_id,state,COALESCE(delivery_id,''),COALESCE(recipient_member_id,''),
@@ -415,16 +415,23 @@ func (r repository) DispatchQueue(n int, after int64) ([]domain.DispatchIntent, 
 }
 
 func (r repository) EarlierInvestigations(d domain.DispatchIntent) (bool, bool, error) {
-	type earlier struct{ pending, sameKeyword bool }
+	type earlier struct{ pending, duplicate bool }
 	const matching = `SELECT 1 FROM channel_dispatch_intents WHERE project_id=? AND channel_id=? AND thread_id=?
 		AND state='pending' AND sequence<? AND source_id GLOB ?`
+	const overlapping = `SELECT 1 FROM channel_dispatch_intents i
+		JOIN wakeups w ON w.delivery_id=i.delivery_id JOIN tasks t ON t.id=w.task_id
+		LEFT JOIN reviews rv ON rv.submission_id=t.current_submission_id AND rv.outcome='accepted'
+		WHERE i.project_id=? AND i.channel_id=? AND i.thread_id=?
+		AND i.state='routed' AND i.sequence<? AND i.source_id GLOB ?
+		AND COALESCE(t.cancelled_at,rv.created_at,i.completed_at)>=?`
 	result, err := readOne(r, func(row scanner) (found earlier, err error) {
-		err = row.Scan(&found.pending, &found.sameKeyword)
+		err = row.Scan(&found.pending, &found.duplicate)
 		return
-	}, `SELECT EXISTS(`+matching+`), EXISTS(`+matching+`)`,
+	}, `SELECT EXISTS(`+matching+`), EXISTS(`+matching+`) OR EXISTS(`+overlapping+`)`,
 		d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, investigationDispatchPrefix+"*",
-		d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, investigationDispatchKey(d.Investigation)+"*")
-	return result.pending, result.sameKeyword, err
+		d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, investigationDispatchKey(d.Investigation)+"*",
+		d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, investigationDispatchKey(d.Investigation)+"*", stamp(d.CreatedAt))
+	return result.pending, result.duplicate, err
 }
 
 func (r repository) SaveDispatch(d domain.DispatchIntent) error {
@@ -437,6 +444,17 @@ func (r repository) SaveDispatch(d domain.DispatchIntent) error {
 		completed_at=excluded.completed_at WHERE source_id=excluded.source_id AND state='pending'`, domain.PreconditionFailed,
 		dispatchSourceKey(d), d.State, nullZero(d.DeliveryID), nullZero(d.MemberID), nullZero(d.RouteKind), nullZero(d.JoinNoticeID),
 		optionalTime(d.CompletedAt), stamp(d.CreatedAt), d.MessageID, d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, d.Sequence)
+}
+
+func (r repository) BindInvestigationCondition(d domain.DispatchIntent, condition int) error {
+	previous := dispatchSourceKey(d)
+	investigation := *d.Investigation
+	investigation.Condition = condition
+	d.Investigation = &investigation
+	return r.change(`UPDATE channel_dispatch_intents SET source_id=?
+		WHERE sequence=? AND source_id=? AND state='pending'
+		AND project_id=? AND channel_id=? AND thread_id=?`, domain.PreconditionFailed,
+		dispatchSourceKey(d), d.Sequence, previous, d.ProjectID, d.ChannelID, d.ThreadID)
 }
 
 func (r repository) RouteInvestigation(d domain.DispatchIntent, notice, member domain.ID, at time.Time) error {
