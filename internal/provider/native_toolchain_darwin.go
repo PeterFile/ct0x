@@ -48,8 +48,11 @@ func installDarwinWorkerTools(ctx context.Context, worker, goRoot string, profil
 		if tool.executable == "" || !darwinToolReadable(tool.executable, protected) {
 			continue
 		}
+		baseFiles := append([]string{tool.executable}, tool.files...)
 		tool.files = append(tool.files, tool.executable)
-		tool.files = append(tool.files, darwinToolLibraries(ctx, tool.executable, protected)...)
+		for _, bin := range baseFiles {
+			tool.files = append(tool.files, darwinToolLibraries(ctx, bin, protected)...)
+		}
 		if slices.ContainsFunc(tool.files, func(path string) bool { return !darwinToolReadable(path, protected) }) ||
 			slices.ContainsFunc(tool.trees, func(path string) bool { return !darwinToolReadable(path, protected) }) {
 			continue
@@ -322,7 +325,13 @@ func darwinPythonTool(paths []string) darwinWorkerTool {
 	if filepath.Base(filepath.Dir(root)) == "Versions" &&
 		filepath.Base(filepath.Dir(filepath.Dir(root))) == "Python.framework" {
 		if lib := darwinToolTree(filepath.Join(root, "lib")); lib != "" {
-			tool.trees = []string{lib}
+			tool.trees = append(tool.trees, lib)
+		}
+		if app := darwinToolTree(filepath.Join(root, "Resources", "Python.app")); app != "" {
+			tool.trees = append(tool.trees, app)
+			if appExec := darwinToolPath(filepath.Join(app, "Contents", "MacOS", "Python")); appExec != "" {
+				tool.files = append(tool.files, appExec)
+			}
 		}
 	}
 	return tool

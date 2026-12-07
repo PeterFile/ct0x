@@ -35,7 +35,7 @@ func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
 				if err := os.Symlink(filepath.Dir(filepath.Dir(installed)), module); err != nil {
 					t.Fatal(err)
 				}
-				shim := fmt.Sprintf("#!/bin/sh\n: > %q\nbasedir=%q\nexec /bin/sh \"$basedir/node_modules/@openai/codex/bin/codex\" \"$@\"\n", alias+".ran", filepath.Dir(alias))
+				shim := fmt.Sprintf("#!/bin/sh\n(: > %q) 2>/dev/null || true\nbasedir=%q\nexec /bin/sh \"$basedir/node_modules/@openai/codex/bin/codex\" \"$@\"\n", alias+".ran", filepath.Dir(alias))
 				if err := os.WriteFile(alias, []byte(shim), 0700); err != nil {
 					t.Fatal(err)
 				}

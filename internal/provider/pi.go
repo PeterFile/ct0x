@@ -160,11 +160,17 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account pi
 	if err != nil {
 		return nil, nil, err
 	}
+	readOnly := append([]string(nil), protected[1:]...)
+	if req.CWD != "" {
+		readOnly = append(readOnly, req.CWD)
+	}
 	if authTarget != "" {
+		readOnly = append(readOnly, authTarget)
 		protected = append(protected, authTarget, filepath.Join(home, "auth.json"))
 	}
 	extension := filepath.Join(dir, "pi_thin_mcp.mjs")
 	if binding != "" {
+		readOnly = append(readOnly, filepath.Dir(binding))
 		protected = append(protected, filepath.Dir(binding), extension)
 	}
 	if err := os.WriteFile(extension, piExtension, 0400); err != nil {
@@ -200,7 +206,7 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account pi
 	if req.ThinkingLevel != "" {
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}
-	cmd := piIsolatedCommand(path, args, []string{dir, home, sessionDir}, protected, home, authTarget)
+	cmd := piIsolatedCommand(path, args, readOnly, []string{dir, home, sessionDir}, protected, home, authTarget)
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}

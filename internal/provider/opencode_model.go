@@ -21,7 +21,6 @@ import (
 const (
 	openCodeProfile      = "opencode-local-model"
 	openCodeAdapterName  = "OpenCode"
-	openCodeVersion      = "2.4.1"
 	openCodeModelPrefix  = "local/"
 	openCodeModelRoute   = "/v1/chat/completions"
 	openCodeMaxRequest   = 1 << 20

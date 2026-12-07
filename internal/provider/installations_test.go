@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -23,8 +25,13 @@ import (
 func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
 	ctx := context.Background()
 	root := discoveryHome(t)
-	fallbackMarker := filepath.Join(root, "fallback-started")
-	fallback := packageFixture(t, "codex", fmt.Sprintf("#!/bin/sh\n: > %q\n", fallbackMarker))
+	var fallbackHits atomic.Int32
+	fallbackServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fallbackHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer fallbackServer.Close()
+	fallback := packageFixture(t, "codex", fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestFallbackProbeHitFixture$' -- %q \"$@\"\n", os.Args[0], fallbackServer.URL))
 	choice := domain.ProviderBinary{Path: filepath.Join(root, "release", "bin", "codex"), Version: "0.173.0"}
 	manifest := filepath.Join(root, "release", "codex-package.json")
 	if err := os.MkdirAll(filepath.Dir(choice.Path), 0700); err != nil {
@@ -98,9 +105,10 @@ func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
 	if got := status(); got.Path != choice.Path || got.Version != "codex-cli "+choice.Version || got.Account != domain.AccountLoggedIn {
 		t.Fatalf("selected installation did not complete its probe: %+v", got)
 	}
-	if err := os.Remove(fallbackMarker); err != nil {
-		t.Fatal(err)
+	if fallbackHits.Load() == 0 {
+		t.Fatal("initial startup did not probe the fallback executable before saving a choice")
 	}
+	fallbackHits.Store(0)
 	copyDiscoveryExecutable(t, choice.Path+".replacement")
 	if f, err := os.OpenFile(choice.Path+".replacement", os.O_WRONLY|os.O_APPEND, 0); err != nil {
 		t.Fatal(err)
@@ -135,8 +143,8 @@ func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
 				_ = os.Remove(marker)
 			}
 		}
-		if _, err := os.Stat(fallbackMarker); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s: fell back to startup installation (marker stat: %v)", phase, err)
+		if hits := fallbackHits.Load(); hits != 0 {
+			t.Errorf("%s: fell back to startup installation (%d hits)", phase, hits)
 		}
 	}
 	call(http.MethodPost, "/api/v1/providers/reprobe", "", nil)
@@ -144,6 +152,19 @@ func TestProviderRESTDoesNotProbeUnverifiedSavedInstallation(t *testing.T) {
 	closeService()
 	server, _ = open()
 	assertUnverified("restart")
+}
+
+func TestFallbackProbeHitFixture(t *testing.T) {
+	idx := slices.Index(os.Args, "--")
+	if idx < 0 || len(os.Args) < idx+2 {
+		return
+	}
+	resp, err := http.Post(os.Args[idx+1], "text/plain", nil)
+	if err != nil {
+		os.Exit(1)
+	}
+	resp.Body.Close()
+	os.Exit(0)
 }
 
 func TestProviderProbeUsesStaticInstallationsAndHonorsMissingConfig(t *testing.T) {
@@ -432,21 +453,44 @@ func TestProviderPartialReprobeDoesNotReuseOldAccountTrust(t *testing.T) {
 	assertLaunchWithheld(t, r, err, marker)
 }
 
-func probeLaunchFixture(t *testing.T, id, source string) (*Provider, string, string, string, func(string) string) {
+type launchMarker struct {
+	mu    sync.Mutex
+	label string
+	url   string
+}
+
+func (m *launchMarker) take() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := m.label
+	m.label = ""
+	return v
+}
+
+func probeLaunchFixture(t *testing.T, id, source string) (*Provider, string, string, *launchMarker, func(string) string) {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	t.Setenv("PATH", root)
 	t.Setenv("CODEX_HOME", filepath.Join(root, "codex-home"))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(root, "pi-home"))
-	marker := filepath.Join(root, "released")
+	marker := &launchMarker{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		marker.mu.Lock()
+		marker.label = string(body)
+		marker.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	marker.url = server.URL
 	command := func(label string) string {
-		return fmt.Sprintf(`#!/bin/sh
-if [ -n "$AW_MEMBER_MCP_BINDING_FILE" ] || /usr/bin/grep -q 'Bearer launch-fixture' "$CODEX_HOME/config.toml" 2>/dev/null; then
-  printf '%%s' %q > %q || exit 11
-fi
-exec %q -test.run '^TestProviderFixture$' -- %s ok "$@"
-`, label, marker, os.Args[0], id)
+		return fmt.Sprintf("#!/bin/sh\nAW_FIXTURE_LAUNCH_URL=%q AW_FIXTURE_LAUNCH_LABEL=%q exec %q -test.run '^TestProviderFixture$' -- %s ok \"$@\"\n",
+			marker.url, label, os.Args[0], id)
 	}
 	path := packageFixture(t, id, command("A"))
 	physical, err := filepath.EvalSymlinks(path)
@@ -494,27 +538,24 @@ func launchProbeRequest(t *testing.T, id string) domain.RunRequest {
 		MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath, MCPToken: "launch-fixture"}
 }
 
-func assertProbedLaunch(t *testing.T, p *Provider, req domain.RunRequest, selection domain.ProviderSelection, marker, want string) {
+func assertProbedLaunch(t *testing.T, p *Provider, req domain.RunRequest, selection domain.ProviderSelection, marker *launchMarker, want string) {
 	t.Helper()
 	r, err := p.Run(context.Background(), req, nil)
 	if err != nil || r.State != domain.RunSucceeded || r.AcceptedAt == nil || r.Provider == nil || r.Provider.Selection != selection {
 		t.Fatalf("run of probed executable: %+v, %v; want %+v", r, err, selection)
 	}
-	if got, err := os.ReadFile(marker); err != nil || string(got) != want {
-		t.Fatalf("launch marker = %q, %v; want %q", got, err, want)
-	}
-	if err := os.Remove(marker); err != nil {
-		t.Fatal(err)
+	if got := marker.take(); got != want {
+		t.Fatalf("launch marker = %q; want %q", got, want)
 	}
 }
 
-func assertLaunchWithheld(t *testing.T, r domain.ExecutionReceipt, err error, marker string) {
+func assertLaunchWithheld(t *testing.T, r domain.ExecutionReceipt, err error, marker *launchMarker) {
 	t.Helper()
 	if !errors.Is(err, domain.Unavailable) || r.State != domain.RunNotStarted || r.AcceptedAt != nil || r.Provider != nil {
 		t.Errorf("run after update: state=%s accepted=%t evidence=%+v error=%v; want launch refused", r.State, r.AcceptedAt != nil, r.Provider, err)
 	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("fixture launch was released, marker stat=%v", err)
+	if got := marker.take(); got != "" {
+		t.Fatalf("fixture launch was released with label %q", got)
 	}
 }
 

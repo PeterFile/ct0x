@@ -397,7 +397,7 @@ func cancelRequested(cancel <-chan struct{}) bool {
 func (r *Registry) OrdinaryKernelRun(id string) bool {
 	_, registered := r.selected[id]
 	_, builtin := r.base.(*Provider)
-	return !registered && builtin && r.productionRoot != "" && runtime.GOOS == "linux" && id == "codex"
+	return !registered && builtin && r.productionRoot != "" && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && id == "codex"
 }
 
 func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -566,7 +566,7 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	}
 	if d.Transport == TransportACP {
 		acp = acpConnection{
-			w: w, cancel: run.cancel, accept: accept, openCodeModel: openCodeModel,
+			w: w, cancel: run.cancel, accept: accept, openCodeModel: openCodeModel, expectedVersion: d.Version,
 			activity: &activity,
 		}
 		result, err = acp.run(req, mcp)

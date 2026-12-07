@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -518,6 +519,10 @@ func darwinCodexConfigLink(dir, profile, target string) error {
 }
 
 func startDarwinNativeMCP(ctx context.Context, raw string) (*http.Server, *url.URL, error) {
+	return startDarwinMCPBridge(ctx, raw, "")
+}
+
+func startDarwinMCPBridge(ctx context.Context, raw, requiredToken string) (*http.Server, *url.URL, error) {
 	target, err := url.Parse(raw)
 	if err != nil || target.Scheme != "http" || target.User != nil || target.Fragment != "" ||
 		target.RawQuery != "" || target.ForceQuery || target.RawPath != "" || !mcpLoopback(target.Hostname()) ||
@@ -550,6 +555,13 @@ func startDarwinNativeMCP(ctx context.Context, raw string) (*http.Server, *url.U
 				req.URL.RawPath != "" || req.URL.RawQuery != "" || req.URL.ForceQuery || req.URL.IsAbs() {
 				http.NotFound(w, req)
 				return
+			}
+			if requiredToken != "" {
+				auth := req.Header.Values("Authorization")
+				if len(auth) != 1 || subtle.ConstantTimeCompare([]byte(auth[0]), []byte("Bearer "+requiredToken)) != 1 {
+					http.Error(w, "成员工具凭据不匹配", http.StatusForbidden)
+					return
+				}
 			}
 			proxy.ServeHTTP(w, req)
 		}),
