@@ -161,8 +161,13 @@ func migrateTargetLayout(absPath string, syncMode SQLiteSyncMode) (err error) {
 			return fmt.Errorf("迁移执行节点失败：%w", err)
 		}
 	}
-	if err := upgradeScopeDeletionLayout(tx); err != nil {
-		return fmt.Errorf("迁移范围删除失败：%w", err)
+	if revision == legacyNodeSchemaRevision || revision == scopeDeleteSourceRevision {
+		if err := upgradeScopeDeletionLayout(tx); err != nil {
+			return fmt.Errorf("迁移范围删除失败：%w", err)
+		}
+	}
+	if err := upgradeWorkspaceEffects(tx); err != nil {
+		return fmt.Errorf("迁移工作区路径回执失败：%w", err)
 	}
 	ic, fkCount, err := checkIntegrityAndFK(tx)
 	if err != nil || ic != "ok" || fkCount != 0 {

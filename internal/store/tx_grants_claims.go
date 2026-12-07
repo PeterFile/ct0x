@@ -174,11 +174,29 @@ func scanOperation(s scanner) (o domain.WorkspaceOperation, err error) {
 }
 
 func (r repository) Operations(turn domain.ID) ([]domain.WorkspaceOperation, error) {
-	return readList(r, scanOperation, operationSelect+` WHERE turn_id=? ORDER BY sequence`, turn)
+	ops, err := readList(r, scanOperation, operationSelect+` WHERE turn_id=? ORDER BY sequence`, turn)
+	if err != nil || len(ops) == 0 {
+		return ops, err
+	}
+	effects, err := readList(r, scanWorkspaceEffect, selectWorkspaceEffects+` WHERE o.turn_id=? ORDER BY o.sequence,e.ordinal`, turn)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[domain.ID][]domain.WorkspaceOperationEffect, len(ops))
+	for _, effect := range effects {
+		byID[effect.op] = append(byID[effect.op], effect.WorkspaceOperationEffect)
+	}
+	for i := range ops {
+		ops[i].Effects = byID[ops[i].ID]
+		if len(ops[i].Effects) == 0 {
+			return nil, domain.PreconditionFailed
+		}
+	}
+	return ops, nil
 }
 
 func (r repository) SaveOperation(o domain.WorkspaceOperation) (domain.WorkspaceOperation, error) {
-	return readOne(r, scanOperation, `INSERT INTO workspace_operations(sequence,id,project_id,channel_id,task_id,task_revision,assignment_id,
+	saved, err := readOne(r, scanOperation, `INSERT INTO workspace_operations(sequence,id,project_id,channel_id,task_id,task_revision,assignment_id,
 		attempt_id,turn_id,member_id,resource_key,idempotency_key,relative_path,kind,expected_hash,after_hash,after_size,
 		preimage_exists,preimage_hash,preimage_size,outcome,observed_hash,observed_size,error_code,created_at,finished_at)
 		VALUES((SELECT value+1 FROM sequence_high_water WHERE name='workspace_operations'),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -189,4 +207,9 @@ func (r repository) SaveOperation(o domain.WorkspaceOperation) (domain.Workspace
 		o.ID, o.ProjectID, o.ChannelID, o.TaskID, o.TaskRevision, o.AssignmentID, o.AttemptID, o.TurnID, o.MemberID, o.ResourceKey,
 		o.IdempotencyKey, o.Path, o.Kind, o.ExpectedHash, o.AfterHash, o.AfterSize, o.PreimageExists, o.PreimageHash, o.PreimageSize,
 		o.Outcome, o.ObservedHash, o.ObservedSize, o.ErrorCode, stamp(o.CreatedAt), optionalTime(o.FinishedAt))
+	if err != nil {
+		return saved, err
+	}
+	saved.Effects, err = r.saveWorkspaceEffects(saved, o.Effects)
+	return saved, err
 }

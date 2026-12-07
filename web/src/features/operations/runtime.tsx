@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type {
-  AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput,
+  AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput, WorkspacePathState,
   ReconcileResult, RunActivity, Scope, Session, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
@@ -370,6 +370,15 @@ function processKey(process: ProcessIdentity) {
   return JSON.stringify([process.pid, process.pgid, process.started_at, process.boot_id]);
 }
 
+function pathEvidence(state?: WorkspacePathState) {
+  switch (state?.kind) {
+    case "absent": return "不存在";
+    case "directory": return state.entries?.length ? `目录，直接条目 ${state.entries.join("、")}` : "空目录";
+    case "file": return `文件 SHA-256 ${state.sha256}`;
+    default: return "待核对";
+  }
+}
+
 function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "id" | "project_id" | "process" | "state">; write: Write }) {
   const [evidence, setEvidence] = useState<WriteEvidence>();
   const [completed, setCompleted] = useState<ReconcileResult>();
@@ -412,6 +421,7 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
         observed_hash: item.observed_hash,
         preimage_exists: item.preimage_exists,
         preimage_hash: item.preimage_hash,
+        effects_revision: item.effects_revision,
       }));
       if (!confirmations.every(item => data.has(item.operation_id)) || (current.nativeReview && !data.has("native-review"))) return;
       return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", confirmations, native_revision: current.nativeReview?.revision });
@@ -435,7 +445,11 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
           ["操作 ID", item.operation_id], ["写入前 SHA-256", item.preimage_hash], ["磁盘 SHA-256", item.observed_hash],
         ]} />
         {item.preimage_unverified && <p>原文件版本缺少核验回执，确认后将保留未知结果记录。</p>}
-        <Check name={item.operation_id} label={`已核对 ${item.path} 的存在状态及哈希`} required />
+        {item.effects?.map(effect => <section key={effect.path}>
+          <h5>{effect.path}</h5>
+          <Facts rows={[["写入前", pathEvidence(effect.before)], ["预期结果", pathEvidence(effect.after)], ["磁盘观测", pathEvidence(effect.observed)]]} />
+        </section>)}
+        <Check name={item.operation_id} label={item.effects?.length ? "已核对以上所有路径的预期及磁盘观测" : `已核对 ${item.path} 的存在状态及哈希`} required />
       </article>)}
       <Submit label="确认二级对账" busy={write.busy} />
       <button type="button" disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</button>

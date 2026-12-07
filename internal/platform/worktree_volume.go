@@ -414,11 +414,7 @@ func (s *Service) observeVolumeOperation(ctx context.Context, turn domain.Turn, 
 		return out, err
 	}
 	defer root.Close()
-	snapshot, exists, err := root.ObserveBytes(ctx, op.Path, s.blobs.MaxBytes())
-	out.detail = domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash,
-		PreimageExists: op.PreimageExists, PreimageUnverified: exchangePreimageUnverified(op.ErrorCode), ObservedHash: snapshot.SHA256, ObservedExists: exists}
-	out.size = int64(len(snapshot.Data))
-	return out, err
+	return observeWorkspaceOperation(ctx, root, op, s.blobs.MaxBytes())
 }
 
 func (s *Service) sealVolumeWorktree(ctx context.Context, attemptID domain.ID, record domain.WorktreeVolumeRecord, recovery bool) (domain.WorktreeVolumeRecord, workspacefs.WorktreeVolumeSnapshot, error) {

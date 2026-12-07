@@ -149,6 +149,7 @@ func (r repository) deleteScopeRows(scope domain.Scope) error {
 		`DELETE FROM search_message_short WHERE rowid IN (SELECT sequence FROM messages WHERE ` + purgeScope + `)`,
 		`DELETE FROM decision_reporters WHERE decision_id IN (SELECT id FROM decisions WHERE ` + purgeScope + `)`,
 		`DELETE FROM turn_skill_bindings WHERE turn_id IN (SELECT id FROM turns WHERE ` + purgeScope + `)`,
+		`DELETE FROM workspace_operation_effects WHERE operation_id IN (SELECT id FROM workspace_operations WHERE ` + purgeScope + `)`,
 	} {
 		if err := r.exec(statement, scope.ProjectID, scope.ChannelID); err != nil {
 			return err

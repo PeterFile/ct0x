@@ -1,0 +1,88 @@
+package store
+
+import (
+	"strings"
+	"testing"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestWorkspaceEffectsMigrationRetainsR8OperationAndArtifactLink(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	var databasePath string
+	requireOK(t, f.db.readDB.QueryRow(`SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&databasePath))
+	before, after := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		r := tx.(repository)
+		s, at := f.scope, f.at
+		message, err := tx.InsertMessage(f.message("trigger"))
+		requireOK(t, err)
+		requireOK(t, tx.InsertDelivery(domain.Delivery{ID: "delivery", Scope: s, MessageID: message.ID,
+			RecipientMemberID: "owner", State: domain.DeliveryQueued, CreatedAt: at}))
+		requireOK(t, tx.SaveWakeup(domain.Wakeup{ID: "wakeup", Scope: s, DeliveryID: "delivery", MemberID: "owner",
+			Reason: "delivery", State: domain.WakeupPending, CreatedAt: at, UpdatedAt: at}))
+		requireOK(t, tx.SaveSession(domain.Session{ID: "session", Scope: s, MemberID: "owner", ProviderID: "codex",
+			CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}))
+		requireOK(t, tx.InsertTurn(domain.Turn{ID: "turn", Scope: s, MemberID: "owner", SessionID: "session", DeliveryID: "delivery",
+			WakeupID: "wakeup", ClaimToken: "fixture", State: domain.RunUnknown, CreatedAt: at, UpdatedAt: at}))
+		requireOK(t, tx.SaveTask(domain.Task{ID: "task", ProjectID: s.ProjectID, ChannelID: s.ChannelID, Revision: 1,
+			TaskInput: domain.TaskInput{Title: "任务", Acceptance: "验收", AssigneeMemberID: "owner", Kind: domain.CodingTask},
+			Status:    domain.TaskOpen, CreatedAt: at}))
+		requireOK(t, tx.InsertMandate(domain.Mandate{ID: "mandate", Scope: s, TaskID: "task", TaskRevision: 1, AuthorityGeneration: 1,
+			AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1, Objective: "任务", Acceptance: "验收",
+			AssigneeMemberID: "owner", Status: domain.MandateActive, CreatedAt: at}))
+		requireOK(t, tx.SaveAssignment(domain.Assignment{ID: "assignment", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
+			TaskID: "task", MandateID: "mandate", MemberID: "owner", Status: domain.AssignmentActive, CreatedAt: at}))
+		requireOK(t, tx.SaveAttempt(domain.Attempt{ID: "attempt", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
+			TaskID: "task", TaskRevision: 1, AssignmentID: "assignment", ActorID: "owner", TurnID: "turn",
+			State: domain.RunUnknown, CreatedAt: at, UpdatedAt: at}))
+		pending := domain.WorkspaceOperation{ID: "replace", ProjectID: s.ProjectID, ChannelID: s.ChannelID, TaskID: "task",
+			TaskRevision: 1, AssignmentID: "assignment", AttemptID: "attempt", TurnID: "turn", MemberID: "owner",
+			ResourceKey: "workspace:physical", IdempotencyKey: "old-replace", Path: "replace.bin", Kind: "replace",
+			ExpectedHash: before, AfterHash: after, AfterSize: 9, PreimageExists: true, PreimageHash: before, PreimageSize: 7,
+			ObservedHash: before, ObservedSize: 7, Outcome: domain.OperationUnknown, ErrorCode: "exchange_pending", CreatedAt: at}
+		_, err = tx.SaveOperation(pending)
+		requireOK(t, err)
+		created := pending
+		created.ID, created.IdempotencyKey, created.Path, created.Kind = "create", "old-create", "create.bin", "create"
+		created.ExpectedHash, created.PreimageHash, created.PreimageSize, created.PreimageExists = "", "", 0, false
+		created.ObservedHash, created.ObservedSize, created.Outcome, created.ErrorCode = after, 9, domain.OperationDone, ""
+		_, err = tx.SaveOperation(created)
+		requireOK(t, err)
+		requireOK(t, tx.SaveArtifact(domain.Artifact{ID: "artifact", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
+			Name: "成果", CurrentVersionID: "version", CreatedAt: at}))
+		requireOK(t, tx.InsertArtifactVersion(s, domain.ArtifactVersion{ID: "version", ArtifactID: "artifact", AuthorID: "owner",
+			SourceTaskID: "task", SourceOperationID: "create", BlobHash: after, Size: 9, Applied: true, CreatedAt: at}))
+		requireOK(t, r.exec(`DROP TABLE workspace_operation_effects`))
+		return r.exec(`UPDATE schema_meta SET value=? WHERE key='schema_revision'`, workspaceEffectsSourceRevision)
+	}))
+	requireOK(t, f.db.Close())
+	reopened, err := Open(databasePath)
+	requireOK(t, err)
+	t.Cleanup(func() { requireOK(t, reopened.Close()) })
+	requireOK(t, reopened.View(f.ctx, func(r domain.Reader) error {
+		operations, err := r.Operations("turn")
+		requireOK(t, err)
+		if len(operations) != 2 || len(operations[0].Effects) != 1 || len(operations[1].Effects) != 1 {
+			t.Fatalf("migrated operations incomplete: %+v", operations)
+		}
+		replace, create := operations[0], operations[1]
+		preimage, published := replace.Effects[0], create.Effects[0]
+		if replace.Outcome != domain.OperationUnknown || replace.ErrorCode != "exchange_pending" ||
+			preimage.Before.SHA256 != before || preimage.Before.Size != 7 || preimage.After.SHA256 != after ||
+			preimage.Observed == nil || preimage.Observed.SHA256 != before ||
+			published.Before.Kind != "absent" || published.After.SHA256 != after ||
+			published.Observed == nil || published.Observed.Kind != "file" {
+			t.Fatalf("migration changed operation proof: %+v", operations)
+		}
+		return nil
+	}))
+	var revision, op, version string
+	requireOK(t, reopened.readDB.QueryRow(`SELECT (SELECT value FROM schema_meta WHERE key='schema_revision'),
+		o.id,v.id FROM artifact_versions v JOIN workspace_operations o ON o.id=v.source_operation_id
+		AND o.project_id=v.project_id AND o.channel_id=v.channel_id`).Scan(&revision, &op, &version))
+	if revision != TargetSchemaRev || op != "create" || version != "version" {
+		t.Fatalf("migration changed artifact provenance: %s %s %s", revision, op, version)
+	}
+}
