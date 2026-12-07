@@ -65,19 +65,21 @@ func (*Provider) SupportsNativeExecution(id string) bool {
 }
 
 func codexNativeReadiness(version, _ string) *domain.NativeExecutionReadiness {
-	switch {
-	case strings.TrimPrefix(version, "codex-cli ") != nativeCodexVersion:
+	if strings.TrimPrefix(version, "codex-cli ") != nativeCodexVersion {
 		return &domain.NativeExecutionReadiness{Reason: "原生执行需要已检测的 Codex " + nativeCodexVersion}
-	default:
-		if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
-			return &domain.NativeExecutionReadiness{Reason: "未找到 Linux 内核执行所需的 bubblewrap"}
-		}
-		abi, _, err := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
-		if err != 0 || abi < 4 {
-			return &domain.NativeExecutionReadiness{Reason: "Linux 内核执行需要 Landlock ABI 4 或更新版本"}
-		}
-		return &domain.NativeExecutionReadiness{Ready: true}
 	}
+	return linuxCodexKernelReadiness()
+}
+
+func linuxCodexKernelReadiness() *domain.NativeExecutionReadiness {
+	if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
+		return &domain.NativeExecutionReadiness{Reason: "未找到 Linux 内核执行所需的 bubblewrap"}
+	}
+	abi, _, err := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if err != 0 || abi < 4 {
+		return &domain.NativeExecutionReadiness{Reason: "Linux 内核执行需要 Landlock ABI 4 或更新版本"}
+	}
+	return &domain.NativeExecutionReadiness{Ready: true}
 }
 
 func codexInstalledNativeReadiness(ctx context.Context, version, path string) *domain.NativeExecutionReadiness {

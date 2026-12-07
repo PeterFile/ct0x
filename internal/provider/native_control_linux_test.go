@@ -71,7 +71,7 @@ func TestNativeCodexControlMCPBridgeChecksTargetAndStopsStreams(t *testing.T) {
 	upstream.Start()
 	t.Cleanup(upstream.Close)
 	socket := filepath.Join(nativeControlFixtureDir(t), "m")
-	bridge, err := startNativeControlMCPBridge(ctx, socket, upstream.URL+domain.MemberMCPPath)
+	bridge, err := startNativeControlSessionMCPBridge(ctx, socket, upstream.URL+domain.MemberMCPPath, "synthetic")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +84,15 @@ func TestNativeCodexControlMCPBridgeChecksTargetAndStopsStreams(t *testing.T) {
 	for _, test := range []struct {
 		method, path, host string
 		status             int
+		bearers            []string
 	}{
-		{http.MethodPost, domain.VerifierMCPPath, "", http.StatusNotFound},
-		{http.MethodPost, domain.MemberMCPPath + "?scope=other", "", http.StatusNotFound},
-		{http.MethodPost, domain.MemberMCPPath, "incorrect.fixture.invalid", http.StatusForbidden},
-		{http.MethodGet, domain.MemberMCPPath, "", http.StatusMethodNotAllowed},
+		{http.MethodPost, domain.VerifierMCPPath, "", http.StatusNotFound, nil},
+		{http.MethodPost, domain.MemberMCPPath + "?scope=other", "", http.StatusNotFound, nil},
+		{http.MethodPost, domain.MemberMCPPath, "incorrect.fixture.invalid", http.StatusForbidden, nil},
+		{http.MethodGet, domain.MemberMCPPath, "", http.StatusMethodNotAllowed, nil},
+		{http.MethodPost, domain.MemberMCPPath, "", http.StatusForbidden, nil},
+		{http.MethodPost, domain.MemberMCPPath, "", http.StatusForbidden, []string{"Bearer another-session"}},
+		{http.MethodPost, domain.MemberMCPPath, "", http.StatusForbidden, []string{"Bearer synthetic", "Bearer another-session"}},
 	} {
 		request, err := http.NewRequestWithContext(ctx, test.method,
 			"http://"+nativeControlAddress(nativeControlMCPPort)+test.path, nil)
@@ -97,6 +101,9 @@ func TestNativeCodexControlMCPBridgeChecksTargetAndStopsStreams(t *testing.T) {
 		}
 		if test.host != "" {
 			request.Host = test.host
+		}
+		for _, authorization := range test.bearers {
+			request.Header.Add("Authorization", authorization)
 		}
 		resp, err := client.Do(request)
 		if err != nil {

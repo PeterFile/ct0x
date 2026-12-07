@@ -68,6 +68,15 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 		}
 		protected = append(protected, target, auth)
 	}
+	if err := setCodexSessionConfig(dir, home, req); err != nil {
+		return nil, err
+	}
+	cmd := isolatedCommand(path, codexAppServerArgs(), []string{dir, home}, protected)
+	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
+	return cmd, nil
+}
+
+func codexAppServerArgs() []string {
 	args := []string{}
 	for _, feature := range strings.Fields("plugins apps hooks shell_tool view_image unified_exec multi_agent multi_agent_v2 code_mode code_mode_only code_mode_only_strict_3p_tools code_mode_host tool_suggest") {
 		args = append(args, "-c", "features."+feature+"=false")
@@ -81,41 +90,42 @@ func codexCommand(path, dir string, req domain.RunRequest) (*exec.Cmd, error) {
 		"-c", "project_doc_max_bytes=0",
 		"-c", `approval_policy="never"`,
 		"-c", `sandbox_mode="read-only"`)
+	return append(args, "app-server", "--listen", "stdio://")
+}
+
+func setCodexSessionConfig(dir, home string, req domain.RunRequest) error {
 	link := filepath.Join(home, "config.toml")
 	if stale, err := os.Readlink(link); err == nil {
 		staleDir := filepath.Dir(stale)
 		if !filepath.IsAbs(stale) || filepath.Clean(stale) != stale || filepath.Base(stale) != "config.toml" ||
 			filepath.Dir(staleDir) != filepath.Dir(dir) || !strings.HasPrefix(filepath.Base(staleDir), "codex-") {
-			return nil, protocolError
+			return protocolError
 		}
 		if info, err := os.Lstat(staleDir); err == nil {
 			if !info.IsDir() {
-				return nil, protocolError
+				return protocolError
 			}
 			if err := os.Remove(stale); err != nil && !os.IsNotExist(err) {
-				return nil, err
+				return err
 			}
 		} else if !os.IsNotExist(err) {
-			return nil, err
+			return err
 		}
 		if err := os.Remove(link); err != nil {
-			return nil, err
+			return err
 		}
 	} else if !os.IsNotExist(err) {
-		return nil, err
+		return err
 	}
 	if req.MCPURL != "" {
 		if err := codexConfig(dir, req); err != nil {
-			return nil, err
+			return err
 		}
 		if err := os.Symlink(filepath.Join(dir, "config.toml"), link); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	args = append(args, "app-server", "--listen", "stdio://")
-	cmd := isolatedCommand(path, args, []string{dir, home}, protected)
-	cmd.Env = append(os.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+home, "TMPDIR="+dir, "AW_MEMBER_MCP_TOKEN=")
-	return cmd, nil
+	return nil
 }
 
 const codexWorkerEnvironment = "workspace-worker"

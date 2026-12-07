@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -250,6 +251,7 @@ func (r *Registry) Compact(ctx context.Context, req domain.RunRequest) (domain.C
 	if _, ok := r.selected[req.ProviderID]; ok {
 		return domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID, Reason: "所选传输不支持会话压缩"}, domain.Unavailable
 	}
+	req.OrdinaryKernel = r.OrdinaryKernelRun(req.ProviderID) && req.NativeScope == nil
 	return r.base.Compact(ctx, req)
 }
 
@@ -382,9 +384,16 @@ func cancelRequested(cancel <-chan struct{}) bool {
 	}
 }
 
+func (r *Registry) OrdinaryKernelRun(id string) bool {
+	_, registered := r.selected[id]
+	_, builtin := r.base.(*Provider)
+	return !registered && builtin && r.productionRoot != "" && runtime.GOOS == "linux" && id == "codex"
+}
+
 func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	d, ok := r.selected[req.ProviderID]
 	if !ok {
+		req.OrdinaryKernel = r.OrdinaryKernelRun(req.ProviderID) && req.NativeScope == nil
 		return r.base.Run(ctx, req, event)
 	}
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
