@@ -448,6 +448,12 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.toolEditWorkspaceFile(ctx, id, call, in)
+	case domain.ToolRenameWorkspaceFile:
+		in, ok := call.Input.(domain.ToolRenameWorkspaceFileInput)
+		if !ok || in.Destination == "" {
+			return nil, domain.Invalid
+		}
+		return s.renameWorkspaceFile(ctx, id, call, in)
 	case domain.ToolReadArtifact:
 		in, ok := call.Input.(domain.ToolReadArtifactInput)
 		if !ok {

@@ -400,7 +400,7 @@ func (s *Service) fenceUnallocatedWorktreeVolume(ctx context.Context, id domain.
 	return record, nil
 }
 
-func (s *Service) observeVolumeOperation(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord, op domain.WorkspaceOperation) (observation, error) {
+func (s *Service) observeVolumeOperation(ctx context.Context, turn domain.Turn, record domain.WorktreeVolumeRecord, op domain.WorkspaceOperation, confirmed bool) (observation, error) {
 	var out observation
 	if op.ResourceKey != record.ResourceKey || op.MemberID != turn.MemberID {
 		return out, domain.PreconditionFailed
@@ -414,7 +414,7 @@ func (s *Service) observeVolumeOperation(ctx context.Context, turn domain.Turn, 
 		return out, err
 	}
 	defer root.Close()
-	return observeWorkspaceOperation(ctx, root, op, s.blobs.MaxBytes())
+	return observeWorkspaceOperation(ctx, root, op, s.blobs.MaxBytes(), confirmed)
 }
 
 func (s *Service) sealVolumeWorktree(ctx context.Context, attemptID domain.ID, record domain.WorktreeVolumeRecord, recovery bool) (domain.WorktreeVolumeRecord, workspacefs.WorktreeVolumeSnapshot, error) {

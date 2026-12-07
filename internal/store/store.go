@@ -216,17 +216,19 @@ func inspectTargetSchema(db schemaQueries) (string, error) {
 		_ = db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
 		_ = db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
 	}
-	scopeDeletionRevision := rev == TargetSchemaRev || rev == workspaceEffectsSourceRevision
+	pathEffectsRevision := rev == TargetSchemaRev || rev == workspaceMoveSourceRevision
+	scopeDeletionRevision := pathEffectsRevision || rev == workspaceEffectsSourceRevision
 	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily ||
 		(!scopeDeletionRevision && rev != scopeDeleteSourceRevision && rev != legacyNodeSchemaRevision) ||
 		!tableExists(db, "provider_binary_choices") || !tableExists(db, "provider_observations") ||
 		!hasProviderSnapshotSchema(db) || !hasDecisionReporterSchema(db) || !hasExecutionNodeLayout(db, rev) ||
 		(scopeDeletionRevision && !hasScopeDeletionLayout(db)) ||
 		(!scopeDeletionRevision && tableExists(db, "scope_purge_permits")) ||
-		(rev == TargetSchemaRev && !hasWorkspaceEffectsLayout(db)) ||
-		(rev != TargetSchemaRev && tableExists(db, "workspace_operation_effects")) {
-		return "", fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持 target_v1 %s 或可迁移的 %s、%s、%s（user_version=%d），已拒绝启动且未覆盖原文件",
-			domain.Invalid, uv, TargetSchemaRev, legacyNodeSchemaRevision, scopeDeleteSourceRevision, workspaceEffectsSourceRevision, TargetUserVersion)
+		(pathEffectsRevision && !hasWorkspaceEffectsLayout(db)) ||
+		(!pathEffectsRevision && tableExists(db, "workspace_operation_effects")) ||
+		(rev == TargetSchemaRev && !hasWorkspaceMoveLayout(db)) {
+		return "", fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持 target_v1 %s 或可迁移的 %s、%s、%s、%s（user_version=%d），已拒绝启动且未覆盖原文件",
+			domain.Invalid, uv, TargetSchemaRev, legacyNodeSchemaRevision, scopeDeleteSourceRevision, workspaceEffectsSourceRevision, workspaceMoveSourceRevision, TargetUserVersion)
 	}
 	return rev, nil
 }
