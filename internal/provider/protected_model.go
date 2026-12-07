@@ -25,10 +25,10 @@ type routeLaunch struct {
 }
 
 type protectedModelRequest struct {
-	model, prompt, instructions, developer string
-	schema                                 json.RawMessage
-	maxOutput                              int
-	account                                bool
+	prompt, instructions, developer string
+	schema                          json.RawMessage
+	maxOutput                       int
+	account                         bool
 }
 
 func executeProtectedModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), request protectedModelRequest) (string, protectedModelTurn, error) {
@@ -67,7 +67,7 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 }
 
 type protectedModelTurn struct {
-	thread, id           string
+	thread, id, model    string
 	terminal             *codexTurn
 	dispatched, rejected bool
 	account              bool
@@ -92,8 +92,11 @@ func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir st
 	if err := confirmRouteHasNoExecutionEnvironment(protocol); err != nil {
 		return "", err
 	}
+	if err := confirmProtectedModelAccount(protocol); err != nil {
+		return "", err
+	}
 	data, err := protocol.call("thread/start", map[string]any{
-		"cwd": dir, "ephemeral": true, "model": request.model,
+		"cwd": dir, "ephemeral": true,
 		"environments": []any{}, "approvalPolicy": "never", "baseInstructions": request.instructions,
 		"developerInstructions": request.developer,
 	}, nil)
@@ -114,14 +117,15 @@ func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir st
 		}
 	}
 	if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
-		started.Thread.Model != request.model || started.Model != request.model || started.ModelProvider != "openai" ||
+		started.Model == "" || started.Model != strings.TrimSpace(started.Model) || strings.ContainsAny(started.Model, "\r\n\t\x00") ||
+		started.Thread.Model != started.Model || started.ModelProvider != "openai" ||
 		started.Thread.Ephemeral == nil || !*started.Thread.Ephemeral || started.Thread.CWD != dir ||
 		started.Thread.Environments == nil || len(*started.Thread.Environments) != 0 || started.Thread.Status.Type != "idle" ||
 		started.Sandbox.Type != "readOnly" || started.Sandbox.NetworkAccess == nil || *started.Sandbox.NetworkAccess ||
 		started.ApprovalPolicy != "never" {
 		return "", protocolError
 	}
-	turn.thread = started.Thread.ID
+	turn.thread, turn.model = started.Thread.ID, started.Model
 	var schema map[string]json.RawMessage
 	if json.Unmarshal(request.schema, &schema) != nil {
 		return "", protocolError
@@ -181,6 +185,22 @@ func confirmRouteHasNoExecutionEnvironment(protocol *codexProtocol) error {
 	if len(frame.Result) != 0 || json.Unmarshal(frame.Error, &unavailable) != nil ||
 		unavailable.Code != -32600 || unavailable.Message != "unknown environment id `local`" {
 		return protocolError
+	}
+	return nil
+}
+
+func confirmProtectedModelAccount(protocol *codexProtocol) error {
+	data, err := protocol.call("account/read", map[string]bool{"refreshToken": false}, nil)
+	if err != nil {
+		return err
+	}
+	var status struct {
+		Account            *struct{ Type string }
+		RequiresOpenaiAuth *bool
+	}
+	if json.Unmarshal(data, &status) != nil || status.RequiresOpenaiAuth == nil || !*status.RequiresOpenaiAuth ||
+		status.Account == nil || status.Account.Type != "chatgpt" {
+		return domain.Unavailable
 	}
 	return nil
 }

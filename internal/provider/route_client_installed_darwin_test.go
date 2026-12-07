@@ -48,8 +48,8 @@ func TestDarwinInstalledMessageRoute(t *testing.T) {
 		t.Fatal("AW_ROUTE_LOOPBACK_TRANSPORT must be sse-retry or unauthorized")
 	}
 	fixture := darwinModelFixtureReply{proposal: routeFixtureProposal, schemaFields: []string{"acceptance_criterion", "objective_ref"}}
-	runDarwinInstalledModel(t, fixture, mode, true, func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
-		router := &MessageRouteClient{prepare: prepare}
+	runDarwinInstalledModel(t, fixture, mode, func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
+		router := NewMessageRouter(fixtureCodexMachineModels(prepare))
 		proposal, err := router.ProposeMessageRoute(ctx, fixtureRouteRequest(t))
 		if mode == "unauthorized" {
 			if !errors.Is(err, domain.Unavailable) || proposal.Intent != "" {
@@ -85,10 +85,10 @@ func TestDarwinInstalledSummaryModel(t *testing.T) {
 		schemaFields: []string{"schema", "claims", "keep_verbatim"}, expectedContent: []string{first, second},
 		withheldContent: []string{"fixture-private-summary-"},
 	}
-	runDarwinInstalledModel(t, fixture, "sse-retry", false, func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
-		client := &SummaryModelClient{prepare: prepare}
+	runDarwinInstalledModel(t, fixture, "sse-retry", func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
+		client := NewSummaryModel(fixtureCodexMachineModels(prepare))
 		receipt, err := client.Summarize(ctx, request.ModelInput())
-		if err != nil || receipt.State != domain.CompactionCompleted || receipt.ProviderID != "codex" || receipt.Model != messageRouteModel {
+		if err != nil || receipt.State != domain.CompactionCompleted || receipt.ProviderID != "codex" || receipt.Model == "" {
 			return fmt.Errorf("summary state=%s provider=%s model=%s error=%v", receipt.State, receipt.ProviderID, receipt.Model, err)
 		}
 		accounting := receipt.Accounting
@@ -107,14 +107,14 @@ func TestDarwinInstalledSummaryModel(t *testing.T) {
 		if err := contextpack.VerifySummary(summary, snapshot, evidence); err != nil {
 			return err
 		}
-		t.Logf("summary coverage=%d prior=%d input=%d cache_read=%d cache_write=%d output=%d complete=%t",
-			summary.CoverageAnchor.Sequence, prior.Sequence, accounting.Usage.InputTokens, accounting.Usage.CacheReadTokens,
+		t.Logf("summary model=%s coverage=%d prior=%d input=%d cache_read=%d cache_write=%d output=%d complete=%t",
+			receipt.Model, summary.CoverageAnchor.Sequence, prior.Sequence, accounting.Usage.InputTokens, accounting.Usage.CacheReadTokens,
 			*accounting.CacheWriteTokens, accounting.Usage.OutputTokens, accounting.Complete)
 		return nil
 	})
 }
 
-func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode string, checkLogin bool,
+func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode string,
 	run func(context.Context, func(context.Context) (routeLaunch, error)) error) {
 	t.Helper()
 	executable := os.Getenv("AW_ROUTE_CODEX_EXECUTABLE")
@@ -151,11 +151,6 @@ func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode s
 	model, syntheticCA, posts := darwinRouteModelFixture(t, access, mode, reply)
 	defer model.Close()
 	var connects atomic.Int32
-	if checkLogin {
-		if err := c.checkLogin(ctx); err != nil {
-			t.Fatalf("offline synthetic account check: %v", err)
-		}
-	}
 	prepare := func(ctx context.Context) (routeLaunch, error) {
 		proxy, err := startDarwinModelEgress(ctx, c.proxyCAPath(), syntheticCA, nativeChatGPTOnly, func(ctx context.Context, network, dest string) (net.Conn, error) {
 			if network != "tcp" || dest != "chatgpt.com:443" {
@@ -289,6 +284,7 @@ func darwinRouteModelFixture(t *testing.T, access, mode string, reply darwinMode
 func darwinRouteStrictModelRequest(t *testing.T, raw []byte, reply darwinModelFixtureReply) bool {
 	t.Helper()
 	var request struct {
+		Model string
 		Tools []struct{ Type, Name string }
 		Text  struct {
 			Format struct {
@@ -303,12 +299,13 @@ func darwinRouteStrictModelRequest(t *testing.T, raw []byte, reply darwinModelFi
 		}
 	}
 	format := &request.Text.Format
-	if err := json.Unmarshal(raw, &request); err != nil || len(request.Tools) != 0 || format.Type != "json_schema" || !format.Strict ||
+	if err := json.Unmarshal(raw, &request); err != nil || request.Model == "" || len(request.Tools) != 0 || format.Type != "json_schema" || !format.Strict ||
 		format.Schema.AdditionalProperties == nil || *format.Schema.AdditionalProperties {
 		t.Errorf("expected no tools and strict fixture schema, got tools=%d schemaType=%q strict=%t parse=%v",
 			len(request.Tools), format.Type, format.Strict, err)
 		return false
 	}
+	t.Logf("synthetic upstream protected model=%s", request.Model)
 	for _, field := range reply.schemaFields {
 		if format.Schema.Properties[field] == nil || !slices.Contains(format.Schema.Required, field) {
 			t.Errorf("strict fixture schema did not require %s", field)

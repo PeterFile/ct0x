@@ -21,6 +21,7 @@ const (
 	summaryFixtureProposal = `{"schema":2,"claims":[{"kind":"observation","text":"引用了合成原文","refs":["s1"]}],"keep_verbatim":[]}`
 	summaryFixtureThread   = "thread-summary-fixture"
 	summaryFixtureTurn     = "turn-summary-fixture"
+	summaryFixtureModel    = "fixture-summary-native-default"
 )
 
 func summaryFixture(t *testing.T, mode string) (*SummaryModelClient, *exec.Cmd, string) {
@@ -29,9 +30,9 @@ func summaryFixture(t *testing.T, mode string) (*SummaryModelClient, *exec.Cmd, 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSummaryModelFixtureProcess$")
 	cmd.Env = []string{"AW_SUMMARY_FIXTURE=" + mode, "AW_SUMMARY_FIXTURE_DIR=" + dir, "GORACE=atexit_sleep_ms=0"}
 	cmd.Stderr = os.Stderr
-	return &SummaryModelClient{prepare: func(context.Context) (routeLaunch, error) {
+	return NewSummaryModel(fixtureCodexMachineModels(func(context.Context) (routeLaunch, error) {
 		return routeLaunch{command: cmd, dir: dir, cleanup: func() {}, current: func() bool { return true }}, nil
-	}}, cmd, dir
+	})), cmd, dir
 }
 
 func TestSummaryModelReceiptsUseMatchingProviderEvidence(t *testing.T) {
@@ -62,7 +63,7 @@ func TestSummaryModelReceiptsUseMatchingProviderEvidence(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			result, err := client.Summarize(ctx, []byte(summaryFixturePrompt))
-			model := "gpt-6-luna"
+			model := summaryFixtureModel
 			switch tc.mode {
 			case "rerouted_early", "rerouted_late", "lost_before_ack", "explicit_rejection", "ambiguous_rpc_error":
 				model = ""
@@ -102,10 +103,10 @@ func TestSummaryModelReceiptsUseMatchingProviderEvidence(t *testing.T) {
 }
 
 func TestSummaryModelRejectsUnsafeSourceManifestBeforeLaunch(t *testing.T) {
-	client := SummaryModelClient{prepare: func(context.Context) (routeLaunch, error) {
+	client := NewSummaryModel(fixtureCodexMachineModels(func(context.Context) (routeLaunch, error) {
 		t.Fatal("invalid source manifest reached launcher")
 		return routeLaunch{}, nil
-	}}
+	}))
 	invalid := strings.Replace(summaryFixturePrompt, `"handle":"s1"`, `"handle":"s1","grant":"untrusted"`, 1)
 	result, err := client.Summarize(t.Context(), []byte(invalid))
 	if !errors.Is(err, domain.Invalid) || result.State != domain.CompactionFailed || result.ProviderID != "" ||
@@ -181,7 +182,7 @@ func TestSummaryModelFixtureProcess(t *testing.T) {
 	}
 	reroute := func(thread, turn string) {
 		notify("model/rerouted", map[string]string{"threadId": thread, "turnId": turn,
-			"fromModel": "gpt-6-luna", "toModel": "fixture-alternate", "reason": "unspecified"})
+			"fromModel": summaryFixtureModel, "toModel": "fixture-alternate", "reason": "unspecified"})
 	}
 	terminal := func(turn, status, proposal string) {
 		notify("turn/completed", map[string]any{"threadId": summaryFixtureThread, "turn": map[string]any{
@@ -206,18 +207,23 @@ func TestSummaryModelFixtureProcess(t *testing.T) {
 				t.Fatalf("unexpected environment probe %s", frame.Params)
 			}
 			reject(-32600, "unknown environment id `local`")
+		case "account/read":
+			if string(frame.Params) != `{"refreshToken":false}` {
+				t.Fatalf("unexpected account request %s", frame.Params)
+			}
+			reply(map[string]any{"account": map[string]any{"type": "chatgpt"}, "requiresOpenaiAuth": true})
 		case "thread/start":
 			var params map[string]json.RawMessage
 			if json.Unmarshal(frame.Params, &params) != nil || string(params["ephemeral"]) != "true" ||
-				string(params["model"]) != `"gpt-6-luna"` || string(params["approvalPolicy"]) != `"never"` ||
+				params["model"] != nil || string(params["approvalPolicy"]) != `"never"` ||
 				string(params["environments"]) != "[]" || bytes.Contains(frame.Params, []byte("mcpServers")) ||
 				bytes.Contains(frame.Params, []byte("合成原文")) {
 				t.Fatalf("unexpected thread start %s", frame.Params)
 			}
 			reply(map[string]any{
-				"model": "gpt-6-luna", "modelProvider": "openai", "approvalPolicy": "never",
+				"model": summaryFixtureModel, "modelProvider": "openai", "approvalPolicy": "never",
 				"sandbox": map[string]any{"type": "readOnly", "networkAccess": false},
-				"thread": map[string]any{"id": summaryFixtureThread, "model": "gpt-6-luna", "cwd": dir,
+				"thread": map[string]any{"id": summaryFixtureThread, "model": summaryFixtureModel, "cwd": dir,
 					"ephemeral": true, "environments": []string{}, "status": map[string]string{"type": "idle"}},
 			})
 		case "turn/start":

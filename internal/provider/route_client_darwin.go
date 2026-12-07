@@ -20,7 +20,7 @@ type routeControl struct {
 	executable                                *executableBinding
 }
 
-func (p *Provider) prepareProtectedModel(ctx context.Context, checkLogin bool) (routeLaunch, error) {
+func (p *Provider) prepareProtectedModel(ctx context.Context) (routeLaunch, error) {
 	host, err := p.messageRouteHost(ctx)
 	if err != nil {
 		return routeLaunch{}, err
@@ -39,7 +39,7 @@ func (p *Provider) prepareProtectedModel(ctx context.Context, checkLogin bool) (
 		remove()
 		return routeLaunch{}, err
 	}
-	if (checkLogin && control.checkLogin(ctx) != nil) || !host.current() {
+	if !host.current() {
 		remove()
 		return routeLaunch{}, domain.Unavailable
 	}
@@ -150,12 +150,4 @@ func (c routeControl) sandboxProfile(proxy string) string {
 		fmt.Fprintf(&policy, "(allow network-outbound (remote ip %s))\n", strconv.Quote("localhost:"+port))
 	}
 	return policy.String()
-}
-
-func (c routeControl) checkLogin(ctx context.Context) error {
-	cmd, err := c.command(ctx, "", "-c", `cli_auth_credentials_store="file"`, "login", "status")
-	if err != nil {
-		return err
-	}
-	return checkRouteLogin(ctx, cmd)
 }
