@@ -837,11 +837,26 @@ export interface ReconcileHash {
   observed_exists: boolean;
   preimage_hash: string;
   preimage_exists: boolean;
+  effects_revision?: string;
+}
+
+export interface WorkspacePathState {
+  kind: "absent" | "directory" | "file";
+  sha256?: string;
+  entries?: string[];
+}
+
+export interface WorkspaceOperationEffect {
+  path: string;
+  before: WorkspacePathState;
+  after: WorkspacePathState;
+  observed?: WorkspacePathState;
 }
 
 export interface ReconcileDetail extends ReconcileHash {
   path: string;
   preimage_unverified?: boolean;
+  effects?: WorkspaceOperationEffect[];
 }
 
 export interface NativeReconcileReview {

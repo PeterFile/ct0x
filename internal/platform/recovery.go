@@ -244,8 +244,11 @@ func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
 }
 
 type observation struct {
-	detail domain.ReconcileDetail
-	size   int64
+	detail     domain.ReconcileDetail
+	size       int64
+	effects    []domain.WorkspaceOperationEffect
+	sameBefore bool
+	sameAfter  bool
 }
 
 type reconciliation struct {
@@ -454,7 +457,8 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 			for _, d := range details {
 				e, ok := confirm[d.OperationID]
 				if !ok || e.PreimageHash != d.PreimageHash || e.PreimageExists != d.PreimageExists ||
-					e.ObservedHash != d.ObservedHash || e.ObservedExists != d.ObservedExists {
+					e.ObservedHash != d.ObservedHash || e.ObservedExists != d.ObservedExists ||
+					e.EffectsRevision != d.EffectsRevision {
 					valid = false
 				}
 			}
@@ -483,12 +487,13 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		for i, op := range pending {
 			o := observed[i]
 			op.ObservedHash, op.ObservedSize, op.FinishedAt = o.detail.ObservedHash, o.size, &at
+			op.Effects = o.effects
 			switch {
 			case op.ErrorCode == workspaceExchangedWrongPreimage:
 				op.Outcome = domain.OperationUnknown
-			case o.detail.ObservedExists && o.detail.ObservedHash == op.AfterHash && !exchangePreimageUnverified(op.ErrorCode):
+			case o.sameAfter && !exchangePreimageUnverified(op.ErrorCode):
 				op.Outcome = domain.OperationDone
-			case o.detail.ObservedExists == op.PreimageExists && o.detail.ObservedHash == op.PreimageHash:
+			case o.sameBefore:
 				op.Outcome = domain.OperationUnchanged
 			default:
 				op.Outcome = domain.OperationUnknown
@@ -577,9 +582,7 @@ func (s *Service) observeOperation(ctx context.Context, grants []domain.Workspac
 			return out, err
 		}
 		defer root.Close()
-		snap, exists, err := root.ObserveBytes(ctx, op.Path, s.blobs.MaxBytes())
-		out.detail.ObservedHash, out.detail.ObservedExists, out.size = snap.SHA256, exists, int64(len(snap.Data))
-		return out, err
+		return observeWorkspaceOperation(ctx, root, op, s.blobs.MaxBytes())
 	}
 	return out, domain.PreconditionFailed
 }

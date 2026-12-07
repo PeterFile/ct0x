@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r8"
+const SchemaRevision = "r9"
 
 type ExecutionNodeID string
 

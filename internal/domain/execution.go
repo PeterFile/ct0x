@@ -523,21 +523,24 @@ type ReconcileInput struct {
 }
 
 type ReconcileHash struct {
-	OperationID    ID     `json:"operation_id"`
-	ObservedHash   string `json:"observed_hash"`
-	ObservedExists bool   `json:"observed_exists"`
-	PreimageHash   string `json:"preimage_hash"`
-	PreimageExists bool   `json:"preimage_exists"`
+	OperationID     ID     `json:"operation_id"`
+	ObservedHash    string `json:"observed_hash"`
+	ObservedExists  bool   `json:"observed_exists"`
+	PreimageHash    string `json:"preimage_hash"`
+	PreimageExists  bool   `json:"preimage_exists"`
+	EffectsRevision string `json:"effects_revision,omitempty"`
 }
 
 type ReconcileDetail struct {
-	OperationID        ID     `json:"operation_id"`
-	Path               string `json:"path"`
-	PreimageHash       string `json:"preimage_hash"`
-	PreimageExists     bool   `json:"preimage_exists"`
-	ObservedHash       string `json:"observed_hash"`
-	ObservedExists     bool   `json:"observed_exists"`
-	PreimageUnverified bool   `json:"preimage_unverified,omitempty"`
+	OperationID        ID                         `json:"operation_id"`
+	Path               string                     `json:"path"`
+	PreimageHash       string                     `json:"preimage_hash"`
+	PreimageExists     bool                       `json:"preimage_exists"`
+	ObservedHash       string                     `json:"observed_hash"`
+	ObservedExists     bool                       `json:"observed_exists"`
+	PreimageUnverified bool                       `json:"preimage_unverified,omitempty"`
+	Effects            []WorkspaceOperationEffect `json:"effects,omitempty"`
+	EffectsRevision    string                     `json:"effects_revision,omitempty"`
 }
 
 type NativeReconcileReview struct {
@@ -568,32 +571,50 @@ const (
 )
 
 type WorkspaceOperation struct {
-	ID             ID               `json:"id"`
-	Sequence       int64            `json:"sequence"`
-	ProjectID      ID               `json:"project_id"`
-	ChannelID      ID               `json:"channel_id"`
-	TaskID         ID               `json:"task_id"`
-	TaskRevision   int64            `json:"task_revision"`
-	AssignmentID   ID               `json:"assignment_id"`
-	AttemptID      ID               `json:"attempt_id"`
-	TurnID         ID               `json:"turn_id"`
-	MemberID       ID               `json:"member_id"`
-	ResourceKey    string           `json:"resource_key"`
-	IdempotencyKey string           `json:"-"`
-	Path           string           `json:"path"`
-	Kind           string           `json:"kind"`
-	ExpectedHash   string           `json:"expected_hash,omitempty"`
-	AfterHash      string           `json:"after_hash"`
-	AfterSize      int64            `json:"after_size"`
-	PreimageExists bool             `json:"preimage_exists"`
-	PreimageHash   string           `json:"preimage_hash,omitempty"`
-	PreimageSize   int64            `json:"preimage_size"`
-	Outcome        OperationOutcome `json:"outcome"`
-	ObservedHash   string           `json:"observed_hash,omitempty"`
-	ObservedSize   int64            `json:"observed_size"`
-	ErrorCode      string           `json:"error_code,omitempty"`
-	CreatedAt      time.Time        `json:"created_at"`
-	FinishedAt     *time.Time       `json:"finished_at,omitempty"`
+	ID             ID                         `json:"id"`
+	Sequence       int64                      `json:"sequence"`
+	ProjectID      ID                         `json:"project_id"`
+	ChannelID      ID                         `json:"channel_id"`
+	TaskID         ID                         `json:"task_id"`
+	TaskRevision   int64                      `json:"task_revision"`
+	AssignmentID   ID                         `json:"assignment_id"`
+	AttemptID      ID                         `json:"attempt_id"`
+	TurnID         ID                         `json:"turn_id"`
+	MemberID       ID                         `json:"member_id"`
+	ResourceKey    string                     `json:"resource_key"`
+	IdempotencyKey string                     `json:"-"`
+	Path           string                     `json:"path"`
+	Kind           string                     `json:"kind"`
+	ExpectedHash   string                     `json:"expected_hash,omitempty"`
+	AfterHash      string                     `json:"after_hash"`
+	AfterSize      int64                      `json:"after_size"`
+	PreimageExists bool                       `json:"preimage_exists"`
+	PreimageHash   string                     `json:"preimage_hash,omitempty"`
+	PreimageSize   int64                      `json:"preimage_size"`
+	Outcome        OperationOutcome           `json:"outcome"`
+	ObservedHash   string                     `json:"observed_hash,omitempty"`
+	ObservedSize   int64                      `json:"observed_size"`
+	ErrorCode      string                     `json:"error_code,omitempty"`
+	CreatedAt      time.Time                  `json:"created_at"`
+	FinishedAt     *time.Time                 `json:"finished_at,omitempty"`
+	Effects        []WorkspaceOperationEffect `json:"effects,omitempty"`
+}
+
+type WorkspacePathState struct {
+	Kind    string   `json:"kind"`
+	SHA256  string   `json:"sha256,omitempty"`
+	Size    int64    `json:"size,omitempty"`
+	Device  uint64   `json:"device,omitempty"`
+	Inode   uint64   `json:"inode,omitempty"`
+	Mode    uint32   `json:"mode,omitempty"`
+	Entries []string `json:"entries,omitempty"`
+}
+
+type WorkspaceOperationEffect struct {
+	Path     string              `json:"path"`
+	Before   WorkspacePathState  `json:"before"`
+	After    WorkspacePathState  `json:"after"`
+	Observed *WorkspacePathState `json:"observed,omitempty"`
 }
 
 type WorkspaceRead struct {

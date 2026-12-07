@@ -168,11 +168,11 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 	}
 	defer root.Close()
 	limit := s.blobs.MaxBytes()
+	replace := in.expected != "" || in.revision != ""
 	before, exists, err := root.ObserveBytes(ctx, in.path, limit)
-	if err != nil {
+	if err != nil && (replace || !errors.Is(err, fs.ErrNotExist)) {
 		return out, workspaceFileError(err)
 	}
-	replace := in.expected != "" || in.revision != ""
 	matches := exists == replace && (in.expected == "" || before.SHA256 == in.expected) &&
 		(in.revision == "" || before.Revision == in.revision)
 	if in.artifact == nil && !matches {
@@ -189,6 +189,20 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 		}
 		if preimage.Hash != before.SHA256 {
 			return out, domain.PreconditionFailed
+		}
+	}
+	var creation *workspacefs.PreparedCreateTree
+	var effects []domain.WorkspaceOperationEffect
+	if matches && !replace {
+		creation, err = root.PrepareCreateTree(ctx, in.path, data, limit)
+		if err != nil {
+			return out, workspaceFileError(err)
+		}
+		defer creation.Close()
+		for _, effect := range creation.Effects() {
+			effects = append(effects, domain.WorkspaceOperationEffect{
+				Path: effect.Path, Before: domain.WorkspacePathState{Kind: "absent"}, After: createTreePathState(effect),
+			})
 		}
 	}
 
@@ -248,9 +262,14 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 			TaskRevision: current.access.task.Revision, AssignmentID: id.AssignmentID, AttemptID: id.AttemptID, TurnID: id.TurnID, MemberID: id.MemberID,
 			ResourceKey: current.binding.grant.ResourceKey, IdempotencyKey: string(id.TurnID) + ":" + string(call.Name) + ":" + idempotencyKey, Path: in.path, Kind: kind,
 			ExpectedHash: before.SHA256, AfterHash: blob.Hash, AfterSize: blob.Size, PreimageExists: exists, PreimageHash: before.SHA256,
-			PreimageSize: int64(len(before.Data)), Outcome: domain.OperationPending, ErrorCode: pendingCode, CreatedAt: now()})
+			PreimageSize: int64(len(before.Data)), Outcome: domain.OperationPending, ErrorCode: pendingCode, CreatedAt: now(), Effects: effects})
 		if err == nil {
 			emit(events, domain.EventOperation, id.Scope, op.ID)
+		}
+		if err == nil && creation != nil {
+			err = tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: id.Scope, ActorID: id.MemberID,
+				Type: "workspace_prepared_tree", EntityType: "turn", EntityID: id.TurnID,
+				Payload: auditPayload(map[string]any{"operation_id": op.ID, "stage_path": creation.StagePath()}), CreatedAt: now()})
 		}
 		return err
 	})
@@ -262,7 +281,7 @@ func (s *Service) writeWorkspace(ctx context.Context, id domain.ExecutionIdentit
 	if replace {
 		receipt, err = root.WriteObservedBytes(ctx, op.Path, before, data, limit)
 	} else {
-		receipt, err = root.WriteBytes(ctx, op.Path, "", data, limit)
+		receipt, err = creation.Publish(ctx)
 	}
 	switch {
 	case err == nil && receipt.Stage == workspacefs.StageDone && receipt.AfterSHA256 == op.AfterHash:
