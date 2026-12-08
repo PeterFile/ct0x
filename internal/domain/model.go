@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r11"
+const SchemaRevision = "r12"
 
 type ExecutionNodeID string
 
@@ -454,4 +454,17 @@ type HistoryQuery struct {
 	AfterSequence int64
 	MessageID     ID
 	SourceKinds   []SourceKind
+}
+
+type TurnExecutionRoot struct {
+	TurnID        ID              `json:"turn_id"`
+	NodeID        ExecutionNodeID `json:"node_id"`
+	ResourceKey   string          `json:"resource_key"`
+	Scope
+	AttemptID     ID        `json:"attempt_id"`
+	MemberID      ID        `json:"member_id"`
+	SourceGrantID ID        `json:"source_grant_id,omitempty"`
+	DelegationID  ID        `json:"delegation_id,omitempty"`
+	ResolvedRoot  string    `json:"resolved_root"`
+	CreatedAt     time.Time `json:"created_at"`
 }

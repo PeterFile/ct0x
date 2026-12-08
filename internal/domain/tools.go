@@ -197,6 +197,7 @@ type DelegationInput struct {
 	Question         string                    `json:"question"`
 	Artifacts        []ArtifactRef             `json:"artifacts,omitempty"`
 	DirectoryRead    *DelegationDirectoryInput `json:"directory_read,omitempty"`
+	DirectoryWrite   *DelegationDirectoryInput `json:"directory_write,omitempty"`
 }
 
 type DelegationDirectoryInput struct {
@@ -206,9 +207,12 @@ type DelegationDirectoryInput struct {
 
 type DelegationDirectoryRead struct {
 	DelegationDirectoryInput
-	ParentRoot string `json:"-"`
-	ParentKey  string `json:"-"`
-	RootKey    string `json:"-"`
+	ParentRoot   string          `json:"-"`
+	ParentKey    string          `json:"-"`
+	RootKey      string          `json:"-"`
+	ResolvedRoot string          `json:"-"`
+	NodeID       ExecutionNodeID `json:"-"`
+	Writable     bool            `json:"-"`
 }
 
 type WorkDelegation struct {
@@ -220,18 +224,37 @@ type WorkDelegation struct {
 	MandateID           ID                       `json:"mandate_id"`
 	AuthorityGeneration int64                    `json:"authority_generation"`
 	OwnerMemberID       ID                       `json:"owner_member_id"`
+	ParentDelegationID  ID                       `json:"parent_delegation_id,omitempty"`
+	DelegatorMemberID   ID                       `json:"delegator_member_id,omitempty"`
+	Depth               int                      `json:"depth,omitempty"`
 	AuthorID            ID                       `json:"author_id"`
 	AuthorTurnID        ID                       `json:"author_turn_id"`
-	AuthorAttemptID     ID                       `json:"author_attempt_id"`
+	AuthorAttemptID     ID                       `json:"author_attempt_id,omitempty"`
 	DelegateMemberID    ID                       `json:"delegate_member_id"`
 	Question            string                   `json:"question"`
 	Artifacts           []ArtifactRef            `json:"artifacts,omitempty"`
 	DirectoryRead       *DelegationDirectoryRead `json:"directory_read,omitempty"`
+	DirectoryWrite      *DelegationDirectoryRead `json:"directory_write,omitempty"`
 	NoticeMessageID     ID                       `json:"notice_message_id,omitempty"`
 	Status              string                   `json:"status"`
 	CreatedAt           time.Time                `json:"created_at"`
 	DeliveryID          ID                       `json:"delivery_id,omitempty"`
 	MaxDelegations      int                      `json:"-"`
+	Notice              string                   `json:"notice,omitempty"`
+}
+
+func (d WorkDelegation) Directory() *DelegationDirectoryRead {
+	if d.DirectoryWrite != nil {
+		return d.DirectoryWrite
+	}
+	return d.DirectoryRead
+}
+
+func (d WorkDelegation) DirectDelegator() ID {
+	if d.DelegatorMemberID != "" {
+		return d.DelegatorMemberID
+	}
+	return d.OwnerMemberID
 }
 
 type ToolHandbackInput struct {

@@ -111,6 +111,21 @@ func (s *Service) prepareVolumeWorktree(ctx context.Context, job run, source dom
 		if err := tx.MoveStartingClaim(claim, source.ResourceKey); err != nil {
 			return err
 		}
+		if key != source.ResourceKey {
+			if err := tx.InsertTurnExecutionRoot(domain.TurnExecutionRoot{
+				TurnID:        job.turn.ID,
+				NodeID:        job.project.NodeID,
+				ResourceKey:   key,
+				Scope:         job.turn.Scope,
+				AttemptID:     a.ID,
+				MemberID:      job.member.ID,
+				SourceGrantID: source.ID,
+				ResolvedRoot:  path,
+				CreatedAt:     now(),
+			}); err != nil {
+				return err
+			}
+		}
 		return insertWorktreeVolume(tx, job.turn, job.attempt.ID, record)
 	})
 	if err != nil {

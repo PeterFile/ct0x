@@ -3,6 +3,9 @@ package store
 import "database/sql"
 
 func initializeDelegationDirectories(db *sql.DB) error {
+	if hasDelegationWriteLayout(db) {
+		return nil
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err

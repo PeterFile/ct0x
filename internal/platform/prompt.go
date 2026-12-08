@@ -429,19 +429,50 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			ReadGrantID domain.ID `json:"read_grant_id"`
 			Path        string    `json:"path"`
 		}
-		snapshot := struct {
-			TaskID       domain.ID            `json:"task_id"`
-			TaskRevision int64                `json:"task_revision"`
-			DelegationID domain.ID            `json:"delegation_id,omitempty"`
-			Question     string               `json:"question,omitempty"`
+		type directoryWriteContext struct {
+			WriteGrantID domain.ID `json:"write_grant_id"`
+			ReadGrantID  domain.ID `json:"read_grant_id"`
+			Path         string    `json:"path"`
+		}
+		type childReportContext struct {
+			DelegationID domain.ID            `json:"delegation_id"`
+			MemberID     domain.ID            `json:"member_id"`
+			Report       string               `json:"report"`
 			Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
-			Directory    *directoryContext    `json:"directory_read,omitempty"`
-			Title        string               `json:"title,omitempty"`
+		}
+		snapshot := struct {
+			TaskID         domain.ID              `json:"task_id"`
+			TaskRevision   int64                  `json:"task_revision"`
+			DelegationID   domain.ID              `json:"delegation_id,omitempty"`
+			Question       string                 `json:"question,omitempty"`
+			Artifacts      []domain.ArtifactRef   `json:"artifacts,omitempty"`
+			Directory      *directoryContext      `json:"directory_read,omitempty"`
+			DirectoryWrite *directoryWriteContext `json:"directory_write,omitempty"`
+			ChildReports   []childReportContext   `json:"child_reports,omitempty"`
+			Title          string                 `json:"title,omitempty"`
 		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Artifacts: d.Artifacts, Title: text.Title}
-		instruction := "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回负责人。"
-		if d.DirectoryRead != nil {
+		instruction := "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回委派方。"
+		if d.DirectoryWrite != nil {
+			snapshot.DirectoryWrite = &directoryWriteContext{WriteGrantID: d.ID, ReadGrantID: d.ID, Path: "."}
+			instruction += "要读写获准目录中的文件，在 edit_workspace_file、delete_workspace_file、rename_workspace_file 中使用 directory_write 的 write_grant_id，或在 list_workspace_directory、read_artifact 中使用 read_grant_id，路径均从该目录起算。"
+		} else if d.DirectoryRead != nil {
 			snapshot.Directory = &directoryContext{ReadGrantID: d.ID, Path: "."}
 			instruction += "要查看获准的只读目录，在 list_workspace_directory 或 read_artifact 中使用 directory_read 的 read_grant_id，路径从该目录起算。"
+		}
+		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
+			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
+			if err != nil {
+				return err
+			}
+			for _, rep := range reports {
+				snapshot.ChildReports = append(snapshot.ChildReports, childReportContext{
+					DelegationID: rep.DelegationID,
+					MemberID:     rep.MemberID,
+					Report:       rep.Report,
+					Artifacts:    rep.Artifacts,
+				})
+			}
+			instruction += "子委派已交回最新报告，请综合 child_reports（必要时可用 read_artifact 读取其中列出的成果版本），再用 handback_work 附带任务 ID 和委派 ID 交回上级委派方。"
 		}
 		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
 		return err

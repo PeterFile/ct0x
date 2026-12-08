@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -157,7 +156,11 @@ func (s *Service) toolReadArtifact(ctx context.Context, id domain.ExecutionIdent
 		}
 		allowed := memberCanReadArtifact(v, a.member.ID, a.task.ID)
 		if a.delegation != nil {
-			allowed = slices.Contains(a.delegation.Artifacts, in.ArtifactRef) || (v.AuthorID == a.member.ID && taskArtifact(a.task, v))
+			var err error
+			allowed, err = delegationCanAccessArtifact(r, a, in.ArtifactRef, v)
+			if err != nil {
+				return domain.ArtifactVersion{}, err
+			}
 		}
 		if !allowed {
 			return domain.ArtifactVersion{}, domain.Forbidden

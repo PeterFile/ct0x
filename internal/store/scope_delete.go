@@ -156,6 +156,7 @@ func (r repository) deleteScopeRows(scope domain.Scope) error {
 		}
 	}
 	for _, table := range []string{
+		"turn_execution_roots",
 		"automatic_verification_queue",
 		"artifact_read_grants", "task_dependencies", "workspace_grants", "workspace_operations",
 		"reviews", "verifications", "submission_artifacts", "project_experiences", "decisions",

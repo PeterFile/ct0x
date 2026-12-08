@@ -260,6 +260,8 @@ type Reader interface {
 
 	UnknownAttempts(Scope, PageQuery) (Page[UnknownAttempt], error)
 	Claims(ID) ([]ResourceClaim, error)
+	TurnExecutionRoots(ID) ([]TurnExecutionRoot, error)
+	AllClaimedExecutionRoots() ([]TurnExecutionRoot, error)
 	Operations(ID) ([]WorkspaceOperation, error)
 	Tasks(Scope, PageQuery) (Page[Task], error)
 	Task(Scope, ID) (TaskDetails, error)
@@ -305,6 +307,9 @@ type Reader interface {
 	Experience(ID, ID) (ProjectExperience, error)
 	Delegation(Scope, ID) (WorkDelegation, error)
 	Delegations(Scope, ID, PageQuery) (Page[WorkDelegation], error)
+	DelegationCount(Scope, ID) (int, error)
+	ChildDelegationReports(Scope, ID) ([]WorkReport, error)
+	HasChildDelegationReportDelivery(Scope, ID, ID) (bool, error)
 	WorkReports(Scope, ID, PageQuery) (Page[WorkReport], error)
 	DeliveredWorkReportAuthors(Scope, ID, int64) ([]ID, error)
 	Discussion(Scope, ID) (Discussion, error)
@@ -359,6 +364,7 @@ type Transaction interface {
 	UpdateTerminal(TerminalRun, TerminalState, TerminalLease) error
 	RequeueUnstartedAttempt(Attempt, time.Time) error
 	InsertClaim(ResourceClaim) error
+	InsertTurnExecutionRoot(TurnExecutionRoot) error
 	MoveStartingClaim(ResourceClaim, string) error
 	ReleaseClaims(ID) error
 	SaveOperation(WorkspaceOperation) (WorkspaceOperation, error)
