@@ -1163,10 +1163,17 @@ export const memberMCP = {
 
 type ToolWrite = { idempotency_key: string };
 
+export interface DelegationDirectoryInput {
+  grant_id: ID;
+  path: string;
+}
+
 export interface DelegationInput {
   delegate_member_id: ID;
   question: string;
   artifacts?: ArtifactRef[];
+  directory_read?: DelegationDirectoryInput;
+  directory_write?: DelegationDirectoryInput;
 }
 
 export interface WorkDelegation extends Scope, DelegationInput {
@@ -1177,13 +1184,17 @@ export interface WorkDelegation extends Scope, DelegationInput {
   mandate_id: ID;
   authority_generation: number;
   owner_member_id: ID;
+  parent_delegation_id?: ID;
+  delegator_member_id?: ID;
+  depth?: number;
   author_id: ID;
   author_turn_id: ID;
-  author_attempt_id: ID;
+  author_attempt_id?: ID;
   notice_message_id?: ID;
   delivery_id?: ID;
   status: string;
   created_at: Timestamp;
+  notice?: string;
 }
 
 export interface HandbackInput {

@@ -154,7 +154,7 @@ func (s *Service) mutateWorkspaceFilePath(ctx context.Context, id domain.Executi
 		}
 		op, err = tx.SaveOperation(domain.WorkspaceOperation{ID: newID(), ProjectID: id.ProjectID, ChannelID: id.ChannelID,
 			TaskID: id.TaskID, TaskRevision: current.access.task.Revision, AssignmentID: id.AssignmentID, AttemptID: id.AttemptID,
-			TurnID: id.TurnID, MemberID: id.MemberID, ResourceKey: current.binding.grant.ResourceKey,
+			TurnID: id.TurnID, MemberID: id.MemberID, ResourceKey: current.binding.root.ResourceKey,
 			IdempotencyKey: string(id.TurnID) + ":" + string(call.Name) + ":" + in.IdempotencyKey, Path: in.Path, Kind: string(kind),
 			ExpectedHash: preimage.Hash, AfterHash: afterHash, AfterSize: afterSize, PreimageExists: true, PreimageHash: preimage.Hash,
 			PreimageSize: preimage.Size, CreatedAt: now(), Outcome: domain.OperationPending, ErrorCode: workspaceMovePending,

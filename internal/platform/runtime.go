@@ -311,9 +311,14 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if !verifying && (member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != w.TaskID)) {
 			return suppress()
 		}
-		var task domain.TaskDetails
-		var attempt domain.Attempt
-		var pinnedVerifier bool
+		var (
+			task           domain.TaskDetails
+			attempt        domain.Attempt
+			pinnedVerifier bool
+			delegated      *domain.WorkDelegation
+			delegatedNode  domain.ExecutionNodeID
+			delegatedDir   NodeRoot
+		)
 		if w.TaskID != "" {
 			task, err = tx.Task(w.Scope, w.TaskID)
 			if err != nil {
@@ -340,11 +345,21 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 				pinnedVerifier = work.tree != nil
 			case task.Assignment.MemberID != member.ID:
-				if _, err := s.delegationForLaunch(tx, w, task, p, member); errors.Is(err, domain.Conflict) {
+				d, err := s.delegationForLaunch(tx, w, task, p, member)
+				if errors.Is(err, domain.Conflict) {
 					return domain.Conflict
 				} else if err != nil {
 					return suppress()
 				}
+				if d.DirectoryWrite != nil {
+					delegatedNode, delegatedDir, err = activeDelegationDirectory(tx, task, d)
+					if errors.Is(err, domain.Conflict) {
+						return domain.Conflict
+					} else if err != nil {
+						return suppress()
+					}
+				}
+				delegated = &d
 			default:
 				if w.Reason == "authorized_work" && w.AttemptID == "" {
 					canceled, err := tx.HasCanceledUnclaimedAttempt(w)
@@ -440,15 +455,18 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		} else if err != nil {
 			return err
 		}
-		grants, err := taskGrants(tx, w.Scope, task, member.ID)
-		if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
-			return suppress()
-		}
-		if err != nil {
-			return err
-		}
-		if task.WorkspaceWrite && task.Assignment.MemberID == member.ID && len(grants) == 0 {
-			return suppress()
+		var grants []domain.WorkspaceGrant
+		if w.TaskID == "" || task.Assignment == nil || task.Assignment.MemberID == member.ID {
+			grants, err = taskGrants(tx, w.Scope, task, member.ID)
+			if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
+				return suppress()
+			}
+			if err != nil {
+				return err
+			}
+			if task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID && len(grants) == 0 {
+				return suppress()
+			}
 		}
 		at := now()
 		session, err := tx.MemberSession(w.Scope, w.MemberID)
@@ -477,7 +495,8 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err := tx.InsertTurn(turn); err != nil {
 			return err
 		}
-		if w.TaskID != "" && (verifying || task.Assignment.MemberID == member.ID) {
+		delegatedWrite := delegated != nil && delegated.DirectoryWrite != nil
+		if w.TaskID != "" && (verifying || task.Assignment.MemberID == member.ID || delegatedWrite) {
 			if attempt.ID == "" {
 				attempt = domain.Attempt{ID: newID(), ProjectID: w.ProjectID, ChannelID: w.ChannelID, TaskID: w.TaskID,
 					TaskRevision: task.Revision, AssignmentID: w.AssignmentID, ActorID: w.MemberID, State: domain.RunStarting, CreatedAt: at, UpdatedAt: at}
@@ -486,27 +505,53 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if err := tx.SaveAttempt(attempt); err != nil {
 				return err
 			}
-			if !verifying {
+			if !verifying && !delegatedWrite {
 				task.ActiveAttemptID = attempt.ID
 				if err := tx.SaveTask(task.Task); err != nil {
 					return err
 				}
 			}
 		}
-		if len(grants) > 0 && task.WorkspaceWrite {
-			var writes []domain.WorkspaceGrant
+		var pendingWrites []domain.TurnExecutionRoot
+		if delegatedWrite {
+			pendingWrites = append(pendingWrites, domain.TurnExecutionRoot{
+				TurnID:        turn.ID,
+				NodeID:        delegatedNode,
+				ResourceKey:   delegatedDir.ResourceKey,
+				Scope:         w.Scope,
+				AttemptID:     attempt.ID,
+				MemberID:      w.MemberID,
+				SourceGrantID: delegated.DirectoryWrite.GrantID,
+				DelegationID:  delegated.ID,
+				ResolvedRoot:  delegatedDir.Path,
+				CreatedAt:     at,
+			})
+		} else if len(grants) > 0 && task.WorkspaceWrite {
 			for _, g := range grants {
 				if g.GrantInput.Scope == domain.ReadWrite {
-					writes = append(writes, g)
+					pendingWrites = append(pendingWrites, domain.TurnExecutionRoot{
+						TurnID:        turn.ID,
+						NodeID:        g.NodeID,
+						ResourceKey:   g.ResourceKey,
+						Scope:         w.Scope,
+						AttemptID:     attempt.ID,
+						MemberID:      w.MemberID,
+						SourceGrantID: g.ID,
+						ResolvedRoot:  g.ResolvedRoot,
+						CreatedAt:     at,
+					})
 				}
 			}
-			if err := rejectOverlappingClaims(tx, active, writes); err != nil {
+		}
+		if len(pendingWrites) > 0 {
+			if err := rejectOverlappingExecutionRoots(tx, pendingWrites); err != nil {
 				return err
 			}
-		}
-		for _, g := range grants {
-			if g.GrantInput.Scope == domain.ReadWrite && task.WorkspaceWrite {
-				if err := tx.InsertClaim(domain.ResourceClaim{Key: g.ResourceKey, Scope: w.Scope, TurnID: turn.ID, AttemptID: attempt.ID, MemberID: w.MemberID, CreatedAt: at}); err != nil {
+			for _, root := range pendingWrites {
+				if err := tx.InsertClaim(domain.ResourceClaim{Key: root.ResourceKey, Scope: w.Scope, TurnID: turn.ID, AttemptID: attempt.ID, MemberID: w.MemberID, CreatedAt: at}); err != nil {
+					return err
+				}
+				if err := tx.InsertTurnExecutionRoot(root); err != nil {
 					return err
 				}
 			}
@@ -518,71 +563,63 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
 		job = run{turn: turn, wakeup: w, member: member, attempt: attempt, session: session, project: project, grants: grants,
 			node:             node,
-			worktreeEligible: !verifying && task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
+			worktreeEligible: !verifying && !delegatedWrite && task.Kind == domain.CodingTask && task.WorkspaceWrite && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		return nil
 	})
 	return job, err
 }
 
-func rejectOverlappingClaims(tx domain.Reader, active []domain.Turn, writes []domain.WorkspaceGrant) error {
-	for _, turn := range active {
-		claims, err := tx.Claims(turn.ID)
-		if err != nil {
-			return err
-		}
-		if len(claims) == 0 {
-			continue
-		}
-		roots := make(map[string]domain.ExecutionNodeID, len(claims))
-		nodes := make(map[domain.ExecutionNodeID]bool)
-		for _, claim := range claims {
-			roots[claim.Key] = claim.NodeID
-			nodes[claim.NodeID] = true
-		}
-		a, err := tx.TurnAttempt(turn.ID)
-		if err != nil && !errors.Is(err, domain.NotFound) {
-			return err
-		}
-		if a.Worktree != nil {
-			for _, g := range writes {
-				if nodes[g.NodeID] && (containsPath(g.ResolvedRoot, a.Worktree.Path) || containsPath(a.Worktree.Path, g.ResolvedRoot)) {
+func rejectOverlappingClaims(tx domain.Reader, _ []domain.Turn, writes []domain.WorkspaceGrant) error {
+	if len(writes) == 0 {
+		return nil
+	}
+	pending := make([]domain.TurnExecutionRoot, 0, len(writes))
+	for _, g := range writes {
+		pending = append(pending, domain.TurnExecutionRoot{
+			NodeID:        g.NodeID,
+			ResourceKey:   g.ResourceKey,
+			SourceGrantID: g.ID,
+			ResolvedRoot:  g.ResolvedRoot,
+		})
+	}
+	return rejectOverlappingExecutionRoots(tx, pending)
+}
+
+func rejectOverlappingExecutionRoots(tx domain.Reader, pending []domain.TurnExecutionRoot) error {
+	if len(pending) == 0 {
+		return nil
+	}
+	heldRoots, err := tx.AllClaimedExecutionRoots()
+	if err != nil {
+		return err
+	}
+	for _, held := range heldRoots {
+		for _, want := range pending {
+			if want.NodeID == held.NodeID {
+				if want.ResourceKey != "" && held.ResourceKey != "" && want.ResourceKey == held.ResourceKey {
 					return domain.Conflict
 				}
-			}
-		}
-		for q := (domain.PageQuery{Limit: 100}); ; {
-			page, err := tx.Grants(turn.Scope, q)
-			if err != nil {
-				return err
-			}
-			for _, held := range page.Items {
-				if owner, owned := roots[held.ResourceKey]; !owned || owner != held.NodeID {
-					continue
+				if want.ResolvedRoot != "" && held.ResolvedRoot != "" &&
+					(containsPath(want.ResolvedRoot, held.ResolvedRoot) || containsPath(held.ResolvedRoot, want.ResolvedRoot)) {
+					return domain.Conflict
 				}
-				for _, g := range writes {
-					if g.NodeID == held.NodeID && (g.ResourceKey == held.ResourceKey || containsPath(g.ResolvedRoot, held.ResolvedRoot) || containsPath(held.ResolvedRoot, g.ResolvedRoot)) {
-						return domain.Conflict
-					}
-					if g.NodeID != held.NodeID {
-						left, err := checkedGrantRoot(tx, g)
-						if err != nil {
-							return err
-						}
-						right, err := checkedGrantRoot(tx, held)
-						if err != nil {
-							return err
-						}
-						if os.SameFile(left.Identity, right.Identity) ||
-							containsPath(left.LocalPath, right.LocalPath) || containsPath(right.LocalPath, left.LocalPath) {
-							return domain.Conflict
-						}
-					}
-				}
+				continue
 			}
-			if page.NextCursor == "" {
-				break
+			if want.ResolvedRoot == "" || held.ResolvedRoot == "" {
+				continue
 			}
-			q.Before = page.NextCursor
+			left, err := resolveExecutionRoot(tx, want.NodeID, want.ResolvedRoot)
+			if err != nil || (want.ResourceKey != "" && left.ResourceKey != want.ResourceKey) {
+				return domain.PreconditionFailed
+			}
+			right, err := resolveExecutionRoot(tx, held.NodeID, held.ResolvedRoot)
+			if err != nil || (held.ResourceKey != "" && right.ResourceKey != held.ResourceKey) {
+				return domain.PreconditionFailed
+			}
+			if os.SameFile(left.Identity, right.Identity) ||
+				containsPath(left.LocalPath, right.LocalPath) || containsPath(right.LocalPath, left.LocalPath) {
+				return domain.Conflict
+			}
 		}
 	}
 	return nil
@@ -848,8 +885,24 @@ func (s *Service) prepareWorktree(ctx context.Context, job run, useVolume bool) 
 		if err := tx.SaveAttempt(a); err != nil {
 			return err
 		}
-		return tx.MoveStartingClaim(domain.ResourceClaim{Key: key, Scope: job.turn.Scope, TurnID: job.turn.ID,
-			AttemptID: a.ID, MemberID: job.member.ID}, source.ResourceKey)
+		if err := tx.MoveStartingClaim(domain.ResourceClaim{Key: key, Scope: job.turn.Scope, TurnID: job.turn.ID,
+			AttemptID: a.ID, MemberID: job.member.ID}, source.ResourceKey); err != nil {
+			return err
+		}
+		if key == source.ResourceKey {
+			return nil
+		}
+		return tx.InsertTurnExecutionRoot(domain.TurnExecutionRoot{
+			TurnID:        job.turn.ID,
+			NodeID:        job.project.NodeID,
+			ResourceKey:   key,
+			Scope:         job.turn.Scope,
+			AttemptID:     a.ID,
+			MemberID:      job.member.ID,
+			SourceGrantID: source.ID,
+			ResolvedRoot:  path,
+			CreatedAt:     now(),
+		})
 	})
 	if err != nil {
 		return nil, err

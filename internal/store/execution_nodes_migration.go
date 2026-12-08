@@ -174,6 +174,9 @@ func migrateTargetLayout(absPath string, syncMode SQLiteSyncMode) (err error) {
 	if err := upgradeWorkspaceMoveLayout(tx); err != nil {
 		return fmt.Errorf("迁移工作区移动回执失败：%w", err)
 	}
+	if err := upgradeDelegationLayout(tx); err != nil {
+		return fmt.Errorf("迁移任务委派目录失败：%w", err)
+	}
 	ic, fkCount, err := checkIntegrityAndFK(tx)
 	if err != nil || ic != "ok" || fkCount != 0 {
 		return fmt.Errorf("数据库迁移完整性校验失败（ic=%s fk=%d）：%v", ic, fkCount, err)

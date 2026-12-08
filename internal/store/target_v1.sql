@@ -1399,7 +1399,7 @@ CREATE INDEX idx_thread_corrections_incoming
     WHERE previous_thread_id <> effective_thread_id;
 
 
--- Group B (Y-46 zero-polymorphism): In-task delegations, work reports, and handbacks (3 tables)
+-- Group B (Y-46 zero-polymorphism): In-task delegations, work reports, and handbacks (4 tables)
 CREATE TABLE task_work_delegations (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     project_id TEXT NOT NULL,
@@ -1411,9 +1411,12 @@ CREATE TABLE task_work_delegations (
     mandate_id TEXT NOT NULL,
     authority_generation INTEGER NOT NULL CHECK(authority_generation > 0),
     owner_member_id TEXT NOT NULL,
+    parent_delegation_id TEXT,
+    delegator_member_id TEXT NOT NULL,
+    depth INTEGER NOT NULL DEFAULT 1 CHECK(depth >= 1),
     author_turn_id TEXT NOT NULL,
-    author_attempt_id TEXT NOT NULL,
-    member_id TEXT NOT NULL CHECK(member_id <> owner_member_id),
+    author_attempt_id TEXT,
+    member_id TEXT NOT NULL CHECK(member_id <> owner_member_id AND member_id <> delegator_member_id),
     question TEXT NOT NULL CHECK(length(CAST(question AS BLOB)) BETWEEN 1 AND 4096),
     allow_thread_messages INTEGER NOT NULL DEFAULT 0 CHECK(allow_thread_messages IN (0, 1)),
     artifact_versions_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(artifact_versions_json) AND json_type(artifact_versions_json) = 'array'),
@@ -1421,19 +1424,74 @@ CREATE TABLE task_work_delegations (
     ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 1 AND max_delegations),
     delivery_id TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL CHECK(created_at <> ''),
+    CHECK((parent_delegation_id IS NULL AND depth = 1 AND delegator_member_id = owner_member_id AND author_attempt_id IS NOT NULL)
+       OR (parent_delegation_id IS NOT NULL AND depth >= 2)),
     UNIQUE(project_id, channel_id, task_id, ordinal),
     UNIQUE(id, project_id, channel_id, task_id, member_id),
     FOREIGN KEY(thread_id, project_id, channel_id) REFERENCES threads(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(assignment_id, task_id, project_id, channel_id, owner_member_id)
         REFERENCES assignments(id, task_id, project_id, channel_id, worker_member_id) ON DELETE RESTRICT,
     FOREIGN KEY(mandate_id, task_id, project_id, channel_id) REFERENCES mandates(id, task_id, project_id, channel_id) ON DELETE RESTRICT,
-    FOREIGN KEY(author_turn_id, project_id, channel_id, owner_member_id) REFERENCES turns(id, project_id, channel_id, member_id) ON DELETE RESTRICT,
+    FOREIGN KEY(delegator_member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT,
+    FOREIGN KEY(parent_delegation_id, project_id, channel_id, task_id, delegator_member_id)
+        REFERENCES task_work_delegations(id, project_id, channel_id, task_id, member_id) ON DELETE RESTRICT,
+    FOREIGN KEY(author_turn_id, project_id, channel_id, delegator_member_id) REFERENCES turns(id, project_id, channel_id, member_id) ON DELETE RESTRICT,
     FOREIGN KEY(author_attempt_id, task_id, project_id, channel_id, task_revision)
         REFERENCES attempts(id, task_id, project_id, channel_id, task_revision) ON DELETE RESTRICT,
     FOREIGN KEY(member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(delivery_id, project_id, channel_id, thread_id, member_id)
         REFERENCES deliveries(id, project_id, channel_id, thread_id, recipient_member_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_task_work_delegations_parent
+    ON task_work_delegations(parent_delegation_id) WHERE parent_delegation_id IS NOT NULL;
+
+CREATE TABLE task_delegation_directory_reads (
+    delegation_id TEXT NOT NULL PRIMARY KEY REFERENCES task_work_delegations(id) ON DELETE CASCADE,
+    grant_id TEXT NOT NULL REFERENCES workspace_grants(id) ON DELETE CASCADE,
+    relative_path TEXT NOT NULL CHECK(relative_path <> ''),
+    parent_root TEXT NOT NULL CHECK(parent_root <> ''),
+    parent_key TEXT NOT NULL CHECK(parent_key LIKE 'workspace:%'),
+    root_key TEXT NOT NULL CHECK(root_key LIKE 'workspace:%'),
+    resolved_root TEXT NOT NULL CHECK(resolved_root <> ''),
+    node_id TEXT NOT NULL DEFAULT 'local' CHECK(node_id <> ''),
+    writable INTEGER NOT NULL DEFAULT 0 CHECK(writable IN (0, 1))
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX task_delegation_directory_reads_grant
+    ON task_delegation_directory_reads(grant_id);
+
+CREATE TRIGGER task_delegation_directory_read_immutable
+BEFORE UPDATE ON task_delegation_directory_reads
+BEGIN SELECT RAISE(ABORT, 'delegated directory reads are immutable'); END;
+
+CREATE TABLE turn_execution_roots (
+    turn_id TEXT NOT NULL,
+    node_id TEXT NOT NULL CHECK(node_id <> ''),
+    resource_key TEXT NOT NULL CHECK(resource_key LIKE 'workspace:%'),
+    project_id TEXT NOT NULL,
+    channel_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    attempt_id TEXT NOT NULL,
+    member_id TEXT NOT NULL,
+    source_grant_id TEXT,
+    delegation_id TEXT,
+    resolved_root TEXT NOT NULL CHECK(resolved_root <> ''),
+    created_at TEXT NOT NULL CHECK(created_at <> ''),
+    PRIMARY KEY(turn_id, node_id, resource_key),
+    FOREIGN KEY(turn_id, project_id, channel_id, member_id)
+        REFERENCES turns(id, project_id, channel_id, member_id) ON DELETE RESTRICT,
+    FOREIGN KEY(attempt_id, project_id, channel_id)
+        REFERENCES attempts(id, project_id, channel_id) ON DELETE RESTRICT,
+    FOREIGN KEY(source_grant_id) REFERENCES workspace_grants(id) ON DELETE RESTRICT,
+    FOREIGN KEY(delegation_id) REFERENCES task_work_delegations(id) ON DELETE RESTRICT
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX idx_turn_execution_roots_node ON turn_execution_roots(node_id, resource_key);
+
+CREATE TRIGGER turn_execution_roots_immutable
+BEFORE UPDATE ON turn_execution_roots
+BEGIN SELECT RAISE(ABORT, 'turn execution roots are immutable'); END;
 
 CREATE TABLE task_work_reports (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),

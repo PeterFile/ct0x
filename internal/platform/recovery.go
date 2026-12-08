@@ -317,6 +317,19 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 				keys[op.ResourceKey] = op.MemberID
 			}
 		}
+		if len(keys) > 0 {
+			roots, err := r.TurnExecutionRoots(t.ID)
+			if err != nil {
+				return snapshot, err
+			}
+			for _, er := range roots {
+				if er.NodeID != snapshot.node.ID || keys[er.ResourceKey] != er.MemberID {
+					continue
+				}
+				delete(keys, er.ResourceKey)
+				snapshot.grants = append(snapshot.grants, domain.WorkspaceGrant{GrantInput: domain.GrantInput{MemberID: er.MemberID}, ResourceKey: er.ResourceKey, ResolvedRoot: er.ResolvedRoot, NodeID: er.NodeID})
+			}
+		}
 		for q := (domain.PageQuery{Limit: 100}); len(keys) > 0; {
 			page, err := r.Grants(t.Scope, q)
 			if err != nil {
