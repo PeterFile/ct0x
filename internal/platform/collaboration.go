@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/scheduler"
 )
 
 const (
@@ -361,6 +362,22 @@ func delegationLineage(r domain.Reader, d domain.WorkDelegation) ([]domain.WorkD
 	return chain, nil
 }
 
+func delegationStateReady(state domain.RunState, requireSucceeded bool) error {
+	if frozenExecutionState(state) {
+		return domain.Conflict
+	}
+	if terminatedDelegationOwnerState(state) {
+		return domain.PreconditionFailed
+	}
+	if requireSucceeded && state != domain.RunSucceeded {
+		if scheduler.ProvenTerminal(state) {
+			return domain.PreconditionFailed
+		}
+		return domain.Conflict
+	}
+	return nil
+}
+
 func delegationAuthorReady(r domain.Reader, task domain.TaskDetails, d domain.WorkDelegation, requireSucceeded bool) error {
 	if d.AuthorAttemptID != "" {
 		attempt, err := r.Attempt(task.ProjectID, d.AuthorAttemptID)
@@ -368,14 +385,8 @@ func delegationAuthorReady(r domain.Reader, task domain.TaskDetails, d domain.Wo
 			return err
 		}
 		if err == nil {
-			if frozenExecutionState(attempt.State) {
-				return domain.Conflict
-			}
-			if terminatedDelegationOwnerState(attempt.State) {
-				return domain.PreconditionFailed
-			}
-			if requireSucceeded && attempt.State != domain.RunSucceeded {
-				return domain.Conflict
+			if err := delegationStateReady(attempt.State, requireSucceeded); err != nil {
+				return err
 			}
 		}
 	}
@@ -385,14 +396,8 @@ func delegationAuthorReady(r domain.Reader, task domain.TaskDetails, d domain.Wo
 			return err
 		}
 		if err == nil {
-			if frozenExecutionState(turn.State) {
-				return domain.Conflict
-			}
-			if terminatedDelegationOwnerState(turn.State) {
-				return domain.PreconditionFailed
-			}
-			if requireSucceeded && turn.State != domain.RunSucceeded {
-				return domain.Conflict
+			if err := delegationStateReady(turn.State, requireSucceeded); err != nil {
+				return err
 			}
 		}
 	}

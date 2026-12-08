@@ -60,9 +60,13 @@ func setupDelegationWriteFixture(t *testing.T, root string) (fixture, domain.Mem
 		}
 		finished := time.Now().UTC()
 		rec := domain.ExecutionReceipt{State: state, Process: process, AcceptedAt: &at}
-		if state == domain.RunSucceeded {
+		if state != domain.RunUnknown {
 			rec.FinishedAt = &finished
-			rec.Text = "完成"
+			if state == domain.RunSucceeded {
+				rec.Text = "完成"
+			} else {
+				rec.Reason = "失败"
+			}
 		}
 		return rec, nil
 	}
@@ -302,6 +306,53 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 		ownerRun.outcome <- domain.RunUnknown
 		awaitWorkspaceMCPWriteState(t, f, ownerRun.identity.TurnID, domain.RunUnknown)
 		assertNoTaskRun(t, runs, 300*time.Millisecond)
+	})
+
+	t.Run("parent_failed_suppresses_child_write_wakeup", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "services", "api"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		f, owner, _, runs := setupDelegationWriteFixture(t, root)
+		child := f.member(t, "失败抑制成员", domain.Permanent)
+		task, grant := f.authorizeWrite(t, owner, root)
+		if err := f.s.Start(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		ownerRun := nextTaskRun(t, runs)
+		api := libraryAPI(t, f)
+		if _, err := policyMCP[domain.WorkDelegation](t, api, ownerRun.request.MCPToken, domain.ToolDelegateWork, domain.ToolDelegateInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: "delegate-failed-parent"},
+			TaskID:    task.ID,
+			DelegationInput: domain.DelegationInput{
+				DelegateMemberID: child.ID,
+				Question:         "父失败后应抑制子写唤醒",
+				DirectoryWrite:   &domain.DelegationDirectoryInput{GrantID: grant.ID, Path: "services/api"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ownerRun.outcome <- domain.RunFailed
+		awaitWorkspaceMCPWriteState(t, f, ownerRun.identity.TurnID, domain.RunFailed)
+		waitFor(t, func() bool {
+			var pending bool
+			if err := f.db.View(f.ctx, func(r domain.Reader) error {
+				queue, err := r.WakeupQueue(100, domain.Wakeup{})
+				if err != nil {
+					return err
+				}
+				for _, w := range queue {
+					if w.TaskID == task.ID && w.MemberID == child.ID {
+						pending = true
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return !pending
+		})
+		assertNoTaskRun(t, runs, 250*time.Millisecond)
 	})
 }
 
