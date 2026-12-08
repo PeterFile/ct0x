@@ -13,19 +13,24 @@ import (
 )
 
 type input struct {
-	Version      int    `json:"version"`
-	RequestID    string `json:"request_id"`
-	Prompt       string `json:"prompt"`
-	SystemPrompt string `json:"system_prompt"`
-	Model        string `json:"model"`
+	Version        int    `json:"version"`
+	RequestID      string `json:"request_id"`
+	Prompt         string `json:"prompt"`
+	SystemPrompt   string `json:"system_prompt"`
+	Model          string `json:"model"`
+	PromptCacheKey string `json:"prompt_cache_key"`
 }
 
 type frame struct {
-	Version   int    `json:"version"`
-	Type      string `json:"type"`
-	RequestID string `json:"request_id,omitempty"`
-	Text      string `json:"text,omitempty"`
-	Status    string `json:"status,omitempty"`
+	Version               int             `json:"version"`
+	Type                  string          `json:"type"`
+	RequestID             string          `json:"request_id,omitempty"`
+	Text                  string          `json:"text,omitempty"`
+	Status                string          `json:"status,omitempty"`
+	Model                 string          `json:"model,omitempty"`
+	Usage                 json.RawMessage `json:"usage,omitempty"`
+	ContextWindow         json.RawMessage `json:"context_window,omitempty"`
+	PromptCacheKeyApplied *bool           `json:"prompt_cache_key_applied,omitempty"`
 }
 
 func main() {
@@ -106,6 +111,29 @@ func run() int {
 	case "failed":
 		send("done", "", "failed")
 		return 1
+	case "telemetry":
+		if request.PromptCacheKey == "" {
+			return 98
+		}
+		send("delta", "pty-tele-reply", "")
+		applied := true
+		if err := encoder.Encode(frame{
+			Version: 1, Type: "done", RequestID: request.RequestID, Status: "succeeded", Model: "pty-model-1",
+			Usage:                 json.RawMessage(`{"input_tokens":18,"cache_read_tokens":6,"output_tokens":9}`),
+			ContextWindow:         json.RawMessage(`{"window_tokens":32000,"latest_tokens":24,"basis":"sampled"}`),
+			PromptCacheKeyApplied: &applied,
+		}); err != nil {
+			return 93
+		}
+		return 0
+	case "bad-delta-telemetry":
+		if err := encoder.Encode(frame{
+			Version: 1, Type: "delta", RequestID: request.RequestID, Text: "chunk",
+			Usage: json.RawMessage(`{"input_tokens":1}`),
+		}); err != nil {
+			return 93
+		}
+		return 0
 	default:
 		return 97
 	}

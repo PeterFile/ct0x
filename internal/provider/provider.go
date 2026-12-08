@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -28,14 +27,18 @@ type Provider struct {
 	runMu                         sync.Mutex
 	codexRuns                     map[domain.ID]*codexRun
 	piRuns                        map[domain.ID]*piRun
+	managedRuns                   map[domain.ProcessIdentity]*adapterExecution
 	closed                        bool
+	claudeCacheMu                 sync.Mutex
+	claudeCacheKeyRejected        map[string]bool
 }
 
 var _ domain.GatedLaunchProvider = (*Provider)(nil)
 
 func New(piPath, codexPath, runtimeDir string) *Provider {
 	return &Provider{piPath: piPath, codexPath: codexPath, runtimeDir: runtimeDir,
-		codexRuns: make(map[domain.ID]*codexRun), piRuns: make(map[domain.ID]*piRun)}
+		codexRuns: make(map[domain.ID]*codexRun), piRuns: make(map[domain.ID]*piRun),
+		managedRuns: make(map[domain.ProcessIdentity]*adapterExecution)}
 }
 
 var nativeID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
@@ -116,7 +119,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 		return r, domain.Problem{Code: domain.Unavailable, Message: "找不到提供方程序"}
 	}
 	binding, observed := p.observedExecutable(req.ProviderID)
-	if req.ProviderID == "pi" && !observed {
+	if (req.ProviderID == "pi" || req.ProviderID == "claude" || req.ProviderID == "opencode") && !observed {
 		if _, err := p.ProbeProvider(ctx, req.ProviderID); err != nil {
 			return r, err
 		}
@@ -131,6 +134,10 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			return r, *executableChanged
 		}
 		if req.ProviderID != "pi" && req.MCPToken != "" && !binding.accountReady {
+			if req.ProviderID == "opencode" && inspectOpenCodeCredentials().dbCoupledOnly {
+				r.Reason = openCodeDBCoupledMessage
+				return r, domain.Problem{Code: domain.Unavailable, Message: openCodeDBCoupledMessage}
+			}
 			r.Reason = "所选提供方的账户尚未就绪，请重新检测"
 			return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
 		}
@@ -151,10 +158,17 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			return forward(e)
 		}
 	}
-	if req.ProviderID == "codex" {
+	switch req.ProviderID {
+	case "codex":
 		r, err = p.executeCodex(ctx, selection, binding, req, event, compact)
-	} else {
+	case "pi":
 		r, err = p.executePi(ctx, selection, binding, req, event, compact)
+	case "claude":
+		r, err = p.executeClaude(ctx, selection, binding, req, event, compact)
+	case "opencode":
+		r, err = p.executeOpenCode(ctx, selection, binding, req, event, compact)
+	default:
+		return r, domain.Invalid
 	}
 	if req.MCPToken != "" {
 		r.Text = strings.ReplaceAll(r.Text, req.MCPToken, "[已脱敏]")
@@ -163,7 +177,8 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 		r.Reason = executableChanged.Message
 		err = *executableChanged
 	}
-	if r.Process.PID <= 1 || r.NativeSessionID == "" || binding == nil {
+	hasSessionOrManaged := r.NativeSessionID != "" || req.ProviderID == "claude" || req.ProviderID == "opencode"
+	if r.Process.PID <= 1 || !hasSessionOrManaged || binding == nil {
 		r.Provider = nil
 	} else if req.ProviderID != "pi" || r.Provider != nil {
 		if r.Provider == nil {
@@ -204,7 +219,8 @@ func (*Provider) LaunchBootID() (string, error) {
 }
 
 func (*Provider) GatesLaunch(id string) bool {
-	return slices.ContainsFunc(nativeCLIs, func(c nativeCLI) bool { return c.id == id })
+	_, ok := managedCLIByID(id)
+	return ok
 }
 
 func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (domain.ProcessState, error) {
@@ -243,8 +259,19 @@ func (p *Provider) Inspect(ctx context.Context, want domain.ProcessIdentity) (do
 
 func (p *Provider) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
 	p.runMu.Lock()
-	defer p.runMu.Unlock()
 	claim := sha256.Sum256([]byte(claimToken))
+	if managed := p.managedRuns[id]; managed != nil {
+		if managed.claim != claim {
+			p.runMu.Unlock()
+			return domain.PreconditionFailed
+		}
+		if !cancelRequested(managed.cancel) {
+			close(managed.cancel)
+		}
+		p.runMu.Unlock()
+		return nil
+	}
+	defer p.runMu.Unlock()
 	for _, run := range p.piRuns {
 		if run.identity == id {
 			if run.idle != nil || run.retired || run.claim != claim {

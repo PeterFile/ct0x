@@ -162,7 +162,8 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	}
 	prompt.Prompt = append(prompt.Prompt, acpText{Type: "text", Text: req.Prompt})
 	var stopReason string
-	err := a.call("session/prompt", prompt, acpFields{"stopReason": &stopReason})
+	var promptMeta json.RawMessage
+	err := a.call("session/prompt", prompt, acpFields{"stopReason": &stopReason, "_meta": &promptMeta})
 	if errors.Is(err, errAdapterCancelRequested) {
 		return adapterResult{state: domain.RunAborted}, nil
 	}
@@ -170,6 +171,13 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		return adapterResult{}, err
 	}
 	out := adapterResult{accepted: true}
+	if len(promptMeta) > 0 && string(promptMeta) != "null" {
+		var applied *bool
+		if (acpFields{"promptCacheKeyApplied": &applied}).UnmarshalJSON(promptMeta) != nil {
+			return adapterResult{}, protocolError
+		}
+		out.promptCacheKeyApplied = applied
+	}
 	switch stopReason {
 	case "end_turn":
 		out.state = domain.RunSucceeded

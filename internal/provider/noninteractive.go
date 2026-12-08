@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"syscall"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -13,25 +15,98 @@ import (
 const nonInteractiveVersion = 1
 
 type nonInteractiveInput struct {
-	Version       int    `json:"version"`
-	Prompt        string `json:"prompt"`
-	SystemPrompt  string `json:"system_prompt,omitempty"`
-	Model         string `json:"model,omitempty"`
-	ThinkingLevel string `json:"thinking_level,omitempty"`
+	Version        int    `json:"version"`
+	Prompt         string `json:"prompt"`
+	SystemPrompt   string `json:"system_prompt,omitempty"`
+	Model          string `json:"model,omitempty"`
+	ThinkingLevel  string `json:"thinking_level,omitempty"`
+	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
 }
 
 type nonInteractiveReceipt struct {
-	Version int
-	Status  string
-	Text    string
+	Version               int
+	Status                string
+	Text                  string
+	Model                 *string
+	Usage                 json.RawMessage
+	ContextWindow         json.RawMessage
+	PromptCacheKeyApplied *bool
+}
+
+func decodeAdapterTelemetry(model, claimToken, generation string, rawUsage, rawWindow json.RawMessage) (*domain.Usage, *domain.ContextWindowObservation, error) {
+	var usage *domain.Usage
+	if len(rawUsage) > 0 && string(rawUsage) != "null" {
+		var inTok, cacheTok, outTok *int64
+		if decodeExactJSONObject(rawUsage, map[string]any{
+			"input_tokens":      &inTok,
+			"cache_read_tokens": &cacheTok,
+			"output_tokens":     &outTok,
+		}, false) != nil {
+			return nil, nil, protocolError
+		}
+		if (inTok == nil && cacheTok == nil && outTok == nil) ||
+			(inTok != nil && *inTok < 0) ||
+			(cacheTok != nil && *cacheTok < 0) ||
+			(outTok != nil && *outTok < 0) {
+			return nil, nil, protocolError
+		}
+		usage = &domain.Usage{}
+		if inTok != nil {
+			usage.InputTokens = *inTok
+		}
+		if cacheTok != nil {
+			usage.CacheReadTokens = *cacheTok
+		}
+		if outTok != nil {
+			usage.OutputTokens = *outTok
+		}
+	}
+	var window *domain.ContextWindowObservation
+	if len(rawWindow) > 0 && string(rawWindow) != "null" {
+		var winTok *int64
+		var latestTok *int64
+		var basisStr string
+		if decodeExactJSONObject(rawWindow, map[string]any{
+			"window_tokens": &winTok,
+			"latest_tokens": &latestTok,
+			"basis":         &basisStr,
+		}, false) != nil || winTok == nil || *winTok <= 0 || (latestTok != nil && *latestTok < 0) {
+			return nil, nil, protocolError
+		}
+		basis := domain.ContextWindowSampled
+		switch basisStr {
+		case "":
+		case string(domain.ContextWindowSampled):
+			basis = domain.ContextWindowSampled
+		case string(domain.ContextWindowEstimated):
+			basis = domain.ContextWindowEstimated
+		default:
+			return nil, nil, protocolError
+		}
+		if generation != "" && model != "" && strings.TrimSpace(model) == model && (claimToken == "" || !strings.Contains(model, claimToken)) {
+			window = &domain.ContextWindowObservation{
+				Generation:   generation,
+				Model:        model,
+				Basis:        basis,
+				WindowTokens: *winTok,
+				LatestTokens: latestTok,
+				ObservedAt:   time.Now().UTC(),
+			}
+		}
+	}
+	return usage, window, nil
 }
 
 func decodeNonInteractiveReceipt(raw json.RawMessage) (nonInteractiveReceipt, error) {
 	var receipt nonInteractiveReceipt
 	fields := map[string]any{
-		"version": &receipt.Version,
-		"status":  &receipt.Status,
-		"text":    &receipt.Text,
+		"version":                  &receipt.Version,
+		"status":                   &receipt.Status,
+		"text":                     &receipt.Text,
+		"model":                    &receipt.Model,
+		"usage":                    &receipt.Usage,
+		"context_window":           &receipt.ContextWindow,
+		"prompt_cache_key_applied": &receipt.PromptCacheKeyApplied,
 	}
 	if decodeExactJSONObject(raw, fields, false) != nil || receipt.Version != nonInteractiveVersion {
 		return nonInteractiveReceipt{}, protocolError
@@ -42,8 +117,14 @@ func decodeNonInteractiveReceipt(raw json.RawMessage) (nonInteractiveReceipt, er
 func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, activity *activitySink) (adapterResult, error) {
 	inputSent := false
 	if !cancelRequested(cancel) {
-		input := nonInteractiveInput{Version: nonInteractiveVersion, Prompt: req.Prompt, SystemPrompt: req.SystemPrompt,
-			Model: req.Model, ThinkingLevel: req.ThinkingLevel}
+		input := nonInteractiveInput{
+			Version:        nonInteractiveVersion,
+			Prompt:         req.Prompt,
+			SystemPrompt:   req.SystemPrompt,
+			Model:          req.Model,
+			ThinkingLevel:  req.ThinkingLevel,
+			PromptCacheKey: req.PromptCacheKey,
+		}
 		if err := w.send(input); err != nil {
 			return adapterResult{}, err
 		}
@@ -78,6 +159,14 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, a
 	if err != nil {
 		return adapterResult{}, err
 	}
+	var modelName string
+	if receipt.Model != nil {
+		modelName = *receipt.Model
+	}
+	usage, contextWindow, err := decodeAdapterTelemetry(modelName, req.ClaimToken, req.ContextGeneration, receipt.Usage, receipt.ContextWindow)
+	if err != nil {
+		return adapterResult{}, err
+	}
 	if inputSent {
 		if err := activity.emit(domain.ProviderActivity{Phase: domain.LiveCheckingReceipt}); err != nil {
 			return adapterResult{}, err
@@ -86,13 +175,19 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, a
 	if _, err := read(); !errors.Is(err, io.EOF) {
 		return adapterResult{}, protocolError
 	}
-	out := adapterResult{accepted: inputSent, text: receipt.Text}
+	out := adapterResult{
+		accepted:              inputSent,
+		text:                  receipt.Text,
+		usage:                 usage,
+		promptCacheKeyApplied: receipt.PromptCacheKeyApplied,
+	}
 	switch receipt.Status {
 	case "succeeded":
 		if !inputSent {
 			return adapterResult{}, protocolError
 		}
 		out.state, out.exitCode = domain.RunSucceeded, 0
+		out.contextWindow = contextWindow
 	case "failed":
 		out.state, out.exitCode, out.reason = domain.RunFailed, 1, "提供方报告执行失败"
 	case "cancelled":

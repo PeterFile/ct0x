@@ -51,7 +51,8 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 	if mode == "timeout" {
 		d.Timeout = 4 * time.Second
 	}
-	if strings.HasPrefix(mode, "tool-progress") || strings.HasPrefix(mode, "malformed-message-") || mode == "trailing-missing-message-content" {
+	if strings.HasPrefix(mode, "tool-progress") || strings.HasPrefix(mode, "malformed-message-") ||
+		mode == "trailing-missing-message-content" || mode == "telemetry" || mode == "prompt-cache-meta" {
 		d.Version = "1.0.0"
 	}
 	base := struct{ domain.Provider }{New("", "", t.TempDir())}
@@ -432,6 +433,8 @@ func acpFixture(mode string) int {
 	if mode == "extensions" {
 		frame["fixtureExtension"] = []string{"protocol extension"}
 		result["_meta"] = map[string]string{"STOPREASON": "unrelated extension data"}
+	} else if mode == "prompt-cache-meta" {
+		result["_meta"] = map[string]any{"promptCacheKeyApplied": true, "vendorNote": "ok"}
 	}
 	fixtureCheck(out.Encode(frame) == nil)
 	fixtureCheck(in.Decode(new(any)) == io.EOF)
@@ -504,11 +507,12 @@ func nonInteractiveFixture(mode string) int {
 		return 1
 	}
 	var input struct {
-		Version       int     `json:"version"`
-		SystemPrompt  string  `json:"system_prompt"`
-		Prompt        *string `json:"prompt"`
-		Model         string  `json:"model"`
-		ThinkingLevel string  `json:"thinking_level"`
+		Version        int     `json:"version"`
+		SystemPrompt   string  `json:"system_prompt"`
+		Prompt         *string `json:"prompt"`
+		Model          string  `json:"model"`
+		ThinkingLevel  string  `json:"thinking_level"`
+		PromptCacheKey string  `json:"prompt_cache_key"`
 	}
 	fixtureCheck(in.Decode(&input) == nil && in.Decode(new(any)) == io.EOF)
 	wantPrompt := "fixture input"
@@ -572,6 +576,10 @@ func nonInteractiveFixture(mode string) int {
 		output = `{"version":1,"status":"succeeded","text":"ignored","text":"reply"}` + "\n"
 	case "oversize-tail":
 		output = success + strings.Repeat("x", 17<<20)
+	case "telemetry":
+		output = `{"version":1,"status":"succeeded","text":"reply","model":"ni-model","usage":{"input_tokens":12,"cache_read_tokens":4,"output_tokens":7},"context_window":{"window_tokens":64000,"latest_tokens":16,"basis":"sampled"},"prompt_cache_key_applied":true}` + "\n"
+	case "telemetry-bad-usage":
+		output = `{"version":1,"status":"succeeded","text":"reply","usage":{"input_tokens":-1}}` + "\n"
 	case "artifact-field":
 		output = `{"version":1,"status":"succeeded","artifact":"accepted"}` + "\n"
 	case "exit-conflict":

@@ -209,6 +209,11 @@ func installLandlock(plan launchPlan) (int, error) {
 			return 0, err
 		}
 	}
+	for _, bound := range plan.ReadOnlyBinds {
+		if err := (bindRoot{Path: bound.Target, Device: bound.Device, Inode: bound.Inode}).checkReadOnly(false); err != nil {
+			return 0, err
+		}
+	}
 	if view := plan.WorktreeGit; view != nil {
 		if err := view.Directory.checkReadOnly(true); err != nil {
 			return 0, err

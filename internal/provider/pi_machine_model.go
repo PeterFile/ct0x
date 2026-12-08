@@ -41,12 +41,13 @@ type piMachineEntry struct {
 }
 
 type piMachinePlan struct {
-	binding     *executableBinding
-	model       domain.PiModel
-	settings    piMachineSettings
-	destination string
-	config      executableFile
-	auth        piMachineCredential
+	binding        *executableBinding
+	model          domain.PiModel
+	settings       piMachineSettings
+	destination    string
+	config         executableFile
+	auth           piMachineCredential
+	builtinCatalog bool
 }
 
 type piMachineCredential struct {
@@ -108,59 +109,75 @@ func bindPiMachinePlan(binding *executableBinding) (piMachinePlan, error) {
 		!filepath.IsAbs(binding.piAccount.source) || len(binding.files) == 0 {
 		return plan, domain.Unavailable
 	}
-	path, err := filepath.EvalSymlinks(filepath.Join(binding.piAccount.source, "models.json"))
-	if err != nil {
-		return plan, domain.Unavailable
-	}
-	plan.config, err = routeAuthIdentity(path)
-	if err != nil {
-		return plan, domain.Unavailable
-	}
-	handle, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return plan, domain.Unavailable
-	}
-	fd := os.NewFile(uintptr(handle), path)
-	defer fd.Close()
-	var opened unix.Stat_t
-	if err := unix.Fstat(int(fd.Fd()), &opened); err != nil || executableFileFromStat(path, opened) != plan.config {
-		return plan, domain.Unavailable
-	}
-	const maxSettingsBytes = 4 << 20
-	raw, err := io.ReadAll(io.LimitReader(fd, maxSettingsBytes+1))
-	var settings struct {
-		Providers map[string]piMachineSettings `json:"providers"`
-	}
-	if err != nil || len(raw) > maxSettingsBytes || json.Unmarshal(raw, &settings) != nil ||
-		unix.Fstat(int(fd.Fd()), &opened) != nil || executableFileFromStat(path, opened) != plan.config {
-		return plan, domain.Unavailable
-	}
-	source := settings.Providers[plan.model.Provider]
 	var selected piMachineEntry
-	for _, entry := range source.Models {
-		if entry.ID == plan.model.Model {
-			if selected.ID != "" {
-				return plan, domain.Unavailable
-			}
-			selected = entry
+	var source piMachineSettings
+	foundInModelsJSON := false
+
+	if path, err := filepath.EvalSymlinks(filepath.Join(binding.piAccount.source, "models.json")); err == nil {
+		plan.config, err = routeAuthIdentity(path)
+		if err != nil {
+			return plan, domain.Unavailable
 		}
-	}
-	if selected.ID == "" {
+		handle, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return plan, domain.Unavailable
+		}
+		fd := os.NewFile(uintptr(handle), path)
+		var opened unix.Stat_t
+		fstatErr := unix.Fstat(int(fd.Fd()), &opened)
+		const maxSettingsBytes = 4 << 20
+		raw, readErr := io.ReadAll(io.LimitReader(fd, maxSettingsBytes+1))
+		_ = fd.Close()
+		var settings struct {
+			Providers map[string]piMachineSettings `json:"providers"`
+		}
+		if fstatErr != nil || executableFileFromStat(path, opened) != plan.config ||
+			readErr != nil || len(raw) > maxSettingsBytes || json.Unmarshal(raw, &settings) != nil {
+			return plan, domain.Unavailable
+		}
+		source = settings.Providers[plan.model.Provider]
+		for _, entry := range source.Models {
+			if entry.ID == plan.model.Model {
+				if selected.ID != "" {
+					return plan, domain.Unavailable
+				}
+				selected = entry
+			}
+		}
+		foundInModelsJSON = selected.ID != ""
+	} else if !os.IsNotExist(err) {
 		return plan, domain.Unavailable
 	}
-	api, endpoint := source.API, source.BaseURL
-	if selected.API != "" {
-		api = selected.API
+
+	var api, endpoint string
+	if foundInModelsJSON {
+		api, endpoint = source.API, source.BaseURL
+		if selected.API != "" {
+			api = selected.API
+		}
+		if selected.BaseURL != "" {
+			endpoint = selected.BaseURL
+		}
+		if api != piMachineAPI {
+			return plan, domain.Unavailable
+		}
+		selected.API, selected.BaseURL, selected.SamplingParams = "", "", nil
+	} else {
+		plan.config = executableFile{}
+		api = strings.TrimSpace(binding.piAccount.api)
+		endpoint = strings.TrimSpace(binding.piAccount.baseURL)
+		if api == "" || endpoint == "" {
+			return plan, domain.Unavailable
+		}
+		plan.builtinCatalog = true
+		selected = piMachineEntry{ID: plan.model.Model}
 	}
-	if selected.BaseURL != "" {
-		endpoint = selected.BaseURL
-	}
+
 	uri, err := url.Parse(endpoint)
-	if err != nil || api != piMachineAPI || uri.Scheme != "https" || uri.Hostname() == "" || uri.User != nil ||
+	if err != nil || uri.Scheme != "https" || uri.Hostname() == "" || uri.User != nil ||
 		(uri.Port() != "" && uri.Port() != "443") || uri.RawQuery != "" || uri.ForceQuery || uri.Fragment != "" {
 		return plan, domain.Unavailable
 	}
-	selected.API, selected.BaseURL, selected.SamplingParams = "", "", nil
 	plan.settings = piMachineSettings{BaseURL: endpoint, API: api, Models: []piMachineEntry{selected}}
 	plan.destination = net.JoinHostPort(strings.ToLower(uri.Hostname()), "443")
 	if _, err := netip.ParseAddr(uri.Hostname()); err == nil && !nativeModelPublicAddress(plan.destination) {
@@ -185,13 +202,15 @@ func (plan piMachinePlan) current() bool {
 		return false
 	}
 	source := plan.binding.piAccount.source
-	configPath, err := filepath.EvalSymlinks(filepath.Join(source, "models.json"))
-	if err != nil || configPath != plan.config.path {
-		return false
-	}
-	config, err := routeAuthIdentity(configPath)
-	if err != nil || config != plan.config {
-		return false
+	if !plan.builtinCatalog {
+		configPath, err := filepath.EvalSymlinks(filepath.Join(source, "models.json"))
+		if err != nil || configPath != plan.config.path {
+			return false
+		}
+		config, err := routeAuthIdentity(configPath)
+		if err != nil || config != plan.config {
+			return false
+		}
 	}
 	authPath, err := filepath.EvalSymlinks(filepath.Join(source, "auth.json"))
 	if err != nil || authPath != plan.auth.file.path {
@@ -221,9 +240,13 @@ func piMachineModelConfig(plan piMachinePlan, req protectedModelRequest) ([]byte
 	return json.Marshal(map[string]any{"providers": map[string]piMachineSettings{plan.model.Provider: plan.settings}})
 }
 
-func piMachineRPCArgs(model domain.PiModel, req protectedModelRequest) []string {
-	return []string{"--mode", "rpc", "--no-session", "--provider", model.Provider, "--model", model.Model,
-		"--system-prompt", req.instructions + "\n" + req.developer,
+func piMachineRPCArgs(plan piMachinePlan, req protectedModelRequest) []string {
+	systemPrompt := req.instructions + "\n" + req.developer
+	if plan.builtinCatalog && len(req.schema) > 0 {
+		systemPrompt += "\nOutput ONLY valid JSON matching this JSON Schema (no markdown fences, no commentary):\n" + string(req.schema)
+	}
+	return []string{"--mode", "rpc", "--no-session", "--provider", plan.model.Provider, "--model", plan.model.Model,
+		"--system-prompt", systemPrompt,
 		"--no-tools", "--no-extensions", "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes",
 		"--no-context-files", "--no-approve", "--offline"}
 }
@@ -233,7 +256,7 @@ func verifyPiMachineAccount(probe *exec.Cmd, model domain.PiModel) error {
 	var output boundedLoginResult
 	probe.Stdout, probe.WaitDelay = &output, time.Second
 	if err := probe.Run(); err != nil || json.Unmarshal(output.text.Bytes(), &account) != nil ||
-		account.Provider != model.Provider || account.Status != "ready" || account.AuthType != "api_key" {
+		account.Provider != model.Provider || account.Status != "ready" || (account.AuthType != "api_key" && account.AuthType != "oauth") {
 		return domain.Unavailable
 	}
 	return nil
@@ -331,12 +354,24 @@ func exchangePiMachineModel(w *wire, plan piMachinePlan, current func() bool, re
 		case "assistant":
 			var content []struct{ Type, Text string }
 			if sawAssistant || message.Provider != plan.model.Provider || message.Model != plan.model.Model ||
-				message.StopReason != "stop" || json.Unmarshal(message.Content, &content) != nil || len(content) != 1 ||
-				content[0].Type != "text" {
+				message.StopReason != "stop" || json.Unmarshal(message.Content, &content) != nil || len(content) == 0 {
+				return reply, errProtectedModelOutput
+			}
+			var texts []string
+			for _, block := range content {
+				switch block.Type {
+				case "thinking":
+				case "text":
+					texts = append(texts, block.Text)
+				default:
+					return reply, errProtectedModelOutput
+				}
+			}
+			if len(texts) != 1 {
 				return reply, errProtectedModelOutput
 			}
 			sawAssistant = true
-			reply.text = content[0].Text
+			reply.text = texts[0]
 			if u := message.Usage; req.account && u != nil && u.Input != nil && u.CacheRead != nil && u.CacheWrite != nil && u.Output != nil &&
 				*u.Input >= 0 && *u.CacheRead >= 0 && *u.CacheWrite >= 0 && *u.Output >= 0 &&
 				*u.Input <= math.MaxInt64-*u.CacheRead && *u.Input+*u.CacheRead <= math.MaxInt64-*u.CacheWrite {

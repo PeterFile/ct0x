@@ -290,9 +290,14 @@ func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, exec
 			status.Trust, status.TrustObservedAt = prior.Trust, prior.TrustObservedAt
 		}
 		status.Capabilities = mergeCapabilities(status.Capabilities, prior.Capabilities)
-		if status.ID == "pi" && (status.ExecutableIdentity == "" || status.ExecutableIdentity == identity) &&
-			status.PiResolvedModel.Valid() && status.PiResolvedModel == prior.PiResolvedModel &&
-			status.PiAccountProvider == prior.PiAccountProvider {
+		if status.ID == "pi" {
+			if (status.ExecutableIdentity == "" || status.ExecutableIdentity == identity) &&
+				status.PiResolvedModel.Valid() && status.PiResolvedModel == prior.PiResolvedModel &&
+				status.PiAccountProvider == prior.PiAccountProvider {
+				status.Capabilities.PromptCacheKey = prior.Capabilities.PromptCacheKey
+			}
+		} else if (status.ExecutableIdentity == "" || status.ExecutableIdentity == identity) &&
+			prior.CapabilityObservedAt != nil && newerObservation(*prior.CapabilityObservedAt, status.CapabilityObservedAt) {
 			status.Capabilities.PromptCacheKey = prior.Capabilities.PromptCacheKey
 		}
 		status.Capabilities.Sandbox = status.TrustObservedAt != nil && status.Trust.Sandboxed()
@@ -387,7 +392,8 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 			status.Capabilities.Sandbox = evidence.Trust.Sandboxed()
 		}
 	}
-	cacheObserved := verifiedPiModel && evidence.PromptCacheKeyApplied != nil && newerObservation(at, status.CapabilityObservedAt)
+	cacheEligible := status.ID != "pi" || verifiedPiModel
+	cacheObserved := cacheEligible && evidence.PromptCacheKeyApplied != nil && newerObservation(at, status.CapabilityObservedAt)
 	if cacheObserved {
 		status.Capabilities.PromptCacheKey = *evidence.PromptCacheKeyApplied
 	}

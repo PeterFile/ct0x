@@ -79,7 +79,7 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 		}
 		launch.PiFixtureCA = true
 	}
-	command, err := nativeControlCommand(executable, piMachineRPCArgs(plan.model, req), cwd, launch)
+	command, err := nativeControlCommand(executable, piMachineRPCArgs(plan, req), cwd, launch)
 	if err != nil {
 		return reply, err
 	}
@@ -131,12 +131,14 @@ func prepareLinuxPiMachine(plan piMachinePlan, root, cwd string, req protectedMo
 	if err := addLinuxPiMachineRuntime(&launch, plan.binding); err != nil {
 		return launch, err
 	}
-	config, err := piMachineModelConfig(plan, req)
-	if err != nil {
-		return launch, err
-	}
-	if err := stageNativePiFile(&launch, root, "models.json", filepath.Join(launch.Profile, "models.json"), config); err != nil {
-		return launch, err
+	if !plan.builtinCatalog {
+		config, err := piMachineModelConfig(plan, req)
+		if err != nil {
+			return launch, err
+		}
+		if err := stageNativePiFile(&launch, root, "models.json", filepath.Join(launch.Profile, "models.json"), config); err != nil {
+			return launch, err
+		}
 	}
 	return launch, nil
 }

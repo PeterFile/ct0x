@@ -1,0 +1,467 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+type claudeInitInfo struct {
+	Version     string
+	TokenSource string
+	APIProvider string
+	SessionID   string
+}
+
+type claudeConnection struct {
+	w                   *wire
+	cancel              <-chan struct{}
+	accept              func(sessionID string) error
+	accepted            bool
+	activity            *activitySink
+	sessionID           string
+	lastModel           string
+	latestContextTokens *int64
+	toolNames           map[string]string
+	text                strings.Builder
+	hasClaim            func(string) bool
+}
+
+type claudeFrame struct {
+	Type      string          `json:"type"`
+	Subtype   string          `json:"subtype"`
+	SessionID string          `json:"session_id"`
+	RequestID string          `json:"request_id"`
+	IsError   bool            `json:"is_error"`
+	Result    string          `json:"result"`
+	Response  json.RawMessage `json:"response"`
+	Message   json.RawMessage `json:"message"`
+	Usage     *claudeRawUsage `json:"usage"`
+	ModelUsage map[string]claudeModelUsage `json:"modelUsage"`
+}
+
+type claudeRawUsage struct {
+	InputTokens              int64 `json:"input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+}
+
+type claudeModelUsage struct {
+	InputTokens              int64 `json:"inputTokens"`
+	OutputTokens             int64 `json:"outputTokens"`
+	CacheReadInputTokens     int64 `json:"cacheReadInputTokens"`
+	CacheCreationInputTokens int64 `json:"cacheCreationInputTokens"`
+	ContextWindow            int64 `json:"contextWindow"`
+}
+
+type claudeTurnResult struct {
+	adapterResult
+	promptCacheRejected bool
+	cancelledBySignal   bool
+}
+
+func (c *claudeConnection) initialize() (claudeInitInfo, error) {
+	if cancelRequested(c.cancel) {
+		return claudeInitInfo{}, errAdapterCancelRequested
+	}
+	req := map[string]any{
+		"type":       "control_request",
+		"request_id": "init",
+		"request": map[string]any{
+			"subtype":       "initialize",
+			"hooks":         map[string]any{},
+			"sdkMcpServers": []any{},
+		},
+	}
+	if err := c.w.send(req); err != nil {
+		return claudeInitInfo{}, err
+	}
+	var info claudeInitInfo
+	for {
+		raw, err := c.w.next(c.cancel)
+		if err != nil {
+			return info, err
+		}
+		var frame claudeFrame
+		if json.Unmarshal(raw, &frame) != nil {
+			return info, protocolError
+		}
+		if frame.Type == "system" && frame.Subtype == "init" && info.SessionID == "" && c.validSessionID(frame.SessionID) {
+			info.SessionID = frame.SessionID
+			continue
+		}
+		if frame.Type != "control_response" {
+			continue
+		}
+		var envelope struct {
+			Subtype   string `json:"subtype"`
+			RequestID string `json:"request_id"`
+			Response  struct {
+				Version string `json:"claude_code_version"`
+				Account struct {
+					TokenSource string `json:"tokenSource"`
+					APIProvider string `json:"apiProvider"`
+				} `json:"account"`
+			} `json:"response"`
+		}
+		if json.Unmarshal(frame.Response, &envelope) != nil {
+			return info, protocolError
+		}
+		if envelope.RequestID != "init" {
+			continue
+		}
+		if envelope.Subtype != "success" {
+			return info, protocolError
+		}
+		info.Version = strings.TrimSpace(envelope.Response.Version)
+		info.TokenSource = envelope.Response.Account.TokenSource
+		info.APIProvider = envelope.Response.Account.APIProvider
+		return info, nil
+	}
+}
+
+func (c *claudeConnection) runTurn(req domain.RunRequest) (claudeTurnResult, error) {
+	var out claudeTurnResult
+	if cancelRequested(c.cancel) {
+		out.state = domain.RunAborted
+		return out, nil
+	}
+	payload := map[string]any{
+		"type":               "user",
+		"session_id":         req.NativeSessionID,
+		"parent_tool_use_id": nil,
+		"message": map[string]any{
+			"role":    "user",
+			"content": req.Prompt,
+		},
+	}
+	if err := c.w.send(payload); err != nil {
+		return out, err
+	}
+	cancel := c.cancel
+	signalled := false
+	read := func() (json.RawMessage, error) {
+		raw, err := c.w.next(cancel)
+		if !errors.Is(err, errAdapterCancelRequested) {
+			return raw, err
+		}
+		cancel = nil
+		signalled = true
+		_ = c.w.send(map[string]any{
+			"type":       "control_request",
+			"request_id": "interrupt",
+			"request":    map[string]any{"subtype": "interrupt"},
+		})
+		_ = signalIdentity(c.w.identity)
+		return c.w.next(nil)
+	}
+	for {
+		raw, err := read()
+		if errors.Is(err, io.EOF) {
+			if signalled {
+				out.state = domain.RunAborted
+				out.cancelledBySignal = true
+				return out, nil
+			}
+			return out, io.ErrUnexpectedEOF
+		}
+		if err != nil {
+			if signalled && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+				out.state = domain.RunAborted
+				out.cancelledBySignal = true
+				return out, nil
+			}
+			return out, err
+		}
+		var frame claudeFrame
+		if json.Unmarshal(raw, &frame) != nil {
+			return out, protocolError
+		}
+		if frame.SessionID != "" && c.sessionID == "" && c.validSessionID(frame.SessionID) {
+			c.sessionID = frame.SessionID
+		}
+		switch frame.Type {
+		case "system":
+			if frame.Subtype == "init" && c.validSessionID(frame.SessionID) {
+				c.sessionID = frame.SessionID
+			}
+		case "assistant":
+			if err := c.handleAssistant(frame); err != nil {
+				return out, err
+			}
+		case "user":
+			if err := c.handleUserToolResults(frame); err != nil {
+				return out, err
+			}
+		case "result":
+			if c.validSessionID(frame.SessionID) {
+				c.sessionID = frame.SessionID
+			}
+			out.accepted = true
+			if !c.accepted && c.accept != nil {
+				if err := c.accept(c.sessionID); err != nil {
+					return out, err
+				}
+				c.accepted = true
+			}
+			out.text = frame.Result
+			if out.text == "" {
+				out.text = c.text.String()
+			}
+			out.usage = buildClaudeUsage(frame.Usage, frame.ModelUsage)
+			out.contextWindow = c.buildContextWindow(req.ContextGeneration, frame.ModelUsage)
+			if signalled {
+				out.state = domain.RunAborted
+				out.cancelledBySignal = true
+				return out, nil
+			}
+			if frame.IsError || frame.Subtype != "success" {
+				out.state = domain.RunFailed
+				out.exitCode = 0
+				out.reason = "Claude Code 报告执行失败"
+				if strings.Contains(strings.ToLower(out.text), "prompt_cache_key") {
+					out.promptCacheRejected = true
+				}
+			} else {
+				out.state = domain.RunSucceeded
+				out.exitCode = 0
+			}
+			return out, nil
+		}
+	}
+}
+
+func (c *claudeConnection) validSessionID(id string) bool {
+	if id == "" || !nativeID.MatchString(id) {
+		return false
+	}
+	return c.hasClaim == nil || !c.hasClaim(id)
+}
+
+func (c *claudeConnection) ensureAccepted() error {
+	if c.accepted || c.accept == nil {
+		return nil
+	}
+	if err := c.accept(c.sessionID); err != nil {
+		return err
+	}
+	c.accepted = true
+	return nil
+}
+
+func (c *claudeConnection) handleAssistant(frame claudeFrame) error {
+	var msg struct {
+		Model   string          `json:"model"`
+		Content json.RawMessage `json:"content"`
+		Usage   *claudeRawUsage `json:"usage"`
+	}
+	if len(frame.Message) == 0 || json.Unmarshal(frame.Message, &msg) != nil {
+		return nil
+	}
+	if msg.Model != "" && msg.Model != "<synthetic>" {
+		c.lastModel = msg.Model
+	}
+	if msg.Usage != nil {
+		total := msg.Usage.InputTokens + msg.Usage.CacheReadInputTokens + msg.Usage.CacheCreationInputTokens
+		if total >= 0 {
+			c.latestContextTokens = &total
+		}
+	}
+	var blocks []struct {
+		Type  string          `json:"type"`
+		Text  string          `json:"text"`
+		ID    string          `json:"id"`
+		Name  string          `json:"name"`
+		Input json.RawMessage `json:"input"`
+	}
+	if json.Unmarshal(msg.Content, &blocks) != nil {
+		return nil
+	}
+	for _, blk := range blocks {
+		switch blk.Type {
+		case "thinking":
+			if err := c.ensureAccepted(); err != nil {
+				return err
+			}
+			if c.activity != nil {
+				if err := c.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking}); err != nil {
+					return err
+				}
+			}
+		case "text":
+			if err := c.ensureAccepted(); err != nil {
+				return err
+			}
+			c.text.WriteString(blk.Text)
+			if c.activity != nil && blk.Text != "" {
+				if err := c.activity.emit(domain.ProviderActivity{Text: blk.Text, Phase: domain.LiveResponding}); err != nil {
+					return err
+				}
+			}
+		case "tool_use":
+			if err := c.ensureAccepted(); err != nil {
+				return err
+			}
+			if c.toolNames == nil {
+				c.toolNames = make(map[string]string)
+			}
+			if blk.ID != "" {
+				c.toolNames[blk.ID] = blk.Name
+			}
+			if c.activity != nil && blk.ID != "" {
+				kind, details := c.describeTool(blk.Name, blk.Input)
+				if err := c.activity.tool(blk.ID, kind, domain.LiveToolRunning, details); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (c *claudeConnection) handleUserToolResults(frame claudeFrame) error {
+	if c.activity == nil || len(frame.Message) == 0 {
+		return nil
+	}
+	var msg struct {
+		Content []struct {
+			Type      string `json:"type"`
+			ToolUseID string `json:"tool_use_id"`
+			IsError   bool   `json:"is_error"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(frame.Message, &msg) != nil {
+		return nil
+	}
+	for _, blk := range msg.Content {
+		if blk.Type != "tool_result" || blk.ToolUseID == "" {
+			continue
+		}
+		name := c.toolNames[blk.ToolUseID]
+		kind, _ := c.describeTool(name, nil)
+		state := domain.LiveToolSucceeded
+		if blk.IsError {
+			state = domain.LiveToolFailed
+		}
+		if err := c.activity.tool(blk.ToolUseID, kind, state, domain.LiveToolDetails{Name: name}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *claudeConnection) describeTool(name string, rawInput json.RawMessage) (domain.LiveToolKind, domain.LiveToolDetails) {
+	details := domain.LiveToolDetails{Name: name}
+	switch name {
+	case "Read", "Glob", "Grep":
+		if len(rawInput) > 0 && len(rawInput) <= 4096 && c.activity != nil {
+			var in struct {
+				FilePath string `json:"file_path"`
+				Path     string `json:"path"`
+			}
+			if json.Unmarshal(rawInput, &in) == nil {
+				target := in.FilePath
+				if target == "" {
+					target = in.Path
+				}
+				details.Summary = c.activity.fileSummary(target)
+			}
+		}
+		return domain.LiveRead, details
+	case "Edit", "Write", "MultiEdit", "NotebookEdit":
+		if len(rawInput) > 0 && len(rawInput) <= 4096 && c.activity != nil {
+			var in struct {
+				FilePath string `json:"file_path"`
+				Path     string `json:"path"`
+			}
+			if json.Unmarshal(rawInput, &in) == nil {
+				target := in.FilePath
+				if target == "" {
+					target = in.Path
+				}
+				details.Summary = c.activity.fileSummary(target)
+			}
+		}
+		return domain.LiveEdit, details
+	case "Bash":
+		if len(rawInput) > 0 && len(rawInput) <= 4096 {
+			var in struct {
+				Command string `json:"command"`
+			}
+			if json.Unmarshal(rawInput, &in) == nil {
+				details.Summary = commandActivitySummary(in.Command)
+			}
+		}
+		return domain.LiveCommand, details
+	default:
+		return domain.LiveTool, details
+	}
+}
+
+func buildClaudeUsage(raw *claudeRawUsage, models map[string]claudeModelUsage) *domain.Usage {
+	if raw != nil {
+		totalIn := raw.InputTokens + raw.CacheReadInputTokens + raw.CacheCreationInputTokens
+		if totalIn > 0 || raw.OutputTokens > 0 || raw.CacheReadInputTokens > 0 {
+			return &domain.Usage{
+				InputTokens:     totalIn,
+				CacheReadTokens: raw.CacheReadInputTokens,
+				OutputTokens:    raw.OutputTokens,
+			}
+		}
+	}
+	var in, cacheRead, out int64
+	for _, m := range models {
+		in += m.InputTokens + m.CacheReadInputTokens + m.CacheCreationInputTokens
+		cacheRead += m.CacheReadInputTokens
+		out += m.OutputTokens
+	}
+	if in == 0 && cacheRead == 0 && out == 0 {
+		return nil
+	}
+	return &domain.Usage{InputTokens: in, CacheReadTokens: cacheRead, OutputTokens: out}
+}
+
+func (c *claudeConnection) buildContextWindow(generation string, models map[string]claudeModelUsage) *domain.ContextWindowObservation {
+	if generation == "" || len(models) == 0 || c.sessionID == "" {
+		return nil
+	}
+	selectedName := c.lastModel
+	var selected claudeModelUsage
+	if selectedName != "" {
+		selected = models[selectedName]
+	}
+	if selected.ContextWindow <= 0 && len(models) == 1 {
+		for name, entry := range models {
+			selectedName = name
+			selected = entry
+		}
+	}
+	if selected.ContextWindow <= 0 || selectedName == "" || (c.hasClaim != nil && c.hasClaim(selectedName)) {
+		return nil
+	}
+	var latest *int64
+	if c.latestContextTokens != nil {
+		v := *c.latestContextTokens
+		latest = &v
+	} else {
+		total := selected.InputTokens + selected.CacheReadInputTokens + selected.CacheCreationInputTokens
+		if total > 0 {
+			latest = &total
+		}
+	}
+	return &domain.ContextWindowObservation{
+		NativeSessionID: c.sessionID,
+		Generation:      generation,
+		Model:           selectedName,
+		Basis:           domain.ContextWindowSampled,
+		WindowTokens:    selected.ContextWindow,
+		LatestTokens:    latest,
+		ObservedAt:      time.Now().UTC(),
+	}
+}

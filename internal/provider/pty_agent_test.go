@@ -186,6 +186,36 @@ func TestRestrictedPTYAgent(t *testing.T) {
 			}
 		})
 	}
+	t.Run("telemetry", func(t *testing.T) {
+		req := request
+		req.Model = "telemetry"
+		req.Prompt = "ok"
+		req.PromptCacheKey = "pty-cache-1"
+		req.ContextGeneration = "pty-gen-1"
+		receipt, err := registry.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
+		if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "pty-tele-reply" {
+			t.Fatalf("pty telemetry = %+v, err=%v", receipt, err)
+		}
+		if receipt.Usage == nil || receipt.Usage.InputTokens != 18 || receipt.Usage.CacheReadTokens != 6 || receipt.Usage.OutputTokens != 9 {
+			t.Fatalf("pty usage = %+v", receipt.Usage)
+		}
+		if receipt.ContextWindow == nil || receipt.ContextWindow.Model != "pty-model-1" ||
+			receipt.ContextWindow.WindowTokens != 32000 || receipt.ContextWindow.LatestTokens == nil || *receipt.ContextWindow.LatestTokens != 24 {
+			t.Fatalf("pty contextWindow = %+v", receipt.ContextWindow)
+		}
+		if receipt.Provider == nil || receipt.Provider.PromptCacheKeyApplied == nil || !*receipt.Provider.PromptCacheKeyApplied {
+			t.Fatalf("pty provider evidence = %+v", receipt.Provider)
+		}
+	})
+	t.Run("bad-delta-telemetry", func(t *testing.T) {
+		req := request
+		req.Model = "bad-delta-telemetry"
+		req.Prompt = "ok"
+		receipt, err := registry.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
+		if err == nil || receipt.State != domain.RunUnknown {
+			t.Fatalf("expected delta telemetry rejection, got state=%s err=%v", receipt.State, err)
+		}
+	})
 }
 
 func deltaLengths(deltas []string) []int {

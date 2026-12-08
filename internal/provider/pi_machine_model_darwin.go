@@ -41,12 +41,14 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	if auth != plan.auth.file.path || !current() {
 		return reply, domain.Unavailable
 	}
-	modelConfig, err := piMachineModelConfig(plan, req)
-	if err != nil {
-		return reply, err
-	}
-	if err := os.WriteFile(filepath.Join(home, "models.json"), modelConfig, 0400); err != nil {
-		return reply, err
+	if !plan.builtinCatalog {
+		modelConfig, err := piMachineModelConfig(plan, req)
+		if err != nil {
+			return reply, err
+		}
+		if err := os.WriteFile(filepath.Join(home, "models.json"), modelConfig, 0400); err != nil {
+			return reply, err
+		}
 	}
 	executable := plan.binding.files[0].path
 	environment := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + home, "TMPDIR=" + tmp,
@@ -90,7 +92,7 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 		return reply, err
 	}
 	proxyURL := "https://" + address
-	command := exec.Command(routeSandbox, append([]string{"-f", modelProfile, executable}, piMachineRPCArgs(plan.model, req)...)...)
+	command := exec.Command(routeSandbox, append([]string{"-f", modelProfile, executable}, piMachineRPCArgs(plan, req)...)...)
 	command.Dir = cwd
 	command.Env = append(environment, "HTTPS_PROXY="+proxyURL, "HTTP_PROXY="+proxyURL, "NODE_EXTRA_CA_CERTS="+caPath)
 	w, err := startWire(ctx, command, plan.binding.launchGate(nil))

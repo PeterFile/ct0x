@@ -4,11 +4,17 @@ import "errors"
 
 var ErrUnavailable = errors.New("Linux 内核沙箱不可用")
 
+type ReadOnlyBind struct {
+	Source string
+	Target string
+}
+
 type Spec struct {
 	WorkingDir           string
 	ReadOnlyRoots        []string
 	WritableRoots        []string
 	ReadOnlyFiles        []string
+	ReadOnlyBinds        []ReadOnlyBind
 	PrivateDir           string
 	ProtectedPaths       []string
 	ToolchainRoots       []string

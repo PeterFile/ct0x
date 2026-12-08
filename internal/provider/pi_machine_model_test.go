@@ -1,0 +1,203 @@
+package provider
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestPiMachinePlanDynamicOAuthCatalog(t *testing.T) {
+	setup := func(t *testing.T, modelsJSON string, api, baseURL string) *executableBinding {
+		t.Helper()
+		dir := t.TempDir()
+		if modelsJSON != "" {
+			if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(modelsJSON), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"oauth-vendor":{"access":"tok"}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		bin := filepath.Join(t.TempDir(), "pi")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		file, err := executableStat(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &executableBinding{
+			selection: domain.ProviderSelection{ID: "pi", Path: bin, Version: "1.5.2", Transport: "rpc", ExecutableIdentity: "id-1"},
+			files:     []executableFile{file},
+			piAccount: piAccountBinding{
+				model:   domain.PiModel{Provider: "oauth-vendor", Model: "model-x"},
+				source:  dir,
+				api:     api,
+				baseURL: baseURL,
+			},
+			accountReady: true,
+		}
+	}
+
+	t.Run("no-models-json-uses-dynamic-catalog", func(t *testing.T) {
+		b := setup(t, "", "vendor-responses", "https://api.vendor.example/backend/v1")
+		plan, err := bindPiMachinePlan(b)
+		if err != nil || !plan.builtinCatalog || plan.settings.API != "vendor-responses" ||
+			plan.settings.BaseURL != "https://api.vendor.example/backend/v1" || plan.destination != "api.vendor.example:443" {
+			t.Fatalf("bindPiMachinePlan = %+v, err = %v", plan, err)
+		}
+		if !plan.current() {
+			t.Fatal("builtinCatalog plan.current() returned false")
+		}
+		args := piMachineRPCArgs(plan, protectedModelRequest{
+			instructions: "sys",
+			developer:    "dev",
+			schema:       []byte(`{"type":"object"}`),
+		})
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, `{"type":"object"}`) {
+			t.Fatalf("builtinCatalog args did not include schema instruction: %v", args)
+		}
+	})
+
+	t.Run("models-json-missing-selected-vendor-falls-back", func(t *testing.T) {
+		b := setup(t, `{"providers":{"other":{"baseUrl":"https://other.example/v1","api":"openai-completions","models":[{"id":"m1"}]}}}`, "vendor-responses", "https://api.vendor.example/v1")
+		plan, err := bindPiMachinePlan(b)
+		if err != nil || !plan.builtinCatalog {
+			t.Fatalf("fallback bindPiMachinePlan = %+v, err = %v", plan, err)
+		}
+	})
+
+	t.Run("rejects-insecure-or-private-endpoints", func(t *testing.T) {
+		for _, badURL := range []string{
+			"http://api.vendor.example/v1",
+			"https://127.0.0.1/v1",
+			"https://api.vendor.example:8443/v1",
+			"https://api.vendor.example/v1?x=1",
+			"",
+		} {
+			b := setup(t, "", "vendor-responses", badURL)
+			if _, err := bindPiMachinePlan(b); !errors.Is(err, domain.Unavailable) {
+				t.Errorf("endpoint %q unexpectedly accepted: err=%v", badURL, err)
+			}
+		}
+	})
+}
+
+func TestVerifyPiMachineAccountAcceptsOAuthAndAPIKey(t *testing.T) {
+	model := domain.PiModel{Provider: "oauth-vendor", Model: "model-x"}
+	for _, tc := range []struct {
+		payload string
+		wantErr bool
+	}{
+		{`{"provider":"oauth-vendor","status":"ready","authType":"oauth"}`, false},
+		{`{"provider":"oauth-vendor","status":"ready","authType":"api_key"}`, false},
+		{`{"provider":"oauth-vendor","status":"not_ready","authType":"oauth"}`, true},
+		{`{"provider":"other","status":"ready","authType":"oauth"}`, true},
+	} {
+		cmd := exec.Command("printf", "%s", tc.payload)
+		err := verifyPiMachineAccount(cmd, model)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("payload=%s err=%v wantErr=%t", tc.payload, err, tc.wantErr)
+		}
+	}
+}
+
+func TestExchangePiMachineModelContentBlocks(t *testing.T) {
+	makePlan := func() (piMachinePlan, *executableBinding) {
+		b := &executableBinding{
+			selection: domain.ProviderSelection{ID: "pi", Path: "/tmp/pi", Version: "1.5.2", Transport: "rpc", ExecutableIdentity: "id-1"},
+			piAccount: piAccountBinding{model: domain.PiModel{Provider: "oauth-vendor", Model: "model-x"}},
+		}
+		plan := piMachinePlan{
+			binding:  b,
+			model:    b.piAccount.model,
+			settings: piMachineSettings{API: "vendor-responses", BaseURL: "https://api.vendor.example/v1"},
+		}
+		return plan, b
+	}
+
+	runWithAssistantContent := func(t *testing.T, contentJSON string) (machineModelReply, error) {
+		t.Helper()
+		plan, _ := makePlan()
+		inR, inW, _ := os.Pipe()
+		outR, outW, _ := os.Pipe()
+		t.Cleanup(func() {
+			_ = inR.Close()
+			_ = inW.Close()
+			_ = outR.Close()
+			_ = outW.Close()
+		})
+		go func() {
+			dec := json.NewDecoder(inR)
+			enc := json.NewEncoder(outW)
+			for {
+				var cmd map[string]any
+				if dec.Decode(&cmd) != nil {
+					return
+				}
+				switch cmd["type"] {
+				case "get_state":
+					_ = enc.Encode(map[string]any{
+						"id": cmd["id"], "type": "response", "command": "get_state", "success": true,
+						"data": map[string]any{
+							"sessionId": "pi-sess-1", "isStreaming": false, "isCompacting": false, "messageCount": 0,
+							"model": map[string]any{
+								"provider": plan.model.Provider, "id": plan.model.Model,
+								"api": plan.settings.API, "baseUrl": plan.settings.BaseURL,
+							},
+						},
+					})
+				case "set_auto_retry", "set_auto_compaction":
+					_ = enc.Encode(map[string]any{"id": cmd["id"], "type": "response", "command": cmd["type"], "success": true, "data": map[string]any{}})
+				case "prompt":
+					_ = enc.Encode(map[string]any{"id": cmd["id"], "type": "response", "command": "prompt", "success": true, "data": map[string]any{"disposition": "started"}})
+					_ = enc.Encode(map[string]any{
+						"type": "agent_end",
+						"messages": []map[string]any{{
+							"role": "assistant", "provider": plan.model.Provider, "model": plan.model.Model, "stopReason": "stop",
+							"content": json.RawMessage(contentJSON),
+						}},
+					})
+					_ = enc.Encode(map[string]any{"type": "agent_settled", "aborted": false})
+				}
+			}
+		}()
+		incoming := make(chan json.RawMessage, 16)
+		done := make(chan struct{})
+		w := &wire{ctx: t.Context(), input: inW, output: outR, incoming: incoming, done: done}
+		go func() {
+			defer close(incoming)
+			dec := json.NewDecoder(outR)
+			for {
+				var raw json.RawMessage
+				if dec.Decode(&raw) != nil {
+					return
+				}
+				select {
+				case incoming <- raw:
+				case <-done:
+					return
+				}
+			}
+		}()
+		return exchangePiMachineModel(w, plan, func() bool { return true }, protectedModelRequest{prompt: "hi", maxOutput: 4096})
+	}
+
+	reply, err := runWithAssistantContent(t, `[{"type":"thinking","text":"..."},{"type":"text","text":"{\"intent\":\"chat\"}"}]`)
+	if err != nil || reply.text != `{"intent":"chat"}` || reply.state != domain.CompactionCompleted {
+		t.Fatalf("thinking + single text failed: reply=%+v err=%v", reply, err)
+	}
+	if _, err := runWithAssistantContent(t, `[{"type":"toolCall","text":"x"}]`); !errors.Is(err, errProtectedModelOutput) {
+		t.Fatalf("toolCall block was not rejected: err=%v", err)
+	}
+	if _, err := runWithAssistantContent(t, `[{"type":"text","text":"a"},{"type":"text","text":"b"}]`); !errors.Is(err, errProtectedModelOutput) {
+		t.Fatalf("multiple text blocks were not rejected: err=%v", err)
+	}
+}

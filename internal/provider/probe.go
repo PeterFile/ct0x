@@ -57,9 +57,15 @@ func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 		return nil, err
 	}
 	proc.Forget()
-	out := make([]domain.ProviderStatus, len(nativeCLIs))
+	clis := append([]nativeCLI(nil), nativeCLIs...)
+	for _, cli := range managedExtraCLIs {
+		if p.choice(cli.id).Path != "" || proc.FindTool(cli.id) != "" {
+			clis = append(clis, cli)
+		}
+	}
+	out := make([]domain.ProviderStatus, len(clis))
 	var probes sync.WaitGroup
-	for i, cli := range nativeCLIs {
+	for i, cli := range clis {
 		probes.Go(func() { out[i] = p.probeOne(ctx, cli) })
 	}
 	probes.Wait()
@@ -67,11 +73,9 @@ func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 }
 
 func (p *Provider) ProbeProvider(ctx context.Context, id string) (domain.ProviderStatus, error) {
-	for _, cli := range nativeCLIs {
-		if cli.id == id {
-			status := p.probeOne(ctx, cli)
-			return status, ctx.Err()
-		}
+	if cli, ok := managedCLIByID(id); ok {
+		status := p.probeOne(ctx, cli)
+		return status, ctx.Err()
 	}
 	return domain.ProviderStatus{}, domain.Invalid
 }
@@ -119,7 +123,8 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	}
 	version := binding.version()
 	selected := choice.Path != ""
-	if selected || (version == "" && allowNativeVersion) || (s.ID == "pi" && nativePiCandidate(binding)) {
+	isManagedExtra := s.ID == "claude" || s.ID == "opencode"
+	if selected || (version == "" && allowNativeVersion) || (s.ID == "pi" && nativePiCandidate(binding)) || isManagedExtra {
 		binding.contentSHA256 = binding.digest(ctx)
 		if binding.contentSHA256 == "" || !binding.current() {
 			return changedExecutable
@@ -131,7 +136,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	}
 	if version == "" {
 		switch {
-		case selected:
+		case selected && !isManagedExtra:
 			version = proc.ProbeBoundNativeVersion(ctx, path, binding.current)
 		case allowNativeVersion:
 			version = proc.Version(ctx, s.ID, path, proc.AllowNativeVersion)
@@ -145,11 +150,11 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	if !binding.current() {
 		return changedExecutable
 	}
-	if selected && version != choice.Version {
+	if selected && (!isManagedExtra || version != "") && version != choice.Version {
 		s.Evidence = "所选版本已变化或无法确认，请重新选择"
 		return s
 	}
-	if !verifyCLICompatibility(ctx, cli, binding) {
+	if (!isManagedExtra || version != "") && !verifyCLICompatibility(ctx, cli, binding) {
 		s.Evidence = "无法确认程序版本兼容"
 		return s
 	}
@@ -164,7 +169,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		if out.Install != domain.InstallPresent {
 			return
 		}
-		remember := ctx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume)
+		remember := ctx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume || isManagedExtra)
 		if remember && out.ID == "pi" {
 			if !binding.piNative.ready {
 				probeNativePiControl(parent, binding)
@@ -191,6 +196,32 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 			remembered = true
 		}
 	}()
+	if isManagedExtra {
+		if s.ID == "claude" {
+			p.probeClaude(ctx, path, binding, &s)
+		} else {
+			p.probeOpenCode(ctx, path, binding, &s)
+		}
+		if s.Version == "" {
+			s.Install = domain.InstallIncompatible
+			if s.Evidence == "" {
+				s.Evidence = "无法确认程序版本兼容"
+			}
+			return s
+		}
+		if selected && s.Version != choice.Version {
+			s.Install = domain.InstallIncompatible
+			s.Evidence = "所选版本已变化或无法确认，请重新选择"
+			return s
+		}
+		binding.selection.Version = s.Version
+		if !supported(s.Version, cli.minimum) {
+			s.Install = domain.InstallIncompatible
+			s.Evidence = "无法确认程序版本兼容"
+			return s
+		}
+		return s
+	}
 	root, err := os.MkdirTemp("", "agent-workspace-probe-")
 	if err != nil {
 		s.Evidence = "无法创建独立探测目录"
@@ -252,7 +283,10 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		if useRPCModel {
 			defaultModel = s.PiResolvedModel
 		}
-		binding.piAccount = piAccountBinding{model: s.PiResolvedModel, defaultModel: defaultModel, source: source}
+		binding.piAccount = piAccountBinding{
+			model: s.PiResolvedModel, defaultModel: defaultModel, source: source,
+			api: state.Model.API, baseURL: state.Model.BaseURL,
+		}
 		s.Evidence = "Pi 本地 RPC 已握手，模型服务未探测"
 		var history struct{ Entries []json.RawMessage }
 		if data, err := piResponse(w, "get_entries", map[string]any{}); err == nil &&

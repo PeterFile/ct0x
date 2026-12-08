@@ -70,7 +70,11 @@ func (d registeredAdapter) install() domain.InstallState {
 
 func (d registeredAdapter) status() domain.ProviderStatus {
 	sel := d.selection()
-	s := domain.ProviderStatus{ID: sel.ID, Name: sel.ID, Path: sel.Path, Transport: sel.Transport,
+	name := sel.ID
+	if d.production != nil && d.production.displayName != "" {
+		name = d.production.displayName
+	}
+	s := domain.ProviderStatus{ID: sel.ID, Name: name, Path: sel.Path, Transport: sel.Transport,
 		Install: d.install(), Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked,
 		Trust: domain.TrustedLocal, CheckedAt: time.Now().UTC()}
 	if s.Install != domain.InstallPresent {
@@ -79,11 +83,16 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 	s.MCPToolRoute = d.hasMCPToolRoute()
 	s.PTYAgent = d.production != nil && d.production.ptyAgent
 	s.Version, s.ExecutableIdentity = sel.Version, sel.ExecutableIdentity
-	if d.production != nil && d.production.openCode != nil {
+	switch {
+	case d.production != nil && d.production.openCode != nil:
 		s.Evidence = "启动时登记的本地模型 OpenCode ACP，已核验程序摘要"
-	} else if d.production != nil {
+	case d.production != nil && !d.production.pinnedHash:
+		s.Evidence = "启动时登记并完成运行时实证绑定的适配器"
+	case d.production != nil && d.production.policyEnabled():
+		s.Evidence = "启动时登记并启用策略能力的适配器"
+	case d.production != nil:
 		s.Evidence = "启动时登记并绑定摘要的离线适配器"
-	} else if s.Version != "" {
+	case s.Version != "":
 		s.Evidence = "控制器登记的离线版本"
 	}
 	if d.NoAccount {
@@ -115,11 +124,14 @@ type adapterExecution struct {
 }
 
 type adapterResult struct {
-	state    domain.RunState
-	exitCode int
-	accepted bool
-	text     string
-	reason   string
+	state                 domain.RunState
+	exitCode              int
+	accepted              bool
+	text                  string
+	reason                string
+	usage                 *domain.Usage
+	contextWindow         *domain.ContextWindowObservation
+	promptCacheKeyApplied *bool
 }
 
 var _ domain.GatedLaunchProvider = (*Registry)(nil)
@@ -412,7 +424,8 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	}
 	if req.SessionID == "" || req.ClaimToken == "" || req.Prompt == "" || event == nil || !filepath.IsAbs(req.CWD) ||
 		req.NativeSessionID != "" || req.NativeScope != nil || req.WorktreeVolume != nil || req.DarwinVerification != nil ||
-		(req.Trust != "" && req.Trust != domain.TrustedLocal) {
+		(req.Trust != "" && req.Trust != domain.TrustedLocal) ||
+		(req.NetworkMode != "" && !req.NetworkMode.Valid()) {
 		return receipt, domain.Invalid
 	}
 	if d.Transport == TransportPTY {
@@ -454,9 +467,9 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	}
 	selection := d.selection()
 	var cmd *exec.Cmd
-	var cwd string
 	var cleanup func()
 	var launch *openCodeLaunch
+	var fence *sandboxFence
 	var err error
 	if openCodeModel != "" {
 		launch, err = prepareOpenCodeLaunch(ctx, d)
@@ -464,12 +477,27 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 			return receipt, err
 		}
 		defer launch.close()
-		cmd, cwd = launch.command, launch.work
+		cmd, req.CWD = launch.command, launch.work
 		cleanup = func() { launch.remove() }
 	} else {
-		cmd, cwd, cleanup, err = d.command(ctx, req)
+		cmd, req, cleanup, err = d.command(ctx, req)
 		if err != nil {
 			return receipt, err
+		}
+		if mcp != nil {
+			mcp, err = acpLoopbackMCP(req)
+			if err != nil {
+				cleanup()
+				return receipt, err
+			}
+		}
+		fence, err = attachPolicySandboxFence(cmd)
+		if err != nil {
+			cleanup()
+			return receipt, err
+		}
+		if fence != nil {
+			defer fence.close()
 		}
 	}
 	released := false
@@ -478,7 +506,6 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 			cleanup()
 		}
 	}()
-	req.CWD = cwd
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
 	w, err := startWire(ctx, cmd, func(e domain.ProviderEvent) error {
 		id := *e.Process
@@ -548,6 +575,35 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 			receipt.State, receipt.Reason = domain.RunUnknown, "OpenCode 沙箱启动身份需要对账"
 			return receipt, err
 		}
+	} else if fence != nil {
+		err := fence.armAndPermit(ctx, func() error {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			switch {
+			case cancelRequested(run.cancel):
+				return errAdapterCancelRequested
+			case r.closed:
+				return domain.Unavailable
+			default:
+				return ctx.Err()
+			}
+		})
+		if err != nil {
+			drained := fence.drained()
+			fence.close()
+			_, absent, _ := w.finish(nil)
+			if drained && absent {
+				r.forget(receipt.Process)
+				cleanup()
+				if errors.Is(err, errAdapterCancelRequested) {
+					now := time.Now().UTC()
+					receipt.State, receipt.FinishedAt = domain.RunAborted, &now
+					return receipt, nil
+				}
+			}
+			receipt.State, receipt.Reason = domain.RunUnknown, "适配器沙箱启动身份需要对账"
+			return receipt, err
+		}
 	}
 
 	activity := activitySink{token: req.MCPToken, cwd: req.CWD, event: func(e domain.ProviderEvent) error {
@@ -580,6 +636,9 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 	if launch != nil {
 		drained := launch.drained()
 		absent = absent && drained
+	} else if fence != nil {
+		drained := fence.drained()
+		absent = absent && drained
 	}
 	if absent {
 		r.forget(receipt.Process)
@@ -607,12 +666,15 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 		}
 	}
 	receipt.State, receipt.Text, receipt.Reason = result.state, result.text, result.reason
+	receipt.Usage = result.usage
 	if onFrame != nil {
 		receipt.Text = acp.text.String()
 		if window := acp.contextWindow; result.state == domain.RunSucceeded && window != nil &&
 			window.NativeSessionID == receipt.NativeSessionID && !hasClaim(window.Model) {
 			receipt.ContextWindow = window
 		}
+	} else if window := result.contextWindow; result.state == domain.RunSucceeded && window != nil && !hasClaim(window.Model) {
+		receipt.ContextWindow = window
 	}
 	if receipt.State != domain.RunNotStarted {
 		now := time.Now().UTC()
@@ -622,7 +684,12 @@ func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(do
 			if d.production != nil {
 				trust = domain.ProviderSandbox
 			}
-			receipt.Provider = &domain.ProviderRunEvidence{Selection: selection, Trust: trust, ObservedAt: now}
+			receipt.Provider = &domain.ProviderRunEvidence{
+				Selection:             selection,
+				Trust:                 trust,
+				ObservedAt:            now,
+				PromptCacheKeyApplied: result.promptCacheKeyApplied,
+			}
 			if strings.TrimSpace(receipt.Text) != "" {
 				receipt.Provider.Outcome = domain.ModelResponse
 			}

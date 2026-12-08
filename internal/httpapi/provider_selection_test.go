@@ -62,7 +62,8 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 	latest, _ := makeStub("latest", "codex", "@openai/codex", "0.173.0")
 	prior, priorMarker := makeStub("prior", "codex", "@openai/codex", "0.172.0")
 	claude, claudeMarker := makeStub("claude", "claude", "@anthropic-ai/claude-code", "2.3.4")
-	opencode, opencodeMarker := makeStub("opencode", "opencode", "", "")
+	opencode, opencodeMarker := makeStub("opencode", "opencode", "@opencode/cli", "1.2.3")
+	gemini, geminiMarker := makeStub("gemini", "gemini", "@google/gemini-cli", "0.9.0")
 	duplicate := filepath.Join(root, "hardlink")
 	if err := os.Mkdir(duplicate, 0700); err != nil {
 		t.Fatal(err)
@@ -76,6 +77,21 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 	foreignStatuses, err := foreign.Probe(ctx)
 	if err != nil || foreignStatuses[1].Install != domain.InstallIncompatible || foreignStatuses[1].Path != "" {
 		t.Fatalf("third-party program configured as Codex: %+v, %v", foreignStatuses, err)
+	}
+	noExecProbe := provider.New(filepath.Join(root, "missing", "pi"), "", filepath.Join(root, "no-exec"))
+	discovered, err := noExecProbe.ProviderInstallations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wantID := range []string{"claude", "opencode", "gemini"} {
+		if !slices.ContainsFunc(discovered, func(g domain.ProviderInstallations) bool { return g.ID == wantID }) {
+			t.Fatalf("ProviderInstallations missing %s: %+v", wantID, discovered)
+		}
+	}
+	for _, marker := range []string{priorMarker, claudeMarker, opencodeMarker, geminiMarker} {
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("ProviderInstallations started %s: %v", marker, err)
+		}
 	}
 	data := filepath.Join(root, "data")
 	var adapter *provider.Provider
@@ -161,21 +177,33 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 		slices.ContainsFunc(candidates, func(c domain.ProviderCandidate) bool { return filepath.Base(filepath.Dir(c.Path)) == "hardlink" }) {
 		t.Fatalf("Codex candidates not prioritized or deduplicated: %+v", candidates)
 	}
-	for _, expected := range []struct {
-		id     string
-		binary domain.ProviderBinary
-	}{{"claude", claude}, {"opencode", opencode}} {
-		if got := group(expected.id); !got.DiscoveryOnly || got.Choice != nil || got.Candidates[0].ProviderBinary != expected.binary {
-			t.Errorf("discovery-only %s = %+v", expected.id, got)
+	for _, id := range []string{"claude", "opencode"} {
+		wantBin := claude
+		if id == "opencode" {
+			wantBin = opencode
+		}
+		if got := group(id); got.DiscoveryOnly || got.Choice != nil || len(got.Candidates) == 0 || got.Candidates[0].ProviderBinary != wantBin {
+			t.Errorf("managed extra %s = %+v, want %+v", id, got, wantBin)
 		}
 	}
-	for _, marker := range []string{priorMarker, claudeMarker, opencodeMarker} {
+	if got := group("gemini"); !got.DiscoveryOnly || got.Choice != nil || len(got.Candidates) == 0 || got.Candidates[0].ProviderBinary != gemini {
+		t.Errorf("discovery-only gemini = %+v, want %+v", got, gemini)
+	}
+	for _, marker := range []string{priorMarker, geminiMarker} {
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
 			t.Fatalf("listing installations started %s: %v", marker, err)
 		}
 	}
 	call(http.MethodGet, candidatesPath+"?project_id=forged", "", "", 400)
-	call(http.MethodPost, "/api/v1/providers/claude/selection", selectBody(claude), "third-party", 400)
+	call(http.MethodPost, "/api/v1/providers/gemini/selection", selectBody(gemini), "third-party-discovery", 400)
+	call(http.MethodPost, "/api/v1/providers/claude/selection", selectBody(claude), "select-claude", 200)
+	call(http.MethodPost, "/api/v1/providers/opencode/selection", selectBody(opencode), "select-opencode", 200)
+	if got := group("claude"); got.Choice == nil || *got.Choice != claude {
+		t.Errorf("chosen claude = %+v, want %+v", got.Choice, claude)
+	}
+	if got := group("opencode"); got.Choice == nil || *got.Choice != opencode {
+		t.Errorf("chosen opencode = %+v, want %+v", got.Choice, opencode)
+	}
 	call(http.MethodPost, choicePath, selectBody(claude), "wrong-provider", 404)
 	call(http.MethodPost, choicePath, selectBody(prior), "", 400)
 	call(http.MethodPost, choicePath, selectBody(domain.ProviderBinary{Path: filepath.Join(root, "unknown"), Version: prior.Version}), "unknown", 404)
@@ -229,9 +257,7 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 	}
 	call(http.MethodPost, choicePath, selectBody(domain.ProviderBinary{}), "clear", 200)
 	status(domain.InstallPresent, latest)
-	for _, marker := range []string{claudeMarker, opencodeMarker} {
-		if _, err := os.Stat(marker); !os.IsNotExist(err) {
-			t.Errorf("third-party stub was started: %s: %v", marker, err)
-		}
+	if _, err := os.Stat(geminiMarker); !os.IsNotExist(err) {
+		t.Errorf("discovery-only stub was started: %s: %v", geminiMarker, err)
 	}
 }
