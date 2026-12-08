@@ -1035,9 +1035,10 @@ CREATE TABLE workspace_operations (
     resource_key TEXT NOT NULL CHECK(resource_key LIKE 'workspace:%'),
     idempotency_key TEXT NOT NULL CHECK(idempotency_key <> ''),
     relative_path TEXT NOT NULL CHECK(relative_path <> ''),
-    kind TEXT NOT NULL CHECK(kind IN ('create', 'replace', 'rename')),
+    kind TEXT NOT NULL CHECK(kind IN ('create', 'replace', 'delete', 'rename')),
     expected_hash TEXT NOT NULL DEFAULT '',
-    after_hash TEXT NOT NULL CHECK(length(after_hash) = 64 AND after_hash NOT GLOB '*[^0-9a-f]*'),
+    after_hash TEXT NOT NULL CHECK((kind = 'delete' AND after_hash = '' AND after_size = 0)
+        OR (kind <> 'delete' AND length(after_hash) = 64 AND after_hash NOT GLOB '*[^0-9a-f]*')),
     after_size INTEGER NOT NULL CHECK(after_size >= 0),
     preimage_exists INTEGER NOT NULL CHECK(preimage_exists IN (0, 1)),
     preimage_hash TEXT NOT NULL DEFAULT '',
@@ -1046,10 +1047,11 @@ CREATE TABLE workspace_operations (
     observed_hash TEXT NOT NULL DEFAULT '',
     observed_size INTEGER NOT NULL DEFAULT 0 CHECK(observed_size >= 0),
     error_code TEXT NOT NULL DEFAULT '',
-    file_move_plan TEXT CHECK(CASE WHEN kind = 'rename' THEN file_move_plan IS NOT NULL
-        AND json_valid(file_move_plan) AND json_type(file_move_plan,'$.Destination') IS 'text'
-        AND length(json_extract(file_move_plan,'$.Destination'))>0
+    file_move_plan TEXT CHECK(CASE WHEN kind IN ('delete','rename') THEN file_move_plan IS NOT NULL
+        AND json_valid(file_move_plan) AND json_extract(file_move_plan,'$.Kind') IS kind
         AND json_extract(file_move_plan,'$.SourceBefore.Path') IS relative_path
+        AND (kind <> 'rename' OR (json_type(file_move_plan,'$.Destination') IS 'text' AND length(json_extract(file_move_plan,'$.Destination'))>0))
+        AND (kind <> 'delete' OR json_type(file_move_plan,'$.Stage') IS 'object')
         ELSE file_move_plan IS NULL END),
     created_at TEXT NOT NULL CHECK(created_at <> ''),
     finished_at TEXT,

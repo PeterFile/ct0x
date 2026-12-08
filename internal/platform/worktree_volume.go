@@ -414,7 +414,12 @@ func (s *Service) observeVolumeOperation(ctx context.Context, turn domain.Turn, 
 		return out, err
 	}
 	defer root.Close()
-	return observeWorkspaceOperation(ctx, root, op, s.blobs.MaxBytes(), confirmed)
+	opts := workspacefs.FileMutationObserveOptions{
+		QuarantineRoot:       filepath.Join(filepath.Dir(filepath.Dir(record.ReviewRoot)), ".aw-delete-quarantine"),
+		AllowRemountedVolume: true,
+		ReadOnlyMount:        true,
+	}
+	return observeWorkspaceOperationWithOptions(ctx, root, op, s.blobs.MaxBytes(), confirmed, opts)
 }
 
 func (s *Service) sealVolumeWorktree(ctx context.Context, attemptID domain.ID, record domain.WorktreeVolumeRecord, recovery bool) (domain.WorktreeVolumeRecord, workspacefs.WorktreeVolumeSnapshot, error) {

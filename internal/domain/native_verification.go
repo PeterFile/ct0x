@@ -8,12 +8,15 @@ type VerificationTreeRef struct {
 	Tree   string `json:"tree"`
 }
 
+const VerificationSnapshotDirectory = "directory"
+
 type NativeVerificationTree struct {
 	Scope
 	TaskID       ID                       `json:"task_id"`
 	TaskRevision int64                    `json:"task_revision"`
 	AttemptID    ID                       `json:"attempt_id"`
 	AuthorTurnID ID                       `json:"author_turn_id"`
+	SnapshotKind string                   `json:"snapshot_kind,omitempty"`
 	Seal         WorktreeSeal             `json:"seal"`
 	Pack         VerificationTreeRef      `json:"pack"`
 	AuthorVolume DarwinVerificationAuthor `json:"author_volume,omitzero"`

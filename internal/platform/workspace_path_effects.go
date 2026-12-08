@@ -10,8 +10,10 @@ import (
 )
 
 func createTreePathState(e workspacefs.CreateTreeEffect) domain.WorkspacePathState {
-	return domain.WorkspacePathState{Kind: e.Kind, SHA256: e.SHA256, Size: e.Size,
-		Device: e.Dev, Inode: e.Ino, Mode: uint32(e.Mode.Perm()), Entries: e.Entries}
+	return domain.WorkspacePathState{
+		Kind: e.Kind, SHA256: e.SHA256, Size: e.Size,
+		Device: e.Dev, Inode: e.Ino, Mode: uint32(e.Mode.Perm()), Entries: slices.Clone(e.Entries),
+	}
 }
 
 func workspacePathStatesMatch(want, got domain.WorkspacePathState) bool {
@@ -21,28 +23,32 @@ func workspacePathStatesMatch(want, got domain.WorkspacePathState) bool {
 }
 
 func observeWorkspaceOperation(ctx context.Context, root *workspacefs.Root, op domain.WorkspaceOperation, limit int64, confirmed bool) (observation, error) {
+	return observeWorkspaceOperationWithOptions(ctx, root, op, limit, confirmed, workspacefs.FileMutationObserveOptions{})
+}
+
+func observeWorkspaceOperationWithOptions(ctx context.Context, root *workspacefs.Root, op domain.WorkspaceOperation, limit int64, confirmed bool, opts workspacefs.FileMutationObserveOptions) (observation, error) {
 	if len(op.Effects) == 0 {
 		return observation{}, domain.PreconditionFailed
 	}
-	if op.Kind == "rename" {
-		return observeWorkspaceMove(ctx, root, op, limit, confirmed)
+	if op.Kind == "delete" || op.Kind == "rename" {
+		return observeWorkspaceMove(ctx, root, op, limit, confirmed, opts)
 	}
 	out := observation{detail: domain.ReconcileDetail{OperationID: op.ID, Path: op.Path, PreimageHash: op.PreimageHash,
 		PreimageExists: op.PreimageExists, PreimageUnverified: exchangePreimageUnverified(op.ErrorCode)}}
 	out.sameBefore, out.sameAfter = true, true
 	for _, effect := range op.Effects {
-		state, err := root.ObserveCreateTreeEffect(ctx, effect.Path, limit)
+		actual, err := root.ObserveCreateTreeEffect(ctx, effect.Path, limit)
 		if err != nil {
 			return observation{}, err
 		}
-		actual := createTreePathState(state)
-		effect.Observed = &actual
-		out.effects = append(out.effects, effect)
-		out.sameBefore = out.sameBefore && workspacePathStatesMatch(effect.Before, actual)
-		out.sameAfter = out.sameAfter && workspacePathStatesMatch(effect.After, actual)
+		observed := createTreePathState(actual)
+		out.sameBefore = out.sameBefore && workspacePathStatesMatch(effect.Before, observed)
+		out.sameAfter = out.sameAfter && workspacePathStatesMatch(effect.After, observed)
 		if effect.Path == op.Path {
-			out.detail.ObservedHash, out.detail.ObservedExists, out.size = actual.SHA256, actual.Kind != "absent", actual.Size
+			out.detail.ObservedHash, out.detail.ObservedExists, out.size = observed.SHA256, observed.Kind != "absent", observed.Size
 		}
+		effect.Observed = &observed
+		out.effects = append(out.effects, effect)
 	}
 	if len(out.effects) > 1 {
 		out.detail.Effects = out.effects
@@ -52,24 +58,33 @@ func observeWorkspaceOperation(ctx context.Context, root *workspacefs.Root, op d
 }
 
 func observeWorkspaceMove(ctx context.Context, root *workspacefs.Root,
-	op domain.WorkspaceOperation, limit int64, confirmed bool) (observation, error) {
+	op domain.WorkspaceOperation, limit int64, confirmed bool, opts workspacefs.FileMutationObserveOptions) (observation, error) {
 	var plan workspacefs.FileMutationPlan
+	expectedEffects := 2
+	if op.Kind == "delete" {
+		expectedEffects = 1
+	}
 	if err := json.Unmarshal(op.FileMovePlan, &plan); err != nil || plan.SourceBefore.Path != op.Path ||
-		op.PreimageHash != plan.SourceBefore.SHA256 || op.PreimageSize != plan.SourceBefore.Size || len(op.Effects) != 2 {
+		string(plan.Kind) != op.Kind || op.PreimageHash != plan.SourceBefore.SHA256 ||
+		op.PreimageSize != plan.SourceBefore.Size || len(op.Effects) != expectedEffects {
 		return observation{}, domain.PreconditionFailed
 	}
-	actual, err := root.ObserveFileMutation(ctx, plan, limit)
+	actual, err := root.ObserveFileMutationWithOptions(ctx, plan, limit, opts)
 	if err != nil {
 		return observation{}, domain.Problem{Code: domain.PreconditionFailed, Message: "无法核验路径操作的原文件或目标，执行锁仍保留"}
 	}
-	before, after := actual.MatchesBefore(plan), actual.MatchesAfter(plan)
+	expectedDev := plan.SourceBefore.Dev
+	if opts.AllowRemountedVolume {
+		expectedDev = root.RootDevice()
+	}
+	before, after := actual.MatchesBeforeWithDevice(plan, expectedDev), actual.MatchesAfterWithDevice(plan, expectedDev)
 	complete := (before || after) && op.ErrorCode != workspaceMoveDisplaced
 	if confirmed && complete && after {
-		actual, err = root.VerifyFileMutation(ctx, plan, limit)
+		actual, err = root.VerifyFileMutationWithOptions(ctx, plan, limit, opts)
 		if err != nil {
 			return observation{}, domain.Problem{Code: domain.PreconditionFailed, Message: "无法同步并复核路径操作，执行锁仍保留"}
 		}
-		before, after = actual.MatchesBefore(plan), actual.MatchesAfter(plan)
+		before, after = actual.MatchesBeforeWithDevice(plan, expectedDev), actual.MatchesAfterWithDevice(plan, expectedDev)
 		complete = after
 	}
 	out := observation{sameBefore: before, sameAfter: after, detail: domain.ReconcileDetail{
@@ -82,8 +97,8 @@ func observeWorkspaceMove(ctx context.Context, root *workspacefs.Root,
 		switch {
 		case effect.Path == plan.SourceBefore.Path:
 			observed = actual.Source
-		case effect.Path == plan.Destination:
-			observed = actual.Destination
+		case actual.Destination != nil && effect.Path == plan.Destination:
+			observed = *actual.Destination
 		default:
 			return observation{}, domain.PreconditionFailed
 		}

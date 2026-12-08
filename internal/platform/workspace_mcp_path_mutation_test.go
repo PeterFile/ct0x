@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -150,5 +151,170 @@ func TestWorkspaceMCPRenameReconcilesBothEndpointsAndOriginalInode(t *testing.T)
 	}
 	if claims := nodeBehaviorClaims(t, f, run.identity.TurnID); len(claims) != 0 {
 		t.Fatalf("confirmed rename retained claim: %+v", claims)
+	}
+}
+
+func TestWorkspaceMCPDeleteHappyPathAndGitWorktreeIsolation(t *testing.T) {
+	f := newFixture(t)
+	config := f.serviceConfig
+	config.DataDir = t.TempDir()
+	service, err := platform.New(config, f.db, f.executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	f.s = service
+
+	root := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s %v", args, out, err)
+		}
+		return string(out)
+	}
+	runGit("init", "-q", "-b", "master")
+	const target = "obsolete.txt"
+	if err := os.WriteFile(filepath.Join(root, target), []byte("tracked"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "init")
+
+	owner := f.member(t, "删除工作区文件", domain.Permanent)
+	task, grant := f.authorizeWrite(t, owner, root)
+	run, _ := startWorkspaceMCPWriteRun(t, f, task.ID)
+	api := libraryAPI(t, f)
+	token := run.request.MCPToken
+
+	chunk, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact,
+		domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := policyMCP[domain.ToolDeleteWorkspaceFileResult](t, api, token, domain.ToolDeleteWorkspaceFile,
+		domain.ToolDeleteWorkspaceFileInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: "delete-happy"}, WriteGrantID: grant.ID, Path: target, Revision: chunk.Revision,
+		})
+	if err != nil || deleted.OperationID == "" || deleted.Destination != "" || deleted.Path != target {
+		t.Fatalf("delete result = %+v %v", deleted, err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, target)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("target still present: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(config.DataDir, "file-delete-quarantine")); err != nil || len(entries) != 0 {
+		t.Fatalf("happy-path delete leaked quarantine container: %v %v", entries, err)
+	}
+	statusOut := runGit("status", "--porcelain")
+	if statusOut != " D obsolete.txt\n" {
+		t.Fatalf("unexpected git status (leaked staging?): %q", statusOut)
+	}
+	replayed, err := policyMCP[domain.ToolDeleteWorkspaceFileResult](t, api, token, domain.ToolDeleteWorkspaceFile,
+		domain.ToolDeleteWorkspaceFileInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: "delete-happy"}, WriteGrantID: grant.ID, Path: target, Revision: chunk.Revision,
+		})
+	if err != nil || replayed != deleted {
+		t.Fatalf("delete replay = %+v %v", replayed, err)
+	}
+}
+
+func TestWorkspaceMCPDeleteReceiptLossReconcilesOriginalInodeAndCleansQuarantine(t *testing.T) {
+	f := newFixture(t)
+	receipts := &withheldWorkspaceReceiptStore{Store: f.db}
+	config := f.serviceConfig
+	config.DataDir = t.TempDir()
+	service, err := platform.New(config, receipts, f.executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	f.s = service
+
+	root := t.TempDir()
+	owner := f.member(t, "崩溃恢复删除文件", domain.Permanent)
+	task, grant := f.authorizeWrite(t, owner, root)
+	run, finish := startWorkspaceMCPWriteRun(t, f, task.ID)
+	api := libraryAPI(t, f)
+	token := run.request.MCPToken
+
+	original := []byte{0xff, 1, 0, 2}
+	const target = "nested/victim.bin"
+	if err := os.Mkdir(filepath.Join(root, "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, target), original, 0640); err != nil {
+		t.Fatal(err)
+	}
+	chunk, err := policyMCP[domain.ToolReadArtifactResult](t, api, token, domain.ToolReadArtifact,
+		domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delReq := domain.ToolDeleteWorkspaceFileInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "delete-receipt-lost"}, WriteGrantID: grant.ID, Path: target, Revision: chunk.Revision,
+	}
+	receipts.fail.Store(true)
+	for _, want := range []domain.Code{domain.Unavailable, domain.PreconditionRequired} {
+		result, err := policyMCP[domain.ToolDeleteWorkspaceFileResult](t, api, token, domain.ToolDeleteWorkspaceFile, delReq)
+		if !errors.Is(err, want) || result.OperationID != "" {
+			t.Fatalf("delete without receipt = %+v %v, want %v", result, err, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, target)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("delete left the public target: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, "nested")); err != nil || len(entries) != 0 {
+		t.Fatalf("staging leaked into source parent: %v %v", entries, err)
+	}
+	finish()
+	awaitWorkspaceMCPWriteState(t, f, run.identity.TurnID, domain.RunUnknown)
+	f.p.inspect.Store(domain.ProcessAbsent)
+
+	request := domain.ReconcileInput{Process: process, Mode: domain.ReconcileNoWriteOps}
+	_, err = f.s.ReconcileAttempt(f.ctx, f.scope.ProjectID, run.identity.AttemptID, request, key("review delete"))
+	var problem domain.Problem
+	if !errors.As(err, &problem) || problem.Code != domain.PreconditionRequired || len(problem.Writes) != 1 {
+		t.Fatalf("delete preimage did not require reconciliation: %+v %v", problem, err)
+	}
+	proof := problem.Writes[0]
+	if proof.EffectsIncomplete || proof.EffectsRevision == "" || proof.ObservedExists || !proof.PreimageExists ||
+		proof.PreimageHash != key(string(original)).PayloadSHA256 || len(proof.Effects) != 1 {
+		t.Fatalf("delete proof incomplete: %+v", proof)
+	}
+	request.Mode = domain.ReconcileConfirmedWrite
+	request.Confirmations = []domain.ReconcileHash{{
+		OperationID: proof.OperationID, PreimageExists: true,
+		PreimageHash: proof.PreimageHash, EffectsRevision: proof.EffectsRevision,
+	}}
+	if err := os.WriteFile(filepath.Join(root, target), original, 0640); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.s.ReconcileAttempt(f.ctx, f.scope.ProjectID, run.identity.AttemptID, request, key("reject mixed delete proof"))
+	var mixed domain.Problem
+	if !errors.As(err, &mixed) || mixed.Code != domain.PreconditionRequired || len(mixed.Writes) != 1 || !mixed.Writes[0].EffectsIncomplete {
+		t.Fatalf("third filesystem state was accepted: %+v %v", mixed, err)
+	}
+	if claims := nodeBehaviorClaims(t, f, run.identity.TurnID); len(claims) == 0 {
+		t.Fatal("mixed observation released the claim")
+	}
+	if err := os.Remove(filepath.Join(root, target)); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := f.s.ReconcileAttempt(f.ctx, f.scope.ProjectID, run.identity.AttemptID, request, key("confirm delete inode")); err != nil || result.AuditID == "" {
+		t.Fatalf("confirmed delete = %+v %v", result, err)
+	}
+	settled, err := f.s.AgentRun(f.ctx, run.identity.TurnID)
+	if err != nil || len(settled.Operations) != 1 || settled.Operations[0].Kind != "delete" ||
+		settled.Operations[0].Outcome != domain.OperationDone || len(settled.Operations[0].FileMovePlan) == 0 {
+		t.Fatalf("SQLite lost recovered delete receipt: %+v %v", settled.Operations, err)
+	}
+	if claims := nodeBehaviorClaims(t, f, run.identity.TurnID); len(claims) != 0 {
+		t.Fatalf("confirmed delete retained claim: %+v", claims)
+	}
+	if entries, err := os.ReadDir(filepath.Join(config.DataDir, "file-delete-quarantine")); err != nil || len(entries) != 0 {
+		t.Fatalf("reconciled delete left quarantine container: %v %v", entries, err)
 	}
 }

@@ -721,7 +721,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	finalizeTimeout := 10 * time.Second
 	if useVolume {
 		finalizeTimeout = 2*time.Minute + 90*time.Second
-	} else if plan.request.NativeScope != nil && job.attempt.Worktree != nil && receipt.State == domain.RunSucceeded {
+	} else if (plan.request.NativeScope != nil && job.attempt.Worktree != nil || job.attempt.Worktree == nil && len(job.grants) > 0) && receipt.State == domain.RunSucceeded {
 		finalizeTimeout += 90 * time.Second
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
@@ -1075,6 +1075,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 			}
 		}
+	} else if receipt.State == domain.RunSucceeded && job.attempt.Worktree == nil && workerDrained {
+		authorTree, err = s.captureNonWorktreeVerificationTree(ctx, job, receipt, plan.request.NativeScope)
+		if err != nil {
+			slog.Error("非工作树固定代码快照保存失败", "attempt_id", job.attempt.ID, "error", err)
+		}
 	}
 	var ordinary ordinaryKernelExit
 	if plan.request.OrdinaryKernel {
@@ -1234,9 +1239,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		if terminal {
-			if receipt.State == domain.RunSucceeded && seal.Revision != "" {
-				if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {
-					return err
+			if receipt.State == domain.RunSucceeded {
+				if job.attempt.Worktree != nil && seal.Revision != "" {
+					if err := insertWorktreeSeal(tx, t, job.attempt.ID, seal); err != nil {
+						return err
+					}
 				}
 				if authorTree.Pack.SHA256 != "" {
 					if err := writeTerminalNativeVerificationTree(tx, t.Scope, authorTree); err != nil {

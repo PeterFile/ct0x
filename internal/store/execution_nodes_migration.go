@@ -166,7 +166,7 @@ func migrateTargetLayout(absPath string, syncMode SQLiteSyncMode) (err error) {
 			return fmt.Errorf("迁移范围删除失败：%w", err)
 		}
 	}
-	if revision != workspaceMoveSourceRevision {
+	if revision == legacyNodeSchemaRevision || revision == scopeDeleteSourceRevision || revision == workspaceEffectsSourceRevision {
 		if err := upgradeWorkspaceEffects(tx); err != nil {
 			return fmt.Errorf("迁移工作区路径回执失败：%w", err)
 		}

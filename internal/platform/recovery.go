@@ -556,6 +556,11 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 	})
 	if err == nil {
 		s.events.FinishLiveActivity(first.ID, result.Attempt.State, reason)
+		if snapshot.volume == nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			s.cleanupReconciledDeletes(cleanup, snapshot.grants, snapshot.operations)
+			cancel()
+		}
 		if snapshot.darwin != nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
@@ -563,6 +568,30 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		}
 	}
 	return result, err
+}
+
+func (s *Service) cleanupReconciledDeletes(ctx context.Context, grants []domain.WorkspaceGrant, ops []domain.WorkspaceOperation) {
+	quarantine := s.deleteQuarantineDir()
+	for _, op := range ops {
+		if op.Kind != "delete" || len(op.FileMovePlan) == 0 {
+			continue
+		}
+		var plan workspacefs.FileMutationPlan
+		if json.Unmarshal(op.FileMovePlan, &plan) != nil {
+			continue
+		}
+		for _, grant := range grants {
+			if grant.ResourceKey != op.ResourceKey || grant.MemberID != op.MemberID {
+				continue
+			}
+			root, err := s.openGrant(grant)
+			if err == nil {
+				_ = root.CleanupMutationStage(ctx, plan, quarantine)
+				_ = root.Close()
+			}
+			break
+		}
+	}
 }
 
 func reconcilable(t domain.Turn, process domain.ProcessIdentity) bool {
@@ -589,7 +618,7 @@ func (s *Service) observeOperation(ctx context.Context, grants []domain.Workspac
 			return out, err
 		}
 		defer root.Close()
-		return observeWorkspaceOperation(ctx, root, op, s.blobs.MaxBytes(), confirmed)
+		return observeWorkspaceOperationWithOptions(ctx, root, op, s.blobs.MaxBytes(), confirmed, workspacefs.FileMutationObserveOptions{QuarantineRoot: s.deleteQuarantineDir()})
 	}
 	return out, domain.PreconditionFailed
 }

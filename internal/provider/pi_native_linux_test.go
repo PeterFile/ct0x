@@ -204,3 +204,36 @@ func piNativeTestRootKey(t *testing.T, path string) string {
 	}
 	return fmt.Sprintf("workspace:%d:%d", st.Dev, st.Ino)
 }
+
+func TestPiKernelRunVerificationOnlySetForVerifierScope(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "broker")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := newPiNativeTools(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tools.Close()
+
+	run := &piKernelRun{
+		tools: tools,
+		req: domain.RunRequest{
+			CWD:    "/tmp/tree",
+			MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath,
+			NativeScope: &domain.NativeExecutionScope{
+				WorkingDir: "/tmp/tree",
+				Roots:      []domain.NativeExecutionRoot{{Path: "/tmp/tree", Writable: false}},
+			},
+		},
+	}
+	_ = run.start(context.Background(), func(domain.ProviderEvent) error { return nil })
+	if run.tools.verification != nil {
+		t.Fatal("ordinary member request unexpectedly armed verification tracker")
+	}
+	run.req.MCPURL = "http://127.0.0.1:7310" + domain.VerifierMCPPath
+	_ = run.start(context.Background(), func(domain.ProviderEvent) error { return nil })
+	if run.tools.verification == nil || run.tools.verification.cwd != "/tmp/tree" {
+		t.Fatalf("verifier request did not arm verification tracker: %+v", run.tools.verification)
+	}
+}

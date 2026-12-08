@@ -297,7 +297,7 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
     entries.push(...afterVerdictReads);
   }
   for (const operation of run.operations ?? []) {
-    const names: Record<string, string> = { create: "创建文件", replace: "替换文件", rename: "重命名文件" };
+    const names: Record<string, string> = { create: "创建文件", replace: "替换文件", delete: "删除文件", rename: "重命名文件" };
     const title = names[operation.kind] ?? "工作区操作";
     const destination = operation.kind === "rename" ? operation.effects?.find(effect => effect.path !== operation.path)?.path : undefined;
     entries.push({ id: operation.id, title, at: operation.created_at, state: operationStates[operation.outcome], evidence: <Facts rows={[
