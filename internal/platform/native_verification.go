@@ -1,10 +1,13 @@
 package platform
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/scheduler"
@@ -143,10 +146,127 @@ func workerOwnsVerificationSource(record domain.NativeWorkerRecord, worktree str
 	return false
 }
 
+func nonWorktreeRevision(attemptID domain.ID, tree, manifestSHA string) string {
+	return hash(strings.Join([]string{"directory", string(attemptID), tree, manifestSHA}, "\x00"))
+}
+
+func nonWorktreeVerificationGrant(r domain.Reader, turn domain.Turn, task domain.TaskDetails, project domain.Project) (domain.WorkspaceGrant, bool, error) {
+	var empty domain.WorkspaceGrant
+	if task.Mandate == nil || len(task.Mandate.GrantIDs) == 0 {
+		return empty, false, nil
+	}
+	grants, err := taskGrants(r, turn.Scope, task, turn.MemberID)
+	if err != nil {
+		return empty, false, err
+	}
+	usable := make([]domain.WorkspaceGrant, 0, len(grants))
+	for _, grant := range grants {
+		if usableGrant(grant, turn.MemberID, task.WorkspaceWrite) {
+			usable = append(usable, grant)
+		}
+	}
+	if len(usable) == 0 {
+		if task.WorkspaceWrite {
+			return empty, false, nativeVerificationUnavailable
+		}
+		return empty, false, nil
+	}
+	slices.SortFunc(usable, func(a, b domain.WorkspaceGrant) int {
+		aProject := a.ResolvedRoot == project.RootPath
+		bProject := b.ResolvedRoot == project.RootPath
+		if aProject != bProject {
+			if aProject {
+				return -1
+			}
+			return 1
+		}
+		if byPath := cmp.Compare(a.ResolvedRoot, b.ResolvedRoot); byPath != 0 {
+			return byPath
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return usable[0], true, nil
+}
+
+func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job run, receipt domain.ExecutionReceipt, planned *domain.NativeExecutionScope) (domain.NativeVerificationTree, error) {
+	var empty domain.NativeVerificationTree
+	if job.attempt.Worktree != nil || job.attempt.ID == "" || receipt.State != domain.RunSucceeded || strings.HasPrefix(job.wakeup.Reason, verifierPrefix) {
+		return empty, nil
+	}
+	var sourceRoot NodeRoot
+	var hasGrant bool
+	err := s.read(ctx, func(r domain.Reader) error {
+		turn, err := r.Turn(job.turn.ID)
+		if err != nil {
+			return err
+		}
+		if turn.ClaimToken != job.turn.ClaimToken || turn.Scope != job.turn.Scope || turn.State != domain.RunRunning {
+			return nativeVerificationUnavailable
+		}
+		task, err := r.Task(turn.Scope, job.attempt.TaskID)
+		if err != nil {
+			return err
+		}
+		if task.Mandate == nil || task.Assignment == nil || task.Assignment.MemberID != turn.MemberID ||
+			task.ActiveAttemptID != job.attempt.ID || task.Revision != job.attempt.TaskRevision {
+			return nativeVerificationUnavailable
+		}
+		if _, err := taskAuthority(r, turn.Scope, task); err != nil {
+			return err
+		}
+		grant, ok, err := nonWorktreeVerificationGrant(r, turn, task, job.project)
+		if err != nil || !ok {
+			return err
+		}
+		hasGrant = true
+		sourceRoot, err = checkedGrantRoot(r, grant)
+		if err != nil {
+			return err
+		}
+		if planned != nil {
+			record, err := matchedNativeWorker(r, turn, &receipt)
+			if err != nil {
+				return err
+			}
+			if record.Scope.Fingerprint() != planned.Fingerprint() {
+				return nativeVerificationUnavailable
+			}
+			for _, root := range record.Scope.Roots {
+				if root.Path == sourceRoot.LocalPath && (!task.WorkspaceWrite || root.Writable) {
+					return nil
+				}
+			}
+			return nativeVerificationUnavailable
+		}
+		return nil
+	})
+	if err != nil || !hasGrant {
+		return empty, err
+	}
+	store := s.verifierPackDir()
+	if err := s.prepareVerificationDirectory(store); err != nil {
+		return empty, err
+	}
+	pin := snapshotBinding(job.turn.Scope, job.attempt.TaskID, job.attempt.ID)
+	ref, err := workspacefs.SealPinnedDirectorySnapshot(ctx, sourceRoot.LocalPath, store, pin)
+	if err != nil {
+		return empty, err
+	}
+	seal := domain.WorktreeSeal{Tree: ref.Tree, Revision: nonWorktreeRevision(job.attempt.ID, ref.Tree, ref.SHA256)}
+	return domain.NativeVerificationTree{
+		Scope: job.turn.Scope, TaskID: job.attempt.TaskID, TaskRevision: job.attempt.TaskRevision,
+		AttemptID: job.attempt.ID, AuthorTurnID: job.turn.ID, SnapshotKind: domain.VerificationSnapshotDirectory,
+		Seal: seal, Pack: domain.VerificationTreeRef(ref),
+	}, nil
+}
+
 func nativeVerificationTreeForSubmission(r domain.Reader, scope domain.Scope, sub domain.Submission) (*domain.NativeVerificationTree, error) {
 	a, err := r.Attempt(scope.ProjectID, sub.AttemptID)
-	if err != nil || a.Worktree == nil {
+	if err != nil {
 		return nil, err
+	}
+	if a.Worktree == nil {
+		return nativeNonWorktreeVerificationForSubmission(r, scope, a, sub)
 	}
 	if a.State != domain.RunSucceeded || a.TaskID != sub.TaskID || a.TaskRevision != sub.TaskRevision || a.TurnID == "" {
 		return nil, nativeVerificationUnavailable
@@ -210,13 +330,74 @@ func nativeVerificationTreeForSubmission(r domain.Reader, scope domain.Scope, su
 	return &tree, nil
 }
 
+func nativeNonWorktreeVerificationForSubmission(r domain.Reader, scope domain.Scope, a domain.Attempt, sub domain.Submission) (*domain.NativeVerificationTree, error) {
+	task, err := r.Task(scope, sub.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if task.Mandate == nil || len(task.Mandate.GrantIDs) == 0 {
+		return nil, nil
+	}
+	if a.State != domain.RunSucceeded || a.TaskID != sub.TaskID || a.TaskRevision != sub.TaskRevision || a.TurnID == "" {
+		return nil, nativeVerificationUnavailable
+	}
+	turn, err := r.Turn(a.TurnID)
+	if err != nil {
+		return nil, err
+	}
+	if turn.State != domain.RunSucceeded || turn.Scope != scope {
+		return nil, nativeVerificationUnavailable
+	}
+	project, err := r.Project(scope.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := r.NativeVerificationTree(scope, a.ID)
+	if errors.Is(err, domain.NotFound) {
+		_, hasGrant, grantErr := nonWorktreeVerificationGrant(r, turn, task, project)
+		if grantErr != nil {
+			return nil, grantErr
+		}
+		if hasGrant || task.WorkspaceWrite {
+			return nil, nativeVerificationUnavailable
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if tree.SnapshotKind != domain.VerificationSnapshotDirectory || tree.Scope != scope || tree.TaskID != sub.TaskID ||
+		tree.TaskRevision != sub.TaskRevision || tree.AttemptID != a.ID || tree.AuthorTurnID != turn.ID ||
+		tree.Seal.BaseCommit != "" || tree.Seal.Revision == "" || tree.Seal.Tree != tree.Pack.Tree ||
+		len(tree.Pack.SHA256) != 64 || tree.Pack.Size <= 0 {
+		return nil, nativeVerificationUnavailable
+	}
+	if turn.Receipt != nil && turn.Receipt.NativeWorker != nil {
+		if _, err := matchedNativeWorker(r, turn, turn.Receipt); errors.Is(err, domain.NotFound) {
+			return nil, nativeVerificationUnavailable
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	pin, err := r.NativeVerificationSubmission(scope, sub.ID)
+	if errors.Is(err, domain.NotFound) || (err == nil && pin != makeNativeVerificationTarget("", sub.ID, tree)) {
+		return nil, nativeVerificationUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &tree, nil
+}
+
 func writeNativeVerificationSubmission(tx domain.Transaction, scope domain.Scope, sub domain.Submission, tree domain.NativeVerificationTree) error {
 	if tree.Scope != scope || tree.AttemptID != sub.AttemptID || tree.TaskID != sub.TaskID || tree.TaskRevision != sub.TaskRevision {
 		return nativeVerificationUnavailable
 	}
-	revision, err := tx.SubmissionWorktreeRevision(scope.ProjectID, sub.ID)
-	if err != nil || revision != tree.Seal.Revision {
-		return err
+	if tree.SnapshotKind == "" {
+		revision, err := tx.SubmissionWorktreeRevision(scope.ProjectID, sub.ID)
+		if err != nil || revision != tree.Seal.Revision {
+			return err
+		}
 	}
 	pin := makeNativeVerificationTarget("", sub.ID, tree)
 	return insertNativeVerificationAudit(tx, scope, "submission", sub.ID, domain.NativeVerificationSubmissionEvent, pin)

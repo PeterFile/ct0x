@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
@@ -14,8 +15,12 @@ const workspaceMovePending = "file_move_pending"
 const workspaceMoveDisplaced = "file_move_displaced"
 
 type workspaceMoveResult struct {
-	Receipt domain.ToolRenameWorkspaceFileResult
+	Receipt domain.ToolWorkspaceFileMutationResult
 	Error   domain.Code
+}
+
+func (s *Service) deleteQuarantineDir() string {
+	return filepath.Join(s.cfg.DataDir, "file-delete-quarantine")
 }
 
 func loadWorkspaceMove(prior *domain.IdempotencyRecord, out *workspaceMoveResult) error {
@@ -31,18 +36,23 @@ func loadWorkspaceMove(prior *domain.IdempotencyRecord, out *workspaceMoveResult
 	return nil
 }
 
-func (s *Service) renameWorkspaceFile(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall,
-	in domain.ToolRenameWorkspaceFileInput) (domain.ToolRenameWorkspaceFileResult, error) {
+func (s *Service) mutateWorkspaceFilePath(ctx context.Context, id domain.ExecutionIdentity, call domain.MemberCall,
+	in domain.ToolDeleteWorkspaceFileInput, destination string) (domain.ToolWorkspaceFileMutationResult, error) {
 	var out workspaceMoveResult
 	rec := memberIdempotency(id, call, in.IdempotencyKey)
-	if !validIdempotency(rec) || in.Path == "" || in.Destination == "" || !validWorkspaceDigest(in.Revision) {
+	if !validIdempotency(rec) || in.Path == "" || !validWorkspaceDigest(in.Revision) {
 		return out.Receipt, domain.Invalid
 	}
 	rec.CreatedAt = now()
 	release := s.guardFiles("turn:" + string(id.TurnID))
 	defer release()
 
+	kind := workspacefs.FileMutationDelete
+	if destination != "" {
+		kind = workspacefs.FileMutationRename
+	}
 	var prior *domain.IdempotencyRecord
+	var quarantineRoot string
 	authority, err := view(ctx, s, func(r domain.Reader) (workspaceWritePlan, error) {
 		a, err := boundMemberAccess(r, id, call.Name)
 		if err != nil {
@@ -51,7 +61,23 @@ func (s *Service) renameWorkspaceFile(ctx context.Context, id domain.ExecutionId
 		if prior, err = r.Idempotency(rec); err != nil || prior != nil {
 			return workspaceWritePlan{}, err
 		}
-		return planWorkspaceMutation(r, id, a, call.Name, in.WriteGrantID)
+		plan, err := planWorkspaceMutation(r, id, a, call.Name, in.WriteGrantID)
+		if err != nil {
+			return workspaceWritePlan{}, err
+		}
+		if kind == workspacefs.FileMutationDelete {
+			quarantineRoot = s.deleteQuarantineDir()
+			if plan.access.attempt.Worktree != nil {
+				volume, err := readWorktreeVolume(r, plan.access.turn, plan.access.attempt.ID)
+				if err != nil {
+					return workspaceWritePlan{}, err
+				}
+				if volume != nil && volume.WritableRoot != "" && plan.binding.root.LocalPath == volume.WritableRoot {
+					quarantineRoot = filepath.Join(filepath.Dir(filepath.Dir(volume.WritableRoot)), ".aw-delete-quarantine")
+				}
+			}
+		}
+		return plan, nil
 	})
 	if err != nil {
 		return out.Receipt, err
@@ -60,14 +86,20 @@ func (s *Service) renameWorkspaceFile(ctx context.Context, id domain.ExecutionId
 		err := loadWorkspaceMove(prior, &out)
 		return out.Receipt, err
 	}
+
 	root, err := workspacefs.Open(authority.binding.root.LocalPath, authority.binding.root.Identity)
 	if err != nil {
 		return out.Receipt, workspaceFileError(err)
 	}
 	defer root.Close()
 	limit := s.blobs.MaxBytes()
-	prepared, err := root.PrepareFileMutation(ctx, workspacefs.FileMutationRequest{Source: in.Path,
-		Destination: in.Destination, ExpectedRevision: in.Revision}, limit)
+	prepared, err := root.PrepareFileMutation(ctx, workspacefs.FileMutationRequest{
+		Kind:             kind,
+		Source:           in.Path,
+		Destination:      destination,
+		QuarantineRoot:   quarantineRoot,
+		ExpectedRevision: in.Revision,
+	}, limit)
 	if err != nil {
 		return out.Receipt, workspaceFileError(err)
 	}
@@ -93,9 +125,12 @@ func (s *Service) renameWorkspaceFile(ctx context.Context, id domain.ExecutionId
 	}
 	absent := domain.WorkspacePathState{Kind: "absent"}
 	beforeState := createTreePathState(plan.SourceBefore)
-	effects := []domain.WorkspaceOperationEffect{
-		{Path: plan.SourceBefore.Path, Before: beforeState, After: absent},
-		{Path: in.Destination, Before: absent, After: beforeState},
+	effects := []domain.WorkspaceOperationEffect{{Path: plan.SourceBefore.Path, Before: beforeState, After: absent}}
+	var afterHash string
+	var afterSize int64
+	if destination != "" {
+		effects = append(effects, domain.WorkspaceOperationEffect{Path: destination, Before: absent, After: beforeState})
+		afterHash, afterSize = beforeState.SHA256, beforeState.Size
 	}
 	var op domain.WorkspaceOperation
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -120,8 +155,8 @@ func (s *Service) renameWorkspaceFile(ctx context.Context, id domain.ExecutionId
 		op, err = tx.SaveOperation(domain.WorkspaceOperation{ID: newID(), ProjectID: id.ProjectID, ChannelID: id.ChannelID,
 			TaskID: id.TaskID, TaskRevision: current.access.task.Revision, AssignmentID: id.AssignmentID, AttemptID: id.AttemptID,
 			TurnID: id.TurnID, MemberID: id.MemberID, ResourceKey: current.binding.grant.ResourceKey,
-			IdempotencyKey: string(id.TurnID) + ":" + string(call.Name) + ":" + in.IdempotencyKey, Path: in.Path, Kind: "rename",
-			ExpectedHash: preimage.Hash, AfterHash: preimage.Hash, AfterSize: preimage.Size, PreimageExists: true, PreimageHash: preimage.Hash,
+			IdempotencyKey: string(id.TurnID) + ":" + string(call.Name) + ":" + in.IdempotencyKey, Path: in.Path, Kind: string(kind),
+			ExpectedHash: preimage.Hash, AfterHash: afterHash, AfterSize: afterSize, PreimageExists: true, PreimageHash: preimage.Hash,
 			PreimageSize: preimage.Size, CreatedAt: now(), Outcome: domain.OperationPending, ErrorCode: workspaceMovePending,
 			Effects: effects, FileMovePlan: planJSON})
 		if err == nil {
@@ -133,12 +168,18 @@ func (s *Service) renameWorkspaceFile(ctx context.Context, id domain.ExecutionId
 		return out.Receipt, err
 	}
 	receipt, err := prepared.Publish(ctx)
-	return s.saveWorkspaceMove(ctx, id, rec, op, in.Destination, receipt, err)
+	result, terminal, applied, err := s.saveWorkspaceMove(ctx, id, rec, op, destination, receipt, err)
+	if !terminal {
+		_ = prepared.CloseRetainingStage()
+	} else if applied && kind == workspacefs.FileMutationDelete {
+		_ = prepared.CleanupPublishedStage()
+	}
+	return result, err
 }
 
 func (s *Service) saveWorkspaceMove(ctx context.Context, id domain.ExecutionIdentity, rec domain.IdempotencyRecord,
 	op domain.WorkspaceOperation, destination string, receipt workspacefs.WriteReceipt,
-	publishErr error) (domain.ToolRenameWorkspaceFileResult, error) {
+	publishErr error) (domain.ToolWorkspaceFileMutationResult, bool, bool, error) {
 	var out workspaceMoveResult
 	switch {
 	case publishErr == nil && receipt.Stage == workspacefs.StageDone && receipt.Effect == workspacefs.EffectApplied &&
@@ -177,7 +218,7 @@ func (s *Service) saveWorkspaceMove(ctx context.Context, id domain.ExecutionIden
 		emit(events, domain.EventOperation, id.Scope, op.ID)
 		switch op.Outcome {
 		case domain.OperationDone:
-			out.Receipt = domain.ToolRenameWorkspaceFileResult{OperationID: op.ID, Path: op.Path, Destination: destination,
+			out.Receipt = domain.ToolWorkspaceFileMutationResult{OperationID: op.ID, Path: op.Path, Destination: destination,
 				SHA256: op.PreimageHash, Size: op.PreimageSize}
 		case domain.OperationUnchanged:
 			out.Error = domain.PreconditionFailed
@@ -188,8 +229,10 @@ func (s *Service) saveWorkspaceMove(ctx context.Context, id domain.ExecutionIden
 		rec.Result = auditPayload(out)
 		return tx.CompleteIdempotency(rec)
 	})
+	terminal := err == nil && (op.Outcome == domain.OperationDone || op.Outcome == domain.OperationUnchanged)
+	applied := err == nil && op.Outcome == domain.OperationDone
 	if err == nil && out.Error != "" {
 		err = out.Error
 	}
-	return out.Receipt, err
+	return out.Receipt, terminal, applied, err
 }

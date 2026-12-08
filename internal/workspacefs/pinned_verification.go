@@ -20,8 +20,10 @@ import (
 )
 
 const (
-	pinnedVerificationStagePrefix = ".verification-"
-	pinnedVerificationVersion     = 1
+	pinnedVerificationStagePrefix   = ".verification-"
+	pinnedVerificationVersion       = 1
+	pinnedVerificationSnapshotVer   = 2
+	pinnedVerificationSnapshotKind  = "snapshot"
 	pinnedVerificationTimeout     = 90 * time.Second
 	pinnedVerificationPackBytes   = 256 << 20
 	pinnedVerificationTreeBytes   = 2 << 30
@@ -61,6 +63,7 @@ type PinnedVerificationTree struct {
 
 type pinnedVerificationManifest struct {
 	Version      int                       `json:"version"`
+	Kind         string                    `json:"kind,omitempty"`
 	Binding      PinnedVerificationBinding `json:"binding"`
 	Tree         string                    `json:"tree"`
 	ObjectFormat string                    `json:"object_format"`
@@ -203,20 +206,26 @@ func MaterializePinnedVerification(ctx context.Context, packStore, materializePa
 			_ = target.Close()
 		}
 	}()
-	relODB := "verified.git"
-	initODB := pinnedVerificationGit(ctx, stage, "init", "--bare", "--template=", "--object-format="+manifest.ObjectFormat, relODB)
-	if err := runWorktreeGit(initODB, io.Discard); err != nil {
-		return nil, err
-	}
-	odb := filepath.Join(stage, relODB)
-	if err := importPinnedVerificationPack(ctx, odb, manifest, pack); err != nil {
-		return nil, err
-	}
-	if err := populatePinnedVerificationTree(ctx, odb, target.Path, manifest.Tree); err != nil {
-		return nil, err
-	}
-	if err := os.RemoveAll(odb); err != nil {
-		return nil, err
+	if manifest.Kind == pinnedVerificationSnapshotKind {
+		if err := materializePinnedSnapshot(ctx, target.Path, manifest, pack); err != nil {
+			return nil, err
+		}
+	} else {
+		relODB := "verified.git"
+		initODB := pinnedVerificationGit(ctx, stage, "init", "--bare", "--template=", "--object-format="+manifest.ObjectFormat, relODB)
+		if err := runWorktreeGit(initODB, io.Discard); err != nil {
+			return nil, err
+		}
+		odb := filepath.Join(stage, relODB)
+		if err := importPinnedVerificationPack(ctx, odb, manifest, pack); err != nil {
+			return nil, err
+		}
+		if err := populatePinnedVerificationTree(ctx, odb, target.Path, manifest.Tree); err != nil {
+			return nil, err
+		}
+		if err := os.RemoveAll(odb); err != nil {
+			return nil, err
+		}
 	}
 	path, key, _, err := ResolveRoot(target.Path)
 	if err != nil || path != target.Path || key != target.ResourceKey {
@@ -297,9 +306,15 @@ func loadPinnedVerificationManifest(store *artifactfs.Store, ref PinnedVerificat
 	if err := json.Unmarshal(payload, &manifest); err != nil {
 		return manifest, errors.Join(ErrPinnedVerificationInvalid, err)
 	}
-	if manifest.Version != pinnedVerificationVersion || manifest.Binding != binding || manifest.Tree != ref.Tree ||
-		manifest.ObjectFormat != pinnedVerificationObjectFormat(ref.Tree) || !nativeSHA256(manifest.PackSHA256) ||
-		manifest.PackSize <= 0 || manifest.PackSize > pinnedVerificationPackBytes {
+	validFormat := false
+	switch manifest.Kind {
+	case "":
+		validFormat = manifest.Version == pinnedVerificationVersion && manifest.ObjectFormat == pinnedVerificationObjectFormat(ref.Tree)
+	case pinnedVerificationSnapshotKind:
+		validFormat = manifest.Version == pinnedVerificationSnapshotVer && manifest.ObjectFormat == "sha256" && pinnedVerificationObjectFormat(ref.Tree) == "sha256"
+	}
+	if !validFormat || manifest.Binding != binding || manifest.Tree != ref.Tree ||
+		!nativeSHA256(manifest.PackSHA256) || manifest.PackSize <= 0 || manifest.PackSize > pinnedVerificationPackBytes {
 		return pinnedVerificationManifest{}, ErrPinnedVerificationInvalid
 	}
 	return manifest, nil

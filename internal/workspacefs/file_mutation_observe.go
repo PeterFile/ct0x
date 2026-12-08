@@ -5,8 +5,11 @@ package workspacefs
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path"
+	"path/filepath"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -30,15 +33,87 @@ func mutationDirIdentity(name string, info os.FileInfo) (FileMutationDirectory, 
 	return FileMutationDirectory{Path: name, Dev: effect.Dev, Ino: effect.Ino}, err
 }
 
-func readMutationDirID(held *os.Root, name string) (FileMutationDirectory, error) {
+func readMutationDirID(held *os.Root, name string, private bool) (FileMutationDirectory, error) {
 	info, err := held.Stat(".")
 	if err != nil {
 		return FileMutationDirectory{}, err
+	}
+	if private && !privateStageDir(info) {
+		return FileMutationDirectory{}, ErrStage
 	}
 	if !info.IsDir() {
 		return FileMutationDirectory{}, ErrNotDirectory
 	}
 	return mutationDirIdentity(name, info)
+}
+
+func openQuarantineRoot(workspacePath, quarantinePath string, create bool) (*os.Root, FileMutationDirectory, error) {
+	if !validQuarantinePath(quarantinePath) {
+		return nil, FileMutationDirectory{}, ErrPath
+	}
+	evalWorkspace, err := filepath.EvalSymlinks(workspacePath)
+	if err != nil {
+		return nil, FileMutationDirectory{}, errors.Join(ErrRootChanged, err)
+	}
+	parentDir, base := filepath.Dir(quarantinePath), filepath.Base(quarantinePath)
+	if base == "" || base == "." || base == ".." || base == "/" || base == stagingDirName {
+		return nil, FileMutationDirectory{}, ErrPath
+	}
+	canonicalParent, _, parentInfo, err := ResolveRoot(parentDir)
+	if err != nil {
+		return nil, FileMutationDirectory{}, err
+	}
+	canonicalQ := filepath.Join(canonicalParent, base)
+	for _, pair := range [][2]string{{evalWorkspace, canonicalQ}, {workspacePath, quarantinePath}, {evalWorkspace, quarantinePath}} {
+		r1, e1 := filepath.Rel(pair[0], pair[1])
+		r2, e2 := filepath.Rel(pair[1], pair[0])
+		if e1 != nil || e2 != nil || filepath.IsLocal(r1) || filepath.IsLocal(r2) {
+			return nil, FileMutationDirectory{}, ErrPath
+		}
+	}
+	parentRoot, err := openRootVerified(canonicalParent, parentInfo)
+	if err != nil {
+		return nil, FileMutationDirectory{}, err
+	}
+	defer parentRoot.Close()
+
+	if create {
+		if err := parentRoot.Mkdir(base, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, FileMutationDirectory{}, err
+		}
+	}
+	info, err := parentRoot.Lstat(base)
+	if err != nil || !privateStageDir(info) {
+		return nil, FileMutationDirectory{}, errors.Join(ErrStage, err)
+	}
+	if err := checkHostCredentialTarget(parentRoot, base, info); err != nil {
+		return nil, FileMutationDirectory{}, err
+	}
+	nsRoot, err := parentRoot.OpenRoot(base)
+	if err != nil {
+		return nil, FileMutationDirectory{}, errors.Join(ErrStage, err)
+	}
+	held, err := nsRoot.Stat(".")
+	if err != nil || !privateStageDir(held) || !os.SameFile(info, held) {
+		return nil, FileMutationDirectory{}, errors.Join(ErrStage, err, nsRoot.Close())
+	}
+	id, err := mutationDirIdentity(base, held)
+	if err != nil {
+		return nil, FileMutationDirectory{}, errors.Join(err, nsRoot.Close())
+	}
+	return nsRoot, id, nil
+}
+
+func openRootVerified(canonical string, info os.FileInfo) (*os.Root, error) {
+	root, err := os.OpenRoot(canonical)
+	if err != nil {
+		return nil, err
+	}
+	actual, err := root.Stat(".")
+	if err != nil || !actual.IsDir() || !os.SameFile(info, actual) {
+		return nil, errors.Join(ErrRootChanged, err, root.Close())
+	}
+	return root, nil
 }
 
 func (r *Root) openMutationParent(ctx context.Context, name string) (*os.Root, FileMutationDirectory, error) {
@@ -49,16 +124,20 @@ func (r *Root) openMutationParent(ctx context.Context, name string) (*os.Root, F
 	if len(target.suffix) != 1 {
 		return nil, FileMutationDirectory{}, errors.Join(os.ErrNotExist, target.parent.Close())
 	}
-	identity, err := readMutationDirID(target.parent, target.ancestor)
+	identity, err := readMutationDirID(target.parent, target.ancestor, false)
 	if err != nil {
 		return nil, FileMutationDirectory{}, errors.Join(err, target.parent.Close())
 	}
 	return target.parent, identity, nil
 }
 
-func verifyMutationParent(r *Root, held *os.Root, want FileMutationDirectory, leaf string) error {
-	actual, err := readMutationDirID(held, want.Path)
-	if err != nil || actual != want {
+func sameMutationDir(want, actual FileMutationDirectory, expectedDev uint64) bool {
+	return actual.Path == want.Path && actual.Ino == want.Ino && actual.Dev == expectedDev
+}
+
+func verifyMutationParent(r *Root, held *os.Root, want FileMutationDirectory, leaf string, expectedDev uint64) error {
+	actual, err := readMutationDirID(held, want.Path, false)
+	if err != nil || !sameMutationDir(want, actual, expectedDev) {
 		return errors.Join(ErrConflict, err)
 	}
 	if err := r.verifyDir(want.Path, held); err != nil {
@@ -70,33 +149,97 @@ func verifyMutationParent(r *Root, held *os.Root, want FileMutationDirectory, le
 	return checkHostCredentialTarget(held, leaf, nil)
 }
 
-func (r *Root) verifyMutationRoot(want FileMutationDirectory) error {
+func (r *Root) verifyMutationRoot(want FileMutationDirectory, allowRemountedVolume bool) (uint64, error) {
 	if err := r.checkRoot(); err != nil {
-		return err
+		return 0, err
 	}
 	identity, err := mutationDirIdentity(".", r.identity)
-	if err != nil || identity != want {
-		return errors.Join(ErrRootChanged, err)
+	if err != nil {
+		return 0, errors.Join(ErrRootChanged, err)
 	}
-	return nil
+	expectedDev := want.Dev
+	if allowRemountedVolume {
+		expectedDev = identity.Dev
+	}
+	if !sameMutationDir(want, identity, expectedDev) {
+		return 0, ErrRootChanged
+	}
+	return expectedDev, nil
 }
 
-func (d mutationDirs) verify(ctx context.Context, r *Root, plan FileMutationPlan) error {
+func (d mutationDirs) verify(ctx context.Context, r *Root, plan FileMutationPlan, expectedDev uint64, allowRemountedVolume bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := r.verifyMutationRoot(plan.Root); err != nil {
+	actualDev, err := r.verifyMutationRoot(plan.Root, allowRemountedVolume)
+	if err != nil {
 		return err
 	}
-	if err := verifyMutationParent(r, d.source, plan.SourceParent, path.Base(plan.SourceBefore.Path)); err != nil {
+	if actualDev != expectedDev {
+		return ErrRootChanged
+	}
+	if err := verifyMutationParent(r, d.source, plan.SourceParent, path.Base(plan.SourceBefore.Path), expectedDev); err != nil {
 		return err
+	}
+	if plan.Stage != nil {
+		return d.verifyStage(plan.Stage, expectedDev)
 	}
 	if d.namespace != nil {
 		if err := verifyStaging(d.target, d.namespace); err != nil {
 			return err
 		}
 	}
-	return verifyMutationParent(r, d.target, plan.DestinationParent, path.Base(plan.Destination))
+	return verifyMutationParent(r, d.target, plan.DestinationParent, path.Base(plan.Destination), expectedDev)
+}
+
+func (d mutationDirs) verifyStage(stage *FileMutationStage, expectedDev uint64) error {
+	if d.namespace == nil || d.target == nil {
+		return ErrStage
+	}
+	current, err := d.namespace.Lstat(stage.Container.Path)
+	if err != nil || !privateStageDir(current) {
+		return errors.Join(ErrStage, err)
+	}
+	named, err := mutationDirIdentity(stage.Container.Path, current)
+	if err != nil || !sameMutationDir(stage.Container, named, expectedDev) {
+		return errors.Join(ErrStage, err)
+	}
+	for _, binding := range []struct {
+		held *os.Root
+		want FileMutationDirectory
+	}{{d.namespace, stage.Namespace}, {d.target, stage.Container}} {
+		actual, err := readMutationDirID(binding.held, binding.want.Path, true)
+		if err != nil || !sameMutationDir(binding.want, actual, expectedDev) {
+			return errors.Join(ErrStage, err)
+		}
+	}
+	return nil
+}
+
+func (d mutationDirs) checkStageEntries(stage *FileMutationStage, occupied bool) error {
+	dir, err := d.target.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	names, err := dir.Readdirnames(2)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if occupied && len(names) == 1 && names[0] == stage.Slot || !occupied && len(names) == 0 {
+		return nil
+	}
+	return ErrStage
+}
+
+func (d mutationDirs) requireEmptyTarget(plan FileMutationPlan) error {
+	if err := absent(d.target, path.Base(plan.targetPath())); err != nil {
+		return err
+	}
+	if plan.Stage != nil {
+		return d.checkStageEntries(plan.Stage, false)
+	}
+	return nil
 }
 
 func mutationAbsentAt(dir *os.File, name string) error {
@@ -185,37 +328,71 @@ func (e mutationEntry) recheck(parent *os.Root) error {
 
 func validFileMutationPlan(plan FileMutationPlan) bool {
 	before := plan.SourceBefore
-	return validPath(before.Path, false) && before.Kind == "file" && before.Size >= 0 && validHash(before.SHA256) &&
-		len(before.Entries) == 0 && before.Ino != 0 && before.Dev == plan.SourceParent.Dev &&
-		plan.Root.Path == "." && plan.Root.Ino != 0 && plan.SourceParent.Path == path.Dir(before.Path) && plan.SourceParent.Ino != 0 &&
-		validPath(plan.Destination, false) && plan.Destination != before.Path && plan.DestinationParent.Path == path.Dir(plan.Destination) &&
-		plan.DestinationParent.Ino != 0 && plan.DestinationParent.Dev == before.Dev
+	if !validPath(before.Path, false) || before.Kind != "file" || before.Size < 0 || !validHash(before.SHA256) ||
+		len(before.Entries) != 0 || before.Ino == 0 || before.Dev != plan.SourceParent.Dev ||
+		plan.Root.Path != "." || plan.Root.Ino == 0 || plan.Root.Dev != before.Dev ||
+		plan.SourceParent.Path != path.Dir(before.Path) || plan.SourceParent.Ino == 0 {
+		return false
+	}
+	switch plan.Kind {
+	case FileMutationRename:
+		return plan.Stage == nil && validPath(plan.Destination, false) && plan.Destination != before.Path &&
+			plan.DestinationParent.Path == path.Dir(plan.Destination) && plan.DestinationParent.Ino != 0 &&
+			plan.DestinationParent.Dev == before.Dev
+	case FileMutationDelete:
+		stage := plan.Stage
+		if plan.Destination != "" || plan.DestinationParent != (FileMutationDirectory{}) || stage == nil || stage.Slot != fileMutationSlot {
+			return false
+		}
+		ns := stage.Namespace.Path
+		token := stage.Container.Path
+		return ns != "" && !filepath.IsAbs(ns) && path.Base(ns) == ns && ns != "." && ns != ".." && ns != stagingDirName &&
+			stage.Namespace.Ino != 0 && stage.Namespace.Dev == before.Dev &&
+			validPath(token, false) && !filepath.IsAbs(token) && path.Base(token) == token &&
+			stage.Container.Ino != 0 && stage.Container.Dev == before.Dev
+	}
+	return false
 }
 
-func (r *Root) openMutationPlan(ctx context.Context, plan FileMutationPlan) (mutationDirs, error) {
+func (r *Root) openMutationPlan(ctx context.Context, plan FileMutationPlan, opts FileMutationObserveOptions) (mutationDirs, uint64, error) {
 	var out mutationDirs
-	if err := r.verifyMutationRoot(plan.Root); err != nil {
-		return out, err
+	expectedDev, err := r.verifyMutationRoot(plan.Root, opts.AllowRemountedVolume)
+	if err != nil {
+		return out, 0, err
 	}
 	source, sourceID, err := r.openMutationParent(ctx, plan.SourceBefore.Path)
 	if err != nil {
-		return out, err
+		return out, 0, err
 	}
 	out.source = source
-	if sourceID != plan.SourceParent {
-		return mutationDirs{}, errors.Join(ErrConflict, out.close())
+	if !sameMutationDir(plan.SourceParent, sourceID, expectedDev) {
+		return mutationDirs{}, 0, errors.Join(ErrConflict, out.close())
 	}
-	out.target, _, err = r.openMutationParent(ctx, plan.Destination)
+	if plan.Stage == nil {
+		out.target, _, err = r.openMutationParent(ctx, plan.Destination)
+	} else {
+		var nsID FileMutationDirectory
+		out.namespace, nsID, err = openQuarantineRoot(r.path, opts.QuarantineRoot, false)
+		if err == nil && !sameMutationDir(plan.Stage.Namespace, nsID, expectedDev) {
+			err = ErrStage
+		}
+		if err == nil {
+			out.target, err = openDirAt(out.namespace, plan.Stage.Container.Path)
+		}
+		if err != nil {
+			err = errors.Join(ErrStage, err)
+		}
+	}
 	if err != nil {
-		return mutationDirs{}, errors.Join(err, out.close())
+		return mutationDirs{}, 0, errors.Join(err, out.close())
 	}
-	if err := out.verify(ctx, r, plan); err != nil {
-		return mutationDirs{}, errors.Join(err, out.close())
+	if err := out.verify(ctx, r, plan, expectedDev, opts.AllowRemountedVolume); err != nil {
+		return mutationDirs{}, 0, errors.Join(err, out.close())
 	}
-	return out, nil
+	return out, expectedDev, nil
 }
 
-func (d mutationDirs) observe(ctx context.Context, r *Root, plan FileMutationPlan, maxBytes int64) (FileMutationObservation, *os.File, error) {
+func (d mutationDirs) observe(ctx context.Context, r *Root, plan FileMutationPlan, expectedDev uint64, allowRemountedVolume bool, maxBytes int64) (FileMutationObservation, *os.File, error) {
 	source, err := inspectMutationEntry(ctx, d.source, plan.SourceBefore.Path, maxBytes)
 	if err != nil {
 		return FileMutationObservation{}, nil, err
@@ -223,12 +400,18 @@ func (d mutationDirs) observe(ctx context.Context, r *Root, plan FileMutationPla
 	if source.file != nil {
 		defer source.file.Close()
 	}
-	target, err := inspectMutationEntry(ctx, d.target, plan.Destination, maxBytes)
+	target, err := inspectMutationEntry(ctx, d.target, plan.targetPath(), maxBytes)
 	if err != nil {
 		return FileMutationObservation{}, nil, err
 	}
-	result := FileMutationObservation{Source: source.effect, Destination: target.effect}
-	err = errors.Join(d.verify(ctx, r, plan), target.recheck(d.target), source.recheck(d.source))
+	result := FileMutationObservation{Source: source.effect}
+	if plan.Stage != nil {
+		result.Stage = &target.effect
+		err = d.checkStageEntries(plan.Stage, target.file != nil)
+	} else {
+		result.Destination = &target.effect
+	}
+	err = errors.Join(err, d.verify(ctx, r, plan, expectedDev, allowRemountedVolume), target.recheck(d.target), source.recheck(d.source))
 	if err != nil {
 		if target.file != nil {
 			err = errors.Join(err, target.file.Close())
@@ -239,14 +422,35 @@ func (d mutationDirs) observe(ctx context.Context, r *Root, plan FileMutationPla
 }
 
 func (r *Root) ObserveFileMutation(ctx context.Context, plan FileMutationPlan, maxBytes int64) (FileMutationObservation, error) {
-	return r.observeFileMutation(ctx, plan, maxBytes, false)
+	return r.ObserveFileMutationWithOptions(ctx, plan, maxBytes, FileMutationObserveOptions{})
 }
 
 func (r *Root) VerifyFileMutation(ctx context.Context, plan FileMutationPlan, maxBytes int64) (FileMutationObservation, error) {
-	return r.observeFileMutation(ctx, plan, maxBytes, true)
+	return r.VerifyFileMutationWithOptions(ctx, plan, maxBytes, FileMutationObserveOptions{})
 }
 
-func (r *Root) observeFileMutation(ctx context.Context, plan FileMutationPlan, maxBytes int64, sync bool) (_ FileMutationObservation, err error) {
+func (r *Root) ObserveFileMutationWithOptions(ctx context.Context, plan FileMutationPlan, maxBytes int64, opts FileMutationObserveOptions) (FileMutationObservation, error) {
+	return r.observeFileMutation(ctx, plan, opts, maxBytes, false)
+}
+
+func (r *Root) VerifyFileMutationWithOptions(ctx context.Context, plan FileMutationPlan, maxBytes int64, opts FileMutationObserveOptions) (FileMutationObservation, error) {
+	return r.observeFileMutation(ctx, plan, opts, maxBytes, true)
+}
+
+func (r *Root) RootDevice() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.identity == nil {
+		return 0
+	}
+	st, ok := r.identity.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0
+	}
+	return uint64(st.Dev)
+}
+
+func (r *Root) observeFileMutation(ctx context.Context, plan FileMutationPlan, opts FileMutationObserveOptions, maxBytes int64, sync bool) (_ FileMutationObservation, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !validByteLimit(maxBytes) {
@@ -255,15 +459,18 @@ func (r *Root) observeFileMutation(ctx context.Context, plan FileMutationPlan, m
 	if !validFileMutationPlan(plan) {
 		return FileMutationObservation{}, ErrPath
 	}
+	if plan.Kind == FileMutationDelete && !validQuarantinePath(opts.QuarantineRoot) {
+		return FileMutationObservation{}, ErrPath
+	}
 	if plan.SourceBefore.Size > maxBytes {
 		return FileMutationObservation{}, ErrTooLarge
 	}
-	dirs, err := r.openMutationPlan(ctx, plan)
+	dirs, expectedDev, err := r.openMutationPlan(ctx, plan, opts)
 	if err != nil {
 		return FileMutationObservation{}, err
 	}
 	defer func() { err = errors.Join(err, dirs.close()) }()
-	observed, target, err := dirs.observe(ctx, r, plan, maxBytes)
+	observed, target, err := dirs.observe(ctx, r, plan, expectedDev, opts.AllowRemountedVolume, maxBytes)
 	if err != nil {
 		return FileMutationObservation{}, err
 	}
@@ -273,18 +480,96 @@ func (r *Root) observeFileMutation(ctx context.Context, plan FileMutationPlan, m
 	if !sync {
 		return observed, nil
 	}
-	if !observed.MatchesAfter(plan) {
+	if !observed.MatchesAfterWithDevice(plan, expectedDev) {
 		return observed, ErrConflict
 	}
-	if err := errors.Join(r.io.sync(target), syncTreeDir(dirs.source, r.io.sync), syncTreeDir(dirs.target, r.io.sync)); err != nil {
-		return observed, err
+	if !opts.ReadOnlyMount {
+		var syncErr error
+		if target != nil {
+			syncErr = r.io.sync(target)
+		}
+		syncErr = errors.Join(syncErr, syncTreeDir(dirs.source, r.io.sync), syncTreeDir(dirs.target, r.io.sync))
+		if plan.Stage != nil {
+			syncErr = errors.Join(syncErr, syncTreeDir(dirs.namespace, r.io.sync))
+		}
+		if syncErr != nil {
+			return observed, syncErr
+		}
 	}
-	confirmed, checked, err := dirs.observe(ctx, r, plan, maxBytes)
+	confirmed, checked, err := dirs.observe(ctx, r, plan, expectedDev, opts.AllowRemountedVolume, maxBytes)
 	if checked != nil {
 		defer checked.Close()
 	}
-	if err != nil || !confirmed.MatchesAfter(plan) {
+	if err != nil || !confirmed.MatchesAfterWithDevice(plan, expectedDev) {
 		return confirmed, errors.Join(ErrConflict, err)
 	}
 	return confirmed, nil
+}
+
+func (r *Root) CleanupMutationStage(ctx context.Context, plan FileMutationPlan, quarantineRoot string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !validFileMutationPlan(plan) || plan.Stage == nil {
+		return ErrPath
+	}
+	if err := r.checkRoot(); err != nil {
+		return err
+	}
+	expectedDev, err := r.verifyMutationRoot(plan.Root, false)
+	if err != nil {
+		return err
+	}
+	nsRoot, nsID, err := openQuarantineRoot(r.path, quarantineRoot, false)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrStage) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer nsRoot.Close()
+	if !sameMutationDir(plan.Stage.Namespace, nsID, expectedDev) {
+		return ErrStage
+	}
+	containerRoot, err := openDirAt(nsRoot, plan.Stage.Container.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.Join(ErrStage, err)
+	}
+	defer containerRoot.Close()
+	d := mutationDirs{namespace: nsRoot, target: containerRoot}
+	if err := d.verifyStage(plan.Stage, expectedDev); err != nil {
+		return err
+	}
+	err = cleanupStageDirs(nsRoot, containerRoot, plan.Stage, r.io.sync)
+	if errors.Is(err, syscall.EROFS) {
+		return nil
+	}
+	return err
+}
+
+func cleanupStageDirs(namespace, container *os.Root, stage *FileMutationStage, sync func(*os.File) error) error {
+	containerInfo, err := container.Stat(".")
+	if err != nil {
+		return err
+	}
+	slotInfo, err := container.Lstat(stage.Slot)
+	if err == nil {
+		if !slotInfo.Mode().IsRegular() {
+			return ErrStage
+		}
+		if err := container.Remove(stage.Slot); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := syncTreeDir(container, sync); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := (mutationDirs{namespace: namespace, target: container}).checkStageEntries(stage, false); err != nil {
+		return err
+	}
+	return errors.Join(removeStage(namespace, stage.Container.Path, containerInfo), syncTreeDir(namespace, sync))
 }

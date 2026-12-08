@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -18,7 +19,7 @@ func mutationRequest(t *testing.T, root *Root, source, destination string) FileM
 	t.Helper()
 	snapshot, err := root.ReadChunk(context.Background(), source, 0, 1, "")
 	must(t, err)
-	return FileMutationRequest{Source: source, Destination: destination, ExpectedRevision: snapshot.Revision}
+	return FileMutationRequest{Kind: FileMutationRename, Source: source, Destination: destination, ExpectedRevision: snapshot.Revision}
 }
 
 func missingMutationFile(t *testing.T, name string) {
@@ -263,5 +264,187 @@ func TestFileMutationDetectsSourceRecreatedWhileSyncing(t *testing.T) {
 	assertDisk(t, target, "old inode", 0600)
 	if observed, err := root.VerifyFileMutation(ctx, p.Plan(), mutationFixtureLimit); !errors.Is(err, ErrConflict) || observed.MatchesAfter(p.Plan()) {
 		t.Fatalf("reconciliation accepted recreated source: %+v, %v", observed, err)
+	}
+}
+
+func TestFileMutationDeleteOutOfWorktreeQuarantineAndRecovery(t *testing.T) {
+	root, dir := fixture(t)
+	ctx := context.Background()
+	quarantine := filepath.Join(filepath.Dir(dir), "quarantine-out")
+	sub := filepath.Join(dir, "sub")
+	must(t, os.Mkdir(sub, 0700))
+	sourceRel := "sub/victim.bin"
+	sourcePath := filepath.Join(dir, sourceRel)
+	data := []byte{0xde, 0xad, 0xbe, 0xef, 1, 2, 3}
+	must(t, os.WriteFile(sourcePath, data, 0640))
+	origInfo := trustedInfo(t, sourcePath)
+
+	snap, err := root.ReadChunk(ctx, sourceRel, 0, 1, "")
+	must(t, err)
+
+	for _, badQ := range []string{
+		"",
+		"relative/path",
+		filepath.Join(dir, ".inside-q"),
+		dir,
+		filepath.Dir(dir),
+	} {
+		if _, err := root.PrepareFileMutation(ctx, FileMutationRequest{
+			Kind: FileMutationDelete, Source: sourceRel, QuarantineRoot: badQ, ExpectedRevision: snap.Revision,
+		}, mutationFixtureLimit); err == nil {
+			t.Fatalf("accepted unsafe quarantine root %q", badQ)
+		}
+	}
+
+	p, err := root.PrepareFileMutation(ctx, FileMutationRequest{
+		Kind: FileMutationDelete, Source: sourceRel, QuarantineRoot: quarantine, ExpectedRevision: snap.Revision,
+	}, mutationFixtureLimit)
+	must(t, err)
+	plan := p.Plan()
+	if plan.Kind != FileMutationDelete || plan.Stage == nil || plan.Stage.Container.Path == "" {
+		t.Fatalf("unexpected delete plan: %+v", plan)
+	}
+
+	receipt, err := p.Publish(ctx)
+	must(t, err)
+	if receipt.Stage != StageDone || receipt.Effect != EffectApplied || receipt.BeforeSHA256 != digest(string(data)) ||
+		receipt.AfterSHA256 != "" || receipt.RecoveryPath != plan.Stage.Container.Path {
+		t.Fatalf("delete receipt = %+v", receipt)
+	}
+	must(t, p.CloseRetainingStage())
+
+	missingMutationFile(t, sourcePath)
+	assertNoStage(t, dir)
+	assertNoStage(t, sub)
+
+	opts := FileMutationObserveOptions{QuarantineRoot: quarantine}
+	after, err := root.VerifyFileMutationWithOptions(ctx, plan, mutationFixtureLimit, opts)
+	must(t, err)
+	if !after.MatchesAfter(plan) || after.MatchesBefore(plan) || after.Stage == nil {
+		t.Fatalf("retained delete stage did not verify: %+v", after)
+	}
+	quarantinedSlot := filepath.Join(quarantine, plan.Stage.Container.Path, plan.Stage.Slot)
+	if !os.SameFile(origInfo, trustedInfo(t, quarantinedSlot)) {
+		t.Fatalf("quarantine did not hold original inode")
+	}
+
+	must(t, os.WriteFile(sourcePath, data, 0640))
+	if third, err := root.ObserveFileMutationWithOptions(ctx, plan, mutationFixtureLimit, opts); err != nil || third.MatchesAfter(plan) || third.MatchesBefore(plan) {
+		t.Fatalf("third state matched unexpectedly: %+v %v", third, err)
+	}
+	must(t, os.Remove(sourcePath))
+
+	must(t, root.CleanupMutationStage(ctx, plan, quarantine))
+	if entries, err := os.ReadDir(quarantine); err != nil || len(entries) != 0 {
+		t.Fatalf("quarantine container leaked after cleanup: %v %v", entries, err)
+	}
+}
+
+func TestFileMutationDeleteCloseBeforePublishRemovesStage(t *testing.T) {
+	root, dir := fixture(t)
+	ctx := context.Background()
+	quarantine := filepath.Join(filepath.Dir(dir), "quarantine-unpublished")
+	sourcePath := filepath.Join(dir, "keep.txt")
+	must(t, os.WriteFile(sourcePath, []byte("keep me"), 0600))
+	snap, err := root.ReadChunk(ctx, "keep.txt", 0, 1, "")
+	must(t, err)
+
+	p, err := root.PrepareFileMutation(ctx, FileMutationRequest{
+		Kind: FileMutationDelete, Source: "keep.txt", QuarantineRoot: quarantine, ExpectedRevision: snap.Revision,
+	}, mutationFixtureLimit)
+	must(t, err)
+	must(t, p.Close())
+
+	assertDisk(t, sourcePath, "keep me", 0600)
+	if entries, err := os.ReadDir(quarantine); err != nil || len(entries) != 0 {
+		t.Fatalf("unpublished close left stage dirs: %v %v", entries, err)
+	}
+}
+
+func TestFileMutationDeleteHappyPathCleanupPublishedStage(t *testing.T) {
+	root, dir := fixture(t)
+	ctx := context.Background()
+	quarantine := filepath.Join(filepath.Dir(dir), "quarantine-done")
+	sourcePath := filepath.Join(dir, "gone.txt")
+	must(t, os.WriteFile(sourcePath, []byte("bye"), 0600))
+	snap, err := root.ReadChunk(ctx, "gone.txt", 0, 1, "")
+	must(t, err)
+
+	p, err := root.PrepareFileMutation(ctx, FileMutationRequest{
+		Kind: FileMutationDelete, Source: "gone.txt", QuarantineRoot: quarantine, ExpectedRevision: snap.Revision,
+	}, mutationFixtureLimit)
+	must(t, err)
+	defer p.Close()
+
+	rc, err := p.Publish(ctx)
+	must(t, err)
+	if rc.Stage != StageDone {
+		t.Fatalf("receipt = %+v", rc)
+	}
+	must(t, p.CleanupPublishedStage())
+	must(t, p.Close())
+	missingMutationFile(t, sourcePath)
+	if entries, err := os.ReadDir(quarantine); err != nil || len(entries) != 0 {
+		t.Fatalf("CleanupPublishedStage leaked container: %v %v", entries, err)
+	}
+}
+
+func TestFileMutationDeleteCrossDeviceAndRemountedVolumeMatching(t *testing.T) {
+	root, dir := fixture(t)
+	ctx := context.Background()
+	quarantine := filepath.Join(filepath.Dir(dir), "quarantine-remount")
+	sourcePath := filepath.Join(dir, "item.bin")
+	data := []byte("volume item bytes")
+	must(t, os.WriteFile(sourcePath, data, 0600))
+	snap, err := root.ReadChunk(ctx, "item.bin", 0, 1, "")
+	must(t, err)
+
+	p, err := root.PrepareFileMutation(ctx, FileMutationRequest{
+		Kind: FileMutationDelete, Source: "item.bin", QuarantineRoot: quarantine, ExpectedRevision: snap.Revision,
+	}, mutationFixtureLimit)
+	must(t, err)
+	plan := p.Plan()
+	rc, err := p.Publish(ctx)
+	must(t, err)
+	if rc.Stage != StageDone {
+		t.Fatalf("publish = %+v", rc)
+	}
+	must(t, p.CloseRetainingStage())
+
+	opts := FileMutationObserveOptions{QuarantineRoot: quarantine, ReadOnlyMount: true}
+	obs, err := root.VerifyFileMutationWithOptions(ctx, plan, mutationFixtureLimit, opts)
+	must(t, err)
+	if !obs.MatchesAfter(plan) || obs.MatchesBefore(plan) {
+		t.Fatalf("read-only verify failed: %+v", obs)
+	}
+
+	syntheticPlan := plan
+	syntheticPlan.Root.Dev = plan.Root.Dev + 100
+	syntheticPlan.SourceParent.Dev = syntheticPlan.Root.Dev
+	syntheticPlan.SourceBefore.Dev = syntheticPlan.Root.Dev
+	syntheticPlan.Stage = &FileMutationStage{
+		Namespace: FileMutationDirectory{Path: plan.Stage.Namespace.Path, Dev: syntheticPlan.Root.Dev, Ino: plan.Stage.Namespace.Ino},
+		Container: FileMutationDirectory{Path: plan.Stage.Container.Path, Dev: syntheticPlan.Root.Dev, Ino: plan.Stage.Container.Ino},
+		Slot:      plan.Stage.Slot,
+	}
+	if _, err := root.ObserveFileMutationWithOptions(ctx, syntheticPlan, mutationFixtureLimit, FileMutationObserveOptions{QuarantineRoot: quarantine}); !errors.Is(err, ErrRootChanged) {
+		t.Fatalf("strict dev check accepted mismatched device: %v", err)
+	}
+	remountOpts := FileMutationObserveOptions{QuarantineRoot: quarantine, AllowRemountedVolume: true, ReadOnlyMount: true}
+	remountObs, err := root.VerifyFileMutationWithOptions(ctx, syntheticPlan, mutationFixtureLimit, remountOpts)
+	must(t, err)
+	if remountObs.MatchesAfter(syntheticPlan) || !remountObs.MatchesAfterWithDevice(syntheticPlan, root.RootDevice()) {
+		t.Fatalf("remounted device matching unexpected: %+v", remountObs)
+	}
+	must(t, root.CleanupMutationStage(ctx, plan, quarantine))
+
+	cross := &PreparedFileMutation{
+		root: root,
+		plan: FileMutationPlan{Kind: FileMutationDelete, SourceBefore: CreateTreeEffect{Dev: plan.Root.Dev + 1}},
+	}
+	err = cross.prepareQuarantine(quarantine)
+	_ = cross.dirs.close()
+	if !errors.Is(err, syscall.EXDEV) {
+		t.Fatalf("cross-device quarantine err = %v, want EXDEV", err)
 	}
 }

@@ -77,9 +77,9 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 			EntityType: "submission", EntityID: out.ID, Payload: auditPayload(seal), CreatedAt: out.CreatedAt}); err != nil {
 			return out, err
 		}
-		if err := attachNativeVerificationSubmission(tx, attempt, out); err != nil {
-			return out, err
-		}
+	}
+	if err := attachNativeVerificationSubmission(tx, attempt, out); err != nil {
+		return out, err
 	}
 	if len(grantIDs) != 0 {
 		proof := struct {

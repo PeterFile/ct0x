@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"agentworkspace/internal/artifactfs"
@@ -70,6 +71,8 @@ func workspaceFileError(err error) error {
 	switch {
 	case errors.Is(err, workspacefs.ErrConflict), errors.Is(err, workspacefs.ErrRootChanged), errors.Is(err, fs.ErrExist):
 		return domain.Conflict
+	case errors.Is(err, syscall.EXDEV):
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "目标文件与安全隔离容器不在同一文件系统，无法执行原子删除"}
 	case errors.Is(err, workspacefs.ErrPath), errors.Is(err, workspacefs.ErrRange), errors.Is(err, workspacefs.ErrHash), errors.Is(err, workspacefs.ErrTooLarge):
 		return domain.Invalid
 	case errors.Is(err, workspacefs.ErrNotDirectory), errors.Is(err, workspacefs.ErrNotRegular), errors.Is(err, fs.ErrPermission):
