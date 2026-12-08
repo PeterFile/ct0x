@@ -332,3 +332,169 @@ func TestNonWorktreePureTextTaskDoesNotRequireNativeVerifier(t *testing.T) {
 		t.Fatalf("pure text verification failed: %+v %v", pending, err)
 	}
 }
+
+func TestNonWorktreeWorkspaceMutationAndArtifactCannotBypassPinnedSnapshot(t *testing.T) {
+	f := newFixture(t)
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "app.txt"), []byte("initial content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var verificationReady atomic.Bool
+	verificationReady.Store(false)
+	scratch := t.TempDir()
+	provider := nonWorktreeVerifierProvider{
+		testProvider: f.p, nativeAuthor: false, verificationReady: &verificationReady, darwinMode: "succeeded",
+	}
+	cfg := f.serviceConfig
+	cfg.DataDir = t.TempDir()
+	service, err := platform.New(cfg, f.db, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	f.s = service
+
+	project, err := service.CreateProject(f.ctx, domain.ProjectInput{Name: "混交项目", RootPath: workspace}, key("mix nonwt project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := service.CreateChannel(f.ctx, project.ID, domain.ChannelInput{Name: "协作"}, key("mix nonwt channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
+	writer := f.member(t, "作者", domain.Permanent)
+	verifier := f.member(t, "独立验证", domain.Permanent)
+	task, grant := f.authorizeWrite(t, writer, workspace)
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		task.VerificationRequired = true
+		return tx.SaveTask(task)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := service.StartAttempt(f.ctx, f.scope, task.ID, domain.AttemptInput{}, key("mix nonwt attempt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	note := "补充说明文本"
+	artifact, err := service.PublishArtifact(f.ctx, f.scope, domain.PublishInput{
+		Name: "附带说明", Content: &note, SourceTaskID: task.ID,
+	}, key("mix artifact"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	api := libraryAPI(t, f)
+	authorReady, verifierReady := make(chan nonWorktreeRun, 1), make(chan nonWorktreeRun, 1)
+	authorRelease, verifierRelease := make(chan struct{}), make(chan struct{})
+	f.p.run = func(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		pinned := strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath)
+		at := time.Now().UTC()
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, FinishedAt: &at}
+		if err := event(domain.ProviderEvent{Process: &process}); err != nil {
+			return receipt, err
+		}
+		if !pinned {
+			if err := event(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "mix-author"}); err != nil {
+				return receipt, err
+			}
+			identity, err := service.AuthenticateMember(ctx, req.MCPToken)
+			if err == nil {
+				_, err = policyMCP[domain.ToolEditWorkspaceFileResult](t, api, req.MCPToken, domain.ToolEditWorkspaceFile, domain.ToolEditWorkspaceFileInput{
+					ToolWrite: domain.ToolWrite{IdempotencyKey: "mix-mcp-write"}, WriteGrantID: grant.ID, Path: "created.txt", Base64: "ZnJvemVuIG1jcA==",
+				})
+			}
+			authorReady <- nonWorktreeRun{request: req, identity: identity, err: err}
+			select {
+			case <-authorRelease:
+			case <-ctx.Done():
+			}
+			return receipt, err
+		}
+		if req.DarwinVerification != nil {
+			lease := domain.DarwinVerificationLease{Target: *req.DarwinVerification, ScopeHash: req.NativeScope.Fingerprint(), Control: process,
+				Worker: domain.ProcessIdentity{PID: 99, PGID: 99, BootID: process.BootID, StartedAt: "darwin-verifier"}, ScratchDir: scratch, ScratchKey: "scratch-key"}
+			if err := event(domain.ProviderEvent{DarwinVerification: &lease}); err != nil {
+				return receipt, err
+			}
+			receipt.DarwinVerification = &domain.DarwinVerificationReceipt{Lease: lease}
+		} else {
+			lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
+				PID: 98, BootID: process.BootID, StartedAt: "verifier", PIDNamespace: "3", NetworkNamespace: "4", LandlockABI: 6,
+			}}
+			if err := event(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
+				return receipt, err
+			}
+			receipt.NativeWorker = &domain.NativeWorkerReceipt{Lease: lease, Drained: true}
+		}
+		if err := event(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "mix-verifier"}); err != nil {
+			return receipt, err
+		}
+		identity, err := service.AuthenticateVerifier(ctx, req.MCPToken)
+		if err == nil {
+			got, readErr := os.ReadFile(filepath.Join(req.CWD, "created.txt"))
+			if readErr != nil || string(got) != "frozen mcp" {
+				err = fmt.Errorf("verifier saw wrong created.txt: %q %v", got, readErr)
+			} else if _, err = service.CallVerifierTool(ctx, identity, domain.MemberCall{
+				Name:  domain.ToolReadArtifact,
+				Input: domain.ToolVerifierReadArtifactInput{ArtifactRef: domain.ArtifactRef{ArtifactID: artifact.ArtifactID, VersionID: artifact.ID}},
+			}); err == nil {
+				if cmdErr := event(domain.ProviderEvent{VerificationCommand: &domain.NativeVerificationCommand{
+					ItemID: "cmd-mix", CommandSHA256: key("go test ./...").PayloadSHA256, ExitCode: 0,
+				}}); cmdErr != nil {
+					err = cmdErr
+				} else {
+					_, err = service.CallVerifierTool(ctx, identity, domain.MemberCall{
+						Name: domain.ToolRecordVerification,
+						Input: domain.ToolRecordVerificationInput{
+							ToolWrite: domain.ToolWrite{IdempotencyKey: "mix verdict"},
+							Outcome:   domain.VerificationPassed, Evidence: "已核验含工作区写入与成果的快照",
+						},
+						PayloadSHA256: key("mix verdict").PayloadSHA256,
+					})
+				}
+			}
+		}
+		verifierReady <- nonWorktreeRun{request: req, identity: identity, err: err}
+		select {
+		case <-verifierRelease:
+		case <-ctx.Done():
+		}
+		return receipt, err
+	}
+	if err := service.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	author := receiveNonWorktreeRun(t, authorReady)
+	sub, err := service.Submit(f.ctx, f.scope, task.ID, domain.SubmissionInput{
+		AttemptID: a.ID, Summary: "带工作区写入与成果提交",
+		Artifacts: []domain.ArtifactRef{{ArtifactID: artifact.ArtifactID, VersionID: artifact.ID}},
+	}, key("mix submit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.RequestVerification(f.ctx, f.scope, task.ID, domain.VerificationRequestInput{
+		SubmissionID: sub.ID, VerifierMemberID: verifier.ID,
+	}, key("mix early verify")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("verification bypassed directory snapshot despite workspace mutation: %v", err)
+	}
+	close(authorRelease)
+	waitNonWorktreeState(t, service, author.identity.TurnID, domain.RunSucceeded)
+	if err := os.WriteFile(filepath.Join(workspace, "created.txt"), []byte("tampered live bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	verificationReady.Store(true)
+	if _, err := service.RequestVerification(f.ctx, f.scope, task.ID, domain.VerificationRequestInput{
+		SubmissionID: sub.ID, VerifierMemberID: verifier.ID,
+	}, key("mix final verify")); err != nil {
+		t.Fatal(err)
+	}
+	check := receiveNonWorktreeRun(t, verifierReady)
+	if check.request.CWD == workspace || !strings.Contains(check.request.CWD, "/verification-trees/") {
+		t.Fatalf("verifier ran outside frozen snapshot: %s", check.request.CWD)
+	}
+	close(verifierRelease)
+	waitNonWorktreeState(t, service, check.identity.TurnID, domain.RunSucceeded)
+}

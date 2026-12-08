@@ -3,6 +3,8 @@
 package workspacefs
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/artifactfs"
 	"agentworkspace/internal/domain"
@@ -159,6 +162,79 @@ func TestPinnedDirectorySnapshotSecurityRejections(t *testing.T) {
 		cmd := exec.Command("ls", tree.Path)
 		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "main.txt") {
 			t.Fatalf("unexpected tree listing: %s %v", out, err)
+		}
+	})
+
+	t.Run("multi-hop escaping symlink rejected in seal", func(t *testing.T) {
+		src := filepath.Join(base, "multihop-seal")
+		must(t, os.MkdirAll(filepath.Join(src, "d1", "d2"), 0700))
+		must(t, os.Symlink("../..", filepath.Join(src, "d1", "d2", "up")))
+		must(t, os.Symlink("up/../../../codex-home/auth.json", filepath.Join(src, "d1", "d2", "escape")))
+		if _, err := SealPinnedDirectorySnapshot(ctx, src, store, binding); !errors.Is(err, ErrPinnedVerificationInvalid) {
+			t.Fatalf("multi-hop escaping symlink err = %v, want ErrPinnedVerificationInvalid", err)
+		}
+
+		srcMissing := filepath.Join(base, "multihop-seal-missing")
+		must(t, os.MkdirAll(filepath.Join(srcMissing, "d1", "d2"), 0700))
+		must(t, os.Symlink("../..", filepath.Join(srcMissing, "d1", "d2", "up")))
+		must(t, os.Symlink("up/../../../does-not-exist", filepath.Join(srcMissing, "d1", "d2", "escape_missing")))
+		if _, err := SealPinnedDirectorySnapshot(ctx, srcMissing, store, binding); !errors.Is(err, ErrPinnedVerificationInvalid) {
+			t.Fatalf("multi-hop missing outside symlink err = %v, want ErrPinnedVerificationInvalid", err)
+		}
+	})
+
+	t.Run("multi-hop escaping symlink rejected in materialize", func(t *testing.T) {
+		root, err := openPinnedVerificationPrivateRoot(store)
+		must(t, err)
+		artStore, err := artifactfs.New(root, pinnedVerificationPackBytes)
+		must(t, err)
+		_ = root.Close()
+		defer artStore.Close()
+
+		var packBuf bytes.Buffer
+		tw := tar.NewWriter(&packBuf)
+		zeroTime := time.Unix(0, 0).UTC()
+		must(t, tw.WriteHeader(&tar.Header{Name: "d1", Typeflag: tar.TypeDir, Mode: 0755, ModTime: zeroTime}))
+		must(t, tw.WriteHeader(&tar.Header{Name: "d1/d2", Typeflag: tar.TypeDir, Mode: 0755, ModTime: zeroTime}))
+		must(t, tw.WriteHeader(&tar.Header{Name: "d1/d2/up", Typeflag: tar.TypeSymlink, Linkname: "../..", Mode: 0777, ModTime: zeroTime}))
+		must(t, tw.WriteHeader(&tar.Header{Name: "d1/d2/escape", Typeflag: tar.TypeSymlink, Linkname: "up/../../../outside", Mode: 0777, ModTime: zeroTime}))
+		must(t, tw.Close())
+
+		packBlob, err := artStore.Put(bytes.NewReader(packBuf.Bytes()))
+		must(t, err)
+		treeHash, err := digestSnapshotEntries([]snapshotManifestEntry{
+			{Path: "d1", Type: "dir", Mode: 0755},
+			{Path: "d1/d2", Type: "dir", Mode: 0755},
+			{Path: "d1/d2/up", Type: "symlink", Mode: uint32(os.ModeSymlink | 0777), Link: "../.."},
+			{Path: "d1/d2/escape", Type: "symlink", Mode: uint32(os.ModeSymlink | 0777), Link: "up/../../../outside"},
+		})
+		must(t, err)
+		manifest := pinnedVerificationManifest{
+			Version:      pinnedVerificationSnapshotVer,
+			Kind:         pinnedVerificationSnapshotKind,
+			Binding:      binding,
+			Tree:         treeHash,
+			ObjectFormat: "sha256",
+			PackSHA256:   packBlob.Hash,
+			PackSize:     packBlob.Size,
+		}
+		raw, err := json.Marshal(manifest)
+		must(t, err)
+		manifestBlob, err := artStore.Put(bytes.NewReader(raw))
+		must(t, err)
+		craftedRef := PinnedVerificationRef{SHA256: manifestBlob.Hash, Size: manifestBlob.Size, Tree: treeHash}
+		if _, err := MaterializePinnedVerification(ctx, store, matParent, craftedRef, binding); !errors.Is(err, ErrPinnedVerificationInvalid) {
+			t.Fatalf("materialize multi-hop escaping symlink err = %v, want ErrPinnedVerificationInvalid", err)
+		}
+	})
+
+	t.Run("symlink loop rejected", func(t *testing.T) {
+		src := filepath.Join(base, "loop")
+		must(t, os.MkdirAll(src, 0700))
+		must(t, os.Symlink("b", filepath.Join(src, "a")))
+		must(t, os.Symlink("a", filepath.Join(src, "b")))
+		if _, err := SealPinnedDirectorySnapshot(ctx, src, store, binding); !errors.Is(err, ErrPinnedVerificationInvalid) {
+			t.Fatalf("symlink loop err = %v, want ErrPinnedVerificationInvalid", err)
 		}
 	})
 }

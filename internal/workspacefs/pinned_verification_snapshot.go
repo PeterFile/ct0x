@@ -256,6 +256,19 @@ func writeDirectorySnapshotTar(ctx context.Context, srcRoot *os.Root, rootDev ui
 				if !validSnapshotSymlinkTarget(childRel, target) {
 					return ErrPinnedVerificationInvalid
 				}
+				resolved, statErr := srcRoot.Stat(childRel)
+				if statErr != nil {
+					if !errors.Is(statErr, os.ErrNotExist) {
+						return errors.Join(ErrPinnedVerificationInvalid, statErr)
+					}
+				} else {
+					if err := guard.check(resolved); err != nil {
+						return err
+					}
+					if rst, ok := resolved.Sys().(*syscall.Stat_t); !ok || uint64(rst.Dev) != rootDev {
+						return ErrPinnedVerificationInvalid
+					}
+				}
 				entries = append(entries, snapshotManifestEntry{
 					Path: childRel, Type: "symlink", Mode: uint32(os.ModeSymlink | 0777), Link: target,
 				})
@@ -417,6 +430,16 @@ func materializePinnedSnapshot(ctx context.Context, dest string, manifest pinned
 	treeHash, err := digestSnapshotEntries(entries)
 	if err != nil || treeHash != manifest.Tree {
 		return errors.Join(ErrPinnedVerificationInvalid, err)
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.Type == "symlink" {
+			if _, err := destRoot.Stat(entry.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return errors.Join(ErrPinnedVerificationInvalid, err)
+			}
+		}
 	}
 	return nil
 }

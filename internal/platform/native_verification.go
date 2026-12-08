@@ -207,9 +207,11 @@ func (s *Service) captureNonWorktreeVerificationTree(ctx context.Context, job ru
 		if err != nil {
 			return err
 		}
-		if task.Mandate == nil || task.Assignment == nil || task.Assignment.MemberID != turn.MemberID ||
+		if task.Mandate == nil || len(task.Mandate.GrantIDs) == 0 ||
+			(task.Status != domain.TaskOpen && task.Status != domain.TaskSubmitted) ||
+			task.Assignment == nil || task.Assignment.MemberID != turn.MemberID ||
 			task.ActiveAttemptID != job.attempt.ID || task.Revision != job.attempt.TaskRevision {
-			return nativeVerificationUnavailable
+			return nil
 		}
 		if _, err := taskAuthority(r, turn.Scope, task); err != nil {
 			return err
@@ -330,6 +332,24 @@ func nativeVerificationTreeForSubmission(r domain.Reader, scope domain.Scope, su
 	return &tree, nil
 }
 
+func nonWorktreeSubmissionRequiresSnapshot(r domain.Reader, scope domain.Scope, task domain.TaskDetails, a domain.Attempt, sub domain.Submission) (bool, error) {
+	if a.TurnID != "" {
+		if _, err := r.NativeWorkerRecord(scope, a.TurnID); err == nil {
+			return true, nil
+		} else if !errors.Is(err, domain.NotFound) {
+			return false, err
+		}
+		ops, err := r.Operations(a.TurnID)
+		if err != nil {
+			return false, err
+		}
+		if len(ops) > 0 {
+			return true, nil
+		}
+	}
+	return task.WorkspaceWrite && len(sub.Artifacts) == 0, nil
+}
+
 func nativeNonWorktreeVerificationForSubmission(r domain.Reader, scope domain.Scope, a domain.Attempt, sub domain.Submission) (*domain.NativeVerificationTree, error) {
 	task, err := r.Task(scope, sub.TaskID)
 	if err != nil {
@@ -338,7 +358,24 @@ func nativeNonWorktreeVerificationForSubmission(r domain.Reader, scope domain.Sc
 	if task.Mandate == nil || len(task.Mandate.GrantIDs) == 0 {
 		return nil, nil
 	}
-	if a.State != domain.RunSucceeded || a.TaskID != sub.TaskID || a.TaskRevision != sub.TaskRevision || a.TurnID == "" {
+	if a.TaskID != sub.TaskID || a.TaskRevision != sub.TaskRevision {
+		return nil, nativeVerificationUnavailable
+	}
+	requiresSnapshot, err := nonWorktreeSubmissionRequiresSnapshot(r, scope, task, a, sub)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := r.NativeVerificationTree(scope, a.ID)
+	if errors.Is(err, domain.NotFound) {
+		if requiresSnapshot {
+			return nil, nativeVerificationUnavailable
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if a.State != domain.RunSucceeded || a.TurnID == "" {
 		return nil, nativeVerificationUnavailable
 	}
 	turn, err := r.Turn(a.TurnID)
@@ -348,31 +385,17 @@ func nativeNonWorktreeVerificationForSubmission(r domain.Reader, scope domain.Sc
 	if turn.State != domain.RunSucceeded || turn.Scope != scope {
 		return nil, nativeVerificationUnavailable
 	}
-	project, err := r.Project(scope.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	tree, err := r.NativeVerificationTree(scope, a.ID)
-	if errors.Is(err, domain.NotFound) {
-		_, hasGrant, grantErr := nonWorktreeVerificationGrant(r, turn, task, project)
-		if grantErr != nil {
-			return nil, grantErr
-		}
-		if hasGrant || task.WorkspaceWrite {
-			return nil, nativeVerificationUnavailable
-		}
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	if tree.SnapshotKind != domain.VerificationSnapshotDirectory || tree.Scope != scope || tree.TaskID != sub.TaskID ||
 		tree.TaskRevision != sub.TaskRevision || tree.AttemptID != a.ID || tree.AuthorTurnID != turn.ID ||
 		tree.Seal.BaseCommit != "" || tree.Seal.Revision == "" || tree.Seal.Tree != tree.Pack.Tree ||
 		len(tree.Pack.SHA256) != 64 || tree.Pack.Size <= 0 {
 		return nil, nativeVerificationUnavailable
 	}
-	if turn.Receipt != nil && turn.Receipt.NativeWorker != nil {
+	_, workerErr := r.NativeWorkerRecord(scope, a.TurnID)
+	if workerErr != nil && !errors.Is(workerErr, domain.NotFound) {
+		return nil, workerErr
+	}
+	if workerErr == nil || (turn.Receipt != nil && turn.Receipt.NativeWorker != nil) {
 		if _, err := matchedNativeWorker(r, turn, turn.Receipt); errors.Is(err, domain.NotFound) {
 			return nil, nativeVerificationUnavailable
 		} else if err != nil {

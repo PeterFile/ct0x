@@ -206,7 +206,10 @@ func piNativeTestRootKey(t *testing.T, path string) string {
 }
 
 func TestPiKernelRunVerificationOnlySetForVerifierScope(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "broker")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	tools, err := newPiNativeTools(dir)
 	if err != nil {
 		t.Fatal(err)
