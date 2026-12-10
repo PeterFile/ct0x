@@ -491,3 +491,45 @@ func TestGenericAdapterRejectsForgedMCPBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestAdapterTelemetryAndPromptCacheMeta(t *testing.T) {
+	t.Run("non-interactive/telemetry", func(t *testing.T) {
+		p, req := genericFixture(t, "non-interactive", "telemetry")
+		req.ContextGeneration = "ni-gen-1"
+		req.PromptCacheKey = fixturePromptCacheKey
+		got, err := p.Run(context.Background(), req, func(domain.ProviderEvent) error { return nil })
+		if err != nil || got.State != domain.RunSucceeded || got.Text != "reply" {
+			t.Fatalf("unexpected receipt: %+v, err=%v", got, err)
+		}
+		if got.Usage == nil || got.Usage.InputTokens != 12 || got.Usage.CacheReadTokens != 4 || got.Usage.OutputTokens != 7 {
+			t.Fatalf("usage = %+v", got.Usage)
+		}
+		if got.ContextWindow == nil || got.ContextWindow.Model != "ni-model" || got.ContextWindow.Generation != "ni-gen-1" ||
+			got.ContextWindow.WindowTokens != 64000 || got.ContextWindow.LatestTokens == nil || *got.ContextWindow.LatestTokens != 16 {
+			t.Fatalf("contextWindow = %+v", got.ContextWindow)
+		}
+		if got.Provider == nil || got.Provider.PromptCacheKeyApplied == nil || !*got.Provider.PromptCacheKeyApplied {
+			t.Fatalf("provider evidence = %+v", got.Provider)
+		}
+	})
+
+	t.Run("non-interactive/telemetry-bad-usage", func(t *testing.T) {
+		p, req := genericFixture(t, "non-interactive", "telemetry-bad-usage")
+		got, err := p.Run(context.Background(), req, func(domain.ProviderEvent) error { return nil })
+		if got.State != domain.RunUnknown || err == nil {
+			t.Fatalf("expected invalid telemetry to yield RunUnknown + error, got %+v err=%v", got, err)
+		}
+	})
+
+	t.Run("acp/prompt-cache-meta", func(t *testing.T) {
+		p, req := genericFixture(t, "acp", "prompt-cache-meta")
+		req.PromptCacheKey = fixturePromptCacheKey
+		got, err := p.Run(context.Background(), req, func(domain.ProviderEvent) error { return nil })
+		if err != nil || got.State != domain.RunSucceeded {
+			t.Fatalf("acp prompt-cache-meta = %+v, err=%v", got, err)
+		}
+		if got.Provider == nil || got.Provider.PromptCacheKeyApplied == nil || !*got.Provider.PromptCacheKeyApplied {
+			t.Fatalf("expected PromptCacheKeyApplied=true from _meta, got %+v", got.Provider)
+		}
+	})
+}

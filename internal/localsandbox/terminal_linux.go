@@ -111,8 +111,12 @@ func runTerminalHelper(fd, pidfd int, plan launchPlan, receipt Receipt) error {
 		return fmt.Errorf("终端子进程未确认内核隔离")
 	}
 	receipt.LandlockABI = int(abi[0])
-	if err := authorizeHelper(fd, pidfd, receipt); err != nil {
+	env, err := authorizeHelper(fd, pidfd, receipt)
+	if err != nil {
 		return err
+	}
+	if len(env) != 0 {
+		return fmt.Errorf("终端沙箱收到意外的启动环境")
 	}
 	if _, err := permit.Write([]byte{permitByte}); err != nil {
 		return err

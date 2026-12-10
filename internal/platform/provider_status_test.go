@@ -449,6 +449,77 @@ func TestProviderPromptCacheEvidenceUsesObservedModel(t *testing.T) {
 	}
 }
 
+func TestNonPiProviderPromptCacheEvidenceAndReprobePersistence(t *testing.T) {
+	p := &statusTestProvider{testProvider: &testProvider{runs: make(chan domain.RunRequest, 1)}}
+	observations := make(chan domain.ProviderRunEvidence, 1)
+	p.run = func(ctx context.Context, _ domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		select {
+		case evidence := <-observations:
+			if err := event(domain.ProviderEvent{Process: &process, Selection: evidence.Selection}); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+			return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, Text: "完成",
+				Usage: &domain.Usage{InputTokens: 1}, Provider: &evidence}, nil
+		case <-ctx.Done():
+			return domain.ExecutionReceipt{}, ctx.Err()
+		}
+	}
+	claudeStatus := domain.ProviderStatus{
+		ID: "claude", Name: "Claude Code", Path: "/provider/claude", Version: "2.1.331",
+		Transport: "stream-json", ExecutableIdentity: "claude-exec-1",
+		Install: domain.InstallPresent, Account: domain.AccountLoggedIn, Connectivity: domain.ConnectivityUnchecked,
+		CheckedAt: time.Unix(100, 0).UTC(),
+	}
+	f, _, _ := newProviderStatusService(t, p)
+	p.selected.Store(claudeStatus)
+	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{
+		Name: "Claude成员", Role: "协作", ProviderID: claudeStatus.ID, Lifecycle: domain.Permanent,
+	}, key("claude member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, next := range []struct {
+		applied *bool
+		want    bool
+	}{
+		{new(true), true},
+		{nil, true},
+		{new(false), false},
+	} {
+		at := time.Unix(int64(200+i), 0).UTC()
+		observations <- domain.ProviderRunEvidence{
+			Selection: claudeStatus.Selection(), ObservedAt: at,
+			Outcome: domain.ModelResponse, Trust: domain.ProviderSandbox,
+			PromptCacheKeyApplied: next.applied,
+		}
+		message := fmt.Sprintf("非Pi缓存 %d", i)
+		f.message(t, domain.MessageInput{Content: message, RecipientMemberIDs: []domain.ID{member.ID}}, key(message))
+		select {
+		case <-p.runs:
+		case <-time.After(5 * time.Second):
+			t.Fatal("claude run did not start")
+		}
+		if next.applied != nil {
+			waitFor(t, func() bool {
+				actual := readProviderStatus(t, f.s)
+				return actual.CapabilityObservedAt != nil && actual.CapabilityObservedAt.Equal(at)
+			})
+		} else {
+			waitProviderRun(t, f, member.ID, domain.RunSucceeded)
+		}
+		if actual := readProviderStatus(t, f.s); actual.Capabilities.PromptCacheKey != next.want {
+			t.Fatalf("run %d PromptCacheKey = %t, want %t", i, actual.Capabilities.PromptCacheKey, next.want)
+		}
+		reprobed, err := f.s.ReprobeProviders(f.ctx)
+		if err != nil || len(reprobed) != 1 || reprobed[0].Capabilities.PromptCacheKey != next.want {
+			t.Fatalf("run %d reprobe PromptCacheKey = %+v, want %t, err=%v", i, reprobed, next.want, err)
+		}
+	}
+}
+
 func checkProviderStatusEvidence(status domain.ProviderStatus, outcome string, second int64, trust domain.TrustLevel) error {
 	raw, err := json.Marshal(status)
 	if err != nil {

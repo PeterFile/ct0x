@@ -30,6 +30,7 @@ var piModelMismatch = domain.Problem{Code: domain.PreconditionFailed, Message: "
 type piAccountBinding struct {
 	model, defaultModel domain.PiModel
 	source              string
+	api, baseURL        string
 }
 
 func (a piAccountBinding) alternateModel(ref string) domain.PiModel {

@@ -29,10 +29,16 @@ type bindRoot struct {
 	Write  bool
 }
 
+type readOnlyBindMount struct {
+	bindRoot
+	Target string
+}
+
 type launchPlan struct {
 	Roots                []bindRoot
 	ReadFiles            []string
 	ReadOnlyFiles        []bindRoot
+	ReadOnlyBinds        []readOnlyBindMount
 	Executable           bindRoot
 	AuxiliaryExecutables []bindRoot
 	IsolateCompanion     bool
@@ -185,6 +191,10 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 	if err != nil {
 		return nil, err
 	}
+	plan.ReadOnlyBinds, err = kernelReadOnlyBinds(spec, private, protected)
+	if err != nil {
+		return nil, err
+	}
 	if spec.WorktreeGit != nil {
 		plan.WorktreeGit, err = kernelWorktreeGit(*spec.WorktreeGit, cwd, private, spec.WritableRoots, plan.Roots, protected)
 		if err != nil {
@@ -226,6 +236,10 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 	}
 	for _, marker := range plan.ReadOnlyFiles {
 		argv = append(argv, "--ro-bind", marker.Path, marker.Path)
+	}
+	for _, roBind := range plan.ReadOnlyBinds {
+		argv = append(argv, "--ro-bind", roBind.Path, roBind.Target)
+		plan.ReadFiles = append(plan.ReadFiles, roBind.Target)
 	}
 	if view := plan.WorktreeGit; view != nil {
 		argv = append(argv, "--ro-bind", view.Directory.Path, view.Directory.Path,
@@ -312,6 +326,38 @@ func kernelReadOnlyFiles(spec Spec, protected []string) ([]bindRoot, error) {
 			return nil, err
 		}
 		mounts = append(mounts, mount)
+	}
+	return mounts, nil
+}
+
+func kernelReadOnlyBinds(spec Spec, private string, protected []string) ([]readOnlyBindMount, error) {
+	if len(spec.ReadOnlyBinds) == 0 {
+		return nil, nil
+	}
+	mounts := make([]readOnlyBindMount, 0, len(spec.ReadOnlyBinds))
+	seen := make(map[string]struct{}, len(spec.ReadOnlyBinds))
+	for _, entry := range spec.ReadOnlyBinds {
+		if !filepath.IsAbs(entry.Source) || filepath.Clean(entry.Source) != entry.Source ||
+			!filepath.IsAbs(entry.Target) || filepath.Clean(entry.Target) != entry.Target ||
+			!within(private, entry.Target) || entry.Target == private {
+			return nil, fmt.Errorf("只读绑定路径无效")
+		}
+		if _, dup := seen[entry.Target]; dup {
+			return nil, fmt.Errorf("重复的只读绑定目标: %s", entry.Target)
+		}
+		seen[entry.Target] = struct{}{}
+		source, err := filepath.EvalSymlinks(entry.Source)
+		if err != nil {
+			return nil, err
+		}
+		if err := exclude(source, protected); err != nil {
+			return nil, err
+		}
+		mount, err := identify(source, false)
+		if err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, readOnlyBindMount{bindRoot: mount, Target: entry.Target})
 	}
 	return mounts, nil
 }

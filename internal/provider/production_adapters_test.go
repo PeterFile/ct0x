@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -130,7 +133,7 @@ func TestProductionAdapterConfigIsClosed(t *testing.T) {
 		"null",
 		good,
 		"[" + strings.Replace(good, `"id":"local-test"`, `"id":"codex"`, 1) + "]",
-		"[" + strings.Replace(good, `"id":"local-test"`, `"id":"opencode"`, 1) + "]",
+		"[" + strings.Replace(good, `"id":"local-test"`, `"id":"pi"`, 1) + "]",
 		"[" + strings.Replace(good, `"path":"/missing-program"`, `"path":"../missing-program"`, 1) + "]",
 		"[" + strings.Replace(good, `"id":"local-test"`, `"id":"local-test","id":"another"`, 1) + "]",
 		"[" + strings.Replace(good, `"transport":"acp"`, `"transport":"shell"`, 1) + "]",
@@ -217,6 +220,247 @@ func (*fixtureRegistryNativeBase) SupportsNativeExecution(string) bool { return 
 func (b *fixtureRegistryNativeBase) InspectNativeWorker(_ context.Context, identity domain.NativeWorkerIdentity) (domain.ProcessState, error) {
 	b.worker = identity
 	return domain.ProcessAbsent, nil
+}
+
+func buildPolicyAdapterFixture(t *testing.T) string {
+	t.Helper()
+	srcDir := t.TempDir()
+	mainGo := filepath.Join(srcDir, "main.go")
+	outBin := filepath.Join(t.TempDir(), "policy-fixture")
+	const program = `package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+)
+
+func main() {
+	scanner := bufio.NewScanner(os.Stdin)
+	if !scanner.Scan() {
+		os.Exit(11)
+	}
+	var initReq struct{ ID int }
+	if json.Unmarshal(scanner.Bytes(), &initReq) != nil {
+		os.Exit(12)
+	}
+	enc := json.NewEncoder(os.Stdout)
+	_ = enc.Encode(map[string]any{
+		"jsonrpc": "2.0", "id": initReq.ID,
+		"result": map[string]any{
+			"protocolVersion": 1,
+			"agentCapabilities": map[string]any{
+				"mcpCapabilities": map[string]bool{"http": true},
+			},
+		},
+	})
+	if !scanner.Scan() {
+		os.Exit(13)
+	}
+	var newReq struct {
+		ID     int
+		Params struct {
+			CWD        string ` + "`json:\"cwd\"`" + `
+			MCPServers []struct {
+				URL     string ` + "`json:\"url\"`" + `
+				Headers []struct{ Name, Value string } ` + "`json:\"headers\"`" + `
+			} ` + "`json:\"mcpServers\"`" + `
+		}
+	}
+	if json.Unmarshal(scanner.Bytes(), &newReq) != nil {
+		os.Exit(14)
+	}
+	_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": newReq.ID, "result": map[string]string{"sessionId": "policy-sess"}})
+	if !scanner.Scan() {
+		os.Exit(15)
+	}
+	var promptReq struct {
+		ID     int
+		Params struct {
+			Prompt []struct{ Text string }
+		}
+	}
+	if json.Unmarshal(scanner.Bytes(), &promptReq) != nil || len(promptReq.Params.Prompt) == 0 {
+		os.Exit(16)
+	}
+	outside := promptReq.Params.Prompt[len(promptReq.Params.Prompt)-1].Text
+	_, err := os.ReadFile(outside)
+	var errno syscall.Errno
+	_ = errors.As(err, &errno)
+	if err := os.WriteFile(filepath.Join(newReq.Params.CWD, "outside-errno.txt"), fmt.Appendf(nil, "%d", errno), 0600); err != nil {
+		os.Exit(18)
+	}
+	want := os.ErrPermission
+	if runtime.GOOS == "linux" {
+		want = os.ErrNotExist
+	}
+	if !errors.Is(err, want) {
+		os.Exit(17)
+	}
+	if err := os.WriteFile(filepath.Join(newReq.Params.CWD, "workspace-written.txt"), []byte("ok"), 0600); err != nil {
+		os.Exit(18)
+	}
+	if len(newReq.Params.MCPServers) != 1 {
+		os.Exit(19)
+	}
+	srv := newReq.Params.MCPServers[0]
+	req, err := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(` + "`{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}`" + `))
+	if err != nil {
+		os.Exit(20)
+	}
+	for _, h := range srv.Headers {
+		req.Header.Set(h.Name, h.Value)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		os.Exit(21)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	text := fmt.Sprintf("policy_ok:%s:proxy=%t", strings.TrimSpace(string(body)), os.Getenv("HTTPS_PROXY") != "")
+	_ = enc.Encode(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "policy-sess",
+			"update": map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]string{"type": "text", "text": text},
+			},
+		},
+	})
+	_ = enc.Encode(map[string]any{"jsonrpc": "2.0", "id": promptReq.ID, "result": map[string]string{"stopReason": "end_turn"}})
+}
+`
+	if err := os.WriteFile(mainGo, []byte(program), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", outBin, mainGo)
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build policy fixture: %v\n%s", err, out)
+	}
+	resolved, err := filepath.EvalSymlinks(outBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
+	requireProductionOfflineSandbox(t)
+	_, offlineBody := buildProductionOfflineFixture(t)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "runtime-bound-offline")
+	if err := os.WriteFile(bin, offlineBody, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := json.Marshal([]map[string]any{{
+		"id":        "claude",
+		"name":      "Claude Offline Policy Test",
+		"path":      bin,
+		"version":   "2.1.0",
+		"transport": "acp",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := NewProductionRegistry(struct{ domain.Provider }{New("", "", dir)}, dir, string(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+
+	status, err := registry.ProbeProvider(t.Context(), "claude")
+	wantHash := sha256.Sum256(offlineBody)
+	if err != nil || status.Install != domain.InstallPresent || status.Name != "Claude Offline Policy Test" ||
+		status.ExecutableIdentity != "sha256:"+hex.EncodeToString(wantHash[:]) {
+		t.Fatalf("runtime-bound adapter status = %+v, err = %v", status, err)
+	}
+
+	if err := os.WriteFile(bin, []byte("swapped-binary"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	afterSwap, err := registry.ProbeProvider(t.Context(), "claude")
+	if err != nil || afterSwap.Install != domain.InstallIncompatible {
+		t.Fatalf("post-swap status = %+v, err = %v", afterSwap, err)
+	}
+	if _, runErr := registry.Run(t.Context(), domain.RunRequest{
+		ProviderID: "claude", SessionID: "s1", ClaimToken: "c1", Prompt: "test", CWD: dir,
+	}, func(domain.ProviderEvent) error { return nil }); !errors.Is(runErr, domain.Unavailable) {
+		t.Fatalf("expected swapped binary run failure, got err=%v", runErr)
+	}
+
+	policyBin := buildPolicyAdapterFixture(t)
+	policyDir := t.TempDir()
+	policyCfg, err := json.Marshal([]map[string]any{{
+		"id":        "opencode",
+		"name":      "OpenCode Policy Fixture",
+		"path":      policyBin,
+		"version":   "1.2.3",
+		"transport": "acp",
+		"workspace": true,
+		"mcp":       true,
+		"network":   true,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policyReg, err := NewProductionRegistry(struct{ domain.Provider }{New("", "", policyDir)}, policyDir, string(policyCfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = policyReg.Close() })
+
+	pStatus, err := policyReg.ProbeProvider(t.Context(), "opencode")
+	if err != nil || pStatus.Install != domain.InstallPresent || !pStatus.MCPToolRoute {
+		t.Fatalf("policy adapter status = %+v, err = %v", pStatus, err)
+	}
+
+	var mcpCalled atomic.Bool
+	mcpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != domain.MemberMCPPath || r.Header.Get("Authorization") != "Bearer policy-claim" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		mcpCalled.Store(true)
+		_, _ = w.Write([]byte("mcp-ok"))
+	}))
+	defer mcpServer.Close()
+	outside := filepath.Join(t.TempDir(), "outside-secret")
+	if err := os.WriteFile(outside, []byte("keep-private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	req := domain.RunRequest{
+		ProviderID:  "opencode",
+		SessionID:   "policy-run",
+		ClaimToken:  "policy-claim",
+		MCPToken:    "policy-claim",
+		MCPURL:      mcpServer.URL + domain.MemberMCPPath,
+		NetworkMode: domain.NetworkPublicEgress,
+		Prompt:      outside,
+		CWD:         work,
+	}
+	receipt, err := policyReg.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
+	if raw, probeErr := os.ReadFile(filepath.Join(work, "outside-errno.txt")); probeErr == nil {
+		t.Logf("ACP fixture outside read errno=%s", raw)
+	}
+	if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "policy_ok:mcp-ok:proxy=true" ||
+		!mcpCalled.Load() || receipt.Provider == nil || receipt.Provider.Trust != domain.ProviderSandbox {
+		t.Fatalf("policy adapter run = %+v, mcpCalled=%t, err = %v", receipt, mcpCalled.Load(), err)
+	}
+	if data, err := os.ReadFile(filepath.Join(work, "workspace-written.txt")); err != nil || string(data) != "ok" {
+		t.Fatalf("workspace write missing: data=%q err=%v", data, err)
+	}
 }
 
 func TestProductionRegistryPreservesNativeExecution(t *testing.T) {

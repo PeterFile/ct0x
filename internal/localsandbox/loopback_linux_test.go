@@ -48,10 +48,6 @@ func TestLinuxPrivateLoopbackScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	env := filepath.Join(profile, "env.json")
-	if err := os.WriteFile(env, []byte(`[]`), 0400); err != nil {
-		t.Fatal(err)
-	}
 	socket := filepath.Join(root, "synthetic-model.sock")
 	broker, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
@@ -83,12 +79,12 @@ func TestLinuxPrivateLoopbackScope(t *testing.T) {
 	cmd, err := CommandWithPrivateLoopback(exe,
 		[]string{"-test.run=^TestLinuxPrivateLoopbackPayload$", "--", hostProc, credential, sibling, addr.String()},
 		Spec{WorkingDir: work, PrivateDir: profile, WritableRoots: []string{work}},
-		PrivateLoopback{Socket: socket, Port: port, EnvFile: env})
+		PrivateLoopback{Socket: socket, Port: port})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd, attestation := startSandboxCommand(t, cmd, nil)
-	if err := attestation.Permit(); err != nil {
+	if err := attestation.PermitWithEnvironment([]string{"AW_PRIVATE_LOOPBACK_RUN_CANARY=synthetic run credential"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := cmd.Wait(); err != nil {
@@ -98,6 +94,9 @@ func TestLinuxPrivateLoopbackScope(t *testing.T) {
 	defer cancel()
 	if err := attestation.Drained(ended); err != nil {
 		t.Fatal(err)
+	}
+	if files, err := os.ReadDir(profile); err != nil || len(files) != 0 {
+		t.Fatalf("sandbox profile retained startup data: %v, %v", files, err)
 	}
 	for _, path := range []string{sibling, credential} {
 		got, err := os.ReadFile(path)
@@ -217,6 +216,9 @@ func TestLinuxPrivateLoopbackPayload(t *testing.T) {
 	}
 	if _, present := os.LookupEnv("AW_PRIVATE_LOOPBACK_HOST_CANARY"); present {
 		t.Fatal("host environment is visible")
+	}
+	if os.Getenv("AW_PRIVATE_LOOPBACK_RUN_CANARY") != "synthetic run credential" {
+		t.Fatal("sandbox did not receive the permitted environment")
 	}
 	if data, err := os.ReadFile("/proc/self/maps"); err != nil || len(data) == 0 {
 		t.Fatalf("private executable maps missing: %v", err)

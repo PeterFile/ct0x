@@ -15,6 +15,8 @@ import (
 )
 
 func TestProbeDoesNotClaimAppendInputFromHistory(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
 	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())

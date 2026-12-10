@@ -37,7 +37,7 @@ func preparePrivateLoopback(relay PrivateLoopback, private string, protected []s
 	if err != nil || path != relay.Socket || !filepath.IsAbs(path) || relay.Port == 0 || relay.InheritedFDs < 0 {
 		return nil, ErrUnavailable
 	}
-	if filepath.Dir(relay.EnvFile) != private {
+	if relay.EnvFile != "" && filepath.Dir(relay.EnvFile) != private {
 		return nil, ErrUnavailable
 	}
 	if err := exclude(path, protected); err != nil {

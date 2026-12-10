@@ -361,6 +361,7 @@ func assertGenericEvidenceIsolated(t *testing.T, root string, d provider.Adapter
 func TestGenericRegistryWithholdsEvidenceForUnboundInstallations(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
+	t.Setenv("PATH", "/usr/bin:/bin")
 	changed := genericEvidenceDescriptor(t, root, "opt-in-only", provider.TransportACP)
 	changed.NoAccount = true
 	missing, unversioned := changed, changed

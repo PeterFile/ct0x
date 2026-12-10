@@ -423,6 +423,8 @@ func TestProviderFixture(t *testing.T) {
 }
 
 func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", "/usr/bin:/bin")
 	root := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", root)
 	t.Setenv("CODEX_HOME", root)
@@ -456,6 +458,8 @@ func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
 }
 
 func TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
 	p := New(fixture(t, "pi", "invalid"), fixture(t, "codex", "invalid"), t.TempDir())

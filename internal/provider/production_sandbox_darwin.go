@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"debug/macho"
 	"os"
 	"os/exec"
@@ -25,6 +26,30 @@ func offlineExecutableFormat(file *os.File) bool {
 		((runtime.GOARCH == "arm64" && executable.Cpu == macho.CpuArm64) ||
 			(runtime.GOARCH == "amd64" && executable.Cpu == macho.CpuAmd64))
 }
+
+func policyExecutableFormat(file *os.File) bool {
+	return offlineExecutableFormat(file)
+}
+
+func policySandboxCommand(dir, privateDir, workDir, binary string, extraReadTrees, extraWriteTrees, loopbackPorts, env []string, _ string, _ uint16, _ string) (*exec.Cmd, error) {
+	readTrees := append([]string{dir, privateDir}, extraReadTrees...)
+	writeTrees := append([]string{privateDir}, extraWriteTrees...)
+	profile := darwinNativeProfile{
+		readTrees:  readTrees,
+		readFiles:  []string{binary},
+		writeTrees: writeTrees,
+		execFiles:  []string{binary},
+		loopback:   loopbackPorts,
+	}
+	return profile.sandboxedCommand(filepath.Join(dir, "policy.sb"), binary, workDir, env, nil)
+}
+
+type sandboxFence struct{}
+
+func attachPolicySandboxFence(*exec.Cmd) (*sandboxFence, error) { return nil, nil }
+func (*sandboxFence) armAndPermit(context.Context, func() error) error { return nil }
+func (*sandboxFence) drained() bool                                    { return true }
+func (*sandboxFence) close()                                           {}
 
 func offlineSandboxCommand(dir, work, binary string) (*exec.Cmd, error) {
 	return offlineSeatbeltCommand(dir, work, binary, "")

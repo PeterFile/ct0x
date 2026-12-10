@@ -29,14 +29,17 @@ type darwinNativeProfile struct {
 	denyWrites         []string
 	execFiles          []string
 	loopback           []string
+	loopbackBind       []string
 	workerRelay        string
 	managedPreferences bool
+	cfprefsRead        bool
+	keychainRead       bool
 }
 
 func (profile darwinNativeProfile) writeTo(path string) error {
-	read := []string{"/System", "/usr/lib", "/usr/bin", "/bin", "/private/etc", "/dev", "/usr/share/icu", "/Library/Apple/System/Library"}
+	read := []string{"/System", "/usr/lib", "/usr/bin", "/bin", "/private/etc", "/dev", "/usr/share/icu", "/Library/Apple/System/Library", "/private/var/db/timezone"}
 	read = append(read, profile.readTrees...)
-	files := append([]string{"/", "/System/Volumes/Data", "/etc", "/var", "/private/var/select", "/private/var/select/sh"}, profile.readFiles...)
+	files := append([]string{"/", "/System/Volumes/Data", "/etc", "/var", "/tmp", "/private/tmp", "/private/var/select", "/private/var/select/sh"}, profile.readFiles...)
 	ancestors := append(slices.Clone(read), files...)
 	ancestors = append(ancestors, profile.metadataTrees...)
 	for _, root := range ancestors {
@@ -71,6 +74,14 @@ func (profile darwinNativeProfile) writeTo(path string) error {
 			"(global-name \"com.apple.cfprefsd.agent\") (local-name \"com.apple.cfprefsd.agent\"))\n")
 		builder.WriteString("(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n")
 		builder.WriteString("(allow user-preference-read (preference-domain \"com.openai.codex\"))\n")
+	} else if profile.cfprefsRead {
+		builder.WriteString("(allow mach-lookup (global-name \"com.apple.cfprefsd.daemon\") " +
+			"(global-name \"com.apple.cfprefsd.agent\") (local-name \"com.apple.cfprefsd.agent\"))\n")
+		builder.WriteString("(allow ipc-posix-shm-read* (ipc-posix-name-prefix \"apple.cfprefs.\"))\n")
+	}
+	if profile.keychainRead {
+		builder.WriteString("(allow mach-lookup (global-name \"com.apple.SecurityServer\") " +
+			"(global-name \"com.apple.securityd\") (global-name \"com.apple.security.agent\"))\n")
 	}
 	builder.WriteString("(allow signal (target same-sandbox))\n")
 	builder.WriteString("(allow process-info* (target same-sandbox))\n")
@@ -87,8 +98,10 @@ func (profile darwinNativeProfile) writeTo(path string) error {
 	darwinFileRule(&builder, "allow", "file-write*", "subpath", profile.writeTrees)
 	darwinFileRule(&builder, "allow", "file-write*", "literal", []string{"/dev/null"})
 	darwinFileRule(&builder, "deny", "file-write*", "subpath", profile.denyWrites)
-	if len(profile.loopback) != 0 {
+	if len(profile.loopback) != 0 || len(profile.loopbackBind) != 0 {
 		builder.WriteString("(allow system-socket (socket-domain AF_INET))\n")
+	}
+	if len(profile.loopback) != 0 {
 		builder.WriteString("(allow network-outbound")
 		for _, address := range profile.loopback {
 			host, port, err := net.SplitHostPort(address)
@@ -96,6 +109,17 @@ func (profile darwinNativeProfile) writeTo(path string) error {
 				return domain.PreconditionFailed
 			}
 			builder.WriteString(" (require-all (remote tcp " + strconv.Quote("localhost:"+port) + ") (socket-domain AF_INET))")
+		}
+		builder.WriteString(")\n")
+	}
+	if len(profile.loopbackBind) != 0 {
+		builder.WriteString("(allow network-bind network-inbound")
+		for _, address := range profile.loopbackBind {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil || host != "127.0.0.1" || port == "" || port == "0" {
+				return domain.PreconditionFailed
+			}
+			builder.WriteString(" (require-all (local ip " + strconv.Quote("localhost:"+port) + ") (socket-domain AF_INET))")
 		}
 		builder.WriteString(")\n")
 	}

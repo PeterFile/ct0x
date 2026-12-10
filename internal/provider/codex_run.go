@@ -391,6 +391,11 @@ func (p *Provider) Close() error {
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
 	p.closed = true
+	for _, run := range p.managedRuns {
+		if !cancelRequested(run.cancel) {
+			close(run.cancel)
+		}
+	}
 	var err error
 	for id, run := range p.codexRuns {
 		if (run.idle != nil || run.retired) && !p.closeCodex(id, run) {

@@ -7,16 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
+	"runtime"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/proc"
 )
 
 const (
@@ -28,15 +30,24 @@ const (
 )
 
 type productionAdapter struct {
-	root     string
-	hash     [sha256.Size]byte
-	verified bool
-	openCode *openCodeLocalModel
-	ptyAgent bool
+	root           string
+	displayName    string
+	hash           [sha256.Size]byte
+	pinnedHash     bool
+	verified       bool
+	openCode       *openCodeLocalModel
+	ptyAgent       bool
+	allowWorkspace bool
+	allowMCP       bool
+	allowNetwork   bool
+}
+
+func (p productionAdapter) policyEnabled() bool {
+	return p.allowWorkspace || p.allowMCP || p.allowNetwork
 }
 
 func (p productionAdapter) executableLimit() int64 {
-	if p.openCode != nil {
+	if p.openCode != nil || p.policyEnabled() || !p.pinnedHash {
 		return maxOpenCodeExecutable
 	}
 	return maxOfflineExecutable
@@ -50,8 +61,8 @@ func (p productionAdapter) available() bool {
 }
 
 func (p productionAdapter) checkFormat(file *os.File) bool {
-	if p.openCode != nil {
-		return openCodeExecutableFormat(file)
+	if p.openCode != nil || p.policyEnabled() || !p.pinnedHash {
+		return policyExecutableFormat(file)
 	}
 	return offlineExecutableFormat(file)
 }
@@ -78,46 +89,20 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 	policies := make(map[string]productionAdapter, len(entries))
 	for _, raw := range entries {
 		var descriptor AdapterDescriptor
-		var checksum, profile, modelEndpoint, modelID string
+		var name, checksum, profile, modelEndpoint, modelID string
+		var allowWorkspace, allowMCP, allowNetwork bool
 		if err := decodeExactJSONObject(raw, map[string]any{
-			"id": &descriptor.ID, "path": &descriptor.Path, "version": &descriptor.Version,
+			"id": &descriptor.ID, "name": &name, "path": &descriptor.Path, "version": &descriptor.Version,
 			"transport": &descriptor.Transport, "sha256": &checksum, "profile": &profile,
 			"model_endpoint": &modelEndpoint, "model_id": &modelID,
+			"workspace": &allowWorkspace, "mcp": &allowMCP, "network": &allowNetwork,
 		}, false); err != nil {
 			return nil, domain.Invalid
 		}
-		if slices.ContainsFunc(discoveryCLIs, func(cli struct{ id, name string }) bool { return cli.id == descriptor.ID }) {
-			return nil, domain.Conflict
-		}
-		if descriptor.Version == "" || len(descriptor.Version) > 64 || strings.ContainsAny(descriptor.Version, "\x00\r\n") ||
-			strings.TrimSpace(descriptor.Version) != descriptor.Version || len(checksum) != sha256.Size*2 || checksum != strings.ToLower(checksum) ||
-			!filepath.IsAbs(descriptor.Path) || strings.ContainsRune(descriptor.Path, '\x00') {
+		if !filepath.IsAbs(descriptor.Path) || strings.ContainsRune(descriptor.Path, '\x00') {
 			return nil, domain.Invalid
 		}
-		var policy productionAdapter
-		switch profile {
-		case "":
-			if modelEndpoint != "" || modelID != "" {
-				return nil, domain.Invalid
-			}
-		case openCodeProfile:
-			if descriptor.Transport != TransportACP {
-				return nil, domain.Invalid
-			}
-			var err error
-			policy.openCode, err = parseOpenCodeLocalModel(modelEndpoint, modelID)
-			if err != nil {
-				return nil, err
-			}
-		case ptyAgentProfile:
-			if descriptor.Transport != TransportPTY || modelEndpoint != "" || modelID != "" {
-				return nil, domain.Invalid
-			}
-			policy.ptyAgent = true
-		default:
-			return nil, domain.Invalid
-		}
-		if _, err := hex.Decode(policy.hash[:], []byte(checksum)); err != nil {
+		if allowMCP && descriptor.Transport != TransportACP {
 			return nil, domain.Invalid
 		}
 		canonical, err := filepath.EvalSymlinks(descriptor.Path)
@@ -127,8 +112,55 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 		if err == nil {
 			descriptor.Path = canonical
 		}
+		if descriptor.Version == "" {
+			descriptor.Version = proc.Version(context.Background(), descriptor.ID, descriptor.Path, proc.MetadataOnly)
+		}
+		if descriptor.Version == "" || len(descriptor.Version) > 64 || strings.ContainsAny(descriptor.Version, "\x00\r\n") ||
+			strings.TrimSpace(descriptor.Version) != descriptor.Version {
+			return nil, domain.Invalid
+		}
+		policy := productionAdapter{
+			root:           runtimeDir,
+			displayName:    strings.TrimSpace(name),
+			allowWorkspace: allowWorkspace,
+			allowMCP:       allowMCP,
+			allowNetwork:   allowNetwork,
+		}
+		if checksum != "" {
+			if len(checksum) != sha256.Size*2 || checksum != strings.ToLower(checksum) {
+				return nil, domain.Invalid
+			}
+			if _, err := hex.Decode(policy.hash[:], []byte(checksum)); err != nil {
+				return nil, domain.Invalid
+			}
+			policy.pinnedHash = true
+		}
+		switch profile {
+		case "":
+			if modelEndpoint != "" || modelID != "" {
+				return nil, domain.Invalid
+			}
+		case openCodeProfile:
+			if descriptor.Transport != TransportACP || allowWorkspace || allowMCP || allowNetwork || !policy.pinnedHash {
+				return nil, domain.Invalid
+			}
+			var err error
+			policy.openCode, err = parseOpenCodeLocalModel(modelEndpoint, modelID)
+			if err != nil {
+				return nil, err
+			}
+		case ptyAgentProfile:
+			if descriptor.Transport != TransportPTY || modelEndpoint != "" || modelID != "" || allowMCP {
+				return nil, domain.Invalid
+			}
+			policy.ptyAgent = true
+		default:
+			return nil, domain.Invalid
+		}
+		if allowMCP {
+			descriptor.Capabilities.MCP = true
+		}
 		descriptor.Timeout, descriptor.NoAccount = offlineAdapterTimeout, true
-		policy.root = runtimeDir
 		policies[descriptor.ID] = policy
 		descriptors = append(descriptors, descriptor)
 	}
@@ -140,39 +172,166 @@ func NewProductionRegistry(base domain.Provider, runtimeDir, config string) (*Re
 	for id, policy := range policies {
 		d := r.selected[id]
 		if f, err := openAdapterExecutable(d.Path, policy.executableLimit()); err == nil {
-			policy.verified = verifyAdapterContents(f, io.Discard, policy.hash, policy.executableLimit()) == nil && policy.checkFormat(f)
+			if policy.pinnedHash {
+				policy.verified = verifyAdapterContents(f, io.Discard, policy.hash, policy.executableLimit()) == nil && policy.checkFormat(f)
+			} else {
+				policy.verified = digestAdapterExecutable(f, &policy.hash, policy.executableLimit()) == nil && policy.checkFormat(f)
+			}
 			_ = f.Close()
 		}
 		d.production = &policy
-		d.executableIdentity = "sha256:" + hex.EncodeToString(policy.hash[:])
+		if policy.verified {
+			d.executableIdentity = "sha256:" + hex.EncodeToString(policy.hash[:])
+		} else if policy.pinnedHash {
+			d.executableIdentity = "sha256:" + hex.EncodeToString(policy.hash[:])
+		}
 		r.selected[id] = d
 	}
 	return r, nil
 }
 
-func (d registeredAdapter) command(ctx context.Context, req domain.RunRequest) (*exec.Cmd, string, func(), error) {
+func (d registeredAdapter) command(ctx context.Context, req domain.RunRequest) (*exec.Cmd, domain.RunRequest, func(), error) {
 	if d.production == nil {
 		cmd := exec.Command(d.Path, d.Args...)
 		cmd.Dir, cmd.Env = req.CWD, d.Env
 		if cmd.Env == nil {
 			cmd.Env = []string{}
 		}
-		return cmd, req.CWD, func() {}, nil
+		return cmd, req, func() {}, nil
 	}
 	if !offlineSandboxAvailable() {
-		return nil, "", nil, domain.Problem{Code: domain.Unavailable, Message: "此系统不支持已配置的离线适配器隔离"}
+		return nil, req, nil, domain.Problem{Code: domain.Unavailable, Message: "此系统不支持已配置的离线适配器隔离"}
+	}
+	if !d.production.policyEnabled() {
+		capsule, err := d.stage(ctx)
+		if err != nil {
+			return nil, req, nil, err
+		}
+		cmd, err := offlineSandboxCommand(capsule.root, capsule.work, capsule.executable)
+		if err != nil {
+			capsule.cleanup()
+			return nil, req, nil, err
+		}
+		cmd.Dir, cmd.Env = capsule.work, capsule.env(false)
+		req.CWD = capsule.work
+		return cmd, req, capsule.cleanup, nil
+	}
+	return d.policyCommand(ctx, req)
+}
+
+func (d registeredAdapter) policyCommand(ctx context.Context, req domain.RunRequest) (*exec.Cmd, domain.RunRequest, func(), error) {
+	if req.NetworkMode != "" && !req.NetworkMode.Valid() {
+		return nil, req, nil, domain.Invalid
 	}
 	capsule, err := d.stage(ctx)
 	if err != nil {
-		return nil, "", nil, err
+		return nil, req, nil, err
 	}
-	cmd, err := offlineSandboxCommand(capsule.root, capsule.work, capsule.executable)
-	if err != nil {
+	var cleanups []func()
+	cleanup := func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i]()
+		}
 		capsule.cleanup()
-		return nil, "", nil, err
 	}
-	cmd.Dir, cmd.Env = capsule.work, capsule.env(false)
-	return cmd, capsule.work, capsule.cleanup, nil
+	profileDir := filepath.Join(capsule.root, "profile")
+	if err := os.Mkdir(profileDir, 0700); err != nil {
+		cleanup()
+		return nil, req, nil, err
+	}
+	workDir := capsule.work
+	var writableRoots []string
+	if d.production.allowWorkspace {
+		canonical, err := filepath.EvalSymlinks(req.CWD)
+		if err != nil || !filepath.IsAbs(canonical) {
+			cleanup()
+			return nil, req, nil, domain.Unavailable
+		}
+		info, err := os.Stat(canonical)
+		if err != nil || !info.IsDir() {
+			cleanup()
+			return nil, req, nil, domain.Unavailable
+		}
+		workDir = canonical
+		writableRoots = []string{canonical}
+	} else {
+		writableRoots = []string{capsule.work}
+	}
+	env := []string{
+		"HOME=" + profileDir, "TMPDIR=" + profileDir,
+		"XDG_CONFIG_HOME=" + profileDir, "XDG_DATA_HOME=" + profileDir,
+		"XDG_CACHE_HOME=" + profileDir, "LANG=C", "LC_ALL=C", "TZ=UTC",
+	}
+	wantMCP := d.production.allowMCP && req.MCPURL != ""
+	wantPublic := d.production.allowNetwork && req.NetworkMode == domain.NetworkPublicEgress
+	var loopbackPorts []string
+	var proxySock, envFile string
+	var proxyPort uint16
+	if wantMCP || wantPublic {
+		proxyCfg := adapterProxyConfig{allowPublicEgress: wantPublic}
+		var mcpEndpoint *url.URL
+		if wantMCP {
+			parsed, err := url.Parse(req.MCPURL)
+			if err != nil {
+				cleanup()
+				return nil, req, nil, domain.Invalid
+			}
+			mcpEndpoint = parsed
+			proxyCfg.mcpURL, proxyCfg.mcpToken = req.MCPURL, req.MCPToken
+		}
+		var proxy *adapterProxy
+		var addr string
+		if runtime.GOOS == "darwin" {
+			proxy, addr, err = startDarwinAdapterProxy(ctx, proxyCfg)
+			if err == nil {
+				cleanups = append(cleanups, func() { _ = proxy.Close() })
+				loopbackPorts = append(loopbackPorts, addr)
+			}
+		} else {
+			proxySock = filepath.Join(capsule.root, "proxy.sock")
+			proxy, proxyPort, err = startLinuxAdapterProxy(ctx, proxySock, proxyCfg)
+			if err == nil {
+				cleanups = append(cleanups, func() { _ = proxy.Close() })
+				addr = "127.0.0.1:" + itoa(int(proxyPort))
+			}
+		}
+		if err != nil {
+			cleanup()
+			return nil, req, nil, err
+		}
+		if wantMCP {
+			req.MCPURL = "http://" + addr + mcpEndpoint.Path
+		}
+		if wantPublic {
+			proxyEnv := []string{
+				"HTTP_PROXY=http://" + addr,
+				"HTTPS_PROXY=http://" + addr,
+				"http_proxy=http://" + addr,
+				"https_proxy=http://" + addr,
+			}
+			env = append(env, proxyEnv...)
+		}
+		if runtime.GOOS != "darwin" {
+			envBytes, err := json.Marshal(env)
+			if err != nil {
+				cleanup()
+				return nil, req, nil, err
+			}
+			envFile = filepath.Join(profileDir, "proxy-env.json")
+			if err := os.WriteFile(envFile, envBytes, 0400); err != nil {
+				cleanup()
+				return nil, req, nil, err
+			}
+		}
+	}
+	cmd, err := policySandboxCommand(capsule.root, profileDir, workDir, capsule.executable,
+		nil, writableRoots, loopbackPorts, env, proxySock, proxyPort, envFile)
+	if err != nil {
+		cleanup()
+		return nil, req, nil, err
+	}
+	req.CWD = workDir
+	return cmd, req, cleanup, nil
 }
 
 type offlineCapsule struct {
@@ -233,6 +392,19 @@ func openAdapterExecutable(path string, limit int64) (*os.File, error) {
 	return f, nil
 }
 
+func digestAdapterExecutable(source io.Reader, out *[sha256.Size]byte, limit int64) error {
+	digest := sha256.New()
+	size, err := io.Copy(digest, io.LimitReader(source, limit+1))
+	if err != nil {
+		return err
+	}
+	if size > limit {
+		return domain.Problem{Code: domain.Invalid, Message: "适配器体积超出限制"}
+	}
+	*out = [sha256.Size]byte(digest.Sum(nil))
+	return nil
+}
+
 func verifyAdapterContents(source io.Reader, target io.Writer, expected [sha256.Size]byte, limit int64) error {
 	digest := sha256.New()
 	size, err := io.Copy(io.MultiWriter(target, digest), io.LimitReader(source, limit+1))
@@ -273,3 +445,18 @@ func (p productionAdapter) stageExecutable(ctx context.Context, source, target s
 	}
 	return nil
 }
+
+func itoa(v int) string {
+	if v == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for v > 0 {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+	}
+	return string(buf[i:])
+}
+
