@@ -57,6 +57,44 @@ async page => {
   await imagePreview.getByRole("link", { name: "下载附件" }).click();
   if ((await downloadEvent).suggestedFilename() !== "导出截图.png") throw new Error("wrong downloaded filename");
   await page.keyboard.press("Escape");
+
+  await library.getByText("本频道的成果读取授权", { exact: true }).click();
+  const grantedRead = page.waitForResponse(response => new URL(response.url()).searchParams.has("read_grant_id"));
+  await library.getByRole("button", { name: "查看授权成果", exact: true }).click();
+  const grantedResponse = await grantedRead;
+  const grantedURL = new URL(grantedResponse.url());
+  if (!grantedResponse.ok() || !grantedURL.searchParams.get("thread_id")) throw new Error("artifact grant request was not topic scoped");
+  const grantedPreview = page.getByRole("dialog", { name: "已授权成果" });
+  await grantedPreview.getByText("跨频道固定版本内容", { exact: true }).waitFor();
+  if (await grantedPreview.getByText("不应出现在预览中的新版本").count()) throw new Error("grant revealed a newer version");
+  await page.screenshot({ path: "artifact-grant-preview.png" });
+  await page.keyboard.press("Escape");
+  await library.getByRole("button", { name: "撤回读取授权", exact: true }).click();
+  await library.getByText("已撤回", { exact: true }).waitFor();
+  if (await library.getByRole("button", { name: "查看授权成果", exact: true }).count()) throw new Error("revoked grant still expands");
+  const revoked = await page.request.get(grantedURL.toString());
+  if (revoked.ok() || (await revoked.text()).includes("跨频道固定版本内容")) throw new Error("revoked grant still exposes content");
+
+  await page.getByRole("button", { name: "聊天", exact: true }).click();
+  if (!(await channelTools.getByRole("button", { name: "策略", exact: true }).isVisible())) await more.click();
+  await channelTools.getByRole("button", { name: "策略", exact: true }).click();
+  const topic = page.getByLabel("策略适用话题");
+  await topic.selectOption({ label: "频道主话题" });
+  const preview = page.getByRole("region", { name: "策略预览", exact: true });
+  await preview.getByLabel("预览操作").selectOption("workspace_write");
+  await preview.getByLabel("预览成员").selectOption({ label: "导出开发" });
+  const policyCheck = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/policy/preview"));
+  await preview.getByRole("button", { name: "检查当前策略", exact: true }).click();
+  const policyResponse = await policyCheck;
+  const verdict = await policyResponse.json();
+  if (!policyResponse.ok() || verdict.eligible || !verdict.reason) throw new Error("current policy did not justify denying an ungranted write");
+  if (new URL(policyResponse.url()).searchParams.get("thread_id") !== await topic.inputValue()) throw new Error("policy preview checked another topic");
+  if (!policyResponse.request().headers()["idempotency-key"]) throw new Error("policy preview omitted the request key");
+  await preview.getByText(verdict.reason, { exact: true }).waitFor();
+  await page.screenshot({ path: "policy-preview.png" });
+  await topic.selectOption("");
+  if (await preview.getByText(verdict.reason, { exact: true }).count()) throw new Error("old topic preview stayed visible");
+
   await page.getByRole("button", { name: "聊天", exact: true }).click();
 
   await input.fill("请回复，本轮模拟故障");

@@ -33,6 +33,8 @@ AW_RUN_WORKTREE_E2E=1 go test -count=1 -run '^TestWorktreeWriteUsesPrivateAttemp
 
 先在 `web` 目录运行 `npm run build`，再从仓库根目录运行 `AW_RUN_LIVE_CHAT_E2E=1 go test -v -run '^TestLiveChatBrowser$' ./internal/platform`。测试使用真实 Go 服务、随机本机回环端口、真实 Chromium 和离线 Provider 夹具。使用 `AW_PLAYWRIGHT_CLI` 指定已安装的 Playwright CLI。使用 `AW_LIVE_CHAT_E2E_EVIDENCE` 保存桌面、窄屏及浏览器回执。
 
+`web-e2e` 与 `web` 并行。它独立构建前端，使用 Go 夹具和 Chromium 检查流式聊天、策略预览、按固定版本读取并撤回跨频道成果授权、附件、工作树合回与丢弃。截图、浏览器回执及测试日志归档到该次 CI 的 `web-e2e` 产物。
+
 
 ## macOS 内核工作树验收
 

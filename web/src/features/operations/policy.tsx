@@ -1,16 +1,19 @@
-import { useState } from "react";
-import type { AgentProfile, Decision, GrantScope, Policy, PolicyInput, PolicyTier, Scope, Thread, WorkspaceGrant } from "../../api/types";
+import { useEffect, useRef, useState } from "react";
+import type { AgentProfile, Decision, GrantScope, Policy, PolicyInput, PolicyOperation, PolicyPreview, PolicyTier, Scope, Thread, WorkspaceGrant } from "../../api/types";
 import { useCatalog } from "../../api/queries";
 import { DecisionCard } from "../inbox/Inbox";
 import { profileOptions } from "../members/People";
 import {
-  channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList, query, Select,
+  channelPath, Check, Data, errorText, Facts, Field, Form, id, memberOptions, optional, PickList, query, Select,
   Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { WorkspaceGrantForm } from "./WorkspaceGrantForm";
 
 const tiers: [PolicyTier, string][] = [
   ["chat_only", "仅聊天"], ["read_only_collab", "只读协作"], ["authorized_write", "获准写入"],
+];
+const previewOperations: [PolicyOperation, string][] = [
+  ["text_work", "文本协作"], ["read_only_investigation", "只读调查"], ["workspace_write", "工作区写入"],
 ];
 const allowed = [
   ["enabled", "启用协作策略"],
@@ -72,6 +75,7 @@ export function PolicySettings({ context, write }: ViewProps) {
       {channelPolicy.error && <p role="alert">{channelPolicy.error}</p>}
       <PolicyForm key={path + ":" + policy.data.revision} policy={policy.data} topic={topic} profiles={profiles.data}
         profilesError={profiles.error} grants={grants.data} grantsError={grants.error} context={context} path={path} write={write} />
+      <PolicyPreviewForm key={"preview:" + path + ":" + policy.data.revision} context={context} scope={scope} />
     </>}</Data>
     <section aria-label="越级授权预览"><h3>越级授权预览</h3>
       <Data data={decisions.data ?? (authorizations.length ? authorizations : undefined)} error={decisions.error}>
@@ -86,6 +90,60 @@ export function PolicySettings({ context, write }: ViewProps) {
       </Data>
     </section>
   </>;
+}
+
+function PolicyPreviewForm({ context, scope }: { context: PanelContext; scope: Scope }) {
+  const pending = useRef<AbortController | undefined>(undefined);
+  const [result, setResult] = useState<PolicyPreview>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => () => pending.current?.abort(), []);
+  const members = context.members.filter(member => member.project_id === scope.project_id && member.channel_id === scope.channel_id &&
+    !member.task_id && (!member.thread_id || member.thread_id === scope.thread_id));
+  function clearPreview() {
+    pending.current?.abort();
+    pending.current = undefined;
+    setResult(undefined);
+    setError("");
+    setBusy(false);
+  }
+  async function preview(data: FormData) {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    setBusy(true);
+    setResult(undefined);
+    setError("");
+    try {
+      const response = await context.request<PolicyPreview>(query(channelPath(scope) + "/policy/preview", { thread_id: scope.thread_id }), {
+        method: "POST", body: { operation: value(data, "operation"), member_id: optional(data, "preview_member") }, signal: controller.signal,
+      });
+      if (!controller.signal.aborted) setResult(response);
+    } catch (cause) {
+      if (!controller.signal.aborted) setError(errorText(cause));
+    } finally {
+      if (pending.current === controller) pending.current = undefined;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+  return <section aria-label="策略预览">
+    <h3>策略预览</h3>
+    <Form onSubmit={preview}>
+      <Select label="预览操作" name="operation" options={previewOperations} onChange={clearPreview} />
+      <Select label="预览成员" name="preview_member" options={memberOptions(members)} placeholder="由策略选择" onChange={clearPreview} />
+      <Submit label="检查当前策略" busy={busy} />
+    </Form>
+    {busy && <p role="status">正在检查策略…</p>}
+    {error && <p role="alert">{error}</p>}
+    {result && <div role="status">
+      <p>{result.eligible ? "当前策略允许此操作。" : result.reason || "当前策略暂不允许此操作。"}</p>
+      <Facts rows={[
+        ["预览使用的版本", result.policy_revision],
+        ["适用成员", members.find(member => member.id === result.member_id)?.name],
+        ["适用目录授权数", result.grant_ids?.length ?? 0],
+      ]} />
+    </div>}
+  </section>;
 }
 
 function PolicyForm({ policy, context, path, write, topic, profiles, profilesError, grants, grantsError }: ViewProps & {

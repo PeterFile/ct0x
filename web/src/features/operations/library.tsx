@@ -43,10 +43,14 @@ export function Artifacts({ context, write }: ViewProps) {
 
 function ArtifactReadGrants({ context, write }: ViewProps) {
   const [opened, setOpened] = useState(false);
-  const path = channelPath(context.scope as Scope) + "/artifact-read-grants";
+  const [selectedGrant, setSelectedGrant] = useState<string>();
+  const target = channelPath(context.scope as Scope);
+  const path = target + "/artifact-read-grants";
   const grants = usePage<ArtifactReadGrant>(context, opened ? path : "");
+  const preview = opened ? grants.data?.items.find(grant => grant.id === selectedGrant && grant.status === "active") : undefined;
   return <details onToggle={event => {
-    if (event.currentTarget.open) setOpened(true);
+    setOpened(event.currentTarget.open);
+    if (!event.currentTarget.open) setSelectedGrant(undefined);
   }}>
     <summary>本频道的成果读取授权</summary>
     {opened && <section><Data {...grants}>
@@ -63,12 +67,20 @@ function ArtifactReadGrants({ context, write }: ViewProps) {
           ["接收话题 ID", grant.thread_id], ["接收成员 ID", grant.recipient_member_id],
         ]} />
         {grant.status === "active" && <div className="ops-actions">
-          <button type="button" disabled={write.busy} onClick={() => void write.send<ArtifactReadGrant>(
-            path + "/" + id(grant.id), "DELETE", null, "成果读取授权已撤回。")}>撤回读取授权</button>
+          <button type="button" onClick={() => setSelectedGrant(grant.id)}>查看授权成果</button>
+          <button type="button" disabled={write.busy} onClick={async () => {
+            const revoked = await write.send<ArtifactReadGrant>(path + "/" + id(grant.id), "DELETE", null, "成果读取授权已撤回。");
+            if (revoked) setSelectedGrant(current => current === grant.id ? undefined : current);
+          }}>撤回读取授权</button>
         </div>}
       </article>) : <p>此页没有显式读取授权。</p>}
       {grants.controls}
     </Data></section>}
+    {preview && <ArtifactPreview key={preview.id} reference={{
+      url: query(target + "/artifacts/" + id(preview.artifact_id) + "/versions/" + id(preview.version_id) + "/content", {
+        thread_id: preview.thread_id, read_grant_id: preview.id,
+      }), name: "已授权成果",
+    }} onClose={() => setSelectedGrant(undefined)} />}
   </details>;
 }
 

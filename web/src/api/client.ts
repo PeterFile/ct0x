@@ -43,6 +43,10 @@ const journalKey = "aw:v1:writes";
 const inFlight = new Map<string, Promise<unknown>>();
 export const pendingWrites = () => readLocal<Write[]>(journalKey, []);
 
+function isReadOnly(path: string, method: NonNullable<RequestOptions["method"]>) {
+  return method === "GET" || (method === "POST" && /^\/api\/v1\/projects\/[^/?#]+\/channels\/[^/?#]+\/policy\/preview(?:\?[^#]*)?$/.test(path));
+}
+
 function record(write: Write, remove = false) {
   const remaining = pendingWrites().filter(item => item.key !== write.key);
   writeLocal(journalKey, remove ? remaining : [...remaining, write]);
@@ -63,7 +67,7 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
       body,
     });
   } catch {
-    throw new ApiError(0, { code: "unavailable", message: method === "GET" ? "无法连接服务。" : "写入结果未知。可使用原请求重试。" });
+    throw new ApiError(0, { code: "unavailable", message: isReadOnly(path, method) ? "无法连接服务。" : "写入结果未知。可使用原请求重试。" });
   }
   if (!response.ok) {
     const envelope = await response.json().catch(() => null) as ErrorResponse | null;
@@ -73,7 +77,7 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
   try {
     return await response.json() as T;
   } catch {
-    throw new ApiError(0, { code: "unavailable", message: method === "GET" ? "服务返回了无法读取的结果。" : "写入结果未知。可使用原请求重试。" });
+    throw new ApiError(0, { code: "unavailable", message: isReadOnly(path, method) ? "服务返回了无法读取的结果。" : "写入结果未知。可使用原请求重试。" });
   }
 }
 
@@ -94,6 +98,7 @@ export function sendTerminalControl(path: string, method: "POST" | "PUT", body: 
 export const request: ApiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
   const { method = "GET", body, key, signal } = options;
   if (method === "GET") return fetchJSON<T>(path, options);
+  if (isReadOnly(path, method)) return fetchJSON<T>(path, { ...options, key: key || crypto.randomUUID() });
   const previous = key ? pendingWrites().find(item => item.key === key)
     : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body))) {

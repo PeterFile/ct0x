@@ -23,6 +23,15 @@ export interface PageQuery {
 }
 
 export type PolicyTier = "chat_only" | "read_only_collab" | "authorized_write";
+export type PolicyOperation = "text_work" | "read_only_investigation" | "workspace_write";
+
+export interface PolicyPreview {
+  eligible: boolean;
+  policy_revision: number;
+  member_id?: ID;
+  grant_ids: ID[] | null;
+  reason?: string;
+}
 export type GrantScope = "read_only" | "read_write";
 export type MemberLifecycle = "permanent" | "temporary";
 export type Routing = "default" | "public" | "direct";

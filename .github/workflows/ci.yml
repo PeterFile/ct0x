@@ -204,3 +204,54 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+
+  web-e2e:
+    name: web-e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build browser assets
+        working-directory: web
+        run: npm ci && npm run build
+      - name: Install the pinned browser driver
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/browser-driver" @playwright/cli@0.1.25
+          google-chrome --version
+          "$RUNNER_TEMP/browser-driver/node_modules/.bin/playwright-cli" --version
+      - name: Run browser checks against the offline Go fixtures
+        env:
+          AW_RUN_LIVE_CHAT_E2E: "1"
+          AW_RUN_CHAT_ATTACHMENTS_E2E: "1"
+          AW_RUN_WORKTREE_E2E: "1"
+          AW_RUN_WORKTREE_DISCARD_E2E: "1"
+          AW_RUN_WORKTREE_THREE_WAY_E2E: "1"
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/web-e2e"
+          mkdir -p "$evidence"
+          export AW_PLAYWRIGHT_CLI="$RUNNER_TEMP/browser-driver/node_modules/.bin/playwright-cli"
+          export AW_LIVE_CHAT_E2E_EVIDENCE="$evidence/live-chat"
+          export AW_CHAT_ATTACHMENTS_E2E_EVIDENCE="$evidence/attachments"
+          export AW_WORKTREE_E2E_EVIDENCE="$evidence/worktree"
+          export AW_WORKTREE_DISCARD_E2E_EVIDENCE="$evidence/discard"
+          export AW_WORKTREE_THREE_WAY_E2E_EVIDENCE="$evidence/three-way"
+          go test -v -timeout 6m -count=1 -run '^Test(LiveChatBrowser|ChatAttachmentsBrowser|WorktreeWriteUsesPrivateAttemptRoot|WorktreeThreeWayAppliesOneReviewedCommit|WorktreeThreeWayShowsConflictWithoutWritingSource|ProductWorktreeDiscardRetainsSourceAndRecoversReceipt)$' ./internal/platform 2>&1 | tee "$evidence/browser-tests.log"
+          AW_WORKTREE_E2E_EVIDENCE="$evidence/new-branch" go test -v -timeout 2m -count=1 -run '^TestWorktreeApplyNewBranchKeepsSourceCheckout$' ./internal/platform 2>&1 | tee "$evidence/new-branch.log"
+      - name: Archive browser receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-e2e
+          path: ${{ runner.temp }}/web-e2e
+          if-no-files-found: ignore

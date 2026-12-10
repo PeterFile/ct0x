@@ -27,7 +27,30 @@ func TestLiveChatBrowser(t *testing.T) {
 		t.Skip("set AW_RUN_LIVE_CHAT_E2E=1 to run the local Chromium flow")
 	}
 	f := newFixture(t)
-	f.member(t, "导出开发", domain.Permanent)
+	recipient := f.member(t, "导出开发", domain.Permanent)
+	source, err := f.s.CreateChannel(f.ctx, f.scope.ProjectID, domain.ChannelInput{Name: "授权成果来源"}, key("browser artifact source"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceScope := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: source.ID}
+	pinnedText := "跨频道固定版本内容"
+	pinned, err := f.s.PublishArtifact(f.ctx, sourceScope, domain.PublishInput{Name: "跨频道说明.txt", Content: &pinnedText}, key("browser artifact pinned"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newerText := "不应出现在预览中的新版本"
+	if _, err := f.s.PublishArtifact(f.ctx, sourceScope, domain.PublishInput{
+		ArtifactID: pinned.ArtifactID, Name: "跨频道说明.txt", Content: &newerText, ExpectedVersionID: pinned.ID,
+	}, key("browser artifact newer")); err != nil {
+		t.Fatal(err)
+	}
+	seed := f.message(t, domain.MessageInput{Content: "浏览器回归主话题", Routing: domain.RoutePublic}, key("browser main topic"))
+	if _, err := f.s.GrantArtifactRead(f.ctx, f.scope, domain.ArtifactReadGrantInput{
+		SourceChannel: domain.SourceChannel{SourceProjectID: sourceScope.ProjectID, SourceChannelID: sourceScope.ChannelID},
+		ThreadID:      seed.Message.ThreadID, RecipientMemberID: recipient.ID, ArtifactID: pinned.ArtifactID, VersionID: pinned.ID,
+	}, key("browser artifact grant")); err != nil {
+		t.Fatal(err)
+	}
 	content := "空导出应保留表头。"
 	artifact, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "导出说明.txt", Content: &content}, key("live export attachment"))
 	if err != nil {
