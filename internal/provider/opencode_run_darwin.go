@@ -95,7 +95,7 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	}
 	runtimeRoot := p.runtimeDir
 	if probe != nil {
-		runtimeRoot = workDir
+		runtimeRoot = filepath.Dir(workDir)
 	}
 	rtDir, err := os.MkdirTemp(runtimeRoot, "opencode-")
 	if err != nil {
