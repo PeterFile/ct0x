@@ -86,6 +86,6 @@ JS
 browser run-code "async page => { const [project, channel, task, evidence, previewPath] = $fixture;
 $review
 }" > "$evidence/worktree-discard-receipt.txt"
-rg -q '"worktree discard passed"' "$evidence/worktree-discard-receipt.txt"
+grep -Fq '"worktree discard passed"' "$evidence/worktree-discard-receipt.txt"
 browser console error > "$evidence/browser-console.log"
-rg -q "Errors: 0" "$evidence/browser-console.log"
+grep -Fq "Errors: 0" "$evidence/browser-console.log"

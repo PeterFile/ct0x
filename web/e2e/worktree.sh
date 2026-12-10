@@ -59,8 +59,8 @@ browser run-code 'async page => {
   await review.getByRole("button", { name: "关闭审阅" }).click();
   return "inbox worktree patch passed";
 }' > "$evidence/inbox-worktree-receipt.txt"
-rg -q 'inbox worktree patch passed' "$evidence/inbox-worktree-receipt.txt"
-rg -q '^\+new contents' "$evidence/inbox-worktree.patch"
+grep -Fq 'inbox worktree patch passed' "$evidence/inbox-worktree-receipt.txt"
+grep -Eq '^[+]new contents' "$evidence/inbox-worktree.patch"
 click 'button "聊天"'
 click '"更多"'
 click 'button "任务"'
@@ -71,14 +71,14 @@ browser run-code 'async page => {
   await page.getByRole("dialog", { name: "审阅工作树变更" }).getByText("new contents", { exact: true }).waitFor();
 }' > /dev/null
 snapshot
-rg -q 'dialog "审阅工作树变更"' "$evidence/current.yml"
-rg -q 'note.txt' "$evidence/current.yml"
-rg -q 'new contents' "$evidence/current.yml"
+grep -Fq 'dialog "审阅工作树变更"' "$evidence/current.yml"
+grep -Fq 'note.txt' "$evidence/current.yml"
+grep -Fq 'new contents' "$evidence/current.yml"
 cp "$evidence/current.yml" "$evidence/worktree-review.yml"
 browser screenshot --filename="$evidence/worktree-review.png"
 browser resize 390 844
 snapshot
-rg -q 'region "文件差异"' "$evidence/current.yml"
+grep -Fq 'region "文件差异"' "$evidence/current.yml"
 browser screenshot --filename="$evidence/worktree-review-mobile.png"
 click 'button "合回分支"'
 if [[ "$mode" == "new_branch" ]]; then
@@ -98,23 +98,23 @@ fi
 click 'button "确认合回"'
 for _ in {1..8}; do
   snapshot
-  if rg -q --fixed-strings "已合回 $branch" "$evidence/current.yml"; then
+  if grep -Fq "已合回 $branch" "$evidence/current.yml"; then
     break
   fi
   sleep 1
 done
-rg -q --fixed-strings "已合回 $branch" "$evidence/current.yml"
+grep -Fq "已合回 $branch" "$evidence/current.yml"
 cp "$evidence/current.yml" "$evidence/worktree-applied.yml"
 browser press Escape
 click 'button "安全释放工作树"'
 for _ in {1..8}; do
   snapshot
-  if rg -q --fixed-strings '工作树已释放。' "$evidence/current.yml"; then
+  if grep -Fq '工作树已释放。' "$evidence/current.yml"; then
     break
   fi
   sleep 1
 done
-rg -q --fixed-strings '工作树已释放。' "$evidence/current.yml"
+grep -Fq '工作树已释放。' "$evidence/current.yml"
 cp "$evidence/current.yml" "$evidence/worktree-released.yml"
 browser console error > "$evidence/browser-console.log"
-rg -q "Errors: 0" "$evidence/browser-console.log"
+grep -Fq "Errors: 0" "$evidence/browser-console.log"

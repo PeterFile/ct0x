@@ -91,6 +91,6 @@ browser run-code "async page => { const [project, channel, task, evidence, state
   await review.getByText("已合回 " + receipt.branch.replace(/^refs\/heads\//, "") + "。", { exact: true }).waitFor();
   return "three-way apply passed";
 }' > "$evidence/three-way-receipt.txt"
-rg -q 'three-way (preview|apply) passed' "$evidence/three-way-receipt.txt"
+grep -Eq 'three-way (preview|apply) passed' "$evidence/three-way-receipt.txt"
 browser console error > "$evidence/browser-console.log"
-rg -q 'Errors: 0' "$evidence/browser-console.log"
+grep -Fq 'Errors: 0' "$evidence/browser-console.log"

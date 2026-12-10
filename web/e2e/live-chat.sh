@@ -17,5 +17,5 @@ trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
 browser run-code "$(cat "$scripts/$flow.js")" > browser-receipt.txt
 browser console error > browser-console.log
-rg -q "$flow-e2e passed" browser-receipt.txt
-rg -q "Errors: 0" browser-console.log
+grep -Fq -- "$flow-e2e passed" browser-receipt.txt
+grep -Fq "Errors: 0" browser-console.log
