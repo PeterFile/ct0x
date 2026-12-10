@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -237,7 +238,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 )
 
 func main() {
@@ -289,7 +292,17 @@ func main() {
 		os.Exit(16)
 	}
 	outside := promptReq.Params.Prompt[len(promptReq.Params.Prompt)-1].Text
-	if _, err := os.ReadFile(outside); !errors.Is(err, os.ErrPermission) {
+	_, err := os.ReadFile(outside)
+	var errno syscall.Errno
+	_ = errors.As(err, &errno)
+	if err := os.WriteFile(filepath.Join(newReq.Params.CWD, "outside-errno.txt"), fmt.Appendf(nil, "%d", errno), 0600); err != nil {
+		os.Exit(18)
+	}
+	want := os.ErrPermission
+	if runtime.GOOS == "linux" {
+		want = os.ErrNotExist
+	}
+	if !errors.Is(err, want) {
 		os.Exit(17)
 	}
 	if err := os.WriteFile(filepath.Join(newReq.Params.CWD, "workspace-written.txt"), []byte("ok"), 0600); err != nil {
@@ -412,13 +425,13 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 		t.Fatalf("policy adapter status = %+v, err = %v", pStatus, err)
 	}
 
-	var mcpCalled bool
+	var mcpCalled atomic.Bool
 	mcpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != domain.MemberMCPPath || r.Header.Get("Authorization") != "Bearer policy-claim" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		mcpCalled = true
+		mcpCalled.Store(true)
 		_, _ = w.Write([]byte("mcp-ok"))
 	}))
 	defer mcpServer.Close()
@@ -438,9 +451,12 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 		CWD:         work,
 	}
 	receipt, err := policyReg.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
+	if raw, probeErr := os.ReadFile(filepath.Join(work, "outside-errno.txt")); probeErr == nil {
+		t.Logf("ACP fixture outside read errno=%s", raw)
+	}
 	if err != nil || receipt.State != domain.RunSucceeded || receipt.Text != "policy_ok:mcp-ok:proxy=true" ||
-		!mcpCalled || receipt.Provider == nil || receipt.Provider.Trust != domain.ProviderSandbox {
-		t.Fatalf("policy adapter run = %+v, mcpCalled=%t, err = %v", receipt, mcpCalled, err)
+		!mcpCalled.Load() || receipt.Provider == nil || receipt.Provider.Trust != domain.ProviderSandbox {
+		t.Fatalf("policy adapter run = %+v, mcpCalled=%t, err = %v", receipt, mcpCalled.Load(), err)
 	}
 	if data, err := os.ReadFile(filepath.Join(work, "workspace-written.txt")); err != nil || string(data) != "ok" {
 		t.Fatalf("workspace write missing: data=%q err=%v", data, err)
