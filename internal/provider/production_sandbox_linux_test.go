@@ -26,7 +26,11 @@ func TestProductionAdapterPolicyReadBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, private, work := t.TempDir(), t.TempDir(), t.TempDir()
+	root, work := t.TempDir(), t.TempDir()
+	private := filepath.Join(root, "private")
+	if err := os.Mkdir(private, 0700); err != nil {
+		t.Fatal(err)
+	}
 	visible := filepath.Join(root, "ungranted")
 	unmounted := filepath.Join(root, "unmounted")
 	allowed := filepath.Join(work, "granted")
