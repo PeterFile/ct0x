@@ -360,7 +360,7 @@ func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *exec
 	if binding == nil || binding.check() != nil {
 		return
 	}
-	root, err := os.MkdirTemp("", "aw-opencode-probe-")
+	root, err := os.MkdirTemp("/tmp", "aw-oc-probe-")
 	if err != nil {
 		return
 	}

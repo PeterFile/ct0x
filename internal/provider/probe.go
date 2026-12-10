@@ -20,6 +20,7 @@ import (
 var versionPattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$`)
 
 const probeTimeout = 12 * time.Second
+const openCodeProbeTimeout = 25 * time.Second
 
 func supported(version string, min [3]int) bool {
 	match := versionPattern.FindStringSubmatch(version)
@@ -112,7 +113,11 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		return s
 	}
 	s.Path = path
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	timeout := probeTimeout
+	if s.ID == "opencode" {
+		timeout = openCodeProbeTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	s.Install = domain.InstallIncompatible
 	changedExecutable := s

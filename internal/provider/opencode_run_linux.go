@@ -21,7 +21,7 @@ func probeOpenCodeVersionOffline(ctx context.Context, _ string, binding *executa
 	if !localsandbox.OfflineAvailable() || binding == nil || len(binding.files) == 0 {
 		return ""
 	}
-	dir, err := os.MkdirTemp("", "aw-oc-ver-")
+	dir, err := os.MkdirTemp("/tmp", "aw-oc-ver-")
 	if err != nil {
 		return ""
 	}
@@ -37,12 +37,21 @@ func probeOpenCodeVersionOffline(ctx context.Context, _ string, binding *executa
 		}
 	}
 	bin := binding.selection.Path
+	proxySock := filepath.Join(dir, "probe.sock")
+	proxy, port, err := startLinuxAdapterProxy(ctx, proxySock, adapterProxyConfig{})
+	if err != nil {
+		return ""
+	}
+	defer proxy.Close()
 	sSpec := localsandbox.Spec{
 		WorkingDir:    work,
 		PrivateDir:    privateDir,
-		ReadOnlyRoots: []string{work, filepath.Dir(bin)},
+		ReadOnlyRoots: []string{filepath.Dir(bin)},
+		WritableRoots: []string{work},
 	}
-	cmd, err := localsandbox.Command(bin, []string{"--version"}, sSpec)
+	cmd, err := localsandbox.CommandWithPrivateLoopback(bin, []string{"acp"}, sSpec, localsandbox.PrivateLoopback{
+		Socket: proxySock, Port: port, Tunnel: true,
+	})
 	if err != nil {
 		return ""
 	}
@@ -51,11 +60,36 @@ func probeOpenCodeVersionOffline(ctx context.Context, _ string, binding *executa
 		return ""
 	}
 	defer fence.close()
-	out, runErr := runClaudeCapture(ctx, claudeSandboxLaunch{cmd: cmd, fence: fence})
-	if runErr != nil && len(out) == 0 {
+	fence.env = []string{
+		"XDG_CONFIG_HOME=" + privateDir, "XDG_DATA_HOME=" + privateDir,
+		"XDG_CACHE_HOME=" + privateDir, "XDG_STATE_HOME=" + privateDir,
+		"OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true",
+		"OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "DO_NOT_TRACK=1",
+	}
+	init, err := observeLinuxOpenCodeACP(ctx, claudeSandboxLaunch{cmd: cmd, fence: fence}, binding)
+	if err != nil || init.protocolVersion != acpVersion || init.name != openCodeAdapterName {
 		return ""
 	}
-	return openCodeVersionExtract.FindString(string(out))
+	return openCodeVersionExtract.FindString(init.version)
+}
+
+func observeLinuxOpenCodeACP(ctx context.Context, launch claudeSandboxLaunch, binding *executableBinding) (acpInitialization, error) {
+	w, err := startWire(ctx, launch.cmd, binding.launchGate(nil))
+	if err != nil {
+		return acpInitialization{}, err
+	}
+	if err := launch.fence.armAndPermit(ctx, nil); err != nil {
+		launch.fence.drained()
+		_, _, _ = w.finish(nil)
+		return acpInitialization{}, err
+	}
+	conn := acpConnection{w: w, cancel: ctx.Done()}
+	init, initErr := conn.initialize(true)
+	exit, absent, _ := w.finish(nil)
+	if !launch.fence.drained() || !absent || exit != 0 {
+		return acpInitialization{}, domain.Unavailable
+	}
+	return init, initErr
 }
 
 func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, probe *openCodeProbe) (domain.ExecutionReceipt, error) {
@@ -254,22 +288,9 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	cmd, fence := acpLaunch.cmd, acpLaunch.fence
 	defer fence.close()
 	if probe != nil {
-		w, err := startWire(ctx, cmd, binding.launchGate(nil))
-		if err != nil {
-			return r, err
-		}
-		if err := fence.armAndPermit(ctx, nil); err != nil {
-			fence.drained()
-			_, _, _ = w.finish(nil)
-			return r, err
-		}
-		conn := acpConnection{w: w, cancel: ctx.Done()}
-		init, initErr := conn.initialize(false)
-		exit, absent, _ := w.finish(nil)
-		if !fence.drained() || !absent || exit != 0 {
-			return r, domain.Unavailable
-		}
-		probe.mcp = initErr == nil && init.protocolVersion == acpVersion && init.httpMCP
+		init, initErr := observeLinuxOpenCodeACP(ctx, acpLaunch, binding)
+		probe.mcp = initErr == nil && init.protocolVersion == acpVersion &&
+			init.name == openCodeAdapterName && init.version == selection.Version && init.httpMCP
 		return r, initErr
 	}
 
