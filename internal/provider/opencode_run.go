@@ -63,6 +63,45 @@ type openCodeHostConfig struct {
 	modelContextLimits  map[string]int64
 }
 
+type openCodeProbe struct {
+	account domain.AccountState
+	mcp     bool
+}
+
+func openCodeAccountStatus(body []byte) domain.AccountState {
+	var integrations []struct {
+		ID          string
+		Connections []struct{ Type string }
+	}
+	if json.Unmarshal(body, &integrations) != nil || integrations == nil {
+		return domain.AccountUnknown
+	}
+	for _, integration := range integrations {
+		if strings.TrimSpace(integration.ID) == "" {
+			continue
+		}
+		for _, connection := range integration.Connections {
+			if connection.Type == "credential" || connection.Type == "env" {
+				return domain.AccountLoggedIn
+			}
+		}
+	}
+	return domain.AccountLoggedOut
+}
+
+func (c openCodeHostConfig) usesConfiguredModel() bool {
+	return c.defaultModel != "" && (c.hasConfigAuth || c.loopbackTarget != nil)
+}
+
+func (c openCodeHostConfig) confirmsConfiguredModel(body []byte) bool {
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.TrimSpace(line) == c.defaultModel {
+			return true
+		}
+	}
+	return false
+}
+
 func inspectOpenCodeCredentials() openCodeHostConfig {
 	dataHome := xdgDir("XDG_DATA_HOME", ".local", "share")
 	cfgHome := xdgDir("XDG_CONFIG_HOME", ".config")
@@ -305,24 +344,44 @@ func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *exec
 		return
 	}
 	s.Install = domain.InstallPresent
-	s.MCPToolRoute = true
-	s.Capabilities.Resume = true
-
 	hostCfg := inspectOpenCodeCredentials()
 	switch {
-	case hostCfg.hasAuthJSON || hostCfg.hasConfigAuth || hostCfg.hasEnvAuth:
-		s.Account = domain.AccountLoggedIn
-		if hostCfg.hasHostDB {
-			s.Evidence = "OpenCode 已验证只读凭据，模型服务未探测（opencode.db 未复制）"
-		} else {
-			s.Evidence = "OpenCode 只读凭据就绪，模型服务未探测"
-		}
 	case hostCfg.dbCoupledOnly:
 		s.Account = domain.AccountUnknown
 		s.Evidence = openCodeDBCoupledMessage
-	default:
+		return
+	case !hostCfg.hasAuthJSON && !hostCfg.hasConfigAuth && !hostCfg.hasEnvAuth && !hostCfg.usesConfiguredModel():
 		s.Account = domain.AccountLoggedOut
 		s.Evidence = "OpenCode 已检测但宿主机未配置可用的只读凭据"
+		return
+	}
+	s.Account = domain.AccountUnknown
+	s.Evidence = "OpenCode 已找到凭据配置，尚未获得原生账户回执"
+	if binding == nil || binding.check() != nil {
+		return
+	}
+	root, err := os.MkdirTemp("", "aw-opencode-probe-")
+	if err != nil {
+		return
+	}
+	probe := &openCodeProbe{}
+	req := domain.RunRequest{CWD: root, ClaimToken: "opencode-installation-probe"}
+	receipt, _ := p.runOpenCodePlatform(ctx, binding.selection, binding, hostCfg, req, nil, probe)
+	if receipt.State == domain.RunUnknown {
+		s.Evidence = receipt.Reason
+		return
+	}
+	_ = os.RemoveAll(root)
+	s.MCPToolRoute = probe.mcp
+	if probe.account != "" {
+		s.Account = probe.account
+	}
+	if s.Account == domain.AccountLoggedIn {
+		s.Evidence = "OpenCode 已返回本地账户回执，模型服务未探测"
+	} else if s.Account == domain.AccountNotRequired {
+		s.Evidence = "OpenCode 已列出配置的模型，使用该配置无需 CLI 登录，模型服务未探测"
+	} else if s.Account == domain.AccountLoggedOut {
+		s.Evidence = "OpenCode 未识别到可用的账户连接"
 	}
 }
 
@@ -347,7 +406,7 @@ func (p *Provider) executeOpenCode(ctx context.Context, selection domain.Provide
 		r.Reason = "OpenCode 未检测到可用的只读凭据"
 		return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
 	}
-	return p.runOpenCodePlatform(ctx, selection, binding, hostCfg, req, event)
+	return p.runOpenCodePlatform(ctx, selection, binding, hostCfg, req, event, nil)
 }
 
 type openCodeEventAccumulator struct {

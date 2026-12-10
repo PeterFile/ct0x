@@ -87,19 +87,25 @@ func runHelper() error {
 	if err := installWorkerIPC(workerIPCPolicy{privateLoopback: plan.Relay != nil, isolateCompanion: plan.IsolateCompanion}); err != nil {
 		return err
 	}
-	if err := authorizeHelper(fd, pidfd, Receipt{PIDNamespace: pidns, NetworkNamespace: netns, LandlockABI: abi}); err != nil {
-		return err
-	}
-	if relay == nil {
-		return unix.Exec(os.Args[4], os.Args[4:], os.Environ())
-	}
-	env, err := privateLoopbackEnv(*plan.Relay)
+	env, err := authorizeHelper(fd, pidfd, Receipt{PIDNamespace: pidns, NetworkNamespace: netns, LandlockABI: abi})
 	if err != nil {
 		return err
+	}
+	if relay != nil && plan.Relay.EnvFile != "" {
+		if len(env) != 0 {
+			return fmt.Errorf("内核沙箱收到两个启动环境")
+		}
+		env, err = privateLoopbackEnv(*plan.Relay)
+		if err != nil {
+			return err
+		}
 	}
 	cmd := exec.Command(os.Args[4], os.Args[5:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(), env...)
+	if relay == nil {
+		return unix.Exec(os.Args[4], os.Args[4:], cmd.Environ())
+	}
 	if count := plan.Relay.InheritedFDs; count > 0 {
 		nullFile, openErr := os.Open(os.DevNull)
 		if openErr != nil {
@@ -121,23 +127,27 @@ func runHelper() error {
 	return cmd.Wait()
 }
 
-func authorizeHelper(fd, pidfd int, receipt Receipt) error {
+func authorizeHelper(fd, pidfd int, receipt Receipt) ([]string, error) {
 	data, err := json.Marshal(receipt)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := unix.SendmsgN(fd, data, unix.UnixRights(pidfd), nil, unix.MSG_NOSIGNAL); err != nil {
-		return err
+		return nil, err
 	}
-	var permit [2]byte
-	n, err := unix.Read(fd, permit[:])
+	var permit [maxPermitBytes]byte
+	n, _, flags, _, err := unix.Recvmsg(fd, permit[:], nil, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if n != 1 || permit[0] != permitByte {
-		return fmt.Errorf("内核沙箱启动前已撤回放行")
+	if n == 0 || permit[0] != permitByte || flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 {
+		return nil, fmt.Errorf("内核沙箱启动前已撤回放行")
 	}
-	return nil
+	var env []string
+	if n > 1 && json.Unmarshal(permit[1:n], &env) != nil {
+		return nil, fmt.Errorf("内核沙箱启动环境无效")
+	}
+	return env, nil
 }
 
 func installLandlock(plan launchPlan) (int, error) {

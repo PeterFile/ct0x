@@ -245,13 +245,9 @@ func (p *Provider) probeClaude(ctx context.Context, path string, binding *execut
 	}
 	s.Install = domain.InstallPresent
 	s.MCPToolRoute = true
-	s.Capabilities.Resume = true
 	s.Evidence = "Claude Code stream-json 已握手，模型服务未探测"
 	switch {
 	case info.TokenSource != "" && info.TokenSource != "none":
-		s.Account = domain.AccountLoggedIn
-		s.Evidence = "Claude Code stream-json 已握手，当前只读凭据就绪，模型服务未探测"
-	case hostCfg.settingsHasAuth || os.Getenv("ANTHROPIC_API_KEY") != "" || os.Getenv("ANTHROPIC_AUTH_TOKEN") != "" || os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "":
 		s.Account = domain.AccountLoggedIn
 		s.Evidence = "Claude Code stream-json 已握手，当前只读凭据就绪，模型服务未探测"
 	default:

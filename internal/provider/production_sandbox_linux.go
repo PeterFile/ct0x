@@ -75,6 +75,7 @@ func policySandboxCommand(dir, privateDir, workDir, binary string, extraReadTree
 
 type sandboxFence struct {
 	attestation *localsandbox.Attestation
+	env         []string
 }
 
 func attachPolicySandboxFence(cmd *exec.Cmd) (*sandboxFence, error) {
@@ -102,7 +103,7 @@ func (f *sandboxFence) armAndPermit(ctx context.Context, check func() error) err
 			return err
 		}
 	}
-	return f.attestation.Permit()
+	return f.attestation.PermitWithEnvironment(f.env)
 }
 
 func (f *sandboxFence) drained() bool {

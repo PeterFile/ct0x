@@ -86,7 +86,7 @@ func reserveLoopbackPort() (int, error) {
 	return port, nil
 }
 
-func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, probe *openCodeProbe) (domain.ExecutionReceipt, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	if !offlineSandboxAvailable() {
 		return r, domain.Problem{Code: domain.Unavailable, Message: "找不到 macOS Seatbelt 启动器"}
@@ -95,7 +95,11 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	if err != nil {
 		return r, domain.Unavailable
 	}
-	rtDir, err := os.MkdirTemp(p.runtimeDir, "opencode-")
+	runtimeRoot := p.runtimeDir
+	if probe != nil {
+		runtimeRoot = workDir
+	}
+	rtDir, err := os.MkdirTemp(runtimeRoot, "opencode-")
 	if err != nil {
 		return r, err
 	}
@@ -162,6 +166,9 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 		modelHTTPSHosts:     hostCfg.httpsHosts,
 		modelLoopbackTarget: hostCfg.loopbackTarget,
 		allowPublicEgress:   req.NetworkMode == domain.NetworkPublicEgress,
+	}
+	if probe != nil {
+		proxyCfg = adapterProxyConfig{}
 	}
 	if req.MCPURL != "" {
 		proxyCfg.mcpURL = req.MCPURL
@@ -415,6 +422,70 @@ waitServe:
 		"DO_NOT_TRACK=1",
 		"LC_ALL=C",
 		"NO_PROXY=127.0.0.1,localhost",
+	}
+	if probe != nil {
+		var probeErr error
+		commands := [][]string{
+			{"auth", "list", "--format", "json", "--server", expectedURL},
+			{"mcp", "list", "--server", expectedURL},
+		}
+		if hostCfg.usesConfiguredModel() {
+			commands = append(commands, []string{"models", "--server", expectedURL})
+		}
+		for _, args := range commands {
+			if ctx.Err() != nil {
+				probeErr = ctx.Err()
+				break
+			}
+			policy := filepath.Join(rtDir, "probe-"+args[0]+".sb")
+			profile := clientProfile
+			profile.denyWrites = append(append([]string(nil), clientProfile.denyWrites...), policy)
+			cmd, err := profile.sandboxedCommand(policy, bin, workDir, clientEnv, args)
+			if err != nil {
+				probeErr = err
+				break
+			}
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				probeErr = err
+				break
+			}
+			if err := cmd.Start(); err != nil {
+				_ = stdout.Close()
+				probeErr = err
+				break
+			}
+			cancel := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+			const outputLimit = 256 << 10
+			output, readErr := io.ReadAll(io.LimitReader(stdout, outputLimit))
+			_ = stdout.Close()
+			probeErr = errors.Join(readErr, cmd.Wait())
+			cancel()
+			if probeErr != nil {
+				break
+			}
+			if len(output) == outputLimit {
+				probeErr = protocolError
+				break
+			}
+			switch args[0] {
+			case "auth":
+				probe.account = openCodeAccountStatus(output)
+			case "mcp":
+				probe.mcp = len(output) != 0
+			case "models":
+				if probe.account != domain.AccountLoggedIn && hostCfg.confirmsConfiguredModel(output) {
+					probe.account = domain.AccountNotRequired
+				}
+			}
+		}
+		if !stopServe() {
+			cleanRuntime = false
+			r.State, r.Reason = domain.RunUnknown, "OpenCode 探测服务退出状态未证实，需对账"
+			return r, domain.Unavailable
+		}
+		forgetRun()
+		return r, probeErr
 	}
 	clientCmd, err := clientProfile.sandboxedCommand(clientPolicy, bin, workDir, clientEnv, clientArgs)
 	if err != nil {

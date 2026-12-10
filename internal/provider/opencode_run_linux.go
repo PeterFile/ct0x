@@ -58,7 +58,7 @@ func probeOpenCodeVersionOffline(ctx context.Context, _ string, binding *executa
 	return openCodeVersionExtract.FindString(string(out))
 }
 
-func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, probe *openCodeProbe) (domain.ExecutionReceipt, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	if !localsandbox.OfflineAvailable() {
 		return r, domain.Problem{Code: domain.Unavailable, Message: "此系统不支持 Linux 内核沙箱"}
@@ -67,7 +67,11 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	if err != nil {
 		return r, domain.Unavailable
 	}
-	rtDir, err := os.MkdirTemp(p.runtimeDir, "opencode-")
+	runtimeRoot := p.runtimeDir
+	if probe != nil {
+		runtimeRoot = workDir
+	}
+	rtDir, err := os.MkdirTemp(runtimeRoot, "opencode-")
 	if err != nil {
 		return r, err
 	}
@@ -101,6 +105,9 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 		modelHTTPSHosts:     hostCfg.httpsHosts,
 		modelLoopbackTarget: hostCfg.loopbackTarget,
 		allowPublicEgress:   req.NetworkMode == domain.NetworkPublicEgress,
+	}
+	if probe != nil {
+		proxyCfg = adapterProxyConfig{}
 	}
 	var mcp *acpMCPServer
 	var acpReq = req
@@ -197,14 +204,6 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	if ca := os.Getenv("NODE_EXTRA_CA_CERTS"); ca != "" {
 		env = append(env, "NODE_EXTRA_CA_CERTS="+ca)
 	}
-	envBytes, err := json.Marshal(env)
-	if err != nil {
-		return r, err
-	}
-	envFile := filepath.Join(privateDir, "proxy-env.json")
-	if err := os.WriteFile(envFile, envBytes, 0400); err != nil {
-		return r, err
-	}
 	bin := binding.selection.Path
 	sSpec := localsandbox.Spec{
 		WorkingDir:    workDir,
@@ -213,20 +212,66 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 		WritableRoots: []string{workDir},
 		ReadOnlyBinds: roBinds,
 	}
-	cmd, err := localsandbox.CommandWithPrivateLoopback(bin, []string{"acp"}, sSpec, localsandbox.PrivateLoopback{
-		Socket:  proxySock,
-		Port:    proxyPort,
-		EnvFile: envFile,
-		Tunnel:  true,
-	})
+	relay := localsandbox.PrivateLoopback{Socket: proxySock, Port: proxyPort, Tunnel: true}
+	launch := func(args ...string) (claudeSandboxLaunch, error) {
+		cmd, err := localsandbox.CommandWithPrivateLoopback(bin, args, sSpec, relay)
+		if err != nil {
+			return claudeSandboxLaunch{}, err
+		}
+		fence, err := attachPolicySandboxFence(cmd)
+		if err != nil {
+			return claudeSandboxLaunch{}, err
+		}
+		fence.env = env
+		return claudeSandboxLaunch{cmd: cmd, fence: fence}, nil
+	}
+	if probe != nil {
+		account, err := launch("auth", "list", "--standalone", "--format", "json")
+		if err != nil {
+			return r, err
+		}
+		defer account.fence.close()
+		if body, err := runClaudeCapture(ctx, account); err == nil {
+			probe.account = openCodeAccountStatus(body)
+		} else {
+			return r, err
+		}
+		if probe.account != domain.AccountLoggedIn && hostCfg.usesConfiguredModel() {
+			models, err := launch("models", "--standalone")
+			if err != nil {
+				return r, err
+			}
+			defer models.fence.close()
+			if body, err := runClaudeCapture(ctx, models); err == nil && hostCfg.confirmsConfiguredModel(body) {
+				probe.account = domain.AccountNotRequired
+			}
+		}
+	}
+	acpLaunch, err := launch("acp")
 	if err != nil {
 		return r, err
 	}
-	fence, err := attachPolicySandboxFence(cmd)
-	if err != nil {
-		return r, err
-	}
+	cmd, fence := acpLaunch.cmd, acpLaunch.fence
 	defer fence.close()
+	if probe != nil {
+		w, err := startWire(ctx, cmd, binding.launchGate(nil))
+		if err != nil {
+			return r, err
+		}
+		if err := fence.armAndPermit(ctx, nil); err != nil {
+			fence.drained()
+			_, _, _ = w.finish(nil)
+			return r, err
+		}
+		conn := acpConnection{w: w, cancel: ctx.Done()}
+		init, initErr := conn.initialize(false)
+		exit, absent, _ := w.finish(nil)
+		if !fence.drained() || !absent || exit != 0 {
+			return r, domain.Unavailable
+		}
+		probe.mcp = initErr == nil && init.protocolVersion == acpVersion && init.httpMCP
+		return r, initErr
+	}
 
 	execRun := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
 	w, err := startWire(ctx, cmd, binding.launchGate(func(e domain.ProviderEvent) error {

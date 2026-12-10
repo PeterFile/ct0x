@@ -13,6 +13,45 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+func TestOpenCodeProbeRequiresNativeEvidence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_DATA_HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	for _, source := range openCodeEnvProviderHosts {
+		t.Setenv(source.envVar, "")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "opencode"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "opencode", "auth.json"), []byte(`{"openai":{}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	status := domain.ProviderStatus{Version: "99.0.0"}
+	(&Provider{}).probeOpenCode(t.Context(), filepath.Join(dir, "missing"), nil, &status)
+	if status.Account != domain.AccountUnknown || status.Capabilities.Resume || status.MCPToolRoute {
+		t.Fatalf("metadata alone advertised native readiness: %+v", status)
+	}
+}
+
+func TestOpenCodeAccountStatusUsesNativeConnections(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want domain.AccountState
+	}{
+		{`{}`, domain.AccountUnknown},
+		{`null`, domain.AccountUnknown},
+		{`[]`, domain.AccountLoggedOut},
+		{`[{"id":"fixture","connections":[{}]}]`, domain.AccountLoggedOut},
+		{`[{"id":"fixture","connections":[{"type":"credential"}]}]`, domain.AccountLoggedIn},
+		{`[{"id":"fixture","connections":[{"type":"env"}]}]`, domain.AccountLoggedIn},
+	} {
+		if got := openCodeAccountStatus([]byte(tc.body)); got != tc.want {
+			t.Errorf("native observation %s: got %s, want %s", tc.body, got, tc.want)
+		}
+	}
+}
+
 func TestOpenCodeCredentialsZeroCopyAndDBCoupling(t *testing.T) {
 	t.Run("db-coupled-only-refuses-zero-copy", func(t *testing.T) {
 		home := t.TempDir()

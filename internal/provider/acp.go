@@ -16,16 +16,16 @@ const acpJSONRPC = "2.0"
 var errACPRejected = errors.New("ACP 提供方拒绝请求")
 
 type acpConnection struct {
-	w             *wire
-	cancel        <-chan struct{}
-	session       string
-	model         string
-	generation    string
-	contextWindow *domain.ContextWindowObservation
-	id            int
-	text          strings.Builder
-	accept        func() error
-	accepted      bool
+	w               *wire
+	cancel          <-chan struct{}
+	session         string
+	model           string
+	generation      string
+	contextWindow   *domain.ContextWindowObservation
+	id              int
+	text            strings.Builder
+	accept          func() error
+	accepted        bool
 	activity        *activitySink
 	openCodeModel   string
 	expectedVersion string
@@ -93,34 +93,44 @@ func acpLoopbackMCP(req domain.RunRequest) (*acpMCPServer, error) {
 		Headers: []acpHeader{{Name: "Authorization", Value: "Bearer " + req.MCPToken}}}, nil
 }
 
-func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterResult, error) {
-	a.generation = req.ContextGeneration
+type acpInitialization struct {
+	protocolVersion int
+	name, version   string
+	httpMCP         bool
+}
+
+func (a *acpConnection) initialize(agentInfo bool) (acpInitialization, error) {
 	params := struct {
 		ProtocolVersion    int      `json:"protocolVersion"`
 		ClientCapabilities struct{} `json:"clientCapabilities"`
 	}{ProtocolVersion: acpVersion}
-	var protocolVersion int
-	var agentName, agentVersion string
-	var httpMCP bool
+	var result acpInitialization
 	init := acpFields{
-		"protocolVersion": &protocolVersion,
+		"protocolVersion": &result.protocolVersion,
 		"agentCapabilities": &acpFields{
-			"mcpCapabilities": &acpFields{"http": &httpMCP},
+			"mcpCapabilities": &acpFields{"http": &result.httpMCP},
 		},
 	}
-	if a.openCodeModel != "" {
-		init["agentInfo"] = &acpFields{"name": &agentName, "version": &agentVersion}
+	if agentInfo {
+		init["agentInfo"] = &acpFields{"name": &result.name, "version": &result.version}
 	}
-	if err := a.call("initialize", params, init); err != nil {
+	err := a.call("initialize", params, init)
+	return result, err
+}
+
+func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterResult, error) {
+	a.generation = req.ContextGeneration
+	init, err := a.initialize(a.openCodeModel != "")
+	if err != nil {
 		return acpSetupError(err)
 	}
-	if protocolVersion == 0 {
+	if init.protocolVersion == 0 {
 		return adapterResult{}, protocolError
 	}
-	if protocolVersion != acpVersion {
+	if init.protocolVersion != acpVersion {
 		return adapterResult{state: domain.RunNotStarted, reason: "ACP 协议版本不兼容"}, domain.Unavailable
 	}
-	if a.openCodeModel != "" && (agentName != openCodeAdapterName || a.expectedVersion == "" || agentVersion != a.expectedVersion) {
+	if a.openCodeModel != "" && (init.name != openCodeAdapterName || a.expectedVersion == "" || init.version != a.expectedVersion) {
 		return acpConfigError("身份或版本与登记的 OpenCode 不一致")
 	}
 	setup := struct {
@@ -128,7 +138,7 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 		MCPServers []acpMCPServer `json:"mcpServers"`
 	}{CWD: req.CWD, MCPServers: []acpMCPServer{}}
 	if mcp != nil {
-		if !httpMCP {
+		if !init.httpMCP {
 			return adapterResult{state: domain.RunNotStarted, reason: "ACP 提供方未声明 HTTP MCP 能力"}, domain.Unavailable
 		}
 		setup.MCPServers = append(setup.MCPServers, *mcp)
@@ -163,7 +173,7 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	prompt.Prompt = append(prompt.Prompt, acpText{Type: "text", Text: req.Prompt})
 	var stopReason string
 	var promptMeta json.RawMessage
-	err := a.call("session/prompt", prompt, acpFields{"stopReason": &stopReason, "_meta": &promptMeta})
+	err = a.call("session/prompt", prompt, acpFields{"stopReason": &stopReason, "_meta": &promptMeta})
 	if errors.Is(err, errAdapterCancelRequested) {
 		return adapterResult{state: domain.RunAborted}, nil
 	}

@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"os"
 	"os/exec"
@@ -88,19 +87,10 @@ func buildClaudeSandboxCommand(spec claudeSandboxSpec) (claudeSandboxLaunch, err
 	var execCmd *exec.Cmd
 	var err error
 	if useProxy {
-		envBytes, marshalErr := json.Marshal(rewriteLinuxClaudeEnv(spec.env, privateDir))
-		if marshalErr != nil {
-			return claudeSandboxLaunch{}, marshalErr
-		}
-		envFile := filepath.Join(privateDir, "proxy-env.json")
-		if writeErr := os.WriteFile(envFile, envBytes, 0400); writeErr != nil {
-			return claudeSandboxLaunch{}, writeErr
-		}
 		execCmd, err = localsandbox.CommandWithPrivateLoopback(bin, args, sSpec, localsandbox.PrivateLoopback{
-			Socket:  spec.proxySock,
-			Port:    spec.proxyPort,
-			EnvFile: envFile,
-			Tunnel:  true,
+			Socket: spec.proxySock,
+			Port:   spec.proxyPort,
+			Tunnel: true,
 		})
 	} else {
 		execCmd, err = localsandbox.Command(bin, args, sSpec)
@@ -112,6 +102,7 @@ func buildClaudeSandboxCommand(spec claudeSandboxSpec) (claudeSandboxLaunch, err
 	if err != nil {
 		return claudeSandboxLaunch{}, err
 	}
+	fence.env = rewriteLinuxClaudeEnv(spec.env, privateDir)
 	return claudeSandboxLaunch{cmd: execCmd, fence: fence}, nil
 }
 

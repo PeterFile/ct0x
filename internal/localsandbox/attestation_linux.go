@@ -15,6 +15,7 @@ import (
 )
 
 const permitByte = 'Y'
+const maxPermitBytes = 128 << 10
 
 type Attestation struct {
 	mu        sync.Mutex
@@ -181,6 +182,21 @@ func pidfdPID(pidfd int) (int, error) {
 }
 
 func (a *Attestation) Permit() error {
+	return a.PermitWithEnvironment(nil)
+}
+
+func (a *Attestation) PermitWithEnvironment(env []string) error {
+	packet := []byte{permitByte}
+	if len(env) != 0 {
+		data, err := json.Marshal(env)
+		if err != nil {
+			return err
+		}
+		if len(data) >= maxPermitBytes {
+			return fmt.Errorf("内核沙箱启动环境过大")
+		}
+		packet = append(packet, data...)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.closed || !a.ready || a.permitted {
@@ -190,7 +206,7 @@ func (a *Attestation) Permit() error {
 		return err
 	}
 	for {
-		_, err := unix.SendmsgN(int(a.socket.Fd()), []byte{permitByte}, nil, nil, unix.MSG_NOSIGNAL)
+		_, err := unix.SendmsgN(int(a.socket.Fd()), packet, nil, nil, unix.MSG_NOSIGNAL)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
