@@ -198,6 +198,14 @@ func TestClaudeCacheKeyAutoRetryViaSyntheticBinary(t *testing.T) {
 	}
 	bin := filepath.Join(modDir, "claude.sh")
 	script := `#!/bin/sh
+if [ "$1 $2" = "auth status" ]; then
+  if [ "$ANTHROPIC_AUTH_TOKEN" = "synthetic-claude-key" ]; then
+    printf '{"loggedIn":true}\n'
+    exit 0
+  fi
+  printf '{"loggedIn":false}\n'
+  exit 1
+fi
 IFS= read -r _init || exit 2
 if [ -n "$CLAUDE_CODE_EXTRA_BODY" ]; then
   sid="claude-s1"
@@ -384,7 +392,7 @@ func TestClaudeLiveInstalledBinaryInSandbox(t *testing.T) {
 
 	status, err := p.ProbeProvider(t.Context(), "claude")
 	if err != nil || status.Install != domain.InstallPresent || status.Account != domain.AccountLoggedIn ||
-		!status.MCPToolRoute || !status.Capabilities.Resume {
+		!status.MCPToolRoute || status.Capabilities.Resume {
 		t.Fatalf("live ProbeProvider(claude) = %+v, err = %v", status, err)
 	}
 

@@ -246,18 +246,13 @@ func (p *Provider) probeClaude(ctx context.Context, path string, binding *execut
 	s.Install = domain.InstallPresent
 	s.MCPToolRoute = true
 	s.Evidence = "Claude Code stream-json 已握手，模型服务未探测"
-	switch {
-	case info.TokenSource != "" && info.TokenSource != "none":
-		s.Account = domain.AccountLoggedIn
-		s.Evidence = "Claude Code stream-json 已握手，当前只读凭据就绪，模型服务未探测"
-	default:
-		account := probeClaudeAuthStatus(ctx, root, work, configDir, homeDir, tmpDir, hostCfg, binding)
-		s.Account = account
-		if account == domain.AccountLoggedIn {
-			s.Evidence = "Claude Code stream-json 已握手，当前账户就绪，模型服务未探测"
-		} else if account == domain.AccountLoggedOut {
-			s.Evidence = "Claude Code stream-json 已握手，宿主机未登录"
-		}
+	env = append(env, "ANTHROPIC_BASE_URL="+hostCfg.baseURL)
+	s.Account = probeClaudeAuthStatus(ctx, root, work, configDir, homeDir, tmpDir, hostCfg, binding, env)
+	switch s.Account {
+	case domain.AccountLoggedIn:
+		s.Evidence = "Claude Code stream-json 已握手，原生账户检查通过，模型服务未探测"
+	case domain.AccountLoggedOut:
+		s.Evidence = "Claude Code stream-json 已握手，宿主机未登录"
 	}
 }
 
@@ -289,7 +284,7 @@ func probeClaudeVersionOffline(ctx context.Context, root, work, configDir, homeD
 	return ""
 }
 
-func probeClaudeAuthStatus(ctx context.Context, root, work, configDir, homeDir, tmpDir string, hostCfg claudeHostConfig, binding *executableBinding) domain.AccountState {
+func probeClaudeAuthStatus(ctx context.Context, root, work, configDir, homeDir, tmpDir string, hostCfg claudeHostConfig, binding *executableBinding, env []string) domain.AccountState {
 	dir := filepath.Join(root, "auth")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		return domain.AccountUnknown
@@ -302,7 +297,7 @@ func probeClaudeAuthStatus(ctx context.Context, root, work, configDir, homeDir, 
 		tmpDir:        tmpDir,
 		settingsReal:  hostCfg.settingsReal,
 		claudeJSON:    hostCfg.claudeJSONReal,
-		env:           []string{"PATH=" + proc.UserPath(), "HOME=" + homeDir, "TMPDIR=" + tmpDir, "CLAUDE_CONFIG_DIR=" + configDir, "DO_NOT_TRACK=1", "LC_ALL=C"},
+		env:           env,
 		args:          []string{"auth", "status"},
 		allowKeychain: hostCfg.allowKeychain,
 		binding:       binding,
@@ -311,44 +306,54 @@ func probeClaudeAuthStatus(ctx context.Context, root, work, configDir, homeDir, 
 		return domain.AccountUnknown
 	}
 	defer launch.fence.close()
-	out, _ := runClaudeCapture(ctx, launch)
+	out, captureErr := runClaudeCapture(ctx, launch)
 	var parsed struct {
 		LoggedIn *bool `json:"loggedIn"`
 	}
 	if json.Unmarshal(out, &parsed) == nil && parsed.LoggedIn != nil {
-		if *parsed.LoggedIn {
+		if *parsed.LoggedIn && captureErr == nil {
 			return domain.AccountLoggedIn
 		}
-		return domain.AccountLoggedOut
+		var status *exec.ExitError
+		if !*parsed.LoggedIn && (captureErr == nil || errors.As(captureErr, &status) && status.ExitCode() == 1) {
+			return domain.AccountLoggedOut
+		}
 	}
 	return domain.AccountUnknown
 }
 
 func runClaudeCapture(ctx context.Context, launch claudeSandboxLaunch) ([]byte, error) {
-	if launch.fence == nil {
-		var buf boundedLoginResult
-		launch.cmd.Stdout = &buf
-		launch.cmd.WaitDelay = time.Second
-		err := launch.cmd.Run()
-		return buf.text.Bytes(), err
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	stdout, err := launch.cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
 	if err := launch.cmd.Start(); err != nil {
+		_ = stdout.Close()
 		return nil, err
 	}
+	cancel := context.AfterFunc(ctx, func() {
+		_ = launch.cmd.Process.Kill()
+	})
+	defer cancel()
 	if err := launch.fence.armAndPermit(ctx, nil); err != nil {
+		launch.fence.close()
+		_ = launch.cmd.Process.Kill()
 		_ = stdout.Close()
 		_ = launch.cmd.Wait()
-		launch.fence.drained()
 		return nil, err
 	}
-	data, readErr := io.ReadAll(io.LimitReader(stdout, 256<<10))
+	const outputLimit = 256 << 10
+	data, readErr := io.ReadAll(io.LimitReader(stdout, outputLimit))
+	_ = stdout.Close()
 	waitErr := launch.cmd.Wait()
-	if !launch.fence.drained() && waitErr == nil {
-		waitErr = domain.Unavailable
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !launch.fence.drained() || len(data) == outputLimit {
+		return nil, protocolError
 	}
 	if waitErr != nil {
 		return data, waitErr

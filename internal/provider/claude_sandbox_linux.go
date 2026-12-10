@@ -40,15 +40,9 @@ func buildClaudeSandboxCommand(spec claudeSandboxSpec) (claudeSandboxLaunch, err
 	useProxy := spec.proxySock != "" && spec.proxyPort != 0
 	var roBinds []localsandbox.ReadOnlyBind
 	if spec.settingsReal != "" {
-		settingsTarget := filepath.Join(privateDir, ".claude", "settings.json")
-		if useProxy {
-			settingsTarget = filepath.Join(privateDir, "settings.json")
-		} else if err := os.MkdirAll(filepath.Dir(settingsTarget), 0700); err != nil {
-			return claudeSandboxLaunch{}, err
-		}
 		roBinds = append(roBinds, localsandbox.ReadOnlyBind{
 			Source: spec.settingsReal,
-			Target: settingsTarget,
+			Target: filepath.Join(privateDir, "settings.json"),
 		})
 	}
 	if spec.claudeJSON != "" {

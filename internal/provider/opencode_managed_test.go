@@ -30,7 +30,7 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 		t.Skip("host opencode binary not present on PATH")
 	}
 
-	var mcpCalled atomic.Bool
+	var mcpInitialized atomic.Bool
 	mcpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != domain.MemberMCPPath || r.Header.Get("Authorization") != "Bearer claim-oc-live" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -51,6 +51,7 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 		var res any
 		switch rpc.Method {
 		case "initialize":
+			mcpInitialized.Store(true)
 			res = map[string]any{"protocolVersion": domain.MemberMCPVersion, "serverInfo": map[string]string{"name": "aw_member", "version": "1.0.0"}, "capabilities": map[string]any{"tools": map[string]any{}}}
 		case "notifications/initialized":
 			w.WriteHeader(http.StatusAccepted)
@@ -58,7 +59,6 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 		case "tools/list":
 			res = map[string]any{"tools": []map[string]any{{"name": "oc_check", "description": "check", "inputSchema": map[string]any{"type": "object"}}}}
 		case "tools/call":
-			mcpCalled.Store(true)
 			res = map[string]any{"content": []map[string]string{{"type": "text", "text": "OC_MCP_OK"}}}
 		default:
 			res = map[string]any{}
@@ -195,7 +195,9 @@ func TestOpenCodeLiveInstalledBinaryInSandbox(t *testing.T) {
 	if n := modelCalls.Load(); n == 0 {
 		t.Fatal("run did not reach the synthetic model")
 	}
-	_ = mcpCalled.Load()
+	if !mcpInitialized.Load() {
+		t.Fatal("managed run did not initialize its assigned MCP route")
+	}
 
 	afterBytes, err := os.ReadFile(dummyDB)
 	if err != nil || sha256.Sum256(afterBytes) != beforeSum {

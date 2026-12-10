@@ -472,7 +472,7 @@ waitServe:
 			case "auth":
 				probe.account = openCodeAccountStatus(output)
 			case "mcp":
-				probe.mcp = len(output) != 0
+				probe.mcp = observedOpenCodeMCPList(output)
 			case "models":
 				if probe.account != domain.AccountLoggedIn && hostCfg.confirmsConfiguredModel(output) {
 					probe.account = domain.AccountNotRequired
@@ -634,4 +634,18 @@ waitServe:
 		}
 	}
 	return r, nil
+}
+
+func observedOpenCodeMCPList(output []byte) bool {
+	text := strings.TrimSpace(string(output))
+	if text == "No MCP servers configured" {
+		return true
+	}
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || !strings.Contains("✓⚠✗○", fields[0]) {
+			return false
+		}
+	}
+	return true
 }
