@@ -371,7 +371,9 @@ func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *exec
 	}
 	probe := &openCodeProbe{}
 	req := domain.RunRequest{CWD: work, ClaimToken: "opencode-installation-probe"}
-	receipt, _ := p.runOpenCodePlatform(ctx, binding.selection, binding, hostCfg, req, nil, probe)
+	selection := binding.selection
+	selection.Version = s.Version
+	receipt, _ := p.runOpenCodePlatform(ctx, selection, binding, hostCfg, req, nil, probe)
 	if receipt.State == domain.RunUnknown {
 		s.Evidence = receipt.Reason
 		return
