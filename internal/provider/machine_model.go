@@ -10,6 +10,7 @@ type machineModelReply struct {
 	text, provider, model string
 	state                 domain.CompactionState
 	accounting            *domain.InferenceAccounting
+	process               domain.ProcessIdentity
 }
 
 type machineModelRun func(context.Context, protectedModelRequest) (machineModelReply, error)
@@ -42,7 +43,7 @@ func (r *Registry) machineModels(options piMachineOptions) *MachineModelGateway 
 
 func runCodexMachineModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), req protectedModelRequest) (machineModelReply, error) {
 	text, turn, err := executeProtectedModel(ctx, prepare, req)
-	reply := machineModelReply{text: text, accounting: turn.accounting(), state: domain.CompactionFailed}
+	reply := machineModelReply{text: text, accounting: turn.accounting(), state: domain.CompactionFailed, process: turn.process}
 	if turn.dispatched {
 		reply.provider = "codex"
 	}
@@ -52,6 +53,10 @@ func runCodexMachineModel(ctx context.Context, prepare func(context.Context) (ro
 	if err == nil {
 		reply.state = domain.CompactionCompleted
 		return reply, nil
+	}
+	if turn.exitUnverified && turn.dispatched && !turn.rejected {
+		reply.state = domain.CompactionRequested
+		return reply, err
 	}
 	switch turn.finalStatus() {
 	case "completed", "failed", "interrupted":

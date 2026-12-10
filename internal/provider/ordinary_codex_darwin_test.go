@@ -38,7 +38,7 @@ func TestOrdinaryCodexDarwinRegistryRejectsUnboundLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !registry.OrdinaryKernelRun("codex") || registry.OrdinaryKernelRun("pi") {
+	if !registry.OrdinaryKernelRun("codex") || !registry.OrdinaryKernelRun("pi") {
 		t.Fatal("invalid production ordinary Codex route on Darwin")
 	}
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "fixture", CWD: root, Prompt: "synthetic"}

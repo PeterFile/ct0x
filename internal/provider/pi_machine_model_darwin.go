@@ -26,7 +26,12 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	if err != nil {
 		return reply, err
 	}
-	defer os.RemoveAll(root)
+	retain := false
+	defer func() {
+		if !retain {
+			_ = os.RemoveAll(root)
+		}
+	}()
 	cwd, tmp := filepath.Join(root, "empty"), filepath.Join(root, "tmp")
 	for _, folder := range []string{cwd, tmp} {
 		if err := os.Mkdir(folder, 0700); err != nil {
@@ -37,7 +42,11 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	if err != nil {
 		return reply, err
 	}
-	defer cleanHome()
+	defer func() {
+		if !retain {
+			cleanHome()
+		}
+	}()
 	if auth != plan.auth.file.path || !current() {
 		return reply, domain.Unavailable
 	}
@@ -95,17 +104,20 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	command := exec.Command(routeSandbox, append([]string{"-f", modelProfile, executable}, piMachineRPCArgs(plan, req)...)...)
 	command.Dir = cwd
 	command.Env = append(environment, "HTTPS_PROXY="+proxyURL, "HTTP_PROXY="+proxyURL, "NODE_EXTRA_CA_CERTS="+caPath)
-	w, err := startWire(ctx, command, plan.binding.launchGate(nil))
+	w, err := startWire(ctx, command, plan.binding.launchGate(req.bind))
 	if err != nil {
 		return reply, err
 	}
 	defer func() {
 		killProtectedModelProcess(w)
 		if _, absent, _ := w.finish(nil); !absent {
+			retain = true
 			if reply.provider != "" {
 				reply.state = domain.CompactionRequested
 			}
 			err = protocolError
+		} else {
+			reply.process = w.identity
 		}
 	}()
 	reply, err = exchangePiMachineModel(w, plan, current, req)

@@ -87,9 +87,20 @@ func TestDarwinInstalledSummaryModel(t *testing.T) {
 	}
 	runDarwinInstalledModel(t, fixture, "sse-retry", func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
 		client := NewSummaryModel(fixtureCodexMachineModels(prepare))
-		receipt, err := client.Summarize(ctx, request.ModelInput())
+		var process domain.ProcessIdentity
+		receipt, err := client.SummarizeWithLaunch(ctx, request.ModelInput(), func(event domain.ProviderEvent) error {
+			process = *event.Process
+			state, err := (&Provider{}).Inspect(ctx, process)
+			if err != nil || state != domain.ProcessMatching {
+				return fmt.Errorf("summary launch state=%s: %v", state, err)
+			}
+			return nil
+		})
 		if err != nil || receipt.State != domain.CompactionCompleted || receipt.ProviderID != "codex" || receipt.Model == "" {
 			return fmt.Errorf("summary state=%s provider=%s model=%s error=%v", receipt.State, receipt.ProviderID, receipt.Model, err)
+		}
+		if state, err := (&Provider{}).Inspect(ctx, receipt.Process); err != nil || state != domain.ProcessAbsent || receipt.Process != process {
+			return fmt.Errorf("summary did not return the gated group's exit: %s %v", state, err)
 		}
 		accounting := receipt.Accounting
 		wantUsage := domain.Usage{InputTokens: 5, CacheReadTokens: 2, OutputTokens: 2}
@@ -168,7 +179,7 @@ func runDarwinInstalledModel(t *testing.T, reply darwinModelFixtureReply, mode s
 			_ = proxy.Close()
 			return routeLaunch{}, err
 		}
-		return routeLaunch{command: cmd, dir: c.cwd, current: host.current, cleanup: func() {
+		return routeLaunch{command: cmd, dir: c.cwd, current: host.current, kernel: true, cleanup: func() {
 			_ = proxy.Close()
 		}}, nil
 	}

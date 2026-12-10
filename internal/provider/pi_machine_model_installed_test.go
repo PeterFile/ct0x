@@ -206,10 +206,21 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := summary.Summarize(t.Context(), manifest.ModelInput())
+	var process domain.ProcessIdentity
+	receipt, err := summary.SummarizeWithLaunch(t.Context(), manifest.ModelInput(), func(event domain.ProviderEvent) error {
+		process = *event.Process
+		state, err := r.Inspect(t.Context(), process)
+		if err != nil || state != domain.ProcessMatching {
+			return fmt.Errorf("summary launch state=%s: %v", state, err)
+		}
+		return nil
+	})
 	if err != nil || receipt.State != domain.CompactionCompleted || receipt.ProviderID != "pi" ||
 		receipt.Model != "fixture-machine/fixture-structured" || contextpack.ValidateSummaryModelOutput(receipt.Proposal) != nil {
 		t.Fatalf("Pi summary failed: %+v, %v", receipt, err)
+	}
+	if state, err := r.Inspect(t.Context(), receipt.Process); err != nil || state != domain.ProcessAbsent || receipt.Process != process {
+		t.Fatalf("summary did not return the gated group's exit: %s %v", state, err)
 	}
 	bound, err := manifest.BindProposal(receipt.Proposal)
 	if err != nil || bound.CoverageAnchor.ID != sources[0].Message.ID {

@@ -29,11 +29,16 @@ func fixture(t *testing.T, provider, mode string) string {
 
 func packageFixture(t *testing.T, provider, command string) string {
 	t.Helper()
+	return packageFixtureAt(t, t.TempDir(), provider, command)
+}
+
+func packageFixtureAt(t *testing.T, directory, provider, command string) string {
+	t.Helper()
 	pkg, version := "@earendil-works/pi-coding-agent", "1.5.2"
 	if provider == "codex" {
 		pkg, version = "@openai/codex", "0.172.0"
 	}
-	root := filepath.Join(t.TempDir(), "node_modules", pkg)
+	root := filepath.Join(directory, "node_modules", pkg)
 	path := filepath.Join(root, "bin", provider)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
@@ -354,7 +359,15 @@ func TestProviderFixture(t *testing.T) {
 				}
 				if !warmRebind || mode != "pi-warm-no-ready" {
 					digest := fmt.Sprintf("%x", sha256.Sum256(token))
-					if os.WriteFile(filepath.Join(os.Getenv("TMPDIR"), piBindingAck), []byte(digest), 0600) != nil {
+					ackDir := os.Getenv("TMPDIR")
+					if mode == "pi-warm-ordinary" {
+						for i, arg := range args {
+							if arg == "-e" && filepath.IsAbs(args[i+1]) {
+								ackDir = filepath.Dir(args[i+1])
+							}
+						}
+					}
+					if os.WriteFile(filepath.Join(ackDir, piBindingAck), []byte(digest), 0600) != nil {
 						os.Exit(24)
 					}
 				}

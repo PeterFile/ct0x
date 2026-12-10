@@ -39,6 +39,8 @@ const (
 	nativeControlMCPPort      = 31802
 	nativeControlDeniedPort   = 31803
 	nativeControlNetRuleType  = 2
+	nativePiEnvironmentFD     = 3
+	nativePiEnvironmentLimit  = 64 << 10
 
 	nativeControlFileRead = unix.LANDLOCK_ACCESS_FS_READ_FILE
 	nativeControlFileExec = nativeControlFileRead | unix.LANDLOCK_ACCESS_FS_EXECUTE
@@ -77,6 +79,9 @@ type nativeControlPlan struct {
 	Egress, MCP             bool
 	ModelOnly               bool
 	PiMachine               bool
+	PiOrdinary              bool
+	PiEnvironment           bool
+	PiBinding               string
 	PiProbe                 bool
 	PiReadOnly              bool
 	PiStage                 string
@@ -389,13 +394,24 @@ func init() {
 			fmt.Fprintln(os.Stderr, "Linux Codex 控制进程权限边界未验证")
 			os.Exit(125)
 		}
-		_ = unix.Exec(os.Args[3], os.Args[3:], os.Environ())
+		env := os.Environ()
+		if plan.PiEnvironment {
+			modelEnv, err := receiveOrdinaryPiEnvironment()
+			if err != nil {
+				os.Exit(125)
+			}
+			env = append(env, modelEnv...)
+		}
+		_ = unix.Exec(os.Args[3], os.Args[3:], env)
 		os.Exit(126)
 	}
 }
 
 func runNativeControl(plan nativeControlPlan) error {
 	if plan.PiMachine && (!plan.ModelOnly || plan.PiStage != "" || plan.MCP || plan.CodeMode || plan.CodexFixtureCA || plan.CodexSession != nil) {
+		return domain.Forbidden
+	}
+	if plan.PiEnvironment && (!plan.PiOrdinary || !plan.ModelOnly || plan.PiMachine || plan.CodeMode || plan.PiStage != "") {
 		return domain.Forbidden
 	}
 	if os.Getpid() <= 1 || os.Getppid() != 1 {
@@ -457,7 +473,7 @@ func runNativeControl(plan nativeControlPlan) error {
 			return err
 		}
 		if plan.PiFixtureCA {
-			if plan.PiStage == "" && !plan.PiMachine {
+			if plan.PiStage == "" && !plan.PiMachine && !plan.PiOrdinary {
 				return domain.Forbidden
 			}
 			extra, err := os.ReadFile(nativePiModelCA)
@@ -519,15 +535,25 @@ func runNativeControl(plan nativeControlPlan) error {
 			cmd.Env = nativePiControlEnv(plan, certPath)
 		}
 	}
-	if plan.PiMachine {
+	if plan.PiMachine || plan.PiOrdinary {
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + nativeControlTmp, "TMPDIR=" + nativeControlTmp,
 			"PI_CODING_AGENT_DIR=" + plan.Profile, "PI_OFFLINE=1", "DO_NOT_TRACK=1"}
 		if plan.Egress {
 			proxyURL := "https://" + nativeControlAddress(nativeControlEgressPort)
 			cmd.Env = append(cmd.Env, "HTTP_PROXY="+proxyURL, "HTTPS_PROXY="+proxyURL, "NODE_EXTRA_CA_CERTS="+certPath)
 		}
+		if plan.PiOrdinary && plan.MCP {
+			cmd.Env = append(cmd.Env, "NO_PROXY=127.0.0.1",
+				"AW_MEMBER_MCP_URL=http://"+nativeControlAddress(nativeControlMCPPort)+plan.PiMCPPath,
+				"AW_MEMBER_MCP_BINDING_FILE="+plan.PiBinding)
+		}
 	}
 	if !plan.CodeMode {
+		if plan.PiEnvironment {
+			channel := os.NewFile(nativePiEnvironmentFD, "pi-environment")
+			defer channel.Close()
+			cmd.ExtraFiles = []*os.File{channel}
+		}
 		return cmd.Run()
 	}
 	control := os.NewFile(linuxCodexControlFD, "codex-code-mode-control")
@@ -540,6 +566,23 @@ func runNativeControl(plan nativeControlPlan) error {
 		return err
 	}
 	return cmd.Wait()
+}
+
+func receiveOrdinaryPiEnvironment() ([]string, error) {
+	defer unix.Close(nativePiEnvironmentFD)
+	payload := make([]byte, nativePiEnvironmentLimit)
+	n, _, flags, _, err := unix.Recvmsg(nativePiEnvironmentFD, payload, nil, 0)
+	var env []string
+	if err != nil || flags&unix.MSG_TRUNC != 0 || json.Unmarshal(payload[:n], &env) != nil || len(env) == 0 {
+		return nil, domain.Forbidden
+	}
+	for _, item := range env {
+		name, value, ok := strings.Cut(item, "=")
+		if !ok || !ordinaryPiEnvironmentName(name) || value == "" || strings.ContainsRune(value, 0) {
+			return nil, domain.Forbidden
+		}
+	}
+	return env, nil
 }
 
 func nativeControlAddress(port int) string {
@@ -805,7 +848,7 @@ func restrictNativeControl(plan nativeControlPlan) error {
 	if plan.PiStage != "" && !plan.PiProbe {
 		ports = append(ports, nativePiToolsPort)
 	}
-	if plan.PiStage != "" || plan.PiMachine {
+	if plan.PiStage != "" || plan.PiMachine || plan.PiOrdinary {
 		for _, path := range []string{"/proc/self/cgroup", "/proc/self/maps", "/proc/self/statm", "/proc/stat",
 			"/proc/sys/vm/mmap_min_addr", "/proc/sys/vm/overcommit_memory"} {
 			if err := nativeControlFileRule(ruleset, path, nativeControlFileRead); err != nil {

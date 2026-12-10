@@ -36,7 +36,12 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	if err != nil {
 		return reply, err
 	}
-	defer os.RemoveAll(root)
+	retain := false
+	defer func() {
+		if !retain {
+			_ = os.RemoveAll(root)
+		}
+	}()
 	cwd := filepath.Join(root, "empty")
 	if err := os.Mkdir(cwd, 0700); err != nil {
 		return reply, err
@@ -83,7 +88,7 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	if err != nil {
 		return reply, err
 	}
-	w, err := startWire(ctx, command, plan.binding.launchGate(nil))
+	w, err := startWire(ctx, command, plan.binding.launchGate(req.bind))
 	if err != nil {
 		return reply, err
 	}
@@ -92,10 +97,13 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 			killProtectedModelProcess(w)
 		}
 		if _, absent, _ := w.finish(nil); !absent {
+			retain = true
 			if reply.provider != "" {
 				reply.state = domain.CompactionRequested
 			}
 			err = protocolError
+		} else {
+			reply.process = w.identity
 		}
 	}()
 	reply, err = exchangePiMachineModel(w, plan, current, req)

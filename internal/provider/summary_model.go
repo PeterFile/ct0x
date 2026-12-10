@@ -16,6 +16,7 @@ type SummaryModelResult struct {
 	ProviderID string
 	Model      string
 	State      domain.CompactionState
+	Process    domain.ProcessIdentity
 	Proposal   []byte
 	Accounting *domain.InferenceAccounting
 }
@@ -29,16 +30,21 @@ func NewSummaryModel(models *MachineModelGateway) *SummaryModelClient {
 }
 
 func (c *SummaryModelClient) Summarize(ctx context.Context, prompt []byte) (SummaryModelResult, error) {
+	return c.SummarizeWithLaunch(ctx, prompt, nil)
+}
+
+func (c *SummaryModelClient) SummarizeWithLaunch(ctx context.Context, prompt []byte, bind func(domain.ProviderEvent) error) (SummaryModelResult, error) {
 	result := SummaryModelResult{State: domain.CompactionFailed}
 	if err := contextpack.ValidateSummaryModelPrompt(prompt); err != nil {
 		return result, domain.Invalid
 	}
 	reply, err := c.models.run(ctx, protectedModelRequest{
 		prompt: string(prompt), schema: contextpack.SummaryModelSchema(),
-		instructions: summaryInstructions, maxOutput: contextpack.MaxSummaryModelOutputBytes, account: true,
+		instructions: summaryInstructions, maxOutput: contextpack.MaxSummaryModelOutputBytes, account: true, bind: bind,
 		developer: "The next message is the source manifest. Follow the summary contract and use the supplied evidence only.",
 	})
 	result.ProviderID, result.Model, result.Accounting = reply.provider, reply.model, reply.accounting
+	result.Process = reply.process
 	if err != nil {
 		result.State = reply.state
 		if ctx.Err() != nil {

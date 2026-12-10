@@ -22,6 +22,8 @@ type routeLaunch struct {
 	dir     string
 	current func() bool
 	cleanup func()
+	stop    func()
+	kernel  bool
 }
 
 type protectedModelRequest struct {
@@ -29,10 +31,11 @@ type protectedModelRequest struct {
 	schema                          json.RawMessage
 	maxOutput                       int
 	account                         bool
+	bind                            func(domain.ProviderEvent) error
 }
 
-func executeProtectedModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), request protectedModelRequest) (string, protectedModelTurn, error) {
-	turn := protectedModelTurn{account: request.account}
+func executeProtectedModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), request protectedModelRequest) (text string, turn protectedModelTurn, err error) {
+	turn.account = request.account
 	if err := ctx.Err(); err != nil {
 		return "", turn, err
 	}
@@ -40,11 +43,18 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 	if err != nil {
 		return "", turn, err
 	}
-	defer launcher.cleanup()
+	defer func() {
+		if launcher.stop != nil {
+			launcher.stop()
+		}
+		if !turn.exitUnverified {
+			launcher.cleanup()
+		}
+	}()
 	if !launcher.current() {
 		return "", turn, domain.Unavailable
 	}
-	wire, err := startWire(ctx, launcher.command, nil)
+	wire, err := startWire(ctx, launcher.command, request.bind)
 	if err != nil {
 		return "", turn, err
 	}
@@ -52,14 +62,22 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 	defer func() {
 		if ctx.Err() != nil {
 			interruptProtectedModel(protocol, turn)
-			wire.close()
-			return
 		}
 		stop := context.AfterFunc(ctx, func() { killProtectedModelProcess(wire) })
 		defer stop()
-		wire.close()
+		_, absent, _ := wire.finish(nil)
+		if launcher.kernel {
+			if absent {
+				turn.process = wire.identity
+			} else {
+				turn.exitUnverified = true
+				if turn.dispatched && !turn.rejected {
+					err = protocolError
+				}
+			}
+		}
 	}()
-	text, err := runProtectedModel(protocol, &turn, launcher.dir, request)
+	text, err = runProtectedModel(protocol, &turn, launcher.dir, request)
 	if err == nil && !launcher.current() {
 		err = domain.Unavailable
 	}
@@ -75,6 +93,8 @@ type protectedModelTurn struct {
 	cacheWrite           *int64
 	usageIncomplete      bool
 	modelUnknown         bool
+	exitUnverified       bool
+	process              domain.ProcessIdentity
 	early                []protectedModelObservation
 }
 

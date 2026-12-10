@@ -167,7 +167,7 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 	}
 	run := waitOfflineRun(t, client, origin, sent.Deliveries[0].ID)
 	if run.ID != turn || run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil ||
-		run.Receipt.Provider.Selection != selected.Selection() || run.Receipt.Provider.Trust != domain.ProviderSandbox ||
+		run.Receipt.Provider.Selection != selected.Selection() || run.Receipt.Provider.Trust != domain.OSKernelSandbox ||
 		run.Reply == nil || run.Reply.Content != openCodeTestReply || !positive.Load() || !negative.Load() {
 		p.stop(t, false)
 		frozen, _ := json.Marshal(run)

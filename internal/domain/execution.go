@@ -352,6 +352,7 @@ type RunRequest struct {
 	NativeScope        *NativeExecutionScope
 	DarwinVerification *NativeVerificationTarget
 	WorktreeVolume     *WorktreeVolumeExecution
+	BindCompaction     func(ProviderEvent) error
 }
 
 type ProviderEvent struct {
@@ -368,6 +369,7 @@ type ProviderEvent struct {
 
 type CompactionReceipt struct {
 	State           CompactionState
+	Process         ProcessIdentity
 	NativeSessionID string
 	Reason          string
 	Provider        *ProviderRunEvidence

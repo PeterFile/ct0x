@@ -110,7 +110,9 @@ jobs:
         env:
           AW_REQUIRE_LINUX_SANDBOX: '1'
           AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
-        run: go test -race -count=1 -timeout 6m -run '^Test(LinuxSandbox(ScopeAndDrain|IsolatedCompanion)|LinuxLandlockDenyVisiblePaths|LinuxPrivateLoopbackScope|LinuxPinnedVerifierReadOnly|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile|Verifier)|PiNative|Restricted(PTYAgent|TerminalDriver)$|WorkspaceSchedulesRestrictedPTYAgent$)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs ./cmd/workspace
+        run: |
+          go test -race -v -count=1 -timeout 6m -run '^Test(LinuxSandbox(ScopeAndDrain|IsolatedCompanion)|LinuxLandlockDenyVisiblePaths|LinuxPrivateLoopbackScope|LinuxPinnedVerifierReadOnly|Native(Codex|ExecutionScope|Inventory|ModelEgress|Reconcile|Verifier)|OrdinaryPiKernelReadBoundary$|PiNative|ProductionAdapterPolicyReadBoundary$|Restricted(PTYAgent|TerminalDriver)$|WorkspaceSchedulesRestrictedPTYAgent$)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs ./cmd/workspace
+          go test -race -v -count=1 -timeout 30s -run '^TestPiWarmClaimRotationAndShutdown$/^pi-warm-ordinary$' ./internal/provider
 
   linux_opencode_acp:
     name: Linux OpenCode ACP

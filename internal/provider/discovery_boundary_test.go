@@ -256,6 +256,11 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch filepath.Base(os.Args[0]) {
 		case "pi", "codex":
+			if filepath.Base(os.Args[0]) == "pi" && strings.Contains(os.Args[0], "/pi-ordinary-rpc-fixture/node_modules/") {
+				os.Args = append([]string{os.Args[0], "--", "pi", "pi-warm-ordinary"}, os.Args[1:]...)
+				TestProviderFixture(nil)
+				os.Exit(2)
+			}
 			if filepath.Base(os.Args[0]) == "codex" && slices.Contains(os.Args[1:], "app-server") {
 				if _, err := os.Stat(filepath.Join(filepath.Dir(filepath.Dir(os.Args[0])), "codex-package.json")); err == nil {
 					os.Args = append([]string{os.Args[0], "--", "codex", "ok"}, os.Args[1:]...)

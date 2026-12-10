@@ -57,7 +57,8 @@ func (p *Provider) prepareProtectedModel(ctx context.Context) (routeLaunch, erro
 		clean()
 		return routeLaunch{}, err
 	}
-	return routeLaunch{command: cmd, dir: control.cwd, current: host.current, cleanup: clean}, nil
+	return routeLaunch{command: cmd, dir: control.cwd, current: host.current, cleanup: remove,
+		stop: func() { _ = proxy.Close() }, kernel: true}, nil
 }
 
 func (c routeControl) prepare() error {

@@ -232,6 +232,7 @@ type Reader interface {
 	DispatchQueue(int, int64) ([]DispatchIntent, error)
 	EarlierInvestigations(DispatchIntent) (bool, bool, error)
 	InvestigationEvents(Scope, ID) ([]AuditEvent, error)
+	CompactionProcessEvents(Scope, ID) ([]AuditEvent, error)
 	InvestigationSourceBlocked(Scope, ID, Message) (bool, error)
 	WakeupQueue(n int, after Wakeup, providers ...WakeupProvider) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
