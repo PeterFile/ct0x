@@ -229,6 +229,11 @@ jobs:
           npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/browser-driver" @playwright/cli@0.1.25
           google-chrome --version
           "$RUNNER_TEMP/browser-driver/node_modules/.bin/playwright-cli" --version
+      - name: Install Chinese fonts for browser screenshots
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-match --format='%{family}\n' 'sans-serif:lang=zh-cn' | grep -F 'Noto Sans CJK'
       - name: Run browser checks against the offline Go fixtures
         env:
           AW_RUN_LIVE_CHAT_E2E: "1"
