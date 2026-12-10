@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -330,16 +331,23 @@ func runClaudeCapture(ctx context.Context, launch claudeSandboxLaunch) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
+	if launch.cmd.SysProcAttr == nil {
+		launch.cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	launch.cmd.SysProcAttr.Setpgid = true
 	if err := launch.cmd.Start(); err != nil {
 		_ = stdout.Close()
 		return nil, err
 	}
 	cancel := context.AfterFunc(ctx, func() {
+		_ = stdout.Close()
+		_ = syscall.Kill(-launch.cmd.Process.Pid, syscall.SIGKILL)
 		_ = launch.cmd.Process.Kill()
 	})
 	defer cancel()
 	if err := launch.fence.armAndPermit(ctx, nil); err != nil {
 		launch.fence.close()
+		_ = syscall.Kill(-launch.cmd.Process.Pid, syscall.SIGKILL)
 		_ = launch.cmd.Process.Kill()
 		_ = stdout.Close()
 		_ = launch.cmd.Wait()

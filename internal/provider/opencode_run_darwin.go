@@ -67,13 +67,11 @@ func probeOpenCodeVersionOffline(ctx context.Context, _ string, binding *executa
 	if err != nil {
 		return ""
 	}
-	var out boundedLoginResult
-	cmd.Stdout = &out
-	cmd.WaitDelay = time.Second
-	if err := cmd.Run(); err != nil && len(out.text.Bytes()) == 0 {
+	out, err := runClaudeCapture(ctx, claudeSandboxLaunch{cmd: cmd})
+	if err != nil {
 		return ""
 	}
-	return openCodeVersionExtract.FindString(out.text.String())
+	return openCodeVersionExtract.FindString(string(out))
 }
 
 func reserveLoopbackPort() (int, error) {
@@ -445,27 +443,9 @@ waitServe:
 				probeErr = err
 				break
 			}
-			stdout, err := cmd.StdoutPipe()
-			if err != nil {
-				probeErr = err
-				break
-			}
-			if err := cmd.Start(); err != nil {
-				_ = stdout.Close()
-				probeErr = err
-				break
-			}
-			cancel := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
-			const outputLimit = 256 << 10
-			output, readErr := io.ReadAll(io.LimitReader(stdout, outputLimit))
-			_ = stdout.Close()
-			probeErr = errors.Join(readErr, cmd.Wait())
-			cancel()
+			output, err := runClaudeCapture(ctx, claudeSandboxLaunch{cmd: cmd})
+			probeErr = err
 			if probeErr != nil {
-				break
-			}
-			if len(output) == outputLimit {
-				probeErr = protocolError
 				break
 			}
 			switch args[0] {

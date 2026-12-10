@@ -3,11 +3,13 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -174,6 +176,19 @@ func TestClaudeHostConfigAndCacheKeyFallback(t *testing.T) {
 	p.markClaudeCacheKeyRejected("http://127.0.0.1:3425")
 	if !p.isClaudeCacheKeyRejected("http://127.0.0.1:3425") {
 		t.Fatal("cache rejection should be remembered per endpoint")
+	}
+}
+
+func TestProviderProbeDeadlineClosesInheritedOutput(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	cmd := exec.Command("/bin/sh", "-c", "sleep 3 & wait")
+	if _, err := runClaudeCapture(ctx, claudeSandboxLaunch{cmd: cmd}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("probe returned %v, want deadline exceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed >= 2*time.Second {
+		t.Fatalf("probe waited on a child that inherited stdout: %s", elapsed)
 	}
 }
 

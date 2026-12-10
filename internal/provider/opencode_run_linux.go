@@ -66,14 +66,14 @@ func probeOpenCodeVersionOffline(ctx context.Context, _ string, binding *executa
 		"OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true",
 		"OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "DO_NOT_TRACK=1",
 	}
-	init, err := observeLinuxOpenCodeACP(ctx, claudeSandboxLaunch{cmd: cmd, fence: fence}, binding)
+	init, err := observeLinuxOpenCodeACP(ctx, claudeSandboxLaunch{cmd: cmd, fence: fence}, binding, "", "", nil)
 	if err != nil || init.protocolVersion != acpVersion || init.name != openCodeAdapterName {
 		return ""
 	}
 	return openCodeVersionExtract.FindString(init.version)
 }
 
-func observeLinuxOpenCodeACP(ctx context.Context, launch claudeSandboxLaunch, binding *executableBinding) (acpInitialization, error) {
+func observeLinuxOpenCodeACP(ctx context.Context, launch claudeSandboxLaunch, binding *executableBinding, work, configuredModel string, probe *openCodeProbe) (acpInitialization, error) {
 	w, err := startWire(ctx, launch.cmd, binding.launchGate(nil))
 	if err != nil {
 		return acpInitialization{}, err
@@ -85,9 +85,21 @@ func observeLinuxOpenCodeACP(ctx context.Context, launch claudeSandboxLaunch, bi
 	}
 	conn := acpConnection{w: w, cancel: ctx.Done()}
 	init, initErr := conn.initialize(true)
+	configured := false
+	if initErr == nil && init.protocolVersion == acpVersion && init.name == openCodeAdapterName && configuredModel != "" {
+		var session json.RawMessage
+		params := map[string]any{"cwd": work, "mcpServers": []acpMCPServer{}}
+		if err := conn.call("session/new", params, &session); err == nil {
+			options, err := readACPConfig(session, true)
+			configured = err == nil && selectACPConfig(options, "model").current == configuredModel
+		}
+	}
 	exit, absent, _ := w.finish(nil)
 	if !launch.fence.drained() || !absent || exit != 0 {
 		return acpInitialization{}, domain.Unavailable
+	}
+	if configured && probe != nil && probe.account != domain.AccountLoggedIn {
+		probe.account = domain.AccountNotRequired
 	}
 	return init, initErr
 }
@@ -260,24 +272,10 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 		return claudeSandboxLaunch{cmd: cmd, fence: fence}, nil
 	}
 	if probe != nil {
-		account, err := launch("auth", "list", "--standalone", "--format", "json")
-		if err != nil {
-			return r, err
-		}
-		defer account.fence.close()
-		if body, err := runClaudeCapture(ctx, account); err == nil {
-			probe.account = openCodeAccountStatus(body)
-		} else {
-			return r, err
-		}
-		if probe.account != domain.AccountLoggedIn && hostCfg.usesConfiguredModel() {
-			models, err := launch("models", "--standalone")
-			if err != nil {
-				return r, err
-			}
-			defer models.fence.close()
-			if body, err := runClaudeCapture(ctx, models); err == nil && hostCfg.confirmsConfiguredModel(body) {
-				probe.account = domain.AccountNotRequired
+		if account, err := launch("auth", "list", "--standalone", "--format", "json"); err == nil {
+			defer account.fence.close()
+			if body, err := runClaudeCapture(ctx, account); err == nil {
+				probe.account = openCodeAccountStatus(body)
 			}
 		}
 	}
@@ -288,7 +286,11 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	cmd, fence := acpLaunch.cmd, acpLaunch.fence
 	defer fence.close()
 	if probe != nil {
-		init, initErr := observeLinuxOpenCodeACP(ctx, acpLaunch, binding)
+		var configuredModel string
+		if hostCfg.usesConfiguredModel() {
+			configuredModel = hostCfg.defaultModel
+		}
+		init, initErr := observeLinuxOpenCodeACP(ctx, acpLaunch, binding, workDir, configuredModel, probe)
 		probe.mcp = initErr == nil && init.protocolVersion == acpVersion &&
 			init.name == openCodeAdapterName && init.version == selection.Version && init.httpMCP
 		return r, initErr
