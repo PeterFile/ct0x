@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 
@@ -20,13 +21,21 @@ func prepareOrdinaryPi(ctx context.Context, binding *executableBinding, req doma
 	if !nativePiMountRoot(cwd) || nativeControlOverlap(cwd, spec.dir) || nativeControlOverlap(cwd, spec.sessionDir) {
 		return nil, domain.Forbidden
 	}
+	modelEnv, err := ordinaryPiEnvironment(spec.home, spec.model)
+	if err != nil {
+		return nil, err
+	}
 	stage, err := os.MkdirTemp("/tmp", "aw-ordinary-pi-")
 	if err != nil {
 		return nil, err
 	}
 	var model *nativeModelEgress
 	var mcp *nativeControlMCPBridge
+	var envPipe *os.File
 	closeLaunch := func() {
+		if envPipe != nil {
+			_ = envPipe.Close()
+		}
 		if model != nil {
 			_ = model.Close()
 		}
@@ -49,7 +58,7 @@ func prepareOrdinaryPi(ctx context.Context, binding *executableBinding, req doma
 	if err != nil {
 		return nil, err
 	}
-	plan := nativeControlPlan{Profile: nativePiProfile, PiOrdinary: true, ModelOnly: true, Egress: true}
+	plan := nativeControlPlan{Profile: nativePiProfile, PiOrdinary: true, ModelOnly: true, Egress: true, PiEnvironment: len(modelEnv) != 0}
 	if err := addLinuxPiMachineRuntime(&plan, binding); err != nil {
 		return nil, err
 	}
@@ -121,5 +130,30 @@ func prepareOrdinaryPi(ctx context.Context, binding *executableBinding, req doma
 	if err != nil {
 		return nil, err
 	}
+	if plan.PiEnvironment {
+		envPipe, err = ordinaryPiEnvironmentChannel(modelEnv)
+		if err != nil {
+			return nil, err
+		}
+		cmd.ExtraFiles = []*os.File{envPipe}
+	}
 	return &ordinaryPiControl{command: cmd, target: target.allow, close: closeLaunch}, nil
+}
+
+func ordinaryPiEnvironmentChannel(env []string) (*os.File, error) {
+	payload, err := json.Marshal(env)
+	if err != nil || len(payload) > nativePiEnvironmentLimit {
+		return nil, domain.Unavailable
+	}
+	sockets, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(sockets[1])
+	n, err := unix.SendmsgN(sockets[1], payload, nil, nil, unix.MSG_NOSIGNAL|unix.MSG_DONTWAIT)
+	if err != nil || n != len(payload) {
+		_ = unix.Close(sockets[0])
+		return nil, domain.Unavailable
+	}
+	return os.NewFile(uintptr(sockets[0]), "pi-environment"), nil
 }

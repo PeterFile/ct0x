@@ -154,6 +154,7 @@ type ordinaryPiControl struct {
 type ordinaryPiSpec struct {
 	dir, home, auth, sessionDir, bindingFile, extension, prompt string
 	readOnly, protected                                         []string
+	model                                                       domain.PiModel
 }
 
 func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, binding string,
@@ -222,9 +223,19 @@ func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequ
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}
 	if req.OrdinaryKernel {
+		model := account.model
+		if req.Model != "" && !piModelMatches(model, req.Model) {
+			model, err = run.scope.binding.resolvePiModelReference(ctx, req.Model)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !model.Valid() || !piModelMatches(model, req.Model) {
+				return nil, nil, piModelMismatch
+			}
+		}
 		launch, err := prepareOrdinaryPi(ctx, run.scope.binding, req, args, ordinaryPiSpec{
 			dir: dir, home: home, auth: authTarget, sessionDir: sessionDir, bindingFile: binding,
-			extension: extension, prompt: system, readOnly: readOnly, protected: protected,
+			extension: extension, prompt: system, readOnly: readOnly, protected: protected, model: model,
 		}, options)
 		if err != nil {
 			return nil, nil, err

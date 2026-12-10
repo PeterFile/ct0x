@@ -39,6 +39,8 @@ const (
 	nativeControlMCPPort      = 31802
 	nativeControlDeniedPort   = 31803
 	nativeControlNetRuleType  = 2
+	nativePiEnvironmentFD     = 3
+	nativePiEnvironmentLimit  = 64 << 10
 
 	nativeControlFileRead = unix.LANDLOCK_ACCESS_FS_READ_FILE
 	nativeControlFileExec = nativeControlFileRead | unix.LANDLOCK_ACCESS_FS_EXECUTE
@@ -78,6 +80,7 @@ type nativeControlPlan struct {
 	ModelOnly               bool
 	PiMachine               bool
 	PiOrdinary              bool
+	PiEnvironment           bool
 	PiBinding               string
 	PiProbe                 bool
 	PiReadOnly              bool
@@ -391,13 +394,24 @@ func init() {
 			fmt.Fprintln(os.Stderr, "Linux Codex 控制进程权限边界未验证")
 			os.Exit(125)
 		}
-		_ = unix.Exec(os.Args[3], os.Args[3:], os.Environ())
+		env := os.Environ()
+		if plan.PiEnvironment {
+			modelEnv, err := receiveOrdinaryPiEnvironment()
+			if err != nil {
+				os.Exit(125)
+			}
+			env = append(env, modelEnv...)
+		}
+		_ = unix.Exec(os.Args[3], os.Args[3:], env)
 		os.Exit(126)
 	}
 }
 
 func runNativeControl(plan nativeControlPlan) error {
 	if plan.PiMachine && (!plan.ModelOnly || plan.PiStage != "" || plan.MCP || plan.CodeMode || plan.CodexFixtureCA || plan.CodexSession != nil) {
+		return domain.Forbidden
+	}
+	if plan.PiEnvironment && (!plan.PiOrdinary || !plan.ModelOnly || plan.PiMachine || plan.CodeMode || plan.PiStage != "") {
 		return domain.Forbidden
 	}
 	if os.Getpid() <= 1 || os.Getppid() != 1 {
@@ -535,6 +549,11 @@ func runNativeControl(plan nativeControlPlan) error {
 		}
 	}
 	if !plan.CodeMode {
+		if plan.PiEnvironment {
+			channel := os.NewFile(nativePiEnvironmentFD, "pi-environment")
+			defer channel.Close()
+			cmd.ExtraFiles = []*os.File{channel}
+		}
 		return cmd.Run()
 	}
 	control := os.NewFile(linuxCodexControlFD, "codex-code-mode-control")
@@ -547,6 +566,23 @@ func runNativeControl(plan nativeControlPlan) error {
 		return err
 	}
 	return cmd.Wait()
+}
+
+func receiveOrdinaryPiEnvironment() ([]string, error) {
+	defer unix.Close(nativePiEnvironmentFD)
+	payload := make([]byte, nativePiEnvironmentLimit)
+	n, _, flags, _, err := unix.Recvmsg(nativePiEnvironmentFD, payload, nil, 0)
+	var env []string
+	if err != nil || flags&unix.MSG_TRUNC != 0 || json.Unmarshal(payload[:n], &env) != nil || len(env) == 0 {
+		return nil, domain.Forbidden
+	}
+	for _, item := range env {
+		name, value, ok := strings.Cut(item, "=")
+		if !ok || !ordinaryPiEnvironmentName(name) || value == "" || strings.ContainsRune(value, 0) {
+			return nil, domain.Forbidden
+		}
+	}
+	return env, nil
 }
 
 func nativeControlAddress(port int) string {
