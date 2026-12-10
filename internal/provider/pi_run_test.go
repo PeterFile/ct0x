@@ -21,6 +21,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 		want string
 	}{
 		{"pi-warm", "first tools/call,second tools/list,second tools/call,third tools/call"},
+		{"pi-warm-ordinary", "first tools/call,second tools/call"},
 		{"pi-warm-no-ready", "first tools/call,second tools/list,second tools/call"},
 		{"pi-warm-uncertain", "first tools/call,second tools/list,second tools/call"},
 		{"pi-warm-control-started", "first tools/call,second tools/list"},
@@ -47,7 +48,27 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			defer srv.Close()
 
 			root := t.TempDir()
-			p := New(fixture(t, "pi", tc.mode), "", root)
+			executable := fixture(t, "pi", tc.mode)
+			if tc.mode == "pi-warm-ordinary" {
+				if !ordinaryPiIsolationAvailable() {
+					requireProductionOfflineSandbox(t)
+					t.Skip("ordinary Pi kernel launcher is unavailable")
+				}
+				base := filepath.Join(canonicalPath(t.TempDir()), "pi-ordinary-rpc-fixture")
+				executable = packageFixtureAt(t, base, "pi", "")
+				copyDiscoveryExecutable(t, executable)
+			}
+			p := New(executable, "", root)
+			run := p.Run
+			compact := p.Compact
+			if tc.mode == "pi-warm-ordinary" {
+				registry, err := NewProductionRegistry(p, root, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				run = registry.Run
+				compact = registry.Compact
+			}
 			t.Cleanup(func() {
 				if err := p.Close(); err != nil {
 					t.Error(err)
@@ -78,7 +99,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 					}
 				}
 			}
-			first, err := p.Run(ctx, req, func(e domain.ProviderEvent) error {
+			first, err := run(ctx, req, func(e domain.ProviderEvent) error {
 				if e.Process != nil {
 					fenced("first")
 				}
@@ -89,7 +110,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			}
 			fenced("")
 			wantProcess := domain.ProcessMatching
-			if tc.mode == "pi-warm-stats-disconnect" || tc.mode == "pi-warm-stats-timeout" {
+			if tc.mode == "pi-warm-ordinary" || tc.mode == "pi-warm-stats-disconnect" || tc.mode == "pi-warm-stats-timeout" {
 				wantProcess = domain.ProcessAbsent
 			}
 			if state, err := p.Inspect(ctx, first.Process); err != nil || state != wantProcess {
@@ -113,7 +134,7 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			req.NativeSessionID = first.NativeSessionID
 			req.MCPToken, req.ClaimToken = "second", "second"
 			var bindings []domain.ProcessIdentity
-			second, err := p.Run(ctx, req, func(e domain.ProviderEvent) error {
+			second, err := run(ctx, req, func(e domain.ProviderEvent) error {
 				if e.Process == nil {
 					if e.AcceptedAt != nil && tc.mode == "pi-warm" {
 						if err := p.Cancel(ctx, first.Process, "first"); !errors.Is(err, domain.PreconditionFailed) {
@@ -142,6 +163,32 @@ func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 			assertNoBinding()
 
 			switch tc.mode {
+			case "pi-warm-ordinary":
+				if err != nil || second.State != domain.RunSucceeded || second.Process == first.Process ||
+					second.NativeSessionID != first.NativeSessionID || len(bindings) != 1 {
+					t.Fatalf("kernel continuation: receipt=%+v bindings=%+v err=%v", second, bindings, err)
+				}
+				if state, err := p.Inspect(ctx, second.Process); err != nil || state != domain.ProcessAbsent {
+					t.Fatalf("kernel continuation process: state=%s err=%v", state, err)
+				}
+				req.Prompt, req.MCPURL, req.MCPToken, req.ClaimToken = "", "", "", ""
+				var launch domain.ProcessIdentity
+				req.BindCompaction = func(event domain.ProviderEvent) error {
+					launch = *event.Process
+					state, err := p.Inspect(ctx, launch)
+					if err != nil || state != domain.ProcessMatching || !event.Selection.Bound() {
+						t.Fatalf("kernel compaction launch: state=%s selection=%+v err=%v", state, event.Selection, err)
+					}
+					return nil
+				}
+				compacted, err := compact(ctx, req)
+				if err != nil || compacted.State != domain.CompactionCompleted || compacted.Process != launch ||
+					compacted.Provider == nil || compacted.Provider.Selection.ID != "pi" {
+					t.Fatalf("kernel native compaction: receipt=%+v err=%v", compacted, err)
+				}
+				if state, err := p.Inspect(ctx, launch); err != nil || state != domain.ProcessAbsent {
+					t.Fatalf("kernel compaction exit: state=%s err=%v", state, err)
+				}
 			case "pi-warm-control-started":
 				if err == nil || second.State != domain.RunUnknown || second.Process != first.Process || second.AcceptedAt != nil ||
 					second.FinishedAt != nil || len(bindings) != 1 {

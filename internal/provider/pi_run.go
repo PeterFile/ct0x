@@ -54,6 +54,7 @@ type piRun struct {
 	cancelled       bool
 	retired         bool
 	kernel          nativePiRun
+	ordinary        *ordinaryPiControl
 	nativeReceipt   *domain.NativeWorkerReceipt
 	nativeCloseErr  error
 }
@@ -102,7 +103,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	}
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.NetworkMode, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
-	reusable := req.NativeScope == nil && !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
+	reusable := !req.OrdinaryKernel && req.NativeScope == nil && !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	id := req.SessionID
 
 	p.runMu.Lock()
@@ -244,6 +245,13 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 				return r, err
 			}
 		}
+		if run.ordinary != nil && state.Model.BaseURL != "" {
+			dest, err := piModelEgressDestination(state.Model.BaseURL)
+			if err != nil {
+				return r, err
+			}
+			run.ordinary.target(dest)
+		}
 		if req.MCPToken == "" {
 			break
 		}
@@ -374,7 +382,7 @@ func (p *Provider) startPi(ctx context.Context, run *piRun, req domain.RunReques
 		}
 		cmd = run.kernel.command()
 	} else {
-		cmd, run.cleanupHome, err = p.piCommand(run.scope.binary.Path, run.dir, req, account, binding)
+		cmd, run.cleanupHome, err = p.piCommand(ctx, run, req, account, binding, options)
 		if err != nil {
 			return false, err
 		}
@@ -528,6 +536,10 @@ func (p *Provider) closePi(id domain.ID, run *piRun) (absent, clean bool) {
 	if run.wire != nil {
 		clean = run.wire.close()
 		run.wire = nil
+	}
+	if run.ordinary != nil {
+		run.ordinary.close()
+		run.ordinary = nil
 	}
 	absent = run.identity.PGID == 0 || errors.Is(syscall.Kill(-run.identity.PGID, 0), syscall.ESRCH)
 	if run.kernel != nil {

@@ -407,9 +407,17 @@ func cancelRequested(cancel <-chan struct{}) bool {
 }
 
 func (r *Registry) OrdinaryKernelRun(id string) bool {
-	_, registered := r.selected[id]
-	_, builtin := r.base.(*Provider)
-	return !registered && builtin && r.productionRoot != "" && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && id == "codex"
+	if r.productionRoot == "" || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") {
+		return false
+	}
+	if _, builtin := r.base.(*Provider); !builtin {
+		return false
+	}
+	if d, registered := r.selected[id]; registered {
+		return d.production != nil && (d.Transport != TransportPTY || d.production.ptyAgent)
+	}
+	_, managed := managedCLIByID(id)
+	return managed
 }
 
 func (r *Registry) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {

@@ -56,7 +56,8 @@ func (p *Provider) Compact(ctx context.Context, req domain.RunRequest) (domain.C
 	if req.NativeSessionID == "" {
 		return out, domain.Invalid
 	}
-	receipt, err := p.execute(ctx, req, nil, true)
+	receipt, err := p.execute(ctx, req, req.BindCompaction, true)
+	out.Process = receipt.Process
 	out.Reason = receipt.Reason
 	out.Provider = receipt.Provider
 	switch receipt.State {

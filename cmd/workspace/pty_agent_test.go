@@ -80,7 +80,7 @@ func TestWorkspaceSchedulesRestrictedPTYAgent(t *testing.T) {
 	run := waitOfflineRun(t, client, endpoint, sent.Deliveries[0].ID)
 	if run.State != domain.RunSucceeded || run.MemberID != member.ID || run.AcceptedAt == nil || run.Process.PID <= 1 ||
 		run.Receipt == nil || run.Receipt.Provider == nil || run.Receipt.Provider.Selection != selection ||
-		run.Receipt.Provider.Trust != domain.ProviderSandbox || run.Reply == nil || run.Reply.Content != "终端成员已回复" {
+		run.Receipt.Provider.Trust != domain.OSKernelSandbox || run.Reply == nil || run.Reply.Content != "终端成员已回复" {
 		t.Fatalf("PTY chat run did not settle with its bound receipt: %+v", run)
 	}
 	instance.stop(t, false)

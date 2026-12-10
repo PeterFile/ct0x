@@ -165,6 +165,10 @@ func (r repository) InvestigationEvents(scope domain.Scope, id domain.ID) ([]dom
 	return r.scopedAuditEvents(scope, "investigation_evaluation", id)
 }
 
+func (r repository) CompactionProcessEvents(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {
+	return r.scopedAuditEvents(scope, "compaction_process", id)
+}
+
 func (r repository) scopedAuditEvents(scope domain.Scope, entity string, id domain.ID) ([]domain.AuditEvent, error) {
 	return readList(r, func(row scanner) (a domain.AuditEvent, err error) {
 		a.Scope = domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}

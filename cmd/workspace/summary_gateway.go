@@ -18,8 +18,9 @@ func (g summaryGateway) Summarize(ctx context.Context, request platform.SummaryM
 		receipt.State = domain.CompactionFailed
 		return receipt, domain.Invalid
 	}
-	result, err := g.model.Summarize(ctx, request.Prompt)
+	result, err := g.model.SummarizeWithLaunch(ctx, request.Prompt, request.Bind)
 	receipt.ProviderID, receipt.Model = result.ProviderID, result.Model
+	receipt.Process = result.Process
 	receipt.State, receipt.Proposal, receipt.Accounting = result.State, result.Proposal, result.Accounting
 	return receipt, err
 }

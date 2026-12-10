@@ -56,6 +56,9 @@ func TestRestrictedPTYAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = registry.Close() })
+	if !registry.OrdinaryKernelRun(agent["id"]) || registry.OrdinaryKernelRun(manual["id"]) {
+		t.Fatal("the agent must require kernel reconciliation without changing manual terminal admission")
+	}
 	t.Setenv("AW_PTY_AGENT_FIXTURE_HOST", "fixture-only")
 	hostFile := filepath.Join(t.TempDir(), "synthetic-credential")
 	const contents = "fixture credential bytes"

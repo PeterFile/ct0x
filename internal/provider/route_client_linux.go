@@ -62,5 +62,6 @@ func (p *Provider) prepareProtectedModel(ctx context.Context) (_ routeLaunch, er
 	if err != nil {
 		return routeLaunch{}, err
 	}
-	return routeLaunch{command: cmd, dir: spec.ProjectDir, current: host.current, cleanup: cleanup}, nil
+	return routeLaunch{command: cmd, dir: spec.ProjectDir, current: host.current,
+		cleanup: func() { _ = os.RemoveAll(root) }, stop: func() { _ = egress.Close() }, kernel: true}, nil
 }

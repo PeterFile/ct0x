@@ -145,7 +145,20 @@ func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
 	return protected, nil
 }
 
-func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account piAccountBinding, binding string) (*exec.Cmd, func(), error) {
+type ordinaryPiControl struct {
+	command *exec.Cmd
+	target  func(string)
+	close   func()
+}
+
+type ordinaryPiSpec struct {
+	dir, home, auth, sessionDir, bindingFile, extension, prompt string
+	readOnly, protected                                         []string
+}
+
+func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequest, account piAccountBinding, binding string,
+	options nativePiOptions) (*exec.Cmd, func(), error) {
+	path, dir := run.scope.binary.Path, run.dir
 	source := account.source
 	home, authTarget, cleanup, err := preparePiHome(dir, source)
 	if err != nil {
@@ -192,8 +205,9 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account pi
 	if err != nil {
 		return nil, nil, err
 	}
+	var system string
 	if req.SystemPrompt != "" {
-		system := filepath.Join(dir, "instructions.md")
+		system = filepath.Join(dir, "instructions.md")
 		if err := os.WriteFile(system, []byte(req.SystemPrompt), 0400); err != nil {
 			return nil, nil, err
 		}
@@ -206,6 +220,18 @@ func (p *Provider) piCommand(path, dir string, req domain.RunRequest, account pi
 	}
 	if req.ThinkingLevel != "" {
 		args = append(args, "--thinking", req.ThinkingLevel)
+	}
+	if req.OrdinaryKernel {
+		launch, err := prepareOrdinaryPi(ctx, run.scope.binding, req, args, ordinaryPiSpec{
+			dir: dir, home: home, auth: authTarget, sessionDir: sessionDir, bindingFile: binding,
+			extension: extension, prompt: system, readOnly: readOnly, protected: protected,
+		}, options)
+		if err != nil {
+			return nil, nil, err
+		}
+		run.ordinary = launch
+		success = true
+		return launch.command, cleanup, nil
 	}
 	cmd := piIsolatedCommand(path, args, readOnly, []string{dir, home, sessionDir}, protected, home, authTarget)
 	if cmd.Env == nil {

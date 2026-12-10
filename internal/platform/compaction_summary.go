@@ -53,10 +53,30 @@ func (s *Service) compactWithSummary(ctx context.Context, session domain.Session
 
 	requestID := compactionRequestID(session)
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	var process domain.ProcessIdentity
+	var processProvider domain.Provider
 	receipt, modelErr := s.cfg.SummaryGateway.Summarize(callCtx, SummaryModelRequest{
 		ID: requestID, ProviderID: session.ProviderID, Model: plan.model, Prompt: plan.request.ModelInput(),
+		Bind: func(event domain.ProviderEvent) error {
+			if event.Process == nil || process.PID != 0 {
+				return domain.PreconditionFailed
+			}
+			node, err := s.executionNode(s.defaultNode)
+			if err != nil {
+				return err
+			}
+			if err := s.bindCompactionProcess(callCtx, session, node, *event.Process); err != nil {
+				return err
+			}
+			process, processProvider = *event.Process, node.Transport
+			return nil
+		},
 	})
 	cancel()
+	if processProvider != nil && !compactionProcessAbsent(ctx, processProvider, process) {
+		result.State = domain.CompactionRequested
+		return s.observeCompactionStop(ctx, session, result, "结构化摘要进程退出未获证实，需对账")
+	}
 	if receipt.RequestID != requestID {
 		result.State = domain.CompactionRequested
 		return s.observeCompactionStop(ctx, session, result, "未收到对应本次结构化摘要请求的终态，可建立替代会话")
@@ -68,6 +88,13 @@ func (s *Service) compactWithSummary(ctx context.Context, session domain.Session
 	if modelErr != nil || receipt.State != domain.CompactionCompleted {
 		result.State = domain.CompactionRequested
 		return s.observeCompactionStop(ctx, session, result, "结构化摘要终态未知，可建立替代会话")
+	}
+	if receipt.Process != process {
+		result.State = domain.CompactionRequested
+		return s.observeCompactionStop(ctx, session, result, "结构化摘要终态未匹配已登记进程，需对账")
+	}
+	if processProvider != nil {
+		result.Trust = domain.OSKernelSandbox
 	}
 	summary, err := plan.request.BindProposal(receipt.Proposal)
 	if err != nil {

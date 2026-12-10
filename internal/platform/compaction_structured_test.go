@@ -406,6 +406,9 @@ func TestStructuredCompactionDoesNotResendUnknownAfterRestart(t *testing.T) {
 	var calls atomic.Int32
 	gateway := summaryGatewayFunc(func(ctx context.Context, req platform.SummaryModelRequest) (platform.SummaryModelReceipt, error) {
 		calls.Add(1)
+		if err := req.Bind(domain.ProviderEvent{Process: &process}); err != nil {
+			return platform.SummaryModelReceipt{RequestID: req.ID, State: domain.CompactionFailed}, err
+		}
 		return platform.SummaryModelReceipt{RequestID: req.ID, State: domain.CompactionRequested}, context.DeadlineExceeded
 	})
 	startStructuredFixture(t, &f, gateway)
@@ -431,6 +434,10 @@ func TestStructuredCompactionDoesNotResendUnknownAfterRestart(t *testing.T) {
 	if _, err := f.s.CompactSession(f.ctx, scope, before.SessionID, key("different user retry")); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("second request escaped the durable fence: %v", err)
 	}
+	if _, err := f.s.RecoverCompaction(f.ctx, scope, before.SessionID, key("still live")); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("recovery released a compaction whose process group is still present: %v", err)
+	}
+	f.p.inspect.Store(domain.ProcessAbsent)
 	if _, err := f.s.RecoverCompaction(f.ctx, scope, before.SessionID, key("explicit recovery")); err != nil {
 		t.Fatal(err)
 	}

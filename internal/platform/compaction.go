@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -18,11 +19,13 @@ type SummaryModelRequest struct {
 	ProviderID string
 	Model      string
 	Prompt     []byte
+	Bind       func(domain.ProviderEvent) error
 }
 
 type SummaryModelReceipt struct {
 	RequestID  domain.ID
 	State      domain.CompactionState
+	Process    domain.ProcessIdentity
 	ProviderID string
 	Model      string
 	Proposal   []byte
@@ -102,6 +105,16 @@ func (s *Service) RecoverCompaction(ctx context.Context, scope domain.Scope, id 
 		}
 		if _, err := checkCompactionSession(tx, session); err != nil {
 			return session, err
+		}
+		launches, err := tx.CompactionProcessEvents(session.Scope, compactionRequestID(session))
+		if err != nil {
+			return session, err
+		}
+		for _, launch := range launches {
+			var bound compactionLaunch
+			if json.Unmarshal(launch.Payload, &bound) != nil || !s.compactionLaunchStopped(ctx, bound) {
+				return session, domain.Problem{Code: domain.Conflict, Message: "压缩进程退出未获证实，暂不能建立替代会话"}
+			}
 		}
 		prior, err := recoverySummary(tx, session)
 		if err != nil {
@@ -219,6 +232,7 @@ type compactionAudit struct {
 	RequestID  domain.ID                   `json:"request_id"`
 	State      domain.CompactionState      `json:"state"`
 	Mode       string                      `json:"mode,omitempty"`
+	Trust      domain.TrustLevel           `json:"trust,omitempty"`
 	ProviderID string                      `json:"provider_id,omitempty"`
 	Model      string                      `json:"model,omitempty"`
 	Accounting *domain.InferenceAccounting `json:"accounting,omitempty"`
@@ -294,10 +308,35 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionFailed}, "无法建立压缩运行目录")
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	kernel, _ := node.Transport.(domain.OrdinaryKernelProvider)
+	ordinaryKernel := kernel != nil && kernel.OrdinaryKernelRun(session.ProviderID)
+	var process domain.ProcessIdentity
+	var selection domain.ProviderSelection
+	var bind func(domain.ProviderEvent) error
+	if ordinaryKernel {
+		bind = func(event domain.ProviderEvent) error {
+			if event.Process == nil {
+				return nil
+			}
+			if process.PID != 0 || !event.Selection.Bound() || event.Selection.ID != session.ProviderID {
+				return domain.PreconditionFailed
+			}
+			if err := s.bindCompactionProcess(callCtx, session, node, *event.Process); err != nil {
+				return err
+			}
+			process, selection = *event.Process, event.Selection
+			return nil
+		}
+	}
 	receipt, compactErr := node.Transport.Compact(callCtx, domain.RunRequest{ProviderID: session.ProviderID, Model: member.Model,
 		ThinkingLevel: member.ThinkingLevel, SessionID: session.ID, NativeSessionID: session.NativeSessionID,
-		ContextGeneration: string(compactionRequestID(session)), PromptCacheKey: string(session.ID), CWD: dir, Trust: domain.TrustedLocal})
+		ContextGeneration: string(compactionRequestID(session)), PromptCacheKey: string(session.ID), CWD: dir,
+		Trust: domain.TrustedLocal, OrdinaryKernel: ordinaryKernel, BindCompaction: bind})
 	cancel()
+	if process.PID != 0 && !compactionProcessAbsent(ctx, node.Transport, process) {
+		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native"},
+			"原生压缩进程退出未获证实，需对账")
+	}
 	if receipt.State == domain.CompactionFailed && receipt.NativeSessionID == session.NativeSessionID {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
@@ -318,11 +357,28 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native"},
 			"未收到可核验的原生压缩终态，可建立替代会话")
 	}
+	if receipt.Provider != nil {
+		evidence := *receipt.Provider
+		receipt.Provider = &evidence
+		if evidence.Trust == domain.OSKernelSandbox {
+			receipt.Provider.Trust = domain.TrustedLocal
+		}
+	}
+	if ordinaryKernel {
+		if process.PID == 0 || receipt.Process != process || receipt.Provider == nil || receipt.Provider.Selection != selection {
+			return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native"},
+				"原生压缩进程退出未获证实，需对账")
+		}
+		receipt.Provider.Trust = domain.OSKernelSandbox
+	}
 	return s.completeNativeCompaction(ctx, session, receipt, prefix, nativePolicy, member.Model)
 }
 
 func (s *Service) completeNativeCompaction(ctx context.Context, session domain.Session, receipt domain.CompactionReceipt, prefix, policyRevision, model string) error {
 	result := compactionAudit{State: domain.CompactionCompleted, Mode: "native", Accounting: receipt.Accounting}
+	if receipt.Provider != nil {
+		result.Trust = receipt.Provider.Trust
+	}
 	err := s.recordCompaction(ctx, session, result, func(tx domain.Transaction, events *[]domain.Event, current domain.Session) error {
 		currentPrefix, err := artifactGrantRevisionPrefix(tx, current.Scope, current.MemberID)
 		if err != nil {
@@ -358,4 +414,60 @@ func (s *Service) completeNativeCompaction(ctx context.Context, session domain.S
 			"原生压缩期间授权已变化，可建立替代会话")
 	}
 	return err
+}
+
+func compactionProcessAbsent(ctx context.Context, provider domain.Provider, process domain.ProcessIdentity) bool {
+	if !validCompactionProcess(process) {
+		return false
+	}
+	state, err := provider.Inspect(ctx, process)
+	return err == nil && state == domain.ProcessAbsent
+}
+
+func validCompactionProcess(process domain.ProcessIdentity) bool {
+	return process.PID > 1 && process.PGID == process.PID && process.BootID != "" && process.StartedAt != ""
+}
+
+type compactionLaunch struct {
+	NodeID  domain.ExecutionNodeID `json:"node_id"`
+	Process domain.ProcessIdentity `json:"process"`
+}
+
+func (s *Service) compactionLaunchStopped(ctx context.Context, launch compactionLaunch) bool {
+	node, err := s.executionNode(launch.NodeID)
+	if err != nil || !validCompactionProcess(launch.Process) {
+		return false
+	}
+	if gated, ok := node.Transport.(domain.GatedLaunchProvider); ok {
+		boot, err := gated.LaunchBootID()
+		if err == nil && boot != "" && boot != launch.Process.BootID {
+			return true
+		}
+	}
+	return compactionProcessAbsent(ctx, node.Transport, launch.Process)
+}
+
+func (s *Service) bindCompactionProcess(ctx context.Context, session domain.Session, node *executionNode, process domain.ProcessIdentity) error {
+	if !validCompactionProcess(process) {
+		return domain.PreconditionFailed
+	}
+	state, err := node.Transport.Inspect(ctx, process)
+	if err != nil {
+		return err
+	}
+	if state != domain.ProcessMatching {
+		return domain.PreconditionFailed
+	}
+	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+		current, err := currentCompaction(tx, session)
+		if err != nil {
+			return err
+		}
+		if !sameCompactionContext(current, session) {
+			return domain.PreconditionFailed
+		}
+		return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: session.Scope, ActorID: domain.Platform,
+			Type: "session_compaction_process_bound", EntityType: "compaction_process", EntityID: compactionRequestID(current),
+			Payload: auditPayload(compactionLaunch{NodeID: node.ID, Process: process}), CreatedAt: now()})
+	})
 }

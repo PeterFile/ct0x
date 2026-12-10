@@ -77,6 +77,8 @@ type nativeControlPlan struct {
 	Egress, MCP             bool
 	ModelOnly               bool
 	PiMachine               bool
+	PiOrdinary              bool
+	PiBinding               string
 	PiProbe                 bool
 	PiReadOnly              bool
 	PiStage                 string
@@ -457,7 +459,7 @@ func runNativeControl(plan nativeControlPlan) error {
 			return err
 		}
 		if plan.PiFixtureCA {
-			if plan.PiStage == "" && !plan.PiMachine {
+			if plan.PiStage == "" && !plan.PiMachine && !plan.PiOrdinary {
 				return domain.Forbidden
 			}
 			extra, err := os.ReadFile(nativePiModelCA)
@@ -519,12 +521,17 @@ func runNativeControl(plan nativeControlPlan) error {
 			cmd.Env = nativePiControlEnv(plan, certPath)
 		}
 	}
-	if plan.PiMachine {
+	if plan.PiMachine || plan.PiOrdinary {
 		cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + nativeControlTmp, "TMPDIR=" + nativeControlTmp,
 			"PI_CODING_AGENT_DIR=" + plan.Profile, "PI_OFFLINE=1", "DO_NOT_TRACK=1"}
 		if plan.Egress {
 			proxyURL := "https://" + nativeControlAddress(nativeControlEgressPort)
 			cmd.Env = append(cmd.Env, "HTTP_PROXY="+proxyURL, "HTTPS_PROXY="+proxyURL, "NODE_EXTRA_CA_CERTS="+certPath)
+		}
+		if plan.PiOrdinary && plan.MCP {
+			cmd.Env = append(cmd.Env, "NO_PROXY=127.0.0.1",
+				"AW_MEMBER_MCP_URL=http://"+nativeControlAddress(nativeControlMCPPort)+plan.PiMCPPath,
+				"AW_MEMBER_MCP_BINDING_FILE="+plan.PiBinding)
 		}
 	}
 	if !plan.CodeMode {
@@ -805,7 +812,7 @@ func restrictNativeControl(plan nativeControlPlan) error {
 	if plan.PiStage != "" && !plan.PiProbe {
 		ports = append(ports, nativePiToolsPort)
 	}
-	if plan.PiStage != "" || plan.PiMachine {
+	if plan.PiStage != "" || plan.PiMachine || plan.PiOrdinary {
 		for _, path := range []string{"/proc/self/cgroup", "/proc/self/maps", "/proc/self/statm", "/proc/stat",
 			"/proc/sys/vm/mmap_min_addr", "/proc/sys/vm/overcommit_memory"} {
 			if err := nativeControlFileRule(ruleset, path, nativeControlFileRead); err != nil {

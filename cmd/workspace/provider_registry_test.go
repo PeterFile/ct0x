@@ -92,7 +92,7 @@ func TestWorkspaceRunsConfiguredOfflineTransports(t *testing.T) {
 		run := waitOfflineRun(t, client, endpoint, sent.Deliveries[0].ID)
 		if run.State != domain.RunSucceeded || run.MemberID != member.ID || run.AcceptedAt == nil || run.Process.PID <= 1 ||
 			run.Receipt == nil || run.Receipt.Provider == nil || run.Receipt.Provider.Selection != configured[id].Selection() ||
-			run.Receipt.Provider.Trust != domain.ProviderSandbox || run.Reply == nil || run.Reply.Content != "离线适配器已回复" {
+			run.Receipt.Provider.Trust != domain.OSKernelSandbox || run.Reply == nil || run.Reply.Content != "离线适配器已回复" {
 			t.Fatalf("%s chat run did not settle with the bound transport: %+v", transport, run)
 		}
 		t.Logf("%s settled as %s with a persisted reply and kernel sandbox receipt", transport, run.State)
