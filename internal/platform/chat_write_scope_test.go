@@ -349,7 +349,8 @@ func checkComposedWriteHold(t *testing.T, f fixture, api *http.Server, member do
 	replacement := "更新后的本地样本"
 	_, err = policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact,
 		domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "held-write"},
-			PublishInput: domain.PublishInput{Name: "sample.txt", Content: &replacement, WriteGrantID: grant.ID, WritePath: "sample.txt"}})
+			PublishInput: domain.PublishInput{Name: "sample.txt", Content: &replacement, WriteGrantID: grant.ID, WritePath: "sample.txt",
+				ExpectedHash: key(investigationSample).PayloadSHA256}})
 	if !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("the chat member could write the held sample: %v", err)
 	}
@@ -392,7 +393,8 @@ func checkConfirmedComposedWrite(t *testing.T) {
 	replacement := "确认值"
 	version, err := policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact,
 		domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "confirmed-write"},
-			PublishInput: domain.PublishInput{Name: "sample.txt", Content: &replacement, WriteGrantID: grant.ID, WritePath: "sample.txt"}})
+			PublishInput: domain.PublishInput{Name: "sample.txt", Content: &replacement, WriteGrantID: grant.ID, WritePath: "sample.txt",
+				ExpectedHash: key(investigationSample).PayloadSHA256}})
 	if err != nil || version.SourceOperationID == "" {
 		t.Fatalf("confirmed write did not produce a receipt: %+v, %v", version, err)
 	}
