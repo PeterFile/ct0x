@@ -74,33 +74,30 @@ func TestRESTPiAlternateModelWhenDefaultAccountUnavailable(t *testing.T) {
 					fmt.Sprintf(`{"name":%q,"role":"讨论","provider_id":"pi","model":%q}`, key, ref), key+"-member", 201, &member)
 				return member
 			}
-			send := func(key string, memberID domain.ID) domain.MessageResult {
+			send := func(key string, memberID domain.ID) domain.Message {
 				t.Helper()
-				var sent domain.MessageResult
 				body := `{"content":"只讨论离线验证"}`
-				want := 0
 				if memberID != "" {
 					body = fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, memberID)
-					want = 1
 				}
-				piConnectionCall(t, server, http.MethodPost, channelURL+"/messages", body, key, 201, &sent)
-				if len(sent.Deliveries) != want {
-					t.Fatalf("message delivery for %s = %+v", key, sent.Deliveries)
-				}
-				return sent
+				return sendPiConnectionMessage(t, server, channelURL, body, key)
 			}
-			unconfigured := send("default", addMember("default", "").ID).Deliveries[0]
-			configuredDefault := send("configured-default", addMember("configured-default", defaultVendor+"/"+piFixtureModel).ID).Deliveries[0]
-			missing := send("missing", addMember("missing", "offline-missing/another-model").ID).Deliveries[0]
+			unconfigured := send("default", addMember("default", "").ID)
+			configuredDefault := send("configured-default", addMember("configured-default", defaultVendor+"/"+piFixtureModel).ID)
+			missing := send("missing", addMember("missing", "offline-missing/another-model").ID)
 			want := domain.PiModel{Provider: piFixtureVendor, Model: piFixtureOtherModel}
 			alternate := addMember("alternate", want.Provider+"/"+want.Model)
 			recipient := alternate.ID
 			if tc.registry {
-				policy := fmt.Sprintf(`{"tier":"chat_only","enabled":true,"coordinator_member_id":%q}`, alternate.ID)
-				piConnectionCall(t, server, http.MethodPut, channelURL+"/policy", policy, "discussion-policy", 200, nil)
+				body := fmt.Sprintf(`{"default_chat_member_id":%q}`, alternate.ID)
+				piConnectionCall(t, server, http.MethodPatch, channelURL, body, "default-chat-member", 200, nil)
 				recipient = ""
 			}
-			message := send("alternate", recipient).Message
+			message := send("alternate", recipient)
+			routed := waitPiConnectionRoute(t, server, channelURL, message.ID)
+			if routed.Route.Status != domain.MessageRouteResolved || !slices.Equal(routed.Route.RecipientMemberIDs, []domain.ID{alternate.ID}) {
+				t.Fatalf("alternate Pi message was not assigned to the available member: %+v", *routed.Route)
+			}
 			sessions := filepath.Join(fixture.root, "data", "providers", "pi-sessions")
 			fixture.observeAccountCheck(t, want, false, func() {
 				if _, err := os.Stat(sessions); !os.IsNotExist(err) {
@@ -112,9 +109,7 @@ func TestRESTPiAlternateModelWhenDefaultAccountUnavailable(t *testing.T) {
 					t.Fatalf("the account check replaced, modified or linked fixture auth: %v", err)
 				}
 			})
-			run := waitPiConnectionRunMatch(t, server, func(run domain.AgentRun) bool {
-				return run.Trigger != nil && run.Trigger.ID == message.ID
-			})
+			run := waitPiConnectionRun(t, server, message.ID)
 			if run.MemberID != alternate.ID || run.State != domain.RunSucceeded || run.AcceptedAt == nil || run.Receipt == nil || run.Receipt.Provider == nil {
 				t.Fatalf("alternate Pi model did not complete: %+v", run)
 			}
@@ -132,12 +127,18 @@ func TestRESTPiAlternateModelWhenDefaultAccountUnavailable(t *testing.T) {
 			if refused.State != domain.RunNotStarted || refused.AcceptedAt != nil || refused.Process.PID != 0 || refused.Receipt == nil || refused.Receipt.Provider != nil {
 				t.Errorf("explicit model with missing credentials gained a process or provider evidence: %+v", refused)
 			}
+			for _, message := range []domain.Message{unconfigured, configuredDefault} {
+				got := waitPiConnectionRoute(t, server, channelURL, message.ID)
+				if got.Route.Status != domain.MessageRouteUnavailable || len(got.Route.RecipientMemberIDs) != 0 {
+					t.Fatalf("the unavailable default model was assigned a recipient: %+v", got.Route)
+				}
+			}
 			var runs domain.Page[domain.AgentRun]
 			piConnectionCall(t, server, http.MethodGet, "/api/v1/me/agent-runs", "", "", 200, &runs)
 			if len(runs.Items) != 2 || slices.ContainsFunc(runs.Items, func(run domain.AgentRun) bool {
-				return run.DeliveryID == unconfigured.ID || run.DeliveryID == configuredDefault.ID
+				return run.Trigger != nil && (run.Trigger.ID == unconfigured.ID || run.Trigger.ID == configuredDefault.ID)
 			}) {
-				t.Errorf("default Pi deliveries ran despite their unavailable account: %+v", runs.Items)
+				t.Errorf("default Pi messages ran despite their unavailable account: %+v", runs.Items)
 			}
 			after := piConnectionStatus(t, server, fixture.executable, tc.account)
 			if after.PiResolvedModel != before.PiResolvedModel || after.PiAccountProvider != "" ||
@@ -205,16 +206,12 @@ func TestRESTPiModelRunBinding(t *testing.T) {
 			var member domain.Member
 			piConnectionCall(t, server, http.MethodPost, channelURL+"/members",
 				fmt.Sprintf(`{"name":"Pi 成员","role":"讨论","provider_id":"pi","model":%q}`, tc.model), "member", 201, &member)
-			var sent domain.MessageResult
-			piConnectionCall(t, server, http.MethodPost, channelURL+"/messages",
-				fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), "message", 201, &sent)
-			if len(sent.Deliveries) != 1 {
-				t.Fatalf("message delivery = %+v", sent.Deliveries)
-			}
+			sent := sendPiConnectionMessage(t, server, channelURL,
+				fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), "message")
 			if needsAccountCheck {
 				fixture.observeAccountCheck(t, tc.resolved, changeVersion, nil)
 			}
-			run := waitPiConnectionRun(t, server, sent.Deliveries[0].ID)
+			run := waitPiConnectionRun(t, server, sent.ID)
 			if leftover, err := filepath.Glob(filepath.Join(fixture.tmp, "agent-workspace-probe-*")); err != nil || len(leftover) != 0 {
 				t.Errorf("isolated probe directories were not cleaned up: %v (%v)", leftover, err)
 			}
@@ -302,13 +299,9 @@ func TestRESTPinningDiscoveredPiRetainsObservedEvidence(t *testing.T) {
 	piConnectionCall(t, server, http.MethodPost, channelURL+"/members", `{"name":"Pi 成员","provider_id":"pi"}`, "member", 201, &member)
 	runEvidence := func(key string, selection domain.ProviderSelection) domain.ProviderStatus {
 		t.Helper()
-		var sent domain.MessageResult
-		piConnectionCall(t, server, http.MethodPost, channelURL+"/messages",
-			fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), key, 201, &sent)
-		if len(sent.Deliveries) != 1 {
-			t.Fatalf("message deliveries = %+v", sent.Deliveries)
-		}
-		run := waitPiConnectionRun(t, server, sent.Deliveries[0].ID)
+		sent := sendPiConnectionMessage(t, server, channelURL,
+			fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), key)
+		run := waitPiConnectionRun(t, server, sent.ID)
 		if run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil || run.Receipt.Usage == nil ||
 			run.Receipt.Provider.Selection != selection || run.Receipt.Provider.Outcome != domain.ModelResponse {
 			t.Fatalf("temporary executable did not earn bound evidence: %+v", run)
@@ -430,13 +423,9 @@ func TestRESTSelectedPiExecutableEarnsItsOwnEvidence(t *testing.T) {
 	piConnectionCall(t, server, http.MethodPost, channelURL+"/members", `{"name":"Pi 成员","provider_id":"pi"}`, "member", 201, &member)
 	run := func(generation string) domain.ProviderStatus {
 		t.Helper()
-		var sent domain.MessageResult
-		piConnectionCall(t, server, http.MethodPost, channelURL+"/messages",
-			fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), "run-"+generation, 201, &sent)
-		if len(sent.Deliveries) != 1 {
-			t.Fatalf("message deliveries = %+v", sent.Deliveries)
-		}
-		got := waitPiConnectionRun(t, server, sent.Deliveries[0].ID)
+		sent := sendPiConnectionMessage(t, server, channelURL,
+			fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), "run-"+generation)
+		got := waitPiConnectionRun(t, server, sent.ID)
 		status := piConnectionStatus(t, server, fixture.executable, domain.AccountLoggedIn)
 		if got.State != domain.RunSucceeded || got.Receipt == nil || got.Receipt.Text != "离线执行完成 "+generation || got.Receipt.Provider == nil ||
 			got.Receipt.Provider.Selection != status.Selection() || status.Connectivity != domain.ConnectivityAvailable || status.ConnectivityEvidence == nil ||
@@ -626,12 +615,9 @@ func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
 	channelURL := projectURL + "/channels/" + string(channel.ID)
 	var member domain.Member
 	call(http.MethodPost, channelURL+"/members", `{"name":"Pi 成员","role":"讨论","provider_id":"pi"}`, "member", 201, &member)
-	var sent domain.MessageResult
-	call(http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), "message", 201, &sent)
-	if len(sent.Deliveries) != 1 {
-		t.Fatalf("message delivery = %+v", sent.Deliveries)
-	}
-	run := waitPiConnectionRun(t, server, sent.Deliveries[0].ID)
+	sent := sendPiConnectionMessage(t, server, channelURL,
+		fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), "message")
+	run := waitPiConnectionRun(t, server, sent.ID)
 	if run.State != domain.RunSucceeded || run.AcceptedAt == nil || run.Receipt == nil || run.Receipt.Provider == nil ||
 		run.Receipt.Provider.Selection.Path != fixture.executable || run.Receipt.Text != "离线执行完成" {
 		t.Fatalf("unexpected execution receipt: %+v", run)
@@ -669,27 +655,30 @@ func (fixture piFixtureRouter) ProposeMessageRoute(ctx context.Context, request 
 	if err := ctx.Err(); err != nil {
 		return routeproposal.Proposal{}, err
 	}
-	intent, topicKind := routeproposal.Discuss, routeproposal.Timeline
-	var topicRef any
-	if fixture.requestWork {
-		var prompt struct {
-			Quote *struct {
-				TopicRef string `json:"topic_ref"`
-			} `json:"quoted_in_reply"`
-		}
-		if err := json.Unmarshal([]byte(request.Prompt()), &prompt); err != nil {
-			return routeproposal.Proposal{}, err
-		}
-		if prompt.Quote == nil || prompt.Quote.TopicRef == "" {
-			return routeproposal.Proposal{}, errors.New("验证器夹具缺少本次引用的话题")
-		}
-		intent, topicKind, topicRef = routeproposal.RequestWork, routeproposal.ExistingTopic, prompt.Quote.TopicRef
+	var prompt struct {
+		Message    string `json:"message"`
+		CurrentRef string `json:"current_message_ref"`
+		Speakers   []struct {
+			Ref string `json:"ref"`
+		} `json:"visible_speakers"`
+	}
+	if err := json.Unmarshal([]byte(request.Prompt()), &prompt); err != nil {
+		return routeproposal.Proposal{}, err
+	}
+	action := routeproposal.Discuss
+	var speaker, criterion any
+	if len(prompt.Speakers) > 0 {
+		speaker = prompt.Speakers[0].Ref
+	}
+	if fixture.requestWork && prompt.Message == piFixtureWorkRequest {
+		action = routeproposal.NewWork
+		criterion = map[string]string{"source_ref": prompt.CurrentRef, "quote": piFixtureWorkAcceptance}
 	}
 	frame, err := json.Marshal(map[string]any{
-		"intent": intent, "topic": map[string]any{"kind": topicKind, "candidate_ref": topicRef, "new_title": nil},
-		"goal_summary": "处理离线测试请求", "speaker_refs": []string{},
+		"action": action, "task_ref": nil, "speaker_ref": speaker,
+		"reason": "根据离线测试请求安排频道协作", "goal_summary": "准备固定样本供独立验证",
 		"workspace_need": "none", "workspace_target": map[string]any{"kind": "none", "root_ref": nil},
-		"directory_limit": "unchanged", "clarification": nil, "objective_ref": nil, "acceptance_criterion": nil,
+		"directory_limit": "unchanged", "clarification": nil, "objective_ref": nil, "acceptance_criterion": criterion,
 	})
 	if err != nil {
 		return routeproposal.Proposal{}, err
@@ -848,9 +837,42 @@ func piConnectionStatus(t *testing.T, server *http.Server, path string, want dom
 	return domain.ProviderStatus{}
 }
 
-func waitPiConnectionRun(t *testing.T, server *http.Server, delivery domain.ID) domain.AgentRun {
+func sendPiConnectionMessage(t *testing.T, server *http.Server, channelURL, body, key string) domain.Message {
 	t.Helper()
-	return waitPiConnectionRunMatch(t, server, func(run domain.AgentRun) bool { return run.DeliveryID == delivery })
+	var sent domain.MessageResult
+	piConnectionCall(t, server, http.MethodPost, channelURL+"/messages", body, key, http.StatusCreated, &sent)
+	if sent.Message.ID == "" || sent.Message.Route == nil || sent.Message.Route.Status != domain.MessageRoutePending ||
+		len(sent.Deliveries) != 0 || sent.Task != nil || sent.Decision != nil {
+		t.Fatalf("expected a saved message awaiting arrangement: %+v", sent)
+	}
+	return sent.Message
+}
+
+func waitPiConnectionRoute(t *testing.T, server *http.Server, channelURL string, messageID domain.ID) domain.Message {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		var page domain.Page[domain.Message]
+		piConnectionCall(t, server, http.MethodGet, channelURL+"/history?message_id="+string(messageID), "", "", http.StatusOK, &page)
+		if len(page.Items) != 1 || page.Items[0].ID != messageID || page.Items[0].Route == nil {
+			t.Fatalf("expected to read the saved routing record for message %s, got %+v", messageID, page)
+		}
+		message := page.Items[0]
+		if message.Route.Status != domain.MessageRoutePending {
+			return message
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("routing remained pending for message %s", messageID)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func waitPiConnectionRun(t *testing.T, server *http.Server, messageID domain.ID) domain.AgentRun {
+	t.Helper()
+	return waitPiConnectionRunMatch(t, server, func(run domain.AgentRun) bool {
+		return run.Trigger != nil && run.Trigger.ID == messageID
+	})
 }
 
 func waitPiConnectionRunMatch(t *testing.T, server *http.Server, match func(domain.AgentRun) bool) domain.AgentRun {
@@ -1023,7 +1045,11 @@ func TestPiConnectionFixture(t *testing.T) {
 				data = map[string]string{"disposition": "handled"}
 				break
 			}
-			if !trace.Bound || (!verifying && !strings.Contains(frame.Message, "只讨论离线验证")) {
+			expectedPrompt := "只讨论离线验证"
+			if verifierFixture {
+				expectedPrompt = piFixtureWorkRequest
+			}
+			if !trace.Bound || (!verifying && !strings.Contains(frame.Message, expectedPrompt)) {
 				os.Exit(21)
 			}
 			trace.Prompt = true
