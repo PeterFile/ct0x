@@ -4,61 +4,37 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "intent",
-    "topic",
+    "action",
+    "task_ref",
+    "speaker_ref",
+    "reason",
     "goal_summary",
     "objective_ref",
     "acceptance_criterion",
-    "speaker_refs",
     "workspace_need",
     "clarification",
     "workspace_target",
     "directory_limit"
   ],
   "properties": {
-    "intent": {
+    "action": {
       "enum": [
         "discuss",
-        "discuss_only",
-        "request_work",
-        "begin_work",
-        "add_constraint",
-        "hold_work",
+        "new_work",
+        "continue_task",
         "clarify"
       ]
     },
-    "topic": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "candidate_ref",
-        "new_title"
-      ],
-      "properties": {
-        "kind": {
-          "enum": [
-            "timeline",
-            "existing",
-            "new",
-            "unclear"
-          ]
-        },
-        "candidate_ref": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 32
-        },
-        "new_title": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "maxLength": 120
-        }
-      }
+    "task_ref": {
+      "enum": ["$tasks"]
+    },
+    "speaker_ref": {
+      "enum": ["$speakers"]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400
     },
     "goal_summary": {
       "type": "string",
@@ -68,9 +44,15 @@
       "enum": ["$objectives"]
     },
     "acceptance_criterion": {
-      "type": ["object", "null"],
+      "type": [
+        "object",
+        "null"
+      ],
       "additionalProperties": false,
-      "required": ["source_ref", "quote"],
+      "required": [
+        "source_ref",
+        "quote"
+      ],
       "properties": {
         "source_ref": {
           "enum": ["$criteria"]
@@ -81,14 +63,6 @@
           "maxLength": 1024
         }
       }
-    },
-    "speaker_refs": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "maxLength": 32
-      },
-      "maxItems": 6
     },
     "workspace_need": {
       "enum": [

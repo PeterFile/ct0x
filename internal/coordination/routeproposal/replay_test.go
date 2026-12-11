@@ -33,8 +33,8 @@ type measuredOutput struct {
 
 func TestFrozenRoutingFixtures(t *testing.T) {
 	for name, want := range map[string]string{
-		"testdata/cases.jsonl": "190ae0d3f7be88d67056ee1deb364748a49d326b6ceff1ac3aa5e2be6adc6564",
-		"testdata/topics.json": "cef53a236181726743f7f83d971e5ba16466ac0f84e9011df66856e0ae074e47",
+		"testdata/cases.jsonl":          "2a4a8467fe4de101f9c23a8e7ddee6d6daeb2b3bbed44779288d670d2cc70110",
+		"testdata/task-candidates.json": "cef53a236181726743f7f83d971e5ba16466ac0f84e9011df66856e0ae074e47",
 	} {
 		got := fmt.Sprintf("%x", sha256.Sum256(readFile(t, name)))
 		if got != want {
@@ -43,7 +43,7 @@ func TestFrozenRoutingFixtures(t *testing.T) {
 	}
 }
 
-func TestReplayMeasuredWorkspaceProposals(t *testing.T) {
+func TestReplayHistoricalWorkspaceFields(t *testing.T) {
 	cases := make(map[string]string)
 	for _, row := range readRows[frozenCase](t, "testdata/cases.jsonl") {
 		if row.ID == "" || row.Message == "" || cases[row.ID] != "" {
@@ -67,16 +67,16 @@ func TestReplayMeasuredWorkspaceProposals(t *testing.T) {
 	}
 
 	var labels map[string]struct{ Title, Goal string }
-	if err := json.Unmarshal(readFile(t, "testdata/topics.json"), &labels); err != nil {
+	if err := json.Unmarshal(readFile(t, "testdata/task-candidates.json"), &labels); err != nil {
 		t.Fatal(err)
 	}
 	in := input()
 	in.Quote = nil
-	in.Topics = nil
+	in.Tasks = nil
 	for _, key := range []string{"exports", "alerts", "billing", "release"} {
 		topic := labels[key]
-		in.Topics = append(in.Topics, routeproposal.TopicCandidate{
-			ID: domain.ID("thread-" + key), Title: topic.Title, Goal: topic.Goal,
+		in.Tasks = append(in.Tasks, routeproposal.TaskCandidate{
+			ID: domain.ID("task-" + key), Title: topic.Title, Goal: topic.Goal,
 		})
 	}
 	in.Speakers = []routeproposal.SpeakerCandidate{
@@ -101,14 +101,33 @@ func TestReplayMeasuredWorkspaceProposals(t *testing.T) {
 		replayed[id] = true
 		t.Run(id, func(t *testing.T) {
 			in.Message = cases[id]
-			saved := bytes.TrimSpace(row.Output)
-			if len(saved) <= 2 || saved[0] != '{' || saved[len(saved)-1] != '}' {
-				t.Fatal("recorded proposal is not a JSON object")
+			var previous map[string]json.RawMessage
+			if err := json.Unmarshal(row.Output, &previous); err != nil {
+				t.Fatal(err)
 			}
-			replay := string(saved[:len(saved)-1]) + `,"objective_ref":null,"acceptance_criterion":null}`
-			p, err := build(t, in).Decode(strings.NewReader(replay))
+			var speakers []string
+			if err := json.Unmarshal(previous["speaker_refs"], &speakers); err != nil {
+				t.Fatal(err)
+			}
+			var speaker any
+			if len(speakers) != 0 {
+				speaker = speakers[0]
+			}
+			wire := map[string]any{"action": "new_work", "task_ref": nil, "speaker_ref": speaker, "reason": "历史样本的目录字段",
+				"objective_ref": nil, "acceptance_criterion": nil}
+			for _, field := range []string{"goal_summary", "workspace_need", "clarification", "workspace_target", "directory_limit"} {
+				wire[field] = previous[field]
+			}
+			if string(previous["intent"]) == `"clarify"` {
+				wire["action"] = "clarify"
+			}
+			replay, err := json.Marshal(wire)
 			if err != nil {
-				t.Fatalf("replay with synthetic null task text fields rejected: %v", err)
+				t.Fatal(err)
+			}
+			p, err := build(t, in).Decode(bytes.NewReader(replay))
+			if err != nil {
+				t.Fatalf("normalized workspace fixture rejected: %v", err)
 			}
 			if p.Workspace != (routeproposal.Workspace{
 				Need: gold.Need, Target: gold.Kind, Limit: gold.Limit,

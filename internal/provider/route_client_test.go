@@ -18,7 +18,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const routeFixtureProposal = `{"intent":"discuss","topic":{"kind":"timeline","candidate_ref":null,"new_title":null},"goal_summary":"只讨论","objective_ref":null,"acceptance_criterion":{"source_ref":"U0","quote":"全部回归检查通过"},"speaker_refs":[],"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
+const routeFixtureProposal = `{"action":"discuss","task_ref":null,"reason":"明确只讨论","goal_summary":"只讨论","objective_ref":null,"acceptance_criterion":{"source_ref":"U0","quote":"全部回归检查通过"},"speaker_ref":null,"workspace_need":"none","clarification":null,"workspace_target":{"kind":"none","root_ref":null},"directory_limit":"no_access"}`
 
 func fixtureCodexMachineModels(prepare func(context.Context) (routeLaunch, error)) *MachineModelGateway {
 	return &MachineModelGateway{run: func(ctx context.Context, request protectedModelRequest) (machineModelReply, error) {

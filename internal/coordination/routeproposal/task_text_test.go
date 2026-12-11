@@ -41,7 +41,7 @@ func TestDecodeBindsTaskTextWithinTheRequest(t *testing.T) {
 		{"previous", "U2", "逐项核对乙区清册。\n保留原顺序。", "trusted-original-acceptance"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body := taskTextProposal(t, "begin_work", `"U1"`, tc.ref, tc.quote)
+			body := taskTextProposal(t, "new_work", `"U1"`, tc.ref, tc.quote)
 			p, err := request.Decode(strings.NewReader(body))
 			if err != nil || p.ObjectiveMessageID != "trusted-original-goal" ||
 				p.Acceptance == nil || *p.Acceptance != (routeproposal.AcceptanceCriterion{MessageID: tc.source, Quote: tc.quote}) {
@@ -63,20 +63,20 @@ func TestDecodeRejectsInvalidTaskTextProvenance(t *testing.T) {
 		{ID: "local-source", Text: "验收：逐项核对乙区清册。字形：e\u0301。"},
 	}
 	r := build(t, in)
-	grounded := taskTextProposal(t, "begin_work", `"U1"`, "U1", "逐项核对乙区清册")
+	grounded := taskTextProposal(t, "new_work", `"U1"`, "U1", "逐项核对乙区清册")
 	for name, raw := range map[string]string{
-		"unknown criterion source":    taskTextProposal(t, "begin_work", "null", "U2", "逐项核对乙区清册"),
-		"raw message id":              taskTextProposal(t, "begin_work", "null", "local-source", "逐项核对乙区清册"),
-		"paraphrased quote":           taskTextProposal(t, "begin_work", "null", "U1", "逐项核查乙区清册"),
-		"unicode-normalized quote":    taskTextProposal(t, "begin_work", "null", "U1", "é"),
-		"quoted reply only":           taskTextProposal(t, "begin_work", "null", "U0", in.Quote.Message),
-		"whitespace":                  taskTextProposal(t, "begin_work", "null", "U0", " "),
-		"multibyte criterion limit":   taskTextProposal(t, "begin_work", "null", "U0", long),
+		"unknown criterion source":    taskTextProposal(t, "new_work", "null", "U2", "逐项核对乙区清册"),
+		"raw message id":              taskTextProposal(t, "new_work", "null", "local-source", "逐项核对乙区清册"),
+		"paraphrased quote":           taskTextProposal(t, "new_work", "null", "U1", "逐项核查乙区清册"),
+		"unicode-normalized quote":    taskTextProposal(t, "new_work", "null", "U1", "é"),
+		"quoted reply only":           taskTextProposal(t, "new_work", "null", "U0", in.Quote.Message),
+		"whitespace":                  taskTextProposal(t, "new_work", "null", "U0", " "),
+		"multibyte criterion limit":   taskTextProposal(t, "new_work", "null", "U0", long),
 		"hold criterion":              taskTextProposal(t, "hold_work", "null", "U1", "逐项核对乙区清册"),
 		"clarification criterion":     strings.Replace(taskTextProposal(t, "clarify", "null", "U1", "逐项核对乙区清册"), `"clarification":null`, `"clarification":"确认哪份清册？"`, 1),
-		"current message objective":   taskTextProposal(t, "begin_work", `"U0"`, "U1", "逐项核对乙区清册"),
-		"unknown objective source":    taskTextProposal(t, "begin_work", `"U2"`, "U1", "逐项核对乙区清册"),
-		"direct request objective":    taskTextProposal(t, "request_work", `"U1"`, "U1", "逐项核对乙区清册"),
+		"current message objective":   taskTextProposal(t, "new_work", `"U0"`, "U1", "逐项核对乙区清册"),
+		"unknown objective source":    taskTextProposal(t, "new_work", `"U2"`, "U1", "逐项核对乙区清册"),
+		"discussion objective":        taskTextProposal(t, "discuss", `"U1"`, "U1", "逐项核对乙区清册"),
 		"missing objective field":     strings.Replace(valid, `,"objective_ref":null`, "", 1),
 		"missing acceptance field":    strings.Replace(valid, `,"acceptance_criterion":null`, "", 1),
 		"extra criterion field":       strings.Replace(grounded, `"source_ref":"U1"`, `"source_ref":"U1","authorized":true`, 1),
@@ -98,7 +98,7 @@ func taskTextProposal(t *testing.T, intent, objective, ref, quote string) string
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := strings.Replace(valid, `"request_work"`, `"`+intent+`"`, 1)
+	raw := strings.Replace(valid, `"new_work"`, `"`+intent+`"`, 1)
 	raw = strings.Replace(raw, `"objective_ref":null`, `"objective_ref":`+objective, 1)
 	return strings.Replace(raw, `"acceptance_criterion":null`, `"acceptance_criterion":`+string(criterion), 1)
 }
@@ -113,7 +113,7 @@ func TestDecodeBindsDynamicHistoryReferences(t *testing.T) {
 		in.TextSources = append(in.TextSources, routeproposal.TextSourceCandidate{ID: domain.ID(fmt.Sprintf("user-%d", i)), Text: text})
 	}
 	request := build(t, in)
-	valid := taskTextProposal(t, "begin_work", `"U10"`, "U10", "核对第十条原话")
+	valid := taskTextProposal(t, "new_work", `"U10"`, "U10", "核对第十条原话")
 	got, err := request.Decode(strings.NewReader(valid))
 	if err != nil || got.ObjectiveMessageID != "user-10" || got.Acceptance == nil || got.Acceptance.MessageID != "user-10" {
 		t.Fatalf("dynamic history reference did not bind to its source: %+v, %v", got, err)

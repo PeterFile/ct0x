@@ -30,19 +30,19 @@ func (r Request) Decode(output io.Reader) (Proposal, error) {
 }
 
 func (r Request) decode(raw []byte) (Proposal, error) {
-	fields, err := exactObject(raw, "intent", "topic", "goal_summary", "speaker_refs", "workspace_need", "clarification",
+	fields, err := exactObject(raw, "action", "task_ref", "goal_summary", "speaker_ref", "reason", "workspace_need", "clarification",
 		"workspace_target", "directory_limit", "objective_ref", "acceptance_criterion")
 	if err != nil {
 		return Proposal{}, err
 	}
 	var p Proposal
-	intent, err := jsonText(fields["intent"], 32)
+	intent, err := jsonText(fields["action"], 32)
 	if err != nil {
 		return p, err
 	}
 	p.Intent = Intent(intent)
 	switch p.Intent {
-	case Discuss, DiscussOnly, RequestWork, BeginWork, AddConstraint, HoldWork, Clarify:
+	case Discuss, NewWork, ContinueTask, Clarify:
 	default:
 		return p, errors.New("意图超出枚举范围")
 	}
@@ -58,13 +58,27 @@ func (r Request) decode(raw []byte) (Proposal, error) {
 	} else if !jsonNull(fields["clarification"]) {
 		return p, errors.New("只有澄清意图能附带澄清问题")
 	}
-	p.Topic, err = r.decodeTopic(fields["topic"], p.Intent)
-	if err != nil {
-		return p, err
+	p.Reason, err = jsonText(fields["reason"], maxGoalRunes)
+	if err != nil || strings.TrimSpace(p.Reason) == "" {
+		return p, errors.New("路由理由须是非空且有界的文本")
 	}
-	p.Speakers, err = r.decodeSpeakers(fields["speaker_refs"])
-	if err != nil {
-		return p, err
+	if !jsonNull(fields["task_ref"]) {
+		ref, refErr := jsonText(fields["task_ref"], 32)
+		p.TaskID = r.tasks[ref]
+		if refErr != nil || p.TaskID == "" {
+			return p, errors.New("任务引用不在本次可见候选中")
+		}
+	}
+	if p.Intent == ContinueTask && p.TaskID == "" {
+		return p, errors.New("续办须匹配本次可见任务")
+	}
+	if !jsonNull(fields["speaker_ref"]) {
+		ref, refErr := jsonText(fields["speaker_ref"], 32)
+		candidate, known := r.speakers[ref]
+		if refErr != nil || !known {
+			return p, errors.New("接话成员引用不在本次候选中")
+		}
+		p.Speakers = []Speaker{candidate}
 	}
 	p.Workspace, err = r.decodeWorkspace(fields, p.Intent)
 	if err != nil {
@@ -76,56 +90,6 @@ func (r Request) decode(raw []byte) (Proposal, error) {
 	}
 	p.Acceptance, err = r.decodeCriterion(fields["acceptance_criterion"], p.Intent)
 	return p, err
-}
-
-func (r Request) decodeTopic(raw []byte, intent Intent) (Topic, error) {
-	fields, err := exactObject(raw, "kind", "candidate_ref", "new_title")
-	if err != nil {
-		return Topic{}, err
-	}
-	kind, err := jsonText(fields["kind"], 16)
-	if err != nil {
-		return Topic{}, err
-	}
-	result := Topic{Kind: TopicKind(kind)}
-	ref, title := fields["candidate_ref"], fields["new_title"]
-	switch result.Kind {
-	case ExistingTopic:
-		key, err := jsonText(ref, 32)
-		result.ThreadID = r.topics[key]
-		if err != nil || result.ThreadID == "" || !jsonNull(title) {
-			return Topic{}, errors.New("既有话题须匹配本次可见候选")
-		}
-	case NewTopic:
-		result.NewTitle, err = jsonText(title, maxTitleRunes)
-		if err != nil || strings.TrimSpace(result.NewTitle) == "" || !jsonNull(ref) {
-			return Topic{}, errors.New("新增话题须有标题和空候选引用")
-		}
-	case Timeline, UnclearTopic:
-		if !jsonNull(ref) || !jsonNull(title) || (result.Kind == UnclearTopic && intent != Clarify) {
-			return Topic{}, errors.New("话题字段与当前归属或澄清意图冲突")
-		}
-	default:
-		return Topic{}, errors.New("话题归属超出枚举范围")
-	}
-	return result, nil
-}
-
-func (r Request) decodeSpeakers(raw []byte) ([]Speaker, error) {
-	var items []json.RawMessage
-	if len(raw) == 0 || raw[0] != '[' || json.Unmarshal(raw, &items) != nil || len(items) > maxSpeakerRefs {
-		return nil, errors.New("发言人候选列表无效或超出上限")
-	}
-	speakers := make([]Speaker, 0, len(items))
-	for _, item := range items {
-		ref, err := jsonText(item, 32)
-		candidate, known := r.speakers[ref]
-		if err != nil || !known || slices.Contains(speakers, candidate) {
-			return nil, errors.New("发言人候选无效、重复或超出本次范围")
-		}
-		speakers = append(speakers, candidate)
-	}
-	return speakers, nil
 }
 
 func (r Request) decodeWorkspace(fields map[string]json.RawMessage, intent Intent) (Workspace, error) {
