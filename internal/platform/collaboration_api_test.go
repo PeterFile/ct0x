@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -734,6 +735,18 @@ func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			const description = "说明与约束：仅验收中国华北地区的样本"
 			f := collaborationSetupWithDescription(t, false, description)
+			db, err := sql.Open("sqlite", "file:"+f.databasePath+"?mode=ro")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := db.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			readQueue := func() sealedInputWakeupCounts {
+				return readSealedInputWakeups(t, db, f.scope, f.task.ID)
+			}
 			owner := f.next(t)
 			path := f.path()
 			workInput := func(content, idempotency string) domain.TaskWorkInput {
@@ -755,14 +768,36 @@ func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
 					inputs = append(inputs, input)
 					want[input.SourceMessageID] = input.Content
 				}
+				end := start + len(inputs)
+				before := readQueue()
+				if before.pending != len(inputs) {
+					t.Fatalf("inputs %d-%d: queue while the previous owner turn was still active: %+v", start+1, end, before)
+				}
+				previous := owner.identity.TurnID
+				releasedAt := time.Now()
 				close(owner.release)
-				f.waitForSettled(t, owner.identity.TurnID)
-				owner = f.next(t)
+				f.waitForSettled(t, previous)
+				settledAt := time.Now()
+				select {
+				case owner = <-f.running:
+				case <-time.After(4 * time.Second):
+					t.Fatalf("inputs %d-%d: no owner turn after %s succeeded (release to settled %s), queue before release %+v, queue at timeout %+v",
+						start+1, end, previous, settledAt.Sub(releasedAt), before, readQueue())
+				}
+				startedIn := time.Since(settledAt)
 				if owner.identity.MemberID != f.owner.ID || owner.identity.TaskID != f.task.ID {
-					t.Fatalf("supplements were not received by the task owner: %+v", owner.identity)
+					t.Fatalf("inputs %d-%d reached member %s task %s, want member %s task %s",
+						start+1, end, owner.identity.MemberID, owner.identity.TaskID, f.owner.ID, f.task.ID)
 				}
 				for _, input := range inputs {
 					f.confirmTaskInput(t, owner, input)
+				}
+				after := readQueue()
+				t.Logf("inputs %d-%d: previous %s succeeded in %s; owner %s started %s after settlement; queue before release %+v, after confirmation %+v",
+					start+1, end, previous, settledAt.Sub(releasedAt), owner.identity.TurnID, startedIn, before, after)
+				if after.pending != 0 || after.pendingConfirmed != 0 || after.claimed != 1 ||
+					after.suppressed-before.suppressed != len(inputs)-1 {
+					t.Fatalf("inputs %d-%d: confirms must retire obsolete wakeups while keeping the running claim: %+v", start+1, end, after)
 				}
 			}
 			submissionBody := fmt.Sprintf(`{"attempt_id":%q,"summary":"华北取样结果"}`, owner.identity.AttemptID)
@@ -824,8 +859,47 @@ func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
 			if len(want) != 0 {
 				t.Errorf("verifier omitted %d exact source messages", len(want))
 			}
+
+			waitFor(t, func() bool { return readQueue().pending == 0 })
+			review := fmt.Sprintf(`{"submission_id":%q,"outcome":"rejected","reason":"请处理封存后补充的要求"}`, sub.ID)
+			response[domain.Review](t, f.request("POST", path+"/reviews", review, "review-samples", ""), 201)
+			attempt := response[domain.Attempt](t, f.request("POST", path+"/attempts", `{}`, "continue-samples", ""), 201)
+			next := f.next(t)
+			defer close(next.release)
+			if next.identity.MemberID != f.owner.ID || next.identity.TaskID != f.task.ID ||
+				next.identity.AttemptID != attempt.ID || !strings.Contains(next.request.Prompt, later.Content) {
+				t.Fatalf("post-seal input %s was not delivered to the next task-owner turn %s", later.ID, next.identity.TurnID)
+			}
+			f.confirmTaskInput(t, next, later)
+			t.Logf("sealed submission %s kept %d exact inputs, post-seal source %s was confirmed in turn %s",
+				sub.ID, len(snapshot.WorkInputs), later.SourceMessageID, next.identity.TurnID)
 		})
 	}
+}
+
+type sealedInputWakeupCounts struct {
+	pending, pendingConfirmed, claimed, suppressed, settled int
+}
+
+func readSealedInputWakeups(t *testing.T, db *sql.DB, scope domain.Scope, task domain.ID) sealedInputWakeupCounts {
+	t.Helper()
+	var counts sealedInputWakeupCounts
+	err := db.QueryRowContext(t.Context(), `SELECT
+		COUNT(*) FILTER (WHERE w.state='pending' AND i.status='pending'),
+		COUNT(*) FILTER (WHERE w.state='pending' AND i.status='consumed'),
+		COUNT(*) FILTER (WHERE w.state='claimed'),
+		COUNT(*) FILTER (WHERE w.state='suppressed'),
+		COUNT(*) FILTER (WHERE w.state='settled')
+		FROM task_work_inputs i
+		JOIN deliveries d ON (d.project_id,d.channel_id,d.message_id,d.recipient_member_id)=
+			(i.project_id,i.channel_id,i.source_message_id,i.worker_member_id)
+		JOIN wakeups w ON w.delivery_id=d.id AND w.task_id=i.task_id AND w.assignment_id=i.assignment_id
+		WHERE i.project_id=? AND i.channel_id=? AND i.task_id=? AND w.reason='task_input'`,
+		scope.ProjectID, scope.ChannelID, task).Scan(&counts.pending, &counts.pendingConfirmed, &counts.claimed, &counts.suppressed, &counts.settled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return counts
 }
 
 func TestVerifierEligibilityUsesEveryPinnedArtifactAuthor(t *testing.T) {

@@ -439,7 +439,7 @@ func (r repository) InsertConstraintImpact(s domain.Scope, x domain.ConstraintIm
 }
 
 func (r repository) ConsumeWorkInput(scope domain.Scope, inputID, turnID, attemptID domain.ID, at time.Time) error {
-	return r.change(`UPDATE task_work_inputs SET status='consumed',consumed_turn_id=?,consumed_attempt_id=?,consumed_at=?
+	if err := r.change(`UPDATE task_work_inputs SET status='consumed',consumed_turn_id=?,consumed_attempt_id=?,consumed_at=?
 		WHERE id=? AND project_id=? AND channel_id=? AND status='pending'
 		AND EXISTS(SELECT 1 FROM attempts a JOIN turns t ON t.id=a.turn_id
 			WHERE a.id=? AND t.id=? AND a.state='running' AND t.state='running' AND t.accepted_at IS NOT NULL
@@ -448,5 +448,16 @@ func (r repository) ConsumeWorkInput(scope domain.Scope, inputID, turnID, attemp
 			AND a.assignment_id=task_work_inputs.assignment_id AND t.member_id=task_work_inputs.worker_member_id
 			AND t.task_id=a.task_id AND EXISTS(SELECT 1 FROM assignments g JOIN mandates m ON m.id=g.mandate_id
 				WHERE g.id=a.assignment_id AND g.status='active' AND m.status='active' AND m.id=task_work_inputs.mandate_id))`, domain.PreconditionFailed,
-		turnID, attemptID, stamp(at), inputID, scope.ProjectID, scope.ChannelID, attemptID, turnID)
+		turnID, attemptID, stamp(at), inputID, scope.ProjectID, scope.ChannelID, attemptID, turnID); err != nil {
+		return err
+	}
+	return r.exec(`UPDATE wakeups AS w SET state='suppressed',updated_at=?
+		FROM task_work_inputs i
+		JOIN deliveries d ON (d.project_id,d.channel_id,d.message_id,d.recipient_member_id)=
+			(i.project_id,i.channel_id,i.source_message_id,i.worker_member_id)
+		WHERE i.id=? AND i.project_id=? AND i.channel_id=?
+		AND (w.delivery_id,w.project_id,w.channel_id,w.member_id,w.task_id,w.assignment_id)=
+			(d.id,i.project_id,i.channel_id,i.worker_member_id,i.task_id,i.assignment_id)
+		AND w.reason='task_input' AND w.state='pending' AND w.attempt_id IS NULL`,
+		stamp(at), inputID, scope.ProjectID, scope.ChannelID)
 }
