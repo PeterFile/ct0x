@@ -257,6 +257,7 @@ func runChatComposesWorkspaceWriteLimits(t *testing.T, cases []writeLimitCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
 			operation := tc.operation
 			if operation == "" {
@@ -469,6 +470,7 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 		{"manner in a conditional request", "请整理交付说明，如果方案通过，再按约定修改文件 README.md。", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			operation := domain.TextWork
 			if tc.write {
 				operation = domain.WorkspaceWrite
