@@ -116,10 +116,15 @@ func decisionScope(query string, s domain.Scope) (string, []any) {
 	return query, args
 }
 
-func (r repository) WithdrawStalePolicyDecisions(s domain.Scope, at time.Time) error {
-	query, args := `UPDATE decisions AS d SET status='withdrawn',withdrawn_at=?
-		WHERE d.project_id=? AND d.channel_id=? AND d.status='open' AND NOT (`+decisionPolicyCurrent+`)`, []any{stamp(at), s.ProjectID, s.ChannelID}
-	return r.exec(query, args...)
+func scanDecisionRef(row scanner) (d domain.DecisionRef, err error) {
+	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID)
+	return
+}
+
+func (r repository) WithdrawStalePolicyDecisions(s domain.Scope, at time.Time) ([]domain.DecisionRef, error) {
+	return readList(r, scanDecisionRef, `UPDATE decisions AS d SET status='withdrawn',withdrawn_at=?
+		WHERE d.project_id=? AND d.channel_id=? AND d.status='open' AND NOT (`+decisionPolicyCurrent+`)
+		RETURNING id,project_id,channel_id`, stamp(at), s.ProjectID, s.ChannelID)
 }
 
 func (r repository) WithdrawStaleTaskDecisions(s domain.Scope, task domain.ID, at time.Time) (bool, error) {
@@ -129,10 +134,7 @@ func (r repository) WithdrawStaleTaskDecisions(s domain.Scope, task domain.ID, a
 }
 
 func (r repository) ReconcileMemberDecisions(s domain.Scope, member domain.ID, at time.Time) ([]domain.DecisionRef, error) {
-	return readList(r, func(row scanner) (d domain.DecisionRef, err error) {
-		err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID)
-		return
-	}, `WITH stale AS MATERIALIZED (
+	return readList(r, scanDecisionRef, `WITH stale AS MATERIALIZED (
 		SELECT d.id AS decision_id, CASE WHEN (`+ordinaryDecisionGap+`) AND (`+decisionPolicyCurrent+`) THEN (
 			SELECT report.member_id FROM decision_reporters report
 			JOIN channel_members cm ON cm.id=report.member_id

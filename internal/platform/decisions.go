@@ -347,11 +347,14 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 }
 
 func publishPolicyChange(tx domain.Transaction, events *[]domain.Event, p domain.Policy) error {
-	if err := tx.WithdrawStalePolicyDecisions(p.Scope, p.CreatedAt); err != nil {
+	withdrawn, err := tx.WithdrawStalePolicyDecisions(p.Scope, p.CreatedAt)
+	if err != nil {
 		return err
 	}
 	emit(events, domain.EventPolicy, p.Scope, p.ID)
-	emit(events, domain.EventDecision, p.Scope, p.ID)
+	for _, d := range withdrawn {
+		emit(events, domain.EventDecision, d.Scope, d.ID)
+	}
 	return nil
 }
 

@@ -331,7 +331,7 @@ type Transaction interface {
 	SaveMember(Member) error
 	NextPolicyRevision(Scope) (int64, error)
 	InsertPolicy(Policy) error
-	WithdrawStalePolicyDecisions(Scope, time.Time) error
+	WithdrawStalePolicyDecisions(Scope, time.Time) ([]DecisionRef, error)
 	WithdrawStaleTaskDecisions(Scope, ID, time.Time) (bool, error)
 	ReconcileMemberDecisions(Scope, ID, time.Time) ([]DecisionRef, error)
 	MatchingPendingDecision(Decision) (Decision, error)
