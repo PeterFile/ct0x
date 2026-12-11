@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AgentProfile, Decision, GrantScope, Policy, PolicyInput, PolicyTier, Scope, Thread, WorkspaceGrant } from "../../api/types";
+import type { AgentProfile, Decision, GrantScope, Policy, PolicyInput, PolicyTier, Scope, WorkspaceGrant } from "../../api/types";
 import { useCatalog } from "../../api/queries";
 import { DecisionCard } from "../inbox/Inbox";
 import { profileOptions } from "../members/People";
@@ -30,47 +30,33 @@ const limits = [
 type ViewProps = { context: PanelContext; write: Write };
 
 export function PolicySettings({ context, write }: ViewProps) {
-  const [selection, setSelection] = useState<{ topic: string; previewTicket?: number }>();
-  const topic = selection && selection.previewTicket === context.policyPreviewTicket ? selection.topic : context.scope?.thread_id ?? "";
   const [receipt, setReceipt] = useState<Decision>();
   const [decisionRevision, refreshDecisions] = useState(0);
-  const scope = { ...context.scope as Scope, thread_id: topic || undefined };
+  const scope = context.scope as Scope;
   const base = channelPath(scope);
-  const path = query(base + "/policy", { thread_id: scope.thread_id });
-  const topicCatalog = useCatalog<Thread>(context.threads === undefined ? base + "/threads" : "", context.revision, context.request);
-  const topics = context.threads ?? topicCatalog.data;
+  const path = base + "/policy";
   const profiles = useCatalog<AgentProfile>("/api/v1/agent-profiles", context.revision, context.request);
   const grants = useCatalog<WorkspaceGrant>(base + "/workspace-grants", context.revision, context.request);
   const policy = useRead<Policy>(context, path);
-  const channelPolicy = useRead<Policy>(context, topic ? base + "/policy" : undefined);
   const decisions = usePage<Decision>({ ...context, revision: context.revision + decisionRevision }, query("/api/v1/me/pending-decisions", {
-    project_id: scope.project_id, channel_id: scope.channel_id, thread_id: scope.thread_id,
+    project_id: scope.project_id, channel_id: scope.channel_id,
   }));
   const authorizations = decisions.data?.items.filter(item => item.status === "open" && item.kind === "authorization" &&
     item.question.action === "authorize_work" && item.id !== receipt?.id) ?? [];
   const preview = context.previewDecision;
-  if (preview && preview.id !== receipt?.id && (!topic || preview.thread_id === topic) && !authorizations.some(item => item.id === preview.id)) {
+  if (preview && preview.id !== receipt?.id && !authorizations.some(item => item.id === preview.id)) {
     authorizations.unshift(preview);
   }
   authorizations.sort((a, b) => Number(b.id === context.focusedDecision) - Number(a.id === context.focusedDecision));
-  if (receipt && (!topic || receipt.thread_id === topic)) authorizations.unshift(receipt);
-  const topicError = context.threadError ?? topicCatalog.error;
+  if (receipt) authorizations.unshift(receipt);
   return <>
-    <label>策略适用话题<select value={topic} onChange={event => setSelection({ topic: event.target.value, previewTicket: context.policyPreviewTicket })}>
-      <option value="">整个频道</option>
-      {topic && !topics?.some(item => item.id === topic) && <option value={topic}>来源话题 · {topic}</option>}
-      {topics?.map(item => <option key={item.id} value={item.id}>{item.topic_key === "channel" ? "频道主话题" : item.title}</option>)}
-    </select></label>
-    {topicError && <p role="alert">{topicError}</p>}
     <Data {...policy}>{policy.data && <>
       <Facts rows={[
         ["当前层级", tiers.find(([key]) => key === policy.data?.tier)?.[1]],
-        ["生效范围", policy.data.thread_id ? "话题覆盖" : "频道"],
+        ["生效范围", "频道"],
         ["策略版本", policy.data.revision],
-        ["频道策略版本", channelPolicy.data?.revision],
       ]} />
-      {channelPolicy.error && <p role="alert">{channelPolicy.error}</p>}
-      <PolicyForm key={path + ":" + policy.data.revision} policy={policy.data} topic={topic} profiles={profiles.data}
+      <PolicyForm key={path + ":" + policy.data.revision} policy={policy.data} profiles={profiles.data}
         profilesError={profiles.error} grants={grants.data} grantsError={grants.error} context={context} path={path} write={write} />
     </>}</Data>
     <section aria-label="越级授权预览"><h3>越级授权预览</h3>
@@ -88,8 +74,8 @@ export function PolicySettings({ context, write }: ViewProps) {
   </>;
 }
 
-function PolicyForm({ policy, context, path, write, topic, profiles, profilesError, grants, grantsError }: ViewProps & {
-  policy: Policy; path: string; topic: string; profiles?: AgentProfile[]; profilesError?: string;
+function PolicyForm({ policy, context, path, write, profiles, profilesError, grants, grantsError }: ViewProps & {
+  policy: Policy; path: string; profiles?: AgentProfile[]; profilesError?: string;
   grants?: WorkspaceGrant[]; grantsError?: string;
 }) {
   const [investigation, setInvestigation] = useState<{ configured: boolean; memberId: string; grantIds?: string[]; keywords?: string }>(() => ({
@@ -99,7 +85,7 @@ function PolicyForm({ policy, context, path, write, topic, profiles, profilesErr
   }));
   const investigationMembers = memberOptions(context.members.filter(member =>
     member.project_id === context.scope?.project_id && member.channel_id === context.scope?.channel_id &&
-    !member.task_id && (!member.thread_id || member.thread_id === topic)));
+    !member.task_id));
   const hasInvestigator = investigationMembers.some(([key]) => key === investigation.memberId);
   const readableGrants = grants?.filter(grant => grant.member_id === investigation.memberId && grant.status === "active") ?? [];
   const readableIds = new Set(readableGrants.map(grant => grant.id));
@@ -196,7 +182,7 @@ function PolicyForm({ policy, context, path, write, topic, profiles, profilesErr
         </div>}
       </Data>}
     </>}
-    <Submit label={topic ? "保存话题覆盖" : "保存频道策略"} busy={write.busy} />
+    <Submit label="保存频道策略" busy={write.busy} />
   </Form>;
 }
 

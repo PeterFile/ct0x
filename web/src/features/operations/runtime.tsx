@@ -132,20 +132,20 @@ export function Sessions({ context, write }: ViewProps) {
     {sessions.data?.items.length ? sessions.data.items.map(session => <article key={session.id}>
       <h3>{members.get(session.member_id) || "成员不可见"} · {session.provider_id}</h3>
       <Facts rows={[
-        ["话题", context.threads?.find(thread => thread.id === session.thread_id)?.title], ["上下文版本", session.context_revision],
+        ["任务 ID", session.task_id], ["上下文版本", session.context_revision],
         ["已交付到消息序号", session.delivered_through_sequence],
         ["压缩状态", session.compaction_state === "requested" && session.compaction_error ? "终态未知" : compactionStates[session.compaction_state]],
         ["压缩覆盖序号", session.compacted_through_sequence], ["请求时间", session.compaction_requested_at],
         [session.compaction_state === "replaced" ? "替代时间" : "完成时间", session.compaction_completed_at], ["错误", session.compaction_error],
       ]} />
       <TechnicalFacts rows={[
-        ["成员 ID", session.member_id], ["会话 ID", session.id], ["话题 ID", session.thread_id],
+        ["成员 ID", session.member_id], ["会话 ID", session.id], ["会话代次", session.generation],
         ["原生会话 ID", session.native_session_id], ["延续自", session.resumed_from_session_id], ["压缩覆盖消息 ID", session.compacted_through_message_id],
       ]} />
       {session.compaction_state === "requested" && session.compaction_error && <div className="ops-actions">
         <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/" + id(session.id) + "/recover-compaction", "POST", null,
-          "已建立替代会话。可在原话题继续，原记录与覆盖锚点已保留。",
+          "已建立替代会话。可继续执行，原记录与覆盖锚点已保留。",
         )}>建立替代会话并继续</button>
       </div>}
       {session.compaction_state !== "requested" && session.compaction_state !== "replaced" && <div className="ops-actions">
@@ -221,7 +221,7 @@ function RunDetails({ run, context, write }: { run: AgentRun; context: PanelCont
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <Facts rows={[
-      ["状态", runStates[run.state]], ["话题", context.threads?.find(thread => thread.id === run.thread_id)?.title],
+      ["状态", runStates[run.state]], ["任务 ID", run.task_id],
       ["信任边界", trustLabels[run.trust]],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
       ["回执状态", run.receipt && runStates[run.receipt.state]], ["终态回执时间", run.receipt?.finished_at],
@@ -229,7 +229,7 @@ function RunDetails({ run, context, write }: { run: AgentRun; context: PanelCont
     ]} />
     <TechnicalFacts rows={[
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
-      ["话题 ID", run.thread_id], ["会话 ID", run.session_id], ["任务执行 ID", run.attempt?.id],
+      ["会话 ID", run.session_id], ["任务执行 ID", run.attempt?.id],
     ]} />
     {(run.state === "running" || run.state === "starting") && <details><summary>取消运行</summary>
       <Form onSubmit={() => write.send<Attempt>(cancelPath, "POST", null, "取消请求已提交，等待执行终态回执。")}>

@@ -30,7 +30,6 @@ it("保留打开编辑器时的成果基版，并以刷新后的版本开始下�
     }
     if (endpoint === path) return { items: [{ ...artifact }] };
     if (endpoint === path + "/artifact/versions") return { items: versions };
-    if (endpoint === channel + "/threads") return { items: [] };
     if (endpoint.endsWith("/content")) {
       return { version: versions.find(item => endpoint.endsWith("/" + item.id + "/content")), content: "已发布正文", encoding: "utf-8" };
     }

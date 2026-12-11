@@ -49,7 +49,8 @@ function setup() {
   const items = [decision("p1", "d1"), decision("p2", "d2")];
   const feed = [message];
   const artifactGrants: ArtifactReadGrant[] = [];
-  const options = { dropNextWrite: false, historyPaged: false, inspectTopics: false, authorizationOnSend: false };
+  const channelDefaults = new Map<string, string>();
+  const options = { dropNextWrite: false, historyPaged: false, authorizationOnSend: false };
   const profiles: unknown[] = [];
   const fetcher = vi.fn(async (source: string, init?: RequestInit) => {
     const url = new URL(source, "http://localhost");
@@ -64,10 +65,10 @@ function setup() {
         throw new TypeError("connection reset");
       }
       if (path.endsWith("/messages")) {
-        const result = { ...message, ...body, id: "m-sent", sequence: 2, sender_id: "local-user", source_kind: "local_user_chat", quote_excerpt: body.reply_to_message_id ? message.content : undefined };
+        const result = { ...message, ...body, id: "m-sent", sequence: feed.at(-1)!.sequence + 1, sender_id: "local-user", source_kind: "local_user_chat", quote_excerpt: body.reply_to_message_id ? message.content : undefined };
         feed.push(result);
         if (options.authorizationOnSend) {
-          const preview: Decision = { ...decision("p1", "preview"), kind: "authorization", task_id: undefined, thread_id: "t1",
+          const preview: Decision = { ...decision("p1", "preview"), kind: "authorization", task_id: undefined,
             source_message_id: result.id, question: { text: "允许保存文件吗？", action: "authorize_work", options: [{ label: "授权本次", effect: "authorize" }] } };
           items.push(preview);
           return response({ message: result, deliveries: [], decision: preview });
@@ -98,9 +99,14 @@ function setup() {
         member.status = "left";
         return response(member);
       }
-      if (path.endsWith("/threads/corrections")) {
-        feed[0] = { ...feed[0], effective_thread_id: body.thread_id };
-        return response({ ...scope, ...stamp, ...body, id: 1 });
+      if (path === c("p1") && method === "PATCH") {
+        channelDefaults.set(path, body.default_chat_member_id);
+        return response({ ...scope, ...stamp, id: "c1", name: "告警", ...body });
+      }
+      if (path.endsWith("/reroute")) {
+        const msg = feed.find(message => path.endsWith(`/${message.id}/reroute`))!;
+        msg.route = { status: "resolved", queue_state: "queued", recipient_member_ids: body.recipient_member_ids };
+        return response({ message: msg, deliveries: [] });
       }
       if (path.endsWith("/members")) {
         const member = { ...author, ...body, id: "m3" };
@@ -122,17 +128,15 @@ function setup() {
     if (path === `${base}/projects`) return page(projects);
     if (path === `${base}/me/pending-decisions`) return page(items.filter(item => item.status === (url.searchParams.get("status") ?? "open") &&
       (!url.searchParams.get("project_id") || item.project_id === url.searchParams.get("project_id")) &&
-      (!url.searchParams.get("channel_id") || item.channel_id === url.searchParams.get("channel_id")) &&
-      (!url.searchParams.get("thread_id") || item.thread_id === url.searchParams.get("thread_id"))));
+      (!url.searchParams.get("channel_id") || item.channel_id === url.searchParams.get("channel_id"))));
     if (path === `${base}/agent-profiles`) return page(profiles);
     if (path === `${base}/providers`) return response([]);
     if (path.endsWith("/channels")) {
       const project_id = path.split("/").at(-2);
-      return page([{ id: "c1", name: "告警", project_id }, { id: "c2", name: "规划", project_id }]);
+      return page([{ id: "c1", name: "告警", project_id, default_chat_member_id: channelDefaults.get(path + "/c1") },
+        { id: "c2", name: "规划", project_id }]);
     }
     if (path.endsWith("/members")) return page(path.startsWith(c("p1")) ? roster : []);
-    if (path.endsWith("/threads")) return page(options.inspectTopics ? [{ ...scope, ...stamp, id: "t1", topic_key: "tr", title: "延迟调查", status: "open" }] : []);
-    if (path.endsWith("/threads/t1/state")) return response([{ ...scope, kind: "constraint", revision: 1, content: "只看工作日" }]);
     if (path.endsWith("/policy")) return response({ ...scope, tier: "chat_only", revision: 0, id: "default-policy" });
     if (path === `${c("p1")}/artifacts`) return page([]);
     if (path === `${c("p1")}/artifact-read-grants`) return page(artifactGrants);
@@ -140,6 +144,10 @@ function setup() {
       const after = Number(url.searchParams.get("after_sequence") ?? 0);
       if (path === `${c("p1")}/messages`) return page(feed.filter(item => item.sequence > after));
       return page([]);
+    }
+    if (path === `${c("p1")}/tasks` || path === `${c("p1")}/tasks/t1`) {
+      const task = { ...scope, ...stamp, id: "t1", title: "修复旧版 CSV 导出列顺序", acceptance: "兼容旧版 CSV", status: "open", revision: 1 };
+      return path.endsWith("/tasks") ? page([task]) : response(task);
     }
     if (path.endsWith("/history")) {
       if (url.searchParams.get("message_id")) return page(feed.filter(item => item.id === url.searchParams.get("message_id")));
@@ -200,7 +208,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试原消息" }));
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(writes[0]).toEqual(writes[1]);
-    expect(writes[0]).toMatchObject({ path: `${c("p1")}/messages`, method: "POST", body: { content: "这条写入已送出", routing: "default" } });
+    expect(writes[0]).toMatchObject({ path: `${c("p1")}/messages`, method: "POST", body: { content: "这条写入已送出" } });
     expect(writes[0].key).toBeTruthy();
     await waitFor(() => expect(screen.queryByText("待确认的原消息")).not.toBeInTheDocument());
     expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("另一条后续草稿");
@@ -260,7 +268,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "提及成员" }));
     fireEvent.click(await screen.findByRole("button", { name: "林青 · 后端" }));
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
-    await waitFor(() => expect(writes[0]?.body).toEqual({ content: "保留的回复", reply_to_message_id: message.id, recipient_member_ids: ["m2"], routing: "default" }));
+    await waitFor(() => expect(writes[0]?.body).toEqual({ content: "保留的回复", reply_to_message_id: message.id, recipient_member_ids: ["m2"] }));
     fireEvent.click(await screen.findByRole("button", { name: message.content }));
     expect(original).toHaveAttribute("data-located", "true");
   });
@@ -303,18 +311,88 @@ describe("原生工作台", () => {
     await waitFor(() => expect(FakeSource.instances.at(-1)?.url).toBe(`${base}/events?after=cursor%2F2&activity_project_id=p1&activity_channel_id=c1`));
   });
 
-  it("查看并修订原话题时只提交归属记录", async () => {
-    const { writes, options } = setup();
-    options.inspectTopics = true;
+  it("设置和清除默认接话成员时按稳定成员 ID 保存", async () => {
+    const { writes, reads } = setup();
     render(<App />);
     await openChannel();
-    const original = (await screen.findByText(message.content)).closest("article")!;
-    fireEvent.click(within(original).getByRole("button", { name: "话题归属" }));
-    fireEvent.change(await within(original).findByRole("combobox", { name: "改归话题" }), { target: { value: "t1" } });
-    fireEvent.click(within(original).getByRole("button", { name: "保存归属" }));
-    await within(original).findByText("只看工作日");
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toMatchObject({ path: `${c("p1")}/threads/corrections`, body: { message_id: message.id, thread_id: "t1" } });
+    const settings = () => screen.getByRole("button", { name: "管理频道 告警" });
+    fireEvent.click(settings());
+    const selector = await screen.findByLabelText("默认接话成员");
+    await waitFor(() => expect(selector).toBeEnabled());
+    fireEvent.change(selector, { target: { value: duplicate.id } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(screen.queryByLabelText("默认接话成员")).not.toBeInTheDocument());
+    await waitFor(() => expect(reads.filter(path => path.startsWith(p("p1") + "/channels?"))).toHaveLength(2));
+    fireEvent.click(settings());
+    expect(await screen.findByLabelText("默认接话成员")).toHaveValue(duplicate.id);
+    fireEvent.change(screen.getByLabelText("默认接话成员"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(writes).toMatchObject([
+      { path: c("p1"), method: "PATCH", body: { default_chat_member_id: duplicate.id } },
+      { path: c("p1"), method: "PATCH", body: { default_chat_member_id: "" } },
+    ]));
+  });
+
+  it("同一消息在 SSE 重连后更新路由，并按新选择重新安排", async () => {
+    const { feed, writes } = setup();
+    const original: Message = { ...message, id: "m-csv", sequence: 2, sender_id: "user", source_kind: "local_user_chat",
+      content: "修到哪了", route: { status: "pending" } };
+    feed.push(original);
+    render(<App />);
+    await openChannel();
+    const row = within((await screen.findByText(original.content)).closest("article")!);
+    expect(row.getByLabelText("消息路由状态")).toHaveTextContent("安排中");
+    const source = FakeSource.instances.at(-1)!;
+    act(() => source.onerror?.());
+    feed[1] = { ...original, route: { status: "unavailable", detail: "没有可用接话成员" } };
+    await waitFor(() => expect(FakeSource.instances.at(-1)).not.toBe(source));
+    act(() => FakeSource.instances.at(-1)!.send("message", "routing-recovered", scope));
+    await row.findByText(/没有可用接话成员/);
+    fireEvent.click(row.getByRole("button", { name: "重新安排" }));
+    fireEvent.change(row.getByLabelText("重新安排给"), { target: { value: duplicate.id } });
+    fireEvent.click(row.getByRole("button", { name: "确认安排" }));
+    await row.findByText("已交给 林青，排队中");
+    expect(screen.getAllByText(original.content)).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ path: `${c("p1")}/messages/${original.id}/reroute`, method: "POST", body: { recipient_member_ids: [duplicate.id] } });
+  });
+
+  it("显式追加发送中断时用原消息和目标轮次重试", async () => {
+    const { writes, options } = setup();
+    render(<App />);
+    const input = await openChannel();
+    const source = FakeSource.instances.at(-1)!;
+    act(() => {
+      source.onopen?.();
+      source.send("activity", "", { ...scope, turn_id: "active-chat", sequence: 1, replace: true, member_id: author.id,
+        state: "running", phase: "responding", text: "正在核查 CSV", steerable: true });
+    });
+    fireEvent.change(input, { target: { value: "空导出也保留旧版表头" } });
+    options.dropNextWrite = true;
+    fireEvent.click(await screen.findByRole("button", { name: "补充到当前回复" }));
+    await screen.findByRole("button", { name: "重试原消息" });
+    expect(screen.queryByRole("button", { name: "补充到当前回复" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重试原消息" }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[0]).toEqual(writes[1]);
+    expect(writes[0].body).toEqual({ content: "空导出也保留旧版表头", steer_turn_id: "active-chat" });
+  });
+
+  it("在频道引用 CSV 任务提问时只发送一条关联消息", async () => {
+    const { writes } = setup();
+    render(<App />);
+    const input = await openChannel();
+    fireEvent.click(screen.getByText("更多", { selector: "summary" }));
+    fireEvent.click(screen.getByRole("button", { name: "任务" }));
+    fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 · 进行中" }));
+    fireEvent.click(await screen.findByRole("button", { name: "在频道引用任务" }));
+    expect(screen.getByRole("button", { name: "任务 · 修复旧版 CSV 导出列顺序" })).toBeVisible();
+    fireEvent.change(input, { target: { value: "修到哪了" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
+    const sent = within((await timeline.findByText("修到哪了")).closest("article")!);
+    expect(writes).toMatchObject([{ path: `${c("p1")}/messages`, method: "POST", body: { content: "修到哪了", task_id: "t1" } }]);
+    fireEvent.click(sent.getByRole("button", { name: "查看关联任务" }));
+    expect(await screen.findByRole("heading", { name: "修复旧版 CSV 导出列顺序" })).toBeVisible();
   });
 
   it("从预设模板添加临时成员，并单独确认其退出", async () => {
@@ -468,7 +546,7 @@ it("展示确切的经验候选，只提交用户选择和待办版本", async (
     question: {
       text: "收录这条项目经验？", action: "confirm_experience",
       experience: { candidate: {
-        channel_id: "c1", thread_id: "t1", original_message_id: "original",
+        channel_id: "c1", original_message_id: "original",
         problem: "旧客户端导出异常", decision: "保留旧版列顺序", component: "CSV",
         applicable_version: "v2", conditions: "用于旧客户端",
       } },
@@ -512,9 +590,9 @@ it("已答回执从保存的选项和终审结果区分同样的答复文字", a
   const { items } = setup();
   const answered = {
     ...decision("p1", "saved"), status: "answered" as const, answered_at: now, answer_message_id: "internal-answer-id",
-    task_id: "internal-task-id", thread_id: "internal-thread-id",
+    task_id: "internal-task-id",
   };
-  const options = [{ label: "授权本次", effect: "authorize" }, { label: "持续允许此话题", effect: "authorize_permanent" }];
+  const options = [{ label: "授权本次", effect: "authorize" }, { label: "持续允许此类任务", effect: "authorize_permanent" }];
   const authorizations = options.map((option, index) => ({
     ...answered, id: `authorization-${index}`, answer_option_index: index, answer_text: "同意",
     question: { text: option.label + "的申请", action: "authorize_work" as const, options },
@@ -534,13 +612,13 @@ it("已答回执从保存的选项和终审结果区分同样的答复文字", a
   fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
   const cards = await screen.findAllByRole("article");
   const summaries = [
-    "授权本次 · 同意", "持续允许此话题 · 同意", "接纳提交 · 相同的验收意见",
+    "授权本次 · 同意", "持续允许此类任务 · 同意", "接纳提交 · 相同的验收意见",
     "拒收 · 相同的验收意见", "拒收并发起修复 · 相同的验收意见", "提交终审决定",
   ];
   expect(cards).toHaveLength(summaries.length);
   for (const [i, summary] of summaries.entries()) {
     expect.soft(cards[i]).toHaveTextContent(`答复已保存 · ${summary}`);
-    expect.soft(cards[i]).not.toHaveTextContent(/internal-(task|thread|submission|answer)-id/);
+    expect.soft(cards[i]).not.toHaveTextContent(/internal-(task|submission|answer)-id/);
   }
 });
 
@@ -612,12 +690,12 @@ it("其他窗口授予或撤回成果读取权限时刷新已打开的成果面�
   fireEvent.click(panel.getByText("本频道的成果读取授权"));
   await panel.findByText("此页没有显式读取授权。");
   const grant: ArtifactReadGrant = {
-    ...scope, ...stamp, id: "read-grant", thread_id: "t1", recipient_member_id: author.id,
+    ...scope, ...stamp, id: "read-grant", recipient_member_id: author.id,
     source_project_id: "p2", source_channel_id: "c2", artifact_id: "report", version_id: "v1", status: "active",
   };
   const source = FakeSource.instances.at(-1)!;
   const sendGrant = (id: string, channel_id: string) => act(async () => {
-    source.send("grant", id, { ...scope, channel_id, thread_id: grant.thread_id, entity_id: grant.id });
+    source.send("grant", id, { ...scope, channel_id, entity_id: grant.id });
     await vi.runOnlyPendingTimersAsync();
   });
 
@@ -642,10 +720,9 @@ it("其他窗口授予或撤回成果读取权限时刷新已打开的成果面�
   expect(writes).toHaveLength(0);
 });
 
-it("聊天请求可打开同一话题的授权预览并保留后续草稿", async () => {
+it("聊天请求可打开原频道的授权预览并保留后续草稿", async () => {
   const { items, options, writes } = setup();
   items.splice(0);
-  options.inspectTopics = true;
   options.authorizationOnSend = true;
   render(<App />);
   const input = await openChannel();
@@ -655,7 +732,6 @@ it("聊天请求可打开同一话题的授权预览并保留后续草稿", asyn
   fireEvent.change(input, { target: { value: "保留的后续说明" } });
   fireEvent.click(await screen.findByRole("button", { name: "查看授权预览" }));
   const context = screen.getByRole("region", { name: "策略" });
-  expect(await within(context).findByLabelText("策略适用话题")).toHaveValue("t1");
   fireEvent.click(await within(context).findByRole("radio", { name: "授权本次" }));
   fireEvent.click(within(context).getByRole("button", { name: "提交答复" }));
   await waitFor(() => expect(writes.at(-1)).toMatchObject({ path: `${base}/me/decisions/preview/answer`, body: { version: 4, option_index: 0 } }));
@@ -663,20 +739,19 @@ it("聊天请求可打开同一话题的授权预览并保留后续草稿", asyn
   expect(input).toHaveValue("保留的后续说明");
 });
 
-it("已打开的策略面板跟随点击的授权来源，并保留手动选择直到再次打开预览", async () => {
-  const { feed, items, options, reads, writes } = setup();
-  options.inspectTopics = true;
+it("已打开的策略面板跟随点击的授权来源，并按原事项作答", async () => {
+  const { feed, items, reads, writes } = setup();
   const authorizationA: Decision = {
-    ...decision("p1", "preview-a"), kind: "authorization", task_id: undefined, thread_id: "t1", source_message_id: "source-a",
+    ...decision("p1", "preview-a"), kind: "authorization", task_id: undefined, source_message_id: "source-a",
     question: { text: "允许调查导出吗？", action: "authorize_work", options: [{ label: "授权本次", effect: "authorize" }] },
   };
   const authorizationB: Decision = {
-    ...authorizationA, id: "preview-b", version: 5, thread_id: "t2", source_message_id: "source-b",
+    ...authorizationA, id: "preview-b", version: 5, source_message_id: "source-b",
     question: { ...authorizationA.question, text: "允许调查告警吗？" },
   };
   feed.splice(0, feed.length,
-    { ...message, id: authorizationA.source_message_id, thread_id: authorizationA.thread_id, content: "请调查导出" },
-    { ...message, id: authorizationB.source_message_id, thread_id: authorizationB.thread_id, sequence: 2, content: "请调查告警" });
+    { ...message, id: authorizationA.source_message_id, content: "请调查导出" },
+    { ...message, id: authorizationB.source_message_id, sequence: 2, content: "请调查告警" });
   items.splice(0, items.length, authorizationA, authorizationB);
   render(<App />);
   await openChannel();
@@ -686,31 +761,17 @@ it("已打开的策略面板跟随点击的授权来源，并保留手动选择�
 
   await openPreview(sourceA);
   const panel = within(screen.getByRole("region", { name: "策略" }));
-  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t1");
   expect(await panel.findByRole("heading", { name: authorizationA.question.text })).toBeVisible();
   fireEvent.click(panel.getByRole("button", { name: "关闭详情" }));
   await openPreview(sourceB);
-  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t2");
   expect(await panel.findByRole("heading", { name: authorizationB.question.text })).toBeVisible();
-  expect(panel.queryByRole("heading", { name: authorizationA.question.text })).toBeNull();
-
-  fireEvent.change(panel.getByLabelText("策略适用话题"), { target: { value: "t1" } });
-  await panel.findByRole("heading", { name: authorizationA.question.text });
-  const policyReads = (thread: string) => reads.filter(path => path === `${c("p1")}/policy?thread_id=${thread}`).length;
-  const beforeRefresh = policyReads("t1");
-  FakeSource.instances.at(-1)!.send("decision", "preview-refresh", { ...scope, entity_id: authorizationA.id });
-  await waitFor(() => expect(policyReads("t1")).toBeGreaterThan(beforeRefresh));
-  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t1");
-
-  const beforeReopen = policyReads("t2");
-  fireEvent.click(panel.getByRole("button", { name: "关闭详情" }));
-  await openPreview(sourceB);
-  expect(panel.getByLabelText("策略适用话题")).toHaveValue("t2");
-  expect(await panel.findByRole("heading", { name: authorizationB.question.text })).toBeVisible();
-  expect(panel.queryByRole("heading", { name: authorizationA.question.text })).toBeNull();
-  await waitFor(() => expect(policyReads("t2")).toBeGreaterThan(beforeReopen));
-  fireEvent.click(panel.getByRole("radio", { name: "授权本次" }));
-  fireEvent.click(panel.getByRole("button", { name: "提交答复" }));
+  const policyReads = () => reads.filter(path => path === `${c("p1")}/policy`).length;
+  const beforeRefresh = policyReads();
+  FakeSource.instances.at(-1)!.send("decision", "preview-refresh", { ...scope, entity_id: authorizationB.id });
+  await waitFor(() => expect(policyReads()).toBeGreaterThan(beforeRefresh));
+  const selected = within(panel.getByRole("heading", { name: authorizationB.question.text }).closest("article")!);
+  fireEvent.click(selected.getByRole("radio", { name: "授权本次" }));
+  fireEvent.click(selected.getByRole("button", { name: "提交答复" }));
   expect(await panel.findByText("答复已保存 · 授权本次")).toBeVisible();
   expect(writes).toEqual([expect.objectContaining({
     path: `${base}/me/decisions/${authorizationB.id}/answer`, body: { version: authorizationB.version, option_index: 0 },

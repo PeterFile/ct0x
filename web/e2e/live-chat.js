@@ -3,11 +3,25 @@ async page => {
   await page.getByRole("button", { name: "测试", exact: true }).click();
   await page.getByRole("button", { name: "群", exact: true }).click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
+  const tree = page.getByRole("navigation", { name: "项目与频道" });
+  async function defaultMember(label) {
+    await tree.getByRole("button", { name: "管理频道 群", exact: true }).click();
+    const selection = page.getByLabel("默认接话成员");
+    await selection.getByRole("option", { name: "导出开发", exact: true }).waitFor({ state: "attached" });
+    await selection.selectOption({ label });
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await selection.waitFor({ state: "detached" });
+  }
+  await defaultMember("导出开发");
+  if (await page.getByLabel("仅公开", { exact: true }).count()) throw new Error("旧发送模式仍存在");
+  const timeline = page.getByRole("region", { name: "消息时间线" });
   await input.fill("请回复一条导出进度样本");
   await input.press("Enter");
 
   const running = page.getByRole("region", { name: "当前运行" });
   await running.getByText("先核对导出路径").waitFor();
+  await timeline.getByText("请回复一条导出进度样本", { exact: true }).waitFor();
+  await timeline.getByText("正在处理", { exact: true }).waitFor();
   await running.getByText("工具进度").click();
   await running.getByText("bash", { exact: true }).waitFor();
   await running.getByText("go test", { exact: true }).waitFor();
@@ -26,7 +40,6 @@ async page => {
 
   const advanced = await page.evaluate(() => fetch("/__fixture/advance", { method: "POST" }).then(response => response.ok));
   if (!advanced) throw new Error("the fixture did not resume");
-  const timeline = page.getByRole("region", { name: "消息时间线" });
   await timeline.getByText("go test", { exact: true }).waitFor();
   if (await timeline.getByText("go test", { exact: true }).count() !== 1) throw new Error("final reply appeared more than once");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -70,21 +83,23 @@ async page => {
   await running.getByText("提供方报告执行失败，请查看运行日志。", { exact: true }).waitFor();
   if (await running.getByText("synthetic-secret", { exact: false }).count()) throw new Error("private diagnostic was rendered");
 
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await defaultMember("按需安排");
   const disabled = await page.evaluate(() => fetch("/__fixture/route-unavailable", { method: "POST" }).then(response => response.ok));
   if (!disabled) throw new Error("the fixture did not disable routing");
   await input.fill("离线保存原消息");
   await input.press("Enter");
   await timeline.getByText("离线保存原消息", { exact: true }).waitFor();
-  await timeline.getByLabel("消息路由状态").waitFor();
+  await timeline.getByLabel("消息路由状态").last().waitFor();
   await page.screenshot({ path: "routing-offline.png" });
 
   await page.getByRole("button", { name: "提及成员" }).click();
   await page.getByRole("button", { name: "导出开发 · 协作", exact: true }).click();
-  await page.getByLabel("直接发给所选成员").check();
   await input.fill("离线直接投递");
   await input.press("Enter");
   await timeline.getByText("已收到明确发给我的消息", { exact: true }).waitFor();
 
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
   await page.getByLabel("名称", { exact: true }).fill("浏览器新项目");
@@ -93,10 +108,10 @@ async page => {
   await input.waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await input.fill("归档后仍可查看的消息");
-  await page.getByText("仅公开", { exact: true }).click();
   await input.press("Enter");
   await timeline.getByText("归档后仍可查看的消息").waitFor();
-  const tree = page.getByRole("navigation", { name: "项目与频道" });
+  await timeline.getByRole("button", { name: "重新安排", exact: true }).waitFor();
+  await page.screenshot({ path: "no-available-recipient.png" });
   await tree.getByRole("button", { name: "管理频道 日常", exact: true }).click();
   await page.getByLabel("名称", { exact: true }).fill("归档验证频道");
   await page.getByLabel("简介", { exact: true }).fill("保留全部聊天记录");

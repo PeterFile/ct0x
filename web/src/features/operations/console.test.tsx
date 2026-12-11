@@ -306,7 +306,7 @@ it("未启动取消恢复不显示执行对账，仅正式对账展示审计证�
 
 const policy = { ...scope, id: "policy", tier: "chat_only", revision: 7, max_admissions: 4, max_members: 10, max_invite_hops: 2, discussion_budget: 1 };
 const decision = {
-  ...scope, id: "need-write", thread_id: "shipping", kind: "authorization", status: "open", version: 2, source_message_id: "message",
+  ...scope, id: "need-write", kind: "authorization", status: "open", version: 2, source_message_id: "message",
   question: { text: "允许保存计划吗？", action: "authorize_work", policy_revision: 7, options: [{ label: "授权本次", effect: "authorize" }, { label: "永久放行", effect: "authorize_permanent" }], requested_task: { title: "保存计划", acceptance: "计划写入授权目录", workspace_write: true } },
 };
 
@@ -328,20 +328,15 @@ it("在策略影子预览上直接按原事项版本作答", async () => {
   expect(request).toHaveBeenCalledWith(answer, expect.objectContaining({ method: "POST", body: { version: 2, option_index: 1 } }));
 });
 
-it("策略表单在所选话题保存覆盖并以模板名称选择首选预设", async () => {
+it("保存频道策略时以模板名称选择首选预设", async () => {
   const request = api({
-    ["GET " + channel + "/policy"]: policy, ["GET " + channel + "/policy?thread_id=shipping"]: policy,
-    ["GET " + channel + "/threads"]: page({ id: "shipping", title: "发版计划", topic_key: "release", status: "open" }),
+    ["GET " + channel + "/policy"]: policy,
     ["GET " + root + "/agent-profiles"]: page({ id: "research", name: "调研模板" }, { id: "old", name: "已删模板", archived_at: at(1) }),
-    ["PUT " + channel + "/policy?thread_id=shipping"]: { ...policy, revision: 8, thread_id: "shipping" },
+    ["PUT " + channel + "/policy"]: { ...policy, revision: 8 },
   });
   render(<OperationsPanel section="policy" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   await screen.findByRole("button", { name: "保存频道策略" });
-  const picker = screen.queryByLabelText("策略适用话题");
-  expect(picker).not.toBeNull();
-  await screen.findByRole("option", { name: "发版计划" });
-  fireEvent.change(picker!, { target: { value: "shipping" } });
-  const submit = await screen.findByRole("button", { name: "保存话题覆盖" });
+  const submit = await screen.findByRole("button", { name: "保存频道策略" });
   fireEvent.click(screen.getByText("默认配置与容量"));
   const template = await screen.findByRole("combobox", { name: "首选预设" });
   expect(within(template).queryByRole("option", { name: "已删模板" })).toBeNull();
@@ -349,7 +344,7 @@ it("策略表单在所选话题保存覆盖并以模板名称选择首选预设"
   fireEvent.change(template, { target: { value: (label as HTMLOptionElement).value } });
   fireEvent.click(submit);
   expect(await screen.findByText("已保存策略版本 8。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(channel + "/policy?thread_id=shipping", expect.objectContaining({
+  expect(request).toHaveBeenCalledWith(channel + "/policy", expect.objectContaining({
     method: "PUT", body: expect.objectContaining({ preferred_profile_id: "research" }),
   }));
 });

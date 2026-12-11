@@ -28,7 +28,7 @@ it("在技能列表和详情区分归档版本，并显示可用于加载的快�
 
 it("将所选频道草稿的范围和版本 ID 发给全局技能提升入口", async () => {
   const path = "/api/v1/skills";
-  const scope = { project_id: "export", channel_id: "csv", thread_id: "review" };
+  const scope = { project_id: "export", channel_id: "csv" };
   const draft: SkillSnapshot = {
     id: "draft-id", project_id: scope.project_id, channel_id: scope.channel_id,
     name: "csv-check", description: "CSV checks", content: "Check the row count.", source: "project_draft",

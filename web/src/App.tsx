@@ -4,7 +4,7 @@ import { api, channelPath, pendingWrites, projectPath, readLocal, request, write
 import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
-import type { AgentProfile, Channel, Decision, EventType, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Thread, Workspace } from "./api/types";
+import type { AgentProfile, Channel, Decision, EventType, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
 import { AppShell } from "./shell/AppShell";
 import { Chat } from "./features/chat/Chat";
 import { clearSentDraft } from "./features/chat/draft";
@@ -33,7 +33,6 @@ type Selection = { projectId?: string; channels: Record<string, string> };
 type Target = { path: string; id: string; ticket: number };
 const selectionKey = "aw:v1:selection";
 const emptyMembers: Member[] = [];
-const emptyThreads: Thread[] = [];
 
 const mobileLayout = "(max-width: 56rem)";
 const isMobile = () => window.matchMedia?.(mobileLayout).matches ?? false;
@@ -46,7 +45,7 @@ function subscribeLayout(onChange: () => void) {
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   policy: ["policy", "decision", "agent_profile", "grant"], grants: ["grant"],
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
-  artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "thread", "task", "artifact"],
+  artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task", "artifact"],
   runs: ["turn", "delivery", "workspace_operation", "session"], providers: ["provider"], terminal: ["terminal", "provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };
@@ -58,12 +57,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [pane, setPane] = useState<"list" | "chat">(selection.projectId ? "chat" : "list");
   const [jump, setJump] = useState<Target>();
   const [mention, setMention] = useState<Target>();
+  const [taskReference, setTaskReference] = useState<{ path: string; ticket: number; task: Pick<Task, "id" | "title"> }>();
+  const [focusedTask, setFocusedTask] = useState<string>();
   const [attachment, setAttachment] = useState<{ path: string; ticket: number; markdown: string }>();
   const chatUploads = useChatUploads();
-  const [threadId, setThreadId] = useState<string>();
   const [focusedDecision, setFocusedDecision] = useState<string>();
   const [inboxFocus, setInboxFocus] = useState<string>();
-  const [policyPreview, setPolicyPreview] = useState<{ id: string; thread_id?: string; ticket: number }>();
+  const [policyPreview, setPolicyPreview] = useState<string>();
   const [removedScopes, markRemoved] = useReducer((current: ReadonlySet<string>, path: string) => new Set(current).add(path), new Set<string>());
   const ticket = useRef(0);
   const moreTools = useRef<HTMLDetailsElement>(null);
@@ -91,7 +91,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const pageId = page ?? (scopedPage === "skills" ? "project-skills" : scopedPage);
   const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
   const members = useCatalog<Member>(path ? `${path}/members` : "", revision("member", scope));
-  const threads = useCatalog<Thread>(path ? `${path}/threads` : "", revision("thread", scope));
   const profiles = useCatalog<AgentProfile>(page === "profiles" || panel === "members" ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || panel === "members" ? `${api}/providers` : "", revision("provider"));
   const decisionRevision = revision("decision");
@@ -99,17 +98,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const unresolved = useMemo(() => decisions.data?.filter(decision => decision.status === "open"), [decisions.data]);
   const channelDecisions = useMemo(() =>
     unresolved?.filter(decision => decision.project_id === projectId && decision.channel_id === channelId) ?? [], [unresolved, projectId, channelId]);
-  const authorizations = useMemo(() => {
+  const decisionsByMessage = useMemo(() => {
     const byMessage = new Map<string, Decision>();
     for (const decision of channelDecisions) {
-      if (decision.kind === "authorization" && decision.question.action === "authorize_work" && !byMessage.has(decision.source_message_id)) {
+      if (!byMessage.has(decision.source_message_id)) {
         byMessage.set(decision.source_message_id, decision);
       }
     }
     return byMessage;
   }, [channelDecisions]);
   const reminder = useDecisionReminders(unresolved, page === "inbox");
-  const correction = changes.events.get(eventKey("thread", scope))?.event.entity_id;
   const queued = pendingWrites().length;
 
   function revision(type: EventType, eventScope?: Partial<Scope>) {
@@ -138,7 +136,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSelection(next);
     setPage(undefined);
     setPanel(undefined);
-    setThreadId(undefined);
+    setFocusedTask(undefined);
+    setTaskReference(undefined);
     setFocusedDecision(undefined);
     setPolicyPreview(undefined);
     setMention(undefined);
@@ -188,7 +187,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function openAuthorization(decision: Decision) {
-    setPolicyPreview({ id: decision.id, thread_id: decision.thread_id, ticket: ++ticket.current });
+    setPolicyPreview(decision.id);
     setPanel("policy");
     setPane("chat");
   }
@@ -222,6 +221,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       aria-expanded={panel === key} onClick={() => {
         if (moreTools.current) moreTools.current.open = false;
         setPolicyPreview(undefined);
+        if (key === "tasks") setFocusedTask(undefined);
         setPanel(panel === key ? undefined : key);
         setPane("chat");
       }}>
@@ -238,12 +238,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}`} section={operations}
-    scope={page ? undefined : scope && { ...scope, thread_id: operations === "terminal" ? undefined : operations === "policy" ? policyPreview?.thread_id : threadId }}
+    scope={page ? undefined : scope}
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
-    members={page ? emptyMembers : members.data ?? emptyMembers} threads={threads.data ?? emptyThreads} threadError={threads.error}
-    focusedDecision={operations === "policy" ? policyPreview?.id : undefined}
-    policyPreviewTicket={operations === "policy" ? policyPreview?.ticket : undefined}
-    previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview.id) : undefined}
+    members={page ? emptyMembers : members.data ?? emptyMembers}
+    focusedTask={operations === "tasks" ? focusedTask : undefined}
+    onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {
+      setTaskReference({ path, task, ticket: ++ticket.current });
+      setPanel(undefined);
+      setPane("chat");
+    } : undefined}
+    focusedDecision={operations === "policy" ? policyPreview : undefined}
+    previewDecision={operations === "policy" && policyPreview ? channelDecisions.find(item => item.id === policyPreview) : undefined}
     onDecisionChange={refreshDecisions}
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), 0)}
     request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
@@ -299,15 +304,21 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           </details>}
         </nav>}
       </header>
-      {path ? <Chat key={path} path={path} readOnly={scopeArchived} members={members.data ?? emptyMembers} threads={threads.data ?? emptyThreads}
-        messageRevision={revision("message", scope)} threadRevision={revision("thread", scope)} correctionId={correction}
+      {path ? <Chat key={path} path={path} readOnly={scopeArchived} members={members.data ?? emptyMembers}
+        messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
         visible={!pageId && (!mobile || (pane === "chat" && !contextPanel))} jump={jump?.path === path ? jump : undefined}
         mention={mention?.path === path ? mention : undefined} attachment={attachment?.path === path ? attachment : undefined}
+        taskReference={taskReference?.path === path ? taskReference : undefined}
+        onTaskReferenced={ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current)}
+        onOpenTask={id => { setFocusedTask(id); setPanel("tasks"); }}
         onAttached={ticket => setAttachment(current => current?.ticket === ticket ? undefined : current)}
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
         activity={activity} activityFresh={activityFresh}
-        authorizations={Operations ? authorizations : undefined} onAuthorization={openAuthorization} onThread={setThreadId} onSent={sendResult} /> :
+        decisionsByMessage={decisionsByMessage} onDecision={decision => {
+          if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
+          else reopenDecision(decision);
+        }} onSent={sendResult} /> :
         <p className="channel-empty muted">{project ? "请在项目列表中新建频道。" : projects.data ? "请选择项目或新建项目。" : "正在加载工作台…"}</p>}
     </>}
     context={contextPanel && path ? <>
@@ -317,7 +328,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           providers={providers.data ?? []} onMention={id => {
             setMention({ path, id, ticket: ++ticket.current }); setPanel(undefined);
           }} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
-          panel === "history" ? <HistorySearch path={path} revision={revision("message", scope) + revision("thread", scope)} threads={threads.data ?? emptyThreads} onJump={channelJump} /> :
+          panel === "history" ? <HistorySearch path={path} revision={revision("message", scope)} onJump={channelJump} /> :
           panel === "decisions" ? <div className="ws-stack">
             {decisions.error && <p role="alert">{decisions.error}</p>}
             {decisions.data && !channelDecisions.length && <p className="muted">本频道暂无待决事项</p>}

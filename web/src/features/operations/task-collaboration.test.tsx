@@ -27,14 +27,14 @@ const otherArtifact = { ...listedArtifact, id: "other-report", name: "交接摘�
 const listedVersion = { ...artifact, id: artifact.version_id, applied: true, created_at };
 const otherVersion = { artifact_id: otherArtifact.id, id: otherArtifact.current_version_id, applied: true, created_at };
 const task = {
-  ...scope, id: "task", thread_id: "execution", title: "核查样本", status: "open", revision: 1, assignee_member_id: "owner", active_attempt_id: "owner-attempt",
+  ...scope, id: "task", title: "核查样本", status: "open", revision: 1, assignee_member_id: "owner", active_attempt_id: "owner-attempt",
   mandate: { id: "mandate", status: "active", authority_generation: 1 },
   assignment: { id: "assignment", member_id: "owner", mandate_id: "mandate" },
 };
 const provenance = { ...scope, task_id: task.id, task_revision: 1, assignment_id: "assignment", mandate_id: "mandate", authority_generation: 1, created_at };
 const ownerAttempt = { ...provenance, id: task.active_attempt_id, state: "starting" };
-const ownerTurn = { ...scope, id: "owner-turn", member_id: "owner", thread_id: "execution" };
-const executionPolicyPath = policyPath + "?thread_id=" + ownerTurn.thread_id;
+const ownerTurn = { ...scope, id: "owner-turn", member_id: "owner", task_id: task.id };
+const executionPolicyPath = policyPath;
 type CollaborationPolicy = Pick<Policy, "coordinator_member_id" | "enabled" | "allow_preparation" | "discussion_budget">;
 const preparationPolicy: CollaborationPolicy = { enabled: true, allow_preparation: true, discussion_budget: 1 };
 const delegation = {
@@ -81,13 +81,13 @@ it("从任务详情委派、回交并查看归档的任务内协作证据", asyn
   fireEvent.change(details.getByLabelText("委派问题"), { target: { value: "核查工作日样本" } });
   fireEvent.click(details.getByRole("button", { name: "委派工作" }));
   expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
+  expect(request).toHaveBeenCalledWith(path + "/delegations", {
     method: "POST", body: expect.objectContaining({ delegate_member_id: "worker", question: "核查工作日样本" }),
   });
   fireEvent.change(details.getByLabelText("回交说明"), { target: { value: "请确认下一阶段的范围" } });
   fireEvent.click(details.getByRole("button", { name: "回交协调员" }));
   expect(await screen.findByText("工作已回交。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/handbacks?thread_id=execution", {
+  expect(request).toHaveBeenCalledWith(path + "/handbacks", {
     method: "POST", body: expect.objectContaining({ report: "请确认下一阶段的范围" }),
   });
 });
@@ -127,7 +127,7 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
   fireEvent.change(question, { target: { value: "请核查描述" } });
   fireEvent.click(submit);
   expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
+  expect(request).toHaveBeenCalledWith(path + "/delegations", {
     method: "POST", body: { delegate_member_id: handbackOnly.id, question: "请核查描述", artifacts: undefined },
   });
 
@@ -150,7 +150,7 @@ it("仅向能读取所附固定版本并回交的成员提供带成果委派", a
   fireEvent.change(question, { target: { value: "请核查固定版本" } });
   fireEvent.click(submit);
   expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
+  expect(request).toHaveBeenCalledWith(path + "/delegations", {
     method: "POST", body: { delegate_member_id: explicit.id, question: "请核查固定版本", artifacts: [artifact] },
   });
 
@@ -211,14 +211,13 @@ it("当前执行排队时等待负责人轮次，确认策略后才开放委派�
 });
 
 it.each<{ label: string; coordinator?: Member; coordinatorID?: string }>([
-  { label: "执行话题未配置协调员" },
+  { label: "频道未配置协调员" },
   { label: "协调员就是负责人", coordinatorID: members[0].id },
   { label: "协调员不在频道", coordinatorID: members[2].id },
   { label: "协调员已退出", coordinator: { ...members[2], status: "left" } },
-  { label: "协调员仅属于起源话题", coordinator: { ...members[2], thread_id: "origin" } },
   { label: "协调员仅属于任务", coordinator: { ...members[2], task_id: task.id } },
 ])("$label 时隐藏回交表单并允许委派", async ({ coordinator, coordinatorID = coordinator?.id }) => {
-  const linkedTask = { ...task, thread_id: "origin" };
+  const linkedTask = task;
   let resolvePolicy!: (policy: CollaborationPolicy) => void;
   const policy = new Promise<CollaborationPolicy>(resolve => { resolvePolicy = resolve; });
   const request = vi.fn(async (endpoint: string) => {
@@ -227,12 +226,11 @@ it.each<{ label: string; coordinator?: Member; coordinatorID?: string }>([
     if (endpoint === "/api/v1/providers") return providers;
     if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
-    if (endpoint === policyPath || endpoint === policyPath + "?thread_id=origin") return { coordinator_member_id: members[1].id };
     if (endpoint === executionPolicyPath) return policy;
     return { items: [] };
   });
   const channelMembers = coordinator ? [members[0], members[1], coordinator] : members.slice(0, 2);
-  render(<OperationsPanel section="tasks" scope={{ ...scope, thread_id: "origin" }} revision={0}
+  render(<OperationsPanel section="tasks" scope={scope} revision={0}
     members={channelMembers} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   fireEvent.click(await within(await screen.findByRole("region", { name: "任务详情" })).findByText("任务内协作"));
@@ -249,19 +247,18 @@ it.each([
   { label: "禁止准备工作", settings: { allow_preparation: false } },
   { label: "讨论预算为零", settings: { discussion_budget: 0 } },
 ])("关联任务的执行策略$label时隐藏委派并允许回交", async ({ settings }) => {
-  const linkedTask = { ...task, thread_id: "origin" };
-  const coordinator = { ...members[2], thread_id: ownerTurn.thread_id };
+  const linkedTask = task;
+  const coordinator = { ...members[2] };
   const request = vi.fn(async (endpoint: string) => {
     if (endpoint === tasks) return { items: [linkedTask] };
     if (endpoint === path) return linkedTask;
     if (endpoint === "/api/v1/providers") return providers;
     if (endpoint === path + "/attempts?limit=100") return { items: [{ ...ownerAttempt, turn_id: ownerTurn.id }] };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
-    if (endpoint === policyPath || endpoint === policyPath + "?thread_id=origin") return preparationPolicy;
     if (endpoint === executionPolicyPath) return { ...preparationPolicy, ...settings, coordinator_member_id: coordinator.id };
     return { items: [] };
   });
-  render(<OperationsPanel section="tasks" scope={{ ...scope, thread_id: "origin" }} revision={0}
+  render(<OperationsPanel section="tasks" scope={scope} revision={0}
     members={[members[0], members[1], coordinator]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
@@ -272,10 +269,10 @@ it.each([
   expect(delegation.queryByLabelText("委派问题")).not.toBeInTheDocument();
 });
 
-it("按负责人当前执行话题提供委派和回交", async () => {
-  const linkedTask = { ...task, thread_id: "origin", revision: 2, current_submission_id: "earlier-submission" };
-  const originMember = { ...member("origin-only", "仅起源话题成员"), thread_id: "origin" };
-  const executionMember = { ...member("execution-only", "执行话题的 ACP 成员"), thread_id: "execution", provider_id: "acp" };
+it("按负责人当前任务执行提供委派和回交", async () => {
+  const linkedTask = { ...task, revision: 2, current_submission_id: "earlier-submission" };
+  const originMember = { ...member("other-task", "另一任务专属成员"), task_id: "other-task" };
+  const executionMember = { ...member("execution-only", "本任务的 ACP 成员"), task_id: task.id, provider_id: "acp" };
   const unavailable: Member[] = [
     { ...member("text-only", "非交互成员"), provider_id: "non-interactive", tools: ["handback_work"] },
     { ...member("acp-without-route", "无工具路由的 ACP 成员"), provider_id: "acp-without-route" },
@@ -287,19 +284,17 @@ it("按负责人当前执行话题提供委派和回交", async () => {
     if (endpoint === path) return linkedTask;
     if (endpoint === "/api/v1/providers") return providers;
     if (endpoint === path + "/submissions") return { items: [{
-      ...provenance, id: "earlier-submission", attempt_id: "earlier-attempt", submitted_by: "owner", summary: "起源话题中的旧提交",
+      ...provenance, id: "earlier-submission", attempt_id: "earlier-attempt", submitted_by: "owner", summary: "旧轮次提交",
     }] };
     if (endpoint === path + "/attempts?limit=100") return { items: [
       { ...ownerAttempt, id: "earlier-attempt", turn_id: "earlier-turn" },
       { ...ownerAttempt, task_revision: linkedTask.revision, turn_id: ownerTurn.id },
     ] };
-    if (endpoint === "/api/v1/me/agent-runs/earlier-turn") return { thread_id: "origin" };
     if (endpoint === "/api/v1/me/agent-runs/" + ownerTurn.id) return ownerTurn;
-    if (endpoint === policyPath || endpoint === policyPath + "?thread_id=origin") return { ...preparationPolicy, allow_preparation: false };
-    if (endpoint === executionPolicyPath) return { ...preparationPolicy, thread_id: "execution", coordinator_member_id: executionMember.id };
+    if (endpoint === executionPolicyPath) return { ...preparationPolicy, coordinator_member_id: members[2].id };
     return { items: [] };
   });
-  render(<OperationsPanel section="tasks" scope={{ ...scope, thread_id: "origin" }} revision={0} members={[...members, originMember, executionMember, ...unavailable]}
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[...members, originMember, executionMember, ...unavailable]}
     request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
@@ -315,25 +310,25 @@ it("按负责人当前执行话题提供委派和回交", async () => {
   fireEvent.change(delegation.getByLabelText("委派问题"), { target: { value: "核查华北样本" } });
   fireEvent.click(delegation.getByRole("button", { name: "委派工作" }));
   expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
+  expect(request).toHaveBeenCalledWith(path + "/delegations", {
     method: "POST", body: expect.objectContaining({ delegate_member_id: executionMember.id, question: "核查华北样本" }),
   });
   const handback = within(taskDetails.getByRole("region", { name: "报告与回交" }));
-  fireEvent.change(await handback.findByLabelText("回交说明"), { target: { value: "请确认执行话题的范围" } });
+  fireEvent.change(await handback.findByLabelText("回交说明"), { target: { value: "请确认本次委派的范围" } });
   fireEvent.click(handback.getByRole("button", { name: "回交协调员" }));
   expect(await screen.findByText("工作已回交。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/handbacks?thread_id=execution", {
-    method: "POST", body: expect.objectContaining({ report: "请确认执行话题的范围" }),
+  expect(request).toHaveBeenCalledWith(path + "/handbacks", {
+    method: "POST", body: expect.objectContaining({ report: "请确认本次委派的范围" }),
   });
 });
 
-it("回交表单阻止半填成果版本并拒绝已切换执行话题的陈旧提交", async () => {
-  const linkedTask = { ...task, thread_id: "origin" };
-  let rejectStaleThread = false;
+it("回交表单阻止半填成果版本并拒绝执行已换代的陈旧提交", async () => {
+  const linkedTask = task;
+  let rejectStaleAttempt = false;
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
     if (options?.method === "POST") {
-      if (rejectStaleThread) {
-        throw { status: 404, problem: { code: "not_found", message: "执行话题已变化" } };
+      if (rejectStaleAttempt) {
+        throw { status: 404, problem: { code: "not_found", message: "执行已换代" } };
       }
       return { id: "receipt" };
     }
@@ -347,7 +342,7 @@ it("回交表单阻止半填成果版本并拒绝已切换执行话题的陈旧�
     if (endpoint === artifactPath + "/report/versions") return { items: [listedVersion] };
     return { items: [] };
   });
-  render(<OperationsPanel section="tasks" scope={{ ...scope, thread_id: "origin" }} revision={0}
+  render(<OperationsPanel section="tasks" scope={scope} revision={0}
     members={members} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 进行中" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
@@ -373,16 +368,16 @@ it("回交表单阻止半填成果版本并拒绝已切换执行话题的陈旧�
   expect(submit).toBeEnabled();
   fireEvent.click(submit);
   expect(await screen.findByText("工作已回交。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/handbacks?thread_id=execution", {
+  expect(request).toHaveBeenCalledWith(path + "/handbacks", {
     method: "POST", body: { report: "交回工作", artifacts: [artifact] },
   });
 
   fireEvent.change(artifactID, { target: { value: "" } });
   expect(handback.queryByLabelText("固定版本")).not.toBeInTheDocument();
-  rejectStaleThread = true;
+  rejectStaleAttempt = true;
   fireEvent.click(submit);
-  expect(await screen.findByRole("alert")).toHaveTextContent("执行话题已变化");
-  expect(request).toHaveBeenLastCalledWith(path + "/handbacks?thread_id=execution", {
+  expect(await screen.findByRole("alert")).toHaveTextContent("执行已换代");
+  expect(request).toHaveBeenLastCalledWith(path + "/handbacks", {
     method: "POST", body: { report: "交回工作", artifacts: undefined },
   });
 });
@@ -449,15 +444,15 @@ it.each([
   fireEvent.change(taskDetails.getByLabelText("委派问题"), { target: { value: "核查新样本" } });
   fireEvent.click(taskDetails.getByRole("button", { name: "委派工作" }));
   expect(await screen.findByText("委派已登记。")).toBeVisible();
-  expect(request).toHaveBeenCalledWith(path + "/delegations?thread_id=execution", {
+  expect(request).toHaveBeenCalledWith(path + "/delegations", {
     method: "POST", body: expect.objectContaining({ delegate_member_id: "worker", question: "核查新样本" }),
   });
 });
 
-it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工具的提交话题成员", async submittedBy => {
-  const submitted = { ...task, thread_id: "origin", status: "submitted", current_submission_id: "submission", verification_required: true };
-  const originMember = { ...member("origin-only", "起源话题成员"), lifecycle: "temporary", thread_id: "origin", provider_id: "native" } as const;
-  const executionMember = { ...member("execution-only", "提交话题成员"), lifecycle: "temporary", thread_id: "execution", provider_id: "native" } as const;
+it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工具的本任务成员", async submittedBy => {
+  const submitted = { ...task, status: "submitted", current_submission_id: "submission", verification_required: true };
+  const originMember = { ...member("other-task", "另一任务专属成员"), lifecycle: "temporary", task_id: "other-task", provider_id: "native" } as const;
+  const executionMember = { ...member("execution-only", "本任务成员"), lifecycle: "temporary", task_id: task.id, provider_id: "native" } as const;
   const contributor = { ...members[1], provider_id: "native" };
   const nonInteractive = { ...member("no-tools", "仅可非交互执行的成员"), provider_id: "non-interactive" };
   const acpWithoutRoute = { ...member("member-tools", "只有普通成员工具的成员"), provider_id: "acp" };
@@ -504,10 +499,10 @@ it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工
   expect(details.getByText("verifier-attempt")).toBeVisible();
   expect(details.getByText("report / pinned-v1")).toBeVisible();
   const verifier = await details.findByLabelText("独立验证成员");
-  const executionOption = await within(verifier).findByRole<HTMLOptionElement>("option", { name: "提交话题成员" });
+  const executionOption = await within(verifier).findByRole<HTMLOptionElement>("option", { name: "本任务成员" });
   expect(within(verifier).queryByRole("option", { name: "陈负责人" })).not.toBeInTheDocument();
   expect(within(verifier).queryByRole("option", { name: contributor.name })).not.toBeInTheDocument();
-  expect(within(verifier).queryByRole("option", { name: "起源话题成员" })).not.toBeInTheDocument();
+  expect(within(verifier).queryByRole("option", { name: "另一任务专属成员" })).not.toBeInTheDocument();
   expect(within(verifier).queryByRole("option", { name: nonInteractive.name })).not.toBeInTheDocument();
   expect(within(verifier).queryByRole("option", { name: acpWithoutRoute.name })).not.toBeInTheDocument();
   expect(taskDetails.getAllByRole("button", { name: "安排独立验证" })).toHaveLength(1);

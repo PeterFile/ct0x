@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, request } from "../../api/client";
-import type { Channel, ChannelInput, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
+import type { Channel, ChannelInput, Member, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
+import { useCatalog } from "../../api/queries";
 import { DirectoryField } from "../directories/DirectoryField";
 
 type Props = {
@@ -17,7 +18,9 @@ type Props = {
   onDeleted: (scope: Scope) => void;
 };
 
-type Settings = { type: "project" | "channel"; target: Project | Channel; path: string; parentArchived?: boolean };
+type Settings =
+  | { type: "project"; target: Project; path: string; parentArchived?: undefined }
+  | { type: "channel"; target: Channel; path: string; parentArchived?: boolean };
 
 export function ProjectTree({ workspace, projects, channels, projectId, channelId, error, onProject, onChannel, onMutation, onDeleted }: Props) {
   const [form, setForm] = useState<"folder" | "project" | "channel" | null>(null);
@@ -27,6 +30,11 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirmation] = useState<string>();
   const [notice, setNotice] = useState("");
+  const [memberChoice, setMemberChoice] = useState("");
+  const channelSettings = settings?.type === "channel" && !settings.parentArchived && !settings.target.archived_at ? settings : undefined;
+  const available = useCatalog<Member>(channelSettings ? channelSettings.path + "/members" : "", 0);
+  const eligible = available.data?.filter(member => member.status === "active" && !member.task_id) ?? [];
+  const defaultChatMember = channelSettings?.target.default_chat_member_id ?? "";
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -69,9 +77,10 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
     setForm(next);
   }
 
-  function manage(type: Settings["type"], target: Project | Channel, path: string, parentArchived?: boolean) {
+  function manage(next: Settings) {
     show(null);
-    setSettings({ type, target, path, parentArchived });
+    setSettings(next);
+    setMemberChoice(next.type === "channel" ? next.target.default_chat_member_id ?? "" : "");
   }
 
   async function remove(event: FormEvent<HTMLFormElement>) {
@@ -117,6 +126,10 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
     const body: ScopeUpdate = {};
     if (name !== settings.target.name) body.name = name;
     if (description !== (settings.target.description ?? "")) body.description = description;
+    const defaultMember = data.get("default_chat_member_id");
+    if (settings.type === "channel" && typeof defaultMember === "string" && defaultMember !== defaultChatMember) {
+      body.default_chat_member_id = defaultMember;
+    }
     if (Object.keys(body).length === 0) setSettings(undefined);
     else void update(body);
   }
@@ -126,7 +139,7 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
       <button className="tree-channel" aria-current={channel.id === channelId ? "page" : undefined}
         onClick={() => onChannel(project.id, channel.id)}><span aria-hidden="true"># </span>{channel.name}</button>
       <button type="button" className="tree-scope-actions" disabled={busy} aria-label={`管理频道 ${channel.name}`}
-        onClick={() => manage("channel", channel, channelPath({ project_id: project.id, channel_id: channel.id }), !!project.archived_at)}>设置</button>
+        onClick={() => manage({ type: "channel", target: channel, path: channelPath({ project_id: project.id, channel_id: channel.id }), parentArchived: !!project.archived_at })}>设置</button>
     </div>;
   }
 
@@ -137,7 +150,7 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
       <div className="tree-scope-row">
         <button className="tree-project" aria-expanded={expanded} onClick={() => onProject(project.id)}>{project.name}</button>
         <button type="button" className="tree-scope-actions" disabled={busy} aria-label={`管理项目 ${project.name}`}
-          onClick={() => manage("project", project, projectPath(project.id))}>设置</button>
+          onClick={() => manage({ type: "project", target: project, path: projectPath(project.id) })}>设置</button>
       </div>
       {expanded && <div className="tree-channels">
         {channels?.filter(channel => !channel.archived_at).map(channel => renderChannel(project, channel))}
@@ -188,6 +201,14 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
           settings.target.archived_at ? <p className="muted">{settings.target.name}已归档，恢复后可继续协作。</p> : <>
           <label>名称<input name="name" required defaultValue={settings.target.name} autoFocus /></label>
           <label>简介<input name="description" defaultValue={settings.target.description} /></label>
+          {channelSettings && <label>默认接话成员<select name="default_chat_member_id" value={memberChoice} disabled={!available.data}
+            onChange={event => setMemberChoice(event.currentTarget.value)}>
+            <option value="">按需安排</option>
+            {defaultChatMember && !eligible.some(member => member.id === defaultChatMember) &&
+              <option value={defaultChatMember}>当前接话成员不可用</option>}
+            {eligible.map(member => <option key={member.id} value={member.id}>{member.name || "成员"}</option>)}
+          </select></label>}
+          {channelSettings && available.error && <p role="alert">{available.error}</p>}
         </>}
         <div className="button-row">
           {!settings.parentArchived && !settings.target.archived_at && <button disabled={busy}>保存</button>}

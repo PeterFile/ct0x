@@ -8,23 +8,23 @@ import type { ApiRequest } from "./shared";
 stubDialogMethods();
 
 const channelScope = { project_id: "project/A", channel_id: "channel" };
-const scope: Scope = { ...channelScope, thread_id: "thread" };
+const scope: Scope = channelScope;
 const project = "/api/v1/projects/project%2FA";
 const channel = project + "/channels/channel";
 const empty = { items: [], next_cursor: "" };
 const created_at = "2026-12-02T00:00:00Z";
 const member: Member = { ...channelScope, created_at, id: "worker", name: "研发成员", status: "active", join_kind: "manual" };
 const investigator: Member = {
-  ...channelScope, created_at, id: "researcher", name: "话题调查员", status: "active", join_kind: "manual", thread_id: "thread",
+  ...channelScope, created_at, id: "researcher", name: "频道调查员", status: "active", join_kind: "manual",
 };
 const investigationPolicy: Policy = {
-  ...scope, created_at, id: "thread-policy", revision: 5, tier: "read_only_collab", enabled: true,
+  ...scope, created_at, id: "investigation-policy", revision: 5, tier: "read_only_collab", enabled: true,
   allow_preparation: true, allow_auto_text: true, allow_workspace_changes: false, allow_zero_member_preset: true,
   allow_zero_member_create: false, max_admissions: 2, max_invite_hops: 1, max_members: 10, discussion_budget: 20,
 };
-const investigationPath = channel + "/policy?thread_id=thread";
+const investigationPath = channel + "/policy";
 const directoryPage = channel + "/workspace-grants?limit=100";
-const pendingInThread = "/api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel&thread_id=thread";
+const pendingInChannel = "/api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel";
 const worktreePatch = `diff --git a/server.go b/server.go
 index 1111111..2222222 100644
 --- a/server.go
@@ -69,7 +69,7 @@ async function openWorktreeReview(
   const tasks = channel + "/tasks";
   const path = tasks + "/task";
   const endpoint = project + "/attempts/attempt";
-  const task = { id: "task", title: "修复导出", kind: "coding", status: "accepted", revision: 3, thread_id: "thread" };
+  const task = { id: "task", title: "修复导出", kind: "coding", status: "accepted", revision: 3 };
   const attempt = { ...channelScope, id: "attempt", state: "succeeded", task_revision: 3,
     worktree: { state: "active", path: "/private/worktrees/hidden", base_commit: "hidden-base-commit" } };
   const paneRequest = stub({
@@ -141,7 +141,7 @@ function discardAttempt(state: Attempt["state"] = "succeeded"): Attempt {
 async function showDiscardAttempts(attempts: Attempt[], routes: Parameters<typeof stub>[0] = {}) {
   const tasks = channel + "/tasks";
   const path = tasks + "/task";
-  const task = { id: "task", title: "修复导出", kind: "coding", status: "accepted", revision: 3, thread_id: "thread" };
+  const task = { id: "task", title: "修复导出", kind: "coding", status: "accepted", revision: 3 };
   const request = stub({
     ["GET " + tasks]: { ...empty, items: [task] },
     ["GET " + path]: task,
@@ -239,7 +239,7 @@ describe("工作树丢弃", () => {
   });
 });
 describe("运维面板出站请求", () => {
-  it("读取话题策略和频道版本，并以话题覆盖保存策略", async () => {
+  it("读取并保存频道策略", async () => {
     const endpoint = channel + "/policy";
     const draft = {
       tier: "read_only_collab", enabled: true, allow_preparation: true, allow_auto_text: false,
@@ -248,17 +248,16 @@ describe("运维面板出站请求", () => {
     };
     const request = stub({
       ["GET " + endpoint]: { ...draft, id: "channel-policy", revision: 4 },
-      ["GET " + endpoint + "?thread_id=thread"]: { ...draft, id: "thread-policy", thread_id: "thread", revision: 5 },
-      "GET /api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel&thread_id=thread": empty,
-      ["PUT " + endpoint + "?thread_id=thread"]: { ...draft, revision: 6 },
+      "GET /api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel": empty,
+      ["PUT " + endpoint + ""]: { ...draft, revision: 6 },
     });
     render(<OperationsPanel section="policy" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
     fireEvent.change(await screen.findByLabelText("策略层级"), { target: { value: "chat_only" } });
     fireEvent.change(screen.getByLabelText("提交后自动验证成员"), { target: { value: member.id } });
-    fireEvent.click(screen.getByRole("button", { name: "保存话题覆盖" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存频道策略" }));
     expect(await screen.findByText("已保存策略版本 6。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(endpoint, expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    expect(request).toHaveBeenCalledWith(endpoint + "?thread_id=thread", {
+    expect(request).toHaveBeenCalledWith(endpoint + "", {
       method: "PUT", body: { ...draft, tier: "chat_only", auto_verifier_member_id: member.id, allowed_worker_ids: [] },
     });
   });
@@ -276,7 +275,7 @@ describe("运维面板出站请求", () => {
       "GET /api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel": empty,
       ["PUT " + endpoint]: { ...draft, max_members: 12, revision: 5 },
     });
-    render(<OperationsPanel section="policy" scope={{ ...scope, thread_id: undefined }} revision={0} members={[member]} request={request as ApiRequest} />);
+    render(<OperationsPanel section="policy" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
     fireEvent.click(await screen.findByText("默认配置与容量"));
     fireEvent.change(screen.getByLabelText("成员数上限"), { target: { value: "12" } });
     fireEvent.click(screen.getByRole("button", { name: "保存频道策略" }));
@@ -286,13 +285,11 @@ describe("运维面板出站请求", () => {
     });
   });
 
-  it("在所选话题用合格的成员和已有目录创建并移除只读调查规则", async () => {
+  it("在频道用合格的成员和已有目录创建并移除只读调查规则", async () => {
     let saved = investigationPolicy;
     const request = stub({
-      ["GET " + channel + "/policy"]: { ...investigationPolicy, thread_id: undefined, revision: 4 },
       ["GET " + investigationPath]: () => saved,
-      "GET /api/v1/me/pending-decisions?project_id=project%2FA&channel_id=channel": empty,
-      ["GET " + pendingInThread]: empty,
+      ["GET " + pendingInChannel]: empty,
       "GET /api/v1/agent-profiles?limit=100": empty,
       ["GET " + directoryPage]: { items: [
         investigationGrant("revoked", "/revoked", { status: "revoked" }),
@@ -306,22 +303,18 @@ describe("运维面板出站请求", () => {
     });
     render(<OperationsPanel section="policy" scope={channelScope} revision={0} members={[
       investigator,
-      { ...investigator, id: member.id, name: "频道成员", thread_id: undefined },
+      { ...investigator, id: member.id, name: "频道成员" },
       { ...investigator, id: "left", name: "已退出成员", status: "left" },
       { ...investigator, id: "task", name: "任务专属成员", task_id: "task-a" },
-      { ...investigator, id: "other-topic", name: "另一话题成员", thread_id: "elsewhere" },
-    ]} threads={[{ ...scope, id: "thread", title: "导出调查", created_at, status: "open", topic_key: "export" }]}
+      { ...investigator, id: "outside", name: "另一频道成员", channel_id: "other" },
+    ]}
       request={request as ApiRequest} />);
 
     const toggle = () => screen.getByRole("checkbox", { name: "配置只读调查规则" });
     fireEvent.click(await screen.findByRole("checkbox", { name: "配置只读调查规则" }));
-    expect(within(screen.getByRole("combobox", { name: "调查成员" })).getAllByRole("option").map(option => option.textContent))
-      .toEqual(["选择调查成员", "频道成员"]);
-    fireEvent.change(screen.getByLabelText("策略适用话题"), { target: { value: "thread" } });
-    fireEvent.click(await screen.findByRole("checkbox", { name: "配置只读调查规则" }));
     fireEvent.change(screen.getByRole("textbox", { name: "调查条件（每行一个）" }), { target: { value: " 导出异常 \n\n只有表头" } });
     const members = screen.getByRole("combobox", { name: "调查成员" });
-    expect(within(members).getAllByRole("option").map(option => option.textContent)).toEqual(["选择调查成员", "话题调查员", "频道成员"]);
+    expect(within(members).getAllByRole("option").map(option => option.textContent)).toEqual(["选择调查成员", "频道调查员", "频道成员"]);
     fireEvent.change(members, { target: { value: investigator.id } });
     const directories = await screen.findByRole("listbox", { name: "调查目录授权" });
     const read = await within(directories).findByRole<HTMLOptionElement>("option", { name: "/samples · 只读" });
@@ -330,7 +323,7 @@ describe("运维面板出站请求", () => {
     read.selected = true;
     write.selected = true;
     fireEvent.change(directories);
-    fireEvent.click(screen.getByRole("button", { name: "保存话题覆盖" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存频道策略" }));
 
     await screen.findByText("已保存策略版本 6。");
     expect(await screen.findByText("6", { selector: "dd" })).toBeVisible();
@@ -340,7 +333,7 @@ describe("运维面板出站请求", () => {
     expect(screen.getByRole("listbox", { name: "调查目录授权" })).toHaveValue(["read", "write"]);
 
     fireEvent.click(toggle());
-    fireEvent.click(screen.getByRole("button", { name: "保存话题覆盖" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存频道策略" }));
     await screen.findByText("已保存策略版本 7。");
     expect(await screen.findByText("7", { selector: "dd" })).toBeVisible();
     expect(saved.investigation).toBeUndefined();
@@ -360,15 +353,14 @@ describe("运维面板出站请求", () => {
       keywords: ["只有表头"], member_id: investigator.id, read_grant_ids: [oldGrant.id, retainedGrant.id],
     } };
     const request = stub({
-      ["GET " + channel + "/policy"]: { ...investigationPolicy, thread_id: undefined, revision: 4 },
       ["GET " + investigationPath]: () => saved,
-      ["GET " + pendingInThread]: empty,
+      ["GET " + pendingInChannel]: empty,
       "GET /api/v1/agent-profiles?limit=100": empty,
       ["GET " + directoryPage]: () => ({ ...empty, items: directories }),
       ["PUT " + investigationPath]: (options: Parameters<ApiRequest>[1]) =>
         (saved = { ...scope, created_at, id: saved.id, revision: saved.revision + 1, ...(options?.body as PolicyInput) }),
     });
-    const view = (revision: number) => <OperationsPanel section="policy" scope={scope} members={[investigator]} threads={[]}
+    const view = (revision: number) => <OperationsPanel section="policy" scope={scope} members={[investigator]}
       request={request as ApiRequest} revision={revision} />;
     const { rerender } = render(view(0));
     const picker = await screen.findByRole("listbox", { name: "调查目录授权" });
@@ -385,7 +377,7 @@ describe("运维面板出站请求", () => {
     fireEvent.change(picker);
     expect(screen.queryByText("规则引用了失效的目录授权。")).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "调查条件（每行一个）" }), { target: { value: "只有表头\n文件为空" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存话题覆盖" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存频道策略" }));
 
     expect(await screen.findByText("已保存策略版本 6。")).toBeVisible();
     expect(saved).toMatchObject({ ...investigationPolicy, revision: 6, max_members: 12, investigation: {
@@ -425,7 +417,7 @@ describe("运维面板出站请求", () => {
   it("上一轮终态后为编码任务提交新的工作树执行", async () => {
     const tasks = channel + "/tasks";
     const path = tasks + "/task";
-    const task = { id: "task", title: "修复导出", kind: "coding", status: "open", revision: 3, thread_id: "thread", active_attempt_id: "previous" };
+    const task = { id: "task", title: "修复导出", kind: "coding", status: "open", revision: 3, active_attempt_id: "previous" };
     const request = stub({
       ["GET " + tasks]: { ...empty, items: [task] },
       ["GET " + path]: task,
@@ -445,7 +437,7 @@ describe("运维面板出站请求", () => {
     fireEvent.click(await screen.findByRole("button", { name: "启动任务执行" }));
     expect(await screen.findByText("执行状态：正在启动。")).toBeVisible();
     expect(request).toHaveBeenCalledWith(path + "/attempts", {
-      method: "POST", body: { thread_id: "thread" },
+      method: "POST", body: {},
     });
     fireEvent.click(screen.getByRole("button", { name: "关闭任务" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -676,7 +668,6 @@ describe("运维面板出站请求", () => {
       ["GET " + versions]: { ...empty, items: [latest, { id: "v1", created_at: "昨天" }] },
       ["GET " + versions + "/v2/content"]: { version: latest, content: "正文", encoding: "utf-8" },
       ["GET " + versions + "/v2/diff?against=v1"]: { diff: "+新增一行" },
-      ["GET " + channel + "/threads"]: { ...empty, items: [{ id: "thread", title: "导出" }] },
       ["POST " + share]: { version_id: "v2" },
     });
     render(<OperationsPanel section="artifacts" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
@@ -688,7 +679,7 @@ describe("运维面板出站请求", () => {
     fireEvent.click(await screen.findByRole("button", { name: "确认只读分享" }));
     await screen.findByText("已授权读取所选版本。");
     expect(request).toHaveBeenCalledWith(share, {
-      method: "POST", body: { artifact_id: "artifact", version_id: "v2", thread_id: "thread", recipient_member_id: "worker" },
+      method: "POST", body: { artifact_id: "artifact", version_id: "v2", recipient_member_id: "worker" },
     });
   });
 
