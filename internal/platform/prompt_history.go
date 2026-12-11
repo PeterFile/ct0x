@@ -92,10 +92,15 @@ func loadRunHistory(r domain.Reader, job run, assignment domain.ID, input *conte
 		positions = append(positions, contextPosition{sequence: message.Sequence, message: message.ID})
 	}
 	for _, message := range page.Items {
-		if _, exists := pending[message.ID]; !exists {
-			input.History = append(input.History, message)
-			positions = append(positions, contextPosition{sequence: message.Sequence, message: message.ID})
+		if _, exists := pending[message.ID]; exists {
+			continue
 		}
+		if route := message.Route; route != nil && route.QueueState == "queued" &&
+			slices.Contains(route.RecipientMemberIDs, job.member.ID) {
+			continue
+		}
+		input.History = append(input.History, message)
+		positions = append(positions, contextPosition{sequence: message.Sequence, message: message.ID})
 	}
 	slices.SortFunc(input.History, messageOrder)
 	slices.SortFunc(positions, func(a, b contextPosition) int {
@@ -172,7 +177,7 @@ func loadTaskHistory(r domain.Reader, job run, assignment domain.ID, input *cont
 		for i := range messages {
 			m := &messages[i]
 			if _, linked := allowed[m.ReplyToMessageID]; !linked {
-				m.QuoteExcerpt, m.QuotedSourceKind = "", ""
+				m.ReplyToMessageID, m.QuoteExcerpt, m.QuotedSourceKind = "", "", ""
 			}
 		}
 	}

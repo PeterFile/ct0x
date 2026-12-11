@@ -23,6 +23,9 @@ func (batchFixtureProvider) Probe(context.Context) ([]domain.ProviderStatus, err
 	return []domain.ProviderStatus{{ID: "batch-fixture", Path: "/fixture/batch", Version: "1", Install: domain.InstallPresent, Account: domain.AccountLoggedIn}}, nil
 }
 
+func (batchFixtureProvider) LaunchBootID() (string, error) { return "batch-fixture-boot", nil }
+func (batchFixtureProvider) GatesLaunch(id string) bool    { return id == "batch-fixture" }
+
 var errBatchWrite = errors.New("injected batch member write failure")
 
 type batchFixtureStore struct {
@@ -173,6 +176,27 @@ func TestChatClaimFreezesBatchAcrossLateSendAndFailedClaim(t *testing.T) {
 	if late[0].ID == wakes[0].ID || late[0].ID == wakes[1].ID {
 		t.Fatalf("late wakeup not distinct: %v", late)
 	}
+	interrupted := job
+	if !stoppedBeforeLaunch(interrupted.turn) {
+		t.Fatal("claim did not seal a stopped-before-launch identity")
+	}
+	if err := service.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		return requeueUnstartedTurn(tx, events, interrupted.turn)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requeued := queue(3)
+	if requeued[0].RetryOfTurnID != interrupted.turn.ID || requeued[1].RetryOfTurnID != interrupted.turn.ID ||
+		requeued[2].RetryOfTurnID != "" {
+		t.Fatalf("restart did not preserve the original batch membership: %v", requeued)
+	}
+	job, err = service.claim(ctx, requeued[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.turn.ID == interrupted.turn.ID || job.turn.ContextThrough != interrupted.turn.ContextThrough {
+		t.Fatalf("retry changed claim boundary: prior=%+v retry=%+v", interrupted.turn, job.turn)
+	}
 	plan, err := service.prepareRun(ctx, job)
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +215,9 @@ func TestChatClaimFreezesBatchAcrossLateSendAndFailedClaim(t *testing.T) {
 		t.Fatalf("later send entered the claimed prompt: %s", plan.request.Prompt)
 	}
 	at := now()
+	if err := service.acceptProviderEvent(ctx, interrupted, domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "old"}, plan); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("old turn accepted late receipt: %v", err)
+	}
 	if err := service.acceptProviderEvent(ctx, job, domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "batch-native"}, plan); err != nil {
 		t.Fatal(err)
 	}
