@@ -202,9 +202,6 @@ func commitMutation[T any](ctx context.Context, s *Service, record domain.Idempo
 }
 
 func scopeID(scope domain.Scope) domain.ID {
-	if scope.ThreadID != "" {
-		return scope.ThreadID
-	}
 	if scope.ChannelID != "" {
 		return scope.ChannelID
 	}
