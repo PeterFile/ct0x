@@ -120,7 +120,7 @@ func TestWriteMentionsWithoutADirectiveDoNotRequestWriteAuthority(t *testing.T) 
 			spec = policyDirectoryProposal(grant, routeproposal.WorkspaceRead)
 			spec.Limit = routeproposal.ReadOnly
 		}
-		r := f.routedMessage(t, domain.MessageInput{Content: tc.content, RecipientMemberIDs: []domain.ID{worker.ID}}, key(tc.content), spec)
+		r := f.routedMessage(t, domain.MessageInput{Content: tc.content}, key(tc.content), spec)
 		if r.Decision != nil && r.Decision.Question.RequestedTask != nil && r.Decision.Question.RequestedTask.WorkspaceWrite {
 			t.Error("quoted, prohibited, or reported write created a write authorization preview")
 		}
@@ -301,7 +301,7 @@ func TestChineseResultWriteDirectiveRequiresScopedWrite(t *testing.T) {
 			if tc.write {
 				spec = policyDirectoryProposal(grant, routeproposal.WorkspaceWrite)
 			}
-			r := f.routedMessage(t, domain.MessageInput{Content: tc.content, RecipientMemberIDs: []domain.ID{worker.ID}}, key(tc.content), spec)
+			r := f.routedMessage(t, domain.MessageInput{Content: tc.content}, key(tc.content), spec)
 			if r.Task == nil || r.Decision != nil {
 				t.Fatalf("request did not admit the configured work: task=%t decision=%t", r.Task != nil, r.Decision != nil)
 			}
@@ -332,7 +332,7 @@ func TestReadOnlyCollabAdmitsAndEnforcesReadOnlyAttempt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := f.routedMessage(t, domain.MessageInput{Content: "请调查目录里的导出样本。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("investigate directory"), policyDirectoryProposal(grant, routeproposal.WorkspaceRead))
+	r := f.routedMessage(t, domain.MessageInput{Content: "请调查目录里的导出样本。"}, key("investigate directory"), policyDirectoryProposal(grant, routeproposal.WorkspaceRead))
 	if r.Task == nil || r.Decision != nil {
 		t.Fatalf("read-only investigation produced task=%t decision=%t", r.Task != nil, r.Decision != nil)
 	}
@@ -391,15 +391,15 @@ func TestOneTimeWriteOverrideCannotSwitchRevokedGrant(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "写入负责人", domain.Permanent)
 	g := writeGrant(t, f, worker.ID, "original grant")
-	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("initial request"), policyDirectoryProposal(g, routeproposal.WorkspaceWrite))
+	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件。"}, key("initial request"), policyDirectoryProposal(g, routeproposal.WorkspaceWrite))
 	if r.Decision == nil || r.Task != nil {
 		t.Fatal("write did not produce an authorization preview")
 	}
+	i := grantDecisionChoice(t, r.Decision, g)
 	if _, err := f.s.RevokeGrant(f.ctx, f.scope, g.ID, key("revoke original grant")); err != nil {
 		t.Fatal(err)
 	}
 	_ = writeGrant(t, f, worker.ID, "replacement grant")
-	i := slices.IndexFunc(r.Decision.Question.Options, func(o domain.DecisionOption) bool { return o.Effect == "authorize" })
 	_, err := f.s.AnswerDecision(f.ctx, r.Decision.ID, domain.AnswerInput{Version: r.Decision.Version, OptionIndex: &i}, key("stale override"))
 	if !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("stale write override returned %v, want precondition failure", err)

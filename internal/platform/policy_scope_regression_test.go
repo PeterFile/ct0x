@@ -48,7 +48,7 @@ func TestMessageOnlyInvestigationAdmitsTextWork(t *testing.T) {
 			if _, err := f.s.SavePolicy(f.ctx, f.scope, p, key("text policy")); err != nil {
 				t.Fatal(err)
 			}
-			r := f.message(t, domain.MessageInput{Content: tc.request}, key("chat investigation"))
+			r := readSettledInvestigationChat(t, f, libraryAPI(t, f), f.scope, "chat-investigation", domain.MessageInput{Content: tc.request})
 			if r.Task == nil || r.Decision != nil {
 				t.Fatalf("message-only inquiry did not produce a text task: task=%t decision=%t", r.Task != nil, r.Decision != nil)
 			}
@@ -68,6 +68,7 @@ func TestCoordinatedWorkspaceWriteDirective(t *testing.T) {
 		}
 		return directoryRoute{operation: domain.TextWork}
 	}), root)
+	api := libraryAPI(t, f)
 	worker := f.member(t, "配置负责人", domain.Permanent)
 	grant := grantDirectoryForRoute(t, f, worker.ID, root, "directory")
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
@@ -84,7 +85,7 @@ func TestCoordinatedWorkspaceWriteDirective(t *testing.T) {
 		{"请分析沟通记录，值班人当时说，修改文件。", false},
 	} {
 		t.Run(tc.request, func(t *testing.T) {
-			r := f.message(t, domain.MessageInput{Content: tc.request}, key(tc.request))
+			r := readSettledInvestigationChat(t, f, api, f.scope, key(tc.request).PayloadSHA256, domain.MessageInput{Content: tc.request})
 			if r.Task == nil || r.Decision != nil {
 				t.Fatalf("request was not admitted: task=%t decision=%t", r.Task != nil, r.Decision != nil)
 			}

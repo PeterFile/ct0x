@@ -115,17 +115,23 @@ func TestPreauthorizedSplitPinsParentAndRemainsBoundToAuthority(t *testing.T) {
 				provenance.ParentMandateID != parentDetails.Mandate.ID {
 				t.Fatalf("split did not expose its parent task and mandate: %v", err)
 			}
-			switch change {
-			case "none":
-				select {
-				case id := <-childRun:
-					if id.TaskID != r.child.ID || id.MemberID != worker.ID || id.Scope != scope {
-						t.Fatal("the scheduled child lost its task or scope binding")
-					}
-					return
-				case <-time.After(4 * time.Second):
-					t.Fatal("authorized child did not reach the offline provider")
+			var childIdentity domain.ExecutionIdentity
+			select {
+			case childIdentity = <-childRun:
+				if childIdentity.TaskID != r.child.ID || childIdentity.MemberID != worker.ID || childIdentity.Scope != scope {
+					t.Fatal("the scheduled child lost its task or scope binding")
 				}
+			case <-time.After(4 * time.Second):
+				t.Fatal("authorized child did not reach the offline provider")
+			}
+			if change == "none" {
+				return
+			}
+			waitFor(t, func() bool {
+				run, err := f.s.AgentRun(f.ctx, childIdentity.TurnID)
+				return err == nil && run.State == domain.RunSucceeded
+			})
+			switch change {
 			case "constraint":
 				_, err = f.s.AddWorkInput(f.ctx, scope, parent.ID, domain.WorkInput{Content: "只使用当日样本", Constraint: "只使用当日样本", DirectoryLimit: domain.WorkDirectoryUnchanged}, key("new parent constraint"))
 			case "cancel":
