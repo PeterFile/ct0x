@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
@@ -103,9 +105,18 @@ func decideChatAdmission(tx domain.Transaction, events *[]domain.Event, source d
 	if err != nil {
 		return nil, nil, err
 	}
+	kind := domain.PolicyAuthority
+	explicit, grants, err := explicitChatAuthority(tx, source, p, candidate, workers)
+	if err != nil {
+		return nil, nil, err
+	}
+	if explicit {
+		kind, preview.Eligible, preview.GrantIDs = domain.ExplicitAuthority, true, grants
+		preview.MemberID = workers[0].ID
+	}
 	in.AssigneeMemberID = preview.MemberID
 	if preview.Eligible {
-		t, err := admitTask(tx, events, p, in, source, admissionAuthority{source: source.ID, kind: domain.PolicyAuthority, generation: 1, grants: preview.GrantIDs})
+		t, err := admitTask(tx, events, p, in, source, admissionAuthority{source: source.ID, kind: kind, generation: 1, grants: preview.GrantIDs})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -352,4 +363,76 @@ func admissionLimit(p domain.Policy) int {
 		return p.MaxAdmissions
 	}
 	return 4
+}
+
+func explicitChatAuthority(r domain.Reader, source domain.Message, p domain.Policy, task chatTaskCandidate, workers []domain.Member) (bool, []domain.ID, error) {
+	text := strings.TrimSpace(source.Content)
+	directive, _, _ := strings.Cut(text, "\n")
+	if end := strings.IndexAny(directive, "。；;！？?!"); end >= 0 {
+		directive = directive[:end]
+	}
+	if len(workers) != 1 || task.directoryBlock != "" || task.sources.AcceptanceMessageID == "" ||
+		source.WorkHold || explicitDiscussionOnly(text) || isProgressOnly(text) || !explicitWorkDirective(directive) {
+		return false, nil, nil
+	}
+	active, err := r.ActiveTasks(source.Scope)
+	if err != nil || len(active) >= admissionLimit(p) {
+		return false, nil, err
+	}
+	if task.operation == domain.TextWork {
+		return true, nil, nil
+	}
+	write := task.operation == domain.WorkspaceWrite
+	if directoryLimitReason(explicitDirectoryLimit(text), write, "本次请求") != "" || !namesRequestedDirectory(directive, task.target) {
+		return false, nil, nil
+	}
+	if write && !slices.ContainsFunc([]string{"写入", "修改", "改动", "编辑"}, func(part string) bool { return strings.Contains(directive, part) }) {
+		return false, nil, nil
+	}
+	grants, err := workspaceGrants(r, source.Scope, workers[0].ID, write)
+	if err != nil {
+		return false, nil, err
+	}
+	matched := slices.DeleteFunc(grants, func(g domain.WorkspaceGrant) bool { return !task.target.matches(g) })
+	if len(matched) != 1 {
+		return false, nil, nil
+	}
+	return true, []domain.ID{matched[0].ID}, nil
+}
+
+func explicitWorkDirective(text string) bool {
+	for _, prefix := range []string{"授权本次", "本次授权", "这次授权", "允许本次", "本次允许", "这次允许",
+		"现在开始修", "现在开始执行", "请开始修", "请开始执行", "请立即执行", "按刚才讨论的开始修", "按刚才讨论的开始执行"} {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func namesRequestedDirectory(text string, target routedDirectory) bool {
+	if target.path == "" {
+		return false
+	}
+	if target.projectRoot && (strings.Contains(text, "当前项目目录") || strings.Contains(text, "本项目目录")) {
+		return true
+	}
+	delim := func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune("\"'“”`《》（）()，,：:", r)
+	}
+	for pos := strings.Index(text, target.path); pos >= 0; {
+		start := pos
+		end := pos + len(target.path)
+		left, _ := utf8.DecodeLastRuneInString(text[:start])
+		right, _ := utf8.DecodeRuneInString(text[end:])
+		if (start == 0 || delim(left)) && (end == len(text) || delim(right)) {
+			return true
+		}
+		next := strings.Index(text[end:], target.path)
+		if next < 0 {
+			break
+		}
+		pos = end + next
+	}
+	return false
 }

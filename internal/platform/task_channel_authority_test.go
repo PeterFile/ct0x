@@ -205,6 +205,11 @@ type csvFixture struct {
 
 func newCSVFixture(t *testing.T) csvFixture {
 	t.Helper()
+	return newCSVFixtureAt(t, "")
+}
+
+func newCSVFixtureAt(t *testing.T, projectRoot string) csvFixture {
+	t.Helper()
 	dir := t.TempDir()
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
 	if err != nil {
@@ -226,7 +231,7 @@ func newCSVFixture(t *testing.T) csvFixture {
 		}
 	})
 	ctx := t.Context()
-	project, err := s.CreateProject(ctx, domain.ProjectInput{Name: "CSV", CreateDefaultChannel: true}, csvKey("CSV project"))
+	project, err := s.CreateProject(ctx, domain.ProjectInput{Name: "CSV", RootPath: projectRoot, CreateDefaultChannel: true}, csvKey("CSV project"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,4 +269,93 @@ func waitForCSV(t *testing.T, f func() bool) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("CSV 场景等待超时")
+}
+
+func TestChannelTaskExplicitDirectoryAuthorizationRequiresCurrentUserWords(t *testing.T) {
+	const acceptance = "保持旧列兼容"
+	for _, tc := range []struct {
+		name      string
+		body      string
+		withGrant bool
+		admits    bool
+	}{
+		{name: "授权仅本次写入", body: "允许本次写入当前项目目录，修复 CSV。验收：" + acceptance, withGrant: true, admits: true},
+		{name: "引用旧授权", body: "引用历史记录「允许本次写入当前项目目录」。验收：" + acceptance, withGrant: true},
+		{name: "当前成员无匹配授权", body: "允许本次写入当前项目目录，修复 CSV。验收：" + acceptance},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			f := newCSVFixtureAt(t, root)
+			owner := f.member(t, "A", domain.Permanent)
+			if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &owner.ID}, csvKey("explicit default")); err != nil {
+				t.Fatal(err)
+			}
+			var grant domain.WorkspaceGrant
+			if tc.withGrant {
+				var err error
+				grant, err = f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{Root: root, MemberID: owner.ID, Scope: domain.ReadWrite}, csvKey("explicit grant"))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			message := f.message(t, domain.MessageInput{Content: tc.body}, csvKey("explicit request")).Message
+			type result struct {
+				out domain.MessageResult
+				err error
+			}
+			outcomes := make(chan result, 1)
+			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+				at := time.Now().UTC()
+				if err := emit(domain.ProviderEvent{Process: &csvProcess}); err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+				native := "authorization:" + string(req.SessionID)
+				if err := emit(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: native}); err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+				if err != nil {
+					outcomes <- result{err: err}
+					return domain.ExecutionReceipt{}, err
+				}
+				if id.TaskID == "" {
+					in := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "suggest explicit work"}, SourceMessageID: message.ID,
+						Title: "修复 CSV", AcceptanceQuote: acceptance, WorkspaceNeed: domain.WorkspaceWrite, GrantID: grant.ID}
+					reply, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolCreateTask, Input: in, PayloadSHA256: csvKey("directory proposal").PayloadSHA256})
+					item := result{err: err}
+					if err == nil {
+						item.out = reply.(domain.MessageResult)
+					}
+					outcomes <- item
+				}
+				return domain.ExecutionReceipt{Process: csvProcess, State: domain.RunSucceeded, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}, nil
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			var observed result
+			select {
+			case observed = <-outcomes:
+			case <-time.After(5 * time.Second):
+				t.Fatal("任务提议未完成")
+			}
+			if observed.err != nil {
+				t.Fatal(observed.err)
+			}
+			if !tc.admits {
+				if observed.out.Task != nil || observed.out.Decision == nil || observed.out.Decision.Kind != domain.AuthorizationDecision {
+					t.Fatalf("权限不足须待决：%+v", observed.out)
+				}
+				return
+			}
+			if observed.out.Task == nil || observed.out.Decision != nil {
+				t.Fatalf("有效原话直接准入：%+v", observed.out)
+			}
+			task, err := f.s.Task(f.ctx, f.scope, observed.out.Task.ID)
+			if err != nil || task.Mandate == nil || task.Mandate.AuthorityKind != domain.ExplicitAuthority ||
+				task.Mandate.OriginMessageID != message.ID || len(task.Mandate.GrantIDs) != 1 || task.Mandate.GrantIDs[0] != grant.ID {
+				t.Fatalf("准入与本次授权绑定：%+v %v", task, err)
+			}
+		})
+	}
 }

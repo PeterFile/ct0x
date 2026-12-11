@@ -14,6 +14,7 @@ type routedDirectory struct {
 	path         string
 	key          string
 	projectBound bool
+	projectRoot  bool
 }
 
 func (target routedDirectory) matches(grant domain.WorkspaceGrant) bool {
@@ -66,6 +67,7 @@ func directoryTarget(r domain.Reader, scope domain.Scope, work routeproposal.Wor
 	}
 	target.key = root.ResourceKey
 	target.projectBound = project.RootPath != "" && containsPath(project.RootPath, target.path)
+	target.projectRoot = project.RootPath != "" && target.path == project.RootPath
 	return target, "", nil
 }
 
