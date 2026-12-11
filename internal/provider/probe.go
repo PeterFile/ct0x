@@ -20,6 +20,7 @@ import (
 var versionPattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0-9.-]+)?(?:\+[A-Za-z0-9.-]+)?$`)
 
 const probeTimeout = 12 * time.Second
+const codexOptionalProbeTimeout = time.Second
 const openCodeProbeTimeout = 25 * time.Second
 
 func supported(version string, min [3]int) bool {
@@ -166,15 +167,16 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	if binding.fromMetadata {
 		s.Install = domain.InstallPresent
 	}
+	bindingCtx := ctx
 	defer func() {
-		if !binding.current() || (ctx.Err() == nil && !binding.matchesMetadata(ctx)) {
+		if !binding.current() || (bindingCtx.Err() == nil && !binding.matchesMetadata(bindingCtx)) {
 			out = changedExecutable
 			return
 		}
 		if out.Install != domain.InstallPresent {
 			return
 		}
-		remember := ctx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume || isManagedExtra)
+		remember := bindingCtx.Err() == nil && (binding.fromMetadata || out.Account != domain.AccountUnknown || out.Capabilities.Resume || isManagedExtra)
 		if remember && out.ID == "pi" {
 			if !binding.piNative.ready {
 				probeNativePiControl(parent, binding)
@@ -340,7 +342,13 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		default:
 			s.Account = domain.AccountLoggedOut
 		}
+		if ctx.Err() == nil {
+			bindingCtx = parent
+		}
 	}
+	capabilityCtx, cancelCapabilities := context.WithTimeout(ctx, codexOptionalProbeTimeout)
+	defer cancelCapabilities()
+	w.ctx = capabilityCtx
 	if data, err := c.call("thread/list", map[string]any{"limit": 1}, nil); err == nil {
 		var result struct{ Data []json.RawMessage }
 		if json.Unmarshal(data, &result) == nil && result.Data != nil {

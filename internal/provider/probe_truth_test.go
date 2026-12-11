@@ -34,6 +34,41 @@ func TestProbeDoesNotClaimAppendInputFromHistory(t *testing.T) {
 	}
 }
 
+func TestCodexOptionalProbeTimeoutKeepsVerifiedLaunchBinding(t *testing.T) {
+	for _, tc := range []struct {
+		mode       string
+		wantResume bool
+	}{
+		{"probe-stalls-history", false},
+		{"probe-stalls-steer", true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Setenv("CODEX_HOME", t.TempDir())
+			root := t.TempDir()
+			p := New("", fixture(t, "codex", tc.mode), root)
+			t.Cleanup(func() {
+				if err := p.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			status, err := p.ProbeProvider(t.Context(), "codex")
+			if err != nil || status.Account != domain.AccountLoggedIn || !status.Selection().Bound() ||
+				status.Capabilities.Resume != tc.wantResume || status.Capabilities.AppendInput {
+				t.Fatalf("probe changed verified account or claimed an unavailable capability: %+v, %v", status, err)
+			}
+			const claimToken = "provider-probe-fixture"
+			receipt, err := p.Run(t.Context(), domain.RunRequest{
+				ProviderID: "codex", CWD: root, SessionID: "provider-probe", Prompt: "only new input",
+				MCPURL: "http://127.0.0.1:1" + domain.MemberMCPPath, MCPToken: claimToken, ClaimToken: claimToken,
+			}, nil)
+			if err != nil || receipt.State != domain.RunSucceeded || receipt.Provider == nil ||
+				receipt.Provider.Selection != status.Selection() {
+				t.Fatalf("verified Codex installation did not launch: state=%s reason=%q, %v", receipt.State, receipt.Reason, err)
+			}
+		})
+	}
+}
+
 func TestPiProbeAccountUsesActiveModel(t *testing.T) {
 	tests := []struct {
 		name, provider, model, response string
