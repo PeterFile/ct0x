@@ -16,47 +16,46 @@ import (
 
 func piMachineSandboxAvailable() bool { return offlineSandboxAvailable() }
 
-func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() bool, req protectedModelRequest,
-	options piMachineOptions) (reply machineModelReply, err error) {
-	reply.state = domain.CompactionFailed
+func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, current func() bool,
+	req protectedModelRequest, options piMachineOptions) (_ routeLaunch, err error) {
 	if !current() || ctx.Err() != nil {
-		return reply, domain.Unavailable
+		return routeLaunch{}, domain.Unavailable
 	}
 	root, err := os.MkdirTemp("/private/tmp", "aw-machine-pi-")
 	if err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
-	retain := false
+	cleanup := func() { _ = os.RemoveAll(root) }
 	defer func() {
-		if !retain {
-			_ = os.RemoveAll(root)
+		if err != nil {
+			cleanup()
 		}
 	}()
 	cwd, tmp := filepath.Join(root, "empty"), filepath.Join(root, "tmp")
 	for _, folder := range []string{cwd, tmp} {
 		if err := os.Mkdir(folder, 0700); err != nil {
-			return reply, err
+			return routeLaunch{}, err
 		}
 	}
 	home, auth, _, cleanHome, err := prepareDarwinNativePiHome(root, plan.binding.piAccount.source)
 	if err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	defer func() {
-		if !retain {
+		if err != nil {
 			cleanHome()
 		}
 	}()
 	if auth != plan.auth.file.path || !current() {
-		return reply, domain.Unavailable
+		return routeLaunch{}, domain.Unavailable
 	}
 	if !plan.builtinCatalog {
 		modelConfig, err := piMachineModelConfig(plan, req)
 		if err != nil {
-			return reply, err
+			return routeLaunch{}, err
 		}
 		if err := os.WriteFile(filepath.Join(home, "models.json"), modelConfig, 0400); err != nil {
-			return reply, err
+			return routeLaunch{}, err
 		}
 	}
 	executable := plan.binding.files[0].path
@@ -64,7 +63,7 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 		"PI_CODING_AGENT_DIR=" + home, "PI_OFFLINE=1", "DO_NOT_TRACK=1"}
 	probeProfile := filepath.Join(root, "probe.sb")
 	if err := writePiMachineProfile(probeProfile, root, home, tmp, plan, ""); err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	probeCtx, stopProbe := context.WithTimeout(ctx, probeTimeout)
 	probe := exec.CommandContext(probeCtx, routeSandbox, "-f", probeProfile, executable, "auth", "check", "--provider",
@@ -73,58 +72,49 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	probeErr := verifyPiMachineAccount(probe, plan.model)
 	stopProbe()
 	if probeErr != nil || !current() {
-		return reply, fmt.Errorf("Pi 机器推理的本地账户探测未通过: %w", domain.Unavailable)
+		return routeLaunch{}, fmt.Errorf("Pi 机器推理的本地账户探测未通过: %w", domain.Unavailable)
 	}
 
 	cert, ca, err := nativeControlTLS()
 	if err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	caPath := filepath.Join(root, "proxy-ca.pem")
 	if err := os.WriteFile(caPath, append(ca, options.modelCA...), 0400); err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	listener, err := newDarwinLoopbackListener()
 	if err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	if options.dial == nil {
 		options.dial = nativeModelDialer()
 	}
-	proxy := modelEgressOnListener(ctx, tls.NewListener(listener, &tls.Config{
+	proxy := modelEgressOnListener(lifetime, tls.NewListener(listener, &tls.Config{
 		Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12,
 	}), "", plan.egressDestination, options.dial)
-	defer proxy.Close()
+	defer func() {
+		if err != nil {
+			_ = proxy.Close()
+		}
+	}()
 	address := listener.Addr().String()
 	modelProfile := filepath.Join(root, "model.sb")
 	if err := writePiMachineProfile(modelProfile, root, home, tmp, plan, address); err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	proxyURL := "https://" + address
 	command := exec.Command(routeSandbox, append([]string{"-f", modelProfile, executable}, piMachineRPCArgs(plan, req)...)...)
 	command.Dir = cwd
 	command.Env = append(environment, "HTTPS_PROXY="+proxyURL, "HTTP_PROXY="+proxyURL, "NODE_EXTRA_CA_CERTS="+caPath)
-	w, err := startWire(ctx, command, plan.binding.launchGate(req.bind))
-	if err != nil {
-		return reply, err
-	}
-	defer func() {
-		killProtectedModelProcess(w)
-		if _, absent, _ := w.finish(nil); !absent {
-			retain = true
-			if reply.provider != "" {
-				reply.state = domain.CompactionRequested
-			}
-			err = protocolError
-		} else {
-			reply.process = w.identity
-		}
-	}()
-	reply, err = exchangePiMachineModel(w, plan, current, req)
-	if err != nil {
-		return reply, fmt.Errorf("Pi 机器推理协议未完成: %w", err)
-	}
-	return reply, err
+	return routeLaunch{
+		command: command, current: current, stop: func() { _ = proxy.Close() },
+		cleanup: func() {
+			cleanHome()
+			cleanup()
+		},
+		kernel: true,
+	}, nil
 }
 
 func writePiMachineProfile(path, root, home, tmp string, plan piMachinePlan, proxy string) error {

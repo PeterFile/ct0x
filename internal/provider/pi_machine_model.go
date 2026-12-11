@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -83,23 +85,89 @@ func pinPiMachineCredential(path string) (piMachineCredential, error) {
 }
 
 func (p *Provider) piMachineModel(choice domain.PiModel, options piMachineOptions) machineModelRun {
-	if !choice.Valid() || !piMachineSandboxAvailable() {
-		return nil
-	}
-	binding, _ := p.observedExecutable("pi")
-	if binding == nil || !binding.accountReady || binding.piAccount.model != choice {
-		return nil
-	}
-	plan, err := bindPiMachinePlan(binding)
-	if err != nil {
+	plan, current, ok := p.selectPiMachinePlan(choice)
+	if !ok {
 		return nil
 	}
 	return func(ctx context.Context, req protectedModelRequest) (machineModelReply, error) {
-		current := func() bool {
-			observed, _ := p.observedExecutable("pi")
-			return observed == plan.binding && p.piModelChoice() == choice && plan.current()
-		}
 		return runPiMachineModel(ctx, plan, current, req, options)
+	}
+}
+
+func (p *Provider) selectPiMachinePlan(choice domain.PiModel) (piMachinePlan, func() bool, bool) {
+	if !choice.Valid() || !piMachineSandboxAvailable() {
+		return piMachinePlan{}, nil, false
+	}
+	binding, _ := p.observedExecutable("pi")
+	if binding == nil || !binding.accountReady || binding.piAccount.model != choice {
+		return piMachinePlan{}, nil, false
+	}
+	plan, err := bindPiMachinePlan(binding)
+	if err != nil {
+		return piMachinePlan{}, nil, false
+	}
+	current := func() bool {
+		observed, _ := p.observedExecutable("pi")
+		return observed == plan.binding && p.piModelChoice() == choice && plan.current()
+	}
+	return plan, current, true
+}
+
+func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() bool, req protectedModelRequest,
+	options piMachineOptions) (reply machineModelReply, err error) {
+	reply.state = domain.CompactionFailed
+	launch, err := preparePiMachineProcess(ctx, ctx, plan, current, req, options)
+	if err != nil {
+		return reply, err
+	}
+	w, err := startWire(ctx, launch.command, plan.binding.launchGate(req.bind))
+	if err != nil {
+		launch.release(true)
+		return reply, err
+	}
+	defer func() {
+		if runtime.GOOS == "darwin" || ctx.Err() != nil {
+			killProtectedModelProcess(w)
+		}
+		_, absent, _ := w.finish(nil)
+		launch.release(absent)
+		if !absent {
+			if reply.provider != "" {
+				reply.state = domain.CompactionRequested
+			}
+			err = protocolError
+		} else {
+			reply.process = w.identity
+		}
+	}()
+	reply, err = exchangePiMachineModel(w, plan, current, req)
+	if err != nil {
+		err = fmt.Errorf("Pi 机器推理协议未完成: %w", err)
+	}
+	return reply, err
+}
+
+func piProtectedRoute(plan piMachinePlan, current func() bool, req protectedModelRequest, options piMachineOptions) protectedRouteSetup {
+	config := sha256.New()
+	for _, value := range []string{req.instructions, req.developer, string(req.schema)} {
+		fmt.Fprintf(config, "%d:%s", len(value), value)
+	}
+	return protectedRouteSetup{
+		key: protectedRouteKey{provider: "pi", config: [sha256.Size]byte(config.Sum(nil))},
+		prepare: func(lifetime, call context.Context) (routeLaunch, error) {
+			return preparePiMachineProcess(call, lifetime, plan, current, req, options)
+		},
+		bind: plan.binding.launchGate(nil),
+		connect: func(w *wire, _ string) (protectedRouteCall, error) {
+			session := ""
+			return func(req protectedModelRequest) (machineModelReply, bool, error) {
+				reply, err := exchangePiMachineSession(w, plan, current, req, &session)
+				if w.ctx.Err() != nil {
+					killProtectedModelProcess(w)
+				}
+				return reply, err == nil, err
+			}, nil
+		},
 	}
 }
 
@@ -272,20 +340,38 @@ type piMachineFrame struct {
 }
 
 func exchangePiMachineModel(w *wire, plan piMachinePlan, current func() bool, req protectedModelRequest) (machineModelReply, error) {
+	session := ""
+	return exchangePiMachineSession(w, plan, current, req, &session)
+}
+
+func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
+	req protectedModelRequest, session *string) (machineModelReply, error) {
 	reply := machineModelReply{state: domain.CompactionFailed}
+	if *session != "" {
+		data, err := piResponse(w, "new_session", map[string]any{})
+		var reset struct{ Cancelled *bool }
+		if err != nil || json.Unmarshal(data, &reset) != nil || reset.Cancelled == nil || *reset.Cancelled {
+			return reply, protocolError
+		}
+	}
 	rawState, err := piResponse(w, "get_state", map[string]any{})
 	var state struct {
-		SessionID    string
-		IsStreaming  bool
-		IsCompacting bool
-		MessageCount int
-		Model        struct{ Provider, ID, API, BaseURL string }
+		SessionID           string
+		SessionFile         string
+		IsStreaming         bool
+		IsCompacting        bool
+		MessageCount        *int
+		PendingMessageCount int
+		Model               struct{ Provider, ID, API, BaseURL string }
 	}
 	if err != nil || json.Unmarshal(rawState, &state) != nil || !nativeID.MatchString(state.SessionID) ||
-		state.IsStreaming || state.IsCompacting || state.MessageCount != 0 || state.Model.Provider != plan.model.Provider ||
-		state.Model.ID != plan.model.Model || state.Model.API != plan.settings.API || state.Model.BaseURL != plan.settings.BaseURL {
+		state.SessionID == *session || state.SessionFile != "" || state.IsStreaming || state.IsCompacting ||
+		state.MessageCount == nil || *state.MessageCount != 0 || state.PendingMessageCount != 0 ||
+		state.Model.Provider != plan.model.Provider || state.Model.ID != plan.model.Model ||
+		state.Model.API != plan.settings.API || state.Model.BaseURL != plan.settings.BaseURL {
 		return reply, protocolError
 	}
+	*session = state.SessionID
 	for _, command := range []string{"set_auto_retry", "set_auto_compaction"} {
 		if _, err := piResponse(w, command, map[string]any{"enabled": false}); err != nil {
 			return reply, err
@@ -295,7 +381,7 @@ func exchangePiMachineModel(w *wire, plan piMachinePlan, current func() bool, re
 		return reply, domain.Unavailable
 	}
 	reply.provider, reply.model, reply.state = "pi", plan.model.Provider+"/"+plan.model.Model, domain.CompactionRequested
-	const queryID = "machine-query"
+	queryID := "machine-query-" + state.SessionID
 	if err := w.send(map[string]string{"id": queryID, "type": "prompt", "message": req.prompt}); err != nil {
 		return reply, err
 	}

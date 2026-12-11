@@ -26,6 +26,15 @@ type routeLaunch struct {
 	kernel  bool
 }
 
+func (l routeLaunch) release(stopped bool) {
+	if l.stop != nil {
+		l.stop()
+	}
+	if stopped {
+		l.cleanup()
+	}
+}
+
 type protectedModelRequest struct {
 	prompt, instructions, developer string
 	schema                          json.RawMessage
@@ -44,12 +53,7 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 		return "", turn, err
 	}
 	defer func() {
-		if launcher.stop != nil {
-			launcher.stop()
-		}
-		if !turn.exitUnverified {
-			launcher.cleanup()
-		}
+		launcher.release(!turn.exitUnverified)
 	}()
 	if !launcher.current() {
 		return "", turn, domain.Unavailable

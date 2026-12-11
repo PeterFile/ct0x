@@ -32,10 +32,10 @@ func (r *Registry) MachineModels() *MachineModelGateway {
 func (r *Registry) machineModels(options piMachineOptions) *MachineModelGateway {
 	base, _ := r.base.(*Provider)
 	r.mu.Lock()
-	if r.codexRoutes == nil && !r.closed && base != nil {
-		r.codexRoutes = newCodexRoutePool(base.prepareProtectedModel)
+	if r.protectedRoutes == nil && !r.closed && base != nil {
+		r.protectedRoutes = newProtectedRoutePool()
 	}
-	routes := r.codexRoutes
+	routes := r.protectedRoutes
 	r.mu.Unlock()
 	return &MachineModelGateway{
 		run: func(ctx context.Context, req protectedModelRequest) (machineModelReply, error) {
@@ -51,10 +51,11 @@ func (r *Registry) machineModels(options piMachineOptions) *MachineModelGateway 
 			if routes == nil {
 				return machineModelReply{state: domain.CompactionFailed}, domain.Unavailable
 			}
-			if backend := base.piMachineModel(base.piModelChoice(), options); backend != nil {
-				return backend(ctx, req)
+			setup := codexProtectedRoute(base.prepareProtectedModel)
+			if plan, current, ok := base.selectPiMachinePlan(base.piModelChoice()); ok {
+				setup = piProtectedRoute(plan, current, req, options)
 			}
-			return routes.run(ctx, req)
+			return routes.run(ctx, req, setup)
 		},
 	}
 }

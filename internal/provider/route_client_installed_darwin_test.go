@@ -73,7 +73,8 @@ func TestDarwinInstalledCodexRoutePool(t *testing.T) {
 	}
 	runDarwinInstalledModel(t, fixture, "pool", func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
 		var starts int
-		pool := newCodexRoutePool(func(lifetime context.Context) (routeLaunch, error) {
+		pool := newProtectedRoutePool()
+		setup := codexProtectedRoute(func(lifetime context.Context) (routeLaunch, error) {
 			starts++
 			return prepare(lifetime)
 		})
@@ -89,18 +90,18 @@ func TestDarwinInstalledCodexRoutePool(t *testing.T) {
 				prompt: marker, instructions: "Return a JSON object for this synthetic routing test.",
 				maxOutput: 128,
 				schema:    []byte(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`),
-			})
+			}, setup)
 			if err != nil || reply.state != domain.CompactionCompleted || reply.text != fixture.proposal || pool.worker == nil {
 				return fmt.Errorf("protected route did not complete: state=%q error=%w", reply.state, err)
 			}
-			identity := pool.worker.protocol.w.identity
+			identity := pool.worker.wire.identity
 			if previous != (domain.ProcessIdentity{}) && identity != previous {
 				return errors.New("second routing request did not reuse the original process")
 			}
 			previous = identity
 		}
-		if starts != 1 || len(pool.worker.used) != 2 {
-			return fmt.Errorf("process starts=%d distinct temporary sessions=%d", starts, len(pool.worker.used))
+		if starts != 1 || pool.worker.uses != 2 {
+			return fmt.Errorf("process starts=%d distinct temporary sessions=%d", starts, pool.worker.uses)
 		}
 		t.Logf("model requests=2, process starts=1, distinct temporary sessions=2")
 		if err := pool.close(); err != nil {
