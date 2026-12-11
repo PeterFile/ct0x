@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/provider"
@@ -110,7 +109,7 @@ func collaborationSetupWithWait(t *testing.T, workspaceWrite bool, description s
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{f.owner.ID},
+	f.message(t, domain.MessageInput{RecipientMemberIDs: []domain.ID{f.owner.ID},
 		Content: "讨论此草稿，先提请授权"}, key("discuss collaboration draft"))
 	discussion := f.next(t)
 	defer close(discussion.release)
@@ -288,139 +287,6 @@ func TestTaskCollaborationRESTAndChildMCP(t *testing.T) {
 	close(owner.release)
 }
 
-func TestLinkedDelegationRequiresOriginalAuthority(t *testing.T) {
-	f := collaborationSetup(t, false)
-	firstOwner := f.next(t)
-	close(firstOwner.release)
-	f.waitForSettled(t, firstOwner.identity.TurnID)
-	path, channel, api := f.path(), channelAPI(f.scope), f.server.Handler
-	detail := response[domain.TaskDetails](t, f.request("GET", path, "", "", ""), 200)
-	mandate := detail.Mandate
-	if mandate == nil || mandate.ThreadID != firstOwner.identity.ThreadID || mandate.OriginMessageID == "" || len(mandate.GrantIDs) != 0 {
-		t.Fatalf("expected a text mandate bound to the original topic and source: %+v", mandate)
-	}
-	var topic domain.MessageResult
-	sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{Content: "新话题：核查华北样本", ThreadID: f.fixtureTopic(t, "核查华北样本", "link topic").ThreadID, Routing: domain.RoutePublic}, "linked-topic", 201, &topic)
-	linkedScope := topic.Message.Scope
-	if linkedScope.ThreadID == mandate.ThreadID {
-		t.Fatal("expected separate origin and execution topics")
-	}
-	sliceRequest(t, api, "POST", path+"/work-inputs", domain.WorkInput{ThreadID: linkedScope.ThreadID, Content: "在这条话题中校对样本"}, "linked-work", 201, nil)
-	owner := f.next(t)
-	defer close(owner.release)
-	if owner.identity.Scope != linkedScope || owner.identity.MemberID != f.owner.ID || owner.identity.AttemptID == firstOwner.identity.AttemptID {
-		t.Fatalf("expected a new owner attempt in the linked topic: %+v", owner.identity)
-	}
-	newMember := func(name string, thread domain.ID) domain.Member {
-		t.Helper()
-		var member domain.Member
-		sliceRequest(t, api, "POST", channel+"/members", domain.MemberInput{Name: name, ProviderID: "test", Lifecycle: domain.Temporary,
-			ThreadID: thread}, name, 201, &member)
-		return member
-	}
-	originMember := newMember("仅起源话题成员", mandate.ThreadID)
-	linkedMember := newMember("仅执行话题成员", linkedScope.ThreadID)
-	delegatePath := path + "/delegations"
-	setPreparation := func(allow bool, k string) {
-		t.Helper()
-		sliceRequest(t, api, "PUT", channel+"/policy?thread_id="+string(linkedScope.ThreadID), domain.PolicyInput{
-			Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: allow, DiscussionBudget: 4,
-		}, k, 200, nil)
-	}
-	input := domain.DelegationInput{DelegateMemberID: linkedMember.ID, Question: "请校对华北样本"}
-	setPreparation(false, "disable-linked-preparation")
-	sliceRequest(t, api, "POST", delegatePath, input, "blocked-by-execution-policy", 403, nil)
-	setPreparation(true, "enable-linked-preparation")
-	sliceRequest(t, api, "POST", delegatePath, domain.DelegationInput{DelegateMemberID: originMember.ID, Question: input.Question}, "origin-only", 404, nil)
-	var delegation domain.WorkDelegation
-	sliceRequest(t, api, "POST", delegatePath, input, "delegate-in-linked-topic", 201, &delegation)
-	child := f.next(t)
-	defer close(child.release)
-	if delegation.Scope != linkedScope || delegation.AuthorAttemptID != owner.identity.AttemptID || child.identity.Scope != linkedScope ||
-		child.identity.MemberID != linkedMember.ID || child.identity.TaskID != f.task.ID {
-		t.Fatalf("delegation did not use the current owner attempt and topic: %+v, %+v", delegation, child.identity)
-	}
-	moveAuthority := func(thread domain.ID, k string) {
-		t.Helper()
-		sliceRequest(t, api, "POST", channel+"/threads/corrections", domain.ThreadCorrectionInput{MessageID: mandate.OriginMessageID, ThreadID: thread}, k, 201, nil)
-	}
-	moveAuthority(linkedScope.ThreadID, "move-authorization-to-execution-topic")
-	events := consoleEvents(t, f.fixture, linkedScope)
-	_ = drainConsoleEvents(events)
-	const deniedQuestion = "纠偏后重新委派样本"
-	body := fmt.Sprintf(`{"delegate_member_id":%q,"question":%q}`, f.child.ID, deniedQuestion)
-	denied := f.request("POST", delegatePath, body, "after-authority-correction", "")
-	if denied.Code != 412 || !strings.Contains(denied.Body.String(), `"code":"precondition_failed"`) {
-		t.Errorf("REST delegation after authority correction = %d %s, want 412 precondition_failed", denied.Code, denied.Body.String())
-	}
-	args := fmt.Sprintf(`{"idempotency_key":"report-linked-delegation","task_id":%q,"delegation_id":%q,"report":"已校对华北样本"}`, f.task.ID, delegation.ID)
-	deniedReport := f.tool(child, domain.MemberMCPPath, "handback_work", args)
-	if deniedReport.Code != 200 || !strings.Contains(deniedReport.Body.String(), `"isError":true`) || !strings.Contains(deniedReport.Body.String(), "precondition_failed") {
-		t.Errorf("MCP handback after authority correction = %d %s, want precondition_failed", deniedReport.Code, deniedReport.Body.String())
-	}
-	delegations := response[domain.Page[domain.WorkDelegation]](t, f.request("GET", delegatePath, "", "", ""), 200)
-	reports := response[domain.Page[domain.WorkReport]](t, f.request("GET", path+"/reports", "", "", ""), 200)
-	history := response[domain.Page[domain.Message]](t, f.request("GET", channel+"/messages?thread_id="+string(linkedScope.ThreadID), "", "", ""), 200)
-	if len(delegations.Items) != 1 || delegations.Items[0].ID != delegation.ID || len(reports.Items) != 0 ||
-		slices.ContainsFunc(history.Items, func(m domain.Message) bool { return m.Content == deniedQuestion }) {
-		t.Errorf("rejected collaboration persisted a delegation, report, or notice: delegations=%d, reports=%d", len(delegations.Items), len(reports.Items))
-	}
-	if slices.ContainsFunc(drainConsoleEvents(events), func(event domain.Event) bool { return event.Type == domain.EventDelivery }) {
-		t.Error("rejected collaboration published a delivery")
-	}
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		queued, err := r.WakeupQueue(20, domain.Wakeup{})
-		if slices.ContainsFunc(queued, func(w domain.Wakeup) bool { return w.Scope == linkedScope && w.MemberID == f.child.ID }) {
-			t.Error("rejected delegation queued a wakeup")
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if t.Failed() {
-		return
-	}
-	moveAuthority(mandate.ThreadID, "restore-authorization-to-origin")
-	report := toolResponse[domain.WorkReport](t, f.tool(child, domain.MemberMCPPath, "handback_work", args))
-	if report.DelegationID != delegation.ID || report.Scope != linkedScope {
-		t.Fatalf("restored authority did not permit the original delegated claim: %+v", report)
-	}
-}
-
-func TestLinkedAttemptRequiresOriginalPolicy(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		replaceOrigin bool
-		status        int
-	}{
-		{"shared current policy", false, 201},
-		{"origin policy replaced", true, 412},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			f.member(t, "文档负责人", domain.Permanent)
-			api, channel := sliceRoutes(t, f), channelAPI(f.scope)
-			policy := domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true, AllowPreparation: true, AllowAutoText: true}
-			sliceRequest(t, api, "PUT", channel+"/policy", policy, "allow-text", 200, nil)
-			var request, linked domain.MessageResult
-			workAPI := routeFixtureHTTP(api, fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "写调查记录"})
-			sliceRequest(t, workAPI, "POST", channel+"/messages", domain.MessageInput{Content: "请写调查记录。"}, "text-work", 201, &request)
-			if request.Task == nil {
-				t.Fatal("expected the channel policy to authorize the text task")
-			}
-			path := channel + "/tasks/" + string(request.Task.ID)
-			topic := f.fixtureTopic(t, "核对调查记录", "linked policy topic")
-			sliceRequest(t, api, "POST", channel+"/messages", domain.MessageInput{ThreadID: topic.ThreadID,
-				Content: "话题：核对调查记录", Routing: domain.RoutePublic}, "linked-topic", 201, &linked)
-			sliceRequest(t, api, "POST", path+"/work-inputs", domain.WorkInput{ThreadID: linked.Message.ThreadID, Content: "在这条话题核对调查记录"}, "linked-work", 201, nil)
-			if tc.replaceOrigin {
-				sliceRequest(t, api, "PUT", channel+"/policy?thread_id="+string(request.Message.ThreadID), policy, "replace-origin-policy", 200, nil)
-			}
-			sliceRequest(t, api, "POST", path+"/attempts", domain.AttemptInput{ThreadID: linked.Message.ThreadID}, "start-linked-attempt", tc.status, nil)
-		})
-	}
-}
-
 func TestDelegationRequiresHandbackPermission(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
@@ -447,7 +313,7 @@ func TestDelegationRequiresHandbackPermission(t *testing.T) {
 		t.Errorf("rejected delegation persisted: %+v", delegations.Items)
 	}
 	scope := f.scope
-	scope.ThreadID = f.task.ThreadID
+
 	history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: question})
 	if err != nil || len(history.Items) != 0 {
 		t.Errorf("rejected delegation published a notice: %+v (%v)", history.Items, err)
@@ -693,27 +559,36 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	owner := f.next(t)
 	path := f.path()
 	artifactsPath := strings.Split(path, "/tasks/")[0] + "/artifacts"
-	public := func(thread domain.ID, text string) domain.Message {
-		return f.message(t, domain.MessageInput{ThreadID: thread, Routing: domain.RoutePublic, Content: text}, key(text)).Message
+	public := func(text string) domain.Message {
+		t.Helper()
+		return f.message(t, domain.MessageInput{Content: text}, key(text)).Message
 	}
-	previousDiscussion := public(f.task.ThreadID, "约束：旧版讨论口径")
-	discussion := public(f.task.ThreadID, "约束：只用脱敏数据")
-	decision := public(f.task.ThreadID, "确认：保留城市字段")
-	plan := public(f.task.ThreadID, "计划：未经确认的试验方案")
-	chat := public(f.task.ThreadID, "这是同话题闲聊")
-	otherThread := f.fixtureTopic(t, "另一个测试话题", "unrelated verifier scope").ThreadID
-	if otherThread == f.task.ThreadID {
-		t.Fatal("unrelated topic shares the task thread")
+	previousDiscussion := public("约束：旧版讨论口径")
+	discussion := public("约束：只用脱敏数据")
+	decision := public("确认：保留城市字段")
+	plan := public("计划：未经确认的试验方案")
+	chat := public("这是同频道闲聊")
+	sameText := public(description)
+	other, err := f.s.CreateChannel(f.ctx, f.scope.ProjectID, domain.ChannelInput{Name: "非任务来源频道"}, key("unrelated verifier scope"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	private := public(otherThread, "约束：其他话题的私有口径")
-	sameText := public(f.task.ThreadID, description)
-	f.seedThreadFact(t, previousDiscussion, domain.ThreadConstraint, 1)
-	f.seedThreadFact(t, discussion, domain.ThreadConstraint, 1)
-	f.seedThreadFact(t, decision, domain.ThreadDecision, 2)
-	f.seedThreadFact(t, plan, domain.ThreadPlan, 3)
-	f.seedThreadFact(t, private, domain.ThreadConstraint, 1)
-	f.seedThreadFact(t, sameText, domain.ThreadConstraint, 4)
-	correctFactSource(t, f.fixture, sameText, private.Scope)
+	foreign := f.fixture
+	foreign.scope.ChannelID = other.ID
+	private := foreign.message(t, domain.MessageInput{Content: "约束：其他频道的私有口径"}, key("unrelated verifier message")).Message
+	seed := func(m domain.Message, kind domain.ContextFactKind, rev int64, slot int) {
+		t.Helper()
+		if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+			return tx.InsertContextFact(domain.ContextFact{Scope: f.scope, Kind: kind, Content: m.Content, TaskID: f.task.ID,
+				TaskRevision: 1, Revision: rev, Slot: slot, SourceMessageID: m.ID, SourceSequence: m.Sequence, ConfirmedAt: m.CreatedAt})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(previousDiscussion, domain.FactConstraint, 11, 1)
+	seed(discussion, domain.FactConstraint, 12, 1)
+	seed(decision, domain.FactDecision, 13, 2)
+	seed(plan, domain.FactPlan, 14, 3)
 
 	publish := func(text string, previous domain.ArtifactRef) domain.ArtifactVersion {
 		body := fmt.Sprintf(`{"name":"城市样本","content":%q,"task_id":%q,"artifact_id":%q,"expected_version_id":%q}`,
@@ -784,12 +659,7 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	}) {
 		t.Fatalf("current task input was not consumed by the owner attempt: %+v", inputs.Items)
 	}
-	moved := response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs",
-		`{"content":"已经纠偏到其他话题的原文"}`, "input-to-correct", ""), 201)
-	if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: moved.SourceMessageID, ThreadID: otherThread},
-		key("correct task input source")); err != nil {
-		t.Fatal(err)
-	}
+	late := public("较晚才出现的同频道无关消息")
 	later := publish("未提交的最新版本：上海", currentRef)
 	accept(currentSub, "review-with-old-evidence", 409)
 	requested := request(currentSub, "verify-current-revision")
@@ -816,7 +686,7 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 		t.Fatalf("verifier prompt lacks confirmed constraints or their sources %q: %s", missing, body)
 	}
 	for _, excluded := range []string{previousDiscussion.Content, plan.Content, chat.Content, private.Content, string(private.ID), string(sameText.ID),
-		oldInput.Constraint, oldInput.Content, string(oldInput.SourceMessageID), moved.Content, string(moved.SourceMessageID),
+		oldInput.Constraint, oldInput.Content, string(oldInput.SourceMessageID), late.Content, string(late.ID),
 		string(initial.ID), string(later.ID)} {
 		if strings.Contains(body, excluded) {
 			t.Fatalf("verifier prompt includes unrelated or superseded material %q: %s", excluded, body)
@@ -840,182 +710,6 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 		t.Fatalf("earlier verification was not retained as history: %+v", checks.Items)
 	}
 	accept(currentSub, "review-verified-current-submission", 201)
-}
-
-func TestIndependentVerifierUsesSubmittedAttemptThread(t *testing.T) {
-	f := collaborationSetup(t, false)
-	path := f.path()
-	a := f.task.ThreadID
-	public := func(thread domain.ID, content string) domain.Message {
-		return f.message(t, domain.MessageInput{ThreadID: thread, Content: content, Routing: domain.RoutePublic}, key(content)).Message
-	}
-	rootConstraint := public(a, "约束：起源话题只讨论华东样本")
-	rootChat := public(a, "起源话题的闲聊")
-	b := f.fixtureTopic(t, "华北样本交付", "northern sample submission").ThreadID
-	if b == a {
-		t.Fatal("the submitted revision must execute in a different topic")
-	}
-	scopeA, scopeB := f.scope, f.scope
-	scopeA.ThreadID, scopeB.ThreadID = a, b
-	if _, err := f.s.SavePolicy(f.ctx, scopeB, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true},
-		key("linked topic policy")); err != nil {
-		t.Fatal(err)
-	}
-	topicChat := public(b, "交付话题中无关的闲聊")
-	topicPlan := public(b, "计划：尚未确认的取样方案")
-	topicDecision := public(b, "确认：报告要保留城市列")
-	f.seedThreadFact(t, rootConstraint, domain.ThreadConstraint, 1)
-	f.seedThreadFact(t, topicPlan, domain.ThreadPlan, 3)
-	f.seedThreadFact(t, topicDecision, domain.ThreadDecision, 2)
-	addInput := func(thread domain.ID, content, constraint, k string) domain.TaskWorkInput {
-		t.Helper()
-		input := domain.WorkInput{ThreadID: thread, Content: content, Constraint: constraint}
-		if constraint != "" {
-			input.ConstraintMode = domain.ReplaceWorkConstraint
-		}
-		body, err := json.Marshal(input)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs", string(body), k, ""), 201)
-	}
-	request := func(sub domain.Submission, k string) domain.Verification {
-		t.Helper()
-		body := fmt.Sprintf(`{"submission_id":%q,"verifier_member_id":%q}`, sub.ID, f.child.ID)
-		return response[domain.Verification](t, f.request("POST", path+"/verification-requests", body, k, ""), 201)
-	}
-	record := func(run taskRun, k string) *httptest.ResponseRecorder {
-		return f.tool(run, verifierMCP, "record_verification", fmt.Sprintf(`{"idempotency_key":%q,"outcome":"passed","evidence":"已核对提交的样本及本版约束"}`, k))
-	}
-	review := func(sub domain.Submission, k string, status int) domain.Review {
-		t.Helper()
-		body := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
-		return response[domain.Review](t, f.request("POST", path+"/reviews", body, k, ""), status)
-	}
-
-	firstOwner := f.next(t)
-	first := f.submitForVerification(t, firstOwner, []domain.ArtifactRef{})
-	request(first, "verify-first-topic")
-	firstVerifier := f.next(t)
-	toolResponse[domain.Verification](t, record(firstVerifier, "first-pass"))
-
-	superseded := addInput(b, "已被替换的旧任务输入", "先看天津样本", "superseded-input")
-	const constraint = "约束：只使用北京和河北的样本"
-	currentConstraint := addInput(b, constraint, constraint, "current-linked-constraint")
-	selected := addInput(b, "本版补充输入：逐行核对北京和河北", "", "selected-input")
-	rootInput := addInput(a, "起源话题中未选入交付的工作输入", "", "root-input")
-	if selected.TaskRevision != first.TaskRevision+2 || selected.TaskRevision != rootInput.TaskRevision {
-		t.Fatalf("linked chat did not revise the task: first=%d, B=%d, A=%d", first.TaskRevision, selected.TaskRevision, rootInput.TaskRevision)
-	}
-	if rejected := record(firstVerifier, "stale-pass"); !strings.Contains(rejected.Body.String(), "precondition_failed") {
-		t.Fatalf("stale verifier still able to record a result: %d %s", rejected.Code, rejected.Body.String())
-	}
-	review(first, "review-superseded-submission", 412)
-	close(firstVerifier.release)
-	close(firstOwner.release)
-
-	owner := f.next(t)
-	if owner.identity.ThreadID != b || owner.identity.MemberID != f.owner.ID || owner.identity.AttemptID == first.AttemptID ||
-		!strings.Contains(owner.request.Prompt, constraint) || !strings.Contains(owner.request.Prompt, selected.Content) {
-		t.Fatalf("owner did not execute the revised work in the linked topic: %+v\n%s", owner.identity, owner.request.Prompt)
-	}
-	current := f.submitForVerification(t, owner, []domain.ArtifactRef{})
-	close(owner.release)
-	f.waitForSettled(t, owner.identity.TurnID)
-	review(current, "review-with-old-pass", 409)
-
-	newVerifier := func(name string, thread domain.Scope) domain.Member {
-		t.Helper()
-		member, err := f.s.SaveMember(f.ctx, thread, "", domain.MemberInput{
-			Name: name, ProviderID: "test", Lifecycle: domain.Temporary,
-		}, key(name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return member
-	}
-	originVerifier := newVerifier("仅起源话题验证成员", scopeA)
-	linkedVerifier := newVerifier("仅交付话题验证成员", scopeB)
-	candidatesPath := path + "/verification-candidates?submission_id="
-	response[any](t, f.request("GET", candidatesPath+string(first.ID), "", "", ""), 412)
-	candidatesPath += string(current.ID)
-	for _, suffix := range []string{"", "&thread_id=" + string(scopeB.ThreadID)} {
-		candidates := response[domain.Page[domain.Member]](t, f.request("GET", candidatesPath+suffix, "", "", ""), 200)
-		has := func(id domain.ID) bool {
-			return slices.ContainsFunc(candidates.Items, func(member domain.Member) bool { return member.ID == id })
-		}
-		if !has(linkedVerifier.ID) || has(originVerifier.ID) {
-			t.Errorf("verifier candidates outside submitted topic: %+v", candidates.Items)
-		}
-	}
-	response[any](t, f.request("GET", candidatesPath+"&thread_id="+string(scopeA.ThreadID), "", "", ""), 404)
-
-	pending := request(current, "verify-linked-submission")
-	verifier := f.next(t)
-	defer close(verifier.release)
-	_, body, _ := strings.Cut(verifier.request.Prompt, "\n")
-	var packet struct {
-		SubmissionID domain.ID `json:"submission_id"`
-		TaskRevision int64     `json:"task_revision"`
-		Summary      string    `json:"summary"`
-	}
-	if err := json.Unmarshal([]byte(body), &packet); err != nil || packet.SubmissionID != current.ID ||
-		packet.TaskRevision != selected.TaskRevision || packet.Summary != current.Summary {
-		t.Fatalf("work packet did not identify the saved submission: %s (%v)", body, err)
-	}
-	for _, want := range []string{constraint, string(currentConstraint.SourceMessageID), selected.Content, string(selected.SourceMessageID),
-		topicDecision.Content, string(topicDecision.ID)} {
-		if !strings.Contains(body, want) {
-			t.Errorf("verifier packet missing linked work %q: %s", want, body)
-		}
-	}
-	for _, exclude := range []string{rootConstraint.Content, rootChat.Content, rootInput.Content, topicChat.Content, topicPlan.Content,
-		superseded.Content, superseded.Constraint} {
-		if strings.Contains(body, exclude) {
-			t.Errorf("verifier packet includes unrelated or superseded work %q: %s", exclude, body)
-		}
-	}
-	if t.Failed() {
-		return
-	}
-	identity, err := f.s.AuthenticateVerifier(f.ctx, verifier.request.MCPToken)
-	if err != nil || identity.Scope != scopeB || identity.MemberID != f.child.ID {
-		t.Fatalf("verifier was not bound to the submitted execution scope and member: %+v %s %v", identity.Scope, identity.MemberID, err)
-	}
-	rootVerifier, err := f.s.SaveMember(f.ctx, scopeA, "", domain.MemberInput{Name: "仅起源话题的验证者", ProviderID: "test",
-		Lifecycle: domain.Temporary}, key("root-only verifier"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	response[any](t, f.requestVerifier(current, rootVerifier.ID), 404)
-	detail := response[domain.TaskDetails](t, f.request("GET", path, "", "", ""), 200)
-	if detail.Mandate == nil || detail.Mandate.OriginMessageID == "" {
-		t.Fatal("linked work must retain its original authorization source")
-	}
-	moveAuthorization := func(thread domain.ID, k string) {
-		t.Helper()
-		if _, err := f.s.CorrectThread(f.ctx, f.scope,
-			domain.ThreadCorrectionInput{MessageID: detail.Mandate.OriginMessageID, ThreadID: thread}, key(k)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	moveAuthorization(b, "correct original authorization")
-	response[any](t, f.requestVerifier(current, f.child.ID), 412)
-	if rejected := record(verifier, "pass-after-authority-correction"); !strings.Contains(rejected.Body.String(), "precondition_failed") {
-		t.Fatalf("verifier still used the displaced authority: %d %s", rejected.Code, rejected.Body.String())
-	}
-	moveAuthorization(a, "restore original authorization location")
-	passed := toolResponse[domain.Verification](t, record(verifier, "linked-pass"))
-	if passed.SubmissionID != current.ID || passed.TaskRevision != current.TaskRevision || passed.RequestID != pending.ID ||
-		passed.VerifierID != f.child.ID || passed.AttemptID == current.AttemptID || passed.TurnID == owner.identity.TurnID ||
-		passed.Outcome != domain.VerificationPassed {
-		t.Fatalf("verification receipt did not bind independent evidence to the current submission: %+v", passed)
-	}
-	accepted := review(current, "review-verified-linked-submission", 201)
-	if accepted.SubmissionID != current.ID || accepted.TaskRevision != current.TaskRevision || accepted.ReviewedBy != domain.LocalUser ||
-		accepted.Outcome != domain.ReviewAccepted {
-		t.Fatalf("review did not bind the local user's decision to the current submission: %+v", accepted)
-	}
 }
 
 func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
@@ -1232,16 +926,16 @@ func TestTaskLocalRunsPreserveMemberSession(t *testing.T) {
 			defer close(owner.release)
 
 			scope := f.scope
-			scope.ThreadID = f.task.ThreadID
+
 			chat := func(content string) domain.MessageResult {
-				return f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RouteDirect,
+				return f.message(t, domain.MessageInput{
 					RecipientMemberIDs: []domain.ID{f.child.ID}, Content: content}, key(content))
 			}
 			memberSession := func() (session domain.Session) {
 				t.Helper()
 				if err := f.db.View(f.ctx, func(r domain.Reader) error {
 					var err error
-					session, err = r.MemberSession(scope, f.child.ID)
+					session, err = r.MemberSession(scope, f.child.ID, "")
 					return err
 				}); err != nil {
 					t.Fatal(err)

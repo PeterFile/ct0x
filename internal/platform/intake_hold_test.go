@@ -14,9 +14,9 @@ import (
 func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 	f := newFixture(t)
 	owner, other := f.member(t, "负责人", domain.Permanent), f.member(t, "旁听者", domain.Permanent)
-	goal := f.message(t, domain.MessageInput{Content: "目标：校验导出表头", Routing: domain.RoutePublic}, key("hold goal")).Message
+	goal := f.message(t, domain.MessageInput{Content: "目标：校验导出表头"}, key("hold goal")).Message
 	content := "先不要执行。@旁听者 只是正文里的名字。"
-	in := domain.MessageInput{ThreadID: goal.ThreadID, Content: content, Routing: domain.RouteDefault, RecipientMemberIDs: []domain.ID{owner.ID, owner.ID}}
+	in := domain.MessageInput{Content: content, RecipientMemberIDs: []domain.ID{owner.ID, owner.ID}}
 	spec := fixtureRouteSpec{Intent: routeproposal.HoldWork, Goal: "暂停已讨论的工作"}
 	held := f.routedMessage(t, in, key("held with mention"), spec)
 	retry := f.routedMessage(t, in, key("held with mention"), spec)
@@ -29,15 +29,6 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 	}
 	if held.Task != nil || held.Decision != nil {
 		t.Error("a request to hold admitted work or opened a decision")
-	}
-	in.RecipientMemberIDs, in.Routing = nil, domain.RouteDefault
-	unaddressed := f.routedMessage(t, in, key("held without mention"), spec)
-	in.RecipientMemberIDs, in.Routing = []domain.ID{owner.ID}, domain.RoutePublic
-	public := f.message(t, in, key("public with mention"))
-	for _, m := range []domain.MessageResult{unaddressed, public} {
-		if m.Message.ID == "" || len(m.Deliveries) != 0 || m.Task != nil || m.Decision != nil {
-			t.Error("a visible hold without a directed route had delivery or work effects")
-		}
 	}
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
 		persisted, err := r.Delivery(goal.Scope, delivery.ID)
@@ -97,7 +88,7 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				responder = f.member(t, "受邀讨论成员", domain.Permanent)
 			}
 			grant := writeGrant(t, f, worker.ID, "investigation directory")
-			topic := f.publicTopicMessage(t, "新话题：导出表头", "导出表头", "hold topic").Message
+			topic := f.message(t, domain.MessageInput{Content: "新话题：导出表头"}, key("hold topic")).Message
 			if _, err := f.s.SavePolicy(f.ctx, topic.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxInviteHops: 1, DiscussionBudget: 1,
 				Investigation: &domain.InvestigationRule{Keywords: []string{"只有表头"}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation rule")); err != nil {
 				t.Fatal(err)
@@ -138,7 +129,7 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				result <- err
 				return receipt, err
 			}
-			in := domain.MessageInput{ThreadID: topic.ThreadID, Content: hold, Routing: domain.RouteDefault, RecipientMemberIDs: []domain.ID{reporter.ID}}
+			in := domain.MessageInput{Content: hold, RecipientMemberIDs: []domain.ID{reporter.ID}}
 			spec := fixtureRouteSpec{Intent: tc.intent}
 			if tc.modelSpeaker {
 				if _, err := f.s.ReprobeProviders(f.ctx); err != nil {

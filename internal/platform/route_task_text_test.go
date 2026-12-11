@@ -3,7 +3,6 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 
@@ -16,8 +15,8 @@ func TestRoutedTaskTextSnapshotsCurrentUserCriterion(t *testing.T) {
 	const criterion = "每项都要能追溯到原始记录"
 	const goal = "整理样本登记表"
 	out := f.routedMessage(t, domain.MessageInput{
-		ThreadID: scope.ThreadID, Content: "请整理样本。验收：" + criterion, RecipientMemberIDs: []domain.ID{owner.ID},
-	}, key("current message criterion"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: goal, AcceptanceQuote: criterion})
+		Content: "请整理样本。验收：" + criterion, RecipientMemberIDs: []domain.ID{owner.ID},
+	}, key("current message criterion"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal, AcceptanceQuote: criterion})
 	if out.Task == nil || out.Task.Acceptance != criterion || !strings.Contains(out.Task.Description, "目标摘要："+goal) {
 		t.Fatalf("missing task text snapshot: %+v", out)
 	}
@@ -42,45 +41,7 @@ func TestRoutedTaskTextSnapshotsCurrentUserCriterion(t *testing.T) {
 	}
 }
 
-func TestRoutedTaskTextRejectsMoveAndReturnBeforeApproval(t *testing.T) {
-	f, owner, _, current, other := verifierSourceFixture(t, false)
-	const quote = "报表必须列出原始记录编号"
-	criterion := f.message(t, domain.MessageInput{
-		ThreadID: current.ThreadID, Content: "验收：" + quote, Routing: domain.RoutePublic,
-	}, key("pending criterion")).Message
-	out := f.routedMessage(t, domain.MessageInput{
-		ThreadID: current.ThreadID, Content: "整理本月单据", RecipientMemberIDs: []domain.ID{owner.ID},
-	}, key("pending task"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理单据",
-		AcceptanceText: criterion.Content, AcceptanceQuote: quote})
-	if out.Task != nil || out.Decision == nil || out.Decision.Question.RequestedTask == nil ||
-		out.Decision.Question.RequestedTask.Acceptance != quote {
-		t.Fatalf("expected a decision fenced by the criterion: %+v", out)
-	}
-	correctFactSource(t, f, criterion, other)
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		decision, err := r.Decision(out.Decision.ID)
-		if err == nil && decision.Status != domain.DecisionWithdrawn {
-			t.Errorf("decision remained open after its original criterion left the topic: %+v", decision)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	back, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: criterion.ID, ThreadID: current.ThreadID}, key("return criterion"))
-	if err != nil || back.PreviousThreadID != other.ThreadID || back.ThreadID != current.ThreadID {
-		t.Fatalf("could not return the criterion to its topic: %+v, %v", back, err)
-	}
-	choice := 0
-	if _, err := f.s.AnswerDecision(f.ctx, out.Decision.ID, domain.AnswerInput{Version: out.Decision.Version, OptionIndex: &choice}, key("stale criterion approval")); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("approval accepted a stale criterion source: %v", err)
-	}
-	tasks, err := f.s.Tasks(f.ctx, current, domain.PageQuery{})
-	if err != nil || len(tasks.Items) != 0 {
-		t.Fatalf("stale approval admitted tasks: %+v, %v", tasks, err)
-	}
-}
-
-func TestRoutedTaskTextExcludesOtherTopicAndAgentSources(t *testing.T) {
+func TestRoutedTaskTextExcludesOtherChannelAndAgentSources(t *testing.T) {
 	const quote = "其他话题的内部审批原话"
 	const memberQuote = "Agent 提议使用的验收策略"
 	var selected domain.Message
@@ -97,15 +58,20 @@ func TestRoutedTaskTextExcludesOtherTopicAndAgentSources(t *testing.T) {
 			t.Errorf("router did not separate semantic context from local-user sources: %s", req.Prompt())
 		}
 		return routeproposal.Proposal{
-			Intent: routeproposal.RequestWork, GoalSummary: "生成本话题报表", Topic: routeproposal.Topic{Kind: routeproposal.Timeline},
+			Intent: routeproposal.NewWork, GoalSummary: "生成本话题报表",
 			Workspace:  routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged},
 			Acceptance: &routeproposal.AcceptanceCriterion{MessageID: selected.ID, Quote: selected.Content},
 		}, nil
 	}), "")
 	owner := f.member(t, "任务执行者", domain.Permanent)
-	current := f.fixtureTopic(t, "当前话题", "text scope current")
-	other := f.fixtureTopic(t, "其他话题", "text scope other")
-	foreign := f.message(t, domain.MessageInput{ThreadID: other.ThreadID, Content: quote, Routing: domain.RoutePublic}, key("foreign criterion")).Message
+	current := f.scope
+	other, err := f.s.CreateChannel(f.ctx, f.scope.ProjectID, domain.ChannelInput{Name: "其他频道"}, key("text scope other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignFixture := f
+	foreignFixture.scope.ChannelID = other.ID
+	foreign := foreignFixture.message(t, domain.MessageInput{Content: quote}, key("foreign criterion")).Message
 	var member domain.Message
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		var err error
@@ -120,7 +86,7 @@ func TestRoutedTaskTextExcludesOtherTopicAndAgentSources(t *testing.T) {
 	}
 	for i, source := range []domain.Message{foreign, member} {
 		selected = source
-		out := f.message(t, domain.MessageInput{ThreadID: current.ThreadID, Content: "请按这次要求汇总", RecipientMemberIDs: []domain.ID{owner.ID}}, key("untrusted "+string(source.ID)))
+		out := f.routedMessage(t, domain.MessageInput{Content: "请按这次要求汇总"}, key("untrusted "+string(source.ID)), fixtureRouteSpec{Intent: routeproposal.NewWork})
 		if out.Task != nil || out.Decision != nil || out.Message.Route == nil || out.Message.Route.Status != domain.MessageRouteUnavailable {
 			t.Fatalf("untrusted criterion %d survived engine snapshot validation: %+v", i, out)
 		}

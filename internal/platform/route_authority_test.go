@@ -39,7 +39,7 @@ func (route directoryRouter) ProposeMessageRoute(_ context.Context, request rout
 	}
 	spec := route(input.Message)
 	if spec.intent == "" {
-		spec.intent = routeproposal.RequestWork
+		spec.intent = routeproposal.NewWork
 	}
 	need := routeproposal.NoWorkspaceNeed
 	if spec.operation == domain.WorkspaceWrite {
@@ -71,9 +71,9 @@ func (route directoryRouter) ProposeMessageRoute(_ context.Context, request rout
 		clarification = "请先确认本次工作的目录范围"
 	}
 	frame, err := json.Marshal(map[string]any{
-		"intent": spec.intent, "topic": map[string]any{"kind": routeproposal.Timeline, "candidate_ref": nil, "new_title": nil},
+		"action": spec.intent, "task_ref": nil, "speaker_ref": nil, "reason": "匹配测试请求",
 		"objective_ref": nil, "acceptance_criterion": nil,
-		"goal_summary": "测试记录中的自然语言请求", "speaker_refs": []string{}, "workspace_need": need,
+		"goal_summary": "测试记录中的自然语言请求", "workspace_need": need,
 		"workspace_target": map[string]any{"kind": spec.target, "root_ref": root}, "directory_limit": spec.limit, "clarification": clarification,
 	})
 	if err != nil {
@@ -171,11 +171,11 @@ func TestRoutedBeginWorkPreservesExistingAuthorityAndCannotCreateIt(t *testing.T
 	f := newFixtureWithRouter(t, directoryRouter(func(text string) directoryRoute {
 		switch text {
 		case analyze:
-			return directoryRoute{intent: routeproposal.BeginWork, operation: domain.WorkspaceWrite}
+			return directoryRoute{intent: routeproposal.ContinueTask, operation: domain.WorkspaceWrite}
 		case request:
 			return directoryRoute{operation: domain.WorkspaceWrite}
 		default:
-			return directoryRoute{intent: routeproposal.BeginWork}
+			return directoryRoute{intent: routeproposal.ContinueTask}
 		}
 	}), projectRoot)
 	worker := f.member(t, "执行成员", domain.Permanent)
@@ -224,7 +224,7 @@ func TestRoutedCrossScopeQuoteFailsBeforeModelCall(t *testing.T) {
 		return directoryRoute{operation: domain.WorkspaceWrite}
 	}), root)
 	oldScope := f.scope
-	older := f.message(t, domain.MessageInput{Content: "上次未授权的目录讨论", Routing: domain.RoutePublic}, key("older"))
+	older := f.message(t, domain.MessageInput{Content: "上次未授权的目录讨论"}, key("older"))
 	channel, err := f.s.CreateChannel(f.ctx, oldScope.ProjectID, domain.ChannelInput{Name: "另一频道"}, key("another"))
 	if err != nil {
 		t.Fatal(err)
@@ -260,8 +260,8 @@ func TestRoutedConstraintStaysInEffectUntilStructuredReplacement(t *testing.T) {
 		t.Fatalf("authorized request did not create a task: %+v", start)
 	}
 	s := start.Message.Scope
-	f.message(t, domain.MessageInput{Content: deny, ThreadID: s.ThreadID}, key("deny directory"))
-	f.message(t, domain.MessageInput{Content: "输出时列明证据", ThreadID: s.ThreadID}, key("additional constraint"))
+	f.message(t, domain.MessageInput{Content: deny}, key("deny directory"))
+	f.message(t, domain.MessageInput{Content: "输出时列明证据"}, key("additional constraint"))
 	if _, err := f.s.StartAttempt(f.ctx, s, start.Task.ID, domain.AttemptInput{}, key("try restricted task")); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("model appendix removed a prior directory restriction: %v", err)
 	}
@@ -272,32 +272,6 @@ func TestRoutedConstraintStaysInEffectUntilStructuredReplacement(t *testing.T) {
 	}
 	if _, err := f.s.StartAttempt(f.ctx, s, start.Task.ID, domain.AttemptInput{}, key("start after task constraint replacement")); err != nil {
 		t.Fatalf("a structured human replacement left a stale restriction: %v", err)
-	}
-}
-
-func TestRoutedMandateDoesNotFollowARequestMovedBackToTopic(t *testing.T) {
-	root := t.TempDir()
-	f := newFixtureWithRouter(t, fixedDirectoryRouter(domain.WorkspaceWrite), root)
-	worker := f.member(t, "目录成员", domain.Permanent)
-	grantDirectoryForRoute(t, f, worker.ID, root, "scope")
-	authorizeRoutePolicy(t, f)
-	source := f.message(t, domain.MessageInput{Content: "在当前项目补齐测试"}, key("route to physical topic"))
-	if source.Task == nil {
-		t.Fatalf("authorized task missing: %+v", source)
-	}
-	old := source.Message.Scope
-	other := domain.Thread{ID: "comparison-thread", Scope: f.scope, TopicKey: "comparison", Title: "旁支", Status: domain.ThreadOpen, CreatedAt: source.Message.CreatedAt}
-	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { return tx.SaveThread(other) }); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: source.Message.ID, ThreadID: other.ID}, key("move authority")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: source.Message.ID, ThreadID: old.ThreadID}, key("move authority back")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.StartAttempt(f.ctx, old, source.Task.ID, domain.AttemptInput{}, key("invalidated source")); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("authorization was restored by moving its source back: %v", err)
 	}
 }
 
@@ -411,59 +385,5 @@ func TestRoutedDiscussionWithReadNeedUsesOnlyReadAuthority(t *testing.T) {
 	got, readErr := os.ReadFile(path)
 	if !errors.Is(err, domain.Forbidden) || readErr != nil || string(got) != original {
 		t.Fatalf("read-only proposal acquired a write: %v, %v, %q", err, readErr, got)
-	}
-}
-
-func TestRoutedMovedConstraintStillFencesOriginalMandate(t *testing.T) {
-	root := t.TempDir()
-	f := newFixtureWithRouter(t, fixedDirectoryRouter(domain.WorkspaceWrite), root)
-	worker := f.member(t, "目录成员", domain.Permanent)
-	grantDirectoryForRoute(t, f, worker.ID, root, "scope")
-	authorizeRoutePolicy(t, f)
-	source := f.message(t, domain.MessageInput{Content: "修复当前项目的测试"}, key("scoped work"))
-	if source.Task == nil {
-		t.Fatalf("authorized task missing: %+v", source)
-	}
-	scope := source.Message.Scope
-	restrict := func(message string, limit domain.WorkDirectoryLimit) domain.TaskWorkInput {
-		t.Helper()
-		out, err := f.s.AddWorkInput(f.ctx, scope, source.Task.ID, domain.WorkInput{Content: message, Constraint: message,
-			ConstraintMode: domain.AppendWorkConstraint, DirectoryLimit: limit}, key(message))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-	denied := restrict("本轮不要读取任何目录", domain.WorkNoDirectory)
-	safe := restrict("补充说明要写出原因", domain.WorkDirectoryUnchanged)
-	other := domain.Thread{ID: "review-thread", Scope: f.scope, TopicKey: "review", Title: "复核", Status: domain.ThreadOpen, CreatedAt: source.Message.CreatedAt}
-	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { return tx.SaveThread(other) }); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: denied.SourceMessageID, ThreadID: other.ID}, key("move only restriction")); err != nil {
-		t.Fatal(err)
-	}
-	var shown []domain.ThreadFact
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		var err error
-		shown, err = r.ThreadState(scope, source.Task.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if slices.ContainsFunc(shown, func(fact domain.ThreadFact) bool { return fact.SourceMessageID == denied.SourceMessageID }) ||
-		!slices.ContainsFunc(shown, func(fact domain.ThreadFact) bool { return fact.SourceMessageID == safe.SourceMessageID }) {
-		t.Fatalf("timeline evidence unexpectedly exposed or discarded: %+v", shown)
-	}
-	if _, err := f.s.StartAttempt(f.ctx, scope, source.Task.ID, domain.AttemptInput{}, key("start after scope move")); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("moving one of several constraints restored authority: %v", err)
-	}
-	const updated = "已复核本次约束，仍需修复当前项目"
-	if _, err := f.s.AddWorkInput(f.ctx, scope, source.Task.ID, domain.WorkInput{Content: updated, Constraint: updated,
-		ConstraintMode: domain.ReplaceWorkConstraint, DirectoryLimit: domain.WorkDirectoryUnchanged}, key("human reapproval")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.s.StartAttempt(f.ctx, scope, source.Task.ID, domain.AttemptInput{}, key("start after explicit replacement")); err != nil {
-		t.Fatalf("legitimate replacement left original authority blocked: %v", err)
 	}
 }
