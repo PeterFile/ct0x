@@ -14,13 +14,13 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 	author := f.member(t, "修复成员", domain.Permanent)
 	member := f.member(t, "接手成员", domain.Permanent)
 	other := f.member(t, "其他成员", domain.Permanent)
-	origin := f.savedChannelMessage(t, "新话题：导出兼容故障。", "导出兼容故障。", "origin").Message
+	origin := storedVerificationSource(t, f, domain.MessageInput{Content: "导出兼容故障。"}, key("origin"))
 	outside := f
 	outside.scope = f.fixtureChannel(t, "无关告警", "other-channel")
 	outsideMember := outside.member(t, member.Name, domain.Permanent)
-	confirmation := f.message(t, domain.MessageInput{
+	confirmation := storedVerificationSource(t, f, domain.MessageInput{
 		Content: "确认：临时采用旧版。", ReplyToMessageID: origin.ID,
-	}, key("confirmation")).Message
+	}, key("confirmation"))
 	experience, err := f.s.SaveExperience(f.ctx, f.scope.ProjectID, domain.ExperienceInput{
 		ChannelID: f.scope.ChannelID, Problem: "导出兼容", Decision: "暂用旧版", Component: "csv", ApplicableVersion: "v1",
 		OriginalMessageID: origin.ID, ConfirmationMessageID: confirmation.ID,
@@ -34,7 +34,7 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 		key("permit text repair")); err != nil {
 		t.Fatal(err)
 	}
-	complete := func(memberID, triggerID domain.ID) (domain.RunRequest, domain.AgentRun) {
+	complete := func(memberID, triggerID, taskID domain.ID) (domain.RunRequest, domain.AgentRun) {
 		t.Helper()
 		req := nextRun(t, f.p)
 		var completed domain.AgentRun
@@ -44,7 +44,8 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, item := range runs.Items {
-				if item.Trigger != nil && item.Trigger.ID == triggerID && item.State == domain.RunSucceeded {
+				matched := taskID != "" && item.TaskID == taskID || triggerID != "" && item.Trigger != nil && item.Trigger.ID == triggerID
+				if matched && item.State == domain.RunSucceeded {
 					completed = item
 					return true
 				}
@@ -53,9 +54,9 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 		})
 		return req, completed
 	}
-	goal := f.message(t, domain.MessageInput{
+	goal := storedVerificationSource(t, f, domain.MessageInput{
 		Content: "目标：修复旧版 CSV 导出兼容。", ReplyToMessageID: origin.ID,
-	}, key("repair goal")).Message
+	}, key("repair goal"))
 	work := f.routedMessage(t, domain.MessageInput{
 		Content: "请完成现有兼容修复说明。", ReplyToMessageID: goal.ID,
 	}, key("repair start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "完成现有兼容修复说明", SpeakerNames: []string{author.Name}})
@@ -66,7 +67,7 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, attemptRun := complete(author.ID, work.Message.ID)
+	_, attemptRun := complete(author.ID, "", work.Task.ID)
 	if attemptRun.Attempt == nil {
 		t.Fatal("repair task has no completed attempt")
 	}
@@ -97,9 +98,9 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	retirement := f.message(t, domain.MessageInput{
+	retirement := storedVerificationSource(t, f, domain.MessageInput{
 		Content: "决定：停用旧版。", ReplyToMessageID: origin.ID,
-	}, key("retirement")).Message
+	}, key("retirement"))
 	if _, err := f.s.RetireExperience(f.ctx, f.scope.ProjectID, experience.ID, domain.RetireExperienceInput{
 		RetirementMessageID: retirement.ID, ReplacementVersion: "v2", Artifact: &ref,
 		TaskID: work.Task.ID, SubmissionID: submission.ID, ReviewID: review.ID,
@@ -124,10 +125,12 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 
 	request := func(content string) (domain.RunRequest, []domain.ToolReadArtifactInput) {
 		t.Helper()
-		trigger := f.message(t, domain.MessageInput{
-			Content: content, ReplyToMessageID: origin.ID, RecipientMemberIDs: []domain.ID{member.ID},
-		}, key(content))
-		run, _ := complete(member.ID, trigger.Message.ID)
+		trigger, err := f.s.ShareExperience(f.ctx, scope.ProjectID, experience.ID,
+			domain.ShareExperienceInput{ChannelID: scope.ChannelID, RecipientMemberID: member.ID}, key(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, _ := complete(member.ID, trigger.Message.ID, "")
 		var packet struct {
 			ContextState struct {
 				Experience []domain.ProjectExperience     `json:"experience"`

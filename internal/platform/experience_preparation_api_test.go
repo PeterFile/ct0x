@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -32,18 +33,18 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 
 	channel := channelAPI(f.scope)
 	taskPath := channel + "/tasks/" + string(task.ID)
-	postPublic := func(key, text string, reply domain.ID) domain.Message {
+	postSource := func(key, text string, reply domain.ID) domain.Message {
 		t.Helper()
 		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", key, "",
-			domain.MessageInput{Content: text, ReplyToMessageID: reply}), http.StatusCreated).Message
+			domain.MessageInput{Content: text, ReplyToMessageID: reply, RecipientMemberIDs: []domain.ID{"unavailable-fixture-recipient"}}), http.StatusCreated).Message
 	}
-	negated := postPublic("negated", "确认：不保留旧版导出器。", origin.ID)
-	retracted := postPublic("retracted", "撤回确认：保留旧版导出器。", origin.ID)
-	otherSource := postPublic("other-source", "另查新版导出器的列顺序。", origin.ID)
-	quoted := postPublic("quoted", "同事说过“确认保留旧版导出器”。", origin.ID)
-	historical := postPublic("historical", "上个月确认保留旧版导出器。", origin.ID)
-	question := postPublic("question", "确认保留旧版导出器？", origin.ID)
-	confirmation := postPublic("confirm", "确认保留旧版导出器。", origin.ID)
+	negated := postSource("negated", "确认：不保留旧版导出器。", origin.ID)
+	retracted := postSource("retracted", "撤回确认：保留旧版导出器。", origin.ID)
+	otherSource := postSource("other-source", "另查新版导出器的列顺序。", origin.ID)
+	quoted := postSource("quoted", "同事说过“确认保留旧版导出器”。", origin.ID)
+	historical := postSource("historical", "上个月确认保留旧版导出器。", origin.ID)
+	question := postSource("question", "确认保留旧版导出器？", origin.ID)
+	confirmation := postSource("confirm", "确认保留旧版导出器。", origin.ID)
 	libraryResponse[domain.Attempt](t, libraryRequest(t, api, http.MethodPost, taskPath+"/attempts", "retry-attempt", "",
 		domain.AttemptInput{}), http.StatusCreated)
 	turn = fixtureListener.next(t)
@@ -195,7 +196,16 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 		t.Fatalf("expected one channel with original discussion at %s, then the review at %s, then new discussion at %s",
 			origin.CreatedAt.Format(time.RFC3339Nano), review.CreatedAt.Format(time.RFC3339Nano), later.CreatedAt.Format(time.RFC3339Nano))
 	}
-	t.Logf("formal acceptance at %s precedes the new discussion at %s", review.CreatedAt.Format(time.RFC3339Nano), later.CreatedAt.Format(time.RFC3339Nano))
+	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.AdvanceMessageRouteForTest(f.ctx, f.scope, later.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: later.ID}); err != nil || len(page.Items) != 1 ||
+		page.Items[0].Route == nil || page.Items[0].Route.Status != domain.MessageRouteResolved {
+		t.Fatalf("accepted-result discussion was not routed: %+v, %v", page, err)
+	}
 	turn = fixtureListener.next(t)
 	fromReview := args
 	fromReview.IdempotencyKey, fromReview.ConfirmationMessageID = "unrelated-review-conclusion", ""
@@ -384,16 +394,26 @@ func approvePreparationParent(t *testing.T, f fixture, api *http.Server) (domain
 	libraryResponse[domain.Policy](t, libraryRequest(t, api, http.MethodPut, path+"/policy", "preparation", "", domain.PolicyInput{
 		Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxAdmissions: 2}), http.StatusOK)
 	const goal = "目标：核对旧版 CSV 导出"
-	workAPI := routeFixtureAPI(f, api, fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal})
-	work := libraryResponse[domain.MessageResult](t, libraryRequest(t, workAPI, http.MethodPost, path+"/messages", "start", "",
+	spec := fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal}
+	fixtureRoutes.Store(goal, spec)
+	defer fixtureRoutes.Delete(goal)
+	work := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, path+"/messages", "start", "",
 		domain.MessageInput{Content: goal}), http.StatusCreated)
 	origin := work.Message
-	if work.Decision == nil || work.Decision.Question.Action != domain.AuthorizeWork {
-		t.Fatalf("chat did not ask the user to authorize the task: %+v", work)
+	if err := f.s.AdvanceMessageRouteForTest(context.WithValue(f.ctx, fixtureRouteKey{}, spec), f.scope, origin.ID); err != nil {
+		t.Fatal(err)
 	}
+	decisions := libraryResponse[domain.Page[domain.Decision]](t, libraryRequest(t, api, http.MethodGet, scopedDecisionList(f.scope), "", "", nil), http.StatusOK)
+	pos := slices.IndexFunc(decisions.Items, func(d domain.Decision) bool {
+		return d.SourceMessageID == origin.ID && d.Question.Action == domain.AuthorizeWork
+	})
+	if pos < 0 {
+		t.Fatalf("chat did not ask the user to authorize the task: %+v", decisions)
+	}
+	pending := decisions.Items[pos]
 	choice := 0
-	answer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, "/api/v1/me/decisions/"+string(work.Decision.ID)+"/answer",
-		"authorize", "", domain.AnswerInput{Version: work.Decision.Version, OptionIndex: &choice}), http.StatusOK)
+	answer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, "/api/v1/me/decisions/"+string(pending.ID)+"/answer",
+		"authorize", "", domain.AnswerInput{Version: pending.Version, OptionIndex: &choice}), http.StatusOK)
 	tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, path+"/tasks",
 		"", "", nil), http.StatusOK)
 	if answer.AnswerMessageID == "" || len(tasks.Items) != 1 {

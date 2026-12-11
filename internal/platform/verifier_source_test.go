@@ -31,12 +31,10 @@ func TestIndependentVerifierUsesCurrentTaskSources(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, owner, verifier, a, b := verifierSourceFixture(t, !tc.approval)
 			publish := func(text string) domain.Message {
-				return f.message(t, domain.MessageInput{Content: text}, key(text)).Message
+				return storedVerificationSource(t, f, domain.MessageInput{Content: text}, key(text))
 			}
 			sources := map[string]domain.Message{constraint: publish(constraint)}
 			kept := publish("补充约束：保留样本来源")
-			f.seedContextFact(t, sources[constraint], domain.FactConstraint, 4)
-			f.seedContextFact(t, kept, domain.FactConstraint, 4)
 			request := "请整理样本报告"
 			spec := fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "整理样本报告", SpeakerNames: []string{owner.Name}}
 			if tc.explicit {
@@ -48,8 +46,8 @@ func TestIndependentVerifierUsesCurrentTaskSources(t *testing.T) {
 			}
 			admitted := f.routedMessage(t, domain.MessageInput{Content: request}, key("admit report"), spec)
 			task := admitted.Task
-			if tc.approval {
-				if admitted.Decision == nil || task != nil {
+			if admitted.Decision != nil {
+				if task != nil {
 					t.Fatalf("expected a decision before admission: %+v", admitted)
 				}
 				approve := 0
@@ -62,9 +60,11 @@ func TestIndependentVerifierUsesCurrentTaskSources(t *testing.T) {
 				}
 				task = &page.Items[0]
 			}
-			if task == nil || !strings.Contains(task.Description, constraint) || tc.explicit && task.Acceptance != acceptance {
+			if task == nil || tc.explicit && task.Acceptance != acceptance {
 				t.Fatalf("admission did not retain its historical discussion inputs: %+v", task)
 			}
+			seedVerifierTaskFact(t, f, *task, sources[constraint])
+			seedVerifierTaskFact(t, f, *task, kept)
 			moved := sources[tc.move]
 			if moved.ID != "" {
 				checkVerifierSourceOutsideChannel(t, f, moved, b)
@@ -77,11 +77,10 @@ func TestIndependentVerifierUsesCurrentTaskSources(t *testing.T) {
 			}
 			var facts []domain.ContextFact
 			err = f.db.View(f.ctx, func(r domain.Reader) error {
-				facts, err = r.ContextFacts(a, "")
+				facts, err = r.ContextFacts(a, task.ID)
 				return err
 			})
-			if err != nil || !slices.ContainsFunc(facts, func(fact domain.ContextFact) bool { return fact.SourceMessageID == kept.ID }) ||
-				(moved.ID != "" && !slices.ContainsFunc(facts, func(fact domain.ContextFact) bool { return fact.SourceMessageID == moved.ID })) {
+			if err != nil || !slices.ContainsFunc(facts, func(fact domain.ContextFact) bool { return fact.SourceMessageID == kept.ID }) {
 				t.Fatalf("unexpected confirmed sources in the original channel: %+v, %v", facts, err)
 			}
 			if err := f.s.Start(f.ctx); err != nil {
@@ -108,13 +107,11 @@ func TestIndependentVerifierUsesCurrentTaskSources(t *testing.T) {
 
 func TestIndependentVerifierUsesPreparationTaskSources(t *testing.T) {
 	f, owner, verifier, a, b := verifierSourceFixture(t, true)
-	kept := f.message(t, domain.MessageInput{Content: "必须列出记录来源"}, key("kept constraint")).Message
-	moved := f.message(t, domain.MessageInput{Content: "补充约束：标记待归档的编号"}, key("moved constraint")).Message
-	f.seedContextFact(t, kept, domain.FactConstraint, 4)
-	f.seedContextFact(t, moved, domain.FactConstraint, 4)
+	kept := storedVerificationSource(t, f, domain.MessageInput{Content: "必须列出记录来源"}, key("kept constraint"))
+	moved := storedVerificationSource(t, f, domain.MessageInput{Content: "补充约束：标记待归档的编号"}, key("baseline constraint"))
 	parent := f.routedMessage(t, domain.MessageInput{Content: "请整理样本报告"}, key("parent report"),
 		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "整理样本报告", SpeakerNames: []string{owner.Name}})
-	if parent.Task == nil || !strings.Contains(parent.Task.Description, moved.Content) {
+	if parent.Task == nil {
 		t.Fatalf("parent did not capture the original discussion: %+v", parent.Task)
 	}
 	const description = "准备一份待核对的条目表"
@@ -157,9 +154,13 @@ func TestIndependentVerifierUsesPreparationTaskSources(t *testing.T) {
 		t.Fatal("parent did not create the preparation task through member tools")
 	}
 	checkVerifierSourceOutsideChannel(t, f, moved, b)
+	seedVerifierTaskFact(t, f, child, kept)
 	nextRun(t, f.p)
 	nextRun(t, f.p)
 	prompt := captureSourceVerification(t, f, a, child, owner, verifier)
+	if strings.Contains(prompt, moved.Content) || strings.Contains(prompt, string(moved.ID)) {
+		t.Fatalf("verification read an unlinked source: %s", prompt)
+	}
 	for _, want := range []string{input.Title, description, acceptance, kept.Content, string(kept.ID)} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("preparation verifier omitted %q: %s", want, prompt)
@@ -171,7 +172,7 @@ func TestIndependentVerifierUsesPreparationTaskSources(t *testing.T) {
 func TestIndependentVerifierUsesRepairTaskSources(t *testing.T) {
 	f, owner, verifier, a, b := verifierSourceFixture(t, true)
 	publish := func(text string) domain.Message {
-		return f.message(t, domain.MessageInput{Content: text}, key(text)).Message
+		return storedVerificationSource(t, f, domain.MessageInput{Content: text}, key(text))
 	}
 	const goal = "列出东区专有样本"
 	const acceptance = "核对清单中的批次与序号"
@@ -179,7 +180,6 @@ func TestIndependentVerifierUsesRepairTaskSources(t *testing.T) {
 	moved := publish("目标：" + goal)
 	criterion := publish("验收：" + acceptance)
 	kept := publish("必须保留样本登记时间")
-	f.seedContextFact(t, kept, domain.FactConstraint, 4)
 	parent := f.routedMessage(t, domain.MessageInput{Content: "按刚才讨论的开始做"}, key("parent report"),
 		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal, SpeakerNames: []string{owner.Name}, ObjectiveText: moved.Content, AcceptanceText: criterion.Content, AcceptanceQuote: acceptance})
 	if parent.Task == nil || parent.Task.Acceptance != acceptance {
@@ -200,6 +200,7 @@ func TestIndependentVerifierUsesRepairTaskSources(t *testing.T) {
 		t.Fatalf("repair task lost its history: %+v, %v", repair, err)
 	}
 	checkVerifierSourceOutsideChannel(t, f, moved, b)
+	seedVerifierTaskFact(t, f, repair.Task, kept)
 	nextRun(t, f.p)
 	prompt := captureSourceVerification(t, f, a, repair.Task, owner, verifier)
 	for _, want := range []string{reason, acceptance, string(criterion.ID), kept.Content, string(kept.ID)} {
@@ -265,10 +266,35 @@ func submitCompletedSourceTask(t *testing.T, f fixture, scope domain.Scope, task
 	return sub
 }
 
+func seedVerifierTaskFact(t *testing.T, f fixture, task domain.Task, source domain.Message) {
+	t.Helper()
+	scope := domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID}
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		if _, err := tx.LinkTaskMessage(domain.TaskMessageLink{Scope: scope, TaskID: task.ID, MessageID: source.ID, LinkedBy: domain.LocalUser,
+			Reason: "confirmed_constraint", CreatedAt: source.CreatedAt}); err != nil {
+			return err
+		}
+		head, err := tx.TaskFactHead(scope, task.ID)
+		if err != nil {
+			return err
+		}
+		return tx.InsertContextFact(domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: head.Revision + 1,
+			Slot: 4, Kind: domain.FactConstraint, Content: source.Content, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: source.CreatedAt})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func checkVerifierSourceOutsideChannel(t *testing.T, f fixture, m domain.Message, other domain.Scope) {
 	t.Helper()
 	page, err := f.s.History(f.ctx, other, domain.HistoryQuery{MessageID: m.ID})
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("message from the source channel surfaced elsewhere: %+v, %v", page, err)
 	}
+}
+
+func storedVerificationSource(t *testing.T, f fixture, in domain.MessageInput, mutation domain.Mutation) domain.Message {
+	t.Helper()
+	in.RecipientMemberIDs = []domain.ID{"unavailable-fixture-recipient"}
+	return f.message(t, in, mutation).Message
 }

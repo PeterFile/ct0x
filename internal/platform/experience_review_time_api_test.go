@@ -16,6 +16,9 @@ func TestProjectExperienceFiltersLegacyEarlyReview(t *testing.T) {
 	api, path, channel := libraryAPI(t, f), experiencePath(f), channelAPI(f.scope)
 	post := func(key string, in domain.MessageInput) domain.Message {
 		t.Helper()
+		if len(in.RecipientMemberIDs) == 0 {
+			in.RecipientMemberIDs = []domain.ID{"unavailable-fixture-recipient"}
+		}
 		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", key, "", in), http.StatusCreated).Message
 	}
 	original := post("source", domain.MessageInput{Content: "新话题：核对旧版 CSV。"})
@@ -26,7 +29,7 @@ func TestProjectExperienceFiltersLegacyEarlyReview(t *testing.T) {
 	retirement := post("retire", domain.MessageInput{Content: "决定：停用错误收录。", ReplyToMessageID: later.ID})
 	outside := f
 	outside.scope = f.fixtureChannel(t, "新版导出的排查", "review target")
-	target := outside.message(t, domain.MessageInput{Content: "新版导出的排查。"}, key("target")).Message
+	target := storedVerificationSource(t, outside, domain.MessageInput{Content: "新版导出的排查。"}, key("target"))
 	outsideMember := outside.member(t, "隔离频道成员", domain.Permanent)
 	member := f.member(t, "接手成员", domain.Permanent)
 	reviewAt := later.CreatedAt.Add(-time.Nanosecond)

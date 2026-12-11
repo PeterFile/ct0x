@@ -67,14 +67,14 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 		}
 	}
 
-	origin := f.message(t, domain.MessageInput{Content: "目标：核对旧版 CSV 导出"}, key("experience goal")).Message
+	origin := storedVerificationSource(t, f, domain.MessageInput{Content: "目标：核对旧版 CSV 导出"}, key("experience goal"))
 	if _, err := f.s.SavePolicy(f.ctx, origin.Scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true}, key("allow experience text task")); err != nil {
 		t.Fatal(err)
 	}
-	work := f.routedMessage(t, domain.MessageInput{Content: "请核对旧版 CSV 导出", RecipientMemberIDs: []domain.ID{owner.ID}}, key("experience start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对旧版 CSV 导出", SpeakerNames: []string{owner.Name}})
+	work := f.routedMessage(t, domain.MessageInput{Content: "请核对旧版 CSV 导出", ReplyToMessageID: origin.ID}, key("experience start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对旧版 CSV 导出", SpeakerNames: []string{owner.Name}})
 	if work.Task == nil {
-		t.Fatal("chat did not admit the fixture task")
+		t.Fatalf("chat did not admit the fixture task: %+v", work)
 	}
 	token := nextToken()
 	args := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "request-confirmation"}, Problem: "旧版 CSV 导出",
@@ -82,7 +82,7 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 
 	otherChannel := f
 	otherChannel.scope = f.fixtureChannel(t, "另一期导出", "foreign experience channel")
-	foreignSource := otherChannel.message(t, domain.MessageInput{Content: "旧导出器仍供旧版工具使用"}, key("foreign source")).Message
+	foreignSource := storedVerificationSource(t, otherChannel, domain.MessageInput{Content: "旧导出器仍供旧版工具使用"}, key("foreign source"))
 	foreignArgs := args
 	foreignArgs.IdempotencyKey, foreignArgs.OriginalMessageID = "foreign-source", foreignSource.ID
 	denied("proposal from another channel", call(token, domain.ToolRecordExperience, foreignArgs), domain.NotFound)
