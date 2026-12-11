@@ -7,12 +7,13 @@ CREATE TABLE message_steers (
     member_id TEXT NOT NULL,
     generation INTEGER NOT NULL CHECK(generation > 0),
     claim_token TEXT NOT NULL CHECK(claim_token <> ''),
-    native_session_id TEXT NOT NULL,
-    native_turn_id TEXT NOT NULL,
+    target_json TEXT NOT NULL CHECK(json_valid(target_json) AND json_type(target_json) = 'object'),
     state TEXT NOT NULL CHECK(state IN ('pending','sending','accepted','rejected','unknown')),
     updated_at TEXT NOT NULL,
-    CHECK((native_session_id = '') = (native_turn_id = '')),
-    CHECK(state <> 'accepted' OR native_turn_id <> ''),
+    proof_checked_at TEXT,
+    CHECK((COALESCE(json_extract(target_json,'$.native_session_id'),'') = '') =
+        (COALESCE(json_extract(target_json,'$.native_turn_id'),'') = '')),
+    CHECK(state <> 'accepted' OR COALESCE(json_extract(target_json,'$.native_turn_id'),'') <> ''),
     FOREIGN KEY(message_id, project_id, channel_id) REFERENCES messages(id, project_id, channel_id) ON DELETE RESTRICT,
     FOREIGN KEY(turn_id, project_id, channel_id, member_id) REFERENCES turns(id, project_id, channel_id, member_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;

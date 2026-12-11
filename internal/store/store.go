@@ -230,7 +230,7 @@ func inspectTargetSchema(db schemaQueries) error {
 		AND EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='task_id')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_message_links')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='turn_wakeups')
-		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='message_steers')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('message_steers') WHERE name='target_json')
 		AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='threads')`).Scan(&validLayout)
 	if err != nil || !validLayout {
 		return unrecognizedDatabase(uv)

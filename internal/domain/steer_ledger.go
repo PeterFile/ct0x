@@ -28,9 +28,11 @@ type SteerRecord struct {
 type SteerReader interface {
 	MessageSteer(ID) (SteerRecord, error)
 	MessageSteers(SteerState, int) ([]SteerRecord, error)
+	UnconfirmedSteers(time.Time, int) ([]SteerRecord, error)
 }
 
 type SteerTransaction interface {
 	InsertMessageSteer(SteerRecord) error
 	UpdateMessageSteer(ID, SteerState, SteerState, time.Time) error
+	RecordSteerCheck(ID, time.Time) error
 }

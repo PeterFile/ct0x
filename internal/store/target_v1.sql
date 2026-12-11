@@ -1074,7 +1074,11 @@ CREATE TABLE channel_dispatch_intents (
     state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'routed', 'superseded', 'unavailable', 'clarification')),
     delivery_id TEXT,
     recipient_member_id TEXT,
-    route_kind TEXT CHECK(route_kind IS NULL OR route_kind IN ('existing', 'preset', 'create')),
+    route_kind TEXT CHECK(route_kind IS NULL OR route_kind IN ('existing', 'preset', 'create')
+        OR (input_json IS NOT NULL AND route_kind IN (
+            'explicit', 'quote', 'channel_default', 'model', 'recent_response',
+            'task_supplement', 'task_continue', 'task_handoff'
+        ))),
     join_notice_message_id TEXT UNIQUE,
     completed_at TEXT,
     created_at TEXT NOT NULL CHECK(created_at <> ''),

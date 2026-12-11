@@ -42,7 +42,9 @@ func (s *Service) reserveMessageSteer(tx domain.Transaction, message domain.Mess
 		SessionID: session.ID, MemberID: member.ID, Generation: session.Generation, ClaimToken: turn.ClaimToken,
 		State: domain.SteerStatePending, UpdatedAt: now()}
 	if turn.State == domain.RunRunning && driver != nil {
-		record.Target, _ = driver.ActiveSteerTarget(session.ID, turn.ClaimToken)
+		if target, available := driver.ActiveSteerTarget(session.ID, turn.ClaimToken); available {
+			record.Target = target
+		}
 	}
 	return tx.InsertMessageSteer(record)
 }
@@ -112,6 +114,9 @@ func (s *Service) scheduleSteers(ctx context.Context) {
 				slog.Warn("追加输入处理失败", "message_id", record.MessageID, "error", err)
 			}
 		}
+		if len(pending) == 0 {
+			s.reconcileStoredSteers(ctx)
+		}
 	}
 }
 
@@ -131,13 +136,13 @@ func (s *Service) deliverSteer(ctx context.Context, record domain.SteerRecord) e
 		if err != nil {
 			return err
 		}
-		member, err := tx.Member(record.Scope, record.MemberID)
+		eligible, err := steerRecipientAvailable(tx, record)
 		if err != nil {
 			return err
 		}
-		if err := requireActiveScope(tx, record.Scope); err == nil && turn.State == domain.RunRunning &&
+		if eligible && turn.State == domain.RunRunning &&
 			turn.ClaimToken == record.ClaimToken && turn.SessionID == record.SessionID &&
-			session.Generation == record.Generation && record.Target.NativeTurnID != "" && member.Status == domain.MemberActive {
+			session.Generation == record.Generation && record.Target.NativeTurnID != "" {
 			driver, err = s.steerProvider(tx, record.ProjectID)
 			if err != nil {
 				return err
@@ -176,6 +181,76 @@ func (s *Service) deliverSteer(ctx context.Context, record domain.SteerRecord) e
 	return s.finishSteer(ctx, record, domain.SteerStateUnknown, outcome)
 }
 
+func steerRecipientAvailable(r domain.Reader, record domain.SteerRecord) (bool, error) {
+	if err := requireActiveScope(r, record.Scope); err != nil {
+		if errors.Is(err, domain.Conflict) || errors.Is(err, domain.NotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	member, err := r.Member(record.Scope, record.MemberID)
+	if errors.Is(err, domain.NotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	p, err := policy(r, record.Scope)
+	if err != nil {
+		return false, err
+	}
+	return discussionMember(p, member), nil
+}
+
+func (s *Service) reconcileStoredSteers(ctx context.Context) {
+	pending, err := view(ctx, s, func(r domain.Reader) ([]domain.SteerRecord, error) {
+		return r.UnconfirmedSteers(now().Add(-5*time.Minute), 2)
+	})
+	if err != nil {
+		return
+	}
+	for _, record := range pending {
+		if err := s.reconcileStoredSteer(ctx, record); err != nil && ctx.Err() == nil {
+			slog.Warn("追加输入对账失败", "message_id", record.MessageID, "error", err)
+		}
+	}
+}
+
+func (s *Service) reconcileStoredSteer(ctx context.Context, record domain.SteerRecord) error {
+	if record.Target.NativeTurnID == "" {
+		return s.finishSteer(ctx, record, domain.SteerStateUnknown, domain.SteerStateRejected)
+	}
+	var driver domain.SteerProvider
+	var message domain.Message
+	if err := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+		var err error
+		driver, err = s.steerProvider(tx, record.ProjectID)
+		if err != nil {
+			return err
+		}
+		message, err = tx.Message(record.Scope, record.MessageID)
+		if err != nil {
+			return err
+		}
+		return tx.RecordSteerCheck(record.MessageID, now())
+	}); err != nil {
+		return err
+	}
+	reconciler, ok := driver.(domain.SteerReconciler)
+	if !ok {
+		return nil
+	}
+	request := domain.SteerRequest{SessionID: record.SessionID, ClaimToken: record.ClaimToken,
+		Target: record.Target, Text: message.Content, MessageID: message.ID}
+	deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	outcome := classifySteerReceipt(record, reconciler.ReconcileSteer(deadline, request))
+	if outcome == domain.SteerStateUnknown {
+		return nil
+	}
+	return s.finishSteer(ctx, record, domain.SteerStateUnknown, outcome)
+}
+
 func classifySteerReceipt(record domain.SteerRecord, receipt domain.SteerReceipt) domain.SteerState {
 	switch {
 	case receipt.Outcome == domain.SteerAccepted && record.Target.NativeTurnID != "" &&
@@ -202,11 +277,11 @@ func (s *Service) finishSteer(ctx context.Context, record domain.SteerRecord, ex
 			return err
 		}
 		if outcome == domain.SteerStateRejected {
-			err := queueChatMessage(tx, events, message, record.MemberID)
-			if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
-				return nil
+			eligible, err := steerRecipientAvailable(tx, record)
+			if err != nil || !eligible {
+				return err
 			}
-			return err
+			return queueChatMessage(tx, events, message, record.MemberID)
 		}
 		at := now()
 		delivery := domain.Delivery{ID: newID(), Scope: message.Scope, MessageID: message.ID, RecipientMemberID: record.MemberID,

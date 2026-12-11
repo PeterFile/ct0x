@@ -3,6 +3,7 @@ package platform_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/webassets"
@@ -26,7 +28,14 @@ func TestLiveChatBrowser(t *testing.T) {
 	if os.Getenv("AW_RUN_LIVE_CHAT_E2E") != "1" {
 		t.Skip("set AW_RUN_LIVE_CHAT_E2E=1 to run the local Chromium flow")
 	}
-	f := newFixture(t)
+	var routeUnavailable atomic.Bool
+	router := testMessageRouter(func(ctx context.Context, request routeproposal.Request) (routeproposal.Proposal, error) {
+		if routeUnavailable.Load() {
+			return routeproposal.Proposal{}, errors.New("离线路由夹具已暂停")
+		}
+		return fixtureDiscussion(ctx, request)
+	})
+	f := newFixtureWithRouter(t, router, "")
 	f.member(t, "导出开发", domain.Permanent)
 	content := "空导出应保留表头。"
 	artifact, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "导出说明.txt", Content: &content}, key("live export attachment"))
@@ -106,15 +115,7 @@ func TestLiveChatBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	handler := server.Handler
-	var routeUnavailable atomic.Bool
-	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name := "导出开发"
-		if routeUnavailable.Load() {
-			name = "未注册的测试成员"
-		}
-		routeFixtureHTTP(handler, fixtureRouteSpec{SpeakerNames: []string{name}}).ServeHTTP(w, r)
-	}))
+	mux.Handle("/", server.Handler)
 	mux.HandleFunc("POST /__fixture/advance", func(w http.ResponseWriter, _ *http.Request) {
 		advanced.Do(func() { close(advance) })
 		w.WriteHeader(http.StatusNoContent)
