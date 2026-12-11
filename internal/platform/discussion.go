@@ -152,6 +152,9 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 		}
 		sent.Deliveries = append(sent.Deliveries, d)
 	}
+	if event.RelatedInvitationID == "" && event.DeliveryID == "" {
+		event.Kind, event.RecipientID = domain.DiscussionResolve, ""
+	}
 	event.Route.Outcome = outcome
 	return tx.InsertDiscussionEvent(event)
 }
@@ -345,7 +348,7 @@ func checkDiscussionWake(r domain.Reader, w domain.Wakeup) error {
 		return err
 	}
 	if !allowed {
-		return domain.Problem{Code: domain.Forbidden, Message: "讨论成员、话题、任务版本或策略已变化"}
+		return domain.Problem{Code: domain.Forbidden, Message: "讨论成员、任务版本或频道策略已变化"}
 	}
 	return nil
 }

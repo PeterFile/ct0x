@@ -134,7 +134,7 @@ func prepareRootBudgetChild(tx domain.Transaction, events *[]domain.Event, autho
 func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, actor, recipient, task domain.ID,
 	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, string, error) {
 	activity.DeliveryID, activity.ActorID, activity.RecipientID = "", actor, recipient
-	activity.Directed = true
+	activity.Directed = kind != rootBudgetFollowup
 	switch kind {
 	case rootBudgetDiscussion:
 		activity.DiscussionHops++
@@ -146,7 +146,7 @@ func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activi
 		return activity, "", err
 	}
 	reason := runBudgetStopReason(usage, p)
-	if reason == "" {
+	if reason == "" && activity.Directed {
 		switch {
 		case usage.DirectedWakeups >= p.DiscussionBudget:
 			reason = "定向唤醒次数已达上限"

@@ -820,19 +820,19 @@ func TestBoundedRedelegationDirectHandbackDepthBudgetCycleAndZeroEscalation(t *t
 		}
 
 		// Whole-tree budget limit: already have 2 delegations (d1, d2), max is 4 -> 3rd & 4th succeed, 5th hits Conflict!
-		if _, err := policyMCP[domain.WorkDelegation](t, api, bRun2.request.MCPToken, domain.ToolDelegateWork, domain.ToolDelegateInput{
+		if item, err := policyMCP[domain.WorkDelegation](t, api, bRun2.request.MCPToken, domain.ToolDelegateWork, domain.ToolDelegateInput{
 			ToolWrite:       domain.ToolWrite{IdempotencyKey: "d3-budget"},
 			TaskID:          task.ID,
 			DelegationInput: domain.DelegationInput{DelegateMemberID: d4.ID, Question: "预算 3"},
-		}); err != nil {
-			t.Fatalf("3rd delegation failed: %v", err)
+		}); err != nil || item.ID == "" {
+			t.Fatalf("3rd delegation failed: %+v, %v", item, err)
 		}
-		if _, err := policyMCP[domain.WorkDelegation](t, api, bRun2.request.MCPToken, domain.ToolDelegateWork, domain.ToolDelegateInput{
+		if item, err := policyMCP[domain.WorkDelegation](t, api, bRun2.request.MCPToken, domain.ToolDelegateWork, domain.ToolDelegateInput{
 			ToolWrite:       domain.ToolWrite{IdempotencyKey: "d4-budget"},
 			TaskID:          task.ID,
 			DelegationInput: domain.DelegationInput{DelegateMemberID: extra1.ID, Question: "预算 4"},
-		}); err != nil {
-			t.Fatalf("4th delegation failed: %v", err)
+		}); err != nil || item.ID == "" {
+			t.Fatalf("4th delegation failed: %+v, %v", item, err)
 		}
 		if _, err := policyMCP[domain.WorkDelegation](t, api, bRun2.request.MCPToken, domain.ToolDelegateWork, domain.ToolDelegateInput{
 			ToolWrite:       domain.ToolWrite{IdempotencyKey: "d5-over-budget"},
