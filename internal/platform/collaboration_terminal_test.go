@@ -15,7 +15,7 @@ func TestTerminalOwnerRejectsNewRESTDelegation(t *testing.T) {
 		t.Run(string(state), func(t *testing.T) {
 			f := collaborationSetup(t, false)
 			owner := f.next(t)
-			path := f.path() + "/delegations?thread_id=" + string(owner.identity.ThreadID)
+			path := f.path() + "/delegations"
 			firstBody := fmt.Sprintf(`{"delegate_member_id":%q,"question":"核查首批样本"}`, f.child.ID)
 			first := response[domain.WorkDelegation](t, f.request("POST", path, firstBody, "first", ""), http.StatusCreated)
 			child := f.next(t)
@@ -59,7 +59,7 @@ func TestTerminalOwnerRejectsNewRESTDelegation(t *testing.T) {
 				return
 			}
 
-			handback := response[domain.WorkReport](t, f.request("POST", f.path()+"/handbacks?thread_id="+string(owner.identity.ThreadID),
+			handback := response[domain.WorkReport](t, f.request("POST", f.path()+"/handbacks",
 				`{"report":"请协调员处理已完成的核对"}`, "handback", ""), http.StatusCreated)
 			coordinator := f.next(t)
 			close(coordinator.release)

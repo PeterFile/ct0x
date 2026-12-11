@@ -99,7 +99,7 @@ func TestScopeArchiveRejectsActiveRunAndLeavesSiblingAvailable(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.message(t, domain.MessageInput{Content: "运行中", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{member.ID}}, key("running"))
+	f.message(t, domain.MessageInput{Content: "运行中", RecipientMemberIDs: []domain.ID{member.ID}}, key("running"))
 	select {
 	case <-running:
 	case <-time.After(5 * time.Second):
@@ -147,7 +147,7 @@ func TestScopeArchivePreservesUnreconciledWorktreeApplication(t *testing.T) {
 func TestInheritedScopeArchiveSuspendsPendingWakeup(t *testing.T) {
 	f := newFixture(t)
 	member := f.member(t, "待派工成员", domain.Permanent)
-	f.message(t, domain.MessageInput{Content: "待发送", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{member.ID}}, key("prepare wakeup"))
+	f.routedMessage(t, domain.MessageInput{Content: "待发送", RecipientMemberIDs: []domain.ID{member.ID}}, key("prepare wakeup"), fixtureRouteSpec{})
 	wakeups := func() []domain.Wakeup {
 		t.Helper()
 		var rows []domain.Wakeup
