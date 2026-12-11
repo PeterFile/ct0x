@@ -126,10 +126,12 @@ var ungrantedDirectoryDenial = regexp.MustCompile(`(若|如果)目录没有授�
 	directoryReadDenial.String() + "|" + directoryWriteDenial.String() + "|" + directoryReadOnly.String() + ")")
 
 var directorySentences = regexp.MustCompile(`[^。；！!？?;\n]+[？?]?`)
-var reportedDirectoryPrefix = regexp.MustCompile(`(旧例|例句|仅举例)\s*[：:]|(上次|昨天|当时|之前|值班人|同事)(说|称|提到)\s*[，,：:]`)
+var reportedDirectoryPrefix = regexp.MustCompile(`(旧例|例句|仅举例)\s*[：:]|(上次|昨天|当时|之前|值班人|同事)(说过?|称|提到)\s*[，,：:]|` +
+	`^\s*((上次|之前|以往)的(要求|规定|规则|约束)(是|为)|(请)?(解释|说明|讨论|复盘)(为什么|为何)?\s*(以前|之前|上次))`)
 var directorySourceBoundary = regexp.MustCompile(reportedDirectoryPrefix.String() + `|(但|不过|[，,])\s*(本轮|本次|这次|现在)`)
 var directoryExample = regexp.MustCompile(`[(（]\s*(旧例|例句|仅举例)\s*[。；，：:;,]`)
-var currentExampleTail = regexp.MustCompile(`[。；，：:;,！？!?\n]\s*(本轮|本次|这次|现在)`)
+var currentExampleTail = regexp.MustCompile(`[。；，：:;,！？!?\n]\s*(但(是)?|不过)?\s*(本轮|本次|这次|现在)`)
+var publicationCondition = regexp.MustCompile(`(如果|若)(要|需要)?发布(通告|公告)?\s*[，,]`)
 
 func withoutHistoricalDirectoryExamples(text string) string {
 	var out strings.Builder
@@ -169,7 +171,7 @@ func explicitDirectoryLimit(text string) domain.WorkDirectoryLimit {
 	unquoted := withoutHistoricalDirectoryExamples(directoryQuotes.ReplaceAllString(text, " "))
 	unquoted = ungrantedDirectoryDenial.ReplaceAllString(unquoted, " ")
 	investigationReadOnly := false
-	for _, sentence := range directorySentences.FindAllString(unquoted, -1) {
+	for _, sentence := range directoryRequestSentences(unquoted) {
 		if currentDirectoryDirective(sentence, directoryReadDenial) {
 			return domain.WorkNoDirectory
 		}
@@ -195,6 +197,35 @@ func explicitDirectoryLimit(text string) domain.WorkDirectoryLimit {
 		return domain.WorkReadOnly
 	}
 	return limit
+}
+
+func directoryRequestSentences(text string) []string {
+	sentences := directorySentences.FindAllString(text, -1)
+	if !publicationCondition.MatchString(text) {
+		return sentences
+	}
+	localEdit := false
+	var independent []string
+	for _, sentence := range sentences {
+		sentence = strings.TrimSpace(sentence)
+		if condition := publicationCondition.FindStringIndex(sentence); condition != nil && condition[0] == 0 {
+			tail := sentence[condition[1]:]
+			current := currentExampleTail.FindStringIndex(tail)
+			if current == nil {
+				continue
+			}
+			sentence = tail[current[0]:]
+		}
+		if strings.Contains(sentence, "发布") {
+			return sentences
+		}
+		localEdit = localEdit || hasIndependentDirectoryWrite(sentence)
+		independent = append(independent, sentence)
+	}
+	if localEdit {
+		return independent
+	}
+	return sentences
 }
 
 func currentDirectoryDirective(sentence string, directive *regexp.Regexp) bool {
