@@ -175,7 +175,7 @@ func TestRoutedBeginWorkPreservesExistingAuthorityAndCannotCreateIt(t *testing.T
 	projectRoot := t.TempDir()
 	const analyze = "昨晚开始写入的动作已记录，请评估问题"
 	const request = "请在当前项目开始修改代码"
-	const resume = "继续前一项工作"
+	const resume = "请继续修改代码"
 	f := newFixtureWithRouter(t, directoryRouter(func(text string) directoryRoute {
 		switch text {
 		case analyze:
@@ -189,24 +189,33 @@ func TestRoutedBeginWorkPreservesExistingAuthorityAndCannotCreateIt(t *testing.T
 	worker := f.member(t, "执行成员", domain.Permanent)
 	grant := grantDirectoryForRoute(t, f, worker.ID, projectRoot, "root")
 	authorizeRoutePolicy(t, f)
-	send := func(text string, quote domain.ID) domain.MessageResult {
-		return f.message(t, domain.MessageInput{Content: text, ReplyToMessageID: quote, RecipientMemberIDs: []domain.ID{worker.ID}}, key(text))
+	api := libraryAPI(t, f)
+	send := func(text string, taskID, quote domain.ID) domain.MessageResult {
+		return readSettledInvestigationChat(t, f, api, f.scope, text, domain.MessageInput{
+			Content: text, TaskID: taskID, ReplyToMessageID: quote,
+		})
 	}
-	interpretation := send(analyze, "")
-	if interpretation.Task != nil || interpretation.Decision == nil || interpretation.Decision.Kind != domain.ClarificationDecision {
-		t.Fatalf("an explanatory message that the model mislabeled received authority: %+v", interpretation)
+	interpretation := send(analyze, "", "")
+	if interpretation.Task != nil || interpretation.Decision != nil || interpretation.Message.Route == nil ||
+		interpretation.Message.Route.Status != domain.MessageRouteUnavailable {
+		t.Fatalf("a continuation with no task candidate received authority: %+v", interpretation)
 	}
-	approved := send(request, "")
+	approved := send(request, "", "")
 	if approved.Task == nil {
 		t.Fatalf("versioned user policy failed to authorize exact request: %+v", approved)
 	}
 	before, err := f.s.Task(f.ctx, approved.Message.Scope, approved.Task.ID)
-	if err != nil || before.Mandate == nil {
-		t.Fatalf("approved task missing mandate: %+v, %v", before, err)
+	if err != nil || before.Mandate == nil || !slices.Equal(before.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+		t.Fatalf("approved task missing exact mandate: %+v, %v", before, err)
 	}
-	next := send(resume, approved.Message.ID)
-	if next.Task == nil || next.Task.ID != approved.Task.ID {
-		t.Fatalf("a scoped continuation did not return the approved task: %+v", next)
+	next := send(resume, approved.Task.ID, approved.Message.ID)
+	if next.Decision != nil || next.Message.Route == nil || next.Message.Route.Status != domain.MessageRouteResolved {
+		t.Fatalf("scoped continuation did not resolve: %+v", next)
+	}
+	inputs, err := f.s.WorkInputs(f.ctx, f.scope, approved.Task.ID, domain.PageQuery{})
+	if err != nil || len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != next.Message.ID ||
+		inputs.Items[0].Content != resume || inputs.Items[0].MandateID != before.Mandate.ID {
+		t.Fatalf("continuation did not preserve its original message and mandate: %+v, %v", inputs, err)
 	}
 	after, err := f.s.Task(f.ctx, approved.Message.Scope, approved.Task.ID)
 	if err != nil || after.Mandate == nil || before.Mandate.ID != after.Mandate.ID || !slices.Equal(after.Mandate.GrantIDs, []domain.ID{grant.ID}) {
@@ -215,9 +224,13 @@ func TestRoutedBeginWorkPreservesExistingAuthorityAndCannotCreateIt(t *testing.T
 	if _, err := f.s.RevokeGrant(f.ctx, approved.Message.Scope, grant.ID, key("revoke route grant")); err != nil {
 		t.Fatal(err)
 	}
-	revoked := send("撤销目录后继续前一项", approved.Message.ID)
-	if revoked.Task != nil || (revoked.Decision == nil && (revoked.Message.Route == nil || revoked.Message.Route.Status != domain.MessageRouteClarification)) {
+	revoked := send("撤销目录授权后请继续修改", approved.Task.ID, approved.Message.ID)
+	if revoked.Decision != nil || revoked.Message.Route == nil || revoked.Message.Route.Status != domain.MessageRouteUnavailable {
 		t.Fatalf("continuation acquired revoked directory authority: %+v", revoked)
+	}
+	inputs, err = f.s.WorkInputs(f.ctx, f.scope, approved.Task.ID, domain.PageQuery{})
+	if err != nil || len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != next.Message.ID {
+		t.Fatalf("continuation after revocation changed task inputs: %+v, %v", inputs, err)
 	}
 	if _, err := f.s.StartAttempt(f.ctx, approved.Message.Scope, approved.Task.ID, domain.AttemptInput{}, key("recheck original")); !errors.Is(err, domain.PreconditionFailed) && !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("starting the original task after revocation returned %v", err)
@@ -249,31 +262,37 @@ func TestRoutedCrossScopeQuoteFailsBeforeModelCall(t *testing.T) {
 func TestRoutedConstraintStaysInEffectUntilStructuredReplacement(t *testing.T) {
 	root := t.TempDir()
 	const request = "提交授权目录内的修改"
-	const deny = "接下来别访问目录，先整理说明"
-	f := newFixtureWithRouter(t, directoryRouter(func(text string) directoryRoute {
-		switch text {
-		case request:
-			return directoryRoute{operation: domain.WorkspaceWrite}
-		case deny:
-			return directoryRoute{intent: routeproposal.AddConstraint, limit: routeproposal.NoAccess}
-		default:
-			return directoryRoute{intent: routeproposal.AddConstraint}
-		}
-	}), root)
+	const deny = "补充约束：不要访问目录，先整理说明"
+	const additional = "新增约束：输出时列明证据"
+	f := newFixtureWithRouter(t, fixedDirectoryRouter(domain.WorkspaceWrite), root)
 	worker := f.member(t, "负责执行", domain.Permanent)
 	grantDirectoryForRoute(t, f, worker.ID, root, "scope")
 	authorizeRoutePolicy(t, f)
-	start := f.message(t, domain.MessageInput{Content: request}, key("request"))
+	api := libraryAPI(t, f)
+	start := readSettledInvestigationChat(t, f, api, f.scope, "request", domain.MessageInput{Content: request})
 	if start.Task == nil {
 		t.Fatalf("authorized request did not create a task: %+v", start)
 	}
 	s := start.Message.Scope
-	f.message(t, domain.MessageInput{Content: deny}, key("deny directory"))
-	f.message(t, domain.MessageInput{Content: "输出时列明证据"}, key("additional constraint"))
-	if _, err := f.s.StartAttempt(f.ctx, s, start.Task.ID, domain.AttemptInput{}, key("try restricted task")); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("model appendix removed a prior directory restriction: %v", err)
+	restricted := readSettledInvestigationChat(t, f, api, s, "deny-directory", domain.MessageInput{Content: deny, TaskID: start.Task.ID})
+	appended := readSettledInvestigationChat(t, f, api, s, "additional-constraint", domain.MessageInput{Content: additional, TaskID: start.Task.ID})
+	for _, result := range []domain.MessageResult{restricted, appended} {
+		if result.Message.Route == nil || result.Message.Route.Status != domain.MessageRouteResolved || result.Decision != nil {
+			t.Fatalf("constraint failed to reach the task: %+v", result)
+		}
 	}
-	_, err := f.s.AddWorkInput(f.ctx, s, start.Task.ID, domain.WorkInput{Content: "确认替换当前约束", Constraint: "按新的检查项列出证据",
+	inputs, err := f.s.WorkInputs(f.ctx, s, start.Task.ID, domain.PageQuery{})
+	for id, content := range map[domain.ID]string{restricted.Message.ID: deny, appended.Message.ID: additional} {
+		if err != nil || len(inputs.Items) != 2 || !slices.ContainsFunc(inputs.Items, func(in domain.TaskWorkInput) bool {
+			return in.SourceMessageID == id && in.Content == content
+		}) {
+			t.Fatalf("task constraint source %s was not retained: %+v, %v", id, inputs, err)
+		}
+	}
+	if _, err := f.s.StartAttempt(f.ctx, s, start.Task.ID, domain.AttemptInput{}, key("try restricted task")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("new task constraint removed a prior directory restriction: %v", err)
+	}
+	_, err = f.s.AddWorkInput(f.ctx, s, start.Task.ID, domain.WorkInput{Content: "确认替换当前约束", Constraint: "按新的检查项列出证据",
 		ConstraintMode: domain.ReplaceWorkConstraint, DirectoryLimit: domain.WorkDirectoryUnchanged}, key("explicit constraint replacement"))
 	if err != nil {
 		t.Fatal(err)
@@ -296,10 +315,10 @@ func TestRoutedHandoverTransfersOnlyMatchingDirectoryGrant(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			f := newFixtureWithRouter(t, fixedDirectoryRouter(domain.WorkspaceWrite), root)
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 			previous := f.member(t, "原执行成员", domain.Temporary)
 			next := f.member(t, "接手成员", domain.Permanent)
-			grantDirectoryForRoute(t, f, previous.ID, root, "original")
+			originalGrant := grantDirectoryForRoute(t, f, previous.ID, root, "original")
 			var matching, unrelated domain.WorkspaceGrant
 			if tc.hasMatching {
 				matching = grantDirectoryForRoute(t, f, next.ID, root, "matching")
@@ -308,9 +327,16 @@ func TestRoutedHandoverTransfersOnlyMatchingDirectoryGrant(t *testing.T) {
 				unrelated = grantDirectoryForRoute(t, f, next.ID, t.TempDir(), "unrelated")
 			}
 			authorizeRoutePolicy(t, f)
-			start := f.message(t, domain.MessageInput{Content: "修改当前项目里的例子", RecipientMemberIDs: []domain.ID{previous.ID}}, key("request"))
-			if start.Task == nil {
-				t.Fatalf("original work missing: %+v", start)
+			start := f.routedMessage(t, domain.MessageInput{Content: "修改当前项目里的例子"}, key("request"), fixtureRouteSpec{
+				Intent: routeproposal.NewWork, Goal: "修改项目内的例子", SpeakerNames: []string{previous.Name},
+				Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot,
+			})
+			if start.Task == nil || start.Task.AssigneeMemberID != previous.ID {
+				t.Fatalf("original work missing or assigned to another member: %+v", start)
+			}
+			initial, err := f.s.Task(f.ctx, f.scope, start.Task.ID)
+			if err != nil || initial.Mandate == nil || !slices.Equal(initial.Mandate.GrantIDs, []domain.ID{originalGrant.ID}) {
+				t.Fatalf("original work missing exact directory authority: %+v, %v", initial, err)
 			}
 			if _, err := f.s.LeaveMember(f.ctx, f.scope, previous.ID, key("leave original worker")); err != nil {
 				t.Fatal(err)
@@ -359,11 +385,11 @@ func TestRoutedHandoverTransfersOnlyMatchingDirectoryGrant(t *testing.T) {
 	}
 }
 
-func TestRoutedDiscussionWithReadNeedUsesOnlyReadAuthority(t *testing.T) {
+func TestRoutedReadRequestUsesOnlyReadAuthority(t *testing.T) {
 	const text = "先只读看看仓库，找出客户下载为何多了一列，暂时别改代码。"
 	root := t.TempDir()
 	f := newFixtureWithRouter(t, directoryRouter(func(string) directoryRoute {
-		return directoryRoute{intent: routeproposal.Discuss, operation: domain.ReadOnlyInvestigation, limit: routeproposal.ReadOnly}
+		return directoryRoute{operation: domain.ReadOnlyInvestigation, limit: routeproposal.ReadOnly}
 	}), root)
 	member := f.member(t, "调查执行者", domain.Permanent)
 	grant := grantDirectoryForRoute(t, f, member.ID, root, "chosen directory")
@@ -374,12 +400,12 @@ func TestRoutedDiscussionWithReadNeedUsesOnlyReadAuthority(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	sent := f.message(t, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{member.ID}}, key("read investigation"))
+	api := libraryAPI(t, f)
+	sent := readSettledInvestigationChat(t, f, api, f.scope, "read-investigation", domain.MessageInput{Content: text})
 	if sent.Task == nil || sent.Task.WorkspaceWrite || sent.Decision != nil {
 		t.Fatalf("read investigation did not receive scoped read authority: %+v", sent)
 	}
 	run := startOfflineTask(t, f, sent.Task.ID)
-	api := libraryAPI(t, f)
 	read, err := policyMCP[domain.ToolReadArtifactResult](t, api, run.request.MCPToken, domain.ToolReadArtifact,
 		domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: name})
 	if err != nil || read.Text == nil || *read.Text != original {
