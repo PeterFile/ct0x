@@ -1039,28 +1039,9 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 		if t.ClaimToken != job.turn.ClaimToken || t.SessionID != job.session.ID || (t.State != domain.RunStarting && t.State != domain.RunRunning && t.State != domain.RunCancelRequested) {
 			return domain.PreconditionFailed
 		}
-		if t.AcceptedAt == nil && (e.Process != nil || e.AcceptedAt != nil) {
-			if !usesTaskLocalContext(job.wakeup.Reason) {
-				if err := runtimeMemberCurrent(tx, job); err != nil {
-					return err
-				}
-				if job.attempt.ID != "" {
-					task, err := tx.Task(t.Scope, job.attempt.TaskID)
-					if err != nil {
-						return err
-					}
-					if task.Assignment == nil || task.Assignment.ID != job.attempt.AssignmentID || task.Revision != job.attempt.TaskRevision {
-						return domain.PreconditionFailed
-					}
-					if _, err := taskAuthority(tx, t.Scope, task); err != nil {
-						return err
-					}
-				}
-			}
-			if isDiscussionWake(job.wakeup.Reason) {
-				if err := checkDiscussionWake(tx, job.wakeup); err != nil {
-					return err
-				}
+		if e.Process != nil && t.Process != *e.Process && t.AcceptedAt == nil {
+			if err := checkRunAuthorization(tx, job); err != nil {
+				return err
 			}
 		}
 		if err := acceptVolumeProviderEvent(tx, job, t, plan.request, e); err != nil {
@@ -1101,17 +1082,10 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 					return domain.PreconditionFailed
 				}
 			}
-			t.AcceptedAt = e.AcceptedAt
 			if t.State != domain.RunCancelRequested {
 				t.State = domain.RunRunning
 			}
-			if err := acceptRunBatch(tx, events, t, *e.AcceptedAt); err != nil {
-				return err
-			}
-			if err := saveContextProgress(tx, t, e.NativeSessionID, plan.sequence, plan.revision, job.session); err != nil {
-				return err
-			}
-			if err := recordDeliveredContext(tx, t, e.NativeSessionID, plan.delivered); err != nil {
+			if err := recordAcceptedInput(tx, events, &t, job, plan, e.NativeSessionID, *e.AcceptedAt); err != nil {
 				return err
 			}
 		}
@@ -1127,6 +1101,57 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 	})
 }
 
+func checkRunAuthorization(r domain.Reader, job run) error {
+	if !usesTaskLocalContext(job.wakeup.Reason) {
+		if err := runtimeMemberCurrent(r, job); err != nil {
+			return err
+		}
+		if job.attempt.ID != "" {
+			task, err := r.Task(job.turn.Scope, job.attempt.TaskID)
+			if err != nil {
+				return err
+			}
+			if task.Assignment == nil || task.Assignment.ID != job.attempt.AssignmentID || task.Revision != job.attempt.TaskRevision {
+				return domain.PreconditionFailed
+			}
+			if _, err := taskAuthority(r, job.turn.Scope, task); err != nil {
+				return err
+			}
+		}
+	}
+	if isDiscussionWake(job.wakeup.Reason) {
+		return checkDiscussionWake(r, job.wakeup)
+	}
+	return nil
+}
+
+func recordAcceptedInput(tx domain.Transaction, events *[]domain.Event, turn *domain.Turn, job run, plan preparedRun, native string, at time.Time) error {
+	if turn.AcceptedAt != nil {
+		return nil
+	}
+	turn.AcceptedAt = &at
+	if err := acceptRunBatch(tx, events, *turn, at); err != nil {
+		return err
+	}
+	if err := recordDeliveredContext(tx, *turn, native, plan.delivered); err != nil {
+		return err
+	}
+	if plan.revision == "" || turn.CancelRequestedAt != nil {
+		return nil
+	}
+	if err := checkRunAuthorization(tx, job); err != nil {
+		if errors.Is(err, domain.PreconditionFailed) || errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) {
+			return nil
+		}
+		return err
+	}
+	grants, err := artifactGrantRevisionPrefix(tx, turn.Scope, turn.MemberID)
+	if err != nil || !strings.HasPrefix(plan.revision, grants) {
+		return err
+	}
+	return saveContextProgress(tx, *turn, native, plan.sequence, plan.revision, job.session)
+}
+
 func saveContextProgress(tx domain.Transaction, t domain.Turn, native string, sequence int64, revision string, expected domain.Session) error {
 	if revision == "" {
 		return nil
@@ -1135,7 +1160,7 @@ func saveContextProgress(tx domain.Transaction, t domain.Turn, native string, se
 	if err != nil {
 		return err
 	}
-	if session.Generation != expected.Generation || session.ContextRevision != expected.ContextRevision {
+	if session.ArchivedAt != nil || session.Generation != expected.Generation || session.ContextRevision != expected.ContextRevision {
 		return nil
 	}
 	session.NativeSessionID, session.ContextRevision = native, revision
@@ -1271,15 +1296,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			}
 		} else {
 			t.State, t.Receipt = receipt.State, &receipt
-			if t.AcceptedAt == nil && receipt.AcceptedAt != nil {
-				t.AcceptedAt = receipt.AcceptedAt
-				if err := acceptRunBatch(tx, events, t, *t.AcceptedAt); err != nil {
-					return err
-				}
-				if err := saveContextProgress(tx, t, receipt.NativeSessionID, plan.sequence, plan.revision, job.session); err != nil {
-					return err
-				}
-				if err := recordDeliveredContext(tx, t, receipt.NativeSessionID, plan.delivered); err != nil {
+			if receipt.AcceptedAt != nil {
+				if err := recordAcceptedInput(tx, events, &t, job, plan, receipt.NativeSessionID, *receipt.AcceptedAt); err != nil {
 					return err
 				}
 			}
