@@ -110,13 +110,10 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 		t.Fatalf("live SSE status %d: %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 	var sent domain.MessageResult
-	offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":%q,"recipient_member_ids":[%q],"routing":"direct"}`, openCodePrompt, member.ID),
+	offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":%q,"recipient_member_ids":[%q]}`, openCodePrompt, member.ID),
 		"opencode-chat", http.StatusCreated, &sent)
-	if len(sent.Deliveries) != 1 || sent.Deliveries[0].RecipientMemberID != member.ID ||
-		sent.Message.Route != nil || sent.Task != nil || sent.Decision != nil {
-		t.Fatalf("OpenCode discussion did not receive an explicit direct delivery: %+v", sent)
-	}
-	turn := waitOpenCodeActiveTurn(t, streamCtx, client, origin, sent.Deliveries[0].ID)
+	requirePendingOfflineChat(t, sent)
+	turn := waitOpenCodeActiveTurn(t, streamCtx, client, origin, sent.Message.ID)
 	want := [2]string{openCodeFirstReply, openCodeTestReply}
 	var event, text string
 	var chunks, confirmed int
@@ -165,7 +162,7 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 	if err := scan.Err(); err != nil || text != openCodeTestReply || chunks < len(want) || confirmed != len(want) || !successfulRead || !closed {
 		t.Fatalf("unexpected activity text=%q chunks=%d confirmed=%d read=%t closed=%t scan=%v", text, chunks, confirmed, successfulRead, closed, err)
 	}
-	run := waitOfflineRun(t, client, origin, sent.Deliveries[0].ID)
+	run := waitOfflineRun(t, client, origin, sent.Message.ID)
 	if run.ID != turn || run.State != domain.RunSucceeded || run.Receipt == nil || run.Receipt.Provider == nil ||
 		run.Receipt.Provider.Selection != selected.Selection() || run.Receipt.Provider.Trust != domain.OSKernelSandbox ||
 		run.Reply == nil || run.Reply.Content != openCodeTestReply || !positive.Load() || !negative.Load() {
@@ -192,7 +189,7 @@ func TestWorkspaceRunsOpenCodeThroughPrivateModel(t *testing.T) {
 	p.stop(t, false)
 }
 
-func waitOpenCodeActiveTurn(t *testing.T, ctx context.Context, client *http.Client, endpoint string, delivery domain.ID) domain.ID {
+func waitOpenCodeActiveTurn(t *testing.T, ctx context.Context, client *http.Client, endpoint string, message domain.ID) domain.ID {
 	t.Helper()
 	poll := time.NewTicker(25 * time.Millisecond)
 	defer poll.Stop()
@@ -200,7 +197,7 @@ func waitOpenCodeActiveTurn(t *testing.T, ctx context.Context, client *http.Clie
 		var runs domain.Page[domain.AgentRun]
 		offlineHTTP(t, client, http.MethodGet, endpoint+"/api/v1/me/agent-runs", "", "", http.StatusOK, &runs)
 		for _, run := range runs.Items {
-			if run.DeliveryID != delivery {
+			if run.Trigger == nil || run.Trigger.ID != message {
 				continue
 			}
 			if run.State != domain.RunStarting && run.State != domain.RunRunning {

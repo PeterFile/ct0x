@@ -85,11 +85,9 @@ func TestWorkspaceRunsConfiguredOfflineTransports(t *testing.T) {
 		id := "local-" + transport
 		offlineHTTP(t, client, http.MethodPost, channelURL+"/members", fmt.Sprintf(`{"name":"离线成员","provider_id":%q}`, id), transport+"-member", http.StatusCreated, &member)
 		var sent domain.MessageResult
-		offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":"请确认离线协作探针","recipient_member_ids":[%q],"routing":"direct"}`, member.ID), transport+"-message", http.StatusCreated, &sent)
-		if len(sent.Deliveries) != 1 {
-			t.Fatalf("%s delivery = %+v", transport, sent.Deliveries)
-		}
-		run := waitOfflineRun(t, client, endpoint, sent.Deliveries[0].ID)
+		offlineHTTP(t, client, http.MethodPost, channelURL+"/messages", fmt.Sprintf(`{"content":"请确认离线协作探针","recipient_member_ids":[%q]}`, member.ID), transport+"-message", http.StatusCreated, &sent)
+		requirePendingOfflineChat(t, sent)
+		run := waitOfflineRun(t, client, endpoint, sent.Message.ID)
 		if run.State != domain.RunSucceeded || run.MemberID != member.ID || run.AcceptedAt == nil || run.Process.PID <= 1 ||
 			run.Receipt == nil || run.Receipt.Provider == nil || run.Receipt.Provider.Selection != configured[id].Selection() ||
 			run.Receipt.Provider.Trust != domain.OSKernelSandbox || run.Reply == nil || run.Reply.Content != "离线适配器已回复" {
@@ -131,14 +129,22 @@ func offlineHTTP(t *testing.T, client *http.Client, method, url, body, key strin
 	}
 }
 
-func waitOfflineRun(t *testing.T, client *http.Client, endpoint string, delivery domain.ID) domain.AgentRun {
+func requirePendingOfflineChat(t *testing.T, sent domain.MessageResult) {
+	t.Helper()
+	if sent.Message.ID == "" || sent.Message.Route == nil || sent.Message.Route.Status != domain.MessageRoutePending ||
+		len(sent.Deliveries) != 0 || sent.Task != nil || sent.Decision != nil {
+		t.Fatalf("chat send did not return a durable message awaiting routing: %+v", sent)
+	}
+}
+
+func waitOfflineRun(t *testing.T, client *http.Client, endpoint string, message domain.ID) domain.AgentRun {
 	t.Helper()
 	deadline := time.Now().Add(9 * time.Second)
 	for {
 		var runs domain.Page[domain.AgentRun]
 		offlineHTTP(t, client, http.MethodGet, endpoint+"/api/v1/me/agent-runs", "", "", http.StatusOK, &runs)
 		for _, run := range runs.Items {
-			if run.DeliveryID == delivery && run.State != domain.RunStarting && run.State != domain.RunRunning {
+			if run.Trigger != nil && run.Trigger.ID == message && run.State != domain.RunStarting && run.State != domain.RunRunning {
 				return run
 			}
 		}
