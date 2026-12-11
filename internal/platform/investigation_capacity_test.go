@@ -22,6 +22,38 @@ import (
 
 const capacityClue = "导出偶尔只有表头"
 
+func investigationInput(report domain.ID, requestKey string) domain.ToolCreateTaskInput {
+	return domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: requestKey},
+		SourceMessageID: report, WorkspaceNeed: domain.ReadOnlyInvestigation,
+		Title: "只读调查报告", Acceptance: "提交调查发现、证据来源和仍需核实的问题"}
+}
+
+func proposeInvestigation(ctx context.Context, s *platform.Service, id domain.ExecutionIdentity, report domain.ID, requestKey string) error {
+	input := investigationInput(report, requestKey)
+	out, err := s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolCreateTask, PayloadSHA256: key(requestKey).PayloadSHA256, Input: input})
+	if err != nil {
+		return err
+	}
+	result := out.(domain.MessageResult)
+	if result.Message.ID != report || result.Task != nil || result.Decision != nil || len(result.Deliveries) != 0 {
+		return fmt.Errorf("proposal did not retain only the original report: %+v", result)
+	}
+	return nil
+}
+
+func publishInvestigationReport(ctx context.Context, s *platform.Service, id domain.ExecutionIdentity, report, requestKey string) (domain.Message, error) {
+	input := domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: requestKey}, Content: report}
+	out, err := s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: key(requestKey).PayloadSHA256, Input: input})
+	if err != nil {
+		return domain.Message{}, err
+	}
+	result := out.(domain.MessageResult)
+	if result.Message.ID == "" || result.Task != nil || result.Decision != nil || len(result.Deliveries) != 0 {
+		return domain.Message{}, fmt.Errorf("public report made an unsolicited assignment: %+v", result)
+	}
+	return result.Message, nil
+}
+
 func requestInvestigationReport(t *testing.T, f fixture, scope domain.Scope, reporter domain.ID, content, requestKey string) domain.Message {
 	t.Helper()
 	result := f.routedMessage(t, domain.MessageInput{Content: content, RecipientMemberIDs: []domain.ID{reporter}}, key(requestKey), fixtureRouteSpec{Intent: routeproposal.Discuss})
@@ -76,8 +108,18 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 				}
 				end := time.Now().UTC()
 				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &end}
-				if id.TaskID == "" {
+				if id.MemberID == reporter.ID {
 					receipt.Text = capacityClue
+				} else if id.TaskID == "" {
+					report, err := publishInvestigationReport(ctx, f.s, id, capacityClue, "active-reporter-message")
+					if err != nil {
+						return receipt, err
+					}
+					result, err := policyMCP[domain.MessageResult](t, api, req.MCPToken, domain.ToolCreateTask,
+						investigationInput(report.ID, "active-reporter-proposal"))
+					if err != nil || result.Message.ID != report.ID || result.Task != nil || len(result.Deliveries) != 0 {
+						return receipt, fmt.Errorf("valid MCP proposal did not preserve the report: %+v, %v", result, err)
+					}
 				}
 				return receipt, nil
 			}
@@ -107,6 +149,10 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 			if _, err := send(capacityClue, "report-after-departure"); !errors.Is(err, domain.Forbidden) {
 				t.Errorf("departed reporter's member tool returned %v, want forbidden", err)
 			}
+			if _, err := policyMCP[domain.MessageResult](t, api, request.MCPToken, domain.ToolCreateTask,
+				investigationInput(previous.Message.ID, "proposal-after-departure")); !errors.Is(err, domain.Forbidden) {
+				t.Errorf("departed reporter's task proposal returned %v, want forbidden", err)
+			}
 			close(finish)
 			var run domain.AgentRun
 			waitFor(t, func() bool {
@@ -135,7 +181,11 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 					return false
 				}
 				investigation = runs.Items[0]
-				return runs.Items[1].Reply != nil && investigation.Trigger != nil && investigation.Trigger.ReplyToMessageID == runs.Items[1].Reply.ID
+				if investigation.Trigger == nil {
+					return false
+				}
+				history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: investigation.Trigger.ReplyToMessageID})
+				return err == nil && len(history.Items) == 1 && history.Items[0].SenderID == worker.ID && history.Items[0].Content == capacityClue
 			})
 			task, taskErr := f.s.Task(f.ctx, scope, investigation.Attempt.TaskID)
 			tasks, listErr := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
@@ -149,7 +199,7 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 }
 
 func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
-	for _, mode := range []string{"member tool", "provider receipt"} {
+	for _, mode := range []string{"explicit proposal", "retried proposal"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFixture(t)
 			blocker := f.member(t, "存量任务负责人", domain.Permanent)
@@ -203,20 +253,22 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 					}
 				case reporter.ID:
 					receipt.Reason = "offline reporter success receipt"
-					if mode == "provider receipt" {
-						receipt.Text = capacityClue
-						break
-					}
-					m := key("capacity member report")
-					call := domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: m.PayloadSHA256,
-						Input: domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: m.Key}, Content: capacityClue}}
-					first, err := f.s.CallMemberTool(ctx, id, call)
+					report, err := publishInvestigationReport(ctx, f.s, id, capacityClue, "capacity-member-report")
 					if err != nil {
 						return receipt, err
 					}
-					second, err := f.s.CallMemberTool(ctx, id, call)
-					if err != nil || first.(domain.MessageResult).Message.ID != second.(domain.MessageResult).Message.ID {
-						return receipt, fmt.Errorf("member tool did not preserve the original report on request retry: %v", err)
+					if err := proposeInvestigation(ctx, f.s, id, report.ID, "capacity-proposal"); err != nil {
+						return receipt, err
+					}
+					if mode == "retried proposal" {
+						replay, err := publishInvestigationReport(ctx, f.s, id, capacityClue, "capacity-member-report")
+						if err != nil || report.ID != replay.ID {
+							return receipt, fmt.Errorf("member tool did not preserve the original report on request retry: %v", err)
+						}
+						if err := proposeInvestigation(ctx, f.s, id, report.ID, "capacity-proposal"); err != nil {
+							return receipt, err
+						}
+						return receipt, proposeInvestigation(ctx, f.s, id, report.ID, "capacity-proposal-new-key")
 					}
 				case worker.ID:
 					receipt.Reason = "offline investigation success receipt"
@@ -354,12 +406,13 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 				if err != nil {
 					return receipt, err
 				}
-				if id.MemberID == reporter.ID {
+				if id.MemberID == reporter.ID && strings.Contains(req.Prompt, "记录已知问题。") {
 					for _, clue := range []string{capacityClue, "再次核对：" + capacityClue, secondClue} {
-						m := key(clue)
-						_, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: m.PayloadSHA256,
-							Input: domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: m.Key}, Content: clue}})
+						report, err := publishInvestigationReport(ctx, f.s, id, clue, clue)
 						if err != nil {
+							return receipt, err
+						}
+						if err := proposeInvestigation(ctx, f.s, id, report.ID, "proposal-"+string(report.ID)); err != nil {
 							return receipt, err
 						}
 					}
@@ -526,8 +579,12 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 					return domain.ExecutionReceipt{}, err
 				}
 				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, Text: "收到。"}
-				if id.MemberID == reporter.ID {
-					receipt.Text = capacityClue
+				if id.MemberID == reporter.ID && strings.Contains(req.Prompt, "记录已知现象。") {
+					report, err := publishInvestigationReport(ctx, f.s, id, capacityClue, "hold-report")
+					if err != nil {
+						return receipt, err
+					}
+					return receipt, proposeInvestigation(ctx, f.s, id, report.ID, "hold-proposal")
 				}
 				return receipt, nil
 			}
@@ -576,22 +633,13 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 				}
 				userMessageID = input.SourceMessageID
 			} else {
-				spec := fixtureRouteSpec{Intent: routeproposal.DiscussOnly}
-				if tc.paused {
-					spec.Intent = routeproposal.HoldWork
-					if tc.discussion {
-						if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
-							t.Fatal(err)
-						}
-						spec.SpeakerNames = []string{discussant.Name}
-					}
-				}
-				sent := f.routedMessage(t, domain.MessageInput{Content: tc.content}, key("later user message"), spec)
+				sent := f.routedMessage(t, domain.MessageInput{Content: tc.content, RecipientMemberIDs: []domain.ID{discussant.ID}},
+					key("later user message"), fixtureRouteSpec{Intent: routeproposal.Discuss})
 				if sent.Task != nil || sent.Decision != nil || sent.Message.Route == nil ||
 					sent.Message.Route.Status != domain.MessageRouteResolved || sent.Message.WorkHold != tc.paused {
 					t.Fatalf("message did not preserve the proposed discussion or pause without authorizing work: route=%+v, result=%+v", sent.Message.Route, sent)
 				}
-				if len(spec.SpeakerNames) != len(sent.Deliveries) || (len(sent.Deliveries) == 1 && sent.Deliveries[0].RecipientMemberID != discussant.ID) {
+				if len(sent.Deliveries) != 1 || sent.Deliveries[0].RecipientMemberID != discussant.ID {
 					t.Fatalf("unexpected delivery of the later discussion or pause: %+v", sent.Deliveries)
 				}
 				userMessageID = sent.Message.ID
@@ -714,8 +762,7 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 	const tailEvidence = "TAIL_REPRO_CONDITION_8472"
 	longReport := keyword + "：" + strings.Repeat("样本背景说明", 50) + "关键复现条件=" + tailEvidence
 
-	origin := f.message(t, domain.MessageInput{Content: "初始化调查话题"}, key("inv-origin"))
-	scope := origin.Message.Scope
+	scope := f.scope
 	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{
 		Tier: domain.ReadOnlyCollab, Enabled: true, AllowAutoText: true, AllowPreparation: true,
 		MaxAdmissions: 1, Investigation: &domain.InvestigationRule{Keywords: []string{keyword}, MemberID: worker.ID},
@@ -738,12 +785,12 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 		if err != nil {
 			return domain.ExecutionReceipt{}, err
 		}
-		if id.MemberID == reporter.ID {
-			if _, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{
-				Name:          domain.ToolSendMessage,
-				PayloadSHA256: key("long-clue").PayloadSHA256,
-				Input:         domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "long-clue"}, Content: longReport},
-			}); err != nil {
+		if id.MemberID == reporter.ID && strings.Contains(req.Prompt, "请报告发现的现象。") {
+			report, err := publishInvestigationReport(ctx, f.s, id, longReport, "long-clue")
+			if err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+			if err := proposeInvestigation(ctx, f.s, id, report.ID, "long-clue-proposal"); err != nil {
 				return domain.ExecutionReceipt{}, err
 			}
 		}

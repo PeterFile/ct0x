@@ -35,18 +35,37 @@ type investigationState struct {
 	evaluation *investigationEvaluation
 }
 
-func reserveInvestigation(tx domain.Transaction, turn domain.Turn, source domain.Message) error {
+func reserveInvestigation(tx domain.Transaction, turn domain.Turn, source domain.Message, in domain.ToolCreateTaskInput) (domain.MessageResult, error) {
+	var out domain.MessageResult
+	if source.TaskID != "" || in.GrantID != "" {
+		return out, domain.Forbidden
+	}
+	published, err := tx.RunPublishedMessage(turn, source.ID)
+	if err != nil {
+		return out, err
+	}
+	if !published {
+		return out, domain.Forbidden
+	}
 	ready, err := inspectInvestigation(tx, turn, source)
-	if err != nil || ready == nil {
-		return err
+	if err != nil {
+		return out, err
+	}
+	if ready == nil {
+		return out, domain.Problem{Code: domain.Forbidden, Message: "当前报告没有可用的只读调查预授权"}
+	}
+	out.Message = source
+	state, err := readInvestigationState(tx, source.Scope, source.ID)
+	if err != nil || state.snapshot != "" {
+		return out, err
 	}
 	intent := domain.DispatchIntent{Sequence: source.Sequence, SourceID: source.ID, MessageID: source.ID, Scope: source.Scope,
 		State: "pending", CreatedAt: source.CreatedAt,
 		Investigation: &domain.InvestigationDispatch{TurnID: turn.ID, PolicyID: ready.policy.ID, Condition: domain.InvestigationUnclassified}}
 	if err := saveInvestigationEvent(tx, intent, investigationReserved, ready.snapshot); err != nil {
-		return err
+		return out, err
 	}
-	return tx.SaveDispatch(intent)
+	return out, tx.SaveDispatch(intent)
 }
 
 func saveInvestigationEvent(tx domain.Transaction, intent domain.DispatchIntent, event string, value any) error {

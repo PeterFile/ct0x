@@ -246,6 +246,7 @@ type Reader interface {
 	AgentRuns(Scope, ID, PageQuery) (Page[AgentRun], error)
 	AgentRun(ID) (AgentRun, error)
 	AgentRunActivity(ID, PageQuery) (RunActivity, error)
+	RunPublishedMessage(Turn, ID) (bool, error)
 	ArtifactReadCompleted(ExecutionIdentity, ArtifactRef, string, int64) (bool, error)
 	SubmissionArtifactReadSequence(Turn, ID) (int64, error)
 	NativeVerificationTree(Scope, ID) (NativeVerificationTree, error)

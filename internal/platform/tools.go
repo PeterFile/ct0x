@@ -778,6 +778,15 @@ func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in
 	if a.wakeup.TaskID != "" || strings.TrimSpace(in.Title) == "" || !toolActive(a.turn) || a.turn.AcceptedAt == nil {
 		return out, domain.Forbidden
 	}
+	if in.WorkspaceNeed == domain.ReadOnlyInvestigation && in.SourceMessageID != "" {
+		source, err := tx.Message(a.turn.Scope, in.SourceMessageID)
+		if err != nil {
+			return out, err
+		}
+		if source.SourceKind == domain.SourceMember {
+			return reserveInvestigation(tx, a.turn, source, in)
+		}
+	}
 	wakeups, err := tx.TurnWakeups(a.turn.ID)
 	if err != nil {
 		return out, err

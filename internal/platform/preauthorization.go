@@ -135,6 +135,7 @@ type investigationReady struct {
 
 func inspectInvestigation(r domain.Reader, turn domain.Turn, source domain.Message) (*investigationReady, error) {
 	if source.SourceKind != domain.SourceMember || source.SenderID != turn.MemberID || source.Scope != turn.Scope ||
+		turn.TaskID != "" || source.TaskID != "" ||
 		turn.CancelRequestedAt != nil || (turn.State != domain.RunStarting && turn.State != domain.RunRunning && turn.State != domain.RunSucceeded) {
 		return nil, nil
 	}
@@ -160,8 +161,13 @@ func inspectInvestigation(r domain.Reader, turn domain.Turn, source domain.Messa
 	if err != nil {
 		return nil, err
 	}
-	if trigger.Scope != turn.Scope {
+	if !localRouteTextInScope(turn.Scope, trigger) || trigger.TaskID != "" ||
+		isProgressOnly(trigger.Content) || explicitDirectoryLimit(trigger.Content) == domain.WorkNoDirectory {
 		return nil, nil
+	}
+	blocked, err := chatWorkBlocked(r, trigger)
+	if err != nil || blocked {
+		return nil, err
 	}
 	route, hasRoute, err := messageRouteProposal(r, trigger)
 	if err != nil {
@@ -210,7 +216,7 @@ func inspectInvestigation(r domain.Reader, turn domain.Turn, source domain.Messa
 	if len(rule.ReadGrantIDs) > 0 && len(grants) != 1 {
 		return nil, nil
 	}
-	blocked, err := r.InvestigationSourceBlocked(source.Scope, source.ID, trigger)
+	blocked, err = r.InvestigationSourceBlocked(source.Scope, source.ID, trigger)
 	if err != nil || blocked {
 		return nil, err
 	}
@@ -282,6 +288,9 @@ func evaluateInvestigation(tx domain.Transaction, events *[]domain.Event, turn d
 	in := domain.TaskInput{Title: title, Description: ready.reportText, Acceptance: acceptance, AssigneeMemberID: worker.ID}
 	task, err := admitTask(tx, events, p, in, notice, admissionAuthority{source: source.ID, kind: domain.PolicyAuthority, generation: 1, grants: ready.grantIDs})
 	if err != nil {
+		return nil, err
+	}
+	if err := linkTaskMessage(tx, source.Scope, task.ID, source.ID, domain.Platform, "investigation_report"); err != nil {
 		return nil, err
 	}
 	return &task, tx.RouteInvestigation(pending, notice.ID, worker.ID, now())

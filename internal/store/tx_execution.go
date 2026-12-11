@@ -167,6 +167,12 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`
 
+func (r repository) RunPublishedMessage(turn domain.Turn, message domain.ID) (bool, error) {
+	return readOne(r, scanBool, `SELECT EXISTS(SELECT 1 FROM audit_events a WHERE `+runAuditScope+`
+		AND a.event_type='run_message' AND json_extract(a.payload_json,'$.message_id')=?)`,
+		turn.ID, turn.ProjectID, turn.ChannelID, turn.MemberID, message)
+}
+
 func (r repository) ArtifactReadCompleted(id domain.ExecutionIdentity, ref domain.ArtifactRef, hash string, size int64) (bool, error) {
 	return readOne(r, func(row scanner) (complete bool, err error) {
 		err = row.Scan(&complete)
