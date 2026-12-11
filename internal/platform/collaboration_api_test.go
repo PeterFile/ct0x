@@ -3,7 +3,6 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -559,16 +558,20 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	owner := f.next(t)
 	path := f.path()
 	artifactsPath := strings.Split(path, "/tasks/")[0] + "/artifacts"
-	public := func(text string) domain.Message {
-		t.Helper()
-		return f.message(t, domain.MessageInput{Content: text}, key(text)).Message
+	observer := f.member(t, "已退出的资料接收成员", domain.Permanent)
+	if _, err := f.s.LeaveMember(f.ctx, f.scope, observer.ID, key("observer left")); err != nil {
+		t.Fatal(err)
 	}
-	previousDiscussion := public("约束：旧版讨论口径")
-	discussion := public("约束：只用脱敏数据")
-	decision := public("确认：保留城市字段")
-	plan := public("计划：未经确认的试验方案")
-	chat := public("这是同频道闲聊")
-	sameText := public(description)
+	saveSource := func(text string) domain.Message {
+		t.Helper()
+		return f.message(t, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{observer.ID}}, key(text)).Message
+	}
+	previousDiscussion := saveSource("约束：旧版讨论口径")
+	discussion := saveSource("约束：只用脱敏数据")
+	decision := saveSource("确认：保留城市字段")
+	plan := saveSource("计划：未经确认的试验方案")
+	chat := saveSource("这是同频道闲聊")
+	sameText := saveSource(description)
 	other, err := f.s.CreateChannel(f.ctx, f.scope.ProjectID, domain.ChannelInput{Name: "非任务来源频道"}, key("unrelated verifier scope"))
 	if err != nil {
 		t.Fatal(err)
@@ -621,6 +624,14 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	oldSub := f.submitForVerification(t, owner, []domain.ArtifactRef{initialRef})
 	request(oldSub, "verify-initial-revision")
 	oldVerifier := f.next(t)
+	for _, want := range []string{discussion.Content, string(discussion.ID), decision.Content, string(decision.ID)} {
+		if !strings.Contains(oldVerifier.request.Prompt, want) {
+			t.Fatalf("initial verifier prompt lacks confirmed task context %q: %s", want, oldVerifier.request.Prompt)
+		}
+	}
+	if strings.Contains(oldVerifier.request.Prompt, previousDiscussion.Content) {
+		t.Fatalf("initial verifier received a superseded constraint: %s", oldVerifier.request.Prompt)
+	}
 	checkArtifact(oldVerifier, initialRef, oldContent)
 	oldResult := toolResponse[domain.Verification](t, f.tool(oldVerifier, verifierMCP, "record_verification",
 		`{"idempotency_key":"old-result","outcome":"passed","evidence":"已核对初版脱敏样本"}`))
@@ -647,6 +658,7 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	if currentOwner.identity.MemberID != f.owner.ID || currentOwner.identity.AttemptID == owner.identity.AttemptID {
 		t.Fatalf("expected a new owner attempt: %+v", currentOwner.identity)
 	}
+	f.confirmTaskInput(t, currentOwner, latest)
 	const pinnedContent = "华北脱敏样本：北京、河北"
 	version := publish(pinnedContent, initialRef)
 	currentRef := domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
@@ -659,7 +671,7 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	}) {
 		t.Fatalf("current task input was not consumed by the owner attempt: %+v", inputs.Items)
 	}
-	late := public("较晚才出现的同频道无关消息")
+	late := saveSource("较晚才出现的同频道无关消息")
 	later := publish("未提交的最新版本：上海", currentRef)
 	accept(currentSub, "review-with-old-evidence", 409)
 	requested := request(currentSub, "verify-current-revision")
@@ -676,7 +688,7 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 		t.Fatalf("verifier snapshot = %s (%v)", body, err)
 	}
 	var missing []string
-	for _, want := range []string{description, f.task.Acceptance, discussion.Content, string(discussion.ID), decision.Content, string(decision.ID),
+	for _, want := range []string{description, f.task.Acceptance, decision.Content, string(decision.ID),
 		latest.Constraint, latest.Content, string(latest.SourceMessageID)} {
 		if !strings.Contains(body, want) {
 			missing = append(missing, want)
@@ -685,7 +697,8 @@ func TestIndependentVerifierReceivesCurrentConfirmedConstraints(t *testing.T) {
 	if len(missing) > 0 {
 		t.Fatalf("verifier prompt lacks confirmed constraints or their sources %q: %s", missing, body)
 	}
-	for _, excluded := range []string{previousDiscussion.Content, plan.Content, chat.Content, private.Content, string(private.ID), string(sameText.ID),
+	for _, excluded := range []string{previousDiscussion.Content, discussion.Content, string(discussion.ID),
+		plan.Content, chat.Content, private.Content, string(private.ID), string(sameText.ID),
 		oldInput.Constraint, oldInput.Content, string(oldInput.SourceMessageID), late.Content, string(late.ID),
 		string(initial.ID), string(later.ID)} {
 		if strings.Contains(body, excluded) {
@@ -719,63 +732,61 @@ func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
 			name = "required context exceeds budget"
 		}
 		t.Run(name, func(t *testing.T) {
-			f := newFixture(t)
-			h := sliceRoutes(t, f)
 			const description = "说明与约束：仅验收中国华北地区的样本"
-			const acceptance = "符合说明中的地区范围"
-			channel := channelAPI(f.scope)
-			var task domain.Task
-			sliceRequest(t, h, "POST", channel+"/tasks", domain.TaskInput{Title: "验收区域样本", Description: description,
-				Acceptance: acceptance, VerificationRequired: true}, "create task", 201, &task)
-			attempt := sliceAssign(t, f, task, f.member(t, "原执行者", domain.Permanent), true)
-			verifier := f.member(t, "独立验证者", domain.Permanent)
-			path := channel + "/tasks/" + string(task.ID)
+			f := collaborationSetupWithDescription(t, false, description)
+			owner := f.next(t)
+			path := f.path()
 			workInput := func(content, idempotency string) domain.TaskWorkInput {
-				var result domain.TaskWorkInput
-				sliceRequest(t, h, "POST", path+"/work-inputs", domain.WorkInput{Content: content}, idempotency, 201, &result)
-				return result
+				t.Helper()
+				body := fmt.Sprintf(`{"content":%q}`, content)
+				return response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs", body, idempotency, ""), 201)
 			}
 			want := make(map[domain.ID]string)
+			count, batchSize := 105, 35
+			inputContent := func(i int) string { return fmt.Sprintf("任务补充第 %03d 条", i) }
 			if oversized {
-				for i := range 10 {
-					workInput(strings.Repeat("任务证据", 600), fmt.Sprintf("large-input-%d", i))
-				}
-			} else {
-				for i := range 105 {
-					input := workInput(fmt.Sprintf("任务补充第 %03d 条", i), fmt.Sprintf("input-%d", i))
+				count, batchSize = 10, 1
+				inputContent = func(int) string { return strings.Repeat("任务证据", 600) }
+			}
+			for start := 0; start < count; start += batchSize {
+				inputs := make([]domain.TaskWorkInput, 0, batchSize)
+				for i := start; i < min(count, start+batchSize); i++ {
+					input := workInput(inputContent(i), fmt.Sprintf("input-%d", i))
+					inputs = append(inputs, input)
 					want[input.SourceMessageID] = input.Content
 				}
+				close(owner.release)
+				f.waitForSettled(t, owner.identity.TurnID)
+				owner = f.next(t)
+				if owner.identity.MemberID != f.owner.ID || owner.identity.TaskID != f.task.ID {
+					t.Fatalf("supplements were not received by the task owner: %+v", owner.identity)
+				}
+				for _, input := range inputs {
+					f.confirmTaskInput(t, owner, input)
+				}
 			}
-			var sub domain.Submission
-			sliceRequest(t, h, "POST", path+"/submissions", domain.SubmissionInput{AttemptID: attempt.ID, Summary: "华北取样结果"},
-				"submit samples", 201, &sub)
+			submissionBody := fmt.Sprintf(`{"attempt_id":%q,"summary":"华北取样结果"}`, owner.identity.AttemptID)
+			sub := response[domain.Submission](t, f.request("POST", path+"/submissions", submissionBody, "submit-samples", ""), 201)
+			close(owner.release)
+			f.waitForSettled(t, owner.identity.TurnID)
 			later := workInput("封存后收到的补充", "later input")
-			request := domain.VerificationRequestInput{SubmissionID: sub.ID, VerifierMemberID: verifier.ID}
+			request := f.requestVerifier(sub, f.child.ID)
 			if oversized {
-				var problem struct{ Error domain.Problem }
-				sliceRequest(t, h, "POST", path+"/verification-requests", request, "request verification", 412, &problem)
+				problem := response[struct{ Error domain.Problem }](t, request, 412)
 				if problem.Error.Code != domain.PreconditionFailed || !strings.Contains(problem.Error.Message, "64 KiB") {
 					t.Fatalf("oversized verification was not rejected at admission: %+v", problem)
 				}
-				var checks domain.Page[domain.Verification]
-				sliceRequest(t, h, "GET", path+"/verifications", nil, "", 200, &checks)
-				var attempts domain.Page[domain.Attempt]
-				sliceRequest(t, h, "GET", path+"/attempts", nil, "", 200, &attempts)
-				if len(checks.Items) != 0 || slices.ContainsFunc(attempts.Items, func(a domain.Attempt) bool { return a.ActorID == verifier.ID }) {
+				checks := response[domain.Page[domain.Verification]](t, f.request("GET", path+"/verifications", "", "", ""), 200)
+				attempts := response[domain.Page[domain.Attempt]](t, f.request("GET", path+"/attempts", "", "", ""), 200)
+				if len(checks.Items) != 0 || slices.ContainsFunc(attempts.Items, func(a domain.Attempt) bool { return a.ActorID == f.child.ID }) {
 					t.Fatalf("oversized verification created a request or attempt: %+v / %+v", checks.Items, attempts.Items)
 				}
 				return
 			}
-			if err := f.s.Start(f.ctx); err != nil {
-				t.Fatal(err)
-			}
-			sliceRequest(t, h, "POST", path+"/verification-requests", request, "request verification", 201, nil)
-			var req domain.RunRequest
-			select {
-			case req = <-f.p.runs:
-			case <-time.After(20 * time.Second):
-				t.Fatal("verifier did not start for the submitted work inputs")
-			}
+			response[domain.Verification](t, request, 201)
+			verifier := f.next(t)
+			defer close(verifier.release)
+			req := verifier.request
 			_, body, _ := strings.Cut(req.Prompt, "\n")
 			var snapshot struct {
 				Description  string    `json:"description"`
@@ -791,7 +802,7 @@ func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
 			if err := json.Unmarshal([]byte(body), &snapshot); err != nil {
 				t.Fatal(err)
 			}
-			if snapshot.Description != description || snapshot.Acceptance != acceptance {
+			if snapshot.Description != description || snapshot.Acceptance != f.task.Acceptance {
 				t.Errorf("verifier description = %q, acceptance = %q", snapshot.Description, snapshot.Acceptance)
 			}
 			if snapshot.SubmissionID != sub.ID || snapshot.TaskRevision != sub.TaskRevision || !strings.HasSuffix(req.MCPURL, verifierMCP) {
@@ -923,7 +934,6 @@ func TestTaskLocalRunsPreserveMemberSession(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := collaborationSetup(t, false)
 			owner := f.next(t)
-			defer close(owner.release)
 
 			scope := f.scope
 
@@ -972,24 +982,36 @@ func TestTaskLocalRunsPreserveMemberSession(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := f.s.CompactSession(f.ctx, scope, before.ID, key("compact during task-local run")); !errors.Is(err, domain.Conflict) {
-				t.Fatalf("active task-local run did not hold the member session lock: %v", err)
+			close(owner.release)
+			f.waitForSettled(t, owner.identity.TurnID)
+			if whileTaskRuns := memberSession(); !reflect.DeepEqual(whileTaskRuns, before) {
+				t.Errorf("task-local run changed ordinary session: before %+v, while running %+v", before, whileTaskRuns)
+			}
+
+			const resumedContent = "普通讨论续接消息"
+			sent := chat(resumedContent)
+			resumed := f.next(t)
+			if resumed.request.SessionID != ordinary.request.SessionID || resumed.request.NativeSessionID != before.NativeSessionID ||
+				resumed.identity.MemberID != f.child.ID || resumed.identity.TaskID != "" ||
+				strings.Contains(resumed.request.Prompt, chatContent) || !strings.Contains(resumed.request.Prompt, resumedContent) {
+				t.Errorf("ordinary conversation was not resumed: session %q, native %q, want %q and %q",
+					resumed.request.SessionID, resumed.request.NativeSessionID, ordinary.request.SessionID, before.NativeSessionID)
+			}
+			if taskRun, err := f.s.AgentRun(f.ctx, id.TurnID); err != nil ||
+				(taskRun.State != domain.RunStarting && taskRun.State != domain.RunRunning) {
+				t.Fatalf("task-local run was not active alongside chat: %+v, %v", taskRun, err)
+			}
+			close(resumed.release)
+			f.waitForSettled(t, resumed.identity.TurnID)
+			afterChat := memberSession()
+			if afterChat.ID != before.ID || afterChat.NativeSessionID != before.NativeSessionID ||
+				afterChat.DeliveredThroughSequence < sent.Message.Sequence {
+				t.Errorf("chat did not advance the original session: before %+v, after %+v", before, afterChat)
 			}
 			close(special.release)
 			f.waitForSettled(t, id.TurnID)
-			after := memberSession()
-			if after.ID != before.ID || after.NativeSessionID != before.NativeSessionID || after.ContextRevision != before.ContextRevision ||
-				after.DeliveredThroughSequence != before.DeliveredThroughSequence {
-				t.Errorf("task-local run changed ordinary session: before %+v, after %+v", before, after)
-			}
-
-			chat("普通讨论续接消息")
-			resumed := f.next(t)
-			close(resumed.release)
-			if resumed.request.SessionID != ordinary.request.SessionID || resumed.request.NativeSessionID != before.NativeSessionID ||
-				strings.Contains(resumed.request.Prompt, chatContent) || !strings.Contains(resumed.request.Prompt, "普通讨论续接消息") {
-				t.Errorf("ordinary conversation was not resumed: session %q, native %q, want %q and %q",
-					resumed.request.SessionID, resumed.request.NativeSessionID, ordinary.request.SessionID, before.NativeSessionID)
+			if afterTask := memberSession(); !reflect.DeepEqual(afterTask, afterChat) {
+				t.Errorf("task-local completion changed ordinary session: after chat %+v, after task %+v", afterChat, afterTask)
 			}
 		})
 	}
@@ -999,6 +1021,15 @@ func (f collaborationFixture) requestDelegation(t *testing.T) {
 	t.Helper()
 	body := fmt.Sprintf(`{"delegate_member_id":%q,"question":"请核查小样本"}`, f.child.ID)
 	response[domain.WorkDelegation](t, f.request("POST", f.path()+"/delegations", body, "delegate", ""), 201)
+}
+
+func (f collaborationFixture) confirmTaskInput(t *testing.T, run taskRun, input domain.TaskWorkInput) {
+	t.Helper()
+	args := fmt.Sprintf(`{"idempotency_key":%q,"work_input_id":%q}`, "confirm-"+string(input.ID), input.ID)
+	confirmed := toolResponse[domain.TaskWorkInput](t, f.tool(run, domain.MemberMCPPath, string(domain.ToolConfirmWorkInput), args))
+	if confirmed.ID != input.ID || confirmed.Status != "consumed" {
+		t.Fatalf("task input %s was not confirmed: %+v", input.ID, confirmed)
+	}
 }
 
 func (f collaborationFixture) submitForVerification(t *testing.T, owner taskRun, refs []domain.ArtifactRef) domain.Submission {
