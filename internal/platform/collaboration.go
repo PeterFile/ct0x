@@ -246,7 +246,7 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 	if err := collaborationArtifacts(tx, a, in.Artifacts); err != nil {
 		return out, err
 	}
-	notice, err := collaborationMessage(tx, events, a.turn.Scope, author, in.Report)
+	notice, err := collaborationMessage(tx, events, a.turn.Scope, author, "成员已提交工作报告")
 	if err != nil {
 		return out, err
 	}
@@ -262,15 +262,13 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 		if recipient.Status != domain.MemberActive {
 			return out, domain.Conflict
 		}
-		reason := "delegation_report"
-		if a.delegation.ParentDelegationID != "" {
-			reason = delegationReportPrefix + string(a.delegation.ParentDelegationID)
-		}
-		d, err := enqueue(tx, events, notice, recipient.ID, domain.Wakeup{TaskID: a.task.ID, AssignmentID: a.task.Assignment.ID, Reason: reason})
-		if err != nil {
+		delivery := domain.Delivery{ID: newID(), Scope: a.turn.Scope, MessageID: notice.ID, RecipientMemberID: recipient.ID,
+			State: domain.DeliveryQueued, CreatedAt: now()}
+		if err := tx.InsertDelivery(delivery); err != nil {
 			return out, err
 		}
-		out.Kind, out.DeliveryID = "delivered", d.ID
+		out.Kind, out.DeliveryID = "delivered", delivery.ID
+		emit(events, domain.EventDelivery, delivery.Scope, delivery.ID)
 	} else {
 		if a.policy.CoordinatorMemberID == "" || a.policy.CoordinatorMemberID == a.member.ID {
 			return out, domain.Forbidden
@@ -447,7 +445,23 @@ func delegatedWake(r domain.Reader, w domain.Wakeup, t domain.TaskDetails, p dom
 			return d, err
 		}
 		if !ok {
-			return d, domain.PreconditionFailed
+			authorID, batch := strings.CutPrefix(string(w.ID), delegationBatchIDPrefix)
+			if !batch {
+				return d, domain.PreconditionFailed
+			}
+			author, err := r.Turn(domain.ID(authorID))
+			if err != nil {
+				return d, err
+			}
+			parent, err := r.Wakeup(author.WakeupID)
+			if err != nil {
+				return d, err
+			}
+			if author.Scope != w.Scope || author.MemberID != w.MemberID ||
+				parent.TaskID != w.TaskID || parent.AssignmentID != w.AssignmentID ||
+				(parent.Reason != delegationPrefix+string(d.ID) && parent.Reason != delegationReportPrefix+string(d.ID)) {
+				return d, domain.PreconditionFailed
+			}
 		}
 		return d, nil
 	}
