@@ -28,6 +28,8 @@ import (
 const (
 	liveQueuedMessage = "请接着确认旧版 CSV 的列名"
 	liveQueuedReply   = "旧版 CSV 的列名已经确认"
+	liveCSVRequest    = "请开始修复导出列顺序，必须兼容旧版 CSV"
+	liveCSVSummary    = "旧版 CSV 列顺序已经修复"
 )
 
 func TestLiveChatBrowser(t *testing.T) {
@@ -42,7 +44,11 @@ func TestLiveChatBrowser(t *testing.T) {
 		return fixtureDiscussion(ctx, request)
 	})
 	f := newFixtureWithRouter(t, router, "")
-	f.member(t, "导出开发", domain.Permanent)
+	worker := f.member(t, "导出开发", domain.Permanent)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: worker.ID}, key("allow CSV text task")); err != nil {
+		t.Fatal(err)
+	}
 	content := "空导出应保留表头。"
 	artifact, err := f.s.PublishArtifact(f.ctx, f.scope, domain.PublishInput{Name: "导出说明.txt", Content: &content}, key("live export attachment"))
 	if err != nil {
@@ -75,6 +81,18 @@ func TestLiveChatBrowser(t *testing.T) {
 			}
 		}
 		result.AcceptedAt = &started
+		if strings.Contains(request.Prompt, liveCSVRequest) {
+			handled, err := performLiveCSVWork(ctx, f, request)
+			if err != nil {
+				t.Errorf("CSV 夹具执行失败：%v", err)
+				return result, err
+			}
+			if handled {
+				finished := time.Now().UTC()
+				result.State, result.FinishedAt = domain.RunSucceeded, &finished
+				return result, nil
+			}
+		}
 		if strings.Contains(request.Prompt, "本轮模拟故障") {
 			result.State = domain.RunFailed
 			result.Reason = "合成验证工具失败"
@@ -202,5 +220,60 @@ func TestLiveChatBrowser(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("聊天浏览器验收失败：%v\n%s", err, output)
 	}
+	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].Status != domain.TaskAccepted {
+		t.Fatalf("待决接纳后的任务状态：%+v %v", tasks.Items, err)
+	}
+	taskID := tasks.Items[0].ID
+	submissions, err := f.s.Submissions(f.ctx, f.scope, taskID, domain.PageQuery{})
+	if err != nil || len(submissions.Items) != 1 || len(submissions.Items[0].Artifacts) != 1 {
+		t.Fatalf("提交的固定成果版本：%+v %v", submissions.Items, err)
+	}
+	reviews, err := f.s.Reviews(f.ctx, f.scope, taskID, domain.PageQuery{})
+	if err != nil || len(reviews.Items) != 1 || reviews.Items[0].SubmissionID != submissions.Items[0].ID ||
+		reviews.Items[0].Outcome != domain.ReviewAccepted || reviews.Items[0].Reason != "已核对旧版 CSV 列名和顺序" {
+		t.Fatalf("提交对应的用户验收：%+v %v", reviews.Items, err)
+	}
 	t.Logf("聊天浏览器验收通过，证据目录 %s", evidence)
+}
+
+func performLiveCSVWork(ctx context.Context, f fixture, request domain.RunRequest) (bool, error) {
+	identity, err := f.s.AuthenticateMember(ctx, request.MCPToken)
+	if err != nil {
+		return false, err
+	}
+	call := func(name domain.ToolName, input any) (any, error) {
+		return f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: name, Input: input, PayloadSHA256: key(string(name)).PayloadSHA256})
+	}
+	if identity.TaskID == "" {
+		run, err := f.s.AgentRun(ctx, identity.TurnID)
+		if err != nil || run.Trigger == nil || run.Trigger.Content != liveCSVRequest {
+			return false, err
+		}
+		out, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{
+			ToolWrite: domain.ToolWrite{IdempotencyKey: "propose-csv"}, SourceMessageID: run.Trigger.ID,
+			Title: "修复导出列顺序", AcceptanceQuote: "必须兼容旧版 CSV",
+		})
+		if err != nil {
+			return false, err
+		}
+		if out.(domain.MessageResult).Task == nil {
+			return false, errors.New("CSV 请求未准入")
+		}
+		return true, nil
+	}
+	content := "城市,地区\n北京,华北\n"
+	published, err := call(domain.ToolPublishArtifact, domain.ToolPublishInput{
+		ToolWrite:    domain.ToolWrite{IdempotencyKey: "publish-csv"},
+		PublishInput: domain.PublishInput{Name: "旧版导出样本.csv", Content: &content},
+	})
+	if err != nil {
+		return false, err
+	}
+	artifact := published.(domain.ArtifactVersion)
+	_, err = call(domain.ToolSubmitResult, domain.ToolSubmitInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit-csv"}, Summary: liveCSVSummary,
+		Artifacts: []domain.ArtifactRef{{ArtifactID: artifact.ArtifactID, VersionID: artifact.ID}},
+	})
+	return err == nil, err
 }

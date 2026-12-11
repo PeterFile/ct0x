@@ -82,6 +82,11 @@ async page => {
 
   const channelTools = page.getByRole("navigation", { name: "频道工具" });
   const more = channelTools.getByText("更多", { exact: true });
+  async function showTasks() {
+    await more.click();
+    await channelTools.getByRole("button", { name: "任务", exact: true }).click();
+    await page.getByRole("region", { name: "任务", exact: true }).waitFor();
+  }
   await more.click();
   await channelTools.getByRole("button", { name: "成果", exact: true }).click();
   const library = page.getByRole("region", { name: "成果" });
@@ -99,6 +104,36 @@ async page => {
   if ((await downloadEvent).suggestedFilename() !== "导出截图.png") throw new Error("wrong downloaded filename");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "聊天", exact: true }).click();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const csvRequest = "请开始修复导出列顺序，必须兼容旧版 CSV";
+  const csvSummary = "旧版 CSV 列顺序已经修复";
+  await input.fill(csvRequest);
+  await input.press("Enter");
+  await timeline.getByText(`已提交供你验收：${csvSummary}`, { exact: true }).waitFor();
+  const taskList = page.getByRole("region", { name: "任务列表", exact: true });
+  await showTasks();
+  await taskList.getByRole("button", { name: `${csvRequest} · 已提交`, exact: true }).waitFor();
+  await page.screenshot({ path: "task-submitted.png" });
+
+  await page.getByRole("button", { name: "待我决定", exact: true }).click();
+  const inbox = page.getByRole("region", { name: "待我决定", exact: true });
+  const review = inbox.getByRole("article").filter({ hasText: csvSummary });
+  await review.getByRole("heading", { name: "请验收此项交付", exact: true }).waitFor();
+  const reviewNote = "已核对旧版 CSV 列名和顺序";
+  await review.getByLabel("验收意见").fill(reviewNote);
+  await page.screenshot({ path: "task-review-pending.png" });
+  await review.getByRole("button", { name: "接纳提交", exact: true }).click();
+  await inbox.getByText("暂无待决事项", { exact: true }).waitFor();
+  await inbox.getByRole("button", { name: "已答回执", exact: true }).click();
+  await review.getByText(`答复已保存 · 接纳提交 · ${reviewNote}`, { exact: true }).waitFor();
+  await page.screenshot({ path: "task-review-receipt.png" });
+  await page.getByRole("button", { name: "聊天", exact: true }).click();
+  await showTasks();
+  await taskList.getByRole("button", { name: `${csvRequest} · 已接纳`, exact: true }).waitFor();
+  await page.screenshot({ path: "task-accepted.png" });
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
 
   await input.fill("请回复，本轮模拟故障");
   await input.press("Enter");
@@ -199,9 +234,7 @@ async page => {
     await terminal.waitFor({ state: "hidden" });
     if (!(await more.evaluate(element => document.activeElement === element))) throw new Error("closing channel tools lost keyboard focus");
   }
-  await more.click();
-  await channelTools.getByRole("button", { name: "任务", exact: true }).click();
-  await page.getByRole("region", { name: "任务", exact: true }).waitFor();
+  await showTasks();
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   await input.waitFor();
   if (await terminal.isVisible()) throw new Error("channel tools stayed open after navigation");
