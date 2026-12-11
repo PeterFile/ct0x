@@ -29,6 +29,7 @@ type executableBinding struct {
 	contentSHA256 string
 	fromMetadata  bool
 	accountReady  bool
+	codexSteer    bool
 }
 
 type executableFile struct {

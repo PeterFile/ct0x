@@ -223,6 +223,7 @@ type codexProtocol struct {
 	total                *domain.Usage
 	catalog              [32]byte
 	requireWorker        func() error
+	steering             *codexSteering
 }
 
 func (c *codexProtocol) call(method string, params any, consume func(codexFrame) error) (json.RawMessage, error) {
@@ -585,7 +586,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			return err
 		}
 	} else {
-		params := map[string]any{"threadId": c.thread, "input": []any{map[string]any{"type": "text", "text": req.Prompt, "text_elements": []any{}}}}
+		params := map[string]any{"threadId": c.thread, "input": codexTextInput(req.Prompt)}
 		if environment != nil {
 			params["environments"] = []codexEnvironment{*environment}
 			params["approvalPolicy"] = "never"
@@ -624,6 +625,13 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			return protocolError
 		}
 		t.turn = start.Turn.ID
+		if c.steering != nil {
+			c.steering.target.Store(&domain.SteerTarget{NativeSessionID: t.thread, NativeTurnID: t.turn})
+			defer func() {
+				c.steering.target.Store(nil)
+				close(c.steering.stopped)
+			}()
+		}
 		if err := acknowledge(r, event); err != nil {
 			return err
 		}
@@ -633,19 +641,19 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 			}
 		}
 	}
-	for t.terminal == nil {
-		var frame codexFrame
-		if err := w.read(&frame); err != nil {
+	if c.steering != nil {
+		if err := c.observeSteerableTurn(&t); err != nil {
 			return err
 		}
-		if frame.ID != nil && frame.Method != "" {
-			if err := w.send(map[string]any{"id": frame.ID, "error": map[string]any{"code": -32601, "message": "提供方客户端请求未获授权"}}); err != nil {
+	} else {
+		for t.terminal == nil {
+			var frame codexFrame
+			if err := w.read(&frame); err != nil {
 				return err
 			}
-			continue
-		}
-		if err := t.consume(frame); err != nil {
-			return err
+			if err := c.consumeTurnFrame(&t, frame); err != nil {
+				return err
+			}
 		}
 	}
 	if c.requireWorker != nil {
@@ -697,6 +705,17 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		return protocolError
 	}
 	return nil
+}
+
+func codexTextInput(text string) []map[string]any {
+	return []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}
+}
+
+func (c *codexProtocol) consumeTurnFrame(t *codexTurnEvents, frame codexFrame) error {
+	if frame.ID != nil && frame.Method != "" {
+		return c.w.send(map[string]any{"id": frame.ID, "error": map[string]any{"code": -32601, "message": "提供方客户端请求未获授权"}})
+	}
+	return t.consume(frame)
 }
 
 func (c *codexProtocol) ready(baseline func(codexFrame) error, warm bool, toolCount int) error {

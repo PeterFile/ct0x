@@ -194,6 +194,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 			}
 			binding.selection = out.Selection()
 			binding.accountReady = out.Account == domain.AccountLoggedIn || out.Account == domain.AccountNotRequired
+			binding.codexSteer = out.Capabilities.AppendInput
 			if out.ID == "pi" {
 				out.NativeExecution = nativePiReadiness(binding)
 			}
@@ -345,6 +346,9 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		if json.Unmarshal(data, &result) == nil && result.Data != nil {
 			s.Capabilities.Resume = true
 		}
+	}
+	if s.Capabilities.Resume {
+		s.Capabilities.AppendInput = probeCodexSteer(&c)
 	}
 	return s
 }
