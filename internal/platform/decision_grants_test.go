@@ -29,18 +29,22 @@ func TestConsoleWorkspaceGrantMutationInvalidatesAuthorization(t *testing.T) {
 			f := newFixture(t)
 			member := f.member(t, "执行成员", domain.Permanent)
 			old := writeGrant(t, f, member.ID, "original grant")
-			otherMember := f.member(t, "另一位成员", domain.Permanent)
-			otherGrant := writeGrant(t, f, otherMember.ID, "unrelated grant")
-			otherScope := f.fixtureTopic(t, "GRANT-102", "other authorization scope")
-			other := f.routedMessage(t, domain.MessageInput{ThreadID: otherScope.ThreadID, Content: "请修改文件 GRANT-102。",
-				RecipientMemberIDs: []domain.ID{otherMember.ID}}, key("other request"), policyDirectoryProposal(otherGrant, routeproposal.WorkspaceWrite))
+			foreign := sliceChannel(t, f, true)
+			otherMember := foreign.member(t, "另一位成员", domain.Permanent)
+			otherGrant := writeGrant(t, foreign, otherMember.ID, "unrelated grant")
+			otherSpec := policyDirectoryProposal(otherGrant, routeproposal.WorkspaceWrite)
+			otherSpec.SpeakerNames = []string{otherMember.Name}
+			other := foreign.routedMessage(t, domain.MessageInput{Content: "请修改文件 GRANT-102。"},
+				key("other request"), otherSpec)
 			grantDecisionChoice(t, other.Decision, otherGrant)
 			need := routeproposal.WorkspaceWrite
 			if tc.changeInPlace {
 				need = routeproposal.WorkspaceRead
 			}
-			in := domain.MessageInput{Content: tc.request, RecipientMemberIDs: []domain.ID{member.ID}}
-			original := f.routedMessage(t, in, key("original request"), policyDirectoryProposal(old, need))
+			in := domain.MessageInput{Content: tc.request}
+			spec := policyDirectoryProposal(old, need)
+			spec.SpeakerNames = []string{member.Name}
+			original := f.routedMessage(t, in, key("original request"), spec)
 			choice := grantDecisionChoice(t, original.Decision, old)
 			events := consoleEvents(t, f, f.scope)
 
@@ -74,8 +78,9 @@ func TestConsoleWorkspaceGrantMutationInvalidatesAuthorization(t *testing.T) {
 				t.Fatalf("stale decision created a task or tasks query failed: %v, %v", tasks.Items, err)
 			}
 
-			in.ThreadID = original.Message.ThreadID
-			retry := f.routedMessage(t, in, key("new user request"), policyDirectoryProposal(replacement, need))
+			spec = policyDirectoryProposal(replacement, need)
+			spec.SpeakerNames = []string{member.Name}
+			retry := f.routedMessage(t, in, key("new user request"), spec)
 			choice = grantDecisionChoice(t, retry.Decision, replacement)
 			if retry.Task != nil || retry.Decision.ID == original.Decision.ID || retry.Decision.SourceMessageID != retry.Message.ID {
 				t.Fatal("retried request must ask for a new decision tied to its own message before a task can start")
@@ -142,7 +147,7 @@ func TestConsoleDirectoryAuthorizationRejectsLeftMemberOptions(t *testing.T) {
 		member := f.member(t, "执行成员", domain.Permanent)
 		grant := writeGrant(t, f, member.ID, "member grant")
 		api, base := libraryAPI(t, f), channelAPI(f.scope)
-		routed := routeFixtureAPI(api, policyDirectoryProposal(grant, routeproposal.WorkspaceWrite))
+		routed := routeFixtureAPI(f, api, policyDirectoryProposal(grant, routeproposal.WorkspaceWrite))
 		req := libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, base+"/messages", "request", "",
 			domain.MessageInput{Content: "请修改文件 LEAVE-101。", RecipientMemberIDs: []domain.ID{member.ID}}), http.StatusCreated)
 		if req.Decision == nil || req.Decision.OwnerMemberID != "" {
@@ -194,7 +199,7 @@ func TestConsoleDirectoryAuthorizationRejectsLeftMemberOptions(t *testing.T) {
 		leavingGrant := grantDirectoryForRoute(t, f, leaving.ID, root, "leaving grant")
 		stayingGrant := grantDirectoryForRoute(t, f, staying.ID, root, "staying grant")
 		api, base := libraryAPI(t, f), channelAPI(f.scope)
-		routed := routeFixtureAPI(api, consoleProjectRootRoute(routeproposal.WorkspaceWrite))
+		routed := routeFixtureAPI(f, api, consoleProjectRootRoute(routeproposal.WorkspaceWrite))
 		req := libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, base+"/messages", "request-two", "",
 			domain.MessageInput{Content: "请修改文件 LEAVE-102。"}), http.StatusCreated)
 		if req.Decision == nil {
@@ -275,7 +280,7 @@ func TestConsoleScopedAuthorizationFiltersRevokedDirectory(t *testing.T) {
 			addGrant(second.ID, root, "grant-second-member")
 			addGrant(unmentioned.ID, root, "grant-unmentioned-member")
 			addGrant(first.ID, t.TempDir(), "grant-outside-exact-directory")
-			routed := routeFixtureAPI(api, consoleProjectRootRoute(tc.need))
+			routed := routeFixtureAPI(f, api, consoleProjectRootRoute(tc.need))
 			request := libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, base+"/messages", "request", "",
 				domain.MessageInput{Content: tc.request, RecipientMemberIDs: []domain.ID{first.ID, second.ID}}), http.StatusCreated)
 			if request.Decision == nil || request.Decision.Question.PolicyOperation != tc.operation {
@@ -329,7 +334,7 @@ func TestConsoleScopedAuthorizationFiltersRevokedDirectory(t *testing.T) {
 			})
 			in := domain.AnswerInput{Version: d.Version, OptionIndex: &choice, Text: "同意"}
 			libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, answerPath, "valid-remaining-choice", "", in), http.StatusOK)
-			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, base+"/tasks?thread_id="+string(d.ThreadID),
+			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, base+"/tasks",
 				"", "", nil), http.StatusOK)
 			if len(tasks.Items) != 1 {
 				t.Fatalf("expected only the task authorized through the remaining choice, got %d", len(tasks.Items))
@@ -374,7 +379,7 @@ func TestConsoleDirectoryAuthorizationLimitsGrantedMembers(t *testing.T) {
 				grants[position] = libraryResponse[domain.WorkspaceGrant](t, libraryRequest(t, api, http.MethodPost, base+"/workspace-grants", "grant-"+string(member), "",
 					domain.GrantInput{MemberID: member, Root: root, Scope: domain.ReadOnly}), http.StatusCreated)
 			}
-			routed := routeFixtureAPI(api, consoleProjectRootRoute(routeproposal.WorkspaceRead))
+			routed := routeFixtureAPI(f, api, consoleProjectRootRoute(routeproposal.WorkspaceRead))
 			request := libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, base+"/messages", "directory-investigation", "",
 				domain.MessageInput{Content: "请调查目录中的样本。"}), http.StatusCreated)
 			if request.Task != nil || request.Decision == nil || request.Decision.Question.PolicyOperation != domain.ReadOnlyInvestigation {
@@ -406,7 +411,7 @@ func TestConsoleDirectoryAuthorizationLimitsGrantedMembers(t *testing.T) {
 			answer := domain.AnswerInput{Version: decision.Version, OptionIndex: &choice}
 			answerPath := "/api/v1/me/decisions/" + string(decision.ID) + "/answer"
 			libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, answerPath, "approve-read-only", "", answer), http.StatusOK)
-			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, base+"/tasks?thread_id="+string(decision.ThreadID), "", "", nil), http.StatusOK)
+			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, base+"/tasks", "", "", nil), http.StatusOK)
 			if len(tasks.Items) != 1 {
 				t.Fatalf("read-only approval created %d tasks, want one", len(tasks.Items))
 			}
@@ -432,11 +437,10 @@ func TestConsoleDirectoryAuthorizationFiltersDepartedMember(t *testing.T) {
 			domain.GrantInput{MemberID: member, Root: root, Scope: domain.ReadOnly}), http.StatusCreated)
 	}
 	oldGrant, remainingGrant := addGrant(leaving.ID), addGrant(remaining.ID)
-	routed := routeFixtureAPI(api, consoleProjectRootRoute(routeproposal.WorkspaceRead))
+	routed := routeFixtureAPI(f, api, consoleProjectRootRoute(routeproposal.WorkspaceRead))
 	request := func(content, mutation string, recipients ...domain.ID) domain.Decision {
-		scope := f.fixtureTopic(t, mutation, mutation)
 		result := libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, base+"/messages", mutation, "",
-			domain.MessageInput{ThreadID: scope.ThreadID, Content: content, RecipientMemberIDs: recipients}), http.StatusCreated)
+			domain.MessageInput{Content: content, RecipientMemberIDs: recipients}), http.StatusCreated)
 		if result.Task != nil || result.Decision == nil || result.Decision.OwnerMemberID != "" ||
 			result.Decision.Question.PolicyOperation != domain.ReadOnlyInvestigation {
 			t.Fatalf("expected an ownerless read-only authorization, got %+v", result.Decision)
@@ -496,7 +500,7 @@ func TestConsoleDirectoryAuthorizationFiltersDepartedMember(t *testing.T) {
 	in := domain.AnswerInput{Version: mixed.Version, OptionIndex: &choice, Text: "同意只读调查"}
 	answer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, mixedPath, "remaining-choice", "", in), http.StatusOK)
 	tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, base+"/tasks", "", "", nil), http.StatusOK)
-	if len(tasks.Items) != 1 || tasks.Items[0].ThreadID != mixed.ThreadID || tasks.Items[0].AssigneeMemberID != remaining.ID {
+	if len(tasks.Items) != 1 || tasks.Items[0].ChannelID != mixed.ChannelID || tasks.Items[0].AssigneeMemberID != remaining.ID {
 		t.Fatalf("expected only the task assigned to the remaining member, got %+v", tasks.Items)
 	}
 	task := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, base+"/tasks/"+string(tasks.Items[0].ID), "", "", nil), http.StatusOK)

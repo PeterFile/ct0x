@@ -18,7 +18,7 @@ func sharedGapRuns(t *testing.T) (collaborationFixture, taskRun, taskRun) {
 	f := newFixture(t)
 	one := f.member(t, "告警验证成员", domain.Permanent)
 	two := f.member(t, "样本核对成员", domain.Permanent)
-	trigger := f.message(t, domain.MessageInput{Content: "核对周末样本范围", Routing: domain.RouteDirect,
+	trigger := f.message(t, domain.MessageInput{Content: "核对周末样本范围",
 		RecipientMemberIDs: []domain.ID{one.ID, two.ID}}, key("discuss shared gap"))
 	scope := trigger.Message.Scope
 	server, err := httpapi.NewServerWithConfig(httpapi.Config{Address: httpapi.DefaultAddress}, f.s, nil)
@@ -50,7 +50,7 @@ func sharedGapRuns(t *testing.T) (collaborationFixture, taskRun, taskRun) {
 	original, remaining := api.next(t), api.next(t)
 	if original.identity.Scope != scope || remaining.identity.Scope != scope || original.identity.MemberID == remaining.identity.MemberID ||
 		original.identity.TaskID != "" || remaining.identity.TaskID != "" {
-		t.Fatal("expected two ordinary member runs in the same topic")
+		t.Fatal("expected two ordinary member runs in the same channel")
 	}
 	return api, original, remaining
 }
@@ -119,7 +119,12 @@ func TestConsoleSharedGapRebindsAfterReporterLeaves(t *testing.T) {
 	response[map[string]any](t, answer(first.Version, "stale-answer"), http.StatusPreconditionFailed)
 	answerReceipt := response[domain.Decision](t, answer(rebound.Version, "answer-gap"), http.StatusOK)
 	retry := response[domain.Decision](t, answer(rebound.Version, "answer-gap"), http.StatusOK)
-	response[map[string]any](t, answer(rebound.Version, "second-answer"), http.StatusPreconditionFailed)
+	anotherKey := response[domain.Decision](t, answer(rebound.Version, "second-answer"), http.StatusOK)
+	if anotherKey.AnswerID != answerReceipt.AnswerID || anotherKey.AnswerMessageID != answerReceipt.AnswerMessageID {
+		t.Fatalf("duplicate answer created another receipt: %+v", anotherKey)
+	}
+	changed := api.request(http.MethodPost, answerPath, fmt.Sprintf(`{"version":%d,"text":"周末也纳入"}`, rebound.Version), "different-answer", "")
+	response[map[string]any](t, changed, http.StatusPreconditionFailed)
 	if answerReceipt.Status != domain.DecisionAnswered || answerReceipt.AnswerID == "" || answerReceipt.AnswerID != retry.AnswerID ||
 		answerReceipt.AnswerMessageID == "" || answerReceipt.AnswerMessageID != retry.AnswerMessageID || len(sharedGapInbox(t, api)) != 0 {
 		t.Fatalf("expected one replayable answer receipt, got %+v and %+v", answerReceipt, retry)
@@ -130,11 +135,11 @@ func TestConsoleSharedGapRebindsAfterReporterLeaves(t *testing.T) {
 	run := response[domain.AgentRun](t, api.request(http.MethodGet, runPath, "", "", ""), http.StatusOK)
 	if run.MemberID != remaining.identity.MemberID || run.Scope != scope || run.Trigger == nil || run.Trigger.ID != answerReceipt.AnswerMessageID ||
 		run.Trigger.Content != reply || run.Trigger.ReplyToMessageID != first.SourceMessageID {
-		t.Fatalf("the answer did not reach the replacement in the original topic with the original citation: %+v", run)
+		t.Fatalf("the answer did not reach the replacement in the original channel with the original citation: %+v", run)
 	}
 	close(resumed.release)
 	channel := channelAPI(scope)
-	history := response[domain.Page[domain.Message]](t, api.request(http.MethodGet, channel+"/history?thread_id="+string(scope.ThreadID), "", "", ""), http.StatusOK)
+	history := response[domain.Page[domain.Message]](t, api.request(http.MethodGet, channel+"/history", "", "", ""), http.StatusOK)
 	sources := make(map[domain.ID]domain.Message)
 	replies := 0
 	for _, message := range history.Items {
@@ -185,7 +190,7 @@ func TestConsoleSharedGapRebindsAfterReporterLeaves(t *testing.T) {
 }
 
 func TestConsoleSharedGapWithdrawsWithoutEligibleReporter(t *testing.T) {
-	for _, reason := range []string{"co-reporter left", "co-reporter moved out of scope", "question changed and reverted"} {
+	for _, reason := range []string{"co-reporter left", "different channel with same display name", "question changed and reverted"} {
 		t.Run(reason, func(t *testing.T) {
 			api, original, remaining := sharedGapRuns(t)
 			first := reportSharedGap(t, api, original, "已核对工作日", "first-gap")
@@ -197,14 +202,32 @@ func TestConsoleSharedGapWithdrawsWithoutEligibleReporter(t *testing.T) {
 			switch reason {
 			case "co-reporter left":
 				leaveGapReporter(t, api, remaining)
-			case "co-reporter moved out of scope":
-				other := api.publicTopicMessage(t, "新话题：下季规划", "下季规划", "other topic").Message.Scope
-				member, err := api.s.SaveMember(api.ctx, other, remaining.identity.MemberID, domain.MemberInput{
-					Name: "限域复核成员", ProviderID: "test", Lifecycle: domain.Temporary,
-				}, key("scope reporter to other topic"))
-				if err != nil || member.Status != domain.MemberActive || member.ThreadID != other.ThreadID || member.ThreadID == original.identity.ThreadID {
-					t.Fatalf("expected an active co-reporter limited to another topic, got %+v, %v", member, err)
+			case "different channel with same display name":
+				memberPage, err := api.s.Members(api.ctx, remaining.identity.Scope, domain.PageQuery{})
+				if err != nil {
+					t.Fatal(err)
 				}
+				var name string
+				for _, member := range memberPage.Items {
+					if member.ID == remaining.identity.MemberID {
+						name = member.Name
+						break
+					}
+				}
+				if name == "" {
+					t.Fatal("missing original co-reporter")
+				}
+				foreign := sliceChannel(t, api.fixture, true)
+				if _, err := api.s.SaveMember(api.ctx, foreign.scope, remaining.identity.MemberID, domain.MemberInput{
+					Name: name, ProviderID: "test", Lifecycle: domain.Temporary,
+				}, key("foreign update")); !errors.Is(err, domain.NotFound) && !errors.Is(err, domain.Forbidden) {
+					t.Fatalf("foreign channel could change the co-reporter: %v", err)
+				}
+				other := foreign.member(t, name, domain.Temporary)
+				if other.ChannelID != foreign.scope.ChannelID || other.ID == remaining.identity.MemberID {
+					t.Fatalf("foreign member reused the original reporter identity: %+v", other)
+				}
+				leaveGapReporter(t, api, remaining)
 			case "question changed and reverted":
 				reportSharedGap(t, api, original, "工作日数据需要复查", "revised-gap")
 				latest = reportSharedGap(t, api, original, "已核对工作日", "reverted-gap")

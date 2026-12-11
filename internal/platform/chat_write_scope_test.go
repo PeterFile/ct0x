@@ -241,8 +241,7 @@ func runChatComposesWorkspaceWriteLimits(t *testing.T, cases []writeLimitCase) {
 			if err := os.WriteFile(filepath.Join(root, "sample.txt"), []byte(investigationSample), 0600); err != nil {
 				t.Fatal(err)
 			}
-			result := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channelAPI(f.scope)+"/messages", "request", "",
-				domain.MessageInput{Content: tc.content}), http.StatusCreated)
+			result := readSettledInvestigationChat(t, f, api, f.scope, "request", domain.MessageInput{Content: tc.content})
 			if result.Task == nil || result.Decision != nil {
 				t.Fatalf("chat did not admit work: task=%t, decision=%t", result.Task != nil, result.Decision != nil)
 			}
@@ -383,8 +382,12 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 
 			channel := channelAPI(f.scope)
 			post := libraryRequest(t, api, http.MethodPost, channel+"/messages", "chat-request", "",
-				domain.MessageInput{Content: tc.content, Routing: domain.RouteDefault})
+				domain.MessageInput{Content: tc.content})
 			sent := libraryResponse[domain.MessageResult](t, post, http.StatusCreated)
+			sent, err = f.completeFixtureRoute(f.ctx, sent)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if sent.Message.Content != tc.content || sent.Task == nil || sent.Decision != nil {
 				t.Fatalf("expected the original message and a policy-admitted task for %q: task=%t decision=%t", tc.content, sent.Task != nil, sent.Decision != nil)
 			}

@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -8,154 +9,112 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestRoutedBeginWorkRequiresExactPriorTopicGrant(t *testing.T) {
+func TestTaskContinuationReusesOnlyCurrentMandate(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		need      routeproposal.WorkspaceNeed
-		state     string
-		quoteOnly bool
-		automatic bool
+		name    string
+		need    routeproposal.WorkspaceNeed
+		blocked bool
 	}{
-		{name: "write with approved source", need: routeproposal.WorkspaceWrite, automatic: true},
-		{name: "read with quoted approved source", need: routeproposal.WorkspaceRead, quoteOnly: true, automatic: true},
-		{name: "broad policy", need: routeproposal.WorkspaceWrite, state: "broad"},
-		{name: "same root with another objective", need: routeproposal.WorkspaceWrite, state: "different objective"},
-		{name: "different root", need: routeproposal.WorkspaceWrite, state: "different root"},
-		{name: "active work has a different goal", need: routeproposal.WorkspaceWrite, state: "different active goal"},
-		{name: "revoked grant", need: routeproposal.WorkspaceRead, state: "revoked"},
-		{name: "withdrawn topic policy", need: routeproposal.WorkspaceWrite, state: "changed policy"},
-		{name: "later pause", need: routeproposal.WorkspaceWrite, state: "hold"},
-		{name: "unanchored continuation", need: routeproposal.WorkspaceWrite, state: "unanchored"},
+		{"write", routeproposal.WorkspaceWrite, false},
+		{"read", routeproposal.WorkspaceRead, false},
+		{"revoked grant", routeproposal.WorkspaceWrite, true},
+		{"changed policy", routeproposal.WorkspaceWrite, true},
+		{"cancelled task", routeproposal.WorkspaceWrite, true},
+		{"progress question", routeproposal.WorkspaceWrite, true},
+		{"discussion only", routeproposal.WorkspaceWrite, true},
+		{"foreign channel", routeproposal.WorkspaceWrite, true},
+		{"foreign project", routeproposal.WorkspaceWrite, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
 			worker := f.member(t, "维护成员", domain.Permanent)
 			grant := grantDirectoryForRoute(t, f, worker.ID, root, "exact route directory")
-			var other domain.WorkspaceGrant
-			if tc.state == "different root" {
-				other = grantDirectoryForRoute(t, f, worker.ID, t.TempDir(), "other route directory")
-			}
-			if tc.state == "broad" {
-				authorizeRoutePolicy(t, f)
-			}
-			objective := "请修改当前项目里的导出器。验收时核对旧列顺序。"
-			if tc.need == routeproposal.WorkspaceRead {
-				objective = "请只读检查当前项目里的导出器。验收时核对旧列顺序。"
-			}
 			const criterion = "验收时核对旧列顺序。"
-			origin := f.routedMessage(t, domain.MessageInput{Content: objective, RecipientMemberIDs: []domain.ID{worker.ID}}, key("original route"),
-				fixtureRouteSpec{Intent: routeproposal.RequestWork, Need: tc.need, Target: routeproposal.CurrentProjectRoot, AcceptanceQuote: criterion})
+			command := "请修改当前项目里的导出器。"
+			if tc.need == routeproposal.WorkspaceRead {
+				command = "请只读检查当前项目里的导出器。"
+			}
+			origin := f.routedMessage(t, domain.MessageInput{Content: command + criterion}, key("original route"),
+				fixtureRouteSpec{Intent: routeproposal.NewWork, Need: tc.need, Target: routeproposal.CurrentProjectRoot,
+					AcceptanceQuote: criterion, SpeakerNames: []string{worker.Name}})
+			if origin.Task != nil || origin.Decision == nil {
+				t.Fatalf("work requested a directory without a decision: %+v", origin)
+			}
+			choice := grantDecisionChoice(t, origin.Decision, grant)
+			answer, err := f.s.AnswerDecision(f.ctx, origin.Decision.ID,
+				domain.AnswerInput{OptionIndex: &choice, Version: origin.Decision.Version}, key("approve exact grant"))
+			if err != nil {
+				t.Fatal(err)
+			}
 			scope := origin.Message.Scope
-			var oldTask domain.ID
-			if tc.state == "broad" {
-				if origin.Task == nil || origin.Decision != nil {
-					t.Fatalf("existing general policy did not allow the original request: %+v", origin)
-				}
-				oldTask = origin.Task.ID
-			} else {
-				if origin.Decision == nil || origin.Task != nil {
-					t.Fatalf("expected an authorization for the original scope: %+v", origin)
-				}
-				choice := slices.IndexFunc(origin.Decision.Question.Options, func(option domain.DecisionOption) bool {
-					return option.Effect == "authorize_permanent" && option.MemberID == worker.ID && option.GrantID == grant.ID
-				})
-				if choice < 0 {
-					t.Fatalf("the exact topic grant option was missing: %+v", origin.Decision.Question.Options)
-				}
-				if _, err := f.s.AnswerDecision(f.ctx, origin.Decision.ID, domain.AnswerInput{OptionIndex: &choice, Version: origin.Decision.Version}, key("approve exact topic")); err != nil {
-					t.Fatal(err)
-				}
-				oldTasks, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
-				if err != nil || len(oldTasks.Items) != 1 {
-					t.Fatalf("approval produced no original work: %+v, %v", oldTasks.Items, err)
-				}
-				oldTask = oldTasks.Items[0].ID
+			tasks, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
+			if err != nil || len(tasks.Items) != 1 {
+				t.Fatalf("approval produced no original task: %+v, %v", tasks, err)
 			}
-			if tc.state != "different active goal" {
-				if _, err := f.s.CancelTask(f.ctx, scope, oldTask, "结束上一轮工作", key("end original task")); err != nil {
-					t.Fatal(err)
-				}
+			oldTask, err := f.s.Task(f.ctx, scope, tasks.Items[0].ID)
+			if err != nil || oldTask.Mandate == nil || oldTask.Assignment == nil {
+				t.Fatalf("approved task has no mandate or assignment: %+v, %v", oldTask, err)
 			}
-			switch tc.state {
-			case "revoked":
-				if _, err := f.s.RevokeGrant(f.ctx, scope, grant.ID, key("revoke exact grant")); err != nil {
+			p, err := f.s.Policy(f.ctx, scope)
+			if err != nil || oldTask.Mandate.PolicyRevision != p.Revision || oldTask.Mandate.AuthorityKind != domain.ExplicitAuthority ||
+				oldTask.Mandate.OriginMessageID != answer.AnswerMessageID ||
+				!slices.Equal(oldTask.Mandate.GrantIDs, []domain.ID{grant.ID}) || oldTask.Acceptance != criterion {
+				t.Fatalf("approval did not pin source, policy, grant and criterion: %+v, %v", oldTask, err)
+			}
+			text := "继续处理已确认的导出器工作"
+			switch tc.name {
+			case "revoked grant":
+				if _, err := f.s.RevokeGrant(f.ctx, scope, grant.ID, key("revoke exact directory")); err != nil {
 					t.Fatal(err)
 				}
 			case "changed policy":
 				authorizeRoutePolicy(t, f)
-			case "different objective":
-				objective = "请在同一目录修改另一份报表。" + criterion
-				additional := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: objective, RecipientMemberIDs: []domain.ID{worker.ID}},
-					key("another authorized request"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Need: tc.need, Target: routeproposal.CurrentProjectRoot})
-				if additional.Task == nil || additional.Decision != nil {
-					t.Fatalf("same-scope policy did not authorize a fresh request: %+v", additional)
-				}
-				if _, err := f.s.CancelTask(f.ctx, scope, additional.Task.ID, "结束独立工作", key("end another task")); err != nil {
+			case "cancelled task":
+				if _, err := f.s.CancelTask(f.ctx, scope, oldTask.ID, "停止原任务", key("cancel original task")); err != nil {
 					t.Fatal(err)
 				}
-			case "different active goal":
-				objective = "另一个尚未授权的方案。" + criterion
-				f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: objective, Routing: domain.RoutePublic}, key("publish separate plan"))
-			case "hold":
-				f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "暂停，先不要执行"}, key("pause original work"),
-					fixtureRouteSpec{Intent: routeproposal.HoldWork})
-			}
-			in := domain.MessageInput{Content: "现在继续刚才确认的工作", ThreadID: scope.ThreadID}
-			spec := fixtureRouteSpec{Intent: routeproposal.BeginWork, ObjectiveText: objective, AcceptanceText: objective, AcceptanceQuote: criterion}
-			if tc.quoteOnly {
-				in.ReplyToMessageID, spec.ObjectiveText = origin.Message.ID, ""
-			}
-			if tc.state == "unanchored" {
-				spec.ObjectiveText = ""
-			}
-			if tc.state == "different active goal" {
-				spec.Need, spec.Target = tc.need, routeproposal.CurrentProjectRoot
-			}
-			if tc.state == "different root" {
-				directory := fixtureDirectoryRoute(routeproposal.BeginWork, tc.need, other)
-				spec.Need, spec.Target, spec.RootLabel = directory.Need, directory.Target, directory.RootLabel
-			}
-			continued := f.routedMessage(t, in, key("continue original work"), spec)
-			if !tc.automatic {
-				if continued.Task != nil || continued.Decision == nil || len(continued.Deliveries) != 0 {
-					t.Fatalf("an unbound or stale continuation created work: route=%+v result=%+v", continued.Message.Route, continued)
+			case "progress question":
+				text = "修到哪了？"
+			case "discussion only":
+				text = "只讨论：继续处理导出器的风险"
+			case "foreign channel", "foreign project":
+				foreign := sliceChannel(t, f, tc.name == "foreign project")
+				_, err := foreign.s.SendMessage(foreign.ctx, foreign.scope, domain.MessageInput{Content: text, TaskID: oldTask.ID}, key("foreign continuation"))
+				if !errors.Is(err, domain.NotFound) && !errors.Is(err, domain.Forbidden) {
+					t.Fatalf("foreign channel could continue the task: %v", err)
 				}
-				inputs, err := f.s.WorkInputs(f.ctx, scope, oldTask, domain.PageQuery{})
-				if err != nil || len(inputs.Items) != 0 {
-					t.Fatalf("the existing task received a different or stale goal: %+v, %v", inputs.Items, err)
+			}
+			var source domain.Message
+			if tc.name != "foreign channel" && tc.name != "foreign project" {
+				in := domain.MessageInput{Content: text, TaskID: oldTask.ID}
+				r := f.routedMessage(t, in, key("continue original work"), fixtureRouteSpec{SpeakerNames: []string{worker.Name}})
+				if r.Message.Route == nil || (tc.blocked && r.Task != nil) {
+					t.Fatalf("unexpected continuation receipt: %+v", r)
 				}
-				return
+				source = r.Message
+				if !tc.blocked {
+					if again, err := f.s.SendMessage(f.ctx, scope, in, key("continue original work")); err != nil || again.Message.ID != source.ID {
+						t.Fatalf("same-key replay changed the source: %+v, %v", again, err)
+					}
+				}
 			}
-			if continued.Task == nil || continued.Task.ID == oldTask || continued.Decision != nil || continued.Task.Acceptance != criterion {
-				t.Fatalf("the exact approved continuation asked again or lost its criterion: route=%+v result=%+v", continued.Message.Route, continued)
-			}
-			p, err := f.s.Policy(f.ctx, scope)
+			inputs, err := f.s.WorkInputs(f.ctx, scope, oldTask.ID, domain.PageQuery{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			current, err := f.s.Task(f.ctx, scope, continued.Task.ID)
-			if err != nil || current.Mandate == nil || current.Mandate.OriginMessageID != continued.Message.ID ||
-				current.Mandate.AuthorityKind != domain.PolicyAuthority || current.Mandate.PolicyRevision != p.Revision ||
-				current.AssigneeMemberID != worker.ID || !slices.Equal(current.Mandate.GrantIDs, []domain.ID{grant.ID}) ||
-				current.WorkspaceWrite != (tc.need == routeproposal.WorkspaceWrite) {
-				t.Fatalf("continued work did not keep its exact source, policy, member and directory: %+v, %v", current, err)
+			if tc.blocked {
+				if len(inputs.Items) != 0 {
+					t.Fatalf("a scoped or invalid continuation changed the task: %+v", inputs.Items)
+				}
+				return
 			}
-			if err := f.s.Start(f.ctx); err != nil {
-				t.Fatal(err)
-			}
-			run := waitProviderRun(t, f, worker.ID, domain.RunSucceeded)
-			if run.Attempt == nil || run.Attempt.TaskID != current.ID || run.Trigger == nil || run.Trigger.ID != continued.Message.ID {
-				t.Fatalf("the engine did not execute under the continued work mandate: %+v", run)
-			}
-			follow := f.routedMessage(t, domain.MessageInput{Content: "仍按这条原始确认继续", ThreadID: scope.ThreadID, ReplyToMessageID: origin.Message.ID},
-				key("continue the already active task"), fixtureRouteSpec{Intent: routeproposal.BeginWork})
-			if follow.Task == nil || follow.Task.ID != current.ID || follow.Decision != nil {
-				t.Fatalf("a reply to the recorded original objective did not reuse its active task: route=%+v result=%+v", follow.Message.Route, follow)
-			}
-			reused, err := f.s.Task(f.ctx, scope, follow.Task.ID)
-			if err != nil || reused.Mandate == nil || reused.Mandate.ID != current.Mandate.ID {
-				t.Fatalf("a reply acquired another mandate: %+v, %v", reused.Mandate, err)
+			current, err := f.s.Task(f.ctx, scope, oldTask.ID)
+			if err != nil || current.Mandate == nil || current.Mandate.ID != oldTask.Mandate.ID ||
+				current.Assignment == nil || current.Assignment.ID != oldTask.Assignment.ID ||
+				current.AssigneeMemberID != worker.ID || current.WorkspaceWrite != (tc.need == routeproposal.WorkspaceWrite) ||
+				len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != source.ID || inputs.Items[0].Content != text {
+				t.Fatalf("continuation escaped the original grant or lost its source: %+v, %+v, %v", current, inputs.Items, err)
 			}
 		})
 	}
