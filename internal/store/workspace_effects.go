@@ -1,50 +1,11 @@
 package store
 
 import (
-	"database/sql"
 	"encoding/json"
 	"reflect"
 
 	"agentworkspace/internal/domain"
 )
-
-const workspaceEffectsSourceRevision = "r8"
-
-const workspaceEffectsDDL = `CREATE TABLE workspace_operation_effects (
-	operation_id TEXT NOT NULL REFERENCES workspace_operations(id) ON DELETE RESTRICT,
-	ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
-	relative_path TEXT NOT NULL CHECK(relative_path <> ''),
-	before_state TEXT NOT NULL CHECK(json_valid(before_state) AND coalesce(json_extract(before_state, '$.kind'),'') IN ('absent','file','directory')),
-	after_state TEXT NOT NULL CHECK(json_valid(after_state) AND coalesce(json_extract(after_state, '$.kind'),'') IN ('absent','file','directory')),
-	observed_state TEXT CHECK(observed_state IS NULL OR (json_valid(observed_state) AND coalesce(json_extract(observed_state, '$.kind'),'') IN ('absent','file','directory'))),
-	PRIMARY KEY(operation_id, ordinal),
-	UNIQUE(operation_id, relative_path)
-) STRICT, WITHOUT ROWID;`
-
-func hasWorkspaceEffectsLayout(db schemaQueries) bool {
-	var ready bool
-	err := db.QueryRow(`SELECT
-		EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND name='workspace_operation_effects' AND strict=1 AND wr=1)
-		AND (SELECT group_concat(name,',') FROM (SELECT name FROM pragma_table_xinfo('workspace_operation_effects') ORDER BY cid))
-			='operation_id,ordinal,relative_path,before_state,after_state,observed_state'
-		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('workspace_operation_effects')
-			WHERE "table"='workspace_operations' AND "from"='operation_id' AND "to"='id')`).Scan(&ready)
-	return err == nil && ready
-}
-
-func upgradeWorkspaceEffects(tx *sql.Tx) error {
-	if _, err := tx.Exec(workspaceEffectsDDL); err != nil {
-		return err
-	}
-	_, err := tx.Exec(`INSERT INTO workspace_operation_effects(operation_id,ordinal,relative_path,before_state,after_state,observed_state)
-		SELECT id,0,relative_path,
-			CASE WHEN preimage_exists=0 THEN json_object('kind','absent')
-				ELSE json_object('kind','file','sha256',preimage_hash,'size',preimage_size) END,
-			json_object('kind','file','sha256',after_hash,'size',after_size),
-			CASE WHEN observed_hash<>'' THEN json_object('kind','file','sha256',observed_hash,'size',observed_size) ELSE NULL END
-		FROM workspace_operations`)
-	return err
-}
 
 type storedWorkspaceEffect struct {
 	op domain.ID

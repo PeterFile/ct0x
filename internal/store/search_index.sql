@@ -20,7 +20,6 @@ CREATE TABLE search_experience_documents (
     experience_id TEXT NOT NULL UNIQUE
 ) STRICT;
 
-CREATE INDEX search_experience_thread ON project_experiences(thread_id, id);
 CREATE INDEX search_experience_page_scope ON project_experiences(project_id, channel_id, confirmed_at, id);
 CREATE INDEX search_skill_page ON skill_snapshots(name, id);
 
@@ -38,7 +37,7 @@ CREATE VIRTUAL TABLE search_skill_short USING fts5(
 );
 
 CREATE VIRTUAL TABLE search_experience_trigram USING fts5(
-    problem, decision, component, applicable_version, conditions, replacement_version, issue_id, scope,
+    problem, decision, component, applicable_version, conditions, replacement_version, scope,
     tokenize='trigram case_sensitive 1', content='', contentless_delete=1
 );
 CREATE VIRTUAL TABLE search_experience_short USING fts5(
@@ -75,10 +74,10 @@ BEGIN
 END;
 
 CREATE TRIGGER search_experience_terms_update
-AFTER UPDATE OF id, project_id, channel_id, thread_id, problem, decision, component, applicable_version, conditions, replacement_version
+AFTER UPDATE OF id, project_id, channel_id, problem, decision, component, applicable_version, conditions, replacement_version
 ON project_experiences
 WHEN OLD.id IS NOT NEW.id OR OLD.project_id IS NOT NEW.project_id OR OLD.channel_id IS NOT NEW.channel_id
-  OR OLD.thread_id IS NOT NEW.thread_id OR OLD.problem IS NOT NEW.problem OR OLD.decision IS NOT NEW.decision
+  OR OLD.problem IS NOT NEW.problem OR OLD.decision IS NOT NEW.decision
   OR OLD.component IS NOT NEW.component OR OLD.applicable_version IS NOT NEW.applicable_version
   OR OLD.conditions IS NOT NEW.conditions OR OLD.replacement_version IS NOT NEW.replacement_version
 BEGIN
@@ -88,11 +87,4 @@ END;
 CREATE TRIGGER search_experience_delete AFTER DELETE ON project_experiences
 BEGIN
     INSERT INTO search_pending_experiences(experience_id) VALUES(OLD.id) ON CONFLICT DO NOTHING;
-END;
-
-CREATE TRIGGER search_experience_issue_update AFTER UPDATE OF issue_id ON threads
-WHEN OLD.issue_id IS NOT NEW.issue_id
-BEGIN
-    INSERT INTO search_pending_experiences(experience_id)
-    SELECT id FROM project_experiences WHERE thread_id=NEW.id ON CONFLICT DO NOTHING;
 END;

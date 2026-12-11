@@ -18,17 +18,20 @@ const (
 type Wakeup struct {
 	ID ID
 	Scope
-	DeliveryID   ID
-	MemberID     ID
-	TaskID       ID
-	AssignmentID ID
-	AttemptID    ID
-	UseWorktree  bool
-	BaseCommit   string
-	Reason       string
-	State        WakeupState
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	DeliveryID    ID
+	MemberID      ID
+	TaskID        ID
+	AssignmentID  ID
+	AttemptID     ID
+	UseWorktree   bool
+	BaseCommit    string
+	Reason        string
+	RetryOfTurnID ID
+	RetryCount    int
+	NotBefore     *time.Time
+	State         WakeupState
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 type WakeupProvider struct {
@@ -37,6 +40,11 @@ type WakeupProvider struct {
 }
 
 type DispatchIntent struct {
+	Input     *MessageInput
+	Snapshot  json.RawMessage
+	Proposal  json.RawMessage
+	Detail    string
+	Attempts  int
 	Sequence  int64
 	SourceID  ID
 	MessageID ID
@@ -64,15 +72,6 @@ type TaskFactHead struct {
 	Revision           int64
 	ConstraintRevision int64
 	Constraint         string
-}
-
-type TopicCandidate struct {
-	ThreadID  ID
-	TopicKey  string
-	Title     string
-	IssueID   string
-	Goal      string
-	CreatedAt time.Time
 }
 
 type Discussion struct {
@@ -164,12 +163,6 @@ type IdempotencyRecord struct {
 
 const SubmissionArtifactGrantsEvent = "submission_artifact_grants"
 
-type PendingMessageRoute struct {
-	ProjectID ID
-	ChannelID ID
-	Record    IdempotencyRecord
-}
-
 type AuditEvent struct {
 	ID ID
 	Scope
@@ -187,6 +180,7 @@ type Store interface {
 }
 
 type Reader interface {
+	SteerReader
 	DefaultExecutionNode() (ExecutionNodeID, error)
 	Workspace() (Workspace, error)
 	Idempotency(IdempotencyRecord) (*IdempotencyRecord, error)
@@ -203,7 +197,6 @@ type Reader interface {
 	Members(Scope, PageQuery) (Page[Member], error)
 	Member(Scope, ID) (Member, error)
 	Policy(Scope) (Policy, error)
-	TopicGrantAnswer(Scope, int64, PolicyOperation) (ID, error)
 	Grants(Scope, PageQuery) (Page[WorkspaceGrant], error)
 	Grant(Scope, ID) (WorkspaceGrant, error)
 	ArtifactGrants(Scope, PageQuery) (Page[ArtifactReadGrant], error)
@@ -213,19 +206,17 @@ type Reader interface {
 	ArtifactReadReferences(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	ActiveSubmissionArtifactGrants(Scope, ID, []ArtifactRef) ([]ArtifactReadReference, error)
 	SealedSubmissionArtifactGrants(scope Scope, submitter, submission ID, refs []ArtifactRef) ([]ArtifactReadReference, error)
-	Threads(Scope, PageQuery) (Page[Thread], error)
-	TopicCandidates(Scope, PageQuery) (Page[TopicCandidate], error)
-	Thread(Scope, ID) (Thread, error)
-	ThreadByKey(Scope, string) (Thread, error)
-	ThreadState(Scope, ID) ([]ThreadFact, error)
-	DirectoryConstraintSources(Scope, ID) ([]ThreadFact, error)
+	ContextFacts(Scope, ID) ([]ContextFact, error)
+	DirectoryConstraintSources(Scope, ID) ([]ContextFact, error)
 	Message(Scope, ID) (Message, error)
+	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
+	PendingChannelRoutes(int) ([]DispatchIntent, error)
 	MessageRouteEvents(Scope, ID) ([]AuditEvent, error)
-	MessageRouteCorrectionRevision(Scope, ID) (int64, error)
 	MessageRouteGrantGeneration(Scope) ([2]int64, error)
 	WorkInputDirectoryLimit(Scope, ID) (WorkDirectoryLimit, error)
-	PendingMessageRoutes(Scope, int) ([]PendingMessageRoute, error)
 	History(Scope, HistoryQuery) (Page[Message], error)
+	TaskHistory(Scope, ID, HistoryQuery) (Page[Message], error)
+	RecentChatResponders(Scope, int) ([]ID, error)
 	PreparationNotices(Scope, []ID) ([]PreparationNotice, error)
 	Delivery(Scope, ID) (Delivery, error)
 	DispatchQueueTail() (int64, error)
@@ -241,7 +232,9 @@ type Reader interface {
 	HasCanceledUnclaimedAttempt(Wakeup) (bool, error)
 	Sessions(Scope, PageQuery) (Page[Session], error)
 	Session(Scope, ID) (Session, error)
-	MemberSession(Scope, ID) (Session, error)
+	MemberSession(Scope, ID, ID) (Session, error)
+	PendingChatWakeups(Scope, ID, int) ([]Wakeup, error)
+	TurnWakeups(ID) ([]Wakeup, error)
 	Turn(ID) (Turn, error)
 	ActiveTurns() ([]Turn, error)
 	Terminal(Scope, ID) (TerminalRun, error)
@@ -269,9 +262,9 @@ type Reader interface {
 	TaskTextOrigin(Scope, ID) (TaskTextOrigin, error)
 	TaskTextSources(Scope, ID) (TaskTextSources, error)
 	SplitParentAuthority(Scope, ID) (Mandate, bool, error)
-	ThreadTasks(Scope) ([]Task, error)
-	TopicTaskOwnerCandidates(Scope) ([]ID, error)
-	ActiveTopicTasks(Scope) ([]Task, error)
+	ActiveTasks(Scope) ([]Task, error)
+	TaskMessageTail(Scope, ID) (int64, error)
+	TaskMessages(Scope, ID, int64, int64) ([]TaskMessage, error)
 	TasksByAssignee(Scope, ID) ([]Task, error)
 	Attempts(Scope, ID, PageQuery) (Page[Attempt], error)
 	Attempt(ID, ID) (Attempt, error)
@@ -286,7 +279,6 @@ type Reader interface {
 	WorkInputs(Scope, ID, PageQuery) (Page[TaskWorkInput], error)
 	Submissions(Scope, ID, PageQuery) (Page[Submission], error)
 	Submission(Scope, ID) (Submission, error)
-	SubmissionInThread(Scope, ID) (Submission, error)
 	SubmissionSealSequence(Scope, ID) (int64, error)
 	Verifications(Scope, ID, PageQuery) (Page[Verification], error)
 	Verification(Scope, ID) (Verification, error)
@@ -320,6 +312,7 @@ type Reader interface {
 }
 
 type Transaction interface {
+	SteerTransaction
 	InsertExecutionNode(ExecutionNodeID) error
 	Reader
 	SaveProviderSnapshot(ProviderStatus) error
@@ -338,7 +331,6 @@ type Transaction interface {
 	WithdrawStalePolicyDecisions(Scope, time.Time) error
 	WithdrawStaleTaskDecisions(Scope, ID, time.Time) (bool, error)
 	ReconcileMemberDecisions(Scope, ID, time.Time) ([]DecisionRef, error)
-	OpenDecisionsForCorrectedSource(Scope, ID) ([]Decision, error)
 	MatchingPendingDecision(Decision) (Decision, error)
 	CurrentDecisionReport(ID, ID) (DecisionReport, error)
 	InsertDecisionReport(DecisionReport) error
@@ -346,10 +338,8 @@ type Transaction interface {
 	RevokeGrant(Scope, ID, time.Time) error
 	InsertArtifactGrant(ArtifactReadGrant) error
 	RevokeArtifactGrant(Scope, ID, time.Time) error
-	SaveThread(Thread) error
 	TaskFactHead(Scope, ID) (TaskFactHead, error)
-	InsertThreadFact(ThreadFact) error
-	InsertCorrection(ThreadCorrection, ID) (ThreadCorrection, error)
+	InsertContextFact(ContextFact) error
 	InsertMessage(Message) (Message, error)
 	InsertDelivery(Delivery) error
 	AcceptDelivery(ID, time.Time) error
@@ -360,6 +350,7 @@ type Transaction interface {
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
+	InsertTurnWakeup(ID, ID) error
 	UpdateTurn(Turn, string) error
 	InsertTerminal(TerminalRun) error
 	UpdateTerminal(TerminalRun, TerminalState, TerminalLease) error
@@ -370,7 +361,7 @@ type Transaction interface {
 	ReleaseClaims(ID) error
 	SaveOperation(WorkspaceOperation) (WorkspaceOperation, error)
 	SaveTask(Task) error
-	LinkTask(Scope, ID, time.Time) error
+	LinkTaskMessage(TaskMessageLink) (TaskMessageLink, error)
 	InsertMandate(Mandate) error
 	EndMandate(Scope, ID, MandateStatus, string, time.Time) error
 	SaveAssignment(Assignment) error

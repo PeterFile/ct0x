@@ -1,46 +1,8 @@
 package store
 
 import (
-	"database/sql"
-
 	"agentworkspace/internal/domain"
 )
-
-const terminalLedger = `
-CREATE TABLE IF NOT EXISTS terminal_runs (
-	id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
-	project_id TEXT NOT NULL,
-	channel_id TEXT NOT NULL,
-	provider_id TEXT NOT NULL CHECK(provider_id <> ''),
-	state TEXT NOT NULL CHECK(state IN ('starting','running','cancel_requested','unknown','exited','failed','cancelled')),
-	exit_code INTEGER,
-	signal INTEGER NOT NULL DEFAULT 0 CHECK(signal >= 0),
-	reason TEXT NOT NULL DEFAULT '',
-	lease_json TEXT NOT NULL CHECK(json_valid(lease_json) AND json_type(lease_json) = 'object'),
-	created_at TEXT NOT NULL,
-	updated_at TEXT NOT NULL,
-	FOREIGN KEY(channel_id, project_id) REFERENCES channels(id, project_id) ON DELETE RESTRICT,
-	CHECK(signal = 0 OR exit_code IS NULL),
-	CHECK(state NOT IN ` + activeRunStates + ` OR (signal = 0 AND exit_code IS NULL))
-) STRICT, WITHOUT ROWID;
-
-CREATE UNIQUE INDEX IF NOT EXISTS terminal_active_provider
-	ON terminal_runs(project_id, channel_id, provider_id) WHERE state IN ` + activeRunStates + `;
-
-CREATE INDEX IF NOT EXISTS terminal_channel_history
-	ON terminal_runs(project_id, channel_id, created_at DESC, id DESC);`
-
-func initializeTerminalLedger(db *sql.DB) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(terminalLedger); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
 
 const terminalSelect = `SELECT id,project_id,channel_id,provider_id,state,exit_code,signal,reason,lease_json,created_at,updated_at FROM terminal_runs`
 

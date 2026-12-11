@@ -48,8 +48,8 @@ type SkillSourceChange struct {
 }
 
 type ExperienceInput struct {
-	ChannelID             ID           `json:"channel_id"`
-	ThreadID              ID           `json:"thread_id"`
+	ChannelID ID `json:"channel_id"`
+
 	Problem               string       `json:"problem"`
 	Decision              string       `json:"decision"`
 	Component             string       `json:"component"`
@@ -73,7 +73,8 @@ type RetireExperienceInput struct {
 }
 
 type ShareExperienceInput struct {
-	ThreadID          ID `json:"thread_id"`
+	ChannelID ID `json:"channel_id,omitempty"`
+
 	RecipientMemberID ID `json:"recipient_member_id"`
 }
 
@@ -90,7 +91,7 @@ type ProjectExperience struct {
 const MemberMCPName = "aw_member"
 const MemberMCPPath = "/api/v1/member-tools/mcp"
 const MemberMCPVersion = "2025-06-18"
-const MemberToolCount = 23
+const MemberToolCount = 25
 const VerifierMCPName = "aw_verifier"
 const VerifierMCPPath = "/api/v1/verifier-tools/mcp"
 const VerifierToolCount = 2
@@ -106,6 +107,8 @@ const (
 	ToolReadHistory            ToolName = "read_history"
 	ToolPublishRunExplanation  ToolName = "publish_run_explanation"
 	ToolCreateTask             ToolName = "create_task"
+	ToolConfirmWorkInput       ToolName = "confirm_work_input"
+	ToolReadTaskProgress       ToolName = "read_task_progress"
 	ToolProposeTaskDecision    ToolName = "propose_task_decision"
 	ToolDelegateWork           ToolName = "delegate_work"
 	ToolHandbackWork           ToolName = "handback_work"
@@ -171,9 +174,15 @@ type RunExplanation struct {
 
 type ToolCreateTaskInput struct {
 	ToolWrite
-	Title       string `json:"title"`
-	Description string `json:"description,omitempty"`
-	Acceptance  string `json:"acceptance"`
+	SourceMessageID     ID              `json:"source_message_id,omitempty"`
+	ObjectiveMessageID  ID              `json:"objective_message_id,omitempty"`
+	AcceptanceMessageID ID              `json:"acceptance_message_id,omitempty"`
+	AcceptanceQuote     string          `json:"acceptance_quote,omitempty"`
+	WorkspaceNeed       PolicyOperation `json:"workspace_need,omitempty"`
+	GrantID             ID              `json:"grant_id,omitempty"`
+	Title               string          `json:"title"`
+	Description         string          `json:"description,omitempty"`
+	Acceptance          string          `json:"acceptance"`
 }
 
 type ToolProposeDecisionInput struct {

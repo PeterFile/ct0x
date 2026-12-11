@@ -2,7 +2,7 @@ package domain
 
 import "time"
 
-const SchemaRevision = "r12"
+const SchemaRevision = "r13"
 
 type ExecutionNodeID string
 
@@ -16,7 +16,6 @@ const (
 type Scope struct {
 	ProjectID ID `json:"project_id"`
 	ChannelID ID `json:"channel_id,omitempty"`
-	ThreadID  ID `json:"thread_id,omitempty"`
 }
 
 type SourceChannel struct {
@@ -103,14 +102,16 @@ type Channel struct {
 	ID        ID `json:"id"`
 	ProjectID ID `json:"project_id"`
 	ChannelInput
-	CreatedAt  time.Time  `json:"created_at"`
-	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	DefaultChatMemberID ID         `json:"default_chat_member_id,omitempty"`
+	CreatedAt           time.Time  `json:"created_at"`
+	ArchivedAt          *time.Time `json:"archived_at,omitempty"`
 }
 
 type ScopeUpdate struct {
-	Name        *string `json:"name,omitempty"`
-	Description *string `json:"description,omitempty"`
-	Archived    *bool   `json:"archived,omitempty"`
+	DefaultChatMemberID *ID     `json:"default_chat_member_id,omitempty"`
+	Name                *string `json:"name,omitempty"`
+	Description         *string `json:"description,omitempty"`
+	Archived            *bool   `json:"archived,omitempty"`
 }
 
 type ScopeDeleteInput struct {
@@ -175,8 +176,8 @@ type MemberInput struct {
 	Workspace     string          `json:"workspace,omitempty"`
 	Skills        []string        `json:"skills,omitempty"`
 	Tools         []ToolName      `json:"tools,omitempty"`
-	ThreadID      ID              `json:"thread_id,omitempty"`
-	TaskID        ID              `json:"task_id,omitempty"`
+
+	TaskID ID `json:"task_id,omitempty"`
 }
 
 type Member struct {
@@ -220,23 +221,14 @@ type InvestigationRule struct {
 	ReadGrantIDs []ID     `json:"read_grant_ids,omitempty"`
 }
 
-type TopicGrantAuthorization struct {
-	MemberID        ID   `json:"member_id"`
-	GrantID         ID   `json:"grant_id"`
-	InheritsChannel bool `json:"inherits_channel,omitempty"`
-	ChannelPolicyID ID   `json:"channel_policy_id,omitempty"`
-}
-
 type Policy struct {
 	ID ID `json:"id"`
 	Scope
 	PolicyInput
-	EffectiveNetworkMode NetworkMode              `json:"effective_network_mode,omitempty"`
-	Revision             int64                    `json:"revision"`
-	CreatedAt            time.Time                `json:"created_at"`
-	OriginMessageID      ID                       `json:"origin_message_id,omitempty"`
-	TopicWrite           *TopicGrantAuthorization `json:"topic_write,omitempty"`
-	TopicRead            *TopicGrantAuthorization `json:"topic_read,omitempty"`
+	EffectiveNetworkMode NetworkMode `json:"effective_network_mode,omitempty"`
+	Revision             int64       `json:"revision"`
+	CreatedAt            time.Time   `json:"created_at"`
+	OriginMessageID      ID          `json:"origin_message_id,omitempty"`
 }
 
 type PolicyOperation string
@@ -295,7 +287,7 @@ type WorkspaceGrant struct {
 
 type ArtifactReadGrantInput struct {
 	SourceChannel
-	ThreadID          ID `json:"thread_id"`
+
 	RecipientMemberID ID `json:"recipient_member_id"`
 	ArtifactID        ID `json:"artifact_id"`
 	VersionID         ID `json:"version_id"`
@@ -311,70 +303,29 @@ type ArtifactReadGrant struct {
 	RevokedAt *time.Time  `json:"revoked_at,omitempty"`
 }
 
-type Thread struct {
-	ID ID `json:"id"`
+type ContextFactKind string
+
+const (
+	FactGoal       ContextFactKind = "goal"
+	FactConstraint ContextFactKind = "constraint"
+	FactDecision   ContextFactKind = "confirmed_decision"
+	FactPlan       ContextFactKind = "plan"
+)
+
+type ContextFact struct {
 	Scope
-	TopicKey        string       `json:"topic_key"`
-	Title           string       `json:"title"`
-	IssueID         string       `json:"issue_id,omitempty"`
-	Status          ThreadStatus `json:"status"`
-	OriginMessageID ID           `json:"origin_message_id,omitempty"`
-	CreatedAt       time.Time    `json:"created_at"`
+	TaskID                  ID              `json:"task_id,omitempty"`
+	TaskRevision            int64           `json:"task_revision,omitempty"`
+	Revision                int64           `json:"revision"`
+	Kind                    ContextFactKind `json:"kind"`
+	Content                 string          `json:"content"`
+	SourceMessageID         ID              `json:"source_message_id,omitempty"`
+	SourceSequence          int64           `json:"source_sequence"`
+	CoveredThroughMessageID ID              `json:"covered_through_message_id,omitempty"`
+	CoveredThroughSequence  int64           `json:"covered_through_sequence,omitempty"`
+	ConfirmedAt             time.Time       `json:"confirmed_at"`
+	Slot                    int             `json:"-"`
 }
-
-type ThreadStatus string
-
-const (
-	ThreadOpen   ThreadStatus = "open"
-	ThreadClosed ThreadStatus = "closed"
-)
-
-type ThreadFactKind string
-
-const (
-	ThreadGoal       ThreadFactKind = "goal"
-	ThreadConstraint ThreadFactKind = "constraint"
-	ThreadDecision   ThreadFactKind = "confirmed_decision"
-	ThreadPlan       ThreadFactKind = "plan"
-)
-
-type ThreadFact struct {
-	Scope
-	TaskID                  ID             `json:"task_id,omitempty"`
-	TaskRevision            int64          `json:"task_revision,omitempty"`
-	Revision                int64          `json:"revision"`
-	Kind                    ThreadFactKind `json:"kind"`
-	Content                 string         `json:"content"`
-	SourceMessageID         ID             `json:"source_message_id,omitempty"`
-	SourceSequence          int64          `json:"source_sequence"`
-	CoveredThroughMessageID ID             `json:"covered_through_message_id,omitempty"`
-	CoveredThroughSequence  int64          `json:"covered_through_sequence,omitempty"`
-	ConfirmedAt             time.Time      `json:"confirmed_at"`
-	Slot                    int            `json:"-"`
-}
-
-type ThreadCorrectionInput struct {
-	MessageID ID     `json:"message_id"`
-	ThreadID  ID     `json:"thread_id"`
-	Reason    string `json:"reason,omitempty"`
-}
-
-type ThreadCorrection struct {
-	ID        int64 `json:"id"`
-	ProjectID ID    `json:"project_id"`
-	ChannelID ID    `json:"channel_id"`
-	ThreadCorrectionInput
-	PreviousThreadID ID        `json:"previous_thread_id"`
-	CreatedAt        time.Time `json:"created_at"`
-}
-
-type Routing string
-
-const (
-	RouteDefault Routing = "default"
-	RoutePublic  Routing = "public"
-	RouteDirect  Routing = "direct"
-)
 
 type SourceKind string
 
@@ -386,40 +337,50 @@ const (
 )
 
 type MessageInput struct {
-	Content            string  `json:"content"`
-	ThreadID           ID      `json:"thread_id,omitempty"`
-	ReplyToMessageID   ID      `json:"reply_to_message_id,omitempty"`
-	RecipientMemberIDs []ID    `json:"recipient_member_ids,omitempty"`
-	Routing            Routing `json:"routing,omitempty"`
+	Content string `json:"content"`
+
+	ReplyToMessageID   ID   `json:"reply_to_message_id,omitempty"`
+	RecipientMemberIDs []ID `json:"recipient_member_ids,omitempty"`
+	TaskID             ID   `json:"task_id,omitempty"`
+	SteerTurnID        ID   `json:"steer_turn_id,omitempty"`
+}
+
+type RerouteMessageInput struct {
+	RecipientMemberIDs []ID `json:"recipient_member_ids,omitempty"`
 }
 
 type MessageRouteStatus string
 
 const (
+	MessageRoutePending       MessageRouteStatus = "pending"
 	MessageRouteResolved      MessageRouteStatus = "resolved"
 	MessageRouteClarification MessageRouteStatus = "clarification"
 	MessageRouteUnavailable   MessageRouteStatus = "unavailable"
 )
 
 type MessageRouteReceipt struct {
-	Status MessageRouteStatus `json:"status"`
-	Detail string             `json:"detail,omitempty"`
+	Status             MessageRouteStatus `json:"status"`
+	Detail             string             `json:"detail,omitempty"`
+	RecipientMemberIDs []ID               `json:"recipient_member_ids,omitempty"`
+	SteerState         string             `json:"steer_state,omitempty"`
+	QueueState         string             `json:"queue_state,omitempty"`
 }
 
 type Message struct {
 	ID       ID    `json:"id"`
 	Sequence int64 `json:"sequence"`
 	Scope
-	SenderID          ID                   `json:"sender_id"`
-	SourceKind        SourceKind           `json:"source_kind"`
-	Content           string               `json:"content"`
-	ReplyToMessageID  ID                   `json:"reply_to_message_id,omitempty"`
-	QuoteExcerpt      string               `json:"quote_excerpt,omitempty"`
-	QuotedSourceKind  SourceKind           `json:"quoted_source_kind,omitempty"`
-	EffectiveThreadID ID                   `json:"effective_thread_id,omitempty"`
-	CreatedAt         time.Time            `json:"created_at"`
-	WorkHold          bool                 `json:"-"`
-	Route             *MessageRouteReceipt `json:"route,omitempty"`
+	SenderID           ID                   `json:"sender_id"`
+	SourceKind         SourceKind           `json:"source_kind"`
+	Content            string               `json:"content"`
+	ReplyToMessageID   ID                   `json:"reply_to_message_id,omitempty"`
+	QuoteExcerpt       string               `json:"quote_excerpt,omitempty"`
+	QuotedSourceKind   SourceKind           `json:"quoted_source_kind,omitempty"`
+	TaskID             ID                   `json:"task_id,omitempty"`
+	RecipientMemberIDs []ID                 `json:"recipient_member_ids,omitempty"`
+	CreatedAt          time.Time            `json:"created_at"`
+	WorkHold           bool                 `json:"-"`
+	Route              *MessageRouteReceipt `json:"route,omitempty"`
 }
 
 type DeliveryState string
@@ -450,16 +411,17 @@ type MessageResult struct {
 
 type HistoryQuery struct {
 	PageQuery
-	Text          string
-	AfterSequence int64
-	MessageID     ID
-	SourceKinds   []SourceKind
+	Text            string
+	AfterSequence   int64
+	ThroughSequence int64
+	MessageID       ID
+	SourceKinds     []SourceKind
 }
 
 type TurnExecutionRoot struct {
-	TurnID        ID              `json:"turn_id"`
-	NodeID        ExecutionNodeID `json:"node_id"`
-	ResourceKey   string          `json:"resource_key"`
+	TurnID      ID              `json:"turn_id"`
+	NodeID      ExecutionNodeID `json:"node_id"`
+	ResourceKey string          `json:"resource_key"`
 	Scope
 	AttemptID     ID        `json:"attempt_id"`
 	MemberID      ID        `json:"member_id"`

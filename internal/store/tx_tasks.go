@@ -7,67 +7,38 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const taskOriginThread = `COALESCE((SELECT thread_id FROM task_thread_links WHERE task_id=t.id AND link_kind='origin' ORDER BY created_at,thread_id LIMIT 1),'')`
-
 const taskSelect = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.acceptance,t.kind,t.verification_required,
 	t.workspace_write,COALESCE(t.assignee_member_id,''),t.status,t.revision,COALESCE(t.active_attempt_id,''),
-	COALESCE(t.current_submission_id,''),t.cancelled_at,t.cancel_reason,t.created_at,` + taskOriginThread + `
+	COALESCE(t.current_submission_id,''),t.cancelled_at,t.cancel_reason,t.created_at
 	FROM tasks t WHERE t.project_id=? AND t.channel_id=?`
 
 func scanTask(row scanner) (t domain.Task, err error) {
 	err = row.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.Title, &t.Description, &t.Acceptance, &t.Kind, &t.VerificationRequired,
 		&t.WorkspaceWrite, &t.AssigneeMemberID, &t.Status, &t.Revision, &t.ActiveAttemptID, &t.CurrentSubmissionID,
-		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt), &t.ThreadID)
+		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt))
 	return
 }
 
-func taskThreadFilter(query string, s domain.Scope, taskColumn string, args ...any) (string, []any) {
-	if s.ThreadID != "" {
-		query += ` AND EXISTS(SELECT 1 FROM task_thread_links l WHERE l.project_id=? AND l.channel_id=?
-			AND l.thread_id=? AND l.task_id=` + taskColumn + `)`
-		args = append(args, s.ProjectID, s.ChannelID, s.ThreadID)
-	}
-	return query, args
-}
-
 func (r repository) Tasks(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Task], error) {
-	query, args := taskThreadFilter(taskSelect, s, "t.id", s.ProjectID, s.ChannelID)
+	query, args := taskSelect, []any{s.ProjectID, s.ChannelID}
 	return readPage(r, scanTask, q, func(t domain.Task) []string { return timeKey(t.CreatedAt, t.ID) }, query, "t.created_at, t.id", args...)
 }
 
-func (r repository) ThreadTasks(s domain.Scope) ([]domain.Task, error) {
-	query, args := taskThreadFilter(taskSelect, s, "t.id", s.ProjectID, s.ChannelID)
-	return readList(r, scanTask, query+` ORDER BY t.created_at DESC,t.id DESC`, args...)
-}
-
-func (r repository) TopicTaskOwnerCandidates(s domain.Scope) ([]domain.ID, error) {
-	return readList(r, func(row scanner) (id domain.ID, err error) {
-		err = row.Scan(&id)
-		return
-	}, `SELECT DISTINCT a.worker_member_id FROM tasks t
-		JOIN assignments a ON a.task_id=t.id AND a.project_id=t.project_id AND a.channel_id=t.channel_id AND a.status='active'
-		WHERE t.project_id=? AND t.channel_id=? AND t.status IN ('open','submitted') AND t.assignee_member_id<>''
-		AND `+taskOriginThread+`=? AND a.mandate_id=(
-			SELECT m.id FROM mandates m WHERE m.task_id=t.id AND m.project_id=t.project_id AND m.channel_id=t.channel_id
-			AND m.status='active' ORDER BY m.authority_generation DESC LIMIT 1)
-		LIMIT 2`, s.ProjectID, s.ChannelID, s.ThreadID)
-}
-
-func (r repository) ActiveTopicTasks(s domain.Scope) ([]domain.Task, error) {
-	query, args := taskThreadFilter(taskSelect+` AND (t.status IN ('open','submitted','handover_pending') OR EXISTS(
-		SELECT 1 FROM turns run JOIN wakeups w ON w.id=run.wakeup_id
+func (r repository) ActiveTasks(s domain.Scope) ([]domain.Task, error) {
+	query, args := taskSelect+` AND (t.status IN ('open','submitted','handover_pending') OR EXISTS(
+		SELECT 1 FROM turns run
 		WHERE run.project_id=t.project_id AND run.channel_id=t.channel_id AND run.state IN `+activeRunStates+`
-		AND w.task_id=t.id))`, s, "t.id", s.ProjectID, s.ChannelID)
+		AND run.task_id=t.id))`, []any{s.ProjectID, s.ChannelID}
 	return readList(r, scanTask, query, args...)
 }
 
 func (r repository) TasksByAssignee(s domain.Scope, id domain.ID) ([]domain.Task, error) {
-	query, args := taskThreadFilter(taskSelect+` AND t.assignee_member_id=?`, s, "t.id", s.ProjectID, s.ChannelID, id)
+	query, args := taskSelect+` AND t.assignee_member_id=?`, []any{s.ProjectID, s.ChannelID, id}
 	return readList(r, scanTask, query+` ORDER BY t.created_at DESC,t.id DESC`, args...)
 }
 
 func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, error) {
-	query, args := taskThreadFilter(taskSelect+` AND t.id=?`, s, "t.id", s.ProjectID, s.ChannelID, id)
+	query, args := taskSelect+` AND t.id=?`, []any{s.ProjectID, s.ChannelID, id}
 	task, err := readOne(r, scanTask, query, args...)
 	out := domain.TaskDetails{Task: task}
 	if err != nil {
@@ -99,7 +70,7 @@ func (r repository) Task(s domain.Scope, id domain.ID) (domain.TaskDetails, erro
 	for _, dep := range out.Pins {
 		out.Dependencies = append(out.Dependencies, dep.DependencyInput)
 	}
-	out.Lineage, err = readList(r, scanLineage, `SELECT id,project_id,channel_id,thread_id,kind,child_task_id,parent_task_id,parent_task_revision,
+	out.Lineage, err = readList(r, scanLineage, `SELECT id,project_id,channel_id,kind,child_task_id,parent_task_id,parent_task_revision,
 		parent_submission_id,parent_review_id,parent_mandate_id,child_mandate_id,policy_revision,parent_artifact_versions_json,created_at
 		FROM task_lineage WHERE project_id=? AND channel_id=? AND (child_task_id=? OR parent_task_id=?) ORDER BY created_at,id`,
 		s.ProjectID, s.ChannelID, id, id)
@@ -141,15 +112,15 @@ func (r repository) TaskTextOrigin(s domain.Scope, id domain.ID) (domain.TaskTex
 		m.routing_reason='task_split',COALESCE(parent.task_id,''),COALESCE(a.payload_json,'{}')
 		FROM mandates m
 		LEFT JOIN mandates parent ON m.routing_reason='task_split' AND parent.id=m.origin_trigger_id AND parent.project_id=m.project_id
-			AND parent.channel_id=m.channel_id AND parent.thread_id=m.thread_id
+			AND parent.channel_id=m.channel_id
 		LEFT JOIN decisions d ON d.answer_reply_message_id=m.origin_message_id AND d.project_id=m.project_id
-			AND d.channel_id=m.channel_id AND d.thread_id=m.thread_id AND d.kind='authorization'
+			AND d.channel_id=m.channel_id AND d.kind='authorization'
 			AND d.status='answered' AND d.answer_actor_id='user' AND d.question_json->>'action'='authorize_work'
 			AND (d.task_id=m.task_id OR (d.task_id IS NULL AND d.author_member_id='user'))
 		LEFT JOIN audit_events a ON a.entity_type='message' AND a.entity_id=COALESCE(d.source_message_id,m.origin_message_id)
 			AND a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.event_type=? AND a.actor_id='platform'
-		WHERE m.project_id=? AND m.channel_id=? AND m.thread_id=? AND m.task_id=? AND m.authority_generation=1`,
-		domain.TaskTextSourcesEvent, s.ProjectID, s.ChannelID, s.ThreadID, id)
+		WHERE m.project_id=? AND m.channel_id=? AND m.task_id=? AND m.authority_generation=1`,
+		domain.TaskTextSourcesEvent, s.ProjectID, s.ChannelID, id)
 }
 
 func (r repository) TaskTextSources(s domain.Scope, message domain.ID) (domain.TaskTextSources, error) {
@@ -158,40 +129,33 @@ func (r repository) TaskTextSources(s domain.Scope, message domain.ID) (domain.T
 		return
 	}, `SELECT a.payload_json FROM audit_events a
 		JOIN messages m ON m.id=a.entity_id AND m.project_id=a.project_id AND m.channel_id=a.channel_id
-		WHERE a.entity_type='message' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND `+effectiveThread+`=?
+		WHERE a.entity_type='message' AND a.entity_id=? AND a.project_id=? AND a.channel_id=?
 		AND a.event_type=? AND a.actor_id=? ORDER BY a.seq LIMIT 1`,
-		message, s.ProjectID, s.ChannelID, s.ThreadID, domain.TaskTextSourcesEvent, domain.Platform)
+		message, s.ProjectID, s.ChannelID, domain.TaskTextSourcesEvent, domain.Platform)
 }
 
-func (r repository) LinkTask(s domain.Scope, id domain.ID, at time.Time) error {
-	return r.exec(`INSERT INTO task_thread_links(task_id,thread_id,project_id,channel_id,link_kind,created_at)
-		VALUES(?,?,?,?,CASE WHEN EXISTS(SELECT 1 FROM task_thread_links WHERE task_id=? AND project_id=? AND channel_id=?)
-		THEN 'reference' ELSE 'origin' END,?) ON CONFLICT(task_id,thread_id) DO NOTHING`,
-		id, s.ThreadID, s.ProjectID, s.ChannelID, id, s.ProjectID, s.ChannelID, stamp(at))
-}
-
-const mandateSelect = `SELECT id,project_id,channel_id,thread_id,task_id,task_revision_at_admission,authority_generation,
+const mandateSelect = `SELECT id,project_id,channel_id,task_id,task_revision_at_admission,authority_generation,
 	authority_kind,CAST(policy_revision AS INTEGER),COALESCE(origin_message_id,''),objective,description,acceptance,
 	COALESCE(assignee_member_id,''),grant_ids_json,status,revoked_at,revoke_reason,created_at,
 	CASE WHEN routing_reason='task_split' THEN origin_trigger_id ELSE '' END,
 	COALESCE((SELECT parent.task_id FROM mandates parent WHERE mandates.routing_reason='task_split'
 		AND parent.id=mandates.origin_trigger_id AND parent.project_id=mandates.project_id
-		AND parent.channel_id=mandates.channel_id AND parent.thread_id=mandates.thread_id),'') FROM mandates`
+		AND parent.channel_id=mandates.channel_id),'') FROM mandates`
 
 func scanMandate(s scanner) (m domain.Mandate, err error) {
-	err = s.Scan(&m.ID, &m.ProjectID, &m.ChannelID, &m.ThreadID, &m.TaskID, &m.TaskRevision, &m.AuthorityGeneration, &m.AuthorityKind,
+	err = s.Scan(&m.ID, &m.ProjectID, &m.ChannelID, &m.TaskID, &m.TaskRevision, &m.AuthorityGeneration, &m.AuthorityKind,
 		&m.PolicyRevision, &m.OriginMessageID, &m.Objective, &m.Description, &m.Acceptance, &m.AssigneeMemberID, jsonInto(&m.GrantIDs),
 		&m.Status, maybeWhen(&m.RevokedAt), &m.RevokeReason, when(&m.CreatedAt), &m.ParentMandateID, &m.ParentTaskID)
 	return
 }
 
 func (r repository) InsertMandate(m domain.Mandate) error {
-	return r.exec(`INSERT INTO mandates(id,project_id,channel_id,thread_id,task_id,task_revision_at_admission,authority_generation,
+	return r.exec(`INSERT INTO mandates(id,project_id,channel_id,task_id,task_revision_at_admission,authority_generation,
 		authority_kind,strength,policy_revision,origin_message_id,objective,description,acceptance,assignee_member_id,grant_ids_json,
 		status,revoked_at,revoked_by,revoke_reason,created_at,origin_trigger_id,routing_reason)
-		VALUES(?,?,?,?,?,?,?,?,CASE WHEN ?='project_policy_preauth' THEN 'preauthorized' ELSE 'explicit' END,
+		VALUES(?,?,?,?,?,?,?,CASE WHEN ?='project_policy_preauth' THEN 'preauthorized' ELSE 'explicit' END,
 		CAST(? AS TEXT),?,?,?,?,?,?,?,?,CASE WHEN ?='revoked' THEN 'user' END,?,?,?,CASE WHEN ?<>'' THEN 'task_split' ELSE '' END)`,
-		m.ID, m.ProjectID, m.ChannelID, m.ThreadID, m.TaskID, m.TaskRevision, m.AuthorityGeneration, m.AuthorityKind, m.AuthorityKind,
+		m.ID, m.ProjectID, m.ChannelID, m.TaskID, m.TaskRevision, m.AuthorityGeneration, m.AuthorityKind, m.AuthorityKind,
 		m.PolicyRevision, nullZero(m.OriginMessageID), m.Objective, m.Description, m.Acceptance, nullZero(m.AssigneeMemberID),
 		jsonArray(m.GrantIDs), m.Status, optionalTime(m.RevokedAt), m.Status, m.RevokeReason, stamp(m.CreatedAt), m.ParentMandateID, m.ParentMandateID)
 }
@@ -205,16 +169,15 @@ func (r repository) SplitParentAuthority(s domain.Scope, id domain.ID) (domain.M
 	}, `SELECT m.authority_kind,CAST(m.policy_revision AS INTEGER),COALESCE(m.origin_message_id,''),
 		COALESCE(m.assignee_member_id,''),m.grant_ids_json,m.status,t.workspace_write FROM mandates m JOIN tasks t
 		ON t.id=m.task_id AND t.project_id=m.project_id AND t.channel_id=m.channel_id
-		WHERE m.id=? AND m.project_id=? AND m.channel_id=? AND m.thread_id=?
+		WHERE m.id=? AND m.project_id=? AND m.channel_id=?
 		AND m.status='active' AND t.status IN ('open','submitted','accepted') AND t.revision=m.task_revision_at_admission`,
-		id, s.ProjectID, s.ChannelID, s.ThreadID)
+		id, s.ProjectID, s.ChannelID)
 	return parent, workspaceWrite, err
 }
 
 func (r repository) EndMandate(s domain.Scope, id domain.ID, status domain.MandateStatus, reason string, at time.Time) error {
-	query, args := scopedRead(`UPDATE mandates SET status=?,revoke_reason=?,revoked_at=CASE WHEN ?='revoked' THEN ? END,
-		revoked_by=CASE WHEN ?='revoked' THEN 'user' END WHERE id=? AND project_id=? AND channel_id=? AND status='active' AND ?<>'active'`,
-		s, "thread_id", status, reason, status, stamp(at), status, id, s.ProjectID, s.ChannelID, status)
+	query, args := `UPDATE mandates SET status=?,revoke_reason=?,revoked_at=CASE WHEN ?='revoked' THEN ? END,
+		revoked_by=CASE WHEN ?='revoked' THEN 'user' END WHERE id=? AND project_id=? AND channel_id=? AND status='active' AND ?<>'active'`, []any{status, reason, status, stamp(at), status, id, s.ProjectID, s.ChannelID, status}
 	return r.change(query, domain.PreconditionFailed, args...)
 }
 
@@ -244,7 +207,7 @@ func scanDependency(s scanner) (d domain.Dependency, err error) {
 
 func (r repository) AffectedTaskPins(s domain.Scope, sourceTask domain.ID, revision int64) ([]domain.AffectedTaskPin, error) {
 	return readList(r, func(row scanner) (d domain.AffectedTaskPin, err error) {
-		err = row.Scan(&d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.SourceTaskID, &d.RefID, &d.CurrentSubmissionID)
+		err = row.Scan(&d.ProjectID, &d.ChannelID, &d.TaskID, &d.TaskRevision, &d.SourceTaskID, &d.RefID, &d.CurrentSubmissionID)
 		return
 	}, `WITH RECURSIVE eligible_pins AS NOT MATERIALIZED (
 		SELECT d.task_id,d.dependency_task_id,d.source_project_id,d.source_channel_id,d.pinned_dependency_revision,
@@ -265,7 +228,7 @@ func (r repository) AffectedTaskPins(s domain.Scope, sourceTask domain.ID, revis
 			PARTITION BY task_id ORDER BY source_task_id<>?,source_task_id
 		) AS preference FROM affected
 	)
-	SELECT t.project_id,t.channel_id,`+taskOriginThread+`,t.id,t.revision,
+	SELECT t.project_id,t.channel_id,t.id,t.revision,
 		a.source_task_id,a.ref_id,COALESCE(t.current_submission_id,'')
 	FROM impacts a JOIN tasks t ON t.id=a.task_id
 	WHERE a.preference=1 ORDER BY t.id`, sourceTask, s.ProjectID, s.ChannelID, revision, sourceTask)
@@ -333,15 +296,15 @@ func (r repository) RebindDependency(s domain.Scope, previous domain.ID, d domai
 }
 
 func scanLineage(s scanner) (l domain.TaskLineage, err error) {
-	err = s.Scan(&l.ID, &l.ProjectID, &l.ChannelID, &l.ThreadID, &l.Kind, &l.ChildTaskID, &l.ParentTaskID, &l.ParentTaskRevision,
+	err = s.Scan(&l.ID, &l.ProjectID, &l.ChannelID, &l.Kind, &l.ChildTaskID, &l.ParentTaskID, &l.ParentTaskRevision,
 		&l.ParentSubmissionID, &l.ParentReviewID, &l.ParentMandateID, &l.ChildMandateID, &l.PolicyRevision, jsonInto(&l.ArtifactVersions), when(&l.CreatedAt))
 	return
 }
 
 func (r repository) InsertLineage(l domain.TaskLineage) error {
-	return r.exec(`INSERT INTO task_lineage(id,project_id,channel_id,thread_id,kind,child_task_id,parent_task_id,parent_task_revision,
+	return r.exec(`INSERT INTO task_lineage(id,project_id,channel_id,kind,child_task_id,parent_task_id,parent_task_revision,
 		parent_submission_id,parent_review_id,parent_mandate_id,child_mandate_id,policy_revision,parent_artifact_versions_json,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, l.ID, l.ProjectID, l.ChannelID, l.ThreadID, l.Kind, l.ChildTaskID, l.ParentTaskID,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, l.ID, l.ProjectID, l.ChannelID, l.Kind, l.ChildTaskID, l.ParentTaskID,
 		l.ParentTaskRevision, l.ParentSubmissionID, l.ParentReviewID, l.ParentMandateID, l.ChildMandateID, l.PolicyRevision, jsonArray(l.ArtifactVersions), stamp(l.CreatedAt))
 }
 
@@ -373,8 +336,7 @@ func (f *attemptFields) attempt() domain.Attempt {
 }
 
 func (r repository) Attempts(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.Attempt], error) {
-	query, args := taskThreadFilter(`SELECT `+attemptColumns+` FROM attempts a WHERE a.project_id=? AND a.channel_id=? AND a.task_id=?`,
-		s, "a.task_id", s.ProjectID, s.ChannelID, task)
+	query, args := `SELECT `+attemptColumns+` FROM attempts a WHERE a.project_id=? AND a.channel_id=? AND a.task_id=?`, []any{s.ProjectID, s.ChannelID, task}
 	return readPage(r, scanAttempt, q, func(a domain.Attempt) []string { return timeKey(a.CreatedAt, a.ID) }, query, "a.created_at, a.id", args...)
 }
 
@@ -389,13 +351,13 @@ func (r repository) TurnAttempt(turn domain.ID) (domain.Attempt, error) {
 func (r repository) UnknownAttempts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.UnknownAttempt], error) {
 	query := `WITH unknown_runs(id,project_id,channel_id,task_id,task_revision,assignment_id,actor_id,turn_id,state,
 		cancel_requested_at,worktree_path,worktree_base_commit,worktree_state,created_at,updated_at,
-		external_pid,external_pgid,external_process_started_at,external_boot_id,thread_id) AS (
+		external_pid,external_pgid,external_process_started_at,external_boot_id) AS (
 		SELECT ` + attemptColumns + `, COALESCE(t.external_pid,0), COALESCE(t.external_pgid,0),
-		COALESCE(t.external_process_started_at,''), COALESCE(t.external_boot_id,''), t.thread_id
+		COALESCE(t.external_process_started_at,''), COALESCE(t.external_boot_id,'')
 		FROM attempts a LEFT JOIN turns t ON t.id=a.turn_id WHERE a.state IN ('unknown','cancel_requested')
 		UNION ALL
 		SELECT t.id,t.project_id,t.channel_id,'',0,'',t.member_id,t.id,t.state,t.cancel_requested_at,
-		'','','',t.created_at,t.updated_at,t.external_pid,t.external_pgid,t.external_process_started_at,t.external_boot_id,t.thread_id
+		'','','',t.created_at,t.updated_at,t.external_pid,t.external_pgid,t.external_process_started_at,t.external_boot_id
 		FROM turns t WHERE t.state IN ('unknown','cancel_requested') AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.turn_id=t.id)
 		) SELECT id,project_id,channel_id,task_id,task_revision,assignment_id,actor_id,turn_id,state,
 		cancel_requested_at,worktree_path,worktree_base_commit,worktree_state,created_at,updated_at,external_pid,external_pgid,
@@ -403,7 +365,7 @@ func (r repository) UnknownAttempts(s domain.Scope, q domain.PageQuery) (domain.
 	args := []any{}
 	query, args = optionalFilter(query, "project_id", s.ProjectID, args)
 	query, args = optionalFilter(query, "channel_id", s.ChannelID, args)
-	query, args = scopedRead(query, s, "thread_id", args...)
+
 	return readPage(r, func(row scanner) (out domain.UnknownAttempt, err error) {
 		var fields attemptFields
 		err = row.Scan(append(fields.targets(), &out.Process.PID, &out.Process.PGID, &out.Process.StartedAt, &out.Process.BootID)...)
@@ -438,24 +400,24 @@ func (r repository) RequeueUnstartedAttempt(a domain.Attempt, at time.Time) erro
 		domain.PreconditionFailed, stamp(at), a.ID, a.ProjectID, a.ChannelID, a.TurnID)
 }
 
-const workInputSelect = `SELECT id,project_id,channel_id,thread_id,content,after_constraint,task_id,task_revision,assignment_id,
+const workInputSelect = `SELECT id,project_id,channel_id,content,after_constraint,task_id,task_revision,assignment_id,
 	mandate_id,worker_member_id,COALESCE(source_message_id,''),before_revision,before_constraint,after_revision,status,created_at
 	FROM task_work_inputs WHERE project_id=? AND channel_id=? AND task_id=?`
 
 func (r repository) WorkInputs(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.TaskWorkInput], error) {
-	query, args := scopedRead(workInputSelect, s, "thread_id", s.ProjectID, s.ChannelID, task)
+	query, args := workInputSelect, []any{s.ProjectID, s.ChannelID, task}
 	return readPage(r, func(row scanner) (w domain.TaskWorkInput, err error) {
-		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.ThreadID, &w.Content, &w.Constraint, &w.TaskID, &w.TaskRevision, &w.AssignmentID,
+		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.Content, &w.Constraint, &w.TaskID, &w.TaskRevision, &w.AssignmentID,
 			&w.MandateID, &w.WorkerMemberID, &w.SourceMessageID, &w.BeforeRevision, &w.BeforeConstraint, &w.AfterRevision, &w.Status, when(&w.CreatedAt))
 		return
 	}, q, func(w domain.TaskWorkInput) []string { return timeKey(w.CreatedAt, w.ID) }, query, "created_at, id", args...)
 }
 
 func (r repository) InsertWorkInput(w domain.TaskWorkInput) error {
-	return r.exec(`INSERT INTO task_work_inputs(id,source_id,source_message_id,project_id,channel_id,thread_id,content,after_constraint,
+	return r.exec(`INSERT INTO task_work_inputs(id,source_id,source_message_id,project_id,channel_id,content,after_constraint,
 		task_id,task_revision,assignment_id,mandate_id,worker_member_id,before_revision,before_constraint,after_revision,status,created_at)
-		VALUES(?,COALESCE(?,?),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, w.ID, nullZero(w.SourceMessageID), w.ID, nullZero(w.SourceMessageID),
-		w.ProjectID, w.ChannelID, w.ThreadID, w.Content, w.Constraint, w.TaskID, w.TaskRevision, w.AssignmentID, w.MandateID, w.WorkerMemberID,
+		VALUES(,COALESCE(?,?),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, w.ID, nullZero(w.SourceMessageID), w.ID, nullZero(w.SourceMessageID),
+		w.ProjectID, w.ChannelID, w.Content, w.Constraint, w.TaskID, w.TaskRevision, w.AssignmentID, w.MandateID, w.WorkerMemberID,
 		w.BeforeRevision, w.BeforeConstraint, w.AfterRevision, w.Status, stamp(w.CreatedAt))
 }
 
@@ -477,12 +439,14 @@ func (r repository) InsertConstraintImpact(s domain.Scope, x domain.ConstraintIm
 }
 
 func (r repository) ConsumeWorkInput(scope domain.Scope, inputID, turnID, attemptID domain.ID, at time.Time) error {
-	return r.exec(`UPDATE task_work_inputs SET status='consumed',consumed_turn_id=?,consumed_attempt_id=?,consumed_at=?
-		WHERE id=? AND project_id=? AND channel_id=? AND thread_id=? AND status='pending'
+	return r.change(`UPDATE task_work_inputs SET status='consumed',consumed_turn_id=?,consumed_attempt_id=?,consumed_at=?
+		WHERE id=? AND project_id=? AND channel_id=? AND status='pending'
 		AND EXISTS(SELECT 1 FROM attempts a JOIN turns t ON t.id=a.turn_id
-			WHERE a.id=? AND t.id=? AND a.state='succeeded' AND t.state='succeeded'
+			WHERE a.id=? AND t.id=? AND a.state='running' AND t.state='running' AND t.accepted_at IS NOT NULL
 			AND a.project_id=task_work_inputs.project_id AND a.channel_id=task_work_inputs.channel_id
 			AND a.task_id=task_work_inputs.task_id AND a.task_revision=task_work_inputs.task_revision
-			AND a.assignment_id=task_work_inputs.assignment_id AND t.member_id=task_work_inputs.worker_member_id)`,
-		turnID, attemptID, stamp(at), inputID, scope.ProjectID, scope.ChannelID, scope.ThreadID, attemptID, turnID)
+			AND a.assignment_id=task_work_inputs.assignment_id AND t.member_id=task_work_inputs.worker_member_id
+			AND t.task_id=a.task_id AND EXISTS(SELECT 1 FROM assignments g JOIN mandates m ON m.id=g.mandate_id
+				WHERE g.id=a.assignment_id AND g.status='active' AND m.status='active' AND m.id=task_work_inputs.mandate_id))`, domain.PreconditionFailed,
+		turnID, attemptID, stamp(at), inputID, scope.ProjectID, scope.ChannelID, attemptID, turnID)
 }

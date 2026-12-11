@@ -36,8 +36,8 @@ func (r repository) readNativeVerificationAudit(scope domain.Scope, entity strin
 	var raw string
 	err := r.tx.QueryRowContext(r.ctx, `SELECT payload_json->'data' FROM audit_events INDEXED BY idx_audit_events_entity
 		WHERE entity_type=? AND entity_id=? AND project_id=? AND channel_id=? AND event_type=? AND actor_id=?
-		AND payload_json->>'thread_id'=? ORDER BY seq DESC LIMIT 1`,
-		entity, id, scope.ProjectID, scope.ChannelID, kind, domain.Platform, scope.ThreadID).Scan(&raw)
+		ORDER BY seq DESC LIMIT 1`,
+		entity, id, scope.ProjectID, scope.ChannelID, kind, domain.Platform).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.NotFound
 	}
@@ -51,7 +51,7 @@ func (r repository) SuccessfulNativeVerificationCommand(scope domain.Scope, turn
 	var exists bool
 	err := r.tx.QueryRowContext(r.ctx, `SELECT EXISTS(SELECT 1 FROM audit_events INDEXED BY idx_audit_events_entity
 		WHERE entity_type='turn' AND entity_id=? AND project_id=? AND channel_id=? AND event_type=? AND actor_id=?
-		AND payload_json->>'thread_id'=? AND payload_json->>'request_id'=? AND payload_json->>'exit_code'=0)`,
-		turnID, scope.ProjectID, scope.ChannelID, domain.NativeVerificationCommandEvent, domain.Platform, scope.ThreadID, requestID).Scan(&exists)
+		AND payload_json->>'request_id'=? AND payload_json->>'exit_code'=0)`,
+		turnID, scope.ProjectID, scope.ChannelID, domain.NativeVerificationCommandEvent, domain.Platform, requestID).Scan(&exists)
 	return exists, dbError(err)
 }

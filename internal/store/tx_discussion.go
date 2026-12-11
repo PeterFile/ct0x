@@ -12,9 +12,9 @@ const discussionWakeEligibility = `w.reason IN ('discussion_invitation','discuss
 	AND w.task_id IS NULL AND w.assignment_id IS NULL AND w.attempt_id IS NULL`
 
 const discussionWakeJoin = `w.delivery_id=dl.id AND w.project_id=dl.project_id AND w.channel_id=dl.channel_id
-	AND w.thread_id=dl.thread_id AND w.member_id=dl.recipient_member_id AND ` + discussionWakeEligibility
+	AND w.member_id=dl.recipient_member_id AND ` + discussionWakeEligibility
 
-const discussionEventScope = `e.project_id=? AND e.channel_id=? AND e.thread_id=?`
+const discussionEventScope = `e.project_id=? AND e.channel_id=?`
 
 type discussionEventMetadata struct {
 	Version          json.RawMessage `json:"v,omitempty"`
@@ -57,14 +57,13 @@ func validDiscussionRoute(route *domain.DiscussionRoute) bool {
 }
 
 func (r repository) Discussion(scope domain.Scope, sourceMessageID domain.ID) (domain.Discussion, error) {
-	query, args := scopedRead(`SELECT d.project_id,d.channel_id,d.thread_id,d.origin_message_id,d.root_inviter_id,
+	query, args := `SELECT d.project_id,d.channel_id,d.origin_message_id,d.root_inviter_id,
 		d.max_invite_hops,d.max_targeted_wakes,d.work_returned_at IS NOT NULL,d.created_at
 		FROM channel_discussions d WHERE d.project_id=? AND d.channel_id=? AND d.origin_message_id=COALESCE((
 			SELECT e.origin_message_id FROM channel_discussion_events e WHERE e.message_id=? AND e.project_id=d.project_id
-			AND e.channel_id=d.channel_id AND e.thread_id=d.thread_id),?)`, scope, "d.thread_id",
-		scope.ProjectID, scope.ChannelID, sourceMessageID, sourceMessageID)
+			AND e.channel_id=d.channel_id),?)`, []any{scope.ProjectID, scope.ChannelID, sourceMessageID, sourceMessageID}
 	d, err := readOne(r, func(row scanner) (d domain.Discussion, err error) {
-		err = row.Scan(&d.ProjectID, &d.ChannelID, &d.ThreadID, &d.OriginMessageID, &d.RootInviterID,
+		err = row.Scan(&d.ProjectID, &d.ChannelID, &d.OriginMessageID, &d.RootInviterID,
 			&d.MaxInviteHops, &d.MaxTargetedWakes, &d.Closed, when(&d.CreatedAt))
 		return
 	}, query, args...)
@@ -86,10 +85,10 @@ func (r repository) Discussion(scope domain.Scope, sourceMessageID domain.ID) (d
 		COALESCE(MAX(w.id IS NOT NULL AND dl.id=e.delivery_id AND dl.recipient_member_id=e.recipient_id),0)
 		FROM channel_discussion_events e
 		LEFT JOIN deliveries dl ON dl.message_id=e.message_id AND dl.project_id=e.project_id AND dl.channel_id=e.channel_id
-		AND dl.thread_id=e.thread_id AND (e.message_json->>'v'=2 OR dl.id=e.delivery_id)
+		AND (e.message_json->>'v'=2 OR dl.id=e.delivery_id)
 		LEFT JOIN wakeups w ON `+discussionWakeJoin+`
 		WHERE e.origin_message_id=? AND `+discussionEventScope+`
-		GROUP BY e.message_id ORDER BY e.step`, d.OriginMessageID, d.ProjectID, d.ChannelID, d.ThreadID)
+		GROUP BY e.message_id ORDER BY e.step`, d.OriginMessageID, d.ProjectID, d.ChannelID)
 	if err != nil {
 		return d, err
 	}
@@ -140,7 +139,7 @@ func validDiscussionAnchor(deliveryID domain.ID, wakes int, anchored bool) bool 
 
 func (r repository) DiscussionBranch(scope domain.Scope, deliveryID, memberID domain.ID) (domain.DiscussionBranch, error) {
 	var branch domain.DiscussionBranch
-	if scope.ProjectID == "" || scope.ChannelID == "" || scope.ThreadID == "" || deliveryID == "" || memberID == "" {
+	if scope.ProjectID == "" || scope.ChannelID == "" || deliveryID == "" || memberID == "" {
 		return branch, domain.NotFound
 	}
 	type event struct {
@@ -156,10 +155,10 @@ func (r repository) DiscussionBranch(scope domain.Scope, deliveryID, memberID do
 			AND prior.step<=e.step AND prior.kind='invite' AND prior.message_json->>'v' IS NULL)
 		FROM deliveries dl JOIN wakeups w ON `+discussionWakeJoin+`
 		JOIN channel_discussion_events e ON e.message_id=dl.message_id AND e.project_id=dl.project_id
-		AND e.channel_id=dl.channel_id AND e.thread_id=dl.thread_id
-		JOIN messages m ON m.id=e.message_id AND m.project_id=e.project_id AND m.channel_id=e.channel_id AND m.thread_id=e.thread_id
-		WHERE dl.id=? AND dl.recipient_member_id=? AND `+discussionEventScope+` AND `+effectiveThread+`=e.thread_id`, deliveryID, memberID,
-		scope.ProjectID, scope.ChannelID, scope.ThreadID)
+		AND e.channel_id=dl.channel_id
+		JOIN messages m ON m.id=e.message_id AND m.project_id=e.project_id AND m.channel_id=e.channel_id
+		WHERE dl.id=? AND dl.recipient_member_id=? AND `+discussionEventScope+``, deliveryID, memberID,
+		scope.ProjectID, scope.ChannelID)
 	if err != nil {
 		return branch, err
 	}
@@ -203,13 +202,13 @@ func discussionEventExists(r repository, predicate string, scope domain.Scope, a
 		err = row.Scan(&found)
 		return
 	}, `SELECT EXISTS(SELECT 1 FROM channel_discussion_events e WHERE `+discussionEventScope+`
-		AND e.message_json->>'v'=2 `+predicate+`)`, append([]any{scope.ProjectID, scope.ChannelID, scope.ThreadID}, args...)...)
+		AND e.message_json->>'v'=2 `+predicate+`)`, append([]any{scope.ProjectID, scope.ChannelID}, args...)...)
 }
 
 func (r repository) InsertDiscussion(d domain.Discussion) error {
-	return r.exec(`INSERT INTO channel_discussions(origin_message_id,project_id,channel_id,thread_id,root_inviter_id,
-		max_invite_hops,max_targeted_wakes,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		d.OriginMessageID, d.ProjectID, d.ChannelID, d.ThreadID, d.RootInviterID,
+	return r.exec(`INSERT INTO channel_discussions(origin_message_id,project_id,channel_id,root_inviter_id,
+		max_invite_hops,max_targeted_wakes,created_at) VALUES(?,?,?,?,?,?,?)`,
+		d.OriginMessageID, d.ProjectID, d.ChannelID, d.RootInviterID,
 		d.MaxInviteHops, d.MaxTargetedWakes, stamp(d.CreatedAt))
 }
 
@@ -221,16 +220,16 @@ func (r repository) InsertDiscussionEvent(e domain.DiscussionEvent) error {
 		}
 		metadata.Version = json.RawMessage("2")
 	}
-	return r.exec(`INSERT INTO channel_discussion_events(message_id,origin_message_id,project_id,channel_id,thread_id,
+	return r.exec(`INSERT INTO channel_discussion_events(message_id,origin_message_id,project_id,channel_id,
 		step,source_message_id,kind,actor_id,recipient_id,delivery_id,related_invitation_id,expected_reply,message_json,created_at)
-		VALUES(?,?,?,?,?,(SELECT COALESCE(MAX(step),0)+1 FROM channel_discussion_events WHERE origin_message_id=?),?,?,?,?,?,?,?,?,?)`,
-		e.MessageID, e.OriginMessageID, e.ProjectID, e.ChannelID, e.ThreadID, e.OriginMessageID,
+		VALUES(?,?,?,?,(SELECT COALESCE(MAX(step),0)+1 FROM channel_discussion_events WHERE origin_message_id=?),?,?,?,?,?,?,?,?,?)`,
+		e.MessageID, e.OriginMessageID, e.ProjectID, e.ChannelID, e.OriginMessageID,
 		e.SourceMessageID, e.Kind, e.ActorID, nullZero(e.RecipientID), nullZero(e.DeliveryID),
 		nullZero(e.RelatedInvitationID), e.ExpectedReply, asJSON(metadata), stamp(e.CreatedAt))
 }
 
 func (r repository) validateDiscussionEvent(e domain.DiscussionEvent) error {
-	if !validDiscussionRoute(e.Route) || e.ThreadID == "" || e.SourceMessageID != e.MessageID {
+	if !validDiscussionRoute(e.Route) || e.SourceMessageID != e.MessageID {
 		return domain.Invalid
 	}
 	p, err := r.Policy(e.Scope)
@@ -259,8 +258,8 @@ func (r repository) validateDiscussionEvent(e domain.DiscussionEvent) error {
 		return
 	}, `SELECT COUNT(w.id),COALESCE(MAX(dl.id=? AND dl.recipient_member_id=?),0)
 		FROM deliveries dl JOIN wakeups w ON `+discussionWakeJoin+`
-		WHERE dl.message_id=? AND dl.project_id=? AND dl.channel_id=? AND dl.thread_id=?`,
-		e.DeliveryID, e.RecipientID, e.MessageID, e.ProjectID, e.ChannelID, e.ThreadID)
+		WHERE dl.message_id=? AND dl.project_id=? AND dl.channel_id=?`,
+		e.DeliveryID, e.RecipientID, e.MessageID, e.ProjectID, e.ChannelID)
 	if err != nil {
 		return err
 	}

@@ -22,7 +22,7 @@ var wakeupQueueLanes = [...]struct {
 }
 
 func wakeupLaneQuery(operator string) string {
-	return wakeupSelect + ` WHERE state='pending' AND (created_at,id)>(?,?)
+	return wakeupSelect + ` WHERE state='pending' AND (created_at,id)>(?,?) AND (not_before IS NULL OR not_before<=?)
 		AND reason` + operator + `('` + strings.Join(interactiveWakeupReasons, "','") + `')`
 }
 
@@ -32,8 +32,8 @@ const readyWakeupScopes = ` AND (project_id,channel_id,member_id) IN (
 const modelWakeupScopes = ` OR (model <> '' AND provider_id IN (SELECT value FROM json_each(?)))`
 
 var wakeupLaneTail = ` AND ` + activeQueueScope("wakeups") + ` AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.state IN ` + activeRunStates + `
-	AND (t.project_id,t.channel_id,t.thread_id,t.member_id) =
-		(wakeups.project_id,wakeups.channel_id,wakeups.thread_id,wakeups.member_id))
+	AND (t.project_id,t.channel_id,t.member_id) =
+		(wakeups.project_id,wakeups.channel_id,wakeups.member_id) AND t.task_id IS wakeups.task_id)
 	ORDER BY created_at,id LIMIT ?`
 
 func activeQueueScope(table string) string {
@@ -67,7 +67,7 @@ func (r repository) WakeupQueue(n int, after domain.Wakeup, providers ...domain.
 			from = wakeupOrderTime(after).Add(-lane.offset)
 		}
 		query := lane.query
-		args := []any{stamp(from), after.ID}
+		args := []any{stamp(from), after.ID, nowUTC()}
 		if len(providers) != 0 {
 			query += readyWakeupScopes
 			args = append(args, ready)
@@ -90,4 +90,24 @@ func (r repository) WakeupQueue(n int, after domain.Wakeup, providers ...domain.
 		return cmp.Compare(a.ID, b.ID)
 	})
 	return queue[:min(n, len(queue))], nil
+}
+
+func (r repository) PendingChatWakeups(s domain.Scope, member domain.ID, n int) ([]domain.Wakeup, error) {
+	return readList(r, scanWakeup, wakeupSelect+`
+		WHERE project_id=? AND channel_id=? AND member_id=? AND task_id IS NULL AND state='pending'
+		AND (not_before IS NULL OR not_before<=?)
+		ORDER BY (SELECT m.sequence FROM deliveries d JOIN messages m ON m.id=d.message_id
+			WHERE d.id=wakeups.delivery_id),id LIMIT ?`, s.ProjectID, s.ChannelID, member, nowUTC(), limit(n))
+}
+
+func (r repository) TurnWakeups(turn domain.ID) ([]domain.Wakeup, error) {
+	return readList(r, scanWakeup, wakeupSelect+`
+		WHERE id IN (SELECT wakeup_id FROM turn_wakeups WHERE turn_id=?1)
+		ORDER BY (SELECT ordinal FROM turn_wakeups WHERE turn_id=?1 AND wakeup_id=wakeups.id)`, turn)
+}
+
+func (r repository) InsertTurnWakeup(turn, wake domain.ID) error {
+	return r.change(`INSERT INTO turn_wakeups(turn_id,wakeup_id,ordinal)
+		SELECT id,?,(SELECT COALESCE(MAX(ordinal),-1)+1 FROM turn_wakeups WHERE turn_id=turns.id)
+		FROM turns WHERE id=? AND state='starting'`, domain.PreconditionFailed, wake, turn)
 }

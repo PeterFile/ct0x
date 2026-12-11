@@ -89,7 +89,7 @@ func (r repository) checkScopePurge(scope domain.Scope) error {
 					a.state IN ('running','cancel_requested','unknown') OR (a.state='starting' AND a.turn_id IS NOT NULL)))
 			OR EXISTS(SELECT 1 FROM artifact_read_grants g
 				JOIN turns t ON t.project_id=g.project_id AND t.channel_id=g.channel_id
-					AND t.thread_id=g.thread_id AND t.member_id=g.recipient_member_id
+ AND t.member_id=g.recipient_member_id
 					AND (g.delivery_id IS NULL OR g.delivery_id=t.delivery_id)
 				WHERE g.source_project_id=?1 AND (?2='' OR g.source_channel_id=?2)
 				AND NOT (g.project_id=?1 AND (?2='' OR g.channel_id=?2))
@@ -121,7 +121,7 @@ func scanBool(row scanner) (bool, error) {
 func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) error {
 	return r.exec(`WITH scoped_ids AS (
 		SELECT id FROM channels WHERE project_id=?1 AND (?2='' OR id=?2)
-		UNION ALL SELECT id FROM threads WHERE `+purgeScope+`
+
 		UNION ALL SELECT id FROM turns WHERE `+purgeScope+`
 		UNION ALL SELECT id FROM decisions WHERE `+purgeScope+`
 		UNION ALL SELECT ?1 WHERE ?2=''
@@ -156,16 +156,16 @@ func (r repository) deleteScopeRows(scope domain.Scope) error {
 		}
 	}
 	for _, table := range []string{
-		"turn_execution_roots",
+		"message_steers", "turn_execution_roots",
 		"automatic_verification_queue",
 		"artifact_read_grants", "task_dependencies", "workspace_grants", "workspace_operations",
 		"reviews", "verifications", "submission_artifacts", "project_experiences", "decisions",
-		"task_lineage", "task_thread_links", "task_work_inputs", "task_constraint_impacts",
+		"task_lineage", "task_message_links", "task_work_inputs", "task_constraint_impacts",
 		"task_work_delegations", "task_work_reports", "task_work_handbacks", "run_explanations",
 		"channel_dispatch_intents", "channel_discussions", "channel_discussion_events",
-		"thread_corrections", "thread_state_revisions", "skill_snapshots",
+		"context_facts", "skill_snapshots",
 		"artifact_versions", "artifacts", "submissions", "attempts", "assignments", "mandates", "tasks",
-		"terminal_runs", "turns", "wakeups", "deliveries", "messages", "sessions", "threads", "channel_members",
+		"terminal_runs", "turns", "wakeups", "deliveries", "messages", "sessions", "channel_members",
 		"channel_policies",
 	} {
 		if err := r.exec(`DELETE FROM `+table+` WHERE `+purgeScope, scope.ProjectID, scope.ChannelID); err != nil {

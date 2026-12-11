@@ -248,14 +248,6 @@ func jsonArray[T any](items []T) string {
 	return asJSON(items)
 }
 
-func scopedRead(query string, scope domain.Scope, threadColumn string, args ...any) (string, []any) {
-	if scope.ThreadID != "" && threadColumn != "" {
-		query += " AND " + threadColumn + " = ?"
-		args = append(args, scope.ThreadID)
-	}
-	return query, args
-}
-
 func optionalFilter(query, column string, id domain.ID, args []any) (string, []any) {
 	if id != "" {
 		return query + " AND " + column + " = ?", append(args, id)

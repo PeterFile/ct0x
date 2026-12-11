@@ -183,34 +183,6 @@ func (r repository) scopedAuditEvents(scope domain.Scope, entity string, id doma
         ORDER BY seq LIMIT 5`, entity, id, scope.ProjectID, scope.ChannelID)
 }
 
-func (r repository) PendingMessageRoutes(scope domain.Scope, limit int) ([]domain.PendingMessageRoute, error) {
-	query := `SELECT a.project_id,a.channel_id,i.operation,i.actor_id,i.scope_id,i.idempotency_key,
-        i.payload_sha256,i.record_id,i.created_at FROM idempotency_keys i
-        JOIN audit_events a INDEXED BY idx_audit_events_entity ON a.entity_type='message_route'
-            AND a.entity_id=i.record_id AND a.event_type='chat_route_reserved'
-        WHERE i.operation='send_message' AND i.actor_id='user' AND i.result_json IS NULL`
-	args := []any{}
-	if scope.ChannelID != "" {
-		query += " AND a.project_id=? AND a.channel_id=?"
-		args = append(args, scope.ProjectID, scope.ChannelID)
-	}
-	return readList(r, func(row scanner) (p domain.PendingMessageRoute, err error) {
-		x := &p.Record
-		err = row.Scan(&p.ProjectID, &p.ChannelID, &x.Operation, &x.ActorID, &x.ScopeID, &x.Key,
-			&x.PayloadSHA256, &x.RecordID, when(&x.CreatedAt))
-		return
-	}, query+` ORDER BY a.seq LIMIT ?`, append(args, limit)...)
-}
-
-func (r repository) MessageRouteCorrectionRevision(scope domain.Scope, id domain.ID) (int64, error) {
-	return readOne(r, func(row scanner) (revision int64, err error) {
-		err = row.Scan(&revision)
-		return
-	}, `SELECT COALESCE(MAX(sequence),0) FROM thread_corrections
-        WHERE project_id=? AND channel_id=? AND target_message_id=? AND previous_thread_id<>effective_thread_id`,
-		scope.ProjectID, scope.ChannelID, id)
-}
-
 func (r repository) MessageRouteGrantGeneration(scope domain.Scope) ([2]int64, error) {
 	return readOne(r, func(row scanner) (generation [2]int64, err error) {
 		err = row.Scan(&generation[0], &generation[1])
