@@ -18,13 +18,16 @@ func TestProjectExperienceFiltersLegacyEarlyReview(t *testing.T) {
 		t.Helper()
 		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", key, "", in), http.StatusCreated).Message
 	}
-	original := post("source", domain.MessageInput{Content: "新话题：核对旧版 CSV。", ThreadID: f.fixtureTopic(t, "核对旧版 CSV", "review source").ThreadID, Routing: domain.RoutePublic})
+	original := post("source", domain.MessageInput{Content: "新话题：核对旧版 CSV。"})
 	task := libraryResponse[domain.Task](t, libraryRequest(t, api, http.MethodPost, channel+"/tasks", "task", "",
-		domain.TaskInput{Title: "核对旧版 CSV", Acceptance: "保持旧列顺序", ThreadID: original.ThreadID}), http.StatusCreated)
-	later := post("later", domain.MessageInput{Content: "讨论下一次导出的兼容性。", ThreadID: original.ThreadID, Routing: domain.RoutePublic})
-	confirmation := post("confirm", domain.MessageInput{Content: "确认：保持旧列顺序。", ReplyToMessageID: later.ID, Routing: domain.RoutePublic})
-	retirement := post("retire", domain.MessageInput{Content: "决定：停用错误收录。", ReplyToMessageID: later.ID, Routing: domain.RoutePublic})
-	target := post("target", domain.MessageInput{Content: "新话题：新版导出的排查。", ThreadID: f.fixtureTopic(t, "新版导出的排查", "review target").ThreadID, Routing: domain.RoutePublic})
+		domain.TaskInput{Title: "核对旧版 CSV", Acceptance: "保持旧列顺序"}), http.StatusCreated)
+	later := post("later", domain.MessageInput{Content: "讨论下一次导出的兼容性。"})
+	confirmation := post("confirm", domain.MessageInput{Content: "确认：保持旧列顺序。", ReplyToMessageID: later.ID})
+	retirement := post("retire", domain.MessageInput{Content: "决定：停用错误收录。", ReplyToMessageID: later.ID})
+	outside := f
+	outside.scope = f.fixtureChannel(t, "新版导出的排查", "review target")
+	target := outside.message(t, domain.MessageInput{Content: "新版导出的排查。"}, key("target")).Message
+	outsideMember := outside.member(t, "隔离频道成员", domain.Permanent)
 	member := f.member(t, "接手成员", domain.Permanent)
 	reviewAt := later.CreatedAt.Add(-time.Nanosecond)
 	if !original.CreatedAt.Before(reviewAt) {
@@ -72,12 +75,12 @@ func TestProjectExperienceFiltersLegacyEarlyReview(t *testing.T) {
 			return err
 		}
 		delivery := domain.Delivery{ID: "legacy-share-delivery", Scope: target.Scope, MessageID: notice.ID,
-			RecipientMemberID: member.ID, State: domain.DeliveryQueued, CreatedAt: at}
+			RecipientMemberID: outsideMember.ID, State: domain.DeliveryQueued, CreatedAt: at}
 		if err := tx.InsertDelivery(delivery); err != nil {
 			return err
 		}
 		return tx.SaveWakeup(domain.Wakeup{ID: "legacy-share-wakeup", Scope: target.Scope, DeliveryID: delivery.ID,
-			MemberID: member.ID, Reason: "experience:" + string(stale.ID), State: domain.WakeupPending, CreatedAt: at, UpdatedAt: at})
+			MemberID: outsideMember.ID, Reason: "experience:" + string(stale.ID), State: domain.WakeupPending, CreatedAt: at, UpdatedAt: at})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +130,7 @@ func TestProjectExperienceFiltersLegacyEarlyReview(t *testing.T) {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	next := func(wantThread domain.ID) domain.RunRequest {
+	next := func(wantChannel domain.ID) domain.RunRequest {
 		t.Helper()
 		run := nextRun(t, f.p)
 		select {
@@ -136,8 +139,8 @@ func TestProjectExperienceFiltersLegacyEarlyReview(t *testing.T) {
 			t.Fatal("offline provider did not expose an active execution")
 		}
 		id, err := f.s.AuthenticateMember(f.ctx, run.MCPToken)
-		if err != nil || id.ThreadID != wantThread {
-			t.Fatalf("provider bound to topic %q with %v, want %s", id.ThreadID, err, wantThread)
+		if err != nil || id.ChannelID != wantChannel {
+			t.Fatalf("provider bound to channel %q with %v, want %s", id.ChannelID, err, wantChannel)
 		}
 		return run
 	}
@@ -150,35 +153,35 @@ func TestProjectExperienceFiltersLegacyEarlyReview(t *testing.T) {
 	promptItems := func(run domain.RunRequest) []domain.ProjectExperience {
 		t.Helper()
 		var packet struct {
-			ThreadState struct {
+			ContextState struct {
 				Experience []domain.ProjectExperience `json:"experience"`
-			} `json:"thread_state"`
+			} `json:"context_state"`
 		}
 		if err := json.Unmarshal([]byte(run.Prompt), &packet); err != nil {
 			t.Fatal(err)
 		}
-		return packet.ThreadState.Experience
+		return packet.ContextState.Experience
 	}
-	shared := next(target.ThreadID)
+	outside.message(t, domain.MessageInput{Content: "核对隔离频道的上下文", RecipientMemberIDs: []domain.ID{outsideMember.ID}}, key("foreign chat"))
+	shared := next(target.ChannelID)
 	if items := promptItems(shared); len(items) != 0 {
-		t.Errorf("previously queued cross-topic share exposed %d experiences", len(items))
+		t.Errorf("previously queued cross-channel share exposed %d experiences", len(items))
 	}
 	history := libraryToolPayload[domain.Page[domain.Message]](t, call(shared, domain.ToolReadHistory,
 		domain.ToolReadHistoryInput{MessageID: later.ID}), false)
 	if len(history.Items) != 0 {
 		t.Error("previously queued share granted a read of the rejected experience's source message")
 	} else {
-		t.Log("previously queued share could not expose cross-topic history")
+		t.Log("previously queued share could not expose cross-channel history")
 	}
 	release <- struct{}{}
-	post("source-run", domain.MessageInput{Content: "请核对可复用经验。", ThreadID: original.ThreadID,
-		RecipientMemberIDs: []domain.ID{member.ID}, Routing: domain.RouteDirect})
-	run := next(original.ThreadID)
-	check("source-topic prompt", promptItems(run))
+	post("source-run", domain.MessageInput{Content: "请核对可复用经验。", RecipientMemberIDs: []domain.ID{member.ID}})
+	run := next(original.ChannelID)
+	check("source-channel prompt", promptItems(run))
 	found := libraryToolPayload[domain.Page[domain.ProjectExperience]](t, call(run, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}), false)
 	check("MCP search", found.Items)
 
-	share := domain.ShareExperienceInput{ThreadID: target.ThreadID, RecipientMemberID: member.ID}
+	share := domain.ShareExperienceInput{ChannelID: original.ChannelID, RecipientMemberID: member.ID}
 	if reply := libraryRequest(t, api, http.MethodPost, path+"/"+string(stale.ID)+"/share", "share-stale", "", share); reply.Code != http.StatusPreconditionFailed {
 		t.Errorf("new share of the rejected experience returned HTTP %d, want HTTP 412", reply.Code)
 	}

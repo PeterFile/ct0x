@@ -14,14 +14,15 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 	author := f.member(t, "修复成员", domain.Permanent)
 	member := f.member(t, "接手成员", domain.Permanent)
 	other := f.member(t, "其他成员", domain.Permanent)
-	origin := f.publicTopicMessage(t, "新话题：导出兼容故障。", "导出兼容故障。", "origin").Message
-	otherThread := f.publicTopicMessage(t, "新话题：无关告警。", "无关告警。", "other-thread").Message
+	origin := f.savedChannelMessage(t, "新话题：导出兼容故障。", "导出兼容故障。", "origin").Message
+	outside := f
+	outside.scope = f.fixtureChannel(t, "无关告警", "other-channel")
+	outsideMember := outside.member(t, member.Name, domain.Permanent)
 	confirmation := f.message(t, domain.MessageInput{
-		Content: "确认：临时采用旧版。", Routing: domain.RoutePublic, ReplyToMessageID: origin.ID,
+		Content: "确认：临时采用旧版。", ReplyToMessageID: origin.ID,
 	}, key("confirmation")).Message
 	experience, err := f.s.SaveExperience(f.ctx, f.scope.ProjectID, domain.ExperienceInput{
-		ChannelID: f.scope.ChannelID, ThreadID: origin.ThreadID,
-		Problem: "导出兼容", Decision: "暂用旧版", Component: "csv", ApplicableVersion: "v1",
+		ChannelID: f.scope.ChannelID, Problem: "导出兼容", Decision: "暂用旧版", Component: "csv", ApplicableVersion: "v1",
 		OriginalMessageID: origin.ID, ConfirmationMessageID: confirmation.ID,
 	}, key("experience"))
 	if err != nil {
@@ -29,12 +30,8 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 	}
 
 	scope := f.scope
-	scope.ThreadID = origin.ThreadID
 	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, AllowAutoText: true},
 		key("permit text repair")); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	complete := func(memberID, triggerID domain.ID) (domain.RunRequest, domain.AgentRun) {
@@ -57,15 +54,18 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 		return req, completed
 	}
 	goal := f.message(t, domain.MessageInput{
-		Content: "目标：修复旧版 CSV 导出兼容。", Routing: domain.RoutePublic, ReplyToMessageID: origin.ID,
+		Content: "目标：修复旧版 CSV 导出兼容。", ReplyToMessageID: origin.ID,
 	}, key("repair goal")).Message
 	work := f.routedMessage(t, domain.MessageInput{
-		Content: "请完成现有兼容修复说明。", Routing: domain.RouteDefault, ReplyToMessageID: goal.ID,
-		RecipientMemberIDs: []domain.ID{author.ID},
-	}, key("repair start"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "完成现有兼容修复说明"})
+		Content: "请完成现有兼容修复说明。", ReplyToMessageID: goal.ID,
+	}, key("repair start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "完成现有兼容修复说明", SpeakerNames: []string{author.Name}})
 	if work.Task == nil {
 		t.Fatal("repair task was not opened")
 	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+
 	_, attemptRun := complete(author.ID, work.Message.ID)
 	if attemptRun.Attempt == nil {
 		t.Fatal("repair task has no completed attempt")
@@ -98,7 +98,7 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	retirement := f.message(t, domain.MessageInput{
-		Content: "决定：停用旧版。", Routing: domain.RoutePublic, ReplyToMessageID: origin.ID,
+		Content: "决定：停用旧版。", ReplyToMessageID: origin.ID,
 	}, key("retirement")).Message
 	if _, err := f.s.RetireExperience(f.ctx, f.scope.ProjectID, experience.ID, domain.RetireExperienceInput{
 		RetirementMessageID: retirement.ID, ReplacementVersion: "v2", Artifact: &ref,
@@ -107,19 +107,20 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	grant := func(thread, recipient, version domain.ID, label string) domain.ArtifactReadGrant {
+	grant := func(grantScope domain.Scope, recipient, version domain.ID, label string) domain.ArtifactReadGrant {
 		t.Helper()
-		g, err := f.s.GrantArtifactRead(f.ctx, f.scope, domain.ArtifactReadGrantInput{
-			ThreadID: thread, RecipientMemberID: recipient, ArtifactID: pinned.ArtifactID, VersionID: version,
+		g, err := f.s.GrantArtifactRead(f.ctx, grantScope, domain.ArtifactReadGrantInput{
+			SourceChannel:     domain.SourceChannel{SourceProjectID: f.scope.ProjectID, SourceChannelID: f.scope.ChannelID},
+			RecipientMemberID: recipient, ArtifactID: pinned.ArtifactID, VersionID: version,
 		}, key(label))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return g
 	}
-	grant(origin.ThreadID, other.ID, pinned.ID, "other member grant")
-	grant(otherThread.ThreadID, member.ID, pinned.ID, "other thread grant")
-	grant(origin.ThreadID, member.ID, latest.ID, "other version grant")
+	grant(f.scope, other.ID, pinned.ID, "other member grant")
+	grant(outside.scope, outsideMember.ID, pinned.ID, "other channel grant")
+	grant(f.scope, member.ID, latest.ID, "other version grant")
 
 	request := func(content string) (domain.RunRequest, []domain.ToolReadArtifactInput) {
 		t.Helper()
@@ -128,26 +129,26 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 		}, key(content))
 		run, _ := complete(member.ID, trigger.Message.ID)
 		var packet struct {
-			ThreadState struct {
+			ContextState struct {
 				Experience []domain.ProjectExperience     `json:"experience"`
 				Reads      []domain.ToolReadArtifactInput `json:"artifact_reads"`
-			} `json:"thread_state"`
+			} `json:"context_state"`
 		}
 		if err := json.Unmarshal([]byte(run.Prompt), &packet); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.ContainsFunc(packet.ThreadState.Experience, func(e domain.ProjectExperience) bool {
+		if !slices.ContainsFunc(packet.ContextState.Experience, func(e domain.ProjectExperience) bool {
 			return e.ID == experience.ID && e.Retirement != nil && e.Retirement.Artifact != nil && *e.Retirement.Artifact == ref
 		}) {
 			t.Fatalf("prompt missing retired experience with replacement %+v", ref)
 		}
-		return run, packet.ThreadState.Reads
+		return run, packet.ContextState.Reads
 	}
 	if _, reads := request("请核对旧版导出故障的停用依据。"); len(reads) != 0 {
 		t.Fatalf("unrelated grants in prompt: %+v", reads)
 	}
 
-	allowed := grant(origin.ThreadID, member.ID, pinned.ID, "replacement grant")
+	allowed := grant(f.scope, member.ID, pinned.ID, "replacement grant")
 	run, reads := request("继续核对原来钉选的替代版本。")
 	want := []domain.ToolReadArtifactInput{{ArtifactRef: ref, ReadGrantID: allowed.ID}}
 	if run.NativeSessionID != "" || !slices.Equal(reads, want) {

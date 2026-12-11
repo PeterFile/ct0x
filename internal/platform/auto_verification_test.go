@@ -25,7 +25,7 @@ func TestAutomaticVerificationWaitsForAuthorAndSurvivesRestart(t *testing.T) {
 	defer close(owner.release)
 
 	saveAutomaticVerificationPolicy(t, f, os.Getenv("AW_AUTO_VERIFICATION_BROWSER"))
-	f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{f.child.ID},
+	f.message(t, domain.MessageInput{RecipientMemberIDs: []domain.ID{f.child.ID},
 		Content: "请先保持验证者的普通对话进行中"}, key("hold verifier session"))
 	occupied := f.next(t)
 	defer close(occupied.release)
@@ -62,32 +62,22 @@ func TestAutomaticVerificationWaitsForAuthorAndSurvivesRestart(t *testing.T) {
 	}
 
 	owner.outcome <- domain.RunSucceeded
-	var entries []domain.Verification
-	waitFor(t, func() bool {
-		entries = checks()
-		return len(entries) != 0
-	})
+	verifier := f.next(t)
+	defer close(verifier.release)
+	if !strings.HasSuffix(verifier.request.MCPURL, verifierMCP) || !verifier.request.SingleUse {
+		t.Fatalf("automatic run did not use an independent verifier session while its member was chatting")
+	}
+	entries := checks()
 	if len(entries) != 1 || entries[0].ID == "" || entries[0].VerifierID != f.child.ID ||
-		entries[0].SubmissionID != submission.ID || entries[0].Outcome != domain.VerificationPending || entries[0].TurnID != "" {
+		entries[0].SubmissionID != submission.ID || entries[0].Outcome != domain.VerificationPending {
 		t.Fatalf("pending automatic verification = %+v", entries)
 	}
 	requestID := entries[0].ID
 	manual := response[domain.Verification](t, f.requestVerifier(submission, f.child.ID), http.StatusCreated)
 	if manual.ID != requestID || len(checks()) != 1 {
-		t.Fatalf("manual request should reuse the queued automatic verification, got %+v", manual)
-	}
-	occupied.outcome <- domain.RunSucceeded
-	verifier := f.next(t)
-	defer close(verifier.release)
-	if !strings.HasSuffix(verifier.request.MCPURL, verifierMCP) || !verifier.request.SingleUse {
-		t.Fatalf("automatic run did not use an independent verifier session")
-	}
-	body := fmt.Sprintf("{\"submission_id\":%q,\"verifier_member_id\":%q}", submission.ID, f.child.ID)
-	manual = response[domain.Verification](t, f.request(http.MethodPost, f.path()+"/verification-requests",
-		body, "verification-while-running", ""), http.StatusCreated)
-	if manual.ID != requestID || len(checks()) != 1 {
 		t.Fatalf("manual request should reuse the active automatic verification, got %+v", manual)
 	}
+	occupied.outcome <- domain.RunSucceeded
 	verdict := toolResponse[domain.Verification](t, f.tool(verifier, verifierMCP, "record_verification",
 		`{"idempotency_key":"record-automatic","outcome":"passed","evidence":"本次提交符合验收条件"}`))
 	if verdict.ID == "" || verdict.RequestID != requestID || verdict.VerifierID != f.child.ID ||

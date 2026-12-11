@@ -5,8 +5,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -69,13 +67,12 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 		}
 	}
 
-	origin := f.message(t, domain.MessageInput{Content: "目标：核对旧版 CSV 导出", Routing: domain.RoutePublic}, key("experience goal")).Message
+	origin := f.message(t, domain.MessageInput{Content: "目标：核对旧版 CSV 导出"}, key("experience goal")).Message
 	if _, err := f.s.SavePolicy(f.ctx, origin.Scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true}, key("allow experience text task")); err != nil {
 		t.Fatal(err)
 	}
-	work := f.routedMessage(t, domain.MessageInput{Content: "请核对旧版 CSV 导出", ThreadID: origin.ThreadID,
-		RecipientMemberIDs: []domain.ID{owner.ID}}, key("experience start"), fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "核对旧版 CSV 导出"})
+	work := f.routedMessage(t, domain.MessageInput{Content: "请核对旧版 CSV 导出", RecipientMemberIDs: []domain.ID{owner.ID}}, key("experience start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对旧版 CSV 导出", SpeakerNames: []string{owner.Name}})
 	if work.Task == nil {
 		t.Fatal("chat did not admit the fixture task")
 	}
@@ -83,36 +80,12 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 	args := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "request-confirmation"}, Problem: "旧版 CSV 导出",
 		Decision: "保留旧版导出器", Component: "csv", ApplicableVersion: "v2", OriginalMessageID: origin.ID}
 
-	staleSource := f.message(t, domain.MessageInput{Content: "旧导出器仍供旧版工具使用", ThreadID: origin.ThreadID,
-		Routing: domain.RoutePublic}, key("experience source to correct")).Message
-	staleArgs := args
-	staleArgs.IdempotencyKey, staleArgs.OriginalMessageID = "request-before-correction", staleSource.ID
-	stale := pendingExperienceConfirmation(t, call(token, domain.ToolRecordExperience, staleArgs), staleSource, staleArgs)
-	const inboxPath = "/api/v1/me/pending-decisions"
-	pendingInbox := func() domain.Page[domain.Decision] {
-		return libraryResponse[domain.Page[domain.Decision]](t,
-			libraryRequest(t, server, http.MethodGet, inboxPath, "", "", nil), http.StatusOK)
-	}
-	if !slices.ContainsFunc(pendingInbox().Items, func(d domain.Decision) bool {
-		return d.ID == stale.ID && strings.Contains(d.Question.Facts, staleSource.Content)
-	}) {
-		t.Fatal("local user could not see the original message on the pending confirmation")
-	}
-	destination := f.fixtureTopic(t, "另一期导出", "experience correction topic")
-	for _, thread := range []domain.ID{destination.ThreadID, origin.ThreadID} {
-		if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: staleSource.ID, ThreadID: thread},
-			key("correct experience source "+string(thread))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	staleAnswer := libraryRequest(t, server, http.MethodPost, experienceConfirmationAnswerPath(stale.ID), "confirm-after-correction", "",
-		domain.AnswerInput{Version: stale.Version, OptionIndex: new(int)})
-	if staleAnswer.Code != http.StatusPreconditionFailed {
-		t.Fatalf("confirmation after moving the source out and back returned HTTP %d: %s", staleAnswer.Code, staleAnswer.Body.String())
-	}
-	if slices.ContainsFunc(pendingInbox().Items, func(d domain.Decision) bool { return d.ID == stale.ID }) {
-		t.Fatal("moving the original message out and back restored the stale pending confirmation")
-	}
+	otherChannel := f
+	otherChannel.scope = f.fixtureChannel(t, "另一期导出", "foreign experience channel")
+	foreignSource := otherChannel.message(t, domain.MessageInput{Content: "旧导出器仍供旧版工具使用"}, key("foreign source")).Message
+	foreignArgs := args
+	foreignArgs.IdempotencyKey, foreignArgs.OriginalMessageID = "foreign-source", foreignSource.ID
+	denied("proposal from another channel", call(token, domain.ToolRecordExperience, foreignArgs), domain.NotFound)
 
 	request := call(token, domain.ToolRecordExperience, args)
 	pending := pendingExperienceConfirmation(t, request, origin, args)
@@ -127,7 +100,7 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 	args.IdempotencyKey, args.ConfirmationMessageID = "record", confirmation.AnswerMessageID
 	first := call(token, domain.ToolRecordExperience, args)
 	item := toolResponse[domain.ProjectExperience](t, first)
-	if item.ID != pending.ID || item.ProjectID != f.scope.ProjectID || item.ChannelID != f.scope.ChannelID || item.ThreadID != origin.ThreadID ||
+	if item.ID != pending.ID || item.ProjectID != f.scope.ProjectID || item.ChannelID != f.scope.ChannelID ||
 		item.TaskID != work.Task.ID || item.ConfirmationMessageID != confirmation.AnswerMessageID {
 		t.Fatalf("confirmed experience lost the active task's scope or evidence: %+v", item)
 	}
@@ -160,14 +133,12 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 
 	otherInput := member
 	otherInput.Name = "其他成员"
-	other, err := f.s.SaveMember(f.ctx, f.scope, "", otherInput, key("other experience member"))
+	other, err := f.s.SaveMember(f.ctx, otherChannel.scope, "", otherInput, key("other experience member"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherTopic := f.fixtureTopic(t, "整理其他资料", "other experience topic")
-	f.message(t, domain.MessageInput{ThreadID: otherTopic.ThreadID, Content: "新话题：整理其他资料", RecipientMemberIDs: []domain.ID{other.ID},
-		Routing: domain.RouteDirect}, key("other experience turn"))
-	denied("replay from another member and thread", call(nextToken(), domain.ToolRecordExperience, args), domain.NotFound)
+	otherChannel.message(t, domain.MessageInput{Content: "整理其他资料", RecipientMemberIDs: []domain.ID{other.ID}}, key("other experience turn"))
+	denied("replay from another member and channel", call(nextToken(), domain.ToolRecordExperience, args), domain.NotFound)
 
 	stored := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, server, http.MethodGet, experiencePath(f), "", "", nil), http.StatusOK)
 	if len(stored.Items) != 1 || stored.Items[0].ID != item.ID {

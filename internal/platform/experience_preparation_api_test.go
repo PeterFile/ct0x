@@ -35,7 +35,7 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	postPublic := func(key, text string, reply domain.ID) domain.Message {
 		t.Helper()
 		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", key, "",
-			domain.MessageInput{Content: text, ReplyToMessageID: reply, Routing: domain.RoutePublic}), http.StatusCreated).Message
+			domain.MessageInput{Content: text, ReplyToMessageID: reply}), http.StatusCreated).Message
 	}
 	negated := postPublic("negated", "确认：不保留旧版导出器。", origin.ID)
 	retracted := postPublic("retracted", "撤回确认：保留旧版导出器。", origin.ID)
@@ -48,7 +48,7 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 		domain.AttemptInput{}), http.StatusCreated)
 	turn = fixtureListener.next(t)
 	history := libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, http.MethodGet,
-		channel+"/history?thread_id="+string(task.ThreadID), "", "", nil), http.StatusOK)
+		channel+"/history", "", "", nil), http.StatusOK)
 	idx := slices.IndexFunc(history.Items, func(m domain.Message) bool { return strings.HasPrefix(m.Content, "开始执行任务：") })
 	if idx < 0 || history.Items[idx].SenderID != domain.LocalUser || history.Items[idx].SourceKind != domain.SourcePolicy {
 		t.Fatal("starting the attempt did not produce the platform's user-labeled start notice")
@@ -190,10 +190,9 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	turn.finish(t)
 
 	later := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", "review-evidence", "",
-		domain.MessageInput{Content: "整理已接纳交付里的经验", ThreadID: origin.ThreadID, Routing: domain.RouteDirect,
-			RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated).Message
-	if later.ThreadID != origin.ThreadID || !origin.CreatedAt.Before(review.CreatedAt) || !review.CreatedAt.Before(later.CreatedAt) {
-		t.Fatalf("expected one topic with original discussion at %s, then the review at %s, then new discussion at %s",
+		domain.MessageInput{Content: "整理已接纳交付里的经验", RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated).Message
+	if later.Scope != origin.Scope || !origin.CreatedAt.Before(review.CreatedAt) || !review.CreatedAt.Before(later.CreatedAt) {
+		t.Fatalf("expected one channel with original discussion at %s, then the review at %s, then new discussion at %s",
 			origin.CreatedAt.Format(time.RFC3339Nano), review.CreatedAt.Format(time.RFC3339Nano), later.CreatedAt.Format(time.RFC3339Nano))
 	}
 	t.Logf("formal acceptance at %s precedes the new discussion at %s", review.CreatedAt.Format(time.RFC3339Nano), later.CreatedAt.Format(time.RFC3339Nano))
@@ -277,14 +276,14 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	found := toolResponse[domain.Page[domain.ProjectExperience]](t, turn.call(t, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}, false))
 	checkExperiences("MCP search", found.Items)
 	var packet struct {
-		ThreadState struct {
+		ContextState struct {
 			Experience []domain.ProjectExperience `json:"experience"`
-		} `json:"thread_state"`
+		} `json:"context_state"`
 	}
 	if err := json.Unmarshal([]byte(turn.prompt), &packet); err != nil {
 		t.Fatal(err)
 	}
-	checkExperiences("next ACP prompt", packet.ThreadState.Experience)
+	checkExperiences("next ACP prompt", packet.ContextState.Experience)
 	turn.finish(t)
 }
 
@@ -329,7 +328,7 @@ func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
 	childPath := channel + "/tasks/" + string(child.ID)
 	detail := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, childPath, "", "", nil), http.StatusOK)
 	if detail.Mandate == nil || detail.Mandate.ParentTaskID != parent.ID || detail.Mandate.ParentMandateID == "" ||
-		child.ThreadID != parent.ThreadID || child.WorkspaceWrite {
+		child.ChannelID != parent.ChannelID || child.WorkspaceWrite {
 		t.Fatalf("preparation split has incorrect authority: %+v", detail)
 	}
 	message := domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "message"}, Content: "已列出准备事项"}
@@ -372,7 +371,7 @@ func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
 	libraryResponse[domain.Member](t, libraryRequest(t, api, http.MethodPatch, channel+"/members/"+string(owner.ID), "revoke", "", revoked), http.StatusOK)
 	denied("split replay with the tool revoked", turn.call(t, domain.ToolCreateTask, args, false), domain.Forbidden)
 	persisted := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet,
-		channel+"/tasks?thread_id="+string(parent.ThreadID), "", "", nil), http.StatusOK)
+		channel+"/tasks", "", "", nil), http.StatusOK)
 	if len(persisted.Items) != 2 || !slices.ContainsFunc(persisted.Items, func(task domain.Task) bool { return task.ID == child.ID }) {
 		t.Error("task list did not preserve exactly one committed child")
 	}
@@ -385,7 +384,7 @@ func approvePreparationParent(t *testing.T, f fixture, api *http.Server) (domain
 	libraryResponse[domain.Policy](t, libraryRequest(t, api, http.MethodPut, path+"/policy", "preparation", "", domain.PolicyInput{
 		Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxAdmissions: 2}), http.StatusOK)
 	const goal = "目标：核对旧版 CSV 导出"
-	workAPI := routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: goal})
+	workAPI := routeFixtureAPI(f, api, fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal})
 	work := libraryResponse[domain.MessageResult](t, libraryRequest(t, workAPI, http.MethodPost, path+"/messages", "start", "",
 		domain.MessageInput{Content: goal}), http.StatusCreated)
 	origin := work.Message
@@ -395,7 +394,7 @@ func approvePreparationParent(t *testing.T, f fixture, api *http.Server) (domain
 	choice := 0
 	answer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, "/api/v1/me/decisions/"+string(work.Decision.ID)+"/answer",
 		"authorize", "", domain.AnswerInput{Version: work.Decision.Version, OptionIndex: &choice}), http.StatusOK)
-	tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, path+"/tasks?thread_id="+string(origin.ThreadID),
+	tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, path+"/tasks",
 		"", "", nil), http.StatusOK)
 	if answer.AnswerMessageID == "" || len(tasks.Items) != 1 {
 		t.Fatal("user approval did not create its task and answer receipt")
