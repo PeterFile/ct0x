@@ -609,7 +609,7 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			requestInvestigationReport(t, f, scope, reporter.ID, "记录已知现象。", "reporter prompt")
+			trigger := requestInvestigationReport(t, f, scope, reporter.ID, "记录已知现象。", "reporter prompt")
 			queue := func() []domain.DispatchIntent {
 				t.Helper()
 				var items []domain.DispatchIntent
@@ -622,10 +622,10 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 				}
 				return items
 			}
-			var clue domain.ID
+			var original domain.DispatchIntent
 			waitFor(t, func() bool {
 				items := queue()
-				if len(items) != 1 || items[0].Investigation == nil {
+				if len(items) != 1 || items[0].Investigation == nil || items[0].Investigation.Condition < 0 {
 					return false
 				}
 				runs, err := f.s.AgentRuns(f.ctx, scope, discussant.ID, domain.PageQuery{})
@@ -633,16 +633,27 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 					runs.Items[0].Attempt == nil || runs.Items[0].Attempt.TaskID != blocker.ID {
 					return false
 				}
-				clue = items[0].MessageID
+				original = items[0]
 				return true
 			})
 			tasks, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
 			if err != nil || len(tasks.Items) != 1 || tasks.Items[0].ID != blocker.ID {
 				t.Fatalf("expected saturated capacity and only the blocker task after the report: %+v, %v", tasks.Items, err)
 			}
-			t.Logf("one open task fills the admission limit; investigation for clue %s is pending", clue)
+			clue := original.MessageID
+			t.Logf("one open task fills the admission limit; classified investigation for clue %s is pending", clue)
+			requirePending := func() {
+				t.Helper()
+				items := queue()
+				if len(items) != 1 || items[0].MessageID != clue || items[0].Scope != scope ||
+					items[0].Sequence != original.Sequence || items[0].Investigation == nil ||
+					*items[0].Investigation != *original.Investigation {
+					t.Fatalf("original classified investigation did not survive restart: %+v", items)
+				}
+			}
 
 			reopenFixture(t, &f)
+			requirePending()
 			var userMessageID domain.ID
 			if tc.taskInput {
 				input, err := f.s.AddWorkInput(f.ctx, scope, blocker.ID, domain.WorkInput{Content: tc.content}, key("input for blocker"))
@@ -663,14 +674,29 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 				userMessageID = sent.Message.ID
 			}
 			reopenFixture(t, &f)
-			if !slices.ContainsFunc(queue(), func(intent domain.DispatchIntent) bool {
-				return intent.MessageID == clue && intent.Investigation != nil
-			}) {
-				t.Fatal("original investigation did not survive restart before capacity was released")
-			}
+			requirePending()
 			history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: userMessageID})
 			if err != nil || len(history.Items) != 1 || history.Items[0].Content != tc.content {
 				t.Fatalf("later user message did not survive restart: %+v, %v", history.Items, err)
+			}
+			if err := f.db.View(f.ctx, func(r domain.Reader) error {
+				report, err := r.Message(scope, clue)
+				if err != nil {
+					return err
+				}
+				if report.SenderID != reporter.ID || report.SourceKind != domain.SourceMember || report.Content != capacityClue {
+					return fmt.Errorf("original report did not survive restart: %+v", report)
+				}
+				blocked, err := r.InvestigationSourceBlocked(scope, clue, trigger)
+				if err != nil {
+					return err
+				}
+				if blocked != tc.paused {
+					return fmt.Errorf("durable pause applied to the original report = %t, want %t", blocked, tc.paused)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
 			}
 			if cancelled, err := f.s.CancelTask(f.ctx, scope, blocker.ID, "释放测试容量", key("release capacity")); err != nil ||
 				cancelled.Status != domain.TaskCancelled {
@@ -706,9 +732,8 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 			}
 			if tc.paused {
 				runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
-				launched := slices.ContainsFunc(runs.Items, func(run domain.AgentRun) bool { return run.Attempt != nil })
-				if err != nil || len(tasks.Items) != 1 || launched {
-					t.Fatalf("released capacity created %d investigation tasks, worker attempted=%t: %v", len(tasks.Items)-1, launched, err)
+				if err != nil || len(tasks.Items) != 1 || len(runs.Items) != 0 {
+					t.Fatalf("released capacity created %d investigation tasks and %d worker runs: %v", len(tasks.Items)-1, len(runs.Items), err)
 				}
 				t.Log("released capacity settled the pending clue with zero investigation tasks or runs")
 				return
