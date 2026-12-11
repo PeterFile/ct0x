@@ -33,6 +33,26 @@ func singleActivity(t *testing.T, bus *coordination.Events, scope domain.Scope, 
 	return frames[0]
 }
 
+func TestCompletedActivityRetainsFirstReplyTextForSlowSubscriber(t *testing.T) {
+	bus := coordination.NewEvents()
+	scope := domain.Scope{ProjectID: "project", ChannelID: "channel"}
+	turn, member := domain.ID("turn"), domain.ID("member")
+	bus.PublishLiveActivity(scope, turn, member, domain.ProviderActivity{State: domain.RunRunning, Phase: domain.LiveThinking})
+	thinking := singleActivity(t, bus, scope, nil)
+	bus.PublishLiveActivity(scope, turn, member, domain.ProviderActivity{Text: "修复完成", Phase: domain.LiveResponding})
+	reply := singleActivity(t, bus, scope, nil)
+	bus.FinishLiveActivity(turn, domain.RunSucceeded, "")
+
+	finished := singleActivity(t, bus, scope, map[domain.ID]uint64{turn: thinking.Sequence})
+	if !finished.Closed || finished.Text != "修" || finished.Phase != domain.LiveResponding {
+		t.Fatalf("closing frame lost first reply text: %+v", finished)
+	}
+	seen := singleActivity(t, bus, scope, map[domain.ID]uint64{turn: reply.Sequence})
+	if seen.Text != "" {
+		t.Fatalf("closing frame repeated text already sent: %+v", seen)
+	}
+}
+
 func TestActivityCoalescesAndKeepsFactReplay(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
