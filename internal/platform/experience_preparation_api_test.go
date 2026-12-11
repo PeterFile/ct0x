@@ -186,9 +186,34 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 
 	sub := toolResponse[domain.Submission](t, turn.call(t, domain.ToolSubmitResult, domain.ToolSubmitInput{
 		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "旧 CSV 文件兼容已有列顺序"}, false))
+	turn.finish(t)
+	var submitRun domain.AgentRun
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		runs, err := f.s.AgentRuns(f.ctx, f.scope, owner.ID, domain.PageQuery{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range runs.Items {
+			if run.Attempt != nil && run.Attempt.ID == sub.AttemptID {
+				submitRun = run
+				break
+			}
+		}
+		switch submitRun.State {
+		case domain.RunFailed, domain.RunUnknown, domain.RunAborted:
+			t.Fatalf("submitted work did not produce a terminal success: state=%s reason=%s", submitRun.State, submitRun.Reason)
+		}
+		if submitRun.State == domain.RunSucceeded {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if submitRun.State != domain.RunSucceeded {
+		t.Fatalf("submitted work was not settled: state=%s reason=%s", submitRun.State, submitRun.Reason)
+	}
 	review := libraryResponse[domain.Review](t, libraryRequest(t, api, http.MethodPost, taskPath+"/reviews", "accept", "",
 		domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)
-	turn.finish(t)
 
 	later := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", "review-evidence", "",
 		domain.MessageInput{Content: "整理已接纳交付里的经验", RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated).Message
@@ -206,6 +231,23 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 		page.Items[0].Route == nil || page.Items[0].Route.Status != domain.MessageRouteResolved {
 		t.Fatalf("accepted-result discussion was not routed: %+v, %v", page, err)
 	}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		runs, err := f.s.AgentRuns(context.Background(), f.scope, owner.ID, domain.PageQuery{Limit: 10})
+		if err != nil {
+			t.Logf("follow-up run readback: %v", err)
+			return
+		}
+		for _, run := range runs.Items {
+			var trigger domain.ID
+			if run.Trigger != nil {
+				trigger = run.Trigger.ID
+			}
+			t.Logf("execution %s task=%s trigger=%s state=%s reason=%s", run.ID, run.TaskID, trigger, run.State, run.Reason)
+		}
+	})
 	turn = fixtureListener.next(t)
 	fromReview := args
 	fromReview.IdempotencyKey, fromReview.ConfirmationMessageID = "unrelated-review-conclusion", ""
