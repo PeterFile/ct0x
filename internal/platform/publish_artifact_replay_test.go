@@ -32,7 +32,8 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			t.Helper()
 			return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
 		}
-		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件恢复默认值"}).Message.Scope
+		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件恢复默认值",
+			RecipientMemberIDs: []domain.ID{"unavailable-member"}}).Message.Scope
 		work := authorizeReplayWriteTask(t, f, scope, owner, grant, "请按目标修改文件")
 		if work.Task == nil || !work.Task.WorkspaceWrite {
 			t.Fatalf("chat did not admit write task: %+v", work)
@@ -49,7 +50,7 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			t.Fatal(err)
 		}
 		version := libraryToolPayload[domain.ArtifactVersion](t, first, false)
-		if version.ArtifactID == "" || version.ID == "" || !version.Applied {
+		if version.ArtifactID == "" || version.ID == "" || version.SourceTaskID != work.Task.ID || !version.Applied {
 			t.Fatalf("initial publish_artifact did not commit: %+v", version)
 		}
 
@@ -130,7 +131,8 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			t.Helper()
 			return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
 		}
-		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件写入结果"}).Message.Scope
+		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件写入结果",
+			RecipientMemberIDs: []domain.ID{"unavailable-member"}}).Message.Scope
 		work := authorizeReplayWriteTask(t, f, scope, owner, grant, "请按目标修改文件")
 		if work.Task == nil || !work.Task.WorkspaceWrite {
 			t.Fatalf("chat did not admit write task: %+v", work)
@@ -163,7 +165,7 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			t.Fatalf("initial workspace publication failed: %s", firstResp.Body)
 		}
 		version := libraryToolPayload[domain.ArtifactVersion](t, firstResult, false)
-		if version.ArtifactID == "" || version.ID == "" || !version.Applied {
+		if version.ArtifactID == "" || version.ID == "" || version.SourceTaskID != work.Task.ID || !version.Applied {
 			t.Fatalf("initial workspace publish_artifact did not commit: %+v", version)
 		}
 		writtenPath := filepath.Join(grant.ResolvedRoot, "result.txt")
@@ -172,8 +174,8 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			t.Fatalf("workspace file = %q (%v), want %q", disk, err, body)
 		}
 
-		libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "deny-write",
-			domain.MessageInput{Content: "约束：只提交方案"}), http.StatusCreated)
+		libraryResponse[domain.TaskWorkInput](t, request(http.MethodPost, channel+"/tasks/"+string(work.Task.ID)+"/work-inputs", "deny-write",
+			domain.WorkInput{Content: "只提交方案", Constraint: "只提交方案", DirectoryLimit: domain.WorkNoDirectory}), http.StatusCreated)
 		libraryResponse[domain.WorkspaceGrant](t, request(http.MethodDelete, channel+"/workspace-grants/"+string(grant.ID), "revoke-grant", nil), http.StatusOK)
 
 		if got := call(args); got.Code != firstResp.Code || got.Body.String() != firstResp.Body.String() {
