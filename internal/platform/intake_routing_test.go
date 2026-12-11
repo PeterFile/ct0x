@@ -50,11 +50,11 @@ func TestZeroMemberSelectionReusesPermittedConfiguration(t *testing.T) {
 			if tc.addSpecialist {
 				spec.SpeakerNames = []string{"AAA"}
 			}
-			first := f.routedMessage(t, in, key("first discussion"), spec)
 			before, err := f.s.Members(f.ctx, f.scope, domain.PageQuery{})
 			if err != nil || len(before.Items) != 0 {
 				t.Fatalf("members before dispatch=%d, error=%v", len(before.Items), err)
 			}
+			first := f.routedMessage(t, in, key("first discussion"), spec)
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}

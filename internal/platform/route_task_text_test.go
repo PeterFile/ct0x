@@ -15,8 +15,8 @@ func TestRoutedTaskTextSnapshotsCurrentUserCriterion(t *testing.T) {
 	const criterion = "每项都要能追溯到原始记录"
 	const goal = "整理样本登记表"
 	out := f.routedMessage(t, domain.MessageInput{
-		Content: "请整理样本。验收：" + criterion, RecipientMemberIDs: []domain.ID{owner.ID},
-	}, key("current message criterion"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal, AcceptanceQuote: criterion})
+		Content: "请整理样本。验收：" + criterion,
+	}, key("current message criterion"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal, AcceptanceQuote: criterion, SpeakerNames: []string{owner.Name}})
 	if out.Task == nil || out.Task.Acceptance != criterion || !strings.Contains(out.Task.Description, "目标摘要："+goal) {
 		t.Fatalf("missing task text snapshot: %+v", out)
 	}

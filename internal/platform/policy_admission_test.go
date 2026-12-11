@@ -60,7 +60,7 @@ func TestAuthorizedWritePolicyAdmissionPinsScopedGrant(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			in := domain.MessageInput{Content: "请修改文件。", RecipientMemberIDs: []domain.ID{worker.ID}}
+			in := domain.MessageInput{Content: "请修改文件。"}
 			spec := policyDirectoryProposal(grant, routeproposal.WorkspaceWrite)
 			r := f.routedMessage(t, in, key("request "+test.name), spec)
 			if r.Task == nil || r.Decision != nil {
@@ -91,9 +91,9 @@ func TestAuthorizedWritePolicyAdmissionPinsScopedGrant(t *testing.T) {
 		})
 	}
 	_ = policyProjectDirectory(t, f, worker.ID, "another worker directory")
-	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("ambiguous directory"),
+	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件。"}, key("ambiguous directory"),
 		fixtureRouteSpec{Intent: routeproposal.Clarify, Need: routeproposal.WorkspaceWrite, Target: routeproposal.UnclearRoot})
-	if r.Task != nil || r.Decision != nil || len(r.Deliveries) != 0 || r.Message.Route == nil ||
+	if r.Task != nil || r.Decision == nil || r.Decision.Kind != domain.ClarificationDecision || len(r.Deliveries) != 0 || r.Message.Route == nil ||
 		r.Message.Route.Status != domain.MessageRouteClarification {
 		t.Fatal("write with multiple eligible directories did not ask for a directory before authorizing")
 	}
@@ -415,7 +415,7 @@ func TestReadOnlyOverridePinsGrantForThisTask(t *testing.T) {
 	worker := f.member(t, "调查负责人", domain.Permanent)
 	first := writeGrant(t, f, worker.ID, "first investigation directory")
 	_ = writeGrant(t, f, worker.ID, "second investigation directory")
-	in := domain.MessageInput{Content: "请调查 INV-310 的目录样本。", RecipientMemberIDs: []domain.ID{worker.ID}}
+	in := domain.MessageInput{Content: "请调查 INV-310 的目录样本。"}
 	spec := policyDirectoryProposal(first, routeproposal.WorkspaceRead)
 	request := f.routedMessage(t, in, key("investigation requiring approval"), spec)
 	if request.Task != nil || request.Decision == nil {

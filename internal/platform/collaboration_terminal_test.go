@@ -19,8 +19,6 @@ func TestTerminalOwnerRejectsNewRESTDelegation(t *testing.T) {
 			firstBody := fmt.Sprintf(`{"delegate_member_id":%q,"question":"核查首批样本"}`, f.child.ID)
 			first := response[domain.WorkDelegation](t, f.request("POST", path, firstBody, "first", ""), http.StatusCreated)
 			child := f.next(t)
-			close(child.release)
-			waitProviderRun(t, f.fixture, f.child.ID, domain.RunSucceeded)
 
 			attemptPath := fmt.Sprintf("/api/v1/projects/%s/attempts/%s", f.scope.ProjectID, owner.identity.AttemptID)
 			if state == domain.RunAborted || state == domain.RunAbortedAfterCrash {
@@ -58,6 +56,9 @@ func TestTerminalOwnerRejectsNewRESTDelegation(t *testing.T) {
 			if t.Failed() {
 				return
 			}
+
+			close(child.release)
+			waitProviderRun(t, f.fixture, f.child.ID, domain.RunSucceeded)
 
 			handback := response[domain.WorkReport](t, f.request("POST", f.path()+"/handbacks",
 				`{"report":"请协调员处理已完成的核对"}`, "handback", ""), http.StatusCreated)

@@ -184,7 +184,7 @@ func TestMCPDraftApprovalPinsOnlyTheSelectedReadGrant(t *testing.T) {
 				}
 			}
 			choice := slices.IndexFunc(d.Question.Options, func(o domain.DecisionOption) bool {
-				return o.Effect == "authorize" && o.MemberID == worker.ID && o.GrantID == wanted
+				return o.Effect == "authorize" && (o.MemberID == worker.ID || (!tc.read && o.MemberID == "")) && o.GrantID == wanted
 			})
 			if choice < 0 {
 				t.Error("approval did not offer the expected grant")

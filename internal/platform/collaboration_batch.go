@@ -55,7 +55,7 @@ func settleDelegationBatches(tx domain.Transaction, events *[]domain.Event, turn
 }
 
 func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, author domain.Turn, task domain.TaskDetails, delegations []domain.WorkDelegation, outcome delegationOutcome) error {
-	if scheduler.Active(author.State) {
+	if scheduler.Active(author.State) || terminatedDelegationOwnerState(author.State) {
 		return nil
 	}
 	id := domain.ID(delegationBatchIDPrefix + string(author.ID))
