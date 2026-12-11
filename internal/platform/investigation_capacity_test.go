@@ -64,6 +64,24 @@ func requestInvestigationReport(t *testing.T, f fixture, scope domain.Scope, rep
 	return result.Message
 }
 
+func waitForInvestigationWorkerRun(t *testing.T, count int, load func() []domain.AgentRun) domain.AgentRun {
+	t.Helper()
+	var last []domain.AgentRun
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+		last = load()
+		if len(last) == count && last[0].State == domain.RunSucceeded && last[0].Attempt != nil {
+			return last[0]
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	states := make([]domain.RunState, 0, len(last))
+	for _, run := range last {
+		states = append(states, run.State)
+	}
+	t.Fatalf("timed out waiting for %d investigation worker runs with a successful latest attempt, states=%v", count, states)
+	return domain.AgentRun{}
+}
+
 func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -174,19 +192,20 @@ func TestDepartedReporterCannotAdmitInvestigation(t *testing.T) {
 				}
 			}
 			requestInvestigationReport(t, f, scope, worker.ID, "记录这次观察。", "active reporter prompt")
-			var investigation domain.AgentRun
-			waitFor(t, func() bool {
+			investigation := waitForInvestigationWorkerRun(t, 2, func() []domain.AgentRun {
 				runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
-				if err != nil || len(runs.Items) != 2 || runs.Items[0].Attempt == nil || runs.Items[0].State != domain.RunSucceeded {
-					return false
+				if err != nil {
+					t.Fatal(err)
 				}
-				investigation = runs.Items[0]
-				if investigation.Trigger == nil {
-					return false
-				}
-				history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: investigation.Trigger.ReplyToMessageID})
-				return err == nil && len(history.Items) == 1 && history.Items[0].SenderID == worker.ID && history.Items[0].Content == capacityClue
+				return runs.Items
 			})
+			if investigation.Trigger == nil || investigation.Trigger.ReplyToMessageID == "" {
+				t.Fatal("the investigation run omitted the original report reference")
+			}
+			history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{MessageID: investigation.Trigger.ReplyToMessageID})
+			if err != nil || len(history.Items) != 1 || history.Items[0].SenderID != worker.ID || history.Items[0].Content != capacityClue {
+				t.Fatalf("the investigation run referenced a different report: %+v, %v", history, err)
+			}
 			task, taskErr := f.s.Task(f.ctx, scope, investigation.Attempt.TaskID)
 			tasks, listErr := f.s.Tasks(f.ctx, scope, domain.PageQuery{})
 			if err := errors.Join(taskErr, listErr); err != nil || len(tasks.Items) != tc.tasks+1 || task.WorkspaceWrite || task.Mandate == nil ||
@@ -335,11 +354,12 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 				!slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) || task.Assignment == nil || task.Assignment.MemberID != worker.ID {
 				t.Fatalf("released capacity changed the source, policy, assignee or directory: %+v", task)
 			}
-			waitFor(t, func() bool {
-				logs := runs(worker.ID)
-				return len(logs) == 1 && logs[0].State == domain.RunSucceeded && logs[0].Attempt != nil && logs[0].Attempt.TaskID == admitted.ID
+			executed := waitForInvestigationWorkerRun(t, 1, func() []domain.AgentRun {
+				return runs(worker.ID)
 			})
-			executed := runs(worker.ID)[0]
+			if executed.Attempt.TaskID != admitted.ID {
+				t.Fatalf("worker completed task %s, want %s", executed.Attempt.TaskID, admitted.ID)
+			}
 			var detail domain.AgentRun
 			consoleREST(t, f, "/api/v1/me/agent-runs/"+string(executed.ID), &detail)
 			if detail.Receipt == nil || detail.Receipt.FinishedAt == nil || detail.Receipt.Reason != "offline investigation success receipt" ||
@@ -489,14 +509,12 @@ func TestInvestigationCapacityReplayUsesCurrentScopeAndAuthority(t *testing.T) {
 			path := fmt.Sprintf("/api/v1/projects/%s/channels/%s", scope.ProjectID, scope.ChannelID)
 			cancelCapacityTask(t, f, path, blocker.ID)
 			for i, source := range want {
-				var run domain.AgentRun
-				waitFor(t, func() bool {
+				run := waitForInvestigationWorkerRun(t, i+1, func() []domain.AgentRun {
 					runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
-					if err != nil || len(runs.Items) != i+1 || runs.Items[0].State != domain.RunSucceeded {
-						return false
+					if err != nil {
+						t.Fatal(err)
 					}
-					run = runs.Items[0]
-					return true
+					return runs.Items
 				})
 				if run.Attempt == nil || run.Trigger == nil || run.Trigger.ReplyToMessageID != source {
 					t.Fatalf("investigation %d ran out of order or used the wrong clue: %+v", i, run)
