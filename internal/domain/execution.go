@@ -53,6 +53,7 @@ type Session struct {
 	CompactionRequestedAt     *time.Time      `json:"compaction_requested_at,omitempty"`
 	CompactionCompletedAt     *time.Time      `json:"compaction_completed_at,omitempty"`
 	CompactionError           string          `json:"compaction_error,omitempty"`
+	ArchivedAt                *time.Time      `json:"archived_at,omitempty"`
 	CreatedAt                 time.Time       `json:"created_at"`
 	UpdatedAt                 time.Time       `json:"updated_at"`
 }

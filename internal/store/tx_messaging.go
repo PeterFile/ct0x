@@ -105,36 +105,51 @@ func (r repository) InsertContextFact(f domain.ContextFact) error {
 		nullZero(f.CoveredThroughSequence), f.CoveredThroughSequence, f.CoveredThroughMessageID)
 }
 
+const messageRecipientIDs = `json((SELECT json_group_array(recipients.recipient_member_id)
+	FROM (SELECT d.recipient_member_id FROM deliveries d WHERE d.message_id=m.id ORDER BY d.recipient_member_id) recipients))`
+
+const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
+	WHEN t.state='unknown' AND w.state IN ('pending','claimed') THEN 4
+	WHEN w.state='claimed' THEN 3
+	WHEN w.state='pending' THEN 2
+	WHEN w.state IN ('settled','suppressed') THEN 1 END)
+	WHEN 4 THEN 'awaiting_reconciliation'
+	WHEN 3 THEN 'processing'
+	WHEN 2 THEN 'queued'
+	WHEN 1 THEN 'settled' END
+	FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
+	LEFT JOIN turns t ON t.project_id=w.project_id AND t.channel_id=w.channel_id AND t.member_id=w.member_id
+		AND t.task_id IS w.task_id AND t.state IN ('starting','running','cancel_requested','unknown')
+	WHERE d.message_id=m.id),'')`
+
 const messageColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.sender_id,m.source_kind,m.content,
 	COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,COALESCE(m.task_id,''),
 	m.recipient_member_ids_json,m.created_at,(m.command_source_id='hold_work:'||m.id),
 	COALESCE((SELECT json_object(
+		'status',CASE
+			WHEN s.state IN ('pending','sending','unknown') THEN 'pending'
+			WHEN s.state='rejected' AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=m.id) THEN 'unavailable'
+			ELSE 'resolved' END,
+		'recipient_member_ids',json_array(s.member_id),'steer_state',s.state,
+		'queue_state',` + messageQueueState + `)
+		FROM message_steers s WHERE s.message_id=m.id),
+	(SELECT json_object(
 		'status',CASE i.state WHEN 'routed' THEN 'resolved' ELSE i.state END,
-		'detail',i.detail,
-		'recipient_member_ids',json(COALESCE((SELECT json_group_array(d.recipient_member_id)
-			FROM deliveries d WHERE d.message_id=m.id), '[]')),
-		'steer_state',COALESCE((SELECT s.state FROM message_steers s WHERE s.message_id=m.id),''),
-		'queue_state',CASE
-			WHEN EXISTS(SELECT 1 FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
-				JOIN turn_wakeups tw ON tw.wakeup_id=w.id JOIN turns t ON t.id=tw.turn_id
-				WHERE d.message_id=m.id AND w.state='claimed' AND t.state='unknown') THEN 'awaiting_reconciliation'
-			WHEN EXISTS(SELECT 1 FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
-				WHERE d.message_id=m.id AND w.state='claimed') THEN 'processing'
-			WHEN EXISTS(SELECT 1 FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
-				WHERE d.message_id=m.id AND w.state='pending') THEN 'queued'
-			WHEN EXISTS(SELECT 1 FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
-				WHERE d.message_id=m.id AND w.state IN ('settled','suppressed')) THEN 'settled'
-			ELSE '' END)
+		'detail',i.detail,'recipient_member_ids',` + messageRecipientIDs + `,'queue_state',` + messageQueueState + `)
 		FROM channel_dispatch_intents i
 		WHERE i.message_id=m.id AND i.input_json IS NOT NULL
 		ORDER BY i.created_at DESC,i.source_id DESC LIMIT 1),'null')`
 
 const messageSelect = `SELECT ` + messageColumns + ` FROM messages m`
 
-func scanMessage(s scanner) (m domain.Message, err error) {
-	err = s.Scan(&m.ID, &m.Sequence, &m.ProjectID, &m.ChannelID, &m.SenderID, &m.SourceKind, &m.Content,
+func scanMessage(row scanner) (domain.Message, error) {
+	return scanMessageFields(row, nil)
+}
+
+func scanMessageFields(row scanner, fields []any) (m domain.Message, err error) {
+	err = row.Scan(append(fields, &m.ID, &m.Sequence, &m.ProjectID, &m.ChannelID, &m.SenderID, &m.SourceKind, &m.Content,
 		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.TaskID,
-		jsonInto(&m.RecipientMemberIDs), when(&m.CreatedAt), &m.WorkHold, jsonInto(&m.Route))
+		jsonInto(&m.RecipientMemberIDs), when(&m.CreatedAt), &m.WorkHold, jsonInto(&m.Route))...)
 	return
 }
 

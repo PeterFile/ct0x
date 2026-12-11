@@ -31,7 +31,7 @@ func newFixture(t *testing.T) testFixture {
 	db, err := Open(filepath.Join(t.TempDir(), "test.sqlite"))
 	requireOK(t, err)
 	t.Cleanup(func() { requireOK(t, db.Close()) })
-	return testFixture{db: db, ctx: context.Background(), scope: domain.Scope{ProjectID: "p", ChannelID: "c", ThreadID: "t"},
+	return testFixture{db: db, ctx: context.Background(), scope: domain.Scope{ProjectID: "p", ChannelID: "c"},
 		at: time.Date(2026, 12, 2, 1, 2, 3, 4, time.UTC)}
 }
 
@@ -49,9 +49,8 @@ func (f testFixture) seed(t *testing.T) {
 			requireOK(t, tx.InsertProject(domain.Project{ID: id, WorkspaceID: w.ID, ProjectInput: domain.ProjectInput{Name: string(id), PolicyTier: domain.ChatOnly},
 				NodeID: node, CreatedAt: f.at}))
 		}
-		for _, s := range []domain.Scope{f.scope, {ProjectID: "p", ChannelID: "c2", ThreadID: "t2"}, {ProjectID: "other", ChannelID: "oc", ThreadID: "ot"}} {
+		for _, s := range []domain.Scope{f.scope, {ProjectID: "p", ChannelID: "c2"}, {ProjectID: "other", ChannelID: "oc"}} {
 			requireOK(t, tx.InsertChannel(domain.Channel{ID: s.ChannelID, ProjectID: s.ProjectID, ChannelInput: domain.ChannelInput{Name: string(s.ChannelID)}, CreatedAt: f.at}))
-			requireOK(t, tx.SaveThread(domain.Thread{ID: s.ThreadID, Scope: s, TopicKey: "main", Status: domain.ThreadOpen, CreatedAt: f.at}))
 		}
 		for _, id := range []domain.ID{"owner", "worker"} {
 			requireOK(t, tx.SaveMember(domain.Member{ID: id, ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID,
@@ -114,7 +113,7 @@ func TestTypedRepositoryReadSnapshotAndScopedPages(t *testing.T) {
 		if len(next.Items) != 1 || next.Items[0].ID != "one" || next.NextCursor != "" {
 			t.Fatalf("next history = %+v", next)
 		}
-		for _, s := range []domain.Scope{{ProjectID: "other", ChannelID: "c"}, {ProjectID: "p", ChannelID: "c2"}, {ProjectID: "p", ChannelID: "c", ThreadID: "t2"}} {
+		for _, s := range []domain.Scope{{ProjectID: "other", ChannelID: "c"}, {ProjectID: "p", ChannelID: "c2"}} {
 			if _, err := r.Message(s, "two"); !errors.Is(err, domain.NotFound) {
 				t.Fatalf("message scope %+v error = %v", s, err)
 			}
@@ -270,7 +269,7 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 			PolicyInput: domain.PolicyInput{Tier: domain.ReadOnlyCollab, MaxAdmissions: 4, MaxInviteHops: 2, MaxMembers: 10}}))
 		m, err := tx.InsertMessage(f.message("trigger"))
 		requireOK(t, err)
-		requireOK(t, tx.InsertThreadFact(domain.ThreadFact{Scope: s, Revision: 1, Kind: domain.ThreadGoal, Content: "目标",
+		requireOK(t, tx.InsertContextFact(domain.ContextFact{Scope: s, Revision: 1, Kind: domain.FactGoal, Content: "目标",
 			SourceMessageID: m.ID, SourceSequence: m.Sequence, ConfirmedAt: at}))
 		requireOK(t, tx.SaveDispatch(domain.DispatchIntent{SourceID: "source", Scope: s, MessageID: m.ID, State: "pending", CreatedAt: at}))
 		requireOK(t, tx.InsertDelivery(domain.Delivery{ID: turn.DeliveryID, Scope: s, MessageID: m.ID,
@@ -290,7 +289,6 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		grant.NodeID = node
 		requireOK(t, tx.InsertGrant(grant))
 		requireOK(t, tx.SaveTask(task))
-		requireOK(t, tx.LinkTask(s, task.ID, at))
 		requireOK(t, tx.InsertMandate(mandate))
 		requireOK(t, tx.SaveAssignment(assignment))
 		requireOK(t, tx.SaveAttempt(attempt))
@@ -314,7 +312,7 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		requireOK(t, tx.InsertArtifactVersion(s, domain.ArtifactVersion{ID: ref.VersionID, ArtifactID: ref.ArtifactID, AuthorID: "owner",
 			SourceTaskID: task.ID, SourceOperationID: op.ID, BlobHash: op.AfterHash, Applied: true, CreatedAt: at}))
 		requireOK(t, tx.InsertArtifactGrant(domain.ArtifactReadGrant{ID: "artifact-grant", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
-			ArtifactReadGrantInput: domain.ArtifactReadGrantInput{ThreadID: s.ThreadID, RecipientMemberID: "worker", ArtifactID: ref.ArtifactID, VersionID: ref.VersionID}, CreatedAt: at}))
+			ArtifactReadGrantInput: domain.ArtifactReadGrantInput{RecipientMemberID: "worker", ArtifactID: ref.ArtifactID, VersionID: ref.VersionID}, CreatedAt: at}))
 		requireOK(t, tx.InsertSubmission(s, submission))
 		requireOK(t, tx.InsertVerification(s, domain.Verification{ID: "verification", TaskID: task.ID, VerifierID: "worker", CreatedAt: at,
 			VerificationInput: domain.VerificationInput{SubmissionID: submission.ID, Kind: "manual", Outcome: domain.VerificationPassed, Evidence: "已验证"}}))
@@ -326,10 +324,10 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 		requireOK(t, tx.SaveDependency(s, domain.Dependency{TaskID: child.ID, DependencyInput: domain.DependencyInput{DependencyTaskID: task.ID,
 			ReadyWhen: domain.DependencyAccepted, Pin: &domain.DependencyPin{ArtifactRef: ref, SubmissionID: submission.ID, TaskRevision: 1}}, CreatedAt: at}))
 		x := domain.ProjectExperience{ID: "experience", ProjectID: s.ProjectID, ConfirmedAt: at, SelectedAt: at,
-			ExperienceInput: domain.ExperienceInput{ChannelID: s.ChannelID, ThreadID: s.ThreadID, Problem: "问题", Decision: "决定", Component: "模块",
+			ExperienceInput: domain.ExperienceInput{ChannelID: s.ChannelID, Problem: "问题", Decision: "决定", Component: "模块",
 				ApplicableVersion: "1", OriginalMessageID: m.ID, ReviewID: "review", SubmissionID: submission.ID, TaskID: task.ID, Artifact: &ref}}
 		requireOK(t, tx.SaveExperience(x))
-		d := domain.Decision{ID: "decision", Scope: s, Kind: domain.GeneralDecision, Relay: "origin_thread", Status: domain.DecisionOpen,
+		d := domain.Decision{ID: "decision", Scope: s, Kind: domain.GeneralDecision, Relay: "origin_channel", Status: domain.DecisionOpen,
 			SourceMessageID: m.ID, AuthorMemberID: domain.Platform, Version: 1,
 			Question: domain.DecisionQuestion{Text: "继续？"}, CreatedAt: at}
 		requireOK(t, tx.SaveDecision(d))
@@ -382,47 +380,12 @@ func TestRepositoryPersistsTaskExecutionAndArtifactReceipts(t *testing.T) {
 	}))
 }
 
-func TestCorrectedHistoryKeepsOriginAndEffectiveThreadSeparate(t *testing.T) {
-	f := newFixture(t)
-	f.seed(t)
-	destination := f.scope
-	destination.ThreadID = "destination"
-	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		requireOK(t, tx.SaveThread(domain.Thread{ID: destination.ThreadID, Scope: destination, TopicKey: "destination", Status: domain.ThreadOpen, CreatedAt: f.at}))
-		original, err := tx.InsertMessage(f.message("original"))
-		requireOK(t, err)
-		command, err := tx.InsertMessage(f.message("command"))
-		requireOK(t, err)
-		c, err := tx.InsertCorrection(domain.ThreadCorrection{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID,
-			ThreadCorrectionInput: domain.ThreadCorrectionInput{MessageID: original.ID, ThreadID: destination.ThreadID}, CreatedAt: f.at}, command.ID)
-		requireOK(t, err)
-		if c.ID <= 0 || c.PreviousThreadID != f.scope.ThreadID {
-			t.Fatalf("correction = %+v", c)
-		}
-		return nil
-	}))
-	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
-		original, err := r.History(f.scope, domain.HistoryQuery{})
-		requireOK(t, err)
-		if len(original.Items) != 1 || original.Items[0].ID != "command" {
-			t.Fatalf("origin history = %+v", original)
-		}
-		moved, err := r.History(destination, domain.HistoryQuery{})
-		requireOK(t, err)
-		if len(moved.Items) != 1 || moved.Items[0].ID != "original" || moved.Items[0].ThreadID != f.scope.ThreadID ||
-			moved.Items[0].EffectiveThreadID != destination.ThreadID {
-			t.Fatalf("destination history = %+v", moved)
-		}
-		return nil
-	}))
-}
-
 func TestDiscussionRetainsBudgetAndResolvesWithinItsScope(t *testing.T) {
 	t.Parallel()
 	db := seedContractFixture(t, filepath.Join(t.TempDir(), "discussion.db"))
 	defer db.Close()
 	ctx := context.Background()
-	scope := domain.Scope{ProjectID: "p1", ChannelID: "c1", ThreadID: "th1"}
+	scope := domain.Scope{ProjectID: "p1", ChannelID: "c1"}
 	now := time.Now().UTC()
 
 	err := db.Update(ctx, func(tx domain.Transaction) error {
@@ -471,20 +434,20 @@ func TestDiscussionRetainsBudgetAndResolvesWithinItsScope(t *testing.T) {
 	}
 }
 
-func TestThreadStateReplacesOnlyTheMatchingFactSlot(t *testing.T) {
+func TestContextFactsReplacesOnlyTheMatchingFactSlot(t *testing.T) {
 	t.Parallel()
 	db := seedContractFixture(t, filepath.Join(t.TempDir(), "thread-slots.db"))
 	defer db.Close()
 	ctx := context.Background()
-	scope := domain.Scope{ProjectID: "p1", ChannelID: "c1", ThreadID: "th1"}
+	scope := domain.Scope{ProjectID: "p1", ChannelID: "c1"}
 	err := db.Update(ctx, func(tx domain.Transaction) error {
 		at := time.Now().UTC()
-		for _, fact := range []domain.ThreadFact{
-			{Scope: scope, Slot: 0, Revision: 1, Kind: domain.ThreadGoal, Content: "原目标", SourceSequence: 1, ConfirmedAt: at},
-			{Scope: scope, Slot: 1, Revision: 2, Kind: domain.ThreadConstraint, Content: "兼容旧版 CSV", SourceSequence: 2, ConfirmedAt: at},
-			{Scope: scope, Slot: 0, Revision: 3, Kind: domain.ThreadGoal, Content: "新目标", SourceSequence: 3, ConfirmedAt: at},
+		for _, fact := range []domain.ContextFact{
+			{Scope: scope, Slot: 0, Revision: 1, Kind: domain.FactGoal, Content: "原目标", SourceSequence: 1, ConfirmedAt: at},
+			{Scope: scope, Slot: 1, Revision: 2, Kind: domain.FactConstraint, Content: "兼容旧版 CSV", SourceSequence: 2, ConfirmedAt: at},
+			{Scope: scope, Slot: 0, Revision: 3, Kind: domain.FactGoal, Content: "新目标", SourceSequence: 3, ConfirmedAt: at},
 		} {
-			if err := tx.InsertThreadFact(fact); err != nil {
+			if err := tx.InsertContextFact(fact); err != nil {
 				return err
 			}
 		}
@@ -494,7 +457,7 @@ func TestThreadStateReplacesOnlyTheMatchingFactSlot(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = db.View(ctx, func(reader domain.Reader) error {
-		facts, err := reader.ThreadState(scope, "")
+		facts, err := reader.ContextFacts(scope, "")
 		if err != nil {
 			return err
 		}

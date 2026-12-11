@@ -158,18 +158,25 @@ func (r repository) auditRevision(projectID, entityID domain.ID, entityType, eve
 }
 
 func (r repository) MessageRouteEvents(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {
-	return r.scopedAuditEvents(scope, "message_route", id)
+	return r.scopedAuditEvents(scope, "message_route", id, true)
 }
 
 func (r repository) InvestigationEvents(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {
-	return r.scopedAuditEvents(scope, "investigation_evaluation", id)
+	return r.scopedAuditEvents(scope, "investigation_evaluation", id, false)
 }
 
 func (r repository) CompactionProcessEvents(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {
-	return r.scopedAuditEvents(scope, "compaction_process", id)
+	return r.scopedAuditEvents(scope, "compaction_process", id, false)
 }
 
-func (r repository) scopedAuditEvents(scope domain.Scope, entity string, id domain.ID) ([]domain.AuditEvent, error) {
+func (r repository) scopedAuditEvents(scope domain.Scope, entity string, id domain.ID, latest bool) ([]domain.AuditEvent, error) {
+	query := `SELECT seq,id,event_type,actor_id,payload_json,created_at
+		FROM audit_events INDEXED BY idx_audit_events_entity
+		WHERE entity_type=? AND entity_id=? AND project_id=? AND channel_id=?`
+	order := " ORDER BY seq LIMIT 5"
+	if latest {
+		order = " ORDER BY seq DESC LIMIT 5"
+	}
 	return readList(r, func(row scanner) (a domain.AuditEvent, err error) {
 		a.Scope = domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}
 		a.EntityType, a.EntityID = entity, id
@@ -177,10 +184,7 @@ func (r repository) scopedAuditEvents(scope domain.Scope, entity string, id doma
 		err = row.Scan(&a.ID, &a.Type, &a.ActorID, &raw, when(&a.CreatedAt))
 		a.Payload = json.RawMessage(raw)
 		return
-	}, `SELECT id,event_type,actor_id,payload_json,created_at
-        FROM audit_events INDEXED BY idx_audit_events_entity
-        WHERE entity_type=? AND entity_id=? AND project_id=? AND channel_id=?
-        ORDER BY seq LIMIT 5`, entity, id, scope.ProjectID, scope.ChannelID)
+	}, `SELECT id,event_type,actor_id,payload_json,created_at FROM (`+query+order+`) ORDER BY seq`, entity, id, scope.ProjectID, scope.ChannelID)
 }
 
 func (r repository) MessageRouteGrantGeneration(scope domain.Scope) ([2]int64, error) {

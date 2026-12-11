@@ -13,13 +13,13 @@ import (
 const sessionSelect = `SELECT id,project_id,channel_id,COALESCE(task_id,''),generation,member_id,provider_id,native_session_id,
 	COALESCE(resumed_from_session_id,''),delivered_through_sequence,context_revision,compaction_state,
 	COALESCE(compacted_through_sequence,0),COALESCE(compacted_through_message_id,''),COALESCE(compaction_summary_json,''),compaction_requested_at,
-	compaction_completed_at,compaction_error,created_at,updated_at FROM sessions WHERE project_id=? AND channel_id=?`
+	compaction_completed_at,compaction_error,created_at,updated_at,archived_at FROM sessions WHERE project_id=? AND channel_id=?`
 
 func scanSession(s scanner) (x domain.Session, err error) {
 	err = s.Scan(&x.ID, &x.ProjectID, &x.ChannelID, &x.TaskID, &x.Generation, &x.MemberID, &x.ProviderID, &x.NativeSessionID, &x.ResumedFromID,
 		&x.DeliveredThroughSequence, &x.ContextRevision, &x.CompactionState, &x.CompactedThroughSequence, &x.CompactedThroughMessageID,
 		&x.CompactionSummaryJSON, maybeWhen(&x.CompactionRequestedAt), maybeWhen(&x.CompactionCompletedAt),
-		&x.CompactionError, when(&x.CreatedAt), when(&x.UpdatedAt))
+		&x.CompactionError, when(&x.CreatedAt), when(&x.UpdatedAt), maybeWhen(&x.ArchivedAt))
 	return
 }
 
@@ -85,6 +85,12 @@ func scanTurn(s scanner) (t domain.Turn, err error) {
 
 func (r repository) Turn(id domain.ID) (domain.Turn, error) {
 	return readOne(r, scanTurn, turnSelect+` WHERE id=?`, id)
+}
+
+func (r repository) LastDeliveryTurn(s domain.Scope, delivery domain.ID) (domain.Turn, error) {
+	return readOne(r, scanTurn, turnSelect+` WHERE project_id=? AND channel_id=?
+		AND id IN (SELECT tw.turn_id FROM turn_wakeups tw JOIN wakeups w ON w.id=tw.wakeup_id WHERE w.delivery_id=?)
+		ORDER BY created_at DESC,id DESC LIMIT 1`, s.ProjectID, s.ChannelID, delivery)
 }
 
 func (r repository) ActiveTurns() ([]domain.Turn, error) {

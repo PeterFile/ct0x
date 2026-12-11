@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,14 +17,8 @@ import (
 //go:embed search_index.sql
 var searchIndexSQL string
 
-const searchIndexVersion = "2"
+const searchIndexVersion = "3"
 const searchIndexBatch = 256
-
-const enqueueSearchSources = `
-	INSERT OR IGNORE INTO search_pending_messages(sequence) SELECT sequence FROM messages;
-	INSERT OR IGNORE INTO search_pending_skills(skill_id) SELECT id FROM skill_snapshots;
-	INSERT OR IGNORE INTO search_pending_experiences(experience_id) SELECT id FROM project_experiences;
-`
 
 func initializeSearchIndex(db *sql.DB) error {
 	ctx := context.Background()
@@ -35,35 +27,9 @@ func initializeSearchIndex(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-
-	var version string
-	err = tx.QueryRowContext(ctx, "SELECT value FROM schema_meta WHERE key='search_index_revision'").Scan(&version)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return err
-	case version == searchIndexVersion:
-
-	default:
-		return fmt.Errorf("%w：未知的检索索引版本 %q", domain.Invalid, version)
-	}
-	if version != searchIndexVersion {
-		if _, err := tx.ExecContext(ctx, searchIndexSQL); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, enqueueSearchSources); err != nil {
-			return err
-		}
-	}
 	r := repository{ctx: ctx, tx: tx}
 	if err := r.refreshSearchIndex(); err != nil {
 		return err
-	}
-	if version != searchIndexVersion {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_meta(key,value) VALUES('search_index_revision',?)
-			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, searchIndexVersion); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }

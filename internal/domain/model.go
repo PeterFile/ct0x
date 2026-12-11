@@ -362,7 +362,7 @@ type MessageRouteReceipt struct {
 	Status             MessageRouteStatus `json:"status"`
 	Detail             string             `json:"detail,omitempty"`
 	RecipientMemberIDs []ID               `json:"recipient_member_ids,omitempty"`
-	SteerState         string             `json:"steer_state,omitempty"`
+	SteerState         SteerState         `json:"steer_state,omitempty"`
 	QueueState         string             `json:"queue_state,omitempty"`
 }
 

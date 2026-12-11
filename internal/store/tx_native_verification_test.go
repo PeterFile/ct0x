@@ -24,16 +24,16 @@ func TestNativeVerificationAuditRequiresExactScopeAndCommand(t *testing.T) {
 		requireOK(t, tx.InsertAudit(domain.AuditEvent{ID: id, Scope: f.scope, EntityType: entity, EntityID: entityID,
 			ActorID: domain.Platform, Type: kind, CreatedAt: f.at, Payload: raw}))
 	}
-	wrap := func(data any) map[string]any { return map[string]any{"thread_id": f.scope.ThreadID, "data": data} }
+	wrap := func(data any) map[string]any { return map[string]any{"data": data} }
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		write(tx, "tree", "attempt", "worktree", domain.NativeVerificationTreeEvent, wrap(tree))
 		write(tx, "target", "request", "verification", domain.NativeVerificationTargetEvent, wrap(target))
 		write(tx, "submission", "submission", "submission", domain.NativeVerificationSubmissionEvent, wrap(submit))
 		write(tx, "command-failed", "turn", "turn", domain.NativeVerificationCommandEvent, map[string]any{
-			"thread_id": f.scope.ThreadID, "request_id": "failed-request", "exit_code": 1,
+			"request_id": "failed-request", "exit_code": 1,
 		})
 		write(tx, "command-passed", "turn", "turn", domain.NativeVerificationCommandEvent, map[string]any{
-			"thread_id": f.scope.ThreadID, "request_id": "request", "exit_code": 0,
+			"request_id": "request", "exit_code": 0,
 		})
 		return nil
 	}))
@@ -51,12 +51,12 @@ func TestNativeVerificationAuditRequiresExactScopeAndCommand(t *testing.T) {
 			t.Fatalf("submission: %+v %v", pin, err)
 		}
 		other := f.scope
-		other.ThreadID = "another"
+		other.ChannelID = "another"
 		if _, err := r.NativeVerificationTree(other, "attempt"); !errors.Is(err, domain.NotFound) {
-			t.Fatalf("tree crossed thread: %v", err)
+			t.Fatalf("tree crossed channel: %v", err)
 		}
 		if _, err := r.NativeVerificationTarget(other, "request"); !errors.Is(err, domain.NotFound) {
-			t.Fatalf("request crossed thread: %v", err)
+			t.Fatalf("request crossed channel: %v", err)
 		}
 		for _, tc := range []struct {
 			scope   domain.Scope

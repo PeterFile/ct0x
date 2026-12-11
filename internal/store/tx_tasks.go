@@ -416,7 +416,7 @@ func (r repository) WorkInputs(s domain.Scope, task domain.ID, q domain.PageQuer
 func (r repository) InsertWorkInput(w domain.TaskWorkInput) error {
 	return r.exec(`INSERT INTO task_work_inputs(id,source_id,source_message_id,project_id,channel_id,content,after_constraint,
 		task_id,task_revision,assignment_id,mandate_id,worker_member_id,before_revision,before_constraint,after_revision,status,created_at)
-		VALUES(,COALESCE(?,?),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, w.ID, nullZero(w.SourceMessageID), w.ID, nullZero(w.SourceMessageID),
+		VALUES(?,COALESCE(?,?),?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, w.ID, nullZero(w.SourceMessageID), w.ID, nullZero(w.SourceMessageID),
 		w.ProjectID, w.ChannelID, w.Content, w.Constraint, w.TaskID, w.TaskRevision, w.AssignmentID, w.MandateID, w.WorkerMemberID,
 		w.BeforeRevision, w.BeforeConstraint, w.AfterRevision, w.Status, stamp(w.CreatedAt))
 }

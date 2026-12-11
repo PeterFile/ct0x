@@ -14,9 +14,9 @@ func TestExperienceSearchScopesAndRefresh(t *testing.T) {
 	f.seed(t)
 	project := domain.Scope{ProjectID: f.scope.ProjectID}
 	channel := domain.Scope{ProjectID: project.ProjectID, ChannelID: f.scope.ChannelID}
-	sameChannel := domain.Scope{ProjectID: channel.ProjectID, ChannelID: channel.ChannelID, ThreadID: "sibling-topic"}
-	sibling := domain.Scope{ProjectID: project.ProjectID, ChannelID: "c2", ThreadID: "t2"}
-	other := domain.Scope{ProjectID: "other", ChannelID: "oc", ThreadID: "ot"}
+	sameChannel := channel
+	sibling := domain.Scope{ProjectID: project.ProjectID, ChannelID: "c2"}
+	other := domain.Scope{ProjectID: "other", ChannelID: "oc"}
 	assert := func(r domain.Reader, scope domain.Scope, text string, want ...domain.ID) {
 		t.Helper()
 		page, err := r.Experiences(scope, text, domain.PageQuery{})
@@ -30,52 +30,47 @@ func TestExperienceSearchScopesAndRefresh(t *testing.T) {
 		}
 	}
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		requireOK(t, tx.SaveThread(domain.Thread{ID: sameChannel.ThreadID, Scope: sameChannel, TopicKey: "sibling",
-			IssueID: "ticket-zqx9", Status: domain.ThreadOpen, CreatedAt: f.at}))
+
 		for i, scope := range []domain.Scope{f.scope, sameChannel, sibling, other} {
-			id := scope.ThreadID
+			id := []domain.ID{"entry", "sibling", "other-channel", "other-project"}[i]
 			m := f.message("origin-" + id)
 			m.Scope = scope
 			_, err := tx.InsertMessage(m)
 			requireOK(t, err)
 			at := f.at.Add(time.Duration(i) * time.Second)
 			x := domain.ProjectExperience{ID: "record-" + id, ProjectID: scope.ProjectID, ConfirmedAt: at, SelectedAt: at,
-				ExperienceInput: domain.ExperienceInput{ChannelID: scope.ChannelID, ThreadID: id,
+				ExperienceInput: domain.ExperienceInput{ChannelID: scope.ChannelID,
 					Problem: "核对测Z NUL\x00boxed", Decision: "修正导出", Component: "report", ApplicableVersion: "V2-RC7",
 					Conditions: "📦 build", OriginalMessageID: m.ID}}
+			if i == 1 {
+				x.Conditions = "ticket-zqx9"
+			}
 			requireOK(t, tx.SaveExperience(x))
 		}
-		assert(tx, f.scope, "测z rc7 修正 📦", "record-t")
-		assert(tx, f.scope, "NUL\x00boxed", "record-t")
-		assert(tx, channel, "ticket-zqx9", "record-sibling-topic")
-		assert(tx, f.scope, "ticket-zqx9")
-		assert(tx, project, "RC7", "record-t2", "record-sibling-topic", "record-t")
+		assert(tx, f.scope, "测z rc7 修正 📦", "record-entry")
+		assert(tx, f.scope, "NUL\x00boxed", "record-sibling", "record-entry")
+		assert(tx, channel, "ticket-zqx9", "record-sibling")
+		assert(tx, sibling, "ticket-zqx9")
+		assert(tx, project, "RC7", "record-other-channel", "record-sibling", "record-entry")
 
 		page, err := tx.Experiences(channel, "e", domain.PageQuery{Limit: 1})
 		requireOK(t, err)
-		if len(page.Items) != 1 || page.Items[0].ID != "record-sibling-topic" || page.NextCursor == "" {
+		if len(page.Items) != 1 || page.Items[0].ID != "record-sibling" || page.NextCursor == "" {
 			t.Fatalf("first page %+v", page)
 		}
 		page, err = tx.Experiences(channel, "e", domain.PageQuery{Limit: 1, Before: page.NextCursor})
 		requireOK(t, err)
-		if len(page.Items) != 1 || page.Items[0].ID != "record-t" || page.NextCursor != "" {
+		if len(page.Items) != 1 || page.Items[0].ID != "record-entry" || page.NextCursor != "" {
 			t.Fatalf("second page %+v", page)
 		}
 
-		thread, err := tx.Thread(sameChannel, sameChannel.ThreadID)
-		requireOK(t, err)
-		thread.IssueID = "ticket-only-new"
-		requireOK(t, tx.SaveThread(thread))
-		assert(tx, channel, "ticket-zqx9")
-		assert(tx, channel, "ONLY-NEW", "record-sibling-topic")
-
-		x, err := tx.Experience(project.ProjectID, "record-t")
+		x, err := tx.Experience(project.ProjectID, "record-entry")
 		requireOK(t, err)
 		retired := f.at.Add(3 * time.Second)
 		x.RetiredAt = &retired
 		x.Retirement = &domain.RetireExperienceInput{RetirementMessageID: x.OriginalMessageID, ReplacementVersion: "V8-Omega"}
 		requireOK(t, tx.SaveExperience(x))
-		assert(tx, f.scope, "8-oMEGA", "record-t")
+		assert(tx, f.scope, "8-oMEGA", "record-entry")
 		return nil
 	}))
 
@@ -84,8 +79,8 @@ func TestExperienceSearchScopesAndRefresh(t *testing.T) {
 	requireOK(t, f.db.Close())
 	writer, reader, err := openWALPools(path, SyncFull)
 	requireOK(t, err)
-	_, err = writer.ExecContext(f.ctx, `UPDATE threads SET issue_id='ticket-offline' WHERE id='sibling-topic';
-		DELETE FROM project_experiences WHERE id='record-t';`)
+	_, err = writer.ExecContext(f.ctx, `UPDATE project_experiences SET conditions='ticket-offline' WHERE id='record-sibling';
+		DELETE FROM project_experiences WHERE id='record-entry';`)
 	requireOK(t, err)
 	requireOK(t, reader.Close())
 	requireOK(t, writer.Close())
@@ -94,8 +89,8 @@ func TestExperienceSearchScopesAndRefresh(t *testing.T) {
 	t.Cleanup(func() { requireOK(t, reopened.Close()) })
 	requireOK(t, reopened.View(f.ctx, func(r domain.Reader) error {
 		assert(r, f.scope, "8-omega")
-		assert(r, channel, "ONLY-NEW")
-		assert(r, channel, "ticket-offline", "record-sibling-topic")
+		assert(r, channel, "ticket-zqx9")
+		assert(r, channel, "ticket-offline", "record-sibling")
 		return nil
 	}))
 }

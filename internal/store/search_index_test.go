@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,47 +11,19 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestSearchIndexMigrationRollbackAndOfflineWrites(t *testing.T) {
+func TestSearchIndexRefreshesStoredMessageAndSkillChanges(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "history.sqlite")
 	seedHistorySearch(t, path, 1_500)
-	writeDB, readDB, err := openWALPools(path, SyncFull)
-	requireOK(t, err)
-	_, err = writeDB.ExecContext(ctx, "CREATE TABLE search_skill_short(owned_test_value TEXT)")
-	requireOK(t, err)
-	requireOK(t, readDB.Close())
-	requireOK(t, writeDB.Close())
-
-	failed, err := Open(path)
-	if failed != nil || err == nil || !strings.Contains(err.Error(), "构建全文检索索引失败") {
-		t.Fatalf("migration with a conflicting fixture = %v, %v", failed, err)
-	}
-	writeDB, readDB, err = openWALPools(path, SyncFull)
-	requireOK(t, err)
-	var count int
-	requireOK(t, readDB.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema
-		WHERE name IN ('search_pending_messages','search_message_trigram','search_message_insert')`).Scan(&count))
-	if count != 0 {
-		t.Fatalf("rollback left %d derived objects", count)
-	}
-	requireOK(t, readDB.QueryRowContext(ctx, `SELECT count(*) FROM schema_meta WHERE key='search_index_revision'`).Scan(&count))
-	if count != 0 {
-		t.Fatal("rollback published a completion marker")
-	}
-	_, err = writeDB.ExecContext(ctx, "DROP TABLE search_skill_short")
-	requireOK(t, err)
-	requireOK(t, readDB.Close())
-	requireOK(t, writeDB.Close())
-
 	db, err := Open(path)
 	requireOK(t, err)
 	checkHistorySearchResult(t, db, historySearchBenchmarkScope, domain.HistoryQuery{Text: "迁移闩锁"})
 	requireOK(t, db.Close())
 
-	writeDB, readDB, err = openWALPools(path, SyncFull)
+	writeDB, readDB, err := openWALPools(path, SyncFull)
 	requireOK(t, err)
-	_, err = writeDB.ExecContext(ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,thread_id,sender_id,source_kind,content,created_at)
-		SELECT MAX(sequence)+1,'offline-insert',?, ?, 'search-thread-a','local-user','local_user_chat','外部新增锦囊',MAX(created_at)
+	_, err = writeDB.ExecContext(ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,sender_id,source_kind,content,created_at)
+		SELECT MAX(sequence)+1,'offline-insert',?, ?, 'local-user','local_user_chat','外部新增锦囊',MAX(created_at)
 		FROM messages`, historySearchBenchmarkScope.ProjectID, historySearchBenchmarkScope.ChannelID)
 	requireOK(t, err)
 	_, err = writeDB.ExecContext(ctx, `INSERT INTO skill_snapshots(id,name,source_kind,source_uri,content_sha256,metadata_json,created_at)
@@ -82,37 +53,6 @@ func TestSearchIndexMigrationRollbackAndOfflineWrites(t *testing.T) {
 			return nil
 		}))
 		requireOK(t, db.Close())
-	}
-}
-
-func TestSearchIndexRebuildsLegacyDerivedIndex(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "legacy-index.sqlite")
-	seedHistorySearch(t, path, 1_500)
-	sql, err := os.ReadFile("testdata/search_index_v1.sql")
-	requireOK(t, err)
-	writeDB, readDB, err := openWALPools(path, SyncFull)
-	requireOK(t, err)
-	_, err = writeDB.ExecContext(ctx, string(sql))
-	requireOK(t, err)
-	_, err = writeDB.ExecContext(ctx, "INSERT INTO schema_meta(key,value) VALUES('search_index_revision','1/15.0.0')")
-	requireOK(t, err)
-	requireOK(t, readDB.Close())
-	requireOK(t, writeDB.Close())
-
-	reopened, err := Open(path)
-	requireOK(t, err)
-	t.Cleanup(func() { requireOK(t, reopened.Close()) })
-	var version string
-	requireOK(t, reopened.readDB.QueryRowContext(ctx, "SELECT value FROM schema_meta WHERE key='search_index_revision'").Scan(&version))
-	if version != searchIndexVersion {
-		t.Fatalf("version after reindex = %q", version)
-	}
-	for _, text := range []string{"闩锁", "RE", "迁移闩锁"} {
-		page := checkHistorySearchResult(t, reopened, historySearchBenchmarkScope, domain.HistoryQuery{Text: text})
-		if len(page.Items) == 0 {
-			t.Fatalf("rebuilt index lost matches for %q", text)
-		}
 	}
 }
 

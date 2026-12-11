@@ -283,6 +283,7 @@ CREATE TABLE sessions (
     project_id TEXT NOT NULL,
     channel_id TEXT NOT NULL,
     task_id TEXT,
+    archived_at TEXT,
     generation INTEGER NOT NULL DEFAULT 1 CHECK(generation > 0),
     member_id TEXT NOT NULL,
     provider_id TEXT NOT NULL DEFAULT '',
@@ -1676,3 +1677,17 @@ CREATE INDEX idx_channel_routes_message on channel_dispatch_intents(message_id,c
     WHERE input_json IS NOT NULL;
 CREATE INDEX idx_channel_routes_pending on channel_dispatch_intents(project_id,channel_id,sequence,source_id)
     WHERE input_json IS NOT NULL AND state='pending';
+
+
+CREATE TRIGGER archive_task_sessions AFTER UPDATE OF status ON tasks
+WHEN NEW.status IN ('accepted','cancelled') AND OLD.status<>NEW.status
+BEGIN
+    UPDATE sessions SET archived_at=COALESCE(NEW.cancelled_at,strftime('%Y-%m-%dT%H:%M:%f000000Z','now'))
+    WHERE project_id=NEW.project_id AND channel_id=NEW.channel_id AND task_id=NEW.id AND archived_at IS NULL;
+END;
+
+CREATE TRIGGER sessions_no_new_generation_for_closed_task BEFORE INSERT ON sessions
+WHEN NEW.task_id IS NOT NULL
+AND NOT EXISTS (SELECT 1 FROM sessions WHERE id=NEW.id)
+AND EXISTS (SELECT 1 FROM tasks WHERE id=NEW.task_id AND status IN ('accepted','cancelled'))
+BEGIN SELECT RAISE(ABORT,'task sessions are archived'); END;

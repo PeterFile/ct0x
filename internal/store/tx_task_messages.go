@@ -24,25 +24,11 @@ func (r repository) TaskMessageTail(s domain.Scope, task domain.ID) (int64, erro
 }
 
 func (r repository) TaskMessages(s domain.Scope, task domain.ID, after, through int64) ([]domain.TaskMessage, error) {
-	type event struct {
-		sequence int64
-		message  domain.ID
-	}
-	events, err := readList(r, func(row scanner) (e event, err error) {
-		err = row.Scan(&e.sequence, &e.message)
+	return readList(r, func(row scanner) (out domain.TaskMessage, err error) {
+		out.Message, err = scanMessageFields(row, []any{&out.Sequence})
 		return
-	}, `SELECT sequence,message_id FROM task_message_links WHERE project_id=? AND channel_id=? AND task_id=?
-		AND sequence>? AND (?=0 OR sequence<=?) ORDER BY sequence`, s.ProjectID, s.ChannelID, task, after, through, through)
-	if err != nil {
-		return nil, err
-	}
-	messages := make([]domain.TaskMessage, 0, len(events))
-	for _, e := range events {
-		message, err := r.Message(s, e.message)
-		if err != nil {
-			return nil, err
-		}
-		messages = append(messages, domain.TaskMessage{Sequence: e.sequence, Message: message})
-	}
-	return messages, nil
+	}, `SELECT l.sequence,`+messageColumns+` FROM task_message_links l
+		JOIN messages m ON m.id=l.message_id AND m.project_id=l.project_id AND m.channel_id=l.channel_id
+		WHERE l.project_id=? AND l.channel_id=? AND l.task_id=?
+		AND l.sequence>? AND (?=0 OR l.sequence<=?) ORDER BY l.sequence`, s.ProjectID, s.ChannelID, task, after, through, through)
 }

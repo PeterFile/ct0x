@@ -343,7 +343,7 @@ func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 	}
 	if err := r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,
 		authority_generation,owner_member_id,parent_delegation_id,delegator_member_id,depth,author_turn_id,author_attempt_id,member_id,question,
-		artifact_versions_json,max_delegations,ordinal,delivery_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+		artifact_versions_json,max_delegations,ordinal,delivery_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
 		(SELECT COALESCE(MAX(ordinal),0)+1 FROM task_work_delegations WHERE project_id=? AND channel_id=? AND task_id=?),dl.id,?
 		FROM deliveries dl WHERE dl.id=? AND dl.project_id=? AND dl.channel_id=? AND dl.recipient_member_id=?
 		AND (? IS NULL OR dl.message_id=?)

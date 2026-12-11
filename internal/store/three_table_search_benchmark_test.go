@@ -73,9 +73,9 @@ func seedSkillAndExperienceSearch(t *testing.T, path string) {
 			json_object('description','操作提示 Search release notes and verification'
 				||CASE WHEN m.sequence % 73=0 THEN ' 测Z QZ 跨域交接' ELSE ' 常见部署流程' END),m.created_at
 		FROM messages m;
-		INSERT INTO project_experiences(id,workspace_id,project_id,channel_id,thread_id,problem,decision,component,
+		INSERT INTO project_experiences(id,workspace_id,project_id,channel_id,problem,decision,component,
 			applicable_version,conditions,original_message_id,confirmed_at,selected_at)
-		SELECT 'experience-'||m.sequence,p.workspace_id,m.project_id,m.channel_id,m.thread_id,
+		SELECT 'experience-'||m.sequence,p.workspace_id,m.project_id,m.channel_id,
 			'当前验证上下文 Validate current release notes'
 				||CASE WHEN m.sequence % 73=0 THEN ' 测Z QZ 跨域交接' ELSE ' 常见部署流程' END,
 			'核验计划 Check the review evidence','release',
@@ -109,8 +109,7 @@ func experienceSearchLiteral(r repository, s domain.Scope, text string, q domain
 		AND instr(lower(e.decision),lower(term.value))=0
 		AND instr(lower(e.applicable_version),lower(term.value))=0
 		AND instr(lower(e.conditions),lower(term.value))=0
-		AND instr(lower(e.replacement_version),lower(term.value))=0
-		AND NOT EXISTS(SELECT 1 FROM threads t WHERE t.id=e.thread_id AND instr(lower(t.issue_id),lower(term.value))>0))`
+		AND instr(lower(e.replacement_version),lower(term.value))=0)`
 	return readPage(r, scanExperience, q, func(x domain.ProjectExperience) []string { return timeKey(x.ConfirmedAt, x.ID) },
 		query, "e.confirmed_at, e.id", s.ProjectID, s.ChannelID, jsonArray(strings.Fields(text)))
 }
