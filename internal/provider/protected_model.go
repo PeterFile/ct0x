@@ -112,6 +112,10 @@ func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir st
 	if err := confirmRouteHasNoExecutionEnvironment(protocol); err != nil {
 		return "", err
 	}
+	return runProtectedModelTurn(protocol, turn, dir, request, nil)
+}
+
+func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, dir string, request protectedModelRequest, used map[string]struct{}) (string, error) {
 	if err := confirmProtectedModelAccount(protocol); err != nil {
 		return "", err
 	}
@@ -143,6 +147,9 @@ func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir st
 		started.Thread.Environments == nil || len(*started.Thread.Environments) != 0 || started.Thread.Status.Type != "idle" ||
 		started.Sandbox.Type != "readOnly" || started.Sandbox.NetworkAccess == nil || *started.Sandbox.NetworkAccess ||
 		started.ApprovalPolicy != "never" {
+		return "", protocolError
+	}
+	if _, alreadyUsed := used[started.Thread.ID]; alreadyUsed {
 		return "", protocolError
 	}
 	turn.thread, turn.model = started.Thread.ID, started.Model

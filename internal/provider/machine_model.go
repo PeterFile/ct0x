@@ -16,7 +16,8 @@ type machineModelReply struct {
 type machineModelRun func(context.Context, protectedModelRequest) (machineModelReply, error)
 
 type MachineModelGateway struct {
-	run machineModelRun
+	run   machineModelRun
+	route machineModelRun
 }
 
 type piMachineOptions struct {
@@ -30,19 +31,40 @@ func (r *Registry) MachineModels() *MachineModelGateway {
 
 func (r *Registry) machineModels(options piMachineOptions) *MachineModelGateway {
 	base, _ := r.base.(*Provider)
-	return &MachineModelGateway{run: func(ctx context.Context, req protectedModelRequest) (machineModelReply, error) {
-		if base == nil {
-			return machineModelReply{state: domain.CompactionFailed}, domain.Unavailable
-		}
-		if backend := base.piMachineModel(base.piModelChoice(), options); backend != nil {
-			return backend(ctx, req)
-		}
-		return runCodexMachineModel(ctx, base.prepareProtectedModel, req)
-	}}
+	r.mu.Lock()
+	if r.codexRoutes == nil && !r.closed && base != nil {
+		r.codexRoutes = newCodexRoutePool(base.prepareProtectedModel)
+	}
+	routes := r.codexRoutes
+	r.mu.Unlock()
+	return &MachineModelGateway{
+		run: func(ctx context.Context, req protectedModelRequest) (machineModelReply, error) {
+			if base == nil {
+				return machineModelReply{state: domain.CompactionFailed}, domain.Unavailable
+			}
+			if backend := base.piMachineModel(base.piModelChoice(), options); backend != nil {
+				return backend(ctx, req)
+			}
+			return runCodexMachineModel(ctx, base.prepareProtectedModel, req)
+		},
+		route: func(ctx context.Context, req protectedModelRequest) (machineModelReply, error) {
+			if routes == nil {
+				return machineModelReply{state: domain.CompactionFailed}, domain.Unavailable
+			}
+			if backend := base.piMachineModel(base.piModelChoice(), options); backend != nil {
+				return backend(ctx, req)
+			}
+			return routes.run(ctx, req)
+		},
+	}
 }
 
 func runCodexMachineModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), req protectedModelRequest) (machineModelReply, error) {
 	text, turn, err := executeProtectedModel(ctx, prepare, req)
+	return codexMachineModelResult(text, turn, err)
+}
+
+func codexMachineModelResult(text string, turn protectedModelTurn, err error) (machineModelReply, error) {
 	reply := machineModelReply{text: text, accounting: turn.accounting(), state: domain.CompactionFailed, process: turn.process}
 	if turn.dispatched {
 		reply.provider = "codex"

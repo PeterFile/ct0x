@@ -108,6 +108,7 @@ type Registry struct {
 	productionRoot string
 	mu             sync.Mutex
 	active         map[domain.ProcessIdentity]*adapterExecution
+	codexRoutes    *codexRoutePool
 	closed         bool
 }
 
@@ -384,11 +385,16 @@ func (r *Registry) Close() error {
 			close(run.cancel)
 		}
 	}
+	routes := r.codexRoutes
 	r.mu.Unlock()
-	if base, ok := r.base.(interface{ Close() error }); ok {
-		return base.Close()
+	var routeErr error
+	if routes != nil {
+		routeErr = routes.close()
 	}
-	return nil
+	if base, ok := r.base.(interface{ Close() error }); ok {
+		return errors.Join(routeErr, base.Close())
+	}
+	return routeErr
 }
 
 func (r *Registry) forget(id domain.ProcessIdentity) {
