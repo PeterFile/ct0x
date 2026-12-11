@@ -11,8 +11,9 @@ const (
 )
 
 type SteerTarget struct {
-	NativeSessionID string `json:"native_session_id"`
-	NativeTurnID    string `json:"native_turn_id"`
+	NativeSessionID string            `json:"native_session_id"`
+	NativeTurnID    string            `json:"native_turn_id"`
+	Selection       ProviderSelection `json:"selection"`
 }
 
 type SteerRequest struct {

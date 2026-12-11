@@ -15,9 +15,10 @@ import (
 const codexSteerTimeout = 5 * time.Second
 
 type codexSteering struct {
-	target   atomic.Pointer[domain.SteerTarget]
-	requests chan codexSteerCall
-	stopped  chan struct{}
+	selection domain.ProviderSelection
+	target    atomic.Pointer[domain.SteerTarget]
+	requests  chan codexSteerCall
+	stopped   chan struct{}
 }
 
 type codexSteerCall struct {
@@ -33,7 +34,7 @@ func newCodexSteering(binding *executableBinding, req domain.RunRequest, compact
 		compact || req.SingleUse || req.ClaimToken == "" {
 		return nil
 	}
-	return &codexSteering{requests: make(chan codexSteerCall), stopped: make(chan struct{})}
+	return &codexSteering{selection: binding.selection, requests: make(chan codexSteerCall), stopped: make(chan struct{})}
 }
 
 func probeCodexSteer(c *codexProtocol) bool {
@@ -79,7 +80,21 @@ func (p *Provider) Steer(ctx context.Context, req domain.SteerRequest) domain.St
 }
 
 func (p *Provider) ReconcileSteer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
-	return p.requestCodexSteer(ctx, req, true)
+	if req.ClaimToken == "" || req.SessionID == "" || !nativeID.MatchString(string(req.MessageID)) ||
+		!nativeID.MatchString(req.Target.NativeSessionID) || !nativeID.MatchString(req.Target.NativeTurnID) {
+		return domain.SteerReceipt{Outcome: domain.SteerUnknown}
+	}
+	if active, ok := p.ActiveSteerTarget(req.SessionID, req.ClaimToken); ok {
+		if active != req.Target {
+			return domain.SteerReceipt{Outcome: domain.SteerUnknown}
+		}
+		if receipt := p.requestCodexSteer(ctx, req, true); receipt.Outcome == domain.SteerAccepted {
+			return receipt
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, codexSteerTimeout)
+	defer cancel()
+	return p.reconcileColdCodexSteer(ctx, req)
 }
 
 func (p *Provider) requestCodexSteer(ctx context.Context, req domain.SteerRequest, reconcile bool) domain.SteerReceipt {
@@ -147,7 +162,7 @@ func (r *Registry) ReconcileSteer(ctx context.Context, req domain.SteerRequest) 
 func (call codexSteerCall) rpc() (string, map[string]any) {
 	req := call.request
 	if call.reconcile {
-		return "thread/read", map[string]any{"threadId": req.Target.NativeSessionID, "includeTurns": true}
+		return "thread/items/list", codexSteerHistoryParams(req.Target, "")
 	}
 	return "turn/steer", map[string]any{
 		"threadId": req.Target.NativeSessionID, "expectedTurnId": req.Target.NativeTurnID,
@@ -157,7 +172,10 @@ func (call codexSteerCall) rpc() (string, map[string]any) {
 
 func (call codexSteerCall) receive(frame codexFrame) domain.SteerReceipt {
 	if call.reconcile {
-		return codexSteerHistoryReceipt(frame, call.request)
+		if count, next, ok := countCodexSteerItems(frame, call.request); ok && next == "" && count == 1 {
+			return domain.SteerReceipt{Outcome: domain.SteerAccepted, NativeTurnID: call.request.Target.NativeTurnID}
+		}
+		return domain.SteerReceipt{Outcome: domain.SteerUnknown}
 	}
 	return codexSteerReceipt(frame, call.request.Target.NativeTurnID)
 }
@@ -251,35 +269,34 @@ func codexSteerReceipt(frame codexFrame, expected string) domain.SteerReceipt {
 	return unknown
 }
 
-func codexSteerHistoryReceipt(frame codexFrame, request domain.SteerRequest) domain.SteerReceipt {
-	unknown := domain.SteerReceipt{Outcome: domain.SteerUnknown}
-	var snapshot struct {
-		Thread struct {
-			ID    string
-			Turns []struct {
-				ID    string
-				Items []struct{ Type, ClientID string }
-			}
-		}
+func codexSteerHistoryParams(target domain.SteerTarget, cursor string) map[string]any {
+	params := map[string]any{"threadId": target.NativeSessionID, "turnId": target.NativeTurnID, "limit": 100}
+	if cursor != "" {
+		params["cursor"] = cursor
 	}
-	if len(frame.Error) != 0 || json.Unmarshal(frame.Result, &snapshot) != nil ||
-		snapshot.Thread.ID != request.Target.NativeSessionID {
-		return unknown
+	return params
+}
+
+func countCodexSteerItems(frame codexFrame, request domain.SteerRequest) (int, string, bool) {
+	var page struct {
+		Data []struct {
+			TurnID string
+			Item   struct{ Type, ClientID string }
+		}
+		NextCursor string
+	}
+	if (len(frame.Error) != 0 && string(frame.Error) != "null") ||
+		json.Unmarshal(frame.Result, &page) != nil || page.Data == nil {
+		return 0, "", false
 	}
 	matches := 0
-	for _, turn := range snapshot.Thread.Turns {
-		for _, item := range turn.Items {
-			if item.Type != "userMessage" || item.ClientID != string(request.MessageID) {
-				continue
-			}
-			if turn.ID != request.Target.NativeTurnID {
-				return unknown
-			}
+	for _, entry := range page.Data {
+		if entry.TurnID != request.Target.NativeTurnID {
+			return 0, "", false
+		}
+		if entry.Item.Type == "userMessage" && entry.Item.ClientID == string(request.MessageID) {
 			matches++
 		}
 	}
-	if matches != 1 {
-		return unknown
-	}
-	return domain.SteerReceipt{Outcome: domain.SteerAccepted, NativeTurnID: request.Target.NativeTurnID}
+	return matches, page.NextCursor, true
 }

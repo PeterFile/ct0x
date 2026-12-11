@@ -626,7 +626,9 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		}
 		t.turn = start.Turn.ID
 		if c.steering != nil {
-			c.steering.target.Store(&domain.SteerTarget{NativeSessionID: t.thread, NativeTurnID: t.turn})
+			c.steering.target.Store(&domain.SteerTarget{
+				NativeSessionID: t.thread, NativeTurnID: t.turn, Selection: c.steering.selection,
+			})
 			defer func() {
 				c.steering.target.Store(nil)
 				close(c.steering.stopped)

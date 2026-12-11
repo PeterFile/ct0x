@@ -176,23 +176,26 @@ func TestInstalledCodexSteer(t *testing.T) {
 
 			stopFilter()
 			stopServer()
-			req.CWD = root
-			cold, _ := startDarwinSteerFixture(t, ctx, binding, root, req, options)
-			history := codexProtocol{w: cold}
-			if err := history.initialize(); err != nil {
-				t.Fatal(err)
-			}
-			frame, err := history.callResponse("thread/read", map[string]any{"threadId": target.NativeSessionID, "includeTurns": true}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := codexSteerHistoryReceipt(frame, input); got.Outcome != domain.SteerAccepted {
+			cold := New("", path, root)
+			cold.beginExecutableProbe("codex")
+			cold.rememberExecutable(binding)
+			if got := cold.ReconcileSteer(ctx, input); got.Outcome != domain.SteerAccepted {
 				t.Fatalf("a cold app-server did not return exactly one bound input: %+v", got)
+			}
+			wrongTurn := input
+			wrongTurn.Target.NativeTurnID = "other-native-turn"
+			if got := cold.ReconcileSteer(ctx, wrongTurn); got.Outcome != domain.SteerUnknown {
+				t.Fatalf("another native turn reconciled an input: %+v", got)
+			}
+			wrongBinding := input
+			wrongBinding.Target.Selection.ExecutableIdentity = "different-installation"
+			if got := cold.ReconcileSteer(ctx, wrongBinding); got.Outcome != domain.SteerUnknown {
+				t.Fatalf("another executable identity reconciled an input: %+v", got)
 			}
 			for _, id := range []domain.ID{"fixture-ended", "fixture-stale"} {
 				probe := input
 				probe.MessageID = id
-				if got := codexSteerHistoryReceipt(frame, probe); got.Outcome != domain.SteerUnknown {
+				if got := cold.ReconcileSteer(ctx, probe); got.Outcome != domain.SteerUnknown {
 					t.Fatalf("unaccepted input %q appears in native history: %+v", id, got)
 				}
 			}
