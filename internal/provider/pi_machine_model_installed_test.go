@@ -149,7 +149,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 			return
 		}
 		reply := routeFixtureProposal
-		expected := "intent"
+		expected := "action"
 		if x >= 3 {
 			reply, expected = summaryFixtureProposal, "claims"
 			if bytes.Contains(raw, []byte("private-pi-")) || !bytes.Contains(raw, []byte("合成原文")) {
