@@ -3,6 +3,7 @@ package platform_test
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -445,5 +446,111 @@ func TestChannelTaskDelegationResumesWhenChildExitsWithoutHandback(t *testing.T)
 	reports, err := f.s.WorkReports(f.ctx, f.scope, taskID, domain.PageQuery{})
 	if err != nil || len(reports.Items) != 0 {
 		t.Fatalf("CLI 成功不算正式交回：%+v %v", reports.Items, err)
+	}
+}
+
+func TestChannelTaskExperienceToolsKeepWorkEvidenceScoped(t *testing.T) {
+	f := newCSVFixture(t)
+	owner, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "经验核对成员", ProviderID: "csv-fixture", Lifecycle: domain.Permanent,
+		Tools: []domain.ToolName{domain.ToolCreateTask, domain.ToolSearchExperiences, domain.ToolRecordExperience}}, csvKey("experience member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &owner.ID}, csvKey("experience default")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
+		AllowAutoText: true, CoordinatorMemberID: owner.ID}, csvKey("experience policy")); err != nil {
+		t.Fatal(err)
+	}
+	other := f.message(t, domain.MessageInput{Content: "另外的 CSV 问题采用旧方案"}, csvKey("other csv source")).Message
+	request := f.message(t, domain.MessageInput{Content: "请开始核对 CSV，验收保留表头"}, csvKey("experience task source")).Message
+	saveExperience := func(msg domain.Message, task domain.ID) (domain.ProjectExperience, error) {
+		return f.s.SaveExperience(f.ctx, f.scope.ProjectID, domain.ExperienceInput{ChannelID: f.scope.ChannelID, TaskID: task,
+			OriginalMessageID: msg.ID, Problem: "CSV 验收", Decision: msg.Content, Component: "csv", ApplicableVersion: "v2"}, csvKey("record experience "+string(msg.ID)))
+	}
+	otherItem, err := saveExperience(other, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan domain.ID, 1)
+	complete := make(chan error, 1)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		native := "experience:" + string(req.SessionID)
+		receipt := domain.ExecutionReceipt{Process: csvProcess, State: domain.RunSucceeded, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}
+		if err := emit(domain.ProviderEvent{Process: &csvProcess}); err != nil {
+			return receipt, err
+		}
+		if err := emit(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: native}); err != nil {
+			return receipt, err
+		}
+		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err != nil {
+			return receipt, err
+		}
+		call := func(tool domain.ToolName, arg any) (any, error) {
+			return f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: tool, Input: arg, PayloadSHA256: csvKey("experience " + string(tool)).PayloadSHA256})
+		}
+
+		if id.TaskID == "" {
+			if !strings.Contains(req.Prompt, request.Content) {
+				return receipt, nil
+			}
+			matches, err := call(domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{Query: "csv"})
+			if err != nil || len(matches.(domain.Page[domain.ProjectExperience]).Items) != 1 ||
+				matches.(domain.Page[domain.ProjectExperience]).Items[0].ID != otherItem.ID {
+				err = fmt.Errorf("聊天泳道搜索经验：%v %v", matches, err)
+				complete <- err
+				return receipt, err
+			}
+			proposed, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "experience proposal"},
+				SourceMessageID: request.ID, Title: "核对 CSV", AcceptanceQuote: "保留表头"})
+			if err != nil || proposed.(domain.MessageResult).Task == nil {
+				err = fmt.Errorf("经验测试任务准入：%v %v", proposed, err)
+				complete <- err
+				return receipt, err
+			}
+			item, err := saveExperience(request, proposed.(domain.MessageResult).Task.ID)
+			if err != nil {
+				complete <- err
+				return receipt, err
+			}
+			ready <- item.ID
+			return receipt, nil
+		}
+		var want domain.ID
+		select {
+		case want = <-ready:
+		case <-ctx.Done():
+			return receipt, ctx.Err()
+		}
+		matches, err := call(domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{Query: "csv"})
+		if err != nil || len(matches.(domain.Page[domain.ProjectExperience]).Items) != 1 ||
+			matches.(domain.Page[domain.ProjectExperience]).Items[0].ID != want {
+			err = fmt.Errorf("工作泳道搜索经验：%v %v", matches, err)
+			complete <- err
+			return receipt, err
+		}
+		_, err = call(domain.ToolRecordExperience, domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "unrelated source"},
+			TaskID: id.TaskID, OriginalMessageID: other.ID, Problem: "CSV 验收", Decision: "引用其他工作", Component: "csv", ApplicableVersion: "v2"})
+		if !errors.Is(err, domain.NotFound) {
+			err = fmt.Errorf("工作泳道接受未关联来源：%v", err)
+			complete <- err
+			return receipt, err
+		}
+		complete <- nil
+		return receipt, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-complete:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("体验范围检查未完成")
 	}
 }

@@ -162,7 +162,7 @@ func validateExperienceArtifact(r domain.Reader, scope domain.Scope, member doma
 	if err != nil {
 		return err
 	}
-	if version.AuthorID == member || taskArtifact(task, version) {
+	if taskArtifact(task, version) || (task.ID == "" && version.AuthorID == member) {
 		return nil
 	}
 	refs, err := r.ArtifactReadReferences(scope, member, []domain.ArtifactRef{*ref})
