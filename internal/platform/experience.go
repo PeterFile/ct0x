@@ -79,11 +79,48 @@ func insertExperience(tx domain.Transaction, events *[]domain.Event, scope domai
 	return out, tx.SaveExperience(out)
 }
 
+func memberExperiences(r domain.Reader, a access, query string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
+	page, err := r.Experiences(a.turn.Scope, query, q)
+	if err != nil || a.task.ID == "" {
+		return page, err
+	}
+	items := page.Items[:0]
+	for _, experience := range page.Items {
+		if experience.TaskID != a.task.ID {
+			continue
+		}
+		if err := requireTaskHistoryMessage(r, a.turn.Scope, a.task.ID, experience.OriginalMessageID); errors.Is(err, domain.NotFound) {
+			continue
+		} else if err != nil {
+			return domain.Page[domain.ProjectExperience]{}, err
+		}
+		if err := requireTaskHistoryMessage(r, a.turn.Scope, a.task.ID, experience.ConfirmationMessageID); errors.Is(err, domain.NotFound) {
+			continue
+		} else if err != nil {
+			return domain.Page[domain.ProjectExperience]{}, err
+		}
+		if err := validateExperienceArtifact(r, a.turn.Scope, a.member.ID, a.task, experience.Artifact); err != nil {
+			if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) {
+				continue
+			}
+			return domain.Page[domain.ProjectExperience]{}, err
+		}
+		items = append(items, experience)
+	}
+	page.Items = items
+	return page, nil
+}
+
 func recordMemberExperience(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolRecordExperienceInput) (domain.ToolRecordExperienceResult, error) {
 	var out domain.ToolRecordExperienceResult
 	scope := a.turn.Scope
 	if a.delegation != nil || (a.task.ID != "" && in.TaskID != "" && in.TaskID != a.task.ID) {
 		return out, domain.Forbidden
+	}
+	for _, id := range []domain.ID{in.OriginalMessageID, in.ConfirmationMessageID} {
+		if err := requireTaskHistoryMessage(tx, scope, a.task.ID, id); err != nil {
+			return out, err
+		}
 	}
 	task := a.task
 	if task.ID == "" && in.TaskID != "" {

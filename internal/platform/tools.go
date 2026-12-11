@@ -565,7 +565,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return r.Experiences(a.turn.Scope, in.Query, toolPage(in.ToolPage))
+			return memberExperiences(r, a, in.Query, toolPage(in.ToolPage))
 		})
 	case domain.ToolRecordExperience:
 		in, ok := call.Input.(domain.ToolRecordExperienceInput)
@@ -732,14 +732,8 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 			return domain.MessageResult{}, err
 		}
 	}
-	if a.task.ID != "" && in.ReplyToMessageID != "" {
-		messages, err := tx.TaskHistory(a.turn.Scope, a.task.ID, domain.HistoryQuery{MessageID: in.ReplyToMessageID})
-		if err != nil {
-			return domain.MessageResult{}, err
-		}
-		if len(messages.Items) != 1 || messages.Items[0].ID != in.ReplyToMessageID {
-			return domain.MessageResult{}, domain.NotFound
-		}
+	if err := requireTaskHistoryMessage(tx, a.turn.Scope, a.task.ID, in.ReplyToMessageID); err != nil {
+		return domain.MessageResult{}, err
 	}
 	sent, err := sendMessage(tx, events, a.turn.Scope, domain.MessageInput{Content: in.Content, ReplyToMessageID: in.ReplyToMessageID,
 		RecipientMemberIDs: recipients, TaskID: a.task.ID}, a.member.ID, domain.SourceMember)
@@ -751,6 +745,20 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 		return sent, err
 	}
 	return sent, err
+}
+
+func requireTaskHistoryMessage(r domain.Reader, scope domain.Scope, task, message domain.ID) error {
+	if task == "" || message == "" {
+		return nil
+	}
+	page, err := r.TaskHistory(scope, task, domain.HistoryQuery{MessageID: message})
+	if err != nil {
+		return err
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != message {
+		return domain.NotFound
+	}
+	return nil
 }
 
 func memberHistory(r domain.Reader, a access, q domain.HistoryQuery) (domain.Page[domain.Message], error) {

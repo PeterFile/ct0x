@@ -189,12 +189,17 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if text == "" {
 			return d, domain.Invalid
 		}
-		answer, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: d.Scope, SenderID: domain.LocalUser, SourceKind: domain.SourcePolicy,
+		answer, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: d.Scope, TaskID: d.TaskID, SenderID: domain.LocalUser, SourceKind: domain.SourcePolicy,
 			Content: text, ReplyToMessageID: d.SourceMessageID, CreatedAt: now()})
 		if err != nil {
 			return d, err
 		}
 		emit(events, domain.EventMessage, d.Scope, answer.ID)
+		if d.TaskID != "" && d.Question.Action != domain.HandoverTask {
+			if err := linkTaskMessage(tx, d.Scope, d.TaskID, answer.ID, domain.LocalUser, "decision_answer"); err != nil {
+				return d, err
+			}
+		}
 		worker := option.MemberID
 		if in.MemberID != "" {
 			worker = in.MemberID
