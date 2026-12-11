@@ -80,7 +80,7 @@ func PrepareSummary(snapshot SummarySnapshot, evidence []SummaryEvidence) (*Summ
 	for i, row := range evidence {
 		m := row.Message
 		if row.TaskID != snapshot.TaskID || row.TaskRevision != snapshot.TaskRevision || row.Protected ||
-			effectiveScope(m) != snapshot.Scope || !validSummaryID(string(m.ID)) || seen[m.ID] ||
+			m.Scope != snapshot.Scope || !validSummaryID(string(m.ID)) || seen[m.ID] ||
 			m.Sequence <= previous || (m.Sequence == snapshot.PriorAnchor.Sequence && m.ID != snapshot.PriorAnchor.ID) ||
 			!validSummaryText(m.Content) {
 			return nil, ErrInvalid
@@ -248,7 +248,7 @@ func (r *SummaryRequest) sourceByHandle(handle string) (Source, error) {
 
 func validSummarySnapshot(s SummarySnapshot) bool {
 	if !validSummaryID(string(s.Scope.ProjectID)) || !validSummaryID(string(s.Scope.ChannelID)) ||
-		!validSummaryID(string(s.Scope.ThreadID)) || !validSummaryID(string(s.SessionID)) ||
+		!validSummaryID(string(s.SessionID)) ||
 		!validSummaryID(s.Generation) || !validSummaryID(s.ContextRevision) || !validSummaryID(s.AuthorityRevision) ||
 		(s.TaskID == "") != (s.TaskRevision == 0) || s.TaskRevision < 0 ||
 		(s.TaskID != "" && !validSummaryID(string(s.TaskID))) {

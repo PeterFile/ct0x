@@ -128,7 +128,7 @@ func (s *Service) RecoverCompaction(ctx context.Context, scope domain.Scope, id 
 }
 
 func checkCompactionSession(r domain.Reader, session domain.Session) (int, error) {
-	latest, err := r.MemberSession(session.Scope, session.MemberID)
+	latest, err := r.MemberSession(session.Scope, session.MemberID, session.TaskID)
 	if err != nil {
 		return 0, err
 	}
@@ -140,7 +140,7 @@ func checkCompactionSession(r domain.Reader, session domain.Session) (int, error
 		return 0, err
 	}
 	for _, turn := range active {
-		if turn.MemberID == session.MemberID && turn.Scope == session.Scope {
+		if turn.MemberID == session.MemberID && turn.Scope == session.Scope && turn.TaskID == session.TaskID {
 			return 0, domain.Conflict
 		}
 	}
@@ -164,8 +164,8 @@ func replaceCompaction(tx domain.Transaction, events *[]domain.Event, current do
 	at := now()
 	current.CompactionState, current.UpdatedAt, current.CompactionCompletedAt = domain.CompactionReplaced, at, &at
 	current.CompactionError = reason
-	replacement := domain.Session{ID: newID(), Scope: current.Scope, MemberID: current.MemberID, ProviderID: current.ProviderID,
-		ResumedFromID: current.ID, CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}
+	replacement := domain.Session{ID: newID(), Scope: current.Scope, MemberID: current.MemberID, TaskID: current.TaskID, ProviderID: current.ProviderID,
+		Generation: current.Generation + 1, ResumedFromID: current.ID, CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}
 	if err := saveReplacementSummary(&replacement, summary); err != nil {
 		return err
 	}

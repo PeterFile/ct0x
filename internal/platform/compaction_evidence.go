@@ -24,6 +24,7 @@ type deliveredContext struct {
 	TaskRevision int64                `json:"task_revision,omitempty"`
 	AssignmentID domain.ID            `json:"assignment_id,omitempty"`
 	Sources      []contextpack.Source `json:"sources"`
+	WorkInputIDs []domain.ID          `json:"work_input_ids,omitempty"`
 }
 
 func describeDeliveredContext(raw []byte, job run, taskID domain.ID, taskRevision int64, assignment domain.ID) (deliveredContext, error) {
@@ -33,16 +34,19 @@ func describeDeliveredContext(raw []byte, job run, taskID domain.ID, taskRevisio
 		return deliveredContext{}, nil
 	}
 	var sent struct {
-		History  []domain.Message `json:"history"`
-		Pending  []domain.Message `json:"pending"`
-		Retained []domain.Message `json:"retained"`
+		History    []domain.Message        `json:"history"`
+		Pending    []domain.Message        `json:"pending"`
+		Retained   []domain.Message        `json:"retained"`
+		WorkInputs []contextpack.WorkInput `json:"work_inputs"`
 	}
 	if err := json.Unmarshal(raw, &sent); err != nil {
 		return deliveredContext{}, err
 	}
-	parts := [][]domain.Message{sent.Pending}
-	if taskID == "" {
-		parts = append(parts, sent.History, sent.Retained)
+	parts := [][]domain.Message{sent.Pending, sent.History, sent.Retained}
+	for _, input := range sent.WorkInputs {
+		if slices.ContainsFunc(sent.Pending, func(message domain.Message) bool { return message.ID == input.SourceMessageID }) {
+			out.WorkInputIDs = append(out.WorkInputIDs, input.ID)
+		}
 	}
 	for _, part := range parts {
 		for _, message := range part {
@@ -57,12 +61,8 @@ func describeDeliveredContext(raw []byte, job run, taskID domain.ID, taskRevisio
 }
 
 func scopedSummarySource(scope domain.Scope, message domain.Message) (contextpack.Source, bool) {
-	effective := message.Scope
-	if message.EffectiveThreadID != "" {
-		effective.ThreadID = message.EffectiveThreadID
-	}
 	return contextpack.Source{Scope: scope, ID: message.ID, Sequence: message.Sequence},
-		effective == scope && message.ID != "" && message.Sequence > 0
+		message.Scope == scope && message.ID != "" && message.Sequence > 0
 }
 
 func compactionSourceOrder(a, b contextpack.Source) int {
@@ -78,7 +78,7 @@ func compactionSourceOrder(a, b contextpack.Source) int {
 
 func deliveryProofKey(turn domain.Turn) domain.IdempotencyRecord {
 	return domain.IdempotencyRecord{Operation: "delivered_context_v2", ActorID: domain.Platform,
-		ScopeID: turn.ThreadID, Key: string(turn.ID), RecordID: turn.SessionID, PayloadSHA256: hash(string(turn.ID))}
+		ScopeID: turn.ChannelID, Key: string(turn.ID), RecordID: turn.SessionID, PayloadSHA256: hash(string(turn.ID))}
 }
 
 func recordDeliveredContext(tx domain.Transaction, turn domain.Turn, native string, proof deliveredContext) error {
@@ -106,6 +106,24 @@ func recordDeliveredContext(tx domain.Transaction, turn domain.Turn, native stri
 		return nil
 	}
 	return tx.CompleteIdempotency(record)
+}
+
+func workInputDelivered(r domain.Reader, turn domain.Turn, inputID domain.ID) (bool, error) {
+	if turn.TaskID == "" || turn.State != domain.RunRunning || turn.AcceptedAt == nil {
+		return false, nil
+	}
+	record, err := r.Idempotency(deliveryProofKey(turn))
+	if err != nil || record == nil {
+		return false, err
+	}
+	var proof deliveredContext
+	if err := json.Unmarshal(record.Result, &proof); err != nil {
+		return false, err
+	}
+	if proof.Scope != turn.Scope || proof.SessionID != turn.SessionID || proof.TaskID != turn.TaskID || proof.MemberID != turn.MemberID {
+		return false, domain.PreconditionFailed
+	}
+	return slices.Contains(proof.WorkInputIDs, inputID), nil
 }
 
 func readDeliveredContext(r domain.Reader, run domain.AgentRun, wake domain.Wakeup, delivery domain.Delivery) (deliveredContext, error) {
@@ -151,7 +169,7 @@ func compactionCandidates(r domain.Reader, session domain.Session) (deliveredCon
 			return lane, err
 		}
 		for _, run := range page.Items {
-			if run.Scope != session.Scope || run.SessionID != session.ID || run.Receipt == nil || run.AcceptedAt == nil ||
+			if run.Scope != session.Scope || run.TaskID != session.TaskID || run.SessionID != session.ID || run.Receipt == nil || run.AcceptedAt == nil ||
 				run.Receipt.NativeSessionID != session.NativeSessionID || !scheduler.ProvenTerminal(run.State) {
 				continue
 			}
@@ -159,7 +177,7 @@ func compactionCandidates(r domain.Reader, session domain.Session) (deliveredCon
 			if err != nil {
 				return lane, err
 			}
-			if wake.Scope != session.Scope || wake.MemberID != session.MemberID || usesTaskLocalContext(wake.Reason) {
+			if wake.Scope != session.Scope || wake.TaskID != session.TaskID || wake.MemberID != session.MemberID || usesTaskLocalContext(wake.Reason) {
 				continue
 			}
 			delivery, err := r.Delivery(session.Scope, run.DeliveryID)
@@ -194,8 +212,9 @@ func compactionCandidates(r domain.Reader, session domain.Session) (deliveredCon
 	return lane, nil
 }
 
-func exactSummaryEvidence(r domain.Reader, scope domain.Scope, taskID domain.ID, taskRevision int64,
+func exactSummaryEvidence(r domain.Reader, session domain.Session, taskID domain.ID, taskRevision int64,
 	sources []contextpack.Source, strict bool) ([]contextpack.SummaryEvidence, error) {
+	scope := session.Scope
 	messages := make([]domain.Message, 0, len(sources))
 	for _, source := range sources {
 		if source.Scope != scope {
@@ -213,6 +232,16 @@ func exactSummaryEvidence(r domain.Reader, scope domain.Scope, taskID domain.ID,
 		}
 		messages = append(messages, message)
 	}
+	if taskID == "" {
+		filtered, err := chatContextMessages(r, session, messages)
+		if err != nil {
+			return nil, err
+		}
+		if strict && len(filtered) != len(messages) {
+			return nil, domain.PreconditionFailed
+		}
+		messages = filtered
+	}
 	if _, err := sanitizePreparationMessages(r, scope, messages); err != nil {
 		return nil, err
 	}
@@ -224,6 +253,9 @@ func exactSummaryEvidence(r domain.Reader, scope domain.Scope, taskID domain.ID,
 }
 
 func compactionAuthority(r domain.Reader, session domain.Session, taskID domain.ID, taskRevision int64, assignment domain.ID) (string, error) {
+	if taskID != session.TaskID {
+		return "", domain.Forbidden
+	}
 	member, err := r.Member(session.Scope, session.MemberID)
 	if err != nil {
 		return "", err

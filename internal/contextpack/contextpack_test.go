@@ -12,7 +12,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-var scope = domain.Scope{ProjectID: "p", ChannelID: "c", ThreadID: "topic"}
+var scope = domain.Scope{ProjectID: "p", ChannelID: "c"}
 
 func message(sequence int64, content string) domain.Message {
 	return domain.Message{ID: domain.ID(fmt.Sprintf("m%d", sequence)), Scope: scope, Sequence: sequence, Content: content}
@@ -23,38 +23,37 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 	february := january.AddDate(0, 1, 0)
 	old := message(1, "原始约束已入持久状态")
 	old.CreatedAt = january
-	history := []domain.Message{old}
+	var history []domain.Message
 	for n := int64(2); n <= 201; n++ {
 		noise := message(n, "unrelated body")
-		noise.CreatedAt, noise.ThreadID = february, "noise"
+		noise.CreatedAt, noise.ChannelID = february, "noise"
 		history = append(history, noise)
 	}
-	movedOut := message(202, "unrelated after correction")
-	movedOut.EffectiveThreadID = "noise"
-	movedIn := message(203, "确切的新进展")
-	movedIn.ThreadID, movedIn.EffectiveThreadID = "noise", scope.ThreadID
+	outside := message(202, "unrelated channel")
+	outside.ChannelID = "noise"
+	related := message(203, "确切的新进展")
 	foreign := message(204, "foreign project body")
 	foreign.ProjectID = "other"
 	trigger := message(205, "继续处理")
 	trigger.ReplyToMessageID, trigger.QuoteExcerpt, trigger.QuotedSourceKind = "m202", "仅带指定原话", domain.SourceUser
 	in := Input{Scope: scope, Responsibility: "协调交付", Permissions: []string{"read"}, TaskID: "task", TaskRevision: 2,
-		History: append(history, movedOut, movedIn, foreign), Pending: []domain.Message{trigger},
-		ThreadState: []domain.ThreadFact{
-			{Scope: scope, Kind: domain.ThreadConstraint, Revision: 1, Content: "必须保留旧版本", SourceMessageID: old.ID, SourceSequence: old.Sequence, CoveredThroughMessageID: old.ID, CoveredThroughSequence: old.Sequence, ConfirmedAt: january},
-			{Scope: scope, TaskID: "task", TaskRevision: 1, Kind: domain.ThreadConstraint, Revision: 1, Content: "wrong revision", SourceSequence: 1},
+		History: append(history, outside, related, foreign), Pending: []domain.Message{trigger},
+		Facts: []domain.ContextFact{
+			{Scope: scope, TaskID: "task", TaskRevision: 2, Kind: domain.FactConstraint, Revision: 1, Content: "必须保留旧版本", SourceMessageID: old.ID, SourceSequence: old.Sequence, CoveredThroughMessageID: old.ID, CoveredThroughSequence: old.Sequence, ConfirmedAt: january},
+			{Scope: scope, TaskID: "task", TaskRevision: 1, Kind: domain.FactConstraint, Revision: 1, Content: "wrong revision", SourceSequence: 1},
 		},
 		Experience: []domain.ProjectExperience{
-			{ID: "e1", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", Decision: "适用经验"}},
+			{ID: "e1", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", TaskID: "task", Decision: "适用经验"}},
 			{ID: "e2", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", Decision: "曾用方案", TaskID: "task"}, RetiredAt: &february, Retirement: &domain.RetireExperienceInput{RetirementMessageID: "m203"}},
-			{ID: "e3", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", ThreadID: "noise", Decision: "irrelevant retired"}, RetiredAt: &february},
+			{ID: "e3", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", TaskID: "noise", Decision: "irrelevant retired"}, RetiredAt: &february},
 			{ID: "e4", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "private", Decision: "foreign experience"}},
-			{ID: "e5", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", ThreadID: scope.ThreadID, Decision: "已停用的话题方案"}, RetiredAt: &february, Retirement: &domain.RetireExperienceInput{RetirementMessageID: "m204"}},
+			{ID: "e5", ProjectID: "p", ExperienceInput: domain.ExperienceInput{ChannelID: "c", TaskID: "task", Decision: "已停用的方案"}, RetiredAt: &february, Retirement: &domain.RetireExperienceInput{RetirementMessageID: "m204"}},
 		}, MaxBytes: 8192}
 	data, err := Build(in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"必须保留旧版本", "确切的新进展", "仅带指定原话", "适用经验", "曾用方案", "已停用的话题方案", `"retirement_message_id":"m204"`} {
+	for _, text := range []string{"必须保留旧版本", "确切的新进展", "仅带指定原话", "适用经验", "曾用方案", "已停用的方案", `"retirement_message_id":"m204"`} {
 		if !bytes.Contains(data, []byte(text)) {
 			t.Errorf("missing %q in %s", text, data)
 		}
@@ -65,7 +64,7 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 		}
 	}
 	var last int
-	for _, key := range []string{`"scope":`, `"responsibility":`, `"permissions":`, `"thread_state":`, `"history":`, `"overflow":`, `"pending":`} {
+	for _, key := range []string{`"scope":`, `"responsibility":`, `"permissions":`, `"context_state":`, `"history":`, `"overflow":`, `"pending":`} {
 		at := bytes.Index(data, []byte(key))
 		if at < last {
 			t.Fatalf("key %s out of order: %s", key, data)
@@ -80,8 +79,10 @@ func TestCrossMonthNoiseIsolation(t *testing.T) {
 	}
 	in.Pending[0].Content = trigger.Content
 	in.AfterSequence = 206
+	in.History = []domain.Message{message(2, "本轮关联的旧原话")}
 	delta, err := Build(in)
 	if err != nil || !bytes.Contains(delta, []byte(`"after_sequence":206`)) || !bytes.Contains(delta, []byte("继续处理")) ||
+		!bytes.Contains(delta, []byte("本轮关联的旧原话")) ||
 		bytes.Contains(delta, []byte("必须保留旧版本")) || bytes.Contains(delta, []byte("确切的新进展")) {
 		t.Fatalf("delta=%s err=%v", delta, err)
 	}
@@ -132,10 +133,10 @@ func TestSummaryAnchorAndByteBudget(t *testing.T) {
 	}
 	in.History = nil
 	foreign := message(1, "foreign")
-	foreign.EffectiveThreadID = "other"
+	foreign.ChannelID = "other"
 	in.SummaryEvidence = []domain.Message{foreign}
 	if _, err = Build(in); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("summary used a different effective topic: %v", err)
+		t.Fatalf("summary used a different channel: %v", err)
 	}
 	in.SummaryEvidence = []domain.Message{message(1, "exact evidence")}
 	in.MaxBytes = 8192

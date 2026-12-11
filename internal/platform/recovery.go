@@ -22,47 +22,64 @@ func stoppedBeforeLaunch(t domain.Turn) bool {
 }
 
 func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domain.Turn) error {
-	w, err := tx.Wakeup(t.WakeupID)
-	if err != nil {
-		return err
-	}
-	w.UpdatedAt = now()
-	t.UpdatedAt = w.UpdatedAt
+	t.UpdatedAt = now()
+	state := domain.WakeupPending
 	if t.State == domain.RunCancelRequested {
 		t.State, t.Reason = domain.RunAbortedAfterCrash, "已取消，提供方未启动"
-		w.State = domain.WakeupSuppressed
+		state = domain.WakeupSuppressed
 	} else {
 		t.State, t.Reason = domain.RunNotStarted, "重启前未启动，已重新排队"
-		w.State = domain.WakeupPending
 	}
 	if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
 		return err
 	}
-	a, err := tx.TurnAttempt(t.ID)
-	if err != nil && !errors.Is(err, domain.NotFound) {
-		return err
-	}
-	if err == nil {
-		if w.State == domain.WakeupPending && a.ActorID == domain.LocalUser {
-			err = tx.RequeueUnstartedAttempt(a, t.UpdatedAt)
-		} else {
-			a.State, a.UpdatedAt, a.CancelRequestedAt = t.State, t.UpdatedAt, t.CancelRequestedAt
-			err = tx.SaveAttempt(a)
-			if w.State == domain.WakeupPending {
-				w.AttemptID = ""
-			}
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if err := tx.SaveWakeup(w); err != nil {
+	if err := requeueRunBatch(tx, t, state, nil); err != nil {
 		return err
 	}
 	if err := tx.ReleaseClaims(t.ID); err != nil {
 		return err
 	}
 	emit(events, domain.EventTurn, t.Scope, t.ID)
+	return nil
+}
+
+func requeueRunBatch(tx domain.Transaction, t domain.Turn, state domain.WakeupState, retryAt *time.Time) error {
+	a, err := tx.TurnAttempt(t.ID)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	preserveAttempt := a.ID != "" && a.ActorID == domain.LocalUser && state == domain.WakeupPending
+	if a.ID != "" {
+		if preserveAttempt {
+			err = tx.RequeueUnstartedAttempt(a, t.UpdatedAt)
+		} else {
+			a.State, a.UpdatedAt, a.CancelRequestedAt = t.State, t.UpdatedAt, t.CancelRequestedAt
+			err = tx.SaveAttempt(a)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	wakeups, err := tx.TurnWakeups(t.ID)
+	if err != nil {
+		return err
+	}
+	for _, wake := range wakeups {
+		wake.State, wake.UpdatedAt = state, t.UpdatedAt
+		if state == domain.WakeupPending {
+			wake.RetryOfTurnID = t.ID
+			if !preserveAttempt {
+				wake.AttemptID = ""
+			}
+			if retryAt != nil {
+				wake.RetryCount++
+				wake.NotBefore = retryAt
+			}
+		}
+		if err := tx.SaveWakeup(wake); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -84,16 +101,6 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 			if scheduler.Active(previous.State) {
 				return a, domain.Conflict
 			}
-		}
-		if in.ThreadID == "" {
-			in.ThreadID = t.ThreadID
-		}
-		scope, err = threadScope(tx, scope, in.ThreadID)
-		if err != nil {
-			return a, err
-		}
-		if _, err := tx.Task(scope, id); err != nil {
-			return a, err
 		}
 		if _, err := taskAuthority(tx, scope, t); err != nil {
 			return a, err
@@ -552,12 +559,14 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if err := updateAttempt(tx, t); err != nil {
 			return out, err
 		}
-		w, err := tx.Wakeup(t.WakeupID)
+		if err := settleRunBatch(tx, t, domain.WakeupSettled); err != nil {
+			return out, err
+		}
+		wake, err := tx.Wakeup(t.WakeupID)
 		if err != nil {
 			return out, err
 		}
-		w.State, w.UpdatedAt = domain.WakeupSettled, at
-		if err := tx.SaveWakeup(w); err != nil {
+		if err := settleDelegationBatches(tx, events, t, wake, t.State); err != nil {
 			return out, err
 		}
 		if err := tx.ReleaseClaims(t.ID); err != nil {

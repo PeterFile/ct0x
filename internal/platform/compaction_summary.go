@@ -46,7 +46,7 @@ func (s *Service) compactWithSummary(ctx context.Context, session domain.Session
 		})
 		if errors.Is(err, domain.PreconditionFailed) {
 			result.State = domain.CompactionFailed
-			return s.observeCompactionStop(ctx, session, result, "压缩期间话题上下文已变化")
+			return s.observeCompactionStop(ctx, session, result, "压缩期间会话上下文已变化")
 		}
 		return err
 	}
@@ -118,7 +118,7 @@ func (s *Service) compactWithSummary(ctx context.Context, session domain.Session
 	if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.NotFound) ||
 		errors.Is(err, domain.PreconditionFailed) || errors.Is(err, contextpack.ErrInvalid) {
 		result.State = domain.CompactionFailed
-		return s.observeCompactionStop(ctx, session, result, "摘要生成期间授权、话题或来源已变化")
+		return s.observeCompactionStop(ctx, session, result, "摘要生成期间授权或来源已变化")
 	}
 	return err
 }
@@ -135,7 +135,7 @@ func prepareStructuredCompaction(r domain.Reader, session domain.Session) (struc
 	if err != nil {
 		return structuredCompaction{}, err
 	}
-	evidence, err := exactSummaryEvidence(r, session.Scope, lane.TaskID, lane.TaskRevision, lane.Sources, false)
+	evidence, err := exactSummaryEvidence(r, session, lane.TaskID, lane.TaskRevision, lane.Sources, false)
 	if err != nil {
 		return structuredCompaction{}, err
 	}
@@ -242,7 +242,7 @@ func verifyCompactionAuthority(r domain.Reader, session domain.Session, snapshot
 			return nil, domain.PreconditionFailed
 		}
 	}
-	return exactSummaryEvidence(r, session.Scope, snapshot.TaskID, snapshot.TaskRevision, sources, true)
+	return exactSummaryEvidence(r, session, snapshot.TaskID, snapshot.TaskRevision, sources, true)
 }
 
 func compactionContextRevision(session domain.Session) string {

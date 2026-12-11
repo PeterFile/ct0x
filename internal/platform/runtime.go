@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,6 +88,9 @@ func (s *Service) Start(ctx context.Context) error {
 			emit(events, domain.EventTurn, t.Scope, t.ID)
 			recovery = append(recovery, t)
 		}
+		if err := recoverMessageSteers(tx, events); err != nil {
+			return err
+		}
 		if err := recoverTerminals(tx, events); err != nil {
 			return err
 		}
@@ -103,13 +107,13 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.runtime = ctx
-	s.messageRouteRecovery.Store(true)
 	s.wg.Go(func() {
-		defer s.messageRouteRecovery.Store(false)
 		if err := s.recoverMessageRoutes(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("普通消息路由恢复失败", "error", err)
 		}
 	})
+	s.wg.Go(func() { s.scheduleSteers(ctx) })
+	s.wg.Go(func() { s.reconcileInterruptedChats(ctx) })
 	skillState := make(skillScanState)
 	if err := s.scanSkillCatalog(ctx, skillState); err != nil {
 		slog.Warn("技能目录读取失败", "error", err)
@@ -192,8 +196,8 @@ func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 	}
 
 	type sessionKey struct {
-		scope  domain.Scope
-		member domain.ID
+		scope        domain.Scope
+		member, task domain.ID
 	}
 	started := make(map[sessionKey]struct{})
 	var after domain.Wakeup
@@ -206,7 +210,7 @@ func (s *Service) scheduleWakeups(ctx context.Context, batch int) {
 		}
 		for _, w := range queue {
 			after = w
-			key := sessionKey{scope: w.Scope, member: w.MemberID}
+			key := sessionKey{scope: w.Scope, member: w.MemberID, task: w.TaskID}
 			if _, ok := started[key]; ok {
 				continue
 			}
@@ -284,7 +288,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return domain.Conflict
 		}
 		for _, turn := range active {
-			if turn.Scope == w.Scope && turn.MemberID == w.MemberID {
+			if turn.Scope == w.Scope && turn.MemberID == w.MemberID && turn.TaskID == w.TaskID {
 				return domain.Conflict
 			}
 		}
@@ -371,6 +375,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					}
 				}
 				for _, t := range active {
+					if t.TaskID != w.TaskID {
+						continue
+					}
 					existing, err := tx.Wakeup(t.WakeupID)
 					if err != nil {
 						return err
@@ -450,9 +457,15 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				return suppress()
 			}
 		}
-		if _, err := tx.Message(w.Scope, del.MessageID); errors.Is(err, domain.NotFound) {
+		trigger, err := tx.Message(w.Scope, del.MessageID)
+		if errors.Is(err, domain.NotFound) {
 			return suppress()
-		} else if err != nil {
+		}
+		if err != nil {
+			return err
+		}
+		batch, through, err := pendingRunBatch(tx, w, trigger)
+		if err != nil {
 			return err
 		}
 		var grants []domain.WorkspaceGrant
@@ -469,7 +482,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 		}
 		at := now()
-		session, err := tx.MemberSession(w.Scope, w.MemberID)
+		session, err := tx.MemberSession(w.Scope, w.MemberID, w.TaskID)
 		if err != nil && !errors.Is(err, domain.NotFound) {
 			return err
 		}
@@ -477,8 +490,8 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return domain.Conflict
 		}
 		if session.ID == "" || (session.ProviderID != member.ProviderID && !usesTaskLocalContext(w.Reason)) {
-			session = domain.Session{ID: newID(), Scope: w.Scope, MemberID: w.MemberID, ProviderID: member.ProviderID,
-				CompactionState: domain.CompactionIdle, ResumedFromID: session.ID, CreatedAt: at, UpdatedAt: at}
+			session = domain.Session{ID: newID(), Scope: w.Scope, MemberID: w.MemberID, TaskID: w.TaskID, ProviderID: member.ProviderID,
+				Generation: session.Generation + 1, CompactionState: domain.CompactionIdle, ResumedFromID: session.ID, CreatedAt: at, UpdatedAt: at}
 			if err := tx.SaveSession(session); err != nil {
 				return err
 			}
@@ -490,7 +503,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 		}
 		turn := domain.Turn{ID: newID(), Scope: w.Scope, SessionID: session.ID, MemberID: w.MemberID, DeliveryID: w.DeliveryID,
-			WakeupID: w.ID, ClaimToken: string(newID()) + string(newID()), State: domain.RunStarting,
+			TaskID: w.TaskID, ContextThrough: through, WakeupID: w.ID, ClaimToken: string(newID()) + string(newID()), State: domain.RunStarting,
 			Process: process, CreatedAt: at, UpdatedAt: at}
 		if err := tx.InsertTurn(turn); err != nil {
 			return err
@@ -556,8 +569,8 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				}
 			}
 		}
-		w.State, w.UpdatedAt = domain.WakeupClaimed, at
-		if err := tx.SaveWakeup(w); err != nil {
+		batch[0] = w
+		if err := claimRunBatch(tx, turn, batch); err != nil {
 			return err
 		}
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
@@ -671,6 +684,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 	if err == nil {
 		plan, err = s.prepareRun(ctx, job)
+		if err == nil && plan.session.ID != "" {
+			job.session, job.turn.SessionID = plan.session, plan.session.ID
+		}
 		var budget *contextpack.BudgetError
 		if errors.As(err, &budget) {
 			receipt.Reason = budget.Error()
@@ -794,6 +810,7 @@ func (s *Service) publishProviderActivity(job run, event domain.ProviderEvent) {
 	if event.AcceptedAt != nil {
 		update.State = domain.RunRunning
 	}
+	update.Steerable = s.runCanSteer(job)
 	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, update)
 }
 
@@ -1002,7 +1019,7 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 		if err != nil {
 			return err
 		}
-		if t.ClaimToken != job.turn.ClaimToken || (t.State != domain.RunStarting && t.State != domain.RunRunning && t.State != domain.RunCancelRequested) {
+		if t.ClaimToken != job.turn.ClaimToken || t.SessionID != job.session.ID || (t.State != domain.RunStarting && t.State != domain.RunRunning && t.State != domain.RunCancelRequested) {
 			return domain.PreconditionFailed
 		}
 		if isDiscussionWake(job.wakeup.Reason) && t.Process.PID == 0 && t.AcceptedAt == nil && (e.Process != nil || e.AcceptedAt != nil) {
@@ -1052,16 +1069,15 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 			if t.State != domain.RunCancelRequested {
 				t.State = domain.RunRunning
 			}
-			if err := tx.AcceptDelivery(t.DeliveryID, *e.AcceptedAt); err != nil {
+			if err := acceptRunBatch(tx, events, t, *e.AcceptedAt); err != nil {
 				return err
 			}
-			if err := saveContextProgress(tx, t, e.NativeSessionID, plan.sequence, plan.revision, job.session.ContextRevision); err != nil {
+			if err := saveContextProgress(tx, t, e.NativeSessionID, plan.sequence, plan.revision, job.session); err != nil {
 				return err
 			}
 			if err := recordDeliveredContext(tx, t, e.NativeSessionID, plan.delivered); err != nil {
 				return err
 			}
-			emit(events, domain.EventDelivery, t.Scope, t.DeliveryID)
 		}
 		t.UpdatedAt = now()
 		if err := tx.UpdateTurn(t, job.turn.ClaimToken); err != nil {
@@ -1075,7 +1091,7 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 	})
 }
 
-func saveContextProgress(tx domain.Transaction, t domain.Turn, native string, sequence int64, revision, expected string) error {
+func saveContextProgress(tx domain.Transaction, t domain.Turn, native string, sequence int64, revision string, expected domain.Session) error {
 	if revision == "" {
 		return nil
 	}
@@ -1083,7 +1099,7 @@ func saveContextProgress(tx domain.Transaction, t domain.Turn, native string, se
 	if err != nil {
 		return err
 	}
-	if session.ContextRevision != expected {
+	if session.Generation != expected.Generation || session.ContextRevision != expected.ContextRevision {
 		return nil
 	}
 	session.NativeSessionID, session.ContextRevision = native, revision
@@ -1217,16 +1233,15 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			t.State, t.Receipt = receipt.State, &receipt
 			if t.AcceptedAt == nil && receipt.AcceptedAt != nil {
 				t.AcceptedAt = receipt.AcceptedAt
-				if err := tx.AcceptDelivery(t.DeliveryID, *t.AcceptedAt); err != nil {
+				if err := acceptRunBatch(tx, events, t, *t.AcceptedAt); err != nil {
 					return err
 				}
-				if err := saveContextProgress(tx, t, receipt.NativeSessionID, plan.sequence, plan.revision, job.session.ContextRevision); err != nil {
+				if err := saveContextProgress(tx, t, receipt.NativeSessionID, plan.sequence, plan.revision, job.session); err != nil {
 					return err
 				}
 				if err := recordDeliveredContext(tx, t, receipt.NativeSessionID, plan.delivered); err != nil {
 					return err
 				}
-				emit(events, domain.EventDelivery, t.Scope, t.DeliveryID)
 			}
 			if receipt.Text != "" && receipt.State == domain.RunSucceeded && !usesTaskLocalContext(job.wakeup.Reason) {
 				current := true
@@ -1235,7 +1250,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					if err != nil {
 						return err
 					}
-					current = task.Revision == job.attempt.TaskRevision && task.Status != domain.TaskCancelled && task.Status != domain.TaskHandoverPending
+					current = task.Revision == job.attempt.TaskRevision && task.Assignment != nil &&
+						task.Assignment.ID == job.attempt.AssignmentID && task.Status != domain.TaskCancelled &&
+						task.Status != domain.TaskHandoverPending
 				}
 				discussing := isDiscussionWake(job.wakeup.Reason)
 				if current && discussing {
@@ -1288,7 +1305,17 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		if err := tx.UpdateTurn(t, job.turn.ClaimToken); err != nil {
 			return err
 		}
-		if err := updateAttempt(tx, t); err != nil {
+		retry := terminal && receipt.State == domain.RunNotStarted && t.AcceptedAt == nil && t.CancelRequestedAt == nil &&
+			len(ops) == 0 && job.attempt.Worktree == nil && plan.request.NativeScope == nil && job.wakeup.RetryCount < 3 &&
+			receipt.Provider != nil && (receipt.Provider.Outcome == domain.ModelNetworkFailure || receipt.Provider.Outcome == domain.ModelRateLimited)
+		if retry {
+			delay := time.Second * (1 << job.wakeup.RetryCount)
+			jitter := rand.N(delay / 4)
+			next := t.UpdatedAt.Add(delay + jitter)
+			if err := requeueRunBatch(tx, t, domain.WakeupPending, &next); err != nil {
+				return err
+			}
+		} else if err := updateAttempt(tx, t); err != nil {
 			return err
 		}
 		if terminal {
@@ -1304,27 +1331,13 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					}
 				}
 			}
-			if receipt.State == domain.RunSucceeded && job.attempt.ID != "" && len(plan.workInputs) != 0 {
-				task, err := tx.Task(t.Scope, job.attempt.TaskID)
-				if err != nil {
+			if !retry {
+				if err := settleRunBatch(tx, t, domain.WakeupSettled); err != nil {
 					return err
 				}
-				if task.Revision == job.attempt.TaskRevision && task.Mandate != nil && task.Assignment != nil && task.Assignment.ID == job.attempt.AssignmentID {
-					for _, input := range plan.workInputs {
-						if err := tx.ConsumeWorkInput(t.Scope, input, t.ID, job.attempt.ID, t.UpdatedAt); err != nil {
-							return err
-						}
-					}
-					emit(events, domain.EventTask, t.Scope, task.ID)
+				if err := settleDelegationBatches(tx, events, t, job.wakeup, t.State); err != nil {
+					return err
 				}
-			}
-			w, err := tx.Wakeup(t.WakeupID)
-			if err != nil {
-				return err
-			}
-			w.State, w.UpdatedAt = domain.WakeupSettled, t.UpdatedAt
-			if err := tx.SaveWakeup(w); err != nil {
-				return err
 			}
 			if err := tx.ReleaseClaims(t.ID); err != nil {
 				return err

@@ -74,9 +74,10 @@ func TestStructuredSummaryRoundTripRequiresCurrentEvidence(t *testing.T) {
 	if err := VerifySummary(stored, snapshot, changed); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("source drift error = %v", err)
 	}
-	changed[0].Message.EffectiveThreadID = "moved-topic"
+	changed[0].Message = evidence[0].Message
+	changed[0].Message.ChannelID = "foreign-channel"
 	if err := VerifySummary(stored, snapshot, changed); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("topic correction error = %v", err)
+		t.Fatalf("channel drift error = %v", err)
 	}
 	unauthorized := snapshot
 	unauthorized.AuthorityRevision = "revoked"
