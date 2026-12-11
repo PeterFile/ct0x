@@ -50,8 +50,14 @@ func admitChat(tx domain.Transaction, events *[]domain.Event, source domain.Mess
 }
 
 func admitChatProposal(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, route routeproposal.Proposal) (*domain.Decision, *domain.Task, error) {
-	if !localRouteTextInScope(source.Scope, source) || source.WorkHold || route.Intent == routeproposal.DiscussOnly ||
-		route.Intent == routeproposal.HoldWork {
+	if !localRouteTextInScope(source.Scope, source) || route.Intent == routeproposal.DiscussOnly || route.Intent == routeproposal.HoldWork {
+		return nil, nil, domain.Forbidden
+	}
+	blocked, err := chatWorkBlocked(tx, source)
+	if err != nil {
+		return nil, nil, err
+	}
+	if blocked {
 		return nil, nil, domain.Forbidden
 	}
 	record := admissionRecord(source)
@@ -398,6 +404,14 @@ func explicitChatAuthority(r domain.Reader, source domain.Message, p domain.Poli
 		return false, nil, nil
 	}
 	return true, []domain.ID{matched[0].ID}, nil
+}
+
+func firstWorkDirective(text string) string {
+	directive, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	if end := strings.IndexAny(directive, "。；;！？?!"); end >= 0 {
+		return directive[:end]
+	}
+	return directive
 }
 
 func explicitWorkDirective(text string) bool {

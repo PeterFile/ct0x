@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -36,11 +37,12 @@ type messageRouteFacts struct {
 }
 
 type chatRouteSetup struct {
-	project domain.Project
-	channel domain.Channel
-	node    *executionNode
-	policy  domain.Policy
-	quote   domain.Message
+	project     domain.Project
+	channel     domain.Channel
+	node        *executionNode
+	policy      domain.Policy
+	quote       domain.Message
+	workBlocked bool
 }
 
 func (r chatRouteSetup) channelScope() domain.Scope {
@@ -68,6 +70,10 @@ func (s *Service) chatRouteSetup(r domain.Reader, m domain.Message) (setup chatR
 		return setup, err
 	}
 	setup.quote, err = loadRouteQuote(r, m.Scope, m.ReplyToMessageID)
+	if err != nil {
+		return setup, err
+	}
+	setup.workBlocked, err = chatWorkBlocked(r, m)
 	return setup, err
 }
 
@@ -307,10 +313,12 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	}
 	proposal := &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: source.TaskID,
 		Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
-	if source.WorkHold {
+	var action string
+	if setup.workBlocked {
 		proposal.Intent = routeproposal.DiscussOnly
+	} else {
+		action = linkedTaskAction(source)
 	}
-	action := linkedTaskAction(source)
 	if action == "handoff" && len(members) != 1 {
 		detail := "请选择一位可接手的频道成员"
 		if explicit && len(members) == 0 {
@@ -364,19 +372,127 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members)
 }
 
+const currentWorkPrefix = `(?:(?:本次|本轮|这次|这轮|现在|目前|暂时|暂且|请|先)\s*)*`
+
+var workPauseDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:(?:不要|别|暂停|不)(?:执行|动手|开工|开始(?:做|修|执行)|派工)(?:[吧呀]|一下|(?:本次|这次|这项|该)?(?:任务|工作|修复))?$|(?:等我|待我)(?:确认|批准|同意)(?:后|之后)?再(?:执行|动手|开工|开始(?:做|修|执行)|派工)(?:[吧呀])?$)`)
+var discussionOnlyDirective = regexp.MustCompile(`^` + currentWorkPrefix + `(?:只讨论|仅讨论|只做讨论)`)
+
 func explicitDiscussionOnly(text string) bool {
-	text = strings.ToLower(strings.TrimSpace(text))
-	for _, phrase := range []string{"只讨论", "仅讨论", "只做讨论", "先只讨论", "这次只讨论", "这轮只讨论", "暂时只讨论", "现在只讨论", "本轮只讨论", "先讨论，不要", "discussion only", "just discuss", "let's only discuss"} {
-		if strings.HasPrefix(text, phrase) {
+	if executionPermissionQuestion(text) {
+		return true
+	}
+	return currentWorkClause(text, func(clause string) bool {
+		return discussionOnlyDirective.MatchString(clause) || strings.HasPrefix(clause, "discussion only") ||
+			strings.HasPrefix(clause, "just discuss") || strings.HasPrefix(clause, "let's only discuss")
+	})
+}
+
+func executionPermissionQuestion(text string) bool {
+	text = strings.TrimSpace(directoryQuotes.ReplaceAllString(text, " "))
+	end := strings.IndexAny(text, "？?")
+	if end == -1 || strings.ContainsAny(text[:end], "。；;！\n") {
+		return false
+	}
+	question := strings.TrimSpace(text[:end])
+	return strings.HasSuffix(question, "可以吗") || strings.HasPrefix(question, "要先等确认再") ||
+		strings.HasPrefix(question, "是否需要先确认再")
+}
+
+func explicitWorkHold(text string) bool {
+	return currentWorkClause(text, func(clause string) bool {
+		return workPauseDirective.MatchString(clause) || clause == "do not start yet" || clause == "don't start yet" ||
+			clause == "do not execute yet" || clause == "don't execute yet" || clause == "hold off for now"
+	})
+}
+
+func currentWorkClause(text string, match func(string) bool) bool {
+	text = strings.ToLower(directoryQuotes.ReplaceAllString(text, " "))
+	for _, sentence := range strings.FieldsFunc(text, func(r rune) bool {
+		return strings.ContainsRune("。；！!？?;\n", r)
+	}) {
+		suppressed := false
+		clauses := strings.FieldsFunc(sentence, func(r rune) bool { return r == '，' || r == ',' })
+		for i, clause := range clauses {
+			clause = strings.TrimSpace(strings.Trim(strings.TrimSpace(clause), "（()）"))
+			if strings.HasPrefix(clause, "如果") || strings.HasPrefix(clause, "若") ||
+				strings.HasPrefix(clause, "旧例") || strings.HasPrefix(clause, "上次") ||
+				strings.Contains(clause, "上次说") || strings.Contains(clause, "当时说") || strings.Contains(clause, "刚才说") {
+				suppressed = true
+			}
+			if strings.HasPrefix(clause, "本轮") || strings.HasPrefix(clause, "这次") || strings.HasPrefix(clause, "现在") {
+				suppressed = false
+			}
+			if suppressed || strings.HasSuffix(clause, "吗") || strings.Contains(clause, "是上次的要求") ||
+				(i+1 < len(clauses) && strings.HasPrefix(strings.TrimSpace(clauses[i+1]), "是上次的要求")) {
+				continue
+			}
+			if match(clause) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func chatOnlyMessage(source domain.Message) bool {
+	return source.SourceKind == domain.SourceUser && source.SenderID == domain.LocalUser &&
+		(source.WorkHold || explicitDiscussionOnly(source.Content))
+}
+
+func chatWorkBlocked(r domain.Reader, source domain.Message) (bool, error) {
+	if chatOnlyMessage(source) {
+		return true, nil
+	}
+	if source.ReplyToMessageID == "" || explicitlyContinuesHeldWork(source) {
+		return false, nil
+	}
+	return referencesChatOnlyMessage(r, source)
+}
+
+func explicitlyContinuesHeldWork(source domain.Message) bool {
+	if linkedTaskAction(source) != "" {
+		return true
+	}
+	directive := firstWorkDirective(source.Content)
+	if isProgressOnly(source.Content) || strings.HasSuffix(directive, "吗") {
+		return false
+	}
+	for _, prefix := range []string{"请开始执行", "现在开始执行", "请立即执行", "请开始修", "现在开始修",
+		"按刚才讨论的开始执行", "按刚才讨论的开始修", "按刚才讨论的开始做"} {
+		if strings.HasPrefix(directive, prefix) {
 			return true
 		}
 	}
 	return false
 }
 
+func referencesChatOnlyMessage(r domain.Reader, source domain.Message) (bool, error) {
+	for depth := 0; source.ReplyToMessageID != ""; depth++ {
+		if depth == 64 {
+			return true, nil
+		}
+		quote, err := r.Message(source.Scope, source.ReplyToMessageID)
+		if err != nil {
+			return false, err
+		}
+		if quote.Sequence >= source.Sequence {
+			return false, domain.PreconditionFailed
+		}
+		if chatOnlyMessage(quote) {
+			return true, nil
+		}
+		if quote.SourceKind == domain.SourceUser && quote.SenderID == domain.LocalUser &&
+			explicitlyContinuesHeldWork(quote) {
+			return false, nil
+		}
+		source = quote
+	}
+	return false, nil
+}
+
 func linkedTaskAction(source domain.Message) string {
 	body := strings.TrimSpace(source.Content)
-	if source.TaskID == "" || source.WorkHold || strings.ContainsAny(body, "？?") {
+	if source.TaskID == "" || chatOnlyMessage(source) || strings.ContainsAny(body, "？?") {
 		return ""
 	}
 	for _, clause := range strings.FieldsFunc(body, func(r rune) bool {
@@ -385,7 +501,8 @@ func linkedTaskAction(source domain.Message) string {
 		clause = strings.TrimSpace(clause)
 		if strings.HasPrefix(clause, "补充约束") || strings.HasPrefix(clause, "补充要求") || strings.HasPrefix(clause, "补要求") ||
 			strings.HasPrefix(clause, "补个要求") || strings.HasPrefix(clause, "验收改为") ||
-			strings.HasPrefix(clause, "约束：") || strings.HasPrefix(clause, "约束:") {
+			strings.HasPrefix(clause, "约束：") || strings.HasPrefix(clause, "约束:") ||
+			strings.HasPrefix(clause, "新增约束：") || strings.HasPrefix(clause, "新增约束:") {
 			return "supplement"
 		}
 		if strings.Contains(clause, "不要") || strings.Contains(clause, "不用") || strings.Contains(clause, "暂不") ||
@@ -412,10 +529,10 @@ func (s *Service) commitProposedRoute(tx domain.Transaction, events *[]domain.Ev
 		proposal = &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: source.TaskID,
 			Speakers: proposal.Speakers, Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
 	}
-	if proposal != nil && proposal.Intent == routeproposal.Clarify && !source.WorkHold {
+	if proposal != nil && proposal.Intent == routeproposal.Clarify && !setup.workBlocked {
 		return clarifyMessageRoute(tx, events, intent, source, setup.policy, proposal.Clarification, proposal)
 	}
-	if source.WorkHold {
+	if setup.workBlocked {
 		proposal = &routeproposal.Proposal{Intent: routeproposal.DiscussOnly, TaskID: source.TaskID,
 			Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
 		if eval.Proposal != nil {

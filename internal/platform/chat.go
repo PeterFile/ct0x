@@ -109,7 +109,7 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 		ID: newID(), Scope: scope, SenderID: actor, SourceKind: kind, Content: in.Content,
 		ReplyToMessageID: quote.ID, QuoteExcerpt: string(excerpt), QuotedSourceKind: quote.SourceKind,
 		RecipientMemberIDs: discussionRecipients(in.RecipientMemberIDs), TaskID: taskID, CreatedAt: now(),
-		WorkHold: kind == domain.SourceUser && explicitDiscussionOnly(in.Content),
+		WorkHold: kind == domain.SourceUser && explicitWorkHold(in.Content),
 	})
 	if err == nil {
 		emit(events, domain.EventMessage, scope, out.Message.ID)
