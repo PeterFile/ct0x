@@ -26,6 +26,7 @@ func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
 			f := newCSVFixture(t)
 			owner := f.member(t, "导出开发", domain.Permanent)
 			peer := f.member(t, "兼容验证", domain.Permanent)
+			other := f.member(t, "历史版本维护", domain.Permanent)
 			policy := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
 				AllowAutoText: true, CoordinatorMemberID: owner.ID, MaxInviteHops: 2, DiscussionBudget: scenario.limit}
 			if _, err := f.s.SavePolicy(f.ctx, f.scope, policy, csvKey("root budget policy")); err != nil {
@@ -106,10 +107,10 @@ func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
 			}
 			chat.finish <- "已安排修复"
 			work := waitRun(owner.ID, task.ID)
-			delegate := func(keyText, question string) domain.WorkDelegation {
+			delegate := func(recipient domain.ID, keyText, question string) domain.WorkDelegation {
 				t.Helper()
 				in := domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: keyText}, TaskID: task.ID,
-					DelegationInput: domain.DelegationInput{DelegateMemberID: peer.ID, Question: question}}
+					DelegationInput: domain.DelegationInput{DelegateMemberID: recipient, Question: question}}
 				out, err := f.s.CallMemberTool(f.ctx, work.id,
 					domain.MemberCall{Name: domain.ToolDelegateWork, Input: in, PayloadSHA256: csvKey(keyText).PayloadSHA256})
 				if err != nil {
@@ -117,12 +118,16 @@ func TestRootBudgetSharesDiscussionAndDelegation(t *testing.T) {
 				}
 				return out.(domain.WorkDelegation)
 			}
-			if out := delegate("root budget first delegation", "请核对列顺序"); out.ID == "" || out.Status != "active" {
+			if out := delegate(peer.ID, "root budget first delegation", "请核对列顺序"); out.ID == "" || out.Status != "active" {
 				t.Fatalf("remaining budget did not start first delegation: %+v", out)
 			}
-			if out := delegate("root budget second delegation", "请再核对旧表头"); out.ID != "" ||
+			if out := delegate(peer.ID, "root budget second delegation", "请再核对旧表头"); out.ID != "" ||
 				out.Status != "budget_exhausted" || !strings.Contains(out.Notice, scenario.reason) {
 				t.Fatalf("second delegation was not stopped by the original discussion: %+v", out)
+			}
+			if out := delegate(other.ID, "root budget another recipient", "请切换人员继续核对"); out.ID != "" ||
+				out.Status != "budget_exhausted" || !strings.Contains(out.Notice, scenario.reason) {
+				t.Fatalf("a different recipient bypassed the exhausted root: %+v", out)
 			}
 			work.finish <- "已保留检查进度"
 

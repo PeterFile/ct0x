@@ -111,16 +111,14 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			return err
 		}
 	}
+	partial := outcome == "" && len(recipients) > limit
 	if outcome != "" {
 		recipients = nil
 	} else {
 		outcome = "scheduled"
-		if len(recipients) > limit {
+		if partial {
 			outcome = "wake_budget_partial"
 			recipients = recipients[:limit]
-			if err := recordDiscussionBudgetStop(tx, events, base, sent.Message.TaskID, "定向唤醒次数已达上限"); err != nil {
-				return err
-			}
 		}
 	}
 	event.Kind, event.RecipientID = domain.DiscussionReply, fallback
@@ -151,6 +149,11 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			}
 		}
 		sent.Deliveries = append(sent.Deliveries, d)
+	}
+	if partial {
+		if err := recordDiscussionBudgetStop(tx, events, base, sent.Message.TaskID, "定向唤醒次数已达上限"); err != nil {
+			return err
+		}
 	}
 	if event.RelatedInvitationID == "" && event.DeliveryID == "" {
 		event.Kind, event.RecipientID = domain.DiscussionResolve, ""

@@ -135,6 +135,15 @@ func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activi
 	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, string, error) {
 	activity.DeliveryID, activity.ActorID, activity.RecipientID = "", actor, recipient
 	activity.Directed = kind != rootBudgetFollowup
+	if activity.Directed {
+		notice, err := tx.Message(activity.Scope, rootBudgetNoticeID(activity.RootMessageID))
+		if err == nil {
+			return activity, notice.Content, nil
+		}
+		if !errors.Is(err, domain.NotFound) {
+			return activity, "", err
+		}
+	}
 	switch kind {
 	case rootBudgetDiscussion:
 		activity.DiscussionHops++
@@ -190,7 +199,7 @@ func recordDiscussionBudgetStop(tx domain.Transaction, events *[]domain.Event, a
 
 func recordRootBudgetStop(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, task domain.ID,
 	reason string, usage domain.RootBudgetUsage) error {
-	id := domain.ID("root-budget-" + hash(string(activity.RootMessageID)+"\x00"+reason))
+	id := rootBudgetNoticeID(activity.RootMessageID)
 	if _, err := tx.Message(activity.Scope, id); !errors.Is(err, domain.NotFound) {
 		return err
 	}
@@ -203,4 +212,8 @@ func recordRootBudgetStop(tx domain.Transaction, events *[]domain.Event, activit
 	}
 	emit(events, domain.EventMessage, m.Scope, m.ID)
 	return nil
+}
+
+func rootBudgetNoticeID(root domain.ID) domain.ID {
+	return domain.ID("root-budget-" + hash(string(root)))
 }
