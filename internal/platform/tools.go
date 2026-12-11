@@ -732,8 +732,17 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 			return domain.MessageResult{}, err
 		}
 	}
-	sent, err := sendMessage(tx, events, a.turn.Scope, domain.MessageInput{Content: in.Content, ReplyToMessageID: in.ReplyToMessageID, RecipientMemberIDs: recipients},
-		a.member.ID, domain.SourceMember)
+	if a.task.ID != "" && in.ReplyToMessageID != "" {
+		messages, err := tx.TaskHistory(a.turn.Scope, a.task.ID, domain.HistoryQuery{MessageID: in.ReplyToMessageID})
+		if err != nil {
+			return domain.MessageResult{}, err
+		}
+		if len(messages.Items) != 1 || messages.Items[0].ID != in.ReplyToMessageID {
+			return domain.MessageResult{}, domain.NotFound
+		}
+	}
+	sent, err := sendMessage(tx, events, a.turn.Scope, domain.MessageInput{Content: in.Content, ReplyToMessageID: in.ReplyToMessageID,
+		RecipientMemberIDs: recipients, TaskID: a.task.ID}, a.member.ID, domain.SourceMember)
 	if err != nil {
 		return sent, err
 	}
