@@ -1,33 +1,3 @@
--- Agent Workspace Converged Target Domain Model Schema (target_v1 / user_version=100)
--- Design basis:
---   * WAL + synchronous=FULL (CLI escape hatch --sqlite-sync=full|normal) +
---     foreign_keys=1 + busy_timeout=5000 + wal_autocheckpoint=1000 + _txlock=immediate.
---   * SQL enforces structural invariants only: PKs, composite project/channel-scoped FKs, UNIQUE/CHECK constraints,
---     partial unique concurrency/handover indexes, targeted covering indexes, and single-table immutability
---     and revocation triggers.
---   * Core PRD.md invariants enforced structurally:
---       - `projects.root_path` is NOT unique; `projects.default_policy_tier` defaults to `chat_only` (Decision 2C).
---       - `channels` enforces `UNIQUE(project_id, name)` and composite FK scoping across every child entity.
---       - `channel_policies` provides versioned channel/thread policy overrides, coordinator & worker allowlist bindings.
---       - `mandates` provides immutable versioned authorization records with non-restorable revocation (`PRD.md#L221-L235`).
---       - `workspace_grants` and `artifact_read_grants` separate resource grants from mandates and directory paths.
---       - `threads`, `task_thread_links` (M:N), and `thread_state_revisions` (with explicit head & coverage position)
---         preserve cross-month handover and 200-noise isolation (`PRD.md#L32, L304, L386-L397`).
---       - `messages` (with selective `reply_to_message_id` quote columns) is separated from `deliveries` and `wakeups`.
---       - `turns` enforces at most 1 active turn per `session_id` and per `(project_id, channel_id, thread_id, member_id)`
---         via partial UNIQUE indexes, and persists `external_pid`, `external_pgid`, `external_process_started_at`,
---         and `external_boot_id` to prevent PID reuse during crash reconciliation.
---       - `skill_snapshots`, `turn_skill_bindings`, and `run_explanations` pin in-flight skill versions and store
---         immutable public run explanations.
---       - `tasks` supports `handover_pending` (Decision 3C) and terminal `cancelled` (`PRD.md#L234`);
---         `assignments` enforces a partial UNIQUE index on `task_id WHERE status = 'active'` so handover preserves history.
---       - `task_dependencies` (with optional exact ArtifactVersion pinning and human-approved rebind), `task_lineage`
---         (rejection repair & successor chains), `task_work_inputs`, and `task_constraint_impacts` preserve full
---         dependency, constraint-change, and repair provenance.
---       - `submissions`, `verifications`, and `reviews` cleanly separate submission, verification, and local-user acceptance.
---       - `project_experiences` retains inline retirement provenance and replacement artifact version links.
---       - Unknown external executions stay frozen in `unknown` with `resource_claims` held until tiered formal reconciliation.
-
 PRAGMA user_version = 100;
 
 -- ============================================================================
@@ -199,7 +169,6 @@ CREATE TABLE channel_policies (
 -- 2. Explicit Resource & Artifact Grants (2 tables)
 -- ============================================================================
 
--- Independent directory grants (PRD.md#L223-L235): separate from mandates and member workspace paths.
 CREATE TABLE workspace_grants (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     project_id TEXT NOT NULL,
@@ -271,7 +240,6 @@ CREATE TABLE threads (
         REFERENCES messages(id, project_id, channel_id, thread_id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT, WITHOUT ROWID;
 
--- Versioned thread/task confirmed state (PRD.md#L304, L386-L397: cross-month handover & 200-noise isolation).
 -- Absorbs both `thread_state_revisions` and `thread_state_heads` (via `is_head` + partial UNIQUE index).
 CREATE TABLE thread_state_revisions (
     project_id TEXT NOT NULL,
@@ -307,7 +275,6 @@ CREATE TABLE thread_state_revisions (
 ) STRICT, WITHOUT ROWID;
 
 -- Message persistence and visibility (independent from delivery acknowledgements and model wakeups).
--- Includes inline selective quote/reply columns (PRD.md#L160-L164) and command source provenance.
 CREATE TABLE messages (
     sequence INTEGER NOT NULL UNIQUE CHECK(sequence > 0),
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
@@ -416,7 +383,6 @@ CREATE TABLE sessions (
     FOREIGN KEY(member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
--- Content-addressed Skill snapshots (PRD.md#L321, L338: immutable version/hash pinned per in-flight turn).
 CREATE TABLE skill_snapshots (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
     project_id TEXT REFERENCES projects(id) ON DELETE RESTRICT,
@@ -475,7 +441,6 @@ CREATE TABLE turns (
     FOREIGN KEY(member_id, project_id, channel_id) REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
--- Pins exact Skill snapshot versions loaded by an in-flight turn (PRD.md#L338).
 CREATE TABLE turn_skill_bindings (
     turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE RESTRICT,
     skill_snapshot_id TEXT NOT NULL REFERENCES skill_snapshots(id) ON DELETE RESTRICT,
@@ -515,7 +480,6 @@ CREATE TABLE tasks (
     verification_required INTEGER NOT NULL DEFAULT 0 CHECK(verification_required IN (0, 1)),
     workspace_write INTEGER NOT NULL DEFAULT 0 CHECK(workspace_write IN (0, 1)),
     assignee_member_id TEXT,
-    -- Includes `handover_pending` (Decision 3C) and terminal `cancelled` (PRD.md#L234 & Decision 3C).
     status TEXT NOT NULL DEFAULT 'open'
         CHECK(status IN ('open', 'handover_pending', 'submitted', 'accepted', 'cancelled')),
     revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),
@@ -539,7 +503,6 @@ CREATE TABLE tasks (
         REFERENCES submissions(id, task_id, project_id, channel_id, task_revision) DEFERRABLE INITIALLY DEFERRED
 ) STRICT, WITHOUT ROWID;
 
--- True many-to-many association between Threads and Tasks (PRD.md#L32).
 CREATE TABLE task_thread_links (
     task_id TEXT NOT NULL,
     thread_id TEXT NOT NULL,
@@ -552,7 +515,6 @@ CREATE TABLE task_thread_links (
     FOREIGN KEY(thread_id, project_id, channel_id) REFERENCES threads(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
--- Immutable versioned authorization record (PRD.md#L221-L235), absorbing `routing_decisions` & `task_coordination`.
 -- Manual stop sets status='revoked'; single-table triggers forbid deleting or un-revoking a mandate.
 CREATE TABLE mandates (
     id TEXT PRIMARY KEY NOT NULL CHECK(id <> ''),
@@ -594,7 +556,6 @@ CREATE TABLE mandates (
         REFERENCES channel_members(id, project_id, channel_id) ON DELETE RESTRICT
 ) STRICT, WITHOUT ROWID;
 
--- Task dependency DAG + exact ArtifactVersion pinning + human-approved downstream rebind (PRD.md#L230, L236).
 CREATE TABLE task_dependencies (
     task_id TEXT NOT NULL,
     dependency_task_id TEXT NOT NULL CHECK(task_id <> dependency_task_id),
@@ -1086,7 +1047,6 @@ CREATE TABLE project_experiences (
     version_id TEXT,
     confirmed_at TEXT NOT NULL CHECK(confirmed_at <> ''),
     selected_at TEXT NOT NULL CHECK(selected_at <> ''),
-    -- Inline retirement provenance (PRD.md#L306-L308, L396).
     retirement_id TEXT UNIQUE,
     retired_at TEXT,
     retirement_message_id TEXT,
@@ -1258,7 +1218,6 @@ BEGIN SELECT RAISE(ABORT, 'reviews is append-only and immutable'); END;
 CREATE TRIGGER mandates_no_delete BEFORE DELETE ON mandates
 BEGIN SELECT RAISE(ABORT, 'mandates is immutable and cannot be deleted'); END;
 
--- PRD.md#L234: a revoked mandate cannot be auto-restored and core authorization terms cannot mutate.
 CREATE TRIGGER mandates_no_unrevoke_or_core_mutate BEFORE UPDATE ON mandates
 WHEN OLD.status IN ('revoked', 'superseded')
   OR NEW.project_id <> OLD.project_id

@@ -40,6 +40,25 @@ func build(t *testing.T, in routeproposal.Input) routeproposal.Request {
 	return r
 }
 
+func TestInputBudgetCountsEncodedMixedText(t *testing.T) {
+	in := input()
+	base := build(t, in).EstimatedInputTokens()
+	for _, tc := range []struct {
+		addition string
+		tokens   int
+	}{
+		{"abc", 1},
+		{"甲🙂", 4},
+		{"\n\n\n甲🙂", 6},
+	} {
+		extra := in
+		extra.Message += tc.addition
+		if got := build(t, extra).EstimatedInputTokens() - base; got != tc.tokens {
+			t.Errorf("additional encoded cost of %q = %d, want %d", tc.addition, got, tc.tokens)
+		}
+	}
+}
+
 func TestBuildBindsCandidateReferences(t *testing.T) {
 	in := input()
 	r := build(t, in)
