@@ -137,13 +137,14 @@ func TestSchedulerKeepsPriorityWhenTurnFinishesBetweenPages(t *testing.T) {
 		first       = "等候已久的后台输入"
 		preferred   = "用户解除阻塞"
 		background  = "新到的后台输入"
-		independent = "另一话题的输入"
+		independent = "另一个频道的输入"
 		pageSize    = 100
 	)
 	f := newFixture(t)
-	worker := f.member(t, "跨话题成员", domain.Permanent)
+	worker := f.member(t, "频道调度成员", domain.Permanent)
 	scope := f.scope
-	other := f.scope
+	other := runtimeFixtureChannel(t, f, "独立工作")
+	otherWorker := runtimeFixtureMember(t, f, other, worker)
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	inputs := []queuedInput{
 		{worker.ID, first, "background_dispatch", at.Add(-time.Minute)},
@@ -154,7 +155,7 @@ func TestSchedulerKeepsPriorityWhenTurnFinishesBetweenPages(t *testing.T) {
 		inputs = append(inputs, queuedInput{worker.ID, fmt.Sprintf("待处理的后台输入 %02d", i), "background_dispatch", at.Add(3*time.Second + time.Duration(i)*time.Millisecond)})
 	}
 	persistQueuedInputs(t, f, scope, inputs)
-	persistQueuedInputs(t, f, other, []queuedInput{{worker.ID, independent, "message", at.Add(2 * time.Second)}})
+	persistQueuedInputs(t, f, other, []queuedInput{{otherWorker.ID, independent, "message", at.Add(2 * time.Second)}})
 
 	gate := wakeupPageGate{Store: f.db, reached: make(chan struct{}), resume: make(chan struct{})}
 	s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: t.TempDir(), MaxActive: 3}, gate, f.p)
