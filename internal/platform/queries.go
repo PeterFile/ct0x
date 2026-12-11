@@ -123,9 +123,6 @@ func (s *Service) AgentRunActivity(ctx context.Context, id domain.ID, q domain.P
 
 func (s *Service) Policy(ctx context.Context, scope domain.Scope) (domain.Policy, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Policy, error) {
-		if err := validatePolicyScope(r, scope); err != nil {
-			return domain.Policy{}, err
-		}
 		p, err := policy(r, scope)
 		if err != nil {
 			return p, err
