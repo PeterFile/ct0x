@@ -39,28 +39,28 @@ type Service struct {
 
 	verifierProbes chan struct{}
 
-	fileGuards           sync.Mutex
-	heldFiles            map[string]*fileGuard
-	commit               sync.Mutex
-	workspaceAdmission   sync.Mutex
-	executionAdmission   sync.Mutex
-	activeCompactions    int
-	reprobeMu            sync.Mutex
-	probeMu              sync.Mutex
-	providers            []domain.ProviderStatus
-	providerRuns         sync.Map
-	messageRouteRecovery atomic.Bool
-	investigationActive  atomic.Bool
-	terminalMu           sync.Mutex
-	terminals            map[domain.ID]*terminalRuntime
-	finishedTerminals    []domain.ID
-	lifecycle            sync.Mutex
-	runtime              context.Context
-	cancel               context.CancelFunc
-	closed               bool
-	wg                   sync.WaitGroup
-	wake                 chan struct{}
-	steerWake            chan struct{}
+	fileGuards          sync.Mutex
+	heldFiles           map[string]*fileGuard
+	commit              sync.Mutex
+	workspaceAdmission  sync.Mutex
+	executionAdmission  sync.Mutex
+	activeCompactions   int
+	reprobeMu           sync.Mutex
+	probeMu             sync.Mutex
+	providers           []domain.ProviderStatus
+	providerRuns        sync.Map
+	routeWake           chan struct{}
+	investigationActive atomic.Bool
+	terminalMu          sync.Mutex
+	terminals           map[domain.ID]*terminalRuntime
+	finishedTerminals   []domain.ID
+	lifecycle           sync.Mutex
+	runtime             context.Context
+	cancel              context.CancelFunc
+	closed              bool
+	wg                  sync.WaitGroup
+	wake                chan struct{}
+	steerWake           chan struct{}
 }
 
 func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error) {
@@ -96,7 +96,7 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	if err != nil {
 		return nil, err
 	}
-	return &Service{cfg: cfg, db: db, provider: provider, defaultNode: defaultNode, nodes: nodes, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1),
+	return &Service{cfg: cfg, db: db, provider: provider, defaultNode: defaultNode, nodes: nodes, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1), routeWake: make(chan struct{}, 1),
 		heldFiles: make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
 		verifierProbes: make(chan struct{}, verifierCandidateConcurrency), steerWake: make(chan struct{}, 1)}, nil
 }

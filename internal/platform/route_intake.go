@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"agentworkspace/internal/coordination/routeproposal"
@@ -14,23 +16,13 @@ import (
 
 const (
 	messageRouteOperation    = "send_message"
-	messageRouteEntity       = "message_route"
-	messageRouteReserved     = "chat_route_reserved"
-	messageRouteStarted      = "chat_route_started"
-	messageRouteProposed     = "chat_route_proposal"
 	messageRouteReceipt      = "chat_route_receipt"
 	messageRouteSaveDeadline = 5 * time.Second
+	routeWorkers             = 16
 )
 
 type MessageRouter interface {
 	ProposeMessageRoute(context.Context, routeproposal.Request) (routeproposal.Proposal, error)
-}
-
-type messageRouteEnvelope struct {
-	Scope         domain.Scope
-	Input         domain.MessageInput
-	Snapshot      routeSnapshot
-	PayloadSHA256 string
 }
 
 type messageRouteEvaluation struct {
@@ -39,396 +31,500 @@ type messageRouteEvaluation struct {
 }
 
 type messageRouteFacts struct {
-	Scope    domain.Scope               `json:"scope"`
 	Proposal *routeproposal.Proposal    `json:"proposal,omitempty"`
 	Route    domain.MessageRouteReceipt `json:"route"`
 }
 
-type messageRouteState struct {
-	Envelope   messageRouteEnvelope
-	Started    bool
-	Evaluation *messageRouteEvaluation
-	Facts      *messageRouteFacts
+type chatRouteSetup struct {
+	project domain.Project
+	channel domain.Channel
+	node    *executionNode
+	policy  domain.Policy
+	quote   domain.Message
 }
 
-func (s *Service) sendRoutedMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
-	var out domain.MessageResult
-	record := domain.IdempotencyRecord{Operation: messageRouteOperation, ActorID: domain.LocalUser, ScopeID: scopeID(scope),
-		Key: m.Key, PayloadSHA256: m.PayloadSHA256, RecordID: newID(), CreatedAt: now()}
-	if !validIdempotency(record) || !validMessageInput(in) {
-		return out, domain.Invalid
-	}
-	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
-		return r.Idempotency(record)
-	})
-	if err != nil {
-		return out, err
-	}
-	if prior != nil && len(prior.Result) > 0 {
-		err := json.Unmarshal(prior.Result, &out)
-		return out, err
-	}
-	release := s.lockMessageRoute(scope)
-	defer release()
-	if s.messageRouteRecovery.Load() {
-		if err := s.recoverMessageRoutesInChannel(ctx, scope); err != nil {
-			return out, err
-		}
-	}
-	err = s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
-		prior, err := tx.ReserveIdempotency(record)
-		if err != nil {
-			return err
-		}
-		if prior != nil {
-			record = *prior
-			return nil
-		}
-		if err := requireActiveScope(tx, scope); err != nil {
-			return err
-		}
-		snapshot, err := s.routeSnapshot(tx, scope, in, "")
-		if err != nil {
-			return err
-		}
-		envelope := messageRouteEnvelope{Scope: scope, Input: in, Snapshot: snapshot, PayloadSHA256: record.PayloadSHA256}
-		return insertMessageRouteEvent(tx, scope, record.RecordID, messageRouteReserved, envelope)
-	})
-	if err != nil {
-		return out, err
-	}
-	return s.advanceMessageRoute(ctx, scope, record)
+func (r chatRouteSetup) channelScope() domain.Scope {
+	return domain.Scope{ProjectID: r.channel.ProjectID, ChannelID: r.channel.ID}
 }
 
-func (s *Service) lockMessageRoute(scope domain.Scope) func() {
-	return s.guardFiles("chat-route:" + string(scope.ProjectID) + ":" + string(scope.ChannelID))
+func (s *Service) chatRouteSetup(r domain.Reader, m domain.Message) (setup chatRouteSetup, err error) {
+	setup.channel, err = r.Channel(m.Scope)
+	if err != nil {
+		return setup, err
+	}
+	setup.project, err = r.Project(m.ProjectID)
+	if err != nil {
+		return setup, err
+	}
+	if setup.channel.ArchivedAt != nil || setup.project.ArchivedAt != nil {
+		return setup, domain.Conflict
+	}
+	setup.node, err = s.executionNode(setup.project.NodeID)
+	if err != nil {
+		return setup, err
+	}
+	setup.policy, err = policy(r, m.Scope)
+	if err != nil {
+		return setup, err
+	}
+	setup.quote, err = loadRouteQuote(r, m.Scope, m.ReplyToMessageID)
+	return setup, err
 }
 
-func (s *Service) advanceMessageRoute(ctx context.Context, scope domain.Scope, record domain.IdempotencyRecord) (out domain.MessageResult, err error) {
-	if len(record.Result) > 0 {
-		err := json.Unmarshal(record.Result, &out)
-		return out, err
-	}
-	if record.RecordID == "" {
-		return out, domain.PreconditionFailed
-	}
-	readCtx, stopRead := context.WithTimeout(context.WithoutCancel(ctx), messageRouteSaveDeadline)
-	state, err := view(readCtx, s, func(r domain.Reader) (messageRouteState, error) {
-		return readMessageRouteState(r, scope, record.RecordID)
-	})
-	stopRead()
-	if err != nil {
-		return out, err
-	}
-	if state.Envelope.PayloadSHA256 != record.PayloadSHA256 || scopeID(state.Envelope.Scope) != record.ScopeID ||
-		state.Envelope.Scope.ProjectID != scope.ProjectID || state.Envelope.Scope.ChannelID != scope.ChannelID || state.Facts != nil {
-		return out, domain.PreconditionFailed
-	}
-	evaluation := state.Evaluation
-	if evaluation == nil {
-		evaluation, err = s.evaluateMessageRoute(ctx, record.RecordID, state)
-		if err != nil {
-			return out, err
-		}
-		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), messageRouteSaveDeadline)
-		defer cancel()
-		if err := s.update(saveCtx, func(tx domain.Transaction, _ *[]domain.Event) error {
-			return insertMessageRouteEvent(tx, scope, record.RecordID, messageRouteProposed, evaluation)
-		}); err != nil {
-			return out, err
-		}
-	}
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), messageRouteSaveDeadline)
-	defer cancel()
-	return s.finishMessageRoute(saveCtx, record, state.Envelope, *evaluation)
-}
-
-func (s *Service) evaluateMessageRoute(ctx context.Context, id domain.ID, state messageRouteState) (*messageRouteEvaluation, error) {
-	switch {
-	case state.Started:
-		return &messageRouteEvaluation{Failure: "上次模型路由的结果未知，这条消息未安排执行"}, nil
-	case s.cfg.MessageRouter == nil:
-		return &messageRouteEvaluation{Failure: "模型路由暂不可用，这条消息未安排执行"}, nil
-	}
-	envelope := state.Envelope
-	req, err := envelope.Snapshot.modelRequest(envelope.Input.Content)
-	if err != nil {
-		return &messageRouteEvaluation{Failure: "消息或上下文超出模型路由范围，这条消息未安排执行"}, nil
-	}
-	err = s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
-		current, err := s.routeSnapshot(tx, envelope.Scope, envelope.Input, envelope.Snapshot.ContextBefore)
-		if err != nil {
-			return err
-		}
-		if routeIdentity(current) != routeIdentity(envelope.Snapshot) {
-			return domain.PreconditionFailed
-		}
-		return insertMessageRouteEvent(tx, envelope.Scope, id, messageRouteStarted, struct{}{})
-	})
-	if err != nil {
-		if staleMessageRoute(err) {
-			return &messageRouteEvaluation{Failure: "消息涉及的范围已变化，这条消息未安排执行"}, nil
-		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return &messageRouteEvaluation{Failure: "模型路由请求已中断，这条消息未安排执行"}, nil
-		}
-		return nil, err
-	}
-	routeCtx, cancel := context.WithTimeout(ctx, routeproposal.ModelTimeout)
-	defer cancel()
-	proposal, err := s.cfg.MessageRouter.ProposeMessageRoute(routeCtx, req)
-	if err == nil {
-		err = routeCtx.Err()
-	}
-	if err == nil && !envelope.Snapshot.containsProposal(proposal, envelope.Input.Content) {
-		err = routeproposal.ErrInvalidProposal
-	}
-	switch {
-	case err == nil:
-		return &messageRouteEvaluation{Proposal: &proposal}, nil
-	case errors.Is(err, context.DeadlineExceeded):
-		return &messageRouteEvaluation{Failure: "模型路由超时，这条消息未安排执行"}, nil
-	case errors.Is(err, context.Canceled):
-		return &messageRouteEvaluation{Failure: "模型路由请求已中断，这条消息未安排执行"}, nil
-	case errors.Is(err, routeproposal.ErrInvalidProposal):
-		return &messageRouteEvaluation{Failure: "模型未返回有效路由，这条消息未安排执行"}, nil
+func (s *Service) signalMessageRoutes() {
+	select {
+	case s.routeWake <- struct{}{}:
 	default:
-		return &messageRouteEvaluation{Failure: "模型路由暂不可用，这条消息未安排执行"}, nil
 	}
-}
-
-func staleMessageRoute(err error) bool {
-	return errors.Is(err, domain.NotFound) || errors.Is(err, domain.Conflict) || errors.Is(err, domain.Forbidden) ||
-		errors.Is(err, domain.Invalid) || errors.Is(err, domain.PreconditionFailed)
-}
-
-func (s *Service) finishMessageRoute(ctx context.Context, record domain.IdempotencyRecord, envelope messageRouteEnvelope, result messageRouteEvaluation) (out domain.MessageResult, err error) {
-	finish := func(result messageRouteEvaluation) error {
-		return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-			current, err := tx.Idempotency(record)
-			if err != nil {
-				return err
-			}
-			if current == nil || current.RecordID != record.RecordID {
-				return domain.PreconditionFailed
-			}
-			if len(current.Result) != 0 {
-				return json.Unmarshal(current.Result, &out)
-			}
-			if result.Proposal != nil {
-				snap, err := s.routeSnapshot(tx, envelope.Scope, envelope.Input, envelope.Snapshot.ContextBefore)
-				if err != nil {
-					return err
-				}
-				if routeIdentity(snap) != routeIdentity(envelope.Snapshot) || !snap.containsProposal(*result.Proposal, envelope.Input.Content) {
-					return domain.PreconditionFailed
-				}
-			}
-			out, err = s.commitRoutedMessage(tx, events, envelope, record.RecordID, result)
-			if err != nil {
-				return err
-			}
-			record.Result, err = json.Marshal(out)
-			if err != nil {
-				return err
-			}
-			return tx.CompleteIdempotency(record)
-		})
-	}
-	err = finish(result)
-	if result.Proposal != nil && staleMessageRoute(err) {
-		err = finish(messageRouteEvaluation{Failure: "消息涉及的范围已变化，这条消息未安排执行"})
-	}
-	return out, err
 }
 
 func (s *Service) recoverMessageRoutes(ctx context.Context) error {
+	completed := make(chan domain.Scope, routeWorkers)
+	active := make(map[domain.Scope]bool, routeWorkers)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	var workers sync.WaitGroup
+	defer workers.Wait()
 	for {
-		items, err := view(ctx, s, func(r domain.Reader) ([]domain.PendingMessageRoute, error) {
-			return r.PendingMessageRoutes(domain.Scope{}, 24)
+		items, err := view(ctx, s, func(r domain.Reader) ([]domain.DispatchIntent, error) {
+			return r.PendingChannelRoutes(routeWorkers + len(active))
 		})
-		if err != nil || len(items) == 0 {
-			return err
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("读取待安排的频道消息失败", "error", err)
 		}
 		for _, item := range items {
-			scope := domain.Scope{ProjectID: item.ProjectID, ChannelID: item.ChannelID}
-			release := s.lockMessageRoute(scope)
-			err := s.recoverMessageRoute(ctx, scope, item.Record)
-			release()
+			if len(active) == routeWorkers {
+				break
+			}
+			if active[item.Scope] {
+				continue
+			}
+			active[item.Scope] = true
+			workers.Go(func() {
+				defer func() { completed <- item.Scope }()
+				if err := s.routeUserMessage(ctx, item); err != nil && ctx.Err() == nil {
+					slog.Warn("频道消息安排失败", "message_id", item.MessageID, "error", err)
+				}
+			})
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case scope := <-completed:
+			delete(active, scope)
+		case <-tick.C:
+		case <-s.routeWake:
+		}
+	}
+}
+
+func (s *Service) routeUserMessage(ctx context.Context, intent domain.DispatchIntent) error {
+	release := s.guardFiles("channel-route:" + string(scopeID(intent.Scope)))
+	defer release()
+	var snapshot routeSnapshot
+	var request routeproposal.Request
+	var eval messageRouteEvaluation
+	var ask, finish bool
+	err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		latest, err := tx.LatestMessageDispatch(intent.Scope, intent.MessageID)
+		if err != nil {
+			return err
+		}
+		if latest.SourceID != intent.SourceID || latest.State != "pending" {
+			return nil
+		}
+		intent = latest
+		source, err := tx.Message(intent.Scope, intent.MessageID)
+		if err != nil {
+			return err
+		}
+		setup, err := s.chatRouteSetup(tx, source)
+		if staleMessageRoute(err) {
+			return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "频道消息目前无法安排", nil)
+		}
+		if err != nil {
+			return err
+		}
+		if len(intent.Snapshot) == 0 {
+			handled, err := s.routeWithoutModel(tx, events, intent, source, setup)
+			if handled || err != nil {
+				return err
+			}
+			if s.cfg.MessageRouter == nil {
+				return s.commitProposedRoute(tx, events, intent, source, setup, messageRouteEvaluation{Failure: "模型路由暂不可用"})
+			}
+			snapshot, err = s.routeSnapshot(tx, source, setup)
+			if errors.Is(err, routeproposal.ErrInputTooLarge) || errors.Is(err, routeproposal.ErrInvalidInput) {
+				return s.commitProposedRoute(tx, events, intent, source, setup, messageRouteEvaluation{Failure: "消息或候选超出模型路由范围"})
+			}
 			if err != nil {
 				return err
 			}
-		}
-	}
-}
-
-func (s *Service) recoverMessageRoutesInChannel(ctx context.Context, scope domain.Scope) error {
-	for {
-		items, err := view(ctx, s, func(r domain.Reader) ([]domain.PendingMessageRoute, error) {
-			return r.PendingMessageRoutes(scope, 24)
-		})
-		if err != nil || len(items) == 0 {
+			intent.Snapshot = auditPayload(snapshot)
+		} else if err := json.Unmarshal(intent.Snapshot, &snapshot); err != nil {
 			return err
 		}
-		for _, item := range items {
-			if err := s.recoverMessageRoute(ctx, scope, item.Record); err != nil {
+		if len(intent.Proposal) != 0 {
+			finish = true
+			return json.Unmarshal(intent.Proposal, &eval)
+		}
+		if intent.Attempts >= 2 {
+			eval.Failure, finish = "模型路由多次中断，已重新核对可用成员", true
+			return nil
+		}
+		request, err = snapshot.modelRequest(source.Content)
+		if err != nil {
+			return err
+		}
+		if s.cfg.MessageRouter == nil {
+			eval.Failure, finish = "模型路由暂不可用", true
+			return nil
+		}
+		intent.Attempts++
+		ask = true
+		return tx.SaveDispatch(intent)
+	})
+	if err != nil {
+		if staleMessageRoute(err) {
+			return s.failUserRoute(ctx, intent, err)
+		}
+		return err
+	}
+	if !ask && !finish {
+		return nil
+	}
+	if ask {
+		eval = s.evaluateMessageRoute(ctx, request, snapshot, intent.Input.Content)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, messageRouteSaveDeadline)
+		defer cancel()
+		intent.Proposal = auditPayload(eval)
+		if err := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+			return tx.SaveDispatch(intent)
+		}); err != nil {
+			return err
+		}
+	}
+	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		source, err := tx.Message(intent.Scope, intent.MessageID)
+		if err != nil {
+			return err
+		}
+		setup, err := s.chatRouteSetup(tx, source)
+		if err != nil {
+			return err
+		}
+		if eval.Proposal != nil {
+			current, err := s.routeSnapshot(tx, source, setup)
+			if staleMessageRoute(err) || errors.Is(err, routeproposal.ErrInputTooLarge) ||
+				errors.Is(err, routeproposal.ErrInvalidInput) || err == nil && routeIdentity(current) != routeIdentity(snapshot) {
+				eval = messageRouteEvaluation{Failure: "消息的成员、任务或授权已变化，已重新核对可用成员"}
+			} else if err != nil {
 				return err
 			}
 		}
-	}
-}
-
-func (s *Service) recoverMessageRoute(ctx context.Context, scope domain.Scope, item domain.IdempotencyRecord) error {
-	record, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
-		return r.Idempotency(item)
+		return s.commitProposedRoute(tx, events, intent, source, setup, eval)
 	})
-	if err != nil || record == nil || len(record.Result) > 0 {
-		return err
+	if staleMessageRoute(err) {
+		return s.failUserRoute(ctx, intent, err)
 	}
-	_, err = s.advanceMessageRoute(ctx, scope, *record)
 	return err
 }
 
-func insertMessageRouteEvent(tx domain.Transaction, scope domain.Scope, id domain.ID, event string, payload any) error {
-	raw, err := json.Marshal(payload)
+func (s *Service) evaluateMessageRoute(ctx context.Context, request routeproposal.Request, snapshot routeSnapshot, input string) messageRouteEvaluation {
+	ctx, cancel := context.WithTimeout(ctx, routeproposal.ModelTimeout)
+	defer cancel()
+	proposal, err := s.cfg.MessageRouter.ProposeMessageRoute(ctx, request)
+	if err == nil {
+		err = ctx.Err()
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return messageRouteEvaluation{Failure: "模型路由超时"}
+	case err != nil && !errors.Is(err, routeproposal.ErrInvalidProposal):
+		return messageRouteEvaluation{Failure: "模型路由暂不可用"}
+	case err != nil || !snapshot.containsProposal(proposal, input):
+		return messageRouteEvaluation{Failure: "模型未返回有效路由"}
+	default:
+		return messageRouteEvaluation{Proposal: &proposal}
+	}
+}
+
+func (s *Service) failUserRoute(ctx context.Context, intent domain.DispatchIntent, cause error) error {
+	detail := "消息涉及的成员、任务或授权已变化，请重新安排"
+	var problem domain.Problem
+	if errors.As(cause, &problem) {
+		detail = problem.Message
+	}
+	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		source, err := tx.Message(intent.Scope, intent.MessageID)
+		if err != nil {
+			return err
+		}
+		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, detail, nil)
+	})
+}
+
+func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, setup chatRouteSetup) (bool, error) {
+	targets := intent.Input.RecipientMemberIDs
+	kind := "explicit"
+	explicit := len(targets) != 0
+	if !explicit {
+		kind = "quote"
+		if setup.quote.SourceKind == domain.SourceMember && source.TaskID == "" {
+			targets = []domain.ID{setup.quote.SenderID}
+		}
+	}
+	members, unavailable, err := s.chatRecipients(tx, setup, targets)
+	if err != nil {
+		return false, err
+	}
+	if !explicit && len(members) == 0 && setup.channel.DefaultChatMemberID != "" {
+		kind = "channel_default"
+		members, _, err = s.chatRecipients(tx, setup, []domain.ID{setup.channel.DefaultChatMemberID})
+		if err != nil {
+			return false, err
+		}
+	}
+	proposal := &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: source.TaskID,
+		Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
+	if source.WorkHold {
+		proposal.Intent = routeproposal.DiscussOnly
+	}
+	action := linkedTaskAction(source)
+	if action == "handoff" && len(members) != 1 {
+		detail := "请选择一位可接手的频道成员"
+		if explicit && len(members) == 0 {
+			return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定的接手成员当前不可用", nil)
+		}
+		return true, clarifyMessageRoute(tx, events, intent, source, setup.policy, detail, proposal)
+	}
+	if action != "" {
+		if !explicit && action != "handoff" {
+			members = nil
+		}
+		var nextOwner domain.ID
+		if action == "handoff" {
+			if !explicit {
+				return true, clarifyMessageRoute(tx, events, intent, source, setup.policy, "请指名要接手的频道成员", proposal)
+			}
+			nextOwner = members[0]
+		}
+		decision, task, err := applyChatTask(tx, events, source, source.TaskID, action, nextOwner)
+		if err != nil {
+			return true, err
+		}
+		if action == "handoff" || decision != nil {
+			intent.RouteKind = "task_" + action
+			if action == "handoff" {
+				members = nil
+			}
+			return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteClarification, "请查看任务安排的待决事项", members)
+		}
+		if task != nil {
+			members = slices.DeleteFunc(members, func(id domain.ID) bool { return id == task.AssigneeMemberID })
+		}
+		intent.RouteKind = "task_" + action
+		detail := "任务已收到新的输入"
+		if explicit && unavailable {
+			detail = "任务已收到新的输入，部分指定成员当前不可用"
+		}
+		return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members)
+	}
+	if explicit && len(members) == 0 {
+		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定成员当前不可用，请重新安排", nil)
+	}
+	if len(members) == 0 {
+		return false, nil
+	}
+	var detail string
+	if explicit && unavailable {
+		detail = "部分指定成员当前不可用"
+	}
+	intent.RouteKind = kind
+	return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members)
+}
+
+func explicitDiscussionOnly(text string) bool {
+	text = strings.ToLower(strings.TrimSpace(text))
+	for _, phrase := range []string{"只讨论", "仅讨论", "只做讨论", "先只讨论", "这次只讨论", "本轮只讨论", "先讨论，不要", "discussion only", "just discuss", "let's only discuss"} {
+		if strings.HasPrefix(text, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func linkedTaskAction(source domain.Message) string {
+	body := strings.TrimSpace(source.Content)
+	if source.TaskID == "" || source.WorkHold || strings.ContainsAny(body, "？?") {
+		return ""
+	}
+	for _, clause := range strings.FieldsFunc(body, func(r rune) bool {
+		return strings.ContainsRune("。；，.!;！\n", r)
+	}) {
+		if strings.Contains(clause, "不要") || strings.Contains(clause, "不用") || strings.Contains(clause, "暂不") ||
+			strings.Contains(clause, "如果") || strings.Contains(clause, "曾经") || strings.Contains(clause, "原来") {
+			continue
+		}
+		switch {
+		case strings.Contains(clause, "你接手"), strings.HasPrefix(clause, "请接手"), strings.Contains(clause, "请你接管"):
+			return "handoff"
+		case strings.Contains(clause, "继续修"), strings.Contains(clause, "继续做"), strings.Contains(clause, "继续处理"),
+			strings.HasPrefix(clause, "请续办"), strings.HasPrefix(clause, "继续推进"):
+			return "continue"
+		case strings.Contains(clause, "补充要求"), strings.Contains(clause, "补充约束"), strings.Contains(clause, "补个要求"),
+			strings.HasPrefix(clause, "必须"), strings.Contains(clause, "也要"), strings.HasPrefix(clause, "验收改为"):
+			return "supplement"
+		}
+	}
+	return ""
+}
+
+func (s *Service) commitProposedRoute(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, setup chatRouteSetup, eval messageRouteEvaluation) error {
+	proposal := eval.Proposal
+	if proposal != nil && source.TaskID != "" && linkedTaskAction(source) == "" &&
+		(proposal.Intent == routeproposal.NewWork || proposal.Intent == routeproposal.ContinueTask) {
+		proposal = &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: source.TaskID,
+			Speakers: proposal.Speakers, Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
+	}
+	if proposal != nil && proposal.Intent == routeproposal.Clarify && !source.WorkHold {
+		return clarifyMessageRoute(tx, events, intent, source, setup.policy, proposal.Clarification, proposal)
+	}
+	if source.WorkHold {
+		proposal = &routeproposal.Proposal{Intent: routeproposal.DiscussOnly, TaskID: source.TaskID,
+			Workspace: routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Target: routeproposal.NoTarget, Limit: routeproposal.Unchanged}}
+		if eval.Proposal != nil {
+			proposal.Speakers = eval.Proposal.Speakers
+		}
+	}
+	recipients, kind, notice, err := s.fallbackChatRecipient(tx, events, setup, source, proposal)
 	if err != nil {
 		return err
 	}
-	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: domain.Platform, Type: event, EntityType: messageRouteEntity, EntityID: id,
-		Payload: raw, CreatedAt: now()})
+	intent.RouteKind, intent.JoinNoticeID = kind, notice
+	if proposal != nil && proposal.Intent == routeproposal.NewWork {
+		facts := messageRouteFacts{Proposal: proposal}
+		if err := insertMessageRouteEvent(tx, source, "chat_work_proposed", facts); err != nil {
+			return err
+		}
+		decision, task, err := admitChat(tx, events, source, recipients)
+		if err != nil {
+			return err
+		}
+		if decision != nil {
+			return finishMessageRoute(tx, events, intent, source, proposal, domain.MessageRouteClarification, "请查看任务准备的待决事项", nil)
+		}
+		if task != nil {
+			return finishMessageRoute(tx, events, intent, source, proposal, domain.MessageRouteResolved, "已登记任务安排", nil)
+		}
+	}
+	if proposal != nil && proposal.Intent == routeproposal.ContinueTask {
+		if source.TaskID != "" && source.TaskID != proposal.TaskID {
+			return clarifyMessageRoute(tx, events, intent, source, setup.policy, "请确认需要续办哪个任务", nil)
+		}
+		decision, task, err := applyChatTask(tx, events, source, proposal.TaskID, "continue", "")
+		if err != nil {
+			return err
+		}
+		if decision != nil {
+			return finishMessageRoute(tx, events, intent, source, proposal, domain.MessageRouteClarification, "请查看续办任务的待决事项", nil)
+		}
+		if task != nil {
+			return finishMessageRoute(tx, events, intent, source, proposal, domain.MessageRouteResolved, "任务已收到新的输入", nil)
+		}
+	}
+	if len(recipients) == 0 {
+		detail := "暂无成员可接话，请重新安排"
+		if eval.Failure != "" {
+			detail = eval.Failure + "，" + detail
+		}
+		return finishMessageRoute(tx, events, intent, source, proposal, domain.MessageRouteUnavailable, detail, nil)
+	}
+	return completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, eval.Failure, recipients)
 }
 
-func readMessageRouteState(r domain.Reader, scope domain.Scope, id domain.ID) (state messageRouteState, err error) {
-	events, err := r.MessageRouteEvents(scope, id)
+func clarifyMessageRoute(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, p domain.Policy, question string, proposal *routeproposal.Proposal) error {
+	if strings.TrimSpace(question) == "" {
+		question = "请确认这次消息需要讨论还是执行什么工作"
+	}
+	d := domain.Decision{ID: newID(), Scope: source.Scope, Kind: domain.ClarificationDecision, Relay: "origin_channel",
+		Status: domain.DecisionOpen, SourceMessageID: source.ID, AuthorMemberID: domain.LocalUser, Version: 1, CreatedAt: now(),
+		Question: domain.DecisionQuestion{Text: question, Facts: source.Content, Action: domain.ContinueWork, PolicyRevision: p.Revision}}
+	if err := tx.SaveDecision(d); err != nil {
+		return err
+	}
+	emit(events, domain.EventDecision, source.Scope, d.ID)
+	return finishMessageRoute(tx, events, intent, source, proposal, domain.MessageRouteClarification, question, nil)
+}
+
+func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, proposal *routeproposal.Proposal, status domain.MessageRouteStatus, detail string, recipients []domain.ID) error {
+	out := domain.MessageResult{Message: source}
+	handled, err := beginUserDiscussion(tx, events, &out, recipients)
 	if err != nil {
-		return state, err
+		return err
 	}
-	for i, a := range events {
-		if a.ActorID != domain.Platform {
-			return state, domain.PreconditionFailed
-		}
-		switch a.Type {
-		case messageRouteReserved:
-			if i != 0 {
-				return state, domain.PreconditionFailed
+	if !handled {
+		for _, recipient := range recipients {
+			delivery, err := enqueue(tx, events, source, recipient, domain.Wakeup{Reason: "message"})
+			if err != nil {
+				return err
 			}
-			err = json.Unmarshal(a.Payload, &state.Envelope)
-		case messageRouteStarted:
-			if i != 1 || state.Started {
-				return state, domain.PreconditionFailed
-			}
-			state.Started = true
-		case messageRouteProposed:
-			if i < 1 || state.Evaluation != nil {
-				return state, domain.PreconditionFailed
-			}
-			err = json.Unmarshal(a.Payload, &state.Evaluation)
-			if err == nil && (state.Evaluation == nil || (state.Evaluation.Proposal != nil && !state.Started)) {
-				err = domain.PreconditionFailed
-			}
-		case messageRouteReceipt:
-			if state.Evaluation == nil || state.Facts != nil || i != len(events)-1 {
-				return state, domain.PreconditionFailed
-			}
-			err = json.Unmarshal(a.Payload, &state.Facts)
-		default:
-			return state, domain.PreconditionFailed
-		}
-		if err != nil {
-			return state, err
+			out.Deliveries = append(out.Deliveries, delivery)
 		}
 	}
-	if len(events) == 0 {
-		return state, domain.NotFound
+	return finishMessageRoute(tx, events, intent, source, proposal, status, detail, out.Deliveries)
+}
+
+func finishMessageRoute(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, proposal *routeproposal.Proposal, status domain.MessageRouteStatus, detail string, deliveries []domain.Delivery) error {
+	facts := messageRouteFacts{Proposal: proposal, Route: domain.MessageRouteReceipt{Status: status, Detail: detail}}
+	for _, d := range deliveries {
+		facts.Route.RecipientMemberIDs = append(facts.Route.RecipientMemberIDs, d.RecipientMemberID)
 	}
-	return state, nil
+	if len(deliveries) != 0 {
+		intent.DeliveryID, intent.MemberID = deliveries[0].ID, deliveries[0].RecipientMemberID
+	}
+	intent.State, intent.Detail = string(status), detail
+	if status == domain.MessageRouteResolved {
+		intent.State = "routed"
+	}
+	at := now()
+	intent.CompletedAt = &at
+	if err := tx.SaveDispatch(intent); err != nil {
+		return err
+	}
+	if err := insertMessageRouteEvent(tx, source, messageRouteReceipt, facts); err != nil {
+		return err
+	}
+	emit(events, domain.EventMessage, source.Scope, source.ID)
+	return nil
+}
+
+func insertMessageRouteEvent(tx domain.Transaction, source domain.Message, event string, facts messageRouteFacts) error {
+	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: source.Scope, ActorID: domain.Platform, Type: event,
+		EntityType: "message_route", EntityID: source.ID, CreatedAt: now(), Payload: auditPayload(facts)})
 }
 
 func messageRouteProposal(r domain.Reader, source domain.Message) (routeproposal.Proposal, bool, error) {
-	if source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser || source.ThreadID != source.EffectiveThreadID {
-		return routeproposal.Proposal{}, false, nil
-	}
-	state, err := readMessageRouteState(r, source.Scope, source.ID)
-	if errors.Is(err, domain.NotFound) {
-		return routeproposal.Proposal{}, false, nil
-	}
+	events, err := r.MessageRouteEvents(source.Scope, source.ID)
 	if err != nil {
 		return routeproposal.Proposal{}, false, err
 	}
-	if state.Facts == nil || state.Facts.Proposal == nil || state.Facts.Scope != source.Scope || state.Facts.Route.Status != domain.MessageRouteResolved {
-		return routeproposal.Proposal{}, false, nil
-	}
-	correction, err := r.MessageRouteCorrectionRevision(source.Scope, source.ID)
-	if err != nil || correction > 0 {
-		return routeproposal.Proposal{}, false, err
-	}
-	return *state.Facts.Proposal, true, nil
-}
-
-func (snap routeSnapshot) containsProposal(p routeproposal.Proposal, content string) bool {
-	switch p.Intent {
-	case routeproposal.Discuss, routeproposal.DiscussOnly, routeproposal.RequestWork, routeproposal.BeginWork, routeproposal.AddConstraint, routeproposal.HoldWork, routeproposal.Clarify:
-	default:
-		return false
-	}
-	switch p.Topic.Kind {
-	case routeproposal.ExistingTopic:
-		if p.Topic.NewTitle != "" || !slices.ContainsFunc(snap.Topics, func(t routeTopic) bool { return t.ID == p.Topic.ThreadID }) {
-			return false
+	for i := len(events) - 1; i >= 0; i-- {
+		event := events[i]
+		if event.ActorID != domain.Platform || (event.Type != messageRouteReceipt && event.Type != "chat_work_proposed") {
+			continue
 		}
-	case routeproposal.NewTopic:
-		if p.Topic.ThreadID != "" || strings.TrimSpace(p.Topic.NewTitle) == "" || len([]rune(p.Topic.NewTitle)) > 120 {
-			return false
+		var facts messageRouteFacts
+		if err := json.Unmarshal(event.Payload, &facts); err != nil {
+			return routeproposal.Proposal{}, false, err
 		}
-	case routeproposal.Timeline, routeproposal.UnclearTopic:
-		if p.Topic.ThreadID != "" || p.Topic.NewTitle != "" {
-			return false
-		}
-	default:
-		return false
-	}
-	if len(p.Speakers) > 6 || strings.TrimSpace(p.GoalSummary) == "" || len([]rune(p.GoalSummary)) > 400 || len([]rune(p.Clarification)) > 200 ||
-		(p.Intent == routeproposal.Clarify) != (strings.TrimSpace(p.Clarification) != "") {
-		return false
-	}
-	if !snap.matchesTaskText(p, content) {
-		return false
-	}
-	for i, c := range p.Speakers {
-		if slices.Contains(p.Speakers[:i], c) || !slices.ContainsFunc(snap.Speakers, func(s routeSpeaker) bool { return s.ID == c.ID && s.Kind == c.Kind }) {
-			return false
+		if facts.Proposal != nil {
+			return *facts.Proposal, true, nil
 		}
 	}
-	w := p.Workspace
-	switch w.Need {
-	case routeproposal.NoWorkspaceNeed, routeproposal.WorkspaceRead, routeproposal.WorkspaceWrite, routeproposal.UnclearNeed:
-	default:
-		return false
-	}
-	switch w.Target {
-	case routeproposal.CandidateRoot:
-		if !slices.ContainsFunc(snap.Roots, func(r routeRoot) bool { return r.ID == w.RootID }) {
-			return false
-		}
-	case routeproposal.NoTarget, routeproposal.CurrentProjectRoot, routeproposal.OutsideRoot, routeproposal.UnclearRoot:
-		if w.RootID != "" {
-			return false
-		}
-	default:
-		return false
-	}
-	if (w.Need == routeproposal.NoWorkspaceNeed) != (w.Target == routeproposal.NoTarget) ||
-		((w.Need == routeproposal.UnclearNeed || w.Target == routeproposal.UnclearRoot) && p.Intent != routeproposal.Clarify) {
-		return false
-	}
-	switch w.Limit {
-	case routeproposal.Unchanged:
-		return true
-	case routeproposal.ReadOnly:
-		return w.Need != routeproposal.WorkspaceWrite
-	case routeproposal.NoAccess:
-		return w.Need == routeproposal.NoWorkspaceNeed
-	default:
-		return false
-	}
+	return routeproposal.Proposal{}, false, nil
 }
