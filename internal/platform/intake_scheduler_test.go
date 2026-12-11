@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
 )
@@ -229,25 +231,42 @@ func TestSchedulerPrioritizesDefaultDispatchedUserDiscussion(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		age  time.Duration
-		want string
+		want [2]string
 	}{
-		{"recent background yields", 0, discussion},
-		{"aged background proceeds", time.Minute, background},
+		{"recent background yields", time.Second, [2]string{discussion, background}},
+		{"aged background proceeds", time.Minute, [2]string{background, discussion}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
+			var modelCalls atomic.Int32
+			router := testMessageRouter(func(context.Context, routeproposal.Request) (routeproposal.Proposal, error) {
+				modelCalls.Add(1)
+				return routeproposal.Proposal{}, domain.Unavailable
+			})
+			f := newFixtureWithRouter(t, router, "")
 			worker := f.member(t, "讨论成员", domain.Permanent)
-			scope := f.scope
-			persistQueuedInputs(t, f, scope, []queuedInput{{worker.ID, background, "discussion_invitation", time.Now().Add(-tc.age)}})
+			setChatDefault(t, f, worker.ID, "scheduler discussion default")
 			input := f.message(t, domain.MessageInput{Content: discussion}, key("default user discussion"))
-			if input.Task != nil || input.Decision != nil || len(input.Deliveries) != 0 {
-				t.Fatalf("expected background routing of an unaddressed discussion: %+v", input)
+			if input.Message.Route == nil || input.Message.Route.Status != domain.MessageRoutePending {
+				t.Fatalf("expected the saved user message to be pending: %+v", input)
 			}
+			settled, err := f.completeFixtureRoute(f.ctx, input)
+			if err != nil || settled.Message.Route == nil || settled.Message.Route.Status != domain.MessageRouteResolved ||
+				len(settled.Deliveries) != 1 || settled.Deliveries[0].RecipientMemberID != worker.ID ||
+				settled.Deliveries[0].State != domain.DeliveryQueued || settled.Task != nil || settled.Decision != nil {
+				t.Fatalf("expected a queued default delivery for the discussion: %+v, %v", settled, err)
+			}
+			backgroundAt := settled.Deliveries[0].CreatedAt.Add(-tc.age)
+			persistQueuedInputs(t, f, f.scope, []queuedInput{{worker.ID, background, "discussion_invitation", backgroundAt}})
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			if got := runInput(t, nextRun(t, f.p)); got != tc.want {
-				t.Errorf("first run got %q, want %q", got, tc.want)
+			for i, want := range tc.want {
+				if got := runInput(t, nextRun(t, f.p)); got != want {
+					t.Errorf("run %d got %q, want %q", i+1, got, want)
+				}
+			}
+			if calls := modelCalls.Load(); calls != 0 {
+				t.Errorf("default channel dispatch made %d model calls", calls)
 			}
 		})
 	}
