@@ -23,11 +23,21 @@ func TestVerificationSealsInputsInMessageOrder(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := collaborationSetup(t, false)
 			owner := f.next(t)
-			defer close(owner.release)
+			defer func() {
+				if owner.release != nil {
+					close(owner.release)
+				}
+			}()
 			path := f.path()
 			at := time.Now().UTC()
-			first := insertVerificationInputAt(t, f, "first", "封存前发出的资料甲", at.Add(2*time.Hour))
-			second := insertVerificationInputAt(t, f, "second", "封存前发出的资料乙", at.Add(-time.Minute))
+			first, firstInput := insertVerificationInputAt(t, f, "first", "封存前发出的资料甲", at.Add(2*time.Hour))
+			second, secondInput := insertVerificationInputAt(t, f, "second", "封存前发出的资料乙", at.Add(-time.Minute))
+			queueVerificationInput(t, f, secondInput)
+			close(owner.release)
+			owner.release = nil
+			owner = f.next(t)
+			f.confirmTaskInput(t, owner, firstInput)
+			f.confirmTaskInput(t, owner, secondInput)
 			var sub domain.Submission
 			if tc.byMember {
 				sub = f.submitForVerification(t, owner, []domain.ArtifactRef{})
@@ -108,9 +118,10 @@ func TestVerificationRejectsLegacyInputsWithoutSubmissionSeal(t *testing.T) {
 	}
 }
 
-func insertVerificationInputAt(t *testing.T, f collaborationFixture, id domain.ID, content string, at time.Time) domain.Message {
+func insertVerificationInputAt(t *testing.T, f collaborationFixture, id domain.ID, content string, at time.Time) (domain.Message, domain.TaskWorkInput) {
 	t.Helper()
 	var source domain.Message
+	var input domain.TaskWorkInput
 	scope := f.scope
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		task, err := tx.Task(scope, f.task.ID)
@@ -122,13 +133,34 @@ func insertVerificationInputAt(t *testing.T, f collaborationFixture, id domain.I
 		if err != nil {
 			return err
 		}
-		return tx.InsertWorkInput(domain.TaskWorkInput{ID: "input-" + id, Scope: scope, TaskID: task.ID, TaskRevision: task.Revision,
+		if _, err := tx.LinkTaskMessage(domain.TaskMessageLink{Scope: scope, TaskID: task.ID, MessageID: source.ID,
+			LinkedBy: domain.LocalUser, Reason: "task_input", CreatedAt: at}); err != nil {
+			return err
+		}
+		input = domain.TaskWorkInput{ID: "input-" + id, Scope: scope, TaskID: task.ID, TaskRevision: task.Revision,
 			AssignmentID: task.Assignment.ID, MandateID: task.Mandate.ID, WorkerMemberID: f.owner.ID, SourceMessageID: source.ID,
-			Content: content, Status: "pending", CreatedAt: at})
+			Content: content, Status: "pending", CreatedAt: at}
+		return tx.InsertWorkInput(input)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return source
+	return source, input
+}
+
+func queueVerificationInput(t *testing.T, f collaborationFixture, input domain.TaskWorkInput) {
+	t.Helper()
+	at := time.Now().UTC()
+	delivery := domain.Delivery{ID: "delivery-" + input.ID, Scope: input.Scope, MessageID: input.SourceMessageID,
+		RecipientMemberID: input.WorkerMemberID, State: domain.DeliveryQueued, CreatedAt: at}
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		if err := tx.InsertDelivery(delivery); err != nil {
+			return err
+		}
+		return tx.SaveWakeup(domain.Wakeup{ID: "wake-" + input.ID, Scope: input.Scope, DeliveryID: delivery.ID, MemberID: input.WorkerMemberID,
+			TaskID: input.TaskID, AssignmentID: input.AssignmentID, Reason: "task_input", State: domain.WakeupPending, CreatedAt: at, UpdatedAt: at})
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestVerificationFindsLocalSubmissionSealFromRevisedTask(t *testing.T) {
@@ -150,11 +182,15 @@ func TestVerificationFindsLocalSubmissionSealFromRevisedTask(t *testing.T) {
 	if owner.identity.Scope != f.scope || owner.identity.TaskID != f.task.ID {
 		t.Fatalf("the new attempt did not start in the revised task: %+v", owner.identity)
 	}
+	f.confirmTaskInput(t, owner, selected)
 	var sub domain.Submission
-	const summary = "关联话题结果"
+	const summary = "关联任务的成果"
 	sliceRequest(t, f.server.Handler, "POST", path+"/submissions", domain.SubmissionInput{
 		AttemptID: owner.identity.AttemptID, Summary: summary,
-	}, "submit-to-original-topic", http.StatusCreated, &sub)
+	}, "submit-revised-task", http.StatusCreated, &sub)
+	if sub.TaskRevision != selected.TaskRevision || sub.TaskRevision <= f.task.Revision {
+		t.Fatalf("submission revision %d did not match the revised input %d", sub.TaskRevision, selected.TaskRevision)
+	}
 	origin := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID}
 	receipts, err := f.s.History(f.ctx, origin, domain.HistoryQuery{Text: "已提交供你验收：" + summary})
 	if err != nil || len(receipts.Items) != 1 || receipts.Items[0].Scope != origin {
