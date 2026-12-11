@@ -59,12 +59,12 @@ func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 	}
 	input := libraryResponse[domain.TaskWorkInput](t, request(http.MethodPost, taskPath+"/work-inputs", "active-task-constraint",
 		domain.WorkInput{Content: limit, Constraint: limit, DirectoryLimit: domain.WorkNoDirectory}), http.StatusCreated)
-	facts := taskContextFacts(t, f, scope, initial.ID)
-	if !slices.ContainsFunc(facts, func(fact domain.ContextFact) bool {
-		return fact.Scope == scope && fact.TaskID == initial.ID && fact.Kind == domain.FactConstraint &&
-			fact.SourceMessageID == input.SourceMessageID && fact.Content == limit
+	inputs := libraryResponse[domain.Page[domain.TaskWorkInput]](t, request(http.MethodGet, taskPath+"/work-inputs", "", nil), http.StatusOK)
+	if !slices.ContainsFunc(inputs.Items, func(saved domain.TaskWorkInput) bool {
+		return saved.ID == input.ID && saved.Scope == scope && saved.TaskID == initial.ID &&
+			saved.SourceMessageID == input.SourceMessageID && saved.Constraint == limit && saved.AfterRevision != 0
 	}) {
-		t.Fatalf("effective task state is missing %q: %+v", limit, facts)
+		t.Fatalf("effective task state is missing %q: %+v", limit, inputs.Items)
 	}
 	task := libraryResponse[domain.TaskDetails](t, request(http.MethodGet, taskPath, "", nil), http.StatusOK)
 	if task.Revision != initial.Revision+1 || task.Mandate == nil || task.Mandate.AuthorityGeneration <= initial.Mandate.AuthorityGeneration {

@@ -101,7 +101,7 @@ func TestChatWorkspaceReadExclusion(t *testing.T) {
 			api := libraryAPI(t, f)
 			spec := fixtureRouteSpec{Intent: routeproposal.RequestWork, Limit: routeproposal.NoAccess}
 			if tc.read {
-				spec = fixtureDirectoryRoute(routeproposal.Discuss, routeproposal.WorkspaceRead, grant)
+				spec = fixtureDirectoryRoute(routeproposal.NewWork, routeproposal.WorkspaceRead, grant)
 				spec.Limit = routeproposal.ReadOnly
 			}
 			request := readInvestigationChat(t, routeFixtureAPI(f, api, spec), f.scope, "investigation",
@@ -207,7 +207,7 @@ func TestWorkspaceReadConstraintFencesQueuedInvestigation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, worker, grant := readInvestigationFixture(t)
 			api := libraryAPI(t, f)
-			readSpec := fixtureDirectoryRoute(routeproposal.Discuss, routeproposal.WorkspaceRead, grant)
+			readSpec := fixtureDirectoryRoute(routeproposal.NewWork, routeproposal.WorkspaceRead, grant)
 			readSpec.Limit = routeproposal.ReadOnly
 			admitted := readInvestigationChat(t, routeFixtureAPI(f, api, readSpec), f.scope, "read-directory",
 				domain.MessageInput{Content: "请调查工作区里的导出样本。"})

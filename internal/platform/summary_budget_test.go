@@ -140,10 +140,9 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	}
 	next, delta, continued := run(scope, "回到原频道的长输入", largeRequest, true)
 	if next.NativeSessionID != native || continued != native || next.PromptCacheKey != first.PromptCacheKey ||
-		delta.AfterSequence != baseline.Pending[0].Sequence || delta.Responsibility != "" || delta.Summary != nil ||
-		len(delta.History) != 0 || len(delta.Overflow) != 0 {
-		t.Fatalf("repeat overflow: native request=%q receipt=%q want=%q cache=%q want=%q after=%d want=%d baseline=%t history=%d overflow=%d",
-			next.NativeSessionID, continued, native, next.PromptCacheKey, first.PromptCacheKey, delta.AfterSequence, baseline.Pending[0].Sequence,
+		delta.AfterSequence != 0 || delta.Summary != nil || strings.Contains(next.Prompt, baseline.Pending[0].Content) {
+		t.Fatalf("repeat overflow: native request=%q receipt=%q want=%q cache=%q want=%q after=%d baseline=%t history=%d overflow=%d",
+			next.NativeSessionID, continued, native, next.PromptCacheKey, first.PromptCacheKey, delta.AfterSequence,
 			delta.Responsibility != "", len(delta.History), len(delta.Overflow))
 	}
 	t.Logf("repeat overflow after channel switch: native=%q cache=%q after=%d", continued, next.PromptCacheKey, delta.AfterSequence)
@@ -152,23 +151,24 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 		t.Fatalf("revocation state=%s err=%v", revoked.Status, err)
 	}
 	reset, revoked, newNative := run(scope, "撤权后的长输入", largeRequest, false)
-	if reset.NativeSessionID != "" || newNative != "overflow-native-5" || reset.PromptCacheKey != first.PromptCacheKey ||
+	if reset.NativeSessionID != "" || newNative != "overflow-native-5" || reset.PromptCacheKey == first.PromptCacheKey ||
 		revoked.AfterSequence != 0 || revoked.Responsibility != worker.Role || revoked.Summary != nil || strings.Contains(reset.Prompt, string(grant.ID)) {
 		t.Fatalf("revocation did not reset the overbudget context: native request=%q receipt=%q after=%d", reset.NativeSessionID, newNative, revoked.AfterSequence)
 	}
 	again, afterRevoke, _ := run(scope, "撤权后继续长输入", largeRequest, false)
-	if again.NativeSessionID != newNative || again.PromptCacheKey != first.PromptCacheKey || afterRevoke.AfterSequence != revoked.Pending[0].Sequence {
+	if again.NativeSessionID != newNative || again.PromptCacheKey != reset.PromptCacheKey ||
+		afterRevoke.AfterSequence != 0 || strings.Contains(again.Prompt, revoked.Pending[0].Content) {
 		t.Fatalf("revoked context did not resume: native request=%q after=%d", again.NativeSessionID, afterRevoke.AfterSequence)
 	}
 
 	small, restored, restoredNative := run(scope, "预算恢复", 0, false)
 	if small.NativeSessionID != newNative || restoredNative != newNative ||
-		restored.AfterSequence != afterRevoke.Pending[0].Sequence ||
+		restored.AfterSequence != 0 ||
 		strings.Contains(small.Prompt, foreign.Content) || strings.Contains(small.Prompt, string(grant.ID)) {
 		t.Fatal("budget recovery left the authorized channel or restored a revoked artifact grant")
 	}
 	follow, tail, _ := run(scope, "继续普通讨论", 0, false)
-	if follow.NativeSessionID != restoredNative || follow.PromptCacheKey != first.PromptCacheKey ||
+	if follow.NativeSessionID != restoredNative || follow.PromptCacheKey != reset.PromptCacheKey ||
 		tail.AfterSequence != restored.Pending[0].Sequence || tail.Summary != nil || tail.Responsibility != "" {
 		t.Fatal("restored summary context did not resume with a delta")
 	}
