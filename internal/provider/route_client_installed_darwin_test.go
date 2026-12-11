@@ -115,7 +115,7 @@ func TestDarwinInstalledCodexRoutePool(t *testing.T) {
 }
 
 func TestDarwinInstalledSummaryModel(t *testing.T) {
-	scope := domain.Scope{ProjectID: "fixture-private-summary-project", ChannelID: "fixture-private-summary-channel", ThreadID: "fixture-private-summary-topic"}
+	scope := domain.Scope{ProjectID: "fixture-private-summary-project", ChannelID: "fixture-private-summary-channel"}
 	prior := contextpack.Source{Scope: scope, ID: "fixture-private-summary-prior", Sequence: 8}
 	current := contextpack.Source{Scope: scope, ID: "fixture-private-summary-current", Sequence: 13}
 	snapshot := contextpack.SummarySnapshot{Scope: scope, SessionID: "fixture-private-summary-session", Generation: "fixture-private-summary-generation",

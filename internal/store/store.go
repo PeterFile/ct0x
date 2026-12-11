@@ -231,6 +231,7 @@ func inspectTargetSchema(db schemaQueries) error {
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_message_links')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='turn_wakeups')
 		AND EXISTS(SELECT 1 FROM pragma_table_info('message_steers') WHERE name='target_json')
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='root_budget_deliveries')
 		AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='threads')`).Scan(&validLayout)
 	if err != nil || !validLayout {
 		return unrecognizedDatabase(uv)
@@ -441,11 +442,10 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (err error
 	if _, err := tx.ExecContext(ctx, targetSchemaSQL); err != nil {
 		return errors.Join(err, tx.Rollback(), db.Close())
 	}
-	if _, err := tx.ExecContext(ctx, steerSchemaSQL); err != nil {
-		return errors.Join(err, tx.Rollback(), db.Close())
-	}
-	if _, err := tx.ExecContext(ctx, searchIndexSQL); err != nil {
-		return errors.Join(err, tx.Rollback(), db.Close())
+	for _, schema := range []string{steerSchemaSQL, rootBudgetSchemaSQL, searchIndexSQL} {
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return errors.Join(err, tx.Rollback(), db.Close())
+		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", databaseApplicationID)); err != nil {
 		return errors.Join(err, tx.Rollback(), db.Close())

@@ -343,7 +343,7 @@ func TestDarwinNonWorktreeSnapshotReadOnlySeatbeltEPERM(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding := workspacefs.PinnedVerificationBinding{
-		Scope: domain.Scope{ProjectID: "proj", ChannelID: "chan", ThreadID: "topic"},
+		Scope:  domain.Scope{ProjectID: "proj", ChannelID: "chan"},
 		TaskID: "task", AttemptID: "attempt",
 	}
 	ref, err := workspacefs.SealPinnedDirectorySnapshot(ctx, source, packs, binding)

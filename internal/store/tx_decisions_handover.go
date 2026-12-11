@@ -40,7 +40,8 @@ const decisionPolicyCurrent = `COALESCE(json_extract(d.question_json,'$.policy_r
 const decisionTaskCurrent = `d.task_id IS NULL OR EXISTS(
 	SELECT 1 FROM tasks t WHERE t.id=d.task_id AND t.project_id=d.project_id AND t.channel_id=d.channel_id
 	AND t.revision=d.task_revision AND t.status NOT IN ('cancelled','accepted')
-	AND (d.kind='handover')=(t.status='handover_pending')
+	AND ((d.kind='handover' AND t.status IN ('open','submitted','handover_pending'))
+		OR (d.kind<>'handover' AND t.status<>'handover_pending'))
 	AND (COALESCE(d.question_json->>'action','')<>'review_submission' OR
 		(t.status='submitted' AND t.current_submission_id=d.question_json->>'submission_id'))
 	AND (COALESCE(d.question_json->>'action','')<>'authorize_work' OR

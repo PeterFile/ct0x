@@ -229,7 +229,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	t.Logf("Pi routing reused one process for two tool-free model requests with different inputs")
 
 	summary := NewSummaryModel(gateway)
-	scope := domain.Scope{ProjectID: "private-pi-project", ChannelID: "private-pi-channel", ThreadID: "private-pi-thread"}
+	scope := domain.Scope{ProjectID: "private-pi-project", ChannelID: "private-pi-channel"}
 	snapshot := contextpack.SummarySnapshot{Scope: scope, SessionID: "private-pi-session", Generation: "g1",
 		ContextRevision: "c1", AuthorityRevision: "a1"}
 	sources := []contextpack.SummaryEvidence{

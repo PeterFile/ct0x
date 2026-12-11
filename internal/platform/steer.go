@@ -114,9 +114,22 @@ func (s *Service) scheduleSteers(ctx context.Context) {
 				slog.Warn("追加输入处理失败", "message_id", record.MessageID, "error", err)
 			}
 		}
+		s.recoverStrandedSteers(ctx)
 		if len(pending) == 0 {
 			s.reconcileStoredSteers(ctx)
 		}
+	}
+}
+
+func (s *Service) recoverStrandedSteers(ctx context.Context) {
+	sending, err := view(ctx, s, func(r domain.Reader) ([]domain.SteerRecord, error) {
+		return r.MessageSteers(domain.SteerStateSending, 1)
+	})
+	if err != nil || len(sending) == 0 {
+		return
+	}
+	if err := s.update(ctx, recoverMessageSteers); err != nil && ctx.Err() == nil {
+		slog.Warn("恢复中断的追加输入失败", "error", err)
 	}
 }
 
