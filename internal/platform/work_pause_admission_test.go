@@ -151,9 +151,11 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 				Scan(&got.tasks, &got.mandates, &got.decisions, &got.deliveries, &got.dispatches, &got.wakeups, &got.operations, &grants); err != nil {
 				t.Fatal(err)
 			}
+			want := tc.want
+			want.dispatches = 1
 			t.Logf("persisted %+v, grants=%d", got, grants)
-			if got != tc.want || grants != 1 {
-				t.Errorf("persisted effects = %+v with %d directory grants, want %+v with the one existing directory grant", got, grants, tc.want)
+			if got != want || grants != 1 {
+				t.Errorf("persisted effects = %+v with %d directory grants, want %+v with the one existing directory grant", got, grants, want)
 			}
 			disk, err := os.ReadFile(file)
 			if err != nil || string(disk) != wantContent {

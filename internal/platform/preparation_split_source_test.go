@@ -18,7 +18,7 @@ func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	goal := f.message(t, domain.MessageInput{Content: "目标：归档北区样本，保留登记日期"}, key("parent objective")).Message
+	goal := f.message(t, domain.MessageInput{Content: "目标：归档北区样本，保留登记日期", RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("parent objective")).Message
 	admitted := f.routedMessage(t, domain.MessageInput{Content: "开始整理归档样本", ReplyToMessageID: goal.ID}, key("start parent"),
 		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal.Content, ObjectiveText: goal.Content, SpeakerNames: []string{owner.Name}})
 	parent := approveFixtureTask(t, f, admitted, "approve parent")
@@ -34,7 +34,7 @@ func TestPreparationSplitUsesCurrentParentSources(t *testing.T) {
 	old := add("给北区样本标临时编号", domain.AppendWorkConstraint)
 	recent := add("停用临时编号，保留登记日期", domain.ReplaceWorkConstraint)
 	const noise = "南区样本的闲聊消息"
-	f.message(t, domain.MessageInput{Content: noise}, key("unrelated message"))
+	f.message(t, domain.MessageInput{Content: noise, RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("unrelated message"))
 	run := startOfflineTask(t, f, parent.ID)
 	if strings.Contains(run.request.Prompt, noise) || !strings.Contains(run.request.Prompt, recent.Content) {
 		t.Fatalf("parent prompt does not reflect current constraints: %s", run.request.Prompt)

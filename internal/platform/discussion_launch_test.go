@@ -18,8 +18,8 @@ func TestBudgetedDiscussionRechecksPolicyAtGatedProcessBind(t *testing.T) {
 	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	root := f.routedMessage(t, domain.MessageInput{Content: "请两位分别核对方案"},
-		key("pending gated discussion"), fixtureRouteSpec{SpeakerNames: []string{b.Name, c.Name}})
+	root := f.routedMessage(t, domain.MessageInput{Content: "请两位分别核对方案", RecipientMemberIDs: []domain.ID{b.ID, c.ID}},
+		key("pending gated discussion"), fixtureRouteSpec{})
 	checkBudgetedDiscussionAudience(t, root, b.ID, c.ID)
 
 	release := make(chan struct{})

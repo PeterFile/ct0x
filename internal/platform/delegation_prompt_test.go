@@ -70,7 +70,7 @@ func TestDelegatedPromptUsesCurrentGoalScope(t *testing.T) {
 		t.Fatalf("delegation replaced the task title while its goal was in scope: got %q, want %q", visible.Title, task.Title)
 	}
 	const noise = "与任务无关的频道讨论"
-	f.message(t, domain.MessageInput{Content: noise}, key("unlinked conversation"))
+	f.message(t, domain.MessageInput{Content: noise, RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("unlinked conversation"))
 	historical, err := f.s.Task(f.ctx, a, task.ID)
 	if err != nil || historical.Mandate == nil || historical.Title != task.Title || historical.Description != task.Description ||
 		historical.Mandate.Objective != task.Title || historical.Mandate.Description != task.Description {
@@ -193,7 +193,7 @@ func delegationPromptChat(t *testing.T, f fixture, owner domain.Member, text str
 		AllowPreparation: true, DiscussionBudget: 4}, key("delegation prompt policy")); err != nil {
 		t.Fatal(err)
 	}
-	goal := f.message(t, domain.MessageInput{Content: "目标：" + text}, key("sample goal")).Message
+	goal := f.message(t, domain.MessageInput{Content: "目标：" + text, RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("sample goal")).Message
 	f.seedContextFact(t, goal, domain.FactGoal, 0)
 	start := f.routedMessage(t, domain.MessageInput{Content: delegationStartRequest, ReplyToMessageID: goal.ID}, key("start sample task"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: text, SpeakerNames: []string{owner.Name}, ObjectiveText: goal.Content})
 	task, _ := approveDirectoryFixtureStart(t, libraryAPI(t, f), start, nil, "approve-sample-task")

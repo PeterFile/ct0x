@@ -231,8 +231,7 @@ func TestInvestigationRetriesAfterCapacityReceipt(t *testing.T) {
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			request := f.routedMessage(t, domain.MessageInput{Content: "请整理历史样本，给出清单。",
-				RecipientMemberIDs: []domain.ID{blocker.ID}}, key("capacity blocker"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
+			request := f.routedMessage(t, domain.MessageInput{Content: "请整理历史样本，给出清单。"}, key("capacity blocker"), fixtureRouteSpec{Intent: routeproposal.NewWork, SpeakerNames: []string{blocker.Name}})
 			if request.Task == nil || request.Decision != nil {
 				t.Fatal("the blocker did not enter the topic as authorized work")
 			}
@@ -512,8 +511,7 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 					MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation policy")); err != nil {
 				t.Fatal(err)
 			}
-			request := f.routedMessage(t, domain.MessageInput{Content: "请整理已知情况，只引用群消息。",
-				RecipientMemberIDs: []domain.ID{discussant.ID}}, key("fill capacity"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
+			request := f.routedMessage(t, domain.MessageInput{Content: "请整理已知情况，只引用群消息。"}, key("fill capacity"), fixtureRouteSpec{Intent: routeproposal.NewWork, SpeakerNames: []string{discussant.Name}})
 			blocker := request.Task
 			if blocker == nil || blocker.Status != domain.TaskOpen {
 				t.Fatalf("admission capacity was not occupied by open work: %+v", request)
@@ -724,8 +722,7 @@ func TestQueuedInvestigationPromptIncludesFullScopedSourceReport(t *testing.T) {
 	}, key("inv-policy")); err != nil {
 		t.Fatal(err)
 	}
-	blockerMsg := f.routedMessage(t, domain.MessageInput{Content: "请帮我整理当前进度报告。",
-		RecipientMemberIDs: []domain.ID{discussant.ID}}, key("inv-blocker"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
+	blockerMsg := f.routedMessage(t, domain.MessageInput{Content: "请帮我整理当前进度报告。"}, key("inv-blocker"), fixtureRouteSpec{Intent: routeproposal.NewWork, SpeakerNames: []string{discussant.Name}})
 	if blockerMsg.Task == nil {
 		t.Fatal("expected blocking task to saturate admission capacity")
 	}

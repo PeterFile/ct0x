@@ -28,7 +28,7 @@ func TestTaskOwnerPromptUsesCurrentGoalScope(t *testing.T) {
 		t.Fatalf("chat did not start the owner's task: %+v", first)
 	}
 
-	f.message(t, domain.MessageInput{Content: noise}, key("unrelated discussion"))
+	f.message(t, domain.MessageInput{Content: noise, RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("unrelated discussion"))
 	const note = "请再核对样本登记时间"
 	input, err := f.s.AddWorkInput(f.ctx, a, task.ID, domain.WorkInput{Content: note}, key("task followup"))
 	if err != nil {

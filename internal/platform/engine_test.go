@@ -306,8 +306,8 @@ func TestCreateTaskGrantsNothingAndTemporaryLeaveHasHandover(t *testing.T) {
 	if _, err := f.s.StartAttempt(f.ctx, f.scope, unapproved.ID, domain.AttemptInput{}, key("illegal")); !errors.Is(err, domain.Forbidden) {
 		t.Fatalf("start %+v", err)
 	}
-	result := f.routedMessage(t, domain.MessageInput{Content: "请写一份报告", RecipientMemberIDs: []domain.ID{one.ID}}, key("request"),
-		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "写一份报告"})
+	result := f.routedMessage(t, domain.MessageInput{Content: "请写一份报告"}, key("request"),
+		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "写一份报告", SpeakerNames: []string{one.Name}})
 	if result.Decision == nil || result.Decision.Question.RequestedTask == nil {
 		t.Fatalf("request %+v", result)
 	}
@@ -476,10 +476,11 @@ func (f fixture) authorizeWrite(t *testing.T, member domain.Member, root string)
 	}
 	spec := fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, g)
 	spec.Goal = "修改文件并发布结果"
+	spec.SpeakerNames = []string{member.Name}
 	if project.RootPath == g.ResolvedRoot {
 		spec.Target, spec.RootLabel = routeproposal.CurrentProjectRoot, ""
 	}
-	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件并发布结果", RecipientMemberIDs: []domain.ID{member.ID}}, key("write request"), spec)
+	r := f.routedMessage(t, domain.MessageInput{Content: "请修改文件并发布结果"}, key("write request"), spec)
 	if r.Decision == nil || r.Decision.Question.RequestedTask == nil || !r.Decision.Question.RequestedTask.WorkspaceWrite {
 		t.Fatalf("authorization %+v", r)
 	}
@@ -892,7 +893,8 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "负责人", domain.Permanent)
 	successor := f.member(t, "接手成员", domain.Permanent)
-	objective := f.message(t, domain.MessageInput{Content: "目标：EXPORT-42 核对旧版 CSV"}, key("goal")).Message
+	objective := f.message(t, domain.MessageInput{Content: "目标：EXPORT-42 核对旧版 CSV",
+		RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("goal")).Message
 	begin := f.routedMessage(t, domain.MessageInput{Content: "按刚才讨论的开始做 EXPORT-42", ReplyToMessageID: objective.ID}, key("begin"),
 		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对旧版 CSV", SpeakerNames: []string{owner.Name}})
 	task := approveFixtureTask(t, f, begin, "authorize scoped work")
@@ -913,7 +915,8 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	decision := input("retire temporary", retired, domain.ReplaceWorkConstraint)
 	current := input("preserve old CSV", compatibility, domain.AppendWorkConstraint)
 	for i := 0; i < 200; i++ {
-		f.message(t, domain.MessageInput{Content: fmt.Sprintf("不相关的日常消息 %d", i)}, key(fmt.Sprintf("noise:%d", i)))
+		f.message(t, domain.MessageInput{Content: fmt.Sprintf("不相关的日常消息 %d", i),
+			RecipientMemberIDs: []domain.ID{owner.ID}}, key(fmt.Sprintf("noise:%d", i)))
 	}
 	if _, err := f.s.LeaveMember(f.ctx, f.scope, owner.ID, key("leave before handover")); err != nil {
 		t.Fatal(err)
@@ -1048,11 +1051,11 @@ func TestCompactionResumesBoundNativeSessionAfterEvidence(t *testing.T) {
 	}
 }
 
-func TestConstraintInputIsConsumedOnlyBySuccessfulCurrentAttempt(t *testing.T) {
+func TestConstraintInputRequiresExplicitConfirmation(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "负责人", domain.Permanent)
-	request := f.routedMessage(t, domain.MessageInput{Content: "请完成结果计算", RecipientMemberIDs: []domain.ID{worker.ID}}, key("start natural"),
-		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "求出结果"})
+	request := f.routedMessage(t, domain.MessageInput{Content: "请完成结果计算"}, key("start natural"),
+		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "求出结果", SpeakerNames: []string{worker.Name}})
 	task := approveFixtureTask(t, f, request, "authorize constraint task")
 	updated, err := f.s.AddWorkInput(f.ctx, request.Message.Scope, task.ID,
 		domain.WorkInput{Content: "补充约束", Constraint: "覆盖旧版格式", ConstraintMode: domain.ReplaceWorkConstraint}, key("new constraint"))
@@ -1096,8 +1099,23 @@ func TestConstraintInputIsConsumedOnlyBySuccessfulCurrentAttempt(t *testing.T) {
 	if state := read().Status; state != "pending" {
 		t.Fatalf("provider acceptance marked %s", state)
 	}
+	run := nextRun(t, f.p)
+	identity, err := f.s.AuthenticateMember(f.ctx, run.MCPToken)
+	if err != nil || identity.TaskID != task.ID {
+		t.Fatalf("task input did not reach its assigned execution: %+v, %v", identity, err)
+	}
+	confirm := domain.ToolConfirmWorkInputArgs{ToolWrite: domain.ToolWrite{IdempotencyKey: "confirm-input"}, WorkInputID: updated.ID}
+	call := domain.MemberCall{Name: domain.ToolConfirmWorkInput, Input: confirm, PayloadSHA256: key("confirm-input").PayloadSHA256}
+	if _, err := f.s.CallMemberTool(f.ctx, identity, call); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.CallMemberTool(f.ctx, identity, call); err != nil {
+		t.Fatalf("confirm replay failed: %v", err)
+	}
+	if current := read(); current.Status != "consumed" {
+		t.Fatalf("confirmation was not committed: %+v", current)
+	}
 	close(providerComplete)
-	waitFor(t, func() bool { return read().Status == "consumed" })
 	detail, err := f.s.Task(f.ctx, request.Message.Scope, task.ID)
 	if err != nil || detail.Revision != 2 || detail.Assignment.MemberID != worker.ID || len(detail.Impacts) == 0 {
 		t.Fatalf("constraints %+v %v", detail, err)

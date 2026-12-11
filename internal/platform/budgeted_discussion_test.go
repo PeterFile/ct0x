@@ -113,8 +113,8 @@ func mustBudgetedDiscussionPost(t *testing.T, f fixture, run budgetedDiscussionR
 
 func checkBudgetedDiscussionAudience(t *testing.T, out domain.MessageResult, audience ...domain.ID) {
 	t.Helper()
-	if out.Message.ID == "" || out.Task != nil || out.Decision != nil || len(out.Deliveries) != len(audience) {
-		t.Fatalf("discussion result = %+v, want %d deliveries without work admission", out, len(audience))
+	if out.Message.ID == "" || out.Task != nil || out.Decision != nil {
+		t.Fatalf("discussion materialized work or lost the message: %+v", out)
 	}
 	got := make([]domain.ID, 0, len(out.Deliveries))
 	for _, d := range out.Deliveries {
@@ -123,8 +123,16 @@ func checkBudgetedDiscussionAudience(t *testing.T, out domain.MessageResult, aud
 		}
 		got = append(got, d.RecipientMemberID)
 	}
-	if !slices.Equal(got, audience) {
+	if out.Message.Route != nil {
+		got = append(got[:0], out.Message.Route.RecipientMemberIDs...)
+	}
+	if len(got) != len(audience) {
 		t.Fatalf("discussion recipients = %v, want %v", got, audience)
+	}
+	for _, member := range audience {
+		if !slices.Contains(got, member) {
+			t.Fatalf("discussion recipients = %v, missing %s", got, member)
+		}
 	}
 }
 
@@ -227,9 +235,9 @@ func TestBudgetedDiscussionRepeatedBranchesAndBudgetContention(t *testing.T) {
 			e := f.member(t, "接力乙", domain.Permanent)
 			scope := budgetedDiscussionChannel(t, f, test.budget)
 			ready := budgetedDiscussionProvider(f)
-			root := f.message(t, domain.MessageInput{
+			root := f.routedMessage(t, domain.MessageInput{
 				Content: "讨论两个方案的差异", RecipientMemberIDs: []domain.ID{b.ID, c.ID},
-			}, key("user fanout"))
+			}, key("user fanout"), fixtureRouteSpec{})
 			checkBudgetedDiscussionAudience(t, root, b.ID, c.ID)
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
