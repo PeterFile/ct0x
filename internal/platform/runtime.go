@@ -273,7 +273,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err != nil {
 			return err
 		}
-		if w.State != domain.WakeupPending {
+		if w.State != domain.WakeupPending || w.NotBefore != nil && w.NotBefore.After(now()) {
 			return domain.Conflict
 		}
 		if err := requireActiveScope(tx, w.Scope); err != nil {
@@ -467,6 +467,23 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		batch, through, err := pendingRunBatch(tx, w, trigger)
 		if err != nil {
 			return err
+		}
+		candidates := len(batch)
+		batch, err = prepareRootBudgetBatch(tx, events, batch)
+		if err != nil || len(batch) == 0 {
+			return err
+		}
+		w = batch[0]
+		if w.TaskID == "" && len(batch) < candidates {
+			last, err := tx.Delivery(w.Scope, batch[len(batch)-1].DeliveryID)
+			if err != nil {
+				return err
+			}
+			message, err := tx.Message(w.Scope, last.MessageID)
+			if err != nil {
+				return err
+			}
+			through = message.Sequence
 		}
 		var grants []domain.WorkspaceGrant
 		if w.TaskID == "" || task.Assignment == nil || task.Assignment.MemberID == member.ID {
