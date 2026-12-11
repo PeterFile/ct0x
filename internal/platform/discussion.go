@@ -82,7 +82,7 @@ func startDiscussion(tx domain.Transaction, events *[]domain.Event, sent *domain
 	if err := tx.InsertDiscussion(d); err != nil {
 		return err
 	}
-	return sendDiscussionEvent(tx, events, sent, event, recipients, p.DiscussionBudget, "", "")
+	return sendDiscussionEvent(tx, events, sent, event, recipients, p, p.DiscussionBudget, "", "")
 }
 
 func discussionEvent(m domain.Message, p domain.Policy, origin, parent domain.ID, depth int) domain.DiscussionEvent {
@@ -93,7 +93,28 @@ func discussionEvent(m domain.Message, p domain.Policy, origin, parent domain.ID
 }
 
 func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *domain.MessageResult, event domain.DiscussionEvent,
-	recipients []domain.ID, limit int, fallback domain.ID, outcome string) error {
+	recipients []domain.ID, p domain.Policy, limit int, fallback domain.ID, outcome string) error {
+	base := domain.RootBudgetActivity{Scope: event.Scope, RootMessageID: event.TriggerMessageID}
+	if event.Route.ParentDeliveryID != "" && (len(recipients) != 0 || outcome == "hop_limit" || outcome == "wake_budget") {
+		var err error
+		base, err = tx.RootBudgetActivity(event.Scope, event.Route.ParentDeliveryID)
+		if err != nil {
+			return err
+		}
+	}
+	if outcome == "hop_limit" || outcome == "wake_budget" {
+		reason := "定向唤醒次数已达上限"
+		if outcome == "hop_limit" {
+			reason = "讨论接力已达上限"
+		}
+		usage, err := tx.RootBudgetUsage(base.Scope, base.RootMessageID, "", "", now())
+		if err != nil {
+			return err
+		}
+		if err := recordRootBudgetStop(tx, events, base, sent.Message.TaskID, reason, usage); err != nil {
+			return err
+		}
+	}
 	if outcome != "" {
 		recipients = nil
 	} else {
@@ -103,11 +124,25 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			recipients = recipients[:limit]
 		}
 	}
-	event.Route.Outcome = outcome
 	event.Kind, event.RecipientID = domain.DiscussionReply, fallback
 	for _, recipient := range recipients {
+		activity, stop, err := prepareRootBudgetEdge(tx, events, base, event.ActorID, recipient, sent.Message.TaskID, rootBudgetDiscussion, p)
+		if err != nil {
+			return err
+		}
+		if stop != "" {
+			if event.DeliveryID == "" {
+				outcome = "wake_budget"
+			} else {
+				outcome = "wake_budget_partial"
+			}
+			continue
+		}
 		d, err := enqueue(tx, events, sent.Message, recipient, domain.Wakeup{Reason: discussionInvitation})
 		if err != nil {
+			return err
+		}
+		if err := bindRootBudgetDelivery(tx, activity, d); err != nil {
 			return err
 		}
 		if event.DeliveryID == "" {
@@ -115,6 +150,7 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 		}
 		sent.Deliveries = append(sent.Deliveries, d)
 	}
+	event.Route.Outcome = outcome
 	return tx.InsertDiscussionEvent(event)
 }
 
@@ -188,7 +224,7 @@ func routeDiscussionTurn(tx domain.Transaction, events *[]domain.Event, t domain
 	if fallback == domain.LocalUser || fallback == domain.Platform || fallback == "" {
 		fallback = branch.RootInviterID
 	}
-	if err := sendDiscussionEvent(tx, events, sent, event, recipients, remaining, fallback, outcome); err != nil {
+	if err := sendDiscussionEvent(tx, events, sent, event, recipients, p, remaining, fallback, outcome); err != nil {
 		return err
 	}
 	if outcome != "hop_limit" && outcome != "wake_budget" {
