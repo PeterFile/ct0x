@@ -94,6 +94,14 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	if member.Status != domain.MemberActive {
 		return nil
 	}
+	p, err := policy(tx, author.Scope)
+	if err != nil {
+		return err
+	}
+	activity, stopped, err := prepareRootBudgetChild(tx, events, author, author.MemberID, rootBudgetFollowup, p)
+	if err != nil || stopped != "" {
+		return err
+	}
 	reason := "delegation_report"
 	if parent != "" {
 		reason = delegationReportPrefix + string(parent)
@@ -112,6 +120,9 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	delivery := domain.Delivery{ID: newID(), Scope: author.Scope, MessageID: message.ID, RecipientMemberID: author.MemberID,
 		State: domain.DeliveryQueued, CreatedAt: now()}
 	if err := tx.InsertDelivery(delivery); err != nil {
+		return err
+	}
+	if err := bindRootBudgetDelivery(tx, activity, delivery); err != nil {
 		return err
 	}
 	if err := tx.SaveWakeup(domain.Wakeup{ID: id, Scope: author.Scope, DeliveryID: delivery.ID, MemberID: author.MemberID,

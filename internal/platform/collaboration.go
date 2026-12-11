@@ -205,6 +205,13 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 		}
 		directoryWrite = &root
 	}
+	activity, reason, err := prepareRootBudgetChild(tx, events, a.turn, target.ID, rootBudgetDelegation, a.policy)
+	if err != nil {
+		return out, err
+	}
+	if reason != "" {
+		return domain.WorkDelegation{TaskID: a.task.ID, Scope: a.turn.Scope, Status: "budget_exhausted", Notice: reason}, nil
+	}
 	notice, err := collaborationMessage(tx, events, a.turn.Scope, author, in.Question)
 	if err != nil {
 		return out, err
@@ -224,6 +231,9 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 		return out, err
 	}
 	out.DeliveryID = d.ID
+	if err := bindRootBudgetDelivery(tx, activity, d); err != nil {
+		return out, err
+	}
 	if err := tx.InsertDelegation(out); err != nil {
 		return out, err
 	}
