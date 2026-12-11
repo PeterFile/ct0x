@@ -107,11 +107,7 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 		if outcome == "hop_limit" {
 			reason = "讨论接力已达上限"
 		}
-		usage, err := tx.RootBudgetUsage(base.Scope, base.RootMessageID, "", "", now())
-		if err != nil {
-			return err
-		}
-		if err := recordRootBudgetStop(tx, events, base, sent.Message.TaskID, reason, usage); err != nil {
+		if err := recordDiscussionBudgetStop(tx, events, base, sent.Message.TaskID, reason); err != nil {
 			return err
 		}
 	}
@@ -122,6 +118,9 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 		if len(recipients) > limit {
 			outcome = "wake_budget_partial"
 			recipients = recipients[:limit]
+			if err := recordDiscussionBudgetStop(tx, events, base, sent.Message.TaskID, "定向唤醒次数已达上限"); err != nil {
+				return err
+			}
 		}
 	}
 	event.Kind, event.RecipientID = domain.DiscussionReply, fallback
@@ -147,6 +146,9 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 		}
 		if event.DeliveryID == "" {
 			event.Kind, event.RecipientID, event.DeliveryID = domain.DiscussionInvite, recipient, d.ID
+			if outcome == "wake_budget" {
+				outcome = "wake_budget_partial"
+			}
 		}
 		sent.Deliveries = append(sent.Deliveries, d)
 	}

@@ -180,6 +180,14 @@ func bindRootBudgetDelivery(tx domain.Transaction, activity domain.RootBudgetAct
 	return tx.InsertRootBudgetActivity(activity)
 }
 
+func recordDiscussionBudgetStop(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, task domain.ID, reason string) error {
+	usage, err := tx.RootBudgetUsage(activity.Scope, activity.RootMessageID, "", "", now())
+	if err != nil {
+		return err
+	}
+	return recordRootBudgetStop(tx, events, activity, task, reason, usage)
+}
+
 func recordRootBudgetStop(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, task domain.ID,
 	reason string, usage domain.RootBudgetUsage) error {
 	id := domain.ID("root-budget-" + hash(string(activity.RootMessageID)+"\x00"+reason))
