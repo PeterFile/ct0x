@@ -69,8 +69,8 @@ func experiencePath(f fixture) string {
 
 func experienceMessages(t *testing.T, f fixture) (domain.Message, domain.Message) {
 	t.Helper()
-	origin := f.message(t, domain.MessageInput{Content: "新话题：CSV-725 导出旧格式。"}, key("library origin")).Message
-	confirmation := f.message(t, domain.MessageInput{Content: "确认：适用旧导出器。", ReplyToMessageID: origin.ID}, key("library confirmation")).Message
+	origin := storedVerificationSource(t, f, domain.MessageInput{Content: "CSV-725 导出旧格式。"}, key("library origin"))
+	confirmation := storedVerificationSource(t, f, domain.MessageInput{Content: "确认：适用旧导出器。", ReplyToMessageID: origin.ID}, key("library confirmation"))
 	return origin, confirmation
 }
 
@@ -118,7 +118,7 @@ func TestLibraryAPIRetireExperienceProvenanceBoundary(t *testing.T) {
 	scope := origin.Scope
 	first := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "exp-1", "", experienceInput(origin, confirmation, "纯文字停用边界")), 201)
 	second := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "exp-2", "", experienceInput(origin, confirmation, "仅决定消息停用")), 201)
-	retirement := f.message(t, domain.MessageInput{Content: "决定：停用旧版导出结论。", ReplyToMessageID: origin.ID}, key("retire boundary decision")).Message
+	retirement := storedVerificationSource(t, f, domain.MessageInput{Content: "决定：停用旧版导出结论。", ReplyToMessageID: origin.ID}, key("retire boundary decision"))
 
 	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true}, key("allow provenance text tasks")); err != nil {
@@ -126,10 +126,10 @@ func TestLibraryAPIRetireExperienceProvenanceBoundary(t *testing.T) {
 	}
 	completeTask := func(goalText, label string, artifacts []domain.ArtifactRef) (domain.ID, domain.Submission, domain.Review) {
 		t.Helper()
-		work := f.routedMessage(t, domain.MessageInput{Content: goalText, ReplyToMessageID: origin.ID,
-			RecipientMemberIDs: []domain.ID{member.ID}}, key(label+"-start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goalText})
+		work := f.routedMessage(t, domain.MessageInput{Content: "请完成：" + goalText, ReplyToMessageID: origin.ID},
+			key(label+"-start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goalText, SpeakerNames: []string{member.Name}})
 		if work.Task == nil {
-			t.Fatalf("%s task was not opened", label)
+			t.Fatalf("%s task was not opened: %+v", label, work.Message.Route)
 		}
 		_ = nextRun(t, f.p)
 		var attemptID domain.ID
@@ -139,7 +139,7 @@ func TestLibraryAPIRetireExperienceProvenanceBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, item := range page.Items {
-				if item.Trigger != nil && item.Trigger.ID == work.Message.ID && item.State == domain.RunSucceeded && item.Attempt != nil {
+				if item.TaskID == work.Task.ID && item.State == domain.RunSucceeded && item.Attempt != nil {
 					attemptID = item.Attempt.ID
 					return true
 				}
@@ -259,7 +259,7 @@ func TestLibraryAPIExperienceSearchCombinesKeywords(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
-	want := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "first", "", experienceInput(origin, confirmation, "导出行数")), 201)
+	want := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "first", "", experienceInput(origin, confirmation, "CSV-725 导出行数")), 201)
 	page := libraryResponse[domain.Page[domain.ProjectExperience]](t, libraryRequest(t, server, "GET",
 		path+"?q=CSV-725+%E5%AF%BC%E5%87%BA+q4", "", "", nil), 200)
 	if len(page.Items) != 1 || page.Items[0].ID != want.ID {
@@ -700,27 +700,20 @@ func libraryToolPayload[T any](t *testing.T, response libraryRPCResult, failed b
 	return result
 }
 
-func TestLibraryAPISharesExactlySelectedExperienceWithChannelMember(t *testing.T) {
+func TestLibraryAPISharesSelectedExperienceWithChannelMember(t *testing.T) {
 	f := newFixture(t)
 	server, path := libraryAPI(t, f), experiencePath(f)
 	origin, confirmation := experienceMessages(t, f)
-	target := f.message(t, domain.MessageInput{Content: "新话题：下个版本交接。"}, key("target topic")).Message
-	unrelated := f.message(t, domain.MessageInput{Content: "同一来源话题的无关历史。", ReplyToMessageID: origin.ID}, key("unrelated history")).Message
+	unrelated := storedVerificationSource(t, f, domain.MessageInput{Content: "同频道的日常交流。"}, key("unrelated history"))
 	selected := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "shared", "", experienceInput(origin, confirmation, "要交接的旧版结论")), 201)
-	private := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "private", "", experienceInput(origin, confirmation, "本次无关的旧版结论")), 201)
-	retirement := f.message(t, domain.MessageInput{Content: "决定：旧版结论已停用。", ReplyToMessageID: origin.ID}, key("retirement")).Message
+	active := libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path, "active", "", experienceInput(origin, confirmation, "仍可使用的结论")), 201)
+	retirement := storedVerificationSource(t, f, domain.MessageInput{Content: "决定：旧版结论已停用。", ReplyToMessageID: origin.ID}, key("retirement"))
 	libraryResponse[domain.ProjectExperience](t, libraryRequest(t, server, "POST", path+"/"+string(selected.ID)+"/retire", "retire", "",
 		domain.RetireExperienceInput{RetirementMessageID: retirement.ID}), 200)
 	member := f.member(t, "接手人", domain.Permanent)
-	otherChannel, err := f.s.CreateChannel(f.ctx, f.scope.ProjectID, domain.ChannelInput{Name: "其他频道"}, key("other channel"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := f.s.SendMessage(f.ctx, domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: otherChannel.ID},
-		domain.MessageInput{Content: "新话题：另一频道。"}, key("other channel message"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	outside := f
+	outside.scope = f.fixtureChannel(t, "其他频道", "other channel")
+	other := storedVerificationSource(t, outside, domain.MessageInput{Content: "来自其他频道的原话。"}, key("other channel message"))
 	ready, release := make(chan struct{}, 1), make(chan struct{}, 1)
 	t.Cleanup(func() { close(release) })
 	f.p.run = func(ctx context.Context, req domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -742,24 +735,40 @@ func TestLibraryAPISharesExactlySelectedExperienceWithChannelMember(t *testing.T
 	body := func(channel domain.ID) map[string]domain.ID {
 		return map[string]domain.ID{"channel_id": channel, "recipient_member_id": member.ID}
 	}
-	response := libraryRequest(t, server, "POST", share, "share", "", body(target.ChannelID))
+	response := libraryRequest(t, server, "POST", share, "share", "", body(f.scope.ChannelID))
 	if response.Code != 201 {
 		t.Fatalf("share selected experience returned HTTP %d, want 201", response.Code)
 	}
 	result := libraryResponse[domain.MessageResult](t, response, 201)
-	replay := libraryResponse[domain.MessageResult](t, libraryRequest(t, server, "POST", share, "share", "", body(target.ChannelID)), 201)
-	if len(result.Deliveries) != 1 || result.Deliveries[0].RecipientMemberID != member.ID || result.Message.ChannelID != target.ChannelID ||
+	replay := libraryResponse[domain.MessageResult](t, libraryRequest(t, server, "POST", share, "share", "", body(f.scope.ChannelID)), 201)
+	if len(result.Deliveries) != 1 || result.Deliveries[0].RecipientMemberID != member.ID || result.Message.ChannelID != f.scope.ChannelID ||
 		replay.Message.ID != result.Message.ID {
 		t.Fatal("share did not produce exactly one durable, targeted delivery")
 	}
-	foreign := libraryRequest(t, server, "POST", share, "foreign", "", body(other.Message.ChannelID))
+	foreign := libraryRequest(t, server, "POST", share, "foreign", "", body(outside.scope.ChannelID))
 	if foreign.Code != 403 {
 		t.Fatalf("foreign channel share returned HTTP %d, want 403", foreign.Code)
 	}
+	promptExperiences := func(req domain.RunRequest) []domain.ProjectExperience {
+		t.Helper()
+		var packet struct {
+			ContextState struct {
+				Experience []domain.ProjectExperience `json:"experience"`
+			} `json:"context_state"`
+		}
+		if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
+			t.Fatal(err)
+		}
+		return packet.ContextState.Experience
+	}
 	run := nextRun(t, f.p)
-	if !strings.Contains(run.Prompt, string(selected.ID)) || !strings.Contains(run.Prompt, string(retirement.ID)) ||
-		strings.Contains(run.Prompt, string(private.ID)) || strings.Contains(run.Prompt, origin.Content) {
-		t.Fatal("shared prompt must contain only the selected experience and its retirement references")
+	shared := promptExperiences(run)
+	if len(shared) != 2 || shared[0].ID != selected.ID || shared[1].ID != active.ID ||
+		shared[0].Retirement == nil || shared[0].Retirement.RetirementMessageID != retirement.ID {
+		t.Fatalf("shared prompt did not lead with the selected retired experience and keep active channel experience: %+v", shared)
+	}
+	if strings.Contains(run.Prompt, other.Content) {
+		t.Fatal("shared prompt disclosed text from another channel")
 	}
 	select {
 	case <-ready:
@@ -777,15 +786,18 @@ func TestLibraryAPISharesExactlySelectedExperienceWithChannelMember(t *testing.T
 	if page := read(retirement.ID); len(page.Items) != 1 || page.Items[0].ID != retirement.ID {
 		t.Fatal("shared retirement message could not be verified by exact ID")
 	}
-	if page := read(unrelated.ID); len(page.Items) != 0 {
-		t.Fatal("share exposed unrelated source-thread history")
+	if page := read(unrelated.ID); len(page.Items) != 1 || page.Items[0].ID != unrelated.ID {
+		t.Fatal("ordinary same-channel history cannot be read during targeted sharing")
+	}
+	if page := read(other.ID); len(page.Items) != 0 {
+		t.Fatal("share granted access to another channel")
 	}
 	release <- struct{}{}
-	f.message(t, domain.MessageInput{Content: "请看本话题的消息。",
+	f.message(t, domain.MessageInput{Content: "请核对本频道的结论。",
 		RecipientMemberIDs: []domain.ID{member.ID}}, key("ordinary reply"))
 	ordinary := nextRun(t, f.p)
-	if strings.Contains(ordinary.Prompt, string(selected.ID)) || strings.Contains(ordinary.Prompt, string(private.ID)) ||
-		ordinary.NativeSessionID != "" {
-		t.Fatal("ordinary run reused context from the one-time cross-thread share")
+	ordinaryItems := promptExperiences(ordinary)
+	if len(ordinaryItems) != 1 || ordinaryItems[0].ID != active.ID || ordinary.NativeSessionID != "" {
+		t.Fatalf("ordinary run did not rebuild its context with only active channel experience: %+v", ordinaryItems)
 	}
 }
