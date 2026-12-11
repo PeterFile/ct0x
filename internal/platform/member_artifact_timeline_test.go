@@ -64,23 +64,21 @@ func TestMemberTimelineRecordsAuthorizedArtifactReads(t *testing.T) {
 		return run.ArtifactReads
 	}
 	grantPath := channelAPI(f.scope) + "/artifact-read-grants"
-	saveGrant := func(thread, recipient domain.ID, mutation string) domain.ArtifactReadGrant {
+	saveGrant := func(target domain.Scope, recipient domain.ID, mutation string) domain.ArtifactReadGrant {
 		t.Helper()
-		in := domain.ArtifactReadGrantInput{ThreadID: thread, RecipientMemberID: recipient, ArtifactID: shared.ArtifactID, VersionID: shared.ID,
+		in := domain.ArtifactReadGrantInput{RecipientMemberID: recipient, ArtifactID: shared.ArtifactID, VersionID: shared.ID,
 			SourceChannel: domain.SourceChannel{SourceProjectID: source.scope.ProjectID, SourceChannelID: source.scope.ChannelID}}
 		var grant domain.ArtifactReadGrant
-		sliceRequest(t, h, "POST", grantPath, in, mutation, http.StatusCreated, &grant)
+		sliceRequest(t, h, "POST", channelAPI(target)+"/artifact-read-grants", in, mutation, http.StatusCreated, &grant)
 		return grant
 	}
-	otherThread := f.fixtureTopic(t, "其他样本核对", "other artifact grant thread").ThreadID
-	if otherThread == scope.ThreadID || otherThread == "" {
-		t.Fatal("the wrong-scope grant requires another existing thread")
-	}
-	wrongThread := saveGrant(otherThread, f.owner.ID, "wrong thread")
-	wrongMember := saveGrant(scope.ThreadID, f.child.ID, "wrong member")
-	active := saveGrant(scope.ThreadID, f.owner.ID, "exact cross-project grant")
+	other := sliceChannel(t, f.fixture, false)
+	otherMember := other.member(t, "其他频道成员", domain.Permanent)
+	wrongChannel := saveGrant(other.scope, otherMember.ID, "wrong channel")
+	wrongMember := saveGrant(scope, f.child.ID, "wrong member")
+	active := saveGrant(scope, f.owner.ID, "exact cross-project grant")
 	denied("read without a cross-project grant", sharedRef, "", "not_found")
-	denied("read using a grant for another thread", sharedRef, wrongThread.ID, "not_found")
+	denied("read using a grant for another channel", sharedRef, wrongChannel.ID, "not_found")
 	denied("read using a grant for another member", sharedRef, wrongMember.ID, "forbidden")
 	denied("read of the newer version using the old pin", newerRef, active.ID, "not_found")
 	if reads := readTimeline(); len(reads) != 0 {

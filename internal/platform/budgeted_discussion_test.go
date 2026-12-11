@@ -73,9 +73,9 @@ func takeBudgetedDiscussionRuns(t *testing.T, ready <-chan budgetedDiscussionRun
 	return runs
 }
 
-func budgetedDiscussionTopic(t *testing.T, f fixture, limit int, recipients ...domain.ID) domain.Scope {
+func budgetedDiscussionChannel(t *testing.T, f fixture, limit int, recipients ...domain.ID) domain.Scope {
 	t.Helper()
-	scope := f.fixtureTopic(t, "导出方案比较", "discussion topic")
+	scope := f.scope
 	in := domain.PolicyInput{
 		Tier: domain.ChatOnly, Enabled: true, MaxInviteHops: 2, DiscussionBudget: limit, AllowedWorkerIDs: recipients,
 	}
@@ -169,10 +169,10 @@ func TestBudgetedDiscussionFanoutUsesCausalBranchDepth(t *testing.T) {
 	d := f.member(t, "接力甲", domain.Permanent)
 	e := f.member(t, "接力乙", domain.Permanent)
 	tooDeep := f.member(t, "深度上限外的成员", domain.Permanent)
-	scope := budgetedDiscussionTopic(t, f, 5)
+	scope := budgetedDiscussionChannel(t, f, 5)
 	ready := budgetedDiscussionProvider(f)
 	f.message(t, domain.MessageInput{
-		ThreadID: scope.ThreadID, Content: "请聊聊各方案的差异", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{a.ID},
+		Content: "请聊聊各方案的差异", RecipientMemberIDs: []domain.ID{a.ID},
 	}, key("single member kickoff"))
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
@@ -225,10 +225,10 @@ func TestBudgetedDiscussionRepeatedBranchesAndBudgetContention(t *testing.T) {
 			c := f.member(t, "分支乙", domain.Permanent)
 			d := f.member(t, "接力甲", domain.Permanent)
 			e := f.member(t, "接力乙", domain.Permanent)
-			scope := budgetedDiscussionTopic(t, f, test.budget)
+			scope := budgetedDiscussionChannel(t, f, test.budget)
 			ready := budgetedDiscussionProvider(f)
 			root := f.message(t, domain.MessageInput{
-				ThreadID: scope.ThreadID, Content: "讨论两个方案的差异", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{b.ID, c.ID},
+				Content: "讨论两个方案的差异", RecipientMemberIDs: []domain.ID{b.ID, c.ID},
 			}, key("user fanout"))
 			checkBudgetedDiscussionAudience(t, root, b.ID, c.ID)
 			if err := f.s.Start(f.ctx); err != nil {
@@ -316,28 +316,24 @@ func TestBudgetedDiscussionExcludesOtherScopesAndRechecksQueuedWakes(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := budgetedDiscussionTopic(t, f, 3, b.ID, c.ID)
+	scope := budgetedDiscussionChannel(t, f, 3, b.ID, c.ID)
 	for _, candidate := range []domain.Member{outside, otherProjectMember, excluded} {
 		content := "拒绝向 " + candidate.Name + " 发起讨论"
-		_, err := f.s.SendMessage(f.ctx, scope, domain.MessageInput{
-			ThreadID: scope.ThreadID, Content: content, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{b.ID, candidate.ID},
-		}, key(content))
-		if !errors.Is(err, domain.Forbidden) && !errors.Is(err, domain.NotFound) {
-			t.Fatalf("invalid recipient %s returned %v", candidate.ID, err)
+		out := f.routedMessage(t, domain.MessageInput{
+			Content: content, RecipientMemberIDs: []domain.ID{candidate.ID},
+		}, key(content), fixtureRouteSpec{})
+		if out.Message.Route == nil || out.Message.Route.Status != domain.MessageRouteUnavailable || len(out.Deliveries) != 0 {
+			t.Fatalf("invalid recipient %s was reassigned or delivered: %+v", candidate.ID, out)
 		}
 		page, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: content})
-		if err != nil || len(page.Items) != 0 {
-			t.Fatalf("failed fanout persisted a visible message: %+v, %v", page, err)
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != out.Message.ID {
+			t.Fatalf("unavailable route did not retain the visible original: %+v, %v", page, err)
 		}
 	}
-	public := f.message(t, domain.MessageInput{
-		ThreadID: scope.ThreadID, Content: "群里只公开这条观察", Routing: domain.RoutePublic, RecipientMemberIDs: []domain.ID{b.ID, outside.ID},
-	}, key("public only"))
-	checkBudgetedDiscussionAudience(t, public)
 
-	queued := f.message(t, domain.MessageInput{
-		ThreadID: scope.ThreadID, Content: "请两位核对差异", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{b.ID, c.ID},
-	}, key("fanout before revocation"))
+	queued := f.routedMessage(t, domain.MessageInput{
+		Content: "请两位核对差异", RecipientMemberIDs: []domain.ID{b.ID, c.ID},
+	}, key("fanout before revocation"), fixtureRouteSpec{})
 	checkBudgetedDiscussionAudience(t, queued, b.ID, c.ID)
 	var oldWakes []domain.Wakeup
 	if err := f.db.View(f.ctx, func(r domain.Reader) (err error) {
@@ -355,7 +351,7 @@ func TestBudgetedDiscussionExcludesOtherScopesAndRechecksQueuedWakes(t *testing.
 		t.Fatal(err)
 	}
 	f.message(t, domain.MessageInput{
-		ThreadID: scope.ThreadID, Content: "请说明目前的情况", Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{excluded.ID},
+		Content: "请说明目前的情况", RecipientMemberIDs: []domain.ID{excluded.ID},
 	}, key("eligible next input"))
 	ready := budgetedDiscussionProvider(f)
 	if err := f.s.Start(f.ctx); err != nil {
@@ -380,81 +376,25 @@ func TestBudgetedDiscussionExcludesOtherScopesAndRechecksQueuedWakes(t *testing.
 	}
 }
 
-func TestBudgetedDiscussionTopicCorrectionDoesNotWakeParticipants(t *testing.T) {
+func TestBudgetedDiscussionCannotRedispatchResolvedMessage(t *testing.T) {
 	f := newFixture(t)
-	b := f.member(t, "原话题分支甲", domain.Permanent)
-	c := f.member(t, "原话题分支乙", domain.Permanent)
-	control := f.member(t, "更正后的主动询问对象", domain.Permanent)
-	original := budgetedDiscussionTopic(t, f, 3)
-	destination := f.fixtureTopic(t, "目标范围", "corrected destination")
-	root := f.message(t, domain.MessageInput{
-		ThreadID: original.ThreadID, Content: "这个取舍有两个观点", Routing: domain.RouteDirect,
-		RecipientMemberIDs: []domain.ID{b.ID, c.ID},
-	}, key("fanout before correction"))
-	checkBudgetedDiscussionAudience(t, root, b.ID, c.ID)
-	var initial []domain.Wakeup
-	if err := f.db.View(f.ctx, func(r domain.Reader) (err error) {
-		initial, err = r.WakeupQueue(10, domain.Wakeup{})
-		return err
-	}); err != nil || len(initial) != 2 {
-		t.Fatalf("expected the two original wakes: %+v, %v", initial, err)
-	}
-
-	if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{
-		MessageID: root.Message.ID, ThreadID: destination.ThreadID,
-	}, key("correct discussion root")); err != nil {
-		t.Fatal(err)
-	}
-	history, err := f.s.History(f.ctx, destination, domain.HistoryQuery{MessageID: root.Message.ID})
-	if err != nil || len(history.Items) != 1 || history.Items[0].ID != root.Message.ID ||
-		history.Items[0].EffectiveThreadID != destination.ThreadID {
-		t.Fatalf("corrected topic did not display the original message: %+v, %v", history, err)
+	one := f.member(t, "接话成员甲", domain.Permanent)
+	two := f.member(t, "接话成员乙", domain.Permanent)
+	scope := budgetedDiscussionChannel(t, f, 3)
+	root := f.routedMessage(t, domain.MessageInput{
+		Content: "这个取舍有两个观点", RecipientMemberIDs: []domain.ID{one.ID, two.ID},
+	}, key("resolved fanout"), fixtureRouteSpec{})
+	checkBudgetedDiscussionAudience(t, root, one.ID, two.ID)
+	if _, err := f.s.RerouteMessage(f.ctx, scope, root.Message.ID, domain.RerouteMessageInput{}, key("retry resolved route")); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("rerouting the resolved message returned %v, want conflict", err)
 	}
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
 		pending, err := r.WakeupQueue(10, domain.Wakeup{})
 		if err != nil {
 			return err
 		}
-		for _, w := range pending {
-			if w.Scope != original || !slices.ContainsFunc(initial, func(old domain.Wakeup) bool { return old.ID == w.ID }) {
-				return fmt.Errorf("topic correction produced a new wake: %+v", w)
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	f.message(t, domain.MessageInput{
-		ThreadID: destination.ThreadID, Content: "请说明目前情况", Routing: domain.RouteDirect,
-		RecipientMemberIDs: []domain.ID{control.ID},
-	}, key("fresh delivery after correction"))
-	ready := budgetedDiscussionProvider(f)
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	run := takeBudgetedDiscussionRuns(t, ready, destination, control)[control.ID]
-	run.finish <- ""
-	waitProviderRun(t, f, control.ID, domain.RunSucceeded)
-	awaitBudgetedDiscussionLedger(t, f, root.Message, 2)
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		for _, old := range initial {
-			w, err := r.Wakeup(old.ID)
-			if err != nil {
-				return err
-			}
-			if w.State != domain.WakeupSuppressed {
-				return fmt.Errorf("wake %s remained %s after topic correction", w.ID, w.State)
-			}
-		}
-		for _, member := range []domain.Member{b, c} {
-			page, err := r.AgentRuns(f.scope, member.ID, domain.PageQuery{})
-			if err != nil {
-				return err
-			}
-			if len(page.Items) != 0 {
-				return fmt.Errorf("topic correction started a run for %s", member.ID)
-			}
+		if len(pending) != 2 || pending[0].Scope != scope || pending[1].Scope != scope {
+			t.Fatalf("unexpected wakeups after rejected reroute: %+v", pending)
 		}
 		return nil
 	}); err != nil {

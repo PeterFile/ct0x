@@ -21,7 +21,6 @@ func TestDelegatedPromptUsesCurrentGoalScope(t *testing.T) {
 	const goalText = "按序归档白桦样本"
 	task, goal := delegationPromptChat(t, f, owner, goalText)
 	a := goal.Scope
-	b := f.publicTopicMessage(t, "新话题：其他样本", "其他样本", "other sample topic").Message.Scope
 
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
@@ -70,21 +69,18 @@ func TestDelegatedPromptUsesCurrentGoalScope(t *testing.T) {
 	if visible.Title != task.Title {
 		t.Fatalf("delegation replaced the task title while its goal was in scope: got %q, want %q", visible.Title, task.Title)
 	}
-	correctFactSource(t, f, goal, b)
+	const noise = "与任务无关的频道讨论"
+	f.message(t, domain.MessageInput{Content: noise}, key("unlinked conversation"))
 	historical, err := f.s.Task(f.ctx, a, task.ID)
 	if err != nil || historical.Mandate == nil || historical.Title != task.Title || historical.Description != task.Description ||
 		historical.Mandate.Objective != task.Title || historical.Mandate.Description != task.Description {
-		t.Fatalf("thread correction changed the historical task or mandate: %+v, %v", historical, err)
+		t.Fatalf("channel discussion changed the authorized task or mandate: %+v, %v", historical, err)
 	}
 
 	req, corrected := dispatch("登记时间有漏项吗？", "delegate-corrected-goal")
-	if strings.Contains(req.Prompt, goalText) || strings.Contains(req.Prompt, string(goal.ID)) {
-		t.Fatalf("delegate in the original topic received the moved goal: %q", corrected.Title)
+	if corrected.Title != task.Title || !strings.Contains(req.Prompt, goalText) || strings.Contains(req.Prompt, noise) {
+		t.Fatalf("delegation did not retain the authorized goal without unrelated chat: %s", req.Prompt)
 	}
-	if corrected.Title != delegationStartRequest {
-		t.Fatalf("delegation omitted the task's still-visible request: got %q, want %q", corrected.Title, delegationStartRequest)
-	}
-	t.Logf("delegated titles before and after correction: %q, %q", visible.Title, corrected.Title)
 }
 
 func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
@@ -197,11 +193,9 @@ func delegationPromptChat(t *testing.T, f fixture, owner domain.Member, text str
 		AllowPreparation: true, DiscussionBudget: 4}, key("delegation prompt policy")); err != nil {
 		t.Fatal(err)
 	}
-	topic := f.publicTopicMessage(t, "新话题：样本整理", "样本整理", "sample topic").Message
-	goal := f.message(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: "目标：" + text, Routing: domain.RoutePublic}, key("sample goal")).Message
-	f.seedThreadFact(t, goal, domain.ThreadGoal, 0)
-	start := f.routedMessage(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: delegationStartRequest,
-		RecipientMemberIDs: []domain.ID{owner.ID}}, key("start sample task"), fixtureRouteSpec{Intent: routeproposal.BeginWork, Goal: text})
+	goal := f.message(t, domain.MessageInput{Content: "目标：" + text}, key("sample goal")).Message
+	f.seedContextFact(t, goal, domain.FactGoal, 0)
+	start := f.routedMessage(t, domain.MessageInput{Content: delegationStartRequest, ReplyToMessageID: goal.ID}, key("start sample task"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: text, SpeakerNames: []string{owner.Name}, ObjectiveText: goal.Content})
 	task, _ := approveDirectoryFixtureStart(t, libraryAPI(t, f), start, nil, "approve-sample-task")
 	if !strings.Contains(task.Title, text) || !strings.Contains(task.Description, text) {
 		t.Fatalf("chat did not admit a task with the historical goal: %+v", task)

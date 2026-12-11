@@ -210,7 +210,7 @@ func TestConsoleDistinctTurnsWithSameQuestionAndDifferentFactsKeepSeparateDecisi
 	close(rel1)
 	waitProviderRun(t, f, member.ID, domain.RunSucceeded)
 
-	f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "审核第二份材料", RecipientMemberIDs: []domain.ID{member.ID}}, key("turn-2"))
+	f.message(t, domain.MessageInput{Content: "审核第二份材料", RecipientMemberIDs: []domain.ID{member.ID}}, key("turn-2"))
 	turn2 := nextConsoleRun(t, f)
 	rel2 := <-releases
 	support := propose(turn2, "客服样本数据已核对", "support-decision")
@@ -223,7 +223,7 @@ func TestConsoleDistinctTurnsWithSameQuestionAndDifferentFactsKeepSeparateDecisi
 		t.Fatalf("distinct turns with different facts overwrote first decision: finance=%+v support=%+v", finance, support)
 	}
 
-	f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "再次提醒第二份材料", RecipientMemberIDs: []domain.ID{member.ID}}, key("turn-3"))
+	f.message(t, domain.MessageInput{Content: "再次提醒第二份材料", RecipientMemberIDs: []domain.ID{member.ID}}, key("turn-3"))
 	turn3 := nextConsoleRun(t, f)
 	rel3 := <-releases
 	duplicate := propose(turn3, "客服样本数据已核对", "support-duplicate")
@@ -252,8 +252,7 @@ func TestConsoleTwoMembersCoalesceOneScopedGap(t *testing.T) {
 	f := newFixture(t)
 	one := f.member(t, "告警验证成员", domain.Permanent)
 	two := f.member(t, "样本核对成员", domain.Permanent)
-	trigger := f.message(t, domain.MessageInput{Content: "核对周末样本范围", Routing: domain.RouteDirect,
-		RecipientMemberIDs: []domain.ID{one.ID, two.ID}}, key("discuss sample gap"))
+	trigger := f.message(t, domain.MessageInput{Content: "核对周末样本范围", RecipientMemberIDs: []domain.ID{one.ID, two.ID}}, key("discuss sample gap"))
 	startConsoleProvider(t, f)
 	firstRun, secondRun := nextConsoleRun(t, f), nextConsoleRun(t, f)
 	if firstRun.MemberID == secondRun.MemberID || firstRun.Scope != trigger.Message.Scope || secondRun.Scope != firstRun.Scope ||
@@ -333,120 +332,62 @@ func TestConsoleTwoMembersCoalesceOneScopedGap(t *testing.T) {
 
 func TestConsoleQuestionsStaySeparateAcrossScopes(t *testing.T) {
 	f := newFixture(t)
-	one := f.member(t, "第一话题成员", domain.Permanent)
-	two := f.member(t, "第二话题成员", domain.Permanent)
-	oneScope := f.fixtureTopic(t, "告警验证 GAP-101", "first gap scope")
-	twoScope := f.fixtureTopic(t, "告警验证 GAP-102", "second gap scope")
-	oneTopic := f.message(t, domain.MessageInput{ThreadID: oneScope.ThreadID, Content: "告警验证 GAP-101", Routing: domain.RouteDirect,
-		RecipientMemberIDs: []domain.ID{one.ID}}, key("first gap topic"))
-	twoTopic := f.message(t, domain.MessageInput{ThreadID: twoScope.ThreadID, Content: "告警验证 GAP-102", Routing: domain.RouteDirect,
-		RecipientMemberIDs: []domain.ID{two.ID}}, key("second gap topic"))
-	if oneTopic.Message.ThreadID == twoTopic.Message.ThreadID {
-		t.Fatal("expected distinct topics")
-	}
+	foreign := sliceChannel(t, f, false)
+	one := f.member(t, "第一频道成员", domain.Permanent)
+	two := foreign.member(t, "第二频道成员", domain.Permanent)
+	f.message(t, domain.MessageInput{Content: "告警验证 GAP-101", RecipientMemberIDs: []domain.ID{one.ID}}, key("first gap"))
+	foreign.message(t, domain.MessageInput{Content: "告警验证 GAP-102", RecipientMemberIDs: []domain.ID{two.ID}}, key("second gap"))
 	startConsoleProvider(t, f)
 	firstRun, secondRun := nextConsoleRun(t, f), nextConsoleRun(t, f)
-	first := consoleQuestion(t, f, firstRun, "", "已核对工作日", "first topic question")
-	second := consoleQuestion(t, f, secondRun, "", "已核对工作日", "second topic question")
+	first := consoleQuestion(t, f, firstRun, "", "已核对工作日", "first channel question")
+	second := consoleQuestion(t, f, secondRun, "", "已核对工作日", "second channel question")
 	if first.ID == second.ID || first.Scope == second.Scope || first.OwnerMemberID != firstRun.MemberID || second.OwnerMemberID != secondRun.MemberID {
-		t.Fatal("identical questions from distinct topics must keep their own scope and owner")
+		t.Fatal("identical questions from distinct channels must keep their own scope and owner")
 	}
 }
 
-func TestConsoleCorrectionWithdrawsPendingAuthorization(t *testing.T) {
-	f := newFixture(t)
-	worker := f.member(t, "执行成员", domain.Permanent)
-	grant := writeGrant(t, f, worker.ID, "correction grant")
-	request := func(issue string) domain.MessageResult {
-		scope := f.fixtureTopic(t, issue, issue)
-		return f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请修改文件 " + issue + "。",
-			RecipientMemberIDs: []domain.ID{worker.ID}}, key(issue), policyDirectoryProposal(grant, routeproposal.WorkspaceWrite))
+func TestConsolePolicyRevisionWithdrawsOnlyItsPendingAuthorization(t *testing.T) {
+	firstChannel := newFixture(t)
+	otherChannel := sliceChannel(t, firstChannel, true)
+	request := func(f fixture, issue string) domain.MessageResult {
+		t.Helper()
+		worker := f.member(t, "执行成员", domain.Permanent)
+		grant := writeGrant(t, f, worker.ID, issue+" directory")
+		if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{
+			Tier: domain.AuthorizedWrite, Enabled: true, AllowWorkspaceChanges: false, CoordinatorMemberID: worker.ID,
+		}, key(issue+" policy")); err != nil {
+			t.Fatal(err)
+		}
+		spec := policyDirectoryProposal(grant, routeproposal.WorkspaceWrite)
+		spec.SpeakerNames = []string{worker.Name}
+		return f.routedMessage(t, domain.MessageInput{Content: "请修改文件 " + issue + "。"}, key(issue), spec)
 	}
-	first, other := request("GAP-201"), request("GAP-202")
-	if first.Decision == nil || other.Decision == nil || first.Message.ThreadID == other.Message.ThreadID {
+	first, other := request(firstChannel, "GAP-201"), request(otherChannel, "GAP-202")
+	if first.Decision == nil || other.Decision == nil || first.Message.Scope == other.Message.Scope {
 		t.Fatal("expected two scoped authorization requests")
 	}
 	var pending domain.Page[domain.Decision]
-	consoleREST(t, f, "/api/v1/me/pending-decisions", &pending)
+	consoleREST(t, firstChannel, "/api/v1/me/pending-decisions", &pending)
 	if len(pending.Items) != 2 {
-		t.Fatalf("expected both authorizations before correction, got %d", len(pending.Items))
+		t.Fatalf("expected both authorizations before policy change, got %d", len(pending.Items))
 	}
-	events := consoleEvents(t, f, first.Message.Scope)
-	_, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: first.Message.ID,
-		ThreadID: other.Message.ThreadID}, key("move authorization source"))
-	if err != nil {
+	events := consoleEvents(t, firstChannel, first.Message.Scope)
+	if _, err := firstChannel.s.SavePolicy(firstChannel.ctx, firstChannel.scope,
+		domain.PolicyInput{Tier: domain.ChatOnly, Enabled: true}, key("disable directory policy")); err != nil {
 		t.Fatal(err)
 	}
-	consoleREST(t, f, "/api/v1/me/pending-decisions?limit=1", &pending)
+	consoleREST(t, firstChannel, "/api/v1/me/pending-decisions?limit=1", &pending)
 	if len(pending.Items) != 1 || pending.Items[0].ID != other.Decision.ID || pending.NextCursor != "" {
-		t.Fatalf("inbox should contain only the authorization with a current source, got %d items and cursor %q", len(pending.Items), pending.NextCursor)
-	}
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		withdrawn, err := r.Decision(first.Decision.ID)
-		if err == nil && (withdrawn.Status != domain.DecisionWithdrawn || withdrawn.WithdrawnAt == nil ||
-			withdrawn.SourceMessageID != first.Message.ID || withdrawn.AnswerID != "") {
-			t.Fatalf("corrected authorization lost its source or still has status %q", withdrawn.Status)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
+		t.Fatalf("inbox did not preserve only the unaffected question: %+v", pending)
 	}
 	if updates := countConsoleDecisionEvents(events, first.Decision.ID); updates != 1 {
-		t.Fatalf("correction published %d decision updates to the original topic, want 1", updates)
+		t.Fatalf("expected one decision update in the originating channel, got %d", updates)
 	}
 	choice := 0
-	_, err = f.s.AnswerDecision(f.ctx, first.Decision.ID, domain.AnswerInput{Version: first.Decision.Version, OptionIndex: &choice}, key("answer corrected authorization"))
+	_, err := firstChannel.s.AnswerDecision(firstChannel.ctx, first.Decision.ID,
+		domain.AnswerInput{Version: first.Decision.Version, OptionIndex: &choice}, key("answer withdrawn authorization"))
 	if !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("answer to corrected authorization returned %v, want precondition failure", err)
-	}
-	if _, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: first.Message.ID,
-		ThreadID: first.Message.ThreadID}, key("return authorization source")); err != nil {
-		t.Fatal(err)
-	}
-	consoleREST(t, f, "/api/v1/me/pending-decisions", &pending)
-	if len(pending.Items) != 1 || pending.Items[0].ID != other.Decision.ID {
-		t.Fatal("moving the source back must not reopen a withdrawn authorization")
-	}
-}
-
-func TestConsolePreviouslyCorrectedPolicyReplyIsAbsentFromPending(t *testing.T) {
-	f := newFixture(t)
-	worker := f.member(t, "执行成员", domain.Permanent)
-	grant := writeGrant(t, f, worker.ID, "policy reply grant")
-	first := f.routedMessage(t, domain.MessageInput{Content: "请修改文件 GAP-301。", RecipientMemberIDs: []domain.ID{worker.ID}},
-		key("original policy request"), policyDirectoryProposal(grant, routeproposal.WorkspaceWrite))
-	other := f.publicTopicMessage(t, "新话题：后续工作", "后续工作", "policy reply destination")
-	if first.Decision == nil || first.Message.ThreadID == other.Message.ThreadID {
-		t.Fatal("expected an authorization request and another topic")
-	}
-	decision := *first.Decision
-	decision.ID, decision.SourceMessageID = "reply-authorization", "policy-reply"
-	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		_, err := tx.InsertMessage(domain.Message{ID: decision.SourceMessageID, Scope: first.Message.Scope,
-			SenderID: domain.LocalUser, SourceKind: domain.SourcePolicy, ReplyToMessageID: first.Message.ID,
-			Content: "确认这个请求", CreatedAt: time.Now().UTC()})
-		if err != nil {
-			return err
-		}
-		if err := tx.SaveDecision(decision); err != nil {
-			return err
-		}
-		_, err = tx.InsertCorrection(domain.ThreadCorrection{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID,
-			ThreadCorrectionInput: domain.ThreadCorrectionInput{MessageID: first.Message.ID, ThreadID: other.Message.ThreadID},
-			CreatedAt:             other.Message.CreatedAt}, other.Message.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	choice := 0
-	_, err := f.s.AnswerDecision(f.ctx, decision.ID, domain.AnswerInput{Version: decision.Version, OptionIndex: &choice}, key("answer old policy reply"))
-	if !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("answer to authorization quoting a moved request returned %v", err)
-	}
-	var pending domain.Page[domain.Decision]
-	consoleREST(t, f, "/api/v1/me/pending-decisions", &pending)
-	if len(pending.Items) != 0 {
-		t.Fatalf("inbox included %d authorizations with previously moved sources, want 0", len(pending.Items))
+		t.Fatalf("stale answer returned %v, want precondition failure", err)
 	}
 }
 
@@ -455,8 +396,7 @@ func TestConsoleManualReviewClosesOnlyItsSubmissionDecision(t *testing.T) {
 		t.Run(string(outcome), func(t *testing.T) {
 			f, task, sub := submitForVerification(t, false, false)
 			scope := f.scope
-			scope.ThreadID = task.ThreadID
-			other := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请写一份独立的规划记录。"},
+			other := f.routedMessage(t, domain.MessageInput{Content: "请写一份独立的规划记录。"},
 				key("unrelated review decision"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
 			pending, err := f.s.PendingDecisions(f.ctx, scope, domain.PageQuery{})
 			if err != nil || other.Decision == nil || len(pending.Items) != 2 {

@@ -48,7 +48,7 @@ func TestVerificationRequestRejectsOversizedTextBeforeQueue(t *testing.T) {
 	if len(checks.Items) != 0 {
 		t.Fatalf("oversized text created verification records: %+v", checks.Items)
 	}
-	scope := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID, ThreadID: f.task.ThreadID}
+	scope := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID}
 	history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: "安排独立验证"})
 	if err != nil || len(history.Items) != 0 {
 		t.Fatalf("budget rejection left a verification notice: %+v, %v", history.Items, err)
@@ -90,8 +90,8 @@ func TestVerificationRequestBudgetUsesRenderedContextAndReplays(t *testing.T) {
 	f.waitForSettled(t, identity.TurnID)
 
 	constraint := "约束：" + strings.Repeat("<", 900)
-	confirmed := f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RoutePublic, Content: constraint}, key("late confirmed constraint")).Message
-	f.seedThreadFact(t, confirmed, domain.ThreadConstraint, 4)
+	confirmed := f.message(t, domain.MessageInput{Content: constraint}, key("late confirmed constraint")).Message
+	f.seedContextFact(t, confirmed, domain.FactConstraint, 4)
 	replay := response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
 	if replay.ID != first.ID {
 		t.Fatalf("the previous key did not replay its verification: %+v, want %s", replay, first.ID)
@@ -145,8 +145,8 @@ func TestQueuedVerificationRechecksRenderedBudgetAtLaunch(t *testing.T) {
 	first := response[domain.Verification](t, f.verificationRequest("verify-before-expanded-context"), http.StatusCreated)
 	for i := range 13 {
 		content := fmt.Sprintf("补充约束：第 %d 项保留原始符号 %s", i+1, strings.Repeat("<", 900))
-		confirmed := f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RoutePublic, Content: content}, key(content)).Message
-		f.seedThreadFact(t, confirmed, domain.ThreadConstraint, 4)
+		confirmed := f.message(t, domain.MessageInput{Content: content}, key(content)).Message
+		f.seedContextFact(t, confirmed, domain.FactConstraint, 4)
 	}
 	replay := response[domain.Verification](t, f.verificationRequest("verify-before-expanded-context"), http.StatusCreated)
 	if replay.ID != first.ID {

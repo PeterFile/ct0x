@@ -93,7 +93,7 @@ func TestStructuredInvestigationReportAndAuthority(t *testing.T) {
 			if tc.otherGrant {
 				otherGrant = writeGrant(t, f, reporter.ID, "unrelated investigation root")
 			}
-			topic := f.fixtureTopic(t, "检查报告", "semantic-investigation")
+			topic := f.scope
 			rule := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
 				Investigation: &domain.InvestigationRule{Keywords: []string{condition}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}
 			_, err := f.s.SavePolicy(f.ctx, topic, rule, key("semantic rule"))
@@ -267,7 +267,7 @@ func TestInvestigationDeduplicatesReportsOverlappingAClosedTask(t *testing.T) {
 	f := newFixtureWithInvestigationClassifier(t, testMessageRouter(fixtureDiscussion), "", classifier)
 	reporter := f.member(t, "报告人", domain.Permanent)
 	worker := f.member(t, "调查人", domain.Permanent)
-	topic := f.fixtureTopic(t, "去重", "overlapping-investigations")
+	topic := f.scope
 	if _, err := f.s.SavePolicy(f.ctx, topic, domain.PolicyInput{Enabled: true, Tier: domain.ReadOnlyCollab, AllowPreparation: true,
 		Investigation: &domain.InvestigationRule{Keywords: []string{"导出为空"}, MemberID: worker.ID}}, key("overlap policy")); err != nil {
 		t.Fatal(err)
@@ -308,7 +308,7 @@ func TestInvestigationDeduplicatesReportsOverlappingAClosedTask(t *testing.T) {
 	}
 	waitFor(t, func() bool {
 		return f.db.View(f.ctx, func(r domain.Reader) error {
-			active, err := r.ActiveTopicTasks(topic)
+			active, err := r.ActiveTasks(topic)
 			if err == nil && len(active) > 0 {
 				return domain.Unavailable
 			}
@@ -340,14 +340,12 @@ func TestInvestigationActiveSourceLeavesOtherTopicsRunnable(t *testing.T) {
 	running := f.member(t, "仍运行的报告人", domain.Permanent)
 	finished := f.member(t, "已完成的报告人", domain.Permanent)
 	worker := f.member(t, "调查人", domain.Permanent)
-	early := f.fixtureTopic(t, "等待来源", "running-investigation-source")
-	late := f.fixtureTopic(t, "可调查来源", "finished-investigation-source")
+	early := f.scope
+	late := f.scope
 	rule := domain.PolicyInput{Enabled: true, Tier: domain.ReadOnlyCollab, AllowPreparation: true,
 		Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue}, MemberID: worker.ID}}
-	for _, topic := range []domain.Scope{early, late} {
-		if _, err := f.s.SavePolicy(f.ctx, topic, rule, key("topic policy "+string(topic.ThreadID))); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, rule, key("channel investigation policy")); err != nil {
+		t.Fatal(err)
 	}
 	sent := make(chan struct{}, 1)
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {

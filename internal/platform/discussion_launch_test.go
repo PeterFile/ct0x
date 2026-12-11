@@ -14,11 +14,11 @@ func TestBudgetedDiscussionRechecksPolicyAtGatedProcessBind(t *testing.T) {
 	f := newFixture(t)
 	b := f.member(t, "等待启动的成员甲", domain.Permanent)
 	c := f.member(t, "等待启动的成员乙", domain.Permanent)
-	scope := budgetedDiscussionTopic(t, f, 3)
+	scope := budgetedDiscussionChannel(t, f, 3)
 	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	root := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请两位分别核对方案"},
+	root := f.routedMessage(t, domain.MessageInput{Content: "请两位分别核对方案"},
 		key("pending gated discussion"), fixtureRouteSpec{SpeakerNames: []string{b.Name, c.Name}})
 	checkBudgetedDiscussionAudience(t, root, b.ID, c.ID)
 

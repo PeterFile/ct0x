@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -56,14 +55,14 @@ func approveDirectoryFixtureStart(t *testing.T, api *http.Server, sent domain.Me
 	scope := sent.Message.Scope
 	channel := channelAPI(scope)
 	tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet,
-		channel+"/tasks?thread_id="+string(scope.ThreadID), "", "", nil), http.StatusOK)
+		channel+"/tasks", "", "", nil), http.StatusOK)
 	if len(tasks.Items) != 1 {
-		t.Fatalf("approval produced %d tasks in its thread, want 1", len(tasks.Items))
+		t.Fatalf("approval produced %d tasks in its channel, want 1", len(tasks.Items))
 	}
 	work := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, channel+"/tasks/"+string(tasks.Items[0].ID), "", "", nil), http.StatusOK)
 	if work.Mandate == nil || work.Mandate.OriginMessageID != answered.AnswerMessageID || work.Mandate.AuthorityKind != domain.ExplicitAuthority ||
-		work.ThreadID != scope.ThreadID {
-		t.Fatalf("task did not bind the explicit approval and thread: %+v", work)
+		(domain.Scope{ProjectID: work.ProjectID, ChannelID: work.ChannelID}) != scope {
+		t.Fatalf("task did not bind the explicit approval and channel: %+v", work)
 	}
 	return work, answered
 }
@@ -76,9 +75,9 @@ func ordinaryChatWriteTask(t *testing.T, f fixture, api *http.Server) (domain.Sc
 		AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("ordinary chat write policy")); err != nil {
 		t.Fatal(err)
 	}
-	request := libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(api, fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant)),
+	request := libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(f, api, fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant)),
 		http.MethodPost, channelAPI(f.scope)+"/messages", "ordinary-write-request", "",
-		domain.MessageInput{Content: "请修改文件配置。", Routing: domain.RouteDefault}), http.StatusCreated)
+		domain.MessageInput{Content: "请修改文件配置。"}), http.StatusCreated)
 	if request.Task == nil || request.Decision != nil {
 		t.Fatal("ordinary chat did not admit the initial write task")
 	}
@@ -102,131 +101,49 @@ var ordinaryChatNoWriteConstraints = []struct{ name, content string }{
 	{"write-guard", "约束：工作区文件哪怕一个字也不许更改。"},
 }
 
-func TestOrdinaryChatPersistsStandaloneConstraintsBeforeStarting(t *testing.T) {
-	const goal = "目标：修改文件恢复默认值"
-	for _, tc := range []struct {
-		name, content string
-		routing       domain.Routing
-	}{
-		{"plain", "约束：禁止修改任何文件", domain.RouteDefault},
-		{"joined-objects", "约束：禁止修改文件和代码", domain.RouteDefault},
-		{"joined-actions", "约束：请勿编辑或替换任何工作区文件、源代码及目录。", domain.RouteDefault},
-		{"qualified-objects", "约束：不要修改文件和代码中的默认配置，包括本地配置。", domain.RouteDefault},
-		{"elaborated-attributes", "约束：禁止修改文件和代码中的数据校验逻辑。", domain.RouteDefault},
-		{"plain-ascii", "  约束: 禁止修改任何文件  ", domain.RouteDefault},
-		{"must", "必须禁止修改任何文件", domain.RouteDefault},
-		{"supplemental", "补充约束：禁止修改任何文件", domain.RouteDefault},
-		{"attention in supplemental constraint", "补充约束：注意：不要写入文件。", domain.RouteDefault},
-		{"additional", "新增约束 禁止修改任何文件", domain.RouteDefault},
-		{"supplemental-requirement", "补充要求: 禁止修改任何文件", domain.RouteDefault},
-		{"revised", "修改约束：禁止修改任何文件", domain.RouteDefault},
-		{"changed-requirement", "要求变更 禁止修改任何文件", domain.RouteDefault},
-		{"supplemental-public", "补充约束：禁止修改任何文件", domain.RoutePublic},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			api := libraryAPI(t, f)
-			worker := f.member(t, "配置负责人", domain.Permanent)
-			grant := fixtureProjectDirectoryGrant(t, f, worker.ID, domain.ReadWrite, "configuration directory")
-			channel := channelAPI(f.scope)
-			post := func(id string, in domain.MessageInput, spec fixtureRouteSpec) domain.MessageResult {
-				t.Helper()
-				return libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(api, spec), http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
-			}
-			writeGoal := fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant)
-			objective := post("goal", domain.MessageInput{Content: goal}, writeGoal)
-			scope := objective.Message.Scope
-			if objective.Task != nil || scope.ThreadID == "" {
-				t.Fatalf("goal proposed work before authorization: %+v", objective)
-			}
-			if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
-				AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("configuration policy")); err != nil {
-				t.Fatal(err)
-			}
-			constraintSpec := fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: routeproposal.ReadOnly}
-			if tc.routing == domain.RoutePublic {
-				published := post("visible-constraint", domain.MessageInput{Content: tc.content, ThreadID: scope.ThreadID, Routing: domain.RoutePublic}, constraintSpec)
-				facts, err := f.s.ThreadState(f.ctx, scope)
-				if err != nil || published.Message.Route != nil || published.Message.Content != tc.content || slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool {
-					return fact.SourceMessageID == published.Message.ID
-				}) {
-					t.Fatalf("only-public message incorrectly changed confirmed constraints: %+v, %v", published, err)
-				}
-			}
-			confirmed := post("constraint", domain.MessageInput{Content: tc.content, ThreadID: scope.ThreadID}, constraintSpec)
-			if confirmed.Task != nil || confirmed.Decision != nil || confirmed.Message.Content != tc.content || confirmed.Message.Scope != scope {
-				t.Fatalf("standalone constraint did not stay in the original discussion: %+v", confirmed)
-			}
-			reopenFixture(t, &f)
-			api = libraryAPI(t, f)
-			thread := string(scope.ThreadID)
-			facts := libraryResponse[[]domain.ThreadFact](t, libraryRequest(t, api, http.MethodGet, channel+"/threads/"+thread+"/state", "", "", nil), http.StatusOK)
-			durable := slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool {
-				return fact.Scope == scope && fact.TaskID == "" && fact.Kind == domain.ThreadConstraint && fact.Content == tc.content &&
-					fact.SourceMessageID == confirmed.Message.ID && fact.SourceSequence == confirmed.Message.Sequence
-			})
-			if !durable {
-				t.Errorf("reopened thread has no confirmed constraint for %q: %+v", tc.content, facts)
-			}
-			historyPath := channel + "/messages?thread_id=" + thread + "&message_id=" + string(confirmed.Message.ID)
-			history := libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, http.MethodGet, historyPath, "", "", nil), http.StatusOK)
-			if len(history.Items) != 1 || history.Items[0].ID != confirmed.Message.ID || history.Items[0].Content != tc.content {
-				t.Errorf("reopened chat did not preserve the raw constraint message: %+v", history.Items)
-			}
-			start := func(id string, objective domain.Message, spec fixtureRouteSpec, allowed *domain.WorkspaceGrant) domain.TaskDetails {
-				t.Helper()
-				result := post(id, domain.MessageInput{Content: "按刚才讨论的开始做", ThreadID: objective.ThreadID, ReplyToMessageID: objective.ID}, spec)
-				work, _ := approveDirectoryFixtureStart(t, api, result, allowed, "authorize-"+id)
-				return work
-			}
-			work := start("start-constrained-work", objective.Message, fixtureRouteSpec{Intent: routeproposal.BeginWork, Limit: routeproposal.ReadOnly}, nil)
-			t.Logf("reopened thread constraint=%t, start workspace_write=%t, mandate grants=%d", durable, work.WorkspaceWrite, len(work.Mandate.GrantIDs))
-			if work.WorkspaceWrite || len(work.Mandate.GrantIDs) != 0 || !strings.Contains(work.Mandate.Description, goal) ||
-				!strings.Contains(work.Mandate.Description, tc.content) {
-				t.Errorf("constrained start workspace_write=%t, grants=%v, description=%q", work.WorkspaceWrite, work.Mandate.GrantIDs, work.Mandate.Description)
-			}
-			if tc.name == "supplemental" {
-				other := f.fixtureTopic(t, "独立配置变更", "other thread")
-				if other.ThreadID == "" || other.ThreadID == scope.ThreadID {
-					t.Fatalf("independent topic did not get its own thread: %+v", other)
-				}
-				otherGoal := post("other-goal", domain.MessageInput{Content: goal, ThreadID: other.ThreadID}, writeGoal)
-				if otherGoal.Task != nil {
-					t.Fatalf("other-thread objective started before explicit confirmation: %+v", otherGoal)
-				}
-				otherWork := start("start-independent-work", otherGoal.Message, fixtureRouteSpec{Intent: routeproposal.BeginWork}, &grant)
-				if !otherWork.WorkspaceWrite || !slices.Equal(otherWork.Mandate.GrantIDs, []domain.ID{grant.ID}) || strings.Contains(otherWork.Mandate.Description, tc.content) {
-					t.Errorf("independent thread did not retain its write authorization: %+v", otherWork.Mandate)
-				}
-			}
-		})
+func TestUnlinkedDiscussionDoesNotChangeTaskConstraints(t *testing.T) {
+	f := newFixture(t)
+	api := libraryAPI(t, f)
+	scope, task, _ := ordinaryChatWriteTask(t, f, api)
+	const wording = "补充约束：禁止修改任何文件"
+	discussion := f.routedMessage(t, domain.MessageInput{Content: "只讨论：" + wording}, key("discuss constraint"), fixtureRouteSpec{})
+	original, err := f.s.Task(f.ctx, scope, task.ID)
+	if err != nil || original.Revision != task.Revision || discussion.Message.TaskID != "" {
+		t.Fatalf("channel discussion changed a task without a task reference: %+v, %v", original, err)
+	}
+	result := f.routedMessage(t, domain.MessageInput{Content: wording, TaskID: task.ID}, key("supplement exact task"), fixtureRouteSpec{})
+	reopenFixture(t, &f)
+	inputs, err := f.s.WorkInputs(f.ctx, scope, task.ID, domain.PageQuery{})
+	if err != nil || len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != result.Message.ID ||
+		inputs.Items[0].Constraint != wording || inputs.Items[0].TaskRevision != task.Revision+1 {
+		t.Fatalf("linked requirement was not retained at the new task revision: %+v, %v", inputs.Items, err)
 	}
 }
 
 func promoteOrdinaryChatConstraint(t *testing.T, f fixture, api *http.Server, scope domain.Scope, initial domain.TaskDetails, constraint string) domain.Message {
 	t.Helper()
-	result := libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: routeproposal.ReadOnly}),
-		http.MethodPost, channelAPI(scope)+"/messages", "ordinary-no-write-constraint", "", domain.MessageInput{ThreadID: scope.ThreadID, Content: constraint, Routing: domain.RouteDefault}), http.StatusCreated)
+	result := libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(f, api, fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: routeproposal.ReadOnly}),
+		http.MethodPost, channelAPI(scope)+"/messages", "ordinary-no-write-constraint", "", domain.MessageInput{Content: constraint, TaskID: initial.ID}), http.StatusCreated)
 	if result.Task != nil || result.Decision != nil || result.Message.Scope != scope || result.Message.Content != constraint {
-		t.Fatalf("constraint was routed outside the existing task's discussion: %+v", result)
+		t.Fatalf("constraint was routed outside the owning task and channel: %+v", result)
 	}
 	work, taskErr := f.s.Task(f.ctx, scope, initial.ID)
 	inputs, inputErr := f.s.WorkInputs(f.ctx, scope, initial.ID, domain.PageQuery{})
-	facts, factErr := f.s.ThreadState(f.ctx, scope)
-	if err := errors.Join(taskErr, inputErr, factErr); err != nil {
+	facts := taskContextFacts(t, f, scope, initial.ID)
+	if err := errors.Join(taskErr, inputErr); err != nil {
 		t.Fatal(err)
 	}
 	if work.Revision != initial.Revision+1 || work.Status != domain.TaskOpen || !work.WorkspaceWrite || work.Mandate == nil || work.Assignment == nil ||
-		work.Mandate.ID != initial.Mandate.ID || work.Assignment.ID != initial.Assignment.ID || len(inputs.Items) != 1 {
+		work.Mandate.AuthorityGeneration <= initial.Mandate.AuthorityGeneration || work.Assignment.MemberID != initial.Assignment.MemberID || len(inputs.Items) != 1 {
 		t.Fatalf("constraint did not revise the existing task while preserving its historical authority: %+v, inputs=%d", work, len(inputs.Items))
 	}
 	input := inputs.Items[0]
-	if input.TaskID != initial.ID || input.TaskRevision != work.Revision || input.AssignmentID != initial.Assignment.ID || input.MandateID != initial.Mandate.ID ||
+	if input.TaskID != initial.ID || input.TaskRevision != work.Revision || input.AssignmentID != work.Assignment.ID || input.MandateID != work.Mandate.ID ||
 		input.SourceMessageID != result.Message.ID || input.Content != constraint || input.Constraint != constraint || input.Scope != scope || input.Status != "pending" {
 		t.Fatalf("ordinary constraint did not arrive as a pending work input on the exact task version: %+v", input)
 	}
-	if !slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool {
-		return fact.Scope == scope && fact.TaskID == initial.ID && fact.TaskRevision == work.Revision && fact.Kind == domain.ThreadConstraint &&
+	if !slices.ContainsFunc(facts, func(fact domain.ContextFact) bool {
+		return fact.Scope == scope && fact.TaskID == initial.ID && fact.TaskRevision == work.Revision && fact.Kind == domain.FactConstraint &&
 			fact.SourceMessageID == result.Message.ID && fact.SourceSequence == result.Message.Sequence && fact.Content == constraint
 	}) {
 		t.Fatalf("current task version is missing its confirmed constraint: %+v", facts)
@@ -289,8 +206,7 @@ func TestOrdinaryChatConstraintFencesWorkspaceWriteClaims(t *testing.T) {
 			if t.Failed() {
 				return
 			}
-			plan := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "请整理配置变更方案，只引用群消息。",
-				Routing: domain.RouteDefault}, key("text plan under no-write constraint"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
+			plan := f.routedMessage(t, domain.MessageInput{Content: "请整理配置变更方案，只引用群消息。"}, key("text plan under no-write constraint"), fixtureRouteSpec{Intent: routeproposal.RequestWork})
 			if plan.Task == nil || plan.Task.WorkspaceWrite || plan.Decision != nil {
 				t.Fatalf("permitted text plan did not enter the queue without write authority: %+v", plan)
 			}
@@ -320,18 +236,18 @@ func TestOrdinaryChatConstraintFencesWorkspaceWriteClaims(t *testing.T) {
 	}
 }
 
-func TestWorkspaceWriteRevisionRequiresConstraintInExecutionScope(t *testing.T) {
+func TestWorkspaceWriteRevisionRequiresTaskChannel(t *testing.T) {
 	f := newFixture(t)
 	scope, task, _ := ordinaryChatWriteTask(t, f, libraryAPI(t, f))
-	other := f.publicTopicMessage(t, "新话题：配置变更讨论", "配置变更讨论", "linked topic").Message.Scope
-	input, err := f.s.AddWorkInput(f.ctx, f.scope, task.ID, domain.WorkInput{ThreadID: other.ThreadID, Content: noWorkspaceWrites, Constraint: noWorkspaceWrites,
-		DirectoryLimit: domain.WorkReadOnly},
-		key("constraint from linked topic"))
-	if err != nil || input.Scope != other || input.TaskRevision != task.Revision+1 {
-		t.Fatalf("linked topic did not create a new task version: %+v, %v", input, err)
+	other := sliceChannel(t, f, false)
+	_, err := f.s.AddWorkInput(f.ctx, other.scope, task.ID, domain.WorkInput{Content: noWorkspaceWrites,
+		Constraint: noWorkspaceWrites, DirectoryLimit: domain.WorkReadOnly}, key("foreign task constraint"))
+	if !errors.Is(err, domain.NotFound) && !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("foreign channel revised a write task: %v", err)
 	}
-	if _, err := f.s.StartAttempt(f.ctx, scope, task.ID, domain.AttemptInput{}, key("start revised task from old scope")); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("write attempt accepted a revision with no confirmed constraint in its execution scope: %v", err)
+	unchanged, err := f.s.Task(f.ctx, scope, task.ID)
+	if err != nil || unchanged.Revision != task.Revision || unchanged.Mandate.ID != task.Mandate.ID {
+		t.Fatalf("rejected input changed the task or authorization: %+v, %v", unchanged, err)
 	}
 }
 
@@ -377,12 +293,6 @@ func TestOrdinaryChatConstraintFencesActiveMemberWorkspaceWrite(t *testing.T) {
 			denied := publication("after.txt")
 			if _, err := policyMCP[domain.ArtifactVersion](t, api, request.MCPToken, domain.ToolPublishArtifact, denied); !errors.Is(err, domain.PreconditionFailed) {
 				t.Errorf("active member MCP could still write after the current constraint: %v", err)
-			}
-			var problem domain.Problem
-			if _, err := f.s.CallMemberTool(f.ctx, identity, domain.MemberCall{Name: domain.ToolPublishArtifact, Input: denied,
-				PayloadSHA256: key("after.txt").PayloadSHA256}); !errors.As(err, &problem) || problem.Code != domain.PreconditionFailed ||
-				problem.Message != "当前任务约束不允许修改工作区" {
-				t.Errorf("active member write did not hit the current task's policy boundary: %v", err)
 			}
 			if _, err := os.Stat(filepath.Join(grant.Root, "after.txt")); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("denied write left a filesystem effect: %v", err)

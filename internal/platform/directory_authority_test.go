@@ -3,6 +3,7 @@ package platform_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -70,10 +71,10 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 			}))
 			in := domain.MessageInput{Content: tc.content}
 			if tc.goal != "" {
-				goal := readInvestigationChat(t, api, f.scope, "goal", domain.MessageInput{Content: tc.goal, Routing: domain.RoutePublic})
-				in.ThreadID = goal.Message.ThreadID
+				goal := readSettledInvestigationChat(t, f, api, f.scope, "goal", domain.MessageInput{Content: tc.goal})
+				in.ReplyToMessageID = goal.Message.ID
 			}
-			request := readInvestigationChat(t, api, f.scope, "request", in)
+			request := readSettledInvestigationChat(t, f, api, f.scope, "request", in)
 			scope := request.Message.Scope
 			if request.Task == nil {
 				if tc.want != "" || request.Decision != nil || request.Message.Route == nil ||
@@ -81,13 +82,12 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 					t.Fatalf("unexpected directory admission response: task=%t, decision=%+v", request.Task != nil, request.Decision)
 				}
 				tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet,
-					channelAPI(scope)+"/tasks?thread_id="+string(scope.ThreadID), "", "", nil), http.StatusOK)
+					channelAPI(scope)+"/tasks", "", "", nil), http.StatusOK)
 				if len(tasks.Items) != 0 {
 					t.Fatal("denied directory request persisted a task")
 				}
 				t.Log("HTTP 201 saved the request as a clarification without directory authority")
-				follow := readInvestigationChat(t, api, scope, "follow-up", domain.MessageInput{ThreadID: scope.ThreadID,
-					Content: "请整理群消息，只提交文字摘要。"})
+				follow := readSettledInvestigationChat(t, f, api, scope, "follow-up", domain.MessageInput{Content: "请整理群消息，只提交文字摘要。"})
 				if follow.Task == nil || follow.Decision != nil {
 					t.Fatal("preauthorized text follow-up was not admitted")
 				}
@@ -171,8 +171,8 @@ func TestReadExclusionFencesDirectoryClaimAndResume(t *testing.T) {
 		{"write", "请修改代码。", domain.WorkspaceWrite},
 		{"read", "请调查工作区的样本。", domain.ReadOnlyInvestigation},
 	} {
-		for _, routing := range []domain.Routing{domain.RoutePublic, domain.RouteDefault} {
-			t.Run(operation.name+"/"+string(routing), func(t *testing.T) {
+		for _, linked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/linked=%t", operation.name, linked), func(t *testing.T) {
 				const restriction = "约束：不要读取工作区。"
 				f, api, grant := directoryAuthorityFixture(t, directoryRouter(func(text string) directoryRoute {
 					if text == restriction {
@@ -180,28 +180,31 @@ func TestReadExclusionFencesDirectoryClaimAndResume(t *testing.T) {
 					}
 					return directoryRoute{operation: operation.op}
 				}))
-				admitted := readInvestigationChat(t, api, f.scope, "admit", domain.MessageInput{Content: operation.request})
+				admitted := readSettledInvestigationChat(t, f, api, f.scope, "admit", domain.MessageInput{Content: operation.request})
 				if admitted.Task == nil || admitted.Decision != nil {
 					t.Fatal("fixture did not admit directory work before the constraint")
 				}
 				scope := admitted.Message.Scope
 				path := channelAPI(scope) + "/tasks/" + string(admitted.Task.ID)
-				constraint := readInvestigationChat(t, api, scope, "constraint", domain.MessageInput{ThreadID: scope.ThreadID, Routing: routing, Content: restriction})
-				reopenFixture(t, &f)
-				api = libraryAPI(t, f)
-				if routing == domain.RoutePublic {
-					statePath := channelAPI(scope) + "/threads/" + string(scope.ThreadID) + "/state"
-					facts := libraryResponse[[]domain.ThreadFact](t, libraryRequest(t, api, http.MethodGet, statePath, "", "", nil), http.StatusOK)
-					if slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool { return fact.SourceMessageID == constraint.Message.ID }) {
-						t.Fatal("visibility-only message acquired constraint authority")
-					}
+				if !linked {
+					f.message(t, domain.MessageInput{Content: "只讨论：" + restriction}, key("unlinked restriction"))
 					checkDirectoryRun(t, f, api, admitted.Task.ID, grant, operation.op)
 					return
 				}
+				constraint, err := f.s.AddWorkInput(f.ctx, scope, admitted.Task.ID, domain.WorkInput{
+					Content: restriction, Constraint: restriction, DirectoryLimit: domain.WorkNoDirectory,
+				}, key("task restriction"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				reopenFixture(t, &f)
+				api = libraryAPI(t, f)
 				inputs := libraryResponse[domain.Page[domain.TaskWorkInput]](t, libraryRequest(t, api, http.MethodGet, path+"/work-inputs", "", "", nil), http.StatusOK)
-				if len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != constraint.Message.ID || inputs.Items[0].Constraint != restriction || inputs.Items[0].TaskRevision <= admitted.Task.Revision {
+				if len(inputs.Items) != 1 || inputs.Items[0].SourceMessageID != constraint.SourceMessageID ||
+					inputs.Items[0].Constraint != restriction || inputs.Items[0].TaskRevision <= admitted.Task.Revision {
 					t.Fatal("task constraint did not persist at the new revision")
 				}
+
 				work := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, path, "", "", nil), http.StatusOK)
 				if work.Mandate == nil || !slices.Equal(work.Mandate.GrantIDs, []domain.ID{grant.ID}) {
 					t.Fatal("fixture lost the preexisting directory mandate")
@@ -239,7 +242,7 @@ func TestReadExclusionFencesDirectoryClaimAndResume(t *testing.T) {
 	}
 }
 
-func TestReadExclusionFencesPendingDirectoryDecision(t *testing.T) {
+func TestRevokedGrantFencesPendingDirectoryDecision(t *testing.T) {
 	for _, tc := range []struct {
 		op      domain.PolicyOperation
 		request string
@@ -256,29 +259,29 @@ func TestReadExclusionFencesPendingDirectoryDecision(t *testing.T) {
 			}))
 			libraryResponse[domain.Policy](t, libraryRequest(t, api, http.MethodPut, channelAPI(f.scope)+"/policy", "require-approval", "",
 				domain.PolicyInput{Tier: domain.AuthorizedWrite}), http.StatusOK)
-			pending := readInvestigationChat(t, api, f.scope, "pending", domain.MessageInput{Content: tc.request})
+			pending := readSettledInvestigationChat(t, f, api, f.scope, "pending", domain.MessageInput{Content: tc.request})
 			d := pending.Decision
 			if pending.Task != nil || d == nil || d.Question.PolicyOperation != tc.op {
 				t.Fatal("fixture did not offer a directory choice before the constraint")
 			}
 			choice := slices.IndexFunc(d.Question.Options, func(option domain.DecisionOption) bool {
-				return option.Effect == "authorize_permanent" && option.GrantID == grant.ID
+				return option.Effect == "authorize" && option.GrantID == grant.ID
 			})
 			if choice < 0 {
-				t.Fatal("fixture did not offer a permanent directory choice")
+				t.Fatal("fixture did not offer a one-time directory choice")
 			}
 			scope := pending.Message.Scope
-			readInvestigationChat(t, api, scope, "constraint", domain.MessageInput{ThreadID: scope.ThreadID, Content: "约束：不要读取工作区。"})
+			if _, err := f.s.RevokeGrant(f.ctx, scope, grant.ID, key("revoke before reply")); err != nil {
+				t.Fatal(err)
+			}
 			answerPath := "/api/v1/me/decisions/" + string(d.ID) + "/answer"
 			answer := libraryRequest(t, api, http.MethodPost, answerPath, "answer-stale-choice", "", domain.AnswerInput{Version: d.Version, OptionIndex: &choice})
 			tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet,
-				channelAPI(scope)+"/tasks?thread_id="+string(scope.ThreadID), "", "", nil), http.StatusOK)
-			policy := libraryResponse[domain.Policy](t, libraryRequest(t, api, http.MethodGet,
-				channelAPI(scope)+"/policy?thread_id="+string(scope.ThreadID), "", "", nil), http.StatusOK)
-			t.Logf("directory approval HTTP %d, persisted tasks=%d, topic grant=%t", answer.Code, len(tasks.Items), policy.TopicRead != nil || policy.TopicWrite != nil)
-			if answer.Code != http.StatusPreconditionFailed || len(tasks.Items) != 0 || policy.TopicRead != nil || policy.TopicWrite != nil {
-				t.Fatal("stale decision applied directory authority after the read exclusion")
+				channelAPI(scope)+"/tasks", "", "", nil), http.StatusOK)
+			if answer.Code != http.StatusPreconditionFailed || len(tasks.Items) != 0 {
+				t.Fatalf("stale approval returned HTTP %d with %d tasks", answer.Code, len(tasks.Items))
 			}
+
 		})
 	}
 }

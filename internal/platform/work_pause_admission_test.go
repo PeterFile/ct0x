@@ -46,34 +46,34 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 	writeProject := fixtureRouteSpec{Intent: routeproposal.RequestWork, Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot}
 	for _, tc := range []struct {
 		name, content string
-		routing       domain.Routing
+		direct        bool
 		proposal      fixtureRouteSpec
 		want          effects
 	}{
-		{"review wording", hold, domain.RouteDefault, pause, effects{}},
-		{"confirmation of understanding", "请修改文件。先不要动手，等我确认，明白吗？", domain.RouteDefault, pause, effects{}},
-		{"hold before materials question", "请修改文件。先不要动手，等我确认，下一步还需要哪些资料？", domain.RouteDefault, pause, effects{}},
-		{"same sentence and ASCII punctuation", "请修改文件, 先不要动手, 等我确认, 好吗?", domain.RouteDefault, pause, effects{}},
-		{"own line before a separate question", "请修改文件。\n先不要动手，等我确认\n还需要哪些资料？", domain.RouteDefault, pause, effects{}},
-		{"write-only restriction", "请修改文件。先不要写入文件，等我确认，可以吗？", domain.RouteDefault, textOnly, effects{decisions: 1}},
-		{"action-before-approval restriction", "请修改文件，但动手前必须得到我的批准。", domain.RouteDefault, textOnly, effects{decisions: 1}},
-		{"write-only restriction before materials question", "请修改文件。先不要写入文件，等我确认，下一步还需要哪些资料？", domain.RouteDefault, textOnly, effects{decisions: 1}},
-		{"genuine question", "要先等确认再修改文件吗？", domain.RouteDefault, discussion, effects{dispatches: 1}},
-		{"write suggested in a question", "请修改文件，可以吗？", domain.RouteDefault, discussion, effects{dispatches: 1}},
-		{"question about a former restriction", "请修改文件。先不要动手是上次的要求吗？", domain.RouteDefault, writeProject, write},
-		{"question about a former restriction with a comma", "请修改文件。先不要动手，是上次的要求吗？", domain.RouteDefault, writeProject, write},
-		{"quoted restriction", "请修改文件。旧例是'先核对记录，先不要动手，等我确认'，可以吗？", domain.RouteDefault, writeProject, write},
-		{"reported restriction", "请修改文件。值班人上次说，先不要动手，等我确认，可以吗？", domain.RouteDefault, writeProject, write},
-		{"conditional restriction", "请修改文件。如果涉及发布，先不要动手，等我确认，可以吗？", domain.RouteDefault, writeProject, write},
-		{"conditional write after confirmation", "请帮我整理方案。如果我确认方案，请修改文件 README.md。", domain.RouteDefault, textOnly, effects{decisions: 1}},
-		{"same-sentence conditional write", "请帮我整理方案，如果我确认方案，请修改文件 README.md。", domain.RouteDefault, textOnly, effects{decisions: 1}},
-		{"contrast conditional write", "请帮我整理方案，但如果我确认方案，请修改文件 README.md。", domain.RouteDefault, textOnly, effects{decisions: 1}},
-		{"deferred write after confirmation", "请帮我整理方案。等我确认方案后，请修改文件 README.md。", domain.RouteDefault, textOnly, effects{decisions: 1}},
-		{"no save file denial", "请修改代码，但不要保存文件。", domain.RouteDefault, textOnly, effects{decisions: 1}},
-		{"no write-back file denial", "请修改代码，但不要写回文件。", domain.RouteDefault, textOnly, effects{decisions: 1}},
-		{"affirmative confirmation write", "我确认方案。请修改文件 README.md。", domain.RouteDefault, writeProject, write},
-		{"structured mention", hold, domain.RouteDirect, fixtureRouteSpec{}, effects{deliveries: 1, wakeups: 1}},
-		{"affirmative write", "请修改文件 settings.txt，把内容改为默认配置。", domain.RouteDefault, writeProject, write},
+		{"review wording", hold, false, pause, effects{}},
+		{"confirmation of understanding", "请修改文件。先不要动手，等我确认，明白吗？", false, pause, effects{}},
+		{"hold before materials question", "请修改文件。先不要动手，等我确认，下一步还需要哪些资料？", false, pause, effects{}},
+		{"same sentence and ASCII punctuation", "请修改文件, 先不要动手, 等我确认, 好吗?", false, pause, effects{}},
+		{"own line before a separate question", "请修改文件。\n先不要动手，等我确认\n还需要哪些资料？", false, pause, effects{}},
+		{"write-only restriction", "请修改文件。先不要写入文件，等我确认，可以吗？", false, textOnly, effects{decisions: 1}},
+		{"action-before-approval restriction", "请修改文件，但动手前必须得到我的批准。", false, textOnly, effects{decisions: 1}},
+		{"write-only restriction before materials question", "请修改文件。先不要写入文件，等我确认，下一步还需要哪些资料？", false, textOnly, effects{decisions: 1}},
+		{"genuine question", "要先等确认再修改文件吗？", false, discussion, effects{dispatches: 1}},
+		{"write suggested in a question", "请修改文件，可以吗？", false, discussion, effects{dispatches: 1}},
+		{"question about a former restriction", "请修改文件。先不要动手是上次的要求吗？", false, writeProject, write},
+		{"question about a former restriction with a comma", "请修改文件。先不要动手，是上次的要求吗？", false, writeProject, write},
+		{"quoted restriction", "请修改文件。旧例是'先核对记录，先不要动手，等我确认'，可以吗？", false, writeProject, write},
+		{"reported restriction", "请修改文件。值班人上次说，先不要动手，等我确认，可以吗？", false, writeProject, write},
+		{"conditional restriction", "请修改文件。如果涉及发布，先不要动手，等我确认，可以吗？", false, writeProject, write},
+		{"conditional write after confirmation", "请帮我整理方案。如果我确认方案，请修改文件 README.md。", false, textOnly, effects{decisions: 1}},
+		{"same-sentence conditional write", "请帮我整理方案，如果我确认方案，请修改文件 README.md。", false, textOnly, effects{decisions: 1}},
+		{"contrast conditional write", "请帮我整理方案，但如果我确认方案，请修改文件 README.md。", false, textOnly, effects{decisions: 1}},
+		{"deferred write after confirmation", "请帮我整理方案。等我确认方案后，请修改文件 README.md。", false, textOnly, effects{decisions: 1}},
+		{"no save file denial", "请修改代码，但不要保存文件。", false, textOnly, effects{decisions: 1}},
+		{"no write-back file denial", "请修改代码，但不要写回文件。", false, textOnly, effects{decisions: 1}},
+		{"affirmative confirmation write", "我确认方案。请修改文件 README.md。", false, writeProject, write},
+		{"structured mention", hold, true, fixtureRouteSpec{}, effects{deliveries: 1, wakeups: 1}},
+		{"affirmative write", "请修改文件 settings.txt，把内容改为默认配置。", false, writeProject, write},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, member, grant, p := projectRootWriteFixture(t)
@@ -83,12 +83,12 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			in := domain.MessageInput{Content: tc.content, Routing: tc.routing}
-			if tc.routing == domain.RouteDirect {
+			in := domain.MessageInput{Content: tc.content}
+			if tc.direct {
 				in.RecipientMemberIDs = []domain.ID{member.ID}
 			}
 			channel := channelAPI(f.scope)
-			post := libraryRequest(t, routeFixtureAPI(api, tc.proposal), http.MethodPost, channel+"/messages", "chat-request", "", in)
+			post := libraryRequest(t, routeFixtureAPI(f, api, tc.proposal), http.MethodPost, channel+"/messages", "chat-request", "", in)
 			sent := libraryResponse[domain.MessageResult](t, post, http.StatusCreated)
 			if sent.Message.ID == "" || sent.Message.Content != tc.content {
 				t.Fatalf("chat message did not retain the original text: %+v", sent.Message)
@@ -97,8 +97,8 @@ func TestWorkspaceWriteAdmissionWithConfirmationQuestions(t *testing.T) {
 			if (sent.Task != nil) != (tc.want.tasks > 0) || (sent.Decision != nil) != (tc.want.decisions > 0) {
 				t.Errorf("unexpected admission result for %q", tc.content)
 			}
-			if tc.routing == domain.RouteDirect {
-				if sent.Message.Route != nil || len(sent.Deliveries) != 1 || sent.Deliveries[0].RecipientMemberID != member.ID {
+			if tc.direct {
+				if sent.Message.Route == nil || sent.Message.Route.Status != domain.MessageRouteResolved || len(sent.Deliveries) != 1 || sent.Deliveries[0].RecipientMemberID != member.ID {
 					t.Errorf("expected one discussion delivery to the selected member: %+v", sent.Deliveries)
 				}
 			} else if sent.Message.Route == nil || sent.Message.Route.Status != domain.MessageRouteResolved || len(sent.Deliveries) != 0 {

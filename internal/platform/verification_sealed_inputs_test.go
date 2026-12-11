@@ -112,7 +112,6 @@ func insertVerificationInputAt(t *testing.T, f collaborationFixture, id domain.I
 	t.Helper()
 	var source domain.Message
 	scope := f.scope
-	scope.ThreadID = f.task.ThreadID
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		task, err := tx.Task(scope, f.task.ID)
 		if err != nil {
@@ -132,7 +131,7 @@ func insertVerificationInputAt(t *testing.T, f collaborationFixture, id domain.I
 	return source
 }
 
-func TestVerificationFindsLocalSubmissionSealFromLinkedAttempt(t *testing.T) {
+func TestVerificationFindsLocalSubmissionSealFromRevisedTask(t *testing.T) {
 	f := collaborationSetup(t, false)
 	owner := f.next(t)
 	defer func() {
@@ -141,33 +140,32 @@ func TestVerificationFindsLocalSubmissionSealFromLinkedAttempt(t *testing.T) {
 		}
 	}()
 	path := f.path()
-	linked := f.publicTopicMessage(t, "新话题：在关联话题交付", "在关联话题交付", "linked delivery topic").Message
 	var selected domain.TaskWorkInput
 	sliceRequest(t, f.server.Handler, "POST", path+"/work-inputs", domain.WorkInput{
-		ThreadID: linked.ThreadID, Content: "本版必须保留抽样列表", Constraint: "仅用本话题的样本",
+		Content: "本版必须保留抽样列表", Constraint: "仅用本任务的样本",
 	}, "linked-work-input", http.StatusCreated, &selected)
 	close(owner.release)
 	owner.release = nil
 	owner = f.next(t)
-	if owner.identity.ThreadID != linked.ThreadID || linked.ThreadID == f.task.ThreadID {
-		t.Fatalf("the new attempt did not start in the linked topic: %+v", owner.identity)
+	if owner.identity.Scope != f.scope || owner.identity.TaskID != f.task.ID {
+		t.Fatalf("the new attempt did not start in the revised task: %+v", owner.identity)
 	}
 	var sub domain.Submission
 	const summary = "关联话题结果"
 	sliceRequest(t, f.server.Handler, "POST", path+"/submissions", domain.SubmissionInput{
 		AttemptID: owner.identity.AttemptID, Summary: summary,
 	}, "submit-to-original-topic", http.StatusCreated, &sub)
-	origin := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID, ThreadID: f.task.ThreadID}
+	origin := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID}
 	receipts, err := f.s.History(f.ctx, origin, domain.HistoryQuery{Text: "已提交供你验收：" + summary})
-	if err != nil || len(receipts.Items) != 1 || receipts.Items[0].ThreadID != origin.ThreadID {
-		t.Fatalf("local submission notice not in the original topic: %+v, %v", receipts.Items, err)
+	if err != nil || len(receipts.Items) != 1 || receipts.Items[0].Scope != origin {
+		t.Fatalf("local submission notice not in the original channel: %+v, %v", receipts.Items, err)
 	}
 	response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
 	verifier := f.next(t)
 	defer close(verifier.release)
 	identity, err := f.s.AuthenticateVerifier(f.ctx, verifier.request.MCPToken)
-	if err != nil || identity.ThreadID != linked.ThreadID || !strings.Contains(verifier.request.Prompt, selected.Content) ||
+	if err != nil || identity.Scope != origin || !strings.Contains(verifier.request.Prompt, selected.Content) ||
 		strings.Contains(verifier.request.Prompt, string(receipts.Items[0].ID)) {
-		t.Fatalf("verifier did not get the sealed linked input in scope: %s, %v", identity.ThreadID, err)
+		t.Fatalf("verifier did not get the sealed task input in scope: %+v, %v", identity.Scope, err)
 	}
 }

@@ -37,8 +37,7 @@ func delegationBody(t *testing.T, input any) string {
 
 func holdDelegationDispatch(t *testing.T, f collaborationFixture, owner taskRun) taskRun {
 	t.Helper()
-	f.message(t, domain.MessageInput{ThreadID: owner.identity.ThreadID, Routing: domain.RouteDirect,
-		RecipientMemberIDs: []domain.ID{f.coordinator.ID}, Content: "请说明今天的安排"}, key("hold other execution slot"))
+	f.message(t, domain.MessageInput{RecipientMemberIDs: []domain.ID{f.coordinator.ID}, Content: "请说明今天的安排"}, key("hold other execution slot"))
 	busy := f.next(t)
 	if busy.identity.MemberID != f.coordinator.ID || busy.identity.TaskID != "" {
 		t.Fatalf("expected the coordinator's discussion to occupy the other execution slot: %+v", busy.identity)

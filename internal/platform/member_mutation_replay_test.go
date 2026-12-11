@@ -13,37 +13,27 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestMemberMutationReplaysAfterThreadDirectoryConstraint(t *testing.T) {
+func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 	t.Setenv("HOME", "")
 	const limit = "约束：只提交方案"
 	args := domain.ToolExplanationInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "explanation"}, Text: "已核对默认配置"}
 	router := scriptedFixtureRoutes(map[string]fixtureRouteSpec{limit: {Intent: routeproposal.AddConstraint, Limit: routeproposal.NoAccess}})
 	f, owner, active, finish := startMemberReplayFixture(t, t.TempDir(), domain.ToolPublishRunExplanation, args, router)
-	observer, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "另一位参与者", ProviderID: owner.ProviderID}, key("observer"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	grant := writeGrant(t, f, owner.ID, "configuration directory")
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("write policy")); err != nil {
 		t.Fatal(err)
 	}
 	api, channel := libraryAPI(t, f), channelAPI(f.scope)
-	setupChat := func(id string, in domain.MessageInput) domain.MessageResult {
-		t.Helper()
-		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
-	}
-	scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件恢复默认值", Routing: domain.RoutePublic}).Message.Scope
-	previous := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: "约束：结果使用中文"}, key("existing-constraint"),
-		fixtureRouteSpec{Intent: routeproposal.AddConstraint}).Message
+	scope := f.scope
 	work := authorizeReplayWriteTask(t, f, scope, owner, grant, "请修改文件恢复默认值")
-	if scope.ThreadID == "" || work.Task == nil || !work.Task.WorkspaceWrite {
+	if work.Task == nil || !work.Task.WorkspaceWrite {
 		t.Fatalf("chat did not admit the fixture write task after authorization: %+v", work)
 	}
 	taskPath := channel + "/tasks/" + string(work.Task.ID)
 	initial := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, taskPath, "", "", nil), http.StatusOK)
-	if initial.Mandate == nil || !slices.Equal(initial.Mandate.GrantIDs, []domain.ID{grant.ID}) || !strings.Contains(initial.Description, previous.Content) {
-		t.Fatalf("initial task lacks its write grant or previous constraint: %+v", initial)
+	if initial.Mandate == nil || !slices.Equal(initial.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+		t.Fatalf("initial task lacks its write grant: %+v", initial)
 	}
 
 	binding := awaitMemberReplayFixture(t, f, owner.ID, active)
@@ -62,39 +52,31 @@ func TestMemberMutationReplaysAfterThreadDirectoryConstraint(t *testing.T) {
 		t.Helper()
 		return memberReplayFixtureHTTP(t, method, base+path, id, "", in)
 	}
-	factsPath := channel + "/threads/" + string(scope.ThreadID) + "/state"
-	public := libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "public-constraint-text",
-		domain.MessageInput{ThreadID: scope.ThreadID, Content: limit, Routing: domain.RoutePublic}), http.StatusCreated)
-	if public.Message.Scope != scope || public.Message.Content != limit || public.Task != nil || public.Decision != nil || len(public.Deliveries) != 0 {
-		t.Fatalf("public chat did not preserve the original thread and raw text: %+v", public)
+	unlinked := libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "unlinked-discussion",
+		domain.MessageInput{Content: "只讨论：" + limit}), http.StatusCreated)
+	if unlinked.Message.Scope != scope || unlinked.Message.TaskID != "" {
+		t.Fatalf("channel discussion gained a task association: %+v", unlinked.Message)
 	}
-	if textFacts := libraryResponse[[]domain.ThreadFact](t, request(http.MethodGet, factsPath, "", nil), http.StatusOK); slices.ContainsFunc(textFacts, func(fact domain.ThreadFact) bool { return fact.SourceMessageID == public.Message.ID }) {
-		t.Fatal("public text became an effective thread constraint without typed routing")
-	}
-	constraint := libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "active-thread-constraint",
-		domain.MessageInput{ThreadID: scope.ThreadID, Content: limit, RecipientMemberIDs: []domain.ID{observer.ID}}), http.StatusCreated)
-	if constraint.Message.Scope != scope || constraint.Message.Route == nil || constraint.Message.Route.Status != domain.MessageRouteResolved ||
-		constraint.Task != nil || constraint.Decision != nil || len(constraint.Deliveries) != 0 {
-		t.Fatalf("ordinary typed constraint did not settle in the original thread: %+v", constraint)
-	}
-	facts := libraryResponse[[]domain.ThreadFact](t, request(http.MethodGet, factsPath, "", nil), http.StatusOK)
-	if !slices.ContainsFunc(facts, func(fact domain.ThreadFact) bool {
-		return fact.Scope == scope && fact.Kind == domain.ThreadConstraint && fact.SourceMessageID == constraint.Message.ID && fact.Content == limit
+	input := libraryResponse[domain.TaskWorkInput](t, request(http.MethodPost, taskPath+"/work-inputs", "active-task-constraint",
+		domain.WorkInput{Content: limit, Constraint: limit, DirectoryLimit: domain.WorkNoDirectory}), http.StatusCreated)
+	facts := taskContextFacts(t, f, scope, initial.ID)
+	if !slices.ContainsFunc(facts, func(fact domain.ContextFact) bool {
+		return fact.Scope == scope && fact.TaskID == initial.ID && fact.Kind == domain.FactConstraint &&
+			fact.SourceMessageID == input.SourceMessageID && fact.Content == limit
 	}) {
-		t.Fatalf("effective thread state is missing %q: %+v", limit, facts)
+		t.Fatalf("effective task state is missing %q: %+v", limit, facts)
 	}
 	task := libraryResponse[domain.TaskDetails](t, request(http.MethodGet, taskPath, "", nil), http.StatusOK)
-	if task.Revision != initial.Revision || task.Mandate == nil || task.Mandate.ID != initial.Mandate.ID || !strings.Contains(task.Description, previous.Content) {
-		t.Fatalf("thread constraint changed the original task revision or discarded its previous constraint: %+v", task)
+	if task.Revision != initial.Revision+1 || task.Mandate == nil || task.Mandate.AuthorityGeneration <= initial.Mandate.AuthorityGeneration {
+		t.Fatalf("task constraint did not revise the old authorization: %+v", task)
 	}
-	t.Log("HTTP chat committed the thread constraint and kept the original task revision and requirements")
 
 	call := func(in domain.ToolExplanationInput) *httptest.ResponseRecorder {
 		t.Helper()
 		return memberReplayFixtureMCP(t, binding, domain.ToolPublishRunExplanation, in)
 	}
 	if got := call(args); got.Code != binding.Status || got.Body.String() != binding.Receipt {
-		t.Errorf("same-key replay after the public constraint = HTTP %d %s, want the original response", got.Code, got.Body)
+		t.Errorf("same-key replay after the task constraint = HTTP %d %s, want the original response", got.Code, got.Body)
 	} else {
 		t.Log("same-key replay returned the original response byte for byte")
 	}
@@ -109,7 +91,7 @@ func TestMemberMutationReplaysAfterThreadDirectoryConstraint(t *testing.T) {
 	}
 	newKey := args
 	newKey.IdempotencyKey = "new-explanation"
-	denied("new key after the effective thread constraint", newKey, domain.PreconditionFailed)
+	denied("new key after the effective task constraint", newKey, domain.PreconditionFailed)
 	changed := args
 	changed.Text = "另一份说明"
 	denied("same key with changed payload", changed, domain.Conflict)
@@ -139,8 +121,8 @@ func TestMemberMutationReplaysAfterThreadDirectoryConstraint(t *testing.T) {
 
 func authorizeReplayWriteTask(t *testing.T, f fixture, scope domain.Scope, owner domain.Member, grant domain.WorkspaceGrant, content string) domain.MessageResult {
 	t.Helper()
-	work := f.routedMessage(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: content, RecipientMemberIDs: []domain.ID{owner.ID}}, key("start"),
-		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: content, Need: routeproposal.WorkspaceWrite,
+	work := f.routedMessage(t, domain.MessageInput{Content: content}, key("start"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: content, Need: routeproposal.WorkspaceWrite, SpeakerNames: []string{owner.Name},
 			Target: routeproposal.CandidateRoot, RootLabel: filepath.Base(grant.ResolvedRoot)})
 	if work.Task != nil {
 		return work

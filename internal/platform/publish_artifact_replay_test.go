@@ -32,9 +32,9 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			t.Helper()
 			return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
 		}
-		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件恢复默认值", Routing: domain.RoutePublic}).Message.Scope
+		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件恢复默认值"}).Message.Scope
 		work := authorizeReplayWriteTask(t, f, scope, owner, grant, "请按目标修改文件")
-		if scope.ThreadID == "" || work.Task == nil || !work.Task.WorkspaceWrite {
+		if work.Task == nil || !work.Task.WorkspaceWrite {
 			t.Fatalf("chat did not admit write task: %+v", work)
 		}
 		taskPath := channel + "/tasks/" + string(work.Task.ID)
@@ -71,9 +71,9 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			t.Fatalf("ambiguous sources with a new key: %s", fresh.Body.String())
 		}
 		libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "deny-write",
-			domain.MessageInput{ThreadID: scope.ThreadID, Content: "约束：只提交方案", Routing: domain.RoutePublic}), http.StatusCreated)
+			domain.MessageInput{Content: "约束：只提交方案"}), http.StatusCreated)
 		libraryResponse[domain.TaskWorkInput](t, request(http.MethodPost, taskPath+"/work-inputs", "bump-revision",
-			domain.WorkInput{ThreadID: scope.ThreadID, Constraint: "仅输出核对说明", Content: "仅输出核对说明", DirectoryLimit: domain.WorkNoDirectory}), http.StatusCreated)
+			domain.WorkInput{Constraint: "仅输出核对说明", Content: "仅输出核对说明", DirectoryLimit: domain.WorkNoDirectory}), http.StatusCreated)
 
 		if got := call(args); got.Code != binding.Status || got.Body.String() != binding.Receipt {
 			t.Errorf("same-key replay after constraint and revision bump = HTTP %d %s, want %s", got.Code, got.Body, binding.Receipt)
@@ -130,9 +130,9 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			t.Helper()
 			return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", id, "", in), http.StatusCreated)
 		}
-		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件写入结果", Routing: domain.RoutePublic}).Message.Scope
+		scope := setupChat("goal", domain.MessageInput{Content: "目标：修改文件写入结果"}).Message.Scope
 		work := authorizeReplayWriteTask(t, f, scope, owner, grant, "请按目标修改文件")
-		if scope.ThreadID == "" || work.Task == nil || !work.Task.WorkspaceWrite {
+		if work.Task == nil || !work.Task.WorkspaceWrite {
 			t.Fatalf("chat did not admit write task: %+v", work)
 		}
 
@@ -173,7 +173,7 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 		}
 
 		libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "deny-write",
-			domain.MessageInput{ThreadID: scope.ThreadID, Content: "约束：只提交方案", Routing: domain.RoutePublic}), http.StatusCreated)
+			domain.MessageInput{Content: "约束：只提交方案"}), http.StatusCreated)
 		libraryResponse[domain.WorkspaceGrant](t, request(http.MethodDelete, channel+"/workspace-grants/"+string(grant.ID), "revoke-grant", nil), http.StatusOK)
 
 		if got := call(args); got.Code != firstResp.Code || got.Body.String() != firstResp.Body.String() {

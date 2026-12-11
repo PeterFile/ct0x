@@ -20,16 +20,16 @@ func TestHardDeleteScopeRetainsAuditAndProtectsLiveReferences(t *testing.T) {
 	neighborHTTP := channelAPI(neighbor.scope)
 	deleteChannel := domain.ScopeDeleteInput{ConfirmName: "群"}
 
-	sourceMsg := domain.MessageInput{Content: "irretrievable channel record", Routing: domain.RoutePublic}
+	sourceMsg := domain.MessageInput{Content: "irretrievable channel record"}
 	var sourceResult domain.MessageResult
 	sliceRequest(t, h, http.MethodPost, channel+"/messages", sourceMsg, "source-message", 201, &sourceResult)
 	routed := domain.MessageInput{Content: "请讨论即将删除的路由样本"}
 	sliceRequest(t, h, http.MethodPost, channel+"/messages", routed, "source-routed-message", 201, nil)
 	var activeNeighbor domain.MessageResult
 	sliceRequest(t, h, http.MethodPost, neighborHTTP+"/messages",
-		domain.MessageInput{Content: "neighbor message", Routing: domain.RoutePublic}, "prior-neighbor", 201, &activeNeighbor)
+		domain.MessageInput{Content: "neighbor message"}, "prior-neighbor", 201, &activeNeighbor)
 	sliceRequest(t, h, http.MethodPost, channel+"/messages",
-		domain.MessageInput{Content: "latest from removed scope", Routing: domain.RoutePublic}, "latest-source", 201, &sourceResult)
+		domain.MessageInput{Content: "latest from removed scope"}, "latest-source", 201, &sourceResult)
 	var renamed domain.Channel
 	sliceRequest(t, h, http.MethodPatch, channel, map[string]string{"description": "保存不可变审计"}, "edit", 200, &renamed)
 	sliceRequest(t, h, http.MethodDelete, channel, domain.ScopeDeleteInput{ConfirmName: "群 "}, "wrong-name", 412, nil)
@@ -75,31 +75,25 @@ func TestHardDeleteScopeRetainsAuditAndProtectsLiveReferences(t *testing.T) {
 	sliceRequest(t, h, http.MethodGet, channel, nil, "", 404, nil)
 	sliceRequest(t, h, http.MethodPost, channel+"/messages", sourceMsg, "source-message", 404, nil)
 	sliceRequest(t, h, http.MethodPost, channel+"/messages", routed, "source-routed-message", 404, nil)
-	if err := f.db.View(f.ctx, func(r domain.Reader) error {
-		rows, err := r.PendingMessageRoutes(domain.Scope{}, 10)
-		if err == nil && len(rows) != 0 {
-			t.Errorf("the completed route reappeared after deletion: %+v", rows)
-		}
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	var remaining int
+	if err := raw.QueryRowContext(t.Context(), `SELECT count(*) FROM channel_dispatch_intents WHERE project_id=? AND channel_id=?`,
+		f.scope.ProjectID, f.scope.ChannelID).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("routes for deleted channel = %d, %v", remaining, err)
 	}
+
 	sliceRequest(t, h, http.MethodPatch, project, map[string]bool{"archived": true}, "archive-parent", 200, nil)
 	sliceRequest(t, h, http.MethodPatch, project, map[string]bool{"archived": false}, "restore-parent", 200, nil)
 
-	var cleared, originalRoute, eraseReceipt string
-	err = raw.QueryRowContext(t.Context(), `SELECT i.result_json,a.event_type,i.erased_by
-		FROM idempotency_keys i JOIN audit_events a ON a.entity_id=i.record_id
-			AND a.entity_type='message_route' AND a.event_type='chat_route_reserved'
-		WHERE i.scope_id=? AND i.idempotency_key='source-routed-message'`, f.scope.ChannelID).
-		Scan(&cleared, &originalRoute, &eraseReceipt)
-	if err != nil || cleared != "null" || originalRoute != "chat_route_reserved" || eraseReceipt != string(result.AuditID) {
-		t.Fatalf("completed erased route state: result=%q original=%q receipt=%q err=%v", cleared, originalRoute, eraseReceipt, err)
+	var cleared, eraseReceipt string
+	err = raw.QueryRowContext(t.Context(), `SELECT result_json,erased_by FROM idempotency_keys
+		WHERE idempotency_key='source-routed-message'`).Scan(&cleared, &eraseReceipt)
+	if err != nil || cleared != "null" || eraseReceipt != string(result.AuditID) {
+		t.Fatalf("erased route result=%q receipt=%q err=%v", cleared, eraseReceipt, err)
 	}
 
 	var after domain.MessageResult
 	sliceRequest(t, h, http.MethodPost, neighborHTTP+"/messages",
-		domain.MessageInput{Content: "new neighbor record", Routing: domain.RoutePublic}, "later-neighbor", 201, &after)
+		domain.MessageInput{Content: "new neighbor record"}, "later-neighbor", 201, &after)
 	if after.Message.Sequence <= sourceResult.Message.Sequence {
 		t.Fatalf("removed sequence was reused: source=%d new=%d", sourceResult.Message.Sequence, after.Message.Sequence)
 	}

@@ -71,13 +71,13 @@ func TestDelegatedArtifactUpdatesStayWithinTask(t *testing.T) {
 	f.waitForSettled(t, owner.identity.TurnID)
 
 	otherTask := libraryResponse[domain.Task](t, request(http.MethodPost, channel+"/tasks", "second-task", domain.TaskInput{
-		Title: "核查另一批样本", Acceptance: "有一条可复核证据", ThreadID: f.task.ThreadID, AssigneeMemberID: f.owner.ID,
+		Title: "核查另一批样本", Acceptance: "有一条可复核证据", AssigneeMemberID: f.owner.ID,
 	}), http.StatusCreated)
-	if otherTask.ID == f.task.ID || otherTask.ThreadID != f.task.ThreadID {
-		t.Fatalf("expected a different task in the same thread, got task %s in thread %s", otherTask.ID, otherTask.ThreadID)
+	if otherTask.ID == f.task.ID || otherTask.ChannelID != f.task.ChannelID {
+		t.Fatalf("expected a different task in the same channel, got task %s in channel %s", otherTask.ID, otherTask.ChannelID)
 	}
 	libraryResponse[domain.MessageResult](t, request(http.MethodPost, channel+"/messages", "second-discussion", domain.MessageInput{
-		ThreadID: otherTask.ThreadID, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{f.owner.ID}, Content: "讨论第二项草稿，先提请授权",
+		RecipientMemberIDs: []domain.ID{f.owner.ID}, Content: "讨论第二项草稿，先提请授权",
 	}), http.StatusCreated)
 	discussion := f.next(t)
 	stopDiscussion := release(discussion)

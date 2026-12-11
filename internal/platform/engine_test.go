@@ -174,41 +174,83 @@ func waitFor(t *testing.T, f func() bool) {
 
 func TestVisibilityWakeupSeparationAndMentionQuoteDeduplication(t *testing.T) {
 	f := newFixture(t)
-	one, two := f.member(t, "甲", domain.Permanent), f.member(t, "乙", domain.Permanent)
-	visible := f.message(t, domain.MessageInput{Content: "甲 仅供浏览", RecipientMemberIDs: []domain.ID{one.ID}, Routing: domain.RoutePublic}, key("public"))
-	if len(visible.Deliveries) != 0 {
-		t.Fatalf("public deliveries %+v", visible.Deliveries)
-	}
-	in := domain.MessageInput{Content: "请看这里", RecipientMemberIDs: []domain.ID{one.ID, one.ID}, Routing: domain.RouteDirect}
-	first := f.message(t, in, key("direct"))
-	second := f.message(t, in, key("direct"))
-	if first.Message.ID != second.Message.ID || len(first.Deliveries) != 1 || first.Deliveries[0].ID != second.Deliveries[0].ID {
-		t.Fatalf("retry %+v %+v", first, second)
-	}
-	if _, err := f.s.SendMessage(f.ctx, f.scope, in, domain.Mutation{Key: "direct", PayloadSHA256: key("another").PayloadSHA256}); !errors.Is(err, domain.Conflict) {
-		t.Fatalf("changed retry: %v", err)
+	speaker := f.member(t, "甲", domain.Permanent)
+	other := f.member(t, "乙", domain.Permanent)
+	speech := make(chan domain.MessageResult, 1)
+	var runs atomic.Int32
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: "native", AcceptedAt: &at, FinishedAt: &at}
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "native"}); err != nil {
+			return receipt, err
+		}
+		if runs.Add(1) == 1 {
+			identity, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+			if err != nil {
+				return receipt, err
+			}
+			visible, err := budgetedDiscussionPost(f, identity, "public", "这是频道里的公开答复")
+			if err != nil {
+				return receipt, err
+			}
+			speech <- visible
+		}
+		return receipt, nil
 	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
+	in := domain.MessageInput{Content: "请看这里", RecipientMemberIDs: []domain.ID{speaker.ID, speaker.ID}}
+	first := f.message(t, in, key("direct"))
+	repeat := f.message(t, in, key("direct"))
+	if first.Message.ID != repeat.Message.ID || first.Message.Route == nil || first.Message.Route.Status != domain.MessageRoutePending {
+		t.Fatalf("send acknowledgements = %+v, %+v", first, repeat)
+	}
+	if _, err := f.s.SendMessage(f.ctx, f.scope, in, domain.Mutation{Key: "direct", PayloadSHA256: key("another").PayloadSHA256}); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("changed retry: %v", err)
+	}
 	nextRun(t, f.p)
-	var reply domain.Message
-	waitFor(t, func() bool {
-		p, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range p.Items {
-			if m.SenderID == one.ID {
-				reply = m
-				return true
+	var visible domain.MessageResult
+	select {
+	case visible = <-speech:
+	case <-time.After(4 * time.Second):
+		t.Fatal("public member response was not persisted")
+	}
+	if len(visible.Deliveries) != 0 || visible.Message.SenderID != speaker.ID {
+		t.Fatalf("public member response: %+v", visible)
+	}
+	page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: visible.Message.ID})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Content != visible.Message.Content {
+		t.Fatalf("public member response history: %+v, %v", page, err)
+	}
+	quote := f.message(t, domain.MessageInput{Content: "甲接着说明这句话", ReplyToMessageID: visible.Message.ID,
+		RecipientMemberIDs: []domain.ID{speaker.ID}}, key("quote and mention"))
+	nextRun(t, f.p)
+	wanted := func(id domain.ID, recipient domain.ID) {
+		t.Helper()
+		waitFor(t, func() bool {
+			page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: id})
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		return false
-	})
-	direct := f.message(t, domain.MessageInput{Content: "乙看看甲的答案", ReplyToMessageID: reply.ID, RecipientMemberIDs: []domain.ID{two.ID}}, key("quote"))
-	if len(direct.Deliveries) != 1 || direct.Deliveries[0].RecipientMemberID != two.ID || direct.Message.QuoteExcerpt != reply.Content {
-		t.Fatalf("quote %+v", direct)
+			if len(page.Items) != 1 || page.Items[0].Route == nil || page.Items[0].Route.Status != domain.MessageRouteResolved {
+				return false
+			}
+			got := page.Items[0].Route.RecipientMemberIDs
+			if len(got) != 1 || got[0] != recipient {
+				t.Fatalf("message %s was routed to %v", id, got)
+			}
+			return true
+		})
+	}
+	wanted(first.Message.ID, speaker.ID)
+	wanted(quote.Message.ID, speaker.ID)
+	if quote.Message.ReplyToMessageID != visible.Message.ID || quote.Message.QuoteExcerpt != visible.Message.Content {
+		t.Fatalf("quote lost its original source: %+v", quote)
+	}
+	unaddressed, err := f.s.AgentRuns(f.ctx, f.scope, other.ID, domain.PageQuery{})
+	if err != nil || len(unaddressed.Items) != 0 {
+		t.Fatalf("public member response woke another member: %+v, %v", unaddressed, err)
 	}
 }
 
@@ -849,54 +891,85 @@ func TestUnknownWriteUsesExactPreimageAndDiskEvidence(t *testing.T) {
 func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "负责人", domain.Permanent)
-	first := f.routedMessage(t, domain.MessageInput{Content: "目标：EXPORT-42 核对旧版 CSV", RecipientMemberIDs: []domain.ID{owner.ID}}, key("goal"),
-		fixtureRouteSpec{Intent: routeproposal.RequestWork, Topic: routeproposal.NewTopic, Title: "EXPORT-42", Goal: "核对旧版 CSV"})
-	f.routedMessage(t, domain.MessageInput{Content: "约束：EXPORT-42 必须兼容旧版 CSV", ThreadID: first.Message.ThreadID}, key("constraint"),
-		fixtureRouteSpec{Intent: routeproposal.AddConstraint})
-	for i := 0; i < 200; i++ {
-		f.message(t, domain.MessageInput{Content: fmt.Sprintf("不相关的日常消息 %d", i), Routing: domain.RoutePublic}, key(fmt.Sprintf("noise:%d", i)))
-	}
-	begin := f.routedMessage(t, domain.MessageInput{Content: "按刚才讨论的开始做 EXPORT-42", ReplyToMessageID: first.Message.ID, RecipientMemberIDs: []domain.ID{owner.ID}}, key("begin"),
-		fixtureRouteSpec{Intent: routeproposal.BeginWork, Topic: routeproposal.ExistingTopic, Title: "EXPORT-42", Goal: "核对旧版 CSV"})
-	if begin.Decision == nil || begin.Task != nil || begin.Message.ThreadID != first.Message.ThreadID {
-		t.Fatalf("work scope or authorization differs: %+v", begin)
-	}
+	successor := f.member(t, "接手成员", domain.Permanent)
+	objective := f.message(t, domain.MessageInput{Content: "目标：EXPORT-42 核对旧版 CSV"}, key("goal")).Message
+	begin := f.routedMessage(t, domain.MessageInput{Content: "按刚才讨论的开始做 EXPORT-42", ReplyToMessageID: objective.ID}, key("begin"),
+		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对旧版 CSV", SpeakerNames: []string{owner.Name}})
 	task := approveFixtureTask(t, f, begin, "authorize scoped work")
-	if task.ThreadID != first.Message.ThreadID || task.AssigneeMemberID != owner.ID {
-		t.Fatalf("authorized task scope differs: %+v", task)
+	const compatibility = "必须兼容旧版 CSV"
+	const workaround = "临时切换旧导出器"
+	const retired = "停用旧导出器，修复会保持列顺序"
+	input := func(id, content string, mode domain.WorkConstraintMode) domain.TaskWorkInput {
+		t.Helper()
+		added, err := f.s.AddWorkInput(f.ctx, f.scope, task.ID, domain.WorkInput{
+			Content: content, Constraint: content, ConstraintMode: mode, DirectoryLimit: domain.WorkDirectoryUnchanged,
+		}, key(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return added
 	}
-	detail, err := f.s.Task(f.ctx, first.Message.Scope, task.ID)
-	if err != nil || detail.Mandate == nil || detail.Assignment == nil {
-		t.Fatalf("task details %+v %v", detail, err)
+	input("temporary", workaround, domain.AppendWorkConstraint)
+	decision := input("retire temporary", retired, domain.ReplaceWorkConstraint)
+	current := input("preserve old CSV", compatibility, domain.AppendWorkConstraint)
+	for i := 0; i < 200; i++ {
+		f.message(t, domain.MessageInput{Content: fmt.Sprintf("不相关的日常消息 %d", i)}, key(fmt.Sprintf("noise:%d", i)))
+	}
+	if _, err := f.s.LeaveMember(f.ctx, f.scope, owner.ID, key("leave before handover")); err != nil {
+		t.Fatal(err)
+	}
+	decisions, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(decisions.Items) != 1 || decisions.Items[0].TaskID != task.ID ||
+		decisions.Items[0].Kind != domain.HandoverDecision {
+		t.Fatalf("handover decisions = %+v, %v", decisions, err)
+	}
+	handover := decisions.Items[0]
+	if _, err := f.s.AnswerDecision(f.ctx, handover.ID, domain.AnswerInput{Version: handover.Version, MemberID: successor.ID}, key("handover")); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := f.s.Task(f.ctx, f.scope, task.ID)
+	if err != nil || detail.Mandate == nil || detail.Assignment == nil || detail.Assignment.MemberID != successor.ID {
+		t.Fatalf("task handover = %+v, %v", detail, err)
 	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 	r := nextRun(t, f.p)
-	if !strings.Contains(r.Prompt, "必须兼容旧版 CSV") || !strings.Contains(r.Prompt, "按刚才讨论的开始做") ||
-		strings.Contains(r.Prompt, "不相关的日常消息") {
-		t.Fatalf("cross-thread prompt %s", r.Prompt)
+	var packet struct {
+		TaskID domain.ID            `json:"task_id"`
+		Facts  []domain.ContextFact `json:"facts"`
+	}
+	if err := json.Unmarshal([]byte(r.Prompt), &packet); err != nil {
+		t.Fatal(err)
+	}
+	if r.NativeSessionID != "" || packet.TaskID != task.ID || !strings.Contains(r.Prompt, compatibility) ||
+		!strings.Contains(r.Prompt, retired) || strings.Contains(r.Prompt, "不相关的日常消息") {
+		t.Fatalf("handover received the wrong task context: %s", r.Prompt)
+	}
+	for _, source := range []domain.TaskWorkInput{decision, current} {
+		page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: source.SourceMessageID})
+		if err != nil || len(page.Items) != 1 || page.Items[0].Content != source.Content {
+			t.Fatalf("constraint source %s disappeared: %+v, %v", source.SourceMessageID, page, err)
+		}
 	}
 }
 
-func TestFollowUpByTopicTitleWithIssueSuffix(t *testing.T) {
+func TestChannelHistoryKeepsIssueReferencesAcrossUnrelatedMessages(t *testing.T) {
 	f := newFixture(t)
-	first := f.routedMessage(t, domain.MessageInput{Content: "新话题：导出 BUG EXPORT-42。"}, key("topic with issue"),
-		fixtureRouteSpec{Topic: routeproposal.NewTopic, Title: "导出 BUG EXPORT-42"})
-	other := f.routedMessage(t, domain.MessageInput{Content: "新话题：告警策略 ALERT-15。"}, key("other topic"),
-		fixtureRouteSpec{Topic: routeproposal.NewTopic, Title: "告警策略 ALERT-15"})
-	follow := f.routedMessage(t, domain.MessageInput{Content: "跟进那个导出 bug。"}, key("follow topic"),
-		fixtureRouteSpec{Topic: routeproposal.ExistingTopic, Title: "导出 BUG EXPORT-42"})
-	if first.Message.ThreadID == other.Message.ThreadID || follow.Message.ThreadID != first.Message.ThreadID {
-		t.Fatalf("follow-up thread %s, want %s", follow.Message.ThreadID, first.Message.ThreadID)
+	issue := f.message(t, domain.MessageInput{Content: "导出 BUG EXPORT-42。"}, key("issue")).Message
+	f.message(t, domain.MessageInput{Content: "告警策略 ALERT-15。"}, key("other issue"))
+	r, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{Text: "EXPORT-42"})
+	if err != nil || len(r.Items) != 1 || r.Items[0].ID != issue.ID {
+		t.Fatalf("search issue = %+v, %v", r, err)
 	}
-	f.routedMessage(t, domain.MessageInput{Content: "新话题：导出 BUG EXPORT-43。"}, key("duplicate title"),
-		fixtureRouteSpec{Topic: routeproposal.NewTopic, Title: "导出 BUG EXPORT-43"})
-	ambiguous := f.routedMessage(t, domain.MessageInput{Content: "跟进那个导出 BUG。"}, key("ambiguous topic"),
-		fixtureRouteSpec{Intent: routeproposal.Clarify, Topic: routeproposal.UnclearTopic})
-	if ambiguous.Message.ThreadID == first.Message.ThreadID || ambiguous.Message.Route == nil ||
-		ambiguous.Message.Route.Status != domain.MessageRouteClarification || len(ambiguous.Deliveries) != 0 {
-		t.Fatalf("ambiguous follow-up attached to first issue or dispatched: %+v", ambiguous)
+	follow := f.message(t, domain.MessageInput{Content: "继续核对旧版导出", ReplyToMessageID: issue.ID}, key("follow issue")).Message
+	if follow.Scope != issue.Scope || follow.ReplyToMessageID != issue.ID || follow.QuoteExcerpt != issue.Content || follow.TaskID != "" {
+		t.Fatalf("follow-up did not retain original message reference: %+v", follow)
+	}
+	foreign := sliceChannel(t, f, false)
+	_, err = f.s.SendMessage(f.ctx, foreign.scope, domain.MessageInput{Content: "继续跟进", ReplyToMessageID: issue.ID}, key("cross-channel quote"))
+	if !errors.Is(err, domain.Forbidden) && !errors.Is(err, domain.NotFound) {
+		t.Fatalf("cross-channel reply was accepted: %v", err)
 	}
 }
 
@@ -904,22 +977,39 @@ func TestDelayedTriggerRemainsPendingBehindHistoryCursor(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "负责人", domain.Permanent)
 	recipients := []domain.ID{owner.ID}
-	f.message(t, domain.MessageInput{Content: "先到的触发", RecipientMemberIDs: recipients}, key("first pending"))
-	second := f.message(t, domain.MessageInput{Content: "排队的触发", RecipientMemberIDs: recipients}, key("second pending"))
+	release := make(chan struct{})
+	var started atomic.Int32
+	f.p.run = func(ctx context.Context, r domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		if started.Add(1) == 1 {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return domain.ExecutionReceipt{}, ctx.Err()
+			}
+		}
+		at := time.Now().UTC()
+		err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "native"})
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at, NativeSessionID: "native"}, err
+	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	nextRun(t, f.p)
+	first := f.message(t, domain.MessageInput{Content: "先到的触发", RecipientMemberIDs: recipients}, key("first pending")).Message
+	firstRun := nextRun(t, f.p)
+	second := f.message(t, domain.MessageInput{Content: "排队的触发", RecipientMemberIDs: recipients}, key("second pending")).Message
+	if !strings.Contains(firstRun.Prompt, first.Content) || strings.Contains(firstRun.Prompt, second.Content) {
+		t.Fatalf("first claim consumed a late trigger: %s", firstRun.Prompt)
+	}
+	close(release)
 	r := nextRun(t, f.p)
 	var packet struct {
-		After   int64            `json:"after_sequence"`
 		Pending []domain.Message `json:"pending"`
 	}
 	if err := json.Unmarshal([]byte(r.Prompt), &packet); err != nil {
 		t.Fatal(err)
 	}
-	if packet.After < second.Message.Sequence || len(packet.Pending) != 1 || packet.Pending[0].ID != second.Message.ID {
-		t.Fatalf("pending %+v prompt %s", packet, r.Prompt)
+	if len(packet.Pending) != 1 || packet.Pending[0].ID != second.ID || !strings.Contains(r.Prompt, second.Content) {
+		t.Fatalf("next claim lost the queued trigger: %+v prompt %s", packet, r.Prompt)
 	}
 }
 
@@ -1028,7 +1118,7 @@ func approveFixtureTask(t *testing.T, f fixture, msg domain.MessageResult, mutat
 	}
 	tasks, err := f.s.Tasks(f.ctx, msg.Message.Scope, domain.PageQuery{})
 	if err != nil || len(tasks.Items) != 1 {
-		t.Fatalf("expected exactly one authorized task in the fixture thread: %+v %v", tasks, err)
+		t.Fatalf("expected exactly one authorized task in the fixture channel: %+v %v", tasks, err)
 	}
 	return tasks.Items[0]
 }

@@ -54,7 +54,7 @@ func (r nativeScopeReader) resolveExecutionRoot(node domain.ExecutionNodeID, pat
 	}
 	return localNodeRoot(path)
 }
-func (r nativeScopeReader) DirectoryConstraintSources(domain.Scope, domain.ID) ([]domain.ThreadFact, error) {
+func (r nativeScopeReader) DirectoryConstraintSources(domain.Scope, domain.ID) ([]domain.ContextFact, error) {
 	return nil, nil
 }
 
@@ -71,8 +71,8 @@ func newNativeScopeReader(t *testing.T) (nativeScopeReader, run) {
 	source, sourceKey := resolve()
 	input, inputKey := resolve()
 	checkout, checkoutKey := resolve()
-	scope := domain.Scope{ProjectID: "project", ChannelID: "channel", ThreadID: "topic"}
-	turn := domain.Turn{ID: "turn", Scope: scope, MemberID: "member", WakeupID: "wake", DeliveryID: "delivery",
+	scope := domain.Scope{ProjectID: "project", ChannelID: "channel"}
+	turn := domain.Turn{ID: "turn", Scope: scope, TaskID: "task", MemberID: "member", WakeupID: "wake", DeliveryID: "delivery",
 		ClaimToken: "claim", State: domain.RunStarting}
 	member := domain.Member{ID: turn.MemberID, Status: domain.MemberActive, MemberInput: domain.MemberInput{ProviderID: "pi"}}
 	attempt := domain.Attempt{ID: "attempt", TurnID: turn.ID, TaskID: "task", AssignmentID: "assignment",
@@ -163,7 +163,7 @@ func TestNativeExecutionScopeRejectsStaleAuthorization(t *testing.T) {
 		{"cancelled", func(r *nativeScopeReader) { r.turn.State = domain.RunCancelRequested }, domain.PreconditionFailed},
 		{"old claim token", func(r *nativeScopeReader) { r.turn.ClaimToken = "next" }, domain.PreconditionFailed},
 		{"old attempt", func(r *nativeScopeReader) { r.task.ActiveAttemptID = "next" }, domain.PreconditionFailed},
-		{"scope changed", func(r *nativeScopeReader) { r.claims[0].ThreadID = "other" }, domain.PreconditionFailed},
+		{"scope changed", func(r *nativeScopeReader) { r.claims[0].ChannelID = "other" }, domain.PreconditionFailed},
 		{"policy changed", func(r *nativeScopeReader) { r.policy.Revision++ }, domain.PreconditionFailed},
 		{"revoked input", func(r *nativeScopeReader) {
 			g := r.grants["input"]
