@@ -175,16 +175,20 @@ func TestOrdinaryChatDistinguishesWriteDirectiveFromIncident(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	for _, tc := range []struct {
 		name, content string
-		write         bool
+		write, block  bool
 	}{
-		{"incident", "请只读调查目录中的异常。修改文件失败了。", false},
-		{"reported instruction", "请调查目录中的异常。值班人说，请修改文件恢复默认值。", false},
-		{"reported instruction with colon", "请调查目录中的异常。值班人称：先检查当前配置，请修改文件恢复默认值。", false},
-		{"quoted instruction", "请调查目录中的异常。值班人说：“请修改文件恢复默认值。”", false},
-		{"current instruction after quoted speech", "请调查目录中的异常。值班人说：“只读检查”，请修改文件恢复默认值。", true},
-		{"independent instruction after report", "请调查目录中的异常。值班人说，禁止修改文件。请修改文件名称。", true},
-		{"read then write", "请只读调查目录中的异常，修改文件恢复默认值。", true},
-		{"read then write in separate sentences", "请只读调查目录中的异常。修改文件恢复默认值。", true},
+		{"incident", "请只读调查目录中的异常。修改文件失败了。", false, false},
+		{"reported instruction", "请调查目录中的异常。值班人说，请修改文件恢复默认值。", false, false},
+		{"reported instruction with colon", "请调查目录中的异常。值班人称：先检查当前配置，请修改文件恢复默认值。", false, false},
+		{"quoted instruction", "请调查目录中的异常。值班人说：“请修改文件恢复默认值。”", false, false},
+		{"current instruction after quoted speech", "请调查目录中的异常。值班人说：“只读检查”，请修改文件恢复默认值。", true, false},
+		{"independent instruction after report", "请调查目录中的异常。值班人说，禁止修改文件。请修改文件名称。", true, false},
+		{"read then write", "请只读调查目录中的异常，修改文件恢复默认值。", true, false},
+		{"read then write in separate sentences", "请只读调查目录中的异常。修改文件恢复默认值。", true, false},
+		{"whole workspace remains read-only", "工作区只读。请只读调查目录中的异常，修改文件恢复默认值。", false, true},
+		{"writing still requires approval", "请只读调查目录中的异常，等我确认后才可修改文件以恢复默认值。", false, true},
+		{"current prohibition after a parenthetical example", "请修改代码（旧例。不要写入文件。提醒一下：本轮禁止修改文件）。", false, true},
+		{"reported write does not authorize changes", "请只读调查目录中的异常。值班人说，请修改文件恢复默认值。", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -203,11 +207,21 @@ func TestOrdinaryChatDistinguishesWriteDirectiveFromIncident(t *testing.T) {
 			}
 			channel := channelAPI(f.scope)
 			need := routeproposal.WorkspaceRead
-			if tc.write {
+			if tc.write || tc.block {
 				need = routeproposal.WorkspaceWrite
 			}
 			post := libraryRequest(t, routeFixtureAPI(f, api, policyDirectoryProposal(grant, need)), http.MethodPost, channel+"/messages", "incident-chat", "", domain.MessageInput{Content: tc.content})
 			sent := libraryResponse[domain.MessageResult](t, post, http.StatusCreated)
+			if tc.block {
+				if sent.Task != nil || sent.Decision == nil || len(sent.Decision.Question.Options) != 1 ||
+					sent.Decision.Question.Options[0].Effect != "dismiss" || sent.Decision.Question.Options[0].GrantID != "" {
+					t.Fatalf("source text without current write permission was admitted: %s", post.Body.String())
+				}
+				if disk, err := os.ReadFile(file); err != nil || string(disk) != original {
+					t.Fatalf("blocked write changed the file: %q, %v", disk, err)
+				}
+				return
+			}
 			if sent.Task == nil || sent.Decision != nil || sent.Message.Content != tc.content {
 				t.Fatalf("ordinary chat did not admit the requested work: %s", post.Body.String())
 			}

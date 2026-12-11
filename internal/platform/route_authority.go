@@ -4,6 +4,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
@@ -108,8 +109,11 @@ func stricterDirectoryLimit(a, b domain.WorkDirectoryLimit) domain.WorkDirectory
 var directoryQuotes = regexp.MustCompile("“[^”\\n]*”|‘[^’\\n]*’|「[^」\\n]*」|『[^』\\n]*』|\"[^\"\\n]*\"|'[^'\\n]*'|`[^`\\n]*`")
 var directoryReadDenial = regexp.MustCompile(`(不要|不许|禁止|不准|请勿|不得|暂不)(访问|读取|打开|读)((任何|所有|任意)?文件|工作区|本地目录|目录)|` +
 	`(只|仅)(引用|依据|使用|根据)(现有的)?(群消息|频道消息)|(?i:\b(do not|don't) (read|access|open) (the |any )?(workspace|repository|files)\b)`)
-var directoryWriteDenial = regexp.MustCompile(`只读|(不要|不许|禁止|不准|请勿|不得|暂不)(写入|写回文件|保存文件|修改((任何|所有|任意)?文件|工作区|目录))|` +
+var directoryWriteDenial = regexp.MustCompile(`(不要|不许|禁止|不准|请勿|不得|暂不)(写入(文件|工作区|目录)?|写回文件|保存文件|修改((任何|所有|任意)?文件|工作区|目录))|` +
 	`(文件|工作区|目录)[^，,]{0,16}(不许|禁止|不得)(更改|修改|写入|写回|保存)`)
+var directoryReadOnly = regexp.MustCompile(`只读`)
+var directoryReadOnlyInvestigation = regexp.MustCompile(`^(调查|检查|查看|分析|核对|读取)`)
+var independentDirectoryWrite = regexp.MustCompile(`(?:^|[，,])\s*((?:(?:请|然后|随后|再|并|现在)\s*)+(?:修改(?:文件|代码|配置)|写入文件|保存文件|写回文件)|(?:修改文件|修改配置)(?:恢复|改为|名(?:称)?|编码|内容))`)
 
 const userApproval = `(我(确认|批准)(方案)?|(收到|得到|获得)我的(批准|确认))`
 const directoryChange = `(写入|写回文件|保存文件|修改(文件|代码|工作区|目录))`
@@ -119,16 +123,52 @@ var directoryWriteApprovalGate = regexp.MustCompile(`(动手|开工|变更|写�
 	`)\s*[，,]?\s*(才可以|才可|才能|才|再|请)?` + directoryChange)
 
 var ungrantedDirectoryDenial = regexp.MustCompile(`(若|如果)目录没有授权\s*[，,]\s*(请)?(先)?(` +
-	directoryReadDenial.String() + "|" + directoryWriteDenial.String() + ")")
+	directoryReadDenial.String() + "|" + directoryWriteDenial.String() + "|" + directoryReadOnly.String() + ")")
 
 var directorySentences = regexp.MustCompile(`[^。；！!？?;\n]+[？?]?`)
-var reportedDirectoryPrefix = regexp.MustCompile(`(旧例|例句)\s*[：:]|(上次|昨天|当时|之前)(说|提到)\s*[，,：:]`)
+var reportedDirectoryPrefix = regexp.MustCompile(`(旧例|例句|仅举例)\s*[：:]|(上次|昨天|当时|之前|值班人|同事)(说|称|提到)\s*[，,：:]`)
 var directorySourceBoundary = regexp.MustCompile(reportedDirectoryPrefix.String() + `|(但|不过|[，,])\s*(本轮|本次|这次|现在)`)
+var directoryExample = regexp.MustCompile(`[(（]\s*(旧例|例句|仅举例)\s*[。；，：:;,]`)
+var currentExampleTail = regexp.MustCompile(`[。；，：:;,！？!?\n]\s*(本轮|本次|这次|现在)`)
+
+func withoutHistoricalDirectoryExamples(text string) string {
+	var out strings.Builder
+	for {
+		example := directoryExample.FindStringIndex(text)
+		if example == nil {
+			out.WriteString(text)
+			return out.String()
+		}
+		body := text[example[1]:]
+		depth := 1
+		end := strings.IndexFunc(body, func(r rune) bool {
+			switch r {
+			case '(', '（':
+				depth++
+			case ')', '）':
+				depth--
+			}
+			return depth == 0
+		})
+		if end < 0 {
+			out.WriteString(text)
+			return out.String()
+		}
+		out.WriteString(text[:example[0]])
+		out.WriteByte(' ')
+		if tail := currentExampleTail.FindStringIndex(body[:end]); tail != nil {
+			out.WriteString(body[tail[0]:end])
+		}
+		_, width := utf8.DecodeRuneInString(body[end:])
+		text = body[end+width:]
+	}
+}
 
 func explicitDirectoryLimit(text string) domain.WorkDirectoryLimit {
 	limit := domain.WorkDirectoryUnchanged
-	unquoted := directoryQuotes.ReplaceAllString(text, " ")
+	unquoted := withoutHistoricalDirectoryExamples(directoryQuotes.ReplaceAllString(text, " "))
 	unquoted = ungrantedDirectoryDenial.ReplaceAllString(unquoted, " ")
+	investigationReadOnly := false
 	for _, sentence := range directorySentences.FindAllString(unquoted, -1) {
 		if currentDirectoryDirective(sentence, directoryReadDenial) {
 			return domain.WorkNoDirectory
@@ -136,25 +176,59 @@ func explicitDirectoryLimit(text string) domain.WorkDirectoryLimit {
 		if currentDirectoryDirective(sentence, directoryWriteDenial) || currentDirectoryDirective(sentence, directoryWriteApprovalGate) {
 			limit = domain.WorkReadOnly
 		}
+		if investigationReadOnly && hasIndependentDirectoryWrite(sentence) {
+			investigationReadOnly = false
+		}
+		for _, occurrence := range directoryReadOnly.FindAllStringIndex(sentence, -1) {
+			if !currentDirectoryMatch(sentence, occurrence[0], occurrence[1]) {
+				continue
+			}
+			rest := sentence[occurrence[1]:]
+			if directoryReadOnlyInvestigation.MatchString(rest) {
+				investigationReadOnly = !hasIndependentDirectoryWrite(rest)
+			} else {
+				limit = domain.WorkReadOnly
+			}
+		}
+	}
+	if investigationReadOnly {
+		return domain.WorkReadOnly
 	}
 	return limit
 }
 
 func currentDirectoryDirective(sentence string, directive *regexp.Regexp) bool {
 	for _, match := range directive.FindAllStringIndex(sentence, -1) {
-		following := strings.TrimSpace(sentence[match[1]:])
-		if bare := strings.TrimRight(following, "？?"); bare == "吗" || (bare == "" && following != "") {
-			continue
+		if currentDirectoryMatch(sentence, match[0], match[1]) {
+			return true
 		}
-		following = strings.TrimLeft(following, "，, \t")
-		if strings.HasPrefix(following, "是上次的要求") || strings.HasPrefix(following, "那是上次的要求") || strings.HasPrefix(following, "是旧例") {
-			continue
+	}
+	return false
+}
+
+func currentDirectoryMatch(sentence string, start, end int) bool {
+	following := strings.TrimSpace(sentence[end:])
+	if bare := strings.TrimRight(following, "？?"); bare == "吗" || (bare == "" && following != "") {
+		return false
+	}
+	following = strings.TrimLeft(following, "，, \t")
+	if strings.HasPrefix(following, "是上次的要求") || strings.HasPrefix(following, "那是上次的要求") ||
+		strings.HasPrefix(following, "是上次的规定") || strings.HasPrefix(following, "是旧例") {
+		return false
+	}
+	boundaries := directorySourceBoundary.FindAllString(sentence[:start], -1)
+	return len(boundaries) == 0 || !reportedDirectoryPrefix.MatchString(boundaries[len(boundaries)-1])
+}
+
+func hasIndependentDirectoryWrite(sentence string) bool {
+	sentence = strings.TrimSpace(sentence)
+	if strings.HasSuffix(sentence, "？") || strings.HasSuffix(sentence, "?") {
+		return false
+	}
+	for _, action := range independentDirectoryWrite.FindAllStringSubmatchIndex(sentence, -1) {
+		if currentDirectoryMatch(sentence, action[2], action[3]) {
+			return true
 		}
-		boundaries := directorySourceBoundary.FindAllString(sentence[:match[0]], -1)
-		if len(boundaries) > 0 && reportedDirectoryPrefix.MatchString(boundaries[len(boundaries)-1]) {
-			continue
-		}
-		return true
 	}
 	return false
 }
