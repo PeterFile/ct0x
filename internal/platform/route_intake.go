@@ -79,15 +79,26 @@ func (s *Service) signalMessageRoutes() {
 }
 
 func (s *Service) recoverMessageRoutes(ctx context.Context) error {
-	completed := make(chan domain.Scope, routeWorkers)
+	type completion struct {
+		scope   domain.Scope
+		retryAt time.Time
+	}
+	completed := make(chan completion, routeWorkers)
 	active := make(map[domain.Scope]bool, routeWorkers)
+	delays := make(map[domain.Scope]time.Time)
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	for {
+		at := now()
+		for scope, retryAt := range delays {
+			if !at.Before(retryAt) {
+				delete(delays, scope)
+			}
+		}
 		items, err := view(ctx, s, func(r domain.Reader) ([]domain.DispatchIntent, error) {
-			return r.PendingChannelRoutes(routeWorkers + len(active))
+			return r.PendingChannelRoutes(routeWorkers + len(active) + len(delays))
 		})
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("读取待安排的频道消息失败", "error", err)
@@ -96,22 +107,27 @@ func (s *Service) recoverMessageRoutes(ctx context.Context) error {
 			if len(active) == routeWorkers {
 				break
 			}
-			if active[item.Scope] {
+			if active[item.Scope] || !delays[item.Scope].IsZero() {
 				continue
 			}
 			active[item.Scope] = true
 			workers.Go(func() {
-				defer func() { completed <- item.Scope }()
+				result := completion{scope: item.Scope}
 				if err := s.routeUserMessage(ctx, item); err != nil && ctx.Err() == nil {
 					slog.Warn("频道消息安排失败", "message_id", item.MessageID, "error", err)
+					result.retryAt = now().Add(time.Second)
 				}
+				completed <- result
 			})
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case scope := <-completed:
-			delete(active, scope)
+		case result := <-completed:
+			delete(active, result.scope)
+			if !result.retryAt.IsZero() {
+				delays[result.scope] = result.retryAt
+			}
 		case <-tick.C:
 		case <-s.routeWake:
 		}
@@ -350,7 +366,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 
 func explicitDiscussionOnly(text string) bool {
 	text = strings.ToLower(strings.TrimSpace(text))
-	for _, phrase := range []string{"只讨论", "仅讨论", "只做讨论", "先只讨论", "这次只讨论", "本轮只讨论", "先讨论，不要", "discussion only", "just discuss", "let's only discuss"} {
+	for _, phrase := range []string{"只讨论", "仅讨论", "只做讨论", "先只讨论", "这次只讨论", "这轮只讨论", "暂时只讨论", "现在只讨论", "本轮只讨论", "先讨论，不要", "discussion only", "just discuss", "let's only discuss"} {
 		if strings.HasPrefix(text, phrase) {
 			return true
 		}
@@ -366,6 +382,11 @@ func linkedTaskAction(source domain.Message) string {
 	for _, clause := range strings.FieldsFunc(body, func(r rune) bool {
 		return strings.ContainsRune("。；，.!;！\n", r)
 	}) {
+		clause = strings.TrimSpace(clause)
+		if strings.HasPrefix(clause, "补充约束") || strings.HasPrefix(clause, "补充要求") ||
+			strings.HasPrefix(clause, "补个要求") || strings.HasPrefix(clause, "验收改为") {
+			return "supplement"
+		}
 		if strings.Contains(clause, "不要") || strings.Contains(clause, "不用") || strings.Contains(clause, "暂不") ||
 			strings.Contains(clause, "如果") || strings.Contains(clause, "曾经") || strings.Contains(clause, "原来") {
 			continue
@@ -376,8 +397,7 @@ func linkedTaskAction(source domain.Message) string {
 		case strings.Contains(clause, "继续修"), strings.Contains(clause, "继续做"), strings.Contains(clause, "继续处理"),
 			strings.HasPrefix(clause, "请续办"), strings.HasPrefix(clause, "继续推进"):
 			return "continue"
-		case strings.Contains(clause, "补充要求"), strings.Contains(clause, "补充约束"), strings.Contains(clause, "补个要求"),
-			strings.HasPrefix(clause, "必须"), strings.Contains(clause, "也要"), strings.HasPrefix(clause, "验收改为"):
+		case strings.HasPrefix(clause, "必须"), strings.Contains(clause, "也要"):
 			return "supplement"
 		}
 	}
