@@ -20,8 +20,23 @@ func TestTaskOwnerPromptUsesCurrentGoalScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial := nextRun(t, f.p)
-	if !strings.Contains(initial.Prompt, goalText) {
-		t.Fatal("initial owner prompt omitted the visible goal")
+	type taskPacket struct {
+		Scope         domain.Scope     `json:"scope"`
+		AfterSequence int64            `json:"after_sequence"`
+		Pending       []domain.Message `json:"pending"`
+		ContextState  struct {
+			Facts []domain.ContextFact `json:"facts"`
+		} `json:"context_state"`
+	}
+	var initialPacket taskPacket
+	if err := json.Unmarshal([]byte(initial.Prompt), &initialPacket); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(initialPacket.ContextState.Facts, func(fact domain.ContextFact) bool {
+		return fact.Scope == a && fact.TaskID == task.ID && fact.TaskRevision == task.Revision &&
+			fact.Kind == domain.FactGoal && strings.Contains(fact.Content, goalText)
+	}) {
+		t.Fatalf("initial owner prompt omitted its original goal: %+v", initialPacket.ContextState.Facts)
 	}
 	first := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
 	if first.Attempt == nil || first.Attempt.TaskID != task.ID || first.Trigger == nil {
@@ -35,13 +50,7 @@ func TestTaskOwnerPromptUsesCurrentGoalScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := nextRun(t, f.p)
-	var packet struct {
-		Scope        domain.Scope     `json:"scope"`
-		Pending      []domain.Message `json:"pending"`
-		ContextState struct {
-			Facts []domain.ContextFact `json:"facts"`
-		} `json:"context_state"`
-	}
+	var packet taskPacket
 	if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil || packet.Scope != a {
 		t.Fatalf("task did not obtain context for the current lane: scope %+v, native %q, error %v", packet.Scope, req.NativeSessionID, err)
 	}
@@ -51,11 +60,10 @@ func TestTaskOwnerPromptUsesCurrentGoalScope(t *testing.T) {
 	if !slices.ContainsFunc(packet.Pending, func(m domain.Message) bool { return m.ID == input.SourceMessageID && m.Content == note }) {
 		t.Fatalf("ordinary task follow-up omitted its user message: %+v", packet.Pending)
 	}
-	if !slices.ContainsFunc(packet.ContextState.Facts, func(fact domain.ContextFact) bool {
-		return fact.Scope == a && fact.TaskID == task.ID && fact.TaskRevision == task.Revision && fact.Kind == domain.FactGoal &&
-			strings.Contains(fact.Content, goalText)
-	}) {
-		t.Fatalf("task follow-up omitted its original goal: %+v", packet.ContextState.Facts)
+	if first.Receipt == nil || first.Receipt.NativeSessionID == "" || req.NativeSessionID != first.Receipt.NativeSessionID ||
+		packet.AfterSequence == 0 || len(packet.ContextState.Facts) != 0 {
+		t.Fatalf("task follow-up did not append to the confirmed initial context: session=%q, after=%d, facts=%+v",
+			req.NativeSessionID, packet.AfterSequence, packet.ContextState.Facts)
 	}
-	t.Log("task follow-up kept the original goal and new input")
+	t.Log("owner first received the original goal and resumed that native session with only the new task input")
 }

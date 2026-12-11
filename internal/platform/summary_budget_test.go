@@ -18,12 +18,14 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	worker := f.member(t, "协作成员", domain.Permanent)
 	scope := f.scope
 	otherChannel := sliceChannel(t, f, false)
-	foreign := otherChannel.message(t, domain.MessageInput{Content: "另一频道专属记录"}, key("other channel")).Message
+	foreign := otherChannel.message(t, domain.MessageInput{Content: "另一频道专属记录",
+		RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("other channel")).Message
 	otherMember := otherChannel.member(t, worker.Name, domain.Permanent)
 	var moved domain.Message
 	for i := range 15 {
 		label := fmt.Sprintf("历史记录 %02d", i)
-		m := f.message(t, domain.MessageInput{Content: label + strings.Repeat("a", 256)}, key(label)).Message
+		m := f.message(t, domain.MessageInput{Content: label + strings.Repeat("a", 256),
+			RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key(label)).Message
 		if i == 0 {
 			moved = m
 		}
@@ -130,13 +132,13 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	}
 	t.Logf("first overflow: prompt=%d bytes, pending=%d bytes, persisted summary=%d bytes, native=%q cache=%q",
 		len(first.Prompt), len(baseline.Pending[0].Content), len(successor.CompactionSummaryJSON), native, first.PromptCacheKey)
-	other, isolated, otherNative := run(foreign.Scope, "切到另一话题", 0, false)
+	other, isolated, otherNative := run(foreign.Scope, "切到另一频道", 0, false)
 	if other.NativeSessionID != "" || otherNative != "overflow-native-3" || other.PromptCacheKey == first.PromptCacheKey ||
 		isolated.Summary != nil || strings.Contains(other.Prompt, string(moved.ID)) || !strings.Contains(other.Prompt, foreign.Content) ||
 		strings.Contains(first.Prompt, foreign.Content) {
 		t.Fatal("channel switch did not isolate native context, cache and source data")
 	}
-	next, delta, continued := run(scope, "回到原话题的长输入", largeRequest, true)
+	next, delta, continued := run(scope, "回到原频道的长输入", largeRequest, true)
 	if next.NativeSessionID != native || continued != native || next.PromptCacheKey != first.PromptCacheKey ||
 		delta.AfterSequence != baseline.Pending[0].Sequence || delta.Responsibility != "" || delta.Summary != nil ||
 		len(delta.History) != 0 || len(delta.Overflow) != 0 {
