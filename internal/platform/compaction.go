@@ -132,7 +132,7 @@ func checkCompactionSession(r domain.Reader, session domain.Session) (int, error
 	if err != nil {
 		return 0, err
 	}
-	if latest.ID != session.ID {
+	if latest.ID != session.ID || latest.ArchivedAt != nil {
 		return 0, domain.Conflict
 	}
 	active, err := r.ActiveTurns()

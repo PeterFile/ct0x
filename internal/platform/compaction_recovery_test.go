@@ -56,7 +56,7 @@ func productPost(t *testing.T, service *platform.Service, path, key string) *htt
 	return response
 }
 
-func TestUnknownCompactionCanResumeOriginalThread(t *testing.T) {
+func TestUnknownCompactionCanResumeOriginalChannel(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
 			f := newFixture(t)
@@ -89,15 +89,15 @@ func TestUnknownCompactionCanResumeOriginalThread(t *testing.T) {
 			f.s = boot()
 			first := f.message(t, domain.MessageInput{Content: "约束：只使用发布清册 ALPHA-92。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("durable fact"))
 			scope := first.Message.Scope
-			f.seedThreadFact(t, first.Message, domain.ThreadConstraint, 4)
+			runtimeFixtureContextFact(t, f, first.Message)
 			nextRun(t, f.p)
 			waitFor(t, func() bool {
 				runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
 				return err == nil && len(runs.Items) == 1 && runs.Items[0].State == domain.RunSucceeded
 			})
-			facts, err := f.s.ThreadState(f.ctx, scope)
-			if err != nil || len(facts) < 1 {
-				t.Fatalf("durable facts %+v %v", facts, err)
+			facts := runtimeFixtureFacts(t, f, scope)
+			if len(facts) != 1 {
+				t.Fatalf("durable facts = %+v", facts)
 			}
 			current := func() domain.Session {
 				t.Helper()
@@ -161,15 +161,15 @@ func TestUnknownCompactionCanResumeOriginalThread(t *testing.T) {
 			if successor.ID == "" || successor.NativeSessionID != "" {
 				t.Fatalf("successor %+v", successor)
 			}
-			after, err := f.s.ThreadState(f.ctx, scope)
-			if err != nil || !reflect.DeepEqual(facts, after) {
-				t.Fatalf("durable facts changed %+v %v", after, err)
+			after := runtimeFixtureFacts(t, f, scope)
+			if !reflect.DeepEqual(facts, after) {
+				t.Fatalf("durable facts changed %+v", after)
 			}
-			next := f.message(t, domain.MessageInput{Content: "请复述有效约束。", ThreadID: scope.ThreadID, RecipientMemberIDs: []domain.ID{worker.ID}}, key("same thread"))
+			next := f.message(t, domain.MessageInput{Content: "请复述有效约束。", RecipientMemberIDs: []domain.ID{worker.ID}}, key("same channel"))
 			r := nextRun(t, f.p)
 			if r.SessionID != successor.ID || r.NativeSessionID != "" || !strings.Contains(r.Prompt, "ALPHA-92") ||
 				!strings.Contains(r.Prompt, "请复述有效约束") {
-				t.Fatal("successor did not receive facts and original-thread follow-up")
+				t.Fatal("successor did not receive facts and original-channel follow-up")
 			}
 			waitFor(t, func() bool {
 				runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
@@ -223,19 +223,20 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 				return s
 			}
 			f.s = boot(f.db)
-			fact := f.message(t, domain.MessageInput{Content: "约束：使用当前清册 ACTIVE-92。", Routing: domain.RoutePublic}, key("active fact")).Message
-			f.seedThreadFact(t, fact, domain.ThreadConstraint, 4)
-			scope := fact.Scope
-			foreign := f.publicTopicMessage(t, "新话题：其他话题 SECRET-92", "其他话题 SECRET-92", "other thread").Message
+			scope := f.scope
+			fact := runtimeFixtureTimelineNote(t, f, scope, "约束：使用当前清册 ACTIVE-92。")
+			runtimeFixtureContextFact(t, f, fact)
+			foreignScope := runtimeFixtureChannel(t, f, "其他频道")
+			foreign := runtimeFixtureTimelineNote(t, f, foreignScope, "其他频道 SECRET-92")
 			oldText := "历史调查 ARCHIVE-92 " + strings.Repeat("详细资料", 125)
-			old := f.message(t, domain.MessageInput{Content: oldText, ThreadID: scope.ThreadID, Routing: domain.RoutePublic}, key("covered original")).Message
+			old := runtimeFixtureTimelineNote(t, f, scope, oldText)
 			for i := range 7 {
 				text := fmt.Sprintf("近期记录 RECENT-%d", i)
-				f.message(t, domain.MessageInput{Content: text, ThreadID: scope.ThreadID, Routing: domain.RoutePublic}, key(text))
+				runtimeFixtureTimelineNote(t, f, scope, text)
 			}
 			turn := func(text string) domain.RunRequest {
 				t.Helper()
-				message := f.message(t, domain.MessageInput{Content: text, ThreadID: scope.ThreadID, RecipientMemberIDs: []domain.ID{worker.ID}}, key(text)).Message
+				message := f.message(t, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{worker.ID}}, key(text)).Message
 				req := nextRun(t, f.p)
 				waitFor(t, func() bool {
 					runs, err := f.s.AgentRuns(f.ctx, scope, worker.ID, domain.PageQuery{})
@@ -243,7 +244,7 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 				})
 				return req
 			}
-			before := turn("请查看同话题的记录")
+			before := turn("请查看本频道的记录")
 			sessions := func() []domain.Session {
 				t.Helper()
 				page, err := f.s.Sessions(f.ctx, scope, domain.PageQuery{})
@@ -253,8 +254,8 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 				return page.Items
 			}
 			initial := sessions()
-			if len(initial) != 1 || initial[0].ID != before.SessionID || foreign.ThreadID == scope.ThreadID {
-				t.Fatal("fixture did not establish one session and a separate thread")
+			if len(initial) != 1 || initial[0].ID != before.SessionID || foreign.Scope == scope {
+				t.Fatal("fixture did not establish one session and a separate channel")
 			}
 			m := key("compact fallback")
 			if _, err := f.s.CompactSession(f.ctx, scope, before.SessionID, m); err != nil {
@@ -346,18 +347,18 @@ func TestFallbackCompactionPersistsScopedContext(t *testing.T) {
 				if !ok || firstPrefix != secondPrefix || req.SystemPrompt != next.SystemPrompt || req.PromptCacheKey != next.PromptCacheKey {
 					t.Fatal("full first-call prefix changed between replacement-session turns")
 				}
-				if _, err := f.s.CorrectThread(f.ctx, scope, domain.ThreadCorrectionInput{MessageID: old.ID, ThreadID: foreign.ThreadID}, key("move summarized source")); err != nil {
+				if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true}, key("change summary authority")); err != nil {
 					t.Fatal(err)
 				}
-				corrected := turn("复核迁出后的有效约束")
+				corrected := turn("复核权限变更后的有效约束")
 				var correctedPacket struct {
 					Summary *contextpack.Summary `json:"summary"`
 				}
 				if err := json.Unmarshal([]byte(corrected.Prompt), &correctedPacket); err != nil {
 					t.Fatal(err)
 				}
-				if strings.Contains(corrected.Prompt, "ARCHIVE-92") || !strings.Contains(corrected.Prompt, "ACTIVE-92") || correctedPacket.Summary != nil {
-					t.Fatal("a moved source leaked or its independently scoped predecessor was lost")
+				if !strings.Contains(corrected.Prompt, "ARCHIVE-92") || !strings.Contains(corrected.Prompt, "ACTIVE-92") || correctedPacket.Summary != nil {
+					t.Fatal("authority change retained a stale summary or lost visible original evidence")
 				}
 			}
 			statuses, err := f.s.Providers(f.ctx)
@@ -426,7 +427,7 @@ func TestAmbiguousCompactionRequiresExplicitRecovery(t *testing.T) {
 			if _, err := s.CompactSession(f.ctx, trigger.Scope, req.SessionID, key("retry uncertain as new request")); !errors.Is(err, domain.Conflict) {
 				t.Fatalf("unconfirmed compaction accepted another request: %v", err)
 			}
-			pending := f.message(t, domain.MessageInput{Content: "继续核对", ThreadID: trigger.ThreadID, RecipientMemberIDs: []domain.ID{worker.ID}}, key("queued")).Message
+			pending := f.message(t, domain.MessageInput{Content: "继续核对", RecipientMemberIDs: []domain.ID{worker.ID}}, key("queued")).Message
 			if _, err := s.RecoverCompaction(f.ctx, trigger.Scope, req.SessionID, key("recover explicitly")); err != nil {
 				t.Fatal(err)
 			}

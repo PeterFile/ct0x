@@ -1,0 +1,222 @@
+package platform
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/store"
+)
+
+type batchFixtureProvider struct {
+	domain.Provider
+}
+
+func (batchFixtureProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
+	return []domain.ProviderStatus{{ID: "batch-fixture", Path: "/fixture/batch", Version: "1", Install: domain.InstallPresent, Account: domain.AccountLoggedIn}}, nil
+}
+
+var errBatchWrite = errors.New("injected batch member write failure")
+
+type batchFixtureStore struct {
+	domain.Store
+	failAdditional atomic.Bool
+}
+
+type batchFixtureTx struct {
+	domain.Transaction
+	failAdditional *atomic.Bool
+}
+
+func (db *batchFixtureStore) Update(ctx context.Context, write func(domain.Transaction) error) error {
+	return db.Store.Update(ctx, func(tx domain.Transaction) error {
+		return write(batchFixtureTx{Transaction: tx, failAdditional: &db.failAdditional})
+	})
+}
+
+func (tx batchFixtureTx) InsertTurnWakeup(turn, wakeup domain.ID) error {
+	if tx.failAdditional.CompareAndSwap(true, false) {
+		return errBatchWrite
+	}
+	return tx.Transaction.InsertTurnWakeup(turn, wakeup)
+}
+
+func TestChatClaimFreezesBatchAcrossLateSendAndFailedClaim(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "workspace.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	wrapped := &batchFixtureStore{Store: db}
+	service, err := New(Config{DataDir: filepath.Join(dir, "state"), MaxActive: 4}, wrapped, batchFixtureProvider{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := service.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	if _, err := service.ReprobeProviders(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.initializeExecutionNodes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mutation := func(key string) domain.Mutation {
+		return domain.Mutation{Key: key, PayloadSHA256: hash(key)}
+	}
+	project, err := service.CreateProject(ctx, domain.ProjectInput{Name: "CSV 验收"}, mutation("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := service.CreateChannel(ctx, project.ID, domain.ChannelInput{Name: "批次"}, mutation("channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
+	member, err := service.SaveMember(ctx, scope, "", domain.MemberInput{Name: "CSV 协作成员", Role: "回答", ProviderID: "batch-fixture"}, mutation("member"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	routing := make(chan error, 1)
+	go func() { routing <- service.recoverMessageRoutes(ctx) }()
+	defer func() {
+		cancel()
+		<-routing
+	}()
+	send := func(content string) domain.Message {
+		t.Helper()
+		result, err := service.SendMessage(ctx, scope, domain.MessageInput{Content: content, RecipientMemberIDs: []domain.ID{member.ID}}, mutation(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Message
+	}
+	queue := func(n int) []domain.Wakeup {
+		t.Helper()
+		for {
+			wakes, err := view(ctx, service, func(r domain.Reader) ([]domain.Wakeup, error) {
+				return r.PendingChatWakeups(scope, member.ID, 16)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(wakes) == n {
+				return wakes
+			}
+			select {
+			case <-ctx.Done():
+				history, err := service.History(context.WithoutCancel(ctx), scope, domain.HistoryQuery{})
+				for _, message := range history.Items {
+					t.Logf("message %s route=%+v recipients=%v", message.ID, message.Route, message.RecipientMemberIDs)
+				}
+				t.Fatalf("pending wakeups = %d; want %d, history read error = %v", len(wakes), n, err)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	input101 := send("101 保留 CSV 列顺序")
+	input102 := send("102 原始表头也需保留")
+	wakes := queue(2)
+	wrapped.failAdditional.Store(true)
+	if _, err := service.claim(ctx, wakes[0].ID); !errors.Is(err, errBatchWrite) {
+		t.Fatalf("claim fault returned %v", err)
+	}
+	afterRollback := queue(2)
+	if afterRollback[0].ID != wakes[0].ID || afterRollback[1].ID != wakes[1].ID {
+		t.Fatalf("claim rollback changed pending ids: %v", afterRollback)
+	}
+	type claimResult struct {
+		job run
+		err error
+	}
+	claims := make(chan claimResult, len(wakes))
+	for _, wake := range wakes {
+		go func() {
+			job, err := service.claim(ctx, wake.ID)
+			claims <- claimResult{job: job, err: err}
+		}()
+	}
+	var job run
+	var won int
+	for range wakes {
+		result := <-claims
+		switch {
+		case result.err == nil:
+			job = result.job
+			won++
+		case errors.Is(result.err, domain.Conflict):
+		default:
+			t.Fatal(result.err)
+		}
+	}
+	if won != 1 || job.turn.ContextThrough != input102.Sequence {
+		t.Fatalf("claim winners = %d, boundary = %d, want exactly one and %d", won, job.turn.ContextThrough, input102.Sequence)
+	}
+	input103 := send("103 下一轮核对空文件")
+	late := queue(1)
+	if late[0].ID == wakes[0].ID || late[0].ID == wakes[1].ID {
+		t.Fatalf("late wakeup not distinct: %v", late)
+	}
+	plan, err := service.prepareRun(ctx, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var packet struct {
+		Pending []domain.Message `json:"pending"`
+	}
+	if err := json.Unmarshal([]byte(plan.request.Prompt), &packet); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]domain.ID, 0, len(packet.Pending))
+	for _, message := range packet.Pending {
+		got = append(got, message.ID)
+	}
+	if !slices.Equal(got, []domain.ID{input101.ID, input102.ID}) || strings.Contains(plan.request.Prompt, input103.Content) {
+		t.Fatalf("later send entered the claimed prompt: %s", plan.request.Prompt)
+	}
+	at := now()
+	if err := service.acceptProviderEvent(ctx, job, domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "batch-native"}, plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.View(ctx, func(r domain.Reader) error {
+		batch, err := r.TurnWakeups(job.turn.ID)
+		if err != nil {
+			return err
+		}
+		if len(batch) != 2 {
+			t.Fatalf("persisted batch = %v", batch)
+		}
+		for _, wake := range batch {
+			delivery, err := r.Delivery(scope, wake.DeliveryID)
+			if err != nil {
+				return err
+			}
+			if delivery.State != domain.DeliveryAccepted || delivery.AckedAt == nil {
+				t.Fatalf("claimed input not accepted: %+v", delivery)
+			}
+		}
+		delivery, err := r.Delivery(scope, late[0].DeliveryID)
+		if err == nil && delivery.State != domain.DeliveryQueued {
+			t.Fatalf("late input accepted in earlier turn: %+v", delivery)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

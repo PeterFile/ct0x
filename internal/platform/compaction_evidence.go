@@ -42,7 +42,10 @@ func describeDeliveredContext(raw []byte, job run, taskID domain.ID, taskRevisio
 	if err := json.Unmarshal(raw, &sent); err != nil {
 		return deliveredContext{}, err
 	}
-	parts := [][]domain.Message{sent.Pending, sent.History, sent.Retained}
+	parts := [][]domain.Message{sent.Pending}
+	if taskID == "" {
+		parts = append(parts, sent.History, sent.Retained)
+	}
 	for _, input := range sent.WorkInputs {
 		if slices.ContainsFunc(sent.Pending, func(message domain.Message) bool { return message.ID == input.SourceMessageID }) {
 			out.WorkInputIDs = append(out.WorkInputIDs, input.ID)

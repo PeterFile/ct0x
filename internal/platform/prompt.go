@@ -48,6 +48,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	}
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		scope := job.turn.Scope
+		if err := runtimeMemberCurrent(tx, job); err != nil {
+			return err
+		}
 		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: maxPromptBytes}
 		if strings.TrimSpace(input.Responsibility) == "" {
 			input.Responsibility = "频道协作成员"
@@ -284,7 +287,8 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		if req.NativeSessionID == "" && (job.session.NativeSessionID != "" || job.session.DeliveredThroughSequence > 0) {
+		if req.NativeSessionID == "" && (job.session.NativeSessionID != "" ||
+			job.session.ContextRevision != "" && job.session.ContextRevision != plan.revision) {
 			session, err := rotateRunSession(tx, events, job, input.Summary)
 			if err != nil {
 				return err
@@ -302,6 +306,20 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		return nil
 	})
 	return plan, err
+}
+
+func runtimeMemberCurrent(r domain.Reader, job run) error {
+	member, err := r.Member(job.turn.Scope, job.member.ID)
+	if err != nil {
+		return err
+	}
+	if member.Status != domain.MemberActive || member.ProviderID != job.member.ProviderID ||
+		member.Model != job.member.Model || member.ThinkingLevel != job.member.ThinkingLevel ||
+		member.TaskID != "" && member.TaskID != job.turn.TaskID || !slices.Equal(member.Tools, job.member.Tools) ||
+		!slices.Equal(member.Skills, job.member.Skills) {
+		return domain.PreconditionFailed
+	}
+	return nil
 }
 
 func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetails) ([]domain.ContextFact, error) {

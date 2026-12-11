@@ -58,6 +58,9 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 			continue
 		}
 		if !found {
+			if wake.Reason == "message" {
+				return nil, 0, domain.Conflict
+			}
 			continue
 		}
 		if wake.Reason != "message" || wake.RetryOfTurnID != "" {

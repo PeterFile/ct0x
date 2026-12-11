@@ -1022,9 +1022,28 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 		if t.ClaimToken != job.turn.ClaimToken || t.SessionID != job.session.ID || (t.State != domain.RunStarting && t.State != domain.RunRunning && t.State != domain.RunCancelRequested) {
 			return domain.PreconditionFailed
 		}
-		if isDiscussionWake(job.wakeup.Reason) && t.Process.PID == 0 && t.AcceptedAt == nil && (e.Process != nil || e.AcceptedAt != nil) {
-			if err := checkDiscussionWake(tx, job.wakeup); err != nil {
-				return err
+		if t.AcceptedAt == nil && (e.Process != nil || e.AcceptedAt != nil) {
+			if !usesTaskLocalContext(job.wakeup.Reason) {
+				if err := runtimeMemberCurrent(tx, job); err != nil {
+					return err
+				}
+				if job.attempt.ID != "" {
+					task, err := tx.Task(t.Scope, job.attempt.TaskID)
+					if err != nil {
+						return err
+					}
+					if task.Assignment == nil || task.Assignment.ID != job.attempt.AssignmentID || task.Revision != job.attempt.TaskRevision {
+						return domain.PreconditionFailed
+					}
+					if _, err := taskAuthority(tx, t.Scope, task); err != nil {
+						return err
+					}
+				}
+			}
+			if isDiscussionWake(job.wakeup.Reason) {
+				if err := checkDiscussionWake(tx, job.wakeup); err != nil {
+					return err
+				}
 			}
 		}
 		if err := acceptVolumeProviderEvent(tx, job, t, plan.request, e); err != nil {
@@ -1166,11 +1185,15 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		if err != nil {
 			return err
 		}
-		if t.ClaimToken != job.turn.ClaimToken || t.State == domain.RunUnknown || !scheduler.Active(t.State) {
+		if t.ClaimToken != job.turn.ClaimToken || t.SessionID != job.session.ID || t.State == domain.RunUnknown || !scheduler.Active(t.State) {
 			return domain.PreconditionFailed
 		}
 		if !plan.request.OrdinaryKernel && volume.before == nil && plan.request.DarwinVerification == nil && receipt.Process != (domain.ProcessIdentity{}) {
-			t.Process = receipt.Process
+			if t.Process.PID != 0 && t.Process != receipt.Process {
+				receipt.State, receipt.Reason = domain.RunUnknown, "进程回执与原执行不符，等待核对"
+			} else {
+				t.Process = receipt.Process
+			}
 		}
 		t.UpdatedAt, t.Reason = now(), receipt.Reason
 		ops, err := tx.Operations(t.ID)
@@ -1281,11 +1304,6 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						return err
 					}
 					t.ReplyMessageID = message.ID
-					if job.wakeup.TaskID == "" && !discussing && s.cfg.InvestigationClassifier != nil {
-						if err := reserveInvestigation(tx, t, message); err != nil {
-							return err
-						}
-					}
 					if discussing {
 						sent := domain.MessageResult{Message: message}
 						err := routeDiscussionTurn(tx, events, t, &sent, nil)

@@ -225,6 +225,9 @@ func confirmedContextThrough(packed []byte, cursor int64, positions []contextPos
 		Retained []domain.Message     `json:"retained"`
 		Overflow []contextpack.Source `json:"overflow"`
 		Summary  *contextpack.Summary `json:"summary"`
+		State    struct {
+			Facts []domain.ContextFact `json:"facts"`
+		} `json:"context_state"`
 	}
 	if err := json.Unmarshal(packed, &sent); err != nil {
 		return 0, err
@@ -237,6 +240,11 @@ func confirmedContextThrough(packed []byte, cursor int64, positions []contextPos
 	}
 	for _, source := range sent.Overflow {
 		covered[source.ID] = true
+	}
+	for _, fact := range sent.State.Facts {
+		if fact.SourceMessageID != "" {
+			covered[fact.SourceMessageID] = true
+		}
 	}
 	if sent.Summary != nil {
 		for _, source := range sent.Summary.SourceRefs() {
