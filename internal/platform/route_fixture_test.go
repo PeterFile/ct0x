@@ -85,6 +85,9 @@ func (f fixture) completeFixtureRoute(ctx context.Context, sent domain.MessageRe
 			break
 		}
 	}
+	if f.db == nil {
+		return sent, nil
+	}
 	if err := f.db.View(ctx, func(r domain.Reader) error {
 		intent, err := r.LatestMessageDispatch(scope, id)
 		if err == nil && intent.DeliveryID != "" {
