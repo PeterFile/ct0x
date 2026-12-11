@@ -18,38 +18,43 @@ func TestChatStartRequiresTheUsersAffirmativeInstruction(t *testing.T) {
 		decision     domain.DecisionKind
 		noDiscussion bool
 	}{
-		{"deferred", "开工日期还没定，先不要执行。", routeproposal.HoldWork, true, false, "", true},
-		{"deferred after command", "按刚才讨论的开始做？暂时别动手。", routeproposal.HoldWork, true, false, "", true},
+		{"deferred", "开工日期还没定，先不要执行。", routeproposal.Discuss, true, false, "", false},
+		{"deferred after command", "按刚才讨论的开始做？暂时别动手。", routeproposal.Discuss, true, false, "", false},
 		{"hypothetical", "如果今天能开工，按刚才讨论的开始做。", routeproposal.Discuss, true, false, "", false},
 		{"date", "开工时间还需要跟负责人确认。", routeproposal.Discuss, true, false, "", false},
 		{"status report", "开工了。", routeproposal.Discuss, true, false, "", false},
 		{"quoted across a line", "负责人刚才说：\n开始做。", routeproposal.Discuss, true, false, "", false},
 		{"quoted", "负责人刚才说：“按刚才讨论的开始做。” 我转述一下。", routeproposal.Discuss, true, false, "", false},
 		{"reported without quotes", "负责人刚才说，按刚才讨论的开始做。", routeproposal.Discuss, true, false, "", false},
-		{"accept plan", "就按这个方案办吧，现在交给你做。", routeproposal.BeginWork, true, true, domain.AuthorizationDecision, true},
-		{"resume discussion", "按刚才讨论的开始做。", routeproposal.BeginWork, true, true, domain.AuthorizationDecision, true},
-		{"synonym", "那就照约定落实吧。", routeproposal.BeginWork, true, true, domain.AuthorizationDecision, true},
-		{"missing objective", "按刚才讨论的开始做。", routeproposal.BeginWork, false, false, domain.ClarificationDecision, true},
+		{"accept plan", "就按这个方案办吧，现在交给你做。", routeproposal.NewWork, true, true, domain.AuthorizationDecision, true},
+		{"resume discussion", "按刚才讨论的开始做。", routeproposal.NewWork, true, true, domain.AuthorizationDecision, true},
+		{"synonym", "那就照约定落实吧。", routeproposal.NewWork, true, true, domain.AuthorizationDecision, true},
+		{"missing objective", "按刚才讨论的开始做。", routeproposal.Clarify, false, false, domain.ClarificationDecision, true},
+		{"discussion only", "只讨论旧版 CSV 的原因，先别开工。", routeproposal.NewWork, true, false, "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			owner := f.member(t, "负责人", domain.Permanent)
-			first := f.publicTopicMessage(t, "核对旧版 CSV", "导出检查", "setup")
+			in := domain.MessageInput{Content: tc.message}
+			spec := fixtureRouteSpec{Intent: tc.intent}
 			if tc.goal {
-				f.seedThreadFact(t, first.Message, domain.ThreadGoal, 0)
+				first := f.message(t, domain.MessageInput{Content: "核对旧版 CSV"}, key("setup"))
+				in.ReplyToMessageID = first.Message.ID
+				if tc.intent == routeproposal.NewWork {
+					spec.ObjectiveText = first.Message.Content
+				}
 			}
-			res := f.routedMessage(t, domain.MessageInput{Content: tc.message, ThreadID: first.Message.ThreadID}, key("instruction"),
-				fixtureRouteSpec{Intent: tc.intent})
+			res := f.routedMessage(t, in, key("instruction"), spec)
 			if res.Task != nil {
 				t.Fatalf("model proposal itself admitted a task: %+v", res.Task)
 			}
 			if err := f.db.View(f.ctx, func(r domain.Reader) error {
-				tasks, err := r.ThreadTasks(first.Message.Scope)
+				tasks, err := r.Tasks(f.scope, domain.PageQuery{})
 				if err != nil {
 					return err
 				}
-				if len(tasks) != 0 {
+				if len(tasks.Items) != 0 {
 					t.Errorf("model proposal persisted tasks before authorization: %+v", tasks)
 				}
 				if tc.noDiscussion {
@@ -87,14 +92,14 @@ func TestChatStartRequiresTheUsersAffirmativeInstruction(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := f.db.View(f.ctx, func(r domain.Reader) error {
-					tasks, err := r.ThreadTasks(first.Message.Scope)
+					tasks, err := r.Tasks(f.scope, domain.PageQuery{})
 					if err != nil {
 						return err
 					}
-					if len(tasks) != 1 {
-						t.Fatalf("persisted authorized tasks=%d, want 1", len(tasks))
+					if len(tasks.Items) != 1 {
+						t.Fatalf("persisted authorized tasks=%d, want 1", len(tasks.Items))
 					}
-					persisted, err := r.Task(first.Message.Scope, tasks[0].ID)
+					persisted, err := r.Task(f.scope, tasks.Items[0].ID)
 					if err != nil {
 						return err
 					}

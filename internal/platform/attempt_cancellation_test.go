@@ -202,17 +202,17 @@ func testCancelOfflineAttemptBeforeTurn(t *testing.T, enclosingTask bool) {
 
 func TestCancelOfflineChatAttemptBeforeTurn(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		legacy bool
+		name          string
+		recordedAbort bool
 	}{
 		{name: "cancel"},
-		{name: "previously_canceled", legacy: true},
+		{name: "previously_canceled", recordedAbort: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) { testCancelOfflineChatAttemptBeforeTurn(t, tc.legacy) })
+		t.Run(tc.name, func(t *testing.T) { testCancelOfflineChatAttemptBeforeTurn(t, tc.recordedAbort) })
 	}
 }
 
-func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, legacy bool) {
+func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, recordedAbort bool) {
 	t.Helper()
 	dir := t.TempDir()
 	p := &schedulerProbe{testProvider: &testProvider{runs: make(chan domain.RunRequest, 8)}}
@@ -238,7 +238,7 @@ func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, legacy bool) {
 	chat := func(content, requestKey string) domain.MessageResult {
 		t.Helper()
 		var sent domain.MessageResult
-		scripted := routeFixtureHTTP(h, fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: content})
+		scripted := routeFixtureHTTP(f, h, fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: content})
 		sliceRequest(t, scripted, http.MethodPost, base+"/messages", domain.MessageInput{Content: content}, requestKey, http.StatusCreated, &sent)
 		if sent.Task == nil || sent.Task.AssigneeMemberID != worker.ID {
 			t.Fatalf("chat was not admitted for the offline member: %+v", sent)
@@ -274,7 +274,7 @@ func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, legacy bool) {
 	cancelPath := "/api/v1/projects/" + string(scope.ProjectID) + "/attempts/" + string(first.ID) + "/cancel"
 	var canceled domain.Attempt
 	var canceledReply string
-	if legacy {
+	if recordedAbort {
 		at := time.Now().UTC()
 		canceled = first
 		canceled.State, canceled.CancelRequestedAt, canceled.UpdatedAt = domain.RunAborted, &at, at
@@ -315,7 +315,7 @@ func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, legacy bool) {
 	if got := sliceRequest(t, h, http.MethodPost, attemptsPath, domain.AttemptInput{}, "start", http.StatusCreated, nil); got != started {
 		t.Fatalf("replayed start = %s, want %s", got, started)
 	}
-	if !legacy {
+	if !recordedAbort {
 		if got := sliceRequest(t, h, http.MethodPost, cancelPath, nil, "cancel", http.StatusAccepted, nil); got != canceledReply {
 			t.Fatalf("replayed cancel = %s, want %s", got, canceledReply)
 		}

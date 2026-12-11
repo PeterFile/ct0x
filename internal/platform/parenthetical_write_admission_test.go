@@ -12,8 +12,8 @@ import (
 )
 
 func TestParentheticalWorkspaceWriteAdmission(t *testing.T) {
-	textOnly := fixtureRouteSpec{Intent: routeproposal.RequestWork, Limit: routeproposal.ReadOnly}
-	writeProject := fixtureRouteSpec{Intent: routeproposal.RequestWork, Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot}
+	textOnly := fixtureRouteSpec{Intent: routeproposal.NewWork, Limit: routeproposal.ReadOnly}
+	writeProject := fixtureRouteSpec{Intent: routeproposal.NewWork, Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot}
 	for _, tc := range []struct {
 		name, content string
 		proposal      fixtureRouteSpec
@@ -51,14 +51,18 @@ func TestParentheticalWorkspaceWriteAdmission(t *testing.T) {
 			}
 
 			channel := channelAPI(f.scope)
-			post := libraryRequest(t, routeFixtureAPI(api, tc.proposal), http.MethodPost, channel+"/messages", "chat-request", "",
-				domain.MessageInput{Content: tc.content, Routing: domain.RouteDefault})
+			post := libraryRequest(t, routeFixtureAPI(f, api, tc.proposal), http.MethodPost, channel+"/messages", "chat-request", "",
+				domain.MessageInput{Content: tc.content})
 			sent := libraryResponse[domain.MessageResult](t, post, http.StatusCreated)
 			if sent.Message.Content != tc.content {
 				t.Fatalf("message content = %q, want %q", sent.Message.Content, tc.content)
 			}
-			if sent.Message.Route == nil || sent.Message.Route.Status != domain.MessageRouteResolved || len(sent.Deliveries) != 0 {
-				t.Fatalf("expected a resolved ordinary route with no directed deliveries: %+v", sent)
+			status := domain.MessageRouteResolved
+			if tc.wait {
+				status = domain.MessageRouteClarification
+			}
+			if sent.Message.Route == nil || sent.Message.Route.Status != status || len(sent.Deliveries) != 0 {
+				t.Fatalf("route did not record task admission or awaiting authorization without chat delivery: %+v", sent)
 			}
 			t.Logf("POST /messages HTTP %d, task=%t, decision=%t", post.Code, sent.Task != nil, sent.Decision != nil)
 			want := original
