@@ -3,7 +3,6 @@ package platform_test
 import (
 	"errors"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -77,14 +76,10 @@ func scopedDecisionList(scope domain.Scope) string {
 
 func reopenDecisionREST(t *testing.T, f fixture) *http.Server {
 	t.Helper()
-	project, err := f.s.Project(f.ctx, f.scope.ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := errors.Join(f.s.Close(), f.db.Close()); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(filepath.Join(project.RootPath, "workspace.db"))
+	db, err := store.Open(f.databasePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +88,7 @@ func reopenDecisionREST(t *testing.T, f fixture) *http.Server {
 			t.Error(err)
 		}
 	})
-	s, err := platform.New(platform.Config{DataDir: filepath.Join(project.RootPath, "data")}, db, f.p)
+	s, err := platform.New(f.serviceConfig, db, f.executor)
 	if err != nil {
 		t.Fatal(err)
 	}
