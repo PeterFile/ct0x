@@ -129,29 +129,37 @@ func TestRouteDirectoryAuthorityPinsCurrentAndExplicitCandidateRoots(t *testing.
 				grants[path] = grantDirectoryForRoute(t, f, worker.ID, path, filepath.Base(path)).ID
 			}
 			authorizeRoutePolicy(t, f)
-			r := f.message(t, domain.MessageInput{Content: "把这次修复落到这个目录里", RecipientMemberIDs: []domain.ID{worker.ID}}, key("write route"))
+			r := readSettledInvestigationChat(t, f, libraryAPI(t, f), f.scope, "write-route",
+				domain.MessageInput{Content: "把这次修复落到这个目录里"})
 			if r.Message.ID == "" {
 				t.Fatal("original message missing")
 			}
-			if tc.wantConfirm {
-				if r.Decision == nil || r.Task != nil {
+			if tc.wantConfirm || tc.rootWanted == "" {
+				d := r.Decision
+				if r.Task != nil || len(r.Deliveries) != 0 || r.Message.Route == nil || r.Message.Route.Status != domain.MessageRouteClarification ||
+					d == nil || d.Status != domain.DecisionOpen || d.SourceMessageID != r.Message.ID {
 					t.Fatalf("expected a confirmation and no executable task: %+v", r)
 				}
-				for _, option := range r.Decision.Question.Options {
-					if option.Effect != "dismiss" && (tc.rootWanted == "" || option.GrantID != grants[tc.rootWanted]) {
+				var offered []domain.ID
+				for _, option := range d.Question.Options {
+					if option.Effect == "dismiss" && option.GrantID == "" {
+						continue
+					}
+					if option.Effect != "authorize" || option.GrantID == "" {
 						t.Fatalf("unrelated grant offered: %+v", option)
 					}
+					offered = append(offered, option.GrantID)
+				}
+				var want []domain.ID
+				if tc.rootWanted != "" {
+					want = []domain.ID{grants[tc.rootWanted]}
+				}
+				if !slices.Equal(offered, want) {
+					t.Fatalf("offered grants %v, want %v", offered, want)
 				}
 				return
 			}
-			if tc.rootWanted == "" {
-				if r.Task != nil || r.Decision != nil || r.Message.Route == nil || r.Message.Route.Status != domain.MessageRouteClarification ||
-					len(r.Deliveries) != 0 {
-					t.Fatalf("outside request acquired effects: %+v", r)
-				}
-				return
-			}
-			if r.Task == nil || r.Decision != nil {
+			if r.Task == nil || r.Decision != nil || r.Message.Route == nil || r.Message.Route.Status != domain.MessageRouteResolved {
 				t.Fatalf("expected task with only one matching scope: %+v", r)
 			}
 			task, err := f.s.Task(f.ctx, r.Message.Scope, r.Task.ID)
