@@ -265,11 +265,18 @@ func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m do
 	if err != nil {
 		return err
 	}
+	hasWrite := false
 	for _, id := range m.GrantIDs {
 		g, err := r.Grant(scope, id)
-		if err != nil || !usableGrant(g, m.AssigneeMemberID, workspaceWrite) {
+		if err != nil || !usableGrant(g, m.AssigneeMemberID, false) {
 			return domain.PreconditionFailed
 		}
+		if g.GrantInput.Scope == domain.ReadWrite {
+			hasWrite = true
+		}
+	}
+	if workspaceWrite && !hasWrite {
+		return domain.PreconditionFailed
 	}
 	if len(m.GrantIDs) > 0 && source.SourceKind == domain.SourceUser {
 		transferred := m.AuthorityGeneration > 1 && m.AuthorityKind == domain.ExplicitAuthority
