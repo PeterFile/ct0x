@@ -627,6 +627,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	if !validWorkDirectoryLimit(in.DirectoryLimit) {
 		return w, domain.Invalid
 	}
+	previousSubmission := t.CurrentSubmissionID
 	if in.Constraint != "" {
 		if len(in.Constraint) > 1024 {
 			return w, domain.Problem{Code: domain.Invalid, Message: "约束超过 1024 字节"}
@@ -639,6 +640,10 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, domain.Problem{Code: domain.PreconditionFailed, Message: "任务约束版本已变化，请重新查看后补充"}
 		}
 		t.Revision++
+		t.ActiveAttemptID, t.CurrentSubmissionID, t.Status = "", "", domain.TaskOpen
+		if err := tx.SaveTask(t.Task); err != nil {
+			return w, err
+		}
 		w.TaskRevision = t.Revision
 		w.BeforeRevision, w.BeforeConstraint = head.ConstraintRevision, head.Constraint
 		w.AfterRevision, w.Constraint = w.BeforeRevision+1, in.Constraint
@@ -677,9 +682,9 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		return w, err
 	}
 	if in.Constraint != "" {
-		if old := t.CurrentSubmissionID; old != "" {
+		if previousSubmission != "" {
 			if err := tx.InsertConstraintImpact(scope, domain.ConstraintImpact{ID: newID(), InputID: w.ID, TaskID: id, SourceTaskID: id,
-				TaskRevision: t.Revision, Kind: "stale_submission", RefID: old, CreatedAt: now()}); err != nil {
+				TaskRevision: t.Revision, Kind: "stale_submission", RefID: previousSubmission, CreatedAt: now()}); err != nil {
 				return w, err
 			}
 		}
@@ -692,10 +697,6 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, err
 		}
 		if err := recordDependencyImpacts(tx, events, w); err != nil {
-			return w, err
-		}
-		t.ActiveAttemptID, t.CurrentSubmissionID, t.Status = "", "", domain.TaskOpen
-		if err := tx.SaveTask(t.Task); err != nil {
 			return w, err
 		}
 	}

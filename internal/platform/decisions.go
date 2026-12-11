@@ -371,7 +371,11 @@ func seedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope,
 	if a.ID == "" {
 		return nil
 	}
-	_, err := enqueue(tx, events, source, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID})
+	notice, err := recordTaskMessage(tx, events, scope, t.ID, domain.Platform, domain.SourcePlatform, "已安排任务："+t.Title)
+	if err != nil {
+		return err
+	}
+	_, err = enqueue(tx, events, notice, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID})
 	return err
 }
 
