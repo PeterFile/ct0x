@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,11 @@ import (
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/webassets"
+)
+
+const (
+	liveQueuedMessage = "请接着确认旧版 CSV 的列名"
+	liveQueuedReply   = "旧版 CSV 的列名已经确认"
 )
 
 func TestLiveChatBrowser(t *testing.T) {
@@ -89,7 +95,9 @@ func TestLiveChatBrowser(t *testing.T) {
 			}
 			result.State = domain.RunSucceeded
 			result.Text = "已完成 `go test`。 [导出说明.txt](" + attachment + ")\n\n```bash\ngo test ./...\n```"
-			if strings.Contains(request.Prompt, "离线直接投递") {
+			if strings.Contains(request.Prompt, liveQueuedMessage) {
+				result.Text = liveQueuedReply
+			} else if strings.Contains(request.Prompt, "离线直接投递") {
 				result.Text = "已收到明确发给我的消息"
 			}
 		}
@@ -114,11 +122,62 @@ func TestLiveChatBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	original := server.Handler
+	streams, disconnect := context.WithCancel(f.ctx)
+	t.Cleanup(disconnect)
+	reconnect := make(chan struct{})
+	var reconnected sync.Once
 	mux := http.NewServeMux()
-	mux.Handle("/", server.Handler)
-	mux.HandleFunc("POST /__fixture/advance", func(w http.ResponseWriter, _ *http.Request) {
-		advanced.Do(func() { close(advance) })
+	mux.Handle("/", original)
+	mux.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
+		if streams.Err() == nil {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			stop := context.AfterFunc(streams, cancel)
+			defer stop()
+			r = r.WithContext(ctx)
+		} else {
+			select {
+			case <-reconnect:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		original.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("POST /__fixture/disconnect-events", func(w http.ResponseWriter, _ *http.Request) {
+		disconnect()
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /__fixture/reconnect-events", func(w http.ResponseWriter, _ *http.Request) {
+		reconnected.Do(func() { close(reconnect) })
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /__fixture/advance", func(w http.ResponseWriter, r *http.Request) {
+		advanced.Do(func() { close(advance) })
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		ticker := time.NewTicker(25 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			page, err := f.s.History(ctx, f.scope, domain.HistoryQuery{})
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if slices.ContainsFunc(page.Items, func(m domain.Message) bool {
+				return m.SourceKind == domain.SourceMember && m.Content == liveQueuedReply
+			}) {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				http.Error(w, "未收到已排队消息的回复", http.StatusGatewayTimeout)
+				return
+			case <-ticker.C:
+			}
+		}
 	})
 	mux.HandleFunc("POST /__fixture/route-unavailable", func(w http.ResponseWriter, _ *http.Request) {
 		routeUnavailable.Store(true)

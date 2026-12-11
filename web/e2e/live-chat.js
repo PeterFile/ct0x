@@ -4,6 +4,10 @@ async page => {
   await page.getByRole("button", { name: "群", exact: true }).click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const tree = page.getByRole("navigation", { name: "项目与频道" });
+  async function fixture(action) {
+    const status = await page.evaluate(async action => (await fetch("/__fixture/" + action, { method: "POST" })).status, action);
+    if (status !== 204) throw new Error(`夹具操作 ${action} 返回 ${status}`);
+  }
   async function defaultMember(label) {
     await tree.getByRole("button", { name: "管理频道 群", exact: true }).click();
     const selection = page.getByLabel("默认接话成员");
@@ -28,6 +32,14 @@ async page => {
   if (await running.getByText("fixture-tool-key").count()) throw new Error("native tool ID was rendered");
   await page.screenshot({ path: "live-desktop.png" });
 
+  const queuedText = "请接着确认旧版 CSV 的列名";
+  const queued = timeline.getByRole("article").filter({ hasText: queuedText });
+  await input.fill(queuedText);
+  await input.press("Enter");
+  await queued.getByText("已交给 导出开发，排队中", { exact: true }).waitFor();
+  await timeline.getByText("正在处理", { exact: true }).waitFor();
+  await page.screenshot({ path: "chat-queued.png" });
+
   await page.setViewportSize({ width: 390, height: 844 });
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error("mobile chat overflows");
   await page.screenshot({ path: "live-mobile.png" });
@@ -38,10 +50,26 @@ async page => {
   await page.getByRole("button", { name: "聊天", exact: true }).click();
   if (await input.inputValue() !== "稍后补充的草稿") throw new Error("navigation lost the draft");
 
-  const advanced = await page.evaluate(() => fetch("/__fixture/advance", { method: "POST" }).then(response => response.ok));
-  if (!advanced) throw new Error("the fixture did not resume");
+  await fixture("disconnect-events");
+  const offline = page.getByText("连接中断，正在重连", { exact: true });
+  await offline.waitFor();
+  await queued.getByText("已交给 导出开发，排队中", { exact: true }).waitFor();
+  await page.screenshot({ path: "chat-sse-offline.png" });
+  await fixture("advance");
+  const reconnected = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/events" && url.searchParams.get("after") && response.status() === 200;
+  });
+  await fixture("reconnect-events");
+  await reconnected;
+  await offline.waitFor({ state: "hidden" });
+  await queued.getByText("已交给 导出开发", { exact: true }).waitFor();
+  const queuedReply = timeline.getByText("旧版 CSV 的列名已经确认", { exact: true });
+  await queuedReply.waitFor();
+  if (await queued.count() !== 1 || await queuedReply.count() !== 1) throw new Error("重连后排队消息或回复重复");
   await timeline.getByText("go test", { exact: true }).waitFor();
   if (await timeline.getByText("go test", { exact: true }).count() !== 1) throw new Error("final reply appeared more than once");
+  await page.screenshot({ path: "chat-sse-reconnected.png" });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await timeline.getByRole("button", { name: "复制代码", exact: true }).press("Enter");
   await timeline.getByRole("button", { name: "已复制", exact: true }).waitFor();
@@ -85,8 +113,7 @@ async page => {
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await defaultMember("按需安排");
-  const disabled = await page.evaluate(() => fetch("/__fixture/route-unavailable", { method: "POST" }).then(response => response.ok));
-  if (!disabled) throw new Error("the fixture did not disable routing");
+  await fixture("route-unavailable");
   await input.fill("离线保存原消息");
   await input.press("Enter");
   await timeline.getByText("离线保存原消息", { exact: true }).waitFor();
