@@ -235,6 +235,48 @@ func waitForSliceAttempt(t *testing.T, f fixture, task, attempt domain.ID) {
 	})
 }
 
+func confirmDeliveredDependencyInputs(f fixture) {
+	f.p.run = func(ctx context.Context, req domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		accepted := time.Now().UTC()
+		receipt := domain.ExecutionReceipt{State: domain.RunFailed, Process: process, NativeSessionID: "native"}
+		if err := events(domain.ProviderEvent{Process: &process, AcceptedAt: &accepted, NativeSessionID: receipt.NativeSessionID}); err != nil {
+			return receipt, err
+		}
+		receipt.AcceptedAt = &accepted
+		var prompt struct {
+			WorkInputs []domain.TaskWorkInput `json:"work_inputs"`
+		}
+		if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil {
+			return receipt, err
+		}
+		if len(prompt.WorkInputs) > 0 {
+			identity, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+			if err != nil {
+				return receipt, err
+			}
+			for _, input := range prompt.WorkInputs {
+				mutation := key("confirm dependency input " + string(input.ID))
+				confirmed, err := f.s.CallMemberTool(ctx, identity, domain.MemberCall{
+					Name: domain.ToolConfirmWorkInput,
+					Input: domain.ToolConfirmWorkInputArgs{
+						ToolWrite: domain.ToolWrite{IdempotencyKey: mutation.Key}, WorkInputID: input.ID,
+					},
+					PayloadSHA256: mutation.PayloadSHA256,
+				})
+				if err != nil {
+					return receipt, err
+				}
+				if recorded, ok := confirmed.(domain.TaskWorkInput); !ok || recorded.ID != input.ID || recorded.Status != "consumed" {
+					return receipt, fmt.Errorf("work input %s was not confirmed", input.ID)
+				}
+			}
+		}
+		finished := time.Now().UTC()
+		receipt.State, receipt.FinishedAt = domain.RunSucceeded, &finished
+		return receipt, nil
+	}
+}
+
 func TestTextDependencyRequiresRebindAfterConstraintChange(t *testing.T) {
 	f := newFixture(t)
 	h := sliceRoutes(t, f)
@@ -243,6 +285,7 @@ func TestTextDependencyRequiresRebindAfterConstraintChange(t *testing.T) {
 	oldPin := domain.DependencyPin{SubmissionID: old.ID, TaskRevision: old.TaskRevision}
 	downstream := sliceTask(t, h, f, "使用文字交付的下游", sliceDependency(domain.Scope{}, upstream, nil))
 	sliceAssign(t, f, downstream, f.member(t, "下游执行者", domain.Permanent), false)
+	confirmDeliveredDependencyInputs(f)
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -270,6 +313,7 @@ func TestTextDependencyRequiresRebindAfterConstraintChange(t *testing.T) {
 	})
 	var updated domain.TaskDetails
 	sliceRequest(t, h, "GET", sourcePath, nil, "", 200, &updated)
+	waitForSliceAttempt(t, f, upstream.ID, updated.ActiveAttemptID)
 	var fresh domain.Submission
 	sliceRequest(t, h, "POST", sourcePath+"/submissions", domain.SubmissionInput{AttemptID: updated.ActiveAttemptID,
 		Summary: "含新增明细的交付"}, "submit updated text", 201, &fresh)
@@ -457,9 +501,24 @@ func TestProviderReceivesExactTextDependency(t *testing.T) {
 	}
 	sliceRequest(t, h, "POST", path+"/dependencies/"+string(upstream.ID)+"/rebind",
 		domain.DependencyPin{SubmissionID: fresh.ID, TaskRevision: fresh.TaskRevision}, "switch text pin", 200, nil)
-	if rerun := checkPrompt(fresh); rerun.NativeSessionID != "" || rerun.SessionID != first.SessionID {
-		t.Fatalf("rebinding text did not refresh the existing platform session: session %q, native %q", rerun.SessionID, rerun.NativeSessionID)
+	rerun := checkPrompt(fresh)
+	if rerun.NativeSessionID != "" || rerun.SessionID == first.SessionID {
+		t.Fatalf("rebinding text did not create a fresh platform session: session %q, native %q", rerun.SessionID, rerun.NativeSessionID)
 	}
+	if strings.Contains(rerun.Prompt, string(old.ID)) || strings.Contains(rerun.Prompt, old.Summary) {
+		t.Fatal("provider received stale dependency content after rebind")
+	}
+	sessions, err := f.s.Sessions(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range sessions.Items {
+		if session.ID == rerun.SessionID && session.TaskID == downstream.ID && session.Generation == 2 &&
+			session.ResumedFromID == first.SessionID {
+			return
+		}
+	}
+	t.Fatal("rebound session has no durable task lane and predecessor binding")
 }
 
 func TestDependencyWithoutPinRequiresHumanChoiceForMultipleArtifacts(t *testing.T) {
@@ -677,6 +736,7 @@ func TestConstraintChangeInvalidatesCrossScopeDependency(t *testing.T) {
 				sliceRequest(t, h, "POST", rebind, pin, "rebind stale pin", 409, nil)
 			})
 			t.Run("rebind to new submission with explicit grant", func(t *testing.T) {
+				confirmDeliveredDependencyInputs(source)
 				if err := source.s.Start(source.ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -686,6 +746,7 @@ func TestConstraintChangeInvalidatesCrossScopeDependency(t *testing.T) {
 				})
 				var updated domain.TaskDetails
 				sliceRequest(t, h, "GET", upstreamPath, nil, "", 200, &updated)
+				waitForSliceAttempt(t, source, upstream.ID, updated.ActiveAttemptID)
 				replacement := slicePublish(t, h, source, updated.Task, "来源修改后的成果", version)
 				var submitted domain.Submission
 				ref := domain.ArtifactRef{ArtifactID: replacement.ArtifactID, VersionID: replacement.ID}
@@ -722,6 +783,7 @@ func TestConstraintChangeWithdrawsCrossScopeDownstreamReview(t *testing.T) {
 	sourcePath := channelAPI(source.scope) + "/tasks/" + string(upstream.ID)
 	grantPath := dest + "/artifact-read-grants"
 	sliceRequest(t, h, "POST", grantPath, sliceGrant(source.scope, downstream, member, version), "grant for original review", 201, nil)
+	confirmDeliveredDependencyInputs(source)
 	if err := recipient.s.Start(recipient.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -764,6 +826,7 @@ func TestConstraintChangeWithdrawsCrossScopeDownstreamReview(t *testing.T) {
 	})
 	var updated domain.TaskDetails
 	sliceRequest(t, h, "GET", sourcePath, nil, "", 200, &updated)
+	waitForSliceAttempt(t, source, upstream.ID, updated.ActiveAttemptID)
 	replacement := slicePublish(t, h, source, updated.Task, "满足新版约束的成果", version)
 	ref := domain.ArtifactRef{ArtifactID: replacement.ArtifactID, VersionID: replacement.ID}
 	var revisedSource domain.Submission
