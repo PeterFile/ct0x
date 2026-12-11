@@ -378,6 +378,7 @@ export function Chat({ path, members, messageRevision, visible, readOnly = false
 
 const steerLabels = {
   pending: "正在补充到当前轮",
+  sending: "正在补充到当前轮",
   accepted: "已补充到当前轮",
   rejected: "已排到下一轮",
   unknown: "等待确认",
@@ -395,12 +396,12 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const route = message.route;
-  if (!route && !message.steer_state) return null;
+  if (!route) return null;
 
   let label: string | undefined;
-  if (message.steer_state) label = steerLabels[message.steer_state];
+  if (route.steer_state) label = steerLabels[route.steer_state];
   const names = route?.recipient_member_ids?.map(id => memberNames.get(id)?.name || "成员").join("、");
-  if (!label && route) {
+  if (!label) {
     if (route.status === "pending") label = "安排中";
     else if (route.status === "unavailable") label = "安排未完成";
     else if (route.status === "clarification") label = "等待用户决定";
@@ -433,7 +434,7 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
 
   return <>
     <p className="muted" aria-label="消息路由状态">{[label, route?.detail].filter(Boolean).join(" · ")}</p>
-    {!readOnly && route?.status === "unavailable" && message.steer_state !== "unknown" &&
+    {!readOnly && route?.status === "unavailable" && !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state)) &&
       (open ? <form className="ws-form" onSubmit={reroute}>
         <label>重新安排给<select name="recipient" defaultValue="">
           <option value="">按原消息安排</option>

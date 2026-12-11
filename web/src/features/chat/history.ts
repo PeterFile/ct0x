@@ -25,7 +25,7 @@ export function useFeed(path: string, messageRevision: number, live: boolean) {
     for (const item of items) {
       if (item.route?.status === "pending" || item.route?.queue_state === "queued" ||
           item.route?.queue_state === "processing" || item.route?.queue_state === "awaiting_reconciliation" ||
-          item.steer_state === "pending" || item.steer_state === "unknown") unsettled.current.add(item.id);
+          item.route?.steer_state === "pending" || item.route?.steer_state === "sending" || item.route?.steer_state === "unknown") unsettled.current.add(item.id);
       else unsettled.current.delete(item.id);
     }
     setFeed(previous => ({ ...previous, items: merge(previous.items, items) }));

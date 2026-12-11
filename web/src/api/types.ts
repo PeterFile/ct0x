@@ -204,9 +204,10 @@ export interface MessageRoute {
   detail?: string;
   recipient_member_ids?: ID[];
   queue_state?: "queued" | "processing" | "awaiting_reconciliation" | "settled";
+  steer_state?: MessageSteerState;
 }
 
-export type MessageSteerState = "pending" | "accepted" | "rejected" | "unknown";
+export type MessageSteerState = "pending" | "sending" | "accepted" | "rejected" | "unknown";
 
 export interface RerouteMessageInput {
   recipient_member_ids?: ID[];
@@ -222,8 +223,8 @@ export interface Message extends Scope {
   quote_excerpt?: string;
   quoted_source_kind?: SourceKind;
   task_id?: ID;
+  recipient_member_ids?: ID[];
   route?: MessageRoute;
-  steer_state?: MessageSteerState;
   created_at: Timestamp;
 }
 

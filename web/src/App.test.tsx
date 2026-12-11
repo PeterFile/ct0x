@@ -377,6 +377,25 @@ describe("原生工作台", () => {
     expect(writes[0].body).toEqual({ content: "空导出也保留旧版表头", steer_turn_id: "active-chat" });
   });
 
+  it.each([
+    ["accepted", "已补充到当前轮"],
+    ["rejected", "已排到下一轮"],
+    ["unknown", "等待确认"],
+  ] as const)("原消息从发送中收到 %s 回执时显示对应状态", async (steer_state, text) => {
+    const { feed } = setup();
+    const pending: Message = { ...message, id: "m-steer", sequence: 2, sender_id: "user", source_kind: "local_user_chat",
+      content: "空导出也保留旧版表头", route: { status: "pending", steer_state: "sending" } };
+    feed.push(pending);
+    render(<App />);
+    await openChannel();
+    const row = within((await screen.findByText(pending.content)).closest("article")!);
+    expect(row.getByLabelText("消息路由状态")).toHaveTextContent("正在补充到当前轮");
+    feed[1] = { ...pending, route: { status: "resolved", steer_state } };
+    act(() => FakeSource.instances.at(-1)!.send("message", "steer-receipt", { ...scope, entity_id: pending.id }));
+    await row.findByText(text);
+    expect(screen.getAllByText(pending.content)).toHaveLength(1);
+  });
+
   it("在频道引用 CSV 任务提问时只发送一条关联消息", async () => {
     const { writes } = setup();
     render(<App />);
