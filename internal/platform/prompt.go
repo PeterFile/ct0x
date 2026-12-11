@@ -137,7 +137,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if input.Worktree != nil {
 			req.CWD = input.Worktree.Path
 		}
-		experiences, err := tx.Experiences(scope, "", domain.PageQuery{Limit: 12})
+		experiences, err := memberExperiences(tx, access{turn: job.turn, member: job.member, task: task}, "", domain.PageQuery{Limit: 12})
 		if err != nil {
 			return err
 		}

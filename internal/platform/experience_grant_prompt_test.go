@@ -59,15 +59,50 @@ func TestExperiencePromptExposesOnlyGrantedArtifactVersion(t *testing.T) {
 	}, key("repair goal"))
 	work := f.routedMessage(t, domain.MessageInput{
 		Content: "请完成现有兼容修复说明。", ReplyToMessageID: goal.ID,
-	}, key("repair start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "完成现有兼容修复说明", SpeakerNames: []string{author.Name}})
+	}, key("repair start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "完成现有兼容修复说明",
+		ObjectiveText: goal.Content, SpeakerNames: []string{author.Name}})
 	if work.Task == nil {
 		t.Fatal("repair task was not opened")
+	}
+	saveWorkExperience := func(message domain.Message, label string) domain.ProjectExperience {
+		t.Helper()
+		item, err := f.s.SaveExperience(f.ctx, f.scope.ProjectID, domain.ExperienceInput{
+			ChannelID: f.scope.ChannelID, TaskID: work.Task.ID, Problem: "兼容性",
+			Decision: label, Component: "csv", ApplicableVersion: "v1", OriginalMessageID: message.ID,
+		}, key(label))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
+	linked := saveWorkExperience(goal, "核对旧版 CSV 的表头")
+	unlinked := saveWorkExperience(origin, "独立讨论的导出故障")
+	unlinkedRetirement := storedVerificationSource(t, f, domain.MessageInput{
+		Content: "频道说明：停用原核对方法。", ReplyToMessageID: origin.ID,
+	}, key("unlinked retirement"))
+	if _, err := f.s.RetireExperience(f.ctx, f.scope.ProjectID, linked.ID, domain.RetireExperienceInput{
+		RetirementMessageID: unlinkedRetirement.ID,
+	}, key("retire work experience")); err != nil {
+		t.Fatal(err)
 	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 
-	_, attemptRun := complete(author.ID, "", work.Task.ID)
+	workInput, attemptRun := complete(author.ID, "", work.Task.ID)
+	var workPacket struct {
+		ContextState struct {
+			Experience []domain.ProjectExperience `json:"experience"`
+		} `json:"context_state"`
+	}
+	if err := json.Unmarshal([]byte(workInput.Prompt), &workPacket); err != nil {
+		t.Fatal(err)
+	}
+	if items := workPacket.ContextState.Experience; len(items) != 1 || items[0].ID != linked.ID {
+		t.Fatalf("task prompt must contain only linked experience %s, excluding %s: %+v", linked.ID, unlinked.ID, items)
+	} else if items[0].RetiredAt == nil || items[0].Retirement != nil {
+		t.Fatalf("task prompt must retain retirement status without unlinked evidence: %+v", items[0])
+	}
 	if attemptRun.Attempt == nil {
 		t.Fatal("repair task has no completed attempt")
 	}

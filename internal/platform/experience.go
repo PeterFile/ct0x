@@ -89,26 +89,46 @@ func memberExperiences(r domain.Reader, a access, query string, q domain.PageQue
 		if experience.TaskID != a.task.ID {
 			continue
 		}
-		if err := requireTaskHistoryMessage(r, a.turn.Scope, a.task.ID, experience.OriginalMessageID); errors.Is(err, domain.NotFound) {
-			continue
-		} else if err != nil {
+		visible, err := taskExperienceEvidenceVisible(r, a, experience.Artifact, experience.OriginalMessageID, experience.ConfirmationMessageID)
+		if err != nil {
 			return domain.Page[domain.ProjectExperience]{}, err
 		}
-		if err := requireTaskHistoryMessage(r, a.turn.Scope, a.task.ID, experience.ConfirmationMessageID); errors.Is(err, domain.NotFound) {
+		if !visible {
 			continue
-		} else if err != nil {
-			return domain.Page[domain.ProjectExperience]{}, err
 		}
-		if err := validateExperienceArtifact(r, a.turn.Scope, a.member.ID, a.task, experience.Artifact); err != nil {
-			if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) {
-				continue
+		if retirement := experience.Retirement; retirement != nil {
+			if retirement.TaskID != "" && retirement.TaskID != a.task.ID {
+				experience.Retirement = nil
+			} else {
+				visible, err := taskExperienceEvidenceVisible(r, a, retirement.Artifact, retirement.RetirementMessageID)
+				if err != nil {
+					return domain.Page[domain.ProjectExperience]{}, err
+				}
+				if !visible {
+					experience.Retirement = nil
+				}
 			}
-			return domain.Page[domain.ProjectExperience]{}, err
 		}
 		items = append(items, experience)
 	}
 	page.Items = items
 	return page, nil
+}
+
+func taskExperienceEvidenceVisible(r domain.Reader, a access, artifact *domain.ArtifactRef, messages ...domain.ID) (bool, error) {
+	for _, message := range messages {
+		if err := requireTaskHistoryMessage(r, a.turn.Scope, a.task.ID, message); err != nil {
+			if errors.Is(err, domain.NotFound) {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	err := validateExperienceArtifact(r, a.turn.Scope, a.member.ID, a.task, artifact)
+	if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func recordMemberExperience(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolRecordExperienceInput) (domain.ToolRecordExperienceResult, error) {

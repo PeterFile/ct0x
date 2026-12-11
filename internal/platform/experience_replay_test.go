@@ -72,7 +72,8 @@ func TestProjectExperienceReplayAfterAcceptance(t *testing.T) {
 		AllowPreparation: true, AllowAutoText: true}, key("allow experience text task")); err != nil {
 		t.Fatal(err)
 	}
-	work := f.routedMessage(t, domain.MessageInput{Content: "请核对旧版 CSV 导出", ReplyToMessageID: origin.ID}, key("experience start"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对旧版 CSV 导出", SpeakerNames: []string{owner.Name}})
+	work := f.routedMessage(t, domain.MessageInput{Content: "请核对旧版 CSV 导出", ReplyToMessageID: origin.ID}, key("experience start"),
+		fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "核对旧版 CSV 导出", ObjectiveText: origin.Content, SpeakerNames: []string{owner.Name}})
 	if work.Task == nil {
 		t.Fatalf("chat did not admit the fixture task: %+v", work)
 	}

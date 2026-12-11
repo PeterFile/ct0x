@@ -73,6 +73,7 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 
 	args := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "chat"}, Problem: "CSV 兼容", Decision: "保留旧版导出器",
 		Component: "csv", ApplicableVersion: "v2", OriginalMessageID: origin.ID, ConfirmationMessageID: confirmation.ID}
+	unconfirmed := args
 	call := func(in domain.ToolRecordExperienceInput) libraryRPCResult {
 		t.Helper()
 		return libraryResponse[libraryRPCResult](t, turn.call(t, domain.ToolRecordExperience, in, false), http.StatusOK)
@@ -91,32 +92,33 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 			t.Logf("%s returned %s", in.IdempotencyKey, string(got.Code))
 		}
 	}
-	for _, evidence := range []struct {
-		key  string
-		id   domain.ID
-		want domain.Code
+	untrustedEvidence := []struct {
+		key                string
+		id                 domain.ID
+		workWant, chatWant domain.Code
 	}{
-		{"start-notice", notice.ID, domain.Forbidden},
-		{"work-approval", approval.AnswerMessageID, domain.PreconditionFailed},
-		{"negated-confirmation", negated.ID, domain.PreconditionFailed},
-		{"retracted-confirmation", retracted.ID, domain.PreconditionFailed},
-		{"quoted-confirmation", quoted.ID, domain.PreconditionFailed},
-		{"historical-confirmation", historical.ID, domain.PreconditionFailed},
-		{"matching-chat-confirmation", confirmation.ID, domain.PreconditionFailed},
-	} {
+		{"start-notice", notice.ID, domain.NotFound, domain.Forbidden},
+		{"work-approval", approval.AnswerMessageID, domain.PreconditionFailed, domain.PreconditionFailed},
+		{"negated-confirmation", negated.ID, domain.NotFound, domain.PreconditionFailed},
+		{"retracted-confirmation", retracted.ID, domain.NotFound, domain.PreconditionFailed},
+		{"quoted-confirmation", quoted.ID, domain.NotFound, domain.PreconditionFailed},
+		{"historical-confirmation", historical.ID, domain.NotFound, domain.PreconditionFailed},
+		{"matching-chat-confirmation", confirmation.ID, domain.NotFound, domain.PreconditionFailed},
+	}
+	for _, evidence := range untrustedEvidence {
 		misbound := args
 		misbound.IdempotencyKey, misbound.ConfirmationMessageID = evidence.key, evidence.id
-		deny(misbound, evidence.want)
+		deny(misbound, evidence.workWant)
 	}
 	misbound := args
 	misbound.IdempotencyKey, misbound.Decision = "different-conclusion", "切换到新版导出器"
-	deny(misbound, domain.PreconditionFailed)
+	deny(misbound, domain.NotFound)
 	misbound = args
 	misbound.IdempotencyKey, misbound.OriginalMessageID = "chat-other-context", otherSource.ID
-	deny(misbound, domain.PreconditionFailed)
+	deny(misbound, domain.NotFound)
 	misbound = args
 	misbound.IdempotencyKey, misbound.ConfirmationMessageID, misbound.Decision = "confirmation-question", question.ID, "保留旧版导出器？"
-	deny(misbound, domain.PreconditionFailed)
+	deny(misbound, domain.NotFound)
 
 	draft := args
 	draft.IdempotencyKey, draft.ConfirmationMessageID = "propose-experience", ""
@@ -177,11 +179,16 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	deny(misbound, domain.PreconditionFailed)
 	misbound = args
 	misbound.IdempotencyKey, misbound.OriginalMessageID = "confirmed-other-original", otherSource.ID
-	deny(misbound, domain.PreconditionFailed)
+	deny(misbound, domain.NotFound)
 	saved := libraryToolPayload[domain.ProjectExperience](t, call(args), false)
 	if saved.ID != pending.ID || saved.ConfirmationMessageID != confirmed.AnswerMessageID || saved.OriginalMessageID != origin.ID ||
 		saved.TaskID != task.ID || !saved.ConfirmedAt.Equal(*confirmed.AnsweredAt) || saved.Decision != args.Decision {
 		t.Fatalf("member replay did not return the existing confirmed experience: %+v", saved)
+	}
+	taskExperiences := toolResponse[domain.Page[domain.ProjectExperience]](t,
+		turn.call(t, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}, false))
+	if len(taskExperiences.Items) != 1 || taskExperiences.Items[0].ID != saved.ID {
+		t.Fatalf("work search must return the confirmed task evidence only: %+v", taskExperiences.Items)
 	}
 
 	sub := toolResponse[domain.Submission](t, turn.call(t, domain.ToolSubmitResult, domain.ToolSubmitInput{
@@ -249,6 +256,11 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 		}
 	})
 	turn = fixtureListener.next(t)
+	for _, evidence := range untrustedEvidence {
+		misbound := unconfirmed
+		misbound.IdempotencyKey, misbound.ConfirmationMessageID = "chat-"+evidence.key, evidence.id
+		deny(misbound, evidence.chatWant)
+	}
 	fromReview := args
 	fromReview.IdempotencyKey, fromReview.ConfirmationMessageID = "unrelated-review-conclusion", ""
 	fromReview.ReviewID, fromReview.SubmissionID, fromReview.TaskID = review.ID, sub.ID, task.ID
