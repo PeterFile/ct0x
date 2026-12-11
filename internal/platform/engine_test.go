@@ -955,10 +955,17 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	input("temporary", workaround, domain.AppendWorkConstraint)
 	decision := input("retire temporary", retired, domain.ReplaceWorkConstraint)
 	current := input("preserve old CSV", compatibility, domain.AppendWorkConstraint)
+	oldMaterial := f.routedMessage(t, domain.MessageInput{Content: "旧版 CSV 的空导出也包含表头",
+		RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("old csv example"), fixtureRouteSpec{}).Message
 	archive.archive.Store(false)
 	for i := 0; i < 200; i++ {
 		f.message(t, domain.MessageInput{Content: fmt.Sprintf("不相关的日常消息 %d", i),
 			RecipientMemberIDs: []domain.ID{owner.ID}}, key(fmt.Sprintf("noise:%d", i)))
+	}
+	linkedInput := domain.MessageInput{Content: "补充要求：检查引用的旧版样本", TaskID: task.ID, ReplyToMessageID: oldMaterial.ID}
+	linked := f.routedMessage(t, linkedInput, key("link old csv example"), fixtureRouteSpec{}).Message
+	if retry := f.message(t, linkedInput, key("link old csv example")).Message; retry.ID != linked.ID {
+		t.Fatalf("replay created another task input message: %s and %s", retry.ID, linked.ID)
 	}
 	if _, err := f.s.LeaveMember(f.ctx, f.scope, owner.ID, key("leave before handover")); err != nil {
 		t.Fatal(err)
@@ -982,8 +989,10 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	}
 	r := nextRun(t, f.p)
 	var packet struct {
-		TaskID domain.ID            `json:"task_id"`
-		Facts  []domain.ContextFact `json:"facts"`
+		TaskID  domain.ID            `json:"task_id"`
+		Facts   []domain.ContextFact `json:"facts"`
+		History []domain.Message     `json:"history"`
+		Pending []domain.Message     `json:"pending"`
 	}
 	if err := json.Unmarshal([]byte(r.Prompt), &packet); err != nil {
 		t.Fatal(err)
@@ -991,6 +1000,15 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	if r.NativeSessionID != "" || packet.TaskID != task.ID || !strings.Contains(r.Prompt, compatibility) ||
 		!strings.Contains(r.Prompt, retired) || strings.Contains(r.Prompt, "不相关的日常消息") {
 		t.Fatalf("handover received the wrong task context: %s", r.Prompt)
+	}
+	occurrences := 0
+	for _, message := range append(packet.History, packet.Pending...) {
+		if message.ID == oldMaterial.ID {
+			occurrences++
+		}
+	}
+	if occurrences != 1 {
+		t.Fatalf("later linked CSV example appears %d times in the work input", occurrences)
 	}
 	for _, source := range []domain.TaskWorkInput{decision, current} {
 		page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: source.SourceMessageID})
