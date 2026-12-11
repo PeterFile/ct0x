@@ -39,11 +39,8 @@ func sanitizePreparationMessages(r domain.Reader, scope domain.Scope, batches ..
 				m.Content = preparationNoticeText(n.Title, n.Description, n.Acceptance)
 			}
 			if n, ok := notices[m.ReplyToMessageID]; ok {
-				m.QuoteExcerpt = ""
-				if n.EffectiveThreadID == m.EffectiveThreadID {
-					quote := []rune(preparationNoticeText(n.Title, n.Description, n.Acceptance))
-					m.QuoteExcerpt = string(quote[:min(len(quote), 240)])
-				}
+				quote := []rune(preparationNoticeText(n.Title, n.Description, n.Acceptance))
+				m.QuoteExcerpt = string(quote[:min(len(quote), 240)])
 			}
 		}
 	}

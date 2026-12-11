@@ -86,7 +86,7 @@ func localCollaboration(r domain.Reader, scope domain.Scope, id domain.ID) (a ac
 	if err != nil {
 		return a, err
 	}
-	if a.turn.ChannelID != scope.ChannelID || (scope.ThreadID != "" && scope.ThreadID != a.turn.ThreadID) || a.turn.MemberID != t.Assignment.MemberID {
+	if a.turn.Scope != scope || a.turn.MemberID != t.Assignment.MemberID {
 		return a, domain.NotFound
 	}
 	if frozenExecutionState(a.attempt.State) || frozenExecutionState(a.turn.State) {

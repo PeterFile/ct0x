@@ -39,15 +39,16 @@ func mutateScope[T any](ctx context.Context, s *Service, op string, actor domain
 }
 
 type scopeMetadata struct {
-	Name        string     `json:"name"`
-	Description string     `json:"description"`
-	ArchivedAt  *time.Time `json:"archived_at"`
+	Name                string     `json:"name"`
+	Description         string     `json:"description"`
+	ArchivedAt          *time.Time `json:"archived_at"`
+	DefaultChatMemberID domain.ID  `json:"default_chat_member_id,omitempty"`
 }
 
 func changeScopeMetadata(tx domain.Transaction, scope domain.Scope, before scopeMetadata, in domain.ScopeUpdate) (scopeMetadata, string, error) {
 	after := before
 	if in.Archived != nil {
-		if in.Name != nil || in.Description != nil {
+		if in.Name != nil || in.Description != nil || in.DefaultChatMemberID != nil {
 			return before, "", domain.Invalid
 		}
 		if *in.Archived == (before.ArchivedAt != nil) {
@@ -68,7 +69,7 @@ func changeScopeMetadata(tx domain.Transaction, scope domain.Scope, before scope
 		after.ArchivedAt = &at
 		return after, "archived", nil
 	}
-	if in.Name == nil && in.Description == nil {
+	if in.Name == nil && in.Description == nil && in.DefaultChatMemberID == nil {
 		return before, "", domain.Invalid
 	}
 	if before.ArchivedAt != nil {
@@ -82,6 +83,19 @@ func changeScopeMetadata(tx domain.Transaction, scope domain.Scope, before scope
 	}
 	if in.Description != nil {
 		after.Description = *in.Description
+	}
+	if in.DefaultChatMemberID != nil {
+		if scope.ChannelID == "" {
+			return before, "", domain.Invalid
+		}
+		id := *in.DefaultChatMemberID
+		if id != "" {
+			member, err := tx.Member(scope, id)
+			if err != nil || member.Status != domain.MemberActive || member.TaskID != "" {
+				return before, "", domain.Problem{Code: domain.Invalid, Message: "默认接话人须为本频道可用成员"}
+			}
+		}
+		after.DefaultChatMemberID = id
 	}
 	if after == before {
 		return before, "", nil
@@ -109,7 +123,7 @@ func (s *Service) UpdateProject(ctx context.Context, id domain.ID, in domain.Sco
 		if err != nil {
 			return p, err
 		}
-		before := scopeMetadata{p.Name, p.Description, p.ArchivedAt}
+		before := scopeMetadata{Name: p.Name, Description: p.Description, ArchivedAt: p.ArchivedAt}
 		after, action, err := changeScopeMetadata(tx, scope, before, in)
 		if err != nil || action == "" {
 			return p, err
@@ -127,9 +141,6 @@ func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in doma
 		s.workspaceAdmission.Lock()
 		defer s.workspaceAdmission.Unlock()
 	}
-	if scope.ThreadID != "" {
-		return domain.Channel{}, domain.Invalid
-	}
 	return mutate(ctx, s, "update_channel", domain.LocalUser, scope.ChannelID, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
 		c, err := tx.Channel(scope)
 		if err != nil {
@@ -138,12 +149,13 @@ func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in doma
 		if err := requireActiveScope(tx, domain.Scope{ProjectID: scope.ProjectID}); err != nil {
 			return c, err
 		}
-		before := scopeMetadata{c.Name, c.Description, c.ArchivedAt}
+		before := scopeMetadata{Name: c.Name, Description: c.Description, ArchivedAt: c.ArchivedAt, DefaultChatMemberID: c.DefaultChatMemberID}
 		after, action, err := changeScopeMetadata(tx, scope, before, in)
 		if err != nil || action == "" {
 			return c, err
 		}
 		c.Name, c.Description, c.ArchivedAt = after.Name, after.Description, after.ArchivedAt
+		c.DefaultChatMemberID = after.DefaultChatMemberID
 		if err := tx.SaveChannelMetadata(c); err != nil {
 			return c, err
 		}
@@ -152,7 +164,7 @@ func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in doma
 }
 
 func (s *Service) DeleteScope(ctx context.Context, scope domain.Scope, in domain.ScopeDeleteInput, m domain.Mutation) (domain.ScopeDeleteReceipt, error) {
-	if scope.ProjectID == "" || scope.ThreadID != "" || in.ConfirmName == "" {
+	if scope.ProjectID == "" || in.ConfirmName == "" {
 		return domain.ScopeDeleteReceipt{}, domain.Invalid
 	}
 	s.workspaceAdmission.Lock()

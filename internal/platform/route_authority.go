@@ -2,7 +2,6 @@ package platform
 
 import (
 	"errors"
-	"slices"
 	"strings"
 
 	"agentworkspace/internal/coordination/routeproposal"
@@ -98,28 +97,29 @@ func taskRouteTitle(text string) string {
 }
 
 func routedWork(r domain.Reader, source domain.Message) (routeproposal.Proposal, domain.Message, string, error) {
-	route, found, err := messageRouteProposal(r, source)
+	route, found, err := taskRouteSource(r, source)
 	if err != nil {
 		return routeproposal.Proposal{}, domain.Message{}, "", err
 	}
 	if !found {
 		return routeproposal.Proposal{}, domain.Message{}, "", nil
 	}
-	if route.Intent != routeproposal.BeginWork {
+	return resolveRoutedWork(r, source, route)
+}
+
+func resolveRoutedWork(r domain.Reader, source domain.Message, route routeproposal.Proposal) (routeproposal.Proposal, domain.Message, string, error) {
+	if route.Intent != routeproposal.ContinueTask && route.ObjectiveMessageID == "" {
 		return route, domain.Message{}, "", nil
 	}
 	prior, err := routedObjective(r, source, route.ObjectiveMessageID)
 	if err != nil || prior.ID == "" {
 		return route, prior, "", err
 	}
-	earlier, typed, err := messageRouteProposal(r, prior)
+	earlier, typed, err := taskRouteSource(r, prior)
 	if err != nil {
 		return route, prior, "", err
 	}
-	if !typed || earlier.Intent != routeproposal.RequestWork {
-		if route.Workspace.Need != routeproposal.NoWorkspaceNeed {
-			return route, prior, "原始目标缺少当前目录授权所需的结构化证据，请重新确认该请求", nil
-		}
+	if !typed || earlier.Intent != routeproposal.NewWork {
 		return route, prior, "", nil
 	}
 	if route.Workspace.Need == routeproposal.NoWorkspaceNeed && route.Workspace.Limit == routeproposal.Unchanged {
@@ -157,24 +157,20 @@ func routedObjective(r domain.Reader, source domain.Message, proposed domain.ID)
 			return domain.Message{}, err
 		}
 		if original.Sequence < source.Sequence && original.SenderID == domain.LocalUser && original.SourceKind == domain.SourceUser && original.Scope == source.Scope {
-			p, found, err := messageRouteProposal(r, original)
+			p, found, err := taskRouteSource(r, original)
 			if err != nil {
 				return domain.Message{}, err
 			}
-			if found && p.Intent == routeproposal.RequestWork {
+			if found && p.Intent == routeproposal.NewWork {
 				return original, nil
 			}
 		}
 	}
-	goal, _, err := effectiveWork(r, source.Scope, domain.Task{}, true)
-	if err != nil || goal.Sequence >= source.Sequence {
-		return domain.Message{}, err
-	}
-	return goal, nil
+	return domain.Message{}, nil
 }
 
 func checkedRouteDirectory(r domain.Reader, scope domain.Scope, source domain.Message, write bool) (routedDirectory, error) {
-	if source.Scope != scope || source.EffectiveThreadID != scope.ThreadID || source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser {
+	if source.Scope != scope || source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser {
 		return routedDirectory{}, domain.PreconditionFailed
 	}
 	route, _, block, err := routedWork(r, source)
@@ -202,6 +198,10 @@ func checkedRouteDirectory(r domain.Reader, scope domain.Scope, source domain.Me
 }
 
 func checkDirectoryRequestGrants(r domain.Reader, scope domain.Scope, source domain.Message, write bool, grants []domain.ID) error {
+	return checkBoundDirectoryGrants(r, scope, source, write, grants, false)
+}
+
+func checkBoundDirectoryGrants(r domain.Reader, scope domain.Scope, source domain.Message, write bool, grants []domain.ID, transferred bool) error {
 	if source.SourceKind != domain.SourceUser || source.SenderID != domain.LocalUser {
 		return nil
 	}
@@ -211,6 +211,9 @@ func checkDirectoryRequestGrants(r domain.Reader, scope domain.Scope, source dom
 	}
 	if len(grants) != 1 {
 		return directoryPrecondition("目录授权必须绑定本次请求的确切范围")
+	}
+	if transferred {
+		target.grantID = ""
 	}
 	grant, err := r.Grant(scope, grants[0])
 	if errors.Is(err, domain.NotFound) || (err == nil && (!target.matches(grant) || grant.Status != domain.GrantActive ||
@@ -227,7 +230,7 @@ func currentDirectoryConstraint(r domain.Reader, scope domain.Scope, task domain
 	}
 	var count int
 	for _, fact := range facts {
-		if fact.TaskRevision != task.Revision || fact.Kind != domain.ThreadConstraint {
+		if fact.TaskRevision != task.Revision || fact.Kind != domain.FactConstraint {
 			continue
 		}
 		source, err := r.Message(scope, fact.SourceMessageID)
@@ -241,13 +244,6 @@ func currentDirectoryConstraint(r domain.Reader, scope domain.Scope, task domain
 			continue
 		}
 		count++
-		correction, err := r.MessageRouteCorrectionRevision(scope, source.ID)
-		if err != nil {
-			return "", err
-		}
-		if correction != 0 || source.Scope != scope || source.EffectiveThreadID != scope.ThreadID {
-			return subject + "的原始消息归属已变化，请重新确认目录限制", nil
-		}
 		proposal, found, err := messageRouteProposal(r, source)
 		if err != nil {
 			return "", err
@@ -273,7 +269,7 @@ func currentDirectoryConstraint(r domain.Reader, scope domain.Scope, task domain
 		}
 	}
 	if task.Revision > 1 && count == 0 {
-		return "当前任务版本缺少执行话题内已确认的约束", nil
+		return "当前任务版本缺少已确认的约束", nil
 	}
 	return "", nil
 }
@@ -285,119 +281,6 @@ func validWorkDirectoryLimit(limit domain.WorkDirectoryLimit) bool {
 	default:
 		return false
 	}
-}
-
-func beginsApprovedTopicWork(r domain.Reader, p domain.Policy, source domain.Message, objective domain.ID, op domain.PolicyOperation) (bool, error) {
-	answer, err := r.TopicGrantAnswer(source.Scope, p.Revision, op)
-	if errors.Is(err, domain.NotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	original, err := authoritySourceCurrent(r, source.Scope, answer)
-	if errors.Is(err, domain.PreconditionFailed) {
-		return false, nil
-	}
-	if err != nil || original.ID != objective || original.Scope != source.Scope || original.Sequence >= source.Sequence ||
-		original.SourceKind != domain.SourceUser || original.SenderID != domain.LocalUser {
-		return false, err
-	}
-	blocked, err := r.InvestigationSourceBlocked(source.Scope, source.ID, original)
-	return err == nil && !blocked, err
-}
-
-func continueAuthorizedChatTask(tx domain.Transaction, events *[]domain.Event, source domain.Message, recipients []domain.ID, route routeproposal.Proposal) (*domain.Task, error) {
-	tasks, err := tx.ThreadTasks(source.Scope)
-	if err != nil {
-		return nil, err
-	}
-	var match *domain.TaskDetails
-	for _, item := range tasks {
-		if item.Status != domain.TaskOpen || (len(recipients) != 0 && !slices.Contains(recipients, item.AssigneeMemberID)) {
-			continue
-		}
-		task, err := tx.Task(source.Scope, item.ID)
-		if err != nil {
-			return nil, err
-		}
-		m := task.Mandate
-		assignment := task.Assignment
-		if m == nil || assignment == nil || m.Scope != source.Scope || assignment.Status != domain.AssignmentActive ||
-			assignment.MandateID != m.ID || assignment.MemberID != m.AssigneeMemberID {
-			continue
-		}
-		origin, err := authoritySourceCurrent(tx, m.Scope, m.OriginMessageID)
-		if errors.Is(err, domain.PreconditionFailed) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		objectiveMatches := true
-		for _, anchor := range []domain.ID{source.ReplyToMessageID, route.ObjectiveMessageID} {
-			if anchor == "" || anchor == origin.ID || anchor == m.OriginMessageID {
-				continue
-			}
-			objectiveMatches, err = matchesRecordedTaskObjective(tx, source, origin, anchor)
-			if err != nil {
-				return nil, err
-			}
-			if !objectiveMatches {
-				break
-			}
-		}
-		if !objectiveMatches {
-			continue
-		}
-		_, err = taskAuthority(tx, source.Scope, task)
-		if errors.Is(err, domain.PreconditionFailed) || errors.Is(err, domain.Forbidden) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if origin.ID != "" {
-			blocked, err := tx.InvestigationSourceBlocked(source.Scope, source.ID, origin)
-			if err != nil {
-				return nil, err
-			}
-			if blocked {
-				continue
-			}
-		}
-		allowed, err := preservesTaskDirectory(tx, task, source.Scope, route.Workspace)
-		if err != nil {
-			return nil, err
-		}
-		if !allowed {
-			continue
-		}
-		if match != nil {
-			return nil, nil
-		}
-		match = &task
-	}
-	if match == nil {
-		return nil, nil
-	}
-	_, err = addWorkInput(tx, events, source.Scope, match.ID, domain.WorkInput{Content: source.Content}, source)
-	return &match.Task, err
-}
-
-func matchesRecordedTaskObjective(r domain.Reader, source, origin domain.Message, objective domain.ID) (bool, error) {
-	recorded, err := r.TaskTextSources(origin.Scope, origin.ID)
-	if errors.Is(err, domain.NotFound) {
-		return false, nil
-	}
-	if err != nil || recorded.ObjectiveMessageID != objective {
-		return false, err
-	}
-	_, revision, err := currentTaskTextSource(r, source, objective)
-	if errors.Is(err, domain.PreconditionFailed) {
-		return false, nil
-	}
-	return err == nil && revision == recorded.ObjectiveRevision, err
 }
 
 func preservesTaskDirectory(r domain.Reader, task domain.TaskDetails, scope domain.Scope, workspace routeproposal.Workspace) (bool, error) {
@@ -439,7 +322,7 @@ func handoverDirectoryGrants(r domain.Reader, scope domain.Scope, p domain.Polic
 	if err != nil {
 		return nil, err
 	}
-	if err := checkDirectoryRequestGrants(r, scope, origin, task.WorkspaceWrite, pinned); err != nil {
+	if err := checkBoundDirectoryGrants(r, scope, origin, task.WorkspaceWrite, pinned, task.Mandate.AuthorityGeneration > 1 && task.Mandate.AuthorityKind == domain.ExplicitAuthority); err != nil {
 		return nil, err
 	}
 	available, err := workspaceGrants(r, scope, member, task.WorkspaceWrite)
@@ -476,7 +359,7 @@ func handoverDirectoryGrants(r domain.Reader, scope domain.Scope, p domain.Polic
 	if task.WorkspaceWrite && !policyWriteAllowed(p, member, grants) {
 		return nil, directoryPrecondition("当前策略未允许新负责人写入原任务目录")
 	}
-	if !task.WorkspaceWrite && !readPreparationAllowed(p) && !matchesTopicGrant(p.TopicRead, member, grants) {
+	if !task.WorkspaceWrite && !readPreparationAllowed(p) {
 		return nil, directoryPrecondition("当前策略未允许新负责人读取原任务目录")
 	}
 	return grants, nil

@@ -55,11 +55,23 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if attempt.Worktree != nil && (seal.Revision == "" || seal.BaseCommit != attempt.Worktree.BaseCommit) {
 		return out, domain.Problem{Code: domain.PreconditionFailed, Message: "工作树版本尚未确认，请重新提交"}
 	}
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		inputs, err := tx.WorkInputs(scope, id, q)
+		if err != nil {
+			return out, err
+		}
+		for _, input := range inputs.Items {
+			if input.AssignmentID == t.Assignment.ID && input.TaskRevision == t.Revision && input.Status == "pending" {
+				return out, domain.Problem{Code: domain.PreconditionFailed, Message: "负责人须先确认已处理本次任务补充"}
+			}
+		}
+		if inputs.NextCursor == "" {
+			break
+		}
+		q.Before = inputs.NextCursor
+	}
 	if err := requireCurrentDependencies(tx, t); err != nil {
 		return out, err
-	}
-	if scope.ThreadID == "" {
-		scope.ThreadID = t.ThreadID
 	}
 	out = domain.Submission{ID: newID(), SubmissionInput: in, TaskID: id, TaskRevision: t.Revision, SubmittedBy: actor, CreatedAt: now()}
 	var grantIDs []domain.ID
@@ -83,9 +95,8 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	}
 	if len(grantIDs) != 0 {
 		proof := struct {
-			ThreadID domain.ID   `json:"thread_id"`
 			GrantIDs []domain.ID `json:"grant_ids"`
-		}{ThreadID: scope.ThreadID, GrantIDs: grantIDs}
+		}{GrantIDs: grantIDs}
 		if err := tx.InsertAudit(domain.AuditEvent{ID: out.ID, Scope: scope, ActorID: actor,
 			Type: domain.SubmissionArtifactGrantsEvent, EntityType: "submission", EntityID: out.ID,
 			Payload: auditPayload(proof), CreatedAt: out.CreatedAt}); err != nil {
@@ -96,7 +107,7 @@ func submit(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if err := tx.SaveTask(t.Task); err != nil {
 		return out, err
 	}
-	notice, err := recordMessage(tx, events, scope, domain.Platform, domain.SourcePlatform, "已提交供你验收："+in.Summary)
+	notice, err := recordTaskMessage(tx, events, scope, id, domain.Platform, domain.SourcePlatform, "已提交供你验收："+in.Summary)
 	if err != nil {
 		return out, err
 	}
@@ -356,9 +367,6 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 		return out, err
 	}
 	if in.Repair {
-		if scope.ThreadID == "" {
-			scope.ThreadID = t.ThreadID
-		}
 		p, err := policy(tx, scope)
 		if err != nil {
 			return out, err

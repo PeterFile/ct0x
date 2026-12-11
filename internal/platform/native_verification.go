@@ -465,9 +465,8 @@ func attachNativeVerificationSubmission(tx domain.Transaction, attempt domain.At
 
 func insertNativeVerificationAudit(tx domain.Transaction, scope domain.Scope, entity string, id domain.ID, kind string, data any) error {
 	payload := struct {
-		ThreadID domain.ID `json:"thread_id"`
-		Data     any       `json:"data"`
-	}{ThreadID: scope.ThreadID, Data: data}
+		Data any `json:"data"`
+	}{Data: data}
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: domain.Platform, Type: kind,
 		EntityType: entity, EntityID: id, Payload: auditPayload(payload), CreatedAt: now()})
 }
@@ -582,11 +581,10 @@ func recordNativeVerificationCommand(tx domain.Transaction, job run, planned *pr
 		}
 	}
 	payload := struct {
-		ThreadID     domain.ID `json:"thread_id"`
 		RequestID    domain.ID `json:"request_id"`
 		SubmissionID domain.ID `json:"submission_id"`
 		domain.NativeVerificationCommand
-	}{ThreadID: job.turn.ThreadID, RequestID: planned.target.RequestID, SubmissionID: planned.target.SubmissionID, NativeVerificationCommand: command}
+	}{RequestID: planned.target.RequestID, SubmissionID: planned.target.SubmissionID, NativeVerificationCommand: command}
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: job.turn.Scope, ActorID: domain.Platform,
 		Type: domain.NativeVerificationCommandEvent, EntityType: "turn", EntityID: job.turn.ID, Payload: auditPayload(payload), CreatedAt: now()})
 }

@@ -37,7 +37,7 @@ type verificationWork struct {
 
 type verificationContext struct {
 	taskPromptText
-	ConfirmedState []domain.ThreadFact     `json:"confirmed_state,omitempty"`
+	ConfirmedState []domain.ContextFact    `json:"confirmed_state,omitempty"`
 	WorkInputs     []verificationWorkInput `json:"work_inputs,omitempty"`
 }
 
@@ -65,23 +65,20 @@ func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.Ta
 		return out, err
 	}
 	out.taskPromptText = text
-	for _, taskID := range []domain.ID{"", task.ID} {
-		facts, err := r.ThreadState(scope, taskID)
+	facts, err := r.ContextFacts(scope, task.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, fact := range facts {
+		if (fact.Kind != domain.FactConstraint && fact.Kind != domain.FactDecision) || fact.TaskRevision != sub.TaskRevision {
+			continue
+		}
+		source, err := verificationUserSource(r, scope, fact.SourceMessageID)
 		if err != nil {
 			return out, err
 		}
-		for _, fact := range facts {
-			if (fact.Kind != domain.ThreadConstraint && fact.Kind != domain.ThreadDecision) ||
-				(taskID != "" && fact.TaskRevision != sub.TaskRevision) {
-				continue
-			}
-			source, err := verificationUserSource(r, scope, fact.SourceMessageID)
-			if err != nil {
-				return out, err
-			}
-			if source.ID != "" {
-				out.ConfirmedState = append(out.ConfirmedState, fact)
-			}
+		if source.ID != "" {
+			out.ConfirmedState = append(out.ConfirmedState, fact)
 		}
 	}
 	seal, err := r.SubmissionSealSequence(scope, sub.ID)
@@ -120,7 +117,7 @@ func loadVerificationContext(r domain.Reader, scope domain.Scope, task domain.Ta
 }
 
 func loadTaskPromptText(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (out taskPromptText, err error) {
-	if scope.ThreadID != task.ThreadID {
+	if scope.ProjectID != task.ProjectID || scope.ChannelID != task.ChannelID {
 		return out, nil
 	}
 	origin, err := r.TaskTextOrigin(scope, task.ID)
@@ -311,7 +308,7 @@ func loadVerificationTarget(r domain.Reader, scope domain.Scope, taskID, subID d
 	if err != nil {
 		return target, err
 	}
-	if scope.ThreadID != "" && scope != target.scope {
+	if scope != target.scope {
 		return target, domain.NotFound
 	}
 	target.policy, err = taskAuthority(r, target.scope, task)
@@ -682,7 +679,7 @@ func verificationSubmission(r domain.Reader, scope domain.Scope, task domain.Tas
 }
 
 func submissionVerificationScope(r domain.Reader, task domain.Task, sub domain.Submission) (domain.Scope, error) {
-	origin := domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID, ThreadID: task.ThreadID}
+	origin := domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID}
 	attempt, err := r.Attempt(origin.ProjectID, sub.AttemptID)
 	if err != nil {
 		return domain.Scope{}, err
@@ -691,7 +688,7 @@ func submissionVerificationScope(r domain.Reader, task domain.Task, sub domain.S
 		return domain.Scope{}, domain.PreconditionFailed
 	}
 	if attempt.TurnID == "" {
-		if sub.SubmittedBy != domain.LocalUser || origin.ThreadID == "" {
+		if sub.SubmittedBy != domain.LocalUser {
 			return domain.Scope{}, domain.PreconditionFailed
 		}
 		return origin, nil
@@ -700,7 +697,7 @@ func submissionVerificationScope(r domain.Reader, task domain.Task, sub domain.S
 	if err != nil {
 		return domain.Scope{}, err
 	}
-	if turn.ProjectID != origin.ProjectID || turn.ChannelID != origin.ChannelID || turn.ThreadID == "" {
+	if turn.ProjectID != origin.ProjectID || turn.ChannelID != origin.ChannelID || turn.TaskID != task.ID {
 		return domain.Scope{}, domain.NotFound
 	}
 	if turn.Scope != origin {
