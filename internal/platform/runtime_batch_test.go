@@ -17,6 +17,7 @@ import (
 
 type batchFixtureProvider struct {
 	domain.Provider
+	inspection *atomic.Value
 }
 
 func (batchFixtureProvider) Probe(context.Context) ([]domain.ProviderStatus, error) {
@@ -25,6 +26,10 @@ func (batchFixtureProvider) Probe(context.Context) ([]domain.ProviderStatus, err
 
 func (batchFixtureProvider) LaunchBootID() (string, error) { return "batch-fixture-boot", nil }
 func (batchFixtureProvider) GatesLaunch(id string) bool    { return id == "batch-fixture" }
+
+func (p batchFixtureProvider) Inspect(context.Context, domain.ProcessIdentity) (domain.ProcessState, error) {
+	return p.inspection.Load().(domain.ProcessState), nil
+}
 
 var errBatchWrite = errors.New("injected batch member write failure")
 
@@ -63,7 +68,9 @@ func TestChatClaimFreezesBatchAcrossLateSendAndFailedClaim(t *testing.T) {
 		}
 	})
 	wrapped := &batchFixtureStore{Store: db}
-	service, err := New(Config{DataDir: filepath.Join(dir, "state"), MaxActive: 4}, wrapped, batchFixtureProvider{})
+	var inspection atomic.Value
+	inspection.Store(domain.ProcessMatching)
+	service, err := New(Config{DataDir: filepath.Join(dir, "state"), MaxActive: 4}, wrapped, batchFixtureProvider{inspection: &inspection})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +225,10 @@ func TestChatClaimFreezesBatchAcrossLateSendAndFailedClaim(t *testing.T) {
 	if err := service.acceptProviderEvent(ctx, interrupted, domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "old"}, plan); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("old turn accepted late receipt: %v", err)
 	}
-	if err := service.acceptProviderEvent(ctx, job, domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: "batch-native"}, plan); err != nil {
+	process := domain.ProcessIdentity{PID: 42420, PGID: 42420, BootID: "batch-fixture-boot", StartedAt: "fixture-start"}
+	if err := service.acceptProviderEvent(ctx, job, domain.ProviderEvent{
+		Process: &process, AcceptedAt: &at, NativeSessionID: "batch-native",
+	}, plan); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.View(ctx, func(r domain.Reader) error {
@@ -246,4 +256,45 @@ func TestChatClaimFreezesBatchAcrossLateSendAndFailedClaim(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := service.finishRun(ctx, job, domain.ExecutionReceipt{State: domain.RunUnknown, Process: process}, plan); err != nil {
+		t.Fatal(err)
+	}
+	readTurn := func() domain.Turn {
+		t.Helper()
+		turn, err := view(ctx, service, func(r domain.Reader) (domain.Turn, error) { return r.Turn(job.turn.ID) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return turn
+	}
+	if _, err := service.claim(ctx, late[0].ID); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("same lane could claim during unknown execution: %v", err)
+	}
+	unknown := readTurn()
+	inspection.Store(domain.ProcessMismatch)
+	if err := service.reconcileInterruptedChat(ctx, unknown); err != nil {
+		t.Fatal(err)
+	}
+	if turn := readTurn(); turn.State != domain.RunUnknown {
+		t.Fatalf("mismatched identity unfroze the lane: %+v", turn)
+	}
+	inspection.Store(domain.ProcessAbsent)
+	if err := service.reconcileInterruptedChat(ctx, unknown); err != nil {
+		t.Fatal(err)
+	}
+	afterReconcile := readTurn()
+	if afterReconcile.State != domain.RunFailedReconciled || afterReconcile.ReplyMessageID != "" {
+		t.Fatalf("reconciled chat did not preserve the missing reply: %+v", afterReconcile)
+	}
+	next, err := service.claim(ctx, late[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextMessages, err := view(ctx, service, func(r domain.Reader) ([]domain.Message, error) {
+		return runBatchMessages(r, next.turn)
+	})
+	if err != nil || len(nextMessages) != 1 || nextMessages[0].ID != input103.ID {
+		t.Fatalf("reconciliation replayed the earlier input: %+v, %v", nextMessages, err)
+	}
+
 }
