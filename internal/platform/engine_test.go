@@ -889,10 +889,51 @@ func TestUnknownWriteUsesExactPreimageAndDiskEvidence(t *testing.T) {
 	}
 }
 
+type archiveClockStore struct {
+	domain.Store
+	archive atomic.Bool
+	present time.Time
+}
+
+func (s *archiveClockStore) Update(ctx context.Context, change func(domain.Transaction) error) error {
+	if !s.archive.Load() {
+		return s.Store.Update(ctx, change)
+	}
+	return s.Store.Update(ctx, func(tx domain.Transaction) error {
+		return change(archiveClockTransaction{Transaction: tx, present: s.present})
+	})
+}
+
+type archiveClockTransaction struct {
+	domain.Transaction
+	present time.Time
+}
+
+func (tx archiveClockTransaction) InsertMessage(message domain.Message) (domain.Message, error) {
+	message.CreatedAt = message.CreatedAt.AddDate(0, -3, -1)
+	return tx.Transaction.InsertMessage(message)
+}
+
+func (tx archiveClockTransaction) SaveTask(task domain.Task) error {
+	if !task.CreatedAt.Before(tx.present) {
+		task.CreatedAt = task.CreatedAt.AddDate(0, -3, -1)
+	}
+	return tx.Transaction.SaveTask(task)
+}
+
 func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	f := newFixture(t)
+	present := time.Now().UTC()
+	archive := &archiveClockStore{Store: f.db, present: present}
+	service, err := platform.New(f.serviceConfig, archive, f.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	f.s = service
 	owner := f.member(t, "负责人", domain.Permanent)
 	successor := f.member(t, "接手成员", domain.Permanent)
+	archive.archive.Store(true)
 	objective := f.message(t, domain.MessageInput{Content: "目标：EXPORT-42 核对旧版 CSV",
 		RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("goal")).Message
 	begin := f.routedMessage(t, domain.MessageInput{Content: "按刚才讨论的开始做 EXPORT-42", ReplyToMessageID: objective.ID}, key("begin"),
@@ -914,6 +955,7 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	input("temporary", workaround, domain.AppendWorkConstraint)
 	decision := input("retire temporary", retired, domain.ReplaceWorkConstraint)
 	current := input("preserve old CSV", compatibility, domain.AppendWorkConstraint)
+	archive.archive.Store(false)
 	for i := 0; i < 200; i++ {
 		f.message(t, domain.MessageInput{Content: fmt.Sprintf("不相关的日常消息 %d", i),
 			RecipientMemberIDs: []domain.ID{owner.ID}}, key(fmt.Sprintf("noise:%d", i)))
@@ -931,7 +973,8 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 		t.Fatal(err)
 	}
 	detail, err := f.s.Task(f.ctx, f.scope, task.ID)
-	if err != nil || detail.Mandate == nil || detail.Assignment == nil || detail.Assignment.MemberID != successor.ID {
+	if err != nil || detail.Mandate == nil || detail.Assignment == nil || detail.Assignment.MemberID != successor.ID ||
+		!detail.CreatedAt.Before(present.AddDate(0, -3, 0)) {
 		t.Fatalf("task handover = %+v, %v", detail, err)
 	}
 	if err := f.s.Start(f.ctx); err != nil {
@@ -951,7 +994,8 @@ func TestNaturalAuthorizationRetainsScopeAcrossChannelNoise(t *testing.T) {
 	}
 	for _, source := range []domain.TaskWorkInput{decision, current} {
 		page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: source.SourceMessageID})
-		if err != nil || len(page.Items) != 1 || page.Items[0].Content != source.Content {
+		if err != nil || len(page.Items) != 1 || page.Items[0].Content != source.Content ||
+			!page.Items[0].CreatedAt.Before(present.AddDate(0, -3, 0)) {
 			t.Fatalf("constraint source %s disappeared: %+v, %v", source.SourceMessageID, page, err)
 		}
 	}
