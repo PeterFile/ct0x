@@ -79,7 +79,7 @@ func BenchmarkHistoryIndexBackfill(b *testing.B) {
 	for _, size := range []int{10_000, 50_000} {
 		b.Run(strconv.Itoa(size), func(b *testing.B) {
 			dir := b.TempDir()
-			source := filepath.Join(dir, "r6.sqlite")
+			source := filepath.Join(dir, "seed.sqlite")
 			destination := filepath.Join(dir, "candidate.sqlite")
 			seedHistorySearch(b, source, size)
 			b.ReportAllocs()
@@ -158,21 +158,17 @@ func TestHistorySearchPlans(t *testing.T) {
 	}
 
 	for _, tc := range []historySearchCase{
-		{"topic-first-page", "闩锁"},
+
 		{"cross-channel", "remote-channel-marker"},
 		{"cross-project", "remote-project-marker"},
 		{"phrase", `escaped "quoted" identifier`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scope := historySearchBenchmarkScope
-			if tc.name == "topic-first-page" {
-				scope.ThreadID = "search-thread-reclassified"
-			}
+
 			q := domain.HistoryQuery{Text: tc.text, PageQuery: domain.PageQuery{Limit: 1}}
 			page := checkHistorySearchResult(t, db, scope, q)
-			if tc.name == "topic-first-page" && (len(page.Items) != 1 || page.Items[0].ID != "search-message-211" || page.NextCursor != "") {
-				t.Fatalf("corrected history = %+v", page)
-			}
+
 			if strings.HasPrefix(tc.name, "cross-") && len(page.Items) != 0 {
 				t.Fatalf("out-of-scope results: %+v", page)
 			}
@@ -217,8 +213,7 @@ func checkHistorySearchResult(t testing.TB, db *Store, scope domain.Scope, q dom
 		t.Fatalf("history mismatch for scope %+v query %+v\nFTS: %+v\ninstr: %+v", scope, q, got, want)
 	}
 	for _, m := range got.Items {
-		if m.ProjectID != scope.ProjectID || m.ChannelID != scope.ChannelID ||
-			(scope.ThreadID != "" && m.EffectiveThreadID != scope.ThreadID) {
+		if m.ProjectID != scope.ProjectID || m.ChannelID != scope.ChannelID {
 			t.Fatalf("out-of-scope message: %+v", m)
 		}
 	}
@@ -238,12 +233,7 @@ func queryHistorySearch(db *Store, scope domain.Scope, q domain.HistoryQuery,
 func historySearchLiteral(r repository, s domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
 	query := messageSelect + ` WHERE m.project_id=? AND m.channel_id=?`
 	args := []any{s.ProjectID, s.ChannelID}
-	if s.ThreadID != "" {
-		query += ` AND (m.thread_id=? OR m.id IN (SELECT target_message_id FROM thread_corrections
-			WHERE project_id=? AND channel_id=? AND effective_thread_id=? AND previous_thread_id<>effective_thread_id))
-			AND ` + effectiveThread + `=?`
-		args = append(args, s.ThreadID, s.ProjectID, s.ChannelID, s.ThreadID, s.ThreadID)
-	}
+
 	query, args = optionalFilter(query, "m.id", q.MessageID, args)
 	if q.Text != "" {
 		query += ` AND instr(lower(m.content), lower(?))>0`
@@ -283,19 +273,17 @@ func seedHistorySearch(t testing.TB, path string, count int) {
 		checkHistorySearch(t, writer.Close())
 	}()
 	ctx := context.Background()
-	if tableExists(reader, "search_message_trigram") {
-		t.Fatal("fixture was already full-text indexed")
-	}
+
 	tx, err := writer.BeginTx(ctx, nil)
 	checkHistorySearch(t, err)
 	defer tx.Rollback()
 	at := "2026-01-01T01:00:00.000000000Z"
 	channels := []domain.Scope{
-		{ProjectID: historySearchBenchmarkScope.ProjectID, ChannelID: historySearchBenchmarkScope.ChannelID, ThreadID: "search-thread-a"},
-		{ProjectID: historySearchBenchmarkScope.ProjectID, ChannelID: "search-channel-b", ThreadID: "search-thread-b"},
-		{ProjectID: "search-project-b", ChannelID: "search-channel-c", ThreadID: "search-thread-c"},
-		{ProjectID: "search-project-b", ChannelID: "search-channel-d", ThreadID: "search-thread-d"},
-		{ProjectID: "search-project-b", ChannelID: "search-channel-e", ThreadID: "search-thread-e"},
+		{ProjectID: historySearchBenchmarkScope.ProjectID, ChannelID: historySearchBenchmarkScope.ChannelID},
+		{ProjectID: historySearchBenchmarkScope.ProjectID, ChannelID: "search-channel-b"},
+		{ProjectID: "search-project-b", ChannelID: "search-channel-c"},
+		{ProjectID: "search-project-b", ChannelID: "search-channel-d"},
+		{ProjectID: "search-project-b", ChannelID: "search-channel-e"},
 	}
 	for _, id := range []domain.ID{channels[0].ProjectID, channels[2].ProjectID} {
 		_, err := tx.ExecContext(ctx, `INSERT INTO projects(id,workspace_id,name,created_at,node_id) VALUES(?,?,?,?,(SELECT id FROM execution_nodes WHERE is_default=1))`, id, defaultWorkspaceID, id, at)
@@ -304,15 +292,9 @@ func seedHistorySearch(t testing.TB, path string, count int) {
 	for _, c := range channels {
 		_, err := tx.ExecContext(ctx, `INSERT INTO channels(id,project_id,name,created_at) VALUES(?,?,?,?)`, c.ChannelID, c.ProjectID, c.ChannelID, at)
 		checkHistorySearch(t, err)
-		_, err = tx.ExecContext(ctx, `INSERT INTO threads(id,project_id,channel_id,topic_key,title,created_at) VALUES(?,?,?,'main','主话题',?)`,
-			c.ThreadID, c.ProjectID, c.ChannelID, at)
-		checkHistorySearch(t, err)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO threads(id,project_id,channel_id,topic_key,title,created_at)
-		VALUES('search-thread-reclassified',?,?,'reclassified','纠偏话题',?)`, channels[0].ProjectID, channels[0].ChannelID, at)
-	checkHistorySearch(t, err)
-	insert, err := tx.PrepareContext(ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,thread_id,sender_id,source_kind,
-		content,reply_to_message_id,quote_excerpt,quoted_source_kind,created_at) VALUES(?,?,?,?,?,?,'local_user_chat',?,?,?,?,?)`)
+	insert, err := tx.PrepareContext(ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,sender_id,source_kind,
+		content,reply_to_message_id,quote_excerpt,quoted_source_kind,created_at) VALUES(?,?,?,?,?,'local_user_chat',?,?,?,?,?)`)
 	checkHistorySearch(t, err)
 	defer insert.Close()
 	distribution := [...]int{0, 0, 0, 0, 0, 1, 1, 2, 3, 4}
@@ -324,19 +306,8 @@ func seedHistorySearch(t testing.TB, path string, count int) {
 		if i == 211 {
 			reply, quote, source = "search-message-201", "验收计划", "local_user_chat"
 		}
-		_, err := insert.ExecContext(ctx, i, fmt.Sprintf("search-message-%d", i), c.ProjectID, c.ChannelID, c.ThreadID,
+		_, err := insert.ExecContext(ctx, i, fmt.Sprintf("search-message-%d", i), c.ProjectID, c.ChannelID,
 			domain.LocalUser, historySearchFixtureText(i, channel), reply, quote, source, at)
-		checkHistorySearch(t, err)
-	}
-	for _, correction := range []struct{ id, target, command, previous, effective string }{
-		{"search-correction-1", "search-message-211", "search-message-212", "search-thread-a", "search-thread-reclassified"},
-		{"search-correction-2", "search-message-301", "search-message-302", "search-thread-a", "search-thread-reclassified"},
-		{"search-correction-3", "search-message-301", "search-message-303", "search-thread-reclassified", "search-thread-a"},
-	} {
-		_, err := tx.ExecContext(ctx, `INSERT INTO thread_corrections(id,project_id,channel_id,command_message_id,target_message_id,
-			original_thread_id,previous_thread_id,effective_thread_id,created_at) VALUES(?,?,?,?,?,'search-thread-a',?,?,?)`,
-			correction.id, channels[0].ProjectID, channels[0].ChannelID, correction.command, correction.target,
-			correction.previous, correction.effective, at)
 		checkHistorySearch(t, err)
 	}
 	checkHistorySearch(t, tx.Commit())

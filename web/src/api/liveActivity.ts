@@ -21,6 +21,7 @@ export type LiveRunActivity = {
   turn_id: string;
   member_id: string;
   attempt_id?: string;
+  steerable?: boolean;
   sequence: number;
   text: string;
   cropped: boolean;
@@ -51,6 +52,7 @@ export function applyLiveActivity(runs: ReadonlyMap<string, LiveRunActivity>, da
       (frame.base_sequence !== undefined && !Number.isSafeInteger(frame.base_sequence)) ||
       (frame.attempt_id !== undefined && typeof frame.attempt_id !== "string") ||
       (frame.member_id !== undefined && typeof frame.member_id !== "string") ||
+      (frame.steerable !== undefined && typeof frame.steerable !== "boolean") ||
       (frame.closed !== undefined && typeof frame.closed !== "boolean") ||
       (frame.replace !== undefined && typeof frame.replace !== "boolean") ||
       (frame.cropped !== undefined && typeof frame.cropped !== "boolean") ||
@@ -72,6 +74,7 @@ export function applyLiveActivity(runs: ReadonlyMap<string, LiveRunActivity>, da
     turn_id: frame.turn_id,
     member_id: frame.member_id ?? previous?.member_id ?? "",
     attempt_id: frame.attempt_id ?? previous?.attempt_id,
+    steerable: !frame.closed && (frame.steerable ?? previous?.steerable),
     sequence: frame.sequence,
     text: frame.closed ? "" : text.slice(-4096),
     cropped: !frame.closed && (frame.cropped ?? (!frame.replace && !!previous?.cropped || text.length > 4096)),

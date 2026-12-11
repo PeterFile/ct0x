@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ type darwinModelFixtureReply struct {
 	schemaFields    []string
 	expectedContent []string
 	withheldContent []string
+	inputSequence   []string
 }
 
 func TestDarwinInstalledMessageRoute(t *testing.T) {
@@ -64,8 +66,56 @@ func TestDarwinInstalledMessageRoute(t *testing.T) {
 	})
 }
 
+func TestDarwinInstalledCodexRoutePool(t *testing.T) {
+	first, second := "fixture-first-routing-source", "fixture-second-routing-source"
+	fixture := darwinModelFixtureReply{
+		proposal: `{"value":"fixture"}`, schemaFields: []string{"value"}, inputSequence: []string{first, second},
+	}
+	runDarwinInstalledModel(t, fixture, "pool", func(ctx context.Context, prepare func(context.Context) (routeLaunch, error)) error {
+		var starts int
+		pool := newProtectedRoutePool()
+		setup := codexProtectedRoute(func(lifetime context.Context) (routeLaunch, error) {
+			starts++
+			return prepare(lifetime)
+		})
+		defer func() {
+			if err := pool.close(); err != nil {
+				t.Error(err)
+			}
+		}()
+
+		var previous domain.ProcessIdentity
+		for _, marker := range fixture.inputSequence {
+			reply, err := pool.run(ctx, protectedModelRequest{
+				prompt: marker, instructions: "Return a JSON object for this synthetic routing test.",
+				maxOutput: 128,
+				schema:    []byte(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`),
+			}, setup)
+			if err != nil || reply.state != domain.CompactionCompleted || reply.text != fixture.proposal || pool.worker == nil {
+				return fmt.Errorf("protected route did not complete: state=%q error=%w", reply.state, err)
+			}
+			identity := pool.worker.wire.identity
+			if previous != (domain.ProcessIdentity{}) && identity != previous {
+				return errors.New("second routing request did not reuse the original process")
+			}
+			previous = identity
+		}
+		if starts != 1 || pool.worker.uses != 2 {
+			return fmt.Errorf("process starts=%d distinct temporary sessions=%d", starts, pool.worker.uses)
+		}
+		t.Logf("model requests=2, process starts=1, distinct temporary sessions=2")
+		if err := pool.close(); err != nil {
+			return err
+		}
+		if err := syscall.Kill(-previous.PGID, 0); !errors.Is(err, syscall.ESRCH) {
+			return fmt.Errorf("pool close left a route process: %v", err)
+		}
+		return nil
+	})
+}
+
 func TestDarwinInstalledSummaryModel(t *testing.T) {
-	scope := domain.Scope{ProjectID: "fixture-private-summary-project", ChannelID: "fixture-private-summary-channel", ThreadID: "fixture-private-summary-topic"}
+	scope := domain.Scope{ProjectID: "fixture-private-summary-project", ChannelID: "fixture-private-summary-channel"}
 	prior := contextpack.Source{Scope: scope, ID: "fixture-private-summary-prior", Sequence: 8}
 	current := contextpack.Source{Scope: scope, ID: "fixture-private-summary-current", Sequence: 13}
 	snapshot := contextpack.SummarySnapshot{Scope: scope, SessionID: "fixture-private-summary-session", Generation: "fixture-private-summary-generation",
@@ -269,6 +319,20 @@ func darwinRouteModelFixture(t *testing.T, access, mode string, reply darwinMode
 			return
 		}
 		n := posts.Add(1)
+		if len(reply.inputSequence) > 0 {
+			if n > int32(len(reply.inputSequence)) || !bytes.Contains(body, []byte(reply.inputSequence[n-1])) {
+				t.Error("routing request lost its source")
+				http.Error(w, "invalid fixture input", http.StatusBadRequest)
+				return
+			}
+			for index, previous := range reply.inputSequence {
+				if index != int(n)-1 && bytes.Contains(body, []byte(previous)) {
+					t.Error("routing request carried another request's source")
+					http.Error(w, "invalid fixture input", http.StatusBadRequest)
+					return
+				}
+			}
+		}
 		if mode == "unauthorized" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)

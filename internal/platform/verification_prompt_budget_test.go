@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -48,7 +49,7 @@ func TestVerificationRequestRejectsOversizedTextBeforeQueue(t *testing.T) {
 	if len(checks.Items) != 0 {
 		t.Fatalf("oversized text created verification records: %+v", checks.Items)
 	}
-	scope := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID, ThreadID: f.task.ThreadID}
+	scope := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID}
 	history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: "安排独立验证"})
 	if err != nil || len(history.Items) != 0 {
 		t.Fatalf("budget rejection left a verification notice: %+v, %v", history.Items, err)
@@ -66,7 +67,11 @@ func TestVerificationRequestBudgetUsesRenderedContextAndReplays(t *testing.T) {
 	description := strings.Repeat("d", 60<<10)
 	f := collaborationSetupWithDescription(t, false, description)
 	owner := f.next(t)
-	defer close(owner.release)
+	defer func() {
+		if owner.release != nil {
+			close(owner.release)
+		}
+	}()
 	path := f.path()
 	var sub domain.Submission
 	const summary = "普通文字交付，可逐项复核"
@@ -90,15 +95,28 @@ func TestVerificationRequestBudgetUsesRenderedContextAndReplays(t *testing.T) {
 	f.waitForSettled(t, identity.TurnID)
 
 	constraint := "约束：" + strings.Repeat("<", 900)
-	confirmed := f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RoutePublic, Content: constraint}, key("late confirmed constraint")).Message
-	f.seedThreadFact(t, confirmed, domain.ThreadConstraint, 4)
+	var input domain.TaskWorkInput
+	sliceRequest(t, f.server.Handler, "POST", path+"/work-inputs", domain.WorkInput{
+		Content: constraint, Constraint: constraint,
+	}, "add-rendered-budget-constraint", http.StatusCreated, &input)
+	close(owner.release)
+	owner.release = nil
+	owner = f.next(t)
+	f.confirmTaskInput(t, owner, input)
+	var revised domain.Submission
+	sliceRequest(t, f.server.Handler, "POST", path+"/submissions", domain.SubmissionInput{
+		AttemptID: owner.identity.AttemptID, Summary: summary,
+	}, "submit-expanded-context", http.StatusCreated, &revised)
+	if revised.TaskRevision != input.TaskRevision || revised.TaskRevision <= sub.TaskRevision {
+		t.Fatalf("the expanded context belongs to a new task revision: input=%d old=%d new=%d", input.TaskRevision, sub.TaskRevision, revised.TaskRevision)
+	}
 	replay := response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
 	if replay.ID != first.ID {
 		t.Fatalf("the previous key did not replay its verification: %+v, want %s", replay, first.ID)
 	}
 	var problem struct{ Error domain.Problem }
 	sliceRequest(t, f.server.Handler, "POST", path+"/verification-requests", domain.VerificationRequestInput{
-		SubmissionID: sub.ID, VerifierMemberID: f.child.ID,
+		SubmissionID: revised.ID, VerifierMemberID: f.child.ID,
 	}, "verify-with-expanded-context", http.StatusPreconditionFailed, &problem)
 	if problem.Error.Code != domain.PreconditionFailed || !strings.Contains(problem.Error.Message, "约束") {
 		t.Fatalf("missing expanded-context guidance: %+v", problem)
@@ -143,10 +161,30 @@ func TestQueuedVerificationRechecksRenderedBudgetAtLaunch(t *testing.T) {
 	f := newVerifierRuntimeFixture(t)
 	f.reprobe(t, domain.AccountLoggedIn, true)
 	first := response[domain.Verification](t, f.verificationRequest("verify-before-expanded-context"), http.StatusCreated)
+	var added []domain.Message
 	for i := range 13 {
 		content := fmt.Sprintf("补充约束：第 %d 项保留原始符号 %s", i+1, strings.Repeat("<", 900))
-		confirmed := f.message(t, domain.MessageInput{ThreadID: f.task.ThreadID, Routing: domain.RoutePublic, Content: content}, key(content)).Message
-		f.seedThreadFact(t, confirmed, domain.ThreadConstraint, 4)
+		added = append(added, storedVerificationSource(t, f.fixture, domain.MessageInput{Content: content}, key(content)))
+	}
+	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		head, err := tx.TaskFactHead(f.scope, f.task.ID)
+		if err != nil {
+			return err
+		}
+		for i, source := range added {
+			if _, err := tx.LinkTaskMessage(domain.TaskMessageLink{Scope: source.Scope, TaskID: f.task.ID, MessageID: source.ID,
+				LinkedBy: domain.LocalUser, Reason: "verification_budget_fixture", CreatedAt: source.CreatedAt}); err != nil {
+				return err
+			}
+			if err := tx.InsertContextFact(domain.ContextFact{Scope: source.Scope, TaskID: f.task.ID, TaskRevision: f.submission.TaskRevision,
+				Revision: head.Revision + int64(i) + 1, Kind: domain.FactConstraint, Content: source.Content,
+				SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: time.Now().UTC(), Slot: 4}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 	replay := response[domain.Verification](t, f.verificationRequest("verify-before-expanded-context"), http.StatusCreated)
 	if replay.ID != first.ID {

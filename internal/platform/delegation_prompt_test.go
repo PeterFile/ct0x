@@ -21,23 +21,8 @@ func TestDelegatedPromptUsesCurrentGoalScope(t *testing.T) {
 	const goalText = "按序归档白桦样本"
 	task, goal := delegationPromptChat(t, f, owner, goalText)
 	a := goal.Scope
-	b := f.publicTopicMessage(t, "新话题：其他样本", "其他样本", "other sample topic").Message.Scope
 
-	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-		at := time.Now().UTC()
-		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
-			return domain.ExecutionReceipt{}, err
-		}
-		if !req.SingleUse {
-			<-ctx.Done()
-		}
-		finished := time.Now().UTC()
-		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &finished}, nil
-	}
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	ownerReq := nextRun(t, f.p)
+	ownerReq := startDelegationPromptOwner(t, f)
 	var identity domain.ExecutionIdentity
 	waitFor(t, func() bool {
 		var err error
@@ -66,25 +51,22 @@ func TestDelegatedPromptUsesCurrentGoalScope(t *testing.T) {
 		return req, readDelegationPrompt(t, req, d)
 	}
 
-	_, visible := dispatch("清单有待复核的条目吗？", "delegate-visible-goal")
-	if visible.Title != task.Title {
-		t.Fatalf("delegation replaced the task title while its goal was in scope: got %q, want %q", visible.Title, task.Title)
+	firstReq, visible := dispatch("清单有待复核的条目吗？", "delegate-visible-goal")
+	if visible.Title != task.Title || !strings.Contains(firstReq.Prompt, goalText) {
+		t.Fatalf("delegation did not use the authorized goal: %s", firstReq.Prompt)
 	}
-	correctFactSource(t, f, goal, b)
+	const noise = "与任务无关的频道讨论"
+	f.message(t, domain.MessageInput{Content: noise, RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("unlinked conversation"))
 	historical, err := f.s.Task(f.ctx, a, task.ID)
 	if err != nil || historical.Mandate == nil || historical.Title != task.Title || historical.Description != task.Description ||
 		historical.Mandate.Objective != task.Title || historical.Mandate.Description != task.Description {
-		t.Fatalf("thread correction changed the historical task or mandate: %+v, %v", historical, err)
+		t.Fatalf("channel discussion changed the authorized task or mandate: %+v, %v", historical, err)
 	}
 
 	req, corrected := dispatch("登记时间有漏项吗？", "delegate-corrected-goal")
-	if strings.Contains(req.Prompt, goalText) || strings.Contains(req.Prompt, string(goal.ID)) {
-		t.Fatalf("delegate in the original topic received the moved goal: %q", corrected.Title)
+	if corrected.Title != task.Title || !strings.Contains(req.Prompt, goalText) || strings.Contains(req.Prompt, noise) {
+		t.Fatalf("delegation did not retain the authorized goal without unrelated chat: %s", req.Prompt)
 	}
-	if corrected.Title != delegationStartRequest {
-		t.Fatalf("delegation omitted the task's still-visible request: got %q, want %q", corrected.Title, delegationStartRequest)
-	}
-	t.Logf("delegated titles before and after correction: %q, %q", visible.Title, corrected.Title)
 }
 
 func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
@@ -92,6 +74,7 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 	f := newFixture(t)
 	owner := f.member(t, "清单负责人", domain.Permanent)
 	delegate := f.member(t, "清单复核成员", domain.Permanent)
+	overflowDelegate := f.member(t, "预算复核成员", domain.Permanent)
 	task, goal := delegationPromptChat(t, f, owner, "核对样本清单")
 
 	const artifactName = "样本记录"
@@ -121,22 +104,19 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := f.s.Start(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	nextRun(t, f.p)
-	ownerRun := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
+	startDelegationPromptOwner(t, f)
+	ownerRun := waitProviderRun(t, f, owner.ID, domain.RunRunning)
 	if ownerRun.Attempt == nil || ownerRun.Attempt.TaskID != task.ID {
 		t.Fatalf("expected an owner attempt for the delegated task: %+v", ownerRun)
 	}
 
 	h := sliceRoutes(t, f)
 	path := channelAPI(f.scope) + "/tasks/" + string(task.ID) + "/delegations"
-	dispatch := func(question, idem string, pins []domain.ArtifactRef) domain.WorkDelegation {
+	dispatch := func(recipient domain.ID, question, idem string, pins []domain.ArtifactRef) domain.WorkDelegation {
 		var d domain.WorkDelegation
-		sliceRequest(t, h, http.MethodPost, path, domain.DelegationInput{DelegateMemberID: delegate.ID, Question: question, Artifacts: pins},
+		sliceRequest(t, h, http.MethodPost, path, domain.DelegationInput{DelegateMemberID: recipient, Question: question, Artifacts: pins},
 			idem, http.StatusCreated, &d)
-		if d.TaskID != task.ID || d.TaskRevision != task.Revision || d.Question != question || !slices.Equal(d.Artifacts, pins) {
+		if d.TaskID != task.ID || d.TaskRevision != task.Revision || d.Question != question || d.DelegateMemberID != recipient || !slices.Equal(d.Artifacts, pins) {
 			t.Fatalf("delegation did not retain all %d pinned references and its question", len(pins))
 		}
 		return d
@@ -144,7 +124,7 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 
 	const question = "请复核全部固定版本。"
 	pins := refs[:650]
-	sample := dispatch(question, "measure-delegation-packet", pins)
+	sample := dispatch(delegate.ID, question, "measure-delegation-packet", pins)
 	sampleReq := nextRun(t, f.p)
 	readDelegationPrompt(t, sampleReq, sample)
 	remaining := limit - len(sampleReq.Prompt)
@@ -153,7 +133,7 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 	}
 
 	padded := question + strings.Repeat("样", remaining/len("样")) + strings.Repeat("a", remaining%len("样"))
-	exact := dispatch(padded, "delegate-at-budget", pins)
+	exact := dispatch(delegate.ID, padded, "delegate-at-budget", pins)
 	exactReq := nextRun(t, f.p)
 	readDelegationPrompt(t, exactReq, exact)
 	if len(exactReq.Prompt) != limit {
@@ -161,10 +141,10 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 	}
 	t.Logf("provider received a %d-byte prompt with all %d exact pinned references", len(exactReq.Prompt), len(pins))
 
-	oversized := dispatch(question, "delegate-over-budget", refs)
+	oversized := dispatch(overflowDelegate.ID, question, "delegate-over-budget", refs)
 	var outcome domain.AgentRun
 	waitFor(t, func() bool {
-		page, err := f.s.AgentRuns(f.ctx, goal.Scope, delegate.ID, domain.PageQuery{})
+		page, err := f.s.AgentRuns(f.ctx, goal.Scope, overflowDelegate.ID, domain.PageQuery{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,22 +169,53 @@ func TestDelegatedPromptHonorsByteBudget(t *testing.T) {
 	t.Logf("oversized delegation receipt: %s (%s)", outcome.State, outcome.Receipt.Reason)
 }
 
+func startDelegationPromptOwner(t *testing.T, f fixture) domain.RunRequest {
+	t.Helper()
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		if !req.SingleUse {
+			<-ctx.Done()
+		}
+		finished := time.Now().UTC()
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &finished}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	return nextRun(t, f.p)
+}
+
 const delegationStartRequest = "按刚才讨论的开始做"
 
 func delegationPromptChat(t *testing.T, f fixture, owner domain.Member, text string) (domain.Task, domain.Message) {
 	t.Helper()
-	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowAutoText: true,
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
 		AllowPreparation: true, DiscussionBudget: 4}, key("delegation prompt policy")); err != nil {
 		t.Fatal(err)
 	}
-	topic := f.publicTopicMessage(t, "新话题：样本整理", "样本整理", "sample topic").Message
-	goal := f.message(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: "目标：" + text, Routing: domain.RoutePublic}, key("sample goal")).Message
-	f.seedThreadFact(t, goal, domain.ThreadGoal, 0)
-	start := f.routedMessage(t, domain.MessageInput{ThreadID: topic.ThreadID, Content: delegationStartRequest,
-		RecipientMemberIDs: []domain.ID{owner.ID}}, key("start sample task"), fixtureRouteSpec{Intent: routeproposal.BeginWork, Goal: text})
+	goal := f.message(t, domain.MessageInput{Content: "目标：" + text, RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("sample goal")).Message
+	start := f.routedMessage(t, domain.MessageInput{Content: delegationStartRequest, ReplyToMessageID: goal.ID}, key("start sample task"), fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: text, SpeakerNames: []string{owner.Name}, ObjectiveText: goal.Content})
 	task, _ := approveDirectoryFixtureStart(t, libraryAPI(t, f), start, nil, "approve-sample-task")
-	if !strings.Contains(task.Title, text) || !strings.Contains(task.Description, text) {
-		t.Fatalf("chat did not admit a task with the historical goal: %+v", task)
+	if task.Assignment == nil || task.Assignment.MemberID != owner.ID || !strings.Contains(task.Title, text) || !strings.Contains(task.Description, text) {
+		t.Fatalf("chat did not bind the owner and original goal: %+v", task)
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		last, err := r.TaskMessageTail(goal.Scope, task.ID)
+		if err != nil {
+			return err
+		}
+		links, err := r.TaskMessages(goal.Scope, task.ID, 0, last)
+		if err == nil && !slices.ContainsFunc(links, func(link domain.TaskMessage) bool {
+			return link.Message.ID == goal.ID && link.Message.Content == goal.Content
+		}) {
+			t.Fatalf("approved task has no link to the original goal: %+v", links)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	return task.Task, goal
 }

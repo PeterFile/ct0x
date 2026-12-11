@@ -189,7 +189,7 @@ func TestVerificationAvailabilityTracksAccountAndMCPRoute(t *testing.T) {
 	if len(checks.Items) != 0 {
 		t.Fatalf("ineligible verification left %d records", len(checks.Items))
 	}
-	scope := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID, ThreadID: f.task.ThreadID}
+	scope := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID}
 	history, err := f.s.History(f.ctx, scope, domain.HistoryQuery{Text: "安排独立验证"})
 	if err != nil || len(history.Items) != 0 {
 		t.Fatalf("ineligible verification published %d notices: %v", len(history.Items), err)

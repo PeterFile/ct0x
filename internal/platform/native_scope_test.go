@@ -54,7 +54,7 @@ func (r nativeScopeReader) resolveExecutionRoot(node domain.ExecutionNodeID, pat
 	}
 	return localNodeRoot(path)
 }
-func (r nativeScopeReader) DirectoryConstraintSources(domain.Scope, domain.ID) ([]domain.ThreadFact, error) {
+func (r nativeScopeReader) DirectoryConstraintSources(domain.Scope, domain.ID) ([]domain.ContextFact, error) {
 	return nil, nil
 }
 
@@ -71,8 +71,8 @@ func newNativeScopeReader(t *testing.T) (nativeScopeReader, run) {
 	source, sourceKey := resolve()
 	input, inputKey := resolve()
 	checkout, checkoutKey := resolve()
-	scope := domain.Scope{ProjectID: "project", ChannelID: "channel", ThreadID: "topic"}
-	turn := domain.Turn{ID: "turn", Scope: scope, MemberID: "member", WakeupID: "wake", DeliveryID: "delivery",
+	scope := domain.Scope{ProjectID: "project", ChannelID: "channel"}
+	turn := domain.Turn{ID: "turn", Scope: scope, TaskID: "task", MemberID: "member", WakeupID: "wake", DeliveryID: "delivery",
 		ClaimToken: "claim", State: domain.RunStarting}
 	member := domain.Member{ID: turn.MemberID, Status: domain.MemberActive, MemberInput: domain.MemberInput{ProviderID: "pi"}}
 	attempt := domain.Attempt{ID: "attempt", TurnID: turn.ID, TaskID: "task", AssignmentID: "assignment",
@@ -81,11 +81,14 @@ func newNativeScopeReader(t *testing.T) (nativeScopeReader, run) {
 		AssignmentID: attempt.AssignmentID, AttemptID: attempt.ID, DeliveryID: turn.DeliveryID,
 		UseWorktree: true, BaseCommit: attempt.Worktree.BaseCommit, Reason: "start_attempt", State: domain.WakeupClaimed}
 	task := domain.TaskDetails{
-		Task: domain.Task{ID: attempt.TaskID, ActiveAttemptID: attempt.ID, Revision: attempt.TaskRevision, Status: domain.TaskOpen,
+		Task: domain.Task{ID: attempt.TaskID, ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
+			ActiveAttemptID: attempt.ID, Revision: attempt.TaskRevision, Status: domain.TaskOpen,
 			TaskInput: domain.TaskInput{Kind: domain.CodingTask, WorkspaceWrite: true}},
-		Mandate: &domain.Mandate{ID: "mandate", Scope: scope, AssigneeMemberID: member.ID, AuthorityKind: domain.PolicyAuthority,
+		Mandate: &domain.Mandate{ID: "mandate", Scope: scope, TaskID: attempt.TaskID, TaskRevision: attempt.TaskRevision,
+			AssigneeMemberID: member.ID, AuthorityKind: domain.PolicyAuthority, AuthorityGeneration: 1,
 			PolicyRevision: 3, Status: domain.MandateActive, GrantIDs: []domain.ID{"input", "source"}},
-		Assignment: &domain.Assignment{ID: attempt.AssignmentID, MandateID: "mandate", MemberID: member.ID, Status: domain.AssignmentActive},
+		Assignment: &domain.Assignment{ID: attempt.AssignmentID, ProjectID: scope.ProjectID, ChannelID: scope.ChannelID,
+			TaskID: attempt.TaskID, MandateID: "mandate", MemberID: member.ID, Status: domain.AssignmentActive},
 	}
 	project := domain.Project{ID: scope.ProjectID, NodeID: "local", ProjectInput: domain.ProjectInput{RootPath: source}}
 	grants := map[domain.ID]domain.WorkspaceGrant{
@@ -163,13 +166,21 @@ func TestNativeExecutionScopeRejectsStaleAuthorization(t *testing.T) {
 		{"cancelled", func(r *nativeScopeReader) { r.turn.State = domain.RunCancelRequested }, domain.PreconditionFailed},
 		{"old claim token", func(r *nativeScopeReader) { r.turn.ClaimToken = "next" }, domain.PreconditionFailed},
 		{"old attempt", func(r *nativeScopeReader) { r.task.ActiveAttemptID = "next" }, domain.PreconditionFailed},
-		{"scope changed", func(r *nativeScopeReader) { r.claims[0].ThreadID = "other" }, domain.PreconditionFailed},
+		{"turn moved to another task", func(r *nativeScopeReader) { r.turn.TaskID = "other" }, domain.PreconditionFailed},
+		{"mandate from another task", func(r *nativeScopeReader) { r.task.Mandate.TaskID = "other" }, domain.PreconditionFailed},
+		{"mandate from another revision", func(r *nativeScopeReader) { r.task.Mandate.TaskRevision++ }, domain.PreconditionFailed},
+		{"scope changed", func(r *nativeScopeReader) { r.claims[0].ChannelID = "other" }, domain.PreconditionFailed},
 		{"policy changed", func(r *nativeScopeReader) { r.policy.Revision++ }, domain.PreconditionFailed},
 		{"revoked input", func(r *nativeScopeReader) {
 			g := r.grants["input"]
 			g.Status = domain.GrantRevoked
 			r.grants[g.ID] = g
-		}, domain.Forbidden},
+		}, domain.PreconditionFailed},
+		{"source grant downgraded", func(r *nativeScopeReader) {
+			g := r.grants["source"]
+			g.GrantInput.Scope = domain.ReadOnly
+			r.grants[g.ID] = g
+		}, domain.PreconditionFailed},
 		{"no write claim", func(r *nativeScopeReader) { r.claims = nil }, domain.Forbidden},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

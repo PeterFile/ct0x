@@ -15,17 +15,17 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestQueuedWriteRequiresCurrentScopedObjective(t *testing.T) {
+func TestQueuedWriteRevalidatesDirectoryGrant(t *testing.T) {
 	const begin = "按刚才讨论的开始做"
 	for _, tc := range []struct {
-		name, request             string
-		move, manual, wantExecute bool
+		name, request               string
+		revoke, manual, wantExecute bool
 	}{
-		{name: "sole objective moved", request: begin, move: true},
+		{name: "grant revoked", request: begin, revoke: true},
 		{name: "objective unchanged", request: begin, wantExecute: true},
-		{name: "independent instruction survives", request: begin + "。请修改文件。", move: true, wantExecute: true},
+		{name: "independent instruction", request: begin + "。请修改文件。", wantExecute: true},
 		{name: "valid manual approval", request: begin, manual: true, wantExecute: true},
-		{name: "approved sole objective moved", request: begin, move: true, manual: true},
+		{name: "approved grant revoked", request: begin, revoke: true, manual: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -35,7 +35,7 @@ func TestQueuedWriteRequiresCurrentScopedObjective(t *testing.T) {
 			path := channelAPI(f.scope)
 			send := func(idem string, input domain.MessageInput, spec fixtureRouteSpec) domain.MessageResult {
 				t.Helper()
-				return libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(api, spec), http.MethodPost, path+"/messages", idem, "", input), http.StatusCreated)
+				return libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(f, api, spec), http.MethodPost, path+"/messages", idem, "", input), http.StatusCreated)
 			}
 			writeSpec := fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant)
 			proposed := send("post-objective", domain.MessageInput{Content: "目标：修改文件"}, writeSpec)
@@ -43,25 +43,25 @@ func TestQueuedWriteRequiresCurrentScopedObjective(t *testing.T) {
 				t.Fatalf("initial objective must wait for authorization: %+v", proposed)
 			}
 			goal := proposed.Message
-			other := f.publicTopicMessage(t, "新话题：独立资料", "独立资料", "write destination").Message
 			if !tc.manual {
 				if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite,
 					Enabled: true, AllowWorkspaceChanges: true}, key("allow scoped writes")); err != nil {
 					t.Fatal(err)
 				}
 			}
-			input := domain.MessageInput{ThreadID: goal.ThreadID, Content: tc.request, ReplyToMessageID: goal.ID}
-			spec := fixtureRouteSpec{Intent: routeproposal.BeginWork}
+			input := domain.MessageInput{Content: tc.request, ReplyToMessageID: goal.ID}
+			spec := writeSpec
+			spec.ObjectiveText = goal.Content
 			if tc.request != begin {
 				input.ReplyToMessageID = ""
 				spec = writeSpec
 			}
 			requested := send("start-from-discussion", input, spec)
-			if other.ThreadID == goal.ThreadID || requested.Message.Scope != goal.Scope {
-				t.Fatal("test did not create two distinct topics with the start request in the origin")
+			if requested.Message.Scope != goal.Scope {
+				t.Fatal("test sent the start request outside the source channel")
 			}
 			task := requested.Task
-			if spec.Intent == routeproposal.BeginWork {
+			if requested.Decision != nil {
 				work, _ := approveDirectoryFixtureStart(t, api, requested, &grant, "approve-scoped-write")
 				task = &work.Task
 			} else if task == nil || requested.Decision != nil {
@@ -86,20 +86,9 @@ func TestQueuedWriteRequiresCurrentScopedObjective(t *testing.T) {
 			}); err != nil || wakeID == "" {
 				t.Fatalf("initial isolated wakeup = %q, %v", wakeID, err)
 			}
-			if tc.move {
-				libraryResponse[domain.ThreadCorrection](t, libraryRequest(t, api, http.MethodPost, path+"/threads/corrections", "move-just-the-objective", "",
-					domain.ThreadCorrectionInput{MessageID: goal.ID, ThreadID: other.ThreadID}), http.StatusCreated)
-				if err := f.db.View(f.ctx, func(r domain.Reader) error {
-					if _, err := r.Message(goal.Scope, goal.ID); !errors.Is(err, domain.NotFound) {
-						t.Errorf("moved objective remained in topic A: %v", err)
-					}
-					if _, err := r.Message(other.Scope, goal.ID); err != nil {
-						t.Errorf("moved objective is missing from topic B: %v", err)
-					}
-					_, err := r.Message(goal.Scope, requested.Message.ID)
-					return err
-				}); err != nil {
-					t.Fatalf("the start request did not remain in topic A: %v", err)
+			if tc.revoke {
+				if _, err := f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke queued write")); err != nil {
+					t.Fatal(err)
 				}
 			}
 			finish := make(chan struct{})
@@ -144,7 +133,7 @@ func TestQueuedWriteRequiresCurrentScopedObjective(t *testing.T) {
 					t.Fatalf("suppressed write left %d runs, %d attempts, %d provider starts, and disk status %v: %v",
 						len(runs.Items), len(attempts.Items), len(f.p.runs), diskErr, err)
 				}
-				manual := libraryRequest(t, api, http.MethodPost, path+"/tasks/"+string(task.ID)+"/attempts", "manual-attempt-after-correction", "", domain.AttemptInput{})
+				manual := libraryRequest(t, api, http.MethodPost, path+"/tasks/"+string(task.ID)+"/attempts", "manual-attempt-after-revocation", "", domain.AttemptInput{})
 				if manual.Code != http.StatusPreconditionFailed {
 					t.Errorf("manual attempt with stale authorization returned HTTP %d, want 412", manual.Code)
 				}
@@ -183,59 +172,6 @@ func TestQueuedWriteRequiresCurrentScopedObjective(t *testing.T) {
 				t.Fatalf("current scoped write returned grant %t, %d claims and %d operations, file %t: %v", hasGrant, len(claims), len(run.Operations), string(stored) == content, err)
 			}
 			t.Log("current scoped authority started the offline provider and produced one claimed, receipted directory write")
-		})
-	}
-}
-
-func TestTopicWriteApprovalRequiresCurrentScopedObjective(t *testing.T) {
-	for _, scenario := range []string{"pending approval", "approved recurring policy"} {
-		t.Run(scenario, func(t *testing.T) {
-			f := newFixture(t)
-			api := libraryAPI(t, f)
-			worker := f.member(t, "目录写入成员", domain.Permanent)
-			grant := fixtureProjectDirectoryGrant(t, f, worker.ID, domain.ReadWrite, "approval directory")
-			request := f.routedMessage(t, domain.MessageInput{Content: "目标：修改文件"}, key("write goal"),
-				fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceWrite, grant))
-			goal := request.Message
-			destination := f.publicTopicMessage(t, "新话题：移动后的说明", "移动后的说明", "new topic").Message
-			if request.Decision == nil || request.Task != nil || request.Decision.Question.PolicyOperation != domain.WorkspaceWrite {
-				t.Fatal("expected an approval preview for a write into the original topic")
-			}
-			choice := slices.IndexFunc(request.Decision.Question.Options, func(option domain.DecisionOption) bool {
-				return option.Effect == "authorize_permanent" && option.GrantID == grant.ID
-			})
-			if choice < 0 {
-				t.Fatal("the initial valid request did not offer recurring topic authority")
-			}
-			path := "/api/v1/me/decisions/" + string(request.Decision.ID) + "/answer"
-			answer := domain.AnswerInput{Version: request.Decision.Version, OptionIndex: &choice}
-			if scenario == "approved recurring policy" {
-				approved := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, path, "approve-recurring-policy", "", answer), http.StatusOK)
-				if approved.Status != domain.DecisionAnswered {
-					t.Fatalf("valid recurring approval returned %q", approved.Status)
-				}
-				preview, err := f.s.PreviewPolicy(f.ctx, goal.Scope, domain.PolicyPreviewInput{Operation: domain.WorkspaceWrite, MemberID: worker.ID})
-				if err != nil || !preview.Eligible || !slices.Equal(preview.GrantIDs, []domain.ID{grant.ID}) {
-					t.Fatalf("valid recurring approval did not activate the chosen directory: %+v, %v", preview, err)
-				}
-			}
-			_, err := f.s.CorrectThread(f.ctx, f.scope, domain.ThreadCorrectionInput{MessageID: goal.ID, ThreadID: destination.ThreadID}, key("move write goal"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if scenario == "pending approval" {
-				stale := libraryRequest(t, api, http.MethodPost, path, "approve-after-correction", "", answer)
-				p, policyErr := f.s.Policy(f.ctx, goal.Scope)
-				tasks, taskErr := f.s.Tasks(f.ctx, goal.Scope, domain.PageQuery{})
-				if err := errors.Join(policyErr, taskErr); err != nil || stale.Code != http.StatusPreconditionFailed || p.TopicWrite != nil || len(tasks.Items) != 0 {
-					t.Errorf("stale approval returned HTTP %d, saved a recurring write rule %t and %d tasks: %v", stale.Code, p.TopicWrite != nil, len(tasks.Items), err)
-				}
-				return
-			}
-			preview, err := f.s.PreviewPolicy(f.ctx, goal.Scope, domain.PolicyPreviewInput{Operation: domain.WorkspaceWrite, MemberID: worker.ID})
-			if err != nil || preview.Eligible || len(preview.GrantIDs) != 0 {
-				t.Errorf("recurring write rule inherited stale objective authority: %+v, %v", preview, err)
-			}
 		})
 	}
 }

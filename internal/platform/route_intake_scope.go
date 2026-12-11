@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -13,11 +12,12 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-type routeTopic struct {
-	ID     domain.ID
-	Title  string
-	Goal   string
-	Policy string
+type routeTask struct {
+	ID       domain.ID
+	Title    string
+	Goal     string
+	Revision int64
+	Status   domain.TaskStatus
 }
 
 type routeSpeaker struct {
@@ -25,7 +25,6 @@ type routeSpeaker struct {
 	Kind     routeproposal.SpeakerKind
 	Name     string
 	Role     string
-	ThreadID domain.ID
 	Identity string
 }
 
@@ -36,34 +35,29 @@ type routeRoot struct {
 }
 
 type routeTextSource struct {
-	ID       domain.ID
-	Text     string
-	Revision int64
+	ID   domain.ID
+	Text string
 }
 
 type routeContextSource struct {
-	routeTextSource
-	TopicID domain.ID
-	Kind    domain.SourceKind
+	ID   domain.ID
+	Kind domain.SourceKind
+	Text string
 }
 
 type routeSnapshot struct {
-	Project         routeproposal.Project
-	ProjectRoot     string
-	ChannelPolicy   string
-	TimelinePolicy  string
-	ExplicitThread  domain.ID
-	Quote           domain.Message
-	QuoteRevision   int64
-	GrantGeneration [2]int64
-	Recipients      []domain.ID
-	Topics          []routeTopic
-	Speakers        []routeSpeaker
-	Roots           []routeRoot
-	TextThread      domain.ID
-	TextSources     []routeTextSource
-	ContextBefore   string               `json:",omitempty"`
-	RecentContext   []routeContextSource `json:",omitempty"`
+	Project       routeproposal.Project
+	ProjectRoot   string
+	PolicyID      domain.ID
+	PolicyVersion int64
+	DefaultMember domain.ID
+	GrantVersion  [2]int64
+	Quote         domain.Message
+	Tasks         []routeTask
+	Speakers      []routeSpeaker
+	Roots         []routeRoot
+	TextSources   []routeTextSource
+	RecentContext []routeContextSource
 }
 
 func routeIdentity(input any) string {
@@ -77,142 +71,56 @@ func loadRouteQuote(r domain.Reader, scope domain.Scope, id domain.ID) (domain.M
 	}
 	m, err := r.Message(scope, id)
 	if err != nil {
-		return domain.Message{}, err
+		return m, err
 	}
-	return m, nil
+	msgs := []domain.Message{m}
+	_, err = sanitizePreparationMessages(r, scope, msgs)
+	return msgs[0], err
 }
 
-func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.MessageInput, contextBefore string) (snap routeSnapshot, err error) {
-	channel := domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}
-	if _, err := r.Channel(channel); err != nil {
-		return snap, err
-	}
-	project, err := r.Project(channel.ProjectID)
-	if err != nil {
-		return snap, err
-	}
-	p, err := policy(r, channel)
-	if err != nil {
-		return snap, err
-	}
+func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup chatRouteSetup) (snap routeSnapshot, err error) {
+	project, p, node := setup.project, setup.policy, setup.node
 	snap.Project = routeproposal.Project{Name: clipRouteText(project.Name, 0, 120)}
 	snap.ProjectRoot = routeIdentity([2]string{project.RootPath, string(project.NodeID)})
 	if project.RootPath != "" {
 		snap.Project.DefaultRootLabel = "当前项目目录"
 	}
-	snap.ChannelPolicy = routeIdentity(p)
-	timeline, err := r.ThreadByKey(channel, "channel")
-	if err != nil && !errors.Is(err, domain.NotFound) {
-		return snap, err
-	}
-	if err == nil {
-		ts := channel
-		ts.ThreadID = timeline.ID
-		tp, err := policy(r, ts)
-		if err != nil {
-			return snap, err
-		}
-		snap.TimelinePolicy = routeIdentity(tp)
-	}
-	snap.ExplicitThread = scope.ThreadID
-	if in.ThreadID != "" {
-		if snap.ExplicitThread != "" && snap.ExplicitThread != in.ThreadID {
-			return snap, domain.Forbidden
-		}
-		snap.ExplicitThread = in.ThreadID
-	}
-	snap.Quote, err = loadRouteQuote(r, scope, in.ReplyToMessageID)
+	snap.PolicyID, snap.PolicyVersion = p.ID, p.Revision
+	snap.DefaultMember = setup.channel.DefaultChatMemberID
+	snap.Quote = setup.quote
+	snap.Quote.Content = clipRouteText(snap.Quote.Content, routeproposal.MaxQuoteBytes, 0)
+	snap.Quote.Route = nil
+	snap.GrantVersion, err = r.MessageRouteGrantGeneration(source.Scope)
 	if err != nil {
 		return snap, err
 	}
-	var quotedSource domain.Message
-	if snap.Quote.ID != "" {
-		quoted := []domain.Message{snap.Quote}
-		if _, err := sanitizePreparationMessages(r, scope, quoted); err != nil {
-			return snap, err
-		}
-		quotedSource, snap.Quote = quoted[0], quoted[0]
-		snap.Quote.Content = clipRouteText(snap.Quote.Content, routeproposal.MaxQuoteBytes, 0)
-		snap.Quote.Route = nil
-		snap.QuoteRevision, err = r.MessageRouteCorrectionRevision(channel, snap.Quote.ID)
-		if err != nil {
-			return snap, err
-		}
-	}
-	snap.GrantGeneration, err = r.MessageRouteGrantGeneration(channel)
+	tasks, err := r.ActiveTasks(source.Scope)
 	if err != nil {
 		return snap, err
 	}
-	candidateScope := channel
-	candidateScope.ThreadID = snap.ExplicitThread
-	if candidateScope.ThreadID == "" {
-		candidateScope.ThreadID = snap.Quote.EffectiveThreadID
+	for _, task := range tasks {
+		snap.Tasks = append(snap.Tasks, routeTask{ID: task.ID, Title: clipRouteText(task.Title, 0, 120),
+			Goal: clipRouteText(task.Description, 0, 400), Revision: task.Revision, Status: task.Status})
 	}
-	textScope := candidateScope
-	if textScope.ThreadID == "" {
-		textScope.ThreadID = timeline.ID
-	}
-	snap.TextThread = textScope.ThreadID
-	snap.Recipients, err = routeTrustedRecipients(r, candidateScope, in.RecipientMemberIDs, snap.Quote)
+	snap.Tasks = rankCandidates(snap.Tasks, routeproposal.MaxTaskCandidates, func(t routeTask) int {
+		if t.ID == source.TaskID || t.ID == setup.quote.TaskID {
+			return 8
+		}
+		return candidateScore(source.Content, t.ID, t.Title, t.Goal)
+	})
+	snap.Speakers, err = s.routeSpeakerCandidates(r, setup)
 	if err != nil {
 		return snap, err
 	}
-	mandatory := []domain.ID{snap.ExplicitThread, snap.Quote.EffectiveThreadID}
-	for i, id := range mandatory {
-		if id == "" || slices.Contains(mandatory[:i], id) {
-			continue
-		}
-		t, err := r.Thread(channel, id)
-		if err != nil {
-			return snap, err
-		}
-		ts := channel
-		ts.ThreadID = id
-		facts, err := r.ThreadState(ts, "")
-		if err != nil {
-			return snap, err
-		}
-		var goal string
-		for _, f := range facts {
-			if f.Kind == domain.ThreadGoal {
-				goal = f.Content
-				break
-			}
-		}
-		if err := snap.addTopic(r, channel, t, goal); err != nil {
-			return snap, err
-		}
-	}
-	if snap.ExplicitThread == "" {
-		topics, err := r.TopicCandidates(channel, domain.PageQuery{Limit: routeproposal.MaxTopicCandidates})
-		if err != nil {
-			return snap, err
-		}
-		for _, c := range topics.Items {
-			if len(snap.Topics) >= routeproposal.MaxTopicCandidates {
-				break
-			}
-			if slices.ContainsFunc(snap.Topics, func(t routeTopic) bool { return t.ID == c.ThreadID }) {
-				continue
-			}
-			t, err := r.Thread(channel, c.ThreadID)
-			if err != nil {
-				return snap, err
-			}
-			if err := snap.addTopic(r, channel, t, c.Goal); err != nil {
-				return snap, err
-			}
-		}
-	}
-	if err := s.loadRouteSpeakers(r, channel, project, p, &snap); err != nil {
-		return snap, err
-	}
-	grants, err := r.Grants(channel, domain.PageQuery{Limit: 40})
+	snap.Speakers = rankCandidates(snap.Speakers, routeproposal.MaxSpeakerCandidates, func(m routeSpeaker) int {
+		return candidateScore(source.Content, m.ID, m.Name, m.Role)
+	})
+	grants, err := r.Grants(source.Scope, domain.PageQuery{Limit: 40})
 	if err != nil {
 		return snap, err
 	}
 	for _, g := range grants.Items {
-		if g.Status != domain.GrantActive || g.NodeID != project.NodeID {
+		if g.Status != domain.GrantActive || g.NodeID != node.ID {
 			continue
 		}
 		snap.Roots = append(snap.Roots, routeRoot{ID: g.ID, Label: clipRouteText(filepath.Base(g.ResolvedRoot), 0, 120), Identity: routeIdentity(g)})
@@ -220,134 +128,111 @@ func (s *Service) routeSnapshot(r domain.Reader, scope domain.Scope, in domain.M
 			break
 		}
 	}
-	snap.ContextBefore = contextBefore
-	if snap.ContextBefore == "" {
-		page, err := r.History(channel, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 1}})
-		if err != nil {
-			return snap, err
-		}
-		snap.ContextBefore = "1"
-		if len(page.Items) != 0 {
-			snap.ContextBefore = strconv.FormatInt(page.Items[0].Sequence+1, 10)
-		}
-	}
-	if err := snap.loadRecentContext(r, textScope, in.Content, quotedSource); err != nil {
-		return snap, err
-	}
-	return snap, nil
+	return snap, snap.loadRecentContext(r, source, setup.quote)
 }
 
-func (snap *routeSnapshot) addTopic(r domain.Reader, channel domain.Scope, t domain.Thread, goal string) error {
-	channel.ThreadID = t.ID
-	p, err := policy(r, channel)
-	if err != nil {
-		return err
+func candidateScore(content string, id domain.ID, label, hint string) int {
+	content = strings.ToLower(content)
+	label, hint = strings.ToLower(label), strings.ToLower(hint)
+	score := 0
+	switch {
+	case strings.Contains(content, strings.ToLower(string(id))):
+		score += 4
+	case label != "" && strings.Contains(content, label):
+		score += 3
 	}
-	fence := routeIdentity(struct {
-		Thread domain.Thread
-		Policy domain.Policy
-	}{t, p})
-	snap.Topics = append(snap.Topics, routeTopic{ID: t.ID, Title: clipRouteText(t.Title, 0, 120), Goal: clipRouteText(goal, 0, 400), Policy: fence})
-	return nil
+	for _, term := range strings.FieldsFunc(content, func(r rune) bool {
+		return strings.ContainsRune(" \t\r\n，。；、：,.;:？！?!", r)
+	}) {
+		if utf8.RuneCountInString(term) >= 2 && (strings.Contains(label, term) || strings.Contains(hint, term)) {
+			return score + 1
+		}
+	}
+	return score
 }
 
-func (s *Service) loadRouteSpeakers(r domain.Reader, channel domain.Scope, project domain.Project, p domain.Policy, snap *routeSnapshot) error {
-	node, err := s.executionNode(project.NodeID)
-	if err != nil {
-		return nil
+func rankCandidates[T any](values []T, maximum int, score func(T) int) []T {
+	if len(values) <= maximum {
+		return values
 	}
-	members, err := r.Members(channel, domain.PageQuery{Limit: 48})
-	if err != nil {
-		return err
-	}
-	appendMember := func(m domain.Member, explicit bool) {
-		if len(snap.Speakers) == routeproposal.MaxSpeakerCandidates || slices.ContainsFunc(snap.Speakers, func(c routeSpeaker) bool { return c.ID == m.ID }) {
-			return
-		}
-		if m.TaskID != "" || m.Status != domain.MemberActive || (m.ThreadID != "" &&
-			!slices.ContainsFunc(snap.Topics, func(t routeTopic) bool { return t.ID == m.ThreadID })) {
-			return
-		}
-		status := s.nodeProviderStatus(node, m.ProviderID)
-		if !explicit && !canScheduleMemberOn(node.Transport, status, m.Model) {
-			return
-		}
-		snap.Speakers = append(snap.Speakers, routeSpeaker{ID: m.ID, Kind: routeproposal.MemberSpeaker, Name: clipRouteText(m.Name, 0, 120),
-			Role: clipRouteText(m.Role, 0, 400), ThreadID: m.ThreadID, Identity: routeIdentity(struct {
-				Member   domain.Member
-				Provider domain.ProviderSelection
-			}{m, status.Selection()})})
-	}
-	for _, id := range snap.Recipients {
-		m, err := r.Member(channel, id)
+	slices.SortStableFunc(values, func(a, b T) int { return score(b) - score(a) })
+	return values[:8]
+}
+
+func (s *Service) routeSpeakerCandidates(r domain.Reader, setup chatRouteSetup) ([]routeSpeaker, error) {
+	scope, p, node := setup.channelScope(), setup.policy, setup.node
+	var speakers []routeSpeaker
+	count := 0
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := r.Members(scope, q)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		appendMember(m, true)
-	}
-	for _, m := range members.Items {
-		appendMember(m, false)
-	}
-	if len(snap.Speakers) == routeproposal.MaxSpeakerCandidates || (p.ID != "" && (!p.Enabled || !p.AllowZeroMemberPreset)) {
-		return nil
-	}
-	profiles, err := r.Profiles(domain.PageQuery{Limit: 40})
-	if err != nil {
-		return err
-	}
-	for _, profile := range profiles.Items {
-		_, toolsUsable := profileTools(profile)
-		status := s.nodeProviderStatus(node, profile.ProviderID)
-		if profile.WorkspaceID != project.WorkspaceID || profile.ArchivedAt != nil || len(profile.PermissionRequirements) != 0 || !toolsUsable ||
-			!readyProvider(status) {
-			continue
+		count += len(page.Items)
+		for _, m := range page.Items {
+			if !s.eligibleChatMember(node, p, m) {
+				continue
+			}
+			status := s.nodeProviderStatus(node, m.ProviderID)
+			speakers = append(speakers, routeSpeaker{ID: m.ID, Kind: routeproposal.MemberSpeaker, Name: clipRouteText(m.Name, 0, 120),
+				Role: clipRouteText(m.Role, 0, 120), Identity: routeIdentity([2]any{m, status.Selection()})})
 		}
-		snap.Speakers = append(snap.Speakers, routeSpeaker{ID: profile.ID, Kind: routeproposal.ProfileSpeaker, Name: clipRouteText(profile.Name, 0, 120),
-			Role: clipRouteText(profile.Role, 0, 400), Identity: routeIdentity(struct {
-				Profile  domain.AgentProfile
-				Provider domain.ProviderSelection
-			}{profile, status.Selection()})})
-		if len(snap.Speakers) == routeproposal.MaxSpeakerCandidates {
+		if page.NextCursor == "" {
 			break
 		}
+		q.Before = page.NextCursor
 	}
-	return nil
-}
-
-func routeTrustedRecipients(r domain.Reader, scope domain.Scope, ids []domain.ID, quote domain.Message) ([]domain.ID, error) {
-	out := []domain.ID{}
-	for _, id := range ids {
-		if id == "" {
-			return nil, domain.Invalid
-		}
-		if slices.Contains(out, id) {
-			continue
-		}
-		m, err := r.Member(scope, id)
+	if len(speakers) != 0 || count >= max(p.MaxMembers, 1) || !allowPresetJoin(p) {
+		return speakers, nil
+	}
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := r.Profiles(q)
 		if err != nil {
 			return nil, err
 		}
-		if m.Status != domain.MemberActive || m.TaskID != "" {
-			return nil, domain.Conflict
+		for _, profile := range page.Items {
+			if !s.eligibleChatProfile(setup, profile) {
+				continue
+			}
+			status := s.nodeProviderStatus(node, profile.ProviderID)
+			speakers = append(speakers, routeSpeaker{ID: profile.ID, Kind: routeproposal.ProfileSpeaker, Name: clipRouteText(profile.Name, 0, 120),
+				Role: clipRouteText(profile.Role, 0, 120), Identity: routeIdentity([2]any{profile, status.Selection()})})
 		}
-		out = append(out, m.ID)
+		if page.NextCursor == "" {
+			return speakers, nil
+		}
+		q.Before = page.NextCursor
 	}
-	if len(out) == 0 && quote.SourceKind == domain.SourceMember {
-		m, err := r.Member(scope, quote.SenderID)
-		if err != nil && !errors.Is(err, domain.NotFound) {
-			return nil, err
+}
+
+func (s *Service) eligibleChatMember(node *executionNode, p domain.Policy, m domain.Member) bool {
+	return discussionMember(p, m) && canScheduleMemberOn(node.Transport, s.nodeProviderStatus(node, m.ProviderID), m.Model)
+}
+
+func (s *Service) chatRecipients(r domain.Reader, setup chatRouteSetup, ids []domain.ID) (members []domain.ID, unavailable bool, err error) {
+	members = make([]domain.ID, 0, len(ids))
+	for _, id := range ids {
+		member, err := r.Member(setup.channelScope(), id)
+		if errors.Is(err, domain.NotFound) {
+			unavailable = true
+			continue
 		}
-		if err == nil && m.Status == domain.MemberActive && m.TaskID == "" {
-			out = append(out, m.ID)
+		if err != nil {
+			return nil, false, err
 		}
+		if !s.eligibleChatMember(setup.node, setup.policy, member) {
+			unavailable = true
+			continue
+		}
+		members = append(members, id)
 	}
-	return out, nil
+	return members, unavailable, nil
 }
 
 func (snap routeSnapshot) modelRequest(content string) (routeproposal.Request, error) {
 	in := routeproposal.Input{Message: content, Project: snap.Project}
-	for _, t := range snap.Topics {
-		in.Topics = append(in.Topics, routeproposal.TopicCandidate{ID: t.ID, Title: t.Title, Goal: t.Goal})
+	for _, t := range snap.Tasks {
+		in.Tasks = append(in.Tasks, routeproposal.TaskCandidate{ID: t.ID, Title: t.Title, Goal: t.Goal})
 	}
 	for _, speaker := range snap.Speakers {
 		in.Speakers = append(in.Speakers, routeproposal.SpeakerCandidate{ID: speaker.ID, Kind: speaker.Kind, Name: speaker.Name, Role: speaker.Role})
@@ -359,12 +244,38 @@ func (snap routeSnapshot) modelRequest(content string) (routeproposal.Request, e
 		in.TextSources = append(in.TextSources, routeproposal.TextSourceCandidate{ID: source.ID, Text: source.Text})
 	}
 	for _, source := range snap.RecentContext {
-		in.RecentContext = append(in.RecentContext, routeproposal.ContextCandidate{TopicID: source.TopicID, Kind: source.Kind, Text: source.Text})
+		in.RecentContext = append(in.RecentContext, routeproposal.ContextCandidate{Kind: source.Kind, Text: source.Text})
 	}
-	if snap.Quote.ID != "" {
-		in.Quote = &routeproposal.Quote{ThreadID: snap.Quote.EffectiveThreadID, Message: snap.Quote.Content}
+	if snap.Quote.ID != "" && snap.Quote.Content != "" {
+		in.Quote = &routeproposal.Quote{Message: snap.Quote.Content}
+		if slices.ContainsFunc(snap.Tasks, func(task routeTask) bool { return task.ID == snap.Quote.TaskID }) {
+			in.Quote.TaskID = snap.Quote.TaskID
+		}
 	}
 	return routeproposal.Build(in)
+}
+
+func (snap routeSnapshot) containsProposal(p routeproposal.Proposal, content string) bool {
+	if p.Intent != routeproposal.Discuss && p.Intent != routeproposal.NewWork && p.Intent != routeproposal.ContinueTask && p.Intent != routeproposal.Clarify {
+		return false
+	}
+	if p.TaskID != "" && !slices.ContainsFunc(snap.Tasks, func(t routeTask) bool { return t.ID == p.TaskID }) {
+		return false
+	}
+	if p.Intent == routeproposal.ContinueTask && p.TaskID == "" {
+		return false
+	}
+	if len(p.Speakers) > 1 || len(p.Speakers) == 1 && !slices.ContainsFunc(snap.Speakers, func(speaker routeSpeaker) bool {
+		return speaker.ID == p.Speakers[0].ID && speaker.Kind == p.Speakers[0].Kind
+	}) {
+		return false
+	}
+	if p.Workspace.Target == routeproposal.CandidateRoot && !slices.ContainsFunc(snap.Roots, func(root routeRoot) bool {
+		return root.ID == p.Workspace.RootID
+	}) {
+		return false
+	}
+	return snap.matchesTaskText(p, content)
 }
 
 func clipRouteText(text string, maxBytes, maxRunes int) string {

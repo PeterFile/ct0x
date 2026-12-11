@@ -10,49 +10,56 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const sessionSelect = `SELECT id,project_id,channel_id,thread_id,member_id,provider_id,native_session_id,
+const sessionSelect = `SELECT id,project_id,channel_id,COALESCE(task_id,''),generation,member_id,provider_id,native_session_id,
 	COALESCE(resumed_from_session_id,''),delivered_through_sequence,context_revision,compaction_state,
 	COALESCE(compacted_through_sequence,0),COALESCE(compacted_through_message_id,''),COALESCE(compaction_summary_json,''),compaction_requested_at,
-	compaction_completed_at,compaction_error,created_at,updated_at FROM sessions WHERE project_id=? AND channel_id=?`
+	compaction_completed_at,compaction_error,created_at,updated_at,archived_at FROM sessions WHERE project_id=? AND channel_id=?`
 
 func scanSession(s scanner) (x domain.Session, err error) {
-	err = s.Scan(&x.ID, &x.ProjectID, &x.ChannelID, &x.ThreadID, &x.MemberID, &x.ProviderID, &x.NativeSessionID, &x.ResumedFromID,
+	err = s.Scan(&x.ID, &x.ProjectID, &x.ChannelID, &x.TaskID, &x.Generation, &x.MemberID, &x.ProviderID, &x.NativeSessionID, &x.ResumedFromID,
 		&x.DeliveredThroughSequence, &x.ContextRevision, &x.CompactionState, &x.CompactedThroughSequence, &x.CompactedThroughMessageID,
 		&x.CompactionSummaryJSON, maybeWhen(&x.CompactionRequestedAt), maybeWhen(&x.CompactionCompletedAt),
-		&x.CompactionError, when(&x.CreatedAt), when(&x.UpdatedAt))
+		&x.CompactionError, when(&x.CreatedAt), when(&x.UpdatedAt), maybeWhen(&x.ArchivedAt))
 	return
 }
 
 func (r repository) Sessions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Session], error) {
-	query, args := scopedRead(sessionSelect, s, "thread_id", s.ProjectID, s.ChannelID)
-	return readPage(r, scanSession, q, func(x domain.Session) []string { return []string{string(x.ID)} }, query, "id", args...)
+	return readPage(r, scanSession, q, func(x domain.Session) []string { return []string{string(x.ID)} }, sessionSelect, "id", s.ProjectID, s.ChannelID)
 }
 
 func (r repository) Session(s domain.Scope, id domain.ID) (domain.Session, error) {
-	query, args := scopedRead(sessionSelect+` AND id=?`, s, "thread_id", s.ProjectID, s.ChannelID, id)
-	return readOne(r, scanSession, query, args...)
+	return readOne(r, scanSession, sessionSelect+` AND id=?`, s.ProjectID, s.ChannelID, id)
 }
 
-func (r repository) MemberSession(s domain.Scope, member domain.ID) (domain.Session, error) {
-	return readOne(r, scanSession, sessionSelect+` AND member_id=? AND thread_id=? ORDER BY created_at DESC,id DESC LIMIT 1`,
-		s.ProjectID, s.ChannelID, member, s.ThreadID)
+func (r repository) MemberSession(s domain.Scope, member, task domain.ID) (domain.Session, error) {
+	return readOne(r, scanSession, sessionSelect+` AND member_id=? AND task_id IS ? ORDER BY generation DESC LIMIT 1`,
+		s.ProjectID, s.ChannelID, member, nullZero(task))
 }
 
 func (r repository) SaveSession(s domain.Session) error {
-	return r.change(`INSERT INTO sessions(id,project_id,channel_id,thread_id,member_id,provider_id,native_session_id,
+	if s.Generation == 0 {
+		err := r.tx.QueryRowContext(r.ctx, `SELECT COALESCE(
+			(SELECT generation FROM sessions WHERE id=?),
+			(SELECT MAX(generation)+1 FROM sessions WHERE project_id=? AND channel_id=? AND member_id=? AND task_id IS ?),1)`,
+			s.ID, s.ProjectID, s.ChannelID, s.MemberID, nullZero(s.TaskID)).Scan(&s.Generation)
+		if err != nil {
+			return dbError(err)
+		}
+	}
+	return r.change(`INSERT INTO sessions(id,project_id,channel_id,task_id,generation,member_id,provider_id,native_session_id,
 		resumed_from_session_id,delivered_through_sequence,context_revision,compaction_state,compacted_through_sequence,
 		compacted_through_message_id,compaction_summary_json,compaction_requested_at,compaction_completed_at,compaction_error,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
 		native_session_id=excluded.native_session_id,delivered_through_sequence=excluded.delivered_through_sequence,
 		context_revision=excluded.context_revision,compaction_state=excluded.compaction_state,
 		compacted_through_sequence=excluded.compacted_through_sequence,compacted_through_message_id=excluded.compacted_through_message_id,
 		compaction_summary_json=excluded.compaction_summary_json,
 		compaction_requested_at=excluded.compaction_requested_at,compaction_completed_at=excluded.compaction_completed_at,
 		compaction_error=excluded.compaction_error,updated_at=excluded.updated_at WHERE project_id=excluded.project_id
-		AND channel_id=excluded.channel_id AND thread_id=excluded.thread_id AND member_id=excluded.member_id
+		AND channel_id=excluded.channel_id AND task_id IS excluded.task_id AND member_id=excluded.member_id AND generation=excluded.generation
 		AND excluded.delivered_through_sequence>=delivered_through_sequence
 		AND COALESCE(excluded.compacted_through_sequence,0)>=COALESCE(compacted_through_sequence,0)`,
-		domain.PreconditionFailed, s.ID, s.ProjectID, s.ChannelID, s.ThreadID, s.MemberID, s.ProviderID, s.NativeSessionID, nullZero(s.ResumedFromID),
+		domain.PreconditionFailed, s.ID, s.ProjectID, s.ChannelID, nullZero(s.TaskID), s.Generation, s.MemberID, s.ProviderID, s.NativeSessionID, nullZero(s.ResumedFromID),
 		s.DeliveredThroughSequence, s.ContextRevision, s.CompactionState, nullZero(s.CompactedThroughSequence), nullZero(s.CompactedThroughMessageID),
 		nullZero(s.CompactionSummaryJSON), optionalTime(s.CompactionRequestedAt), optionalTime(s.CompactionCompletedAt),
 		s.CompactionError, stamp(s.CreatedAt), stamp(s.UpdatedAt))
@@ -65,12 +72,12 @@ func (r repository) MarkInterruptedCompactions(at time.Time, reason string) erro
 
 const activeRunStates = `('starting','running','cancel_requested','unknown')`
 
-const turnSelect = `SELECT id,project_id,channel_id,thread_id,COALESCE(session_id,''),member_id,delivery_id,wakeup_id,
+const turnSelect = `SELECT id,project_id,channel_id,COALESCE(task_id,''),context_through,COALESCE(session_id,''),member_id,delivery_id,wakeup_id,
 	claim_token,state,external_pid,external_pgid,external_process_started_at,external_boot_id,receipt_json,reason,
 	reply_message_id,accepted_at,cancel_requested_at,created_at,updated_at FROM turns`
 
 func scanTurn(s scanner) (t domain.Turn, err error) {
-	err = s.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.ThreadID, &t.SessionID, &t.MemberID, &t.DeliveryID, &t.WakeupID, &t.ClaimToken, &t.State,
+	err = s.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.TaskID, &t.ContextThrough, &t.SessionID, &t.MemberID, &t.DeliveryID, &t.WakeupID, &t.ClaimToken, &t.State,
 		&t.Process.PID, &t.Process.PGID, &t.Process.StartedAt, &t.Process.BootID, jsonInto(&t.Receipt), &t.Reason, &t.ReplyMessageID,
 		maybeWhen(&t.AcceptedAt), maybeWhen(&t.CancelRequestedAt), when(&t.CreatedAt), when(&t.UpdatedAt))
 	return
@@ -78,6 +85,12 @@ func scanTurn(s scanner) (t domain.Turn, err error) {
 
 func (r repository) Turn(id domain.ID) (domain.Turn, error) {
 	return readOne(r, scanTurn, turnSelect+` WHERE id=?`, id)
+}
+
+func (r repository) LastDeliveryTurn(s domain.Scope, delivery domain.ID) (domain.Turn, error) {
+	return readOne(r, scanTurn, turnSelect+` WHERE project_id=? AND channel_id=?
+		AND id IN (SELECT tw.turn_id FROM turn_wakeups tw JOIN wakeups w ON w.id=tw.wakeup_id WHERE w.delivery_id=?)
+		ORDER BY created_at DESC,id DESC LIMIT 1`, s.ProjectID, s.ChannelID, delivery)
 }
 
 func (r repository) ActiveTurns() ([]domain.Turn, error) {
@@ -89,10 +102,10 @@ func (r repository) InsertTurn(t domain.Turn) error {
 	if t.Receipt != nil {
 		receipt = asJSON(t.Receipt)
 	}
-	return r.exec(`INSERT INTO turns(id,project_id,channel_id,thread_id,session_id,member_id,delivery_id,wakeup_id,claim_token,
+	return r.exec(`INSERT INTO turns(id,project_id,channel_id,task_id,context_through,session_id,member_id,delivery_id,wakeup_id,claim_token,
 		state,external_pid,external_pgid,external_process_started_at,external_boot_id,receipt_json,reason,reply_message_id,accepted_at,
 		cancel_requested_at,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t.ID, t.ProjectID, t.ChannelID, t.ThreadID, nullZero(t.SessionID), t.MemberID,
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, t.ID, t.ProjectID, t.ChannelID, nullZero(t.TaskID), t.ContextThrough, nullZero(t.SessionID), t.MemberID,
 		t.DeliveryID, t.WakeupID, t.ClaimToken, t.State, t.Process.PID, t.Process.PGID, t.Process.StartedAt, t.Process.BootID, receipt,
 		t.Reason, t.ReplyMessageID, optionalTime(t.AcceptedAt), optionalTime(t.CancelRequestedAt), stamp(t.CreatedAt), stamp(t.UpdatedAt))
 }
@@ -105,15 +118,15 @@ func (r repository) UpdateTurn(t domain.Turn, expectedClaimToken string) error {
 	return r.change(`UPDATE turns SET session_id=?,claim_token=?,state=?,external_pid=?,external_pgid=?,
 		external_process_started_at=?,external_boot_id=?,receipt_json=COALESCE(NULLIF(receipt_json,''),?),reason=?,
 		reply_message_id=?,accepted_at=COALESCE(accepted_at,?),cancel_requested_at=COALESCE(cancel_requested_at,?),updated_at=?
-		WHERE id=? AND claim_token=? AND project_id=? AND channel_id=? AND thread_id=? AND member_id=?
+		WHERE id=? AND claim_token=? AND project_id=? AND channel_id=? AND task_id IS ? AND member_id=?
 		AND state IN `+activeRunStates+` AND (receipt_json='' OR ?='' OR receipt_json=?)
 		AND (state<>'unknown' OR ? IN ('unknown','failed_reconciled','aborted_after_crash'))
 		AND (state<>'cancel_requested' OR ? NOT IN ('starting','running'))
 		AND (state<>'running' OR ?<>'starting')
 		AND (?='' OR EXISTS(SELECT 1 FROM messages m WHERE m.project_id=turns.project_id AND m.channel_id=turns.channel_id
-		AND m.thread_id=turns.thread_id AND m.id=?))`, domain.PreconditionFailed, nullZero(t.SessionID), t.ClaimToken, t.State,
+		AND m.id=?))`, domain.PreconditionFailed, nullZero(t.SessionID), t.ClaimToken, t.State,
 		t.Process.PID, t.Process.PGID, t.Process.StartedAt, t.Process.BootID, receipt, t.Reason, t.ReplyMessageID, optionalTime(t.AcceptedAt),
-		optionalTime(t.CancelRequestedAt), stamp(t.UpdatedAt), t.ID, expectedClaimToken, t.ProjectID, t.ChannelID, t.ThreadID, t.MemberID,
+		optionalTime(t.CancelRequestedAt), stamp(t.UpdatedAt), t.ID, expectedClaimToken, t.ProjectID, t.ChannelID, nullZero(t.TaskID), t.MemberID,
 		receipt, receipt, t.State, t.State, t.State, t.ReplyMessageID, t.ReplyMessageID)
 }
 
@@ -153,6 +166,12 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 }
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`
+
+func (r repository) RunPublishedMessage(turn domain.Turn, message domain.ID) (bool, error) {
+	return readOne(r, scanBool, `SELECT EXISTS(SELECT 1 FROM audit_events a WHERE `+runAuditScope+`
+		AND a.event_type='run_message' AND json_extract(a.payload_json,'$.message_id')=?)`,
+		turn.ID, turn.ProjectID, turn.ChannelID, turn.MemberID, message)
+}
 
 func (r repository) ArtifactReadCompleted(id domain.ExecutionIdentity, ref domain.ArtifactRef, hash string, size int64) (bool, error) {
 	return readOne(r, func(row scanner) (complete bool, err error) {
@@ -230,7 +249,7 @@ func (r repository) runActivity(t domain.Turn, q domain.PageQuery) (domain.RunAc
 			ON a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.actor_id=m.sender_id
 			AND json_extract(a.payload_json,'$.message_id')=m.id
 			WHERE `+runAuditScope+` AND a.event_type='run_message' AND a.seq BETWEEN ? AND ?
-			AND m.thread_id=? AND m.source_kind='member' ORDER BY a.seq DESC`, append(window, t.ThreadID)...)
+			AND m.source_kind='member' ORDER BY a.seq DESC`, window...)
 		if err != nil {
 			return out, err
 		}
@@ -303,7 +322,6 @@ func (r repository) runVerification(t domain.Turn) (*domain.Verification, int64,
 func (r repository) AgentRuns(s domain.Scope, member domain.ID, q domain.PageQuery) (domain.Page[domain.AgentRun], error) {
 	query, args := optionalFilter(turnSelect+` WHERE 1=1`, "project_id", s.ProjectID, nil)
 	query, args = optionalFilter(query, "channel_id", s.ChannelID, args)
-	query, args = scopedRead(query, s, "thread_id", args...)
 	query, args = optionalFilter(query, "member_id", member, args)
 	turns, err := readPage(r, scanTurn, q, func(t domain.Turn) []string { return timeKey(t.CreatedAt, t.ID) }, query, "created_at, id", args...)
 	if err != nil {
@@ -350,10 +368,10 @@ func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 		run.Reply = &reply
 	}
 	if err := r.tx.QueryRowContext(r.ctx, `SELECT m.name,COALESCE(e.text,''),e.created_at FROM channel_members m
-		LEFT JOIN run_explanations e ON e.turn_id=? AND e.thread_id=? AND e.project_id=m.project_id
+		LEFT JOIN run_explanations e ON e.turn_id=? AND e.project_id=m.project_id
 		AND e.channel_id=m.channel_id AND e.member_id=m.id
 		WHERE m.project_id=? AND m.channel_id=? AND m.id=?`,
-		t.ID, t.ThreadID, t.ProjectID, t.ChannelID, t.MemberID).Scan(&run.MemberName, &run.PublicExplanation, maybeWhen(&run.PublicExplanationAt)); err != nil {
+		t.ID, t.ProjectID, t.ChannelID, t.MemberID).Scan(&run.MemberName, &run.PublicExplanation, maybeWhen(&run.PublicExplanationAt)); err != nil {
 		return run, dbError(err)
 	}
 	run.Skills, err = r.TurnSkills(t.ID)
@@ -365,8 +383,8 @@ func (r repository) runDetails(t domain.Turn) (domain.AgentRun, error) {
 }
 
 func (r repository) InsertExplanation(s domain.Scope, member domain.ID, key string, explanation domain.RunExplanation) error {
-	return r.change(`INSERT INTO run_explanations(turn_id,project_id,channel_id,thread_id,member_id,idempotency_key,text,created_at)
-		SELECT id,project_id,channel_id,thread_id,member_id,?,?,? FROM turns
-		WHERE id=? AND project_id=? AND channel_id=? AND thread_id=? AND member_id=?`, domain.NotFound,
-		key, explanation.Text, stamp(explanation.CreatedAt), explanation.TurnID, s.ProjectID, s.ChannelID, s.ThreadID, member)
+	return r.change(`INSERT INTO run_explanations(turn_id,project_id,channel_id,member_id,idempotency_key,text,created_at)
+		SELECT id,project_id,channel_id,member_id,?,?,? FROM turns
+		WHERE id=? AND project_id=? AND channel_id=? AND member_id=?`, domain.NotFound,
+		key, explanation.Text, stamp(explanation.CreatedAt), explanation.TurnID, s.ProjectID, s.ChannelID, member)
 }

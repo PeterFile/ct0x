@@ -68,7 +68,7 @@ func TestArtifactGrantRevocationDropsNativeContext(t *testing.T) {
 			h := sliceRoutes(t, f)
 			worker := f.member(t, "接收成员", domain.Permanent)
 			other := f.member(t, "其他成员", domain.Permanent)
-			scope := f.message(t, domain.MessageInput{Content: "普通讨论", Routing: domain.RoutePublic}, key("thread")).Message.Scope
+			scope := f.scope
 			source := sliceChannel(t, f, true).scope
 			secret := "外部成果正文 FROST-72"
 			v, err := s.PublishArtifact(f.ctx, source, domain.PublishInput{Name: "固定版本", Content: &secret}, key("publish"))
@@ -79,7 +79,7 @@ func TestArtifactGrantRevocationDropsNativeContext(t *testing.T) {
 			grant := func(member domain.ID) domain.ID {
 				t.Helper()
 				in := domain.ArtifactReadGrantInput{SourceChannel: domain.SourceChannel{SourceProjectID: source.ProjectID, SourceChannelID: source.ChannelID},
-					ThreadID: scope.ThreadID, RecipientMemberID: member, ArtifactID: ref.ArtifactID, VersionID: ref.VersionID}
+					RecipientMemberID: member, ArtifactID: ref.ArtifactID, VersionID: ref.VersionID}
 				g, err := s.GrantArtifactRead(f.ctx, scope, in, key("grant:"+string(member)))
 				if err != nil {
 					t.Fatal(err)
@@ -103,7 +103,7 @@ func TestArtifactGrantRevocationDropsNativeContext(t *testing.T) {
 			}
 			turn := func(label string) (domain.RunRequest, domain.Message) {
 				t.Helper()
-				m := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: label, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{worker.ID}}, key(label)).Message
+				m := f.message(t, domain.MessageInput{Content: label, RecipientMemberIDs: []domain.ID{worker.ID}}, key(label)).Message
 				req := nextRun(t, f.p)
 				select {
 				case <-ready:

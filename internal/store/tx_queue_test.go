@@ -117,12 +117,12 @@ func TestWakeupQueueBoundsPageAccesses(t *testing.T) {
 				r := tx.(repository)
 				requireOK(t, r.exec(`UPDATE channel_members SET provider_id='ready' WHERE id='owner'`))
 				requireOK(t, r.exec(`WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<?)
-					INSERT INTO messages(sequence,id,project_id,channel_id,thread_id,sender_id,content,created_at)
-					SELECT n,printf('w-%05d', n),'p','c','t','user','queued input',? FROM numbers`, backlog, stamp(f.at)))
-				requireOK(t, r.exec(`INSERT INTO deliveries(id,project_id,channel_id,thread_id,message_id,recipient_member_id,created_at)
-					SELECT id,project_id,channel_id,thread_id,id,'owner',created_at FROM messages`))
-				return r.exec(`INSERT INTO wakeups(id,project_id,channel_id,thread_id,delivery_id,member_id,reason,created_at,updated_at)
-					SELECT id,project_id,channel_id,thread_id,id,recipient_member_id,?,created_at,created_at FROM deliveries`, reason)
+					INSERT INTO messages(sequence,id,project_id,channel_id,sender_id,content,created_at)
+					SELECT n,printf('w-%05d', n),'p','c','user','queued input',? FROM numbers`, backlog, stamp(f.at)))
+				requireOK(t, r.exec(`INSERT INTO deliveries(id,project_id,channel_id,message_id,recipient_member_id,created_at)
+					SELECT id,project_id,channel_id,id,'owner',created_at FROM messages`))
+				return r.exec(`INSERT INTO wakeups(id,project_id,channel_id,delivery_id,member_id,reason,created_at,updated_at)
+					SELECT id,project_id,channel_id,id,recipient_member_id,?,created_at,created_at FROM deliveries`, reason)
 			}))
 			for _, start := range []int{1, backlog - pageSize + 1} {
 				var after domain.Wakeup

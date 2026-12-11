@@ -308,7 +308,7 @@ func TestPinnedPiVerifier(t *testing.T) {
 	}
 	commitDarwinPiFixture(t, ctx, source, home)
 	binding := workspacefs.PinnedVerificationBinding{
-		Scope:  domain.Scope{ProjectID: "synthetic-verifier", ChannelID: "peer", ThreadID: "review"},
+		Scope:  domain.Scope{ProjectID: "synthetic-verifier", ChannelID: "peer"},
 		TaskID: "task", AttemptID: "attempt", SubmissionID: "submission",
 	}
 	author, err := workspacefs.CreateWorktree(ctx, source, authors, binding.AttemptID, "")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,12 +13,16 @@ import (
 )
 
 func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
-	f := newFixture(t)
+	var selections atomic.Int32
+	f := newFixtureWithRouter(t, testMessageRouter(func(ctx context.Context, req routeproposal.Request) (routeproposal.Proposal, error) {
+		selections.Add(1)
+		return fixtureDiscussion(ctx, req)
+	}), "")
 	owner, other := f.member(t, "负责人", domain.Permanent), f.member(t, "旁听者", domain.Permanent)
-	goal := f.message(t, domain.MessageInput{Content: "目标：校验导出表头", Routing: domain.RoutePublic}, key("hold goal")).Message
+	goal := f.message(t, domain.MessageInput{Content: "目标：校验导出表头", RecipientMemberIDs: []domain.ID{"unavailable-history-recipient"}}, key("hold goal")).Message
 	content := "先不要执行。@旁听者 只是正文里的名字。"
-	in := domain.MessageInput{ThreadID: goal.ThreadID, Content: content, Routing: domain.RouteDefault, RecipientMemberIDs: []domain.ID{owner.ID, owner.ID}}
-	spec := fixtureRouteSpec{Intent: routeproposal.HoldWork, Goal: "暂停已讨论的工作"}
+	in := domain.MessageInput{Content: content, RecipientMemberIDs: []domain.ID{owner.ID, owner.ID}}
+	spec := fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "错误建议开工"}
 	held := f.routedMessage(t, in, key("held with mention"), spec)
 	retry := f.routedMessage(t, in, key("held with mention"), spec)
 	if len(held.Deliveries) != 1 || len(retry.Deliveries) != 1 {
@@ -27,17 +32,8 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 	if held.Message.ID != retry.Message.ID || delivery.ID != retry.Deliveries[0].ID || delivery.MessageID != held.Message.ID || delivery.RecipientMemberID != owner.ID {
 		t.Error("the stable recipient, message or delivery was lost on retry")
 	}
-	if held.Task != nil || held.Decision != nil {
-		t.Error("a request to hold admitted work or opened a decision")
-	}
-	in.RecipientMemberIDs, in.Routing = nil, domain.RouteDefault
-	unaddressed := f.routedMessage(t, in, key("held without mention"), spec)
-	in.RecipientMemberIDs, in.Routing = []domain.ID{owner.ID}, domain.RoutePublic
-	public := f.message(t, in, key("public with mention"))
-	for _, m := range []domain.MessageResult{unaddressed, public} {
-		if m.Message.ID == "" || len(m.Deliveries) != 0 || m.Task != nil || m.Decision != nil {
-			t.Error("a visible hold without a directed route had delivery or work effects")
-		}
+	if held.Task != nil || held.Decision != nil || !held.Message.WorkHold {
+		t.Error("a request to hold did not persist its restriction or opened work")
 	}
 	if err := f.db.View(f.ctx, func(r domain.Reader) error {
 		persisted, err := r.Delivery(goal.Scope, delivery.ID)
@@ -63,6 +59,9 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 	if err != nil || len(runs.Items) != 0 {
 		t.Errorf("the member named in the body received %d runs, error=%v", len(runs.Items), err)
 	}
+	if got := selections.Load(); got != 0 {
+		t.Errorf("structured mention used %d member selection calls, want zero", got)
+	}
 	tasks, err := f.s.Tasks(f.ctx, goal.Scope, domain.PageQuery{})
 	if err != nil || len(tasks.Items) != 0 {
 		t.Errorf("hold persisted %d tasks, error=%v", len(tasks.Items), err)
@@ -76,17 +75,20 @@ func TestHoldWorkStructuredMentionDeliversWithoutAdmittingWork(t *testing.T) {
 func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 	for _, tc := range []struct {
 		mode, hold   string
-		intent       routeproposal.Intent
+		pause        bool
 		modelSpeaker bool
 	}{
-		{"member tool", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork, false},
-		{"provider receipt", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork, false},
-		{"discussion relay", "先不要执行。我们先讨论只有表头的现象。", routeproposal.HoldWork, false},
-		{"member tool", "只讨论导出只有表头，先不要执行。", routeproposal.DiscussOnly, false},
-		{"provider receipt", "只讨论导出只有表头。", routeproposal.DiscussOnly, false},
-		{"discussion relay", "只讨论导出只有表头，先不要执行。", routeproposal.DiscussOnly, false},
-		{"provider receipt", "请核对只有表头的描述，只引用群消息。", routeproposal.DiscussOnly, false},
-		{"provider receipt", "大家讨论下为什么只有表头，先别执行。", routeproposal.HoldWork, true},
+		{"member tool", "先不要执行。我们先讨论只有表头的现象。", true, false},
+		{"provider receipt", "先不要执行。我们先讨论只有表头的现象。", true, false},
+		{"discussion relay", "先不要执行。我们先讨论只有表头的现象。", true, false},
+		{"member tool", "只讨论导出只有表头，先不要执行。", true, false},
+		{"provider receipt", "请只讨论导出只有表头。", false, false},
+		{"provider receipt", "只讨论旧故障记录：“先不要执行。”", false, true},
+		{"provider receipt", "请修改文件，可以吗？", false, true},
+		{"provider receipt", "要先等确认再修改文件吗？", false, true},
+		{"discussion relay", "只讨论导出只有表头，先不要执行。", true, false},
+		{"provider receipt", "请核对只有表头的描述，只引用群消息。", false, false},
+		{"provider receipt", "大家讨论下为什么只有表头，先别执行。", true, true},
 	} {
 		t.Run(tc.mode+"/"+tc.hold, func(t *testing.T) {
 			mode, hold := tc.mode, tc.hold
@@ -97,8 +99,8 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				responder = f.member(t, "受邀讨论成员", domain.Permanent)
 			}
 			grant := writeGrant(t, f, worker.ID, "investigation directory")
-			topic := f.publicTopicMessage(t, "新话题：导出表头", "导出表头", "hold topic").Message
-			if _, err := f.s.SavePolicy(f.ctx, topic.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxInviteHops: 1, DiscussionBudget: 1,
+			background := f.message(t, domain.MessageInput{Content: "已有记录：导出表头", RecipientMemberIDs: []domain.ID{"unavailable-history-recipient"}}, key("hold history")).Message
+			if _, err := f.s.SavePolicy(f.ctx, background.Scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxInviteHops: 1, DiscussionBudget: 1,
 				Investigation: &domain.InvestigationRule{Keywords: []string{"只有表头"}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation rule")); err != nil {
 				t.Fatal(err)
 			}
@@ -114,7 +116,7 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				if err != nil {
 					return receipt, err
 				}
-				if id.Scope != topic.Scope || id.TaskID != "" {
+				if id.Scope != background.Scope || id.TaskID != "" {
 					return receipt, errors.New("unexpected actor on held discussion")
 				}
 				if mode == "discussion relay" && id.MemberID == reporter.ID {
@@ -138,26 +140,30 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				result <- err
 				return receipt, err
 			}
-			in := domain.MessageInput{ThreadID: topic.ThreadID, Content: hold, Routing: domain.RouteDefault, RecipientMemberIDs: []domain.ID{reporter.ID}}
-			spec := fixtureRouteSpec{Intent: tc.intent}
+			in := domain.MessageInput{Content: hold, RecipientMemberIDs: []domain.ID{reporter.ID}}
+			spec := fixtureRouteSpec{Intent: routeproposal.Discuss}
 			if tc.modelSpeaker {
 				if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
 					t.Fatal(err)
 				}
 				in.RecipientMemberIDs = nil
+				spec.Intent, spec.Goal = routeproposal.NewWork, "错误建议立即调查"
 				spec.SpeakerNames = []string{reporter.Name}
 			}
 			held := f.routedMessage(t, in, key("hold with discussion"), spec)
 			if held.Task != nil || held.Decision != nil || len(held.Deliveries) != 1 || held.Deliveries[0].RecipientMemberID != reporter.ID {
 				t.Fatalf("hold did not deliver a discussion to the selected member: route=%+v, result=%+v", held.Message.Route, held)
 			}
+			if held.Message.WorkHold != tc.pause {
+				t.Fatalf("current source hold = %t, want %t", held.Message.WorkHold, tc.pause)
+			}
 			if tc.modelSpeaker {
 				reopenFixture(t, &f)
 			}
 			if err := f.db.View(f.ctx, func(r domain.Reader) error {
-				blocked, err := r.InvestigationSourceBlocked(topic.Scope, topic.ID, topic)
-				if err == nil && blocked != (tc.intent == routeproposal.HoldWork) {
-					t.Errorf("intent %s persisted investigation hold = %t", tc.intent, blocked)
+				blocked, err := r.InvestigationSourceBlocked(background.Scope, background.ID, background)
+				if err == nil && blocked != tc.pause {
+					t.Errorf("persisted investigation hold = %t, want %t", blocked, tc.pause)
 				}
 				return err
 			}); err != nil {
@@ -178,27 +184,83 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 				t.Fatal("reporter did not reply from its bound turn")
 			}
 			waitFor(t, func() bool {
-				runs, err := f.s.AgentRuns(f.ctx, topic.Scope, reporter.ID, domain.PageQuery{})
+				runs, err := f.s.AgentRuns(f.ctx, background.Scope, reporter.ID, domain.PageQuery{})
 				return err == nil && len(runs.Items) == 1 && runs.Items[0].DeliveryID == held.Deliveries[0].ID && runs.Items[0].State == domain.RunSucceeded
 			})
 			if mode == "discussion relay" {
 				waitFor(t, func() bool {
-					runs, err := f.s.AgentRuns(f.ctx, topic.Scope, responder.ID, domain.PageQuery{})
+					runs, err := f.s.AgentRuns(f.ctx, background.Scope, responder.ID, domain.PageQuery{})
 					return err == nil && len(runs.Items) == 1 && runs.Items[0].State == domain.RunSucceeded
 				})
 			}
-			history, err := f.s.History(f.ctx, topic.Scope, domain.HistoryQuery{Text: reply})
+			history, err := f.s.History(f.ctx, background.Scope, domain.HistoryQuery{Text: reply})
 			if err != nil || len(history.Items) != 1 || history.Items[0].SenderID != responder.ID {
 				t.Errorf("held discussion lost the reporter's reply: %v", err)
 			}
-			tasks, err := f.s.Tasks(f.ctx, topic.Scope, domain.PageQuery{})
+			tasks, err := f.s.Tasks(f.ctx, background.Scope, domain.PageQuery{})
 			if err != nil || len(tasks.Items) != 0 {
 				t.Errorf("reply to a hold admitted %d investigations: %v", len(tasks.Items), err)
 			}
-			runs, err := f.s.AgentRuns(f.ctx, topic.Scope, worker.ID, domain.PageQuery{})
+			runs, err := f.s.AgentRuns(f.ctx, background.Scope, worker.ID, domain.PageQuery{})
 			if err != nil || len(runs.Items) != 0 {
 				t.Errorf("reply to a hold launched %d investigation runs: %v", len(runs.Items), err)
 			}
 		})
+	}
+}
+
+func TestWorkHeldInQuotedSourceRequiresCurrentWorkDirective(t *testing.T) {
+	f := newFixture(t)
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "导出讨论成员", ProviderID: "test",
+		Tools: []domain.ToolName{domain.ToolCreateTask}}, key("discussion member with task tool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
+		AllowPreparation: true, AllowAutoText: true}, key("allow planned tasks")); err != nil {
+		t.Fatal(err)
+	}
+	hold := f.routedMessage(t, domain.MessageInput{Content: "先不要执行，先记录导出只有表头的情况。",
+		RecipientMemberIDs: []domain.ID{member.ID}}, key("hold source"), fixtureRouteSpec{})
+	spec := fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: "检查导出表头", SpeakerNames: []string{member.Name}}
+	follow := f.routedMessage(t, domain.MessageInput{Content: "还有哪些导出样本需要核对。", ReplyToMessageID: hold.Message.ID},
+		key("quote hold"), spec)
+	if follow.Task != nil || follow.Decision != nil || len(follow.Deliveries) != 1 || follow.Deliveries[0].RecipientMemberID != member.ID {
+		t.Fatalf("quoted hold did not stay in chat: %+v", follow)
+	}
+	blockedTool := make(chan error, 1)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at}
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+			return receipt, err
+		}
+		if strings.Contains(req.Prompt, follow.Message.Content) && strings.Contains(req.Prompt, string(follow.Message.ID)) {
+			identity, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+			if err == nil {
+				_, err = f.s.CallMemberTool(ctx, identity, domain.MemberCall{Name: domain.ToolCreateTask,
+					PayloadSHA256: key("try held work").PayloadSHA256,
+					Input: domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "try held work"}, SourceMessageID: follow.Message.ID,
+						Title: spec.Goal, Acceptance: "核对"}})
+			}
+			blockedTool <- err
+		}
+		return receipt, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-blockedTool:
+		if !errors.Is(err, domain.Forbidden) {
+			t.Fatalf("MCP admission from quoted hold returned %v, want forbidden", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("the quoted discussion did not reach the member")
+	}
+	start := f.routedMessage(t, domain.MessageInput{Content: "请开始执行导出表头检查。", ReplyToMessageID: follow.Message.ID},
+		key("explicit new start"), spec)
+	if start.Task == nil || start.Task.AssigneeMemberID != member.ID || start.Decision != nil {
+		t.Fatalf("current authorized work could not proceed after quoting a hold: %+v", start)
 	}
 }

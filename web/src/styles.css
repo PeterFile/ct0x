@@ -168,7 +168,7 @@ span.member-avatar { display: grid; place-items: center; border: var(--border-ru
 .primary { margin-inline-start: auto; color: var(--color-canvas); border-color: var(--color-accent); background: var(--color-accent); font-weight: var(--weight-medium); }
 .primary:hover:not(:disabled) { color: var(--color-text); }
 .recipient-picker { display: flex; gap: var(--space-1); flex-wrap: wrap; }
-.pending-message, .topic-editor { border-inline-start: var(--border-accent); padding-inline-start: var(--space-3); }
+.pending-message { border-inline-start: var(--border-accent); padding-inline-start: var(--space-3); }
 .history-hit { display: grid; gap: var(--space-1); }
 .person-card, .decision-card {
   background: var(--color-panel);

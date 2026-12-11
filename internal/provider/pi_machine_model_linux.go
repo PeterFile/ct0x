@@ -23,38 +23,37 @@ func piMachineSandboxAvailable() bool {
 	return errno == 0 && abi >= 4
 }
 
-func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() bool, req protectedModelRequest,
-	options piMachineOptions) (reply machineModelReply, err error) {
-	reply.state = domain.CompactionFailed
+func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, current func() bool,
+	req protectedModelRequest, options piMachineOptions) (_ routeLaunch, err error) {
 	if err := ctx.Err(); err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	if !current() {
-		return reply, domain.Unavailable
+		return routeLaunch{}, domain.Unavailable
 	}
 	root, err := os.MkdirTemp("/tmp", "aw-machine-pi-")
 	if err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
-	retain := false
+	cleanup := func() { _ = os.RemoveAll(root) }
 	defer func() {
-		if !retain {
-			_ = os.RemoveAll(root)
+		if err != nil {
+			cleanup()
 		}
 	}()
 	cwd := filepath.Join(root, "empty")
 	if err := os.Mkdir(cwd, 0700); err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	launch, err := prepareLinuxPiMachine(plan, root, cwd, req)
 	if err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	probeArgs := []string{"auth", "check", "--provider", plan.model.Provider, "--model", plan.model.Model, "--json", "--no-refresh"}
 	executable := plan.binding.files[0].path
 	offline, err := nativeControlCommand(executable, probeArgs, cwd, launch)
 	if err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	probeCtx, cancelProbe := context.WithTimeout(ctx, probeTimeout)
 	probe := exec.CommandContext(probeCtx, offline.Path, offline.Args[1:]...)
@@ -62,55 +61,40 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	probeErr := verifyPiMachineAccount(probe, plan.model)
 	cancelProbe()
 	if probeErr != nil || !current() {
-		return reply, fmt.Errorf("Pi 机器推理的本地账户探测未通过: %w", domain.Unavailable)
+		return routeLaunch{}, fmt.Errorf("Pi 机器推理的本地账户探测未通过: %w", domain.Unavailable)
 	}
 
 	dial := options.dial
 	if dial == nil {
 		dial = nativeModelDialer()
 	}
-	proxy, err := newNativeModelEgressWithDial(ctx, root, plan.egressDestination, dial)
+	proxy, err := newNativeModelEgressWithDial(lifetime, root, plan.egressDestination, dial)
 	if err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
-	defer proxy.Close()
+	defer func() {
+		if err != nil {
+			_ = proxy.Close()
+		}
+	}()
 	if err := launch.add(proxy.SocketPath, nativeControlEgressSocket, unix.S_IFSOCK, 0, false); err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
 	launch.Egress = true
 	if len(options.modelCA) > 0 {
 		if err := stageNativePiFile(&launch, root, "fixture-ca.pem", nativePiModelCA, options.modelCA); err != nil {
-			return reply, err
+			return routeLaunch{}, err
 		}
 		launch.PiFixtureCA = true
 	}
 	command, err := nativeControlCommand(executable, piMachineRPCArgs(plan, req), cwd, launch)
 	if err != nil {
-		return reply, err
+		return routeLaunch{}, err
 	}
-	w, err := startWire(ctx, command, plan.binding.launchGate(req.bind))
-	if err != nil {
-		return reply, err
-	}
-	defer func() {
-		if ctx.Err() != nil {
-			killProtectedModelProcess(w)
-		}
-		if _, absent, _ := w.finish(nil); !absent {
-			retain = true
-			if reply.provider != "" {
-				reply.state = domain.CompactionRequested
-			}
-			err = protocolError
-		} else {
-			reply.process = w.identity
-		}
-	}()
-	reply, err = exchangePiMachineModel(w, plan, current, req)
-	if err != nil {
-		return reply, fmt.Errorf("Pi 机器推理协议未完成: %w", err)
-	}
-	return reply, nil
+	return routeLaunch{
+		command: command, current: current,
+		stop: func() { _ = proxy.Close() }, cleanup: cleanup, kernel: true,
+	}, nil
 }
 
 func prepareLinuxPiMachine(plan piMachinePlan, root, cwd string, req protectedModelRequest) (nativeControlPlan, error) {

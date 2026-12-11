@@ -3,16 +3,42 @@ async page => {
   await page.getByRole("button", { name: "测试", exact: true }).click();
   await page.getByRole("button", { name: "群", exact: true }).click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
+  const tree = page.getByRole("navigation", { name: "项目与频道" });
+  async function fixture(action) {
+    const status = await page.evaluate(async action => (await fetch("/__fixture/" + action, { method: "POST" })).status, action);
+    if (status !== 204) throw new Error(`夹具操作 ${action} 返回 ${status}`);
+  }
+  async function defaultMember(label) {
+    await tree.getByRole("button", { name: "管理频道 群", exact: true }).click();
+    const selection = page.getByLabel("默认接话成员");
+    await selection.getByRole("option", { name: "导出开发", exact: true }).waitFor({ state: "attached" });
+    await selection.selectOption({ label });
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await selection.waitFor({ state: "detached" });
+  }
+  await defaultMember("导出开发");
+  if (await page.getByLabel("仅公开", { exact: true }).count()) throw new Error("旧发送模式仍存在");
+  const timeline = page.getByRole("region", { name: "消息时间线" });
   await input.fill("请回复一条导出进度样本");
   await input.press("Enter");
 
   const running = page.getByRole("region", { name: "当前运行" });
   await running.getByText("先核对导出路径").waitFor();
+  await timeline.getByText("请回复一条导出进度样本", { exact: true }).waitFor();
+  await timeline.getByText("正在处理", { exact: true }).waitFor();
   await running.getByText("工具进度").click();
   await running.getByText("bash", { exact: true }).waitFor();
   await running.getByText("go test", { exact: true }).waitFor();
   if (await running.getByText("fixture-tool-key").count()) throw new Error("native tool ID was rendered");
   await page.screenshot({ path: "live-desktop.png" });
+
+  const queuedText = "请接着确认旧版 CSV 的列名";
+  const queued = timeline.getByRole("article").filter({ hasText: queuedText });
+  await input.fill(queuedText);
+  await input.press("Enter");
+  await queued.getByText("已交给 导出开发，排队中", { exact: true }).waitFor();
+  await timeline.getByText("正在处理", { exact: true }).waitFor();
+  await page.screenshot({ path: "chat-queued.png" });
 
   await page.setViewportSize({ width: 390, height: 844 });
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error("mobile chat overflows");
@@ -24,11 +50,26 @@ async page => {
   await page.getByRole("button", { name: "聊天", exact: true }).click();
   if (await input.inputValue() !== "稍后补充的草稿") throw new Error("navigation lost the draft");
 
-  const advanced = await page.evaluate(() => fetch("/__fixture/advance", { method: "POST" }).then(response => response.ok));
-  if (!advanced) throw new Error("the fixture did not resume");
-  const timeline = page.getByRole("region", { name: "消息时间线" });
+  await fixture("disconnect-events");
+  const offline = page.getByText("连接中断，正在重连", { exact: true });
+  await offline.waitFor();
+  await queued.getByText("已交给 导出开发，排队中", { exact: true }).waitFor();
+  await page.screenshot({ path: "chat-sse-offline.png" });
+  await fixture("advance");
+  const reconnected = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/events" && url.searchParams.get("after") && response.status() === 200;
+  });
+  await fixture("reconnect-events");
+  await reconnected;
+  await offline.waitFor({ state: "hidden" });
+  await queued.getByText("已交给 导出开发", { exact: true }).waitFor();
+  const queuedReply = timeline.getByText("旧版 CSV 的列名已经确认", { exact: true });
+  await queuedReply.waitFor();
+  if (await queued.count() !== 1 || await queuedReply.count() !== 1) throw new Error("重连后排队消息或回复重复");
   await timeline.getByText("go test", { exact: true }).waitFor();
   if (await timeline.getByText("go test", { exact: true }).count() !== 1) throw new Error("final reply appeared more than once");
+  await page.screenshot({ path: "chat-sse-reconnected.png" });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await timeline.getByRole("button", { name: "复制代码", exact: true }).press("Enter");
   await timeline.getByRole("button", { name: "已复制", exact: true }).waitFor();
@@ -41,6 +82,11 @@ async page => {
 
   const channelTools = page.getByRole("navigation", { name: "频道工具" });
   const more = channelTools.getByText("更多", { exact: true });
+  async function showTasks() {
+    await more.click();
+    await channelTools.getByRole("button", { name: "任务", exact: true }).click();
+    await page.getByRole("region", { name: "任务", exact: true }).waitFor();
+  }
   await more.click();
   await channelTools.getByRole("button", { name: "成果", exact: true }).click();
   const library = page.getByRole("region", { name: "成果" });
@@ -59,6 +105,36 @@ async page => {
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "聊天", exact: true }).click();
 
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const csvRequest = "请开始修复导出列顺序，必须兼容旧版 CSV";
+  const csvSummary = "旧版 CSV 列顺序已经修复";
+  await input.fill(csvRequest);
+  await input.press("Enter");
+  await timeline.getByText(`已提交供你验收：${csvSummary}`, { exact: true }).waitFor();
+  const taskList = page.getByRole("region", { name: "任务列表", exact: true });
+  await showTasks();
+  await taskList.getByRole("button", { name: `${csvRequest} · 已提交`, exact: true }).waitFor();
+  await page.screenshot({ path: "task-submitted.png" });
+
+  await page.getByRole("button", { name: "待我决定", exact: true }).click();
+  const inbox = page.getByRole("region", { name: "待我决定", exact: true });
+  const review = inbox.getByRole("article").filter({ hasText: csvSummary });
+  await review.getByRole("heading", { name: "请验收此项交付", exact: true }).waitFor();
+  const reviewNote = "已核对旧版 CSV 列名和顺序";
+  await review.getByLabel("验收意见").fill(reviewNote);
+  await page.screenshot({ path: "task-review-pending.png" });
+  await review.getByRole("button", { name: "接纳提交", exact: true }).click();
+  await inbox.getByText("暂无待决事项", { exact: true }).waitFor();
+  await inbox.getByRole("button", { name: "已答回执", exact: true }).click();
+  await review.getByText(`答复已保存 · 接纳提交 · ${reviewNote}`, { exact: true }).waitFor();
+  await page.screenshot({ path: "task-review-receipt.png" });
+  await page.getByRole("button", { name: "聊天", exact: true }).click();
+  await showTasks();
+  await taskList.getByRole("button", { name: `${csvRequest} · 已接纳`, exact: true }).waitFor();
+  await page.screenshot({ path: "task-accepted.png" });
+  await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+
   await input.fill("请回复，本轮模拟故障");
   await input.press("Enter");
   await page.getByText("运行失败", { exact: true }).waitFor();
@@ -70,21 +146,22 @@ async page => {
   await running.getByText("提供方报告执行失败，请查看运行日志。", { exact: true }).waitFor();
   if (await running.getByText("synthetic-secret", { exact: false }).count()) throw new Error("private diagnostic was rendered");
 
-  const disabled = await page.evaluate(() => fetch("/__fixture/route-unavailable", { method: "POST" }).then(response => response.ok));
-  if (!disabled) throw new Error("the fixture did not disable routing");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await defaultMember("按需安排");
+  await fixture("route-unavailable");
   await input.fill("离线保存原消息");
   await input.press("Enter");
   await timeline.getByText("离线保存原消息", { exact: true }).waitFor();
-  await timeline.getByLabel("消息路由状态").waitFor();
+  await timeline.getByLabel("消息路由状态").last().waitFor();
   await page.screenshot({ path: "routing-offline.png" });
 
   await page.getByRole("button", { name: "提及成员" }).click();
   await page.getByRole("button", { name: "导出开发 · 协作", exact: true }).click();
-  await page.getByLabel("直接发给所选成员").check();
   await input.fill("离线直接投递");
   await input.press("Enter");
   await timeline.getByText("已收到明确发给我的消息", { exact: true }).waitFor();
 
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
   await page.getByLabel("名称", { exact: true }).fill("浏览器新项目");
@@ -93,10 +170,10 @@ async page => {
   await input.waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await input.fill("归档后仍可查看的消息");
-  await page.getByText("仅公开", { exact: true }).click();
   await input.press("Enter");
   await timeline.getByText("归档后仍可查看的消息").waitFor();
-  const tree = page.getByRole("navigation", { name: "项目与频道" });
+  await timeline.getByRole("button", { name: "重新安排", exact: true }).waitFor();
+  await page.screenshot({ path: "no-available-recipient.png" });
   await tree.getByRole("button", { name: "管理频道 日常", exact: true }).click();
   await page.getByLabel("名称", { exact: true }).fill("归档验证频道");
   await page.getByLabel("简介", { exact: true }).fill("保留全部聊天记录");
@@ -157,9 +234,7 @@ async page => {
     await terminal.waitFor({ state: "hidden" });
     if (!(await more.evaluate(element => document.activeElement === element))) throw new Error("closing channel tools lost keyboard focus");
   }
-  await more.click();
-  await channelTools.getByRole("button", { name: "任务", exact: true }).click();
-  await page.getByRole("region", { name: "任务", exact: true }).waitFor();
+  await showTasks();
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   await input.waitFor();
   if (await terminal.isVisible()) throw new Error("channel tools stayed open after navigation");

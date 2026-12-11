@@ -37,10 +37,6 @@ func (s *Service) Members(ctx context.Context, scope domain.Scope, q domain.Page
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) { return r.Members(scope, q) })
 }
 
-func (s *Service) Threads(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Thread], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Thread], error) { return r.Threads(scope, q) })
-}
-
 func (s *Service) History(ctx context.Context, scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) { return r.History(scope, q) })
 }
@@ -125,58 +121,8 @@ func (s *Service) AgentRunActivity(ctx context.Context, id domain.ID, q domain.P
 	return view(ctx, s, func(r domain.Reader) (domain.RunActivity, error) { return r.AgentRunActivity(id, q) })
 }
 
-func (s *Service) ThreadState(ctx context.Context, scope domain.Scope) ([]domain.ThreadFact, error) {
-	return view(ctx, s, func(r domain.Reader) ([]domain.ThreadFact, error) {
-		out := []domain.ThreadFact{}
-		scopes := []domain.Scope{scope}
-		if scope.ThreadID == "" {
-			scopes = nil
-			for q := (domain.PageQuery{Limit: 100}); ; {
-				page, err := r.Threads(scope, q)
-				if err != nil {
-					return nil, err
-				}
-				for _, thread := range page.Items {
-					ts := scope
-					ts.ThreadID = thread.ID
-					scopes = append(scopes, ts)
-				}
-				if page.NextCursor == "" {
-					break
-				}
-				q.Before = page.NextCursor
-			}
-		}
-		for _, scope := range scopes {
-			facts, err := r.ThreadState(scope, "")
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, facts...)
-			tasks, err := r.ThreadTasks(scope)
-			if err != nil {
-				return nil, err
-			}
-			for _, task := range tasks {
-				if task.Status == domain.TaskCancelled {
-					continue
-				}
-				facts, err := r.ThreadState(scope, task.ID)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, facts...)
-			}
-		}
-		return out, nil
-	})
-}
-
 func (s *Service) Policy(ctx context.Context, scope domain.Scope) (domain.Policy, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Policy, error) {
-		if err := validatePolicyScope(r, scope); err != nil {
-			return domain.Policy{}, err
-		}
 		p, err := policy(r, scope)
 		if err != nil {
 			return p, err

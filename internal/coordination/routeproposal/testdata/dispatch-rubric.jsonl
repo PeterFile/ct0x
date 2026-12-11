@@ -1,0 +1,7 @@
+{"case":"csv-default","message":"想想为什么旧版 CSV 列顺序错乱","selection":"default","action":"discuss"}
+{"case":"csv-mention","message":"麻烦确认导出列顺序","selection":"explicit","action":"discuss"}
+{"case":"csv-quote","message":"表头这个限制还适用吗","selection":"quote","action":"discuss"}
+{"case":"csv-progress","message":"修到哪了","selection":"default","action":"discuss","task_ref":"T1"}
+{"case":"csv-start","message":"请按原话开始修复 CSV 列顺序问题","selection":"model","action":"new_work"}
+{"case":"csv-resume","message":"请继续推进 CSV 列顺序修复","selection":"model","action":"continue_task","task_ref":"T1"}
+{"case":"csv-ambiguous","message":"两项导出修复先做刚才那一项","selection":"model","action":"clarify"}

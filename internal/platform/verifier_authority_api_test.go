@@ -15,7 +15,7 @@ import (
 
 func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 	for _, scenario := range []string{"revoked before submission", "revoked before verifier read", "regrant after clock rollback",
-		"other original grant survives restart", "legacy submission without grant proof", "recorded evidence", "human submission"} {
+		"exact original grant survives restart", "legacy submission without grant proof", "recorded evidence", "human submission"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := collaborationSetup(t, false)
 			owner := f.next(t)
@@ -25,13 +25,9 @@ func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 				}
 			}()
 			h := f.server.Handler
-			topic := f.fixtureTopic(t, "来源样本", "verifier artifact source topic")
 			var source domain.Task
-			sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks", domain.TaskInput{Title: "来源任务", Acceptance: "核对样本", ThreadID: topic.ThreadID},
+			sliceRequest(t, h, "POST", channelAPI(f.scope)+"/tasks", domain.TaskInput{Title: "来源任务", Acceptance: "核对样本"},
 				"source task", 201, &source)
-			if source.ThreadID == "" || source.ThreadID == owner.identity.ThreadID {
-				t.Fatalf("source and receiving tasks must use different threads: %q and %q", source.ThreadID, owner.identity.ThreadID)
-			}
 			const content = "来源任务的样本初版"
 			version := slicePublish(t, h, f.fixture, source, content, domain.ArtifactVersion{})
 			other := slicePublish(t, h, f.fixture, source, "来源任务未入选的新版", version)
@@ -52,26 +48,25 @@ func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 				}
 			}
 			grantPath := channelAPI(f.scope) + "/artifact-read-grants"
-			grant := func(thread domain.Task, member domain.Member, v domain.ArtifactVersion, replay string) domain.ArtifactReadGrant {
+			grant := func(task domain.Task, member domain.Member, v domain.ArtifactVersion, replay string) domain.ArtifactReadGrant {
 				t.Helper()
 				var out domain.ArtifactReadGrant
-				sliceRequest(t, h, "POST", grantPath, sliceGrant(domain.Scope{}, thread, member, v), replay, 201, &out)
+				sliceRequest(t, h, "POST", grantPath, sliceGrant(domain.Scope{}, task, member, v), replay, 201, &out)
 				return out
 			}
 			wrongVersion := grant(f.task, f.owner, other, "different version")
-			wrongThread := grant(source, f.owner, version, "different thread")
+			otherChannel := f.fixture
+			otherChannel.scope = f.fixtureChannel(t, "不同频道的成果授权", "foreign channel")
+			foreign := otherChannel.member(t, f.owner.Name, domain.Permanent)
+			var wrongChannel domain.ArtifactReadGrant
+			sliceRequest(t, h, "POST", channelAPI(otherChannel.scope)+"/artifact-read-grants",
+				sliceGrant(f.scope, source, foreign, version), "different channel", 201, &wrongChannel)
 			wrongMember := grant(f.task, f.coordinator, version, "different recipient")
 			denied("ordinary member read without an exact grant", read(owner, domain.MemberMCPPath, ref, ""), "forbidden")
 			denied("ordinary member read under another version's grant", read(owner, domain.MemberMCPPath, ref, wrongVersion.ID), "not_found")
-			denied("ordinary member read under another thread's grant", read(owner, domain.MemberMCPPath, ref, wrongThread.ID), "not_found")
+			denied("ordinary member read under another channel's grant", read(owner, domain.MemberMCPPath, ref, wrongChannel.ID), "not_found")
 			denied("ordinary member read under another member's grant", read(owner, domain.MemberMCPPath, ref, wrongMember.ID), "forbidden")
 			active := grant(f.task, f.owner, version, "exact grant")
-			if scenario == "other original grant survives restart" {
-				otherOriginal := grant(f.task, f.owner, version, "equivalent exact grant")
-				if otherOriginal.ID < active.ID {
-					active = otherOriginal
-				}
-			}
 			got := toolResponse[domain.ToolReadArtifactResult](t, read(owner, domain.MemberMCPPath, ref, active.ID))
 			if got.ArtifactContent == nil || got.Content != content {
 				t.Fatalf("exact ordinary read = %+v", got)
@@ -134,14 +129,13 @@ func TestMemberSubmissionArtifactAuthorityRESTAndMCP(t *testing.T) {
 			default:
 				sub = f.submitForVerification(t, owner, []domain.ArtifactRef{ref})
 			}
-			if scenario == "other original grant survives restart" {
+			if scenario == "exact original grant survives restart" {
 				close(owner.release)
 				owner.release = nil
 				f.waitForSettled(t, owner.identity.TurnID)
 				reopenFixture(t, &f.fixture)
 				h = sliceRoutes(t, f.fixture)
 				f.server.Handler = h
-				revoke()
 				if err := f.s.Start(f.ctx); err != nil {
 					t.Fatal(err)
 				}

@@ -14,10 +14,10 @@ const (
 	MaxMessageBytes      = 8 * 1024
 	MaxQuoteBytes        = 2 * 1024
 	MaxInputBytes        = 24 * 1024
-	MaxTopicCandidates   = 12
+	MaxTaskCandidates    = 12
 	MaxSpeakerCandidates = 12
 	MaxRootCandidates    = 8
-	maxSpeakerRefs       = 6
+	MaxRecentMessages    = 5
 	maxTitleRunes        = 120
 	maxGoalRunes         = 400
 	maxClarifyRunes      = 200
@@ -27,7 +27,7 @@ type Input struct {
 	Message       string
 	Project       Project
 	Quote         *Quote
-	Topics        []TopicCandidate
+	Tasks         []TaskCandidate
 	Speakers      []SpeakerCandidate
 	Roots         []RootCandidate
 	TextSources   []TextSourceCandidate
@@ -40,11 +40,11 @@ type Project struct {
 }
 
 type Quote struct {
-	ThreadID domain.ID `json:"-"`
-	Message  string
+	TaskID  domain.ID `json:"-"`
+	Message string
 }
 
-type TopicCandidate struct {
+type TaskCandidate struct {
 	ID    domain.ID `json:"-"`
 	Title string
 	Goal  string
@@ -68,21 +68,21 @@ type TextSourceCandidate struct {
 }
 
 type ContextCandidate struct {
-	TopicID domain.ID
-	Kind    domain.SourceKind
-	Text    string
+	TaskID domain.ID
+	Kind   domain.SourceKind
+	Text   string
 }
 
 type Request struct {
 	prompt   string
-	topics   map[string]domain.ID
+	tasks    map[string]domain.ID
 	speakers map[string]Speaker
 	roots    map[string]domain.ID
 	sources  map[string]TextSourceCandidate
 }
 
 type routeInput struct {
-	Topics            []topicInput      `json:"visible_topics"`
+	Tasks             []taskInput       `json:"visible_tasks"`
 	Speakers          []speakerInput    `json:"visible_speakers"`
 	Message           string            `json:"message"`
 	CurrentMessageRef string            `json:"current_message_ref"`
@@ -93,7 +93,7 @@ type routeInput struct {
 	RecentContext     []contextInput    `json:"recent_context,omitempty"`
 }
 
-type topicInput struct {
+type taskInput struct {
 	Ref   string `json:"ref"`
 	Title string `json:"title"`
 	Goal  string `json:"goal"`
@@ -106,8 +106,8 @@ type speakerInput struct {
 }
 
 type quoteInput struct {
-	TopicRef string `json:"topic_ref,omitempty"`
-	Message  string `json:"message"`
+	TaskRef string `json:"task_ref,omitempty"`
+	Message string `json:"message"`
 }
 
 type rootInput struct {
@@ -121,14 +121,14 @@ type textSourceInput struct {
 }
 
 type contextInput struct {
-	TopicRef string `json:"topic_ref,omitempty"`
-	Author   string `json:"author"`
-	Text     string `json:"text"`
+	TaskRef string `json:"task_ref,omitempty"`
+	Author  string `json:"author"`
+	Text    string `json:"text"`
 }
 
 func Build(in Input) (Request, error) {
-	if len(in.Message) > MaxMessageBytes || len(in.Topics) > MaxTopicCandidates ||
-		len(in.Speakers) > MaxSpeakerCandidates || len(in.Roots) > MaxRootCandidates ||
+	if len(in.Message) > MaxMessageBytes || len(in.Tasks) > MaxTaskCandidates ||
+		len(in.Speakers) > MaxSpeakerCandidates || len(in.Roots) > MaxRootCandidates || len(in.RecentContext) > MaxRecentMessages ||
 		(in.Quote != nil && len(in.Quote.Message) > MaxQuoteBytes) {
 		return Request{}, ErrInputTooLarge
 	}
@@ -137,7 +137,7 @@ func Build(in Input) (Request, error) {
 		return Request{}, ErrInvalidInput
 	}
 	request := Request{
-		topics:   make(map[string]domain.ID, len(in.Topics)),
+		tasks:    make(map[string]domain.ID, len(in.Tasks)),
 		speakers: make(map[string]Speaker, len(in.Speakers)),
 		roots:    make(map[string]domain.ID, len(in.Roots)),
 		sources:  make(map[string]TextSourceCandidate, len(in.TextSources)+1),
@@ -147,30 +147,30 @@ func Build(in Input) (Request, error) {
 		Message:           in.Message,
 		CurrentMessageRef: currentMessageRef,
 		Project:           in.Project,
-		Topics:            make([]topicInput, 0, len(in.Topics)),
+		Tasks:             make([]taskInput, 0, len(in.Tasks)),
 		Speakers:          make([]speakerInput, 0, len(in.Speakers)),
 		Roots:             make([]rootInput, 0, len(in.Roots)),
 		TextSources:       make([]textSourceInput, 0, len(in.TextSources)),
 	}
-	seenTopics := make(map[domain.ID]string, len(in.Topics))
-	for i, topic := range in.Topics {
-		if !validID(topic.ID) || seenTopics[topic.ID] != "" ||
-			!validLabel(topic.Title, true, maxTitleRunes) || !validLabel(topic.Goal, false, maxGoalRunes) {
-			return Request{}, fmt.Errorf("%w，话题候选无效或重复", ErrInvalidInput)
+	seenTasks := make(map[domain.ID]string, len(in.Tasks))
+	for i, task := range in.Tasks {
+		if !validID(task.ID) || seenTasks[task.ID] != "" ||
+			!validLabel(task.Title, true, maxTitleRunes) || !validLabel(task.Goal, false, maxGoalRunes) {
+			return Request{}, fmt.Errorf("%w，任务候选无效或重复", ErrInvalidInput)
 		}
 		ref := "T" + strconv.Itoa(i+1)
-		seenTopics[topic.ID], request.topics[ref] = ref, topic.ID
-		payload.Topics = append(payload.Topics, topicInput{Ref: ref, Title: topic.Title, Goal: topic.Goal})
+		seenTasks[task.ID], request.tasks[ref] = ref, task.ID
+		payload.Tasks = append(payload.Tasks, taskInput{Ref: ref, Title: task.Title, Goal: task.Goal})
 	}
 	if in.Quote != nil {
 		if !utf8.ValidString(in.Quote.Message) || strings.TrimSpace(in.Quote.Message) == "" {
 			return Request{}, fmt.Errorf("%w，引用消息无效", ErrInvalidInput)
 		}
-		ref := seenTopics[in.Quote.ThreadID]
-		if in.Quote.ThreadID != "" && ref == "" {
-			return Request{}, fmt.Errorf("%w，引用话题不在候选中", ErrInvalidInput)
+		ref := seenTasks[in.Quote.TaskID]
+		if in.Quote.TaskID != "" && ref == "" {
+			return Request{}, fmt.Errorf("%w，引用任务不在候选中", ErrInvalidInput)
 		}
-		payload.Quote = &quoteInput{TopicRef: ref, Message: in.Quote.Message}
+		payload.Quote = &quoteInput{TaskRef: ref, Message: in.Quote.Message}
 	}
 	seenSpeakers := make(map[Speaker]struct{}, len(in.Speakers))
 	for i, candidate := range in.Speakers {
@@ -205,8 +205,8 @@ func Build(in Input) (Request, error) {
 	}
 
 	for _, entry := range in.RecentContext {
-		ref := seenTopics[entry.TopicID]
-		if (entry.TopicID != "" && ref == "") || !utf8.ValidString(entry.Text) || strings.TrimSpace(entry.Text) == "" {
+		ref := seenTasks[entry.TaskID]
+		if (entry.TaskID != "" && ref == "") || !utf8.ValidString(entry.Text) || strings.TrimSpace(entry.Text) == "" {
 			return Request{}, fmt.Errorf("%w，近期对话上下文无效", ErrInvalidInput)
 		}
 		var author string
@@ -218,7 +218,7 @@ func Build(in Input) (Request, error) {
 		default:
 			return Request{}, fmt.Errorf("%w，近期对话来源无效", ErrInvalidInput)
 		}
-		payload.RecentContext = append(payload.RecentContext, contextInput{TopicRef: ref, Author: author, Text: entry.Text})
+		payload.RecentContext = append(payload.RecentContext, contextInput{TaskRef: ref, Author: author, Text: entry.Text})
 	}
 
 	raw, err := json.Marshal(payload)

@@ -9,12 +9,13 @@ import (
 )
 
 func TestCompactionEvidenceUsesOnlyBoundTaskInput(t *testing.T) {
-	scope := domain.Scope{ProjectID: "project", ChannelID: "channel", ThreadID: "thread"}
+	scope := domain.Scope{ProjectID: "project", ChannelID: "channel"}
 	job := run{turn: domain.Turn{Scope: scope, SessionID: "session"},
 		session: domain.Session{ID: "session"}, member: domain.Member{ID: "member"}}
-	history := domain.Message{Scope: scope, ID: "unbound-history", Sequence: 2, Content: "同话题的其他历史"}
+	history := domain.Message{Scope: scope, ID: "unbound-history", Sequence: 2, Content: "同频道未关联的历史"}
 	pending := domain.Message{Scope: scope, ID: "bound-task-input", Sequence: 3, Content: "本轮工作输入"}
-	moved := domain.Message{Scope: scope, ID: "moved", Sequence: 4, EffectiveThreadID: "other", Content: "已移出"}
+	moved := domain.Message{Scope: scope, ID: "moved", Sequence: 4, Content: "其他频道"}
+	moved.ChannelID = "other"
 	encoded, err := json.Marshal(struct {
 		History []domain.Message `json:"history"`
 		Pending []domain.Message `json:"pending"`

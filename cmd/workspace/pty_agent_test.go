@@ -72,12 +72,10 @@ func TestWorkspaceSchedulesRestrictedPTYAgent(t *testing.T) {
 		fmt.Sprintf(`{"name":"终端成员","provider_id":%q,"model":"reply"}`, providerID), "pty-agent-member", http.StatusCreated, &member)
 	var sent domain.MessageResult
 	offlineHTTP(t, client, http.MethodPost, channelURL+"/messages",
-		fmt.Sprintf(`{"content":"请回复离线调度探针","recipient_member_ids":[%q],"routing":"direct"}`, member.ID),
+		fmt.Sprintf(`{"content":"请回复离线调度探针","recipient_member_ids":[%q]}`, member.ID),
 		"pty-agent-message", http.StatusCreated, &sent)
-	if len(sent.Deliveries) != 1 {
-		t.Fatalf("scheduled PTY delivery = %+v", sent.Deliveries)
-	}
-	run := waitOfflineRun(t, client, endpoint, sent.Deliveries[0].ID)
+	requirePendingOfflineChat(t, sent)
+	run := waitOfflineRun(t, client, endpoint, sent.Message.ID)
 	if run.State != domain.RunSucceeded || run.MemberID != member.ID || run.AcceptedAt == nil || run.Process.PID <= 1 ||
 		run.Receipt == nil || run.Receipt.Provider == nil || run.Receipt.Provider.Selection != selection ||
 		run.Receipt.Provider.Trust != domain.OSKernelSandbox || run.Reply == nil || run.Reply.Content != "终端成员已回复" {

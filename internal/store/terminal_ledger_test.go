@@ -9,8 +9,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func TestTerminalLedgerOpensAnExistingR6AndFencesScopedRuns(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "existing-r6.db")
+func TestTerminalLedgerReopensNewDatabaseAndFencesScopedRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "terminal.db")
 	if err := initializeFreshTargetDB(path, SyncFull); err != nil {
 		t.Fatal(err)
 	}

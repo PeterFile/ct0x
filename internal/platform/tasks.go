@@ -18,19 +18,11 @@ func createTaskWithDependencies(tx domain.Transaction, events *[]domain.Event, s
 	if strings.TrimSpace(in.Title) == "" || strings.TrimSpace(in.Acceptance) == "" {
 		return domain.Task{}, domain.Invalid
 	}
-	scope, err := threadScope(tx, scope, in.ThreadID)
-	if err != nil {
-		return domain.Task{}, err
-	}
-	in.ThreadID = scope.ThreadID
 	if in.Kind == "" {
 		in.Kind = domain.GeneralTask
 	}
 	t := domain.Task{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskInput: in, Status: domain.TaskOpen, Revision: 1, CreatedAt: now()}
 	if err := tx.SaveTask(t); err != nil {
-		return t, err
-	}
-	if err := tx.LinkTask(scope, t.ID, t.CreatedAt); err != nil {
 		return t, err
 	}
 	t.Dependencies = nil
@@ -93,6 +85,7 @@ type admissionAuthority struct {
 	generation int64
 	grants     []domain.ID
 	parent     domain.ID
+	revising   bool
 }
 
 func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Task, member domain.ID, p domain.Policy, auth admissionAuthority) (domain.Mandate, domain.Assignment, error) {
@@ -136,7 +129,7 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 		if len(m.GrantIDs) != len(auth.grants) || (task.WorkspaceWrite && !hasWrite) {
 			return m, a, domain.Forbidden
 		}
-		if auth.kind != domain.PolicyAuthority && len(m.GrantIDs) > 0 {
+		if !auth.revising && auth.kind != domain.PolicyAuthority && len(m.GrantIDs) > 0 {
 			if err := checkDirectoryConstraints(tx, scope, task, task.WorkspaceWrite); err != nil {
 				return m, a, err
 			}
@@ -173,6 +166,14 @@ func recordMessage(tx domain.Transaction, events *[]domain.Event, scope domain.S
 	return m, err
 }
 
+func recordTaskMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task, actor domain.ID, source domain.SourceKind, content string) (domain.Message, error) {
+	m, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: scope, TaskID: task, SenderID: actor, SourceKind: source, Content: content, CreatedAt: now()})
+	if err == nil {
+		emit(events, domain.EventMessage, scope, m.ID)
+	}
+	return m, err
+}
+
 func freezeAssignedTasks(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, member domain.Member) error {
 	tasks, err := tx.TasksByAssignee(domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}, member.ID)
 	if err != nil {
@@ -182,7 +183,7 @@ func freezeAssignedTasks(tx domain.Transaction, events *[]domain.Event, scope do
 		if t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted {
 			continue
 		}
-		ts := domain.Scope{ProjectID: t.ProjectID, ChannelID: t.ChannelID, ThreadID: t.ThreadID}
+		ts := domain.Scope{ProjectID: t.ProjectID, ChannelID: t.ChannelID}
 		details, err := tx.Task(ts, t.ID)
 		if err != nil {
 			return err
@@ -200,7 +201,7 @@ func freezeAssignedTasks(tx domain.Transaction, events *[]domain.Event, scope do
 		if err := tx.SaveTask(t); err != nil {
 			return err
 		}
-		m, err := recordMessage(tx, events, ts, domain.Platform, domain.SourcePlatform, "成员已退出，任务等待交接")
+		m, err := recordTaskMessage(tx, events, ts, t.ID, domain.Platform, domain.SourcePlatform, "成员已退出，任务等待交接")
 		if err != nil {
 			return err
 		}
@@ -578,13 +579,11 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	if err != nil {
 		return w, err
 	}
-	if (t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted) || t.Mandate == nil || t.Assignment == nil {
+	if (t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted) || t.Mandate == nil || t.Assignment == nil ||
+		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID {
 		return w, domain.Conflict
 	}
-	if in.ThreadID == "" && scope.ThreadID == "" {
-		in.ThreadID = t.ThreadID
-	}
-	scope, err = threadScope(tx, scope, in.ThreadID)
+	p, err := currentTaskAuthority(tx, scope, t, false)
 	if err != nil {
 		return w, err
 	}
@@ -592,6 +591,23 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		source, err = recordMessage(tx, events, scope, domain.LocalUser, domain.SourceUser, in.Content)
 		if err != nil {
 			return w, err
+		}
+	}
+	if !localRouteTextInScope(scope, source) || source.Content != in.Content {
+		return w, domain.Forbidden
+	}
+	if err := linkTaskMessage(tx, scope, id, source.ID, domain.LocalUser, "task_input"); err != nil {
+		return w, err
+	}
+	if source.ReplyToMessageID != "" {
+		quoted, err := tx.Message(scope, source.ReplyToMessageID)
+		if err != nil {
+			return w, err
+		}
+		if localRouteTextInScope(scope, quoted) {
+			if err := linkTaskMessage(tx, scope, id, quoted.ID, domain.LocalUser, "linked_user_message"); err != nil {
+				return w, err
+			}
 		}
 	}
 	w = domain.TaskWorkInput{ID: newID(), Scope: scope, Content: in.Content, TaskID: id, TaskRevision: t.Revision, AssignmentID: t.Assignment.ID,
@@ -611,7 +627,10 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	if !validWorkDirectoryLimit(in.DirectoryLimit) {
 		return w, domain.Invalid
 	}
+	previousSubmission := t.CurrentSubmissionID
 	if in.Constraint != "" {
+		in.DirectoryLimit = stricterDirectoryLimit(in.DirectoryLimit, explicitDirectoryLimit(source.Content))
+		in.DirectoryLimit = stricterDirectoryLimit(in.DirectoryLimit, explicitDirectoryLimit(in.Constraint))
 		if len(in.Constraint) > 1024 {
 			return w, domain.Problem{Code: domain.Invalid, Message: "约束超过 1024 字节"}
 		}
@@ -620,14 +639,18 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, err
 		}
 		if in.ConstraintMode == domain.AppendWorkConstraint && t.Revision > 1 && head.TaskRevision != t.Revision {
-			return w, domain.Problem{Code: domain.PreconditionFailed, Message: "请在当前任务约束所在的话题补充约束"}
+			return w, domain.Problem{Code: domain.PreconditionFailed, Message: "任务约束版本已变化，请重新查看后补充"}
 		}
 		t.Revision++
+		t.ActiveAttemptID, t.CurrentSubmissionID, t.Status = "", "", domain.TaskOpen
+		if err := tx.SaveTask(t.Task); err != nil {
+			return w, err
+		}
 		w.TaskRevision = t.Revision
 		w.BeforeRevision, w.BeforeConstraint = head.ConstraintRevision, head.Constraint
 		w.AfterRevision, w.Constraint = w.BeforeRevision+1, in.Constraint
-		if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, TaskID: id, TaskRevision: t.Revision, Revision: head.Revision + 1,
-			Kind: domain.ThreadConstraint, Content: in.Constraint, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: now(),
+		if err := tx.InsertContextFact(domain.ContextFact{Scope: scope, TaskID: id, TaskRevision: t.Revision, Revision: head.Revision + 1,
+			Kind: domain.FactConstraint, Content: in.Constraint, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: now(),
 			Slot: constraintSlot(in.ConstraintMode)}); err != nil {
 			return w, err
 		}
@@ -638,17 +661,36 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, err
 		}
 	}
+	if in.Constraint != "" {
+		previous := *t.Assignment
+		at := now()
+		previous.Status, previous.EndedAt = domain.AssignmentCompleted, &at
+		if err := tx.SaveAssignment(previous); err != nil {
+			return w, err
+		}
+		if err := tx.EndMandate(scope, t.Mandate.ID, domain.MandateSuperseded, "用户更新任务约束", at); err != nil {
+			return w, err
+		}
+		carry := admissionAuthority{source: t.Mandate.OriginMessageID, kind: t.Mandate.AuthorityKind,
+			generation: t.Mandate.AuthorityGeneration + 1, grants: t.Mandate.GrantIDs, parent: t.Mandate.ParentMandateID, revising: true}
+		mandate, assignment, err := assignAuthorized(tx, scope, t.Task, previous.MemberID, p, carry)
+		if err != nil {
+			return w, err
+		}
+		t.Mandate, t.Assignment = &mandate, &assignment
+		w.MandateID, w.AssignmentID = mandate.ID, assignment.ID
+	}
 	if err := tx.InsertWorkInput(w); err != nil {
 		return w, err
 	}
 	if in.Constraint != "" {
-		if old := t.CurrentSubmissionID; old != "" {
+		if previousSubmission != "" {
 			if err := tx.InsertConstraintImpact(scope, domain.ConstraintImpact{ID: newID(), InputID: w.ID, TaskID: id, SourceTaskID: id,
-				TaskRevision: t.Revision, Kind: "stale_submission", RefID: old, CreatedAt: now()}); err != nil {
+				TaskRevision: t.Revision, Kind: "stale_submission", RefID: previousSubmission, CreatedAt: now()}); err != nil {
 				return w, err
 			}
 		}
-		notice, err := recordMessage(tx, events, scope, domain.Platform, domain.SourcePlatform, "任务约束已更新，旧版本计划与验证需要重新确认")
+		notice, err := recordTaskMessage(tx, events, scope, id, domain.Platform, domain.SourcePlatform, "任务约束已更新，旧版本计划与验证需要重新确认")
 		if err != nil {
 			return w, err
 		}
@@ -659,13 +701,6 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		if err := recordDependencyImpacts(tx, events, w); err != nil {
 			return w, err
 		}
-		t.ActiveAttemptID, t.CurrentSubmissionID, t.Status = "", "", domain.TaskOpen
-		if err := tx.SaveTask(t.Task); err != nil {
-			return w, err
-		}
-	}
-	if err := tx.LinkTask(scope, id, now()); err != nil {
-		return w, err
 	}
 	_, err = enqueue(tx, events, source, t.Assignment.MemberID, domain.Wakeup{Reason: "task_input", TaskID: id, AssignmentID: t.Assignment.ID})
 	emit(events, domain.EventTask, scope, id)
@@ -678,11 +713,8 @@ func recordDependencyImpacts(tx domain.Transaction, events *[]domain.Event, inpu
 		return err
 	}
 	for _, downstream := range affected {
-		scope, err := threadScope(tx, downstream.Scope, downstream.ThreadID)
-		if err != nil {
-			return err
-		}
-		notice, err := recordMessage(tx, events, scope, domain.Platform, domain.SourcePlatform, "上游任务约束已更新，钉选的提交需要重新确认")
+		scope := downstream.Scope
+		notice, err := recordTaskMessage(tx, events, scope, downstream.TaskID, domain.Platform, domain.SourcePlatform, "上游任务约束已更新，钉选的提交需要重新确认")
 		if err != nil {
 			return err
 		}

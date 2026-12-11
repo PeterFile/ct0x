@@ -41,7 +41,7 @@ func (tx *nativeLeaseTx) Grant(scope domain.Scope, id domain.ID) (domain.Workspa
 func (tx *nativeLeaseTx) Claims(id domain.ID) ([]domain.ResourceClaim, error) {
 	return tx.scope.Claims(id)
 }
-func (tx *nativeLeaseTx) DirectoryConstraintSources(scope domain.Scope, id domain.ID) ([]domain.ThreadFact, error) {
+func (tx *nativeLeaseTx) DirectoryConstraintSources(scope domain.Scope, id domain.ID) ([]domain.ContextFact, error) {
 	return tx.scope.DirectoryConstraintSources(scope, id)
 }
 func (tx *nativeLeaseTx) resolveExecutionRoot(node domain.ExecutionNodeID, path string) (NodeRoot, error) {

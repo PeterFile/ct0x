@@ -38,6 +38,8 @@ const (
 type Session struct {
 	ID ID `json:"id"`
 	Scope
+	TaskID                    ID              `json:"task_id,omitempty"`
+	Generation                int64           `json:"generation"`
 	MemberID                  ID              `json:"member_id"`
 	ProviderID                string          `json:"provider_id"`
 	NativeSessionID           string          `json:"native_session_id,omitempty"`
@@ -51,6 +53,7 @@ type Session struct {
 	CompactionRequestedAt     *time.Time      `json:"compaction_requested_at,omitempty"`
 	CompactionCompletedAt     *time.Time      `json:"compaction_completed_at,omitempty"`
 	CompactionError           string          `json:"compaction_error,omitempty"`
+	ArchivedAt                *time.Time      `json:"archived_at,omitempty"`
 	CreatedAt                 time.Time       `json:"created_at"`
 	UpdatedAt                 time.Time       `json:"updated_at"`
 }
@@ -68,9 +71,7 @@ type Worktree struct {
 	State      WorktreeState `json:"state"`
 }
 
-type AttemptInput struct {
-	ThreadID ID `json:"thread_id,omitempty"`
-}
+type AttemptInput struct{}
 
 type WorktreeReview struct {
 	Branch          string             `json:"branch"`
@@ -303,6 +304,8 @@ type ExecutionReceipt struct {
 type Turn struct {
 	ID ID `json:"id"`
 	Scope
+	TaskID            ID                `json:"task_id,omitempty"`
+	ContextThrough    int64             `json:"context_through"`
 	SessionID         ID                `json:"session_id"`
 	MemberID          ID                `json:"member_id"`
 	DeliveryID        ID                `json:"delivery_id"`

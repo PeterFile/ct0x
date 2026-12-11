@@ -16,13 +16,16 @@ import (
 func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "协作成员", domain.Permanent)
-	scope := f.publicTopicMessage(t, "新话题：讨论记录", "讨论记录", "discussion").Message.Scope
-	foreign := f.publicTopicMessage(t, "新话题：外部话题专属记录", "外部话题专属记录", "other topic").Message
+	scope := f.scope
+	otherChannel := sliceChannel(t, f, false)
+	foreign := otherChannel.message(t, domain.MessageInput{Content: "另一频道专属记录",
+		RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key("other channel")).Message
+	otherMember := otherChannel.member(t, worker.Name, domain.Permanent)
 	var moved domain.Message
 	for i := range 15 {
 		label := fmt.Sprintf("历史记录 %02d", i)
-		m := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RoutePublic,
-			Content: label + strings.Repeat("a", 256)}, key(label)).Message
+		m := f.message(t, domain.MessageInput{Content: label + strings.Repeat("a", 256),
+			RecipientMemberIDs: []domain.ID{"unavailable-member"}}, key(label)).Message
 		if i == 0 {
 			moved = m
 		}
@@ -37,8 +40,8 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	}
 	ref := domain.ArtifactRef{ArtifactID: version.ArtifactID, VersionID: version.ID}
 	grant, err := f.s.GrantArtifactRead(f.ctx, scope, domain.ArtifactReadGrantInput{
-		SourceChannel: domain.SourceChannel{SourceProjectID: source.ProjectID, SourceChannelID: source.ChannelID},
-		ThreadID:      scope.ThreadID, RecipientMemberID: worker.ID, ArtifactID: ref.ArtifactID, VersionID: ref.VersionID,
+		SourceChannel:     domain.SourceChannel{SourceProjectID: source.ProjectID, SourceChannelID: source.ChannelID},
+		RecipientMemberID: worker.ID, ArtifactID: ref.ArtifactID, VersionID: ref.VersionID,
 	}, key("grant source version"))
 	if err != nil {
 		t.Fatal(err)
@@ -78,8 +81,13 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	run := func(scope domain.Scope, label string, size int, canRead bool) (domain.RunRequest, packet, string) {
 		t.Helper()
 		text := label + strings.Repeat("x", size)
-		m := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Content: text, Routing: domain.RouteDirect,
-			RecipientMemberIDs: []domain.ID{worker.ID}}, key(label)).Message
+		target := f
+		target.scope = scope
+		member := worker
+		if scope == otherChannel.scope {
+			member = otherMember
+		}
+		m := target.message(t, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{member.ID}}, key(label)).Message
 		req := nextRun(t, f.p)
 		select {
 		case <-ready:
@@ -99,7 +107,7 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 			t.Fatalf("%s: canRead=%t, got %s", label, canRead, body)
 		}
 		release <- struct{}{}
-		saved := waitForContextRun(t, f, scope, worker.ID, m.ID)
+		saved := waitForContextRun(t, f, scope, member.ID, m.ID)
 		if saved.Receipt == nil || saved.Receipt.AcceptedAt == nil {
 			t.Fatalf("%s: missing accepted receipt", label)
 		}
@@ -124,53 +132,45 @@ func TestOverbudgetSummaryReusesNativeDelta(t *testing.T) {
 	}
 	t.Logf("first overflow: prompt=%d bytes, pending=%d bytes, persisted summary=%d bytes, native=%q cache=%q",
 		len(first.Prompt), len(baseline.Pending[0].Content), len(successor.CompactionSummaryJSON), native, first.PromptCacheKey)
-	other, isolated, otherNative := run(foreign.Scope, "切到另一话题", 0, false)
+	other, isolated, otherNative := run(foreign.Scope, "切到另一频道", 0, false)
 	if other.NativeSessionID != "" || otherNative != "overflow-native-3" || other.PromptCacheKey == first.PromptCacheKey ||
 		isolated.Summary != nil || strings.Contains(other.Prompt, string(moved.ID)) || !strings.Contains(other.Prompt, foreign.Content) ||
 		strings.Contains(first.Prompt, foreign.Content) {
-		t.Fatal("topic switch did not isolate native context, cache and source data")
+		t.Fatal("channel switch did not isolate native context, cache and source data")
 	}
-	next, delta, continued := run(scope, "回到原话题的长输入", largeRequest, true)
+	next, delta, continued := run(scope, "回到原频道的长输入", largeRequest, true)
 	if next.NativeSessionID != native || continued != native || next.PromptCacheKey != first.PromptCacheKey ||
-		delta.AfterSequence != baseline.Pending[0].Sequence || delta.Responsibility != "" || delta.Summary != nil ||
-		len(delta.History) != 0 || len(delta.Overflow) != 0 {
-		t.Fatalf("repeat overflow: native request=%q receipt=%q want=%q cache=%q want=%q after=%d want=%d baseline=%t history=%d overflow=%d",
-			next.NativeSessionID, continued, native, next.PromptCacheKey, first.PromptCacheKey, delta.AfterSequence, baseline.Pending[0].Sequence,
+		delta.AfterSequence != 0 || delta.Summary != nil || strings.Contains(next.Prompt, baseline.Pending[0].Content) {
+		t.Fatalf("repeat overflow: native request=%q receipt=%q want=%q cache=%q want=%q after=%d baseline=%t history=%d overflow=%d",
+			next.NativeSessionID, continued, native, next.PromptCacheKey, first.PromptCacheKey, delta.AfterSequence,
 			delta.Responsibility != "", len(delta.History), len(delta.Overflow))
 	}
-	t.Logf("repeat overflow after topic switch: native=%q cache=%q after=%d", continued, next.PromptCacheKey, delta.AfterSequence)
+	t.Logf("repeat overflow after channel switch: native=%q cache=%q after=%d", continued, next.PromptCacheKey, delta.AfterSequence)
 
 	if revoked, err := f.s.RevokeArtifactRead(f.ctx, scope, grant.ID, key("revoke source version")); err != nil || revoked.Status != domain.GrantRevoked {
 		t.Fatalf("revocation state=%s err=%v", revoked.Status, err)
 	}
 	reset, revoked, newNative := run(scope, "撤权后的长输入", largeRequest, false)
-	if reset.NativeSessionID != "" || newNative != "overflow-native-5" || reset.PromptCacheKey != first.PromptCacheKey ||
+	if reset.NativeSessionID != "" || newNative != "overflow-native-5" || reset.PromptCacheKey == first.PromptCacheKey ||
 		revoked.AfterSequence != 0 || revoked.Responsibility != worker.Role || revoked.Summary != nil || strings.Contains(reset.Prompt, string(grant.ID)) {
 		t.Fatalf("revocation did not reset the overbudget context: native request=%q receipt=%q after=%d", reset.NativeSessionID, newNative, revoked.AfterSequence)
 	}
 	again, afterRevoke, _ := run(scope, "撤权后继续长输入", largeRequest, false)
-	if again.NativeSessionID != newNative || again.PromptCacheKey != first.PromptCacheKey || afterRevoke.AfterSequence != revoked.Pending[0].Sequence {
+	if again.NativeSessionID != newNative || again.PromptCacheKey != reset.PromptCacheKey ||
+		afterRevoke.AfterSequence != 0 || strings.Contains(again.Prompt, revoked.Pending[0].Content) {
 		t.Fatalf("revoked context did not resume: native request=%q after=%d", again.NativeSessionID, afterRevoke.AfterSequence)
 	}
 
-	if _, err := f.s.CorrectThread(f.ctx, scope, domain.ThreadCorrectionInput{MessageID: moved.ID, ThreadID: foreign.ThreadID}, key("move summary source")); err != nil {
-		t.Fatal(err)
-	}
-	corrected, correctedInput, correctedNative := run(scope, "归属修订后的长输入", largeRequest, false)
-	if corrected.NativeSessionID != "" || corrected.PromptCacheKey != first.PromptCacheKey || correctedInput.AfterSequence != 0 ||
-		correctedInput.Summary != nil || strings.Contains(corrected.Prompt, string(moved.ID)) {
-		t.Fatal("source correction did not reset the overbudget context or remove the moved source")
-	}
 	small, restored, restoredNative := run(scope, "预算恢复", 0, false)
-	if small.NativeSessionID != correctedNative || restoredNative != correctedNative || small.PromptCacheKey != first.PromptCacheKey ||
-		restored.AfterSequence != correctedInput.Pending[0].Sequence || restored.Summary != nil ||
-		strings.Contains(small.Prompt, string(moved.ID)) || strings.Contains(small.Prompt, foreign.Content) {
-		t.Fatal("budget recovery did not retain the reconciled native context after invalidating the revoked summary")
+	if small.NativeSessionID != newNative || restoredNative != newNative ||
+		restored.AfterSequence != 0 ||
+		strings.Contains(small.Prompt, foreign.Content) || strings.Contains(small.Prompt, string(grant.ID)) {
+		t.Fatal("budget recovery left the authorized channel or restored a revoked artifact grant")
 	}
 	follow, tail, _ := run(scope, "继续普通讨论", 0, false)
-	if follow.NativeSessionID != restoredNative || follow.PromptCacheKey != first.PromptCacheKey ||
+	if follow.NativeSessionID != restoredNative || follow.PromptCacheKey != reset.PromptCacheKey ||
 		tail.AfterSequence != restored.Pending[0].Sequence || tail.Summary != nil || tail.Responsibility != "" {
 		t.Fatal("restored summary context did not resume with a delta")
 	}
-	t.Logf("revocation denied the version and reset to native=%q; corrected scope resumed on native=%q", newNative, restoredNative)
+	t.Logf("revocation denied the version and reset to native=%q; channel resumed on native=%q", newNative, restoredNative)
 }

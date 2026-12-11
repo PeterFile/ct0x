@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/scheduler"
 )
@@ -340,7 +341,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return modelHistory(r, a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in)})
+			return memberHistory(r, a, domain.HistoryQuery{PageQuery: toolPage(in)})
 		})
 	case domain.ToolReadHistory:
 		in, ok := call.Input.(domain.ToolReadHistoryInput)
@@ -348,18 +349,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			scope := a.turn.Scope
-			if in.MessageID != "" {
-				item, err := sharedExperience(r, a.wakeup)
-				if err != nil {
-					return nil, err
-				}
-				if in.MessageID == item.OriginalMessageID || in.MessageID == item.ConfirmationMessageID ||
-					(item.Retirement != nil && in.MessageID == item.Retirement.RetirementMessageID) {
-					scope.ThreadID = ""
-				}
-			}
-			return modelHistory(r, scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), MessageID: in.MessageID})
+			return memberHistory(r, a, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), MessageID: in.MessageID})
 		})
 	case domain.ToolSearchHistory:
 		in, ok := call.Input.(domain.ToolSearchHistoryInput)
@@ -367,7 +357,23 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return modelHistory(r, a.turn.Scope, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), Text: in.Query})
+			return memberHistory(r, a, domain.HistoryQuery{PageQuery: toolPage(in.ToolPage), Text: in.Query})
+		})
+	case domain.ToolReadTaskProgress:
+		in, ok := call.Input.(domain.ToolReadTaskProgressInput)
+		if !ok || in.TaskID == "" {
+			return nil, domain.Invalid
+		}
+		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
+			return readTaskProgress(r, a, in.TaskID)
+		})
+	case domain.ToolConfirmWorkInput:
+		in, ok := call.Input.(domain.ToolConfirmWorkInputArgs)
+		if !ok {
+			return nil, domain.Invalid
+		}
+		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.TaskWorkInput, error) {
+			return confirmWorkInput(tx, events, a, in.WorkInputID)
 		})
 	case domain.ToolSendMessage:
 		in, ok := call.Input.(domain.ToolSendMessageInput)
@@ -409,12 +415,14 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		if !ok {
 			return nil, domain.Invalid
 		}
-		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
-			input := domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance}
-			if a.task.ID != "" {
+		if id.TaskID != "" {
+			return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.Task, error) {
+				input := domain.TaskInput{Title: in.Title, Description: in.Description, Acceptance: in.Acceptance}
 				return splitTask(tx, events, a, input)
-			}
-			return createTask(tx, events, a.turn.Scope, input)
+			})
+		}
+		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
+			return proposeChatWork(tx, events, a, in)
 		})
 	case domain.ToolProposeTaskDecision:
 		in, ok := call.Input.(domain.ToolProposeDecisionInput)
@@ -557,7 +565,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return r.Experiences(a.turn.Scope, in.Query, toolPage(in.ToolPage))
+			return memberExperiences(r, a, in.Query, toolPage(in.ToolPage))
 		})
 	case domain.ToolRecordExperience:
 		in, ok := call.Input.(domain.ToolRecordExperienceInput)
@@ -612,7 +620,7 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 		return d, err
 	}
 	d = domain.Decision{ID: newID(), Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision, OwnerMemberID: a.member.ID, Kind: domain.GeneralDecision,
-		Relay: "origin_thread", Status: domain.DecisionOpen, AuthorMemberID: a.member.ID, AuthorTurnID: a.turn.ID, Version: 1, CreatedAt: now(),
+		Relay: "origin_channel", Status: domain.DecisionOpen, AuthorMemberID: a.member.ID, AuthorTurnID: a.turn.ID, Version: 1, CreatedAt: now(),
 		Question: domain.DecisionQuestion{Text: strings.TrimSpace(in.Question), Facts: strings.TrimSpace(in.Facts), Options: in.Options, Recommended: in.Recommended, PolicyRevision: p.Revision}}
 	if len(d.Question.Options) == 0 {
 		d.Question.Options = nil
@@ -639,7 +647,7 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 			return d, domain.Invalid
 		}
 		if op != domain.TextWork {
-			directoryBlock, err := threadDirectoryRestriction(tx, d.Scope, op == domain.WorkspaceWrite)
+			directoryBlock, err := channelDirectoryRestriction(tx, d.Scope, op == domain.WorkspaceWrite)
 			if err != nil {
 				return d, err
 			}
@@ -724,8 +732,11 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 			return domain.MessageResult{}, err
 		}
 	}
-	sent, err := sendMessage(tx, events, a.turn.Scope, domain.MessageInput{Content: in.Content, ReplyToMessageID: in.ReplyToMessageID, Routing: domain.RoutePublic},
-		a.member.ID, domain.SourceMember)
+	if err := requireTaskHistoryMessage(tx, a.turn.Scope, a.task.ID, in.ReplyToMessageID); err != nil {
+		return domain.MessageResult{}, err
+	}
+	sent, err := sendMessage(tx, events, a.turn.Scope, domain.MessageInput{Content: in.Content, ReplyToMessageID: in.ReplyToMessageID,
+		RecipientMemberIDs: recipients, TaskID: a.task.ID}, a.member.ID, domain.SourceMember)
 	if err != nil {
 		return sent, err
 	}
@@ -733,10 +744,114 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 		err := routeDiscussionTurn(tx, events, a.turn, &sent, recipients)
 		return sent, err
 	}
-	if a.task.ID == "" && !isDiscussionWake(a.wakeup.Reason) && s.cfg.InvestigationClassifier != nil {
-		err = reserveInvestigation(tx, a.turn, sent.Message)
-	}
 	return sent, err
+}
+
+func requireTaskHistoryMessage(r domain.Reader, scope domain.Scope, task, message domain.ID) error {
+	if task == "" || message == "" {
+		return nil
+	}
+	page, err := r.TaskHistory(scope, task, domain.HistoryQuery{MessageID: message})
+	if err != nil {
+		return err
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != message {
+		return domain.NotFound
+	}
+	return nil
+}
+
+func memberHistory(r domain.Reader, a access, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+	if a.task.ID == "" {
+		return modelHistory(r, a.turn.Scope, q)
+	}
+	page, err := r.TaskHistory(a.turn.Scope, a.task.ID, q)
+	if err != nil {
+		return page, err
+	}
+	_, err = sanitizePreparationMessages(r, a.turn.Scope, page.Items)
+	return page, err
+}
+
+func proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCreateTaskInput) (domain.MessageResult, error) {
+	var out domain.MessageResult
+	if a.wakeup.TaskID != "" || strings.TrimSpace(in.Title) == "" || !toolActive(a.turn) || a.turn.AcceptedAt == nil {
+		return out, domain.Forbidden
+	}
+	if in.WorkspaceNeed == domain.ReadOnlyInvestigation && in.SourceMessageID != "" {
+		source, err := tx.Message(a.turn.Scope, in.SourceMessageID)
+		if err != nil {
+			return out, err
+		}
+		if source.SourceKind == domain.SourceMember {
+			return reserveInvestigation(tx, a.turn, source, in)
+		}
+	}
+	wakeups, err := tx.TurnWakeups(a.turn.ID)
+	if err != nil {
+		return out, err
+	}
+	var source domain.Message
+	for _, wake := range wakeups {
+		delivery, err := tx.Delivery(a.turn.Scope, wake.DeliveryID)
+		if err != nil {
+			return out, err
+		}
+		if in.SourceMessageID != "" && delivery.MessageID != in.SourceMessageID {
+			continue
+		}
+		source, err = tx.Message(a.turn.Scope, delivery.MessageID)
+		if err != nil {
+			return out, err
+		}
+		if localRouteTextInScope(a.turn.Scope, source) {
+			break
+		}
+		source = domain.Message{}
+	}
+	if source.ID == "" || source.WorkHold || source.TaskID != "" || isProgressOnly(source.Content) {
+		return out, domain.Forbidden
+	}
+	out.Message = source
+	if routed, found, err := messageRouteProposal(tx, source); err != nil {
+		return out, err
+	} else if found && routed.TaskID != "" {
+		return out, domain.Forbidden
+	}
+
+	work := routeproposal.Workspace{Need: routeproposal.NoWorkspaceNeed, Limit: routeproposal.Unchanged, Target: routeproposal.NoTarget}
+	switch in.WorkspaceNeed {
+	case "", domain.TextWork:
+		if in.GrantID != "" {
+			return out, domain.Invalid
+		}
+	case domain.ReadOnlyInvestigation, domain.WorkspaceWrite:
+		work.Need, work.Target = routeproposal.WorkspaceRead, routeproposal.CurrentProjectRoot
+		if in.WorkspaceNeed == domain.WorkspaceWrite {
+			work.Need = routeproposal.WorkspaceWrite
+		}
+		if in.GrantID != "" {
+			work.Target, work.RootID = routeproposal.CandidateRoot, in.GrantID
+		}
+	default:
+		return out, domain.Invalid
+	}
+	switch explicitDirectoryLimit(source.Content) {
+	case domain.WorkNoDirectory:
+		work.Limit = routeproposal.NoAccess
+	case domain.WorkReadOnly:
+		work.Limit = routeproposal.ReadOnly
+	}
+	proposal := routeproposal.Proposal{Intent: routeproposal.NewWork, GoalSummary: in.Title, ObjectiveMessageID: in.ObjectiveMessageID, Workspace: work}
+	criterion := in.AcceptanceQuote
+	if criterion == "" {
+		criterion = in.Acceptance
+	}
+	if criterion != "" {
+		proposal.Acceptance = &routeproposal.AcceptanceCriterion{MessageID: in.AcceptanceMessageID, Quote: criterion}
+	}
+	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{a.member.ID}, proposal)
+	return out, err
 }
 
 func auditPayload(v any) json.RawMessage {

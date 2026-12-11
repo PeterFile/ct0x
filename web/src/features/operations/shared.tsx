@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import type { ArtifactRef, Decision, ErrorResponse, Member, Page, Scope, Thread } from "../../api/types";
+import type { ArtifactRef, Decision, ErrorResponse, Member, Page, Scope, Task } from "../../api/types";
 
 type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
 
@@ -14,10 +14,9 @@ export interface PanelContext {
   scope?: Scope;
   terminalLocation?: string;
   members: Member[];
-  threads?: Thread[];
-  threadError?: string;
+  focusedTask?: string;
+  onDiscussTask?: (task: Pick<Task, "id" | "title">) => void;
   focusedDecision?: string;
-  policyPreviewTicket?: number;
   previewDecision?: Decision;
   onDecisionChange?: () => void;
   revision: number;
@@ -56,7 +55,7 @@ export function query(path: string, values: Record<string, string | undefined>) 
 }
 
 export function scopedQuery(path: string, scope?: Scope) {
-  return query(path, { project_id: scope?.project_id, channel_id: scope?.channel_id, thread_id: scope?.thread_id });
+  return query(path, { project_id: scope?.project_id, channel_id: scope?.channel_id });
 }
 
 export function useRead<T>(context: PanelContext, path?: string) {

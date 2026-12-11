@@ -56,12 +56,18 @@ func events(s domain.Service) http.HandlerFunc {
 			return
 		}
 		var updates <-chan struct{}
+		activityCursor := make(map[domain.ID]uint64)
 		live, hasActivity := bus.(domain.LiveActivityBus)
 		if hasActivity && activityScope.ProjectID != "" {
 			updates, err = live.SubscribeLiveActivity(ctx, activityScope)
 			if err != nil {
 				writeProblem(w, err)
 				return
+			}
+			for _, existing := range live.LiveActivityFrames(activityScope, nil) {
+				if existing.Closed && existing.State == domain.RunSucceeded {
+					activityCursor[existing.TurnID] = existing.Sequence
+				}
 			}
 		}
 		h := w.Header()
@@ -77,7 +83,6 @@ func events(s domain.Service) http.HandlerFunc {
 		notices := updates
 		var timer *time.Timer
 		var activityReady <-chan time.Time
-		activityCursor := make(map[domain.ID]uint64)
 		for count := 0; count < 256; {
 			select {
 			case <-ctx.Done():
@@ -162,7 +167,7 @@ func activityStreamScope(q request) (domain.Scope, error) {
 	if project == "" || channel == "" || !bounded(project, 256) || !bounded(channel, 256) {
 		return domain.Scope{}, domain.Invalid
 	}
-	scope := domain.Scope{ProjectID: domain.ID(project), ChannelID: domain.ID(channel), ThreadID: q.scope.ThreadID}
+	scope := domain.Scope{ProjectID: domain.ID(project), ChannelID: domain.ID(channel)}
 	if (q.scope.ProjectID != "" && q.scope.ProjectID != scope.ProjectID) ||
 		(q.scope.ChannelID != "" && q.scope.ChannelID != scope.ChannelID) {
 		return domain.Scope{}, domain.Invalid

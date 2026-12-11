@@ -15,7 +15,7 @@ const recentTerminalBuffers = 32
 var _ domain.TerminalService = (*Service)(nil)
 
 func validateTerminalScope(r domain.Reader, scope domain.Scope) error {
-	if scope.ProjectID == "" || scope.ChannelID == "" || scope.ThreadID != "" {
+	if scope.ProjectID == "" || scope.ChannelID == "" {
 		return domain.Invalid
 	}
 	_, err := r.Channel(scope)

@@ -29,6 +29,7 @@ type executableBinding struct {
 	contentSHA256 string
 	fromMetadata  bool
 	accountReady  bool
+	codexSteer    bool
 }
 
 type executableFile struct {
@@ -229,7 +230,7 @@ func (p *Provider) rememberExecutable(binding *executableBinding) {
 	}
 	key := executableKey{binding.selection.ID, binding.selection.Path}
 	if prior := p.bindings[key]; prior != nil && prior.selection == binding.selection && prior.piAccount == binding.piAccount && prior.accountReady == binding.accountReady &&
-		prior.piNative == binding.piNative &&
+		prior.piNative == binding.piNative && prior.codexSteer == binding.codexSteer &&
 		prior.contentSHA256 == binding.contentSHA256 && slices.Equal(prior.files, binding.files) {
 		binding = prior
 	}

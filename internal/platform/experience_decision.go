@@ -14,10 +14,6 @@ func proposeExperienceConfirmation(tx domain.Transaction, events *[]domain.Event
 	if err != nil {
 		return domain.Decision{}, err
 	}
-	revision, err := tx.MessageRouteCorrectionRevision(scope, original.ID)
-	if err != nil {
-		return domain.Decision{}, err
-	}
 	p, err := policy(tx, scope)
 	if err != nil {
 		return domain.Decision{}, err
@@ -44,11 +40,11 @@ func proposeExperienceConfirmation(tx domain.Transaction, events *[]domain.Event
 	excerpt := []rune(source[0].Content)
 	lines = append(lines, "原消息 "+string(excerpt[:min(len(excerpt), 240)]))
 	d := domain.Decision{ID: newID(), Scope: scope, SourceMessageID: original.ID, AuthorMemberID: domain.Platform,
-		OwnerMemberID: a.member.ID, Kind: domain.GeneralDecision, Relay: "origin_thread", Status: domain.DecisionOpen,
+		OwnerMemberID: a.member.ID, Kind: domain.GeneralDecision, Relay: "origin_channel", Status: domain.DecisionOpen,
 		Version: 1, CreatedAt: now(), Question: domain.DecisionQuestion{Text: "收录这条项目经验？", Facts: strings.Join(lines, "\n"),
 			Action: domain.ConfirmExperience, PolicyRevision: p.Revision,
 			Options:    []domain.DecisionOption{{Label: "采用该结论", Effect: string(domain.ConfirmExperience)}, {Label: "继续讨论", Effect: "dismiss"}},
-			Experience: &domain.ExperienceConfirmation{Candidate: in, SourceCorrection: revision, PolicyID: p.ID, TaskRevision: task.Revision}}}
+			Experience: &domain.ExperienceConfirmation{Candidate: in, PolicyID: p.ID, TaskRevision: task.Revision}}}
 	if a.task.ID != "" {
 		d.TaskID, d.TaskRevision = a.task.ID, a.task.Revision
 		d.AssignmentID, d.MandateID, d.AuthorityGeneration = a.task.Assignment.ID, a.task.Mandate.ID, a.task.Mandate.AuthorityGeneration
@@ -79,16 +75,9 @@ func answerExperienceConfirmation(tx domain.Transaction, events *[]domain.Event,
 		return domain.PreconditionFailed
 	}
 	candidate := proof.Candidate
-	original, err := validateExperienceCandidate(tx, d.Scope, candidate)
+	_, err := validateExperienceCandidate(tx, d.Scope, candidate)
 	if err != nil {
 		return err
-	}
-	revision, err := tx.MessageRouteCorrectionRevision(d.Scope, original.ID)
-	if err != nil {
-		return err
-	}
-	if revision != proof.SourceCorrection {
-		return domain.PreconditionFailed
 	}
 	if candidate.TaskID != "" {
 		task, err := tx.Task(d.Scope, candidate.TaskID)

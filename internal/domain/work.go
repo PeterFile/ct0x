@@ -56,10 +56,10 @@ type Dependency struct {
 }
 
 type TaskInput struct {
-	Title                string            `json:"title"`
-	Description          string            `json:"description,omitempty"`
-	Acceptance           string            `json:"acceptance"`
-	ThreadID             ID                `json:"thread_id,omitempty"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Acceptance  string `json:"acceptance"`
+
 	AssigneeMemberID     ID                `json:"assignee_member_id,omitempty"`
 	Kind                 TaskKind          `json:"kind,omitempty"`
 	VerificationRequired bool              `json:"verification_required,omitempty"`
@@ -159,7 +159,6 @@ type WorkInput struct {
 	Constraint     string             `json:"constraint,omitempty"`
 	ConstraintMode WorkConstraintMode `json:"constraint_mode,omitempty"`
 	DirectoryLimit WorkDirectoryLimit `json:"directory_limit,omitempty"`
-	ThreadID       ID                 `json:"thread_id,omitempty"`
 }
 
 type TaskWorkInput struct {
@@ -250,11 +249,11 @@ type TaskTextOrigin struct {
 }
 
 type PreparationNotice struct {
-	MessageID         ID
-	EffectiveThreadID ID
-	Title             string
-	Description       string
-	Acceptance        string
+	MessageID ID
+
+	Title       string
+	Description string
+	Acceptance  string
 }
 
 type SubmissionInput struct {

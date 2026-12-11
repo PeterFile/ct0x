@@ -138,8 +138,8 @@ func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 	member := owner.MemberInput
 	member.Tools = []domain.ToolName{domain.ToolCreateSkillDraft, domain.ToolSubmitResult}
 	libraryResponse[domain.Member](t, libraryRequest(t, server, http.MethodPatch, memberPath, "grant", "", member), http.StatusOK)
-	work := f.routedMessage(t, domain.MessageInput{Content: "请整理核对结果", RecipientMemberIDs: []domain.ID{owner.ID}}, key("start"),
-		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理核对结果"})
+	work := f.routedMessage(t, domain.MessageInput{Content: "请整理核对结果"}, key("start"),
+		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理核对结果", SpeakerNames: []string{owner.Name}})
 	task := approveFixtureTask(t, f, work, "authorize skill draft task")
 	work.Task = &task
 	binding := awaitMemberReplayFixture(t, f, owner.ID, active)

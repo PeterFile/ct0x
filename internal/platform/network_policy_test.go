@@ -33,20 +33,7 @@ func TestNetworkPolicyPrecedenceAndPersistence(t *testing.T) {
 	save(domain.AuthorizedWrite, &offline, "channel offline", offline)
 	save(domain.AuthorizedWrite, nil, "older settings form omits mode", offline)
 	save(domain.AuthorizedWrite, &inherit, "restore tier default", public)
-	save(domain.AuthorizedWrite, &offline, "offline override for topic", offline)
-
-	topic := f.scope
-	topic.ThreadID = f.message(t, domain.MessageInput{Content: "确认话题的网络策略", Routing: domain.RoutePublic}, key("network topic")).Message.ThreadID
-	if topic.ThreadID == "" {
-		t.Fatal("message is missing its topic")
-	}
-	if _, err := f.s.SavePolicy(f.ctx, topic, domain.PolicyInput{Tier: domain.ReadOnlyCollab}, key("topic tier")); err != nil {
-		t.Fatal(err)
-	}
-	read(topic, offline)
-	save(domain.AuthorizedWrite, &public, "change channel after topic policy", public)
-	read(topic, public)
-	save(domain.AuthorizedWrite, &offline, "restore offline channel", offline)
+	save(domain.AuthorizedWrite, &offline, "offline channel override", offline)
 
 	sibling, err := f.s.CreateChannel(f.ctx, f.scope.ProjectID, domain.ChannelInput{Name: "同项目另一个频道"}, key("sibling"))
 	if err != nil {
@@ -97,7 +84,7 @@ func TestNetworkPolicyBindsProviderRequest(t *testing.T) {
 	}
 	send := func(mutation string, want domain.NetworkMode) {
 		t.Helper()
-		f.message(t, domain.MessageInput{Content: "检查会话网络策略", Routing: domain.RouteDirect,
+		f.message(t, domain.MessageInput{Content: "检查会话网络策略",
 			RecipientMemberIDs: []domain.ID{member.ID}}, key(mutation))
 		req := nextRun(t, f.p)
 		if req.NetworkMode != want || req.MCPToken == "" || req.MCPURL == "" {

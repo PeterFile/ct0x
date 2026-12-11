@@ -50,7 +50,7 @@ type TaskProps = ViewProps & { path: string; task: TaskDetails };
 export function Tasks({ context, write }: ViewProps) {
   const path = channelPath(context.scope as Scope) + "/tasks";
   const page = usePage<Task>(context, path);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState(context.focusedTask);
   const taskPath = selected ? path + "/" + id(selected) : undefined;
   const detail = useRead<TaskDetails>(context, taskPath);
   return <div className="ops-split">
@@ -108,7 +108,7 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
     const body: Omit<TaskInput, "dependencies"> = {
       title: value(data, "title"), description: optional(data, "description"), acceptance: value(data, "acceptance"),
       kind: value(data, "kind") === "coding" ? "coding" : "general",
-      assignee_member_id: optional(data, "assignee_member_id"), thread_id: scope.thread_id,
+      assignee_member_id: optional(data, "assignee_member_id"),
       verification_required: data.has("verification"), workspace_write: data.has("workspace_write"),
     };
     const dependencies = upstream ? [{
@@ -155,18 +155,25 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
 function TaskDetailsView(props: TaskProps) {
   const { task, path, write, context } = props;
   const done = task.status === "accepted" || task.status === "cancelled";
+  const originMessage = task.mandate?.origin_message_id;
   const mandateStates = { active: "有效", revoked: "已撤销", superseded: "已替代" };
   return <>
     <h3>{task.title}</h3>
+    <div className="button-row">
+      {context.onDiscussTask && <button type="button" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>在频道引用任务</button>}
+      {originMessage && context.onMessageJump &&
+        <button type="button" onClick={() => context.onMessageJump?.({
+          project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
+        })}>查看开工原话</button>}
+    </div>
     <Facts rows={[
       ["任务状态", taskStates[task.status]], ["任务版本", task.revision],
       ["说明", task.description], ["验收条件", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],
       ["负责成员", task.assignee_member_id && (context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见")],
-      ["话题", context.threads?.find(thread => thread.id === task.thread_id)?.title],
       ["授权状态", task.mandate && mandateStates[task.mandate.status]], ["取消原因", task.cancel_reason],
     ]} />
     <TechnicalFacts rows={[
-      ["任务 ID", task.id], ["话题 ID", task.thread_id], ["当前执行", task.active_attempt_id], ["当前提交", task.current_submission_id],
+      ["任务 ID", task.id], ["当前执行", task.active_attempt_id], ["当前提交", task.current_submission_id],
       ["授权代次", task.mandate?.authority_generation], ["授权策略版本", task.mandate?.policy_revision],
       ["授权 ID", task.mandate?.id], ["分派 ID", task.assignment?.id],
     ]} />
@@ -252,7 +259,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
         {attempts.controls}
       </Data>
       {task.status === "open" && canStart && <Form onSubmit={() => {
-        const body: AttemptInput = { thread_id: task.thread_id };
+        const body: AttemptInput = {};
         return write.send<Attempt>(endpoint, "POST", body, result => `执行状态：${runStates[result.state]}。`);
       }}>
         <Submit busy={write.busy} label="启动任务执行" />
@@ -275,6 +282,10 @@ function Inputs({ context, write, path, task }: TaskProps) {
             ["原版本", input.before_revision], ["新版本", input.after_revision], ["任务版本", input.task_revision],
             ["记录时间", input.created_at],
           ]} />
+          {input.source_message_id && context.onMessageJump &&
+            <button type="button" onClick={() => context.onMessageJump?.({
+              project_id: task.project_id, channel_id: task.channel_id, message_id: input.source_message_id!,
+            })}>查看补充原话</button>}
           <TechnicalFacts rows={[["输入 ID", input.id], ["来源消息 ID", input.source_message_id]]} />
         </article>) : <p>尚无补充输入。</p>}
         {inputs.controls}
@@ -286,7 +297,7 @@ function Inputs({ context, write, path, task }: TaskProps) {
         ]} />
       </article>)}
       {task.status === "open" && <Form onSubmit={data => {
-        const body: WorkInput = { content: value(data, "content"), thread_id: task.thread_id };
+        const body: WorkInput = { content: value(data, "content") };
         if (constraint.trim()) {
           body.constraint = constraint.trim();
           body.constraint_mode = value(data, "constraint_mode") === "replace" ? "replace" : "append";

@@ -94,8 +94,9 @@ func TestSchedulerSkipsOfflineProviderBacklogUntilReprobe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := f.publicTopicMessage(t, "新话题：离线积压", "离线积压", "offline backlog").Message.Scope
-	other := f.publicTopicMessage(t, "新话题：独立工作", "独立工作", "usable backlog").Message.Scope
+	scope := f.scope
+	other := runtimeFixtureChannel(t, f, "独立频道")
+	usable = runtimeFixtureMember(t, f, other, usable)
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	inputs := []queuedInput{
 		{offline.ID, "仍在等待的后台输入", "background_dispatch", at},
@@ -179,7 +180,7 @@ func TestSchedulerSkipsOfflineProviderBacklogUntilReprobe(t *testing.T) {
 	close(finish)
 	for _, member := range []domain.Member{offline, usable} {
 		waitFor(t, func() bool {
-			runs, err := s.AgentRuns(f.ctx, f.scope, member.ID, domain.PageQuery{})
+			runs, err := s.AgentRuns(f.ctx, domain.Scope{ProjectID: member.ProjectID, ChannelID: member.ChannelID}, member.ID, domain.PageQuery{})
 			return err == nil && len(runs.Items) == 1 && runs.Items[0].State == domain.RunSucceeded
 		})
 	}

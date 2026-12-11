@@ -29,7 +29,7 @@ func currentNativeExecutionScope(r domain.Reader, job run) (*domain.NativeExecut
 	}
 	if turn.State != domain.RunStarting || turn.CancelRequestedAt != nil ||
 		turn.ClaimToken != job.turn.ClaimToken || turn.Scope != job.turn.Scope ||
-		turn.MemberID != job.member.ID || turn.WakeupID != job.wakeup.ID {
+		turn.MemberID != job.member.ID || turn.TaskID != job.wakeup.TaskID || turn.WakeupID != job.wakeup.ID {
 		return nil, domain.PreconditionFailed
 	}
 	w, err := r.Wakeup(turn.WakeupID)

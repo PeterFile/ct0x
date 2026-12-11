@@ -155,7 +155,15 @@ func TestProviderFixture(t *testing.T) {
 			}
 			result(map[string]any{"account": map[string]string{"type": "chatgpt"}, "requiresOpenaiAuth": true})
 		case "thread/list":
+			if mode == "probe-stalls-history" {
+				continue
+			}
 			result(map[string]any{"data": []any{}})
+		case "turn/steer":
+			if mode == "probe-stalls-steer" {
+				continue
+			}
+			emit(map[string]any{"id": id, "error": map[string]any{"code": -32601, "message": "fixture method unavailable"}})
 		case "thread/start", "thread/resume":
 			params := msg["params"].(map[string]any)
 			if params["promptCacheKey"] != nil || params["prompt_cache_key"] != nil {

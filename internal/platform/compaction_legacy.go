@@ -75,6 +75,16 @@ statements:
 			if err != nil {
 				return nil, nil, err
 			}
+			if session.TaskID == "" {
+				visible, err := chatContextMessages(r, session, []domain.Message{message})
+				if err != nil {
+					return nil, nil, err
+				}
+				if len(visible) == 0 {
+					continue statements
+				}
+				message = visible[0]
+			}
 			if current, ok := scopedSummarySource(session.Scope, message); !ok || current != source {
 				continue statements
 			}

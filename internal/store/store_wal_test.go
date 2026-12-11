@@ -133,7 +133,6 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 		`INSERT INTO projects(id, workspace_id, name, description, root_path, node_id, default_policy_tier, created_at) VALUES('p1','ws1','P1','','/tmp/p1',(SELECT id FROM execution_nodes WHERE is_default=1),'chat_only','` + stamp + `')`,
 		`INSERT INTO channels(id, project_id, name, description, created_at) VALUES('c1','p1','general','','` + stamp + `')`,
 		`INSERT INTO channel_members(id, project_id, channel_id, name, role, lifecycle, status, created_at) VALUES('mem1','p1','c1','Member 1','worker','permanent','active','` + stamp + `')`,
-		`INSERT INTO threads(id, project_id, channel_id, topic_key, title, status, created_at) VALUES('th1','p1','c1','topic-1','Topic 1','open','` + stamp + `')`,
 	} {
 		if _, err := st.writeDB.ExecContext(ctx, q); err != nil {
 			t.Fatalf("seed concurrent db (%s) failed: %v", q, err)
@@ -212,7 +211,7 @@ func TestStoreConcurrentWritersAndReadersZeroSQLiteBusy(t *testing.T) {
 				wkpID := fmt.Sprintf("wkp_%d_%d_%d", workerID, i, n)
 				audID := fmt.Sprintf("aud_%d_%d_%d", workerID, i, n)
 				at := time.Now().UTC()
-				scope := domain.Scope{ProjectID: "p1", ChannelID: "c1", ThreadID: "th1"}
+				scope := domain.Scope{ProjectID: "p1", ChannelID: "c1"}
 				if err := st.Update(ctx, func(tx domain.Transaction) error {
 					if _, err := tx.InsertMessage(domain.Message{ID: domain.ID(msgID), Scope: scope, SenderID: domain.LocalUser,
 						SourceKind: domain.SourceUser, Content: "concurrent payload", CreatedAt: at}); err != nil {

@@ -96,6 +96,13 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	const firstRouteSource = "fixture-first-routing-source"
+	const secondRouteSource = "fixture-second-routing-source"
 	var posts atomic.Int32
 	unfinished := make(chan struct{})
 	cert, ca := piMachineFixtureTLS(t)
@@ -135,8 +142,14 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 			return
 		}
 		x := posts.Add(1)
+		if x == 1 && (!bytes.Contains(raw, []byte(firstRouteSource)) || bytes.Contains(raw, []byte(secondRouteSource))) ||
+			x == 2 && (!bytes.Contains(raw, []byte(secondRouteSource)) || bytes.Contains(raw, []byte(firstRouteSource))) {
+			t.Error("the Pi model request received material from another routing request")
+			http.Error(w, "invalid source projection", http.StatusBadRequest)
+			return
+		}
 		reply := routeFixtureProposal
-		expected := "intent"
+		expected := "action"
 		if x >= 3 {
 			reply, expected = summaryFixtureProposal, "claims"
 			if bytes.Contains(raw, []byte("private-pi-")) || !bytes.Contains(raw, []byte("合成原文")) {
@@ -187,16 +200,36 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 		return receipt, err
 	}
 	router := NewMessageRouter(gateway)
-	got, err := router.ProposeMessageRoute(t.Context(), fixtureRouteRequest(t))
+	route := func(marker string) routeproposal.Request {
+		t.Helper()
+		req, err := routeproposal.Build(routeproposal.Input{
+			Message: "只讨论下一步。验收条件：全部回归检查通过。 " + marker,
+			Project: routeproposal.Project{Name: "合成项目"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	got, err := router.ProposeMessageRoute(t.Context(), route(firstRouteSource))
 	if err != nil || got.Intent != routeproposal.Discuss || got.Acceptance == nil || got.Acceptance.Quote != "全部回归检查通过" {
 		t.Fatalf("valid Pi route did not bind: %+v, %v", got, err)
 	}
-	invalid, err := router.ProposeMessageRoute(t.Context(), fixtureRouteRequest(t))
+	worker := r.protectedRoutes.worker
+	if worker == nil || worker.uses != 1 || worker.key.provider != "pi" {
+		t.Fatal("the first route did not leave a verified Pi process in the routing pool")
+	}
+	invalid, err := router.ProposeMessageRoute(t.Context(), route(secondRouteSource))
 	if !errors.Is(err, routeproposal.ErrInvalidProposal) || invalid.Intent != "" {
 		t.Fatalf("Pi route accepted an extra field: %+v, %v", invalid, err)
 	}
+	if r.protectedRoutes.worker != worker || worker.uses != 2 {
+		t.Fatal("the second route did not reuse the original Pi process")
+	}
+	t.Logf("Pi routing reused one process for two tool-free model requests with different inputs")
+
 	summary := NewSummaryModel(gateway)
-	scope := domain.Scope{ProjectID: "private-pi-project", ChannelID: "private-pi-channel", ThreadID: "private-pi-thread"}
+	scope := domain.Scope{ProjectID: "private-pi-project", ChannelID: "private-pi-channel"}
 	snapshot := contextpack.SummarySnapshot{Scope: scope, SessionID: "private-pi-session", Generation: "g1",
 		ContextRevision: "c1", AuthorityRevision: "a1"}
 	sources := []contextpack.SummaryEvidence{
@@ -218,6 +251,9 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	if err != nil || receipt.State != domain.CompactionCompleted || receipt.ProviderID != "pi" ||
 		receipt.Model != "fixture-machine/fixture-structured" || contextpack.ValidateSummaryModelOutput(receipt.Proposal) != nil {
 		t.Fatalf("Pi summary failed: %+v, %v", receipt, err)
+	}
+	if process == worker.wire.identity {
+		t.Fatal("summary used the independent routing process")
 	}
 	if state, err := r.Inspect(t.Context(), receipt.Process); err != nil || state != domain.ProcessAbsent || receipt.Process != process {
 		t.Fatalf("summary did not return the gated group's exit: %s %v", state, err)
@@ -261,6 +297,12 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	}
 	if _, err := os.Lstat(authPath + ".lock"); !os.IsNotExist(err) {
 		t.Fatal("Pi tried to lock the original credential path")
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := r.Inspect(t.Context(), worker.wire.identity); err != nil || state != domain.ProcessAbsent {
+		t.Fatalf("Pi routing process survived service shutdown: %s %v", state, err)
 	}
 }
 

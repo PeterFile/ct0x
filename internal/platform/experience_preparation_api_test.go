@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -32,23 +33,23 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 
 	channel := channelAPI(f.scope)
 	taskPath := channel + "/tasks/" + string(task.ID)
-	postPublic := func(key, text string, reply domain.ID) domain.Message {
+	postSource := func(key, text string, reply domain.ID) domain.Message {
 		t.Helper()
 		return libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", key, "",
-			domain.MessageInput{Content: text, ReplyToMessageID: reply, Routing: domain.RoutePublic}), http.StatusCreated).Message
+			domain.MessageInput{Content: text, ReplyToMessageID: reply, RecipientMemberIDs: []domain.ID{"unavailable-fixture-recipient"}}), http.StatusCreated).Message
 	}
-	negated := postPublic("negated", "确认：不保留旧版导出器。", origin.ID)
-	retracted := postPublic("retracted", "撤回确认：保留旧版导出器。", origin.ID)
-	otherSource := postPublic("other-source", "另查新版导出器的列顺序。", origin.ID)
-	quoted := postPublic("quoted", "同事说过“确认保留旧版导出器”。", origin.ID)
-	historical := postPublic("historical", "上个月确认保留旧版导出器。", origin.ID)
-	question := postPublic("question", "确认保留旧版导出器？", origin.ID)
-	confirmation := postPublic("confirm", "确认保留旧版导出器。", origin.ID)
+	negated := postSource("negated", "确认：不保留旧版导出器。", origin.ID)
+	retracted := postSource("retracted", "撤回确认：保留旧版导出器。", origin.ID)
+	otherSource := postSource("other-source", "另查新版导出器的列顺序。", origin.ID)
+	quoted := postSource("quoted", "同事说过“确认保留旧版导出器”。", origin.ID)
+	historical := postSource("historical", "上个月确认保留旧版导出器。", origin.ID)
+	question := postSource("question", "确认保留旧版导出器？", origin.ID)
+	confirmation := postSource("confirm", "确认保留旧版导出器。", origin.ID)
 	libraryResponse[domain.Attempt](t, libraryRequest(t, api, http.MethodPost, taskPath+"/attempts", "retry-attempt", "",
 		domain.AttemptInput{}), http.StatusCreated)
 	turn = fixtureListener.next(t)
 	history := libraryResponse[domain.Page[domain.Message]](t, libraryRequest(t, api, http.MethodGet,
-		channel+"/history?thread_id="+string(task.ThreadID), "", "", nil), http.StatusOK)
+		channel+"/history", "", "", nil), http.StatusOK)
 	idx := slices.IndexFunc(history.Items, func(m domain.Message) bool { return strings.HasPrefix(m.Content, "开始执行任务：") })
 	if idx < 0 || history.Items[idx].SenderID != domain.LocalUser || history.Items[idx].SourceKind != domain.SourcePolicy {
 		t.Fatal("starting the attempt did not produce the platform's user-labeled start notice")
@@ -72,6 +73,7 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 
 	args := domain.ToolRecordExperienceInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "chat"}, Problem: "CSV 兼容", Decision: "保留旧版导出器",
 		Component: "csv", ApplicableVersion: "v2", OriginalMessageID: origin.ID, ConfirmationMessageID: confirmation.ID}
+	unconfirmed := args
 	call := func(in domain.ToolRecordExperienceInput) libraryRPCResult {
 		t.Helper()
 		return libraryResponse[libraryRPCResult](t, turn.call(t, domain.ToolRecordExperience, in, false), http.StatusOK)
@@ -90,32 +92,33 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 			t.Logf("%s returned %s", in.IdempotencyKey, string(got.Code))
 		}
 	}
-	for _, evidence := range []struct {
-		key  string
-		id   domain.ID
-		want domain.Code
+	untrustedEvidence := []struct {
+		key                string
+		id                 domain.ID
+		workWant, chatWant domain.Code
 	}{
-		{"start-notice", notice.ID, domain.Forbidden},
-		{"work-approval", approval.AnswerMessageID, domain.PreconditionFailed},
-		{"negated-confirmation", negated.ID, domain.PreconditionFailed},
-		{"retracted-confirmation", retracted.ID, domain.PreconditionFailed},
-		{"quoted-confirmation", quoted.ID, domain.PreconditionFailed},
-		{"historical-confirmation", historical.ID, domain.PreconditionFailed},
-		{"matching-chat-confirmation", confirmation.ID, domain.PreconditionFailed},
-	} {
+		{"start-notice", notice.ID, domain.NotFound, domain.Forbidden},
+		{"work-approval", approval.AnswerMessageID, domain.PreconditionFailed, domain.PreconditionFailed},
+		{"negated-confirmation", negated.ID, domain.NotFound, domain.PreconditionFailed},
+		{"retracted-confirmation", retracted.ID, domain.NotFound, domain.PreconditionFailed},
+		{"quoted-confirmation", quoted.ID, domain.NotFound, domain.PreconditionFailed},
+		{"historical-confirmation", historical.ID, domain.NotFound, domain.PreconditionFailed},
+		{"matching-chat-confirmation", confirmation.ID, domain.NotFound, domain.PreconditionFailed},
+	}
+	for _, evidence := range untrustedEvidence {
 		misbound := args
 		misbound.IdempotencyKey, misbound.ConfirmationMessageID = evidence.key, evidence.id
-		deny(misbound, evidence.want)
+		deny(misbound, evidence.workWant)
 	}
 	misbound := args
 	misbound.IdempotencyKey, misbound.Decision = "different-conclusion", "切换到新版导出器"
-	deny(misbound, domain.PreconditionFailed)
+	deny(misbound, domain.NotFound)
 	misbound = args
 	misbound.IdempotencyKey, misbound.OriginalMessageID = "chat-other-context", otherSource.ID
-	deny(misbound, domain.PreconditionFailed)
+	deny(misbound, domain.NotFound)
 	misbound = args
 	misbound.IdempotencyKey, misbound.ConfirmationMessageID, misbound.Decision = "confirmation-question", question.ID, "保留旧版导出器？"
-	deny(misbound, domain.PreconditionFailed)
+	deny(misbound, domain.NotFound)
 
 	draft := args
 	draft.IdempotencyKey, draft.ConfirmationMessageID = "propose-experience", ""
@@ -176,28 +179,88 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	deny(misbound, domain.PreconditionFailed)
 	misbound = args
 	misbound.IdempotencyKey, misbound.OriginalMessageID = "confirmed-other-original", otherSource.ID
-	deny(misbound, domain.PreconditionFailed)
+	deny(misbound, domain.NotFound)
 	saved := libraryToolPayload[domain.ProjectExperience](t, call(args), false)
 	if saved.ID != pending.ID || saved.ConfirmationMessageID != confirmed.AnswerMessageID || saved.OriginalMessageID != origin.ID ||
 		saved.TaskID != task.ID || !saved.ConfirmedAt.Equal(*confirmed.AnsweredAt) || saved.Decision != args.Decision {
 		t.Fatalf("member replay did not return the existing confirmed experience: %+v", saved)
 	}
+	taskExperiences := toolResponse[domain.Page[domain.ProjectExperience]](t,
+		turn.call(t, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}, false))
+	if len(taskExperiences.Items) != 1 || taskExperiences.Items[0].ID != saved.ID {
+		t.Fatalf("work search must return the confirmed task evidence only: %+v", taskExperiences.Items)
+	}
 
 	sub := toolResponse[domain.Submission](t, turn.call(t, domain.ToolSubmitResult, domain.ToolSubmitInput{
 		ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "旧 CSV 文件兼容已有列顺序"}, false))
+	turn.finish(t)
+	var submitRun domain.AgentRun
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		runs, err := f.s.AgentRuns(f.ctx, f.scope, owner.ID, domain.PageQuery{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range runs.Items {
+			if run.Attempt != nil && run.Attempt.ID == sub.AttemptID {
+				submitRun = run
+				break
+			}
+		}
+		switch submitRun.State {
+		case domain.RunFailed, domain.RunUnknown, domain.RunAborted:
+			t.Fatalf("submitted work did not produce a terminal success: state=%s reason=%s", submitRun.State, submitRun.Reason)
+		}
+		if submitRun.State == domain.RunSucceeded {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if submitRun.State != domain.RunSucceeded {
+		t.Fatalf("submitted work was not settled: state=%s reason=%s", submitRun.State, submitRun.Reason)
+	}
 	review := libraryResponse[domain.Review](t, libraryRequest(t, api, http.MethodPost, taskPath+"/reviews", "accept", "",
 		domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}), http.StatusCreated)
-	turn.finish(t)
 
 	later := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channel+"/messages", "review-evidence", "",
-		domain.MessageInput{Content: "整理已接纳交付里的经验", ThreadID: origin.ThreadID, Routing: domain.RouteDirect,
-			RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated).Message
-	if later.ThreadID != origin.ThreadID || !origin.CreatedAt.Before(review.CreatedAt) || !review.CreatedAt.Before(later.CreatedAt) {
-		t.Fatalf("expected one topic with original discussion at %s, then the review at %s, then new discussion at %s",
+		domain.MessageInput{Content: "整理已接纳交付里的经验", RecipientMemberIDs: []domain.ID{owner.ID}}), http.StatusCreated).Message
+	if later.Scope != origin.Scope || !origin.CreatedAt.Before(review.CreatedAt) || !review.CreatedAt.Before(later.CreatedAt) {
+		t.Fatalf("expected one channel with original discussion at %s, then the review at %s, then new discussion at %s",
 			origin.CreatedAt.Format(time.RFC3339Nano), review.CreatedAt.Format(time.RFC3339Nano), later.CreatedAt.Format(time.RFC3339Nano))
 	}
-	t.Logf("formal acceptance at %s precedes the new discussion at %s", review.CreatedAt.Format(time.RFC3339Nano), later.CreatedAt.Format(time.RFC3339Nano))
+	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.AdvanceMessageRouteForTest(f.ctx, f.scope, later.ID); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: later.ID}); err != nil || len(page.Items) != 1 ||
+		page.Items[0].Route == nil || page.Items[0].Route.Status != domain.MessageRouteResolved {
+		t.Fatalf("accepted-result discussion was not routed: %+v, %v", page, err)
+	}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		runs, err := f.s.AgentRuns(context.Background(), f.scope, owner.ID, domain.PageQuery{Limit: 10})
+		if err != nil {
+			t.Logf("follow-up run readback: %v", err)
+			return
+		}
+		for _, run := range runs.Items {
+			var trigger domain.ID
+			if run.Trigger != nil {
+				trigger = run.Trigger.ID
+			}
+			t.Logf("execution %s task=%s trigger=%s state=%s reason=%s", run.ID, run.TaskID, trigger, run.State, run.Reason)
+		}
+	})
 	turn = fixtureListener.next(t)
+	for _, evidence := range untrustedEvidence {
+		misbound := unconfirmed
+		misbound.IdempotencyKey, misbound.ConfirmationMessageID = "chat-"+evidence.key, evidence.id
+		deny(misbound, evidence.chatWant)
+	}
 	fromReview := args
 	fromReview.IdempotencyKey, fromReview.ConfirmationMessageID = "unrelated-review-conclusion", ""
 	fromReview.ReviewID, fromReview.SubmissionID, fromReview.TaskID = review.ID, sub.ID, task.ID
@@ -277,14 +340,14 @@ func TestProjectExperienceRequiresHumanEvidence(t *testing.T) {
 	found := toolResponse[domain.Page[domain.ProjectExperience]](t, turn.call(t, domain.ToolSearchExperiences, domain.ToolSearchExperiencesInput{}, false))
 	checkExperiences("MCP search", found.Items)
 	var packet struct {
-		ThreadState struct {
+		ContextState struct {
 			Experience []domain.ProjectExperience `json:"experience"`
-		} `json:"thread_state"`
+		} `json:"context_state"`
 	}
 	if err := json.Unmarshal([]byte(turn.prompt), &packet); err != nil {
 		t.Fatal(err)
 	}
-	checkExperiences("next ACP prompt", packet.ThreadState.Experience)
+	checkExperiences("next ACP prompt", packet.ContextState.Experience)
 	turn.finish(t)
 }
 
@@ -329,7 +392,7 @@ func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
 	childPath := channel + "/tasks/" + string(child.ID)
 	detail := libraryResponse[domain.TaskDetails](t, libraryRequest(t, api, http.MethodGet, childPath, "", "", nil), http.StatusOK)
 	if detail.Mandate == nil || detail.Mandate.ParentTaskID != parent.ID || detail.Mandate.ParentMandateID == "" ||
-		child.ThreadID != parent.ThreadID || child.WorkspaceWrite {
+		child.ChannelID != parent.ChannelID || child.WorkspaceWrite {
 		t.Fatalf("preparation split has incorrect authority: %+v", detail)
 	}
 	message := domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "message"}, Content: "已列出准备事项"}
@@ -372,7 +435,7 @@ func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
 	libraryResponse[domain.Member](t, libraryRequest(t, api, http.MethodPatch, channel+"/members/"+string(owner.ID), "revoke", "", revoked), http.StatusOK)
 	denied("split replay with the tool revoked", turn.call(t, domain.ToolCreateTask, args, false), domain.Forbidden)
 	persisted := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet,
-		channel+"/tasks?thread_id="+string(parent.ThreadID), "", "", nil), http.StatusOK)
+		channel+"/tasks", "", "", nil), http.StatusOK)
 	if len(persisted.Items) != 2 || !slices.ContainsFunc(persisted.Items, func(task domain.Task) bool { return task.ID == child.ID }) {
 		t.Error("task list did not preserve exactly one committed child")
 	}
@@ -385,17 +448,27 @@ func approvePreparationParent(t *testing.T, f fixture, api *http.Server) (domain
 	libraryResponse[domain.Policy](t, libraryRequest(t, api, http.MethodPut, path+"/policy", "preparation", "", domain.PolicyInput{
 		Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, MaxAdmissions: 2}), http.StatusOK)
 	const goal = "目标：核对旧版 CSV 导出"
-	workAPI := routeFixtureAPI(api, fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: goal})
-	work := libraryResponse[domain.MessageResult](t, libraryRequest(t, workAPI, http.MethodPost, path+"/messages", "start", "",
+	spec := fixtureRouteSpec{Intent: routeproposal.NewWork, Goal: goal}
+	fixtureRoutes.Store(goal, spec)
+	defer fixtureRoutes.Delete(goal)
+	work := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, path+"/messages", "start", "",
 		domain.MessageInput{Content: goal}), http.StatusCreated)
 	origin := work.Message
-	if work.Decision == nil || work.Decision.Question.Action != domain.AuthorizeWork {
-		t.Fatalf("chat did not ask the user to authorize the task: %+v", work)
+	if err := f.s.AdvanceMessageRouteForTest(context.WithValue(f.ctx, fixtureRouteKey{}, spec), f.scope, origin.ID); err != nil {
+		t.Fatal(err)
 	}
+	decisions := libraryResponse[domain.Page[domain.Decision]](t, libraryRequest(t, api, http.MethodGet, scopedDecisionList(f.scope), "", "", nil), http.StatusOK)
+	pos := slices.IndexFunc(decisions.Items, func(d domain.Decision) bool {
+		return d.SourceMessageID == origin.ID && d.Question.Action == domain.AuthorizeWork
+	})
+	if pos < 0 {
+		t.Fatalf("chat did not ask the user to authorize the task: %+v", decisions)
+	}
+	pending := decisions.Items[pos]
 	choice := 0
-	answer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, "/api/v1/me/decisions/"+string(work.Decision.ID)+"/answer",
-		"authorize", "", domain.AnswerInput{Version: work.Decision.Version, OptionIndex: &choice}), http.StatusOK)
-	tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, path+"/tasks?thread_id="+string(origin.ThreadID),
+	answer := libraryResponse[domain.Decision](t, libraryRequest(t, api, http.MethodPost, "/api/v1/me/decisions/"+string(pending.ID)+"/answer",
+		"authorize", "", domain.AnswerInput{Version: pending.Version, OptionIndex: &choice}), http.StatusOK)
+	tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet, path+"/tasks",
 		"", "", nil), http.StatusOK)
 	if answer.AnswerMessageID == "" || len(tasks.Items) != 1 {
 		t.Fatal("user approval did not create its task and answer receipt")

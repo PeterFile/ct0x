@@ -91,12 +91,12 @@ func postCompactionHistory(t *testing.T, f fixture, scope domain.Scope, member d
 		if large && index < count/2 {
 			text += " " + strings.Repeat("详", 1600)
 		}
-		input := domain.MessageInput{ThreadID: scope.ThreadID, Content: text, Routing: domain.RoutePublic}
+		var message domain.Message
 		if index == count-1 {
-			input.Routing, input.RecipientMemberIDs = domain.RouteDirect, []domain.ID{member}
+			message = runtimeFixtureSend(t, f, scope, domain.MessageInput{Content: text, RecipientMemberIDs: []domain.ID{member}}, key(name))
+		} else {
+			message = runtimeFixtureTimelineNote(t, f, scope, text)
 		}
-		message := f.message(t, input, key(fmt.Sprintf("%s-%02d", name, index))).Message
-		scope = message.Scope
 		messages = append(messages, message)
 	}
 	req := nextRun(t, f.p)
@@ -176,7 +176,7 @@ func TestFallbackCompactionPreservesHistoryOutsideSummarySources(t *testing.T) {
 	if anchor.Sequence != sources[len(sources)-1].Sequence || anchor.ID != successor.CompactedThroughMessageID {
 		t.Fatalf("invalid coverage anchor %+v", anchor)
 	}
-	next := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RouteDirect, Content: "下一轮需要保留",
+	next := f.message(t, domain.MessageInput{Content: "下一轮需要保留",
 		RecipientMemberIDs: []domain.ID{member.ID}}, key("next after summary")).Message
 	req := nextRun(t, f.p)
 	if req.SessionID != successor.ID || !strings.Contains(req.Prompt, "下一轮需要保留") {
@@ -229,17 +229,14 @@ func TestRepeatedFallbackCompactionCarriesScopedSources(t *testing.T) {
 		two.CoverageAnchor.Sequence >= recent[len(recent)-1].Sequence {
 		t.Fatalf("rolling summary failed: %+v, %v", two, err)
 	}
-	foreign := f.publicTopicMessage(t, "隔离的后续记录", "隔离的后续记录", "move destination").Message
-	moved := first[0]
-	if _, err := f.s.CorrectThread(f.ctx, scope, domain.ThreadCorrectionInput{MessageID: moved.ID, ThreadID: foreign.ThreadID}, key("remove cited source")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true}, key("change rolling summary authority")); err != nil {
 		t.Fatal(err)
 	}
-	next := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RouteDirect, Content: "继续复核",
+	next := f.message(t, domain.MessageInput{Content: "继续复核",
 		RecipientMemberIDs: []domain.ID{member.ID}}, key("after source moved")).Message
 	after := nextRun(t, f.p)
-	if after.SessionID != replacement.ID || strings.Contains(after.Prompt, string(moved.ID)) ||
-		strings.Contains(after.Prompt, `"summary":`) || !strings.Contains(after.Prompt, string(next.ID)) {
-		t.Fatal("reclassified source returned via a stale summary")
+	if after.SessionID != replacement.ID || strings.Contains(after.Prompt, `"summary":`) || !strings.Contains(after.Prompt, string(next.ID)) {
+		t.Fatal("a stale summary survived the authority change")
 	}
 }
 
@@ -291,22 +288,23 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 		}
 		return fixtureSummary(ctx, req)
 	}))
-	otherScope := f.fixtureTopic(t, "另一个执行话题", "independent topic")
-	otherInputs, other := postCompactionHistory(t, f, otherScope, member.ID, "独立历史样本", 18, false)
+	otherScope := runtimeFixtureChannel(t, f, "独立频道")
+	otherMember := runtimeFixtureMember(t, f, otherScope, member)
+	otherInputs, other := postCompactionHistory(t, f, otherScope, otherMember.ID, "独立历史样本", 18, false)
 	otherScope = otherInputs[0].Scope
 	messages, first := postCompactionHistory(t, f, f.scope, member.ID, "低占用样本", 18, false)
 	scope := messages[0].Scope
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("cumulative spend triggered compaction: %d", got)
 	}
-	stale := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RouteDirect, Content: "旧代次窗口样本",
+	stale := f.message(t, domain.MessageInput{Content: "旧代次窗口样本",
 		RecipientMemberIDs: []domain.ID{member.ID}}, key("old sample")).Message
 	nextRun(t, f.p)
 	waitForContextRun(t, f, scope, member.ID, stale.ID)
 	if got := calls.Load(); got != 0 {
 		t.Fatalf("a replayed older-generation observation triggered a request: %d", got)
 	}
-	source := f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RouteDirect, Content: "当前窗口过阈值",
+	source := f.message(t, domain.MessageInput{Content: "当前窗口过阈值",
 		RecipientMemberIDs: []domain.ID{member.ID}}, key("latest sample")).Message
 	nextRun(t, f.p)
 	waitForContextRun(t, f, scope, member.ID, source.ID)
@@ -324,8 +322,8 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 	if _, err := f.s.StartTerminal(f.ctx, f.scope, terminalStartRequest(), key("terminal while compacting")); !errors.Is(err, domain.Unavailable) {
 		t.Fatalf("terminal started while compaction owned the only slot: %v", err)
 	}
-	queued := f.message(t, domain.MessageInput{ThreadID: otherScope.ThreadID, Routing: domain.RouteDirect, Content: "压缩期间排队",
-		RecipientMemberIDs: []domain.ID{member.ID}}, key("queued across sessions")).Message
+	queued := runtimeFixtureSend(t, f, otherScope, domain.MessageInput{Content: "压缩期间排队",
+		RecipientMemberIDs: []domain.ID{otherMember.ID}}, key("queued across sessions"))
 	select {
 	case <-f.p.runs:
 		t.Fatal("queued work exceeded global capacity during compaction")
@@ -334,7 +332,7 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 	close(release)
 	successor := successorSession(t, f, scope, first.SessionID)
 	nextRun(t, f.p)
-	waitForContextRun(t, f, otherScope, member.ID, queued.ID)
+	waitForContextRun(t, f, otherScope, otherMember.ID, queued.ID)
 	if calls.Load() != 1 || successor.CompactionSummaryJSON == "" {
 		t.Fatalf("expected one successful durable summary, calls=%d", calls.Load())
 	}
@@ -359,7 +357,7 @@ func TestAutomaticCompactionNeedsCurrentWindowAndCommitsOneRequest(t *testing.T)
 	assertCapacityHeld(domain.TerminalUnknown)
 }
 
-func TestStructuredCompactionRejectsLateScopeChange(t *testing.T) {
+func TestStructuredCompactionRejectsLateAuthorityChange(t *testing.T) {
 	f := newFixture(t)
 	member := f.member(t, "核验成员", domain.Permanent)
 	f.p.run = noNativeFixture
@@ -375,7 +373,7 @@ func TestStructuredCompactionRejectsLateScopeChange(t *testing.T) {
 	}))
 	history, before := postCompactionHistory(t, f, f.scope, member.ID, "候选重验", 22, false)
 	scope := history[0].Scope
-	if _, err := f.s.CompactSession(f.ctx, scope, before.SessionID, key("summary before correction")); err != nil {
+	if _, err := f.s.CompactSession(f.ctx, scope, before.SessionID, key("summary before authority change")); err != nil {
 		t.Fatal(err)
 	}
 	var active platform.SummaryModelRequest
@@ -385,10 +383,9 @@ func TestStructuredCompactionRejectsLateScopeChange(t *testing.T) {
 		t.Fatal("gateway did not receive request")
 	}
 	if !strings.Contains(string(active.Prompt), history[0].Content) {
-		t.Fatal("fixture failed to put the corrected source in the request")
+		t.Fatal("fixture failed to put the source in the request")
 	}
-	foreign := f.publicTopicMessage(t, "候选后来被移到此处", "候选后来被移到此处", "other topic").Message
-	if _, err := f.s.CorrectThread(f.ctx, scope, domain.ThreadCorrectionInput{MessageID: history[0].ID, ThreadID: foreign.ThreadID}, key("correct source while requesting")); err != nil {
+	if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Enabled: true}, key("change policy while summarizing")); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -488,7 +485,7 @@ func TestStructuredCompactionRecoveryCarriesProvenPriorSummary(t *testing.T) {
 		replacement.CompactedThroughMessageID != prior.CompactedThroughMessageID || calls.Load() != 2 {
 		t.Fatal("recovery changed previously proven coverage or sent the unknown request again")
 	}
-	f.message(t, domain.MessageInput{ThreadID: scope.ThreadID, Routing: domain.RouteDirect, Content: "恢复后继续",
+	f.message(t, domain.MessageInput{Content: "恢复后继续",
 		RecipientMemberIDs: []domain.ID{member.ID}}, key("use preserved summary"))
 	resumed := nextRun(t, f.p)
 	if resumed.SessionID != replacement.ID || !strings.Contains(resumed.Prompt, initial[0].Content) ||

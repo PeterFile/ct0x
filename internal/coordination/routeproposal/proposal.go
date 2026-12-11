@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"sort"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -35,35 +36,38 @@ func (r Request) Schema() []byte {
 	objectiveJSON, _ := json.Marshal(objectives)
 	criterionJSON, _ := json.Marshal(criteria)
 	schema := bytes.ReplaceAll(responseSchema, []byte(`["$objectives"]`), objectiveJSON)
-	return bytes.ReplaceAll(schema, []byte(`["$criteria"]`), criterionJSON)
+	schema = bytes.ReplaceAll(schema, []byte(`["$criteria"]`), criterionJSON)
+	schema = bytes.ReplaceAll(schema, []byte(`["$tasks"]`), referenceEnum(r.tasks))
+	return bytes.ReplaceAll(schema, []byte(`["$speakers"]`), referenceEnum(r.speakers))
+}
+
+func referenceEnum[V any](candidates map[string]V) []byte {
+	keys := make([]string, 0, len(candidates))
+	for ref := range candidates {
+		keys = append(keys, ref)
+	}
+	sort.Strings(keys)
+	values := []any{nil}
+	for _, ref := range keys {
+		values = append(values, ref)
+	}
+	data, _ := json.Marshal(values)
+	return data
 }
 
 type Intent string
 
 const (
 	Discuss       Intent = "discuss"
-	DiscussOnly   Intent = "discuss_only"
-	RequestWork   Intent = "request_work"
-	BeginWork     Intent = "begin_work"
-	AddConstraint Intent = "add_constraint"
-	HoldWork      Intent = "hold_work"
+	NewWork       Intent = "new_work"
+	ContinueTask  Intent = "continue_task"
 	Clarify       Intent = "clarify"
+	DiscussOnly   Intent = "discuss_only"
+	HoldWork      Intent = "hold_work"
+	AddConstraint Intent = "add_constraint"
+	RequestWork          = NewWork
+	BeginWork            = ContinueTask
 )
-
-type TopicKind string
-
-const (
-	Timeline      TopicKind = "timeline"
-	ExistingTopic TopicKind = "existing"
-	NewTopic      TopicKind = "new"
-	UnclearTopic  TopicKind = "unclear"
-)
-
-type Topic struct {
-	Kind     TopicKind
-	ThreadID domain.ID
-	NewTitle string
-}
 
 type SpeakerKind string
 
@@ -113,7 +117,8 @@ type Workspace struct {
 
 type Proposal struct {
 	Intent             Intent
-	Topic              Topic
+	TaskID             domain.ID
+	Reason             string
 	GoalSummary        string
 	ObjectiveMessageID domain.ID
 	Acceptance         *AcceptanceCriterion

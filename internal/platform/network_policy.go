@@ -1,10 +1,6 @@
 package platform
 
-import (
-	"errors"
-
-	"agentworkspace/internal/domain"
-)
+import "agentworkspace/internal/domain"
 
 func validateNetworkMode(mode domain.NetworkMode) error {
 	if mode == "" || mode.Valid() {
@@ -15,14 +11,6 @@ func validateNetworkMode(mode domain.NetworkMode) error {
 
 func policyNetworkMode(r domain.Reader, p domain.Policy) (domain.NetworkMode, error) {
 	mode := p.NetworkMode
-	if p.ID != "" && p.ThreadID != "" {
-		channel := domain.Scope{ProjectID: p.ProjectID, ChannelID: p.ChannelID}
-		base, err := r.Policy(channel)
-		if err != nil && !errors.Is(err, domain.NotFound) {
-			return "", err
-		}
-		mode = base.NetworkMode
-	}
 	if mode != nil {
 		if err := validateNetworkMode(*mode); err != nil {
 			return "", err

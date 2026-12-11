@@ -1,0 +1,312 @@
+package platform
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"unicode/utf8"
+
+	"agentworkspace/internal/contextpack"
+	"agentworkspace/internal/domain"
+)
+
+type contextPosition struct {
+	sequence int64
+	message  domain.ID
+}
+
+func runBatchMessages(r domain.Reader, turn domain.Turn) ([]domain.Message, error) {
+	wakeups, err := r.TurnWakeups(turn.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(wakeups) == 0 {
+		return nil, domain.PreconditionFailed
+	}
+	pending := make([]domain.Message, 0, len(wakeups))
+	for _, wake := range wakeups {
+		if wake.Scope != turn.Scope || wake.MemberID != turn.MemberID || wake.TaskID != turn.TaskID {
+			return nil, domain.PreconditionFailed
+		}
+		delivery, err := r.Delivery(turn.Scope, wake.DeliveryID)
+		if err != nil {
+			return nil, err
+		}
+		message, err := r.Message(turn.Scope, delivery.MessageID)
+		if err != nil {
+			return nil, err
+		}
+		pending = append(pending, message)
+	}
+	slices.SortFunc(pending, messageOrder)
+	return pending, nil
+}
+
+func loadChatBoard(r domain.Reader, job run, input *contextpack.Input) error {
+	members, err := r.Members(job.turn.Scope, domain.PageQuery{Limit: 20})
+	if err != nil {
+		return err
+	}
+	for _, member := range members.Items {
+		if member.ID != job.member.ID && member.Status == domain.MemberActive && member.TaskID == "" {
+			input.Teammates = append(input.Teammates, contextpack.Teammate{ID: member.ID, Name: member.Name, Role: member.Role})
+		}
+	}
+	tasks, err := r.Tasks(job.turn.Scope, domain.PageQuery{Limit: 12})
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks.Items {
+		input.TaskBoard = append(input.TaskBoard, contextpack.TaskCard{
+			ID: task.ID, Title: task.Title, Status: task.Status, OwnerID: task.AssigneeMemberID,
+		})
+	}
+	return nil
+}
+
+func loadRunHistory(r domain.Reader, job run, assignment domain.ID, input *contextpack.Input) ([]contextPosition, error) {
+	input.History, input.WorkInputs = nil, nil
+	input.Pending = slices.Clone(input.Pending)
+	if input.TaskID != "" {
+		return loadTaskHistory(r, job, assignment, input)
+	}
+
+	page, err := r.History(job.turn.Scope, domain.HistoryQuery{
+		PageQuery: domain.PageQuery{Limit: 50}, AfterSequence: input.AfterSequence, ThroughSequence: job.turn.ContextThrough,
+	})
+	if err != nil {
+		return nil, err
+	}
+	page.Items, err = chatContextMessages(r, job.session, page.Items)
+	if err != nil {
+		return nil, err
+	}
+	input.Pending, err = chatContextMessages(r, job.session, input.Pending)
+	if err != nil {
+		return nil, err
+	}
+	pending := make(map[domain.ID]struct{}, len(input.Pending))
+	positions := make([]contextPosition, 0, len(page.Items)+len(input.Pending))
+	for _, message := range input.Pending {
+		pending[message.ID] = struct{}{}
+		positions = append(positions, contextPosition{sequence: message.Sequence, message: message.ID})
+	}
+	for _, message := range page.Items {
+		if _, exists := pending[message.ID]; exists {
+			continue
+		}
+		if route := message.Route; route != nil && route.QueueState == "queued" &&
+			slices.Contains(route.RecipientMemberIDs, job.member.ID) {
+			continue
+		}
+		input.History = append(input.History, message)
+		positions = append(positions, contextPosition{sequence: message.Sequence, message: message.ID})
+	}
+	slices.SortFunc(input.History, messageOrder)
+	slices.SortFunc(positions, func(a, b contextPosition) int {
+		if a.sequence < b.sequence {
+			return -1
+		}
+		if a.sequence > b.sequence {
+			return 1
+		}
+		return 0
+	})
+	if _, err := sanitizePreparationMessages(r, job.turn.Scope, input.Pending, input.History); err != nil {
+		return nil, err
+	}
+	return positions, nil
+}
+
+func loadTaskHistory(r domain.Reader, job run, assignment domain.ID, input *contextpack.Input) ([]contextPosition, error) {
+	var linked []domain.TaskMessage
+	if job.turn.ContextThrough > 0 {
+		var err error
+		linked, err = r.TaskMessages(job.turn.Scope, input.TaskID, 0, job.turn.ContextThrough)
+		if err != nil {
+			return nil, err
+		}
+	}
+	pending := make(map[domain.ID]struct{}, len(input.Pending))
+	allowed := make(map[domain.ID]domain.Message, len(linked))
+	for _, item := range linked {
+		if item.Message.Scope == job.turn.Scope {
+			allowed[item.Message.ID] = item.Message
+		}
+	}
+	for _, message := range input.Pending {
+		pending[message.ID] = struct{}{}
+		allowed[message.ID] = message
+	}
+	for pageQuery := (domain.PageQuery{Limit: 100}); job.attempt.ID != ""; {
+		work, err := r.WorkInputs(job.turn.Scope, input.TaskID, pageQuery)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range work.Items {
+			if item.Status != "pending" || item.AssignmentID != assignment || item.TaskRevision != input.TaskRevision {
+				continue
+			}
+			message, found := allowed[item.SourceMessageID]
+			if !found {
+				continue
+			}
+			input.WorkInputs = append(input.WorkInputs, contextpack.WorkInput{ID: item.ID, SourceMessageID: item.SourceMessageID})
+			if _, exists := pending[message.ID]; !exists {
+				pending[message.ID] = struct{}{}
+				input.Pending = append(input.Pending, message)
+			}
+		}
+		if work.NextCursor == "" {
+			break
+		}
+		pageQuery.Before = work.NextCursor
+	}
+	var positions []contextPosition
+	for _, item := range linked {
+		if item.Sequence <= input.AfterSequence || item.Message.Scope != job.turn.Scope {
+			continue
+		}
+		positions = append(positions, contextPosition{sequence: item.Sequence, message: item.Message.ID})
+		if _, exists := pending[item.Message.ID]; !exists {
+			input.History = append(input.History, item.Message)
+		}
+	}
+	for _, messages := range [][]domain.Message{input.Pending, input.History} {
+		slices.SortFunc(messages, messageOrder)
+		for i := range messages {
+			m := &messages[i]
+			if _, linked := allowed[m.ReplyToMessageID]; !linked {
+				m.ReplyToMessageID, m.QuoteExcerpt, m.QuotedSourceKind = "", "", ""
+			}
+		}
+	}
+	if _, err := sanitizePreparationMessages(r, job.turn.Scope, input.Pending, input.History); err != nil {
+		return nil, err
+	}
+	return positions, nil
+}
+
+func chatContextMessages(r domain.Reader, session domain.Session, messages []domain.Message) ([]domain.Message, error) {
+	lookup := func(id domain.ID) (bool, error) {
+		record, err := r.MessageSteer(id)
+		if errors.Is(err, domain.NotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return record.Scope == session.Scope && record.MemberID == session.MemberID && record.State != domain.SteerStateRejected, nil
+	}
+	visible := messages[:0]
+	for _, message := range messages {
+		if message.Route != nil && message.Route.SteerState != "" {
+			exclude, err := lookup(message.ID)
+			if err != nil {
+				return nil, err
+			}
+			if exclude {
+				continue
+			}
+		}
+		if message.ReplyToMessageID != "" && message.QuoteExcerpt != "" {
+			exclude, err := lookup(message.ReplyToMessageID)
+			if err != nil {
+				return nil, err
+			}
+			if exclude {
+				message.QuoteExcerpt, message.QuotedSourceKind = "", ""
+			}
+		}
+		visible = append(visible, message)
+	}
+	return visible, nil
+}
+
+func confirmedContextThrough(packed []byte, cursor int64, positions []contextPosition) (int64, error) {
+	var sent struct {
+		History  []domain.Message     `json:"history"`
+		Pending  []domain.Message     `json:"pending"`
+		Retained []domain.Message     `json:"retained"`
+		Overflow []contextpack.Source `json:"overflow"`
+		Summary  *contextpack.Summary `json:"summary"`
+		State    struct {
+			Facts []domain.ContextFact `json:"facts"`
+		} `json:"context_state"`
+	}
+	if err := json.Unmarshal(packed, &sent); err != nil {
+		return 0, err
+	}
+	covered := make(map[domain.ID]bool)
+	for _, messages := range [][]domain.Message{sent.History, sent.Pending, sent.Retained} {
+		for _, message := range messages {
+			covered[message.ID] = true
+		}
+	}
+	for _, source := range sent.Overflow {
+		covered[source.ID] = true
+	}
+	for _, fact := range sent.State.Facts {
+		if fact.SourceMessageID != "" {
+			covered[fact.SourceMessageID] = true
+		}
+	}
+	if sent.Summary != nil {
+		for _, source := range sent.Summary.SourceRefs() {
+			covered[source.ID] = true
+		}
+	}
+	for _, position := range positions {
+		if position.sequence <= cursor {
+			continue
+		}
+		if !covered[position.message] {
+			break
+		}
+		cursor = position.sequence
+	}
+	return cursor, nil
+}
+
+func rotateRunSession(tx domain.Transaction, events *[]domain.Event, job run, summary *contextpack.Summary) (domain.Session, error) {
+	turn, err := tx.Turn(job.turn.ID)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	if turn.State != domain.RunStarting || turn.Process.PID != 0 || turn.AcceptedAt != nil ||
+		turn.ClaimToken != job.turn.ClaimToken || turn.SessionID != job.session.ID {
+		return domain.Session{}, domain.PreconditionFailed
+	}
+	at := now()
+	old := job.session
+	fresh := domain.Session{ID: newID(), Scope: old.Scope, MemberID: old.MemberID, TaskID: old.TaskID,
+		ProviderID: old.ProviderID, Generation: old.Generation + 1, ResumedFromID: old.ID,
+		CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}
+	if err := saveReplacementSummary(&fresh, summary); err != nil {
+		return fresh, err
+	}
+	if err := tx.SaveSession(fresh); err != nil {
+		return fresh, err
+	}
+	old.CompactionState, old.UpdatedAt, old.CompactionCompletedAt = domain.CompactionReplaced, at, &at
+	if err := tx.SaveSession(old); err != nil {
+		return fresh, err
+	}
+	turn.SessionID, turn.UpdatedAt = fresh.ID, at
+	if err := tx.UpdateTurn(turn, turn.ClaimToken); err != nil {
+		return fresh, err
+	}
+	emit(events, domain.EventSession, old.Scope, old.ID)
+	emit(events, domain.EventSession, fresh.Scope, fresh.ID)
+	return fresh, nil
+}
+
+func textExcerpt(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit] + "…"
+}

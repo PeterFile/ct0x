@@ -22,11 +22,12 @@ import (
 var targetSchemaSQL string
 
 const (
-	TargetUserVersion  = 100
-	TargetSchemaFamily = "target_v1"
-	TargetSchemaRev    = domain.SchemaRevision
-	defaultWorkspaceID = "workspace-default"
-	timestampLayout    = "2006-01-02T15:04:05.000000000Z"
+	TargetUserVersion     = 100
+	databaseApplicationID = 0x41574354
+	TargetSchemaFamily    = "target_v1"
+	TargetSchemaRev       = domain.SchemaRevision
+	defaultWorkspaceID    = "workspace-default"
+	timestampLayout       = "2006-01-02T15:04:05.000000000Z"
 )
 
 type SQLiteSyncMode string
@@ -111,64 +112,27 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, storeError("解析数据库路径失败", err)
 	}
-	info, err := os.Lstat(abs)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, storeError("检查数据库路径失败", err)
-	}
-	if err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%w：数据库路径不能是符号链接", domain.Invalid)
-		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("%w：数据库路径不能是目录", domain.Invalid)
-		}
-	}
 	if err := ensureParentNotSymlink(abs); err != nil {
 		return nil, err
 	}
-
-	_, walErr := os.Lstat(abs + "-wal")
-	if walErr != nil && !os.IsNotExist(walErr) {
-		return nil, storeError("检查 WAL 文件失败", walErr)
+	existing, err := existingDatabase(abs)
+	if err != nil {
+		return nil, err
 	}
-	if (err != nil || info.Size() == 0) && os.IsNotExist(walErr) {
-		existedEmpty := err == nil && info.Size() == 0
-		if err := initializeFreshTargetDB(abs, mode); err != nil {
-			if !existedEmpty {
-				removeSQLiteFiles(abs)
-			}
-			return nil, storeError("初始化目标数据库失败", err)
-		}
-	} else {
-		revision, err := verifyExistingTargetDB(abs)
-		if err != nil {
+	if existing {
+		if err := verifyExistingTargetDB(abs); err != nil {
 			return nil, err
 		}
-		if revision != TargetSchemaRev {
-			if err := migrateTargetLayout(abs, mode); err != nil {
-				return nil, storeError("迁移工作台数据库失败", err)
-			}
-		}
+	} else if err := initializeFreshTargetDB(abs, mode); err != nil {
+		return nil, storeError("初始化目标数据库失败", err)
 	}
 
 	writeDB, readDB, err := openWALPools(abs, mode)
 	if err != nil {
 		return nil, storeError("打开 WAL 连接池失败", err)
 	}
-	if err := initializeScopeLifecycle(writeDB); err != nil {
-		return nil, storeError("初始化项目和频道生命周期失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
 	if err := initializeSearchIndex(writeDB); err != nil {
 		return nil, storeError("构建全文检索索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if err := initializeTerminalLedger(writeDB); err != nil {
-		return nil, storeError("初始化终端账本失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if err := initializeAutomaticVerificationQueue(writeDB); err != nil {
-		return nil, storeError("初始化自动验证队列失败", errors.Join(err, readDB.Close(), writeDB.Close()))
-	}
-	if err := initializeDelegationDirectories(writeDB); err != nil {
-		return nil, storeError("初始化委派目录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
 	return &Store{
 		writeDB:     writeDB,
@@ -178,26 +142,55 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	}, nil
 }
 
-func verifyExistingTargetDB(absPath string) (string, error) {
+func existingDatabase(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return false, storeError("检查数据库路径失败", err)
+	}
+	existing := err == nil
+	if existing && (!info.Mode().IsRegular() || info.Size() == 0) {
+		return false, unrecognizedDatabase(0)
+	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		sidecar, err := os.Lstat(path + suffix)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return false, storeError("检查数据库附属文件失败", err)
+		}
+		if !existing || suffix == "-journal" || !sidecar.Mode().IsRegular() {
+			return false, unrecognizedDatabase(0)
+		}
+	}
+	return existing, nil
+}
+
+func unrecognizedDatabase(version int) error {
+	return fmt.Errorf("%w：这是旧版或无法识别的工作区数据库（user_version=%d）。新版仅接受新格式 %s %s，已拒绝启动。请选择新的数据库路径。原库已保留",
+		domain.Invalid, version, TargetSchemaFamily, TargetSchemaRev)
+}
+
+func verifyExistingTargetDB(absPath string) error {
 	probePath, query, cleanup, err := probeLocation(absPath)
 	if err != nil {
-		return "", storeError("准备只读探测失败", err)
+		return storeError("准备只读探测失败", err)
 	}
 	defer cleanup()
 	probeDB, err := openReadOnlySQLite(probePath, query)
 	if err != nil {
-		return "", storeError("只读探测数据库失败", err)
+		return storeError("只读探测数据库失败", err)
 	}
-	revision, err := inspectTargetSchema(probeDB)
-	if err != nil {
-		return "", errors.Join(err, probeDB.Close())
+	if err := inspectTargetSchema(probeDB); err != nil {
+		return errors.Join(err, probeDB.Close())
 	}
 	ic, fkCount, chkErr := CheckIntegrityAndFK(probeDB)
 	closeErr := probeDB.Close()
 	if chkErr != nil || closeErr != nil || ic != "ok" || fkCount != 0 {
-		return "", fmt.Errorf("%w：既有目标数据库完整性校验失败（ic=%s fk=%d err=%v close=%v）", domain.Invalid, ic, fkCount, chkErr, closeErr)
+		return fmt.Errorf("%w：既有工作区数据库完整性校验失败（integrity=%s，外键异常=%d）",
+			errors.Join(domain.Invalid, chkErr, closeErr), ic, fkCount)
 	}
-	return revision, nil
+	return nil
 }
 
 type schemaQueries interface {
@@ -205,36 +198,45 @@ type schemaQueries interface {
 	Query(string, ...any) (*sql.Rows, error)
 }
 
-func inspectTargetSchema(db schemaQueries) (string, error) {
-	var uv int
+func inspectTargetSchema(db schemaQueries) error {
+	var uv, applicationID int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&uv); err != nil {
-		return "", storeError("读取数据库版本失败", err)
+		return errors.Join(unrecognizedDatabase(0), storeError("读取数据库版本失败", err))
 	}
-	var family, rev string
-	hasMeta := tableExists(db, "schema_meta")
-	if hasMeta {
-		_ = db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family)
-		_ = db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev)
+	if err := db.QueryRow(`PRAGMA application_id`).Scan(&applicationID); err != nil {
+		return errors.Join(unrecognizedDatabase(uv), storeError("读取数据库标识失败", err))
 	}
-	delegationWriteRevision := rev == TargetSchemaRev
-	workspaceMoveRevision := delegationWriteRevision || rev == delegationWriteSourceRevision
-	pathEffectsRevision := workspaceMoveRevision || rev == workspaceDeleteSourceRevision || rev == workspaceMoveSourceRevision
-	scopeDeletionRevision := pathEffectsRevision || rev == workspaceEffectsSourceRevision
-	if uv != TargetUserVersion || !hasMeta || family != TargetSchemaFamily ||
-		(!scopeDeletionRevision && rev != scopeDeleteSourceRevision && rev != legacyNodeSchemaRevision) ||
-		!tableExists(db, "provider_binary_choices") || !tableExists(db, "provider_observations") ||
-		!hasProviderSnapshotSchema(db) || !hasDecisionReporterSchema(db) || !hasExecutionNodeLayout(db, rev) ||
-		(scopeDeletionRevision && !hasScopeDeletionLayout(db)) ||
-		(!scopeDeletionRevision && tableExists(db, "scope_purge_permits")) ||
-		(pathEffectsRevision && !hasWorkspaceEffectsLayout(db)) ||
-		(!pathEffectsRevision && tableExists(db, "workspace_operation_effects")) ||
-		(rev == workspaceDeleteSourceRevision && !hasWorkspaceRenameLayout(db)) ||
-		(workspaceMoveRevision && !hasWorkspaceMoveLayout(db)) ||
-		(delegationWriteRevision && !hasDelegationWriteLayout(db)) {
-		return "", fmt.Errorf("%w：检测到旧版或不兼容数据库（user_version=%d），当前仅支持 target_v1 %s 或可迁移的 %s、%s、%s、%s、%s、%s（user_version=%d），已拒绝启动且未覆盖原文件",
-			domain.Invalid, uv, TargetSchemaRev, legacyNodeSchemaRevision, scopeDeleteSourceRevision, workspaceEffectsSourceRevision, workspaceMoveSourceRevision, workspaceDeleteSourceRevision, delegationWriteSourceRevision, TargetUserVersion)
+	if uv != TargetUserVersion || applicationID != databaseApplicationID || !tableExists(db, "schema_meta") {
+		return unrecognizedDatabase(uv)
 	}
-	return rev, nil
+	var family, rev, searchRev string
+	if err := db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_family'`).Scan(&family); err != nil {
+		return unrecognizedDatabase(uv)
+	}
+	if err := db.QueryRow(`SELECT value FROM schema_meta WHERE key='schema_revision'`).Scan(&rev); err != nil {
+		return unrecognizedDatabase(uv)
+	}
+	if err := db.QueryRow(`SELECT value FROM schema_meta WHERE key='search_index_revision'`).Scan(&searchRev); err != nil {
+		return unrecognizedDatabase(uv)
+	}
+	if family != TargetSchemaFamily || rev != TargetSchemaRev || searchRev != searchIndexVersion ||
+		!hasProviderSnapshotSchema(db) || !hasDecisionReporterSchema(db) {
+		return unrecognizedDatabase(uv)
+	}
+	var validLayout bool
+	err := db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM pragma_table_info('channels') WHERE name='default_chat_member_id')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name='generation')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('turns') WHERE name='task_id')
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_message_links')
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='turn_wakeups')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('message_steers') WHERE name='target_json')
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='root_budget_deliveries')
+		AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='threads')`).Scan(&validLayout)
+	if err != nil || !validLayout {
+		return unrecognizedDatabase(uv)
+	}
+	return nil
 }
 
 func probeLocation(path string) (string, string, func(), error) {
@@ -370,7 +372,7 @@ func openWALPools(absPath string, syncMode SQLiteSyncMode) (*sql.DB, *sql.DB, er
 		Scheme: "file",
 		Path:   absPath,
 		RawQuery: fmt.Sprintf(
-			"_pragma=journal_mode(WAL)&_pragma=synchronous(%s)&_pragma=fullfsync(0)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(1000)&_txlock=immediate",
+			"mode=rw&_pragma=journal_mode(WAL)&_pragma=synchronous(%s)&_pragma=fullfsync(0)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(1000)&_txlock=immediate",
 			syncPragma,
 		),
 	}
@@ -401,16 +403,28 @@ func openWALPools(absPath string, syncMode SQLiteSyncMode) (*sql.DB, *sql.DB, er
 	return writeDB, readDB, nil
 }
 
-func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) error {
+func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) (err error) {
 	syncPragma, err := syncMode.pragmaValue()
 	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(absPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			removeSQLiteFiles(absPath)
+		}
+	}()
+	if err := file.Close(); err != nil {
 		return err
 	}
 	wDSN := url.URL{
 		Scheme: "file",
 		Path:   absPath,
 		RawQuery: fmt.Sprintf(
-			"_pragma=journal_mode(WAL)&_pragma=synchronous(%s)&_pragma=fullfsync(0)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(1000)&_txlock=immediate",
+			"mode=rw&_pragma=journal_mode(WAL)&_pragma=synchronous(%s)&_pragma=fullfsync(0)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(1000)&_txlock=immediate",
 			syncPragma,
 		),
 	}
@@ -428,17 +442,20 @@ func initializeFreshTargetDB(absPath string, syncMode SQLiteSyncMode) error {
 	if _, err := tx.ExecContext(ctx, targetSchemaSQL); err != nil {
 		return errors.Join(err, tx.Rollback(), db.Close())
 	}
-	if err := upgradeScopeDeletionLayout(tx); err != nil {
-		return errors.Join(err, tx.Rollback(), db.Close())
+	for _, schema := range []string{steerSchemaSQL, rootBudgetSchemaSQL, searchIndexSQL} {
+		if _, err := tx.ExecContext(ctx, schema); err != nil {
+			return errors.Join(err, tx.Rollback(), db.Close())
+		}
 	}
-	if err := upgradeWorkspaceEffects(tx); err != nil {
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", databaseApplicationID)); err != nil {
 		return errors.Join(err, tx.Rollback(), db.Close())
 	}
 	for k, v := range map[string]string{
-		"schema_family":   TargetSchemaFamily,
-		"schema_revision": TargetSchemaRev,
-		"schema_version":  "100",
-		"created_at":      nowUTC(),
+		"schema_family":         TargetSchemaFamily,
+		"schema_revision":       TargetSchemaRev,
+		"schema_version":        "100",
+		"search_index_revision": searchIndexVersion,
+		"created_at":            nowUTC(),
 	} {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_meta(key, value) VALUES(?, ?)`, k, v); err != nil {
 			return errors.Join(err, tx.Rollback(), db.Close())

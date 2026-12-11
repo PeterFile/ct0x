@@ -131,7 +131,7 @@ func TestConstraintChangeWithdrawsTransitiveDependencySubmissions(t *testing.T) 
 		}
 		var notices domain.Page[domain.Message]
 		body += sliceRequest(t, h, "GET", channelAPI(n.scope)+"/history?message_id="+string(impact.NoticeMessageID), nil, "", 200, &notices)
-		if len(notices.Items) != 1 || notices.Items[0].ThreadID != n.task.ThreadID || notices.Items[0].SourceKind != domain.SourcePlatform ||
+		if len(notices.Items) != 1 || notices.Items[0].Scope != n.scope || notices.Items[0].SourceKind != domain.SourcePlatform ||
 			strings.Contains(body, input.Constraint) || strings.Contains(body, string(changed.ID)) {
 			t.Errorf("%s did not get a scoped notice: %+v", n.task.Title, notices.Items)
 		}
@@ -143,7 +143,7 @@ func TestConstraintChangeWithdrawsTransitiveDependencySubmissions(t *testing.T) 
 		len(historical.Items[0].Artifacts) != 1 || historical.Items[0].Artifacts[0] != c.pin.ArtifactRef {
 		t.Fatalf("withdrawal changed historical submission: %+v", historical.Items)
 	}
-	content := versionAPI(d.scope, c.version) + "?thread_id=" + string(d.task.ThreadID) + "&read_grant_id=" + string(d.grant.ID)
+	content := versionAPI(d.scope, c.version) + "?read_grant_id=" + string(d.grant.ID)
 	if body := sliceRequest(t, h, "GET", content, nil, "", 200, nil); !strings.Contains(body, "C成果正文") {
 		t.Fatal("explicit grant lost the ability to read the original artifact version")
 	}

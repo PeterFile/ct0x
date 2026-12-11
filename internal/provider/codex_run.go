@@ -56,6 +56,7 @@ type ordinaryCodexLaunch struct {
 
 type codexRun struct {
 	protocol  codexProtocol
+	steering  *codexSteering
 	dir       string
 	identity  domain.ProcessIdentity
 	scope     nativeScope
@@ -110,6 +111,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 		p.codexRuns[req.SessionID] = run
 	}
 	run.claim = claim
+	run.steering = newCodexSteering(binding, req, compact)
 	p.runMu.Unlock()
 
 	var native nativeCodexRun
@@ -271,7 +273,7 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 				}
 				return r, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
 			}
-			run.protocol = codexProtocol{w: w}
+			run.protocol = codexProtocol{w: w, steering: run.steering}
 			p.runMu.Lock()
 			run.identity = w.identity
 			p.runMu.Unlock()

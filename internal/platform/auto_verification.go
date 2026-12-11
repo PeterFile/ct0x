@@ -19,7 +19,7 @@ func validateAutomaticVerifier(r domain.Reader, scope domain.Scope, p domain.Pol
 		return err
 	}
 	if member.Status != domain.MemberActive || member.TaskID != "" ||
-		(member.ThreadID != "" && member.ThreadID != scope.ThreadID) || !policyWorkerAllowed(p, member.ID) {
+		!policyWorkerAllowed(p, member.ID) {
 		return domain.Problem{Code: domain.Forbidden, Message: "请选择此策略范围内允许执行的在岗验证成员"}
 	}
 	return nil

@@ -127,7 +127,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
       {decision.task_revision !== undefined && <p className="muted">任务版本 {decision.task_revision}</p>}
       <TechnicalFacts rows={[
         ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id],
-        ["任务 ID", decision.task_id], ["话题 ID", decision.thread_id],
+        ["任务 ID", decision.task_id],
         ["目标成果版本", question.pin?.version_id], ["提交版本", question.submission_id],
       ]} />
     </>}

@@ -2,7 +2,6 @@ package platform
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -168,7 +167,7 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 		if in.Lifecycle == "" {
 			in.Lifecycle = member.Lifecycle
 		}
-		in.ThreadID, in.TaskID = member.ThreadID, member.TaskID
+		in.TaskID = member.TaskID
 	} else {
 		if in.Lifecycle == "" {
 			in.Lifecycle = domain.Permanent
@@ -194,12 +193,12 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 	if strings.TrimSpace(in.Role) == "" {
 		in.Role = "频道协作成员"
 	}
-	if scope.ThreadID != "" {
-		if in.ThreadID != "" && scope.ThreadID != in.ThreadID {
+	if in.TaskID != "" {
+		if in.Lifecycle != domain.Temporary {
 			return member, domain.Forbidden
 		}
-		if in.Lifecycle == domain.Temporary {
-			in.ThreadID = scope.ThreadID
+		if _, err := tx.Task(scope, in.TaskID); err != nil {
+			return member, err
 		}
 	}
 	member.MemberInput = in
@@ -228,10 +227,8 @@ func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain
 		if err := tx.SaveMember(member); err != nil {
 			return member, err
 		}
-		if member.Lifecycle == domain.Temporary {
-			if err := freezeAssignedTasks(tx, events, scope, member); err != nil {
-				return member, err
-			}
+		if err := freezeAssignedTasks(tx, events, scope, member); err != nil {
+			return member, err
 		}
 		emit(events, domain.EventMember, scope, id)
 		emit(events, domain.EventDecision, domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}, id)
@@ -241,9 +238,6 @@ func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain
 
 func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.PolicyInput, m domain.Mutation) (domain.Policy, error) {
 	if in.NetworkMode != nil {
-		if scope.ThreadID != "" {
-			return domain.Policy{}, domain.Problem{Code: domain.Invalid, Message: "主题沿用项目或频道的网络模式"}
-		}
 		if err := validateNetworkMode(*in.NetworkMode); err != nil {
 			return domain.Policy{}, err
 		}
@@ -251,9 +245,6 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 	defaultPolicyLimits(&in)
 	return mutateScope(ctx, s, "save_policy", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Policy, error) {
 		var p domain.Policy
-		if err := validatePolicyScope(tx, scope); err != nil {
-			return p, err
-		}
 		previous, err := policy(tx, scope)
 		if err != nil {
 			return p, err
@@ -262,13 +253,11 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 		if p.Tier == "" {
 			p.Tier = previous.Tier
 		}
-		if scope.ThreadID == "" {
-			switch {
-			case p.NetworkMode == nil:
-				p.NetworkMode = previous.NetworkMode
-			case *p.NetworkMode == "":
-				p.NetworkMode = nil
-			}
+		switch {
+		case p.NetworkMode == nil:
+			p.NetworkMode = previous.NetworkMode
+		case *p.NetworkMode == "":
+			p.NetworkMode = nil
 		}
 		p.EffectiveNetworkMode, err = policyNetworkMode(tx, p)
 		if err != nil {
@@ -339,18 +328,11 @@ func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain
 func (s *Service) GrantArtifactRead(ctx context.Context, scope domain.Scope, in domain.ArtifactReadGrantInput, m domain.Mutation) (domain.ArtifactReadGrant, error) {
 	return mutateScope(ctx, s, "grant_artifact", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ArtifactReadGrant, error) {
 		var g domain.ArtifactReadGrant
-		if in.ThreadID == "" || in.RecipientMemberID == "" || in.ArtifactID == "" || in.VersionID == "" {
+		if in.RecipientMemberID == "" || in.ArtifactID == "" || in.VersionID == "" {
 			return g, domain.Invalid
-		}
-		if scope.ThreadID != "" && scope.ThreadID != in.ThreadID {
-			return g, domain.Forbidden
 		}
 		source, err := in.SourceChannel.Resolve(scope)
 		if err != nil {
-			return g, err
-		}
-		scope.ThreadID = in.ThreadID
-		if _, err := tx.Thread(scope, scope.ThreadID); err != nil {
 			return g, err
 		}
 		member, err := tx.Member(scope, in.RecipientMemberID)
@@ -388,31 +370,9 @@ func (s *Service) RevokeArtifactRead(ctx context.Context, scope domain.Scope, id
 			return g, err
 		}
 		g.Status, g.RevokedAt = domain.GrantRevoked, &at
-		scope.ThreadID = g.ThreadID
 		emit(events, domain.EventGrant, scope, id)
 		return g, nil
 	})
-}
-
-func threadScope(tx domain.Transaction, scope domain.Scope, threadID domain.ID) (domain.Scope, error) {
-	if scope.ThreadID != "" {
-		if threadID != "" && scope.ThreadID != threadID {
-			return scope, domain.Forbidden
-		}
-		threadID = scope.ThreadID
-	}
-	if threadID != "" {
-		_, err := tx.Thread(scope, threadID)
-		scope.ThreadID = threadID
-		return scope, err
-	}
-	t, err := tx.ThreadByKey(scope, "channel")
-	if errors.Is(err, domain.NotFound) {
-		t = domain.Thread{ID: newID(), Scope: scope, TopicKey: "channel", Title: "群聊", Status: domain.ThreadOpen, CreatedAt: now()}
-		err = tx.SaveThread(t)
-	}
-	scope.ThreadID = t.ID
-	return scope, err
 }
 
 func containsPath(root, path string) bool {

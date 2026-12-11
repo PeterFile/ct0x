@@ -6,7 +6,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const decisionColumns = `d.id,d.project_id,d.channel_id,d.thread_id,p.name,c.name,COALESCE(d.task_id,''),
+const decisionColumns = `d.id,d.project_id,d.channel_id,p.name,c.name,COALESCE(d.task_id,''),
 	COALESCE(d.task_revision,0),COALESCE(d.assignment_id,''),COALESCE(d.mandate_id,''),COALESCE(d.authority_generation,0),
 	COALESCE(d.owner_member_id,''),d.kind,d.relay,d.status,d.source_message_id,d.author_member_id,COALESCE(d.author_turn_id,''),
 	d.version,d.question_json,COALESCE(d.answer_id,''),COALESCE(d.answer_text,''),d.answer_option_index,COALESCE(d.answer_reply_message_id,''),
@@ -26,7 +26,7 @@ const decisionFrom = ` FROM decisions d
 const decisionSelect = `SELECT ` + decisionColumns + `,NULL,NULL` + decisionFrom
 
 func scanDecision(row scanner) (d domain.Decision, err error) {
-	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.ProjectName, &d.ChannelName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
+	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
 		&d.MandateID, &d.AuthorityGeneration, &d.OwnerMemberID, &d.Kind, &d.Relay, &d.Status, &d.SourceMessageID, &d.AuthorMemberID,
 		&d.AuthorTurnID, &d.Version, jsonInto(&d.Question), &d.AnswerID, &d.AnswerText, &d.AnswerOptionIndex, &d.AnswerMessageID,
 		when(&d.CreatedAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), jsonInto(&d.Worktree), jsonInto(&d.UnavailableOptionIndices), jsonInto(&d.AnswerReview))
@@ -35,12 +35,13 @@ func scanDecision(row scanner) (d domain.Decision, err error) {
 
 const decisionPolicyCurrent = `COALESCE(json_extract(d.question_json,'$.policy_revision'),0)=COALESCE((
 	SELECT cp.revision FROM channel_policies cp WHERE cp.project_id=d.project_id AND cp.channel_id=d.channel_id
-	AND (cp.thread_id IS NULL OR cp.thread_id=d.thread_id) AND ` + currentPolicy + ` ORDER BY cp.thread_id DESC LIMIT 1),0)`
+	AND ` + currentPolicy + `),0)`
 
 const decisionTaskCurrent = `d.task_id IS NULL OR EXISTS(
 	SELECT 1 FROM tasks t WHERE t.id=d.task_id AND t.project_id=d.project_id AND t.channel_id=d.channel_id
 	AND t.revision=d.task_revision AND t.status NOT IN ('cancelled','accepted')
-	AND (d.kind='handover')=(t.status='handover_pending')
+	AND ((d.kind='handover' AND t.status IN ('open','submitted','handover_pending'))
+		OR (d.kind<>'handover' AND t.status<>'handover_pending'))
 	AND (COALESCE(d.question_json->>'action','')<>'review_submission' OR
 		(t.status='submitted' AND t.current_submission_id=d.question_json->>'submission_id'))
 	AND (COALESCE(d.question_json->>'action','')<>'authorize_work' OR
@@ -50,13 +51,12 @@ const decisionTaskCurrent = `d.task_id IS NULL OR EXISTS(
 	AND (d.assignment_id IS NULL OR d.kind='handover' OR EXISTS(SELECT 1 FROM assignments a
 		WHERE a.id=d.assignment_id AND a.task_id=t.id AND a.status='active')))`
 
-const decisionMemberCurrent = `cm.project_id=d.project_id AND cm.channel_id=d.channel_id AND cm.status='active'
-	AND (cm.thread_id IS NULL OR cm.thread_id=d.thread_id)`
+const decisionMemberCurrent = `cm.project_id=d.project_id AND cm.channel_id=d.channel_id AND cm.status='active'`
 
 const decisionOwnerCurrent = `d.owner_member_id IS NULL OR d.kind='handover' OR COALESCE(d.question_json->>'action','')='review_submission'
 	OR EXISTS(SELECT 1 FROM channel_members cm WHERE cm.id=d.owner_member_id AND ` + decisionMemberCurrent + `)`
 
-const ordinaryDecisionGap = `d.kind='decision' AND d.relay='origin_thread' AND d.task_id IS NULL AND d.task_revision IS NULL
+const ordinaryDecisionGap = `d.kind='decision' AND d.relay='origin_channel' AND d.task_id IS NULL AND d.task_revision IS NULL
 	AND d.assignment_id IS NULL AND d.mandate_id IS NULL AND d.authority_generation IS NULL
 	AND d.owner_member_id IS NOT NULL AND d.author_turn_id IS NOT NULL AND COALESCE(d.question_json->>'action','')=''`
 
@@ -66,11 +66,7 @@ const appendDecisionVersion = `json_insert(version_history_json,'$[#]',
 const decisionSource = `SELECT 1 FROM messages source
 	WHERE source.id=d.source_message_id AND source.project_id=d.project_id AND source.channel_id=d.channel_id`
 
-const authorityQuoteID = `CASE WHEN source.source_kind='` + string(domain.SourcePolicy) + `' THEN source.reply_to_message_id END`
-
-const decisionSourceCurrent = `COALESCE(d.question_json->>'action','')<>'authorize_work' OR NOT EXISTS(` + decisionSource + `
-	AND EXISTS(SELECT 1 FROM messages m WHERE m.project_id=source.project_id AND m.channel_id=source.channel_id
-		AND m.id IN (source.id,` + authorityQuoteID + `) AND ` + effectiveThread + `<>d.thread_id))`
+const decisionSourceCurrent = `EXISTS(` + decisionSource + `)`
 
 const decisionRequiresWrite = `(COALESCE(d.question_json->>'policy_operation','')='workspace_write'
 	OR COALESCE(d.question_json->>'$.requested_task.workspace_write',0)=1)`
@@ -109,18 +105,6 @@ func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
 }
 
-func (r repository) OpenDecisionsForCorrectedSource(s domain.Scope, id domain.ID) ([]domain.Decision, error) {
-	return readList(r, scanDecision, decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
-		AND d.project_id=? AND d.channel_id=? AND d.thread_id=?
-		AND ((d.question_json->>'action'='confirm_experience' AND d.source_message_id=?)
-		OR (d.question_json->>'action'='authorize_work' AND EXISTS(`+decisionSource+` AND (? IN (source.id,`+authorityQuoteID+`) OR EXISTS (
-			SELECT 1 FROM audit_events a
-			WHERE a.project_id=d.project_id AND a.channel_id=d.channel_id AND a.actor_id='platform'
-				AND a.entity_type='message' AND a.event_type=? AND a.entity_id=source.id
-				AND ? IN (a.payload_json->>'objective_message_id', a.payload_json->>'acceptance_message_id')
-		)))))`, s.ProjectID, s.ChannelID, s.ThreadID, id, id, domain.TaskTextSourcesEvent, id)
-}
-
 func (r repository) DecisionReceipts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
 	query, args := decisionScope(`SELECT `+decisionColumns+`,NULL,`+decisionReviewReceipt+decisionFrom+` WHERE d.recipient_id='user' AND d.status='answered'`, s)
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(*d.AnsweredAt, d.ID) }, query, "d.answered_at, d.id", args...)
@@ -129,14 +113,18 @@ func (r repository) DecisionReceipts(s domain.Scope, q domain.PageQuery) (domain
 func decisionScope(query string, s domain.Scope) (string, []any) {
 	query, args := optionalFilter(query, "d.project_id", s.ProjectID, nil)
 	query, args = optionalFilter(query, "d.channel_id", s.ChannelID, args)
-	return scopedRead(query, s, "d.thread_id", args...)
+	return query, args
 }
 
-func (r repository) WithdrawStalePolicyDecisions(s domain.Scope, at time.Time) error {
-	query, args := scopedRead(`UPDATE decisions AS d SET status='withdrawn',withdrawn_at=?
-		WHERE d.project_id=? AND d.channel_id=? AND d.status='open' AND NOT (`+decisionPolicyCurrent+`)`,
-		s, "d.thread_id", stamp(at), s.ProjectID, s.ChannelID)
-	return r.exec(query, args...)
+func scanDecisionRef(row scanner) (d domain.DecisionRef, err error) {
+	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID)
+	return
+}
+
+func (r repository) WithdrawStalePolicyDecisions(s domain.Scope, at time.Time) ([]domain.DecisionRef, error) {
+	return readList(r, scanDecisionRef, `UPDATE decisions AS d SET status='withdrawn',withdrawn_at=?
+		WHERE d.project_id=? AND d.channel_id=? AND d.status='open' AND NOT (`+decisionPolicyCurrent+`)
+		RETURNING id,project_id,channel_id`, stamp(at), s.ProjectID, s.ChannelID)
 }
 
 func (r repository) WithdrawStaleTaskDecisions(s domain.Scope, task domain.ID, at time.Time) (bool, error) {
@@ -146,10 +134,7 @@ func (r repository) WithdrawStaleTaskDecisions(s domain.Scope, task domain.ID, a
 }
 
 func (r repository) ReconcileMemberDecisions(s domain.Scope, member domain.ID, at time.Time) ([]domain.DecisionRef, error) {
-	return readList(r, func(row scanner) (d domain.DecisionRef, err error) {
-		err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID)
-		return
-	}, `WITH stale AS MATERIALIZED (
+	return readList(r, scanDecisionRef, `WITH stale AS MATERIALIZED (
 		SELECT d.id AS decision_id, CASE WHEN (`+ordinaryDecisionGap+`) AND (`+decisionPolicyCurrent+`) THEN (
 			SELECT report.member_id FROM decision_reporters report
 			JOIN channel_members cm ON cm.id=report.member_id
@@ -165,7 +150,7 @@ func (r repository) ReconcileMemberDecisions(s domain.Scope, member domain.ID, a
 		version_history_json=CASE WHEN stale.replacement IS NOT NULL THEN `+appendDecisionVersion+` ELSE version_history_json END,
 		status=CASE WHEN stale.replacement IS NULL THEN 'withdrawn' ELSE status END,
 		withdrawn_at=CASE WHEN stale.replacement IS NULL THEN ? END
-	FROM stale WHERE id=stale.decision_id RETURNING id,project_id,channel_id,thread_id`,
+	FROM stale WHERE id=stale.decision_id RETURNING id,project_id,channel_id`,
 		s.ProjectID, s.ChannelID, member, stamp(at))
 }
 
@@ -181,14 +166,14 @@ func (r repository) withdrawDecisions(query string, args ...any) (bool, error) {
 func (r repository) MatchingPendingDecision(d domain.Decision) (domain.Decision, error) {
 	question := asJSON(d.Question)
 	return readOne(r, scanDecision, decisionSelect+` WHERE d.recipient_id='user' AND d.status='open'
-		AND d.project_id=? AND d.channel_id=? AND d.thread_id=? AND d.kind=? AND d.relay=?
+		AND d.project_id=? AND d.channel_id=? AND d.kind=? AND d.relay=?
 		AND d.task_id IS ? AND d.task_revision IS ? AND d.assignment_id IS ? AND d.mandate_id IS ?
 		AND d.authority_generation IS ?
 		AND ((d.owner_member_id IS ? AND (d.question_json=? OR (? AND d.author_turn_id=?) OR (d.task_id IS NOT NULL AND d.kind<>'decision')))
 			OR (? AND (`+ordinaryDecisionGap+`) AND (`+decisionOwnerCurrent+`) AND d.question_json=?))
 		AND d.question_json->>'text'=? AND COALESCE(d.question_json->>'policy_revision',0)=?
 		AND (`+decisionGrantCurrent+`)
-		ORDER BY (d.question_json=?) DESC,d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.ThreadID, d.Kind, d.Relay,
+		ORDER BY (d.question_json=?) DESC,d.created_at DESC,d.id DESC LIMIT 1`, d.ProjectID, d.ChannelID, d.Kind, d.Relay,
 		nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID), nullZero(d.MandateID),
 		nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), question, d.AuthorTurnID != "", nullZero(d.AuthorTurnID),
 		d.OwnerMemberID != "" && d.AuthorTurnID != "", question,
@@ -207,8 +192,8 @@ func (r repository) InsertDecisionReport(report domain.DecisionReport) error {
 	return r.change(`INSERT INTO decision_reporters(decision_id,decision_version,member_id,turn_id,source_message_id)
 		SELECT d.id,d.version,source.sender_id,t.id,source.id FROM decisions d
 		JOIN messages source ON source.id=? AND source.project_id=d.project_id AND source.channel_id=d.channel_id
-			AND source.thread_id=d.thread_id AND source.source_kind='member'
-		JOIN turns t ON t.id=? AND t.project_id=d.project_id AND t.channel_id=d.channel_id AND t.thread_id=d.thread_id
+			AND source.source_kind='member'
+		JOIN turns t ON t.id=? AND t.project_id=d.project_id AND t.channel_id=d.channel_id
 			AND t.member_id=source.sender_id
 		WHERE d.id=? AND d.version=? AND d.status='open' AND (`+ordinaryDecisionGap+`)
 		AND source.sender_id=? AND source.sender_id<>d.owner_member_id`, domain.PreconditionFailed,
@@ -224,24 +209,24 @@ func (r repository) SaveDecision(d domain.Decision) error {
 	if d.Status == domain.DecisionAnswered {
 		actor = domain.LocalUser
 	}
-	return r.change(`INSERT INTO decisions(id,project_id,channel_id,thread_id,task_id,task_revision,assignment_id,mandate_id,
+	return r.change(`INSERT INTO decisions(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,
 		authority_generation,owner_member_id,kind,relay,recipient_id,status,source_message_id,author_member_id,author_turn_id,
 		version,question_json,answer_id,answer_actor_id,answer_text,answer_option_index,answer_reply_message_id,created_at,answered_at,withdrawn_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'user',?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,'user',?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET version=excluded.version,question_json=excluded.question_json,status=excluded.status,
 		version_history_json=CASE WHEN excluded.version>version THEN `+appendDecisionVersion+` ELSE version_history_json END,
 		answer_id=excluded.answer_id,answer_actor_id=excluded.answer_actor_id,answer_text=excluded.answer_text,
 		answer_option_index=excluded.answer_option_index,answer_reply_message_id=excluded.answer_reply_message_id,
 		answered_at=excluded.answered_at,withdrawn_at=excluded.withdrawn_at
-		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id AND thread_id=excluded.thread_id AND status='open'
+		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id AND status='open'
 		AND ((excluded.status='open' AND excluded.version=version+1) OR (excluded.status<>'open' AND excluded.version=version))`,
-		domain.Conflict, d.ID, d.ProjectID, d.ChannelID, d.ThreadID, nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID),
+		domain.Conflict, d.ID, d.ProjectID, d.ChannelID, nullZero(d.TaskID), nullZero(d.TaskRevision), nullZero(d.AssignmentID),
 		nullZero(d.MandateID), nullZero(d.AuthorityGeneration), nullZero(d.OwnerMemberID), d.Kind, d.Relay, d.Status, d.SourceMessageID,
 		d.AuthorMemberID, nullZero(d.AuthorTurnID), d.Version, asJSON(d.Question), nullZero(d.AnswerID), actor, nullZero(d.AnswerText),
 		d.AnswerOptionIndex, nullZero(d.AnswerMessageID), stamp(d.CreatedAt), optionalTime(d.AnsweredAt), optionalTime(d.WithdrawnAt))
 }
 
-const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.thread_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
+const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,d.artifact_versions_json,
 		delivery.message_id,d.delivery_id,d.max_delegations,CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
@@ -256,7 +241,7 @@ const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.thread_id,d.ta
 func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
 	var dir domain.DelegationDirectoryRead
 	var writable int
-	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
+	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
 		&d.AuthorityGeneration, &d.OwnerMemberID, &d.ParentDelegationID, &d.DelegatorMemberID, &d.Depth,
 		&d.AuthorID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
 		jsonInto(&d.Artifacts), &d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt),
@@ -273,18 +258,17 @@ func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
 }
 
 func (r repository) Delegation(s domain.Scope, id domain.ID) (domain.WorkDelegation, error) {
-	query, args := scopedRead(delegationSelect+` AND d.id=?`, s, "d.thread_id", s.ProjectID, s.ChannelID, id)
+	query, args := delegationSelect+` AND d.id=?`, []any{s.ProjectID, s.ChannelID, id}
 	return readOne(r, scanDelegation, query, args...)
 }
 
 func (r repository) Delegations(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkDelegation], error) {
-	query, args := scopedRead(delegationSelect+` AND d.task_id=?`, s, "d.thread_id", s.ProjectID, s.ChannelID, task)
+	query, args := delegationSelect+` AND d.task_id=?`, []any{s.ProjectID, s.ChannelID, task}
 	return readPage(r, scanDelegation, q, func(d domain.WorkDelegation) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", args...)
 }
 
 func (r repository) DelegationCount(s domain.Scope, task domain.ID) (int, error) {
-	query, args := scopedRead(`SELECT COUNT(*) FROM task_work_delegations WHERE project_id=? AND channel_id=? AND task_id=?`,
-		s, "thread_id", s.ProjectID, s.ChannelID, task)
+	query, args := `SELECT COUNT(*) FROM task_work_delegations WHERE project_id=? AND channel_id=? AND task_id=?`, []any{s.ProjectID, s.ChannelID, task}
 	return readOne(r, func(row scanner) (n int, err error) {
 		err = row.Scan(&n)
 		return
@@ -292,16 +276,15 @@ func (r repository) DelegationCount(s domain.Scope, task domain.ID) (int, error)
 }
 
 func (r repository) ChildDelegationReports(s domain.Scope, parentDelegationID domain.ID) ([]domain.WorkReport, error) {
-	query, args := scopedRead(`SELECT r.id,r.project_id,r.channel_id,r.thread_id,r.task_id,d.task_revision,r.delegation_id,
+	query, args := `SELECT r.id,r.project_id,r.channel_id,r.task_id,d.task_revision,r.delegation_id,
 		d.assignment_id,d.mandate_id,d.authority_generation,r.worker_member_id,r.worker_member_id,r.source_turn_id,'','',
 		r.kind,r.summary,r.artifact_versions_json,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at
 		FROM task_work_reports r
 		JOIN task_work_delegations d ON d.id=r.delegation_id
 		LEFT JOIN deliveries dl ON dl.id=r.delivery_id
-		WHERE r.project_id=? AND r.channel_id=? AND d.parent_delegation_id=? AND r.kind='delivered'`,
-		s, "r.thread_id", s.ProjectID, s.ChannelID, parentDelegationID)
+		WHERE r.project_id=? AND r.channel_id=? AND d.parent_delegation_id=? AND r.kind='delivered'`, []any{s.ProjectID, s.ChannelID, parentDelegationID}
 	return readList(r, func(row scanner) (w domain.WorkReport, err error) {
-		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.ThreadID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
+		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
 			&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
 			&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
 		return
@@ -309,35 +292,34 @@ func (r repository) ChildDelegationReports(s domain.Scope, parentDelegationID do
 }
 
 func (r repository) HasChildDelegationReportDelivery(s domain.Scope, parentDelegationID, deliveryID domain.ID) (bool, error) {
-	query, args := scopedRead(`SELECT EXISTS(
+	query, args := `SELECT EXISTS(
 		SELECT 1 FROM task_work_reports r
 		JOIN task_work_delegations d ON d.id=r.delegation_id
-		WHERE r.project_id=? AND r.channel_id=? AND d.parent_delegation_id=? AND r.delivery_id=? AND r.kind='delivered'`,
-		s, "r.thread_id", s.ProjectID, s.ChannelID, parentDelegationID, deliveryID)
+		WHERE r.project_id=? AND r.channel_id=? AND d.parent_delegation_id=? AND r.delivery_id=? AND r.kind='delivered'`, []any{s.ProjectID, s.ChannelID, parentDelegationID, deliveryID}
 	return readOne(r, scanBool, query+`)`, args...)
 }
 
 func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
-	query, args := scopedRead(`WITH reports(id,project_id,channel_id,thread_id,task_id,task_revision,delegation_id,
+	query, args := `WITH reports(id,project_id,channel_id,task_id,task_revision,delegation_id,
 		assignment_id,mandate_id,authority_generation,member_id,author_id,turn_id,attempt_id,coordinator_id,
 		kind,summary,artifact_versions,notice_id,delivery_id,created_at) AS (
-			SELECT r.id,r.project_id,r.channel_id,r.thread_id,r.task_id,d.task_revision,r.delegation_id,
+			SELECT r.id,r.project_id,r.channel_id,r.task_id,d.task_revision,r.delegation_id,
 				d.assignment_id,d.mandate_id,d.authority_generation,r.worker_member_id,r.worker_member_id,r.source_turn_id,'','',
 				r.kind,r.summary,r.artifact_versions_json,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at
 			FROM task_work_reports r JOIN task_work_delegations d ON d.id=r.delegation_id
 			LEFT JOIN deliveries dl ON dl.id=r.delivery_id
 			WHERE r.project_id=? AND r.channel_id=? AND r.task_id=?
 			UNION ALL
-			SELECT h.id,h.project_id,h.channel_id,h.thread_id,h.task_id,h.task_revision,'',h.assignment_id,h.mandate_id,
+			SELECT h.id,h.project_id,h.channel_id,h.task_id,h.task_revision,'',h.assignment_id,h.mandate_id,
 				h.authority_generation,h.owner_member_id,m.sender_id,h.author_turn_id,h.author_attempt_id,h.coordinator_member_id,
 				'handback',h.summary,h.artifact_versions_json,h.notice_message_id,COALESCE(dl.id,''),h.created_at
 			FROM task_work_handbacks h JOIN messages m ON m.id=h.notice_message_id
 			LEFT JOIN deliveries dl ON dl.message_id=h.notice_message_id AND dl.project_id=h.project_id
 				AND dl.channel_id=h.channel_id AND dl.recipient_member_id=h.coordinator_member_id
 			WHERE h.project_id=? AND h.channel_id=? AND h.task_id=?
-		) SELECT * FROM reports WHERE 1=1`, s, "thread_id", s.ProjectID, s.ChannelID, task, s.ProjectID, s.ChannelID, task)
+		) SELECT * FROM reports WHERE 1=1`, []any{s.ProjectID, s.ChannelID, task, s.ProjectID, s.ChannelID, task}
 	return readPage(r, func(row scanner) (w domain.WorkReport, err error) {
-		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.ThreadID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
+		err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
 			&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
 			&w.CoordinatorMemberID, &w.Kind, &w.Report, jsonInto(&w.Artifacts), &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt))
 		return
@@ -362,19 +344,19 @@ func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 	if depth <= 0 {
 		depth = 1
 	}
-	if err := r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,thread_id,task_id,task_revision,assignment_id,mandate_id,
+	if err := r.change(`INSERT INTO task_work_delegations(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,
 		authority_generation,owner_member_id,parent_delegation_id,delegator_member_id,depth,author_turn_id,author_attempt_id,member_id,question,
-		artifact_versions_json,max_delegations,ordinal,delivery_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+		artifact_versions_json,max_delegations,ordinal,delivery_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
 		(SELECT COALESCE(MAX(ordinal),0)+1 FROM task_work_delegations WHERE project_id=? AND channel_id=? AND task_id=?),dl.id,?
-		FROM deliveries dl WHERE dl.id=? AND dl.project_id=? AND dl.channel_id=? AND dl.thread_id=? AND dl.recipient_member_id=?
+		FROM deliveries dl WHERE dl.id=? AND dl.project_id=? AND dl.channel_id=? AND dl.recipient_member_id=?
 		AND (? IS NULL OR dl.message_id=?)
 		AND NOT EXISTS(SELECT 1 FROM json_each(?) refs WHERE NOT EXISTS(
 			SELECT 1 FROM artifact_versions v WHERE v.id=refs.value->>'version_id' AND v.artifact_id=refs.value->>'artifact_id'
 			AND v.project_id=dl.project_id AND v.channel_id=dl.channel_id))`, domain.PreconditionFailed, d.ID, d.ProjectID, d.ChannelID,
-		d.ThreadID, d.TaskID, d.TaskRevision, d.AssignmentID, d.MandateID, d.AuthorityGeneration, d.OwnerMemberID,
+		d.TaskID, d.TaskRevision, d.AssignmentID, d.MandateID, d.AuthorityGeneration, d.OwnerMemberID,
 		nullZero(d.ParentDelegationID), d.DirectDelegator(), depth, d.AuthorTurnID, nullZero(d.AuthorAttemptID),
 		d.DelegateMemberID, d.Question, jsonArray(d.Artifacts), d.MaxDelegations, d.ProjectID, d.ChannelID, d.TaskID,
-		stamp(d.CreatedAt), d.DeliveryID, d.ProjectID, d.ChannelID, d.ThreadID, d.DelegateMemberID,
+		stamp(d.CreatedAt), d.DeliveryID, d.ProjectID, d.ChannelID, d.DelegateMemberID,
 		nullZero(d.NoticeMessageID), d.NoticeMessageID, jsonArray(d.Artifacts)); err != nil {
 		return err
 	}
@@ -400,28 +382,28 @@ func (r repository) InsertDelegation(d domain.WorkDelegation) error {
 
 func (r repository) InsertWorkReport(w domain.WorkReport) error {
 	if w.DelegationID == "" {
-		return r.change(`INSERT INTO task_work_handbacks(id,project_id,channel_id,thread_id,task_id,task_revision,assignment_id,
+		return r.change(`INSERT INTO task_work_handbacks(id,project_id,channel_id,task_id,task_revision,assignment_id,
 			mandate_id,authority_generation,owner_member_id,author_turn_id,author_attempt_id,coordinator_member_id,summary,
-			artifact_versions_json,notice_message_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+			artifact_versions_json,notice_message_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
 			WHERE NOT EXISTS(SELECT 1 FROM json_each(?) refs WHERE NOT EXISTS(
 				SELECT 1 FROM artifact_versions v WHERE v.id=refs.value->>'version_id' AND v.artifact_id=refs.value->>'artifact_id'
 				AND v.project_id=? AND v.channel_id=?))`, domain.Invalid,
-			w.ID, w.ProjectID, w.ChannelID, w.ThreadID, w.TaskID, w.TaskRevision, w.AssignmentID, w.MandateID, w.AuthorityGeneration,
+			w.ID, w.ProjectID, w.ChannelID, w.TaskID, w.TaskRevision, w.AssignmentID, w.MandateID, w.AuthorityGeneration,
 			w.MemberID, w.AuthorTurnID, w.AuthorAttemptID, w.CoordinatorMemberID, w.Report, jsonArray(w.Artifacts), w.NoticeMessageID,
 			stamp(w.CreatedAt), jsonArray(w.Artifacts), w.ProjectID, w.ChannelID)
 	}
-	return r.change(`INSERT INTO task_work_reports(id,delegation_id,project_id,channel_id,thread_id,task_id,worker_member_id,
+	return r.change(`INSERT INTO task_work_reports(id,delegation_id,project_id,channel_id,task_id,worker_member_id,
 		source_turn_id,kind,summary,artifact_versions_json,ordinal,delivery_id,created_at)
-		SELECT ?,d.id,d.project_id,d.channel_id,d.thread_id,d.task_id,d.member_id,t.id,'delivered',?,?,
+		SELECT ?,d.id,d.project_id,d.channel_id,d.task_id,d.member_id,t.id,'delivered',?,?,
 		(SELECT COALESCE(MAX(ordinal),0)+1 FROM task_work_reports WHERE delegation_id=d.id),dl.id,?
 		FROM task_work_delegations d JOIN deliveries dl ON dl.project_id=d.project_id AND dl.channel_id=d.channel_id
-		AND dl.thread_id=d.thread_id AND dl.recipient_member_id=d.delegator_member_id
-		JOIN turns t ON t.project_id=d.project_id AND t.channel_id=d.channel_id AND t.thread_id=d.thread_id AND t.member_id=d.member_id
-		WHERE d.id=? AND d.project_id=? AND d.channel_id=? AND d.thread_id=? AND d.task_id=? AND d.member_id=?
+ AND dl.recipient_member_id=d.delegator_member_id
+		JOIN turns t ON t.project_id=d.project_id AND t.channel_id=d.channel_id AND t.task_id=d.task_id AND t.member_id=d.member_id
+		WHERE d.id=? AND d.project_id=? AND d.channel_id=? AND d.task_id=? AND d.member_id=?
 		AND dl.id=? AND (? IS NULL OR dl.message_id=?) AND t.id=?
 		AND NOT EXISTS(SELECT 1 FROM json_each(?) refs WHERE NOT EXISTS(
 			SELECT 1 FROM artifact_versions v WHERE v.id=refs.value->>'version_id' AND v.artifact_id=refs.value->>'artifact_id'
 			AND v.project_id=d.project_id AND v.channel_id=d.channel_id))`, domain.PreconditionFailed,
-		w.ID, w.Report, jsonArray(w.Artifacts), stamp(w.CreatedAt), w.DelegationID, w.ProjectID, w.ChannelID, w.ThreadID,
+		w.ID, w.Report, jsonArray(w.Artifacts), stamp(w.CreatedAt), w.DelegationID, w.ProjectID, w.ChannelID,
 		w.TaskID, w.MemberID, w.DeliveryID, nullZero(w.NoticeMessageID), w.NoticeMessageID, w.AuthorTurnID, jsonArray(w.Artifacts))
 }

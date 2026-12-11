@@ -73,7 +73,6 @@ async page => {
   if (!clipboardName?.endsWith(".png")) throw new Error("keyboard paste did not upload a clipboard image");
   await attachments.getByRole("button", { name: clipboardName, exact: true }).waitFor();
 
-  await page.getByLabel("仅公开", { exact: true }).check();
   await page.getByRole("button", { name: "发送", exact: true }).click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   await timeline.getByText("保留草稿", { exact: true }).waitFor();

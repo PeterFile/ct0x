@@ -46,11 +46,11 @@ func TestDelegationBlockedWhileOwnerAttemptIsFrozen(t *testing.T) {
 			}
 
 			body := `{"delegate_member_id":"` + string(f.child.ID) + `","question":"在冻结状态下尝试新委派"}`
-			reply := f.request("POST", path+"/delegations?thread_id="+string(ownerRun.identity.ThreadID), body, "frozen-delegate", "")
+			reply := f.request("POST", path+"/delegations", body, "frozen-delegate", "")
 			if reply.Code != http.StatusConflict {
 				t.Fatalf("POST /delegations while owner=%s returned %d: %s", state, reply.Code, reply.Body.String())
 			}
-			handback := f.request("POST", path+"/handbacks?thread_id="+string(ownerRun.identity.ThreadID), `{"report":"在冻结状态下尝试回交"}`, "frozen-handback", "")
+			handback := f.request("POST", path+"/handbacks", `{"report":"在冻结状态下尝试回交"}`, "frozen-handback", "")
 			if handback.Code != http.StatusConflict {
 				t.Fatalf("POST /handbacks while owner=%s returned %d: %s", state, handback.Code, handback.Body.String())
 			}
@@ -139,9 +139,9 @@ func TestSchedulerDoesNotLaunchDelegationWhileOwnerIsFrozen(t *testing.T) {
 			if err := s.Start(ctx); err != nil {
 				t.Fatal(err)
 			}
-			discussion, err := s.SendMessage(ctx, scope, domain.MessageInput{ThreadID: task.ThreadID, Routing: domain.RouteDirect,
+			discussion, err := s.SendMessage(ctx, scope, domain.MessageInput{
 				RecipientMemberIDs: []domain.ID{owner.ID}, Content: "讨论后请求授权"}, key("discuss"))
-			if err != nil || len(discussion.Deliveries) != 1 {
+			if err != nil || discussion.Message.ID == "" {
 				t.Fatalf("send authorization discussion: %+v, %v", discussion, err)
 			}
 			discRun := next("authorization discussion")
@@ -170,9 +170,9 @@ func TestSchedulerDoesNotLaunchDelegationWhileOwnerIsFrozen(t *testing.T) {
 			}
 			ownerTurnID.Store(ownerRun.request.MCPToken)
 
-			block, err := s.SendMessage(ctx, scope, domain.MessageInput{Routing: domain.RouteDirect,
+			block, err := s.SendMessage(ctx, scope, domain.MessageInput{
 				RecipientMemberIDs: []domain.ID{blocker.ID}, Content: "占用第二个并发槽位"}, key("block-slot"))
-			if err != nil || len(block.Deliveries) != 1 {
+			if err != nil || block.Message.ID == "" {
 				t.Fatalf("send second-slot blocker: %+v, %v", block, err)
 			}
 			blockerRun := next("second-slot blocker")

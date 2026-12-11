@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { ApiError, errorText, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
-import { useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { Decision, Member, Message, MessageInput, MessageResult, Thread, ThreadCorrection, ThreadCorrectionInput, ThreadFact } from "../../api/types";
+import type { Decision, Member, Message, MessageInput, MessageResult, RerouteMessageInput } from "../../api/types";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { history, useFeed } from "./history";
 import { LiveActivity } from "./LiveActivity";
 import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { appendDraftAttachment, clearSentDraft, draftChanged, draftContent, draftStorageKey, emptyDraft } from "./draft";
-import type { Draft, Quote } from "./draft";
+import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import "./chat.css";
 
@@ -21,20 +20,16 @@ type SendShortcut = "enter" | "modifier";
 const sourceLabels: Record<Message["source_kind"], string> = {
   local_user_chat: "你", local_user_policy: "用户策略", member: "成员", platform: "平台", unknown: "来源未知",
 };
-const factLabels: Record<ThreadFact["kind"], string> = { goal: "目标", constraint: "约束", confirmed_decision: "已确认决定", plan: "计划" };
 
 type Props = {
   path: string;
   members: Member[];
-  threads: Thread[];
   messageRevision: number;
-  threadRevision: number;
-  correctionId?: string;
   visible: boolean;
   readOnly?: boolean;
   jump?: { id: string; ticket: number };
   mention?: { id: string; ticket: number };
-  authorizations?: ReadonlyMap<string, Decision>;
+  decisionsByMessage?: ReadonlyMap<string, Decision>;
   activity?: ReadonlyMap<string, LiveRunActivity>;
   activityFresh?: boolean;
   attachment?: { ticket: number; markdown: string };
@@ -43,12 +38,14 @@ type Props = {
   onUpload: (files: FileList) => void;
   onRetryUpload: (entry: ChatUpload) => void;
   onRemoveUpload: (key: string) => void;
-  onAuthorization: (decision: Decision) => void;
-  onThread: (id?: string) => void;
+  onDecision: (decision: Decision) => void;
+  taskReference?: { ticket: number; task: TaskReference };
+  onTaskReferenced?: (ticket: number) => void;
+  onOpenTask: (id: string) => void;
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ path, members, threads, messageRevision, threadRevision, correctionId, visible, readOnly = false, jump, mention, authorizations, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onAuthorization, onThread, onSent }: Props) {
+export function Chat({ path, members, messageRevision, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
   const draftKey = draftStorageKey(path);
   const positionKey = `aw:v1:position:${path}`;
   const messagesPath = `${path}/messages`;
@@ -58,10 +55,9 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   const [preview, setPreview] = useState<PreviewReference>();
   const [writing, setWriting] = useState(false);
   const [picker, setPicker] = useState<{ start: number; end: number; filter: string } | null>(null);
-  const [topicMessage, setTopicMessage] = useState<Message | null>(null);
   const [target, setTarget] = useState<Position | null>(() => readLocal(positionKey, "latest"));
   const [located, setLocated] = useState("");
-  const feed = useFeed(path, messageRevision, threadRevision, correctionId);
+  const feed = useFeed(path, messageRevision, activityFresh);
   const { add } = feed;
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -69,6 +65,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   const handledJump = useRef(0);
   const handledMention = useRef(0);
   const handledAttachment = useRef(0);
+  const handledTaskReference = useRef(0);
   const composing = useRef(false);
   const sending = useRef(false);
   const restored = useRef(false);
@@ -77,9 +74,9 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   const [pending, setPending] = useState(() => pendingWrites().find(write => write.path === messagesPath && write.method === "POST"));
   const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
-  const threadById = useMemo(() => new Map(threads.map(thread => [thread.id, thread])), [threads]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
-  const choices = activeMembers.filter(member => (member.name ?? "").toLowerCase().includes(picker?.filter ?? ""));
+  const choices = activeMembers.filter(member => (!member.task_id || member.task_id === draft.task?.id) &&
+    (member.name ?? "").toLowerCase().includes(picker?.filter ?? ""));
   const label = (message: Quote) => message.source_kind === "member" ? memberById.get(message.sender_id)?.name ?? sourceLabels.member : sourceLabels[message.source_kind];
 
   const storeDraft = useCallback((next: Draft) => {
@@ -135,7 +132,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   useEffect(() => {
     if (!readOnly && mention && mention.ticket !== handledMention.current) {
       handledMention.current = mention.ticket;
-      if (!draft.recipients.includes(mention.id)) storeDraft({ ...draft, recipients: [...draft.recipients, mention.id], routing: draft.routing === "direct" ? "direct" : "default" });
+      if (!draft.recipients.includes(mention.id)) storeDraft({ ...draft, recipients: [...draft.recipients, mention.id] });
       textarea.current?.focus();
     }
   }, [mention, readOnly, draft, storeDraft]);
@@ -147,6 +144,14 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
     onAttached?.(attachment.ticket);
     textarea.current?.focus();
   }, [attachment, onAttached, path, readOnly]);
+
+  useEffect(() => {
+    if (readOnly || !taskReference || taskReference.ticket === handledTaskReference.current) return;
+    handledTaskReference.current = taskReference.ticket;
+    storeDraft({ ...draft, task: taskReference.task });
+    onTaskReferenced?.(taskReference.ticket);
+    textarea.current?.focus();
+  }, [draft, onTaskReferenced, readOnly, storeDraft, taskReference]);
 
   function rememberScroll() {
     const list = timeline.current;
@@ -192,14 +197,14 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   function choose(member: Member) {
     const recipients = Array.from(new Set([...draft.recipients, member.id]));
     const content = picker ? draft.content.slice(0, picker.start) + draft.content.slice(picker.end) : draft.content;
-    storeDraft({ ...draft, recipients, content, routing: draft.routing === "direct" ? "direct" : "default" });
+    storeDraft({ ...draft, recipients, content });
     setPicker(null);
     textarea.current?.focus();
   }
 
   function removeRecipient(id: string) {
     const recipients = draft.recipients.filter(item => item !== id);
-    storeDraft({ ...draft, recipients, routing: !recipients.length && draft.routing === "direct" ? "default" : draft.routing });
+    storeDraft({ ...draft, recipients });
   }
 
   function handleKey(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -218,14 +223,14 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
     }
   }
 
-  async function send(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (readOnly || sending.current || composing.current || uploadBlocked) return;
+  async function send(steer_turn_id?: string) {
+    if (readOnly || sending.current || composing.current || uploadBlocked || (steer_turn_id && pending)) return;
     const body: MessageInput = pending ? pending.body as MessageInput : {
       content: draftContent(draft),
       reply_to_message_id: draft.quote?.id,
-      recipient_member_ids: draft.routing === "public" || draft.recipients.length === 0 ? undefined : draft.recipients,
-      routing: draft.routing,
+      recipient_member_ids: draft.recipients.length ? draft.recipients : undefined,
+      task_id: draft.task?.id,
+      steer_turn_id,
     };
     if (!body.content) return;
     sending.current = true;
@@ -255,16 +260,24 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
     } else void loadTarget(id);
   }
 
+  const steerMember = draft.recipients[0] ?? (draft.quote?.source_kind === "member" ? draft.quote.sender_id : undefined);
+  const canSteer = !readOnly && !pending && !draft.task && draft.recipients.length <= 1;
+  const canSend = !writing && !uploadBlocked && Boolean(pending || draftContent(draft));
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void send();
+  }
+
   return <div className="discussion-feed">
     <div className="message-history" ref={timeline} onScroll={rememberScroll} role="region" aria-label="消息时间线" tabIndex={0}>
       {feed.cursor && <button className="older-messages" disabled={feed.paging} onClick={() => { rememberScroll(); void feed.loadOlder(); }}>加载更早的消息</button>}
       {feed.failure && <p role="alert">{feed.failure}</p>}
       {feed.ready && feed.items.length === 0 && <p className="muted">暂无消息</p>}
       {feed.items.map(message => {
-        const threadId = message.effective_thread_id ?? message.thread_id;
-        const thread = threadId ? threadById.get(threadId) : undefined;
         const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
-        const authorization = authorizations?.get(message.id);
+        const decision = decisionsByMessage?.get(message.id);
+        const authorization = decision?.kind === "authorization" && decision.question.action === "authorize_work";
         return <article key={message.id} className="message" data-message={message.id} data-located={located === message.id}>
           {sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
             <span className="member-avatar" aria-hidden="true">{label(message).slice(0, 1)}</span>}
@@ -272,22 +285,23 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
             <header><strong>{label(message)}</strong><time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time></header>
             {message.reply_to_message_id && <button className="message-quote" onClick={() => requestJump(message.reply_to_message_id!)}>{message.quote_excerpt ? plainMessageExcerpt(message.quote_excerpt) : "查看原消息"}</button>}
             <MessageContent content={message.content} path={path} onPreview={setPreview} />
-            {message.route && message.route.status !== "resolved" && <p className="muted" aria-label="消息路由状态">
-              {message.route.detail ?? (message.route.status === "clarification" ? "请补充协作目标或范围。" : "路由服务暂不可用，已保存为公开消息。")}
-            </p>}
+            {message.task_id && <button type="button" className="message-quote" onClick={() => onOpenTask(message.task_id!)}>查看关联任务</button>}
+            <MessageRouting message={message} members={activeMembers} memberNames={memberById} path={messagesPath} readOnly={readOnly}
+              onRerouted={result => { add([result.message]); onSent(result); }} />
             {!readOnly && <div className="message-actions">
               <button onClick={() => { storeDraft({ ...draft, quote: message }); textarea.current?.focus(); }}>回复</button>
-              <button onClick={() => { setTopicMessage(message); onThread(threadId); }}>{thread?.title ?? "话题归属"}</button>
-              {authorization && <button onClick={() => onAuthorization(authorization)}>查看授权预览</button>}
+              {decision && <button onClick={() => onDecision(decision)}>
+                {authorization ? "查看授权预览" : "查看待决事项"}
+              </button>}
             </div>}
-            {!readOnly && topicMessage?.id === message.id && <TopicEditor path={path} message={message} threads={threads} revision={threadRevision} onClose={() => { setTopicMessage(null); onThread(undefined); }} onCorrected={id => { void loadTarget(message.id); onThread(id); }} />}
           </div>
         </article>;
       })}
     </div>
     <div className="discussion-composer">
-      {activity && <LiveActivity activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview} />}
-      {readOnly ? <p className="muted channel-read-only" role="status">已归档，历史只读。恢复后可继续协作。</p> : <form className="message-composer" onSubmit={send} onDragOver={event => {
+      {activity && <LiveActivity activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview}
+        onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
+      {readOnly ? <p className="muted channel-read-only" role="status">已归档，历史只读。恢复后可继续协作。</p> : <form className="message-composer" onSubmit={submit} onDragOver={event => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "copy";
@@ -297,6 +311,10 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
         onUpload(event.dataTransfer.files);
       }}>
         {draft.quote && <div className="composer-quote"><button type="button" className="message-quote" onClick={() => requestJump(draft.quote!.id)}>{label(draft.quote)} · {plainMessageExcerpt(draft.quote.content).slice(0, 160)}</button><button type="button" onClick={() => storeDraft({ ...draft, quote: undefined })}>取消引用</button></div>}
+        {draft.task && <div className="composer-quote">
+          <button type="button" className="message-quote" onClick={() => onOpenTask(draft.task!.id)}>任务 · {draft.task.title}</button>
+          <button type="button" onClick={() => storeDraft({ ...draft, task: undefined })}>取消任务引用</button>
+        </div>}
         {!!draft.recipients.length && <div className="button-row" aria-label="指定成员">{draft.recipients.map(id => <button type="button" key={id} aria-label={`移除收件人 ${memberById.get(id)?.name ?? "成员"}`} onClick={() => removeRecipient(id)}>@{memberById.get(id)?.name ?? "成员"} ×</button>)}</div>}
         {picker && <div className="recipient-picker" aria-label="选择要提及的成员">
           {choices.map(member => <button key={member.id} type="button" onClick={() => choose(member)}>{member.name ?? "成员"}{member.role ? ` · ${member.role}` : ""}</button>)}
@@ -319,7 +337,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
             </> : <span role="status">上传中…</span>}
           </li>)}
         </ul>}
-        {pending && <div className="pending-message"><strong>待确认的原消息</strong><MessageContent content={(pending.body as MessageInput).content} path={path} onPreview={setPreview} /></div>}
+        {pending && !writing && <div className="pending-message"><strong>待确认的原消息</strong><MessageContent content={(pending.body as MessageInput).content} path={path} onPreview={setPreview} /></div>}
         <textarea ref={textarea} aria-label="消息" value={draft.content} rows={3} onKeyDown={handleKey}
           onPaste={event => {
             if (!event.clipboardData.files.length) return;
@@ -329,7 +347,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onChange={event => {
           const content = event.target.value;
           const end = event.target.selectionStart;
-          const match = composing.current ? null : /(?:^|\s)@([^\s@]*)$/u.exec(content.slice(0, end));
+          const match = composing.current ? null : /(?:^|[\s\p{P}])@([^\s@\p{P}]*)$/u.exec(content.slice(0, end));
           setPicker(match ? { start: end - match[1].length - 1, end, filter: match[1].toLowerCase() } : null);
           storeDraft({ ...draft, content });
         }} />
@@ -341,10 +359,6 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
             if (input.files?.length) onUpload(input.files);
             input.value = "";
           }} />
-          <label><input type="checkbox" checked={draft.routing === "public"} onChange={event => storeDraft({ ...draft, routing: event.target.checked ? "public" : "default" })} /> 仅公开</label>
-          {draft.recipients.length > 0 && draft.routing !== "public" && <label>
-            <input type="checkbox" checked={draft.routing === "direct"} onChange={event => storeDraft({ ...draft, routing: event.target.checked ? "direct" : "default" })} /> 直接发给所选成员
-          </label>}
           <select aria-label="发送快捷键" value={shortcut} onChange={event => {
             const next = event.currentTarget.value as SendShortcut;
             writeLocal(shortcutKey, next);
@@ -353,7 +367,7 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
             <option value="enter">Enter 发送</option>
             <option value="modifier">⌘ / Ctrl + Enter 发送</option>
           </select>
-          <button className="primary" disabled={writing || uploadBlocked || (!pending && !draft.content.trim() && !draft.attachments?.length)}>{pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送"}</button>
+          <button className="primary" disabled={!canSend}>{pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送"}</button>
         </div>
         {failure && <p role="alert">{failure}</p>}
       </form>}
@@ -362,33 +376,76 @@ export function Chat({ path, members, threads, messageRevision, threadRevision, 
   </div>;
 }
 
-function TopicEditor({ path, message, threads, revision, onClose, onCorrected }: {
-  path: string; message: Message; threads: Thread[]; revision: number; onClose: () => void; onCorrected: (id: string) => void;
+const steerLabels = {
+  pending: "正在补充到当前轮",
+  sending: "正在补充到当前轮",
+  accepted: "已补充到当前轮",
+  rejected: "已排到下一轮",
+  unknown: "等待确认",
+};
+
+function MessageRouting({ message, members, memberNames, path, readOnly, onRerouted }: {
+  message: Message;
+  members: Member[];
+  memberNames: ReadonlyMap<string, Member>;
+  path: string;
+  readOnly: boolean;
+  onRerouted: (result: MessageResult) => void;
 }) {
-  const threadId = message.effective_thread_id ?? message.thread_id;
-  const { data, error } = useQuery<ThreadFact[]>(threadId ? `${path}/threads/${encodeURIComponent(threadId)}/state` : "", revision);
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  return <section className="topic-editor" aria-label="话题归属">
-    <p>{threads.find(thread => thread.id === threadId)?.title ?? (threadId ? "当前话题" : "尚未归入话题")}</p>
-    {data?.map(fact => <p key={fact.revision}><strong>{factLabels[fact.kind]}</strong> {fact.content}</p>)}
-    {error && <p role="alert">{error}</p>}
-    <form className="ws-form" onSubmit={async event => {
-      event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      const body: ThreadCorrectionInput = { message_id: message.id, thread_id: String(data.get("thread")), reason: String(data.get("reason") ?? "").trim() || undefined };
-      setBusy(true);
-      setFailure("");
-      try {
-        await request<ThreadCorrection>(`${path}/threads/corrections`, { method: "POST", body });
-        onCorrected(body.thread_id);
-      } catch (error) { setFailure(errorText(error)); }
-      finally { setBusy(false); }
-    }}>
-      <label>改归话题<select name="thread" defaultValue="" required><option value="" disabled>选择话题</option>{threads.filter(thread => thread.id !== threadId && thread.status === "open").map(thread => <option key={thread.id} value={thread.id}>{thread.title}</option>)}</select></label>
-      <label>原因<input name="reason" /></label>
-      <div className="button-row"><button disabled={busy || !threads.some(thread => thread.id !== threadId && thread.status === "open")}>保存归属</button><button type="button" onClick={onClose}>关闭话题详情</button></div>
-      {failure && <p role="alert">{failure}</p>}
-    </form>
-  </section>;
+  const route = message.route;
+  if (!route) return null;
+
+  let label: string | undefined;
+  if (route.steer_state) label = steerLabels[route.steer_state];
+  const names = route?.recipient_member_ids?.map(id => memberNames.get(id)?.name || "成员").join("、");
+  if (!label) {
+    if (route.status === "pending") label = "安排中";
+    else if (route.status === "unavailable") label = "安排未完成";
+    else if (route.status === "clarification") label = "等待用户决定";
+    else if (route.queue_state === "processing") label = "正在处理";
+    else if (route.queue_state === "awaiting_reconciliation") label = "等待对账";
+    else if (route.queue_state === "queued") label = names ? `已交给 ${names}，排队中` : "排队中";
+    else if (names) label = `已交给 ${names}`;
+  }
+  if (!label && !route?.detail) return null;
+
+  async function reroute(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
+    const previous = pendingWrites().find(item => item.path === endpoint && item.method === "POST");
+    const id = String(new FormData(event.currentTarget).get("recipient") ?? "");
+    const body: RerouteMessageInput = previous ? previous.body as RerouteMessageInput : (id ? { recipient_member_ids: [id] } : {});
+    setBusy(true);
+    setFailure("");
+    try {
+      const result = await request<MessageResult>(endpoint, { method: "POST", body, key: previous?.key });
+      onRerouted(result);
+      setOpen(false);
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <p className="muted" aria-label="消息路由状态">{[label, route?.detail].filter(Boolean).join(" · ")}</p>
+    {!readOnly && route?.status === "unavailable" && !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state)) &&
+      (open ? <form className="ws-form" onSubmit={reroute}>
+        <label>重新安排给<select name="recipient" defaultValue="">
+          <option value="">按原消息安排</option>
+          {members.filter(member => !member.task_id || member.task_id === message.task_id).map(member =>
+            <option key={member.id} value={member.id}>{member.name || "成员"}</option>)}
+        </select></label>
+        <div className="button-row">
+          <button disabled={busy}>确认安排</button>
+          <button type="button" disabled={busy} onClick={() => { setOpen(false); setFailure(""); }}>取消</button>
+        </div>
+        {failure && <p role="alert">{failure}</p>}
+      </form> : <div className="message-actions"><button type="button" onClick={() => setOpen(true)}>重新安排</button></div>)}
+  </>;
 }

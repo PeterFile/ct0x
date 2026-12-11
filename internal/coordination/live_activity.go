@@ -38,23 +38,27 @@ type liveTool struct {
 }
 
 type liveTurn struct {
-	scope     domain.Scope
-	memberID  domain.ID
-	attemptID domain.ID
-	state     domain.RunState
-	phase     domain.LivePhase
-	sequence  uint64
-	textReset uint64
-	revisions [liveHistorySize]liveRevision
-	text      string
-	cropped   bool
-	tools     []liveTool
-	toolIndex int
+	scope             domain.Scope
+	memberID          domain.ID
+	attemptID         domain.ID
+	state             domain.RunState
+	phase             domain.LivePhase
+	sequence          uint64
+	textReset         uint64
+	revisions         [liveHistorySize]liveRevision
+	text              string
+	firstText         string
+	firstTextSequence uint64
+	cropped           bool
+	steerable         bool
+	tools             []liveTool
+	toolIndex         int
 }
 
 type closedLiveTurn struct {
-	frame domain.LiveActivityFrame
-	order uint64
+	frame             domain.LiveActivityFrame
+	order             uint64
+	firstTextSequence uint64
 }
 
 func (b *Events) PublishLiveActivity(scope domain.Scope, turnID, memberID domain.ID, update domain.ProviderActivity) {
@@ -121,11 +125,20 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 			r.state = update.State
 		}
 	}
+	steerable := update.Steerable && r.state == domain.RunRunning
+	if r.steerable != steerable {
+		r.steerable = steerable
+		changed = true
+	}
 	if update.Tool != nil {
 		changed = r.updateTool(*update.Tool) || changed
 	}
 	if changed {
 		r.sequence++
+		if r.firstTextSequence == 0 && update.Text != "" && r.phase == domain.LiveResponding {
+			first, _ := utf8.DecodeRuneInString(update.Text)
+			r.firstText, r.firstTextSequence = string(first), r.sequence
+		}
 		r.revisions[r.sequence%liveHistorySize] = liveRevision{r.sequence, len(r.text)}
 	}
 	return changed
@@ -240,9 +253,9 @@ func (b *Events) FinishLiveActivity(turnID domain.ID, state domain.RunState, rea
 		b.notifyActivity(dropped)
 	}
 	b.liveOrder++
-	b.closedLiveTurns[turnID] = closedLiveTurn{order: b.liveOrder, frame: domain.LiveActivityFrame{
+	b.closedLiveTurns[turnID] = closedLiveTurn{order: b.liveOrder, firstTextSequence: run.firstTextSequence, frame: domain.LiveActivityFrame{
 		Scope: run.scope, TurnID: turnID, MemberID: run.memberID, AttemptID: run.attemptID,
-		Sequence: run.sequence + 1, State: state, Reason: reason, Closed: true,
+		Sequence: run.sequence + 1, State: state, Reason: reason, Closed: true, Text: run.firstText,
 	}}
 	b.notifyActivity(run.scope)
 }
@@ -324,7 +337,7 @@ func (b *Events) liveActivityFrames(scope domain.Scope, after map[domain.ID]uint
 		}
 		f := domain.LiveActivityFrame{
 			Scope: r.scope, TurnID: id, MemberID: r.memberID, AttemptID: r.attemptID, State: r.state, Phase: r.phase,
-			Sequence: r.sequence, Text: r.text, Replace: true, Cropped: r.cropped,
+			Sequence: r.sequence, Text: r.text, Replace: true, Cropped: r.cropped, Steerable: r.steerable,
 		}
 		if previous := after[id]; previous > 0 && previous >= r.textReset && !r.cropped {
 			rev := r.revisions[previous%liveHistorySize]
@@ -339,7 +352,13 @@ func (b *Events) liveActivityFrames(scope domain.Scope, after map[domain.ID]uint
 	}
 	for id, closed := range b.closedLiveTurns {
 		f := closed.frame
-		if previous := after[id]; visible(scope, f.Scope) && previous != f.Sequence && (previous != 0 || retainedActivityState(f.State)) {
+		previous := after[id]
+		if previous >= closed.firstTextSequence {
+			f.Text = ""
+		} else if f.Text != "" {
+			f.Phase = domain.LiveResponding
+		}
+		if visible(scope, f.Scope) && previous != f.Sequence && (previous != 0 || retainedActivityState(f.State) || f.Text != "") {
 			frames = append(frames, f)
 		}
 	}

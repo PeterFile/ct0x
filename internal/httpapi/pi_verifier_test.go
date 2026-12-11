@@ -24,7 +24,11 @@ const (
 	piFixtureSlowAccountCheck    = 9 * time.Second
 )
 
-const piFixtureCandidateRequestTimeout = 12 * time.Second
+const (
+	piFixtureCandidateRequestTimeout = 12 * time.Second
+	piFixtureWorkAcceptance          = "交付一份可独立验证的固定样本"
+	piFixtureWorkRequest             = "请开始准备样本。验收条件是" + piFixtureWorkAcceptance
+)
 
 type piVerifierCase struct {
 	name, defaultVendor string
@@ -96,30 +100,38 @@ func testRESTPiVerifierCases(t *testing.T, cases []piVerifierCase) {
 				ownerModel = ""
 			}
 			owner := member("交付成员", ownerModel)
-			var goal, requested domain.MessageResult
-			call("POST", channelURL+"/messages", `{"content":"准备固定样本，供独立验证","routing":"public"}`, "goal", 201, &goal)
-			if len(goal.Deliveries) != 0 || goal.Task != nil || goal.Decision != nil {
-				t.Fatalf("the public goal acquired an execution effect: %+v", goal)
+			requested := sendPiConnectionMessage(t, server, channelURL, fmt.Sprintf(`{"content":%q}`, piFixtureWorkRequest), "start-work")
+			routed := waitPiConnectionRoute(t, server, channelURL, requested.ID)
+			if routed.Route.Status != domain.MessageRouteClarification || routed.Scope != (domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}) {
+				t.Fatalf("the routed work request did not reach its channel decision: scope=%+v route=%+v", routed.Scope, *routed.Route)
 			}
-			call("POST", channelURL+"/messages", fmt.Sprintf(`{"content":"请只讨论离线验证并准备固定样本","thread_id":%q,"reply_to_message_id":%q,"recipient_member_ids":[%q]}`,
-				goal.Message.ThreadID, goal.Message.ID, owner.ID), "start-work", 201, &requested)
-			if requested.Task != nil || requested.Decision == nil || requested.Decision.Kind != domain.AuthorizationDecision ||
-				requested.Decision.Question.Action != domain.AuthorizeWork || requested.Message.Route == nil ||
-				requested.Message.Route.Status != domain.MessageRouteResolved ||
-				requested.Message.ReplyToMessageID != goal.Message.ID || requested.Message.ThreadID != goal.Message.ThreadID {
-				t.Fatalf("the routed work request was not bound to the authorized conversation: %+v", requested)
+			var decisions domain.Page[domain.Decision]
+			call("GET", "/api/v1/me/pending-decisions?project_id="+string(project.ID)+"&channel_id="+string(channel.ID), "", "", 200, &decisions)
+			if len(decisions.Items) != 1 {
+				t.Fatalf("the request must create one durable decision: %+v", decisions)
 			}
-			choice := slices.IndexFunc(requested.Decision.Question.Options, func(option domain.DecisionOption) bool {
+			decision := decisions.Items[0]
+			if decision.SourceMessageID != requested.ID || decision.Kind != domain.AuthorizationDecision ||
+				decision.Question.Action != domain.AuthorizeWork || decision.Question.RequestedTask == nil ||
+				decision.Question.RequestedTask.Acceptance != piFixtureWorkAcceptance {
+				t.Fatalf("the authorization decision did not bind the request and its acceptance text: %+v", decision)
+			}
+			choice := slices.IndexFunc(decision.Question.Options, func(option domain.DecisionOption) bool {
 				return option.Effect == "authorize" && option.GrantID == ""
 			})
 			if choice == -1 {
-				t.Fatalf("the work request did not offer one-time text authority: %+v", requested.Decision)
+				t.Fatalf("the work request did not offer one-time text authority: %+v", decision)
 			}
-			call("POST", "/api/v1/me/decisions/"+string(requested.Decision.ID)+"/answer",
-				fmt.Sprintf(`{"version":%d,"option_index":%d,"member_id":%q}`, requested.Decision.Version, choice, owner.ID), "authorize-work", 200, nil)
 			var tasks domain.Page[domain.Task]
-			call("GET", channelURL+"/tasks?thread_id="+string(goal.Message.ThreadID), "", "", 200, &tasks)
-			if len(tasks.Items) != 1 || tasks.Items[0].AssigneeMemberID != owner.ID || tasks.Items[0].WorkspaceWrite {
+			call("GET", channelURL+"/tasks", "", "", 200, &tasks)
+			if len(tasks.Items) != 0 {
+				t.Fatalf("the model suggestion created a task before the user's answer: %+v", tasks)
+			}
+			call("POST", "/api/v1/me/decisions/"+string(decision.ID)+"/answer",
+				fmt.Sprintf(`{"version":%d,"option_index":%d,"member_id":%q}`, decision.Version, choice, owner.ID), "authorize-work", 200, nil)
+			call("GET", channelURL+"/tasks", "", "", 200, &tasks)
+			if len(tasks.Items) != 1 || tasks.Items[0].AssigneeMemberID != owner.ID ||
+				tasks.Items[0].Acceptance != piFixtureWorkAcceptance || tasks.Items[0].WorkspaceWrite {
 				t.Fatalf("the human decision did not authorize exactly the owner's text task: %+v", tasks)
 			}
 			task := tasks.Items[0]

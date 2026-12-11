@@ -1,0 +1,292 @@
+package platform
+
+import (
+	"errors"
+	"slices"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+func linkTaskMessage(tx domain.Transaction, scope domain.Scope, taskID, messageID, actor domain.ID, reason string) error {
+	if messageID == "" {
+		return nil
+	}
+	_, err := tx.LinkTaskMessage(domain.TaskMessageLink{Scope: scope, TaskID: taskID, MessageID: messageID,
+		LinkedBy: actor, Reason: reason, CreatedAt: now()})
+	return err
+}
+
+func linkTaskOrigin(tx domain.Transaction, scope domain.Scope, taskID domain.ID, source domain.Message) error {
+	if err := linkTaskMessage(tx, scope, taskID, source.ID, domain.Platform, "task_admission"); err != nil {
+		return err
+	}
+	original, err := authoritySourceCurrent(tx, scope, source.ID)
+	if err != nil {
+		return err
+	}
+	if original.ID != source.ID {
+		if err := linkTaskMessage(tx, scope, taskID, original.ID, domain.Platform, "user_request"); err != nil {
+			return err
+		}
+	}
+	input, err := tx.TaskTextSources(scope, original.ID)
+	if errors.Is(err, domain.NotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := linkTaskMessage(tx, scope, taskID, input.ObjectiveMessageID, domain.Platform, "objective"); err != nil {
+		return err
+	}
+	return linkTaskMessage(tx, scope, taskID, input.AcceptanceMessageID, domain.Platform, "acceptance")
+}
+
+func applyChatTask(tx domain.Transaction, events *[]domain.Event, source domain.Message, taskID domain.ID, action string, handoverMemberID domain.ID) (*domain.Decision, *domain.Task, error) {
+	if !localRouteTextInScope(source.Scope, source) {
+		return nil, nil, domain.Forbidden
+	}
+	if action == "progress" || action == "discuss" || source.WorkHold || (action == "continue" && isProgressOnly(source.Content)) {
+		return nil, nil, nil
+	}
+	t, err := tx.Task(source.Scope, taskID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if t.Mandate == nil || t.Mandate.Status != domain.MandateActive || t.Assignment == nil ||
+		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID ||
+		(t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted) {
+		return nil, nil, domain.Problem{Code: domain.PreconditionFailed, Message: "任务当前没有可继续使用的分派与授权"}
+	}
+	switch action {
+	case "supplement", "continue":
+		if action == "continue" {
+			if _, err := taskAuthority(tx, source.Scope, t); err != nil {
+				return nil, nil, err
+			}
+		}
+		member, err := tx.Member(source.Scope, t.Assignment.MemberID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if member.Status != domain.MemberActive {
+			return nil, nil, domain.PreconditionFailed
+		}
+		in := domain.WorkInput{Content: source.Content}
+		if action == "supplement" {
+			in.Constraint, in.ConstraintMode = source.Content, domain.AppendWorkConstraint
+			in.DirectoryLimit = domain.WorkDirectoryUnchanged
+			if p, found, err := messageRouteProposal(tx, source); err != nil {
+				return nil, nil, err
+			} else if found {
+				in.DirectoryLimit = workDirectoryLimit(p.Workspace.Limit)
+			}
+		}
+		if _, err := addWorkInput(tx, events, source.Scope, taskID, in, source); err != nil {
+			return nil, nil, err
+		}
+		updated, err := tx.Task(source.Scope, taskID)
+		return nil, &updated.Task, err
+	case "handoff":
+		d, err := proposeTaskHandover(tx, events, source, t, handoverMemberID)
+		return d, nil, err
+	default:
+		return nil, nil, domain.Invalid
+	}
+}
+
+func isProgressOnly(text string) bool {
+	for _, phrase := range []string{"进展", "修到哪", "做到了哪", "完成了吗", "进度", "怎么样了"} {
+		if strings.Contains(text, phrase) && !strings.Contains(text, "继续") && !strings.Contains(text, "接手") && !strings.Contains(text, "补充") {
+			return true
+		}
+	}
+	return false
+}
+
+func proposeTaskHandover(tx domain.Transaction, events *[]domain.Event, source domain.Message, task domain.TaskDetails, given domain.ID) (*domain.Decision, error) {
+	if given == "" || given == task.Assignment.MemberID {
+		return nil, domain.Invalid
+	}
+	member, err := tx.Member(source.Scope, given)
+	if err != nil {
+		return nil, err
+	}
+	p, err := policy(tx, source.Scope)
+	if err != nil {
+		return nil, err
+	}
+	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != task.ID) || !policyWorkerAllowed(p, member.ID) {
+		return nil, domain.Problem{Code: domain.Forbidden, Message: "该成员当前不能接手此任务"}
+	}
+	d := domain.Decision{ID: newID(), Scope: source.Scope, TaskID: task.ID, TaskRevision: task.Revision, AssignmentID: task.Assignment.ID,
+		MandateID: task.Mandate.ID, AuthorityGeneration: task.Mandate.AuthorityGeneration, Kind: domain.HandoverDecision,
+		Relay: "task_owner", Status: domain.DecisionOpen, OwnerMemberID: task.Assignment.MemberID, AuthorMemberID: domain.LocalUser,
+		SourceMessageID: source.ID, Version: 1, CreatedAt: now(),
+		Question: domain.DecisionQuestion{Text: "确认由 " + member.Name + " 接手" + task.Title, Facts: source.Content, Action: domain.HandoverTask,
+			PolicyRevision: p.Revision, Options: []domain.DecisionOption{
+				{Label: "确认接手", Effect: "handover", MemberID: member.ID},
+				{Label: "保持当前负责人", Effect: "dismiss"},
+			}},
+	}
+	existing, err := tx.MatchingPendingDecision(d)
+	if err == nil && existing.SourceMessageID == source.ID {
+		return &existing, nil
+	}
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return nil, err
+	}
+	if err := linkTaskMessage(tx, d.Scope, task.ID, source.ID, domain.LocalUser, "handover_request"); err != nil {
+		return nil, err
+	}
+	if err := tx.SaveDecision(d); err != nil {
+		return nil, err
+	}
+	emit(events, domain.EventDecision, d.Scope, d.ID)
+	return &d, nil
+}
+
+func confirmWorkInput(tx domain.Transaction, events *[]domain.Event, a access, id domain.ID) (domain.TaskWorkInput, error) {
+	var out domain.TaskWorkInput
+	if id == "" || a.task.ID == "" || a.delegation != nil || a.attempt.ID == "" ||
+		a.turn.AcceptedAt == nil || a.attempt.TaskRevision != a.task.Revision || a.task.Assignment.MemberID != a.member.ID {
+		return out, domain.Forbidden
+	}
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		page, err := tx.WorkInputs(a.turn.Scope, a.task.ID, q)
+		if err != nil {
+			return out, err
+		}
+		if i := slices.IndexFunc(page.Items, func(w domain.TaskWorkInput) bool { return w.ID == id }); i >= 0 {
+			out = page.Items[i]
+			break
+		}
+		if page.NextCursor == "" {
+			return out, domain.NotFound
+		}
+		q.Before = page.NextCursor
+	}
+	if out.TaskRevision != a.task.Revision || out.AssignmentID != a.task.Assignment.ID || out.MandateID != a.task.Mandate.ID {
+		return out, domain.PreconditionFailed
+	}
+	if out.Status != "pending" {
+		return out, domain.PreconditionFailed
+	}
+	delivered, err := workInputDelivered(tx, a.turn, id)
+	if err != nil {
+		return out, err
+	}
+	if !delivered {
+		return out, domain.PreconditionFailed
+	}
+	at := now()
+	if err := tx.ConsumeWorkInput(a.turn.Scope, id, a.turn.ID, a.attempt.ID, at); err != nil {
+		return out, err
+	}
+	out.Status = "consumed"
+	emit(events, domain.EventTask, a.turn.Scope, a.task.ID)
+	return out, nil
+}
+
+func readTaskProgress(r domain.Reader, a access, taskID domain.ID) (domain.ToolReadTaskProgressResult, error) {
+	var out domain.ToolReadTaskProgressResult
+	if a.task.ID != "" && a.task.ID != taskID {
+		return out, domain.Forbidden
+	}
+	t, err := r.Task(a.turn.Scope, taskID)
+	if err != nil {
+		return out, err
+	}
+	out = domain.ToolReadTaskProgressResult{TaskID: t.ID, Title: t.Title, Status: t.Status,
+		AssigneeMemberID: t.AssigneeMemberID, CurrentSubmissionID: t.CurrentSubmissionID}
+	if t.CurrentSubmissionID != "" {
+		report, err := r.Submission(a.turn.Scope, t.CurrentSubmissionID)
+		if err != nil {
+			return out, err
+		}
+		if !report.Pending && report.TaskID == taskID {
+			out.LatestReport = report.Summary
+		}
+	} else if a.task.ID == taskID {
+		reports, err := r.WorkReports(a.turn.Scope, taskID, domain.PageQuery{Limit: 1})
+		if err != nil {
+			return out, err
+		}
+		if len(reports.Items) > 0 {
+			out.LatestReport = reports.Items[0].Report
+		}
+	}
+	return out, nil
+}
+
+func answerTaskHandover(tx domain.Transaction, events *[]domain.Event, d domain.Decision, p domain.Policy, t domain.TaskDetails,
+	option domain.DecisionOption, in domain.AnswerInput, answer domain.Message, worker domain.ID) error {
+	if d.AuthorMemberID == domain.LocalUser {
+		if t.Assignment == nil || t.Assignment.Status != domain.AssignmentActive || t.Assignment.ID != d.AssignmentID ||
+			(t.Status != domain.TaskOpen && t.Status != domain.TaskSubmitted) {
+			return domain.PreconditionFailed
+		}
+		if option.Effect == "dismiss" && in.MemberID == "" {
+			return nil
+		}
+		if option.Effect != "handover" || worker != option.MemberID {
+			return domain.Invalid
+		}
+	} else if t.Status != domain.TaskHandoverPending {
+		return domain.Conflict
+	}
+	if option.Effect == "cancel" && in.MemberID == "" {
+		_, err := cancelTask(tx, events, d.Scope, t, answer.Content)
+		return err
+	}
+	if worker == "" || worker == d.OwnerMemberID || t.Mandate == nil || t.Mandate.Status != domain.MandateActive {
+		return domain.Invalid
+	}
+	member, err := tx.Member(d.Scope, worker)
+	if err != nil {
+		return err
+	}
+	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != t.ID) || !policyWorkerAllowed(p, member.ID) {
+		return domain.Forbidden
+	}
+	grants, err := handoverDirectoryGrants(tx, d.Scope, p, t, worker)
+	if err != nil {
+		return err
+	}
+	if t.Assignment != nil && t.Assignment.Status == domain.AssignmentActive {
+		previous := *t.Assignment
+		previous.Status, previous.EndedAt = domain.AssignmentCancelled, &answer.CreatedAt
+		if err := tx.SaveAssignment(previous); err != nil {
+			return err
+		}
+	}
+	if err := tx.EndMandate(d.Scope, t.Mandate.ID, domain.MandateSuperseded, answer.Content, answer.CreatedAt); err != nil {
+		return err
+	}
+	t.Status, t.AssigneeMemberID, t.CurrentSubmissionID, t.ActiveAttemptID = domain.TaskOpen, worker, "", ""
+	if err := tx.SaveTask(t.Task); err != nil {
+		return err
+	}
+	authority := admissionAuthority{source: t.Mandate.OriginMessageID, kind: domain.ExplicitAuthority,
+		generation: t.Mandate.AuthorityGeneration + 1, grants: grants, parent: t.Mandate.ParentMandateID}
+	_, assignment, err := assignAuthorized(tx, d.Scope, t.Task, worker, p, authority)
+	if err != nil {
+		return err
+	}
+	if err := linkTaskMessage(tx, d.Scope, t.ID, answer.ID, domain.LocalUser, "handover_confirmation"); err != nil {
+		return err
+	}
+	if _, err := enqueue(tx, events, answer, assignment.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: assignment.ID}); err != nil {
+		return err
+	}
+	if in.Permanent {
+		member.Lifecycle, member.TaskID = domain.Permanent, ""
+		if err := tx.SaveMember(member); err != nil {
+			return err
+		}
+		emit(events, domain.EventMember, d.Scope, worker)
+	}
+	emit(events, domain.EventTask, d.Scope, t.ID)
+	return nil
+}

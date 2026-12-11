@@ -36,7 +36,7 @@ func TestPinnedDirectorySnapshotRoundTripAndIsolation(t *testing.T) {
 	must(t, os.Symlink("../README.md", filepath.Join(src, "pkg", "link.md")))
 
 	binding := PinnedVerificationBinding{
-		Scope: domain.Scope{ProjectID: "p", ChannelID: "c", ThreadID: "t"},
+		Scope:  domain.Scope{ProjectID: "p", ChannelID: "c"},
 		TaskID: "task", AttemptID: "attempt",
 	}
 	ref, err := SealPinnedDirectorySnapshot(ctx, src, store, binding)
@@ -98,7 +98,7 @@ func TestPinnedDirectorySnapshotSecurityRejections(t *testing.T) {
 	must(t, os.MkdirAll(store, 0700))
 	must(t, os.MkdirAll(matParent, 0700))
 	binding := PinnedVerificationBinding{
-		Scope: domain.Scope{ProjectID: "p", ChannelID: "c", ThreadID: "t"},
+		Scope:  domain.Scope{ProjectID: "p", ChannelID: "c"},
 		TaskID: "task", AttemptID: "attempt",
 	}
 

@@ -4,7 +4,7 @@ import OperationsPanel from ".";
 import type { Member } from "../../api/types";
 import type { ApiRequest } from "./shared";
 
-const scope = { project_id: "delivery", channel_id: "main", thread_id: "delivery-thread" };
+const scope = { project_id: "delivery", channel_id: "main" };
 const projects = "/api/v1/projects";
 const delivery = projects + "/delivery";
 const research = projects + "/research";
@@ -66,7 +66,6 @@ it.each([
   fireEvent.click(submit);
   expect(await screen.findByText("任务已登记。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(tasks, { method: "POST", body: expect.objectContaining({
-    thread_id: scope.thread_id,
     dependencies: [{
       source_project_id: projectID, source_channel_id: "notes", dependency_task_id: upstream.id, ready_when: "accepted",
       pin: { submission_id: "submission-1", artifact_id: "report", version_id: "v1", task_revision: 2 },
@@ -115,14 +114,12 @@ it("更换来源频道和项目会清除任务和版本，且阻止提交旧依�
   expect(form.getByLabelText("任务目标")).toHaveValue("依赖核对");
 });
 
-it("把所选历史成果版本授权给目标频道话题中的活跃成员", async () => {
+it("把所选历史成果版本授权给目标频道的活跃成员", async () => {
   const path = main + "/artifacts";
   const versions = path + "/report/versions";
   const target = research + "/channels/intake";
   const other = research + "/channels/review";
   const opened = { id: "intake", project_id: "research", name: "接收频道" };
-  const first = { id: "receiving-thread", title: "复核话题" };
-  const second = { id: "other-thread", title: "另一话题" };
   const worker = { id: "worker", name: "活跃成员", status: "active" };
   const historical = { id: "v1", created_at: "2026-12-01", applied: true };
   const current = { id: "v2", created_at: "2026-12-02", applied: true };
@@ -131,14 +128,10 @@ it("把所选历史成果版本授权给目标频道话题中的活跃成员", a
     [versions]: { items: [current, historical] },
     [versions + "/v1/content"]: { version: historical, encoding: "utf-8", content: "历史版本正文" },
     [versions + "/v2/content"]: { version: current, encoding: "utf-8", content: "当前版本正文" },
-    [main + "/threads"]: { items: [{ id: scope.thread_id, title: "交付话题" }] },
     [projects]: { items: [deliveryProject, researchProject] },
     [delivery + "/channels"]: { items: [] },
     [research + "/channels"]: { items: [opened, { id: "review", project_id: "research", name: "复审频道" }] },
-    [target + "/threads"]: { items: [first, second] },
-    [target + "/members"]: { items: [worker, { id: "left", name: "离开成员", status: "left" },
-      { id: "other", name: "另一话题的限定成员", status: "active", thread_id: second.id }] },
-    [other + "/threads"]: { items: [] },
+    [target + "/members"]: { items: [worker, { id: "left", name: "离开成员", status: "left" }] },
     [other + "/members"]: { items: [] },
   };
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
@@ -150,24 +143,18 @@ it("把所选历史成果版本授权给目标频道话题中的活跃成员", a
   fireEvent.click(await screen.findByRole("button", { name: "成果报告" }));
   fireEvent.click(await screen.findByRole("button", { name: /^已发布/ }));
   await screen.findByText("历史版本正文");
-  expect(request.mock.calls.some(([endpoint]) => [projects, main + "/threads", main + "/artifact-read-grants"].includes(endpoint))).toBe(false);
+  expect(request.mock.calls.some(([endpoint]) => [projects, main + "/artifact-read-grants"].includes(endpoint))).toBe(false);
   fireEvent.click(screen.getByText("授权读取此版本"));
   const form = within(screen.getByRole("region", { name: "成果详情" }));
   fireEvent.click(await form.findByRole("checkbox", { name: "分享给其他频道" }));
   await pick(form, "目标项目", researchProject.name);
   await pick(form, "目标频道", opened.name);
-  await pick(form, "分享话题", first.title);
   await pick(form, "接收成员", worker.name);
   expect(form.queryByRole("option", { name: "离开成员" })).toBeNull();
-  expect(form.queryByRole("option", { name: "另一话题的限定成员" })).toBeNull();
   const submit = form.getByRole("button", { name: "确认只读分享" });
   expect(submit).toBeEnabled();
-  await pick(form, "分享话题", second.title);
-  expect(form.getByLabelText("接收成员")).toHaveValue("");
-  expect(submit).toBeDisabled();
-  await pick(form, "接收成员", "另一话题的限定成员");
   await pick(form, "目标频道", "复审频道");
-  expect(form.queryByRole("option", { name: second.title })).toBeNull();
+  expect(form.getByLabelText("接收成员")).toHaveValue("");
   expect(form.queryByRole("option", { name: worker.name })).toBeNull();
   expect(submit).toBeDisabled();
   fireEvent.submit(submit.closest("form")!);
@@ -177,24 +164,22 @@ it("把所选历史成果版本授权给目标频道话题中的活跃成员", a
   fireEvent.submit(submit.closest("form")!);
   await pick(form, "目标项目", researchProject.name);
   await pick(form, "目标频道", opened.name);
-  await pick(form, "分享话题", first.title);
   await pick(form, "接收成员", worker.name);
   expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
   fireEvent.click(submit);
   expect(await screen.findByText("已授权读取所选版本。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(target + "/artifact-read-grants", { method: "POST", body: {
     source_project_id: scope.project_id, source_channel_id: scope.channel_id,
-    artifact_id: "report", version_id: "v1", thread_id: first.id, recipient_member_id: worker.id,
+    artifact_id: "report", version_id: "v1", recipient_member_id: worker.id,
   } });
 });
 
 it("目标频道没有自有成果时仍可分页查看并撤回收到的显式授权", async () => {
-  const targetScope = { project_id: "research", channel_id: "intake", thread_id: "another-thread" };
+  const targetScope = { project_id: "research", channel_id: "intake" };
   const channel = research + "/channels/intake";
   const path = channel + "/artifact-read-grants";
-  const member: Member = { ...targetScope, thread_id: undefined, id: "worker", name: "接收者", status: "active", join_kind: "manual", created_at: "2026-12-01" };
-  const thread = { ...targetScope, thread_id: undefined, id: "receiving-thread", title: "复核话题", topic_key: "review", status: "open" as const, created_at: "2026-12-01" };
-  let grant = { ...targetScope, thread_id: thread.id, recipient_member_id: member.id,
+  const member: Member = { ...targetScope, id: "worker", name: "接收者", status: "active", join_kind: "manual", created_at: "2026-12-01" };
+  let grant = { ...targetScope, recipient_member_id: member.id,
     source_project_id: scope.project_id, source_channel_id: scope.channel_id,
     id: "grant-1", artifact_id: "report", version_id: "v1", status: "active", created_at: "2026-12-02" };
   const request = vi.fn(async (endpoint: string, options?: Parameters<ApiRequest>[1]) => {
@@ -207,13 +192,12 @@ it("目标频道没有自有成果时仍可分页查看并撤回收到的显式�
     }
     throw new Error(endpoint);
   });
-  render(<OperationsPanel section="artifacts" scope={targetScope} revision={0} members={[member]} threads={[thread]} request={request as ApiRequest} />);
+  render(<OperationsPanel section="artifacts" scope={targetScope} revision={0} members={[member]} request={request as ApiRequest} />);
   await screen.findByText("当前频道没有成果。");
   expect(request.mock.calls.map(([endpoint]) => endpoint)).toEqual([channel + "/artifacts"]);
   fireEvent.click(screen.getByText("本频道的成果读取授权"));
   fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
   const row = within((await screen.findByText(member.name!)).closest("article")!);
-  expect(row.getByText(thread.title)).toBeVisible();
   expect(row.getByText("v1")).not.toBeVisible();
   fireEvent.click(row.getByText("查看技术标识"));
   expect(row.getByText("v1")).toBeVisible();

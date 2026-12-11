@@ -15,10 +15,10 @@ import (
 func TestWorkspaceMCPChunkedReadAndList(t *testing.T) {
 	f, member, grant := readInvestigationFixture(t)
 	api := libraryAPI(t, f)
-	routed := routeFixtureAPI(api, fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceRead, grant))
+	routed := routeFixtureAPI(f, api, fixtureDirectoryRoute(routeproposal.NewWork, routeproposal.WorkspaceRead, grant))
 	start := readInvestigationChat(t, routed, f.scope, "workspace-reader-mcp",
-		domain.MessageInput{Content: "请只读调查工作区里的导出样本。", RecipientMemberIDs: []domain.ID{member.ID}})
-	if start.Task == nil || start.Task.WorkspaceWrite || start.Decision != nil {
+		domain.MessageInput{Content: "请只读调查工作区里的导出样本。"})
+	if start.Task == nil || start.Task.WorkspaceWrite || start.Task.AssigneeMemberID != member.ID || start.Decision != nil {
 		t.Fatalf("read-only task was not admitted: %+v", start)
 	}
 	run := startOfflineTask(t, f, start.Task.ID)

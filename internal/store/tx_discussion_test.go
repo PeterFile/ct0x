@@ -47,9 +47,9 @@ func TestDiscussionFanoutUsesExactReceiversAndSettlesTogether(t *testing.T) {
 			t.Fatalf("ordinary delivery accessed the discussion: %v", err)
 		}
 		for _, scope := range []domain.Scope{
-			{ProjectID: "p", ChannelID: "c", ThreadID: "t2"},
-			{ProjectID: "p", ChannelID: "c2", ThreadID: "t2"},
-			{ProjectID: "other", ChannelID: "oc", ThreadID: "ot"},
+
+			{ProjectID: "p", ChannelID: "c2"},
+			{ProjectID: "other", ChannelID: "oc"},
 		} {
 			if _, err := r.DiscussionBranch(scope, owner.DeliveryID, owner.MemberID); !errors.Is(err, domain.NotFound) {
 				t.Fatalf("scope %+v accessed the invitation: %v", scope, err)
@@ -103,7 +103,6 @@ func TestDiscussionFanoutUsesExactReceiversAndSettlesTogether(t *testing.T) {
 		}
 		return nil
 	}))
-	var destination domain.Scope
 	worker.State = domain.WakeupSettled
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		requireOK(t, tx.SaveWakeup(worker))
@@ -112,19 +111,17 @@ func TestDiscussionFanoutUsesExactReceiversAndSettlesTogether(t *testing.T) {
 		if branch.Closed || branch.PendingWakes != 1 || branch.TargetedWakes != 2 || branch.Step != 2 {
 			t.Fatalf("worker settlement changed the owner's open branch: %+v", branch)
 		}
-		destination = moveTestDiscussionTopic(t, f, tx, "group")
 		return nil
 	}))
 	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
-		for _, scope := range []domain.Scope{f.scope, destination} {
-			if _, err := r.DiscussionBranch(scope, owner.DeliveryID, owner.MemberID); !errors.Is(err, domain.NotFound) {
-				t.Fatalf("corrected invitation gave continuation rights in %+v: %v", scope, err)
-			}
+		outside := domain.Scope{ProjectID: f.scope.ProjectID, ChannelID: "c2"}
+		if _, err := r.DiscussionBranch(outside, owner.DeliveryID, owner.MemberID); !errors.Is(err, domain.NotFound) {
+			t.Fatalf("invitation continuation crossed channel: %v", err)
 		}
 		discussion, err := r.Discussion(f.scope, "group")
 		requireOK(t, err)
 		if discussion.TargetedWakes != 2 || discussion.PendingWakes != 1 || discussion.Closed {
-			t.Fatalf("thread correction changed persisted discussion accounting: %+v", discussion)
+			t.Fatalf("persisted discussion accounting changed: %+v", discussion)
 		}
 		return nil
 	}))
@@ -204,18 +201,15 @@ func TestLegacyDiscussionReplyKeepsItsInvitationDepth(t *testing.T) {
 		}
 		return nil
 	}))
-	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		moveTestDiscussionTopic(t, f, tx, "legacy-trigger")
-		return nil
-	}))
 	requireOK(t, f.db.View(f.ctx, func(r domain.Reader) error {
-		if _, err := r.DiscussionBranch(f.scope, reply.DeliveryID, reply.MemberID); !errors.Is(err, domain.NotFound) {
-			t.Fatalf("legacy reply retained continuation rights after its trigger moved: %v", err)
+		outside := domain.Scope{ProjectID: "other", ChannelID: "oc"}
+		if _, err := r.DiscussionBranch(outside, reply.DeliveryID, reply.MemberID); !errors.Is(err, domain.NotFound) {
+			t.Fatalf("reply allowed continuation outside channel: %v", err)
 		}
 		discussion, err := r.Discussion(f.scope, "legacy-reply")
 		requireOK(t, err)
 		if discussion.TargetedWakes != 2 || discussion.PendingWakes != 2 || discussion.InviteHops != 1 {
-			t.Fatalf("moving the trigger changed legacy accounting: %+v", discussion)
+			t.Fatalf("discussion accounting changed: %+v", discussion)
 		}
 		return nil
 	}))
@@ -260,20 +254,6 @@ func TestDiscussionRejectsAnAnchorFromAnotherMessageAndRollsBack(t *testing.T) {
 		_, err := r.Wakeup(unrelated.ID)
 		return err
 	}))
-}
-
-func moveTestDiscussionTopic(t *testing.T, f testFixture, tx domain.Transaction, message domain.ID) domain.Scope {
-	t.Helper()
-	destination := f.scope
-	destination.ThreadID = "corrected-topic"
-	requireOK(t, tx.SaveThread(domain.Thread{ID: destination.ThreadID, Scope: destination,
-		TopicKey: "corrected", Status: domain.ThreadOpen, CreatedAt: f.at}))
-	command, err := tx.InsertMessage(f.message("correct-group-topic"))
-	requireOK(t, err)
-	_, err = tx.InsertCorrection(domain.ThreadCorrection{ProjectID: f.scope.ProjectID, ChannelID: f.scope.ChannelID,
-		ThreadCorrectionInput: domain.ThreadCorrectionInput{MessageID: message, ThreadID: destination.ThreadID}, CreatedAt: f.at}, command.ID)
-	requireOK(t, err)
-	return destination
 }
 
 func insertTestDiscussionPolicy(t *testing.T, f testFixture, tx domain.Transaction) {

@@ -20,18 +20,18 @@ import (
 )
 
 const (
-	pinnedVerificationStagePrefix   = ".verification-"
-	pinnedVerificationVersion       = 1
-	pinnedVerificationSnapshotVer   = 2
-	pinnedVerificationSnapshotKind  = "snapshot"
-	pinnedVerificationTimeout     = 90 * time.Second
-	pinnedVerificationPackBytes   = 256 << 20
-	pinnedVerificationTreeBytes   = 2 << 30
-	pinnedVerificationEntryBytes  = 512 << 20
-	pinnedVerificationEntries     = 100_000
-	pinnedVerificationPathBytes   = 8 << 20
-	pinnedVerificationPathMax     = 4096
-	pinnedVerificationManifestMax = 4 << 10
+	pinnedVerificationStagePrefix  = ".verification-"
+	pinnedVerificationVersion      = 1
+	pinnedVerificationSnapshotVer  = 2
+	pinnedVerificationSnapshotKind = "snapshot"
+	pinnedVerificationTimeout      = 90 * time.Second
+	pinnedVerificationPackBytes    = 256 << 20
+	pinnedVerificationTreeBytes    = 2 << 30
+	pinnedVerificationEntryBytes   = 512 << 20
+	pinnedVerificationEntries      = 100_000
+	pinnedVerificationPathBytes    = 8 << 20
+	pinnedVerificationPathMax      = 4096
+	pinnedVerificationManifestMax  = 4 << 10
 )
 
 var (
@@ -375,7 +375,6 @@ func openPinnedVerificationPrivateRoot(path string) (*os.Root, error) {
 
 func validPinnedVerificationBinding(b PinnedVerificationBinding) bool {
 	return worktreeID.MatchString(string(b.Scope.ProjectID)) && worktreeID.MatchString(string(b.Scope.ChannelID)) &&
-		worktreeID.MatchString(string(b.Scope.ThreadID)) &&
 		worktreeID.MatchString(string(b.TaskID)) && worktreeID.MatchString(string(b.AttemptID)) &&
 		(b.SubmissionID == "" || worktreeID.MatchString(string(b.SubmissionID)))
 }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
@@ -87,7 +88,7 @@ func TestChatComposesWorkspaceWriteLimits(t *testing.T) {
 		{"approval covers only checking a named file subsection", "请修改代码。等我确认后再检查文件 README.md 中的安装步骤。", domain.WorkspaceWrite},
 		{"approval covers a glued edit after starting", "请修改代码。等我确认后再开工并更新README.md。", domain.TextWork},
 		{"approval covers a glued edit after checking", "请修改代码。等我确认后再检查配置并更新README.md。", domain.TextWork},
-		{"approval covers a glued edit in the next clause", "请修改代码。等我确认后再开工，并更新README.md。", domain.TextWork},
+		{"approval covers a glued edit in the next clause", "请修改代码。等我确认后再开工，并更新README.md。", ""},
 		{"approval checks a quoted path with action words", "请修改代码。等我确认后再检查文件 `开工并更新README.md`。", domain.WorkspaceWrite},
 		{"approval checks an explicit path with action words", "请修改代码。等我确认后再检查目录 assets/说明并更新README.md。", domain.WorkspaceWrite},
 		{"approval covers a review with two file objects", "请修改代码。等我确认后再检查文件 README.md 和 修改说明.yaml。", domain.WorkspaceWrite},
@@ -146,14 +147,14 @@ func TestChatComposesWorkspaceWriteLimitsApprovalsAndCoordination(t *testing.T) 
 		{"write guard explicitly lifted", "请修改代码。本轮并不是不允许写入文件，我已确认可以修改。", domain.WorkspaceWrite},
 		{"write guard phrased as a question", "请修改代码。真的千万不要写入文件吗？", domain.WorkspaceWrite},
 		{"write guard under an unrelated condition", "请修改代码。如果要发布通告，绝对不要写入文件。", domain.WorkspaceWrite},
-		{"approval hold before write", "请帮我整理方案，等我确认后再动手，请修改代码。", domain.TextWork},
-		{"approval hold before write across sentences", "等我确认后再动手。请修改代码。", domain.TextWork},
-		{"approval hold after write", "请修改代码，等我确认后再动手。", domain.TextWork},
+		{"approval hold before write", "请帮我整理方案，等我确认后再动手，请修改代码。", ""},
+		{"approval hold before write across sentences", "等我确认后再动手。请修改代码。", ""},
+		{"approval hold after write", "请修改代码，等我确认后再动手。", ""},
 		{"approval hold after contrast", "请修改代码，但等我确认后再动手。", domain.TextWork},
 		{"approval hold after inline contrast", "请修改代码但等我确认后再动手。", domain.TextWork},
-		{"approval hold after write across sentences", "请修改代码。等我确认后再动手。", domain.TextWork},
+		{"approval hold after write across sentences", "请修改代码。等我确认后再动手。", ""},
 		{"approval hold with synonymous sequencing", "请修改代码。等我确认后就动手。", domain.TextWork},
-		{"approval hold with courtesy question", "请修改代码。等我确认后再动手，可以吗？", domain.TextWork},
+		{"approval hold with courtesy question", "请修改代码。等我确认后再动手，可以吗？", ""},
 		{"action before approval after contrast", "请修改文件，但动手前必须得到我的批准。", domain.TextWork},
 		{"action before approval across clauses and sentences", "写入文件之前，需要先由我确认。请修改代码。", domain.TextWork},
 		{"action before approval after inline contrast", "请修改代码但开始执行前请先等我确认。", domain.TextWork},
@@ -226,23 +227,60 @@ func TestChatComposesWorkspaceWriteLimitsApprovalsAndCoordination(t *testing.T) 
 		{"quoted limit", "请修改代码，但‘这次只提交方案’是旧例。", domain.WorkspaceWrite},
 		{"reported limit", "请修改代码，但值班人说，这次只提交方案。", domain.WorkspaceWrite},
 	})
+	t.Run("confirmed new authority", checkConfirmedComposedWrite)
+	for _, tc := range []struct{ name, content string }{
+		{"required publication keeps approval", "请修改代码并发布。若需要发布，动手前必须得到我的批准。"},
+		{"current restriction after publication condition", "请修改代码。如果要发布通告，绝对不要写入文件，但本轮禁止修改工作区。"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _, grant, _ := projectRootWriteFixture(t)
+			api := libraryAPI(t, f)
+			route := fixtureRouteSpec{Intent: routeproposal.NewWork, Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot}
+			path := filepath.Join(grant.Root, "sample.txt")
+			if err := os.WriteFile(path, []byte(investigationSample), 0600); err != nil {
+				t.Fatal(err)
+			}
+			result := readInvestigationChat(t, routeFixtureAPI(f, api, route), f.scope, "restricted-write", domain.MessageInput{Content: tc.content})
+			if result.Task != nil || result.Decision == nil || result.Decision.SourceMessageID != result.Message.ID ||
+				len(result.Decision.Question.Options) != 1 || result.Decision.Question.Options[0].Effect != "dismiss" ||
+				result.Decision.Question.Options[0].GrantID != "" {
+				t.Fatalf("current directory restriction did not prevent authorization: %+v", result)
+			}
+			if disk, err := os.ReadFile(path); err != nil || string(disk) != investigationSample {
+				t.Fatalf("request changed the sample without directory authority: %q, %v", disk, err)
+			}
+		})
+	}
 }
 
 func runChatComposesWorkspaceWriteLimits(t *testing.T, cases []writeLimitCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			root := t.TempDir()
-			f := newFixtureWithRouter(t, fixedDirectoryRouter(tc.operation), root)
+			operation := tc.operation
+			if operation == "" {
+				operation = domain.WorkspaceWrite
+			}
+			f := newFixtureWithRouter(t, fixedDirectoryRouter(operation), root)
 			worker := f.member(t, "执行成员", domain.Permanent)
+			if tc.operation == "" {
+				if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &worker.ID}, key("held chat default")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			grant := grantDirectoryForRoute(t, f, worker.ID, root, "current")
 			api := libraryAPI(t, f)
 			authorizeRoutePolicy(t, f)
 			if err := os.WriteFile(filepath.Join(root, "sample.txt"), []byte(investigationSample), 0600); err != nil {
 				t.Fatal(err)
 			}
-			result := libraryResponse[domain.MessageResult](t, libraryRequest(t, api, http.MethodPost, channelAPI(f.scope)+"/messages", "request", "",
-				domain.MessageInput{Content: tc.content}), http.StatusCreated)
+			result := readSettledInvestigationChat(t, f, api, f.scope, "request", domain.MessageInput{Content: tc.content})
+			if tc.operation == "" {
+				checkComposedWriteHold(t, f, api, worker.ID, grant, result)
+				return
+			}
 			if result.Task == nil || result.Decision != nil {
 				t.Fatalf("chat did not admit work: task=%t, decision=%t", result.Task != nil, result.Decision != nil)
 			}
@@ -293,6 +331,76 @@ func runChatComposesWorkspaceWriteLimits(t *testing.T, cases []writeLimitCase) {
 				t.Errorf("operation %s could write fixture: %v, %q", tc.operation, writeErr, bytes)
 			}
 		})
+	}
+}
+
+func checkComposedWriteHold(t *testing.T, f fixture, api *http.Server, member domain.ID, grant domain.WorkspaceGrant, result domain.MessageResult) {
+	t.Helper()
+	if result.Task != nil || result.Decision != nil || !result.Message.WorkHold || result.Message.Route == nil ||
+		result.Message.Route.Status != domain.MessageRouteResolved || len(result.Deliveries) != 1 || result.Deliveries[0].RecipientMemberID != member {
+		t.Fatalf("paused work should reach the member as chat: %+v", result)
+	}
+	run := startOfflineTask(t, f, "")
+	_, err := policyMCP[domain.MessageResult](t, api, run.request.MCPToken, domain.ToolCreateTask,
+		domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "held-work"},
+			Title: "修改样本", SourceMessageID: result.Message.ID, WorkspaceNeed: domain.WorkspaceWrite, GrantID: grant.ID})
+	if !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("the chat member could admit the held request: %v", err)
+	}
+	replacement := "更新后的本地样本"
+	_, err = policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact,
+		domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "held-write"},
+			PublishInput: domain.PublishInput{Name: "sample.txt", Content: &replacement, WriteGrantID: grant.ID, WritePath: "sample.txt",
+				ExpectedHash: key(investigationSample).PayloadSHA256}})
+	if !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("the chat member could write the held sample: %v", err)
+	}
+	tasks, err := f.s.Tasks(f.ctx, result.Message.Scope, domain.PageQuery{})
+	if err != nil || len(tasks.Items) != 0 {
+		t.Fatalf("held request created an executable task: %+v, %v", tasks.Items, err)
+	}
+	if disk, err := os.ReadFile(filepath.Join(grant.Root, "sample.txt")); err != nil || string(disk) != investigationSample {
+		t.Fatalf("the held request changed the sample: %q, %v", disk, err)
+	}
+}
+
+func checkConfirmedComposedWrite(t *testing.T) {
+	f, _, grant, _ := projectRootWriteFixture(t)
+	api := libraryAPI(t, f)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite}, key("disable automatic writes")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(grant.Root, "sample.txt")
+	if err := os.WriteFile(path, []byte(investigationSample), 0600); err != nil {
+		t.Fatal(err)
+	}
+	route := fixtureRouteSpec{Intent: routeproposal.NewWork, Need: routeproposal.WorkspaceWrite, Target: routeproposal.CurrentProjectRoot}
+	held := f.routedMessage(t, domain.MessageInput{Content: "请修改代码。等我确认后再动手。"}, key("hold write"), route)
+	if !held.Message.WorkHold || held.Task != nil || held.Decision != nil {
+		t.Fatalf("the preliminary message did not hold the edit: %+v", held)
+	}
+	route.AcceptanceQuote = "样本改成确认值"
+	approved := readInvestigationChat(t, routeFixtureAPI(f, api, route), f.scope, "confirm-write",
+		domain.MessageInput{Content: "请开始执行并修改当前项目目录内的样本。验收：" + route.AcceptanceQuote, ReplyToMessageID: held.Message.ID})
+	if approved.Task == nil || approved.Decision != nil {
+		t.Fatalf("current, explicit confirmation did not admit work: %+v", approved)
+	}
+	task, err := f.s.Task(f.ctx, f.scope, approved.Task.ID)
+	if err != nil || task.Mandate == nil || task.Mandate.AuthorityKind != domain.ExplicitAuthority ||
+		task.Mandate.OriginMessageID != approved.Message.ID || !slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) {
+		t.Fatalf("admission did not pin the current explicit grant: %+v, %v", task.Mandate, err)
+	}
+	run := startOfflineTask(t, f, task.ID)
+	replacement := "确认值"
+	version, err := policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact,
+		domain.ToolPublishInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "confirmed-write"},
+			PublishInput: domain.PublishInput{Name: "sample.txt", Content: &replacement, WriteGrantID: grant.ID, WritePath: "sample.txt",
+				ExpectedHash: key(investigationSample).PayloadSHA256}})
+	if err != nil || version.SourceOperationID == "" {
+		t.Fatalf("confirmed write did not produce a receipt: %+v, %v", version, err)
+	}
+	if disk, err := os.ReadFile(path); err != nil || string(disk) != replacement {
+		t.Fatalf("the current authorized edit did not reach disk: %q, %v", disk, err)
 	}
 }
 
@@ -362,6 +470,7 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 		{"manner in a conditional request", "请整理交付说明，如果方案通过，再按约定修改文件 README.md。", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			operation := domain.TextWork
 			if tc.write {
 				operation = domain.WorkspaceWrite
@@ -383,8 +492,12 @@ func TestChatWriteAdmissionRespectsRequestedScope(t *testing.T) {
 
 			channel := channelAPI(f.scope)
 			post := libraryRequest(t, api, http.MethodPost, channel+"/messages", "chat-request", "",
-				domain.MessageInput{Content: tc.content, Routing: domain.RouteDefault})
+				domain.MessageInput{Content: tc.content})
 			sent := libraryResponse[domain.MessageResult](t, post, http.StatusCreated)
+			sent, err = f.completeFixtureRoute(f.ctx, sent)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if sent.Message.Content != tc.content || sent.Task == nil || sent.Decision != nil {
 				t.Fatalf("expected the original message and a policy-admitted task for %q: task=%t decision=%t", tc.content, sent.Task != nil, sent.Decision != nil)
 			}

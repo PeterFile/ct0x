@@ -121,7 +121,7 @@ func Open(roots []Root, limits Limits) (*Catalog, error) {
 				return nil, invalid("全局技能目录不能绑定项目或频道")
 			}
 		case domain.ProjectDraftSkill:
-			if spec.Scope.ProjectID == "" || spec.Scope.ThreadID != "" {
+			if spec.Scope.ProjectID == "" {
 				_ = c.Close()
 				return nil, invalid("技能草稿目录必须绑定项目")
 			}

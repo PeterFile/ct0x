@@ -26,6 +26,15 @@ type routeLaunch struct {
 	kernel  bool
 }
 
+func (l routeLaunch) release(stopped bool) {
+	if l.stop != nil {
+		l.stop()
+	}
+	if stopped {
+		l.cleanup()
+	}
+}
+
 type protectedModelRequest struct {
 	prompt, instructions, developer string
 	schema                          json.RawMessage
@@ -44,12 +53,7 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 		return "", turn, err
 	}
 	defer func() {
-		if launcher.stop != nil {
-			launcher.stop()
-		}
-		if !turn.exitUnverified {
-			launcher.cleanup()
-		}
+		launcher.release(!turn.exitUnverified)
 	}()
 	if !launcher.current() {
 		return "", turn, domain.Unavailable
@@ -112,6 +116,10 @@ func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir st
 	if err := confirmRouteHasNoExecutionEnvironment(protocol); err != nil {
 		return "", err
 	}
+	return runProtectedModelTurn(protocol, turn, dir, request, nil)
+}
+
+func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, dir string, request protectedModelRequest, used map[string]struct{}) (string, error) {
 	if err := confirmProtectedModelAccount(protocol); err != nil {
 		return "", err
 	}
@@ -143,6 +151,9 @@ func runProtectedModel(protocol *codexProtocol, turn *protectedModelTurn, dir st
 		started.Thread.Environments == nil || len(*started.Thread.Environments) != 0 || started.Thread.Status.Type != "idle" ||
 		started.Sandbox.Type != "readOnly" || started.Sandbox.NetworkAccess == nil || *started.Sandbox.NetworkAccess ||
 		started.ApprovalPolicy != "never" {
+		return "", protocolError
+	}
+	if _, alreadyUsed := used[started.Thread.ID]; alreadyUsed {
 		return "", protocolError
 	}
 	turn.thread, turn.model = started.Thread.ID, started.Model

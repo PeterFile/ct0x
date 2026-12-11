@@ -25,7 +25,7 @@ const (
 	versionPath       = channelPath + "/artifacts/{artifact}/versions/{version}"
 	attemptPath       = projectPath + "/attempts/{attempt}"
 	pageFields        = "before limit"
-	scopeFields       = "project_id channel_id thread_id"
+	scopeFields       = "project_id channel_id"
 )
 
 const verificationRequestsPath = taskPath + "/verification-requests"
@@ -63,17 +63,17 @@ func readRequest(r *http.Request, fields string) (request, error) {
 		return q, domain.Invalid
 	}
 	q.query = values
-	for _, name := range strings.Fields("project channel thread profile provider skill decision run member grant task dep attempt artifact version experience session name") {
+	for _, name := range strings.Fields("project channel profile provider skill decision run member grant message task dep attempt artifact version experience session name") {
 		if !bounded(r.PathValue(name), 256) {
 			return q, domain.Invalid
 		}
 	}
-	q.scope = domain.Scope{ProjectID: q.id("project"), ChannelID: q.id("channel"), ThreadID: q.id("thread")}
+	q.scope = domain.Scope{ProjectID: q.id("project"), ChannelID: q.id("channel")}
 	for _, item := range []struct {
 		key    string
 		target *domain.ID
 	}{
-		{"project_id", &q.scope.ProjectID}, {"channel_id", &q.scope.ChannelID}, {"thread_id", &q.scope.ThreadID},
+		{"project_id", &q.scope.ProjectID}, {"channel_id", &q.scope.ChannelID},
 	} {
 		if values.Has(item.key) {
 			if values.Get(item.key) == "" || !bounded(values.Get(item.key), 256) {
@@ -82,7 +82,7 @@ func readRequest(r *http.Request, fields string) (request, error) {
 			*item.target = domain.ID(values.Get(item.key))
 		}
 	}
-	if (q.scope.ChannelID != "" && q.scope.ProjectID == "") || (q.scope.ThreadID != "" && q.scope.ChannelID == "") {
+	if q.scope.ChannelID != "" && q.scope.ProjectID == "" {
 		return q, domain.Invalid
 	}
 	q.page = domain.PageQuery{Before: values.Get("before"), Limit: 50}

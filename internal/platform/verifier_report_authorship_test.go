@@ -42,11 +42,13 @@ func TestIndependentVerifierUsesDeliveredReportAuthorship(t *testing.T) {
 			close(child.release)
 			f.waitForSettled(t, child.identity.TurnID)
 			if scenario.revise {
-				response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs",
+				input := response[domain.TaskWorkInput](t, f.request("POST", path+"/work-inputs",
 					`{"content":"只采纳新版样本","constraint":"核对新版样本"}`, "revise-task", ""), http.StatusCreated)
 				close(owner.release)
 				owner.release = nil
 				owner = f.next(t)
+				confirm := fmt.Sprintf(`{"idempotency_key":"confirm-revision","work_input_id":%q}`, input.ID)
+				toolResponse[domain.TaskWorkInput](t, f.tool(owner, domain.MemberMCPPath, "confirm_work_input", confirm))
 			}
 			sub := toolResponse[domain.Submission](t, f.tool(owner, domain.MemberMCPPath, "submit_result",
 				`{"idempotency_key":"submit-report","summary":"核查结论：所有样本均达标"}`))

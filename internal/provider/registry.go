@@ -102,13 +102,14 @@ func (d registeredAdapter) status() domain.ProviderStatus {
 }
 
 type Registry struct {
-	base           domain.Provider
-	selection      selectionController
-	selected       map[string]registeredAdapter
-	productionRoot string
-	mu             sync.Mutex
-	active         map[domain.ProcessIdentity]*adapterExecution
-	closed         bool
+	base            domain.Provider
+	selection       selectionController
+	selected        map[string]registeredAdapter
+	productionRoot  string
+	mu              sync.Mutex
+	active          map[domain.ProcessIdentity]*adapterExecution
+	protectedRoutes *protectedRoutePool
+	closed          bool
 }
 
 type selectionController interface {
@@ -384,11 +385,16 @@ func (r *Registry) Close() error {
 			close(run.cancel)
 		}
 	}
+	routes := r.protectedRoutes
 	r.mu.Unlock()
-	if base, ok := r.base.(interface{ Close() error }); ok {
-		return base.Close()
+	var routeErr error
+	if routes != nil {
+		routeErr = routes.close()
 	}
-	return nil
+	if base, ok := r.base.(interface{ Close() error }); ok {
+		return errors.Join(routeErr, base.Close())
+	}
+	return routeErr
 }
 
 func (r *Registry) forget(id domain.ProcessIdentity) {

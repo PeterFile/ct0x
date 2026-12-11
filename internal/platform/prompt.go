@@ -21,7 +21,7 @@ type preparedRun struct {
 	pinnedVerifier *preparedPinnedVerification
 	sequence       int64
 	revision       string
-	workInputs     []domain.ID
+	session        domain.Session
 	delivered      deliveredContext
 }
 
@@ -48,6 +48,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	}
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		scope := job.turn.Scope
+		if err := runtimeMemberCurrent(tx, job); err != nil {
+			return err
+		}
 		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: maxPromptBytes}
 		if strings.TrimSpace(input.Responsibility) == "" {
 			input.Responsibility = "频道协作成员"
@@ -66,15 +69,19 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			req.SystemPrompt += " 当前回合用于讨论。需要其他成员继续时，用 list_members 获取成员 ID，再通过 send_message 的 recipient_member_ids 显式选择接力者。没有新的讨论问题时直接总结。"
 		}
-		input.ThreadState, err = tx.ThreadState(scope, "")
-		if err != nil {
-			return err
-		}
 		var assignment domain.ID
 		var artifactRefs, sharedDependencies []domain.ArtifactRef
 		var task domain.TaskDetails
-		if job.wakeup.TaskID != "" {
-			task, err = tx.Task(scope, job.wakeup.TaskID)
+		if job.turn.TaskID == "" {
+			input.Facts, err = tx.ContextFacts(scope, "")
+			if err != nil {
+				return err
+			}
+			if err := loadChatBoard(tx, job, &input); err != nil {
+				return err
+			}
+		} else {
+			task, err = tx.Task(scope, job.turn.TaskID)
 			if err != nil {
 				return err
 			}
@@ -82,12 +89,15 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				(job.attempt.ID != "" && job.attempt.TaskRevision != task.Revision) {
 				return domain.PreconditionFailed
 			}
+			if _, err := taskAuthority(tx, scope, task); err != nil {
+				return err
+			}
 			for _, dep := range task.Pins {
 				if dep.Pin == nil {
 					continue
 				}
 				if dep.Pin.VersionID == "" {
-					sub, err := tx.SubmissionInThread(scope, dep.Pin.SubmissionID)
+					sub, err := tx.Submission(scope, dep.Pin.SubmissionID)
 					if errors.Is(err, domain.NotFound) {
 						continue
 					}
@@ -108,7 +118,17 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return err
 			}
-			input.ThreadState = append(input.ThreadState, facts...)
+			input.Facts = facts
+			req.SystemPrompt += " 当本轮提供 work_inputs 时，逐项调用 confirm_work_input 确认后再按修订执行。"
+			reports, err := tx.WorkReports(scope, task.ID, domain.PageQuery{Limit: 8})
+			if err != nil {
+				return err
+			}
+			for _, report := range reports.Items {
+				if report.TaskRevision == task.Revision && report.AssignmentID == assignment {
+					input.Reports = append(input.Reports, contextpack.Report{ID: report.ID, MemberID: report.MemberID, Text: textExcerpt(report.Report, 500)})
+				}
+			}
 		}
 		input.Permissions, input.Worktree, err = workspacePermissions(tx, access{turn: job.turn, member: job.member, task: task, attempt: job.attempt}, job.grants)
 		if err != nil {
@@ -117,16 +137,20 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if input.Worktree != nil {
 			req.CWD = input.Worktree.Path
 		}
-		experiences, err := tx.Experiences(scope, "", domain.PageQuery{Limit: 12})
+		experiences, err := memberExperiences(tx, access{turn: job.turn, member: job.member, task: task}, "", domain.PageQuery{Limit: 12})
 		if err != nil {
 			return err
 		}
-		input.Experience = experiences.Items
+		for _, experience := range experiences.Items {
+			if input.TaskID == "" && experience.RetiredAt == nil || input.TaskID != "" && experience.TaskID == input.TaskID {
+				input.Experience = append(input.Experience, experience)
+			}
+		}
 		shared, err := sharedExperience(tx, job.wakeup)
 		if err != nil {
 			return err
 		}
-		if shared.ID != "" {
+		if shared.ID != "" && (input.TaskID == "" || shared.TaskID == input.TaskID) {
 			input.SharedExperienceID = shared.ID
 			input.Experience = append([]domain.ProjectExperience{shared}, input.Experience...)
 		}
@@ -201,6 +225,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err := loadSessionSummary(tx, job.session, assignment, &input); err != nil {
 			return err
 		}
+		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
 			Task          domain.ID
@@ -209,60 +234,27 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			Role          string
 			Tools         []domain.ToolName
 			Permissions   []string
-			Facts         []domain.ThreadFact
+			Facts         []domain.ContextFact
 			Experience    []domain.ProjectExperience
 			Skills        []domain.ID
+			Node          domain.ExecutionNodeID
+			Provider      domain.ProviderSelection
+			Account       string
 			Model         string
 			ThinkingLevel string
 			ArtifactReads []domain.ArtifactReadReference `json:"ArtifactReads,omitempty"`
 			Summary       *contextpack.Summary           `json:"Summary,omitempty"`
 			Worktree      *contextpack.WorktreeTarget    `json:"Worktree,omitempty"`
-		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.ThreadState, input.Experience, skillIDs, req.Model, req.ThinkingLevel, input.ArtifactReads, input.Summary, input.Worktree})
+		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.ArtifactReads, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}
-		delivery, err := tx.Delivery(scope, job.turn.DeliveryID)
+		pending, err := runBatchMessages(tx, job.turn)
 		if err != nil {
 			return err
 		}
-		trigger, err := tx.Message(scope, delivery.MessageID)
-		if err != nil {
-			return err
-		}
-		input.Pending = []domain.Message{trigger}
-		pendingThrough := trigger.Sequence
-		pending := map[domain.ID]bool{trigger.ID: true}
-		if input.TaskID != "" && job.attempt.ID != "" {
-			work, err := tx.WorkInputs(scope, input.TaskID, domain.PageQuery{Limit: 32})
-			if err != nil {
-				return err
-			}
-			for _, item := range work.Items {
-				if item.Status != "pending" || item.AssignmentID != assignment || item.TaskRevision != input.TaskRevision || item.SourceMessageID == "" {
-					continue
-				}
-				plan.workInputs = append(plan.workInputs, item.ID)
-				if pending[item.SourceMessageID] {
-					continue
-				}
-				m, err := tx.Message(scope, item.SourceMessageID)
-				if err != nil {
-					return err
-				}
-				pending[m.ID] = true
-				input.Pending = append(input.Pending, m)
-				pendingThrough = max(pendingThrough, m.Sequence)
-			}
-		}
-		slices.SortFunc(input.Pending, messageOrder)
-		page, err := tx.History(scope, domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 50}})
-		if err != nil {
-			return err
-		}
-		if _, err := sanitizePreparationMessages(tx, scope, input.Pending, page.Items); err != nil {
-			return err
-		}
-		resume := job.session.NativeSessionID != "" && s.nodeProviderStatus(job.node, job.member.ProviderID).Capabilities.Resume
+		input.Pending = pending
+		resume := job.session.NativeSessionID != "" && status.Capabilities.Resume
 		build := func(revision string) ([]byte, error) {
 			plan.revision = revision
 			req.NativeSessionID, input.AfterSequence = "", 0
@@ -275,17 +267,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					req.NativeSessionID = job.session.NativeSessionID
 				}
 			}
-			plan.sequence = max(pendingThrough, input.AfterSequence)
-			input.History = input.History[:0]
-			for _, m := range page.Items {
-				if m.Sequence <= input.AfterSequence || pending[m.ID] {
-					continue
-				}
-				input.History = append(input.History, m)
-				plan.sequence = max(plan.sequence, m.Sequence)
+			deliveredThrough, err := loadRunHistory(tx, job, assignment, &input)
+			if err != nil {
+				return nil, err
 			}
-			slices.Reverse(input.History)
-			return contextpack.Build(input)
+			packed, err := contextpack.Build(input)
+			if err != nil {
+				return nil, err
+			}
+			plan.sequence, err = confirmedContextThrough(packed, input.AfterSequence, deliveredThrough)
+			return packed, err
 		}
 		packed, err := build(grantRevision + hash(string(serialized)))
 		var budget *contextpack.BudgetError
@@ -293,12 +284,19 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			input.Summary, input.SummaryEvidence, input.SummarySnapshot, input.SummaryManifest = nil, nil, nil, nil
 			packed, err = build(grantRevision + hash("without compaction summary\n"+string(serialized)))
 		}
-		if input.Summary != nil {
-			plan.sequence = max(plan.sequence, input.Summary.CoverageAnchor.Sequence)
-		}
 		if err != nil {
 			return err
 		}
+		if req.NativeSessionID == "" && (job.session.NativeSessionID != "" ||
+			job.session.ContextRevision != "" && job.session.ContextRevision != plan.revision) {
+			session, err := rotateRunSession(tx, events, job, input.Summary)
+			if err != nil {
+				return err
+			}
+			job.turn.SessionID, job.session = session.ID, session
+			req.SessionID, req.PromptCacheKey = session.ID, string(session.ID)
+		}
+		plan.session = job.session
 		plan.delivered, err = describeDeliveredContext(packed, job, input.TaskID, input.TaskRevision, assignment)
 		if err != nil {
 			return err
@@ -310,14 +308,28 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	return plan, err
 }
 
-func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetails) ([]domain.ThreadFact, error) {
-	facts, err := r.ThreadState(scope, task.ID)
-	if err != nil || scope.ThreadID != task.ThreadID {
+func runtimeMemberCurrent(r domain.Reader, job run) error {
+	member, err := r.Member(job.turn.Scope, job.member.ID)
+	if err != nil {
+		return err
+	}
+	if member.Status != domain.MemberActive || member.ProviderID != job.member.ProviderID ||
+		member.Model != job.member.Model || member.ThinkingLevel != job.member.ThinkingLevel ||
+		member.TaskID != "" && member.TaskID != job.turn.TaskID || !slices.Equal(member.Tools, job.member.Tools) ||
+		!slices.Equal(member.Skills, job.member.Skills) {
+		return domain.PreconditionFailed
+	}
+	return nil
+}
+
+func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetails) ([]domain.ContextFact, error) {
+	facts, err := r.ContextFacts(scope, task.ID)
+	if err != nil {
 		return facts, err
 	}
-	goal := slices.IndexFunc(facts, func(f domain.ThreadFact) bool { return f.Kind == domain.ThreadGoal })
+	goal := slices.IndexFunc(facts, func(f domain.ContextFact) bool { return f.Kind == domain.FactGoal })
 	origin := task.Mandate.OriginMessageID
-	if goal < 0 && (origin == "" || task.Mandate.ThreadID != scope.ThreadID) {
+	if goal < 0 && origin == "" {
 		return facts, nil
 	}
 	text, err := loadTaskPromptText(r, scope, task)
@@ -338,8 +350,8 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 			facts[goal].Content = text.Title + "\n" + text.Description
 		}
 		if text.AcceptanceSourceID != "" {
-			facts = append(facts, domain.ThreadFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: facts[goal].Revision,
-				Kind: domain.ThreadConstraint, Content: "验收条件：" + text.Acceptance, SourceMessageID: text.AcceptanceSourceID,
+			facts = append(facts, domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: facts[goal].Revision,
+				Kind: domain.FactConstraint, Content: "验收条件：" + text.Acceptance, SourceMessageID: text.AcceptanceSourceID,
 				SourceSequence: text.acceptanceSequence, ConfirmedAt: facts[goal].ConfirmedAt})
 		}
 		return facts, nil
@@ -351,8 +363,8 @@ func taskPromptFacts(r domain.Reader, scope domain.Scope, task domain.TaskDetail
 	if err != nil {
 		return nil, err
 	}
-	return append(facts, domain.ThreadFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: 1,
-		Kind: domain.ThreadGoal, Content: text.Title + "\n" + text.Description + "\n验收条件：" + text.Acceptance, SourceMessageID: origin,
+	return append(facts, domain.ContextFact{Scope: scope, TaskID: task.ID, TaskRevision: task.Revision, Revision: 1,
+		Kind: domain.FactGoal, Content: text.Title + "\n" + text.Description + "\n验收条件：" + text.Acceptance, SourceMessageID: origin,
 		SourceSequence: message.Sequence, ConfirmedAt: task.Mandate.CreatedAt}), nil
 }
 

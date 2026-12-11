@@ -20,7 +20,7 @@ type AcceptanceCriterion struct {
 
 func CanProposeCriterion(intent Intent) bool {
 	switch intent {
-	case Discuss, DiscussOnly, RequestWork, BeginWork, AddConstraint:
+	case Discuss, NewWork, ContinueTask:
 		return true
 	default:
 		return false
@@ -38,8 +38,8 @@ func (r Request) decodeObjective(raw []byte, intent Intent) (domain.ID, error) {
 	}
 	ref, err := jsonText(raw, len(historyReference(len(r.sources))))
 	source := r.sources[ref]
-	if intent != BeginWork || err != nil || source.ID == "" {
-		return "", errors.New("只有开始工作能引用本次可见的历史目标原话")
+	if (intent != NewWork && intent != ContinueTask) || err != nil || source.ID == "" {
+		return "", errors.New("开工或续办可以引用本次可见的历史目标原话")
 	}
 	return source.ID, nil
 }

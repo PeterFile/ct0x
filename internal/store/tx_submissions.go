@@ -8,26 +8,13 @@ const submissionArtifacts = `COALESCE((SELECT json_group_array(json_object('arti
 const submissionSelect = `SELECT s.id,s.attempt_id,s.summary,s.task_id,s.task_revision,s.submitted_by,s.created_at,` + submissionArtifacts +
 	` FROM submissions s WHERE s.project_id=? AND s.channel_id=?`
 
-const submissionThread = `(SELECT CASE WHEN a.turn_id IS NULL THEN
-	(SELECT ` + taskOriginThread + ` FROM tasks t WHERE t.id=a.task_id)
-	ELSE run.thread_id END
-	FROM attempts a LEFT JOIN turns run ON run.id=a.turn_id WHERE a.id=s.attempt_id)`
-
 func scanSubmission(row scanner) (s domain.Submission, err error) {
 	err = row.Scan(&s.ID, &s.AttemptID, &s.Summary, &s.TaskID, &s.TaskRevision, &s.SubmittedBy, when(&s.CreatedAt), jsonInto(&s.Artifacts))
 	return
 }
 
 func (r repository) Submission(s domain.Scope, id domain.ID) (domain.Submission, error) {
-	query, args := taskThreadFilter(submissionSelect+` AND s.id=?`, s, "s.task_id", s.ProjectID, s.ChannelID, id)
-	return readOne(r, scanSubmission, query, args...)
-}
-
-func (r repository) SubmissionInThread(s domain.Scope, id domain.ID) (domain.Submission, error) {
-	if s.ThreadID == "" {
-		return domain.Submission{}, domain.Invalid
-	}
-	query, args := taskThreadFilter(submissionSelect+` AND s.id=? AND `+submissionThread+`=?`, s, "s.task_id", s.ProjectID, s.ChannelID, id, s.ThreadID)
+	query, args := submissionSelect+` AND s.id=?`, []any{s.ProjectID, s.ChannelID, id}
 	return readOne(r, scanSubmission, query, args...)
 }
 
@@ -39,15 +26,15 @@ func (r repository) SubmissionSealSequence(s domain.Scope, submission domain.ID)
 		JOIN decisions d ON d.project_id=s.project_id AND d.channel_id=s.channel_id AND d.task_id=s.task_id
 			AND d.task_revision=s.task_revision AND d.question_json->>'submission_id'=s.id
 		JOIN messages m ON m.id=d.source_message_id AND m.project_id=d.project_id AND m.channel_id=d.channel_id
-			AND m.thread_id=d.thread_id AND m.sender_id=d.author_member_id
+ AND m.sender_id=d.author_member_id
 		WHERE s.project_id=? AND s.channel_id=? AND s.id=? AND d.kind='decision' AND d.relay='task_owner'
 			AND d.question_json->>'action'=? AND d.author_member_id=? AND m.source_kind=?`,
 		s.ProjectID, s.ChannelID, submission, domain.ReviewSubmission, domain.Platform, domain.SourcePlatform)
 }
 
 func (r repository) Submissions(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.Submission], error) {
-	query, args := taskThreadFilter(submissionSelect+` AND s.task_id=?`, s, "s.task_id", s.ProjectID, s.ChannelID, task)
-	query, args = scopedRead(query, s, submissionThread, args...)
+	query, args := submissionSelect+` AND s.task_id=?`, []any{s.ProjectID, s.ChannelID, task}
+
 	return readPage(r, scanSubmission, q, func(s domain.Submission) []string { return timeKey(s.CreatedAt, s.ID) }, query, "s.created_at, s.id", args...)
 }
 
@@ -118,7 +105,7 @@ func scanVerificationColumns(row scanner, v *domain.Verification, extra ...any) 
 }
 
 func (r repository) Verifications(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.Verification], error) {
-	query, args := taskThreadFilter(verificationHistory+` AND v.task_id=?`, s, "v.task_id", s.ProjectID, s.ChannelID, task, s.ProjectID, s.ChannelID, task)
+	query, args := verificationHistory+` AND v.task_id=?`, []any{s.ProjectID, s.ChannelID, task, s.ProjectID, s.ChannelID, task}
 	return readPage(r, func(row scanner) (v domain.Verification, err error) {
 		var turnID, attemptID domain.ID
 		err = scanVerificationColumns(row, &v, &v.ExecutionState, &turnID, &attemptID, &v.VerdictID)
@@ -130,7 +117,7 @@ func (r repository) Verifications(s domain.Scope, task domain.ID, q domain.PageQ
 }
 
 func (r repository) Verification(s domain.Scope, id domain.ID) (domain.Verification, error) {
-	query, args := taskThreadFilter(verificationColumns+verificationTables+verificationScope+` AND v.id=?`, s, "v.task_id", s.ProjectID, s.ChannelID, id)
+	query, args := verificationColumns+verificationTables+verificationScope+` AND v.id=?`, []any{s.ProjectID, s.ChannelID, id}
 	return readOne(r, scanVerification, query, args...)
 }
 
@@ -150,11 +137,11 @@ func (r repository) InsertVerification(s domain.Scope, v domain.Verification) er
 }
 
 func (r repository) Reviews(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.Review], error) {
-	query, args := taskThreadFilter(`SELECT r.id,r.submission_id,r.outcome,r.reason,r.task_id,r.task_revision,r.reviewed_by,
+	query, args := `SELECT r.id,r.submission_id,r.outcome,r.reason,r.task_id,r.task_revision,r.reviewed_by,
 		COALESCE((SELECT child_task_id FROM task_lineage WHERE parent_task_id=r.task_id AND kind='repair'
 		AND parent_review_id=r.id AND project_id=r.project_id AND channel_id=r.channel_id ORDER BY created_at,id LIMIT 1),''),
-		r.created_at FROM reviews r WHERE r.project_id=? AND r.channel_id=? AND r.task_id=?`, s, "r.task_id", s.ProjectID, s.ChannelID, task)
-	query, args = scopedRead(query, s, `(SELECT `+submissionThread+` FROM submissions s WHERE s.id=r.submission_id)`, args...)
+		r.created_at FROM reviews r WHERE r.project_id=? AND r.channel_id=? AND r.task_id=?`, []any{s.ProjectID, s.ChannelID, task}
+
 	return readPage(r, func(row scanner) (r domain.Review, err error) {
 		err = row.Scan(&r.ID, &r.SubmissionID, &r.Outcome, &r.Reason, &r.TaskID, &r.TaskRevision, &r.ReviewedBy, &r.RepairTaskID, when(&r.CreatedAt))
 		r.Repair = r.RepairTaskID != ""

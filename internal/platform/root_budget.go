@@ -1,0 +1,219 @@
+package platform
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+const rootBudgetRunTime = 30 * time.Minute
+
+type rootBudgetChildKind uint8
+
+const (
+	rootBudgetDiscussion rootBudgetChildKind = iota
+	rootBudgetDelegation
+	rootBudgetFollowup
+)
+
+func prepareRootBudgetBatch(tx domain.Transaction, events *[]domain.Event, batch []domain.Wakeup) ([]domain.Wakeup, error) {
+	if len(batch) == 0 {
+		return batch, nil
+	}
+	p, err := policy(tx, batch[0].Scope)
+	if err != nil {
+		return nil, err
+	}
+	allowed := make([]domain.Wakeup, 0, len(batch))
+	activities := make([]domain.RootBudgetActivity, 0, len(batch))
+	for i, wake := range batch {
+		activity, existing, err := rootBudgetForWake(tx, wake)
+		if err != nil {
+			return nil, err
+		}
+		usage, err := tx.RootBudgetUsage(wake.Scope, activity.RootMessageID, "", "", now())
+		if err != nil {
+			return nil, err
+		}
+		if reason := runBudgetStopReason(usage, p); reason != "" {
+			if err := recordRootBudgetStop(tx, events, activity, wake.TaskID, reason, usage); err != nil {
+				return nil, err
+			}
+			if err := suppressWake(tx, wake); err != nil {
+				return nil, err
+			}
+			if i == 0 {
+				return nil, releaseRootBudgetRetryPeers(tx, batch)
+			}
+			continue
+		}
+		allowed = append(allowed, wake)
+		if !existing {
+			activities = append(activities, activity)
+		}
+	}
+	for _, activity := range activities {
+		if err := tx.InsertRootBudgetActivity(activity); err != nil {
+			return nil, err
+		}
+	}
+	return allowed, nil
+}
+
+func releaseRootBudgetRetryPeers(tx domain.Transaction, batch []domain.Wakeup) error {
+	retry := batch[0].RetryOfTurnID
+	if retry == "" {
+		return nil
+	}
+	for _, peer := range batch[1:] {
+		if peer.State == domain.WakeupPending && peer.RetryOfTurnID == retry {
+			peer.RetryOfTurnID = ""
+			if err := tx.SaveWakeup(peer); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func rootBudgetForWake(r domain.Reader, wake domain.Wakeup) (domain.RootBudgetActivity, bool, error) {
+	activity, err := r.RootBudgetActivity(wake.Scope, wake.DeliveryID)
+	if !errors.Is(err, domain.NotFound) {
+		return activity, err == nil, err
+	}
+	delivery, err := r.Delivery(wake.Scope, wake.DeliveryID)
+	if err != nil {
+		return activity, false, err
+	}
+	activity = domain.RootBudgetActivity{Scope: wake.Scope, DeliveryID: delivery.ID, RootMessageID: delivery.MessageID, RecipientID: wake.MemberID}
+	if wake.TaskID == "" {
+		return activity, false, nil
+	}
+	source, err := r.Message(wake.Scope, delivery.MessageID)
+	if err != nil {
+		return activity, false, err
+	}
+	if source.SourceKind == domain.SourceUser || source.SourceKind == domain.SourcePolicy || wake.Reason == "start_attempt" {
+		return activity, false, nil
+	}
+	task, err := r.Task(wake.Scope, wake.TaskID)
+	if err != nil || task.Mandate == nil {
+		return activity, false, err
+	}
+	mandate := *task.Mandate
+	if mandate.ParentMandateID != "" {
+		parent, _, err := r.SplitParentAuthority(wake.Scope, mandate.ParentMandateID)
+		if err != nil && !errors.Is(err, domain.NotFound) {
+			return activity, false, err
+		}
+		if err == nil {
+			mandate = parent
+		}
+	}
+	origin, err := authoritySourceCurrent(r, wake.Scope, mandate.OriginMessageID)
+	if err != nil {
+		return activity, false, err
+	}
+	if origin.ID != "" {
+		activity.RootMessageID = origin.ID
+	}
+	return activity, false, nil
+}
+
+func prepareRootBudgetChild(tx domain.Transaction, events *[]domain.Event, author domain.Turn, recipient domain.ID,
+	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, string, error) {
+	parent, err := tx.RootBudgetActivity(author.Scope, author.DeliveryID)
+	if err != nil {
+		return parent, "", err
+	}
+	return prepareRootBudgetEdge(tx, events, parent, author.MemberID, recipient, author.TaskID, kind, p)
+}
+
+func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, actor, recipient, task domain.ID,
+	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, string, error) {
+	activity.DeliveryID, activity.ActorID, activity.RecipientID = "", actor, recipient
+	activity.Directed = kind != rootBudgetFollowup
+	if activity.Directed {
+		notice, err := tx.Message(activity.Scope, rootBudgetNoticeID(activity.RootMessageID))
+		if err == nil {
+			return activity, notice.Content, nil
+		}
+		if !errors.Is(err, domain.NotFound) {
+			return activity, "", err
+		}
+	}
+	switch kind {
+	case rootBudgetDiscussion:
+		activity.DiscussionHops++
+	case rootBudgetDelegation:
+		activity.DelegationDepth++
+	}
+	usage, err := tx.RootBudgetUsage(activity.Scope, activity.RootMessageID, actor, recipient, now())
+	if err != nil {
+		return activity, "", err
+	}
+	reason := runBudgetStopReason(usage, p)
+	if reason == "" && activity.Directed {
+		switch {
+		case usage.DirectedWakeups >= p.DiscussionBudget:
+			reason = "定向唤醒次数已达上限"
+		case usage.PairWakeups >= 2:
+			reason = "这两位成员的互派次数已达上限"
+		case activity.DiscussionHops > p.MaxInviteHops:
+			reason = "讨论接力已达上限"
+		case activity.DelegationDepth > maxDelegationDepth(p):
+			reason = "委派深度已达上限"
+		}
+	}
+	if reason != "" {
+		err = recordRootBudgetStop(tx, events, activity, task, reason, usage)
+	}
+	return activity, reason, err
+}
+
+func runBudgetStopReason(usage domain.RootBudgetUsage, p domain.Policy) string {
+	switch {
+	case usage.Turns >= max(8, 1+p.DiscussionBudget):
+		return "本次请求的运行轮数已达上限"
+	case usage.RunTime >= rootBudgetRunTime:
+		return "本次请求的累计运行时长已达上限"
+	default:
+		return ""
+	}
+}
+
+func bindRootBudgetDelivery(tx domain.Transaction, activity domain.RootBudgetActivity, delivery domain.Delivery) error {
+	activity.DeliveryID = delivery.ID
+	return tx.InsertRootBudgetActivity(activity)
+}
+
+func recordDiscussionBudgetStop(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, task domain.ID, reason string) error {
+	usage, err := tx.RootBudgetUsage(activity.Scope, activity.RootMessageID, "", "", now())
+	if err != nil {
+		return err
+	}
+	return recordRootBudgetStop(tx, events, activity, task, reason, usage)
+}
+
+func recordRootBudgetStop(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, task domain.ID,
+	reason string, usage domain.RootBudgetUsage) error {
+	id := rootBudgetNoticeID(activity.RootMessageID)
+	if _, err := tx.Message(activity.Scope, id); !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	m, err := tx.InsertMessage(domain.Message{ID: id, Scope: activity.Scope, TaskID: task, SenderID: domain.Platform,
+		SourceKind: domain.SourcePlatform, ReplyToMessageID: activity.RootMessageID, CreatedAt: now(),
+		Content: fmt.Sprintf("%s，已停止安排新的活动。已有 %d 次运行结束，已安排 %d 次定向唤醒。可查看已有结果，再决定是否继续。",
+			reason, usage.FinishedTurns, usage.DirectedWakeups)})
+	if err != nil {
+		return err
+	}
+	emit(events, domain.EventMessage, m.Scope, m.ID)
+	return nil
+}
+
+func rootBudgetNoticeID(root domain.ID) domain.ID {
+	return domain.ID("root-budget-" + hash(string(root)))
+}

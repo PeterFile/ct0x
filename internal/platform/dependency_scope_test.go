@@ -92,7 +92,7 @@ func sliceTask(t *testing.T, h http.Handler, f fixture, name string, dep any) do
 
 func sliceAssign(t *testing.T, f fixture, task domain.Task, member domain.Member, completedAttempt bool, grants ...domain.ID) domain.Attempt {
 	t.Helper()
-	scope := domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID, ThreadID: task.ThreadID}
+	scope := domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID}
 	at := time.Now().UTC()
 	mandate := domain.Mandate{ID: task.ID + "-mandate", Scope: scope, TaskID: task.ID, TaskRevision: task.Revision,
 		AuthorityGeneration: 1, AuthorityKind: domain.ExplicitAuthority, PolicyRevision: 1,
@@ -162,8 +162,8 @@ func sliceDependency(scope domain.Scope, task domain.Task, pin *domain.Dependenc
 	return dep
 }
 
-func sliceGrant(source domain.Scope, task domain.Task, member domain.Member, v domain.ArtifactVersion) map[string]any {
-	in := map[string]any{"thread_id": task.ThreadID, "recipient_member_id": member.ID, "artifact_id": v.ArtifactID, "version_id": v.ID}
+func sliceGrant(source domain.Scope, _ domain.Task, member domain.Member, v domain.ArtifactVersion) map[string]any {
+	in := map[string]any{"recipient_member_id": member.ID, "artifact_id": v.ArtifactID, "version_id": v.ID}
 	if source.ProjectID != "" {
 		in["source_project_id"], in["source_channel_id"] = source.ProjectID, source.ChannelID
 	}
@@ -192,7 +192,7 @@ func TestDependencyWithoutPinUsesStructuredReadiness(t *testing.T) {
 				sliceRequest(t, h, "POST", path+"/attempts", domain.AttemptInput{}, id, status, nil)
 			}
 			checkAttempt("before-submission", 409)
-			f.message(t, domain.MessageInput{Content: "上游已经完成", Routing: domain.RoutePublic}, key("chat completion"))
+			f.message(t, domain.MessageInput{Content: "上游已经完成"}, key("chat completion"))
 			checkAttempt("after-chat", 409)
 			var versions []domain.ArtifactVersion
 			if tc.artifact {
@@ -235,6 +235,48 @@ func waitForSliceAttempt(t *testing.T, f fixture, task, attempt domain.ID) {
 	})
 }
 
+func confirmDeliveredDependencyInputs(f fixture) {
+	f.p.run = func(ctx context.Context, req domain.RunRequest, events func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		accepted := time.Now().UTC()
+		receipt := domain.ExecutionReceipt{State: domain.RunFailed, Process: process, NativeSessionID: "native"}
+		if err := events(domain.ProviderEvent{Process: &process, AcceptedAt: &accepted, NativeSessionID: receipt.NativeSessionID}); err != nil {
+			return receipt, err
+		}
+		receipt.AcceptedAt = &accepted
+		var prompt struct {
+			WorkInputs []domain.TaskWorkInput `json:"work_inputs"`
+		}
+		if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil {
+			return receipt, err
+		}
+		if len(prompt.WorkInputs) > 0 {
+			identity, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+			if err != nil {
+				return receipt, err
+			}
+			for _, input := range prompt.WorkInputs {
+				mutation := key("confirm dependency input " + string(input.ID))
+				confirmed, err := f.s.CallMemberTool(ctx, identity, domain.MemberCall{
+					Name: domain.ToolConfirmWorkInput,
+					Input: domain.ToolConfirmWorkInputArgs{
+						ToolWrite: domain.ToolWrite{IdempotencyKey: mutation.Key}, WorkInputID: input.ID,
+					},
+					PayloadSHA256: mutation.PayloadSHA256,
+				})
+				if err != nil {
+					return receipt, err
+				}
+				if recorded, ok := confirmed.(domain.TaskWorkInput); !ok || recorded.ID != input.ID || recorded.Status != "consumed" {
+					return receipt, fmt.Errorf("work input %s was not confirmed", input.ID)
+				}
+			}
+		}
+		finished := time.Now().UTC()
+		receipt.State, receipt.FinishedAt = domain.RunSucceeded, &finished
+		return receipt, nil
+	}
+}
+
 func TestTextDependencyRequiresRebindAfterConstraintChange(t *testing.T) {
 	f := newFixture(t)
 	h := sliceRoutes(t, f)
@@ -243,6 +285,7 @@ func TestTextDependencyRequiresRebindAfterConstraintChange(t *testing.T) {
 	oldPin := domain.DependencyPin{SubmissionID: old.ID, TaskRevision: old.TaskRevision}
 	downstream := sliceTask(t, h, f, "使用文字交付的下游", sliceDependency(domain.Scope{}, upstream, nil))
 	sliceAssign(t, f, downstream, f.member(t, "下游执行者", domain.Permanent), false)
+	confirmDeliveredDependencyInputs(f)
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -270,6 +313,7 @@ func TestTextDependencyRequiresRebindAfterConstraintChange(t *testing.T) {
 	})
 	var updated domain.TaskDetails
 	sliceRequest(t, h, "GET", sourcePath, nil, "", 200, &updated)
+	waitForSliceAttempt(t, f, upstream.ID, updated.ActiveAttemptID)
 	var fresh domain.Submission
 	sliceRequest(t, h, "POST", sourcePath+"/submissions", domain.SubmissionInput{AttemptID: updated.ActiveAttemptID,
 		Summary: "含新增明细的交付"}, "submit updated text", 201, &fresh)
@@ -394,27 +438,20 @@ func TestProviderReceivesExactTextDependency(t *testing.T) {
 	f := newFixture(t)
 	h := sliceRoutes(t, f)
 	channel := channelAPI(f.scope)
-	upstream := sliceTask(t, h, f, "同话题文本来源", nil)
+	upstream := sliceTask(t, h, f, "文本来源", nil)
 	old := sliceSubmit(t, h, f, upstream)
-	otherThread := f.publicTopicMessage(t, "话题：隔离的文本来源", "隔离的文本来源", "other topic").Message.ThreadID
-	if otherThread == upstream.ThreadID {
-		t.Fatal("source tasks must be in different threads")
-	}
 	var privateTask domain.Task
-	sliceRequest(t, h, "POST", channel+"/tasks", domain.TaskInput{Title: "另一话题来源", ThreadID: otherThread, Acceptance: "验证文本"},
+	sliceRequest(t, h, "POST", channel+"/tasks", domain.TaskInput{Title: "无关任务来源", Acceptance: "验证文本"},
 		"create private source", 201, &privateTask)
-	privateAttempt := sliceAssign(t, f, privateTask, f.member(t, "另一话题执行者", domain.Permanent), true)
+	privateAttempt := sliceAssign(t, f, privateTask, f.member(t, "无关任务执行者", domain.Permanent), true)
 	privatePath := channel + "/tasks/" + string(privateTask.ID)
-	sliceRequest(t, h, "POST", privatePath+"/work-inputs", domain.WorkInput{ThreadID: upstream.ThreadID, Content: "关联话题的补充"},
-		"link source task to receiving thread", 201, nil)
 	var privateSub domain.Submission
 	sliceRequest(t, h, "POST", privatePath+"/submissions", domain.SubmissionInput{AttemptID: privateAttempt.ID,
-		Summary: "另一话题提交正文"}, "private submission", 201, &privateSub)
+		Summary: "无关任务提交正文"}, "private submission", 201, &privateSub)
 	var downstream domain.Task
-	sliceRequest(t, h, "POST", channel+"/tasks", domain.TaskInput{Title: "核对同话题固定提交", Acceptance: "使用指定文字交付",
+	sliceRequest(t, h, "POST", channel+"/tasks", domain.TaskInput{Title: "核对上游任务固定提交", Acceptance: "使用指定文字交付",
 		Dependencies: []domain.DependencyInput{
 			{DependencyTaskID: upstream.ID, ReadyWhen: domain.DependencySubmitted},
-			{DependencyTaskID: privateTask.ID, ReadyWhen: domain.DependencySubmitted},
 		}}, "create text consumer", 201, &downstream)
 	sliceAssign(t, f, downstream, f.member(t, "文本执行者", domain.Permanent), false)
 	if err := f.s.Start(f.ctx); err != nil {
@@ -435,19 +472,19 @@ func TestProviderReceivesExactTextDependency(t *testing.T) {
 		req := nextRun(t, f.p)
 		waitForSliceAttempt(t, f, downstream.ID, attempt.ID)
 		var packet struct {
-			ThreadState struct {
+			ContextState struct {
 				TextDependencies []textDependency `json:"text_dependencies"`
-			} `json:"thread_state"`
+			} `json:"context_state"`
 		}
 		if err := json.Unmarshal([]byte(req.Prompt), &packet); err != nil {
 			t.Fatal(err)
 		}
 		want := textDependency{TaskID: upstream.ID, SubmissionID: sub.ID, TaskRevision: sub.TaskRevision, Summary: sub.Summary}
-		if got := packet.ThreadState.TextDependencies; len(got) != 1 || got[0] != want {
+		if got := packet.ContextState.TextDependencies; len(got) != 1 || got[0] != want {
 			t.Errorf("provider text dependencies = %+v, want exactly %+v", got, want)
 		}
 		if strings.Contains(req.Prompt, privateSub.Summary) || strings.Contains(req.Prompt, string(privateSub.ID)) {
-			t.Fatal("provider received a text submission from a different thread")
+			t.Fatal("provider received a text submission from an unrelated task")
 		}
 		return req
 	}
@@ -464,9 +501,24 @@ func TestProviderReceivesExactTextDependency(t *testing.T) {
 	}
 	sliceRequest(t, h, "POST", path+"/dependencies/"+string(upstream.ID)+"/rebind",
 		domain.DependencyPin{SubmissionID: fresh.ID, TaskRevision: fresh.TaskRevision}, "switch text pin", 200, nil)
-	if rerun := checkPrompt(fresh); rerun.NativeSessionID != "" || rerun.SessionID != first.SessionID {
-		t.Fatalf("rebinding text did not refresh the existing platform session: session %q, native %q", rerun.SessionID, rerun.NativeSessionID)
+	rerun := checkPrompt(fresh)
+	if rerun.NativeSessionID != "" || rerun.SessionID == first.SessionID {
+		t.Fatalf("rebinding text did not create a fresh platform session: session %q, native %q", rerun.SessionID, rerun.NativeSessionID)
 	}
+	if strings.Contains(rerun.Prompt, string(old.ID)) || strings.Contains(rerun.Prompt, old.Summary) {
+		t.Fatal("provider received stale dependency content after rebind")
+	}
+	sessions, err := f.s.Sessions(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range sessions.Items {
+		if session.ID == rerun.SessionID && session.TaskID == downstream.ID && session.Generation == 2 &&
+			session.ResumedFromID == first.SessionID {
+			return
+		}
+	}
+	t.Fatal("rebound session has no durable task lane and predecessor binding")
 }
 
 func TestDependencyWithoutPinRequiresHumanChoiceForMultipleArtifacts(t *testing.T) {
@@ -656,8 +708,8 @@ func TestConstraintChangeInvalidatesCrossScopeDependency(t *testing.T) {
 				}
 				var notice domain.Page[domain.Message]
 				body += sliceRequest(t, h, "GET", dest+"/history?message_id="+string(impact.NoticeMessageID), nil, "", 200, &notice)
-				if len(notice.Items) != 1 || notice.Items[0].ThreadID != downstream.ThreadID || notice.Items[0].SourceKind != domain.SourcePlatform {
-					t.Fatalf("notice was not recorded in the dependent thread: %+v", notice.Items)
+				if len(notice.Items) != 1 || notice.Items[0].Scope != recipient.scope || notice.Items[0].SourceKind != domain.SourcePlatform {
+					t.Fatalf("notice was not recorded in the dependent channel: %+v", notice.Items)
 				}
 				for _, private := range []string{input.Content, input.Constraint, upstream.Title, "来源成果正文", string(changed.ID), string(changed.SourceMessageID)} {
 					if strings.Contains(body, private) {
@@ -684,6 +736,7 @@ func TestConstraintChangeInvalidatesCrossScopeDependency(t *testing.T) {
 				sliceRequest(t, h, "POST", rebind, pin, "rebind stale pin", 409, nil)
 			})
 			t.Run("rebind to new submission with explicit grant", func(t *testing.T) {
+				confirmDeliveredDependencyInputs(source)
 				if err := source.s.Start(source.ctx); err != nil {
 					t.Fatal(err)
 				}
@@ -693,6 +746,7 @@ func TestConstraintChangeInvalidatesCrossScopeDependency(t *testing.T) {
 				})
 				var updated domain.TaskDetails
 				sliceRequest(t, h, "GET", upstreamPath, nil, "", 200, &updated)
+				waitForSliceAttempt(t, source, upstream.ID, updated.ActiveAttemptID)
 				replacement := slicePublish(t, h, source, updated.Task, "来源修改后的成果", version)
 				var submitted domain.Submission
 				ref := domain.ArtifactRef{ArtifactID: replacement.ArtifactID, VersionID: replacement.ID}
@@ -729,6 +783,7 @@ func TestConstraintChangeWithdrawsCrossScopeDownstreamReview(t *testing.T) {
 	sourcePath := channelAPI(source.scope) + "/tasks/" + string(upstream.ID)
 	grantPath := dest + "/artifact-read-grants"
 	sliceRequest(t, h, "POST", grantPath, sliceGrant(source.scope, downstream, member, version), "grant for original review", 201, nil)
+	confirmDeliveredDependencyInputs(source)
 	if err := recipient.s.Start(recipient.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -771,6 +826,7 @@ func TestConstraintChangeWithdrawsCrossScopeDownstreamReview(t *testing.T) {
 	})
 	var updated domain.TaskDetails
 	sliceRequest(t, h, "GET", sourcePath, nil, "", 200, &updated)
+	waitForSliceAttempt(t, source, upstream.ID, updated.ActiveAttemptID)
 	replacement := slicePublish(t, h, source, updated.Task, "满足新版约束的成果", version)
 	ref := domain.ArtifactRef{ArtifactID: replacement.ArtifactID, VersionID: replacement.ID}
 	var revisedSource domain.Submission
@@ -830,14 +886,14 @@ func TestArtifactReadGrantRevocationAPI(t *testing.T) {
 			in := sliceGrant(sourceBody, task, member, v)
 			sliceRequest(t, h, "POST", grantPath, in, "grant", 201, &grant)
 			path := versionAPI(recipient.scope, v)
-			q := "?thread_id=" + string(task.ThreadID) + "&read_grant_id=" + string(grant.ID)
+			q := "?read_grant_id=" + string(grant.ID)
 			if tc.crossChannel {
 				if body := sliceRequest(t, h, "GET", path+q, nil, "", 200, nil); !strings.Contains(body, "仅分享此版本正文") {
 					t.Fatal("authorized version body was not returned")
 				}
 				sliceRequest(t, h, "GET", path, nil, "", 404, nil)
 				sliceRequest(t, h, "GET", versionAPI(recipient.scope, newer)+q, nil, "", 404, nil)
-				sliceRequest(t, h, "GET", path+"?thread_id=another-thread&read_grant_id="+string(grant.ID), nil, "", 404, nil)
+				sliceRequest(t, h, "GET", path+"?thread_id=removed&read_grant_id="+string(grant.ID), nil, "", 400, nil)
 				sliceRequest(t, h, "DELETE", channelAPI(source.scope)+"/artifact-read-grants/"+string(grant.ID), nil, "wrong-channel-revoke", 404, nil)
 				sliceRequest(t, h, "POST", grantPath, sliceGrant(recipient.scope, task, member, v), "wrong source", 404, nil)
 				wrongMember := source.member(t, "来源成员", domain.Permanent)
@@ -856,7 +912,7 @@ func TestArtifactReadGrantRevocationAPI(t *testing.T) {
 				t.Fatal("retried revoke did not return the original result")
 			}
 			var listed domain.Page[domain.ArtifactReadGrant]
-			sliceRequest(t, h, "GET", grantPath+"?thread_id="+string(task.ThreadID), nil, "", 200, &listed)
+			sliceRequest(t, h, "GET", grantPath, nil, "", 200, &listed)
 			if len(listed.Items) != 1 || listed.Items[0].ID != grant.ID {
 				t.Fatal("list did not retain the exact revoked grant")
 			}
@@ -970,8 +1026,7 @@ func TestRevokedCrossScopeGrantBlocksQueuedDependency(t *testing.T) {
 	var queued domain.Attempt
 	sliceRequest(t, h, "POST", attemptPath, domain.AttemptInput{}, "schedule while granted", 201, &queued)
 	sliceRequest(t, h, "DELETE", grantPath+"/"+string(granted.ID), nil, "revoke before claim", 200, nil)
-	recipient.message(t, domain.MessageInput{ThreadID: task.ThreadID, Content: "核对普通消息", Routing: domain.RouteDirect,
-		RecipientMemberIDs: []domain.ID{other.ID}}, key("witness"))
+	recipient.message(t, domain.MessageInput{Content: "核对普通消息", RecipientMemberIDs: []domain.ID{other.ID}}, key("witness"))
 	ready := sliceHoldRun(recipient)
 	if err := recipient.s.Start(recipient.ctx); err != nil {
 		t.Fatal(err)

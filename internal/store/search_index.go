@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/hex"
-	"errors"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,28 +17,8 @@ import (
 //go:embed search_index.sql
 var searchIndexSQL string
 
-const searchIndexVersion = "2"
+const searchIndexVersion = "3"
 const searchIndexBatch = 256
-
-const enqueueSearchSources = `
-	INSERT OR IGNORE INTO search_pending_messages(sequence) SELECT sequence FROM messages;
-	INSERT OR IGNORE INTO search_pending_skills(skill_id) SELECT id FROM skill_snapshots;
-	INSERT OR IGNORE INTO search_pending_experiences(experience_id) SELECT id FROM project_experiences;
-`
-
-const dropSearchIndexV1 = `
-	DROP TRIGGER search_message_insert;
-	DROP TRIGGER search_skill_insert;
-	DROP TRIGGER search_skill_terms_update;
-	DROP TRIGGER search_skill_delete;
-	DROP TABLE search_pending_messages;
-	DROP TABLE search_pending_skills;
-	DROP TABLE search_skill_documents;
-	DROP TABLE search_message_trigram;
-	DROP TABLE search_message_han;
-	DROP TABLE search_skill_trigram;
-	DROP TABLE search_skill_han;
-`
 
 func initializeSearchIndex(db *sql.DB) error {
 	ctx := context.Background()
@@ -49,38 +27,9 @@ func initializeSearchIndex(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
-
-	var version string
-	err = tx.QueryRowContext(ctx, "SELECT value FROM schema_meta WHERE key='search_index_revision'").Scan(&version)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-	case err != nil:
-		return err
-	case version == searchIndexVersion:
-	case strings.HasPrefix(version, "1/"):
-		if _, err := tx.ExecContext(ctx, dropSearchIndexV1); err != nil {
-			return err
-		}
-	default:
-		return fmt.Errorf("%w：未知的检索索引版本 %q", domain.Invalid, version)
-	}
-	if version != searchIndexVersion {
-		if _, err := tx.ExecContext(ctx, searchIndexSQL); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, enqueueSearchSources); err != nil {
-			return err
-		}
-	}
 	r := repository{ctx: ctx, tx: tx}
 	if err := r.refreshSearchIndex(); err != nil {
 		return err
-	}
-	if version != searchIndexVersion {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_meta(key,value) VALUES('search_index_revision',?)
-			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, searchIndexVersion); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
@@ -100,7 +49,7 @@ type skillSearchDocument struct {
 type experienceSearchDocument struct {
 	id               domain.ID
 	project, channel domain.ID
-	fields           [7]string
+	fields           [6]string
 	present          bool
 }
 
@@ -191,14 +140,12 @@ func (r repository) indexPendingExperiences() error {
 	for {
 		batch, err := readList(r, func(row scanner) (d experienceSearchDocument, err error) {
 			err = row.Scan(&d.id, &d.project, &d.channel, &d.fields[0], &d.fields[1], &d.fields[2],
-				&d.fields[3], &d.fields[4], &d.fields[5], &d.fields[6], &d.present)
+				&d.fields[3], &d.fields[4], &d.fields[5], &d.present)
 			return
 		}, `SELECT p.experience_id,COALESCE(e.project_id,''),COALESCE(e.channel_id,''),
 			COALESCE(e.problem,''),COALESCE(e.decision,''),COALESCE(e.component,''),
-			COALESCE(e.applicable_version,''),COALESCE(e.conditions,''),COALESCE(e.replacement_version,''),
-			COALESCE(t.issue_id,''),e.id IS NOT NULL
+			COALESCE(e.applicable_version,''),COALESCE(e.conditions,''),COALESCE(e.replacement_version,''),e.id IS NOT NULL
 			FROM search_pending_experiences p LEFT JOIN project_experiences e ON e.id=p.experience_id
-			LEFT JOIN threads t ON t.id=e.thread_id
 			ORDER BY p.experience_id LIMIT ?`, searchIndexBatch)
 		if err != nil || len(batch) == 0 {
 			return err
@@ -225,9 +172,9 @@ func (r repository) indexExperienceDocument(d experienceSearchDocument) error {
 	project, channel := searchScopeHash(d.project, ""), searchScopeHash(d.project, d.channel)
 	scope := trigramScopeTerm(project) + " " + trigramScopeTerm(channel)
 	if err := r.exec(`INSERT OR REPLACE INTO search_experience_trigram
-		(rowid,problem,decision,component,applicable_version,conditions,replacement_version,issue_id,scope)
-		VALUES(?,lower(?),lower(?),lower(?),lower(?),lower(?),lower(?),lower(?),?)`, rowID,
-		d.fields[0], d.fields[1], d.fields[2], d.fields[3], d.fields[4], d.fields[5], d.fields[6], scope); err != nil {
+		(rowid,problem,decision,component,applicable_version,conditions,replacement_version,scope)
+		VALUES(?,lower(?),lower(?),lower(?),lower(?),lower(?),lower(?),?)`, rowID,
+		d.fields[0], d.fields[1], d.fields[2], d.fields[3], d.fields[4], d.fields[5], scope); err != nil {
 		return err
 	}
 	terms := shortScopeTerm(project) + " " + shortScopeTerm(channel) + shortSearchTerms(d.fields[:]...)

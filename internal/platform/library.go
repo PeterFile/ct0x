@@ -106,7 +106,7 @@ func (s *Service) ArtifactContent(ctx context.Context, scope domain.Scope, ref d
 }
 
 func (s *Service) GrantedArtifactContent(ctx context.Context, scope domain.Scope, ref domain.ArtifactRef, grantID domain.ID) (domain.ArtifactContent, error) {
-	if scope.ThreadID == "" || grantID == "" {
+	if scope.ChannelID == "" || grantID == "" {
 		return domain.ArtifactContent{}, domain.Invalid
 	}
 	v, err := view(ctx, s, func(r domain.Reader) (domain.ArtifactVersion, error) {

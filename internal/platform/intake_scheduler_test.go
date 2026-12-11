@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/platform"
 )
@@ -77,7 +79,7 @@ func runInput(t *testing.T, req domain.RunRequest) string {
 func TestSchedulerPrioritizesHumanAndBlockerRepliesWithBoundedAging(t *testing.T) {
 	f := newFixture(t)
 	worker := f.member(t, "调度测试成员", domain.Permanent)
-	scope := f.publicTopicMessage(t, "新话题：调度验证", "调度验证", "scheduler topic").Message.Scope
+	scope := f.scope
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	persistQueuedInputs(t, f, scope, []queuedInput{
 		{worker.ID, "等待已久的后台工作", "background_dispatch", at.Add(-time.Minute)},
@@ -137,13 +139,14 @@ func TestSchedulerKeepsPriorityWhenTurnFinishesBetweenPages(t *testing.T) {
 		first       = "等候已久的后台输入"
 		preferred   = "用户解除阻塞"
 		background  = "新到的后台输入"
-		independent = "另一话题的输入"
+		independent = "另一个频道的输入"
 		pageSize    = 100
 	)
 	f := newFixture(t)
-	worker := f.member(t, "跨话题成员", domain.Permanent)
-	scope := f.publicTopicMessage(t, "新话题：调度顺序", "调度顺序", "wakeup order").Message.Scope
-	other := f.publicTopicMessage(t, "新话题：独立工作", "独立工作", "independent thread").Message.Scope
+	worker := f.member(t, "频道调度成员", domain.Permanent)
+	scope := f.scope
+	other := runtimeFixtureChannel(t, f, "独立工作")
+	otherWorker := runtimeFixtureMember(t, f, other, worker)
 	at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
 	inputs := []queuedInput{
 		{worker.ID, first, "background_dispatch", at.Add(-time.Minute)},
@@ -154,7 +157,7 @@ func TestSchedulerKeepsPriorityWhenTurnFinishesBetweenPages(t *testing.T) {
 		inputs = append(inputs, queuedInput{worker.ID, fmt.Sprintf("待处理的后台输入 %02d", i), "background_dispatch", at.Add(3*time.Second + time.Duration(i)*time.Millisecond)})
 	}
 	persistQueuedInputs(t, f, scope, inputs)
-	persistQueuedInputs(t, f, other, []queuedInput{{worker.ID, independent, "message", at.Add(2 * time.Second)}})
+	persistQueuedInputs(t, f, other, []queuedInput{{otherWorker.ID, independent, "message", at.Add(2 * time.Second)}})
 
 	gate := wakeupPageGate{Store: f.db, reached: make(chan struct{}), resume: make(chan struct{})}
 	s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: t.TempDir(), MaxActive: 3}, gate, f.p)
@@ -228,25 +231,42 @@ func TestSchedulerPrioritizesDefaultDispatchedUserDiscussion(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		age  time.Duration
-		want string
+		want [2]string
 	}{
-		{"recent background yields", 0, discussion},
-		{"aged background proceeds", time.Minute, background},
+		{"recent background yields", time.Second, [2]string{discussion, background}},
+		{"aged background proceeds", time.Minute, [2]string{background, discussion}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
+			var modelCalls atomic.Int32
+			router := testMessageRouter(func(context.Context, routeproposal.Request) (routeproposal.Proposal, error) {
+				modelCalls.Add(1)
+				return routeproposal.Proposal{}, domain.Unavailable
+			})
+			f := newFixtureWithRouter(t, router, "")
 			worker := f.member(t, "讨论成员", domain.Permanent)
-			scope := f.publicTopicMessage(t, "新话题：调度优先级", "调度优先级", "scheduler topic").Message.Scope
-			persistQueuedInputs(t, f, scope, []queuedInput{{worker.ID, background, "discussion_invitation", time.Now().Add(-tc.age)}})
-			input := f.message(t, domain.MessageInput{Content: discussion, ThreadID: scope.ThreadID}, key("default user discussion"))
-			if input.Task != nil || input.Decision != nil || len(input.Deliveries) != 0 {
-				t.Fatalf("expected background routing of an unaddressed discussion: %+v", input)
+			setChatDefault(t, f, worker.ID, "scheduler discussion default")
+			input := f.message(t, domain.MessageInput{Content: discussion}, key("default user discussion"))
+			if input.Message.Route == nil || input.Message.Route.Status != domain.MessageRoutePending {
+				t.Fatalf("expected the saved user message to be pending: %+v", input)
 			}
+			settled, err := f.completeFixtureRoute(f.ctx, input)
+			if err != nil || settled.Message.Route == nil || settled.Message.Route.Status != domain.MessageRouteResolved ||
+				len(settled.Deliveries) != 1 || settled.Deliveries[0].RecipientMemberID != worker.ID ||
+				settled.Deliveries[0].State != domain.DeliveryQueued || settled.Task != nil || settled.Decision != nil {
+				t.Fatalf("expected a queued default delivery for the discussion: %+v, %v", settled, err)
+			}
+			backgroundAt := settled.Deliveries[0].CreatedAt.Add(-tc.age)
+			persistQueuedInputs(t, f, f.scope, []queuedInput{{worker.ID, background, "discussion_invitation", backgroundAt}})
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
-			if got := runInput(t, nextRun(t, f.p)); got != tc.want {
-				t.Errorf("first run got %q, want %q", got, tc.want)
+			for i, want := range tc.want {
+				if got := runInput(t, nextRun(t, f.p)); got != want {
+					t.Errorf("run %d got %q, want %q", i+1, got, want)
+				}
+			}
+			if calls := modelCalls.Load(); calls != 0 {
+				t.Errorf("default channel dispatch made %d model calls", calls)
 			}
 		})
 	}

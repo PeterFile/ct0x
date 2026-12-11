@@ -85,11 +85,6 @@ func TestWorkspaceMCPReadsBothPagesOnTheGrantedExecutionNode(t *testing.T) {
 
 	a := nodeBehaviorProject(t, db, s, nodeA, "read-project-a", "read-a")
 	b := nodeBehaviorProject(t, db, s, nodeB, "read-project-b", "read-b")
-	_, grantA := a.authorizeWrite(t, a.member(t, "读取甲", domain.Permanent), "/repo")
-	_, grantB := b.authorizeWrite(t, b.member(t, "读取乙", domain.Permanent), "/repo")
-	if grantA.NodeID != nodeA || grantB.NodeID != nodeB || grantA.ResolvedRoot != grantB.ResolvedRoot || grantA.ResourceKey != grantB.ResourceKey {
-		t.Fatalf("mock node grants need identical logical roots and resource keys: %+v, %+v", grantA, grantB)
-	}
 	for _, seed := range []struct{ root, contents, entry string }{
 		{rootA, "A1-only-a", "only-a.txt"}, {rootB, "B2-only-b", "only-b.txt"},
 	} {
@@ -105,6 +100,11 @@ func TestWorkspaceMCPReadsBothPagesOnTheGrantedExecutionNode(t *testing.T) {
 	}
 	if err := s.Start(ctx); err != nil {
 		t.Fatal(err)
+	}
+	_, grantA := authorizeNodeBehaviorWrite(t, a, a.member(t, "读取甲", domain.Permanent), "/repo")
+	_, grantB := authorizeNodeBehaviorWrite(t, b, b.member(t, "读取乙", domain.Permanent), "/repo")
+	if grantA.NodeID != nodeA || grantB.NodeID != nodeB || grantA.ResolvedRoot != grantB.ResolvedRoot || grantA.ResourceKey != grantB.ResourceKey {
+		t.Fatalf("mock node grants need identical logical roots and resource keys: %+v, %+v", grantA, grantB)
 	}
 
 	wait := func(ch <-chan taskRun, scope domain.Scope) string {

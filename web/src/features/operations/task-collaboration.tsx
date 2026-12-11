@@ -4,7 +4,7 @@ import type {
   AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, Scope, TaskDetails, Verification, VerificationCandidatePage, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  artifactRef, channelPath, Data, Facts, Field, Form, id, memberOptions, query, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  artifactRef, channelPath, Data, Facts, Field, Form, id, memberOptions, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 
@@ -42,9 +42,9 @@ function terminatedDelegationOwnerState(state?: RunState) {
   return state === "aborted" || state === "aborted_after_crash" || state === "failed_reconciled";
 }
 
-type CollaborationFormProps = { context: PanelContext; scope: Scope; path: string; threadID: string; write: Write };
+type CollaborationFormProps = { context: PanelContext; scope: Scope; path: string; write: Write };
 
-function DelegationForm({ context, scope, members, path, threadID, write }: CollaborationFormProps & { members: Member[] }) {
+function DelegationForm({ context, scope, members, path, write }: CollaborationFormProps & { members: Member[] }) {
   const [memberID, setMemberID] = useState("");
   const [selection, setSelection] = useState<ArtifactVersionSelection>();
   const incompletePin = !!selection && !selection.version;
@@ -54,7 +54,7 @@ function DelegationForm({ context, scope, members, path, threadID, write }: Coll
     const ref = artifactRef(data);
     if (!selected || (selection && !ref)) return;
     const body: DelegationInput = { delegate_member_id: selected, question: value(data, "question"), artifacts: ref ? [ref] : undefined };
-    return write.send(query(path + "/delegations", { thread_id: threadID }), "POST", body, "委派已登记。");
+    return write.send(path + "/delegations", "POST", body, "委派已登记。");
   }}>
     <Select label="协作成员" name="member" options={memberOptions(candidates)} placeholder="选择本任务的协作成员"
       selected={selected} onChange={setMemberID} required />
@@ -65,13 +65,13 @@ function DelegationForm({ context, scope, members, path, threadID, write }: Coll
   </Form>;
 }
 
-function HandbackForm({ context, scope, path, threadID, write }: CollaborationFormProps) {
+function HandbackForm({ context, scope, path, write }: CollaborationFormProps) {
   const [selection, setSelection] = useState<ArtifactVersionSelection>();
   return <Form onSubmit={data => {
     const ref = artifactRef(data);
     if (selection && !ref) return;
     const body: HandbackInput = { report: value(data, "report"), artifacts: ref ? [ref] : undefined };
-    return write.send(query(path + "/handbacks", { thread_id: threadID }), "POST", body, "工作已回交。");
+    return write.send(path + "/handbacks", "POST", body, "工作已回交。");
   }}>
     <Field label="回交说明" name="report" multiline required />
     <ArtifactVersionPicker context={context} scope={scope} summary="附上回交成果版本" selection={selection} onSelect={setSelection} />
@@ -102,22 +102,20 @@ export function TaskCollaboration({ context, write, path, task }: {
   const currentAttempt = attempts.data?.find(attempt => attempt.id === task.active_attempt_id &&
     attempt.task_revision === task.revision && attempt.assignment_id === task.assignment?.id);
   const turnID = currentAttempt?.turn_id;
-  const ownerTurn = useRead<Pick<AgentRun, "member_id" | "thread_id" | "state">>(context, turnID ? "/api/v1/me/agent-runs/" + id(turnID) : undefined);
-  const executionThread = ownerTurn.data?.thread_id;
+  const ownerTurn = useRead<Pick<AgentRun, "member_id" | "task_id" | "state">>(context, turnID ? "/api/v1/me/agent-runs/" + id(turnID) : undefined);
   const owner = task.assignment?.member_id;
   const scopeError = attempts.error || ownerTurn.error;
   const scopeLoading = !!attemptPath && (!attempts.data || (!!turnID && !ownerTurn.data));
-  const hasOwnerTurn = !!executionThread && ownerTurn.data?.member_id === owner && !scopeError;
+  const hasOwnerTurn = Boolean(turnID) && ownerTurn.data?.task_id === task.id && ownerTurn.data.member_id === owner && !scopeError;
   const ownerFrozen = currentAttempt?.state === "unknown" || currentAttempt?.state === "cancel_requested" ||
     ownerTurn.data?.state === "unknown" || ownerTurn.data?.state === "cancel_requested";
   const delegationNeedsNewAttempt = task.status === "open" && !ownerFrozen &&
     (terminatedDelegationOwnerState(currentAttempt?.state) || (hasOwnerTurn && terminatedDelegationOwnerState(ownerTurn.data?.state)));
   const policy = useRead<Pick<Policy, "coordinator_member_id" | "enabled" | "allow_preparation" | "discussion_budget">>(context,
-    hasOwnerTurn ? query(channelPath(task) + "/policy", { thread_id: executionThread }) : undefined);
+    hasOwnerTurn ? channelPath(task) + "/policy" : undefined);
   const coordinatorID = policy.data?.coordinator_member_id;
   const canHandBack = hasOwnerTurn && !ownerFrozen && !!coordinatorID && coordinatorID !== owner && context.members.some(member =>
-    member.id === coordinatorID && member.status === "active" && !member.task_id &&
-    (!member.thread_id || member.thread_id === executionThread));
+    member.id === coordinatorID && member.status === "active" && !member.task_id);
   const canDelegate = task.status === "open" && hasOwnerTurn && !ownerFrozen && !delegationNeedsNewAttempt && policy.data?.enabled === true &&
     policy.data.allow_preparation === true && policy.data.discussion_budget > 0;
   const providersWithMCP = new Set<string>();
@@ -126,7 +124,7 @@ export function TaskCollaboration({ context, write, path, task }: {
   }
   const delegateMembers = canDelegate ? context.members.filter(member => member.status === "active" && member.id !== owner &&
     member.provider_id && providersWithMCP.has(member.provider_id) &&
-    (!member.task_id || member.task_id === task.id) && (!member.thread_id || member.thread_id === executionThread) &&
+    (!member.task_id || member.task_id === task.id) &&
     memberAllowsTool(member, "handback_work")) : [];
   const checks = verifications.data?.items.filter(item => item.request_id) ?? [];
   const memberName = (id?: string) => id === "user" ? "本地用户" :
@@ -161,8 +159,8 @@ export function TaskCollaboration({ context, write, path, task }: {
           {delegations.controls}
         </Data>
         {canDelegate && providers.error && <p role="alert">{providers.error}</p>}
-        {delegateMembers.length > 0 && executionThread &&
-          <DelegationForm key={executionThread} context={context} scope={task} members={delegateMembers} path={path} threadID={executionThread} write={write} />}
+        {delegateMembers.length > 0 &&
+          <DelegationForm key={turnID} context={context} scope={task} members={delegateMembers} path={path} write={write} />}
       </section>
       <section aria-label="报告与回交">
         <h4>报告与回交</h4>
@@ -182,7 +180,7 @@ export function TaskCollaboration({ context, write, path, task }: {
           {reports.controls}
         </Data>
         {policy.error && <p role="alert">{policy.error}</p>}
-        {canHandBack && executionThread && <HandbackForm key={executionThread} context={context} scope={task} path={path} threadID={executionThread} write={write} />}
+        {canHandBack && <HandbackForm key={turnID} context={context} scope={task} path={path} write={write} />}
       </section>
       <section aria-label="成员独立验证">
         <h4>成员独立验证</h4>

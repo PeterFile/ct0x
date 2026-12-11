@@ -3,6 +3,7 @@ package platform_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -44,18 +45,21 @@ func TestStructuredInvestigationReportAndAuthority(t *testing.T) {
 	const condition = "export has headers only"
 	for _, tc := range []struct {
 		name, report, stance      string
-		allow, revoke, tool       bool
+		allow, revoke             bool
 		policyChanged, otherGrant bool
 		sourceUnknown             bool
+		receiptOnly, sendOnly     bool
 	}{
 		{name: "Chinese paraphrase", report: "刚刚核对本周的导出文件，CSV 正文一行都没有。", stance: "current_report", allow: true},
-		{name: "English paraphrase from member tool", report: "The new CSV has no data rows below the title row.", stance: "current_report", allow: true, tool: true},
+		{name: "English paraphrase from member tool", report: "The new CSV has no data rows below the title row.", stance: "current_report", allow: true},
+		{name: "Unaddressed receipt creates no investigation", report: "Today the CSV contains no rows.", stance: "current_report", receiptOnly: true},
+		{name: "Unaddressed tool message creates no investigation", report: "Today the CSV contains no rows.", stance: "current_report", sendOnly: true},
 		{name: "Chinese negation", report: "刚才验证导出正文完整，不存在只有表头的问题。", stance: "negated"},
 		{name: "English quote", report: `The customer wrote "export has headers only" but we cannot reproduce it.`, stance: "quoted"},
 		{name: "Chinese historical resolved", report: "上个月导出只有表头，修复后未再出现。", stance: "historical"},
 		{name: "English question", report: "Does the export have only headers?", stance: "question"},
 		{name: "Model unknown", report: "Today the CSV contains no rows.", stance: "unknown"},
-		{name: "Source turn unknown after member tool", report: "Today the CSV contains no rows.", stance: "current_report", tool: true, sourceUnknown: true},
+		{name: "Source turn unknown after member tool", report: "Today the CSV contains no rows.", stance: "current_report", sourceUnknown: true},
 		{name: "Model fabricates evidence", report: "Today the CSV contains no rows.", stance: "fabricated"},
 		{name: "Grant revoked during assessment", report: "Today the CSV contains no rows.", stance: "current_report", revoke: true},
 		{name: "Policy revision changed during assessment", report: "Today the CSV contains no rows.", stance: "current_report", policyChanged: true},
@@ -93,7 +97,7 @@ func TestStructuredInvestigationReportAndAuthority(t *testing.T) {
 			if tc.otherGrant {
 				otherGrant = writeGrant(t, f, reporter.ID, "unrelated investigation root")
 			}
-			topic := f.fixtureTopic(t, "检查报告", "semantic-investigation")
+			topic := f.scope
 			rule := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
 				Investigation: &domain.InvestigationRule{Keywords: []string{condition}, MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}
 			_, err := f.s.SavePolicy(f.ctx, topic, rule, key("semantic rule"))
@@ -101,30 +105,33 @@ func TestStructuredInvestigationReportAndAuthority(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}
-				if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
+				at := time.Now().UTC()
+				receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at}
+				if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
 					return receipt, err
 				}
 				id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 				if err != nil || id.MemberID != reporter.ID {
 					return receipt, err
 				}
-				if !tc.tool {
+				if tc.receiptOnly {
 					receipt.Text = tc.report
 					return receipt, nil
 				}
-				_, err = f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: key("source report").PayloadSHA256,
-					Input: domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "source report"}, Content: tc.report}})
+				report, err := publishInvestigationReport(ctx, f.s, id, tc.report, "source-report")
+				if err != nil || tc.sendOnly {
+					return receipt, err
+				}
 				if tc.sourceUnknown {
 					receipt.State = domain.RunUnknown
 				}
-				return receipt, err
+				return receipt, proposeInvestigation(ctx, f.s, id, report.ID, "proposal")
 			}
 			if err := f.s.Start(f.ctx); err != nil {
 				t.Fatal(err)
 			}
 			sent := requestInvestigationReport(t, f, topic, reporter.ID, "请记录这次看到的现象。", "semantic trigger")
-			if !tc.sourceUnknown {
+			if !tc.sourceUnknown && !tc.receiptOnly && !tc.sendOnly {
 				select {
 				case prompt := <-calls:
 					var input struct {
@@ -166,6 +173,8 @@ func TestStructuredInvestigationReportAndAuthority(t *testing.T) {
 			wantEvents := 3
 			if tc.sourceUnknown {
 				wantEvents = 1
+			} else if tc.receiptOnly || tc.sendOnly {
+				wantEvents = 0
 			}
 			waitFor(t, func() bool {
 				page, err := f.s.History(f.ctx, topic, domain.HistoryQuery{})
@@ -226,6 +235,10 @@ func TestStructuredInvestigationReportAndAuthority(t *testing.T) {
 				if len(tasks.Items) != 0 {
 					t.Fatalf("insufficient semantic or authority evidence created tasks: %+v", tasks.Items)
 				}
+				runs, err := f.s.AgentRuns(f.ctx, topic, worker.ID, domain.PageQuery{})
+				if err != nil || len(runs.Items) != 0 {
+					t.Fatalf("unapproved report woke the investigation worker: %+v, %v", runs.Items, err)
+				}
 				return
 			}
 			if len(tasks.Items) != 1 {
@@ -267,20 +280,33 @@ func TestInvestigationDeduplicatesReportsOverlappingAClosedTask(t *testing.T) {
 	f := newFixtureWithInvestigationClassifier(t, testMessageRouter(fixtureDiscussion), "", classifier)
 	reporter := f.member(t, "报告人", domain.Permanent)
 	worker := f.member(t, "调查人", domain.Permanent)
-	topic := f.fixtureTopic(t, "去重", "overlapping-investigations")
+	topic := f.scope
 	if _, err := f.s.SavePolicy(f.ctx, topic, domain.PolicyInput{Enabled: true, Tier: domain.ReadOnlyCollab, AllowPreparation: true,
 		Investigation: &domain.InvestigationRule{Keywords: []string{"导出为空"}, MemberID: worker.ID}}, key("overlap policy")); err != nil {
 		t.Fatal(err)
 	}
 	var reports atomic.Int64
+	var prior atomic.Pointer[domain.Message]
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}
-		if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
+		at := time.Now().UTC()
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at}
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
 			return receipt, err
 		}
 		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 		if err == nil && id.MemberID == reporter.ID {
-			receipt.Text = []string{first, second, third}[reports.Add(1)-1]
+			current := reports.Add(1)
+			if previous := prior.Load(); previous != nil {
+				if err := proposeInvestigation(ctx, f.s, id, previous.ID, fmt.Sprintf("old-proposal-%d", current)); !errors.Is(err, domain.Forbidden) {
+					return receipt, fmt.Errorf("another turn's report returned %v, want forbidden", err)
+				}
+			}
+			report, err := publishInvestigationReport(ctx, f.s, id, []string{first, second, third}[current-1], fmt.Sprintf("source-%d", current))
+			if err != nil {
+				return receipt, err
+			}
+			prior.Store(&report)
+			return receipt, proposeInvestigation(ctx, f.s, id, report.ID, fmt.Sprintf("proposal-%d", current))
 		}
 		return receipt, err
 	}
@@ -308,7 +334,7 @@ func TestInvestigationDeduplicatesReportsOverlappingAClosedTask(t *testing.T) {
 	}
 	waitFor(t, func() bool {
 		return f.db.View(f.ctx, func(r domain.Reader) error {
-			active, err := r.ActiveTopicTasks(topic)
+			active, err := r.ActiveTasks(topic)
 			if err == nil && len(active) > 0 {
 				return domain.Unavailable
 			}
@@ -335,60 +361,61 @@ func TestInvestigationDeduplicatesReportsOverlappingAClosedTask(t *testing.T) {
 	})
 }
 
-func TestInvestigationActiveSourceLeavesOtherTopicsRunnable(t *testing.T) {
+func TestInvestigationActiveSourceLeavesOtherChannelsRunnable(t *testing.T) {
 	f := newFixture(t)
 	running := f.member(t, "仍运行的报告人", domain.Permanent)
-	finished := f.member(t, "已完成的报告人", domain.Permanent)
-	worker := f.member(t, "调查人", domain.Permanent)
-	early := f.fixtureTopic(t, "等待来源", "running-investigation-source")
-	late := f.fixtureTopic(t, "可调查来源", "finished-investigation-source")
-	rule := domain.PolicyInput{Enabled: true, Tier: domain.ReadOnlyCollab, AllowPreparation: true,
-		Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue}, MemberID: worker.ID}}
-	for _, topic := range []domain.Scope{early, late} {
-		if _, err := f.s.SavePolicy(f.ctx, topic, rule, key("topic policy "+string(topic.ThreadID))); err != nil {
+	other := sliceChannel(t, f, false)
+	finished := other.member(t, "已完成的报告人", domain.Permanent)
+	for _, channel := range []fixture{f, other} {
+		worker := channel.member(t, "调查人", domain.Permanent)
+		rule := domain.PolicyInput{Enabled: true, Tier: domain.ReadOnlyCollab, AllowPreparation: true,
+			Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue}, MemberID: worker.ID}}
+		if _, err := f.s.SavePolicy(f.ctx, channel.scope, rule, key("channel investigation policy")); err != nil {
 			t.Fatal(err)
 		}
 	}
 	sent := make(chan struct{}, 1)
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process}
-		if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
+		at := time.Now().UTC()
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &at}
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
 			return receipt, err
 		}
 		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 		if err != nil {
 			return receipt, err
 		}
-		switch id.MemberID {
-		case running.ID:
-			_, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolSendMessage, PayloadSHA256: key("active report").PayloadSHA256,
-				Input: domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "active report"}, Content: capacityClue}})
+		if id.MemberID == running.ID || id.MemberID == finished.ID {
+			report, err := publishInvestigationReport(ctx, f.s, id, capacityClue, "isolation-report")
 			if err != nil {
 				return receipt, err
 			}
+			if err := proposeInvestigation(ctx, f.s, id, report.ID, "isolation-proposal"); err != nil {
+				return receipt, err
+			}
+		}
+		if id.MemberID == running.ID {
 			sent <- struct{}{}
 			<-ctx.Done()
 			receipt.State = domain.RunUnknown
-		case finished.ID:
-			receipt.Text = capacityClue
 		}
 		return receipt, nil
 	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	requestInvestigationReport(t, f, early, running.ID, "记录仍在检查的报告。", "active source")
+	requestInvestigationReport(t, f, f.scope, running.ID, "记录仍在检查的报告。", "active source")
 	select {
 	case <-sent:
 	case <-time.After(4 * time.Second):
 		t.Fatal("the first tool report did not persist")
 	}
-	requestInvestigationReport(t, f, late, finished.ID, "记录已完成的报告。", "finished source")
+	requestInvestigationReport(t, other, other.scope, finished.ID, "记录已完成的报告。", "finished source")
 	waitFor(t, func() bool {
-		page, err := f.s.Tasks(f.ctx, late, domain.PageQuery{})
+		page, err := f.s.Tasks(f.ctx, other.scope, domain.PageQuery{})
 		return err == nil && len(page.Items) == 1
 	})
-	if page, err := f.s.Tasks(f.ctx, early, domain.PageQuery{}); err != nil || len(page.Items) != 0 {
+	if page, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{}); err != nil || len(page.Items) != 0 {
 		t.Fatalf("running source created a task: %+v, %v", page.Items, err)
 	}
 }

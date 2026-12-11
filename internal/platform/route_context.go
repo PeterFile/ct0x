@@ -2,145 +2,69 @@ package platform
 
 import (
 	"errors"
-	"slices"
+	"strconv"
 	"strings"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
-const routeInputTokenBudget = 8 * 1024
-
-func (snap *routeSnapshot) loadRecentContext(r domain.Reader, active domain.Scope, message string, quotedSource domain.Message) error {
-	base, err := snap.modelRequest(message)
+func (snap *routeSnapshot) loadRecentContext(r domain.Reader, source, quote domain.Message) error {
+	page, err := modelHistory(r, source.Scope, domain.HistoryQuery{
+		PageQuery:   domain.PageQuery{Limit: routeproposal.MaxRecentMessages, Before: strconv.FormatInt(source.Sequence, 10)},
+		SourceKinds: []domain.SourceKind{domain.SourceUser, domain.SourceMember},
+	})
 	if err != nil {
-		return nil
+		return err
 	}
-	used := base.EstimatedInputTokens()
-	available := routeInputTokenBudget - used
-	if available <= 0 {
-		return nil
+	if quote.SourceKind == domain.SourceUser && quote.SenderID == domain.LocalUser {
+		snap.TextSources = append(snap.TextSources, routeTextSource{ID: quote.ID, Text: clipRouteText(quote.Content, routeproposal.MaxQuoteBytes, 0)})
 	}
-	context := routeContextCollector{snapshot: snap, message: message, used: used}
-	var otherTopics []domain.ID
-	if snap.ExplicitThread == "" {
-		for _, topic := range snap.Topics {
-			if topic.ID != active.ThreadID {
-				otherTopics = append(otherTopics, topic.ID)
-			}
+	for _, m := range page.Items {
+		body := clipRouteText(m.Content, routeproposal.MaxQuoteBytes, 0)
+		if body == "" {
+			continue
+		}
+		snap.RecentContext = append(snap.RecentContext, routeContextSource{ID: m.ID, Text: body, Kind: m.SourceKind})
+		if m.SourceKind == domain.SourceUser && m.SenderID == domain.LocalUser && m.ID != quote.ID {
+			snap.TextSources = append(snap.TextSources, routeTextSource{ID: m.ID, Text: body})
 		}
 	}
-
-	if active.ThreadID != "" {
-		activeLimit := routeInputTokenBudget
-		if len(otherTopics) != 0 {
-			activeLimit -= available / 4
-		}
-		context.limit = used + (activeLimit-used)*2/3
-		context.userSources = true
-		if localRouteTextInScope(active, quotedSource) {
-			if _, err := context.append(r, active, quotedSource); err != nil {
-				return err
-			}
-		}
-		if err := context.load(r, active, domain.SourceUser); err != nil {
+	for {
+		_, err := snap.modelRequest(source.Content)
+		if !errors.Is(err, routeproposal.ErrInputTooLarge) || len(snap.RecentContext) == 0 {
 			return err
 		}
-		context.userSources = false
-		context.limit = activeLimit
-		if err := context.load(r, active, domain.SourceMember); err != nil {
-			return err
-		}
-	}
-
-	for i, topicID := range otherTopics {
-		context.limit = context.used + (routeInputTokenBudget-context.used)/(len(otherTopics)-i)
-		other := domain.Scope{ProjectID: active.ProjectID, ChannelID: active.ChannelID, ThreadID: topicID}
-		if err := context.load(r, other, domain.SourceUser, domain.SourceMember); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-type routeContextCollector struct {
-	snapshot    *routeSnapshot
-	message     string
-	used, limit int
-	userSources bool
-}
-
-func (c *routeContextCollector) load(r domain.Reader, scope domain.Scope, kinds ...domain.SourceKind) error {
-	query := domain.HistoryQuery{PageQuery: domain.PageQuery{Limit: 32}, SourceKinds: kinds}
-	if !c.userSources {
-		query.Before = c.snapshot.ContextBefore
-	}
-	for c.used < c.limit {
-		page, err := modelHistory(r, scope, query)
-		if err != nil {
-			return err
-		}
-		for _, item := range page.Items {
-			if item.ID == c.snapshot.Quote.ID || (item.SourceKind == domain.SourceUser && !localRouteTextInScope(scope, item)) {
-				continue
-			}
-			added, err := c.append(r, scope, item)
-			if err != nil || !added {
-				return err
-			}
-		}
-		query.Before = page.NextCursor
-		if query.Before == "" {
-			break
-		}
-	}
-	return nil
-}
-
-func (c *routeContextCollector) append(r domain.Reader, scope domain.Scope, message domain.Message) (bool, error) {
-	snap := c.snapshot
-	text := strings.TrimSpace(message.Content)
-	if text == "" {
-		return true, nil
-	}
-	source := routeTextSource{ID: message.ID}
-	topic := scope.ThreadID
-	if !slices.ContainsFunc(snap.Topics, func(candidate routeTopic) bool { return candidate.ID == topic }) {
-		topic = ""
-	}
-	maxBytes := min(len(text), routeproposal.MaxInputBytes)
-	for maxBytes > 0 {
-		source.Text = clipRouteText(text, maxBytes, 0)
-		if source.Text == "" {
-			return false, nil
-		}
-		var stored *routeTextSource
-		if c.userSources {
-			snap.TextSources = append(snap.TextSources, source)
-			stored = &snap.TextSources[len(snap.TextSources)-1]
-		} else {
-			snap.RecentContext = append(snap.RecentContext, routeContextSource{routeTextSource: source, TopicID: topic, Kind: message.SourceKind})
-			stored = &snap.RecentContext[len(snap.RecentContext)-1].routeTextSource
-		}
-		request, err := snap.modelRequest(c.message)
-		if tokens := request.EstimatedInputTokens(); err == nil && tokens <= c.limit {
-			revision, err := r.MessageRouteCorrectionRevision(scope, message.ID)
-			if err != nil {
-				return false, err
-			}
-			stored.Revision = revision
-			c.used = tokens
-			return true, nil
-		}
-		if c.userSources {
+		last := snap.RecentContext[len(snap.RecentContext)-1]
+		snap.RecentContext = snap.RecentContext[:len(snap.RecentContext)-1]
+		if len(snap.TextSources) > 0 && snap.TextSources[len(snap.TextSources)-1].ID == last.ID {
 			snap.TextSources = snap.TextSources[:len(snap.TextSources)-1]
-		} else {
-			snap.RecentContext = snap.RecentContext[:len(snap.RecentContext)-1]
 		}
-		if err != nil && !errors.Is(err, routeproposal.ErrInputTooLarge) {
-			return false, err
-		}
-		maxBytes = len(source.Text) / 2
 	}
-	return false, nil
+}
+
+func (snap routeSnapshot) matchesTaskText(p routeproposal.Proposal, current string) bool {
+	lookup := func(id domain.ID) string {
+		for _, source := range snap.TextSources {
+			if source.ID == id {
+				return source.Text
+			}
+		}
+		return ""
+	}
+	if p.ObjectiveMessageID != "" && (p.Intent != routeproposal.NewWork && p.Intent != routeproposal.ContinueTask ||
+		strings.TrimSpace(lookup(p.ObjectiveMessageID)) == "") {
+		return false
+	}
+	if p.Acceptance == nil {
+		return true
+	}
+	if !routeproposal.CanProposeCriterion(p.Intent) {
+		return false
+	}
+	body := current
+	if p.Acceptance.MessageID != "" {
+		body = lookup(p.Acceptance.MessageID)
+	}
+	return routeproposal.CriterionMatchesSource(p.Acceptance.Quote, body)
 }

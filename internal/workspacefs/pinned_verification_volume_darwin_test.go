@@ -27,7 +27,7 @@ func TestDarwinSealWorktreeVolumeVerification(t *testing.T) {
 	for _, dir := range []string{volumes, source, store, materializations} {
 		must(t, os.Mkdir(dir, 0700))
 	}
-	binding := PinnedVerificationBinding{Scope: domain.Scope{ProjectID: "project", ChannelID: "channel", ThreadID: "thread"},
+	binding := PinnedVerificationBinding{Scope: domain.Scope{ProjectID: "project", ChannelID: "channel"},
 		TaskID: "task", AttemptID: "attempt"}
 	var volume WorktreeVolume
 	detached := false

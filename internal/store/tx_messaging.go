@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -8,68 +9,32 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const threadSelect = `SELECT id, project_id, channel_id, topic_key, title, issue_id, status,
-	COALESCE(origin_message_id,''), created_at FROM threads WHERE project_id=? AND channel_id=?`
+const contextFactScope = `f.project_id=?1 AND f.channel_id=?2 AND f.task_id=?3`
 
-func scanThread(s scanner) (t domain.Thread, err error) {
-	err = s.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.TopicKey, &t.Title, &t.IssueID,
-		&t.Status, &t.OriginMessageID, when(&t.CreatedAt))
-	return
-}
-
-func (r repository) Threads(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Thread], error) {
-	query, args := scopedRead(threadSelect, s, "id", s.ProjectID, s.ChannelID)
-	return readPage(r, scanThread, q, func(t domain.Thread) []string { return []string{t.TopicKey, string(t.ID)} },
-		query, "topic_key, id", args...)
-}
-
-func (r repository) Thread(s domain.Scope, id domain.ID) (domain.Thread, error) {
-	query, args := scopedRead(threadSelect+` AND id=?`, s, "id", s.ProjectID, s.ChannelID, id)
-	return readOne(r, scanThread, query, args...)
-}
-
-func (r repository) ThreadByKey(s domain.Scope, key string) (domain.Thread, error) {
-	query, args := scopedRead(threadSelect+` AND topic_key=?`, s, "id", s.ProjectID, s.ChannelID, key)
-	return readOne(r, scanThread, query, args...)
-}
-
-func (r repository) SaveThread(t domain.Thread) error {
-	err := r.change(`INSERT INTO threads(id,project_id,channel_id,topic_key,title,issue_id,status,origin_message_id,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET topic_key=excluded.topic_key,title=excluded.title,
-		issue_id=excluded.issue_id,status=excluded.status WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id`,
-		domain.NotFound, t.ID, t.ProjectID, t.ChannelID, t.TopicKey, t.Title, t.IssueID, t.Status, nullZero(t.OriginMessageID), stamp(t.CreatedAt))
-	if err == nil {
-		*r.searchDirty = true
-	}
-	return err
-}
-
-const threadFactScope = `f.project_id=?1 AND f.channel_id=?2 AND f.thread_id=?3 AND f.task_id=?4`
-
-const threadFactSource = `JOIN messages m ON m.sequence=f.source_sequence AND m.project_id=f.project_id AND m.channel_id=f.channel_id
+const contextFactSource = `JOIN messages m ON m.sequence=f.source_sequence AND m.project_id=f.project_id AND m.channel_id=f.channel_id
 	AND (f.source_message_id IS NULL OR m.id=f.source_message_id)`
 
-func (r repository) ThreadState(s domain.Scope, task domain.ID) ([]domain.ThreadFact, error) {
-	return r.currentThreadFacts(s, task, "f.content", ` WHERE `+effectiveThread+`=?3`)
+func (r repository) ContextFacts(s domain.Scope, task domain.ID) ([]domain.ContextFact, error) {
+	return r.currentContextFacts(s, task, "f.content", "")
 }
 
-func (r repository) DirectoryConstraintSources(s domain.Scope, task domain.ID) ([]domain.ThreadFact, error) {
-	return r.currentThreadFacts(s, task, "''", " WHERE f.kind='constraint'")
+func (r repository) DirectoryConstraintSources(s domain.Scope, task domain.ID) ([]domain.ContextFact, error) {
+	return r.currentContextFacts(s, task, "''", " WHERE f.kind='constraint'")
 }
 
-func (r repository) currentThreadFacts(s domain.Scope, task domain.ID, textField, filter string) ([]domain.ThreadFact, error) {
-	return readList(r, func(row scanner) (f domain.ThreadFact, err error) {
-		err = row.Scan(&f.ProjectID, &f.ChannelID, &f.ThreadID, &f.TaskID, &f.TaskRevision, &f.Revision, &f.Kind, &f.Content,
+func (r repository) currentContextFacts(s domain.Scope, task domain.ID, textField, filter string) ([]domain.ContextFact, error) {
+	return readList(r, func(row scanner) (f domain.ContextFact, err error) {
+		err = row.Scan(&f.ProjectID, &f.ChannelID, &f.TaskID, &f.TaskRevision, &f.Revision, &f.Kind, &f.Content,
 			&f.SourceMessageID, &f.SourceSequence, &f.CoveredThroughMessageID, &f.CoveredThroughSequence, when(&f.ConfirmedAt), &f.Slot)
 		return
 	}, `WITH current_version(task_revision) AS MATERIALIZED (
-		SELECT 0 WHERE ?4=''
+		SELECT 0 WHERE ?3=''
 		UNION ALL
-		SELECT t.revision FROM tasks t JOIN task_thread_links l ON l.task_id=t.id AND l.project_id=t.project_id AND l.channel_id=t.channel_id
-		WHERE t.project_id=?1 AND t.channel_id=?2 AND l.thread_id=?3 AND t.id=?4
+		SELECT t.revision FROM tasks t
+		WHERE t.project_id=?1 AND t.channel_id=?2 AND t.id=?3
 	), heads AS MATERIALIZED (
-		SELECT f.task_revision,f.revision,f.slot,f.kind FROM thread_state_revisions f INDEXED BY idx_thread_state_head
-		WHERE `+threadFactScope+` AND f.is_head=1 AND f.task_revision<=(SELECT task_revision FROM current_version)
+		SELECT f.task_revision,f.revision,f.slot,f.kind FROM context_facts f INDEXED BY idx_context_fact_head
+		WHERE `+contextFactScope+` AND f.is_head=1 AND f.task_revision<=(SELECT task_revision FROM current_version)
 	), active_constraints AS MATERIALIZED (
 		SELECT COALESCE(MAX(revision) FILTER (WHERE slot=1 AND kind='constraint'),0) AS replacement,
 			MAX(revision) FILTER (WHERE slot=4 AND kind='constraint' AND task_revision<=1) AS initial_addition
@@ -85,15 +50,15 @@ func (r repository) currentThreadFacts(s domain.Scope, task domain.ID, textField
 		SELECT task_revision,revision FROM heads WHERE slot=4 AND kind='constraint' AND task_revision>1
 		AND revision>(SELECT replacement FROM active_constraints)
 		UNION ALL
-		SELECT f.task_revision,f.revision FROM active_constraints b CROSS JOIN thread_state_revisions f ON `+threadFactScope+`
-		AND f.task_revision=CASE WHEN ?4='' THEN 0 ELSE 1 END AND f.revision>b.replacement AND f.revision<=b.initial_addition
+		SELECT f.task_revision,f.revision FROM active_constraints b CROSS JOIN context_facts f ON `+contextFactScope+`
+		AND f.task_revision=CASE WHEN ?3='' THEN 0 ELSE 1 END AND f.revision>b.replacement AND f.revision<=b.initial_addition
 		WHERE f.slot=4 AND f.kind='constraint'
 	)
-	SELECT f.project_id,f.channel_id,f.thread_id,f.task_id,(SELECT task_revision FROM current_version),f.revision,f.kind,`+textField+`,COALESCE(f.source_message_id,''),
+	SELECT f.project_id,f.channel_id,f.task_id,(SELECT task_revision FROM current_version),f.revision,f.kind,`+textField+`,COALESCE(f.source_message_id,''),
 		f.source_sequence,COALESCE(f.covered_through_message_id,''),COALESCE(f.covered_through_sequence,0),f.confirmed_at,f.slot
-	FROM current_facts k CROSS JOIN thread_state_revisions f ON `+threadFactScope+` AND f.task_revision=k.task_revision AND f.revision=k.revision
-	`+threadFactSource+filter+` ORDER BY f.revision DESC`,
-		s.ProjectID, s.ChannelID, s.ThreadID, task)
+	FROM current_facts k CROSS JOIN context_facts f ON `+contextFactScope+` AND f.task_revision=k.task_revision AND f.revision=k.revision
+	`+contextFactSource+filter+` ORDER BY f.revision DESC`,
+		s.ProjectID, s.ChannelID, task)
 }
 
 func (r repository) TaskFactHead(s domain.Scope, task domain.ID) (domain.TaskFactHead, error) {
@@ -101,72 +66,122 @@ func (r repository) TaskFactHead(s domain.Scope, task domain.ID) (domain.TaskFac
 		err = row.Scan(&h.TaskRevision, &h.Revision, &h.ConstraintRevision, &h.Constraint)
 		return
 	}, `WITH latest AS MATERIALIZED (
-		SELECT f.task_revision,f.revision,f.kind,f.is_head FROM thread_state_revisions f WHERE `+threadFactScope+`
+		SELECT f.task_revision,f.revision,f.kind,f.is_head FROM context_facts f WHERE `+contextFactScope+`
 		ORDER BY f.task_revision DESC,f.revision DESC LIMIT 1
 	), prior_constraint AS MATERIALIZED (
-		SELECT f.revision,CASE WHEN `+effectiveThread+`=?3 THEN f.content END AS content
-		FROM thread_state_revisions f `+threadFactSource+`
-		WHERE `+threadFactScope+` AND f.kind='constraint' AND (f.slot=1 OR `+effectiveThread+`=?3)
+		SELECT f.revision,f.content
+		FROM context_facts f `+contextFactSource+`
+		WHERE `+contextFactScope+` AND f.kind='constraint'
 		ORDER BY f.task_revision DESC,f.revision DESC LIMIT 1
 	)
 	SELECT COALESCE((SELECT task_revision FROM latest WHERE kind='constraint' AND is_head=1),0),COALESCE((SELECT revision FROM latest),0),
 		COALESCE((SELECT revision FROM prior_constraint WHERE content IS NOT NULL),0),COALESCE((SELECT content FROM prior_constraint),'')`,
-		s.ProjectID, s.ChannelID, s.ThreadID, task)
+		s.ProjectID, s.ChannelID, task)
 }
 
-func (r repository) InsertThreadFact(f domain.ThreadFact) error {
+func (r repository) InsertContextFact(f domain.ContextFact) error {
 	if f.TaskID == "" && f.Revision > 0 {
-		err := r.tx.QueryRowContext(r.ctx, `SELECT MAX(?5,COALESCE((SELECT f.revision FROM thread_state_revisions f
-			WHERE `+threadFactScope+` AND f.task_revision=0 ORDER BY f.revision DESC LIMIT 1),0)+1)`,
-			f.ProjectID, f.ChannelID, f.ThreadID, f.TaskID, f.Revision).Scan(&f.Revision)
+		err := r.tx.QueryRowContext(r.ctx, `SELECT MAX(?4,COALESCE((SELECT f.revision FROM context_facts f
+			WHERE `+contextFactScope+` AND f.task_revision=0 ORDER BY f.revision DESC LIMIT 1),0)+1)`,
+			f.ProjectID, f.ChannelID, f.TaskID, f.Revision).Scan(&f.Revision)
 		if err != nil {
 			return dbError(err)
 		}
 	}
-	if err := r.exec(`UPDATE thread_state_revisions SET is_head=0
-		WHERE project_id=? AND channel_id=? AND thread_id=? AND task_id=? AND task_revision=? AND slot=? AND is_head=1 AND revision<?`,
-		f.ProjectID, f.ChannelID, f.ThreadID, f.TaskID, f.TaskRevision, f.Slot, f.Revision); err != nil {
+	if err := r.exec(`UPDATE context_facts SET is_head=0
+		WHERE project_id=? AND channel_id=? AND task_id=? AND task_revision=? AND slot=? AND is_head=1 AND revision<?`,
+		f.ProjectID, f.ChannelID, f.TaskID, f.TaskRevision, f.Slot, f.Revision); err != nil {
 		return err
 	}
-	return r.change(`INSERT INTO thread_state_revisions(project_id,channel_id,thread_id,task_id,task_revision,revision,is_head,slot,
-		kind,content,source_id,source_message_id,source_sequence,confirmed_at,covered_through_message_id,covered_through_sequence,
-		confirmed_at_correction_tip)
-		SELECT ?,?,?, ?,?,?,1,?, ?,?,m.id,?,?,?, ?,?,
-		COALESCE((SELECT MAX(sequence) FROM thread_corrections c WHERE c.project_id=m.project_id AND c.channel_id=m.channel_id),0)
+	return r.change(`INSERT INTO context_facts(project_id,channel_id,task_id,task_revision,revision,is_head,slot,
+		kind,content,source_id,source_message_id,source_sequence,confirmed_at,covered_through_message_id,covered_through_sequence)
+		SELECT ?,?,?, ?,?,1,?, ?,?,m.id,?,?,?, ?,?
 		FROM messages m WHERE m.sequence=? AND m.project_id=? AND m.channel_id=? AND (? IS NULL OR m.id=?)
 		AND (? IS NULL OR EXISTS(SELECT 1 FROM messages covered WHERE covered.sequence=? AND covered.id=?
-		AND covered.project_id=m.project_id AND covered.channel_id=m.channel_id AND covered.thread_id=?))`,
-		domain.Invalid, f.ProjectID, f.ChannelID, f.ThreadID, f.TaskID, f.TaskRevision, f.Revision, f.Slot, f.Kind, f.Content,
+		AND covered.project_id=m.project_id AND covered.channel_id=m.channel_id))`,
+		domain.Invalid, f.ProjectID, f.ChannelID, f.TaskID, f.TaskRevision, f.Revision, f.Slot, f.Kind, f.Content,
 		nullZero(f.SourceMessageID), f.SourceSequence, stamp(f.ConfirmedAt), nullZero(f.CoveredThroughMessageID),
 		nullZero(f.CoveredThroughSequence), f.SourceSequence, f.ProjectID, f.ChannelID, nullZero(f.SourceMessageID), f.SourceMessageID,
-		nullZero(f.CoveredThroughSequence), f.CoveredThroughSequence, f.CoveredThroughMessageID, f.ThreadID)
+		nullZero(f.CoveredThroughSequence), f.CoveredThroughSequence, f.CoveredThroughMessageID)
 }
 
-const effectiveThread = `COALESCE((SELECT c.effective_thread_id FROM thread_corrections c
-	WHERE c.project_id=m.project_id AND c.channel_id=m.channel_id AND c.target_message_id=m.id
-	AND c.previous_thread_id<>c.effective_thread_id ORDER BY c.sequence DESC LIMIT 1),m.thread_id)`
+const messageRecipientIDs = `json((SELECT json_group_array(recipients.recipient_member_id)
+	FROM (SELECT d.recipient_member_id FROM deliveries d WHERE d.message_id=m.id ORDER BY d.recipient_member_id) recipients))`
 
-const messageColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.thread_id,m.sender_id,m.source_kind,m.content,
-	COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,` + effectiveThread + `,m.created_at,
-    COALESCE((SELECT a.payload_json->'route' FROM audit_events a INDEXED BY idx_audit_events_entity
-        WHERE a.entity_type='message_route' AND a.entity_id=m.id AND a.project_id=m.project_id
-          AND a.channel_id=m.channel_id AND a.event_type='chat_route_receipt' ORDER BY a.seq DESC LIMIT 1),'null')`
+const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
+	WHEN t.state='unknown' AND w.state IN ('pending','claimed') THEN 4
+	WHEN w.state='claimed' THEN 3
+	WHEN w.state='pending' THEN 2
+	WHEN w.state IN ('settled','suppressed') THEN 1 END)
+	WHEN 4 THEN 'awaiting_reconciliation'
+	WHEN 3 THEN 'processing'
+	WHEN 2 THEN 'queued'
+	WHEN 1 THEN 'settled' END
+	FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
+	LEFT JOIN turns t ON t.project_id=w.project_id AND t.channel_id=w.channel_id AND t.member_id=w.member_id
+		AND t.task_id IS w.task_id AND t.state IN ('starting','running','cancel_requested','unknown')
+	WHERE d.message_id=m.id),'')`
+
+const messageBaseColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.sender_id,m.source_kind,m.content,`
+
+const messageContextColumns = `COALESCE(m.task_id,''),
+	m.recipient_member_ids_json,m.created_at,(m.command_source_id='hold_work:'||m.id),
+	COALESCE((SELECT json_object(
+		'status',CASE
+			WHEN s.state IN ('pending','sending','unknown') THEN 'pending'
+			WHEN s.state='rejected' AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=m.id) THEN 'unavailable'
+			ELSE 'resolved' END,
+		'recipient_member_ids',json_array(s.member_id),'steer_state',s.state,
+		'queue_state',` + messageQueueState + `)
+		FROM message_steers s WHERE s.message_id=m.id),
+	(SELECT json_object(
+		'status',CASE i.state WHEN 'routed' THEN 'resolved' ELSE i.state END,
+		'detail',i.detail,'recipient_member_ids',` + messageRecipientIDs + `,'queue_state',` + messageQueueState + `)
+		FROM channel_dispatch_intents i
+		WHERE i.message_id=m.id AND i.input_json IS NOT NULL
+		ORDER BY i.created_at DESC,i.source_id DESC LIMIT 1),'null')`
+
+const messageColumns = messageBaseColumns + `COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,` + messageContextColumns
+
+const taskMessageColumns = messageBaseColumns + `
+	COALESCE(quote_link.message_id,''),
+	CASE WHEN quote_link.message_id IS NULL THEN '' ELSE m.quote_excerpt END,
+	CASE WHEN quote_link.message_id IS NULL THEN '' ELSE m.quoted_source_kind END,` + messageContextColumns
+
+const taskQuoteLink = ` LEFT JOIN task_message_links quote_link
+	ON quote_link.task_id=l.task_id AND quote_link.message_id=m.reply_to_message_id
+	AND quote_link.project_id=l.project_id AND quote_link.channel_id=l.channel_id`
 
 const messageSelect = `SELECT ` + messageColumns + ` FROM messages m`
 
-func scanMessage(s scanner) (m domain.Message, err error) {
-	err = s.Scan(&m.ID, &m.Sequence, &m.ProjectID, &m.ChannelID, &m.ThreadID, &m.SenderID, &m.SourceKind, &m.Content,
-		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.EffectiveThreadID, when(&m.CreatedAt), jsonInto(&m.Route))
+func scanMessage(row scanner) (domain.Message, error) {
+	return scanMessageFields(row, nil)
+}
+
+func scanMessageFields(row scanner, fields []any) (m domain.Message, err error) {
+	err = row.Scan(append(fields, &m.ID, &m.Sequence, &m.ProjectID, &m.ChannelID, &m.SenderID, &m.SourceKind, &m.Content,
+		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.TaskID,
+		jsonInto(&m.RecipientMemberIDs), when(&m.CreatedAt), &m.WorkHold, jsonInto(&m.Route))...)
 	return
 }
 
 func (r repository) Message(s domain.Scope, id domain.ID) (domain.Message, error) {
-	query, args := scopedRead(messageSelect+` WHERE m.project_id=? AND m.channel_id=? AND m.id=?`, s, effectiveThread, s.ProjectID, s.ChannelID, id)
-	return readOne(r, scanMessage, query, args...)
+	return readOne(r, scanMessage, messageSelect+` WHERE m.project_id=? AND m.channel_id=? AND m.id=?`, s.ProjectID, s.ChannelID, id)
 }
 
 func (r repository) History(s domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
-	query, args, err := historyStatement(s, q)
+	return r.history(s, "", q)
+}
+
+func (r repository) TaskHistory(s domain.Scope, task domain.ID, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+	if task == "" {
+		return domain.Page[domain.Message]{}, domain.Invalid
+	}
+	return r.history(s, task, q)
+}
+
+func (r repository) history(s domain.Scope, task domain.ID, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+	query, args, err := historyStatement(s, q, task)
 	if err != nil {
 		return domain.Page[domain.Message]{}, err
 	}
@@ -185,24 +200,30 @@ func (r repository) History(s domain.Scope, q domain.HistoryQuery) (domain.Page[
 	return page, err
 }
 
-func historyStatement(s domain.Scope, q domain.HistoryQuery) (string, []any, error) {
+func historyStatement(s domain.Scope, q domain.HistoryQuery, tasks ...domain.ID) (string, []any, error) {
 	table, match := historySearchMatch(s, q)
 	from, sequence := ` FROM messages m`, `m.sequence`
 	if table != "" {
 		sequence = table + ".rowid"
 		from = ` FROM ` + table + ` CROSS JOIN messages m ON m.sequence=` + sequence
 	}
-	query := `SELECT ` + messageColumns + from + ` WHERE m.project_id=? AND m.channel_id=?`
-	args := []any{s.ProjectID, s.ChannelID}
+	columns := messageColumns
+	var args []any
+	if len(tasks) != 0 && tasks[0] != "" {
+		columns = taskMessageColumns
+		from += ` JOIN task_message_links l ON l.task_id=? AND l.message_id=m.id
+			AND l.project_id=m.project_id AND l.channel_id=m.channel_id` + taskQuoteLink
+		args = append(args, tasks[0])
+	}
+	query := `SELECT ` + columns + from + ` WHERE m.project_id=? AND m.channel_id=?`
+	args = append(args, s.ProjectID, s.ChannelID)
 	if table != "" {
 		query += ` AND ` + table + ` MATCH ?`
 		args = append(args, match)
 	}
-	if s.ThreadID != "" {
-		query += ` AND (m.thread_id=? OR m.id IN (SELECT target_message_id FROM thread_corrections
-			WHERE project_id=? AND channel_id=? AND effective_thread_id=? AND previous_thread_id<>effective_thread_id))
-			AND ` + effectiveThread + `=?`
-		args = append(args, s.ThreadID, s.ProjectID, s.ChannelID, s.ThreadID, s.ThreadID)
+	if q.ThroughSequence > 0 {
+		query += ` AND ` + sequence + `<=?`
+		args = append(args, q.ThroughSequence)
 	}
 	if len(q.SourceKinds) != 0 {
 		query += ` AND m.source_kind IN (` + placeholders(len(q.SourceKinds)) + `)`
@@ -247,17 +268,17 @@ func historySearchMatch(s domain.Scope, q domain.HistoryQuery) (table, match str
 
 func (r repository) PreparationNotices(s domain.Scope, ids []domain.ID) ([]domain.PreparationNotice, error) {
 	return readList(r, func(row scanner) (n domain.PreparationNotice, err error) {
-		err = row.Scan(&n.MessageID, &n.EffectiveThreadID, &n.Title, &n.Description, &n.Acceptance)
+		err = row.Scan(&n.MessageID, &n.Title, &n.Description, &n.Acceptance)
 		return
-	}, `SELECT m.id,`+effectiveThread+`,a.objective,COALESCE(src.payload_json->>'preparation_description',''),a.acceptance
+	}, `SELECT m.id,a.objective,COALESCE(src.payload_json->>'preparation_description',''),a.acceptance
 		FROM json_each(?) ids
 		CROSS JOIN messages m ON m.id=ids.value AND m.project_id=? AND m.channel_id=? AND m.source_kind='member'
 		JOIN deliveries d ON d.message_id=m.id AND d.project_id=m.project_id AND d.channel_id=m.channel_id
-			AND d.thread_id=m.thread_id AND d.recipient_member_id=m.sender_id
+			AND d.recipient_member_id=m.sender_id
 		JOIN wakeups w ON w.delivery_id=d.id AND w.project_id=d.project_id AND w.channel_id=d.channel_id
-			AND w.thread_id=d.thread_id AND w.member_id=d.recipient_member_id AND w.reason='authorized_work'
+			AND w.member_id=d.recipient_member_id AND w.reason='authorized_work'
 		JOIN mandates a ON a.task_id=w.task_id AND a.project_id=w.project_id AND a.channel_id=w.channel_id
-			AND a.thread_id=w.thread_id AND a.origin_message_id=m.id AND a.assignee_member_id=w.member_id
+			AND a.origin_message_id=m.id AND a.assignee_member_id=w.member_id
 			AND a.routing_reason='task_split' AND a.authority_generation=1 AND a.authority_kind=?
 		LEFT JOIN audit_events src INDEXED BY idx_audit_events_entity ON src.entity_type='message' AND src.entity_id=m.id AND src.project_id=m.project_id
 			AND src.channel_id=m.channel_id AND src.event_type=? AND src.actor_id=?`,
@@ -271,12 +292,11 @@ func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {
 	if m.WorkHold {
 		commandSourceID = workHoldSourcePrefix + string(m.ID)
 	}
-	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,thread_id,sender_id,source_kind,
+	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO messages(sequence,id,project_id,channel_id,task_id,recipient_member_ids_json,sender_id,source_kind,
 		command_source_id,content,reply_to_message_id,quote_excerpt,quoted_source_kind,created_at)
-		VALUES((SELECT value+1 FROM sequence_high_water WHERE name='messages'),?,?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
-		m.ID, m.ProjectID, m.ChannelID, m.ThreadID, m.SenderID, m.SourceKind, commandSourceID, m.Content, nullZero(m.ReplyToMessageID),
+		VALUES((SELECT value+1 FROM sequence_high_water WHERE name='messages'),?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING sequence`,
+		m.ID, m.ProjectID, m.ChannelID, nullZero(m.TaskID), jsonArray(m.RecipientMemberIDs), m.SenderID, m.SourceKind, commandSourceID, m.Content, nullZero(m.ReplyToMessageID),
 		m.QuoteExcerpt, m.QuotedSourceKind, stamp(m.CreatedAt)).Scan(&m.Sequence)
-	m.EffectiveThreadID = m.ThreadID
 	if err == nil {
 		*r.searchDirty = true
 	}
@@ -284,41 +304,24 @@ func (r repository) InsertMessage(m domain.Message) (domain.Message, error) {
 }
 
 func (r repository) InvestigationSourceBlocked(s domain.Scope, source domain.ID, trigger domain.Message) (bool, error) {
-	return readOne(r, func(row scanner) (blocked bool, err error) {
-		err = row.Scan(&blocked)
-		return
-	}, `SELECT EXISTS(SELECT 1 FROM messages m WHERE m.project_id=? AND m.channel_id=? AND m.sequence>?
+	return readOne(r, scanBool, `SELECT EXISTS(SELECT 1 FROM messages m WHERE m.project_id=? AND m.channel_id=? AND m.sequence>?
 		AND m.source_kind=? AND m.sender_id=? AND m.command_source_id=?||m.id
-		AND `+effectiveThread+`=?)
-		OR EXISTS(SELECT 1 FROM thread_corrections WHERE project_id=? AND channel_id=? AND target_message_id IN (?,?)
-		AND previous_thread_id<>effective_thread_id)`,
-		s.ProjectID, s.ChannelID, trigger.Sequence, domain.SourceUser, domain.LocalUser, workHoldSourcePrefix, s.ThreadID,
-		s.ProjectID, s.ChannelID, source, trigger.ID)
-}
-
-func (r repository) InsertCorrection(c domain.ThreadCorrection, command domain.ID) (domain.ThreadCorrection, error) {
-	err := r.tx.QueryRowContext(r.ctx, `INSERT INTO thread_corrections(sequence,id,project_id,channel_id,command_message_id,target_message_id,
-		original_thread_id,previous_thread_id,effective_thread_id,question,created_at)
-		SELECT (SELECT value+1 FROM sequence_high_water WHERE name='thread_corrections'),?,m.project_id,m.channel_id,?,m.id,m.thread_id,`+effectiveThread+`,?,'',?
-		FROM messages m WHERE m.id=? AND m.project_id=? AND m.channel_id=?
-		RETURNING sequence,previous_thread_id`, command, command, c.ThreadID, stamp(c.CreatedAt),
-		c.MessageID, c.ProjectID, c.ChannelID).Scan(&c.ID, &c.PreviousThreadID)
-	return c, dbError(err)
+		AND (m.task_id IS NULL OR m.task_id=(SELECT task_id FROM messages WHERE id=?)))`,
+		s.ProjectID, s.ChannelID, trigger.Sequence, domain.SourceUser, domain.LocalUser, workHoldSourcePrefix, source)
 }
 
 func (r repository) Delivery(s domain.Scope, id domain.ID) (domain.Delivery, error) {
-	query, args := scopedRead(`SELECT id,project_id,channel_id,thread_id,message_id,recipient_member_id,state,error,created_at,acked_at
-		FROM deliveries WHERE project_id=? AND channel_id=? AND id=?`, s, "thread_id", s.ProjectID, s.ChannelID, id)
 	return readOne(r, func(row scanner) (d domain.Delivery, err error) {
-		err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.MessageID, &d.RecipientMemberID, &d.State, &d.Error,
+		err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.MessageID, &d.RecipientMemberID, &d.State, &d.Error,
 			when(&d.CreatedAt), maybeWhen(&d.AckedAt))
 		return
-	}, query, args...)
+	}, `SELECT id,project_id,channel_id,message_id,recipient_member_id,state,error,created_at,acked_at
+		FROM deliveries WHERE project_id=? AND channel_id=? AND id=?`, s.ProjectID, s.ChannelID, id)
 }
 
 func (r repository) InsertDelivery(d domain.Delivery) error {
-	return r.exec(`INSERT INTO deliveries(id,project_id,channel_id,thread_id,message_id,recipient_member_id,state,error,created_at,acked_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`, d.ID, d.ProjectID, d.ChannelID, d.ThreadID, d.MessageID, d.RecipientMemberID,
+	return r.exec(`INSERT INTO deliveries(id,project_id,channel_id,message_id,recipient_member_id,state,error,created_at,acked_at)
+		VALUES(?,?,?,?,?,?,?,?,?)`, d.ID, d.ProjectID, d.ChannelID, d.MessageID, d.RecipientMemberID,
 		d.State, d.Error, stamp(d.CreatedAt), optionalTime(d.AckedAt))
 }
 
@@ -327,12 +330,12 @@ func (r repository) AcceptDelivery(id domain.ID, at time.Time) error {
 		domain.PreconditionFailed, stamp(at), id)
 }
 
-const wakeupSelect = `SELECT id,project_id,channel_id,thread_id,delivery_id,member_id,COALESCE(task_id,''),
-	COALESCE(assignment_id,''),COALESCE(attempt_id,''),use_worktree,worktree_base_commit,reason,state,created_at,updated_at FROM wakeups`
+const wakeupSelect = `SELECT id,project_id,channel_id,delivery_id,member_id,COALESCE(task_id,''),
+	COALESCE(assignment_id,''),COALESCE(attempt_id,''),use_worktree,worktree_base_commit,reason,state,created_at,updated_at,retry_count,not_before,COALESCE(retry_of_turn_id,'') FROM wakeups`
 
 func scanWakeup(s scanner) (w domain.Wakeup, err error) {
-	err = s.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.ThreadID, &w.DeliveryID, &w.MemberID, &w.TaskID, &w.AssignmentID, &w.AttemptID,
-		&w.UseWorktree, &w.BaseCommit, &w.Reason, &w.State, when(&w.CreatedAt), when(&w.UpdatedAt))
+	err = s.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.DeliveryID, &w.MemberID, &w.TaskID, &w.AssignmentID, &w.AttemptID,
+		&w.UseWorktree, &w.BaseCommit, &w.Reason, &w.State, when(&w.CreatedAt), when(&w.UpdatedAt), &w.RetryCount, maybeWhen(&w.NotBefore), &w.RetryOfTurnID)
 	return
 }
 
@@ -360,16 +363,16 @@ func (r repository) HasCanceledUnclaimedAttempt(w domain.Wakeup) (bool, error) {
 }
 
 func (r repository) SaveWakeup(w domain.Wakeup) error {
-	return r.change(`INSERT INTO wakeups(id,project_id,channel_id,thread_id,delivery_id,member_id,task_id,assignment_id,attempt_id,
-		use_worktree,worktree_base_commit,reason,state,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	return r.change(`INSERT INTO wakeups(id,project_id,channel_id,delivery_id,member_id,task_id,assignment_id,attempt_id,
+		use_worktree,worktree_base_commit,reason,state,created_at,updated_at,retry_count,not_before,retry_of_turn_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET state=excluded.state,attempt_id=excluded.attempt_id,assignment_id=excluded.assignment_id,
 		use_worktree=excluded.use_worktree,worktree_base_commit=excluded.worktree_base_commit,
-		updated_at=excluded.updated_at WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id
-		AND thread_id=excluded.thread_id AND member_id=excluded.member_id AND delivery_id=excluded.delivery_id
+		updated_at=excluded.updated_at,retry_count=excluded.retry_count,not_before=excluded.not_before,retry_of_turn_id=excluded.retry_of_turn_id WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id
+		AND task_id IS excluded.task_id AND member_id=excluded.member_id AND delivery_id=excluded.delivery_id
 		AND (worktree_base_commit='' OR worktree_base_commit=excluded.worktree_base_commit)
 		AND (state IN ('pending','claimed') OR state=excluded.state)`, domain.PreconditionFailed,
-		w.ID, w.ProjectID, w.ChannelID, w.ThreadID, w.DeliveryID, w.MemberID, nullZero(w.TaskID), nullZero(w.AssignmentID), nullZero(w.AttemptID),
-		w.UseWorktree, w.BaseCommit, w.Reason, w.State, stamp(w.CreatedAt), stamp(w.UpdatedAt))
+		w.ID, w.ProjectID, w.ChannelID, w.DeliveryID, w.MemberID, nullZero(w.TaskID), nullZero(w.AssignmentID), nullZero(w.AttemptID),
+		w.UseWorktree, w.BaseCommit, w.Reason, w.State, stamp(w.CreatedAt), stamp(w.UpdatedAt), w.RetryCount, optionalTime(w.NotBefore), nullZero(w.RetryOfTurnID))
 }
 
 const investigationDispatchPrefix = "investigation:"
@@ -389,61 +392,105 @@ func (r repository) DispatchQueueTail() (int64, error) {
 	return readOne(r, func(row scanner) (sequence int64, err error) {
 		err = row.Scan(&sequence)
 		return
-	}, `SELECT COALESCE(MAX(sequence),0) FROM channel_dispatch_intents WHERE state='pending'`)
+	}, `SELECT COALESCE(MAX(sequence),0) FROM channel_dispatch_intents WHERE state='pending' AND input_json IS NULL`)
+}
+
+const dispatchSelect = `SELECT sequence,source_id,message_id,project_id,channel_id,state,COALESCE(delivery_id,''),COALESCE(recipient_member_id,''),
+	COALESCE(route_kind,''),COALESCE(join_notice_message_id,''),completed_at,created_at,COALESCE(input_json,'null'),
+	COALESCE(snapshot_json,'null'),COALESCE(proposal_json,'null'),detail,attempts FROM channel_dispatch_intents`
+
+func scanDispatch(row scanner) (d domain.DispatchIntent, err error) {
+	var snapshot, proposal string
+	err = row.Scan(&d.Sequence, &d.SourceID, &d.MessageID, &d.ProjectID, &d.ChannelID, &d.State, &d.DeliveryID, &d.MemberID,
+		&d.RouteKind, &d.JoinNoticeID, maybeWhen(&d.CompletedAt), when(&d.CreatedAt), jsonInto(&d.Input),
+		&snapshot, &proposal, &d.Detail, &d.Attempts)
+	if snapshot != "null" {
+		d.Snapshot = json.RawMessage(snapshot)
+	}
+	if proposal != "null" {
+		d.Proposal = json.RawMessage(proposal)
+	}
+	if raw, ok := strings.CutPrefix(string(d.SourceID), investigationDispatchPrefix); err == nil && ok && d.Input == nil {
+		parts := strings.SplitN(raw, ":", 4)
+		if len(parts) != 4 || parts[0] == "" || parts[2] == "" || domain.ID(parts[3]) != d.MessageID {
+			return d, domain.Invalid
+		}
+		index, parseErr := strconv.Atoi(parts[1])
+		if parseErr != nil || index < domain.InvestigationUnclassified {
+			return d, domain.Invalid
+		}
+		d.SourceID = d.MessageID
+		d.Investigation = &domain.InvestigationDispatch{PolicyID: domain.ID(parts[0]), TurnID: domain.ID(parts[2]), Condition: index}
+	}
+	return
 }
 
 func (r repository) DispatchQueue(n int, after int64) ([]domain.DispatchIntent, error) {
-	return readList(r, func(row scanner) (d domain.DispatchIntent, err error) {
-		err = row.Scan(&d.Sequence, &d.SourceID, &d.MessageID, &d.ProjectID, &d.ChannelID, &d.ThreadID, &d.State, &d.DeliveryID, &d.MemberID,
-			&d.RouteKind, &d.JoinNoticeID, maybeWhen(&d.CompletedAt), when(&d.CreatedAt))
-		if raw, ok := strings.CutPrefix(string(d.SourceID), investigationDispatchPrefix); err == nil && ok {
-			parts := strings.SplitN(raw, ":", 4)
-			if len(parts) != 4 || parts[0] == "" || parts[2] == "" || domain.ID(parts[3]) != d.MessageID {
-				return d, domain.Invalid
-			}
-			index, err := strconv.Atoi(parts[1])
-			if err != nil || index < domain.InvestigationUnclassified {
-				return d, domain.Invalid
-			}
-			d.SourceID = d.MessageID
-			d.Investigation = &domain.InvestigationDispatch{PolicyID: domain.ID(parts[0]), TurnID: domain.ID(parts[2]), Condition: index}
-		}
+	return readList(r, scanDispatch, dispatchSelect+`
+		WHERE state='pending' AND input_json IS NULL AND sequence>? AND `+activeQueueScope("channel_dispatch_intents")+` ORDER BY sequence LIMIT ?`, after, limit(n))
+}
+
+func (r repository) PendingChannelRoutes(n int) ([]domain.DispatchIntent, error) {
+	return readList(r, scanDispatch, dispatchSelect+` AS d
+		WHERE d.state='pending' AND d.input_json IS NOT NULL AND NOT EXISTS(
+			SELECT 1 FROM channel_dispatch_intents p WHERE p.project_id=d.project_id AND p.channel_id=d.channel_id
+			AND p.state='pending' AND p.input_json IS NOT NULL AND (p.sequence,p.source_id)<(d.sequence,d.source_id))
+		ORDER BY sequence,source_id LIMIT ?`, limit(n))
+}
+
+func (r repository) LatestMessageDispatch(s domain.Scope, id domain.ID) (domain.DispatchIntent, error) {
+	return readOne(r, scanDispatch, dispatchSelect+` WHERE project_id=? AND channel_id=? AND message_id=? AND input_json IS NOT NULL
+		ORDER BY created_at DESC,source_id DESC LIMIT 1`, s.ProjectID, s.ChannelID, id)
+}
+
+func (r repository) RecentChatResponders(s domain.Scope, n int) ([]domain.ID, error) {
+	return readList(r, func(row scanner) (id domain.ID, err error) {
+		err = row.Scan(&id)
 		return
-	}, `SELECT sequence,source_id,message_id,project_id,channel_id,thread_id,state,COALESCE(delivery_id,''),COALESCE(recipient_member_id,''),
-		COALESCE(route_kind,''),COALESCE(join_notice_message_id,''),completed_at,created_at FROM channel_dispatch_intents
-		WHERE state='pending' AND sequence>? AND `+activeQueueScope("channel_dispatch_intents")+` ORDER BY sequence LIMIT ?`, after, limit(n))
+	}, `SELECT t.member_id FROM turns t
+		JOIN messages reply ON reply.id=t.reply_message_id
+		JOIN turn_wakeups tw ON tw.turn_id=t.id
+		JOIN wakeups w ON w.id=tw.wakeup_id
+		JOIN deliveries d ON d.id=w.delivery_id
+		JOIN messages source ON source.id=d.message_id AND source.source_kind='local_user_chat'
+		WHERE t.project_id=? AND t.channel_id=? AND t.task_id IS NULL GROUP BY t.member_id
+		ORDER BY MAX(reply.sequence) DESC,t.member_id LIMIT ?`, s.ProjectID, s.ChannelID, limit(n))
 }
 
 func (r repository) EarlierInvestigations(d domain.DispatchIntent) (bool, bool, error) {
 	type earlier struct{ pending, duplicate bool }
-	const matching = `SELECT 1 FROM channel_dispatch_intents WHERE project_id=? AND channel_id=? AND thread_id=?
+	const matching = `SELECT 1 FROM channel_dispatch_intents WHERE project_id=? AND channel_id=?
 		AND state='pending' AND sequence<? AND source_id GLOB ?`
 	const overlapping = `SELECT 1 FROM channel_dispatch_intents i
 		JOIN wakeups w ON w.delivery_id=i.delivery_id JOIN tasks t ON t.id=w.task_id
 		LEFT JOIN reviews rv ON rv.submission_id=t.current_submission_id AND rv.outcome='accepted'
-		WHERE i.project_id=? AND i.channel_id=? AND i.thread_id=?
+		WHERE i.project_id=? AND i.channel_id=?
 		AND i.state='routed' AND i.sequence<? AND i.source_id GLOB ?
 		AND COALESCE(t.cancelled_at,rv.created_at,i.completed_at)>=?`
 	result, err := readOne(r, func(row scanner) (found earlier, err error) {
 		err = row.Scan(&found.pending, &found.duplicate)
 		return
 	}, `SELECT EXISTS(`+matching+`), EXISTS(`+matching+`) OR EXISTS(`+overlapping+`)`,
-		d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, investigationDispatchPrefix+"*",
-		d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, investigationDispatchKey(d.Investigation)+"*",
-		d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, investigationDispatchKey(d.Investigation)+"*", stamp(d.CreatedAt))
+		d.ProjectID, d.ChannelID, d.Sequence, investigationDispatchPrefix+"*",
+		d.ProjectID, d.ChannelID, d.Sequence, investigationDispatchKey(d.Investigation)+"*",
+		d.ProjectID, d.ChannelID, d.Sequence, investigationDispatchKey(d.Investigation)+"*", stamp(d.CreatedAt))
 	return result.pending, result.duplicate, err
 }
 
 func (r repository) SaveDispatch(d domain.DispatchIntent) error {
-	return r.change(`INSERT INTO channel_dispatch_intents(sequence,source_id,message_id,project_id,channel_id,thread_id,
-		state,delivery_id,recipient_member_id,route_kind,join_notice_message_id,completed_at,created_at)
-		SELECT m.sequence,?,m.id,m.project_id,m.channel_id,m.thread_id,?,?,?,?,?,?,?
-		FROM messages m WHERE m.id=? AND m.project_id=? AND m.channel_id=? AND m.thread_id=? AND (m.sequence=? OR ?=0)
-		ON CONFLICT(sequence) DO UPDATE SET state=excluded.state,delivery_id=excluded.delivery_id,
+	return r.change(`INSERT INTO channel_dispatch_intents(sequence,source_id,message_id,project_id,channel_id,
+		state,delivery_id,recipient_member_id,route_kind,join_notice_message_id,completed_at,created_at,
+		input_json,snapshot_json,proposal_json,detail,attempts)
+		SELECT m.sequence,?,m.id,m.project_id,m.channel_id,?,?,?,?,?,?,?,?,?,?,?,?
+		FROM messages m WHERE m.id=? AND m.project_id=? AND m.channel_id=? AND (m.sequence=? OR ?=0)
+		ON CONFLICT(source_id) DO UPDATE SET state=excluded.state,delivery_id=excluded.delivery_id,
 		recipient_member_id=excluded.recipient_member_id,route_kind=excluded.route_kind,join_notice_message_id=excluded.join_notice_message_id,
-		completed_at=excluded.completed_at WHERE source_id=excluded.source_id AND state='pending'`, domain.PreconditionFailed,
+		completed_at=excluded.completed_at,snapshot_json=excluded.snapshot_json,proposal_json=excluded.proposal_json,
+		detail=excluded.detail,attempts=excluded.attempts WHERE sequence=excluded.sequence AND message_id=excluded.message_id
+		AND project_id=excluded.project_id AND channel_id=excluded.channel_id AND state='pending' AND attempts<=excluded.attempts`, domain.PreconditionFailed,
 		dispatchSourceKey(d), d.State, nullZero(d.DeliveryID), nullZero(d.MemberID), nullZero(d.RouteKind), nullZero(d.JoinNoticeID),
-		optionalTime(d.CompletedAt), stamp(d.CreatedAt), d.MessageID, d.ProjectID, d.ChannelID, d.ThreadID, d.Sequence, d.Sequence)
+		optionalTime(d.CompletedAt), stamp(d.CreatedAt), nullableJSON(d.Input), nullZero(string(d.Snapshot)),
+		nullZero(string(d.Proposal)), d.Detail, d.Attempts, d.MessageID, d.ProjectID, d.ChannelID, d.Sequence, d.Sequence)
 }
 
 func (r repository) BindInvestigationCondition(d domain.DispatchIntent, condition int) error {
@@ -453,15 +500,22 @@ func (r repository) BindInvestigationCondition(d domain.DispatchIntent, conditio
 	d.Investigation = &investigation
 	return r.change(`UPDATE channel_dispatch_intents SET source_id=?
 		WHERE sequence=? AND source_id=? AND state='pending'
-		AND project_id=? AND channel_id=? AND thread_id=?`, domain.PreconditionFailed,
-		dispatchSourceKey(d), d.Sequence, previous, d.ProjectID, d.ChannelID, d.ThreadID)
+		AND project_id=? AND channel_id=?`, domain.PreconditionFailed,
+		dispatchSourceKey(d), d.Sequence, previous, d.ProjectID, d.ChannelID)
 }
 
 func (r repository) RouteInvestigation(d domain.DispatchIntent, notice, member domain.ID, at time.Time) error {
 	return r.change(`UPDATE channel_dispatch_intents AS i SET state='routed',delivery_id=dl.id,
 		recipient_member_id=dl.recipient_member_id,route_kind='existing',completed_at=?
 		FROM deliveries dl WHERE i.sequence=? AND i.source_id=? AND i.state='pending'
-		AND dl.project_id=i.project_id AND dl.channel_id=i.channel_id AND dl.thread_id=i.thread_id
+		AND dl.project_id=i.project_id AND dl.channel_id=i.channel_id
 		AND dl.message_id=? AND dl.recipient_member_id=?`, domain.PreconditionFailed,
 		stamp(at), d.Sequence, dispatchSourceKey(d), notice, member)
+}
+
+func nullableJSON[T any](v *T) any {
+	if v == nil {
+		return nil
+	}
+	return asJSON(v)
 }

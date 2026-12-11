@@ -189,9 +189,9 @@ func TestProviderUsesCurrentWorktreeGrantAcrossAttempts(t *testing.T) {
 			t.Errorf("worktree prompt does not explain %q: %s", expected, treePrompt.Worktree.Instruction)
 		}
 	}
-	if tree.request.NativeSessionID != "" || treePrompt.AfterSequence != 0 || tree.request.PromptCacheKey != first.request.PromptCacheKey ||
+	if tree.request.NativeSessionID != "" || treePrompt.AfterSequence != 0 || tree.request.PromptCacheKey == first.request.PromptCacheKey ||
 		strings.Contains(tree.request.Prompt, first.request.CWD) {
-		t.Fatalf("worktree run must receive a fresh baseline with the same cache key: native session %q, after_sequence %d",
+		t.Fatalf("worktree run must receive a fresh baseline and cache key: native session %q, after_sequence %d",
 			tree.request.NativeSessionID, treePrompt.AfterSequence)
 	}
 	if !slices.Contains(treePrompt.Permissions, rootRW) || slices.Contains(treePrompt.Permissions, otherRW) {

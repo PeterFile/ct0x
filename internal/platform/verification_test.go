@@ -116,7 +116,7 @@ func submitForVerification(t *testing.T, required, byMember bool) (fixture, doma
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.message(t, domain.MessageInput{ThreadID: task.ThreadID, Routing: domain.RouteDirect, RecipientMemberIDs: []domain.ID{member.ID},
+	f.message(t, domain.MessageInput{RecipientMemberIDs: []domain.ID{member.ID},
 		Content: "讨论此草稿，先提请授权"}, key("ask about draft"))
 	var decision domain.Decision
 	select {

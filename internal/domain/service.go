@@ -74,7 +74,6 @@ const (
 	EventMember     EventType = "member"
 	EventPolicy     EventType = "policy"
 	EventGrant      EventType = "grant"
-	EventThread     EventType = "thread"
 	EventSession    EventType = "session"
 	EventTurn       EventType = "turn"
 	EventTask       EventType = "task"
@@ -160,11 +159,9 @@ type Service interface {
 	Members(context.Context, Scope, PageQuery) (Page[Member], error)
 	SaveMember(context.Context, Scope, ID, MemberInput, Mutation) (Member, error)
 	LeaveMember(context.Context, Scope, ID, Mutation) (Member, error)
-	Threads(context.Context, Scope, PageQuery) (Page[Thread], error)
-	ThreadState(context.Context, Scope) ([]ThreadFact, error)
-	CorrectThread(context.Context, Scope, ThreadCorrectionInput, Mutation) (ThreadCorrection, error)
 	History(context.Context, Scope, HistoryQuery) (Page[Message], error)
 	SendMessage(context.Context, Scope, MessageInput, Mutation) (MessageResult, error)
+	RerouteMessage(context.Context, Scope, ID, RerouteMessageInput, Mutation) (MessageResult, error)
 	Policy(context.Context, Scope) (Policy, error)
 	PreviewPolicy(context.Context, Scope, PolicyPreviewInput) (PolicyPreview, error)
 	SavePolicy(context.Context, Scope, PolicyInput, Mutation) (Policy, error)

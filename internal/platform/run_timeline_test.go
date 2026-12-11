@@ -376,7 +376,7 @@ func TestRunTimelinePagesMemberSpeechAfterTwoHundred(t *testing.T) {
 		t.Fatalf("exactly 200 entries already have a continuation: %s", complete.Next)
 	}
 	messages = append(messages, send(201))
-	f.message(t, domain.MessageInput{ThreadID: identity.ThreadID, Content: "同话题的其他发言", Routing: domain.RoutePublic}, key("unrelated speech"))
+	f.message(t, domain.MessageInput{Content: "同话题的其他发言"}, key("unrelated speech"))
 	var latest view
 	consoleREST(t, f, path, &latest)
 	checkPage(latest, 201, 2)
@@ -395,11 +395,18 @@ func TestRunTimelinePagesMemberSpeechAfterTwoHundred(t *testing.T) {
 func TestRunTimelinePagesWorkspaceReads(t *testing.T) {
 	f, member, grant := readInvestigationFixture(t)
 	api := libraryAPI(t, f)
-	routed := routeFixtureAPI(api, fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceRead, grant))
-	start := readInvestigationChat(t, routed, f.scope, "workspace-reads", domain.MessageInput{Content: "请只读调查工作区里的导出样本。",
-		RecipientMemberIDs: []domain.ID{member.ID}})
+	routed := routeFixtureAPI(f, api, fixtureDirectoryRoute(routeproposal.RequestWork, routeproposal.WorkspaceRead, grant))
+	start := readInvestigationChat(t, routed, f.scope, "workspace-reads", domain.MessageInput{Content: "请只读调查工作区里的导出样本。"})
 	if start.Task == nil || start.Task.WorkspaceWrite || start.Decision != nil {
 		t.Fatal("the workspace investigation was not admitted")
+	}
+	task, err := f.s.Task(f.ctx, f.scope, start.Task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Assignment == nil || task.Assignment.MemberID != member.ID || task.Mandate == nil ||
+		!slices.Equal(task.Mandate.GrantIDs, []domain.ID{grant.ID}) || grant.Scope != domain.ReadOnly {
+		t.Fatalf("unexpected workspace read assignment %v or mandate %v", task.Assignment, task.Mandate)
 	}
 	run := startOfflineTask(t, f, start.Task.ID)
 	runPath := "/api/v1/me/agent-runs/" + string(run.identity.TurnID)

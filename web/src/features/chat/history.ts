@@ -12,15 +12,22 @@ function merge(first: Message[], second: Message[]) {
   return [...new Map([...first, ...second].map(message => [message.id, message])).values()].sort((a, b) => a.sequence - b.sequence);
 }
 
-export function useFeed(path: string, messageRevision: number, threadRevision: number, correctionId?: string) {
+export function useFeed(path: string, messageRevision: number, live: boolean) {
   const [feed, setFeed] = useState<{ items: Message[]; cursor: string; ready: boolean }>({ items: [], cursor: "", ready: false });
   const [failure, setFailure] = useState("");
   const [paging, setPaging] = useState(false);
   const latest = useRef(0);
+  const unsettled = useRef(new Set<string>());
   const ready = useRef(false);
   const alive = useRef(false);
   const add = useCallback((items: Message[]) => {
     if (!alive.current) return;
+    for (const item of items) {
+      if (item.route?.status === "pending" || item.route?.queue_state === "queued" ||
+          item.route?.queue_state === "processing" || item.route?.queue_state === "awaiting_reconciliation" ||
+          item.route?.steer_state === "pending" || item.route?.steer_state === "sending" || item.route?.steer_state === "unknown") unsettled.current.add(item.id);
+      else unsettled.current.delete(item.id);
+    }
     setFeed(previous => ({ ...previous, items: merge(previous.items, items) }));
   }, []);
 
@@ -64,18 +71,22 @@ export function useFeed(path: string, messageRevision: number, threadRevision: n
         if (!controller.signal.aborted) setFailure(errorText(error));
       }
     }
+    async function refreshUnsettled() {
+      const ids = [...unsettled.current];
+      for (let i = 0; i < ids.length && !controller.signal.aborted; i += 8) {
+        const group = ids.slice(i, i + 8);
+        const pages = await Promise.allSettled(group.map(message_id => history(`${path}/history`, { message_id }, controller.signal)));
+        if (controller.signal.aborted) return;
+        const messages = pages.flatMap((result, index) => result.status === "fulfilled"
+          ? result.value.items?.filter(message => message.id === group[index]) ?? []
+          : []);
+        if (messages.length) add(messages);
+      }
+    }
+    void refreshUnsettled();
     void refresh();
     return () => controller.abort();
-  }, [path, messageRevision, add]);
-
-  useEffect(() => {
-    if (!threadRevision) return;
-    const controller = new AbortController();
-    history(`${path}/history`, { message_id: correctionId }, controller.signal).then(page => {
-      if (!controller.signal.aborted) add(page.items ?? []);
-    }, error => { if (!controller.signal.aborted) setFailure(errorText(error)); });
-    return () => controller.abort();
-  }, [path, threadRevision, correctionId, add]);
+  }, [path, messageRevision, live, add]);
 
   async function loadOlder() {
     if (!feed.cursor || paging) return;

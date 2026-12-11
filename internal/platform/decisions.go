@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -92,33 +91,6 @@ func reconcileStaleDecisions(tx domain.Transaction, events *[]domain.Event) erro
 	return nil
 }
 
-func withdrawCorrectedSourceDecisions(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, source domain.ID, at time.Time) error {
-	decisions, err := tx.OpenDecisionsForCorrectedSource(scope, source)
-	if err != nil {
-		return err
-	}
-	for _, decision := range decisions {
-		if decision.Question.Action != domain.ConfirmExperience {
-			request, err := authoritySourceCurrent(tx, decision.Scope, decision.SourceMessageID)
-			if err == nil && decision.Question.RequestedTask != nil {
-				err = checkApprovedTaskText(tx, request, *decision.Question.RequestedTask)
-			}
-			if err == nil {
-				continue
-			}
-			if !errors.Is(err, domain.PreconditionFailed) {
-				return err
-			}
-		}
-		decision.Status, decision.WithdrawnAt = domain.DecisionWithdrawn, &at
-		if err := tx.SaveDecision(decision); err != nil {
-			return err
-		}
-		emit(events, domain.EventDecision, decision.Scope, decision.ID)
-	}
-	return nil
-}
-
 func checkDecisionGrant(r domain.Reader, scope domain.Scope, option domain.DecisionOption, write bool) error {
 	grant, err := r.Grant(scope, option.GrantID)
 	if err != nil && !errors.Is(err, domain.NotFound) {
@@ -131,7 +103,7 @@ func checkDecisionGrant(r domain.Reader, scope domain.Scope, option domain.Decis
 	if err != nil && !errors.Is(err, domain.NotFound) {
 		return err
 	}
-	if member.Status != domain.MemberActive || (member.ThreadID != "" && member.ThreadID != scope.ThreadID) {
+	if member.Status != domain.MemberActive {
 		return domain.PreconditionFailed
 	}
 	return nil
@@ -160,6 +132,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		}
 		if err := requireActiveScope(tx, d.Scope); err != nil {
 			return d, err
+		}
+		if d.Status == domain.DecisionAnswered && d.Version == in.Version {
+			return replayDecisionAnswer(tx, d, in)
 		}
 		if d.Status != domain.DecisionOpen || d.Version != in.Version {
 			return d, domain.PreconditionFailed
@@ -214,12 +189,17 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if text == "" {
 			return d, domain.Invalid
 		}
-		answer, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: d.Scope, SenderID: domain.LocalUser, SourceKind: domain.SourcePolicy,
+		answer, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: d.Scope, TaskID: d.TaskID, SenderID: domain.LocalUser, SourceKind: domain.SourcePolicy,
 			Content: text, ReplyToMessageID: d.SourceMessageID, CreatedAt: now()})
 		if err != nil {
 			return d, err
 		}
 		emit(events, domain.EventMessage, d.Scope, answer.ID)
+		if d.TaskID != "" && d.Question.Action != domain.HandoverTask {
+			if err := linkTaskMessage(tx, d.Scope, d.TaskID, answer.ID, domain.LocalUser, "decision_answer"); err != nil {
+				return d, err
+			}
+		}
 		worker := option.MemberID
 		if in.MemberID != "" {
 			worker = in.MemberID
@@ -283,24 +263,10 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 			}
 			if option.Effect == "authorize_permanent" {
 				if len(pinnedGrants) != 0 {
-					rule := &domain.TopicGrantAuthorization{MemberID: worker, GrantID: pinnedGrants[0]}
-					if base := topicGrantBase(p); base != nil {
-						rule.InheritsChannel, rule.ChannelPolicyID = base.InheritsChannel, base.ChannelPolicyID
-					} else if p.ID == "" || p.ThreadID == "" {
-						rule.InheritsChannel, rule.ChannelPolicyID = true, p.ID
-					}
-					if op == domain.WorkspaceWrite {
-						p.TopicWrite = rule
-					} else {
-						p.TopicRead = rule
-					}
-				} else {
-					p.Enabled, p.AllowPreparation, p.AllowAutoText = true, true, true
+					return d, domain.Forbidden
 				}
+				p.Enabled, p.AllowPreparation, p.AllowAutoText = true, true, true
 				p.Scope, p.ID, p.CreatedAt, p.OriginMessageID = d.Scope, newID(), answer.CreatedAt, answer.ID
-				if p.ThreadID != "" {
-					p.NetworkMode = nil
-				}
 				if p.Revision, err = tx.NextPolicyRevision(d.Scope); err != nil {
 					return d, err
 				}
@@ -332,48 +298,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, err
 			}
 		case domain.HandoverTask:
-			if t.Status != domain.TaskHandoverPending {
-				return d, domain.Conflict
-			}
-			if option.Effect == "cancel" && in.MemberID == "" {
-				if _, err := cancelTask(tx, events, d.Scope, t, text); err != nil {
-					return d, err
-				}
-				break
-			}
-			if worker == "" || worker == d.OwnerMemberID || t.Mandate == nil {
-				return d, domain.Invalid
-			}
-			grants, err := handoverDirectoryGrants(tx, d.Scope, p, t, worker)
-			if err != nil {
+			if err := answerTaskHandover(tx, events, d, p, t, option, in, answer, worker); err != nil {
 				return d, err
 			}
-			if err := tx.EndMandate(d.Scope, t.Mandate.ID, domain.MandateSuperseded, text, now()); err != nil {
-				return d, err
-			}
-			t.Status, t.AssigneeMemberID, t.CurrentSubmissionID, t.ActiveAttemptID = domain.TaskOpen, worker, "", ""
-			if err := tx.SaveTask(t.Task); err != nil {
-				return d, err
-			}
-			_, a, err := assign(tx, d.Scope, t.Task, worker, p, answer.ID, domain.ExplicitAuthority, t.Mandate.AuthorityGeneration+1, grants)
-			if err != nil {
-				return d, err
-			}
-			if _, err := enqueue(tx, events, answer, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID}); err != nil {
-				return d, err
-			}
-			if in.Permanent {
-				member, err := tx.Member(d.Scope, worker)
-				if err != nil {
-					return d, err
-				}
-				member.Lifecycle = domain.Permanent
-				if err := tx.SaveMember(member); err != nil {
-					return d, err
-				}
-				emit(events, domain.EventMember, d.Scope, worker)
-			}
-			emit(events, domain.EventTask, d.Scope, t.ID)
 		case domain.RebindDependency:
 			if option.Effect == "dismiss" {
 				break
@@ -409,6 +336,9 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if err := tx.SaveDecision(d); err != nil {
 			return d, err
 		}
+		if err := recordDecisionAnswer(tx, d, in); err != nil {
+			return d, err
+		}
 		if changedPolicy != nil {
 			return d, publishPolicyChange(tx, events, *changedPolicy)
 		}
@@ -417,11 +347,14 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 }
 
 func publishPolicyChange(tx domain.Transaction, events *[]domain.Event, p domain.Policy) error {
-	if err := tx.WithdrawStalePolicyDecisions(p.Scope, p.CreatedAt); err != nil {
+	withdrawn, err := tx.WithdrawStalePolicyDecisions(p.Scope, p.CreatedAt)
+	if err != nil {
 		return err
 	}
 	emit(events, domain.EventPolicy, p.Scope, p.ID)
-	emit(events, domain.EventDecision, p.Scope, p.ID)
+	for _, d := range withdrawn {
+		emit(events, domain.EventDecision, d.Scope, d.ID)
+	}
 	return nil
 }
 
@@ -435,7 +368,10 @@ func defaultPolicyLimits(in *domain.PolicyInput) {
 }
 
 func seedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, t domain.Task, a domain.Assignment, source domain.Message) error {
-	if err := tx.InsertThreadFact(domain.ThreadFact{Scope: scope, TaskID: t.ID, TaskRevision: t.Revision, Revision: 1, Kind: domain.ThreadGoal,
+	if err := linkTaskOrigin(tx, scope, t.ID, source); err != nil {
+		return err
+	}
+	if err := tx.InsertContextFact(domain.ContextFact{Scope: scope, TaskID: t.ID, TaskRevision: t.Revision, Revision: 1, Kind: domain.FactGoal,
 		Content: t.Title, SourceMessageID: source.ID, SourceSequence: source.Sequence, ConfirmedAt: now()}); err != nil {
 		return err
 	}
@@ -443,6 +379,36 @@ func seedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope,
 	if a.ID == "" {
 		return nil
 	}
-	_, err := enqueue(tx, events, source, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID})
+	notice := source
+	if source.SourceKind != domain.SourcePlatform || source.SenderID != domain.Platform {
+		var err error
+		notice, err = recordTaskMessage(tx, events, scope, t.ID, domain.Platform, domain.SourcePlatform, "已安排任务："+t.Title)
+		if err != nil {
+			return err
+		}
+	}
+	_, err := enqueue(tx, events, notice, a.MemberID, domain.Wakeup{Reason: "authorized_work", TaskID: t.ID, AssignmentID: a.ID})
 	return err
+}
+
+func decisionAnswerRecord(d domain.Decision, in domain.AnswerInput) domain.IdempotencyRecord {
+	return domain.IdempotencyRecord{Operation: "record_decision_answer", ActorID: domain.LocalUser, ScopeID: d.ID, Key: "answer",
+		PayloadSHA256: hash(string(auditPayload(in))), CreatedAt: now()}
+}
+
+func recordDecisionAnswer(tx domain.Transaction, d domain.Decision, in domain.AnswerInput) error {
+	record := decisionAnswerRecord(d, in)
+	if _, err := tx.ReserveIdempotency(record); err != nil {
+		return err
+	}
+	record.Result = auditPayload(d)
+	return tx.CompleteIdempotency(record)
+}
+
+func replayDecisionAnswer(r domain.Reader, d domain.Decision, in domain.AnswerInput) (domain.Decision, error) {
+	record, err := r.Idempotency(decisionAnswerRecord(d, in))
+	if err != nil || record == nil {
+		return d, domain.PreconditionFailed
+	}
+	return d, nil
 }

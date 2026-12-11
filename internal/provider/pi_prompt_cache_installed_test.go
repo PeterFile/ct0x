@@ -21,8 +21,9 @@ const piPromptCacheFixtureProvider = "aw-cache-fixture"
 const piPromptCacheFixtureReply = "synthetic cache fixture reply"
 
 type piPromptCacheFixtureRequest struct {
-	Model string          `json:"model"`
-	Key   json.RawMessage `json:"prompt_cache_key"`
+	Model    string          `json:"model"`
+	Key      json.RawMessage `json:"prompt_cache_key"`
+	Messages json.RawMessage `json:"messages"`
 }
 
 func TestPiInstalledPromptCache(t *testing.T) {
@@ -121,6 +122,7 @@ func TestPiInstalledPromptCache(t *testing.T) {
 	}
 
 	p := New(executable, "", filepath.Join(root, "runtime"))
+	p.UsePiModel(domain.PiModel{Provider: piPromptCacheFixtureProvider, Model: models[0].ID})
 	defer func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)
@@ -138,6 +140,7 @@ func TestPiInstalledPromptCache(t *testing.T) {
 	}{
 		{"first", "cache-enabled", "fixture-server-key-first", 2},
 		{"second", "cache-enabled", "fixture-server-key-second", 2},
+		{"cold-resume", "cache-enabled", "fixture-server-key-cold-resume", 2},
 		{"disabled", "cache-disabled", "fixture-server-key-disabled", 1},
 		{"unkeyed", "cache-enabled", "", 1},
 	}
@@ -150,6 +153,7 @@ func TestPiInstalledPromptCache(t *testing.T) {
 				ProviderID: "pi", Model: piPromptCacheFixtureProvider + "/" + tc.model,
 				SessionID: domain.ID(tc.name), PromptCacheKey: tc.serviceKey, CWD: root,
 				MCPURL: server.URL + domain.MemberMCPPath, Trust: domain.TrustedLocal,
+				SingleUse: tc.name == "cold-resume",
 			}
 			var process domain.ProcessIdentity
 			for turn := 0; turn < tc.turns; turn++ {
@@ -171,7 +175,11 @@ func TestPiInstalledPromptCache(t *testing.T) {
 					if r.NativeSessionID != req.NativeSessionID {
 						t.Fatal("continuation did not resume the original Pi session")
 					}
-					t.Logf("continuation reused the running Pi process: %t", r.Process == process)
+					reused := r.Process == process
+					if reused == req.SingleUse {
+						t.Fatalf("continuation reused process=%t with single use=%t", reused, req.SingleUse)
+					}
+					t.Logf("continuation resumed native session %s, reused Pi process=%t", r.NativeSessionID, reused)
 				}
 				req.NativeSessionID = r.NativeSessionID
 
@@ -180,6 +188,10 @@ func TestPiInstalledPromptCache(t *testing.T) {
 				case observed = <-requests:
 				default:
 					t.Fatal("Pi completed without a real HTTP model request")
+				}
+				if turn > 0 && (!strings.Contains(string(observed.Messages), "Reply to synthetic turn 1.") ||
+					!strings.Contains(string(observed.Messages), "Reply to synthetic turn 2.")) {
+					t.Fatal("the continuation HTTP input did not include its original and new prompts")
 				}
 				if observed.Model != tc.model {
 					t.Fatalf("HTTP model = %q, want %q", observed.Model, tc.model)

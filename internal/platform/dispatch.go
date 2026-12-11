@@ -3,7 +3,6 @@ package platform
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
@@ -57,121 +56,19 @@ func (s *Service) providerStatus(id string) domain.ProviderStatus {
 
 func (s *Service) dispatch(ctx context.Context, intent domain.DispatchIntent) error {
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		ch := domain.Scope{ProjectID: intent.ProjectID, ChannelID: intent.ChannelID}
-		if err := requireActiveScope(tx, ch); err != nil {
+		if err := requireActiveScope(tx, intent.Scope); err != nil {
 			return err
 		}
-		m, err := tx.Message(ch, intent.MessageID)
+		source, err := tx.Message(intent.Scope, intent.MessageID)
 		if err != nil {
 			return err
 		}
 		at := now()
 		intent.CompletedAt = &at
-		if m.EffectiveThreadID != intent.ThreadID {
-			intent.State = "superseded"
-			return tx.SaveDispatch(intent)
-		}
 		if intent.Investigation != nil {
-			return replayInvestigation(tx, events, intent, m)
+			return replayInvestigation(tx, events, intent, source)
 		}
-		node, err := s.projectExecutionNode(tx, intent.ProjectID)
-		if err != nil {
-			return err
-		}
-		proposal, routed, err := messageRouteProposal(tx, m)
-		if err != nil {
-			return err
-		}
-		if !routed || (proposal.Intent != routeproposal.Discuss && proposal.Intent != routeproposal.DiscussOnly) {
-			intent.State = "superseded"
-			return tx.SaveDispatch(intent)
-		}
-		p, err := policy(tx, intent.Scope)
-		if err != nil {
-			return err
-		}
-		owner, err := dispatchOwner(tx, intent.Scope)
-		if err != nil {
-			return err
-		}
-
-		memberID := domain.ID("")
-		bestRank := len(proposal.Speakers) + 3
-		count := 0
-		for q := (domain.PageQuery{Limit: 100}); ; {
-			page, err := tx.Members(ch, q)
-			if err != nil {
-				return err
-			}
-			count += len(page.Items)
-			for _, member := range page.Items {
-				if member.TaskID != "" || (member.ThreadID != "" && member.ThreadID != intent.ThreadID) ||
-					(len(p.AllowedWorkerIDs) != 0 && member.ID != p.CoordinatorMemberID && !slices.Contains(p.AllowedWorkerIDs, member.ID)) ||
-					!canScheduleMemberOn(node.Transport, s.nodeProviderStatus(node, member.ProviderID), member.Model) {
-					continue
-				}
-				rank := len(proposal.Speakers) + 2
-				index := slices.Index(proposal.Speakers, routeproposal.Speaker{ID: member.ID, Kind: routeproposal.MemberSpeaker})
-				switch {
-				case member.ID == owner:
-					rank = 0
-				case index >= 0:
-					rank = index + 1
-				case member.ID == p.CoordinatorMemberID:
-					rank--
-				}
-				if rank < bestRank {
-					memberID, bestRank = member.ID, rank
-				}
-			}
-			if page.NextCursor == "" {
-				break
-			}
-			q.Before = page.NextCursor
-		}
-		if memberID != "" {
-			intent.RouteKind = "existing"
-		} else if count < max(p.MaxMembers, 1) {
-			var in domain.MemberInput
-			kind := domain.PresetJoin
-			if p.ID == "" || (p.Enabled && p.AllowZeroMemberPreset) {
-				profile, err := s.dispatchProfile(tx, node, p.PreferredProfileID, proposal.Speakers)
-				if err != nil {
-					return err
-				}
-				in.ProfileID = profile.ID
-			}
-			if in.ProfileID == "" && p.Enabled && p.AllowZeroMemberCreate && readyProvider(s.nodeProviderStatus(node, p.DefaultProviderID)) {
-				kind = domain.CreatedJoin
-				in.Name, in.Role, in.ProviderID, in.Model = "协作成员", "讨论与澄清", p.DefaultProviderID, p.DefaultModel
-			}
-			if in.ProfileID != "" || in.ProviderID != "" {
-				in.Lifecycle = domain.Permanent
-				member, err := saveMember(tx, intent.Scope, "", domain.Platform, in, m.ID, kind)
-				if err != nil {
-					return err
-				}
-				memberID, intent.RouteKind = member.ID, string(kind)
-				notice, err := recordMessage(tx, events, intent.Scope, member.ID, domain.SourcePlatform, member.Name+" 已加入频道")
-				if err != nil {
-					return err
-				}
-				intent.JoinNoticeID = notice.ID
-				emit(events, domain.EventMember, intent.Scope, member.ID)
-			}
-		}
-		if memberID == "" {
-			return domain.Unavailable
-		}
-		reason := "background_dispatch"
-		if m.SourceKind == domain.SourceUser && m.SenderID == domain.LocalUser {
-			reason = "message"
-		}
-		d, err := enqueue(tx, events, m, memberID, domain.Wakeup{Reason: reason})
-		if err != nil {
-			return err
-		}
-		intent.State, intent.DeliveryID, intent.MemberID = "routed", d.ID, memberID
+		intent.State = "superseded"
 		return tx.SaveDispatch(intent)
 	})
 }
@@ -197,60 +94,113 @@ func replayInvestigation(tx domain.Transaction, events *[]domain.Event, intent d
 	return tx.SaveDispatch(intent)
 }
 
-func dispatchOwner(tx domain.Reader, scope domain.Scope) (domain.ID, error) {
-	thread, err := tx.Thread(scope, scope.ThreadID)
-	if err != nil || thread.TopicKey == "channel" {
-		return "", err
-	}
-	owners, err := tx.TopicTaskOwnerCandidates(scope)
-	if err != nil || len(owners) != 1 {
-		return "", err
-	}
-	return owners[0], nil
+func allowPresetJoin(p domain.Policy) bool {
+	return p.ID == "" || p.Enabled && p.AllowZeroMemberPreset
 }
 
-func (s *Service) dispatchProfile(tx domain.Reader, node *executionNode, preferred domain.ID, speakers []routeproposal.Speaker) (domain.AgentProfile, error) {
-	usable := func(p domain.AgentProfile) bool {
-		_, toolsUsable := profileTools(p)
-		return p.ArchivedAt == nil && len(p.PermissionRequirements) == 0 && toolsUsable && readyProvider(s.nodeProviderStatus(node, p.ProviderID))
-	}
+func (s *Service) eligibleChatProfile(setup chatRouteSetup, p domain.AgentProfile) bool {
+	_, toolsUsable := profileTools(p)
+	return p.ArchivedAt == nil && p.WorkspaceID == setup.project.WorkspaceID &&
+		len(p.PermissionRequirements) == 0 && toolsUsable && readyProvider(s.nodeProviderStatus(setup.node, p.ProviderID))
+}
 
-	candidates := make([]domain.ID, 0, len(speakers)+1)
-	if preferred != "" {
-		candidates = append(candidates, preferred)
-	}
-	for _, speaker := range speakers {
-		if speaker.Kind == routeproposal.ProfileSpeaker && speaker.ID != preferred {
-			candidates = append(candidates, speaker.ID)
+func (s *Service) chooseZeroMemberProfile(r domain.Reader, setup chatRouteSetup, proposed []routeproposal.Speaker) (domain.AgentProfile, error) {
+	p := setup.policy
+	for _, candidate := range append(proposed, routeproposal.Speaker{ID: p.PreferredProfileID, Kind: routeproposal.ProfileSpeaker}) {
+		if candidate.Kind != routeproposal.ProfileSpeaker || candidate.ID == "" {
+			continue
 		}
-	}
-	for _, id := range candidates {
-		profile, err := tx.Profile(id)
-		if err == nil && usable(profile) {
+		profile, err := r.Profile(candidate.ID)
+		if err == nil && s.eligibleChatProfile(setup, profile) {
 			return profile, nil
 		}
 		if err != nil && !errors.Is(err, domain.NotFound) {
 			return profile, err
 		}
 	}
-
-	var fallback domain.AgentProfile
 	for q := (domain.PageQuery{Limit: 100}); ; {
-		page, err := tx.Profiles(q)
+		page, err := r.Profiles(q)
 		if err != nil {
 			return domain.AgentProfile{}, err
 		}
 		for _, profile := range page.Items {
-			if !usable(profile) {
-				continue
-			}
-			if fallback.ID == "" {
-				fallback = profile
+			if s.eligibleChatProfile(setup, profile) {
+				return profile, nil
 			}
 		}
 		if page.NextCursor == "" {
-			return fallback, nil
+			return domain.AgentProfile{}, nil
 		}
 		q.Before = page.NextCursor
 	}
+}
+
+func (s *Service) addZeroMember(tx domain.Transaction, events *[]domain.Event, setup chatRouteSetup, source domain.Message, proposed []routeproposal.Speaker) (domain.ID, string, domain.ID, error) {
+	p, node := setup.policy, setup.node
+	page, err := tx.Members(source.Scope, domain.PageQuery{Limit: max(p.MaxMembers, 1)})
+	if err != nil {
+		return "", "", "", err
+	}
+	if page.NextCursor != "" || len(page.Items) >= max(p.MaxMembers, 1) {
+		return "", "", "", nil
+	}
+	for _, m := range page.Items {
+		if s.eligibleChatMember(node, p, m) {
+			return "", "", "", nil
+		}
+	}
+	var input domain.MemberInput
+	kind := domain.PresetJoin
+	if allowPresetJoin(p) {
+		profile, err := s.chooseZeroMemberProfile(tx, setup, proposed)
+		if err != nil {
+			return "", "", "", err
+		}
+		input.ProfileID = profile.ID
+	}
+	if input.ProfileID == "" && p.Enabled && p.AllowZeroMemberCreate &&
+		readyProvider(s.nodeProviderStatus(node, p.DefaultProviderID)) {
+		kind = domain.CreatedJoin
+		input.Name, input.Role, input.ProviderID, input.Model = "协作成员", "讨论与澄清", p.DefaultProviderID, p.DefaultModel
+	}
+	if input.ProfileID == "" && input.ProviderID == "" {
+		return "", "", "", nil
+	}
+	input.Lifecycle = domain.Permanent
+	member, err := saveMember(tx, source.Scope, "", domain.Platform, input, source.ID, kind)
+	if err != nil {
+		return "", "", "", err
+	}
+	notice, err := recordMessage(tx, events, source.Scope, member.ID, domain.SourcePlatform, member.Name+" 已加入频道")
+	if err != nil {
+		return "", "", "", err
+	}
+	emit(events, domain.EventMember, source.Scope, member.ID)
+	return member.ID, string(kind), notice.ID, nil
+}
+
+func (s *Service) fallbackChatRecipient(tx domain.Transaction, events *[]domain.Event, setup chatRouteSetup, source domain.Message, p *routeproposal.Proposal) (members []domain.ID, kind string, notice domain.ID, err error) {
+	var speakers []routeproposal.Speaker
+	if p != nil {
+		speakers = p.Speakers
+		if len(speakers) == 1 && speakers[0].Kind == routeproposal.MemberSpeaker {
+			recipients, _, err := s.chatRecipients(tx, setup, []domain.ID{speakers[0].ID})
+			if err != nil || len(recipients) != 0 {
+				return recipients, "model", "", err
+			}
+		}
+	}
+	responders, err := tx.RecentChatResponders(source.Scope, 100)
+	if err != nil {
+		return nil, "", "", err
+	}
+	recipients, _, err := s.chatRecipients(tx, setup, responders)
+	if err != nil || len(recipients) != 0 {
+		return recipients[:min(1, len(recipients))], "recent_response", "", err
+	}
+	member, kind, notice, err := s.addZeroMember(tx, events, setup, source, speakers)
+	if err != nil || member == "" {
+		return nil, kind, notice, err
+	}
+	return []domain.ID{member}, kind, notice, nil
 }

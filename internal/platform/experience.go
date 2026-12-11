@@ -14,7 +14,7 @@ import (
 const experienceWakePrefix = "experience:"
 
 func (s *Service) SaveExperience(ctx context.Context, project domain.ID, in domain.ExperienceInput, m domain.Mutation) (domain.ProjectExperience, error) {
-	scope := domain.Scope{ProjectID: project, ChannelID: in.ChannelID, ThreadID: in.ThreadID}
+	scope := domain.Scope{ProjectID: project, ChannelID: in.ChannelID}
 	return mutate(ctx, s, "save_experience", domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ProjectExperience, error) {
 		if err := requireActiveScope(tx, scope); err != nil {
 			return domain.ProjectExperience{}, err
@@ -59,7 +59,7 @@ func saveExperience(tx domain.Transaction, events *[]domain.Event, scope domain.
 }
 
 func validateExperienceCandidate(r domain.Reader, scope domain.Scope, in domain.ExperienceInput) (domain.Message, error) {
-	if scope.ThreadID == "" || in.ChannelID != scope.ChannelID || in.ThreadID != scope.ThreadID ||
+	if scope.ChannelID == "" || in.ChannelID != scope.ChannelID ||
 		strings.TrimSpace(in.Component) == "" || strings.TrimSpace(in.Problem) == "" || strings.TrimSpace(in.ApplicableVersion) == "" ||
 		experienceConclusion(in.Decision) == "" {
 		return domain.Message{}, domain.Invalid
@@ -79,11 +79,68 @@ func insertExperience(tx domain.Transaction, events *[]domain.Event, scope domai
 	return out, tx.SaveExperience(out)
 }
 
+func memberExperiences(r domain.Reader, a access, query string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
+	page, err := r.Experiences(a.turn.Scope, query, q)
+	if err != nil || a.task.ID == "" {
+		return page, err
+	}
+	items := page.Items[:0]
+	for _, experience := range page.Items {
+		if experience.TaskID != a.task.ID {
+			continue
+		}
+		visible, err := taskExperienceEvidenceVisible(r, a, experience.Artifact, experience.OriginalMessageID, experience.ConfirmationMessageID)
+		if err != nil {
+			return domain.Page[domain.ProjectExperience]{}, err
+		}
+		if !visible {
+			continue
+		}
+		if retirement := experience.Retirement; retirement != nil {
+			if retirement.TaskID != "" && retirement.TaskID != a.task.ID {
+				experience.Retirement = nil
+			} else {
+				visible, err := taskExperienceEvidenceVisible(r, a, retirement.Artifact, retirement.RetirementMessageID)
+				if err != nil {
+					return domain.Page[domain.ProjectExperience]{}, err
+				}
+				if !visible {
+					experience.Retirement = nil
+				}
+			}
+		}
+		items = append(items, experience)
+	}
+	page.Items = items
+	return page, nil
+}
+
+func taskExperienceEvidenceVisible(r domain.Reader, a access, artifact *domain.ArtifactRef, messages ...domain.ID) (bool, error) {
+	for _, message := range messages {
+		if err := requireTaskHistoryMessage(r, a.turn.Scope, a.task.ID, message); err != nil {
+			if errors.Is(err, domain.NotFound) {
+				return false, nil
+			}
+			return false, err
+		}
+	}
+	err := validateExperienceArtifact(r, a.turn.Scope, a.member.ID, a.task, artifact)
+	if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func recordMemberExperience(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolRecordExperienceInput) (domain.ToolRecordExperienceResult, error) {
 	var out domain.ToolRecordExperienceResult
 	scope := a.turn.Scope
 	if a.delegation != nil || (a.task.ID != "" && in.TaskID != "" && in.TaskID != a.task.ID) {
 		return out, domain.Forbidden
+	}
+	for _, id := range []domain.ID{in.OriginalMessageID, in.ConfirmationMessageID} {
+		if err := requireTaskHistoryMessage(tx, scope, a.task.ID, id); err != nil {
+			return out, err
+		}
 	}
 	task := a.task
 	if task.ID == "" && in.TaskID != "" {
@@ -97,7 +154,7 @@ func recordMemberExperience(tx domain.Transaction, events *[]domain.Event, a acc
 		return out, err
 	}
 	candidate := domain.ExperienceInput{
-		ChannelID: scope.ChannelID, ThreadID: scope.ThreadID, Problem: in.Problem, Decision: in.Decision,
+		ChannelID: scope.ChannelID, Problem: in.Problem, Decision: in.Decision,
 		Component: in.Component, ApplicableVersion: in.ApplicableVersion, Conditions: in.Conditions,
 		OriginalMessageID: in.OriginalMessageID, ConfirmationMessageID: in.ConfirmationMessageID,
 		ReviewID: in.ReviewID, SubmissionID: in.SubmissionID, TaskID: task.ID, Artifact: in.Artifact,
@@ -125,7 +182,7 @@ func validateExperienceArtifact(r domain.Reader, scope domain.Scope, member doma
 	if err != nil {
 		return err
 	}
-	if version.AuthorID == member || taskArtifact(task, version) {
+	if taskArtifact(task, version) || (task.ID == "" && version.AuthorID == member) {
 		return nil
 	}
 	refs, err := r.ArtifactReadReferences(scope, member, []domain.ArtifactRef{*ref})
@@ -144,7 +201,7 @@ func (s *Service) RetireExperience(ctx context.Context, project, id domain.ID, i
 		if out.RetiredAt != nil {
 			return out, domain.Conflict
 		}
-		scope := domain.Scope{ProjectID: project, ChannelID: out.ChannelID, ThreadID: out.ThreadID}
+		scope := domain.Scope{ProjectID: project, ChannelID: out.ChannelID}
 		if err := requireActiveScope(tx, scope); err != nil {
 			return out, err
 		}
@@ -189,14 +246,14 @@ func (s *Service) ShareExperience(ctx context.Context, project, id domain.ID, in
 		if err != nil {
 			return out, err
 		}
-		if in.ThreadID == "" || in.RecipientMemberID == "" || in.ThreadID == item.ThreadID {
+		if in.RecipientMemberID == "" {
 			return out, domain.Invalid
 		}
-		scope := domain.Scope{ProjectID: project, ChannelID: item.ChannelID, ThreadID: in.ThreadID}
-		if err := requireActiveScope(tx, scope); err != nil {
-			return out, err
+		if in.ChannelID != "" && in.ChannelID != item.ChannelID {
+			return out, domain.Problem{Code: domain.Forbidden, Message: "该经验仅可定向分享给来源频道成员"}
 		}
-		if _, err := tx.Thread(scope, scope.ThreadID); err != nil {
+		scope := domain.Scope{ProjectID: project, ChannelID: item.ChannelID}
+		if err := requireActiveScope(tx, scope); err != nil {
 			return out, err
 		}
 		member, err := tx.Member(scope, in.RecipientMemberID)
@@ -294,13 +351,10 @@ func humanExperienceAnswer(r domain.Reader, scope domain.Scope, m domain.Message
 func experienceMessage(r domain.Reader, scope domain.Scope, id domain.ID) (domain.Message, error) {
 	m, err := r.Message(scope, id)
 	if errors.Is(err, domain.NotFound) {
-		return domain.Message{}, domain.Problem{Code: domain.NotFound, Message: "当前话题找不到这条来源消息。请选择当前话题中的消息。"}
+		return domain.Message{}, domain.Problem{Code: domain.NotFound, Message: "当前频道找不到这条来源消息。"}
 	}
 	if err != nil {
 		return domain.Message{}, err
-	}
-	if m.ThreadID != scope.ThreadID {
-		return domain.Message{}, domain.Problem{Code: domain.PreconditionFailed, Message: "这条消息最初发布在其他话题。请选择原本发布在当前话题的消息。"}
 	}
 	return m, nil
 }
@@ -322,7 +376,7 @@ func readExperienceEvidence(r domain.Reader, scope domain.Scope, message, review
 		if review == "" || submission == "" || task == "" {
 			return evidence, domain.Invalid
 		}
-		sub, err := r.SubmissionInThread(scope, submission)
+		sub, err := r.Submission(scope, submission)
 		if err != nil {
 			return evidence, err
 		}
