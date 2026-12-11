@@ -43,7 +43,8 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		native := "csv:" + string(req.SessionID)
 		receipt := domain.ExecutionReceipt{Process: csvProcess, State: domain.RunSucceeded, NativeSessionID: native, AcceptedAt: &at}
 		if err := emit(domain.ProviderEvent{Process: &csvProcess}); err != nil {
-			return domain.ExecutionReceipt{}, err
+			finished := time.Now().UTC()
+			return domain.ExecutionReceipt{State: domain.RunNotStarted, FinishedAt: &finished}, err
 		}
 		verify := strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath)
 		if !verify {
@@ -162,6 +163,18 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 	if err != nil || before.Assignment == nil || before.Mandate == nil || before.Assignment.MemberID != owner.ID || before.Revision != 2 {
 		t.Fatalf("continued original assignment: %+v %v", before, err)
 	}
+	waitForCSV(t, func() bool {
+		page, err := f.s.AgentRuns(f.ctx, f.scope, owner.ID, domain.PageQuery{Limit: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, run := range page.Items {
+			if run.TaskID == work.ID && run.Trigger != nil && run.Trigger.ID == notice.ID {
+				return run.State == domain.RunSucceeded
+			}
+		}
+		return false
+	})
 
 	reassign := f.message(t, domain.MessageInput{TaskID: work.ID, Content: "@B，你接手修", RecipientMemberIDs: []domain.ID{buddy.ID}},
 		csvKey("csv takeover")).Message
