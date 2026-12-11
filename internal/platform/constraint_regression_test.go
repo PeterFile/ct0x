@@ -66,31 +66,28 @@ func startOfflineTask(t *testing.T, f fixture, task domain.ID) taskRun {
 
 func TestExistingTaskKeepsAdditionalConstraintsUntilReplacement(t *testing.T) {
 	const deny = "约束：禁止修改任何文件"
-	const supplement = "补充约束：输出用中文"
+	const supplement = "补要求：用中文汇报进展"
 	const replacement = "允许修改文件，只限原来授权的配置目录"
 	for _, route := range []string{"chat", "work-inputs", "work-inputs-content"} {
 		t.Run(route, func(t *testing.T) {
 			f := newFixture(t)
 			api := libraryAPI(t, f)
 			scope, task, _ := ordinaryChatWriteTask(t, f, api)
-			channel := channelAPI(scope)
-			taskPath := channel + "/tasks/" + string(task.ID)
-			post := func(id, content string, limit routeproposal.DirectoryLimit) domain.Message {
+			taskPath := channelAPI(scope) + "/tasks/" + string(task.ID)
+			post := func(id, content string) domain.Message {
 				t.Helper()
-				routed := routeFixtureAPI(f, api, fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: limit})
-				return libraryResponse[domain.MessageResult](t, libraryRequest(t, routed, http.MethodPost, channel+"/messages", id, "",
-					domain.MessageInput{Content: content, TaskID: task.ID}), http.StatusCreated).Message
+				return readSettledInvestigationChat(t, f, api, scope, id, domain.MessageInput{Content: content, TaskID: task.ID}).Message
 			}
 			input := func(id, content, constraint string, mode domain.WorkConstraintMode, limit domain.WorkDirectoryLimit) domain.TaskWorkInput {
 				t.Helper()
 				return libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, taskPath+"/work-inputs", id, "",
 					domain.WorkInput{Content: content, Constraint: constraint, ConstraintMode: mode, DirectoryLimit: limit}), http.StatusCreated)
 			}
-			first := post("deny", deny, routeproposal.ReadOnly)
+			first := post("deny", deny)
 			var second domain.ID
 			switch route {
 			case "chat":
-				second = post("supplement", supplement, routeproposal.Unchanged).ID
+				second = post("supplement", supplement).ID
 			case "work-inputs":
 				second = input("supplement", "追加验收格式", supplement, domain.AppendWorkConstraint, domain.WorkDirectoryUnchanged).SourceMessageID
 			case "work-inputs-content":
@@ -168,7 +165,7 @@ func TestLinkedTaskConstraintCannotBeBypassedBySupplement(t *testing.T) {
 	api := libraryAPI(t, f)
 	scope, task, _ := ordinaryChatWriteTask(t, f, api)
 	path := channelAPI(scope) + "/tasks/" + string(task.ID)
-	prohibition := domain.WorkInput{Content: "禁止修改任何文件", Constraint: "禁止修改任何文件", DirectoryLimit: domain.WorkReadOnly}
+	prohibition := domain.WorkInput{Content: "禁止修改任何文件", Constraint: "禁止修改任何文件", DirectoryLimit: domain.WorkDirectoryUnchanged}
 	libraryResponse[domain.TaskWorkInput](t, libraryRequest(t, api, http.MethodPost, path+"/work-inputs", "restrict-task", "", prohibition),
 		http.StatusCreated)
 	const supplement = "补充约束：输出用中文"
@@ -197,8 +194,7 @@ func TestPreauthorizedSplitInheritsAllCurrentTaskConstraints(t *testing.T) {
 	scope := parent.Message.Scope
 	postConstraint := func(content string) domain.Message {
 		t.Helper()
-		return f.routedMessage(t, domain.MessageInput{Content: content, TaskID: parent.Task.ID}, key(content),
-			fixtureRouteSpec{Intent: routeproposal.AddConstraint}).Message
+		return readSettledInvestigationChat(t, f, api, scope, content, domain.MessageInput{Content: content, TaskID: parent.Task.ID}).Message
 	}
 	old := postConstraint("补充约束：报告采用旧版格式")
 	const prohibitionText = "禁止修改任何文件"

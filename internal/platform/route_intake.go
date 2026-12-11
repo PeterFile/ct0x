@@ -383,8 +383,9 @@ func linkedTaskAction(source domain.Message) string {
 		return strings.ContainsRune("。；，.!;！\n", r)
 	}) {
 		clause = strings.TrimSpace(clause)
-		if strings.HasPrefix(clause, "补充约束") || strings.HasPrefix(clause, "补充要求") ||
-			strings.HasPrefix(clause, "补个要求") || strings.HasPrefix(clause, "验收改为") {
+		if strings.HasPrefix(clause, "补充约束") || strings.HasPrefix(clause, "补充要求") || strings.HasPrefix(clause, "补要求") ||
+			strings.HasPrefix(clause, "补个要求") || strings.HasPrefix(clause, "验收改为") ||
+			strings.HasPrefix(clause, "约束：") || strings.HasPrefix(clause, "约束:") {
 			return "supplement"
 		}
 		if strings.Contains(clause, "不要") || strings.Contains(clause, "不用") || strings.Contains(clause, "暂不") ||

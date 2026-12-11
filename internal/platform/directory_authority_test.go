@@ -8,14 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
 )
 
-func directoryAuthorityFixture(t *testing.T, router directoryRouter) (fixture, *http.Server, domain.WorkspaceGrant) {
+func directoryAuthorityFixture(t *testing.T, router platform.MessageRouter) (fixture, *http.Server, domain.WorkspaceGrant) {
 	t.Helper()
 	root := t.TempDir()
 	f := newFixtureWithRouter(t, router, root)
@@ -48,6 +50,8 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 		{name: "read restriction before write", content: "请整理交付内容，不过本次不要读取工作区，请修改代码。"},
 		{name: "coordinated edit with read exclusion", content: "请修复构建错误，并修改文件 README.md，不要读取工作区。"},
 		{name: "original objective", content: "按刚才讨论的开始做。补充说明：“引用待补全", goal: "目标：请修改代码，不要读取工作区。"},
+		{name: "read only excludes write", content: "请修改配置。工作区只读。"},
+		{name: "conditioning read keeps unconditional write exclusion", content: "请修改代码。若目录没有授权，先不要读取工作区但本轮禁止修改任何文件。"},
 		{name: "ordinary write", content: "请修改代码。", want: domain.WorkspaceWrite},
 		{name: "quoted rejection", content: "请修改代码。'不要读取工作区'只是群里的例句。", want: domain.WorkspaceWrite},
 		{name: "question about a read restriction", content: "请修改文件。先不要读取工作区是上次的要求吗？", want: domain.WorkspaceWrite},
@@ -60,25 +64,26 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 		{name: "explicit read only", content: "请只读调查工作区，不要修改文件或写入工作区。", want: domain.ReadOnlyInvestigation},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f, api, grant := directoryAuthorityFixture(t, directoryRouter(func(text string) directoryRoute {
-				if text != tc.content {
-					return directoryRoute{operation: domain.TextWork}
-				}
-				if tc.want == "" {
-					return directoryRoute{intent: routeproposal.Clarify, limit: routeproposal.NoAccess}
-				}
-				return directoryRoute{operation: tc.want}
-			}))
+			f, api, grant := directoryAuthorityFixture(t, testMessageRouter(fixtureDiscussion))
 			in := domain.MessageInput{Content: tc.content}
 			if tc.goal != "" {
-				goal := readSettledInvestigationChat(t, f, api, f.scope, "goal", domain.MessageInput{Content: tc.goal})
+				goal := f.routedMessage(t, domain.MessageInput{Content: tc.goal}, key("goal"), fixtureRouteSpec{Intent: routeproposal.Discuss})
 				in.ReplyToMessageID = goal.Message.ID
 			}
-			request := readSettledInvestigationChat(t, f, api, f.scope, "request", in)
+			need := routeproposal.WorkspaceWrite
+			if tc.want == domain.ReadOnlyInvestigation {
+				need = routeproposal.WorkspaceRead
+			}
+			route := fixtureRouteSpec{Intent: routeproposal.NewWork, Need: need, Target: routeproposal.CurrentProjectRoot,
+				ObjectiveText: tc.goal}
+			request := readInvestigationChat(t, routeFixtureAPI(f, api, route), f.scope, "request", in)
 			scope := request.Message.Scope
 			if request.Task == nil {
-				if tc.want != "" || request.Decision != nil || request.Message.Route == nil ||
-					request.Message.Route.Status != domain.MessageRouteClarification || len(request.Deliveries) != 0 {
+				d := request.Decision
+				if tc.want != "" || request.Message.Route == nil || request.Message.Route.Status != domain.MessageRouteClarification ||
+					len(request.Deliveries) != 0 || d == nil || d.SourceMessageID != request.Message.ID ||
+					d.Status != domain.DecisionOpen || !strings.Contains(d.Question.Text, "工作区") || len(d.Question.Options) != 1 ||
+					d.Question.Options[0].Effect != "dismiss" || d.Question.Options[0].GrantID != "" {
 					t.Fatalf("unexpected directory admission response: task=%t, decision=%+v", request.Task != nil, request.Decision)
 				}
 				tasks := libraryResponse[domain.Page[domain.Task]](t, libraryRequest(t, api, http.MethodGet,
@@ -87,11 +92,14 @@ func TestChatReadExclusionFencesReadWriteGrant(t *testing.T) {
 					t.Fatal("denied directory request persisted a task")
 				}
 				t.Log("HTTP 201 saved the request as a clarification without directory authority")
-				follow := readSettledInvestigationChat(t, f, api, scope, "follow-up", domain.MessageInput{Content: "请整理群消息，只提交文字摘要。"})
-				if follow.Task == nil || follow.Decision != nil {
-					t.Fatal("preauthorized text follow-up was not admitted")
+				if tc.goal == "" {
+					follow := readInvestigationChat(t, routeFixtureAPI(f, api, fixtureRouteSpec{Intent: routeproposal.NewWork}),
+						scope, "follow-up", domain.MessageInput{Content: "请整理群消息，只提交文字摘要。"})
+					if follow.Task == nil || follow.Decision != nil {
+						t.Fatal("preauthorized text follow-up was not admitted")
+					}
+					checkDirectoryRun(t, f, api, follow.Task.ID, grant, domain.TextWork)
 				}
-				checkDirectoryRun(t, f, api, follow.Task.ID, grant, domain.TextWork)
 				return
 			}
 			path := channelAPI(scope) + "/tasks/" + string(request.Task.ID)

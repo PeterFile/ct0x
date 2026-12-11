@@ -583,7 +583,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		t.Assignment.Status != domain.AssignmentActive || t.Assignment.MandateID != t.Mandate.ID {
 		return w, domain.Conflict
 	}
-	p, err := taskAuthority(tx, scope, t)
+	p, err := currentTaskAuthority(tx, scope, t, false)
 	if err != nil {
 		return w, err
 	}
@@ -629,6 +629,8 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	}
 	previousSubmission := t.CurrentSubmissionID
 	if in.Constraint != "" {
+		in.DirectoryLimit = stricterDirectoryLimit(in.DirectoryLimit, explicitDirectoryLimit(source.Content))
+		in.DirectoryLimit = stricterDirectoryLimit(in.DirectoryLimit, explicitDirectoryLimit(in.Constraint))
 		if len(in.Constraint) > 1024 {
 			return w, domain.Problem{Code: domain.Invalid, Message: "约束超过 1024 字节"}
 		}

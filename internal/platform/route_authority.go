@@ -2,6 +2,7 @@ package platform
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 
 	"agentworkspace/internal/coordination/routeproposal"
@@ -93,6 +94,52 @@ func directoryLimitReason(limit domain.WorkDirectoryLimit, write bool, subject s
 	}
 }
 
+func stricterDirectoryLimit(a, b domain.WorkDirectoryLimit) domain.WorkDirectoryLimit {
+	switch {
+	case a == domain.WorkNoDirectory || b == domain.WorkNoDirectory:
+		return domain.WorkNoDirectory
+	case a == domain.WorkReadOnly || b == domain.WorkReadOnly:
+		return domain.WorkReadOnly
+	default:
+		return domain.WorkDirectoryUnchanged
+	}
+}
+
+var directoryQuotes = regexp.MustCompile("“[^”\\n]*”|‘[^’\\n]*’|「[^」\\n]*」|『[^』\\n]*』|\"[^\"\\n]*\"|'[^'\\n]*'|`[^`\\n]*`")
+var directoryReadDenial = regexp.MustCompile(`(不要|不许|禁止|不准|请勿|不得|暂不)(访问|读取|打开|读)((任何|所有|任意)?文件|工作区|本地目录|目录)|(?i:\b(do not|don't) (read|access|open) (the |any )?(workspace|repository|files)\b)`)
+var directoryWriteDenial = regexp.MustCompile(`只读|(不要|不许|禁止|不准|请勿|不得|暂不)(写入|修改((任何|所有|任意)?文件|工作区|目录))`)
+var ungrantedDirectoryDenial = regexp.MustCompile(`(若|如果)目录没有授权\s*[，,]\s*(请)?(先)?(` +
+	directoryReadDenial.String() + "|" + directoryWriteDenial.String() + ")")
+
+func explicitDirectoryLimit(text string) domain.WorkDirectoryLimit {
+	limit := domain.WorkDirectoryUnchanged
+	unquoted := directoryQuotes.ReplaceAllString(text, " ")
+	unquoted = ungrantedDirectoryDenial.ReplaceAllString(unquoted, " ")
+	for _, sentence := range strings.FieldsFunc(unquoted, func(r rune) bool {
+		return strings.ContainsRune("。；！!？?;\n", r)
+	}) {
+		for _, clause := range strings.FieldsFunc(sentence, func(r rune) bool { return r == '，' || r == ',' }) {
+			if currentDirectoryDirective(clause, directoryReadDenial) {
+				return domain.WorkNoDirectory
+			}
+			if currentDirectoryDirective(clause, directoryWriteDenial) {
+				limit = domain.WorkReadOnly
+			}
+		}
+	}
+	return limit
+}
+
+func currentDirectoryDirective(clause string, directive *regexp.Regexp) bool {
+	for _, match := range directive.FindAllStringIndex(clause, -1) {
+		following := strings.TrimSpace(clause[match[1]:])
+		if following != "吗" && !strings.HasPrefix(following, "是上次的要求") && !strings.HasPrefix(following, "是旧例") {
+			return true
+		}
+	}
+	return false
+}
+
 func taskRouteTitle(text string) string {
 	title := []rune(strings.Join(strings.Fields(text), " "))
 	return string(title[:min(len(title), 72)])
@@ -110,26 +157,34 @@ func routedWork(r domain.Reader, source domain.Message) (routeproposal.Proposal,
 }
 
 func resolveRoutedWork(r domain.Reader, source domain.Message, route routeproposal.Proposal) (routeproposal.Proposal, domain.Message, string, error) {
-	if route.Intent != routeproposal.ContinueTask && route.ObjectiveMessageID == "" {
-		return route, domain.Message{}, "", nil
-	}
-	prior, err := routedObjective(r, source, route.ObjectiveMessageID)
-	if err != nil || prior.ID == "" {
-		return route, prior, "", err
-	}
-	earlier, typed, err := taskRouteSource(r, prior)
-	if err != nil {
-		return route, prior, "", err
-	}
-	if !typed || earlier.Intent != routeproposal.NewWork {
-		return route, prior, "", nil
-	}
-	if route.Workspace.Need == routeproposal.NoWorkspaceNeed && route.Workspace.Limit == routeproposal.Unchanged {
-		route.Workspace = earlier.Workspace
+	var prior domain.Message
+	previousLimit := domain.WorkDirectoryUnchanged
+	if route.Intent == routeproposal.ContinueTask || route.ObjectiveMessageID != "" {
+		var err error
+		prior, err = routedObjective(r, source, route.ObjectiveMessageID)
+		if err != nil {
+			return route, prior, "", err
+		}
+		if prior.ID != "" {
+			previousLimit = explicitDirectoryLimit(prior.Content)
+			earlier, typed, err := taskRouteSource(r, prior)
+			if err != nil {
+				return route, prior, "", err
+			}
+			if typed && earlier.Intent == routeproposal.NewWork {
+				if route.Workspace.Need == routeproposal.NoWorkspaceNeed && route.Workspace.Limit == routeproposal.Unchanged {
+					route.Workspace = earlier.Workspace
+				}
+				previousLimit = stricterDirectoryLimit(previousLimit, workDirectoryLimit(earlier.Workspace.Limit))
+			}
+		}
 	}
 	write := route.Workspace.Need == routeproposal.WorkspaceWrite
 	if write || route.Workspace.Need == routeproposal.WorkspaceRead {
-		return route, prior, directoryLimitReason(workDirectoryLimit(earlier.Workspace.Limit), write, "原始目标"), nil
+		if reason := directoryLimitReason(explicitDirectoryLimit(source.Content), write, "本次请求"); reason != "" {
+			return route, prior, reason, nil
+		}
+		return route, prior, directoryLimitReason(previousLimit, write, "原始目标"), nil
 	}
 	return route, prior, "", nil
 }

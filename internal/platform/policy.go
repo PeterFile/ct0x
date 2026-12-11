@@ -220,6 +220,10 @@ func (s *Service) PreviewPolicy(ctx context.Context, scope domain.Scope, in doma
 }
 
 func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails) (domain.Policy, error) {
+	return currentTaskAuthority(r, scope, task, true)
+}
+
+func currentTaskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails, enforceDirectoryConstraints bool) (domain.Policy, error) {
 	m := task.Mandate
 	if m == nil || m.TaskRevision != task.Revision || m.TaskID != task.ID {
 		return domain.Policy{}, domain.PreconditionFailed
@@ -244,6 +248,9 @@ func taskAuthority(r domain.Reader, scope domain.Scope, task domain.TaskDetails)
 		if err := mandateAuthority(r, scope, p, parent, parentWrite); err != nil {
 			return p, err
 		}
+	}
+	if !enforceDirectoryConstraints {
+		return p, nil
 	}
 	if len(m.GrantIDs) > 0 {
 		return p, checkDirectoryConstraints(r, scope, task.Task, task.WorkspaceWrite || parentWrite)

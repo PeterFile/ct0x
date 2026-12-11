@@ -47,7 +47,7 @@ func applyChatTask(tx domain.Transaction, events *[]domain.Event, source domain.
 	if !localRouteTextInScope(source.Scope, source) {
 		return nil, nil, domain.Forbidden
 	}
-	if action == "progress" || action == "discuss" || source.WorkHold || isProgressOnly(source.Content) {
+	if action == "progress" || action == "discuss" || source.WorkHold || (action == "continue" && isProgressOnly(source.Content)) {
 		return nil, nil, nil
 	}
 	t, err := tx.Task(source.Scope, taskID)
@@ -61,8 +61,10 @@ func applyChatTask(tx domain.Transaction, events *[]domain.Event, source domain.
 	}
 	switch action {
 	case "supplement", "continue":
-		if _, err := taskAuthority(tx, source.Scope, t); err != nil {
-			return nil, nil, err
+		if action == "continue" {
+			if _, err := taskAuthority(tx, source.Scope, t); err != nil {
+				return nil, nil, err
+			}
 		}
 		member, err := tx.Member(source.Scope, t.Assignment.MemberID)
 		if err != nil {
@@ -74,12 +76,11 @@ func applyChatTask(tx domain.Transaction, events *[]domain.Event, source domain.
 		in := domain.WorkInput{Content: source.Content}
 		if action == "supplement" {
 			in.Constraint, in.ConstraintMode = source.Content, domain.AppendWorkConstraint
+			in.DirectoryLimit = domain.WorkDirectoryUnchanged
 			if p, found, err := messageRouteProposal(tx, source); err != nil {
 				return nil, nil, err
 			} else if found {
 				in.DirectoryLimit = workDirectoryLimit(p.Workspace.Limit)
-			} else {
-				in.DirectoryLimit = explicitDirectoryLimit(source.Content)
 			}
 		}
 		if _, err := addWorkInput(tx, events, source.Scope, taskID, in, source); err != nil {
@@ -102,20 +103,6 @@ func isProgressOnly(text string) bool {
 		}
 	}
 	return false
-}
-
-func explicitDirectoryLimit(text string) domain.WorkDirectoryLimit {
-	for _, phrase := range []string{"不要访问目录", "不许访问目录", "不要读取文件", "不要访问工作区", "不准访问工作区", "禁止访问工作区"} {
-		if strings.Contains(text, phrase) {
-			return domain.WorkNoDirectory
-		}
-	}
-	for _, phrase := range []string{"只读", "不要写入", "禁止写入", "不准写入", "不要修改文件", "不许修改文件"} {
-		if strings.Contains(text, phrase) {
-			return domain.WorkReadOnly
-		}
-	}
-	return domain.WorkDirectoryUnchanged
 }
 
 func proposeTaskHandover(tx domain.Transaction, events *[]domain.Event, source domain.Message, task domain.TaskDetails, given domain.ID) (*domain.Decision, error) {
