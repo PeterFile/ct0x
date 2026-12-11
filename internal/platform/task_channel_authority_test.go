@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -357,5 +359,91 @@ func TestChannelTaskExplicitDirectoryAuthorizationRequiresCurrentUserWords(t *te
 				t.Fatalf("准入与本次授权绑定：%+v %v", task, err)
 			}
 		})
+	}
+}
+
+func TestChannelTaskDelegationResumesWhenChildExitsWithoutHandback(t *testing.T) {
+	f := newCSVFixture(t)
+	owner := f.member(t, "负责成员", domain.Permanent)
+	child := f.member(t, "检查成员", domain.Permanent)
+	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{DefaultChatMemberID: &owner.ID}, csvKey("batch default")); err != nil {
+		t.Fatal(err)
+	}
+	policy := domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true,
+		AllowAutoText: true, DiscussionBudget: 3, CoordinatorMemberID: owner.ID}
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, policy, csvKey("batch policy")); err != nil {
+		t.Fatal(err)
+	}
+	request := f.message(t, domain.MessageInput{Content: "请开始检查 CSV，验收保留表头"}, csvKey("batch request")).Message
+	var firstOwnerTurn atomic.Bool
+	created := make(chan domain.ID, 1)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		native := "batch:" + string(req.SessionID)
+		if err := emit(domain.ProviderEvent{Process: &csvProcess}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		if err := emit(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: native}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		if id.MemberID == owner.ID {
+			switch {
+			case id.TaskID == "":
+				in := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "batch create task"},
+					SourceMessageID: request.ID, Title: "检查 CSV", AcceptanceQuote: "保留表头"}
+				reply, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolCreateTask, Input: in, PayloadSHA256: csvKey("batch create payload").PayloadSHA256})
+				if err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+				if result := reply.(domain.MessageResult); result.Task != nil {
+					created <- result.Task.ID
+				}
+			case firstOwnerTurn.CompareAndSwap(false, true):
+				in := domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "batch delegate once"}, TaskID: id.TaskID,
+					DelegationInput: domain.DelegationInput{DelegateMemberID: child.ID, Question: "检查旧版 CSV 是否保留表头"}}
+				_, err := f.s.CallMemberTool(ctx, id, domain.MemberCall{Name: domain.ToolDelegateWork, Input: in, PayloadSHA256: csvKey("batch delegate payload").PayloadSHA256})
+				if err != nil {
+					return domain.ExecutionReceipt{}, err
+				}
+			}
+		}
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: csvProcess, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var taskID domain.ID
+	select {
+	case taskID = <-created:
+	case <-time.After(5 * time.Second):
+		t.Fatal("委派场景未建任务")
+	}
+	waitForCSV(t, func() bool {
+		runs, err := f.s.AgentRuns(f.ctx, f.scope, owner.ID, domain.PageQuery{Limit: 20})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wakeups := 0
+		for _, run := range runs.Items {
+			if run.TaskID == taskID && run.Trigger != nil && strings.Contains(run.Trigger.Content, "缺少正式交回") {
+				wakeups++
+			}
+		}
+		if wakeups > 1 {
+			t.Fatalf("同批未交回重复唤醒 %d 次", wakeups)
+		}
+		return wakeups == 1
+	})
+	childRuns, err := f.s.AgentRuns(f.ctx, f.scope, child.ID, domain.PageQuery{Limit: 20})
+	if err != nil || len(childRuns.Items) != 1 || childRuns.Items[0].State != domain.RunSucceeded {
+		t.Fatalf("子轮原生成功回执应保留：%+v %v", childRuns.Items, err)
+	}
+	reports, err := f.s.WorkReports(f.ctx, f.scope, taskID, domain.PageQuery{})
+	if err != nil || len(reports.Items) != 0 {
+		t.Fatalf("CLI 成功不算正式交回：%+v %v", reports.Items, err)
 	}
 }
