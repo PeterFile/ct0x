@@ -55,8 +55,7 @@ func (b *Events) cursor(sequence uint64) string {
 
 func visible(scope, event domain.Scope) bool {
 	return (scope.ProjectID == "" || scope.ProjectID == event.ProjectID) &&
-		(scope.ChannelID == "" || scope.ChannelID == event.ChannelID) &&
-		(scope.ThreadID == "" || scope.ThreadID == event.ThreadID)
+		(scope.ChannelID == "" || scope.ChannelID == event.ChannelID)
 }
 
 func (b *Events) Publish(event domain.Event) {
@@ -87,7 +86,7 @@ func (b *Events) Subscribe(ctx context.Context, scope domain.Scope, after string
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if (scope.ChannelID != "" && scope.ProjectID == "") || (scope.ThreadID != "" && scope.ChannelID == "") {
+	if scope.ChannelID != "" && scope.ProjectID == "" {
 		return nil, domain.Invalid
 	}
 

@@ -48,6 +48,7 @@ type liveTurn struct {
 	revisions [liveHistorySize]liveRevision
 	text      string
 	cropped   bool
+	steerable bool
 	tools     []liveTool
 	toolIndex int
 }
@@ -120,6 +121,11 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 			changed = changed || r.state != update.State
 			r.state = update.State
 		}
+	}
+	steerable := update.Steerable && r.state == domain.RunRunning
+	if r.steerable != steerable {
+		r.steerable = steerable
+		changed = true
 	}
 	if update.Tool != nil {
 		changed = r.updateTool(*update.Tool) || changed
@@ -324,7 +330,7 @@ func (b *Events) liveActivityFrames(scope domain.Scope, after map[domain.ID]uint
 		}
 		f := domain.LiveActivityFrame{
 			Scope: r.scope, TurnID: id, MemberID: r.memberID, AttemptID: r.attemptID, State: r.state, Phase: r.phase,
-			Sequence: r.sequence, Text: r.text, Replace: true, Cropped: r.cropped,
+			Sequence: r.sequence, Text: r.text, Replace: true, Cropped: r.cropped, Steerable: r.steerable,
 		}
 		if previous := after[id]; previous > 0 && previous >= r.textReset && !r.cropped {
 			rev := r.revisions[previous%liveHistorySize]

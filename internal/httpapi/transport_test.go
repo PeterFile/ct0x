@@ -245,7 +245,6 @@ func TestBoundedSSEPaginationCursorNotAckAndChineseErrors(t *testing.T) {
 	stub := apiStub{
 		history: func(scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
 			historyCalls++
-			scope.ThreadID = ""
 			if scope != baseScope || q.Limit != 2 || q.Before != "previous" || q.Text != "关键词" {
 				t.Fatalf("bounded query: %+v %+v", scope, q)
 			}
@@ -281,13 +280,13 @@ func TestBoundedSSEPaginationCursorNotAckAndChineseErrors(t *testing.T) {
 	go s.Serve(listener)
 	t.Cleanup(func() { _ = s.Close() })
 	path := "/api/v1/projects/p/channels/c/history"
-	for _, q := range []string{"limit=201", "limit=1&limit=2", "limit=0", "after_sequence=-1", "unbounded=true"} {
+	for _, q := range []string{"limit=201", "limit=1&limit=2", "limit=0", "after_sequence=-1", "thread_id=t", "unbounded=true"} {
 		w := callHTTP(t, s, "GET", path+"?"+q, "", nil)
 		if w.Code != 400 || !strings.Contains(w.Body.String(), "请求参数有误") {
 			t.Fatalf("invalid %s: %d %s", q, w.Code, w.Body.String())
 		}
 	}
-	w := callHTTP(t, s, "GET", path+"?limit=2&before=previous&q=%E5%85%B3%E9%94%AE%E8%AF%8D&thread_id=t", "", nil)
+	w := callHTTP(t, s, "GET", path+"?limit=2&before=previous&q=%E5%85%B3%E9%94%AE%E8%AF%8D", "", nil)
 	if historyCalls != 1 || w.Code != 200 || !strings.Contains(w.Body.String(), `"next_cursor":"next"`) {
 		t.Fatalf("history: %d %s (calls=%d)", w.Code, w.Body.String(), historyCalls)
 	}
@@ -349,7 +348,7 @@ func TestVerifierMCPLoopbackBoundary(t *testing.T) {
 }
 
 func TestMCPToolIdentityForgingRejected(t *testing.T) {
-	identity := domain.ExecutionIdentity{Scope: domain.Scope{ProjectID: "bound-project", ChannelID: "bound-channel", ThreadID: "bound-thread"}, MemberID: "bound-member", SessionID: "bound-session", Generation: 9}
+	identity := domain.ExecutionIdentity{Scope: domain.Scope{ProjectID: "bound-project", ChannelID: "bound-channel"}, MemberID: "bound-member", SessionID: "bound-session", Generation: 9}
 	var calls int
 	stub := apiStub{
 		auth: func(token string) (domain.ExecutionIdentity, error) {

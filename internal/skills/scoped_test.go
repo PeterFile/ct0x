@@ -11,7 +11,7 @@ import (
 )
 
 func TestScopedSourceCollisionsAndPinnedArchive(t *testing.T) {
-	here := domain.Scope{ProjectID: "p", ChannelID: "c", ThreadID: "topic"}
+	here := domain.Scope{ProjectID: "p", ChannelID: "c"}
 	elsewhere := domain.Scope{ProjectID: "p", ChannelID: "elsewhere"}
 	roots := []Root{
 		{ID: "builtin", Path: t.TempDir(), Source: domain.BuiltinSkill, Priority: 1},

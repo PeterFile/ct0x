@@ -162,7 +162,7 @@ func activityStreamScope(q request) (domain.Scope, error) {
 	if project == "" || channel == "" || !bounded(project, 256) || !bounded(channel, 256) {
 		return domain.Scope{}, domain.Invalid
 	}
-	scope := domain.Scope{ProjectID: domain.ID(project), ChannelID: domain.ID(channel), ThreadID: q.scope.ThreadID}
+	scope := domain.Scope{ProjectID: domain.ID(project), ChannelID: domain.ID(channel)}
 	if (q.scope.ProjectID != "" && q.scope.ProjectID != scope.ProjectID) ||
 		(q.scope.ChannelID != "" && q.scope.ChannelID != scope.ChannelID) {
 		return domain.Scope{}, domain.Invalid

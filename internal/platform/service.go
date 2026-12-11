@@ -60,6 +60,7 @@ type Service struct {
 	closed               bool
 	wg                   sync.WaitGroup
 	wake                 chan struct{}
+	steerWake            chan struct{}
 }
 
 func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error) {
@@ -97,7 +98,7 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	}
 	return &Service{cfg: cfg, db: db, provider: provider, defaultNode: defaultNode, nodes: nodes, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1),
 		heldFiles: make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
-		verifierProbes: make(chan struct{}, verifierCandidateConcurrency)}, nil
+		verifierProbes: make(chan struct{}, verifierCandidateConcurrency), steerWake: make(chan struct{}, 1)}, nil
 }
 
 func (s *Service) Events() domain.EventBus { return s.events }

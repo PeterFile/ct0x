@@ -37,6 +37,7 @@ type ProviderActivity struct {
 	State       RunState
 	Text        string
 	ReplaceText bool
+	Steerable   bool
 	Phase       LivePhase
 	Tool        *ProviderToolActivity
 }
@@ -74,6 +75,7 @@ type LiveActivityFrame struct {
 	Cropped      bool               `json:"cropped,omitempty"`
 	Phase        LivePhase          `json:"phase,omitempty"`
 	Tools        []LiveToolActivity `json:"tools,omitempty"`
+	Steerable    bool               `json:"steerable,omitempty"`
 	Closed       bool               `json:"closed,omitempty"`
 }
 

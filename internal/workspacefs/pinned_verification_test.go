@@ -32,7 +32,7 @@ func newPinnedVerificationFixture(t *testing.T, objectFormat ...string) pinnedVe
 	fixture := pinnedVerificationFixture{
 		source: filepath.Join(dir, "source"), worktrees: filepath.Join(dir, "authors"),
 		store: filepath.Join(dir, "store"), target: filepath.Join(dir, "verifiers"),
-		binding: PinnedVerificationBinding{Scope: domain.Scope{ProjectID: "project", ChannelID: "channel", ThreadID: "thread"},
+		binding: PinnedVerificationBinding{Scope: domain.Scope{ProjectID: "project", ChannelID: "channel"},
 			TaskID: "task", AttemptID: "attempt", SubmissionID: "submission"},
 	}
 	for _, name := range []string{fixture.source, fixture.worktrees, fixture.store, fixture.target} {
@@ -142,7 +142,7 @@ func TestPinnedVerificationRejectsScopeMismatchAndTampering(t *testing.T) {
 	_, ref := f.seal(t)
 	ctx := context.Background()
 	for _, wrong := range []PinnedVerificationBinding{
-		{Scope: domain.Scope{ProjectID: "another", ChannelID: "channel", ThreadID: "thread"}, TaskID: f.binding.TaskID,
+		{Scope: domain.Scope{ProjectID: "another", ChannelID: "channel"}, TaskID: f.binding.TaskID,
 			AttemptID: f.binding.AttemptID, SubmissionID: f.binding.SubmissionID},
 		{Scope: f.binding.Scope, TaskID: f.binding.TaskID, AttemptID: f.binding.AttemptID, SubmissionID: "new-submission"},
 	} {
