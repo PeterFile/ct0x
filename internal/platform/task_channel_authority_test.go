@@ -233,6 +233,7 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		return out
 	}
 	var previous domain.ArtifactVersion
+	var firstSubmission domain.ID
 	for _, tc := range []struct {
 		key, text  string
 		check      domain.VerificationOutcome
@@ -259,6 +260,9 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		submission := memberCall(run, domain.ToolSubmitResult, submit, submit.IdempotencyKey).(domain.Submission)
 		if submission.SubmittedBy != buddy.ID || submission.TaskRevision != after.Revision {
 			t.Fatalf("unexpected submission: %+v", submission)
+		}
+		if firstSubmission == "" {
+			firstSubmission = submission.ID
 		}
 		finish()
 
@@ -307,7 +311,14 @@ func TestChannelTaskCSVHandoverAndWorkInput(t *testing.T) {
 		if err != nil || detail.Status != tc.taskStatus {
 			t.Fatalf("CSV task after user review: %+v %v", detail, err)
 		}
+		t.Logf("task=%s submission=%s artifact_version=%s sha256=%s verifier_request=%s user_decision=%s review=%s",
+			work.ID, submission.ID, published.ID, published.BlobHash, request.ID, answer.ID, answer.AnswerReview.Outcome)
 		previous = published
+	}
+	history, err := f.s.Submissions(f.ctx, f.scope, work.ID, domain.PageQuery{Limit: 10})
+	if err != nil || len(history.Items) != 2 || history.Items[1].ID != firstSubmission ||
+		len(history.Items[0].Artifacts) != 1 || history.Items[0].Artifacts[0].VersionID != previous.ID {
+		t.Fatalf("CSV submission history: %+v %v", history, err)
 	}
 }
 
