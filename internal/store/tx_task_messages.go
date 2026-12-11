@@ -27,8 +27,8 @@ func (r repository) TaskMessages(s domain.Scope, task domain.ID, after, through 
 	return readList(r, func(row scanner) (out domain.TaskMessage, err error) {
 		out.Message, err = scanMessageFields(row, []any{&out.Sequence})
 		return
-	}, `SELECT l.sequence,`+messageColumns+` FROM task_message_links l
-		JOIN messages m ON m.id=l.message_id AND m.project_id=l.project_id AND m.channel_id=l.channel_id
+	}, `SELECT l.sequence,`+taskMessageColumns+` FROM task_message_links l
+		JOIN messages m ON m.id=l.message_id AND m.project_id=l.project_id AND m.channel_id=l.channel_id`+taskQuoteLink+`
 		WHERE l.project_id=? AND l.channel_id=? AND l.task_id=?
 		AND l.sequence>? AND (?=0 OR l.sequence<=?) ORDER BY l.sequence`, s.ProjectID, s.ChannelID, task, after, through, through)
 }

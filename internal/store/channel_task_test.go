@@ -238,3 +238,45 @@ func TestChatSteerReceiptProjectsWithoutOrdinaryDispatch(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestTaskHistoryQuoteFollowsTaskLinkAuthorization(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	s := f.scope
+	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		requireOK(t, tx.SaveTask(domain.Task{ID: "csv", ProjectID: s.ProjectID, ChannelID: s.ChannelID,
+			TaskInput: domain.TaskInput{Title: "CSV", Acceptance: "保留表头", Kind: domain.CodingTask},
+			Revision:  1, Status: domain.TaskOpen, CreatedAt: f.at}))
+		unlinked := f.message("unlinked")
+		unlinked.Content = "频道闲聊详情"
+		_, err := tx.InsertMessage(unlinked)
+		requireOK(t, err)
+		input := f.message("related")
+		input.Content = "修复 CSV"
+		input.ReplyToMessageID, input.QuoteExcerpt, input.QuotedSourceKind = unlinked.ID, unlinked.Content, unlinked.SourceKind
+		_, err = tx.InsertMessage(input)
+		requireOK(t, err)
+		link := domain.TaskMessageLink{Scope: s, TaskID: "csv", MessageID: input.ID, LinkedBy: domain.LocalUser,
+			Reason: "添加输入", CreatedAt: f.at}
+		_, err = tx.LinkTaskMessage(link)
+		requireOK(t, err)
+		unrestricted, err := tx.Message(s, input.ID)
+		requireOK(t, err)
+		if unrestricted.QuoteExcerpt != unlinked.Content {
+			t.Fatalf("channel quote=%+v", unrestricted)
+		}
+		assertQuote := func(want domain.ID) {
+			page, err := tx.TaskHistory(s, "csv", domain.HistoryQuery{Text: "CSV"})
+			requireOK(t, err)
+			if len(page.Items) != 1 || page.Items[0].ReplyToMessageID != want || (want == "") != (page.Items[0].QuoteExcerpt == "") {
+				t.Fatalf("linked quote expected %q, history=%+v", want, page)
+			}
+		}
+		assertQuote("")
+		link.MessageID = unlinked.ID
+		_, err = tx.LinkTaskMessage(link)
+		requireOK(t, err)
+		assertQuote(unlinked.ID)
+		return nil
+	}))
+}

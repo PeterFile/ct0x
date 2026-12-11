@@ -122,8 +122,9 @@ const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
 		AND t.task_id IS w.task_id AND t.state IN ('starting','running','cancel_requested','unknown')
 	WHERE d.message_id=m.id),'')`
 
-const messageColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.sender_id,m.source_kind,m.content,
-	COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,COALESCE(m.task_id,''),
+const messageBaseColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.sender_id,m.source_kind,m.content,`
+
+const messageContextColumns = `COALESCE(m.task_id,''),
 	m.recipient_member_ids_json,m.created_at,(m.command_source_id='hold_work:'||m.id),
 	COALESCE((SELECT json_object(
 		'status',CASE
@@ -139,6 +140,17 @@ const messageColumns = `m.id,m.sequence,m.project_id,m.channel_id,m.sender_id,m.
 		FROM channel_dispatch_intents i
 		WHERE i.message_id=m.id AND i.input_json IS NOT NULL
 		ORDER BY i.created_at DESC,i.source_id DESC LIMIT 1),'null')`
+
+const messageColumns = messageBaseColumns + `COALESCE(m.reply_to_message_id,''),m.quote_excerpt,m.quoted_source_kind,` + messageContextColumns
+
+const taskMessageColumns = messageBaseColumns + `
+	COALESCE(quote_link.message_id,''),
+	CASE WHEN quote_link.message_id IS NULL THEN '' ELSE m.quote_excerpt END,
+	CASE WHEN quote_link.message_id IS NULL THEN '' ELSE m.quoted_source_kind END,` + messageContextColumns
+
+const taskQuoteLink = ` LEFT JOIN task_message_links quote_link
+	ON quote_link.task_id=l.task_id AND quote_link.message_id=m.reply_to_message_id
+	AND quote_link.project_id=l.project_id AND quote_link.channel_id=l.channel_id`
 
 const messageSelect = `SELECT ` + messageColumns + ` FROM messages m`
 
@@ -195,16 +207,19 @@ func historyStatement(s domain.Scope, q domain.HistoryQuery, tasks ...domain.ID)
 		sequence = table + ".rowid"
 		from = ` FROM ` + table + ` CROSS JOIN messages m ON m.sequence=` + sequence
 	}
-	query := `SELECT ` + messageColumns + from + ` WHERE m.project_id=? AND m.channel_id=?`
-	args := []any{s.ProjectID, s.ChannelID}
+	columns := messageColumns
+	var args []any
+	if len(tasks) != 0 && tasks[0] != "" {
+		columns = taskMessageColumns
+		from += ` JOIN task_message_links l ON l.task_id=? AND l.message_id=m.id
+			AND l.project_id=m.project_id AND l.channel_id=m.channel_id` + taskQuoteLink
+		args = append(args, tasks[0])
+	}
+	query := `SELECT ` + columns + from + ` WHERE m.project_id=? AND m.channel_id=?`
+	args = append(args, s.ProjectID, s.ChannelID)
 	if table != "" {
 		query += ` AND ` + table + ` MATCH ?`
 		args = append(args, match)
-	}
-	if len(tasks) != 0 && tasks[0] != "" {
-		query += ` AND EXISTS(SELECT 1 FROM task_message_links l WHERE l.task_id=? AND l.message_id=m.id
-			AND l.project_id=m.project_id AND l.channel_id=m.channel_id)`
-		args = append(args, tasks[0])
 	}
 	if q.ThroughSequence > 0 {
 		query += ` AND ` + sequence + `<=?`
