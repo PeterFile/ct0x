@@ -377,8 +377,9 @@ func explicitChatAuthority(r domain.Reader, source domain.Message, p domain.Poli
 	if end := strings.IndexAny(directive, "。；;！？?!"); end >= 0 {
 		directive = directive[:end]
 	}
+	words := directoryQuotes.ReplaceAllString(directive, " ")
 	if len(workers) != 1 || task.directoryBlock != "" || task.sources.AcceptanceMessageID == "" ||
-		source.WorkHold || explicitDiscussionOnly(text) || isProgressOnly(text) || !explicitWorkDirective(directive) {
+		source.WorkHold || explicitDiscussionOnly(text) || isProgressOnly(text) || !explicitWorkDirective(words) {
 		return false, nil, nil
 	}
 	active, err := r.ActiveTasks(source.Scope)
@@ -392,7 +393,7 @@ func explicitChatAuthority(r domain.Reader, source domain.Message, p domain.Poli
 	if directoryLimitReason(explicitDirectoryLimit(text), write, "本次请求") != "" || !namesRequestedDirectory(directive, task.target) {
 		return false, nil, nil
 	}
-	if write && !slices.ContainsFunc([]string{"写入", "修改", "改动", "编辑"}, func(part string) bool { return strings.Contains(directive, part) }) {
+	if write && !slices.ContainsFunc([]string{"写入", "修改", "改动", "编辑"}, func(part string) bool { return strings.Contains(words, part) }) {
 		return false, nil, nil
 	}
 	grants, err := workspaceGrants(r, source.Scope, workers[0].ID, write)

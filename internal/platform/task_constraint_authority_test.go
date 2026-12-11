@@ -106,11 +106,13 @@ func TestUnlinkedDiscussionDoesNotChangeTaskConstraints(t *testing.T) {
 	api := libraryAPI(t, f)
 	scope, task, _ := ordinaryChatWriteTask(t, f, api)
 	const wording = "补充约束：禁止修改任何文件"
-	discussion := f.routedMessage(t, domain.MessageInput{Content: "只讨论：" + wording}, key("discuss constraint"), fixtureRouteSpec{})
+	discussion := f.routedMessage(t, domain.MessageInput{Content: wording}, key("discuss constraint"), fixtureRouteSpec{})
 	original, err := f.s.Task(f.ctx, scope, task.ID)
-	if err != nil || original.Revision != task.Revision || discussion.Message.TaskID != "" {
+	if err != nil || original.Revision != task.Revision || original.Mandate == nil || original.Mandate.ID != task.Mandate.ID || discussion.Message.TaskID != "" {
 		t.Fatalf("channel discussion changed a task without a task reference: %+v, %v", original, err)
 	}
+	path := channelAPI(scope) + "/tasks/" + string(task.ID) + "/attempts"
+	libraryResponse[domain.Attempt](t, libraryRequest(t, api, http.MethodPost, path, "unlinked-discussion", "", domain.AttemptInput{}), http.StatusCreated)
 	result := f.routedMessage(t, domain.MessageInput{Content: wording, TaskID: task.ID}, key("supplement exact task"), fixtureRouteSpec{})
 	reopenFixture(t, &f)
 	inputs, err := f.s.WorkInputs(f.ctx, scope, task.ID, domain.PageQuery{})
@@ -122,8 +124,8 @@ func TestUnlinkedDiscussionDoesNotChangeTaskConstraints(t *testing.T) {
 
 func promoteOrdinaryChatConstraint(t *testing.T, f fixture, api *http.Server, scope domain.Scope, initial domain.TaskDetails, constraint string) domain.Message {
 	t.Helper()
-	result := libraryResponse[domain.MessageResult](t, libraryRequest(t, routeFixtureAPI(f, api, fixtureRouteSpec{Intent: routeproposal.AddConstraint, Limit: routeproposal.ReadOnly}),
-		http.MethodPost, channelAPI(scope)+"/messages", "ordinary-no-write-constraint", "", domain.MessageInput{Content: constraint, TaskID: initial.ID}), http.StatusCreated)
+	result := readSettledInvestigationChat(t, f, api, scope, "ordinary-no-write-constraint",
+		domain.MessageInput{Content: constraint, TaskID: initial.ID})
 	if result.Task != nil || result.Decision != nil || result.Message.Scope != scope || result.Message.Content != constraint {
 		t.Fatalf("constraint was routed outside the owning task and channel: %+v", result)
 	}
@@ -288,6 +290,10 @@ func TestOrdinaryChatConstraintFencesActiveMemberWorkspaceWrite(t *testing.T) {
 			first, err := policyMCP[domain.ArtifactVersion](t, api, request.MCPToken, domain.ToolPublishArtifact, publication("before.txt"))
 			if err != nil || first.SourceOperationID == "" {
 				t.Fatalf("the initial authorized write did not produce a receipt: %+v, %v", first, err)
+			}
+			before, err := os.ReadFile(filepath.Join(grant.Root, "before.txt"))
+			if err != nil || string(before) != "测试配置" {
+				t.Fatalf("the authorized configuration did not reach disk: %q, %v", before, err)
 			}
 			promoteOrdinaryChatConstraint(t, f, api, scope, task, tc.content)
 			denied := publication("after.txt")

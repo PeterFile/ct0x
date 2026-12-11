@@ -106,36 +106,55 @@ func stricterDirectoryLimit(a, b domain.WorkDirectoryLimit) domain.WorkDirectory
 }
 
 var directoryQuotes = regexp.MustCompile("“[^”\\n]*”|‘[^’\\n]*’|「[^」\\n]*」|『[^』\\n]*』|\"[^\"\\n]*\"|'[^'\\n]*'|`[^`\\n]*`")
-var directoryReadDenial = regexp.MustCompile(`(不要|不许|禁止|不准|请勿|不得|暂不)(访问|读取|打开|读)((任何|所有|任意)?文件|工作区|本地目录|目录)|(?i:\b(do not|don't) (read|access|open) (the |any )?(workspace|repository|files)\b)`)
-var directoryWriteDenial = regexp.MustCompile(`只读|(不要|不许|禁止|不准|请勿|不得|暂不)(写入|修改((任何|所有|任意)?文件|工作区|目录))`)
+var directoryReadDenial = regexp.MustCompile(`(不要|不许|禁止|不准|请勿|不得|暂不)(访问|读取|打开|读)((任何|所有|任意)?文件|工作区|本地目录|目录)|` +
+	`(只|仅)(引用|依据|使用|根据)(现有的)?(群消息|频道消息)|(?i:\b(do not|don't) (read|access|open) (the |any )?(workspace|repository|files)\b)`)
+var directoryWriteDenial = regexp.MustCompile(`只读|(不要|不许|禁止|不准|请勿|不得|暂不)(写入|写回文件|保存文件|修改((任何|所有|任意)?文件|工作区|目录))|` +
+	`(文件|工作区|目录)[^，,]{0,16}(不许|禁止|不得)(更改|修改|写入|写回|保存)`)
+
+const userApproval = `(我(确认|批准)(方案)?|(收到|得到|获得)我的(批准|确认))`
+const directoryChange = `(写入|写回文件|保存文件|修改(文件|代码|工作区|目录))`
+
+var directoryWriteApprovalGate = regexp.MustCompile(`(动手|开工|变更|写入|修改文件)前(必须|须|需要)(先)?(收到|得到|获得)?(我的批准|我确认)|(` +
+	`(等|仅在|只有在)?` + userApproval + `(后|之后|以后)|(如果|若)` + userApproval +
+	`)\s*[，,]?\s*(才可以|才可|才能|才|再|请)?` + directoryChange)
+
 var ungrantedDirectoryDenial = regexp.MustCompile(`(若|如果)目录没有授权\s*[，,]\s*(请)?(先)?(` +
 	directoryReadDenial.String() + "|" + directoryWriteDenial.String() + ")")
+
+var directorySentences = regexp.MustCompile(`[^。；！!？?;\n]+[？?]?`)
+var reportedDirectoryPrefix = regexp.MustCompile(`(旧例|例句)\s*[：:]|(上次|昨天|当时|之前)(说|提到)\s*[，,：:]`)
+var directorySourceBoundary = regexp.MustCompile(reportedDirectoryPrefix.String() + `|(但|不过|[，,])\s*(本轮|本次|这次|现在)`)
 
 func explicitDirectoryLimit(text string) domain.WorkDirectoryLimit {
 	limit := domain.WorkDirectoryUnchanged
 	unquoted := directoryQuotes.ReplaceAllString(text, " ")
 	unquoted = ungrantedDirectoryDenial.ReplaceAllString(unquoted, " ")
-	for _, sentence := range strings.FieldsFunc(unquoted, func(r rune) bool {
-		return strings.ContainsRune("。；！!？?;\n", r)
-	}) {
-		for _, clause := range strings.FieldsFunc(sentence, func(r rune) bool { return r == '，' || r == ',' }) {
-			if currentDirectoryDirective(clause, directoryReadDenial) {
-				return domain.WorkNoDirectory
-			}
-			if currentDirectoryDirective(clause, directoryWriteDenial) {
-				limit = domain.WorkReadOnly
-			}
+	for _, sentence := range directorySentences.FindAllString(unquoted, -1) {
+		if currentDirectoryDirective(sentence, directoryReadDenial) {
+			return domain.WorkNoDirectory
+		}
+		if currentDirectoryDirective(sentence, directoryWriteDenial) || currentDirectoryDirective(sentence, directoryWriteApprovalGate) {
+			limit = domain.WorkReadOnly
 		}
 	}
 	return limit
 }
 
-func currentDirectoryDirective(clause string, directive *regexp.Regexp) bool {
-	for _, match := range directive.FindAllStringIndex(clause, -1) {
-		following := strings.TrimSpace(clause[match[1]:])
-		if following != "吗" && !strings.HasPrefix(following, "是上次的要求") && !strings.HasPrefix(following, "是旧例") {
-			return true
+func currentDirectoryDirective(sentence string, directive *regexp.Regexp) bool {
+	for _, match := range directive.FindAllStringIndex(sentence, -1) {
+		following := strings.TrimSpace(sentence[match[1]:])
+		if bare := strings.TrimRight(following, "？?"); bare == "吗" || (bare == "" && following != "") {
+			continue
 		}
+		following = strings.TrimLeft(following, "，, \t")
+		if strings.HasPrefix(following, "是上次的要求") || strings.HasPrefix(following, "那是上次的要求") || strings.HasPrefix(following, "是旧例") {
+			continue
+		}
+		boundaries := directorySourceBoundary.FindAllString(sentence[:match[0]], -1)
+		if len(boundaries) > 0 && reportedDirectoryPrefix.MatchString(boundaries[len(boundaries)-1]) {
+			continue
+		}
+		return true
 	}
 	return false
 }
