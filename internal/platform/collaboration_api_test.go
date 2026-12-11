@@ -769,7 +769,7 @@ func TestIndependentVerifierReceivesSealedInputsAcrossPages(t *testing.T) {
 			sub := response[domain.Submission](t, f.request("POST", path+"/submissions", submissionBody, "submit-samples", ""), 201)
 			close(owner.release)
 			f.waitForSettled(t, owner.identity.TurnID)
-			later := workInput("封存后收到的补充", "later input")
+			later := workInput("封存后收到的补充", "later-input")
 			request := f.requestVerifier(sub, f.child.ID)
 			if oversized {
 				problem := response[struct{ Error domain.Problem }](t, request, 412)
