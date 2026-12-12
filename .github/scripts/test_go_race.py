@@ -1,4 +1,6 @@
 import io
+import json
+import os
 import re
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -9,20 +11,31 @@ import go_race
 
 
 class LocalRaceTest(unittest.TestCase):
+    @patch.dict(os.environ, {"HOME": "/host", "NVM_DIR": "/host/nvm", "XDG_CONFIG_HOME": "/host/config"})
     @patch("subprocess.run")
     def test_all_tests_run_once_and_failed_shard_can_be_replayed(self, build):
         packages = ["internal/platform", "internal/httpapi", "internal/provider", "internal/other"]
         tests = [name for group in go_race.PLATFORM_DEDICATED_SHARDS.values() for name in group]
         tests += [f"TestExample{i}" for i in range(20)] + ["ExampleCheck", "FuzzCheck"]
+        caches = {"GOCACHE": "/build", "GOMODCACHE": "/modules", "GOPATH": "/go"}
         ran = []
         remaining = []
 
         def discover(command, **kwargs):
+            if command[1] == "env":
+                return json.dumps(caches)
             if command[1] == "list":
                 return "\n".join(str(Path.cwd() / package) for package in packages)
             return "\n".join(tests + ["ok   agentworkspace/internal/platform  1.0s"])
 
-        def execute(command, cwd):
+        def execute(command, cwd, env=None):
+            self.assertIsNotNone(env)
+            self.assertNotEqual(env["HOME"], os.environ["HOME"])
+            self.assertTrue(Path(env["HOME"]).is_dir())
+            self.assertEqual(env["PATH"], os.environ["PATH"])
+            self.assertNotIn("NVM_DIR", env)
+            self.assertNotIn("XDG_CONFIG_HOME", env)
+            self.assertEqual({key: env[key] for key in caches}, caches)
             if cwd is None:
                 self.assertIn("-race", command)
                 self.assertIn("-count=1", command)

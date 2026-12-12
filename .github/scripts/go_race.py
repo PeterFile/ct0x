@@ -92,6 +92,17 @@ def run(shard):
     return subprocess.call(["go", "test", *TEST_FLAGS, "-run", pattern, f"./{package}"])
 
 
+def local_test_env(home):
+    env = os.environ.copy()
+    caches = subprocess.check_output(["go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH"], text=True)
+    env.update(json.loads(caches))
+    home.mkdir()
+    env["HOME"] = str(home)
+    for key in ("NVM_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"):
+        env.pop(key, None)
+    return env
+
+
 def run_local(requested=None):
     plan = {name: package for name, (package, _, _) in shards().items() if package in (None, PLATFORM_PACKAGE)}
     if requested is not None:
@@ -101,7 +112,9 @@ def run_local(requested=None):
 
     failed = []
     with tempfile.TemporaryDirectory(dir=os.getenv("GOTMPDIR") or None) as directory:
-        binary = Path(directory).resolve() / "platform.test"
+        root = Path(directory).resolve()
+        binary = root / "platform.test"
+        env = local_test_env(root / "home")
         tests = None
         for shard, package in plan.items():
             print(f"[race] {shard}", flush=True)
@@ -117,7 +130,7 @@ def run_local(requested=None):
                     binary, "-test.paniconexit0", "-test.v", "-test.count=1", "-test.timeout=40m",
                     "-test.run", test_pattern(shard, tests),
                 ]
-            if subprocess.call(command, cwd=package):
+            if subprocess.call(command, cwd=package, env=env):
                 failed.append(shard)
             print(f"[race] {shard} 用时 {time.monotonic() - started:.2f} 秒", flush=True)
     for shard in failed:
