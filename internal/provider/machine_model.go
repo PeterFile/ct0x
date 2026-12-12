@@ -7,6 +7,7 @@ import (
 )
 
 type machineModelReply struct {
+	observeRoute          func(error)
 	text, provider, model string
 	state                 domain.CompactionState
 	accounting            *domain.InferenceAccounting
@@ -42,8 +43,12 @@ func (r *Registry) machineModels(options piMachineOptions) *MachineModelGateway 
 			if base == nil {
 				return machineModelReply{state: domain.CompactionFailed}, domain.Unavailable
 			}
-			if backend := base.piMachineModel(base.piModelChoice(), options); backend != nil {
-				return backend(ctx, req)
+			if choice := base.machinePiChoice(); choice.Valid() {
+				plan, current, err := base.selectPiMachinePlan(choice)
+				if err != nil {
+					return machineModelReply{state: domain.CompactionFailed}, err
+				}
+				return runPiMachineModel(ctx, plan, current, req, options)
 			}
 			return runCodexMachineModel(ctx, base.prepareProtectedModel, req)
 		},
@@ -52,8 +57,15 @@ func (r *Registry) machineModels(options piMachineOptions) *MachineModelGateway 
 				return machineModelReply{state: domain.CompactionFailed}, domain.Unavailable
 			}
 			setup := codexProtectedRoute(base.prepareProtectedModel)
-			if plan, current, ok := base.selectPiMachinePlan(base.piModelChoice()); ok {
-				setup = piProtectedRoute(plan, current, req, options)
+			if choice := base.machinePiChoice(); choice.Valid() {
+				plan, current, err := base.selectPiMachinePlan(choice)
+				if err != nil {
+					base.recordPiRoute(plan.binding, err)
+					return machineModelReply{state: domain.CompactionFailed}, err
+				}
+				reply, err := routes.run(ctx, req, piProtectedRoute(plan, current, req, options))
+				reply.observeRoute = func(outcome error) { base.recordPiRoute(plan.binding, outcome) }
+				return reply, err
 			}
 			return routes.run(ctx, req, setup)
 		},

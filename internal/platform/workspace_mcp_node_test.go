@@ -98,11 +98,13 @@ func TestWorkspaceMCPReadsBothPagesOnTheGrantedExecutionNode(t *testing.T) {
 	if err := os.Symlink(filepath.Join(rootB, "note.txt"), filepath.Join(rootA, "ungranted-link")); err != nil {
 		t.Fatal(err)
 	}
+	memberA := a.member(t, "读取甲", domain.Permanent)
+	memberB := b.member(t, "读取乙", domain.Permanent)
 	if err := s.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_, grantA := authorizeNodeBehaviorWrite(t, a, a.member(t, "读取甲", domain.Permanent), "/repo")
-	_, grantB := authorizeNodeBehaviorWrite(t, b, b.member(t, "读取乙", domain.Permanent), "/repo")
+	_, grantA := authorizeNodeBehaviorWrite(t, a, memberA, "/repo")
+	_, grantB := authorizeNodeBehaviorWrite(t, b, memberB, "/repo")
 	if grantA.NodeID != nodeA || grantB.NodeID != nodeB || grantA.ResolvedRoot != grantB.ResolvedRoot || grantA.ResourceKey != grantB.ResourceKey {
 		t.Fatalf("mock node grants need identical logical roots and resource keys: %+v, %+v", grantA, grantB)
 	}

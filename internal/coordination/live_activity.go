@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -15,6 +16,7 @@ const (
 	maxLiveTurns       = 16
 	maxClosedLiveTurns = 32
 	maxLiveTools       = 12
+	maxToolReceipts    = 512
 	maxLiveTextBytes   = 3072
 	maxLiveFrameBytes  = 4096
 	liveHistorySize    = 64
@@ -32,11 +34,6 @@ type liveRevision struct {
 	textEnd  int
 }
 
-type liveTool struct {
-	key string
-	row domain.LiveToolActivity
-}
-
 type liveTurn struct {
 	scope             domain.Scope
 	memberID          domain.ID
@@ -51,8 +48,10 @@ type liveTurn struct {
 	firstTextSequence uint64
 	cropped           bool
 	steerable         bool
-	tools             []liveTool
-	toolIndex         int
+	tools             []domain.LiveToolActivity
+	toolIndex         map[string]int
+	toolsCropped      bool
+	textSequence      uint64
 }
 
 type closedLiveTurn struct {
@@ -93,6 +92,13 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 		r.attemptID = update.AttemptID
 		changed = true
 	}
+	if update.Tool != nil {
+		if r.updateTool(*update.Tool) {
+			changed = true
+		} else {
+			update.Phase = ""
+		}
+	}
 	if update.Text != "" || update.ReplaceText {
 		text, cropped := liveTextTail(update.Text, maxLiveTextBytes)
 		if !utf8.ValidString(text) {
@@ -102,9 +108,13 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 		if update.ReplaceText {
 			if text != r.text || cropped != r.cropped {
 				r.text, r.cropped, r.textReset = strings.Clone(text), cropped, r.sequence+1
+				r.textSequence = r.textReset
 				changed = true
 			}
 		} else if text != "" {
+			if r.text == "" {
+				r.textSequence = r.sequence + 1
+			}
 			text, trimmed := liveTextTail(r.text+text, maxLiveTextBytes)
 			if cropped || trimmed {
 				text = strings.Clone(text)
@@ -129,9 +139,6 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 	if r.steerable != steerable {
 		r.steerable = steerable
 		changed = true
-	}
-	if update.Tool != nil {
-		changed = r.updateTool(*update.Tool) || changed
 	}
 	if changed {
 		r.sequence++
@@ -163,49 +170,85 @@ func (r *liveTurn) updateTool(update domain.ProviderToolActivity) bool {
 		Name:    liveLabel(update.Name, 40),
 		Summary: liveLabel(update.Summary, 96),
 	}
-	for i := range r.tools {
-		tool := &r.tools[i]
-		if tool.key != update.Key {
-			continue
-		}
-		if tool.row.State == domain.LiveToolSucceeded || tool.row.State == domain.LiveToolFailed {
+	if i, found := r.toolIndex[update.Key]; found {
+		row := &r.tools[i]
+		if row.State == domain.LiveToolSucceeded || row.State == domain.LiveToolFailed ||
+			row.State == domain.LiveToolRunning && update.State == domain.LiveToolPending {
 			return false
 		}
-		if tool.row.State == domain.LiveToolRunning && update.State == domain.LiveToolPending {
-			update.State = domain.LiveToolRunning
+		before := *row
+		row.State = update.State
+		if kind != "" && (row.Kind == domain.LiveTool || row.Kind == domain.LiveCommand && kind == domain.LiveRead) {
+			row.Kind = kind
 		}
-		if kind == "" {
-			kind = tool.row.Kind
+		if details.Name != "" && kind == row.Kind {
+			row.Name = details.Name
 		}
-		if details.Name == "" {
-			details.Name = tool.row.Name
+		if details.Summary != "" && kind == row.Kind {
+			row.Summary = details.Summary
 		}
-		if details.Summary == "" {
-			details.Summary = tool.row.Summary
+		if row.Operation == "" && update.Operation != "" {
+			row.Source, row.Operation = domain.LivePlatform, update.Operation
 		}
-		if tool.row.State == update.State && tool.row.Kind == kind && tool.row.LiveToolDetails == details {
-			return false
-		}
-		tool.row.State, tool.row.Kind, tool.row.LiveToolDetails = update.State, kind, details
-		return true
+		return *row != before
+	}
+	if len(r.tools) >= maxToolReceipts {
+		r.toolsCropped = true
+		return false
 	}
 	if kind == "" {
 		kind = domain.LiveTool
 	}
-	if len(r.tools) == maxLiveTools {
-		oldest := slices.IndexFunc(r.tools, func(tool liveTool) bool {
-			return tool.row.State == domain.LiveToolSucceeded || tool.row.State == domain.LiveToolFailed
-		})
-		if oldest < 0 {
-			oldest = 0
-		}
-		r.tools = slices.Delete(r.tools, oldest, oldest+1)
+	source := domain.LiveNative
+	if update.Operation != "" {
+		source = domain.LivePlatform
 	}
-	r.toolIndex++
-	r.tools = append(r.tools, liveTool{key: strings.Clone(update.Key), row: domain.LiveToolActivity{
-		Index: r.toolIndex, Kind: kind, State: update.State, LiveToolDetails: details,
-	}})
+	if r.toolIndex == nil {
+		r.toolIndex = make(map[string]int)
+	}
+	r.toolIndex[strings.Clone(update.Key)] = len(r.tools)
+	r.tools = append(r.tools, domain.LiveToolActivity{
+		Source: source, Operation: update.Operation, Sequence: r.sequence + 1, StartedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z"),
+		Index: len(r.tools) + 1, Kind: kind, State: update.State, LiveToolDetails: details,
+	})
 	return true
+}
+
+func (b *Events) LiveTools(scope domain.Scope, turn, member, attempt domain.ID) ([]domain.LiveToolActivity, bool) {
+	b.liveMu.Lock()
+	defer b.liveMu.Unlock()
+	r := b.liveTurns[turn]
+	if r == nil || r.scope != scope || r.memberID != member || r.attemptID != attempt {
+		return nil, false
+	}
+	return slices.Clone(r.tools), r.toolsCropped
+}
+
+func (b *Events) ToolReceipts(scope domain.Scope, turn, member, attempt domain.ID) ([]domain.LiveToolActivity, bool) {
+	rows, cropped := b.LiveTools(scope, turn, member, attempt)
+	for i := range rows {
+		rows[i].Uncertain = rows[i].State == domain.LiveToolPending || rows[i].State == domain.LiveToolRunning
+	}
+	return rows, cropped
+}
+
+func (r *liveTurn) snapshotTools(closed bool) []domain.LiveToolActivity {
+	var rows []domain.LiveToolActivity
+	for i := len(r.tools) - 1; i >= 0 && len(rows) < maxLiveTools; i-- {
+		tool := r.tools[i]
+		if tool.State == domain.LiveToolFailed || !closed && tool.State != domain.LiveToolSucceeded {
+			rows = append(rows, tool)
+		}
+	}
+	if !closed {
+		for i := len(r.tools) - 1; i >= 0 && len(rows) < maxLiveTools; i-- {
+			if r.tools[i].State == domain.LiveToolSucceeded {
+				rows = append(rows, r.tools[i])
+			}
+		}
+	}
+	slices.SortFunc(rows, func(a, b domain.LiveToolActivity) int { return a.Index - b.Index })
+	return rows
 }
 
 func liveLabel(label string, maxBytes int) string {
@@ -241,7 +284,7 @@ func (b *Events) FinishLiveActivity(turnID domain.ID, state domain.RunState, rea
 			if oldest == "" || ended.order < b.closedLiveTurns[oldest].order {
 				oldest = id
 			}
-			if !retainedActivityState(ended.frame.State) && (oldestTransient == "" || ended.order < b.closedLiveTurns[oldestTransient].order) {
+			if !retainedActivityState(ended.frame.State) && len(ended.frame.Tools) == 0 && (oldestTransient == "" || ended.order < b.closedLiveTurns[oldestTransient].order) {
 				oldestTransient = id
 			}
 		}
@@ -255,7 +298,7 @@ func (b *Events) FinishLiveActivity(turnID domain.ID, state domain.RunState, rea
 	b.liveOrder++
 	b.closedLiveTurns[turnID] = closedLiveTurn{order: b.liveOrder, firstTextSequence: run.firstTextSequence, frame: domain.LiveActivityFrame{
 		Scope: run.scope, TurnID: turnID, MemberID: run.memberID, AttemptID: run.attemptID,
-		Sequence: run.sequence + 1, State: state, Reason: reason, Closed: true, Text: run.firstText,
+		Sequence: run.sequence + 1, Tools: run.snapshotTools(true), State: state, Reason: reason, Closed: true, Text: run.firstText,
 	}}
 	b.notifyActivity(run.scope)
 }
@@ -318,12 +361,19 @@ func (b *Events) LiveActivityFrames(scope domain.Scope, after map[domain.ID]uint
 		return nil
 	}
 	frames := b.liveActivityFrames(scope, after)
+	slices.SortFunc(frames, func(a, z domain.LiveActivityFrame) int {
+		if len(a.Tools) > 0 && len(z.Tools) > 0 {
+			if order := strings.Compare(a.Tools[0].StartedAt, z.Tools[0].StartedAt); order != 0 {
+				return order
+			}
+		} else if len(a.Tools) != len(z.Tools) {
+			return len(z.Tools) - len(a.Tools)
+		}
+		return strings.Compare(string(a.TurnID), string(z.TurnID))
+	})
 	for i := range frames {
 		capLiveFrame(&frames[i])
 	}
-	slices.SortFunc(frames, func(a, z domain.LiveActivityFrame) int {
-		return strings.Compare(string(a.TurnID), string(z.TurnID))
-	})
 	return frames
 }
 
@@ -337,16 +387,13 @@ func (b *Events) liveActivityFrames(scope domain.Scope, after map[domain.ID]uint
 		}
 		f := domain.LiveActivityFrame{
 			Scope: r.scope, TurnID: id, MemberID: r.memberID, AttemptID: r.attemptID, State: r.state, Phase: r.phase,
-			Sequence: r.sequence, Text: r.text, Replace: true, Cropped: r.cropped, Steerable: r.steerable,
+			Sequence: r.sequence, TextSequence: r.textSequence, Tools: r.snapshotTools(false), Text: r.text, Replace: true, Cropped: r.cropped, Steerable: r.steerable,
 		}
 		if previous := after[id]; previous > 0 && previous >= r.textReset && !r.cropped {
 			rev := r.revisions[previous%liveHistorySize]
 			if rev.sequence == previous && rev.textEnd <= len(r.text) {
 				f.BaseSequence, f.Text, f.Replace = previous, r.text[rev.textEnd:], false
 			}
-		}
-		for _, tool := range r.tools {
-			f.Tools = append(f.Tools, tool.row)
 		}
 		frames = append(frames, f)
 	}
@@ -358,7 +405,9 @@ func (b *Events) liveActivityFrames(scope domain.Scope, after map[domain.ID]uint
 		} else if f.Text != "" {
 			f.Phase = domain.LiveResponding
 		}
-		if visible(scope, f.Scope) && previous != f.Sequence && (previous != 0 || retainedActivityState(f.State) || f.Text != "") {
+		replay := retainedActivityState(f.State) || f.Text != "" || f.State == domain.RunSucceeded && len(f.Tools) > 0
+		if visible(scope, f.Scope) && previous != f.Sequence && (previous != 0 || replay) {
+			f.Tools = slices.Clone(f.Tools)
 			frames = append(frames, f)
 		}
 	}
@@ -391,7 +440,22 @@ func capLiveFrame(frame *domain.LiveActivityFrame) {
 	if encodeLength() <= maxLiveFrameBytes {
 		return
 	}
+	for i := range frame.Tools {
+		frame.Tools[i].StartedAt = ""
+	}
+	if encodeLength() <= maxLiveFrameBytes {
+		return
+	}
 	frame.BaseSequence, frame.Replace, frame.Cropped = 0, true, true
+	text := frame.Text
+	frame.Text = ""
+	for i := range frame.Tools {
+		if encodeLength() <= maxLiveFrameBytes-32 {
+			break
+		}
+		frame.Tools[i].Summary = ""
+	}
+	frame.Text = text
 	tail := []rune(frame.Text)
 	first, last := 0, len(tail)
 	for first < last {

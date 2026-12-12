@@ -103,18 +103,36 @@ func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Sco
 			return out, err
 		}
 	}
-	excerpt := []rune(quote.Content)
-	excerpt = excerpt[:min(len(excerpt), 240)]
-	out.Message, err = tx.InsertMessage(domain.Message{
-		ID: newID(), Scope: scope, SenderID: actor, SourceKind: kind, Content: in.Content,
-		ReplyToMessageID: quote.ID, QuoteExcerpt: string(excerpt), QuotedSourceKind: quote.SourceKind,
-		RecipientMemberIDs: discussionRecipients(in.RecipientMemberIDs), TaskID: taskID, CreatedAt: now(),
-		WorkHold: kind == domain.SourceUser && explicitWorkHold(in.Content),
-	})
+	m := quotedMessage(scope, actor, kind, in.Content, quote)
+	m.RecipientMemberIDs = discussionRecipients(in.RecipientMemberIDs)
+	m.TaskID = taskID
+	m.WorkHold = kind == domain.SourceUser && explicitWorkHold(in.Content)
+	out.Message, err = tx.InsertMessage(m)
 	if err == nil {
 		emit(events, domain.EventMessage, scope, out.Message.ID)
 	}
 	return out, err
+}
+
+func recordReply(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, actor domain.ID, text string, replyTo domain.ID) (domain.Message, error) {
+	if replyTo == "" {
+		return recordMessage(tx, events, scope, actor, domain.SourceMember, text)
+	}
+	quote, err := loadRouteQuote(tx, scope, replyTo)
+	if err != nil {
+		return domain.Message{}, err
+	}
+	m, err := tx.InsertMessage(quotedMessage(scope, actor, domain.SourceMember, text, quote))
+	if err == nil {
+		emit(events, domain.EventMessage, scope, m.ID)
+	}
+	return m, err
+}
+
+func quotedMessage(scope domain.Scope, actor domain.ID, kind domain.SourceKind, text string, quote domain.Message) domain.Message {
+	excerpt := []rune(quote.Content)
+	return domain.Message{ID: newID(), Scope: scope, SenderID: actor, SourceKind: kind, Content: text, ReplyToMessageID: quote.ID,
+		QuoteExcerpt: string(excerpt[:min(len(excerpt), 240)]), QuotedSourceKind: quote.SourceKind, CreatedAt: now()}
 }
 
 func reserveMessageRoute(tx domain.Transaction, m domain.Message) error {

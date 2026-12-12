@@ -40,6 +40,9 @@ func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domai
 		return err
 	}
 	emit(events, domain.EventTurn, t.Scope, t.ID)
+	if t.TaskID != "" {
+		return releaseTaskTeam(tx, events, t.Scope, t.TaskID)
+	}
 	return nil
 }
 

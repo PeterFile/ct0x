@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type {
@@ -11,6 +12,8 @@ import {
 } from "./shared";
 import { verificationStates, versionNames } from "./task-collaboration";
 import { runStates } from "./tasks";
+import { publicTool } from "../../api/liveActivity";
+import { verificationLabel } from "../chat/SubmissionReceipts";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -42,6 +45,7 @@ export function Providers({ context, write }: ViewProps) {
       {groups.size ? Array.from(groups, ([providerID, { installation, status }]) => {
         const observed = status?.connectivity_evidence;
         const resolved = status?.pi_resolved_model;
+        const last = status?.pi_last_run;
         return <article key={providerID} className="ops-provider">
           <h3 className="ops-subject"><Icon name="providers" size={22} />{installation?.name ?? status?.name}</h3>
           {status ? <>
@@ -53,6 +57,10 @@ export function Providers({ context, write }: ViewProps) {
               ]} />
             </div>
             <Facts rows={[
+              ["Pi 默认模型", piModelRef(status.pi_default_model)],
+              ["最近实际模型", piModelRef(last?.pi_model)], ["最近模型回执", last?.observed_at],
+              ["后台结构化选人", status.id === "pi" ? (status.pi_route ? status.pi_route.reason || "已验证" : "未验证") : undefined],
+              ["选人核验时间", status.pi_route?.observed_at],
               ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
             ]} />
             <details className="technical-facts">
@@ -89,13 +97,21 @@ function PiConnection({ status, write }: { status: ProviderStatus; write: Write 
   const choice = status.pi_model;
   const disabled = write.busy || status.install !== "installed";
   return <Form onSubmit={data => {
-    const provider = value(data, "provider"), model = value(data, "model");
+    if (data.has("selection") && !value(data, "selection")) {
+      if (!disabled) return write.send(path, "POST", {}, choice ? "已恢复 Pi 自动选择。" : "已重新检测 Pi 默认模型。");
+      return;
+    }
+    const selected = status.pi_models?.find(item => piModelRef(item) === value(data, "selection"));
+    const provider = selected?.provider ?? value(data, "provider"), model = selected?.model ?? value(data, "model");
     if (disabled || !provider || !model) return;
     return write.send(path, "POST", { provider, model }, "已保存 Pi 模型选择。请查看账户状态。");
   }}>
-    <p className="muted">填写 Pi 中已有凭据的厂商和模型 ID。</p>
-    <Field label="Pi 厂商" name="provider" initial={choice?.provider} required disabled={disabled} />
-    <Field label="Pi 模型 ID" name="model" initial={choice?.model} required disabled={disabled} />
+    <p className="muted">检测只核对本地配置和账户。模型响应与后台选人分别在实际使用后核验。</p>
+    <PiModelSelect models={status.pi_models} initial={piModelRef(choice)} name="selection" label="Pi 模型选择"
+      automatic="自动选择 · 沿用 Pi 默认模型" inherited={piModelRef(status.pi_default_model)} disabled={disabled}>
+      <Field label="Pi 厂商" name="provider" initial={choice?.provider} required disabled={disabled} />
+      <Field label="Pi 模型 ID" name="model" initial={choice?.model} required disabled={disabled} />
+    </PiModelSelect>
     <div className="ops-actions">
       <Submit label="检测并连接 Pi" busy={disabled} />
       {choice && <button type="button" disabled={write.busy} onClick={() =>
@@ -236,25 +252,30 @@ export function Runs({ context, write }: ViewProps) {
             render={item => <>
               <span data-state={item.state}>{runStates[item.state]}</span>
               <time dateTime={item.created_at}> · {runTime.format(new Date(item.created_at))}</time>
+              {item.receipt?.tools?.some(tool => tool.state === "failed") && <small data-state="failed"> · 有操作失败</small>}
             </>} empty="没有运行记录。" />
         </section>) : <p className="ops-empty"><Icon name="runs" size={30} />没有运行记录。</p>}
         {runs.controls}
       </Data>
     </>}>
-    <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data} write={write} />}</Data>
+    <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data}
+      memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
   </RecordView>;
 }
 
-function RunDetails({ run, context, write }: { run: AgentRun; context: PanelContext; write: Write }) {
+function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; context: PanelContext; write: Write; memberLabel?: string }) {
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
-      {run.member_name || context.members.find(member => member.id === run.member_id)?.name || "成员不可见"}
+      {memberLabel || run.member_name || "成员不可见"}
     </h3>
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
       ["信任边界", trustLabels[run.trust]],
+      ["工作区访问", run.workspace_access],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
+      ["本轮模型", piModelRef(run.receipt?.provider?.pi_model)],
+      ["模型回执时间", run.receipt?.provider?.pi_model && run.receipt.provider.observed_at],
       ["回执状态", run.receipt && runStates[run.receipt.state]], ["终态回执时间", run.receipt?.finished_at],
       ["说明", run.receipt?.reason ?? run.reason],
     ]} />
@@ -269,7 +290,17 @@ function RunDetails({ run, context, write }: { run: AgentRun; context: PanelCont
     </details>}
     {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
       attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write} />}
+    {run.submission && <article><h4>本次交付</h4>
+      <Facts rows={[
+        ["成果", "已提交"],
+        ["独立验证", verificationLabel(run.submission.verifications ?? [])],
+        ["用户验收", run.submission.review === "accepted" ? "已验收" : run.submission.review === "rejected" ? "已拒收" : "暂无验收记录"],
+      ]} />
+      <TechnicalFacts rows={[["提交 ID", run.submission.submission_id]]} />
+    </article>}
     <h4>运行时间线</h4>
+    {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
+    {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
     <RunTimeline run={run} context={context} />
     <article><h3>用量</h3>
       {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
@@ -293,6 +324,9 @@ function timelineTime(at?: string) {
   const [seconds, fraction = ""] = at.slice(0, -1).split(".");
   return `${seconds}.${fraction.padEnd(9, "0")}`;
 }
+
+const nativeActions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
+const toolStates = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
 
 function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext }) {
   const [cursors, setCursors] = useState<string[]>([]);
@@ -337,10 +371,21 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
       ["结果哈希", operation.after_hash], ["观测哈希", operation.observed_hash], ["错误码", operation.error_code], ["回执时间", operation.finished_at],
     ]} /> });
   }
+  for (const raw of run.receipt?.tools ?? run.active_tools ?? []) {
+    const tool = publicTool(raw);
+    const platform = tool.source === "platform";
+    const title = platform ? tool.name : nativeActions[tool.kind];
+    entries.push({ id: "tool-" + tool.index, title: title ?? "调用工具", at: raw.started_at,
+      state: raw.uncertain ? "结果待核对" : toolStates[tool.state], content: tool.summary,
+      evidence: <Facts rows={[
+        ["来源", platform ? "平台协作" : "原生工具"], ["调用序号", tool.index], ["工具标识", platform ? tool.operation : raw.name],
+      ]} /> });
+  }
   if (run.public_explanation) entries.push({ id: "explanation", title: "可公开说明", at: run.public_explanation_at, content: run.public_explanation });
   if (run.reply) entries.push({ id: "reply", title: "已发送答复", at: run.reply.created_at, content: run.reply.content });
   if (run.receipt) entries.push({ id: "receipt", title: "执行回执", at: run.receipt.finished_at,
-    state: runStates[run.receipt.state], content: run.receipt.text ? <pre>{run.receipt.text}</pre> : undefined });
+    state: runStates[run.receipt.state],
+    content: run.receipt.text && run.receipt.text !== run.reply?.content ? <pre>{run.receipt.text}</pre> : undefined });
   if (run.reconciliation) {
     const modeLabel = run.reconciliation.mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对写入证据" : "一级对账 · 核验进程";
     entries.push({

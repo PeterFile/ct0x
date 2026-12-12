@@ -145,7 +145,7 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
     const input: Omit<TaskInput, "dependencies"> = {
       title: draft.title.trim(), description: draft.description?.trim() || undefined, acceptance: draft.acceptance.trim(),
       kind: draft.kind ?? "general", assignee_member_id: assignee || undefined,
-      verification_required: !!draft.verification_required, workspace_write: !!draft.workspace_write,
+      verification_required: !!draft.verification_required,
     };
     const dependencies = upstream ? [{
       ...sourceChannelFields(source, scope),
@@ -173,8 +173,6 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
       onChange={id => change({ assignee_member_id: id })} />
     <label className="ops-check"><input type="checkbox" name="verification" checked={!!draft.verification_required}
       onChange={event => change({ verification_required: event.target.checked })} />要求独立验证</label>
-    <label className="ops-check"><input type="checkbox" name="workspace_write" checked={!!draft.workspace_write}
-      onChange={event => change({ workspace_write: event.target.checked })} />请求工作区写入</label>
     <details open={!!draft.expanded}>
       <summary onClick={event => { event.preventDefault(); change({ expanded: !draft.expanded, submitted: draft.submitted }); }}>任务依赖</summary>
       <div className="ws-stack">

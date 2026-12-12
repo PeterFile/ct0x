@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -88,14 +89,7 @@ func changeScopeMetadata(tx domain.Transaction, scope domain.Scope, before scope
 		if scope.ChannelID == "" {
 			return before, "", domain.Invalid
 		}
-		id := *in.DefaultChatMemberID
-		if id != "" {
-			member, err := tx.Member(scope, id)
-			if err != nil || member.Status != domain.MemberActive || member.TaskID != "" {
-				return before, "", domain.Problem{Code: domain.Invalid, Message: "默认接话人须为本频道可用成员"}
-			}
-		}
-		after.DefaultChatMemberID = id
+		after.DefaultChatMemberID = *in.DefaultChatMemberID
 	}
 	if after == before {
 		return before, "", nil
@@ -149,6 +143,15 @@ func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in doma
 		if err := requireActiveScope(tx, domain.Scope{ProjectID: scope.ProjectID}); err != nil {
 			return c, err
 		}
+		if in.DefaultChatMemberID != nil && in.Archived == nil {
+			p, err := policy(tx, scope)
+			if err != nil {
+				return c, err
+			}
+			if err := s.validateAdministrator(tx, scope, p, *in.DefaultChatMemberID); err != nil {
+				return c, err
+			}
+		}
 		before := scopeMetadata{Name: c.Name, Description: c.Description, ArchivedAt: c.ArchivedAt, DefaultChatMemberID: c.DefaultChatMemberID}
 		after, action, err := changeScopeMetadata(tx, scope, before, in)
 		if err != nil || action == "" {
@@ -159,8 +162,87 @@ func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in doma
 		if err := tx.SaveChannelMetadata(c); err != nil {
 			return c, err
 		}
+		if before.DefaultChatMemberID != after.DefaultChatMemberID {
+			emit(events, domain.EventPolicy, scope, c.ID)
+		}
+		if action == "restored" {
+			c.DefaultChatMemberID, err = s.refreshAdministrator(tx, events, scope)
+			if err != nil {
+				return c, err
+			}
+			after.DefaultChatMemberID = c.DefaultChatMemberID
+		}
 		return c, recordScopeChange(tx, events, scope, domain.EventChannel, c.ID, action, before, after)
 	})
+}
+
+func (s *Service) validateAdministrator(r domain.Reader, scope domain.Scope, p domain.Policy, id domain.ID) error {
+	member, err := r.Member(scope, id)
+	if err != nil && !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	node, err := s.projectExecutionNode(r, scope.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !discussionMember(p, member) || s.providersKnown(node) && !s.eligibleChatMember(node, p, member) {
+		return domain.Problem{Code: domain.Invalid, Message: "请选择可用的默认接话人，或先添加本频道有权发言的成员"}
+	}
+	return nil
+}
+
+func (s *Service) providersKnown(node *executionNode) bool {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	if node.ID == s.defaultNode {
+		return s.providers != nil
+	}
+	return node.statuses != nil
+}
+
+func (s *Service) refreshAdministrator(tx domain.Transaction, events *[]domain.Event, scope domain.Scope) (domain.ID, error) {
+	setup, err := s.channelSetup(tx, scope)
+	if err != nil {
+		return "", err
+	}
+	c, p, node := setup.channel, setup.policy, setup.node
+	if !s.providersKnown(node) {
+		return c.DefaultChatMemberID, nil
+	}
+	if c.DefaultChatMemberID != "" {
+		m, err := tx.Member(scope, c.DefaultChatMemberID)
+		if err != nil {
+			return "", err
+		}
+		if s.eligibleChatMember(node, p, m) {
+			return m.ID, nil
+		}
+	}
+	var next domain.ID
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		members, err := tx.Members(scope, q)
+		if err != nil {
+			return "", err
+		}
+		for _, m := range members.Items {
+			if s.eligibleChatMember(node, p, m) {
+				next = m.ID
+				break
+			}
+		}
+		if next != "" || members.NextCursor == "" {
+			break
+		}
+		q.Before = members.NextCursor
+	}
+	if next != c.DefaultChatMemberID {
+		c.DefaultChatMemberID = next
+		if err := tx.SaveChannelMetadata(c); err != nil {
+			return "", err
+		}
+		emit(events, domain.EventChannel, scope, c.ID)
+	}
+	return next, nil
 }
 
 func (s *Service) DeleteScope(ctx context.Context, scope domain.Scope, in domain.ScopeDeleteInput, m domain.Mutation) (domain.ScopeDeleteReceipt, error) {

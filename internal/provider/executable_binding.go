@@ -24,6 +24,7 @@ type executableKey struct {
 type executableBinding struct {
 	selection     domain.ProviderSelection
 	piAccount     piAccountBinding
+	piModels      []domain.PiModelCandidate
 	piNative      piNativeBinding
 	files         []executableFile
 	contentSHA256 string

@@ -34,17 +34,24 @@ func describeDeliveredContext(raw []byte, job run, taskID domain.ID, taskRevisio
 		return deliveredContext{}, nil
 	}
 	var sent struct {
-		History    []domain.Message        `json:"history"`
-		Pending    []domain.Message        `json:"pending"`
-		Retained   []domain.Message        `json:"retained"`
-		WorkInputs []contextpack.WorkInput `json:"work_inputs"`
+		History    []contextpack.HistoryMessage `json:"history"`
+		Pending    []domain.Message             `json:"pending"`
+		Retained   []domain.Message             `json:"retained"`
+		WorkInputs []contextpack.WorkInput      `json:"work_inputs"`
 	}
 	if err := json.Unmarshal(raw, &sent); err != nil {
 		return deliveredContext{}, err
 	}
 	parts := [][]domain.Message{sent.Pending}
 	if taskID == "" {
-		parts = append(parts, sent.History, sent.Retained)
+		parts = append(parts, sent.Retained)
+		for _, item := range sent.History {
+			if !item.ExcerptOnly {
+				if source, ok := scopedSummarySource(out.Scope, item.Message); ok {
+					out.Sources = append(out.Sources, source)
+				}
+			}
+		}
 	}
 	for _, input := range sent.WorkInputs {
 		if slices.ContainsFunc(sent.Pending, func(message domain.Message) bool { return message.ID == input.SourceMessageID }) {
@@ -232,6 +239,15 @@ func exactSummaryEvidence(r domain.Reader, session domain.Session, taskID domain
 		}
 		if actual, ok := scopedSummarySource(scope, message); !ok || actual != source {
 			return nil, domain.PreconditionFailed
+		}
+		if taskID != "" && message.ReplyToMessageID != "" {
+			quote, err := r.TaskHistory(scope, taskID, domain.HistoryQuery{MessageID: message.ReplyToMessageID})
+			if err != nil {
+				return nil, err
+			}
+			if len(quote.Items) != 1 || quote.Items[0].ID != message.ReplyToMessageID {
+				message.ReplyToMessageID, message.QuoteExcerpt, message.QuotedSourceKind = "", "", ""
+			}
 		}
 		messages = append(messages, message)
 	}

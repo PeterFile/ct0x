@@ -118,6 +118,7 @@ func prepareOrdinaryPi(ctx context.Context, binding *executableBinding, req doma
 		if err := plan.add(socket, nativeControlMCPSocket, unix.S_IFSOCK, 0, false); err != nil {
 			return nil, err
 		}
+		model.piBypass = []string{nativeControlAddress(nativeControlMCPPort)}
 		plan.MCP, plan.PiMCPPath, plan.PiBinding = true, endpoint.Path, spec.bindingFile
 	}
 	if len(options.modelCA) != 0 {
@@ -137,7 +138,7 @@ func prepareOrdinaryPi(ctx context.Context, binding *executableBinding, req doma
 		}
 		cmd.ExtraFiles = []*os.File{envPipe}
 	}
-	return &ordinaryPiControl{command: cmd, target: target.allow, close: closeLaunch}, nil
+	return &ordinaryPiControl{command: cmd, target: target.allow, egress: model, close: closeLaunch}, nil
 }
 
 func ordinaryPiEnvironmentChannel(env []string) (*os.File, error) {

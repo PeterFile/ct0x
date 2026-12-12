@@ -138,10 +138,12 @@ type ToolWrite struct {
 
 type ToolCreateMemberInput struct {
 	ToolWrite
-	Name      string `json:"name,omitempty"`
-	Role      string `json:"role,omitempty"`
-	ProfileID ID     `json:"profile_id,omitempty"`
-	TaskID    ID     `json:"task_id,omitempty"`
+	InviteMemberID  ID     `json:"invite_member_id,omitempty"`
+	SourceMessageID ID     `json:"source_message_id,omitempty"`
+	Name            string `json:"name,omitempty"`
+	Role            string `json:"role,omitempty"`
+	ProfileID       ID     `json:"profile_id,omitempty"`
+	TaskID          ID     `json:"task_id,omitempty"`
 }
 
 type ToolSendMessageInput struct {

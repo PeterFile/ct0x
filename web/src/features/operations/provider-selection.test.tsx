@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { PiModel, ProviderBinary, ProviderInstallations, ProviderStatus } from "../../api/types";
 import OperationsPanel from ".";
@@ -279,4 +279,42 @@ it("Pi 自动登录后显示实际厂商和模型，并允许显式选择", asyn
   expect(await screen.findByText("已保存 Pi 模型选择。请查看账户状态。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: choice });
   expect(await screen.findByText(`${choice.provider}/${choice.model}`)).toBeVisible();
+});
+
+it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近回执", async () => {
+  const first = { provider: "magpie", model: "group/deepseek", local_http: true };
+  const second = { provider: "local", model: "folder/group/two" };
+  let status: ProviderStatus = {
+    ...codex, id: "pi", name: "Pi", pi_models: [first, second], pi_resolved_model: first, pi_default_model: first,
+    pi_last_run: { pi_model: second, observed_at: "2026-12-02T00:16:00Z", selection: { id: "pi", path: "/pi", version: "1.5.2", transport: "rpc" } },
+    pi_route: { observed_at: "2026-12-02T00:12:00Z", reason: "暂不支持结构化选人" },
+  };
+  const path = "/api/v1/providers/pi/connection";
+  const request = vi.fn(async (target: string, options?: Parameters<ApiRequest>[1]) => {
+    if (target === "/api/v1/providers") return [status];
+    if (target === "/api/v1/providers/candidates") return [];
+    if (target === path) {
+      const choice = options?.body as PiModel;
+      status = { ...status, pi_model: choice.provider ? choice : undefined, pi_resolved_model: choice.provider ? choice : first };
+      return choice;
+    }
+    throw new Error(target);
+  });
+  render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
+  const selection = await screen.findByLabelText("Pi 模型选择");
+  expect(selection).toHaveValue("");
+  expect(screen.getByText(/无法验证服务进程身份/)).toBeVisible();
+  expect(screen.getByText("最近实际模型").nextElementSibling).toHaveTextContent("local/folder/group/two");
+  expect(screen.getByText("最近模型回执").nextElementSibling).toHaveTextContent("2026-12-02T00:16:00Z");
+  expect(screen.getByText("暂不支持结构化选人")).toBeVisible();
+  fireEvent.change(selection, { target: { value: "local/folder/group/two" } });
+  expect(screen.queryByText(/无法验证服务进程身份/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "检测并连接 Pi" }));
+  expect(await screen.findByRole("button", { name: "恢复自动选择" })).toBeVisible();
+  expect(request).toHaveBeenCalledWith(path, { method: "POST", body: second });
+  expect(screen.getByText("Pi 默认模型").nextElementSibling).toHaveTextContent("magpie/group/deepseek");
+  fireEvent.click(screen.getByRole("button", { name: "恢复自动选择" }));
+  expect(await screen.findByText("已恢复 Pi 自动选择。")).toBeVisible();
+  await waitFor(() => expect(screen.getByLabelText("Pi 模型选择")).toHaveValue(""));
+  expect(request).toHaveBeenCalledWith(path, { method: "POST", body: {} });
 });

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -34,6 +35,11 @@ func (s *Service) Providers(ctx context.Context) ([]domain.ProviderStatus, error
 				return nil, err
 			}
 			statuses[i].MCPToolRoute = s.supportsMCPTools(status)
+			if observer, ok := s.provider.(interface {
+				PiRouteObservation(domain.ProviderStatus) *domain.PiRouteObservation
+			}); ok && status.ID == "pi" {
+				statuses[i].PiRoute = observer.PiRouteObservation(statuses[i])
+			}
 		}
 		return statuses, nil
 	})
@@ -281,7 +287,10 @@ func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, exec
 		if err != nil {
 			return err
 		}
-		if prior.ConnectivityEvidence != nil && prior.PiModel == status.PiModel && prior.PiResolvedModel == status.PiResolvedModel &&
+		if status.ID == "pi" && prior.PiLastRun != nil && (status.PiLastRun == nil || prior.PiLastRun.ObservedAt.After(status.PiLastRun.ObservedAt)) {
+			status.PiLastRun = prior.PiLastRun
+		}
+		if prior.PiConfigRevision == status.PiConfigRevision && prior.ConnectivityEvidence != nil && prior.PiModel == status.PiModel && prior.PiResolvedModel == status.PiResolvedModel &&
 			(status.ID != "pi" || status.PiResolvedModel.Valid()) &&
 			(status.ConnectivityEvidence == nil || prior.ConnectivityEvidence.ObservedAt.After(status.ConnectivityEvidence.ObservedAt)) {
 			status.Connectivity, status.ConnectivityEvidence = prior.Connectivity, prior.ConnectivityEvidence
@@ -293,7 +302,7 @@ func mergeProviderSnapshots(r domain.Reader, status *domain.ProviderStatus, exec
 		if status.ID == "pi" {
 			if (status.ExecutableIdentity == "" || status.ExecutableIdentity == identity) &&
 				status.PiResolvedModel.Valid() && status.PiResolvedModel == prior.PiResolvedModel &&
-				status.PiAccountProvider == prior.PiAccountProvider {
+				status.PiAccountProvider == prior.PiAccountProvider && prior.PiConfigRevision == status.PiConfigRevision {
 				status.Capabilities.PromptCacheKey = prior.Capabilities.PromptCacheKey
 			}
 		} else if (status.ExecutableIdentity == "" || status.ExecutableIdentity == identity) &&
@@ -367,7 +376,10 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 	}
 	at := evidence.ObservedAt
 	before := status
-	modelMatches := status.PiResolvedModel == evidence.PiModel && status.PiAccountProvider == evidence.PiAccountProvider
+	if status.ID == "pi" && evidence.PiModel.Valid() && evidence.PiAccountProvider == evidence.PiModel.Provider && evidence.Outcome == domain.ModelResponse && (status.PiLastRun == nil || at.After(status.PiLastRun.ObservedAt)) {
+		status.PiLastRun = &evidence
+	}
+	modelMatches := status.PiConfigRevision == evidence.PiConfigRevision && status.PiResolvedModel == evidence.PiModel && status.PiAccountProvider == evidence.PiAccountProvider
 	verifiedPiModel := status.ID == "pi" && modelMatches && evidence.PiModel.Valid() && evidence.PiAccountProvider == evidence.PiModel.Provider
 	var connectivity domain.ConnectivityState
 	switch evidence.Outcome {
@@ -403,7 +415,7 @@ func observeProvider(tx domain.Transaction, events *[]domain.Event, evidence dom
 			status.CapabilityObservedAt = &at
 		}
 	}
-	if status == before {
+	if reflect.DeepEqual(status, before) {
 		return nil
 	}
 	if err := tx.SaveProviderSnapshot(status); err != nil {

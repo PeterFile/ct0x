@@ -10,7 +10,7 @@ async page => {
   }
   async function defaultMember(label) {
     await tree.getByRole("button", { name: "管理频道 群", exact: true }).click();
-    const selection = page.getByLabel("默认接话成员");
+    const selection = page.getByLabel("默认接话人");
     await selection.getByRole("option", { name: "导出开发", exact: true }).waitFor({ state: "attached" });
     await selection.selectOption({ label });
     await page.getByRole("button", { name: "保存", exact: true }).click();
@@ -231,7 +231,8 @@ async page => {
   if (await running.getByText("synthetic-secret", { exact: false }).count()) throw new Error("private diagnostic was rendered");
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await defaultMember("按需安排");
+  await tree.getByRole("button", { name: "历史频道", exact: true }).click();
+  await page.getByRole("heading", { name: "历史频道", exact: true }).waitFor();
   await fixture("route-unavailable");
   await input.fill("离线保存原消息");
   await input.press("Enter");

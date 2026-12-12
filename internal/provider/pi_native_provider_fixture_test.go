@@ -319,6 +319,7 @@ func piInstalledFixtureMCP(t *testing.T, catalog *atomic.Int32, trace *piInstall
 		var req struct {
 			ID     json.RawMessage
 			Method string
+			Params struct{ Name string }
 		}
 		if r.Method != http.MethodPost {
 			trace.add("MCP rejected method")
@@ -344,6 +345,14 @@ func piInstalledFixtureMCP(t *testing.T, catalog *atomic.Int32, trace *piInstall
 			result = map[string]any{"protocolVersion": domain.MemberMCPVersion, "capabilities": map[string]any{"tools": map[string]any{}},
 				"serverInfo": map[string]string{"name": "fixture", "version": "1.0.0"}}
 		case "ping":
+		case "tools/call":
+			if req.Params.Name != "list_members" {
+				t.Error("unexpected member tool")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			trace.add("MCP called list_members")
+			result["content"] = []any{map[string]string{"type": "text", "text": "fixture-members"}}
 		case "tools/list":
 			trace.add("MCP listed tools")
 			catalog.Add(1)
