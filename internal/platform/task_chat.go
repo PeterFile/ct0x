@@ -117,8 +117,12 @@ func proposeTaskHandover(tx domain.Transaction, events *[]domain.Event, source d
 	if err != nil {
 		return nil, err
 	}
-	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != task.ID) || !policyWorkerAllowed(p, member.ID) {
-		return nil, domain.Problem{Code: domain.Forbidden, Message: "该成员当前不能接手此任务"}
+	eligible, err := eligibleWorker(tx, source.Scope, p, task.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !eligible(member) {
+		return nil, domain.Problem{Code: domain.Forbidden, Message: "该成员当前不能接手此任务，请核对执行资格和运行器"}
 	}
 	d := domain.Decision{ID: newID(), Scope: source.Scope, TaskID: task.ID, TaskRevision: task.Revision, AssignmentID: task.Assignment.ID,
 		MandateID: task.Mandate.ID, AuthorityGeneration: task.Mandate.AuthorityGeneration, Kind: domain.HandoverDecision,
@@ -196,7 +200,8 @@ func confirmWorkInput(tx domain.Transaction, events *[]domain.Event, a access, i
 	return out, nil
 }
 
-func readTaskProgress(r domain.Reader, a access, taskID domain.ID) (domain.ToolReadTaskProgressResult, error) {
+func readTaskProgress(r domain.Reader, a access, in domain.ToolReadTaskProgressInput) (domain.ToolReadTaskProgressResult, error) {
+	taskID := in.TaskID
 	var out domain.ToolReadTaskProgressResult
 	if a.task.ID != "" && a.task.ID != taskID {
 		return out, domain.Forbidden
@@ -207,7 +212,7 @@ func readTaskProgress(r domain.Reader, a access, taskID domain.ID) (domain.ToolR
 	}
 	out = domain.ToolReadTaskProgressResult{TaskID: t.ID, Title: t.Title, Status: t.Status,
 		AssigneeMemberID: t.AssigneeMemberID, CurrentSubmissionID: t.CurrentSubmissionID}
-	if t.CurrentSubmissionID != "" {
+	if t.CurrentSubmissionID != "" && in.ReportID == "" {
 		report, err := r.Submission(a.turn.Scope, t.CurrentSubmissionID)
 		if err != nil {
 			return out, err
@@ -215,14 +220,46 @@ func readTaskProgress(r domain.Reader, a access, taskID domain.ID) (domain.ToolR
 		if !report.Pending && report.TaskID == taskID {
 			out.LatestReport = report.Summary
 		}
-	} else if a.task.ID == taskID {
-		reports, err := r.WorkReports(a.turn.Scope, taskID, domain.PageQuery{Limit: 1})
+		return out, nil
+	}
+	owner := a.task.ID == taskID
+	if !owner {
+		p, err := policy(r, a.turn.Scope)
 		if err != nil {
 			return out, err
 		}
-		if len(reports.Items) > 0 {
-			out.LatestReport = reports.Items[0].Report
+		if !teamCoordinator(p, a.member.ID) {
+			if in.ReportID != "" {
+				return out, domain.Forbidden
+			}
+			return out, nil
 		}
+	}
+	for q := (domain.PageQuery{Limit: 20}); ; {
+		reports, err := r.WorkReports(a.turn.Scope, taskID, q)
+		if err != nil {
+			return out, err
+		}
+		for _, report := range reports.Items {
+			if report.TaskRevision != t.Revision || in.ReportID != "" && report.ID != in.ReportID {
+				continue
+			}
+			if !owner && (report.CoordinatorMemberID != a.member.ID || report.Kind != "handback") {
+				continue
+			}
+			out.ReportID, out.LatestReport = report.ID, report.Report
+			if owner {
+				out.Artifacts = report.Artifacts
+			}
+			return out, nil
+		}
+		if reports.NextCursor == "" {
+			break
+		}
+		q.Before = reports.NextCursor
+	}
+	if in.ReportID != "" {
+		return out, domain.NotFound
 	}
 	return out, nil
 }
@@ -254,8 +291,12 @@ func (s *Service) answerTaskHandover(tx domain.Transaction, events *[]domain.Eve
 	if err != nil {
 		return err
 	}
-	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != t.ID) || !policyWorkerAllowed(p, member.ID) {
-		return domain.Forbidden
+	eligible, err := eligibleWorker(tx, d.Scope, p, t.ID)
+	if err != nil {
+		return err
+	}
+	if !eligible(member) {
+		return domain.Problem{Code: domain.Forbidden, Message: "接手成员已不可用，请重新选择负责人"}
 	}
 	var grants []domain.ID
 	if option.Effect == "handover" && option.ProjectFingerprint != "" {

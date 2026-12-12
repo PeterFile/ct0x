@@ -430,25 +430,28 @@ describe("原生工作台", () => {
     await waitFor(() => expect(FakeSource.instances.at(-1)?.url).toBe(`${base}/events?after=cursor%2F2&activity_project_id=p1&activity_channel_id=c1`));
   });
 
-  it("设置和清除默认接话成员时按稳定成员 ID 保存", async () => {
+  it("改选默认接话人时区分同名成员并保留一位管理员", async () => {
     const { writes, reads } = setup();
     render(<App />);
     await openChannel();
     const settings = () => screen.getByRole("button", { name: "管理频道 告警" });
     fireEvent.click(settings());
-    const selector = await screen.findByLabelText("默认接话成员");
+    const selector = await screen.findByLabelText("默认接话人");
     await waitFor(() => expect(selector).toBeEnabled());
+    expect(within(selector).getByRole("option", { name: /林青 · 后端/ })).toHaveValue(duplicate.id);
+    expect(within(selector).getByRole("option", { name: "选择可用的默认接话人" })).toBeDisabled();
     fireEvent.change(selector, { target: { value: duplicate.id } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
-    await waitFor(() => expect(screen.queryByLabelText("默认接话成员")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByLabelText("默认接话人")).not.toBeInTheDocument());
     await waitFor(() => expect(reads.filter(path => path.startsWith(p("p1") + "/channels?"))).toHaveLength(2));
     fireEvent.click(settings());
-    expect(await screen.findByLabelText("默认接话成员")).toHaveValue(duplicate.id);
-    fireEvent.change(screen.getByLabelText("默认接话成员"), { target: { value: "" } });
+    expect(await screen.findByLabelText("默认接话人")).toHaveValue(duplicate.id);
+    expect(screen.queryByRole("option", { name: "按需安排" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("默认接话人"), { target: { value: author.id } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(writes).toMatchObject([
       { path: c("p1"), method: "PATCH", body: { default_chat_member_id: duplicate.id } },
-      { path: c("p1"), method: "PATCH", body: { default_chat_member_id: "" } },
+      { path: c("p1"), method: "PATCH", body: { default_chat_member_id: author.id } },
     ]));
   });
 

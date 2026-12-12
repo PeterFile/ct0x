@@ -69,7 +69,7 @@ func readPreparationAllowed(p domain.Policy) bool {
 }
 
 func policyWorkerAllowed(p domain.Policy, member domain.ID) bool {
-	return len(p.AllowedWorkerIDs) == 0 || member == p.CoordinatorMemberID || slices.Contains(p.AllowedWorkerIDs, member)
+	return len(p.AllowedWorkerIDs) == 0 || slices.Contains(p.AllowedWorkerIDs, member)
 }
 
 func validateInvestigationRule(r domain.Reader, scope domain.Scope, p domain.Policy) error {
@@ -108,19 +108,43 @@ func validateInvestigationRule(r domain.Reader, scope domain.Scope, p domain.Pol
 	return nil
 }
 
-func assessPolicy(r domain.Reader, scope domain.Scope, p domain.Policy, op domain.PolicyOperation, recipients []domain.ID, directoryBlock string, target *routedDirectory) (domain.PolicyPreview, []domain.Member, error) {
+type workerChoice struct {
+	requested []domain.ID
+	suggested []domain.ID
+}
+
+func assessPolicy(r domain.Reader, scope domain.Scope, p domain.Policy, op domain.PolicyOperation, choice workerChoice, directoryBlock string, target *routedDirectory) (domain.PolicyPreview, []domain.Member, error) {
 	out := domain.PolicyPreview{PolicyRevision: p.Revision, GrantIDs: []domain.ID{}}
 	if directoryBlock != "" {
 		out.Reason = directoryBlock
 		return out, nil, nil
 	}
-	preferred := p.CoordinatorMemberID
-	workers, err := selectWorkers(r, scope, p, recipients, preferred)
+	workers, err := availableWorkers(r, scope, p, choice.requested)
 	if err != nil {
 		return out, nil, err
 	}
+	if len(choice.requested) == 0 && len(workers) > 1 && op != domain.TextWork && target != nil {
+		grants, err := directoryOptionGrants(r, scope, workers, op == domain.WorkspaceWrite, target)
+		if err != nil {
+			return out, nil, err
+		}
+		if slices.ContainsFunc(workers, func(worker domain.Member) bool { return len(grants[worker.ID]) != 0 }) {
+			workers = slices.DeleteFunc(workers, func(worker domain.Member) bool { return len(grants[worker.ID]) == 0 })
+		}
+	}
+	if len(choice.requested) == 0 && len(choice.suggested) == 1 && len(workers) > 1 {
+		for _, worker := range workers {
+			if worker.ID == choice.suggested[0] {
+				workers = []domain.Member{worker}
+				break
+			}
+		}
+	}
 	if len(workers) != 1 {
 		out.Reason = "需要确定一位合适的执行成员"
+		if len(workers) == 0 {
+			out.Reason = "没有可用的执行成员，请检查成员名单、工具和运行器"
+		}
 		return out, workers, nil
 	}
 	out.MemberID = workers[0].ID
@@ -214,7 +238,7 @@ func (s *Service) PreviewPolicy(ctx context.Context, scope domain.Scope, in doma
 				}
 			}
 		}
-		out, _, err := assessPolicy(r, scope, p, in.Operation, recipients, directoryBlock, target)
+		out, _, err := assessPolicy(r, scope, p, in.Operation, workerChoice{requested: recipients}, directoryBlock, target)
 		return out, err
 	})
 }

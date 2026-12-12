@@ -613,7 +613,7 @@ func TestChannelTaskDelegationResumesWhenChildExitsWithoutHandback(t *testing.T)
 func TestChannelTaskExperienceToolsKeepWorkEvidenceScoped(t *testing.T) {
 	f := newCSVFixture(t)
 	owner, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "经验核对成员", ProviderID: "csv-fixture", Lifecycle: domain.Permanent,
-		Tools: []domain.ToolName{domain.ToolCreateTask, domain.ToolSearchExperiences, domain.ToolRecordExperience}}, csvKey("experience member"))
+		Tools: []domain.ToolName{domain.ToolSubmitResult, domain.ToolCreateTask, domain.ToolSearchExperiences, domain.ToolRecordExperience}}, csvKey("experience member"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -178,6 +178,9 @@ func recordTaskMessage(tx domain.Transaction, events *[]domain.Event, scope doma
 }
 
 func freezeAssignedTasks(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, member domain.Member) error {
+	if err := suppressTeamDelegations(tx, events, scope, member.ID); err != nil {
+		return err
+	}
 	tasks, err := tx.TasksByAssignee(domain.Scope{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID}, member.ID)
 	if err != nil {
 		return err
@@ -271,8 +274,11 @@ func cancelTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 		}
 	}
 	t.Status, t.CancelledAt, t.CancelReason = domain.TaskCancelled, &at, reason
+	if err := tx.SaveTask(t.Task); err != nil {
+		return t.Task, err
+	}
 	emit(events, domain.EventTask, scope, t.ID)
-	return t.Task, tx.SaveTask(t.Task)
+	return t.Task, releaseTaskTeam(tx, events, scope, t.ID)
 }
 
 func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.ID, reason string, m domain.Mutation) (domain.Task, error) {

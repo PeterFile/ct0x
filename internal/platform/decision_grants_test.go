@@ -106,12 +106,12 @@ func TestConsolePersistedWorkspaceGrantAuthorizationRefresh(t *testing.T) {
 	root := t.TempDir()
 	f := newFixtureWithRouter(t, fixedDirectoryRouter(domain.WorkspaceWrite), root)
 	member := f.member(t, "执行成员", domain.Permanent)
+	backup := f.member(t, "候补执行成员", domain.Permanent)
 	old := grantDirectoryForRoute(t, f, member.ID, root, "old grant")
 	api := libraryAPI(t, f)
 	oldRequest := readSettledInvestigationChat(t, f, api, f.scope, "old-request",
 		domain.MessageInput{Content: "请修改文件 GRANT-201。"}).Decision
 	choice := grantDecisionChoice(t, oldRequest, old)
-	backup := f.member(t, "候补执行成员", domain.Permanent)
 	replacement := grantDirectoryForRoute(t, f, backup.ID, root, "new grant")
 	stillValid := readSettledInvestigationChat(t, f, api, f.scope, "two-grant-options",
 		domain.MessageInput{Content: "请修改文件 GRANT-202。"}).Decision
@@ -411,6 +411,7 @@ func TestConsoleDirectoryAuthorizationFiltersDepartedMember(t *testing.T) {
 	api := libraryAPI(t, f)
 	base := channelAPI(f.scope)
 	leaving := f.member(t, "即将退场的成员", domain.Permanent)
+	remaining := f.member(t, "继续调查的成员", domain.Permanent)
 	addGrant := func(member domain.ID) domain.WorkspaceGrant {
 		return libraryResponse[domain.WorkspaceGrant](t, libraryRequest(t, api, http.MethodPost, base+"/workspace-grants", "grant-"+string(member), "",
 			domain.GrantInput{MemberID: member, Root: root, Scope: domain.ReadOnly}), http.StatusCreated)
@@ -427,7 +428,6 @@ func TestConsoleDirectoryAuthorizationFiltersDepartedMember(t *testing.T) {
 	}
 	single := request("请调查 GRANT-401 的目录样本。", "single-member-request")
 	staleChoice := grantDecisionChoice(t, &single, oldGrant)
-	remaining := f.member(t, "继续调查的成员", domain.Permanent)
 	remainingGrant := addGrant(remaining.ID)
 	mixed := request("请调查 GRANT-402 的目录样本。", "two-member-request")
 	var unavailable []int

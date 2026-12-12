@@ -232,7 +232,9 @@ const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,d.artifact_versions_json,
 		delivery.message_id,d.delivery_id,d.max_delegations,CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
-		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported' ELSE 'active' END,d.created_at,
+		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported'
+        WHEN EXISTS(SELECT 1 FROM wakeups w WHERE w.delivery_id=d.delivery_id AND w.state='suppressed')
+        THEN 'suppressed' ELSE 'active' END,d.created_at,
 		COALESCE(dr.grant_id,''),COALESCE(dr.relative_path,''),COALESCE(dr.parent_root,''),COALESCE(dr.parent_key,''),COALESCE(dr.root_key,''),
 		COALESCE(dr.resolved_root,''),COALESCE(dr.node_id,''),COALESCE(dr.writable,0)
 		FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id

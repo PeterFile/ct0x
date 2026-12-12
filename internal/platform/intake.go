@@ -107,7 +107,8 @@ func decideChatAdmission(tx domain.Transaction, events *[]domain.Event, source d
 	}
 	in := candidate.input
 	op := candidate.operation
-	preview, workers, err := assessPolicy(tx, source.Scope, p, op, recipients, candidate.directoryBlock, &candidate.target)
+	choice := workerChoice{requested: source.RecipientMemberIDs, suggested: recipients}
+	preview, workers, err := assessPolicy(tx, source.Scope, p, op, choice, candidate.directoryBlock, &candidate.target)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -128,7 +129,11 @@ func decideChatAdmission(tx domain.Transaction, events *[]domain.Event, source d
 		}
 		return nil, &t, nil
 	}
-	question, options, err := authorizationOptions(tx, source.Scope, op, workers, false, candidate.directoryBlock, &candidate.target)
+	block := candidate.directoryBlock
+	if block == "" && len(choice.requested) != 0 && len(workers) == 0 {
+		block = "指定成员暂不能交付，请检查其工具和运行器，或明确选择其他负责人"
+	}
+	question, options, err := authorizationOptions(tx, source.Scope, op, workers, false, block, &candidate.target)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -349,11 +354,28 @@ func effectiveWork(r domain.Reader, scope domain.Scope, task domain.Task, includ
 	return goal, constraints, nil
 }
 
-func availableWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipients []domain.ID) ([]domain.Member, error) {
-	return selectWorkers(tx, scope, p, recipients, p.CoordinatorMemberID)
+func eligibleWorker(r domain.Reader, scope domain.Scope, p domain.Policy, task domain.ID) (func(domain.Member) bool, error) {
+	project, err := r.Project(scope.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	nodes, ok := r.(interface {
+		workerAvailable(domain.ExecutionNodeID, domain.Member) bool
+	})
+	if !ok {
+		return nil, domain.PreconditionFailed
+	}
+	return func(m domain.Member) bool {
+		return m.Status == domain.MemberActive && (m.TaskID == "" || m.TaskID == task) && policyWorkerAllowed(p, m.ID) &&
+			memberAllowsTool(m, domain.ToolSubmitResult) && nodes.workerAvailable(project.NodeID, m)
+	}, nil
 }
 
-func selectWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipients []domain.ID, preferred domain.ID) ([]domain.Member, error) {
+func availableWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipients []domain.ID) ([]domain.Member, error) {
+	eligible, err := eligibleWorker(tx, scope, p, "")
+	if err != nil {
+		return nil, err
+	}
 	var workers []domain.Member
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		page, err := tx.Members(scope, q)
@@ -361,12 +383,8 @@ func selectWorkers(tx domain.Reader, scope domain.Scope, p domain.Policy, recipi
 			return nil, err
 		}
 		for _, member := range page.Items {
-			if member.TaskID != "" ||
-				(len(recipients) > 0 && !slices.Contains(recipients, member.ID)) || !policyWorkerAllowed(p, member.ID) {
+			if (len(recipients) > 0 && !slices.Contains(recipients, member.ID)) || !eligible(member) {
 				continue
-			}
-			if len(recipients) == 0 && member.ID == preferred {
-				return []domain.Member{member}, nil
 			}
 			workers = append(workers, member)
 		}
