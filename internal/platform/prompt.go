@@ -77,7 +77,17 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err != nil {
 				return err
 			}
-			if err := loadChatBoard(tx, job, &input); err != nil {
+			if teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolCreateMember) {
+				if p.ID == "" {
+					req.SystemPrompt += " 可为用户明确授权的任务用 create_member 传入 task_id 组队。执行分工由负责人决定。"
+				} else if preparationAllowed(p) {
+					req.SystemPrompt += " 你可按需用 create_member 为频道或已准入的 task_id 组队。执行分工由任务负责人决定。"
+				}
+			}
+			if memberAllowsTool(job.member, domain.ToolReadHistory) {
+				req.SystemPrompt += " 历史中 excerpt_only 是短摘，用 read_history 按 message_id 核对原文。"
+			}
+			if err := loadChatBoard(tx, job, p, &input); err != nil {
 				return err
 			}
 		} else {
@@ -120,13 +130,32 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			input.Facts = facts
 			req.SystemPrompt += " 当本轮提供 work_inputs 时，逐项调用 confirm_work_input 确认后再按修订执行。"
+			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
+				req.SystemPrompt += " 需要分工时按本次所需最小范围用 delegate_work 委派。可结束本轮，平台在本批全部交回或有失败时通知你汇总。"
+				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
+					req.SystemPrompt += " 如需增员，可用 send_message 向管理员 " + string(p.CoordinatorMemberID) + " 说明任务 ID 和所需职责。"
+				}
+				if memberAllowsTool(job.member, domain.ToolListMembers) {
+					req.SystemPrompt += " 可用 list_members 查看可用队友。"
+					team, err := tx.Members(scope, domain.PageQuery{Limit: 200})
+					if err != nil {
+						return err
+					}
+					for _, member := range team.Items {
+						if member.TaskID == task.ID && member.ID != job.member.ID && policyWorkerAllowed(p, member.ID) && len(input.TaskTeam) < 12 {
+							input.TaskTeam = append(input.TaskTeam, contextpack.Teammate{ID: member.ID, Name: textExcerpt(member.Name, 100), Role: textExcerpt(member.Role, 200)})
+						}
+					}
+				}
+			}
 			reports, err := tx.WorkReports(scope, task.ID, domain.PageQuery{Limit: 8})
 			if err != nil {
 				return err
 			}
 			for _, report := range reports.Items {
-				if report.TaskRevision == task.Revision && report.AssignmentID == assignment {
-					input.Reports = append(input.Reports, contextpack.Report{ID: report.ID, MemberID: report.MemberID, Text: textExcerpt(report.Report, 500)})
+				if report.TaskRevision == task.Revision {
+					input.Reports = append(input.Reports, contextpack.Report{ID: report.ID, MemberID: report.MemberID, AssignmentID: report.AssignmentID, DelegationID: report.DelegationID,
+						Text: textExcerpt(report.Report, 500), Artifacts: report.Artifacts[:min(4, len(report.Artifacts))]})
 				}
 			}
 		}
@@ -228,6 +257,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		status := s.nodeProviderStatus(job.node, job.member.ProviderID)
 		serialized, err := json.Marshal(struct {
 			Policy        domain.ID
+			Coordinator   domain.ID `json:"coordinator,omitempty"`
 			Task          domain.ID
 			Assignment    domain.ID
 			TaskRevision  int64
@@ -245,7 +275,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			ArtifactReads []domain.ArtifactReadReference `json:"ArtifactReads,omitempty"`
 			Summary       *contextpack.Summary           `json:"Summary,omitempty"`
 			Worktree      *contextpack.WorktreeTarget    `json:"Worktree,omitempty"`
-		}{p.ID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.ArtifactReads, input.Summary, input.Worktree})
+		}{p.ID, p.CoordinatorMemberID, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Permissions, input.Facts, input.Experience, skillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.ArtifactReads, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}
@@ -453,16 +483,28 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
 		}
 		snapshot := struct {
-			TaskID         domain.ID              `json:"task_id"`
-			TaskRevision   int64                  `json:"task_revision"`
-			DelegationID   domain.ID              `json:"delegation_id,omitempty"`
-			Question       string                 `json:"question,omitempty"`
-			Artifacts      []domain.ArtifactRef   `json:"artifacts,omitempty"`
-			Directory      *directoryContext      `json:"directory_read,omitempty"`
-			DirectoryWrite *directoryWriteContext `json:"directory_write,omitempty"`
-			ChildReports   []childReportContext   `json:"child_reports,omitempty"`
-			Title          string                 `json:"title,omitempty"`
-		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Artifacts: d.Artifacts, Title: text.Title}
+			TaskID             domain.ID              `json:"task_id"`
+			TaskRevision       int64                  `json:"task_revision"`
+			DelegationID       domain.ID              `json:"delegation_id,omitempty"`
+			Question           string                 `json:"question,omitempty"`
+			Artifacts          []domain.ArtifactRef   `json:"artifacts,omitempty"`
+			Directory          *directoryContext      `json:"directory_read,omitempty"`
+			DirectoryWrite     *directoryWriteContext `json:"directory_write,omitempty"`
+			ChildReports       []childReportContext   `json:"child_reports,omitempty"`
+			Title              string                 `json:"title,omitempty"`
+			Acceptance         string                 `json:"acceptance,omitempty"`
+			AcceptanceSourceID domain.ID              `json:"acceptance_source_id,omitempty"`
+			Constraints        []domain.ContextFact   `json:"constraints,omitempty"`
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Artifacts: d.Artifacts, Title: text.Title, Acceptance: text.Acceptance, AcceptanceSourceID: text.AcceptanceSourceID}
+		facts, err := r.ContextFacts(w.Scope, task.ID)
+		if err != nil {
+			return err
+		}
+		for _, fact := range facts {
+			if fact.TaskRevision == task.Revision && fact.Kind == domain.FactConstraint {
+				snapshot.Constraints = append(snapshot.Constraints, fact)
+			}
+		}
 		instruction := "你负责回答本次委派问题。用 read_artifact 读取所列固定版本，用 handback_work 附带任务 ID、委派 ID 和报告交回委派方。"
 		if d.DirectoryWrite != nil {
 			snapshot.DirectoryWrite = &directoryWriteContext{WriteGrantID: d.ID, ReadGrantID: d.ID, Path: "."}

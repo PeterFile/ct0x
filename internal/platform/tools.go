@@ -156,6 +156,15 @@ func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain
 		!memberAllowsTool(a.member, tool) {
 		return a, domain.Forbidden
 	}
+	if tool == domain.ToolCreateMember {
+		a.policy, err = policy(r, t.Scope)
+		if err != nil {
+			return a, err
+		}
+		if !teamCoordinator(a.policy, a.member.ID) {
+			return a, domain.Forbidden
+		}
+	}
 	return a, nil
 }
 
@@ -365,7 +374,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return readTaskProgress(r, a, in.TaskID)
+			return readTaskProgress(r, a, in)
 		})
 	case domain.ToolConfirmWorkInput:
 		in, ok := call.Input.(domain.ToolConfirmWorkInputArgs)
@@ -660,63 +669,6 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 		d.Question.Recommended = nil
 	}
 	return saveProposedDecision(tx, events, d)
-}
-
-func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCreateMemberInput) (domain.Member, error) {
-	var out domain.Member
-	p, err := policy(tx, a.turn.Scope)
-	if err != nil {
-		return out, err
-	}
-	if !p.Enabled || !p.AllowZeroMemberCreate || p.CoordinatorMemberID != a.member.ID || in.TaskID != a.task.ID ||
-		(in.TaskID != "" && a.attempt.ID == "") {
-		return out, domain.Forbidden
-	}
-	count := 0
-	ch := domain.Scope{ProjectID: a.turn.ProjectID, ChannelID: a.turn.ChannelID}
-	for q := (domain.PageQuery{Limit: 100}); ; {
-		page, err := tx.Members(ch, q)
-		if err != nil {
-			return out, err
-		}
-		count += len(page.Items)
-		if count >= p.MaxMembers {
-			return out, domain.Conflict
-		}
-		if page.NextCursor == "" {
-			break
-		}
-		q.Before = page.NextCursor
-	}
-	member := domain.MemberInput{Name: in.Name, Role: in.Role, ProfileID: in.ProfileID, Lifecycle: domain.Temporary, TaskID: in.TaskID}
-	if in.ProfileID != "" {
-		profile, err := tx.Profile(in.ProfileID)
-		if err != nil {
-			return out, err
-		}
-		if profile.ArchivedAt != nil || len(profile.PermissionRequirements) != 0 {
-			return out, domain.Forbidden
-		}
-		if err := fillProfile(&member, profile); err != nil {
-			return out, err
-		}
-	} else {
-		member.ProviderID, member.Model = p.DefaultProviderID, p.DefaultModel
-	}
-	node, err := s.projectExecutionNode(tx, a.turn.ProjectID)
-	if err != nil {
-		return out, err
-	}
-	if !readyProvider(s.nodeProviderStatus(node, member.ProviderID)) {
-		return out, domain.Unavailable
-	}
-	delivery, err := tx.Delivery(a.turn.Scope, a.turn.DeliveryID)
-	if err != nil {
-		return out, err
-	}
-	out, err = saveMember(tx, a.turn.Scope, "", a.member.ID, member, delivery.MessageID, domain.CreatedJoin)
-	emit(events, domain.EventMember, a.turn.Scope, out.ID)
-	return out, err
 }
 
 func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolSendMessageInput) (domain.MessageResult, error) {

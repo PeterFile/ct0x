@@ -112,7 +112,7 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 			t.Fatal(err)
 		}
 
-		f, owner, _, runs := setupDelegationWriteFixture(t, root)
+		f, owner, coordinator, runs := setupDelegationWriteFixture(t, root)
 		child := f.member(t, "子目录写入员", domain.Permanent)
 		task, grant := f.authorizeWrite(t, owner, root)
 		if err := f.s.Start(f.ctx); err != nil {
@@ -261,8 +261,26 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 			t.Fatalf("child delete failed: %v", err)
 		}
 
+		f.message(t, domain.MessageInput{Content: "先讨论测试范围", RecipientMemberIDs: []domain.ID{coordinator.ID}}, key("hold discussion"))
+		discussion := nextTaskRun(t, runs)
+		defer close(discussion.release)
+		if discussion.identity.MemberID != coordinator.ID || discussion.identity.TaskID != "" {
+			t.Fatal("协调员未在聊天泳道接话")
+		}
+		queued := f.message(t, domain.MessageInput{Content: "进度如何？", RecipientMemberIDs: []domain.ID{owner.ID}}, key("queue before followup")).Message
+		waitFor(t, func() bool {
+			page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: queued.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(page.Items) == 1 && page.Items[0].Route != nil && page.Items[0].Route.QueueState == "queued"
+		})
 		close(childRun.release)
 		awaitWorkspaceMCPWriteState(t, f, childRun.identity.TurnID, domain.RunSucceeded)
+		progress := nextTaskRun(t, runs)
+		if progress.identity.MemberID != owner.ID || progress.identity.TaskID != "" {
+			t.Fatal("已排队的进度查询未先接话")
+		}
 
 		if got, err := os.ReadFile(filepath.Join(apiDir, "handler.go")); err != nil || string(got) != "package api // updated\n" {
 			t.Fatalf("updated handler.go = %q err=%v", string(got), err)
@@ -276,6 +294,15 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 		endTask, err := f.s.Task(f.ctx, f.scope, task.ID)
 		if err != nil || endTask.ActiveAttemptID != rootAttemptID {
 			t.Fatalf("task.ActiveAttemptID after child completion = %s, want %s (err=%v)", endTask.ActiveAttemptID, rootAttemptID, err)
+		}
+		close(progress.release)
+		followup := nextTaskRun(t, runs)
+		defer close(followup.release)
+		resumed, err := f.s.Task(f.ctx, f.scope, task.ID)
+		if err != nil || followup.identity.MemberID != owner.ID || followup.identity.TaskID != task.ID ||
+			followup.identity.AttemptID == "" || followup.identity.AttemptID == rootAttemptID || resumed.ActiveAttemptID != followup.identity.AttemptID ||
+			!strings.Contains(followup.request.Prompt, "缺少正式交回") {
+			t.Fatalf("负责人续办未单独登记新尝试 %v", err)
 		}
 	})
 

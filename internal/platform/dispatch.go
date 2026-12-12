@@ -141,7 +141,11 @@ func (s *Service) addZeroMember(tx domain.Transaction, events *[]domain.Event, s
 	if err != nil {
 		return "", "", "", err
 	}
-	if page.NextCursor != "" || len(page.Items) >= max(p.MaxMembers, 1) {
+	retiring, err := tx.RetiringMemberCount(source.Scope)
+	if err != nil {
+		return "", "", "", err
+	}
+	if page.NextCursor != "" || len(page.Items)+retiring >= max(p.MaxMembers, 1) {
 		return "", "", "", nil
 	}
 	for _, m := range page.Items {

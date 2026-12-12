@@ -142,6 +142,10 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if strings.TrimSpace(in.Question) == "" || len(in.Question) > 4096 || (in.DirectoryRead != nil && in.DirectoryWrite != nil) {
 		return out, domain.Invalid
 	}
+	if a.policy.ID == "" && (in.DirectoryRead != nil || in.DirectoryWrite != nil) {
+		return out, domain.Problem{Code: domain.Forbidden, Message: "本次任务允许委派核验，未授权向队友开放目录"}
+	}
+	a.policy = delegationPolicy(a.policy, a.task)
 	if !preparationAllowed(a.policy) {
 		return out, domain.Forbidden
 	}
@@ -183,6 +187,9 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	target, err := tx.Member(a.turn.Scope, in.DelegateMemberID)
 	if err != nil {
 		return out, err
+	}
+	if !policyWorkerAllowed(a.policy, target.ID) {
+		return out, domain.Forbidden
 	}
 	if err := s.delegationEligibility(tx, target, a.task.ID, in.Artifacts, in.DirectoryRead != nil, in.DirectoryWrite != nil); err != nil {
 		return out, err
@@ -287,7 +294,7 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 		if err != nil {
 			return out, err
 		}
-		if coordinator.Status != domain.MemberActive || coordinator.TaskID != "" {
+		if coordinator.Status != domain.MemberActive || coordinator.TaskID != "" || !teamCoordinator(a.policy, coordinator.ID) {
 			return out, domain.Conflict
 		}
 		d, err := enqueue(tx, events, notice, coordinator.ID, domain.Wakeup{Reason: "work_handback"})
@@ -425,7 +432,8 @@ func delegationLineageReady(r domain.Reader, task domain.TaskDetails, chain []do
 }
 
 func delegatedWake(r domain.Reader, w domain.Wakeup, t domain.TaskDetails, p domain.Policy) (domain.WorkDelegation, error) {
-	if !preparationAllowed(p) {
+	p = delegationPolicy(p, t)
+	if !preparationAllowed(p) || !policyWorkerAllowed(p, w.MemberID) {
 		return domain.WorkDelegation{}, domain.Forbidden
 	}
 	if id, ok := strings.CutPrefix(w.Reason, delegationPrefix); ok && id != "" {
