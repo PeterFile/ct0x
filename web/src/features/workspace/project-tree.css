@@ -136,3 +136,15 @@
   .tree-channel { min-height: 42px; font-size: 16px; }
   .tree-scope-row .channel-settings, .channel-group .icon-button { width: 36px; height: 36px; }
 }
+
+.project-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+  gap: var(--space-1);
+  margin: 0 var(--space-2) var(--space-2) 80px;
+  border-top: var(--border-rule);
+  padding-top: var(--space-2);
+}
+.project-tools .channel-tool { gap: 6px; font-size: 13px; color: var(--color-muted); justify-content: center; }
+.project-tools .channel-tool:hover { color: var(--color-heading); }
+.tree-modal .ws-form :is(select, input) { min-height: 38px; }

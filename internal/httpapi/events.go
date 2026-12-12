@@ -65,7 +65,7 @@ func events(s domain.Service) http.HandlerFunc {
 				return
 			}
 			for _, existing := range live.LiveActivityFrames(activityScope, nil) {
-				if existing.Closed && existing.State == domain.RunSucceeded {
+				if existing.Closed && existing.State == domain.RunSucceeded && len(existing.Tools) == 0 {
 					activityCursor[existing.TurnID] = existing.Sequence
 				}
 			}

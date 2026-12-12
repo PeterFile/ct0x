@@ -124,7 +124,7 @@ export function Chat({ channelName, administratorId, path, members, messageRevis
   const eligible = useMemo(() => {
     const allowed = policy.data?.allowed_worker_ids;
     return activeMembers.filter(member => !member.task_id &&
-      (!allowed?.length || allowed.includes(member.id) || member.id === policy.data?.coordinator_member_id));
+      (!allowed?.length || allowed.includes(member.id)));
   }, [activeMembers, policy.data]);
   const invalid = draft.recipients.filter(id => !eligible.some(member => member.id === id));
   const recipientName = (id: string) => names.get(id)?.recipient ?? `成员 · ${id}`;

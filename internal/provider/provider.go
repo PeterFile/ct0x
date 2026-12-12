@@ -24,6 +24,8 @@ type Provider struct {
 	observed                      map[string]*executableBinding
 	choices                       map[string]domain.ProviderChoice
 	piModel                       domain.PiModel
+	piRouteBinding                *executableBinding
+	piRoute                       *domain.PiRouteObservation
 	runMu                         sync.Mutex
 	codexRuns                     map[domain.ID]*codexRun
 	piRuns                        map[domain.ID]*piRun

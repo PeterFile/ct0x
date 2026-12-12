@@ -30,7 +30,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
-it("编辑模板时分别保存工具权限和所需目录授权", async () => {
+it("编辑模板隐藏目录设置，保留原访问限制和工具权限", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",
     permission_requirements: ["read_only"], tools: ["search_history"], created_at, updated_at: created_at,
@@ -43,14 +43,13 @@ it("编辑模板时分别保存工具权限和所需目录授权", async () => {
   fireEvent.click(screen.getByText("工具权限"));
   expect(screen.getByRole("checkbox", { name: "搜索历史" })).toBeChecked();
   fireEvent.click(screen.getByRole("checkbox", { name: "读取频道" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "只读" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "读写" }));
+  expect(screen.queryByRole("checkbox", { name: /只读|读写/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   const [path, init] = save.mock.calls[0];
   expect(path).toBe("/api/v1/agent-profiles/template");
   expect(init.method).toBe("PUT");
-  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["read_channel", "search_history"], permission_requirements: ["read_write"] });
+  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["read_channel", "search_history"], permission_requirements: ["read_only"] });
 });
 
 it("成员操作按键盘顺序打开、取消移出并返回同一人，已退出成员不显示操作", () => {
@@ -85,4 +84,33 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
   expect(name).toHaveValue("蓝鲸");
   fireEvent.click(screen.getByRole("button", { name: "关闭" }));
   expect(screen.getByRole("button", { name: /成员操作 蓝鲸/ })).toHaveFocus();
+});
+
+it("Pi 模板可覆盖模型或沿用运行器，切换运行器不带入旧模型", async () => {
+  const profile: AgentProfile = {
+    id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "pi", model: "magpie/group/second",
+    permission_requirements: [], tools: [], created_at, updated_at: created_at,
+  };
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
+  vi.stubGlobal("fetch", save);
+  const onMutation = vi.fn();
+  render(<Profiles profiles={[profile]} providers={[{
+    id: "pi", name: "Pi", install: "installed", account: "logged_in", connectivity: "unchecked", transport: "rpc",
+    trust: "trusted_local", verifier_tools: false, checked_at: created_at,
+    capabilities: { resume: false, append_input: false, compact: false, usage: false, sandbox: false, mcp: false },
+    pi_models: [{ provider: "magpie", model: "group/deepseek" }, { provider: "magpie", model: "group/second" }],
+  }]} onMutation={onMutation} />);
+  for (const model of ["magpie/group/deepseek", ""]) {
+    fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
+    const runner = screen.getByLabelText("运行器");
+    expect(screen.getByLabelText("模型")).toHaveValue("magpie/group/second");
+    fireEvent.change(runner, { target: { value: "codex" } });
+    expect(screen.getByLabelText("模型")).toHaveValue("");
+    fireEvent.change(runner, { target: { value: "pi" } });
+    fireEvent.change(screen.getByLabelText("模型"), { target: { value: model } });
+    fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
+    await screen.findByRole("button", { name: "编辑模板" });
+    expect(JSON.parse(String(save.mock.calls.at(-1)?.[1].body))).toMatchObject({ model, provider_id: "pi" });
+  }
+  expect(onMutation).toHaveBeenCalledTimes(2);
 });

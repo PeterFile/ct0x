@@ -76,7 +76,7 @@ func memberReplayFixtureHTTP(t *testing.T, method, endpoint, key, auth string, i
 	return reply
 }
 
-func startMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, input any, routers ...platform.MessageRouter) (fixture, domain.Member, <-chan memberReplayFixtureReply, func()) {
+func prepareMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, input any, routers ...platform.MessageRouter) (fixture, domain.Member, <-chan memberReplayFixtureReply, func()) {
 	t.Helper()
 	args, err := json.Marshal(input)
 	if err != nil {
@@ -108,7 +108,7 @@ func startMemberReplayFixture(t *testing.T, root string, tool domain.ToolName, i
 	d.Env = []string{"TMPDIR=" + os.TempDir(), "GORACE=atexit_sleep_ms=0", "AW_MEMBER_REPLAY_GATE=" + gate.URL,
 		"AW_MEMBER_REPLAY_TOOL=" + string(tool), "AW_MEMBER_REPLAY_ARGS=" + string(args)}
 	d.Timeout = 15 * time.Second
-	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d), routers...)
+	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d), routers...)
 	t.Cleanup(finish)
 	f, owner := genericEvidenceMember(t, s, d.ID)
 	return f, owner, active, finish
@@ -132,12 +132,13 @@ func awaitMemberReplayFixture(t *testing.T, f fixture, member domain.ID, active 
 func TestSkillDraftReplayAfterAcceptance(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", root)
-	f, owner, active, finish := startMemberReplayFixture(t, root, domain.ToolCreateSkillDraft, skillDraftReplayInput())
+	f, owner, active, finish := prepareMemberReplayFixture(t, root, domain.ToolCreateSkillDraft, skillDraftReplayInput())
 	server := libraryAPI(t, f)
 	memberPath := channelAPI(f.scope) + "/members/" + string(owner.ID)
 	member := owner.MemberInput
 	member.Tools = []domain.ToolName{domain.ToolCreateSkillDraft, domain.ToolSubmitResult}
 	libraryResponse[domain.Member](t, libraryRequest(t, server, http.MethodPatch, memberPath, "grant", "", member), http.StatusOK)
+	f.startLegacyChannel(t)
 	work := f.routedMessage(t, domain.MessageInput{Content: "请整理核对结果"}, key("start"),
 		fixtureRouteSpec{Intent: routeproposal.RequestWork, Goal: "整理核对结果", SpeakerNames: []string{owner.Name}})
 	task := approveFixtureTask(t, f, work, "authorize skill draft task")

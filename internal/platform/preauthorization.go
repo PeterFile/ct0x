@@ -32,12 +32,17 @@ func splitTask(tx domain.Transaction, events *[]domain.Event, a access, in domai
 	if len(active) >= admissionLimit(p) {
 		return domain.Task{}, domain.Problem{Code: domain.Conflict, Message: "当前频道已达到任务准入上限"}
 	}
-	if _, err := taskGrants(tx, scope, parent, a.member.ID); err != nil {
+	parentGrants, err := taskGrants(tx, scope, parent, a.member.ID)
+	if err != nil {
 		return domain.Task{}, err
 	}
 	grants := []domain.ID{}
 	if readPreparationAllowed(p) {
-		grants = append(grants, m.GrantIDs...)
+		for _, grant := range parentGrants {
+			if !grant.TaskOnly {
+				grants = append(grants, grant.ID)
+			}
+		}
 	}
 	in.AssigneeMemberID = a.member.ID
 	in.VerificationRequired = parent.VerificationRequired
@@ -205,7 +210,7 @@ func inspectInvestigation(r domain.Reader, turn domain.Turn, source domain.Messa
 		if err != nil && !errors.Is(err, domain.NotFound) {
 			return nil, err
 		}
-		if !usableGrant(g, worker.ID, false) {
+		if g.TaskOnly || !usableGrant(g, worker.ID, false) {
 			return nil, nil
 		}
 		if expectedDirectory == nil || expectedDirectory.matches(g) {

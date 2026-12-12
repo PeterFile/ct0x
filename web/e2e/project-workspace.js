@@ -1,0 +1,52 @@
+async page => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const folder = await page.evaluate(async () => (await fetch("/__fixture/project")).text());
+  let manual = 0;
+  page.on("request", request => {
+    if (["POST", "PATCH"].includes(request.method()) && request.url().includes("/workspace-grants")) manual++;
+  });
+  await button("打开已有文件夹").click();
+  await page.getByLabel("名称", { exact: true }).fill("工作区试验");
+  await button("浏览本机目录").click();
+  await page.getByLabel("绝对路径").fill(folder);
+  await button("前往").click();
+  await page.locator(".directory-picker-path").filter({ hasText: folder }).waitFor();
+  await button("选择当前目录").click();
+  await button("创建").click();
+  await page.getByRole("heading", { name: "日常", exact: true }).waitFor();
+  const more = page.getByLabel("更多", { exact: true });
+  await more.click();
+  if (await button("目录授权").count()) throw new Error("频道仍有目录表单");
+  await page.screenshot({ path: "channel.png" });
+  await more.click();
+  await button("任务").click();
+  await button("新建任务").click();
+  await page.getByLabel("任务目标", { exact: true }).waitFor();
+  if (await page.getByLabel("请求工作区写入").count()) throw new Error("任务仍有写入勾选");
+  await page.screenshot({ path: "task.png" });
+  await button("本频道待决").click();
+  const input = page.getByRole("textbox", { name: "消息", exact: true });
+  for (const [request, action, summary, name] of [
+    ["请只读调查项目中的样本", "只读调查", "已核对项目样本", "read"],
+    ["请修改项目样本并测试", "修改并测试", "已写入验证文件", "write"],
+  ]) {
+    await input.fill(request);
+    await input.press("Enter");
+    const choice = page.getByRole("radio", { name: new RegExp(action + "当前项目") });
+    await choice.check();
+    await page.screenshot({ path: name + "-decision.png" });
+    await choice.locator("xpath=ancestor::form").getByRole("button", { name: "提交答复" }).click();
+    await page.getByRole("region", { name: "消息时间线" }).getByText("已提交供你验收：" + summary, { exact: true }).waitFor();
+  }
+  if (manual !== 0) throw new Error("手工添加了项目目录");
+  await more.click();
+  await button("策略").click();
+  await page.getByText("工作区访问", { exact: true }).click();
+  const access = page.getByRole("button", { name: /读写.*仅限已确认的任务/ });
+  await access.click();
+  await button("确认撤销访问").click();
+  await page.getByText("工作区访问已撤销。", { exact: true }).waitFor();
+  await access.waitFor({ state: "detached" });
+  return "project-workspace-e2e passed";
+}

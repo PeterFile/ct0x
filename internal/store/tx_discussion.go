@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -40,7 +41,7 @@ func parseDiscussionMetadata(raw string) (discussionEventMetadata, error) {
 }
 
 func validDiscussionRoute(route *domain.DiscussionRoute) bool {
-	if route == nil || route.Depth < 1 || route.Depth > 65 || route.PolicyID == "" || route.PolicyRevision < 1 || strings.TrimSpace(route.Outcome) == "" {
+	if route == nil || route.Depth < 1 || route.Depth > 65 || route.PolicyRevision < 0 || (route.PolicyID == "") != (route.PolicyRevision == 0) || strings.TrimSpace(route.Outcome) == "" {
 		return false
 	}
 	if route.TaskTurnID != "" && (route.Depth != 1 || route.ParentDeliveryID == "") {
@@ -233,7 +234,7 @@ func (r repository) validateDiscussionEvent(e domain.DiscussionEvent) error {
 		return domain.Invalid
 	}
 	p, err := r.Policy(e.Scope)
-	if err != nil {
+	if err != nil && !errors.Is(err, domain.NotFound) {
 		return err
 	}
 	if p.ID != e.Route.PolicyID || p.Revision != e.Route.PolicyRevision {

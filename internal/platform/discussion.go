@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -18,8 +19,14 @@ func isDiscussionWake(reason string) bool {
 	return reason == discussionInvitation || reason == discussionReply
 }
 
-func discussionEnabled(p domain.Policy) bool {
-	return p.Enabled && p.MaxInviteHops > 0 && p.DiscussionBudget > 0
+func discussionPolicy(p domain.Policy) domain.Policy {
+	if p.MaxInviteHops == 0 {
+		p.MaxInviteHops = 2
+	}
+	if p.DiscussionBudget == 0 {
+		p.DiscussionBudget = 4
+	}
+	return p
 }
 
 func discussionMember(p domain.Policy, m domain.Member) bool {
@@ -64,7 +71,7 @@ func beginUserDiscussion(tx domain.Transaction, events *[]domain.Event, sent *do
 	}
 	m := sent.Message
 	p, err := policy(tx, m.Scope)
-	if err != nil || !discussionEnabled(p) {
+	if err != nil || p.MaxInviteHops == 0 || p.DiscussionBudget == 0 {
 		return false, err
 	}
 	if err := validateDiscussionRecipients(tx, m.Scope, p, domain.LocalUser, recipients); err != nil {
@@ -162,7 +169,7 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 	return tx.InsertDiscussionEvent(event)
 }
 
-func routeDiscussionTurn(tx domain.Transaction, events *[]domain.Event, t domain.Turn, sent *domain.MessageResult, recipients []domain.ID) error {
+func (s *Service) routeDiscussionTurn(tx domain.Transaction, events *[]domain.Event, t domain.Turn, sent *domain.MessageResult, recipients []domain.ID) error {
 	scope := t.Scope
 	if sent.Message.Scope != scope || sent.Message.SenderID != t.MemberID {
 		return domain.Forbidden
@@ -174,21 +181,29 @@ func routeDiscussionTurn(tx domain.Transaction, events *[]domain.Event, t domain
 	if w.State != domain.WakeupClaimed || w.MemberID != t.MemberID || w.DeliveryID != t.DeliveryID || w.Scope != scope {
 		return domain.Forbidden
 	}
-	p, err := policy(tx, scope)
+	setup, err := s.channelSetup(tx, scope)
 	if err != nil {
 		return err
 	}
+	p := discussionPolicy(setup.policy)
 	actor, err := tx.Member(scope, t.MemberID)
 	if err != nil {
 		return err
 	}
 	if len(recipients) != 0 {
-		if !discussionEnabled(p) || actor.Status != domain.MemberActive || !policyWorkerAllowed(p, actor.ID) ||
+		if actor.Status != domain.MemberActive || !policyWorkerAllowed(p, actor.ID) ||
 			(actor.TaskID != "" && actor.TaskID != w.TaskID) {
-			return domain.Forbidden
+			return domain.Problem{Code: domain.Forbidden, Message: "当前成员无权定向发言，请核对频道名单和任务范围"}
 		}
-		if err := validateDiscussionRecipients(tx, scope, p, actor.ID, recipients); err != nil {
+		if slices.Contains(recipients, actor.ID) || slices.Contains(recipients, "") {
+			return domain.Invalid
+		}
+		_, unavailable, err := s.chatRecipients(tx, setup, recipients)
+		if err != nil {
 			return err
+		}
+		if unavailable {
+			return domain.Problem{Code: domain.Forbidden, Message: "未能联系指定成员，请检查频道名单和运行器状态，或选择其他可用成员"}
 		}
 	}
 	branch, err := tx.DiscussionBranch(scope, t.DeliveryID, t.MemberID)
@@ -202,7 +217,7 @@ func routeDiscussionTurn(tx domain.Transaction, events *[]domain.Event, t domain
 		return beginMemberDiscussion(tx, events, t, w, sent, p, recipients)
 	}
 	seen, err := tx.DiscussionHasFollowup(scope, t.DeliveryID)
-	if err != nil || seen || branch.Closed || p.ID == "" {
+	if err != nil || seen || branch.Closed {
 		return err
 	}
 
@@ -211,7 +226,7 @@ func routeDiscussionTurn(tx domain.Transaction, events *[]domain.Event, t domain
 	remaining := min(branch.MaxTargetedWakes, p.DiscussionBudget) - branch.TargetedWakes
 	outcome := ""
 	switch {
-	case !discussionEnabled(p) || !discussionMember(p, actor) || !discussionPolicyMatches(branch, p):
+	case !discussionMember(p, actor) || !discussionPolicyMatches(branch, p):
 		outcome = "policy_changed"
 	case len(recipients) == 0:
 		outcome = "no_followup"
@@ -278,7 +293,7 @@ func beginMemberDiscussion(tx domain.Transaction, events *[]domain.Event, t doma
 }
 
 func discussionPolicyMatches(branch domain.DiscussionBranch, p domain.Policy) bool {
-	return branch.PolicyID == "" || (branch.PolicyID == p.ID && branch.PolicyRevision == p.Revision)
+	return !branch.Versioned || (branch.PolicyID == p.ID && branch.PolicyRevision == p.Revision)
 }
 
 func discussionTaskCurrent(r domain.Reader, d domain.Discussion) (bool, error) {
@@ -327,7 +342,8 @@ func discussionWakeAllowed(r domain.Reader, w domain.Wakeup) (bool, error) {
 		return false, err
 	}
 	p, err := policy(r, w.Scope)
-	if err != nil || !discussionEnabled(p) || !discussionMember(p, member) {
+	p = discussionPolicy(p)
+	if err != nil || !discussionMember(p, member) {
 		return false, err
 	}
 	branch, err := r.DiscussionBranch(w.Scope, w.DeliveryID, w.MemberID)

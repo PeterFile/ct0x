@@ -226,8 +226,8 @@ it("按下回车不会把无候选提及、退出或仅限任务的收件人改�
   expect(writes.map(write => write.body)).toEqual([{ content: sentence, recipient_member_ids: ["whale"] }]);
 });
 
-it("首次指定才读取频道策略，名单收紧时复核已选身份并保留协调人", async () => {
-  const policy = { allowed_worker_ids: ["whale"], coordinator_member_id: "a" };
+it("首次指定才读取频道策略，名单收紧时复核所有已选身份，包括管理员", async () => {
+  const policy = { allowed_worker_ids: ["whale", "a"], coordinator_member_id: "a" };
   const writes = captureMessage(policy);
   const view = render(chat([whale, member]));
   await screen.findByText(message.content);
@@ -250,6 +250,10 @@ it("首次指定才读取频道策略，名单收紧时复核已选身份并保�
   fireEvent.keyDown(input, { key: "Enter" });
   expect(writes).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "移除收件人 蓝鲸" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("林青");
+  expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+  policy.allowed_worker_ids = ["a"];
+  view.rerender(chat([whale, member], 2));
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
   await screen.findByText(sentence);

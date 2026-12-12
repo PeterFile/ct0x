@@ -44,6 +44,9 @@ func TestLiveChatBrowser(t *testing.T) {
 		return fixtureDiscussion(ctx, request)
 	})
 	f := newFixtureWithRouter(t, router, "")
+	fallback := f
+	fallback.scope = f.fixtureChannel(t, "历史频道", "legacy channel without administrator")
+	fallback.member(t, "导出开发", domain.Permanent)
 	worker := f.member(t, "导出开发", domain.Permanent)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: worker.ID}, key("allow CSV text task")); err != nil {

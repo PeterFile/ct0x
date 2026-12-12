@@ -243,3 +243,25 @@ func TestNativeExecutionScopeReadOnlyCodingAndOrdinaryChat(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeExecutionScopeInvestigatesWithoutWriteOrChatAccess(t *testing.T) {
+	r, job := newNativeScopeReader(t)
+	r.task.Kind, r.task.WorkspaceWrite = domain.GeneralTask, false
+	r.wakeup.UseWorktree = false
+	r.attempt.Worktree, job.attempt.Worktree, r.claims = nil, nil, nil
+	r.task.Mandate.GrantIDs = []domain.ID{"source"}
+	scope, err := currentNativeExecutionScope(r, job)
+	if err != nil || scope == nil || scope.WorkingDir != r.project.RootPath || len(scope.Roots) != 1 || scope.Roots[0].Writable {
+		t.Fatalf("expected read-only project: %+v %v", scope, err)
+	}
+	grant := r.grants["source"]
+	grant.Status = domain.GrantRevoked
+	r.grants["source"] = grant
+	if scope, err = currentNativeExecutionScope(r, job); scope != nil || !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("resumed revoked scope: %+v %v", scope, err)
+	}
+	r.task.Mandate.GrantIDs = nil
+	if scope, err = currentNativeExecutionScope(r, job); scope != nil || err != nil {
+		t.Fatalf("text work gained access: %+v %v", scope, err)
+	}
+}

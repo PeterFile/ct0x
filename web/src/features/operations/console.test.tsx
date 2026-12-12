@@ -328,23 +328,60 @@ it("在策略影子预览上直接按原事项版本作答", async () => {
   expect(request).toHaveBeenCalledWith(answer, expect.objectContaining({ method: "POST", body: { version: 2, option_index: 1 } }));
 });
 
-it("保存频道策略时以模板名称选择首选预设", async () => {
+it("保存调查设置保留原有首选预设且不重新提交管理员身份", async () => {
   const request = api({
-    ["GET " + channel + "/policy"]: policy,
-    ["GET " + root + "/agent-profiles"]: page({ id: "research", name: "调研模板" }, { id: "old", name: "已删模板", archived_at: at(1) }),
+    ["GET " + channel + "/policy"]: { ...policy, preferred_profile_id: "research", coordinator_member_id: "old" },
     ["PUT " + channel + "/policy"]: { ...policy, revision: 8 },
   });
   render(<OperationsPanel section="policy" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  await screen.findByRole("button", { name: "保存频道策略" });
   const submit = await screen.findByRole("button", { name: "保存频道策略" });
-  fireEvent.click(screen.getByText("默认配置与容量"));
-  const template = await screen.findByRole("combobox", { name: "首选预设" });
-  expect(within(template).queryByRole("option", { name: "已删模板" })).toBeNull();
-  const label = await within(template).findByRole("option", { name: "调研模板" });
-  fireEvent.change(template, { target: { value: (label as HTMLOptionElement).value } });
+  expect(screen.queryByLabelText("首选预设")).toBeNull();
+  expect(screen.queryByLabelText("协调成员")).toBeNull();
   fireEvent.click(submit);
   expect(await screen.findByText("已保存策略版本 8。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(channel + "/policy", expect.objectContaining({
     method: "PUT", body: expect.objectContaining({ preferred_profile_id: "research" }),
   }));
+  expect(request).not.toHaveBeenCalledWith(channel + "/policy", expect.objectContaining({
+    method: "PUT", body: expect.objectContaining({ coordinator_member_id: "old" }),
+  }));
+});
+
+it("运行正常结束仍能核对失败和未决操作，日志只展示一次已发送的答复", async () => {
+  const text = "尚未联系上队友。";
+  const detail = { ...run, state: "succeeded", reply: { id: "answer", content: text, created_at: at(7) },
+    receipt: { state: "succeeded", text, finished_at: at(6), tools: [
+      { index: 1, kind: "read", state: "succeeded", source: "native", name: "read", summary: "notes.md", started_at: at(3) },
+      { index: 2, kind: "connector", operation: "send_message", source: "platform", state: "failed", started_at: at(4) },
+      { index: 3, kind: "command", source: "native", state: "running", uncertain: true, started_at: at(5) },
+    ] },
+  };
+  const request = api({ ["GET " + runPath]: page(detail), ["GET " + runPath + "/turn"]: detail });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /已完成.*有操作失败/ }));
+  const timeline = await screen.findByRole("list", { name: "运行时间线" });
+  expect(within(timeline).getAllByText(text)).toHaveLength(1);
+  expect(timeline).toHaveTextContent(/读取文件.*notes.md.*操作失败.*发送消息.*未能确认送达.*结果待核对.*运行命令/);
+  expect(within(timeline).getByText("send_message")).not.toBeVisible();
+  fireEvent.click(within(timeline).getByText("发送消息"));
+  expect(within(timeline).getByText("send_message")).toBeVisible();
+  expect(timeline).not.toHaveTextContent(/已收到|已验收/);
+});
+
+it.each([
+  { verifications: [], review: undefined, verified: "独立验证结果未知", accepted: "暂无验收记录" },
+  { verifications: ["passed"], review: undefined, verified: "独立验证通过", accepted: "暂无验收记录" },
+  { verifications: ["passed"], review: "accepted", verified: "独立验证通过", accepted: "已验收" },
+  { verifications: ["failed"], review: "rejected", verified: "独立验证未通过", accepted: "已拒收" },
+  { verifications: ["failed", "passed"], review: undefined, verified: "独立验证结论不一致", accepted: "暂无验收记录" },
+  { verifications: ["passed", "pending"], review: undefined, verified: "独立验证通过，另有验证待定", accepted: "暂无验收记录" },
+])("交付单独展示提交、验证和用户验收 $verified $accepted", async ({ verifications, review, verified, accepted }) => {
+  const detail = { ...run, state: "succeeded", submission: { submission_id: "s1", verifications, review } };
+  const request = api({ ["GET " + runPath]: page(detail), ["GET " + runPath + "/turn"]: detail });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /已完成/ }));
+  const heading = await screen.findByRole("heading", { name: "本次交付" });
+  expect(heading.closest("article")).toHaveTextContent("已提交");
+  expect(heading.closest("article")).toHaveTextContent(verified);
+  expect(heading.closest("article")).toHaveTextContent(accepted);
 });

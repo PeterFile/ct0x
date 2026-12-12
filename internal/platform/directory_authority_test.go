@@ -293,3 +293,521 @@ func TestRevokedGrantFencesPendingDirectoryDecision(t *testing.T) {
 		})
 	}
 }
+
+func requestProjectWork(t *testing.T, f fixture, name string, write bool) domain.Decision {
+	t.Helper()
+	need, content := routeproposal.WorkspaceRead, "请只读调查项目里的样本。"
+	if write {
+		need, content = routeproposal.WorkspaceWrite, "请修改当前项目并运行检查。"
+	}
+	result := f.routedMessage(t, domain.MessageInput{Content: content}, key(name), consoleProjectRootRoute(need))
+	if result.Task != nil || result.Decision == nil || len(result.Decision.Question.Options) != 2 ||
+		result.Decision.Question.Options[0].Effect != "authorize_project" || result.Decision.Question.Options[1].Effect != "dismiss" {
+		t.Fatalf("expected a single task-scoped choice, got task=%v decision=%+v", result.Task, result.Decision)
+	}
+	return *result.Decision
+}
+
+func TestProjectWorkspaceApprovalPinsOnlyCurrentTask(t *testing.T) {
+	for _, write := range []bool{false, true} {
+		t.Run(fmt.Sprintf("write=%t", write), func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "sample.txt"), []byte(investigationSample), 0600); err != nil {
+				t.Fatal(err)
+			}
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			worker := f.member(t, "负责人", domain.Permanent)
+			authorizeRoutePolicy(t, f)
+			d := requestProjectWork(t, f, "first", write)
+			grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(grants.Items) != 0 {
+				t.Fatalf("project selection gave file access: %+v %v", grants, err)
+			}
+			idx := 0
+			approval := domain.AnswerInput{Version: d.Version, OptionIndex: &idx}
+			receipt, err := f.s.AnswerDecision(f.ctx, d.ID, approval, key("approve"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopenFixture(t, &f)
+			replay, err := f.s.AnswerDecision(f.ctx, d.ID, approval, key("replay"))
+			if err != nil || replay.AnswerID != receipt.AnswerID {
+				t.Fatalf("approval replay: %v", err)
+			}
+			tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(tasks.Items) != 1 {
+				t.Fatalf("task count %d: %v", len(tasks.Items), err)
+			}
+			grants, err = f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(grants.Items) != 1 {
+				t.Fatalf("access count %d: %v", len(grants.Items), err)
+			}
+			g := grants.Items[0]
+			if !g.TaskOnly || g.MemberID != worker.ID || (g.Scope == domain.ReadWrite) != write || g.ResolvedRoot != g.Root {
+				t.Fatalf("project scope %+v", g)
+			}
+			next := requestProjectWork(t, f, "next", write)
+			if next.Question.Options[0].GrantID != g.ID {
+				t.Fatal("the next task did not ask to reuse the exact resource")
+			}
+			op := domain.ReadOnlyInvestigation
+			if write {
+				op = domain.WorkspaceWrite
+			}
+			checkDirectoryRun(t, f, libraryAPI(t, f), tasks.Items[0].ID, g, op)
+			if _, err = f.s.RevokeGrant(f.ctx, f.scope, g.ID, key("revoke")); err != nil {
+				t.Fatal(err)
+			}
+			pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(pending.Items) != 0 {
+				t.Fatalf("revoked choice remains available: %+v %v", pending.Items, err)
+			}
+			if _, err = f.s.AnswerDecision(f.ctx, next.ID, domain.AnswerInput{Version: next.Version, OptionIndex: &idx}, key("approve stale")); !errors.Is(err, domain.PreconditionFailed) {
+				t.Fatalf("stale grant approved: %v", err)
+			}
+			if _, err = f.s.StartAttempt(f.ctx, f.scope, tasks.Items[0].ID, domain.AttemptInput{}, key("resume")); err == nil {
+				t.Fatal("resumed a revoked attempt")
+			}
+		})
+	}
+}
+
+func TestProjectWorkspaceRejectsReplacedDirectoryAndReadOnlyWorker(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+	worker := f.member(t, "负责人", domain.Permanent)
+	d := requestProjectWork(t, f, "before rename", true)
+	if err := os.Rename(root, filepath.Join(parent, "old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	idx := 0
+	if _, err := f.s.AnswerDecision(f.ctx, d.ID, domain.AnswerInput{Version: d.Version, OptionIndex: &idx}, key("late approval")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("directory replacement: %v", err)
+	}
+	if _, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{Root: root, Scope: domain.ReadOnly, MemberID: worker.ID}, key("read only")); err != nil {
+		t.Fatal(err)
+	}
+	authorizeRoutePolicy(t, f)
+	result := f.routedMessage(t, domain.MessageInput{Content: "请修改当前项目。"}, key("restricted"), consoleProjectRootRoute(routeproposal.WorkspaceWrite))
+	if result.Task != nil || result.Decision == nil || len(result.Decision.Question.Options) != 1 || result.Decision.Question.Options[0].Effect != "dismiss" {
+		t.Fatalf("read only project got a write option: %+v", result)
+	}
+}
+
+func TestProjectWorkspaceChatWithoutFolder(t *testing.T) {
+	f := newFixture(t)
+	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "讨论项目", CreateDefaultChannel: true}, key("blank"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: project.DefaultChannelID}
+	f.member(t, "文档负责人", domain.Permanent)
+	chat := f.routedMessage(t, domain.MessageInput{Content: "只讨论，不修改文件"}, key("chat"), fixtureRouteSpec{Intent: routeproposal.Discuss})
+	if chat.Task != nil || chat.Decision != nil || len(chat.Deliveries) != 1 {
+		t.Fatalf("chat: %+v", chat)
+	}
+	request := f.routedMessage(t, domain.MessageInput{Content: "请调查项目文件。"}, key("investigate"), consoleProjectRootRoute(routeproposal.WorkspaceRead))
+	if request.Task != nil || request.Decision == nil || !strings.Contains(request.Decision.Question.Text, "没有文件夹") || len(request.Decision.Question.Options) != 1 || request.Decision.Question.Options[0].Effect != "dismiss" {
+		t.Fatalf("folderless request: %+v", request)
+	}
+}
+
+type projectProbeProvider struct {
+	*testProvider
+	stopped chan string
+}
+
+func (*projectProbeProvider) SupportsNativeExecution(id string) bool { return id == "test" }
+func (*projectProbeProvider) InspectNativeWorker(context.Context, domain.NativeWorkerIdentity) (domain.ProcessState, error) {
+	return domain.ProcessMatching, nil
+}
+func (p *projectProbeProvider) Cancel(_ context.Context, _ domain.ProcessIdentity, token string) error {
+	select {
+	case p.stopped <- token:
+	default:
+	}
+	return nil
+}
+
+func TestProjectWorkspaceRevocationStopsNativeWorkerAndRetainsClaim(t *testing.T) {
+	root := t.TempDir()
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+	worker := f.member(t, "执行者", domain.Permanent)
+	grant := grantDirectoryForRoute(t, f, worker.ID, root, "trusted")
+	authorizeRoutePolicy(t, f)
+	service := &projectProbeProvider{testProvider: f.p, stopped: make(chan string, 1)}
+	f.executor = service
+	reopenFixture(t, &f)
+	result := f.routedMessage(t, domain.MessageInput{Content: "请修复项目中的计算错误。"}, key("request"), consoleProjectRootRoute(routeproposal.WorkspaceWrite))
+	if result.Task == nil || result.Decision != nil {
+		t.Fatal("expected a trusted project task")
+	}
+	bound := make(chan domain.ExecutionIdentity, 1)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		receipt := domain.ExecutionReceipt{State: domain.RunUnknown, Process: process}
+		if req.NativeScope == nil || len(req.NativeScope.Roots) != 1 || !req.NativeScope.Roots[0].Writable || req.NativeScope.Roots[0].GrantID != grant.ID || req.CWD != grant.ResolvedRoot {
+			return receipt, errors.New("未按任务绑定原生执行范围")
+		}
+		if err := emit(domain.ProviderEvent{Process: &process}); err != nil {
+			return receipt, err
+		}
+		lease := domain.NativeWorkerLease{ScopeHash: req.NativeScope.Fingerprint(), Worker: domain.NativeWorkerIdentity{
+			PID: process.PID + 1, BootID: process.BootID, StartedAt: "probe", PIDNamespace: "123", NetworkNamespace: "456", LandlockABI: 8}}
+		if err := emit(domain.ProviderEvent{NativeWorker: &lease}); err != nil {
+			return receipt, err
+		}
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{NativeSessionID: "prior", AcceptedAt: &at}); err != nil {
+			return receipt, err
+		}
+		owner, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err != nil {
+			return receipt, err
+		}
+		bound <- owner
+		<-ctx.Done()
+		return receipt, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var id domain.ExecutionIdentity
+	select {
+	case id = <-bound:
+	case <-time.After(8 * time.Second):
+		t.Fatal("missing native lease")
+	}
+	run, err := f.s.AgentRun(f.ctx, id.TurnID)
+	if err != nil || !strings.Contains(run.WorkspaceAccess, "物理目录锁") {
+		t.Fatalf("missing execution boundary: %q %v", run.WorkspaceAccess, err)
+	}
+	if _, err = f.s.RevokeGrant(f.ctx, f.scope, grant.ID, key("revoke")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case token := <-service.stopped:
+		if token != id.ClaimToken {
+			t.Fatal("stopped unrelated turn")
+		}
+	default:
+		t.Fatal("active worker was not stopped")
+	}
+	run, err = f.s.AgentRun(f.ctx, id.TurnID)
+	if err != nil || run.State != domain.RunCancelRequested {
+		t.Fatalf("pending stop: %v %v", run.State, err)
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		claims, err := r.Claims(id.TurnID)
+		if err == nil && (len(claims) != 1 || claims[0].Key != grant.ResourceKey) {
+			return errors.New("取消确认前释放了写锁")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text := "not allowed"
+	_, err = f.s.CallMemberTool(f.ctx, id, domain.MemberCall{Name: domain.ToolPublishArtifact, PayloadSHA256: key("late").PayloadSHA256, Input: domain.ToolPublishInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "late"}, PublishInput: domain.PublishInput{Name: "迟到写入", WriteGrantID: grant.ID, WritePath: "late.txt", Content: &text}}})
+	if err == nil {
+		t.Fatal("revoked session could still write")
+	}
+	if _, err = os.Stat(filepath.Join(root, "late.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("revoked write changed disk")
+	}
+}
+
+func TestProjectWorkspaceHandoverRequiresExplicitMatchingAccess(t *testing.T) {
+	for _, mode := range []string{"transfer", "member left", "revoked", "new read-only restriction"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			a := f.member(t, "原负责人", domain.Temporary)
+			authorizeRoutePolicy(t, f)
+			initial := requestProjectWork(t, f, "first", true)
+			idx := 0
+			if _, err := f.s.AnswerDecision(f.ctx, initial.ID, domain.AnswerInput{Version: initial.Version, OptionIndex: &idx}, key("approve")); err != nil {
+				t.Fatal(err)
+			}
+			tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(tasks.Items) != 1 {
+				t.Fatalf("task count %d: %v", len(tasks.Items), err)
+			}
+			task := tasks.Items[0]
+			b := f.member(t, "接手人", domain.Permanent)
+			if mode == "member left" {
+				if _, err := f.s.LeaveMember(f.ctx, f.scope, a.ID, key("leave")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.routedMessage(t, domain.MessageInput{TaskID: task.ID, Content: "请接手修改并测试", RecipientMemberIDs: []domain.ID{b.ID}}, key("transfer"), fixtureRouteSpec{})
+			}
+			pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(pending.Items) != 1 {
+				t.Fatalf("handover proposal %+v: %v", pending.Items, err)
+			}
+			d := pending.Items[0]
+			if len(d.Question.Options) < 2 || d.Question.Options[0].MemberID != b.ID || !strings.Contains(d.Question.Options[0].Label, "仅本任务") {
+				t.Fatalf("missing explicit workspace choice: %+v", d.Question.Options)
+			}
+			before, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(before.Items) != 1 || before.Items[0].MemberID != a.ID {
+				t.Fatalf("access changed before approval: %+v %v", before.Items, err)
+			}
+			switch mode {
+			case "revoked":
+				if _, err := f.s.RevokeGrant(f.ctx, f.scope, before.Items[0].ID, key("stop")); err != nil {
+					t.Fatal(err)
+				}
+			case "new read-only restriction":
+				if _, err := f.s.SaveGrant(f.ctx, f.scope, "", domain.GrantInput{MemberID: b.ID, Root: root, Scope: domain.ReadOnly}, key("new restriction")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, approvalErr := f.s.AnswerDecision(f.ctx, d.ID, domain.AnswerInput{Version: d.Version, OptionIndex: &idx}, key("approve transfer"))
+			result, err := f.s.Task(f.ctx, f.scope, task.ID)
+			if err != nil || result.Mandate == nil {
+				t.Fatalf("mandate missing: %v", err)
+			}
+			if mode == "revoked" || mode == "new read-only restriction" {
+				if !errors.Is(approvalErr, domain.PreconditionFailed) || result.Mandate.AssigneeMemberID != a.ID {
+					t.Fatalf("stale handover changed owner: %+v %v", result.Mandate, approvalErr)
+				}
+				return
+			}
+			if approvalErr != nil || result.Mandate.AssigneeMemberID != b.ID || result.Mandate.AuthorityGeneration != 2 || len(result.Mandate.GrantIDs) != 1 {
+				t.Fatalf("handover result: %+v %v", result.Mandate, approvalErr)
+			}
+			after, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(after.Items) != 2 || !slices.ContainsFunc(after.Items, func(g domain.WorkspaceGrant) bool {
+				return g.ID == result.Mandate.GrantIDs[0] && g.TaskOnly && g.MemberID == b.ID && g.ResourceKey == before.Items[0].ResourceKey
+			}) {
+				t.Fatalf("new grant does not match: %+v %v", after.Items, err)
+			}
+		})
+	}
+}
+
+func TestProjectWorkspaceConcurrentApprovalsSerializeSameRoot(t *testing.T) {
+	root := t.TempDir()
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+	f.member(t, "项目执行人", domain.Permanent)
+	authorizeRoutePolicy(t, f)
+	decisions := []domain.Decision{requestProjectWork(t, f, "first task", true), requestProjectWork(t, f, "second task", true)}
+	for _, d := range decisions {
+		idx := 0
+		if _, err := f.s.AnswerDecision(f.ctx, d.ID, domain.AnswerInput{Version: d.Version, OptionIndex: &idx}, key("answer "+string(d.ID))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(grants.Items) != 1 || !grants.Items[0].TaskOnly {
+		t.Fatalf("resource identity: %+v %v", grants.Items, err)
+	}
+	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(tasks.Items) != 2 {
+		t.Fatalf("expected two separately approved tasks: %v %v", len(tasks.Items), err)
+	}
+	entered := make(chan domain.ExecutionIdentity, 2)
+	release := make(chan struct{}, 1)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at}
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+			return receipt, err
+		}
+		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err != nil {
+			return receipt, err
+		}
+		entered <- id
+		select {
+		case <-release:
+			return receipt, nil
+		case <-ctx.Done():
+			return receipt, ctx.Err()
+		}
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	next := func() domain.ExecutionIdentity {
+		t.Helper()
+		select {
+		case id := <-entered:
+			return id
+		case <-time.After(8 * time.Second):
+			t.Fatal("approved task did not start")
+		}
+		return domain.ExecutionIdentity{}
+	}
+	first := next()
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		active, err := r.ActiveTurns()
+		if err != nil {
+			return err
+		}
+		if len(active) != 1 || active[0].ID != first.TurnID {
+			return errors.New("出现并行写入")
+		}
+		pending, err := r.WakeupQueue(10, domain.Wakeup{})
+		if err != nil {
+			return err
+		}
+		if len(pending) != 1 || pending[0].TaskID == first.TaskID {
+			return errors.New("未保留第二项待执行任务")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	release <- struct{}{}
+	second := next()
+	if second.TaskID == first.TaskID || second.SessionID == first.SessionID {
+		t.Fatal("new work reused the previous task session")
+	}
+}
+
+func TestProjectWorkspaceApprovalDoesNotTransferToOtherWork(t *testing.T) {
+	for _, mode := range []string{"delegate", "split", "repair"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			f.member(t, "负责人", domain.Permanent)
+			_, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true, AllowPreparation: true, AllowWorkspaceChanges: true, DiscussionBudget: 4}, key("policy"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			decision := requestProjectWork(t, f, "new", true)
+			idx := 0
+			if _, err := f.s.AnswerDecision(f.ctx, decision.ID, domain.AnswerInput{Version: decision.Version, OptionIndex: &idx}, key("approve")); err != nil {
+				t.Fatal(err)
+			}
+			tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(tasks.Items) != 1 {
+				t.Fatalf("task count %d: %v", len(tasks.Items), err)
+			}
+			task := tasks.Items[0]
+			grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(grants.Items) != 1 || !grants.Items[0].TaskOnly {
+				t.Fatal("missing task-only project access")
+			}
+			target := f.member(t, "队友", domain.Permanent)
+			run := startOfflineTask(t, f, task.ID)
+			call := func(name domain.ToolName, in any) (any, error) {
+				return f.s.CallMemberTool(f.ctx, run.identity, domain.MemberCall{Name: name, Input: in, PayloadSHA256: key(string(name)).PayloadSHA256})
+			}
+			switch mode {
+			case "delegate":
+				input := domain.DelegationInput{DelegateMemberID: target.ID, Question: "复核结论"}
+				binding := &domain.DelegationDirectoryInput{GrantID: grants.Items[0].ID, Path: "."}
+				for _, write := range []bool{false, true} {
+					input.DirectoryRead = binding
+					if write {
+						input.DirectoryRead = nil
+						input.DirectoryWrite = binding
+					}
+					_, err := call(domain.ToolDelegateWork, domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: fmt.Sprintf("delegate-%t", write)}, TaskID: task.ID, DelegationInput: input})
+					if !errors.Is(err, domain.Forbidden) || !strings.Contains(err.Error(), "仅限本任务负责人") {
+						t.Fatalf("delegated project access: %v", err)
+					}
+				}
+				input.DirectoryWrite = nil
+				if _, err := call(domain.ToolDelegateWork, domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "text-only"}, TaskID: task.ID, DelegationInput: input}); err != nil {
+					t.Fatalf("text delegation: %v", err)
+				}
+			case "split":
+				result, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "准备调查提纲", Acceptance: "列出核对点"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				child, err := f.s.Task(f.ctx, f.scope, result.(domain.Task).ID)
+				if err != nil || child.Mandate == nil || len(child.Mandate.GrantIDs) != 0 || child.WorkspaceWrite {
+					t.Fatalf("child inherited access: %+v %v", child.Mandate, err)
+				}
+			case "repair":
+				result, err := call(domain.ToolSubmitResult, domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "修改结果"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				review := domain.ReviewInput{Outcome: domain.ReviewRejected, SubmissionID: result.(domain.Submission).ID, Reason: "请补充校验", Repair: true}
+				if _, err := f.s.Review(f.ctx, f.scope, task.ID, review, key("repair")); !errors.Is(err, domain.PreconditionFailed) {
+					t.Fatalf("repair inherited project scope: %v", err)
+				}
+				review.Repair = false
+				if _, err := f.s.Review(f.ctx, f.scope, task.ID, review, key("reject")); err != nil {
+					t.Fatalf("could not reject original submission: %v", err)
+				}
+				all, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+				if err != nil || len(all.Items) != 1 || all.Items[0].Status != domain.TaskOpen {
+					t.Fatalf("repair left a separate task: %+v %v", all.Items, err)
+				}
+			}
+		})
+	}
+}
+
+func TestProjectWorkspaceAccessCannotBeReusedByChatOrTextTask(t *testing.T) {
+	for _, chat := range []bool{true, false} {
+		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "sample.txt"), []byte(investigationSample), 0600); err != nil {
+				t.Fatal(err)
+			}
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			actor := f.member(t, "项目负责人", domain.Permanent)
+			authorizeRoutePolicy(t, f)
+			d := requestProjectWork(t, f, "workspace", true)
+			idx := 0
+			if _, err := f.s.AnswerDecision(f.ctx, d.ID, domain.AnswerInput{Version: d.Version, OptionIndex: &idx}, key("approve")); err != nil {
+				t.Fatal(err)
+			}
+			projects, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(projects.Items) != 1 {
+				t.Fatalf("expected one workspace task: %v", err)
+			}
+			if _, err := f.s.CancelTask(f.ctx, f.scope, projects.Items[0].ID, "停止原任务", key("cancel")); err != nil {
+				t.Fatal(err)
+			}
+			granted, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(granted.Items) != 1 || !granted.Items[0].TaskOnly || granted.Items[0].Status != domain.GrantActive {
+				t.Fatalf("expected active task-only binding: %v", err)
+			}
+			var taskID domain.ID
+			if chat {
+				f.routedMessage(t, domain.MessageInput{Content: "只讨论检查方案", RecipientMemberIDs: []domain.ID{actor.ID}}, key("chat"), fixtureRouteSpec{Intent: routeproposal.Discuss})
+			} else {
+				result := f.routedMessage(t, domain.MessageInput{Content: "请整理频道记录"}, key("text"), fixtureRouteSpec{Intent: routeproposal.NewWork})
+				if result.Task == nil {
+					t.Fatal("expected a text task")
+				}
+				taskID = result.Task.ID
+			}
+			run := startOfflineTask(t, f, taskID)
+			grant := granted.Items[0]
+			if run.request.NativeScope != nil || run.request.CWD == grant.ResolvedRoot || strings.Contains(run.request.Prompt, string(grant.ID)) {
+				t.Fatal("unrelated session inherited project workspace")
+			}
+			api := libraryAPI(t, f)
+			read, err := policyMCP[domain.ToolReadArtifactResult](t, api, run.request.MCPToken, domain.ToolReadArtifact, domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.txt"})
+			if !errors.Is(err, domain.Forbidden) || read.Text != nil {
+				t.Fatalf("read using another task's grant: %v", err)
+			}
+			body := "unrelated"
+			_, err = policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact, domain.ToolPublishInput{
+				ToolWrite: domain.ToolWrite{IdempotencyKey: "unrelated"}, PublishInput: domain.PublishInput{Name: "写入", WriteGrantID: grant.ID, WritePath: "unrelated.txt", Content: &body}})
+			if !errors.Is(err, domain.Forbidden) {
+				t.Fatalf("write using another task's grant: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "unrelated.txt")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unexpected write")
+			}
+		})
+	}
+}

@@ -173,6 +173,29 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeSource);
 });
 
+it("运行详情在另一窗口验收同一次提交后更新", async () => {
+  setup();
+  const fallback = globalThis.fetch;
+  const run = { ...scope, ...stamp, id: "execution", member_id: author.id, state: "succeeded", trust: "trusted_local" };
+  let review: string | undefined;
+  vi.stubGlobal("fetch", (source: string, init?: RequestInit) => {
+    const path = new URL(source, "http://localhost").pathname;
+    if (path === base + "/me/agent-runs") return Promise.resolve(page([run]));
+    if (path === base + "/me/agent-runs/execution") {
+      return Promise.resolve(Response.json({ ...run, submission: { submission_id: "submitted", review } }));
+    }
+    return fallback(source, init);
+  });
+  render(<App />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "Agent 运行日志" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^已完成/ }));
+  expect(await screen.findByText("暂无验收记录")).toBeVisible();
+  review = "accepted";
+  act(() => FakeSource.instances.at(-1)!.send("task", "review-received", scope));
+  expect(await screen.findByText("已验收")).toBeVisible();
+});
+
 describe("原生工作台", () => {
   it("TestShellPreservesDraftPendingWritesAndNeverCancelsOnClose", async () => {
     const { writes, options } = setup();
@@ -430,25 +453,28 @@ describe("原生工作台", () => {
     await waitFor(() => expect(FakeSource.instances.at(-1)?.url).toBe(`${base}/events?after=cursor%2F2&activity_project_id=p1&activity_channel_id=c1`));
   });
 
-  it("设置和清除默认接话成员时按稳定成员 ID 保存", async () => {
+  it("改选默认接话人时区分同名成员并保留一位管理员", async () => {
     const { writes, reads } = setup();
     render(<App />);
     await openChannel();
     const settings = () => screen.getByRole("button", { name: "管理频道 告警" });
     fireEvent.click(settings());
-    const selector = await screen.findByLabelText("默认接话成员");
+    const selector = await screen.findByLabelText("默认接话人");
     await waitFor(() => expect(selector).toBeEnabled());
+    expect(within(selector).getByRole("option", { name: /林青 · 后端/ })).toHaveValue(duplicate.id);
+    expect(within(selector).getByRole("option", { name: "选择可用的默认接话人" })).toBeDisabled();
     fireEvent.change(selector, { target: { value: duplicate.id } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
-    await waitFor(() => expect(screen.queryByLabelText("默认接话成员")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByLabelText("默认接话人")).not.toBeInTheDocument());
     await waitFor(() => expect(reads.filter(path => path.startsWith(p("p1") + "/channels?"))).toHaveLength(2));
     fireEvent.click(settings());
-    expect(await screen.findByLabelText("默认接话成员")).toHaveValue(duplicate.id);
-    fireEvent.change(screen.getByLabelText("默认接话成员"), { target: { value: "" } });
+    expect(await screen.findByLabelText("默认接话人")).toHaveValue(duplicate.id);
+    expect(screen.queryByRole("option", { name: "按需安排" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("默认接话人"), { target: { value: author.id } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(writes).toMatchObject([
       { path: c("p1"), method: "PATCH", body: { default_chat_member_id: duplicate.id } },
-      { path: c("p1"), method: "PATCH", body: { default_chat_member_id: "" } },
+      { path: c("p1"), method: "PATCH", body: { default_chat_member_id: author.id } },
     ]));
   });
 
@@ -955,6 +981,7 @@ it("按项目和频道标记待决及本地草稿，清空后及时移除", asyn
 
 it("全局待我处理和写入待确认各有一个入口，本频道待决只展示当前范围", async () => {
   setup();
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{ method: "POST", path: c("p1") + "/messages", key: "unconfirmed", body: { content: "等待回执" } }]));
   render(<App />);
   await openChannel();
   const notifications = within(screen.getByRole("navigation", { name: "工作区通知" }));
@@ -1164,12 +1191,13 @@ it("已打开的策略面板跟随点击的授权来源，并按原事项作答"
   })]);
 });
 
-it("新增目录授权事件会刷新已打开策略面板的目录授权选项", async () => {
+it("频道只保留策略入口，访问变更会刷新撤销记录", async () => {
   const { reads } = setup();
   render(<App />);
   await openChannel();
   fireEvent.click(within(screen.getByRole("navigation", { name: "频道工具" })).getByText("更多"));
   fireEvent.click(screen.getByRole("button", { name: "策略" }));
+  expect(screen.queryByText("目录授权")).toBeNull();
   const grantReads = () => reads.filter(path => path.startsWith(`${c("p1")}/workspace-grants`)).length;
   await waitFor(() => expect(grantReads()).toBeGreaterThan(0));
   const before = grantReads();
@@ -1192,4 +1220,26 @@ it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡�
   const cards = await screen.findAllByRole("article");
   expect(within(cards.find(c => c.textContent?.includes("支付"))!).getByRole("button", { name: "重试原答复" })).toBeEnabled();
   expect(within(cards.find(c => c.textContent?.includes("结算"))!).getByRole("button", { name: "提交答复" })).toBeVisible();
+});
+
+it("无待确认写入时只保留设置中的核对入口，工作区仅一个关闭操作并归还焦点", async () => {
+  setup();
+  render(<App />);
+  await openChannel();
+  expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
+  const settings = screen.getByRole("button", { name: "工作区设置" });
+  fireEvent.click(settings);
+  expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "运行器状态" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "关闭运行器状态" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "技能库" }));
+  expect(screen.getByRole("button", { name: "技能库" })).toHaveAttribute("aria-current", "page");
+  fireEvent.keyDown(screen.getByRole("button", { name: "聊天" }), { key: "Escape" });
+  expect(settings).toHaveFocus();
+  const projects = within(screen.getByRole("region", { name: "项目资料" }));
+  expect(projects.getByRole("button", { name: "查看项目经验" })).toBeVisible();
+  expect(projects.getByRole("button", { name: "查看项目技能" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "任务" }));
+  fireEvent.click(await screen.findByRole("button", { name: "查看频道成果" }));
+  expect(screen.getByRole("region", { name: "成果" })).toBeVisible();
 });

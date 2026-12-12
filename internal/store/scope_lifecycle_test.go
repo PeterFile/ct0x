@@ -37,3 +37,26 @@ func TestScopeMetadataPersistsAcrossReopen(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestLegacyChannelAdministratorRequiresAnEligibleMember(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct{ allowed, firstState, secondState, want string }{
+		{"[]", "active", "active", "A"},
+		{`["B"]`, "active", "active", "B"},
+		{`["A"]`, "left", "active", ""},
+		{`["B"]`, "active", "left", ""},
+		{"[]", "left", "active", "B"},
+	} {
+		row := f.db.writeDB.QueryRow(`WITH channels(id,project_id,name,description,created_at,archived_at,default_chat_member_id)
+   AS (VALUES('channel','project','日常','',?,NULL,'A')),
+   channel_policies(channel_id,project_id,coordinator_member_id,allowed_worker_ids_json,is_current)
+   AS (VALUES('channel','project','B',?,1)),
+   channel_members(id,project_id,channel_id,status,task_id)
+   AS (VALUES('A','project','channel',?,NULL),('B','project','channel',?,NULL))
+   `+channelSelect, stamp(f.at), tc.allowed, tc.firstState, tc.secondState, "project")
+		c, err := scanChannel(row)
+		if err != nil || string(c.DefaultChatMemberID) != tc.want {
+			t.Fatalf("旧频道状态 %+v 返回 %+v %v", tc, c, err)
+		}
+	}
+}

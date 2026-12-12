@@ -247,9 +247,26 @@
 :is(.ops-policy-summary, .ops-provider-status) dt { font-size: var(--text-meta); }
 :is(.ops-policy-summary, .ops-provider-status) dd { font-weight: var(--weight-medium); }
 .ops-inactive-preview { order: 1; border-block-start: var(--border-rule); padding-block-start: 16px; color: var(--color-muted); }
-.ops-provider, .ops-reconcile { padding-block: var(--space-3); }
-.ops-provider-status { max-width: 27rem; }
-.ops-provider > form { border-inline-start: var(--border-rule); padding-inline-start: var(--space-4); gap: 10px; }
+.ops-reconcile { padding-block: var(--space-3); }
+.ops .ops-provider {
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--color-raised);
+  border: 1px solid var(--color-control-rule);
+  border-radius: var(--radius-overlay);
+}
+.ops-provider > .technical-facts { border-block-start: 1px solid var(--color-control-rule); }
+.ops-provider > .ops-facts:empty { display: none; }
+.ops-provider .ops-provider-status { max-width: none; background: var(--color-inset); padding: 10px 12px; border-radius: var(--radius-control); }
+.ops-provider .ops-provider-status .ops-facts { justify-content: start; column-gap: clamp(20px, 12cqi, 108px); }
+.ops-provider > form { gap: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--color-control-rule); }
+.ops-provider form > .muted { font-size: 13px; }
+@container operations (width >= 32rem) {
+  .ops-provider > form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  .ops-provider form > :not(label, button), .ops-provider form:not(:has(> button)) > label { grid-column: 1 / -1; }
+  .ops-provider form > label:not(.ops-check, .decision-option) { grid-template-columns: 9rem minmax(0, 1fr); align-items: center; }
+  .ops-provider form > button { min-height: var(--target-min); }
+}
 .ops-abilities { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .ops-abilities span { font-size: 0.8125rem; }
 .ops-reconcile-controls section > ul { margin: 0; padding-inline-start: 18px; font-family: var(--font-mono); }
@@ -301,7 +318,7 @@
 .ops-timeline summary { min-height: 24px; }
 .ws-global .ops { max-width: 45rem; margin-inline: auto; }
 .ws-global .ops:is([data-section=runs], [data-section=skills]) { max-width: 66rem; }
-.ws-global .ops-header { background: var(--color-canvas); }
+.ws-global .ops-header { background: var(--color-panel); }
 .ws-global .ops-title { padding-inline: 0; }
 .ws-global .ops-title h2 { font-size: var(--text-brand); }
 .ws-global .ops-body { padding-inline: 0; }
@@ -331,10 +348,18 @@
   max-width: min(22rem, 90vw);
   padding: 20px;
   color: var(--color-text);
-  background: var(--color-panel);
-  border: var(--border-rule);
-  border-radius: 10px;
+  background: var(--color-raised);
+  border: 1px solid var(--color-field-stroke);
+  border-radius: var(--radius-overlay);
 }
 .task-create dialog::backdrop { background: rgb(0 0 0 / 65%); }
 .task-create dialog p { margin-block: 12px 20px; }
 .task-create dialog .button-row { justify-content: flex-end; }
+
+.ops .task-create > details { border-top: var(--border-rule); }
+.ops .task-create .task-source { border: 0; }
+.task-source > summary { justify-content: start; color: var(--color-accent); font-size: 13px; }
+.task-source > summary::after { margin-inline: 2px; }
+.task-source .ops-prose { font-size: var(--text-small); max-height: 9rem; overflow: auto; }
+.task-create > small, .task-create details > small { font-size: 13px; }
+.task-create small > .ops-return { color: var(--color-accent); margin-inline-start: var(--space-2); }

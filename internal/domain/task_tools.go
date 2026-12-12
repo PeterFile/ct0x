@@ -6,14 +6,17 @@ type ToolConfirmWorkInputArgs struct {
 }
 
 type ToolReadTaskProgressInput struct {
-	TaskID ID `json:"task_id"`
+	ReportID ID `json:"report_id,omitempty"`
+	TaskID   ID `json:"task_id"`
 }
 
 type ToolReadTaskProgressResult struct {
-	TaskID              ID         `json:"task_id"`
-	Title               string     `json:"title"`
-	Status              TaskStatus `json:"status"`
-	AssigneeMemberID    ID         `json:"assignee_member_id,omitempty"`
-	CurrentSubmissionID ID         `json:"current_submission_id,omitempty"`
-	LatestReport        string     `json:"latest_report,omitempty"`
+	ReportID            ID            `json:"report_id,omitempty"`
+	Artifacts           []ArtifactRef `json:"artifacts,omitempty"`
+	TaskID              ID            `json:"task_id"`
+	Title               string        `json:"title"`
+	Status              TaskStatus    `json:"status"`
+	AssigneeMemberID    ID            `json:"assignee_member_id,omitempty"`
+	CurrentSubmissionID ID            `json:"current_submission_id,omitempty"`
+	LatestReport        string        `json:"latest_report,omitempty"`
 }

@@ -47,6 +47,11 @@ func TestPiInstalledPromptCache(t *testing.T) {
 	const apiKey = "synthetic-pi-cache-api-key"
 	requests := make(chan piPromptCacheFixtureRequest, 16)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.RequestURI == "/v1/models" && r.Header.Get("Authorization") == "" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"object":"list","data":[{"id":"cache-enabled"},{"id":"cache-disabled"}]}`)
+			return
+		}
 		if r.URL.Path == domain.MemberMCPPath {
 			if r.Method != http.MethodPost {
 				w.WriteHeader(http.StatusMethodNotAllowed)
@@ -82,6 +87,8 @@ func TestPiInstalledPromptCache(t *testing.T) {
 		writePiPromptCacheFixtureReply(w, request.Model)
 	}))
 	defer server.Close()
+	mcp := httptest.NewServer(server.Config.Handler)
+	defer mcp.Close()
 
 	for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
 		t.Setenv(name, server.URL)
@@ -152,7 +159,7 @@ func TestPiInstalledPromptCache(t *testing.T) {
 			req := domain.RunRequest{
 				ProviderID: "pi", Model: piPromptCacheFixtureProvider + "/" + tc.model,
 				SessionID: domain.ID(tc.name), PromptCacheKey: tc.serviceKey, CWD: root,
-				MCPURL: server.URL + domain.MemberMCPPath, Trust: domain.TrustedLocal,
+				MCPURL: mcp.URL + domain.MemberMCPPath, Trust: domain.TrustedLocal,
 				SingleUse: tc.name == "cold-resume",
 			}
 			var process domain.ProcessIdentity

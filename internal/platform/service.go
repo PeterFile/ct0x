@@ -227,12 +227,14 @@ func policy(r domain.Reader, scope domain.Scope) (domain.Policy, error) {
 	if !errors.Is(err, domain.NotFound) {
 		return p, err
 	}
-	if _, err := r.Channel(scope); err != nil {
+	channel, err := r.Channel(scope)
+	if err != nil {
 		return p, err
 	}
 	project, err := r.Project(scope.ProjectID)
 	p.Scope = scope
 	p.Tier = project.PolicyTier
+	p.CoordinatorMemberID = channel.DefaultChatMemberID
 	defaultPolicyLimits(&p.PolicyInput)
 	return p, err
 }
