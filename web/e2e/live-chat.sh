@@ -15,6 +15,10 @@ browser() {
 
 trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
+if [[ "$flow" == inbox && "${AW_MEASURE_INBOX:-}" == 1 ]]; then
+  browser run-code "$(cat "$scripts/inbox-timing.js")" --raw > inbox-timing.json
+  rg -q '"samples"' inbox-timing.json
+fi
 browser run-code "$(cat "$scripts/$flow.js")" > browser-receipt.txt
 browser console error > browser-console.log
 rg -q "$flow-e2e passed" browser-receipt.txt
