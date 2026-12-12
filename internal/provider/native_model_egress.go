@@ -47,6 +47,9 @@ type nativeModelEgress struct {
 	destination func(*http.Request) string
 	modelOnly   bool
 	oauthBlock  atomic.Bool
+	piLocal     atomic.Pointer[piLocalGateway]
+	piAuth      atomic.Value
+	piBypass    []string
 	mu          sync.Mutex
 	closed      bool
 	pending     int
@@ -182,8 +185,16 @@ func nativeModelDestinationForScope(req *http.Request, scope nativeModelEgressSc
 }
 
 func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Request) {
+	var gateway *piLocalGateway
+	if req.Method == http.MethodPost {
+		gateway = egress.piLocal.Load()
+		if auth := egress.piAuth.Load(); auth != nil && req.Header.Get("Proxy-Authorization") != auth {
+			http.Error(w, "模型转发身份不符", http.StatusForbidden)
+			return
+		}
+	}
 	destination := egress.destination(req)
-	if destination == "" {
+	if destination == "" && gateway == nil {
 		if addr := nativeModelTunnelAddress(req); egress.modelOnly && (addr == "auth.openai.com:443" || addr == "oauth2.googleapis.com:443") {
 			egress.oauthBlock.Store(true)
 		}
@@ -206,6 +217,10 @@ func (egress *nativeModelEgress) connect(w http.ResponseWriter, req *http.Reques
 		egress.handlers.Done()
 	}()
 
+	if gateway != nil {
+		gateway.serve(w, req)
+		return
+	}
 	upstream, err := egress.dial(egress.ctx, "tcp", destination)
 	if err != nil {
 		if errors.Is(err, domain.Forbidden) {

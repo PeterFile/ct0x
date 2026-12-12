@@ -244,15 +244,24 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	var cmd *exec.Cmd
 	var source string
 	var configured domain.PiModel
+	var catalog piCatalog
+	var profile string
 	var useRPCModel bool
 	manual := s.PiModel != (domain.PiModel{})
 	if s.ID == "pi" {
 		source = hostDir("PI_CODING_AGENT_DIR", ".pi", "agent")
-		if manual {
-			configured = s.PiModel
-		} else {
-			configured, useRPCModel = piProbeStartupModel(source)
+		profile = piProfileRevision(source)
+		catalog, err = readPiCatalog(source)
+		if err != nil {
+			s.Evidence = "Pi 模型配置无法安全读取，请检查配置并重新检测"
+			return s
 		}
+		configured, useRPCModel = piProbeStartupModel(source)
+		s.PiDefaultModel = configured
+		if manual {
+			configured, useRPCModel = s.PiModel, false
+		}
+		s.PiModels = catalog.candidates(source, s.PiDefaultModel)
 		var modelArgs []string
 		if configured.Valid() {
 			modelArgs = []string{"--provider", configured.Provider, "--model", configured.Model}
@@ -290,10 +299,17 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		defaultModel := configured
 		if useRPCModel {
 			defaultModel = s.PiResolvedModel
+			s.PiDefaultModel = defaultModel
 		}
 		binding.piAccount = piAccountBinding{
 			model: s.PiResolvedModel, defaultModel: defaultModel, source: source,
-			api: state.Model.API, baseURL: state.Model.BaseURL,
+			api: state.Model.API, baseURL: state.Model.BaseURL, config: catalog.file, profile: profile,
+		}
+		s.PiConfigRevision = binding.piAccount.revision()
+		s.PiModels = catalog.candidates(source, s.PiDefaultModel, s.PiResolvedModel)
+		if !binding.piAccount.current() {
+			s.Evidence = piConfigChanged.Message
+			return s
 		}
 		s.Evidence = "Pi 本地 RPC 已握手，模型服务未探测"
 		var history struct{ Entries []json.RawMessage }
@@ -362,18 +378,17 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 }
 
 func piProbeStartupModel(source string) (configured domain.PiModel, useRPCModel bool) {
-	if _, err := os.Lstat(filepath.Join(source, "auth.json")); os.IsNotExist(err) {
-		return domain.PiModel{}, true
-	}
+	_, authErr := os.Lstat(filepath.Join(source, "auth.json"))
 	data, err := os.ReadFile(filepath.Join(source, "settings.json"))
 	var settings struct {
 		DefaultProvider, DefaultModel string
 		EnabledModels                 []string
 	}
 	if err != nil || json.Unmarshal(bytes.TrimPrefix(data, []byte("\ufeff")), &settings) != nil || len(settings.EnabledModels) != 0 {
-		return domain.PiModel{}, false
+		return domain.PiModel{}, os.IsNotExist(authErr)
 	}
-	return domain.PiModel{Provider: settings.DefaultProvider, Model: settings.DefaultModel}, false
+	configured = domain.PiModel{Provider: settings.DefaultProvider, Model: settings.DefaultModel}
+	return configured, !configured.Valid() && os.IsNotExist(authErr)
 }
 
 func (b *executableBinding) resolvePiModelReference(ctx context.Context, ref string) (domain.PiModel, error) {

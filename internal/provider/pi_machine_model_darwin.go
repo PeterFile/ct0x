@@ -37,7 +37,7 @@ func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, 
 			return routeLaunch{}, err
 		}
 	}
-	home, auth, _, cleanHome, err := prepareDarwinNativePiHome(root, plan.binding.piAccount.source)
+	home, auth, _, cleanHome, err := prepareDarwinNativePiHome(root, plan.binding.piAccount.source, plan.local != nil)
 	if err != nil {
 		return routeLaunch{}, err
 	}
@@ -46,7 +46,7 @@ func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, 
 			cleanHome()
 		}
 	}()
-	if auth != plan.auth.file.path || !current() {
+	if (plan.auth.file.path != "" && auth != plan.auth.file.path) || !current() {
 		return routeLaunch{}, domain.Unavailable
 	}
 	if !plan.builtinCatalog {
@@ -103,7 +103,8 @@ func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, 
 	if err := writePiMachineProfile(modelProfile, root, home, tmp, plan, address); err != nil {
 		return routeLaunch{}, err
 	}
-	proxyURL := "https://" + address
+	proxy.piLocal.Store(plan.local)
+	proxyURL := proxy.piProxy(address)
 	command := exec.Command(routeSandbox, append([]string{"-f", modelProfile, executable}, piMachineRPCArgs(plan, req)...)...)
 	command.Dir = cwd
 	command.Env = append(environment, "HTTPS_PROXY="+proxyURL, "HTTP_PROXY="+proxyURL, "NODE_EXTRA_CA_CERTS="+caPath)
@@ -125,7 +126,9 @@ func writePiMachineProfile(path, root, home, tmp string, plan piMachinePlan, pro
 	for _, file := range plan.binding.files {
 		files = append(files, file.path)
 	}
-	files = append(files, plan.auth.file.path)
+	if plan.auth.file.path != "" {
+		files = append(files, plan.auth.file.path)
+	}
 	darwinFileRule(&policy, "allow", "process-exec", "literal", []string{plan.binding.files[0].path})
 	darwinFileRule(&policy, "allow", "file-read*", "subpath", []string{
 		root, home, "/System/Library", "/Library/Apple/System/Library", "/usr/lib", "/usr/share/icu", "/private/etc", "/etc",
@@ -133,7 +136,11 @@ func writePiMachineProfile(path, root, home, tmp string, plan piMachinePlan, pro
 	darwinFileRule(&policy, "allow", "file-read*", "literal", files)
 	darwinFileRule(&policy, "allow", "file-write*", "subpath", []string{home, tmp})
 	darwinFileRule(&policy, "allow", "file-write*", "literal", []string{"/dev/null"})
-	darwinFileRule(&policy, "deny", "file-write*", "literal", []string{plan.auth.file.path, filepath.Join(home, "auth.json"), filepath.Join(home, "models.json")})
+	protected := []string{filepath.Join(home, "auth.json"), filepath.Join(home, "models.json")}
+	if plan.auth.file.path != "" {
+		protected = append(protected, plan.auth.file.path)
+	}
+	darwinFileRule(&policy, "deny", "file-write*", "literal", protected)
 	if proxy != "" {
 		endpoint, err := netip.ParseAddrPort(proxy)
 		if err != nil || endpoint.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) || endpoint.Port() == 0 {

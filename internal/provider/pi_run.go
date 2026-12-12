@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -55,6 +56,7 @@ type piRun struct {
 	retired         bool
 	kernel          nativePiRun
 	ordinary        *ordinaryPiControl
+	egress          *nativeModelEgress
 	nativeReceipt   *domain.NativeWorkerReceipt
 	nativeCloseErr  error
 }
@@ -73,6 +75,10 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		return r, piAccountUnavailable
 	}
 	account := binding.piAccount
+	if !account.current() {
+		r.Reason = piConfigChanged.Message
+		return r, piConfigChanged
+	}
 	var model domain.PiModel
 	if req.NativeScope != nil {
 		if compact || event == nil {
@@ -94,12 +100,28 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		}
 		return r, err
 	}
+	if !model.Valid() && req.Model != "" && !account.model.MatchesReference(req.Model) && binding.accountReady {
+		model, err = binding.verifierModel(ctx, req.Model)
+		if err != nil {
+			r.Reason = err.Error()
+			return r, err
+		}
+	}
 	if model.Valid() {
 		if err := binding.checkPiModelAccount(ctx, model); err != nil {
 			r.Reason = err.Error()
 			return r, err
 		}
-		account.model = model
+		if account.model != model {
+			account.model = model
+			account.baseURL, account.api = "", ""
+			catalog, readErr := readPiCatalog(account.source)
+			selected, resolveErr := catalog.resolve(model)
+			if readErr != nil || resolveErr != nil || catalog.file != account.config {
+				return r, piConfigChanged
+			}
+			account.baseURL, account.api = selected.BaseURL, selected.API
+		}
 	}
 	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.NetworkMode, req.Trust}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
@@ -210,6 +232,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		run.wire.ctx = ctx
 	}
 	var state piState
+	var gateway *piLocalGateway
 	for {
 		if !warm {
 			uncertain, startErr := p.startPi(ctx, run, req, account, event, options)
@@ -224,7 +247,10 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			}
 			r.Process = run.identity
 		}
-		state, err = run.verifiedState(ctx, req, account.model, req.NativeScope == nil && binding.accountReady && !model.Valid())
+		state, err = run.verifiedState(req, account.model)
+		if err == nil {
+			gateway, err = account.localGateway(state.Model.API, state.Model.BaseURL, false)
+		}
 		if err != nil {
 			var problem domain.Problem
 			if errors.As(err, &problem) {
@@ -232,25 +258,30 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			}
 			return r, err
 		}
-		if run.kernel != nil {
-			if !state.model().Valid() {
-				return r, piModelMismatch
+		if gateway != nil {
+			if run.egress == nil || slices.Contains(run.egress.piBypass, gateway.address) {
+				r.Reason = piEndpointDenied.Message
+				return r, piEndpointDenied
 			}
+			if _, err := piResponse(run.wire, "set_auto_retry", map[string]any{"enabled": false}); err != nil {
+				return r, err
+			}
+		} else if run.kernel != nil || (run.ordinary != nil && state.Model.BaseURL != "") {
 			dest, destErr := piModelEgressDestination(state.Model.BaseURL)
 			if destErr != nil {
-				return r, piModelMismatch
+				r.Reason = piEndpointDenied.Message
+				return r, piEndpointDenied
 			}
-			run.kernel.allowModelDestination(dest)
+			if run.kernel != nil {
+				run.kernel.allowModelDestination(dest)
+			} else {
+				run.ordinary.target(dest)
+			}
+		}
+		if run.kernel != nil {
 			if err := run.kernel.activate(run.wire); err != nil {
 				return r, err
 			}
-		}
-		if run.ordinary != nil && state.Model.BaseURL != "" {
-			dest, err := piModelEgressDestination(state.Model.BaseURL)
-			if err != nil {
-				return r, err
-			}
-			run.ordinary.target(dest)
 		}
 		if req.MCPToken == "" {
 			break
@@ -290,8 +321,41 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			return r, err
 		}
 	}
+	if !account.current() {
+		r.Reason = piConfigChanged.Message
+		return r, piConfigChanged
+	}
+	if gateway != nil {
+		gateway.active.Store(true)
+		run.egress.piLocal.Store(gateway)
+	}
 	cache := run.armPromptCache(req.PromptCacheKey)
 	err = runPi(run.wire, req, state, &r, event, compact)
+	if r.Provider != nil {
+		r.Provider.PiConfigRevision = account.revision()
+	}
+	if gateway != nil {
+		run.egress.piLocal.Store(nil)
+		gateway.active.Store(false)
+		failure := gateway.failure.Load()
+		if failure == nil && !gateway.verified.Load() && r.State == domain.RunSucceeded {
+			failure = &piModelMismatch
+		}
+		if failure != nil {
+			r.Text = ""
+			r.Reason = failure.Message
+			if r.Provider != nil {
+				r.Provider.Outcome = ""
+				if failure == &piUnreachable {
+					r.Provider.Outcome = domain.ModelNetworkFailure
+				}
+			}
+			if r.State != domain.RunUnknown && r.State != domain.RunAborted {
+				r.State = domain.RunFailed
+			}
+			err = errors.Join(err, *failure)
+		}
+	}
 	applied, clean := cache.finish()
 	retireAfterRun = !clean
 	if r.Provider != nil && (r.Provider.Outcome == domain.ModelResponse || compact && r.State == domain.RunSucceeded) {
@@ -305,7 +369,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	return r, err
 }
 
-func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checkedModel domain.PiModel, matchReference bool) (piState, error) {
+func (r *piRun) verifiedState(req domain.RunRequest, checkedModel domain.PiModel) (piState, error) {
 	state, err := readPiState(r.wire)
 	if err != nil {
 		return state, err
@@ -314,19 +378,10 @@ func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checke
 		(req.NativeSessionID != "" && state.SessionID != req.NativeSessionID) {
 		return state, protocolError
 	}
-	binding := r.scope.binding
-	model := state.model()
-	matches := model == checkedModel
-	if req.Model != "" && matchReference {
-		matches = piModelMatches(model, req.Model)
-	}
-	if !model.Valid() || !matches {
+	if !checkedModel.Valid() || state.model() != checkedModel {
 		return state, piModelMismatch
 	}
-	if model == checkedModel {
-		return state, binding.check()
-	}
-	return state, binding.checkPiModelAccount(ctx, model)
+	return state, r.scope.binding.check()
 }
 
 func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domain.PiModel) error {
@@ -536,6 +591,9 @@ func (p *Provider) closePi(id domain.ID, run *piRun) (absent, clean bool) {
 	if run.wire != nil {
 		clean = run.wire.close()
 		run.wire = nil
+	}
+	if run.egress != nil && run.ordinary == nil && run.kernel == nil {
+		_ = run.egress.Close()
 	}
 	if run.ordinary != nil {
 		run.ordinary.close()

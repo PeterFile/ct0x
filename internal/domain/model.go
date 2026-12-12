@@ -166,16 +166,17 @@ const (
 )
 
 type MemberInput struct {
-	Name          string          `json:"name,omitempty"`
-	Role          string          `json:"role,omitempty"`
-	ProfileID     ID              `json:"profile_id,omitempty"`
-	ProviderID    string          `json:"provider_id,omitempty"`
-	Model         string          `json:"model,omitempty"`
-	ThinkingLevel string          `json:"thinking_level,omitempty"`
-	Lifecycle     MemberLifecycle `json:"lifecycle,omitempty"`
-	Workspace     string          `json:"workspace,omitempty"`
-	Skills        []string        `json:"skills,omitempty"`
-	Tools         []ToolName      `json:"tools,omitempty"`
+	UseRunnerModel bool            `json:"use_runner_model,omitempty"`
+	Name           string          `json:"name,omitempty"`
+	Role           string          `json:"role,omitempty"`
+	ProfileID      ID              `json:"profile_id,omitempty"`
+	ProviderID     string          `json:"provider_id,omitempty"`
+	Model          string          `json:"model,omitempty"`
+	ThinkingLevel  string          `json:"thinking_level,omitempty"`
+	Lifecycle      MemberLifecycle `json:"lifecycle,omitempty"`
+	Workspace      string          `json:"workspace,omitempty"`
+	Skills         []string        `json:"skills,omitempty"`
+	Tools          []ToolName      `json:"tools,omitempty"`
 
 	TaskID ID `json:"task_id,omitempty"`
 }

@@ -266,6 +266,8 @@ func (s *Service) evaluateMessageRoute(ctx context.Context, request routeproposa
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return messageRouteEvaluation{Failure: "模型路由超时"}
+	case errors.Is(err, routeproposal.ErrUnsupported):
+		return messageRouteEvaluation{Failure: routeproposal.ErrUnsupported.Error()}
 	case err != nil && !errors.Is(err, routeproposal.ErrInvalidProposal):
 		return messageRouteEvaluation{Failure: "模型路由暂不可用"}
 	case err != nil || !snapshot.containsProposal(proposal, input):

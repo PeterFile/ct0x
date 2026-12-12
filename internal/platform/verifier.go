@@ -251,7 +251,7 @@ type verifierAccount struct {
 }
 
 func (a verifierAccount) matchesDefaultRef() bool {
-	return a.ref == "" || a.ref == a.defaultModel.Model || a.ref == a.defaultModel.Provider+"/"+a.defaultModel.Model
+	return a.ref == "" || a.defaultModel.MatchesReference(a.ref)
 }
 
 var verifierAccountUnavailable = domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器账户尚不可用，请检查登录状态"}

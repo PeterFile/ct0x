@@ -1,4 +1,5 @@
 import { Fragment, useId, useRef, useState } from "react";
+import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { liveStatusLabel } from "../chat/LiveActivity";
@@ -31,12 +32,19 @@ const grants: Record<GrantScope, string> = { read_only: "只读", read_write: "�
 
 function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileInput; providers: ProviderStatus[]; focusName: boolean }) {
   const providerList = useId();
+  const [runner, setRunner] = useState(item?.provider_id ?? "");
+  const pi = runner === "pi" ? providers.find(provider => provider.id === "pi") : undefined;
+  const model = runner === item?.provider_id ? item.model : undefined;
+  const current = piModelRef(pi?.pi_resolved_model);
   return <>
     <label>名称<input name="name" autoFocus={focusName} defaultValue={item?.name} /></label>
     <label>角色<textarea name="role" defaultValue={item?.role} rows={2} /></label>
-    <label>运行器<input name="provider" defaultValue={item?.provider_id} list={providerList} /></label>
+    <label>运行器<input name="provider" value={runner} onChange={event => setRunner(event.currentTarget.value)} list={providerList} /></label>
     <datalist id={providerList}>{providers.filter(provider => provider.transport !== "pty" || provider.pty_agent).map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</datalist>
-    <label>模型<input name="model" defaultValue={item?.model} /></label>
+    <PiModelSelect key={runner} label="模型" name="model" models={pi?.pi_models} initial={model} inherited={current}
+      automatic={current ? `沿用运行器 · ${current}` : "沿用运行器默认模型"}>
+      <label>模型<input name="model" defaultValue={model} /></label>
+    </PiModelSelect>
     <label>推理级别<input name="thinking" defaultValue={item?.thinking_level} /></label>
     <label>技能（以逗号或换行分隔）<textarea name="skills" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
     <details className="people-tools">
@@ -130,6 +138,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
         lifecycle: data.get("lifecycle") === "temporary" ? "temporary" : "permanent",
         workspace: String(data.get("workspace") ?? "").trim(),
       };
+      if (body.profile_id && body.provider_id === "pi" && !body.model) body.use_runner_model = true;
       if (!body.name && !body.profile_id) { setFailure("请输入成员名称或选择预设模板。"); return; }
       const endpoint = editing ? `${path}/members/${encodeURIComponent(editing.id)}` : `${path}/members`;
       void mutate(() => request<Member>(endpoint, { method: editing ? "PATCH" : "POST", body }));
