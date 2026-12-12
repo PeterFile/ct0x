@@ -107,7 +107,10 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	override := !model.Valid() && req.Model != "" && !account.model.MatchesReference(req.Model, binding.piModels) && binding.accountReady
 	resolveAtLaunch := override && !req.OrdinaryKernel && req.NativeScope == nil && account.config.path == ""
 	if override && !resolveAtLaunch {
-		model, err = binding.verifierModel(ctx, req.Model)
+		model = binding.qualifiedPiModel(req.Model)
+		if !model.Valid() {
+			model, err = binding.verifierModel(ctx, req.Model)
+		}
 		if err != nil {
 			r.Reason = err.Error()
 			return r, err
