@@ -104,9 +104,9 @@ func TestOpenCodeProductionConfig(t *testing.T) {
 	}
 	for _, invalid := range []struct{ key, value string }{
 		{"profile", ""}, {"profile", "generic-account"}, {"version", ""}, {"version", " 3.1.0"}, {"transport", "non-interactive"},
-		{"model_id", ""}, {"model_id", "external/model"}, {"model_endpoint", "http://127.0.0.1:8341/"},
-		{"model_endpoint", "http://user:token@127.0.0.1:8341"}, {"model_endpoint", "http://localhost:8341"},
-		{"model_endpoint", "http://[::1]:8341"}, {"model_endpoint", "http://127.0.0.2:8341"},
+		{"model_id", ""}, {"model_id", "external/model"}, {"model_endpoint", "http://127.0.0.1:8341/../v1"},
+		{"model_endpoint", "http://user:token@127.0.0.1:8341"}, {"model_endpoint", "http://localhost.example:8341"},
+		{"model_endpoint", "http://[::]:8341"}, {"model_endpoint", "http://169.254.169.254:8341"},
 		{"model_endpoint", "http://127.0.0.1:0"}, {"model_endpoint", "https://127.0.0.1:8341"},
 	} {
 		old := entry[invalid.key]
@@ -237,4 +237,46 @@ func TestOpenCodeACPVersionFixtureProcess(t *testing.T) {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": acpJSONRPC, "id": req.ID, "result": result})
 	}
 	os.Exit(0)
+}
+
+func TestOpenCodeConfiguredHTTPModelEndpoints(t *testing.T) {
+	for _, endpoint := range []string{
+		"http://localhost:8341", "http://127.0.0.1:8341/", "http://[::1]:8341", "http://127.0.0.2:8341",
+		"http://192.168.1.45:8080/custom/api", "http://203.0.113.42:80/v1", "http://[fc00::1]/v1",
+	} {
+		if _, err := parseOpenCodeLocalModel(endpoint, "fixture-chat"); err != nil {
+			t.Errorf("registration %s: %v", endpoint, err)
+		}
+		raw, _ := json.Marshal(map[string]any{"model": "local/fixture-chat", "providers": map[string]any{"local": map[string]any{"settings": map[string]any{"baseURL": endpoint}}}})
+		var cfg openCodeHostConfig
+		parseOpenCodeConfigJSON(raw, &cfg, func(string) {}, func(string) {})
+		if !cfg.usesConfiguredModel() {
+			t.Errorf("discovery %s: model unavailable", endpoint)
+		}
+	}
+}
+
+func TestOpenCodeConfiguredBrokerUsesBasePath(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/custom/api/chat/completions" || r.Method != http.MethodPost || r.Header.Get("Authorization") != "" {
+			t.Error("unexpected upstream path or credential")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer upstream.Close()
+	model, err := parseOpenCodeLocalModel(strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1)+"/custom/api/", "fixture-chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var delivered atomic.Bool
+	broker, transport := model.broker("private-token", &delivered)
+	defer transport.CloseIdleConnections()
+	r := httptest.NewRequest(http.MethodPost, openCodeModelRoute, strings.NewReader(`{"model":"fixture-chat","stream":true}`))
+	r.Header.Set("Authorization", "Bearer private-token")
+	rec := httptest.NewRecorder()
+	broker.Handler.ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK || !delivered.Load() {
+		t.Fatalf("relay = %d, delivered = %t", rec.Code, delivered.Load())
+	}
 }
