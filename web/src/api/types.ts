@@ -698,6 +698,8 @@ export interface Usage {
 }
 
 export interface ExecutionReceipt {
+  tools?: import("./liveActivity").LiveTool[];
+  tools_cropped?: boolean;
   state: RunState;
   process: ProcessIdentity;
   native_session_id?: string;
@@ -934,6 +936,8 @@ interface RunReconciliation {
 export interface AgentRun extends Turn, RunActivity {
   member_name?: string;
   attempt?: Attempt;
+  active_tools?: import("./liveActivity").LiveTool[];
+  submission?: { submission_id: ID; verifications?: SubmissionReceipt["verifications"]; review?: Review["outcome"] };
   trigger?: Message;
   reply?: Message;
   public_explanation?: string;

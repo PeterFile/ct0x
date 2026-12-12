@@ -40,9 +40,31 @@ func (s *activitySink) emit(activity domain.ProviderActivity) error {
 }
 
 func (s *activitySink) tool(key string, kind domain.LiveToolKind, state domain.LiveToolState, details domain.LiveToolDetails) error {
-	if key == "" || len(key) > 256 {
+	return s.publishTool(domain.ProviderToolActivity{Key: key, Kind: kind, State: state, LiveToolDetails: details})
+}
+
+func (s *activitySink) connector(key, server, name string, state domain.LiveToolState) error {
+	tool := domain.ProviderToolActivity{Key: key, Kind: domain.LiveConnector, State: state}
+	if server == domain.MemberMCPName || server == domain.VerifierMCPName {
+		switch op := domain.ToolName(name); op {
+		case domain.ToolListMembers, domain.ToolCreateMember, domain.ToolSendMessage, domain.ToolReadChannel,
+			domain.ToolSearchHistory, domain.ToolReadHistory, domain.ToolPublishRunExplanation, domain.ToolCreateTask,
+			domain.ToolConfirmWorkInput, domain.ToolReadTaskProgress, domain.ToolProposeTaskDecision, domain.ToolDelegateWork,
+			domain.ToolHandbackWork, domain.ToolSubmitResult, domain.ToolPublishArtifact, domain.ToolEditWorkspaceFile,
+			domain.ToolDeleteWorkspaceFile, domain.ToolRenameWorkspaceFile, domain.ToolReadArtifact, domain.ToolListWorkspaceDirectory,
+			domain.ToolSearchSkills, domain.ToolLoadSkill, domain.ToolSearchExperiences, domain.ToolRecordExperience,
+			domain.ToolCreateSkillDraft, domain.ToolRecordVerification:
+			tool.Operation = op
+		}
+	}
+	return s.publishTool(tool)
+}
+
+func (s *activitySink) publishTool(tool domain.ProviderToolActivity) error {
+	if tool.Key == "" || len(tool.Key) > 256 {
 		return nil
 	}
+	details := &tool.LiveToolDetails
 	if s.token != "" {
 		if strings.Contains(details.Name, s.token) {
 			details.Name = ""
@@ -55,12 +77,10 @@ func (s *activitySink) tool(key string, kind domain.LiveToolKind, state domain.L
 		details.Name = ""
 	}
 	phase := domain.LiveWorking
-	if state == domain.LiveToolPending {
+	if tool.State == domain.LiveToolPending {
 		phase = ""
 	}
-	return s.emit(domain.ProviderActivity{Phase: phase, Tool: &domain.ProviderToolActivity{
-		Key: key, Kind: kind, State: state, LiveToolDetails: details,
-	}})
+	return s.emit(domain.ProviderActivity{Phase: phase, Tool: &tool})
 }
 
 var activityToolName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]{0,39}$`)
@@ -108,8 +128,16 @@ func (s *activitySink) fileSummary(path string) string {
 	}
 	relative = filepath.ToSlash(relative)
 	for part := range strings.SplitSeq(relative, "/") {
-		switch strings.ToLower(part) {
-		case "", "auth.json", "credentials.json", "id_rsa", "id_ed25519":
+		lower := strings.ToLower(part)
+		switch filepath.Ext(lower) {
+		case ".pem", ".key", ".p12", ".pfx", ".env":
+			return ""
+		}
+		if strings.Contains(lower, "credential") || strings.Contains(lower, "secret") || strings.Contains(lower, "token") {
+			return ""
+		}
+		switch lower {
+		case "", "auth.json", "id_rsa", "id_ed25519":
 			return ""
 		}
 		if strings.HasPrefix(part, ".") {

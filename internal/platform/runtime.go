@@ -1218,6 +1218,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 	}
+	receipt.Tools, receipt.ToolsCropped = s.events.ToolReceipts(job.turn.Scope, job.turn.ID, job.member.ID, job.attempt.ID)
 	var finalState domain.RunState
 	var finalReason string
 	var compact *sessionCompaction
@@ -1288,7 +1289,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		if !terminal {
 			t.State = domain.RunUnknown
-			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil {
+			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 {
 				t.Receipt = &receipt
 			}
 			if t.Reason == "" {

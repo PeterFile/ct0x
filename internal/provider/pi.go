@@ -601,7 +601,14 @@ func publishPiTool(activity *activitySink, frame piFrame) error {
 			state = domain.LiveToolFailed
 		}
 	}
-	details := domain.LiveToolDetails{Name: frame.ToolName}
+	if name, ok := strings.CutPrefix(frame.ToolName, "mcp__"); ok {
+		server, tool, _ := strings.Cut(name, "__")
+		return activity.connector(frame.ToolCallID, server, tool, state)
+	}
+	var details domain.LiveToolDetails
+	if kind != domain.LiveTool {
+		details.Name = frame.ToolName
+	}
 	var args struct{ Path, Command string }
 	if len(frame.Args) <= 4096 && json.Unmarshal(frame.Args, &args) == nil {
 		switch kind {

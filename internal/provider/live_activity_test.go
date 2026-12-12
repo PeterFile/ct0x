@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -192,5 +193,51 @@ func TestNonInteractiveProgressPrecedesAcceptance(t *testing.T) {
 	}
 	if err != nil || !accepted || receipt.AcceptedAt == nil || receipt.State != domain.RunSucceeded || receipt.Text != "reply" {
 		t.Fatalf("terminal receipt = %+v, err = %v", receipt, err)
+	}
+}
+
+func TestNativeToolCorrelationAndErrorSignals(t *testing.T) {
+	var seen []domain.ProviderToolActivity
+	sink := activitySink{cwd: t.TempDir(), event: func(e domain.ProviderEvent) error {
+		if e.Activity.Tool != nil {
+			seen = append(seen, *e.Activity.Tool)
+		}
+		return nil
+	}}
+	for _, raw := range []string{
+		`{"type":"tool_execution_start","toolCallId":"send","toolName":"mcp__aw_member__send_message","args":{"content":"private","target":"other"}}`,
+		`{"type":"tool_execution_end","toolCallId":"send","toolName":"mcp__aw_member__send_message","isError":true}`,
+		`{"type":"tool_execution_end","toolCallId":"external","toolName":"mcp__other__send_message","isError":false}`,
+		`{"type":"tool_execution_start","toolCallId":"read","toolName":"read","args":{"path":"config/token.pem"}}`,
+	} {
+		var frame piFrame
+		if err := json.Unmarshal([]byte(raw), &frame); err != nil {
+			t.Fatal(err)
+		}
+		if err := publishPiTool(&sink, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events := codexTurnEvents{thread: "chat", turn: "turn", activity: sink}
+	for _, raw := range []string{
+		`{"id":"a","type":"mcpToolCall","server":"aw_member","tool":"send_message","status":"completed","error":{"message":"private"}}`,
+		`{"id":"b","type":"mcpToolCall","server":"other","tool":"send_message","status":"completed"}`,
+		`{"id":"c","type":"commandExecution","status":"completed","commandActions":[{"type":"read","path":"notes.md"}]}`,
+		`{"id":"d","type":"dynamicToolCall","status":"completed","success":false,"tool":"private"}`,
+	} {
+		params := json.RawMessage(`{"threadId":"chat","turnId":"turn","item":` + raw + `}`)
+		if err := events.consume(codexFrame{Method: "item/completed", Params: params}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := events.consume(codexFrame{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"chat","turn":{"id":"turn","status":"completed","items":[{"id":"f","type":"mcpToolCall","server":"aw_member","tool":"submit_result","status":"failed"}]}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 9 || seen[0].Key != seen[1].Key || seen[1].State != domain.LiveToolFailed || seen[1].Operation != domain.ToolSendMessage ||
+		seen[2].Operation != "" || seen[2].Name != "" || seen[2].Kind != domain.LiveConnector || seen[3].Summary != "" ||
+		seen[4].Operation != domain.ToolSendMessage || seen[4].State != domain.LiveToolFailed || seen[5].Operation != "" || seen[5].Name != "" ||
+		seen[6].Kind != domain.LiveRead || seen[6].Summary != "notes.md" || seen[7].State != domain.LiveToolFailed || seen[7].Name != "" ||
+		seen[8].Operation != domain.ToolSubmitResult || seen[8].State != domain.LiveToolFailed {
+		t.Fatalf("native activity = %+v", seen)
 	}
 }

@@ -303,7 +303,10 @@ type codexTurn struct {
 type codexItem struct {
 	ID, Type, Text, Status string
 	Command, Cwd           string
-	Tool                   string
+	Tool, Server           string
+	Success                *bool
+	Error                  json.RawMessage
+	CommandActions         []struct{ Type, Path string }
 	Changes                []struct{ Path string }
 	ExitCode               *int
 }
@@ -439,14 +442,17 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 		if e.Item.Type == "reasoning" {
 			return t.activity.emit(domain.ProviderActivity{Phase: domain.LiveWorking})
 		}
-		if kind, state := codexToolKind(e.Item.Type), codexCompletedToolState(e.Item); kind != "" && state != "" {
-			return t.activity.tool(e.Item.ID, kind, state, t.activity.codexDetails(e.Item))
-		}
+		return t.activity.codexTool(e.Item, codexCompletedToolState(e.Item))
 	case "turn/completed":
 		if e.Turn == nil || t.terminal != nil {
 			return protocolError
 		}
 		t.terminal = e.Turn
+		for _, item := range e.Turn.Items {
+			if err := t.activity.codexTool(item, codexCompletedToolState(item)); err != nil {
+				return err
+			}
+		}
 	case "rawResponse/completed":
 		if e.ResponseID != "" && !t.responses[e.ResponseID] {
 			if len(t.responses) == 0 {

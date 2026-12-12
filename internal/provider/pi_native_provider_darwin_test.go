@@ -442,6 +442,7 @@ func TestPiNativeDarwinNonWorktreeAndPublicEgress(t *testing.T) {
 			if !tc.writable {
 				allowedTools = []string{"read", "bash", "mcp__aw_member__list_members"}
 				steps = []piInstalledFixtureStep{
+					{name: "mcp__aw_member__list_members", arguments: map[string]any{}, markers: []string{"fixture-members"}},
 					{name: "read", arguments: map[string]any{"path": "source.txt"}, markers: []string{"Pi native non-worktree source"}},
 					{name: "read", arguments: map[string]any{"path": authPath}, denied: true},
 					{name: "read", arguments: map[string]any{"path": sshPath}, denied: true},
@@ -505,7 +506,13 @@ func TestPiNativeDarwinNonWorktreeAndPublicEgress(t *testing.T) {
 			}
 
 			var lease *domain.NativeWorkerLease
+			tools := make(map[string]domain.ProviderToolActivity)
 			result, runErr := p.executePiWithNativeOptions(ctx, b.selection, &b, req, func(e domain.ProviderEvent) error {
+				if e.Activity != nil && e.Activity.Tool != nil {
+					tool := *e.Activity.Tool
+					tools[tool.Key] = tool
+					t.Logf("Pi activity %s %s %s", tool.Kind, tool.Operation, tool.State)
+				}
 				if e.NativeWorker != nil {
 					actual := *e.NativeWorker
 					if actual.ScopeHash != scope.Fingerprint() || actual.Worker.Sandbox != "darwin-seatbelt" ||
@@ -524,6 +531,25 @@ func TestPiNativeDarwinNonWorktreeAndPublicEgress(t *testing.T) {
 				!result.NativeWorker.Drained || result.NativeWorker.Lease != *lease {
 				t.Fatalf("Darwin Pi non-worktree failed: state=%q reason=%q err=%v receipt=%+v trace=%q",
 					result.State, result.Reason, runErr, result.NativeWorker, trace.snapshot())
+			}
+			if len(tools) != len(steps) {
+				t.Fatalf("observed %d tools for %d calls", len(tools), len(steps))
+			}
+			var denied, members int
+			for _, tool := range tools {
+				if tool.State == domain.LiveToolFailed && tool.Kind == domain.LiveRead {
+					denied++
+					continue
+				}
+				if tool.State != domain.LiveToolSucceeded {
+					t.Fatalf("unexpected tool outcome %s %s", tool.Kind, tool.State)
+				}
+				if tool.Operation == domain.ToolListMembers {
+					members++
+				}
+			}
+			if denied != 2 || (!tc.writable && members != 1) {
+				t.Fatalf("denied reads=%d member calls=%d", denied, members)
 			}
 			if state, err := p.InspectNativeWorker(ctx, lease.Worker); err != nil || state != domain.ProcessAbsent {
 				t.Fatalf("worker did not exit cleanly: state=%q err=%v", state, err)
