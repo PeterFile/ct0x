@@ -294,6 +294,8 @@ type Reader interface {
 	Artifact(Scope, ID) (Artifact, error)
 	ArtifactVersions(Scope, ID, PageQuery) (Page[ArtifactVersion], error)
 	ArtifactVersion(Scope, ArtifactRef) (ArtifactVersion, error)
+	Inbox(ID) ([]InboxChannel, error)
+	InboxMessages(ID, Scope, bool, PageQuery) (Page[InboxMessage], error)
 	PendingDecisions(Scope, PageQuery) (Page[Decision], error)
 	SubmissionReceipts(Scope, []ID) ([]SubmissionReceipt, error)
 	DecisionReceipts(Scope, PageQuery) (Page[Decision], error)
@@ -387,6 +389,7 @@ type Transaction interface {
 	InsertReview(Scope, Review) error
 	SaveArtifact(Artifact) error
 	InsertArtifactVersion(Scope, ArtifactVersion) error
+	MarkInboxRead(ID, InboxBoundary) error
 	SaveDecision(Decision) error
 	InsertSkill(SkillSnapshot) error
 	SkillSourceLatest(Scope, SkillSource, string) (ID, time.Time, error)

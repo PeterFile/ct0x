@@ -131,6 +131,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if err != nil {
 		return nil, storeError("打开 WAL 连接池失败", err)
 	}
+	if _, err := writeDB.Exec(inboxSchema); err != nil {
+		return nil, storeError("初始化收件箱失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if err := initializeSearchIndex(writeDB); err != nil {
 		return nil, storeError("构建全文检索索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}

@@ -32,6 +32,17 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/projects", pageFields, func(q request) (domain.Page[domain.Project], error) {
 			return s.Projects(q.ctx, q.page)
 		}),
+		read("/api/v1/me/inbox", "", func(q request) ([]domain.InboxChannel, error) {
+			return s.Inbox(q.ctx)
+		}),
+		read(channelPath+"/inbox", pageFields+" mentions", func(q request) (domain.Page[domain.InboxMessage], error) {
+			switch q.query.Get("mentions") {
+			case "", "false", "true":
+				return s.InboxMessages(q.ctx, q.scope, q.query.Get("mentions") == "true", q.page)
+			default:
+				return domain.Page[domain.InboxMessage]{}, domain.Invalid
+			}
+		}),
 		read("/api/v1/me/pending-decisions", pageFields+" "+scopeFields+" status", func(q request) (domain.Page[domain.Decision], error) {
 			switch status := q.query.Get("status"); status {
 			case "", string(domain.DecisionOpen):
@@ -236,6 +247,9 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		change(http.MethodDelete, channelPath, "", http.StatusOK, func(q request, body domain.ScopeDeleteInput, mutation domain.Mutation) (domain.ScopeDeleteReceipt, error) {
 			return s.DeleteScope(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodPost, "/api/v1/me/inbox/read", "", http.StatusOK, func(q request, body domain.InboxReadInput, mutation domain.Mutation) (int, error) {
+			return s.MarkInboxRead(q.ctx, body, mutation)
 		}),
 		change(http.MethodPost, "/api/v1/me/decisions/{decision}/answer", "", http.StatusOK, func(q request, body domain.AnswerInput, mutation domain.Mutation) (domain.Decision, error) {
 			return s.AnswerDecision(q.ctx, q.id("decision"), body, mutation)
