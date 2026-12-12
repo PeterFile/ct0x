@@ -75,7 +75,7 @@ func TestOpenCodeCredentialsZeroCopyAndDBCoupling(t *testing.T) {
 			t.Setenv(entry.envVar, "")
 		}
 
-		hostCfg := inspectOpenCodeCredentials()
+		hostCfg := inspectOpenCodeCredentials("")
 		if !hostCfg.hasHostDB || !hostCfg.dbCoupledOnly || hostCfg.hasAuthJSON || hostCfg.hasConfigAuth || hostCfg.hasEnvAuth {
 			t.Fatalf("unexpected coupled cfg: %+v", hostCfg)
 		}
@@ -155,12 +155,12 @@ func TestOpenCodeCredentialsZeroCopyAndDBCoupling(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", cfgHome)
 		t.Setenv("OPENAI_API_KEY", "sk-env-secret")
 
-		hostCfg := inspectOpenCodeCredentials()
+		hostCfg := inspectOpenCodeCredentials("")
 		if !hostCfg.hasAuthJSON || !hostCfg.hasConfigAuth || !hostCfg.hasEnvAuth || hostCfg.dbCoupledOnly {
 			t.Fatalf("unexpected zero-copy hostCfg: %+v", hostCfg)
 		}
 		if hostCfg.loopbackTarget == nil || hostCfg.loopbackTarget.String() != "http://127.0.0.1:3425/v1" ||
-			hostCfg.loopbackProviderKey != "magpie" || hostCfg.loopbackTopKey != "providers" || hostCfg.loopbackNestedKey != "settings" {
+			hostCfg.httpProviderKey != "magpie" || hostCfg.httpTopKey != "providers" || hostCfg.httpNestedKey != "settings" {
 			t.Fatalf("loopback parsed wrong: %+v", hostCfg)
 		}
 		if !slices.Contains(hostCfg.httpsHosts, "api.openai.com:443") || !slices.Contains(hostCfg.httpsHosts, "models.example.com:443") {

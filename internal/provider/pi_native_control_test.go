@@ -265,8 +265,18 @@ func TestPiConfiguredHTTPModelEndpoints(t *testing.T) {
 		"http://10.0.0.1:8080/custom/api/", "http://[fc00::1]:8080/v1", "http://203.0.113.15/v1",
 	} {
 		account := configuredPiFixture(t, endpoint)
-		if _, err := account.localGateway(piMachineAPI, endpoint, false); err != nil {
+		gateway, err := account.localGateway(piMachineAPI, endpoint, false)
+		if err != nil || gateway == nil {
 			t.Errorf("%s: %v", endpoint, err)
+			continue
+		}
+		if endpoint == "http://127.0.0.1:80/" {
+			gateway.active.Store(true)
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/chat/completions", strings.NewReader(`{"model":"other"}`))
+			gateway.serve(httptest.NewRecorder(), req)
+			if gateway.failure.Load() != &piModelMismatch {
+				t.Error("default port was rejected before checking the model")
+			}
 		}
 	}
 }
