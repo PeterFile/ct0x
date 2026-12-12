@@ -4,11 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 case "${1:-}" in
   race)
-    if [[ -n ${TMPDIR:-} ]]; then
-      TMPDIR=$(cd -- "$TMPDIR" && pwd -P)
-      export TMPDIR
-    fi
-    exec go test -race -p 1 -count=1 -timeout 40m ./...
+    TMPDIR=$(cd -- "${TMPDIR:-/tmp}" && pwd -P)
+    export TMPDIR
+    exec python3 .github/scripts/go_race.py local "${@:2}"
     ;;
   package)
     (cd web && npm run build)
