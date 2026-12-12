@@ -11,6 +11,17 @@ import go_race
 
 
 class LocalRaceTest(unittest.TestCase):
+    @patch("sys.platform", "linux")
+    @patch.dict(os.environ, {"HOME": "/home/test"})
+    @patch("go_race.remaining_packages", return_value=["./internal/httpapi"])
+    @patch("subprocess.call", return_value=0)
+    def test_linux_keeps_the_physical_home_fixture(self, execute, _packages):
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(go_race.run_local("remaining-packages"), 0)
+        env = execute.call_args.kwargs.get("env") or os.environ
+        self.assertEqual(env["HOME"], os.environ["HOME"])
+
+    @patch("sys.platform", "darwin")
     @patch.dict(os.environ, {"HOME": "/host", "NVM_DIR": "/host/nvm", "XDG_CONFIG_HOME": "/host/config"})
     @patch("subprocess.run")
     def test_all_tests_run_once_and_failed_shard_can_be_replayed(self, build):

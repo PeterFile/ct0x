@@ -93,6 +93,8 @@ def run(shard):
 
 
 def local_test_env(home):
+    if sys.platform != "darwin":
+        return None
     env = os.environ.copy()
     caches = subprocess.check_output(["go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH"], text=True)
     env.update(json.loads(caches))
