@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { errorText, query, request } from "../../api/client";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { errorText, query, readLocal, request, writeLocal } from "../../api/client";
 import type { HistoryQuery, Message, Page } from "../../api/types";
 
 const limit = 50;
@@ -105,4 +105,133 @@ export function useFeed(path: string, messageRevision: number, live: boolean) {
   }
 
   return { ...feed, failure, paging, add, loadOlder };
+}
+
+type MessageAnchor = { message: string; offset: number };
+type Position = "latest" | MessageAnchor | { turn: string; part?: string; offset: number };
+
+function rows(list: HTMLElement) {
+  return list.querySelectorAll<HTMLElement>("[data-message], [data-turn]");
+}
+
+export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number }) {
+  const { ready, items, add } = feed;
+  const key = `aw:v1:position:${path}`;
+  const [saved] = useState(() => readLocal<MessageAnchor | "latest">(key, "latest"));
+  const position = useRef<Position>(saved);
+  const restoredTop = useRef<number | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const stream = useRef<HTMLDivElement>(null);
+  const [following, setFollowing] = useState(saved === "latest");
+  const [located, setLocated] = useState("");
+  const [failure, setFailure] = useState("");
+  const [target, setTarget] = useState<MessageAnchor | null>(saved === "latest" ? null : saved);
+  const handled = useRef(0);
+
+  const remember = useCallback((anchor: Position) => {
+    position.current = anchor;
+    setFollowing(anchor === "latest");
+    writeLocal(key, anchor !== "latest" && "turn" in anchor ? "latest" : anchor);
+  }, [key]);
+
+  function rememberScroll() {
+    const node = list.current;
+    if (!node || !visible || !ready) return;
+    const restored = node.scrollTop === restoredTop.current;
+    restoredTop.current = null;
+    if (restored) return;
+    if (node.scrollHeight - node.scrollTop - node.clientHeight <= 1) {
+      remember("latest");
+      return;
+    }
+    const top = node.getBoundingClientRect().top;
+    for (const row of rows(node)) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom <= top) continue;
+      const { message, turn, part } = row.dataset;
+      const offset = rect.top - top;
+      if (message) remember({ message, offset });
+      else if (turn) remember({ turn, part, offset });
+      return;
+    }
+  }
+
+  function locate(id: string) {
+    setLocated(id);
+    setFailure("");
+    setTarget({ message: id, offset: 0 });
+  }
+
+  useEffect(() => {
+    if (jump && jump.ticket !== handled.current) {
+      handled.current = jump.ticket;
+      locate(jump.id);
+    }
+  }, [jump]);
+
+  const missing = ready && target && !items.some(item => item.id === target.message) ? target.message : "";
+  useEffect(() => {
+    if (!missing) return;
+    const controller = new AbortController();
+    void history(`${path}/history`, { message_id: missing }, controller.signal).then(page => {
+      if (controller.signal.aborted) return;
+      if (page.items?.some(item => item.id === missing)) {
+        add(page.items);
+        return;
+      }
+      setFailure("无法定位该消息。");
+      setTarget(null);
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      setFailure(errorText(error));
+      setTarget(null);
+    });
+    return () => controller.abort();
+  }, [path, missing, add]);
+
+  function restore() {
+    const node = list.current;
+    if (!node) return;
+    const anchor = position.current;
+    if (anchor === "latest") {
+      node.scrollTop = node.scrollHeight;
+      restoredTop.current = node.scrollTop;
+      return;
+    }
+    for (const row of rows(node)) {
+      if ("message" in anchor ? row.dataset.message !== anchor.message :
+        row.dataset.turn !== anchor.turn || row.dataset.part !== anchor.part) continue;
+      node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset;
+      restoredTop.current = node.scrollTop;
+      return;
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (!visible || !ready) return;
+    if (target && !missing) remember(target);
+    restore();
+    if (!target || missing) return;
+    const node = list.current;
+    if (node && node.clientHeight > 0 && node.scrollHeight - node.clientHeight - node.scrollTop <= 1) remember("latest");
+    setTarget(null);
+  }, [visible, ready, items, target, missing, remember]);
+
+  useLayoutEffect(() => {
+    if (!visible || !ready || !list.current || !stream.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(restore);
+    observer.observe(list.current);
+    observer.observe(stream.current);
+    return () => observer.disconnect();
+  }, [visible, ready]);
+
+  function latest() {
+    setTarget(null);
+    setLocated("");
+    setFailure("");
+    remember("latest");
+    restore();
+  }
+
+  return { list, stream, rememberScroll, locate, located, following, latest, failure };
 }

@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { ApiError, errorText, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { Decision, Member, Message, MessageInput, MessageResult, RerouteMessageInput } from "../../api/types";
+import { Avatar, identityColor } from "../../Avatar";
+import { Icon } from "../../Icon";
 import { MemberAvatar } from "../members/MemberAvatar";
-import { history, useFeed } from "./history";
+import { useFeed, useTimeline } from "./history";
 import { LiveActivity } from "./LiveActivity";
 import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
@@ -13,7 +15,6 @@ import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import "./chat.css";
 
-type Position = { message: string; offset: number } | "latest";
 const shortcutKey = "aw:v1:composer-shortcut";
 type SendShortcut = "enter" | "modifier";
 
@@ -21,7 +22,37 @@ const sourceLabels: Record<Message["source_kind"], string> = {
   local_user_chat: "你", local_user_policy: "用户策略", member: "成员", platform: "平台", unknown: "来源未知",
 };
 
+const dayFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
+const timeFormat = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+
+function avatarKind(source: Message["source_kind"]) {
+  if (source === "member") return "member";
+  return source === "local_user_chat" || source === "local_user_policy" ? "user" : "system";
+}
+
+function groupMessages(items: Message[]) {
+  const messages = new Map(items.map(message => [message.id, message]));
+  let day = "";
+  let previousTime = 0;
+  return items.map((message, index) => {
+    const previous = items[index - 1];
+    const date = new Date(message.created_at);
+    const nextDay = dayFormat.format(date);
+    const divider = nextDay !== day ? nextDay : "";
+    const grouped = !divider && !message.reply_to_message_id && previous?.sequence + 1 === message.sequence &&
+      previous?.sender_id === message.sender_id && previous.source_kind === message.source_kind &&
+      date.getTime() >= previousTime && date.getTime() - previousTime < 7 * 60_000;
+    day = nextDay;
+    previousTime = date.getTime();
+    return {
+      message, divider, grouped, time: timeFormat.format(date), stamp: date.toLocaleString("zh-CN"),
+      quoted: message.reply_to_message_id ? messages.get(message.reply_to_message_id) : undefined,
+    };
+  });
+}
+
 type Props = {
+  channelName?: string;
   path: string;
   members: Member[];
   messageRevision: number;
@@ -45,32 +76,28 @@ type Props = {
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ path, members, messageRevision, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
+export function Chat({ channelName, path, members, messageRevision, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
   const draftKey = draftStorageKey(path);
-  const positionKey = `aw:v1:position:${path}`;
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
   const [shortcut, setShortcut] = useState(() => readLocal<SendShortcut>(shortcutKey, "enter"));
   const [preview, setPreview] = useState<PreviewReference>();
   const [writing, setWriting] = useState(false);
-  const [picker, setPicker] = useState<{ start: number; end: number; filter: string } | null>(null);
-  const [target, setTarget] = useState<Position | null>(() => readLocal(positionKey, "latest"));
-  const [located, setLocated] = useState("");
+  const [picker, setPicker] = useState<{ start: number; end: number; filter: string; index: number } | null>(null);
   const feed = useFeed(path, messageRevision, activityFresh);
+  const timeline = useTimeline(path, visible, feed, jump);
+  const rows = useMemo(() => groupMessages(feed.items), [feed.items]);
   const { add } = feed;
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const timeline = useRef<HTMLDivElement>(null);
-  const handledJump = useRef(0);
+  const pickerList = useRef<HTMLDivElement>(null);
   const handledMention = useRef(0);
   const handledAttachment = useRef(0);
   const handledTaskReference = useRef(0);
   const composing = useRef(false);
   const sending = useRef(false);
-  const restored = useRef(false);
   const alive = useRef(true);
-  const position = useRef<Position>(readLocal(positionKey, "latest"));
   const [pending, setPending] = useState(() => pendingWrites().find(write => write.path === messagesPath && write.method === "POST"));
   const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
@@ -83,22 +110,6 @@ export function Chat({ path, members, messageRevision, visible, readOnly = false
     writeLocal(draftKey, next);
     setDraft(next);
   }, [draftKey]);
-
-  const loadTarget = useCallback(async (id: string, offset = 0) => {
-    try {
-      const result = await history(`${path}/history`, { message_id: id });
-      if (!alive.current) return;
-      if (!result.items?.some(message => message.id === id)) {
-        setFailure("无法定位该消息。");
-        return;
-      }
-      add(result.items);
-      setLocated(id);
-      setTarget({ message: id, offset });
-    } catch (error) {
-      if (alive.current) setFailure(errorText(error));
-    }
-  }, [path, add]);
 
   useEffect(() => {
     alive.current = true;
@@ -114,21 +125,6 @@ export function Chat({ path, members, messageRevision, visible, readOnly = false
       window.removeEventListener("storage", refreshPending);
     };
   }, [draftKey, messagesPath]);
-  useEffect(() => {
-    if (!feed.ready || restored.current) return;
-    restored.current = true;
-    const saved = position.current;
-    if (saved !== "latest" && !feed.items.some(message => message.id === saved.message)) void loadTarget(saved.message, saved.offset);
-  }, [feed.ready, feed.items, loadTarget]);
-  useEffect(() => {
-    if (jump && jump.ticket !== handledJump.current && feed.ready) {
-      handledJump.current = jump.ticket;
-      if (feed.items.some(message => message.id === jump.id)) {
-        setLocated(jump.id);
-        setTarget({ message: jump.id, offset: 0 });
-      } else void loadTarget(jump.id);
-    }
-  }, [jump, feed.items, feed.ready, loadTarget]);
   useEffect(() => {
     if (!readOnly && mention && mention.ticket !== handledMention.current) {
       handledMention.current = mention.ticket;
@@ -153,47 +149,6 @@ export function Chat({ path, members, messageRevision, visible, readOnly = false
     textarea.current?.focus();
   }, [draft, onTaskReferenced, readOnly, storeDraft, taskReference]);
 
-  function rememberScroll() {
-    const list = timeline.current;
-    if (!list || !visible) return;
-    if (list.scrollHeight - list.scrollTop - list.clientHeight <= 24) {
-      position.current = "latest";
-    } else {
-      const top = list.getBoundingClientRect().top;
-      const first = Array.from(list.querySelectorAll<HTMLElement>("[data-message]")).find(node => node.getBoundingClientRect().bottom > top);
-      if (first?.dataset.message) position.current = { message: first.dataset.message, offset: first.getBoundingClientRect().top - top };
-    }
-    writeLocal(positionKey, position.current);
-  }
-
-  useLayoutEffect(() => {
-    const list = timeline.current;
-    if (!list || !visible || !feed.ready) return;
-    const anchor = target ?? position.current;
-    if (anchor === "latest") {
-      list.scrollTop = list.scrollHeight;
-    } else {
-      const node = Array.from(list.querySelectorAll<HTMLElement>("[data-message]")).find(item => item.dataset.message === anchor.message);
-      if (!node) return;
-      list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - anchor.offset;
-    }
-    if (target) {
-      position.current = target;
-      writeLocal(positionKey, target);
-      setTarget(null);
-    }
-  }, [target, visible, feed.items, feed.ready, positionKey]);
-
-  useLayoutEffect(() => {
-    const list = timeline.current;
-    if (!visible || !list || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (position.current === "latest") list.scrollTop = list.scrollHeight;
-    });
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [visible]);
-
   function choose(member: Member) {
     const recipients = Array.from(new Set([...draft.recipients, member.id]));
     const content = picker ? draft.content.slice(0, picker.start) + draft.content.slice(picker.end) : draft.content;
@@ -209,12 +164,18 @@ export function Chat({ path, members, messageRevision, visible, readOnly = false
 
   function handleKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === "Escape" && picker) { setPicker(null); return; }
+    if (picker && choices.length && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      const index = (picker.index + (event.key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length;
+      setPicker({ ...picker, index });
+      pickerList.current?.querySelectorAll("button")[index]?.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
     if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
     const modifier = event.metaKey || event.ctrlKey;
     if (picker && choices.length && !modifier) {
       event.preventDefault();
-      choose(choices[0]);
+      choose(choices[picker.index] ?? choices[0]);
       return;
     }
     if ((shortcut === "enter" && !modifier) || (shortcut === "modifier" && modifier)) {
@@ -241,7 +202,7 @@ export function Chat({ path, members, messageRevision, visible, readOnly = false
       if (clearSentDraft(messagesPath, body) && alive.current) setDraft(emptyDraft);
       if (alive.current) {
         add([result.message]);
-        setTarget("latest");
+        setPicker(null);
       }
       onSent(result);
     } catch (error) {
@@ -253,13 +214,6 @@ export function Chat({ path, members, messageRevision, visible, readOnly = false
     }
   }
 
-  function requestJump(id: string) {
-    if (feed.items.some(message => message.id === id)) {
-      setLocated(id);
-      setTarget({ message: id, offset: 0 });
-    } else void loadTarget(id);
-  }
-
   const steerMember = draft.recipients[0] ?? (draft.quote?.source_kind === "member" ? draft.quote.sender_id : undefined);
   const canSteer = !readOnly && !pending && !draft.task && draft.recipients.length <= 1;
   const canSend = !writing && !uploadBlocked && Boolean(pending || draftContent(draft));
@@ -269,110 +223,228 @@ export function Chat({ path, members, messageRevision, visible, readOnly = false
     void send();
   }
 
+  const actionLabel = pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送";
+  const placeholder = channelName ? `给 #${channelName} 发消息` : "给频道发消息";
+  const hasContext = draft.quote || draft.task || draft.recipients.length || draft.attachments?.length ||
+    uploads.length || (pending && !writing) || failure;
+
   return <div className="discussion-feed">
-    <div className="message-history" ref={timeline} onScroll={rememberScroll} role="region" aria-label="消息时间线" tabIndex={0}>
-      {feed.cursor && <button className="older-messages" disabled={feed.paging} onClick={() => { rememberScroll(); void feed.loadOlder(); }}>加载更早的消息</button>}
-      {feed.failure && <p role="alert">{feed.failure}</p>}
-      {feed.ready && feed.items.length === 0 && <p className="muted">暂无消息</p>}
-      {feed.items.map(message => {
-        const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
-        const decision = decisionsByMessage?.get(message.id);
-        const authorization = decision?.kind === "authorization" && decision.question.action === "authorize_work";
-        return <article key={message.id} className="message" data-message={message.id} data-located={located === message.id}>
-          {sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
-            <span className="member-avatar" aria-hidden="true">{label(message).slice(0, 1)}</span>}
-          <div className="message-body">
-            <header><strong>{label(message)}</strong><time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time></header>
-            {message.reply_to_message_id && <button className="message-quote" onClick={() => requestJump(message.reply_to_message_id!)}>{message.quote_excerpt ? plainMessageExcerpt(message.quote_excerpt) : "查看原消息"}</button>}
-            <MessageContent content={message.content} path={path} onPreview={setPreview} />
-            {message.task_id && <button type="button" className="message-quote" onClick={() => onOpenTask(message.task_id!)}>查看关联任务</button>}
-            <MessageRouting message={message} members={activeMembers} memberNames={memberById} path={messagesPath} readOnly={readOnly}
-              onRerouted={result => { add([result.message]); onSent(result); }} />
-            {!readOnly && <div className="message-actions">
-              <button onClick={() => { storeDraft({ ...draft, quote: message }); textarea.current?.focus(); }}>回复</button>
-              {decision && <button onClick={() => onDecision(decision)}>
-                {authorization ? "查看授权预览" : "查看待决事项"}
+    <div className="message-history" ref={timeline.list} onScroll={timeline.rememberScroll} role="region" aria-label="消息时间线" tabIndex={0}>
+      <div className="message-stream" ref={timeline.stream}>
+        {feed.cursor ? <button className="older-messages" disabled={feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadOlder(); }}>
+          {feed.paging ? "正在加载…" : "加载更早的消息"}
+        </button> : feed.ready && <div className="channel-welcome">
+          <span><Icon name="hash" size={42} /></span>
+          <h3>{channelName ? `欢迎来到 #${channelName}！` : "欢迎来到频道！"}</h3>
+          <p>{rows.length ? "这里是频道消息的起点。" : "暂无消息"}</p>
+        </div>}
+        {feed.failure && <p role="alert">{feed.failure}</p>}
+        {rows.map(({ message, divider, grouped, time, stamp, quoted }) => {
+          const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
+          const decision = decisionsByMessage?.get(message.id);
+          const authorization = decision?.kind === "authorization" && decision.question.action === "authorize_work";
+          const excerpt = message.quote_excerpt ? plainMessageExcerpt(message.quote_excerpt) : "查看原消息";
+          const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
+          return <Fragment key={message.id}>
+            {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
+            <article className="message" data-message={message.id} data-located={timeline.located === message.id}
+              data-grouped={grouped} data-replying={draft.quote?.id === message.id}>
+              {message.reply_to_message_id && <button className="message-quote" aria-label={excerpt} title="跳转到原消息"
+                onClick={() => timeline.locate(message.reply_to_message_id!)}>
+                {quoted && <>
+                  <Avatar id={quoted.sender_id} kind={avatarKind(quoted.source_kind)} size={16} />
+                  <strong style={{ color: quoted.source_kind === "member" ? identityColor(quoted.sender_id) : undefined }}>@{label(quoted)}</strong>
+                </>}
+                <span>{excerpt}</span>
               </button>}
-            </div>}
-          </div>
-        </article>;
-      })}
+              {grouped ? timestamp : sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
+                <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
+              <div className="message-body">
+                {grouped ? <span className="sr-only">{label(message)}</span> : <header>
+                  <strong style={{ color: sender ? identityColor(sender.id) : undefined }}>{label(message)}</strong>
+                  {message.source_kind === "member" && <span className="app-badge">应用</span>}
+                  {timestamp}
+                </header>}
+                {!!message.recipient_member_ids?.length && <div className="message-mentions">{message.recipient_member_ids.map(id =>
+                  <span key={id} title={memberById.get(id)?.role}>@{memberById.get(id)?.name ?? "成员"}</span>)}</div>}
+                <MessageContent content={message.content} path={path} onPreview={setPreview} />
+                {message.task_id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
+                  <Icon name="tasks" size={15} />查看关联任务
+                </button>}
+                <MessageRouting message={message} members={activeMembers} memberNames={memberById} path={messagesPath} readOnly={readOnly}
+                  onRerouted={result => { add([result.message]); onSent(result); }} />
+                {!readOnly && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
+                  <Icon name="decisions" size={16} />{authorization ? "查看授权预览" : "查看待决事项"}
+                </button>}
+              </div>
+              <MessageActions content={message.content} onReply={readOnly ? undefined : () => {
+                storeDraft({ ...draft, quote: message });
+                textarea.current?.focus();
+              }} />
+            </article>
+          </Fragment>;
+        })}
+        {activity && <LiveActivity activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview}
+          onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
+      </div>
     </div>
     <div className="discussion-composer">
-      {activity && <LiveActivity activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview}
-        onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
-      {readOnly ? <p className="muted channel-read-only" role="status">已归档，历史只读。恢复后可继续协作。</p> : <form className="message-composer" onSubmit={submit} onDragOver={event => {
-        if (!event.dataTransfer.types.includes("Files")) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "copy";
-      }} onDrop={event => {
-        if (!event.dataTransfer.files.length) return;
-        event.preventDefault();
-        onUpload(event.dataTransfer.files);
-      }}>
-        {draft.quote && <div className="composer-quote"><button type="button" className="message-quote" onClick={() => requestJump(draft.quote!.id)}>{label(draft.quote)} · {plainMessageExcerpt(draft.quote.content).slice(0, 160)}</button><button type="button" onClick={() => storeDraft({ ...draft, quote: undefined })}>取消引用</button></div>}
-        {draft.task && <div className="composer-quote">
-          <button type="button" className="message-quote" onClick={() => onOpenTask(draft.task!.id)}>任务 · {draft.task.title}</button>
-          <button type="button" onClick={() => storeDraft({ ...draft, task: undefined })}>取消任务引用</button>
-        </div>}
-        {!!draft.recipients.length && <div className="button-row" aria-label="指定成员">{draft.recipients.map(id => <button type="button" key={id} aria-label={`移除收件人 ${memberById.get(id)?.name ?? "成员"}`} onClick={() => removeRecipient(id)}>@{memberById.get(id)?.name ?? "成员"} ×</button>)}</div>}
-        {picker && <div className="recipient-picker" aria-label="选择要提及的成员">
-          {choices.map(member => <button key={member.id} type="button" onClick={() => choose(member)}>{member.name ?? "成员"}{member.role ? ` · ${member.role}` : ""}</button>)}
-          {choices.length === 0 && <span className="muted">没有匹配的成员</span>}
-          <button type="button" onClick={() => setPicker(null)}>关闭成员选择</button>
-        </div>}
-        {!!draft.attachments?.length && <ul className="chat-attachments" aria-label="随消息发送的附件">
-          {draft.attachments.map(markdown => <li key={markdown}>
-            <MessageContent content={markdown} path={path} onPreview={setPreview} />
-            <button type="button" onClick={() => storeDraft({ ...draft, attachments: draft.attachments?.filter(item => item !== markdown) })}>移除附件</button>
-          </li>)}
-        </ul>}
-        {!!uploads.length && <ul className="chat-attachments" aria-label="附件上传">
-          {uploads.map(entry => <li key={entry.key}>
-            <span>{entry.file.name}</span>
-            {entry.error ? <>
-              <span role="alert">{entry.error}</span>
-              <button type="button" onClick={() => onRetryUpload(entry)}>重试上传</button>
-              <button type="button" onClick={() => onRemoveUpload(entry.key)}>移除</button>
-            </> : <span role="status">上传中…</span>}
-          </li>)}
-        </ul>}
-        {pending && !writing && <div className="pending-message"><strong>待确认的原消息</strong><MessageContent content={(pending.body as MessageInput).content} path={path} onPreview={setPreview} /></div>}
-        <textarea ref={textarea} aria-label="消息" value={draft.content} rows={3} onKeyDown={handleKey}
-          onPaste={event => {
-            if (!event.clipboardData.files.length) return;
-            if (!event.clipboardData.getData("text/plain") && !event.clipboardData.getData("text/html")) event.preventDefault();
-            onUpload(event.clipboardData.files);
-          }}
-          onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onChange={event => {
-          const content = event.target.value;
-          const end = event.target.selectionStart;
-          const match = composing.current ? null : /(?:^|[\s\p{P}])@([^\s@\p{P}]*)$/u.exec(content.slice(0, end));
-          setPicker(match ? { start: end - match[1].length - 1, end, filter: match[1].toLowerCase() } : null);
-          storeDraft({ ...draft, content });
-        }} />
-        <div className="composer-actions">
-          <button type="button" aria-label="提及成员" onClick={() => setPicker({ start: draft.content.length, end: draft.content.length, filter: "" })}>@</button>
-          <button type="button" onClick={() => fileInput.current?.click()}>添加附件</button>
-          <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
-            const input = event.currentTarget;
-            if (input.files?.length) onUpload(input.files);
-            input.value = "";
-          }} />
-          <select aria-label="发送快捷键" value={shortcut} onChange={event => {
-            const next = event.currentTarget.value as SendShortcut;
-            writeLocal(shortcutKey, next);
-            setShortcut(next);
-          }}>
-            <option value="enter">Enter 发送</option>
-            <option value="modifier">⌘ / Ctrl + Enter 发送</option>
-          </select>
-          <button className="primary" disabled={!canSend}>{pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送"}</button>
-        </div>
-        {failure && <p role="alert">{failure}</p>}
-      </form>}
+      {!timeline.following && <button className="message-latest" onClick={timeline.latest}>
+        回到最新消息<Icon name="down" size={16} />
+      </button>}
+      {timeline.failure && <p role="alert">{timeline.failure}</p>}
+      {readOnly ? <p className="channel-read-only" role="status"><Icon name="archive" size={18} />已归档，历史只读。恢复后可继续协作。</p> :
+        <form className="message-composer" onSubmit={submit} onDragOver={event => {
+          if (!event.dataTransfer.types.includes("Files")) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }} onDrop={event => {
+          if (!event.dataTransfer.files.length) return;
+          event.preventDefault();
+          onUpload(event.dataTransfer.files);
+        }} onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setPicker(null);
+        }} onKeyDown={event => {
+          if (event.key !== "Escape" || !picker || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setPicker(null);
+          textarea.current?.focus();
+        }}>
+          {picker && <div className="recipient-picker" aria-label="选择要提及的成员">
+            <header>提及成员<button type="button" className="icon-button" aria-label="关闭成员选择" onClick={() => {
+              setPicker(null);
+              textarea.current?.focus();
+            }}><Icon name="close" size={16} /></button></header>
+            <div ref={pickerList} id="mention-choices">
+              {choices.map((member, index) => <button key={member.id} id={`mention-${index}`} type="button"
+                data-selected={index === picker.index} onClick={() => choose(member)}>
+                <Avatar id={member.id} size={24} />
+                <span>{member.name ?? "成员"}{member.role ? ` · ${member.role}` : ""}</span>
+              </button>)}
+              {choices.length === 0 && <span className="muted">没有匹配的成员</span>}
+            </div>
+          </div>}
+          {!!hasContext && <div className="composer-context">
+            {draft.quote && <div className="composer-quote">
+              <button type="button" onClick={() => timeline.locate(draft.quote!.id)}>
+                <Icon name="reply" size={16} /><span>回复 {label(draft.quote)} · {plainMessageExcerpt(draft.quote.content).split("\n", 1)[0].slice(0, 160)}</span>
+              </button>
+              <button type="button" className="icon-button" aria-label="取消引用" title="取消引用" onClick={() => storeDraft({ ...draft, quote: undefined })}>
+                <Icon name="close" size={16} />
+              </button>
+            </div>}
+            {draft.task && <div className="composer-quote">
+              <button type="button" onClick={() => onOpenTask(draft.task!.id)}><Icon name="tasks" size={16} /><span>任务 · {draft.task.title}</span></button>
+              <button type="button" className="icon-button" aria-label="取消任务引用" title="取消任务引用" onClick={() => storeDraft({ ...draft, task: undefined })}>
+                <Icon name="close" size={16} />
+              </button>
+            </div>}
+            {!!draft.recipients.length && <div className="composer-recipients" aria-label="指定成员">{draft.recipients.map(id =>
+              <button type="button" key={id} aria-label={`移除收件人 ${memberById.get(id)?.name ?? "成员"}`} onClick={() => removeRecipient(id)}>
+                @{memberById.get(id)?.name ?? "成员"}<Icon name="close" size={14} />
+              </button>)}</div>}
+            {!!draft.attachments?.length && <ul className="chat-attachments" aria-label="随消息发送的附件">
+              {draft.attachments.map(markdown => <li key={markdown}>
+                <MessageContent content={markdown} path={path} onPreview={setPreview} />
+                <button type="button" className="icon-button remove-attachment" aria-label="移除附件" title="移除附件"
+                  onClick={() => storeDraft({ ...draft, attachments: draft.attachments?.filter(item => item !== markdown) })}>
+                  <Icon name="trash" size={18} />
+                </button>
+              </li>)}
+            </ul>}
+            {!!uploads.length && <ul className="chat-attachments" aria-label="附件上传">
+              {uploads.map(entry => <li key={entry.key} className="upload-progress">
+                <span><Icon name="file" /> {entry.file.name}</span>
+                {entry.error ? <>
+                  <span role="alert">{entry.error}</span>
+                  <div className="button-row">
+                    <button type="button" onClick={() => onRetryUpload(entry)}>重试上传</button>
+                    <button type="button" onClick={() => onRemoveUpload(entry.key)}>移除</button>
+                  </div>
+                </> : <span role="status">上传中…</span>}
+              </li>)}
+            </ul>}
+            {pending && !writing && <div className="pending-message"><strong>待确认的原消息</strong>
+              <MessageContent content={(pending.body as MessageInput).content} path={path} onPreview={setPreview} />
+            </div>}
+            {failure && <p role="alert">{failure}</p>}
+          </div>}
+          <div className="composer-line">
+            <button type="button" className="icon-button" aria-label="添加附件" title="添加附件" onClick={() => fileInput.current?.click()}>
+              <Icon name="plus" size={22} />
+            </button>
+            <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
+              const input = event.currentTarget;
+              if (input.files?.length) onUpload(input.files);
+              input.value = "";
+            }} />
+            <textarea ref={textarea} aria-label="消息" value={draft.content} placeholder={placeholder} rows={1} onKeyDown={handleKey}
+              aria-controls={picker ? "mention-choices" : undefined}
+              aria-activedescendant={picker && choices[picker.index] ? `mention-${picker.index}` : undefined}
+              onPaste={event => {
+                if (!event.clipboardData.files.length) return;
+                if (!event.clipboardData.getData("text/plain") && !event.clipboardData.getData("text/html")) event.preventDefault();
+                onUpload(event.clipboardData.files);
+              }}
+              onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onChange={event => {
+                const content = event.target.value;
+                const end = event.target.selectionStart;
+                const match = composing.current ? null : /(?:^|[\s\p{P}])@([^\s@\p{P}]*)$/u.exec(content.slice(0, end));
+                setPicker(match ? { start: end - match[1].length - 1, end, filter: match[1].toLowerCase(), index: 0 } : null);
+                storeDraft({ ...draft, content });
+              }} />
+            <button type="button" className="icon-button" aria-label="提及成员" title="提及成员" aria-expanded={!!picker}
+              onClick={() => {
+                setPicker(picker ? null : { start: draft.content.length, end: draft.content.length, filter: "", index: 0 });
+                textarea.current?.focus();
+              }}><Icon name="at" /></button>
+            <label className="icon-button composer-shortcut" title={shortcut === "enter" ? "Enter 发送" : "⌘ / Ctrl + Enter 发送"}>
+              <Icon name="keyboard" />
+              <select aria-label="发送快捷键" value={shortcut} onChange={event => {
+                const next = event.currentTarget.value as SendShortcut;
+                writeLocal(shortcutKey, next);
+                setShortcut(next);
+              }}>
+                <option value="enter">Enter 发送</option>
+                <option value="modifier">⌘ / Ctrl + Enter 发送</option>
+              </select>
+            </label>
+            <button className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel} title={actionLabel}>
+              {pending && !writing ? actionLabel : <Icon name="send" />}
+            </button>
+          </div>
+        </form>}
     </div>
     {preview && <ArtifactPreview reference={preview} onClose={() => setPreview(undefined)} />}
+  </div>;
+}
+
+function MessageActions({ content, onReply }: { content: string; onReply?: () => void }) {
+  const [feedback, setFeedback] = useState("");
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(""), 2000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(content);
+      setFeedback("消息已复制");
+    } catch {
+      setFeedback("复制失败，重试");
+    }
+  }
+
+  return <div className="message-actions">
+    {feedback && <span role="status">{feedback}</span>}
+    {onReply && <button type="button" className="icon-button" onClick={onReply} aria-label="回复" title="回复">
+      <Icon name="reply" size={18} />
+    </button>}
+    <button type="button" className="icon-button" onClick={() => void copy()} aria-label="复制消息" title="复制消息">
+      <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={17} />
+    </button>
   </div>;
 }
 
@@ -433,9 +505,9 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
   }
 
   return <>
-    <p className="muted" aria-label="消息路由状态">{[label, route?.detail].filter(Boolean).join(" · ")}</p>
+    <p className="message-route" aria-label="消息路由状态" data-status={route.status}>{[label, route?.detail].filter(Boolean).join(" · ")}</p>
     {!readOnly && route?.status === "unavailable" && !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state)) &&
-      (open ? <form className="ws-form" onSubmit={reroute}>
+      (open ? <form className="ws-form message-reroute" onSubmit={reroute}>
         <label>重新安排给<select name="recipient" defaultValue="">
           <option value="">按原消息安排</option>
           {members.filter(member => !member.task_id || member.task_id === message.task_id).map(member =>
@@ -446,6 +518,6 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
           <button type="button" disabled={busy} onClick={() => { setOpen(false); setFailure(""); }}>取消</button>
         </div>
         {failure && <p role="alert">{failure}</p>}
-      </form> : <div className="message-actions"><button type="button" onClick={() => setOpen(true)}>重新安排</button></div>)}
+      </form> : <button type="button" className="message-decision" onClick={() => setOpen(true)}>重新安排</button>)}
   </>;
 }
