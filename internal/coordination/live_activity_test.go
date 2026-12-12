@@ -3,6 +3,7 @@ package coordination_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -164,5 +165,68 @@ func TestActivityTransitionsAndReconciledTerminal(t *testing.T) {
 	bus.FinishLiveActivity(turn, domain.RunUnknown, "旧运行回执")
 	if frames := bus.LiveActivityFrames(scope, map[domain.ID]uint64{turn: reconciled.Sequence}); len(frames) != 0 {
 		t.Fatalf("late receipt displaced the reconciled terminal: %+v", frames)
+	}
+}
+
+func TestFailedOperationsSurviveSuccessfulTurnAndReplay(t *testing.T) {
+	bus := coordination.NewEvents()
+	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	for _, turn := range []domain.ID{"b", "a"} {
+		send := func(key string, state domain.LiveToolState) {
+			bus.PublishLiveActivity(scope, turn, turn, domain.ProviderActivity{AttemptID: "attempt", Phase: domain.LiveWorking, Tool: &domain.ProviderToolActivity{Key: key, Kind: domain.LiveConnector, Operation: domain.ToolSendMessage, State: state}})
+		}
+		send("private-1", domain.LiveToolRunning)
+		send("private-2", domain.LiveToolRunning)
+		send("private-2", domain.LiveToolSucceeded)
+		send("private-1", domain.LiveToolFailed)
+		for i := 0; i < 16; i++ {
+			send(fmt.Sprint(i), domain.LiveToolSucceeded)
+		}
+		bus.PublishLiveActivity(scope, turn, turn, domain.ProviderActivity{AttemptID: "attempt", Phase: domain.LiveResponding, Text: "答复"})
+		send("private-1", domain.LiveToolRunning)
+		send("private-1", domain.LiveToolSucceeded)
+		rows, truncated := bus.ToolReceipts(scope, turn, turn, "attempt")
+		if truncated || len(rows) != 18 || rows[0].Index != 1 || rows[0].Source != domain.LivePlatform || rows[0].Operation != domain.ToolSendMessage || rows[0].State != domain.LiveToolFailed || rows[1].State != domain.LiveToolSucceeded {
+			t.Fatalf("lost or duplicated results: %+v", rows)
+		}
+		if other, _ := bus.ToolReceipts(scope, turn, turn, "other"); len(other) != 0 {
+			t.Fatal("results leaked to another attempt")
+		}
+	}
+	for _, frame := range bus.LiveActivityFrames(scope, nil) {
+		if frame.Phase != domain.LiveResponding || len(frame.Tools) != 12 || frame.Tools[0].Index != 1 {
+			t.Fatalf("stale frame displaced failure: %+v", frame)
+		}
+		bus.FinishLiveActivity(frame.TurnID, domain.RunSucceeded, "")
+	}
+	frames := bus.LiveActivityFrames(scope, nil)
+	if len(frames) != 2 {
+		t.Fatalf("closed frame count %d", len(frames))
+	}
+	for _, frame := range frames {
+		raw, err := json.Marshal(frame)
+		if err != nil || strings.Contains(string(raw), "private-") || frame.MemberID != frame.TurnID || !frame.Closed || frame.State != domain.RunSucceeded || len(frame.Tools) != 1 || frame.Tools[0].State != domain.LiveToolFailed {
+			t.Fatalf("closed projection: %s", raw)
+		}
+	}
+}
+
+func TestActivityBoundedSnapshotAndUnknownToolReceipt(t *testing.T) {
+	bus := coordination.NewEvents()
+	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	for i := range 12 {
+		bus.PublishLiveActivity(scope, "turn", "member", domain.ProviderActivity{State: domain.RunRunning, Tool: &domain.ProviderToolActivity{
+			Key: fmt.Sprint(i), Kind: domain.LiveRead, State: domain.LiveToolRunning, LiveToolDetails: domain.LiveToolDetails{Name: strings.Repeat("a", 40), Summary: strings.Repeat("b", 96)},
+		}})
+	}
+	bus.PublishLiveActivity(scope, "turn", "member", domain.ProviderActivity{State: domain.RunCancelRequested, Text: strings.Repeat("中文", 3000)})
+	frame := singleActivity(t, bus, scope, nil)
+	raw, err := json.Marshal(frame)
+	if err != nil || len(raw) > 4096 || len(frame.Tools) != 12 || frame.State != domain.RunCancelRequested || frame.Text == "" {
+		t.Fatalf("invalid snapshot %d", len(raw))
+	}
+	rows, _ := bus.ToolReceipts(scope, "turn", "member", "")
+	if len(rows) != 12 || !rows[0].Uncertain || rows[0].State != domain.LiveToolRunning {
+		t.Fatalf("unexpected inferred completion: %+v", rows)
 	}
 }

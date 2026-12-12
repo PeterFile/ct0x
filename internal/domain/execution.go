@@ -283,6 +283,8 @@ type Usage struct {
 }
 
 type ExecutionReceipt struct {
+	Tools                       []LiveToolActivity           `json:"tools,omitempty"`
+	ToolsCropped                bool                         `json:"tools_cropped,omitempty"`
 	State                       RunState                     `json:"state"`
 	Process                     ProcessIdentity              `json:"process"`
 	NativeSessionID             string                       `json:"native_session_id,omitempty"`
@@ -709,11 +711,19 @@ type RunReconciliation struct {
 	CreatedAt time.Time       `json:"created_at"`
 }
 
+type RunSubmission struct {
+	SubmissionID  ID                    `json:"submission_id"`
+	Verifications []VerificationOutcome `json:"verifications,omitempty"`
+	Review        ReviewOutcome         `json:"review,omitempty"`
+}
+
 type AgentRun struct {
 	Turn
 	RunActivity
 	MemberName          string               `json:"member_name,omitempty"`
 	Attempt             *Attempt             `json:"attempt,omitempty"`
+	ActiveTools         []LiveToolActivity   `json:"active_tools,omitempty"`
+	Submission          *RunSubmission       `json:"submission,omitempty"`
 	Trigger             *Message             `json:"trigger,omitempty"`
 	Reply               *Message             `json:"reply,omitempty"`
 	PublicExplanation   string               `json:"public_explanation,omitempty"`

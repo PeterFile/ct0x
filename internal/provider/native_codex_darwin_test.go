@@ -1064,9 +1064,22 @@ func TestDarwinNativeCodexNonWorktreeScopes(t *testing.T) {
 
 			receipt := domain.ExecutionReceipt{Process: launched, State: domain.RunNotStarted}
 			protocol := codexProtocol{w: w, requireWorker: run.requireWorker}
-			if err := runCodex(&protocol, req, &receipt, func(domain.ProviderEvent) error { return nil }, false, false); err != nil ||
+			completed := make(map[domain.LiveToolKind]int)
+			if err := runCodex(&protocol, req, &receipt, func(e domain.ProviderEvent) error {
+				if e.Activity != nil && e.Activity.Tool != nil {
+					tool := e.Activity.Tool
+					if tool.State == domain.LiveToolSucceeded {
+						completed[tool.Kind]++
+					}
+					t.Logf("Codex activity %s %s %s", tool.Kind, tool.Operation, tool.State)
+				}
+				return nil
+			}, false, false); err != nil ||
 				receipt.State != domain.RunSucceeded || receipt.Text != "synthetic native completed" {
 				t.Fatalf("real Codex non-worktree turn: %+v; %v", receipt, err)
+			}
+			if completed[domain.LiveCommand] != 1 || tc.writable && completed[domain.LiveEdit] != 1 {
+				t.Fatalf("native operations = %v", completed)
 			}
 			mcp.checkHandshake(t)
 			if !tc.writable {

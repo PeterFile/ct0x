@@ -13,6 +13,11 @@ const encoder = new TextEncoder();
 
 export type LiveTool = {
   index: number;
+  source?: "platform" | "native";
+  operation?: string;
+  sequence?: number;
+  started_at?: string;
+  uncertain?: boolean;
   kind: typeof toolKinds[number];
   state: typeof toolStates[number];
   name?: string;
@@ -28,6 +33,7 @@ type Frame = {
   steerable?: boolean;
   sequence: number;
   base_sequence?: number;
+  text_sequence?: number;
   replace?: boolean;
   text?: string;
   cropped?: boolean;
@@ -64,6 +70,7 @@ function parseFrame(data: string, project: string, channel: string) {
   }
   if (!frame || frame.project_id !== project || frame.channel_id !== channel ||
       typeof frame.turn_id !== "string" || !frame.turn_id || !Number.isSafeInteger(frame.sequence) || frame.sequence <= 0 ||
+      (frame.text_sequence !== undefined && (!Number.isSafeInteger(frame.text_sequence) || frame.text_sequence < 1 || frame.text_sequence > frame.sequence)) ||
       (frame.base_sequence !== undefined && (!Number.isSafeInteger(frame.base_sequence) || frame.base_sequence < 0)) ||
       (frame.attempt_id !== undefined && typeof frame.attempt_id !== "string") ||
       (frame.member_id !== undefined && typeof frame.member_id !== "string") ||
@@ -78,6 +85,10 @@ function parseFrame(data: string, project: string, channel: string) {
       (frame.tools !== undefined && (!Array.isArray(frame.tools) || frame.tools.length > 12 ||
         frame.tools.some(tool => !tool || !Number.isSafeInteger(tool.index) || tool.index <= 0 ||
           !toolKinds.includes(tool.kind) || !toolStates.includes(tool.state) ||
+          (tool.source !== undefined && tool.source !== "native" && tool.source !== "platform") ||
+          (tool.started_at !== undefined && (typeof tool.started_at !== "string" || !Number.isFinite(Date.parse(tool.started_at)))) ||
+          (tool.operation !== undefined && typeof tool.operation !== "string") ||
+          (tool.sequence !== undefined && (!Number.isSafeInteger(tool.sequence) || tool.sequence < 1 || tool.sequence > frame.sequence)) ||
           (tool.name !== undefined && typeof tool.name !== "string") ||
           (tool.summary !== undefined && typeof tool.summary !== "string")) ||
         new Set(frame.tools.map(tool => tool.index)).size !== frame.tools.length))) return;
@@ -86,6 +97,32 @@ function parseFrame(data: string, project: string, channel: string) {
 
 function publicLabel(value: string | undefined, limit: number) {
   if (value && /^[\p{L}\p{N} ._()/-]+$/u.test(value) && encoder.encode(value).length <= limit) return value;
+}
+
+const platformActions = new Map(Object.entries({
+  list_members: "查看成员", create_member: "添加成员", send_message: "发送消息", read_channel: "读取频道",
+  search_history: "搜索历史消息", read_history: "读取历史消息", publish_run_explanation: "发布运行说明",
+  create_task: "提出任务", confirm_work_input: "确认任务输入", read_task_progress: "查看任务进度",
+  propose_task_decision: "请求决定", delegate_work: "委派工作", handback_work: "交回工作",
+  submit_result: "提交成果", publish_artifact: "发布成果版本", edit_workspace_file: "修改工作区文件",
+  delete_workspace_file: "删除工作区文件", rename_workspace_file: "重命名工作区文件", read_artifact: "读取已授权材料",
+  list_workspace_directory: "查看工作区目录", search_skills: "搜索技能", load_skill: "加载技能",
+  search_project_experiences: "搜索项目经验", record_project_experience: "登记项目经验",
+  create_skill_draft: "创建技能草稿", record_verification: "登记验证结论",
+}));
+
+export function publicTool({ index, kind, state, name, summary, source, operation, sequence }: LiveTool): LiveTool {
+  if (!source && name) {
+    const legacy = name.replace(/^mcp__aw_(member|verifier)__/, "");
+    if (platformActions.has(legacy) && (legacy !== name || kind === "connector")) operation = legacy;
+  }
+  const action = operation && platformActions.get(operation);
+  if (action && source !== "native") {
+    return { index, kind, state, source, operation, sequence, name: action,
+      summary: state === "failed" && operation === "send_message" ? "未能确认送达" : undefined };
+  }
+  if (name === "commandExecution" || name === "fileChange" || name === kind) name = undefined;
+  return { index, kind, state, source, sequence, name: publicLabel(name, 40), summary: publicLabel(summary, 96) };
 }
 
 function textDelta(parts: LivePart[], previous: LiveRunActivity | undefined, frame: Frame) {
@@ -151,34 +188,45 @@ function latestOrder(runs?: Runs) {
 
 function nextParts(previous: LiveRunActivity | undefined, frame: Frame, order: number, at: number) {
   const position = () => ({ order: ++order, at });
-  if (frame.closed) {
-    if (!frame.state) return [];
-    const parts = previous?.parts.filter(part => part.kind === "tool" && (part.tool.state === "failed" ||
-      (frame.state !== "succeeded" && part.tool.state === "succeeded"))) ?? [];
-    const reason = frame.reason && !/[\/\\\p{Cc}]/u.test(frame.reason) ? frame.reason : undefined;
-    const discardedText = previous?.parts.some(part => part.kind === "text" || (part.kind === "receipt" && part.discardedText)) ?? false;
-    parts.push({ ...position(), kind: "receipt", reason, discardedText });
-    return parts;
-  }
-
-  const parts = previous?.parts.filter(part => part.kind !== "tool" || part.tool.state === "failed" ||
+  if (frame.closed && !frame.state) return [];
+  let parts = previous?.parts.filter(part => part.kind !== "tool" || part.tool.state === "failed" ||
     part.tool.state === "succeeded" || (!frame.replace && !frame.tools) || frame.tools?.some(tool => tool.index === part.tool.index)) ?? [];
-  const delta = textDelta(parts, previous, frame);
+  const delta = frame.closed ? "" : textDelta(parts, previous, frame);
   const last = parts.at(-1);
   if (last?.kind === "phase") parts.pop();
-  if (delta) {
-    if (last?.kind === "text" && last.order === order) parts[parts.length - 1] = { ...last, value: last.value + delta };
-    else parts.push({ ...position(), kind: "text", value: delta });
-  }
   const beforeTools = parts.length;
-  for (const { index, kind, state, name, summary } of frame.tools ?? []) {
-    const tool = { index, kind, state, name: publicLabel(name, 40), summary: publicLabel(summary, 96) };
-    const i = parts.findIndex(part => part.kind === "tool" && part.tool.index === index);
+  function mergeTool(raw: LiveTool) {
+    const tool = publicTool(raw);
+    const i = parts.findIndex(part => part.kind === "tool" && part.tool.index === tool.index);
     const existing = parts[i];
-    if (!existing) parts.push({ ...position(), kind: "tool", tool });
-    else if (existing.kind === "tool" && existing.tool.state !== "failed" && existing.tool.state !== "succeeded") {
+    if (!existing) {
+      const started = raw.started_at ? Date.parse(raw.started_at) : at;
+      parts.push({ order: ++order, at: Math.min(at, started), kind: "tool", tool });
+    } else if (existing.kind === "tool" && existing.tool.state !== "failed" && existing.tool.state !== "succeeded") {
       parts[i] = { ...existing, tool };
     }
+  }
+  const tools = frame.tools ?? [];
+  const textSequence = frame.text_sequence;
+  let split = 0;
+  if (delta && textSequence) {
+    while (split < tools.length && (tools[split].sequence ?? Infinity) < textSequence) split++;
+  }
+  for (const tool of tools.slice(0, split)) mergeTool(tool);
+  if (delta) {
+    const previousText = parts.at(-1);
+    if (previousText?.kind === "text" && previousText.order === order) parts[parts.length - 1] = { ...previousText, value: previousText.value + delta };
+    else parts.push({ ...position(), kind: "text", value: delta });
+  }
+  for (const tool of tools.slice(split)) mergeTool(tool);
+  if (frame.closed) {
+    parts = parts.filter(part => part.kind === "tool" && (part.tool.state === "failed" ||
+      (frame.state !== "succeeded" && part.tool.state === "succeeded")));
+    const reason = frame.reason && !/[\/\\\p{Cc}]/u.test(frame.reason) ? frame.reason : undefined;
+    const discardedText = previous?.parts.some(part => part.kind === "text" || (part.kind === "receipt" && part.discardedText)) ?? false;
+    const receiptAt = previous ? at : parts.at(-1)?.at ?? at;
+    parts.push({ order: ++order, at: receiptAt, kind: "receipt", reason, discardedText });
+    return parts;
   }
   if (!parts.length || (!delta && beforeTools === parts.length && (last?.kind === "phase" ||
       (frame.phase && frame.phase !== previous?.phase && frame.phase !== "working")))) {

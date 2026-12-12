@@ -173,6 +173,29 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", FakeSource);
 });
 
+it("运行详情在另一窗口验收同一次提交后更新", async () => {
+  setup();
+  const fallback = globalThis.fetch;
+  const run = { ...scope, ...stamp, id: "execution", member_id: author.id, state: "succeeded", trust: "trusted_local" };
+  let review: string | undefined;
+  vi.stubGlobal("fetch", (source: string, init?: RequestInit) => {
+    const path = new URL(source, "http://localhost").pathname;
+    if (path === base + "/me/agent-runs") return Promise.resolve(page([run]));
+    if (path === base + "/me/agent-runs/execution") {
+      return Promise.resolve(Response.json({ ...run, submission: { submission_id: "submitted", review } }));
+    }
+    return fallback(source, init);
+  });
+  render(<App />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "Agent 运行日志" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^已完成/ }));
+  expect(await screen.findByText("暂无验收记录")).toBeVisible();
+  review = "accepted";
+  act(() => FakeSource.instances.at(-1)!.send("task", "review-received", scope));
+  expect(await screen.findByText("已验收")).toBeVisible();
+});
+
 describe("原生工作台", () => {
   it("TestShellPreservesDraftPendingWritesAndNeverCancelsOnClose", async () => {
     const { writes, options } = setup();

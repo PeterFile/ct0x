@@ -33,9 +33,7 @@ func (t *codexTurnEvents) publishActivity(method string, event codexEvent) error
 		if event.Item.Type == "reasoning" {
 			return t.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking})
 		}
-		if kind := codexToolKind(event.Item.Type); kind != "" {
-			return t.activity.tool(event.Item.ID, kind, domain.LiveToolRunning, t.activity.codexDetails(event.Item))
-		}
+		return t.activity.codexTool(event.Item, domain.LiveToolRunning)
 	case "item/commandExecution/outputDelta":
 		return t.activity.tool(event.ItemID, domain.LiveCommand, domain.LiveToolRunning, domain.LiveToolDetails{Name: "commandExecution"})
 	case "item/mcpToolCall/progress":
@@ -46,40 +44,39 @@ func (t *codexTurnEvents) publishActivity(method string, event codexEvent) error
 	return nil
 }
 
-func (s *activitySink) codexDetails(item codexItem) domain.LiveToolDetails {
-	details := domain.LiveToolDetails{Name: item.Type}
+func (s *activitySink) codexTool(item codexItem, state domain.LiveToolState) error {
+	if state == "" || item.ID == "" || s.event == nil {
+		return nil
+	}
+	var kind domain.LiveToolKind
+	var details domain.LiveToolDetails
 	switch item.Type {
 	case "commandExecution":
+		kind, details.Name = domain.LiveCommand, item.Type
 		details.Summary = commandActivitySummary(item.Command)
+		if len(item.CommandActions) == 1 && item.CommandActions[0].Type == "read" {
+			kind, details.Name = domain.LiveRead, "read"
+			details.Summary = s.fileSummary(item.CommandActions[0].Path)
+		}
 	case "fileChange":
+		kind, details.Name = domain.LiveEdit, item.Type
 		if len(item.Changes) == 1 {
 			details.Summary = s.fileSummary(item.Changes[0].Path)
 		}
-	case "mcpToolCall", "dynamicToolCall", "collabAgentToolCall":
-		details.Name = item.Tool
-	}
-	return details
-}
-
-func codexToolKind(itemType string) domain.LiveToolKind {
-	switch itemType {
-	case "commandExecution":
-		return domain.LiveCommand
-	case "fileChange":
-		return domain.LiveEdit
 	case "mcpToolCall":
-		return domain.LiveConnector
+		return s.connector(item.ID, item.Server, item.Tool, state)
 	case "dynamicToolCall", "collabAgentToolCall":
-		return domain.LiveTool
+		kind = domain.LiveTool
 	default:
-		return ""
+		return nil
 	}
+	return s.tool(item.ID, kind, state, details)
 }
 
 func codexCompletedToolState(item codexItem) domain.LiveToolState {
 	switch item.Status {
 	case "completed":
-		if item.ExitCode != nil && *item.ExitCode != 0 {
+		if item.ExitCode != nil && *item.ExitCode != 0 || item.Success != nil && !*item.Success || len(item.Error) != 0 && string(item.Error) != "null" {
 			return domain.LiveToolFailed
 		}
 		return domain.LiveToolSucceeded

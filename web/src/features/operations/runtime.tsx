@@ -12,6 +12,8 @@ import {
 } from "./shared";
 import { verificationStates, versionNames } from "./task-collaboration";
 import { runStates } from "./tasks";
+import { publicTool } from "../../api/liveActivity";
+import { verificationLabel } from "../chat/SubmissionReceipts";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -238,20 +240,22 @@ export function Runs({ context, write }: ViewProps) {
             render={item => <>
               <span data-state={item.state}>{runStates[item.state]}</span>
               <time dateTime={item.created_at}> · {runTime.format(new Date(item.created_at))}</time>
+              {item.receipt?.tools?.some(tool => tool.state === "failed") && <small data-state="failed"> · 有操作失败</small>}
             </>} empty="没有运行记录。" />
         </section>) : <p className="ops-empty"><Icon name="runs" size={30} />没有运行记录。</p>}
         {runs.controls}
       </Data>
     </>}>
-    <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data} write={write} />}</Data>
+    <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data}
+      memberLabel={memberLabels.get(detail.data.member_id)} write={write} />}</Data>
   </RecordView>;
 }
 
-function RunDetails({ run, context, write }: { run: AgentRun; context: PanelContext; write: Write }) {
+function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; context: PanelContext; write: Write; memberLabel?: string }) {
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
     <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
-      {run.member_name || context.members.find(member => member.id === run.member_id)?.name || "成员不可见"}
+      {memberLabel || run.member_name || "成员不可见"}
     </h3>
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
@@ -274,7 +278,17 @@ function RunDetails({ run, context, write }: { run: AgentRun; context: PanelCont
     </details>}
     {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
       attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write} />}
+    {run.submission && <article><h4>本次交付</h4>
+      <Facts rows={[
+        ["成果", "已提交"],
+        ["独立验证", verificationLabel(run.submission.verifications ?? [])],
+        ["用户验收", run.submission.review === "accepted" ? "已验收" : run.submission.review === "rejected" ? "已拒收" : "暂无验收记录"],
+      ]} />
+      <TechnicalFacts rows={[["提交 ID", run.submission.submission_id]]} />
+    </article>}
     <h4>运行时间线</h4>
+    {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
+    {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
     <RunTimeline run={run} context={context} />
     <article><h3>用量</h3>
       {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
@@ -298,6 +312,9 @@ function timelineTime(at?: string) {
   const [seconds, fraction = ""] = at.slice(0, -1).split(".");
   return `${seconds}.${fraction.padEnd(9, "0")}`;
 }
+
+const nativeActions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
+const toolStates = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
 
 function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext }) {
   const [cursors, setCursors] = useState<string[]>([]);
@@ -342,10 +359,21 @@ function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext })
       ["结果哈希", operation.after_hash], ["观测哈希", operation.observed_hash], ["错误码", operation.error_code], ["回执时间", operation.finished_at],
     ]} /> });
   }
+  for (const raw of run.receipt?.tools ?? run.active_tools ?? []) {
+    const tool = publicTool(raw);
+    const platform = tool.source === "platform";
+    const title = platform ? tool.name : nativeActions[tool.kind];
+    entries.push({ id: "tool-" + tool.index, title: title ?? "调用工具", at: raw.started_at,
+      state: raw.uncertain ? "结果待核对" : toolStates[tool.state], content: tool.summary,
+      evidence: <Facts rows={[
+        ["来源", platform ? "平台协作" : "原生工具"], ["调用序号", tool.index], ["工具标识", platform ? tool.operation : raw.name],
+      ]} /> });
+  }
   if (run.public_explanation) entries.push({ id: "explanation", title: "可公开说明", at: run.public_explanation_at, content: run.public_explanation });
   if (run.reply) entries.push({ id: "reply", title: "已发送答复", at: run.reply.created_at, content: run.reply.content });
   if (run.receipt) entries.push({ id: "receipt", title: "执行回执", at: run.receipt.finished_at,
-    state: runStates[run.receipt.state], content: run.receipt.text ? <pre>{run.receipt.text}</pre> : undefined });
+    state: runStates[run.receipt.state],
+    content: run.receipt.text && run.receipt.text !== run.reply?.content ? <pre>{run.receipt.text}</pre> : undefined });
   if (run.reconciliation) {
     const modeLabel = run.reconciliation.mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对写入证据" : "一级对账 · 核验进程";
     entries.push({

@@ -139,6 +139,12 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 	if err != nil {
 		return run, err
 	}
+	if run.Attempt != nil {
+		run.Submission, err = r.runSubmission(t, run.Attempt.ID)
+		if err != nil {
+			return run, err
+		}
+	}
 	run.RunActivity, err = r.runActivity(t, domain.PageQuery{Limit: maxLimit})
 	if err != nil {
 		return run, err
@@ -184,6 +190,39 @@ func (r repository) runWorkspaceAccess(run domain.AgentRun) (string, error) {
 		return "本轮原生执行按任务授权读写，写入范围由物理目录锁限定。", nil
 	}
 	return "本轮原生执行只读，命令和文件工具均不能修改项目。", nil
+}
+
+func (r repository) runSubmission(t domain.Turn, attempt domain.ID) (*domain.RunSubmission, error) {
+	var source domain.ID
+	submission, err := readOne(r, func(row scanner) (out domain.RunSubmission, err error) {
+		err = row.Scan(&out.SubmissionID, &source)
+		return
+	}, `SELECT s.id,d.source_message_id FROM submissions s JOIN decisions d
+		ON s.id=d.question_json->>'submission_id' AND s.task_id=d.task_id AND s.task_revision=d.task_revision
+		AND s.project_id=d.project_id AND s.channel_id=d.channel_id
+		WHERE s.attempt_id=? AND s.project_id=? AND s.channel_id=? AND s.task_id=? AND s.submitted_by=?
+		AND d.recipient_id='user' AND d.question_json->>'action'='review_submission'`,
+		attempt, t.ProjectID, t.ChannelID, t.TaskID, t.MemberID)
+	if errors.Is(err, domain.NotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	receipts, err := r.SubmissionReceipts(t.Scope, []domain.ID{source})
+	if err != nil {
+		return nil, err
+	}
+	for _, receipt := range receipts {
+		if receipt.SubmissionID == submission.SubmissionID {
+			submission.Verifications = receipt.Verifications
+			if receipt.AnswerReview != nil {
+				submission.Review = receipt.AnswerReview.Outcome
+			}
+			break
+		}
+	}
+	return &submission, nil
 }
 
 const runAuditScope = `a.entity_type='turn' AND a.entity_id=? AND a.project_id=? AND a.channel_id=? AND a.actor_id=?`

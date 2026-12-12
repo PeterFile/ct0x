@@ -48,13 +48,26 @@ type LiveToolDetails struct {
 }
 
 type ProviderToolActivity struct {
-	Key   string
-	Kind  LiveToolKind
-	State LiveToolState
+	Operation ToolName
+	Key       string
+	Kind      LiveToolKind
+	State     LiveToolState
 	LiveToolDetails
 }
 
+type LiveToolSource string
+
+const (
+	LiveNative   LiveToolSource = "native"
+	LivePlatform LiveToolSource = "platform"
+)
+
 type LiveToolActivity struct {
+	Source    LiveToolSource `json:"source,omitempty"`
+	Operation ToolName       `json:"operation,omitempty"`
+	StartedAt string         `json:"started_at,omitempty"`
+	Sequence  uint64         `json:"sequence,omitempty"`
+	Uncertain bool           `json:"uncertain,omitempty"`
 	LiveToolDetails
 	Index int           `json:"index"`
 	Kind  LiveToolKind  `json:"kind"`
@@ -69,6 +82,7 @@ type LiveActivityFrame struct {
 	AttemptID    ID                 `json:"attempt_id,omitempty"`
 	MemberID     ID                 `json:"member_id,omitempty"`
 	Sequence     uint64             `json:"sequence"`
+	TextSequence uint64             `json:"text_sequence,omitempty"`
 	BaseSequence uint64             `json:"base_sequence,omitempty"`
 	Text         string             `json:"text,omitempty"`
 	Replace      bool               `json:"replace,omitempty"`

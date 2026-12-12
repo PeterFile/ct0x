@@ -122,7 +122,15 @@ func (s *Service) AgentRuns(ctx context.Context, scope domain.Scope, id domain.I
 }
 
 func (s *Service) AgentRun(ctx context.Context, id domain.ID) (domain.AgentRun, error) {
-	return view(ctx, s, func(r domain.Reader) (domain.AgentRun, error) { return r.AgentRun(id) })
+	run, err := view(ctx, s, func(r domain.Reader) (domain.AgentRun, error) { return r.AgentRun(id) })
+	if err == nil && (run.State == domain.RunStarting || run.State == domain.RunRunning || run.State == domain.RunCancelRequested) {
+		var attempt domain.ID
+		if run.Attempt != nil {
+			attempt = run.Attempt.ID
+		}
+		run.ActiveTools, _ = s.events.LiveTools(run.Scope, run.ID, run.MemberID, attempt)
+	}
+	return run, err
 }
 
 func (s *Service) AgentRunActivity(ctx context.Context, id domain.ID, q domain.PageQuery) (domain.RunActivity, error) {
