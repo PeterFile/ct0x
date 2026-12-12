@@ -5,6 +5,7 @@ import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, Channel, Decision, EventType, Member, MessageResult, Project, ProviderStatus, Scope, ScopeDeleteReceipt, Task, Workspace } from "./api/types";
+import { Icon } from "./Icon";
 import { AppShell } from "./shell/AppShell";
 import { Chat } from "./features/chat/Chat";
 import { clearSentDraft } from "./features/chat/draft";
@@ -22,7 +23,7 @@ const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策�
 const contextPanels = { members: "成员", history: "搜索历史", decisions: "频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 const channelToolGroups = [
-  { label: "协作", tools: ["tasks", "artifacts", "experiences", "skills"] },
+  { label: "协作", tools: ["artifacts", "experiences", "skills"] },
   { label: "频道运维", tools: ["policy", "grants", "sessions", "terminal"] },
 ] as const satisfies ReadonlyArray<{ label: string; tools: ReadonlyArray<keyof typeof channelOperations> }>;
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
@@ -70,25 +71,29 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [, updateJournal] = useReducer((current: number) => current + 1, 0);
   const mobile = useSyncExternalStore(subscribeLayout, isMobile);
-  const projectId = selection.projectId;
-  const rememberedChannel = projectId ? selection.channels[projectId] : undefined;
-  const { changes, status, activity, activityFresh } = useEvents(projectId && rememberedChannel
-    ? { project_id: projectId, channel_id: rememberedChannel } : undefined);
-  const projects = useCatalog<Project>(`${api}/projects`, revision("project"));
+  const { changes, status, activity, activityFresh } = useEvents(selection.projectId && selection.channels[selection.projectId]
+    ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId] } : undefined);
+  const projectRevision = revision("project");
+  const projects = useCatalog<Project>(`${api}/projects`, projectRevision);
   const availableProjects = useMemo(() => projects.data?.filter(item => !removedScopes.has(projectPath(item.id))), [projects.data, removedScopes]);
-  const project = availableProjects?.find(item => item.id === projectId);
-  const channels = useCatalog<Channel>(projectId ? `${projectPath(projectId)}/channels` : "", revision("channel", { project_id: projectId }));
+  const project = availableProjects?.find(item => item.id === selection.projectId)
+    ?? (projects.revision === projectRevision ? availableProjects?.find(item => !item.archived_at) ?? availableProjects?.[0] : undefined);
+  const projectId = project?.id ?? (projects.revision === projectRevision && availableProjects ? undefined : selection.projectId);
+  const rememberedChannel = projectId ? selection.channels[projectId] : undefined;
+  const channelRevision = revision("channel", { project_id: projectId });
+  const channels = useCatalog<Channel>(projectId ? `${projectPath(projectId)}/channels` : "", channelRevision);
   const availableChannels = useMemo(() => channels.data?.filter(item => !removedScopes.has(channelPath({
     project_id: item.project_id, channel_id: item.id,
   }))), [channels.data, removedScopes]);
-  const channel = availableChannels?.find(item => item.id === rememberedChannel) ?? availableChannels?.find(item => !item.archived_at) ?? availableChannels?.[0];
+  const channel = availableChannels?.find(item => item.id === rememberedChannel)
+    ?? (channels.revision === channelRevision ? availableChannels?.find(item => item.id === project?.default_channel_id && !item.archived_at)
+      ?? availableChannels?.find(item => !item.archived_at) ?? availableChannels?.[0] : undefined);
   const scopeArchived = Boolean(project?.archived_at || channel?.archived_at);
-  const channelId = channels.data ? channel?.id : rememberedChannel;
+  const channelId = channel?.id;
   const scope: Scope | undefined = projectId ? { project_id: projectId, channel_id: channelId } : undefined;
   const path = scope?.channel_id ? channelPath(scope) : "";
   const scopedPage = !page && path && panel && panel in channelOperations ? panel as keyof typeof channelOperations : undefined;
   const contextPanel = !page && panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
-  const pageId = page ?? (scopedPage === "skills" ? "project-skills" : scopedPage);
   const workspace = useQuery<Workspace>(`${api}/workspace`, 0);
   const members = useCatalog<Member>(path ? `${path}/members` : "", revision("member", scope));
   const profiles = useCatalog<AgentProfile>(page === "profiles" || panel === "members" ? `${api}/agent-profiles` : "", revision("agent_profile"));
@@ -115,11 +120,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   useEffect(() => {
-    if (!projectId || !channelId || channelId === rememberedChannel) return;
-    setSelection(previous => previous.projectId === projectId
-      ? { ...previous, channels: { ...previous.channels, [projectId]: channelId } }
-      : previous);
-  }, [projectId, channelId, rememberedChannel]);
+    if (!projectId || !channelId || (selection.projectId === projectId && channelId === rememberedChannel)) return;
+    const next = { projectId, channels: { ...selection.channels, [projectId]: channelId } };
+    setSelection(next);
+    writeLocal(selectionKey, next);
+  }, [projectId, channelId, rememberedChannel, selection]);
 
   useEffect(() => {
     window.addEventListener("aw:writes", updateJournal);
@@ -216,16 +221,21 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     invalidate("reset");
   }
 
-  function channelTool(key: Panel) {
-    return <button key={key} type="button" aria-controls={key in contextPanels ? "channel-context" : "workspace-page"}
+  function channelTool(key: Panel, inMenu = false) {
+    const count = key === "decisions" ? channelDecisions.length : 0;
+    return <button key={key} type="button" aria-controls="channel-context" aria-label={channelPanels[key]} title={channelPanels[key]}
+      className={inMenu ? "channel-tool" : key === "history" ? "channel-search" : "icon-button"}
       aria-expanded={panel === key} onClick={() => {
         if (moreTools.current) moreTools.current.open = false;
         setPolicyPreview(undefined);
         if (key === "tasks") setFocusedTask(undefined);
-        setPanel(panel === key ? undefined : key);
+        setPanel(panel === key && !inMenu ? undefined : key);
         setPane("chat");
       }}>
-      {channelPanels[key]}{key === "decisions" && channelDecisions.length ? ` ${channelDecisions.length}` : ""}
+      <Icon name={key === "history" ? "search" : key} size={inMenu ? 18 : 20} />
+      {inMenu && channelPanels[key]}
+      {key === "history" && <span>搜索 {project?.name}</span>}
+      {count > 0 && <span className="notification-count">{count}</span>}
     </button>;
   }
 
@@ -233,7 +243,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     { id: "inbox", label: "待我决定", reminder: unresolved?.length ? String(unresolved.length) : undefined },
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
     { id: "profiles", label: "预设模板" },
-    ...(queued || page === "journal" ? [{ id: "journal" as const, label: "待确认", reminder: queued ? String(queued) : undefined }] : []),
+    { id: "journal", label: "待确认", reminder: queued ? String(queued) : undefined },
   ];
 
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
@@ -260,16 +270,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     } : undefined}
     onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id)} /> : null;
 
-  return <AppShell pane={pane} navigation={globalItems} narrow={mobile} pageId={pageId} contextId={contextPanel}
-    pageLabel={scopedPage ? channelOperations[scopedPage] : undefined}
-    onNavigate={id => { setInboxFocus(undefined); setPage(id as GlobalPage); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
-    projects={<ProjectTree workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
+  return <AppShell pane={pane} navigation={globalItems} narrow={mobile} pageId={page} contextId={path ? panel : undefined}
+    title={project?.name ?? workspace.data?.name ?? "工作区"} status={status}
+    contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
+    onNavigate={id => { setInboxFocus(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
+    projects={<ProjectTree onWorkspace={() => { setInboxFocus(undefined); setPage("inbox"); }}
+      onMembers={path ? () => { setPanel("members"); setPane("chat"); } : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       projectId={projectId} channelId={channelId} error={projects.error || channels.error || workspace.error}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     page={page === "inbox" ? <Inbox items={unresolved} error={decisions.error} revision={decisionRevision}
       focused={inboxFocus} onOrigin={reopenDecision} onAnswer={refreshDecisions} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error} onMutation={() => invalidate("agent_profile")} /> :
-      page === "journal" ? <Journal onRetry={onRecovered} /> : operationPanel}
+      page === "journal" ? <Journal onRetry={onRecovered} /> : page ? operationPanel : null}
     notice={page !== "inbox" && reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
       <p role="status">有 {reminder.items.length} 项新的待决事项</p>
       <div className="button-row">
@@ -279,13 +291,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     </section> : null}
     chat={<>
       <header className="im-chat-header">
+        {mobile && <button type="button" className="icon-button" aria-label="项目" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
         <div className="im-chat-summary">
-          <p>{project?.name ?? "协作工作台"}</p>
-          <h2>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
+          <Icon name="hash" size={22} />
+          <h2 title={channel?.name}>{channel?.name ?? (projectId ? "项目频道" : "聊天")}</h2>
+          {channel?.description && <p title={channel.description}>{channel.description}</p>}
         </div>
-        {status === "offline" && <span className="muted" role="status">连接中断，正在重连</span>}
-        {path && <nav className="button-row channel-nav" aria-label="频道工具">
-          {(Object.keys(contextPanels) as Array<keyof typeof contextPanels>).map(channelTool)}
+        {path && <nav className="channel-nav" aria-label="频道工具">
+          {Operations && channelTool("tasks")}
+          {channelTool("decisions")}
+          {channelTool("members")}
+          {channelTool("history")}
           {Operations && <details className="channel-more" ref={moreTools} onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }} onKeyDown={event => {
@@ -294,19 +310,20 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             event.currentTarget.open = false;
             event.currentTarget.querySelector("summary")?.focus();
           }}>
-            <summary>更多</summary>
+            <summary title="更多" aria-label="更多"><Icon name="more" />更多</summary>
             <div className="channel-tool-groups">
               {channelToolGroups.map(group => <section key={group.label} aria-label={group.label}>
                 <h3>{group.label}</h3>
-                <div>{group.tools.map(channelTool)}</div>
+                <div>{group.tools.map(tool => channelTool(tool, true))}</div>
               </section>)}
             </div>
           </details>}
         </nav>}
       </header>
+      {status === "offline" && <div className="connection-warning" role="status">连接中断，正在重连</div>}
       {path ? <Chat key={path} path={path} readOnly={scopeArchived} members={members.data ?? emptyMembers}
         messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
-        visible={!pageId && (!mobile || (pane === "chat" && !contextPanel))} jump={jump?.path === path ? jump : undefined}
+        visible={!page && (!mobile || (pane === "chat" && !panel))} jump={jump?.path === path ? jump : undefined}
         mention={mention?.path === path ? mention : undefined} attachment={attachment?.path === path ? attachment : undefined}
         taskReference={taskReference?.path === path ? taskReference : undefined}
         onTaskReferenced={ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current)}
@@ -319,10 +336,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
           else reopenDecision(decision);
         }} onSent={sendResult} /> :
-        <p className="channel-empty muted">{project ? "请在项目列表中新建频道。" : projects.data ? "请选择项目或新建项目。" : "正在加载工作台…"}</p>}
+        <div className="channel-empty">
+          <Icon name={project ? "hash" : "folder"} size={38} />
+          <h2>{project?.name ?? workspace.data?.name ?? "协作工作台"}</h2>
+          <p>{projects.error || channels.error || (project ? channels.data ? "创建频道，开始项目讨论。" : "正在加载频道…" :
+            projects.data ? "在左侧新建项目或打开已有文件夹。" : "正在加载工作台…")}</p>
+        </div>}
     </>}
-    context={contextPanel && path ? <>
-      <header className="im-context-header"><div><h2>{contextPanels[contextPanel]}</h2><p>{channel?.name}</p></div><button onClick={() => setPanel(undefined)}>关闭详情</button></header>
+    context={scopedPage ? operationPanel : contextPanel && path ? <>
+      <header className="im-context-header">
+        <Icon name={contextPanel === "history" ? "search" : contextPanel} />
+        <h2>{contextPanels[contextPanel]}</h2>
+        <button className="icon-button" aria-label="关闭详情" title="关闭详情" onClick={() => setPanel(undefined)}><Icon name="close" /></button>
+      </header>
       <div className="im-context-body" key={`${path}:${panel}`}>
         {panel === "members" ? <Members path={path} members={members.data ?? emptyMembers} error={members.error} profiles={profiles.data ?? []}
           providers={providers.data ?? []} onMention={id => {

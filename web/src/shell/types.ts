@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
+import type { IconName } from "../Icon";
 
-export type ShellNavigation = { id: string; label: string; reminder?: string };
+export type ShellNavigation = { id: IconName; label: string; reminder?: string };
 
 export interface AppShellProps {
   projects: ReactNode;
@@ -9,8 +10,10 @@ export interface AppShellProps {
   page: ReactNode;
   pane: "list" | "chat";
   contextId?: string;
+  contextLabel?: string;
   pageId?: string;
-  pageLabel?: string;
+  title: string;
+  status: "connecting" | "live" | "offline";
   narrow: boolean;
   navigation: readonly ShellNavigation[];
   notice?: ReactNode;
