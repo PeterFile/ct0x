@@ -275,7 +275,7 @@ func mandateAuthority(r domain.Reader, scope domain.Scope, p domain.Policy, m do
 	hasWrite := false
 	for _, id := range m.GrantIDs {
 		g, err := r.Grant(scope, id)
-		if err != nil || !usableGrant(g, m.AssigneeMemberID, false) {
+		if err != nil || !usableGrant(g, m.AssigneeMemberID, false) || g.TaskOnly && m.AuthorityKind != domain.ExplicitAuthority {
 			return domain.PreconditionFailed
 		}
 		if g.GrantInput.Scope == domain.ReadWrite {

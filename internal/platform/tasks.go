@@ -116,6 +116,9 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 				if !usableGrant(g, member, false) || !slices.Contains(auth.grants, g.ID) {
 					continue
 				}
+				if g.TaskOnly && auth.kind != domain.ExplicitAuthority {
+					return m, a, domain.Problem{Code: domain.PreconditionFailed, Message: "项目访问仅限原任务。请先拒收，再在原任务重新尝试，或为新任务单独确认。"}
+				}
 				if g.GrantInput.Scope == domain.ReadWrite {
 					hasWrite = true
 				}

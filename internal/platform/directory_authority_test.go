@@ -673,3 +673,141 @@ func TestProjectWorkspaceConcurrentApprovalsSerializeSameRoot(t *testing.T) {
 		t.Fatal("new work reused the previous task session")
 	}
 }
+
+func TestProjectWorkspaceApprovalDoesNotTransferToOtherWork(t *testing.T) {
+	for _, mode := range []string{"delegate", "split", "repair"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			f.member(t, "负责人", domain.Permanent)
+			_, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true, AllowPreparation: true, AllowWorkspaceChanges: true, DiscussionBudget: 4}, key("policy"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			decision := requestProjectWork(t, f, "new", true)
+			idx := 0
+			if _, err := f.s.AnswerDecision(f.ctx, decision.ID, domain.AnswerInput{Version: decision.Version, OptionIndex: &idx}, key("approve")); err != nil {
+				t.Fatal(err)
+			}
+			tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(tasks.Items) != 1 {
+				t.Fatalf("task count %d: %v", len(tasks.Items), err)
+			}
+			task := tasks.Items[0]
+			grants, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(grants.Items) != 1 || !grants.Items[0].TaskOnly {
+				t.Fatal("missing task-only project access")
+			}
+			target := f.member(t, "队友", domain.Permanent)
+			run := startOfflineTask(t, f, task.ID)
+			call := func(name domain.ToolName, in any) (any, error) {
+				return f.s.CallMemberTool(f.ctx, run.identity, domain.MemberCall{Name: name, Input: in, PayloadSHA256: key(string(name)).PayloadSHA256})
+			}
+			switch mode {
+			case "delegate":
+				input := domain.DelegationInput{DelegateMemberID: target.ID, Question: "复核结论"}
+				binding := &domain.DelegationDirectoryInput{GrantID: grants.Items[0].ID, Path: "."}
+				for _, write := range []bool{false, true} {
+					input.DirectoryRead = binding
+					if write {
+						input.DirectoryRead = nil
+						input.DirectoryWrite = binding
+					}
+					_, err := call(domain.ToolDelegateWork, domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: fmt.Sprintf("delegate-%t", write)}, TaskID: task.ID, DelegationInput: input})
+					if !errors.Is(err, domain.Forbidden) || !strings.Contains(err.Error(), "仅限本任务负责人") {
+						t.Fatalf("delegated project access: %v", err)
+					}
+				}
+				input.DirectoryWrite = nil
+				if _, err := call(domain.ToolDelegateWork, domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "text-only"}, TaskID: task.ID, DelegationInput: input}); err != nil {
+					t.Fatalf("text delegation: %v", err)
+				}
+			case "split":
+				result, err := call(domain.ToolCreateTask, domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "split"}, Title: "准备调查提纲", Acceptance: "列出核对点"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				child, err := f.s.Task(f.ctx, f.scope, result.(domain.Task).ID)
+				if err != nil || child.Mandate == nil || len(child.Mandate.GrantIDs) != 0 || child.WorkspaceWrite {
+					t.Fatalf("child inherited access: %+v %v", child.Mandate, err)
+				}
+			case "repair":
+				result, err := call(domain.ToolSubmitResult, domain.ToolSubmitInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "submit"}, Summary: "修改结果"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				review := domain.ReviewInput{Outcome: domain.ReviewRejected, SubmissionID: result.(domain.Submission).ID, Reason: "请补充校验", Repair: true}
+				if _, err := f.s.Review(f.ctx, f.scope, task.ID, review, key("repair")); !errors.Is(err, domain.PreconditionFailed) {
+					t.Fatalf("repair inherited project scope: %v", err)
+				}
+				review.Repair = false
+				if _, err := f.s.Review(f.ctx, f.scope, task.ID, review, key("reject")); err != nil {
+					t.Fatalf("could not reject original submission: %v", err)
+				}
+				all, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+				if err != nil || len(all.Items) != 1 || all.Items[0].Status != domain.TaskOpen {
+					t.Fatalf("repair left a separate task: %+v %v", all.Items, err)
+				}
+			}
+		})
+	}
+}
+
+func TestProjectWorkspaceAccessCannotBeReusedByChatOrTextTask(t *testing.T) {
+	for _, chat := range []bool{true, false} {
+		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "sample.txt"), []byte(investigationSample), 0600); err != nil {
+				t.Fatal(err)
+			}
+			f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), root)
+			actor := f.member(t, "项目负责人", domain.Permanent)
+			authorizeRoutePolicy(t, f)
+			d := requestProjectWork(t, f, "workspace", true)
+			idx := 0
+			if _, err := f.s.AnswerDecision(f.ctx, d.ID, domain.AnswerInput{Version: d.Version, OptionIndex: &idx}, key("approve")); err != nil {
+				t.Fatal(err)
+			}
+			projects, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(projects.Items) != 1 {
+				t.Fatalf("expected one workspace task: %v", err)
+			}
+			if _, err := f.s.CancelTask(f.ctx, f.scope, projects.Items[0].ID, "停止原任务", key("cancel")); err != nil {
+				t.Fatal(err)
+			}
+			granted, err := f.s.Grants(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(granted.Items) != 1 || !granted.Items[0].TaskOnly || granted.Items[0].Status != domain.GrantActive {
+				t.Fatalf("expected active task-only binding: %v", err)
+			}
+			var taskID domain.ID
+			if chat {
+				f.routedMessage(t, domain.MessageInput{Content: "只讨论检查方案", RecipientMemberIDs: []domain.ID{actor.ID}}, key("chat"), fixtureRouteSpec{Intent: routeproposal.Discuss})
+			} else {
+				result := f.routedMessage(t, domain.MessageInput{Content: "请整理频道记录"}, key("text"), fixtureRouteSpec{Intent: routeproposal.NewWork})
+				if result.Task == nil {
+					t.Fatal("expected a text task")
+				}
+				taskID = result.Task.ID
+			}
+			run := startOfflineTask(t, f, taskID)
+			grant := granted.Items[0]
+			if run.request.NativeScope != nil || run.request.CWD == grant.ResolvedRoot || strings.Contains(run.request.Prompt, string(grant.ID)) {
+				t.Fatal("unrelated session inherited project workspace")
+			}
+			api := libraryAPI(t, f)
+			read, err := policyMCP[domain.ToolReadArtifactResult](t, api, run.request.MCPToken, domain.ToolReadArtifact, domain.ToolReadArtifactInput{ReadGrantID: grant.ID, Path: "sample.txt"})
+			if !errors.Is(err, domain.Forbidden) || read.Text != nil {
+				t.Fatalf("read using another task's grant: %v", err)
+			}
+			body := "unrelated"
+			_, err = policyMCP[domain.ArtifactVersion](t, api, run.request.MCPToken, domain.ToolPublishArtifact, domain.ToolPublishInput{
+				ToolWrite: domain.ToolWrite{IdempotencyKey: "unrelated"}, PublishInput: domain.PublishInput{Name: "写入", WriteGrantID: grant.ID, WritePath: "unrelated.txt", Content: &body}})
+			if !errors.Is(err, domain.Forbidden) {
+				t.Fatalf("write using another task's grant: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "unrelated.txt")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unexpected write")
+			}
+		})
+	}
+}
