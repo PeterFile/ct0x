@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from "react";
+import { Icon } from "../../Icon";
 import type { Scope } from "../../api/types";
 import { type PanelContext, useWrite } from "./shared";
 import { Grants, PolicySettings } from "./policy";
@@ -35,16 +36,23 @@ function OperationsView({ section, onClose, closeLabel, ...context }: Props) {
   const write = useWrite(context.request, () => setLocalRevision(previous => previous + 1));
   const [title, View, required] = sections[section];
   const missing = required !== "global" && !hasScope(context.scope, required);
-  return <div className="ops">
+  const close = closeLabel ?? `关闭${title}`;
+  return <div className="ops" data-section={section}>
     <header className="ops-header">
-      {context.terminalLocation ? <div><h2>{title}</h2><p className="muted">{context.terminalLocation}</p></div> : <h2>{title}</h2>}
-      {onClose && <button type="button" onClick={onClose} aria-label={closeLabel ?? `关闭${title}`}>{closeLabel ?? "关闭"}</button>}
+      <div className="ops-title">
+        <Icon name={section} />
+        <h2>{section === "skills" && context.scope ? "项目技能" : title}</h2>
+        {context.terminalLocation && <span className="muted" title={context.terminalLocation}>{context.terminalLocation}</span>}
+        {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close} title={close}><Icon name="close" /></button>}
+      </div>
+      {write.feedback}
     </header>
-    {section !== "artifacts" && write.feedback}
-    {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :
-      <Suspense fallback={<p role="status">正在载入…</p>}>
-        <View context={{ ...context, revision: context.revision + localRevision }} write={write} />
-      </Suspense>}
+    <div className="ops-body">
+      {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :
+        <Suspense fallback={<p role="status">正在载入…</p>}>
+          <View context={{ ...context, revision: context.revision + localRevision }} write={write} />
+        </Suspense>}
+    </div>
   </div>;
 }
 

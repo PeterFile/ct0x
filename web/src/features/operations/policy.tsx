@@ -1,10 +1,11 @@
 import { useState } from "react";
+import { Icon } from "../../Icon";
 import type { AgentProfile, Decision, GrantScope, Policy, PolicyInput, PolicyTier, Scope, WorkspaceGrant } from "../../api/types";
 import { useCatalog } from "../../api/queries";
 import { DecisionCard } from "../inbox/Inbox";
 import { profileOptions } from "../members/People";
 import {
-  channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList, query, Select,
+  channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList, query, RecordView, Select,
   Submit, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { WorkspaceGrantForm } from "./WorkspaceGrantForm";
@@ -50,16 +51,8 @@ export function PolicySettings({ context, write }: ViewProps) {
   authorizations.sort((a, b) => Number(b.id === context.focusedDecision) - Number(a.id === context.focusedDecision));
   if (receipt) authorizations.unshift(receipt);
   return <>
-    <Data {...policy}>{policy.data && <>
-      <Facts rows={[
-        ["当前层级", tiers.find(([key]) => key === policy.data?.tier)?.[1]],
-        ["生效范围", "频道"],
-        ["策略版本", policy.data.revision],
-      ]} />
-      <PolicyForm key={path + ":" + policy.data.revision} policy={policy.data} profiles={profiles.data}
-        profilesError={profiles.error} grants={grants.data} grantsError={grants.error} context={context} path={path} write={write} />
-    </>}</Data>
-    <section aria-label="越级授权预览"><h3>越级授权预览</h3>
+    <section aria-label="越级授权预览" className={authorizations.length ? undefined : "ops-inactive-preview"}>
+      <h3>越级授权预览</h3>
       <Data data={decisions.data ?? (authorizations.length ? authorizations : undefined)} error={decisions.error}>
         {authorizations.length ? authorizations.map(item => <DecisionCard key={`${item.id}:${item.version}`}
           decision={item} members={context.members} focused={item.id === context.focusedDecision} request={context.request}
@@ -71,6 +64,17 @@ export function PolicySettings({ context, write }: ViewProps) {
         {decisions.controls}
       </Data>
     </section>
+    <Data {...policy}>{policy.data && <>
+      <div className="ops-policy-summary">
+        <Facts rows={[
+          ["当前层级", tiers.find(([key]) => key === policy.data?.tier)?.[1]],
+          ["生效范围", "频道"],
+          ["策略版本", policy.data.revision],
+        ]} />
+      </div>
+      <PolicyForm key={path + ":" + policy.data.revision} policy={policy.data} profiles={profiles.data}
+        profilesError={profiles.error} grants={grants.data} grantsError={grants.error} context={context} path={path} write={write} />
+    </>}</Data>
   </>;
 }
 
@@ -135,9 +139,11 @@ function PolicyForm({ policy, context, path, write, profiles, profilesError, gra
   }
   return <Form onSubmit={save}>
     <Select label="策略层级" name="tier" options={tiers} initial={policy.tier} />
-    <div className="ops-actions">{allowed.map(([key, title]) => <Check key={key} name={key} label={title} initial={policy[key]} />)}</div>
+    <div className="ops-permissions">
+      {allowed.map(([key, title]) => <Check key={key} name={key} label={title} initial={policy[key]} />)}
+    </div>
     <Select label="提交后自动验证成员" name="auto_verifier_member_id" options={verifiers} initial={verifier} placeholder="关闭自动验证" />
-    <details><summary>默认配置与容量</summary>
+    <details><summary><Icon name="settings" size={18} />默认配置与容量</summary>
       <Select label="首选预设" name="preferred_profile_id" options={presets} initial={preferred} placeholder="未指定" />
       {profilesError && <p role="alert">{profilesError}</p>}
       <Field label="默认运行器 ID" name="default_provider_id" initial={policy.default_provider_id} />
@@ -146,7 +152,9 @@ function PolicyForm({ policy, context, path, write, profiles, profilesError, gra
       <label>可选执行成员<select name="allowed_worker_ids" multiple defaultValue={workerIds}>
         {workers.map(([key, title]) => <option key={key} value={key}>{title}</option>)}
       </select></label>
-      {limits.map(([key, title]) => <label key={key}>{title}<input name={key} type="number" min="0" required defaultValue={policy[key]} /></label>)}
+      {limits.map(([key, title]) => <label className="ops-limit" key={key}>{title}
+        <input name={key} type="number" min="0" required defaultValue={policy[key]} />
+      </label>)}
     </details>
     <label className="ops-check"><input type="checkbox" checked={investigation.configured} onChange={event => {
       const configured = event.currentTarget.checked;
@@ -191,36 +199,40 @@ const access: [GrantScope, string][] = [["read_only", "只读"], ["read_write", 
 export function Grants({ context, write }: ViewProps) {
   const path = channelPath(context.scope as Scope) + "/workspace-grants";
   const page = usePage<WorkspaceGrant>(context, path);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | null>();
   const grant = page.data?.items.find(item => item.id === selected);
   const members = memberOptions(context.members);
   const grantMembers = grant && !members.some(([key]) => key === grant.member_id) ?
     [...members, [grant.member_id, grant.member_id] as const] : members;
 
-  return <div className="ops-split">
-    <section aria-label="已登记的目录">
-      <Data {...page}>
-        <PickList items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-          render={item => `${item.root} · ${item.status === "revoked" ? "已撤销" : access.find(([key]) => key === item.scope)?.[1]}`}
-          empty="当前频道没有目录授权。" />
-        {page.controls}
-      </Data>
-      <button type="button" onClick={() => setSelected(undefined)}>新增目录授权</button>
-    </section>
-    <section aria-label={grant ? "目录授权详情" : "新增授权"}>
-      {grant && <Facts rows={[
+  return <RecordView listLabel="已登记的目录" detailLabel={selected ? "目录授权详情" : "新增授权"} createLabel="新增目录授权"
+    selected={selected} onSelect={setSelected} list={<Data {...page}>
+      <PickList icon="folder" items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
+        render={item => <>
+          {item.root} <small>· {item.status === "revoked" ? "已撤销" : access.find(([key]) => key === item.scope)?.[1]}
+          {" · "}{context.members.find(member => member.id === item.member_id)?.name ?? "成员不可见"}</small>
+        </>} empty="当前频道没有目录授权。" />
+      {page.controls}
+    </Data>}>
+    {grant && <>
+      <h3 className="ops-subject"><Icon name="folder" size={24} />{grant.root}</h3>
+      <Facts rows={[
         ["成员", grantMembers.find(([key]) => key === grant.member_id)?.[1]],
-        ["原路径", grant.root], ["解析路径", grant.resolved_root], ["物理资源", grant.resource_key],
-        ["撤销时间", grant.revoked_at],
-      ]} />}
-      {grant?.status !== "revoked" && <WorkspaceGrantForm key={JSON.stringify(grant ?? null)} grant={grant}
-        members={grantMembers} access={access} path={path} read={context.request} write={write} onSaved={result => setSelected(result.id)} />}
-      {grant?.status === "active" && <details><summary>撤销授权</summary>
-        <Form onSubmit={() => write.send(`${path}/${id(grant.id)}`, "DELETE", null, "目录授权已撤销。")}>
-          <p>撤销后，该授权不可恢复。</p>
-          <Submit label="确认撤销授权" busy={write.busy} />
-        </Form>
-      </details>}
-    </section>
-  </div>;
+        ["访问范围", access.find(([key]) => key === grant.scope)?.[1]], ["解析路径", grant.resolved_root],
+        ["物理资源", grant.resource_key], ["撤销时间", grant.revoked_at],
+      ]} />
+    </>}
+    {selected && !grant && <Data {...page}><p>当前页没有此授权，请返回列表重新选择。</p></Data>}
+    {(selected === null || grant?.status === "active") && <WorkspaceGrantForm key={JSON.stringify(grant ?? null)} grant={grant}
+      members={grantMembers} access={access} path={path} read={context.request} write={write} onSaved={result => {
+        if (!grant) page.first();
+        setSelected(result.id);
+      }} />}
+    {grant?.status === "active" && <details><summary className="danger">撤销授权</summary>
+      <Form onSubmit={() => write.send(`${path}/${id(grant.id)}`, "DELETE", null, "目录授权已撤销。")}>
+        <p>撤销后，该授权不可恢复。</p>
+        <Submit label="确认撤销授权" busy={write.busy} tone="danger" />
+      </Form>
+    </details>}
+  </RecordView>;
 }

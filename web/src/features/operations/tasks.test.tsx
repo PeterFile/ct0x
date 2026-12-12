@@ -4,6 +4,40 @@ import type { TaskInput } from "../../api/types";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
+it("从列表打开任务时分开核对提交、验证和人工验收，返回后焦点仍在原任务", async () => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const path = "/api/v1/projects/project/channels/channel/tasks";
+  const task = { ...scope, id: "report", title: "核对样例", status: "submitted", current_submission_id: "first", revision: 2 };
+  const request = vi.fn(async (endpoint: string) => {
+    if (endpoint === path) return { items: [task] };
+    if (endpoint === path + "/report") return task;
+    if (endpoint.endsWith("/submissions")) return { items: [{
+      id: "first", summary: "保留旧列顺序", submitted_by: "worker", task_revision: 2,
+    }] };
+    if (endpoint.endsWith("/verifications")) return { items: [{
+      id: "check", submission_id: "first", verifier_id: "user", outcome: "passed", evidence: "已核对旧样例", task_revision: 2,
+    }] };
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  const trigger = await screen.findByRole("button", { name: "核对样例 · 已提交" });
+  expect(screen.queryByLabelText("任务目标")).toBeNull();
+  fireEvent.click(trigger);
+  expect(screen.getByRole("region", { name: "任务详情" })).toHaveFocus();
+  fireEvent.click(await screen.findByText("提交、验证与验收"));
+  const submission = within(screen.getByRole("region", { name: "提交记录" }));
+  expect(await submission.findByText("保留旧列顺序")).toBeVisible();
+  const check = within(screen.getByRole("region", { name: "独立验证" }));
+  expect(await check.findByText("通过", { selector: "dd" })).toBeVisible();
+  expect(check.getByText("已核对旧样例")).toBeVisible();
+  const review = within(screen.getByRole("region", { name: "人工验收" }));
+  expect(await review.findByText("尚无人工验收。")).toBeVisible();
+  expect(review.getByRole("button", { name: "确认人工验收" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "返回任务列表" }));
+  expect(trigger).toHaveFocus();
+  expect(screen.queryByRole("region", { name: "任务详情" })).toBeNull();
+});
+
 it.each([
   { title: "尚未提交", status: "open", submissions: [] },
   { title: "已提交文字报告", status: "submitted", submissions: [{ id: "submission", summary: "仅文字报告", task_revision: 1 }] },
@@ -19,6 +53,7 @@ it.each([
     return { items: [] };
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: downstream.title } });
   fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "核对上游报告" } });
@@ -62,6 +97,7 @@ it.each([
     return { items: [] };
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "下游检查" } });
   fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "保留第一版" } });
@@ -83,7 +119,7 @@ it.each([
   const select = form.getByLabelText(versionLabel);
   fireEvent.change(select, { target: { value: version.value } });
   fireEvent.click(screen.getByRole("button", { name: "下一页" }));
-  await screen.findByRole("button", { name: "旧任务 · 进行中" });
+  expect(await form.findByRole("option", { name: "旧任务" })).toBeVisible();
   expect(form.getByLabelText("上游任务")).toHaveValue("upstream");
   expect(select).toHaveValue(version.value);
   fireEvent.change(form.getByLabelText("依赖就绪条件"), { target: { value: "submitted" } });

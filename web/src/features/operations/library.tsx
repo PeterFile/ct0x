@@ -1,4 +1,5 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
+import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import type {
   Artifact, ArtifactContent, ArtifactDiff, ArtifactReadGrant, ArtifactReadGrantInput, ArtifactVersion, Channel, Decision,
@@ -7,7 +8,7 @@ import type {
 } from "../../api/types";
 import {
   artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, query, scopedQuery, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  projectPath, query, RecordView, scopedQuery, Search, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
 import { ArtifactPreview } from "../chat/MessageContent";
@@ -17,28 +18,25 @@ type ViewProps = { context: PanelContext; write: Write };
 export function Artifacts({ context, write }: ViewProps) {
   const path = channelPath(context.scope as Scope) + "/artifacts";
   const artifacts = usePage<Artifact>(context, path);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | null>();
   const artifact = artifacts.data?.items.find(item => item.id === selected);
-  return <>
-    {write.feedback}
-    <ArtifactReadGrants context={context} write={write} />
-    <div className="ops-split">
-      <section aria-label="成果列表">
-        <Data {...artifacts}>
-          <PickList items={artifacts.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-            render={item => item.name} empty="当前频道没有成果。" />
-          {artifacts.controls}
-        </Data>
-        <button type="button" onClick={() => setSelected(undefined)}>发布新成果</button>
-      </section>
-      <section aria-label={artifact ? "成果详情" : "发布成果"}>
-        <Fragment key={artifact?.id ?? "new"}>
-          {artifact && <ArtifactVersions artifact={artifact} path={path} context={context} write={write} />}
-          <ArtifactPublisher artifact={artifact} path={path} write={write} />
-        </Fragment>
-      </section>
-    </div>
-  </>;
+  return <RecordView listLabel="成果列表" detailLabel={selected ? "成果详情" : "发布成果"} createLabel="发布新成果"
+    selected={selected} onSelect={setSelected} list={<>
+      <Data {...artifacts}>
+        <PickList icon="file" items={artifacts.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
+          render={item => item.name} empty="当前频道没有成果。" />
+        {artifacts.controls}
+      </Data>
+      <ArtifactReadGrants context={context} write={write} />
+    </>}>
+    {selected === null ? <ArtifactPublisher path={path} write={write} onPublished={result => {
+      artifacts.first();
+      setSelected(result.artifact_id);
+    }} /> : <Data {...artifacts}>
+      {artifact ? <ArtifactVersions key={artifact.id} artifact={artifact} path={path} context={context} write={write} /> :
+        <p>当前页没有此成果，请返回列表重新选择。</p>}
+    </Data>}
+  </RecordView>;
 }
 
 function ArtifactReadGrants({ context, write }: ViewProps) {
@@ -48,7 +46,7 @@ function ArtifactReadGrants({ context, write }: ViewProps) {
   return <details onToggle={event => {
     if (event.currentTarget.open) setOpened(true);
   }}>
-    <summary>本频道的成果读取授权</summary>
+    <summary><Icon name="grants" size={18} />本频道的成果读取授权</summary>
     {opened && <section><Data {...grants}>
       {grants.data?.items.length ? grants.data.items.map(grant => <article key={grant.id}>
         <Facts rows={[
@@ -62,7 +60,7 @@ function ArtifactReadGrants({ context, write }: ViewProps) {
           ["接收成员 ID", grant.recipient_member_id],
         ]} />
         {grant.status === "active" && <div className="ops-actions">
-          <button type="button" disabled={write.busy} onClick={() => void write.send<ArtifactReadGrant>(
+          <button type="button" className="danger" disabled={write.busy} onClick={() => void write.send<ArtifactReadGrant>(
             path + "/" + id(grant.id), "DELETE", null, "成果读取授权已撤回。")}>撤回读取授权</button>
         </div>}
       </article>) : <p>此页没有显式读取授权。</p>}
@@ -71,7 +69,9 @@ function ArtifactReadGrants({ context, write }: ViewProps) {
   </details>;
 }
 
-function ArtifactPublisher({ artifact, path, write }: { artifact?: Artifact; path: string; write: Write }) {
+function ArtifactPublisher({ artifact, path, write, onPublished }: {
+  artifact?: Artifact; path: string; write: Write; onPublished?: (result: ArtifactVersion) => void;
+}) {
   const [draft, setDraft] = useState<{ base: string; expanded: boolean }>();
   const form = <Form onSubmit={async data => {
     if (artifact && !draft) return;
@@ -83,17 +83,18 @@ function ArtifactPublisher({ artifact, path, write }: { artifact?: Artifact; pat
       ? "已发布成果。"
       : "版本冲突。已保留你的版本，可在版本列表中查看和比较。");
     if (result && draft) setDraft(undefined);
+    if (result) onPublished?.(result);
   }}>
     <Field label="成果名称" name="name" initial={artifact?.name} disabled={write.busy} required />
     <Field label="成果正文" name="content" disabled={write.busy} multiline required />
     <Submit label={artifact ? "发布成果版本" : "发布成果"} busy={write.busy} />
   </Form>;
 
-  if (!artifact) return <details open><summary>发布成果</summary>{form}</details>;
+  if (!artifact) return form;
   return <>
     <button type="button" aria-expanded={draft?.expanded ?? false} onClick={() => setDraft(current => current
       ? { ...current, expanded: !current.expanded }
-      : { base: artifact.current_version_id, expanded: true })}>发布新版本</button>
+      : { base: artifact.current_version_id, expanded: true })}><Icon name="plus" size={16} /> 发布新版本</button>
     {draft && <div hidden={!draft.expanded}>{form}</div>}
   </>;
 }
@@ -123,18 +124,33 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
   const diff = useRead<ArtifactDiff>(context, versionEndpoint && comparison?.target === version ?
     query(versionEndpoint + "/diff", { against: comparison.base }) : undefined);
   return <>
-    <h3>{artifact.name}</h3>
+    <h3 className="ops-subject"><Icon name="file" size={26} />{artifact.name}</h3>
+    <ArtifactPublisher artifact={artifact} path={path} write={write} />
     <Data {...versions}>
-      <PickList items={versions.data?.items ?? []} selected={version} onPick={item => setSelected(item.id)}
-        render={item => item.id === artifact.current_version_id ? `当前版本 · ${artifactVersionLabel(item)}` : artifactVersionLabel(item)}
-        empty="尚无版本。" />
+      <div className="ops-versions">
+        <PickList items={versions.data?.items ?? []} selected={version} onPick={item => setSelected(item.id)}
+          render={item => item.id === artifact.current_version_id ? `当前版本 · ${artifactVersionLabel(item)}` : artifactVersionLabel(item)}
+          empty="尚无版本。" />
+      </div>
       {versions.controls}
     </Data>
     {version && <Data {...content}>{content.data && <>
-      {versionEndpoint && context.onAttachToChat && <button type="button" onClick={() => {
-        if (content.data) context.onAttachToChat?.(artifactChatLink(artifact.name, content.data, versionEndpoint));
-      }}>引用到聊天</button>}
-      <details>
+      {content.data.encoding === "utf-8" && <>
+        <h4>版本正文</h4>
+        <pre>{content.data.content}</pre>
+      </>}
+      {versionEndpoint && (context.onAttachToChat || content.data.encoding !== "utf-8") && <div className="button-row">
+        {context.onAttachToChat && <button type="button" onClick={() => {
+          if (content.data) context.onAttachToChat?.(artifactChatLink(artifact.name, content.data, versionEndpoint));
+        }}><Icon name="reply" size={16} /> 引用到聊天</button>}
+        {content.data.encoding !== "utf-8" && <button type="button" onClick={() => setPreviewVersion(version)}>
+          <Icon name="expand" size={16} /> 预览或下载
+        </button>}
+      </div>}
+      {versionEndpoint && previewVersion === version && content.data.encoding !== "utf-8" && <ArtifactPreview key={version}
+        reference={{ url: versionEndpoint + "/content", name: artifact.name }}
+        content={content.data} onClose={() => setPreviewVersion(undefined)} />}
+      <details className="technical-facts">
         <summary>版本证据</summary>
         <Facts rows={[
           ["编辑基版", content.data.version.expected_version_id],
@@ -144,15 +160,6 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
           ["来源操作", content.data.version.source_operation_id],
         ]} />
       </details>
-      {content.data.encoding === "utf-8" ? <>
-        <h4>版本正文</h4>
-        <pre>{content.data.content}</pre>
-      </> : versionEndpoint && <>
-        <button type="button" onClick={() => setPreviewVersion(version)}>预览或下载</button>
-        {previewVersion === version && <ArtifactPreview key={version}
-          reference={{ url: versionEndpoint + "/content", name: artifact.name }}
-          content={content.data} onClose={() => setPreviewVersion(undefined)} />}
-      </>}
     </>}</Data>}
     {!!version && !!versions.data?.items.some(item => item.id !== version) && <Form key={version} onSubmit={data =>
       setComparison({ target: version, base: value(data, "against") })}>
@@ -168,7 +175,7 @@ function ArtifactVersions({ artifact, path, context, write }: ViewProps & { arti
         setSharing(true);
       }
     }}>
-      <summary>授权读取此版本</summary>
+      <summary><Icon name="grants" size={18} />授权读取此版本</summary>
       {sharing && <ShareArtifactVersion key={version} artifactId={artifact.id} version={version} context={context} write={write} />}
     </details>}
   </>;
@@ -212,29 +219,25 @@ const sources = { builtin: "内置", user: "用户安装", native: "CLI 原生",
 export function Skills({ context, write }: ViewProps) {
   const path = "/api/v1/skills";
   const [keyword, setKeyword] = useState("");
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | null>();
   const skills = usePage<SkillSnapshot>(context, query(path, {
     project_id: context.scope?.project_id, channel_id: context.scope?.channel_id, q: keyword,
   }));
   const detail = useRead<SkillSnapshot>(context, selected ? scopedQuery(path + "/" + id(selected), context.scope) : undefined);
   const skill = detail.data;
-  return <div className="ops-split">
-    <section aria-label="技能列表">
-      <Form onSubmit={data => { setKeyword(value(data, "q")); setSelected(undefined); }}>
-        <Field label="技能关键词" name="q" />
-        <Submit label="搜索技能" busy={false} />
-      </Form>
+  return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
+    selected={selected} onSelect={setSelected} list={<>
+      <Search label="技能关键词" action="搜索技能" keyword={keyword} onSearch={q => { setKeyword(q); setSelected(undefined); }} />
       <Data {...skills}>
-        <PickList items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-          render={item => `${item.name} · ${sources[item.source]}${item.source_missing ? " · 已归档" : item.conflict ? " · 名称冲突" : ""}`}
+        <PickList icon="skills" items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
+          render={item => <>{item.name} <small>· {sources[item.source]}{item.source_missing ? " · 已归档" : item.conflict ? " · 名称冲突" : ""}</small></>}
           empty="没有匹配的技能。" />
         {skills.controls}
       </Data>
-      {context.scope?.channel_id && <button type="button" onClick={() => setSelected(undefined)}>新建技能草稿</button>}
-    </section>
-    <section aria-label="技能详情">
+      {!context.scope?.channel_id && <p className="muted">打开频道后可保存技能草稿。</p>}
+    </>}>
       {selected ? <Data {...detail}>{skill && <>
-        <h3>{skill.name}</h3><p>{skill.description}</p>
+        <h3 className="ops-subject"><Icon name="skills" size={24} />{skill.name}</h3><p>{skill.description}</p>
         {skill.source_missing && <p>此版本需按快照 ID 加载。</p>}
         <Facts rows={[
           ["来源", sources[skill.source]], ["兼容环境", skill.compatibility],
@@ -268,37 +271,34 @@ export function Skills({ context, write }: ViewProps) {
         <Field name="name" label="技能名称" required />
         <Field name="content" label="SKILL.md 正文" multiline required />
         <Submit label="保存频道技能草稿" busy={write.busy} />
-      </Form> : <p>选择技能查看正文。打开频道后可保存技能草稿。</p>}
-    </section>
-  </div>;
+      </Form> : null}
+  </RecordView>;
 }
 
 export function Experiences({ context, write }: ViewProps) {
   const scope = context.scope as Scope;
   const path = projectPath(scope) + "/project-experiences";
   const [keyword, setKeyword] = useState("");
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | null>();
   const experiences = usePage<ProjectExperience>(context, query(path, { channel_id: scope.channel_id, q: keyword }));
   const item = experiences.data?.items.find(experience => experience.id === selected);
-  return <div className="ops-split">
-    <section aria-label="经验列表">
-      <Form onSubmit={data => { setKeyword(value(data, "q")); setSelected(undefined); }}>
-        <Field label="问题、组件或版本" name="q" />
-        <Submit label="搜索项目经验" busy={false} />
-      </Form>
+  return <RecordView listLabel="经验列表" detailLabel="经验详情" createLabel={scope.channel_id ? "新建经验" : undefined}
+    selected={selected} onSelect={setSelected} list={<>
+      <Search label="问题、组件或版本" action="搜索项目经验" keyword={keyword} onSearch={q => { setKeyword(q); setSelected(undefined); }} />
       <Data {...experiences}>
-        <PickList items={experiences.data?.items ?? []} selected={selected} onPick={record => setSelected(record.id)}
-          render={record => `${record.problem} · ${record.applicable_version}${record.retired_at ? " · 已停用" : ""}`} empty="没有匹配的项目经验。" />
+        <PickList icon="experiences" items={experiences.data?.items ?? []} selected={selected} onPick={record => setSelected(record.id)}
+          render={record => <>{record.problem} <small>· {record.applicable_version}{record.retired_at ? " · 已停用" : ""}</small></>}
+          empty="没有匹配的项目经验。" />
         {experiences.controls}
       </Data>
-      {scope.channel_id && <button type="button" onClick={() => setSelected(undefined)}>新建经验</button>}
-    </section>
-    <section aria-label="经验详情">
-      {item ? <ExperienceDetails key={item.id} item={item} path={path} context={context} write={write} /> : scope.channel_id ?
-        <NewExperience context={context} write={write} scope={scope} path={path}
-          onSaved={record => { setKeyword(""); setSelected(record.id); }} /> : <p>打开来源频道后登记经验。</p>}
-    </section>
-  </div>;
+      {!scope.channel_id && <p className="muted">打开来源频道后登记经验。</p>}
+    </>}>
+    {selected === null && scope.channel_id ? <NewExperience context={context} write={write} scope={scope} path={path}
+      onSaved={record => { experiences.first(); setKeyword(""); setSelected(record.id); }} /> : <Data {...experiences}>
+      {item ? <ExperienceDetails key={item.id} item={item} path={path} context={context} write={write} /> :
+        <p>当前页没有此经验，请返回列表重新选择。</p>}
+    </Data>}
+  </RecordView>;
 }
 
 function NewExperience({ context, write, scope, path, onSaved }: ViewProps & {
@@ -460,7 +460,7 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
     </button>;
   }
   return <>
-    <h3>{item.problem}</h3><p>{item.decision}</p>
+    <h3 className="ops-subject"><Icon name="experiences" size={24} />{item.problem}</h3><p className="ops-prose">{item.decision}</p>
     <Facts rows={[
       ["适用组件", item.component], ["适用版本", item.applicable_version], ["适用条件", item.conditions],
       ["原始消息", sourceMessage("查看原始消息", item.original_message_id)],
@@ -475,7 +475,7 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
       ["停用任务", retired?.task_id], ["停用提交", retired?.submission_id], ["停用验收", retired?.review_id],
       ["替代成果", retired?.artifact?.artifact_id], ["替代成果版本", retired?.artifact?.version_id],
     ]} />
-    {!item.retired_at && <details><summary>停用经验</summary>
+    {!item.retired_at && <details><summary className="danger">停用经验</summary>
       <Form onSubmit={data => {
         const body: RetireExperienceInput = {
           retirement_message_id: value(data, "retirement_message_id"), replacement_version: optional(data, "replacement_version"),
@@ -486,7 +486,7 @@ function ExperienceDetails({ item, path, context, write }: ViewProps & { item: P
         <ExperienceMessages scope={scope} context={context} retiring />
         <Field label="替代版本" name="replacement_version" required={linkedRetirement} />
         <ProvenanceFields scope={scope} context={context} retiring onLinkedChange={setLinkedRetirement} />
-        <Submit label="确认停用经验" busy={write.busy} />
+        <Submit label="确认停用经验" busy={write.busy} tone="danger" />
       </Form>
     </details>}
     <ShareExperience item={item} scope={scope} path={path} context={context} write={write} />

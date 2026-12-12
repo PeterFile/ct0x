@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "../../Icon";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { sendTerminalControl } from "../../api/client";
@@ -18,6 +19,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
   const runs = useRead<TerminalRun[]>(context, path);
   const [selected, select] = useState<string>();
   const [observed, observe] = useState<TerminalRun>();
+  const main = useRef<HTMLElement>(null);
   const providers = catalog.data?.filter(provider => provider.transport === "pty") ?? [];
   const options = providers.filter(provider => provider.install === "installed")
     .map(provider => [provider.id, provider.name] as const);
@@ -39,39 +41,45 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
   }
 
   return <div className="terminal-layout">
-    <aside className="terminal-sidebar" aria-label="终端运行记录">
-      <Data data={catalog.data} error={catalog.error}>
-        {options.length > 0 ? <Form onSubmit={start}>
-          <Select label="终端程序" name="provider" options={options} required />
-          <Submit label="启动终端" busy={write.busy} />
-        </Form> : <p className="muted">暂无可用的终端程序。</p>}
-      </Data>
-      <Data data={runs.data} error={runs.error}>
-        {items.length ? <ul className="ops-pick terminal-list">
-          {items.map(run => <li key={run.id}><button type="button" aria-pressed={viewed?.id === run.id}
-            onClick={() => select(run.id)}>
-            <span>{name(run)}</span><span className="terminal-run-label">{terminalStates[run.state]}</span>
-            <time dateTime={run.created_at}>{new Date(run.created_at).toLocaleString("zh-CN")}</time>
-          </button></li>)}
-        </ul> : <p className="muted">本频道暂无终端运行。</p>}
-      </Data>
-    </aside>
-    {viewed && <section className="terminal-main" aria-label="当前终端">
+    <Data data={catalog.data} error={catalog.error}>
+      {options.length > 0 ? <Form onSubmit={start}>
+        <Select label="终端程序" name="provider" options={options} required />
+        <Submit label="启动终端" busy={write.busy} />
+      </Form> : <p className="muted">暂无可用的终端程序。</p>}
+    </Data>
+    {viewed && <section ref={main} className="terminal-main" aria-label="当前终端">
       <header className="terminal-toolbar">
         <div>
-          <h3>{name(viewed)}</h3>
-          <p role="status">{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` · 退出码 ${viewed.exit_code}`}</p>
+          <h3><Icon name="terminal" size={18} /> {name(viewed)}</h3>
+          <p role="status" data-state={viewed.state}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` · 退出码 ${viewed.exit_code}`}</p>
           {viewed.reason && <p className="muted">{viewed.reason}</p>}
         </div>
         <div className="button-row">
           {(viewed.state === "running" || viewed.state === "starting" || viewed.state === "unknown") &&
-            <button type="button" disabled={write.busy} onClick={() => void command("cancel")}>取消运行</button>}
+            <button type="button" className="danger" disabled={write.busy} onClick={() => void command("cancel")}>取消运行</button>}
           {viewed.state === "unknown" &&
             <button type="button" disabled={write.busy} onClick={() => void command("reconcile")}>核对退出状态</button>}
         </div>
       </header>
       <TerminalSurface key={url} url={url} run={viewed} onRun={observe} />
     </section>}
+    <aside className="terminal-sidebar" aria-label="终端运行记录">
+      <Data data={runs.data} error={runs.error}>
+        {items.length ? <>
+          <h4>终端运行记录</h4>
+          <ul className="terminal-list">
+            {items.map(run => <li key={run.id}><button type="button" aria-pressed={viewed?.id === run.id}
+              onClick={() => {
+                select(run.id);
+                main.current?.scrollIntoView?.({ block: "start" });
+              }}>
+              <span>{name(run)}</span><span data-state={run.state}>{terminalStates[run.state]}</span>
+              <time dateTime={run.created_at}>{new Date(run.created_at).toLocaleString("zh-CN")}</time>
+            </button></li>)}
+          </ul>
+        </> : <p className="ops-empty"><Icon name="terminal" size={32} />本频道暂无终端运行。</p>}
+      </Data>
+    </aside>
   </div>;
 }
 
@@ -107,7 +115,7 @@ function TerminalSurface({ url, run, onRun }: { url: string; run: TerminalRun; o
     const terminal = new Terminal({
       rows: 24, cols: 80, scrollback: 500, cursorBlink: false, screenReaderMode: true,
       fontFamily: 'ui-monospace, "SFMono-Regular", Consolas, monospace',
-      theme: { background: "#171c23", foreground: "#edf2f7", cursor: "#e6b578" },
+      theme: { background: "#121214", foreground: "#e3e3e7", cursor: "#a4adff" },
       windowOptions: {},
     });
     const fit = new FitAddon();

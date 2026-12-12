@@ -50,6 +50,7 @@ it("在授权表单中浏览、取消、选择和显式提交多个目录", asyn
   };
 
   render(<OperationsPanel scope={scope} section="grants" members={members} request={request} revision={0} />);
+  fireEvent.click(screen.getByRole("button", { name: "新增目录授权" }));
 
   function openPicker() {
     fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
@@ -85,6 +86,7 @@ it("在授权表单中浏览、取消、选择和显式提交多个目录", asyn
   await screen.findByRole("region", { name: "目录授权详情" });
   expect(write).toHaveBeenNthCalledWith(1, grantsPath, "POST", { member_id: "member", root: readPath, scope: "read_only" });
 
+  fireEvent.click(screen.getByRole("button", { name: "返回已登记的目录" }));
   fireEvent.click(screen.getByRole("button", { name: "新增目录授权" }));
   await choose(openPicker(), "交付");
   fireEvent.change(screen.getByLabelText("访问范围"), { target: { value: "read_write" } });
@@ -94,6 +96,8 @@ it("在授权表单中浏览、取消、选择和显式提交多个目录", asyn
 
   dialog = openPicker();
   await within(dialog).findByText(writePath);
+  fireEvent.change(within(dialog).getByLabelText("绝对路径"), { target: { value: reviewPath } });
+  expect(within(dialog).getByRole("button", { name: "选择当前目录" })).toBeDisabled();
   fireEvent.click(within(dialog).getByRole("button", { name: "个人目录" }));
   await choose(dialog, "核对");
   expect(write).toHaveBeenCalledTimes(2);

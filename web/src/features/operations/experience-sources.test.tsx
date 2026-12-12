@@ -64,6 +64,7 @@ it("从频道内可见原话选择经验来源，并跨页保留已选消息", a
     ["POST " + path]: { ...item, confirmation_message_id: approval.id },
   });
   render(<OperationsPanel section="experiences" scope={scope} members={[]} revision={0} request={request as ApiRequest} />);
+  fireEvent.click(screen.getByRole("button", { name: "新建经验" }));
   fireEvent.change(screen.getByLabelText("问题"), { target: { value: item.problem } });
   fireEvent.change(screen.getByLabelText("确认的结论"), { target: { value: item.decision } });
   fireEvent.change(screen.getByLabelText("适用组件"), { target: { value: item.component } });

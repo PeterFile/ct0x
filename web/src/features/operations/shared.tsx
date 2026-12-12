@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Icon, type IconName } from "../../Icon";
+import { Avatar } from "../../Avatar";
 import type { ArtifactRef, Decision, ErrorResponse, Member, Page, Scope, Task } from "../../api/types";
 
 type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
@@ -95,7 +97,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
       {cursor && <button type="button" onClick={() => setPage({ path, before: cursor })}>下一页</button>}
     </div>
   ) : null;
-  return { data, error: result.error, controls };
+  return { data, error: result.error, controls, first: () => setPage(undefined) };
 }
 
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
@@ -140,8 +142,8 @@ export function Data({ data, error, children }: { data: unknown; error?: string;
   </>;
 }
 
-export function Submit({ label, busy }: { label: string; busy: boolean }) {
-  return <button type="submit" disabled={busy}>{label}</button>;
+export function Submit({ label, busy, tone }: { label: string; busy: boolean; tone?: "danger" | "accept" }) {
+  return <button type="submit" className={tone} disabled={busy}>{label}</button>;
 }
 
 export function Form({ onSubmit, children }: { onSubmit: (data: FormData) => unknown; children: ReactNode }) {
@@ -154,6 +156,17 @@ export function Form({ onSubmit, children }: { onSubmit: (data: FormData) => unk
 
 export const value = (data: FormData, name: string) => String(data.get(name) ?? "").trim();
 export const optional = (data: FormData, name: string) => value(data, name) || undefined;
+
+export function Search({ label, action, keyword, onSearch }: {
+  label: string; action: string; keyword: string; onSearch: (keyword: string) => void;
+}) {
+  return <div className="ops-search">
+    <Form onSubmit={data => onSearch(value(data, "q"))}>
+      <input key={keyword} aria-label={label} placeholder={label} name="q" defaultValue={keyword} />
+      <button type="submit" className="icon-button" aria-label={action} title={action}><Icon name="search" size={18} /></button>
+    </Form>
+  </div>;
+}
 
 export function Field({ label, name, initial, required, multiline, disabled }: {
   label: string; name: string; initial?: string; required?: boolean; multiline?: boolean; disabled?: boolean;
@@ -195,14 +208,62 @@ export function TechnicalFacts({ rows }: Parameters<typeof Facts>[0]) {
   return <details className="technical-facts"><summary>查看技术标识</summary><Facts rows={rows} /></details>;
 }
 
-export function PickList<T extends { id: string }>({ items, selected, onPick, render, empty }: {
-  items: T[]; selected?: string; onPick: (item: T) => void; render: (item: T) => ReactNode; empty: string;
+export function RecordAuthor({ members, id, at, label }: { members: Member[]; id: string; at: string; label: string }) {
+  const user = id === "user";
+  return <header className="ops-author">
+    <Avatar id={id} kind={user ? "user" : "member"} size={28} />
+    <strong>{user ? "本地用户" : members.find(member => member.id === id)?.name || "成员不可见"}</strong>
+    <small>{label}</small>
+    {at && <time title={at} dateTime={at}>{new Date(at).toLocaleString("zh-CN")}</time>}
+  </header>;
+}
+
+export function RecordView({ listLabel, detailLabel, createLabel, selected, onSelect, list, children }: {
+  listLabel: string; detailLabel: string; createLabel?: string; selected?: string | null;
+  onSelect: (value?: string | null) => void; list: ReactNode; children: ReactNode;
+}) {
+  const listRef = useRef<HTMLElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const previous = useRef(selected);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (previous.current === selected) return;
+    previous.current = selected;
+    const target = selected !== undefined ? detailRef.current : trigger.current?.isConnected ? trigger.current : listRef.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: selected !== undefined ? "start" : "nearest" });
+  }, [selected]);
+  return <div className="ops-split" data-selected={selected !== undefined}>
+    <section className="ops-index" aria-label={listLabel} tabIndex={-1} ref={listRef}
+      onClickCapture={event => { trigger.current = (event.target as Element).closest("button"); }}>
+      <div className="page-heading">
+        <h3>{listLabel}</h3>
+        {createLabel && <button type="button" className="primary" onClick={() => onSelect(null)}>
+          <Icon name="plus" size={16} /> {createLabel}
+        </button>}
+      </div>
+      {list}
+    </section>
+    {selected !== undefined && <section className="ops-detail" aria-label={detailLabel} tabIndex={-1} ref={detailRef}>
+      <button type="button" className="ops-return" onClick={() => onSelect(undefined)}>
+        <Icon name="back" size={16} /> 返回{listLabel}
+      </button>
+      {selected === null && <h3>{createLabel}</h3>}
+      {children}
+    </section>}
+  </div>;
+}
+
+export function PickList<T extends { id: string }>({ items, selected, onPick, render, empty, icon }: {
+  items: T[]; selected?: string | null; onPick: (item: T) => void; render: (item: T) => ReactNode; empty: string; icon?: IconName;
 }) {
   return items.length ? <ul className="ops-pick">
     {items.map(item => <li key={item.id}><button type="button" aria-pressed={selected === item.id} onClick={() => onPick(item)}>
-      {render(item)}
+      {icon && <Icon name={icon} />}
+      <span>{render(item)}</span>
+      <Icon name="back" size={16} />
     </button></li>)}
-  </ul> : <p>{empty}</p>;
+  </ul> : <p className="ops-empty">{icon && <Icon name={icon} size={30} />}{empty}</p>;
 }
 
 export function artifactRef(data: FormData): ArtifactRef | undefined {
