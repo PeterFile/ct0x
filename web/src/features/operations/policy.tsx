@@ -190,7 +190,7 @@ function WorkspaceAccess({ context, write, grants }: ViewProps & { grants: Works
   const grant = active.find(item => item.id === selected);
   if (!active.length) return null;
   return <details>
-    <summary>工作区访问</summary>
+    <summary><Icon name="folder" size={18} />工作区访问</summary>
     <RecordView listLabel="生效中的访问权限" detailLabel="撤销访问" selected={grant?.id} onSelect={setSelected}
       list={<PickList items={active} selected={grant?.id} onPick={item => setSelected(item.id)} icon="folder" empty="暂无工作区访问权限"
         render={item => <>
