@@ -1,0 +1,54 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { AgentProfile, Member } from "../../api/types";
+import { Members, Profiles } from "./People";
+
+const created_at = "2026-12-03T12:00:00Z";
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("在成员头像上用键盘打开菜单、返回原头像并按身份选择接收者", () => {
+  const member: Member = {
+    project_id: "p", channel_id: "c", id: "a", name: "林青", role: "开发", status: "active", join_kind: "manual", created_at,
+  };
+  const mention = vi.fn();
+  render(<Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={mention}
+    members={[{ ...member, id: "b", role: "复核", status: "left" }, member]} />);
+  expect(screen.getByRole("button", { name: "成员头像 林青 · 复核" })).toBeDisabled();
+  const trigger = screen.getByRole("button", { name: "成员头像 林青 · 开发" });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "F10", shiftKey: true });
+  const action = screen.getByRole("menuitem", { name: "设为消息接收者" });
+  fireEvent.scroll(window);
+  expect(action).toHaveFocus();
+  fireEvent.keyDown(action, { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "设为消息接收者" }));
+  expect(mention).toHaveBeenCalledWith("a");
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("编辑模板时分别保存工具权限和所需目录授权", async () => {
+  const profile: AgentProfile = {
+    id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",
+    permission_requirements: ["read_only"], tools: ["search_history"], created_at, updated_at: created_at,
+  };
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(profile));
+  vi.stubGlobal("fetch", save);
+  const onMutation = vi.fn();
+  render(<Profiles profiles={[profile]} providers={[]} onMutation={onMutation} />);
+  fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
+  fireEvent.click(screen.getByText("工具权限"));
+  expect(screen.getByRole("checkbox", { name: "搜索历史" })).toBeChecked();
+  fireEvent.click(screen.getByRole("checkbox", { name: "读取频道" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "只读" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "读写" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
+  await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
+  const [path, init] = save.mock.calls[0];
+  expect(path).toBe("/api/v1/agent-profiles/template");
+  expect(init.method).toBe("PUT");
+  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["read_channel", "search_history"], permission_requirements: ["read_write"] });
+});

@@ -1,8 +1,11 @@
 import { useState } from "react";
+import { Icon } from "../../Icon";
 import { errorText, pendingWrites, request } from "../../api/client";
 import type { Write } from "../../api/client";
 import type { AnswerInput, MessageInput } from "../../api/types";
+import "./journal.css";
 
+const actions = { POST: "提交", PATCH: "修改", PUT: "保存", DELETE: "删除" };
 const resources: [string, string][] = [
   ["projects", "项目"], ["channels", "频道"], ["members", "成员"], ["agent-profiles", "预设模板"],
   ["messages", "消息"], ["answer", "待决答复"], ["policy", "策略"],
@@ -27,24 +30,45 @@ function summary(write: Write) {
 export function Journal({ onRetry }: { onRetry: (write: Write, result: unknown) => void }) {
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState("");
+  const [receipt, setReceipt] = useState("");
   const writes = pendingWrites();
 
-  return <div className="workspace-page ws-stack">
-    <h1>待确认写入</h1>
+  async function retry(write: Write) {
+    setBusy(write.key);
+    setFailure("");
+    setReceipt("");
+    try {
+      const result = await request(write.path, write);
+      setReceipt(`已收到${describe(write)}请求的回执。`);
+      onRetry(write, result);
+    } catch (error) { setFailure(errorText(error)); }
+    finally { setBusy(""); }
+  }
+
+  return <div className="workspace-page ws-stack write-journal">
+    <h1><Icon name="journal" size={24} />待确认写入</h1>
     {failure && <p role="alert">{failure}</p>}
-    {!writes.length && <p className="muted">暂无待确认写入</p>}
-    {writes.map(write => <article key={write.key} className="person-card">
-      <h3>{describe(write)}</h3>
-      {summary(write) && <p>{summary(write)}</p>}
-      <button disabled={!!busy} onClick={async () => {
-        setBusy(write.key);
-        setFailure("");
-        try {
-          const result = await request(write.path, write);
-          onRetry(write, result);
-        } catch (error) { setFailure(errorText(error)); }
-        finally { setBusy(""); }
-      }}>{busy === write.key ? "确认中…" : "重试原请求"}</button>
-    </article>)}
+    {receipt && <p role="status"><Icon name="check" size={16} /> {receipt}</p>}
+    {!writes.length ? <div className="write-empty">
+      <Icon name="inbox" size={40} />
+      <p>暂无待确认写入</p>
+    </div> : <>
+      <p className="muted">以下请求尚未收到确认。重试会使用原请求的内容和标识。</p>
+      <div className="write-list">
+        {writes.map(write => {
+          const detail = summary(write);
+          return <article key={write.key} className="write-row">
+            <Icon name={write.method === "DELETE" ? "trash" : "journal"} size={20} />
+            <div>
+              <h2>{describe(write)}<span>{actions[write.method]}</span></h2>
+              {detail && <p>{detail}</p>}
+            </div>
+            <button className={write.method === "DELETE" ? "danger" : undefined} disabled={!!busy} onClick={() => void retry(write)}>
+              {busy === write.key ? "确认中…" : "重试原请求"}
+            </button>
+          </article>;
+        })}
+      </div>
+    </>}
   </div>;
 }

@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { Fragment, useId, useState } from "react";
+import { Avatar, identityColor } from "../../Avatar";
+import { Icon } from "../../Icon";
 import { MemberAvatar } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
 import type { AgentProfile, GrantScope, Member, MemberInput, MemberToolName, ProfileInput, ProviderStatus } from "../../api/types";
+import "./people.css";
 
 const tools: ReadonlyArray<[MemberToolName, string]> = [
   ["list_members", "查看成员"], ["create_member", "创建成员"], ["send_message", "发送消息"],
@@ -22,16 +25,24 @@ export function profileOptions(profiles: AgentProfile[] = []) {
   return profiles.filter(profile => !profile.archived_at).map(profile => [profile.id, profile.name] as const);
 }
 
-function Fields({ item, providers }: { item?: MemberInput | ProfileInput; providers: ProviderStatus[] }) {
+const grants: Record<GrantScope, string> = { read_only: "只读", read_write: "读写" };
+
+function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileInput; providers: ProviderStatus[]; focusName: boolean }) {
+  const providerList = useId();
   return <>
-    <label>名称<input name="name" defaultValue={item?.name} /></label>
+    <label>名称<input name="name" autoFocus={focusName} defaultValue={item?.name} /></label>
     <label>角色<textarea name="role" defaultValue={item?.role} rows={2} /></label>
-    <label>运行器<input name="provider" defaultValue={item?.provider_id} list="member-providers" /></label>
-    <datalist id="member-providers">{providers.filter(provider => provider.transport !== "pty" || provider.pty_agent).map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</datalist>
+    <label>运行器<input name="provider" defaultValue={item?.provider_id} list={providerList} /></label>
+    <datalist id={providerList}>{providers.filter(provider => provider.transport !== "pty" || provider.pty_agent).map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</datalist>
     <label>模型<input name="model" defaultValue={item?.model} /></label>
     <label>推理级别<input name="thinking" defaultValue={item?.thinking_level} /></label>
     <label>技能（以逗号或换行分隔）<textarea name="skills" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
-    <details><summary>工具权限</summary><div className="choice-grid">{tools.map(([tool, label]) => <label key={tool}><input type="checkbox" name="tools" value={tool} defaultChecked={item?.tools?.includes(tool)} /> {label}</label>)}</div></details>
+    <details className="people-tools">
+      <summary>工具权限</summary>
+      <div className="people-switches">{tools.map(([tool, label]) => <label key={tool}>
+        {label}<input type="checkbox" name="tools" value={tool} defaultChecked={item?.tools?.includes(tool)} />
+      </label>)}</div>
+    </details>
   </>;
 }
 
@@ -78,11 +89,16 @@ export function Members({ path, members, profiles, providers, error, onMention, 
     finally { setBusy(false); }
   }
 
-  return <div className="ws-stack">
-    <button onClick={() => open("create")}>添加成员</button>
+  const active = members.filter(member => member.status === "active");
+  const former = members.filter(member => member.status === "left");
+
+  return <div className="member-directory">
+    {!editor && <button className="member-add" disabled={busy} onClick={() => open("create")}>
+      <Icon name="invite" size={18} />添加成员
+    </button>}
     {error && <p role="alert">{error}</p>}
-    {failure && <p role="alert">{failure}</p>}
-    {editor && <form className="ws-form" key={editing?.id ?? "new"} onSubmit={event => {
+    {!editor && failure && <p role="alert">{failure}</p>}
+    {editor && <form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       const body: MemberInput = {
@@ -96,28 +112,46 @@ export function Members({ path, members, profiles, providers, error, onMention, 
       void mutate(() => request<Member>(endpoint, { method: editing ? "PATCH" : "POST", body }));
     }}>
       <h3>{editing ? "编辑成员" : "添加成员"}</h3>
-      {!editing && <label>预设模板<select value={template} onChange={event => setTemplate(event.target.value)}><option value="">自定义</option>{profileOptions(profiles).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
-      <Fields key={template} item={editing ?? selected} providers={providers} />
+      {!editing && <label>预设模板<select autoFocus value={template} onChange={event => setTemplate(event.target.value)}><option value="">自定义</option>{profileOptions(profiles).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
+      <Fields focusName={!!editing} key={template} item={editing ?? selected} providers={providers} />
       <label>成员类型<select name="lifecycle" defaultValue={editing?.lifecycle ?? "permanent"}><option value="permanent">固定成员</option><option value="temporary">临时成员</option></select></label>
       <label>执行目录<input name="workspace" defaultValue={editing?.workspace} /></label>
-      <div className="button-row"><button disabled={busy}>保存</button><button type="button" onClick={() => open(null)}>关闭</button></div>
+      {failure && <p role="alert">{failure}</p>}
+      <div className="button-row">
+        <button type="button" disabled={busy} onClick={() => open(null)}>关闭</button>
+        <button disabled={busy}>保存</button>
+      </div>
     </form>}
-    {members.map(member => <article key={member.id} className="person-card">
-      <header>
+    {!editor && [...active, ...former].map((member, index) => <Fragment key={member.id}>
+      {(index === 0 || index === active.length) && <h3>
+        {member.status === "active" ? `已加入 · ${active.length}` : `已退出 · ${former.length}`}
+      </h3>}
+      <article className="member-row" data-status={member.status}>
         <MemberAvatar member={member} onRecipient={() => onMention(member.id)} />
-        <div><strong>{member.name ?? member.id}</strong><p className="muted">{member.status === "left" ? "已退出" : member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</p></div>
-      </header>
-      {member.role && <p>{member.role}</p>}
-      {member.status === "active" && <div className="button-row">
-        <button onClick={() => open(member)}>编辑</button>
-        <button onClick={() => { open(null); setLeave(member); }}>退出频道</button>
-      </div>}
-      {leave?.id === member.id && <div className="ws-stack">
-        <p>{member.lifecycle === "temporary" ? "退出后，未完结任务将暂停并进入待交接。" : `确认让 ${member.name ?? member.id} 退出频道？`}</p>
-        <div className="button-row"><button disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>确认退出</button><button onClick={() => setLeave(null)}>关闭</button></div>
-      </div>}
-    </article>)}
-    {!members.length && !error && <p className="muted">暂无频道成员</p>}
+        <div className="member-identity">
+          <strong style={{ color: identityColor(member.id) }}>{member.name || "未命名成员"}</strong>
+          <p>{member.status === "left" ? "已退出" : member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</p>
+          {member.role && <span>{member.role}</span>}
+        </div>
+        {member.status === "active" && <div className="member-actions">
+          <button className="icon-button" aria-label="编辑" title="编辑" disabled={busy} onClick={() => open(member)}><Icon name="edit" size={17} /></button>
+          <button className="icon-button danger" aria-label="退出频道" title="退出频道" disabled={busy}
+            onClick={() => { open(null); setLeave(member); }}><Icon name="close" size={18} /></button>
+        </div>}
+        {leave?.id === member.id && member.status === "active" && <div className="people-confirm">
+          <p>{member.lifecycle === "temporary" ? "退出后，未完结任务将暂停并进入待交接。" : `确认让 ${member.name ?? member.id} 退出频道？`}</p>
+          <div className="button-row">
+            <button disabled={busy} onClick={() => setLeave(null)}>关闭</button>
+            <button className="danger" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>确认退出</button>
+          </div>
+        </div>}
+      </article>
+    </Fragment>)}
+    {!editor && !members.length && !error && <div className="people-empty">
+      <Icon name="members" size={36} />
+      <p>暂无频道成员</p>
+      <span>可从预设模板添加，也可以自定义角色和工具权限。</span>
+    </div>}
   </div>;
 }
 
@@ -143,10 +177,20 @@ export function Profiles({ profiles, providers, error, onMutation }: {
     finally { setBusy(false); }
   }
 
-  return <div className="workspace-page ws-stack">
-    <header className="page-heading"><h1>预设模板</h1><button onClick={() => { setEditor("create"); setFailure(""); }}>新建模板</button></header>
-    {(error || failure) && <p role="alert">{error || failure}</p>}
-    {editor && <form className="ws-form" key={editing?.id ?? "new"} onSubmit={event => {
+  function open(value: typeof editor) {
+    setEditor(value);
+    setArchiving("");
+    setFailure("");
+  }
+
+  return <div className="workspace-page ws-stack profiles">
+    <header className="page-heading">
+      <h1><Icon name="profiles" size={24} />预设模板</h1>
+      {!editor && <button className="primary" disabled={busy} onClick={() => open("create")}><Icon name="plus" size={16} /> 新建模板</button>}
+    </header>
+    {error && <p role="alert">{error}</p>}
+    {!editor && failure && <p role="alert">{failure}</p>}
+    {editor && <form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       const { name, role, provider_id, ...optional } = peopleInput(data);
@@ -154,20 +198,57 @@ export function Profiles({ profiles, providers, error, onMutation }: {
       const body: ProfileInput = { name, role, provider_id, ...optional, permission_requirements: data.getAll("permissions") as GrantScope[] };
       void mutate(() => request<AgentProfile>(editing ? `${path}/${encodeURIComponent(editing.id)}` : path, { method: editing ? "PUT" : "POST", body }));
     }}>
-      <Fields item={editing} providers={providers} />
-      <fieldset><legend>所需目录授权</legend>
-        <label><input type="checkbox" name="permissions" value="read_only" defaultChecked={editing?.permission_requirements?.includes("read_only")} /> 只读</label>
-        <label><input type="checkbox" name="permissions" value="read_write" defaultChecked={editing?.permission_requirements?.includes("read_write")} /> 读写</label>
+      <h2>{editing ? "编辑模板" : "新建模板"}</h2>
+      <Fields focusName item={editing} providers={providers} />
+      <fieldset className="people-grants">
+        <legend>所需目录授权</legend>
+        <p>目录授权需在频道中单独设置。要求目录授权的模板不会自动加入空频道。</p>
+        <div className="people-switches">
+          {(["read_only", "read_write"] as const).map(scope => <label key={scope}>{grants[scope]}
+            <input type="checkbox" name="permissions" value={scope} defaultChecked={editing?.permission_requirements?.includes(scope)} />
+          </label>)}
+        </div>
       </fieldset>
-      <div className="button-row"><button disabled={busy}>保存模板</button><button type="button" onClick={() => setEditor(null)}>关闭</button></div>
+      {failure && <p role="alert">{failure}</p>}
+      <div className="button-row">
+        <button type="button" disabled={busy} onClick={() => open(null)}>关闭</button>
+        <button disabled={busy}>保存模板</button>
+      </div>
     </form>}
-    {profiles?.map(profile => <article key={profile.id} className="person-card">
-      <header><strong>{profile.name}</strong>{profile.archived_at && <span className="muted">已归档</span>}</header>
-      <p>{profile.role}</p>
-      <p className="muted">{providers.find(provider => provider.id === profile.provider_id)?.name ?? profile.provider_id}{profile.model ? ` · ${profile.model}` : ""}</p>
-      {!profile.archived_at && <div className="button-row"><button onClick={() => { setEditor(profile); setFailure(""); }}>编辑模板</button><button onClick={() => setArchiving(profile.id)}>归档</button></div>}
-      {archiving === profile.id && <div className="button-row"><button disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</button><button onClick={() => setArchiving("")}>关闭</button></div>}
-    </article>)}
-    {profiles?.length === 0 && <p className="muted">暂无预设模板</p>}
+    {!editor && profiles && profiles.length > 0 && <div className="profile-list">
+      <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>运行器和模型</span><span>所需目录授权</span></div>
+      {profiles.map(profile => <article key={profile.id} className="profile-row" data-archived={!!profile.archived_at}>
+        <div className="profile-identity">
+          <Avatar id={profile.id} size={32} />
+          <div><strong style={{ color: identityColor(profile.id) }}>{profile.name}</strong><p>{profile.role}</p></div>
+        </div>
+        <div className="profile-provider">
+          {providers.find(provider => provider.id === profile.provider_id)?.name ?? profile.provider_id}
+          {profile.model && <p>{profile.model}</p>}
+        </div>
+        <div className="profile-grants">
+          {profile.permission_requirements?.length ? profile.permission_requirements.map(scope =>
+            <span key={scope} data-scope={scope}>{grants[scope]}</span>) : "未指定"}
+        </div>
+        {profile.archived_at ? <span className="muted">已归档</span> : <div className="member-actions">
+          <button className="icon-button" aria-label="编辑模板" title="编辑模板" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>
+          <button className="icon-button" aria-label="归档" title="归档" disabled={busy} onClick={() => setArchiving(profile.id)}><Icon name="archive" size={17} /></button>
+        </div>}
+        {archiving === profile.id && !profile.archived_at && <div className="people-confirm">
+          <p>确认归档「{profile.name}」？归档后，添加成员时无法选择此模板。</p>
+          <div className="button-row">
+            <button disabled={busy} onClick={() => setArchiving("")}>关闭</button>
+            <button className="danger" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</button>
+          </div>
+        </div>}
+      </article>)}
+      <p className="profile-count">共 {profiles.length} 个模板</p>
+    </div>}
+    {!editor && !error && !profiles && <p role="status">正在读取…</p>}
+    {!editor && !error && profiles?.length === 0 && <div className="people-empty">
+      <Icon name="profiles" size={40} />
+      <p>暂无预设模板</p>
+      <span>创建模板后，向频道添加成员时可以复用角色、运行器和工具权限。</span>
+    </div>}
   </div>;
 }

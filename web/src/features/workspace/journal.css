@@ -1,0 +1,22 @@
+.write-journal.workspace-page { max-width: 48rem; font-size: var(--text-small); container-type: inline-size; }
+.write-journal h1, .write-journal h2 { display: flex; align-items: center; gap: 10px; }
+.write-journal h1 svg, .write-empty { color: var(--color-muted); }
+.write-journal [role=status] { color: var(--color-success); }
+.write-empty { margin: 48px auto; text-align: center; }
+.write-empty p { margin-top: 12px; color: var(--color-heading); }
+.write-list { background: var(--color-raised); border-radius: 10px; }
+.write-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 16px;
+}
+.write-row + .write-row { border-top: 1px solid #ffffff14; }
+.write-row svg { margin-top: 2px; color: #f2c879; }
+.write-row h2 span { font-size: var(--text-meta); color: var(--color-muted); font-weight: 400; }
+.write-row p { margin-top: 6px; white-space: pre-wrap; }
+@container (max-width: 28rem) {
+  .write-row { grid-template-columns: auto minmax(0, 1fr); }
+  .write-row button { grid-column: 2; justify-self: start; }
+}
