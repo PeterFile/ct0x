@@ -136,6 +136,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		}
 		if input.Worktree != nil {
 			req.CWD = input.Worktree.Path
+		} else if len(job.grants) > 0 {
+			req.SystemPrompt += " 仅在本次任务授权范围内使用原生工具或文件工具。只读调查不得修改文件，无法访问时说明限制。"
+		} else if job.wakeup.TaskID == "" {
+			req.SystemPrompt += " 普通聊天不能直接读写项目。用户要求分析项目或修改并测试时，通过 create_task 指向用户原话，分别选择 read_only_investigation 或 workspace_write。只讨论时不派工。"
 		}
 		experiences, err := memberExperiences(tx, access{turn: job.turn, member: job.member, task: task}, "", domain.PageQuery{Limit: 12})
 		if err != nil {

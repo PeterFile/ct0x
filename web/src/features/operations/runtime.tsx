@@ -242,6 +242,7 @@ function RunDetails({ run, context, write }: { run: AgentRun; context: PanelCont
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
       ["信任边界", trustLabels[run.trust]],
+      ["工作区访问", run.workspace_access],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
       ["回执状态", run.receipt && runStates[run.receipt.state]], ["终态回执时间", run.receipt?.finished_at],
       ["说明", run.receipt?.reason ?? run.reason],

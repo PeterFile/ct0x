@@ -120,7 +120,7 @@ func (s *Service) routeSnapshot(r domain.Reader, source domain.Message, setup ch
 		return snap, err
 	}
 	for _, g := range grants.Items {
-		if g.Status != domain.GrantActive || g.NodeID != node.ID {
+		if g.TaskOnly || g.Status != domain.GrantActive || g.NodeID != node.ID {
 			continue
 		}
 		snap.Roots = append(snap.Roots, routeRoot{ID: g.ID, Label: clipRouteText(filepath.Base(g.ResolvedRoot), 0, 120), Identity: routeIdentity(g)})

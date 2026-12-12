@@ -75,16 +75,18 @@ const decisionDirectoryAuthorization = `COALESCE(d.question_json->>'action','')=
 	AND (` + decisionRequiresWrite + ` OR COALESCE(d.question_json->>'policy_operation','')='read_only_investigation')`
 
 const decisionGrantOptions = ` FROM json_each(d.question_json,'$.options') opt
-	WHERE opt.value->>'effect' IN ('authorize','authorize_permanent')`
+	WHERE opt.value->>'effect' IN ('authorize','authorize_permanent','authorize_project')`
 
-const decisionDirectoryOptionCurrent = `EXISTS(SELECT 1 FROM workspace_grants g
+const decisionDirectoryOptionCurrent = `((opt.value->>'effect'='authorize_project' AND COALESCE(opt.value->>'grant_id','')=''
+    AND EXISTS(SELECT 1 FROM channel_members cm WHERE cm.id=opt.value->>'member_id' AND ` + decisionMemberCurrent + `))
+    OR EXISTS(SELECT 1 FROM workspace_grants g
 	JOIN channel_members cm ON cm.id=g.member_id
 	WHERE g.id=opt.value->>'grant_id' AND g.project_id=d.project_id AND g.channel_id=d.channel_id
 	AND g.member_id=opt.value->>'member_id' AND g.status='active'
-	AND ` + decisionMemberCurrent + ` AND (g.scope='read_write' OR NOT ` + decisionRequiresWrite + `))`
+	AND ` + decisionMemberCurrent + ` AND (g.scope='read_write' OR NOT ` + decisionRequiresWrite + `)))`
 
 const decisionGrantCurrent = `NOT (` + decisionDirectoryAuthorization + `)
-	OR NOT EXISTS(SELECT 1` + decisionGrantOptions + ` AND COALESCE(opt.value->>'grant_id','')<>'')
+	OR NOT EXISTS(SELECT 1` + decisionGrantOptions + ` AND (COALESCE(opt.value->>'grant_id','')<>'' OR opt.value->>'effect'='authorize_project'))
 	OR EXISTS(SELECT 1` + decisionGrantOptions + ` AND ` + decisionDirectoryOptionCurrent + `)`
 
 const decisionUnavailableOptions = `CASE WHEN ` + decisionDirectoryAuthorization + ` THEN (

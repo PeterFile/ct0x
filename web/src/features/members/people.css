@@ -70,7 +70,7 @@
 }
 .profile-row, .profile-labels {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(120px, .75fr) 64px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 64px;
   gap: 12px;
   align-items: center;
   border-bottom: 1px solid #ffffff12;
@@ -80,27 +80,11 @@
 .profile-identity { display: flex; align-items: center; gap: 10px; }
 .profile-identity p, .profile-provider p { font-size: 13px; color: var(--color-muted); }
 .profile-identity p { white-space: pre-wrap; }
-.profile-grants { display: flex; flex-wrap: wrap; gap: 4px; color: var(--color-muted); font-size: var(--text-meta); }
-.profile-grants span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 6px;
-  background: #324044;
-  border-radius: 4px;
-  color: var(--color-heading);
-}
-.profile-grants span::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #29c4ad; }
-.profile-grants [data-scope=read_write] { background: #464035; }
-.profile-grants [data-scope=read_write]::before { background: #f0be68; }
 .profile-count { color: var(--color-muted); padding: 12px 16px; }
 
 .people-editor.ws-form { padding-block: 8px 16px; }
 .people-tools { border-block: var(--border-rule); font-size: var(--text-small); }
 .people-tools summary { font-weight: 600; cursor: pointer; padding-block: 12px; }
-.people-grants { border: 0; padding: 0; font-size: var(--text-small); }
-.people-grants legend { font-weight: 600; padding: 0; }
-.people-grants p { margin-block: 4px 10px; color: var(--color-muted); }
 .people-switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); column-gap: 28px; }
 .people-switches label {
   display: flex;
@@ -159,7 +143,6 @@
   .profile-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 12px; }
   .profile-row:first-of-type { border-radius: 12px 12px 0 0; }
   .profile-row > :is(.member-actions, .muted) { grid-area: 1 / 2; }
-  .profile-provider, .profile-grants { grid-column: 1 / -1; padding-left: 42px; }
+  .profile-provider { grid-column: 1 / -1; padding-left: 42px; }
   .profile-provider p { display: inline; margin-left: 6px; }
-  .profile-grants::before { content: "所需目录授权"; align-self: center; }
 }

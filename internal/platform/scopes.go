@@ -282,7 +282,8 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 }
 
 func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.ID, in domain.GrantInput, m domain.Mutation) (domain.WorkspaceGrant, error) {
-	return mutateScope(ctx, s, "save_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
+	var signals []domain.Turn
+	result, err := mutateScope(ctx, s, "save_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
 		var g domain.WorkspaceGrant
 		node, err := s.projectExecutionNode(tx, scope.ProjectID)
 		if err != nil {
@@ -298,7 +299,8 @@ func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.I
 		g = domain.WorkspaceGrant{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, GrantInput: in,
 			ResolvedRoot: root.Path, ResourceKey: root.ResourceKey, NodeID: node.ID, Status: domain.GrantActive, CreatedAt: now()}
 		if id != "" {
-			if err := tx.RevokeGrant(scope, id, g.CreatedAt); err != nil {
+			signals, err = revokeWorkspaceAccess(tx, events, scope, id, g.CreatedAt)
+			if err != nil {
 				return g, err
 			}
 			emit(events, domain.EventDecision, domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID}, id)
@@ -306,16 +308,22 @@ func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.I
 		emit(events, domain.EventGrant, scope, g.ID)
 		return g, tx.InsertGrant(g)
 	})
+	if err == nil {
+		s.signalCancellation(ctx, signals)
+	}
+	return result, err
 }
 
 func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.WorkspaceGrant, error) {
-	return mutateScope(ctx, s, "revoke_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
+	var signals []domain.Turn
+	result, err := mutateScope(ctx, s, "revoke_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
 		g, err := tx.Grant(scope, id)
 		if err != nil || g.Status == domain.GrantRevoked {
 			return g, err
 		}
 		at := now()
-		if err := tx.RevokeGrant(scope, id, at); err != nil {
+		signals, err = revokeWorkspaceAccess(tx, events, scope, id, at)
+		if err != nil {
 			return g, err
 		}
 		g.Status, g.RevokedAt = domain.GrantRevoked, &at
@@ -323,6 +331,10 @@ func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain
 		emit(events, domain.EventDecision, domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID}, id)
 		return g, nil
 	})
+	if err == nil {
+		s.signalCancellation(ctx, signals)
+	}
+	return result, err
 }
 
 func (s *Service) GrantArtifactRead(ctx context.Context, scope domain.Scope, in domain.ArtifactReadGrantInput, m domain.Mutation) (domain.ArtifactReadGrant, error) {

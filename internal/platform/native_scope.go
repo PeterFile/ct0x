@@ -45,7 +45,7 @@ func currentNativeExecutionScope(r domain.Reader, job run) (*domain.NativeExecut
 	if err != nil {
 		return nil, err
 	}
-	if task.Kind != domain.CodingTask {
+	if task.Kind != domain.CodingTask && (task.WorkspaceWrite || task.Mandate == nil || len(task.Mandate.GrantIDs) == 0) {
 		return nil, nil
 	}
 	member, err := r.Member(turn.Scope, turn.MemberID)

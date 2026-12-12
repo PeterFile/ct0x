@@ -23,7 +23,7 @@ func workspaceGrants(r domain.Reader, scope domain.Scope, member domain.ID, writ
 			return nil, err
 		}
 		for _, grant := range page.Items {
-			if usableGrant(grant, member, write) {
+			if !grant.TaskOnly && usableGrant(grant, member, write) {
 				grants = append(grants, grant)
 			}
 		}
@@ -101,7 +101,7 @@ func validateInvestigationRule(r domain.Reader, scope domain.Scope, p domain.Pol
 		if err != nil {
 			return err
 		}
-		if g.MemberID != worker.ID || (readPreparationAllowed(p) && !usableGrant(g, worker.ID, false)) {
+		if g.TaskOnly || g.MemberID != worker.ID || (readPreparationAllowed(p) && !usableGrant(g, worker.ID, false)) {
 			return domain.Forbidden
 		}
 	}
