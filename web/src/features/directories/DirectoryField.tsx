@@ -9,17 +9,16 @@ import "./directories.css";
 type FieldProps = {
   label: string;
   path: string;
-  initialDirectory?: string;
   onSelect: (path: string) => void;
   read?: ApiRequest;
 };
 
-export function DirectoryField({ label, path, initialDirectory, onSelect, read = request }: FieldProps) {
+export function DirectoryField({ label, path, onSelect, read = request }: FieldProps) {
   const [open, setOpen] = useState(false);
   return <div className="directory-field">
     <label>{label}<input value={path} placeholder="尚未选择" readOnly /></label>
     <button type="button" onClick={() => setOpen(true)}><Icon name="folder" size={16} /> 浏览本机目录</button>
-    {open && <DirectoryPicker initialPath={initialDirectory ?? (path || undefined)} onSelect={onSelect} read={read}
+    {open && <DirectoryPicker initialPath={path || undefined} onSelect={onSelect} read={read}
       onClose={() => setOpen(false)} />}
   </div>;
 }

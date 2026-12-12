@@ -44,6 +44,9 @@ func TestLiveChatBrowser(t *testing.T) {
 		return fixtureDiscussion(ctx, request)
 	})
 	f := newFixtureWithRouter(t, router, "")
+	fallback := f
+	fallback.scope = f.fixtureChannel(t, "历史频道", "legacy channel without administrator")
+	fallback.member(t, "导出开发", domain.Permanent)
 	worker := f.member(t, "导出开发", domain.Permanent)
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true, CoordinatorMemberID: worker.ID}, key("allow CSV text task")); err != nil {
@@ -64,6 +67,10 @@ func TestLiveChatBrowser(t *testing.T) {
 	}
 	attachment := fmt.Sprintf("/api/v1/projects/%s/channels/%s/artifacts/%s/versions/%s/content",
 		f.scope.ProjectID, f.scope.ChannelID, artifact.ArtifactID, artifact.ID)
+	reviewer := f.member(t, "导出复核", domain.Permanent)
+	toolStart := make(chan struct{})
+	finishFailure := make(chan struct{})
+	stopped := make(chan domain.ID, 1)
 	advance := make(chan struct{})
 	var advanced sync.Once
 	f.p.run = func(ctx context.Context, request domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
@@ -73,14 +80,75 @@ func TestLiveChatBrowser(t *testing.T) {
 			LiveToolDetails: domain.LiveToolDetails{Name: "bash", Summary: "go test"}}
 		for _, event := range []domain.ProviderEvent{
 			{Process: &process}, {NativeSessionID: "fixture", AcceptedAt: &started},
-			{Activity: &domain.ProviderActivity{Text: "先核对导出路径", Phase: domain.LiveThinking}},
-			{Activity: &domain.ProviderActivity{Tool: &tool, Phase: domain.LiveWorking}},
 		} {
 			if err := emit(event); err != nil {
 				return result, err
 			}
 		}
 		result.AcceptedAt = &started
+		identity, err := f.s.AuthenticateMember(ctx, request.MCPToken)
+		if err != nil {
+			return result, err
+		}
+		record, err := f.s.AgentRun(ctx, identity.TurnID)
+		if err != nil {
+			return result, err
+		}
+		if identity.MemberID == reviewer.ID && record.Trigger != nil && record.Trigger.Content == "请并行复核" {
+			if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Text: "正在比对两份样本", Phase: domain.LiveResponding}}); err != nil {
+				return result, err
+			}
+			ticker := time.NewTicker(30 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return result, ctx.Err()
+				case <-ticker.C:
+					current, err := f.s.AgentRun(ctx, identity.TurnID)
+					if err != nil {
+						return result, err
+					}
+					if current.State == domain.RunCancelRequested {
+						finished := time.Now().UTC()
+						result.State, result.FinishedAt = domain.RunAborted, &finished
+						stopped <- identity.TurnID
+						return result, nil
+					}
+				}
+			}
+		}
+		if record.Trigger != nil && record.Trigger.Content == "请检查失败后的答复" {
+			tool.State = domain.LiveToolFailed
+			result.Text = "检查命令未成功，请查看日志后再试。"
+			for _, part := range []domain.ProviderActivity{
+				{Tool: &tool, Phase: domain.LiveWorking},
+				{Text: result.Text, Phase: domain.LiveResponding},
+			} {
+				if err := emit(domain.ProviderEvent{Activity: &part}); err != nil {
+					return result, err
+				}
+			}
+			select {
+			case <-finishFailure:
+			case <-ctx.Done():
+				return result, ctx.Err()
+			}
+			finished := time.Now().UTC()
+			result.State, result.FinishedAt = domain.RunSucceeded, &finished
+			return result, nil
+		}
+		if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Text: "先核对导出路径", Phase: domain.LiveResponding}}); err != nil {
+			return result, err
+		}
+		select {
+		case <-toolStart:
+		case <-ctx.Done():
+			return result, ctx.Err()
+		}
+		if err := emit(domain.ProviderEvent{Activity: &domain.ProviderActivity{Tool: &tool, Phase: domain.LiveWorking}}); err != nil {
+			return result, err
+		}
 		if strings.Contains(request.Prompt, liveCSVRequest) {
 			handled, err := performLiveCSVWork(ctx, f, request)
 			if err != nil {
@@ -147,6 +215,13 @@ func TestLiveChatBrowser(t *testing.T) {
 	var reconnected sync.Once
 	mux := http.NewServeMux()
 	mux.Handle("/", original)
+	for action, gate := range map[string]chan struct{}{"start-tool": toolStart, "finish-failure": finishFailure} {
+		release := sync.OnceFunc(func() { close(gate) })
+		mux.HandleFunc("POST /__fixture/"+action, func(w http.ResponseWriter, _ *http.Request) {
+			release()
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	mux.HandleFunc("GET /api/v1/events", func(w http.ResponseWriter, r *http.Request) {
 		if streams.Err() == nil {
 			ctx, cancel := context.WithCancel(r.Context())
@@ -219,6 +294,15 @@ func TestLiveChatBrowser(t *testing.T) {
 	command.Dir = evidence
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("聊天浏览器验收失败：%v\n%s", err, output)
+	}
+	select {
+	case id := <-stopped:
+		run, err := f.s.AgentRun(f.ctx, id)
+		if err != nil || run.State != domain.RunAborted || run.MemberID != reviewer.ID || run.ReplyMessageID != "" {
+			t.Fatalf("复核成员停止回执异常，状态 %s，错误 %v", run.State, err)
+		}
+	default:
+		t.Fatal("缺少复核成员停止请求")
 	}
 	tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
 	if err != nil || len(tasks.Items) != 1 || tasks.Items[0].Status != domain.TaskAccepted {

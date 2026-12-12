@@ -9,7 +9,9 @@ import { Icon } from "../../Icon";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
 import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
-import { LiveActivity } from "./LiveActivity";
+import { LiveActivity, RunControls, Tools } from "./LiveActivity";
+import { useReplies } from "./replies";
+import { recipientNames, type RecipientNames } from "./mentions";
 import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { appendDraftAttachment, clearSentDraft, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
@@ -21,25 +23,6 @@ const shortcutKey = "aw:v1:composer-shortcut";
 type SendShortcut = "enter" | "modifier";
 type Mention = { start: number; end: number; filter: string };
 type Picker = { mention?: Mention; selected?: string };
-
-function recipientNames(members: Member[]) {
-  const counts = new Map<string, number>();
-  for (const { name, role } of members) {
-    if (!name) continue;
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-    if (role) {
-      const label = name + " · " + role;
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-  }
-  return new Map(members.map(member => {
-    const name = member.name || "成员";
-    const shared = !member.name || counts.get(name) !== 1;
-    const role = member.role ? name + " · " + member.role : name;
-    const label = shared && (!member.role || counts.get(role) !== 1) ? role + " · " + member.id : role;
-    return [member.id, { shared, label, recipient: shared ? label : name }];
-  }));
-}
 
 const sourceLabels: Record<Message["source_kind"], string> = {
   local_user_chat: "你", local_user_policy: "用户策略", member: "成员", platform: "平台", unknown: "来源未知",
@@ -53,7 +36,7 @@ function avatarKind(source: Message["source_kind"]) {
   return source === "local_user_chat" || source === "local_user_policy" ? "user" : "system";
 }
 
-function groupMessages(items: Message[]) {
+function groupMessages(items: Message[], unread?: string) {
   const messages = new Map(items.map(message => [message.id, message]));
   let day = "";
   let previousTime = 0;
@@ -62,7 +45,8 @@ function groupMessages(items: Message[]) {
     const date = new Date(message.created_at);
     const nextDay = dayFormat.format(date);
     const divider = nextDay !== day ? nextDay : "";
-    const grouped = !divider && !message.reply_to_message_id && previous?.sequence + 1 === message.sequence &&
+    const grouped = !divider && unread !== message.id && !message.reply_to_message_id &&
+      (message.source_kind === "member" || message.source_kind === "local_user_chat") && previous?.sequence + 1 === message.sequence &&
       previous?.sender_id === message.sender_id && previous.source_kind === message.source_kind &&
       date.getTime() >= previousTime && date.getTime() - previousTime < 7 * 60_000;
     day = nextDay;
@@ -77,6 +61,7 @@ function groupMessages(items: Message[]) {
 
 type Props = {
   channelName?: string;
+  administratorId?: string;
   path: string;
   members: Member[];
   messageRevision: number;
@@ -102,7 +87,7 @@ type Props = {
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ channelName, path, members, messageRevision, receiptRevision = 0, policyRevision = 0, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
+export function Chat({ channelName, administratorId, path, members, messageRevision, receiptRevision = 0, policyRevision = 0, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
   const draftKey = draftStorageKey(path);
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
@@ -116,10 +101,11 @@ export function Chat({ channelName, path, members, messageRevision, receiptRevis
   const feed = useFeed(path, messageRevision, activityFresh);
   const timeline = useTimeline(path, visible, feed, jump);
   const receipts = useSubmissionReceipts(path, feed.items, receiptRevision, activityFresh);
-  const rows = useMemo(() => groupMessages(feed.items), [feed.items]);
   const quoteContent = draft.quote?.content;
   const replyPreview = useMemo(() => quoteContent && plainMessageExcerpt(quoteContent).slice(0, 160), [quoteContent]);
   const { add } = feed;
+  const replies = useReplies(path, activity, feed.items, add, activityFresh);
+  const rows = useMemo(() => groupMessages(replies.items, timeline.unread), [replies.items, timeline.unread]);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const pickerList = useRef<HTMLDivElement>(null);
@@ -138,7 +124,7 @@ export function Chat({ channelName, path, members, messageRevision, receiptRevis
   const eligible = useMemo(() => {
     const allowed = policy.data?.allowed_worker_ids;
     return activeMembers.filter(member => !member.task_id &&
-      (!allowed?.length || allowed.includes(member.id) || member.id === policy.data?.coordinator_member_id));
+      (!allowed?.length || allowed.includes(member.id)));
   }, [activeMembers, policy.data]);
   const invalid = draft.recipients.filter(id => !eligible.some(member => member.id === id));
   const recipientName = (id: string) => names.get(id)?.recipient ?? `成员 · ${id}`;
@@ -150,7 +136,7 @@ export function Chat({ channelName, path, members, messageRevision, receiptRevis
   const checkingRecipients = !!draft.recipients.length && (!policyAttempt || !("revision" in policy) || policy.revision !== policyRevision + policyAttempt);
   const checkFailed = !!draft.recipients.length && !checkingRecipients && !!policy.error;
   const recipientBlocked = !!invalid.length || checkingRecipients || checkFailed || !!picker?.mention;
-  const label = (message: Quote) => message.source_kind === "member" ? memberById.get(message.sender_id)?.name ?? sourceLabels.member : sourceLabels[message.source_kind];
+  const label = (message: Quote) => message.source_kind === "member" ? names.get(message.sender_id)?.recipient ?? sourceLabels.member : sourceLabels[message.source_kind];
 
   const drafted = hasChatDraft(draft);
   const storeDraft = useCallback((next: Draft) => {
@@ -293,6 +279,7 @@ export function Chat({ channelName, path, members, messageRevision, receiptRevis
     void send();
   }
 
+  const arranging = feed.items.some(message => message.route?.status === "pending" && !message.route.steer_state);
   const actionLabel = pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送";
   const placeholder = channelName ? `给 #${channelName} 发消息` : "给频道发消息";
   const hasContext = draft.quote || draft.task || plainMention || draft.recipients.length || draft.attachments?.length ||
@@ -309,10 +296,10 @@ export function Chat({ channelName, path, members, messageRevision, receiptRevis
           <p>{rows.length ? "这里是频道消息的起点。" : "暂无消息"}</p>
         </div>}
         {feed.failure && <p role="alert">{feed.failure}</p>}
-        <LiveActivity history={rows} activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview}
-          onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend}>
-          {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, afterActivity) => {
-            const grouped = consecutive && !afterActivity;
+        <LiveActivity history={rows} activity={replies.visible} path={path} names={memberById} administratorId={administratorId} onPreview={setPreview}>
+          {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
+            const grouped = consecutive && !interrupted;
+            const failedTools = replies.attached.get(message.id);
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
             const decision = decisionsByMessage?.get(message.id);
             const receipt = receipts.byMessage?.get(message.id);
@@ -320,27 +307,21 @@ export function Chat({ channelName, path, members, messageRevision, receiptRevis
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
             return <Fragment key={message.id}>
               {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
+              {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label="以下为新消息">以下为新消息</div>}
               <article className="message" data-message={message.id} data-located={timeline.located === message.id}
                 data-grouped={grouped} data-replying={draft.quote?.id === message.id}>
-                {message.reply_to_message_id && <button className="message-quote" aria-label={excerpt} title="跳转到原消息"
-                  onClick={() => timeline.locate(message.reply_to_message_id!)}>
-                  {quoted && <>
-                    <Avatar id={quoted.sender_id} kind={avatarKind(quoted.source_kind)} size={16} />
-                    <MemberName id={quoted.source_kind === "member" ? quoted.sender_id : undefined} distinguish>@{label(quoted)}</MemberName>
-                  </>}
-                  <span>{excerpt}</span>
-                </button>}
+                {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
+                  source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
                 {grouped ? timestamp : sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
                   <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
-                    <MemberName id={sender?.id} distinguish>{label(message)}</MemberName>
-                    {message.source_kind === "member" && <span className="app-badge">应用</span>}
+                    <MemberName id={sender?.id}>{label(message)}</MemberName>
+                    {message.source_kind === "member" && <span className="app-badge">{sender && sender.id === administratorId ? "管理员" : "应用"}</span>}
                     {timestamp}
                   </header>}
-                  {!!message.recipient_member_ids?.length && <div className="message-mentions">收件人{message.recipient_member_ids.map(id =>
-                    <span key={id}>@{recipientName(id)}</span>)}</div>}
-                  <MessageContent content={message.content} path={path} onPreview={setPreview} />
+                  <MessageContent content={message.content} path={path} onPreview={setPreview} recipients={message.recipient_member_ids} names={names} />
+                  {failedTools && <Tools tools={failedTools} />}
                   {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}
                   {receipts.failedAt === message.id && <div className="submission-receipt" role="alert">
                     <span>未能读取回执，验收结果未知。</span>
@@ -349,8 +330,9 @@ export function Chat({ channelName, path, members, messageRevision, receiptRevis
                   {message.task_id && receipts.latest.get(message.task_id) === message.id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
                     <Icon name="tasks" size={15} />查看关联任务
                   </button>}
-                  <MessageRouting message={message} members={activeMembers} memberNames={memberById} path={messagesPath} readOnly={readOnly}
-                    onRerouted={result => { add([result.message]); onSent(result); }} />
+                  {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
+                    <MessageRouting message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
+                      onRerouted={result => { add([result.message]); onSent(result); }} />}
                   {!readOnly && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
                     <Icon name="decisions" size={16} />{authorization ? "查看授权预览" : "查看待决事项"}
                   </button>}
@@ -369,6 +351,19 @@ export function Chat({ channelName, path, members, messageRevision, receiptRevis
       {!timeline.following && <button className="message-latest" onClick={timeline.latest}>
         回到最新消息<Icon name="down" size={16} />
       </button>}
+      {!readOnly && arranging && <div className="composer-arranging" role="status">安排中</div>}
+      {!readOnly && <RunControls activity={replies.controls} fresh={activityFresh} path={path} names={memberById}
+        onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
+      {replies.failure && <div className="composer-context">
+        <div className="button-row">
+          <p role="alert">暂时无法核对正式回复，已保留可见片段。</p>
+          <button type="button" onClick={replies.retry}>重新核对回复</button>
+        </div>
+        {[...replies.unverified].map(([id, fragment]) => <details key={id}>
+          <summary>{recipientName(fragment.member)} · 待核对片段</summary>
+          <MessageContent content={fragment.text} path={path} onPreview={setPreview} />
+        </details>)}
+      </div>}
       {timeline.failure && <p role="alert">{timeline.failure}</p>}
       {readOnly ? <p className="channel-read-only" role="status"><Icon name="archive" size={18} />已归档，历史只读。恢复后可继续协作。</p> :
         <form className="message-composer" onSubmit={submit} onDragOver={event => {
@@ -515,6 +510,26 @@ export function Chat({ channelName, path, members, messageRevision, receiptRevis
   </div>;
 }
 
+function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
+  id: string;
+  path: string;
+  source?: Message["source_kind"];
+  excerpt: string;
+  quoted?: Message;
+  label: (message: Quote) => string;
+  locate: (id: string) => void;
+}) {
+  const { data } = useQuery<{ items: Message[] }>(!quoted && source === "member" ? path + "/history?message_id=" + encodeURIComponent(id) : "", 0);
+  const original = quoted ?? data?.items?.find(item => item.id === id && item.source_kind === source);
+  return <button className="message-quote" aria-label={excerpt} title="跳转到原消息" onClick={() => locate(id)}>
+    {original ? <>
+      <Avatar id={original.sender_id} kind={avatarKind(original.source_kind)} size={16} />
+      <MemberName id={original.source_kind === "member" ? original.sender_id : undefined}>@{label(original)}</MemberName>
+    </> : source && <strong>{sourceLabels[source]}</strong>}
+    <span>{excerpt}</span>
+  </button>;
+}
+
 function MessageActions({ content, onReply }: { content: string; onReply?: () => void }) {
   const [feedback, setFeedback] = useState("");
   useEffect(() => {
@@ -554,7 +569,7 @@ const steerLabels = {
 function MessageRouting({ message, members, memberNames, path, readOnly, onRerouted }: {
   message: Message;
   members: Member[];
-  memberNames: ReadonlyMap<string, Member>;
+  memberNames: RecipientNames;
   path: string;
   readOnly: boolean;
   onRerouted: (result: MessageResult) => void;
@@ -567,15 +582,12 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
 
   let label: string | undefined;
   if (route.steer_state) label = steerLabels[route.steer_state];
-  const names = route?.recipient_member_ids?.map(id => memberNames.get(id)?.name || "成员").join("、");
+  const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || "成员").join("、");
   if (!label) {
-    if (route.status === "pending") label = "安排中";
-    else if (route.status === "unavailable") label = "安排未完成";
+    if (route.status === "unavailable") label = "安排未完成";
     else if (route.status === "clarification") label = "等待用户决定";
-    else if (route.queue_state === "processing") label = "消息处理中";
     else if (route.queue_state === "awaiting_reconciliation") label = "等待对账";
-    else if (route.queue_state === "queued") label = names ? `已交给 ${names}，排队中` : "排队中";
-    else if (names) label = `已交给 ${names}`;
+    else if (route.queue_state === "queued") label = names ? `${names} · 排队中` : "排队中";
   }
   if (!label && !route?.detail) return null;
 
@@ -606,7 +618,7 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
         <label>重新安排给<select name="recipient" defaultValue="">
           <option value="">按原消息安排</option>
           {members.filter(member => !member.task_id || member.task_id === message.task_id).map(member =>
-            <option key={member.id} value={member.id}>{member.name || "成员"}</option>)}
+            <option key={member.id} value={member.id}>{memberNames.get(member.id)?.recipient}</option>)}
         </select></label>
         <div className="button-row">
           <button disabled={busy}>确认安排</button>

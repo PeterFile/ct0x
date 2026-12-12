@@ -436,10 +436,11 @@ const (
 )
 
 type DecisionOption struct {
-	Label    string `json:"label"`
-	Effect   string `json:"effect,omitempty"`
-	MemberID ID     `json:"member_id,omitempty"`
-	GrantID  ID     `json:"grant_id,omitempty"`
+	Label              string `json:"label"`
+	Effect             string `json:"effect,omitempty"`
+	MemberID           ID     `json:"member_id,omitempty"`
+	GrantID            ID     `json:"grant_id,omitempty"`
+	ProjectFingerprint string `json:"project_fingerprint,omitempty"`
 }
 
 type DecisionQuestion struct {

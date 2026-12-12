@@ -320,7 +320,16 @@ func TestTextVerifierVerdictCanBeAcceptedWithoutArtifactReads(t *testing.T) {
 	owner := f.next(t)
 	defer close(owner.release)
 	sub := f.submitForVerification(t, owner, []domain.ArtifactRef{})
+	checkSubmission := func(review domain.ReviewOutcome, verification ...domain.VerificationOutcome) {
+		t.Helper()
+		run, err := f.s.AgentRun(f.ctx, owner.identity.TurnID)
+		if err != nil || run.Submission == nil || run.Submission.SubmissionID != sub.ID || !slices.Equal(run.Submission.Verifications, verification) || run.Submission.Review != review {
+			t.Fatalf("submission receipt: %+v err=%v", run.Submission, err)
+		}
+	}
+	checkSubmission("")
 	request := response[domain.Verification](t, f.requestVerifier(sub, f.child.ID), http.StatusCreated)
+	checkSubmission("", domain.VerificationPending)
 	verifier := f.next(t)
 	defer close(verifier.release)
 	verdict := toolResponse[domain.Verification](t, f.tool(verifier, verifierMCP, "record_verification",
@@ -328,8 +337,10 @@ func TestTextVerifierVerdictCanBeAcceptedWithoutArtifactReads(t *testing.T) {
 	if verdict.RequestID != request.ID || len(verdict.Artifacts) != 0 {
 		t.Fatalf("text verdict = %+v", verdict)
 	}
+	checkSubmission("", domain.VerificationPassed)
 	review := fmt.Sprintf(`{"submission_id":%q,"outcome":"accepted"}`, sub.ID)
 	response[domain.Review](t, f.request("POST", f.path()+"/reviews", review, "accept-text-verdict", ""), http.StatusCreated)
+	checkSubmission(domain.ReviewAccepted, domain.VerificationPassed)
 }
 
 func TestRunTimelinePagesMemberSpeechAfterTwoHundred(t *testing.T) {

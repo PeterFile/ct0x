@@ -30,13 +30,15 @@ var piModelMismatch = domain.Problem{Code: domain.PreconditionFailed, Message: "
 type piAccountBinding struct {
 	model, defaultModel domain.PiModel
 	source              string
+	profile             piProfile
 	api, baseURL        string
+	config              executableFile
 }
 
-func (a piAccountBinding) alternateModel(ref string) domain.PiModel {
+func (b *executableBinding) alternateModel(ref string) domain.PiModel {
 	vendor, model, qualified := strings.Cut(ref, "/")
 	alternate := domain.PiModel{Provider: vendor, Model: model}
-	if !qualified || !alternate.Valid() || piModelMatches(a.defaultModel, ref) {
+	if !qualified || !alternate.Valid() || b.piAccount.defaultModel.MatchesReference(ref, b.piModels) {
 		return domain.PiModel{}
 	}
 	return alternate
@@ -50,15 +52,15 @@ func (p *Provider) AlternateModelCandidate(selection domain.ProviderSelection) f
 	if binding == nil || binding.selection != selection || binding.piAccount.source == "" {
 		return nil
 	}
-	return func(ref string) bool { return binding.piAccount.alternateModel(ref).Valid() }
+	return func(ref string) bool { return binding.alternateModel(ref).Valid() }
 }
 
 func (b *executableBinding) verifierModel(ctx context.Context, ref string) (domain.PiModel, error) {
 	account := b.piAccount
-	if b.accountReady && (ref == "" || piModelMatches(account.model, ref)) {
+	if b.accountReady && (ref == "" || account.model.MatchesReference(ref, b.piModels)) {
 		return account.model, nil
 	}
-	model := account.alternateModel(ref)
+	model := b.alternateModel(ref)
 	if b.accountReady && !strings.Contains(ref, "/") {
 		model = domain.PiModel{Provider: account.model.Provider, Model: ref}
 	}
@@ -72,7 +74,7 @@ func (b *executableBinding) verifierModel(ctx context.Context, ref string) (doma
 	if err != nil {
 		return domain.PiModel{}, err
 	}
-	if !model.Valid() || !piModelMatches(model, ref) {
+	if !model.Valid() || !model.MatchesReference(ref, b.piModels) {
 		return domain.PiModel{}, piModelMismatch
 	}
 	return model, nil
@@ -148,6 +150,7 @@ func readOnlyLinks(source, dir string, names ...string) ([]string, error) {
 type ordinaryPiControl struct {
 	command *exec.Cmd
 	target  func(string)
+	egress  *nativeModelEgress
 	close   func()
 }
 
@@ -214,7 +217,7 @@ func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequ
 		}
 		args = append(args, "--system-prompt", system)
 	}
-	if req.Model != "" && !piModelMatches(account.model, req.Model) {
+	if req.Model != "" && !account.model.MatchesReference(req.Model, run.scope.binding.piModels) {
 		args = append(args, "--model", req.Model)
 	} else {
 		args = append(args, "--provider", account.model.Provider, "--model", account.model.Model)
@@ -223,24 +226,15 @@ func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequ
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}
 	if req.OrdinaryKernel {
-		model := account.model
-		if req.Model != "" && !piModelMatches(model, req.Model) {
-			model, err = run.scope.binding.resolvePiModelReference(ctx, req.Model)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !model.Valid() || !piModelMatches(model, req.Model) {
-				return nil, nil, piModelMismatch
-			}
-		}
 		launch, err := prepareOrdinaryPi(ctx, run.scope.binding, req, args, ordinaryPiSpec{
 			dir: dir, home: home, auth: authTarget, sessionDir: sessionDir, bindingFile: binding,
-			extension: extension, prompt: system, readOnly: readOnly, protected: protected, model: model,
+			extension: extension, prompt: system, readOnly: readOnly, protected: protected, model: account.model,
 		}, options)
 		if err != nil {
 			return nil, nil, err
 		}
 		run.ordinary = launch
+		run.egress = launch.egress
 		success = true
 		return launch.command, cleanup, nil
 	}
@@ -250,6 +244,12 @@ func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequ
 	}
 	cmd.Env = append(cmd.Env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+home, "PI_OFFLINE=1", "TMPDIR="+dir,
 		"AW_PI_NATIVE_URL=", "AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
+	if strings.HasPrefix(account.baseURL, "http://") {
+		cmd.Env, err = run.warmGateway(cmd.Env, req.MCPURL)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	success = true
 	return cmd, cleanup, nil
 }
@@ -344,10 +344,6 @@ type piState struct {
 	SessionID, SessionFile    string
 	IsStreaming, IsCompacting bool
 	Model                     struct{ Provider, ID, API, BaseURL string }
-}
-
-func piModelMatches(model domain.PiModel, ref string) bool {
-	return ref == model.Model || ref == model.Provider+"/"+model.Model
 }
 
 func (s piState) model() domain.PiModel {
@@ -601,7 +597,14 @@ func publishPiTool(activity *activitySink, frame piFrame) error {
 			state = domain.LiveToolFailed
 		}
 	}
-	details := domain.LiveToolDetails{Name: frame.ToolName}
+	if name, ok := strings.CutPrefix(frame.ToolName, "mcp__"); ok {
+		server, tool, _ := strings.Cut(name, "__")
+		return activity.connector(frame.ToolCallID, server, tool, state)
+	}
+	var details domain.LiveToolDetails
+	if kind != domain.LiveTool {
+		details.Name = frame.ToolName
+	}
 	var args struct{ Path, Command string }
 	if len(frame.Args) <= 4096 && json.Unmarshal(frame.Args, &args) == nil {
 		switch kind {

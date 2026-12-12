@@ -55,6 +55,7 @@ async function start() {
   click("新建任务");
   change("任务目标", goal);
   change("验收条件", acceptance);
+  fireEvent.click(screen.getByText("说明、负责人、验证和依赖"));
   change("负责成员", member.id);
   fireEvent.click(screen.getByText("任务依赖"));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
@@ -70,6 +71,10 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   const field = screen.getByLabelText<HTMLInputElement>("任务目标");
   field.setSelectionRange(2, 4);
   fireEvent.blur(field);
+  click("搜索负责成员");
+  const search = screen.getByRole("combobox", { name: "搜索负责成员" });
+  fireEvent.change(search, { target: { value: "林" } });
+  fireEvent.keyDown(search, { key: "Escape" });
   fireEvent.scroll(pane, { target: { scrollTop: 160 } });
   click("成员");
   pane.scrollTop = 0;
@@ -138,7 +143,7 @@ it("恢复时上游和成员已失效，保留文本并要求修正，不提交�
   fireEvent.click(submit());
   await screen.findByText("任务已登记。");
   expect(writes).toHaveLength(1);
-  expect(writes[0].body).toStrictEqual({ title: goal, acceptance, kind: "general", verification_required: false, workspace_write: false });
+  expect(writes[0].body).toStrictEqual({ title: goal, acceptance, kind: "general", verification_required: false });
   click("成员");
   click("任务");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
@@ -149,7 +154,7 @@ it("恢复分页钉选和可选项，版本失效时不可沿用旧选择提交"
   change("任务类型", "coding");
   change("说明与约束", "只检查导出模块");
   fireEvent.click(screen.getByLabelText("要求独立验证"));
-  fireEvent.click(screen.getByLabelText("请求工作区写入"));
+  expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
   fireEvent.click(screen.getByLabelText("钉选上游提交版本"));
   fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
   const option = await screen.findByRole<HTMLOptionElement>("option", { name: /保留第一列/ });
@@ -160,7 +165,7 @@ it("恢复分页钉选和可选项，版本失效时不可沿用旧选择提交"
   expect(screen.getByLabelText("说明与约束")).toHaveValue("只检查导出模块");
   expect(screen.getByLabelText("任务类型")).toHaveValue("coding");
   expect(screen.getByLabelText("要求独立验证")).toBeChecked();
-  expect(screen.getByLabelText("请求工作区写入")).toBeChecked();
+  expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
   expect(submit()).toBeEnabled();
   click("成员");
   fixture.version = 3;

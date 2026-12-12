@@ -10,6 +10,7 @@ export function AppShell({
   inbox,
   projects, chat, context, page, pane, pageId, contextId, contextLabel, title, status, navigation, notice, layout,
   onNavigate, onList, onChat,
+  projectTools,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
   const narrow = layout === "single";
@@ -50,7 +51,8 @@ export function AppShell({
     previous.current = destination;
     if (chatVisible && document.activeElement?.matches(".composer-line textarea")) return;
     if (returnRoute.current) {
-      const trigger = shell.current?.querySelector<HTMLElement>(`[data-route="${returnRoute.current}"]`);
+      const trigger = shell.current?.querySelector<HTMLElement>(`[data-route="${returnRoute.current}"]`)
+        ?? shell.current?.querySelector<HTMLElement>('[data-route="providers"]');
       returnRoute.current = undefined;
       if (trigger && !trigger.closest("[hidden]")) {
         trigger.focus({ preventScroll: true });
@@ -58,7 +60,8 @@ export function AppShell({
       }
     }
     const section = shell.current?.querySelector<HTMLElement>(`#${sectionId}`);
-    if (sectionId === "channel-chat" && origin.current && section?.contains(origin.current) && origin.current.getClientRects().length) {
+    if (sectionId === "channel-chat" && origin.current && origin.current.getClientRects().length &&
+      (section?.contains(origin.current) || origin.current.closest(".project-tools"))) {
       origin.current.focus({ preventScroll: true });
       origin.current = null;
     } else if (section && !section.contains(document.activeElement)) {
@@ -67,6 +70,7 @@ export function AppShell({
   }, [destination, sectionId, chatVisible]);
 
   function navButton(item: ShellNavigation, compact = false) {
+    if (compact && item.id === "journal" && !item.reminder) return null;
     const detail = item.id === "inbox" ? "工作区内需要你答复的事项" : item.id === "journal" ? "等待系统回执的写入" : undefined;
     return <div key={item.id} className="workspace-link">
       <button type="button" aria-label={item.label} title={detail ?? item.label}
@@ -81,6 +85,11 @@ export function AppShell({
   }
 
   return <div ref={shell} className="ws-shell" data-layout={layout} data-workspace={!!pageId} data-context={contextVisible ? contextId : undefined}
+    onClickCapture={event => {
+      if (event.target instanceof Element && event.target.closest(".project-tools")) {
+        origin.current = event.target.closest("button");
+      }
+    }}
     onMouseDownCapture={event => {
       if (!narrow && event.target instanceof Element && document.activeElement?.matches(".composer-line textarea") &&
         event.target.closest(".channel-nav > button:not(.channel-search), .im-context-header > button, .ops-title > button")) event.preventDefault();
@@ -102,16 +111,20 @@ export function AppShell({
     </header>
     <aside id="project-list" className="ws-sidebar" aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
+      {projectTools}
       <div className="ws-account">
         <div className="account-face" data-status={status}><Avatar kind="user" id="me" size={34} /></div>
         <div className="account-name"><strong>本地用户</strong><small>{connection[status]}</small></div>
         {navigation.filter(item => item.id === "profiles" || item.id === "runs").map(item => navButton(item, true))}
-        <button type="button" className="icon-button" aria-label="工作区设置" title="工作区设置" onClick={() => onNavigate("providers")}><Icon name="settings" /></button>
+        <button type="button" className="icon-button" data-route="providers" aria-label="工作区设置" title="工作区设置" onClick={() => onNavigate("providers")}><Icon name="settings" /></button>
       </div>
     </aside>
     {pageId && <nav className="ws-settings-nav" aria-label="工作区导航">
       <button type="button" className="back-to-list" aria-label="项目" onClick={onList}><Icon name="back" />返回项目</button>
-      {navigation.map(item => navButton(item))}
+      <h2>工作区</h2>
+      {navigation.filter(item => item.id === "inbox" || item.id === "profiles" || item.id === "skills" || item.id === "providers").map(item => navButton(item))}
+      <h2>运行与恢复</h2>
+      {navigation.filter(item => item.id === "runs" || item.id === "reconcile" || item.id === "journal").map(item => navButton(item))}
     </nav>}
     <main className="ws-main" hidden={!pageId && listOnly}>
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} tabIndex={-1} hidden={!pageId}>{page}</section>

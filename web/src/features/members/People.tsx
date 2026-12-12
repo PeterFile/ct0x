@@ -1,11 +1,13 @@
 import { Fragment, useId, useRef, useState } from "react";
+import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { liveStatusLabel } from "../chat/LiveActivity";
+import { PeoplePicker } from "../operations/PeoplePicker";
 import { MemberAvatar, MemberMenu } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { AgentProfile, GrantScope, Member, MemberInput, MemberToolName, ProfileInput, ProviderStatus } from "../../api/types";
+import type { AgentProfile, Member, MemberInput, MemberToolName, ProfileInput, ProviderStatus } from "../../api/types";
 import "./people.css";
 
 const tools: ReadonlyArray<[MemberToolName, string]> = [
@@ -27,16 +29,21 @@ export function profileOptions(profiles: AgentProfile[] = []) {
   return profiles.filter(profile => !profile.archived_at).map(profile => [profile.id, profile.name] as const);
 }
 
-const grants: Record<GrantScope, string> = { read_only: "只读", read_write: "读写" };
-
 function Fields({ item, providers, focusName }: { item?: MemberInput | ProfileInput; providers: ProviderStatus[]; focusName: boolean }) {
   const providerList = useId();
+  const [runner, setRunner] = useState(item?.provider_id ?? "");
+  const pi = runner === "pi" ? providers.find(provider => provider.id === "pi") : undefined;
+  const model = runner === item?.provider_id ? item.model : undefined;
+  const current = piModelRef(pi?.pi_resolved_model);
   return <>
     <label>名称<input name="name" autoFocus={focusName} defaultValue={item?.name} /></label>
     <label>角色<textarea name="role" defaultValue={item?.role} rows={2} /></label>
-    <label>运行器<input name="provider" defaultValue={item?.provider_id} list={providerList} /></label>
+    <label>运行器<input name="provider" value={runner} onChange={event => setRunner(event.currentTarget.value)} list={providerList} /></label>
     <datalist id={providerList}>{providers.filter(provider => provider.transport !== "pty" || provider.pty_agent).map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</datalist>
-    <label>模型<input name="model" defaultValue={item?.model} /></label>
+    <PiModelSelect key={runner} label="模型" name="model" models={pi?.pi_models} initial={model} inherited={current}
+      automatic={current ? `沿用运行器 · ${current}` : "沿用运行器默认模型"}>
+      <label>模型<input name="model" defaultValue={model} /></label>
+    </PiModelSelect>
     <label>推理级别<input name="thinking" defaultValue={item?.thinking_level} /></label>
     <label>技能（以逗号或换行分隔）<textarea name="skills" defaultValue={item?.skills?.join("\n")} rows={2} /></label>
     <details className="people-tools">
@@ -73,7 +80,8 @@ export function Members({ path, members, profiles, providers, error, onMention, 
   const [leave, setLeave] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const selected = profiles.find(profile => profile.id === template);
+  const selected = profiles.find(profile => profile.id === template && !profile.archived_at);
+  const unavailable = !!template && !selected;
   const editing = editor && editor !== "create" ? editor : undefined;
 
   function open(value: typeof editor) {
@@ -123,26 +131,29 @@ export function Members({ path, members, profiles, providers, error, onMention, 
     {!editor && !leave && failure && <p role="alert">{failure}</p>}
     {editor && <form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
       event.preventDefault();
+      if (unavailable) return;
       const data = new FormData(event.currentTarget);
       const body: MemberInput = {
         ...peopleInput(data),
         profile_id: editing?.profile_id ?? (template || undefined),
         lifecycle: data.get("lifecycle") === "temporary" ? "temporary" : "permanent",
-        workspace: String(data.get("workspace") ?? "").trim(),
+        workspace: editing?.workspace,
       };
+      if (body.profile_id && body.provider_id === "pi" && !body.model) body.use_runner_model = true;
       if (!body.name && !body.profile_id) { setFailure("请输入成员名称或选择预设模板。"); return; }
       const endpoint = editing ? `${path}/members/${encodeURIComponent(editing.id)}` : `${path}/members`;
       void mutate(() => request<Member>(endpoint, { method: editing ? "PATCH" : "POST", body }));
     }}>
       <h3>{editing ? "编辑成员" : "添加成员"}</h3>
-      {!editing && <label>预设模板<select autoFocus value={template} onChange={event => setTemplate(event.target.value)}><option value="">自定义</option>{profileOptions(profiles).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
+      {!editing && <PeoplePicker label="预设模板" name="profile_id" autoFocus groupModels people={profiles}
+        selected={template} onChange={id => { setTemplate(id); setFailure(""); }} placeholder="自定义" options={profileOptions(profiles)} />}
+      {unavailable && <p role="alert">预设模板已不可用，请重新选择或改为自定义。</p>}
       <Fields focusName={!!editing} key={template} item={editing ?? selected} providers={providers} />
       <label>成员类型<select name="lifecycle" defaultValue={editing?.lifecycle ?? "permanent"}><option value="permanent">固定成员</option><option value="temporary">临时成员</option></select></label>
-      <label>执行目录<input name="workspace" defaultValue={editing?.workspace} /></label>
       {failure && <p role="alert">{failure}</p>}
       <div className="button-row">
         <button type="button" disabled={busy} onClick={() => open(null)}>关闭</button>
-        <button disabled={busy}>保存</button>
+        <button disabled={busy || unavailable}>保存</button>
       </div>
     </form>}
     {!editor && [...active, ...former].map((member, index) => <Fragment key={member.id}>
@@ -230,20 +241,11 @@ export function Profiles({ profiles, providers, error, onMutation }: {
       const data = new FormData(event.currentTarget);
       const { name, role, provider_id, ...optional } = peopleInput(data);
       if (!name || !role || !provider_id) { setFailure("请输入名称、角色和运行器。"); return; }
-      const body: ProfileInput = { name, role, provider_id, ...optional, permission_requirements: data.getAll("permissions") as GrantScope[] };
+      const body: ProfileInput = { name, role, provider_id, ...optional, permission_requirements: editing?.permission_requirements };
       void mutate(() => request<AgentProfile>(editing ? `${path}/${encodeURIComponent(editing.id)}` : path, { method: editing ? "PUT" : "POST", body }));
     }}>
       <h2>{editing ? "编辑模板" : "新建模板"}</h2>
       <Fields focusName item={editing} providers={providers} />
-      <fieldset className="people-grants">
-        <legend>所需目录授权</legend>
-        <p>目录授权需在频道中单独设置。要求目录授权的模板不会自动加入空频道。</p>
-        <div className="people-switches">
-          {(["read_only", "read_write"] as const).map(scope => <label key={scope}>{grants[scope]}
-            <input type="checkbox" name="permissions" value={scope} defaultChecked={editing?.permission_requirements?.includes(scope)} />
-          </label>)}
-        </div>
-      </fieldset>
       {failure && <p role="alert">{failure}</p>}
       <div className="button-row">
         <button type="button" disabled={busy} onClick={() => open(null)}>关闭</button>
@@ -251,7 +253,7 @@ export function Profiles({ profiles, providers, error, onMutation }: {
       </div>
     </form>}
     {!editor && profiles && profiles.length > 0 && <div className="profile-list">
-      <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>运行器和模型</span><span>所需目录授权</span></div>
+      <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>运行器和模型</span></div>
       {profiles.map(profile => <article key={profile.id} className="profile-row" data-archived={!!profile.archived_at}>
         <div className="profile-identity">
           <Avatar id={profile.id} size={32} />
@@ -260,10 +262,6 @@ export function Profiles({ profiles, providers, error, onMutation }: {
         <div className="profile-provider">
           {providers.find(provider => provider.id === profile.provider_id)?.name ?? profile.provider_id}
           {profile.model && <p>{profile.model}</p>}
-        </div>
-        <div className="profile-grants">
-          {profile.permission_requirements?.length ? profile.permission_requirements.map(scope =>
-            <span key={scope} data-scope={scope}>{grants[scope]}</span>) : "未指定"}
         </div>
         {profile.archived_at ? <span className="muted">已归档</span> : <div className="member-actions">
           <button className="icon-button" aria-label="编辑模板" title="编辑模板" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>

@@ -6,7 +6,9 @@ async page => {
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const running = page.getByRole("region", { name: "当前运行" });
-  const stop = running.getByRole("button", { name: "停止运行", exact: true });
+  const progress = page.getByRole("region", { name: "回复进度" });
+  const developer = progress.getByRole("group", { name: "导出开发", exact: true });
+  const stop = developer.getByRole("button", { name: "停止运行", exact: true });
   const prompt = "请检查新版 CSV 的列名。";
   const original = timeline.getByText(prompt, { exact: true });
   const draft = "空文件也要保留表头。";
@@ -17,19 +19,25 @@ async page => {
     if (status !== 204) throw new Error(`夹具操作 ${action} 返回 ${status}`);
   }
 
-  async function capture(stage, ordered = []) {
+  async function capture(stage, ordered, status) {
     messageY[stage] = {};
     for (const [view, width, height] of [["desktop", 1440, 900], ["mobile", 390, 844]]) {
       await page.setViewportSize({ width, height });
       await input.waitFor();
-      const text = await running.innerText();
+      if (status) await developer.getByText(status, { exact: true }).waitFor();
+      const controls = await progress.allInnerTexts();
+      if (status) {
+        if ((await timeline.innerText()).includes(status)) throw new Error(`${stage} 回复进度重复占据了消息行`);
+        if (controls.length !== 1 || controls[0].split(status).length !== 2) throw new Error(`${stage} 回复进度缺失或重复`);
+      }
+      const text = status === "正在思考" ? controls[0] : await running.innerText();
       let previous = -1;
       for (const item of ordered) {
         const index = text.indexOf(item);
         if (index <= previous || text.lastIndexOf(item) !== index) throw new Error(`${stage} 缺失、重复或乱序：${item}\n${text}`);
         previous = index;
       }
-      if (text.includes("private-")) throw new Error("运行中显示了内部工具标识");
+      if (text.includes("private-") || controls.some(line => line.includes("private-"))) throw new Error("运行中显示了内部工具标识");
       if (await original.count() !== 1) throw new Error(`${stage} 原消息缺失或重复`);
       if (!(await input.isEditable()) || await input.inputValue() !== draft) throw new Error(`${stage} 输入框不可用或草稿丢失`);
       if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error(`${stage} 页面横向溢出`);
@@ -38,20 +46,21 @@ async page => {
     }
   }
 
-  async function advance(stage, expected, ordered) {
+  async function advance(stage, expected, ordered, status) {
     await fixture("advance");
     await running.getByText(expected, { exact: true }).waitFor();
-    await capture(stage, ordered);
+    await capture(stage, ordered, status);
   }
 
   await input.fill(prompt);
   await input.press("Enter");
   await original.waitFor();
-  await running.getByText("导出开发", { exact: true }).waitFor();
-  await running.getByText("正在思考", { exact: true }).waitFor();
+  await developer.getByText("导出开发", { exact: true }).waitFor();
+  await developer.getByText("正在思考", { exact: true }).waitFor();
+  if (await running.count() || !await stop.isEnabled()) throw new Error("思考期间出现独立消息或无法停止");
   await input.fill(draft);
-  await capture("01-thinking", ["导出开发", "正在思考"]);
-  await advance("02-first-character", "我", ["正在回复", "我"]);
+  await capture("01-thinking", ["导出开发", "正在思考"], "正在思考");
+  await advance("02-first-character", "我", ["导出开发", "我"], "正在回复");
   const introduction = "我先核对表头。";
   await advance("03-first-sentence", introduction, [introduction]);
 
@@ -96,10 +105,10 @@ async page => {
   await stop.click();
   const answer = await cancellation;
   if (answer.status() !== 202 || (await answer.json()).state !== "cancel_requested") throw new Error("停止请求未确认");
-  const pending = running.getByText("等待停止回执", { exact: true });
+  const pending = developer.getByText("等待停止回执", { exact: true });
   await pending.waitFor();
   if (await page.getByText(/已停止/).count()) throw new Error("终态回执前已显示停止");
-  await capture("13-waiting-receipt", ["等待停止回执", ...continued, extra]);
+  await capture("13-waiting-receipt", [...continued, extra], "等待停止回执");
   const stopped = "已停止，未完成的回复未发送";
   await advance("14-stopped", stopped, ["运行测试", "go test ./...", "失败", stopped]);
   for (const text of [introduction, "表头一致，测试未通过。", extra]) {

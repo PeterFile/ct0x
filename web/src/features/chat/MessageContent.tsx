@@ -9,6 +9,7 @@ import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
 import type { ArtifactContent } from "../../api/types";
+import { highlightMentions, type RecipientNames } from "./mentions";
 import { Icon } from "../../Icon";
 
 export type PreviewReference = { url: string; name: string };
@@ -109,13 +110,15 @@ function CopyableCodeBlock({ children }: { children?: ReactNode }) {
   </div>;
 }
 
-export const MessageContent = memo(function MessageContent({ content, path, onPreview }: {
+export const MessageContent = memo(function MessageContent({ content, path, onPreview, recipients, names }: {
+  recipients?: readonly string[];
+  names?: RecipientNames;
   content: string;
   path: string;
   onPreview: (reference: PreviewReference) => void;
 }) {
   return <div className="chat-markdown">
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} skipHtml
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={recipients?.length && names ? [...rehypePlugins, highlightMentions(recipients, names)] : rehypePlugins} skipHtml
       urlTransform={(url, key) => artifactURL(path, url) ?? webURL(url) ?? (key === "href" && url.startsWith("#") ? url : "")}
       components={{
         a: ({ href, children }) => {

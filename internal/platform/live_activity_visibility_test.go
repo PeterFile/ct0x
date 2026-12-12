@@ -42,3 +42,30 @@ func TestProviderActivityStaysWithinChatVisibility(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderToolReceiptsPreserveOnlyScopedDetails(t *testing.T) {
+	s := Service{events: coordination.NewEvents()}
+	scope := domain.Scope{ProjectID: "p", ChannelID: "source"}
+	other := domain.Scope{ProjectID: "p", ChannelID: "other"}
+	for id, reason := range map[domain.ID]string{"owner": "chat", "child": delegationPrefix + "restricted", "verify": verifierPrefix + "restricted"} {
+		job := run{turn: domain.Turn{ID: id, Scope: scope}, member: domain.Member{ID: "m"}, wakeup: domain.Wakeup{Reason: reason}, attempt: domain.Attempt{ID: "a"}}
+		s.publishProviderActivity(job, domain.ProviderEvent{Activity: &domain.ProviderActivity{Text: "restricted", Phase: domain.LiveResponding,
+			Tool: &domain.ProviderToolActivity{Key: "private", State: domain.LiveToolFailed, Kind: domain.LiveRead, LiveToolDetails: domain.LiveToolDetails{Name: "read", Summary: "file.md"}}}})
+		tools, _ := s.events.ToolReceipts(scope, id, "m", "a")
+		if len(tools) != 1 || tools[0].Kind != domain.LiveRead || tools[0].State != domain.LiveToolFailed || (tools[0].Summary != "") != (id == "owner") {
+			t.Fatalf("receipt %s: %+v", id, tools)
+		}
+		if wrong, _ := s.events.ToolReceipts(other, id, "m", "a"); len(wrong) != 0 {
+			t.Fatal("cross-channel disclosure")
+		}
+		s.events.FinishLiveActivity(id, domain.RunSucceeded, "")
+	}
+	if len(s.events.LiveActivityFrames(other, nil)) != 0 {
+		t.Fatal("replayed hidden calls")
+	}
+	for _, f := range s.events.LiveActivityFrames(scope, nil) {
+		if f.TurnID != "owner" && (f.Text != "" || f.Tools[0].Name != "" || f.Tools[0].Summary != "") {
+			t.Fatalf("restricted call leaked on reconnect: %+v", f)
+		}
+	}
+}

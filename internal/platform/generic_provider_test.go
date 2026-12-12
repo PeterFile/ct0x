@@ -197,8 +197,9 @@ func TestGenericRegistryDelegationReportsThroughMemberMCP(t *testing.T) {
 	t.Setenv("HOME", root)
 	d := genericEvidenceDescriptor(t, root, "delegation-report", provider.TransportACP)
 	d.NoAccount = true
-	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
 	f, owner := genericEvidenceMember(t, s, d.ID)
+	f.startLegacyChannel(t)
 	if _, err := s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true, DiscussionBudget: 4}, key("allow task collaboration")); err != nil {
 		t.Fatal(err)
@@ -237,8 +238,9 @@ func TestGenericRegistryVerifierMCPDoesNotEstablishMemberCapability(t *testing.T
 	t.Setenv("HOME", root)
 	d := genericEvidenceDescriptor(t, root, "verifier-only", provider.TransportACP)
 	d.NoAccount = true
-	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
 	f, owner := genericEvidenceMember(t, s, d.ID)
+	f.startLegacyChannel(t)
 	work := registryFixtureTextTask(t, f, owner)
 	ownerRun := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
 	if ownerRun.Attempt == nil {
@@ -291,8 +293,9 @@ func TestVerificationRequestRejectsUnsupportedAdapterREST(t *testing.T) {
 				verifierID = d.ID
 				descriptors = append(descriptors, d)
 			}
-			s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, descriptors...))
+			s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, descriptors...))
 			f, owner := genericEvidenceMember(t, s, descriptors[0].ID)
+			f.startLegacyChannel(t)
 			work := registryFixtureTextTask(t, f, owner)
 			ownerRun := waitProviderRun(t, f, owner.ID, domain.RunSucceeded)
 			if ownerRun.Attempt == nil {
@@ -455,6 +458,15 @@ func genericEvidenceDescriptor(t *testing.T, root, mode string, transport provid
 
 func openGenericEvidenceService(t *testing.T, root string, registry *provider.Registry, routers ...platform.MessageRouter) (*platform.Service, func()) {
 	t.Helper()
+	s, closeService := prepareGenericEvidenceService(t, root, registry, routers...)
+	if err := s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return s, closeService
+}
+
+func prepareGenericEvidenceService(t *testing.T, root string, registry *provider.Registry, routers ...platform.MessageRouter) (*platform.Service, func()) {
+	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
 	address := server.Listener.Addr().String()
@@ -486,9 +498,6 @@ func openGenericEvidenceService(t *testing.T, root string, registry *provider.Re
 	}
 	server.Config.Handler = httpServer.Handler
 	server.Start()
-	if err := s.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	return s, closeService
 }
 

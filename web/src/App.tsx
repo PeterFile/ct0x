@@ -23,12 +23,12 @@ import { Journal } from "./features/workspace/Journal";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { runs: "Agent 运行日志", skills: "技能库", providers: "运行器", reconcile: "执行对账" } as const;
-const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", grants: "目录授权", sessions: "会话", terminal: "终端", experiences: "项目经验", skills: "项目技能" } as const;
+const channelOperations = { tasks: "任务", artifacts: "成果", policy: "策略", sessions: "会话", terminal: "终端", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { invite: "成员", members: "成员", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 const channelToolGroups = [
   { label: "协作", tools: ["artifacts", "experiences", "skills"] },
-  { label: "频道运维", tools: ["policy", "grants", "sessions", "terminal"] },
+  { label: "频道运维", tools: ["policy", "sessions", "terminal"] },
 ] as const satisfies ReadonlyArray<{ label: string; tools: ReadonlyArray<keyof typeof channelOperations> }>;
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { section: OperationsSection; onClose?: () => void; closeLabel?: string };
@@ -56,10 +56,10 @@ function subscribeLayout(onChange: () => void) {
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
-  policy: ["policy", "decision", "agent_profile", "grant"], grants: ["grant"],
+  policy: ["policy", "decision", "agent_profile", "grant"],
   tasks: ["task", "turn", "decision", "artifact", "member", "provider", "policy", "grant"],
   artifacts: ["artifact", "grant"], sessions: ["session", "turn"], experiences: ["experience", "message", "task", "artifact"],
-  runs: ["turn", "delivery", "workspace_operation", "session"], providers: ["provider"], terminal: ["terminal", "provider"],
+  runs: ["turn", "delivery", "workspace_operation", "session", "task"], providers: ["provider"], terminal: ["terminal", "provider"],
   skills: ["skill"], reconcile: ["turn", "workspace_operation", "task"],
 };
 
@@ -304,10 +304,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     invalidate("reset");
   }
 
-  function channelTool(key: Panel, inMenu = false) {
+  function channelTool(key: Panel, placement: "toolbar" | "menu" | "project" = "toolbar") {
+    const inMenu = placement !== "toolbar";
     const count = key === "decisions" ? channelDecisions.length : 0;
     const showSearch = key === "history" && panel !== key;
-    return <button key={key} type="button" aria-controls="channel-context" aria-label={channelPanels[key]} title={channelPanels[key]}
+    return <button key={key} type="button" aria-controls="channel-context" aria-label={placement === "project" ? "查看" + channelPanels[key] : channelPanels[key]} title={channelPanels[key]}
       className={inMenu ? "channel-tool" : showSearch ? "channel-search" : "icon-button"}
       aria-description={count ? `${count} 项待决` : undefined} aria-expanded={panel === key} onClick={() => {
         if (moreTools.current) moreTools.current.open = false;
@@ -339,6 +340,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     focusedTask={operations === "tasks" ? focusedTask : undefined}
+    messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
+    onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
     onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {
       setTaskReference({ path, task, ticket: ++ticket.current });
@@ -350,7 +353,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onDecisionChange={refreshDecisions}
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), 0)}
     request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
-    onClose={() => { setPage(undefined); setPanel(undefined); }}
+    onClose={page ? undefined : () => setPanel(undefined)}
     onAttachToChat={path && !page && !scopeArchived ? markdown => {
       setAttachment({ path, ticket: ++ticket.current, markdown });
       setPanel(undefined);
@@ -363,6 +366,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     <button type="button" className="icon-button" aria-label="关闭答复提示" onClick={() => setAnswerIssue("")}><Icon name="close" size={15} /></button>
   </section>;
   const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={path ? memberPanel ? "members" : panel : undefined}
+    projectTools={Operations && path ? <section className="project-tools" aria-label="项目资料">
+      {channelTool("experiences", "project")}
+      {channelTool("skills", "project")}
+    </section> : undefined}
     title={project?.name ?? workspace.data?.name ?? "工作区"} status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     inbox={<>
@@ -403,6 +410,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           {Operations && <details className="channel-more" ref={moreTools} onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }} onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+              event.preventDefault();
+              event.currentTarget.open = true;
+              const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
+              const active = items.findIndex(item => item === event.target);
+              const next = event.key === "ArrowDown" ? active + 1 : active <= 0 ? items.length - 1 : active - 1;
+              items[next % items.length]?.focus();
+              return;
+            }
             if (event.key !== "Escape" || !event.currentTarget.open) return;
             event.stopPropagation();
             event.currentTarget.open = false;
@@ -412,7 +429,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <div className="channel-tool-groups">
               {channelToolGroups.map(group => <section key={group.label} aria-label={group.label}>
                 <h3>{group.label}</h3>
-                <div>{group.tools.map(tool => channelTool(tool, true))}</div>
+                <div>{group.tools.map(tool => channelTool(tool, "menu"))}</div>
               </section>)}
             </div>
           </details>}
@@ -431,8 +448,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         onAttached={ticket => setAttachment(current => current?.ticket === ticket ? undefined : current)}
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
-        activity={activity} activityFresh={activityFresh}
-        decisionsByMessage={decisionsByMessage} onDecision={decision => {
+        activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
+        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onDecision={decision => {
           if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
           else reopenDecision(decision);
         }} onSent={sendResult} /> :

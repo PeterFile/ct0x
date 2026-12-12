@@ -174,6 +174,31 @@ func TestLiveActivitySSESharesFactsAndResumesSelectedChannel(t *testing.T) {
 	if next.TurnID != "new-run" || next.Scope != selected || next.Closed {
 		t.Fatalf("unexpected activity after reconnect: %+v", next)
 	}
+	_ = res.Body.Close()
+	bus.PublishLiveActivity(selected, "failed-tool", "member", domain.ProviderActivity{Tool: &domain.ProviderToolActivity{
+		Key: "internal-call-key", Kind: domain.LiveConnector, Operation: domain.ToolSendMessage, State: domain.LiveToolFailed,
+	}})
+	bus.FinishLiveActivity("failed-tool", domain.RunSucceeded, "")
+	_, scanner = open("")
+	seen := 0
+	for range 3 {
+		frame := readLiveSSEFrame(t, scanner)
+		if frame.kind != "activity" {
+			continue
+		}
+		update := readLiveActivity(t, frame)
+		if update.TurnID != "failed-tool" {
+			continue
+		}
+		if !update.Closed || update.State != domain.RunSucceeded || len(update.Tools) != 1 || update.Tools[0].Operation != domain.ToolSendMessage ||
+			update.Tools[0].State != domain.LiveToolFailed || strings.Contains(frame.data, "internal-call-key") {
+			t.Fatalf("wrong tool failure after reconnect: %+v", update)
+		}
+		seen++
+	}
+	if seen != 1 {
+		t.Fatalf("received %d completed-turn tool failures, want one", seen)
+	}
 }
 
 func TestLiveActivitySSERejectsInvalidScope(t *testing.T) {

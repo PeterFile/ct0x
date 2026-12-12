@@ -102,6 +102,7 @@ export interface AgentProfile extends ProfileInput {
 }
 
 export interface MemberInput {
+  use_runner_model?: boolean;
   name?: string;
   role?: string;
   profile_id?: ID;
@@ -164,6 +165,7 @@ export interface GrantInput {
 }
 
 export interface WorkspaceGrant extends GrantInput, Scope {
+  task_only?: boolean;
   id: ID;
   resolved_root: string;
   resource_key: string;
@@ -712,6 +714,8 @@ export interface Usage {
 }
 
 export interface ExecutionReceipt {
+  tools?: import("./liveActivity").LiveTool[];
+  tools_cropped?: boolean;
   state: RunState;
   process: ProcessIdentity;
   native_session_id?: string;
@@ -767,6 +771,10 @@ export interface ProviderStatus {
   executable_identity?: string;
   pi_model?: PiModel;
   pi_resolved_model?: PiModel;
+  pi_models?: (PiModel & { local_http?: boolean })[];
+  pi_default_model?: PiModel;
+  pi_last_run?: ProviderRunEvidence;
+  pi_route?: { observed_at: Timestamp; reason?: string };
   pi_account_provider?: string;
   install: "unchecked" | "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
@@ -948,6 +956,8 @@ interface RunReconciliation {
 export interface AgentRun extends Turn, RunActivity {
   member_name?: string;
   attempt?: Attempt;
+  active_tools?: import("./liveActivity").LiveTool[];
+  submission?: { submission_id: ID; verifications?: SubmissionReceipt["verifications"]; review?: Review["outcome"] };
   trigger?: Message;
   reply?: Message;
   public_explanation?: string;
@@ -956,6 +966,7 @@ export interface AgentRun extends Turn, RunActivity {
   operations: WorkspaceOperation[];
   trust: ProviderTrust;
   reconciliation?: RunReconciliation;
+  workspace_access?: string;
 }
 
 export interface SkillInput {

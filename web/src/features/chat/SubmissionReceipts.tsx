@@ -46,7 +46,7 @@ export function useSubmissionReceipts(path: string, messages: Message[], revisio
   return { latest, visible, ...(result?.path === path ? result : {}), retry: () => setAttempt(n => n + 1) };
 }
 
-function verificationLabel(outcomes: SubmissionReceipt["verifications"]) {
+export function verificationLabel(outcomes: SubmissionReceipt["verifications"]) {
   const results = outcomes.filter(outcome => outcome !== "pending");
   if (results.length > 1) return "独立验证结论不一致";
   if (!results.length) return outcomes.length ? "独立验证尚无结论" : "独立验证结果未知";

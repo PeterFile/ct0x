@@ -7,8 +7,10 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -267,4 +269,40 @@ func (w *nativeInventoryWriter) Write(p []byte) (int, error) {
 	n, err := w.dst.Write(p)
 	w.count += int64(n)
 	return n, err
+}
+
+func openNativeInventoryRoot(root NativeInventoryRoot) (*os.File, error) {
+	canonical, key, expected, err := ResolveRoot(root.Path)
+	if err != nil || canonical != root.Path || key != root.ResourceKey {
+		return nil, errors.Join(ErrRootChanged, err)
+	}
+	handle, err := os.OpenRoot(root.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer handle.Close()
+	dir, err := handle.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	current, err := dir.Stat()
+	if err != nil || !os.SameFile(expected, current) {
+		return nil, errors.Join(ErrRootChanged, err, dir.Close())
+	}
+	return dir, nil
+}
+
+func nativeAttributeNames(raw string) ([]string, error) {
+	raw, ok := strings.CutSuffix(raw, "\x00")
+	if !ok {
+		return nil, ErrNativeInventoryUnsupported
+	}
+	items := strings.Split(raw, "\x00")
+	slices.Sort(items)
+	for i, name := range items {
+		if name == "" || (i > 0 && items[i-1] == name) {
+			return nil, fmt.Errorf("%w: 扩展属性的名称无效", ErrNativeInventoryUnsupported)
+		}
+	}
+	return items, nil
 }

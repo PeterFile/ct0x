@@ -74,32 +74,39 @@ func testRESTPiVerifierCases(t *testing.T, cases []piVerifierCase) {
 			fixture.router = piFixtureRouter{requestWork: true}
 			t.Setenv("PI_CONNECTION_FIXTURE_VERIFIER", "1")
 			t.Setenv("PI_CONNECTION_FIXTURE_OTHER_READY", "1")
-			server, _, closeServer := fixture.open(t, tc.registry)
-			if tc.account == domain.AccountLoggedOut {
-				body := fmt.Sprintf(`{"provider":%q,"model":%q}`, tc.defaultVendor, piFixtureModel)
-				piConnectionCall(t, server, http.MethodPost, "/api/v1/providers/pi/connection", body, "connect", 200, nil)
-			}
+			var server *http.Server
+			var project domain.Project
+			var channel domain.Channel
+			var owner domain.Member
+			var channelURL string
 			call := func(method, path, body, key string, status int, out any) {
 				t.Helper()
 				piConnectionCall(t, server, method, path, body, key, status, out)
 			}
-			var project domain.Project
-			call("POST", "/api/v1/projects", `{"name":"离线验证项目"}`, "project", 201, &project)
-			channelPrefix := "/api/v1/projects/" + string(project.ID) + "/channels"
-			var channel domain.Channel
-			call("POST", channelPrefix, `{"name":"交付频道"}`, "channel", 201, &channel)
-			channelURL := channelPrefix + "/" + string(channel.ID)
 			member := func(name, ref string) domain.Member {
 				t.Helper()
 				var result domain.Member
 				call("POST", channelURL+"/members", fmt.Sprintf(`{"name":%q,"provider_id":"pi","model":%q}`, name, ref), name, 201, &result)
 				return result
 			}
-			ownerModel := piFixtureVendor + "/" + piFixtureOtherModel
-			if tc.account == domain.AccountLoggedIn {
-				ownerModel = ""
+			fixture.beforeStart = func(initial *http.Server) {
+				server = initial
+				call("POST", "/api/v1/projects", `{"name":"离线验证项目"}`, "project", 201, &project)
+				channelPrefix := "/api/v1/projects/" + string(project.ID) + "/channels"
+				call("POST", channelPrefix, `{"name":"交付频道"}`, "channel", 201, &channel)
+				channelURL = channelPrefix + "/" + string(channel.ID)
+				ownerModel := piFixtureVendor + "/" + piFixtureOtherModel
+				if tc.account == domain.AccountLoggedIn {
+					ownerModel = ""
+				}
+				owner = member("交付成员", ownerModel)
 			}
-			owner := member("交付成员", ownerModel)
+			server, _, closeServer := fixture.open(t, tc.registry)
+			fixture.beforeStart = nil
+			if tc.account == domain.AccountLoggedOut {
+				body := fmt.Sprintf(`{"provider":%q,"model":%q}`, tc.defaultVendor, piFixtureModel)
+				piConnectionCall(t, server, http.MethodPost, "/api/v1/providers/pi/connection", body, "connect", 200, nil)
+			}
 			requested := sendPiConnectionMessage(t, server, channelURL, fmt.Sprintf(`{"content":%q}`, piFixtureWorkRequest), "start-work")
 			routed := waitPiConnectionRoute(t, server, channelURL, requested.ID)
 			if routed.Route.Status != domain.MessageRouteClarification || routed.Scope != (domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}) {
