@@ -29,7 +29,13 @@
   width: 100%;
   border: 0;
   border-radius: 5px;
+  gap: 8px;
+  text-align: left;
   padding: 8px;
   background: transparent;
 }
-.member-popup > button:is(:hover, :focus-visible) { background: var(--color-brand); color: white; }
+.member-popup > button:is(:hover, :focus-visible) { background: var(--color-hover); }
+.member-popup > .danger:is(:hover, :focus-visible) { background: #b62e3a; color: white; }
+@media (pointer: coarse) {
+  .member-popup > button { min-height: 44px; }
+}

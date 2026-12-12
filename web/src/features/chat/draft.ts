@@ -6,6 +6,11 @@ export type TaskReference = Pick<Task, "id" | "title">;
 export type Draft = { content: string; quote?: Quote; recipients: string[]; task?: TaskReference; attachments?: string[] };
 export const emptyDraft: Draft = { content: "", recipients: [] };
 export const draftChanged = "aw:draft-changed";
+export const draftPresenceChanged = "aw:draft-presence-changed";
+
+export function hasChatDraft(draft: Draft) {
+  return Boolean(draft && (draft.content?.trim() || draft.quote || draft.recipients?.length || draft.task || draft.attachments?.length));
+}
 
 export function draftStorageKey(path: string) {
   return `aw:v1:draft:${path}`;

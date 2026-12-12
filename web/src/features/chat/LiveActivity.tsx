@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { Avatar, identityColor } from "../../Avatar";
+import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { errorText, request } from "../../api/client";
+import { api, channelPath, errorText, request } from "../../api/client";
+import { useQuery } from "../../api/queries";
 import type { LivePart, LiveRunActivity, LiveTool } from "../../api/liveActivity";
-import type { Attempt, Member } from "../../api/types";
+import type { AgentRun, Attempt, Member } from "../../api/types";
 import { MessageContent } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import "./live.css";
@@ -14,7 +15,7 @@ const statuses = {
   cancel_requested: "等待停止回执",
   unknown: "运行结果待核对",
   not_started: "运行未能启动",
-  succeeded: "已完成",
+  succeeded: "本轮运行结束",
   failed: "运行失败",
   aborted: "已停止",
   truncated: "回复未完成",
@@ -64,7 +65,8 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
 }
 
 function Tools({ tools }: { tools: LiveTool[] }) {
-  const rows = tools.map(tool => <div className="live-tool" key={tool.index} data-state={tool.state}>
+  const rows = tools.map(tool => <div className="live-tool" key={tool.index} data-state={tool.state}
+    role="group" aria-label={`工具操作 · ${tool.name || actions[tool.kind]}`}>
     <Icon name={icons[tool.kind]} size={16} />
     <div><span>{tool.name || actions[tool.kind]}</span>{tool.summary && <span>{tool.summary}</span>}</div>
     <span>{toolStatus[tool.state]}</span>
@@ -76,11 +78,19 @@ function Tools({ tools }: { tools: LiveTool[] }) {
   </details>;
 }
 
-function statusLabel(run: LiveRunActivity, fresh: boolean, stop?: Stop) {
-  if (!fresh && !run.closed) return "正在恢复运行进度";
+export function liveStatusLabel(run: LiveRunActivity, fresh: boolean, stop?: Stop) {
   if (run.state === "cancel_requested" || (!run.closed && stop === "waiting")) return statuses.cancel_requested;
+  if (!fresh && !run.closed) return "正在恢复运行进度";
   if (run.phase && (run.phase !== "thinking" || run.state !== "starting")) return phases[run.phase];
   return run.state ? statuses[run.state] : "等待进度";
+}
+
+function StoppedReply({ run, path }: { run: LiveRunActivity; path: string }) {
+  const { data, error } = useQuery<AgentRun>(`${api}/me/agent-runs/${encodeURIComponent(run.turn_id)}`, run.sequence);
+  if (error || !data || data.id !== run.turn_id || data.member_id !== run.member_id || data.state !== run.state ||
+      channelPath(data) !== path) return statuses.aborted;
+  if (data.reply_message_id || data.reply || data.messages?.length) return "已停止，本轮已有消息发出";
+  return data.activity_next_cursor ? statuses.aborted : "已停止，未完成的回复未发送";
 }
 
 export function LiveActivity<T extends HistoryRow>({ activity, fresh, path, names, onPreview, onSteer, steerMember, steerEnabled, history = [], children }: {
@@ -116,34 +126,38 @@ export function LiveActivity<T extends HistoryRow>({ activity, fresh, path, name
     const sharedName = owner?.name && owner.role && Array.from(names.values()).some(other => other.id !== owner.id && other.name === owner.name);
     const stopping = stops.get(run.turn_id);
     const ongoing = current && !run.closed && stopping !== "waiting" && (run.state === "starting" || run.state === "running");
-    const status = statusLabel(run, fresh, stopping);
-    const standalone = rows.at(-1)?.kind === "phase" || rows.at(-1)?.kind === "receipt";
-    const indicator = <span role="status" className="live-status">
-      {status === phases.thinking && <span className="live-thinking" aria-hidden="true"><i /><i /><i /></span>}
-      {status}
-    </span>;
+    const status = liveStatusLabel(run, fresh, stopping);
+    const last = rows.at(-1);
+    const standalone = last?.kind === "phase" || last?.kind === "receipt";
+    const checkReply = last?.kind === "receipt" && last.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
+    const progress = <>
+      <span role="status" className="live-status">
+        {status === phases.thinking && <span className="live-thinking" aria-hidden="true"><i /><i /><i /></span>}
+        {checkReply ? <StoppedReply run={run} path={path} /> : status}
+      </span>
+      {ongoing && <div className="live-actions">
+        <button type="button" title={`停止${member}的本轮运行`} disabled={stopping === "pending" || !fresh} onClick={() => void stop(run)}>
+          <Icon name="stop" size={15} />{stopping === "pending" ? "正在请求停止…" : "停止运行"}
+        </button>
+        {fresh && run.steerable && onSteer && (!steerMember || steerMember === run.member_id) &&
+          <button type="button" disabled={!steerEnabled || stopping === "pending"} onClick={() => onSteer(run)}>补充到当前回复</button>}
+      </div>}
+    </>;
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} key={run.turn_id + "-" + first.order}>
       <Avatar id={run.member_id} />
       <div>
         <header>
-          <strong style={{ color: identityColor(run.member_id) }}>{member}{sharedName && ` · ${owner.role}`}</strong>
+          <MemberName id={run.member_id}>{member}{sharedName && ` · ${owner.role}`}</MemberName>
           <span className="app-badge">应用</span>
           <time dateTime={new Date(first.at).toISOString()} title="接收时间">{clock.format(first.at)}</time>
-          {current && !standalone && indicator}
-          {ongoing && <div className="live-actions">
-            {fresh && run.steerable && onSteer && (!steerMember || steerMember === run.member_id) &&
-              <button type="button" disabled={!steerEnabled || stopping === "pending"} onClick={() => onSteer(run)}>补充到当前回复</button>}
-            <button type="button" disabled={stopping === "pending" || !fresh} onClick={() => void stop(run)}>
-              <Icon name="stop" size={15} />{stopping === "pending" ? "正在请求停止…" : "停止运行"}
-            </button>
-          </div>}
+          {current && !standalone && progress}
         </header>
         {run.cropped && first === run.parts[0] && <small>显示最新片段</small>}
         {rows.map(row => {
           if (row.kind === "tools") return <Tools key={row.order} tools={row.tools} />;
           if (row.kind === "text") return <MessageContent key={row.order} content={row.value} path={path} onPreview={onPreview} />;
           return <div key={row.order} className="live-progress">
-            {indicator}
+            {progress}
             {row.kind === "receipt" && row.reason && <p>{row.reason}</p>}
           </div>;
         })}

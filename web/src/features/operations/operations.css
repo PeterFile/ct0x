@@ -317,3 +317,24 @@
   .ops-check > input:not(:required) { appearance: auto; }
   .ops-check > input:not(:required)::before, .ops-check > input:not(:required)::after { content: none; }
 }
+.ops .task-create { gap: 12px; }
+.task-create :is(input, textarea, select, summary) { scroll-margin-block: 64px; }
+.task-create-actions {
+  position: sticky;
+  bottom: 0;
+  justify-content: flex-end;
+  padding-block: 10px;
+  background: var(--color-panel);
+  border-top: var(--border-rule);
+}
+.task-create dialog {
+  max-width: min(22rem, 90vw);
+  padding: 20px;
+  color: var(--color-text);
+  background: var(--color-panel);
+  border: var(--border-rule);
+  border-radius: 10px;
+}
+.task-create dialog::backdrop { background: rgb(0 0 0 / 65%); }
+.task-create dialog p { margin-block: 12px 20px; }
+.task-create dialog .button-row { justify-content: flex-end; }

@@ -1,7 +1,10 @@
 import { memo, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import type { Nodes } from "mdast";
+import { unified } from "unified";
 import ReactMarkdown from "react-markdown";
+import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
@@ -11,6 +14,7 @@ import { Icon } from "../../Icon";
 export type PreviewReference = { url: string; name: string };
 
 const remarkPlugins = [remarkGfm];
+const markdown = unified().use(remarkParse).use(remarkPlugins);
 const rehypePlugins = [rehypeHighlight];
 const artifactID = /^[A-Za-z0-9_-]{1,160}$/;
 const maximumText = 128_000;
@@ -22,9 +26,20 @@ function artifactURL(path: string, url?: string) {
   if (relation === "versions" && content === "content" && remainder.length === 0 && artifactID.test(artifact) && artifactID.test(version)) return url;
 }
 
+function readableText(node: Nodes): string {
+  switch (node.type) {
+    case "text": case "code": case "inlineCode": return node.value;
+    case "image": case "imageReference": return node.alt || "图片";
+    case "break": return " ";
+    case "root": case "blockquote": case "list": case "listItem": case "table": case "tableRow":
+      return node.children.map(readableText).filter(Boolean).join(" ");
+    default: return "children" in node ? node.children.map(readableText).join("") : "";
+  }
+}
+
 export function plainMessageExcerpt(content: string) {
-  return content.replace(/!?\[((?:\\.|[^\[\]\\])*)\]\((?:\/api\/v1\/projects\/|https?:\/\/)[^\s)]+\)?/gi,
-    (_reference, label: string) => label.replace(/\\([\\[\]])/g, "$1"));
+  const complete = content.replace(/(\]\(\/api\/v1\/[^\s()]*)$/i, "$1)");
+  return readableText(markdown.parse(complete)).replace(/\/api\/v1\/projects\/[^\s)]*/gi, "附件").replace(/[\r\n]+/g, " ").trim();
 }
 
 function webURL(url?: string) {

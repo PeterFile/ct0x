@@ -158,7 +158,7 @@ function setup() {
     throw Error(`Unexpected GET ${path}`);
   });
   vi.stubGlobal("fetch", fetcher);
-  return { writes, reads, feed, items, options, artifactGrants };
+  return { writes, reads, feed, items, projects, options, artifactGrants, roster };
 }
 
 async function openChannel(project = "支付", channel = "告警") {
@@ -228,7 +228,7 @@ describe("原生工作台", () => {
     const warning = "发送结果未知。可重试原消息。";
     await screen.findByText(warning);
     fireEvent.change(input, { target: { value: "这段暂不发送" } });
-    fireEvent.click(screen.getByRole("button", { name: "待确认" }));
+    fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
     fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "聊天" }));
@@ -272,6 +272,69 @@ describe("原生工作台", () => {
     expect(input).toHaveValue("成员确认前保留");
   });
 
+  it("鼠标查看成员时继续写作，输入法取消候选字不会关闭详情", async () => {
+    setup();
+    render(<App />);
+    const input = await openChannel();
+    input.focus();
+    const members = screen.getByRole("button", { name: "成员" });
+    fireEvent.mouseDown(members);
+    fireEvent.click(members);
+    expect(input).toHaveFocus();
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    fireEvent.keyDown(input, { key: "Escape", keyCode: 229 });
+    expect(screen.getByRole("complementary", { name: "频道详情" })).toBeVisible();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "频道详情" })).toBeNull();
+    expect(input).toHaveFocus();
+  });
+
+  it("中等宽度用项目栏的空间查看详情，窄屏返回时恢复引用和草稿", async () => {
+    const media = new EventTarget();
+    let width = 1440;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: width < Number(query.match(/[0-9]+/)?.[0]) * 16,
+      addEventListener: media.addEventListener.bind(media),
+      removeEventListener: media.removeEventListener.bind(media),
+    }));
+    try {
+      const { writes } = setup();
+      render(<App />);
+      const input = await openChannel();
+      fireEvent.click(await screen.findByRole("button", { name: "回复" }));
+      const content = "核对中文文件名、字段顺序及空结果。";
+      fireEvent.change(input, { target: { value: content } });
+      fireEvent.click(screen.getByRole("button", { name: "任务" }));
+      const resize = (next: number) => act(() => {
+        width = next;
+        media.dispatchEvent(new Event("change"));
+      });
+      const projects = screen.getByRole("complementary", { name: "项目列表" });
+      expect(projects).toBeVisible();
+      resize(900);
+      expect(projects).not.toBeVisible();
+      expect(input).toBeVisible();
+      expect(screen.getByRole("region", { name: "任务" })).toBeVisible();
+      resize(390);
+      expect(input).not.toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+      expect(input).toBeVisible();
+      expect(input).toHaveValue(content);
+      expect(screen.getByRole("button", { name: "取消引用" })).toBeVisible();
+      resize(896);
+      fireEvent.click(screen.getByRole("button", { name: "成员" }));
+      expect(input).toBeVisible();
+      expect(projects).not.toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "项目" }));
+      expect(projects).toBeVisible();
+      expect(projects).toHaveFocus();
+      expect(input).toHaveValue(content);
+      expect(writes).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("切换频道和重新打开后回到原消息的阅读偏移", async () => {
     setup();
     const mounted = render(<App />);
@@ -290,14 +353,14 @@ describe("原生工作台", () => {
     fireEvent.scroll(initial);
     fireEvent.click(screen.getByRole("button", { name: "规划" }));
     await screen.findByText("暂无消息");
-    fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
-    expect(await screen.findByRole("heading", { name: "待我决定" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
+    expect(await screen.findByRole("heading", { name: "待我处理" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "聊天" }));
     fireEvent.click(screen.getByRole("button", { name: "告警" }));
     await screen.findByText(message.content);
     const timeline = scrollGeometry();
     timeline.scrollTop = 0;
-    fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+    fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
     fireEvent.click(screen.getByRole("button", { name: "聊天" }));
     expect(timeline.scrollTop).toBe(185);
 
@@ -306,7 +369,7 @@ describe("原生工作台", () => {
     await screen.findByText(message.content);
     const reloaded = scrollGeometry();
     reloaded.scrollTop = 0;
-    fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+    fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
     fireEvent.click(screen.getByRole("button", { name: "聊天" }));
     expect(reloaded.scrollTop).toBe(185);
   });
@@ -332,7 +395,7 @@ describe("原生工作台", () => {
   it("在全局和原频道作答时使用各事项的稳定身份与版本", async () => {
     const { writes } = setup();
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+    fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
     const cards = await screen.findAllByRole("article");
     const first = cards.find(card => card.textContent?.includes("支付"))!;
     const second = cards.find(card => card.textContent?.includes("结算"))!;
@@ -470,6 +533,72 @@ describe("原生工作台", () => {
     expect(await screen.findByRole("heading", { name: "修复旧版 CSV 导出列顺序" })).toBeVisible();
   });
 
+  it("同一频道的成员即使原头像散列相同，重新排序后仍能从消息、引用和名单辨认", async () => {
+    const { roster, feed } = setup();
+    roster.splice(0, 2, { ...author, id: "Aa", name: "林间" }, { ...duplicate, id: "BB", name: "阿澈" });
+    feed[0] = { ...message, sender_id: "Aa" };
+    feed.push({ ...message, id: "answer", sequence: 2, sender_id: "BB", content: "核对好了",
+      reply_to_message_id: message.id, quote_excerpt: message.content });
+    const mounted = render(<App />);
+    await openChannel();
+    const identity = (element: Element) => ({
+      color: element.querySelector("strong")?.getAttribute("style"),
+      shape: Array.from(element.querySelector("svg")!.querySelectorAll("path"), path => path.getAttribute("d")),
+    });
+    const avatar = (name: string) => within(screen.getByRole("region", { name: "消息时间线" }))
+      .getByRole("button", { name: new RegExp("成员头像 " + name) });
+    const appearance = (name: string) => {
+      const button = avatar(name);
+      return { ...identity(button), color: button.closest("article")!.querySelector("header strong")!.getAttribute("style") };
+    };
+    await screen.findByRole("button", { name: /成员头像 阿澈/ });
+    const lin = appearance("林间");
+    const che = appearance("阿澈");
+    expect(che.shape).not.toEqual(lin.shape);
+    expect(che.color).not.toEqual(lin.color);
+    expect(identity(screen.getByRole("button", { name: message.content }))).toEqual(lin);
+    mounted.unmount();
+    roster.reverse();
+    render(<App />);
+    await screen.findByText("林间", { selector: "header strong" });
+    expect(appearance("林间")).toEqual(lin);
+    fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    const directory = within(screen.getByRole("complementary", { name: "频道详情" }));
+    expect(identity(directory.getByText("林间").closest("article")!)).toEqual(lin);
+    fireEvent.click(screen.getByRole("button", { name: "搜索历史" }));
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "原消息" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    expect(identity(await screen.findByRole("button", { name: /林间.*跳转/ }))).toEqual(lin);
+  });
+
+  it("加人入口直接打开表单，名单仅在当前连接有运行证据时显示执行", async () => {
+    const { writes } = setup();
+    render(<App />);
+    await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "添加频道成员" }));
+    const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
+    expect(pane.getByRole("heading", { name: "添加成员" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    expect(await pane.findByRole("heading", { name: "已加入 · 2" })).toBeVisible();
+    expect(pane.queryByText("在线")).toBeNull();
+    expect(pane.queryByText("正在执行")).toBeNull();
+    const source = FakeSource.instances.at(-1)!;
+    act(() => {
+      source.onopen?.();
+      source.send("activity", "", { ...scope, turn_id: "live", sequence: 1, replace: true,
+        member_id: author.id, state: "running", phase: "working" });
+    });
+    expect(pane.getAllByText("正在执行")).toHaveLength(1);
+    expect(pane.getByText("正在执行").closest("article")).toHaveTextContent("前端");
+    act(() => source.send("activity", "", { ...scope, turn_id: "live", sequence: 2, base_sequence: 1,
+      member_id: author.id, state: "cancel_requested" }));
+    expect(pane.getByText("等待停止回执")).toBeVisible();
+    act(() => source.onerror?.());
+    expect(pane.queryByText("等待停止回执")).toBeNull();
+    expect(pane.queryByText("正在执行")).toBeNull();
+    expect(writes).toHaveLength(0);
+  });
+
   it("从预设模板添加临时成员，并单独确认其退出", async () => {
     const { writes } = setup();
     render(<App />);
@@ -492,11 +621,92 @@ describe("原生工作台", () => {
     const person = (await screen.findByText("临时成员", { selector: "p" })).closest("article")!;
     expect(within(person).getByText("复核员")).toBeVisible();
     expect(writes[1]).toMatchObject({ path: `${c("p1")}/members`, body: { profile_id: "pf1", lifecycle: "temporary" } });
-    fireEvent.click(within(person).getByRole("button", { name: "退出频道" }));
+    fireEvent.click(within(person).getByRole("button", { name: /成员操作 复核员/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /将复核员移出频道/ }));
+    expect(within(person).getByText(/复核员.*未完结任务将暂停并进入待交接/)).toBeVisible();
     expect(writes).toHaveLength(2);
-    fireEvent.click(within(person).getByRole("button", { name: "确认退出" }));
+    fireEvent.click(within(person).getByRole("button", { name: "确认移出复核员" }));
     expect(await within(person).findByText("已退出")).toBeVisible();
     expect(writes[2]).toMatchObject({ path: `${c("p1")}/members/m3`, method: "DELETE" });
+  });
+
+  it("重复点搜索会聚焦当前输入，跳转后恢复当前频道的结果页、位置和选中项", async () => {
+    const { options, reads } = setup();
+    options.historyPaged = true;
+    render(<App />);
+    await openChannel();
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "搜索历史" }));
+    open();
+    const input = screen.getByRole("searchbox", { name: "搜索历史" });
+    expect(input).toHaveFocus();
+    fireEvent.change(input, { target: { value: "订单" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+    const hit = await screen.findByRole("button", { name: /第二组搜索结果/ });
+    hit.focus();
+    open();
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("订单");
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+    expect(hit).toBeVisible();
+    const results = screen.getByRole("region", { name: "搜索结果" });
+    results.scrollTop = 180;
+    fireEvent.scroll(results);
+    fireEvent.click(hit);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect((await screen.findByText(message.content)).closest("article")).toHaveAttribute("data-located", "true");
+    open();
+    expect(screen.getByRole("searchbox")).toHaveValue("订单");
+    const restored = await screen.findByRole("button", { name: /第二组搜索结果/ });
+    expect(restored).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("region", { name: "搜索结果" }).scrollTop).toBe(180);
+    expect(reads.filter(path => path.includes("before=older"))).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "上一页" }));
+    expect(await screen.findByText("第一组搜索结果")).toBeVisible();
+  });
+
+  it("草拟的新搜索词和已查询的词分别恢复，跨项目与频道不串用", async () => {
+    const { reads, options } = setup();
+    options.historyPaged = true;
+    render(<App />);
+    await openChannel();
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "搜索历史" }));
+    open();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "订单" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    await screen.findByText("第一组搜索结果");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "文件名" } });
+    fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    open();
+    expect(screen.getByRole("searchbox")).toHaveValue("文件名");
+    await screen.findByText("第一组搜索结果");
+    for (const [project, channel] of [["支付", "规划"], ["结算", "告警"]]) {
+      await openChannel(project, channel);
+      open();
+      expect(screen.getByRole("searchbox")).toHaveValue("");
+      expect(screen.queryByText("第一组搜索结果")).toBeNull();
+    }
+    await openChannel();
+    open();
+    expect(screen.getByRole("searchbox")).toHaveValue("文件名");
+    await screen.findByText("第一组搜索结果");
+    const searches = reads.filter(read => read.includes("/history?")).map(read => new URL(read, "http://localhost"));
+    expect(searches.map(url => [url.pathname, url.searchParams.get("q")])).toEqual(Array(3).fill([`${c("p1")}/history`, "订单"]));
+  });
+
+  it("正文、引用与回复预览共享可读的文件名、链接文本与代码", async () => {
+    const { feed } = setup();
+    const content = "**十二月订单.csv** · [列名](https://example.test/columns) · `price * count`";
+    feed[0] = { ...message, content };
+    feed.push({ ...message, id: "answer", sequence: 2, content: "已核对", quote_excerpt: content, reply_to_message_id: message.id });
+    render(<App />);
+    await openChannel();
+    const [source, reply] = await screen.findAllByRole("article");
+    const text = "十二月订单.csv · 列名 · price * count";
+    expect(source).toHaveTextContent(text);
+    expect(within(reply).getByRole("button", { name: text })).toHaveTextContent(text);
+    fireEvent.click(within(source).getByRole("button", { name: "回复" }));
+    expect(screen.getByRole("button", { name: "回复 林青 · " + text })).toBeVisible();
   });
 
   it("从本机目录新建仅聊天项目，并逐页读取历史搜索结果", async () => {
@@ -531,7 +741,7 @@ describe("原生工作台", () => {
 it("待决作答后从已答回执回到频道中的同一条答复", async () => {
   const { reads } = setup();
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
   const first = (await screen.findAllByRole("article")).find(card => card.textContent?.includes("支付"))!;
   fireEvent.click(within(first).getByRole("radio", { name: /只看工作日/ }));
   fireEvent.click(within(first).getByRole("button", { name: "提交答复" }));
@@ -565,7 +775,7 @@ it("业务决定的已答回执重新加载后仍显示所选方案和相同备�
   }
 
   const { unmount } = render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
   for (const { origin, label } of answers) {
     const card = within((await screen.findByText(origin)).closest("article")!);
     fireEvent.click(card.getByRole("radio", { name: label }));
@@ -577,7 +787,7 @@ it("业务决定的已答回执重新加载后仍显示所选方案和相同备�
 
   unmount();
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
   expect(await readReceipts()).toEqual(expected);
 });
 
@@ -595,7 +805,7 @@ it("授权目录撤回后刷新待办，保留附言并用原始索引提交另�
   };
   items.splice(0, items.length, authorization);
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
   fireEvent.click(await screen.findByRole("radio", { name: "授权本次调查目录甲" }));
   fireEvent.change(screen.getByRole("textbox", { name: "答复" }), { target: { value: "先核对样本" } });
 
@@ -630,7 +840,7 @@ it("展示确切的经验候选，只提交用户选择和待办版本", async (
   };
   items.splice(0, items.length, confirmation);
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
   expect(await screen.findByText("保留旧版列顺序")).toBeVisible();
   expect(screen.getByText("用于旧客户端")).toBeVisible();
   expect(screen.queryByRole("textbox", { name: "答复" })).toBeNull();
@@ -683,7 +893,7 @@ it("已答回执从保存的选项和终审结果区分同样的答复文字", a
   ] as const).map((answer_review, index) => ({ ...review, id: `review-${index}`, answer_review }));
   items.splice(0, items.length, ...authorizations, ...reviews, { ...review, id: "legacy-review" });
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
   fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
   const cards = await screen.findAllByRole("article");
   const summaries = [
@@ -697,10 +907,108 @@ it("已答回执从保存的选项和终审结果区分同样的答复文字", a
   }
 });
 
+it("同前缀项目有不同的短名称，重排后可从原来的标记认出项目", async () => {
+  const { projects } = setup();
+  projects[0].name = "北辰工作室";
+  projects[1].name = "北辰创作室";
+  const app = render(<App />);
+  for (const [name, mark] of [["北辰工作室", "北工"], ["北辰创作室", "北创"]]) {
+    expect(await screen.findByRole("button", { name })).toHaveTextContent(mark);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "管理项目 北辰工作室" }));
+  expect(await screen.findByRole("dialog", { name: "项目设置" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  app.unmount();
+  projects.reverse();
+  render(<App />);
+  expect(await screen.findByRole("button", { name: "北辰工作室" })).toHaveTextContent("北工");
+  expect(screen.getByRole("button", { name: "北辰创作室" })).toHaveTextContent("北创");
+});
+
+it("按项目和频道标记待决及本地草稿，清空后及时移除", async () => {
+  const { items } = setup();
+  items.push({ ...decision("p1", "d3"), status: "withdrawn" }, decision("p1", "d4"));
+  render(<App />);
+  const input = await openChannel();
+  const row = (name: string) => screen.getByRole("button", { name });
+  await screen.findByText(message.content);
+  expect(row("告警")).toHaveAccessibleDescription("2 项待决");
+  expect(row("规划")).toHaveAccessibleDescription("规划");
+  fireEvent.change(input, { target: { value: "核对草稿" } });
+  expect(row("告警")).toHaveAccessibleDescription("2 项待决，聊天草稿");
+  fireEvent.click(row("规划"));
+  expect(row("告警")).toHaveAccessibleDescription("2 项待决，聊天草稿");
+  expect(row("规划")).toHaveAttribute("aria-current", "page");
+  fireEvent.click(row("结算"));
+  await screen.findByRole("button", { name: "告警" });
+  expect(row("告警")).toHaveAccessibleDescription("1 项待决");
+  const restored = await openChannel();
+  expect(restored).toHaveValue("核对草稿");
+  fireEvent.change(restored, { target: { value: "   " } });
+  expect(row("告警")).toHaveAccessibleDescription("2 项待决");
+  fireEvent.click(await screen.findByRole("button", { name: "回复" }));
+  expect(row("告警")).toHaveAccessibleDescription("2 项待决，聊天草稿");
+  fireEvent.click(row("取消引用"));
+  expect(row("告警")).toHaveAccessibleDescription("2 项待决");
+});
+
+it("全局待我处理和写入待确认各有一个入口，本频道待决只展示当前范围", async () => {
+  setup();
+  render(<App />);
+  await openChannel();
+  const notifications = within(screen.getByRole("navigation", { name: "工作区通知" }));
+  for (const name of ["待我处理", "写入待确认"]) {
+    expect(screen.getAllByRole("button", { name })).toHaveLength(1);
+    expect(notifications.getByRole("button", { name })).toHaveTextContent(name);
+  }
+  expect(screen.queryByRole("button", { name: /^工作区(收件箱)?$/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "本频道待决" }));
+  const panel = within(screen.getByRole("complementary", { name: "频道详情" }));
+  expect(await panel.findAllByRole("article")).toHaveLength(1);
+  expect(panel.getByRole("article")).toHaveTextContent("支付 / 告警");
+  fireEvent.click(notifications.getByRole("button", { name: "待我处理" }));
+  expect(await screen.findAllByRole("article")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
+  expect(screen.getByRole("heading", { name: "写入待确认" })).toBeVisible();
+  expect(screen.getByText(/系统回执/)).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("button", { name: "聊天" }), { key: "Escape" });
+  expect(screen.getByRole("button", { name: "写入待确认" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
+  fireEvent.click(screen.getByRole("button", { name: "聊天" }));
+  expect(screen.getByRole("button", { name: "待我处理" })).toHaveFocus();
+});
+
+it("同一待决按 ID 仅主动提醒一次，查看本频道只消除本频道提醒", async () => {
+  const { items, reads } = setup();
+  items.splice(0);
+  render(<App />);
+  await openChannel();
+  await screen.findByText(message.content);
+  const source = FakeSource.instances.at(-1)!;
+  const refresh = async (id: string) => {
+    const count = () => reads.filter(path => path.startsWith(base + "/me/pending-decisions?")).length;
+    const before = count();
+    act(() => source.send("decision", id, scope));
+    await waitFor(() => expect(count()).toBeGreaterThan(before));
+  };
+  items.push(decision("p1", "new-1"), decision("p2", "new-2"));
+  await refresh("created");
+  expect(await screen.findByText("有 2 项新的待决事项")).toBeVisible();
+  expect(screen.getByRole("status", { name: "待我处理：2" })).toHaveAttribute("aria-live", "off");
+  fireEvent.click(screen.getByRole("button", { name: "本频道待决" }));
+  expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "关闭待决提醒" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
+  items[1].version++;
+  await refresh("changed");
+  expect(screen.queryByRole("region", { name: "待决提醒" })).toBeNull();
+  expect(screen.getByRole("status", { name: "待我处理：2" })).toBeVisible();
+});
+
 it("首次加载已有待决只显示数量，重新打开时仅提醒新增事项", async () => {
   const { items } = setup();
   const { unmount } = await act(async () => render(<App />));
-  expect(screen.getByRole("status", { name: "待我决定：2" })).toBeVisible();
+  expect(screen.getByRole("status", { name: "待我处理：2" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "待决提醒" })).toBeNull();
 
   unmount();
@@ -708,7 +1016,7 @@ it("首次加载已有待决只显示数量，重新打开时仅提醒新增事�
   items.push(incoming);
   render(<App />);
   expect(await screen.findByText("有 1 项新的待决事项")).toBeVisible();
-  expect(screen.getByRole("status", { name: "待我决定：3" })).toBeVisible();
+  expect(screen.getByRole("status", { name: "待我处理：3" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "查看新待决" }));
   expect(screen.getByText(incoming.question.text).closest("article")).toHaveFocus();
 });
@@ -717,7 +1025,7 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   const { items, reads } = setup();
   const initial = items.splice(0);
   render(<App />);
-  fireEvent.click(screen.getByRole("button", { name: "待我决定" }));
+  fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
   expect(await screen.findByText("暂无待决事项")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "聊天" }));
   await openChannel();
@@ -728,7 +1036,7 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
     source.send("decision", "decision-b", { project_id: "p2", channel_id: "c1", entity_id: "d2" });
   });
   await waitFor(() => {
-    expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("2");
+    expect(screen.getByRole("status", { name: /待我处理/ })).toHaveTextContent("2");
     expect(screen.getAllByRole("button", { name: "查看新待决" })).toHaveLength(1);
     expect(screen.getByText("有 2 项新的待决事项")).toBeVisible();
   });
@@ -751,7 +1059,7 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
     });
   } finally { vi.useRealTimers(); }
   expect(decisionReads()).toHaveLength(count + 1);
-  expect(screen.getByRole("status", { name: /待我决定/ })).toHaveTextContent("1");
+  expect(screen.getByRole("status", { name: /待我处理/ })).toHaveTextContent("1");
   expect(screen.queryByRole("button", { name: "查看新待决" })).toBeNull();
 });
 
@@ -866,4 +1174,21 @@ it("新增目录授权事件会刷新已打开策略面板的目录授权选项"
   const before = grantReads();
   FakeSource.instances.at(-1)!.send("grant", "grant-created", { project_id: "p1", channel_id: "c1", entity_id: "g-new" });
   await waitFor(() => expect(grantReads()).toBeGreaterThan(before));
+});
+
+it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡新的决定", async () => {
+  setup();
+  localStorage.setItem("aw:v1:writes", JSON.stringify(["d1", "d2"].map((id, i) => ({
+    method: "POST", path: base + "/me/decisions/" + id + "/answer", key: id, body: { version: 4 - i, option_index: 0 },
+  }))));
+  render(<App />);
+  await openChannel();
+  expect(await screen.findByRole("status", { name: "待我处理：1" })).toBeVisible();
+  expect(screen.getByRole("status", { name: "写入待确认：2" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "本频道待决" })).not.toHaveTextContent("1");
+  expect(screen.queryByRole("button", { name: "查看待决事项" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "待我处理" }));
+  const cards = await screen.findAllByRole("article");
+  expect(within(cards.find(c => c.textContent?.includes("支付"))!).getByRole("button", { name: "重试原答复" })).toBeEnabled();
+  expect(within(cards.find(c => c.textContent?.includes("结算"))!).getByRole("button", { name: "提交答复" })).toBeVisible();
 });

@@ -2,25 +2,52 @@
   display: grid;
   grid-template-columns: calc(72px + var(--column-side)) minmax(0, 1fr);
   grid-template-rows: 32px auto minmax(0, 1fr);
-  height: 100dvh;
+  height: var(--viewport-height, 100dvh);
   background: var(--color-canvas);
   isolation: isolate;
 }
 .ws-titlebar, .ws-title, .ws-titlebar nav, .ws-account, .ws-settings-nav button,
 .im-chat-header, .im-chat-summary, .channel-nav, .im-context-header, .channel-tool { display: flex; align-items: center; }
 .ws-titlebar { grid-area: 1 / 1 / 2 / -1; justify-content: flex-end; padding-inline: 8px; position: relative; }
-.ws-title { position: absolute; left: 50%; transform: translateX(-50%); gap: 7px; max-width: calc(100% - 168px); font-weight: 600; font-size: 13px; }
+.ws-title { position: absolute; left: 50%; transform: translateX(-50%); gap: 7px; max-width: calc(100% - 560px); font-weight: 600; font-size: 13px; }
 .ws-title > span, .im-chat-summary :is(h2, p), .channel-search span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ws-titlebar .icon-button { width: 36px; height: 26px; border-radius: 5px; }
 .ws-titlebar .icon-button:focus-visible { outline-offset: 0; }
 .workspace-link, .channel-nav .icon-button { position: relative; }
+.ws-titlebar nav { gap: 4px; }
+.notification-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  min-height: 26px;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.notification-button:hover { background: var(--color-hover); color: var(--color-heading); }
+.notification-button:focus-visible { outline-offset: 0; }
+.notification-button .notification-count, .tree-channel .notification-count { position: static; }
+.workspace-link [data-route="journal"] .notification-count { background: #f0c47b; color: #241907; }
+@media (max-width: 50rem) {
+  .ws-title { position: static; transform: none; margin-right: auto; min-width: 0; max-width: none; }
+  .ws-titlebar nav { flex: none; }
+  .notification-button { min-height: 32px; padding-inline: 5px; }
+}
+@media (max-width: 24rem) {
+  .ws-titlebar nav svg { display: none; }
+}
+
 .notification-count {
   position: absolute;
   right: -2px;
   top: -2px;
   min-width: 16px;
   border-radius: 10px;
-  background: #da373c;
+  background: #bd3041;
   padding: 0 4px;
   color: white;
   text-align: center;
@@ -69,6 +96,7 @@
   border-top: 1px solid var(--color-rule);
   --detail-width: clamp(340px, 33vw, 520px);
 }
+.ws-shell[data-layout=split] { grid-template-columns: 0 minmax(0, 1fr); }
 .ws-shell[data-context] .ws-main { grid-template-columns: minmax(0, 1fr) min(var(--detail-width), 49%); }
 .ws-shell:is([data-context=members], [data-context=decisions], [data-context=history]) .ws-main { --detail-width: clamp(320px, 25vw, 400px); }
 .ws-shell[data-context=terminal] .ws-main { --detail-width: 49%; }
@@ -86,7 +114,7 @@
 }
 .im-chat-summary { flex: 1; gap: 8px; min-width: 0; }
 .im-chat-summary > svg { color: #8d8d98; }
-.im-chat-summary h2 { flex: 0 1 auto; max-width: 60%; font-size: 15px; }
+.im-chat-summary h2 { flex: 0 1 auto; max-width: 60%; font-size: var(--text-body); line-height: 22px; }
 .im-chat-summary h2:last-child { max-width: 100%; }
 .im-chat-summary p { border-left: 1px solid #3a3a40; padding-left: 10px; margin-left: 3px; color: var(--color-muted); font-size: 13px; }
 .channel-nav { gap: 6px; }
@@ -107,7 +135,7 @@
 .channel-search span { flex: 1; text-align: left; }
 .channel-search svg { width: 16px; height: 16px; }
 .channel-search:hover, .channel-search[aria-expanded=true] { border-color: #52525e; color: white; }
-.channel-more { position: relative; order: -1; }
+.channel-more { position: relative; }
 .channel-more > summary {
   display: grid;
   place-content: center;
@@ -123,10 +151,10 @@
   position: absolute;
   z-index: var(--layer-heading);
   top: 38px;
-  left: 0;
+  right: 0;
   padding: 8px;
   width: 216px;
-  max-height: min(70dvh, 480px);
+  max-height: min(calc(var(--viewport-height, 100dvh) - 100px), 480px);
   overflow: auto;
   background: #202024;
   border: 1px solid #38383f;
@@ -143,7 +171,7 @@
 .im-context-header { position: sticky; top: 0; background: #17171b; }
 .im-context-header h2 { flex: 1; font-size: 15px; }
 .im-context-body { min-height: 0; padding: 14px; }
-.connection-warning { padding: 5px 12px; background: #503719; color: #ffdc93; text-align: center; font-size: 13px; }
+.connection-warning { padding: 5px 12px; background: #503719; color: var(--color-warning); text-align: center; font-size: 13px; }
 .ws-shell[data-workspace=true] { grid-template-columns: clamp(220px, 23vw, 340px) minmax(0, 1fr); }
 .ws-settings-nav { display: grid; align-content: start; justify-content: end; padding: 24px 12px; overflow: auto; }
 .ws-settings-nav button { width: clamp(180px, 19vw, 245px); height: 40px; background: none; color: #b4b4be; border: 0; gap: 10px; text-align: start; }
@@ -174,13 +202,11 @@
   .im-chat-summary p { display: none; }
   .im-chat-summary h2 { max-width: 100%; }
   .channel-nav { gap: 2px; }
-  .channel-more { order: 1; }
-  .channel-tool-groups { left: auto; right: 0; }
   .channel-search { width: 32px; height: 32px; padding: 0; border: 0; background: transparent; justify-content: center; }
   .channel-search svg { width: 19px; height: 19px; }
   .channel-search span { display: none; }
 }
-@media (max-width: 56rem) {
+@media (width < 44rem) {
   .ws-shell, .ws-shell[data-workspace=true] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
   .ws-titlebar { grid-row: 1; min-height: 38px; }
   .ws-sidebar, .ws-main, .ws-shell[data-context] .ws-main { grid-area: 4 / 1; grid-template-columns: minmax(0, 1fr); border: 0; }
@@ -198,6 +224,7 @@
   .ws-decision-notice { grid-row: 3; }
   .ws-main > * { grid-area: 1 / 1; }
 }
-@media (max-width: 370px) {
-  .channel-nav .icon-button, .channel-search, .channel-more > summary { width: 30px; }
+@container chat (max-width: 370px) {
+  .im-chat-summary > svg { display: none; }
+  .channel-nav { gap: 0; }
 }

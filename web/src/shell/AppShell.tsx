@@ -7,23 +7,55 @@ import "./shell.css";
 const connection = { connecting: "正在连接", live: "在线", offline: "正在重连" };
 
 export function AppShell({
-  projects, chat, context, page, pane, pageId, contextId, contextLabel, title, status, navigation, notice, narrow,
+  projects, chat, context, page, pane, pageId, contextId, contextLabel, title, status, navigation, notice, layout,
   onNavigate, onList, onChat,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
+  const narrow = layout === "single";
   const listOnly = narrow && pane === "list";
-  const projectsVisible = !pageId && (!narrow || listOnly);
+  const projectsVisible = !pageId && (layout === "full" || listOnly);
   const contextVisible = !pageId && !listOnly && !!contextId;
   const chatVisible = !pageId && !listOnly && !(narrow && contextVisible);
-  const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : listOnly ? "project-list" : "channel-chat";
-  const destination = `${sectionId}:${pageId ?? contextId ?? ""}`;
+  const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : pane === "list" ? "project-list" : "channel-chat";
+  const destination = `${sectionId}:${pageId ?? contextId ?? ""}:${chatVisible}`;
   const previous = useRef(destination);
   const origin = useRef<HTMLElement | null>(null);
+  const returnRoute = useRef<string | undefined>(undefined);
   const workspaceLabel = navigation.find(item => item.id === pageId)?.label ?? "工作区";
+
+  function returnToChat() {
+    returnRoute.current = pageId;
+    onChat();
+  }
+
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const node = shell.current;
+    if (!viewport || !node) return;
+    const resize = () => {
+      if (viewport.scale === 1 && viewport.height < window.innerHeight) {
+        node.style.setProperty("--viewport-height", `${viewport.height}px`);
+      } else {
+        node.style.removeProperty("--viewport-height");
+      }
+    };
+    resize();
+    viewport.addEventListener("resize", resize);
+    return () => viewport.removeEventListener("resize", resize);
+  }, []);
 
   useLayoutEffect(() => {
     if (previous.current === destination) return;
     previous.current = destination;
+    if (chatVisible && document.activeElement?.matches(".composer-line textarea")) return;
+    if (returnRoute.current) {
+      const trigger = shell.current?.querySelector<HTMLElement>(`[data-route="${returnRoute.current}"]`);
+      returnRoute.current = undefined;
+      if (trigger && !trigger.closest("[hidden]")) {
+        trigger.focus({ preventScroll: true });
+        return;
+      }
+    }
     const section = shell.current?.querySelector<HTMLElement>(`#${sectionId}`);
     if (sectionId === "channel-chat" && origin.current && section?.contains(origin.current) && origin.current.getClientRects().length) {
       origin.current.focus({ preventScroll: true });
@@ -31,24 +63,32 @@ export function AppShell({
     } else if (section && !section.contains(document.activeElement)) {
       section.focus({ preventScroll: true });
     }
-  }, [destination, sectionId]);
+  }, [destination, sectionId, chatVisible]);
 
   function navButton(item: ShellNavigation, compact = false) {
+    const detail = item.id === "inbox" ? "工作区内需要你答复的事项" : item.id === "journal" ? "等待系统回执的写入" : undefined;
     return <div key={item.id} className="workspace-link">
-      <button type="button" aria-label={item.label} title={item.label} className={compact ? "icon-button" : undefined}
+      <button type="button" aria-label={item.label} title={detail ?? item.label}
+        aria-description={detail && (item.reminder ? `${detail}，${item.reminder} 项` : detail)}
+        data-route={item.id} className={compact ? detail ? "notification-button" : "icon-button" : undefined}
         aria-current={pageId === item.id ? "page" : undefined} aria-controls="workspace-page" onClick={() => onNavigate(item.id)}>
         <Icon name={item.id} size={compact ? 18 : 20} />
-        {!compact && item.label}
+        {(!compact || detail) && item.label}
+        {item.reminder && <span className="notification-count" role="status" aria-live="off" aria-label={`${item.label}：${item.reminder}`}>{item.reminder}</span>}
       </button>
-      {item.reminder && <span className="notification-count" role="status" aria-label={`${item.label}：${item.reminder}`}>{item.reminder}</span>}
     </div>;
   }
 
-  return <div ref={shell} className="ws-shell" data-workspace={!!pageId} data-context={contextVisible ? contextId : undefined}
+  return <div ref={shell} className="ws-shell" data-layout={layout} data-workspace={!!pageId} data-context={contextVisible ? contextId : undefined}
+    onMouseDownCapture={event => {
+      if (!narrow && event.target instanceof Element && document.activeElement?.matches(".composer-line textarea") &&
+        event.target.closest(".channel-nav > button:not(.channel-search), .im-context-header > button, .ops-title > button")) event.preventDefault();
+    }}
     onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if (event.defaultPrevented || event.key !== "Escape" || (!pageId && !contextVisible)) return;
       if (event.target instanceof Element && event.target.closest('dialog, [role="menu"], [role="listbox"], details[open] > summary, select')) return;
-      onChat();
+      returnToChat();
     }}>
     <a className="skip-link" href={`#${sectionId}`}>跳到当前内容</a>
     {(!narrow || projectsVisible || pageId) && <header className="ws-titlebar">
@@ -56,7 +96,7 @@ export function AppShell({
       {!pageId && <nav aria-label="工作区通知">
         {navigation.filter(item => item.id === "inbox" || item.id === "journal").map(item => navButton(item, true))}
       </nav>}
-      {pageId && <button type="button" className="icon-button" aria-label="聊天" title="返回聊天" onClick={onChat}><Icon name="close" /></button>}
+      {pageId && <button type="button" className="icon-button" aria-label="聊天" title="返回聊天" onClick={returnToChat}><Icon name="close" /></button>}
     </header>}
     <aside id="project-list" className="ws-sidebar" aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
@@ -75,7 +115,9 @@ export function AppShell({
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} tabIndex={-1} hidden={!pageId}>{page}</section>
       <section id="channel-chat" className="im-chat" aria-label="频道聊天" tabIndex={-1} hidden={!chatVisible}
         onClickCapture={event => {
-          if (event.target instanceof Element) origin.current = event.target.closest("button, summary");
+          if (event.target instanceof Element) {
+            origin.current = event.target.closest(".channel-more")?.querySelector("summary") ?? event.target.closest("button, summary");
+          }
         }}>{chat}</section>
       <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={!contextVisible}>
         {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}

@@ -46,6 +46,7 @@ it.each([
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
+  fireEvent.click(form.getByText("任务依赖"));
   await form.findByRole("option", { name: local.title });
   expect(request.mock.calls.map(([path]) => path)).toEqual([tasks]);
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "核对调研" } });
@@ -90,6 +91,7 @@ it("更换来源频道和项目会清除任务和版本，且阻止提交旧依�
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
+  fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "依赖核对" } });
   fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "检查来源" } });
   const cross = form.getByRole("checkbox", { name: "从其他频道选择上游任务" });

@@ -1,5 +1,5 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
-import { Avatar } from "../../Avatar";
+import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type {
   Attempt, AttemptInput, Dependency, DependencyInput, Review, ReviewInput, Scope, Submission, SubmissionInput,
@@ -11,6 +11,7 @@ import {
 } from "./shared";
 import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
+import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
 import { TaskCollaboration, verificationRequestStatus } from "./task-collaboration";
 
 export const runStates = {
@@ -39,7 +40,7 @@ function submissionVersions(submissions: Submission[] = [], includeText = false)
     const textOnly = includeText && artifacts.length === 0;
     const refs = textOnly ? [{ artifact_id: "", version_id: "" }] : artifacts;
     return refs.map((ref, index) => ({
-      key: JSON.stringify([submission.id, ref.artifact_id, ref.version_id]),
+      key: JSON.stringify([submission.id, submission.task_revision, ref.artifact_id, ref.version_id]),
       label: `${submission.summary} · 任务版本 ${submission.task_revision} · ${textOnly ? "文字提交" : refs.length > 1 ? `成果版本 ${index + 1}` : "成果版本"}`,
       pin: { ...ref, submission_id: submission.id, task_revision: submission.task_revision },
     }));
@@ -52,7 +53,9 @@ type TaskProps = ViewProps & { path: string; task: TaskDetails };
 export function Tasks({ context, write }: ViewProps) {
   const path = channelPath(context.scope as Scope) + "/tasks";
   const page = usePage<Task>(context, path);
-  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask);
+  const localDrafts = useTaskDrafts();
+  const drafts = context.taskDrafts ?? localDrafts;
+  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (drafts.items.has(path) ? null : undefined));
   const taskPath = selected ? path + "/" + id(selected) : undefined;
   const detail = useRead<TaskDetails>(context, taskPath);
   return <RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
@@ -66,93 +69,164 @@ export function Tasks({ context, write }: ViewProps) {
     </Data>}>
     {taskPath ? <Data {...detail}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
-    </Data> : <CreateTaskForm context={context} write={write} path={path} tasks={page.data?.items ?? []}
-      pages={page.controls} error={page.error} onCreated={setSelected} />}
+    </Data> : <CreateTaskForm context={context} write={write} path={path} tasks={page.data?.items} drafts={drafts}
+      pages={page.controls} error={page.error} onSelect={setSelected} />}
   </RecordView>;
 }
 
-function CreateTaskForm({ context, write, path, tasks, pages, error, onCreated }: ViewProps & {
-  path: string; tasks: Task[]; pages: ReactNode; error?: string; onCreated: (id: string) => void;
+function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onSelect }: ViewProps & {
+  path: string; tasks?: Task[]; pages: ReactNode; error?: string; drafts: TaskDrafts; onSelect: (id?: string) => void;
 }) {
   const scope = context.scope as Scope;
-  const [selection, setSelection] = useState<ChannelSelection>();
-  const [upstream, setUpstream] = useState<Task>();
-  const [pinVersion, setPinVersion] = useState(false);
-  const [versionKey, setVersionKey] = useState("");
+  const draft = useSyncExternalStore(drafts.subscribe, () => drafts.items.get(path)) ?? { title: "", acceptance: "" };
+  const form = useRef<HTMLFormElement>(null);
+  const discard = useRef<HTMLDialogElement>(null);
+  const { selection, upstream, pinVersion, versionKey, assignee_member_id: assignee } = draft;
   const source = selectedChannelScope(scope, selection);
   const sameScope = source?.project_id === scope.project_id && source.channel_id === scope.channel_id;
   const sourcePath = source ? channelPath(source) + "/tasks" : "";
   const sourceTasks = usePage<Task>(context, selection ? sourcePath : "");
-  const upstreamTasks = selection ? sourceTasks.data?.items ?? [] : tasks;
-  const upstreamOptions = upstream && !upstreamTasks.some(task => task.id === upstream.id) ? [upstream, ...upstreamTasks] : upstreamTasks;
+  const upstreamTasks = selection ? sourceTasks.data?.items : tasks;
+  const listed = upstreamTasks?.find(task => task.id === upstream?.id);
+  const upstreamPath = upstream && sourcePath ? sourcePath + "/" + id(upstream.id) : "";
+  const check = useRead<Task>(context, upstreamTasks && !listed ? upstreamPath : "");
+  const current = listed ?? check.data;
+  const upstreamOptions = upstream && !listed ? [upstream, ...(upstreamTasks ?? [])] : upstreamTasks ?? [];
   const needsPin = !!selection || pinVersion;
-  const submissions = usePage<Submission>(context, needsPin && sourcePath && upstream ? sourcePath + "/" + id(upstream.id) + "/submissions" : "");
+  const submissions = usePage<Submission>(context, needsPin && upstreamPath ? upstreamPath + "/submissions" : "", draft.versionPage);
   const versions = submissionVersions(submissions.data?.items, sameScope);
   const version = versions.find(option => option.key === versionKey);
-  const canSubmit = !!source && (!needsPin || !!version);
+  const members = memberOptions(context.members.filter(member => !member.task_id));
+  const missingMember = assignee && !members.some(([key]) => key === assignee);
+  const missingTask = upstream && (current?.status === "cancelled" || (selection ? sourceTasks.error : error) ||
+    check.error || (current && current.id !== upstream.id));
+  const waiting = upstream && !current;
+  const outdated = version && current && (draft.condition === "submitted" || draft.condition === "verified") &&
+    (version.pin.task_revision !== current.revision || version.pin.submission_id !== current.current_submission_id);
+  const canSubmit = !!source && !missingMember && !missingTask && !waiting && !outdated && (!needsPin || !!version);
 
-  function selectUpstream(task?: Task) {
-    setUpstream(task);
-    setPinVersion(false);
-    setVersionKey("");
+  useLayoutEffect(() => {
+    const panel = form.current?.closest<HTMLElement>("#channel-context");
+    if (!panel) return;
+    const saved = drafts.items.get(path);
+    const cursor = saved?.cursor;
+    if (cursor) {
+      const field = form.current?.elements.namedItem(cursor.field);
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.setSelectionRange(cursor.start, cursor.end);
+    }
+    panel.scrollTop = saved?.scrollTop ?? 0;
+    const remember = () => {
+      const entry = drafts.items.get(path);
+      if (entry) entry.scrollTop = panel.scrollTop;
+    };
+    panel.addEventListener("scroll", remember);
+    return () => panel.removeEventListener("scroll", remember);
+  }, [drafts.items, path]);
+
+  function change(values: Partial<TaskDraft>) {
+    drafts.save(path, { ...draft, submitted: undefined, ...values });
   }
 
-  const upstreamSelect = <Select name="dependency_task" label="上游任务" selected={upstream?.id ?? ""}
-    options={upstreamOptions.map(task => [task.id, task.title])} placeholder={selection ? "选择上游任务" : "无依赖"}
-    onChange={next => selectUpstream(upstreamOptions.find(task => task.id === next))} />;
+  function selectUpstream(nextSelection?: ChannelSelection, task?: Task) {
+    change({ selection: nextSelection, upstream: task && { id: task.id, title: task.title }, pinVersion: false,
+      versionKey: undefined, versionPage: undefined, condition: undefined });
+  }
 
-  return <Form onSubmit={async data => {
-    if (!canSubmit) return;
+  async function submit() {
+    if (write.busy || !canSubmit) return;
     const selectedPin = version?.pin;
     const pin = selectedPin?.version_id === "" ?
       { submission_id: selectedPin.submission_id, task_revision: selectedPin.task_revision } : selectedPin;
-    const body: Omit<TaskInput, "dependencies"> = {
-      title: value(data, "title"), description: optional(data, "description"), acceptance: value(data, "acceptance"),
-      kind: value(data, "kind") === "coding" ? "coding" : "general",
-      assignee_member_id: optional(data, "assignee_member_id"),
-      verification_required: data.has("verification"), workspace_write: data.has("workspace_write"),
+    const input: Omit<TaskInput, "dependencies"> = {
+      title: draft.title.trim(), description: draft.description?.trim() || undefined, acceptance: draft.acceptance.trim(),
+      kind: draft.kind ?? "general", assignee_member_id: assignee || undefined,
+      verification_required: !!draft.verification_required, workspace_write: !!draft.workspace_write,
     };
     const dependencies = upstream ? [{
       ...sourceChannelFields(source, scope),
       dependency_task_id: upstream.id,
-      ready_when: value(data, "dependency_condition") as DependencyInput["ready_when"],
+      ready_when: draft.condition ?? "accepted",
       ...(pin && { pin }),
     }] : undefined;
-    const result = await write.send<Task>(path, "POST", { ...body, dependencies }, "任务已登记。");
-    if (result) onCreated(result.id);
+    const body = { ...input, dependencies };
+    drafts.save(path, { ...draft, submitted: JSON.stringify(body) });
+    const result = await write.send<Task>(path, "POST", body, "任务已登记。");
+    if (result && drafts.clear(path, body) && form.current) onSelect(result.id);
+  }
+
+  return <form className="task-create" ref={form} onBlur={event => {
+    const field = event.target;
+    const entry = drafts.items.get(path);
+    if (entry && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) &&
+      field.selectionStart !== null && field.selectionEnd !== null) {
+      entry.cursor = { field: field.name, start: field.selectionStart, end: field.selectionEnd };
+    }
+  }} onSubmit={event => {
+    event.preventDefault();
+    void submit();
   }}>
-    <Field name="title" label="任务目标" required />
-    <Field name="description" label="说明与约束" multiline />
-    <Field name="acceptance" label="验收条件" multiline required />
-    <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} />
-    <Select name="assignee_member_id" label="负责成员" options={memberOptions(context.members)} placeholder="未指定" />
-    <Check name="verification" label="要求独立验证" />
-    <Check name="workspace_write" label="请求工作区写入" />
-    <h4>任务依赖</h4>
-    <ChannelScopePicker context={context} mode="source" selection={selection} onChange={next => {
-      setSelection(next);
-      selectUpstream();
-    }} />
-    {selection ? source && <Data {...sourceTasks}>{upstreamSelect}{sourceTasks.controls}</Data> :
-      <>{upstreamSelect}{error && <p role="alert">{error}</p>}{pages}</>}
-    {upstream && <>
-      <Select name="dependency_condition" label="依赖就绪条件" options={dependencyConditions} initial="accepted" />
-      {!selection && <label className="ops-check">
-        <input type="checkbox" checked={pinVersion} onChange={event => {
-          setPinVersion(event.currentTarget.checked);
-          setVersionKey("");
-        }} />钉选上游提交版本
-      </label>}
-      {needsPin && <Data {...submissions}>
-        {versions.length ? <Select name="dependency_version" label={sameScope ? "上游提交版本" : "上游成果版本"} selected={version?.key ?? ""} onChange={setVersionKey}
-          options={versions.map(version => [version.key, version.label])} placeholder="选择要钉选的版本" required /> :
-          <p>此页没有可钉选的提交成果。</p>}
-        {submissions.controls}
-      </Data>}
-    </>}
-    {selection && version && <p>开工前，请给负责成员授权读取所选成果版本。</p>}
-    <Submit busy={write.busy || !canSubmit} label="创建任务" />
-  </Form>;
+    <p className="muted">任务目标和验收条件必填，其余选填。</p>
+    <label>任务目标<input name="title" value={draft.title} required onChange={event => change({ title: event.target.value })} /></label>
+    <label>验收条件<textarea name="acceptance" value={draft.acceptance} required onChange={event => change({ acceptance: event.target.value })} /></label>
+    <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
+    <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
+      onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
+    <Select name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="未指定"
+      options={missingMember ? [[assignee, context.loadingMembers ? "正在核对成员…" : "原成员不可用"], ...members] : members}
+      onChange={id => change({ assignee_member_id: id })} />
+    {missingMember && !context.loadingMembers && <p role="alert">负责成员已不可用，请重新选择或改为未指定。</p>}
+    <label className="ops-check"><input type="checkbox" name="verification" checked={!!draft.verification_required}
+      onChange={event => change({ verification_required: event.target.checked })} />要求独立验证</label>
+    <label className="ops-check"><input type="checkbox" name="workspace_write" checked={!!draft.workspace_write}
+      onChange={event => change({ workspace_write: event.target.checked })} />请求工作区写入</label>
+    <details open={!!draft.expanded}>
+      <summary onClick={event => { event.preventDefault(); change({ expanded: !draft.expanded, submitted: draft.submitted }); }}>任务依赖</summary>
+      <div className="ws-stack">
+        <ChannelScopePicker context={context} mode="source" selection={selection}
+          onChange={next => selectUpstream(next)} />
+        {source && <Select name="dependency_task" label="上游任务" selected={upstream?.id ?? ""}
+          options={upstreamOptions.map(task => [task.id, task.title])} placeholder={selection ? "选择上游任务" : "无依赖"}
+          onChange={next => selectUpstream(selection, upstreamTasks?.find(task => task.id === next))} />}
+        {selection ? source && <Data {...sourceTasks}>{sourceTasks.controls}</Data> :
+          <>{error && <p role="alert">{error}</p>}{pages}</>}
+        {upstream && <>
+          <Select name="dependency_condition" label="依赖就绪条件" options={dependencyConditions} selected={draft.condition ?? "accepted"}
+            onChange={condition => change({ condition: condition as DependencyInput["ready_when"] })} />
+          {!selection && <label className="ops-check">
+            <input type="checkbox" checked={!!pinVersion} onChange={event =>
+              change({ pinVersion: event.target.checked, versionKey: undefined, versionPage: undefined })} />钉选上游提交版本
+          </label>}
+          {needsPin && <Data {...submissions}>
+            {versions.length ? <Select name="dependency_version" label={sameScope ? "上游提交版本" : "上游成果版本"} selected={version?.key ?? ""}
+              onChange={key => change({ versionKey: key, versionPage: submissions.before })}
+              options={versions.map(version => [version.key, version.label])} placeholder="选择要钉选的版本" required /> :
+              <p>此页没有可钉选的提交成果。</p>}
+            {submissions.controls}
+          </Data>}
+        </>}
+        {selection && version && <p>开工前，请给负责成员授权读取所选成果版本。</p>}
+      </div>
+    </details>
+    {missingTask && <p role="alert">上游任务已不可用，请展开任务依赖重新选择。</p>}
+    {outdated && <p role="alert">上游任务的当前提交已变化，请重新选择提交版本。</p>}
+    {versionKey && !version && (submissions.data || submissions.error) && <p role="alert">当前页找不到原提交版本，请核对任务依赖。</p>}
+    <div className="button-row task-create-actions">
+      <button type="button" disabled={write.busy} onClick={() => discard.current?.showModal()}>丢弃草稿</button>
+      <Submit busy={write.busy || !canSubmit} label="创建任务" />
+    </div>
+    <dialog ref={discard} aria-label="丢弃任务草稿">
+      <h3>丢弃任务草稿？</h3>
+      <p>丢弃后无法恢复。聊天草稿将保留。</p>
+      <div className="button-row">
+        <button type="button" onClick={() => discard.current?.close()}>继续编辑</button>
+        <button type="button" className="danger" onClick={() => {
+          discard.current?.close();
+          drafts.clear(path);
+          onSelect();
+        }}>确认丢弃</button>
+      </div>
+    </dialog>
+  </form>;
 }
 
 function TaskDetailsView(props: TaskProps) {
@@ -172,7 +246,9 @@ function TaskDetailsView(props: TaskProps) {
     {task.description && <p className="ops-prose">{task.description}</p>}
     <Facts rows={[
       ["验收条件", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],
-      ["负责成员", task.assignee_member_id && (context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见")],
+      ["负责成员", task.assignee_member_id && <MemberName id={task.assignee_member_id} distinguish>
+        {context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见"}
+      </MemberName>],
       ["授权状态", task.mandate && mandateStates[task.mandate.status]], ["取消原因", task.cancel_reason],
     ]} />
     {(context.onDiscussTask || (originMessage && context.onMessageJump)) && <div className="button-row">

@@ -1,16 +1,17 @@
 import "./project-tree.css";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { api, channelPath, errorText, projectPath, request } from "../../api/client";
-import type { Channel, ChannelInput, Member, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
+import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
+import type { Channel, ChannelInput, Decision, Member, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { useCatalog } from "../../api/queries";
 import { Icon } from "../../Icon";
-import { identityColor } from "../../Avatar";
+import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
 import { DirectoryField } from "../directories/DirectoryField";
 
 type Props = {
   workspace?: string;
-  onWorkspace: () => void;
+  decisions?: Decision[];
+  hasTaskDraft?: (path: string) => boolean;
   onMembers?: () => void;
   projects?: Project[];
   channels?: Channel[];
@@ -27,7 +28,61 @@ type Settings =
   | { type: "project"; target: Project; path: string; parentArchived?: undefined }
   | { type: "channel"; target: Channel; path: string; parentArchived?: boolean };
 
-export function ProjectTree({ workspace, onWorkspace, onMembers, projects, channels, projectId, channelId, error, onProject, onChannel, onMutation, onDeleted }: Props) {
+const projectColors = ["#aab6ff", "#8ad8bb", "#f4c495", "#89cdf1", "#d5b0fc", "#f5acc1"];
+
+function projectMarks(projects: Project[]) {
+  const counts = new Map<string, number>();
+  const ordered = [...projects].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const options = ordered.map(({ id, name }) => {
+    const words = name.trim().split(/\s+/u);
+    const [first, ...rest] = Array.from(words.join(""));
+    if (words.length > 1) rest.unshift(Array.from(words[1])[0]);
+    const pairs = new Set(rest.length ? rest.map(letter => first + letter) : [first]);
+    for (const pair of pairs) counts.set(pair, (counts.get(pair) ?? 0) + 1);
+    return { id, pairs: [...pairs] };
+  });
+  const used = new Set<string>();
+  const marks = new Map<string, { text: string; color: string; shape: number }>();
+  for (const [index, { id, pairs }] of options.entries()) {
+    const mark = pairs.find(pair => counts.get(pair) === 1) ?? pairs.find(pair => !used.has(pair)) ?? String(used.size + 1);
+    used.add(mark);
+    marks.set(id, { text: mark, color: projectColors[index % projectColors.length], shape: index % 4 });
+  }
+  return marks;
+}
+
+function channelLocation(channel: Channel) {
+  return channelPath({ project_id: channel.project_id, channel_id: channel.id });
+}
+
+export function ProjectTree({ workspace, decisions, hasTaskDraft, onMembers, projects, channels, projectId, channelId, error,
+  onProject, onChannel, onMutation, onDeleted }: Props) {
+  const marks = useMemo(() => projectMarks(projects ?? []), [projects]);
+  const counts = useMemo(() => {
+    const result = new Map<string, number>();
+    for (const item of decisions ?? []) {
+      if (item.project_id !== projectId || !item.channel_id) continue;
+      result.set(item.channel_id, (result.get(item.channel_id) ?? 0) + 1);
+    }
+    return result;
+  }, [decisions, projectId]);
+  const [draftRevision, refreshDrafts] = useReducer(n => n + 1, 0);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key.startsWith(draftStorageKey(""))) refreshDrafts();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(draftPresenceChanged, refreshDrafts);
+    window.addEventListener(draftChanged, refreshDrafts);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(draftPresenceChanged, refreshDrafts);
+      window.removeEventListener(draftChanged, refreshDrafts);
+    };
+  }, []);
+  const chatDrafts = useMemo(() => new Set(channels?.filter(channel =>
+    hasChatDraft(readLocal(draftStorageKey(channelLocation(channel)), emptyDraft)),
+  ).map(channel => channel.id)), [channels, draftRevision]);
   const [folded, setFolded] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
   const current = projects?.find(item => item.id === projectId);
@@ -152,24 +207,33 @@ export function ProjectTree({ workspace, onWorkspace, onMembers, projects, chann
   }
 
   function renderChannel(channel: Channel) {
-    return <div className="tree-scope-row" key={channel.id} data-selected={channel.id === channelId}>
+    const path = channelLocation(channel);
+    const count = counts.get(channel.id) ?? 0;
+    const chatDraft = chatDrafts.has(channel.id);
+    const taskDraft = hasTaskDraft?.(path);
+    const archived = Boolean(current?.archived_at || channel.archived_at);
+    const description = [archived && "已归档", count && `${count} 项待决`, chatDraft && "聊天草稿", taskDraft && "任务草稿"].filter(Boolean).join("，");
+    return <div className="tree-scope-row" key={channel.id} data-selected={channel.id === channelId} data-pending={count > 0}>
       <button type="button" className="tree-channel" aria-current={channel.id === channelId ? "page" : undefined}
-        title={channel.name} onClick={() => onChannel(channel.project_id, channel.id)}>
-        <Icon name="hash" size={20} /><span>{channel.name}</span>
+        aria-label={channel.name} aria-description={description || undefined} title={description ? `${channel.name} · ${description}` : channel.name}
+        onClick={() => onChannel(channel.project_id, channel.id)}>
+        <Icon name={archived ? "archive" : "hash"} size={20} /><span>{channel.name}</span>
+        {(chatDraft || taskDraft) && <small className="channel-draft">草稿</small>}
+        {count > 0 && <small className="notification-count">{count}</small>}
       </button>
       <button type="button" className="icon-button channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} title="频道设置"
-        onClick={() => manage({ type: "channel", target: channel, path: channelPath({ project_id: channel.project_id, channel_id: channel.id }), parentArchived: !!current?.archived_at })}>
+        onClick={() => manage({ type: "channel", target: channel, path, parentArchived: !!current?.archived_at })}>
         <Icon name="settings" size={16} />
       </button>
     </div>;
   }
 
   function projectIcon(project: Project) {
-    const name = project.name.trim();
-    return <button type="button" key={project.id} className="project-icon" aria-label={project.name}
+    const mark = marks.get(project.id)!;
+    return <button type="button" key={project.id} className="project-icon" aria-label={project.name} data-shape={mark.shape}
       title={project.name} aria-current={project.id === projectId ? "page" : undefined}
-      style={{ backgroundColor: identityColor(project.id) }} onClick={() => { setFolded(false); onProject(project.id); }}>
-      {Array.from(name).slice(0, 2).join("")}
+      style={{ backgroundColor: mark.color }} onClick={() => { setFolded(false); onProject(project.id); }}>
+      {mark.text}
     </button>;
   }
 
@@ -179,15 +243,8 @@ export function ProjectTree({ workspace, onWorkspace, onMembers, projects, chann
   return <>
     <nav aria-label="项目与频道" className="project-tree">
       <div className="project-rail">
-        <button type="button" className="project-icon workspace-mark" aria-label="工作区" title={workspace ?? "工作区"} onClick={onWorkspace}>
-          <svg viewBox="0 0 32 32" width="27" height="27" aria-hidden="true" fill="currentColor">
-            <path d="M7 6h18c3 0 5 3 5 7v7c0 4-3 6-6 6h-3l-5 4v-4H7c-3 0-5-2-5-6v-7c0-4 2-7 5-7Z"/>
-            <path d="M10 14v4m12-4v4" stroke="#272935" strokeWidth="3.5" strokeLinecap="round"/>
-            <path d="M16 8V3" stroke="currentColor" strokeWidth="2"/><circle cx="16" cy="3" r="2.2"/>
-          </svg>
-        </button>
-        <div className="project-rule" />
         {projects?.filter(project => !project.archived_at).map(projectIcon)}
+        {!!projects?.length && <div className="project-rule" />}
         <button type="button" className="project-icon project-action" aria-label="新建项目" title="新建项目" onClick={() => show("project")}><Icon name="plus" size={24} /></button>
         <button type="button" className="project-icon project-action" aria-label="打开已有文件夹" title="打开已有文件夹" onClick={() => show("folder")}><Icon name="folder" size={21} /></button>
         {archivedProjects.length > 0 && <details className="archived-projects" open={!!current?.archived_at}>
@@ -200,16 +257,13 @@ export function ProjectTree({ workspace, onWorkspace, onMembers, projects, chann
           {current ? <button type="button" className="project-settings" disabled={busy} title="项目设置"
             aria-label={`管理项目 ${current.name}`}
             onClick={() => manage({ type: "project", target: current, path: projectPath(current.id) })}>
-            <span>{current.name}</span><Icon name="down" size={16} />
+            <span>{current.name}</span><Icon name="settings" size={16} />
           </button> : <h1>{workspace ?? "协作工作台"}</h1>}
-          {onMembers && <button className="icon-button" type="button" aria-label="频道成员管理" title="频道成员管理" onClick={onMembers}><Icon name="invite" /></button>}
+          {onMembers && <button className="icon-button" type="button" aria-label="添加频道成员" title="添加频道成员" onClick={onMembers}><Icon name="invite" /></button>}
         </div>
         {error && <p role="alert">{error}</p>}
         {notice && <p role="status">{notice}</p>}
         {current && <>
-          <button type="button" className="tree-directory" onClick={onWorkspace}>
-            <Icon name="inbox" size={19} />工作区收件箱
-          </button>
           <div className="channel-group">
             <button type="button" className="category-toggle" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
               文字频道<Icon name="down" size={13} />

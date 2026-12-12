@@ -1,22 +1,45 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { ApiError, errorText, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
+import { useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { Decision, Member, Message, MessageInput, MessageResult, RerouteMessageInput } from "../../api/types";
-import { Avatar, identityColor } from "../../Avatar";
+import type { Decision, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput } from "../../api/types";
+import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { useFeed, useTimeline } from "./history";
+import { Receipt, useSubmissionReceipts } from "./SubmissionReceipts";
 import { LiveActivity } from "./LiveActivity";
 import { ArtifactPreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
-import { appendDraftAttachment, clearSentDraft, draftChanged, draftContent, draftStorageKey, emptyDraft } from "./draft";
+import { appendDraftAttachment, clearSentDraft, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import "./chat.css";
 
 const shortcutKey = "aw:v1:composer-shortcut";
 type SendShortcut = "enter" | "modifier";
+type Mention = { start: number; end: number; filter: string };
+type Picker = { mention?: Mention; selected?: string };
+
+function recipientNames(members: Member[]) {
+  const counts = new Map<string, number>();
+  for (const { name, role } of members) {
+    if (!name) continue;
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    if (role) {
+      const label = name + " · " + role;
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+  }
+  return new Map(members.map(member => {
+    const name = member.name || "成员";
+    const shared = !member.name || counts.get(name) !== 1;
+    const role = member.role ? name + " · " + member.role : name;
+    const label = shared && (!member.role || counts.get(role) !== 1) ? role + " · " + member.id : role;
+    return [member.id, { shared, label, recipient: shared ? label : name }];
+  }));
+}
 
 const sourceLabels: Record<Message["source_kind"], string> = {
   local_user_chat: "你", local_user_policy: "用户策略", member: "成员", platform: "平台", unknown: "来源未知",
@@ -46,6 +69,7 @@ function groupMessages(items: Message[]) {
     previousTime = date.getTime();
     return {
       message, divider, grouped, at: date.getTime(), time: timeFormat.format(date), stamp: date.toLocaleString("zh-CN"),
+      excerpt: (message.quote_excerpt && plainMessageExcerpt(message.quote_excerpt)) || "查看原消息",
       quoted: message.reply_to_message_id ? messages.get(message.reply_to_message_id) : undefined,
     };
   });
@@ -56,6 +80,8 @@ type Props = {
   path: string;
   members: Member[];
   messageRevision: number;
+  receiptRevision?: number;
+  policyRevision?: number;
   visible: boolean;
   readOnly?: boolean;
   jump?: { id: string; ticket: number };
@@ -76,7 +102,7 @@ type Props = {
   onSent: (result: MessageResult) => void;
 };
 
-export function Chat({ channelName, path, members, messageRevision, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
+export function Chat({ channelName, path, members, messageRevision, receiptRevision = 0, policyRevision = 0, visible, readOnly = false, jump, mention, decisionsByMessage, activity, activityFresh = false, attachment, onAttached, uploads, onUpload, onRetryUpload, onRemoveUpload, onDecision, taskReference, onTaskReferenced, onOpenTask, onSent }: Props) {
   const draftKey = draftStorageKey(path);
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
@@ -84,10 +110,15 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
   const [shortcut, setShortcut] = useState(() => readLocal<SendShortcut>(shortcutKey, "enter"));
   const [preview, setPreview] = useState<PreviewReference>();
   const [writing, setWriting] = useState(false);
-  const [picker, setPicker] = useState<{ start: number; end: number; filter: string; index: number } | null>(null);
+  const [picker, setPicker] = useState<Picker | null>(null);
+  const [policyAttempt, setPolicyAttempt] = useState(draft.recipients.length ? 1 : 0);
+  const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh);
   const timeline = useTimeline(path, visible, feed, jump);
+  const receipts = useSubmissionReceipts(path, feed.items, receiptRevision, activityFresh);
   const rows = useMemo(() => groupMessages(feed.items), [feed.items]);
+  const quoteContent = draft.quote?.content;
+  const replyPreview = useMemo(() => quoteContent && plainMessageExcerpt(quoteContent).slice(0, 160), [quoteContent]);
   const { add } = feed;
   const textarea = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -95,21 +126,42 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
   const handledMention = useRef(0);
   const handledAttachment = useRef(0);
   const handledTaskReference = useRef(0);
-  const composing = useRef(false);
+  const composing = useRef<string | null>(null);
   const sending = useRef(false);
   const alive = useRef(true);
   const [pending, setPending] = useState(() => pendingWrites().find(write => write.path === messagesPath && write.method === "POST"));
+  const original = pending?.body as MessageInput | undefined;
   const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
-  const choices = activeMembers.filter(member => (!member.task_id || member.task_id === draft.task?.id) &&
-    (member.name ?? "").toLowerCase().includes(picker?.filter ?? ""));
+  const names = useMemo(() => recipientNames(members), [members]);
+  const eligible = useMemo(() => {
+    const allowed = policy.data?.allowed_worker_ids;
+    return activeMembers.filter(member => !member.task_id &&
+      (!allowed?.length || allowed.includes(member.id) || member.id === policy.data?.coordinator_member_id));
+  }, [activeMembers, policy.data]);
+  const invalid = draft.recipients.filter(id => !eligible.some(member => member.id === id));
+  const recipientName = (id: string) => names.get(id)?.recipient ?? `成员 · ${id}`;
+  const options = (mention?: Mention) => eligible.filter(member => !draft.recipients.includes(member.id) &&
+    (!mention?.filter || member.name?.toLowerCase().includes(mention.filter)));
+  const choices = picker ? options(picker.mention) : [];
+  const selected = choices.findIndex(member => member.id === picker?.selected);
+  const plainMention = !picker && !draft.recipients.length && /(?:^|[\s\p{P}])@[^\s@\p{P}]/u.test(draft.content);
+  const checkingRecipients = !!draft.recipients.length && (!policyAttempt || !("revision" in policy) || policy.revision !== policyRevision + policyAttempt);
+  const checkFailed = !!draft.recipients.length && !checkingRecipients && !!policy.error;
+  const recipientBlocked = !!invalid.length || checkingRecipients || checkFailed || !!picker?.mention;
   const label = (message: Quote) => message.source_kind === "member" ? memberById.get(message.sender_id)?.name ?? sourceLabels.member : sourceLabels[message.source_kind];
 
+  const drafted = hasChatDraft(draft);
   const storeDraft = useCallback((next: Draft) => {
     writeLocal(draftKey, next);
     setDraft(next);
-  }, [draftKey]);
+    if (drafted !== hasChatDraft(next)) window.dispatchEvent(new Event(draftPresenceChanged));
+  }, [draftKey, drafted]);
+
+  useEffect(() => {
+    if (!policyAttempt && (picker || draft.recipients.length)) setPolicyAttempt(1);
+  }, [policyAttempt, picker, draft.recipients.length]);
 
   useEffect(() => {
     alive.current = true;
@@ -128,6 +180,7 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
   useEffect(() => {
     if (!readOnly && mention && mention.ticket !== handledMention.current) {
       handledMention.current = mention.ticket;
+      setPicker(null);
       if (!draft.recipients.includes(mention.id)) storeDraft({ ...draft, recipients: [...draft.recipients, mention.id] });
       textarea.current?.focus();
     }
@@ -149,33 +202,51 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
     textarea.current?.focus();
   }, [draft, onTaskReferenced, readOnly, storeDraft, taskReference]);
 
-  function choose(member: Member) {
-    const recipients = Array.from(new Set([...draft.recipients, member.id]));
-    const content = picker ? draft.content.slice(0, picker.start) + draft.content.slice(picker.end) : draft.content;
-    storeDraft({ ...draft, recipients, content });
+  function openPicker(mention?: Mention) {
+    const matches = options(mention);
+    const exact = mention?.filter && members.find(member => member.name?.toLowerCase() === mention.filter);
+    const first = exact || matches[0];
+    setPicker({ mention, selected: first && !names.get(first.id)?.shared ? first.id : undefined });
+  }
+
+  function findMention(input: HTMLTextAreaElement) {
+    const end = input.selectionStart;
+    const match = /(?:^|[\s\p{P}])@([^\s@\p{P}]*)$/u.exec(input.value.slice(0, end));
+    if (match) openPicker({ start: end - match[1].length - 1, end, filter: match[1].toLowerCase() });
+    else setPicker(null);
+  }
+
+  function choose(member: Member, token?: Mention) {
+    if (composing.current !== null) return;
+    const input = textarea.current;
+    if (input && token) input.setRangeText("@" + (member.name || "成员"), token.start, token.end, "end");
+    if (!draft.recipients.includes(member.id)) {
+      storeDraft({ ...draft, recipients: [...draft.recipients, member.id], content: input?.value ?? draft.content });
+    }
+    setPicker(null);
+    input?.focus();
+  }
+
+  function removeRecipient(id: string) {
+    storeDraft({ ...draft, recipients: draft.recipients.filter(item => item !== id) });
     setPicker(null);
     textarea.current?.focus();
   }
 
-  function removeRecipient(id: string) {
-    const recipients = draft.recipients.filter(item => item !== id);
-    storeDraft({ ...draft, recipients });
-  }
-
   function handleKey(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (composing.current !== null || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (picker && choices.length && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
-      const index = (picker.index + (event.key === "ArrowUp" ? -1 : 1) + choices.length) % choices.length;
-      setPicker({ ...picker, index });
+      const index = event.key === "ArrowUp" ? (selected <= 0 ? choices.length - 1 : selected - 1) : (selected + 1) % choices.length;
+      setPicker({ ...picker, selected: choices[index].id });
       pickerList.current?.querySelectorAll("button")[index]?.scrollIntoView?.({ block: "nearest" });
       return;
     }
     if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
     const modifier = event.metaKey || event.ctrlKey;
-    if (picker && choices.length && !modifier) {
+    if (picker && !modifier) {
       event.preventDefault();
-      choose(choices[picker.index] ?? choices[0]);
+      if (selected >= 0 && !event.repeat) choose(choices[selected], picker.mention);
       return;
     }
     if ((shortcut === "enter" && !modifier) || (shortcut === "modifier" && modifier)) {
@@ -185,7 +256,7 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
   }
 
   async function send(steer_turn_id?: string) {
-    if (readOnly || sending.current || composing.current || uploadBlocked || (steer_turn_id && pending)) return;
+    if (readOnly || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) || (steer_turn_id && pending)) return;
     const body: MessageInput = pending ? pending.body as MessageInput : {
       content: draftContent(draft),
       reply_to_message_id: draft.quote?.id,
@@ -215,7 +286,7 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
 
   const steerMember = draft.recipients[0] ?? (draft.quote?.source_kind === "member" ? draft.quote.sender_id : undefined);
   const canSteer = !readOnly && !pending && !draft.task && draft.recipients.length <= 1;
-  const canSend = !writing && !uploadBlocked && Boolean(pending || draftContent(draft));
+  const canSend = !writing && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -224,7 +295,7 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
 
   const actionLabel = pending && !writing ? "重试原消息" : writing ? "发送中…" : "发送";
   const placeholder = channelName ? `给 #${channelName} 发消息` : "给频道发消息";
-  const hasContext = draft.quote || draft.task || draft.recipients.length || draft.attachments?.length ||
+  const hasContext = draft.quote || draft.task || plainMention || draft.recipients.length || draft.attachments?.length ||
     uploads.length || (pending && !writing) || failure;
 
   return <div className="discussion-feed">
@@ -240,12 +311,12 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
         {feed.failure && <p role="alert">{feed.failure}</p>}
         <LiveActivity history={rows} activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview}
           onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend}>
-          {({ message, divider, grouped: consecutive, time, stamp, quoted }, afterActivity) => {
+          {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, afterActivity) => {
             const grouped = consecutive && !afterActivity;
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
             const decision = decisionsByMessage?.get(message.id);
+            const receipt = receipts.byMessage?.get(message.id);
             const authorization = decision?.kind === "authorization" && decision.question.action === "authorize_work";
-            const excerpt = message.quote_excerpt ? plainMessageExcerpt(message.quote_excerpt) : "查看原消息";
             const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
             return <Fragment key={message.id}>
               {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
@@ -255,7 +326,7 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
                   onClick={() => timeline.locate(message.reply_to_message_id!)}>
                   {quoted && <>
                     <Avatar id={quoted.sender_id} kind={avatarKind(quoted.source_kind)} size={16} />
-                    <strong style={{ color: quoted.source_kind === "member" ? identityColor(quoted.sender_id) : undefined }}>@{label(quoted)}</strong>
+                    <MemberName id={quoted.source_kind === "member" ? quoted.sender_id : undefined} distinguish>@{label(quoted)}</MemberName>
                   </>}
                   <span>{excerpt}</span>
                 </button>}
@@ -263,14 +334,19 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
                   <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
-                    <strong style={{ color: sender ? identityColor(sender.id) : undefined }}>{label(message)}</strong>
+                    <MemberName id={sender?.id} distinguish>{label(message)}</MemberName>
                     {message.source_kind === "member" && <span className="app-badge">应用</span>}
                     {timestamp}
                   </header>}
-                  {!!message.recipient_member_ids?.length && <div className="message-mentions">{message.recipient_member_ids.map(id =>
-                    <span key={id} title={memberById.get(id)?.role}>@{memberById.get(id)?.name ?? "成员"}</span>)}</div>}
+                  {!!message.recipient_member_ids?.length && <div className="message-mentions">收件人{message.recipient_member_ids.map(id =>
+                    <span key={id}>@{recipientName(id)}</span>)}</div>}
                   <MessageContent content={message.content} path={path} onPreview={setPreview} />
-                  {message.task_id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
+                  {receipt && receipt.task_id === message.task_id && <Receipt receipt={receipt} message={message} visible={receipts.visible} />}
+                  {receipts.failedAt === message.id && <div className="submission-receipt" role="alert">
+                    <span>未能读取回执，验收结果未知。</span>
+                    <button type="button" onClick={receipts.retry}>重试读取回执</button>
+                  </div>}
+                  {message.task_id && receipts.latest.get(message.task_id) === message.id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
                     <Icon name="tasks" size={15} />查看关联任务
                   </button>}
                   <MessageRouting message={message} members={activeMembers} memberNames={memberById} path={messagesPath} readOnly={readOnly}
@@ -306,7 +382,7 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
         }} onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) setPicker(null);
         }} onKeyDown={event => {
-          if (event.key !== "Escape" || !picker || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key !== "Escape" || !picker || composing.current !== null || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
           event.stopPropagation();
           setPicker(null);
@@ -319,17 +395,18 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
             }}><Icon name="close" size={16} /></button></header>
             <div ref={pickerList} id="mention-choices">
               {choices.map((member, index) => <button key={member.id} id={`mention-${index}`} type="button"
-                data-selected={index === picker.index} onClick={() => choose(member)}>
+                data-selected={index === selected} onClick={() => choose(member, picker.mention)}>
                 <Avatar id={member.id} size={24} />
-                <span>{member.name ?? "成员"}{member.role ? ` · ${member.role}` : ""}</span>
+                <span>{names.get(member.id)?.label}</span>
               </button>)}
-              {choices.length === 0 && <span className="muted">没有匹配的成员</span>}
+              {!choices.length ? <span className="muted">没有其他匹配的成员，关闭后可仅保留文字。</span> :
+                selected < 0 && <span className="muted">请选择具体成员，再按回车确认。</span>}
             </div>
           </div>}
           {!!hasContext && <div className="composer-context">
             {draft.quote && <div className="composer-quote">
               <button type="button" onClick={() => timeline.locate(draft.quote!.id)}>
-                <Icon name="reply" size={16} /><span>回复 {label(draft.quote)} · {plainMessageExcerpt(draft.quote.content).split("\n", 1)[0].slice(0, 160)}</span>
+                <Icon name="reply" size={16} /><span>回复 {label(draft.quote)} · {replyPreview || "查看原消息"}</span>
               </button>
               <button type="button" className="icon-button" aria-label="取消引用" title="取消引用" onClick={() => storeDraft({ ...draft, quote: undefined })}>
                 <Icon name="close" size={16} />
@@ -341,10 +418,22 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
                 <Icon name="close" size={16} />
               </button>
             </div>}
-            {!!draft.recipients.length && <div className="composer-recipients" aria-label="指定成员">{draft.recipients.map(id =>
-              <button type="button" key={id} aria-label={`移除收件人 ${memberById.get(id)?.name ?? "成员"}`} onClick={() => removeRecipient(id)}>
-                @{memberById.get(id)?.name ?? "成员"}<Icon name="close" size={14} />
-              </button>)}</div>}
+            {plainMention && <div className="mention-hint">未指定收件人，正文中的 @ 仅作文字。
+              <button type="button" onClick={() => { openPicker(); textarea.current?.focus(); }}>选择收件人</button>
+            </div>}
+            {!!draft.recipients.length && <div className="composer-recipients" role="group" aria-label="指定成员">
+              收件人{draft.recipients.map(id =>
+                <button type="button" key={id} aria-label={`移除收件人 ${recipientName(id)}`} data-invalid={invalid.includes(id)}
+                  onClick={() => removeRecipient(id)}>
+                  @{recipientName(id)}<Icon name="close" size={14} />
+                </button>)}
+              {checkingRecipients && <span role="status">正在核对收件人…</span>}
+            </div>}
+            {checkFailed && !pending && <div className="button-row">
+              <p role="alert">暂时无法核对收件人，消息尚未发送。</p>
+              <button type="button" onClick={() => setPolicyAttempt(n => n + 1)}>重新核对收件人</button>
+            </div>}
+            {!checkFailed && !!invalid.length && <p role="alert">收件人{invalid.map(recipientName).join("、")}当前无法指定，请移除或重新选择。</p>}
             {!!draft.attachments?.length && <ul className="chat-attachments" aria-label="随消息发送的附件">
               {draft.attachments.map(markdown => <li key={markdown}>
                 <MessageContent content={markdown} path={path} onPreview={setPreview} />
@@ -366,8 +455,9 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
                 </> : <span role="status">上传中…</span>}
               </li>)}
             </ul>}
-            {pending && !writing && <div className="pending-message"><strong>待确认的原消息</strong>
-              <MessageContent content={(pending.body as MessageInput).content} path={path} onPreview={setPreview} />
+            {original && !writing && <div className="pending-message"><strong>待确认的原消息</strong>
+              {!!original.recipient_member_ids?.length && <p>原收件人 · {original.recipient_member_ids.map(recipientName).join("、")}</p>}
+              <MessageContent content={original.content} path={path} onPreview={setPreview} />
               {!failure && <p role="alert">发送结果未知。可重试原消息。</p>}
             </div>}
             {failure && <p role="alert">{failure}</p>}
@@ -383,22 +473,25 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
             }} />
             <textarea ref={textarea} aria-label="消息" value={draft.content} placeholder={placeholder} rows={1} onKeyDown={handleKey}
               aria-controls={picker ? "mention-choices" : undefined}
-              aria-activedescendant={picker && choices[picker.index] ? `mention-${picker.index}` : undefined}
+              aria-activedescendant={selected >= 0 ? `mention-${selected}` : undefined}
               onPaste={event => {
                 if (!event.clipboardData.files.length) return;
                 if (!event.clipboardData.getData("text/plain") && !event.clipboardData.getData("text/html")) event.preventDefault();
                 onUpload(event.clipboardData.files);
               }}
-              onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onChange={event => {
-                const content = event.target.value;
-                const end = event.target.selectionStart;
-                const match = composing.current ? null : /(?:^|[\s\p{P}])@([^\s@\p{P}]*)$/u.exec(content.slice(0, end));
-                setPicker(match ? { start: end - match[1].length - 1, end, filter: match[1].toLowerCase(), index: 0 } : null);
-                storeDraft({ ...draft, content });
+              onCompositionStart={event => { composing.current = event.currentTarget.value; setPicker(null); }}
+              onCompositionEnd={event => {
+                if (event.currentTarget.value !== composing.current) findMention(event.currentTarget);
+                composing.current = null;
+              }}
+              onChange={event => {
+                if (composing.current === null) findMention(event.currentTarget);
+                storeDraft({ ...draft, content: event.currentTarget.value });
               }} />
             <button type="button" className="icon-button" aria-label="提及成员" title="提及成员" aria-expanded={!!picker}
               onClick={() => {
-                setPicker(picker ? null : { start: draft.content.length, end: draft.content.length, filter: "", index: 0 });
+                if (picker) setPicker(null);
+                else openPicker();
                 textarea.current?.focus();
               }}><Icon name="at" /></button>
             <label className="icon-button composer-shortcut" title={shortcut === "enter" ? "Enter 发送" : "⌘ / Ctrl + Enter 发送"}>
@@ -479,7 +572,7 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
     if (route.status === "pending") label = "安排中";
     else if (route.status === "unavailable") label = "安排未完成";
     else if (route.status === "clarification") label = "等待用户决定";
-    else if (route.queue_state === "processing") label = "正在处理";
+    else if (route.queue_state === "processing") label = "消息处理中";
     else if (route.queue_state === "awaiting_reconciliation") label = "等待对账";
     else if (route.queue_state === "queued") label = names ? `已交给 ${names}，排队中` : "排队中";
     else if (names) label = `已交给 ${names}`;
@@ -507,7 +600,7 @@ function MessageRouting({ message, members, memberNames, path, readOnly, onRerou
   }
 
   return <>
-    <p className="message-route" aria-label="消息路由状态" data-status={route.status}>{[label, route?.detail].filter(Boolean).join(" · ")}</p>
+    <p className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>{[label, route?.detail].filter(Boolean).join(" · ")}</p>
     {!readOnly && route?.status === "unavailable" && !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state)) &&
       (open ? <form className="ws-form message-reroute" onSubmit={reroute}>
         <label>重新安排给<select name="recipient" defaultValue="">

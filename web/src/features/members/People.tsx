@@ -1,8 +1,10 @@
-import { Fragment, useId, useState } from "react";
-import { Avatar, identityColor } from "../../Avatar";
+import { Fragment, useId, useRef, useState } from "react";
+import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { MemberAvatar } from "./MemberAvatar";
+import { liveStatusLabel } from "../chat/LiveActivity";
+import { MemberAvatar, MemberMenu } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
+import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AgentProfile, GrantScope, Member, MemberInput, MemberToolName, ProfileInput, ProviderStatus } from "../../api/types";
 import "./people.css";
 
@@ -58,13 +60,17 @@ function peopleInput(data: FormData) {
   };
 }
 
-export function Members({ path, members, profiles, providers, error, onMention, onMutation }: {
+export function Members({ path, members, profiles, providers, error, onMention, onMutation, activity, onInviteDone }: {
   path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
   onMention: (id: string) => void; onMutation: () => void;
+  activity?: ReadonlyMap<string, LiveRunActivity>; onInviteDone?: () => void;
 }) {
-  const [editor, setEditor] = useState<Member | "create" | null>(null);
+  const [editor, setEditor] = useState<Member | "create" | null>(onInviteDone ? "create" : null);
+  const directory = useRef<HTMLDivElement>(null);
+  const [restore, setRestore] = useState<typeof editor>(null);
+  const leaveTrigger = useRef<HTMLButtonElement>(null);
   const [template, setTemplate] = useState("");
-  const [leave, setLeave] = useState<Member | null>(null);
+  const [leave, setLeave] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const selected = profiles.find(profile => profile.id === template);
@@ -73,8 +79,21 @@ export function Members({ path, members, profiles, providers, error, onMention, 
   function open(value: typeof editor) {
     setFailure("");
     setTemplate("");
-    setLeave(null);
+    setLeave(undefined);
     setEditor(value);
+    const list = directory.current;
+    const ownsFocus = list?.contains(document.activeElement) || document.activeElement === document.body;
+    setRestore(!value && ownsFocus ? editor : null);
+    if (onInviteDone && !value && list) {
+      if (ownsFocus) list.closest("aside")?.focus({ preventScroll: true });
+      onInviteDone();
+    }
+  }
+
+  function cancelLeave() {
+    setLeave(undefined);
+    setFailure("");
+    leaveTrigger.current?.focus({ preventScroll: true });
   }
 
   async function mutate(fn: () => Promise<Member>) {
@@ -82,8 +101,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
     setFailure("");
     try {
       await fn();
-      setEditor(null);
-      setLeave(null);
+      open(null);
       onMutation();
     } catch (error) { setFailure(errorText(error)); }
     finally { setBusy(false); }
@@ -92,12 +110,17 @@ export function Members({ path, members, profiles, providers, error, onMention, 
   const active = members.filter(member => member.status === "active");
   const former = members.filter(member => member.status === "left");
 
-  return <div className="member-directory">
-    {!editor && <button className="member-add" disabled={busy} onClick={() => open("create")}>
+  const progress = new Map<string, string>();
+  for (const run of activity?.values() ?? []) {
+    if (!run.closed && run.state) progress.set(run.member_id, liveStatusLabel(run, true));
+  }
+
+  return <div className="member-directory" ref={directory}>
+    {!editor && <button className="member-add" autoFocus={restore === "create"} disabled={busy} onClick={() => open("create")}>
       <Icon name="invite" size={18} />添加成员
     </button>}
     {error && <p role="alert">{error}</p>}
-    {!editor && failure && <p role="alert">{failure}</p>}
+    {!editor && !leave && failure && <p role="alert">{failure}</p>}
     {editor && <form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
@@ -129,20 +152,32 @@ export function Members({ path, members, profiles, providers, error, onMention, 
       <article className="member-row" data-status={member.status}>
         <MemberAvatar member={member} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
-          <strong style={{ color: identityColor(member.id) }}>{member.name || "未命名成员"}</strong>
+          <MemberName id={member.id}>{member.name || "未命名成员"}</MemberName>
           <p>{member.status === "left" ? "已退出" : member.lifecycle === "temporary" ? "临时成员" : "固定成员"}</p>
+          {member.status === "active" && progress.has(member.id) && <small>{progress.get(member.id)}</small>}
           {member.role && <span>{member.role}</span>}
         </div>
-        {member.status === "active" && <div className="member-actions">
-          <button className="icon-button" aria-label="编辑" title="编辑" disabled={busy} onClick={() => open(member)}><Icon name="edit" size={17} /></button>
-          <button className="icon-button danger" aria-label="退出频道" title="退出频道" disabled={busy}
-            onClick={() => { open(null); setLeave(member); }}><Icon name="close" size={18} /></button>
-        </div>}
-        {leave?.id === member.id && member.status === "active" && <div className="people-confirm">
-          <p>{member.lifecycle === "temporary" ? "退出后，未完结任务将暂停并进入待交接。" : `确认让 ${member.name ?? member.id} 退出频道？`}</p>
+        {member.status === "active" && <MemberMenu member={member} busy={busy}
+          autoFocus={!!restore && restore !== "create" && restore.id === member.id} actions={[
+            { label: `编辑${member.name || "成员"}`, icon: "edit", run: () => open(member) },
+            { label: `将${member.name || "该成员"}移出频道`, danger: true, run: trigger => {
+              setFailure("");
+              leaveTrigger.current = trigger;
+              setLeave(member.id);
+            } },
+          ]} />}
+        {leave === member.id && member.status === "active" && <div className="people-confirm" onKeyDown={event => {
+          if (event.key !== "Escape" || busy) return;
+          event.stopPropagation();
+          cancelLeave();
+        }}>
+          <p>确认将{member.name || "该成员"}移出频道？{member.lifecycle === "temporary" && "退出后，未完结任务将暂停并进入待交接。"}</p>
+          {failure && <p role="alert">{failure}</p>}
           <div className="button-row">
-            <button disabled={busy} onClick={() => setLeave(null)}>关闭</button>
-            <button className="danger" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>确认退出</button>
+            <button autoFocus disabled={busy} onClick={cancelLeave}>取消</button>
+            <button className="danger" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
+              确认移出{member.name || "成员"}
+            </button>
           </div>
         </div>}
       </article>
@@ -220,7 +255,7 @@ export function Profiles({ profiles, providers, error, onMutation }: {
       {profiles.map(profile => <article key={profile.id} className="profile-row" data-archived={!!profile.archived_at}>
         <div className="profile-identity">
           <Avatar id={profile.id} size={32} />
-          <div><strong style={{ color: identityColor(profile.id) }}>{profile.name}</strong><p>{profile.role}</p></div>
+          <div><MemberName id={profile.id}>{profile.name}</MemberName><p>{profile.role}</p></div>
         </div>
         <div className="profile-provider">
           {providers.find(provider => provider.id === profile.provider_id)?.name ?? profile.provider_id}

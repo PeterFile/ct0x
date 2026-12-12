@@ -46,14 +46,14 @@ export function Journal({ onRetry }: { onRetry: (write: Write, result: unknown) 
   }
 
   return <div className="workspace-page ws-stack write-journal">
-    <h1><Icon name="journal" size={24} />待确认写入</h1>
+    <h1><Icon name="journal" size={24} />写入待确认</h1>
     {failure && <p role="alert">{failure}</p>}
     {receipt && <p role="status"><Icon name="check" size={16} /> {receipt}</p>}
     {!writes.length ? <div className="write-empty">
       <Icon name="inbox" size={40} />
-      <p>暂无待确认写入</p>
+      <p>暂无等待系统回执的写入</p>
     </div> : <>
-      <p className="muted">以下请求尚未收到确认。重试会使用原请求的内容和标识。</p>
+      <p className="muted">以下写入尚未收到系统回执。重试会使用原请求的内容和标识。</p>
       <div className="write-list">
         {writes.map(write => {
           const detail = summary(write);
