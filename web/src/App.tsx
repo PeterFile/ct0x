@@ -360,8 +360,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         onAttached={ticket => setAttachment(current => current?.ticket === ticket ? undefined : current)}
         uploads={chatUploads.uploads.filter(entry => entry.path === path)} onUpload={files => chatUploads.add(path, files)}
         onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
-        activity={activity} activityFresh={activityFresh}
-        decisionsByMessage={decisionsByMessage} onDecision={decision => {
+        activity={activity} activityFresh={activityFresh} administratorId={channel?.default_chat_member_id}
+        decisionsByMessage={decisions.data && !decisions.error ? decisionsByMessage : undefined} onDecision={decision => {
           if (Operations && decision.kind === "authorization" && decision.question.action === "authorize_work") openAuthorization(decision);
           else reopenDecision(decision);
         }} onSent={sendResult} /> :

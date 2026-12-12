@@ -460,7 +460,8 @@ describe("原生工作台", () => {
     render(<App />);
     await openChannel();
     const row = within((await screen.findByText(original.content)).closest("article")!);
-    expect(row.getByLabelText("消息路由状态")).toHaveTextContent("安排中");
+    expect(screen.getByText("安排中")).toBeVisible();
+    expect(row.queryByLabelText("消息路由状态")).toBeNull();
     const source = FakeSource.instances.at(-1)!;
     act(() => source.onerror?.());
     feed[1] = { ...original, route: { status: "unavailable", detail: "没有可用接话成员" } };
@@ -470,7 +471,7 @@ describe("原生工作台", () => {
     fireEvent.click(row.getByRole("button", { name: "重新安排" }));
     fireEvent.change(row.getByLabelText("重新安排给"), { target: { value: duplicate.id } });
     fireEvent.click(row.getByRole("button", { name: "确认安排" }));
-    await row.findByText("已交给 林青，排队中");
+    await row.findByText("林青 · 后端 · 排队中");
     expect(screen.getAllByText(original.content)).toHaveLength(1);
     expect(writes[0]).toMatchObject({ path: `${c("p1")}/messages/${original.id}/reroute`, method: "POST", body: { recipient_member_ids: [duplicate.id] } });
   });
@@ -706,7 +707,7 @@ describe("原生工作台", () => {
     expect(source).toHaveTextContent(text);
     expect(within(reply).getByRole("button", { name: text })).toHaveTextContent(text);
     fireEvent.click(within(source).getByRole("button", { name: "回复" }));
-    expect(screen.getByRole("button", { name: "回复 林青 · " + text })).toBeVisible();
+    expect(screen.getByRole("button", { name: "回复 林青 · 前端 · " + text })).toBeVisible();
   });
 
   it("从本机目录新建仅聊天项目，并逐页读取历史搜索结果", async () => {

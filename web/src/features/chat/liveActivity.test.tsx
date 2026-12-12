@@ -1,9 +1,14 @@
-import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { eventKey, useEvents } from "../../api/events";
 import { MessageContent } from "./MessageContent";
-import { LiveActivity } from "./LiveActivity";
+import { LiveActivity as Timeline, RunControls } from "./LiveActivity";
+import type { ComponentProps } from "react";
 import { applyLiveActivity } from "../../api/liveActivity";
+
+function LiveActivity<T extends { at: number }>(props: ComponentProps<typeof Timeline<T>> & ComponentProps<typeof RunControls>) {
+  return <><Timeline {...props} /><RunControls {...props} /></>;
+}
 
 class BrowserStream extends EventTarget {
   static connections: BrowserStream[] = [];
@@ -126,7 +131,7 @@ function liveRun() {
   };
 }
 
-it("keeps interleaved members in arrival order and updates each tool at its original position", () => {
+it("keeps one answer per turn in first-arrival order and updates tools in place", () => {
   const send = liveRun();
   const { rerender } = render(<LiveActivity {...props} activity={send(1, { phase: "thinking" })} />);
   expect(screen.getByRole("status")).toHaveTextContent("正在思考");
@@ -139,17 +144,16 @@ it("keeps interleaved members in arrival order and updates each tool at its orig
   send(2, { turn_id: "t2", member_id: "m2", text: "完成" });
   rerender(<LiveActivity {...props} activity={send(6, { text: "继续。", diagnostic: "私有诊断" })} />);
   const rows = screen.getAllByRole("article");
-  expect(rows).toHaveLength(5);
-  expect(rows[0]).toHaveTextContent(/导出开发.*我先核对。.*读取样例.*导出样例.csv.*已完成/);
-  expect(rows[1]).toHaveTextContent(/成员.*同步检查.*对照样例.*等待执行/);
-  expect(rows[2]).toHaveTextContent(/导出开发.*通过。/);
-  expect(rows[3]).toHaveTextContent(/成员.*完成/);
-  expect(rows[4]).toHaveTextContent(/导出开发.*继续。/);
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveTextContent(/导出开发.*我先核对。.*读取样例.*导出样例.csv.*已完成.*通过。继续。/);
+  expect(rows[1]).toHaveTextContent(/成员.*同步检查.*对照样例.*等待执行.*完成/);
+  expect(rows[0]).not.toHaveTextContent(/同步检查|对照样例/);
+  expect(rows[1]).not.toHaveTextContent(/通过。|读取样例/);
   expect(screen.getByRole("region", { name: "当前运行" })).not.toHaveTextContent(/私有|正在思考|t1|m2/);
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(2);
 });
 
-it("restores only replayed turns and preserves interleaving even when snapshots return in reverse order", () => {
+it("restores only replayed turns in first-arrival order even when snapshots return in reverse order", () => {
   vi.stubGlobal("EventSource", BrowserStream);
   vi.useFakeTimers();
   const { result } = renderHook(() => useEvents(scope));
@@ -181,7 +185,7 @@ it("restores only replayed turns and preserves interleaving even when snapshots 
   });
   rerender(<LiveActivity {...props} activity={result.current.activity} fresh={result.current.activityFresh} />);
   const region = screen.getByRole("region", { name: "当前运行" });
-  expect(region).toHaveTextContent(/开头.*读取样例.*失败.*另一项.*结果.*续写/);
+  expect(region).toHaveTextContent(/开头.*读取样例.*失败.*结果.*续写.*另一项/);
   expect(region).not.toHaveTextContent(/已过期|断档|旧连接|开头.*开头|读取样例.*读取样例|结果.*结果/);
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(2);
 });
@@ -316,8 +320,9 @@ it("停止请求已受理但运行正常完成时按最终回执展示", async (
   fireEvent.click(screen.getByRole("button", { name: "停止运行" }));
   await screen.findByText("等待停止回执");
   rerender(<LiveActivity {...props} activity={send(2, { closed: true, state: "succeeded" })} />);
-  expect(screen.getByRole("status")).toHaveTextContent("本轮运行结束");
-  expect(screen.getByRole("article")).not.toHaveTextContent(/已停止|还在回复|未发送/);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(screen.queryByText(/已停止|还在回复|未发送|本轮运行结束/)).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
@@ -366,21 +371,24 @@ it("keeps a single reconciled receipt and drops terminal text, private fields an
   const other = liveRun();
   other(1, { text: "完成的消息" });
   rerender(<LiveActivity {...props} activity={other(2, { closed: true, state: "succeeded", text: "完", phase: "responding" })} />);
-  expect(screen.getByRole("status")).toHaveTextContent("本轮运行结束");
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("article")).toBeNull();
   expect(screen.queryByText("完成的消息")).toBeNull();
   expect(screen.queryByText("完")).toBeNull();
 });
 
-it("retires ordinary success on the next turn without hiding previous tool failures", () => {
+it("hides ordinary success immediately without hiding previous tool failures", () => {
   const send = liveRun();
   send(1, { tools: [{ ...read, state: "failed" }] });
   send(2, { closed: true, state: "succeeded" });
   send(1, { turn_id: "t2", tools: [{ ...read, summary: "go test", state: "succeeded" }] });
   const { rerender } = render(<LiveActivity {...props} activity={send(2, { turn_id: "t2", closed: true, state: "succeeded" })} />);
   expect(screen.queryByText("go test")).toBeNull();
-  expect(screen.getAllByText("本轮运行结束")).toHaveLength(2);
+  expect(screen.queryByText("本轮运行结束")).toBeNull();
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(screen.getByText("失败")).toBeVisible();
   rerender(<LiveActivity {...props} activity={send(1, { turn_id: "t3", phase: "thinking" })} />);
-  expect(screen.getByText("本轮运行结束")).toBeVisible();
+  expect(screen.queryByText("本轮运行结束")).toBeNull();
   expect(screen.getByText("失败")).toBeVisible();
   expect(screen.getByText("正在思考")).toBeVisible();
 });
@@ -432,4 +440,32 @@ it("同名成员并行时按角色区分正在执行的工具", () => {
   render(<LiveActivity {...props} names={names} activity={activity} />);
   expect(screen.getByText("读取样例").closest("article")).toHaveTextContent("导出开发 · 前端");
   expect(screen.getByText("运行测试").closest("article")).toHaveTextContent("导出开发 · 后端");
+});
+
+it("同名并行时根据选择的成员和轮次停止或补充，失联后不能操作旧目标", async () => {
+  const send = liveRun();
+  const owner = props.names.get("m1")!;
+  const names = new Map([
+    ["m1", { ...owner, role: "开发" }], ["m2", { ...owner, id: "m2", role: "复核" }],
+  ]);
+  send(1, { phase: "thinking", steerable: true });
+  const activity = send(1, { turn_id: "t2", member_id: "m2", phase: "working", attempt_id: "work-2" });
+  const fetch = vi.fn().mockResolvedValue(Response.json({ state: "cancel_requested" }, { status: 202 }));
+  const onSteer = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const setup = { ...props, names, activity, onSteer, steerEnabled: true };
+  const view = render(<LiveActivity {...setup} />);
+  expect(screen.queryByRole("article")).toBeNull();
+  const dev = within(screen.getByRole("group", { name: "导出开发 · 开发" }));
+  const review = within(screen.getByRole("group", { name: "导出开发 · 复核" }));
+  fireEvent.click(dev.getByRole("button", { name: "补充到当前回复" }));
+  expect(onSteer).toHaveBeenCalledExactlyOnceWith(activity.get("t1"));
+  expect(review.queryByText("补充到当前回复")).toBeNull();
+  fireEvent.click(review.getByRole("button", { name: "停止运行" }));
+  await review.findByText("等待停止回执");
+  expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/v1/projects/p1/attempts/work-2/cancel", expect.objectContaining({ method: "POST" }));
+  expect(dev.getByRole("button", { name: "停止运行" })).toBeEnabled();
+  view.rerender(<LiveActivity {...setup} fresh={false} />);
+  expect(dev.getByRole("button", { name: "停止运行" })).toBeDisabled();
+  expect(dev.queryByText("补充到当前回复")).toBeNull();
 });

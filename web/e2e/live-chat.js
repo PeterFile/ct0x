@@ -25,19 +25,39 @@ async page => {
   const running = page.getByRole("region", { name: "当前运行" });
   await running.getByText("先核对导出路径").waitFor();
   await timeline.getByText("请回复一条导出进度样本", { exact: true }).waitFor();
-  await timeline.getByText("消息处理中", { exact: true }).waitFor();
+  if (await timeline.getByText(/消息处理中|已交给|等待启动|本轮运行结束/).count()) throw new Error("安排过程占据消息行");
+  const progress = page.getByRole("region", { name: "回复进度" });
+  const developer = progress.getByRole("group", { name: "导出开发", exact: true });
+  await developer.getByRole("button", { name: "停止运行" }).waitFor();
+  await page.screenshot({ path: "chat-first-text.png" });
+  await fixture("start-tool");
   await running.getByText("进行中", { exact: true }).waitFor();
   await running.getByText("bash", { exact: true }).waitFor();
   await running.getByText("go test", { exact: true }).waitFor();
   if (await running.getByText("fixture-tool-key").count()) throw new Error("native tool ID was rendered");
   await page.screenshot({ path: "live-desktop.png" });
 
+  await page.getByRole("button", { name: "提及成员" }).click();
+  await page.getByRole("button", { name: "导出复核 · 协作", exact: true }).click();
+  await input.fill("请并行复核");
+  await input.press("Enter");
+  await timeline.getByText("正在比对两份样本", { exact: true }).waitFor();
+  const secondQuestion = timeline.getByRole("article").filter({ hasText: "请并行复核" });
+  await secondQuestion.getByText("你", { exact: true }).waitFor();
+  if ((await secondQuestion.getAttribute("data-grouped")) !== "false") throw new Error("发言人切换后误合并用户消息");
+  const reviewer = progress.getByRole("group", { name: "导出复核", exact: true });
+  await page.screenshot({ path: "chat-two-members.png" });
+  await reviewer.getByRole("button", { name: "停止运行" }).click();
+  await timeline.getByText("已停止，未完成的回复未发送", { exact: true }).waitFor();
+  if (!await developer.getByRole("button", { name: "停止运行" }).isEnabled()) throw new Error("停止影响了另一位成员");
+  await page.screenshot({ path: "chat-target-stopped.png" });
+
   const queuedText = "请接着确认旧版 CSV 的列名";
   const queued = timeline.getByRole("article").filter({ hasText: queuedText });
   await input.fill(queuedText);
   await input.press("Enter");
-  await queued.getByText("已交给 导出开发，排队中", { exact: true }).waitFor();
-  await timeline.getByText("消息处理中", { exact: true }).waitFor();
+  await queued.getByText("导出开发 · 排队中", { exact: true }).waitFor();
+  if (await timeline.getByText(/消息处理中|已交给|等待启动|本轮运行结束/).count()) throw new Error("安排过程占据消息行");
   const queuedOrder = await timeline.innerText();
   if (!/请回复一条导出进度样本[\s\S]*先核对导出路径[\s\S]*go test[\s\S]*请接着确认旧版 CSV 的列名/.test(queuedOrder)) {
     throw new Error("后发的排队消息改变了先前工具活动的顺序");
@@ -67,7 +87,7 @@ async page => {
   await fixture("disconnect-events");
   const offline = page.getByText("连接中断，正在重连", { exact: true });
   await offline.waitFor();
-  await queued.getByText("已交给 导出开发，排队中", { exact: true }).waitFor();
+  await queued.getByText("导出开发 · 排队中", { exact: true }).waitFor();
   await page.screenshot({ path: "chat-sse-offline.png" });
   await fixture("advance");
   const reconnected = page.waitForResponse(response => {
@@ -77,7 +97,7 @@ async page => {
   await fixture("reconnect-events");
   await reconnected;
   await offline.waitFor({ state: "hidden" });
-  await queued.getByText("已交给 导出开发", { exact: true }).waitFor();
+  await queued.getByLabel("消息路由状态").waitFor({ state: "detached" });
   const queuedReply = timeline.getByText("旧版 CSV 的列名已经确认", { exact: true });
   await queuedReply.waitFor();
   if (await queued.count() !== 1 || await queuedReply.count() !== 1) throw new Error("重连后排队消息或回复重复");
@@ -85,6 +105,7 @@ async page => {
   if (await timeline.getByText("go test", { exact: true }).count() !== 1) throw new Error("final reply appeared more than once");
   if (await timeline.getByText("先核对导出路径").count()) throw new Error("正式回复未替换临时文字");
   await page.screenshot({ path: "chat-sse-reconnected.png" });
+  if (await timeline.getByText(/消息处理中|已交给|本轮运行结束/).count()) throw new Error("重连后出现冗余状态行");
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await timeline.getByRole("button", { name: "复制代码", exact: true }).press("Enter");
   await timeline.getByRole("button", { name: "已复制", exact: true }).waitFor();
@@ -94,6 +115,46 @@ async page => {
   await timeline.getByRole("button", { name: /导出说明\.txt/ }).click();
   await page.getByRole("dialog").getByText("空导出应保留表头。").waitFor();
   await page.keyboard.press("Escape");
+
+  await input.fill("请检查失败后的答复");
+  await input.press("Enter");
+  const answer = "检查命令未成功，请查看日志后再试。";
+  await timeline.getByText(answer, { exact: true }).waitFor();
+  await timeline.getByText("失败", { exact: true }).waitFor();
+  await fixture("finish-failure");
+  const published = timeline.locator("[data-message]").filter({ hasText: answer });
+  await published.getByText("失败", { exact: true }).click();
+  await published.getByText(/此操作未成功/).waitFor();
+  if (await timeline.getByText(answer, { exact: true }).count() !== 1 || await timeline.getByText("失败", { exact: true }).count() !== 1) {
+    throw new Error("工具失败与回复未归入同一消息");
+  }
+  await page.screenshot({ path: "chat-failure-reply.png" });
+  await page.reload();
+  await published.waitFor();
+  if (await timeline.getByText(answer, { exact: true }).count() !== 1) throw new Error("刷新后答复重复");
+  await page.screenshot({ path: "chat-recovered.png" });
+  await page.setViewportSize({ width: 1440, height: 490 });
+  const original = timeline.getByText("请回复一条导出进度样本", { exact: true });
+  await original.evaluate(node => node.scrollIntoView({ block: "start" }));
+  const latest = page.getByRole("button", { name: "回到最新消息", exact: true });
+  await latest.waitFor();
+  const offset = await original.evaluate(node => node.getBoundingClientRect().top);
+  await input.fill("切换频道时保留的草稿");
+  await tree.getByRole("button", { name: "新建频道", exact: true }).click();
+  await page.getByLabel("名称", { exact: true }).fill("复核进度");
+  await page.getByRole("button", { name: "创建", exact: true }).click();
+  await page.getByRole("heading", { name: "复核进度", exact: true }).waitFor();
+  if (await input.inputValue()) throw new Error("草稿跨频道显示");
+  await tree.getByRole("button", { name: "群", exact: true }).click();
+  await original.waitFor();
+  await latest.waitFor();
+  if (Math.abs(await original.evaluate(node => node.getBoundingClientRect().top) - offset) > 1 ||
+    await input.inputValue() !== "切换频道时保留的草稿") throw new Error("切回后阅读位置或草稿丢失");
+  await page.screenshot({ path: "chat-anchor.png" });
+  await latest.click();
+  await latest.waitFor({ state: "hidden" });
+  await input.fill("");
+  await page.setViewportSize({ width: 390, height: 844 });
 
   const channelTools = page.getByRole("navigation", { name: "频道工具" });
   const more = channelTools.getByText("更多", { exact: true });
@@ -130,7 +191,8 @@ async page => {
   await taskList.getByRole("button", { name: `${csvRequest} · 已提交`, exact: true }).waitFor();
   await timeline.getByText("任务已提交，等待验收", { exact: true }).waitFor();
   await timeline.getByText("独立验证结果未知", { exact: true }).waitFor();
-  await timeline.getByText("本轮运行结束", { exact: true }).last().waitFor();
+  await progress.waitFor({ state: "detached" });
+  if (await timeline.getByText("本轮运行结束", { exact: true }).count()) throw new Error("任务提交产生了独立的结束消息");
   if (await timeline.getByText("用户已接纳", { exact: true }).count()) throw new Error("任务提交时已显示用户接纳");
   await page.screenshot({ path: "task-submitted.png" });
   await taskList.getByRole("button", { name: `${csvRequest} · 已提交`, exact: true }).click();
@@ -222,13 +284,13 @@ async page => {
   await input.fill("请回复，本轮模拟故障");
   await input.press("Enter");
   await page.getByText("运行失败", { exact: true }).waitFor();
-  await running.getByText("合成验证工具失败", { exact: true }).waitFor();
+  await timeline.getByText("合成验证工具失败", { exact: true }).waitFor();
   await page.screenshot({ path: "failure-mobile.png" });
 
   await input.fill("请回复，本轮模拟故障，隐藏技术诊断");
   await input.press("Enter");
-  await running.getByText("提供方报告执行失败，请查看运行日志。", { exact: true }).waitFor();
-  if (await running.getByText("synthetic-secret", { exact: false }).count()) throw new Error("private diagnostic was rendered");
+  await timeline.getByText("提供方报告执行失败，请查看运行日志。", { exact: true }).waitFor();
+  if (await timeline.getByText("synthetic-secret", { exact: false }).count()) throw new Error("private diagnostic was rendered");
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await defaultMember("按需安排");

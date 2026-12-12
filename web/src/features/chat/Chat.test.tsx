@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Member, Message } from "../../api/types";
+import { applyLiveActivity } from "../../api/liveActivity";
 import { Chat } from "./Chat";
 
 const scope = { project_id: "p1", channel_id: "c1", created_at: "2026-12-02T10:00:00" };
@@ -118,7 +119,8 @@ it("输入法组词结束再显示候选，补全句中姓名，重复指定不�
   expect(input).toHaveValue(sentence);
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
-  await screen.findByText(sentence);
+  await within(screen.getByRole("region", { name: "消息时间线" })).findByText("@蓝鲸");
+  expect(screen.getByRole("region", { name: "消息时间线" })).toHaveTextContent(sentence);
   expect(writes.map(write => write.body)).toEqual([{ content: sentence, recipient_member_ids: ["whale"] }]);
 });
 
@@ -219,7 +221,8 @@ it("按下回车不会把无候选提及、退出或仅限任务的收件人改�
   view.rerender(chat([whale, member]));
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
-  await screen.findByText(sentence);
+  await within(screen.getByRole("region", { name: "消息时间线" })).findByText("@蓝鲸");
+  expect(screen.getByRole("region", { name: "消息时间线" })).toHaveTextContent(sentence);
   expect(writes.map(write => write.body)).toEqual([{ content: sentence, recipient_member_ids: ["whale"] }]);
 });
 
@@ -335,4 +338,272 @@ it("频道策略核对失败时保留收件人和正文，重试成功后才允�
   fireEvent.keyDown(input, { key: "Enter" });
   await screen.findByText(sentence);
   expect(writes.map(write => write.body)).toEqual([{ content: sentence, recipient_member_ids: [whale.id] }]);
+});
+
+it("只高亮有效收件人的首处正文提及，保留无标记、重名、离开和未知成员的身份", async () => {
+  const peer = { ...whale, id: "peer", role: "复核" };
+  const content = "请 @林青核对 @林青 和 @蓝鲸。\n\n\u0060@仅代码\u0060";
+  const directed = { ...message, content, recipient_member_ids: ["a", "peer", "gone", "other", "code"] };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(directed, { ...message, id: "m2", sequence: 2, content: "@林青 只是文字" })));
+  render(chat([member, whale, peer, { ...member, id: "gone", name: "离任", status: "left" }, { ...member, id: "code", name: "仅代码" }]));
+  const [row, plain] = await screen.findAllByRole("article");
+  expect(row.querySelectorAll("mark")).toHaveLength(1);
+  expect(row.querySelector("mark")).toHaveTextContent("@林青");
+  expect(plain.querySelector("mark")).toBeNull();
+  const recipients = within(row).getByLabelText("收件人");
+  expect(recipients).not.toHaveTextContent("林青");
+  expect(recipients).toHaveTextContent(/蓝鲸 · 复核.*离任.*other.*仅代码/);
+});
+
+it("普通路由不产生状态行，保留异常、补充和排队的独立事实，系统事件打断归组", async () => {
+  const routes: Message["route"][] = [
+    { status: "resolved", queue_state: "processing" },
+    { status: "resolved", queue_state: "settled", recipient_member_ids: ["a"] },
+    { status: "unavailable", detail: "目标成员已退出" },
+    { status: "clarification" },
+    { status: "resolved", queue_state: "awaiting_reconciliation" },
+    { status: "resolved", steer_state: "unknown" },
+    { status: "resolved", steer_state: "accepted" },
+    { status: "resolved", steer_state: "rejected" },
+    { status: "resolved", queue_state: "queued", recipient_member_ids: ["a"] },
+  ];
+  const items: Message[] = routes.map((route, index) => ({ ...message, id: "r"+index, source_kind: "local_user_chat",
+    sequence: index+1, content: "输入"+index, route }));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(...items,
+    { ...message, id: "s1", source_kind: "platform", sequence: 10 },
+    { ...message, id: "s2", source_kind: "platform", sequence: 11 })));
+  openChat();
+  const rows = await screen.findAllByRole("article");
+  for (const row of rows.slice(0, 2)) expect(within(row).queryByLabelText("消息路由状态")).toBeNull();
+  expect(within(rows[2]).getByRole("button", { name: "重新安排" })).toBeVisible();
+  expect(rows[2]).toHaveTextContent("目标成员已退出");
+  for (const [index, label] of ["等待用户决定", "等待对账", "等待确认", "已补充到当前轮", "已排到下一轮", "排队中"].entries()) {
+    expect(rows[index+3]).toHaveTextContent(label);
+  }
+  expect(rows[10]).toHaveAttribute("data-grouped", "false");
+});
+
+it.each(["先终态", "先正文"])("%s时保留流式答复直至正式消息，失败工具跟随该轮，后续发言继续归组", async order => {
+  const frame = { ...scope, turn_id: "t1", member_id: member.id, sequence: 1, replace: true, state: "running",
+    text: "已核查最新版本", tools: [{ index: 1, kind: "command", name: "执行检查", state: "failed" }] };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1", undefined, Date.parse(scope.created_at));
+  const closed = applyLiveActivity(live, JSON.stringify({ ...frame, sequence: 2, closed: true, state: "succeeded" }), "p1", "c1");
+  const original = { ...message, sender_id: "user", source_kind: "local_user_chat" as const };
+  const answer = { ...message, id: "final", sequence: 2, content: frame.text + "，命令未成功。" };
+  const next = { ...message, id: "more", sequence: 3, content: "可检查输入再重试。" };
+  const sameName = { ...member, id: "b", role: "测试" };
+  let finish!: (value: Response) => void;
+  const pending = new Promise<Response>(resolve => { finish = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.endsWith("/agent-runs/t1")) return pending;
+    return path.includes("after_sequence") ? page(answer, next) : page(original);
+  }));
+  const show = (activity: typeof live, revision = 0) => <Chat {...chat([{ ...member, role: "开发" }, sameName]).props}
+    activity={activity} activityFresh messageRevision={revision} administratorId={member.id} />;
+  const view = render(show(live));
+  await screen.findByText(original.content);
+  expect(screen.getByText(frame.text)).toBeVisible();
+  expect(screen.getByText("管理员")).toBeVisible();
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "保留草稿" } });
+  if (order === "先终态") {
+    view.rerender(show(closed));
+    expect(screen.getByText(frame.text)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
+    view.rerender(show(closed, 1));
+  } else {
+    view.rerender(show(live, 1));
+  }
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/agent-runs/t1"))).toBe(true));
+  expect(screen.getAllByText(/已核查最新版本/)).toHaveLength(1);
+  await act(async () => finish(Response.json({ ...scope, id: "t1", member_id: member.id, state: "succeeded", reply_message_id: answer.id })));
+  await screen.findByText(answer.content);
+  view.rerender(show(closed, 1));
+  const published = screen.getByText(answer.content).closest("article")!;
+  expect(within(published).getByText("执行检查")).toBeVisible();
+  expect(published).toHaveTextContent("林青 · 开发");
+  expect(screen.getAllByText(/已核查最新版本/)).toHaveLength(1);
+  expect(screen.getAllByText("失败")).toHaveLength(1);
+  expect(screen.getByText(next.content).closest("article")).toHaveAttribute("data-grouped", "true");
+  expect(screen.queryByText("本轮运行结束")).toBeNull();
+  expect(screen.getAllByRole("article")).toHaveLength(3);
+  expect(input).toHaveValue("保留草稿");
+});
+
+it("缺少当前页的引用仍按原 ID 读取作者，界面保留短摘并可定位", async () => {
+  const reply = { ...message, id: "m2", sequence: 51, sender_id: "b", content: "已复核",
+    reply_to_message_id: "m1", quoted_source_kind: "member" as const, quote_excerpt: "请确认版本" };
+  const read = vi.fn().mockResolvedValueOnce(page(reply)).mockResolvedValueOnce(page(message)).mockResolvedValueOnce(page(message));
+  vi.stubGlobal("fetch", read);
+  openChat();
+  const quote = await screen.findByRole("button", { name: "请确认版本" });
+  expect(await within(quote).findByText("@林青")).toBeVisible();
+  expect(read.mock.calls[1][0]).toBe("/api/v1/projects/p1/channels/c1/history?message_id=m1");
+  fireEvent.click(quote);
+  await waitFor(() => expect(document.querySelector('[data-located="true"]')).toHaveTextContent("请确认版本"));
+});
+
+it("阅读旧消息时新发言跨过未读分隔，回到底部后才继续归组", async () => {
+  const second = { ...message, id: "m2", sequence: 2, content: "已确认版本" };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message)).mockResolvedValueOnce(page(second)));
+  const view = openChat();
+  const row = await screen.findByRole("article");
+  const history = screen.getByRole("region", { name: "消息时间线" });
+  Object.defineProperties(history, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
+  row.getBoundingClientRect = () => new DOMRect(0, 150 - history.scrollTop, 400, 100);
+  history.scrollTop = 180;
+  fireEvent.scroll(history);
+  view.rerender(<Chat {...chat([member]).props} messageRevision={1} />);
+  expect(await screen.findByRole("separator", { name: "以下为新消息" })).toBeVisible();
+  expect(screen.getByText(second.content).closest("article")).toHaveAttribute("data-grouped", "false");
+  expect(history.scrollTop).toBe(180);
+  fireEvent.click(screen.getByRole("button", { name: "回到最新消息" }));
+  expect(screen.queryByRole("separator", { name: "以下为新消息" })).toBeNull();
+  expect(screen.getByText(second.content).closest("article")).toHaveAttribute("data-grouped", "true");
+});
+
+it("输入区保留多附件和待重试文件，换行和上传失败时均不误发", async () => {
+  const path = "/api/v1/projects/p1/channels/c1";
+  const attachments = ["甲.csv", "乙.csv"].map((file, index) => `[${file}](${path}/artifacts/a${index}/versions/v1/content)`);
+  localStorage.setItem("aw:v1:draft:" + path, JSON.stringify({ content: "保留\n换行", recipients: [], attachments }));
+  const upload = { file: new File(["失败"], "未完成.txt"), error: "暂时无法上传", path, key: "upload" };
+  const retry = vi.fn();
+  const fetch = vi.fn().mockResolvedValueOnce(page());
+  vi.stubGlobal("fetch", fetch);
+  render(<Chat {...chat([member]).props} uploads={[upload]} onRetryUpload={retry} />);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  await screen.findByText("暂无消息");
+  expect(input).toHaveValue("保留\n换行");
+  expect(fireEvent.keyDown(input, { key: "Enter", shiftKey: true })).toBe(true);
+  expect(screen.getByRole("button", { name: "发送" })).toBeDisabled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "重试上传" }));
+  expect(retry).toHaveBeenCalledExactlyOnceWith(upload);
+  expect(screen.getAllByRole("button", { name: "移除附件" })).toHaveLength(2);
+  fireEvent.click(screen.getAllByRole("button", { name: "移除附件" })[0]);
+  expect(screen.queryByText("甲.csv")).toBeNull();
+  expect(screen.getByText("乙.csv")).toBeVisible();
+  expect(input).toHaveValue("保留\n换行");
+});
+
+it("同名成员的同文消息不替代正在回答的人，核对失败时保留正文并可重查原轮", async () => {
+  const frame = { ...scope, turn_id: "actual", member_id: member.id, sequence: 1, replace: true, state: "running", text: "正在核查" };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1", undefined, Date.parse(scope.created_at));
+  const end = applyLiveActivity(live, JSON.stringify({ ...frame, sequence: 2, state: "succeeded", closed: true }), "p1", "c1");
+  const unrelated = { ...message, sender_id: "b", content: frame.text };
+  const answer = { ...message, id: "answer", sequence: 2, content: "导出目标已确认" };
+  const record = { ...scope, id: "actual", member_id: member.id, state: "succeeded", reply: answer, reply_message_id: "answer" };
+  const fetch = vi.fn().mockResolvedValueOnce(page(unrelated)).mockResolvedValueOnce(Response.json({ ...record, channel_id: "c2" }))
+    .mockResolvedValueOnce(Response.json(record));
+  vi.stubGlobal("fetch", fetch);
+  const base = chat([{ ...member, role: "开发" }, { ...member, id: "b", role: "复核" }]).props;
+  const view = render(<Chat {...base} activity={live} activityFresh />);
+  await waitFor(() => expect(screen.getAllByText(frame.text)).toHaveLength(2));
+  view.rerender(<Chat {...base} activity={end} activityFresh />);
+  const retry = await screen.findByRole("button", { name: "重新核对回复" });
+  expect(screen.queryByText(answer.content)).toBeNull();
+  expect(screen.getAllByText(frame.text)).toHaveLength(2);
+  fireEvent.click(retry);
+  await screen.findByText(answer.content);
+  expect(screen.getAllByText(frame.text)).toHaveLength(1);
+  expect(screen.getByText(frame.text).closest("article")).toHaveTextContent("林青 · 复核");
+  expect(screen.getByText(answer.content).closest("article")).toHaveTextContent("林青 · 开发");
+  expect(fetch.mock.calls.slice(1).map(([url]) => url)).toEqual(Array(2).fill("/api/v1/me/agent-runs/actual"));
+});
+
+it.each([["aborted", "已停止"], ["failed", "运行失败"], ["unknown", "运行结果待核对"]])("断线错过 %s 终态时按原轮记录收回未发送片段", async (state, label) => {
+  const frame = { ...scope, turn_id: "recover", member_id: member.id, sequence: 1, replace: true, state: "running", text: "尚未发出的片段" };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/agent-runs/recover")
+    ? Response.json({ ...scope, id: "recover", member_id: member.id, state }) : page()));
+  const base = chat([member]).props;
+  const view = render(<Chat {...base} activity={live} activityFresh />);
+  await screen.findByText(frame.text);
+  view.rerender(<Chat {...base} activity={live} activityFresh={false} />);
+  expect(screen.getByRole("button", { name: "停止运行" })).toBeDisabled();
+  view.rerender(<Chat {...base} activity={new Map()} activityFresh />);
+  await screen.findByText(label);
+  expect(screen.queryByText(frame.text)).toBeNull();
+  expect(screen.queryByText("重新核对回复")).toBeNull();
+  expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
+});
+
+it("工具失败且无正文的成功轮重连，通过运行记录将失败附到确实发出的消息", async () => {
+  const frame = { ...scope, turn_id: "fallback", member_id: member.id, sequence: 1, replace: true, state: "running",
+    tools: [{ index: 1, kind: "tool", state: "failed", name: "联系队友" }] };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1");
+  const sent = { ...message, content: "暂未联系到队友" };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/agent-runs/fallback")
+    ? Response.json({ ...scope, id: "fallback", member_id: member.id, state: "succeeded", messages: [sent] }) : page(sent)));
+  const base = chat([member]).props;
+  const view = render(<Chat {...base} activity={live} activityFresh />);
+  await screen.findByText(sent.content);
+  view.rerender(<Chat {...base} activity={live} activityFresh={false} />);
+  view.rerender(<Chat {...base} activity={new Map()} activityFresh />);
+  await waitFor(() => expect(screen.getByText(sent.content).closest("article")).toHaveTextContent("联系队友"));
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(screen.getAllByText("失败")).toHaveLength(1);
+});
+
+it("同一成员同时聊天和执行时，按轮次核实同一前缀的答复", async () => {
+  const frame = { ...scope, turn_id: "chat", member_id: member.id, sequence: 1, replace: true, state: "running", text: "我" };
+  const time = Date.parse(scope.created_at);
+  const chatRun = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1", undefined, time);
+  const both = applyLiveActivity(chatRun, JSON.stringify({ ...frame, turn_id: "task", attempt_id: "task-1" }), "p1", "c1", undefined, time);
+  const answer = { ...message, content: "我来做", id: "final" };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/agent-runs/chat")) return Response.json({ ...scope, id: "chat", member_id: member.id, state: "running" });
+    if (url.endsWith("/agent-runs/task")) return Response.json({ ...scope, id: "task", member_id: member.id, state: "succeeded", reply_message_id: answer.id });
+    return page(answer);
+  }));
+  render(<Chat {...chat([member]).props} activity={both} activityFresh />);
+  await screen.findByText(answer.content);
+  await waitFor(() => expect(screen.getAllByText("我", { exact: true })).toHaveLength(1));
+  expect(screen.getByText("我", { exact: true }).closest("article")).toHaveAttribute("data-turn", "chat");
+  expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
+});
+
+it("频道待决列表确认原事项已处理后，原话不再提示等待决定", async () => {
+  const source = { ...message, route: { status: "clarification" as const, detail: "等待确认接手人" } };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(source)));
+  const base = chat([member]).props;
+  const view = render(<Chat {...base} />);
+  await screen.findByText(/等待确认接手人/);
+  view.rerender(<Chat {...base} decisionsByMessage={new Map()} />);
+  expect(screen.getByText(source.content)).toBeVisible();
+  expect(screen.queryByText(/等待用户决定|等待确认接手人/)).toBeNull();
+});
+
+it("仅有工具失败的重放不遮挡其他正式消息，核对未返回时也能阅读", async () => {
+  const frame = { ...scope, turn_id: "tool", member_id: member.id, sequence: 1, replace: true, state: "running",
+    tools: [{ index: 1, kind: "tool", state: "failed", name: "发送" }] };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1", undefined, Date.parse(scope.created_at) - 1000);
+  const closed = applyLiveActivity(live, JSON.stringify({ ...frame, sequence: 2, state: "succeeded", closed: true }), "p1", "c1");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/agent-runs/tool")
+    ? new Promise<Response>(() => {}) : page(message, { ...message, id: "m2", sequence: 2, content: "还有一条" })));
+  render(<Chat {...chat([member]).props} activity={closed} activityFresh />);
+  await screen.findByText(message.content);
+  expect(screen.getByText("还有一条")).toBeVisible();
+  expect(screen.getByText("失败")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "回复" })).toHaveLength(2);
+});
+
+it("正式消息先到但原轮核对失败时，重合片段可展开，正文只在时间线显示一次", async () => {
+  const frame = { ...scope, turn_id: "fallback", member_id: member.id, sequence: 1, replace: true, state: "running", text: "已核查" };
+  const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1", undefined, Date.parse(scope.created_at));
+  const answer = { ...message, content: "已核查，完成。" };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/agent-runs/fallback")) throw new Error("offline");
+    return page(answer);
+  }));
+  render(<Chat {...chat([member]).props} activity={live} activityFresh />);
+  const detail = await screen.findByText("林青 · 待核对片段");
+  const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
+  expect(timeline.getAllByText(/已核查/)).toHaveLength(1);
+  expect(timeline.getByText(answer.content)).toBeVisible();
+  expect(screen.getByText(frame.text)).not.toBeVisible();
+  fireEvent.click(detail);
+  expect(screen.getByText(frame.text)).toBeVisible();
+  expect(screen.getByRole("button", { name: "重新核对回复" })).toBeEnabled();
 });
