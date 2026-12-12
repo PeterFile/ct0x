@@ -108,3 +108,245 @@ it("shows non-interactive receipt checks and the terminal reason in chat", () =>
   expect(screen.getByText("提供方报告执行失败")).toBeVisible();
   expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
 });
+
+const scope = { project_id: "p1", channel_id: "c1" };
+const props = {
+  fresh: true, path: "/api/v1/projects/p1/channels/c1", onPreview: vi.fn(),
+  names: new Map([["m1", { id: "m1", ...scope, name: "导出开发", status: "active" as const, join_kind: "preset" as const, created_at: "" }]]),
+};
+const frame = { ...scope, turn_id: "t1", member_id: "m1", state: "running" };
+const read = { index: 1, kind: "read", name: "读取样例", summary: "导出样例.csv", state: "pending" };
+
+function liveRun() {
+  let runs: ReturnType<typeof applyLiveActivity> = new Map();
+  return (sequence: number, updates: object) => {
+    const cursor = sequence === 1 ? { replace: true } : { base_sequence: sequence - 1 };
+    runs = applyLiveActivity(runs, JSON.stringify({ ...frame, ...cursor, sequence, ...updates }), "p1", "c1");
+    return runs;
+  };
+}
+
+it("keeps interleaved members in arrival order and updates each tool at its original position", () => {
+  const send = liveRun();
+  const { rerender } = render(<LiveActivity {...props} activity={send(1, { phase: "thinking" })} />);
+  expect(screen.getByRole("status")).toHaveTextContent("正在思考");
+  rerender(<LiveActivity {...props} activity={send(2, { phase: "responding", text: "我" })} />);
+  expect(screen.getByText("我")).toBeVisible();
+  send(3, { text: "先核对。" });
+  send(4, { phase: "working", tools: [{ ...read, key: "私有工具标识" }] });
+  send(1, { turn_id: "t2", member_id: "m2", text: "同步检查", tools: [{ ...read, name: "对照样例" }] });
+  send(5, { phase: "responding", text: "通过。", tools: [{ ...read, state: "succeeded" }] });
+  send(2, { turn_id: "t2", member_id: "m2", text: "完成" });
+  rerender(<LiveActivity {...props} activity={send(6, { text: "继续。", diagnostic: "私有诊断" })} />);
+  const rows = screen.getAllByRole("article");
+  expect(rows).toHaveLength(5);
+  expect(rows[0]).toHaveTextContent(/导出开发.*我先核对。.*读取样例.*导出样例.csv.*已完成/);
+  expect(rows[1]).toHaveTextContent(/成员.*同步检查.*对照样例.*等待执行/);
+  expect(rows[2]).toHaveTextContent(/导出开发.*通过。/);
+  expect(rows[3]).toHaveTextContent(/成员.*完成/);
+  expect(rows[4]).toHaveTextContent(/导出开发.*继续。/);
+  expect(screen.getByRole("region", { name: "当前运行" })).not.toHaveTextContent(/私有|正在思考|t1|m2/);
+  expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(2);
+});
+
+it("restores only replayed turns and preserves interleaving even when snapshots return in reverse order", () => {
+  vi.stubGlobal("EventSource", BrowserStream);
+  vi.useFakeTimers();
+  const { result } = renderHook(() => useEvents(scope));
+  const first = BrowserStream.connections[0];
+  const initial = { ...frame, sequence: 1, replace: true, text: "开头" };
+  const same = { ...initial, turn_id: "t2", text: "另一项" };
+  act(() => {
+    first.onopen?.();
+    first.send("activity", "", initial);
+    first.send("activity", "", { ...frame, sequence: 2, base_sequence: 1, tools: [read] });
+    first.send("activity", "", same);
+    first.send("activity", "", { ...frame, sequence: 3, base_sequence: 2, text: "结果", tools: [read] });
+    first.send("activity", "", { ...initial, turn_id: "t3", text: "已过期" });
+    first.onerror?.();
+  });
+  const { rerender } = render(<LiveActivity {...props} activity={result.current.activity} fresh={result.current.activityFresh} />);
+  expect(screen.getByText("已过期")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "停止运行" })[0]).toBeDisabled();
+  act(() => vi.advanceTimersByTime(500));
+  const second = BrowserStream.connections.at(-1)!;
+  act(() => second.onopen?.());
+  expect(result.current.activity.size).toBe(0);
+  act(() => {
+    second.send("activity", "", same);
+    second.send("activity", "", { ...initial, sequence: 6, text: "开头结果续写", tools: [{ ...read, state: "failed" }] });
+    second.send("activity", "", same);
+    second.send("activity", "", { ...frame, sequence: 7, base_sequence: 3, text: "断档" });
+    first.send("activity", "", { ...initial, sequence: 8, text: "旧连接" });
+  });
+  rerender(<LiveActivity {...props} activity={result.current.activity} fresh={result.current.activityFresh} />);
+  const region = screen.getByRole("region", { name: "当前运行" });
+  expect(region).toHaveTextContent(/开头.*读取样例.*失败.*另一项.*结果.*续写/);
+  expect(region).not.toHaveTextContent(/已过期|断档|旧连接|开头.*开头|读取样例.*读取样例|结果.*结果/);
+  expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(2);
+});
+
+it("keeps the overlapping text in place as a cropped snapshot advances or expands", () => {
+  const send = liveRun();
+  send(1, { text: "旧前缀甲" });
+  send(2, { tools: [read] });
+  send(3, { text: "乙", tools: [read] });
+  const { rerender } = render(<LiveActivity {...props}
+    activity={send(4, { replace: true, cropped: true, text: "甲乙丙", tools: [read] })} />);
+  const region = screen.getByRole("region", { name: "当前运行" });
+  expect(region).toHaveTextContent(/显示最新片段.*甲.*读取样例.*乙丙/);
+  expect(region).not.toHaveTextContent("旧前缀");
+  rerender(<LiveActivity {...props} activity={send(5, { replace: true, text: "开头甲乙丙丁", tools: [read] })} />);
+  expect(region).toHaveTextContent(/开头甲.*读取样例.*乙丙丁/);
+  expect(region).not.toHaveTextContent(/显示最新片段|甲.*甲|乙.*乙/);
+  rerender(<LiveActivity {...props} activity={send(6, { replace: true, text: "开头甲乙修订", tools: [read] })} />);
+  expect(region).toHaveTextContent(/开头甲.*读取样例.*乙修订/);
+  expect(region).not.toHaveTextContent("丙丁");
+});
+
+it("preserves a completed message before a tool when the provider starts another text item", () => {
+  const send = liveRun();
+  send(1, { text: "先查文件。" });
+  send(2, { tools: [read] });
+  send(3, { replace: true, text: "已", tools: [{ ...read, state: "succeeded" }] });
+  const activity = send(4, { replace: true, text: "已读取。", tools: [{ ...read, state: "succeeded" }] });
+  render(<LiveActivity {...props} activity={activity} />);
+  expect(screen.getByRole("article")).toHaveTextContent(/先查文件。.*读取样例.*已完成.*已读取。/);
+});
+
+it("collapses only adjacent successful tools and keeps failures and active work visible", () => {
+  const send = liveRun();
+  const states = ["succeeded", "succeeded", "failed", "succeeded", "running", "succeeded", "succeeded"];
+  const tools = states.map((state, index) => ({ ...read, index: index + 1, name: "检查" + index, state }));
+  let activity = send(1, { tools });
+  const { rerender } = render(<LiveActivity {...props} activity={activity} />);
+  const summaries = screen.getAllByText("已完成 2 项工具操作");
+  expect(summaries).toHaveLength(2);
+  expect(screen.getByText("检查0")).not.toBeVisible();
+  expect(screen.getByText("检查2")).toBeVisible();
+  expect(screen.getByText("检查3")).toBeVisible();
+  expect(screen.getByText("检查4")).toBeVisible();
+  fireEvent.click(summaries[0]);
+  expect(screen.getByText("检查0")).toBeVisible();
+  expect(screen.getByText("检查5")).not.toBeVisible();
+  for (let index = 8; index <= 88; index++) {
+    tools.push({ ...read, index, name: "归档" + index, state: "succeeded" });
+    activity = send(index - 6, { tools: [tools[4], ...tools.slice(-11).filter(t => t !== tools[4])] });
+  }
+  rerender(<LiveActivity {...props} activity={activity} />);
+  expect(screen.getByText("检查2")).toBeVisible();
+  expect(screen.getByText("失败")).toBeVisible();
+  expect(screen.getByText("检查4")).toBeVisible();
+  expect(screen.getByText("进行中")).toBeVisible();
+  expect(screen.queryByText("检查0")).toBeNull();
+  expect(screen.getByText("归档88")).toBeInTheDocument();
+});
+
+it("waits for a closed receipt after cancellation, even as another run interleaves", async () => {
+  const send = liveRun();
+  const onSteer = vi.fn();
+  const fetch = vi.fn().mockResolvedValue(Response.json({ state: "cancel_requested" }, { status: 202 }));
+  vi.stubGlobal("fetch", fetch);
+  const activity = send(1, { text: "尚未完成", steerable: true, attempt_id: "attempt-1" });
+  const { rerender } = render(<LiveActivity {...props} onSteer={onSteer} steerEnabled activity={activity} />);
+  fireEvent.click(screen.getByRole("button", { name: "补充到当前回复" }));
+  expect(onSteer).toHaveBeenCalledWith(activity.get("t1"));
+  fireEvent.click(screen.getByRole("button", { name: "停止运行" }));
+  await screen.findByText("等待停止回执");
+  expect(fetch).toHaveBeenCalledWith("/api/v1/projects/p1/attempts/attempt-1/cancel", expect.objectContaining({ method: "POST" }));
+  send(1, { turn_id: "t2", text: "另一个成员" });
+  rerender(<LiveActivity {...props} onSteer={onSteer} activity={send(2, { text: "继续", steerable: true })} />);
+  expect(screen.getByText("等待停止回执")).toBeVisible();
+  expect(screen.queryByText("已停止")).toBeNull();
+  expect(screen.queryByRole("button", { name: "补充到当前回复" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
+  send(3, { state: "cancel_requested" });
+  send(4, { closed: true, state: "aborted" });
+  rerender(<LiveActivity {...props} activity={send(5, { state: "running", text: "迟到" })} />);
+  expect(screen.getByText("已停止")).toBeVisible();
+  expect(screen.getByRole("region", { name: "当前运行" })).not.toHaveTextContent(/等待停止回执|尚未完成|迟到/);
+});
+
+it("keeps a single reconciled receipt and drops terminal text, private fields and stale updates", () => {
+  const send = liveRun();
+  send(1, { text: "流式消息", tools: [{ ...read, state: "failed" }] });
+  const { rerender } = render(<LiveActivity {...props} activity={send(2, { closed: true, state: "unknown", reason: "稍后对账" })} />);
+  expect(screen.getByText("运行结果待核对")).toBeVisible();
+  const final = send(3, { closed: true, state: "failed_reconciled", reason: "已核对", diagnostic: "私有诊断" });
+  rerender(<LiveActivity {...props} activity={final} />);
+  expect(screen.getByRole("status")).toHaveTextContent("运行失败");
+  expect(screen.getByText("已核对")).toBeVisible();
+  expect(screen.getByText("读取样例")).toBeVisible();
+  expect(screen.getByRole("article")).not.toHaveTextContent(/流式消息|私有诊断|稍后对账/);
+  rerender(<LiveActivity {...props} activity={send(4, { closed: true, state: "unknown", reason: "过期的回执" })} />);
+  expect(screen.getByText("已核对")).toBeVisible();
+  rerender(<LiveActivity {...props} activity={send(5, { closed: true, state: undefined })} />);
+  expect(screen.queryByRole("region")).toBeNull();
+  const other = liveRun();
+  other(1, { text: "完成的消息" });
+  rerender(<LiveActivity {...props} activity={other(2, { closed: true, state: "succeeded", text: "完", phase: "responding" })} />);
+  expect(screen.getByRole("status")).toHaveTextContent("已完成");
+  expect(screen.queryByText("完成的消息")).toBeNull();
+  expect(screen.queryByText("完")).toBeNull();
+});
+
+it("retires ordinary success on the next turn without hiding previous tool failures", () => {
+  const send = liveRun();
+  send(1, { tools: [{ ...read, state: "failed" }] });
+  send(2, { closed: true, state: "succeeded" });
+  send(1, { turn_id: "t2", tools: [{ ...read, summary: "go test", state: "succeeded" }] });
+  const { rerender } = render(<LiveActivity {...props} activity={send(2, { turn_id: "t2", closed: true, state: "succeeded" })} />);
+  expect(screen.queryByText("go test")).toBeNull();
+  expect(screen.getAllByText("已完成")).toHaveLength(2);
+  rerender(<LiveActivity {...props} activity={send(1, { turn_id: "t3", phase: "thinking" })} />);
+  expect(screen.getByText("已完成")).toBeVisible();
+  expect(screen.getByText("失败")).toBeVisible();
+  expect(screen.getByText("正在思考")).toBeVisible();
+});
+
+it("drops obsolete tool activity and steering on a new snapshot and rejects malformed tools", () => {
+  const send = liveRun();
+  const activity = send(1, { steerable: true, tools: [read] });
+  const { rerender } = render(<LiveActivity {...props} onSteer={vi.fn()} activity={activity} />);
+  expect(screen.getByText("补充到当前回复")).toBeVisible();
+  const invalid = send(2, { tools: [{ ...read, index: 0 }] });
+  rerender(<LiveActivity {...props} onSteer={vi.fn()} activity={invalid} />);
+  expect(screen.getByText("读取样例")).toBeVisible();
+  rerender(<LiveActivity {...props} onSteer={vi.fn()} activity={send(3, { replace: true, text: "重新核对" })} />);
+  expect(screen.getByText("重新核对")).toBeVisible();
+  expect(screen.queryByText("补充到当前回复")).toBeNull();
+  expect(screen.queryByText("读取样例")).toBeNull();
+});
+
+it("后发的排队消息接在已有工具之后，下一段流式回复保留在排队消息之后", () => {
+  const history = [{ at: 1, text: "请开始" }, { at: 3, text: "稍后确认" }];
+  const first = applyLiveActivity(new Map(), JSON.stringify({ ...frame, sequence: 1, replace: true, tools: [read] }), "p1", "c1", undefined, 2);
+  const next = applyLiveActivity(first, JSON.stringify({ ...frame, sequence: 2, base_sequence: 1, text: "完成第一步",
+    tools: [{ ...read, state: "succeeded" }] }), "p1", "c1", undefined, 4);
+  const renderRow = (row: typeof history[number]) => <article key={row.at}>{row.text}</article>;
+  const { rerender } = render(<LiveActivity {...props} history={history} activity={next}>{renderRow}</LiveActivity>);
+  const rows = screen.getAllByRole("article");
+  expect(rows).toHaveLength(4);
+  expect(rows[0]).toHaveTextContent("请开始");
+  expect(rows[1]).toHaveTextContent(/读取样例.*已完成/);
+  expect(rows[2]).toHaveTextContent("稍后确认");
+  expect(rows[3]).toHaveTextContent("完成第一步");
+  expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
+  const ended = applyLiveActivity(next, JSON.stringify({ ...frame, state: "succeeded", closed: true, sequence: 3 }), "p1", "c1", undefined, 5);
+  rerender(<LiveActivity {...props} history={[...history, { at: 6, text: "正式答复" }]} activity={ended}>{renderRow}</LiveActivity>);
+  expect(screen.queryByText("已完成")).toBeNull();
+  expect(screen.getAllByRole("article").at(-1)).toHaveTextContent("正式答复");
+});
+
+it("同名成员并行时按角色区分正在执行的工具", () => {
+  const send = liveRun();
+  const owner = props.names.get("m1")!;
+  const names = new Map([
+    ["m1", { ...owner, role: "前端" }], ["m2", { ...owner, id: "m2", role: "后端" }],
+  ]);
+  send(1, { tools: [read] });
+  const activity = send(1, { turn_id: "t2", member_id: "m2", tools: [{ ...read, name: "运行测试" }] });
+  render(<LiveActivity {...props} names={names} activity={activity} />);
+  expect(screen.getByText("读取样例").closest("article")).toHaveTextContent("导出开发 · 前端");
+  expect(screen.getByText("运行测试").closest("article")).toHaveTextContent("导出开发 · 后端");
+});

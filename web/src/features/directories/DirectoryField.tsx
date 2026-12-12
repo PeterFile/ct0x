@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Icon } from "../../Icon";
 import { ApiError, errorText, request } from "../../api/client";
 import type { ApiRequest } from "../../api/client";
 import { directoriesPath } from "../../api/directories";
@@ -17,7 +18,7 @@ export function DirectoryField({ label, path, initialDirectory, onSelect, read =
   const [open, setOpen] = useState(false);
   return <div className="directory-field">
     <label>{label}<input value={path} placeholder="尚未选择" readOnly /></label>
-    <button type="button" onClick={() => setOpen(true)}>浏览本机目录</button>
+    <button type="button" onClick={() => setOpen(true)}><Icon name="folder" size={16} /> 浏览本机目录</button>
     {open && <DirectoryPicker initialPath={initialDirectory ?? (path || undefined)} onSelect={onSelect} read={read}
       onClose={() => setOpen(false)} />}
   </div>;
@@ -74,10 +75,17 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
   }
 
   const page = view.state === "ready" ? view.page : undefined;
+  const canSelect = page?.selectable && address === page.path;
 
-  return <dialog className="directory-picker" ref={dialog} aria-labelledby={titleId} onClose={onClose}>
+  return <dialog className="directory-picker" ref={dialog} aria-labelledby={titleId} onClose={onClose}
+    onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}>
     <div className="directory-picker-content">
-      <header><h2 id={titleId}>选择本机目录</h2><small>本地节点</small></header>
+      <header>
+        <h2 id={titleId}>选择本机目录</h2><small>本地节点</small>
+        <button type="button" className="icon-button" aria-label="关闭目录选择" onClick={() => dialog.current?.close()}>
+          <Icon name="close" />
+        </button>
+      </header>
       <div className="directory-picker-location">
         <label>绝对路径<input value={address} maxLength={2048} autoComplete="off" spellCheck={false}
           onChange={event => setAddress(event.target.value)} onKeyDown={event => {
@@ -89,7 +97,7 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
         <button type="button" disabled={!address} onClick={() => visit(address)}>前往</button>
       </div>
       <div className="directory-picker-nav">
-        <button type="button" disabled={!page?.parent_path} onClick={() => visit(page?.parent_path)}>上一级</button>
+        <button type="button" disabled={!page?.parent_path} onClick={() => visit(page?.parent_path)}><Icon name="back" size={16} /> 上一级</button>
         <button type="button" onClick={() => visit()}>个人目录</button>
       </div>
       {view.state === "loading" && <p role="status">正在读取目录…</p>}
@@ -98,7 +106,7 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
         <code className="directory-picker-path">{page.path}</code>
         {page.items.length ? <ul aria-label="子目录" className="directory-picker-list">
           {page.items.map(item => <li key={item.path}>
-            <button type="button" onClick={() => visit(item.path)}>{item.name}</button>
+            <button type="button" onClick={() => visit(item.path)}><Icon name="folder" size={18} />{item.name}</button>
           </li>)}
         </ul> : !page.truncated && <p className="muted">没有可浏览的子目录。</p>}
         {page.truncated && <small>只显示部分目录。可输入完整路径直接前往。</small>}
@@ -106,8 +114,8 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
       </>}
       <footer className="directory-picker-actions">
         <button type="button" onClick={() => dialog.current?.close()}>取消</button>
-        <button type="button" disabled={!page?.selectable} onClick={() => {
-          if (!page?.selectable) return;
+        <button type="button" className="primary" disabled={!canSelect} onClick={() => {
+          if (!canSelect) return;
           onSelect(page.path);
           dialog.current?.close();
         }}>选择当前目录</button>

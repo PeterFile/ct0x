@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Icon } from "../../Icon";
 import { Decoration, Diff, Hunk, parseDiff, type FileData } from "react-diff-view";
 import { query } from "../../api/client";
 import type { WorktreeApplyInput, WorktreeApplyResult, WorktreeDiffFile, WorktreeDiffPage, WorktreePreview, WorktreeThreeWayPlan } from "../../api/types";
@@ -243,23 +244,27 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
     }
   }
 
-  return <dialog ref={dialog} className="worktree-review" aria-labelledby={title} onClose={onClose}>
+  return <dialog ref={dialog} className="worktree-review" aria-labelledby={title} onClose={onClose}
+    onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}>
     <div className="worktree-review-layout">
       <header className="worktree-review-header">
         <div>
-          <h2 id={title}>审阅工作树变更</h2>
+          <h2 id={title}><Icon name="folder" size={22} /> 审阅工作树变更</h2>
           {current?.branch && <p>{applied ? "合入分支" : "源分支"} <code>{branchName(appliedBranch ?? current.branch)}</code></p>}
         </div>
-        <button type="button" onClick={() => dialog.current?.close()}>关闭审阅</button>
+        <button type="button" className="icon-button" aria-label="关闭审阅" title="关闭审阅" onClick={() => dialog.current?.close()}>
+          <Icon name="close" />
+        </button>
       </header>
       <div className="worktree-review-body">
         {current && merge && selectedConflict ? <>
           <nav aria-label="冲突文件" className="worktree-review-files">
+            <h3>冲突文件</h3>
             <ul>
               {conflicts.map(file => <li key={file.key}>
                 <button type="button" aria-pressed={file === selectedConflict} onClick={() => setChosenConflict(file.key)}>
                   <span>{file.path}</span>{" "}
-                  <small>{conflictLabels[file.type] ?? "冲突"}</small>
+                  <small className="danger">{conflictLabels[file.type] ?? "冲突"}</small>
                 </button>
               </li>)}
             </ul>
@@ -268,11 +273,12 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
             path={query(endpoint + "/worktree/three-way/diff", { revision: current.revision, version: merge.version, file: selectedConflict.key })} />
         </> : current && !applied && !reconcileNeeded && (files.length > 0 || fileStarts.length > 1) && <>
           <nav aria-label="变更文件" className="worktree-review-files">
+            <h3>变更文件</h3>
             <ul>
               {files.map(file => <li key={file.key}>
                 <button type="button" aria-pressed={file === selected} onClick={() => setChosen(file.key)}>
                   <span>{file.path}</span>
-                  <small>{changeLabels[file.type]}</small>
+                  <small data-change={file.type}>{changeLabels[file.type]}</small>
                 </button>
               </li>)}
             </ul>
@@ -333,7 +339,7 @@ export default function WorktreeReviewDialog({ endpoint, running, expectedRevisi
           <button type="button" onClick={reload} disabled={write.busy}>重新读取变更</button>
           {patchURL && !applied && <>
             <a className="worktree-patch-download" href={patchURL} download="worktree.patch">导出 .patch</a>
-            <button type="button" onClick={() => void copyPatch()} disabled={copying}>{copying ? "正在复制…" : "复制补丁"}</button>
+            <button type="button" onClick={() => void copyPatch()} disabled={copying}><Icon name="copy" size={16} /> {copying ? "正在复制…" : "复制补丁"}</button>
           </>}
           {reconcileRevision && <button type="button" className="primary" onClick={() => void apply("reconcile")} disabled={write.busy}>
             {write.busy ? "正在对账…" : "对账合回"}

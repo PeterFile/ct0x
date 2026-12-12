@@ -1,11 +1,13 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
+import { Avatar } from "../../Avatar";
+import { Icon } from "../../Icon";
 import type {
   Attempt, AttemptInput, Dependency, DependencyInput, Review, ReviewInput, Scope, Submission, SubmissionInput,
   Task, TaskDetails, TaskInput, TaskStatus, TaskWorkInput, Verification, VerificationInput, WorkInput,
 } from "../../api/types";
 import {
   artifactRef, channelPath, Check, Data, Facts, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  projectPath, RecordAuthor, RecordView, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
@@ -50,28 +52,27 @@ type TaskProps = ViewProps & { path: string; task: TaskDetails };
 export function Tasks({ context, write }: ViewProps) {
   const path = channelPath(context.scope as Scope) + "/tasks";
   const page = usePage<Task>(context, path);
-  const [selected, setSelected] = useState(context.focusedTask);
+  const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask);
   const taskPath = selected ? path + "/" + id(selected) : undefined;
   const detail = useRead<TaskDetails>(context, taskPath);
-  return <div className="ops-split">
-    <section aria-label="任务列表">
-      <Data {...page}>
-        <PickList items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
-          render={item => `${item.title} · ${taskStates[item.status]}`} empty="当前频道没有任务。" />
-        {page.controls}
-      </Data>
-      <button type="button" onClick={() => setSelected(undefined)}>新建任务</button>
-    </section>
-    <section aria-label={selected ? "任务详情" : "新建任务"}>
-      {selected && taskPath ? <Data {...detail}>
-        {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
-      </Data> : <CreateTaskForm context={context} write={write} path={path} tasks={page.data?.items ?? []} onCreated={setSelected} />}
-    </section>
-  </div>;
+  return <RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
+    selected={selected} onSelect={setSelected} list={<Data {...page}>
+      <PickList items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
+        render={item => <>
+          {item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={32} /> : <Icon name="tasks" size={24} />}
+          <span>{item.title} <small data-state={item.status}>· {taskStates[item.status]}</small></span>
+        </>} empty="当前频道没有任务。" />
+      {selected !== null && page.controls}
+    </Data>}>
+    {taskPath ? <Data {...detail}>
+      {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data} />}
+    </Data> : <CreateTaskForm context={context} write={write} path={path} tasks={page.data?.items ?? []}
+      pages={page.controls} error={page.error} onCreated={setSelected} />}
+  </RecordView>;
 }
 
-function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & {
-  path: string; tasks: Task[]; onCreated: (id: string) => void;
+function CreateTaskForm({ context, write, path, tasks, pages, error, onCreated }: ViewProps & {
+  path: string; tasks: Task[]; pages: ReactNode; error?: string; onCreated: (id: string) => void;
 }) {
   const scope = context.scope as Scope;
   const [selection, setSelection] = useState<ChannelSelection>();
@@ -127,11 +128,13 @@ function CreateTaskForm({ context, write, path, tasks, onCreated }: ViewProps & 
     <Select name="assignee_member_id" label="负责成员" options={memberOptions(context.members)} placeholder="未指定" />
     <Check name="verification" label="要求独立验证" />
     <Check name="workspace_write" label="请求工作区写入" />
+    <h4>任务依赖</h4>
     <ChannelScopePicker context={context} mode="source" selection={selection} onChange={next => {
       setSelection(next);
       selectUpstream();
     }} />
-    {selection ? source && <Data {...sourceTasks}>{upstreamSelect}{sourceTasks.controls}</Data> : upstreamSelect}
+    {selection ? source && <Data {...sourceTasks}>{upstreamSelect}{sourceTasks.controls}</Data> :
+      <>{upstreamSelect}{error && <p role="alert">{error}</p>}{pages}</>}
     {upstream && <>
       <Select name="dependency_condition" label="依赖就绪条件" options={dependencyConditions} initial="accepted" />
       {!selection && <label className="ops-check">
@@ -158,50 +161,61 @@ function TaskDetailsView(props: TaskProps) {
   const originMessage = task.mandate?.origin_message_id;
   const mandateStates = { active: "有效", revoked: "已撤销", superseded: "已替代" };
   return <>
-    <h3>{task.title}</h3>
-    <div className="button-row">
-      {context.onDiscussTask && <button type="button" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>在频道引用任务</button>}
+    <div className="ops-subject">
+      {task.assignee_member_id ? <Avatar id={task.assignee_member_id} /> : <Icon name="tasks" size={32} />}
+      <div>
+        <h3>{task.title}</h3>
+        <span data-state={task.status}>{taskStates[task.status]}</span>
+        <span className="muted"> · 任务版本 {task.revision}</span>
+      </div>
+    </div>
+    {task.description && <p className="ops-prose">{task.description}</p>}
+    <Facts rows={[
+      ["验收条件", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],
+      ["负责成员", task.assignee_member_id && (context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见")],
+      ["授权状态", task.mandate && mandateStates[task.mandate.status]], ["取消原因", task.cancel_reason],
+    ]} />
+    {(context.onDiscussTask || (originMessage && context.onMessageJump)) && <div className="button-row">
+      {context.onDiscussTask && <button type="button" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
+        <Icon name="reply" size={16} /> 在频道引用任务
+      </button>}
       {originMessage && context.onMessageJump &&
         <button type="button" onClick={() => context.onMessageJump?.({
           project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
         })}>查看开工原话</button>}
-    </div>
-    <Facts rows={[
-      ["任务状态", taskStates[task.status]], ["任务版本", task.revision],
-      ["说明", task.description], ["验收条件", task.acceptance], ["验证约定", task.verification_required ? "要求独立验证" : undefined],
-      ["负责成员", task.assignee_member_id && (context.members.find(member => member.id === task.assignee_member_id)?.name || "成员不可见")],
-      ["授权状态", task.mandate && mandateStates[task.mandate.status]], ["取消原因", task.cancel_reason],
-    ]} />
+    </div>}
     <TechnicalFacts rows={[
       ["任务 ID", task.id], ["当前执行", task.active_attempt_id], ["当前提交", task.current_submission_id],
       ["授权代次", task.mandate?.authority_generation], ["授权策略版本", task.mandate?.policy_revision],
       ["授权 ID", task.mandate?.id], ["分派 ID", task.assignment?.id],
     ]} />
-    {!done && <details><summary>取消任务并撤销授权</summary>
-      <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
-        result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
-        <Field name="reason" label="取消原因" />
-        <Submit busy={write.busy} label="确认取消任务" />
-      </Form>
-    </details>}
-    <Attempts {...props} />
-    <Inputs key={props.task.id} {...props} />
-    <TaskCollaboration {...props} />
-    <Results {...props} />
-    <details><summary>依赖与版本钉选</summary>
-      <section>
-        {task.pins?.length ? task.pins.map(pin => <Pin key={pin.dependency_task_id} pin={pin} {...props} />) : <p>没有已登记的依赖。</p>}
-      </section>
-    </details>
-    <details><summary>修复来源</summary>
-      <section>
-        {task.lineage?.length ? task.lineage.map(link => <Facts key={link.id} rows={[
-          ["原任务", link.parent_task_id], ["原任务版本", link.parent_task_revision], ["原提交", link.parent_submission_id],
-          ["原验收", link.parent_review_id], ["修复任务", link.child_task_id], ["修复任务授权", link.child_mandate_id],
-          ["沿用成果版本", link.artifact_versions?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，")],
-        ]} />) : <p>没有修复来源记录。</p>}
-      </section>
-    </details>
+    <div className="ops-disclosures">
+      <Results {...props} />
+      <TaskCollaboration {...props} />
+      <Attempts {...props} />
+      <Inputs {...props} />
+      <details><summary><Icon name="archive" />依赖与版本钉选</summary>
+        <section>
+          {task.pins?.length ? task.pins.map(pin => <Pin key={pin.dependency_task_id} pin={pin} {...props} />) : <p>没有已登记的依赖。</p>}
+        </section>
+      </details>
+      <details><summary><Icon name="reply" />修复来源</summary>
+        <section>
+          {task.lineage?.length ? task.lineage.map(link => <Facts key={link.id} rows={[
+            ["原任务", link.parent_task_id], ["原任务版本", link.parent_task_revision], ["原提交", link.parent_submission_id],
+            ["原验收", link.parent_review_id], ["修复任务", link.child_task_id], ["修复任务授权", link.child_mandate_id],
+            ["沿用成果版本", link.artifact_versions?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，")],
+          ]} />) : <p>没有修复来源记录。</p>}
+        </section>
+      </details>
+      {!done && <details><summary className="danger"><Icon name="stop" />取消任务并撤销授权</summary>
+        <Form onSubmit={data => write.send<Task>(path + "/cancel", "POST", { reason: optional(data, "reason") },
+          result => `任务状态：${taskStates[result.status]}。执行资源以终态回执为准。`)}>
+          <Field name="reason" label="取消原因" />
+          <Submit busy={write.busy} label="确认取消任务" tone="danger" />
+        </Form>
+      </details>}
+    </div>
   </>;
 }
 
@@ -217,7 +231,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
   const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
   const current = attempts.data?.items.find(item => item.id === task.active_attempt_id);
   const canStart = !task.active_attempt_id || (current && !activeAttemptStates.includes(current.state));
-  return <details><summary>执行记录与工作树</summary>
+  return <details><summary><Icon name="runs" />执行记录与工作树</summary>
     <section>
       <Data {...attempts}>
         {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id}>
@@ -229,7 +243,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
           {(attempt.state === "starting" || attempt.state === "running") && <Form onSubmit={() =>
             write.send(projectPath(context.scope as Scope) + "/attempts/" + id(attempt.id) + "/cancel", "POST", null,
               "取消请求已提交，等待执行终态回执。")}>
-            <Submit busy={write.busy} label="请求取消执行" />
+            <Submit busy={write.busy} label="请求取消执行" tone="danger" />
           </Form>}
           {attempt.worktree?.state === "active" && <div className="button-row">
             <button type="button" onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "review" })}>查看变更</button>
@@ -240,7 +254,7 @@ function Attempts({ context, write, path, task }: TaskProps) {
                 "工作树已释放。")}>
               <Submit busy={write.busy} label="安全释放工作树" />
             </Form>
-            <button type="button" disabled={write.busy}
+            <button type="button" className="danger" disabled={write.busy}
               onClick={() => setWorktreeDialog({ attempt: attempt.id, kind: "discard" })}>丢弃工作树</button>
           </div>}
           {attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
@@ -272,7 +286,7 @@ function Inputs({ context, write, path, task }: TaskProps) {
   const endpoint = path + "/work-inputs";
   const [constraint, setConstraint] = useState("");
   const inputs = usePage<TaskWorkInput>(context, endpoint);
-  return <details><summary>工作输入与约束版本</summary>
+  return <details><summary><Icon name="edit" />工作输入与约束版本</summary>
     <section>
       <Data {...inputs}>
         {inputs.data?.items.length ? inputs.data.items.map(input => <article key={input.id}>
@@ -329,79 +343,83 @@ function Results({ context, write, path, task }: TaskProps) {
   const requiresMemberVerification = task.verification_required && currentSubmission?.submitted_by === "user";
   const canRecordVerification = current && !terminal && (!task.verification_required ||
     (currentSubmission && !requiresMemberVerification));
-  return <details><summary>提交、验证与验收</summary><section>
-    <h4>提交记录</h4>
-    <Data {...submissions}>
-      {submissions.data?.items.length ? submissions.data.items.map(submission => <article key={submission.id}>
-        <p>{submission.summary}</p>
-        <Facts rows={[
-          ["任务版本", submission.task_revision], ["提交时间", submission.created_at],
-          ["提交人", submission.submitted_by === "user" ? "本地用户" :
-            context.members.find(member => member.id === submission.submitted_by)?.name ?? "成员不可见"],
-          ["固定成果版本数", submission.artifacts?.length],
-        ]} />
-        <TechnicalFacts rows={[
-          ["提交 ID", submission.id], ["执行 ID", submission.attempt_id],
-          ["固定成果版本", submission.artifacts?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，")],
-        ]} />
-      </article>) : <p>尚无提交。</p>}
-      {submissions.controls}
-    </Data>
-    {task.status === "open" && task.active_attempt_id && <Form onSubmit={data => {
-      const artifact = artifactRef(data);
-      if (selection && !artifact) return;
-      const body: SubmissionInput = {
-        attempt_id: task.active_attempt_id as string, summary: value(data, "summary"), artifacts: artifact ? [artifact] : undefined,
-      };
-      return write.send(path + "/submissions", "POST", body, "结果已提交。");
-    }}>
-      <Field name="summary" label="提交摘要" multiline required />
-      <ArtifactVersionPicker context={context} scope={task} summary="附上成果版本" selection={selection} onSelect={setSelection} />
-      <Submit busy={write.busy || Boolean(selection && !selection.version)} label="提交任务结果" />
-    </Form>}
-    <h4>独立验证</h4>
-    <Data {...checks}>
-      {checks.data?.items.length ? checks.data.items.map(check => {
-        const status = verificationRequestStatus(check);
-        return <article key={check.id}>
-          <Facts rows={[
-            ["验证类型", check.kind], ["请求状态", status], ["结论", status ? undefined : outcomes.find(([key]) => key === check.outcome)?.[1]],
-            ["证据", check.evidence], ["验证人", check.verifier_id === "user" ? "本地用户" : context.members.find(member => member.id === check.verifier_id)?.name],
+  return <details><summary><Icon name="decisions" />提交、验证与验收</summary>
+    <section aria-label="提交记录">
+      <h4>提交记录</h4>
+      <Data {...submissions}>
+        {submissions.data?.items.length ? submissions.data.items.map(submission => <article key={submission.id}>
+          <RecordAuthor members={context.members} id={submission.submitted_by} at={submission.created_at}
+            label={submission.id === current ? "当前提交" : "提交人"} />
+          <p className="ops-prose">{submission.summary}</p>
+          <Facts rows={[["任务版本", submission.task_revision], ["固定成果版本数", submission.artifacts?.length]]} />
+          <TechnicalFacts rows={[
+            ["提交 ID", submission.id], ["执行 ID", submission.attempt_id],
+            ["固定成果版本", submission.artifacts?.map(ref => `${ref.artifact_id} / ${ref.version_id}`).join("，")],
           ]} />
-          <TechnicalFacts rows={[["验证 ID", check.id], ["验证人 ID", check.verifier_id], ["对应提交", check.submission_id]]} />
-        </article>;
-      }) : <p>尚无验证记录。</p>}
-      {checks.controls}
-    </Data>
-    {requiresMemberVerification && !terminal && <p>在「任务内协作」中为当前提交安排成员独立验证。</p>}
-    {canRecordVerification && <Form onSubmit={data => {
-      const body: VerificationInput = { submission_id: current, kind: value(data, "kind"),
-        outcome: value(data, "outcome") as VerificationInput["outcome"], evidence: optional(data, "evidence") };
-      return write.send(path + "/verifications", "POST", body, "独立验证已记录。");
-    }}>
-      <Field name="kind" label="验证方式" required />
-      <Select name="outcome" label="验证结论" options={outcomes} />
-      {task.verification_required && <p>记录验证结论时，请填写当前提交版本的证据。</p>}
-      <Field name="evidence" label="验证证据" multiline />
-      <Submit busy={write.busy} label="记录独立验证" />
-    </Form>}
-    <h4>人工验收</h4>
-    <Data {...reviews}>
-      {reviews.data?.items.length ? reviews.data.items.map(review => <article key={review.id}>
-        <Facts rows={[
-          ["验收结论", review.outcome === "accepted" ? "接纳" : "拒收"], ["验收意见", review.reason],
-          ["验收人", review.reviewed_by === "user" ? "本地用户" : context.members.find(member => member.id === review.reviewed_by)?.name],
-          ["任务版本", review.task_revision], ["修复任务", review.repair_task_id ? "已创建" : undefined],
-        ]} />
-        <TechnicalFacts rows={[
-          ["验收 ID", review.id], ["验收人 ID", review.reviewed_by],
-          ["对应提交", review.submission_id], ["关联修复任务", review.repair_task_id],
-        ]} />
-      </article>) : <p>尚无人工验收。</p>}
-      {reviews.controls}
-    </Data>
-    {current && task.status === "submitted" && <ReviewForm key={current} submission={current} path={path} write={write} />}
-  </section></details>;
+        </article>) : <p>尚无提交。</p>}
+        {submissions.controls}
+      </Data>
+      {task.status === "open" && task.active_attempt_id && <Form onSubmit={data => {
+        const artifact = artifactRef(data);
+        if (selection && !artifact) return;
+        const body: SubmissionInput = {
+          attempt_id: task.active_attempt_id as string, summary: value(data, "summary"), artifacts: artifact ? [artifact] : undefined,
+        };
+        return write.send(path + "/submissions", "POST", body, "结果已提交。");
+      }}>
+        <Field name="summary" label="提交摘要" multiline required />
+        <ArtifactVersionPicker context={context} scope={task} summary="附上成果版本" selection={selection} onSelect={setSelection} />
+        <Submit busy={write.busy || Boolean(selection && !selection.version)} label="提交任务结果" />
+      </Form>}
+    </section>
+    <section aria-label="独立验证">
+      <h4>独立验证</h4>
+      <Data {...checks}>
+        {checks.data?.items.length ? checks.data.items.map(check => {
+          const status = verificationRequestStatus(check);
+          return <article key={check.id}>
+            <RecordAuthor members={context.members} id={check.verifier_id} at={check.created_at} label="验证人" />
+            <Facts rows={[
+              ["验证类型", check.kind], ["请求状态", status], ["结论", status ? undefined : outcomes.find(([key]) => key === check.outcome)?.[1]],
+              ["证据", check.evidence], ["任务版本", check.task_revision],
+            ]} />
+            <TechnicalFacts rows={[["验证 ID", check.id], ["验证人 ID", check.verifier_id], ["对应提交", check.submission_id]]} />
+          </article>;
+        }) : <p>尚无验证记录。</p>}
+        {checks.controls}
+      </Data>
+      {requiresMemberVerification && !terminal && <p>在「任务内协作」中为当前提交安排成员独立验证。</p>}
+      {canRecordVerification && <Form onSubmit={data => {
+        const body: VerificationInput = { submission_id: current, kind: value(data, "kind"),
+          outcome: value(data, "outcome") as VerificationInput["outcome"], evidence: optional(data, "evidence") };
+        return write.send(path + "/verifications", "POST", body, "独立验证已记录。");
+      }}>
+        <Field name="kind" label="验证方式" required />
+        <Select name="outcome" label="验证结论" options={outcomes} />
+        {task.verification_required && <p>记录验证结论时，请填写当前提交版本的证据。</p>}
+        <Field name="evidence" label="验证证据" multiline />
+        <Submit busy={write.busy} label="记录独立验证" />
+      </Form>}
+    </section>
+    <section aria-label="人工验收">
+      <h4>人工验收</h4>
+      <Data {...reviews}>
+        {reviews.data?.items.length ? reviews.data.items.map(review => <article key={review.id}>
+          <RecordAuthor members={context.members} id={review.reviewed_by} at={review.created_at} label="验收人" />
+          <Facts rows={[
+            ["验收结论", <strong data-state={review.outcome}>{review.outcome === "accepted" ? "接纳" : "拒收"}</strong>], ["验收意见", review.reason],
+            ["任务版本", review.task_revision], ["修复任务", review.repair_task_id ? "已创建" : undefined],
+          ]} />
+          <TechnicalFacts rows={[
+            ["验收 ID", review.id], ["验收人 ID", review.reviewed_by],
+            ["对应提交", review.submission_id], ["关联修复任务", review.repair_task_id],
+          ]} />
+        </article>) : <p>尚无人工验收。</p>}
+        {reviews.controls}
+      </Data>
+      {current && task.status === "submitted" && <ReviewForm key={current} submission={current} path={path} write={write} />}
+    </section>
+  </details>;
 }
 
 function ReviewForm({ submission, path, write }: { submission: string; path: string; write: Write }) {
@@ -417,7 +435,7 @@ function ReviewForm({ submission, path, write }: { submission: string; path: str
     </select></label>
     <Field name="reason" label="验收意见" multiline required={rejected} />
     {rejected && <Check name="repair" label="授权创建关联修复任务" />}
-    <Submit busy={write.busy} label="确认人工验收" />
+    <Submit busy={write.busy} label="确认人工验收" tone={rejected ? "danger" : "accept"} />
   </Form>;
 }
 

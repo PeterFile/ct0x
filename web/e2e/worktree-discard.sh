@@ -28,8 +28,6 @@ review=$(cat <<'JS'
   }
   const tools = page.getByRole("navigation", { name: "频道工具" });
   await tools.waitFor();
-  const more = tools.getByText("更多", { exact: true });
-  if (await more.isVisible()) await more.click();
   await tools.getByRole("button", { name: "任务", exact: true }).click();
   await page.getByRole("button", { name: task, exact: true }).click();
   await page.getByText("执行记录与工作树", { exact: true }).click();

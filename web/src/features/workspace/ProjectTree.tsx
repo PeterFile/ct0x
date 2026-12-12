@@ -1,12 +1,17 @@
-import { useState } from "react";
+import "./project-tree.css";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, request } from "../../api/client";
 import type { Channel, ChannelInput, Member, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { useCatalog } from "../../api/queries";
+import { Icon } from "../../Icon";
+import { identityColor } from "../../Avatar";
 import { DirectoryField } from "../directories/DirectoryField";
 
 type Props = {
   workspace?: string;
+  onWorkspace: () => void;
+  onMembers?: () => void;
   projects?: Project[];
   channels?: Channel[];
   projectId?: string;
@@ -22,7 +27,10 @@ type Settings =
   | { type: "project"; target: Project; path: string; parentArchived?: undefined }
   | { type: "channel"; target: Channel; path: string; parentArchived?: boolean };
 
-export function ProjectTree({ workspace, projects, channels, projectId, channelId, error, onProject, onChannel, onMutation, onDeleted }: Props) {
+export function ProjectTree({ workspace, onWorkspace, onMembers, projects, channels, projectId, channelId, error, onProject, onChannel, onMutation, onDeleted }: Props) {
+  const [folded, setFolded] = useState(false);
+  const modal = useRef<HTMLDialogElement>(null);
+  const current = projects?.find(item => item.id === projectId);
   const [form, setForm] = useState<"folder" | "project" | "channel" | null>(null);
   const [settings, setSettings] = useState<Settings>();
   const [rootPath, setRootPath] = useState("");
@@ -35,6 +43,15 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
   const available = useCatalog<Member>(channelSettings ? channelSettings.path + "/members" : "", 0);
   const eligible = available.data?.filter(member => member.status === "active" && !member.task_id) ?? [];
   const defaultChatMember = channelSettings?.target.default_chat_member_id ?? "";
+
+  useEffect(() => {
+    if (form || settings) {
+      if (!modal.current?.open) modal.current?.showModal();
+      modal.current?.querySelector<HTMLElement>("input, textarea, button")?.focus();
+    } else if (modal.current?.open) {
+      modal.current.close();
+    }
+  }, [form, settings, confirmation !== undefined]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -134,47 +151,92 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
     else void update(body);
   }
 
-  function renderChannel(project: Project, channel: Channel) {
-    return <div className="tree-scope-row" key={channel.id}>
-      <button className="tree-channel" aria-current={channel.id === channelId ? "page" : undefined}
-        onClick={() => onChannel(project.id, channel.id)}><span aria-hidden="true"># </span>{channel.name}</button>
-      <button type="button" className="tree-scope-actions" disabled={busy} aria-label={`管理频道 ${channel.name}`}
-        onClick={() => manage({ type: "channel", target: channel, path: channelPath({ project_id: project.id, channel_id: channel.id }), parentArchived: !!project.archived_at })}>设置</button>
+  function renderChannel(channel: Channel) {
+    return <div className="tree-scope-row" key={channel.id} data-selected={channel.id === channelId}>
+      <button type="button" className="tree-channel" aria-current={channel.id === channelId ? "page" : undefined}
+        title={channel.name} onClick={() => onChannel(channel.project_id, channel.id)}>
+        <Icon name="hash" size={20} /><span>{channel.name}</span>
+      </button>
+      <button type="button" className="icon-button channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} title="频道设置"
+        onClick={() => manage({ type: "channel", target: channel, path: channelPath({ project_id: channel.project_id, channel_id: channel.id }), parentArchived: !!current?.archived_at })}>
+        <Icon name="settings" size={16} />
+      </button>
     </div>;
   }
 
-  function renderProject(project: Project) {
-    const expanded = project.id === projectId;
-    const archivedChannels = expanded && channels?.filter(channel => channel.archived_at);
-    return <div key={project.id} className="project-branch">
-      <div className="tree-scope-row">
-        <button className="tree-project" aria-expanded={expanded} onClick={() => onProject(project.id)}>{project.name}</button>
-        <button type="button" className="tree-scope-actions" disabled={busy} aria-label={`管理项目 ${project.name}`}
-          onClick={() => manage({ type: "project", target: project, path: projectPath(project.id) })}>设置</button>
-      </div>
-      {expanded && <div className="tree-channels">
-        {channels?.filter(channel => !channel.archived_at).map(channel => renderChannel(project, channel))}
-        {!!archivedChannels && archivedChannels.length > 0 && <details className="tree-archive" open={archivedChannels.some(channel => channel.id === channelId)}>
-          <summary>已归档频道</summary>
-          <div className="tree-archive-content">{archivedChannels.map(channel => renderChannel(project, channel))}</div>
-        </details>}
-        {!project.archived_at && <button className="tree-add" onClick={() => show("channel")}>＋ 新建频道</button>}
-      </div>}
-    </div>;
+  function projectIcon(project: Project) {
+    const name = project.name.trim();
+    return <button type="button" key={project.id} className="project-icon" aria-label={project.name}
+      title={project.name} aria-current={project.id === projectId ? "page" : undefined}
+      style={{ backgroundColor: identityColor(project.id) }} onClick={() => { setFolded(false); onProject(project.id); }}>
+      {Array.from(name).slice(0, 2).join("")}
+    </button>;
   }
 
   const archivedProjects = projects?.filter(project => project.archived_at) ?? [];
+  const archivedChannels = channels?.filter(channel => channel.archived_at) ?? [];
+  const activeChannels = channels?.filter(channel => !channel.archived_at) ?? [];
   return <>
-    <header className="im-brand"><span className="brand-mark" aria-hidden="true" /><h1>{workspace ?? "协作工作台"}</h1></header>
-    <div className="tree-actions">
-      <button onClick={() => show("folder")}>打开已有文件夹</button>
-      <button onClick={() => show("project")}>新建项目</button>
-    </div>
-    <div className="im-tree-body">
-      {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
+    <nav aria-label="项目与频道" className="project-tree">
+      <div className="project-rail">
+        <button type="button" className="project-icon workspace-mark" aria-label="工作区" title={workspace ?? "工作区"} onClick={onWorkspace}>
+          <svg viewBox="0 0 32 32" width="27" height="27" aria-hidden="true" fill="currentColor">
+            <path d="M7 6h18c3 0 5 3 5 7v7c0 4-3 6-6 6h-3l-5 4v-4H7c-3 0-5-2-5-6v-7c0-4 2-7 5-7Z"/>
+            <path d="M10 14v4m12-4v4" stroke="#272935" strokeWidth="3.5" strokeLinecap="round"/>
+            <path d="M16 8V3" stroke="currentColor" strokeWidth="2"/><circle cx="16" cy="3" r="2.2"/>
+          </svg>
+        </button>
+        <div className="project-rule" />
+        {projects?.filter(project => !project.archived_at).map(projectIcon)}
+        <button type="button" className="project-icon project-action" aria-label="新建项目" title="新建项目" onClick={() => show("project")}><Icon name="plus" size={24} /></button>
+        <button type="button" className="project-icon project-action" aria-label="打开已有文件夹" title="打开已有文件夹" onClick={() => show("folder")}><Icon name="folder" size={21} /></button>
+        {archivedProjects.length > 0 && <details className="archived-projects" open={!!current?.archived_at}>
+          <summary className="project-icon" title="已归档项目" aria-label="已归档项目"><Icon name="archive" />已归档项目</summary>
+          {archivedProjects.map(projectIcon)}
+        </details>}
+      </div>
+      <div className="channel-list">
+        <div className="project-banner">
+          {current ? <button type="button" className="project-settings" disabled={busy} title="项目设置"
+            aria-label={`管理项目 ${current.name}`}
+            onClick={() => manage({ type: "project", target: current, path: projectPath(current.id) })}>
+            <span>{current.name}</span><Icon name="down" size={16} />
+          </button> : <h1>{workspace ?? "协作工作台"}</h1>}
+          {onMembers && <button className="icon-button" type="button" aria-label="频道成员管理" title="频道成员管理" onClick={onMembers}><Icon name="invite" /></button>}
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {notice && <p role="status">{notice}</p>}
+        {current && <>
+          <button type="button" className="tree-directory" onClick={onWorkspace}>
+            <Icon name="inbox" size={19} />工作区收件箱
+          </button>
+          <div className="channel-group">
+            <button type="button" className="category-toggle" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
+              文字频道<Icon name="down" size={13} />
+            </button>
+            {!current.archived_at && <button type="button" className="icon-button" aria-label="新建频道" title="新建频道" onClick={() => show("channel")}><Icon name="plus" size={16} /></button>}
+          </div>
+          {activeChannels.filter(channel => !folded || channel.id === channelId).map(renderChannel)}
+          {channels && !channels.length && !current.archived_at && <button type="button" className="empty-create" onClick={() => show("channel")}>创建第一个频道</button>}
+          {archivedChannels.length > 0 && <details className="tree-archive" open={archivedChannels.some(channel => channel.id === channelId)}>
+            <summary>已归档频道<Icon name="down" size={13} /></summary>
+            {archivedChannels.map(renderChannel)}
+          </details>}
+        </>}
+        {projects?.length === 0 && <div className="empty-projects">
+          <h2>创建第一个项目</h2>
+          <p>在频道里讨论需求、分配任务和查看成果。</p>
+          <button type="button" className="primary" onClick={() => show("project")}>创建空白项目</button>
+          <button type="button" onClick={() => show("folder")}>从文件夹创建</button>
+        </div>}
+      </div>
+    </nav>
+    <dialog className="tree-modal" ref={modal} aria-labelledby="tree-title" onCancel={event => {
+      event.preventDefault();
+      if (!busy) show(null);
+    }}>
       {form && <form className="ws-form" key={form} onSubmit={create}>
-        <h2>{form === "channel" ? "新建频道" : form === "folder" ? "从文件夹新建项目" : "新建项目"}</h2>
+        <h2 id="tree-title">{form === "channel" ? "新建频道" : form === "folder" ? "从文件夹新建项目" : "新建项目"}</h2>
         <label>名称<input name="name" required autoFocus /></label>
         {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} onSelect={setRootPath} />}
         <label>简介<input name="description" /></label>
@@ -183,7 +245,7 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
         {failure && <p role="alert">{failure}</p>}
       </form>}
       {settings && confirmation !== undefined && <form className="ws-form" key={`delete:${settings.path}`} onSubmit={remove}>
-        <h2>{settings.type === "project" ? "永久删除项目" : "永久删除频道"}</h2>
+        <h2 id="tree-title">{settings.type === "project" ? "永久删除项目" : "永久删除频道"}</h2>
         <p>{settings.type === "project" ? "项目、频道和其中的消息、任务及成果记录将永久删除。" : "频道中的消息、任务和成果记录将永久删除。"}</p>
         <p className="muted">审计记录与本机项目目录会保留。</p>
         <label>输入名称 <strong className="scope-confirm-name">{settings.target.name}</strong> 确认
@@ -191,12 +253,12 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
         </label>
         <div className="button-row">
           <button type="button" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回</button>
-          <button disabled={busy || confirmation !== settings.target.name}>确认永久删除</button>
+          <button className="danger" disabled={busy || confirmation !== settings.target.name}>确认永久删除</button>
         </div>
         {failure && <p role="alert">{failure}</p>}
       </form>}
       {settings && confirmation === undefined && <form className="ws-form" key={settings.path} onSubmit={save}>
-        <h2>{settings.type === "project" ? "项目设置" : "频道设置"}</h2>
+        <h2 id="tree-title">{settings.type === "project" ? "项目设置" : "频道设置"}</h2>
         {settings.parentArchived ? <p className="muted">所属项目已归档，恢复项目后可编辑频道。</p> :
           settings.target.archived_at ? <p className="muted">{settings.target.name}已归档，恢复后可继续协作。</p> : <>
           <label>名称<input name="name" required defaultValue={settings.target.name} autoFocus /></label>
@@ -217,17 +279,9 @@ export function ProjectTree({ workspace, projects, channels, projectId, channelI
           </button>}
           <button type="button" disabled={busy} onClick={() => show(null)}>关闭</button>
         </div>
-        <button type="button" className="tree-scope-actions" disabled={busy} onClick={() => { setFailure(""); setConfirmation(""); }}>永久删除</button>
+        <button type="button" className="danger" disabled={busy} onClick={() => { setFailure(""); setConfirmation(""); }}>永久删除</button>
         {failure && <p role="alert">{failure}</p>}
       </form>}
-      <nav aria-label="项目与频道" className="project-tree">
-        {projects?.filter(project => !project.archived_at).map(renderProject)}
-        {archivedProjects.length > 0 && <details className="tree-archive" open={archivedProjects.some(project => project.id === projectId)}>
-          <summary>已归档项目</summary>
-          <div className="tree-archive-content">{archivedProjects.map(renderProject)}</div>
-        </details>}
-        {projects?.length === 0 && !form && <p className="muted">暂无项目</p>}
-      </nav>
-    </div>
+    </dialog>
   </>;
 }

@@ -1,10 +1,12 @@
 import { memo, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
 import type { ArtifactContent } from "../../api/types";
+import { Icon } from "../../Icon";
 
 export type PreviewReference = { url: string; name: string };
 
@@ -21,7 +23,7 @@ function artifactURL(path: string, url?: string) {
 }
 
 export function plainMessageExcerpt(content: string) {
-  return content.replace(/(?:!?)\[((?:\\.|[^\[\]\\])*)\]\(\/api\/v1\/projects\/[^\s)]+\/?\)?/g,
+  return content.replace(/!?\[((?:\\.|[^\[\]\\])*)\]\((?:\/api\/v1\/projects\/|https?:\/\/)[^\s)]+\)?/gi,
     (_reference, label: string) => label.replace(/\\([\\[\]])/g, "$1"));
 }
 
@@ -33,8 +35,36 @@ function webURL(url?: string) {
   } catch {}
 }
 
-function PreviewButton({ url, name, children, onPreview }: PreviewReference & { children: ReactNode; onPreview: (reference: PreviewReference) => void }) {
-  return <button type="button" className="chat-preview-link" onClick={() => onPreview({ url, name })}>{children}</button>;
+function PreviewButton({ url, name, onPreview }: PreviewReference & { onPreview: (reference: PreviewReference) => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [image, setImage] = useState("");
+
+  useEffect(() => {
+    if (!button.current || !/\.(?:png|jpe?g|gif|webp|avif)$/i.test(name) || typeof IntersectionObserver === "undefined") return;
+    const controller = new AbortController();
+    let thumbnail: string | undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void request<ArtifactContent>(url, { signal: controller.signal }).then(artifact => {
+        if (controller.signal.aborted || artifact.encoding !== "base64") return;
+        const data = previewData(artifact);
+        thumbnail = data.url;
+        if (data.image) setImage(data.url);
+      }).catch(() => {});
+    });
+    observer.observe(button.current);
+    return () => {
+      observer.disconnect();
+      controller.abort();
+      if (thumbnail) URL.revokeObjectURL(thumbnail);
+    };
+  }, [url, name]);
+
+  return <button ref={button} type="button" className="chat-preview-link" aria-label={name} title={name} onClick={() => onPreview({ url, name })}>
+    {image ? <img src={image} alt="" onError={() => setImage("")} /> : <Icon name="file" size={34} />}
+    <span>{name}</span>
+  </button>;
 }
 
 function CopyableCodeBlock({ children }: { children?: ReactNode }) {
@@ -77,7 +107,7 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
           const preview = artifactURL(path, href);
           if (preview) {
             const name = typeof children === "string" && children !== href ? children : "附件";
-            return <PreviewButton url={preview} name={name} onPreview={onPreview}>{name}</PreviewButton>;
+            return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
           }
           if (href?.startsWith("#")) return <a href={href}>{children}</a>;
           return href ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>;
@@ -85,7 +115,7 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
         img: ({ src, alt }) => {
           const name = alt || "图片";
           const preview = artifactURL(path, typeof src === "string" ? src : undefined);
-          if (preview) return <PreviewButton url={preview} name={name} onPreview={onPreview}>{name}</PreviewButton>;
+          if (preview) return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
           return <span>{name}</span>;
         },
         pre: CopyableCodeBlock,
@@ -153,10 +183,12 @@ export function ArtifactPreview({ reference, content, onClose }: {
     };
   }, [content, reference.url]);
 
-  return <dialog ref={dialog} className="chat-file-preview" aria-label={reference.name} onClose={onClose}>
+  return createPortal(<dialog ref={dialog} className="chat-file-preview" aria-label={reference.name} onClose={onClose}>
     <header>
       <h2>{reference.name}</h2>
-      <button type="button" onClick={() => dialog.current?.close()}>关闭预览</button>
+      <button type="button" className="icon-button" aria-label="关闭预览" title="关闭预览" onClick={() => dialog.current?.close()}>
+        <Icon name="close" />
+      </button>
     </header>
     <div className="chat-file-content">
       {error && <p role="alert">{error}</p>}
@@ -167,5 +199,5 @@ export function ArtifactPreview({ reference, content, onClose }: {
       {preview?.cropped && <p>此处显示文件开头。可下载完整文件。</p>}
     </div>
     {preview && <a href={preview.url} download={reference.name}>下载附件</a>}
-  </dialog>;
+  </dialog>, document.body);
 }

@@ -44,5 +44,5 @@ export function useCatalog<T>(path: string, revision: number, load: ApiRequest =
     });
     return () => controller.abort();
   }, [path, revision, load]);
-  return result.path === path ? result : { data: undefined, error: undefined };
+  return result.path === path ? result : { revision: undefined, data: undefined, error: undefined };
 }

@@ -401,6 +401,7 @@ describe("运维面板出站请求", () => {
     });
     render(<OperationsPanel section="grants" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
     await screen.findByRole("button", { name: /\/existing/ });
+    fireEvent.click(screen.getByRole("button", { name: "新增目录授权" }));
     fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
     const picker = within(screen.getByRole("dialog", { name: "选择本机目录" }));
     fireEvent.click(await picker.findByRole("button", { name: "other" }));
@@ -411,6 +412,7 @@ describe("运维面板出站请求", () => {
     fireEvent.click(screen.getByRole("button", { name: "添加目录授权" }));
     await screen.findByText("目录授权已添加。");
     expect(request).toHaveBeenCalledWith(path, { method: "POST", body: { root: "/other", member_id: "worker", scope: "read_write" } });
+    fireEvent.click(screen.getByRole("button", { name: "返回已登记的目录" }));
     expect(screen.getByRole("button", { name: /\/existing/ })).toBeVisible();
   });
 

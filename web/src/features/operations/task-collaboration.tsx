@@ -1,10 +1,11 @@
 import { useState } from "react";
+import { Icon } from "../../Icon";
 import { useCatalog } from "../../api/queries";
 import type {
   AgentRun, ArtifactRef, Attempt, DelegationInput, HandbackInput, Member, MemberToolName, Policy, ProviderStatus, RunState, Scope, TaskDetails, Verification, VerificationCandidatePage, VerificationRequestInput, WorkDelegation, WorkReport,
 } from "../../api/types";
 import {
-  artifactRef, channelPath, Data, Facts, Field, Form, id, memberOptions, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
+  artifactRef, channelPath, Data, Facts, Field, Form, id, memberOptions, RecordAuthor, Select, Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 
@@ -131,7 +132,7 @@ export function TaskCollaboration({ context, write, path, task }: {
     id && (context.members.find(member => member.id === id)?.name || "成员不可见");
 
   return <details onToggle={event => { if (event.currentTarget.open) setLoaded(true); }}>
-    <summary>任务内协作</summary>
+    <summary><Icon name="members" />任务内协作</summary>
     {loaded && <>
       {!hasOwnerTurn && (task.status === "open" || attemptPath) && (
         scopeError ? <p role="alert">{scopeError}</p> :
@@ -144,10 +145,11 @@ export function TaskCollaboration({ context, write, path, task }: {
         {delegationNeedsNewAttempt && <p role="status">负责人当前执行已结束，需开始新的执行才能发起委派。</p>}
         <Data {...delegations}>
           {delegations.data?.items.length ? delegations.data.items.map(item => <article key={item.id}>
-            <p>{item.question}</p>
+            <RecordAuthor members={context.members} id={item.delegate_member_id} at={item.created_at} label="协作成员" />
+            <p className="ops-prose">{item.question}</p>
             <Facts rows={[
               ["状态", item.status === "reported" ? "已回报" : "待回报"],
-              ["协作成员", memberName(item.delegate_member_id)], ["负责人", memberName(item.owner_member_id)],
+              ["负责人", memberName(item.owner_member_id)],
               ["登记人", memberName(item.author_id)], ["任务版本", item.task_revision], ["固定成果版本数", item.artifacts?.length],
             ]} />
             <TechnicalFacts rows={[
@@ -166,9 +168,10 @@ export function TaskCollaboration({ context, write, path, task }: {
         <h4>报告与回交</h4>
         <Data {...reports}>
           {reports.data?.items.length ? reports.data.items.map(item => <article key={item.id}>
-            <p>{item.report}</p>
+            <RecordAuthor members={context.members} id={item.member_id} at={item.created_at} label={reportKinds[item.kind]} />
+            <p className="ops-prose">{item.report}</p>
             <Facts rows={[
-              ["记录类型", reportKinds[item.kind]], ["登记人", memberName(item.author_id)], ["成员", memberName(item.member_id)],
+              ["登记人", memberName(item.author_id)],
               ["接收协调员", memberName(item.coordinator_member_id)], ["任务版本", item.task_revision], ["固定成果版本数", item.artifacts?.length],
             ]} />
             <TechnicalFacts rows={[
@@ -186,10 +189,11 @@ export function TaskCollaboration({ context, write, path, task }: {
         <h4>成员独立验证</h4>
         <Data {...verifications}>
           {checks.length ? checks.map(item => <article key={item.id}>
-            <p>{verificationRequestStatus(item) ?? verificationStates[item.outcome]}</p>
-            {item.evidence && <p>{item.evidence}</p>}
+            <RecordAuthor members={context.members} id={item.verifier_id} at={item.created_at} label="验证成员" />
+            <p data-state={item.outcome}>{verificationRequestStatus(item) ?? verificationStates[item.outcome]}</p>
+            {item.evidence && <p className="ops-prose">{item.evidence}</p>}
             <Facts rows={[
-              ["验证成员", memberName(item.verifier_id)], ["任务版本", item.task_revision],
+              ["任务版本", item.task_revision],
               ["执行状态", item.verdict_id && item.execution_state ? verificationExecutionStates[item.execution_state] : undefined],
               ["固定成果版本数", item.artifacts?.length],
             ]} />

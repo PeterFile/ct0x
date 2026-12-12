@@ -23,7 +23,7 @@ export function useEvents(activityScope?: Pick<Scope, "project_id" | "channel_id
   const selection = JSON.stringify([project, channel]);
   const [changes, setChanges] = useState<Changes>({ revision: 0, reset: 0, events: new Map() });
   const [status, setStatus] = useState<"connecting" | "live" | "offline">("connecting");
-  const [activity, setActivity] = useState({ selection, runs: emptyActivity, fresh: false });
+  const [activity, setActivity] = useState({ selection, runs: emptyActivity, prior: emptyActivity, fresh: false });
   const [durable] = useState(() => ({
     cursor: readLocal(cursorKey, ""),
     events: new Map<string, WorkspaceEvent>(),
@@ -100,17 +100,21 @@ export function useEvents(activityScope?: Pick<Scope, "project_id" | "channel_id
         if (!active()) return;
         delay = 500;
         setStatus("live");
-        setActivity({ selection, runs: emptyActivity, fresh: true });
+        setActivity(previous => ({
+          selection, runs: emptyActivity, fresh: true,
+          prior: previous.selection === selection ? new Map([...previous.prior, ...previous.runs].slice(-64)) : emptyActivity,
+        }));
       };
       const receiveDurable = (frame: MessageEvent<string>) => { if (active()) receive(frame); };
       connection.onmessage = receiveDurable;
       for (const type of eventTypes) connection.addEventListener(type, receiveDurable as EventListener);
       if (project && channel) connection.addEventListener("activity", ((frame: MessageEvent<string>) => {
         if (!active()) return;
+        const at = Date.now();
         setActivity(previous => {
-          const prior = previous.selection === selection ? previous.runs : emptyActivity;
-          const runs = applyLiveActivity(prior, frame.data, project, channel);
-          return runs === prior ? previous : { selection, runs, fresh: true };
+          if (previous.selection !== selection) return previous;
+          const runs = applyLiveActivity(previous.runs, frame.data, project, channel, previous.prior, at);
+          return runs === previous.runs ? previous : { ...previous, runs };
         });
       }) as EventListener);
       connection.onerror = () => {

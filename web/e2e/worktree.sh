@@ -62,7 +62,6 @@ browser run-code 'async page => {
 rg -q 'inbox worktree patch passed' "$evidence/inbox-worktree-receipt.txt"
 rg -q '^\+new contents' "$evidence/inbox-worktree.patch"
 click 'button "聊天"'
-click '"更多"'
 click 'button "任务"'
 click "button \"${task} · 已接纳\""
 click 'generic "执行记录与工作树"'

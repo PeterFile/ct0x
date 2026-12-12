@@ -1,10 +1,12 @@
 import { useState, type ReactNode } from "react";
+import { Avatar } from "../../Avatar";
+import { Icon } from "../../Icon";
 import type {
   AgentRun, Attempt, NativeReconcileReview, ProcessIdentity, ProviderInstallations, ProviderStatus, ReconcileDetail, ReconcileHash, ReconcileInput, WorkspacePathState,
   ReconcileResult, RunActivity, Scope, Session, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, scopedQuery,
+  channelPath, Check, Data, Facts, failure, Field, Form, id, PickList, projectPath, query, RecordView, scopedQuery,
   Submit, TechnicalFacts, usePage, useRead, value, type PanelContext, type Write,
 } from "./shared";
 import { verificationStates, versionNames } from "./task-collaboration";
@@ -31,23 +33,35 @@ export function Providers({ context, write }: ViewProps) {
     groups.set(status.id, { installation: groups.get(status.id)?.installation, status });
   }
   return <>
-    <div className="ops-actions"><button type="button" disabled={write.busy} onClick={() =>
-      void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机运行器。")}>重新检测</button></div>
+    <div className="page-heading">
+      <p className="muted">本机安装与账户</p>
+      <button type="button" disabled={write.busy} onClick={() =>
+        void write.send("/api/v1/providers/reprobe", "POST", null, "已重新检测本机运行器。")}>重新检测</button>
+    </div>
     <Data data={groups.size > 0 || statuses.data ? groups : undefined} error={installations.error ?? statuses.error}>
       {groups.size ? Array.from(groups, ([providerID, { installation, status }]) => {
         const observed = status?.connectivity_evidence;
         const resolved = status?.pi_resolved_model;
-        return <article key={providerID}>
-          <h3>{installation?.name ?? status?.name}</h3>
-          {status ? <Facts rows={[
-            ["安装", install[status.install]], ["账户", account[status.account]], ["账户厂商", status.pi_account_provider],
-            ["当前模型", resolved && `${resolved.provider}/${resolved.model}`], ["连通性", connectivity[status.connectivity]],
-            ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
-            ["能力", capabilities.map(([key, label]) => `${label}：${status.capabilities[key] ? "支持" : "未证实支持"}`).join(" · ")],
-            ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
-            ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
-            ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
-          ]} /> : !installation?.discovery_only && <p>等待运行器检测结果。</p>}
+        return <article key={providerID} className="ops-provider">
+          <h3 className="ops-subject"><Icon name="providers" size={22} />{installation?.name ?? status?.name}</h3>
+          {status ? <>
+            <div className="ops-provider-status">
+              <Facts rows={[
+                ["安装", <span data-state={status.install}>{install[status.install]}</span>],
+                ["账户", <span data-state={status.account}>{account[status.account]}</span>],
+                ["连通性", <span data-state={status.connectivity}>{connectivity[status.connectivity]}</span>],
+              ]} />
+            </div>
+            <Facts rows={[
+              ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
+              ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
+              ["能力", <div className="ops-abilities">{capabilities.map(([key, label]) =>
+                <span key={key}>{label}：{status.capabilities[key] ? "支持" : "未证实支持"}</span>)}</div>],
+              ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
+              ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
+              ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
+            ]} />
+          </> : !installation?.discovery_only && <p>等待运行器检测结果。</p>}
           {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
             <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
           {installation?.discovery_only ? <>
@@ -130,7 +144,9 @@ export function Sessions({ context, write }: ViewProps) {
   const members = new Map(context.members.map(member => [member.id, member.name]));
   return <Data {...sessions}>
     {sessions.data?.items.length ? sessions.data.items.map(session => <article key={session.id}>
-      <h3>{members.get(session.member_id) || "成员不可见"} · {session.provider_id}</h3>
+      <h3 className="ops-subject"><Avatar id={session.member_id} size={32} />
+        {members.get(session.member_id) || "成员不可见"} · {session.provider_id}
+      </h3>
       <Facts rows={[
         ["任务 ID", session.task_id], ["上下文版本", session.context_revision],
         ["已交付到消息序号", session.delivered_through_sequence],
@@ -154,7 +170,7 @@ export function Sessions({ context, write }: ViewProps) {
           result => `会话压缩状态：${compactionStates[result.compaction_state]}。`,
         )}>请求压缩会话</button>
       </div>}
-    </article>) : <p>当前频道没有会话。</p>}
+    </article>) : <p className="ops-empty"><Icon name="sessions" size={30} />当前频道没有会话。</p>}
     {sessions.controls}
   </Data>;
 }
@@ -191,8 +207,8 @@ export function Runs({ context, write }: ViewProps) {
     nameSequence.set(name, sequence);
     memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${sequence}` : name);
   }
-  return <div className="ops-split">
-    <section aria-label="运行列表">
+  return <RecordView listLabel="运行列表" detailLabel="运行详情" selected={selected} onSelect={() => setSelected(undefined)}
+    list={<>
       <label>按成员筛选<select value={filter?.member ?? ""} onChange={event => {
         const member = event.target.value;
         setFilter(member ? { member, options } : undefined);
@@ -203,25 +219,28 @@ export function Runs({ context, write }: ViewProps) {
       </select></label>
       <Data {...runs}>
         {groups.size ? [...groups].map(([member, items]) => <section key={member}>
-          <h3>{memberLabels.get(member)}</h3>
+          <h3 className="ops-subject"><Avatar id={member} size={28} />{memberLabels.get(member)}</h3>
           <PickList items={items} selected={selected} onPick={item => setSelected(item.id)}
-            render={item => `${runStates[item.state]} · ${runTime.format(new Date(item.created_at))}`} empty="没有运行记录。" />
-        </section>) : <p>没有运行记录。</p>}
+            render={item => <>
+              <span data-state={item.state}>{runStates[item.state]}</span>
+              <time dateTime={item.created_at}> · {runTime.format(new Date(item.created_at))}</time>
+            </>} empty="没有运行记录。" />
+        </section>) : <p className="ops-empty"><Icon name="runs" size={30} />没有运行记录。</p>}
         {runs.controls}
       </Data>
-    </section>
-    <section aria-label="运行详情">
-      {selected ? <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data} write={write} />}</Data> :
-        <p>选择一条运行记录查看回执。</p>}
-    </section>
-  </div>;
+    </>}>
+    <Data {...detail}>{detail.data && <RunDetails key={detail.data.id} context={context} run={detail.data} write={write} />}</Data>
+  </RecordView>;
 }
 
 function RunDetails({ run, context, write }: { run: AgentRun; context: PanelContext; write: Write }) {
   const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
   return <>
+    <h3 className="ops-subject"><Avatar id={run.member_id} size={32} />
+      {run.member_name || context.members.find(member => member.id === run.member_id)?.name || "成员不可见"}
+    </h3>
     <Facts rows={[
-      ["状态", runStates[run.state]], ["任务 ID", run.task_id],
+      ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
       ["信任边界", trustLabels[run.trust]],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
       ["回执状态", run.receipt && runStates[run.receipt.state]], ["终态回执时间", run.receipt?.finished_at],
@@ -229,15 +248,16 @@ function RunDetails({ run, context, write }: { run: AgentRun; context: PanelCont
     ]} />
     <TechnicalFacts rows={[
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
-      ["会话 ID", run.session_id], ["任务执行 ID", run.attempt?.id],
+      ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],
     ]} />
-    {(run.state === "running" || run.state === "starting") && <details><summary>取消运行</summary>
+    {(run.state === "running" || run.state === "starting") && <details><summary className="danger">取消运行</summary>
       <Form onSubmit={() => write.send<Attempt>(cancelPath, "POST", null, "取消请求已提交，等待执行终态回执。")}>
-        <Submit label="确认请求取消" busy={write.busy} />
+        <Submit label="确认请求取消" busy={write.busy} tone="danger" />
       </Form>
     </details>}
     {reconcilable(run.state) && <ReconcileControls key={run.attempt?.id ?? run.id}
       attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write} />}
+    <h4>运行时间线</h4>
     <RunTimeline run={run} context={context} />
     <article><h3>用量</h3>
       {run.receipt?.usage ? <UsageFacts usage={run.receipt.usage} /> : <p>回执未提供累计用量。</p>}
@@ -354,14 +374,14 @@ function UsageFacts({ usage }: { usage: Usage }) {
 export function Reconcile({ context, write }: ViewProps) {
   const attempts = usePage<UnknownAttempt>(context, scopedQuery("/api/v1/me/unknown-attempts", context.scope));
   return <Data {...attempts}>
-    {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id}>
-      <h3>{runStates[attempt.state]}</h3>
+    {attempts.data?.items.length ? attempts.data.items.map(attempt => <article key={attempt.id} className="ops-reconcile">
+      <h3 className="ops-subject"><Icon name="runs" /><span data-state={attempt.state}>{runStates[attempt.state]}</span></h3>
       <Facts rows={[["更新时间", attempt.updated_at]]} />
       <TechnicalFacts rows={[
         ["执行 ID", attempt.id], ["项目 ID", attempt.project_id], ["频道 ID", attempt.channel_id], ["任务 ID", attempt.task_id],
       ]} />
       <ReconcileControls attempt={attempt} write={write} />
-    </article>) : <p>没有待对账的执行。</p>}
+    </article>) : <p className="ops-empty"><Icon name="reconcile" size={30} />没有待对账的执行。</p>}
     {attempts.controls}
   </Data>;
 }
@@ -410,7 +430,8 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
     return <p>缺少可核验的进程身份，已有执行锁会保留。</p>;
   }
 
-  return <details><summary>{attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账"}</summary><section>
+  return <details className="ops-reconcile-controls"><summary><Icon name="reconcile" />
+    {attempt.state === "cancel_requested" ? "取消请求对账" : "崩溃对账"}</summary><section>
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <details><summary>进程诊断</summary><Facts rows={[
       ["进程 PID", attempt.process.pid], ["进程组 PGID", attempt.process.pgid],
@@ -451,7 +472,7 @@ function ReconcileControls({ attempt, write }: { attempt: Pick<UnknownAttempt, "
           <h5>{effect.path}</h5>
           <Facts rows={[["写入前", pathEvidence(effect.before)], ["预期结果", pathEvidence(effect.after)], ["磁盘观测", pathEvidence(effect.observed)]]} />
         </section>)}
-        {item.effects_incomplete ? <p>路径证据未核验完整，执行锁仍保留。</p> :
+        {item.effects_incomplete ? <p className="danger">路径证据未核验完整，执行锁仍保留。</p> :
           <Check name={item.operation_id} label={item.effects?.length ? "已核对以上所有路径的预期及磁盘观测" : `已核对 ${item.path} 的存在状态及哈希`} required />}
       </article>)}
       {!current.writes.some(item => item.effects_incomplete) && <Submit label="确认二级对账" busy={write.busy} />}

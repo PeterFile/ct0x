@@ -1,0 +1,125 @@
+.decision-inbox.workspace-page { max-width: 48rem; gap: 20px; }
+.decision-inbox > header { border-bottom: var(--border-rule); padding-bottom: 12px; }
+.decision-inbox h1 { display: flex; align-items: center; gap: 10px; }
+.decision-inbox h1 svg { color: var(--color-muted); }
+.inbox-tabs button { background: transparent; border: 0; color: var(--color-muted); }
+.inbox-tabs button:hover { color: var(--color-text); background: var(--color-hover); }
+.inbox-tabs button[aria-pressed=true] { color: var(--color-heading); background: #3b3b43; }
+.inbox-tabs span {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 10px;
+  min-width: 18px;
+  font-size: var(--text-meta);
+  color: white;
+  background: #c73040;
+}
+.inbox-empty { text-align: center; margin: 48px auto; color: var(--color-muted); }
+.inbox-empty p { margin-top: 12px; color: var(--color-heading); }
+
+article.decision-card, .ops .decision-card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  container-type: inline-size;
+  border-radius: 10px;
+  scroll-margin-block: 12px;
+}
+.decision-origin, .decision-origin span, .decision-author, .decision-metadata {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-small);
+}
+.decision-origin, .decision-author, .decision-metadata { flex-wrap: wrap; }
+.decision-origin span { font-weight: 600; }
+.decision-origin svg { color: var(--color-muted); }
+.decision-origin button {
+  margin-left: auto;
+  font-size: var(--text-meta);
+  padding: 4px 8px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-muted);
+}
+.decision-origin button:hover { background: var(--color-hover); color: var(--color-heading); }
+.decision-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--color-raised);
+  font-size: var(--text-small);
+}
+.decision-body > button { justify-self: start; }
+.decision-author > span { color: var(--color-accent); font-weight: 600; }
+.decision-author time, .decision-receipt time { color: var(--color-muted); font-size: var(--text-meta); }
+.decision-body > dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  background: var(--color-panel);
+  border-left: 3px solid var(--color-brand);
+  border-radius: 4px;
+  padding: 10px;
+}
+.decision-body dt, .decision-metadata { color: var(--color-muted); }
+.decision-body > dl dd, .decision-receipt p { white-space: pre-wrap; }
+.decision-metadata { gap: 4px 14px; font-size: var(--text-meta); }
+.decision-metadata .technical-facts { padding: 0; border: 0; }
+.decision-metadata .technical-facts summary { font-size: inherit; }
+.decision-metadata .technical-facts[open] { flex-basis: 100%; }
+.decision-metadata .ops-facts div { grid-template-columns: 5rem minmax(0, 1fr); }
+.decision-form.ws-form { gap: 12px; padding: 4px 0 0; font-size: var(--text-small); }
+.decision-form fieldset { padding: 0; border: 0; }
+.decision-form legend { padding: 0; font-weight: 600; }
+.decision-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--color-panel);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-top: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.decision-option:hover { background: var(--color-selected); }
+.decision-option:has(:checked) { border-color: var(--color-brand); background: #5865f222; }
+.decision-option input { width: 17px; height: 17px; flex: none; margin: 0; }
+.decision-option small { display: block; font-size: var(--text-meta); }
+.decision-option strong { color: var(--color-success); font-size: var(--text-meta); }
+.decision-form fieldset button { margin-top: 6px; font-size: var(--text-meta); }
+.decision-handover, .decision-retry { display: grid; gap: 8px; }
+.decision-handover button, .decision-retry button { justify-self: start; }
+.decision-handover select { margin-top: 6px; }
+.decision-retry p { color: #f2c879; }
+.decision-form.ws-form .button-row { gap: 6px; justify-content: flex-start; }
+.decision-form .button-row button { padding-inline: 10px; }
+.decision-form .decision-accept { background: #217b50; color: white; border-color: transparent; }
+.decision-form .decision-accept:hover { background: #18623e; }
+.decision-form .decision-reject { background: #ba3542; color: white; border-color: transparent; }
+.decision-form .decision-reject:hover { background: #a12632; }
+.decision-receipt {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 2px 8px;
+  background: #5865f21c;
+  border-left: 3px solid var(--color-brand);
+  border-radius: 3px;
+  padding: 10px;
+}
+.decision-receipt svg { color: var(--color-success); }
+.decision-receipt time { grid-column: 2; }
+@container (min-width: 26rem) {
+  .decision-body { padding: 16px 18px 16px 68px; }
+  .decision-author .avatar-art { position: absolute; top: 16px; left: 16px; }
+  .decision-body > :is(p, h3) { font-size: var(--text-body); }
+}

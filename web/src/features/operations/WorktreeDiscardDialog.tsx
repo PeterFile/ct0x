@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Icon } from "../../Icon";
 import type { Attempt, WorktreeDiscardInput, WorktreeDiscardPreview } from "../../api/types";
 import { errorText, failure, Form, useRead, type PanelContext, type Write } from "./shared";
 import "./WorktreeDiscardDialog.css";
@@ -16,8 +17,14 @@ export default function WorktreeDiscardDialog({ endpoint, context, write, onClos
   }, []);
 
   return <dialog ref={dialog} className="worktree-discard" aria-labelledby={title} onClose={onClose}
+    onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}
     onCancel={event => { if (write.busy) event.preventDefault(); }}>
-    <header><h2 id={title}>丢弃工作树</h2></header>
+    <header>
+      <h2 id={title}><Icon name="trash" /> 丢弃工作树</h2>
+      <button type="button" className="icon-button" disabled={write.busy} aria-label="关闭丢弃确认" onClick={close}>
+        <Icon name="close" />
+      </button>
+    </header>
     <DiscardConfirmation key={read} endpoint={endpoint} context={context} write={write} onClose={close}
       onRead={() => setRead(value => value + 1)} />
   </dialog>;
@@ -51,7 +58,7 @@ function DiscardConfirmation({ endpoint, context, write, onClose, onRead }: Prop
     {!data && !error && <p role="status">正在读取丢弃范围…</p>}
     {data && <>
       <p className="worktree-discard-target">{data.task_title}</p>
-      <p>将永久删除此轮的整个私有工作树，包括未跟踪和已忽略的内容。</p>
+      <p className="danger">将永久删除此轮的整个私有工作树，包括未跟踪和已忽略的内容。</p>
       {data.pending && <p role="status">上次丢弃仍待核对。请确认后重试原请求。</p>}
       {(!data.pending || data.file_count > 0 || paths.length > 0) && <section aria-label="待删除内容">
         <h3>待删除内容</h3>
@@ -72,7 +79,7 @@ function DiscardConfirmation({ endpoint, context, write, onClose, onRead }: Prop
     <div className="button-row">
       <button type="button" onClick={onClose} disabled={write.busy}>取消</button>
       {(error || problem?.reread) && <button type="button" onClick={onRead} disabled={write.busy}>重新读取范围</button>}
-      {data && <button type="submit" className="primary" disabled={!confirmed || write.busy}>确认丢弃</button>}
+      {data && <button type="submit" className="danger" disabled={!confirmed || write.busy}>确认丢弃</button>}
     </div>
   </Form>;
 }

@@ -187,13 +187,15 @@ describe("原生工作台", () => {
 
     const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
     expect(tools.getByRole("button", { name: "成员" })).toBeVisible();
-    expect(tools.getByText("任务", { selector: "button" })).not.toBeVisible();
-    fireEvent.click(tools.getByText("更多"));
+    expect(tools.getByText("终端", { selector: "button" })).not.toBeVisible();
+    expect(tools.getByRole("button", { name: "任务" })).toBeVisible();
     fireEvent.click(tools.getByRole("button", { name: "任务" }));
     await screen.findByText("操作详情");
+    expect(input).toBeVisible();
+    expect(input).toHaveValue("另一条后续草稿");
     fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
     expect(writes).toHaveLength(1);
-    expect(tools.getByText("任务", { selector: "button" })).not.toBeVisible();
+    expect(tools.getByText("终端", { selector: "button" })).not.toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "规划" }));
     const other = await screen.findByRole("textbox", { name: "消息" });
     expect(other).toHaveValue("");
@@ -214,6 +216,60 @@ describe("原生工作台", () => {
     expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("另一条后续草稿");
     fireEvent.click(screen.getByRole("button", { name: "规划" }));
     expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("规划频道草稿");
+  });
+
+  it("待确认页面重试后移除聊天中的未知结果提示并保留后续草稿", async () => {
+    const { writes, options } = setup();
+    render(<App />);
+    const input = await openChannel();
+    options.dropNextWrite = true;
+    fireEvent.change(input, { target: { value: "重试同一条消息" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    const warning = "发送结果未知。可重试原消息。";
+    await screen.findByText(warning);
+    fireEvent.change(input, { target: { value: "这段暂不发送" } });
+    fireEvent.click(screen.getByRole("button", { name: "待确认" }));
+    fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "聊天" }));
+    const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
+    expect(await timeline.findAllByText("重试同一条消息")).toHaveLength(1);
+    expect(screen.queryByText(warning)).toBeNull();
+    expect(screen.queryByText("待确认的原消息")).toBeNull();
+    expect(input).toHaveValue("这段暂不发送");
+    expect(writes).toHaveLength(2);
+    expect(writes[0].key).toBeTruthy();
+    expect(writes[1]).toEqual(writes[0]);
+  });
+
+  it("折叠分区保留当前频道，切换项目后恢复独立草稿与上次频道", async () => {
+    setup();
+    render(<App />);
+    const input = await openChannel("支付", "规划");
+    fireEvent.change(input, { target: { value: "准备修订计划" } });
+    fireEvent.click(screen.getByRole("button", { name: "文字频道" }));
+    expect(screen.queryByRole("button", { name: "告警" })).toBeNull();
+    expect(screen.getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "结算" }));
+    expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "支付" }));
+    expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("准备修订计划");
+    expect(screen.getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("从频道顶栏切换详情时可以继续输入并用 Escape 返回", async () => {
+    setup();
+    render(<App />);
+    const input = await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "成员" }));
+    expect(screen.getByRole("complementary", { name: "频道详情" })).toBeVisible();
+    fireEvent.change(input, { target: { value: "成员确认前保留" } });
+    fireEvent.click(screen.getByRole("button", { name: "任务" }));
+    expect(screen.getByRole("region", { name: "任务" })).toBeVisible();
+    expect(input).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("button", { name: "关闭详情" }), { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "频道详情" })).toBeNull();
+    expect(input).toHaveValue("成员确认前保留");
   });
 
   it("切换频道和重新打开后回到原消息的阅读偏移", async () => {
@@ -400,7 +456,7 @@ describe("原生工作台", () => {
     const { writes } = setup();
     render(<App />);
     const input = await openChannel();
-    fireEvent.click(screen.getByText("更多", { selector: "summary" }));
+    expect(screen.getByRole("button", { name: "任务" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "任务" }));
     fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 · 进行中" }));
     fireEvent.click(await screen.findByRole("button", { name: "在频道引用任务" }));
@@ -779,10 +835,12 @@ it("已打开的策略面板跟随点击的授权来源，并按原事项作答"
   const openPreview = async (source: typeof sourceA) => fireEvent.click(await source.findByRole("button", { name: "查看授权预览" }));
 
   await openPreview(sourceA);
-  const panel = within(screen.getByRole("region", { name: "策略" }));
-  expect(await panel.findByRole("heading", { name: authorizationA.question.text })).toBeVisible();
-  fireEvent.click(panel.getByRole("button", { name: "关闭详情" }));
+  const preview = within(screen.getByRole("region", { name: "策略" }));
+  expect(await preview.findByRole("heading", { name: authorizationA.question.text })).toBeVisible();
+  fireEvent.click(preview.getByRole("button", { name: "关闭详情" }));
+  expect(screen.queryByRole("region", { name: "策略" })).toBeNull();
   await openPreview(sourceB);
+  const panel = within(screen.getByRole("region", { name: "策略" }));
   expect(await panel.findByRole("heading", { name: authorizationB.question.text })).toBeVisible();
   const policyReads = () => reads.filter(path => path === `${c("p1")}/policy`).length;
   const beforeRefresh = policyReads();
