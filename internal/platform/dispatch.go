@@ -171,6 +171,14 @@ func (s *Service) addZeroMember(tx domain.Transaction, events *[]domain.Event, s
 	if err != nil {
 		return "", "", "", err
 	}
+	if !discussionMember(p, member) {
+		return "", "", "", domain.Forbidden
+	}
+	setup.channel.DefaultChatMemberID = member.ID
+	if err := tx.SaveChannelMetadata(setup.channel); err != nil {
+		return "", "", "", err
+	}
+	emit(events, domain.EventChannel, source.Scope, setup.channel.ID)
 	notice, err := recordMessage(tx, events, source.Scope, member.ID, domain.SourcePlatform, member.Name+" 已加入频道")
 	if err != nil {
 		return "", "", "", err

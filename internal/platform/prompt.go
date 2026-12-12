@@ -67,12 +67,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if err := checkDiscussionWake(tx, job.wakeup); err != nil {
 				return err
 			}
-			req.SystemPrompt += " 当前回合用于讨论。需要其他成员继续时，用 list_members 获取成员 ID，再通过 send_message 的 recipient_member_ids 显式选择接力者。没有新的讨论问题时直接总结。"
+			req.SystemPrompt += " 当前回合是定向讨论，请在原频道直接回答原问题。没有新问题时不要再次唤醒队友。"
 		}
 		var assignment domain.ID
 		var artifactRefs, sharedDependencies []domain.ArtifactRef
 		var task domain.TaskDetails
 		if job.turn.TaskID == "" {
+			req.SystemPrompt += " 用户希望指定队友本人回答时，结合原话和上下文，通过 list_members 确认唯一成员 ID，用 send_message 的 recipient_member_ids 定向邀请一次并引用原问题。检查 deliveries 是否有目标投递。已投递时让对方直接回答，不代答、不建任务。未投递时说明原因，不声称对方已收到。"
 			input.Facts, err = tx.ContextFacts(scope, "")
 			if err != nil {
 				return err
