@@ -54,6 +54,7 @@ select:enabled { cursor: pointer; }
 @supports (appearance: base-select) {
   select:not([multiple], [size]), select:not([multiple], [size])::picker(select) { appearance: base-select; }
   select:not([multiple], [size]) { display: flex; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }
+  .icon-button select { overflow: hidden; }
   select:not([multiple], [size])::picker-icon { color: var(--color-muted); flex: none; }
   select:not([multiple], [size]):open { border-color: var(--color-indicator); }
   select:not([multiple], [size])::picker(select) {
