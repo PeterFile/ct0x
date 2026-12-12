@@ -162,6 +162,7 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 
 	proxyCfg := adapterProxyConfig{
 		modelHTTPSHosts:     hostCfg.httpsHosts,
+		openCodeModel:       hostCfg.httpModel,
 		modelLoopbackTarget: hostCfg.loopbackTarget,
 		allowPublicEgress:   req.NetworkMode == domain.NetworkPublicEgress,
 	}

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -23,24 +22,25 @@ const (
 	openCodeAdapterName  = "OpenCode"
 	openCodeModelPrefix  = "local/"
 	openCodeModelRoute   = "/v1/chat/completions"
+	openCodeUnreachable  = "无法连接已选择的 OpenCode 模型服务，请检查服务地址和运行状态"
 	openCodeMaxRequest   = 1 << 20
 	openCodeMaxResponse  = 8 << 20
 	openCodeModelTimeout = 45 * time.Second
 )
 
 type openCodeLocalModel struct {
-	address netip.AddrPort
-	id      string
+	*httpModelEndpoint
+	id          string
+	unreachable atomic.Bool
 }
 
-func (model openCodeLocalModel) allows(id string) bool {
+func (model *openCodeLocalModel) allows(id string) bool {
 	return id == "" || id == model.id || id == openCodeModelPrefix+model.id
 }
 
 func parseOpenCodeLocalModel(endpoint, id string) (*openCodeLocalModel, error) {
-	address, err := netip.ParseAddrPort(strings.TrimPrefix(endpoint, "http://"))
-	if err != nil || address.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) || address.Port() == 0 ||
-		endpoint != "http://"+address.String() || len(id) == 0 || len(id) > 80 {
+	target, err := parseHTTPModelEndpoint(endpoint)
+	if err != nil || len(id) == 0 || len(id) > 80 {
 		return nil, domain.Invalid
 	}
 	for _, char := range id {
@@ -48,15 +48,15 @@ func parseOpenCodeLocalModel(endpoint, id string) (*openCodeLocalModel, error) {
 			return nil, domain.Invalid
 		}
 	}
-	return &openCodeLocalModel{address: address, id: id}, nil
+	if target.Path == "" {
+		target.Path = "/v1"
+	}
+	return &openCodeLocalModel{httpModelEndpoint: target, id: id}, nil
 }
 
-func (model openCodeLocalModel) broker(token string, delivered *atomic.Bool) (*http.Server, *http.Transport) {
-	dialer := net.Dialer{Timeout: 3 * time.Second}
+func (model *openCodeLocalModel) broker(token string, delivered *atomic.Bool) (*http.Server, *http.Transport) {
 	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "tcp4", model.address.String())
-		},
+		DialContext:            model.dial,
 		DisableCompression:     true,
 		DisableKeepAlives:      true,
 		MaxConnsPerHost:        2,
@@ -95,7 +95,7 @@ func (model openCodeLocalModel) broker(token string, delivered *atomic.Bool) (*h
 		}
 		ctx, cancel := context.WithTimeout(in.Context(), openCodeModelTimeout)
 		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+model.address.String()+openCodeModelRoute, bytes.NewReader(data))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, model.String()+"/chat/completions", bytes.NewReader(data))
 		if err != nil {
 			http.Error(out, "无法构造登记的本地模型请求", http.StatusBadGateway)
 			return

@@ -137,7 +137,7 @@ func (p *Provider) execute(ctx context.Context, req domain.RunRequest, event fun
 			return r, *executableChanged
 		}
 		if req.ProviderID != "pi" && req.MCPToken != "" && !binding.accountReady {
-			if req.ProviderID == "opencode" && inspectOpenCodeCredentials().dbCoupledOnly {
+			if req.ProviderID == "opencode" && inspectOpenCodeCredentials(req.Model).dbCoupledOnly {
 				r.Reason = openCodeDBCoupledMessage
 				return r, domain.Problem{Code: domain.Unavailable, Message: openCodeDBCoupledMessage}
 			}

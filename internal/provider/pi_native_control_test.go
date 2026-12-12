@@ -108,9 +108,9 @@ func configuredPiFixture(t *testing.T, endpoint string) piAccountBinding {
 
 func TestPiConfiguredGatewayRejectsOtherTargets(t *testing.T) {
 	for _, endpoint := range []string{
-		"http://127.0.0.1/v1", "http://127.0.0.1:22/v1", "http://127.0.0.2:11434/v1", "http://0.0.0.0:11434/v1",
-		"http://localhost.example:11434/v1", "http://10.0.0.1:8080/v1", "http://169.254.169.254:8080/v1", "http://[fc00::1]:8080/v1",
-		"http://localhost:8080/../v1", "http://localhost:8080/v1?x", "http://localhost:8080/v1#redirect", "http://localhost:8080/admin",
+		"http://127.0.0.1:0/v1", "http://127.0.0.1:65536/v1", "http://127.0.0.1:/v1", "http://0.0.0.0:11434/v1",
+		"http://localhost.example:11434/v1", "http://[::]:8080/v1", "http://169.254.169.254:8080/v1", "http://[fe80::1]:8080/v1",
+		"http://localhost:8080/../v1", "http://localhost:8080/v1?x", "http://localhost:8080/v1#redirect", "http://localhost:8080/admin//v1",
 		"http://user@127.0.0.1:8080/v1", "http://127.0.0.1:8080/%2e/v1", "ftp://127.0.0.1:8080/v1",
 	} {
 		account := configuredPiFixture(t, endpoint)
@@ -149,7 +149,8 @@ func TestPiGatewayVerifiesEndpointAndModelBeforeForwarding(t *testing.T) {
 		{"request-mismatch", &piModelMismatch, 0, 0}, {"duplicate-model", &piModelMismatch, 0, 0}, {"response-mismatch", &piModelMismatch, 1, 1},
 		{"stream-mismatch", &piModelMismatch, 1, 1}, {"catalog-mismatch", &piModelMismatch, 1, 0},
 		{"unrelated", &piServiceUnknown, 1, 0}, {"catalog-redirect", &piServiceUnknown, 1, 0},
-		{"redirect", &piEndpointDenied, 1, 1}, {"connection-close", &piServiceUnknown, 1, 0},
+		{"redirect", &piEndpointDenied, 1, 1}, {"connection-close", nil, 1, 1},
+		{"no-catalog", nil, 1, 1}, {"private-catalog", nil, 1, 1}, {"unsupported-method", nil, 1, 1},
 		{"refused", &piUnreachable, 0, 0}, {"config-replaced", &piConfigChanged, 0, 0},
 		{"unarmed", &piEndpointDenied, 0, 0},
 	} {
@@ -177,13 +178,22 @@ func TestPiGatewayVerifiesEndpointAndModelBeforeForwarding(t *testing.T) {
 					case "catalog-mismatch":
 						fmt.Fprint(w, `{"data":[{"id":"group/other"}]}`)
 						return
+					case "no-catalog":
+						http.NotFound(w, r)
+						return
+					case "private-catalog":
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					case "unsupported-method":
+						w.WriteHeader(http.StatusMethodNotAllowed)
+						return
 					case "connection-close":
 						w.Header().Set("Connection", "close")
 					}
 					fmt.Fprint(w, `{"data":[{"id":"group/deepseek"}]}`)
 					return
 				}
-				if client.Load() != r.RemoteAddr || r.Method != "POST" || r.RequestURI != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer synthetic" {
+				if (tc.name == "ordinary" && client.Load() != r.RemoteAddr) || r.Method != "POST" || r.RequestURI != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer synthetic" {
 					t.Error("wrong connection, destination or credential")
 				}
 				posts.Add(1)
@@ -246,5 +256,27 @@ func TestPiGatewayVerifiesEndpointAndModelBeforeForwarding(t *testing.T) {
 	}
 	if others.Load() != 0 {
 		t.Fatal("non-target server received requests")
+	}
+}
+
+func TestPiConfiguredHTTPModelEndpoints(t *testing.T) {
+	for _, endpoint := range []string{
+		"http://localhost", "http://127.0.0.1:80/", "http://127.0.0.2:11434/compatible",
+		"http://10.0.0.1:8080/custom/api/", "http://[fc00::1]:8080/v1", "http://203.0.113.15/v1",
+	} {
+		account := configuredPiFixture(t, endpoint)
+		gateway, err := account.localGateway(piMachineAPI, endpoint, false)
+		if err != nil || gateway == nil {
+			t.Errorf("%s: %v", endpoint, err)
+			continue
+		}
+		if endpoint == "http://127.0.0.1:80/" {
+			gateway.active.Store(true)
+			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/chat/completions", strings.NewReader(`{"model":"other"}`))
+			gateway.serve(httptest.NewRecorder(), req)
+			if gateway.failure.Load() != &piModelMismatch {
+				t.Error("default port was rejected before checking the model")
+			}
+		}
 	}
 }

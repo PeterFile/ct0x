@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,21 +47,23 @@ var openCodeEnvProviderHosts = []struct {
 }
 
 type openCodeHostConfig struct {
-	authJSONReal        string
-	configJSONReal      string
-	hasAuthJSON         bool
-	hasConfigAuth       bool
-	hasEnvAuth          bool
-	hasHostDB           bool
-	dbCoupledOnly       bool
-	defaultModel        string
-	loopbackTarget      *url.URL
-	loopbackProviderKey string
-	loopbackTopKey      string
-	loopbackNestedKey   string
-	httpsHosts          []string
-	envVars             []string
-	modelContextLimits  map[string]int64
+	authJSONReal       string
+	configJSONReal     string
+	hasAuthJSON        bool
+	hasConfigAuth      bool
+	hasEnvAuth         bool
+	hasHostDB          bool
+	dbCoupledOnly      bool
+	defaultModel       string
+	httpModel          *openCodeLocalModel
+	loopbackTarget     *url.URL
+	httpCandidates     []string
+	httpProviderKey    string
+	httpTopKey         string
+	httpNestedKey      string
+	httpsHosts         []string
+	envVars            []string
+	modelContextLimits map[string]int64
 }
 
 type openCodeProbe struct {
@@ -89,23 +92,37 @@ func openCodeAccountStatus(body []byte) domain.AccountState {
 	return domain.AccountLoggedOut
 }
 
+func (c openCodeHostConfig) httpTarget() *url.URL {
+	if c.httpModel != nil {
+		return c.httpModel.URL
+	}
+	return c.loopbackTarget
+}
+
 func (c openCodeHostConfig) usesConfiguredModel() bool {
-	return c.defaultModel != "" && (c.hasConfigAuth || c.loopbackTarget != nil)
+	return len(c.httpCandidates) > 0 || c.defaultModel != "" && (c.hasConfigAuth || c.httpTarget() != nil)
+}
+
+func (c openCodeHostConfig) matchesConfiguredModel(id string) bool {
+	if c.defaultModel != "" {
+		return id == c.defaultModel
+	}
+	return slices.Contains(c.httpCandidates, id)
 }
 
 func (c openCodeHostConfig) confirmsConfiguredModel(body []byte) bool {
 	for _, line := range strings.Split(string(body), "\n") {
-		if strings.TrimSpace(line) == c.defaultModel {
+		if c.matchesConfiguredModel(strings.TrimSpace(line)) {
 			return true
 		}
 	}
 	return false
 }
 
-func inspectOpenCodeCredentials() openCodeHostConfig {
+func inspectOpenCodeCredentials(requestedModel string) openCodeHostConfig {
 	dataHome := xdgDir("XDG_DATA_HOME", ".local", "share")
 	cfgHome := xdgDir("XDG_CONFIG_HOME", ".config")
-	cfg := openCodeHostConfig{modelContextLimits: make(map[string]int64)}
+	cfg := openCodeHostConfig{defaultModel: requestedModel, modelContextLimits: make(map[string]int64)}
 	hostSet := make(map[string]struct{})
 	envSet := make(map[string]struct{})
 	addHTTPSHost := func(host string) {
@@ -164,7 +181,7 @@ func inspectOpenCodeCredentials() openCodeHostConfig {
 			addEnvVar(entry.envVar)
 		}
 	}
-	cfg.dbCoupledOnly = cfg.hasHostDB && !cfg.hasAuthJSON && !cfg.hasConfigAuth && !cfg.hasEnvAuth
+	cfg.dbCoupledOnly = cfg.hasHostDB && !cfg.hasAuthJSON && !cfg.hasConfigAuth && !cfg.hasEnvAuth && !cfg.usesConfiguredModel()
 	return cfg
 }
 
@@ -198,6 +215,8 @@ func readSmallRegularFile(path string, limit int64) ([]byte, bool) {
 }
 
 type openCodeRawProviderConfig struct {
+	Package  string   `json:"package"`
+	NPM      string   `json:"npm"`
 	Env      []string `json:"env"`
 	Settings struct {
 		BaseURL string `json:"baseURL"`
@@ -208,7 +227,8 @@ type openCodeRawProviderConfig struct {
 		APIKey  string `json:"apiKey"`
 	} `json:"options"`
 	Models map[string]struct {
-		Limit struct {
+		ModelID string `json:"modelID"`
+		Limit   struct {
 			Context int64 `json:"context"`
 		} `json:"limit"`
 	} `json:"models"`
@@ -223,8 +243,8 @@ func parseOpenCodeConfigJSON(raw []byte, cfg *openCodeHostConfig, addHTTPSHost f
 	if json.Unmarshal(raw, &doc) != nil {
 		return
 	}
-	cfg.defaultModel = strings.TrimSpace(doc.Model)
-	defaultProvider, _, _ := strings.Cut(cfg.defaultModel, "/")
+	cfg.defaultModel = cmp.Or(cfg.defaultModel, strings.TrimSpace(doc.Model))
+	defaultProvider, modelID, _ := strings.Cut(cfg.defaultModel, "/")
 
 	inspectBlock := func(topKey string, entries map[string]openCodeRawProviderConfig) {
 		if len(entries) == 0 {
@@ -262,12 +282,38 @@ func parseOpenCodeConfigJSON(raw []byte, cfg *openCodeHostConfig, addHTTPSHost f
 				continue
 			}
 			switch {
-			case parsed.Scheme == "http" && mcpLoopback(parsed.Hostname()):
-				if cfg.loopbackTarget == nil || (defaultProvider != "" && key == defaultProvider) {
-					cfg.loopbackTarget = parsed
-					cfg.loopbackProviderKey = key
-					cfg.loopbackTopKey = topKey
-					cfg.loopbackNestedKey = nestedKey
+			case parsed.Scheme == "http":
+				target, err := parseHTTPModelEndpoint(baseURL)
+				if err != nil {
+					continue
+				}
+				pkg := cmp.Or(entry.Package, entry.NPM)
+				compatible := pkg == "@opencode/ai/providers/openai-compatible" || pkg == "@ai-sdk/openai-compatible"
+				loopback := mcpLoopback(target.Hostname())
+				if !compatible && !loopback && pkg != "" {
+					continue
+				}
+				if cfg.defaultModel == "" {
+					for id := range entry.Models {
+						if id != "" {
+							cfg.httpCandidates = append(cfg.httpCandidates, key+"/"+id)
+						}
+					}
+					continue
+				}
+				if key != defaultProvider || modelID == "" {
+					continue
+				}
+				cfg.httpProviderKey = key
+				cfg.httpTopKey = topKey
+				cfg.httpNestedKey = nestedKey
+				if loopback && !compatible {
+					cfg.loopbackTarget = target.URL
+					cfg.httpModel = nil
+				} else {
+					upstream := cmp.Or(entry.Models[modelID].ModelID, modelID)
+					cfg.httpModel = &openCodeLocalModel{httpModelEndpoint: target, id: upstream}
+					cfg.loopbackTarget = nil
 				}
 			case parsed.Scheme == "https" && parsed.Hostname() != "":
 				port := parsed.Port()
@@ -308,23 +354,11 @@ func buildOpenCodeConfigOverlay(hostCfg openCodeHostConfig, proxyAddr string, re
 			},
 		}
 	}
-	if hostCfg.loopbackTarget != nil && hostCfg.loopbackProviderKey != "" && proxyAddr != "" {
-		target := "http://" + proxyAddr
-		if p := strings.TrimRight(hostCfg.loopbackTarget.Path, "/"); p != "" {
-			target += p
-		}
-		topKey := hostCfg.loopbackTopKey
-		if topKey == "" {
-			topKey = "providers"
-		}
-		nestedKey := hostCfg.loopbackNestedKey
-		if nestedKey == "" {
-			nestedKey = "settings"
-		}
-		doc[topKey] = map[string]any{
-			hostCfg.loopbackProviderKey: map[string]any{
-				nestedKey: map[string]any{
-					"baseURL": target,
+	if target := hostCfg.httpTarget(); target != nil && proxyAddr != "" {
+		doc[hostCfg.httpTopKey] = map[string]any{
+			hostCfg.httpProviderKey: map[string]any{
+				hostCfg.httpNestedKey: map[string]any{
+					"baseURL": "http://" + proxyAddr + target.Path,
 				},
 			},
 		}
@@ -344,7 +378,7 @@ func (p *Provider) probeOpenCode(ctx context.Context, path string, binding *exec
 		return
 	}
 	s.Install = domain.InstallPresent
-	hostCfg := inspectOpenCodeCredentials()
+	hostCfg := inspectOpenCodeCredentials("")
 	switch {
 	case hostCfg.dbCoupledOnly:
 		s.Account = domain.AccountUnknown
@@ -404,16 +438,23 @@ func (p *Provider) executeOpenCode(ctx context.Context, selection domain.Provide
 	if binding == nil || binding.check() != nil {
 		return r, *executableChanged
 	}
-	hostCfg := inspectOpenCodeCredentials()
+	hostCfg := inspectOpenCodeCredentials(req.Model)
 	if hostCfg.dbCoupledOnly {
 		r.Reason = openCodeDBCoupledMessage
 		return r, domain.Problem{Code: domain.Unavailable, Message: openCodeDBCoupledMessage}
 	}
-	if !hostCfg.hasAuthJSON && !hostCfg.hasConfigAuth && !hostCfg.hasEnvAuth {
+	if !hostCfg.hasAuthJSON && !hostCfg.hasConfigAuth && !hostCfg.hasEnvAuth && hostCfg.httpTarget() == nil {
 		r.Reason = "OpenCode 未检测到可用的只读凭据"
+		if len(hostCfg.httpCandidates) > 0 {
+			r.Reason = "请为成员指定已配置的 OpenCode 模型"
+		}
 		return r, domain.Problem{Code: domain.Unavailable, Message: r.Reason}
 	}
-	return p.runOpenCodePlatform(ctx, selection, binding, hostCfg, req, event, nil)
+	r, err := p.runOpenCodePlatform(ctx, selection, binding, hostCfg, req, event, nil)
+	if r.State == domain.RunFailed && hostCfg.httpModel != nil && hostCfg.httpModel.unreachable.Load() {
+		r.Reason = openCodeUnreachable
+	}
+	return r, err
 }
 
 type openCodeEventAccumulator struct {
