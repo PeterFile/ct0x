@@ -1,0 +1,52 @@
+import io
+import re
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import go_race
+
+
+class LocalRaceTest(unittest.TestCase):
+    @patch("subprocess.run")
+    def test_all_tests_run_once_and_failed_shard_can_be_replayed(self, build):
+        packages = ["internal/platform", "internal/httpapi", "internal/provider", "internal/other"]
+        tests = [name for group in go_race.PLATFORM_DEDICATED_SHARDS.values() for name in group]
+        tests += [f"TestExample{i}" for i in range(20)] + ["ExampleCheck", "FuzzCheck"]
+        ran = []
+        remaining = []
+
+        def discover(command, **kwargs):
+            if command[1] == "list":
+                return "\n".join(str(Path.cwd() / package) for package in packages)
+            return "\n".join(tests + ["ok   agentworkspace/internal/platform  1.0s"])
+
+        def execute(command, cwd):
+            if cwd is None:
+                self.assertIn("-race", command)
+                self.assertIn("-count=1", command)
+                remaining.extend(arg for arg in command if arg.startswith("./"))
+                return 0
+            self.assertEqual(cwd, "internal/platform")
+            self.assertIn("-test.count=1", command)
+            pattern = command[command.index("-test.run") + 1]
+            selected = [name for name in tests if re.search(pattern, name)]
+            ran.extend(selected)
+            return int("TestExample1" in selected)
+
+        errors = io.StringIO()
+        with patch("subprocess.check_output", discover), patch("subprocess.call", execute), \
+                redirect_stdout(io.StringIO()), redirect_stderr(errors):
+            self.assertNotEqual(go_race.run_local(), 0)
+            self.assertIn("-race", build.call_args.args[0])
+            self.assertCountEqual(ran, tests)
+            self.assertCountEqual(remaining, ["./" + pkg for pkg in packages[1:]])
+            replay = re.search(r"verify_local.sh race (\S+)", errors.getvalue())
+            self.assertIsNotNone(replay)
+            ran.clear()
+            remaining.clear()
+            self.assertNotEqual(go_race.run_local(replay[1]), 0)
+            self.assertIn("TestExample1", ran)
+            self.assertLess(len(ran), len(tests))
+            self.assertFalse(remaining)

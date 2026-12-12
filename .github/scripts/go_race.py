@@ -1,6 +1,9 @@
 import json
+import os
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 
@@ -38,53 +41,88 @@ def shards():
     return result
 
 
-def remaining_packages():
+def remaining_packages(excluded=SPLIT_PACKAGES.keys()):
     output = subprocess.check_output(
         ["go", "list", "-race", "-f", "{{.Dir}}", "./..."],
         text=True,
     )
     root = Path.cwd()
     paths = {Path(line).relative_to(root).as_posix() for line in output.splitlines()}
-    if not SPLIT_PACKAGES.keys() <= paths:
-        raise ValueError("a sharded Go package is missing from go list ./...")
-    return [f"./{path}" for path in sorted(paths - SPLIT_PACKAGES.keys())]
+    if not excluded <= paths:
+        raise ValueError("go list ./... 未找到需要分组的 Go 包")
+    if paths == excluded:
+        raise ValueError("没有其他可运行竞态测试的 Go 包")
+    return [f"./{path}" for path in sorted(paths - excluded)]
 
 
-def package_tests(package):
-    output = subprocess.check_output(
-        ["go", "test", "-race", "-p", "1", "-list", "^(Test|Example|Fuzz)", f"./{package}"],
-        text=True,
-    )
+def package_tests(package, binary=None):
+    if binary:
+        command = [binary, "-test.list", "^(Test|Example|Fuzz)"]
+    else:
+        command = ["go", "test", "-race", "-p", "1", "-list", "^(Test|Example|Fuzz)", f"./{package}"]
+    output = subprocess.check_output(command, text=True, cwd=package if binary else None)
     return sorted(
         line for line in output.splitlines() if line.isidentifier() and line.startswith(("Test", "Example", "Fuzz"))
     )
 
 
-def run(shard):
+def test_pattern(shard, tests):
     package, index, count = shards()[shard]
-    if package is None:
-        packages = remaining_packages()
-        if not packages:
-            raise ValueError("there are no remaining Go packages to test")
-        command = ["go", "test", *TEST_FLAGS, *packages]
+    if isinstance(index, tuple):
+        present = set(tests)
+        missing = [name for name in index if name not in present]
+        if missing:
+            raise ValueError(f"竞态测试分组 {shard} 缺少用例 {', '.join(missing)}")
+        selected = list(index)
     else:
-        tests = package_tests(package)
-        if isinstance(index, tuple):
-            present = set(tests)
-            missing = [name for name in index if name not in present]
-            if missing:
-                raise ValueError(f"Go race shard {shard} tests are missing: {', '.join(missing)}")
-            selected = list(index)
-        else:
-            if package == PLATFORM_PACKAGE:
-                excluded = {name for names in PLATFORM_DEDICATED_SHARDS.values() for name in names}
-                tests = [name for name in tests if name not in excluded]
-            selected = tests[index::count]
-        if not selected:
-            raise ValueError(f"Go race shard {shard} is empty")
-        pattern = "^(" + "|".join(selected) + ")$"
-        command = ["go", "test", *TEST_FLAGS, "-run", pattern, f"./{package}"]
-    return subprocess.call(command)
+        if package == PLATFORM_PACKAGE:
+            excluded = {name for names in PLATFORM_DEDICATED_SHARDS.values() for name in names}
+            tests = [name for name in tests if name not in excluded]
+        selected = tests[index::count]
+    if not selected:
+        raise ValueError(f"竞态测试分组 {shard} 为空")
+    return "^(" + "|".join(selected) + ")$"
+
+
+def run(shard):
+    package = shards()[shard][0]
+    if package is None:
+        return subprocess.call(["go", "test", *TEST_FLAGS, *remaining_packages()])
+    pattern = test_pattern(shard, package_tests(package))
+    return subprocess.call(["go", "test", *TEST_FLAGS, "-run", pattern, f"./{package}"])
+
+
+def run_local(requested=None):
+    plan = {name: package for name, (package, _, _) in shards().items() if package in (None, PLATFORM_PACKAGE)}
+    if requested is not None:
+        if requested not in plan:
+            sys.exit(f"未知的本地竞态测试分组 {requested}")
+        plan = {requested: plan[requested]}
+
+    failed = []
+    with tempfile.TemporaryDirectory(dir=os.getenv("GOTMPDIR") or None) as directory:
+        binary = Path(directory).resolve() / "platform.test"
+        tests = None
+        for shard, package in plan.items():
+            print(f"[race] {shard}", flush=True)
+            started = time.monotonic()
+            if package is None:
+                packages = remaining_packages({PLATFORM_PACKAGE})
+                command = ["go", "test", "-race", "-p", "1", "-count=1", "-timeout", "40m", "-v", *packages]
+            else:
+                if tests is None:
+                    subprocess.run(["go", "test", "-race", "-p", "1", "-c", "-o", binary, f"./{package}"], check=True)
+                    tests = package_tests(package, binary)
+                command = [
+                    binary, "-test.paniconexit0", "-test.v", "-test.count=1", "-test.timeout=40m",
+                    "-test.run", test_pattern(shard, tests),
+                ]
+            if subprocess.call(command, cwd=package):
+                failed.append(shard)
+            print(f"[race] {shard} 用时 {time.monotonic() - started:.2f} 秒", flush=True)
+    for shard in failed:
+        print(f"分组 {shard} 失败，复跑请执行 .github/scripts/verify_local.sh race {shard}", file=sys.stderr)
+    return int(bool(failed))
 
 
 if __name__ == "__main__":
@@ -92,5 +130,10 @@ if __name__ == "__main__":
         print(json.dumps({"shard": list(shards())}))
     elif len(sys.argv) == 3 and sys.argv[1] == "test" and sys.argv[2] in shards():
         sys.exit(run(sys.argv[2]))
+    elif sys.argv[1:2] == ["local"] and len(sys.argv) <= 3:
+        try:
+            sys.exit(run_local(*sys.argv[2:]))
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            sys.exit(f"本地竞态测试准备失败，{error}")
     else:
-        sys.exit("usage: go_race.py matrix | test SHARD")
+        sys.exit("用法：go_race.py matrix | test SHARD | local [SHARD]")
