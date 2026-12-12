@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -74,7 +75,7 @@ func nativePiAccount(binding *executableBinding, req domain.RunRequest) (piAccou
 	if !binding.accountReady || account.source == "" {
 		return piAccountBinding{}, piAccountUnavailable
 	}
-	if !account.model.Valid() || (req.Model != "" && !piModelMatches(account.model, req.Model)) {
+	if !account.model.Valid() {
 		return piAccountBinding{}, domain.Problem{Code: domain.Unavailable, Message: "Pi 原生执行需要已核验的可用登录模型"}
 	}
 	return account, nil
@@ -139,7 +140,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	home, auth, alias, cleanup, err := prepareDarwinNativePiHome(control, account.source)
+	home, auth, alias, cleanup, err := prepareDarwinNativePiHome(control, account.source, strings.HasPrefix(account.baseURL, "http://"))
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +189,7 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12,
 	}), "", target.destination, dial)
 
+	run.egress = native.egress
 	native.extension = filepath.Join(control, nativePiToolExtension)
 	thin := filepath.Join(run.bindingDir, "pi_thin_mcp.mjs")
 	settings, mcpConfig := filepath.Join(home, "settings.json"), filepath.Join(home, "mcp.json")
@@ -235,16 +237,17 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}
 	modelAddress, toolsAddress := modelListener.Addr().String(), toolsListener.Addr().String()
-	proxy := "https://" + modelAddress
+	proxy := native.egress.piProxy(modelAddress)
 	controlEnv := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + control, "TMPDIR=" + filepath.Join(control, "tmp"),
 		"PI_CODING_AGENT_DIR=" + home, "PI_OFFLINE=1", "DO_NOT_TRACK=1", "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy,
-		"NO_PROXY=127.0.0.1", "NODE_EXTRA_CA_CERTS=" + caPath,
+		"NODE_EXTRA_CA_CERTS=" + caPath,
 		"AW_PI_NATIVE_URL=http://" + toolsAddress + piNativeToolPath, "AW_PI_NATIVE_TOKEN_FILE=" + tokenPath,
 		"AW_PI_NATIVE_ACK_FILE=" + filepath.Join(run.bindingDir, nativePiToolAck)}
 	if readOnly {
 		controlEnv = append(controlEnv, "AW_PI_NATIVE_READ_ONLY=1")
 	}
 	loopback := []string{modelAddress, toolsAddress}
+	bypass := toolsAddress
 	if req.MCPURL != "" {
 		server, endpoint, err := startDarwinNativeMCP(ctx, req.MCPURL)
 		if err != nil {
@@ -253,7 +256,10 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		native.mcp = server
 		controlEnv = append(controlEnv, "AW_MEMBER_MCP_URL="+endpoint.String(), "AW_MEMBER_MCP_BINDING_FILE="+run.bindingPath())
 		loopback = append(loopback, endpoint.Host)
+		bypass += "," + endpoint.Host
 	}
+	native.egress.piBypass = strings.Split(bypass, ",")
+	controlEnv = append(controlEnv, "NO_PROXY="+bypass)
 	denyWrites := []string{auth, alias, settings, mcpConfig, thin}
 	if modelsCopy != "" {
 		denyWrites = append(denyWrites, modelsCopy)
@@ -329,8 +335,19 @@ func checkedDarwinPiArtifacts(ctx context.Context, binding *executableBinding) (
 	return files, nil
 }
 
-func prepareDarwinNativePiHome(control, source string) (home, auth, alias string, cleanup func(), _ error) {
+func prepareDarwinNativePiHome(control, source string, local bool) (home, auth, alias string, cleanup func(), _ error) {
 	canonical, err := filepath.EvalSymlinks(filepath.Join(source, "auth.json"))
+	if local && os.IsNotExist(err) {
+		home = filepath.Join(control, "pi-home")
+		auth = filepath.Join(home, "auth.json")
+		if err := os.Mkdir(home, 0700); err != nil {
+			return "", "", "", nil, err
+		}
+		if err := os.WriteFile(auth, []byte("{}"), 0400); err != nil {
+			return "", "", "", nil, err
+		}
+		return home, auth, auth, func() { _ = os.RemoveAll(home) }, nil
+	}
 	if err != nil {
 		return "", "", "", nil, piAccountUnavailable
 	}

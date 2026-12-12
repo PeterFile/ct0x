@@ -458,9 +458,22 @@ func TestProviderPromptCacheEvidenceUsesObservedModel(t *testing.T) {
 			actual := readProviderStatus(t, f.s)
 			return actual.CapabilityObservedAt != nil && actual.CapabilityObservedAt.Equal(at)
 		})
-		if actual := readProviderStatus(t, f.s); actual.Capabilities.PromptCacheKey != next.want {
+		actual := readProviderStatus(t, f.s)
+		if actual.Capabilities.PromptCacheKey != next.want {
 			t.Fatalf("run %d capability is %t, want %t", i, actual.Capabilities.PromptCacheKey, next.want)
 		}
+		if actual.PiLastRun == nil || actual.PiLastRun.PiModel.Model != next.model || !actual.PiLastRun.ObservedAt.Equal(at) || actual.PiResolvedModel != status.PiResolvedModel {
+			t.Fatalf("run %d model evidence wrong: %+v", i, actual.PiLastRun)
+		}
+	}
+	status.PiConfigRevision = "replacement"
+	p.selected.Store(status)
+	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	actual := readProviderStatus(t, f.s)
+	if actual.Connectivity != domain.ConnectivityUnchecked || actual.ConnectivityEvidence != nil || actual.PiLastRun == nil || actual.PiLastRun.PiModel.Model != "observed" {
+		t.Fatal("changed gateway lost receipt or inherited stale connectivity")
 	}
 }
 
@@ -775,5 +788,21 @@ func TestProviderCompactionEvidenceStaysWithExecutedSelection(t *testing.T) {
 	}
 	if !result[0].Capabilities.Compact {
 		t.Error("executed transport did not retain confirmed compaction")
+	}
+}
+
+func TestPiProfileMemberCanResumeRunnerDefault(t *testing.T) {
+	f := newFixture(t)
+	profile, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "local", Role: "review", ProviderID: "pi", Model: "magpie/group/deepseek"}, key("model-profile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{ProfileID: profile.ID}, key("model-member"))
+	if err != nil || member.Model != profile.Model {
+		t.Fatalf("profile model %q err=%v", member.Model, err)
+	}
+	updated, err := f.s.SaveMember(f.ctx, f.scope, member.ID, domain.MemberInput{UseRunnerModel: true}, key("model-inherit"))
+	if err != nil || updated.Model != "" || updated.ProviderID != "pi" {
+		t.Fatalf("inherited model=%q provider=%q err=%v", updated.Model, updated.ProviderID, err)
 	}
 }

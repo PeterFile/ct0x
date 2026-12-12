@@ -60,7 +60,7 @@ func piModelEgressDestination(baseURL string) (string, error) {
 		return "", piModelMismatch
 	}
 	host := strings.ToLower(uri.Hostname())
-	if host == "auth.openai.com" || host == "oauth2.googleapis.com" {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "auth.openai.com" || host == "oauth2.googleapis.com" {
 		return "", piModelMismatch
 	}
 	dest := net.JoinHostPort(host, "443")

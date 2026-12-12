@@ -428,6 +428,7 @@ func (s ProviderSelection) Bound() bool {
 type ProviderRunEvidence struct {
 	Selection             ProviderSelection `json:"selection"`
 	PiModel               PiModel           `json:"pi_model,omitzero"`
+	PiConfigRevision      string            `json:"pi_config_revision,omitempty"`
 	PiAccountProvider     string            `json:"pi_account_provider,omitempty"`
 	Outcome               ModelOutcome      `json:"outcome,omitempty"`
 	Trust                 TrustLevel        `json:"trust,omitempty"`
@@ -450,7 +451,13 @@ type NativeCapabilityPreparer interface {
 	PrepareNativeCapability(context.Context, ProviderSelection) (*NativeExecutionReadiness, error)
 }
 
+type PiRouteObservation struct {
+	ObservedAt time.Time `json:"observed_at"`
+	Reason     string    `json:"reason,omitempty"`
+}
+
 type ProviderStatus struct {
+	PiRoute              *PiRouteObservation           `json:"pi_route,omitempty"`
 	ID                   string                        `json:"id"`
 	Name                 string                        `json:"name"`
 	Path                 string                        `json:"path,omitempty"`
@@ -458,6 +465,10 @@ type ProviderStatus struct {
 	Transport            string                        `json:"transport,omitempty"`
 	ExecutableIdentity   string                        `json:"executable_identity,omitempty"`
 	PiModel              PiModel                       `json:"pi_model,omitzero"`
+	PiDefaultModel       PiModel                       `json:"pi_default_model,omitzero"`
+	PiModels             []PiModelCandidate            `json:"pi_models,omitempty"`
+	PiConfigRevision     string                        `json:"pi_config_revision,omitempty"`
+	PiLastRun            *ProviderRunEvidence          `json:"pi_last_run,omitempty"`
 	PiResolvedModel      PiModel                       `json:"pi_resolved_model,omitzero"`
 	PiAccountProvider    string                        `json:"pi_account_provider,omitempty"`
 	Install              InstallState                  `json:"install"`
@@ -481,12 +492,35 @@ func (s ProviderStatus) Selection() ProviderSelection {
 	return ProviderSelection{ID: s.ID, Path: s.Path, Version: s.Version, Transport: s.Transport, ExecutableIdentity: s.ExecutableIdentity}
 }
 
+type PiModelCandidate struct {
+	PiModel
+	LocalHTTP bool `json:"local_http,omitempty"`
+}
+
 type PiModel struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 }
 
+func (m PiModel) MatchesReference(ref string, candidates []PiModelCandidate) bool {
+	if ref == m.Provider+"/"+m.Model {
+		return true
+	}
+	if ref != m.Model {
+		return false
+	}
+	for _, candidate := range candidates {
+		if ref == candidate.Provider+"/"+candidate.Model {
+			return false
+		}
+	}
+	return true
+}
+
 func (m PiModel) Valid() bool {
+	if strings.Contains(m.Provider, "/") {
+		return false
+	}
 	for _, value := range []string{m.Provider, m.Model} {
 		if value == "" || value == "unknown" || len(value) > 256 || strings.HasPrefix(value, "-") ||
 			strings.TrimSpace(value) != value || strings.IndexFunc(value, unicode.IsControl) >= 0 {

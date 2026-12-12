@@ -9,10 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +25,7 @@ import (
 const piMachineAPI = "openai-completions"
 
 type piMachineSettings struct {
+	APIKey  string           `json:"apiKey,omitempty"`
 	BaseURL string           `json:"baseUrl"`
 	API     string           `json:"api"`
 	Models  []piMachineEntry `json:"models"`
@@ -50,6 +48,7 @@ type piMachinePlan struct {
 	config         executableFile
 	auth           piMachineCredential
 	builtinCatalog bool
+	local          *piLocalGateway
 }
 
 type piMachineCredential struct {
@@ -84,33 +83,35 @@ func pinPiMachineCredential(path string) (piMachineCredential, error) {
 	return piMachineCredential{file: file, digest: [sha256.Size]byte(hash.Sum(nil))}, nil
 }
 
-func (p *Provider) piMachineModel(choice domain.PiModel, options piMachineOptions) machineModelRun {
-	plan, current, ok := p.selectPiMachinePlan(choice)
-	if !ok {
-		return nil
+func (p *Provider) machinePiChoice() domain.PiModel {
+	p.bindingMu.Lock()
+	defer p.bindingMu.Unlock()
+	if b := p.observed["pi"]; !p.piModel.Valid() && b != nil && strings.HasPrefix(b.piAccount.baseURL, "http://") {
+		return b.piAccount.model
 	}
-	return func(ctx context.Context, req protectedModelRequest) (machineModelReply, error) {
-		return runPiMachineModel(ctx, plan, current, req, options)
-	}
+	return p.piModel
 }
 
-func (p *Provider) selectPiMachinePlan(choice domain.PiModel) (piMachinePlan, func() bool, bool) {
-	if !choice.Valid() || !piMachineSandboxAvailable() {
-		return piMachinePlan{}, nil, false
-	}
+func (p *Provider) selectPiMachinePlan(choice domain.PiModel) (piMachinePlan, func() bool, error) {
 	binding, _ := p.observedExecutable("pi")
-	if binding == nil || !binding.accountReady || binding.piAccount.model != choice {
-		return piMachinePlan{}, nil, false
+	if binding == nil || !binding.accountReady {
+		return piMachinePlan{binding: binding}, nil, piAccountUnavailable
+	}
+	if binding.piAccount.model != choice {
+		return piMachinePlan{binding: binding}, nil, piModelMismatch
+	}
+	if !piMachineSandboxAvailable() {
+		return piMachinePlan{binding: binding}, nil, domain.Unavailable
 	}
 	plan, err := bindPiMachinePlan(binding)
 	if err != nil {
-		return piMachinePlan{}, nil, false
+		return plan, nil, err
 	}
 	current := func() bool {
 		observed, _ := p.observedExecutable("pi")
-		return observed == plan.binding && p.piModelChoice() == choice && plan.current()
+		return observed == plan.binding && p.machinePiChoice() == choice && plan.current()
 	}
-	return plan, current, true
+	return plan, current, nil
 }
 
 func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() bool, req protectedModelRequest,
@@ -177,81 +178,55 @@ func bindPiMachinePlan(binding *executableBinding) (piMachinePlan, error) {
 		!filepath.IsAbs(binding.piAccount.source) || len(binding.files) == 0 {
 		return plan, domain.Unavailable
 	}
-	var selected piMachineEntry
-	var source piMachineSettings
-	foundInModelsJSON := false
-
-	if path, err := filepath.EvalSymlinks(filepath.Join(binding.piAccount.source, "models.json")); err == nil {
-		plan.config, err = routeAuthIdentity(path)
-		if err != nil {
-			return plan, domain.Unavailable
-		}
-		handle, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-		if err != nil {
-			return plan, domain.Unavailable
-		}
-		fd := os.NewFile(uintptr(handle), path)
-		var opened unix.Stat_t
-		fstatErr := unix.Fstat(int(fd.Fd()), &opened)
-		const maxSettingsBytes = 4 << 20
-		raw, readErr := io.ReadAll(io.LimitReader(fd, maxSettingsBytes+1))
-		_ = fd.Close()
-		var settings struct {
-			Providers map[string]piMachineSettings `json:"providers"`
-		}
-		if fstatErr != nil || executableFileFromStat(path, opened) != plan.config ||
-			readErr != nil || len(raw) > maxSettingsBytes || json.Unmarshal(raw, &settings) != nil {
-			return plan, domain.Unavailable
-		}
-		source = settings.Providers[plan.model.Provider]
-		for _, entry := range source.Models {
-			if entry.ID == plan.model.Model {
-				if selected.ID != "" {
-					return plan, domain.Unavailable
-				}
-				selected = entry
-			}
-		}
-		foundInModelsJSON = selected.ID != ""
-	} else if !os.IsNotExist(err) {
+	account := binding.piAccount
+	catalog, err := readPiCatalog(account.source)
+	if err != nil {
 		return plan, domain.Unavailable
 	}
-
-	var api, endpoint string
-	if foundInModelsJSON {
-		api, endpoint = source.API, source.BaseURL
-		if selected.API != "" {
-			api = selected.API
-		}
-		if selected.BaseURL != "" {
-			endpoint = selected.BaseURL
-		}
-		if api != piMachineAPI {
-			return plan, domain.Unavailable
-		}
-		selected.API, selected.BaseURL, selected.SamplingParams = "", "", nil
-	} else {
-		plan.config = executableFile{}
-		api = strings.TrimSpace(binding.piAccount.api)
-		endpoint = strings.TrimSpace(binding.piAccount.baseURL)
+	selected, err := catalog.resolve(plan.model)
+	if err != nil {
+		return plan, err
+	}
+	api, endpoint := selected.API, selected.BaseURL
+	if selected.ID == "" {
+		plan.builtinCatalog = true
+		api, endpoint = strings.TrimSpace(account.api), strings.TrimSpace(account.baseURL)
+		selected.ID = plan.model.Model
 		if api == "" || endpoint == "" {
 			return plan, domain.Unavailable
 		}
-		plan.builtinCatalog = true
-		selected = piMachineEntry{ID: plan.model.Model}
-	}
-
-	uri, err := url.Parse(endpoint)
-	if err != nil || uri.Scheme != "https" || uri.Hostname() == "" || uri.User != nil ||
-		(uri.Port() != "" && uri.Port() != "443") || uri.RawQuery != "" || uri.ForceQuery || uri.Fragment != "" {
-		return plan, domain.Unavailable
+	} else {
+		if api != piMachineAPI {
+			return plan, piStructuredUnavailable
+		}
+		plan.config = catalog.file
+		selected.API, selected.BaseURL, selected.SamplingParams = "", "", nil
 	}
 	plan.settings = piMachineSettings{BaseURL: endpoint, API: api, Models: []piMachineEntry{selected}}
-	plan.destination = net.JoinHostPort(strings.ToLower(uri.Hostname()), "443")
-	if _, err := netip.ParseAddr(uri.Hostname()); err == nil && !nativeModelPublicAddress(plan.destination) {
-		return plan, domain.Unavailable
+	if !plan.builtinCatalog && strings.HasPrefix(endpoint, "http://") {
+		plan.local, err = account.localGateway(api, endpoint, true)
+		if err != nil {
+			return plan, err
+		}
+		if plan.local == nil {
+			return plan, piEndpointDenied
+		}
+		if key := catalog.Providers[plan.model.Provider].APIKey; !strings.HasPrefix(key, "!") && !strings.Contains(key, "$") {
+			plan.settings.APIKey = key
+		}
+	} else {
+		if account.config.path != "" && (!account.current() || account.baseURL != endpoint || account.api != api) {
+			return plan, piConfigChanged
+		}
+		plan.destination, err = piModelEgressDestination(endpoint)
+		if err != nil {
+			return plan, domain.Unavailable
+		}
 	}
 	auth, err := filepath.EvalSymlinks(filepath.Join(binding.piAccount.source, "auth.json"))
+	if os.IsNotExist(err) && plan.local != nil && plan.settings.APIKey != "" && plan.current() {
+		return plan, nil
+	}
 	if err != nil {
 		return plan, domain.Unavailable
 	}
@@ -266,7 +241,7 @@ func bindPiMachinePlan(binding *executableBinding) (piMachinePlan, error) {
 }
 
 func (plan piMachinePlan) current() bool {
-	if !plan.binding.current() {
+	if !plan.binding.current() || (plan.binding.piAccount.profile != (piProfile{}) && !plan.binding.piAccount.current()) {
 		return false
 	}
 	source := plan.binding.piAccount.source
@@ -281,6 +256,9 @@ func (plan piMachinePlan) current() bool {
 		}
 	}
 	authPath, err := filepath.EvalSymlinks(filepath.Join(source, "auth.json"))
+	if plan.local != nil && plan.auth.file.path == "" {
+		return os.IsNotExist(err)
+	}
 	if err != nil || authPath != plan.auth.file.path {
 		return false
 	}
@@ -289,7 +267,7 @@ func (plan piMachinePlan) current() bool {
 }
 
 func (plan piMachinePlan) egressDestination(req *http.Request) string {
-	if strings.EqualFold(nativeModelTunnelAddress(req), plan.destination) {
+	if plan.destination != "" && strings.EqualFold(nativeModelTunnelAddress(req), plan.destination) {
 		return plan.destination
 	}
 	return ""
@@ -345,8 +323,8 @@ func exchangePiMachineModel(w *wire, plan piMachinePlan, current func() bool, re
 }
 
 func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
-	req protectedModelRequest, session *string) (machineModelReply, error) {
-	reply := machineModelReply{state: domain.CompactionFailed}
+	req protectedModelRequest, session *string) (reply machineModelReply, err error) {
+	reply = machineModelReply{state: domain.CompactionFailed}
 	if *session != "" {
 		data, err := piResponse(w, "new_session", map[string]any{})
 		var reset struct{ Cancelled *bool }
@@ -381,6 +359,24 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 		return reply, domain.Unavailable
 	}
 	reply.provider, reply.model, reply.state = "pi", plan.model.Provider+"/"+plan.model.Model, domain.CompactionRequested
+	if gateway := plan.local; gateway != nil {
+		gateway.verified.Store(false)
+		gateway.failure.Store(nil)
+		gateway.active.Store(true)
+		defer func() {
+			gateway.active.Store(false)
+			if failure := gateway.failure.Load(); failure != nil {
+				reply.text = ""
+				err = *failure
+			} else if err == nil && !gateway.verified.Load() {
+				reply.text = ""
+				err = piModelMismatch
+			}
+			if err != nil && reply.state == domain.CompactionCompleted {
+				reply.state = domain.CompactionFailed
+			}
+		}()
+	}
 	queryID := "machine-query-" + state.SessionID
 	if err := w.send(map[string]string{"id": queryID, "type": "prompt", "message": req.prompt}); err != nil {
 		return reply, err

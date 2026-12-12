@@ -62,9 +62,9 @@ func prepareOrdinaryPi(ctx context.Context, binding *executableBinding, req doma
 			closeLaunch()
 		}
 	}()
-	proxy := "https://" + listener.Addr().String()
+	proxy := model.piProxy(listener.Addr().String())
 	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + home, "TMPDIR=" + tmp,
-		"PI_CODING_AGENT_DIR=" + home, "PI_OFFLINE=1", "DO_NOT_TRACK=1", "NO_PROXY=127.0.0.1",
+		"PI_CODING_AGENT_DIR=" + home, "PI_OFFLINE=1", "DO_NOT_TRACK=1",
 		"HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "NODE_EXTRA_CA_CERTS=" + caPath}
 	env = append(env, modelEnv...)
 	policyPath := filepath.Join(dir, "ordinary.sb")
@@ -86,13 +86,14 @@ func prepareOrdinaryPi(ctx context.Context, binding *executableBinding, req doma
 			return nil, err
 		}
 		mcp = server
+		model.piBypass = []string{endpoint.Host}
 		profile.loopback = append(profile.loopback, endpoint.Host)
 		profile.readTrees = append(profile.readTrees, canonicalPath(filepath.Dir(spec.bindingFile)))
-		env = append(env, "AW_MEMBER_MCP_URL="+endpoint.String(), "AW_MEMBER_MCP_BINDING_FILE="+spec.bindingFile)
+		env = append(env, "NO_PROXY="+endpoint.Host, "AW_MEMBER_MCP_URL="+endpoint.String(), "AW_MEMBER_MCP_BINDING_FILE="+spec.bindingFile)
 	}
 	cmd, err := profile.sandboxedCommand(policyPath, binding.selection.Path, cwd, env, args)
 	if err != nil {
 		return nil, err
 	}
-	return &ordinaryPiControl{command: cmd, target: target.allow, close: closeLaunch}, nil
+	return &ordinaryPiControl{command: cmd, target: target.allow, egress: model, close: closeLaunch}, nil
 }

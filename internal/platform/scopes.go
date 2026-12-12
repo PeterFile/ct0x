@@ -148,7 +148,7 @@ func fillProfile(in *domain.MemberInput, profile domain.AgentProfile) error {
 	if in.ProviderID == "" {
 		in.ProviderID = profile.ProviderID
 	}
-	if in.Model == "" {
+	if in.Model == "" && !in.UseRunnerModel && in.ProviderID == profile.ProviderID {
 		in.Model = profile.Model
 	}
 	if in.ThinkingLevel == "" {
@@ -216,6 +216,10 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 			return member, err
 		}
 	}
+	if in.UseRunnerModel && in.Model != "" {
+		return member, domain.Invalid
+	}
+	in.UseRunnerModel = false
 	member.MemberInput = in
 	return member, tx.SaveMember(member)
 }

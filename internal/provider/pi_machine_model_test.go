@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -199,5 +200,58 @@ func TestExchangePiMachineModelContentBlocks(t *testing.T) {
 	}
 	if _, err := runWithAssistantContent(t, `[{"type":"text","text":"a"},{"type":"text","text":"b"}]`); !errors.Is(err, errProtectedModelOutput) {
 		t.Fatalf("multiple text blocks were not rejected: err=%v", err)
+	}
+}
+
+func TestPiMachinePlanBindsConfiguredLocalIdentity(t *testing.T) {
+	account := configuredPiFixture(t, "http://127.0.0.1:11434/v1")
+	if err := os.WriteFile(filepath.Join(account.source, "auth.json"), []byte(`{"local":{"type":"api_key","key":"fixture"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := executableStat(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := &executableBinding{selection: domain.ProviderSelection{ID: "pi", Version: "1.5.2", Path: bin, Transport: "rpc", ExecutableIdentity: "test"}, files: []executableFile{file}, piAccount: account, accountReady: true}
+	plan, err := bindPiMachinePlan(binding)
+	if err != nil || plan.local == nil || plan.destination != "" || !plan.current() {
+		t.Fatalf("local plan not confined: %v", err)
+	}
+	for _, address := range []string{"127.0.0.1:11434", "api.openai.com:443", "127.0.0.1:443"} {
+		req := httptest.NewRequest("CONNECT", address, nil)
+		if plan.egressDestination(req) != "" {
+			t.Fatalf("raw tunnel authorized for %s", address)
+		}
+	}
+	if err := os.WriteFile(account.config.path, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if plan.current() {
+		t.Fatal("warm plan survived model replacement")
+	}
+	if _, err := bindPiMachinePlan(binding); err == nil {
+		t.Fatal("stale local model accepted after configuration changed")
+	}
+}
+
+func TestPiMachineModelDoesNotReplaceExplicitUnavailableSelection(t *testing.T) {
+	p := New("", "", t.TempDir())
+	p.UsePiModel(domain.PiModel{Provider: "configured", Model: "group/model"})
+	r, err := NewRegistry(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	models := r.MachineModels()
+	for _, run := range []machineModelRun{models.route, models.run} {
+		var issue domain.Problem
+		reply, err := run(t.Context(), protectedModelRequest{prompt: "synthetic"})
+		if !errors.As(err, &issue) || issue.Message != piAccountUnavailable.Message || reply.provider != "" {
+			t.Fatalf("unexpected provider fallback: %s %v", reply.provider, err)
+		}
 	}
 }

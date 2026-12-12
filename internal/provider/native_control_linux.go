@@ -543,7 +543,7 @@ func runNativeControl(plan nativeControlPlan) error {
 			cmd.Env = append(cmd.Env, "HTTP_PROXY="+proxyURL, "HTTPS_PROXY="+proxyURL, "NODE_EXTRA_CA_CERTS="+certPath)
 		}
 		if plan.PiOrdinary && plan.MCP {
-			cmd.Env = append(cmd.Env, "NO_PROXY=127.0.0.1",
+			cmd.Env = append(cmd.Env, "NO_PROXY="+nativeControlAddress(nativeControlMCPPort),
 				"AW_MEMBER_MCP_URL=http://"+nativeControlAddress(nativeControlMCPPort)+plan.PiMCPPath,
 				"AW_MEMBER_MCP_BINDING_FILE="+plan.PiBinding)
 		}

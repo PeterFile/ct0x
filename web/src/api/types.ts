@@ -102,6 +102,7 @@ export interface AgentProfile extends ProfileInput {
 }
 
 export interface MemberInput {
+  use_runner_model?: boolean;
   name?: string;
   role?: string;
   profile_id?: ID;
@@ -754,6 +755,10 @@ export interface ProviderStatus {
   executable_identity?: string;
   pi_model?: PiModel;
   pi_resolved_model?: PiModel;
+  pi_models?: (PiModel & { local_http?: boolean })[];
+  pi_default_model?: PiModel;
+  pi_last_run?: ProviderRunEvidence;
+  pi_route?: { observed_at: Timestamp; reason?: string };
   pi_account_provider?: string;
   install: "unchecked" | "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
