@@ -88,6 +88,8 @@ func verifyOpenCodeServerOwnership(ctx context.Context, pid int, port int, passw
 		return domain.Problem{Code: domain.Unavailable, Message: "无法连接本地 OpenCode 服务"}
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	laddr, okL := conn.LocalAddr().(*net.TCPAddr)
 	raddr, okR := conn.RemoteAddr().(*net.TCPAddr)
 	if !okL || !okR {

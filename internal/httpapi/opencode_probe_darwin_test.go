@@ -1,12 +1,15 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -29,10 +32,10 @@ func TestRESTOpenCodeProbeFailureDoesNotBlockPi(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "package.json"), []byte(`{"name":"opencode-ai","version":"2.5.1","bin":"opencode"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	server, _, _ := f.open(t, false)
+	server, adapter, _ := f.open(t, false)
 	for _, tc := range []struct{ name, script, reason string }{
 		{"startup_failure", "exit 9", "失败"},
-		{"child_outlives_server", "/bin/sleep 2 </dev/null >/dev/null 2>&1 &\nexit 9", ""},
+		{"child_outlives_server", "/bin/sleep 2 </dev/null >/dev/null 2>&1 &\nexit 9", "失败"},
 		{"unresponsive", "trap '' TERM\nexec /bin/sleep 30", "超时"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,6 +57,23 @@ func TestRESTOpenCodeProbeFailureDoesNotBlockPi(t *testing.T) {
 			t.Fatal("missing OpenCode status")
 		})
 	}
+	t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK", piFixtureVendor+"/"+piFixtureModel)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			files, _ := filepath.Glob(filepath.Join(f.tmp, "agent-workspace-probe-*", "run", "fixture-account-check"))
+			if len(files) != 0 {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	if _, err := adapter.Probe(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel during Pi account check: %v", err)
+	}
+	t.Setenv("PI_CONNECTION_FIXTURE_HOLD_ACCOUNT_CHECK", "")
 	piConnectionStatus(t, server, f.executable, domain.AccountLoggedIn)
 	var project domain.Project
 	piConnectionCall(t, server, http.MethodPost, "/api/v1/projects", `{"name":"离线项目"}`, "project", 201, &project)
@@ -67,7 +87,7 @@ func TestRESTOpenCodeProbeFailureDoesNotBlockPi(t *testing.T) {
 		fmt.Sprintf(`{"content":"只讨论离线验证","recipient_member_ids":[%q]}`, member.ID), "message")
 	run := waitPiConnectionRun(t, server, sent.ID)
 	if run.State != domain.RunSucceeded || run.ReplyMessageID == "" {
-		t.Fatalf("Pi did not reply: %+v", run)
+		t.Fatalf("Pi did not reply: state=%s reason=%q", run.State, run.Reason)
 	}
 	var history domain.Page[domain.Message]
 	piConnectionCall(t, server, http.MethodGet, channelURL+"/history?message_id="+string(run.ReplyMessageID), "", "", 200, &history)

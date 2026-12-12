@@ -3,9 +3,11 @@
 package provider
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -83,5 +85,40 @@ func TestOpenCodeProbeCancelStopsServerAndChild(t *testing.T) {
 	}
 	if dirs, err := filepath.Glob(filepath.Join(root, "opencode-*")); err != nil || len(dirs) != 0 {
 		t.Fatalf("leftover probe directories = %v, err = %v", dirs, err)
+	}
+}
+
+func TestOpenCodeCancelPendingHandshake(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- verifyOpenCodeServerOwnership(ctx, os.Getpid(), ln.Addr().(*net.TCPAddr).Port, fixtureClaim)
+	}()
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.ReadRequest(bufio.NewReader(conn))
+	if err != nil || req.URL.Path != "/session" {
+		t.Fatalf("ownership request err=%v", err)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("canceled handshake accepted")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled ownership handshake still waits for the server")
 	}
 }
