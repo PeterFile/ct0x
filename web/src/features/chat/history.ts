@@ -124,6 +124,16 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   const list = useRef<HTMLDivElement>(null);
   const stream = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(saved === "latest");
+  const readKey = `aw:v1:read:${path}`;
+  const [readThrough, setReadThrough] = useState(() => readLocal(readKey, 0));
+  const last = items.at(-1)?.sequence ?? 0;
+  const unread = !following && readThrough ? items.find(item => item.sequence > readThrough)?.id : undefined;
+  useEffect(() => {
+    if (visible && following && last > readThrough) {
+      writeLocal(readKey, last);
+      setReadThrough(last);
+    }
+  }, [readKey, visible, following, last, readThrough]);
   const [located, setLocated] = useState("");
   const [failure, setFailure] = useState("");
   const [target, setTarget] = useState<MessageAnchor | null>(saved === "latest" ? null : saved);
@@ -239,5 +249,5 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     restore();
   }
 
-  return { list, stream, rememberScroll, locate, located, following, latest, failure };
+  return { list, stream, rememberScroll, locate, located, following, latest, failure, unread };
 }

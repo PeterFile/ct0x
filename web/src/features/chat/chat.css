@@ -55,6 +55,8 @@
   font-size: var(--text-meta);
   font-weight: 500;
 }
+.message-date.unread { color: var(--color-danger); }
+.message-date.unread::before, .message-date.unread::after { background: currentColor; }
 .message-date::before, .message-date::after { content: ""; flex: 1; height: 1px; background: #39393f; }
 
 .message {
@@ -158,7 +160,7 @@
   font-size: var(--text-small);
 }
 .message-mentions { margin-block: 2px; }
-.message-mentions > span, .composer-recipients button {
+.message-mention, .message-mentions > span, .composer-recipients button {
   color: var(--color-mention);
   background: var(--color-mention-bg);
   border: 0;
@@ -174,7 +176,8 @@
   line-height: 18px;
   white-space: pre-wrap;
 }
-.message-route[data-queue="queued"], .message-route[data-status="pending"] { color: var(--color-waiting); }
+.composer-arranging { font-size: var(--text-small); padding: 0 8px 5px; }
+.composer-arranging, .message-route[data-queue="queued"], .message-route[data-status="pending"] { color: var(--color-waiting); }
 .message-route[data-status="unavailable"] { color: var(--color-danger); }
 .message-task, .message-decision {
   display: inline-flex;
@@ -367,6 +370,9 @@
 }
 
 .chat-markdown p { white-space: pre-wrap; }
+.chat-markdown :is(p, li) { text-wrap: pretty; }
+.chat-markdown li + li { margin-block-start: 4px; }
+.chat-markdown li > p + p { margin-top: 4px; }
 .chat-markdown > * + * { margin-top: 8px; }
 .chat-markdown a { color: var(--color-link); text-decoration: none; }
 .chat-markdown a:hover { text-decoration: underline; }
@@ -395,7 +401,7 @@
 }
 
 .chat-code-block { position: relative; max-width: 100%; }
-.chat-code-block pre { padding-right: 100px; }
+.chat-code-block pre { max-height: min(32rem, 54svh); padding-top: 40px; tab-size: 4; }
 .chat-code-block > button {
   position: absolute;
   top: 7px;
@@ -443,7 +449,16 @@
   overflow-wrap: anywhere;
   font-size: 0.9375rem;
 }
-.chat-preview-link > svg { color: #b1b8ff; }
+.chat-preview-link > svg { color: #b1b8ff; flex: none; }
+.chat-markdown:has(> p + p > .chat-preview-link:only-child) > p:has(> .chat-preview-link:only-child) {
+  display: inline-block;
+  max-width: 100%;
+  width: min(18rem, 100%);
+  vertical-align: top;
+  margin: 4px 0 0;
+  padding-inline-end: 6px;
+}
+.chat-markdown:has(> p + p > .chat-preview-link:only-child) > p > .chat-preview-link:only-child { margin-top: 0; }
 .chat-preview-link:hover { background: #2a2a30; }
 .chat-preview-link:hover > span { text-decoration: underline; }
 .chat-preview-link:has(img) {
