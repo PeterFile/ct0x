@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType } from "react";
 import { api, channelPath, pendingWrites, projectPath, readLocal, request, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
@@ -151,7 +151,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     return (local.reset ?? 0) + (local[type] ?? 0) + changes.reset + (changes.events.get(eventKey(type, eventScope))?.revision ?? 0);
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!projectId || !channelId || (selection.projectId === projectId && channelId === rememberedChannel)) return;
     const next = { projectId, channels: { ...selection.channels, [projectId]: channelId } };
     setSelection(next);
