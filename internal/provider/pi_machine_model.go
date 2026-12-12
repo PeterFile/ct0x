@@ -241,7 +241,7 @@ func bindPiMachinePlan(binding *executableBinding) (piMachinePlan, error) {
 }
 
 func (plan piMachinePlan) current() bool {
-	if !plan.binding.current() || (plan.binding.piAccount.profile != "" && !plan.binding.piAccount.current()) {
+	if !plan.binding.current() || (plan.binding.piAccount.profile != (piProfile{}) && !plan.binding.piAccount.current()) {
 		return false
 	}
 	source := plan.binding.piAccount.source

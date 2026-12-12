@@ -245,7 +245,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	var source string
 	var configured domain.PiModel
 	var catalog piCatalog
-	var profile string
+	var profile piProfile
 	var useRPCModel bool
 	manual := s.PiModel != (domain.PiModel{})
 	if s.ID == "pi" {
@@ -307,6 +307,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		}
 		s.PiConfigRevision = binding.piAccount.revision()
 		s.PiModels = catalog.candidates(source, s.PiDefaultModel, s.PiResolvedModel)
+		binding.piModels = s.PiModels
 		if !binding.piAccount.current() {
 			s.Evidence = piConfigChanged.Message
 			return s
@@ -402,7 +403,14 @@ func (b *executableBinding) resolvePiModelReference(ctx context.Context, ref str
 		return domain.PiModel{}, err
 	}
 	defer os.RemoveAll(dir)
-	cmd, err := piProbeCommand(b.selection.Path, dir, b.piAccount.source, "--model", ref)
+	args := []string{"--model", ref}
+	for _, candidate := range b.piModels {
+		if ref == candidate.Provider+"/"+candidate.Model {
+			args = []string{"--provider", candidate.Provider, "--model", candidate.Model}
+			break
+		}
+	}
+	cmd, err := piProbeCommand(b.selection.Path, dir, b.piAccount.source, args...)
 	if err != nil {
 		return domain.PiModel{}, err
 	}

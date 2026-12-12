@@ -251,7 +251,7 @@ type verifierAccount struct {
 }
 
 func (a verifierAccount) matchesDefaultRef() bool {
-	return a.ref == "" || a.defaultModel.MatchesReference(a.ref)
+	return a.ref == "" || a.ref == a.defaultModel.Provider+"/"+a.defaultModel.Model
 }
 
 var verifierAccountUnavailable = domain.Problem{Code: domain.Forbidden, Message: "该成员的运行器账户尚不可用，请检查登录状态"}
@@ -267,7 +267,7 @@ func (s *Service) verifierProviderAccount(node *executionNode, status domain.Pro
 	}
 	account := verifierAccount{node: node.ID, selection: status.Selection(), state: status.Account, defaultModel: status.PiResolvedModel, ref: ref}
 	if checkable && ready && account.selection.ID == "pi" && account.selection.Bound() &&
-		account.defaultModel.Valid() && status.PiAccountProvider == account.defaultModel.Provider && account.matchesDefaultRef() {
+		account.defaultModel.Valid() && status.PiAccountProvider == account.defaultModel.Provider && (ref == "" || account.defaultModel.MatchesReference(ref, status.PiModels)) {
 		account.ref = account.defaultModel.Provider + "/" + account.defaultModel.Model
 	}
 	return account, nil

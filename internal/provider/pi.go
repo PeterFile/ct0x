@@ -29,15 +29,16 @@ var piModelMismatch = domain.Problem{Code: domain.PreconditionFailed, Message: "
 
 type piAccountBinding struct {
 	model, defaultModel domain.PiModel
-	source, profile     string
+	source              string
+	profile             piProfile
 	api, baseURL        string
 	config              executableFile
 }
 
-func (a piAccountBinding) alternateModel(ref string) domain.PiModel {
+func (b *executableBinding) alternateModel(ref string) domain.PiModel {
 	vendor, model, qualified := strings.Cut(ref, "/")
 	alternate := domain.PiModel{Provider: vendor, Model: model}
-	if !qualified || !alternate.Valid() || a.defaultModel.MatchesReference(ref) {
+	if !qualified || !alternate.Valid() || b.piAccount.defaultModel.MatchesReference(ref, b.piModels) {
 		return domain.PiModel{}
 	}
 	return alternate
@@ -51,29 +52,29 @@ func (p *Provider) AlternateModelCandidate(selection domain.ProviderSelection) f
 	if binding == nil || binding.selection != selection || binding.piAccount.source == "" {
 		return nil
 	}
-	return func(ref string) bool { return binding.piAccount.alternateModel(ref).Valid() }
+	return func(ref string) bool { return binding.alternateModel(ref).Valid() }
 }
 
 func (b *executableBinding) verifierModel(ctx context.Context, ref string) (domain.PiModel, error) {
 	account := b.piAccount
-	if b.accountReady && (ref == "" || account.model.MatchesReference(ref)) {
+	if b.accountReady && (ref == "" || account.model.MatchesReference(ref, b.piModels)) {
 		return account.model, nil
 	}
-	model := account.alternateModel(ref)
+	model := b.alternateModel(ref)
 	if b.accountReady && !strings.Contains(ref, "/") {
 		model = domain.PiModel{Provider: account.model.Provider, Model: ref}
 	}
 	if account.source == "" || !model.Valid() {
 		return domain.PiModel{}, piAccountUnavailable
 	}
-	if !b.accountReady || strings.Contains(ref, "/") {
+	if !b.accountReady {
 		return model, nil
 	}
 	model, err := b.resolvePiModelReference(ctx, ref)
 	if err != nil {
 		return domain.PiModel{}, err
 	}
-	if !model.Valid() || !model.MatchesReference(ref) {
+	if !model.Valid() || !model.MatchesReference(ref, b.piModels) {
 		return domain.PiModel{}, piModelMismatch
 	}
 	return model, nil
@@ -216,7 +217,11 @@ func (p *Provider) piCommand(ctx context.Context, run *piRun, req domain.RunRequ
 		}
 		args = append(args, "--system-prompt", system)
 	}
-	args = append(args, "--provider", account.model.Provider, "--model", account.model.Model)
+	if req.Model != "" && !account.model.MatchesReference(req.Model, run.scope.binding.piModels) {
+		args = append(args, "--model", req.Model)
+	} else {
+		args = append(args, "--provider", account.model.Provider, "--model", account.model.Model)
+	}
 	if req.ThinkingLevel != "" {
 		args = append(args, "--thinking", req.ThinkingLevel)
 	}

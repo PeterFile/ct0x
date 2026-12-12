@@ -502,12 +502,19 @@ type PiModel struct {
 	Model    string `json:"model"`
 }
 
-func (m PiModel) MatchesReference(ref string) bool {
-	provider, id, qualified := strings.Cut(ref, "/")
-	if qualified {
-		return m.Provider == provider && m.Model == id
+func (m PiModel) MatchesReference(ref string, candidates []PiModelCandidate) bool {
+	if ref == m.Provider+"/"+m.Model {
+		return true
 	}
-	return ref == m.Model
+	if ref != m.Model {
+		return false
+	}
+	for _, candidate := range candidates {
+		if ref == candidate.Provider+"/"+candidate.Model {
+			return false
+		}
+	}
+	return true
 }
 
 func (m PiModel) Valid() bool {

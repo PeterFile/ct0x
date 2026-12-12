@@ -130,6 +130,8 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "gateway-ordinary", Prompt: "固定请求", CWD: work, OrdinaryKernel: true}
 	run(t, req, "group/deepseek")
+	req.Model, req.SessionID = "group/deepseek", "gateway-bare-slash"
+	run(t, req, "group/deepseek")
 	router := NewMessageRouter(r.MachineModels())
 	proposal, err := router.ProposeMessageRoute(t.Context(), fixtureRouteRequest(t))
 	if err != nil || proposal.Intent != routeproposal.Discuss || structured.Load() != 1 {

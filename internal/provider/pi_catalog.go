@@ -3,8 +3,6 @@ package provider
 import (
 	"bytes"
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -103,24 +101,22 @@ func (c piCatalog) candidates(source string, defaults ...domain.PiModel) []domai
 	return models
 }
 
-func piProfileRevision(source string) string {
-	h := sha256.New()
-	for _, name := range []string{"settings.json", "auth.json"} {
-		file, err := executableStat(filepath.Join(source, name))
-		if err != nil {
-			h.Write([]byte("missing"))
-			continue
-		}
-		if name == "auth.json" {
-			file.changed = unix.Timespec{}
-		}
-		h.Write([]byte(file.fingerprint()))
+type piProfile struct{ settings, auth string }
+
+func piProfileRevision(source string) piProfile {
+	revision := piProfile{settings: "-", auth: "-"}
+	if file, err := executableStat(filepath.Join(source, "settings.json")); err == nil {
+		revision.settings = file.fingerprint()
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	if file, err := executableStat(filepath.Join(source, "auth.json")); err == nil {
+		file.changed = unix.Timespec{}
+		revision.auth = file.fingerprint()
+	}
+	return revision
 }
 
 func (b piAccountBinding) current() bool {
-	if b.profile != "" && b.profile != piProfileRevision(b.source) {
+	if b.profile != (piProfile{}) && b.profile != piProfileRevision(b.source) {
 		return false
 	}
 	if b.source == "" {
@@ -139,7 +135,7 @@ func (b piAccountBinding) current() bool {
 
 func (b piAccountBinding) revision() string {
 	if b.config.path == "" {
-		return b.profile
+		return ""
 	}
-	return b.config.fingerprint() + b.profile
+	return b.config.fingerprint() + b.profile.settings + b.profile.auth
 }

@@ -75,6 +75,10 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		return r, piAccountUnavailable
 	}
 	account := binding.piAccount
+	verifier := req.NativeScope == nil && strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath)
+	if verifier && account.profile != (piProfile{}) {
+		account.profile.auth = piProfileRevision(account.source).auth
+	}
 	if !account.current() {
 		r.Reason = piConfigChanged.Message
 		return r, piConfigChanged
@@ -85,10 +89,10 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			return r, domain.Invalid
 		}
 		account, err = nativePiAccount(binding, req)
-	} else if strings.HasSuffix(req.MCPURL, domain.VerifierMCPPath) {
+	} else if verifier {
 		model, err = binding.verifierModel(ctx, req.Model)
 	} else if !binding.accountReady {
-		model = account.alternateModel(req.Model)
+		model = binding.alternateModel(req.Model)
 		if account.source == "" || !model.Valid() {
 			err = piAccountUnavailable
 		}
@@ -100,7 +104,9 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 		}
 		return r, err
 	}
-	if !model.Valid() && req.Model != "" && !account.model.MatchesReference(req.Model) && binding.accountReady {
+	override := !model.Valid() && req.Model != "" && !account.model.MatchesReference(req.Model, binding.piModels) && binding.accountReady
+	resolveAtLaunch := override && !req.OrdinaryKernel && req.NativeScope == nil && account.config.path == ""
+	if override && !resolveAtLaunch {
 		model, err = binding.verifierModel(ctx, req.Model)
 		if err != nil {
 			r.Reason = err.Error()
@@ -247,7 +253,11 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 			}
 			r.Process = run.identity
 		}
-		state, err = run.verifiedState(req, account.model)
+		state, err = run.verifiedState(ctx, req, account.model, resolveAtLaunch)
+		if err == nil && resolveAtLaunch {
+			account.model = state.model()
+			account.api, account.baseURL = "", ""
+		}
 		if err == nil {
 			gateway, err = account.localGateway(state.Model.API, state.Model.BaseURL, false)
 		}
@@ -369,7 +379,7 @@ func (p *Provider) executePiWithNativeOptions(ctx context.Context, binary domain
 	return r, err
 }
 
-func (r *piRun) verifiedState(req domain.RunRequest, checkedModel domain.PiModel) (piState, error) {
+func (r *piRun) verifiedState(ctx context.Context, req domain.RunRequest, checkedModel domain.PiModel, resolveAtLaunch bool) (piState, error) {
 	state, err := readPiState(r.wire)
 	if err != nil {
 		return state, err
@@ -378,10 +388,21 @@ func (r *piRun) verifiedState(req domain.RunRequest, checkedModel domain.PiModel
 		(req.NativeSessionID != "" && state.SessionID != req.NativeSessionID) {
 		return state, protocolError
 	}
-	if !checkedModel.Valid() || state.model() != checkedModel {
+	binding := r.scope.binding
+	model := state.model()
+	if !model.Valid() {
 		return state, piModelMismatch
 	}
-	return state, r.scope.binding.check()
+	if resolveAtLaunch {
+		if !model.MatchesReference(req.Model, binding.piModels) {
+			return state, piModelMismatch
+		}
+		return state, binding.checkPiModelAccount(ctx, model)
+	}
+	if model != checkedModel {
+		return state, piModelMismatch
+	}
+	return state, binding.check()
 }
 
 func (b *executableBinding) checkPiModelAccount(ctx context.Context, model domain.PiModel) error {
