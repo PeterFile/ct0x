@@ -318,6 +318,17 @@ async page => {
     await terminal.waitFor({ state: "hidden" });
     if (!(await more.evaluate(element => document.activeElement === element))) throw new Error("closing channel tools lost keyboard focus");
   }
+  const shortcut = page.getByRole("combobox", { name: "发送快捷键", exact: true });
+  const initialShortcut = await shortcut.inputValue();
+  for (const [width, height] of [[1440, 490], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const value of ["enter", "modifier"]) {
+      await shortcut.selectOption(value);
+      const documentHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+      if (documentHeight > height) throw new Error(`发送快捷键 ${value} 使 ${width}×${height} 的页面增高到 ${documentHeight}`);
+    }
+  }
+  await shortcut.selectOption(initialShortcut);
   await showTasks();
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
   await input.waitFor();
