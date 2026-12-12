@@ -25,7 +25,7 @@ async page => {
   const running = page.getByRole("region", { name: "当前运行" });
   await running.getByText("先核对导出路径").waitFor();
   await timeline.getByText("请回复一条导出进度样本", { exact: true }).waitFor();
-  await timeline.getByText("正在处理", { exact: true }).waitFor();
+  await timeline.getByText("消息处理中", { exact: true }).waitFor();
   await running.getByText("进行中", { exact: true }).waitFor();
   await running.getByText("bash", { exact: true }).waitFor();
   await running.getByText("go test", { exact: true }).waitFor();
@@ -37,7 +37,7 @@ async page => {
   await input.fill(queuedText);
   await input.press("Enter");
   await queued.getByText("已交给 导出开发，排队中", { exact: true }).waitFor();
-  await timeline.getByText("正在处理", { exact: true }).waitFor();
+  await timeline.getByText("消息处理中", { exact: true }).waitFor();
   const queuedOrder = await timeline.innerText();
   if (!/请回复一条导出进度样本[\s\S]*先核对导出路径[\s\S]*go test[\s\S]*请接着确认旧版 CSV 的列名/.test(queuedOrder)) {
     throw new Error("后发的排队消息改变了先前工具活动的顺序");
@@ -83,6 +83,7 @@ async page => {
   if (await queued.count() !== 1 || await queuedReply.count() !== 1) throw new Error("重连后排队消息或回复重复");
   await timeline.getByText("go test", { exact: true }).waitFor();
   if (await timeline.getByText("go test", { exact: true }).count() !== 1) throw new Error("final reply appeared more than once");
+  if (await timeline.getByText("先核对导出路径").count()) throw new Error("正式回复未替换临时文字");
   await page.screenshot({ path: "chat-sse-reconnected.png" });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await timeline.getByRole("button", { name: "复制代码", exact: true }).press("Enter");
@@ -127,6 +128,10 @@ async page => {
   const taskList = page.getByRole("region", { name: "任务列表", exact: true });
   await showTasks();
   await taskList.getByRole("button", { name: `${csvRequest} · 已提交`, exact: true }).waitFor();
+  await timeline.getByText("任务已提交，等待验收", { exact: true }).waitFor();
+  await timeline.getByText("独立验证结果未知", { exact: true }).waitFor();
+  await timeline.getByText("本轮运行结束", { exact: true }).last().waitFor();
+  if (await timeline.getByText("用户已接纳", { exact: true }).count()) throw new Error("任务提交时已显示用户接纳");
   await page.screenshot({ path: "task-submitted.png" });
   await taskList.getByRole("button", { name: `${csvRequest} · 已提交`, exact: true }).click();
   const taskDetail = page.getByRole("region", { name: "任务详情", exact: true });
@@ -151,6 +156,8 @@ async page => {
   await verification.getByRole("button", { name: "记录独立验证" }).click();
   await verification.getByText(evidence, { exact: true }).waitFor();
   await taskDetail.getByText("尚无人工验收。", { exact: true }).waitFor();
+  await timeline.getByText("独立验证通过", { exact: true }).waitFor();
+  await timeline.getByText("任务已提交，等待验收", { exact: true }).waitFor();
   await verification.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "task-verification.png" });
   await taskDetail.getByText("任务内协作", { exact: true }).click();
@@ -164,8 +171,8 @@ async page => {
   await page.screenshot({ path: "task-origin.png" });
   await input.fill("");
 
-  await page.getByRole("button", { name: "待我决定", exact: true }).click();
-  const inbox = page.getByRole("region", { name: "待我决定", exact: true });
+  await page.getByRole("button", { name: "待我处理", exact: true }).click();
+  const inbox = page.getByRole("region", { name: "待我处理", exact: true });
   const review = inbox.getByRole("article").filter({ hasText: csvSummary });
   await review.getByRole("heading", { name: "请验收此项交付", exact: true }).waitFor();
   const reviewNote = "已核对旧版 CSV 列名和顺序";
@@ -179,6 +186,7 @@ async page => {
   await page.getByRole("button", { name: "聊天", exact: true }).click();
   await showTasks();
   await taskList.getByRole("button", { name: `${csvRequest} · 已接纳`, exact: true }).waitFor();
+  await timeline.getByText("用户已接纳", { exact: true }).waitFor();
   await page.screenshot({ path: "task-accepted.png" });
   await taskList.getByRole("button", { name: `${csvRequest} · 已接纳`, exact: true }).press("Enter");
   await results.press("Enter");
@@ -188,6 +196,12 @@ async page => {
   await accepted.scrollIntoViewIfNeeded();
   await page.screenshot({ path: "task-accepted-receipt.png" });
   await page.getByRole("button", { name: "关闭详情", exact: true }).click();
+  await page.reload();
+  await timeline.getByText("用户已接纳", { exact: true }).waitFor();
+  await timeline.getByText("独立验证通过", { exact: true }).waitFor();
+  if (await timeline.getByRole("button", { name: "查看关联任务", exact: true }).count() !== 1 ||
+    await timeline.getByText("任务已提交，等待验收", { exact: true }).count()) throw new Error("刷新后验收状态或任务入口错误");
+  await page.screenshot({ path: "task-reloaded.png" });
   await page.setViewportSize({ width: 390, height: 844 });
 
   await input.fill("手机查看任务的草稿");

@@ -548,6 +548,17 @@ export interface Decision extends Scope {
   withdrawn_at?: Timestamp;
 }
 
+export interface SubmissionReceipt {
+  task_id: ID;
+  task_revision: number;
+  submission_id: ID;
+  source_message_id: ID;
+  answer_message_id?: ID;
+  answer_review?: Decision["answer_review"];
+  pending: boolean;
+  verifications: Verification["outcome"][];
+}
+
 export interface AnswerInput {
   version: number;
   text?: string;
@@ -1073,6 +1084,7 @@ export type REST = {
   & Record<`POST ${ChannelPath}/members` | `PATCH ${ChannelPath}/members/{member}`, Command<MemberInput, Member>>
   & Record<`DELETE ${ChannelPath}/members/{member}`, Command<null, Member>>
   & Record<`GET ${ChannelPath}/messages` | `GET ${ChannelPath}/history`, Query<HistoryQuery, Page<Message>>>
+  & Record<`GET ${ChannelPath}/submission-receipts`, Query<{ message_ids: string }, SubmissionReceipt[]>>
   & Record<`POST ${ChannelPath}/messages`, Command<MessageInput, MessageResult>>
   & Record<`POST ${ChannelPath}/messages/{message}/reroute`, Command<RerouteMessageInput, MessageResult>>
   & Record<`GET ${ChannelPath}/policy`, Response<Policy>>

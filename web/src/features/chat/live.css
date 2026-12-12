@@ -8,16 +8,18 @@
   overflow-wrap: anywhere;
 }
 
-.live-run:hover { background: var(--color-hover); }
-.live-run header, .live-actions, .live-actions button, .live-status, .live-successes summary {
+.live-run:is(:hover, :focus-within) { background: var(--color-hover); }
+.live-run > .avatar-art { margin-top: 2px; }
+.live-run header, .live-progress, .live-actions, .live-actions button, .live-status, .live-successes summary {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.live-run header { flex-wrap: wrap; row-gap: 2px; }
+.live-run header, .live-progress { flex-wrap: wrap; row-gap: 2px; }
+.live-progress p { flex-basis: 100%; }
 .live-run time, .live-run header .live-status { font-size: var(--text-meta); }
-.live-run time { margin-inline-start: 2px; }
-.live-actions { margin-inline-start: auto; flex-wrap: wrap; gap: 2px; }
+.live-run time { margin-inline-start: 2px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.live-actions { flex-wrap: wrap; gap: 2px; }
 .live-actions button {
   color: var(--color-muted);
   background: transparent;
@@ -29,12 +31,14 @@
   gap: 3px;
 }
 .live-actions button:hover:not(:disabled) { background: var(--color-selected); color: var(--color-heading); }
-.live-actions button:last-child:hover:not(:disabled) { color: var(--color-danger); }
+.live-actions button:first-child:hover:not(:disabled) { color: var(--color-danger); }
 
 .live-status, .live-progress p { color: var(--color-muted); font-size: var(--text-small); }
 .live-run:is([data-state="failed"], [data-state="failed_reconciled"], [data-state="not_started"], [data-state="truncated"]) .live-status,
 .live-tool[data-state="failed"], .live-tool[data-state="failed"] > span { color: var(--color-danger); }
-.live-tool[data-state="succeeded"] > span, .live-run[data-state="succeeded"] .live-status { color: var(--color-success); }
+.live-tool[data-state="succeeded"] > span { color: var(--color-success); }
+.live-tool[data-state="pending"] > span, .live-run[data-state="cancel_requested"] .live-status { color: var(--color-waiting); }
+.live-run[data-state="unknown"] .live-status { color: var(--color-warning); }
 .live-thinking { display: inline-flex; gap: 3px; margin-inline-end: 3px; }
 .live-thinking i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 @media (prefers-reduced-motion: no-preference) {
@@ -51,9 +55,10 @@
   border-inline-start: 4px solid #42424a;
   padding-inline-start: 9px;
   font-size: var(--text-small);
-  max-width: 36rem;
+  max-width: min(100%, 36rem);
 }
 .live-tool {
+  width: fit-content;
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: baseline;

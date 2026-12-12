@@ -55,6 +55,7 @@ it.each([
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
+  fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: downstream.title } });
   fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "核对上游报告" } });
   const option = await form.findByRole<HTMLOptionElement>("option", { name: upstream.title });
@@ -84,7 +85,7 @@ it.each([
 ])("从新建任务钉选同频道的上游$name", async ({ hasArtifact }) => {
   const scope = { project_id: "project", channel_id: "channel" };
   const tasks = "/api/v1/projects/project/channels/channel/tasks";
-  const upstream = { id: "upstream", title: "原始报告", status: "open" };
+  const upstream = { id: "upstream", title: "原始报告", status: "submitted", revision: 2, current_submission_id: "submission-1" };
   const ref = { artifact_id: "report", version_id: "v1" };
   const first = { id: "submission-1", summary: "最初版本", task_revision: 2, ...(hasArtifact && { artifacts: [ref] }) };
   const second = { id: "submission-2", summary: "修改版", task_revision: 3, ...(hasArtifact && { artifacts: [{ ...ref, version_id: "v2" }] }) };
@@ -92,6 +93,7 @@ it.each([
     if (options?.method === "POST") return { id: "downstream" };
     if (path === tasks) return { items: [upstream], next_cursor: "older" };
     if (path === tasks + "?before=older") return { items: [{ id: "older", title: "旧任务", status: "open" }] };
+    if (path === tasks + "/upstream") return upstream;
     if (path === tasks + "/upstream/submissions") return { items: [second, first] };
     if (path === tasks + "/downstream") return { id: "downstream", title: "下游检查", status: "open" };
     return { items: [] };
@@ -99,6 +101,7 @@ it.each([
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
+  fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "下游检查" } });
   fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "保留第一版" } });
   const upstreamOption = await form.findByRole("option", { name: "原始报告" });

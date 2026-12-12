@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"agentworkspace/internal/domain"
 )
@@ -65,14 +66,31 @@ func restRoutes(s domain.Service) []Route {
 		read(channelByNamePath, "", func(q request) (domain.Channel, error) {
 			return s.ChannelByName(q.ctx, q.id("project"), q.r.PathValue("name"))
 		}),
-		read(channelPath+"/members", pageFields, func(q request) (domain.Page[domain.Member], error) {
-			return s.Members(q.ctx, q.scope, q.page)
+		read(channelPath+"/members", pageFields+" include_left", func(q request) (domain.Page[domain.Member], error) {
+			switch q.query.Get("include_left") {
+			case "", "false":
+				return s.Members(q.ctx, q.scope, q.page)
+			case "true":
+				return s.MemberDirectory(q.ctx, q.scope, q.page)
+			default:
+				return domain.Page[domain.Member]{}, domain.Invalid
+			}
 		}),
 		read(messagesPath, pageFields+" q message_id after_sequence", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
 		}),
 		read(channelPath+"/history", pageFields+" q message_id after_sequence", func(q request) (domain.Page[domain.Message], error) {
 			return s.History(q.ctx, q.scope, q.history)
+		}),
+		read(channelPath+"/submission-receipts", "message_ids", func(q request) ([]domain.SubmissionReceipt, error) {
+			var ids []domain.ID
+			for id := range strings.SplitSeq(q.query.Get("message_ids"), ",") {
+				if len(ids) == 50 || id == "" || !bounded(id, 256) {
+					return nil, domain.Invalid
+				}
+				ids = append(ids, domain.ID(id))
+			}
+			return s.SubmissionReceipts(q.ctx, q.scope, ids)
 		}),
 		read(channelPath+"/policy", "", func(q request) (domain.Policy, error) {
 			return s.Policy(q.ctx, q.scope)

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../Icon";
-import { Avatar } from "../../Avatar";
+import { Avatar, MemberName } from "../../Avatar";
+import type { TaskDrafts } from "./task-draft";
 import type { ArtifactRef, Decision, ErrorResponse, Member, Page, Scope, Task } from "../../api/types";
 
 type MessageOrigin = { project_id: string; channel_id: string; message_id: string };
@@ -16,7 +17,9 @@ export interface PanelContext {
   scope?: Scope;
   terminalLocation?: string;
   members: Member[];
+  loadingMembers?: boolean;
   focusedTask?: string;
+  taskDrafts?: TaskDrafts;
   onDiscussTask?: (task: Pick<Task, "id" | "title">) => void;
   focusedDecision?: string;
   previewDecision?: Decision;
@@ -84,8 +87,8 @@ export function useRead<T>(context: PanelContext, path?: string) {
   return { data: result?.path === path ? result?.data : undefined, error: error?.path === path ? error?.text : undefined };
 }
 
-export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string) {
-  const [page, setPage] = useState<{ path: string; before: string }>();
+export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string, initialBefore?: string) {
+  const [page, setPage] = useState(initialBefore ? { path, before: initialBefore } : undefined);
   const before = page?.path === path ? page.before : undefined;
   const currentPath = before ? path + (path.includes("?") ? "&" : "?") + "before=" + id(before) : path;
   const result = useRead<Result>(context, currentPath);
@@ -97,7 +100,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
       {cursor && <button type="button" onClick={() => setPage({ path, before: cursor })}>下一页</button>}
     </div>
   ) : null;
-  return { data, error: result.error, controls, first: () => setPage(undefined) };
+  return { data, error: result.error, controls, before, first: () => setPage(undefined) };
 }
 
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
@@ -212,7 +215,7 @@ export function RecordAuthor({ members, id, at, label }: { members: Member[]; id
   const user = id === "user";
   return <header className="ops-author">
     <Avatar id={id} kind={user ? "user" : "member"} size={28} />
-    <strong>{user ? "本地用户" : members.find(member => member.id === id)?.name || "成员不可见"}</strong>
+    <MemberName id={user ? undefined : id} distinguish>{user ? "本地用户" : members.find(member => member.id === id)?.name || "成员不可见"}</MemberName>
     <small>{label}</small>
     {at && <time title={at} dateTime={at}>{new Date(at).toLocaleString("zh-CN")}</time>}
   </header>;

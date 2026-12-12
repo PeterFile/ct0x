@@ -42,7 +42,7 @@ export type LivePart = { order: number; at: number } & (
   | { kind: "text"; value: string }
   | { kind: "tool"; tool: LiveTool }
   | { kind: "phase" }
-  | { kind: "receipt"; reason?: string }
+  | { kind: "receipt"; reason?: string; discardedText: boolean }
 );
 
 export type LiveRunActivity = Pick<Frame, "turn_id" | "attempt_id" | "sequence" | "phase" | "state"> & {
@@ -156,7 +156,8 @@ function nextParts(previous: LiveRunActivity | undefined, frame: Frame, order: n
     const parts = previous?.parts.filter(part => part.kind === "tool" && (part.tool.state === "failed" ||
       (frame.state !== "succeeded" && part.tool.state === "succeeded"))) ?? [];
     const reason = frame.reason && !/[\/\\\p{Cc}]/u.test(frame.reason) ? frame.reason : undefined;
-    parts.push({ ...position(), kind: "receipt", reason });
+    const discardedText = previous?.parts.some(part => part.kind === "text" || (part.kind === "receipt" && part.discardedText)) ?? false;
+    parts.push({ ...position(), kind: "receipt", reason, discardedText });
     return parts;
   }
 

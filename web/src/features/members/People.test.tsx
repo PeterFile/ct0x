@@ -52,3 +52,37 @@ it("编辑模板时分别保存工具权限和所需目录授权", async () => {
   expect(init.method).toBe("PUT");
   expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["read_channel", "search_history"], permission_requirements: ["read_write"] });
 });
+
+it("成员操作按键盘顺序打开、取消移出并返回同一人，已退出成员不显示操作", () => {
+  const member: Member = {
+    project_id: "p", channel_id: "c", id: "a", name: "蓝鲸", role: "开发", status: "active", join_kind: "manual", created_at,
+  };
+  render(<Members path="/channel" providers={[]} profiles={[]} onMutation={vi.fn()} onMention={vi.fn()}
+    members={[{ ...member, id: "b", name: "林青", status: "left" }, member]} />);
+  expect(screen.queryByRole("button", { name: /成员操作 林青/ })).toBeNull();
+  const trigger = screen.getByRole("button", { name: /成员操作 蓝鲸/ });
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const edit = screen.getByRole("menuitem", { name: /编辑蓝鲸/ });
+  expect(edit).toHaveFocus();
+  fireEvent.keyDown(edit, { key: "ArrowDown" });
+  const remove = screen.getByRole("menuitem", { name: /将蓝鲸移出频道/ });
+  expect(remove).toHaveFocus();
+  fireEvent.keyDown(remove, { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("menuitem", { name: /将蓝鲸移出频道/ }));
+  expect(screen.getByText("确认将蓝鲸移出频道？")).toBeVisible();
+  const cancel = screen.getByRole("button", { name: "取消" });
+  expect(cancel).toHaveFocus();
+  fireEvent.click(cancel);
+  expect(trigger).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "确认移出蓝鲸" })).toBeNull();
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("menuitem", { name: /编辑蓝鲸/ }));
+  const name = screen.getByRole("textbox", { name: "名称" });
+  expect(name).toHaveFocus();
+  expect(name).toHaveValue("蓝鲸");
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  expect(screen.getByRole("button", { name: /成员操作 蓝鲸/ })).toHaveFocus();
+});

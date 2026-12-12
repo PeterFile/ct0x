@@ -14,7 +14,7 @@ export interface AppShellProps {
   pageId?: string;
   title: string;
   status: "connecting" | "live" | "offline";
-  narrow: boolean;
+  layout: "single" | "split" | "full";
   navigation: readonly ShellNavigation[];
   notice?: ReactNode;
   onNavigate: (id: string) => void;

@@ -98,9 +98,13 @@ async page => {
   if (answer.status() !== 202 || (await answer.json()).state !== "cancel_requested") throw new Error("停止请求未确认");
   const pending = running.getByText("等待停止回执", { exact: true });
   await pending.waitFor();
-  if (await page.getByText("已停止", { exact: true }).count()) throw new Error("终态回执前已显示停止");
+  if (await page.getByText(/已停止/).count()) throw new Error("终态回执前已显示停止");
   await capture("13-waiting-receipt", ["等待停止回执", ...continued, extra]);
-  await advance("14-stopped", "已停止", ["运行测试", "go test ./...", "失败", "已停止"]);
+  const stopped = "已停止，未完成的回复未发送";
+  await advance("14-stopped", stopped, ["运行测试", "go test ./...", "失败", stopped]);
+  for (const text of [introduction, "表头一致，测试未通过。", extra]) {
+    if (await timeline.getByText(text).count()) throw new Error("停止后仍显示临时文字");
+  }
   if (await pending.isVisible() || await stop.isVisible()) throw new Error("停止后仍显示等待回执或停止操作");
   return { result: "activity-flow-e2e passed", messageY };
 }

@@ -245,7 +245,9 @@ it("collapses only adjacent successful tools and keeps failures and active work 
 it("waits for a closed receipt after cancellation, even as another run interleaves", async () => {
   const send = liveRun();
   const onSteer = vi.fn();
-  const fetch = vi.fn().mockResolvedValue(Response.json({ state: "cancel_requested" }, { status: 202 }));
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ state: "cancel_requested" }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ ...scope, id: "t1", member_id: "m1", state: "aborted" }));
   vi.stubGlobal("fetch", fetch);
   const activity = send(1, { text: "尚未完成", steerable: true, attempt_id: "attempt-1" });
   const { rerender } = render(<LiveActivity {...props} onSteer={onSteer} steerEnabled activity={activity} />);
@@ -257,14 +259,93 @@ it("waits for a closed receipt after cancellation, even as another run interleav
   send(1, { turn_id: "t2", text: "另一个成员" });
   rerender(<LiveActivity {...props} onSteer={onSteer} activity={send(2, { text: "继续", steerable: true })} />);
   expect(screen.getByText("等待停止回执")).toBeVisible();
-  expect(screen.queryByText("已停止")).toBeNull();
+  expect(screen.queryByText(/已停止/)).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("button", { name: "补充到当前回复" })).toBeNull();
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
-  send(3, { state: "cancel_requested" });
+  rerender(<LiveActivity {...props} fresh={false} activity={send(3, { state: "cancel_requested" })} />);
+  expect(screen.getByText("等待停止回执")).toBeVisible();
+  expect(screen.queryByText(/已停止/)).toBeNull();
   send(4, { closed: true, state: "aborted" });
   rerender(<LiveActivity {...props} activity={send(5, { state: "running", text: "迟到" })} />);
-  expect(screen.getByText("已停止")).toBeVisible();
+  expect(await screen.findByText("已停止，未完成的回复未发送")).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith("/api/v1/me/agent-runs/t1", expect.objectContaining({ method: "GET" }));
+  expect(fetch).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("region", { name: "当前运行" })).not.toHaveTextContent(/等待停止回执|尚未完成|迟到/);
+});
+
+it.each([
+  { reply_message_id: "formal" },
+  { reply: { id: "formal" } },
+  { messages: [{ id: "sent-by-tool" }] },
+  { activity_next_cursor: "next" },
+  { id: "another-turn" },
+  { channel_id: "another-channel" },
+  { member_id: "someone-else" },
+  { state: "running" },
+])("不凭部分或不匹配的停止记录断定回复未发送 %j", async record => {
+  const send = liveRun();
+  send(1, { text: "草拟的结论", tools: [{ ...read, state: "failed" }] });
+  const activity = send(2, { closed: true, state: "aborted" });
+  const fetch = vi.fn().mockResolvedValue(Response.json({ ...scope, id: "t1", member_id: "m1", state: "aborted", ...record }));
+  vi.stubGlobal("fetch", fetch);
+  await act(async () => { render(<LiveActivity {...props} activity={activity} />); });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const published = "reply_message_id" in record || "reply" in record || "messages" in record;
+  expect(screen.getByRole("status").textContent).toBe(published ? "已停止，本轮已有消息发出" : "已停止");
+  expect(screen.getByRole("article")).not.toHaveTextContent(/未发送|草拟的结论/);
+  expect(screen.getByText("失败")).toBeVisible();
+});
+
+it("停止后无法核对正式记录时只展示已确认的终态", async () => {
+  const send = liveRun();
+  send(1, { text: "待核对" });
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+  await act(async () => {
+    render(<LiveActivity {...props} activity={send(2, { closed: true, state: "aborted" })} />);
+  });
+  expect(screen.getByRole("status")).toHaveTextContent(/^已停止$/);
+  expect(screen.queryByText("待核对")).toBeNull();
+});
+
+it("停止请求已受理但运行正常完成时按最终回执展示", async () => {
+  const send = liveRun();
+  const fetch = vi.fn().mockResolvedValue(Response.json({ state: "cancel_requested" }, { status: 202 }));
+  vi.stubGlobal("fetch", fetch);
+  const { rerender } = render(<LiveActivity {...props} activity={send(1, { text: "还在回复" })} />);
+  fireEvent.click(screen.getByRole("button", { name: "停止运行" }));
+  await screen.findByText("等待停止回执");
+  rerender(<LiveActivity {...props} activity={send(2, { closed: true, state: "succeeded" })} />);
+  expect(screen.getByRole("status")).toHaveTextContent("本轮运行结束");
+  expect(screen.getByRole("article")).not.toHaveTextContent(/已停止|还在回复|未发送/);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("对账确认停止后才说明未完成的回复，重复回执不触发重查", async () => {
+  const send = liveRun();
+  const fetch = vi.fn().mockResolvedValue(Response.json({ ...scope, id: "t1", member_id: "m1", state: "aborted_after_crash" }));
+  vi.stubGlobal("fetch", fetch);
+  send(1, { text: "第一段" });
+  const { rerender } = render(<LiveActivity {...props} activity={send(2, { closed: true, state: "unknown" })} />);
+  expect(screen.getByRole("status")).toHaveTextContent("运行结果待核对");
+  expect(fetch).not.toHaveBeenCalled();
+  const terminal = { closed: true, state: "aborted_after_crash" };
+  rerender(<LiveActivity {...props} activity={send(3, terminal)} />);
+  expect(await screen.findByText("已停止，未完成的回复未发送")).toBeVisible();
+  rerender(<LiveActivity {...props} activity={send(3, terminal)} />);
+  expect(screen.getAllByRole("status")).toHaveLength(1);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("没有展示临时文字的停止回执不读取历史运行详情", () => {
+  const send = liveRun();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  send(1, { phase: "thinking" });
+  render(<LiveActivity {...props} activity={send(2, { closed: true, state: "aborted", text: "没有显示的文本" })} />);
+  expect(screen.getByRole("status")).toHaveTextContent(/^已停止$/);
+  expect(screen.queryByText("没有显示的文本")).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("keeps a single reconciled receipt and drops terminal text, private fields and stale updates", () => {
@@ -285,7 +366,7 @@ it("keeps a single reconciled receipt and drops terminal text, private fields an
   const other = liveRun();
   other(1, { text: "完成的消息" });
   rerender(<LiveActivity {...props} activity={other(2, { closed: true, state: "succeeded", text: "完", phase: "responding" })} />);
-  expect(screen.getByRole("status")).toHaveTextContent("已完成");
+  expect(screen.getByRole("status")).toHaveTextContent("本轮运行结束");
   expect(screen.queryByText("完成的消息")).toBeNull();
   expect(screen.queryByText("完")).toBeNull();
 });
@@ -297,9 +378,9 @@ it("retires ordinary success on the next turn without hiding previous tool failu
   send(1, { turn_id: "t2", tools: [{ ...read, summary: "go test", state: "succeeded" }] });
   const { rerender } = render(<LiveActivity {...props} activity={send(2, { turn_id: "t2", closed: true, state: "succeeded" })} />);
   expect(screen.queryByText("go test")).toBeNull();
-  expect(screen.getAllByText("已完成")).toHaveLength(2);
+  expect(screen.getAllByText("本轮运行结束")).toHaveLength(2);
   rerender(<LiveActivity {...props} activity={send(1, { turn_id: "t3", phase: "thinking" })} />);
-  expect(screen.getByText("已完成")).toBeVisible();
+  expect(screen.getByText("本轮运行结束")).toBeVisible();
   expect(screen.getByText("失败")).toBeVisible();
   expect(screen.getByText("正在思考")).toBeVisible();
 });
@@ -334,7 +415,9 @@ it("后发的排队消息接在已有工具之后，下一段流式回复保留�
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
   const ended = applyLiveActivity(next, JSON.stringify({ ...frame, state: "succeeded", closed: true, sequence: 3 }), "p1", "c1", undefined, 5);
   rerender(<LiveActivity {...props} history={[...history, { at: 6, text: "正式答复" }]} activity={ended}>{renderRow}</LiveActivity>);
-  expect(screen.queryByText("已完成")).toBeNull();
+  expect(screen.queryByText("本轮运行结束")).toBeNull();
+  expect(screen.queryByText("完成第一步")).toBeNull();
+  expect(screen.getAllByText("正式答复")).toHaveLength(1);
   expect(screen.getAllByRole("article").at(-1)).toHaveTextContent("正式答复");
 });
 

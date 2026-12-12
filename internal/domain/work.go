@@ -470,6 +470,17 @@ type DecisionReviewReceipt struct {
 	Repair  bool          `json:"repair,omitempty"`
 }
 
+type SubmissionReceipt struct {
+	TaskID          ID                     `json:"task_id"`
+	TaskRevision    int64                  `json:"task_revision"`
+	SubmissionID    ID                     `json:"submission_id"`
+	SourceMessageID ID                     `json:"source_message_id"`
+	AnswerMessageID ID                     `json:"answer_message_id,omitempty"`
+	AnswerReview    *DecisionReviewReceipt `json:"answer_review,omitempty"`
+	Pending         bool                   `json:"pending"`
+	Verifications   []VerificationOutcome  `json:"verifications"`
+}
+
 type DecisionWorktree struct {
 	AttemptID ID     `json:"attempt_id"`
 	Revision  string `json:"revision"`

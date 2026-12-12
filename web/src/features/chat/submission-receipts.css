@@ -1,0 +1,16 @@
+.submission-receipt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  font-size: 0.8125rem;
+  line-height: 20px;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+.submission-receipt > :first-child { color: var(--color-text); }
+.submission-receipt > [data-review] { font-weight: var(--weight-medium); }
+.submission-receipt > [data-review="accepted"] { color: var(--color-success); }
+.submission-receipt > [data-review="rejected"], .submission-receipt[role="alert"] > span { color: var(--color-danger); }
+.submission-receipt > p { width: 100%; margin: 0; color: var(--color-text); white-space: pre-wrap; }

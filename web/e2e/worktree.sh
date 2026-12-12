@@ -40,7 +40,7 @@ trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
 click "button \"$project\""
 click "button \"$channel\""
-click 'button "待我决定"'
+click 'button "待我处理"'
 click 'button "已答回执"'
 click 'button "查看工作树变更"'
 browser run-code 'async page => {

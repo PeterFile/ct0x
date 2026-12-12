@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Avatar, identityColor } from "../../Avatar";
+import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { ApiError, api, channelPath, errorText, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest } from "../../api/client";
+import { ApiError, api, channelPath, errorText, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AnswerInput, Decision, Member, ReviewInput } from "../../api/types";
 import { Data, TechnicalFacts, usePage, useWrite } from "../operations/shared";
@@ -17,6 +17,12 @@ const initial = { text: "", option: "", member: "", permanent: false };
 const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
 const WorktreeReviewDialog = lazy(() => import("../operations/WorktreeReviewDialog"));
 const receiptTime = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "medium" });
+
+export function pendingDecisionAnswer(decision: Decision, writes: Write[]) {
+  const path = getAnswerPath(decision.id);
+  return writes.find(write => write.method === "POST" && write.path === path &&
+    (write.body as AnswerInput | undefined)?.version === decision.version);
+}
 
 function reviewLabel(review: NonNullable<Decision["answer_review"]>) {
   return reviewLabels[review.repair ? "repair" : review.outcome];
@@ -54,7 +60,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
   const choices = useCatalog<Member>(choosing && !members && decision.channel_id ? `${channelPath(decision)}/members` : "", decision.version);
   const available = (members ?? choices.data)?.filter(member => member.status === "active");
   const path = getAnswerPath(decision.id);
-  const pending = pendingWrites().find(write => write.path === path && write.method === "POST");
+  const pending = pendingDecisionAnswer(decision, pendingWrites());
   const pendingAnswer = pending?.body as AnswerInput | undefined;
   const receipt = saved ?? decision;
   const question = decision.question;
@@ -120,7 +126,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
     <div className="decision-body">
       <div className="decision-author">
         <Avatar id={decision.author_member_id || decision.id} kind={decision.author_member_id ? "member" : "system"} size={36} />
-        {author?.name && <strong style={{ color: identityColor(author.id) }}>{author.name}</strong>}
+        {author?.name && <MemberName id={author.id} distinguish>{author.name}</MemberName>}
         <span>{labels[decision.kind]}</span>
         {decision.created_at && <time dateTime={decision.created_at}>{receiptTime.format(new Date(decision.created_at))}</time>}
       </div>
@@ -205,8 +211,8 @@ function InboxWorktreeReview({ decision, worktree, request, onWrite, onClose }: 
     context={{ request, revision: decision.version, members: [] }} write={write} onClose={onClose} />;
 }
 
-export function Inbox({ items, error, revision, focused, onOrigin, onAnswer }: {
-  items?: Decision[]; error?: string; revision: number; focused?: string;
+export function Inbox({ items, count = items?.length, error, revision, focused, onOrigin, onAnswer }: {
+  items?: Decision[]; count?: number; error?: string; revision: number; focused?: string;
   onOrigin: (decision: Decision) => void; onAnswer: () => void;
 }) {
   const [answered, setAnswered] = useState(false);
@@ -216,9 +222,9 @@ export function Inbox({ items, error, revision, focused, onOrigin, onAnswer }: {
       onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} onAnswer={onAnswer} />);
   return <div className="workspace-page ws-stack decision-inbox">
     <header className="page-heading">
-      <h1><Icon name="inbox" size={24} />待我决定</h1>
+      <h1><Icon name="inbox" size={24} />待我处理</h1>
       <div className="button-row inbox-tabs" role="group" aria-label="事项状态">
-        <button aria-pressed={!answered} onClick={() => setAnswered(false)}>待处理{!!items?.length && <span aria-hidden="true">{items.length}</span>}</button>
+        <button aria-pressed={!answered} onClick={() => setAnswered(false)}>待处理{!!count && <span aria-hidden="true">{count}</span>}</button>
         <button aria-pressed={answered} onClick={() => setAnswered(true)}>已答回执</button>
       </div>
     </header>
@@ -235,21 +241,22 @@ export function Inbox({ items, error, revision, focused, onOrigin, onAnswer }: {
 
 const reminderKey = "aw:v1:decision-reminders";
 
-export function useDecisionReminders(items: Decision[] | undefined, inboxOpen: boolean) {
+export function useDecisionReminders(items: Decision[] | undefined, waiting: ReadonlySet<string>, inboxOpen: boolean, viewedChannel?: string) {
   const seen = useRef<Record<string, number> | undefined>(undefined);
-  const [reminders, setReminders] = useState<Record<string, number>>({});
+  const [reminders, setReminders] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => {
     if (!items) return;
-    const previous = seen.current ?? readLocal<Record<string, number> | undefined>(reminderKey, undefined);
+    const previous = readLocal(reminderKey, seen.current);
     const snapshot = Object.fromEntries(items.map(item => [item.id, item.version]));
     seen.current = snapshot;
     try { writeLocal(reminderKey, snapshot); } catch {}
-    setReminders(current => inboxOpen || !previous ? {} : Object.fromEntries(items.filter(item =>
-      current[item.id] === item.version || previous[item.id] !== item.version,
-    ).map(item => [item.id, item.version])));
-  }, [items, inboxOpen]);
+    setReminders(current => new Set(items.filter(item =>
+      previous && !waiting.has(item.id) && !inboxOpen && (!viewedChannel || channelPath(item) !== viewedChannel) &&
+      (current.has(item.id) || !Object.hasOwn(previous, item.id)),
+    ).map(item => item.id)));
+  }, [items, waiting, inboxOpen, viewedChannel]);
   return {
-    items: items?.filter(item => reminders[item.id] === item.version) ?? [],
-    dismiss: () => setReminders({}),
+    items: items?.filter(item => reminders.has(item.id)) ?? [],
+    dismiss: () => setReminders(new Set()),
   };
 }
