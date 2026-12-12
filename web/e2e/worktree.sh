@@ -40,7 +40,7 @@ trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
 click "button \"$project\""
 click "button \"$channel\""
-click 'button "待我处理"'
+click 'button "收件箱"'
 click 'button "已答回执"'
 click 'button "查看工作树变更"'
 browser run-code 'async page => {
@@ -61,7 +61,7 @@ browser run-code 'async page => {
 }' > "$evidence/inbox-worktree-receipt.txt"
 rg -q 'inbox worktree patch passed' "$evidence/inbox-worktree-receipt.txt"
 rg -q '^\+new contents' "$evidence/inbox-worktree.patch"
-click 'button "聊天"'
+click 'button "关闭收件箱"'
 click 'button "任务"'
 click "button \"${task} · 已接纳\""
 click 'generic "执行记录与工作树"'

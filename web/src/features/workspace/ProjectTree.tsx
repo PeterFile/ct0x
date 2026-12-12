@@ -6,11 +6,13 @@ import type { Channel, ChannelInput, Decision, Member, Project, ProjectInput, Sc
 import { useCatalog } from "../../api/queries";
 import { Icon } from "../../Icon";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
+import type { InboxSummary } from "../inbox/inboxData";
 import { DirectoryField } from "../directories/DirectoryField";
 
 type Props = {
   workspace?: string;
   decisions?: Decision[];
+  inbox?: InboxSummary;
   hasTaskDraft?: (path: string) => boolean;
   onMembers?: () => void;
   projects?: Project[];
@@ -30,7 +32,9 @@ type Settings =
 
 const projectColors = ["#aab6ff", "#8ad8bb", "#f4c495", "#89cdf1", "#d5b0fc", "#f5acc1"];
 
-function projectMarks(projects: Project[]) {
+export type ProjectMark = { text: string; color: string; shape: number };
+
+export function projectMarks(projects: Project[]) {
   const counts = new Map<string, number>();
   const ordered = [...projects].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   const options = ordered.map(({ id, name }) => {
@@ -42,7 +46,7 @@ function projectMarks(projects: Project[]) {
     return { id, pairs: [...pairs] };
   });
   const used = new Set<string>();
-  const marks = new Map<string, { text: string; color: string; shape: number }>();
+  const marks = new Map<string, ProjectMark>();
   for (const [index, { id, pairs }] of options.entries()) {
     const mark = pairs.find(pair => counts.get(pair) === 1) ?? pairs.find(pair => !used.has(pair)) ?? String(used.size + 1);
     used.add(mark);
@@ -55,7 +59,7 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
-export function ProjectTree({ workspace, decisions, hasTaskDraft, onMembers, projects, channels, projectId, channelId, error,
+export function ProjectTree({ workspace, decisions, inbox, hasTaskDraft, onMembers, projects, channels, projectId, channelId, error,
   onProject, onChannel, onMutation, onDeleted }: Props) {
   const marks = useMemo(() => projectMarks(projects ?? []), [projects]);
   const counts = useMemo(() => {
@@ -209,16 +213,18 @@ export function ProjectTree({ workspace, decisions, hasTaskDraft, onMembers, pro
   function renderChannel(channel: Channel) {
     const path = channelLocation(channel);
     const count = counts.get(channel.id) ?? 0;
+    const unread = inbox?.byPath.get(path)?.unread ?? 0;
     const chatDraft = chatDrafts.has(channel.id);
     const taskDraft = hasTaskDraft?.(path);
     const archived = Boolean(current?.archived_at || channel.archived_at);
-    const description = [archived && "已归档", count && `${count} 项待决`, chatDraft && "聊天草稿", taskDraft && "任务草稿"].filter(Boolean).join("，");
+    const description = [archived && "已归档", unread && `${unread} 条未读`, count && `${count} 项待决`, chatDraft && "聊天草稿", taskDraft && "任务草稿"].filter(Boolean).join("，");
     return <div className="tree-scope-row" key={channel.id} data-selected={channel.id === channelId} data-pending={count > 0}>
       <button type="button" className="tree-channel" aria-current={channel.id === channelId ? "page" : undefined}
         aria-label={channel.name} aria-description={description || undefined} title={description ? `${channel.name} · ${description}` : channel.name}
         onClick={() => onChannel(channel.project_id, channel.id)}>
         <Icon name={archived ? "archive" : "hash"} size={20} /><span>{channel.name}</span>
         {(chatDraft || taskDraft) && <small className="channel-draft">草稿</small>}
+        {unread > 0 && <small className="inbox-unread" title={`${unread} 条未读`}>{unread}</small>}
         {count > 0 && <small className="notification-count">{count}</small>}
       </button>
       <button type="button" className="icon-button channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} title="频道设置"
@@ -230,10 +236,11 @@ export function ProjectTree({ workspace, decisions, hasTaskDraft, onMembers, pro
 
   function projectIcon(project: Project) {
     const mark = marks.get(project.id)!;
+    const unread = inbox?.projects.get(project.id);
     return <button type="button" key={project.id} className="project-icon" aria-label={project.name} data-shape={mark.shape}
-      title={project.name} aria-current={project.id === projectId ? "page" : undefined}
+      aria-description={unread ? `${unread} 条未读` : undefined} title={project.name} aria-current={project.id === projectId ? "page" : undefined}
       style={{ backgroundColor: mark.color }} onClick={() => { setFolded(false); onProject(project.id); }}>
-      {mark.text}
+      {mark.text}{!!unread && <span className="inbox-unread">{unread}</span>}
     </button>;
   }
 

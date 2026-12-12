@@ -1,0 +1,90 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { pendingWrites } from "../../api/client";
+import type { InboxChannel } from "../../api/types";
+import { stubDialogMethods } from "../../test/dialog";
+import { Inbox } from "./Inbox";
+import { summarizeInbox } from "./inboxData";
+
+stubDialogMethods();
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+const first = { project_id: "p1", project_name: "支付", channel_id: "c1", channel_name: "日常", unread: 1, mentions: 0, through_message_id: "a" };
+const other = { ...first, project_id: "p2", project_name: "结算", through_message_id: "b" };
+const button = (name: string) => screen.getByRole("button", { name });
+
+function panel(channels: InboxChannel[], revision = 1, onJump = vi.fn(), onRead = vi.fn()) {
+  return <Inbox summary={summarizeInbox(channels)} count={0} items={[]} waiting={new Set()} loading={false}
+    revision={0} messageRevision={revision} onClose={vi.fn()} onJump={onJump} onAnswer={vi.fn()} onOrigin={vi.fn()} onRead={onRead} />;
+}
+
+it("同名频道独立展开，只在需要时读取预览，并在后台消息到达后保持展开", async () => {
+  const reads: string[] = [];
+  const jump = vi.fn();
+  vi.stubGlobal("fetch", async (url: string) => {
+    reads.push(url);
+    return Response.json({ items: [{
+      id: "b", sequence: 5, sender_name: "夏", sender_id: "agent", source_kind: "member", created_at: "2026-12-01T04:01:00Z",
+      content: "**原文**", reply_to_message_id: "quoted", quote_excerpt: "引用说明",
+    }] });
+  });
+  const mounted = render(panel([first, other], 1, jump));
+  expect(reads).toEqual([]);
+  fireEvent.click(button("提及"));
+  expect(screen.getByText("暂无未读提及")).toBeVisible();
+  fireEvent.click(button("未读消息"));
+  fireEvent.click(button("结算 / 日常"));
+  expect(await screen.findByText("原文")).toBeVisible();
+  expect(screen.getByText("夏")).toBeVisible();
+  expect(screen.getByText("原文").tagName).toBe("STRONG");
+  expect(reads).toEqual(["/api/v1/projects/p2/channels/c1/inbox?limit=10&mentions=false"]);
+  mounted.rerender(panel([{ ...other, unread: 2, through_message_id: "c" }, first], 2, jump));
+  expect(button("结算 / 日常")).toHaveAttribute("aria-expanded", "true");
+  expect(button("支付 / 日常")).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(button("查看原消息"));
+  expect(jump).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p2", channel_id: "c1" }), "b");
+  fireEvent.click(button("引用说明"));
+  expect(jump).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p2", channel_id: "c1" }), "quoted");
+});
+
+it("全部已读锁定点击时的可见频道和消息 ID，失败保留待确认请求，与待决答复隔离", async () => {
+  const posts: { path: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    posts.push({ path, body: JSON.parse(String(init.body)) });
+    throw new TypeError("网络中断");
+  });
+  const mounted = render(panel([first, other]));
+  fireEvent.click(button("全部已读"));
+  mounted.rerender(panel([{ ...first, unread: 2, through_message_id: "new" }, other], 2));
+  expect(await screen.findByRole("alert")).toHaveTextContent("写入结果未知");
+  const body = { channels: [
+    { project_id: "p1", channel_id: "c1", through_message_id: "a" },
+    { project_id: "p2", channel_id: "c1", through_message_id: "b" },
+  ] };
+  expect(posts).toEqual([{ path: "/api/v1/me/inbox/read", body }]);
+  expect(pendingWrites()).toMatchObject([{ path: "/api/v1/me/inbox/read", method: "POST", body }]);
+  fireEvent.click(button("待我处理"));
+  expect(screen.getByText("暂无待决事项")).toBeVisible();
+  expect(posts).toHaveLength(1);
+});
+
+it("只标指定项目并在边界失效时刷新，提及只查询存在相应目标记录的频道", async () => {
+  const calls: string[] = [];
+  const refresh = vi.fn();
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    calls.push(url);
+    if (init.method === "POST") {
+      expect(JSON.parse(String(init.body))).toEqual({ channels: [{ project_id: "p2", channel_id: "c1", through_message_id: "b" }] });
+      return Response.json({ error: { message: "已失效" } }, { status: 412 });
+    }
+    return Response.json({ items: [] });
+  });
+  render(panel([first, { ...other, mentions: 1 }], 1, vi.fn(), refresh));
+  fireEvent.click(button("标为已读 结算 / 日常"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("已失效");
+  expect(refresh).toHaveBeenCalled();
+  expect(pendingWrites()).toEqual([]);
+  fireEvent.click(button("提及"));
+  expect(screen.queryByRole("button", { name: "支付 / 日常" })).toBeNull();
+  await waitFor(() => expect(calls).toEqual(["/api/v1/me/inbox/read", "/api/v1/projects/p2/channels/c1/inbox?limit=10&mentions=true"]));
+});

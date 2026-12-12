@@ -1,10 +1,13 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ApiError, api, channelPath, errorText, pendingWrites, projectPath, readLocal, request, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog } from "../../api/queries";
-import type { AnswerInput, Decision, Member, ReviewInput } from "../../api/types";
+import type { AnswerInput, Decision, InboxChannel, Member, Project, ReviewInput, Scope } from "../../api/types";
 import { Data, TechnicalFacts, usePage, useWrite } from "../operations/shared";
+import { projectMarks, type ProjectMark } from "../workspace/ProjectTree";
+import { groupInbox, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
+import { InboxMessages } from "./InboxMessages";
 import "./inbox.css";
 
 const labels: Record<Decision["kind"], string> = { decision: "业务决定", authorization: "授权", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
@@ -41,19 +44,27 @@ type Props = {
   members?: Member[];
   focused?: boolean;
   onOrigin?: () => void;
-  onAnswer: (receipt?: Decision) => void;
+  onOriginal?: () => void;
+  onAnswer: (receipt?: Decision, issue?: string) => void;
   request?: ApiRequest;
 };
 
-export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, request: send = request }: Props) {
+export function DecisionCard({ decision, members, focused, onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
   const localKey = `aw:v1:answer:${decision.id}:${decision.version}`;
   const [draft, setDraft] = useState(() => readLocal(localKey, initial));
+  const card = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const synchronize = (event: Event) => {
+      if (event.target !== card.current) setDraft(readLocal(localKey, initial));
+    };
+    window.addEventListener(localKey, synchronize);
+    return () => window.removeEventListener(localKey, synchronize);
+  }, [localKey]);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [choosing, setChoosing] = useState(false);
   const [saved, setSaved] = useState<Decision>();
   const [reviewingWorktree, setReviewingWorktree] = useState(false);
-  const card = useRef<HTMLElement>(null);
   useEffect(() => {
     if (focused) card.current?.focus();
   }, [focused]);
@@ -76,12 +87,16 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
   const text = draft.text.trim();
   const canAnswer = authorization || experienceConfirmation ? !!selectedOption : !!(text || selectedOption || chosenMember);
   const answered = receipt.status === "answered";
-  const author = members?.find(member => member.id === decision.author_member_id);
+  const authorId = decision.author_member_id;
+  const kind = authorId === "user" ? "user" : !authorId || authorId === "platform" ? "system" : "member";
+  const author = kind === "system" ? "平台" : kind === "user" ? "你" :
+    members?.find(member => member.id === authorId)?.name || decision.author_name || "频道成员";
   const origin = [receipt.project_name ?? decision.project_name, receipt.channel_name ?? decision.channel_name].filter(Boolean).join(" / ");
 
   function update(next: typeof draft) {
     setDraft(next);
     writeLocal(localKey, next);
+    card.current?.dispatchEvent(new Event(localKey, { bubbles: true }));
   }
 
   async function answer(outcome?: ReviewInput["outcome"], repair = false) {
@@ -114,19 +129,22 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
       onAnswer(result);
     } catch (error) {
       setFailure(errorText(error));
-      if (error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) onAnswer();
+      if (error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) {
+        onAnswer(undefined, "本次答复未生效，请核对最新事项和已答回执。" + errorText(error));
+      }
     } finally { setBusy(false); }
   }
 
   return <article className="decision-card" ref={card} tabIndex={-1}>
     {(origin || onOrigin) && <header className="decision-origin">
       {origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={17} />{origin}</span>}
+      {onOriginal && <button type="button" onClick={onOriginal}>查看原消息</button>}
       {onOrigin && <button type="button" onClick={onOrigin}>{decision.status === "answered" && decision.answer_message_id ? "查看原频道答复" : "打开来源频道"}</button>}
     </header>}
     <div className="decision-body">
       <div className="decision-author">
-        <Avatar id={decision.author_member_id || decision.id} kind={decision.author_member_id ? "member" : "system"} size={36} />
-        {author?.name && <MemberName id={author.id} distinguish>{author.name}</MemberName>}
+        <Avatar id={authorId || decision.id} kind={kind} size={36} />
+        <MemberName id={kind === "member" ? authorId : undefined} distinguish>{author}</MemberName>
         <span>{labels[decision.kind]}</span>
         {decision.created_at && <time dateTime={decision.created_at}>{receiptTime.format(new Date(decision.created_at))}</time>}
       </div>
@@ -138,6 +156,7 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
         {experience.applicable_version && <><dt>适用版本</dt><dd>{experience.applicable_version}</dd></>}
         {experience.conditions && <><dt>适用条件</dt><dd>{experience.conditions}</dd></>}
       </dl>}
+      {review && !answered && <p className="decision-facts">接纳后将结束此任务。拒收时可选择发起修复。</p>}
       {question.facts && <p className="decision-facts">{question.facts}</p>}
       {question.requested_task && <dl>
         <dt>申请任务</dt><dd>{question.requested_task.title}</dd>
@@ -146,6 +165,8 @@ export function DecisionCard({ decision, members, focused, onOrigin, onAnswer, r
         {question.requested_task.workspace_write && <><dt>目录写入</dt><dd>申请目录写入</dd></>}
       </dl>}
       {!answered && !experienceConfirmation && <div className="decision-metadata">
+        <span>事项版本 {decision.version}</span>
+        {question.policy_revision !== undefined && <span>策略版本 {question.policy_revision}</span>}
         {decision.task_revision !== undefined && <span>任务版本 {decision.task_revision}</span>}
         <TechnicalFacts rows={[
           ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id],
@@ -211,32 +232,159 @@ function InboxWorktreeReview({ decision, worktree, request, onWrite, onClose }: 
     context={{ request, revision: decision.version, members: [] }} write={write} onClose={onClose} />;
 }
 
-export function Inbox({ items, count = items?.length, error, revision, focused, onOrigin, onAnswer }: {
-  items?: Decision[]; count?: number; error?: string; revision: number; focused?: string;
-  onOrigin: (decision: Decision) => void; onAnswer: () => void;
+const tabs = { unread: "未读消息", mentions: "提及", pending: "待我处理", answered: "已答回执" };
+const empty = { unread: "暂无未读消息", mentions: "暂无未读提及", pending: "暂无待决事项", answered: "暂无已答回执" };
+
+type InboxProps = {
+  items?: Decision[];
+  count: number;
+  waiting: ReadonlySet<string>;
+  error?: string;
+  revision: number;
+  messageRevision: number;
+  summary: InboxSummary;
+  projects?: Project[];
+  loading: boolean;
+  messageError?: string;
+  focused?: string;
+  onOrigin: (decision: Decision) => void;
+  onJump: (scope: Scope, message: string) => void;
+  onAnswer: Props["onAnswer"];
+  feedback?: ReactNode;
+  onRead: () => void;
+  onClose: () => void;
+};
+
+export function InboxTrigger({ count, summary, open, onOpen }: {
+  count: number; summary: InboxSummary; open: boolean; onOpen: () => void;
 }) {
-  const [answered, setAnswered] = useState(false);
-  const receipts = usePage<Decision>({ members: [], request, revision }, answered ? `${api}/me/pending-decisions?status=answered` : "");
-  const cards = (decisions?: Decision[]) => decisions?.map(decision =>
-    <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision} focused={focused === decision.id}
-      onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} onAnswer={onAnswer} />);
-  return <div className="workspace-page ws-stack decision-inbox">
-    <header className="page-heading">
-      <h1><Icon name="inbox" size={24} />待我处理</h1>
-      <div className="button-row inbox-tabs" role="group" aria-label="事项状态">
-        <button aria-pressed={!answered} onClick={() => setAnswered(false)}>待处理{!!count && <span aria-hidden="true">{count}</span>}</button>
-        <button aria-pressed={answered} onClick={() => setAnswered(true)}>已答回执</button>
-      </div>
-    </header>
-    {answered ? <Data {...receipts}>
-      {receipts.data?.items.length === 0 && <div className="inbox-empty"><Icon name="inbox" size={40} /><p>暂无已答回执</p></div>}
-      {cards(receipts.data?.items)}
-      {receipts.controls}
-    </Data> : <Data data={items} error={error}>
-      {items?.length === 0 && <div className="inbox-empty"><Icon name="decisions" size={40} /><p>暂无待决事项</p></div>}
-      {cards(items)}
-    </Data>}
+  const label = `未读消息 ${summary.unread} 条，待我处理 ${count} 项`;
+  return <button type="button" className="notification-button inbox-trigger" aria-label="收件箱" title={label}
+    aria-description={label} data-route="inbox" aria-haspopup="dialog" aria-expanded={open}
+    onMouseDown={event => event.preventDefault()} onClick={onOpen}>
+    <Icon name="inbox" size={18} />收件箱
+    {summary.unread > 0 && <span className="inbox-unread" role="status" aria-live="off" aria-label={`未读消息：${summary.unread}`}>{summary.unread}</span>}
+    {count > 0 && <span className="notification-count" role="status" aria-live="off" aria-label={`待我处理：${count}`}>{count}</span>}
+  </button>;
+}
+
+function ChannelRow({ row, expanded, mark, onMark, children }: {
+  row: InboxRow; expanded: boolean; mark?: ProjectMark;
+  onMark?: () => void; children: ReactNode;
+}) {
+  const [open, setOpen] = useState(expanded);
+  const container = useRef<HTMLDivElement>(null);
+  const reveal = useRef(false);
+  useLayoutEffect(() => {
+    const node = container.current;
+    if (!open || !reveal.current || !node || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!node.querySelector("article, [role=alert]")) return;
+      observer.disconnect();
+      node.scrollIntoView({ block: "nearest" });
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [open]);
+  const { project_name: project, channel_name: name } = row.origin;
+  const label = [project, name].filter(Boolean).join(" / ");
+  return <div className="inbox-channel" ref={container}>
+    <div className="inbox-row">
+      <button type="button" className="inbox-expand" aria-label={label} title={label} aria-expanded={open}
+        aria-description={row.count ? `${row.count} 项` : "写入待确认"} onClick={() => { reveal.current = !open; setOpen(!open); }}>
+        <span className="inbox-avatar" style={{ backgroundColor: mark?.color }}>{mark?.text ?? project?.slice(0, 2)}</span>
+        <span className="inbox-headings">
+          <span><Icon name={name ? "hash" : "folder"} size={16} /><strong>{name ?? project}</strong>
+            {row.count ? <span className="notification-count">{row.count}</span> : <small>待确认</small>}
+          </span>
+          <small>{project}</small>
+        </span>
+        <Icon name="down" size={18} />
+      </button>
+      {onMark && <button type="button" className="icon-button inbox-mark" title="标为已读" aria-label={`标为已读 ${label}`} onClick={onMark}>
+        <Icon name="check" size={18} />
+      </button>}
+    </div>
+    {open && <div className="inbox-detail">{children}</div>}
   </div>;
+}
+
+export function Inbox({ items, count, waiting, error, revision, messageRevision, summary, projects, loading, messageError,
+  focused, onOrigin, onJump, onAnswer, onRead, onClose, feedback }: InboxProps) {
+  const [target, setTarget] = useState(focused);
+  const [tab, setTab] = useState<InboxTab>(() => focused || items?.length || !summary.unread ? "pending" : "unread");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const receipts = usePage<Decision>({ members: [], request, revision }, tab === "answered" ? `${api}/me/pending-decisions?status=answered` : "");
+  const decisions = tab === "answered" ? receipts.data?.items : items;
+  const messages = tab === "unread" || tab === "mentions";
+  const failure = messages ? messageError : tab === "answered" ? receipts.error : error;
+  const sections = groupInbox(tab, summary, decisions ?? [], waiting);
+  const marks = useMemo(() => projectMarks(projects ?? []), [projects]);
+  const write = useWrite(request, onRead);
+  const totals = { unread: summary.unread, mentions: summary.mentions, pending: count, answered: 0 };
+
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    const prior = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement : document.querySelector<HTMLElement>('[data-route="inbox"]');
+    node.showModal();
+    node.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    return () => {
+      node.close();
+      if (prior?.isConnected) prior.focus({ preventScroll: true });
+    };
+  }, []);
+
+  function markRead(channels: InboxChannel[]) {
+    const body = { channels: channels.map(({ project_id, channel_id, through_message_id }) => ({ project_id, channel_id, through_message_id })) };
+    void write.send(`${api}/me/inbox/read`, "POST", body, "已标为已读", error => {
+      if (error instanceof ApiError && [403, 404, 409].includes(error.status)) onRead();
+    });
+  }
+
+  return <dialog ref={dialog} className="inbox-popover" aria-label="收件箱"
+    onCancel={event => { event.preventDefault(); onClose(); }}
+    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="inbox-panel">
+      <header>
+        <h1><Icon name="inbox" />收件箱</h1>
+        {tab === "unread" && summary.unread > 0 && !failure && <button type="button" className="inbox-all" disabled={write.busy}
+          onClick={() => markRead(summary.channels)}><Icon name="check" size={16} />全部已读</button>}
+        <button type="button" className="icon-button" aria-label="关闭收件箱" title="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></button>
+      </header>
+      <div className="inbox-tabs" role="group" aria-label="收件箱分类">
+        {(Object.keys(tabs) as InboxTab[]).map(value => <button type="button" key={value} aria-label={tabs[value]}
+          aria-pressed={tab === value} onClick={() => setTab(value)}>
+          {tabs[value]}{totals[value] > 0 && <span aria-hidden="true">{totals[value]}</span>}
+        </button>)}
+      </div>
+      {feedback}
+      <div className="inbox-scroll" key={tab} role="region" aria-label={tabs[tab]}>
+        {messages && write.feedback}
+        <Data data={messages ? !loading || undefined : decisions} error={failure}>
+          {!failure && sections.size === 0 && <div className="inbox-empty"><Icon name="inbox" size={40} /><p>{empty[tab]}</p></div>}
+          {!failure && Array.from(sections, ([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
+            <h2>{section.name}<span>{section.count}</span></h2>
+            {Array.from(section.rows, ([path, row]) => {
+              const channel = summary.byPath.get(path);
+              const selected = row.decisions.some(item => item.id === target);
+              return <ChannelRow key={path} row={row} mark={marks.get(project)}
+                expanded={selected || (!messages && (decisions?.length ?? 0) <= 2) || (sections.size === 1 && section.rows.size === 1)}
+                onMark={tab === "unread" && channel && !write.busy ? () => markRead([channel]) : undefined}>
+                {messages ? <InboxMessages scope={row.origin} mentions={tab === "mentions"} revision={messageRevision} onJump={onJump}
+                  decisions={items} onDecision={id => { setTarget(id); setTab("pending"); }} /> :
+                  row.decisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision}
+                    focused={target === decision.id} onAnswer={onAnswer}
+                    onOriginal={decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
+                    onOrigin={decision.channel_id ? () => onOrigin(decision) : undefined} />)}
+              </ChannelRow>;
+            })}
+          </section>)}
+          {tab === "answered" && receipts.controls}
+        </Data>
+      </div>
+    </div>
+  </dialog>;
 }
 
 const reminderKey = "aw:v1:decision-reminders";

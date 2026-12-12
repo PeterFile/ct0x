@@ -30,6 +30,7 @@ async function start() {
       if (fixture.fail) throw new TypeError("connection reset");
       return Response.json({ ...body, ...scope, id: "created", status: "open" });
     }
+    if (path === "/api/v1/me/inbox") return Response.json([]);
     if (path === "/api/v1/workspace") return Response.json({ name: "工作台" });
     if (path.endsWith("/projects")) return page([{ id: "studio", name: "北辰", created_at: message.created_at }, { id: "other", name: "小满", created_at: message.created_at }]);
     if (path.endsWith("/channels")) return page([{ id: "chat", name: "产品讨论", project_id: path.split("/").at(-2) },

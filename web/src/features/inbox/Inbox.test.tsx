@@ -36,3 +36,14 @@ it("验收答复未获确认时锁定原意见，重试原答复并显示修复�
     version: 3, review: { submission_id: "s", outcome: "rejected", reason: "列数不符", repair: true },
   });
 });
+
+it.each([["platform", "平台"], ["user", "你"], ["member", "验证者"]])("按决定来源身份显示作者 %s", (id, name) => {
+  const decision: Decision = {
+    project_id: "p", channel_id: "c", id: "review", author_member_id: id, author_name: "验证者", source_message_id: "m",
+    kind: "decision", relay: "task_owner", version: 3, status: "open", created_at: "2026-12-01T00:00:00Z",
+    question: { action: "review_submission", submission_id: "s", text: "请验收交付" },
+  };
+  render(<DecisionCard decision={decision} onAnswer={vi.fn()} />);
+  expect(screen.getByText(name)).toBeVisible();
+  expect(screen.getByText("事项版本 3")).toBeVisible();
+});

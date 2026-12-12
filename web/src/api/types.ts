@@ -238,6 +238,19 @@ export interface Delivery extends Scope {
   acked_at?: Timestamp;
 }
 
+export interface InboxChannel extends Scope {
+  channel_id: ID;
+  project_name: string;
+  channel_name: string;
+  through_message_id: ID;
+  unread: number;
+  mentions: number;
+}
+
+export interface InboxMessage extends Message {
+  sender_name: string;
+}
+
 export interface MessageResult {
   message: Message;
   deliveries: Delivery[];
@@ -519,6 +532,7 @@ export interface DecisionQuestion {
 }
 
 export interface Decision extends Scope {
+  author_name?: string;
   worktree?: { attempt_id: ID; revision: string };
   id: ID;
   project_name?: string;
@@ -1010,7 +1024,7 @@ export interface ProjectExperience extends ExperienceInput {
 
 export type EventType =
   | "project" | "channel" | "message" | "delivery" | "member" | "policy" | "grant"
-  | "session" | "turn" | "task" | "decision" | "artifact" | "workspace_operation"
+  | "session" | "turn" | "task" | "decision" | "inbox" | "artifact" | "workspace_operation"
   | "skill" | "experience" | "agent_profile" | "provider" | "terminal" | "reset";
 
 export interface WorkspaceEvent extends Partial<Scope> {

@@ -114,6 +114,12 @@ function rows(list: HTMLElement) {
   return list.querySelectorAll<HTMLElement>("[data-message], [data-turn]");
 }
 
+export function captureReadingPosition(path: string) {
+  const key = `aw:v1:position:${path}`;
+  const position = readLocal<MessageAnchor | "latest">(key, "latest");
+  return () => writeLocal(key, position);
+}
+
 export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number }) {
   const { ready, items, add } = feed;
   const key = `aw:v1:position:${path}`;
