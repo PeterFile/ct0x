@@ -68,7 +68,7 @@
   border-radius: 4px;
 }
 .message[data-grouped="true"] { margin-top: 0; padding-block: 1px; }
-.message:hover, .message:focus-within { background: #28282d; }
+.message:hover, .message:focus-within { background: var(--color-hover); }
 .message[data-replying="true"], .message[data-located="true"] {
   background: rgb(88 101 242 / 12%);
   box-shadow: inset 2px 0 var(--color-brand);
@@ -392,7 +392,7 @@
   font-size: var(--text-meta);
 }
 .chat-markdown :not(pre) > code {
-  background: #28282d;
+  background: var(--color-hover);
   border-radius: 4px;
   font-size: 0.9em;
   padding: 2px 4px;

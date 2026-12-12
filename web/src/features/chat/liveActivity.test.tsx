@@ -317,3 +317,23 @@ it("drops obsolete tool activity and steering on a new snapshot and rejects malf
   expect(screen.queryByText("补充到当前回复")).toBeNull();
   expect(screen.queryByText("读取样例")).toBeNull();
 });
+
+it("后发的排队消息接在已有工具之后，下一段流式回复保留在排队消息之后", () => {
+  const history = [{ at: 1, text: "请开始" }, { at: 3, text: "稍后确认" }];
+  const first = applyLiveActivity(new Map(), JSON.stringify({ ...frame, sequence: 1, replace: true, tools: [read] }), "p1", "c1", undefined, 2);
+  const next = applyLiveActivity(first, JSON.stringify({ ...frame, sequence: 2, base_sequence: 1, text: "完成第一步",
+    tools: [{ ...read, state: "succeeded" }] }), "p1", "c1", undefined, 4);
+  const renderRow = (row: typeof history[number]) => <article key={row.at}>{row.text}</article>;
+  const { rerender } = render(<LiveActivity {...props} history={history} activity={next}>{renderRow}</LiveActivity>);
+  const rows = screen.getAllByRole("article");
+  expect(rows).toHaveLength(4);
+  expect(rows[0]).toHaveTextContent("请开始");
+  expect(rows[1]).toHaveTextContent(/读取样例.*已完成/);
+  expect(rows[2]).toHaveTextContent("稍后确认");
+  expect(rows[3]).toHaveTextContent("完成第一步");
+  expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(1);
+  const ended = applyLiveActivity(next, JSON.stringify({ ...frame, state: "succeeded", closed: true, sequence: 3 }), "p1", "c1", undefined, 5);
+  rerender(<LiveActivity {...props} history={[...history, { at: 6, text: "正式答复" }]} activity={ended}>{renderRow}</LiveActivity>);
+  expect(screen.queryByText("已完成")).toBeNull();
+  expect(screen.getAllByRole("article").at(-1)).toHaveTextContent("正式答复");
+});

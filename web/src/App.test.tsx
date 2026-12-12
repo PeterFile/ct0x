@@ -218,6 +218,30 @@ describe("原生工作台", () => {
     expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("规划频道草稿");
   });
 
+  it("待确认页面重试后移除聊天中的未知结果提示并保留后续草稿", async () => {
+    const { writes, options } = setup();
+    render(<App />);
+    const input = await openChannel();
+    options.dropNextWrite = true;
+    fireEvent.change(input, { target: { value: "重试同一条消息" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    const warning = "发送结果未知。可重试原消息。";
+    await screen.findByText(warning);
+    fireEvent.change(input, { target: { value: "这段暂不发送" } });
+    fireEvent.click(screen.getByRole("button", { name: "待确认" }));
+    fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "聊天" }));
+    const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
+    expect(await timeline.findAllByText("重试同一条消息")).toHaveLength(1);
+    expect(screen.queryByText(warning)).toBeNull();
+    expect(screen.queryByText("待确认的原消息")).toBeNull();
+    expect(input).toHaveValue("这段暂不发送");
+    expect(writes).toHaveLength(2);
+    expect(writes[0].key).toBeTruthy();
+    expect(writes[1]).toEqual(writes[0]);
+  });
+
   it("折叠分区保留当前频道，切换项目后恢复独立草稿与上次频道", async () => {
     setup();
     render(<App />);

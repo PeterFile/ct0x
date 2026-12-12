@@ -234,7 +234,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       }}>
       <Icon name={key === "history" ? "search" : key} size={inMenu ? 18 : 20} />
       {inMenu && channelPanels[key]}
-      {key === "history" && <span>搜索 {project?.name}</span>}
+      {key === "history" && <span>搜索 #{channel?.name}</span>}
       {count > 0 && <span className="notification-count">{count}</span>}
     </button>;
   }
@@ -286,7 +286,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <p role="status">有 {reminder.items.length} 项新的待决事项</p>
       <div className="button-row">
         <button type="button" onClick={() => { setInboxFocus(reminder.items[0].id); setPage("inbox"); }}>查看新待决</button>
-        <button type="button" onClick={reminder.dismiss}>关闭待决提醒</button>
+        <button type="button" className="icon-button" aria-label="关闭待决提醒" title="关闭待决提醒" onClick={reminder.dismiss}><Icon name="close" size={15} /></button>
       </div>
     </section> : null}
     chat={<>
@@ -321,7 +321,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         </nav>}
       </header>
       {status === "offline" && <div className="connection-warning" role="status">连接中断，正在重连</div>}
-      {path ? <Chat key={path} path={path} readOnly={scopeArchived} members={members.data ?? emptyMembers}
+      {path ? <Chat key={path} path={path} channelName={channel?.name} readOnly={scopeArchived} members={members.data ?? emptyMembers}
         messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
         visible={!page && (!mobile || (pane === "chat" && !panel))} jump={jump?.path === path ? jump : undefined}
         mention={mention?.path === path ? mention : undefined} attachment={attachment?.path === path ? attachment : undefined}
@@ -354,7 +354,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           providers={providers.data ?? []} onMention={id => {
             setMention({ path, id, ticket: ++ticket.current }); setPanel(undefined);
           }} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
-          panel === "history" ? <HistorySearch path={path} revision={revision("message", scope)} onJump={channelJump} /> :
+          panel === "history" ? <HistorySearch path={path} members={members.data} channelName={channel?.name} revision={revision("message", scope)} onJump={channelJump} /> :
           panel === "decisions" ? <div className="ws-stack">
             {decisions.error && <p role="alert">{decisions.error}</p>}
             {decisions.data && !channelDecisions.length && <p className="muted">本频道暂无待决事项</p>}

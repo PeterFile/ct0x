@@ -48,8 +48,8 @@ export function ProjectTree({ workspace, onWorkspace, onMembers, projects, chann
     if (form || settings) {
       if (!modal.current?.open) modal.current?.showModal();
       modal.current?.querySelector<HTMLElement>("input, textarea, button")?.focus();
-    } else {
-      modal.current?.close();
+    } else if (modal.current?.open) {
+      modal.current.close();
     }
   }, [form, settings, confirmation !== undefined]);
 

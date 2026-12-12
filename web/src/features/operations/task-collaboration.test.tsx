@@ -483,7 +483,7 @@ it.each(["user", "owner"])("提交者为 %s 时只提供独立且支持验证工
     request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 已提交" }));
   const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-  fireEvent.click(taskDetails.getByText("提交、验证与验收"));
+  fireEvent.click(await taskDetails.findByText("提交、验证与验收"));
   expect(await taskDetails.findByText("提交的样本证据")).toBeVisible();
   expect(taskDetails.queryByText(/请拒收后由负责成员重新提交/)).not.toBeInTheDocument();
   if (submittedBy === "user") {
@@ -536,7 +536,7 @@ it("刷新任务详情后区分已安排、执行失败但尚无结论和已登�
   const openDetails = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "核查样本 · 已提交" }));
     const taskDetails = within(await screen.findByRole("region", { name: "任务详情" }));
-    const review = taskDetails.getByText("提交、验证与验收");
+    const review = await taskDetails.findByText("提交、验证与验收");
     fireEvent.click(review);
     fireEvent.click(await taskDetails.findByText("任务内协作"));
     return { collaboration: within(await taskDetails.findByRole("region", { name: "成员独立验证" })), review: within(review.closest("details")!) };

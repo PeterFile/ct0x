@@ -120,6 +120,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   const [saved] = useState(() => readLocal<MessageAnchor | "latest">(key, "latest"));
   const position = useRef<Position>(saved);
   const restoredTop = useRef<number | null>(null);
+  const restoredWidth = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const stream = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(saved === "latest");
@@ -137,6 +138,10 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   function rememberScroll() {
     const node = list.current;
     if (!node || !visible || !ready) return;
+    if (restoredWidth.current && node.clientWidth !== restoredWidth.current) {
+      restore();
+      return;
+    }
     const restored = node.scrollTop === restoredTop.current;
     restoredTop.current = null;
     if (restored) return;
@@ -192,6 +197,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   function restore() {
     const node = list.current;
     if (!node) return;
+    restoredWidth.current = node.clientWidth;
     const anchor = position.current;
     if (anchor === "latest") {
       node.scrollTop = node.scrollHeight;

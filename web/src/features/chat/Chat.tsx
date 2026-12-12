@@ -45,7 +45,7 @@ function groupMessages(items: Message[]) {
     day = nextDay;
     previousTime = date.getTime();
     return {
-      message, divider, grouped, time: timeFormat.format(date), stamp: date.toLocaleString("zh-CN"),
+      message, divider, grouped, at: date.getTime(), time: timeFormat.format(date), stamp: date.toLocaleString("zh-CN"),
       quoted: message.reply_to_message_id ? messages.get(message.reply_to_message_id) : undefined,
     };
   });
@@ -206,8 +206,7 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
       }
       onSent(result);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 0) setFailure("发送结果未知。可重试原消息。");
-      else setFailure(errorText(error));
+      if (!(error instanceof ApiError && error.status === 0)) setFailure(errorText(error));
     } finally {
       sending.current = false;
       if (alive.current) setWriting(false);
@@ -239,53 +238,55 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
           <p>{rows.length ? "这里是频道消息的起点。" : "暂无消息"}</p>
         </div>}
         {feed.failure && <p role="alert">{feed.failure}</p>}
-        {rows.map(({ message, divider, grouped, time, stamp, quoted }) => {
-          const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
-          const decision = decisionsByMessage?.get(message.id);
-          const authorization = decision?.kind === "authorization" && decision.question.action === "authorize_work";
-          const excerpt = message.quote_excerpt ? plainMessageExcerpt(message.quote_excerpt) : "查看原消息";
-          const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
-          return <Fragment key={message.id}>
-            {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
-            <article className="message" data-message={message.id} data-located={timeline.located === message.id}
-              data-grouped={grouped} data-replying={draft.quote?.id === message.id}>
-              {message.reply_to_message_id && <button className="message-quote" aria-label={excerpt} title="跳转到原消息"
-                onClick={() => timeline.locate(message.reply_to_message_id!)}>
-                {quoted && <>
-                  <Avatar id={quoted.sender_id} kind={avatarKind(quoted.source_kind)} size={16} />
-                  <strong style={{ color: quoted.source_kind === "member" ? identityColor(quoted.sender_id) : undefined }}>@{label(quoted)}</strong>
-                </>}
-                <span>{excerpt}</span>
-              </button>}
-              {grouped ? timestamp : sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
-                <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
-              <div className="message-body">
-                {grouped ? <span className="sr-only">{label(message)}</span> : <header>
-                  <strong style={{ color: sender ? identityColor(sender.id) : undefined }}>{label(message)}</strong>
-                  {message.source_kind === "member" && <span className="app-badge">应用</span>}
-                  {timestamp}
-                </header>}
-                {!!message.recipient_member_ids?.length && <div className="message-mentions">{message.recipient_member_ids.map(id =>
-                  <span key={id} title={memberById.get(id)?.role}>@{memberById.get(id)?.name ?? "成员"}</span>)}</div>}
-                <MessageContent content={message.content} path={path} onPreview={setPreview} />
-                {message.task_id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
-                  <Icon name="tasks" size={15} />查看关联任务
+        <LiveActivity history={rows} activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview}
+          onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend}>
+          {({ message, divider, grouped: consecutive, time, stamp, quoted }, afterActivity) => {
+            const grouped = consecutive && !afterActivity;
+            const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
+            const decision = decisionsByMessage?.get(message.id);
+            const authorization = decision?.kind === "authorization" && decision.question.action === "authorize_work";
+            const excerpt = message.quote_excerpt ? plainMessageExcerpt(message.quote_excerpt) : "查看原消息";
+            const timestamp = <time dateTime={message.created_at} title={stamp}>{time}</time>;
+            return <Fragment key={message.id}>
+              {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
+              <article className="message" data-message={message.id} data-located={timeline.located === message.id}
+                data-grouped={grouped} data-replying={draft.quote?.id === message.id}>
+                {message.reply_to_message_id && <button className="message-quote" aria-label={excerpt} title="跳转到原消息"
+                  onClick={() => timeline.locate(message.reply_to_message_id!)}>
+                  {quoted && <>
+                    <Avatar id={quoted.sender_id} kind={avatarKind(quoted.source_kind)} size={16} />
+                    <strong style={{ color: quoted.source_kind === "member" ? identityColor(quoted.sender_id) : undefined }}>@{label(quoted)}</strong>
+                  </>}
+                  <span>{excerpt}</span>
                 </button>}
-                <MessageRouting message={message} members={activeMembers} memberNames={memberById} path={messagesPath} readOnly={readOnly}
-                  onRerouted={result => { add([result.message]); onSent(result); }} />
-                {!readOnly && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
-                  <Icon name="decisions" size={16} />{authorization ? "查看授权预览" : "查看待决事项"}
-                </button>}
-              </div>
-              <MessageActions content={message.content} onReply={readOnly ? undefined : () => {
-                storeDraft({ ...draft, quote: message });
-                textarea.current?.focus();
-              }} />
-            </article>
-          </Fragment>;
-        })}
-        {activity && <LiveActivity activity={activity} fresh={activityFresh} path={path} names={memberById} onPreview={setPreview}
-          onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
+                {grouped ? timestamp : sender && !readOnly ? <MemberAvatar member={sender} onRecipient={() => choose(sender)} /> :
+                  <Avatar id={message.sender_id} kind={avatarKind(message.source_kind)} />}
+                <div className="message-body">
+                  {grouped ? <span className="sr-only">{label(message)}</span> : <header>
+                    <strong style={{ color: sender ? identityColor(sender.id) : undefined }}>{label(message)}</strong>
+                    {message.source_kind === "member" && <span className="app-badge">应用</span>}
+                    {timestamp}
+                  </header>}
+                  {!!message.recipient_member_ids?.length && <div className="message-mentions">{message.recipient_member_ids.map(id =>
+                    <span key={id} title={memberById.get(id)?.role}>@{memberById.get(id)?.name ?? "成员"}</span>)}</div>}
+                  <MessageContent content={message.content} path={path} onPreview={setPreview} />
+                  {message.task_id && <button type="button" className="message-task" onClick={() => onOpenTask(message.task_id!)}>
+                    <Icon name="tasks" size={15} />查看关联任务
+                  </button>}
+                  <MessageRouting message={message} members={activeMembers} memberNames={memberById} path={messagesPath} readOnly={readOnly}
+                    onRerouted={result => { add([result.message]); onSent(result); }} />
+                  {!readOnly && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}>
+                    <Icon name="decisions" size={16} />{authorization ? "查看授权预览" : "查看待决事项"}
+                  </button>}
+                </div>
+                <MessageActions content={message.content} onReply={readOnly ? undefined : () => {
+                  storeDraft({ ...draft, quote: message });
+                  textarea.current?.focus();
+                }} />
+              </article>
+            </Fragment>;
+          }}
+        </LiveActivity>
       </div>
     </div>
     <div className="discussion-composer">
@@ -367,6 +368,7 @@ export function Chat({ channelName, path, members, messageRevision, visible, rea
             </ul>}
             {pending && !writing && <div className="pending-message"><strong>待确认的原消息</strong>
               <MessageContent content={(pending.body as MessageInput).content} path={path} onPreview={setPreview} />
+              {!failure && <p role="alert">发送结果未知。可重试原消息。</p>}
             </div>}
             {failure && <p role="alert">{failure}</p>}
           </div>}

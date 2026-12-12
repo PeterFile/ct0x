@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Avatar, identityColor } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { errorText, request } from "../../api/client";
@@ -36,16 +36,21 @@ const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-dig
 
 type Stop = "pending" | "waiting" | { error: string };
 type Row = Exclude<LivePart, { kind: "tool" }> | { kind: "tools"; order: number; tools: LiveTool[] };
-type Segment = { run: LiveRunActivity; first: LivePart; rows: Row[]; current: boolean };
+type Segment = { slot: number; run: LiveRunActivity; first: LivePart; rows: Row[]; current: boolean };
 
-function segments(activity: ReadonlyMap<string, LiveRunActivity>) {
+type HistoryRow = { at: number };
+
+function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: readonly HistoryRow[]) {
   const ordered = [...activity.values()].flatMap(run => run.parts.map(part => ({ run, part })));
   ordered.sort((a, b) => a.part.order - b.part.order);
   const result: Segment[] = [];
+  let slot = 0;
   for (const { run, part } of ordered) {
+    while (slot < history.length && history[slot].at <= part.at) slot++;
+    if (run.state === "succeeded" && run.parts.length === 1 && slot < history.length) continue;
     let segment = result.at(-1);
-    if (segment?.run !== run) {
-      segment = { run, first: part, rows: [], current: false };
+    if (segment?.run !== run || segment.slot !== slot) {
+      segment = { slot, run, first: part, rows: [], current: false };
       result.push(segment);
     }
     segment.current = part === run.parts.at(-1);
@@ -78,8 +83,10 @@ function statusLabel(run: LiveRunActivity, fresh: boolean, stop?: Stop) {
   return run.state ? statuses[run.state] : "等待进度";
 }
 
-export function LiveActivity({ activity, fresh, path, names, onPreview, onSteer, steerMember, steerEnabled }: {
-  activity: ReadonlyMap<string, LiveRunActivity>;
+export function LiveActivity<T extends HistoryRow>({ activity, fresh, path, names, onPreview, onSteer, steerMember, steerEnabled, history = [], children }: {
+  activity?: ReadonlyMap<string, LiveRunActivity>;
+  history?: readonly T[];
+  children?: (row: T, afterActivity: boolean) => ReactNode;
   fresh: boolean;
   path: string;
   names: ReadonlyMap<string, Member>;
@@ -92,7 +99,7 @@ export function LiveActivity({ activity, fresh, path, names, onPreview, onSteer,
   async function stop(run: LiveRunActivity) {
     const project = path.slice(0, path.lastIndexOf("/channels/"));
     setStops(previous => {
-      const next = new Map([...previous].filter(([id]) => activity.has(id) && !activity.get(id)?.closed));
+      const next = new Map([...previous].filter(([id]) => activity?.has(id) && !activity.get(id)?.closed));
       return next.set(run.turn_id, "pending");
     });
     try {
@@ -103,47 +110,59 @@ export function LiveActivity({ activity, fresh, path, names, onPreview, onSteer,
     }
   }
 
-  const runs = segments(activity);
-  if (!runs.length) return null;
-  return <section className="live-activity" aria-label="当前运行">
-    {runs.map(({ run, first, rows, current }) => {
-      const member = names.get(run.member_id)?.name || "成员";
-      const stopping = stops.get(run.turn_id);
-      const ongoing = current && !run.closed && stopping !== "waiting" && (run.state === "starting" || run.state === "running");
-      const status = statusLabel(run, fresh, stopping);
-      const standalone = rows.at(-1)?.kind === "phase" || rows.at(-1)?.kind === "receipt";
-      const indicator = <span role="status" className="live-status">
-        {status === phases.thinking && <span className="live-thinking" aria-hidden="true"><i /><i /><i /></span>}
-        {status}
-      </span>;
-      return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} key={run.turn_id + "-" + first.order}>
-        <Avatar id={run.member_id} />
-        <div>
-          <header>
-            <strong style={{ color: identityColor(run.member_id) }}>{member}</strong>
-            <span className="app-badge">应用</span>
-            <time dateTime={new Date(first.at).toISOString()} title="接收时间">{clock.format(first.at)}</time>
-            {current && !standalone && indicator}
-            {ongoing && <div className="live-actions">
-              {fresh && run.steerable && onSteer && (!steerMember || steerMember === run.member_id) &&
-                <button type="button" disabled={!steerEnabled || stopping === "pending"} onClick={() => onSteer(run)}>补充到当前回复</button>}
-              <button type="button" disabled={stopping === "pending" || !fresh} onClick={() => void stop(run)}>
-                <Icon name="stop" size={15} />{stopping === "pending" ? "正在请求停止…" : "停止运行"}
-              </button>
-            </div>}
-          </header>
-          {run.cropped && first === run.parts[0] && <small>显示最新片段</small>}
-          {rows.map(row => {
-            if (row.kind === "tools") return <Tools key={row.order} tools={row.tools} />;
-            if (row.kind === "text") return <MessageContent key={row.order} content={row.value} path={path} onPreview={onPreview} />;
-            return <div key={row.order} className="live-progress">
-              {indicator}
-              {row.kind === "receipt" && row.reason && <p>{row.reason}</p>}
-            </div>;
-          })}
-          {ongoing && typeof stopping === "object" && <p role="alert">{stopping.error}</p>}
-        </div>
-      </article>;
-    })}
-  </section>;
+  function renderRun({ run, first, rows, current }: Segment) {
+    const member = names.get(run.member_id)?.name || "成员";
+    const stopping = stops.get(run.turn_id);
+    const ongoing = current && !run.closed && stopping !== "waiting" && (run.state === "starting" || run.state === "running");
+    const status = statusLabel(run, fresh, stopping);
+    const standalone = rows.at(-1)?.kind === "phase" || rows.at(-1)?.kind === "receipt";
+    const indicator = <span role="status" className="live-status">
+      {status === phases.thinking && <span className="live-thinking" aria-hidden="true"><i /><i /><i /></span>}
+      {status}
+    </span>;
+    return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} key={run.turn_id + "-" + first.order}>
+      <Avatar id={run.member_id} />
+      <div>
+        <header>
+          <strong style={{ color: identityColor(run.member_id) }}>{member}</strong>
+          <span className="app-badge">应用</span>
+          <time dateTime={new Date(first.at).toISOString()} title="接收时间">{clock.format(first.at)}</time>
+          {current && !standalone && indicator}
+          {ongoing && <div className="live-actions">
+            {fresh && run.steerable && onSteer && (!steerMember || steerMember === run.member_id) &&
+              <button type="button" disabled={!steerEnabled || stopping === "pending"} onClick={() => onSteer(run)}>补充到当前回复</button>}
+            <button type="button" disabled={stopping === "pending" || !fresh} onClick={() => void stop(run)}>
+              <Icon name="stop" size={15} />{stopping === "pending" ? "正在请求停止…" : "停止运行"}
+            </button>
+          </div>}
+        </header>
+        {run.cropped && first === run.parts[0] && <small>显示最新片段</small>}
+        {rows.map(row => {
+          if (row.kind === "tools") return <Tools key={row.order} tools={row.tools} />;
+          if (row.kind === "text") return <MessageContent key={row.order} content={row.value} path={path} onPreview={onPreview} />;
+          return <div key={row.order} className="live-progress">
+            {indicator}
+            {row.kind === "receipt" && row.reason && <p>{row.reason}</p>}
+          </div>;
+        })}
+        {ongoing && typeof stopping === "object" && <p role="alert">{stopping.error}</p>}
+      </div>
+    </article>;
+  }
+
+  const runs = activity ? segments(activity, history) : [];
+  const timeline: ReactNode[] = [];
+  let next = 0;
+  for (let slot = 0; slot <= history.length; slot++) {
+    const start = next;
+    while (next < runs.length && runs[next].slot === slot) next++;
+    if (next > start) {
+      const first = runs[start];
+      timeline.push(<section className="live-activity" aria-label="当前运行" key={`live:${first.run.turn_id}:${first.first.order}`}>
+        {runs.slice(start, next).map(renderRun)}
+      </section>);
+    }
+    if (children && slot < history.length) timeline.push(children(history[slot], next > start));
+  }
+  return timeline;
 }
