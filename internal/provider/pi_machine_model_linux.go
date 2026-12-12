@@ -77,6 +77,7 @@ func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, 
 			_ = proxy.Close()
 		}
 	}()
+	proxy.piLocal.Store(plan.local)
 	if err := launch.add(proxy.SocketPath, nativeControlEgressSocket, unix.S_IFSOCK, 0, false); err != nil {
 		return routeLaunch{}, err
 	}
@@ -109,16 +110,22 @@ func prepareLinuxPiMachine(plan piMachinePlan, root, cwd string, req protectedMo
 		return launch, err
 	}
 	auth := plan.auth.file
-	var identity unix.Stat_t
-	if err := unix.Lstat(auth.path, &identity); err != nil || identity.Nlink != 1 || identity.Ino != auth.inode || uint64(identity.Dev) != auth.device {
-		return launch, domain.Unavailable
-	}
-	if err := launch.add(auth.path, filepath.Join(launch.Profile, "auth.json"), unix.S_IFREG, nativeControlFileRead, false); err != nil {
-		return launch, err
-	}
-	mount := launch.Mounts[len(launch.Mounts)-1]
-	if mount.Device != auth.device || mount.Inode != auth.inode {
-		return launch, domain.Unavailable
+	if auth.path == "" && plan.local != nil {
+		if err := stageNativePiFile(&launch, root, "auth.json", filepath.Join(launch.Profile, "auth.json"), []byte("{}")); err != nil {
+			return launch, err
+		}
+	} else {
+		var identity unix.Stat_t
+		if err := unix.Lstat(auth.path, &identity); err != nil || identity.Nlink != 1 || identity.Ino != auth.inode || uint64(identity.Dev) != auth.device {
+			return launch, domain.Unavailable
+		}
+		if err := launch.add(auth.path, filepath.Join(launch.Profile, "auth.json"), unix.S_IFREG, nativeControlFileRead, false); err != nil {
+			return launch, err
+		}
+		mount := launch.Mounts[len(launch.Mounts)-1]
+		if mount.Device != auth.device || mount.Inode != auth.inode {
+			return launch, domain.Unavailable
+		}
 	}
 	if err := addLinuxPiMachineRuntime(&launch, plan.binding); err != nil {
 		return launch, err

@@ -106,12 +106,21 @@ type TaskCard struct {
 	Title   string            `json:"title"`
 	Status  domain.TaskStatus `json:"status"`
 	OwnerID domain.ID         `json:"owner_id,omitempty"`
+	Team    []Teammate        `json:"team,omitempty"`
+}
+
+type HistoryMessage struct {
+	domain.Message
+	ExcerptOnly bool `json:"excerpt_only,omitempty"`
 }
 
 type Report struct {
-	ID       domain.ID `json:"id"`
-	MemberID domain.ID `json:"member_id"`
-	Text     string    `json:"text"`
+	Artifacts    []domain.ArtifactRef `json:"artifacts,omitempty"`
+	AssignmentID domain.ID            `json:"assignment_id"`
+	DelegationID domain.ID            `json:"delegation_id,omitempty"`
+	ID           domain.ID            `json:"id"`
+	MemberID     domain.ID            `json:"member_id"`
+	Text         string               `json:"text"`
 }
 
 type WorkInput struct {
@@ -128,6 +137,7 @@ type Input struct {
 	TaskRevision     int64
 	Facts            []domain.ContextFact
 	Teammates        []Teammate
+	TaskTeam         []Teammate
 	TaskBoard        []TaskCard
 	Reports          []Report
 	WorkInputs       []WorkInput
@@ -180,7 +190,7 @@ type packet struct {
 	ProtectedFacts []ProtectedFact  `json:"protected_facts,omitempty"`
 	Summary        *Summary         `json:"summary,omitempty"`
 	Retained       []domain.Message `json:"retained,omitempty"`
-	History        []domain.Message `json:"history"`
+	History        []HistoryMessage `json:"history"`
 	Overflow       []Source         `json:"overflow"`
 	Pending        []domain.Message `json:"pending"`
 }
@@ -191,11 +201,11 @@ func Build(in Input) ([]byte, error) {
 		return nil, ErrInvalid
 	}
 	p := packet{Scope: in.Scope, AfterSequence: in.AfterSequence, TaskID: in.TaskID, TaskRevision: in.TaskRevision,
-		History: []domain.Message{}, Overflow: []Source{}, Pending: []domain.Message{}}
+		History: []HistoryMessage{}, Overflow: []Source{}, Pending: []domain.Message{}}
 	if in.TaskID == "" {
 		p.Teammates, p.TaskBoard = in.Teammates, in.TaskBoard
 	} else {
-		p.Reports, p.WorkInputs = in.Reports, in.WorkInputs
+		p.Reports, p.WorkInputs, p.Teammates = in.Reports, in.WorkInputs, in.TaskTeam
 	}
 	protected, err := selectProtectedFacts(in)
 	if err != nil {
@@ -247,7 +257,7 @@ func Build(in Input) ([]byte, error) {
 			}
 		}
 	}
-	history := make([]domain.Message, 0, len(in.History))
+	history := make([]HistoryMessage, 0, len(in.History))
 	ids := make(map[domain.ID]bool)
 	sequences := make(map[int64]bool)
 	for i, messages := range [][]domain.Message{in.History, in.Pending} {
@@ -266,7 +276,16 @@ func Build(in Input) ([]byte, error) {
 				p.Pending = append(p.Pending, m)
 			} else if (in.TaskID != "" || m.Sequence > max(covered, in.AfterSequence)) &&
 				!summarized[Source{Scope: in.Scope, ID: m.ID, Sequence: m.Sequence}] {
-				history = append(history, m)
+				entry := HistoryMessage{Message: m}
+				if in.TaskID == "" && m.SourceKind == domain.SourceMember && len(m.Content) > 512 && !slices.ContainsFunc(in.Pending, func(trigger domain.Message) bool { return trigger.ReplyToMessageID == m.ID }) {
+					end := 144
+					for !utf8.RuneStart(m.Content[end]) {
+						end--
+					}
+					entry.Content = m.Content[:end] + "…"
+					entry.ExcerptOnly = true
+				}
+				history = append(history, entry)
 			}
 		}
 	}
@@ -316,6 +335,18 @@ func Build(in Input) ([]byte, error) {
 	p.History = history[cut:]
 	for i := len(refs) - 1; i >= len(history)-cut; i-- {
 		p.Overflow = append(p.Overflow, refs[i])
+	}
+	if in.TaskID == "" && len(p.Pending) > 0 && p.Pending[0].TaskID != "" {
+		focus := p.Pending[0].TaskID
+		if !slices.ContainsFunc(p.Pending, func(m domain.Message) bool { return m.TaskID != focus }) {
+			p.History = slices.DeleteFunc(p.History, func(m HistoryMessage) bool {
+				if m.SourceKind != domain.SourceMember || m.TaskID == "" || m.TaskID == focus || slices.ContainsFunc(p.Pending, func(trigger domain.Message) bool { return trigger.ReplyToMessageID == m.ID }) {
+					return false
+				}
+				p.Overflow = append(p.Overflow, Source{Scope: in.Scope, ID: m.ID, Sequence: m.Sequence})
+				return true
+			})
+		}
 	}
 	return json.Marshal(p)
 }

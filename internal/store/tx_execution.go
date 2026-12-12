@@ -168,7 +168,28 @@ func (r repository) AgentRun(id domain.ID) (domain.AgentRun, error) {
 			return run, recErr
 		}
 	}
-	return run, nil
+	run.WorkspaceAccess, err = r.runWorkspaceAccess(run)
+	return run, err
+}
+
+func (r repository) runWorkspaceAccess(run domain.AgentRun) (string, error) {
+	if run.TaskID == "" {
+		return "聊天使用私有工作区，无项目文件访问权限。", nil
+	}
+	if run.Attempt != nil && run.Attempt.Worktree != nil {
+		return "任务使用独立工作树，合回前不修改原项目。", nil
+	}
+	record, err := r.NativeWorkerRecord(run.Scope, run.ID)
+	if errors.Is(err, domain.NotFound) {
+		return "本轮未记录原生工作区，文件工具按任务权限单独核验。", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if slices.ContainsFunc(record.Scope.Roots, func(root domain.NativeExecutionRoot) bool { return root.Writable }) {
+		return "本轮原生执行按任务授权读写，写入范围由物理目录锁限定。", nil
+	}
+	return "本轮原生执行只读，命令和文件工具均不能修改项目。", nil
 }
 
 func (r repository) runSubmission(t domain.Turn, attempt domain.ID) (*domain.RunSubmission, error) {

@@ -272,6 +272,15 @@ func setEvidence(out any, field string, observation any) error {
 
 func openProviderStatusService(t *testing.T, root string, p domain.Provider) (*platform.Service, func()) {
 	t.Helper()
+	s, closeService := prepareProviderStatusService(t, root, p)
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return s, closeService
+}
+
+func prepareProviderStatusService(t *testing.T, root string, p domain.Provider) (*platform.Service, func()) {
+	t.Helper()
 	db, err := store.Open(filepath.Join(root, "workspace.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -291,17 +300,23 @@ func openProviderStatusService(t *testing.T, root string, p domain.Provider) (*p
 		}
 	}
 	t.Cleanup(closeService)
-	if err := s.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	return s, closeService
 }
 
 func newProviderStatusService(t *testing.T, p *statusTestProvider) (fixture, string, func()) {
 	t.Helper()
+	f, root, closeService := prepareProviderStatusFixture(t, p)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	return f, root, closeService
+}
+
+func prepareProviderStatusFixture(t *testing.T, p *statusTestProvider) (fixture, string, func()) {
+	t.Helper()
 	root := t.TempDir()
 	p.selected.Store(installedProvider)
-	s, closeService := openProviderStatusService(t, root, p)
+	s, closeService := prepareProviderStatusService(t, root, p)
 	ctx := context.Background()
 	project, err := s.CreateProject(ctx, domain.ProjectInput{Name: "提供方证据"}, key("project"))
 	if err != nil {
@@ -443,9 +458,22 @@ func TestProviderPromptCacheEvidenceUsesObservedModel(t *testing.T) {
 			actual := readProviderStatus(t, f.s)
 			return actual.CapabilityObservedAt != nil && actual.CapabilityObservedAt.Equal(at)
 		})
-		if actual := readProviderStatus(t, f.s); actual.Capabilities.PromptCacheKey != next.want {
+		actual := readProviderStatus(t, f.s)
+		if actual.Capabilities.PromptCacheKey != next.want {
 			t.Fatalf("run %d capability is %t, want %t", i, actual.Capabilities.PromptCacheKey, next.want)
 		}
+		if actual.PiLastRun == nil || actual.PiLastRun.PiModel.Model != next.model || !actual.PiLastRun.ObservedAt.Equal(at) || actual.PiResolvedModel != status.PiResolvedModel {
+			t.Fatalf("run %d model evidence wrong: %+v", i, actual.PiLastRun)
+		}
+	}
+	status.PiConfigRevision = "replacement"
+	p.selected.Store(status)
+	if _, err := f.s.ReprobeProviders(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	actual := readProviderStatus(t, f.s)
+	if actual.Connectivity != domain.ConnectivityUnchecked || actual.ConnectivityEvidence != nil || actual.PiLastRun == nil || actual.PiLastRun.PiModel.Model != "observed" {
+		t.Fatal("changed gateway lost receipt or inherited stale connectivity")
 	}
 }
 
@@ -760,5 +788,21 @@ func TestProviderCompactionEvidenceStaysWithExecutedSelection(t *testing.T) {
 	}
 	if !result[0].Capabilities.Compact {
 		t.Error("executed transport did not retain confirmed compaction")
+	}
+}
+
+func TestPiProfileMemberCanResumeRunnerDefault(t *testing.T) {
+	f := newFixture(t)
+	profile, err := f.s.SaveProfile(f.ctx, "", domain.ProfileInput{Name: "local", Role: "review", ProviderID: "pi", Model: "magpie/group/deepseek"}, key("model-profile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{ProfileID: profile.ID}, key("model-member"))
+	if err != nil || member.Model != profile.Model {
+		t.Fatalf("profile model %q err=%v", member.Model, err)
+	}
+	updated, err := f.s.SaveMember(f.ctx, f.scope, member.ID, domain.MemberInput{UseRunnerModel: true}, key("model-inherit"))
+	if err != nil || updated.Model != "" || updated.ProviderID != "pi" {
+		t.Fatalf("inherited model=%q provider=%q err=%v", updated.Model, updated.ProviderID, err)
 	}
 }

@@ -16,7 +16,7 @@ case "${1:-}" in
     ;;
   worktree-browser)
     (cd web && npm run build)
-    AW_RUN_WORKTREE_E2E=1 exec go test -count=1 -run '^TestWorktreeWriteUsesPrivateAttemptRoot$' ./internal/platform
+    AW_RUN_WORKTREE_E2E=1 exec go test -count=1 -run '^Test(WorktreeWriteUsesPrivateAttemptRoot|ProjectWorkspaceBrowser)$' ./internal/platform
     ;;
   chat-browser)
     (cd web && npm run build)

@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from "react";
 import { Icon } from "../../Icon";
 import type { Scope } from "../../api/types";
 import { type PanelContext, useWrite } from "./shared";
-import { Grants, PolicySettings } from "./policy";
+import { PolicySettings } from "./policy";
 import { Tasks } from "./tasks";
 import { Artifacts, Experiences, Skills } from "./library";
 import { Providers, Reconcile, Runs, Sessions } from "./runtime";
@@ -12,7 +12,6 @@ const TerminalRuns = lazy(() => import("./terminal").then(module => ({ default: 
 
 const sections = {
   policy: ["协作策略", PolicySettings, "channel"],
-  grants: ["目录授权", Grants, "channel"],
   tasks: ["任务", Tasks, "channel"],
   artifacts: ["成果", Artifacts, "channel"],
   skills: ["技能库", Skills, "global"],

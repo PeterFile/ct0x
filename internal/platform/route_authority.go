@@ -51,7 +51,7 @@ func directoryTarget(r domain.Reader, scope domain.Scope, work routeproposal.Wor
 		if err != nil {
 			return target, "", err
 		}
-		if grant.ProjectID != scope.ProjectID || grant.ChannelID != scope.ChannelID || grant.NodeID != project.NodeID ||
+		if grant.TaskOnly || grant.ProjectID != scope.ProjectID || grant.ChannelID != scope.ChannelID || grant.NodeID != project.NodeID ||
 			grant.Status != domain.GrantActive || grant.ResolvedRoot == "" || grant.ResourceKey == "" {
 			return target, "该目录授权在当前频道不可用", nil
 		}
@@ -59,7 +59,7 @@ func directoryTarget(r domain.Reader, scope domain.Scope, work routeproposal.Wor
 	}
 	if work.Target == routeproposal.CurrentProjectRoot {
 		if project.RootPath == "" {
-			return target, "当前项目未设置目录，请确认本次工作的具体目录", nil
+			return target, "当前项目没有文件夹，可以继续讨论。需要读取或修改文件时，请从对应文件夹打开项目。", nil
 		}
 		target = routedDirectory{nodeID: project.NodeID, path: project.RootPath}
 	}

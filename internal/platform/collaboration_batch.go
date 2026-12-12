@@ -24,6 +24,9 @@ func settleDelegationBatches(tx domain.Transaction, events *[]domain.Event, turn
 	if err != nil {
 		return err
 	}
+	if task.Status == domain.TaskAccepted || task.Status == domain.TaskCancelled {
+		return releaseTaskTeam(tx, events, turn.Scope, task.ID)
+	}
 	if task.Status != domain.TaskOpen || task.Assignment == nil || task.Mandate == nil ||
 		task.Assignment.ID != wake.AssignmentID || task.Mandate.Status != domain.MandateActive {
 		return nil
@@ -54,8 +57,43 @@ func settleDelegationBatches(tx domain.Transaction, events *[]domain.Event, turn
 	return scheduleDelegationBatch(tx, events, author, task, delegations.Items, outcome)
 }
 
+func settleSuppressedDelegation(tx domain.Transaction, events *[]domain.Event, w domain.Wakeup) error {
+	id, direct := strings.CutPrefix(w.Reason, delegationPrefix)
+	if !direct {
+		var ok bool
+		id, ok = strings.CutPrefix(w.Reason, delegationReportPrefix)
+		if !ok {
+			return nil
+		}
+	}
+	d, err := tx.Delegation(w.Scope, domain.ID(id))
+	if errors.Is(err, domain.NotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	task, err := tx.Task(w.Scope, w.TaskID)
+	if err != nil {
+		return err
+	}
+	if task.Status != domain.TaskOpen || task.Assignment == nil || task.Assignment.ID != w.AssignmentID || task.Mandate == nil || task.Mandate.Status != domain.MandateActive ||
+		d.DelegateMemberID != w.MemberID || d.AssignmentID != w.AssignmentID || direct && d.DeliveryID != w.DeliveryID {
+		return nil
+	}
+	author, err := tx.Turn(d.AuthorTurnID)
+	if err != nil {
+		return err
+	}
+	batch, err := tx.Delegations(w.Scope, w.TaskID, domain.PageQuery{Limit: 100})
+	if err != nil {
+		return err
+	}
+	return scheduleDelegationBatch(tx, events, author, task, batch.Items, delegationOutcome{failed: true})
+}
+
 func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, author domain.Turn, task domain.TaskDetails, delegations []domain.WorkDelegation, outcome delegationOutcome) error {
-	if scheduler.Active(author.State) || terminatedDelegationOwnerState(author.State) {
+	if author.State != domain.RunSucceeded {
 		return nil
 	}
 	id := domain.ID(delegationBatchIDPrefix + string(author.ID))
@@ -72,6 +110,10 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 		total++
 		if d.Status == "reported" {
 			reported++
+			continue
+		}
+		if d.Status == "suppressed" {
+			outcome.failed = true
 			continue
 		}
 		latest, err := tx.LastDeliveryTurn(author.Scope, d.DeliveryID)

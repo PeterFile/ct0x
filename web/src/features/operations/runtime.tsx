@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { PiModelSelect, piModelRef } from "../PiModelSelect";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type {
@@ -44,6 +45,7 @@ export function Providers({ context, write }: ViewProps) {
       {groups.size ? Array.from(groups, ([providerID, { installation, status }]) => {
         const observed = status?.connectivity_evidence;
         const resolved = status?.pi_resolved_model;
+        const last = status?.pi_last_run;
         return <article key={providerID} className="ops-provider">
           <h3 className="ops-subject"><Icon name="providers" size={22} />{installation?.name ?? status?.name}</h3>
           {status ? <>
@@ -55,6 +57,10 @@ export function Providers({ context, write }: ViewProps) {
               ]} />
             </div>
             <Facts rows={[
+              ["Pi 默认模型", piModelRef(status.pi_default_model)],
+              ["最近实际模型", piModelRef(last?.pi_model)], ["最近模型回执", last?.observed_at],
+              ["后台结构化选人", status.id === "pi" ? (status.pi_route ? status.pi_route.reason || "已验证" : "未验证") : undefined],
+              ["选人核验时间", status.pi_route?.observed_at],
               ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
               ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
               ["能力", <div className="ops-abilities">{capabilities.map(([key, label]) =>
@@ -83,13 +89,21 @@ function PiConnection({ status, write }: { status: ProviderStatus; write: Write 
   const choice = status.pi_model;
   const disabled = write.busy || status.install !== "installed";
   return <Form onSubmit={data => {
-    const provider = value(data, "provider"), model = value(data, "model");
+    if (data.has("selection") && !value(data, "selection")) {
+      if (!disabled) return write.send(path, "POST", {}, choice ? "已恢复 Pi 自动选择。" : "已重新检测 Pi 默认模型。");
+      return;
+    }
+    const selected = status.pi_models?.find(item => piModelRef(item) === value(data, "selection"));
+    const provider = selected?.provider ?? value(data, "provider"), model = selected?.model ?? value(data, "model");
     if (disabled || !provider || !model) return;
     return write.send(path, "POST", { provider, model }, "已保存 Pi 模型选择。请查看账户状态。");
   }}>
-    <p className="muted">填写 Pi 中已有凭据的厂商和模型 ID。</p>
-    <Field label="Pi 厂商" name="provider" initial={choice?.provider} required disabled={disabled} />
-    <Field label="Pi 模型 ID" name="model" initial={choice?.model} required disabled={disabled} />
+    <p className="muted">检测只核对本地配置和账户。模型响应与后台选人分别在实际使用后核验。</p>
+    <PiModelSelect models={status.pi_models} initial={piModelRef(choice)} name="selection" label="Pi 模型选择"
+      automatic="自动选择 · 沿用 Pi 默认模型" inherited={piModelRef(status.pi_default_model)} disabled={disabled}>
+      <Field label="Pi 厂商" name="provider" initial={choice?.provider} required disabled={disabled} />
+      <Field label="Pi 模型 ID" name="model" initial={choice?.model} required disabled={disabled} />
+    </PiModelSelect>
     <div className="ops-actions">
       <Submit label="检测并连接 Pi" busy={disabled} />
       {choice && <button type="button" disabled={write.busy} onClick={() =>
@@ -246,7 +260,10 @@ function RunDetails({ run, context, write, memberLabel }: { run: AgentRun; conte
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
       ["信任边界", trustLabels[run.trust]],
+      ["工作区访问", run.workspace_access],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
+      ["本轮模型", piModelRef(run.receipt?.provider?.pi_model)],
+      ["模型回执时间", run.receipt?.provider?.pi_model && run.receipt.provider.observed_at],
       ["回执状态", run.receipt && runStates[run.receipt.state]], ["终态回执时间", run.receipt?.finished_at],
       ["说明", run.receipt?.reason ?? run.reason],
     ]} />

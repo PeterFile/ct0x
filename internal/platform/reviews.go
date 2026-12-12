@@ -366,6 +366,11 @@ func review(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, i
 	if err := tx.SaveTask(t.Task); err != nil {
 		return out, err
 	}
+	if t.Status == domain.TaskAccepted {
+		if err := releaseTaskTeam(tx, events, scope, t.ID); err != nil {
+			return out, err
+		}
+	}
 	if in.Repair {
 		p, err := policy(tx, scope)
 		if err != nil {

@@ -310,7 +310,10 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if verifying {
 				emit(events, domain.EventTask, w.Scope, w.TaskID)
 			}
-			return suppressWake(tx, w)
+			if err := suppressWake(tx, w); err != nil {
+				return err
+			}
+			return settleSuppressedDelegation(tx, events, w)
 		}
 		if !verifying && (member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != w.TaskID)) {
 			return suppress()
@@ -1313,6 +1316,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						task.Assignment.ID == job.attempt.AssignmentID && task.Status != domain.TaskCancelled &&
 						task.Status != domain.TaskHandoverPending
 				}
+				var replyTo domain.ID
 				discussing := isDiscussionWake(job.wakeup.Reason)
 				if current && discussing {
 					member, err := tx.Member(t.Scope, t.MemberID)
@@ -1328,6 +1332,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						current = err == nil
 						if current {
 							current, err = discussionTaskCurrent(tx, branch.Discussion)
+							if branch.TaskTurnID == "" {
+								replyTo = branch.TriggerMessageID
+							}
 							if err != nil {
 								return err
 							}
@@ -1335,14 +1342,14 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					}
 				}
 				if current {
-					message, err := recordMessage(tx, events, t.Scope, t.MemberID, domain.SourceMember, receipt.Text)
+					message, err := recordReply(tx, events, t.Scope, t.MemberID, receipt.Text, replyTo)
 					if err != nil {
 						return err
 					}
 					t.ReplyMessageID = message.ID
 					if discussing {
 						sent := domain.MessageResult{Message: message}
-						err := routeDiscussionTurn(tx, events, t, &sent, nil)
+						err := s.routeDiscussionTurn(tx, events, t, &sent, nil)
 						if err != nil && !errors.Is(err, domain.NotFound) && !errors.Is(err, domain.Invalid) &&
 							!errors.Is(err, domain.PreconditionFailed) && !errors.Is(err, domain.Forbidden) {
 							return err

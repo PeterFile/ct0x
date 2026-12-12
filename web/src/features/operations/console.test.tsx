@@ -328,24 +328,22 @@ it("在策略影子预览上直接按原事项版本作答", async () => {
   expect(request).toHaveBeenCalledWith(answer, expect.objectContaining({ method: "POST", body: { version: 2, option_index: 1 } }));
 });
 
-it("保存频道策略时以模板名称选择首选预设", async () => {
+it("保存调查设置保留原有首选预设且不重新提交管理员身份", async () => {
   const request = api({
-    ["GET " + channel + "/policy"]: policy,
-    ["GET " + root + "/agent-profiles"]: page({ id: "research", name: "调研模板" }, { id: "old", name: "已删模板", archived_at: at(1) }),
+    ["GET " + channel + "/policy"]: { ...policy, preferred_profile_id: "research", coordinator_member_id: "old" },
     ["PUT " + channel + "/policy"]: { ...policy, revision: 8 },
   });
   render(<OperationsPanel section="policy" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  await screen.findByRole("button", { name: "保存频道策略" });
   const submit = await screen.findByRole("button", { name: "保存频道策略" });
-  fireEvent.click(screen.getByText("默认配置与容量"));
-  const template = await screen.findByRole("combobox", { name: "首选预设" });
-  expect(within(template).queryByRole("option", { name: "已删模板" })).toBeNull();
-  const label = await within(template).findByRole("option", { name: "调研模板" });
-  fireEvent.change(template, { target: { value: (label as HTMLOptionElement).value } });
+  expect(screen.queryByLabelText("首选预设")).toBeNull();
+  expect(screen.queryByLabelText("协调成员")).toBeNull();
   fireEvent.click(submit);
   expect(await screen.findByText("已保存策略版本 8。")).toBeVisible();
   expect(request).toHaveBeenCalledWith(channel + "/policy", expect.objectContaining({
     method: "PUT", body: expect.objectContaining({ preferred_profile_id: "research" }),
+  }));
+  expect(request).not.toHaveBeenCalledWith(channel + "/policy", expect.objectContaining({
+    method: "PUT", body: expect.objectContaining({ coordinator_member_id: "old" }),
   }));
 });
 

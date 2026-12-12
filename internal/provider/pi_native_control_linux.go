@@ -54,7 +54,7 @@ func nativePiAccount(binding *executableBinding, req domain.RunRequest) (piAccou
 	if !binding.accountReady || account.source == "" {
 		return piAccountBinding{}, piAccountUnavailable
 	}
-	if !account.model.Valid() || (req.Model != "" && !piModelMatches(account.model, req.Model)) {
+	if !account.model.Valid() {
 		return piAccountBinding{}, domain.Problem{Code: domain.Unavailable, Message: "Pi 原生执行需要已核验的可用登录模型"}
 	}
 	return account, nil
@@ -90,6 +90,10 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 		return nil, domain.Invalid
 	}
 	auth, err := filepath.EvalSymlinks(filepath.Join(account.source, "auth.json"))
+	if os.IsNotExist(err) && strings.HasPrefix(account.baseURL, "http://") {
+		auth = filepath.Join(run.dir, "auth.json")
+		err = os.WriteFile(auth, []byte("{}"), 0400)
+	}
 	if err != nil || nativeControlPrivate(auth, unix.S_IFREG) != nil {
 		return nil, domain.Problem{Code: domain.Unavailable, Message: "Pi 原生执行需要可只读绑定的登录凭据"}
 	}
@@ -155,6 +159,8 @@ func prepareNativePi(ctx context.Context, p *Provider, run *piRun, req domain.Ru
 	if err != nil {
 		return nil, err
 	}
+	run.egress = ker.egress
+	ker.egress.piBypass = []string{nativeControlAddress(nativePiToolsPort), nativeControlAddress(nativeControlMCPPort)}
 	readOnly := !hasWritableNativeRoot(req.NativeScope)
 	plan := nativeControlPlan{Profile: profile, Egress: true, PiReadOnly: readOnly, PiStage: run.dir, PiFixtureCA: len(options.modelCA) > 0}
 	if req.MCPURL != "" {
@@ -356,7 +362,7 @@ func nativePiControlEnv(plan nativeControlPlan, cert string) []string {
 	proxy := "https://" + nativeControlAddress(nativeControlEgressPort)
 	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "HOME=" + nativeControlTmp, "TMPDIR=" + nativeControlTmp,
 		"PI_CODING_AGENT_DIR=" + plan.Profile, "PI_OFFLINE=1", "DO_NOT_TRACK=1", "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy,
-		"NO_PROXY=127.0.0.1", "NODE_EXTRA_CA_CERTS=" + cert,
+		"NO_PROXY=" + nativeControlAddress(nativePiToolsPort) + "," + nativeControlAddress(nativeControlMCPPort), "NODE_EXTRA_CA_CERTS=" + cert,
 		"AW_PI_NATIVE_URL=http://" + nativeControlAddress(nativePiToolsPort) + piNativeToolPath,
 		"AW_PI_NATIVE_TOKEN_FILE=" + filepath.Join(plan.PiStage, nativePiToolToken),
 		"AW_PI_NATIVE_ACK_FILE=" + filepath.Join(plan.PiStage, nativePiToolAck)}

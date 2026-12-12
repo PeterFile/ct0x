@@ -23,6 +23,15 @@ func TestCancelTaskWithOfflineAttemptBeforeTurn(t *testing.T) {
 
 func openOfflineAttemptFixture(t *testing.T, dir string, p *schedulerProbe) fixture {
 	t.Helper()
+	f := prepareOfflineAttemptFixture(t, dir, p)
+	if err := f.s.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func prepareOfflineAttemptFixture(t *testing.T, dir string, p *schedulerProbe) fixture {
+	t.Helper()
 	db, err := store.Open(filepath.Join(dir, "workspace.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -41,9 +50,6 @@ func openOfflineAttemptFixture(t *testing.T, dir string, p *schedulerProbe) fixt
 			t.Error(err)
 		}
 	})
-	if err := s.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	return fixture{ctx: t.Context(), s: s, db: db, p: p.testProvider}
 }
 
@@ -216,7 +222,8 @@ func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, recordedAbort bool) {
 	t.Helper()
 	dir := t.TempDir()
 	p := &schedulerProbe{testProvider: &testProvider{runs: make(chan domain.RunRequest, 8)}}
-	f := openOfflineAttemptFixture(t, dir, p)
+	p.ready.Store(true)
+	f := prepareOfflineAttemptFixture(t, dir, p)
 	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "取消聊天任务的执行"}, key("project"))
 	if err != nil {
 		t.Fatal(err)
@@ -247,6 +254,10 @@ func testCancelOfflineChatAttemptBeforeTurn(t *testing.T, recordedAbort bool) {
 	}
 	sent := chat("请写导出故障的报告", "admit")
 	other := chat("请写告警回顾的报告", "admit-other")
+	p.ready.Store(false)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
 	attemptsPath := base + "/tasks/" + string(sent.Task.ID) + "/attempts"
 	var first domain.Attempt
 	started := sliceRequest(t, h, http.MethodPost, attemptsPath, domain.AttemptInput{}, "start", http.StatusCreated, &first)
