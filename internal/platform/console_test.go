@@ -349,20 +349,22 @@ func TestConsoleQuestionsStaySeparateAcrossScopes(t *testing.T) {
 func TestConsolePolicyRevisionWithdrawsOnlyItsPendingAuthorization(t *testing.T) {
 	firstChannel := newFixture(t)
 	otherChannel := sliceChannel(t, firstChannel, true)
-	request := func(f fixture, issue string) domain.MessageResult {
+	prepare := func(f fixture, issue string) fixtureRouteSpec {
 		t.Helper()
 		worker := f.member(t, "执行成员", domain.Permanent)
 		grant := writeGrant(t, f, worker.ID, issue+" directory")
 		if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{
-			Tier: domain.AuthorizedWrite, Enabled: true, AllowWorkspaceChanges: false, CoordinatorMemberID: worker.ID,
+			Tier: domain.AuthorizedWrite, Enabled: true, AllowWorkspaceChanges: false,
 		}, key(issue+" policy")); err != nil {
 			t.Fatal(err)
 		}
 		spec := policyDirectoryProposal(grant, routeproposal.WorkspaceWrite)
 		spec.SpeakerNames = []string{worker.Name}
-		return f.routedMessage(t, domain.MessageInput{Content: "请修改文件 " + issue + "。"}, key(issue), spec)
+		return spec
 	}
-	first, other := request(firstChannel, "GAP-201"), request(otherChannel, "GAP-202")
+	firstSpec, otherSpec := prepare(firstChannel, "GAP-201"), prepare(otherChannel, "GAP-202")
+	first := firstChannel.routedMessage(t, domain.MessageInput{Content: "请修改文件 GAP-201。"}, key("GAP-201"), firstSpec)
+	other := otherChannel.routedMessage(t, domain.MessageInput{Content: "请修改文件 GAP-202。"}, key("GAP-202"), otherSpec)
 	if first.Decision == nil || other.Decision == nil || first.Message.Scope == other.Message.Scope {
 		t.Fatal("expected two scoped authorization requests")
 	}

@@ -30,7 +30,7 @@ it("在成员头像上用键盘打开菜单、返回原头像并按身份选择�
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
-it("编辑模板时分别保存工具权限和所需目录授权", async () => {
+it("编辑模板隐藏目录设置，保留原访问限制和工具权限", async () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "林青", role: "开发", provider_id: "p",
     permission_requirements: ["read_only"], tools: ["search_history"], created_at, updated_at: created_at,
@@ -43,14 +43,13 @@ it("编辑模板时分别保存工具权限和所需目录授权", async () => {
   fireEvent.click(screen.getByText("工具权限"));
   expect(screen.getByRole("checkbox", { name: "搜索历史" })).toBeChecked();
   fireEvent.click(screen.getByRole("checkbox", { name: "读取频道" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "只读" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "读写" }));
+  expect(screen.queryByRole("checkbox", { name: /只读|读写/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   const [path, init] = save.mock.calls[0];
   expect(path).toBe("/api/v1/agent-profiles/template");
   expect(init.method).toBe("PUT");
-  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["read_channel", "search_history"], permission_requirements: ["read_write"] });
+  expect(JSON.parse(String(init.body))).toMatchObject({ tools: ["read_channel", "search_history"], permission_requirements: ["read_only"] });
 });
 
 it("成员操作按键盘顺序打开、取消移出并返回同一人，已退出成员不显示操作", () => {

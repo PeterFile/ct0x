@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -219,7 +218,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				}
 				break
 			}
-			if (option.Effect != "authorize" && option.Effect != "authorize_permanent") || d.Question.RequestedTask == nil {
+			if (option.Effect != "authorize" && option.Effect != "authorize_permanent" && !(requiresGrant && option.Effect == "authorize_project")) || d.Question.RequestedTask == nil {
 				return d, domain.Invalid
 			}
 			source, err := authoritySourceCurrent(tx, d.Scope, d.SourceMessageID)
@@ -234,7 +233,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				worker = request.AssigneeMemberID
 			}
 			if worker == "" {
-				workers, err := availableWorkers(tx, d.Scope, p, nil)
+				workers, err := availableWorkers(tx, d.Scope, p, source.RecipientMemberIDs)
 				if err != nil {
 					return d, err
 				}
@@ -242,14 +241,31 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 					return d, domain.Problem{Code: domain.Conflict, Message: "请为该工作选择有效负责人"}
 				}
 				worker = workers[0].ID
-			}
-			if !slices.ContainsFunc(d.Question.Options, func(o domain.DecisionOption) bool { return o.MemberID == worker }) &&
-				!policyWorkerAllowed(p, worker) {
-				return d, domain.Forbidden
+			} else {
+				eligible, err := eligibleWorker(tx, d.Scope, p, d.TaskID)
+				if err != nil {
+					return d, err
+				}
+				member, err := tx.Member(d.Scope, worker)
+				if err != nil {
+					return d, err
+				}
+				if !eligible(member) {
+					return d, domain.Problem{Code: domain.PreconditionFailed, Message: "原执行成员已不具备交付资格，请重新选择负责人"}
+				}
 			}
 			request.AssigneeMemberID = worker
 			pinnedGrants := []domain.ID{}
 			if requiresGrant {
+				if option.Effect == "authorize_project" {
+					if option.MemberID != worker || d.AuthorMemberID != domain.LocalUser || d.TaskID != "" {
+						return d, domain.Forbidden
+					}
+					option.GrantID, err = s.approveProjectAccess(tx, events, p, d, source, option, op == domain.WorkspaceWrite)
+					if err != nil {
+						return d, err
+					}
+				}
 				if option.GrantID == "" || option.MemberID != worker {
 					return d, domain.PreconditionFailed
 				}
@@ -298,7 +314,7 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, err
 			}
 		case domain.HandoverTask:
-			if err := answerTaskHandover(tx, events, d, p, t, option, in, answer, worker); err != nil {
+			if err := s.answerTaskHandover(tx, events, d, p, t, option, in, answer, worker); err != nil {
 				return d, err
 			}
 		case domain.RebindDependency:

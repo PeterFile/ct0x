@@ -6,11 +6,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -89,27 +87,6 @@ func captureNativeInventoryRoot(ctx context.Context, root NativeInventoryRoot, b
 		return empty, errors.Join(ErrRootChanged, err)
 	}
 	return s.tree, nil
-}
-
-func openNativeInventoryRoot(root NativeInventoryRoot) (*os.File, error) {
-	canonical, key, expected, err := ResolveRoot(root.Path)
-	if err != nil || canonical != root.Path || key != root.ResourceKey {
-		return nil, errors.Join(ErrRootChanged, err)
-	}
-	handle, err := os.OpenRoot(root.Path)
-	if err != nil {
-		return nil, err
-	}
-	defer handle.Close()
-	dir, err := handle.Open(".")
-	if err != nil {
-		return nil, err
-	}
-	current, err := dir.Stat()
-	if err != nil || !os.SameFile(expected, current) {
-		return nil, errors.Join(ErrRootChanged, err, dir.Close())
-	}
-	return dir, nil
 }
 
 func nativeInventoryStat(dir *os.File, name string, flags int) (unix.Statx_t, error) {
@@ -376,19 +353,4 @@ func (s *nativeInventoryScanner) metadata(f *os.File, link string) (string, erro
 		_, _ = digest.Write(s.attrs[:n])
 	}
 	return hex.EncodeToString(digest.Sum(nil)), nil
-}
-
-func nativeAttributeNames(raw string) ([]string, error) {
-	raw, ok := strings.CutSuffix(raw, "\x00")
-	if !ok {
-		return nil, ErrNativeInventoryUnsupported
-	}
-	items := strings.Split(raw, "\x00")
-	slices.Sort(items)
-	for i, name := range items {
-		if name == "" || (i > 0 && items[i-1] == name) {
-			return nil, fmt.Errorf("%w: 扩展属性的名称无效", ErrNativeInventoryUnsupported)
-		}
-	}
-	return items, nil
 }

@@ -256,6 +256,7 @@ function RunDetails({ run, context, write }: { run: AgentRun; context: PanelCont
     <Facts rows={[
       ["状态", <strong data-state={run.state}>{runStates[run.state]}</strong>],
       ["信任边界", trustLabels[run.trust]],
+      ["工作区访问", run.workspace_access],
       ["开始时间", run.created_at], ["取消请求时间", run.cancel_requested_at],
       ["本轮模型", piModelRef(run.receipt?.provider?.pi_model)],
       ["模型回执时间", run.receipt?.provider?.pi_model && run.receipt.provider.observed_at],

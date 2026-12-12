@@ -2,8 +2,8 @@ import "./project-tree.css";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
-import type { Channel, ChannelInput, Decision, Member, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
-import { useCatalog } from "../../api/queries";
+import type { Channel, ChannelInput, Decision, Member, Policy, Project, ProjectInput, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
+import { useCatalog, useQuery } from "../../api/queries";
 import { Icon } from "../../Icon";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
 import { DirectoryField } from "../directories/DirectoryField";
@@ -96,7 +96,10 @@ export function ProjectTree({ workspace, decisions, hasTaskDraft, onMembers, pro
   const [memberChoice, setMemberChoice] = useState("");
   const channelSettings = settings?.type === "channel" && !settings.parentArchived && !settings.target.archived_at ? settings : undefined;
   const available = useCatalog<Member>(channelSettings ? channelSettings.path + "/members" : "", 0);
-  const eligible = available.data?.filter(member => member.status === "active" && !member.task_id) ?? [];
+  const policy = useQuery<Policy>(channelSettings ? channelSettings.path + "/policy" : "", 0);
+  const allowed = policy.data?.allowed_worker_ids;
+  const eligible = available.data?.filter(member => member.status === "active" && !member.task_id &&
+    (!allowed?.length || allowed.includes(member.id))) ?? [];
   const defaultChatMember = channelSettings?.target.default_chat_member_id ?? "";
 
   useEffect(() => {
@@ -294,7 +297,7 @@ export function ProjectTree({ workspace, decisions, hasTaskDraft, onMembers, pro
         <label>名称<input name="name" required autoFocus /></label>
         {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} onSelect={setRootPath} />}
         <label>简介<input name="description" /></label>
-        {form !== "channel" && <small>默认仅聊天，无目录读取或写入授权。</small>}
+        {form !== "channel" && <small>默认仅聊天。选择文件夹不会授予读写权限。</small>}
         <div className="button-row"><button disabled={busy || (form === "folder" && !rootPath)}>创建</button><button type="button" onClick={() => show(null)}>关闭</button></div>
         {failure && <p role="alert">{failure}</p>}
       </form>}
@@ -317,14 +320,26 @@ export function ProjectTree({ workspace, decisions, hasTaskDraft, onMembers, pro
           settings.target.archived_at ? <p className="muted">{settings.target.name}已归档，恢复后可继续协作。</p> : <>
           <label>名称<input name="name" required defaultValue={settings.target.name} autoFocus /></label>
           <label>简介<input name="description" defaultValue={settings.target.description} /></label>
-          {channelSettings && <label>默认接话成员<select name="default_chat_member_id" value={memberChoice} disabled={!available.data}
-            onChange={event => setMemberChoice(event.currentTarget.value)}>
-            <option value="">按需安排</option>
-            {defaultChatMember && !eligible.some(member => member.id === defaultChatMember) &&
-              <option value={defaultChatMember}>当前接话成员不可用</option>}
-            {eligible.map(member => <option key={member.id} value={member.id}>{member.name || "成员"}</option>)}
-          </select></label>}
-          {channelSettings && available.error && <p role="alert">{available.error}</p>}
+          {channelSettings && <>
+            <label>默认接话人<select name="default_chat_member_id" value={memberChoice}
+              disabled={!available.data || !policy.data || !eligible.length}
+              onChange={event => setMemberChoice(event.currentTarget.value)}>
+              {!defaultChatMember && <option value="" disabled>选择可用的默认接话人</option>}
+              {defaultChatMember && !eligible.some(member => member.id === defaultChatMember) &&
+                <option value={defaultChatMember} disabled>当前接话人不可用</option>}
+              {eligible.map(member => <option key={member.id} value={member.id}>
+                {member.name || "成员"}{eligible.some(other => other.id !== member.id && other.name === member.name)
+                  ? ` · ${member.role || "成员"} · ${member.id.slice(-6)}` : ""}
+              </option>)}
+            </select></label>
+            <small>默认接话人同时管理频道。改选不改变任务负责人。</small>
+            {(available.error || policy.error) && <p role="alert">{available.error || policy.error}</p>}
+            {available.data && policy.data && !eligible.length && <div>
+              <p>暂无可用的默认接话人。请先添加成员或检查频道名单。</p>
+              {onMembers && channelId === channelSettings.target.id &&
+                <button type="button" onClick={() => { show(null); onMembers(); }}>添加成员</button>}
+            </div>}
+          </>}
         </>}
         <div className="button-row">
           {!settings.parentArchived && !settings.target.archived_at && <button disabled={busy}>保存</button>}

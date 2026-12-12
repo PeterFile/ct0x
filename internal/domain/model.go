@@ -280,6 +280,7 @@ type WorkspaceGrant struct {
 	GrantInput
 	ResolvedRoot string          `json:"resolved_root"`
 	ResourceKey  string          `json:"resource_key"`
+	TaskOnly     bool            `json:"task_only,omitempty"`
 	NodeID       ExecutionNodeID `json:"node_id"`
 	Status       GrantStatus     `json:"status"`
 	CreatedAt    time.Time       `json:"created_at"`

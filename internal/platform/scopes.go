@@ -43,7 +43,7 @@ func (s *Service) createProjectOn(ctx context.Context, target domain.ExecutionNo
 		}
 		emit(events, domain.EventProject, domain.Scope{ProjectID: project.ID}, project.ID)
 		if in.CreateDefaultChannel {
-			channel, err := insertChannel(tx, events, project.ID, domain.ChannelInput{Name: "日常"})
+			channel, err := s.insertChannel(tx, events, project.ID, domain.ChannelInput{Name: "日常"})
 			if err != nil {
 				return project, err
 			}
@@ -59,17 +59,32 @@ func (s *Service) CreateChannel(ctx context.Context, project domain.ID, in domai
 		return domain.Channel{}, domain.Invalid
 	}
 	return mutateScope(ctx, s, "create_channel", domain.LocalUser, domain.Scope{ProjectID: project}, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
-		return insertChannel(tx, events, project, in)
+		return s.insertChannel(tx, events, project, in)
 	})
 }
 
-func insertChannel(tx domain.Transaction, events *[]domain.Event, project domain.ID, in domain.ChannelInput) (domain.Channel, error) {
+func (s *Service) insertChannel(tx domain.Transaction, events *[]domain.Event, project domain.ID, in domain.ChannelInput) (domain.Channel, error) {
 	channel := domain.Channel{ID: newID(), ProjectID: project, ChannelInput: in, CreatedAt: now()}
 	if err := tx.InsertChannel(channel); err != nil {
 		return channel, err
 	}
-	emit(events, domain.EventChannel, domain.Scope{ProjectID: project, ChannelID: channel.ID}, channel.ID)
-	return channel, nil
+	scope := domain.Scope{ProjectID: project, ChannelID: channel.ID}
+	emit(events, domain.EventChannel, scope, channel.ID)
+	setup, err := s.channelSetup(tx, scope)
+	if err != nil {
+		return channel, err
+	}
+	profile, err := s.chooseZeroMemberProfile(tx, setup, nil)
+	if err != nil || profile.ID == "" {
+		return channel, err
+	}
+	member, err := saveMember(tx, scope, "", domain.Platform, domain.MemberInput{ProfileID: profile.ID}, "", domain.PresetJoin)
+	if err != nil {
+		return channel, err
+	}
+	emit(events, domain.EventMember, scope, member.ID)
+	channel.DefaultChatMemberID = member.ID
+	return channel, tx.SaveChannelMetadata(channel)
 }
 
 func (s *Service) SaveProfile(ctx context.Context, id domain.ID, in domain.ProfileInput, m domain.Mutation) (domain.AgentProfile, error) {
@@ -216,7 +231,11 @@ func (s *Service) SaveMember(ctx context.Context, scope domain.Scope, id domain.
 			kind = domain.PresetJoin
 		}
 		member, err := saveMember(tx, scope, id, domain.LocalUser, in, "", kind)
+		if err != nil {
+			return member, err
+		}
 		emit(events, domain.EventMember, scope, member.ID)
+		_, err = s.refreshAdministrator(tx, events, scope)
 		return member, err
 	})
 }
@@ -229,6 +248,9 @@ func (s *Service) LeaveMember(ctx context.Context, scope domain.Scope, id domain
 		}
 		member.Status = domain.MemberLeft
 		if err := tx.SaveMember(member); err != nil {
+			return member, err
+		}
+		if _, err := s.refreshAdministrator(tx, events, scope); err != nil {
 			return member, err
 		}
 		if err := freezeAssignedTasks(tx, events, scope, member); err != nil {
@@ -275,18 +297,47 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 				return p, err
 			}
 		}
+		if p.CoordinatorMemberID != "" && previous.CoordinatorMemberID != "" && p.CoordinatorMemberID != previous.CoordinatorMemberID {
+			return p, domain.Problem{Code: domain.Conflict, Message: "默认接话人已由频道管理，请在频道设置中改选"}
+		}
+		if p.CoordinatorMemberID == "" {
+			p.CoordinatorMemberID = previous.CoordinatorMemberID
+		}
+		if p.CoordinatorMemberID != "" {
+			c, err := tx.Channel(scope)
+			if err != nil {
+				return p, err
+			}
+			if previous.CoordinatorMemberID == "" {
+				if err := s.validateAdministrator(tx, scope, p, p.CoordinatorMemberID); err != nil {
+					return p, err
+				}
+				emit(events, domain.EventChannel, scope, c.ID)
+			}
+			c.DefaultChatMemberID = p.CoordinatorMemberID
+			if err := tx.SaveChannelMetadata(c); err != nil {
+				return p, err
+			}
+		}
 		if p.Revision, err = tx.NextPolicyRevision(scope); err != nil {
 			return p, err
 		}
 		if err := tx.InsertPolicy(p); err != nil {
 			return p, err
 		}
+		if p.CoordinatorMemberID != "" {
+			p.CoordinatorMemberID, err = s.refreshAdministrator(tx, events, scope)
+			if err != nil {
+				return p, err
+			}
+		}
 		return p, publishPolicyChange(tx, events, p)
 	})
 }
 
 func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.ID, in domain.GrantInput, m domain.Mutation) (domain.WorkspaceGrant, error) {
-	return mutateScope(ctx, s, "save_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
+	var signals []domain.Turn
+	result, err := mutateScope(ctx, s, "save_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
 		var g domain.WorkspaceGrant
 		node, err := s.projectExecutionNode(tx, scope.ProjectID)
 		if err != nil {
@@ -302,7 +353,8 @@ func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.I
 		g = domain.WorkspaceGrant{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, GrantInput: in,
 			ResolvedRoot: root.Path, ResourceKey: root.ResourceKey, NodeID: node.ID, Status: domain.GrantActive, CreatedAt: now()}
 		if id != "" {
-			if err := tx.RevokeGrant(scope, id, g.CreatedAt); err != nil {
+			signals, err = revokeWorkspaceAccess(tx, events, scope, id, g.CreatedAt)
+			if err != nil {
 				return g, err
 			}
 			emit(events, domain.EventDecision, domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID}, id)
@@ -310,16 +362,22 @@ func (s *Service) SaveGrant(ctx context.Context, scope domain.Scope, id domain.I
 		emit(events, domain.EventGrant, scope, g.ID)
 		return g, tx.InsertGrant(g)
 	})
+	if err == nil {
+		s.signalCancellation(ctx, signals)
+	}
+	return result, err
 }
 
 func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain.ID, m domain.Mutation) (domain.WorkspaceGrant, error) {
-	return mutateScope(ctx, s, "revoke_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
+	var signals []domain.Turn
+	result, err := mutateScope(ctx, s, "revoke_grant:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.WorkspaceGrant, error) {
 		g, err := tx.Grant(scope, id)
 		if err != nil || g.Status == domain.GrantRevoked {
 			return g, err
 		}
 		at := now()
-		if err := tx.RevokeGrant(scope, id, at); err != nil {
+		signals, err = revokeWorkspaceAccess(tx, events, scope, id, at)
+		if err != nil {
 			return g, err
 		}
 		g.Status, g.RevokedAt = domain.GrantRevoked, &at
@@ -327,6 +385,10 @@ func (s *Service) RevokeGrant(ctx context.Context, scope domain.Scope, id domain
 		emit(events, domain.EventDecision, domain.Scope{ProjectID: g.ProjectID, ChannelID: g.ChannelID}, id)
 		return g, nil
 	})
+	if err == nil {
+		s.signalCancellation(ctx, signals)
+	}
+	return result, err
 }
 
 func (s *Service) GrantArtifactRead(ctx context.Context, scope domain.Scope, in domain.ArtifactReadGrantInput, m domain.Mutation) (domain.ArtifactReadGrant, error) {

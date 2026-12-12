@@ -141,7 +141,11 @@ func (s *Service) addZeroMember(tx domain.Transaction, events *[]domain.Event, s
 	if err != nil {
 		return "", "", "", err
 	}
-	if page.NextCursor != "" || len(page.Items) >= max(p.MaxMembers, 1) {
+	retiring, err := tx.RetiringMemberCount(source.Scope)
+	if err != nil {
+		return "", "", "", err
+	}
+	if page.NextCursor != "" || len(page.Items)+retiring >= max(p.MaxMembers, 1) {
 		return "", "", "", nil
 	}
 	for _, m := range page.Items {
@@ -171,6 +175,14 @@ func (s *Service) addZeroMember(tx domain.Transaction, events *[]domain.Event, s
 	if err != nil {
 		return "", "", "", err
 	}
+	if !discussionMember(p, member) {
+		return "", "", "", domain.Forbidden
+	}
+	setup.channel.DefaultChatMemberID = member.ID
+	if err := tx.SaveChannelMetadata(setup.channel); err != nil {
+		return "", "", "", err
+	}
+	emit(events, domain.EventChannel, source.Scope, setup.channel.ID)
 	notice, err := recordMessage(tx, events, source.Scope, member.ID, domain.SourcePlatform, member.Name+" 已加入频道")
 	if err != nil {
 		return "", "", "", err

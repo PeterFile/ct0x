@@ -165,6 +165,7 @@ export interface GrantInput {
 }
 
 export interface WorkspaceGrant extends GrantInput, Scope {
+  task_only?: boolean;
   id: ID;
   resolved_root: string;
   resource_key: string;
@@ -947,6 +948,7 @@ export interface AgentRun extends Turn, RunActivity {
   operations: WorkspaceOperation[];
   trust: ProviderTrust;
   reconciliation?: RunReconciliation;
+  workspace_access?: string;
 }
 
 export interface SkillInput {

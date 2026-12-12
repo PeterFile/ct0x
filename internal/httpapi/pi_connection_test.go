@@ -645,6 +645,7 @@ func testRESTPiManualConnection(t *testing.T, useRegistry bool) {
 type piConnectionFixture struct {
 	root, host, tmp, executable, mcpURL string
 	router                              piFixtureRouter
+	beforeStart                         func(*http.Server)
 }
 
 type piFixtureRouter struct {
@@ -751,10 +752,14 @@ func (f piConnectionFixture) openConfigured(t *testing.T, useRegistry bool, conf
 		}
 	})
 	t.Cleanup(closeServer)
+	server := serverFor(t, s, DefaultAddress)
+	if f.beforeStart != nil {
+		f.beforeStart(server)
+	}
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return serverFor(t, s, DefaultAddress), adapter, closeServer
+	return server, adapter, closeServer
 }
 
 func (f piConnectionFixture) observeAccountCheck(t *testing.T, want domain.PiModel, changeVersion bool, beforeRelease func()) {

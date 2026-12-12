@@ -42,7 +42,17 @@ func (r repository) InsertProject(p domain.Project) error {
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.WorkspaceID, p.Name, p.Description, p.RootPath, p.NodeID, p.PolicyTier, stamp(p.CreatedAt))
 }
 
-const channelSelect = `SELECT id, project_id, name, description, created_at, archived_at, COALESCE(default_chat_member_id,'') FROM channels WHERE project_id = ?`
+const administratorEligibility = ` AND m.project_id=c.project_id AND m.channel_id=c.id
+ AND m.status='active' AND m.task_id IS NULL AND (cp.allowed_worker_ids_json IS NULL
+ OR json_array_length(cp.allowed_worker_ids_json)=0 OR m.id IN (SELECT value FROM json_each(cp.allowed_worker_ids_json)))`
+
+const channelAdministrator = `COALESCE(
+ (SELECT m.id FROM channel_members m WHERE m.id=c.default_chat_member_id` + administratorEligibility + `),
+ (SELECT m.id FROM channel_members m WHERE m.id=cp.coordinator_member_id` + administratorEligibility + `),'')`
+
+const channelSelect = `SELECT c.id, c.project_id, c.name, c.description, c.created_at, c.archived_at, ` + channelAdministrator + `
+ FROM channels c LEFT JOIN channel_policies cp ON cp.channel_id=c.id AND cp.project_id=c.project_id AND ` + currentPolicy + `
+ WHERE c.project_id = ?`
 
 func scanChannel(s scanner) (c domain.Channel, err error) {
 	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Description, when(&c.CreatedAt), maybeWhen(&c.ArchivedAt), &c.DefaultChatMemberID)
@@ -51,15 +61,15 @@ func scanChannel(s scanner) (c domain.Channel, err error) {
 
 func (r repository) Channels(projectID domain.ID, q domain.PageQuery) (domain.Page[domain.Channel], error) {
 	return readPage(r, scanChannel, q, func(c domain.Channel) []string { return []string{c.Name, string(c.ID)} },
-		channelSelect, "name, id", projectID)
+		channelSelect, "c.name, c.id", projectID)
 }
 
 func (r repository) Channel(scope domain.Scope) (domain.Channel, error) {
-	return readOne(r, scanChannel, channelSelect+` AND id = ?`, scope.ProjectID, scope.ChannelID)
+	return readOne(r, scanChannel, channelSelect+` AND c.id = ?`, scope.ProjectID, scope.ChannelID)
 }
 
 func (r repository) ChannelByName(projectID domain.ID, name string) (domain.Channel, error) {
-	return readOne(r, scanChannel, channelSelect+` AND name = ?`, projectID, name)
+	return readOne(r, scanChannel, channelSelect+` AND c.name = ?`, projectID, name)
 }
 
 func (r repository) InsertChannel(c domain.Channel) error {
@@ -156,10 +166,10 @@ type policyRules struct {
 
 const policySelect = `SELECT cp.id, cp.project_id, cp.channel_id, cp.revision, cp.tier, cp.enabled, cp.allow_preparation,
 	cp.allow_auto_text, cp.allow_workspace_changes, cp.allow_zero_member_preset, cp.allow_zero_member_create,
-	COALESCE(cp.preferred_profile_id,''), cp.default_provider_id, cp.default_model, COALESCE(cp.coordinator_member_id,''),
+	COALESCE(cp.preferred_profile_id,''), cp.default_provider_id, cp.default_model, ` + channelAdministrator + `,
 	cp.allowed_worker_ids_json, cp.max_admissions, cp.max_invite_hops, cp.max_members, cp.discussion_budget, cp.created_at,
 	COALESCE(cp.preauthorization_message_id,''), cp.investigation_scope_json
-	FROM channel_policies cp WHERE cp.project_id=? AND cp.channel_id=? AND ` + currentPolicy
+	FROM channel_policies cp JOIN channels c ON c.project_id=cp.project_id AND c.id=cp.channel_id WHERE cp.project_id=? AND cp.channel_id=? AND ` + currentPolicy
 
 func scanPolicy(s scanner) (p domain.Policy, err error) {
 	var rules policyRules
@@ -197,7 +207,7 @@ func (r repository) InsertPolicy(p domain.Policy) error {
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		p.ID, p.ProjectID, p.ChannelID, p.Revision, p.Tier, p.Enabled, p.AllowPreparation,
 		p.AllowAutoText, p.AllowWorkspaceChanges, p.AllowZeroMemberPreset, p.AllowZeroMemberCreate, nullZero(p.PreferredProfileID),
-		p.DefaultProviderID, p.DefaultModel, nullZero(p.CoordinatorMemberID), jsonArray(p.AllowedWorkerIDs), p.MaxAdmissions,
+		p.DefaultProviderID, p.DefaultModel, nil, jsonArray(p.AllowedWorkerIDs), p.MaxAdmissions,
 		p.MaxInviteHops, p.MaxMembers, p.DiscussionBudget, stamp(p.CreatedAt), nullZero(p.OriginMessageID),
 		asJSON(policyRules{Investigation: p.Investigation, AutoVerifierMemberID: p.AutoVerifierMemberID, NetworkMode: p.NetworkMode}))
 }

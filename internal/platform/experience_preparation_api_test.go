@@ -380,7 +380,7 @@ func pendingExperienceConfirmation(t *testing.T, response *httptest.ResponseReco
 }
 
 func TestPreparationSplitReplaysAfterParentRevision(t *testing.T) {
-	f, owner, fixtureListener := newExperiencePreparationFixture(t, domain.ToolCreateTask, domain.ToolSendMessage)
+	f, owner, fixtureListener := newExperiencePreparationFixture(t, domain.ToolCreateTask, domain.ToolSendMessage, domain.ToolSubmitResult)
 	api := libraryAPI(t, f)
 	_, _, parent := approvePreparationParent(t, f, api)
 	turn := fixtureListener.next(t)
@@ -510,13 +510,14 @@ func newExperiencePreparationFixture(t *testing.T, names ...domain.ToolName) (fi
 	d.Env = append(d.Env, experiencePreparationGate+"="+listener.Addr().String())
 	d.NoAccount = true
 	d.Timeout = 20 * time.Second
-	s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
+	s, _ := prepareGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, genericEvidenceBase{}, d))
 	f, owner := genericEvidenceMember(t, s, d.ID)
 	member := owner.MemberInput
 	member.Tools = names
 	api := libraryAPI(t, f)
 	owner = libraryResponse[domain.Member](t, libraryRequest(t, api, http.MethodPatch, channelAPI(f.scope)+"/members/"+string(owner.ID),
 		"grant-tools", "", member), http.StatusOK)
+	f.startLegacyChannel(t)
 	return f, owner, experienceFixtureListener{listener}
 }
 

@@ -409,3 +409,133 @@ func TestBudgetedDiscussionCannotRedispatchResolvedMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDefaultChannelRelayQuotesOriginalQuestion(t *testing.T) {
+	for _, names := range [][2]string{{"Yangjian", "codex"}, {"北辰", "白鹭"}} {
+		t.Run(names[0], func(t *testing.T) {
+			f := newFixture(t)
+			a := f.member(t, names[0], domain.Permanent)
+			b := f.member(t, names[1], domain.Permanent)
+			c := f.member(t, "观察员", domain.Permanent)
+			setChatDefault(t, f, a.ID, "choose")
+			ready := budgetedDiscussionProvider(f)
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			source := f.message(t, domain.MessageInput{Content: "让 " + b.Name + " 自己介绍一下"}, key("request"))
+			request := takeBudgetedDiscussionRuns(t, ready, f.scope, a)[a.ID]
+			invitation := mustBudgetedDiscussionPost(t, f, request, "relay", "请你本人回答", b.ID, b.ID)
+			checkBudgetedDiscussionAudience(t, invitation, b.ID)
+			if invitation.Message.ReplyToMessageID != source.Message.ID || !slices.Equal(invitation.Message.RecipientMemberIDs, []domain.ID{b.ID}) {
+				t.Fatalf("邀请未绑定原话或收件人 %+v", invitation)
+			}
+			replay := mustBudgetedDiscussionPost(t, f, request, "relay", "请你本人回答", b.ID, b.ID)
+			if !reflect.DeepEqual(invitation, replay) {
+				t.Fatal("重试重复投递")
+			}
+			request.finish <- ""
+			reply := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+			reply.finish <- "我是" + b.Name
+			awaitBudgetedDiscussionLedger(t, f, invitation.Message, 1)
+			history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+			if err != nil || len(history.Items) != 3 {
+				t.Fatalf("消息数有误 %+v %v", history, err)
+			}
+			var answer domain.Message
+			for _, m := range history.Items {
+				if m.SenderID == b.ID {
+					answer = m
+				}
+			}
+			if answer.Content != "我是"+b.Name || answer.ReplyToMessageID != source.Message.ID || answer.QuoteExcerpt != source.Message.Content {
+				t.Fatalf("回复未引用原问题 %+v", answer)
+			}
+			p, err := f.s.Policy(f.ctx, f.scope)
+			if err != nil || p.ID != "" || p.Enabled || p.AllowPreparation || p.AllowAutoText || p.AllowWorkspaceChanges {
+				t.Fatalf("讨论修改了执行授权 %+v %v", p, err)
+			}
+			next := f.message(t, domain.MessageInput{Content: "请再补充", ReplyToMessageID: answer.ID, RecipientMemberIDs: []domain.ID{b.ID, b.ID}}, key("quote and mention"))
+			got := routeMessage(t, f, next.Message.ID, domain.MessageRouteResolved)
+			if !slices.Equal(got.Route.RecipientMemberIDs, []domain.ID{b.ID}) {
+				t.Fatal(got.Route)
+			}
+			direct := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+			consult := mustBudgetedDiscussionPost(t, f, direct, "consult", "请帮我核实一下", c.ID)
+			checkBudgetedDiscussionAudience(t, consult, c.ID)
+			direct.finish <- ""
+			member := takeBudgetedDiscussionRuns(t, ready, f.scope, c)[c.ID]
+			follow := mustBudgetedDiscussionPost(t, f, member, "second", "请说明范围", b.ID)
+			checkBudgetedDiscussionAudience(t, follow, b.ID)
+			member.finish <- ""
+			final := takeBudgetedDiscussionRuns(t, ready, f.scope, b)[b.ID]
+			stopped := mustBudgetedDiscussionPost(t, f, final, "stop", "请帮我核实一下", c.ID)
+			checkBudgetedDiscussionAudience(t, stopped)
+			final.finish <- ""
+			awaitBudgetedDiscussionLedger(t, f, consult.Message, 2)
+		})
+	}
+}
+
+func TestDefaultChannelRelayRejectsUnavailableAndExcludedMembers(t *testing.T) {
+	f := newFixture(t)
+	actor := f.member(t, "接话人", domain.Permanent)
+	target := f.member(t, "候选成员", domain.Permanent)
+	offline, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "运行器不可用", ProviderID: "absent"}, key("offline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setChatDefault(t, f, actor.ID, "choose")
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{Content: "请征求意见"}, key("request"))
+	run := takeBudgetedDiscussionRuns(t, ready, f.scope, actor)[actor.ID]
+	reject := func(k string, m domain.Member) {
+		t.Helper()
+		_, err := budgetedDiscussionPost(f, run.id, k, "请本人回答", m.ID)
+		var problem domain.Problem
+		if !errors.Is(err, domain.Forbidden) || !errors.As(err, &problem) || problem.Message == "" {
+			t.Fatalf("缺少拒绝原因 %v", err)
+		}
+	}
+	reject("offline", offline)
+	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{AllowedWorkerIDs: []domain.ID{actor.ID}}, key("restrict")); err != nil {
+		t.Fatal(err)
+	}
+	reject("excluded", target)
+	visible := mustBudgetedDiscussionPost(t, f, run, "visible", "联系未成功")
+	checkBudgetedDiscussionAudience(t, visible)
+	run.finish <- ""
+	sent := f.message(t, domain.MessageInput{Content: "请补充", RecipientMemberIDs: []domain.ID{target.ID}}, key("do not redirect"))
+	got := routeMessage(t, f, sent.Message.ID, domain.MessageRouteUnavailable)
+	if len(got.Route.RecipientMemberIDs) != 0 {
+		t.Fatalf("错误转投 %+v", got.Route)
+	}
+	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	if err != nil || len(history.Items) != 3 {
+		t.Fatalf("拒绝邀请产生副作用 %+v %v", history, err)
+	}
+}
+
+func TestDefaultChannelDoesNotRedirectQuotesAfterDeparture(t *testing.T) {
+	f := newFixture(t)
+	actor, other := f.member(t, "默认", domain.Permanent), f.member(t, "被引用成员", domain.Permanent)
+	setChatDefault(t, f, actor.ID, "choose")
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{Content: "请回答", RecipientMemberIDs: []domain.ID{other.ID}}, key("request"))
+	reply := takeBudgetedDiscussionRuns(t, ready, f.scope, other)[other.ID]
+	speech := mustBudgetedDiscussionPost(t, f, reply, "speech", "这是我的观点")
+	reply.finish <- ""
+	if _, err := f.s.LeaveMember(f.ctx, f.scope, other.ID, key("leave")); err != nil {
+		t.Fatal(err)
+	}
+	sent := f.message(t, domain.MessageInput{Content: "再具体说说", ReplyToMessageID: speech.Message.ID}, key("quote"))
+	got := routeMessage(t, f, sent.Message.ID, domain.MessageRouteUnavailable)
+	if len(got.Route.RecipientMemberIDs) != 0 || got.Route.Detail == "" || got.ReplyToMessageID != speech.Message.ID {
+		t.Fatalf("失效引用错误 %+v", got)
+	}
+}
