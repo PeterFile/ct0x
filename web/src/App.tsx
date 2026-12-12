@@ -242,10 +242,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     invalidate("reset");
   }
 
-  function channelTool(key: Panel, inMenu = false) {
+  function channelTool(key: Panel, placement: "toolbar" | "menu" | "project" = "toolbar") {
+    const inMenu = placement !== "toolbar";
     const count = key === "decisions" ? channelDecisions.length : 0;
     const showSearch = key === "history" && panel !== key;
-    return <button key={key} type="button" aria-controls="channel-context" aria-label={channelPanels[key]} title={channelPanels[key]}
+    return <button key={key} type="button" aria-controls="channel-context" aria-label={placement === "project" ? "查看" + channelPanels[key] : channelPanels[key]} title={channelPanels[key]}
       className={inMenu ? "channel-tool" : showSearch ? "channel-search" : "icon-button"}
       aria-description={count ? `${count} 项待决` : undefined} aria-expanded={panel === key} onClick={() => {
         if (moreTools.current) moreTools.current.open = false;
@@ -278,6 +279,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     terminalLocation={operations === "terminal" ? [project?.name, channel?.name].filter(Boolean).join(" / ") : undefined}
     members={page ? emptyMembers : members.data ?? emptyMembers}
     focusedTask={operations === "tasks" ? focusedTask : undefined}
+    messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
+    onOpenArtifacts={operations === "tasks" ? () => setPanel("artifacts") : undefined}
     taskDrafts={taskDrafts} loadingMembers={!members.data && !members.error}
     onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {
       setTaskReference({ path, task, ticket: ++ticket.current });
@@ -289,7 +292,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onDecisionChange={refreshDecisions}
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : scope), 0)}
     request={request} closeLabel={scopedPage ? "关闭详情" : undefined}
-    onClose={() => { setPage(undefined); setPanel(undefined); }}
+    onClose={page ? undefined : () => setPanel(undefined)}
     onAttachToChat={path && !page && !scopeArchived ? markdown => {
       setAttachment({ path, ticket: ++ticket.current, markdown });
       setPanel(undefined);
@@ -298,6 +301,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id)} /> : null;
 
   const shell = <AppShell pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={path ? memberPanel ? "members" : panel : undefined}
+    projectTools={Operations && path ? <section className="project-tools" aria-label="项目资料">
+      {channelTool("experiences", "project")}
+      {channelTool("skills", "project")}
+    </section> : undefined}
     title={project?.name ?? workspace.data?.name ?? "工作区"} status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     onNavigate={id => { setInboxFocus(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
@@ -332,6 +339,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           {Operations && <details className="channel-more" ref={moreTools} onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
           }} onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+              event.preventDefault();
+              event.currentTarget.open = true;
+              const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
+              const active = items.findIndex(item => item === event.target);
+              const next = event.key === "ArrowDown" ? active + 1 : active <= 0 ? items.length - 1 : active - 1;
+              items[next % items.length]?.focus();
+              return;
+            }
             if (event.key !== "Escape" || !event.currentTarget.open) return;
             event.stopPropagation();
             event.currentTarget.open = false;
@@ -341,7 +358,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <div className="channel-tool-groups">
               {channelToolGroups.map(group => <section key={group.label} aria-label={group.label}>
                 <h3>{group.label}</h3>
-                <div>{group.tools.map(tool => channelTool(tool, true))}</div>
+                <div>{group.tools.map(tool => channelTool(tool, "menu"))}</div>
               </section>)}
             </div>
           </details>}

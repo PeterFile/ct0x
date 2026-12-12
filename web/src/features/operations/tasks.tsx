@@ -12,6 +12,7 @@ import {
 import { ArtifactVersionPicker, type ArtifactVersionSelection } from "./ArtifactVersionPicker";
 import { ChannelScopePicker, selectedChannelScope, sourceChannelFields, type ChannelSelection } from "./ChannelScopePicker";
 import { useTaskDrafts, type TaskDraft, type TaskDrafts } from "./task-draft";
+import { TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { TaskCollaboration, verificationRequestStatus } from "./task-collaboration";
 
 export const runStates = {
@@ -60,6 +61,9 @@ export function Tasks({ context, write }: ViewProps) {
   const detail = useRead<TaskDetails>(context, taskPath);
   return <RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel="新建任务"
     selected={selected} onSelect={setSelected} list={<Data {...page}>
+      {context.onOpenArtifacts && <button type="button" className="ops-return" onClick={context.onOpenArtifacts}>
+        <Icon name="artifacts" size={16} /> 查看频道成果
+      </button>}
       <PickList items={page.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
         render={item => <>
           {item.assignee_member_id ? <Avatar id={item.assignee_member_id} size={32} /> : <Icon name="tasks" size={24} />}
@@ -96,7 +100,8 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
   const submissions = usePage<Submission>(context, needsPin && upstreamPath ? upstreamPath + "/submissions" : "", draft.versionPage);
   const versions = submissionVersions(submissions.data?.items, sameScope);
   const version = versions.find(option => option.key === versionKey);
-  const members = memberOptions(context.members.filter(member => !member.task_id));
+  const people = context.members.filter(member => !member.task_id && member.status === "active");
+  const members = memberOptions(people);
   const missingMember = assignee && !members.some(([key]) => key === assignee);
   const missingTask = upstream && (current?.status === "cancelled" || (selection ? sourceTasks.error : error) ||
     check.error || (current && current.id !== upstream.id));
@@ -154,27 +159,18 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
     if (result && drafts.clear(path, body) && form.current) onSelect(result.id);
   }
 
-  return <form className="task-create" ref={form} onBlur={event => {
-    const field = event.target;
-    const entry = drafts.items.get(path);
-    if (entry && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) &&
-      field.selectionStart !== null && field.selectionEnd !== null) {
-      entry.cursor = { field: field.name, start: field.selectionStart, end: field.selectionEnd };
-    }
-  }} onSubmit={event => {
-    event.preventDefault();
-    void submit();
-  }}>
-    <p className="muted">任务目标和验收条件必填，其余选填。</p>
-    <label>任务目标<input name="title" value={draft.title} required onChange={event => change({ title: event.target.value })} /></label>
-    <label>验收条件<textarea name="acceptance" value={draft.acceptance} required onChange={event => change({ acceptance: event.target.value })} /></label>
+  const taskOptions = <details open={!!draft.showOptions}>
+    <summary onClick={event => {
+      event.preventDefault();
+      change({ showOptions: !draft.showOptions, submitted: draft.submitted });
+    }}>说明、负责人、验证和依赖</summary>
     <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
     <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
       onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
-    <Select name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="未指定"
+    <small>编码任务在符合执行条件时可使用隔离工作树。任务类型不会授予权限。</small>
+    <Select people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="未指定"
       options={missingMember ? [[assignee, context.loadingMembers ? "正在核对成员…" : "原成员不可用"], ...members] : members}
       onChange={id => change({ assignee_member_id: id })} />
-    {missingMember && !context.loadingMembers && <p role="alert">负责成员已不可用，请重新选择或改为未指定。</p>}
     <label className="ops-check"><input type="checkbox" name="verification" checked={!!draft.verification_required}
       onChange={event => change({ verification_required: event.target.checked })} />要求独立验证</label>
     <label className="ops-check"><input type="checkbox" name="workspace_write" checked={!!draft.workspace_write}
@@ -207,6 +203,31 @@ function CreateTaskForm({ context, write, path, tasks, pages, error, drafts, onS
         {selection && version && <p>开工前，请给负责成员授权读取所选成果版本。</p>}
       </div>
     </details>
+  </details>;
+
+  return <form className="task-create" ref={form} onBlur={event => {
+    const field = event.target;
+    const entry = drafts.items.get(path);
+    if (entry && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.name &&
+      field.selectionStart !== null && field.selectionEnd !== null) {
+      entry.cursor = { field: field.name, start: field.selectionStart, end: field.selectionEnd };
+    }
+  }} onSubmit={event => {
+    event.preventDefault();
+    void submit();
+  }}>
+    <TaskSourcePicker context={context} onPick={(field, message) => {
+      const { id, sequence, content } = message;
+      change({ [field]: field === "title" ? content.replace(/[\r\n]+/g, " ") : content,
+        sources: { ...draft.sources, [field]: { id, sequence } } });
+      form.current?.querySelector<HTMLElement>(`[name="${field}"]`)?.focus();
+    }} />
+    <label>任务目标<input name="title" value={draft.title} required placeholder="要完成什么？" onChange={event => change({ title: event.target.value })} /></label>
+    <TaskSourceLink context={context} source={draft.sources?.title} label="目标" />
+    <label>验收条件<textarea name="acceptance" value={draft.acceptance} required placeholder="怎样确认任务已完成？" onChange={event => change({ acceptance: event.target.value })} /></label>
+    <TaskSourceLink context={context} source={draft.sources?.acceptance} label="验收条件" />
+    {taskOptions}
+    {missingMember && !context.loadingMembers && <p role="alert">负责成员已不可用，请重新选择或改为未指定。</p>}
     {missingTask && <p role="alert">上游任务已不可用，请展开任务依赖重新选择。</p>}
     {outdated && <p role="alert">上游任务的当前提交已变化，请重新选择提交版本。</p>}
     {versionKey && !version && (submissions.data || submissions.error) && <p role="alert">当前页找不到原提交版本，请核对任务依赖。</p>}

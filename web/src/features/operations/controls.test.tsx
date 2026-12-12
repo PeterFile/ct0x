@@ -1,0 +1,180 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { AgentProfile, Member } from "../../api/types";
+import { Members } from "../members/People";
+import OperationsPanel from ".";
+import { Select, memberOptions, type ApiRequest } from "./shared";
+
+const scope = { project_id: "p", channel_id: "c" };
+const created_at = "2026-12-10T00:00:00Z";
+const editor: Member = { ...scope, id: "writer", name: "王莉", role: "编辑", join_kind: "manual", status: "active", created_at };
+const reviewer: Member = { ...editor, id: "checker", role: "复核旧订单" };
+const profiles: AgentProfile[] = [
+  { id: "north", workspace_id: "w", name: "小满", role: "整理", provider_id: "pi", model: "east/model-a", created_at, updated_at: created_at },
+  { id: "south", workspace_id: "w", name: "立秋", role: "复核", provider_id: "pi", model: "west/group/model-b", created_at, updated_at: created_at },
+];
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("成员搜索排除已退出成员，输入法确认不选人，按上下键按身份选择并归还焦点", () => {
+  const people = [editor, reviewer, { ...editor, id: "former", name: "周逸", status: "left" as const }];
+  const onChange = vi.fn();
+  render(<Select name="member" label="成员" people={people} options={memberOptions(people)} placeholder="选择成员" onChange={onChange} />);
+  const button = screen.getByRole("button", { name: "搜索成员" });
+  fireEvent.click(button);
+  const search = screen.getByRole("combobox", { name: "搜索成员" });
+  expect(search).toHaveFocus();
+  const options = within(screen.getByRole("listbox", { name: "成员" }));
+  expect(options.getAllByRole("option")).toHaveLength(2);
+  expect(options.queryByText("周逸")).toBeNull();
+  expect(options.getByRole("option", { name: /王莉.*编辑.*writer/ })).toBeVisible();
+  expect(options.getByRole("option", { name: /王莉.*复核旧订单.*checker/ })).toBeVisible();
+  fireEvent.compositionStart(search);
+  fireEvent.change(search, { target: { value: "王" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(search).toHaveFocus();
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(search);
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  fireEvent.keyDown(search, { key: "ArrowUp" });
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(reviewer.id);
+  const field = screen.getByRole("combobox", { name: "成员" });
+  expect(field).toHaveValue(reviewer.id);
+  expect(field).toHaveFocus();
+  fireEvent.click(button);
+  const again = screen.getByRole("combobox", { name: "搜索成员" });
+  fireEvent.change(again, { target: { value: "已退出" } });
+  fireEvent.keyDown(again, { key: "Enter" });
+  expect(screen.getByRole("status")).toHaveTextContent("没有符合条件");
+  fireEvent.keyDown(again, { key: "Escape" });
+  expect(button).toHaveFocus();
+  expect(field).toHaveValue(reviewer.id);
+  expect(onChange).toHaveBeenCalledTimes(1);
+});
+
+it("邀请时按运行器和厂商切换已保存模型，保留完整的多段名称并允许编辑", async () => {
+  localStorage.clear();
+  const save = vi.fn(async (_path: string, _init: RequestInit) => Response.json(editor));
+  vi.stubGlobal("fetch", save);
+  render(<Members path="/test" profiles={profiles} providers={[]} members={[]} onMutation={vi.fn()} onMention={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  const template = screen.getByRole("combobox", { name: "预设模板" });
+  expect(within(template).getByRole("group", { name: "pi · east" })).toBeVisible();
+  expect(within(template).getByRole("group", { name: "pi · west" })).toBeVisible();
+  fireEvent.change(template, { target: { value: "north" } });
+  expect(screen.getByLabelText("模型")).toHaveValue("east/model-a");
+  fireEvent.click(screen.getByRole("button", { name: "搜索预设模板" }));
+  const search = screen.getByRole("combobox", { name: "搜索预设模板" });
+  fireEvent.change(search, { target: { value: "复核" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(template).toHaveValue("south");
+  expect(screen.getByLabelText("模型")).toHaveValue("west/group/model-b");
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("模型"), { target: { value: "west/group/model-c" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await screen.findByText("固定成员");
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(save.mock.calls[0][1].body))).toMatchObject({
+    profile_id: "south", role: "复核", provider_id: "pi", model: "west/group/model-c",
+  });
+});
+
+it("任务只从同频道用户原话预填，编辑后再提交，失败时目标与验收都保留", async () => {
+  const source = { ...scope, id: "source", sequence: 13, content: "检查导出样例", sender_id: "user", source_kind: "local_user_chat" };
+  const request = vi.fn(async (path: string, options?: Parameters<ApiRequest>[1]) => {
+    if (options?.method === "POST") throw { status: 409, problem: { message: "任务未保存" } };
+    if (path.includes("/history?")) return { items: [
+      source, { ...source, id: "acceptance", sequence: 14, content: "保留旧版列顺序" },
+      { ...source, id: "away", channel_id: "other", content: "另一频道" },
+      { ...source, id: "advice", sender_id: "writer", source_kind: "member", content: "成员建议" },
+    ] };
+    return { items: [] };
+  });
+  const jump = vi.fn();
+  render(<OperationsPanel onMessageJump={jump} section="tasks" scope={scope} request={request as ApiRequest} revision={0} members={[editor]} />);
+  fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+  expect(screen.getByLabelText("说明与约束")).not.toBeVisible();
+  expect(request.mock.calls.some(([path]) => path.includes("/history"))).toBe(false);
+  fireEvent.click(screen.getByText("从频道原话填写"));
+  const select = await screen.findByLabelText("本频道中你发过的消息");
+  expect(within(select).queryByText(/另一频道|成员建议/)).toBeNull();
+  fireEvent.change(select, { target: { value: "source" } });
+  fireEvent.click(screen.getByRole("button", { name: "填入任务目标" }));
+  const title = screen.getByLabelText("任务目标");
+  expect(title).toHaveValue(source.content);
+  expect(title).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "回看原话" }));
+  expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "source" });
+  fireEvent.change(select, { target: { value: "acceptance" } });
+  fireEvent.click(screen.getByRole("button", { name: "填入验收条件" }));
+  expect(screen.getByLabelText("验收条件")).toHaveValue("保留旧版列顺序");
+  fireEvent.change(title, { target: { value: "核对四月导出" } });
+  fireEvent.click(screen.getByText("说明、负责人、验证和依赖"));
+  fireEvent.change(screen.getByLabelText("任务类型"), { target: { value: "coding" } });
+  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "创建任务" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("任务未保存");
+  const writes = request.mock.calls.filter(([, options]) => options?.method === "POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][1]?.body).toMatchObject({ title: "核对四月导出", acceptance: "保留旧版列顺序", kind: "coding", verification_required: false });
+  expect(title).toHaveValue("核对四月导出");
+  expect(screen.getByLabelText("验收条件")).toHaveValue("保留旧版列顺序");
+});
+
+it("邀请过程中预设已经归档，阻止保存旧身份并允许改为自定义", () => {
+  const save = vi.fn();
+  vi.stubGlobal("fetch", save);
+  const panel = (items: AgentProfile[]) => <Members path="/channel" providers={[]} profiles={items} members={[]}
+    onMutation={vi.fn()} onMention={vi.fn()} />;
+  const { rerender } = render(panel(profiles));
+  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  const template = screen.getByRole("combobox", { name: "预设模板" });
+  fireEvent.change(template, { target: { value: "south" } });
+  rerender(panel([profiles[0], { ...profiles[1], archived_at: created_at }]));
+  expect(screen.getByRole("alert")).toHaveTextContent("预设模板已不可用");
+  const submit = screen.getByRole("button", { name: "保存" });
+  expect(submit).toBeDisabled();
+  fireEvent.submit(submit.closest("form")!);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(template, { target: { value: "" } });
+  expect(submit).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("正在高亮的候选退出后，回车不会误选另一位同名成员", () => {
+  const onChange = vi.fn();
+  const field = (people: Member[]) => <Select name="owner" label="负责人" people={people} options={memberOptions(people)}
+    placeholder="未指定" onChange={onChange} />;
+  const { rerender } = render(field([editor, reviewer]));
+  fireEvent.click(screen.getByRole("button", { name: "搜索负责人" }));
+  const input = screen.getByRole("combobox", { name: "搜索负责人" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  rerender(field([editor]));
+  expect(screen.getByRole("status")).toHaveTextContent("原候选已不可用");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onChange).not.toHaveBeenCalled();
+  expect(input).toHaveFocus();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(editor.id);
+});
+
+it("原话列表跟随本频道新消息刷新，编辑中的字段保持原样", async () => {
+  const items: object[] = [];
+  const request = vi.fn(async (path: string) => ({ items: path.includes("/history?") ? [...items] : [] }));
+  const panel = (messageRevision: number) => <OperationsPanel section="tasks" request={request as ApiRequest} scope={scope}
+    members={[]} revision={0} messageRevision={messageRevision} />;
+  const { rerender } = render(panel(0));
+  fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+  fireEvent.click(screen.getByText("从频道原话填写"));
+  await screen.findByText("本页没有你发过的文字消息。");
+  fireEvent.change(screen.getByLabelText("任务目标"), { target: { value: "核对库存" } });
+  items.push({ ...scope, id: "message", sender_id: "user", source_kind: "local_user_chat", content: "检查库存减少原因", sequence: 1 });
+  rerender(panel(1));
+  expect(await screen.findByRole("option", { name: /检查库存减少原因/ })).toBeVisible();
+  expect(screen.getByLabelText("任务目标")).toHaveValue("核对库存");
+  expect(request.mock.calls.filter(([path]) => path.endsWith("/tasks"))).toHaveLength(1);
+});

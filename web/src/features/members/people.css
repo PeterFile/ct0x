@@ -96,6 +96,7 @@
 .profile-count { color: var(--color-muted); padding: 12px 16px; }
 
 .people-editor.ws-form { padding-block: 8px 16px; }
+.people-editor :is(input, textarea, select, button, summary) { scroll-margin-block: 92px 18px; }
 .people-tools { border-block: var(--border-rule); font-size: var(--text-small); }
 .people-tools summary { font-weight: 600; cursor: pointer; padding-block: 12px; }
 .people-grants { border: 0; padding: 0; font-size: var(--text-small); }

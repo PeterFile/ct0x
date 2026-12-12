@@ -57,7 +57,7 @@ function DelegationForm({ context, scope, members, path, write }: CollaborationF
     const body: DelegationInput = { delegate_member_id: selected, question: value(data, "question"), artifacts: ref ? [ref] : undefined };
     return write.send(path + "/delegations", "POST", body, "委派已登记。");
   }}>
-    <Select label="协作成员" name="member" options={memberOptions(candidates)} placeholder="选择本任务的协作成员"
+    <Select label="协作成员" name="member" people={candidates} options={memberOptions(candidates)} placeholder="选择本任务的协作成员"
       selected={selected} onChange={setMemberID} required />
     <Field label="委派问题" name="question" multiline required />
     <ArtifactVersionPicker context={context} scope={scope} summary="附上委派成果版本" selection={selection} onSelect={setSelection} />
@@ -210,7 +210,8 @@ export function TaskCollaboration({ context, write, path, task }: {
             const body: VerificationRequestInput = { verifier_member_id: value(data, "verifier"), submission_id: currentSubmission };
             return write.send(path + "/verification-requests", "POST", body, "独立验证已排队。");
           }}>
-            <Select label="独立验证成员" name="verifier" options={verifierOptions} placeholder="选择当前提交的验证成员" required />
+            <Select label="独立验证成员" name="verifier" people={[...(candidates.data?.items ?? []), ...(candidates.data?.pending_items ?? [])]}
+              options={verifierOptions} placeholder="选择当前提交的验证成员" required />
             <Submit label="安排独立验证" busy={write.busy} />
           </Form> : !candidates.data?.checks_incomplete && <p>本页没有可用的独立验证成员。</p>}
           {candidates.data?.checks_incomplete && <button type="button" onClick={() => setCandidateRetry(retry => retry + 1)}>重试核验</button>}

@@ -54,21 +54,29 @@ export function Providers({ context, write }: ViewProps) {
             </div>
             <Facts rows={[
               ["账户厂商", status.pi_account_provider], ["当前模型", resolved && `${resolved.provider}/${resolved.model}`],
-              ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
-              ["能力", <div className="ops-abilities">{capabilities.map(([key, label]) =>
-                <span key={key}>{label}：{status.capabilities[key] ? "支持" : "未证实支持"}</span>)}</div>],
-              ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
-              ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
-              ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
             ]} />
+            <details className="technical-facts">
+              <summary>检测详情与回执</summary>
+              <Facts rows={[
+                ["模型连通性事件", observed && modelOutcomes[observed.outcome]], ["模型观测时间", observed?.observed_at],
+                ["能力", <div className="ops-abilities">{capabilities.map(([key, label]) =>
+                  <span key={key}>{label}：{status.capabilities[key] ? "支持" : "未证实支持"}</span>)}</div>],
+                ["原生执行", status.native_execution && (status.native_execution.ready ? "启动条件满足，执行后核验内核回执" : status.native_execution.reason)],
+                ["可执行路径", status.path], ["版本", status.version], ["传输协议", status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport],
+                ["本地检测证据", status.evidence], ["本地检测时间", status.checked_at],
+              ]} />
+            </details>
           </> : !installation?.discovery_only && <p>等待运行器检测结果。</p>}
           {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
             <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
           {installation?.discovery_only ? <>
             <p>{status ? "本机发现的安装" : "仅发现"}</p>
-            {installation.candidates.map(candidate => <Facts key={candidate.path} rows={[
-              ["版本", candidate.version ?? "版本未知"], ["可执行路径", candidate.path],
-            ]} />)}
+            <details className="technical-facts">
+              <summary>查看版本与路径</summary>
+              {installation.candidates.map(candidate => <Facts key={candidate.path} rows={[
+                ["版本", candidate.version ?? "版本未知"], ["可执行路径", candidate.path],
+              ]} />)}
+            </details>
           </> : installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
         </article>;
       }) : <p>没有运行器检测记录。</p>}
@@ -109,16 +117,20 @@ function ProviderSelector({ group, write }: { group: ProviderInstallations; writ
   const pathOnly = choice && !choice.version && candidates.some(candidate => candidate.path === choice.path && candidate.install === "installed");
   const canSave = !write.busy && path !== current && (path === "" || !!picked);
   return <>
-    <Facts rows={[
-      ["启动参数路径", configured_path],
-      ["已保存路径", current === "saved" ? choice?.path : undefined],
-    ]} />
+    {(configured_path || current === "saved") && <details className="technical-facts">
+      <summary>{current === "saved" ? "已保存的版本需核对" : "启动参数路径"}</summary>
+      <Facts rows={[
+        ["启动参数路径", configured_path],
+        ["已保存路径", current === "saved" ? choice?.path : undefined],
+      ]} />
+    </details>}
     <Form onSubmit={() => {
       if (!canSave) return;
       const binary = picked ? { path: picked.path, version: picked.version } : { path: "" };
       return write.send(`/api/v1/providers/${id(group.id)}/selection`, "POST", binary,
         picked ? "已保存。将在下一次执行时使用。" : "已恢复默认查找方式。");
     }}>
+      <p className="muted">更换运行器版本后，下次执行生效。</p>
       <label>{group.name} 版本与路径
         <select value={path} onChange={event => setDraft(event.target.value)} disabled={write.busy}>
           <option value="">{configured_path ? "使用启动参数" : "自动查找"}</option>

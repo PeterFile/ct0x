@@ -2,6 +2,7 @@ import { Fragment, useId, useRef, useState } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { liveStatusLabel } from "../chat/LiveActivity";
+import { PeoplePicker } from "../operations/PeoplePicker";
 import { MemberAvatar, MemberMenu } from "./MemberAvatar";
 import { api, errorText, request } from "../../api/client";
 import type { LiveRunActivity } from "../../api/liveActivity";
@@ -73,7 +74,8 @@ export function Members({ path, members, profiles, providers, error, onMention, 
   const [leave, setLeave] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const selected = profiles.find(profile => profile.id === template);
+  const selected = profiles.find(profile => profile.id === template && !profile.archived_at);
+  const unavailable = !!template && !selected;
   const editing = editor && editor !== "create" ? editor : undefined;
 
   function open(value: typeof editor) {
@@ -123,6 +125,7 @@ export function Members({ path, members, profiles, providers, error, onMention, 
     {!editor && !leave && failure && <p role="alert">{failure}</p>}
     {editor && <form className="ws-form people-editor" key={editing?.id ?? "new"} onSubmit={event => {
       event.preventDefault();
+      if (unavailable) return;
       const data = new FormData(event.currentTarget);
       const body: MemberInput = {
         ...peopleInput(data),
@@ -135,14 +138,16 @@ export function Members({ path, members, profiles, providers, error, onMention, 
       void mutate(() => request<Member>(endpoint, { method: editing ? "PATCH" : "POST", body }));
     }}>
       <h3>{editing ? "编辑成员" : "添加成员"}</h3>
-      {!editing && <label>预设模板<select autoFocus value={template} onChange={event => setTemplate(event.target.value)}><option value="">自定义</option>{profileOptions(profiles).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
+      {!editing && <PeoplePicker label="预设模板" name="profile_id" autoFocus groupModels people={profiles}
+        selected={template} onChange={id => { setTemplate(id); setFailure(""); }} placeholder="自定义" options={profileOptions(profiles)} />}
+      {unavailable && <p role="alert">预设模板已不可用，请重新选择或改为自定义。</p>}
       <Fields focusName={!!editing} key={template} item={editing ?? selected} providers={providers} />
       <label>成员类型<select name="lifecycle" defaultValue={editing?.lifecycle ?? "permanent"}><option value="permanent">固定成员</option><option value="temporary">临时成员</option></select></label>
       <label>执行目录<input name="workspace" defaultValue={editing?.workspace} /></label>
       {failure && <p role="alert">{failure}</p>}
       <div className="button-row">
         <button type="button" disabled={busy} onClick={() => open(null)}>关闭</button>
-        <button disabled={busy}>保存</button>
+        <button disabled={busy || unavailable}>保存</button>
       </div>
     </form>}
     {!editor && [...active, ...former].map((member, index) => <Fragment key={member.id}>
