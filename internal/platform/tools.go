@@ -684,6 +684,13 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 			return domain.MessageResult{}, err
 		}
 	}
+	if in.ReplyToMessageID == "" && a.task.ID == "" && (len(recipients) > 0 || isDiscussionWake(a.wakeup.Reason)) {
+		root, err := tx.RootBudgetActivity(a.turn.Scope, a.turn.DeliveryID)
+		if err != nil {
+			return domain.MessageResult{}, err
+		}
+		in.ReplyToMessageID = root.RootMessageID
+	}
 	if err := requireTaskHistoryMessage(tx, a.turn.Scope, a.task.ID, in.ReplyToMessageID); err != nil {
 		return domain.MessageResult{}, err
 	}
@@ -693,7 +700,7 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 		return sent, err
 	}
 	if len(recipients) != 0 {
-		err := routeDiscussionTurn(tx, events, a.turn, &sent, recipients)
+		err := s.routeDiscussionTurn(tx, events, a.turn, &sent, recipients)
 		return sent, err
 	}
 	return sent, err

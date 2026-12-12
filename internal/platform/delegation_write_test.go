@@ -32,7 +32,6 @@ func setupDelegationWriteFixture(t *testing.T, root string) (fixture, domain.Mem
 		MaxInviteHops:         2,
 		MaxAdmissions:         4,
 		MaxMembers:            10,
-		CoordinatorMemberID:   coord.ID,
 	}, key("delegation-write-policy-"+root)); err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +114,7 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 		f, owner, coordinator, runs := setupDelegationWriteFixture(t, root)
 		child := f.member(t, "子目录写入员", domain.Permanent)
 		task, grant := f.authorizeWrite(t, owner, root)
+		setChatDefault(t, f, coordinator.ID, "assign coordinator after authorization")
 		if err := f.s.Start(f.ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -311,9 +311,10 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 		if err := os.MkdirAll(filepath.Join(root, "services", "api"), 0755); err != nil {
 			t.Fatal(err)
 		}
-		f, owner, _, runs := setupDelegationWriteFixture(t, root)
+		f, owner, coord, runs := setupDelegationWriteFixture(t, root)
 		child := f.member(t, "冻结等待成员", domain.Permanent)
 		task, grant := f.authorizeWrite(t, owner, root)
+		setChatDefault(t, f, coord.ID, "assign coordinator after authorization")
 		if err := f.s.Start(f.ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -340,9 +341,10 @@ func TestDelegatedDirectoryWriteWaitsForParentSettlementAndPreservesRootActiveAt
 		if err := os.MkdirAll(filepath.Join(root, "services", "api"), 0755); err != nil {
 			t.Fatal(err)
 		}
-		f, owner, _, runs := setupDelegationWriteFixture(t, root)
+		f, owner, coord, runs := setupDelegationWriteFixture(t, root)
 		child := f.member(t, "失败抑制成员", domain.Permanent)
 		task, grant := f.authorizeWrite(t, owner, root)
+		setChatDefault(t, f, coord.ID, "assign coordinator after authorization")
 		if err := f.s.Start(f.ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -419,7 +421,6 @@ func TestDelegatedDirectoryWriteUnknownAndCrashReconciliationAfterGrantRevocatio
 		MaxInviteHops:         2,
 		MaxAdmissions:         4,
 		MaxMembers:            10,
-		CoordinatorMemberID:   coord.ID,
 	}, key("reconcile-policy")); err != nil {
 		t.Fatal(err)
 	}
@@ -441,6 +442,7 @@ func TestDelegatedDirectoryWriteUnknownAndCrashReconciliationAfterGrantRevocatio
 	}
 
 	task, grant := f.authorizeWrite(t, owner, root)
+	setChatDefault(t, f, coord.ID, "assign coordinator after authorization")
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -522,11 +524,12 @@ func TestDelegatedDirectoryWriteOverlapSerializesAndDisjointSiblingsRunConcurren
 			t.Fatal(err)
 		}
 	}
-	f, owner, _, runs := setupDelegationWriteFixture(t, root)
+	f, owner, coord, runs := setupDelegationWriteFixture(t, root)
 	wA := f.member(t, "成员A", domain.Permanent)
 	wB := f.member(t, "成员B", domain.Permanent)
 	wSub := f.member(t, "成员Sub", domain.Permanent)
 	task, grant := f.authorizeWrite(t, owner, root)
+	setChatDefault(t, f, coord.ID, "assign coordinator after authorization")
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -623,10 +626,11 @@ func TestBoundedRedelegationDirectHandbackDepthBudgetCycleAndZeroEscalation(t *t
 		if err := os.MkdirAll(filepath.Join(root, "services", "api"), 0755); err != nil {
 			t.Fatal(err)
 		}
-		f, owner, _, runs := setupDelegationWriteFixture(t, root)
+		f, owner, coord, runs := setupDelegationWriteFixture(t, root)
 		ro := f.member(t, "只读协作者", domain.Permanent)
 		target := f.member(t, "提权目标", domain.Permanent)
 		task, grant := f.authorizeWrite(t, owner, root)
+		setChatDefault(t, f, coord.ID, "assign coordinator after authorization")
 		if err := f.s.Start(f.ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -670,13 +674,14 @@ func TestBoundedRedelegationDirectHandbackDepthBudgetCycleAndZeroEscalation(t *t
 		if err := os.WriteFile(filepath.Join(root, "services", "api", "v1.txt"), []byte("v1"), 0644); err != nil {
 			t.Fatal(err)
 		}
-		f, owner, _, runs := setupDelegationWriteFixture(t, root)
+		f, owner, coord, runs := setupDelegationWriteFixture(t, root)
 		b := f.member(t, "一级协作者B", domain.Permanent)
 		c := f.member(t, "二级协作者C", domain.Permanent)
 		d4 := f.member(t, "三级协作者D", domain.Permanent)
 		extra1 := f.member(t, "预算占用者1", domain.Permanent)
 		extra2 := f.member(t, "预算占用者2", domain.Permanent)
 		task, grant := f.authorizeWrite(t, owner, root)
+		setChatDefault(t, f, coord.ID, "assign coordinator after authorization")
 		if err := f.s.Start(f.ctx); err != nil {
 			t.Fatal(err)
 		}

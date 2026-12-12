@@ -49,12 +49,12 @@ func (r chatRouteSetup) channelScope() domain.Scope {
 	return domain.Scope{ProjectID: r.channel.ProjectID, ChannelID: r.channel.ID}
 }
 
-func (s *Service) chatRouteSetup(r domain.Reader, m domain.Message) (setup chatRouteSetup, err error) {
-	setup.channel, err = r.Channel(m.Scope)
+func (s *Service) channelSetup(r domain.Reader, scope domain.Scope) (setup chatRouteSetup, err error) {
+	setup.channel, err = r.Channel(scope)
 	if err != nil {
 		return setup, err
 	}
-	setup.project, err = r.Project(m.ProjectID)
+	setup.project, err = r.Project(scope.ProjectID)
 	if err != nil {
 		return setup, err
 	}
@@ -65,7 +65,12 @@ func (s *Service) chatRouteSetup(r domain.Reader, m domain.Message) (setup chatR
 	if err != nil {
 		return setup, err
 	}
-	setup.policy, err = policy(r, m.Scope)
+	setup.policy, err = policy(r, scope)
+	return setup, err
+}
+
+func (s *Service) chatRouteSetup(r domain.Reader, m domain.Message) (setup chatRouteSetup, err error) {
+	setup, err = s.channelSetup(r, m.Scope)
 	if err != nil {
 		return setup, err
 	}
@@ -304,11 +309,23 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	if err != nil {
 		return false, err
 	}
+	if !explicit && len(targets) != 0 && unavailable {
+		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "引用的成员当前不可用，请重新安排", nil)
+	}
 	if !explicit && len(members) == 0 && setup.channel.DefaultChatMemberID != "" {
 		kind = "channel_default"
 		members, _, err = s.chatRecipients(tx, setup, []domain.ID{setup.channel.DefaultChatMemberID})
 		if err != nil {
 			return false, err
+		}
+		if len(members) == 0 {
+			replacement, err := s.refreshAdministrator(tx, events, source.Scope)
+			if err != nil {
+				return false, err
+			}
+			if replacement != "" {
+				members = []domain.ID{replacement}
+			}
 		}
 	}
 	proposal := &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: source.TaskID,

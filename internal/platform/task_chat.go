@@ -117,8 +117,12 @@ func proposeTaskHandover(tx domain.Transaction, events *[]domain.Event, source d
 	if err != nil {
 		return nil, err
 	}
-	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != task.ID) || !policyWorkerAllowed(p, member.ID) {
-		return nil, domain.Problem{Code: domain.Forbidden, Message: "该成员当前不能接手此任务"}
+	eligible, err := eligibleWorker(tx, source.Scope, p, task.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !eligible(member) {
+		return nil, domain.Problem{Code: domain.Forbidden, Message: "该成员当前不能接手此任务，请核对执行资格和运行器"}
 	}
 	d := domain.Decision{ID: newID(), Scope: source.Scope, TaskID: task.ID, TaskRevision: task.Revision, AssignmentID: task.Assignment.ID,
 		MandateID: task.Mandate.ID, AuthorityGeneration: task.Mandate.AuthorityGeneration, Kind: domain.HandoverDecision,
@@ -280,8 +284,12 @@ func answerTaskHandover(tx domain.Transaction, events *[]domain.Event, d domain.
 	if err != nil {
 		return err
 	}
-	if member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != t.ID) || !policyWorkerAllowed(p, member.ID) {
-		return domain.Forbidden
+	eligible, err := eligibleWorker(tx, d.Scope, p, t.ID)
+	if err != nil {
+		return err
+	}
+	if !eligible(member) {
+		return domain.Problem{Code: domain.Forbidden, Message: "接手成员已不可用，请重新选择负责人"}
 	}
 	grants, err := handoverDirectoryGrants(tx, d.Scope, p, t, worker)
 	if err != nil {

@@ -64,8 +64,9 @@ func TestProviderMCPRequiresSuccessfulTurn(t *testing.T) {
 
 func TestProviderMCPRequiresSettledWriteTurn(t *testing.T) {
 	p, bound, finish := mcpEvidenceTestProvider(t)
-	f, root, _ := newProviderStatusService(t, p)
+	f, root, _ := prepareProviderStatusFixture(t, p)
 	member := f.member(t, "执行者", domain.Permanent)
+	f.startLegacyChannel(t)
 	task, grant := f.authorizeWrite(t, member, t.TempDir())
 	handler := mcpEvidenceHandler(t, f.s)
 	req := nextRun(t, f.p)

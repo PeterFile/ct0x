@@ -18,7 +18,8 @@ func TestMemberMutationReplaysAfterTaskDirectoryConstraint(t *testing.T) {
 	const limit = "约束：只提交方案"
 	args := domain.ToolExplanationInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "explanation"}, Text: "已核对默认配置"}
 	router := scriptedFixtureRoutes(map[string]fixtureRouteSpec{limit: {Intent: routeproposal.AddConstraint, Limit: routeproposal.NoAccess}})
-	f, owner, active, finish := startMemberReplayFixture(t, t.TempDir(), domain.ToolPublishRunExplanation, args, router)
+	f, owner, active, finish := prepareMemberReplayFixture(t, t.TempDir(), domain.ToolPublishRunExplanation, args, router)
+	f.startLegacyChannel(t)
 	grant := writeGrant(t, f, owner.ID, "configuration directory")
 	if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
 		AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("write policy")); err != nil {
