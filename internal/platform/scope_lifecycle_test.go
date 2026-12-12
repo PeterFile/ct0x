@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -463,5 +464,60 @@ func TestChannelHandoverRechecksWorkerCapability(t *testing.T) {
 	task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
 	if err != nil || task.Assignment == nil || task.Assignment.MemberID != f.owner.ID || task.Assignment.ID != d.AssignmentID {
 		t.Fatalf("交接拒绝后原负责人变化 %+v %v", task.Assignment, err)
+	}
+}
+
+func TestChannelAdministratorProposesAndApprovesWorkWithoutModelRouting(t *testing.T) {
+	var calls atomic.Int32
+	f := newFixtureWithRouter(t, testMessageRouter(func(context.Context, routeproposal.Request) (routeproposal.Proposal, error) {
+		calls.Add(1)
+		return routeproposal.Proposal{}, domain.Unavailable
+	}), "")
+	ready := budgetedDiscussionProvider(f)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "原频道授权", CreateDefaultChannel: true}, key("new project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.scope = domain.Scope{ProjectID: project.ID, ChannelID: project.DefaultChannelID}
+	admin, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "接话人", ProviderID: "test", Tools: []domain.ToolName{domain.ToolCreateTask}}, key("proposer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := f.member(t, "执行人", domain.Permanent)
+	c, err := f.s.Channel(f.ctx, f.scope)
+	if err != nil || c.DefaultChatMemberID != admin.ID {
+		t.Fatalf("未自动设置默认接话人 %+v %v", c, err)
+	}
+	sent := f.message(t, domain.MessageInput{Content: "请整理导出说明，验收需保留表头"}, key("request"))
+	turn := takeBudgetedDiscussionRuns(t, ready, f.scope, admin)[admin.ID]
+	input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "proposal"}, SourceMessageID: sent.Message.ID, Title: "整理导出说明", AcceptanceQuote: "保留表头"}
+	raw, err := f.s.CallMemberTool(f.ctx, turn.id, domain.MemberCall{Name: domain.ToolCreateTask, Input: input, PayloadSHA256: key("proposal").PayloadSHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn.finish <- ""
+	proposal := raw.(domain.MessageResult)
+	d := proposal.Decision
+	if proposal.Task != nil || d == nil || d.SourceMessageID != sent.Message.ID || d.Question.Action != domain.AuthorizeWork || d.Question.RequestedTask == nil || d.Question.RequestedTask.AssigneeMemberID != worker.ID || d.Question.RequestedTask.Acceptance != "保留表头" {
+		t.Fatalf("提议未绑定原话、验收条件和可执行成员 %+v", d)
+	}
+	if tasks, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{}); err != nil || len(tasks.Items) != 0 {
+		t.Fatalf("用户批准前已开工 %+v %v", tasks, err)
+	}
+	choice := 0
+	if _, err := f.s.AnswerDecision(f.ctx, d.ID, domain.AnswerInput{Version: d.Version, OptionIndex: &choice}, key("authorize")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case run := <-ready:
+		run.finish <- ""
+		if run.id.MemberID != worker.ID || run.id.TaskID == "" || run.id.AttemptID == "" || calls.Load() != 0 {
+			t.Fatalf("工作分派错误，成员 %q，任务 %q，调用选人 %d", run.id.MemberID, run.id.TaskID, calls.Load())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("批准后没有启动任务")
 	}
 }
