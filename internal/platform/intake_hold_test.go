@@ -212,7 +212,7 @@ func TestHeldDiscussionRepliesDoNotAdmitInvestigation(t *testing.T) {
 func TestWorkHeldInQuotedSourceRequiresCurrentWorkDirective(t *testing.T) {
 	f := newFixture(t)
 	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "导出讨论成员", ProviderID: "test",
-		Tools: []domain.ToolName{domain.ToolCreateTask}}, key("discussion member with task tool"))
+		Tools: []domain.ToolName{domain.ToolSubmitResult, domain.ToolCreateTask}}, key("discussion member with task tool"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,7 +21,8 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 			ToolWrite:    domain.ToolWrite{IdempotencyKey: "publish-artifact-only"},
 			PublishInput: domain.PublishInput{Name: "plan.md", Content: &body},
 		}
-		f, owner, active, finish := startMemberReplayFixture(t, t.TempDir(), domain.ToolPublishArtifact, args)
+		f, owner, active, finish := prepareMemberReplayFixture(t, t.TempDir(), domain.ToolPublishArtifact, args)
+		f.startLegacyChannel(t)
 		grant := writeGrant(t, f, owner.ID, "artifact replay directory")
 		if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
 			AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("write policy")); err != nil {
@@ -120,7 +121,8 @@ func TestPublishArtifactReplaysCommittedReceiptAfterAuthorityChanges(t *testing.
 
 	t.Run("workspace_write", func(t *testing.T) {
 		t.Setenv("HOME", "")
-		f, owner, active, finish := startMemberReplayFixture(t, t.TempDir(), domain.ToolListMembers, domain.ToolPage{Limit: 5})
+		f, owner, active, finish := prepareMemberReplayFixture(t, t.TempDir(), domain.ToolListMembers, domain.ToolPage{Limit: 5})
+		f.startLegacyChannel(t)
 		grant := writeGrant(t, f, owner.ID, "workspace write replay")
 		if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Tier: domain.AuthorizedWrite, Enabled: true,
 			AllowPreparation: true, AllowAutoText: true, AllowWorkspaceChanges: true}, key("write policy")); err != nil {

@@ -578,11 +578,12 @@ func TestDeferredInvestigationRespectsDiscussionHoldAfterRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := f.s.SavePolicy(f.ctx, scope, domain.PolicyInput{Tier: domain.ReadOnlyCollab, Enabled: true, AllowPreparation: true, AllowAutoText: true,
-				MaxAdmissions: 1, CoordinatorMemberID: discussant.ID, Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue},
+				MaxAdmissions: 1, Investigation: &domain.InvestigationRule{Keywords: []string{capacityClue},
 					MemberID: worker.ID, ReadGrantIDs: []domain.ID{grant.ID}}}, key("investigation policy")); err != nil {
 				t.Fatal(err)
 			}
 			request := f.routedMessage(t, domain.MessageInput{Content: "请整理已知情况，只引用群消息。"}, key("fill capacity"), fixtureRouteSpec{Intent: routeproposal.NewWork, SpeakerNames: []string{discussant.Name}})
+			setChatDefault(t, f, discussant.ID, "choose after admission")
 			blocker := request.Task
 			if blocker == nil || blocker.Status != domain.TaskOpen {
 				t.Fatalf("admission capacity was not occupied by open work: %+v", request)

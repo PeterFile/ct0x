@@ -272,6 +272,15 @@ func setEvidence(out any, field string, observation any) error {
 
 func openProviderStatusService(t *testing.T, root string, p domain.Provider) (*platform.Service, func()) {
 	t.Helper()
+	s, closeService := prepareProviderStatusService(t, root, p)
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return s, closeService
+}
+
+func prepareProviderStatusService(t *testing.T, root string, p domain.Provider) (*platform.Service, func()) {
+	t.Helper()
 	db, err := store.Open(filepath.Join(root, "workspace.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -291,17 +300,23 @@ func openProviderStatusService(t *testing.T, root string, p domain.Provider) (*p
 		}
 	}
 	t.Cleanup(closeService)
-	if err := s.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
 	return s, closeService
 }
 
 func newProviderStatusService(t *testing.T, p *statusTestProvider) (fixture, string, func()) {
 	t.Helper()
+	f, root, closeService := prepareProviderStatusFixture(t, p)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	return f, root, closeService
+}
+
+func prepareProviderStatusFixture(t *testing.T, p *statusTestProvider) (fixture, string, func()) {
+	t.Helper()
 	root := t.TempDir()
 	p.selected.Store(installedProvider)
-	s, closeService := openProviderStatusService(t, root, p)
+	s, closeService := prepareProviderStatusService(t, root, p)
 	ctx := context.Background()
 	project, err := s.CreateProject(ctx, domain.ProjectInput{Name: "提供方证据"}, key("project"))
 	if err != nil {

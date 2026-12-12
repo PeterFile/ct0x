@@ -35,6 +35,17 @@ type fixtureRouteSpec struct {
 	AcceptanceQuote string
 }
 
+func (f fixture) startLegacyChannel(t *testing.T) {
+	t.Helper()
+	channel, err := f.s.Channel(f.ctx, f.scope)
+	if err != nil || channel.DefaultChatMemberID != "" {
+		t.Fatalf("预期未设默认接话人的旧频道 %+v %v", channel, err)
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f fixture) routedMessage(t *testing.T, in domain.MessageInput, change domain.Mutation, spec fixtureRouteSpec) domain.MessageResult {
 	t.Helper()
 	fixtureRoutes.Store(in.Content, spec)
