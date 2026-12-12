@@ -54,6 +54,7 @@ async function start() {
   click("新建任务");
   change("任务目标", goal);
   change("验收条件", acceptance);
+  fireEvent.click(screen.getByText("说明、负责人、验证和依赖"));
   change("负责成员", member.id);
   fireEvent.click(screen.getByText("任务依赖"));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
@@ -69,6 +70,10 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   const field = screen.getByLabelText<HTMLInputElement>("任务目标");
   field.setSelectionRange(2, 4);
   fireEvent.blur(field);
+  click("搜索负责成员");
+  const search = screen.getByRole("combobox", { name: "搜索负责成员" });
+  fireEvent.change(search, { target: { value: "林" } });
+  fireEvent.keyDown(search, { key: "Escape" });
   fireEvent.scroll(pane, { target: { scrollTop: 160 } });
   click("成员");
   pane.scrollTop = 0;

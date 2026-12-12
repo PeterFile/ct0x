@@ -206,7 +206,7 @@ function ShareArtifactVersion({ artifactId, version, context, write }: ViewProps
       setMemberChoice(undefined);
     }} />
     {target && <>
-      <Select label="接收成员" name="recipient_member_id" options={memberChoices} selected={memberID} placeholder="选择成员"
+      <Select label="接收成员" name="recipient_member_id" people={targetMembers} options={memberChoices} selected={memberID} placeholder="选择成员"
         onChange={setMemberChoice} required />
       {selection && <Data {...members}>{members.controls}</Data>}
     </>}
@@ -227,6 +227,7 @@ export function Skills({ context, write }: ViewProps) {
   const skill = detail.data;
   return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
     selected={selected} onSelect={setSelected} list={<>
+      {context.scope?.channel_id && <p className="muted">仅显示当前频道可查看的技能。</p>}
       <Search label="技能关键词" action="搜索技能" keyword={keyword} onSearch={q => { setKeyword(q); setSelected(undefined); }} />
       <Data {...skills}>
         <PickList icon="skills" items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)}
@@ -284,6 +285,7 @@ export function Experiences({ context, write }: ViewProps) {
   const item = experiences.data?.items.find(experience => experience.id === selected);
   return <RecordView listLabel="经验列表" detailLabel="经验详情" createLabel={scope.channel_id ? "新建经验" : undefined}
     selected={selected} onSelect={setSelected} list={<>
+      {scope.channel_id && <p className="muted">仅显示当前频道可查看的项目经验。</p>}
       <Search label="问题、组件或版本" action="搜索项目经验" keyword={keyword} onSearch={q => { setKeyword(q); setSelected(undefined); }} />
       <Data {...experiences}>
         <PickList icon="experiences" items={experiences.data?.items ?? []} selected={selected} onPick={record => setSelected(record.id)}
@@ -501,7 +503,8 @@ function ShareExperience({ item, scope, path, context, write }: ViewProps & { it
   const isSource = channelID === scope.channel_id;
   const target = channelID ? channelPath({ project_id: scope.project_id, channel_id: channelID }) : "";
   const members = useCatalog<Member>(opened && !isSource && target ? target + "/members" : "", context.revision, context.request);
-  const recipients = memberOptions((isSource ? context.members : members.data ?? []).filter(member => !member.task_id));
+  const people = (isSource ? context.members : members.data ?? []).filter(member => !member.task_id);
+  const recipients = memberOptions(people);
   return <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
     <summary>发送经验给成员</summary>
     {opened && <Form onSubmit={data => {
@@ -517,7 +520,7 @@ function ShareExperience({ item, scope, path, context, write }: ViewProps & { it
       </select></label>
       {channels.error && <p role="alert">{channels.error}</p>}
       {members.error && <p role="alert">{members.error}</p>}
-      <Select key={channelID} name="recipient_member_id" label="接收成员" options={recipients} placeholder="选择成员" required />
+      <Select key={channelID} name="recipient_member_id" label="接收成员" people={people} options={recipients} placeholder="选择成员" required />
       <Submit label="发送此经验" busy={write.busy || !channelID || !recipients.length} />
     </Form>}
   </details>;

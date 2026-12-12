@@ -55,6 +55,7 @@ it.each([
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
+  fireEvent.click(form.getByText("说明、负责人、验证和依赖"));
   fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: downstream.title } });
   fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "核对上游报告" } });
@@ -101,6 +102,7 @@ it.each([
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
   const form = within(screen.getByRole("region", { name: "新建任务" }));
+  fireEvent.click(form.getByText("说明、负责人、验证和依赖"));
   fireEvent.click(form.getByText("任务依赖"));
   fireEvent.change(form.getByLabelText("任务目标"), { target: { value: "下游检查" } });
   fireEvent.change(form.getByLabelText("验收条件"), { target: { value: "保留第一版" } });

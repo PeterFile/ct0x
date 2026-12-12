@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../../Icon";
 import { Avatar, MemberName } from "../../Avatar";
+import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
 import type { ArtifactRef, Decision, ErrorResponse, Member, Page, Scope, Task } from "../../api/types";
 
@@ -20,6 +21,8 @@ export interface PanelContext {
   loadingMembers?: boolean;
   focusedTask?: string;
   taskDrafts?: TaskDrafts;
+  messageRevision?: number;
+  onOpenArtifacts?: () => void;
   onDiscussTask?: (task: Pick<Task, "id" | "title">) => void;
   focusedDecision?: string;
   previewDecision?: Decision;
@@ -180,10 +183,12 @@ export function Field({ label, name, initial, required, multiline, disabled }: {
   }</label>;
 }
 
-export function Select({ label, name, options, initial, placeholder, required, selected, onChange }: {
-  label: string; name: string; options: ReadonlyArray<readonly [string, string]>; initial?: string; placeholder?: string; required?: boolean;
+export function Select(props: {
+  label: string; name: string; options: readonly Choice[]; people?: readonly Person[]; initial?: string; placeholder?: string; required?: boolean;
   selected?: string; onChange?: (value: string) => void;
 }) {
+  if (props.people) return <PeoplePicker {...props} people={props.people} />;
+  const { label, name, options, initial, placeholder, required, selected, onChange } = props;
   return <label>{label}<select name={name} required={required} value={selected}
     defaultValue={selected === undefined ? initial ?? (placeholder ? "" : undefined) : undefined}
     onChange={onChange && (event => onChange(event.currentTarget.value))}>

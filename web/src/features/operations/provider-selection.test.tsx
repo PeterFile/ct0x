@@ -70,17 +70,22 @@ it("原生候选与仅发现记录并存时显示已注册的适配器及其运�
   expect(await screen.findByRole("button", { name: "检测并连接 Pi" })).toBeVisible();
   const discovery = within(screen.getByRole("heading", { name: "Gemini CLI" }).closest("article")!);
   expect(discovery.getByText("仅发现")).toBeVisible();
+  expect(discovery.getByText("/local/gemini")).not.toBeVisible();
+  fireEvent.click(discovery.getByText("查看版本与路径"));
   expect(discovery.getByText("/local/gemini")).toBeVisible();
   expect(discovery.queryByRole("combobox")).toBeNull();
   for (const [name, account, mcp] of [["offline-acp", "无需登录", "支持"], ["Claude Code", "未知", "未证实支持"]]) {
     const card = within((await screen.findByRole("heading", { name })).closest("article")!);
     expect(card.getByText(account)).toBeVisible();
     expect(card.getByText("可用")).toBeVisible();
+    expect(card.getByText("模型已响应")).not.toBeVisible();
+    fireEvent.click(card.getByText("检测详情与回执"));
     expect(card.getByText("模型已响应")).toBeVisible();
     expect(card.getByText("能力").nextElementSibling).toHaveTextContent(`MCP：${mcp}`);
     expect(card.queryByRole("combobox")).toBeNull();
     expect(card.queryByRole("button", { name: "保存选择" })).toBeNull();
   }
+  fireEvent.click(within(screen.getByRole("heading", { name: "Claude Code" }).closest("article")!).getByText("查看版本与路径"));
   expect(screen.getByText("/local/offline-command")).toBeVisible();
   expect(screen.getByText("/local/claude")).toBeVisible();
 });
@@ -134,6 +139,7 @@ it("显示本机运行器的可选版本和路径，并将第三方运行器标�
   expect(within(select).getByRole("option", { name: "自动查找" })).toBeEnabled();
   expect(screen.getByRole("option", { name: /0\.172\.0.*\/local\/codex\/0\.172\.0\/codex/ })).toBeVisible();
   expect(screen.getByText("仅发现")).toBeVisible();
+  fireEvent.click(screen.getByText("查看版本与路径"));
   expect(screen.getByText("/local/claude")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: /Claude/ })).toBeNull();
   fireEvent.change(select, { target: { value: other.path } });
@@ -197,6 +203,7 @@ it("显示已失效的版本并允许恢复启动参数", async () => {
   const select = await screen.findByRole("combobox", { name: "Pi 版本与路径" });
   expect(select).toHaveDisplayValue("已保存的版本 1.5.2 不可用");
   expect(within(select).getByRole("option", { name: "使用启动参数" })).toBeEnabled();
+  fireEvent.click(screen.getByText("已保存的版本需核对"));
   expect(screen.getByText("/old/pi")).toBeVisible();
   expect(screen.getByText("/custom/pi")).toBeVisible();
   expect(screen.getByRole("option", { name: "已保存的版本 1.5.2 不可用" })).toBeDisabled();

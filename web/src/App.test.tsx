@@ -980,6 +980,7 @@ it("按项目和频道标记待决及本地草稿，清空后及时移除", asyn
 
 it("全局待我处理和写入待确认各有一个入口，本频道待决只展示当前范围", async () => {
   setup();
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{ method: "POST", path: c("p1") + "/messages", key: "unconfirmed", body: { content: "等待回执" } }]));
   render(<App />);
   await openChannel();
   const notifications = within(screen.getByRole("navigation", { name: "工作区通知" }));
@@ -1218,4 +1219,26 @@ it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡�
   const cards = await screen.findAllByRole("article");
   expect(within(cards.find(c => c.textContent?.includes("支付"))!).getByRole("button", { name: "重试原答复" })).toBeEnabled();
   expect(within(cards.find(c => c.textContent?.includes("结算"))!).getByRole("button", { name: "提交答复" })).toBeVisible();
+});
+
+it("无待确认写入时只保留设置中的核对入口，工作区仅一个关闭操作并归还焦点", async () => {
+  setup();
+  render(<App />);
+  await openChannel();
+  expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
+  const settings = screen.getByRole("button", { name: "工作区设置" });
+  fireEvent.click(settings);
+  expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "运行器状态" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "关闭运行器状态" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "技能库" }));
+  expect(screen.getByRole("button", { name: "技能库" })).toHaveAttribute("aria-current", "page");
+  fireEvent.keyDown(screen.getByRole("button", { name: "聊天" }), { key: "Escape" });
+  expect(settings).toHaveFocus();
+  const projects = within(screen.getByRole("region", { name: "项目资料" }));
+  expect(projects.getByRole("button", { name: "查看项目经验" })).toBeVisible();
+  expect(projects.getByRole("button", { name: "查看项目技能" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "任务" }));
+  fireEvent.click(await screen.findByRole("button", { name: "查看频道成果" }));
+  expect(screen.getByRole("region", { name: "成果" })).toBeVisible();
 });
