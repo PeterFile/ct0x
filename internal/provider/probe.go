@@ -22,6 +22,7 @@ var versionPattern = regexp.MustCompile(`^([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0
 const probeTimeout = 12 * time.Second
 const codexOptionalProbeTimeout = time.Second
 const openCodeProbeTimeout = 25 * time.Second
+const openCodeBatchProbeTimeout = 8 * time.Second
 
 func supported(version string, min [3]int) bool {
 	match := versionPattern.FindStringSubmatch(version)
@@ -68,7 +69,16 @@ func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 	out := make([]domain.ProviderStatus, len(clis))
 	var probes sync.WaitGroup
 	for i, cli := range clis {
-		probes.Go(func() { out[i] = p.probeOne(ctx, cli) })
+		probes.Go(func() {
+			timeout := probeTimeout
+			if cli.id == "opencode" {
+				timeout = openCodeBatchProbeTimeout
+				if deadline, ok := ctx.Deadline(); ok {
+					timeout = min(timeout, time.Until(deadline)*4/5)
+				}
+			}
+			out[i] = p.probeOne(ctx, cli, timeout)
+		})
 	}
 	probes.Wait()
 	return out, ctx.Err()
@@ -76,13 +86,17 @@ func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 
 func (p *Provider) ProbeProvider(ctx context.Context, id string) (domain.ProviderStatus, error) {
 	if cli, ok := managedCLIByID(id); ok {
-		status := p.probeOne(ctx, cli)
+		timeout := probeTimeout
+		if cli.id == "opencode" {
+			timeout = openCodeProbeTimeout
+		}
+		status := p.probeOne(ctx, cli, timeout)
 		return status, ctx.Err()
 	}
 	return domain.ProviderStatus{}, domain.Invalid
 }
 
-func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.ProviderStatus) {
+func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Duration) (out domain.ProviderStatus) {
 	parent := ctx
 	s := domain.ProviderStatus{ID: cli.id, Name: cli.name, Transport: cli.transport}
 	if s.ID == "pi" {
@@ -91,7 +105,7 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 	p.beginExecutableProbe(s.ID)
 	remembered := false
 	defer func() {
-		if !remembered {
+		if !remembered && parent.Err() == nil {
 			p.forgetExecutable(s.ID, s.Path)
 		}
 	}()
@@ -114,10 +128,6 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI) (out domain.Prov
 		return s
 	}
 	s.Path = path
-	timeout := probeTimeout
-	if s.ID == "opencode" {
-		timeout = openCodeProbeTimeout
-	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	s.Install = domain.InstallIncompatible
