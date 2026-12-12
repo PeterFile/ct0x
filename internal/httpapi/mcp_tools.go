@@ -168,7 +168,7 @@ func (s toolSchema) accepts(decoder *json.Decoder) bool {
 
 var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolPage](domain.ToolListMembers, "列出当前频道成员"),
-	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember, "在当前频道创建成员"),
+	makeTool[domain.ToolCreateMemberInput](domain.ToolCreateMember, "管理员按职责组队。可指定已有 invite_member_id 或获准 profile_id，为已准入工作提供 task_id。多条聊天请求时传本轮 source_message_id。增员不派工，任务负责人用 delegate_work 分工"),
 	makeTool[domain.ToolSendMessageInput](domain.ToolSendMessage, "在当前频道发言。需要队友回复时，用 list_members 查成员 ID，再传入 recipient_member_ids"),
 	makeTool[domain.ToolPage](domain.ToolReadChannel, "读取当前频道"),
 	makeTool[domain.ToolSearchHistoryInput](domain.ToolSearchHistory, "检索当前频道的历史消息"),
@@ -176,7 +176,7 @@ var memberTools = [domain.MemberToolCount]toolDefinition{
 	makeTool[domain.ToolExplanationInput](domain.ToolPublishRunExplanation, "发布本轮的运行说明"),
 	makeTool[domain.ToolCreateTaskInput](domain.ToolCreateTask, "根据本轮收到的用户原话提出任务。已有只读调查预授权时，先发本轮报告，再用 source_message_id 指向报告并指定 workspace_need 为 read_only_investigation。开工由服务端校验授权"),
 	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput, "确认已核对本轮任务输入的原话及约束"),
-	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "只读查询当前频道的任务进展和获准报告"),
+	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress, "只读查询当前频道的任务进展。用 task_id 和 report_id 回查获准的报告原文与固定成果版本"),
 	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision, "提交待决问题"),
 	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork, "委派工作。directory_read 可将获准目录中的相对目录以只读方式下放；directory_write 可在不超出自身写权限前提下将相对子目录写权限下放给受托成员（等待当前写执行结算后唤醒）。"),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork, "交回工作"),

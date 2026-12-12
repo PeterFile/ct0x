@@ -42,14 +42,28 @@ func runBatchMessages(r domain.Reader, turn domain.Turn) ([]domain.Message, erro
 	return pending, nil
 }
 
-func loadChatBoard(r domain.Reader, job run, input *contextpack.Input) error {
-	members, err := r.Members(job.turn.Scope, domain.PageQuery{Limit: 20})
+func loadChatBoard(r domain.Reader, job run, p domain.Policy, input *contextpack.Input) error {
+	admin := teamCoordinator(p, job.member.ID) && memberAllowsTool(job.member, domain.ToolListMembers)
+	limit := 20
+	if admin {
+		limit = 200
+	}
+	members, err := r.Members(job.turn.Scope, domain.PageQuery{Limit: limit})
 	if err != nil {
 		return err
 	}
+	taskTeams := make(map[domain.ID][]contextpack.Teammate)
+	remaining := 20
 	for _, member := range members.Items {
-		if member.ID != job.member.ID && member.Status == domain.MemberActive && member.TaskID == "" {
-			input.Teammates = append(input.Teammates, contextpack.Teammate{ID: member.ID, Name: member.Name, Role: member.Role})
+		if member.ID == job.member.ID || member.Status != domain.MemberActive {
+			continue
+		}
+		card := contextpack.Teammate{ID: member.ID, Name: textExcerpt(member.Name, 100), Role: textExcerpt(member.Role, 200)}
+		if member.TaskID == "" && len(input.Teammates) < 20 {
+			input.Teammates = append(input.Teammates, card)
+		} else if member.TaskID != "" && admin && remaining > 0 {
+			taskTeams[member.TaskID] = append(taskTeams[member.TaskID], card)
+			remaining--
 		}
 	}
 	tasks, err := r.Tasks(job.turn.Scope, domain.PageQuery{Limit: 12})
@@ -58,7 +72,7 @@ func loadChatBoard(r domain.Reader, job run, input *contextpack.Input) error {
 	}
 	for _, task := range tasks.Items {
 		input.TaskBoard = append(input.TaskBoard, contextpack.TaskCard{
-			ID: task.ID, Title: task.Title, Status: task.Status, OwnerID: task.AssigneeMemberID,
+			ID: task.ID, Title: textExcerpt(task.Title, 240), Status: task.Status, OwnerID: task.AssigneeMemberID, Team: taskTeams[task.ID],
 		})
 	}
 	return nil

@@ -310,7 +310,10 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if verifying {
 				emit(events, domain.EventTask, w.Scope, w.TaskID)
 			}
-			return suppressWake(tx, w)
+			if err := suppressWake(tx, w); err != nil {
+				return err
+			}
+			return settleSuppressedDelegation(tx, events, w)
 		}
 		if !verifying && (member.Status != domain.MemberActive || (member.TaskID != "" && member.TaskID != w.TaskID)) {
 			return suppress()
