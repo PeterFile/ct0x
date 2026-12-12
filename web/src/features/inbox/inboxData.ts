@@ -1,0 +1,46 @@
+import { channelPath } from "../../api/client";
+import type { Decision, InboxChannel, Scope } from "../../api/types";
+
+export function summarizeInbox(channels: InboxChannel[] = []) {
+  const projects = new Map<string, number>();
+  const byPath = new Map<string, InboxChannel>();
+  let unread = 0;
+  let mentions = 0;
+  for (const channel of channels) {
+    projects.set(channel.project_id, (projects.get(channel.project_id) ?? 0) + channel.unread);
+    byPath.set(channelPath(channel), channel);
+    unread += channel.unread;
+    mentions += channel.mentions;
+  }
+  return { channels, byPath, projects, unread, mentions };
+}
+
+export type InboxSummary = ReturnType<typeof summarizeInbox>;
+export type InboxTab = "unread" | "mentions" | "pending" | "answered";
+
+type Location = Scope & { project_name?: string; channel_name?: string };
+export type InboxRow = { origin: Location; count: number; decisions: Decision[] };
+type Section = { name: string; count: number; rows: Map<string, InboxRow> };
+
+export function groupInbox(tab: InboxTab, summary: InboxSummary, decisions: Decision[], waiting: ReadonlySet<string>) {
+  const sections = new Map<string, Section>();
+  function add(origin: Location, count: number, decision?: Decision) {
+    const id = origin.project_id;
+    const path = channelPath(origin);
+    const group = sections.get(id) ?? { name: origin.project_name || "未命名项目", count: 0, rows: new Map<string, InboxRow>() };
+    const row: InboxRow = group.rows.get(path) ?? { origin, count: 0, decisions: [] };
+    if (decision) row.decisions.push(decision);
+    row.count += count;
+    group.count += count;
+    group.rows.set(path, row);
+    sections.set(id, group);
+  }
+  if (tab === "unread" || tab === "mentions") {
+    for (const channel of summary.channels) {
+      if (channel[tab]) add(channel, channel[tab]);
+    }
+  } else {
+    for (const item of decisions) add(item, tab === "pending" && waiting.has(item.id) ? 0 : 1, item);
+  }
+  return sections;
+}

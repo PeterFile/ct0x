@@ -488,7 +488,8 @@ type DecisionWorktree struct {
 }
 
 type Decision struct {
-	ID ID `json:"id"`
+	AuthorName string `json:"author_name,omitempty"`
+	ID         ID     `json:"id"`
 	Scope
 	ProjectName         string            `json:"project_name,omitempty"`
 	ChannelName         string            `json:"channel_name,omitempty"`

@@ -236,6 +236,7 @@ it("从经验面板跳回聊天并定位未加载的来源消息", async () => {
   const origin = { ...source, project_id: "project", channel_id: "channel", sequence: 1 };
   const fetcher = vi.fn(async (endpoint: string) => {
     const { pathname, searchParams } = new URL(endpoint, "http://localhost");
+    if (pathname === "/api/v1/me/inbox") return Response.json([]);
     if (pathname === "/api/v1/projects") return Response.json({ items: [{ id: "project", name: "导出项目" }] });
     if (pathname === project + "/channels") return Response.json({ items: [{ id: "channel", name: "导出频道" }] });
     if (pathname === path) return Response.json({ items: [item] });

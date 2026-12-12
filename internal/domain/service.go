@@ -77,6 +77,7 @@ const (
 	EventSession    EventType = "session"
 	EventTurn       EventType = "turn"
 	EventTask       EventType = "task"
+	EventInbox      EventType = "inbox"
 	EventDecision   EventType = "decision"
 	EventArtifact   EventType = "artifact"
 	EventOperation  EventType = "workspace_operation"
@@ -218,6 +219,9 @@ type Service interface {
 	SaveExperience(context.Context, ID, ExperienceInput, Mutation) (ProjectExperience, error)
 	RetireExperience(context.Context, ID, ID, RetireExperienceInput, Mutation) (ProjectExperience, error)
 	ShareExperience(context.Context, ID, ID, ShareExperienceInput, Mutation) (MessageResult, error)
+	Inbox(context.Context) ([]InboxChannel, error)
+	InboxMessages(context.Context, Scope, bool, PageQuery) (Page[InboxMessage], error)
+	MarkInboxRead(context.Context, InboxReadInput, Mutation) (int, error)
 	PendingDecisions(context.Context, Scope, PageQuery) (Page[Decision], error)
 	SubmissionReceipts(context.Context, Scope, []ID) ([]SubmissionReceipt, error)
 	DecisionReceipts(context.Context, Scope, PageQuery) (Page[Decision], error)

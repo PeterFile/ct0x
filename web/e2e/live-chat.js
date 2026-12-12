@@ -233,8 +233,8 @@ async page => {
   await page.screenshot({ path: "task-origin.png" });
   await input.fill("");
 
-  await page.getByRole("button", { name: "待我处理", exact: true }).click();
-  const inbox = page.getByRole("region", { name: "待我处理", exact: true });
+  await page.getByRole("button", { name: "收件箱", exact: true }).click();
+  const inbox = page.getByRole("dialog", { name: "收件箱", exact: true });
   const review = inbox.getByRole("article").filter({ hasText: csvSummary });
   await review.getByRole("heading", { name: "请验收此项交付", exact: true }).waitFor();
   const reviewNote = "已核对旧版 CSV 列名和顺序";
@@ -245,7 +245,7 @@ async page => {
   await inbox.getByRole("button", { name: "已答回执", exact: true }).click();
   await review.getByText(`答复已保存 · 接纳提交 · ${reviewNote}`, { exact: true }).waitFor();
   await page.screenshot({ path: "task-review-receipt.png" });
-  await page.getByRole("button", { name: "聊天", exact: true }).click();
+  await inbox.getByRole("button", { name: "关闭收件箱", exact: true }).click();
   await showTasks();
   await taskList.getByRole("button", { name: `${csvRequest} · 已接纳`, exact: true }).waitFor();
   await timeline.getByText("用户已接纳", { exact: true }).waitFor();

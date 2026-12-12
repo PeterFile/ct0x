@@ -7,6 +7,7 @@ import "./shell.css";
 const connection = { connecting: "正在连接", live: "在线", offline: "正在重连" };
 
 export function AppShell({
+  inbox,
   projects, chat, context, page, pane, pageId, contextId, contextLabel, title, status, navigation, notice, layout,
   onNavigate, onList, onChat,
   projectTools,
@@ -100,13 +101,14 @@ export function AppShell({
       returnToChat();
     }}>
     <a className="skip-link" href={`#${sectionId}`}>跳到当前内容</a>
-    {(!narrow || projectsVisible || pageId) && <header className="ws-titlebar">
+    <header className="ws-titlebar">
       <div className="ws-title"><Icon name={pageId ? "settings" : "folder"} size={15} /><span>{pageId ? "工作区" : title}</span></div>
-      {!pageId && <nav aria-label="工作区通知">
-        {navigation.filter(item => item.id === "inbox" || item.id === "journal").map(item => navButton(item, true))}
-      </nav>}
+      <nav aria-label="工作区通知">
+        {!pageId && navigation.filter(item => item.id === "journal").map(item => navButton(item, true))}
+        {inbox}
+      </nav>
       {pageId && <button type="button" className="icon-button" aria-label="聊天" title="返回聊天" onClick={returnToChat}><Icon name="close" /></button>}
-    </header>}
+    </header>
     <aside id="project-list" className="ws-sidebar" aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
       {projectTools}

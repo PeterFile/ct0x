@@ -1,0 +1,50 @@
+import { Fragment, useState } from "react";
+import { channelPath, query, request } from "../../api/client";
+import type { Decision, InboxMessage, Scope } from "../../api/types";
+import { Avatar, MemberName } from "../../Avatar";
+import { Icon } from "../../Icon";
+import { ArtifactPreview, MessageContent, plainMessageExcerpt, type PreviewReference } from "../chat/MessageContent";
+import { Data, usePage } from "../operations/shared";
+
+const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
+const time = new Intl.DateTimeFormat("zh-CN", { timeStyle: "short", hour12: false });
+
+export function InboxMessages({ scope, mentions, revision, onJump, decisions, onDecision }: {
+  decisions?: Decision[]; onDecision: (id: string) => void;
+  scope: Scope; mentions: boolean; revision: number; onJump: (scope: Scope, message: string) => void;
+}) {
+  const path = channelPath(scope);
+  const [preview, setPreview] = useState<PreviewReference>();
+  const page = usePage<InboxMessage>({ members: [], request, revision }, query(path + "/inbox", { limit: 10, mentions }));
+  return <Data {...page}>
+    {page.data?.items.map((message, index, items) => {
+      const created = new Date(message.created_at);
+      const day = date.format(created);
+      const quote = message.reply_to_message_id;
+      const platform = message.source_kind === "platform";
+      const decision = decisions?.find(item => item.source_message_id === message.id && channelPath(item) === path);
+      return <Fragment key={message.id}>
+        {(!index || day !== date.format(new Date(items[index - 1].created_at))) && <div className="inbox-day"><span>{day}</span></div>}
+        <article className="inbox-message">
+          <Avatar id={message.sender_id} kind={platform ? "system" : "member"} size={40} />
+          <div>
+            <header>
+              <MemberName id={platform ? undefined : message.sender_id} distinguish>{platform ? "平台" : message.sender_name || "频道成员"}</MemberName>
+              <time dateTime={message.created_at}>{time.format(created)}</time>
+            </header>
+            {quote && <button type="button" className="inbox-quote" title="跳转到被引用的消息"
+              onClick={() => onJump(scope, quote)}>
+              <Icon name="reply" size={14} />{plainMessageExcerpt(message.quote_excerpt ?? "") || "查看引用"}
+            </button>}
+            <MessageContent content={message.content} path={path} onPreview={setPreview} />
+            {decision && <button type="button" className="inbox-jump" onClick={() => onDecision(decision.id)}>查看待决事项</button>}
+            <button type="button" className="inbox-jump" onClick={() => onJump(scope, message.id)}>查看原消息</button>
+          </div>
+        </article>
+      </Fragment>;
+    })}
+    {page.data && !page.data.items.length && <p className="muted">本页消息已读</p>}
+    {page.controls}
+    {preview && <ArtifactPreview reference={preview} onClose={() => setPreview(undefined)} />}
+  </Data>;
+}
