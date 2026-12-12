@@ -28,6 +28,7 @@ func TestNonWorktreeWriteTaskPinnedSnapshotVerifier(t *testing.T) {
 		{name: "mcp_author_early", nativeAuthor: false, earlySubmission: true},
 		{name: "mcp_author_post_exit", nativeAuthor: false, earlySubmission: false},
 		{name: "darwin_pinned_snapshot", nativeAuthor: false, earlySubmission: true, darwinMode: "succeeded"},
+		{name: "darwin_pinned_failed", earlySubmission: true, darwinMode: "failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.nativeAuthor && runtime.GOOS != "linux" {
@@ -261,6 +262,9 @@ func testNonWorktreePinnedSnapshotVerifier(t *testing.T, nativeAuthor, earlySubm
 				_, err = service.CallVerifierTool(ctx, identity, call)
 			}
 		}
+		if darwinMode == "failed" {
+			receipt.State = domain.RunFailed
+		}
 		verifierReady <- nonWorktreeRun{request: req, identity: identity, err: err}
 		select {
 		case <-verifierRelease:
@@ -313,13 +317,39 @@ func testNonWorktreePinnedSnapshotVerifier(t *testing.T, nativeAuthor, earlySubm
 	if check.request.CWD == workspace || !strings.Contains(check.request.CWD, "/verification-trees/") {
 		t.Fatalf("verifier ran against live workspace instead of materialized snapshot: %s", check.request.CWD)
 	}
+	pending, err := service.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+	if err != nil || len(pending.Items) != 1 || pending.Items[0].Question.SubmissionID != sub.ID {
+		t.Fatalf("expected submission decision: %+v %v", pending, err)
+	}
+	expectReceipt := func(passed bool) {
+		t.Helper()
+		rows, err := service.SubmissionReceipts(f.ctx, f.scope, []domain.ID{pending.Items[0].SourceMessageID})
+		if err != nil || len(rows) != 1 || rows[0].SubmissionID != sub.ID {
+			t.Fatalf("expected one receipt for pinned submission: %+v %v", rows, err)
+		}
+		checks := rows[0].Verifications
+		if passed && (len(checks) != 1 || checks[0] != domain.VerificationPassed) ||
+			!passed && len(checks) > 0 && (len(checks) != 1 || checks[0] != domain.VerificationPending) {
+			t.Errorf("pinned verification passed=%v, got %v", passed, checks)
+		}
+	}
+	expectReceipt(false)
 	close(verifierRelease)
+	review := domain.ReviewInput{SubmissionID: sub.ID, Outcome: domain.ReviewAccepted}
+	if darwinMode == "failed" {
+		waitNonWorktreeState(t, service, check.identity.TurnID, domain.RunFailed)
+		expectReceipt(false)
+		if _, err := service.Review(f.ctx, f.scope, task.ID, review, key("reject failed verifier")); !errors.Is(err, domain.Conflict) {
+			t.Fatalf("expected blocked acceptance of failed verifier: %v", err)
+		}
+		return
+	}
 	waitNonWorktreeState(t, service, check.identity.TurnID, domain.RunSucceeded)
-	if _, err := service.Review(f.ctx, f.scope, task.ID, domain.ReviewInput{
-		SubmissionID: sub.ID, Outcome: domain.ReviewAccepted,
-	}, key("accept nonwt")); err != nil {
+	expectReceipt(true)
+	if _, err := service.Review(f.ctx, f.scope, task.ID, review, key("accept nonwt")); err != nil {
 		t.Fatal(err)
 	}
+	expectReceipt(true)
 }
 
 func TestNonWorktreePureTextTaskDoesNotRequireNativeVerifier(t *testing.T) {

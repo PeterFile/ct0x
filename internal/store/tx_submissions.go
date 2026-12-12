@@ -154,3 +154,55 @@ func (r repository) InsertReview(s domain.Scope, x domain.Review) error {
 		VALUES(?,?,?,?,?,?,?,?,?,?)`, x.ID, s.ProjectID, s.ChannelID, x.TaskID, x.TaskRevision, x.SubmissionID, x.Outcome,
 		x.ReviewedBy, x.Reason, stamp(x.CreatedAt))
 }
+
+const completedSnapshotCheck = `json_set(x.snapshot,'$.request_id',v.evidence_json->>'request_id')=pin.payload_json->'data'
+	AND EXISTS(SELECT 1 FROM turns t JOIN audit_events cmd
+		ON cmd.entity_type='turn' AND cmd.entity_id=t.id AND cmd.project_id=t.project_id AND cmd.channel_id=t.channel_id
+		WHERE t.id=v.evidence_json->>'turn_id' AND t.member_id=v.verifier_id AND t.task_id=v.task_id
+		AND t.project_id=v.project_id AND t.channel_id=v.channel_id AND t.state='succeeded' AND t.receipt_json<>''
+		AND cmd.event_type='` + domain.NativeVerificationCommandEvent + `' AND cmd.actor_id='platform'
+		AND cmd.payload_json->>'request_id'=pin.entity_id AND cmd.payload_json->>'submission_id'=v.submission_id
+		AND cmd.payload_json->>'exit_code'=0)`
+
+func (r repository) SubmissionReceipts(s domain.Scope, ids []domain.ID) ([]domain.SubmissionReceipt, error) {
+	return readList(r, func(row scanner) (x domain.SubmissionReceipt, err error) {
+		err = row.Scan(&x.TaskID, &x.TaskRevision, &x.SubmissionID, &x.SourceMessageID, &x.AnswerMessageID, &x.Pending, jsonInto(&x.AnswerReview), jsonInto(&x.Verifications))
+		return
+	}, `WITH requested AS (SELECT value FROM json_each(?)),
+	receipts AS MATERIALIZED (
+		SELECT d.task_id,d.task_revision,s.id AS submission_id,s.submitted_by,d.owner_member_id,d.source_message_id,
+			COALESCE(d.answer_reply_message_id,'') AS answer_message_id,
+			d.status='open' AND (`+decisionPolicyCurrent+`) AND (`+decisionTaskCurrent+`) AS pending,
+			`+decisionReviewReceipt+` AS answer_review,
+			(SELECT payload_json->'data' FROM audit_events WHERE entity_type='submission' AND entity_id=s.id
+				AND project_id=s.project_id AND channel_id=s.channel_id AND actor_id='platform'
+				AND event_type='`+domain.NativeVerificationSubmissionEvent+`' ORDER BY seq DESC LIMIT 1) AS snapshot
+		FROM decisions d JOIN submissions s ON s.id=d.question_json->>'submission_id'
+			AND s.task_id=d.task_id AND s.task_revision=d.task_revision AND s.project_id=d.project_id AND s.channel_id=d.channel_id
+		WHERE d.project_id=? AND d.channel_id=? AND d.recipient_id='user' AND d.question_json->>'action'='review_submission'
+			AND (d.source_message_id IN requested OR d.answer_reply_message_id IN requested)
+	),
+	checks AS MATERIALIZED (
+		SELECT v.id,v.submission_id,v.verifier_id,v.outcome,v.evidence_json->>'request_id' AS request_id
+		FROM verifications v JOIN receipts x ON x.submission_id=v.submission_id AND x.task_id=v.task_id
+		LEFT JOIN audit_events pin ON pin.entity_type='verification' AND pin.entity_id=v.evidence_json->>'request_id'
+			AND pin.project_id=v.project_id AND pin.channel_id=v.channel_id AND pin.actor_id='platform'
+			AND pin.event_type='`+domain.NativeVerificationTargetEvent+`'
+		WHERE v.verifier_id<>x.submitted_by AND v.verifier_id IS NOT x.owner_member_id
+			AND (v.outcome<>'passed' OR v.evidence_json->>'request_id' IS NULL
+				OR (x.snapshot IS NULL AND pin.seq IS NULL) OR (`+completedSnapshotCheck+`))
+			AND (v.outcome='pending' OR trim(v.evidence_json->>'evidence',char(9,10,13,32))<>'')
+			AND NOT EXISTS(SELECT 1 FROM task_work_delegations d JOIN task_work_reports w ON w.delegation_id=d.id
+				WHERE d.task_id=x.task_id AND d.task_revision=x.task_revision AND d.member_id=v.verifier_id AND w.kind='delivered')
+			AND NOT EXISTS(SELECT 1 FROM workspace_operations o WHERE o.task_id=x.task_id
+				AND o.task_revision=x.task_revision AND o.member_id=v.verifier_id)
+			AND NOT EXISTS(SELECT 1 FROM submission_artifacts a JOIN artifact_versions av ON av.id=a.version_id
+				WHERE a.submission_id=x.submission_id AND av.author_id=v.verifier_id)
+	)
+	SELECT x.task_id,x.task_revision,x.submission_id,x.source_message_id,x.answer_message_id,x.pending,x.answer_review,
+		(SELECT json_group_array(DISTINCT v.outcome) FROM checks v WHERE v.submission_id=x.submission_id
+			AND (v.outcome<>'pending' OR NOT EXISTS(SELECT 1 FROM checks verdict
+				WHERE verdict.submission_id=v.submission_id AND verdict.verifier_id=v.verifier_id
+				AND verdict.request_id=v.id AND verdict.outcome<>'pending')))
+	FROM receipts x`, jsonArray(ids), s.ProjectID, s.ChannelID)
+}

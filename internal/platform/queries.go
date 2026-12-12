@@ -37,6 +37,10 @@ func (s *Service) Members(ctx context.Context, scope domain.Scope, q domain.Page
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) { return r.Members(scope, q) })
 }
 
+func (s *Service) MemberDirectory(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Member], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Member], error) { return r.MemberDirectory(scope, q) })
+}
+
 func (s *Service) History(ctx context.Context, scope domain.Scope, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) { return r.History(scope, q) })
 }
@@ -99,6 +103,10 @@ func (s *Service) Skills(ctx context.Context, scope domain.Scope, search string,
 
 func (s *Service) Skill(ctx context.Context, scope domain.Scope, id domain.ID) (domain.SkillSnapshot, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.SkillSnapshot, error) { return r.Skill(scope, id) })
+}
+
+func (s *Service) SubmissionReceipts(ctx context.Context, scope domain.Scope, ids []domain.ID) ([]domain.SubmissionReceipt, error) {
+	return view(ctx, s, func(r domain.Reader) ([]domain.SubmissionReceipt, error) { return r.SubmissionReceipts(scope, ids) })
 }
 
 func (s *Service) PendingDecisions(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {

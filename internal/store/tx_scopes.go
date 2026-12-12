@@ -115,6 +115,19 @@ func (r repository) Members(s domain.Scope, q domain.PageQuery) (domain.Page[dom
 	return readPage(r, scanMember, q, func(m domain.Member) []string { return []string{string(m.ID)} }, query, "id", args...)
 }
 
+func (r repository) MemberDirectory(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Member], error) {
+	return readPage(r, func(row scanner) (domain.Member, error) {
+		m, err := scanMember(row)
+		if err != nil || m.Status == domain.MemberActive {
+			return m, err
+		}
+		return domain.Member{
+			ID: m.ID, ProjectID: m.ProjectID, ChannelID: m.ChannelID, Status: m.Status, JoinKind: m.JoinKind, CreatedAt: m.CreatedAt,
+			MemberInput: domain.MemberInput{Name: m.Name, Role: m.Role, Lifecycle: m.Lifecycle},
+		}, nil
+	}, q, func(m domain.Member) []string { return []string{string(m.ID)} }, memberSelect, "id", s.ProjectID, s.ChannelID)
+}
+
 func (r repository) Member(s domain.Scope, id domain.ID) (domain.Member, error) {
 	query := memberSelect + ` AND id=?`
 	args := []any{s.ProjectID, s.ChannelID, id}
