@@ -35,6 +35,15 @@ type piAccountBinding struct {
 	config              executableFile
 }
 
+func (b *executableBinding) qualifiedPiModel(ref string) domain.PiModel {
+	for _, candidate := range b.piModels {
+		if ref == candidate.Provider+"/"+candidate.Model {
+			return candidate.PiModel
+		}
+	}
+	return domain.PiModel{}
+}
+
 func (b *executableBinding) alternateModel(ref string) domain.PiModel {
 	vendor, model, qualified := strings.Cut(ref, "/")
 	alternate := domain.PiModel{Provider: vendor, Model: model}

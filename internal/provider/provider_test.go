@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,8 +81,18 @@ func TestProviderFixture(t *testing.T) {
 		}
 		os.Exit(0)
 	}
+	piModel := "fixture"
+	if mode == "pi-override" && slices.Contains(args, "group/known") {
+		if slices.Contains(args, "--no-session") {
+			os.Exit(8)
+		}
+		piModel = "group/known"
+	}
 	if len(args) > 0 && args[0] == "auth" {
-		if strings.Join(args, " ") != "auth check --provider openai-codex --model fixture --json --no-refresh" {
+		if mode == "pi-override" && slices.Contains(args, "group/stale") {
+			piModel = "group/stale"
+		}
+		if strings.Join(args, " ") != "auth check --provider openai-codex --model "+piModel+" --json --no-refresh" {
 			os.Exit(8)
 		}
 		emit(map[string]string{"status": "ready", "provider": "openai-codex", "authType": "oauth"})
@@ -336,7 +347,7 @@ func TestProviderFixture(t *testing.T) {
 					os.Exit(15)
 				}
 			}
-			piResult(map[string]any{"sessionId": "native-1", "sessionFile": sessionFile, "model": map[string]string{"provider": "openai-codex", "id": "fixture"}})
+			piResult(map[string]any{"sessionId": "native-1", "sessionFile": sessionFile, "model": map[string]string{"provider": "openai-codex", "id": piModel}})
 		case "get_session_stats":
 			switch mode {
 			case "pi-warm-stats-disconnect":
@@ -425,7 +436,7 @@ func TestProviderFixture(t *testing.T) {
 				}
 			}
 			emit(map[string]any{"type": "message_end", "message": map[string]any{
-				"role": "assistant", "stopReason": "stop", "provider": "openai-codex", "model": "fixture",
+				"role": "assistant", "stopReason": "stop", "provider": "openai-codex", "model": piModel,
 				"content": []any{map[string]string{"type": "text", "text": "答复"}},
 				"usage":   map[string]int{"input": 25, "cacheRead": 75, "cacheWrite": 0, "output": 6},
 			}})

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,43 @@ import (
 
 	"agentworkspace/internal/domain"
 )
+
+func TestPiQualifiedOverrideVerifiedByExecution(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", home)
+	models := `{"providers":{"openai-codex":{"models":[{"id":"group/known"},{"id":"group/denied"},{"id":"group/stale"}]}}}`
+	if err := os.WriteFile(filepath.Join(home, "models.json"), []byte(models), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := New(fixture(t, "pi", "pi-override"), "", t.TempDir())
+	defer p.Close()
+	status, err := p.ProbeProvider(t.Context(), "pi")
+	if err != nil || status.Account != domain.AccountLoggedIn {
+		t.Fatalf("probe account=%s: %v", status.Account, err)
+	}
+	req := domain.RunRequest{ProviderID: "pi", SessionID: "override", CWD: t.TempDir(), Prompt: "only new input", Model: "openai-codex/group/known"}
+	if err := p.CheckModelAccount(t.Context(), status.Selection(), req.Model); err == nil {
+		t.Fatal("standalone check accepted an unavailable read-only model probe")
+	}
+	r, err := p.Run(t.Context(), req, nil)
+	want := domain.PiModel{Provider: "openai-codex", Model: "group/known"}
+	if err != nil || r.State != domain.RunSucceeded || r.Provider == nil || r.Provider.PiModel != want || r.Text != "答复" {
+		t.Fatalf("qualified model state=%s provider=%+v: %v", r.State, r.Provider, err)
+	}
+	for _, model := range []string{"group/known", "openai-codex/group/denied", "openai-codex/group/stale"} {
+		req.Model = model
+		r, err := p.Run(t.Context(), req, nil)
+		if err == nil || r.State != domain.RunNotStarted || r.AcceptedAt != nil || r.Text != "" {
+			t.Fatalf("unexpected delivery to %s: state=%s err=%v", model, r.State, err)
+		}
+		if model == "openai-codex/group/stale" && (!errors.Is(err, domain.PreconditionFailed) || r.Process.PID <= 1) {
+			t.Fatalf("expected running model mismatch: pid=%d err=%v", r.Process.PID, err)
+		}
+		if model == "openai-codex/group/denied" && (!errors.Is(err, domain.PreconditionFailed) || r.Process.PID != 0) {
+			t.Fatalf("account not checked before launch: pid=%d err=%v", r.Process.PID, err)
+		}
+	}
+}
 
 func TestPiWarmClaimRotationAndShutdown(t *testing.T) {
 	for _, tc := range []struct {

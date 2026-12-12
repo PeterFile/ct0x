@@ -404,11 +404,8 @@ func (b *executableBinding) resolvePiModelReference(ctx context.Context, ref str
 	}
 	defer os.RemoveAll(dir)
 	args := []string{"--model", ref}
-	for _, candidate := range b.piModels {
-		if ref == candidate.Provider+"/"+candidate.Model {
-			args = []string{"--provider", candidate.Provider, "--model", candidate.Model}
-			break
-		}
+	if model := b.qualifiedPiModel(ref); model.Valid() {
+		args = []string{"--provider", model.Provider, "--model", model.Model}
 	}
 	cmd, err := piProbeCommand(b.selection.Path, dir, b.piAccount.source, args...)
 	if err != nil {
