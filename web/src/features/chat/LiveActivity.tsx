@@ -1,9 +1,12 @@
 import { useState } from "react";
+import { Avatar, identityColor } from "../../Avatar";
+import { Icon } from "../../Icon";
 import { errorText, request } from "../../api/client";
-import type { LiveRunActivity } from "../../api/liveActivity";
+import type { LivePart, LiveRunActivity, LiveTool } from "../../api/liveActivity";
 import type { Attempt, Member } from "../../api/types";
 import { MessageContent } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
+import "./live.css";
 
 const statuses = {
   starting: "等待启动",
@@ -27,14 +30,52 @@ const phases = {
   checking_receipt: "正在核对执行回执",
 };
 const actions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
+const icons = { read: "file", write: "artifacts", edit: "edit", command: "terminal", connector: "providers", tool: "settings" } as const;
 const toolStatus = { pending: "等待执行", running: "进行中", succeeded: "已完成", failed: "失败" };
+const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
 
-function activeCard(run: LiveRunActivity) {
-  return !run.closed;
+type Stop = "pending" | "waiting" | { error: string };
+type Row = Exclude<LivePart, { kind: "tool" }> | { kind: "tools"; order: number; tools: LiveTool[] };
+type Segment = { run: LiveRunActivity; first: LivePart; rows: Row[]; current: boolean };
+
+function segments(activity: ReadonlyMap<string, LiveRunActivity>) {
+  const ordered = [...activity.values()].flatMap(run => run.parts.map(part => ({ run, part })));
+  ordered.sort((a, b) => a.part.order - b.part.order);
+  const result: Segment[] = [];
+  for (const { run, part } of ordered) {
+    let segment = result.at(-1);
+    if (segment?.run !== run) {
+      segment = { run, first: part, rows: [], current: false };
+      result.push(segment);
+    }
+    segment.current = part === run.parts.at(-1);
+    const last = segment.rows.at(-1);
+    if (part.kind !== "tool") segment.rows.push(part);
+    else if (part.tool.state === "succeeded" && last?.kind === "tools" && last.tools[0].state === "succeeded") {
+      last.tools.push(part.tool);
+    } else segment.rows.push({ kind: "tools", order: part.order, tools: [part.tool] });
+  }
+  return result;
 }
 
-function recentFailure(run: LiveRunActivity) {
-  return run.closed && (run.state === "failed" || run.state === "not_started" || run.state === "truncated" || run.state === "unknown" || run.state === "failed_reconciled");
+function Tools({ tools }: { tools: LiveTool[] }) {
+  const rows = tools.map(tool => <div className="live-tool" key={tool.index} data-state={tool.state}>
+    <Icon name={icons[tool.kind]} size={16} />
+    <div><span>{tool.name || actions[tool.kind]}</span>{tool.summary && <span>{tool.summary}</span>}</div>
+    <span>{toolStatus[tool.state]}</span>
+  </div>);
+  if (tools.length === 1) return rows;
+  return <details className="live-successes">
+    <summary><Icon name="down" size={16} />已完成 {tools.length} 项工具操作</summary>
+    {rows}
+  </details>;
+}
+
+function statusLabel(run: LiveRunActivity, fresh: boolean, stop?: Stop) {
+  if (!fresh && !run.closed) return "正在恢复运行进度";
+  if (run.state === "cancel_requested" || (!run.closed && stop === "waiting")) return statuses.cancel_requested;
+  if (run.phase && (run.phase !== "thinking" || run.state !== "starting")) return phases[run.phase];
+  return run.state ? statuses[run.state] : "等待进度";
 }
 
 export function LiveActivity({ activity, fresh, path, names, onPreview, onSteer, steerMember, steerEnabled }: {
@@ -47,73 +88,62 @@ export function LiveActivity({ activity, fresh, path, names, onPreview, onSteer,
   steerMember?: string;
   steerEnabled?: boolean;
 }) {
-  const active = [...activity.values()].filter(activeCard);
-  const failures = [...activity.values()].filter(recentFailure).slice(-2);
-  const runs = [...failures, ...active];
-  if (!runs.length) return null;
-  return <section className="chat-activity" aria-label="当前运行">
-    {runs.map(run => <RunCard key={run.turn_id} run={run} path={path} onPreview={onPreview} fresh={fresh}
-      member={names.get(run.member_id)?.name || "成员"}
-      onSteer={onSteer && fresh && run.steerable && (!steerMember || steerMember === run.member_id) ? () => onSteer(run) : undefined}
-      steerEnabled={steerEnabled} />)}
-  </section>;
-}
-
-function RunCard({ run, path, member, fresh, onPreview, onSteer, steerEnabled }: {
-  run: LiveRunActivity;
-  path: string;
-  member: string;
-  fresh: boolean;
-  onPreview: (reference: PreviewReference) => void;
-  onSteer?: () => void;
-  steerEnabled?: boolean;
-}) {
-  const [stopping, setStopping] = useState(false);
-  const [error, setError] = useState("");
-  const [acknowledged, setAcknowledged] = useState(false);
-  const ongoing = !run.closed && (run.state === "starting" || run.state === "running");
-  const checkingReceipt = run.phase === "awaiting_receipt" || run.phase === "checking_receipt";
-  const showPhase = !run.state || run.state === "running" || (run.state === "starting" && checkingReceipt);
-  const status = ongoing && acknowledged ? statuses.cancel_requested :
-    showPhase && run.phase ? phases[run.phase] : run.state ? statuses[run.state] : "等待进度";
-
-  async function stop() {
+  const [stops, setStops] = useState(new Map<string, Stop>());
+  async function stop(run: LiveRunActivity) {
     const project = path.slice(0, path.lastIndexOf("/channels/"));
-    setStopping(true);
-    setError("");
+    setStops(previous => {
+      const next = new Map([...previous].filter(([id]) => activity.has(id) && !activity.get(id)?.closed));
+      return next.set(run.turn_id, "pending");
+    });
     try {
-      const receipt = await request<Attempt>(`${project}/attempts/${encodeURIComponent(run.attempt_id || run.turn_id)}/cancel`, { method: "POST", body: null });
-      if (receipt.state === "cancel_requested") setAcknowledged(true);
+      await request<Attempt>(`${project}/attempts/${encodeURIComponent(run.attempt_id || run.turn_id)}/cancel`, { method: "POST", body: null });
+      setStops(previous => new Map(previous).set(run.turn_id, "waiting"));
     } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      setStopping(false);
+      setStops(previous => new Map(previous).set(run.turn_id, { error: errorText(failure) }));
     }
   }
 
-  return <article className="chat-run" data-state={run.state}>
-    <header>
-      <strong>{member}</strong>
-      <span role="status">{fresh || run.closed ? status : "正在恢复运行进度"}</span>
-      {run.state === "running" && !acknowledged && onSteer &&
-        <button type="button" disabled={!steerEnabled} onClick={onSteer}>补充到当前回复</button>}
-      {ongoing && !acknowledged && <button type="button" className="chat-stop" disabled={stopping || !fresh} onClick={() => void stop()}>
-        {stopping ? "正在请求停止…" : "停止运行"}
-      </button>}
-    </header>
-    {run.reason && <p className="chat-run-reason">{run.reason}</p>}
-    {run.cropped && <p className="muted">显示最新片段</p>}
-    {run.text && <div className="chat-run-text"><MessageContent content={run.text} path={path} onPreview={onPreview} /></div>}
-    {!!run.tools.length && <details>
-      <summary>工具进度 <span>{run.tools.filter(tool => tool.state === "succeeded" || tool.state === "failed").length}/{run.tools.length}</span></summary>
-      <ul>{run.tools.map(tool => <li key={tool.index}>
-        <div className="chat-tool-description">
-          <span>{tool.name || actions[tool.kind]}</span>
-          {tool.summary && <span className="chat-tool-summary">{tool.summary}</span>}
+  const runs = segments(activity);
+  if (!runs.length) return null;
+  return <section className="live-activity" aria-label="当前运行">
+    {runs.map(({ run, first, rows, current }) => {
+      const member = names.get(run.member_id)?.name || "成员";
+      const stopping = stops.get(run.turn_id);
+      const ongoing = current && !run.closed && stopping !== "waiting" && (run.state === "starting" || run.state === "running");
+      const status = statusLabel(run, fresh, stopping);
+      const standalone = rows.at(-1)?.kind === "phase" || rows.at(-1)?.kind === "receipt";
+      const indicator = <span role="status" className="live-status">
+        {status === phases.thinking && <span className="live-thinking" aria-hidden="true"><i /><i /><i /></span>}
+        {status}
+      </span>;
+      return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} key={run.turn_id + "-" + first.order}>
+        <Avatar id={run.member_id} />
+        <div>
+          <header>
+            <strong style={{ color: identityColor(run.member_id) }}>{member}</strong>
+            <span className="app-badge">应用</span>
+            <time dateTime={new Date(first.at).toISOString()} title="接收时间">{clock.format(first.at)}</time>
+            {current && !standalone && indicator}
+            {ongoing && <div className="live-actions">
+              {fresh && run.steerable && onSteer && (!steerMember || steerMember === run.member_id) &&
+                <button type="button" disabled={!steerEnabled || stopping === "pending"} onClick={() => onSteer(run)}>补充到当前回复</button>}
+              <button type="button" disabled={stopping === "pending" || !fresh} onClick={() => void stop(run)}>
+                <Icon name="stop" size={15} />{stopping === "pending" ? "正在请求停止…" : "停止运行"}
+              </button>
+            </div>}
+          </header>
+          {run.cropped && first === run.parts[0] && <small>显示最新片段</small>}
+          {rows.map(row => {
+            if (row.kind === "tools") return <Tools key={row.order} tools={row.tools} />;
+            if (row.kind === "text") return <MessageContent key={row.order} content={row.value} path={path} onPreview={onPreview} />;
+            return <div key={row.order} className="live-progress">
+              {indicator}
+              {row.kind === "receipt" && row.reason && <p>{row.reason}</p>}
+            </div>;
+          })}
+          {ongoing && typeof stopping === "object" && <p role="alert">{stopping.error}</p>}
         </div>
-        <span>{toolStatus[tool.state]}</span>
-      </li>)}</ul>
-    </details>}
-    {error && <p role="alert">{error}</p>}
-  </article>;
+      </article>;
+    })}
+  </section>;
 }
