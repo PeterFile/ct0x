@@ -111,7 +111,9 @@ export function LiveActivity<T extends HistoryRow>({ activity, fresh, path, name
   }
 
   function renderRun({ run, first, rows, current }: Segment) {
-    const member = names.get(run.member_id)?.name || "成员";
+    const owner = names.get(run.member_id);
+    const member = owner?.name || "成员";
+    const sharedName = owner?.name && owner.role && Array.from(names.values()).some(other => other.id !== owner.id && other.name === owner.name);
     const stopping = stops.get(run.turn_id);
     const ongoing = current && !run.closed && stopping !== "waiting" && (run.state === "starting" || run.state === "running");
     const status = statusLabel(run, fresh, stopping);
@@ -124,7 +126,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, fresh, path, name
       <Avatar id={run.member_id} />
       <div>
         <header>
-          <strong style={{ color: identityColor(run.member_id) }}>{member}</strong>
+          <strong style={{ color: identityColor(run.member_id) }}>{member}{sharedName && ` · ${owner.role}`}</strong>
           <span className="app-badge">应用</span>
           <time dateTime={new Date(first.at).toISOString()} title="接收时间">{clock.format(first.at)}</time>
           {current && !standalone && indicator}

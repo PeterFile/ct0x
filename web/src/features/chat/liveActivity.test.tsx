@@ -337,3 +337,16 @@ it("后发的排队消息接在已有工具之后，下一段流式回复保留�
   expect(screen.queryByText("已完成")).toBeNull();
   expect(screen.getAllByRole("article").at(-1)).toHaveTextContent("正式答复");
 });
+
+it("同名成员并行时按角色区分正在执行的工具", () => {
+  const send = liveRun();
+  const owner = props.names.get("m1")!;
+  const names = new Map([
+    ["m1", { ...owner, role: "前端" }], ["m2", { ...owner, id: "m2", role: "后端" }],
+  ]);
+  send(1, { tools: [read] });
+  const activity = send(1, { turn_id: "t2", member_id: "m2", tools: [{ ...read, name: "运行测试" }] });
+  render(<LiveActivity {...props} names={names} activity={activity} />);
+  expect(screen.getByText("读取样例").closest("article")).toHaveTextContent("导出开发 · 前端");
+  expect(screen.getByText("运行测试").closest("article")).toHaveTextContent("导出开发 · 后端");
+});

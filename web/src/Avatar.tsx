@@ -1,23 +1,31 @@
-const colors = ["#8b94ff", "#ff998a", "#72d5c2", "#e69ade", "#77baff", "#eec46c"];
-
-export function identityColor(id: string) {
+function identityHash(id: string) {
   let hash = 0;
   for (const char of id) hash = (hash * 31 + char.codePointAt(0)!) | 0;
-  return colors[Math.abs(hash) % colors.length];
+  return hash >>> 0;
+}
+
+export function identityColor(id: string) {
+  const hue = (identityHash(id) * 137) % 360;
+  return `hsl(${hue} 76% ${hue > 210 && hue < 285 ? 78 : 70}%)`;
 }
 
 export function Avatar({ id, size = 40, kind = "member" }: { id: string; size?: number; kind?: "member" | "user" | "system" }) {
   const color = kind === "user" ? "#6571ef" : kind === "system" ? "#596379" : identityColor(id);
-  const ears = id.charCodeAt(id.length - 1) % 2 === 1;
+  const style = (identityHash(id) >>> 8) % 4;
   return <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="avatar-art">
     <circle cx="20" cy="20" r="20" fill={color} />
     {kind === "member" ? <>
       <path d="M8 40Q9 28 20 28T32 40" fill="#24354d" />
-      <path d={ears ? "M9 16 10 6l8 7m4 0 8-7 1 10" : "M20 16V7"} stroke="#f6fbff" strokeWidth="2" fill="#fff" />
-      {!ears && <circle cx="20" cy="7" r="2.2" fill="#fff" />}
-      <rect x="6" y="11" width="28" height="20" rx="9" fill="#fcfdff"/>
-      <rect x="9" y="15" width="22" height="13" rx="6" fill="#1b2947"/>
-      <path d="M15 20v3m10-3v3" stroke={color} strokeLinecap="round" strokeWidth="2.8"/>
+      {style === 0 && <path d="M9 16 10 6l8 7m4 0 8-7 1 10" stroke="#fff" strokeWidth="2" fill="#fff" />}
+      {style === 1 && <>
+        <path d="M20 14V7" stroke="#fff" strokeWidth="2" />
+        <circle cx="20" cy="7" r="2.5" fill="#fff" />
+      </>}
+      {style === 2 && <path d="M5 19a15 15 0 0 1 30 0M4 19v6m32-6v6" stroke="#24354d" strokeWidth="4" strokeLinecap="round" fill="none" />}
+      {style === 3 && <path d="M11 11q-7-10 6-3l3 4 3-4q13-7 6 3l-9 3" fill="#24354d" />}
+      <rect x="6" y="11" width="28" height="20" rx={style === 1 ? 6 : 10} fill="#fcfdff"/>
+      <rect x="9" y="15" width="22" height="13" rx={style === 1 ? 4 : 7} fill="#1b2947"/>
+      <path d={style === 3 ? "m13 22 2-2 2 2m6 0 2-2 2 2" : "M15 20v3m10-3v3"} stroke={color} strokeLinecap="round" strokeWidth="2.8"/>
       <path d="M17 33h6" stroke={color} strokeWidth="3"/>
     </> : kind === "user" ? <>
       <path d="M1 32Q6 22 5 15C4 5 13 1 20 8c12-6 17 1 16 10l2 11-6 7H8Z" fill="#434bab"/>
